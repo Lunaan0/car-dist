@@ -28,6 +28,7 @@ public class Result<T> implements Serializable {
         Result<T> result = new Result<T>();
         result.data = object;
         result.code = 200;
+        result.msg = "操作成功";
         return result;
     }
 
