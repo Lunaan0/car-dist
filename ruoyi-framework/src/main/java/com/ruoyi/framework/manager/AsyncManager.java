@@ -2,7 +2,6 @@ package com.ruoyi.framework.manager;
 
 import java.util.TimerTask;
 import java.util.concurrent.ScheduledExecutorService;
-import java.util.concurrent.TimeUnit;
 import com.ruoyi.common.utils.Threads;
 import com.ruoyi.common.utils.spring.SpringUtils;
 
@@ -42,7 +41,7 @@ public class AsyncManager
      */
     public void execute(TimerTask task)
     {
-        executor.schedule(task, OPERATE_DELAY_TIME, TimeUnit.MILLISECONDS);
+        executor.schedule(task, OPERATE_DELAY_TIME, java.util.concurrent.TimeUnit.MILLISECONDS);
     }
 
     /**

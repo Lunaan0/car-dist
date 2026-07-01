@@ -1,0 +1,35 @@
+package com.ruoyi.backend.entity.vo;
+
+import lombok.Data;
+import java.time.LocalDateTime;
+
+@Data
+public class OrderDetailVo
+{
+    // ===== DistOrder fields =====
+    private Long id;
+    private String orderNo;
+    private Long userId;
+    private Long customerUserId;
+    private String customerName;
+    private String customerPhone;
+    private Long referrerUserId;
+    private Long storeId;
+    private String orderType;
+    private String orderStatus;
+    private String commissionStatus;
+    private Long serviceFee;
+    private String serviceFeeStatus;
+    private Long totalAmount;
+    private LocalDateTime createTime;
+
+    // ===== CarOrderInfo fields =====
+    private Long variantId;
+    private Long carPriceCents;
+    private Long downPaymentCents;
+    private Long loanAmountCents;
+    private Long monthlyPaymentCents;
+    private Long totalCents;
+    private Integer downPaymentRatio;
+    private Integer loanYears;
+}

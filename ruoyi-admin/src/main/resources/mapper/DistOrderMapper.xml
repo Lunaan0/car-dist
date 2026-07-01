@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.ruoyi.backend.mapper.DistOrderMapper">
+
+    <select id="selectPageWithCustomer" resultType="com.ruoyi.backend.entity.domain.DistOrder">
+        SELECT o.*
+        FROM dist_order o
+        LEFT JOIN car_order_info i ON i.order_id = o.id
+        <where>
+            <if test="dto.orderStatus != null and dto.orderStatus != ''">
+                AND o.order_status = #{dto.orderStatus}
+            </if>
+            <if test="dto.customerName != null and dto.customerName != ''">
+                AND i.customer_name LIKE CONCAT('%', #{dto.customerName}, '%')
+            </if>
+            <if test="dto.customerPhone != null and dto.customerPhone != ''">
+                AND i.customer_phone LIKE CONCAT('%', #{dto.customerPhone}, '%')
+            </if>
+        </where>
+        ORDER BY o.create_time DESC
+    </select>
+
+</mapper>

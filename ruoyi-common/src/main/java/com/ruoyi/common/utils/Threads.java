@@ -1,10 +1,7 @@
 package com.ruoyi.common.utils;
 
-import java.util.concurrent.CancellationException;
-import java.util.concurrent.ExecutionException;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Future;
-import java.util.concurrent.TimeUnit;
+import java.util.concurrent.*;
+
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -49,7 +46,7 @@ public class Threads
                 if (!pool.awaitTermination(120, TimeUnit.SECONDS))
                 {
                     pool.shutdownNow();
-                    if (!pool.awaitTermination(120, TimeUnit.SECONDS))
+                    if (!pool.awaitTermination(120, java.util.concurrent.TimeUnit.SECONDS))
                     {
                         logger.info("Pool did not terminate");
                     }

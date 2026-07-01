@@ -1,0 +1,89 @@
+package com.ruoyi.backend.entity.domain;
+
+import com.baomidou.mybatisplus.annotation.TableName;
+import com.baomidou.mybatisplus.annotation.IdType;
+import com.baomidou.mybatisplus.annotation.TableId;
+import java.time.LocalDateTime;
+import java.io.Serializable;
+
+import com.ruoyi.common.core.domain.BaseEntity;
+import lombok.Data;
+import lombok.EqualsAndHashCode;
+import lombok.experimental.Accessors;
+
+/**
+ * <p>
+ * 分销订单表
+ * </p>
+ *
+ * @author author
+ * @since 2026-07-01
+ */
+@Data
+@EqualsAndHashCode(callSuper = false)
+@Accessors(chain = true)
+@TableName("dist_order")
+public class DistOrder extends BaseEntity {
+
+    /**
+     * 订单ID
+     */
+    @TableId(value = "id", type = IdType.AUTO)
+    private Long id;
+
+    /**
+     * 订单编号
+     */
+    private String orderNo;
+
+    /**
+     * 下单人分销用户ID
+     */
+    private Long userId;
+
+    /**
+     * 购车客户分销用户ID（车主）
+     */
+    private Long customerUserId;
+
+    /**
+     * 推广人dist_user.id（下单时锁定的推广来源）
+     */
+    private Long referrerUserId;
+
+    /**
+     * 所属门店ID
+     */
+    private Long storeId;
+
+    /**
+     * 订单类型：new_car-新车, accessory-配件, service-服务
+     */
+    private String orderType;
+
+    /**
+     * 订单状态：pending-待处理, processing-处理中, completed-已完成, cancelled-已取消
+     */
+    private String orderStatus;
+
+    /**
+     * 佣金结算状态：unsettled-未结算, settled-已结算
+     */
+    private String commissionStatus;
+
+    /**
+     * 车辆交付服务费（单位：分，独立于六级分润）
+     */
+    private Long serviceFee;
+
+    /**
+     * 服务费结算状态：unsettled-未结算, settled-已结算（独立于佣金）
+     */
+    private String serviceFeeStatus;
+
+    /**
+     * 订单总金额（单位：分）
+     */
+    private Long totalAmount;
+
+}
