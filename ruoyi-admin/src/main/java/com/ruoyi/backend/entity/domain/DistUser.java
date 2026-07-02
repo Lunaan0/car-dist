@@ -17,13 +17,14 @@ import lombok.experimental.Accessors;
  * </p>
  *
  * @author author
- * @since 2026-06-30
+ * @since 2026-07-02
  */
 @Data
 @EqualsAndHashCode(callSuper = false)
 @Accessors(chain = true)
 @TableName("dist_user")
 public class DistUser extends BaseEntity {
+
 
     /**
      * 分销用户ID
@@ -67,6 +68,11 @@ public class DistUser extends BaseEntity {
     private Long referrerId;
 
     /**
+     * 专属推荐码，LC开头
+     */
+    private String promotionCode;
+
+    /**
      * 所属门店ID
      */
     private Long storeId;
@@ -90,4 +96,6 @@ public class DistUser extends BaseEntity {
      * 关联后台sys_user.user_id（门店管理员专用）
      */
     private Long sysUserId;
+
+
 }

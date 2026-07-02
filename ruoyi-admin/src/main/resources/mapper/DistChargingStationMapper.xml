@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.ruoyi.backend.mapper.DistChargingStationMapper">
+
+    <select id="selectAllStats" resultType="com.ruoyi.backend.entity.vo.ChargingAllStatsVo">
+        SELECT
+            COUNT(DISTINCT city) AS cityCount,
+            IFNULL(SUM(total_piles), 0) AS pileCount,
+            IF(COUNT(CASE WHEN business_hours LIKE '%24小时%' THEN 1 END) > 0, 1, 0) AS is24Hour
+        FROM dist_charging_station
+        WHERE status = '0'
+    </select>
+
+</mapper>

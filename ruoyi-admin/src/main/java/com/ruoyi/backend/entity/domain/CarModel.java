@@ -3,6 +3,7 @@ package com.ruoyi.backend.entity.domain;
 import com.baomidou.mybatisplus.annotation.*;
 
 import com.ruoyi.backend.enums.CarCategory;
+import com.ruoyi.backend.enums.CarStatus;
 import com.ruoyi.common.core.domain.BaseEntity;
 import lombok.Data;
 import lombok.EqualsAndHashCode;
@@ -60,7 +61,7 @@ public class CarModel extends BaseEntity {
     /**
      * 车的状态，是新车，二手车，还是以租代购
      */
-    private Integer status;
+    private CarStatus status;
 
     /**
      * 是否上架
@@ -71,6 +72,4 @@ public class CarModel extends BaseEntity {
      * 排序权重
      */
     private Integer sortOrder;
-
-
 }

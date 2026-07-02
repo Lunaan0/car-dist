@@ -92,8 +92,8 @@ spring:
 
 # 微信小程序配置
 wechat:
-  app-id: your-appid
-  app-secret: your-app-secret
+  app-id: wxbe7e101e33d513e7
+  app-secret: fb968e40e9dc8dfb491c99410505f7c6
 
 # App端token配置
 app:
@@ -113,6 +113,7 @@ token:
 mybatis-plus:
   # 搜索指定包别名
   type-aliases-package: com.ruoyi.**.domain
+  type-enums-package: com.ruoyi.backend.enums
   # 配置mapper的扫描，找到所有的mapper.xml映射文件
   mapper-locations: classpath*:mapper/**/*Mapper.xml
   # 加载全局的配置文件
@@ -158,3 +159,10 @@ xss:
   excludes: /system/notice
   # 匹配链接
   urlPatterns: /system/*,/monitor/*,/tool/*
+
+# 高德地图配置
+tencent:
+  amap:
+    enable: true
+    key: ZZHBZ-ZGKWT-XE2XP-LVYER-IDG6Z-CKFZF
+

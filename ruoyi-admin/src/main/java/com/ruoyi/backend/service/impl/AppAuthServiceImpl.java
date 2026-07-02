@@ -11,9 +11,13 @@ import com.ruoyi.backend.service.IAppAuthService;
 import com.ruoyi.backend.service.IDistUserService;
 import com.ruoyi.backend.service.WeChatService;
 import com.ruoyi.common.exception.ServiceException;
+import org.springframework.dao.DuplicateKeyException;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.util.Random;
 
 @Slf4j
 @Service
@@ -23,6 +27,8 @@ public class AppAuthServiceImpl implements IAppAuthService {
     private final WeChatService weChatService;
     private final IDistUserService distUserService;
     private final AppTokenService appTokenService;
+    private final String CODE_PREFIX = "LC";
+    private final int CODE_LENGTH = 6;
 
     @Override
     public AppLoginVo login(AppLoginDTO dto) {
@@ -62,6 +68,7 @@ public class AppAuthServiceImpl implements IAppAuthService {
     }
 
     @Override
+    @Transactional(rollbackFor = Exception.class)
     public AppLoginVo register(AppRegisterDTO dto) {
         // 1. 校验手机号唯一
         long count = distUserService.count(
@@ -97,10 +104,8 @@ public class AppAuthServiceImpl implements IAppAuthService {
             }
         }
 
-        boolean saved = distUserService.save(distUser);
-        if (!saved) {
-            throw new ServiceException("注册失败");
-        }
+        // 保存用户（含推广码冲突重试）
+        saveWithRetry(distUser);
 
         // 4. 签发token
         AppLoginUser loginUser = new AppLoginUser();
@@ -115,4 +120,58 @@ public class AppAuthServiceImpl implements IAppAuthService {
         vo.setDistUser(distUser);
         return vo;
     }
+
+    /**
+     * 保存用户，推广码冲突时自动重试（最多3次）
+     */
+    private void saveWithRetry(DistUser distUser) {
+        boolean saved = false;
+        for (int i = 0; i < 3; i++) {
+            distUser.setPromotionCode(generatePromotionCode());
+            try {
+                saved = distUserService.save(distUser);
+                if (saved) {
+                    return;
+                }
+            } catch (DuplicateKeyException e) {
+                log.warn("推广码冲突，第{}次重试", i + 1);
+                if (i == 2) {
+                    throw new ServiceException("注册失败，请重试");
+                }
+            }
+        }
+        if (!saved) {
+            throw new ServiceException("注册失败");
+        }
+    }
+
+    public String generatePromotionCode() {
+        String code;
+        int retryCount = 0;
+        do {
+            // 生成随机6位字母数字
+            code = CODE_PREFIX + generateRandomCode();
+            retryCount++;
+            // 防止无限循环（虽然概率极低）
+            if (retryCount > 10) {
+                throw new ServiceException("生成推广码失败，请重试");
+            }
+        } while (distUserService.countByPromotionCode(code));
+        return code;
+    }
+
+    /**
+     * 生成指定长度的随机字母数字（大写）
+     */
+    private String generateRandomCode() {
+        String chars = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
+        StringBuilder sb = new StringBuilder();
+        Random random = new Random();
+        for (int i = 0; i < CODE_LENGTH; i++) {
+            int index = random.nextInt(chars.length());
+            sb.append(chars.charAt(index));
+        }
+        return sb.toString();
+    }
+
 }

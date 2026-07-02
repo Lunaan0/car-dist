@@ -10,7 +10,7 @@ import lombok.experimental.Accessors;
 
 /**
  * <p>
- * 鏂拌溅璁㈠崟绠椾环淇℃伅
+ * 新车订单算价信息
  * </p>
  *
  * @author author
@@ -25,60 +25,59 @@ public class CarOrderInfo implements Serializable {
     private static final long serialVersionUID = 1L;
 
     /**
-     * 鍏宠仈dist_order.id
+     * 关联dist_order.id
      */
     @TableId(value = "order_id", type = IdType.INPUT)
     private Long orderId;
 
     /**
-     * 瀹㈡埛濮撳悕
+     * 客户姓名
      */
     private String customerName;
 
     /**
-     * 瀹㈡埛鎵嬫満鍙?
+     * 客户手机号
      */
     private String customerPhone;
 
     /**
-     * 杞﹀瀷閰嶇疆鐗堟湰ID
+     * 车型配置版本ID
      */
     private Long variantId;
 
     /**
-     * 杞﹁締鍞环锛堝垎锛?
+     * 车辆售价（分）
      */
     private Long carPriceCents;
 
     /**
-     * 棣栦粯閲戦锛堝垎锛?
+     * 首付金额（分）
      */
     private Long downPaymentCents;
 
     /**
-     * 璐锋閲戦锛堝垎锛?
+     * 贷款金额（分）
      */
     private Long loanAmountCents;
 
     /**
-     * 鏈堜緵閲戦锛堝垎锛?
+     * 月供金额（分）
      */
     private Long monthlyPaymentCents;
 
     /**
-     * 钀藉湴鎬讳环锛堝垎锛?
+     * 落地总价（分）
      */
     private Long totalCents;
 
     /**
-     * 棣栦粯姣斾緥(%)
+     * 首付比例(%)
      */
     private Integer downPaymentRatio;
 
     /**
-     * 璐锋骞撮檺
+     * 贷款年限
      */
     private Integer loanYears;
-
 
 }

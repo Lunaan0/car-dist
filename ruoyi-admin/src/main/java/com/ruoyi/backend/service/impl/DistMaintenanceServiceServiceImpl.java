@@ -1,0 +1,81 @@
+package com.ruoyi.backend.service.impl;
+
+import java.util.Arrays;
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.metadata.IPage;
+import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
+import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
+import com.ruoyi.common.exception.ServiceException;
+import com.ruoyi.common.utils.SecurityUtils;
+import com.ruoyi.common.utils.StringUtils;
+import com.ruoyi.backend.entity.domain.DistMaintenanceService;
+import com.ruoyi.backend.entity.dto.DistMaintenanceServicePageDTO;
+import com.ruoyi.backend.mapper.DistMaintenanceServiceMapper;
+import com.ruoyi.backend.service.IDistMaintenanceServiceService;
+import org.springframework.stereotype.Service;
+
+@Service
+public class DistMaintenanceServiceServiceImpl extends ServiceImpl<DistMaintenanceServiceMapper, DistMaintenanceService> implements IDistMaintenanceServiceService {
+
+    @Override
+    public IPage<DistMaintenanceService> listPage(DistMaintenanceServicePageDTO pageDTO) {
+        Integer pageNum = pageDTO.getPageNum() != null ? pageDTO.getPageNum() : 1;
+        Integer pageSize = pageDTO.getPageSize() != null ? pageDTO.getPageSize() : 10;
+        Page<DistMaintenanceService> page = new Page<>(pageNum, pageSize);
+
+        LambdaQueryWrapper<DistMaintenanceService> queryWrapper = new LambdaQueryWrapper<>();
+        queryWrapper.eq(DistMaintenanceService::getDelFlag, "0");
+        queryWrapper.like(StringUtils.isNotEmpty(pageDTO.getServiceName()), DistMaintenanceService::getServiceName, pageDTO.getServiceName());
+        queryWrapper.eq(StringUtils.isNotEmpty(pageDTO.getStatus()), DistMaintenanceService::getStatus, pageDTO.getStatus());
+        queryWrapper.orderByAsc(DistMaintenanceService::getSortOrder);
+        queryWrapper.orderByDesc(DistMaintenanceService::getCreateTime);
+        return page(page, queryWrapper);
+    }
+
+    @Override
+    public void addDistMaintenanceService(DistMaintenanceService distMaintenanceService) {
+        if (!checkServiceNameUnique(distMaintenanceService)) {
+            throw new ServiceException("新增服务项'" + distMaintenanceService.getServiceName() + "'失败，服务名称已存在");
+        }
+        distMaintenanceService.setCreateBy(SecurityUtils.getUsername());
+        distMaintenanceService.setDelFlag("0");
+        if (StringUtils.isEmpty(distMaintenanceService.getStatus())) {
+            distMaintenanceService.setStatus("0");
+        }
+        boolean success = save(distMaintenanceService);
+        if (!success) {
+            throw new ServiceException("新增服务项失败");
+        }
+    }
+
+    @Override
+    public void editDistMaintenanceService(DistMaintenanceService distMaintenanceService) {
+        if (!checkServiceNameUnique(distMaintenanceService)) {
+            throw new ServiceException("修改服务项'" + distMaintenanceService.getServiceName() + "'失败，服务名称已存在");
+        }
+        distMaintenanceService.setUpdateBy(SecurityUtils.getUsername());
+        boolean success = updateById(distMaintenanceService);
+        if (!success) {
+            throw new ServiceException("修改服务项失败");
+        }
+    }
+
+    @Override
+    public void removeDistMaintenanceService(Long[] ids) {
+        for (Long id : ids) {
+            DistMaintenanceService entity = new DistMaintenanceService();
+            entity.setId(id);
+            entity.setDelFlag("1");
+            updateById(entity);
+        }
+    }
+
+    private boolean checkServiceNameUnique(DistMaintenanceService distMaintenanceService) {
+        Long id = StringUtils.isNull(distMaintenanceService.getId()) ? -1L : distMaintenanceService.getId();
+        DistMaintenanceService info = getOne(new LambdaQueryWrapper<DistMaintenanceService>()
+            .eq(DistMaintenanceService::getServiceName, distMaintenanceService.getServiceName())
+            .eq(DistMaintenanceService::getDelFlag, "0")
+            .ne(DistMaintenanceService::getId, id));
+        return StringUtils.isNull(info);
+    }
+}

@@ -1,0 +1,130 @@
+package com.ruoyi.backend.entity.domain;
+
+import java.math.BigDecimal;
+import com.baomidou.mybatisplus.annotation.TableName;
+import com.baomidou.mybatisplus.annotation.IdType;
+import com.baomidou.mybatisplus.annotation.TableId;
+import java.time.LocalDateTime;
+import java.io.Serializable;
+
+import com.ruoyi.common.core.domain.BaseEntity;
+import lombok.Data;
+import lombok.EqualsAndHashCode;
+import lombok.experimental.Accessors;
+
+/**
+ * <p>
+ * 充电站表
+ * </p>
+ *
+ * @author author
+ * @since 2026-07-01
+ */
+@Data
+@EqualsAndHashCode(callSuper = false)
+@Accessors(chain = true)
+@TableName("dist_charging_station")
+public class DistChargingStation extends BaseEntity {
+
+
+    /**
+     * 充电站ID
+     */
+    @TableId(value = "id", type = IdType.AUTO)
+    private Long id;
+
+    /**
+     * 站点名称，如：开迈斯超充站
+     */
+    private String stationName;
+
+    /**
+     * 站点编号，如：CP-20231205-001
+     */
+    private String stationCode;
+
+    /**
+     * 运营类型：0自营 1加盟 2第三方
+     */
+    private Boolean operatorType;
+
+    /**
+     * 省
+     */
+    private String province;
+
+    /**
+     * 市
+     */
+    private String city;
+
+    /**
+     * 区/县
+     */
+    private String district;
+
+    /**
+     * 详细地址
+     */
+    private String address;
+
+    /**
+     * 经度
+     */
+    private BigDecimal longitude;
+
+    /**
+     * 纬度
+     */
+    private BigDecimal latitude;
+
+    /**
+     * 营业时间
+     */
+    private String businessHours;
+
+    /**
+     * 站点图片
+     */
+    private String imageUrl;
+
+    /**
+     * 评分，如4.8
+     */
+    private BigDecimal rating;
+
+    /**
+     * 总桩数
+     */
+    private Integer totalPiles;
+
+    /**
+     * 可用桩数
+     */
+    private Integer availablePiles;
+
+    /**
+     * 服务费（元/度）
+     */
+    private BigDecimal serviceFee;
+
+    /**
+     * 电费（元/度）
+     */
+    private BigDecimal electricityFee;
+
+    /**
+     * 停车费（元/小时）
+     */
+    private BigDecimal parkingFee;
+
+    /**
+     * 标签，如：超快充,免停车费
+     */
+    private String tags;
+
+    /**
+     * 状态：0正常 1停用
+     */
+    private String status;
+}

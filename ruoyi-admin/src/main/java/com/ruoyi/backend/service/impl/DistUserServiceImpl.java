@@ -87,6 +87,15 @@ public class DistUserServiceImpl extends ServiceImpl<DistUserMapper, DistUser> i
         return chain;
     }
 
+
+    /*
+    * 这里是统计这个字段的相同的数量
+     */
+    @Override
+    public boolean countByPromotionCode(String code) {
+        return count(new LambdaQueryWrapper<DistUser>().eq(DistUser::getPromotionCode, code)) > 0;
+    }
+
     private boolean checkPhoneUnique(DistUser distUser) {
         Long id = distUser.getId() != null ? distUser.getId() : -1L;
         return !exists(new LambdaQueryWrapper<DistUser>()

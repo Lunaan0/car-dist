@@ -1,0 +1,42 @@
+package com.ruoyi.backend.entity.vo;
+
+import lombok.Data;
+
+import java.math.BigDecimal;
+
+/**
+ * 桩列表单项 VO
+ */
+@Data
+public class PileItemVo {
+
+    /** 充电桩ID */
+    private Long pileId;
+
+    /** 桩编号，如：01号桩 */
+    private String pileNo;
+
+    /** 桩名称，如：01号桩 */
+    private String pileName;
+
+    /** 电流类型：0直流 1交流 */
+    private Integer currentType;
+    private Integer chargeType;
+    private String chargeTypeText;
+
+    /** 电流类型文案，如：国标直流 */
+    private String currentTypeText;
+    private String interfaceType;
+
+    /** 功率（kW），如：120 */
+    private BigDecimal powerKw;
+
+    /** 状态：0可用 1占用中 2故障 3维修中 */
+    private Integer status;
+
+    /** 状态文案：可用/占用/故障/维修中 */
+    private String statusText;
+
+    /** 状态颜色：green/orange/red/gray（前端可直接用） */
+    private String statusColor;
+}

@@ -19,4 +19,6 @@ public interface IDistUserService extends IService<DistUser> {
     List<DistUser> getSubordinates(Long userId);
 
     List<DistUser> traceUpline(Long userId);
+
+    boolean countByPromotionCode(String code);
 }

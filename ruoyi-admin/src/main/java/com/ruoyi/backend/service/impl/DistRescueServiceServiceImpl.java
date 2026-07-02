@@ -1,0 +1,84 @@
+package com.ruoyi.backend.service.impl;
+
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.metadata.IPage;
+import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
+import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
+import com.ruoyi.common.exception.ServiceException;
+import com.ruoyi.common.utils.SecurityUtils;
+import com.ruoyi.common.utils.StringUtils;
+import com.ruoyi.backend.entity.domain.DistRescueService;
+import com.ruoyi.backend.mapper.DistRescueServiceMapper;
+import com.ruoyi.backend.service.IDistRescueServiceService;
+import org.springframework.stereotype.Service;
+
+import java.util.Arrays;
+import java.util.List;
+
+@Service
+public class DistRescueServiceServiceImpl extends ServiceImpl<DistRescueServiceMapper, DistRescueService> implements IDistRescueServiceService {
+
+    @Override
+    public IPage<DistRescueService> listPage(Integer pageNum, Integer pageSize, String serviceName, String status) {
+        Page<DistRescueService> page = new Page<>(pageNum != null ? pageNum : 1, pageSize != null ? pageSize : 10);
+        LambdaQueryWrapper<DistRescueService> wrapper = new LambdaQueryWrapper<>();
+        wrapper.like(StringUtils.isNotEmpty(serviceName), DistRescueService::getServiceName, serviceName);
+        wrapper.eq(StringUtils.isNotEmpty(status), DistRescueService::getStatus, status);
+        wrapper.orderByAsc(DistRescueService::getSortOrder);
+        wrapper.orderByDesc(DistRescueService::getCreateTime);
+        return page(page, wrapper);
+    }
+
+    @Override
+    public List<DistRescueService> listAll(String serviceName, String status) {
+        LambdaQueryWrapper<DistRescueService> wrapper = new LambdaQueryWrapper<>();
+        wrapper.like(StringUtils.isNotEmpty(serviceName), DistRescueService::getServiceName, serviceName);
+        wrapper.eq(StringUtils.isNotEmpty(status), DistRescueService::getStatus, status);
+        wrapper.orderByAsc(DistRescueService::getSortOrder);
+        return list(wrapper);
+    }
+
+    @Override
+    public DistRescueService getByServiceName(String serviceName) {
+        return getOne(new LambdaQueryWrapper<DistRescueService>()
+                .eq(DistRescueService::getServiceName, serviceName));
+    }
+
+    @Override
+    public void addService(DistRescueService entity) {
+        checkNameUnique(entity);
+        entity.setCreateBy(SecurityUtils.getUsername());
+        if (StringUtils.isEmpty(entity.getStatus())) {
+            entity.setStatus("0");
+        }
+        if (!save(entity)) {
+            throw new ServiceException("新增救援服务失败");
+        }
+    }
+
+    @Override
+    public void editService(DistRescueService entity) {
+        checkNameUnique(entity);
+        entity.setUpdateBy(SecurityUtils.getUsername());
+        if (!updateById(entity)) {
+            throw new ServiceException("修改救援服务失败");
+        }
+    }
+
+    @Override
+    public void removeService(Long[] ids) {
+        if (!removeByIds(Arrays.asList(ids))) {
+            throw new ServiceException("删除救援服务失败");
+        }
+    }
+
+    private void checkNameUnique(DistRescueService entity) {
+        Long id = StringUtils.isNull(entity.getId()) ? -1L : entity.getId();
+        DistRescueService exist = getOne(new LambdaQueryWrapper<DistRescueService>()
+                .eq(DistRescueService::getServiceName, entity.getServiceName())
+                .ne(DistRescueService::getId, id));
+        if (StringUtils.isNotNull(exist)) {
+            throw new ServiceException("救援服务名称'" + entity.getServiceName() + "'已存在");
+        }
+    }
+}
