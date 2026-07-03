@@ -14,23 +14,32 @@ import java.util.List;
 import java.util.Map;
 
 @Service
-public class DistAgentSnapshotServiceImpl extends ServiceImpl<DistAgentSnapshotMapper, DistAgentSnapshot> implements IDistAgentSnapshotService {
+public class DistAgentSnapshotServiceImpl extends ServiceImpl<DistAgentSnapshotMapper, DistAgentSnapshot>
+    implements IDistAgentSnapshotService {
 
     @Override
     public void createSnapshot(Long orderId, Long customerUserId, List<DistUser> chain) {
+        if (orderId == null) {
+            throw new ServiceException("订单ID不能为空");
+        }
+        if (customerUserId == null) {
+            throw new ServiceException("客户用户ID不能为空");
+        }
+
         DistAgentSnapshot snapshot = new DistAgentSnapshot();
         snapshot.setOrderId(orderId);
         snapshot.setCustomerUserId(customerUserId);
 
         List<Map<String, Object>> chainList = new ArrayList<>();
-        for (DistUser user : chain) {
-            Map<String, Object> node = new LinkedHashMap<>();
-            node.put("level", user.getLevel());
-            node.put("userId", user.getId());
-            node.put("role", user.getRoleType());
-            chainList.add(node);
+        if (chain != null) {
+            for (DistUser user : chain) {
+                Map<String, Object> node = new LinkedHashMap<>();
+                node.put("level", user.getLevel());
+                node.put("userId", user.getId());
+                node.put("role", user.getRoleType());
+                chainList.add(node);
+            }
         }
-        // 简单 JSON 序列化（无第三方依赖）
         snapshot.setChainOfSix(toJson(chainList));
 
         if (!save(snapshot)) {
@@ -41,7 +50,9 @@ public class DistAgentSnapshotServiceImpl extends ServiceImpl<DistAgentSnapshotM
     private String toJson(List<Map<String, Object>> chainList) {
         StringBuilder sb = new StringBuilder("[");
         for (int i = 0; i < chainList.size(); i++) {
-            if (i > 0) sb.append(",");
+            if (i > 0) {
+                sb.append(",");
+            }
             Map<String, Object> node = chainList.get(i);
             sb.append("{");
             sb.append("\"level\":").append(node.get("level")).append(",");

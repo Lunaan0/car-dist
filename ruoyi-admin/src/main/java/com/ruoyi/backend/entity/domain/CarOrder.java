@@ -17,13 +17,14 @@ import lombok.experimental.Accessors;
  * </p>
  *
  * @author author
- * @since 2026-07-01
+ * @since 2026-07-03
  */
 @Data
 @EqualsAndHashCode(callSuper = false)
 @Accessors(chain = true)
-@TableName("dist_order")
-public class DistOrder extends BaseEntity {
+@TableName("car_order")
+public class CarOrder extends BaseEntity {
+
 
     /**
      * 订单ID
@@ -62,9 +63,34 @@ public class DistOrder extends BaseEntity {
     private String orderType;
 
     /**
+     * 付款方式：full-全款, loan-贷款
+     */
+    private String paymentType;
+
+    /**
      * 订单状态：pending-待处理, processing-处理中, completed-已完成, cancelled-已取消
      */
     private String orderStatus;
+
+    /**
+     * 确认下单成功时间
+     */
+    private LocalDateTime orderPaidTime;
+
+    /**
+     * 提车完成时间
+     */
+    private LocalDateTime deliveredTime;
+
+    /**
+     * 结清贷款时间
+     */
+    private LocalDateTime clearLoanTime;
+
+    /**
+     * 订单取消时间
+     */
+    private LocalDateTime cancelledTime;
 
     /**
      * 佣金结算状态：unsettled-未结算, settled-已结算

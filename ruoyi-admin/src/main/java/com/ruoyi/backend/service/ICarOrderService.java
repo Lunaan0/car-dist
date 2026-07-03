@@ -1,6 +1,6 @@
 package com.ruoyi.backend.service;
 
-import com.ruoyi.backend.entity.domain.DistOrder;
+import com.ruoyi.backend.entity.domain.CarOrder;
 import com.baomidou.mybatisplus.extension.service.IService;
 
 /**
@@ -11,6 +11,6 @@ import com.baomidou.mybatisplus.extension.service.IService;
  * @author author
  * @since 2026-07-01
  */
-public interface IDistOrderService extends IService<DistOrder> {
+public interface ICarOrderService extends IService<CarOrder> {
 
 }

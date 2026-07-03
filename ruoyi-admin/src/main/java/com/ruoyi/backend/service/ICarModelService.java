@@ -2,6 +2,7 @@ package com.ruoyi.backend.service;
 
 import com.baomidou.mybatisplus.extension.service.IService;
 import com.ruoyi.backend.entity.domain.CarModel;
+import com.ruoyi.backend.entity.vo.CarModelDetailVo;
 import com.ruoyi.backend.entity.vo.CarModelVo;
 
 import java.util.List;
@@ -16,7 +17,9 @@ import java.util.List;
  */
 public interface ICarModelService extends IService<CarModel> {
 
-    CarModelVo getInfoById(Long id);
+    CarModelDetailVo getInfoById(Long id);
 
     List<CarModelVo> getList(Integer statusCode);
+
+
 }

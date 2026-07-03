@@ -1,12 +1,13 @@
 package com.ruoyi.backend.entity.vo;
 
 import lombok.Data;
+
 import java.time.LocalDateTime;
 
 @Data
 public class OrderDetailVo
 {
-    // ===== DistOrder fields =====
+    // ===== CarOrder fields =====
     private Long id;
     private String orderNo;
     private Long userId;
@@ -16,6 +17,7 @@ public class OrderDetailVo
     private Long referrerUserId;
     private Long storeId;
     private String orderType;
+    private String paymentType;
     private String orderStatus;
     private String commissionStatus;
     private Long serviceFee;

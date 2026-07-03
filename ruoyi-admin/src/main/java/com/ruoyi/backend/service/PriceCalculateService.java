@@ -9,9 +9,14 @@ import com.ruoyi.backend.entity.vo.CalculatePriceVo;
  */
 public interface PriceCalculateService {
     /**
-     * 智能算价
-     * @return 首付、月供、落地价等
+     * 贷款口径算价
      */
     CalculatePriceVo calculate(CalculatePriceDto priceDto);
 
+    /**
+     * 全款口径算价
+     */
+    CalculatePriceVo calculateFullPayment(Long variantId);
+
+    Long getMinMonthlyPaymentCents(Long totalPrice);
 }

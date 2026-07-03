@@ -1,22 +1,23 @@
 package com.ruoyi.backend.controller;
 
-
-import com.ruoyi.common.core.domain.Result;
 import com.ruoyi.backend.entity.dto.CalculatePriceDto;
 import com.ruoyi.backend.entity.vo.CalculatePriceVo;
+import com.ruoyi.backend.entity.vo.CarModelDetailVo;
 import com.ruoyi.backend.entity.vo.CarModelVo;
 import com.ruoyi.backend.service.ICarModelService;
 import com.ruoyi.backend.service.PriceCalculateService;
+import com.ruoyi.common.core.domain.Result;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.util.CollectionUtils;
 import org.springframework.web.bind.annotation.*;
+
 import java.util.Collections;
 import java.util.List;
 
 /**
  * <p>
- * 车型主数据 前端控制器
+ * 车型主数据前端控制器
  * </p>
  *
  * @author author
@@ -29,6 +30,7 @@ public class CarModelController {
 
     private final ICarModelService carModelService;
     private final PriceCalculateService priceCalculateService;
+
     @PostMapping("/calculatePrice")
     public Result<CalculatePriceVo> calculatePrice(@RequestBody @Valid CalculatePriceDto dto) {
         CalculatePriceVo vo = priceCalculateService.calculate(dto);
@@ -36,9 +38,8 @@ public class CarModelController {
     }
 
     @GetMapping("/{id}")
-//    @PreAuthorize("@ss.hasPermi('brand:query')")
-    public Result<CarModelVo> getInfoById(@PathVariable("id") Long id){
-        CarModelVo vo = carModelService.getInfoById(id);
+    public Result<CarModelDetailVo> getInfoById(@PathVariable("id") Long id){
+        CarModelDetailVo vo = carModelService.getInfoById(id);
         if(vo == null){
             return Result.error("未找到该数据");
         }
@@ -46,7 +47,6 @@ public class CarModelController {
     }
 
     @GetMapping("/list")
-//    @PreAuthorize("@ss.hasPermi('brand:list')")   // 或你模块对应的权限标识
     public Result<List<CarModelVo>> getList(@RequestParam(required = false) Integer statusCode){
         List<CarModelVo> list = carModelService.getList(statusCode);
         if(CollectionUtils.isEmpty(list)){
@@ -54,7 +54,4 @@ public class CarModelController {
         }
         return Result.success(list);
     }
-
-
-
 }

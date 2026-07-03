@@ -5,8 +5,6 @@ import com.baomidou.mybatisplus.annotation.IdType;
 import com.baomidou.mybatisplus.annotation.TableId;
 import java.time.LocalDateTime;
 import java.io.Serializable;
-
-import com.ruoyi.common.core.domain.BaseEntity;
 import lombok.Data;
 import lombok.EqualsAndHashCode;
 import lombok.experimental.Accessors;
@@ -17,13 +15,16 @@ import lombok.experimental.Accessors;
  * </p>
  *
  * @author author
- * @since 2026-06-30
+ * @since 2026-07-03
  */
 @Data
 @EqualsAndHashCode(callSuper = false)
 @Accessors(chain = true)
 @TableName("dist_store")
-public class DistStore extends BaseEntity {
+public class DistStore implements Serializable {
+
+    private static final long serialVersionUID = 1L;
+
     /**
      * 门店ID
      */
@@ -39,6 +40,16 @@ public class DistStore extends BaseEntity {
      * 对应dist_user.id（门店管理员账号）
      */
     private Long userId;
+
+    /**
+     * 推荐该门店的用户ID
+     */
+    private Long referrerUserId;
+
+    /**
+     * 关联推门店记录ID
+     */
+    private Long referralRecordId;
 
     /**
      * 省代用户ID
@@ -61,7 +72,54 @@ public class DistStore extends BaseEntity {
     private String location;
 
     /**
+     * 合同状态 unsigned/pending/signed/cancelled
+     */
+    private String contractStatus;
+
+    /**
+     * 门店合作合同编号
+     */
+    private String contractNo;
+
+    /**
+     * 门店合作合同地址
+     */
+    private String contractUrl;
+
+    /**
+     * 门店签约成功时间
+     */
+    private LocalDateTime signedTime;
+
+    /**
      * 状态（0正常 1停用）
      */
     private String status;
+
+    /**
+     * 创建者
+     */
+    private String createBy;
+
+    /**
+     * 创建时间
+     */
+    private LocalDateTime createTime;
+
+    /**
+     * 更新者
+     */
+    private String updateBy;
+
+    /**
+     * 更新时间
+     */
+    private LocalDateTime updateTime;
+
+    /**
+     * 备注
+     */
+    private String remark;
+
+
 }

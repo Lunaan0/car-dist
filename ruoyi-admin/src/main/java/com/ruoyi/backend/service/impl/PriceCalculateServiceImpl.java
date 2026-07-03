@@ -3,24 +3,21 @@ package com.ruoyi.backend.service.impl;
 import com.ruoyi.backend.entity.domain.CarVariant;
 import com.ruoyi.backend.entity.dto.CalculatePriceDto;
 import com.ruoyi.backend.entity.vo.CalculatePriceVo;
+import com.ruoyi.backend.mapper.CarVariantMapper;
 import com.ruoyi.backend.service.PriceCalculateService;
 import com.ruoyi.common.exception.ServiceException;
-import com.ruoyi.backend.mapper.CarVariantMapper;
 import lombok.RequiredArgsConstructor;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
 import java.math.BigDecimal;
-
-
+import java.math.RoundingMode;
 
 @Service
 @RequiredArgsConstructor
 public class PriceCalculateServiceImpl implements PriceCalculateService {
 
     private final CarVariantMapper carVariantMapper;
-
-    // ==================== 全局算价参数（从 yml 读取） ====================
 
     @Value("${car.tax-rate:0.10}")
     private double taxRate;
@@ -36,70 +33,116 @@ public class PriceCalculateServiceImpl implements PriceCalculateService {
 
     @Override
     public CalculatePriceVo calculate(CalculatePriceDto request) {
+        CarVariant variant = getVariant(request.getVariantId());
+        long carPrice = variant.getPriceCents();
+        int downPaymentRatio = request.getDownPaymentRatio();
+        int loanYears = request.getLoanYears();
 
-        // 1. 根据 variantId 查配置版本，拿到车价
-        CarVariant variant = carVariantMapper.selectById(request.getVariantId());
+        long downPayment = percentOf(carPrice, downPaymentRatio);
+        long loanAmount = carPrice - downPayment;
+        long monthlyPayment = calculateMonthlyPayment(loanAmount, loanYears, defaultLoanRate);
+        long totalInterest = monthlyPayment * loanYears * 12L - loanAmount;
+        long tax = calculateTax(carPrice);
+        long insurance = calculateInsurance(carPrice);
+        long totalLanding = downPayment + tax + insurance + licenseFeeCents;
+
+        return buildResponse(variant, downPaymentRatio, loanYears, carPrice, downPayment, loanAmount,
+            monthlyPayment, totalInterest, tax, insurance, totalLanding);
+    }
+
+    @Override
+    public CalculatePriceVo calculateFullPayment(Long variantId) {
+        CarVariant variant = getVariant(variantId);
+        long carPrice = variant.getPriceCents();
+        int downPaymentRatio = 100;
+        int loanYears = 0;
+        long downPayment = carPrice;
+        long loanAmount = 0L;
+        long monthlyPayment = 0L;
+        long totalInterest = 0L;
+        long tax = calculateTax(carPrice);
+        long insurance = calculateInsurance(carPrice);
+        long totalLanding = downPayment + tax + insurance + licenseFeeCents;
+
+        return buildResponse(variant, downPaymentRatio, loanYears, carPrice, downPayment, loanAmount,
+            monthlyPayment, totalInterest, tax, insurance, totalLanding);
+    }
+
+    @Override
+    public Long getMinMonthlyPaymentCents(Long carPrice) {
+        long downPayment = percentOf(carPrice, 40);
+        long loanAmount = carPrice - downPayment;
+        return calculateMonthlyPayment(loanAmount, 4, defaultLoanRate);
+    }
+
+    private CarVariant getVariant(Long variantId) {
+        CarVariant variant = carVariantMapper.selectById(variantId);
         if (variant == null) {
             throw new ServiceException("未找到该配置版本");
         }
-        long carPrice = variant.getPriceCents();               // 车价（分）
-        double ratio = request.getDownPaymentRatio() / 100.0;  // 首付比例
-        int years = request.getLoanYears();                    // 年限
-        double rate = defaultLoanRate;                         // 年利率（%）
+        return variant;
+    }
 
-        // 2. 计算首付
-        long downPayment = BigDecimal.valueOf(carPrice)
-                .multiply(BigDecimal.valueOf(ratio))
-                .setScale(0, BigDecimal.ROUND_HALF_UP)
-                .longValue();
+    private long percentOf(long base, int percent) {
+        return BigDecimal.valueOf(base)
+            .multiply(BigDecimal.valueOf(percent).divide(BigDecimal.valueOf(100), 6, RoundingMode.HALF_UP))
+            .setScale(0, RoundingMode.HALF_UP)
+            .longValue();
+    }
 
-        long loanAmount = carPrice - downPayment;
-
-        // 3. 等额本息算月供和利息
-        double monthlyRate = rate / 100.0 / 12.0;
-        int months = years * 12;
-        long monthlyPayment;
-        long totalInterest;
-
-        if (monthlyRate == 0) {
-            // 免息
-            monthlyPayment = loanAmount / months;
-            totalInterest = 0L;
-        } else {
-            double pow = Math.pow(1 + monthlyRate, months);
-            double mp = loanAmount * (monthlyRate * pow) / (pow - 1);
-            monthlyPayment = BigDecimal.valueOf(mp).setScale(0, BigDecimal.ROUND_HALF_UP).longValue();
-            totalInterest = monthlyPayment * months - loanAmount;
+    private long calculateMonthlyPayment(long loanAmount, int loanYears, double annualRate) {
+        if (loanAmount <= 0 || loanYears <= 0) {
+            return 0L;
         }
-
-        // 4. 购置税（含增值税换算）：车价 / 1.13 × 税率
-        long tax = BigDecimal.valueOf(carPrice)
-                .divide(BigDecimal.valueOf(1.13), 0, BigDecimal.ROUND_HALF_UP)
-                .multiply(BigDecimal.valueOf(taxRate))
-                .setScale(0, BigDecimal.ROUND_HALF_UP)
+        double monthlyRate = annualRate / 100.0 / 12.0;
+        int months = loanYears * 12;
+        if (monthlyRate == 0) {
+            return BigDecimal.valueOf(loanAmount)
+                .divide(BigDecimal.valueOf(months), 0, RoundingMode.HALF_UP)
                 .longValue();
+        }
+        double pow = Math.pow(1 + monthlyRate, months);
+        double amount = loanAmount * (monthlyRate * pow) / (pow - 1);
+        return BigDecimal.valueOf(amount).setScale(0, RoundingMode.HALF_UP).longValue();
+    }
 
-        // 5. 保险
-        long insurance = BigDecimal.valueOf(carPrice)
-                .multiply(BigDecimal.valueOf(insuranceRate))
-                .setScale(0, BigDecimal.ROUND_HALF_UP)
-                .longValue();
+    private long calculateTax(long carPrice) {
+        return BigDecimal.valueOf(carPrice)
+            .divide(BigDecimal.valueOf(1.13), 0, RoundingMode.HALF_UP)
+            .multiply(BigDecimal.valueOf(taxRate))
+            .setScale(0, RoundingMode.HALF_UP)
+            .longValue();
+    }
 
-        // 6. 落地总价 = 首付 + 贷款总额 + 利息 + 税 + 保险 + 上牌
-        long totalLanding = downPayment + tax + insurance + licenseFeeCents;
+    private long calculateInsurance(long carPrice) {
+        return BigDecimal.valueOf(carPrice)
+            .multiply(BigDecimal.valueOf(insuranceRate))
+            .setScale(0, RoundingMode.HALF_UP)
+            .longValue();
+    }
 
-        // 7. 组装返回
+    private CalculatePriceVo buildResponse(CarVariant variant,
+                                           int downPaymentRatio,
+                                           int loanYears,
+                                           long carPrice,
+                                           long downPayment,
+                                           long loanAmount,
+                                           long monthlyPayment,
+                                           long totalInterest,
+                                           long tax,
+                                           long insurance,
+                                           long totalLanding) {
         CalculatePriceVo resp = new CalculatePriceVo();
         resp.setVariantName(variant.getName());
         resp.setCarPriceCents(carPrice);
         resp.setCarPriceDisplay(CalculatePriceVo.toWan(carPrice) + "万");
-        resp.setDownPaymentRatio(request.getDownPaymentRatio());
-        resp.setLoanYears(years);
+        resp.setDownPaymentRatio(downPaymentRatio);
+        resp.setLoanYears(loanYears);
         resp.setDownPaymentCents(downPayment);
         resp.setDownPaymentDisplay(CalculatePriceVo.toWan(downPayment) + "万");
         resp.setLoanAmountCents(loanAmount);
         resp.setLoanAmountDisplay(CalculatePriceVo.toWan(loanAmount) + "万");
-        resp.setLoanRate(rate);
+        resp.setLoanRate(defaultLoanRate);
         resp.setMonthlyPaymentCents(monthlyPayment);
         resp.setMonthlyPaymentDisplay(CalculatePriceVo.toYuan(monthlyPayment) + "元");
         resp.setTotalInterestCents(totalInterest);

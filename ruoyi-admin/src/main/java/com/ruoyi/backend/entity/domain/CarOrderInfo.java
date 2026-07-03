@@ -2,8 +2,12 @@ package com.ruoyi.backend.entity.domain;
 
 import com.baomidou.mybatisplus.annotation.TableName;
 import com.baomidou.mybatisplus.annotation.IdType;
+import java.time.LocalDate;
 import com.baomidou.mybatisplus.annotation.TableId;
 import java.io.Serializable;
+import java.util.Date;
+
+import com.ruoyi.backend.enums.CarOrderCurrentStep;
 import lombok.Data;
 import lombok.EqualsAndHashCode;
 import lombok.experimental.Accessors;
@@ -14,7 +18,7 @@ import lombok.experimental.Accessors;
  * </p>
  *
  * @author author
- * @since 2026-07-01
+ * @since 2026-07-03
  */
 @Data
 @EqualsAndHashCode(callSuper = false)
@@ -27,7 +31,7 @@ public class CarOrderInfo implements Serializable {
     /**
      * 关联dist_order.id
      */
-    @TableId(value = "order_id", type = IdType.INPUT)
+    @TableId(value = "order_id", type = IdType.AUTO)
     private Long orderId;
 
     /**
@@ -80,4 +84,43 @@ public class CarOrderInfo implements Serializable {
      */
     private Integer loanYears;
 
+    /**
+     * 当前所在步骤(0=在线下单,1=资料审核,2=金融办理,3=保险录入,4=上牌审核,5=放款审批,6=车辆整备,7=到店验车,8=尾款结算,9=提车归档)
+     */
+    private CarOrderCurrentStep currentStep;
+
+    /**
+     * 预计还需完成天数
+     */
+    private Integer estimatedFinishDays;
+
+    /**
+     * 当前跟进人ID(dist_user.id)
+     */
+    private Long followerId;
+
+    /**
+     * 当前跟进人姓名
+     */
+    private String followerName;
+
+    /**
+     * 下次月供还款日期(如2026-06-28),全款购车则为NULL
+     */
+    private LocalDate nextPaymentDate;
+
+    /**
+     * 保养剩余公里数(如320),NULL或0表示无需提示
+     */
+    private Integer maintenanceRemainingKm;
+
+    /**
+     * 车险剩余天数(如28),负数表示已过期,NULL表示未录入
+     */
+    private Integer insuranceExpireDays;
+
+    /**
+     * 创建时间
+     */
+    private Date createTime;
 }

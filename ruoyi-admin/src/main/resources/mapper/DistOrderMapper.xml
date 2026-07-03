@@ -2,7 +2,7 @@
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="com.ruoyi.backend.mapper.DistOrderMapper">
 
-    <select id="selectPageWithCustomer" resultType="com.ruoyi.backend.entity.domain.DistOrder">
+    <select id="selectPageWithCustomer" resultType="com.ruoyi.backend.entity.domain.CarOrder">
         SELECT o.*
         FROM dist_order o
         LEFT JOIN car_order_info i ON i.order_id = o.id

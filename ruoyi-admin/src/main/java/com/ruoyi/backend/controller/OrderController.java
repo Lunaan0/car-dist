@@ -1,7 +1,7 @@
 package com.ruoyi.backend.controller;
 
 import com.baomidou.mybatisplus.core.metadata.IPage;
-import com.ruoyi.backend.entity.domain.DistOrder;
+import com.ruoyi.backend.entity.domain.CarOrder;
 import com.ruoyi.backend.entity.dto.CreateOrderDTO;
 import com.ruoyi.backend.entity.dto.OrderPageDTO;
 import com.ruoyi.backend.entity.vo.OrderDetailVo;
@@ -27,16 +27,15 @@ public class OrderController
 
     @Log(title = "新车订单", businessType = BusinessType.INSERT)
     @PostMapping("/create")
-    public Result<DistOrder> create(@Validated @RequestBody CreateOrderDTO dto)
-    {
-        DistOrder order = orderService.createOrder(dto);
+    public Result<CarOrder> create(@Validated @RequestBody CreateOrderDTO dto) {
+        CarOrder order = orderService.createOrder(dto);
         return Result.success(order);
     }
 
     @PostMapping("/list")
-    public Result<IPage<DistOrder>> list(@RequestBody OrderPageDTO pageDTO)
+    public Result<IPage<CarOrder>> list(@RequestBody OrderPageDTO pageDTO)
     {
-        IPage<DistOrder> result = orderService.listPage(pageDTO);
+        IPage<CarOrder> result = orderService.listPage(pageDTO);
         return Result.success(result);
     }
 

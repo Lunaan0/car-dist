@@ -1,0 +1,139 @@
+package com.ruoyi.backend.entity.domain;
+
+import com.baomidou.mybatisplus.annotation.TableName;
+import com.baomidou.mybatisplus.annotation.IdType;
+import java.time.LocalDateTime;
+import com.baomidou.mybatisplus.annotation.TableId;
+import java.io.Serializable;
+
+import com.ruoyi.common.core.domain.BaseEntity;
+import lombok.Data;
+import lombok.EqualsAndHashCode;
+import lombok.experimental.Accessors;
+
+/**
+ * <p>
+ * 用户推广角色身份表
+ * </p>
+ *
+ * @author author
+ * @since 2026-07-03
+ */
+@Data
+@EqualsAndHashCode(callSuper = false)
+@Accessors(chain = true)
+@TableName("dist_user_role")
+public class DistUserRole extends BaseEntity {
+
+    /**
+     * 用户ID(dist_user.id)
+     */
+    @TableId(value = "user_id", type = IdType.AUTO)
+    private Long userId;
+
+    /**
+     * 是否品牌分销商(0否1是)
+     */
+    private Integer isDistributor;
+
+    /**
+     * 品牌分销商状态 inactive/pending/effective/frozen/expired
+     */
+    private String distributorStatus;
+
+    /**
+     * 品牌分销商申请时间
+     */
+    private LocalDateTime distributorApplyTime;
+
+    /**
+     * 品牌分销商生效时间
+     */
+    private LocalDateTime distributorEffectiveAt;
+
+    /**
+     * 品牌分销商失效时间
+     */
+    private LocalDateTime distributorExpireAt;
+
+    /**
+     * 专属推广码
+     */
+    private String referrerCode;
+
+    /**
+     * 激活时间
+     */
+    private LocalDateTime activatedAt;
+
+    /**
+     * 车主类型
+     */
+    private String ownerType;
+
+    /**
+     * 是否营销主管(0否1是)
+     */
+    private Integer isMarketingMgr;
+
+    /**
+     * 主管状态(not_started/applied/approved/effective)
+     */
+    private String mgrStatus;
+
+    /**
+     * 营销主管申请时间
+     */
+    private LocalDateTime mgrApplyTime;
+
+    /**
+     * 营销主管审核通过时间
+     */
+    private LocalDateTime mgrApprovedAt;
+
+    /**
+     * 营销主管审核人ID
+     */
+    private Long mgrApproverId;
+
+    /**
+     * 营销主管驳回原因
+     */
+    private String mgrRejectReason;
+
+    /**
+     * 已达标下单数
+     */
+    private Integer mgrOrderCount;
+
+    /**
+     * 目标下单数
+     */
+    private Integer mgrTargetCount;
+
+    /**
+     * 是否已签劳务合同(0否1是)
+     */
+    private Integer contractSigned;
+
+    /**
+     * 营销主管劳务合同编号
+     */
+    private String mgrContractNo;
+
+    /**
+     * 营销主管合同文件地址
+     */
+    private String mgrContractUrl;
+
+    /**
+     * 营销主管合同签署时间
+     */
+    private LocalDateTime mgrContractSignedAt;
+
+    /**
+     * 主管正式生效时间
+     */
+    private LocalDateTime mgrEffectiveAt;
+
+}

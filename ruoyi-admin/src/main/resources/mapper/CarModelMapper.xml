@@ -2,41 +2,74 @@
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="com.ruoyi.backend.mapper.CarModelMapper">
 
-    <select id="getInfoById" resultType="com.ruoyi.backend.entity.vo.CarModelVo">
-        SELECT m.*,
-               v.min_price AS min_price_cents,
-               v.max_price AS max_price_cents,
-               v.cnt     AS variant_count
-        FROM car_model m
-                 LEFT JOIN (
+    <sql id="variantAggregateJoin">
+        LEFT JOIN (
             SELECT model_id,
                    MIN(price_cents) AS min_price,
                    MAX(price_cents) AS max_price,
                    COUNT(*) AS cnt
             FROM car_variant
             GROUP BY model_id
-        ) v ON v.model_id = m.id
-        WHERE m.is_active = 1 and m.id = #{id}
+        ) agg ON agg.model_id = m.id
+    </sql>
+
+    <sql id="displayVariantJoin">
+        LEFT JOIN (
+            SELECT ranked.id,
+                   ranked.model_id,
+                   ranked.name,
+                   ranked.price_cents,
+                   ranked.range_km,
+                   ranked.seats,
+                   ranked.drive_type
+            FROM (
+                     SELECT v.*,
+                            ROW_NUMBER() OVER (
+                                PARTITION BY v.model_id
+                                ORDER BY v.price_cents ASC, v.is_default DESC, v.id ASC
+                            ) AS rn
+                     FROM car_variant v
+                 ) ranked
+            WHERE ranked.rn = 1
+        ) dv ON dv.model_id = m.id
+    </sql>
+
+    <select id="getInfoById" resultType="com.ruoyi.backend.entity.vo.CarModelDetailVo">
+        SELECT m.*,
+               agg.min_price AS min_price_cents,
+               agg.max_price AS max_price_cents,
+               agg.cnt AS variant_count,
+               dv.id AS display_variant_id,
+               dv.name AS display_variant_name,
+               dv.range_km AS display_range_km,
+               dv.seats AS display_seats,
+               dv.drive_type AS display_drive_type
+        FROM car_model m
+        <include refid="variantAggregateJoin"/>
+        <include refid="displayVariantJoin"/>
+        WHERE m.is_active = 1
+          AND m.id = #{id}
         ORDER BY m.sort_order
     </select>
-    <select id="getList" resultType="com.ruoyi.backend.entity.vo.CarModelVo" parameterType="java.lang.Integer">
+
+    <select id="getList" resultType="com.ruoyi.backend.entity.vo.CarModelVo">
         SELECT m.*,
-               v.min_price AS min_price_cents,
-               v.max_price AS max_price_cents,
-               v.cnt     AS variant_count
+               agg.min_price AS min_price_cents,
+               agg.max_price AS max_price_cents,
+               agg.cnt AS variant_count,
+               dv.id AS display_variant_id,
+               dv.name AS display_variant_name,
+               dv.range_km AS display_range_km,
+               dv.seats AS display_seats,
+               dv.drive_type AS display_drive_type,
+               dv.price_cents AS display_price_cents
         FROM car_model m
-                 LEFT JOIN (
-            SELECT model_id,
-                   MIN(price_cents) AS min_price,
-                   MAX(price_cents) AS max_price,
-                   COUNT(*) AS cnt
-            FROM car_variant
-            GROUP BY model_id
-        ) v ON v.model_id = m.id
+        <include refid="variantAggregateJoin"/>
+        <include refid="displayVariantJoin"/>
         <where>
             m.is_active = 1
             <if test="statusCode != null">
-                and m.status = #{statusCode}
+                AND m.status = #{statusCode}
             </if>
         </where>
         ORDER BY m.sort_order

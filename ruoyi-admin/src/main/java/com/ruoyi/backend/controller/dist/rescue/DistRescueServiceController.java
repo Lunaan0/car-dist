@@ -1,0 +1,87 @@
+package com.ruoyi.backend.controller.dist.rescue;
+
+import com.baomidou.mybatisplus.core.metadata.IPage;
+import com.ruoyi.common.annotation.Log;
+import com.ruoyi.common.core.domain.Result;
+import com.ruoyi.common.enums.BusinessType;
+import com.ruoyi.backend.entity.domain.DistRescueService;
+import com.ruoyi.backend.service.IDistRescueServiceService;
+import lombok.RequiredArgsConstructor;
+import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.validation.annotation.Validated;
+import org.springframework.web.bind.annotation.*;
+
+import java.util.List;
+
+@RestController
+@RequestMapping("/rescue/service")
+@RequiredArgsConstructor
+public class DistRescueServiceController {
+
+    private final IDistRescueServiceService rescueServiceService;
+
+    /**
+     * 分页查询救援服务
+     */
+    @PreAuthorize("@ss.hasPermi('rescue:service:list')")
+    @GetMapping("/list")
+    public Result<IPage<DistRescueService>> list(@RequestParam(defaultValue = "1") Integer pageNum,
+                                                  @RequestParam(defaultValue = "10") Integer pageSize,
+                                                  @RequestParam(required = false) String serviceName,
+                                                  @RequestParam(required = false) String status) {
+        IPage<DistRescueService> result = rescueServiceService.listPage(pageNum, pageSize, serviceName, status);
+        return Result.success(result);
+    }
+
+    /**
+     * 不分页查询救援服务列表
+     */
+    @GetMapping("/all")
+    public Result<List<DistRescueService>> all(@RequestParam(required = false) String serviceName,
+                                                @RequestParam(required = false) String status) {
+        List<DistRescueService> list = rescueServiceService.listAll(serviceName, status);
+        return Result.success(list);
+    }
+
+    /**
+     * 根据ID查询救援服务
+     */
+    @PreAuthorize("@ss.hasPermi('rescue:service:query')")
+    @GetMapping("/{id}")
+    public Result<DistRescueService> getInfo(@PathVariable Long id) {
+        return Result.success(rescueServiceService.getById(id));
+    }
+
+    /**
+     * 新增救援服务
+     */
+    @PreAuthorize("@ss.hasPermi('rescue:service:add')")
+    @Log(title = "救援服务", businessType = BusinessType.INSERT)
+    @PostMapping
+    public Result<Void> add(@Validated @RequestBody DistRescueService entity) {
+        rescueServiceService.addService(entity);
+        return Result.success();
+    }
+
+    /**
+     * 修改救援服务
+     */
+    @PreAuthorize("@ss.hasPermi('rescue:service:edit')")
+    @Log(title = "救援服务", businessType = BusinessType.UPDATE)
+    @PutMapping
+    public Result<Void> edit(@Validated @RequestBody DistRescueService entity) {
+        rescueServiceService.editService(entity);
+        return Result.success();
+    }
+
+    /**
+     * 删除救援服务
+     */
+    @PreAuthorize("@ss.hasPermi('rescue:service:remove')")
+    @Log(title = "救援服务", businessType = BusinessType.DELETE)
+    @DeleteMapping("/{ids}")
+    public Result<Void> remove(@PathVariable Long[] ids) {
+        rescueServiceService.removeService(ids);
+        return Result.success();
+    }
+}

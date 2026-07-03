@@ -2,6 +2,8 @@ package com.ruoyi.backend.controller.app;
 
 import com.ruoyi.backend.context.AppUserContext;
 import com.ruoyi.backend.entity.domain.DistUser;
+import com.ruoyi.backend.entity.vo.AppMineVO;
+import com.ruoyi.backend.service.AppMineService;
 import com.ruoyi.backend.service.IDistUserService;
 import com.ruoyi.common.core.domain.AjaxResult;
 import com.ruoyi.common.exception.ServiceException;
@@ -17,6 +19,21 @@ import java.util.Map;
 public class AppUserController {
 
     private final IDistUserService distUserService;
+    private final AppMineService appMineService;
+
+    /**
+     * 获取"我的"页面聚合数据
+     */
+    @GetMapping("/mine")
+    public AjaxResult getMine() {
+        // 获取当前用户信息
+        Long distUserId = 8L;
+        AppMineVO mineInfo = appMineService.getMineInfo(distUserId);
+        if (mineInfo == null) {
+            return AjaxResult.error("用户不存在");
+        }
+        return AjaxResult.success(mineInfo);
+    }
 
     /**
      * 获取当前用户信息

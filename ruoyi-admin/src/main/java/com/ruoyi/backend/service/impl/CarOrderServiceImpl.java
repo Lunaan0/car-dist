@@ -1,8 +1,8 @@
 package com.ruoyi.backend.service.impl;
 
-import com.ruoyi.backend.entity.domain.DistOrder;
+import com.ruoyi.backend.entity.domain.CarOrder;
 import com.ruoyi.backend.mapper.DistOrderMapper;
-import com.ruoyi.backend.service.IDistOrderService;
+import com.ruoyi.backend.service.ICarOrderService;
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
 import org.springframework.stereotype.Service;
 
@@ -15,6 +15,6 @@ import org.springframework.stereotype.Service;
  * @since 2026-07-01
  */
 @Service
-public class DistOrderServiceImpl extends ServiceImpl<DistOrderMapper, DistOrder> implements IDistOrderService {
+public class CarOrderServiceImpl extends ServiceImpl<DistOrderMapper, CarOrder> implements ICarOrderService {
 
 }
