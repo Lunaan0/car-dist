@@ -4,8 +4,10 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.ruoyi.backend.entity.domain.DistUser;
 import com.ruoyi.backend.entity.dto.AppLoginDTO;
 import com.ruoyi.backend.entity.dto.AppRegisterDTO;
-import com.ruoyi.backend.entity.model.AppLoginUser;
+import com.ruoyi.backend.entity.dto.AppLoginUser;
 import com.ruoyi.backend.entity.vo.AppLoginVo;
+import com.ruoyi.backend.enums.DistUserLevel;
+import com.ruoyi.backend.enums.DistUserRoleType;
 import com.ruoyi.backend.service.AppTokenService;
 import com.ruoyi.backend.service.IAppAuthService;
 import com.ruoyi.backend.service.IDistUserService;
@@ -90,10 +92,10 @@ public class AppAuthServiceImpl implements IAppAuthService {
         distUser.setPhone(dto.getPhone());
         distUser.setUsername(dto.getUsername() != null ? dto.getUsername() : ("用户" + dto.getPhone().substring(Math.max(0, dto.getPhone().length() - 4))));
         distUser.setAvatar(dto.getAvatar());
-        distUser.setRoleType("owner");
-        distUser.setLevel(0);
-        distUser.setStatus("0");
-        distUser.setIsStoreEmployee("0");
+        distUser.setRoleType(DistUserRoleType.OWNER);
+        distUser.setLevel(DistUserLevel.OWNER);
+        distUser.setStatus(false);
+        distUser.setIsStoreEmployee(false);
 
         // 推广人绑定
         if (dto.getReferrerId() != null) {

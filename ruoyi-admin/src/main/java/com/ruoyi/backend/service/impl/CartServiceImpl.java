@@ -6,6 +6,7 @@ import com.ruoyi.backend.entity.domain.DistAccessory;
 import com.ruoyi.backend.entity.dto.CartAddDTO;
 import com.ruoyi.backend.entity.dto.CartUpdateDTO;
 import com.ruoyi.backend.entity.vo.CartItemVo;
+import com.ruoyi.backend.entity.vo.CartSummaryVO;
 import com.ruoyi.backend.mapper.DistAccessoryMapper;
 import com.ruoyi.backend.service.ICartService;
 import com.ruoyi.common.core.redis.RedisCache;
@@ -147,7 +148,7 @@ public class CartServiceImpl implements ICartService {
     }
 
     @Override
-    public Map<String, Object> summary(Long userId) {
+    public CartSummaryVO summary(Long userId) {
         List<CartItemVo> items = list(userId);
         int totalCount = 0;
         BigDecimal totalPrice = BigDecimal.ZERO;
@@ -163,10 +164,10 @@ public class CartServiceImpl implements ICartService {
             totalCount += item.getQuantity();
         }
 
-        Map<String, Object> result = new HashMap<>();
-        result.put("totalCount", totalCount);
-        result.put("selectedCount", selectedCount);
-        result.put("totalPrice", totalPrice);
+        CartSummaryVO result = new CartSummaryVO();
+        result.setTotalCount(totalCount);
+        result.setSelectedCount(selectedCount);
+        result.setTotalPrice(totalPrice);
         return result;
     }
 

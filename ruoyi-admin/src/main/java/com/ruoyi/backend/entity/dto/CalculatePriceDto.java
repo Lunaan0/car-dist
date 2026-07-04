@@ -1,5 +1,6 @@
 package com.ruoyi.backend.entity.dto;
 
+import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotNull;
@@ -10,19 +11,24 @@ import lombok.Data;
  * @since 2026/6/30
  */
 @Data
+@Schema(description = "车辆价格试算请求")
 public class CalculatePriceDto {
+
+    @Schema(description = "车型 ID", example = "1")
     private Long modelId;
+
+    @Schema(description = "配置版本 ID", example = "10")
     private Long variantId;
 
-    /** 首付比例（%），如 20、30、40 */
     @NotNull
     @Min(0)
     @Max(100)
+    @Schema(description = "首付比例，单位百分比", example = "20", requiredMode = Schema.RequiredMode.REQUIRED)
     private Integer downPaymentRatio;
 
-    /** 分期年限（年），如 1/2/3/4/5 */
     @NotNull
     @Min(1)
     @Max(5)
+    @Schema(description = "分期年限", example = "3", requiredMode = Schema.RequiredMode.REQUIRED)
     private Integer loanYears;
 }

@@ -2,89 +2,85 @@ package com.ruoyi.backend.entity.vo;
 
 import com.ruoyi.backend.enums.CarCategory;
 import com.ruoyi.backend.enums.CarStatus;
+import io.swagger.v3.oas.annotations.media.Schema;
 import lombok.Data;
 
-/**
- * 车型列表/详情展示 VO
- *
- * @author Liuwl
- * @since 2026/6/30
- */
 @Data
+@Schema(description = "App 车型列表项")
 public class CarModelVo {
 
-    /** 车型ID */
+    @Schema(description = "车型 ID", example = "1")
     private Long id;
 
-    /** 车型编码 */
+    @Schema(description = "车型编码", example = "MODEL-A")
     private String code;
 
-    /** 车型名称 */
+    @Schema(description = "车型名称", example = "灵创 A01")
     private String name;
 
-    /** 车辆图片路径 */
+    @Schema(description = "车辆图片地址")
     private String imagePath;
 
-    /** 品牌 */
+    @Schema(description = "品牌名称", example = "灵创汽车")
     private String brand;
 
-    /** 车型类别 */
+    @Schema(description = "车型类别")
     private CarCategory category;
 
-    /** 简介 */
+    @Schema(description = "车型简介")
     private String description;
 
-    /** 车型状态：新车/二手车/以租代购 */
+    @Schema(description = "车型状态")
     private CarStatus status;
 
-    /** 是否上架 */
+    @Schema(description = "是否上架", example = "true")
     private Boolean isActive;
 
-    /** 排序权重 */
+    @Schema(description = "排序权重", example = "10")
     private Integer sortOrder;
 
-    /** 最低价格（分） */
+    @Schema(description = "最低价格，单位分", example = "15980000")
     private Long minPriceCents;
 
-    /** 最高价格（分） */
+    @Schema(description = "最高价格，单位分", example = "22980000")
     private Long maxPriceCents;
 
-    /** 配置版本数量 */
+    @Schema(description = "配置版本数量", example = "3")
     private Integer variantCount;
 
-    /** 最低价口径的月供（分） */
+    @Schema(description = "最低价格口径的月供，单位分", example = "328000")
     private Long minMonthlyPaymentCents;
 
-    /** 卡片展示版本ID */
+    @Schema(description = "卡片展示版本 ID", example = "10")
     private Long displayVariantId;
 
-    /** 卡片展示版本名称 */
+    @Schema(description = "卡片展示版本名称", example = "智驾 Pro 版")
     private String displayVariantName;
 
-    /** 卡片展示版本续航 */
+    @Schema(description = "卡片展示版本续航，单位 km", example = "620")
     private Integer displayRangeKm;
 
-    /** 卡片展示版本座位数 */
+    @Schema(description = "卡片展示版本座位数", example = "5")
     private Integer displaySeats;
 
-    /** 卡片展示版本驱动形式 */
+    @Schema(description = "卡片展示版本驱动形式", example = "后驱")
     private String displayDriveType;
 
-    /** 卡片展示版本价格（分） */
+    @Schema(description = "卡片展示版本价格，单位分", example = "18980000")
     private Long displayPriceCents;
 
-    /** 卡片展示版本月供（分） */
+    @Schema(description = "卡片展示版本月供，单位分", example = "328000")
     private Long displayMonthlyPaymentCents;
 
-    /** 价格展示文案，例如 18.98万起 */
+    @Schema(description = "价格展示文案", example = "18.98万起")
     private String priceText;
 
-    /** 月供展示文案，例如 月付3280 */
+    @Schema(description = "月供展示文案", example = "月付3280")
     private String monthlyPaymentText;
 
-    /** 车型状态展示文案 */
+    @Schema(description = "车型状态展示文案", example = "新车")
     private String statusText;
 
-    /** 卡片规格摘要 */
+    @Schema(description = "卡片规格摘要", example = "620km · 后驱 · 智驾 Pro 版")
     private String specSummary;
 }

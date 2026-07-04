@@ -2,17 +2,25 @@ package com.ruoyi.backend.controller.app;
 
 import com.ruoyi.backend.context.AppUserContext;
 import com.ruoyi.backend.entity.domain.DistUser;
+import com.ruoyi.backend.entity.dto.AppUserPhoneUpdateDTO;
+import com.ruoyi.backend.entity.dto.AppUserReminderSettingUpdateDTO;
 import com.ruoyi.backend.entity.vo.AppMineVO;
+import com.ruoyi.backend.entity.vo.AppUserReminderSettingVO;
 import com.ruoyi.backend.service.AppMineService;
+import com.ruoyi.backend.service.IDistUserReminderSettingService;
 import com.ruoyi.backend.service.IDistUserService;
 import com.ruoyi.common.core.domain.AjaxResult;
-import com.ruoyi.common.exception.ServiceException;
-import com.ruoyi.common.utils.StringUtils;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.tags.Tag;
+import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
-import org.springframework.web.bind.annotation.*;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PutMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
 
-import java.util.Map;
-
+@Tag(name = "AppUser", description = "App 用户中心接口")
 @RestController
 @RequestMapping("/app/user")
 @RequiredArgsConstructor
@@ -20,14 +28,12 @@ public class AppUserController {
 
     private final IDistUserService distUserService;
     private final AppMineService appMineService;
+    private final IDistUserReminderSettingService distUserReminderSettingService;
 
-    /**
-     * 获取"我的"页面聚合数据
-     */
+    @Operation(summary = "查询我的页面聚合数据", description = "查询 App 我的页面所需的用户卡片、订单跟踪、提醒和推广进度。")
     @GetMapping("/mine")
     public AjaxResult getMine() {
-        // 获取当前用户信息
-        Long distUserId = 8L;
+        Long distUserId = AppUserContext.getDistUserId();
         AppMineVO mineInfo = appMineService.getMineInfo(distUserId);
         if (mineInfo == null) {
             return AjaxResult.error("用户不存在");
@@ -35,26 +41,20 @@ public class AppUserController {
         return AjaxResult.success(mineInfo);
     }
 
-    /**
-     * 获取当前用户信息
-     */
+    @Operation(summary = "查询当前用户信息", description = "根据 App-Authorization 解析当前用户，并返回用户基础信息。")
     @GetMapping("/info")
     public AjaxResult getInfo() {
-        Long distUserId = AppUserContext.getDistUserId();
-        DistUser user = distUserService.getById(distUserId);
+        DistUser user = getCurrentUser();
         if (user == null) {
             return AjaxResult.error("用户不存在");
         }
         return AjaxResult.success(user);
     }
 
-    /**
-     * 获取当前用户推广信息
-     */
+    @Operation(summary = "查询当前用户分享信息", description = "根据 App-Authorization 解析当前用户，并返回分享页面所需的用户 ID、昵称和头像。")
     @GetMapping("/share-info")
     public AjaxResult getShareInfo() {
-        Long distUserId = AppUserContext.getDistUserId();
-        DistUser user = distUserService.getById(distUserId);
+        DistUser user = getCurrentUser();
         if (user == null) {
             return AjaxResult.error("用户不存在");
         }
@@ -65,22 +65,45 @@ public class AppUserController {
         return result;
     }
 
-    /**
-     * 修改手机号
-     */
+    @Operation(summary = "修改当前用户手机号", description = "根据 App-Authorization 解析当前用户，并修改其手机号。")
     @PutMapping("/phone")
-    public AjaxResult updatePhone(@RequestBody Map<String, String> body) {
-        String phone = body.get("phone");
-        if (StringUtils.isEmpty(phone)) {
-            return AjaxResult.error("手机号不能为空");
-        }
-        Long distUserId = AppUserContext.getDistUserId();
-        DistUser user = distUserService.getById(distUserId);
+    public AjaxResult updatePhone(@Valid @RequestBody AppUserPhoneUpdateDTO dto) {
+        DistUser user = getCurrentUser();
         if (user == null) {
             return AjaxResult.error("用户不存在");
         }
-        user.setPhone(phone);
+        user.setPhone(dto.getPhone());
         distUserService.updateById(user);
         return AjaxResult.success();
+    }
+
+    @Operation(summary = "查询当前用户提醒设置", description = "返回提醒设置页面所需的全部开关、阈值和微信订阅授权状态。")
+    @GetMapping("/reminder-setting")
+    public AjaxResult getReminderSetting() {
+        DistUser user = getCurrentUser();
+        if (user == null) {
+            return AjaxResult.error("用户不存在");
+        }
+        AppUserReminderSettingVO vo = distUserReminderSettingService.getReminderSetting(user.getId());
+        return AjaxResult.success(vo);
+    }
+
+    @Operation(summary = "保存当前用户提醒设置", description = "保存提醒设置页面的开关、阈值和微信订阅授权状态。")
+    @PutMapping("/reminder-setting")
+    public AjaxResult updateReminderSetting(@Valid @RequestBody AppUserReminderSettingUpdateDTO dto) {
+        DistUser user = getCurrentUser();
+        if (user == null) {
+            return AjaxResult.error("用户不存在");
+        }
+        AppUserReminderSettingVO vo = distUserReminderSettingService.saveReminderSetting(user.getId(), dto);
+        return AjaxResult.success(vo);
+    }
+
+    private DistUser getCurrentUser() {
+        Long distUserId = AppUserContext.getDistUserId();
+        if (distUserId == null) {
+            return null;
+        }
+        return distUserService.getById(distUserId);
     }
 }

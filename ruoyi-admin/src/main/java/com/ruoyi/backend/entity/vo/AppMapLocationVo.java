@@ -1,44 +1,33 @@
 package com.ruoyi.backend.entity.vo;
 
+import io.swagger.v3.oas.annotations.media.Schema;
 import lombok.Data;
 
 import java.io.Serial;
 import java.io.Serializable;
 
 @Data
+@Schema(description = "逆地理编码地址结果")
 public class AppMapLocationVo implements Serializable {
+
     @Serial
     private static final long serialVersionUID = 1L;
 
-    /**
-     * 城市编码。
-     *
-     * <p>注意：该字段来自高德 `citycode`，实际是城市电话区号，例如南昌返回 `0791`，不是六位行政区编码。</p>
-     */
+    @Schema(description = "城市电话区号", example = "010")
     private String cityCode;
 
-    /**
-     * 行政区 adcode。
-     */
+    @Schema(description = "行政区划 adcode", example = "110101")
     private String adcode;
 
-    /**
-     * 省名称。
-     */
+    @Schema(description = "省份名称", example = "北京市")
     private String province;
 
-    /**
-     * 市名称。
-     */
+    @Schema(description = "城市名称", example = "北京市")
     private String city;
 
-    /**
-     * 区名称。
-     */
+    @Schema(description = "区县名称", example = "东城区")
     private String district;
 
-    /**
-     * 格式化后的完整地址。
-     */
+    @Schema(description = "格式化后的完整地址", example = "北京市东城区东长安街")
     private String fullAddress;
 }

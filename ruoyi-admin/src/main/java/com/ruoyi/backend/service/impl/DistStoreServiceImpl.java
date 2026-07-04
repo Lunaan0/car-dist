@@ -9,6 +9,7 @@ import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
 import com.ruoyi.backend.entity.domain.DistStore;
 import com.ruoyi.backend.mapper.DistStoreMapper;
 import com.ruoyi.backend.service.IDistStoreService;
+import com.ruoyi.backend.entity.vo.DistStoreManageVo;
 import com.ruoyi.common.exception.ServiceException;
 import com.ruoyi.common.utils.SecurityUtils;
 import com.ruoyi.common.utils.StringUtils;
@@ -18,13 +19,9 @@ import org.springframework.stereotype.Service;
 public class DistStoreServiceImpl extends ServiceImpl<DistStoreMapper, DistStore> implements IDistStoreService {
 
     @Override
-    public IPage<DistStore> listPage(Integer pageNum, Integer pageSize, String storeName, String status) {
-        Page<DistStore> page = new Page<>(pageNum != null ? pageNum : 1, pageSize != null ? pageSize : 10);
-        LambdaQueryWrapper<DistStore> qw = new LambdaQueryWrapper<>();
-        qw.like(StringUtils.isNotEmpty(storeName), DistStore::getStoreName, storeName);
-        qw.eq(StringUtils.isNotEmpty(status), DistStore::getStatus, status);
-        qw.orderByDesc(DistStore::getCreateTime);
-        return page(page, qw);
+    public IPage<DistStoreManageVo> listPage(Integer pageNum, Integer pageSize, String storeName, String status, String contractStatus) {
+        Page<DistStoreManageVo> page = new Page<>(pageNum != null ? pageNum : 1, pageSize != null ? pageSize : 10);
+        return baseMapper.selectManagePage(page, storeName, status, contractStatus);
     }
 
     @Override

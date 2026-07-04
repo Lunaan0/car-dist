@@ -1,0 +1,139 @@
+package com.ruoyi.backend.entity.domain;
+
+import com.baomidou.mybatisplus.annotation.TableName;
+import com.baomidou.mybatisplus.annotation.IdType;
+import com.baomidou.mybatisplus.annotation.TableId;
+import java.time.LocalDateTime;
+import java.io.Serializable;
+
+import com.ruoyi.backend.enums.BaseEnum;
+import com.ruoyi.backend.enums.ContractBizType;
+import com.ruoyi.backend.enums.ContractStatus;
+import com.ruoyi.backend.enums.ContractType;
+import com.ruoyi.common.core.domain.BaseEntity;
+import lombok.Data;
+import lombok.EqualsAndHashCode;
+import lombok.experimental.Accessors;
+
+/**
+ * <p>
+ * 统一合同签署记录表
+ * </p>
+ *
+ * @author author
+ * @since 2026-07-04
+ */
+@Data
+@EqualsAndHashCode(callSuper = false)
+@Accessors(chain = true)
+@TableName("dist_contract_sign_record")
+public class DistContractSignRecord extends BaseEntity {
+
+
+    /**
+     * 主键ID
+     */
+    @TableId(value = "id", type = IdType.AUTO)
+    private Long id;
+
+    /**
+     * 合同编号
+     */
+    private String contractNo;
+
+    /**
+     * 合同类型：car_purchase/marketing_manager/store_cooperation/area_authorization
+     */
+    private ContractType contractType;
+
+    /**
+     * 合同标题
+     */
+    private String contractTitle;
+
+    /**
+     * 合同状态：pending_sign/signed/cancelled
+     */
+    private ContractStatus contractStatus;
+
+    /**
+     * 签署用户ID(dist_user.id)
+     */
+    private Long userId;
+
+    /**
+     * 业务类型：car_order/dist_user_role/dist_store
+     */
+    private ContractBizType bizType;
+
+    /**
+     * 业务主键ID
+     */
+    private Long bizId;
+
+    /**
+     * 合同文件地址
+     */
+    private String contractUrl;
+
+    /**
+     * 合同模板编码
+     */
+    private String templateCode;
+
+    /**
+     * 合同模板版本
+     */
+    private String templateVersion;
+
+    /**
+     * 合同正文快照(JSON/HTML/纯文本)
+     */
+    private String contentSnapshot;
+
+    /**
+     * 甲方名称
+     */
+    private String partyAName;
+
+    /**
+     * 乙方名称
+     */
+    private String partyBName;
+
+    /**
+     * 签署人姓名快照
+     */
+    private String signerName;
+
+    /**
+     * 签署人手机号快照
+     */
+    private String signerPhone;
+
+    /**
+     * 签署人身份证号快照
+     */
+    private String signerIdCardNo;
+
+    /**
+     * 首次查看合同时间
+     */
+    private LocalDateTime viewedAt;
+
+    /**
+     * 确认签署完成时间
+     */
+    private LocalDateTime signedAt;
+
+    /**
+     * 确认来源：app_manual_confirm
+     */
+    private String confirmSource;
+
+    /**
+     * 签署渠道：miniapp/h5/admin
+     */
+    private String signChannel;
+
+}

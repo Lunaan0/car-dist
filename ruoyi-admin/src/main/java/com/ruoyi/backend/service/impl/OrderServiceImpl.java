@@ -3,23 +3,31 @@ package com.ruoyi.backend.service.impl;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
-import com.ruoyi.backend.context.AppUserContext;
 import com.ruoyi.backend.entity.domain.CarOrder;
 import com.ruoyi.backend.entity.domain.CarOrderInfo;
+import com.ruoyi.backend.entity.domain.DistStore;
 import com.ruoyi.backend.entity.domain.DistUser;
 import com.ruoyi.backend.entity.dto.CalculatePriceDto;
 import com.ruoyi.backend.entity.dto.CreateOrderDTO;
 import com.ruoyi.backend.entity.dto.OrderPageDTO;
+import com.ruoyi.backend.entity.dto.OrderServiceFeeUpdateDTO;
 import com.ruoyi.backend.entity.vo.CalculatePriceVo;
 import com.ruoyi.backend.entity.vo.OrderDetailVo;
+import com.ruoyi.backend.entity.vo.OrderManagePageVo;
+import com.ruoyi.backend.enums.CarOrderStatus;
+import com.ruoyi.backend.enums.PaymentType;
+import com.ruoyi.backend.enums.SettlementStatus;
 import com.ruoyi.backend.mapper.CarOrderInfoMapper;
 import com.ruoyi.backend.mapper.DistOrderMapper;
 import com.ruoyi.backend.service.IDistAgentSnapshotService;
+import com.ruoyi.backend.service.IDistStoreService;
 import com.ruoyi.backend.service.IDistUserService;
 import com.ruoyi.backend.service.IOrderService;
 import com.ruoyi.backend.service.PriceCalculateService;
+import com.ruoyi.backend.utils.EnumUtils;
 import com.ruoyi.common.exception.ServiceException;
 import com.ruoyi.common.utils.SecurityUtils;
+import com.ruoyi.system.service.ISysConfigService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.beans.BeanUtils;
 import org.springframework.stereotype.Service;
@@ -36,12 +44,16 @@ public class OrderServiceImpl implements IOrderService
 {
     private static final String PAYMENT_TYPE_FULL = "full";
     private static final String PAYMENT_TYPE_LOAN = "loan";
+    private static final String DELIVERY_RULE_INDEPENDENT_KEY = "dist.delivery.independent.enabled";
+    private static final String DELIVERY_RULE_EMPLOYEE_PRIORITY_KEY = "dist.delivery.employee.priority.enabled";
 
     private final DistOrderMapper distOrderMapper;
     private final CarOrderInfoMapper carOrderInfoMapper;
     private final PriceCalculateService priceCalculateService;
     private final IDistUserService distUserService;
     private final IDistAgentSnapshotService distAgentSnapshotService;
+    private final IDistStoreService distStoreService;
+    private final ISysConfigService sysConfigService;
 
     @Override
     @Transactional
@@ -70,11 +82,11 @@ public class OrderServiceImpl implements IOrderService
         order.setReferrerUserId(currentUser.getReferrerId());
         order.setStoreId(dto.getStoreId());
         order.setOrderType("new_car");
-        order.setPaymentType(paymentType);
-        order.setOrderStatus("pending");
-        order.setCommissionStatus("unsettled");
+        order.setPaymentType(PaymentType.fromValue(paymentType));
+        order.setOrderStatus(CarOrderStatus.PENDING);
+        order.setCommissionStatus(SettlementStatus.UNSETTLED);
         order.setServiceFee(0L);
-        order.setServiceFeeStatus("unsettled");
+        order.setServiceFeeStatus(SettlementStatus.UNSETTLED);
         order.setTotalAmount(priceVo.getCarPriceCents());
         order.setCreateBy(SecurityUtils.getUsername());
 
@@ -108,13 +120,18 @@ public class OrderServiceImpl implements IOrderService
     }
 
     @Override
-    public IPage<CarOrder> listPage(OrderPageDTO pageDTO)
+    public IPage<OrderManagePageVo> listPage(OrderPageDTO pageDTO)
     {
         int pageNum = pageDTO.getPageNum() != null ? pageDTO.getPageNum() : 1;
         int pageSize = pageDTO.getPageSize() != null ? pageDTO.getPageSize() : 10;
-        Page<CarOrder> page = new Page<>(pageNum, pageSize);
-
-        return distOrderMapper.selectPageWithCustomer(page, pageDTO);
+        Page<OrderManagePageVo> page = new Page<>(pageNum, pageSize);
+        IPage<OrderManagePageVo> result = distOrderMapper.selectPageWithCustomer(page, pageDTO);
+        boolean independentEnabled = Boolean.parseBoolean(sysConfigService.selectConfigByKey(DELIVERY_RULE_INDEPENDENT_KEY));
+        boolean employeePriorityEnabled = Boolean.parseBoolean(sysConfigService.selectConfigByKey(DELIVERY_RULE_EMPLOYEE_PRIORITY_KEY));
+        for (OrderManagePageVo record : result.getRecords()) {
+            fillDeliveryOwnerPreview(record, independentEnabled, employeePriorityEnabled);
+        }
+        return result;
     }
 
     @Override
@@ -134,6 +151,27 @@ public class OrderServiceImpl implements IOrderService
             BeanUtils.copyProperties(info, vo);
         }
         return vo;
+    }
+
+    @Override
+    @Transactional
+    public void updateServiceFee(OrderServiceFeeUpdateDTO dto) {
+        CarOrder order = distOrderMapper.selectById(dto.getId());
+        if (order == null) {
+            throw new ServiceException("订单不存在");
+        }
+        SettlementStatus settlementStatus;
+        try {
+            settlementStatus = SettlementStatus.valueOf(dto.getServiceFeeStatus().trim().toUpperCase());
+        } catch (IllegalArgumentException ex) {
+            throw new ServiceException("交付服务费结算状态不合法");
+        }
+        order.setServiceFee(dto.getServiceFee());
+        order.setServiceFeeStatus(settlementStatus);
+        order.setUpdateBy(SecurityUtils.getUsername());
+        if (distOrderMapper.updateById(order) != 1) {
+            throw new ServiceException("更新交付服务费失败");
+        }
     }
 
     private String resolvePaymentType(CreateOrderDTO dto) {
@@ -222,5 +260,44 @@ public class OrderServiceImpl implements IOrderService
             } catch (NumberFormatException ignored) { }
         }
         return datePrefix + String.format("%06d", seq);
+    }
+
+    private void fillDeliveryOwnerPreview(OrderManagePageVo record, boolean independentEnabled, boolean employeePriorityEnabled) {
+        if (!independentEnabled) {
+            record.setCurrentDeliveryOwnerType("disabled");
+            record.setCurrentDeliveryOwnerName("未启用独立结算");
+            record.setCurrentDeliveryOwnerRemark("当前仅展示规则关闭状态，不作为冻结台账");
+            return;
+        }
+
+        DistUser orderUser = record.getUserId() != null ? distUserService.getById(record.getUserId()) : null;
+        if (employeePriorityEnabled && orderUser != null && Boolean.TRUE.equals(orderUser.getIsStoreEmployee())) {
+            record.setCurrentDeliveryOwnerType("employee");
+            record.setCurrentDeliveryOwnerName(resolveDistUserDisplayName(orderUser));
+            record.setCurrentDeliveryOwnerRemark("当前按门店正式员工优先规则预览");
+            return;
+        }
+
+        DistStore store = record.getStoreId() != null ? distStoreService.getById(record.getStoreId()) : null;
+        if (store != null) {
+            record.setCurrentDeliveryOwnerType("store");
+            record.setCurrentDeliveryOwnerName(store.getStoreName());
+            record.setCurrentDeliveryOwnerRemark("当前按门店主体承接规则预览");
+            return;
+        }
+
+        record.setCurrentDeliveryOwnerType("unknown");
+        record.setCurrentDeliveryOwnerName("未匹配归属");
+        record.setCurrentDeliveryOwnerRemark("订单缺少可用门店或业务员信息");
+    }
+
+    private String resolveDistUserDisplayName(DistUser distUser) {
+        if (distUser == null) {
+            return "";
+        }
+        if (org.springframework.util.StringUtils.hasText(distUser.getRealName())) {
+            return distUser.getRealName();
+        }
+        return distUser.getUsername();
     }
 }

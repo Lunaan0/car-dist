@@ -1,65 +1,42 @@
 package com.ruoyi.backend.entity.vo;
 
+import io.swagger.v3.oas.annotations.media.Schema;
 import lombok.Data;
 
 import java.io.Serial;
 import java.io.Serializable;
 
-/**
- * 应用端地图地理编码结果。
- *
- * @author qiumo
- */
 @Data
+@Schema(description = "地理编码结果")
 public class AppMapGeoCodeVo implements Serializable {
 
     @Serial
     private static final long serialVersionUID = 1L;
 
-    /**
-     * 经度。
-     */
+    @Schema(description = "经度", example = "116.397428")
     private String longitude;
 
-    /**
-     * 纬度。
-     */
+    @Schema(description = "纬度", example = "39.90923")
     private String latitude;
 
-    /**
-     * 原始坐标串，格式为“经度,纬度”。
-     */
+    @Schema(description = "原始坐标串，格式为经度,纬度", example = "116.397428,39.90923")
     private String location;
 
-    /**
-     * 行政区划 adcode。
-     */
+    @Schema(description = "行政区划 adcode", example = "110101")
     private String adcode;
 
-    /**
-     * 城市电话区号。
-     *
-     * <p>注意：该字段来自高德 `citycode`，例如南昌返回 `0791`，不是六位行政区编码。</p>
-     */
+    @Schema(description = "城市电话区号", example = "010")
     private String cityCode;
 
-    /**
-     * 省名称。
-     */
+    @Schema(description = "省份名称", example = "北京市")
     private String province;
 
-    /**
-     * 市名称。
-     */
+    @Schema(description = "城市名称", example = "北京市")
     private String city;
 
-    /**
-     * 区名称。
-     */
+    @Schema(description = "区县名称", example = "东城区")
     private String district;
 
-    /**
-     * 完整地址。
-     */
+    @Schema(description = "完整地址", example = "北京市东城区东长安街")
     private String fullAddress;
 }

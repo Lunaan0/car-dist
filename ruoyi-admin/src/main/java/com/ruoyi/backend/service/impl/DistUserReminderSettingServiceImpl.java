@@ -1,0 +1,148 @@
+package com.ruoyi.backend.service.impl;
+
+import com.baomidou.mybatisplus.core.toolkit.Wrappers;
+import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
+import com.ruoyi.backend.entity.domain.DistUserReminderSetting;
+import com.ruoyi.backend.entity.dto.AppUserReminderSettingUpdateDTO;
+import com.ruoyi.backend.entity.vo.AppUserReminderSettingVO;
+import com.ruoyi.backend.mapper.DistUserReminderSettingMapper;
+import com.ruoyi.backend.service.IDistUserReminderSettingService;
+import org.springframework.stereotype.Service;
+
+import java.time.LocalDateTime;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.List;
+import java.util.stream.Collectors;
+
+@Service
+public class DistUserReminderSettingServiceImpl extends ServiceImpl<DistUserReminderSettingMapper, DistUserReminderSetting> implements IDistUserReminderSettingService {
+
+    private static final int DISABLED = 0;
+    private static final String ENABLED_TEXT = "已开启";
+    private static final String DISABLED_TEXT = "未开启";
+    private static final String SUBSCRIBED_TEXT = "已授权";
+    private static final String UNSUBSCRIBED_TEXT = "未授权";
+
+    @Override
+    public AppUserReminderSettingVO getReminderSetting(Long userId) {
+        DistUserReminderSetting entity = getByUserId(userId);
+        return entity == null ? buildEmptyVo(userId) : toVo(entity);
+    }
+
+    @Override
+    public AppUserReminderSettingVO saveReminderSetting(Long userId, AppUserReminderSettingUpdateDTO dto) {
+        DistUserReminderSetting entity = getByUserId(userId);
+        if (entity == null) {
+            entity = new DistUserReminderSetting();
+            entity.setUserId(userId);
+        }
+        entity.setMonthlyPaymentEnabled(resolveValue(dto.getMonthlyPaymentEnabled(), entity.getMonthlyPaymentEnabled()));
+        entity.setMonthlyPaymentDaysBefore(resolveValue(dto.getMonthlyPaymentDaysBefore(), entity.getMonthlyPaymentDaysBefore()));
+        entity.setMaintenanceEnabled(resolveValue(dto.getMaintenanceEnabled(), entity.getMaintenanceEnabled()));
+        entity.setMaintenanceKmBefore(resolveValue(dto.getMaintenanceKmBefore(), entity.getMaintenanceKmBefore()));
+        entity.setInsuranceEnabled(resolveValue(dto.getInsuranceEnabled(), entity.getInsuranceEnabled()));
+        entity.setInsuranceDaysBefore(resolveValue(dto.getInsuranceDaysBefore(), entity.getInsuranceDaysBefore()));
+
+        Integer wxSubscribeEnabled = resolveValue(dto.getWxSubscribeEnabled(), entity.getWxSubscribeEnabled());
+        entity.setWxSubscribeEnabled(wxSubscribeEnabled);
+        entity.setWxTemplateIds(joinTemplateIds(dto.getWxTemplateIds(), entity.getWxTemplateIds()));
+        if (dto.getWxSubscribeEnabled() != null && dto.getWxSubscribeEnabled() == 1) {
+            entity.setLastSubscribeTime(LocalDateTime.now());
+        }
+
+        if (entity.getId() == null) {
+            save(entity);
+        } else {
+            updateById(entity);
+        }
+        return toVo(entity);
+    }
+
+    private DistUserReminderSetting getByUserId(Long userId) {
+        return getOne(Wrappers.<DistUserReminderSetting>lambdaQuery()
+                .eq(DistUserReminderSetting::getUserId, userId)
+                .last("limit 1"));
+    }
+
+    private AppUserReminderSettingVO toVo(DistUserReminderSetting entity) {
+        Integer monthlyPaymentEnabled = safeInteger(entity.getMonthlyPaymentEnabled());
+        Integer maintenanceEnabled = safeInteger(entity.getMaintenanceEnabled());
+        Integer insuranceEnabled = safeInteger(entity.getInsuranceEnabled());
+        Integer wxSubscribeEnabled = safeInteger(entity.getWxSubscribeEnabled());
+        return AppUserReminderSettingVO.builder()
+                .id(entity.getId())
+                .userId(entity.getUserId())
+                .monthlyPaymentEnabled(monthlyPaymentEnabled)
+                .monthlyPaymentStatusText(resolveEnabledText(monthlyPaymentEnabled))
+                .monthlyPaymentDaysBefore(safeInteger(entity.getMonthlyPaymentDaysBefore()))
+                .maintenanceEnabled(maintenanceEnabled)
+                .maintenanceStatusText(resolveEnabledText(maintenanceEnabled))
+                .maintenanceKmBefore(safeInteger(entity.getMaintenanceKmBefore()))
+                .insuranceEnabled(insuranceEnabled)
+                .insuranceStatusText(resolveEnabledText(insuranceEnabled))
+                .insuranceDaysBefore(safeInteger(entity.getInsuranceDaysBefore()))
+                .wxSubscribeEnabled(wxSubscribeEnabled)
+                .wxSubscribeStatusText(resolveSubscribeText(wxSubscribeEnabled))
+                .wxTemplateIds(splitTemplateIds(entity.getWxTemplateIds()))
+                .lastSubscribeTime(entity.getLastSubscribeTime())
+                .build();
+    }
+
+    private AppUserReminderSettingVO buildEmptyVo(Long userId) {
+        return AppUserReminderSettingVO.builder()
+                .id(null)
+                .userId(userId)
+                .monthlyPaymentEnabled(DISABLED)
+                .monthlyPaymentStatusText(DISABLED_TEXT)
+                .monthlyPaymentDaysBefore(DISABLED)
+                .maintenanceEnabled(DISABLED)
+                .maintenanceStatusText(DISABLED_TEXT)
+                .maintenanceKmBefore(DISABLED)
+                .insuranceEnabled(DISABLED)
+                .insuranceStatusText(DISABLED_TEXT)
+                .insuranceDaysBefore(DISABLED)
+                .wxSubscribeEnabled(DISABLED)
+                .wxSubscribeStatusText(UNSUBSCRIBED_TEXT)
+                .wxTemplateIds(Collections.emptyList())
+                .lastSubscribeTime(null)
+                .build();
+    }
+
+    private Integer resolveValue(Integer value, Integer defaultValue) {
+        return value != null ? value : defaultValue;
+    }
+
+    private Integer safeInteger(Integer value) {
+        return value == null ? DISABLED : value;
+    }
+
+    private String resolveEnabledText(Integer enabled) {
+        return Integer.valueOf(1).equals(enabled) ? ENABLED_TEXT : DISABLED_TEXT;
+    }
+
+    private String resolveSubscribeText(Integer enabled) {
+        return Integer.valueOf(1).equals(enabled) ? SUBSCRIBED_TEXT : UNSUBSCRIBED_TEXT;
+    }
+
+    private String joinTemplateIds(List<String> templateIds, String currentValue) {
+        if (templateIds == null) {
+            return currentValue;
+        }
+        List<String> filtered = templateIds.stream()
+                .filter(item -> item != null && !item.trim().isEmpty())
+                .map(String::trim)
+                .collect(Collectors.toList());
+        return filtered.isEmpty() ? null : String.join(",", filtered);
+    }
+
+    private List<String> splitTemplateIds(String templateIds) {
+        if (templateIds == null || templateIds.trim().isEmpty()) {
+            return Collections.emptyList();
+        }
+        return Arrays.stream(templateIds.split(","))
+                .map(String::trim)
+                .filter(item -> !item.isEmpty())
+                .collect(Collectors.toList());
+    }
+}

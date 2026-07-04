@@ -6,6 +6,10 @@ import com.baomidou.mybatisplus.annotation.TableId;
 import java.time.LocalDateTime;
 import java.io.Serializable;
 
+import com.ruoyi.backend.enums.CarOrderStatus;
+import com.ruoyi.backend.enums.OrderStatus;
+import com.ruoyi.backend.enums.PaymentType;
+import com.ruoyi.backend.enums.SettlementStatus;
 import com.ruoyi.common.core.domain.BaseEntity;
 import lombok.Data;
 import lombok.EqualsAndHashCode;
@@ -65,12 +69,12 @@ public class CarOrder extends BaseEntity {
     /**
      * 付款方式：full-全款, loan-贷款
      */
-    private String paymentType;
+    private PaymentType paymentType;
 
     /**
      * 订单状态：pending-待处理, processing-处理中, completed-已完成, cancelled-已取消
      */
-    private String orderStatus;
+    private CarOrderStatus orderStatus;
 
     /**
      * 确认下单成功时间
@@ -95,7 +99,7 @@ public class CarOrder extends BaseEntity {
     /**
      * 佣金结算状态：unsettled-未结算, settled-已结算
      */
-    private String commissionStatus;
+    private SettlementStatus commissionStatus;
 
     /**
      * 车辆交付服务费（单位：分，独立于六级分润）
@@ -105,7 +109,7 @@ public class CarOrder extends BaseEntity {
     /**
      * 服务费结算状态：unsettled-未结算, settled-已结算（独立于佣金）
      */
-    private String serviceFeeStatus;
+    private SettlementStatus serviceFeeStatus;
 
     /**
      * 订单总金额（单位：分）

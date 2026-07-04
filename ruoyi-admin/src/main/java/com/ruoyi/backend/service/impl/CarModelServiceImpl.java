@@ -2,7 +2,6 @@ package com.ruoyi.backend.service.impl;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
-import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.ruoyi.backend.entity.domain.CarModel;
 import com.ruoyi.backend.entity.domain.CarVariant;
@@ -37,8 +36,6 @@ import java.util.Objects;
 @Service
 @RequiredArgsConstructor
 public class CarModelServiceImpl extends ServiceImpl<CarModelMapper, CarModel> implements ICarModelService {
-
-
     /**
      * 这里是获取最低月供的比例
      */
@@ -103,7 +100,9 @@ public class CarModelServiceImpl extends ServiceImpl<CarModelMapper, CarModel> i
             return Collections.emptyList();
         }
         try {
-            return objectMapper.readValue(features, new TypeReference<List<String>>() {});
+            return objectMapper.readValue(
+                features,
+                objectMapper.getTypeFactory().constructCollectionType(List.class, String.class));
         } catch (IOException ignored) {
             return Collections.emptyList();
         }

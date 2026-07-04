@@ -1,7 +1,7 @@
 package com.ruoyi.backend.filter;
 
 import com.ruoyi.backend.context.AppUserContext;
-import com.ruoyi.backend.entity.model.AppLoginUser;
+import com.ruoyi.backend.entity.dto.AppLoginUser;
 import com.ruoyi.backend.service.AppTokenService;
 import com.ruoyi.common.utils.StringUtils;
 import jakarta.servlet.FilterChain;

@@ -1,0 +1,43 @@
+package com.ruoyi.backend.enums;
+
+import com.baomidou.mybatisplus.annotation.EnumValue;
+
+public enum ContractBizType {
+    CAR_ORDER("car_order"),
+    DIST_USER_ROLE("dist_user_role"),
+    DIST_STORE("dist_store");
+
+    @EnumValue
+    private final String value;
+
+    ContractBizType(String value) {
+        this.value = value;
+    }
+
+    public String getValue() {
+        return value;
+    }
+
+    public static ContractBizType getByValue(String value) {
+        for (ContractBizType item : ContractBizType.values()) {
+            if (item.getValue().equals(value)) {
+                return item;
+            }
+        }
+        return null;
+    }
+
+    public static ContractBizType getByName(String name) {
+        for (ContractBizType item : ContractBizType.values()) {
+            if (item.name().equals(name)) {
+                return item;
+            }
+        }
+        return null;
+    }
+
+    public static String getValueByName(String name) {
+        ContractBizType item = getByName(name);
+        return item != null ? item.getValue() : null;
+    }
+}

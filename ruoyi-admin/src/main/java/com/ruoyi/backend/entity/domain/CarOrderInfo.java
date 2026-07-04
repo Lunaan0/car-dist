@@ -1,11 +1,10 @@
 package com.ruoyi.backend.entity.domain;
 
-import com.baomidou.mybatisplus.annotation.TableName;
-import com.baomidou.mybatisplus.annotation.IdType;
+import com.baomidou.mybatisplus.annotation.*;
+
 import java.time.LocalDate;
-import com.baomidou.mybatisplus.annotation.TableId;
+import java.time.LocalDateTime;
 import java.io.Serializable;
-import java.util.Date;
 
 import com.ruoyi.backend.enums.CarOrderCurrentStep;
 import lombok.Data;
@@ -18,7 +17,7 @@ import lombok.experimental.Accessors;
  * </p>
  *
  * @author author
- * @since 2026-07-03
+ * @since 2026-07-04
  */
 @Data
 @EqualsAndHashCode(callSuper = false)
@@ -48,6 +47,41 @@ public class CarOrderInfo implements Serializable {
      * 车型配置版本ID
      */
     private Long variantId;
+
+    /**
+     * 车辆颜色
+     */
+    private String vehicleColor;
+
+    /**
+     * 车辆VIN码
+     */
+    private String vin;
+
+    /**
+     * 购车日期
+     */
+    private LocalDate purchaseDate;
+
+    /**
+     * 当前行驶里程(km)
+     */
+    private Integer mileageKm;
+
+    /**
+     * 里程更新时间
+     */
+    private LocalDateTime mileageUpdateTime;
+
+    /**
+     * 里程来源:user-用户录入,store-门店录入,maintenance-保养记录,iot-车机同步
+     */
+    private String mileageSource;
+
+    /**
+     * 保险到期日期
+     */
+    private LocalDate insuranceExpireDate;
 
     /**
      * 车辆售价（分）
@@ -105,6 +139,12 @@ public class CarOrderInfo implements Serializable {
     private String followerName;
 
     /**
+     * 创建时间
+     */
+    @TableField(fill = FieldFill.INSERT)
+    private LocalDateTime createTime;
+
+    /**
      * 下次月供还款日期(如2026-06-28),全款购车则为NULL
      */
     private LocalDate nextPaymentDate;
@@ -118,9 +158,30 @@ public class CarOrderInfo implements Serializable {
      * 车险剩余天数(如28),负数表示已过期,NULL表示未录入
      */
     private Integer insuranceExpireDays;
+    /**
+     * 已还期数
+     */
+    private Integer paidPeriods;
 
     /**
-     * 创建时间
+     * 剩余待还本金（单位：分）
      */
-    private Date createTime;
+    private Long remainingPrincipalCents;
+
+    /**
+     * 最近一次还款日期
+     */
+    private LocalDate lastPaymentDate;
+
+    /**
+     * 贷款银行/金融机构
+     */
+    private String repaymentBank;
+
+    /**
+     * 还款状态：repaying-还款中，settled-已结清，overdue-逾期
+     */
+    private String repaymentStatus;
+
+
 }

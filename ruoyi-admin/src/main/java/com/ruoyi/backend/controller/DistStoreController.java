@@ -3,6 +3,7 @@ package com.ruoyi.backend.controller;
 import java.util.List;
 
 import com.ruoyi.backend.entity.domain.DistStore;
+import com.ruoyi.backend.entity.vo.DistStoreManageVo;
 import jakarta.servlet.http.HttpServletResponse;
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.ruoyi.common.annotation.Log;
@@ -32,11 +33,12 @@ public class DistStoreController {
 
     @PreAuthorize("@ss.hasPermi('dist:store:list')")
     @PostMapping("/list")
-    public Result<IPage<DistStore>> list(@RequestParam(defaultValue = "1") Integer pageNum,
-                                         @RequestParam(defaultValue = "10") Integer pageSize,
-                                         @RequestParam(required = false) String storeName,
-                                         @RequestParam(required = false) String status) {
-        IPage<DistStore> result = distStoreService.listPage(pageNum, pageSize, storeName, status);
+    public Result<IPage<DistStoreManageVo>> list(@RequestParam(defaultValue = "1") Integer pageNum,
+                                                 @RequestParam(defaultValue = "10") Integer pageSize,
+                                                 @RequestParam(required = false) String storeName,
+                                                 @RequestParam(required = false) String status,
+                                                 @RequestParam(required = false) String contractStatus) {
+        IPage<DistStoreManageVo> result = distStoreService.listPage(pageNum, pageSize, storeName, status, contractStatus);
         return Result.success(result);
     }
 

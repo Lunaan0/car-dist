@@ -7,6 +7,9 @@ import com.baomidou.mybatisplus.annotation.TableId;
 import java.time.LocalDateTime;
 import java.io.Serializable;
 
+import com.ruoyi.backend.enums.OrderStatus;
+import com.ruoyi.backend.enums.PayStatus;
+import com.ruoyi.backend.enums.PayWay;
 import com.ruoyi.common.core.domain.BaseEntity;
 import lombok.Data;
 import lombok.EqualsAndHashCode;
@@ -106,17 +109,17 @@ public class DistChargingOrder extends BaseEntity {
     /**
      * 订单状态：0待支付 1充电中 2已完成 3已取消
      */
-    private Boolean orderStatus;
+    private OrderStatus orderStatus;
 
     /**
      * 支付状态：0未支付 1已支付 2退款中 3已退款
      */
-    private Boolean payStatus;
+    private PayStatus payStatus;
 
     /**
      * 支付方式：0微信 1支付宝
      */
-    private Boolean payWay;
+    private PayWay payWay;
 
     /**
      * 支付时间

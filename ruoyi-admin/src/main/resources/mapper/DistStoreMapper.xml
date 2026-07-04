@@ -2,4 +2,33 @@
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="com.ruoyi.backend.mapper.DistStoreMapper">
 
+    <select id="selectManagePage" resultType="com.ruoyi.backend.entity.vo.DistStoreManageVo">
+        SELECT s.id,
+               s.store_name,
+               s.user_id,
+               COALESCE(u.real_name, u.username) AS manager_name,
+               u.phone AS manager_phone,
+               s.location,
+               s.contract_status,
+               s.contract_no,
+               s.signed_time,
+               s.status,
+               s.remark,
+               s.create_time
+        FROM dist_store s
+        LEFT JOIN dist_user u ON u.id = s.user_id
+        <where>
+            <if test="storeName != null and storeName != ''">
+                AND s.store_name LIKE CONCAT('%', #{storeName}, '%')
+            </if>
+            <if test="status != null and status != ''">
+                AND s.status = #{status}
+            </if>
+            <if test="contractStatus != null and contractStatus != ''">
+                AND s.contract_status = #{contractStatus}
+            </if>
+        </where>
+        ORDER BY s.create_time DESC
+    </select>
+
 </mapper>

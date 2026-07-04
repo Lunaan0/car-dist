@@ -6,6 +6,8 @@ import java.time.LocalDateTime;
 import com.baomidou.mybatisplus.annotation.TableId;
 import java.io.Serializable;
 
+import com.ruoyi.backend.enums.CarOwnerType;
+import com.ruoyi.backend.enums.UserRoleDistributorStatus;
 import com.ruoyi.common.core.domain.BaseEntity;
 import lombok.Data;
 import lombok.EqualsAndHashCode;
@@ -17,14 +19,13 @@ import lombok.experimental.Accessors;
  * </p>
  *
  * @author author
- * @since 2026-07-03
+ * @since 2026-07-04
  */
 @Data
 @EqualsAndHashCode(callSuper = false)
 @Accessors(chain = true)
 @TableName("dist_user_role")
 public class DistUserRole extends BaseEntity {
-
     /**
      * 用户ID(dist_user.id)
      */
@@ -34,12 +35,13 @@ public class DistUserRole extends BaseEntity {
     /**
      * 是否品牌分销商(0否1是)
      */
-    private Integer isDistributor;
+    private Boolean isDistributor;
 
     /**
      * 品牌分销商状态 inactive/pending/effective/frozen/expired
+        分别表示未启用、申请中、已生效、冻结、已失效。
      */
-    private String distributorStatus;
+    private UserRoleDistributorStatus distributorStatus;
 
     /**
      * 品牌分销商申请时间
@@ -57,24 +59,22 @@ public class DistUserRole extends BaseEntity {
     private LocalDateTime distributorExpireAt;
 
     /**
-     * 专属推广码
-     */
-    private String referrerCode;
-
-    /**
-     * 激活时间
+     * 激活时间，推广身份或推广能力被激活的时间
      */
     private LocalDateTime activatedAt;
 
     /**
      * 车主类型
+     * good_credit_delivered：好征信-提车
+     *  bad_credit_pending：差征信-未提
+     *   pure_promotion：纯推广
      */
-    private String ownerType;
+    private CarOwnerType ownerType;
 
     /**
      * 是否营销主管(0否1是)
      */
-    private Integer isMarketingMgr;
+    private Boolean isMarketingMgr;
 
     /**
      * 主管状态(not_started/applied/approved/effective)
@@ -114,7 +114,7 @@ public class DistUserRole extends BaseEntity {
     /**
      * 是否已签劳务合同(0否1是)
      */
-    private Integer contractSigned;
+    private Boolean contractSigned;
 
     /**
      * 营销主管劳务合同编号
@@ -135,5 +135,4 @@ public class DistUserRole extends BaseEntity {
      * 主管正式生效时间
      */
     private LocalDateTime mgrEffectiveAt;
-
 }

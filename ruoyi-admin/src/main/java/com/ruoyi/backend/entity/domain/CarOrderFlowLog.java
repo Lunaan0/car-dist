@@ -4,6 +4,9 @@ import com.baomidou.mybatisplus.annotation.*;
 
 import java.time.LocalDateTime;
 import java.io.Serializable;
+
+import com.ruoyi.backend.enums.CarOrderCurrentStep;
+import com.ruoyi.backend.enums.CarOrderStatus;
 import lombok.Data;
 import lombok.EqualsAndHashCode;
 import lombok.experimental.Accessors;
@@ -38,7 +41,7 @@ public class CarOrderFlowLog implements Serializable {
     /**
      * 步骤编码 0-9
      */
-    private Integer stepCode;
+    private CarOrderCurrentStep stepCode;
 
     /**
      * 步骤描述
@@ -46,9 +49,9 @@ public class CarOrderFlowLog implements Serializable {
     private String stepDesc;
 
     /**
-     * completed/pending/skipped
+     * completed/pending/skipped,复用别的状态
      */
-    private String stepStatus;
+    private CarOrderStatus stepStatus;
 
     /**
      * 完成时间

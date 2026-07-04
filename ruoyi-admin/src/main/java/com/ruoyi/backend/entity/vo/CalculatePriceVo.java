@@ -1,77 +1,77 @@
 package com.ruoyi.backend.entity.vo;
 
+import io.swagger.v3.oas.annotations.media.Schema;
 import lombok.Data;
 
 @Data
+@Schema(description = "车辆价格试算结果")
 public class CalculatePriceVo {
 
-    /** 配置版本名称 */
+    @Schema(description = "配置版本名称", example = "智驾 Pro 版")
     private String variantName;
 
-    /** 车价（分） */
+    @Schema(description = "车价，单位分", example = "18980000")
     private Long carPriceCents;
 
-    /** 车价（万元，显示用） */
+    @Schema(description = "车价展示文案，单位万元", example = "18.98")
     private String carPriceDisplay;
 
-    /** 首付比例（%） */
+    @Schema(description = "首付比例，单位百分比", example = "20")
     private Integer downPaymentRatio;
 
-    /** 分期年限 */
+    @Schema(description = "分期年限", example = "3")
     private Integer loanYears;
 
-    /** 首付金额（分） */
+    @Schema(description = "首付金额，单位分", example = "3796000")
     private Long downPaymentCents;
 
-    /** 首付金额（万元，显示用） */
+    @Schema(description = "首付金额展示文案，单位万元", example = "3.80")
     private String downPaymentDisplay;
 
-    /** 贷款总额（分） */
+    @Schema(description = "贷款总额，单位分", example = "15184000")
     private Long loanAmountCents;
 
-    /** 贷款总额（万元，显示用） */
+    @Schema(description = "贷款总额展示文案，单位万元", example = "15.18")
     private String loanAmountDisplay;
 
-    /** 年利率（%，如 4.9） */
+    @Schema(description = "年利率，单位百分比", example = "4.9")
     private Double loanRate;
 
-    /** 月供（分） */
+    @Schema(description = "月供，单位分", example = "454600")
     private Long monthlyPaymentCents;
 
-    /** 月供（元，显示用） */
+    @Schema(description = "月供展示文案，单位元", example = "4546.00")
     private String monthlyPaymentDisplay;
 
-    /** 利息总额（分） */
+    @Schema(description = "利息总额，单位分", example = "1181200")
     private Long totalInterestCents;
 
-    /** 利息总额（元，显示用） */
+    @Schema(description = "利息总额展示文案，单位元", example = "11812.00")
     private String totalInterestDisplay;
 
-    /** 购置税（分） */
+    @Schema(description = "购置税，单位分", example = "0")
     private Long taxCents;
 
-    /** 购置税（元，显示用） */
+    @Schema(description = "购置税展示文案，单位元", example = "0.00")
     private String taxDisplay;
 
-    /** 首年保险（分） */
+    @Schema(description = "首年保险，单位分", example = "600000")
     private Long insuranceCents;
 
-    /** 首年保险（元，显示用） */
+    @Schema(description = "首年保险展示文案，单位元", example = "6000.00")
     private String insuranceDisplay;
 
-    /** 上牌费（分） */
+    @Schema(description = "上牌费，单位分", example = "50000")
     private Long licenseFeeCents;
 
-    /** 上牌费（元，显示用） */
+    @Schema(description = "上牌费展示文案，单位元", example = "500.00")
     private String licenseFeeDisplay;
 
-    /** 落地总价（分） */
+    @Schema(description = "落地总价，单位分", example = "19630000")
     private Long totalLandingCents;
 
-    /** 落地总价（万元，显示用） */
+    @Schema(description = "落地总价展示文案，单位万元", example = "19.63")
     private String totalLandingDisplay;
-
-    // ====== 快捷转换方法 ======
 
     public static String toWan(Long cents) {
         if (cents == null) return "0";

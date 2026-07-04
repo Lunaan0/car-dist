@@ -38,6 +38,7 @@ public class AppReferralIncomeServiceImpl implements AppReferralIncomeService {
     private static final int DEFAULT_DELIVERY_DELAY_DAYS = 3;
     private static final String REFERRAL_TYPE_CAR = "car";
     private static final String REFERRAL_TYPE_STORE = "store";
+    // Cancelled records are excluded from active referral progress.
     private static final String STATUS_CANCELLED = "cancelled";
 
     private final IDistUserService distUserService;
@@ -69,11 +70,10 @@ public class AppReferralIncomeServiceImpl implements AppReferralIncomeService {
     }
 
     private AppReferralIncomeVO.ProfileCardVO buildProfileCard(DistUser user, DistUserRole userRole) {
-        String distributorStatus = userRole != null && hasText(userRole.getDistributorStatus())
-            ? userRole.getDistributorStatus()
+        String distributorStatus = userRole != null && userRole.getDistributorStatus() != null
+            ? userRole.getDistributorStatus().getCode().toLowerCase()
             : "inactive";
-        String promotionCode = hasText(user.getPromotionCode()) ? user.getPromotionCode()
-            : (userRole != null ? userRole.getReferrerCode() : "");
+        String promotionCode = hasText(user.getPromotionCode()) ? user.getPromotionCode() : "";
         return AppReferralIncomeVO.ProfileCardVO.builder()
             .userId(user.getId())
             .username(user.getUsername())
@@ -86,8 +86,8 @@ public class AppReferralIncomeServiceImpl implements AppReferralIncomeService {
     }
 
     private List<AppReferralIncomeVO.OwnerTypeTabVO> buildOwnerTypeTabs(DistUserRole userRole) {
-        String ownerType = userRole != null && hasText(userRole.getOwnerType())
-            ? userRole.getOwnerType()
+        String ownerType = userRole != null && hasText(userRole.getOwnerType().getMessage())
+            ? userRole.getOwnerType().getMessage()
             : "good_credit_delivered";
         return Arrays.asList(
             AppReferralIncomeVO.OwnerTypeTabVO.builder()

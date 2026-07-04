@@ -1,16 +1,22 @@
 package com.ruoyi.backend.entity.vo;
 
 import com.ruoyi.backend.entity.domain.DistUser;
+import io.swagger.v3.oas.annotations.media.Schema;
 import lombok.Data;
 
 @Data
+@Schema(description = "App 登录返回信息")
 public class AppLoginVo {
-    /** 登录token */
+
+    @Schema(description = "登录 token，后续请求通过 App-Authorization 头传递")
     private String token;
-    /** 是否需要注册（新用户） */
+
+    @Schema(description = "是否需要注册，true 表示新用户需要补充注册信息", example = "false")
     private Boolean needRegister;
-    /** openid（新用户注册时用） */
+
+    @Schema(description = "微信 openid，新用户注册时使用")
     private String openid;
-    /** 用户信息（已注册用户） */
+
+    @Schema(description = "已注册用户信息")
     private DistUser distUser;
 }

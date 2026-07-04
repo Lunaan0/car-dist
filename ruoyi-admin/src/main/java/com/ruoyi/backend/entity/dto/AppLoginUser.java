@@ -1,4 +1,4 @@
-package com.ruoyi.backend.entity.model;
+package com.ruoyi.backend.entity.dto;
 
 import com.ruoyi.backend.entity.domain.DistUser;
 import lombok.Data;

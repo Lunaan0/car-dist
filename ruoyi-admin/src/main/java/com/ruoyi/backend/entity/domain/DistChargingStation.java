@@ -7,6 +7,7 @@ import com.baomidou.mybatisplus.annotation.TableId;
 import java.time.LocalDateTime;
 import java.io.Serializable;
 
+import com.ruoyi.backend.enums.ChargingOperatorType;
 import com.ruoyi.common.core.domain.BaseEntity;
 import lombok.Data;
 import lombok.EqualsAndHashCode;
@@ -46,7 +47,7 @@ public class DistChargingStation extends BaseEntity {
     /**
      * 运营类型：0自营 1加盟 2第三方
      */
-    private Boolean operatorType;
+    private ChargingOperatorType operatorType;
 
     /**
      * 省

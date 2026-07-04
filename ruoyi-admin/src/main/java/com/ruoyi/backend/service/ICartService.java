@@ -3,9 +3,9 @@ package com.ruoyi.backend.service;
 import com.ruoyi.backend.entity.dto.CartAddDTO;
 import com.ruoyi.backend.entity.dto.CartUpdateDTO;
 import com.ruoyi.backend.entity.vo.CartItemVo;
+import com.ruoyi.backend.entity.vo.CartSummaryVO;
 
 import java.util.List;
-import java.util.Map;
 
 public interface ICartService {
 
@@ -23,5 +23,5 @@ public interface ICartService {
 
     void clear(Long userId);
 
-    Map<String, Object> summary(Long userId);
+    CartSummaryVO summary(Long userId);
 }

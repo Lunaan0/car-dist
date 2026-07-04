@@ -86,8 +86,8 @@ public class AppMineServiceImpl implements AppMineService {
             .username(user.getUsername())
             .avatar(user.getAvatar())
             .phone(StringUtils.hide(user.getPhone(), 3, 7))
-            .roleType(user.getRoleType())
-            .roleText(resolveRoleText(user.getRoleType()))
+            .roleType(user.getRoleType() != null ? user.getRoleType().getCode() : "")
+            .roleText(resolveRoleText(user.getRoleType() != null ? user.getRoleType().getCode() : ""))
             .promotionCode(user.getPromotionCode())
             .build();
     }
@@ -134,8 +134,8 @@ public class AppMineServiceImpl implements AppMineService {
             .currentStep(resolveStepText(orderInfo != null ? orderInfo.getCurrentStep() : null))
             .estimatedFinishDays(orderInfo != null ? orderInfo.getEstimatedFinishDays() : null)
             .followerName(orderInfo != null ? orderInfo.getFollowerName() : "")
-            .paymentType(order.getPaymentType())
-            .orderStatus(order.getOrderStatus())
+            .paymentType(order.getPaymentType().getValue())
+            .orderStatus(order.getOrderStatus().getMessage())
             .build();
     }
 
@@ -212,11 +212,11 @@ public class AppMineServiceImpl implements AppMineService {
 
     private AppMineVO.MarketingManagerCardVO buildMarketingManagerCard(DistUserRole userRole,
                                                                        DistReferralReward reward) {
-        int isMarketingMgr = userRole != null && userRole.getIsMarketingMgr() != null ? userRole.getIsMarketingMgr() : 0;
+        int isMarketingMgr = userRole != null && Boolean.TRUE.equals(userRole.getIsMarketingMgr()) ? 1 : 0;
         String mgrStatus = userRole != null ? defaultString(userRole.getMgrStatus()) : "not_started";
         int mgrOrderCount = userRole != null && userRole.getMgrOrderCount() != null ? userRole.getMgrOrderCount() : 0;
         int mgrTargetCount = userRole != null && userRole.getMgrTargetCount() != null ? userRole.getMgrTargetCount() : 3;
-        int contractSigned = userRole != null && userRole.getContractSigned() != null ? userRole.getContractSigned() : 0;
+        int contractSigned = userRole != null && Boolean.TRUE.equals(userRole.getContractSigned()) ? 1 : 0;
         long managerBonusCents = valueOrDefault(reward != null ? reward.getManagerBonusCents() : null, DEFAULT_MANAGER_BONUS_CENTS);
         int remainingCount = Math.max(mgrTargetCount - mgrOrderCount, 0);
 
@@ -236,9 +236,9 @@ public class AppMineServiceImpl implements AppMineService {
             .build();
     }
 
-    private AppMineVO.StoreContractCardVO buildStoreContractCard(DistUserRole userRole) {
-        String ownerType = userRole != null ? defaultString(userRole.getOwnerType()) : "";
-        int contractSigned = userRole != null && userRole.getContractSigned() != null ? userRole.getContractSigned() : 0;
+        private AppMineVO.StoreContractCardVO buildStoreContractCard(DistUserRole userRole) {
+        String ownerType = userRole != null ? defaultString(userRole.getOwnerType().getMessage()) : "";
+        int contractSigned = userRole != null && Boolean.TRUE.equals(userRole.getContractSigned()) ? 1 : 0;
         String mgrContractNo = userRole != null ? userRole.getMgrContractNo() : "";
         String mgrContractUrl = userRole != null ? userRole.getMgrContractUrl() : "";
 

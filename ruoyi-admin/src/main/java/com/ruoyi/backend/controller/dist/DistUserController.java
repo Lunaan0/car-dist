@@ -3,6 +3,7 @@ package com.ruoyi.backend.controller.dist;
 import java.util.List;
 
 import com.ruoyi.backend.entity.domain.DistUser;
+import com.ruoyi.backend.entity.dto.DistUserEmployeeUpdateDTO;
 import jakarta.servlet.http.HttpServletResponse;
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.ruoyi.common.annotation.Log;
@@ -37,8 +38,9 @@ public class DistUserController {
                                         @RequestParam(required = false) String phone,
                                         @RequestParam(required = false) String roleType,
                                         @RequestParam(required = false) Integer level,
-                                        @RequestParam(required = false) String status) {
-        IPage<DistUser> result = distUserService.listPage(pageNum, pageSize, phone, roleType, level, status);
+                                        @RequestParam(required = false) Boolean status,
+                                        @RequestParam(required = false) Boolean isStoreEmployee) {
+        IPage<DistUser> result = distUserService.listPage(pageNum, pageSize, phone, roleType, level, status, isStoreEmployee);
         return Result.success(result);
     }
 
@@ -70,6 +72,14 @@ public class DistUserController {
     @PutMapping
     public Result<Void> edit(@Validated @RequestBody DistUser distUser) {
         distUserService.editDistUser(distUser);
+        return Result.success();
+    }
+
+    @PreAuthorize("@ss.hasPermi('dist:user:edit')")
+    @Log(title = "分销用户正式员工标记", businessType = BusinessType.UPDATE)
+    @PutMapping("/employee")
+    public Result<Void> updateEmployeeFlag(@Validated @RequestBody DistUserEmployeeUpdateDTO dto) {
+        distUserService.updateEmployeeFlag(dto);
         return Result.success();
     }
 

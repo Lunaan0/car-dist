@@ -143,6 +143,10 @@ springdoc:
       display-name: '测试模块'
       paths-to-match: '/**'
       packages-to-scan: com.ruoyi.web.controller.tool
+    - group: 'app'
+      display-name: 'App接口'
+      paths-to-match: '/app/**'
+      packages-to-scan: com.ruoyi.backend.controller.app
 
 # 防盗链配置
 referer:
