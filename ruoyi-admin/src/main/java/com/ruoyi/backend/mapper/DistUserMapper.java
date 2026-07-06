@@ -1,16 +1,31 @@
 package com.ruoyi.backend.mapper;
 
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
+import com.baomidou.mybatisplus.core.metadata.IPage;
+import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.ruoyi.backend.entity.domain.DistUser;
+import com.ruoyi.backend.entity.vo.DistUserManageVO;
+import org.apache.ibatis.annotations.Param;
 
-/**
- * <p>
- * 分销用户表（C端六级分销体系） Mapper 接口
- * </p>
- *
- * @author author
- * @since 2026-06-30
- */
+import java.util.List;
+
 public interface DistUserMapper extends BaseMapper<DistUser> {
 
+    IPage<DistUserManageVO> selectManagePage(Page<DistUserManageVO> page,
+                                             @Param("keyword") String keyword,
+                                             @Param("phone") String phone,
+                                             @Param("roleType") String roleType,
+                                             @Param("level") Integer level,
+                                             @Param("status") Boolean status,
+                                             @Param("jobStatus") String jobStatus,
+                                             @Param("parentId") Long parentId,
+                                             @Param("storeId") Long storeId,
+                                             @Param("provinceName") String provinceName,
+                                             @Param("cityName") String cityName,
+                                             @Param("districtName") String districtName,
+                                             @Param("userIds") List<Long> userIds);
+
+    DistUserManageVO selectManageDetail(@Param("id") Long id);
+
+    DistUser selectManageUser(@Param("id") Long id);
 }

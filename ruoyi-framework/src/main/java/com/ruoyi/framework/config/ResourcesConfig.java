@@ -39,6 +39,10 @@ public class ResourcesConfig implements WebMvcConfigurer
         registry.addResourceHandler("/swagger-ui/**")
                 .addResourceLocations("classpath:/META-INF/resources/webjars/springfox-swagger-ui/")
                 .setCacheControl(CacheControl.maxAge(5, TimeUnit.HOURS).cachePublic());
+
+        /** 静态地图本地缓存 */
+        registry.addResourceHandler("/staticmap/**")
+                .addResourceLocations("file:./upload/staticmap/");
     }
 
     /**

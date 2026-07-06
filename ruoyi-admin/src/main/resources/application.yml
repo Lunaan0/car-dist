@@ -170,3 +170,8 @@ tencent:
     enable: true
     key: ZZHBZ-ZGKWT-XE2XP-LVYER-IDG6Z-CKFZF
 
+gaode:
+  amap:
+    enable: true
+    key: 218eda6e710aefe27967271900e9bbf9
+

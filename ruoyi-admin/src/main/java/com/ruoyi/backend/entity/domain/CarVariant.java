@@ -6,6 +6,8 @@ import java.time.LocalDateTime;
 import java.io.Serializable;
 
 import com.fasterxml.jackson.annotation.JsonFormat;
+import com.ruoyi.backend.enums.DriveType;
+import com.ruoyi.backend.enums.EnergyType;
 import com.ruoyi.common.core.domain.BaseEntity;
 import lombok.Data;
 import lombok.EqualsAndHashCode;
@@ -47,16 +49,19 @@ public class CarVariant extends BaseEntity {
      * 续航（km）
      */
     private Integer rangeKm;
+    /**
+     * 驱动类型: 0-前置前驱 1-前置后驱 2-全时四驱 3-分时四驱
+     */
+    private DriveType driveType;
+    /**
+     *  动力类型: 0-纯燃油 1-纯电动 2-插电混动 3-油电混动 4-增程式 5-氢燃料电池
+     */
+    private EnergyType energyType;
 
     /**
      * 座位数
      */
     private Integer seats;
-
-    /**
-     * 驱动类型，如 后驱/四驱
-     */
-    private String driveType;
 
     /**
      * 特性列表，如 ["L2智驾", "8155芯片"]

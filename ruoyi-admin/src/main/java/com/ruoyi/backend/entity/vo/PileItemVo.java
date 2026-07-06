@@ -1,5 +1,8 @@
 package com.ruoyi.backend.entity.vo;
 
+import com.ruoyi.backend.enums.ChargeType;
+import com.ruoyi.backend.enums.ChargingInterfaceType;
+import com.ruoyi.backend.enums.CurrentType;
 import lombok.Data;
 
 import java.math.BigDecimal;
@@ -22,11 +25,11 @@ public class PileItemVo {
     /** 电流类型：0直流 1交流 */
     private Integer currentType;
     private Integer chargeType;
-    private String chargeTypeText;
+    private ChargeType chargeTypeText;
 
     /** 电流类型文案，如：国标直流 */
-    private String currentTypeText;
-    private String interfaceType;
+    private CurrentType currentTypeText;
+    private ChargingInterfaceType interfaceType;
 
     /** 功率（kW），如：120 */
     private BigDecimal powerKw;

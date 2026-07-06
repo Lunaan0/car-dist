@@ -12,6 +12,8 @@ import com.ruoyi.backend.entity.vo.ChargingAllStatsVo;
 import com.ruoyi.backend.entity.vo.ChargingStationDetailVo;
 import com.ruoyi.backend.entity.vo.ChargingStationVo;
 import com.ruoyi.backend.entity.vo.PileItemVo;
+import com.ruoyi.backend.enums.ChargeType;
+import com.ruoyi.backend.enums.CurrentType;
 import com.ruoyi.backend.enums.PileStatus;
 import com.ruoyi.backend.mapper.DistChargingPileMapper;
 import com.ruoyi.backend.mapper.DistChargingPileRealtimeMapper;
@@ -121,7 +123,7 @@ public class DistChargingStationServiceImpl extends ServiceImpl<DistChargingStat
             BeanUtils.copyProperties(p, item);
             item.setPileId(p.getId());
             item.setStatus(p.getStatus().getCode());
-            item.setCurrentTypeText(p.getCurrentType() ? "国标直流" : "国标交流");
+            item.setCurrentTypeText(p.getCurrentType());
             item.setStatusText(p.getStatus().getMessage());
             item.setStatusColor(getStatusColor(p.getStatus()));
             return item;
@@ -164,8 +166,8 @@ public class DistChargingStationServiceImpl extends ServiceImpl<DistChargingStat
 
     private void fillSelectedPileInfo(ChargingStationDetailVo vo, DistChargingPile pile) {
         vo.setPileCode(pile.getPileNo());
-        vo.setChargeType(pile.getChargeType() ? 1 : 0);
-        vo.setChargeTypeText(pile.getChargeType() ? "直流快充" : "慢充");
+        vo.setChargeType(pile.getChargeType());
+        vo.setChargeTypeText(pile.getChargeType());
         vo.setPowerKw(pile.getPowerKw());
         vo.setVoltageRange(pile.getVoltageMin() + "V-" + pile.getVoltageMax() + "V");
         vo.setCurrentRange("0-" + pile.getCurrentMax() + "A");

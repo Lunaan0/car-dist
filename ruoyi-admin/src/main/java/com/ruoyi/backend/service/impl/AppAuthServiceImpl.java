@@ -11,7 +11,7 @@ import com.ruoyi.backend.enums.DistUserRoleType;
 import com.ruoyi.backend.service.AppTokenService;
 import com.ruoyi.backend.service.IAppAuthService;
 import com.ruoyi.backend.service.IDistUserService;
-import com.ruoyi.backend.service.WeChatService;
+import com.ruoyi.extend.service.impl.WeChatService;
 import com.ruoyi.common.exception.ServiceException;
 import org.springframework.dao.DuplicateKeyException;
 import lombok.RequiredArgsConstructor;

@@ -32,6 +32,30 @@
             <if test="dto.customerPhone != null and dto.customerPhone != ''">
                 AND i.customer_phone LIKE CONCAT('%', #{dto.customerPhone}, '%')
             </if>
+            <if test="userIds != null and userIds.size() &gt; 0 and storeIds != null and storeIds.size() &gt; 0">
+                AND (
+                    o.user_id IN
+                    <foreach collection="userIds" item="userId" open="(" separator="," close=")">
+                        #{userId}
+                    </foreach>
+                    OR o.store_id IN
+                    <foreach collection="storeIds" item="storeId" open="(" separator="," close=")">
+                        #{storeId}
+                    </foreach>
+                )
+            </if>
+            <if test="userIds != null and userIds.size() &gt; 0 and (storeIds == null or storeIds.size() == 0)">
+                AND o.user_id IN
+                <foreach collection="userIds" item="userId" open="(" separator="," close=")">
+                    #{userId}
+                </foreach>
+            </if>
+            <if test="storeIds != null and storeIds.size() &gt; 0 and (userIds == null or userIds.size() == 0)">
+                AND o.store_id IN
+                <foreach collection="storeIds" item="storeId" open="(" separator="," close=")">
+                    #{storeId}
+                </foreach>
+            </if>
         </where>
         ORDER BY o.create_time DESC
     </select>

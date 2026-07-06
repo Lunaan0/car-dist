@@ -529,8 +529,8 @@ export default {
 .resize-handle {
   position: absolute;
   top: 0;
-  right: 0;
-  width: 6px;
+  right: -6px;
+  width: 14px;
   height: 100%;
   cursor: col-resize;
   z-index: 20;
@@ -644,22 +644,30 @@ export default {
   flex: 1;
   overflow-y: auto;
   padding: 6px 6px 12px;
+  scrollbar-width: auto;
+  scrollbar-color: #c0c7d4 #eef2f7;
   
   .tree-sidebar.resizing & {
     overflow: hidden;
   }
 
   &::-webkit-scrollbar {
-    width: 4px;
+    width: 10px;
   }
 
   &::-webkit-scrollbar-thumb {
-    background: #dcdfe6;
-    border-radius: 4px;
+    background: #c0c7d4;
+    border-radius: 999px;
+    border: 2px solid #eef2f7;
     
     &:hover {
-      background: #c0c4cc;
+      background: #a8b2c2;
     }
+  }
+
+  &::-webkit-scrollbar-track {
+    background: #eef2f7;
+    border-radius: 999px;
   }
 
   ::v-deep .el-tree-node__content {

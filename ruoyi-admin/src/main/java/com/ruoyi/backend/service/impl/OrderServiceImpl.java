@@ -15,10 +15,12 @@ import com.ruoyi.backend.entity.vo.CalculatePriceVo;
 import com.ruoyi.backend.entity.vo.OrderDetailVo;
 import com.ruoyi.backend.entity.vo.OrderManagePageVo;
 import com.ruoyi.backend.enums.CarOrderStatus;
+import com.ruoyi.backend.enums.DistUserLevel;
 import com.ruoyi.backend.enums.PaymentType;
 import com.ruoyi.backend.enums.SettlementStatus;
 import com.ruoyi.backend.mapper.CarOrderInfoMapper;
 import com.ruoyi.backend.mapper.DistOrderMapper;
+import com.ruoyi.backend.service.DistAccessScopeService;
 import com.ruoyi.backend.service.IDistAgentSnapshotService;
 import com.ruoyi.backend.service.IDistStoreService;
 import com.ruoyi.backend.service.IDistUserService;
@@ -36,7 +38,10 @@ import org.springframework.util.StringUtils;
 
 import java.time.LocalDate;
 import java.time.format.DateTimeFormatter;
+import java.util.Collections;
 import java.util.List;
+import java.util.Objects;
+import java.util.stream.Collectors;
 
 @Service
 @RequiredArgsConstructor
@@ -54,6 +59,7 @@ public class OrderServiceImpl implements IOrderService
     private final IDistAgentSnapshotService distAgentSnapshotService;
     private final IDistStoreService distStoreService;
     private final ISysConfigService sysConfigService;
+    private final DistAccessScopeService distAccessScopeService;
 
     @Override
     @Transactional
@@ -125,7 +131,14 @@ public class OrderServiceImpl implements IOrderService
         int pageNum = pageDTO.getPageNum() != null ? pageDTO.getPageNum() : 1;
         int pageSize = pageDTO.getPageSize() != null ? pageDTO.getPageSize() : 10;
         Page<OrderManagePageVo> page = new Page<>(pageNum, pageSize);
-        IPage<OrderManagePageVo> result = distOrderMapper.selectPageWithCustomer(page, pageDTO);
+        List<Long> userIds = distAccessScopeService.resolveScopedUserIds(true);
+        List<Long> storeIds = resolveVisibleOrderStoreIds(userIds);
+        if ((userIds != null && userIds.isEmpty()) && (storeIds != null && storeIds.isEmpty())) {
+            page.setRecords(java.util.Collections.emptyList());
+            page.setTotal(0);
+            return page;
+        }
+        IPage<OrderManagePageVo> result = distOrderMapper.selectPageWithCustomer(page, pageDTO, userIds, storeIds);
         boolean independentEnabled = Boolean.parseBoolean(sysConfigService.selectConfigByKey(DELIVERY_RULE_INDEPENDENT_KEY));
         boolean employeePriorityEnabled = Boolean.parseBoolean(sysConfigService.selectConfigByKey(DELIVERY_RULE_EMPLOYEE_PRIORITY_KEY));
         for (OrderManagePageVo record : result.getRecords()) {
@@ -142,6 +155,7 @@ public class OrderServiceImpl implements IOrderService
             throw new ServiceException("订单不存在");
         }
 
+        assertOrderAccessible(order);
         CarOrderInfo info = carOrderInfoMapper.selectOne(
             new LambdaQueryWrapper<CarOrderInfo>().eq(CarOrderInfo::getOrderId, id));
 
@@ -160,6 +174,7 @@ public class OrderServiceImpl implements IOrderService
         if (order == null) {
             throw new ServiceException("订单不存在");
         }
+        assertOrderAccessible(order);
         SettlementStatus settlementStatus;
         try {
             settlementStatus = SettlementStatus.valueOf(dto.getServiceFeeStatus().trim().toUpperCase());
@@ -299,5 +314,39 @@ public class OrderServiceImpl implements IOrderService
             return distUser.getRealName();
         }
         return distUser.getUsername();
+    }
+
+    private void assertOrderAccessible(CarOrder order) {
+        if (order == null || distAccessScopeService.hasFullAccess()) {
+            return;
+        }
+        boolean accessible = false;
+        if (order.getUserId() != null) {
+            List<Long> userIds = distAccessScopeService.resolveScopedUserIds(true);
+            accessible = userIds == null || userIds.contains(order.getUserId());
+        }
+        if (!accessible && order.getUserId() == null && order.getStoreId() != null) {
+            List<Long> storeIds = resolveVisibleOrderStoreIds(distAccessScopeService.resolveScopedUserIds(true));
+            accessible = storeIds == null || storeIds.contains(order.getStoreId());
+        }
+        if (!accessible) {
+            throw new ServiceException("无权访问当前订单数据");
+        }
+    }
+
+    private List<Long> resolveVisibleOrderStoreIds(List<Long> userIds) {
+        if (userIds == null) {
+            return null;
+        }
+        if (userIds.isEmpty()) {
+            return Collections.emptyList();
+        }
+        return distUserService.listByIds(userIds).stream()
+            .filter(Objects::nonNull)
+            .filter(item -> item.getLevel() == DistUserLevel.STORE)
+            .map(DistUser::getStoreId)
+            .filter(Objects::nonNull)
+            .distinct()
+            .collect(Collectors.toList());
     }
 }

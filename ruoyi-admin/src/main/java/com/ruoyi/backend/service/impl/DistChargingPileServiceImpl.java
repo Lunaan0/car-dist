@@ -103,10 +103,8 @@ public class DistChargingPileServiceImpl extends ServiceImpl<DistChargingPileMap
         item.setPileId(p.getId());
         item.setPileNo(p.getPileNo());
         item.setPileName(p.getPileName());
-        item.setChargeType(!p.getChargeType()? 0 : 1);
-        item.setChargeTypeText(p.getChargeType()? "慢充" : "快充");
-        item.setCurrentType(p.getCurrentType() ? 1 : 0);
-        item.setCurrentTypeText(p.getCurrentType() ? "直流" : "交流");
+        item.setChargeTypeText(p.getChargeType());
+        item.setCurrentTypeText(p.getCurrentType());
         item.setInterfaceType(p.getInterfaceType());
         item.setPowerKw(p.getPowerKw());
         PileStatus status = p.getStatus();

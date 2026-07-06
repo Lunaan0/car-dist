@@ -18,4 +18,6 @@ public interface IDistStoreService extends IService<DistStore> {
     void removeDistStore(Long[] ids);
 
     List<DistStore> getAll();
+
+    DistStore getManageInfo(Long id);
 }

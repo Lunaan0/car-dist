@@ -1,4 +1,8 @@
 <script>
+const iconAliasMap = {
+  shop: 'shopping'
+}
+
 export default {
   name: 'MenuItem',
   functional: true,
@@ -15,9 +19,10 @@ export default {
   render(h, context) {
     const { icon, title } = context.props
     const vnodes = []
+    const iconName = iconAliasMap[icon] || icon
 
-    if (icon) {
-      vnodes.push(<svg-icon icon-class={icon}/>)
+    if (iconName) {
+      vnodes.push(<svg-icon icon-class={iconName}/>)
     }
 
     if (title) {

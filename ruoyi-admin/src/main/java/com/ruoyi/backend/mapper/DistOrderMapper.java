@@ -8,7 +8,12 @@ import com.ruoyi.backend.entity.dto.OrderPageDTO;
 import com.ruoyi.backend.entity.vo.OrderManagePageVo;
 import org.apache.ibatis.annotations.Param;
 
+import java.util.List;
+
 public interface DistOrderMapper extends BaseMapper<CarOrder> {
 
-    IPage<OrderManagePageVo> selectPageWithCustomer(Page<OrderManagePageVo> page, @Param("dto") OrderPageDTO dto);
+    IPage<OrderManagePageVo> selectPageWithCustomer(Page<OrderManagePageVo> page,
+                                                    @Param("dto") OrderPageDTO dto,
+                                                    @Param("userIds") List<Long> userIds,
+                                                    @Param("storeIds") List<Long> storeIds);
 }

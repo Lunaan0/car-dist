@@ -7,21 +7,32 @@ import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
 import com.ruoyi.backend.entity.domain.DistStore;
+import com.ruoyi.backend.service.DistAccessScopeService;
 import com.ruoyi.backend.mapper.DistStoreMapper;
 import com.ruoyi.backend.service.IDistStoreService;
 import com.ruoyi.backend.entity.vo.DistStoreManageVo;
 import com.ruoyi.common.exception.ServiceException;
 import com.ruoyi.common.utils.SecurityUtils;
 import com.ruoyi.common.utils.StringUtils;
+import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 
 @Service
+@RequiredArgsConstructor
 public class DistStoreServiceImpl extends ServiceImpl<DistStoreMapper, DistStore> implements IDistStoreService {
+
+    private final DistAccessScopeService distAccessScopeService;
 
     @Override
     public IPage<DistStoreManageVo> listPage(Integer pageNum, Integer pageSize, String storeName, String status, String contractStatus) {
         Page<DistStoreManageVo> page = new Page<>(pageNum != null ? pageNum : 1, pageSize != null ? pageSize : 10);
-        return baseMapper.selectManagePage(page, storeName, status, contractStatus);
+        List<Long> storeIds = distAccessScopeService.resolveScopedStoreIds(true);
+        if (storeIds != null && storeIds.isEmpty()) {
+            page.setRecords(java.util.Collections.emptyList());
+            page.setTotal(0);
+            return page;
+        }
+        return baseMapper.selectManagePage(page, storeName, status, contractStatus, storeIds);
     }
 
     @Override
@@ -37,6 +48,7 @@ public class DistStoreServiceImpl extends ServiceImpl<DistStoreMapper, DistStore
 
     @Override
     public void editDistStore(DistStore distStore) {
+        distAccessScopeService.assertStoreAccessible(distStore.getId(), true);
         if (!checkStoreNameUnique(distStore)) {
             throw new ServiceException("修改门店失败，门店名称'" + distStore.getStoreName() + "'已存在");
         }
@@ -48,6 +60,9 @@ public class DistStoreServiceImpl extends ServiceImpl<DistStoreMapper, DistStore
 
     @Override
     public void removeDistStore(Long[] ids) {
+        for (Long id : ids) {
+            distAccessScopeService.assertStoreAccessible(id, true);
+        }
         if (!removeByIds(Arrays.asList(ids))) {
             throw new ServiceException("删除门店失败");
         }
@@ -55,10 +70,27 @@ public class DistStoreServiceImpl extends ServiceImpl<DistStoreMapper, DistStore
 
     @Override
     public List<DistStore> getAll() {
+        List<Long> storeIds = distAccessScopeService.resolveScopedStoreIds(true);
         LambdaQueryWrapper<DistStore> qw = new LambdaQueryWrapper<>();
         qw.eq(DistStore::getStatus, "0");
+        if (storeIds != null) {
+            if (storeIds.isEmpty()) {
+                return java.util.Collections.emptyList();
+            }
+            qw.in(DistStore::getId, storeIds);
+        }
         qw.orderByDesc(DistStore::getCreateTime);
         return list(qw);
+    }
+
+    @Override
+    public DistStore getManageInfo(Long id) {
+        distAccessScopeService.assertStoreAccessible(id, true);
+        DistStore store = getById(id);
+        if (store == null) {
+            throw new ServiceException("闂ㄥ簵涓嶅瓨鍦?");
+        }
+        return store;
     }
 
     private boolean checkStoreNameUnique(DistStore distStore) {

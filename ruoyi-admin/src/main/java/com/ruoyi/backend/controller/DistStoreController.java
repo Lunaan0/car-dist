@@ -46,7 +46,7 @@ public class DistStoreController {
     @PreAuthorize("@ss.hasPermi('dist:store:export')")
     @PostMapping("/export")
     public void export(HttpServletResponse response) {
-        List<DistStore> list = distStoreService.list();
+        List<DistStore> list = distStoreService.getAll();
         ExcelUtil<DistStore> util = new ExcelUtil<>(DistStore.class);
         util.exportExcel(response, list, "分销门店数据");
     }
@@ -54,7 +54,7 @@ public class DistStoreController {
     @PreAuthorize("@ss.hasPermi('dist:store:query')")
     @GetMapping("/{id}")
     public Result<DistStore> getInfo(@PathVariable Long id) {
-        return Result.success(distStoreService.getById(id));
+        return Result.success(distStoreService.getManageInfo(id));
     }
 
     @PreAuthorize("@ss.hasPermi('dist:store:add')")

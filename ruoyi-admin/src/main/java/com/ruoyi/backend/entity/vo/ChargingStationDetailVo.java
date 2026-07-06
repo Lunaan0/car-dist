@@ -1,6 +1,8 @@
 package com.ruoyi.backend.entity.vo;
 
 import com.fasterxml.jackson.annotation.JsonFormat;
+import com.ruoyi.backend.enums.ChargeType;
+import com.ruoyi.backend.enums.ChargingInterfaceType;
 import lombok.Data;
 
 import java.math.BigDecimal;
@@ -66,10 +68,10 @@ public class ChargingStationDetailVo {
 
     // ================== 当前选中桩的充电规格 ==================
     /** 充电类型：0直流快充 1交流慢充 */
-    private Integer chargeType;
+    private ChargeType chargeType;
 
     /** 充电类型文案，如：直流快充 */
-    private String chargeTypeText;
+    private ChargeType chargeTypeText;
 
     /** 额定功率（kW），如：120 */
     private BigDecimal powerKw;
@@ -81,7 +83,7 @@ public class ChargingStationDetailVo {
     private String currentRange;
 
     /** 接口类型，如：国标GB/T */
-    private String interfaceType;
+    private ChargingInterfaceType interfaceType;
 
     // ================== 当前选中桩的实时状态 ==================
     /** 当前电压（V），如：220 */

@@ -7,6 +7,9 @@ import com.baomidou.mybatisplus.annotation.TableId;
 import java.time.LocalDateTime;
 import java.io.Serializable;
 
+import com.ruoyi.backend.enums.ChargeType;
+import com.ruoyi.backend.enums.ChargingInterfaceType;
+import com.ruoyi.backend.enums.CurrentType;
 import com.ruoyi.backend.enums.PileStatus;
 import com.ruoyi.common.core.domain.BaseEntity;
 import lombok.Data;
@@ -52,12 +55,12 @@ public class DistChargingPile extends BaseEntity {
     /**
      * 充电类型：0快充 1慢充
      */
-    private Boolean chargeType;
+    private ChargeType chargeType;
 
     /**
      * 电流类型：0直流 1交流
      */
-    private Boolean currentType;
+    private CurrentType currentType;
 
     /**
      * 额定功率（kW），如120.0
@@ -67,7 +70,7 @@ public class DistChargingPile extends BaseEntity {
     /**
      * 接口标准，如：CCS、国标GB/T
      */
-    private String interfaceType;
+    private ChargingInterfaceType interfaceType;
 
     /**
      * 最小输出电压（V）

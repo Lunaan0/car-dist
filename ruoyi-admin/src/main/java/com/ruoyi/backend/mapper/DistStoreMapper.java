@@ -7,6 +7,8 @@ import com.ruoyi.backend.entity.domain.DistStore;
 import com.ruoyi.backend.entity.vo.DistStoreManageVo;
 import org.apache.ibatis.annotations.Param;
 
+import java.util.List;
+
 /**
  * <p>
  * 分销门店表 Mapper 接口
@@ -20,5 +22,8 @@ public interface DistStoreMapper extends BaseMapper<DistStore> {
     IPage<DistStoreManageVo> selectManagePage(Page<DistStoreManageVo> page,
                                               @Param("storeName") String storeName,
                                               @Param("status") String status,
-                                              @Param("contractStatus") String contractStatus);
+                                              @Param("contractStatus") String contractStatus,
+                                              @Param("storeIds") List<Long> storeIds);
+
+    DistStoreManageVo selectManageById(@Param("id") Long id);
 }

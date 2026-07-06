@@ -1,0 +1,529 @@
+package com.ruoyi.extend.service.impl;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.ruoyi.backend.entity.vo.AppMapGeoCodeVo;
+import com.ruoyi.backend.entity.vo.AppMapLocationVo;
+import com.ruoyi.common.config.RuoYiConfig;
+import com.ruoyi.common.exception.ServiceException;
+import com.ruoyi.common.utils.RedisUtils;
+import com.ruoyi.common.utils.StringUtils;
+import com.ruoyi.extend.config.GaodeMapProperties;
+import com.ruoyi.extend.entity.vo.GaodeIpLocationVo;
+import com.ruoyi.extend.service.MapService;
+import com.ruoyi.extend.support.AppMapCacheSupport;
+import lombok.RequiredArgsConstructor;
+import org.springframework.stereotype.Service;
+import org.springframework.web.util.UriComponentsBuilder;
+
+import java.io.IOException;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.Paths;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.time.Duration;
+
+/**
+ * @author Liuwl
+ * @since 2026/7/6
+ */
+@Service("gaodeMapService")
+@RequiredArgsConstructor
+public class GaodeMapServiceImpl implements MapService {
+    /**
+     * JSON 解析器。
+     */
+    private final ObjectMapper objectMapper;
+
+    /**
+     * 高德地图配置。
+     */
+    private final GaodeMapProperties amapProperties;
+    /**
+     * {@inheritDoc}
+     */
+
+    @Override
+    public AppMapLocationVo reverseGeocoding(String location, String coordinateType) {
+        validateLocation(location);
+        ensureMapServiceEnabled();
+
+        String cacheKey = AppMapCacheSupport.buildReverseGeocodeCacheKey(location, coordinateType);
+        AppMapLocationVo cachedLocation = RedisUtils.getCacheObject(cacheKey);
+        if (cachedLocation != null) {
+            return cachedLocation;
+        }
+
+        HttpRequest request = HttpRequest.newBuilder(buildReverseGeocodeUri(location, coordinateType))
+                .timeout(Duration.ofMillis(amapProperties.getTimeoutMs()))
+                .GET()
+                .build();
+        HttpResponse<String> response = send(request);
+        AppMapLocationVo locationVo = parseReverseGeocodeResponse(response.body());
+        RedisUtils.setCacheObject(cacheKey, locationVo, Duration.ofSeconds(amapProperties.getCacheSeconds()));
+        return locationVo;
+    }
+
+    /**
+     * {@inheritDoc}
+     */
+    @Override
+    public AppMapGeoCodeVo geocoding(String address, String city) {
+        validateAddress(address);
+        ensureMapServiceEnabled();
+
+        String cacheKey = AppMapCacheSupport.buildGeocodeCacheKey(address, city);
+        AppMapGeoCodeVo cachedGeoCode = RedisUtils.getCacheObject(cacheKey);
+        if (cachedGeoCode != null) {
+            return cachedGeoCode;
+        }
+
+        HttpRequest request = HttpRequest.newBuilder(buildGeocodeUri(address, city))
+                .timeout(Duration.ofMillis(amapProperties.getTimeoutMs()))
+                .GET()
+                .build();
+        HttpResponse<String> response = send(request);
+        AppMapGeoCodeVo geoCodeVo = parseGeocodeResponse(response.body());
+        RedisUtils.setCacheObject(cacheKey, geoCodeVo, Duration.ofSeconds(amapProperties.getCacheSeconds()));
+        return geoCodeVo;
+    }
+
+    @Override
+    public GaodeIpLocationVo ipLocation(String ip) {
+        ensureMapServiceEnabled();
+
+        String cacheKey = AppMapCacheSupport.buildIpLocationCacheKey(ip);
+        GaodeIpLocationVo cachedResult = RedisUtils.getCacheObject(cacheKey);
+        if (cachedResult != null) {
+            return cachedResult;
+        }
+
+        HttpRequest request = HttpRequest.newBuilder(buildIpLocationUri(ip))
+                .timeout(Duration.ofMillis(amapProperties.getTimeoutMs()))
+                .GET()
+                .build();
+        HttpResponse<String> response = send(request);
+        GaodeIpLocationVo ipLocationVo = parseIpLocationResponse(response.body());
+        RedisUtils.setCacheObject(cacheKey, ipLocationVo, Duration.ofSeconds(amapProperties.getCacheSeconds()));
+        return ipLocationVo;
+    }
+
+    @Override
+    public String staticMap(String location, Integer zoom, String size,
+                            Integer scale, String markers, String labels,
+                            String paths, Integer traffic) {
+
+        ensureMapServiceEnabled();
+        validateStaticMap(location, zoom, markers, labels, paths);
+
+        String cacheKey = AppMapCacheSupport.buildStaticMapCacheKey(
+                location, zoom, size, scale, markers, labels, paths, traffic);
+        String cachedUrl = RedisUtils.getCacheObject(cacheKey);
+        if (cachedUrl != null) {
+            return cachedUrl;
+        }
+
+        String filename = buildStaticMapFilename(location, zoom, size, scale, markers, labels, paths, traffic);
+//        Path storageDir = Paths.get(amapProperties.getStaticMapStoragePath());
+        Path storageDir = Paths.get(RuoYiConfig.getProfile(), "staticmap");
+        // 拼接本地存放文件名
+        Path imagePath = storageDir.resolve(filename);
+        // 拼接访问URL
+        String accessUrl = "/profile/staticmap/" + filename;
+
+        // 如果本地文件已存在（Redis过期但磁盘文件还在），直接缓存URL返回
+        if (Files.exists(imagePath)) {
+            RedisUtils.setCacheObject(cacheKey, accessUrl, Duration.ofSeconds(amapProperties.getCacheSeconds()));
+            return accessUrl;
+        }
+
+        // 请求高德下载图片
+        HttpRequest request = HttpRequest.newBuilder(buildStaticMapUri(
+                        location, zoom, size, scale, markers, labels, paths, traffic))
+                .timeout(Duration.ofMillis(amapProperties.getTimeoutMs()))
+                .GET()
+                .build();
+        HttpResponse<byte[]> response = sendBytes(request);
+        byte[] image = response.body();
+
+        // 保存到本地磁盘
+        try {
+            Files.createDirectories(storageDir);
+            Files.write(imagePath, image);
+        } catch (IOException exception) {
+            throw new ServiceException("静态地图保存到本地磁盘失败");
+        }
+
+        // 缓存URL
+        RedisUtils.setCacheObject(cacheKey, accessUrl, Duration.ofSeconds(amapProperties.getCacheSeconds()));
+        return accessUrl;
+
+    }
+
+    /**
+     * 发送高德HTTP请求并返回字节数组响应。
+     */
+    private HttpResponse<byte[]> sendBytes(HttpRequest request) {
+        HttpClient client = HttpClient.newBuilder()
+                .connectTimeout(Duration.ofMillis(amapProperties.getTimeoutMs()))
+                .build();
+        try {
+            return client.send(request, HttpResponse.BodyHandlers.ofByteArray());
+        } catch (IOException | InterruptedException exception) {
+            if (exception instanceof InterruptedException) {
+                Thread.currentThread().interrupt();
+            }
+            throw new ServiceException("地图服务请求失败");
+        }
+    }
+
+    /**
+     * 构建高德静态地图请求地址。
+     */
+    private URI buildStaticMapUri(String location, Integer zoom, String size, Integer scale,
+                                  String markers, String labels, String paths, Integer traffic) {
+        UriComponentsBuilder builder = UriComponentsBuilder.fromHttpUrl(amapProperties.getStaticMapUrl())
+                .queryParam("key", amapProperties.getKey());
+        if (StringUtils.isNotBlank(location)) {
+            builder.queryParam("location", StringUtils.trim(location));
+        }
+        if (zoom != null) {
+            builder.queryParam("zoom", zoom);
+        }
+        if (StringUtils.isNotBlank(size)) {
+            builder.queryParam("size", StringUtils.trim(size));
+        }
+        if (scale != null) {
+            builder.queryParam("scale", scale);
+        }
+        if (StringUtils.isNotBlank(markers)) {
+            builder.queryParam("markers", StringUtils.trim(markers));
+        }
+        if (StringUtils.isNotBlank(labels)) {
+            builder.queryParam("labels", StringUtils.trim(labels));
+        }
+        if (StringUtils.isNotBlank(paths)) {
+            builder.queryParam("paths", StringUtils.trim(paths));
+        }
+        if (traffic != null) {
+            builder.queryParam("traffic", traffic);
+        }
+        return builder.build().toUri();
+    }
+
+    /**
+     * 计算静态地图文件名（基于参数的MD5哈希）。
+     *
+     * <p>相同参数生成相同文件名，实现本地去重。</p>
+     */
+    private String buildStaticMapFilename(String location, Integer zoom, String size, Integer scale,
+                                          String markers, String labels, String paths, Integer traffic) {
+        String raw = (location != null ? location : "") + "|"
+                + (zoom != null ? zoom : "") + "|"
+                + (size != null ? size : "") + "|"
+                + (scale != null ? scale : "") + "|"
+                + (markers != null ? markers : "") + "|"
+                + (labels != null ? labels : "") + "|"
+                + (paths != null ? paths : "") + "|"
+                + (traffic != null ? traffic : "");
+        return md5Hex(raw) + ".png";
+    }
+
+    /**
+     * 计算字符串的MD5十六进制摘要。
+     */
+    private String md5Hex(String input) {
+        try {
+            MessageDigest md = MessageDigest.getInstance("MD5");
+            byte[] digest = md.digest(input.getBytes(StandardCharsets.UTF_8));
+            StringBuilder sb = new StringBuilder();
+            for (byte b : digest) {
+                sb.append(String.format("%02x", b));
+            }
+            return sb.toString();
+        } catch (NoSuchAlgorithmException exception) {
+            throw new ServiceException("MD5摘要算法不可用");
+        }
+    }
+
+
+
+    /**
+     * 校验静态地图入参。
+     */
+    private void validateStaticMap(String location, Integer zoom,
+                                   String markers, String labels, String paths) {
+        if (StringUtils.isBlank(location)
+                && StringUtils.isBlank(markers)
+                && StringUtils.isBlank(labels)
+                && StringUtils.isBlank(paths)) {
+            throw new ServiceException("location、markers、labels、paths 至少填写一个");
+        }
+        if (StringUtils.isBlank(markers)
+                && StringUtils.isBlank(labels)
+                && StringUtils.isBlank(paths)) {
+            if (StringUtils.isBlank(location)) {
+                throw new ServiceException("未传 markers/labels/paths 时 location 不能为空");
+            }
+            if (zoom == null) {
+                throw new ServiceException("未传 markers/labels/paths 时 zoom 不能为空");
+            }
+        }
+    }
+
+
+    /**
+     * 解析高德IP定位响应。
+     *
+     * @param responseBody 响应报文
+     * @return IP定位结果
+     */
+    private GaodeIpLocationVo parseIpLocationResponse(String responseBody) {
+        try {
+            JsonNode rootNode = objectMapper.readTree(responseBody);
+            if (!"1".equals(rootNode.path("status").asText())) {
+                throw new ServiceException("地图IP定位失败: " + rootNode.path("info").asText("未知错误"));
+            }
+            GaodeIpLocationVo ipLocationVo = new GaodeIpLocationVo();
+            ipLocationVo.setProvince(asText(rootNode, "province"));
+            ipLocationVo.setCity(asText(rootNode, "city"));
+            ipLocationVo.setAdcode(asText(rootNode, "adcode"));
+            ipLocationVo.setRectangle(asText(rootNode, "rectangle"));
+            return ipLocationVo;
+        } catch (IOException exception) {
+            throw new ServiceException("地图IP定位响应解析失败");
+        }
+    }
+
+    /**
+     * 安全读取JSON节点文本。
+     *
+     * @param rootNode 根节点
+     * @param fieldName 字段名
+     * @return 字段文本，缺失时返回空字符串
+     */
+    private String asText(JsonNode rootNode, String fieldName) {
+        JsonNode childNode = rootNode.path(fieldName);
+        // 这里如果是一个不存在的节点就返回空字符串而不是Null
+        if (childNode.isMissingNode() || childNode.isNull()) {
+            return "";
+        }
+        // 这里如果是一个空数组也会返回一个空字符串而不是一个空数组
+        if (childNode.isArray() && childNode.isEmpty()) {
+            return "";
+        }
+        // 这里调用内部的asText方法 如果节点不存在或者为空，则返回空字符串而不是返回默认的null
+        // 这里的参数就是指定默认值
+        return childNode.asText("");
+    }
+
+    /**
+     * 构建高德IP定位请求地址。
+     *
+     * @param ip IP地址，可为空
+     * @return 请求地址
+     */
+    private URI buildIpLocationUri(String ip) {
+        UriComponentsBuilder builder = UriComponentsBuilder.fromHttpUrl(amapProperties.getIpLocationUrl())
+                .queryParam("key", amapProperties.getKey());
+        if (StringUtils.isNotBlank(ip)) {
+            builder.queryParam("ip", StringUtils.trim(ip));
+        }
+        // 注意：这里用 build() 不用 build(true)，因为IP本身是纯ASCII，但保持一致性
+        return builder.build().toUri();
+    }
+
+    /**
+     * 确认地图服务已经正确启用。
+     */
+    private void ensureMapServiceEnabled() {
+        if (!amapProperties.isEnabled()) {
+            throw new ServiceException("地图服务未启用");
+        }
+        if (StringUtils.isBlank(amapProperties.getKey())) {
+            throw new ServiceException("地图服务 Key 未配置");
+        }
+    }
+
+    /**
+     * 校验经纬度字符串格式。
+     *
+     * @param location 经纬度字符串
+     */
+    private void validateLocation(String location) {
+        if (StringUtils.isBlank(location)) {
+            throw new ServiceException("location 不能为空");
+        }
+        String[] coordinateValues = location.split(",");
+        if (coordinateValues.length != 2
+                || StringUtils.isBlank(coordinateValues[0])
+                || StringUtils.isBlank(coordinateValues[1])) {
+            throw new ServiceException("location 格式不正确，应为“经度,纬度”");
+        }
+    }
+
+    /**
+     * 校验地理编码入参。
+     *
+     * @param address 地址全文
+     */
+    private void validateAddress(String address) {
+        if (StringUtils.isBlank(address)) {
+            throw new ServiceException("address 不能为空");
+        }
+    }
+
+    /**
+     * 构建高德逆地理请求地址。
+     *
+     * @param location 经纬度
+     * @param coordinateType 坐标系类型
+     * @return 请求地址
+     */
+    private URI buildReverseGeocodeUri(String location, String coordinateType) {
+        UriComponentsBuilder builder = UriComponentsBuilder.fromHttpUrl(amapProperties.getReverseGeocodeUrl())
+                .queryParam("key", amapProperties.getKey())
+                .queryParam("location", location)
+                .queryParam("extensions", "base");
+        if (StringUtils.isNotBlank(coordinateType)) {
+            builder.queryParam("coordsys", coordinateType);
+        }
+//        return builder.build(true).toUri();
+        return builder.build().toUri();
+    }
+
+    /**
+     * 构建高德地理编码请求地址。
+     *
+     * @param address 地址全文
+     * @param city 城市名称、城市电话区号或行政区 adcode
+     * @return 请求地址
+     */
+    private URI buildGeocodeUri(String address, String city) {
+        UriComponentsBuilder builder = UriComponentsBuilder.fromHttpUrl(amapProperties.getGeocodeUrl())
+                .queryParam("key", amapProperties.getKey())
+                .queryParam("address", StringUtils.trim(address));
+        if (StringUtils.isNotBlank(city)) {
+            builder.queryParam("city", StringUtils.trim(city));
+        }
+//        return builder.build(true).toUri();
+        return builder.build().toUri();
+    }
+
+    /**
+     * 发送高德 HTTP 请求。
+     *
+     * @param request HTTP 请求
+     * @return HTTP 响应
+     */
+    private HttpResponse<String> send(HttpRequest request) {
+        HttpClient client = HttpClient.newBuilder()
+                .connectTimeout(Duration.ofMillis(amapProperties.getTimeoutMs()))
+                .build();
+        try {
+            return client.send(request, HttpResponse.BodyHandlers.ofString());
+        } catch (IOException | InterruptedException exception) {
+            if (exception instanceof InterruptedException) {
+                Thread.currentThread().interrupt();
+            }
+            throw new ServiceException("地图服务请求失败");
+        }
+    }
+
+    /**
+     * 解析高德逆地理响应。
+     *
+     * @param responseBody 响应报文
+     * @return 地址信息
+     */
+    private AppMapLocationVo parseReverseGeocodeResponse(String responseBody) {
+        try {
+            JsonNode rootNode = objectMapper.readTree(responseBody);
+            if (!"1".equals(rootNode.path("status").asText())) {
+                throw new ServiceException("地图服务返回失败: " + rootNode.path("info").asText("未知错误"));
+            }
+            JsonNode addressComponentNode = rootNode.path("regeocode").path("addressComponent");
+            AppMapLocationVo locationVo = new AppMapLocationVo();
+            locationVo.setCityCode(addressComponentNode.path("citycode").asText(""));
+            locationVo.setAdcode(addressComponentNode.path("adcode").asText(""));
+            locationVo.setProvince(addressComponentNode.path("province").asText(""));
+            String cityName = resolveCityName(addressComponentNode.path("city"));
+            locationVo.setCity(StringUtils.isNotBlank(cityName) ? cityName : locationVo.getProvince());
+            locationVo.setDistrict(addressComponentNode.path("district").asText(""));
+            locationVo.setFullAddress(rootNode.path("regeocode").path("formatted_address").asText(""));
+            return locationVo;
+        } catch (IOException exception) {
+            throw new ServiceException("地图服务响应解析失败");
+        }
+    }
+
+    /**
+     * 解析高德地理编码响应。
+     *
+     * @param responseBody 响应报文
+     * @return 经纬度信息
+     */
+    private AppMapGeoCodeVo parseGeocodeResponse(String responseBody) {
+        try {
+            JsonNode rootNode = objectMapper.readTree(responseBody);
+            if (!"1".equals(rootNode.path("status").asText())) {
+                throw new ServiceException("地图服务返回失败: " + rootNode.path("info").asText("未知错误"));
+            }
+            JsonNode geocodeNode = rootNode.path("geocodes");
+            if (!geocodeNode.isArray() || geocodeNode.isEmpty()) {
+                throw new ServiceException("未查询到匹配的地址坐标");
+            }
+
+            JsonNode firstGeocodeNode = geocodeNode.get(0);
+            String location = firstGeocodeNode.path("location").asText("");
+            String[] coordinateValues = location.split(",");
+            if (coordinateValues.length != 2) {
+                throw new ServiceException("地图服务返回的坐标格式不正确");
+            }
+
+            AppMapGeoCodeVo geoCodeVo = new AppMapGeoCodeVo();
+            geoCodeVo.setLongitude(StringUtils.trim(coordinateValues[0]));
+            geoCodeVo.setLatitude(StringUtils.trim(coordinateValues[1]));
+            geoCodeVo.setLocation(location);
+            geoCodeVo.setAdcode(firstGeocodeNode.path("adcode").asText(""));
+            geoCodeVo.setCityCode(firstGeocodeNode.path("citycode").asText(""));
+            geoCodeVo.setProvince(firstGeocodeNode.path("province").asText(""));
+            geoCodeVo.setCity(resolveCityName(firstGeocodeNode.path("city")));
+            geoCodeVo.setDistrict(firstGeocodeNode.path("district").asText(""));
+            geoCodeVo.setFullAddress(firstGeocodeNode.path("formatted_address").asText(""));
+            return geoCodeVo;
+        } catch (IOException exception) {
+            throw new ServiceException("地图服务响应解析失败");
+        }
+    }
+
+    /**
+     * 提取高德返回的城市名称。
+     *
+     * <p>直辖市场景下 city 可能是数组，这里优先回退到省名称，避免前端拿不到城市文案。</p>
+     *
+     * @param cityNode 城市节点
+     * @return 城市名称
+     */
+    private String resolveCityName(JsonNode cityNode) {
+        if (cityNode == null || cityNode.isMissingNode() || cityNode.isNull()) {
+            return "";
+        }
+        if (cityNode.isTextual()) {
+            return cityNode.asText("");
+        }
+        if (cityNode.isArray() && cityNode.isEmpty()) {
+            return "";
+        }
+        if (cityNode.isArray() && cityNode.size() > 0) {
+            return cityNode.get(0).asText("");
+        }
+        return cityNode.asText("");
+    }
+}

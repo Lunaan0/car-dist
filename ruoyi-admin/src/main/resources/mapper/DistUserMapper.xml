@@ -2,4 +2,116 @@
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="com.ruoyi.backend.mapper.DistUserMapper">
 
+    <sql id="manageColumns">
+        u.id,
+        u.username,
+        u.real_name,
+        u.phone,
+        u.email,
+        u.id_card_no,
+        u.avatar,
+        u.role_type,
+        u.level,
+        u.parent_id,
+        COALESCE(p.real_name, p.username) AS parent_name,
+        u.store_id,
+        s.store_name,
+        CASE WHEN u.is_store_employee = '1' THEN 1 ELSE 0 END AS is_store_employee,
+        CASE WHEN u.status = '1' THEN 1 ELSE 0 END AS status,
+        u.job_status,
+        u.province_name,
+        u.city_name,
+        u.district_name,
+        u.permission_version,
+        u.permission_reset_by,
+        u.permission_reset_time,
+        u.last_transfer_time,
+        u.sys_user_id,
+        u.permission_role_id,
+        pr.role_name AS permission_role_name,
+        pr.role_key AS permission_role_key,
+        u.remark,
+        u.create_time,
+        (
+            SELECT COUNT(1)
+            FROM dist_user child
+            WHERE child.parent_id = u.id
+              AND child.level &gt;= 1
+        ) AS subordinate_count
+    </sql>
+
+    <select id="selectManagePage" resultType="com.ruoyi.backend.entity.vo.DistUserManageVO">
+        SELECT
+        <include refid="manageColumns"/>
+        FROM dist_user u
+        LEFT JOIN dist_user p ON p.id = u.parent_id
+        LEFT JOIN dist_store s ON s.id = u.store_id
+        LEFT JOIN dist_permission_role pr ON pr.id = u.permission_role_id
+        <where>
+            u.level <![CDATA[ >= ]]> 1
+            <if test="keyword != null and keyword != ''">
+                AND (
+                    u.username LIKE CONCAT('%', #{keyword}, '%')
+                    OR u.real_name LIKE CONCAT('%', #{keyword}, '%')
+                    OR COALESCE(p.real_name, p.username) LIKE CONCAT('%', #{keyword}, '%')
+                )
+            </if>
+            <if test="phone != null and phone != ''">
+                AND u.phone LIKE CONCAT('%', #{phone}, '%')
+            </if>
+            <if test="roleType != null and roleType != ''">
+                AND u.role_type = #{roleType}
+            </if>
+            <if test="level != null">
+                AND u.level = #{level}
+            </if>
+            <if test="status != null">
+                AND u.status = CASE WHEN #{status} THEN '1' ELSE '0' END
+            </if>
+            <if test="jobStatus != null and jobStatus != ''">
+                AND u.job_status = #{jobStatus}
+            </if>
+            <if test="parentId != null">
+                AND u.parent_id = #{parentId}
+            </if>
+            <if test="storeId != null">
+                AND u.store_id = #{storeId}
+            </if>
+            <if test="provinceName != null and provinceName != ''">
+                AND u.province_name LIKE CONCAT('%', #{provinceName}, '%')
+            </if>
+            <if test="cityName != null and cityName != ''">
+                AND u.city_name LIKE CONCAT('%', #{cityName}, '%')
+            </if>
+            <if test="districtName != null and districtName != ''">
+                AND u.district_name LIKE CONCAT('%', #{districtName}, '%')
+            </if>
+            <if test="userIds != null and userIds.size() &gt; 0">
+                AND u.id IN
+                <foreach collection="userIds" item="userId" open="(" separator="," close=")">
+                    #{userId}
+                </foreach>
+            </if>
+        </where>
+        ORDER BY u.level DESC, u.create_time DESC
+    </select>
+
+    <select id="selectManageDetail" resultType="com.ruoyi.backend.entity.vo.DistUserManageVO">
+        SELECT
+        <include refid="manageColumns"/>
+        FROM dist_user u
+        LEFT JOIN dist_user p ON p.id = u.parent_id
+        LEFT JOIN dist_store s ON s.id = u.store_id
+        LEFT JOIN dist_permission_role pr ON pr.id = u.permission_role_id
+        WHERE u.id = #{id}
+        LIMIT 1
+    </select>
+
+    <select id="selectManageUser" resultType="com.ruoyi.backend.entity.domain.DistUser">
+        SELECT *
+        FROM dist_user
+        WHERE id = #{id}
+        LIMIT 1
+    </select>
+
 </mapper>
