@@ -19,8 +19,8 @@ public class DistAccessoryServiceImpl extends ServiceImpl<DistAccessoryMapper, D
 
     @Override
     public IPage<DistAccessory> listPage(DistAccessoryPageDTO pageDTO) {
-        Integer pageNum = pageDTO.getPageNum() != null ? pageDTO.getPageNum() : 1;
-        Integer pageSize = pageDTO.getPageSize() != null ? pageDTO.getPageSize() : 10;
+        int pageNum = pageDTO.getPageNum() != null ? pageDTO.getPageNum() : 1;
+        int pageSize = pageDTO.getPageSize() != null ? pageDTO.getPageSize() : 10;
         Page<DistAccessory> page = new Page<>(pageNum, pageSize);
 
         LambdaQueryWrapper<DistAccessory> queryWrapper = new LambdaQueryWrapper<>();
@@ -34,6 +34,7 @@ public class DistAccessoryServiceImpl extends ServiceImpl<DistAccessoryMapper, D
 
     @Override
     public void addDistAccessory(DistAccessory distAccessory) {
+        validateAccessory(distAccessory);
         if (!checkAccessoryNameUnique(distAccessory)) {
             throw new ServiceException("新增配件'" + distAccessory.getAccessoryName() + "'失败，配件名称已存在");
         }
@@ -49,6 +50,7 @@ public class DistAccessoryServiceImpl extends ServiceImpl<DistAccessoryMapper, D
 
     @Override
     public void editDistAccessory(DistAccessory distAccessory) {
+        validateAccessory(distAccessory);
         if (!checkAccessoryNameUnique(distAccessory)) {
             throw new ServiceException("修改配件'" + distAccessory.getAccessoryName() + "'失败，配件名称已存在");
         }
@@ -73,5 +75,17 @@ public class DistAccessoryServiceImpl extends ServiceImpl<DistAccessoryMapper, D
             .eq(DistAccessory::getAccessoryName, distAccessory.getAccessoryName())
             .ne(DistAccessory::getId, id));
         return StringUtils.isNull(info);
+    }
+
+    private void validateAccessory(DistAccessory distAccessory) {
+        if (StringUtils.isEmpty(distAccessory.getAccessoryName())) {
+            throw new ServiceException("配件名称不能为空");
+        }
+        if (distAccessory.getCategoryType() == null) {
+            throw new ServiceException("商品分类不能为空");
+        }
+        if (distAccessory.getPrice() == null) {
+            throw new ServiceException("商品价格不能为空");
+        }
     }
 }

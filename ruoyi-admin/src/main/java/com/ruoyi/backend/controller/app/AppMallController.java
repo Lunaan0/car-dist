@@ -70,7 +70,7 @@ public class AppMallController {
             @Parameter(description = "配件商品 ID", required = true, example = "1001")
             @PathVariable Long id) {
         DistAccessory accessory = distAccessoryService.getById(id);
-        if (accessory == null) {
+        if (accessory == null || !"0".equals(accessory.getStatus())) {
             return AjaxResult.error("商品不存在");
         }
         return AjaxResult.success(toVo(accessory));
@@ -84,6 +84,8 @@ public class AppMallController {
         vo.setAccessoryName(entity.getAccessoryName());
         vo.setAccessoryImage(entity.getAccessoryImage());
         vo.setApplicableModel(entity.getApplicableModel());
+        vo.setSpecification(entity.getSpecification());
+        vo.setWarrantyDesc(entity.getWarrantyDesc());
         vo.setPrice(entity.getPrice());
         vo.setMarketPrice(entity.getMarketPrice());
         vo.setStock(entity.getStock());

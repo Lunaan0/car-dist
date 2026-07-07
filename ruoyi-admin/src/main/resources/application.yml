@@ -94,6 +94,35 @@ spring:
 wechat:
   app-id: wxbe7e101e33d513e7
   app-secret: fb968e40e9dc8dfb491c99410505f7c6
+  subscribe:
+    templates:
+      order: your-wechat-order-template-id
+      after_sale: your-wechat-after-sale-template-id
+      reward: your-wechat-reward-template-id
+      performance: your-wechat-performance-template-id
+      system_announcement: your-wechat-system-announcement-template-id
+    pages:
+      order: pages/order/detail/index
+      after_sale: pages/afterSale/detail/index
+      reward: pages/reward/index
+      performance: pages/performance/index
+      system_announcement: pages/notice/detail/index
+
+# 阿里云短信配置
+aliyun:
+  sms:
+    enabled: false
+    region-id: cn-hangzhou
+    domain: dysmsapi.aliyuncs.com
+    access-key-id: your-access-key-id
+    access-key-secret: your-access-key-secret
+    sign-name: your-sign-name
+    templates:
+      order: SMS_xxxxxxxx
+      after_sale: SMS_xxxxxxxx
+      reward: SMS_xxxxxxxx
+      performance: SMS_xxxxxxxx
+      system_announcement: SMS_xxxxxxxx
 
 # App端token配置
 app:

@@ -16,6 +16,8 @@ public class PileItemVo {
     /** 充电桩ID */
     private Long pileId;
 
+    private Long stationId;
+
     /** 桩编号，如：01号桩 */
     private String pileNo;
 
@@ -25,6 +27,7 @@ public class PileItemVo {
     /** 电流类型：0直流 1交流 */
     private Integer currentType;
     private Integer chargeType;
+    private Integer interfaceTypeCode;
     private ChargeType chargeTypeText;
 
     /** 电流类型文案，如：国标直流 */
@@ -33,6 +36,10 @@ public class PileItemVo {
 
     /** 功率（kW），如：120 */
     private BigDecimal powerKw;
+    private BigDecimal voltageMin;
+    private BigDecimal voltageMax;
+    private BigDecimal currentMax;
+    private Integer sortOrder;
 
     /** 状态：0可用 1占用中 2故障 3维修中 */
     private Integer status;

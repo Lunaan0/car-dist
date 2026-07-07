@@ -28,4 +28,15 @@ public enum PileStatus {
         return message;
     }
 
+    public static PileStatus getByCode(Integer code) {
+        if (code == null) {
+            return null;
+        }
+        for (PileStatus value : values()) {
+            if (value.code.equals(code)) {
+                return value;
+            }
+        }
+        return null;
+    }
 }

@@ -1,5 +1,6 @@
 package com.ruoyi.backend.entity.vo;
 
+import com.ruoyi.backend.enums.ChargingOperatorType;
 import lombok.Data;
 
 import java.math.BigDecimal;
@@ -25,7 +26,7 @@ public class ChargingStationVo {
     /**
      * 运营类型：0自营 1加盟 2第三方
      */
-    private Boolean operatorType;
+    private ChargingOperatorType operatorType;
 
     /**
      * 省

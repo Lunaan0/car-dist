@@ -1,0 +1,480 @@
+package com.ruoyi.backend.service.impl;
+
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
+import com.baomidou.mybatisplus.core.metadata.IPage;
+import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
+import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
+import com.ruoyi.backend.entity.domain.DistEquityGrant;
+import com.ruoyi.backend.entity.domain.DistStore;
+import com.ruoyi.backend.entity.domain.DistUser;
+import com.ruoyi.backend.entity.dto.DistEquityGrantPageDTO;
+import com.ruoyi.backend.entity.dto.DistEquityGrantSaveDTO;
+import com.ruoyi.backend.entity.dto.DistEquityTargetPageDTO;
+import com.ruoyi.backend.entity.vo.DistEquitySummaryVO;
+import com.ruoyi.backend.entity.vo.DistEquityTargetVO;
+import com.ruoyi.backend.enums.DistUserLevel;
+import com.ruoyi.backend.mapper.DistEquityGrantMapper;
+import com.ruoyi.backend.mapper.DistStoreMapper;
+import com.ruoyi.backend.mapper.DistUserMapper;
+import com.ruoyi.backend.service.DistAccessScopeService;
+import com.ruoyi.backend.service.IDistEquityGrantService;
+import com.ruoyi.common.exception.ServiceException;
+import com.ruoyi.common.utils.SecurityUtils;
+import com.ruoyi.common.utils.StringUtils;
+import com.ruoyi.common.utils.uuid.IdUtils;
+import lombok.RequiredArgsConstructor;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.math.BigDecimal;
+import java.math.RoundingMode;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collection;
+import java.util.Collections;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
+import java.util.stream.Collectors;
+
+@Service
+@RequiredArgsConstructor
+public class DistEquityGrantServiceImpl extends ServiceImpl<DistEquityGrantMapper, DistEquityGrant> implements IDistEquityGrantService {
+
+    private static final String STATUS_PENDING_EFFECTIVE = "pending_effective";
+    private static final String STATUS_LOCKED = "locked";
+    private static final String STATUS_ACTIVE = "active";
+    private static final String GRANT_SUBJECT = "总部";
+    private static final String OFFICIAL_NOTICE = "平台无偿向门店、区县代理、市级代理、省级代理赠送对应额度期权股权，赠送额度由总部后台统一录入核定；所赠股权绑定合作主体，享有公司上市后资本增值分红权益，依据企业上市估值核算股权收益，股权相关权益规则最终以平台官方公示为准；股权不可私下交易转让，权益仅限合作存续期间有效。";
+    private static final List<DistUserLevel> ELIGIBLE_LEVELS = List.of(
+        DistUserLevel.STORE,
+        DistUserLevel.DISTRICT_AGENT,
+        DistUserLevel.CITY_AGENT,
+        DistUserLevel.PROVINCE_AGENT
+    );
+
+    private final DistUserMapper distUserMapper;
+    private final DistStoreMapper distStoreMapper;
+    private final DistAccessScopeService distAccessScopeService;
+
+    @Override
+    public IPage<DistEquityGrant> listPage(DistEquityGrantPageDTO query) {
+        assertHeadquartersOperator();
+        syncGrantStatuses();
+        Page<DistEquityGrant> page = new Page<>(defaultPageNum(query.getPageNum()), defaultPageSize(query.getPageSize()));
+        return page(page, buildGrantQueryWrapper(query));
+    }
+
+    @Override
+    public List<DistEquityGrant> listByQuery(DistEquityGrantPageDTO query) {
+        assertHeadquartersOperator();
+        syncGrantStatuses();
+        return list(buildGrantQueryWrapper(query));
+    }
+
+    @Override
+    public DistEquityGrant getGrantInfo(Long id) {
+        assertHeadquartersOperator();
+        syncGrantStatuses();
+        DistEquityGrant grant = getById(id);
+        if (grant == null) {
+            throw new ServiceException("股权期权记录不存在");
+        }
+        return grant;
+    }
+
+    @Override
+    public DistEquitySummaryVO getSummary() {
+        assertHeadquartersOperator();
+        syncGrantStatuses();
+        List<DistEquityGrant> grants = list(new LambdaQueryWrapper<DistEquityGrant>()
+            .select(
+                DistEquityGrant::getId,
+                DistEquityGrant::getTargetUserId,
+                DistEquityGrant::getEquityAmount,
+                DistEquityGrant::getOptionAmount,
+                DistEquityGrant::getShareQuantity,
+                DistEquityGrant::getGrantStatus
+            ));
+        DistEquitySummaryVO summary = new DistEquitySummaryVO();
+        summary.setTotalGrantCount((long) grants.size());
+        summary.setTotalRecipientCount(grants.stream()
+            .map(DistEquityGrant::getTargetUserId)
+            .filter(Objects::nonNull)
+            .distinct()
+            .count());
+        summary.setTotalEquityAmount(sumAmount(grants.stream().map(DistEquityGrant::getEquityAmount).toList()));
+        summary.setTotalOptionAmount(sumAmount(grants.stream().map(DistEquityGrant::getOptionAmount).toList()));
+        summary.setTotalShareQuantity(sumAmount(grants.stream().map(DistEquityGrant::getShareQuantity).toList(), 4));
+        summary.setPendingCount(grants.stream().filter(item -> STATUS_PENDING_EFFECTIVE.equals(item.getGrantStatus())).count());
+        summary.setLockedCount(grants.stream().filter(item -> STATUS_LOCKED.equals(item.getGrantStatus())).count());
+        summary.setActiveCount(grants.stream().filter(item -> STATUS_ACTIVE.equals(item.getGrantStatus())).count());
+        summary.setOfficialNotice(OFFICIAL_NOTICE);
+        return summary;
+    }
+
+    @Override
+    public IPage<DistEquityTargetVO> listTargetPage(DistEquityTargetPageDTO query) {
+        assertHeadquartersOperator();
+        Page<DistUser> page = new Page<>(defaultPageNum(query.getPageNum()), defaultPageSize(query.getPageSize()));
+        LambdaQueryWrapper<DistUser> wrapper = new LambdaQueryWrapper<>();
+        wrapper.in(DistUser::getLevel, ELIGIBLE_LEVELS);
+        wrapper.and(StringUtils.isNotEmpty(query.getKeyword()), item -> item
+            .like(DistUser::getRealName, query.getKeyword())
+            .or()
+            .like(DistUser::getUsername, query.getKeyword())
+            .or()
+            .like(DistUser::getPhone, query.getKeyword()));
+        if (query.getLevel() != null) {
+            DistUserLevel level = resolveEligibleLevel(query.getLevel());
+            wrapper.eq(DistUser::getLevel, level);
+        }
+        wrapper.orderByDesc(DistUser::getLevel)
+            .orderByDesc(DistUser::getCreateTime)
+            .orderByAsc(DistUser::getId);
+        IPage<DistUser> userPage = distUserMapper.selectPage(page, wrapper);
+        return mapTargetPage(userPage);
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void addGrant(DistEquityGrantSaveDTO dto) {
+        assertHeadquartersOperator();
+        validateGrantInput(dto, true);
+        List<DistUser> targets = loadTargetUsers(dto.getTargetUserIds());
+        String batchNo = generateBatchNo();
+        String operator = SecurityUtils.getUsername();
+        int index = 1;
+        List<DistEquityGrant> grants = new ArrayList<>();
+        Map<Long, DistStore> storeMap = loadStoreMap(targets.stream().map(DistUser::getStoreId).collect(Collectors.toSet()));
+        for (DistUser target : targets) {
+            DistEquityGrant grant = new DistEquityGrant();
+            grant.setGrantNo(generateGrantNo(index++));
+            grant.setBatchNo(batchNo);
+            grant.setTargetUserId(target.getId());
+            fillTargetSnapshot(grant, target, storeMap.get(target.getStoreId()));
+            applyGrantPayload(grant, dto, operator);
+            grants.add(grant);
+        }
+        if (!saveBatch(grants)) {
+            throw new ServiceException("新增股权期权发放记录失败");
+        }
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void editGrant(DistEquityGrantSaveDTO dto) {
+        assertHeadquartersOperator();
+        validateGrantInput(dto, false);
+        if (dto.getId() == null) {
+            throw new ServiceException("记录ID不能为空");
+        }
+        DistEquityGrant grant = getById(dto.getId());
+        if (grant == null) {
+            throw new ServiceException("股权期权记录不存在");
+        }
+        String operator = SecurityUtils.getUsername();
+        grant.setEquityAmount(normalizeAmount(dto.getEquityAmount()));
+        grant.setOptionAmount(normalizeAmount(dto.getOptionAmount()));
+        grant.setShareQuantity(normalizeAmount(dto.getShareQuantity(), 4));
+        grant.setEffectiveDate(dto.getEffectiveDate());
+        grant.setLockMonths(defaultLockMonths(dto.getLockMonths()));
+        grant.setUnlockDate(resolveUnlockDate(dto.getEffectiveDate(), defaultLockMonths(dto.getLockMonths())));
+        grant.setPayoutCondition(safeTrim(dto.getPayoutCondition()));
+        grant.setOfficialNotice(OFFICIAL_NOTICE);
+        grant.setGrantStatus(resolveGrantStatus(grant.getEffectiveDate(), grant.getUnlockDate()));
+        grant.setGrantSubject(GRANT_SUBJECT);
+        grant.setGrantedBy(operator);
+        grant.setSupplementaryRemark(safeTrim(dto.getSupplementaryRemark()));
+        grant.setRemark(safeTrim(dto.getRemark()));
+        grant.setUpdateBy(operator);
+        if (!updateById(grant)) {
+            throw new ServiceException("修改股权期权记录失败");
+        }
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void removeGrant(Long[] ids) {
+        assertHeadquartersOperator();
+        if (ids == null || ids.length == 0) {
+            throw new ServiceException("请选择需要删除的记录");
+        }
+        if (!removeByIds(Arrays.asList(ids))) {
+            throw new ServiceException("删除股权期权记录失败");
+        }
+    }
+
+    private void assertHeadquartersOperator() {
+        if (SecurityUtils.isAdmin()) {
+            return;
+        }
+        DistUser currentUser = distAccessScopeService.getCurrentBoundUser();
+        if (currentUser != null && currentUser.getLevel() == DistUserLevel.ADMIN) {
+            return;
+        }
+        throw new ServiceException("仅总部账号可操作股权期权管理模块");
+    }
+
+    private LambdaQueryWrapper<DistEquityGrant> buildGrantQueryWrapper(DistEquityGrantPageDTO query) {
+        LambdaQueryWrapper<DistEquityGrant> wrapper = new LambdaQueryWrapper<>();
+        wrapper.and(StringUtils.isNotEmpty(query.getKeyword()), item -> item
+            .like(DistEquityGrant::getGrantNo, query.getKeyword())
+            .or()
+            .like(DistEquityGrant::getTargetName, query.getKeyword())
+            .or()
+            .like(DistEquityGrant::getTargetUsername, query.getKeyword())
+            .or()
+            .like(DistEquityGrant::getTargetPhone, query.getKeyword())
+            .or()
+            .like(DistEquityGrant::getStoreName, query.getKeyword()));
+        wrapper.eq(query.getTargetLevel() != null, DistEquityGrant::getTargetLevel, query.getTargetLevel());
+        wrapper.eq(StringUtils.isNotEmpty(query.getGrantStatus()), DistEquityGrant::getGrantStatus, query.getGrantStatus());
+        wrapper.like(StringUtils.isNotEmpty(query.getBatchNo()), DistEquityGrant::getBatchNo, query.getBatchNo());
+        wrapper.ge(query.getEffectiveDateStart() != null, DistEquityGrant::getEffectiveDate, query.getEffectiveDateStart());
+        wrapper.le(query.getEffectiveDateEnd() != null, DistEquityGrant::getEffectiveDate, query.getEffectiveDateEnd());
+        wrapper.orderByDesc(DistEquityGrant::getCreateTime)
+            .orderByDesc(DistEquityGrant::getId);
+        return wrapper;
+    }
+
+    private IPage<DistEquityTargetVO> mapTargetPage(IPage<DistUser> userPage) {
+        Page<DistEquityTargetVO> page = new Page<>(userPage.getCurrent(), userPage.getSize(), userPage.getTotal());
+        List<DistUser> users = userPage.getRecords();
+        if (users.isEmpty()) {
+            page.setRecords(Collections.emptyList());
+            return page;
+        }
+        Map<Long, DistStore> storeMap = loadStoreMap(users.stream().map(DistUser::getStoreId).collect(Collectors.toSet()));
+        Map<Long, DistUser> parentMap = loadUserMap(users.stream().map(DistUser::getParentId).collect(Collectors.toSet()));
+        List<DistEquityTargetVO> records = users.stream().map(user -> {
+            DistEquityTargetVO vo = new DistEquityTargetVO();
+            vo.setId(user.getId());
+            vo.setUsername(user.getUsername());
+            vo.setRealName(user.getRealName());
+            vo.setPhone(user.getPhone());
+            vo.setLevel(user.getLevel() != null ? user.getLevel().getCode() : null);
+            DistUser parent = parentMap.get(user.getParentId());
+            vo.setParentName(parent == null ? "-" : resolveDisplayName(parent));
+            vo.setStoreId(user.getStoreId());
+            DistStore store = storeMap.get(user.getStoreId());
+            vo.setStoreName(store == null ? "-" : safeValue(store.getStoreName()));
+            vo.setStatus(user.getStatus());
+            vo.setJobStatus(user.getJobStatus());
+            vo.setProvinceName(user.getProvinceName());
+            vo.setCityName(user.getCityName());
+            vo.setDistrictName(user.getDistrictName());
+            return vo;
+        }).toList();
+        page.setRecords(records);
+        return page;
+    }
+
+    private void validateGrantInput(DistEquityGrantSaveDTO dto, boolean createScene) {
+        if (dto == null) {
+            throw new ServiceException("发放参数不能为空");
+        }
+        BigDecimal equityAmount = normalizeAmount(dto.getEquityAmount());
+        BigDecimal optionAmount = normalizeAmount(dto.getOptionAmount());
+        BigDecimal shareQuantity = normalizeAmount(dto.getShareQuantity(), 4);
+        if (equityAmount.compareTo(BigDecimal.ZERO) <= 0
+            && optionAmount.compareTo(BigDecimal.ZERO) <= 0
+            && shareQuantity.compareTo(BigDecimal.ZERO) <= 0) {
+            throw new ServiceException("股权额度、期权额度、赠送份额至少填写一项且必须大于0");
+        }
+        if (dto.getEffectiveDate() == null) {
+            throw new ServiceException("生效日期不能为空");
+        }
+        if (dto.getLockMonths() != null && dto.getLockMonths() < 0) {
+            throw new ServiceException("锁定期不能小于0");
+        }
+        if (createScene) {
+            if (dto.getTargetUserIds() == null || dto.getTargetUserIds().isEmpty()) {
+                throw new ServiceException("请选择需要发放的合作主体");
+            }
+        }
+    }
+
+    private List<DistUser> loadTargetUsers(List<Long> targetUserIds) {
+        LinkedHashSet<Long> distinctIds = new LinkedHashSet<>(targetUserIds);
+        List<DistUser> users = distUserMapper.selectBatchIds(distinctIds);
+        if (users.size() != distinctIds.size()) {
+            throw new ServiceException("存在无效的合作主体，请刷新后重试");
+        }
+        Map<Long, DistUser> userMap = users.stream().collect(Collectors.toMap(DistUser::getId, item -> item));
+        List<DistUser> ordered = new ArrayList<>();
+        for (Long id : distinctIds) {
+            ordered.add(userMap.get(id));
+        }
+        for (DistUser user : ordered) {
+            if (user.getLevel() == null || !ELIGIBLE_LEVELS.contains(user.getLevel())) {
+                throw new ServiceException("仅支持向省代、市代、区县代、门店发放股权期权");
+            }
+        }
+        return ordered;
+    }
+
+    private void fillTargetSnapshot(DistEquityGrant grant, DistUser user, DistStore store) {
+        grant.setTargetUserId(user.getId());
+        grant.setTargetLevel(user.getLevel() != null ? user.getLevel().getCode() : null);
+        grant.setTargetRoleType(user.getRoleType() != null ? user.getRoleType().getCode() : null);
+        grant.setTargetName(resolveDisplayName(user));
+        grant.setTargetUsername(user.getUsername());
+        grant.setTargetPhone(user.getPhone());
+        grant.setProvinceName(safeTrim(user.getProvinceName()));
+        grant.setCityName(safeTrim(user.getCityName()));
+        grant.setDistrictName(safeTrim(user.getDistrictName()));
+        grant.setStoreId(user.getStoreId());
+        grant.setStoreName(store == null ? null : safeTrim(store.getStoreName()));
+    }
+
+    private void applyGrantPayload(DistEquityGrant grant, DistEquityGrantSaveDTO dto, String operator) {
+        grant.setEquityAmount(normalizeAmount(dto.getEquityAmount()));
+        grant.setOptionAmount(normalizeAmount(dto.getOptionAmount()));
+        grant.setShareQuantity(normalizeAmount(dto.getShareQuantity(), 4));
+        grant.setEffectiveDate(dto.getEffectiveDate());
+        grant.setLockMonths(defaultLockMonths(dto.getLockMonths()));
+        grant.setUnlockDate(resolveUnlockDate(dto.getEffectiveDate(), defaultLockMonths(dto.getLockMonths())));
+        grant.setPayoutCondition(safeTrim(dto.getPayoutCondition()));
+        grant.setOfficialNotice(OFFICIAL_NOTICE);
+        grant.setGrantStatus(resolveGrantStatus(grant.getEffectiveDate(), grant.getUnlockDate()));
+        grant.setGrantSubject(GRANT_SUBJECT);
+        grant.setGrantedBy(operator);
+        grant.setSupplementaryRemark(safeTrim(dto.getSupplementaryRemark()));
+        grant.setRemark(safeTrim(dto.getRemark()));
+        grant.setCreateBy(operator);
+        grant.setUpdateBy(operator);
+    }
+
+    private void syncGrantStatuses() {
+        LocalDate today = LocalDate.now();
+        update(new LambdaUpdateWrapper<DistEquityGrant>()
+            .gt(DistEquityGrant::getEffectiveDate, today)
+            .ne(DistEquityGrant::getGrantStatus, STATUS_PENDING_EFFECTIVE)
+            .set(DistEquityGrant::getGrantStatus, STATUS_PENDING_EFFECTIVE));
+        update(new LambdaUpdateWrapper<DistEquityGrant>()
+            .le(DistEquityGrant::getEffectiveDate, today)
+            .isNotNull(DistEquityGrant::getUnlockDate)
+            .gt(DistEquityGrant::getUnlockDate, today)
+            .ne(DistEquityGrant::getGrantStatus, STATUS_LOCKED)
+            .set(DistEquityGrant::getGrantStatus, STATUS_LOCKED));
+        update(new LambdaUpdateWrapper<DistEquityGrant>()
+            .le(DistEquityGrant::getEffectiveDate, today)
+            .and(wrapper -> wrapper.isNull(DistEquityGrant::getUnlockDate).or().le(DistEquityGrant::getUnlockDate, today))
+            .ne(DistEquityGrant::getGrantStatus, STATUS_ACTIVE)
+            .set(DistEquityGrant::getGrantStatus, STATUS_ACTIVE));
+    }
+
+    private DistUserLevel resolveEligibleLevel(Integer code) {
+        for (DistUserLevel level : ELIGIBLE_LEVELS) {
+            if (Objects.equals(level.getCode(), code)) {
+                return level;
+            }
+        }
+        throw new ServiceException("仅支持筛选省代、市代、区县代、门店层级");
+    }
+
+    private Map<Long, DistStore> loadStoreMap(Collection<Long> storeIds) {
+        Set<Long> validIds = storeIds == null ? Collections.emptySet() : storeIds.stream().filter(Objects::nonNull).collect(Collectors.toSet());
+        if (validIds.isEmpty()) {
+            return Collections.emptyMap();
+        }
+        return distStoreMapper.selectBatchIds(validIds).stream()
+            .collect(Collectors.toMap(DistStore::getId, item -> item));
+    }
+
+    private Map<Long, DistUser> loadUserMap(Collection<Long> userIds) {
+        Set<Long> validIds = userIds == null ? Collections.emptySet() : userIds.stream().filter(Objects::nonNull).collect(Collectors.toSet());
+        if (validIds.isEmpty()) {
+            return Collections.emptyMap();
+        }
+        return distUserMapper.selectBatchIds(validIds).stream()
+            .collect(Collectors.toMap(DistUser::getId, item -> item));
+    }
+
+    private String generateBatchNo() {
+        return "EQB" + LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMddHHmmss")) + IdUtils.fastSimpleUUID().substring(0, 4).toUpperCase();
+    }
+
+    private String generateGrantNo(int sequence) {
+        return "EQ" + LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMddHHmmss")) + String.format("%02d", sequence) + IdUtils.fastSimpleUUID().substring(0, 4).toUpperCase();
+    }
+
+    private String resolveGrantStatus(LocalDate effectiveDate, LocalDate unlockDate) {
+        LocalDate today = LocalDate.now();
+        if (effectiveDate != null && effectiveDate.isAfter(today)) {
+            return STATUS_PENDING_EFFECTIVE;
+        }
+        if (unlockDate != null && unlockDate.isAfter(today)) {
+            return STATUS_LOCKED;
+        }
+        return STATUS_ACTIVE;
+    }
+
+    private LocalDate resolveUnlockDate(LocalDate effectiveDate, Integer lockMonths) {
+        if (effectiveDate == null) {
+            return null;
+        }
+        return effectiveDate.plusMonths(lockMonths == null ? 0 : lockMonths);
+    }
+
+    private int defaultPageNum(Integer pageNum) {
+        return pageNum == null || pageNum < 1 ? 1 : pageNum;
+    }
+
+    private int defaultPageSize(Integer pageSize) {
+        return pageSize == null || pageSize < 1 ? 10 : pageSize;
+    }
+
+    private Integer defaultLockMonths(Integer lockMonths) {
+        return lockMonths == null ? 0 : lockMonths;
+    }
+
+    private BigDecimal normalizeAmount(BigDecimal value) {
+        return normalizeAmount(value, 2);
+    }
+
+    private BigDecimal normalizeAmount(BigDecimal value, int scale) {
+        return value == null ? BigDecimal.ZERO.setScale(scale, RoundingMode.HALF_UP) : value.setScale(scale, RoundingMode.HALF_UP);
+    }
+
+    private BigDecimal sumAmount(List<BigDecimal> values) {
+        return sumAmount(values, 2);
+    }
+
+    private BigDecimal sumAmount(List<BigDecimal> values, int scale) {
+        BigDecimal total = BigDecimal.ZERO.setScale(scale, RoundingMode.HALF_UP);
+        for (BigDecimal value : values) {
+            total = total.add(value == null ? BigDecimal.ZERO.setScale(scale, RoundingMode.HALF_UP) : value.setScale(scale, RoundingMode.HALF_UP));
+        }
+        return total;
+    }
+
+    private String resolveDisplayName(DistUser user) {
+        if (user == null) {
+            return "-";
+        }
+        if (StringUtils.isNotEmpty(user.getRealName())) {
+            return user.getRealName().trim();
+        }
+        if (StringUtils.isNotEmpty(user.getUsername())) {
+            return user.getUsername().trim();
+        }
+        return "ID:" + user.getId();
+    }
+
+    private String safeTrim(String value) {
+        return value == null ? null : value.trim();
+    }
+
+    private String safeValue(String value) {
+        return value == null ? "" : value;
+    }
+}

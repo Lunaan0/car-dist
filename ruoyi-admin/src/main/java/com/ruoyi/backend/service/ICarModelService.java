@@ -1,7 +1,10 @@
 package com.ruoyi.backend.service;
 
+import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.baomidou.mybatisplus.extension.service.IService;
 import com.ruoyi.backend.entity.domain.CarModel;
+import com.ruoyi.backend.entity.dto.CarModelAdminQueryDTO;
+import com.ruoyi.backend.entity.vo.CarModelAdminVo;
 import com.ruoyi.backend.entity.vo.CarModelDetailVo;
 import com.ruoyi.backend.entity.vo.CarModelVo;
 
@@ -21,5 +24,14 @@ public interface ICarModelService extends IService<CarModel> {
 
     List<CarModelVo> getList(Integer statusCode);
 
+    IPage<CarModelAdminVo> listAdminPage(CarModelAdminQueryDTO queryDTO);
+
+    CarModel getAdminInfoById(Long id);
+
+    void addCarModel(CarModel carModel);
+
+    void editCarModel(CarModel carModel);
+
+    void removeCarModels(Long[] ids);
 
 }

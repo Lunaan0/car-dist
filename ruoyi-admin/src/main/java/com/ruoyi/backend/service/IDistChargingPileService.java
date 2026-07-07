@@ -11,6 +11,8 @@ public interface IDistChargingPileService extends IService<DistChargingPile> {
 
     List<PileItemVo> listByStationId(Long stationId);
 
+    void addPile(DistChargingPile pile);
+
     void editPile(DistChargingPile pile);
 
     void removePile(Long[] ids);

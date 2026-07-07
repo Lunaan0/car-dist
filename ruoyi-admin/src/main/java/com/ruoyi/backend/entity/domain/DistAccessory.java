@@ -30,6 +30,10 @@ public class DistAccessory extends BaseEntity {
 
     private String applicableModel;
 
+    private String specification;
+
+    private String warrantyDesc;
+
     private BigDecimal price;
 
     private BigDecimal marketPrice;

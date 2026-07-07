@@ -27,6 +27,12 @@ public class MallAccessoryVo {
     @Schema(description = "适用车型", example = "全系车型")
     private String applicableModel;
 
+    @Schema(description = "规格说明", example = "7kW 家用便携充电枪，5 米线长")
+    private String specification;
+
+    @Schema(description = "质保说明", example = "官方质保 12 个月")
+    private String warrantyDesc;
+
     @Schema(description = "销售价格", example = "199.00")
     private BigDecimal price;
 

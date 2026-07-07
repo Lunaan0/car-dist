@@ -5,13 +5,13 @@ import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.ruoyi.backend.entity.domain.CarOrder;
 import com.ruoyi.backend.entity.domain.CarOrderInfo;
-import com.ruoyi.backend.entity.domain.DistStore;
 import com.ruoyi.backend.entity.domain.DistUser;
 import com.ruoyi.backend.entity.dto.CalculatePriceDto;
 import com.ruoyi.backend.entity.dto.CreateOrderDTO;
 import com.ruoyi.backend.entity.dto.OrderPageDTO;
 import com.ruoyi.backend.entity.dto.OrderServiceFeeUpdateDTO;
 import com.ruoyi.backend.entity.vo.CalculatePriceVo;
+import com.ruoyi.backend.entity.vo.DeliveryOwnerPreviewVO;
 import com.ruoyi.backend.entity.vo.OrderDetailVo;
 import com.ruoyi.backend.entity.vo.OrderManagePageVo;
 import com.ruoyi.backend.enums.CarOrderStatus;
@@ -21,15 +21,13 @@ import com.ruoyi.backend.enums.SettlementStatus;
 import com.ruoyi.backend.mapper.CarOrderInfoMapper;
 import com.ruoyi.backend.mapper.DistOrderMapper;
 import com.ruoyi.backend.service.DistAccessScopeService;
+import com.ruoyi.backend.service.IDeliveryRuleConfigService;
 import com.ruoyi.backend.service.IDistAgentSnapshotService;
-import com.ruoyi.backend.service.IDistStoreService;
 import com.ruoyi.backend.service.IDistUserService;
 import com.ruoyi.backend.service.IOrderService;
 import com.ruoyi.backend.service.PriceCalculateService;
-import com.ruoyi.backend.utils.EnumUtils;
 import com.ruoyi.common.exception.ServiceException;
 import com.ruoyi.common.utils.SecurityUtils;
-import com.ruoyi.system.service.ISysConfigService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.beans.BeanUtils;
 import org.springframework.stereotype.Service;
@@ -49,16 +47,13 @@ public class OrderServiceImpl implements IOrderService
 {
     private static final String PAYMENT_TYPE_FULL = "full";
     private static final String PAYMENT_TYPE_LOAN = "loan";
-    private static final String DELIVERY_RULE_INDEPENDENT_KEY = "dist.delivery.independent.enabled";
-    private static final String DELIVERY_RULE_EMPLOYEE_PRIORITY_KEY = "dist.delivery.employee.priority.enabled";
 
     private final DistOrderMapper distOrderMapper;
     private final CarOrderInfoMapper carOrderInfoMapper;
     private final PriceCalculateService priceCalculateService;
     private final IDistUserService distUserService;
     private final IDistAgentSnapshotService distAgentSnapshotService;
-    private final IDistStoreService distStoreService;
-    private final ISysConfigService sysConfigService;
+    private final IDeliveryRuleConfigService deliveryRuleConfigService;
     private final DistAccessScopeService distAccessScopeService;
 
     @Override
@@ -69,7 +64,7 @@ public class OrderServiceImpl implements IOrderService
 //        if (distUserId == null) {
 //            throw new ServiceException("当前用户未登录");
 //        }
-        // TODO 这里没有对接前端获取不到数据，先测试
+        // TODO 这里还没有对接前端登录态，先沿用测试用户
         Long distUserId = 7L;
         DistUser currentUser = distUserService.getById(distUserId);
         if (currentUser == null) {
@@ -134,15 +129,13 @@ public class OrderServiceImpl implements IOrderService
         List<Long> userIds = distAccessScopeService.resolveScopedUserIds(true);
         List<Long> storeIds = resolveVisibleOrderStoreIds(userIds);
         if ((userIds != null && userIds.isEmpty()) && (storeIds != null && storeIds.isEmpty())) {
-            page.setRecords(java.util.Collections.emptyList());
+            page.setRecords(Collections.emptyList());
             page.setTotal(0);
             return page;
         }
         IPage<OrderManagePageVo> result = distOrderMapper.selectPageWithCustomer(page, pageDTO, userIds, storeIds);
-        boolean independentEnabled = Boolean.parseBoolean(sysConfigService.selectConfigByKey(DELIVERY_RULE_INDEPENDENT_KEY));
-        boolean employeePriorityEnabled = Boolean.parseBoolean(sysConfigService.selectConfigByKey(DELIVERY_RULE_EMPLOYEE_PRIORITY_KEY));
         for (OrderManagePageVo record : result.getRecords()) {
-            fillDeliveryOwnerPreview(record, independentEnabled, employeePriorityEnabled);
+            fillDeliveryOwnerPreview(record);
         }
         return result;
     }
@@ -272,48 +265,19 @@ public class OrderServiceImpl implements IOrderService
                 && latest.getOrderNo().length() == datePrefix.length() + 6) {
             try {
                 seq = Integer.parseInt(latest.getOrderNo().substring(datePrefix.length())) + 1;
-            } catch (NumberFormatException ignored) { }
+            } catch (NumberFormatException ignored) {
+            }
         }
         return datePrefix + String.format("%06d", seq);
     }
 
-    private void fillDeliveryOwnerPreview(OrderManagePageVo record, boolean independentEnabled, boolean employeePriorityEnabled) {
-        if (!independentEnabled) {
-            record.setCurrentDeliveryOwnerType("disabled");
-            record.setCurrentDeliveryOwnerName("未启用独立结算");
-            record.setCurrentDeliveryOwnerRemark("当前仅展示规则关闭状态，不作为冻结台账");
-            return;
-        }
-
-        DistUser orderUser = record.getUserId() != null ? distUserService.getById(record.getUserId()) : null;
-        if (employeePriorityEnabled && orderUser != null && Boolean.TRUE.equals(orderUser.getIsStoreEmployee())) {
-            record.setCurrentDeliveryOwnerType("employee");
-            record.setCurrentDeliveryOwnerName(resolveDistUserDisplayName(orderUser));
-            record.setCurrentDeliveryOwnerRemark("当前按门店正式员工优先规则预览");
-            return;
-        }
-
-        DistStore store = record.getStoreId() != null ? distStoreService.getById(record.getStoreId()) : null;
-        if (store != null) {
-            record.setCurrentDeliveryOwnerType("store");
-            record.setCurrentDeliveryOwnerName(store.getStoreName());
-            record.setCurrentDeliveryOwnerRemark("当前按门店主体承接规则预览");
-            return;
-        }
-
-        record.setCurrentDeliveryOwnerType("unknown");
-        record.setCurrentDeliveryOwnerName("未匹配归属");
-        record.setCurrentDeliveryOwnerRemark("订单缺少可用门店或业务员信息");
-    }
-
-    private String resolveDistUserDisplayName(DistUser distUser) {
-        if (distUser == null) {
-            return "";
-        }
-        if (org.springframework.util.StringUtils.hasText(distUser.getRealName())) {
-            return distUser.getRealName();
-        }
-        return distUser.getUsername();
+    private void fillDeliveryOwnerPreview(OrderManagePageVo record) {
+        DeliveryOwnerPreviewVO preview = deliveryRuleConfigService.resolveDeliveryOwnerPreview(
+            record.getUserId(), record.getStoreId()
+        );
+        record.setCurrentDeliveryOwnerType(preview.getOwnerType());
+        record.setCurrentDeliveryOwnerName(preview.getOwnerName());
+        record.setCurrentDeliveryOwnerRemark(preview.getOwnerRemark());
     }
 
     private void assertOrderAccessible(CarOrder order) {

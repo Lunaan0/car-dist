@@ -2,16 +2,20 @@ package com.ruoyi.extend.service.impl;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.ruoyi.common.utils.StringUtils;
 import com.ruoyi.extend.config.WeChatProperties;
 import com.ruoyi.common.exception.ServiceException;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Service;
 
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.util.Map;
+import java.util.concurrent.TimeUnit;
 
 @Slf4j
 @Service
@@ -23,6 +27,124 @@ public class WeChatService {
 
     private final WeChatProperties weChatProperties;
     private final ObjectMapper objectMapper = new ObjectMapper();
+
+
+    // WeChatService.java 新增方法,这里是增加消息订阅的逻辑
+    private static final String ACCESS_TOKEN_CACHE_KEY = "wechat:access_token";
+    private static final String STABLE_TOKEN_URL =
+            "https://api.weixin.qq.com/cgi-bin/stable_token";
+    private static final String SUBSCRIBE_SEND_URL =
+            "https://api.weixin.qq.com/cgi-bin/message/subscribe/send?access_token=%s";
+
+    private final StringRedisTemplate stringRedisTemplate;  // 新增依赖注入
+
+    /**
+     * 获取 access_token（优先从 Redis 取，不存在则调微信接口）
+     */
+    public String getAccessToken() {
+        // 1. 从 Redis 获取
+        String cached = stringRedisTemplate.opsForValue().get(ACCESS_TOKEN_CACHE_KEY);
+        if (StringUtils.isNotEmpty(cached)) {
+            return cached;
+        }
+
+        // 2. 调微信接口获取
+        try {
+            String body = String.format(
+                    "{\"grant_type\":\"client_credential\",\"appid\":\"%s\",\"secret\":\"%s\",\"force_refresh\":false}",
+                    weChatProperties.getAppId(), weChatProperties.getAppSecret()
+            );
+
+            HttpClient client = HttpClient.newHttpClient();
+            HttpRequest request = HttpRequest.newBuilder()
+                    .uri(URI.create(STABLE_TOKEN_URL))
+                    .header("Content-Type", "application/json")
+                    .POST(HttpRequest.BodyPublishers.ofString(body))
+                    .build();
+
+            HttpResponse<String> response = client.send(request, HttpResponse.BodyHandlers.ofString());
+            JsonNode node = objectMapper.readTree(response.body());
+
+            if (node.has("errcode")) {
+                log.error("获取access_token失败: {}", response.body());
+                throw new ServiceException("获取微信access_token失败");
+            }
+
+            String accessToken = node.get("access_token").asText();
+            int expiresIn = node.get("expires_in").asInt();
+
+            // 3. 缓存到 Redis，设置过期时间（提前 200s 过期，安全余量）
+            stringRedisTemplate.opsForValue().set(
+                    ACCESS_TOKEN_CACHE_KEY, accessToken,
+                    Math.max(expiresIn - 200, 60), TimeUnit.SECONDS
+            );
+
+            log.info("成功获取并缓存 access_token");
+            return accessToken;
+
+        } catch (Exception e) {
+            log.error("获取access_token异常", e);
+            throw new ServiceException("获取微信access_token失败");
+        }
+    }
+
+    /**
+     * 发送订阅消息
+     * @param openid      用户 openid
+     * @param templateId  模板 ID
+     * @param page        点击消息跳转的小程序页面
+     * @param data        模板数据（key 为模板字段名，value 为展示内容）
+     */
+    public boolean sendSubscribeMessage(String openid, String templateId,
+                                        String page, Map<String, String> data) {
+        try {
+            String accessToken = getAccessToken();
+            String url = String.format(SUBSCRIBE_SEND_URL, accessToken);
+
+            // 构建 data 部分的 JSON
+            StringBuilder dataJson = new StringBuilder("{");
+            data.forEach((key, value) -> {
+                if (dataJson.length() > 1) dataJson.append(",");
+                dataJson.append(String.format("\"%s\":{\"value\":\"%s\"}", key, value));
+            });
+            dataJson.append("}");
+
+            String body = String.format(
+                    "{\"touser\":\"%s\",\"template_id\":\"%s\",\"page\":\"%s\",\"data\":%s,\"miniprogram_state\":\"formal\"}",
+                    openid, templateId, StringUtils.defaultString(page, ""), dataJson
+            );
+
+            HttpClient client = HttpClient.newHttpClient();
+            HttpRequest request = HttpRequest.newBuilder()
+                    .uri(URI.create(url))
+                    .header("Content-Type", "application/json")
+                    .POST(HttpRequest.BodyPublishers.ofString(body))
+                    .build();
+
+            HttpResponse<String> response = client.send(request, HttpResponse.BodyHandlers.ofString());
+            JsonNode node = objectMapper.readTree(response.body());
+
+            int errCode = node.get("errcode").asInt();
+            if (errCode == 0) {
+                log.info("订阅消息发送成功, openid={}, templateId={}", openid, templateId);
+                return true;
+            }
+
+            // 常见错误码处理
+            String errMsg = node.path("errmsg").asText();
+            log.error("订阅消息发送失败, openid={}, errcode={}, errmsg={}", openid, errCode, errMsg);
+
+            // 43101: 用户拒绝接受消息（无需重试）
+            // 40003: openid 无效
+            // 40037: template_id 不正确
+            return false;
+
+        } catch (Exception e) {
+            log.error("发送订阅消息异常, openid={}", openid, e);
+            return false;
+        }
+    }
+
 
     /**
      * 用小程序 code 换取 openid 和 session_key。

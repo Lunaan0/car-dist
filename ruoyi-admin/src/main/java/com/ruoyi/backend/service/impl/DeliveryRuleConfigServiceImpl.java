@@ -1,0 +1,359 @@
+package com.ruoyi.backend.service.impl;
+
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.ruoyi.backend.entity.domain.DistStore;
+import com.ruoyi.backend.entity.domain.DistUser;
+import com.ruoyi.backend.entity.dto.CommissionBusinessRuleDTO;
+import com.ruoyi.backend.entity.dto.CommissionLevelRateDTO;
+import com.ruoyi.backend.entity.dto.DeliveryRuleConfigDTO;
+import com.ruoyi.backend.entity.vo.DeliveryOwnerPreviewVO;
+import com.ruoyi.backend.service.IDeliveryRuleConfigService;
+import com.ruoyi.backend.service.IDistStoreService;
+import com.ruoyi.backend.service.IDistUserService;
+import com.ruoyi.common.exception.ServiceException;
+import com.ruoyi.common.utils.SecurityUtils;
+import com.ruoyi.common.utils.StringUtils;
+import com.ruoyi.system.domain.SysConfig;
+import com.ruoyi.system.service.ISysConfigService;
+import lombok.RequiredArgsConstructor;
+import org.springframework.stereotype.Service;
+
+import java.math.BigDecimal;
+import java.math.RoundingMode;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
+@Service
+@RequiredArgsConstructor
+public class DeliveryRuleConfigServiceImpl implements IDeliveryRuleConfigService {
+
+    private static final String LEGACY_DELIVERY_INDEPENDENT_KEY = "dist.delivery.independent.enabled";
+    private static final String LEGACY_EMPLOYEE_PRIORITY_KEY = "dist.delivery.employee.priority.enabled";
+
+    private static final String DELIVERY_FEE_INDEPENDENT_KEY = "dist.delivery.service.fee.independent.enabled";
+    private static final String STORE_INDEPENDENT_KEY = "dist.delivery.service.fee.store.enabled";
+    private static final String STORE_EMPLOYEE_INDEPENDENT_KEY = "dist.delivery.service.fee.store.employee.enabled";
+    private static final String SETTLEMENT_CYCLE_KEY = "dist.commission.settlement.cycle";
+    private static final String WITHDRAW_THRESHOLD_KEY = "dist.commission.withdraw.threshold.cents";
+    private static final String OWNER_REFERRAL_ENABLED_KEY = "dist.referral.owner.enabled";
+    private static final String REFERRAL_ORDER_REWARD_KEY = "dist.referral.owner.order.reward.cents";
+    private static final String REFERRAL_DELIVERY_REWARD_KEY = "dist.referral.owner.delivery.reward.cents";
+    private static final String REFERRAL_STORE_REWARD_KEY = "dist.referral.owner.store.reward.cents";
+    private static final String NEW_CAR_RULE_KEY = "dist.commission.business.new_car.rates";
+    private static final String ACCESSORY_RULE_KEY = "dist.commission.business.accessory.rates";
+    private static final String CHARGING_RULE_KEY = "dist.commission.business.charging.rates";
+    private static final String AFTER_SALE_RULE_KEY = "dist.commission.business.after_sale.rates";
+
+    private static final String SETTLEMENT_CYCLE_MONTHLY = "monthly";
+    private static final String SETTLEMENT_CYCLE_WEEKLY = "weekly";
+    private static final String SETTLEMENT_CYCLE_DAILY = "daily";
+    private static final String SETTLEMENT_CYCLE_MANUAL = "manual";
+    private static final Set<String> ALLOWED_SETTLEMENT_CYCLE = Set.of(
+        SETTLEMENT_CYCLE_DAILY, SETTLEMENT_CYCLE_WEEKLY, SETTLEMENT_CYCLE_MONTHLY, SETTLEMENT_CYCLE_MANUAL
+    );
+    private static final List<String> BUSINESS_ORDER = List.of("new_car", "accessory", "charging", "after_sale");
+    private static final Map<String, String> BUSINESS_NAME_MAP = Map.of(
+        "new_car", "新车",
+        "accessory", "配件",
+        "charging", "充电",
+        "after_sale", "售后"
+    );
+
+    private final ISysConfigService sysConfigService;
+    private final IDistUserService distUserService;
+    private final IDistStoreService distStoreService;
+    private final ObjectMapper objectMapper;
+
+    @Override
+    public DeliveryRuleConfigDTO getConfig() {
+        DeliveryRuleConfigDTO config = defaultConfig();
+        config.setDeliveryFeeIndependentEnabled(getBooleanConfig(DELIVERY_FEE_INDEPENDENT_KEY,
+            getBooleanConfig(LEGACY_DELIVERY_INDEPENDENT_KEY, false)));
+        config.setStoreIndependentEnabled(getBooleanConfig(STORE_INDEPENDENT_KEY, false));
+        config.setStoreEmployeeIndependentEnabled(getBooleanConfig(STORE_EMPLOYEE_INDEPENDENT_KEY,
+            getBooleanConfig(LEGACY_EMPLOYEE_PRIORITY_KEY, false)));
+        config.setSettlementCycle(getStringConfig(SETTLEMENT_CYCLE_KEY, SETTLEMENT_CYCLE_MONTHLY));
+        config.setWithdrawThresholdCents(getLongConfig(WITHDRAW_THRESHOLD_KEY, 10000L));
+        config.setOwnerReferralEnabled(getBooleanConfig(OWNER_REFERRAL_ENABLED_KEY, false));
+        config.setReferralOrderRewardCents(getLongConfig(REFERRAL_ORDER_REWARD_KEY, 200000L));
+        config.setReferralDeliveryRewardCents(getLongConfig(REFERRAL_DELIVERY_REWARD_KEY, 300000L));
+        config.setReferralStoreRewardCents(getLongConfig(REFERRAL_STORE_REWARD_KEY, 1000000L));
+        config.setBusinessRules(loadBusinessRules());
+        return config;
+    }
+
+    @Override
+    public void saveConfig(DeliveryRuleConfigDTO dto) {
+        validateConfig(dto);
+        upsertConfig(DELIVERY_FEE_INDEPENDENT_KEY, "车辆交付服务费独立结算总开关",
+            String.valueOf(dto.getDeliveryFeeIndependentEnabled()),
+            "控制车辆交付服务费是否启用独立结算逻辑");
+        upsertConfig(STORE_INDEPENDENT_KEY, "门店交付服务费独立结算开关",
+            String.valueOf(dto.getStoreIndependentEnabled()),
+            "门店命中规则时，车辆交付服务费独立结算且不上抛分润");
+        upsertConfig(STORE_EMPLOYEE_INDEPENDENT_KEY, "门店正式员工交付服务费独立结算开关",
+            String.valueOf(dto.getStoreEmployeeIndependentEnabled()),
+            "正式员工命中规则时，车辆交付服务费独立结算且不上抛分润");
+        upsertConfig(SETTLEMENT_CYCLE_KEY, "全网分佣结算周期", dto.getSettlementCycle(),
+            "统一配置新车、配件、充电、售后分佣的结算周期");
+        upsertConfig(WITHDRAW_THRESHOLD_KEY, "全网提现门槛(分)",
+            String.valueOf(dto.getWithdrawThresholdCents()),
+            "统一配置全网分佣提现门槛");
+        upsertConfig(OWNER_REFERRAL_ENABLED_KEY, "车主转介绍奖励开关",
+            String.valueOf(dto.getOwnerReferralEnabled()),
+            "控制车主转介绍奖励规则是否生效");
+        upsertConfig(REFERRAL_ORDER_REWARD_KEY, "车主转介绍下单奖励(分)",
+            String.valueOf(dto.getReferralOrderRewardCents()),
+            "车主转介绍客户完成下单后发放的奖励");
+        upsertConfig(REFERRAL_DELIVERY_REWARD_KEY, "车主转介绍交付奖励(分)",
+            String.valueOf(dto.getReferralDeliveryRewardCents()),
+            "车主转介绍客户完成交付后发放的奖励");
+        upsertConfig(REFERRAL_STORE_REWARD_KEY, "车主推荐门店奖励(分)",
+            String.valueOf(dto.getReferralStoreRewardCents()),
+            "车主成功推荐门店签约后发放的奖励");
+        upsertConfig(NEW_CAR_RULE_KEY, "新车业务全网分佣比例",
+            toJson(findBusinessRule(dto.getBusinessRules(), "new_car")),
+            "新车业务六级分佣比例配置");
+        upsertConfig(ACCESSORY_RULE_KEY, "配件业务全网分佣比例",
+            toJson(findBusinessRule(dto.getBusinessRules(), "accessory")),
+            "配件业务六级分佣比例配置");
+        upsertConfig(CHARGING_RULE_KEY, "充电业务全网分佣比例",
+            toJson(findBusinessRule(dto.getBusinessRules(), "charging")),
+            "充电业务六级分佣比例配置");
+        upsertConfig(AFTER_SALE_RULE_KEY, "售后业务全网分佣比例",
+            toJson(findBusinessRule(dto.getBusinessRules(), "after_sale")),
+            "售后业务六级分佣比例配置");
+
+        upsertConfig(LEGACY_DELIVERY_INDEPENDENT_KEY, "交付费独立结算开关",
+            String.valueOf(dto.getDeliveryFeeIndependentEnabled()),
+            "兼容旧版交付规则配置读取");
+        upsertConfig(LEGACY_EMPLOYEE_PRIORITY_KEY, "正式员工优先承接开关",
+            String.valueOf(dto.getStoreEmployeeIndependentEnabled()),
+            "兼容旧版正式员工优先逻辑读取");
+    }
+
+    @Override
+    public DeliveryOwnerPreviewVO resolveDeliveryOwnerPreview(Long orderUserId, Long storeId) {
+        DeliveryRuleConfigDTO config = getConfig();
+        DistUser orderUser = orderUserId != null ? distUserService.getById(orderUserId) : null;
+        DistStore store = storeId != null ? distStoreService.getById(storeId) : null;
+
+        if (!Boolean.TRUE.equals(config.getDeliveryFeeIndependentEnabled())) {
+            return buildPreview("chain", "六级分佣链",
+                "当前未启用交付服务费独立结算，车辆交付服务费仍按六级组织链参与分润");
+        }
+        if (Boolean.TRUE.equals(config.getStoreEmployeeIndependentEnabled())
+            && orderUser != null
+            && orderUser.getStoreId() != null
+            && Boolean.TRUE.equals(orderUser.getIsStoreEmployee())) {
+            return buildPreview("employee", resolveDistUserDisplayName(orderUser),
+                "该成员已标记为门店正式员工，交付服务费按正式员工独立结算，不再被上级分润截留");
+        }
+        if (Boolean.TRUE.equals(config.getStoreIndependentEnabled()) && store != null) {
+            return buildPreview("store", store.getStoreName(),
+                "当前按门店独立结算交付服务费，不再进入六级分佣链上抛分润");
+        }
+        return buildPreview("chain", "六级分佣链",
+            "当前未命中门店/正式员工独立结算条件，车辆交付服务费仍按六级组织链参与分润");
+    }
+
+    private void validateConfig(DeliveryRuleConfigDTO dto) {
+        if (!ALLOWED_SETTLEMENT_CYCLE.contains(dto.getSettlementCycle())) {
+            throw new ServiceException("结算周期仅支持 daily、weekly、monthly、manual");
+        }
+        if (dto.getBusinessRules() == null || dto.getBusinessRules().size() != BUSINESS_ORDER.size()) {
+            throw new ServiceException("业务分佣规则必须完整覆盖新车、配件、充电、售后");
+        }
+        Map<String, CommissionBusinessRuleDTO> businessRuleMap = new LinkedHashMap<>();
+        for (CommissionBusinessRuleDTO rule : dto.getBusinessRules()) {
+            if (!BUSINESS_NAME_MAP.containsKey(rule.getBusinessType())) {
+                throw new ServiceException("存在不支持的业务类型: " + rule.getBusinessType());
+            }
+            if (businessRuleMap.put(rule.getBusinessType(), rule) != null) {
+                throw new ServiceException("业务分佣规则存在重复业务类型: " + rule.getBusinessType());
+            }
+            validateBusinessRate(rule);
+        }
+        for (String businessType : BUSINESS_ORDER) {
+            if (!businessRuleMap.containsKey(businessType)) {
+                throw new ServiceException("缺少业务分佣规则: " + BUSINESS_NAME_MAP.get(businessType));
+            }
+        }
+    }
+
+    private void validateBusinessRate(CommissionBusinessRuleDTO rule) {
+        CommissionLevelRateDTO rate = rule.getLevelRates();
+        BigDecimal total = scaleRate(rate.getHeadquartersRate())
+            .add(scaleRate(rate.getProvinceRate()))
+            .add(scaleRate(rate.getCityRate()))
+            .add(scaleRate(rate.getDistrictRate()))
+            .add(scaleRate(rate.getStoreRate()))
+            .add(scaleRate(rate.getSalesmanRate()));
+        if (total.compareTo(new BigDecimal("100.00")) > 0) {
+            throw new ServiceException(rule.getBusinessName() + "业务分佣总比例不能超过100%");
+        }
+    }
+
+    private BigDecimal scaleRate(BigDecimal value) {
+        return value == null ? BigDecimal.ZERO : value.setScale(2, RoundingMode.HALF_UP);
+    }
+
+    private List<CommissionBusinessRuleDTO> loadBusinessRules() {
+        Map<String, CommissionBusinessRuleDTO> loaded = new LinkedHashMap<>();
+        loaded.put("new_car", parseBusinessRuleConfig(NEW_CAR_RULE_KEY, defaultBusinessRule("new_car")));
+        loaded.put("accessory", parseBusinessRuleConfig(ACCESSORY_RULE_KEY, defaultBusinessRule("accessory")));
+        loaded.put("charging", parseBusinessRuleConfig(CHARGING_RULE_KEY, defaultBusinessRule("charging")));
+        loaded.put("after_sale", parseBusinessRuleConfig(AFTER_SALE_RULE_KEY, defaultBusinessRule("after_sale")));
+        return new ArrayList<>(loaded.values());
+    }
+
+    private CommissionBusinessRuleDTO parseBusinessRuleConfig(String configKey, CommissionBusinessRuleDTO defaultRule) {
+        String value = sysConfigService.selectConfigByKey(configKey);
+        if (StringUtils.isEmpty(value)) {
+            return defaultRule;
+        }
+        try {
+            CommissionBusinessRuleDTO parsed = objectMapper.readValue(value, CommissionBusinessRuleDTO.class);
+            if (parsed.getLevelRates() == null) {
+                parsed.setLevelRates(defaultLevelRates());
+            }
+            parsed.setBusinessType(defaultRule.getBusinessType());
+            if (StringUtils.isEmpty(parsed.getBusinessName())) {
+                parsed.setBusinessName(defaultRule.getBusinessName());
+            }
+            if (parsed.getEnabled() == null) {
+                parsed.setEnabled(defaultRule.getEnabled());
+            }
+            return parsed;
+        } catch (JsonProcessingException ex) {
+            return defaultRule;
+        }
+    }
+
+    private CommissionBusinessRuleDTO findBusinessRule(List<CommissionBusinessRuleDTO> rules, String businessType) {
+        return rules.stream()
+            .filter(item -> businessType.equals(item.getBusinessType()))
+            .findFirst()
+            .orElseThrow(() -> new ServiceException("缺少业务分佣规则: " + BUSINESS_NAME_MAP.get(businessType)));
+    }
+
+    private DeliveryRuleConfigDTO defaultConfig() {
+        DeliveryRuleConfigDTO dto = new DeliveryRuleConfigDTO();
+        dto.setDeliveryFeeIndependentEnabled(false);
+        dto.setStoreIndependentEnabled(false);
+        dto.setStoreEmployeeIndependentEnabled(false);
+        dto.setSettlementCycle(SETTLEMENT_CYCLE_MONTHLY);
+        dto.setWithdrawThresholdCents(10000L);
+        dto.setOwnerReferralEnabled(false);
+        dto.setReferralOrderRewardCents(200000L);
+        dto.setReferralDeliveryRewardCents(300000L);
+        dto.setReferralStoreRewardCents(1000000L);
+        dto.setBusinessRules(loadDefaultBusinessRules());
+        return dto;
+    }
+
+    private List<CommissionBusinessRuleDTO> loadDefaultBusinessRules() {
+        List<CommissionBusinessRuleDTO> rules = new ArrayList<>();
+        for (String businessType : BUSINESS_ORDER) {
+            rules.add(defaultBusinessRule(businessType));
+        }
+        return rules;
+    }
+
+    private CommissionBusinessRuleDTO defaultBusinessRule(String businessType) {
+        CommissionBusinessRuleDTO rule = new CommissionBusinessRuleDTO();
+        rule.setBusinessType(businessType);
+        rule.setBusinessName(BUSINESS_NAME_MAP.get(businessType));
+        rule.setEnabled(true);
+        rule.setLevelRates(defaultLevelRates());
+        return rule;
+    }
+
+    private CommissionLevelRateDTO defaultLevelRates() {
+        CommissionLevelRateDTO rate = new CommissionLevelRateDTO();
+        rate.setHeadquartersRate(BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP));
+        rate.setProvinceRate(BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP));
+        rate.setCityRate(BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP));
+        rate.setDistrictRate(BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP));
+        rate.setStoreRate(BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP));
+        rate.setSalesmanRate(BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP));
+        return rate;
+    }
+
+    private DeliveryOwnerPreviewVO buildPreview(String ownerType, String ownerName, String ownerRemark) {
+        DeliveryOwnerPreviewVO preview = new DeliveryOwnerPreviewVO();
+        preview.setOwnerType(ownerType);
+        preview.setOwnerName(ownerName);
+        preview.setOwnerRemark(ownerRemark);
+        return preview;
+    }
+
+    private String resolveDistUserDisplayName(DistUser distUser) {
+        if (distUser == null) {
+            return "-";
+        }
+        if (StringUtils.isNotEmpty(distUser.getRealName())) {
+            return distUser.getRealName();
+        }
+        if (StringUtils.isNotEmpty(distUser.getUsername())) {
+            return distUser.getUsername();
+        }
+        return "ID:" + distUser.getId();
+    }
+
+    private Boolean getBooleanConfig(String key, boolean defaultValue) {
+        String value = sysConfigService.selectConfigByKey(key);
+        if (StringUtils.isEmpty(value)) {
+            return defaultValue;
+        }
+        return Boolean.parseBoolean(value);
+    }
+
+    private Long getLongConfig(String key, long defaultValue) {
+        String value = sysConfigService.selectConfigByKey(key);
+        if (StringUtils.isEmpty(value)) {
+            return defaultValue;
+        }
+        try {
+            return Long.parseLong(value.trim());
+        } catch (NumberFormatException ex) {
+            return defaultValue;
+        }
+    }
+
+    private String getStringConfig(String key, String defaultValue) {
+        String value = sysConfigService.selectConfigByKey(key);
+        return StringUtils.isEmpty(value) ? defaultValue : value.trim().toLowerCase();
+    }
+
+    private String toJson(CommissionBusinessRuleDTO rule) {
+        try {
+            return objectMapper.writeValueAsString(rule);
+        } catch (JsonProcessingException ex) {
+            throw new ServiceException("业务分佣规则序列化失败");
+        }
+    }
+
+    private void upsertConfig(String configKey, String configName, String configValue, String remark) {
+        SysConfig query = new SysConfig();
+        query.setConfigKey(configKey);
+        List<SysConfig> configs = sysConfigService.selectConfigList(query);
+        SysConfig config = configs.isEmpty() ? new SysConfig() : configs.get(0);
+        config.setConfigKey(configKey);
+        config.setConfigName(configName);
+        config.setConfigValue(configValue);
+        config.setConfigType("Y");
+        config.setRemark(remark);
+        if (config.getConfigId() == null) {
+            config.setCreateBy(SecurityUtils.getUsername());
+            sysConfigService.insertConfig(config);
+        } else {
+            config.setUpdateBy(SecurityUtils.getUsername());
+            sysConfigService.updateConfig(config);
+        }
+    }
+}
