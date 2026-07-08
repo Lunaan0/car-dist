@@ -111,11 +111,11 @@ wechat:
 # 阿里云短信配置
 aliyun:
   sms:
-    enabled: false
+    enabled: true
+    access-key-id: ${ALIYUN_ACCESS_KEY_ID:}
+    access-key-secret: ${ALIYUN_ACCESS_KEY_SECRET:}
     region-id: cn-hangzhou
     domain: dysmsapi.aliyuncs.com
-    access-key-id: your-access-key-id
-    access-key-secret: your-access-key-secret
     sign-name: your-sign-name
     templates:
       order: SMS_xxxxxxxx
@@ -123,11 +123,29 @@ aliyun:
       reward: SMS_xxxxxxxx
       performance: SMS_xxxxxxxx
       system_announcement: SMS_xxxxxxxx
+      app_register: SMS_xxxxxxxx
+      app_update_phone: SMS_xxxxxxxx
+  phone-auth:
+    enabled: false
+    endpoint: dypnsapi.aliyuncs.com
+    access-key-id: ${ALIYUN_ACCESS_KEY_ID:}
+    access-key-secret: ${ALIYUN_ACCESS_KEY_SECRET:}
+    mock-enabled: false
+    mock-token-prefix:
 
 # App端token配置
 app:
   token:
     expire-time: 43200
+  auth:
+    sms-code:
+      enabled: true
+      ttl-seconds: 300
+      resend-interval-seconds: 60
+      code-length: 6
+      template-param-name: code
+      test-mode-enabled: false
+      test-code: 123456
 
 # token配置
 token:

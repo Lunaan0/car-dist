@@ -93,13 +93,6 @@ public class DistReportCenterServiceImpl implements IDistReportCenterService {
     private static final String REFERRAL_SETTLE_AVAILABLE = "available";
     private static final String REFERRAL_SETTLE_SETTLED = "settled";
 
-    private static final int ACCESSORY_STATUS_COMPLETED = 2;
-    private static final int ACCESSORY_STATUS_CANCELLED = 3;
-    private static final String MAINTENANCE_STATUS_CANCELLED = "4";
-    private static final String MAINTENANCE_STATUS_COMPLETED = "3";
-    private static final String RESCUE_STATUS_CANCELLED = "4";
-    private static final String RESCUE_STATUS_COMPLETED = "3";
-
     private static final DecimalFormat DECIMAL_FORMAT = new DecimalFormat("0.00");
     private static final DateTimeFormatter DATE_FORMATTER = DateTimeFormatter.ofPattern("yyyy-MM-dd");
     private static final String COMMISSION_REMARK = "当前佣金口径 = 转介绍收益流水 + 车辆交付服务费；其余业务统一分佣流水待接入后可继续扩展。";
@@ -283,11 +276,8 @@ public class DistReportCenterServiceImpl implements IDistReportCenterService {
         Map<Long, DistUser> userMap = loadUserMap(userIds);
 
         for (CarOrder order : orders) {
-            if (!withinScopeByUser(context, order.getUserId())) {
-                continue;
-            }
-            DistUser user = userMap.get(order.getUserId());
-            if (!matchesUserFilters(context, user)) {
+            DistUser user = resolveMatchedUser(context, order.getUserId(), userMap);
+            if (user == null) {
                 continue;
             }
 
@@ -295,13 +285,14 @@ public class DistReportCenterServiceImpl implements IDistReportCenterService {
                 accumulator.orderFlowCount.merge(resolveCarOrderFlowName(order.getOrderStatus()), 1L, Long::sum);
                 addLevelRecord(accumulator, user);
                 CarOrderInfo info = infoMap.get(order.getId());
-                DistReportTrendVO trend = accumulator.getTrend(resolveStatDate(order.getCreateTime()));
+                DistReportTrendVO trend = resolveTrend(accumulator, order.getCreateTime());
                 if (isDelivered(order)) {
+                    BigDecimal salesAmount = centsToYuan(order.getTotalAmount());
                     accumulator.newCarSalesCount++;
-                    accumulator.newCarSalesAmount = accumulator.newCarSalesAmount.add(centsToYuan(order.getTotalAmount()));
-                    accumulator.businessAmountMap.merge(BUSINESS_NEW_CAR, centsToYuan(order.getTotalAmount()), BigDecimal::add);
+                    accumulator.newCarSalesAmount = accumulator.newCarSalesAmount.add(salesAmount);
+                    mergeBusinessAmount(accumulator, BUSINESS_NEW_CAR, salesAmount);
                     trend.setNewCarSalesCount(trend.getNewCarSalesCount() + 1);
-                    trend.setNewCarSalesAmount(trend.getNewCarSalesAmount().add(centsToYuan(order.getTotalAmount())));
+                    trend.setNewCarSalesAmount(trend.getNewCarSalesAmount().add(salesAmount));
                 }
                 if (order.getDeliveredTime() != null) {
                     accumulator.newCarDeliveredCount++;
@@ -332,9 +323,7 @@ public class DistReportCenterServiceImpl implements IDistReportCenterService {
                 } else {
                     accumulator.commissionPendingAmount = accumulator.commissionPendingAmount.add(serviceFee);
                 }
-                accumulator.businessAmountMap.merge(BUSINESS_COMMISSION, serviceFee, BigDecimal::add);
-                DistReportTrendVO trend = accumulator.getTrend(resolveStatDate(order.getCreateTime()));
-                trend.setCommissionExpenseAmount(trend.getCommissionExpenseAmount().add(serviceFee));
+                recordCommissionExpense(accumulator, order.getCreateTime(), serviceFee);
             }
         }
     }
@@ -356,21 +345,19 @@ public class DistReportCenterServiceImpl implements IDistReportCenterService {
 
         List<Long> matchedOrderIds = new ArrayList<>();
         for (DistAccessoryOrder order : orders) {
-            if (!withinScopeByUser(context, order.getUserId())) {
-                continue;
-            }
-            DistUser user = userMap.get(order.getUserId());
-            if (!matchesUserFilters(context, user) || isCancelledAccessoryOrder(order)) {
+            DistUser user = resolveMatchedUser(context, order.getUserId(), userMap);
+            if (user == null || isCancelledAccessoryOrder(order)) {
                 continue;
             }
             matchedOrderIds.add(order.getId());
             addLevelRecord(accumulator, user);
+            BigDecimal payAmount = nullSafe(order.getPayAmount());
             accumulator.accessoryOrderCount++;
-            accumulator.accessorySalesAmount = accumulator.accessorySalesAmount.add(nullSafe(order.getPayAmount()));
-            accumulator.businessAmountMap.merge(BUSINESS_ACCESSORY, nullSafe(order.getPayAmount()), BigDecimal::add);
-            DistReportTrendVO trend = accumulator.getTrend(resolveStatDate(order.getCreateTime()));
+            accumulator.accessorySalesAmount = accumulator.accessorySalesAmount.add(payAmount);
+            mergeBusinessAmount(accumulator, BUSINESS_ACCESSORY, payAmount);
+            DistReportTrendVO trend = resolveTrend(accumulator, order.getCreateTime());
             trend.setAccessoryOrderCount(trend.getAccessoryOrderCount() + 1);
-            trend.setAccessorySalesAmount(trend.getAccessorySalesAmount().add(nullSafe(order.getPayAmount())));
+            trend.setAccessorySalesAmount(trend.getAccessorySalesAmount().add(payAmount));
         }
         if (matchedOrderIds.isEmpty()) {
             return;
@@ -397,7 +384,7 @@ public class DistReportCenterServiceImpl implements IDistReportCenterService {
             if (order == null) {
                 continue;
             }
-            DistReportTrendVO trend = accumulator.getTrend(resolveStatDate(order.getCreateTime()));
+            DistReportTrendVO trend = resolveTrend(accumulator, order.getCreateTime());
             trend.setAccessorySalesUnits(trend.getAccessorySalesUnits() + quantity);
         }
     }
@@ -421,12 +408,9 @@ public class DistReportCenterServiceImpl implements IDistReportCenterService {
         Map<Long, DistChargingStation> stationMap = loadChargingStationMap(stationIds);
 
         for (DistChargingOrder order : orders) {
-            if (!withinScopeByUser(context, order.getUserId())) {
-                continue;
-            }
-            DistUser user = userMap.get(order.getUserId());
+            DistUser user = resolveMatchedUser(context, order.getUserId(), userMap);
             DistChargingStation station = stationMap.get(order.getStationId());
-            if (!matchesUserFilters(context, user) || !matchesStationFilters(context, station) || isCancelledChargingOrder(order)) {
+            if (user == null || !matchesStationFilters(context, station) || isCancelledChargingOrder(order)) {
                 continue;
             }
             addLevelRecord(accumulator, user);
@@ -434,8 +418,8 @@ public class DistReportCenterServiceImpl implements IDistReportCenterService {
             BigDecimal revenue = isPaidChargingOrder(order) ? nullSafe(order.getTotalAmount()) : BigDecimal.ZERO;
             accumulator.chargingRevenue = accumulator.chargingRevenue.add(revenue);
             accumulator.chargingElectricityKwh = accumulator.chargingElectricityKwh.add(nullSafe(order.getElectricityKwh()));
-            accumulator.businessAmountMap.merge(BUSINESS_CHARGING, revenue, BigDecimal::add);
-            DistReportTrendVO trend = accumulator.getTrend(resolveStatDate(order.getCreateTime()));
+            mergeBusinessAmount(accumulator, BUSINESS_CHARGING, revenue);
+            DistReportTrendVO trend = resolveTrend(accumulator, order.getCreateTime());
             trend.setChargingOrderCount(trend.getChargingOrderCount() + 1);
             trend.setChargingRevenue(trend.getChargingRevenue().add(revenue));
         }
@@ -462,38 +446,18 @@ public class DistReportCenterServiceImpl implements IDistReportCenterService {
         Map<Long, DistUser> userMap = loadUserMap(userIds);
 
         for (DistMaintenanceOrder order : maintenanceOrders) {
-            if (!withinScopeByUser(context, order.getUserId())) {
+            DistUser user = resolveMatchedUser(context, order.getUserId(), userMap);
+            if (user == null || isCancelledMaintenanceOrder(order)) {
                 continue;
             }
-            DistUser user = userMap.get(order.getUserId());
-            if (!matchesUserFilters(context, user) || isCancelledMaintenanceOrder(order)) {
-                continue;
-            }
-            addLevelRecord(accumulator, user);
-            accumulator.maintenanceOrderCount++;
-            accumulator.afterSaleOrderCount++;
-            accumulator.afterSaleRevenue = accumulator.afterSaleRevenue.add(nullSafe(order.getTotalAmount()));
-            accumulator.businessAmountMap.merge(BUSINESS_AFTER_SALE, nullSafe(order.getTotalAmount()), BigDecimal::add);
-            DistReportTrendVO trend = accumulator.getTrend(resolveStatDate(order.getCreateTime()));
-            trend.setAfterSaleOrderCount(trend.getAfterSaleOrderCount() + 1);
-            trend.setAfterSaleRevenue(trend.getAfterSaleRevenue().add(nullSafe(order.getTotalAmount())));
+            recordAfterSaleOrder(accumulator, user, order.getCreateTime(), nullSafe(order.getTotalAmount()), true);
         }
         for (DistRescueOrder order : rescueOrders) {
-            if (!withinScopeByUser(context, order.getUserId())) {
+            DistUser user = resolveMatchedUser(context, order.getUserId(), userMap);
+            if (user == null || isCancelledRescueOrder(order)) {
                 continue;
             }
-            DistUser user = userMap.get(order.getUserId());
-            if (!matchesUserFilters(context, user) || isCancelledRescueOrder(order)) {
-                continue;
-            }
-            addLevelRecord(accumulator, user);
-            accumulator.rescueOrderCount++;
-            accumulator.afterSaleOrderCount++;
-            accumulator.afterSaleRevenue = accumulator.afterSaleRevenue.add(nullSafe(order.getTotalAmount()));
-            accumulator.businessAmountMap.merge(BUSINESS_AFTER_SALE, nullSafe(order.getTotalAmount()), BigDecimal::add);
-            DistReportTrendVO trend = accumulator.getTrend(resolveStatDate(order.getCreateTime()));
-            trend.setAfterSaleOrderCount(trend.getAfterSaleOrderCount() + 1);
-            trend.setAfterSaleRevenue(trend.getAfterSaleRevenue().add(nullSafe(order.getTotalAmount())));
+            recordAfterSaleOrder(accumulator, user, order.getCreateTime(), nullSafe(order.getTotalAmount()), false);
         }
     }
 
@@ -507,21 +471,19 @@ public class DistReportCenterServiceImpl implements IDistReportCenterService {
             Set<Long> userIds = records.stream().map(DistReferralRecord::getReferrerId).filter(Objects::nonNull).collect(Collectors.toSet());
             Map<Long, DistUser> userMap = loadUserMap(userIds);
             for (DistReferralRecord record : records) {
-                if (!withinScopeByUser(context, record.getReferrerId())) {
-                    continue;
-                }
-                DistUser user = userMap.get(record.getReferrerId());
-                if (!matchesUserFilters(context, user) || REFERRAL_STATUS_CANCELLED.equals(record.getStatus())) {
+                DistUser user = resolveMatchedUser(context, record.getReferrerId(), userMap);
+                if (user == null || REFERRAL_STATUS_CANCELLED.equals(record.getStatus())) {
                     continue;
                 }
                 addLevelRecord(accumulator, user);
+                BigDecimal rewardAmount = centsToYuan(record.getTotalBonusCents());
                 accumulator.referralRecordCount++;
-                accumulator.referralRewardAmount = accumulator.referralRewardAmount.add(centsToYuan(record.getTotalBonusCents()));
-                accumulator.businessAmountMap.merge(BUSINESS_REFERRAL, centsToYuan(record.getTotalBonusCents()), BigDecimal::add);
+                accumulator.referralRewardAmount = accumulator.referralRewardAmount.add(rewardAmount);
+                mergeBusinessAmount(accumulator, BUSINESS_REFERRAL, rewardAmount);
                 if (REFERRAL_STATUS_COMPLETED.equals(record.getStatus())) {
                     accumulator.referralCompletedCount++;
                 }
-                DistReportTrendVO trend = accumulator.getTrend(resolveStatDate(record.getCreateTime()));
+                DistReportTrendVO trend = resolveTrend(accumulator, record.getCreateTime());
                 trend.setReferralCount(trend.getReferralCount() + 1);
             }
         }
@@ -538,11 +500,8 @@ public class DistReportCenterServiceImpl implements IDistReportCenterService {
         Set<Long> userIds = incomeDetails.stream().map(DistReferralIncomeDetail::getUserId).filter(Objects::nonNull).collect(Collectors.toSet());
         Map<Long, DistUser> userMap = loadUserMap(userIds);
         for (DistReferralIncomeDetail detail : incomeDetails) {
-            if (!withinScopeByUser(context, detail.getUserId())) {
-                continue;
-            }
-            DistUser user = userMap.get(detail.getUserId());
-            if (!matchesUserFilters(context, user)) {
+            DistUser user = resolveMatchedUser(context, detail.getUserId(), userMap);
+            if (user == null) {
                 continue;
             }
             addLevelRecord(accumulator, user);
@@ -553,9 +512,7 @@ public class DistReportCenterServiceImpl implements IDistReportCenterService {
             } else if (REFERRAL_SETTLE_PENDING.equals(detail.getIncomeStatus()) || REFERRAL_SETTLE_AVAILABLE.equals(detail.getIncomeStatus())) {
                 accumulator.commissionPendingAmount = accumulator.commissionPendingAmount.add(amount);
             }
-            accumulator.businessAmountMap.merge(BUSINESS_COMMISSION, amount, BigDecimal::add);
-            DistReportTrendVO trend = accumulator.getTrend(resolveStatDate(detail.getCreateTime()));
-            trend.setCommissionExpenseAmount(trend.getCommissionExpenseAmount().add(amount));
+            recordCommissionExpense(accumulator, detail.getCreateTime(), amount);
         }
     }
 
@@ -572,20 +529,19 @@ public class DistReportCenterServiceImpl implements IDistReportCenterService {
         Map<Long, DistUser> userMap = loadUserMap(userIds);
 
         for (DistEquityGrant grant : grants) {
-            if (!withinScopeByUser(context, grant.getTargetUserId())) {
-                continue;
-            }
-            DistUser user = userMap.get(grant.getTargetUserId());
-            if (!matchesUserFilters(context, user)) {
+            DistUser user = resolveMatchedUser(context, grant.getTargetUserId(), userMap);
+            if (user == null) {
                 continue;
             }
             addLevelRecord(accumulator, user);
             accumulator.equityGrantCount++;
-            accumulator.equityGrantAmount = accumulator.equityGrantAmount.add(nullSafe(grant.getEquityAmount()));
-            accumulator.optionGrantAmount = accumulator.optionGrantAmount.add(nullSafe(grant.getOptionAmount()));
+            BigDecimal equityAmount = nullSafe(grant.getEquityAmount());
+            BigDecimal optionAmount = nullSafe(grant.getOptionAmount());
+            accumulator.equityGrantAmount = accumulator.equityGrantAmount.add(equityAmount);
+            accumulator.optionGrantAmount = accumulator.optionGrantAmount.add(optionAmount);
             accumulator.shareGrantQuantity = accumulator.shareGrantQuantity.add(nullSafe(grant.getShareQuantity()));
-            accumulator.businessAmountMap.merge(BUSINESS_EQUITY, nullSafe(grant.getEquityAmount()).add(nullSafe(grant.getOptionAmount())), BigDecimal::add);
-            DistReportTrendVO trend = accumulator.getTrend(resolveStatDate(grant.getCreateTime()));
+            mergeBusinessAmount(accumulator, BUSINESS_EQUITY, equityAmount.add(optionAmount));
+            DistReportTrendVO trend = resolveTrend(accumulator, grant.getCreateTime());
             trend.setEquityGrantCount(trend.getEquityGrantCount() + 1);
         }
     }
@@ -616,6 +572,44 @@ public class DistReportCenterServiceImpl implements IDistReportCenterService {
         }
         return distChargingStationService.listByIds(stationIds).stream()
             .collect(Collectors.toMap(DistChargingStation::getId, item -> item, (left, right) -> left));
+    }
+
+    private DistUser resolveMatchedUser(QueryContext context, Long userId, Map<Long, DistUser> userMap) {
+        if (!withinScopeByUser(context, userId)) {
+            return null;
+        }
+        DistUser user = userMap.get(userId);
+        return matchesUserFilters(context, user) ? user : null;
+    }
+
+    private void mergeBusinessAmount(OverviewAccumulator accumulator, String businessType, BigDecimal amount) {
+        accumulator.businessAmountMap.merge(businessType, amount, BigDecimal::add);
+    }
+
+    private DistReportTrendVO resolveTrend(OverviewAccumulator accumulator, Date createTime) {
+        return accumulator.getTrend(resolveStatDate(createTime));
+    }
+
+    private void recordCommissionExpense(OverviewAccumulator accumulator, Date createTime, BigDecimal amount) {
+        mergeBusinessAmount(accumulator, BUSINESS_COMMISSION, amount);
+        DistReportTrendVO trend = resolveTrend(accumulator, createTime);
+        trend.setCommissionExpenseAmount(trend.getCommissionExpenseAmount().add(amount));
+    }
+
+    private void recordAfterSaleOrder(OverviewAccumulator accumulator, DistUser user, Date createTime,
+                                      BigDecimal totalAmount, boolean maintenanceOrder) {
+        addLevelRecord(accumulator, user);
+        if (maintenanceOrder) {
+            accumulator.maintenanceOrderCount++;
+        } else {
+            accumulator.rescueOrderCount++;
+        }
+        accumulator.afterSaleOrderCount++;
+        accumulator.afterSaleRevenue = accumulator.afterSaleRevenue.add(totalAmount);
+        mergeBusinessAmount(accumulator, BUSINESS_AFTER_SALE, totalAmount);
+        DistReportTrendVO trend = resolveTrend(accumulator, createTime);
+        trend.setAfterSaleOrderCount(trend.getAfterSaleOrderCount() + 1);
+        trend.setAfterSaleRevenue(trend.getAfterSaleRevenue().add(totalAmount));
     }
 
     private List<DistReportSeriesItemVO> buildOrderFlowStats(OverviewAccumulator accumulator) {
@@ -759,7 +753,7 @@ public class DistReportCenterServiceImpl implements IDistReportCenterService {
     }
 
     private boolean isCancelledAccessoryOrder(DistAccessoryOrder order) {
-        return order != null && Objects.equals(order.getOrderStatus(), ACCESSORY_STATUS_CANCELLED);
+        return order != null && distAccessoryOrderService.isCancelledStatus(order.getOrderStatus());
     }
 
     private boolean isCancelledChargingOrder(DistChargingOrder order) {
@@ -771,11 +765,11 @@ public class DistReportCenterServiceImpl implements IDistReportCenterService {
     }
 
     private boolean isCancelledMaintenanceOrder(DistMaintenanceOrder order) {
-        return order != null && Objects.equals(order.getOrderStatus(), MAINTENANCE_STATUS_CANCELLED);
+        return order != null && distMaintenanceOrderService.isCancelledStatus(order.getOrderStatus());
     }
 
     private boolean isCancelledRescueOrder(DistRescueOrder order) {
-        return order != null && Objects.equals(order.getOrderStatus(), RESCUE_STATUS_CANCELLED);
+        return order != null && distRescueOrderService.isCancelledStatus(order.getOrderStatus());
     }
 
     private void addLevelRecord(OverviewAccumulator accumulator, DistUser user) {
@@ -988,51 +982,36 @@ public class DistReportCenterServiceImpl implements IDistReportCenterService {
             this.context = context;
             LocalDate current = context.beginDate;
             while (!current.isAfter(context.endDate)) {
-                DistReportTrendVO trendVO = new DistReportTrendVO();
-                trendVO.setStatDate(current.format(DATE_FORMATTER));
-                trendVO.setNewCarSalesCount(0L);
-                trendVO.setNewCarSalesAmount(BigDecimal.ZERO);
-                trendVO.setFinanceOrderCount(0L);
-                trendVO.setFinanceLoanAmount(BigDecimal.ZERO);
-                trendVO.setInsuranceRecordCount(0L);
-                trendVO.setLicenseAuditCount(0L);
-                trendVO.setAccessoryOrderCount(0L);
-                trendVO.setAccessorySalesUnits(0L);
-                trendVO.setAccessorySalesAmount(BigDecimal.ZERO);
-                trendVO.setChargingOrderCount(0L);
-                trendVO.setChargingRevenue(BigDecimal.ZERO);
-                trendVO.setAfterSaleOrderCount(0L);
-                trendVO.setAfterSaleRevenue(BigDecimal.ZERO);
-                trendVO.setReferralCount(0L);
-                trendVO.setCommissionExpenseAmount(BigDecimal.ZERO);
-                trendVO.setEquityGrantCount(0L);
-                trendMap.put(trendVO.getStatDate(), trendVO);
+                String statDate = current.format(DATE_FORMATTER);
+                trendMap.put(statDate, createTrend(statDate));
                 current = current.plusDays(1);
             }
         }
 
         private DistReportTrendVO getTrend(String statDate) {
-            return trendMap.computeIfAbsent(statDate, key -> {
-                DistReportTrendVO trendVO = new DistReportTrendVO();
-                trendVO.setStatDate(key);
-                trendVO.setNewCarSalesCount(0L);
-                trendVO.setNewCarSalesAmount(BigDecimal.ZERO);
-                trendVO.setFinanceOrderCount(0L);
-                trendVO.setFinanceLoanAmount(BigDecimal.ZERO);
-                trendVO.setInsuranceRecordCount(0L);
-                trendVO.setLicenseAuditCount(0L);
-                trendVO.setAccessoryOrderCount(0L);
-                trendVO.setAccessorySalesUnits(0L);
-                trendVO.setAccessorySalesAmount(BigDecimal.ZERO);
-                trendVO.setChargingOrderCount(0L);
-                trendVO.setChargingRevenue(BigDecimal.ZERO);
-                trendVO.setAfterSaleOrderCount(0L);
-                trendVO.setAfterSaleRevenue(BigDecimal.ZERO);
-                trendVO.setReferralCount(0L);
-                trendVO.setCommissionExpenseAmount(BigDecimal.ZERO);
-                trendVO.setEquityGrantCount(0L);
-                return trendVO;
-            });
+            return trendMap.computeIfAbsent(statDate, this::createTrend);
+        }
+
+        private DistReportTrendVO createTrend(String statDate) {
+            DistReportTrendVO trendVO = new DistReportTrendVO();
+            trendVO.setStatDate(statDate);
+            trendVO.setNewCarSalesCount(0L);
+            trendVO.setNewCarSalesAmount(BigDecimal.ZERO);
+            trendVO.setFinanceOrderCount(0L);
+            trendVO.setFinanceLoanAmount(BigDecimal.ZERO);
+            trendVO.setInsuranceRecordCount(0L);
+            trendVO.setLicenseAuditCount(0L);
+            trendVO.setAccessoryOrderCount(0L);
+            trendVO.setAccessorySalesUnits(0L);
+            trendVO.setAccessorySalesAmount(BigDecimal.ZERO);
+            trendVO.setChargingOrderCount(0L);
+            trendVO.setChargingRevenue(BigDecimal.ZERO);
+            trendVO.setAfterSaleOrderCount(0L);
+            trendVO.setAfterSaleRevenue(BigDecimal.ZERO);
+            trendVO.setReferralCount(0L);
+            trendVO.setCommissionExpenseAmount(BigDecimal.ZERO);
+            trendVO.setEquityGrantCount(0L);
+            return trendVO;
         }
     }
 }

@@ -3,8 +3,7 @@ package com.ruoyi.backend.controller.app;
 import com.ruoyi.backend.context.AppUserContext;
 import com.ruoyi.backend.entity.vo.AppReferralIncomeVO;
 import com.ruoyi.backend.entity.vo.AppReferralManagerVO;
-import com.ruoyi.backend.service.AppReferralIncomeService;
-import com.ruoyi.backend.service.AppReferralManagerService;
+import com.ruoyi.backend.service.IDistReferralRewardService;
 import com.ruoyi.common.core.domain.AjaxResult;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -19,8 +18,7 @@ import org.springframework.web.bind.annotation.RestController;
 @RequiredArgsConstructor
 public class AppReferralController {
 
-    private final AppReferralIncomeService appReferralIncomeService;
-    private final AppReferralManagerService appReferralManagerService;
+    private final IDistReferralRewardService distReferralRewardService;
 
     @Operation(summary = "查询推广收益详情", description = "查询当前 App 用户的推广收益、奖励规则、推介记录和分享配置。")
     @GetMapping("/income")
@@ -29,7 +27,7 @@ public class AppReferralController {
         if (distUserId == null) {
             return AjaxResult.error("用户未登录");
         }
-        AppReferralIncomeVO incomeInfo = appReferralIncomeService.getIncomeInfo(distUserId);
+        AppReferralIncomeVO incomeInfo = distReferralRewardService.getIncomeInfo(distUserId);
         if (incomeInfo == null) {
             return AjaxResult.error("用户不存在");
         }
@@ -43,7 +41,7 @@ public class AppReferralController {
         if (distUserId == null) {
             return AjaxResult.error("用户未登录");
         }
-        AppReferralManagerVO managerInfo = appReferralManagerService.getManagerInfo(distUserId);
+        AppReferralManagerVO managerInfo = distReferralRewardService.getManagerInfo(distUserId);
         if (managerInfo == null) {
             return AjaxResult.error("用户不存在");
         }

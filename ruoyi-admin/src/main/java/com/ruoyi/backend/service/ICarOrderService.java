@@ -1,6 +1,7 @@
 package com.ruoyi.backend.service;
 
 import com.ruoyi.backend.entity.domain.CarOrder;
+import com.ruoyi.backend.entity.vo.AppOrderRepaymentDetailVO;
 import com.baomidou.mybatisplus.extension.service.IService;
 
 /**
@@ -13,4 +14,5 @@ import com.baomidou.mybatisplus.extension.service.IService;
  */
 public interface ICarOrderService extends IService<CarOrder> {
 
+    AppOrderRepaymentDetailVO getRepaymentDetail(Long distUserId, Long orderId);
 }

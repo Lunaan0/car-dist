@@ -3,7 +3,7 @@ package com.ruoyi.backend.controller.app;
 import com.ruoyi.backend.context.AppUserContext;
 import com.ruoyi.backend.entity.vo.AppContractDetailVO;
 import com.ruoyi.backend.entity.vo.AppContractSignCenterVO;
-import com.ruoyi.backend.service.AppContractService;
+import com.ruoyi.backend.service.IDistContractSignRecordService;
 import com.ruoyi.common.core.domain.AjaxResult;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -20,14 +20,14 @@ import org.springframework.web.bind.annotation.RestController;
 @RequiredArgsConstructor
 public class AppContractController {
 
-    private final AppContractService appContractService;
+    private final IDistContractSignRecordService distContractSignRecordService;
 
     @Operation(summary = "查询签约中心", description = "返回当前用户的合同签约中心卡片列表。")
     @GetMapping("/sign-center")
     public AjaxResult getSignCenter() {
 //        Long distUserId = AppUserContext.getDistUserId();
         Long distUserId = 8L;
-        AppContractSignCenterVO data = appContractService.getSignCenter(distUserId);
+        AppContractSignCenterVO data = distContractSignRecordService.getSignCenter(distUserId);
         return AjaxResult.success(data);
     }
 
@@ -35,7 +35,7 @@ public class AppContractController {
     @GetMapping("/{recordId}")
     public AjaxResult getContractDetail(@PathVariable Long recordId) {
         Long distUserId = AppUserContext.getDistUserId();
-        AppContractDetailVO data = appContractService.getContractDetail(distUserId, recordId);
+        AppContractDetailVO data = distContractSignRecordService.getContractDetail(distUserId, recordId);
         return AjaxResult.success(data);
     }
 
@@ -43,7 +43,7 @@ public class AppContractController {
     @PostMapping("/{recordId}/viewed")
     public AjaxResult markViewed(@PathVariable Long recordId) {
         Long distUserId = AppUserContext.getDistUserId();
-        AppContractDetailVO data = appContractService.markViewed(distUserId, recordId);
+        AppContractDetailVO data = distContractSignRecordService.markViewed(distUserId, recordId);
         return AjaxResult.success(data);
     }
 
@@ -51,7 +51,7 @@ public class AppContractController {
     @PostMapping("/{recordId}/confirm-signed")
     public AjaxResult confirmSigned(@PathVariable Long recordId) {
         Long distUserId = AppUserContext.getDistUserId();
-        AppContractDetailVO data = appContractService.confirmSigned(distUserId, recordId);
+        AppContractDetailVO data = distContractSignRecordService.confirmSigned(distUserId, recordId);
         return AjaxResult.success(data);
     }
 }

@@ -2,11 +2,13 @@ package com.ruoyi.backend.controller.app;
 
 import com.ruoyi.backend.context.AppUserContext;
 import com.ruoyi.backend.entity.domain.DistUser;
+import com.ruoyi.backend.entity.dto.AppSmsCodeSendDTO;
 import com.ruoyi.backend.entity.dto.AppUserPhoneUpdateDTO;
 import com.ruoyi.backend.entity.dto.AppUserReminderSettingUpdateDTO;
 import com.ruoyi.backend.entity.vo.AppMineVO;
 import com.ruoyi.backend.entity.vo.AppUserReminderSettingVO;
 import com.ruoyi.backend.service.AppMineService;
+import com.ruoyi.backend.service.IAppAuthService;
 import com.ruoyi.backend.service.IDistUserReminderSettingService;
 import com.ruoyi.backend.service.IDistUserService;
 import com.ruoyi.common.core.domain.AjaxResult;
@@ -15,6 +17,7 @@ import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -28,6 +31,7 @@ public class AppUserController {
 
     private final IDistUserService distUserService;
     private final AppMineService appMineService;
+    private final IAppAuthService appAuthService;
     private final IDistUserReminderSettingService distUserReminderSettingService;
 
     @Operation(summary = "查询我的页面聚合数据", description = "查询 App 我的页面所需的用户卡片、订单跟踪、提醒和推广进度。")
@@ -65,15 +69,21 @@ public class AppUserController {
         return result;
     }
 
-    @Operation(summary = "修改当前用户手机号", description = "根据 App-Authorization 解析当前用户，并修改其手机号。")
+    @Operation(summary = "修改当前用户手机号", description = "根据 App-Authorization 解析当前用户，并通过短信验证码或号码认证完成手机号改绑。")
     @PutMapping("/phone")
     public AjaxResult updatePhone(@Valid @RequestBody AppUserPhoneUpdateDTO dto) {
         DistUser user = getCurrentUser();
         if (user == null) {
             return AjaxResult.error("用户不存在");
         }
-        user.setPhone(dto.getPhone());
-        distUserService.updateById(user);
+        appAuthService.updatePhone(user.getId(), dto);
+        return AjaxResult.success();
+    }
+
+    @Operation(summary = "发送改绑手机号短信验证码", description = "向新的手机号发送阿里云短信验证码，用于改绑手机号校验。")
+    @PostMapping("/phone/sms-code/send")
+    public AjaxResult sendUpdatePhoneSmsCode(@Valid @RequestBody AppSmsCodeSendDTO dto) {
+        appAuthService.sendUpdatePhoneSmsCode(dto.getPhone());
         return AjaxResult.success();
     }
 

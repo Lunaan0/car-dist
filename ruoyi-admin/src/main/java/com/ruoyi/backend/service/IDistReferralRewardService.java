@@ -1,5 +1,7 @@
 package com.ruoyi.backend.service;
 
+import com.ruoyi.backend.entity.vo.AppReferralIncomeVO;
+import com.ruoyi.backend.entity.vo.AppReferralManagerVO;
 import com.ruoyi.backend.entity.domain.DistReferralReward;
 import com.baomidou.mybatisplus.extension.service.IService;
 
@@ -13,4 +15,7 @@ import com.baomidou.mybatisplus.extension.service.IService;
  */
 public interface IDistReferralRewardService extends IService<DistReferralReward> {
 
+    AppReferralIncomeVO getIncomeInfo(Long distUserId);
+
+    AppReferralManagerVO getManagerInfo(Long distUserId);
 }

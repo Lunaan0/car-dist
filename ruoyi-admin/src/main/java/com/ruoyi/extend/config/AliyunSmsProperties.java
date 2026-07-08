@@ -22,9 +22,9 @@ public class AliyunSmsProperties {
 
     private String domain = "dysmsapi.aliyuncs.com";
 
-    private String accessKeyId;
+    private String accessKeyId = System.getenv("ALIYUN_ACCESS_KEY_ID");
 
-    private String accessKeySecret;
+    private String accessKeySecret = System.getenv("ALIYUN_ACCESS_KEY_SECRET");
 
     private String signName;
 

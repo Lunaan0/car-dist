@@ -13,4 +13,9 @@ import com.baomidou.mybatisplus.extension.service.IService;
  */
 public interface IDistAccessoryOrderService extends IService<DistAccessoryOrder> {
 
+    long countPendingByUserId(Long userId);
+
+    boolean isCancelledStatus(Integer status);
+
+    String resolveStatusText(Integer status);
 }

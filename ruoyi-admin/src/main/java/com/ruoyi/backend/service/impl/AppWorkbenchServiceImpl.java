@@ -41,6 +41,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.function.Function;
+import java.util.function.Predicate;
 import java.util.stream.Collectors;
 
 @Service
@@ -52,14 +54,6 @@ public class AppWorkbenchServiceImpl implements AppWorkbenchService {
     private static final String REFERRAL_STATUS_DELIVERED = "delivered";
     private static final String REFERRAL_STATUS_COMPLETED = "completed";
     private static final String REFERRAL_STATUS_CANCELLED = "cancelled";
-
-    private static final String MAINTENANCE_STATUS_COMPLETED = "3";
-    private static final String MAINTENANCE_STATUS_CANCELLED = "4";
-    private static final String RESCUE_STATUS_COMPLETED = "3";
-    private static final String RESCUE_STATUS_CANCELLED = "4";
-
-    private static final int ACCESSORY_STATUS_COMPLETED = 2;
-    private static final int ACCESSORY_STATUS_CANCELLED = 3;
 
     private static final int DEFAULT_MONTHLY_PAYMENT_DAYS = 7;
     private static final int DEFAULT_MAINTENANCE_KM = 500;
@@ -135,21 +129,15 @@ public class AppWorkbenchServiceImpl implements AppWorkbenchService {
     }
 
     private int countPendingAccessoryOrders(Long distUserId) {
-        return Math.toIntExact(distAccessoryOrderService.count(new LambdaQueryWrapper<DistAccessoryOrder>()
-            .eq(DistAccessoryOrder::getUserId, distUserId)
-            .notIn(DistAccessoryOrder::getOrderStatus, ACCESSORY_STATUS_COMPLETED, ACCESSORY_STATUS_CANCELLED)));
+        return Math.toIntExact(distAccessoryOrderService.countPendingByUserId(distUserId));
     }
 
     private int countPendingMaintenanceOrders(Long distUserId) {
-        return Math.toIntExact(distMaintenanceOrderService.count(new LambdaQueryWrapper<DistMaintenanceOrder>()
-            .eq(DistMaintenanceOrder::getUserId, distUserId)
-            .notIn(DistMaintenanceOrder::getOrderStatus, MAINTENANCE_STATUS_COMPLETED, MAINTENANCE_STATUS_CANCELLED)));
+        return Math.toIntExact(distMaintenanceOrderService.countPendingByUserId(distUserId));
     }
 
     private int countPendingRescueOrders(Long distUserId) {
-        return Math.toIntExact(distRescueOrderService.count(new LambdaQueryWrapper<DistRescueOrder>()
-            .eq(DistRescueOrder::getUserId, distUserId)
-            .notIn(DistRescueOrder::getOrderStatus, RESCUE_STATUS_COMPLETED, RESCUE_STATUS_CANCELLED)));
+        return Math.toIntExact(distRescueOrderService.countPendingByUserId(distUserId));
     }
 
     private Long calculateTodayPerformanceCents(Long distUserId, Date dayStart, Date nextDayStart) {
@@ -166,30 +154,27 @@ public class AppWorkbenchServiceImpl implements AppWorkbenchService {
 
         List<DistAccessoryOrder> todayAccessoryOrders = distAccessoryOrderService.list(new LambdaQueryWrapper<DistAccessoryOrder>()
             .eq(DistAccessoryOrder::getUserId, distUserId)
-            .ne(DistAccessoryOrder::getOrderStatus, ACCESSORY_STATUS_CANCELLED)
             .ge(DistAccessoryOrder::getCreateTime, dayStart)
             .lt(DistAccessoryOrder::getCreateTime, nextDayStart));
-        for (DistAccessoryOrder order : safeList(todayAccessoryOrders)) {
-            totalCents += yuanToCents(order.getPayAmount());
-        }
+        totalCents += sumValidOrderAmountCents(todayAccessoryOrders,
+            order -> distAccessoryOrderService.isCancelledStatus(order.getOrderStatus()),
+            DistAccessoryOrder::getPayAmount);
 
         List<DistMaintenanceOrder> todayMaintenanceOrders = distMaintenanceOrderService.list(new LambdaQueryWrapper<DistMaintenanceOrder>()
             .eq(DistMaintenanceOrder::getUserId, distUserId)
-            .ne(DistMaintenanceOrder::getOrderStatus, MAINTENANCE_STATUS_CANCELLED)
             .ge(DistMaintenanceOrder::getCreateTime, dayStart)
             .lt(DistMaintenanceOrder::getCreateTime, nextDayStart));
-        for (DistMaintenanceOrder order : safeList(todayMaintenanceOrders)) {
-            totalCents += yuanToCents(order.getTotalAmount());
-        }
+        totalCents += sumValidOrderAmountCents(todayMaintenanceOrders,
+            order -> distMaintenanceOrderService.isCancelledStatus(order.getOrderStatus()),
+            DistMaintenanceOrder::getTotalAmount);
 
         List<DistRescueOrder> todayRescueOrders = distRescueOrderService.list(new LambdaQueryWrapper<DistRescueOrder>()
             .eq(DistRescueOrder::getUserId, distUserId)
-            .ne(DistRescueOrder::getOrderStatus, RESCUE_STATUS_CANCELLED)
             .ge(DistRescueOrder::getCreateTime, dayStart)
             .lt(DistRescueOrder::getCreateTime, nextDayStart));
-        for (DistRescueOrder order : safeList(todayRescueOrders)) {
-            totalCents += yuanToCents(order.getTotalAmount());
-        }
+        totalCents += sumValidOrderAmountCents(todayRescueOrders,
+            order -> distRescueOrderService.isCancelledStatus(order.getOrderStatus()),
+            DistRescueOrder::getTotalAmount);
         return totalCents;
     }
 
@@ -337,15 +322,10 @@ public class AppWorkbenchServiceImpl implements AppWorkbenchService {
             .eq(DistReferralRecord::getReferrerId, distUserId)
             .orderByDesc(DistReferralRecord::getId)
             .last("limit 5"));
-        if (records == null || records.isEmpty()) {
-            return Collections.emptyList();
-        }
-
-        List<AppWorkbenchVO.ActivityVO> activities = new ArrayList<>();
-        for (DistReferralRecord record : records) {
+        return mapActivities(records, record -> {
             LocalDateTime actionTime = firstNonNull(record.getPaidAt(), record.getDeliveryTime(), record.getOrderPaidTime(),
                 record.getBindTime(), toLocalDateTime(record.getCreateTime()));
-            activities.add(AppWorkbenchVO.ActivityVO.builder()
+            return AppWorkbenchVO.ActivityVO.builder()
                 .type("lead")
                 .title(resolveReferralTitle(record.getStatus()))
                 .subtitle(buildReferralSubtitle(record))
@@ -354,9 +334,8 @@ public class AppWorkbenchServiceImpl implements AppWorkbenchService {
                 .businessId(record.getId())
                 .actionTime(actionTime)
                 .actionTimeText(formatActivityTime(actionTime))
-                .build());
-        }
-        return activities;
+                .build();
+        });
     }
 
     private List<AppWorkbenchVO.ActivityVO> buildCarOrderActivities(Long distUserId) {
@@ -378,11 +357,10 @@ public class AppWorkbenchServiceImpl implements AppWorkbenchService {
             }
         }
 
-        List<AppWorkbenchVO.ActivityVO> activities = new ArrayList<>();
-        for (CarOrder order : orders) {
+        return mapActivities(orders, order -> {
             CarOrderInfo orderInfo = orderInfoMap.get(order.getId());
             LocalDateTime actionTime = firstNonNull(order.getOrderPaidTime(), toLocalDateTime(order.getCreateTime()));
-            activities.add(AppWorkbenchVO.ActivityVO.builder()
+            return AppWorkbenchVO.ActivityVO.builder()
                 .type("car_order")
                 .title(resolveCarOrderTitle(order.getOrderStatus()))
                 .subtitle(buildCarOrderSubtitle(order, orderInfo))
@@ -391,9 +369,8 @@ public class AppWorkbenchServiceImpl implements AppWorkbenchService {
                 .businessId(order.getId())
                 .actionTime(actionTime)
                 .actionTimeText(formatActivityTime(actionTime))
-                .build());
-        }
-        return activities;
+                .build();
+        });
     }
 
     private List<AppWorkbenchVO.ActivityVO> buildAccessoryActivities(Long distUserId) {
@@ -401,25 +378,19 @@ public class AppWorkbenchServiceImpl implements AppWorkbenchService {
             .eq(DistAccessoryOrder::getUserId, distUserId)
             .orderByDesc(DistAccessoryOrder::getId)
             .last("limit 5"));
-        if (orders == null || orders.isEmpty()) {
-            return Collections.emptyList();
-        }
-
-        List<AppWorkbenchVO.ActivityVO> activities = new ArrayList<>();
-        for (DistAccessoryOrder order : orders) {
+        return mapActivities(orders, order -> {
             LocalDateTime actionTime = toLocalDateTime(order.getCreateTime());
-            activities.add(AppWorkbenchVO.ActivityVO.builder()
+            return AppWorkbenchVO.ActivityVO.builder()
                 .type("accessory_order")
-                .title("配件订单" + resolveAccessoryStatusText(order.getOrderStatus()))
+                .title("配件订单" + distAccessoryOrderService.resolveStatusText(order.getOrderStatus()))
                 .subtitle(defaultText(order.getReceiverName(), order.getOrderNo()))
                 .status(order.getOrderStatus() != null ? String.valueOf(order.getOrderStatus()) : "")
-                .statusText(resolveAccessoryStatusText(order.getOrderStatus()))
+                .statusText(distAccessoryOrderService.resolveStatusText(order.getOrderStatus()))
                 .businessId(order.getId())
                 .actionTime(actionTime)
                 .actionTimeText(formatActivityTime(actionTime))
-                .build());
-        }
-        return activities;
+                .build();
+        });
     }
 
     private List<AppWorkbenchVO.ActivityVO> buildMaintenanceActivities(Long distUserId) {
@@ -427,25 +398,19 @@ public class AppWorkbenchServiceImpl implements AppWorkbenchService {
             .eq(DistMaintenanceOrder::getUserId, distUserId)
             .orderByDesc(DistMaintenanceOrder::getId)
             .last("limit 5"));
-        if (orders == null || orders.isEmpty()) {
-            return Collections.emptyList();
-        }
-
-        List<AppWorkbenchVO.ActivityVO> activities = new ArrayList<>();
-        for (DistMaintenanceOrder order : orders) {
+        return mapActivities(orders, order -> {
             LocalDateTime actionTime = toLocalDateTime(order.getCreateTime());
-            activities.add(AppWorkbenchVO.ActivityVO.builder()
+            return AppWorkbenchVO.ActivityVO.builder()
                 .type("maintenance_order")
-                .title("售后工单" + resolveMaintenanceStatusText(order.getOrderStatus()))
+                .title("售后工单" + distMaintenanceOrderService.resolveStatusText(order.getOrderStatus()))
                 .subtitle(buildMaintenanceSubtitle(order))
                 .status(order.getOrderStatus())
-                .statusText(resolveMaintenanceStatusText(order.getOrderStatus()))
+                .statusText(distMaintenanceOrderService.resolveStatusText(order.getOrderStatus()))
                 .businessId(order.getId())
                 .actionTime(actionTime)
                 .actionTimeText(formatActivityTime(actionTime))
-                .build());
-        }
-        return activities;
+                .build();
+        });
     }
 
     private List<AppWorkbenchVO.ActivityVO> buildRescueActivities(Long distUserId) {
@@ -453,25 +418,19 @@ public class AppWorkbenchServiceImpl implements AppWorkbenchService {
             .eq(DistRescueOrder::getUserId, distUserId)
             .orderByDesc(DistRescueOrder::getId)
             .last("limit 5"));
-        if (orders == null || orders.isEmpty()) {
-            return Collections.emptyList();
-        }
-
-        List<AppWorkbenchVO.ActivityVO> activities = new ArrayList<>();
-        for (DistRescueOrder order : orders) {
+        return mapActivities(orders, order -> {
             LocalDateTime actionTime = firstNonNull(order.getFinishTime(), toLocalDateTime(order.getCreateTime()));
-            activities.add(AppWorkbenchVO.ActivityVO.builder()
+            return AppWorkbenchVO.ActivityVO.builder()
                 .type("rescue_order")
-                .title("救援工单" + resolveRescueStatusText(order.getOrderStatus()))
+                .title("救援工单" + distRescueOrderService.resolveStatusText(order.getOrderStatus()))
                 .subtitle(buildRescueSubtitle(order))
                 .status(order.getOrderStatus())
-                .statusText(resolveRescueStatusText(order.getOrderStatus()))
+                .statusText(distRescueOrderService.resolveStatusText(order.getOrderStatus()))
                 .businessId(order.getId())
                 .actionTime(actionTime)
                 .actionTimeText(formatActivityTime(actionTime))
-                .build());
-        }
-        return activities;
+                .build();
+        });
     }
 
     private String resolveReferralTitle(String status) {
@@ -538,69 +497,12 @@ public class AppWorkbenchServiceImpl implements AppWorkbenchService {
         return defaultText(order.getOrderNo(), "购车订单");
     }
 
-    private String resolveAccessoryStatusText(Integer status) {
-        if (status == null) {
-            return "状态更新";
-        }
-        if (status == 0) {
-            return "待支付";
-        }
-        if (status == 1) {
-            return "处理中";
-        }
-        if (status == ACCESSORY_STATUS_COMPLETED) {
-            return "已完成";
-        }
-        if (status == ACCESSORY_STATUS_CANCELLED) {
-            return "已取消";
-        }
-        return "状态更新";
-    }
-
-    private String resolveMaintenanceStatusText(String status) {
-        if ("0".equals(status)) {
-            return "待接单";
-        }
-        if ("1".equals(status)) {
-            return "已接单";
-        }
-        if ("2".equals(status)) {
-            return "服务中";
-        }
-        if (MAINTENANCE_STATUS_COMPLETED.equals(status)) {
-            return "已完成";
-        }
-        if (MAINTENANCE_STATUS_CANCELLED.equals(status)) {
-            return "已取消";
-        }
-        return "状态更新";
-    }
-
     private String buildMaintenanceSubtitle(DistMaintenanceOrder order) {
         String dateText = order.getAppointmentDate() != null ? order.getAppointmentDate().toString() : "";
         if (!defaultString(order.getContactName()).isEmpty() && !dateText.isEmpty()) {
             return order.getContactName() + " " + dateText;
         }
         return defaultText(order.getOrderNo(), "保养订单");
-    }
-
-    private String resolveRescueStatusText(String status) {
-        if ("0".equals(status)) {
-            return "已确认";
-        }
-        if ("1".equals(status)) {
-            return "赶来中";
-        }
-        if ("2".equals(status)) {
-            return "救援中";
-        }
-        if (RESCUE_STATUS_COMPLETED.equals(status)) {
-            return "已完成";
-        }
-        if (RESCUE_STATUS_CANCELLED.equals(status)) {
-            return "已取消";
-        }
-        return "状态更新";
     }
 
     private String buildRescueSubtitle(DistRescueOrder order) {
@@ -626,6 +528,18 @@ public class AppWorkbenchServiceImpl implements AppWorkbenchService {
 
     private int safeInt(Integer value) {
         return value != null ? value : 0;
+    }
+
+    private <T> long sumValidOrderAmountCents(List<T> orders, Predicate<T> cancelledPredicate,
+                                              Function<T, BigDecimal> amountExtractor) {
+        long totalCents = 0L;
+        for (T order : safeList(orders)) {
+            if (cancelledPredicate.test(order)) {
+                continue;
+            }
+            totalCents += yuanToCents(amountExtractor.apply(order));
+        }
+        return totalCents;
     }
 
     private long yuanToCents(BigDecimal amount) {
@@ -679,6 +593,18 @@ public class AppWorkbenchServiceImpl implements AppWorkbenchService {
 
     private <T> List<T> safeList(List<T> list) {
         return list != null ? list : Collections.emptyList();
+    }
+
+    private <T> List<AppWorkbenchVO.ActivityVO> mapActivities(List<T> source,
+                                                              Function<T, AppWorkbenchVO.ActivityVO> mapper) {
+        if (source == null || source.isEmpty()) {
+            return Collections.emptyList();
+        }
+        List<AppWorkbenchVO.ActivityVO> activities = new ArrayList<>(source.size());
+        for (T item : source) {
+            activities.add(mapper.apply(item));
+        }
+        return activities;
     }
 
     private static class ReminderContext {

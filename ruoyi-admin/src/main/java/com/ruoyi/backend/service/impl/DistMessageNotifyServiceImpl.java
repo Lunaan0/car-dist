@@ -1,17 +1,21 @@
 package com.ruoyi.backend.service.impl;
 
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.ruoyi.backend.entity.domain.DistMessageNotifyLog;
 import com.ruoyi.backend.entity.domain.DistUser;
 import com.ruoyi.backend.entity.domain.DistUserReminderSetting;
 import com.ruoyi.backend.entity.dto.DistMessageNotifyConfigDTO;
 import com.ruoyi.backend.entity.dto.DistMessageNotifyDispatchDTO;
 import com.ruoyi.backend.entity.dto.DistMessageNotifySceneDTO;
 import com.ruoyi.backend.entity.vo.DistMessageNotifyDispatchVO;
+import com.ruoyi.backend.mapper.DistMessageNotifyLogMapper;
 import com.ruoyi.backend.service.IDistMessageNotifyConfigService;
 import com.ruoyi.backend.service.IDistMessageNotifyService;
 import com.ruoyi.backend.service.IDistUserReminderSettingService;
 import com.ruoyi.backend.service.IDistUserService;
 import com.ruoyi.common.exception.ServiceException;
+import com.ruoyi.common.utils.SecurityUtils;
 import com.ruoyi.common.utils.StringUtils;
 import com.ruoyi.extend.config.WeChatProperties;
 import com.ruoyi.extend.model.AliyunSmsSendResult;
@@ -37,6 +41,8 @@ public class DistMessageNotifyServiceImpl implements IDistMessageNotifyService {
     private final AliyunSmsService aliyunSmsService;
     private final WeChatService weChatService;
     private final WeChatProperties weChatProperties;
+    private final DistMessageNotifyLogMapper distMessageNotifyLogMapper;
+    private final ObjectMapper objectMapper;
 
     @Override
     public DistMessageNotifyDispatchVO dispatchSceneNotification(DistMessageNotifyDispatchDTO dto) {
@@ -52,14 +58,15 @@ public class DistMessageNotifyServiceImpl implements IDistMessageNotifyService {
         applyAppPushResult(result, config, sceneConfig);
         applySmsResult(result, config, sceneConfig, dto, receiver);
         applyWechatResult(result, config, sceneConfig, dto, receiver);
+        persistDispatchLog(dto, result, receiver);
         return result;
     }
 
     private void applyAppPushResult(DistMessageNotifyDispatchVO result, DistMessageNotifyConfigDTO config, DistMessageNotifySceneDTO sceneConfig) {
         result.setAppPushTitle(sceneConfig.getAppPushTitleTemplate());
         result.setAppPushContent(sceneConfig.getAppPushContentTemplate());
-        if (!Boolean.TRUE.equals(config.getConfigEnabled()) || !Boolean.TRUE.equals(sceneConfig.getSceneEnabled())
-            || !Boolean.TRUE.equals(config.getAppPushEnabled()) || !Boolean.TRUE.equals(sceneConfig.getAppPushEnabled())) {
+        if (!isChannelEnabled(config.getConfigEnabled(), sceneConfig.getSceneEnabled(),
+            config.getAppPushEnabled(), sceneConfig.getAppPushEnabled())) {
             result.setAppPushAttempted(false);
             result.setAppPushSuccess(false);
             result.setAppPushMessage("APP推送通道未开启");
@@ -74,14 +81,14 @@ public class DistMessageNotifyServiceImpl implements IDistMessageNotifyService {
                                 DistMessageNotifyDispatchDTO dto, DistUser receiver) {
         String templateCode = StringUtils.isNotEmpty(dto.getSmsTemplateCode()) ? dto.getSmsTemplateCode() : sceneConfig.getSmsTemplateCode();
         result.setSmsTemplateCode(templateCode);
-        if (!Boolean.TRUE.equals(config.getConfigEnabled()) || !Boolean.TRUE.equals(sceneConfig.getSceneEnabled())
-            || !Boolean.TRUE.equals(config.getSmsEnabled()) || !Boolean.TRUE.equals(sceneConfig.getSmsEnabled())) {
+        if (!isChannelEnabled(config.getConfigEnabled(), sceneConfig.getSceneEnabled(),
+            config.getSmsEnabled(), sceneConfig.getSmsEnabled())) {
             result.setSmsAttempted(false);
             result.setSmsSuccess(false);
             result.setSmsMessage("短信通道未开启");
             return;
         }
-        String phoneNumber = StringUtils.isNotEmpty(dto.getPhoneNumber()) ? dto.getPhoneNumber() : (receiver == null ? null : receiver.getPhone());
+        String phoneNumber = resolvePhoneNumber(dto, receiver);
         if (StringUtils.isEmpty(phoneNumber)) {
             result.setSmsAttempted(false);
             result.setSmsSuccess(false);
@@ -109,21 +116,17 @@ public class DistMessageNotifyServiceImpl implements IDistMessageNotifyService {
 
     private void applyWechatResult(DistMessageNotifyDispatchVO result, DistMessageNotifyConfigDTO config, DistMessageNotifySceneDTO sceneConfig,
                                    DistMessageNotifyDispatchDTO dto, DistUser receiver) {
-        String templateId = StringUtils.isNotEmpty(dto.getWechatTemplateId())
-            ? dto.getWechatTemplateId()
-            : StringUtils.isNotEmpty(sceneConfig.getWechatTemplateId()) ? sceneConfig.getWechatTemplateId() : weChatProperties.getTemplateId(sceneConfig.getSceneCode());
-        String page = StringUtils.isNotEmpty(dto.getWechatPage())
-            ? dto.getWechatPage()
-            : StringUtils.isNotEmpty(sceneConfig.getWechatPagePath()) ? sceneConfig.getWechatPagePath() : weChatProperties.getPagePath(sceneConfig.getSceneCode());
+        String templateId = resolveWechatTemplateId(dto, sceneConfig);
+        String page = resolveWechatPage(dto, sceneConfig);
         result.setWechatTemplateId(templateId);
-        if (!Boolean.TRUE.equals(config.getConfigEnabled()) || !Boolean.TRUE.equals(sceneConfig.getSceneEnabled())
-            || !Boolean.TRUE.equals(config.getWechatEnabled()) || !Boolean.TRUE.equals(sceneConfig.getWechatEnabled())) {
+        if (!isChannelEnabled(config.getConfigEnabled(), sceneConfig.getSceneEnabled(),
+            config.getWechatEnabled(), sceneConfig.getWechatEnabled())) {
             result.setWechatAttempted(false);
             result.setWechatSuccess(false);
             result.setWechatMessage("微信消息通道未开启");
             return;
         }
-        String openid = StringUtils.isNotEmpty(dto.getOpenid()) ? dto.getOpenid() : (receiver == null ? null : receiver.getOpenid());
+        String openid = resolveOpenid(dto, receiver);
         if (StringUtils.isEmpty(openid)) {
             result.setWechatAttempted(false);
             result.setWechatSuccess(false);
@@ -188,5 +191,105 @@ public class DistMessageNotifyServiceImpl implements IDistMessageNotifyService {
             .map(String::trim)
             .filter(StringUtils::isNotEmpty)
             .toList();
+    }
+
+    private void persistDispatchLog(DistMessageNotifyDispatchDTO dto, DistMessageNotifyDispatchVO result, DistUser receiver) {
+        try {
+            DistMessageNotifyLog logEntity = new DistMessageNotifyLog();
+            logEntity.setSceneCode(result.getSceneCode());
+            logEntity.setSceneName(result.getSceneName());
+            logEntity.setReceiverUserId(receiver == null ? dto.getReceiverUserId() : receiver.getId());
+            logEntity.setReceiverName(receiver == null ? null : receiver.getRealName());
+            logEntity.setReceiverPhone(resolvePhoneNumber(dto, receiver));
+            logEntity.setReceiverOpenid(resolveOpenid(dto, receiver));
+            logEntity.setOutId(dto.getOutId());
+            logEntity.setAppPushAttempted(result.getAppPushAttempted());
+            logEntity.setAppPushSuccess(result.getAppPushSuccess());
+            logEntity.setAppPushTitle(result.getAppPushTitle());
+            logEntity.setAppPushContent(result.getAppPushContent());
+            logEntity.setAppPushMessage(result.getAppPushMessage());
+            logEntity.setSmsAttempted(result.getSmsAttempted());
+            logEntity.setSmsSuccess(result.getSmsSuccess());
+            logEntity.setSmsTemplateCode(result.getSmsTemplateCode());
+            logEntity.setSmsCode(result.getSmsCode());
+            logEntity.setSmsBizId(result.getSmsBizId());
+            logEntity.setSmsMessage(result.getSmsMessage());
+            logEntity.setSmsParamsJson(writeJson(dto.getSmsTemplateParams()));
+            logEntity.setWechatAttempted(result.getWechatAttempted());
+            logEntity.setWechatSuccess(result.getWechatSuccess());
+            logEntity.setWechatTemplateId(result.getWechatTemplateId());
+            logEntity.setWechatPage(dto.getWechatPage());
+            logEntity.setWechatMessage(result.getWechatMessage());
+            logEntity.setWechatDataJson(writeJson(dto.getWechatData()));
+            logEntity.setDispatchStatus(resolveDispatchStatus(result));
+            logEntity.setCreateBy(SecurityUtils.getUsername());
+            logEntity.setUpdateBy(SecurityUtils.getUsername());
+            distMessageNotifyLogMapper.insert(logEntity);
+        } catch (Exception ex) {
+            log.error("保存消息推送留痕失败, sceneCode={}, outId={}", dto.getSceneCode(), dto.getOutId(), ex);
+        }
+    }
+
+    private String resolveDispatchStatus(DistMessageNotifyDispatchVO result) {
+        List<Boolean> attempts = Arrays.asList(result.getAppPushAttempted(), result.getSmsAttempted(), result.getWechatAttempted());
+        boolean anyAttempted = attempts.stream().anyMatch(Boolean.TRUE::equals);
+        if (!anyAttempted) {
+            return "skipped";
+        }
+        List<Boolean> successes = Arrays.asList(result.getAppPushSuccess(), result.getSmsSuccess(), result.getWechatSuccess());
+        long successCount = successes.stream().filter(Boolean.TRUE::equals).count();
+        if (successCount == 0) {
+            return "failed";
+        }
+        if (successCount == attempts.stream().filter(Boolean.TRUE::equals).count()) {
+            return "success";
+        }
+        return "partial_success";
+    }
+
+    private boolean isChannelEnabled(Boolean configEnabled, Boolean sceneEnabled, Boolean globalChannelEnabled, Boolean sceneChannelEnabled) {
+        return Boolean.TRUE.equals(configEnabled)
+            && Boolean.TRUE.equals(sceneEnabled)
+            && Boolean.TRUE.equals(globalChannelEnabled)
+            && Boolean.TRUE.equals(sceneChannelEnabled);
+    }
+
+    private String resolvePhoneNumber(DistMessageNotifyDispatchDTO dto, DistUser receiver) {
+        return StringUtils.isNotEmpty(dto.getPhoneNumber()) ? dto.getPhoneNumber() : (receiver == null ? null : receiver.getPhone());
+    }
+
+    private String resolveOpenid(DistMessageNotifyDispatchDTO dto, DistUser receiver) {
+        return StringUtils.isNotEmpty(dto.getOpenid()) ? dto.getOpenid() : (receiver == null ? null : receiver.getOpenid());
+    }
+
+    private String resolveWechatTemplateId(DistMessageNotifyDispatchDTO dto, DistMessageNotifySceneDTO sceneConfig) {
+        if (StringUtils.isNotEmpty(dto.getWechatTemplateId())) {
+            return dto.getWechatTemplateId();
+        }
+        if (StringUtils.isNotEmpty(sceneConfig.getWechatTemplateId())) {
+            return sceneConfig.getWechatTemplateId();
+        }
+        return weChatProperties.getTemplateId(sceneConfig.getSceneCode());
+    }
+
+    private String resolveWechatPage(DistMessageNotifyDispatchDTO dto, DistMessageNotifySceneDTO sceneConfig) {
+        if (StringUtils.isNotEmpty(dto.getWechatPage())) {
+            return dto.getWechatPage();
+        }
+        if (StringUtils.isNotEmpty(sceneConfig.getWechatPagePath())) {
+            return sceneConfig.getWechatPagePath();
+        }
+        return weChatProperties.getPagePath(sceneConfig.getSceneCode());
+    }
+
+    private String writeJson(Object value) {
+        if (value == null) {
+            return null;
+        }
+        try {
+            return objectMapper.writeValueAsString(value);
+        } catch (Exception ex) {
+            return String.valueOf(value);
+        }
     }
 }

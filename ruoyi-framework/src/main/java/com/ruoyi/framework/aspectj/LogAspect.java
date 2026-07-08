@@ -1,6 +1,7 @@
 package com.ruoyi.framework.aspectj;
 
 import java.util.Collection;
+import java.util.Date;
 import java.util.Map;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
@@ -124,6 +125,8 @@ public class LogAspect
             getControllerMethodDescription(joinPoint, controllerLog, operLog, jsonResult);
             // 设置消耗时间
             operLog.setCostTime(System.currentTimeMillis() - TIME_THREADLOCAL.get());
+            // 统一使用应用服务时间，避免数据库 sysdate() 带来的时区偏差
+            operLog.setOperTime(new Date());
             // 保存数据库
             AsyncManager.me().execute(AsyncFactory.recordOper(operLog));
         }

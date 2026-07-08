@@ -45,14 +45,12 @@ import org.springframework.beans.BeanUtils;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.Date;
-import java.util.Deque;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -189,12 +187,13 @@ public class DistUserServiceImpl extends ServiceImpl<DistUserMapper, DistUser> i
             return Collections.emptyList();
         }
         int expectedParentLevel = currentLevel.getCode() + 1;
+        List<DistUser> managedUsers = listManagedUsers(true);
         Set<Long> excludedIds = new HashSet<>();
         if (excludeUserId != null) {
             excludedIds.add(excludeUserId);
-            excludedIds.addAll(loadDescendantIds(excludeUserId));
+            excludedIds.addAll(loadDescendantIds(excludeUserId, managedUsers));
         }
-        return listManagedUsers(true).stream()
+        return managedUsers.stream()
             .filter(user -> user.getLevel() != null && Objects.equals(user.getLevel().getCode(), expectedParentLevel))
             .filter(user -> !Boolean.TRUE.equals(user.getStatus()))
             .filter(user -> !excludedIds.contains(user.getId()))
@@ -670,13 +669,6 @@ public class DistUserServiceImpl extends ServiceImpl<DistUserMapper, DistUser> i
         return allowedMenuIds.containsAll(roleMenuIds);
     }
 
-    private void assertPermissionRoleAdminIfChanged(Long beforeRoleId, Long afterRoleId) {
-        if (Objects.equals(beforeRoleId, afterRoleId)) {
-            return;
-        }
-        assertPermissionRoleAdmin();
-    }
-
     private void assertPermissionRoleAdmin() {
         if (!distAccessScopeService.hasFullAccess()) {
             throw new ServiceException("仅总部管理员可配置或重置权限角色");
@@ -684,56 +676,17 @@ public class DistUserServiceImpl extends ServiceImpl<DistUserMapper, DistUser> i
     }
 
     private void refreshOrganizationRelations() {
-        rebuildOrganizationTree();
-        refreshStoreBindings();
+        List<DistUser> managedUsers = listManagedUsers(true);
+        distOrganizationTreeService.rebuildRelations(managedUsers);
+        refreshStoreBindings(managedUsers);
     }
 
-    private void rebuildOrganizationTree() {
-        List<DistUser> users = listManagedUsers(true);
-        Map<Long, DistUser> userMap = users.stream().collect(Collectors.toMap(DistUser::getId, item -> item));
-        distOrganizationTreeService.remove(new LambdaQueryWrapper<>());
-        List<DistOrganizationTree> relations = new ArrayList<>();
-        for (DistUser user : users) {
-            List<Long> lineage = buildLineage(user, userMap);
-            for (int i = lineage.size() - 1; i >= 0; i--) {
-                DistOrganizationTree relation = new DistOrganizationTree();
-                relation.setAncestorId(lineage.get(i));
-                relation.setDescendantId(user.getId());
-                relation.setDepth(lineage.size() - 1 - i);
-                relation.setPath(lineage.subList(i, lineage.size()).stream()
-                    .map(String::valueOf)
-                    .collect(Collectors.joining(",")));
-                relations.add(relation);
-            }
-        }
-        if (!relations.isEmpty()) {
-            distOrganizationTreeService.saveBatch(relations, 200);
-        }
-    }
-
-    private List<Long> buildLineage(DistUser user, Map<Long, DistUser> userMap) {
-        Deque<Long> stack = new ArrayDeque<>();
-        Set<Long> visited = new HashSet<>();
-        Long currentId = user.getId();
-        int maxDepth = 10;
-        while (currentId != null && maxDepth-- > 0) {
-            if (!visited.add(currentId)) {
-                throw new ServiceException("检测到组织链路循环，请检查上级绑定关系");
-            }
-            stack.push(currentId);
-            DistUser current = userMap.get(currentId);
-            currentId = current != null ? current.getParentId() : null;
-        }
-        return new ArrayList<>(stack);
-    }
-
-    private void refreshStoreBindings() {
+    private void refreshStoreBindings(List<DistUser> users) {
         List<DistStore> stores = distStoreMapper.selectList(null);
         if (stores.isEmpty()) {
             return;
         }
         Map<Long, DistStore> storeMap = stores.stream().collect(Collectors.toMap(DistStore::getId, item -> item));
-        List<DistUser> users = listManagedUsers(true);
         Map<Long, DistUser> userMap = users.stream().collect(Collectors.toMap(DistUser::getId, item -> item));
         Set<Long> boundStoreIds = new HashSet<>();
         for (DistUser user : users) {
@@ -796,29 +749,11 @@ public class DistUserServiceImpl extends ServiceImpl<DistUserMapper, DistUser> i
     }
 
     private Set<Long> loadDescendantIds(Long userId) {
-        List<DistOrganizationTree> relations = distOrganizationTreeService.list(
-            new LambdaQueryWrapper<DistOrganizationTree>()
-                .eq(DistOrganizationTree::getAncestorId, userId)
-                .gt(DistOrganizationTree::getDepth, 0)
-        );
-        if (!relations.isEmpty()) {
-            return relations.stream().map(DistOrganizationTree::getDescendantId).collect(Collectors.toSet());
-        }
-        Map<Long, List<DistUser>> childrenMap = listManagedUsers(true).stream()
-            .filter(user -> user.getParentId() != null)
-            .collect(Collectors.groupingBy(DistUser::getParentId));
-        Set<Long> descendants = new LinkedHashSet<>();
-        collectChildren(userId, childrenMap, descendants);
-        return descendants;
+        return distOrganizationTreeService.listDescendantIds(userId, listManagedUsers(true));
     }
 
-    private void collectChildren(Long userId, Map<Long, List<DistUser>> childrenMap, Set<Long> descendants) {
-        List<DistUser> children = childrenMap.getOrDefault(userId, Collections.emptyList());
-        for (DistUser child : children) {
-            if (descendants.add(child.getId())) {
-                collectChildren(child.getId(), childrenMap, descendants);
-            }
-        }
+    private Set<Long> loadDescendantIds(Long userId, Collection<DistUser> fallbackUsers) {
+        return distOrganizationTreeService.listDescendantIds(userId, fallbackUsers);
     }
 
     private List<DistUserOptionVO> buildUpline(DistUser current) {

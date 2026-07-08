@@ -12,9 +12,14 @@ public class AppRegisterDTO {
     @Schema(description = "微信 openid", example = "oUpF8uMuAJO_M2pxb1Q9zNjWeS6o", requiredMode = Schema.RequiredMode.REQUIRED)
     private String openid;
 
-    @NotBlank(message = "手机号不能为空")
-    @Schema(description = "手机号", example = "13800138000", requiredMode = Schema.RequiredMode.REQUIRED)
+    @Schema(description = "手机号，使用短信验证码注册时必填", example = "13800138000")
     private String phone;
+
+    @Schema(description = "短信验证码，未使用号码认证时必填", example = "123456")
+    private String smsCode;
+
+    @Schema(description = "阿里云号码认证 accessToken，使用号码认证注册时传入")
+    private String phoneAuthAccessToken;
 
     @Schema(description = "用户昵称", example = "张三")
     private String username;

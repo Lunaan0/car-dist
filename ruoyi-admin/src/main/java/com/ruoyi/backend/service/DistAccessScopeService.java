@@ -3,7 +3,6 @@ package com.ruoyi.backend.service;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.ruoyi.backend.entity.domain.DistOrganizationTree;
 import com.ruoyi.backend.entity.domain.DistPermissionRole;
 import com.ruoyi.backend.entity.domain.DistPermissionRoleScopeUser;
 import com.ruoyi.backend.entity.domain.DistUser;
@@ -233,12 +232,7 @@ public class DistAccessScopeService {
     }
 
     private Set<Long> loadDescendantIds(Long userId) {
-        return distOrganizationTreeService.list(new LambdaQueryWrapper<DistOrganizationTree>()
-                .eq(DistOrganizationTree::getAncestorId, userId)
-                .gt(DistOrganizationTree::getDepth, 0))
-            .stream()
-            .map(DistOrganizationTree::getDescendantId)
-            .collect(Collectors.toCollection(LinkedHashSet::new));
+        return distOrganizationTreeService.listDescendantIds(userId, null);
     }
 
     private List<DistUser> filterByRegion(List<DistUser> users, List<DistPermissionRegionDTO> regions) {

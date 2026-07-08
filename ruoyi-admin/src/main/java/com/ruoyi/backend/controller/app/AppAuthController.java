@@ -1,8 +1,10 @@
 package com.ruoyi.backend.controller.app;
 
 import com.ruoyi.backend.entity.dto.AppLoginDTO;
-import com.ruoyi.backend.entity.dto.AppRegisterDTO;
 import com.ruoyi.backend.entity.dto.AppLoginUser;
+import com.ruoyi.backend.entity.dto.AppPhoneAuthAccessTokenDTO;
+import com.ruoyi.backend.entity.dto.AppRegisterDTO;
+import com.ruoyi.backend.entity.dto.AppSmsCodeSendDTO;
 import com.ruoyi.backend.entity.vo.AppLoginVo;
 import com.ruoyi.backend.service.AppTokenService;
 import com.ruoyi.backend.service.IAppAuthService;
@@ -34,18 +36,33 @@ public class AppAuthController {
         return AjaxResult.success(vo);
     }
 
-    @Operation(summary = "微信小程序注册", description = "新用户使用 openid、手机号、昵称、头像等信息完成注册，注册成功后返回登录信息。")
+    @Operation(summary = "微信小程序注册", description = "新用户使用 openid 及手机号信息完成注册。手机号可通过短信验证码或阿里云号码认证完成校验。")
     @PostMapping("/register")
     public AjaxResult register(@Valid @RequestBody AppRegisterDTO dto) {
         AppLoginVo vo = appAuthService.register(dto);
         return AjaxResult.success(vo);
     }
 
+    @Operation(summary = "发送注册短信验证码", description = "向注册手机号发送阿里云短信验证码，用于完成注册校验。")
+    @PostMapping("/register/sms-code/send")
+    public AjaxResult sendRegisterSmsCode(@Valid @RequestBody AppSmsCodeSendDTO dto) {
+        appAuthService.sendRegisterSmsCode(dto.getPhone());
+        return AjaxResult.success();
+    }
+
+    @Operation(summary = "号码认证取号", description = "通过阿里云号码认证 accessToken 换取当前设备授权手机号。")
+    @PostMapping("/phone-auth/mobile")
+    public AjaxResult resolveMobile(@Valid @RequestBody AppPhoneAuthAccessTokenDTO dto) {
+        AjaxResult result = AjaxResult.success();
+        result.put("phone", appAuthService.resolvePhoneByAccessToken(dto.getAccessToken()));
+        return result;
+    }
+
     @Operation(summary = "刷新 App token", description = "通过 App-Authorization 请求头传入旧 token，刷新其有效期。")
     @PostMapping("/token/refresh")
     public AjaxResult refreshToken(
-            @Parameter(description = "App 登录 token，请通过 App-Authorization 请求头传递", required = true)
-            @RequestHeader("App-Authorization") String token) {
+        @Parameter(description = "App 登录 token，请通过 App-Authorization 请求头传递", required = true)
+        @RequestHeader("App-Authorization") String token) {
         AppLoginUser loginUser = appTokenService.getLoginUser(token);
         if (loginUser == null) {
             return AjaxResult.error("token无效或已过期");
