@@ -54,25 +54,31 @@
 
     <select id="getList" resultType="com.ruoyi.backend.entity.vo.CarModelVo">
         SELECT m.*,
-               agg.min_price AS min_price_cents,
-               agg.max_price AS max_price_cents,
                agg.cnt AS variant_count,
-               dv.id AS display_variant_id,
-               dv.name AS display_variant_name,
-               dv.range_km AS display_range_km,
-               dv.seats AS display_seats,
-               dv.drive_type AS display_drive_type,
-               dv.price_cents AS display_price_cents
+               v.price_cents AS min_price_cents,
+               v.price_cents AS max_price_cents,
+               v.id AS variant_id,
+               v.id AS display_variant_id,
+               v.name AS display_variant_name,
+               v.range_km AS display_range_km,
+               v.seats AS display_seats,
+               v.drive_type AS display_drive_type,
+               v.price_cents AS display_price_cents
         FROM car_model m
-        <include refid="variantAggregateJoin"/>
-        <include refid="displayVariantJoin"/>
+                 INNER JOIN car_variant v ON v.model_id = m.id
+                 LEFT JOIN (
+            SELECT model_id,
+                   COUNT(*) AS cnt
+            FROM car_variant
+            GROUP BY model_id
+        ) agg ON agg.model_id = m.id
         <where>
             m.is_active = 1
             <if test="statusCode != null">
                 AND m.status = #{statusCode}
             </if>
         </where>
-        ORDER BY m.sort_order
+        ORDER BY m.sort_order, v.is_default DESC, v.price_cents ASC, v.id ASC
     </select>
 
 </mapper>

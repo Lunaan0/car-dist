@@ -27,7 +27,7 @@ public class CalculatePriceDto {
     private Integer downPaymentRatio;
 
     @NotNull
-    @Min(1)
+    @Min(0)
     @Max(5)
     @Schema(description = "分期年限", example = "3", requiredMode = Schema.RequiredMode.REQUIRED)
     private Integer loanYears;

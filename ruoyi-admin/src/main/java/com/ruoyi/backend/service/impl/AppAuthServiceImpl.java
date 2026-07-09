@@ -19,6 +19,7 @@ import com.ruoyi.common.utils.StringUtils;
 import com.ruoyi.extend.service.AliyunSmsService;
 import com.ruoyi.extend.service.impl.AliyunPhoneAuthService;
 import com.ruoyi.extend.service.impl.WeChatService;
+import com.ruoyi.system.service.ISysConfigService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.dao.DuplicateKeyException;
@@ -39,6 +40,7 @@ public class AppAuthServiceImpl implements IAppAuthService {
     private static final String CODE_PREFIX = "LC";
     private static final String SCENE_REGISTER = "app_register";
     private static final String SCENE_UPDATE_PHONE = "app_update_phone";
+
     private static final int CODE_LENGTH = 6;
     private static final SecureRandom SECURE_RANDOM = new SecureRandom();
     private static final Pattern PHONE_PATTERN = Pattern.compile("^1\\d{10}$");
@@ -49,8 +51,13 @@ public class AppAuthServiceImpl implements IAppAuthService {
     private final RedisCache redisCache;
     private final AliyunSmsService aliyunSmsService;
     private final AliyunPhoneAuthService aliyunPhoneAuthService;
+
     private final AppAuthSmsCodeProperties smsCodeProperties;
 
+    /**
+     * 通过小程序登录 code 换取 openid。
+     * 如果账号已存在则直接签发 token，不存在则返回 needRegister 引导前端走注册流程。
+     */
     @Override
     public AppLoginVo login(AppLoginDTO dto) {
         WeChatService.WeChatSession session = weChatService.code2session(dto.getCode());
@@ -81,6 +88,10 @@ public class AppAuthServiceImpl implements IAppAuthService {
         return vo;
     }
 
+    /**
+     * 注册时兼容短信验证码校验和号码认证取号两种验真方式，
+     * 并在推广码冲突时自动重试生成。
+     */
     @Override
     @Transactional(rollbackFor = Exception.class)
     public AppLoginVo register(AppRegisterDTO dto) {
@@ -142,11 +153,16 @@ public class AppAuthServiceImpl implements IAppAuthService {
         sendSmsCode(SCENE_UPDATE_PHONE, phoneNumber);
     }
 
+    /**
+     * 按业务场景发送短信验证码。
+     * Redis 同时承担验证码缓存和重复发送限流锁两种职责。
+     */
     private void sendSmsCode(String sceneCode, String phoneNumber) {
         ensureSmsEnabled();
         String normalizedSceneCode = normalizeSceneCode(sceneCode);
         String normalizedPhone = normalizeRequiredPhone(phoneNumber);
         if (isTestMode()) {
+            // 测试模式下不真正发短信，避免联调环境频繁调用外部网关。
             return;
         }
 
@@ -154,6 +170,7 @@ public class AppAuthServiceImpl implements IAppAuthService {
         if (Boolean.TRUE.equals(redisCache.hasKey(lockKey))) {
             throw new ServiceException("短信发送过于频繁，请稍后再试");
         }
+        // 先发送验证码，再把验证码和重发锁一起写入缓存。
         String smsCode = generateSmsCode();
         aliyunSmsService.sendSceneSms(
             normalizedSceneCode,
@@ -165,6 +182,10 @@ public class AppAuthServiceImpl implements IAppAuthService {
         redisCache.setCacheObject(lockKey, "1", safeResendIntervalSeconds(), TimeUnit.SECONDS);
     }
 
+    /**
+     * 通过阿里云号码认证 accessToken 解析手机号。
+     * 如果外部服务没有返回有效手机号，这里直接拦截。
+     */
     @Override
     public String resolvePhoneByAccessToken(String accessToken) {
         String resolvedPhone = normalizeOptionalPhone(aliyunPhoneAuthService.getMobileByToken(accessToken));
@@ -173,6 +194,8 @@ public class AppAuthServiceImpl implements IAppAuthService {
         }
         return resolvedPhone;
     }
+
+
 
     @Override
     public void updatePhone(Long distUserId, AppUserPhoneUpdateDTO dto) {
@@ -194,6 +217,9 @@ public class AppAuthServiceImpl implements IAppAuthService {
         distUserService.updateById(user);
     }
 
+    /**
+     * 校验短信验证码，校验成功后立刻删除缓存，防止同一验证码被重复利用。
+     */
     private void verifySmsCode(String sceneCode, String phoneNumber, String smsCode) {
         ensureSmsEnabled();
         String normalizedSceneCode = normalizeSceneCode(sceneCode);
@@ -219,10 +245,14 @@ public class AppAuthServiceImpl implements IAppAuthService {
         redisCache.deleteObject(cacheKey);
     }
 
+    /**
+     * 优先走号码认证取号；如果没有 accessToken，再退回短信验证码校验路径。
+     */
     private String resolveVerifiedPhone(String sceneCode, String phoneNumber, String smsCode, String phoneAuthAccessToken) {
         if (StringUtils.isNotEmpty(phoneAuthAccessToken)) {
             String resolvedPhone = resolvePhoneByAccessToken(phoneAuthAccessToken);
             String normalizedInputPhone = normalizeOptionalPhone(phoneNumber);
+            // 当前端同时传了手机号和 accessToken 时，要求两边结果一致，避免串号。
             if (StringUtils.isNotEmpty(normalizedInputPhone) && !StringUtils.equals(normalizedInputPhone, resolvedPhone)) {
                 throw new ServiceException("号码认证返回的手机号与提交手机号不一致");
             }
@@ -236,6 +266,9 @@ public class AppAuthServiceImpl implements IAppAuthService {
         return normalizedPhone;
     }
 
+    /**
+     * 检查手机号唯一性。换绑场景允许排除当前用户自己，避免把原号码误判成冲突。
+     */
     private void ensurePhoneAvailable(String phoneNumber, Long excludeUserId, String occupiedMessage) {
         String normalizedPhone = normalizeRequiredPhone(phoneNumber);
         LambdaQueryWrapper<DistUser> queryWrapper = new LambdaQueryWrapper<DistUser>()
@@ -248,6 +281,9 @@ public class AppAuthServiceImpl implements IAppAuthService {
         }
     }
 
+    /**
+     * 推广码对外可见且要求唯一，因此在并发冲突时做有限次重试。
+     */
     private void saveWithRetry(DistUser distUser) {
         boolean saved = false;
         for (int i = 0; i < 3; i++) {
@@ -269,6 +305,9 @@ public class AppAuthServiceImpl implements IAppAuthService {
         }
     }
 
+    /**
+     * 生成推广码，并在数据库中再次检查是否重复，确保返回前仍然唯一。
+     */
     public String generatePromotionCode() {
         String code;
         int retryCount = 0;
@@ -307,6 +346,9 @@ public class AppAuthServiceImpl implements IAppAuthService {
         return StringUtils.isEmpty(smsCodeProperties.getTestCode()) ? "123456" : smsCodeProperties.getTestCode().trim();
     }
 
+    /**
+     * 按配置长度生成验证码，底层随机数使用安全随机源，降低被猜中的风险。
+     */
     private String generateSmsCode() {
         int codeLength = safeCodeLength();
         int bound = (int) Math.pow(10, codeLength);
@@ -328,6 +370,9 @@ public class AppAuthServiceImpl implements IAppAuthService {
         return normalizedPhone;
     }
 
+    /**
+     * 在入口处统一校验手机号格式，后续逻辑就可以默认这里拿到的是合法手机号。
+     */
     private String normalizeOptionalPhone(String phoneNumber) {
         if (StringUtils.isEmpty(phoneNumber)) {
             return null;

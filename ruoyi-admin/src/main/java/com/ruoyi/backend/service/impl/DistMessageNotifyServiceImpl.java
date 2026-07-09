@@ -44,6 +44,9 @@ public class DistMessageNotifyServiceImpl implements IDistMessageNotifyService {
     private final DistMessageNotifyLogMapper distMessageNotifyLogMapper;
     private final ObjectMapper objectMapper;
 
+    /**
+     * 统一通知分发入口：读取场景配置后，按 APP、短信、微信三个通道分别尝试发送并沉淀日志。
+     */
     @Override
     public DistMessageNotifyDispatchVO dispatchSceneNotification(DistMessageNotifyDispatchDTO dto) {
         if (dto == null) {
@@ -55,6 +58,7 @@ public class DistMessageNotifyServiceImpl implements IDistMessageNotifyService {
         DistMessageNotifyDispatchVO result = new DistMessageNotifyDispatchVO();
         result.setSceneCode(sceneConfig.getSceneCode());
         result.setSceneName(sceneConfig.getSceneName());
+        // 三个通道彼此独立，任一通道失败都不阻断其他通道尝试。
         applyAppPushResult(result, config, sceneConfig);
         applySmsResult(result, config, sceneConfig, dto, receiver);
         applyWechatResult(result, config, sceneConfig, dto, receiver);
@@ -62,6 +66,9 @@ public class DistMessageNotifyServiceImpl implements IDistMessageNotifyService {
         return result;
     }
 
+    /**
+     * APP 推送当前只返回配置态和占位结果，保留统一返回结构方便后续接入真实推送供应商。
+     */
     private void applyAppPushResult(DistMessageNotifyDispatchVO result, DistMessageNotifyConfigDTO config, DistMessageNotifySceneDTO sceneConfig) {
         result.setAppPushTitle(sceneConfig.getAppPushTitleTemplate());
         result.setAppPushContent(sceneConfig.getAppPushContentTemplate());
@@ -77,6 +84,9 @@ public class DistMessageNotifyServiceImpl implements IDistMessageNotifyService {
         result.setAppPushMessage("APP推送通道已预留，当前版本暂未接入具体推送供应商");
     }
 
+    /**
+     * 短信发送优先使用显式模板编码，未传时回退到场景默认模板。
+     */
     private void applySmsResult(DistMessageNotifyDispatchVO result, DistMessageNotifyConfigDTO config, DistMessageNotifySceneDTO sceneConfig,
                                 DistMessageNotifyDispatchDTO dto, DistUser receiver) {
         String templateCode = StringUtils.isNotEmpty(dto.getSmsTemplateCode()) ? dto.getSmsTemplateCode() : sceneConfig.getSmsTemplateCode();
@@ -97,6 +107,7 @@ public class DistMessageNotifyServiceImpl implements IDistMessageNotifyService {
         }
         try {
             AliyunSmsSendResult sendResult;
+            // 指定模板编码时走固定模板发送，否则交给阿里云按场景匹配模板。
             if (StringUtils.isNotEmpty(templateCode)) {
                 sendResult = aliyunSmsService.sendSms(phoneNumber, templateCode, dto.getSmsTemplateParams(), dto.getOutId());
             } else {
@@ -114,6 +125,9 @@ public class DistMessageNotifyServiceImpl implements IDistMessageNotifyService {
         }
     }
 
+    /**
+     * 微信订阅消息发送前会逐层校验通道开关、openid、模板配置以及用户订阅授权。
+     */
     private void applyWechatResult(DistMessageNotifyDispatchVO result, DistMessageNotifyConfigDTO config, DistMessageNotifySceneDTO sceneConfig,
                                    DistMessageNotifyDispatchDTO dto, DistUser receiver) {
         String templateId = resolveWechatTemplateId(dto, sceneConfig);
@@ -139,6 +153,7 @@ public class DistMessageNotifyServiceImpl implements IDistMessageNotifyService {
             result.setWechatMessage("当前场景未配置微信订阅模板ID");
             return;
         }
+        // 用户提醒设置既控制是否开启微信订阅，也可限制只接收指定模板。
         if (!canUserReceiveWechatTemplate(receiver, templateId)) {
             result.setWechatAttempted(false);
             result.setWechatSuccess(false);
@@ -159,6 +174,9 @@ public class DistMessageNotifyServiceImpl implements IDistMessageNotifyService {
         }
     }
 
+    /**
+     * 场景配置必须存在，否则说明业务侧发起了一个未定义通知场景。
+     */
     private DistMessageNotifySceneDTO resolveSceneConfig(DistMessageNotifyConfigDTO config, String sceneCode) {
         if (StringUtils.isEmpty(sceneCode)) {
             throw new ServiceException("通知场景编码不能为空");
@@ -169,6 +187,9 @@ public class DistMessageNotifyServiceImpl implements IDistMessageNotifyService {
             .orElseThrow(() -> new ServiceException("未找到通知场景配置: " + sceneCode));
     }
 
+    /**
+     * 微信模板接收资格来自用户提醒设置；未显式限制模板列表时视为该用户接受全部模板。
+     */
     private boolean canUserReceiveWechatTemplate(DistUser receiver, String templateId) {
         if (receiver == null || receiver.getId() == null) {
             return true;
@@ -193,6 +214,9 @@ public class DistMessageNotifyServiceImpl implements IDistMessageNotifyService {
             .toList();
     }
 
+    /**
+     * 分发日志只做留痕，不反向影响主流程；即便日志写入失败也不能吞掉发送结果。
+     */
     private void persistDispatchLog(DistMessageNotifyDispatchDTO dto, DistMessageNotifyDispatchVO result, DistUser receiver) {
         try {
             DistMessageNotifyLog logEntity = new DistMessageNotifyLog();
@@ -214,6 +238,7 @@ public class DistMessageNotifyServiceImpl implements IDistMessageNotifyService {
             logEntity.setSmsCode(result.getSmsCode());
             logEntity.setSmsBizId(result.getSmsBizId());
             logEntity.setSmsMessage(result.getSmsMessage());
+            // 模板参数和微信数据都序列化落库，便于后续排查到底发了什么内容。
             logEntity.setSmsParamsJson(writeJson(dto.getSmsTemplateParams()));
             logEntity.setWechatAttempted(result.getWechatAttempted());
             logEntity.setWechatSuccess(result.getWechatSuccess());
@@ -230,6 +255,9 @@ public class DistMessageNotifyServiceImpl implements IDistMessageNotifyService {
         }
     }
 
+    /**
+     * 分发状态按“是否尝试过”和“成功通道数”折算成 skipped/failed/success/partial_success 四态。
+     */
     private String resolveDispatchStatus(DistMessageNotifyDispatchVO result) {
         List<Boolean> attempts = Arrays.asList(result.getAppPushAttempted(), result.getSmsAttempted(), result.getWechatAttempted());
         boolean anyAttempted = attempts.stream().anyMatch(Boolean.TRUE::equals);

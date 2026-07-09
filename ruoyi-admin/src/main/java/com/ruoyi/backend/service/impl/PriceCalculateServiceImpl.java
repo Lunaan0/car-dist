@@ -32,11 +32,20 @@ public class PriceCalculateServiceImpl implements PriceCalculateService {
     private double defaultLoanRate;
 
     @Override
-    public CalculatePriceVo calculate(CalculatePriceDto request) {
-        CarVariant variant = getVariant(request.getVariantId());
-        long carPrice = variant.getPriceCents();
-        int downPaymentRatio = request.getDownPaymentRatio();
-        int loanYears = request.getLoanYears();
+    public CalculatePriceVo calculate(CalculatePriceDto priceDto) {
+        CarVariant variant = getVariant(priceDto.getVariantId());
+//        if (variant == null){
+//            throw new ServiceException("未找到该车辆配置版本");
+//        }
+//        if ((priceDto.getLoanYears() == null || priceDto.getLoanYears() == 0) &&
+//                (priceDto.getDownPaymentRatio() == null || priceDto.getDownPaymentRatio() == 0)){
+//            return buildResponse(variant, 0, 0, variant.getPriceCents(),
+//                0, 0L, 0L, 0L, 0L, 0L,  variant.getPriceCents());
+//        }
+
+            long carPrice = variant.getPriceCents();
+        int downPaymentRatio = priceDto.getDownPaymentRatio();
+        int loanYears = priceDto.getLoanYears();
 
         long downPayment = percentOf(carPrice, downPaymentRatio);
         long loanAmount = carPrice - downPayment;
@@ -135,26 +144,17 @@ public class PriceCalculateServiceImpl implements PriceCalculateService {
         CalculatePriceVo resp = new CalculatePriceVo();
         resp.setVariantName(variant.getName());
         resp.setCarPriceCents(carPrice);
-        resp.setCarPriceDisplay(CalculatePriceVo.toWan(carPrice) + "万");
         resp.setDownPaymentRatio(downPaymentRatio);
         resp.setLoanYears(loanYears);
         resp.setDownPaymentCents(downPayment);
-        resp.setDownPaymentDisplay(CalculatePriceVo.toWan(downPayment) + "万");
         resp.setLoanAmountCents(loanAmount);
-        resp.setLoanAmountDisplay(CalculatePriceVo.toWan(loanAmount) + "万");
         resp.setLoanRate(defaultLoanRate);
         resp.setMonthlyPaymentCents(monthlyPayment);
-        resp.setMonthlyPaymentDisplay(CalculatePriceVo.toYuan(monthlyPayment) + "元");
         resp.setTotalInterestCents(totalInterest);
-        resp.setTotalInterestDisplay(CalculatePriceVo.toYuan(totalInterest) + "元");
         resp.setTaxCents(tax);
-        resp.setTaxDisplay(CalculatePriceVo.toYuan(tax) + "元");
         resp.setInsuranceCents(insurance);
-        resp.setInsuranceDisplay(CalculatePriceVo.toYuan(insurance) + "元");
         resp.setLicenseFeeCents(licenseFeeCents);
-        resp.setLicenseFeeDisplay(CalculatePriceVo.toYuan(licenseFeeCents) + "元");
         resp.setTotalLandingCents(totalLanding);
-        resp.setTotalLandingDisplay(CalculatePriceVo.toWan(totalLanding) + "万");
         return resp;
     }
 }

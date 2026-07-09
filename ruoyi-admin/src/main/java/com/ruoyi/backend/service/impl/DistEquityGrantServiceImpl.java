@@ -64,6 +64,9 @@ public class DistEquityGrantServiceImpl extends ServiceImpl<DistEquityGrantMappe
     private final DistStoreMapper distStoreMapper;
     private final DistAccessScopeService distAccessScopeService;
 
+    /**
+     * 总部分页查询股权期权发放记录，查询前先把库中状态同步到当前自然日对应的状态。
+     */
     @Override
     public IPage<DistEquityGrant> listPage(DistEquityGrantPageDTO query) {
         assertHeadquartersOperator();
@@ -72,6 +75,9 @@ public class DistEquityGrantServiceImpl extends ServiceImpl<DistEquityGrantMappe
         return page(page, buildGrantQueryWrapper(query));
     }
 
+    /**
+     * 导出或列表查询场景复用同一套筛选逻辑，保证分页和非分页结果口径一致。
+     */
     @Override
     public List<DistEquityGrant> listByQuery(DistEquityGrantPageDTO query) {
         assertHeadquartersOperator();
@@ -79,6 +85,9 @@ public class DistEquityGrantServiceImpl extends ServiceImpl<DistEquityGrantMappe
         return list(buildGrantQueryWrapper(query));
     }
 
+    /**
+     * 查看单条发放记录详情时也同步状态，避免明细页看到的状态与列表页不一致。
+     */
     @Override
     public DistEquityGrant getGrantInfo(Long id) {
         assertHeadquartersOperator();
@@ -90,6 +99,9 @@ public class DistEquityGrantServiceImpl extends ServiceImpl<DistEquityGrantMappe
         return grant;
     }
 
+    /**
+     * 汇总看板直接基于全量发放记录聚合，用于展示发放规模、人数和当前状态分布。
+     */
     @Override
     public DistEquitySummaryVO getSummary() {
         assertHeadquartersOperator();
@@ -120,6 +132,9 @@ public class DistEquityGrantServiceImpl extends ServiceImpl<DistEquityGrantMappe
         return summary;
     }
 
+    /**
+     * 可发放对象分页查询只允许命中门店及代理层级，并补齐上级和门店快照信息。
+     */
     @Override
     public IPage<DistEquityTargetVO> listTargetPage(DistEquityTargetPageDTO query) {
         assertHeadquartersOperator();
@@ -143,6 +158,9 @@ public class DistEquityGrantServiceImpl extends ServiceImpl<DistEquityGrantMappe
         return mapTargetPage(userPage);
     }
 
+    /**
+     * 批量新增发放记录时，为每个合作主体冻结一份当时的身份快照，避免后续组织变更影响历史记录。
+     */
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void addGrant(DistEquityGrantSaveDTO dto) {
@@ -159,6 +177,7 @@ public class DistEquityGrantServiceImpl extends ServiceImpl<DistEquityGrantMappe
             grant.setGrantNo(generateGrantNo(index++));
             grant.setBatchNo(batchNo);
             grant.setTargetUserId(target.getId());
+            // 发放对象的层级、门店和区域信息都要固化进记录里，后续组织调整不能倒灌历史权益台账。
             fillTargetSnapshot(grant, target, storeMap.get(target.getStoreId()));
             applyGrantPayload(grant, dto, operator);
             grants.add(grant);
@@ -168,6 +187,9 @@ public class DistEquityGrantServiceImpl extends ServiceImpl<DistEquityGrantMappe
         }
     }
 
+    /**
+     * 编辑仅允许改动发放额度和时间等业务字段，目标主体快照保持原样不变。
+     */
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void editGrant(DistEquityGrantSaveDTO dto) {
@@ -200,6 +222,9 @@ public class DistEquityGrantServiceImpl extends ServiceImpl<DistEquityGrantMappe
         }
     }
 
+    /**
+     * 删除发放记录为硬删除，适用于后台录入纠错场景。
+     */
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void removeGrant(Long[] ids) {
@@ -223,6 +248,9 @@ public class DistEquityGrantServiceImpl extends ServiceImpl<DistEquityGrantMappe
         throw new ServiceException("仅总部账号可操作股权期权管理模块");
     }
 
+    /**
+     * 列表筛选围绕编号、对象、门店、状态和生效区间展开，统一用于分页和导出。
+     */
     private LambdaQueryWrapper<DistEquityGrant> buildGrantQueryWrapper(DistEquityGrantPageDTO query) {
         LambdaQueryWrapper<DistEquityGrant> wrapper = new LambdaQueryWrapper<>();
         wrapper.and(StringUtils.isNotEmpty(query.getKeyword()), item -> item
@@ -245,6 +273,9 @@ public class DistEquityGrantServiceImpl extends ServiceImpl<DistEquityGrantMappe
         return wrapper;
     }
 
+    /**
+     * 把候选发放对象补造成前端选择器所需结构，避免页面再为上级或门店名称逐条补查。
+     */
     private IPage<DistEquityTargetVO> mapTargetPage(IPage<DistUser> userPage) {
         Page<DistEquityTargetVO> page = new Page<>(userPage.getCurrent(), userPage.getSize(), userPage.getTotal());
         List<DistUser> users = userPage.getRecords();
@@ -277,6 +308,9 @@ public class DistEquityGrantServiceImpl extends ServiceImpl<DistEquityGrantMappe
         return page;
     }
 
+    /**
+     * 统一校验录入参数，至少保证股权、期权、份额三者有一项为正值。
+     */
     private void validateGrantInput(DistEquityGrantSaveDTO dto, boolean createScene) {
         if (dto == null) {
             throw new ServiceException("发放参数不能为空");
@@ -302,6 +336,9 @@ public class DistEquityGrantServiceImpl extends ServiceImpl<DistEquityGrantMappe
         }
     }
 
+    /**
+     * 按前端选择顺序加载发放对象，并过滤掉不允许接收股权的层级。
+     */
     private List<DistUser> loadTargetUsers(List<Long> targetUserIds) {
         LinkedHashSet<Long> distinctIds = new LinkedHashSet<>(targetUserIds);
         List<DistUser> users = distUserMapper.selectBatchIds(distinctIds);
@@ -321,6 +358,9 @@ public class DistEquityGrantServiceImpl extends ServiceImpl<DistEquityGrantMappe
         return ordered;
     }
 
+    /**
+     * 固化发放对象的组织快照，后续报表和明细都直接读这里而不是回表查实时组织结构。
+     */
     private void fillTargetSnapshot(DistEquityGrant grant, DistUser user, DistStore store) {
         grant.setTargetUserId(user.getId());
         grant.setTargetLevel(user.getLevel() != null ? user.getLevel().getCode() : null);
@@ -335,6 +375,9 @@ public class DistEquityGrantServiceImpl extends ServiceImpl<DistEquityGrantMappe
         grant.setStoreName(store == null ? null : safeTrim(store.getStoreName()));
     }
 
+    /**
+     * 把公共发放字段灌入记录，同时根据生效日和锁定期推导出当前权益状态。
+     */
     private void applyGrantPayload(DistEquityGrant grant, DistEquityGrantSaveDTO dto, String operator) {
         grant.setEquityAmount(normalizeAmount(dto.getEquityAmount()));
         grant.setOptionAmount(normalizeAmount(dto.getOptionAmount()));
@@ -353,18 +396,24 @@ public class DistEquityGrantServiceImpl extends ServiceImpl<DistEquityGrantMappe
         grant.setUpdateBy(operator);
     }
 
+    /**
+     * 依据“未生效 / 锁定中 / 已激活”三段状态规则批量纠正库中状态，避免依赖定时任务。
+     */
     private void syncGrantStatuses() {
         LocalDate today = LocalDate.now();
+        // 生效日还没到的记录统一视为待生效。
         update(new LambdaUpdateWrapper<DistEquityGrant>()
             .gt(DistEquityGrant::getEffectiveDate, today)
             .ne(DistEquityGrant::getGrantStatus, STATUS_PENDING_EFFECTIVE)
             .set(DistEquityGrant::getGrantStatus, STATUS_PENDING_EFFECTIVE));
+        // 已生效但尚未解锁的记录处于锁定中。
         update(new LambdaUpdateWrapper<DistEquityGrant>()
             .le(DistEquityGrant::getEffectiveDate, today)
             .isNotNull(DistEquityGrant::getUnlockDate)
             .gt(DistEquityGrant::getUnlockDate, today)
             .ne(DistEquityGrant::getGrantStatus, STATUS_LOCKED)
             .set(DistEquityGrant::getGrantStatus, STATUS_LOCKED));
+        // 未配置解锁日或解锁日已到的记录统一激活。
         update(new LambdaUpdateWrapper<DistEquityGrant>()
             .le(DistEquityGrant::getEffectiveDate, today)
             .and(wrapper -> wrapper.isNull(DistEquityGrant::getUnlockDate).or().le(DistEquityGrant::getUnlockDate, today))

@@ -111,6 +111,9 @@ public class DistReportCenterServiceImpl implements IDistReportCenterService {
     private final IDistEquityGrantService distEquityGrantService;
     private final IDistUserService distUserService;
 
+    /**
+     * 通过一个统一累加器串行汇总各业务域数据，确保总览卡片、趋势图、构成图使用同一套口径。
+     */
     @Override
     public DistReportOverviewVO getOverview(DistReportQueryDTO queryDTO) {
         QueryContext context = buildContext(queryDTO);
@@ -130,6 +133,9 @@ public class DistReportCenterServiceImpl implements IDistReportCenterService {
         return overview;
     }
 
+    /**
+     * 导出数据直接复用总览聚合结果，避免页面展示口径和导出口径逐渐偏离。
+     */
     @Override
     public List<DistReportExportVO> listExportData(DistReportQueryDTO queryDTO) {
         DistReportOverviewVO overview = getOverview(queryDTO);
@@ -188,6 +194,9 @@ public class DistReportCenterServiceImpl implements IDistReportCenterService {
         return exportList;
     }
 
+    /**
+     * 先初始化一个全量字段都带默认值的总览对象，后续累计时就不需要反复判空。
+     */
     private DistReportOverviewVO initOverview(QueryContext context) {
         DistReportOverviewVO overview = new DistReportOverviewVO();
         overview.setFilterSummary(context.filterSummary());
@@ -222,6 +231,9 @@ public class DistReportCenterServiceImpl implements IDistReportCenterService {
         return overview;
     }
 
+    /**
+     * 当所有业务域都汇总完成后，再统一把累加器结果写回响应对象并生成图表数据。
+     */
     private void finalizeOverview(DistReportOverviewVO overview, OverviewAccumulator accumulator) {
         overview.setNewCarSalesCount(accumulator.newCarSalesCount);
         overview.setNewCarSalesAmount(scale(accumulator.newCarSalesAmount));
@@ -256,6 +268,9 @@ public class DistReportCenterServiceImpl implements IDistReportCenterService {
         overview.setTrendList(new ArrayList<>(accumulator.trendMap.values()));
     }
 
+    /**
+     * 新车销售和服务费佣金都来自订单域，因此这里一次扫描订单表，分别沉淀到不同统计口径。
+     */
     private void processCarOrders(QueryContext context, OverviewAccumulator accumulator) {
         if (!context.includes(BUSINESS_NEW_CAR) && !context.includes(BUSINESS_COMMISSION)) {
             return;
@@ -276,12 +291,14 @@ public class DistReportCenterServiceImpl implements IDistReportCenterService {
         Map<Long, DistUser> userMap = loadUserMap(userIds);
 
         for (CarOrder order : orders) {
+            // 先做权限和筛选拦截，不在当前查询范围内的订单直接跳过。
             DistUser user = resolveMatchedUser(context, order.getUserId(), userMap);
             if (user == null) {
                 continue;
             }
 
             if (context.includes(BUSINESS_NEW_CAR)) {
+                // 新车统计既要更新总览累计值，也要同步更新对应日期的趋势值。
                 accumulator.orderFlowCount.merge(resolveCarOrderFlowName(order.getOrderStatus()), 1L, Long::sum);
                 addLevelRecord(accumulator, user);
                 CarOrderInfo info = infoMap.get(order.getId());
@@ -316,6 +333,7 @@ public class DistReportCenterServiceImpl implements IDistReportCenterService {
             }
 
             if (context.includes(BUSINESS_COMMISSION) && order.getServiceFee() != null && order.getServiceFee() > 0) {
+                // 服务费按已结算/待结算拆分，供佣金支出卡片直接展示。
                 BigDecimal serviceFee = centsToYuan(order.getServiceFee());
                 accumulator.commissionExpenseTotal = accumulator.commissionExpenseTotal.add(serviceFee);
                 if (SettlementStatus.SETTLED.equals(order.getServiceFeeStatus())) {
@@ -328,6 +346,9 @@ public class DistReportCenterServiceImpl implements IDistReportCenterService {
         }
     }
 
+    /**
+     * 配件订单金额在主表，销量在明细表，因此先统计订单金额，再二次扫描明细汇总件数。
+     */
     private void processAccessoryOrders(QueryContext context, OverviewAccumulator accumulator) {
         if (!context.includes(BUSINESS_ACCESSORY)) {
             return;
@@ -389,6 +410,9 @@ public class DistReportCenterServiceImpl implements IDistReportCenterService {
         }
     }
 
+    /**
+     * 充电业务既要做用户权限过滤，也要做站点区域过滤，只有两者都命中才纳入统计。
+     */
     private void processChargingOrders(QueryContext context, OverviewAccumulator accumulator) {
         if (!context.includes(BUSINESS_CHARGING)) {
             return;
@@ -425,6 +449,9 @@ public class DistReportCenterServiceImpl implements IDistReportCenterService {
         }
     }
 
+    /**
+     * 维修和救援在报表上同属售后大类，但又要保留各自独立数量，因此共用一套售后累计逻辑。
+     */
     private void processAfterSaleOrders(QueryContext context, OverviewAccumulator accumulator) {
         if (!context.includes(BUSINESS_AFTER_SALE)) {
             return;
@@ -461,6 +488,9 @@ public class DistReportCenterServiceImpl implements IDistReportCenterService {
         }
     }
 
+    /**
+     * 推荐转介绍与佣金支出虽然来自不同表，但在报表中并排展示，因此这里一并汇总。
+     */
     private void processReferralData(QueryContext context, OverviewAccumulator accumulator) {
         if (context.includes(BUSINESS_REFERRAL)) {
             List<DistReferralRecord> records = distReferralRecordService.list(new LambdaQueryWrapper<DistReferralRecord>()
@@ -516,6 +546,9 @@ public class DistReportCenterServiceImpl implements IDistReportCenterService {
         }
     }
 
+    /**
+     * 股权/期权金额和授予股数属于不同计量单位，需要同时累计不同维度的指标。
+     */
     private void processEquityData(QueryContext context, OverviewAccumulator accumulator) {
         if (!context.includes(BUSINESS_EQUITY)) {
             return;
@@ -574,6 +607,9 @@ public class DistReportCenterServiceImpl implements IDistReportCenterService {
             .collect(Collectors.toMap(DistChargingStation::getId, item -> item, (left, right) -> left));
     }
 
+    /**
+     * 统一处理“当前用户是否在查询权限内、是否满足层级和区域筛选”的判定逻辑。
+     */
     private DistUser resolveMatchedUser(QueryContext context, Long userId, Map<Long, DistUser> userMap) {
         if (!withinScopeByUser(context, userId)) {
             return null;
@@ -596,6 +632,9 @@ public class DistReportCenterServiceImpl implements IDistReportCenterService {
         trend.setCommissionExpenseAmount(trend.getCommissionExpenseAmount().add(amount));
     }
 
+    /**
+     * 更新售后总量和售后收入，同时保留维修/救援子类计数供前端细分展示。
+     */
     private void recordAfterSaleOrder(OverviewAccumulator accumulator, DistUser user, Date createTime,
                                       BigDecimal totalAmount, boolean maintenanceOrder) {
         addLevelRecord(accumulator, user);
@@ -612,6 +651,9 @@ public class DistReportCenterServiceImpl implements IDistReportCenterService {
         trend.setAfterSaleRevenue(trend.getAfterSaleRevenue().add(totalAmount));
     }
 
+    /**
+     * 将订单流转累计值转换成图表项，避免前端自己理解订单状态和展示顺序。
+     */
     private List<DistReportSeriesItemVO> buildOrderFlowStats(OverviewAccumulator accumulator) {
         if (!accumulator.context.includes(BUSINESS_NEW_CAR)) {
             return Collections.emptyList();
@@ -629,6 +671,9 @@ public class DistReportCenterServiceImpl implements IDistReportCenterService {
         return items;
     }
 
+    /**
+     * 按固定顺序输出各业务板块构成数据，保证图表和导出文件始终顺序一致。
+     */
     private List<DistReportSeriesItemVO> buildBusinessComposition(OverviewAccumulator accumulator) {
         List<DistReportSeriesItemVO> items = new ArrayList<>();
         for (String businessType : ALL_BUSINESS_TYPES) {
@@ -645,6 +690,9 @@ public class DistReportCenterServiceImpl implements IDistReportCenterService {
         return items;
     }
 
+    /**
+     * 将层级累计结果转成图表项，并自动跳过数量为 0 的层级，避免返回冗余数据。
+     */
     private List<DistReportSeriesItemVO> buildLevelDistribution(OverviewAccumulator accumulator) {
         List<DistReportSeriesItemVO> items = new ArrayList<>();
         for (DistUserLevel level : List.of(
@@ -669,6 +717,9 @@ public class DistReportCenterServiceImpl implements IDistReportCenterService {
         return items;
     }
 
+    /**
+     * 把时间范围、区域、层级、业务类型、权限范围等条件收敛成统一查询上下文。
+     */
     private QueryContext buildContext(DistReportQueryDTO queryDTO) {
         LocalDate endDate = parseDate(queryDTO.getEndDate(), LocalDate.now());
         LocalDate beginDate = parseDate(queryDTO.getBeginDate(), endDate.minusDays(29));
@@ -860,6 +911,9 @@ public class DistReportCenterServiceImpl implements IDistReportCenterService {
         return value == null ? null : value.trim();
     }
 
+    /**
+     * 报表聚合流程共享的只读查询上下文。
+     */
     private static final class QueryContext {
         private final LocalDate beginDate;
         private final LocalDate endDate;
@@ -944,6 +998,9 @@ public class DistReportCenterServiceImpl implements IDistReportCenterService {
         }
     }
 
+    /**
+     * 报表聚合阶段使用的可变累加器，各业务域扫描时都往这里写统计结果。
+     */
     private static final class OverviewAccumulator {
         private final QueryContext context;
         private long newCarSalesCount;

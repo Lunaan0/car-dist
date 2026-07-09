@@ -11,5 +11,6 @@ public interface IAppAuthService {
     void sendRegisterSmsCode(String phoneNumber);
     void sendUpdatePhoneSmsCode(String phoneNumber);
     String resolvePhoneByAccessToken(String accessToken);
+
     void updatePhone(Long distUserId, AppUserPhoneUpdateDTO dto);
 }

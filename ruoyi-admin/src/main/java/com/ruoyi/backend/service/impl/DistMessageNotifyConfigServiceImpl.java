@@ -20,6 +20,8 @@ import com.ruoyi.common.utils.StringUtils;
 import com.ruoyi.extend.config.WeChatProperties;
 import com.ruoyi.extend.model.AliyunSmsSendResult;
 import com.ruoyi.extend.service.AliyunSmsService;
+import com.ruoyi.system.domain.SysConfig;
+import com.ruoyi.system.service.ISysConfigService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -40,6 +42,9 @@ public class DistMessageNotifyConfigServiceImpl implements IDistMessageNotifyCon
     private static final String CONFIG_CODE = "global";
     private static final String CHANNEL_SMS = "sms";
     private static final String CHANNEL_WECHAT = "wechat";
+    private static final String NOTICE_BAR_CONFIG_KEY = "app.auth.noticeBarText";
+    private static final String NOTICE_BAR_CONFIG_NAME = "App公告栏文案";
+    private static final String NOTICE_BAR_CONFIG_REMARK = "App 首页公告栏滚动展示文案";
     private static final String CONFIG_NAME = "消息与通知全局配置";
     private static final String CONFIG_REMARK = "统一配置APP推送、短信推送、微信消息通知场景与总开关";
     private static final String CONFIG_DESCRIPTION = "统一维护订单、售后、奖励、业绩、系统公告五类消息的触达规则、文案模板与推送时机";
@@ -141,7 +146,11 @@ public class DistMessageNotifyConfigServiceImpl implements IDistMessageNotifyCon
     private final AliyunSmsService aliyunSmsService;
     private final DistAccessScopeService distAccessScopeService;
     private final WeChatProperties weChatProperties;
+    private final ISysConfigService sysConfigService;
 
+    /**
+     * 总部配置页面读取入口，负责装配已落库配置、默认配置以及当前模板可用性信息。
+     */
     @Override
     public DistMessageNotifyConfigDTO getConfig() {
         assertHeadquartersOperator();
@@ -153,6 +162,9 @@ public class DistMessageNotifyConfigServiceImpl implements IDistMessageNotifyCon
         return loadConfig();
     }
 
+    /**
+     * 把全局主配置、场景配置和渠道模板配置视作一份虚拟文档，按“默认值 + 数据库覆盖”方式统一组装。
+     */
     private DistMessageNotifyConfigDTO loadConfig() {
         DistMessageNotifyConfigDTO config = defaultConfig();
         DistMessageNotifyConfig dbConfig = distMessageNotifyConfigMapper.selectOne(Wrappers.<DistMessageNotifyConfig>lambdaQuery()
@@ -160,6 +172,7 @@ public class DistMessageNotifyConfigServiceImpl implements IDistMessageNotifyCon
             .last("limit 1"));
         Map<String, DistMessageNotifyTemplate> smsTemplateMap = loadTemplateMap(CHANNEL_SMS);
         Map<String, DistMessageNotifyTemplate> wechatTemplateMap = loadTemplateMap(CHANNEL_WECHAT);
+        // 先尽量以数据库配置覆盖默认值；如果只剩渠道模板，也要把模板信息补回运行态配置里。
         if (dbConfig != null) {
             List<DistMessageNotifyScene> dbScenes = distMessageNotifySceneMapper.selectList(Wrappers.<DistMessageNotifyScene>lambdaQuery()
                 .eq(DistMessageNotifyScene::getConfigId, dbConfig.getId())
@@ -168,6 +181,7 @@ public class DistMessageNotifyConfigServiceImpl implements IDistMessageNotifyCon
         } else if (!smsTemplateMap.isEmpty() || !wechatTemplateMap.isEmpty()) {
             config = mergeWithDefault(null, new ArrayList<>(), smsTemplateMap, wechatTemplateMap);
         }
+        // 运行态还要额外告诉前端当前短信/公众号通道是否真正可用，避免只看到配置值却不知道外部能力状态。
         config.setAliyunConfigured(aliyunSmsService.isConfigured());
         config.setAliyunTemplateScenes(buildAliyunTemplateScenes());
         config.setWechatConfigured(StringUtils.isNotEmpty(weChatProperties.getAppId())
@@ -177,6 +191,9 @@ public class DistMessageNotifyConfigServiceImpl implements IDistMessageNotifyCon
         return config;
     }
 
+    /**
+     * 保存消息通知配置：先落全局主配置，再按规范化后的场景配置重建场景表，并同步渠道模板表。
+     */
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void saveConfig(DistMessageNotifyConfigDTO dto) {
@@ -187,6 +204,7 @@ public class DistMessageNotifyConfigServiceImpl implements IDistMessageNotifyCon
         DistMessageNotifyConfig dbConfig = distMessageNotifyConfigMapper.selectOne(Wrappers.<DistMessageNotifyConfig>lambdaQuery()
             .eq(DistMessageNotifyConfig::getConfigCode, CONFIG_CODE)
             .last("limit 1"));
+        // 全局配置在库里只维护一条记录，保存时根据是否已存在决定插入还是更新。
         boolean insert = dbConfig == null;
         if (insert) {
             dbConfig = new DistMessageNotifyConfig();
@@ -200,7 +218,6 @@ public class DistMessageNotifyConfigServiceImpl implements IDistMessageNotifyCon
         dbConfig.setAppPushEnabled(boolToInt(persistConfig.getAppPushEnabled()));
         dbConfig.setSmsEnabled(boolToInt(persistConfig.getSmsEnabled()));
         dbConfig.setWechatEnabled(boolToInt(persistConfig.getWechatEnabled()));
-        dbConfig.setConfigDescription(persistConfig.getConfigDescription());
         dbConfig.setRemark(CONFIG_REMARK);
         if (insert) {
             distMessageNotifyConfigMapper.insert(dbConfig);
@@ -208,6 +225,7 @@ public class DistMessageNotifyConfigServiceImpl implements IDistMessageNotifyCon
             distMessageNotifyConfigMapper.updateById(dbConfig);
         }
 
+        // 场景配置直接整表重建，避免历史字段残留导致不同场景版本混用。
         distMessageNotifySceneMapper.delete(Wrappers.<DistMessageNotifyScene>lambdaQuery()
             .eq(DistMessageNotifyScene::getConfigId, dbConfig.getId()));
         for (DistMessageNotifySceneDTO sceneDTO : persistConfig.getSceneConfigs()) {
@@ -217,8 +235,12 @@ public class DistMessageNotifyConfigServiceImpl implements IDistMessageNotifyCon
             distMessageNotifySceneMapper.insert(scene);
         }
         syncTemplateTables(persistConfig);
+        syncNoticeBarConfig(persistConfig.getNoticeBarText());
     }
 
+    /**
+     * 发送一次性测试短信，优先复用场景模板，也支持显式传入模板编码做临时验证。
+     */
     @Override
     public AliyunSmsSendResult sendTestSms(DistMessageNotifyTestSmsDTO dto) {
         assertHeadquartersOperator();
@@ -243,6 +265,9 @@ public class DistMessageNotifyConfigServiceImpl implements IDistMessageNotifyCon
         return aliyunSmsService.sendSms(dto.getPhoneNumber(), dto.getTemplateCode(), dto.getTemplateParams(), dto.getOutId());
     }
 
+    /**
+     * 运行时短信发送入口：优先使用当前场景配置中的模板编码，未配置时再回退到阿里云按场景查模板。
+     */
     @Override
     public AliyunSmsSendResult sendSceneSms(String sceneCode, String phoneNumber, Map<String, String> templateParams, String outId) {
         DistMessageNotifyConfigDTO config = getRuntimeConfig();
@@ -257,6 +282,9 @@ public class DistMessageNotifyConfigServiceImpl implements IDistMessageNotifyCon
         return aliyunSmsService.sendSceneSms(sceneCode, phoneNumber, templateParams, outId);
     }
 
+    /**
+     * 校验前端提交的场景配置必须完整覆盖固定场景集合，且不能缺失或重复。
+     */
     private void validateConfig(DistMessageNotifyConfigDTO dto) {
         if (dto == null) {
             throw new ServiceException("消息通知配置不能为空");
@@ -280,6 +308,9 @@ public class DistMessageNotifyConfigServiceImpl implements IDistMessageNotifyCon
         }
     }
 
+    /**
+     * 构造一份完整默认配置骨架，后续合并逻辑可以直接假定所有场景和渠道字段都已存在。
+     */
     private DistMessageNotifyConfigDTO defaultConfig() {
         DistMessageNotifyConfigDTO config = new DistMessageNotifyConfigDTO();
         config.setConfigEnabled(true);
@@ -288,6 +319,7 @@ public class DistMessageNotifyConfigServiceImpl implements IDistMessageNotifyCon
         config.setWechatEnabled(true);
         config.setSceneConfigs(buildDefaultScenes());
         config.setConfigDescription(CONFIG_DESCRIPTION);
+        config.setNoticeBarText(loadNoticeBarText());
         config.setAliyunConfigured(false);
         config.setAliyunTemplateScenes(new ArrayList<>());
         config.setWechatConfigured(false);
@@ -295,6 +327,9 @@ public class DistMessageNotifyConfigServiceImpl implements IDistMessageNotifyCon
         return config;
     }
 
+    /**
+     * 将数据库配置覆盖到默认骨架上，保证老数据缺少新字段时仍能拿到合理默认值。
+     */
     private DistMessageNotifyConfigDTO mergeWithDefault(
         DistMessageNotifyConfig dbConfig,
         List<DistMessageNotifyScene> dbScenes,
@@ -309,11 +344,8 @@ public class DistMessageNotifyConfigServiceImpl implements IDistMessageNotifyCon
         config.setAppPushEnabled(intToBool(dbConfig.getAppPushEnabled(), true));
         config.setSmsEnabled(intToBool(dbConfig.getSmsEnabled(), true));
         config.setWechatEnabled(intToBool(dbConfig.getWechatEnabled(), true));
-        if (StringUtils.isNotEmpty(dbConfig.getConfigDescription())) {
-            config.setConfigDescription(dbConfig.getConfigDescription().trim());
-        }
-
         Map<String, DistMessageNotifySceneDTO> parsedMap = new LinkedHashMap<>();
+        // 先把数据库场景转成按 sceneCode 索引的映射，后面按固定顺序回填，保证页面顺序稳定。
         if (dbScenes != null) {
             for (DistMessageNotifyScene item : dbScenes) {
                 if (item != null && StringUtils.isNotEmpty(item.getSceneCode())) {
@@ -326,6 +358,7 @@ public class DistMessageNotifyConfigServiceImpl implements IDistMessageNotifyCon
             DistMessageNotifySceneDTO defaultScene = buildScene(sceneCode, true, true, true);
             DistMessageNotifySceneDTO parsedScene = parsedMap.get(sceneCode);
             if (parsedScene != null) {
+                // 默认值先兜底，数据库里真正有值的字段再逐项覆盖，避免旧数据把新字段“覆盖成空”。
                 if (StringUtils.isNotEmpty(parsedScene.getSceneName())) {
                     defaultScene.setSceneName(parsedScene.getSceneName().trim());
                 }
@@ -399,16 +432,22 @@ public class DistMessageNotifyConfigServiceImpl implements IDistMessageNotifyCon
         return applyTemplateOverrides(config, smsTemplateMap, wechatTemplateMap);
     }
 
+    /**
+     * 生成最终落库用 DTO：统一场景顺序、清洗文本内容，保证后续同步表结构时结果可预测。
+     */
     private DistMessageNotifyConfigDTO normalizePersistConfig(DistMessageNotifyConfigDTO dto) {
         DistMessageNotifyConfigDTO persist = new DistMessageNotifyConfigDTO();
         persist.setConfigEnabled(dto.getConfigEnabled());
         persist.setAppPushEnabled(dto.getAppPushEnabled());
         persist.setSmsEnabled(dto.getSmsEnabled());
         persist.setWechatEnabled(dto.getWechatEnabled());
-        persist.setConfigDescription(StringUtils.isNotEmpty(dto.getConfigDescription())
-            ? dto.getConfigDescription().trim()
-            : CONFIG_DESCRIPTION);
+        // "全局配置说明" 作为固定说明文案展示，不参与持久化修改。
+        persist.setConfigDescription(CONFIG_DESCRIPTION);
+        persist.setNoticeBarText(StringUtils.isNotEmpty(dto.getNoticeBarText())
+            ? dto.getNoticeBarText().trim()
+            : StringUtils.EMPTY);
         List<DistMessageNotifySceneDTO> scenes = new ArrayList<>();
+        // 保存时强制按系统定义顺序重排场景，避免前端传参顺序影响库表内容。
         for (String sceneCode : SCENE_ORDER) {
             DistMessageNotifySceneDTO source = dto.getSceneConfigs().stream()
                 .filter(item -> sceneCode.equals(item.getSceneCode()))
@@ -476,6 +515,9 @@ public class DistMessageNotifyConfigServiceImpl implements IDistMessageNotifyCon
         return scenes;
     }
 
+    /**
+     * 基于代码默认值和当前微信配置构造完整场景 DTO，让每个渠道都从统一基线开始。
+     */
     private DistMessageNotifySceneDTO buildScene(String sceneCode, Boolean appPushEnabled, Boolean smsEnabled, Boolean wechatEnabled) {
         DistMessageNotifySceneDTO scene = new DistMessageNotifySceneDTO();
         scene.setSceneCode(sceneCode);
@@ -563,6 +605,9 @@ public class DistMessageNotifyConfigServiceImpl implements IDistMessageNotifyCon
         return dto;
     }
 
+    /**
+     * 按渠道加载每个场景对应的一条模板记录，并保持配置页依赖的稳定排序。
+     */
     private Map<String, DistMessageNotifyTemplate> loadTemplateMap(String channelType) {
         return distMessageNotifyTemplateMapper.selectList(Wrappers.<DistMessageNotifyTemplate>lambdaQuery()
                 .eq(DistMessageNotifyTemplate::getChannelType, channelType)
@@ -577,6 +622,41 @@ public class DistMessageNotifyConfigServiceImpl implements IDistMessageNotifyCon
             ));
     }
 
+    /**
+     * 让历史模板表继续覆盖场景里的渠道字段，兼容旧版数据结构下的运行态读取。
+     */
+    private String loadNoticeBarText() {
+        String noticeBarText = sysConfigService.selectConfigByKey(NOTICE_BAR_CONFIG_KEY);
+        return StringUtils.isNotEmpty(noticeBarText) ? noticeBarText.trim() : StringUtils.EMPTY;
+    }
+
+    private void syncNoticeBarConfig(String noticeBarText) {
+        String normalizedText = StringUtils.isNotEmpty(noticeBarText) ? noticeBarText.trim() : StringUtils.EMPTY;
+        SysConfig query = new SysConfig();
+        query.setConfigKey(NOTICE_BAR_CONFIG_KEY);
+        List<SysConfig> configList = sysConfigService.selectConfigList(query);
+        String username = SecurityUtils.getUsername();
+        if (configList == null || configList.isEmpty()) {
+            SysConfig config = new SysConfig();
+            config.setConfigName(NOTICE_BAR_CONFIG_NAME);
+            config.setConfigKey(NOTICE_BAR_CONFIG_KEY);
+            config.setConfigValue(normalizedText);
+            config.setConfigType("N");
+            config.setRemark(NOTICE_BAR_CONFIG_REMARK);
+            config.setCreateBy(username);
+            sysConfigService.insertConfig(config);
+            return;
+        }
+        SysConfig config = configList.get(0);
+        config.setConfigName(NOTICE_BAR_CONFIG_NAME);
+        config.setConfigKey(NOTICE_BAR_CONFIG_KEY);
+        config.setConfigValue(normalizedText);
+        config.setConfigType("N");
+        config.setRemark(NOTICE_BAR_CONFIG_REMARK);
+        config.setUpdateBy(username);
+        sysConfigService.updateConfig(config);
+    }
+
     private DistMessageNotifyConfigDTO applyTemplateOverrides(
         DistMessageNotifyConfigDTO config,
         Map<String, DistMessageNotifyTemplate> smsTemplateMap,
@@ -589,6 +669,7 @@ public class DistMessageNotifyConfigServiceImpl implements IDistMessageNotifyCon
             if (scene == null || StringUtils.isEmpty(scene.getSceneCode())) {
                 continue;
             }
+            // 短信模板表仍然是短信字段的权威来源，命中时直接覆盖场景中的同名字段。
             DistMessageNotifyTemplate smsTemplate = smsTemplateMap.get(scene.getSceneCode());
             if (smsTemplate != null) {
                 scene.setSmsEnabled(intToBool(smsTemplate.getTemplateEnabled(), Boolean.TRUE.equals(scene.getSmsEnabled())));
@@ -605,6 +686,7 @@ public class DistMessageNotifyConfigServiceImpl implements IDistMessageNotifyCon
                     scene.setSortOrder(smsTemplate.getSortOrder());
                 }
             }
+            // 微信模板表独立维护模板 ID、跳转页和文案示例，同样按旧表内容回填。
             DistMessageNotifyTemplate wechatTemplate = wechatTemplateMap.get(scene.getSceneCode());
             if (wechatTemplate != null) {
                 scene.setWechatEnabled(intToBool(wechatTemplate.getTemplateEnabled(), Boolean.TRUE.equals(scene.getWechatEnabled())));
@@ -625,6 +707,9 @@ public class DistMessageNotifyConfigServiceImpl implements IDistMessageNotifyCon
         return config;
     }
 
+    /**
+     * 按规范化后的场景配置重建模板表，确保短信和微信模板始终是场景配置的稳定投影。
+     */
     private void syncTemplateTables(DistMessageNotifyConfigDTO persistConfig) {
         List<String> sceneCodes = persistConfig.getSceneConfigs().stream()
             .map(DistMessageNotifySceneDTO::getSceneCode)
@@ -634,11 +719,13 @@ public class DistMessageNotifyConfigServiceImpl implements IDistMessageNotifyCon
             return;
         }
 
+        // 先删后插，确保场景模板与当前保存内容完全一致，不保留历史孤儿记录。
         distMessageNotifyTemplateMapper.delete(Wrappers.<DistMessageNotifyTemplate>lambdaQuery()
             .in(DistMessageNotifyTemplate::getSceneCode, sceneCodes));
 
         String username = SecurityUtils.getUsername();
         for (DistMessageNotifySceneDTO sceneDTO : persistConfig.getSceneConfigs()) {
+            // 每个场景固定生成两条模板记录：一条短信，一条微信公众号模板。
             DistMessageNotifyTemplate smsTemplate = toTemplateEntity(sceneDTO, CHANNEL_SMS);
             smsTemplate.setCreateBy(username);
             smsTemplate.setUpdateBy(username);
@@ -676,6 +763,9 @@ public class DistMessageNotifyConfigServiceImpl implements IDistMessageNotifyCon
         return template;
     }
 
+    /**
+     * 统一校验全局开关、场景开关和短信渠道开关，只有全部打开才允许发短信。
+     */
     private DistMessageNotifySceneDTO assertSceneSmsEnabled(DistMessageNotifyConfigDTO config, String sceneCode) {
         DistMessageNotifySceneDTO scene = config.getSceneConfigs().stream()
             .filter(item -> sceneCode.equals(item.getSceneCode()))
@@ -730,6 +820,9 @@ public class DistMessageNotifyConfigServiceImpl implements IDistMessageNotifyCon
         return Integer.valueOf(1).equals(value);
     }
 
+    /**
+     * 这套配置对全量场景和所有发送渠道生效，因此只允许总部账号维护。
+     */
     private void assertHeadquartersOperator() {
         if (SecurityUtils.isAdmin()) {
             return;

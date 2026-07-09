@@ -68,9 +68,13 @@ public class DeliveryRuleConfigServiceImpl implements IDeliveryRuleConfigService
     private final IDistStoreService distStoreService;
     private final ObjectMapper objectMapper;
 
+    /**
+     * 从系统参数表组装完整交付规则配置，兼容新旧配置键并补齐默认业务分佣规则。
+     */
     @Override
     public DeliveryRuleConfigDTO getConfig() {
         DeliveryRuleConfigDTO config = defaultConfig();
+        // 两个 legacy key 仍然可能被旧版本使用，因此读取时要作为新配置的兜底来源。
         config.setDeliveryFeeIndependentEnabled(getBooleanConfig(DELIVERY_FEE_INDEPENDENT_KEY,
             getBooleanConfig(LEGACY_DELIVERY_INDEPENDENT_KEY, false)));
         config.setStoreIndependentEnabled(getBooleanConfig(STORE_INDEPENDENT_KEY, false));
@@ -86,6 +90,9 @@ public class DeliveryRuleConfigServiceImpl implements IDeliveryRuleConfigService
         return config;
     }
 
+    /**
+     * 保存交付规则时把整份配置拆成多条系统参数，保证旧逻辑和新逻辑都能读到一致结果。
+     */
     @Override
     public void saveConfig(DeliveryRuleConfigDTO dto) {
         validateConfig(dto);
@@ -136,16 +143,21 @@ public class DeliveryRuleConfigServiceImpl implements IDeliveryRuleConfigService
             "兼容旧版正式员工优先逻辑读取");
     }
 
+    /**
+     * 按当前交付规则推导交付服务费归属预览，用于后台解释“这笔钱最终归谁”。
+     */
     @Override
     public DeliveryOwnerPreviewVO resolveDeliveryOwnerPreview(Long orderUserId, Long storeId) {
         DeliveryRuleConfigDTO config = getConfig();
         DistUser orderUser = orderUserId != null ? distUserService.getById(orderUserId) : null;
         DistStore store = storeId != null ? distStoreService.getById(storeId) : null;
 
+        // 没开独立结算时直接走六级分佣链，不再继续判断门店或员工优先级。
         if (!Boolean.TRUE.equals(config.getDeliveryFeeIndependentEnabled())) {
             return buildPreview("chain", "六级分佣链",
                 "当前未启用交付服务费独立结算，车辆交付服务费仍按六级组织链参与分润");
         }
+        // 正式员工优先级最高，一旦命中就不再回退到门店或六级链路。
         if (Boolean.TRUE.equals(config.getStoreEmployeeIndependentEnabled())
             && orderUser != null
             && orderUser.getStoreId() != null
@@ -153,6 +165,7 @@ public class DeliveryRuleConfigServiceImpl implements IDeliveryRuleConfigService
             return buildPreview("employee", resolveDistUserDisplayName(orderUser),
                 "该成员已标记为门店正式员工，交付服务费按正式员工独立结算，不再被上级分润截留");
         }
+        // 其次才是门店独立结算，仍未命中时才回到六级分佣链。
         if (Boolean.TRUE.equals(config.getStoreIndependentEnabled()) && store != null) {
             return buildPreview("store", store.getStoreName(),
                 "当前按门店独立结算交付服务费，不再进入六级分佣链上抛分润");
@@ -161,6 +174,9 @@ public class DeliveryRuleConfigServiceImpl implements IDeliveryRuleConfigService
             "当前未命中门店/正式员工独立结算条件，车辆交付服务费仍按六级组织链参与分润");
     }
 
+    /**
+     * 整体校验配置结构，要求固定业务类型全集完整出现且每类分佣比例合法。
+     */
     private void validateConfig(DeliveryRuleConfigDTO dto) {
         if (!ALLOWED_SETTLEMENT_CYCLE.contains(dto.getSettlementCycle())) {
             throw new ServiceException("结算周期仅支持 daily、weekly、monthly、manual");
@@ -185,6 +201,9 @@ public class DeliveryRuleConfigServiceImpl implements IDeliveryRuleConfigService
         }
     }
 
+    /**
+     * 单个业务类型的六级分佣总比例不能超过 100%。
+     */
     private void validateBusinessRate(CommissionBusinessRuleDTO rule) {
         CommissionLevelRateDTO rate = rule.getLevelRates();
         BigDecimal total = scaleRate(rate.getHeadquartersRate())
@@ -202,6 +221,9 @@ public class DeliveryRuleConfigServiceImpl implements IDeliveryRuleConfigService
         return value == null ? BigDecimal.ZERO : value.setScale(2, RoundingMode.HALF_UP);
     }
 
+    /**
+     * 逐个业务类型读取系统参数，缺失或解析失败时回退到代码默认规则。
+     */
     private List<CommissionBusinessRuleDTO> loadBusinessRules() {
         Map<String, CommissionBusinessRuleDTO> loaded = new LinkedHashMap<>();
         loaded.put("new_car", parseBusinessRuleConfig(NEW_CAR_RULE_KEY, defaultBusinessRule("new_car")));
@@ -211,6 +233,9 @@ public class DeliveryRuleConfigServiceImpl implements IDeliveryRuleConfigService
         return new ArrayList<>(loaded.values());
     }
 
+    /**
+     * 单条业务规则需要做“尽量解析、缺字段兜底”的兼容处理，防止历史 JSON 结构不完整。
+     */
     private CommissionBusinessRuleDTO parseBusinessRuleConfig(String configKey, CommissionBusinessRuleDTO defaultRule) {
         String value = sysConfigService.selectConfigByKey(configKey);
         if (StringUtils.isEmpty(value)) {
@@ -338,6 +363,9 @@ public class DeliveryRuleConfigServiceImpl implements IDeliveryRuleConfigService
         }
     }
 
+    /**
+     * 系统参数采用“存在则更新，不存在则插入”的方式维护，避免后台要求先手工建 key。
+     */
     private void upsertConfig(String configKey, String configName, String configValue, String remark) {
         SysConfig query = new SysConfig();
         query.setConfigKey(configKey);

@@ -30,17 +30,26 @@ public class DistMaterialServiceImpl extends ServiceImpl<DistMaterialMapper, Dis
 
     private static final Pattern PRICE_PATTERN = Pattern.compile("(\\d+(\\.\\d+)?)\\s*元");
 
+    /**
+     * 后台素材分页查询，聚焦素材类型、审核状态、上架状态和主题标签等维度。
+     */
     @Override
     public IPage<DistMaterial> listPage(DistMaterialPageDTO pageDTO) {
         Page<DistMaterial> page = new Page<>(defaultPageNum(pageDTO.getPageNum()), defaultPageSize(pageDTO.getPageSize()));
         return page(page, buildAdminQueryWrapper(pageDTO));
     }
 
+    /**
+     * 非分页查询复用后台筛选逻辑，保持导出和列表的口径一致。
+     */
     @Override
     public List<DistMaterial> listByQuery(DistMaterialPageDTO pageDTO) {
         return list(buildAdminQueryWrapper(pageDTO));
     }
 
+    /**
+     * 新增素材时先归一化字段并补齐默认能力开关，再执行完整业务校验。
+     */
     @Override
     public void addMaterial(DistMaterial material) {
         normalizeMaterial(material);
@@ -53,6 +62,9 @@ public class DistMaterialServiceImpl extends ServiceImpl<DistMaterialMapper, Dis
         }
     }
 
+    /**
+     * 编辑素材沿用新增时的校验链路，但会先校验素材本身是否存在。
+     */
     @Override
     public void editMaterial(DistMaterial material) {
         if (material.getId() == null) {
@@ -72,6 +84,9 @@ public class DistMaterialServiceImpl extends ServiceImpl<DistMaterialMapper, Dis
         }
     }
 
+    /**
+     * 已上架素材不允许直接删除，避免线上仍可见内容被后台硬删。
+     */
     @Override
     public void removeMaterial(Long[] ids) {
         List<DistMaterial> materials = listByIds(Arrays.asList(ids));
@@ -84,6 +99,9 @@ public class DistMaterialServiceImpl extends ServiceImpl<DistMaterialMapper, Dis
         }
     }
 
+    /**
+     * 审核阶段只改动审核相关字段；驳回未上架素材时会顺手把状态恢复到草稿态。
+     */
     @Override
     public void auditMaterial(DistMaterialAuditDTO auditDTO) {
         DistMaterial material = requireMaterial(auditDTO.getId());
@@ -101,14 +119,19 @@ public class DistMaterialServiceImpl extends ServiceImpl<DistMaterialMapper, Dis
             .set(DistMaterial::getAuditRemark, safeTrim(auditDTO.getAuditRemark()))
             .set(DistMaterial::getUpdateBy, SecurityUtils.getUsername())
             .set(DistMaterial::getUpdateTime, LocalDateTime.now());
+        // 审核驳回且当前并未上架时，回退到待编辑/待重新提交状态。
         if ("2".equals(auditDTO.getAuditStatus()) && !"1".equals(material.getStatus())) {
             updateWrapper.set(DistMaterial::getStatus, "2");
         }
+        // 重新上架时要把上次下架痕迹清空，避免运营侧误读当前状态。
         if (!update(updateWrapper)) {
             throw new ServiceException("审核营销素材失败");
         }
     }
 
+    /**
+     * 上架前除了时间窗校验，还要再次确认素材内容完整且审核已通过。
+     */
     @Override
     public void publishMaterial(DistMaterialPublishDTO publishDTO) {
         DistMaterial material = requireMaterial(publishDTO.getId());
@@ -134,6 +157,9 @@ public class DistMaterialServiceImpl extends ServiceImpl<DistMaterialMapper, Dis
         }
     }
 
+    /**
+     * 下架只允许命中当前在线素材，并记录下架人和原因。
+     */
     @Override
     public void offlineMaterial(DistMaterialOfflineDTO offlineDTO) {
         DistMaterial material = requireMaterial(offlineDTO.getId());
@@ -153,6 +179,9 @@ public class DistMaterialServiceImpl extends ServiceImpl<DistMaterialMapper, Dis
         }
     }
 
+    /**
+     * App 端查询只返回审核通过且处于有效上架窗口内的素材。
+     */
     @Override
     public IPage<DistMaterial> listAppPage(DistMaterialPageDTO pageDTO) {
         Page<DistMaterial> page = new Page<>(defaultPageNum(pageDTO.getPageNum()), defaultPageSize(pageDTO.getPageSize()));
@@ -171,6 +200,7 @@ public class DistMaterialServiceImpl extends ServiceImpl<DistMaterialMapper, Dis
             .or()
             .like(DistMaterial::getFeatureTags, pageDTO.getKeyword()));
         LocalDateTime now = LocalDateTime.now();
+        // 上架开始/结束时间都允许为空，空值表示对应边界不设限。
         queryWrapper.and(wrapper -> wrapper.isNull(DistMaterial::getPublishStartTime).or().le(DistMaterial::getPublishStartTime, now));
         queryWrapper.and(wrapper -> wrapper.isNull(DistMaterial::getPublishEndTime).or().ge(DistMaterial::getPublishEndTime, now));
         queryWrapper.orderByAsc(DistMaterial::getSortOrder);
@@ -179,6 +209,9 @@ public class DistMaterialServiceImpl extends ServiceImpl<DistMaterialMapper, Dis
         return page(page, queryWrapper);
     }
 
+    /**
+     * App 明细在读取时再次校验素材是否仍然有效，避免列表和详情跨时刻状态不一致。
+     */
     @Override
     public DistMaterial getAppDetail(Long id) {
         DistMaterial material = getById(id);
@@ -192,6 +225,9 @@ public class DistMaterialServiceImpl extends ServiceImpl<DistMaterialMapper, Dis
         return validStatus && validStart && validEnd ? material : null;
     }
 
+    /**
+     * 后台查询支持按素材基础属性、审核态和上架态做组合筛选。
+     */
     private LambdaQueryWrapper<DistMaterial> buildAdminQueryWrapper(DistMaterialPageDTO pageDTO) {
         LambdaQueryWrapper<DistMaterial> queryWrapper = new LambdaQueryWrapper<>();
         MaterialType materialType = resolveMaterialTypeIfPresent(pageDTO.getMaterialType());
@@ -208,6 +244,9 @@ public class DistMaterialServiceImpl extends ServiceImpl<DistMaterialMapper, Dis
         return queryWrapper;
     }
 
+    /**
+     * 素材标题在同一素材类型下必须唯一，避免运营位或分享链路出现同名混淆。
+     */
     private void checkTitleUnique(DistMaterial material) {
         Long currentId = material.getId() == null ? -1L : material.getId();
         DistMaterial existing = getOne(new LambdaQueryWrapper<DistMaterial>()
@@ -293,6 +332,9 @@ public class DistMaterialServiceImpl extends ServiceImpl<DistMaterialMapper, Dis
         material.setRemark(safeTrim(material.getRemark()));
     }
 
+    /**
+     * 素材校验会同时覆盖基础字段、类型特定要求、分享要求和合规要求。
+     */
     private void validateMaterial(DistMaterial material, boolean publishScene) {
         if (StringUtils.isEmpty(material.getTitle())) {
             throw new ServiceException("素材标题不能为空");
@@ -310,6 +352,7 @@ public class DistMaterialServiceImpl extends ServiceImpl<DistMaterialMapper, Dis
             throw new ServiceException("视频时长不能小于0");
         }
         validatePublishWindow(material.getPublishStartTime(), material.getPublishEndTime());
+        // 不同素材类型关注的核心内容不同，这里按类型拆分校验，避免一个巨型 if 块难以维护。
         switch (material.getMaterialType()) {
             case POSTER -> validatePosterMaterial(material);
             case VIDEO -> validateVideoMaterial(material);
@@ -326,6 +369,7 @@ public class DistMaterialServiceImpl extends ServiceImpl<DistMaterialMapper, Dis
         if ((publishScene || "0".equals(material.getStatus())) && StringUtils.isEmpty(material.getComplianceNotice())) {
             throw new ServiceException("素材上架前必须补充合规提示");
         }
+        // 一旦文案里出现价格敏感词或金额表达，就必须强制补价格口径，防止外发素材口径失控。
         if (hasPriceRisk(material) && StringUtils.isEmpty(material.getPricePolicy())) {
             throw new ServiceException("素材文案涉及价格表述时，必须填写统一价格口径");
         }
@@ -361,6 +405,9 @@ public class DistMaterialServiceImpl extends ServiceImpl<DistMaterialMapper, Dis
         }
     }
 
+    /**
+     * 价格风险识别既看关键词，也看显式金额，尽量把运营文案中的价格表达提前拦住。
+     */
     private boolean hasPriceRisk(DistMaterial material) {
         String mergedText = String.join(" ",
             safeValue(material.getTitle()),

@@ -57,6 +57,9 @@ public class AppMineServiceImpl implements AppMineService {
     private final IDistReferralRecordService distReferralRecordService;
     private final IDistUserRoleService distUserRoleService;
 
+    /**
+     * “我的”页面聚合入口：把用户信息、车辆跟踪、提醒、推荐进度和经理/合同卡片一次性组装给前端。
+     */
     @Override
     public AppMineVO getMineInfo(Long distUserId) {
         DistUser user = distUserService.getById(distUserId);
@@ -64,6 +67,7 @@ public class AppMineServiceImpl implements AppMineService {
             return null;
         }
 
+        // 这些数据分散在用户、订单、推荐、角色多张表里，这里统一拼成页面读模型。
         DistUserRole userRole = distUserRoleService.getById(distUserId);
         DistReferralReward referralReward = distReferralRewardService.getById(distUserId);
         List<DistReferralRecord> referralRecords = listReferralRecords(distUserId);
@@ -80,6 +84,9 @@ public class AppMineServiceImpl implements AppMineService {
             .build();
     }
 
+    /**
+     * 用户卡片只保留头像、角色和推广码等首页最关心的信息。
+     */
     private AppMineVO.UserCardVO buildUserCard(DistUser user) {
         return AppMineVO.UserCardVO.builder()
             .id(user.getId())
@@ -92,6 +99,9 @@ public class AppMineServiceImpl implements AppMineService {
             .build();
     }
 
+    /**
+     * 当前车辆上下文只关注最近一笔未取消的新车订单，并补齐车型、配置和订单详情。
+     */
     private VehicleContext buildVehicleContext(Long distUserId) {
         LambdaQueryWrapper<CarOrder> orderQuery = new LambdaQueryWrapper<CarOrder>()
             .eq(CarOrder::getUserId, distUserId)
@@ -109,11 +119,15 @@ public class AppMineServiceImpl implements AppMineService {
             return VehicleContext.of(order, null, null, null);
         }
 
+        // 订单详情只存 variantId，因此车型信息要顺着 variant 再补一层 model。
         CarVariant variant = orderInfo.getVariantId() != null ? carVariantService.getById(orderInfo.getVariantId()) : null;
         CarModel model = variant != null && variant.getModelId() != null ? carModelService.getById(variant.getModelId()) : null;
         return VehicleContext.of(order, orderInfo, variant, model);
     }
 
+    /**
+     * 订单跟踪卡片依赖车辆上下文，有订单才展示跟踪信息，否则返回空卡片。
+     */
     private AppMineVO.OrderTrackingVO buildOrderTracking(VehicleContext context) {
         if (!context.hasOrder()) {
             return AppMineVO.OrderTrackingVO.builder()
@@ -139,6 +153,9 @@ public class AppMineServiceImpl implements AppMineService {
             .build();
     }
 
+    /**
+     * 提醒卡片只从订单详情里提取月供、保养和保险三个与车生命周期相关的字段。
+     */
     private AppMineVO.AlertsVO buildAlerts(VehicleContext context) {
         CarOrderInfo orderInfo = context.getOrderInfo();
         if (orderInfo == null) {
@@ -151,6 +168,9 @@ public class AppMineServiceImpl implements AppMineService {
             .build();
     }
 
+    /**
+     * 推荐进度优先读取奖励表中的沉淀统计，缺值时再回退到实时推荐记录推导。
+     */
     private AppMineVO.ReferralProgressVO buildReferralProgress(DistReferralReward reward,
                                                                List<DistReferralRecord> referralRecords) {
         long singleTotalCents = valueOrDefault(reward != null ? reward.getSingleTotalCents() : null, DEFAULT_SINGLE_TOTAL_CENTS);
@@ -178,6 +198,7 @@ public class AppMineServiceImpl implements AppMineService {
             reward != null ? reward.getMilestoneTarget() : null,
             DEFAULT_MILESTONE_TARGET
         );
+        // 里程碑进度统一按“已交付车辆数 / 目标台数”来算，和收益中心口径保持一致。
         int progressCurrentCount = carDeliveredCnt;
         int progressPercent = milestoneTarget <= 0 ? 0 : Math.min(100, progressCurrentCount * 100 / milestoneTarget);
         int remainingCount = Math.max(milestoneTarget - progressCurrentCount, 0);
@@ -210,6 +231,9 @@ public class AppMineServiceImpl implements AppMineService {
             .build();
     }
 
+    /**
+     * 经理卡片负责把经理状态、达标单量和合同签署状态折算成面向前端的展示文案。
+     */
     private AppMineVO.MarketingManagerCardVO buildMarketingManagerCard(DistUserRole userRole,
                                                                        DistReferralReward reward) {
         int isMarketingMgr = userRole != null && Boolean.TRUE.equals(userRole.getIsMarketingMgr()) ? 1 : 0;
@@ -236,7 +260,10 @@ public class AppMineServiceImpl implements AppMineService {
             .build();
     }
 
-        private AppMineVO.StoreContractCardVO buildStoreContractCard(DistUserRole userRole) {
+    /**
+     * 门店合同卡片直接反映当前签约状态以及合同编号、链接等摘要信息。
+     */
+    private AppMineVO.StoreContractCardVO buildStoreContractCard(DistUserRole userRole) {
         String ownerType = userRole != null ? defaultString(userRole.getOwnerType().getMessage()) : "";
         int contractSigned = userRole != null && Boolean.TRUE.equals(userRole.getContractSigned()) ? 1 : 0;
         String mgrContractNo = userRole != null ? userRole.getMgrContractNo() : "";
@@ -261,6 +288,9 @@ public class AppMineServiceImpl implements AppMineService {
 //        );
 //    }
 
+    /**
+     * 推荐进度相关统计统一基于当前用户作为 referrer 的推荐记录。
+     */
     private List<DistReferralRecord> listReferralRecords(Long distUserId) {
         LambdaQueryWrapper<DistReferralRecord> wrapper = new LambdaQueryWrapper<DistReferralRecord>()
             .eq(DistReferralRecord::getReferrerId, distUserId)
@@ -276,6 +306,9 @@ public class AppMineServiceImpl implements AppMineService {
             .count();
     }
 
+    /**
+     * 已交付车辆数沿用推荐奖励口径，只认 delivered/completed 两类状态。
+     */
     private int countDeliveredCars(List<DistReferralRecord> records) {
         return (int) records.stream()
             .filter(record -> REFERRAL_TYPE_CAR.equals(record.getReferralType()))
@@ -319,6 +352,9 @@ public class AppMineServiceImpl implements AppMineService {
         return currentStep != null ? currentStep.getDesc() : "";
     }
 
+    /**
+     * 经理展示状态同时看经理状态码、达标单量以及是否已签署合同。
+     */
     private String resolveManagerStatusText(String mgrStatus,
                                             int mgrOrderCount,
                                             int mgrTargetCount,
@@ -335,6 +371,9 @@ public class AppMineServiceImpl implements AppMineService {
         return "未开始";
     }
 
+    /**
+     * 卡片操作文案跟随经理状态变化：未达标、可申请、处理中、已生效分别对应不同动作。
+     */
     private String resolveManagerActionText(String mgrStatus, int mgrOrderCount, int mgrTargetCount) {
         if ("effective".equals(mgrStatus)) {
             return "查看";
@@ -382,6 +421,9 @@ public class AppMineServiceImpl implements AppMineService {
         return "¥" + format.format(yuan);
     }
 
+    /**
+     * “我的”页面内部使用的车辆上下文快照，避免在多个卡片之间传递零散字段。
+     */
     private static class VehicleContext {
         private final CarOrder order;
         private final CarOrderInfo orderInfo;

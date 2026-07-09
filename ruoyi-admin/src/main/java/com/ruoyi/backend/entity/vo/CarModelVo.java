@@ -48,11 +48,10 @@ public class CarModelVo {
     @Schema(description = "配置版本数量", example = "3")
     private Integer variantCount;
 
-    @Schema(description = "最低价格口径的月供，单位分", example = "328000")
-    private Long minMonthlyPaymentCents;
-
     @Schema(description = "卡片展示版本 ID", example = "10")
     private Long displayVariantId;
+    @Schema(description = "当前列表项对应的配置版本 ID", example = "10")
+    private Long variantId;
 
     @Schema(description = "卡片展示版本名称", example = "智驾 Pro 版")
     private String displayVariantName;
@@ -69,18 +68,6 @@ public class CarModelVo {
     @Schema(description = "卡片展示版本价格，单位分", example = "18980000")
     private Long displayPriceCents;
 
-    @Schema(description = "卡片展示版本月供，单位分", example = "328000")
-    private Long displayMonthlyPaymentCents;
-
-    @Schema(description = "价格展示文案", example = "18.98万起")
-    private String priceText;
-
-    @Schema(description = "月供展示文案", example = "月付3280")
-    private String monthlyPaymentText;
-
-    @Schema(description = "车型状态展示文案", example = "新车")
-    private String statusText;
-
-    @Schema(description = "卡片规格摘要", example = "620km · 后驱 · 智驾 Pro 版")
-    private String specSummary;
+    @Schema(description = "月供")
+    private Long monthlyPayment;
 }

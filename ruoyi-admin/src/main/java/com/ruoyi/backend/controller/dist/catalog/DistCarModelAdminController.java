@@ -158,7 +158,7 @@ public class DistCarModelAdminController {
         if (status == null) {
             return null;
         }
-        CarStatus value = CarStatus.getByCode(status);
+        CarStatus value = EnumUtils.getByCode(CarStatus.class,status);
         if (value == null) {
             throw new ServiceException("车源状态不合法");
         }

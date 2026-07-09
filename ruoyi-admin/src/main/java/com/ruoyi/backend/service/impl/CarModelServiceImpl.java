@@ -19,6 +19,7 @@ import com.ruoyi.backend.mapper.CarModelMapper;
 import com.ruoyi.backend.service.ICarModelService;
 import com.ruoyi.backend.service.ICarVariantService;
 import com.ruoyi.backend.service.PriceCalculateService;
+import com.ruoyi.backend.utils.EnumUtils;
 import com.ruoyi.common.exception.ServiceException;
 import com.ruoyi.common.utils.SecurityUtils;
 import lombok.RequiredArgsConstructor;
@@ -77,14 +78,21 @@ public class CarModelServiceImpl extends ServiceImpl<CarModelMapper, CarModel> i
 
     @Override
     public List<CarModelVo> getList(Integer statusCode) {
-        List<CarModelVo> list = baseMapper.getList(statusCode);
-        if (CollectionUtils.isEmpty(list)) {
-            return Collections.emptyList();
+        CarStatus carStatus = null;
+        if (statusCode!= null) {
+            carStatus = EnumUtils.getByCode(CarStatus.class, statusCode);
         }
-        for (CarModelVo carModelVo : list) {
-            fillCardDisplayFields(carModelVo);
-        }
-        return list;
+        List<CarModelVo> list = baseMapper.getList(carStatus == null ? null : carStatus.getCode());
+        list = list.stream().peek(model -> {
+            if (model.getVariantId() == null) {
+                model.setVariantId(model.getDisplayVariantId());
+            }
+            Long priceCents = model.getDisplayPriceCents() != null ? model.getDisplayPriceCents() : model.getMinPriceCents();
+            if (priceCents != null) {
+                model.setMonthlyPayment(priceCalculateService.getMinMonthlyPaymentCents(priceCents));
+            }
+        }).collect(Collectors.toList());
+        return CollectionUtils.isEmpty(list) ? Collections.emptyList() : list;
     }
 
     @Override
@@ -94,19 +102,16 @@ public class CarModelServiceImpl extends ServiceImpl<CarModelMapper, CarModel> i
         Page<CarModel> page = new Page<>(pageNum, pageSize);
 
         LambdaQueryWrapper<CarModel> queryWrapper = new LambdaQueryWrapper<>();
-        queryWrapper.and(org.springframework.util.StringUtils.hasText(queryDTO.getKeyword()), wrapper ->
+        queryWrapper.and(StringUtils.hasText(queryDTO.getKeyword()), wrapper ->
             wrapper.like(CarModel::getName, queryDTO.getKeyword())
                 .or()
                 .like(CarModel::getCode, queryDTO.getKeyword()));
-        queryWrapper.like(org.springframework.util.StringUtils.hasText(queryDTO.getBrand()),
-            CarModel::getBrand, queryDTO.getBrand());
+        queryWrapper.like(StringUtils.hasText(queryDTO.getBrand()), CarModel::getBrand, queryDTO.getBrand());
         queryWrapper.eq(queryDTO.getStatusCode() != null, CarModel::getStatus,
-            queryDTO.getStatusCode() != null ? CarStatus.getByCode(queryDTO.getStatusCode()) : null);
-        queryWrapper.eq(org.springframework.util.StringUtils.hasText(queryDTO.getCategoryName()),
+            queryDTO.getStatusCode() != null ? EnumUtils.getByCode(CarStatus.class, queryDTO.getStatusCode()) : null);
+        queryWrapper.eq(StringUtils.hasText(queryDTO.getCategoryName()),
             CarModel::getCategory,
-            org.springframework.util.StringUtils.hasText(queryDTO.getCategoryName())
-                ? CarCategory.getByName(queryDTO.getCategoryName())
-                : null);
+            StringUtils.hasText(queryDTO.getCategoryName()) ? CarCategory.getByName(queryDTO.getCategoryName()) : null);
         queryWrapper.eq(queryDTO.getIsActive() != null, CarModel::getIsActive, queryDTO.getIsActive());
         queryWrapper.orderByAsc(CarModel::getSortOrder).orderByDesc(CarModel::getCreateTime);
 
@@ -211,10 +216,10 @@ public class CarModelServiceImpl extends ServiceImpl<CarModelMapper, CarModel> i
 
     private void validateCarModel(CarModel carModel) {
         Long currentId = carModel.getId() == null ? -1L : carModel.getId();
-        if (!org.springframework.util.StringUtils.hasText(carModel.getCode())) {
+        if (!StringUtils.hasText(carModel.getCode())) {
             throw new ServiceException("车型编码不能为空");
         }
-        if (!org.springframework.util.StringUtils.hasText(carModel.getName())) {
+        if (!StringUtils.hasText(carModel.getName())) {
             throw new ServiceException("车型名称不能为空");
         }
         if (carModel.getCategory() == null) {
@@ -288,38 +293,8 @@ public class CarModelServiceImpl extends ServiceImpl<CarModelMapper, CarModel> i
 
         CarStatus status = carModelVo.getStatus();
         if (status != null) {
-            carModelVo.setStatusText(status.getName());
+            carModelVo.setStatusText(status.getMessage());
         }
-        carModelVo.setSpecSummary(buildSpecSummary(
-            carModelVo.getDisplayRangeKm(),
-            carModelVo.getDisplayDriveType(),
-            carModelVo.getDisplayVariantName()));
-    }
-
-    private void fillCardDisplayFields(CarModelVo carModelVo) {
-        if (carModelVo.getMinPriceCents() != null) {
-            carModelVo.setMinMonthlyPaymentCents(
-                priceCalculateService.getMinMonthlyPaymentCents(carModelVo.getMinPriceCents()));
-            carModelVo.setPriceText(CalculatePriceVo.toWan(carModelVo.getMinPriceCents()) + "万起");
-        }
-
-        if (carModelVo.getDisplayPriceCents() != null) {
-            carModelVo.setDisplayMonthlyPaymentCents(
-                priceCalculateService.getMinMonthlyPaymentCents(carModelVo.getDisplayPriceCents()));
-        }
-
-        Long monthlyPaymentCents = carModelVo.getDisplayMonthlyPaymentCents() != null
-            ? carModelVo.getDisplayMonthlyPaymentCents()
-            : carModelVo.getMinMonthlyPaymentCents();
-        if (monthlyPaymentCents != null) {
-            carModelVo.setMonthlyPaymentText("月付" + formatMonthlyPayment(monthlyPaymentCents));
-        }
-
-        CarStatus status = carModelVo.getStatus();
-        if (status != null) {
-            carModelVo.setStatusText(status.getName());
-        }
-
         carModelVo.setSpecSummary(buildSpecSummary(
             carModelVo.getDisplayRangeKm(),
             carModelVo.getDisplayDriveType(),

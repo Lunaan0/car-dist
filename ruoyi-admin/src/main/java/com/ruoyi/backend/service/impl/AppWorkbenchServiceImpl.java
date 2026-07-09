@@ -73,6 +73,9 @@ public class AppWorkbenchServiceImpl implements AppWorkbenchService {
     private final IDistRescueOrderService distRescueOrderService;
     private final IDistUserReminderSettingService distUserReminderSettingService;
 
+    /**
+     * 聚合多个订单域和推荐域数据，组装出工作台首页需要的概览、提醒、快捷入口和动态流。
+     */
     @Override
     public AppWorkbenchVO getWorkbench(Long distUserId) {
         DistUser currentUser = distUserService.getById(distUserId);
@@ -84,6 +87,7 @@ public class AppWorkbenchServiceImpl implements AppWorkbenchService {
         Date dayStart = toDate(now.toLocalDate().atStartOfDay());
         Date nextDayStart = toDate(now.toLocalDate().plusDays(1).atStartOfDay());
 
+        // 这些待办指标分散在不同业务域里，先统一取齐，再拼成首页概览。
         int pendingLeadCount = countPendingLeads(distUserId);
         int pendingCarOrderCount = countPendingCarOrders(distUserId);
         int pendingAccessoryOrderCount = countPendingAccessoryOrders(distUserId);
@@ -97,6 +101,7 @@ public class AppWorkbenchServiceImpl implements AppWorkbenchService {
         ReminderContext reminderContext = buildReminderContext(distUserId);
         List<AppWorkbenchVO.ReminderCardVO> reminderCards = buildReminderCards(reminderContext);
 
+        // 首页返回的是一个一次性读模型，尽量把前端需要的汇总值都在这里提前算好。
         return AppWorkbenchVO.builder()
             .refreshTime(now)
             .overview(AppWorkbenchVO.OverviewVO.builder()
@@ -140,9 +145,13 @@ public class AppWorkbenchServiceImpl implements AppWorkbenchService {
         return Math.toIntExact(distRescueOrderService.countPendingByUserId(distUserId));
     }
 
+    /**
+     * 统计今日业绩：覆盖购车、精品、保养和救援订单，并按各域自己的取消规则剔除无效金额。
+     */
     private Long calculateTodayPerformanceCents(Long distUserId, Date dayStart, Date nextDayStart) {
         long totalCents = 0L;
 
+        // 购车订单金额本身就是分，直接累加即可。
         List<CarOrder> todayCarOrders = carOrderService.list(new LambdaQueryWrapper<CarOrder>()
             .eq(CarOrder::getReferrerUserId, distUserId)
             .ne(CarOrder::getOrderStatus, CarOrderStatus.CANCELED)
@@ -152,6 +161,7 @@ public class AppWorkbenchServiceImpl implements AppWorkbenchService {
             totalCents += order.getTotalAmount() != null ? order.getTotalAmount() : 0L;
         }
 
+        // 其余订单域金额字段是元，统一复用公共 helper 转成分并过滤取消状态。
         List<DistAccessoryOrder> todayAccessoryOrders = distAccessoryOrderService.list(new LambdaQueryWrapper<DistAccessoryOrder>()
             .eq(DistAccessoryOrder::getUserId, distUserId)
             .ge(DistAccessoryOrder::getCreateTime, dayStart)
@@ -178,11 +188,15 @@ public class AppWorkbenchServiceImpl implements AppWorkbenchService {
         return totalCents;
     }
 
+    /**
+     * 读取用户提醒阈值，并扫描其跟进中的车辆订单，统计即将触发的月供、保养和保险提醒。
+     */
     private ReminderContext buildReminderContext(Long distUserId) {
         DistUserReminderSetting setting = distUserReminderSettingService.getOne(new LambdaQueryWrapper<DistUserReminderSetting>()
             .eq(DistUserReminderSetting::getUserId, distUserId)
             .last("limit 1"));
 
+        // 用户没配过提醒时也要有默认值，避免首页提醒卡完全失效。
         int monthlyDaysBefore = positiveOrDefault(setting != null ? setting.getMonthlyPaymentDaysBefore() : null, DEFAULT_MONTHLY_PAYMENT_DAYS);
         int maintenanceKmBefore = positiveOrDefault(setting != null ? setting.getMaintenanceKmBefore() : null, DEFAULT_MAINTENANCE_KM);
         int insuranceDaysBefore = positiveOrDefault(setting != null ? setting.getInsuranceDaysBefore() : null, DEFAULT_INSURANCE_DAYS);
@@ -199,6 +213,7 @@ public class AppWorkbenchServiceImpl implements AppWorkbenchService {
         int monthlyPaymentCount = 0;
         int maintenanceCount = 0;
         int insuranceCount = 0;
+        // 三类提醒共用同一批订单明细，一次扫描把所有计数都算出来。
         for (CarOrderInfo orderInfo : safeList(orderInfos)) {
             if (isMonthlyPaymentDueSoon(orderInfo, today, monthlyDaysBefore)) {
                 monthlyPaymentCount++;
@@ -269,6 +284,9 @@ public class AppWorkbenchServiceImpl implements AppWorkbenchService {
         return items;
     }
 
+    /**
+     * 构造工作台固定快捷入口，只动态替换角标数量，保证首页入口布局稳定。
+     */
     private List<AppWorkbenchVO.ShortcutVO> buildShortcuts(int pendingLeadCount,
                                                            int pendingCarOrderCount,
                                                            int pendingAccessoryOrderCount,
@@ -301,8 +319,12 @@ public class AppWorkbenchServiceImpl implements AppWorkbenchService {
         return shortcuts;
     }
 
+    /**
+     * 汇总不同业务域的最近动态，按时间倒序合并后截断到工作台展示上限。
+     */
     private List<AppWorkbenchVO.ActivityVO> buildLatestActivities(Long distUserId) {
         List<AppWorkbenchVO.ActivityVO> activities = new ArrayList<>();
+        // 每个业务域先各自产出统一结构的动态卡片，最后再做全局排序。
         activities.addAll(buildReferralActivities(distUserId));
         activities.addAll(buildCarOrderActivities(distUserId));
         activities.addAll(buildAccessoryActivities(distUserId));
@@ -311,6 +333,7 @@ public class AppWorkbenchServiceImpl implements AppWorkbenchService {
 
         activities.sort(Comparator.comparing(AppWorkbenchVO.ActivityVO::getActionTime,
             Comparator.nullsLast(Comparator.reverseOrder())));
+        // 截断放在最后，确保不同来源的动态都能公平参与排序。
         if (activities.size() <= LATEST_ACTIVITY_LIMIT) {
             return activities;
         }
@@ -338,6 +361,9 @@ public class AppWorkbenchServiceImpl implements AppWorkbenchService {
         });
     }
 
+    /**
+     * 加载最近购车订单及其详情，动态卡片既能展示状态，也能带上客户上下文信息。
+     */
     private List<AppWorkbenchVO.ActivityVO> buildCarOrderActivities(Long distUserId) {
         List<CarOrder> orders = carOrderService.list(new LambdaQueryWrapper<CarOrder>()
             .eq(CarOrder::getReferrerUserId, distUserId)
@@ -347,6 +373,7 @@ public class AppWorkbenchServiceImpl implements AppWorkbenchService {
             return Collections.emptyList();
         }
 
+        // 先批量捞出订单详情，避免组装每张动态卡时再逐条查一次详情表。
         Set<Long> orderIds = orders.stream().map(CarOrder::getId).filter(Objects::nonNull).collect(Collectors.toCollection(LinkedHashSet::new));
         Map<Long, CarOrderInfo> orderInfoMap = new HashMap<>();
         if (!orderIds.isEmpty()) {
@@ -530,10 +557,14 @@ public class AppWorkbenchServiceImpl implements AppWorkbenchService {
         return value != null ? value : 0;
     }
 
+    /**
+     * 通用金额汇总工具：不同订单域只要提供取消判断和金额提取方式，就能复用同一套累计逻辑。
+     */
     private <T> long sumValidOrderAmountCents(List<T> orders, Predicate<T> cancelledPredicate,
                                               Function<T, BigDecimal> amountExtractor) {
         long totalCents = 0L;
         for (T order : safeList(orders)) {
+            // 取消单不计入业绩，直接跳过，剩下的金额统一转成分后累加。
             if (cancelledPredicate.test(order)) {
                 continue;
             }
@@ -595,6 +626,9 @@ public class AppWorkbenchServiceImpl implements AppWorkbenchService {
         return list != null ? list : Collections.emptyList();
     }
 
+    /**
+     * 把可空源列表映射成动态卡片列表，顺手兜住空集合判断，减少调用方重复样板代码。
+     */
     private <T> List<AppWorkbenchVO.ActivityVO> mapActivities(List<T> source,
                                                               Function<T, AppWorkbenchVO.ActivityVO> mapper) {
         if (source == null || source.isEmpty()) {
@@ -607,6 +641,9 @@ public class AppWorkbenchServiceImpl implements AppWorkbenchService {
         return activities;
     }
 
+    /**
+     * 提醒区域使用的不可变快照，避免阈值和统计数量在多处参数间来回传递。
+     */
     private static class ReminderContext {
         private final int monthlyPaymentDaysBefore;
         private final int maintenanceKmBefore;

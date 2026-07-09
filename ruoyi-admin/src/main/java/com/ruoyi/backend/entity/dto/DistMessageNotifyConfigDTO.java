@@ -30,6 +30,8 @@ public class DistMessageNotifyConfigDTO {
 
     private String configDescription;
 
+    private String noticeBarText;
+
     private Boolean aliyunConfigured;
 
     private List<String> aliyunTemplateScenes;

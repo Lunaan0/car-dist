@@ -45,6 +45,9 @@ public class DistContractSignRecordServiceImpl extends ServiceImpl<DistContractS
     private final IDistReferralRecordService distReferralRecordService;
     private final ICarOrderService carOrderService;
 
+    /**
+     * 签约中心首页按合同类型和签约状态排序，聚合出待签数量、已签数量和合同卡片列表。
+     */
     @Override
     public AppContractSignCenterVO getSignCenter(Long distUserId) {
         DistUser user = requireCurrentUser(distUserId);
@@ -71,12 +74,18 @@ public class DistContractSignRecordServiceImpl extends ServiceImpl<DistContractS
             .build();
     }
 
+    /**
+     * 合同详情只允许当前用户查看自己的签约记录。
+     */
     @Override
     public AppContractDetailVO getContractDetail(Long distUserId, Long recordId) {
         DistContractSignRecord record = requireAccessibleRecord(distUserId, recordId);
         return toDetailVo(record);
     }
 
+    /**
+     * 首次打开合同详情时记录查看时间，后续重复进入不覆盖原始查看时刻。
+     */
     @Override
     @Transactional(rollbackFor = Exception.class)
     public AppContractDetailVO markViewed(Long distUserId, Long recordId) {
@@ -88,6 +97,9 @@ public class DistContractSignRecordServiceImpl extends ServiceImpl<DistContractS
         return toDetailVo(record);
     }
 
+    /**
+     * 用户在小程序端确认签约后，除了更新合同状态，还要同步回各业务域摘要字段。
+     */
     @Override
     @Transactional(rollbackFor = Exception.class)
     public AppContractDetailVO confirmSigned(Long distUserId, Long recordId) {
@@ -96,6 +108,7 @@ public class DistContractSignRecordServiceImpl extends ServiceImpl<DistContractS
             throw new ServiceException("璇ュ悎鍚屽凡鍙栨秷锛屾棤娉曠‘璁ょ缃?");
         }
 
+        // 历史上如果已经带了签署时间，就沿用原值，避免二次确认把真实签约时刻覆盖掉。
         LocalDateTime signedAt = record.getSignedAt() != null ? record.getSignedAt() : LocalDateTime.now();
         if (record.getViewedAt() == null) {
             record.setViewedAt(signedAt);
@@ -110,10 +123,14 @@ public class DistContractSignRecordServiceImpl extends ServiceImpl<DistContractS
         }
         updateById(record);
 
+        // 合同签署只是入口动作，真正的业务状态还要同步到经理、门店或订单等摘要表。
         syncBusinessSummary(record);
         return toDetailVo(record);
     }
 
+    /**
+     * 校验当前用户存在，作为所有签约操作的统一前置条件。
+     */
     private DistUser requireCurrentUser(Long distUserId) {
         if (distUserId == null) {
             throw new ServiceException("鐢ㄦ埛鏈櫥褰?");
@@ -125,6 +142,9 @@ public class DistContractSignRecordServiceImpl extends ServiceImpl<DistContractS
         return user;
     }
 
+    /**
+     * 合同记录既要存在，也必须属于当前用户本人，防止跨账号查看或确认。
+     */
     private DistContractSignRecord requireAccessibleRecord(Long distUserId, Long recordId) {
         requireCurrentUser(distUserId);
         DistContractSignRecord record = getById(recordId);
@@ -137,6 +157,9 @@ public class DistContractSignRecordServiceImpl extends ServiceImpl<DistContractS
         return record;
     }
 
+    /**
+     * 签约中心按用户拉取全部记录，再由内存排序决定展示优先级。
+     */
     private List<DistContractSignRecord> listUserRecords(Long userId) {
         List<DistContractSignRecord> records = list(
             new LambdaQueryWrapper<DistContractSignRecord>()
@@ -145,6 +168,9 @@ public class DistContractSignRecordServiceImpl extends ServiceImpl<DistContractS
         return records != null ? records : new ArrayList<>();
     }
 
+    /**
+     * 合同展示优先级先看合同类型，再看待签/已签/已取消状态，最后按主键稳定排序。
+     */
     private Comparator<DistContractSignRecord> buildRecordComparator() {
         return Comparator
             .comparingInt((DistContractSignRecord record) -> getContractTypeOrder(record.getContractType()))
@@ -152,6 +178,9 @@ public class DistContractSignRecordServiceImpl extends ServiceImpl<DistContractS
             .thenComparing(DistContractSignRecord::getId, Comparator.nullsLast(Comparator.naturalOrder()));
     }
 
+    /**
+     * 卡片视图保留签约中心列表最关心的摘要信息。
+     */
     private AppContractSignCenterVO.ContractCardVO toCardVo(DistContractSignRecord record) {
         return AppContractSignCenterVO.ContractCardVO.builder()
             .id(record.getId())
@@ -173,6 +202,9 @@ public class DistContractSignRecordServiceImpl extends ServiceImpl<DistContractS
             .build();
     }
 
+    /**
+     * 详情视图输出完整签约快照，供小程序详情页直接渲染。
+     */
     private AppContractDetailVO toDetailVo(DistContractSignRecord record) {
         return AppContractDetailVO.builder()
             .id(record.getId())
@@ -204,6 +236,9 @@ public class DistContractSignRecordServiceImpl extends ServiceImpl<DistContractS
             .build();
     }
 
+    /**
+     * 不同合同类型对应不同业务域的回写动作，统一从这里分发。
+     */
     private void syncBusinessSummary(DistContractSignRecord record) {
         if (record.getContractType() == ContractType.MARKETING_MANAGER) {
             syncMarketingManagerSummary(record);
@@ -218,6 +253,9 @@ public class DistContractSignRecordServiceImpl extends ServiceImpl<DistContractS
         }
     }
 
+    /**
+     * 经理合同签署后，要把经理身份、生效状态和合同信息同步到用户角色表。
+     */
     private void syncMarketingManagerSummary(DistContractSignRecord record) {
         Long userId = record.getUserId();
         if (userId == null) {
@@ -239,6 +277,7 @@ public class DistContractSignRecordServiceImpl extends ServiceImpl<DistContractS
             role.setMgrEffectiveAt(record.getSignedAt());
         }
 
+        // 角色记录可能还不存在，因此这里要兼容新增和更新两种路径。
         if (distUserRoleService.getById(userId) == null) {
             distUserRoleService.save(role);
         } else {
@@ -246,6 +285,9 @@ public class DistContractSignRecordServiceImpl extends ServiceImpl<DistContractS
         }
     }
 
+    /**
+     * 门店合作合同签署后，门店表和门店推荐记录都要同步成已签约。
+     */
     private void syncStoreSummary(DistContractSignRecord record) {
         Long storeId = record.getBizId();
         if (storeId == null) {
@@ -262,6 +304,7 @@ public class DistContractSignRecordServiceImpl extends ServiceImpl<DistContractS
         store.setSignedTime(record.getSignedAt());
         distStoreService.updateById(store);
 
+        // 门店如果是通过推荐链路入驻的，还要把推荐记录里的签约状态一起补齐。
         if (store.getReferralRecordId() != null) {
             DistReferralRecord referralRecord = distReferralRecordService.getById(store.getReferralRecordId());
             if (referralRecord != null) {
@@ -272,6 +315,9 @@ public class DistContractSignRecordServiceImpl extends ServiceImpl<DistContractS
         }
     }
 
+    /**
+     * 购车合同目前只校验订单存在，后续若补充订单签署摘要可继续在这里扩展。
+     */
     private void syncCarOrderSummary(DistContractSignRecord record) {
         Long orderId = record.getBizId();
         if (orderId == null) {

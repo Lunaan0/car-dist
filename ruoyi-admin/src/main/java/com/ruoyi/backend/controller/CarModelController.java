@@ -4,8 +4,10 @@ import com.ruoyi.backend.entity.dto.CalculatePriceDto;
 import com.ruoyi.backend.entity.vo.CalculatePriceVo;
 import com.ruoyi.backend.entity.vo.CarModelDetailVo;
 import com.ruoyi.backend.entity.vo.CarModelVo;
+import com.ruoyi.backend.enums.CarStatus;
 import com.ruoyi.backend.service.ICarModelService;
 import com.ruoyi.backend.service.PriceCalculateService;
+import com.ruoyi.backend.utils.EnumUtils;
 import com.ruoyi.common.core.domain.Result;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
@@ -14,6 +16,7 @@ import org.springframework.web.bind.annotation.*;
 
 import java.util.Collections;
 import java.util.List;
+import java.util.Optional;
 
 /**
  * <p>

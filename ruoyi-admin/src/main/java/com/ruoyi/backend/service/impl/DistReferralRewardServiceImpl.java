@@ -72,6 +72,9 @@ public class DistReferralRewardServiceImpl extends ServiceImpl<DistReferralRewar
     private final IDistReferralIncomeDetailService distReferralIncomeDetailService;
     private final IDistReferralTeamTreeService distReferralTeamTreeService;
 
+    /**
+     * 组装车主推荐收益页，把奖励规则、最近推荐记录和分销身份状态统一拼成前端读模型。
+     */
     @Override
     public AppReferralIncomeVO getIncomeInfo(Long distUserId) {
         DistUser user = distUserService.getById(distUserId);
@@ -79,6 +82,7 @@ public class DistReferralRewardServiceImpl extends ServiceImpl<DistReferralRewar
             return null;
         }
 
+        // 收益页需要同时感知身份、奖励配置和推荐流水，三个来源缺一不可。
         DistUserRole userRole = distUserRoleService.getById(distUserId);
         DistReferralReward reward = getById(distUserId);
         List<DistReferralRecord> records = listReferralRecords(distUserId);
@@ -95,6 +99,9 @@ public class DistReferralRewardServiceImpl extends ServiceImpl<DistReferralRewar
             .build();
     }
 
+    /**
+     * 组装经理晋升页，核心信息来自团队结构、当前达标进度和本月经理奖励收入。
+     */
     @Override
     public AppReferralManagerVO getManagerInfo(Long distUserId) {
         DistUser currentUser = distUserService.getById(distUserId);
@@ -106,6 +113,7 @@ public class DistReferralRewardServiceImpl extends ServiceImpl<DistReferralRewar
         DistReferralReward reward = getById(distUserId);
         TeamContext teamContext = buildTeamContext(distUserId);
 
+        // 经理页的达标、签约和生效状态分散在角色记录里，这里先统一折算成页面所需布尔量。
         long managerBonusCents = valueOrDefault(reward != null ? reward.getManagerBonusCents() : null, DEFAULT_MANAGER_BONUS_CENTS);
         int mgrOrderCount = currentRole != null && currentRole.getMgrOrderCount() != null ? currentRole.getMgrOrderCount() : 0;
         int mgrTargetCount = currentRole != null && currentRole.getMgrTargetCount() != null
@@ -167,9 +175,13 @@ public class DistReferralRewardServiceImpl extends ServiceImpl<DistReferralRewar
         );
     }
 
+    /**
+     * 计算里程碑进度：优先使用已落库计数，缺失时回退到实时推荐记录，兼容初始化不完整的数据。
+     */
     private AppReferralIncomeVO.MilestoneProgressVO buildMilestoneProgress(DistReferralReward reward,
                                                                            List<DistReferralRecord> records,
                                                                            RewardRule rule) {
+        // 历史数据里可能还没把统计结果写回奖励表，所以这里保留“库值优先，实时兜底”的双轨策略。
         int currentCount = firstNonNull(reward != null ? reward.getCarDeliveredCnt() : null, countDeliveredCars(records));
         int targetCount = rule.milestoneTarget;
         int progressPercent = targetCount <= 0 ? 0 : Math.min(100, currentCount * 100 / targetCount);
@@ -223,6 +235,9 @@ public class DistReferralRewardServiceImpl extends ServiceImpl<DistReferralRewar
             .collect(Collectors.toList());
     }
 
+    /**
+     * 把推荐购车和推荐门店两类记录统一成同一种卡片结构，并按记录所处阶段展示对应奖励文案。
+     */
     private AppReferralIncomeVO.ReferralRecordVO buildReferralRecord(DistReferralRecord record, RewardRule rule) {
         String status = resolveRecordStatus(record);
         boolean storeRecord = REFERRAL_TYPE_STORE.equals(record.getReferralType());
@@ -230,6 +245,7 @@ public class DistReferralRewardServiceImpl extends ServiceImpl<DistReferralRewar
         long deliveryBonus = valueOrDefault(record.getDeliveryBonusCents(), rule.deliverySupplement);
         long storeBonus = valueOrDefault(record.getTotalBonusCents(), rule.storeReferralBonus);
         String targetName = storeRecord ? record.getStoreName() : record.getCarModelName();
+        // 门店推荐和购车推荐奖励结构不同，这里先分流，再映射成统一字段，前端就不用再做分支判断。
         return AppReferralIncomeVO.ReferralRecordVO.builder()
             .id(record.getId())
             .referralType(record.getReferralType())
@@ -286,6 +302,9 @@ public class DistReferralRewardServiceImpl extends ServiceImpl<DistReferralRewar
             .count();
     }
 
+    /**
+     * 把历史状态字段和奖励发放标记折算成一套前端可直接消费的推荐状态枚举。
+     */
     private String resolveRecordStatus(DistReferralRecord record) {
         if (STATUS_CANCELLED.equals(record.getStatus())) {
             return STATUS_CANCELLED;
@@ -426,6 +445,9 @@ public class DistReferralRewardServiceImpl extends ServiceImpl<DistReferralRewar
             .build();
     }
 
+    /**
+     * 计算直属成员的分支奖励预估，同时遵守“平级经理截流”规则，遇到已生效经理分支就停止累计。
+     */
     private List<AppReferralManagerVO.TeamMemberVO> buildTeamMemberList(TeamContext teamContext, long managerBonusCents) {
         if (teamContext.directMembers.isEmpty()) {
             return Collections.emptyList();
@@ -437,6 +459,7 @@ public class DistReferralRewardServiceImpl extends ServiceImpl<DistReferralRewar
         for (DistUser member : teamContext.directMembers) {
             DistUserRole memberRole = teamContext.roleMap.get(member.getId());
             boolean selfPeerManagerStop = isEffectiveManager(memberRole);
+            // 直属成员自己一旦已经是生效经理，这条分支就不能继续给上级累计团队奖励。
             int subTeamCount = countDescendants(member.getId(), teamContext.childrenMap, descendantCountCache);
             int branchRewardCount = selfPeerManagerStop ? 0
                 : countEligibleBranchMembers(member.getId(), teamContext.childrenMap, teamContext.roleMap, branchRewardCountCache);
@@ -471,8 +494,12 @@ public class DistReferralRewardServiceImpl extends ServiceImpl<DistReferralRewar
             .build();
     }
 
+    /**
+     * 构建团队上下文快照，集中缓存子树成员、父子关系、角色记录和树表统计结果，供多个卡片复用。
+     */
     private TeamContext buildTeamContext(Long distUserId) {
         List<DistUser> subtreeUsers = listSubtreeUsersByReferrer(distUserId);
+        // 先把子树成员整理成多种索引结构，后面算直属成员、下级数量和奖励都能直接复用。
         Map<Long, DistUser> userMap = subtreeUsers.stream()
             .collect(Collectors.toMap(DistUser::getId, user -> user, (left, right) -> left, LinkedHashMap::new));
         Map<Long, List<DistUser>> childrenMap = subtreeUsers.stream()
@@ -488,6 +515,7 @@ public class DistReferralRewardServiceImpl extends ServiceImpl<DistReferralRewar
                 .collect(Collectors.toMap(DistUserRole::getUserId, role -> role, (left, right) -> left));
         }
 
+        // 团队树表是额外的统计来源，存在时优先复用，避免重新推导总人数等指标。
         List<DistReferralTeamTree> teamTreeList = distReferralTeamTreeService.list(
             new LambdaQueryWrapper<DistReferralTeamTree>()
                 .eq(DistReferralTeamTree::getAncestorUserId, distUserId)
@@ -496,6 +524,9 @@ public class DistReferralRewardServiceImpl extends ServiceImpl<DistReferralRewar
         return new TeamContext(userMap, childrenMap, directMembers, roleMap, teamTreeList != null ? teamTreeList : Collections.emptyList());
     }
 
+    /**
+     * 以广度优先方式遍历推荐树，保证所有后代成员只收集一次，也便于分层批量查询。
+     */
     private List<DistUser> listSubtreeUsersByReferrer(Long rootUserId) {
         List<DistUser> result = new ArrayList<>();
         Set<Long> visited = new HashSet<>();
@@ -505,6 +536,7 @@ public class DistReferralRewardServiceImpl extends ServiceImpl<DistReferralRewar
         queue.add(rootUserId);
         while (!queue.isEmpty()) {
             List<Long> currentLevel = new ArrayList<>();
+            // 一次性取出当前层所有节点，后面可以用 in 查询批量拉下一层。
             while (!queue.isEmpty()) {
                 currentLevel.add(queue.poll());
             }
@@ -517,6 +549,7 @@ public class DistReferralRewardServiceImpl extends ServiceImpl<DistReferralRewar
             }
 
             for (DistUser child : children) {
+                // visited 用来防御脏数据导致的重复边或环路，保证每个成员只入队一次。
                 if (child.getId() == null || !visited.add(child.getId())) {
                     continue;
                 }
@@ -544,6 +577,9 @@ public class DistReferralRewardServiceImpl extends ServiceImpl<DistReferralRewar
         return directMembers.size();
     }
 
+    /**
+     * 汇总本月经理奖励收入，并按“可用时间 / 结算时间 / 创建时间”的不同口径判断是否归属本月。
+     */
     private long calculateMonthlyManagerBonus(Long distUserId) {
         List<DistReferralIncomeDetail> details = distReferralIncomeDetailService.list(
             new LambdaQueryWrapper<DistReferralIncomeDetail>()
@@ -559,6 +595,7 @@ public class DistReferralRewardServiceImpl extends ServiceImpl<DistReferralRewar
         LocalDateTime nextMonthStart = monthStart.plusMonths(1);
         long total = 0L;
         for (DistReferralIncomeDetail detail : details) {
+            // 同一类奖励在不同状态下生效时间不同，所以要交给统一方法按状态挑时间字段。
             if (isInCurrentMonth(detail, monthStart, nextMonthStart)) {
                 total += valueOrDefault(detail.getAmountCents(), 0L);
             }
@@ -602,6 +639,9 @@ public class DistReferralRewardServiceImpl extends ServiceImpl<DistReferralRewar
         return count;
     }
 
+    /**
+     * 递归统计某条分支内还能贡献团队奖励的人数，一旦遇到生效经理就立即截断该分支。
+     */
     private int countEligibleBranchMembers(Long userId,
                                            Map<Long, List<DistUser>> childrenMap,
                                            Map<Long, DistUserRole> roleMap,
@@ -610,6 +650,7 @@ public class DistReferralRewardServiceImpl extends ServiceImpl<DistReferralRewar
         if (cached != null) {
             return cached;
         }
+        // 命中平级经理截流点后，这个节点及其后代都不再归当前上级计奖。
         if (isEffectiveManager(roleMap.get(userId))) {
             cache.put(userId, 0);
             return 0;
@@ -623,6 +664,9 @@ public class DistReferralRewardServiceImpl extends ServiceImpl<DistReferralRewar
         return count;
     }
 
+    /**
+     * 兼容多种历史字段，只要任一标记表明经理已生效，就视为当前成员已经完成经理生效。
+     */
     private boolean isEffectiveManager(DistUserRole role) {
         return role != null
             && ((Boolean.TRUE.equals(role.getIsMarketingMgr()) && MANAGER_STATUS_EFFECTIVE.equals(role.getMgrStatus()))
@@ -720,6 +764,9 @@ public class DistReferralRewardServiceImpl extends ServiceImpl<DistReferralRewar
         return "+" + formatYuanPlain(cents);
     }
 
+    /**
+     * 奖励规则快照：当奖励表未写入覆盖值时，自动回退到系统默认规则。
+     */
     private static class RewardRule {
         private final long singleTotalCents;
         private final long orderPayCents;
@@ -758,6 +805,9 @@ public class DistReferralRewardServiceImpl extends ServiceImpl<DistReferralRewar
         }
     }
 
+    /**
+     * 经理页多个模块共享的团队图谱快照，避免重复查树、查角色、查统计。
+     */
     private static class TeamContext {
         private final Map<Long, DistUser> userMap;
         private final Map<Long, List<DistUser>> childrenMap;

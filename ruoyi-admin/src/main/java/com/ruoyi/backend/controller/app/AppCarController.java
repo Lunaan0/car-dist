@@ -43,8 +43,7 @@ public class AppCarController {
     public Result<List<CarModelVo>> getList(
             @Parameter(description = "车型状态编码，非必填", example = "0")
             @RequestParam(required = false) Integer statusCode) {
-        List<CarModelVo> list = carModelService.getList(statusCode);
-        return Result.success(list);
+        return Result.success(carModelService.getList(statusCode));
     }
 
     @Operation(summary = "查询车型详情", description = "根据车型 ID 查询车型详情、默认配置和配置版本列表。")

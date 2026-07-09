@@ -75,6 +75,9 @@ public class DistUserServiceImpl extends ServiceImpl<DistUserMapper, DistUser> i
     private final DistPermissionRuntimeService distPermissionRuntimeService;
     private final ObjectMapper objectMapper;
 
+    /**
+     * 将运行时权限范围和组织树节点筛选组合起来，确保管理列表不会越权看到其他组织成员。
+     */
     @Override
     public IPage<DistUserManageVO> listManagePage(DistUserManageQueryDTO query) {
         Page<DistUserManageVO> page = new Page<>(
@@ -104,6 +107,9 @@ public class DistUserServiceImpl extends ServiceImpl<DistUserMapper, DistUser> i
         );
     }
 
+    /**
+     * 所有看板统计都基于当前可见成员集合计算，保证与管理列表使用同一套可见范围。
+     */
     @Override
     public DistUserDashboardVO getDashboard() {
         List<DistUser> users = listManagedUsers(true);
@@ -120,6 +126,9 @@ public class DistUserServiceImpl extends ServiceImpl<DistUserMapper, DistUser> i
         return dashboard;
     }
 
+    /**
+     * 把平铺的成员数据重新拼成树结构，供前端直接渲染当前组织层级。
+     */
     @Override
     public List<DistUserTreeNodeVO> getOrganizationTree() {
         List<DistUser> users = listManagedUsers(true);
@@ -237,6 +246,9 @@ public class DistUserServiceImpl extends ServiceImpl<DistUserMapper, DistUser> i
             "新增组织账号：" + buildOptionLabel(distUser), dto.getRemark());
     }
 
+    /**
+     * 重新应用可编辑字段并校验组织关系；如果层级、上级或门店发生变化，还会记录调动时间。
+     */
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void editDistUser(DistUserManageSaveDTO dto) {
@@ -294,6 +306,9 @@ public class DistUserServiceImpl extends ServiceImpl<DistUserMapper, DistUser> i
             "上级绑定调整为" + resolveParentLabel(distUser.getParentId()), dto.getRemark());
     }
 
+    /**
+     * 调整单个成员的区域信息，并在需要时把同一套区域配置级联同步到下级成员。
+     */
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void updateRegion(DistUserRegionUpdateDTO dto) {
@@ -309,6 +324,7 @@ public class DistUserServiceImpl extends ServiceImpl<DistUserMapper, DistUser> i
             buildRegionSummary(before, distUser), dto.getRemark());
 
         if (Boolean.TRUE.equals(dto.getCascadeToChildren())) {
+            // 级联同步时，直接取当前节点全部后代成员，统一覆盖区域字段。
             List<DistUser> children = list(
                 new LambdaQueryWrapper<DistUser>()
                     .in(DistUser::getId, loadDescendantIds(dto.getId()))
@@ -317,7 +333,6 @@ public class DistUserServiceImpl extends ServiceImpl<DistUserMapper, DistUser> i
             if (!children.isEmpty()) {
                 Date now = new Date();
                 for (DistUser child : children) {
-                    DistUser childBefore = copyUser(child);
                     applyRegion(child, dto.getProvinceName(), dto.getCityName(), dto.getDistrictName());
                     child.setUpdateBy(SecurityUtils.getUsername());
                     child.setUpdateTime(now);
@@ -366,6 +381,9 @@ public class DistUserServiceImpl extends ServiceImpl<DistUserMapper, DistUser> i
             "权限版本重置为 V" + distUser.getPermissionVersion(), dto.getRemark());
     }
 
+    /**
+     * 删除前强制检查是否仍有下级成员，避免批量删除后留下断裂的组织树分支。
+     */
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void removeDistUser(Long[] ids) {
@@ -450,6 +468,9 @@ public class DistUserServiceImpl extends ServiceImpl<DistUserMapper, DistUser> i
             .count();
     }
 
+    /**
+     * 组织管理类查询统一从这里取数：排除车主账号，并自动套用当前操作者的可见范围。
+     */
     private List<DistUser> listManagedUsers(boolean includeSelf) {
         LambdaQueryWrapper<DistUser> wrapper = new LambdaQueryWrapper<DistUser>()
             .ne(DistUser::getLevel, DistUserLevel.OWNER)
@@ -466,6 +487,9 @@ public class DistUserServiceImpl extends ServiceImpl<DistUserMapper, DistUser> i
         return list(wrapper);
     }
 
+    /**
+     * 将保存 DTO 映射回可变实体，并统一触发层级、门店、权限角色等完整校验链路。
+     */
     private void applySaveDto(DistUser distUser, DistUserManageSaveDTO dto) {
         DistUserRoleType roleType = EnumUtils.getByCode(DistUserRoleType.class, dto.getRoleType());
         DistUserLevel level = EnumUtils.getByCode(DistUserLevel.class, dto.getLevel());
@@ -473,6 +497,7 @@ public class DistUserServiceImpl extends ServiceImpl<DistUserMapper, DistUser> i
         validateRoleLevel(roleType, level);
         validateJobStatus(dto.getJobStatus());
 
+        // 先把 DTO 的基础字段全部映射回实体，后面再统一处理门店继承和组织校验。
         distUser.setUsername(normalizeText(dto.getUsername()));
         distUser.setRealName(normalizeText(dto.getRealName()));
         distUser.setIdCardNo(normalizeText(dto.getIdCardNo()));
@@ -495,10 +520,14 @@ public class DistUserServiceImpl extends ServiceImpl<DistUserMapper, DistUser> i
         distUser.setJobStatus(normalizeText(dto.getJobStatus()));
         distUser.setRemark(normalizeText(dto.getRemark()));
 
+        // 门店、区域和上级关系会互相影响，所以放到字段映射完成后再集中修正和校验。
         normalizeStoreBinding(distUser);
         validateUserForManagement(distUser, distUser.getId());
     }
 
+    /**
+     * 按组织层级修正门店和区域绑定，尤其处理业务员继承上级门店信息的常见场景。
+     */
     private void normalizeStoreBinding(DistUser distUser) {
         if (distUser.getLevel() == DistUserLevel.ADMIN
             || distUser.getLevel() == DistUserLevel.PROVINCE_AGENT
@@ -511,6 +540,7 @@ public class DistUserServiceImpl extends ServiceImpl<DistUserMapper, DistUser> i
             DistUser parent = getById(distUser.getParentId());
             if (parent != null && parent.getLevel() == DistUserLevel.STORE) {
                 if (distUser.getStoreId() == null) {
+                    // 业务员没有显式指定门店时，默认继承上级门店账号的门店绑定。
                     distUser.setStoreId(parent.getStoreId());
                 }
                 inheritRegion(distUser, parent);
@@ -524,6 +554,9 @@ public class DistUserServiceImpl extends ServiceImpl<DistUserMapper, DistUser> i
         }
     }
 
+    /**
+     * 把组织管理专用校验集中在这里，保证新增、编辑、重绑上级三条链路遵循同一套规则。
+     */
     private void validateUserForManagement(DistUser distUser, Long currentUserId) {
         validateManagedLevel(distUser.getLevel());
         validateRoleLevel(distUser.getRoleType(), distUser.getLevel());
@@ -561,6 +594,9 @@ public class DistUserServiceImpl extends ServiceImpl<DistUserMapper, DistUser> i
         }
     }
 
+    /**
+     * 校验上级节点必须存在、层级必须刚好高一层，并阻止把成员挂到自己的下级形成环。
+     */
     private void validateParent(DistUser distUser, Long currentUserId) {
         if (distUser.getLevel() == DistUserLevel.ADMIN) {
             if (distUser.getParentId() != null) {
@@ -568,6 +604,7 @@ public class DistUserServiceImpl extends ServiceImpl<DistUserMapper, DistUser> i
             }
             return;
         }
+        // 除总部外，其余组织账号都必须挂到紧邻上一层的父节点上。
         if (distUser.getParentId() == null) {
             throw new ServiceException("当前层级必须绑定上级");
         }
@@ -584,11 +621,15 @@ public class DistUserServiceImpl extends ServiceImpl<DistUserMapper, DistUser> i
         if (!Objects.equals(parent.getLevel().getCode(), expectedParentLevel)) {
             throw new ServiceException("上级层级不匹配，应绑定到上一层组织");
         }
+        // 编辑已有成员时，还要防止把父节点改成自己的后代，导致整棵组织树成环。
         if (currentUserId != null && loadDescendantIds(currentUserId).contains(distUser.getParentId())) {
             throw new ServiceException("不能绑定到自己的下级，避免形成循环");
         }
     }
 
+    /**
+     * 校验门店和业务员节点的门店绑定必填规则，并保证业务员门店与所属门店账号一致。
+     */
     private void validateStore(DistUser distUser) {
         if (distUser.getLevel() == DistUserLevel.STORE && distUser.getStoreId() == null) {
             throw new ServiceException("门店账号必须绑定门店");
@@ -610,6 +651,9 @@ public class DistUserServiceImpl extends ServiceImpl<DistUserMapper, DistUser> i
         }
     }
 
+    /**
+     * 校验所选权限角色必须启用、未删除，并且适用于当前成员的层级和角色类型。
+     */
     private void validatePermissionRole(DistUser distUser) {
         if (distUser.getPermissionRoleId() == null) {
             return;
@@ -675,12 +719,18 @@ public class DistUserServiceImpl extends ServiceImpl<DistUserMapper, DistUser> i
         }
     }
 
+    /**
+     * 每次组织层级发生变动后，都要重建祖先-后代关系表，并同步刷新门店代理归属信息。
+     */
     private void refreshOrganizationRelations() {
         List<DistUser> managedUsers = listManagedUsers(true);
         distOrganizationTreeService.rebuildRelations(managedUsers);
         refreshStoreBindings(managedUsers);
     }
 
+    /**
+     * 把组织树中的区代、市代、省代祖先关系反写回门店表，保证门店归属链路始终同步。
+     */
     private void refreshStoreBindings(List<DistUser> users) {
         List<DistStore> stores = distStoreMapper.selectList(null);
         if (stores.isEmpty()) {
@@ -699,6 +749,7 @@ public class DistUserServiceImpl extends ServiceImpl<DistUserMapper, DistUser> i
             }
             boundStoreIds.add(store.getId());
             store.setUserId(user.getId());
+            // 门店账号的父链上天然挂着区代/市代/省代，顺着父链回溯即可把代理归属反写到门店表。
             store.setDistrictAgentId(findAncestorId(userMap, user.getParentId(), DistUserLevel.DISTRICT_AGENT));
             store.setCityAgentId(findAncestorId(userMap, user.getParentId(), DistUserLevel.CITY_AGENT));
             store.setProvinceAgentId(findAncestorId(userMap, user.getParentId(), DistUserLevel.PROVINCE_AGENT));
@@ -706,6 +757,7 @@ public class DistUserServiceImpl extends ServiceImpl<DistUserMapper, DistUser> i
             distStoreMapper.updateById(store);
         }
         for (DistStore store : stores) {
+            // 门店如果已经没有任何组织账号绑定，也要把旧的绑定人清掉，避免门店归属脏数据残留。
             if (!boundStoreIds.contains(store.getId()) && store.getUserId() != null) {
                 store.setUserId(null);
                 store.setUpdateBy(SecurityUtils.getUsername());
@@ -885,6 +937,7 @@ public class DistUserServiceImpl extends ServiceImpl<DistUserMapper, DistUser> i
 
     private String buildDiffSummary(DistUser before, DistUser after) {
         List<String> changes = new ArrayList<>();
+        // 这里只记录管理侧最关心的核心字段，生成的摘要会直接写入组织变更日志。
         appendChange(changes, "姓名", before.getRealName(), after.getRealName());
         appendChange(changes, "手机号", before.getPhone(), after.getPhone());
         appendChange(changes, "层级", resolveLevelText(codeOf(before.getLevel())), resolveLevelText(codeOf(after.getLevel())));
@@ -962,6 +1015,9 @@ public class DistUserServiceImpl extends ServiceImpl<DistUserMapper, DistUser> i
         return distAccessScopeService.resolveScopedUserIds(includeSelf);
     }
 
+    /**
+     * 将运行时权限范围与树节点筛选范围取交集，后续查询直接使用最终作用域即可。
+     */
     private List<Long> mergeScopeIds(List<Long> baseIds, List<Long> treeScopeIds) {
         if (baseIds == null && treeScopeIds == null) {
             return null;
@@ -979,6 +1035,9 @@ public class DistUserServiceImpl extends ServiceImpl<DistUserMapper, DistUser> i
             .collect(Collectors.toList());
     }
 
+    /**
+     * 记录组织变更日志，同时保存前后快照，方便后续回溯每次成员调整的具体内容。
+     */
     private void logChange(Long userId, String changeType, String actionName, DistUser before, DistUser after,
                            String summary, String remark) {
         DistUserChangeLog log = new DistUserChangeLog();
@@ -1000,6 +1059,7 @@ public class DistUserServiceImpl extends ServiceImpl<DistUserMapper, DistUser> i
             return null;
         }
         Map<String, Object> snapshot = new LinkedHashMap<>();
+        // 快照只保留后续排查组织变更真正需要的关键字段，避免日志里塞入过多冗余信息。
         snapshot.put("id", user.getId());
         snapshot.put("username", user.getUsername());
         snapshot.put("realName", user.getRealName());

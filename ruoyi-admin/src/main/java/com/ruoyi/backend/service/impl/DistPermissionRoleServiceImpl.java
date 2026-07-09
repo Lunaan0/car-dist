@@ -56,6 +56,9 @@ public class DistPermissionRoleServiceImpl implements IDistPermissionRoleService
     private final DistAccessScopeService distAccessScopeService;
     private final ObjectMapper objectMapper;
 
+    /**
+     * 总部侧权限角色分页查询，按名称、状态、层级、岗位和数据范围做服务端筛选。
+     */
     @Override
     public IPage<DistPermissionRoleVO> listPage(DistPermissionRoleQueryDTO query) {
         assertFullAccess();
@@ -73,6 +76,9 @@ public class DistPermissionRoleServiceImpl implements IDistPermissionRoleService
         );
     }
 
+    /**
+     * 组装权限角色详情：包含角色本身、已勾选菜单、自定义成员范围以及解析后的区域范围。
+     */
     @Override
     public DistPermissionRoleDetailVO getDetail(Long id) {
         assertFullAccess();
@@ -80,6 +86,7 @@ public class DistPermissionRoleServiceImpl implements IDistPermissionRoleService
         if (detail == null) {
             throw new ServiceException("权限角色不存在");
         }
+        // 详情页需要把数据库里的逗号串、关联表和 JSON 区域一起还原成可编辑结构。
         detail.setApplicableLevelList(parseIntegerList(detail.getApplicableLevels()));
         detail.setApplicableRoleTypeList(parseStringList(detail.getApplicableRoleTypes()));
         detail.setMenuIds(distPermissionRoleMapper.selectCheckedMenuIds(id).toArray(new Long[0]));
@@ -94,6 +101,9 @@ public class DistPermissionRoleServiceImpl implements IDistPermissionRoleService
         return distPermissionRoleMapper.selectEnabledOptions();
     }
 
+    /**
+     * 把扁平分销菜单节点重组为树形结构，供角色编辑页展示分层权限选择器。
+     */
     @Override
     public List<DistPermissionMenuTreeNodeVO> getMenuTree() {
         assertFullAccess();
@@ -104,6 +114,7 @@ public class DistPermissionRoleServiceImpl implements IDistPermissionRoleService
         }
         List<DistPermissionMenuTreeNodeVO> roots = new ArrayList<>();
         for (DistPermissionMenuTreeNodeVO node : nodes) {
+            // 父节点仍在可见菜单集合里就挂到父节点下面，否则当作根节点输出。
             if (node.getParentId() != null && nodeMap.containsKey(node.getParentId())) {
                 nodeMap.get(node.getParentId()).getChildren().add(node);
             } else {
@@ -113,6 +124,9 @@ public class DistPermissionRoleServiceImpl implements IDistPermissionRoleService
         return roots;
     }
 
+    /**
+     * 新增权限角色：先规范化并校验入参，再写角色主表，最后落菜单和自定义范围关联表。
+     */
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void addRole(DistPermissionRoleSaveDTO dto) {
@@ -129,6 +143,9 @@ public class DistPermissionRoleServiceImpl implements IDistPermissionRoleService
         saveRelations(role.getId(), dto);
     }
 
+    /**
+     * 更新权限角色：覆盖主表并重建所有关联关系，避免旧菜单或旧成员范围残留。
+     */
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void updateRole(DistPermissionRoleSaveDTO dto) {
@@ -193,10 +210,14 @@ public class DistPermissionRoleServiceImpl implements IDistPermissionRoleService
         role.setRemark(normalizeText(dto.getRemark()));
     }
 
+    /**
+     * 统一清洗文本、数组和列表字段，再执行角色、菜单、范围相关的完整校验链路。
+     */
     private void normalizeAndValidateDto(DistPermissionRoleSaveDTO dto, boolean update) {
         if (update && dto.getId() == null) {
             throw new ServiceException("修改权限角色时缺少角色ID");
         }
+        // 先把前端传来的空串、重复值和脏数据整理干净，后面的校验才能按统一格式执行。
         dto.setRoleName(normalizeText(dto.getRoleName()));
         dto.setRoleKey(normalizeText(dto.getRoleKey()));
         dto.setStatus(normalizeText(dto.getStatus()));
@@ -208,6 +229,7 @@ public class DistPermissionRoleServiceImpl implements IDistPermissionRoleService
         dto.setScopeUserIds(normalizeLongArray(dto.getScopeUserIds()));
         dto.setScopeRegions(normalizeRegions(dto.getScopeRegions()));
 
+        // 校验顺序故意放在规范化之后，避免“格式问题”和“业务问题”交叉造成报错不稳定。
         validateStatus(dto.getStatus());
         DistPermissionDataScope dataScope = parseDataScope(dto.getDataScope());
         validateApplicableLevels(dto.getApplicableLevels());
@@ -216,6 +238,9 @@ public class DistPermissionRoleServiceImpl implements IDistPermissionRoleService
         normalizeScopePayload(dto, dataScope);
     }
 
+    /**
+     * 让不同数据范围下的专属字段互斥，只保留当前所选范围真正需要落库的部分。
+     */
     private void normalizeScopePayload(DistPermissionRoleSaveDTO dto, DistPermissionDataScope dataScope) {
         switch (dataScope) {
             case CUSTOM_ORG:
@@ -223,23 +248,30 @@ public class DistPermissionRoleServiceImpl implements IDistPermissionRoleService
                     throw new ServiceException("自定义组织范围至少需要选择一个组织成员");
                 }
                 validateScopeUsers(dto.getScopeUserIds());
+                // 组织范围模式下，区域条件必须清空，避免形成两套范围同时生效。
                 dto.setScopeRegions(Collections.emptyList());
                 break;
             case CUSTOM_REGION:
                 if (dto.getScopeRegions() == null || dto.getScopeRegions().isEmpty()) {
                     throw new ServiceException("自定义区域范围至少需要配置一条区域");
                 }
+                // 区域范围模式只吃区域配置，成员白名单需要同步清空。
                 dto.setScopeUserIds(new Long[0]);
                 break;
             default:
+                // 非自定义范围全部走运行时推导，这里把手工配置残留全部归零。
                 dto.setScopeUserIds(new Long[0]);
                 dto.setScopeRegions(Collections.emptyList());
                 break;
         }
     }
 
+    /**
+     * 将规范化后的菜单权限和自定义成员范围分别写入对应关联表。
+     */
     private void saveRelations(Long roleId, DistPermissionRoleSaveDTO dto) {
         if (dto.getMenuIds() != null) {
+            // 菜单权限是一对多关系，逐条插入即可，顺序由上游固定后的数组决定。
             for (Long menuId : dto.getMenuIds()) {
                 if (menuId == null) {
                     continue;
@@ -251,6 +283,7 @@ public class DistPermissionRoleServiceImpl implements IDistPermissionRoleService
             }
         }
         if (dto.getScopeUserIds() != null) {
+            // 只有自定义组织范围才会真正带成员 ID，其他模式这里通常是空数组。
             for (Long targetUserId : dto.getScopeUserIds()) {
                 if (targetUserId == null) {
                     continue;
@@ -336,10 +369,14 @@ public class DistPermissionRoleServiceImpl implements IDistPermissionRoleService
         }
     }
 
+    /**
+     * 限制菜单选择只能落在分销菜单树内，避免把系统其他域的菜单误配给分销角色。
+     */
     private void validateMenuIds(Long[] menuIds) {
         if (menuIds == null || menuIds.length == 0) {
             return;
         }
+        // 先取出当前允许配置的分销菜单全集，再校验前端提交的每个菜单都在这个集合里。
         Set<Long> allowedMenuIds = distPermissionRoleMapper.selectDistMenuNodes().stream()
             .map(DistPermissionMenuTreeNodeVO::getId)
             .filter(Objects::nonNull)
@@ -351,6 +388,9 @@ public class DistPermissionRoleServiceImpl implements IDistPermissionRoleService
         }
     }
 
+    /**
+     * 校验自定义组织范围里的成员必须真实存在，且不能把车主层级成员拿来当权限锚点。
+     */
     private void validateScopeUsers(Long[] scopeUserIds) {
         List<Long> userIds = Arrays.stream(scopeUserIds)
             .filter(Objects::nonNull)
@@ -359,6 +399,7 @@ public class DistPermissionRoleServiceImpl implements IDistPermissionRoleService
         if (userIds.isEmpty()) {
             throw new ServiceException("自定义组织范围不能为空");
         }
+        // 这里做一次批量查询，既校验成员存在性，也为后面的层级限制做准备。
         List<DistUser> users = distUserMapper.selectBatchIds(userIds);
         if (users.size() != userIds.size()) {
             throw new ServiceException("自定义组织范围中包含不存在的组织成员");

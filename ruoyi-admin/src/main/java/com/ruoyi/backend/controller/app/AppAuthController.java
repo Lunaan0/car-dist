@@ -14,6 +14,7 @@ import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
+import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
@@ -58,6 +59,7 @@ public class AppAuthController {
         return result;
     }
 
+
     @Operation(summary = "刷新 App token", description = "通过 App-Authorization 请求头传入旧 token，刷新其有效期。")
     @PostMapping("/token/refresh")
     public AjaxResult refreshToken(
@@ -70,4 +72,6 @@ public class AppAuthController {
         appTokenService.refreshToken(loginUser);
         return AjaxResult.success();
     }
+
+
 }

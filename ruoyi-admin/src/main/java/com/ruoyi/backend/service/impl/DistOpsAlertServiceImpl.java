@@ -106,6 +106,10 @@ public class DistOpsAlertServiceImpl implements IDistOpsAlertService {
 
     private volatile LocalDateTime lastScanTime;
 
+    /**
+     * 先刷新一遍预警快照，再基于当前权限范围内的预警记录和各类追踪流水，
+     * 组装运营预警首页需要的统计汇总。
+     */
     @Override
     public DistOpsWarningSummaryVO getWarningSummary() {
         refreshWarnings();
@@ -128,6 +132,9 @@ public class DistOpsAlertServiceImpl implements IDistOpsAlertService {
         return summary;
     }
 
+    /**
+     * 查询预警列表前强制做一次刷新，避免页面看到的是上一次扫描遗留下来的旧数据。
+     */
     @Override
     public IPage<DistOpsWarningRecord> listWarningPage(DistOpsWarningPageDTO query) {
         refreshWarnings();
@@ -155,6 +162,10 @@ public class DistOpsAlertServiceImpl implements IDistOpsAlertService {
         return distOpsWarningRecordMapper.selectPage(page, wrapper);
     }
 
+    /**
+     * 把操作日志、订单变更、佣金流水、消息发送等多种来源的追踪记录合并成一条时间线，
+     * 供前端统一分页展示。
+     */
     @Override
     public IPage<DistOpsTraceVO> listTracePage(DistOpsTracePageDTO query) {
         DistOpsTracePageDTO safeQuery = query == null ? new DistOpsTracePageDTO() : query;
@@ -190,10 +201,15 @@ public class DistOpsAlertServiceImpl implements IDistOpsAlertService {
         return toPage(traces, defaultPageNum(safeQuery.getPageNum()), defaultPageSize(safeQuery.getPageSize()));
     }
 
+    /**
+     * 从业务源表重新计算所有衍生预警，再把仍然命中的预警更新为激活状态，
+     * 同时将已经不再命中的历史预警标记为已解决。
+     */
     @Override
     public synchronized void refreshWarnings() {
         LocalDateTime now = LocalDateTime.now();
         Map<String, WarningCandidate> candidateMap = new LinkedHashMap<>();
+        // 先把所有规则都扫一遍，统一沉淀成候选预警，后面再做增量落库。
         collectStagnantOrders(candidateMap, now);
         collectOverdueRepayments(candidateMap, now);
         collectExpiredInsurance(candidateMap, now);
@@ -215,6 +231,7 @@ public class DistOpsAlertServiceImpl implements IDistOpsAlertService {
         Map<String, DistOpsWarningRecord> existingMap = existingRecords.stream()
             .collect(Collectors.toMap(DistOpsWarningRecord::getWarningCode, item -> item, (left, right) -> left, LinkedHashMap::new));
 
+        // 候选预警命中：新增则插入，已存在则覆盖最新检测结果。
         for (WarningCandidate candidate : candidateMap.values()) {
             DistOpsWarningRecord record = existingMap.remove(candidate.warningCode);
             if (record == null) {
@@ -230,6 +247,7 @@ public class DistOpsAlertServiceImpl implements IDistOpsAlertService {
             distOpsWarningRecordMapper.updateById(record);
         }
 
+        // 数据库里剩下但本轮未命中的预警，说明问题已经解除，统一转成已解决。
         for (DistOpsWarningRecord staleRecord : existingMap.values()) {
             if (STATUS_RESOLVED.equals(staleRecord.getWarningStatus())) {
                 continue;
@@ -243,6 +261,9 @@ public class DistOpsAlertServiceImpl implements IDistOpsAlertService {
         lastScanTime = now;
     }
 
+    /**
+     * 将内存里的预警候选对象映射成数据库实体字段，保证新增和更新走的是同一套赋值规则。
+     */
     private void fillWarningRecord(DistOpsWarningRecord record, WarningCandidate candidate, LocalDateTime now) {
         record.setWarningType(candidate.warningType);
         record.setWarningName(candidate.warningName);
@@ -268,6 +289,9 @@ public class DistOpsAlertServiceImpl implements IDistOpsAlertService {
         record.setUpdateTime(Date.from(now.atZone(ZoneId.systemDefault()).toInstant()));
     }
 
+    /**
+     * 识别长时间停留在待处理或处理中状态的订单，生成“订单滞留”类预警。
+     */
     private void collectStagnantOrders(Map<String, WarningCandidate> candidateMap, LocalDateTime now) {
         Date threshold = toDate(now.minusDays(STAGNANT_ORDER_DAYS));
         List<CarOrder> orders = carOrderMapper.selectList(new LambdaQueryWrapper<CarOrder>()
@@ -302,6 +326,9 @@ public class DistOpsAlertServiceImpl implements IDistOpsAlertService {
         }
     }
 
+    /**
+     * 识别已到应还日期但仍未结清的月供记录，并补齐订单、客户、门店等上下文信息。
+     */
     private void collectOverdueRepayments(Map<String, WarningCandidate> candidateMap, LocalDateTime now) {
         LocalDate today = now.toLocalDate();
         List<CarOrderRepaymentRecord> repayments = carOrderRepaymentRecordMapper.selectList(new LambdaQueryWrapper<CarOrderRepaymentRecord>()
@@ -343,6 +370,9 @@ public class DistOpsAlertServiceImpl implements IDistOpsAlertService {
         }
     }
 
+    /**
+     * 以订单详情中的保险到期日为准，筛出已经到期的保险记录并生成预警。
+     */
     private void collectExpiredInsurance(Map<String, WarningCandidate> candidateMap, LocalDateTime now) {
         LocalDate today = now.toLocalDate();
         List<CarOrderInfo> orderInfos = carOrderInfoMapper.selectList(new LambdaQueryWrapper<CarOrderInfo>()
@@ -380,6 +410,9 @@ public class DistOpsAlertServiceImpl implements IDistOpsAlertService {
         }
     }
 
+    /**
+     * 把剩余保养里程小于等于 0 的车辆视为已超出保养提醒阈值，并记录超出里程。
+     */
     private void collectMaintenanceDue(Map<String, WarningCandidate> candidateMap, LocalDateTime now) {
         List<CarOrderInfo> orderInfos = carOrderInfoMapper.selectList(new LambdaQueryWrapper<CarOrderInfo>()
             .select(CarOrderInfo::getOrderId, CarOrderInfo::getCustomerName, CarOrderInfo::getCustomerPhone, CarOrderInfo::getMaintenanceRemainingKm)
@@ -417,6 +450,9 @@ public class DistOpsAlertServiceImpl implements IDistOpsAlertService {
         }
     }
 
+    /**
+     * 找出分销权益已经过期的账号，提醒运营跟进续期或状态处理。
+     */
     private void collectExpiredBenefits(Map<String, WarningCandidate> candidateMap, LocalDateTime now) {
         List<DistUserRole> userRoles = distUserRoleMapper.selectList(new LambdaQueryWrapper<DistUserRole>()
             .select(DistUserRole::getUserId, DistUserRole::getDistributorExpireAt, DistUserRole::getDistributorStatus, DistUserRole::getIsDistributor)
@@ -451,6 +487,9 @@ public class DistOpsAlertServiceImpl implements IDistOpsAlertService {
         }
     }
 
+    /**
+     * 找出长时间未转化为订单的待跟进推荐线索，生成线索超期类预警。
+     */
     private void collectLeadFollowUpOverdue(Map<String, WarningCandidate> candidateMap, LocalDateTime now) {
         Date threshold = toDate(now.minusDays(LEAD_FOLLOW_UP_DAYS));
         List<DistReferralRecord> records = distReferralRecordMapper.selectList(new LambdaQueryWrapper<DistReferralRecord>()
@@ -485,6 +524,9 @@ public class DistOpsAlertServiceImpl implements IDistOpsAlertService {
         }
     }
 
+    /**
+     * 加载系统操作日志，并按统一的时间和关键字条件过滤后映射为通用追踪对象。
+     */
     private List<DistOpsTraceVO> loadOperationTraces(TraceQueryContext context) {
         List<SysOperLog> logs = sysOperLogMapper.selectOperLogList(new SysOperLog());
         List<DistOpsTraceVO> records = new ArrayList<>();
@@ -512,6 +554,9 @@ public class DistOpsAlertServiceImpl implements IDistOpsAlertService {
         return records;
     }
 
+    /**
+     * 将订单流转日志转换成追踪记录，并通过预加载的订单和客户信息补足展示字段。
+     */
     private List<DistOpsTraceVO> loadOrderChangeTraces(TraceQueryContext context) {
         LambdaQueryWrapper<CarOrderFlowLog> wrapper = new LambdaQueryWrapper<>();
         wrapper.ge(context.beginTime != null, CarOrderFlowLog::getCreateTime, context.beginTime);
@@ -550,6 +595,9 @@ public class DistOpsAlertServiceImpl implements IDistOpsAlertService {
         return records;
     }
 
+    /**
+     * 根据收益明细生成佣金追踪记录，便于审计页面看到“谁因为什么拿到了多少钱”。
+     */
     private List<DistOpsTraceVO> loadCommissionTraces(TraceQueryContext context) {
         LambdaQueryWrapper<DistReferralIncomeDetail> wrapper = new LambdaQueryWrapper<>();
         wrapper.ge(context.beginDate != null, DistReferralIncomeDetail::getCreateTime, context.beginDate);
@@ -587,6 +635,9 @@ public class DistOpsAlertServiceImpl implements IDistOpsAlertService {
         return records;
     }
 
+    /**
+     * 将消息通知日志转换成可读的追踪记录，并套用与预警一致的用户权限过滤。
+     */
     private List<DistOpsTraceVO> loadMessageTraces(TraceQueryContext context) {
         LambdaQueryWrapper<DistMessageNotifyLog> wrapper = new LambdaQueryWrapper<>();
         wrapper.ge(context.beginDate != null, DistMessageNotifyLog::getCreateTime, context.beginDate);
@@ -629,6 +680,9 @@ public class DistOpsAlertServiceImpl implements IDistOpsAlertService {
         applyScopedUserFilter(wrapper, DistMessageNotifyLog::getId, DistMessageNotifyLog::getReceiverUserId, loadScopedUserIdSet());
     }
 
+    /**
+     * 将当前账号可见的用户范围收敛成一段通用 SQL 条件，方便不同表复用同一套权限过滤逻辑。
+     */
     private <T> void applyScopedUserFilter(LambdaQueryWrapper<T> wrapper, SFunction<T, Long> idColumn,
                                            SFunction<T, Long> userIdColumn, Set<Long> scopedUserIds) {
         if (scopedUserIds == null) {
@@ -656,6 +710,9 @@ public class DistOpsAlertServiceImpl implements IDistOpsAlertService {
         return scopedUserIds == null || (userId != null && scopedUserIds.contains(userId));
     }
 
+    /**
+     * 先把时间、关键字、权限范围等查询条件归一化，后续各类追踪加载逻辑只关心业务映射。
+     */
     private TraceQueryContext buildTraceQueryContext(DistOpsTracePageDTO query) {
         LocalDateTime beginTime = parseBeginTime(query.getBeginTime());
         LocalDateTime endTime = parseEndTime(query.getEndTime());
@@ -728,6 +785,9 @@ public class DistOpsAlertServiceImpl implements IDistOpsAlertService {
             .count();
     }
 
+    /**
+     * 多个来源的追踪记录在内存中合并排序后，无法再直接走数据库分页，因此这里做内存分页。
+     */
     private <T> IPage<T> toPage(List<T> source, int pageNum, int pageSize) {
         Page<T> page = new Page<>(pageNum, pageSize, source.size());
         if (source.isEmpty()) {
@@ -760,6 +820,9 @@ public class DistOpsAlertServiceImpl implements IDistOpsAlertService {
         return parseDateTime(value, true);
     }
 
+    /**
+     * 同时兼容“仅日期”和“完整时间戳”两种输入格式，方便接口统一处理时间过滤。
+     */
     private LocalDateTime parseDateTime(String value, boolean endOfDay) {
         if (StringUtils.isEmpty(value)) {
             return null;
@@ -859,6 +922,9 @@ public class DistOpsAlertServiceImpl implements IDistOpsAlertService {
         return safeValue(incomeType);
     }
 
+    /**
+     * 把消息通知日志里的底层字段重新组织成面向业务人员可读的摘要文案。
+     */
     private String buildMessageTraceContent(DistMessageNotifyLog log) {
         List<String> parts = new ArrayList<>();
         if (Boolean.TRUE.equals(log.getAppPushAttempted())) {
@@ -876,6 +942,9 @@ public class DistOpsAlertServiceImpl implements IDistOpsAlertService {
         return String.join(" | ", parts);
     }
 
+    /**
+     * 把操作日志的请求方式、处理方法等元信息拼成一段简洁描述，方便时间线展示。
+     */
     private String buildOperationTraceContent(SysOperLog log) {
         List<String> parts = new ArrayList<>();
         if (StringUtils.isNotEmpty(log.getRequestMethod())) {
@@ -937,6 +1006,9 @@ public class DistOpsAlertServiceImpl implements IDistOpsAlertService {
         return value == null ? "" : String.valueOf(value);
     }
 
+    /**
+     * 追踪查询归一化后的上下文对象，供各类追踪加载逻辑复用。
+     */
     private record TraceQueryContext(
         LocalDateTime beginTime,
         LocalDateTime endTime,
@@ -947,6 +1019,9 @@ public class DistOpsAlertServiceImpl implements IDistOpsAlertService {
     ) {
     }
 
+    /**
+     * 预警扫描阶段使用的可变候选对象，所有预警规则最终都会先汇总成这种统一结构。
+     */
     private final class WarningCandidate {
         private String warningCode;
         private String warningType;
