@@ -19,62 +19,35 @@ public class PriceCalculateServiceImpl implements PriceCalculateService {
 
     private final CarVariantMapper carVariantMapper;
 
-    @Value("${car.tax-rate:0.10}")
-    private double taxRate;
-
-    @Value("${car.insurance-rate:0.035}")
-    private double insuranceRate;
-
-    @Value("${car.license-fee-cents:50000}")
-    private long licenseFeeCents;
-
     @Value("${car.default-loan-rate:4.9}")
     private double defaultLoanRate;
 
     @Override
     public CalculatePriceVo calculate(CalculatePriceDto priceDto) {
         CarVariant variant = getVariant(priceDto.getVariantId());
-//        if (variant == null){
-//            throw new ServiceException("未找到该车辆配置版本");
-//        }
-//        if ((priceDto.getLoanYears() == null || priceDto.getLoanYears() == 0) &&
-//                (priceDto.getDownPaymentRatio() == null || priceDto.getDownPaymentRatio() == 0)){
-//            return buildResponse(variant, 0, 0, variant.getPriceCents(),
-//                0, 0L, 0L, 0L, 0L, 0L,  variant.getPriceCents());
-//        }
-
-            long carPrice = variant.getPriceCents();
+        long carPrice = variant.getPriceCents();
         int downPaymentRatio = priceDto.getDownPaymentRatio();
         int loanYears = priceDto.getLoanYears();
+
+        // 前端未选择金融方案时，只回传车辆基础价格信息，不生成贷款相关金额。
+        if (downPaymentRatio <= 0 && loanYears <= 0) {
+            return buildResponse(variant, 0, 0, carPrice, 0L, 0L, 0L, carPrice);
+        }
 
         long downPayment = percentOf(carPrice, downPaymentRatio);
         long loanAmount = carPrice - downPayment;
         long monthlyPayment = calculateMonthlyPayment(loanAmount, loanYears, defaultLoanRate);
-        long totalInterest = monthlyPayment * loanYears * 12L - loanAmount;
-        long tax = calculateTax(carPrice);
-        long insurance = calculateInsurance(carPrice);
-        long totalLanding = downPayment + tax + insurance + licenseFeeCents;
+        long totalInterest = Math.max(0L, monthlyPayment * loanYears * 12L - loanAmount);
 
-        return buildResponse(variant, downPaymentRatio, loanYears, carPrice, downPayment, loanAmount,
-            monthlyPayment, totalInterest, tax, insurance, totalLanding);
+        return buildResponse(variant, downPaymentRatio, loanYears, carPrice, downPayment,
+            monthlyPayment, totalInterest, carPrice);
     }
 
     @Override
     public CalculatePriceVo calculateFullPayment(Long variantId) {
         CarVariant variant = getVariant(variantId);
         long carPrice = variant.getPriceCents();
-        int downPaymentRatio = 100;
-        int loanYears = 0;
-        long downPayment = carPrice;
-        long loanAmount = 0L;
-        long monthlyPayment = 0L;
-        long totalInterest = 0L;
-        long tax = calculateTax(carPrice);
-        long insurance = calculateInsurance(carPrice);
-        long totalLanding = downPayment + tax + insurance + licenseFeeCents;
-
-        return buildResponse(variant, downPaymentRatio, loanYears, carPrice, downPayment, loanAmount,
-            monthlyPayment, totalInterest, tax, insurance, totalLanding);
+        return buildResponse(variant, 100, 0, carPrice, carPrice, 0L, 0L, carPrice);
     }
 
     @Override
@@ -115,46 +88,24 @@ public class PriceCalculateServiceImpl implements PriceCalculateService {
         return BigDecimal.valueOf(amount).setScale(0, RoundingMode.HALF_UP).longValue();
     }
 
-    private long calculateTax(long carPrice) {
-        return BigDecimal.valueOf(carPrice)
-            .divide(BigDecimal.valueOf(1.13), 0, RoundingMode.HALF_UP)
-            .multiply(BigDecimal.valueOf(taxRate))
-            .setScale(0, RoundingMode.HALF_UP)
-            .longValue();
-    }
-
-    private long calculateInsurance(long carPrice) {
-        return BigDecimal.valueOf(carPrice)
-            .multiply(BigDecimal.valueOf(insuranceRate))
-            .setScale(0, RoundingMode.HALF_UP)
-            .longValue();
-    }
-
     private CalculatePriceVo buildResponse(CarVariant variant,
                                            int downPaymentRatio,
                                            int loanYears,
                                            long carPrice,
                                            long downPayment,
-                                           long loanAmount,
                                            long monthlyPayment,
                                            long totalInterest,
-                                           long tax,
-                                           long insurance,
-                                           long totalLanding) {
+                                           long totalPrice) {
         CalculatePriceVo resp = new CalculatePriceVo();
         resp.setVariantName(variant.getName());
         resp.setCarPriceCents(carPrice);
         resp.setDownPaymentRatio(downPaymentRatio);
         resp.setLoanYears(loanYears);
         resp.setDownPaymentCents(downPayment);
-        resp.setLoanAmountCents(loanAmount);
-        resp.setLoanRate(defaultLoanRate);
         resp.setMonthlyPaymentCents(monthlyPayment);
         resp.setTotalInterestCents(totalInterest);
-        resp.setTaxCents(tax);
-        resp.setInsuranceCents(insurance);
-        resp.setLicenseFeeCents(licenseFeeCents);
-        resp.setTotalLandingCents(totalLanding);
+        // 当前 App 卡片里的“总价”口径只表示车身价，不叠加税费、保险、上牌费等附加成本。
+        resp.setTotalLandingCents(totalPrice);
         return resp;
     }
 }

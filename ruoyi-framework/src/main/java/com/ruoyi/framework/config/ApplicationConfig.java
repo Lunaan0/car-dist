@@ -1,5 +1,6 @@
 package com.ruoyi.framework.config;
 
+import jakarta.annotation.PostConstruct;
 import java.util.TimeZone;
 import org.mybatis.spring.annotation.MapperScan;
 import org.springframework.boot.autoconfigure.jackson.Jackson2ObjectMapperBuilderCustomizer;
@@ -20,11 +21,29 @@ import org.springframework.context.annotation.EnableAspectJAutoProxy;
 public class ApplicationConfig
 {
     /**
+     * 统一固定业务系统的默认时区。
+     * 不能继续依赖部署机器/JVM 的默认时区，否则一旦运行环境被设置为 UTC，
+     * BaseEntity 时间字段的 JSON 序列化、MyBatisPlus 自动填充 new Date()、
+     * 以及其他走 systemDefault 的旧逻辑都会整体偏移 8 小时。
+     */
+    private static final TimeZone APP_TIME_ZONE = TimeZone.getTimeZone("Asia/Shanghai");
+
+    /**
+     * 启动时显式固定 JVM 默认时区，保证全链路时间口径和数据库、前端展示保持一致。
+     * 这里不仅要影响 Jackson，还要兜住仍然依赖默认时区的历史代码路径。
+     */
+    @PostConstruct
+    public void setDefaultTimeZone()
+    {
+        TimeZone.setDefault(APP_TIME_ZONE);
+    }
+
+    /**
      * 时区配置
      */
     @Bean
     public Jackson2ObjectMapperBuilderCustomizer jacksonObjectMapperCustomization()
     {
-        return jacksonObjectMapperBuilder -> jacksonObjectMapperBuilder.timeZone(TimeZone.getDefault());
+        return jacksonObjectMapperBuilder -> jacksonObjectMapperBuilder.timeZone(APP_TIME_ZONE);
     }
 }

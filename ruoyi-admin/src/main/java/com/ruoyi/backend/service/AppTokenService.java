@@ -47,10 +47,12 @@ public class AppTokenService {
      * 刷新令牌有效期
      */
     public void refreshToken(AppLoginUser appLoginUser) {
-//        appLoginUser.setLoginTime(System.currentTimeMillis());
-//        appLoginUser.setExpireTime(appLoginUser.getLoginTime() + expireTime * 60 * 1000L);
-//        String key = getTokenKey(appLoginUser.getToken());
-//        redisCache.setCacheObject(key, appLoginUser, expireTime, TimeUnit.MINUTES);
+        appLoginUser.setLoginTime(System.currentTimeMillis());
+        appLoginUser.setExpireTime(appLoginUser.getLoginTime() + expireTime * 60 * 1000L);
+        String key = getTokenKey(appLoginUser.getToken());
+        // App token 本身只是随机 UUID，用户身份快照必须落到 Redis；
+        // 后续 AppTokenFilter 依靠这份快照恢复 AppUserContext。
+        redisCache.setCacheObject(key, appLoginUser, expireTime, TimeUnit.MINUTES);
     }
 
     /**

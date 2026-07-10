@@ -105,7 +105,8 @@ public class OrderServiceImpl implements IOrderService
         info.setLoanYears(priceVo.getLoanYears());
         info.setCarPriceCents(priceVo.getCarPriceCents());
         info.setDownPaymentCents(priceVo.getDownPaymentCents());
-        info.setLoanAmountCents(priceVo.getLoanAmountCents());
+        // 算价返回已精简，不再单独返回贷款额，订单落库时按车价减首付现算。
+        info.setLoanAmountCents(Math.max(0L, priceVo.getCarPriceCents() - priceVo.getDownPaymentCents()));
         info.setMonthlyPaymentCents(priceVo.getMonthlyPaymentCents());
         info.setTotalCents(priceVo.getTotalLandingCents());
 

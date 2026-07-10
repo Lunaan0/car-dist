@@ -12,7 +12,7 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
-@Tag(name = "AppOrder", description = "App order APIs")
+@Tag(name = "AppOrder", description = "App 购车订单接口")
 @RestController
 @RequestMapping("/app/order")
 @RequiredArgsConstructor
@@ -20,7 +20,7 @@ public class AppOrderController {
 
     private final ICarOrderService carOrderService;
 
-    @Operation(summary = "Query monthly repayment detail", description = "Returns loan repayment summary, progress and recent records for the current App user.")
+    @Operation(summary = "查询订单还款详情", description = "返回当前 App 用户指定购车订单的还款汇总、还款进度和最近记录。")
     @GetMapping("/{orderId}/repayment-detail")
     public AjaxResult getRepaymentDetail(@PathVariable Long orderId) {
         Long distUserId = AppUserContext.getDistUserId();

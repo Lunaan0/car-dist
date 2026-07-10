@@ -132,7 +132,24 @@ aliyun:
     access-key-secret: ${ALIYUN_ACCESS_KEY_SECRET:}
     mock-enabled: false
     mock-token-prefix:
-
+  sms-auth:
+    enabled: true
+    endpoint: dypnsapi.aliyuncs.com
+    access-key-id: ${ALIYUN_ACCESS_KEY_ID:}
+    access-key-secret: ${ALIYUN_ACCESS_KEY_SECRET:}
+    sign-name: '恒创联众'
+    template-code: '100001'
+    template-codes:
+      app_register: ${ALIYUN_SMS_AUTH_APP_REGISTER_TEMPLATE_CODE:${ALIYUN_SMS_AUTH_TEMPLATE_CODE:}}
+      app_update_phone: ${ALIYUN_SMS_AUTH_APP_UPDATE_PHONE_TEMPLATE_CODE:${ALIYUN_SMS_AUTH_TEMPLATE_CODE:}}
+    scheme-name: ${ALIYUN_SMS_AUTH_SCHEME_NAME:}
+    scheme-names:
+      app_register: ${ALIYUN_SMS_AUTH_APP_REGISTER_SCHEME_NAME:${ALIYUN_SMS_AUTH_SCHEME_NAME:}}
+      app_update_phone: ${ALIYUN_SMS_AUTH_APP_UPDATE_PHONE_SCHEME_NAME:${ALIYUN_SMS_AUTH_SCHEME_NAME:}}
+    country-code: 86
+    code-type: 1
+    duplicate-policy: 1
+    return-verify-code: false
 # App端token配置
 app:
   token:
@@ -144,7 +161,8 @@ app:
       resend-interval-seconds: 60
       code-length: 6
       template-param-name: code
-      test-mode-enabled: false
+      # 默认走真实阿里云短信认证服务发送验证码；只有本地不想发真实短信时，显式设置为 true。
+      test-mode-enabled: ${APP_AUTH_SMS_CODE_TEST_MODE_ENABLED:false}
       test-code: 123456
 
 # token配置

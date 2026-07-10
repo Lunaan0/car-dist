@@ -21,6 +21,8 @@ import java.io.IOException;
 public class AppTokenFilter extends OncePerRequestFilter {
 
     private static final String APP_TOKEN_HEADER = "App-Authorization";
+    private static final String AUTHORIZATION_HEADER = "Authorization";
+    private static final String BEARER_PREFIX = "Bearer ";
 
     private final AppTokenService appTokenService;
 
@@ -28,7 +30,7 @@ public class AppTokenFilter extends OncePerRequestFilter {
     protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain chain)
             throws ServletException, IOException {
         try {
-            String token = request.getHeader(APP_TOKEN_HEADER);
+            String token = resolveToken(request);
             if (StringUtils.isNotEmpty(token)) {
                 AppLoginUser loginUser = appTokenService.getLoginUser(token);
                 if (loginUser != null) {
@@ -40,5 +42,19 @@ public class AppTokenFilter extends OncePerRequestFilter {
         } finally {
             AppUserContext.clear();
         }
+    }
+
+    private String resolveToken(HttpServletRequest request) {
+        String token = request.getHeader(APP_TOKEN_HEADER);
+        if (StringUtils.isNotEmpty(token)) {
+            return token;
+        }
+        String authorization = request.getHeader(AUTHORIZATION_HEADER);
+        if (StringUtils.isNotEmpty(authorization) && authorization.startsWith(BEARER_PREFIX)) {
+            // 兼容 uni-app 和调试工具里更常见的 Authorization: Bearer xxx 写法；
+            // 实际存入 Redis 的 App token 不带 Bearer 前缀，取出时需要剥离。
+            return authorization.substring(BEARER_PREFIX.length());
+        }
+        return authorization;
     }
 }

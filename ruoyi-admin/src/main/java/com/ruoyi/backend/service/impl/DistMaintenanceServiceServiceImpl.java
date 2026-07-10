@@ -14,6 +14,8 @@ import com.ruoyi.backend.mapper.DistMaintenanceServiceMapper;
 import com.ruoyi.backend.service.IDistMaintenanceServiceService;
 import org.springframework.stereotype.Service;
 
+import java.util.List;
+
 @Service
 public class DistMaintenanceServiceServiceImpl extends ServiceImpl<DistMaintenanceServiceMapper, DistMaintenanceService> implements IDistMaintenanceServiceService {
 
@@ -30,6 +32,15 @@ public class DistMaintenanceServiceServiceImpl extends ServiceImpl<DistMaintenan
         queryWrapper.orderByAsc(DistMaintenanceService::getSortOrder);
         queryWrapper.orderByDesc(DistMaintenanceService::getCreateTime);
         return page(page, queryWrapper);
+    }
+
+    @Override
+    public List<DistMaintenanceService> listEnabledServices() {
+        return list(new LambdaQueryWrapper<DistMaintenanceService>()
+            .eq(DistMaintenanceService::getDelFlag, "0")
+            .eq(DistMaintenanceService::getStatus, "0")
+            .orderByAsc(DistMaintenanceService::getSortOrder)
+            .orderByDesc(DistMaintenanceService::getCreateTime));
     }
 
     @Override
