@@ -49,6 +49,24 @@ public class ChargingStationVo {
     private String address;
 
     /**
+     * 经度。App 侧站点卡片、详情静态地图、后续导航都需要直接使用原始坐标。
+     */
+    private BigDecimal longitude;
+
+    /**
+     * 纬度。与 longitude 一起保持后端原始数据返回，前端负责展示和导航转换。
+     */
+    private BigDecimal latitude;
+
+    /**
+     * 当前 IP 定位点到充电站的直线距离，单位 km。
+     *
+     * <p>高德 IP 定位只能给出大致矩形范围，这里使用矩形中心点计算球面直线距离；如果 IP 定位失败、
+     * 站点缺少经纬度或坐标格式异常，则该字段返回 null，前端可按无距离信息处理。</p>
+     */
+    private BigDecimal ipDistance;
+
+    /**
      * 营业时间
      */
     private String businessHours;

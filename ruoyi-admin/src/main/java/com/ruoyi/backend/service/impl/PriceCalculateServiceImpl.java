@@ -22,6 +22,12 @@ public class PriceCalculateServiceImpl implements PriceCalculateService {
     @Value("${car.default-loan-rate:4.9}")
     private double defaultLoanRate;
 
+    /**
+     * 采用等额本息方式计算贷款方案。
+     *
+     * <p>首付金额及月供都在服务端按分四舍五入，订单创建时直接持久化该快照，
+     * 以免后续默认利率变更导致历史订单与下单时确认的金额不一致。</p>
+     */
     @Override
     public CalculatePriceVo calculate(CalculatePriceDto priceDto) {
         CarVariant variant = getVariant(priceDto.getVariantId());
@@ -43,6 +49,9 @@ public class PriceCalculateServiceImpl implements PriceCalculateService {
             monthlyPayment, totalInterest, carPrice);
     }
 
+    /**
+     * 全款订单的首付金额等于车价；贷款相关字段统一归零，便于调用方按同一数据结构消费。
+     */
     @Override
     public CalculatePriceVo calculateFullPayment(Long variantId) {
         CarVariant variant = getVariant(variantId);
@@ -65,6 +74,12 @@ public class PriceCalculateServiceImpl implements PriceCalculateService {
         return variant;
     }
 
+    /**
+     * 计算百分比金额并按分四舍五入。
+     *
+     * <p>不能使用 {@code base * percent / 100} 的整数运算，因为其会直接截断小数，
+     * 在首付金额等涉及资金结算的场景会系统性低估金额。</p>
+     */
     private long percentOf(long base, int percent) {
         return BigDecimal.valueOf(base)
             .multiply(BigDecimal.valueOf(percent).divide(BigDecimal.valueOf(100), 6, RoundingMode.HALF_UP))
@@ -72,6 +87,12 @@ public class PriceCalculateServiceImpl implements PriceCalculateService {
             .longValue();
     }
 
+    /**
+     * 依据等额本息公式计算每期应还金额。
+     *
+     * <p>年利率为零时退化为贷款本金平均分摊，避免分母为零；调用方已完成贷款参数校验，
+     * 此处仍对非正本金和期限兜底返回零，确保预览场景不会产生非法金额。</p>
+     */
     private long calculateMonthlyPayment(long loanAmount, int loanYears, double annualRate) {
         if (loanAmount <= 0 || loanYears <= 0) {
             return 0L;

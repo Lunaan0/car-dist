@@ -23,10 +23,15 @@ import com.ruoyi.common.exception.ServiceException;
 import com.ruoyi.common.utils.SecurityUtils;
 import com.ruoyi.common.utils.StringUtils;
 import com.ruoyi.common.utils.bean.BeanUtils;
+import com.ruoyi.extend.entity.vo.GaodeIpLocationVo;
+import com.ruoyi.extend.service.MapService;
+import jakarta.annotation.Resource;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.util.CollectionUtils;
 
+import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.text.DecimalFormat;
 import java.time.LocalDateTime;
 import java.util.Arrays;
@@ -39,8 +44,13 @@ import java.util.stream.Collectors;
 public class DistChargingStationServiceImpl extends ServiceImpl<DistChargingStationMapper, DistChargingStation>
     implements IDistChargingStationService {
 
+    private static final double EARTH_RADIUS_KM = 6371.0088D;
+
     private final DistChargingPileMapper pileMapper;
     private final DistChargingPileRealtimeMapper realtimeMapper;
+
+    @Resource(name = "gaodeMapService")
+    private MapService gaodeMapService;
 
     @Override
     public ChargingAllStatsVo allInfo() {
@@ -62,16 +72,35 @@ public class DistChargingStationServiceImpl extends ServiceImpl<DistChargingStat
         int pageSize = pageDTO.getPageSize() != null ? pageDTO.getPageSize() : 10;
         Page<DistChargingStation> page = new Page<>(pageNum, pageSize);
 
+        IPage<DistChargingStation> entityPage = page(page, buildAppStationQueryWrapper(pageDTO, true));
+        if (entityPage.getRecords().isEmpty() && StringUtils.isNotEmpty(pageDTO.getCity())) {
+            entityPage = page(new Page<>(pageNum, pageSize), buildAppStationQueryWrapper(pageDTO, false));
+        }
+        IPage<ChargingStationVo> voPage = entityPage.convert(this::toVo);
+        fillIpStraightDistance(voPage.getRecords(), pageDTO.getClientIp());
+        return voPage;
+    }
+
+    /**
+     * 构建 App 充电站列表查询条件。
+     *
+     * <p>App 首页通常会把高德 IP 定位得到的城市传进来做“附近城市”筛选。但项目当前只覆盖部分城市，
+     * 例如用户定位在南昌市，而库里只有广州、常州站点时，严格按城市筛选会让首页完全没有站点。
+     * 因此列表查询先按城市查；如果当前城市没有启用站点，再用同一套关键词/状态条件降级查询全量
+     * 启用站点。这样既优先展示本城站点，也兼容尚未覆盖用户所在城市的场景。</p>
+     */
+    private LambdaQueryWrapper<DistChargingStation> buildAppStationQueryWrapper(
+            ChargingStationPageDTO pageDTO, boolean includeCity) {
         LambdaQueryWrapper<DistChargingStation> queryWrapper = new LambdaQueryWrapper<>();
         queryWrapper.like(StringUtils.isNotEmpty(pageDTO.getStationName()),
             DistChargingStation::getStationName, pageDTO.getStationName());
         queryWrapper.eq(StringUtils.isNotEmpty(pageDTO.getStationCode()),
             DistChargingStation::getStationCode, pageDTO.getStationCode());
+        queryWrapper.like(includeCity && StringUtils.isNotEmpty(pageDTO.getCity()),
+            DistChargingStation::getCity, pageDTO.getCity());
         queryWrapper.eq(DistChargingStation::getStatus, "0");
         queryWrapper.orderByDesc(DistChargingStation::getCreateTime);
-
-        IPage<DistChargingStation> entityPage = page(page, queryWrapper);
-        return entityPage.convert(this::toVo);
+        return queryWrapper;
     }
 
     @Override
@@ -266,6 +295,109 @@ public class DistChargingStationServiceImpl extends ServiceImpl<DistChargingStat
         ChargingStationVo vo = new ChargingStationVo();
         BeanUtils.copyProperties(entity, vo);
         return vo;
+    }
+
+    /**
+     * 给 App 充电站列表填充“当前 IP 到站点”的直线距离。
+     *
+     * <p>高德 IP 定位返回的是一个矩形范围，而不是精确经纬度。为了满足列表展示附近距离的诉求，
+     * 这里取矩形左下角和右上角的中心点作为当前 IP 的近似坐标，再用 Haversine 公式计算球面直线
+     * 距离。该距离只用于列表参考展示，不作为精确导航里程；真实驾车/步行距离应继续使用地图路线
+     * 或高德距离测量接口。</p>
+     */
+    private void fillIpStraightDistance(List<ChargingStationVo> stationList, String clientIp) {
+        if (CollectionUtils.isEmpty(stationList)) {
+            return;
+        }
+        GeoPoint clientPoint = resolveClientIpPoint(clientIp);
+        if (clientPoint == null) {
+            return;
+        }
+        for (ChargingStationVo station : stationList) {
+            station.setIpDistance(calculateStraightDistanceKm(
+                clientPoint,
+                station.getLongitude(),
+                station.getLatitude()));
+        }
+    }
+
+    /**
+     * 解析当前 IP 的近似坐标。
+     *
+     * <p>定位接口不可用、Key 配置异常、内网 IP 无法定位或高德未返回 rectangle 时，都不应该影响列表
+     * 主数据返回。因此这里吞掉地图定位异常并返回 null，调用方会保持距离字段为空。</p>
+     */
+    private GeoPoint resolveClientIpPoint(String clientIp) {
+        try {
+            GaodeIpLocationVo locationVo = gaodeMapService.ipLocation(clientIp);
+            if (locationVo == null || StringUtils.isBlank(locationVo.getRectangle())) {
+                return null;
+            }
+            return parseRectangleCenter(locationVo.getRectangle());
+        } catch (RuntimeException exception) {
+            return null;
+        }
+    }
+
+    /**
+     * 将高德 IP 定位的矩形范围解析为中心点。
+     *
+     * <p>rectangle 格式通常是“左下角经度,左下角纬度;右上角经度,右上角纬度”。高德对无法定位的 IP
+     * 可能返回空字符串或非标准内容，解析失败时返回 null，避免列表接口因为定位精度问题失败。</p>
+     */
+    private GeoPoint parseRectangleCenter(String rectangle) {
+        String[] corners = StringUtils.trim(rectangle).split(";");
+        if (corners.length != 2) {
+            return null;
+        }
+        GeoPoint leftBottom = parseGeoPoint(corners[0]);
+        GeoPoint rightTop = parseGeoPoint(corners[1]);
+        if (leftBottom == null || rightTop == null) {
+            return null;
+        }
+        return new GeoPoint(
+            (leftBottom.longitude() + rightTop.longitude()) / 2D,
+            (leftBottom.latitude() + rightTop.latitude()) / 2D);
+    }
+
+    private GeoPoint parseGeoPoint(String rawPoint) {
+        if (StringUtils.isBlank(rawPoint)) {
+            return null;
+        }
+        String[] coordinateValues = StringUtils.trim(rawPoint).split(",");
+        if (coordinateValues.length != 2) {
+            return null;
+        }
+        try {
+            return new GeoPoint(
+                Double.parseDouble(StringUtils.trim(coordinateValues[0])),
+                Double.parseDouble(StringUtils.trim(coordinateValues[1])));
+        } catch (NumberFormatException exception) {
+            return null;
+        }
+    }
+
+    /**
+     * 计算两个经纬度点之间的球面直线距离，单位 km。
+     */
+    private BigDecimal calculateStraightDistanceKm(GeoPoint from, BigDecimal toLongitude, BigDecimal toLatitude) {
+        if (from == null || toLongitude == null || toLatitude == null) {
+            return null;
+        }
+        double toLng = toLongitude.doubleValue();
+        double toLat = toLatitude.doubleValue();
+        double latDistance = Math.toRadians(toLat - from.latitude());
+        double lngDistance = Math.toRadians(toLng - from.longitude());
+        double fromLat = Math.toRadians(from.latitude());
+        double stationLat = Math.toRadians(toLat);
+        double haversine = Math.sin(latDistance / 2D) * Math.sin(latDistance / 2D)
+            + Math.cos(fromLat) * Math.cos(stationLat)
+            * Math.sin(lngDistance / 2D) * Math.sin(lngDistance / 2D);
+        double distance = 2D * EARTH_RADIUS_KM * Math.atan2(Math.sqrt(haversine), Math.sqrt(1D - haversine));
+        return BigDecimal.valueOf(distance).setScale(3, RoundingMode.HALF_UP);
+    }
+
+    private record GeoPoint(double longitude, double latitude) {
     }
 
     private void fillStationPileStats(DistChargingStation station) {

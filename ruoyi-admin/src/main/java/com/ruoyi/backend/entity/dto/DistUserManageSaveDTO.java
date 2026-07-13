@@ -22,6 +22,12 @@ public class DistUserManageSaveDTO {
     @NotBlank(message = "手机号不能为空")
     private String phone;
 
+    /**
+     * App 端手机号密码登录密码。
+     * 新增或编辑组织账号时传入才会写入；编辑时留空表示不修改原密码。
+     */
+    private String password;
+
     private String avatar;
 
     @NotBlank(message = "角色类型不能为空")

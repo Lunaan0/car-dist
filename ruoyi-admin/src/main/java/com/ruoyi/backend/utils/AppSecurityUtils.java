@@ -1,0 +1,82 @@
+package com.ruoyi.backend.utils;
+
+import com.ruoyi.backend.entity.domain.DistUser;
+import com.ruoyi.backend.entity.dto.AppLoginUser;
+import com.ruoyi.common.exception.ServiceException;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.core.context.SecurityContextHolder;
+
+/**
+ * App 端 Spring Security 登录态工具。
+ *
+ * <p>后台管理端使用的是 RuoYi 自带的 LoginUser，App 端登录后放入 SecurityContext 的 principal
+ * 是 AppLoginUser。这里显式判断 principal 类型，避免 App 接口误读后台管理端登录态，也避免后台接口依赖
+ * App 用户上下文。</p>
+ */
+public class AppSecurityUtils {
+
+    private AppSecurityUtils() {
+    }
+
+    /**
+     * 获取当前 App 登录用户快照。
+     *
+     * <p>如果当前请求没有 App token，或者 SecurityContext 中是后台管理端 LoginUser，
+     * 这里都会返回 null。调用方据此决定接口是否允许匿名访问。</p>
+     */
+    public static AppLoginUser getAppLoginUser() {
+        Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
+        if (authentication == null || !authentication.isAuthenticated()) {
+            return null;
+        }
+        Object principal = authentication.getPrincipal();
+        if (principal instanceof AppLoginUser) {
+            return (AppLoginUser) principal;
+        }
+        return null;
+    }
+
+    /**
+     * 获取当前 App 分销用户 ID，未登录时返回 null。
+     */
+    public static Long getDistUserId() {
+        AppLoginUser loginUser = getAppLoginUser();
+        return loginUser == null ? null : loginUser.getDistUserId();
+    }
+
+    /**
+     * 获取当前 App 分销用户快照，未登录时返回 null。
+     */
+    public static DistUser getDistUser() {
+        AppLoginUser loginUser = getAppLoginUser();
+        return loginUser == null ? null : loginUser.getDistUser();
+    }
+
+    /**
+     * 获取必须登录的 App 分销用户 ID。
+     *
+     * <p>需要 App 用户身份的接口统一调用该方法，缺失 App 登录态时抛出业务异常，
+     * 避免 controller/service 到处散落 null 判断和不一致的错误文案。</p>
+     */
+    public static Long getRequiredDistUserId() {
+        Long distUserId = getDistUserId();
+        if (distUserId == null) {
+            throw new ServiceException("未获取到 App 用户信息，请登录后重试");
+        }
+        return distUserId;
+    }
+
+    /**
+     * 解析 App 用户 ID，允许请求参数作为本地联调兜底。
+     *
+     * <p>部分历史 App 接口保留 userId 查询参数用于 Swagger、本地联调或临时排查。
+     * 这些接口保持“显式参数优先，其次 App token”的兼容行为；正式 App 请求不传 userId，
+     * 会从 Spring Security 的 AppLoginUser 中读取当前分销用户。</p>
+     */
+    public static Long resolveDistUserId(Long requestUserId) {
+        if (requestUserId != null) {
+            return requestUserId;
+        }
+        return getRequiredDistUserId();
+    }
+}

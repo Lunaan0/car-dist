@@ -5,6 +5,7 @@ import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.ruoyi.backend.entity.domain.CarOrder;
 import com.ruoyi.backend.entity.domain.CarOrderInfo;
+import com.ruoyi.backend.entity.domain.CarVehicle;
 import com.ruoyi.backend.entity.domain.DistUser;
 import com.ruoyi.backend.entity.dto.CalculatePriceDto;
 import com.ruoyi.backend.entity.dto.CreateOrderDTO;
@@ -15,10 +16,12 @@ import com.ruoyi.backend.entity.vo.DeliveryOwnerPreviewVO;
 import com.ruoyi.backend.entity.vo.OrderDetailVo;
 import com.ruoyi.backend.entity.vo.OrderManagePageVo;
 import com.ruoyi.backend.enums.CarOrderStatus;
+import com.ruoyi.backend.enums.CarVehicleInventoryStatus;
 import com.ruoyi.backend.enums.DistUserLevel;
 import com.ruoyi.backend.enums.PaymentType;
 import com.ruoyi.backend.enums.SettlementStatus;
 import com.ruoyi.backend.mapper.CarOrderInfoMapper;
+import com.ruoyi.backend.mapper.CarVehicleMapper;
 import com.ruoyi.backend.mapper.DistOrderMapper;
 import com.ruoyi.backend.service.DistAccessScopeService;
 import com.ruoyi.backend.service.IDeliveryRuleConfigService;
@@ -35,6 +38,7 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
 
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.Collections;
 import java.util.List;
@@ -50,6 +54,7 @@ public class OrderServiceImpl implements IOrderService
 
     private final DistOrderMapper distOrderMapper;
     private final CarOrderInfoMapper carOrderInfoMapper;
+    private final CarVehicleMapper carVehicleMapper;
     private final PriceCalculateService priceCalculateService;
     private final IDistUserService distUserService;
     private final IDistAgentSnapshotService distAgentSnapshotService;
@@ -60,7 +65,7 @@ public class OrderServiceImpl implements IOrderService
     @Transactional
     public CarOrder createOrder(CreateOrderDTO dto)
     {
-//        Long distUserId = AppUserContext.getDistUserId();
+//        Long distUserId = App 端 SecurityContext.getDistUserId();
 //        if (distUserId == null) {
 //            throw new ServiceException("当前用户未登录");
 //        }
@@ -89,18 +94,21 @@ public class OrderServiceImpl implements IOrderService
         order.setServiceFee(0L);
         order.setServiceFeeStatus(SettlementStatus.UNSETTLED);
         order.setTotalAmount(priceVo.getCarPriceCents());
-        order.setCreateBy(SecurityUtils.getUsername());
+        order.setCreateBy(resolveCreateBy(currentUser));
 
         int rows = distOrderMapper.insert(order);
         if (rows != 1) {
             throw new ServiceException("创建订单失败");
         }
 
+        CarVehicle lockedVehicle = lockAvailableVehicle(dto, order.getId());
+
         CarOrderInfo info = new CarOrderInfo();
         info.setOrderId(order.getId());
-        info.setCustomerName(currentUser.getUsername());
-        info.setCustomerPhone(currentUser.getPhone());
         info.setVariantId(dto.getVariantId());
+        info.setVehicleId(lockedVehicle.getId());
+        info.setVin(lockedVehicle.getVin());
+        info.setVehicleColor(lockedVehicle.getVehicleColor());
         info.setDownPaymentRatio(priceVo.getDownPaymentRatio());
         info.setLoanYears(priceVo.getLoanYears());
         info.setCarPriceCents(priceVo.getCarPriceCents());
@@ -119,6 +127,26 @@ public class OrderServiceImpl implements IOrderService
         distAgentSnapshotService.createSnapshot(order.getId(), customerUserId, chain);
 
         return order;
+    }
+
+    private CarVehicle lockAvailableVehicle(CreateOrderDTO dto, Long orderId) {
+        CarVehicle vehicle = carVehicleMapper.selectFirstAvailableForUpdate(
+            dto.getVariantId(),
+            dto.getStoreId(),
+            dto.getVehicleColor().trim()
+        );
+        if (vehicle == null) {
+            throw new ServiceException("所选门店当前没有该颜色的可售车辆，请重新选择颜色或提车门店");
+        }
+
+        vehicle.setInventoryStatus(CarVehicleInventoryStatus.LOCKED);
+        vehicle.setLockedOrderId(orderId);
+        vehicle.setLockedTime(LocalDateTime.now());
+        int rows = carVehicleMapper.updateById(vehicle);
+        if (rows != 1) {
+            throw new ServiceException("锁定车辆失败，请稍后重试");
+        }
+        return vehicle;
     }
 
     @Override
@@ -142,6 +170,25 @@ public class OrderServiceImpl implements IOrderService
     }
 
     @Override
+    public IPage<OrderDetailVo> listAppOrders(Long distUserId, Integer pageNum, Integer pageSize) {
+        if (distUserId == null) {
+            throw new ServiceException("请先登录");
+        }
+        int resolvedPageNum = pageNum == null || pageNum < 1 ? 1 : pageNum;
+        int resolvedPageSize = pageSize == null || pageSize < 1 ? 10 : Math.min(pageSize, 50);
+        Page<CarOrder> page = new Page<>(resolvedPageNum, resolvedPageSize);
+        IPage<CarOrder> orderPage = distOrderMapper.selectPage(page, new LambdaQueryWrapper<CarOrder>()
+            .and(wrapper -> wrapper.eq(CarOrder::getUserId, distUserId)
+                .or()
+                .eq(CarOrder::getCustomerUserId, distUserId))
+            .orderByDesc(CarOrder::getCreateTime));
+
+        Page<OrderDetailVo> result = new Page<>(orderPage.getCurrent(), orderPage.getSize(), orderPage.getTotal());
+        result.setRecords(orderPage.getRecords().stream().map(this::buildOrderDetailVo).collect(Collectors.toList()));
+        return result;
+    }
+
+    @Override
     public OrderDetailVo getDetail(Long id)
     {
         CarOrder order = distOrderMapper.selectById(id);
@@ -150,15 +197,23 @@ public class OrderServiceImpl implements IOrderService
         }
 
         assertOrderAccessible(order);
-        CarOrderInfo info = carOrderInfoMapper.selectOne(
-            new LambdaQueryWrapper<CarOrderInfo>().eq(CarOrderInfo::getOrderId, id));
+        return buildOrderDetailVo(order);
+    }
 
-        OrderDetailVo vo = new OrderDetailVo();
-        BeanUtils.copyProperties(order, vo);
-        if (info != null) {
-            BeanUtils.copyProperties(info, vo);
+    @Override
+    public OrderDetailVo getAppDetail(Long distUserId, Long id)
+    {
+        if (distUserId == null) {
+            throw new ServiceException("请先登录");
         }
-        return vo;
+        CarOrder order = distOrderMapper.selectById(id);
+        if (order == null) {
+            throw new ServiceException("订单不存在");
+        }
+        if (!Objects.equals(order.getUserId(), distUserId) && !Objects.equals(order.getCustomerUserId(), distUserId)) {
+            throw new ServiceException("无权访问当前订单数据");
+        }
+        return buildOrderDetailVo(order);
     }
 
     @Override
@@ -169,10 +224,8 @@ public class OrderServiceImpl implements IOrderService
             throw new ServiceException("订单不存在");
         }
         assertOrderAccessible(order);
-        SettlementStatus settlementStatus;
-        try {
-            settlementStatus = SettlementStatus.valueOf(dto.getServiceFeeStatus().trim().toUpperCase());
-        } catch (IllegalArgumentException ex) {
+        SettlementStatus settlementStatus = SettlementStatus.fromCode(dto.getServiceFeeStatus());
+        if (settlementStatus == null) {
             throw new ServiceException("交付服务费结算状态不合法");
         }
         order.setServiceFee(dto.getServiceFee());
@@ -208,6 +261,14 @@ public class OrderServiceImpl implements IOrderService
             throw new ServiceException("请选择车型配置");
         }
 
+        if (dto.getStoreId() == null) {
+            throw new ServiceException("请选择提车门店");
+        }
+
+        if (!StringUtils.hasText(dto.getVehicleColor())) {
+            throw new ServiceException("请选择车辆颜色");
+        }
+
         Integer downPaymentRatio = dto.getDownPaymentRatio();
         Integer loanYears = dto.getLoanYears();
 
@@ -241,6 +302,30 @@ public class OrderServiceImpl implements IOrderService
         priceDto.setDownPaymentRatio(dto.getDownPaymentRatio());
         priceDto.setLoanYears(dto.getLoanYears());
         return priceCalculateService.calculate(priceDto);
+    }
+
+    private String resolveCreateBy(DistUser currentUser) {
+        try {
+            return SecurityUtils.getUsername();
+        } catch (ServiceException ignored) {
+            if (currentUser != null && StringUtils.hasText(currentUser.getUsername())) {
+                return currentUser.getUsername();
+            }
+            return "app";
+        }
+    }
+
+    private OrderDetailVo buildOrderDetailVo(CarOrder order) {
+        CarOrderInfo info = carOrderInfoMapper.selectOne(
+            new LambdaQueryWrapper<CarOrderInfo>().eq(CarOrderInfo::getOrderId, order.getId()));
+
+        OrderDetailVo vo = new OrderDetailVo();
+        BeanUtils.copyProperties(order, vo);
+        if (info != null) {
+            BeanUtils.copyProperties(info, vo);
+        }
+        fillCustomerInfo(vo, order);
+        return vo;
     }
 
     /**
@@ -313,5 +398,35 @@ public class OrderServiceImpl implements IOrderService
             .filter(Objects::nonNull)
             .distinct()
             .collect(Collectors.toList());
+    }
+
+    /**
+     * 客户资料以 dist_user 为准，car_order_info 只保存车辆、价格、金融等订单事实快照。
+     * 如果历史订单没有 customerUserId，则退回使用下单人 userId，兼容旧数据。
+     */
+    private void fillCustomerInfo(OrderDetailVo vo, CarOrder order) {
+        Long customerUserId = order.getCustomerUserId() != null ? order.getCustomerUserId() : order.getUserId();
+        if (customerUserId == null) {
+            return;
+        }
+        DistUser customer = distUserService.getById(customerUserId);
+        if (customer == null) {
+            return;
+        }
+        vo.setCustomerName(resolveUserDisplayName(customer));
+        vo.setCustomerPhone(customer.getPhone());
+    }
+
+    private String resolveUserDisplayName(DistUser user) {
+        if (user == null) {
+            return null;
+        }
+        if (StringUtils.hasText(user.getRealName())) {
+            return user.getRealName().trim();
+        }
+        if (StringUtils.hasText(user.getUsername())) {
+            return user.getUsername().trim();
+        }
+        return String.valueOf(user.getId());
     }
 }

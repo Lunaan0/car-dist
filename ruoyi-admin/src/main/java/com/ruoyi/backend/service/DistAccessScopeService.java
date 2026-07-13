@@ -27,6 +27,12 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.stream.Collectors;
 
+/**
+ * 分销后台数据范围解析服务。
+ *
+ * <p>本服务只处理数据可见范围，不处理菜单或接口功能权限。返回 {@code null} 表示总部账号拥有全量范围；
+ * 返回空集合表示当前账号没有任何可访问对象。调用方必须保留这一语义差异，不能将空集合视为全量查询。</p>
+ */
 @Service
 @RequiredArgsConstructor
 public class DistAccessScopeService {
@@ -38,10 +44,22 @@ public class DistAccessScopeService {
     private final DistPermissionRoleScopeUserMapper distPermissionRoleScopeUserMapper;
     private final ObjectMapper objectMapper;
 
+    /**
+     * 判断当前系统账号是否具有总部全量数据权限。
+     *
+     * @return 系统管理员为 {@code true}；其他账号仍需按绑定的分销成员及角色范围解析
+     */
     public boolean hasFullAccess() {
         return SecurityUtils.isAdmin();
     }
 
+    /**
+     * 获取当前系统账号绑定的非车主分销成员。
+     *
+     * <p>车主不属于分销后台组织管理主体，不能以车主身份获得后台数据范围。</p>
+     *
+     * @return 已绑定的分销成员；总部账号或未绑定账号返回 {@code null}
+     */
     public DistUser getCurrentBoundUser() {
         if (hasFullAccess()) {
             return null;
@@ -56,6 +74,15 @@ public class DistAccessScopeService {
             .last("limit 1"));
     }
 
+    /**
+     * 根据当前成员的角色数据范围计算可访问的分销成员主键。
+     *
+     * <p>先按角色的自身、直属下级、自定义组织或自定义区域生成候选集，再叠加层级和区域严格限制。
+     * 当角色缺失或配置无效时采用保守默认范围，避免授权缺失意外扩大可见数据。</p>
+     *
+     * @param includeSelf 是否保留当前绑定成员自身
+     * @return {@code null} 表示全量；空集合表示无任何访问范围；其他情况为可访问成员主键
+     */
     public List<Long> resolveScopedUserIds(boolean includeSelf) {
         if (hasFullAccess()) {
             return null;
@@ -120,6 +147,12 @@ public class DistAccessScopeService {
         return new ArrayList<>(scopedIds);
     }
 
+    /**
+     * 从当前成员及其可见成员反推可访问门店。
+     *
+     * @param includeCurrentStore 是否无条件包含当前成员所属门店
+     * @return {@code null} 表示全量；空集合表示无可见门店
+     */
     public List<Long> resolveScopedStoreIds(boolean includeCurrentStore) {
         if (hasFullAccess()) {
             return null;
@@ -143,6 +176,12 @@ public class DistAccessScopeService {
         return new ArrayList<>(storeIds);
     }
 
+    /**
+     * 断言当前账号能够访问指定分销成员。
+     *
+     * @param targetUserId 被访问成员主键；为空时不进行限制
+     * @param allowSelf 是否允许访问当前绑定成员自身
+     */
     public void assertUserAccessible(Long targetUserId, boolean allowSelf) {
         if (targetUserId == null || hasFullAccess()) {
             return;
@@ -160,6 +199,12 @@ public class DistAccessScopeService {
         }
     }
 
+    /**
+     * 断言当前账号能够访问指定门店。
+     *
+     * @param storeId 被访问门店主键；为空时不进行限制
+     * @param includeCurrentStore 是否将当前成员门店纳入可见范围
+     */
     public void assertStoreAccessible(Long storeId, boolean includeCurrentStore) {
         if (storeId == null || hasFullAccess()) {
             return;
@@ -170,6 +215,11 @@ public class DistAccessScopeService {
         }
     }
 
+    /**
+     * 非总部账号仅能在本人名下创建直属下级，避免借助新增入口跨组织挂接成员。
+     *
+     * @param parentId 新成员的目标上级主键
+     */
     public void assertDirectChildCreation(Long parentId) {
         if (hasFullAccess()) {
             return;
@@ -194,6 +244,10 @@ public class DistAccessScopeService {
         return role;
     }
 
+    /**
+     * 解析角色数据范围。没有启用角色或范围配置非法时采用保守默认值：业务员只能看自己，
+     * 其他分销层级只能看直属下级，而不是默认获得整个下级树。
+     */
     private DistPermissionDataScope resolveScope(DistPermissionRole permissionRole, DistUser currentUser) {
         String scopeCode = permissionRole != null ? permissionRole.getDataScope() : null;
         if (StringUtils.isEmpty(scopeCode)) {

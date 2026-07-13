@@ -2,6 +2,7 @@ package com.ruoyi.extend.service.impl;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.ruoyi.backend.entity.vo.AppMapDistanceVo;
 import com.ruoyi.backend.entity.vo.AppMapGeoCodeVo;
 import com.ruoyi.backend.entity.vo.AppMapLocationVo;
 import com.ruoyi.common.config.RuoYiConfig;
@@ -27,7 +28,11 @@ import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.time.Duration;
+import java.util.ArrayList;
+import java.util.List;
 
 /**
  * @author Liuwl
@@ -36,6 +41,11 @@ import java.time.Duration;
 @Service("gaodeMapService")
 @RequiredArgsConstructor
 public class GaodeMapServiceImpl implements MapService {
+    private static final int DEFAULT_DISTANCE_TYPE = 1;
+    private static final int STRAIGHT_DISTANCE_TYPE = 0;
+    private static final int DRIVING_DISTANCE_TYPE = 1;
+    private static final int WALKING_DISTANCE_TYPE = 3;
+
     /**
      * JSON 解析器。
      */
@@ -92,6 +102,28 @@ public class GaodeMapServiceImpl implements MapService {
         AppMapGeoCodeVo geoCodeVo = parseGeocodeResponse(response.body());
         RedisUtils.setCacheObject(cacheKey, geoCodeVo, Duration.ofSeconds(amapProperties.getCacheSeconds()));
         return geoCodeVo;
+    }
+
+    @Override
+    public List<AppMapDistanceVo> distance(String origins, String destination, Integer type) {
+        int distanceType = resolveDistanceType(type);
+        validateDistanceRequest(origins, destination);
+        ensureMapServiceEnabled();
+
+        String cacheKey = AppMapCacheSupport.buildDistanceCacheKey(origins, destination, distanceType);
+        List<AppMapDistanceVo> cachedResult = RedisUtils.getCacheObject(cacheKey);
+        if (cachedResult != null) {
+            return cachedResult;
+        }
+
+        HttpRequest request = HttpRequest.newBuilder(buildDistanceUri(origins, destination, distanceType))
+                .timeout(Duration.ofMillis(amapProperties.getTimeoutMs()))
+                .GET()
+                .build();
+        HttpResponse<String> response = send(request);
+        List<AppMapDistanceVo> distanceList = parseDistanceResponse(response.body());
+        RedisUtils.setCacheObject(cacheKey, distanceList, Duration.ofSeconds(amapProperties.getCacheSeconds()));
+        return distanceList;
     }
 
     @Override
@@ -417,6 +449,27 @@ public class GaodeMapServiceImpl implements MapService {
     }
 
     /**
+     * 构建高德距离测量请求地址。
+     *
+     * <p>高德距离测量接口要求 origins 与 destination 使用高德坐标系下的“经度,纬度”字符串；
+     * origins 可以一次传多个起点，多个起点用英文竖线分隔，返回结果通过 origin_id 对应原始顺序。</p>
+     *
+     * @param origins 起点坐标，多个坐标用英文竖线分隔
+     * @param destination 终点坐标
+     * @param type 距离类型，0 直线距离、1 驾车距离、3 步行距离
+     * @return 请求地址
+     */
+    private URI buildDistanceUri(String origins, String destination, int type) {
+        return UriComponentsBuilder.fromHttpUrl(amapProperties.getDistanceUrl())
+                .queryParam("key", amapProperties.getKey())
+                .queryParam("origins", StringUtils.trim(origins))
+                .queryParam("destination", StringUtils.trim(destination))
+                .queryParam("type", type)
+                .build()
+                .toUri();
+    }
+
+    /**
      * 发送高德 HTTP 请求。
      *
      * @param request HTTP 请求
@@ -456,6 +509,10 @@ public class GaodeMapServiceImpl implements MapService {
             String cityName = resolveCityName(addressComponentNode.path("city"));
             locationVo.setCity(StringUtils.isNotBlank(cityName) ? cityName : locationVo.getProvince());
             locationVo.setDistrict(addressComponentNode.path("district").asText(""));
+            locationVo.setTownship(addressComponentNode.path("township").asText(""));
+            JsonNode streetNumberNode = addressComponentNode.path("streetNumber");
+            locationVo.setStreet(streetNumberNode.path("street").asText(""));
+            locationVo.setNumber(streetNumberNode.path("number").asText(""));
             locationVo.setFullAddress(rootNode.path("regeocode").path("formatted_address").asText(""));
             return locationVo;
         } catch (IOException exception) {
@@ -504,6 +561,76 @@ public class GaodeMapServiceImpl implements MapService {
     }
 
     /**
+     * 解析高德距离测量响应。
+     *
+     * <p>高德返回的 distance 是米，duration 是秒。这里保留原始字符串字段，避免前端或后续业务需要
+     * 对齐高德结果时丢失原始值；同时额外换算公里数，方便列表排序、附近门店筛选等业务直接使用。</p>
+     *
+     * @param responseBody 响应报文
+     * @return 测距结果列表
+     */
+    private List<AppMapDistanceVo> parseDistanceResponse(String responseBody) {
+        try {
+            JsonNode rootNode = objectMapper.readTree(responseBody);
+            if (!"1".equals(rootNode.path("status").asText())) {
+                throw new ServiceException("地图距离测量失败: " + rootNode.path("info").asText("未知错误"));
+            }
+            JsonNode resultsNode = rootNode.path("results");
+            if (!resultsNode.isArray() || resultsNode.isEmpty()) {
+                throw new ServiceException("地图距离测量未返回结果");
+            }
+
+            List<AppMapDistanceVo> distanceList = new ArrayList<>();
+            for (JsonNode resultNode : resultsNode) {
+                AppMapDistanceVo distanceVo = new AppMapDistanceVo();
+                distanceVo.setOriginId(resultNode.path("origin_id").asText(""));
+                distanceVo.setDestinationId(resolveDestinationId(resultNode));
+                distanceVo.setDistanceMeters(resultNode.path("distance").asText(""));
+                distanceVo.setDistanceKilometers(parseDistanceKilometers(distanceVo.getDistanceMeters()));
+                distanceVo.setDurationSeconds(resultNode.path("duration").asText(""));
+                distanceVo.setInfo(resultNode.path("info").asText(""));
+                distanceVo.setCode(resultNode.path("code").asText(""));
+                distanceList.add(distanceVo);
+            }
+            return distanceList;
+        } catch (IOException exception) {
+            throw new ServiceException("地图距离测量响应解析失败");
+        }
+    }
+
+    /**
+     * 解析高德返回的终点序号。
+     *
+     * <p>高德距离测量历史响应字段常见为 dest_id。这里兼容 destination_id，是为了避免上游字段名
+     * 细微调整时导致客户端完全拿不到终点序号。</p>
+     */
+    private String resolveDestinationId(JsonNode resultNode) {
+        String destinationId = resultNode.path("dest_id").asText("");
+        if (StringUtils.isNotBlank(destinationId)) {
+            return destinationId;
+        }
+        return resultNode.path("destination_id").asText("");
+    }
+
+    /**
+     * 将米转换为公里，保留三位小数。
+     *
+     * <p>高德失败或异常场景下 distance 可能不是标准数字，返回 null 可以让调用方仍然拿到原始
+     * distanceMeters 做排查，不因为派生字段换算失败而丢弃整条测距结果。</p>
+     */
+    private BigDecimal parseDistanceKilometers(String distanceMeters) {
+        if (StringUtils.isBlank(distanceMeters)) {
+            return null;
+        }
+        try {
+            return new BigDecimal(StringUtils.trim(distanceMeters))
+                    .divide(BigDecimal.valueOf(1000), 3, RoundingMode.HALF_UP);
+        } catch (NumberFormatException exception) {
+            return null;
+        }
+    }
+
+    /**
      * 提取高德返回的城市名称。
      *
      * <p>直辖市场景下 city 可能是数组，这里优先回退到省名称，避免前端拿不到城市文案。</p>
@@ -525,5 +652,35 @@ public class GaodeMapServiceImpl implements MapService {
             return cityNode.get(0).asText("");
         }
         return cityNode.asText("");
+    }
+
+    /**
+     * 解析并校验距离测量类型。
+     */
+    private int resolveDistanceType(Integer type) {
+        int distanceType = type == null ? DEFAULT_DISTANCE_TYPE : type;
+        if (distanceType != STRAIGHT_DISTANCE_TYPE
+                && distanceType != DRIVING_DISTANCE_TYPE
+                && distanceType != WALKING_DISTANCE_TYPE) {
+            throw new ServiceException("type 仅支持 0（直线距离）、1（驾车距离）、3（步行距离）");
+        }
+        return distanceType;
+    }
+
+    /**
+     * 校验距离测量入参。
+     *
+     * <p>origins 支持多个起点，因此不能直接复用单点坐标校验；这里先拆分起点列表，再逐个使用
+     * validateLocation 校验单个坐标，确保传给高德前已经满足“经度,纬度”的基本格式。</p>
+     */
+    private void validateDistanceRequest(String origins, String destination) {
+        if (StringUtils.isBlank(origins)) {
+            throw new ServiceException("origins 不能为空");
+        }
+        String[] originValues = origins.split("\\|");
+        for (String origin : originValues) {
+            validateLocation(StringUtils.trim(origin));
+        }
+        validateLocation(destination);
     }
 }

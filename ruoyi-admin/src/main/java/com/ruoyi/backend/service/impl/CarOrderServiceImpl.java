@@ -26,9 +26,10 @@ import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 
 /**
- * <p>
- * 分销订单表 服务实现类
- * </p>
+ * App 贷款订单还款明细聚合服务。
+ *
+ * <p>订单主表保存订单归属，订单信息表保存下单时固化的金融快照，还款记录表保存逐期履约事实。
+ * 查询时以还款记录为优先来源，并为历史订单中尚未补齐的汇总字段提供兼容回退。</p>
  *
  * @author author
  * @since 2026-07-01
@@ -46,6 +47,12 @@ public class CarOrderServiceImpl extends ServiceImpl<DistOrderMapper, CarOrder> 
     private final CarOrderInfoMapper carOrderInfoMapper;
     private final CarOrderRepaymentRecordMapper carOrderRepaymentRecordMapper;
 
+    /**
+     * 组装 App 端还款明细，并在进入数据聚合前完成身份、订单归属及贷款类型校验。
+     *
+     * <p>贷款期数取订单快照，避免配置变动影响已签约订单；已还期数和剩余本金优先使用订单快照中的汇总值，
+     * 对旧数据则根据逐期还款记录推导，保证新旧订单均可查询。</p>
+     */
     @Override
     public AppOrderRepaymentDetailVO getRepaymentDetail(Long distUserId, Long orderId) {
         if (distUserId == null) {
@@ -101,6 +108,9 @@ public class CarOrderServiceImpl extends ServiceImpl<DistOrderMapper, CarOrder> 
             .build();
     }
 
+    /**
+     * App 端仅允许订单下单人或实际购车人访问。历史订单未写入购车人时，仍可通过下单人字段访问。
+     */
     private boolean isCurrentUserOrder(CarOrder order, Long distUserId) {
         return distUserId.equals(order.getCustomerUserId()) || distUserId.equals(order.getUserId());
     }
@@ -114,6 +124,9 @@ public class CarOrderServiceImpl extends ServiceImpl<DistOrderMapper, CarOrder> 
         return records != null ? records : Collections.emptyList();
     }
 
+    /**
+     * 新订单使用持久化的已还期数；旧订单没有该汇总字段时，以状态为已还款的逐期记录计数。
+     */
     private int resolvePaidPeriods(CarOrderInfo info, List<CarOrderRepaymentRecord> records) {
         if (info.getPaidPeriods() != null) {
             return info.getPaidPeriods();
@@ -123,6 +136,10 @@ public class CarOrderServiceImpl extends ServiceImpl<DistOrderMapper, CarOrder> 
             .count();
     }
 
+    /**
+     * 新订单使用金融侧同步的剩余本金。缺少该字段的历史数据按“贷款本金 - 月供 * 已还期数”估算，
+     * 结果下限为零以消除历史数据中期数超出贷款期限时的负数。
+     */
     private long resolveRemainingPrincipal(CarOrderInfo info, long loanAmountCents, long monthlyPaymentCents, int paidPeriods) {
         if (info.getRemainingPrincipalCents() != null) {
             return info.getRemainingPrincipalCents();

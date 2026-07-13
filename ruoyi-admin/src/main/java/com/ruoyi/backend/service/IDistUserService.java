@@ -21,6 +21,12 @@ import com.ruoyi.backend.entity.vo.DistUserTreeNodeVO;
 
 import java.util.List;
 
+/**
+ * 分销成员与组织关系管理服务。
+ *
+ * <p>成员资料、组织上级、行政区域、门店员工标记和权限角色具有不同的变更语义；实现必须保留变更日志，
+ * 并在涉及父子关系时同步维护组织闭包表。后台查询还应叠加当前操作人的数据范围限制。</p>
+ */
 public interface IDistUserService extends IService<DistUser> {
 
     IPage<DistUserManageVO> listManagePage(DistUserManageQueryDTO query);

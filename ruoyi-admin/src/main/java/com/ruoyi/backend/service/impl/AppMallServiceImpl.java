@@ -2,30 +2,35 @@ package com.ruoyi.backend.service.impl;
 
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.ruoyi.backend.entity.domain.DistAccessory;
+import com.ruoyi.backend.entity.dto.CartAddDTO;
 import com.ruoyi.backend.entity.dto.DistAccessoryPageDTO;
+import com.ruoyi.backend.entity.vo.CartItemVo;
+import com.ruoyi.backend.entity.vo.CartSummaryVO;
 import com.ruoyi.backend.entity.vo.MallAccessoryPageVO;
 import com.ruoyi.backend.entity.vo.MallAccessoryVo;
+import com.ruoyi.backend.entity.vo.MallCartVO;
 import com.ruoyi.backend.enums.CategoryType;
 import com.ruoyi.backend.service.AppMallService;
+import com.ruoyi.backend.service.ICartService;
 import com.ruoyi.backend.service.IDistAccessoryService;
 import com.ruoyi.common.exception.ServiceException;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 
+import java.math.BigDecimal;
 import java.util.List;
 import java.util.stream.Collectors;
 
 /**
  * App 商城服务实现。
- * 这里把 App 侧专属的查询规则和视图转换集中管理，
- * 这样管理端的 DistAccessoryService 继续只负责原始配件数据查询，
- * App 端需要的“只看已上架商品”“转商城展示 VO”等规则都不会混到 controller 中。
+ * 这里集中处理 App 端配件商城的展示口径和购物车入口，避免控制器直接依赖多个底层服务拼装数据。
  */
 @Service
 @RequiredArgsConstructor
 public class AppMallServiceImpl implements AppMallService {
 
     private final IDistAccessoryService distAccessoryService;
+    private final ICartService cartService;
 
     @Override
     public MallAccessoryPageVO list(Integer pageNum, Integer pageSize, String accessoryName, Integer categoryType) {
@@ -33,7 +38,7 @@ public class AppMallServiceImpl implements AppMallService {
         pageDTO.setPageNum(pageNum);
         pageDTO.setPageSize(pageSize);
         pageDTO.setAccessoryName(accessoryName);
-        // App 商城列表只展示已上架商品，这里统一固定为上架状态。
+        // App 商城列表只展示已上架商品，状态口径统一固定为上架。
         pageDTO.setStatus("0");
         if (categoryType != null) {
             pageDTO.setCategoryType(CategoryType.getByCode(categoryType));
@@ -41,8 +46,8 @@ public class AppMallServiceImpl implements AppMallService {
 
         IPage<DistAccessory> result = distAccessoryService.listPage(pageDTO);
         List<MallAccessoryVo> records = result.getRecords().stream()
-            .map(this::toVo)
-            .collect(Collectors.toList());
+                .map(this::toVo)
+                .collect(Collectors.toList());
 
         MallAccessoryPageVO data = new MallAccessoryPageVO();
         data.setTotal(result.getTotal());
@@ -56,11 +61,34 @@ public class AppMallServiceImpl implements AppMallService {
     @Override
     public MallAccessoryVo detail(Long id) {
         DistAccessory accessory = distAccessoryService.getById(id);
-        // App 端详情只允许查看已上架商品，未上架或不存在统一按“商品不存在”处理。
-        if (accessory == null || !"0".equals(accessory.getStatus())) {
-            throw new ServiceException("商品不存在");
+        if (!isOnShelf(accessory)) {
+            throw new ServiceException("商品不存在或已下架");
         }
         return toVo(accessory);
+    }
+
+    @Override
+    public void addToCart(CartAddDTO dto, Long userId) {
+        cartService.add(dto, userId);
+    }
+
+    @Override
+    public void decreaseCartItem(Long productId, Long userId) {
+        cartService.decrease(productId, userId);
+    }
+
+    @Override
+    public MallCartVO cart(Long userId) {
+        List<CartItemVo> items = cartService.list(userId);
+
+        MallCartVO cart = new MallCartVO();
+        cart.setItems(items);
+        cart.setSummary(buildSummary(items));
+        return cart;
+    }
+
+    private boolean isOnShelf(DistAccessory accessory) {
+        return accessory != null && "0".equals(accessory.getStatus());
     }
 
     /**
@@ -83,5 +111,32 @@ public class AppMallServiceImpl implements AppMallService {
         vo.setUnit(entity.getUnit());
         vo.setTags(entity.getTags());
         return vo;
+    }
+
+    /**
+     * 购物车页面需要同时返回商品明细和底部结算汇总。
+     * 这里直接基于已查询出的明细计算，避免同一请求重复读取购物车数据。
+     */
+    private CartSummaryVO buildSummary(List<CartItemVo> items) {
+        int totalCount = 0;
+        int selectedCount = 0;
+        BigDecimal totalPrice = BigDecimal.ZERO;
+
+        for (CartItemVo item : items) {
+            int quantity = item.getQuantity() == null ? 0 : item.getQuantity();
+            totalCount += quantity;
+            if (Boolean.TRUE.equals(item.getSelected())) {
+                selectedCount += quantity;
+                if (item.getSubtotal() != null) {
+                    totalPrice = totalPrice.add(item.getSubtotal());
+                }
+            }
+        }
+
+        CartSummaryVO summary = new CartSummaryVO();
+        summary.setTotalCount(totalCount);
+        summary.setSelectedCount(selectedCount);
+        summary.setTotalPrice(totalPrice);
+        return summary;
     }
 }

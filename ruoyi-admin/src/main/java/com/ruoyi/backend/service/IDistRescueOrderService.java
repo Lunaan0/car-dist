@@ -7,9 +7,10 @@ import java.math.BigDecimal;
 import java.util.List;
 
 /**
- * <p>
- * 救援订单 服务类
- * </p>
+ * 道路救援订单服务。
+ *
+ * <p>创建订单时记录服务项目、故障描述和定位快照；查询接口按当前 App 用户隔离，
+ * 避免通过订单主键跨账号查看救援地址和联系方式。</p>
  *
  * @author author
  * @since 2026-07-02
@@ -18,6 +19,16 @@ public interface IDistRescueOrderService extends IService<DistRescueOrder> {
 
     /**
      * App 端创建道路救援订单。
+     *
+     * @param distUserId 当前 App 用户主键
+     * @param contactName 联系人姓名
+     * @param contactPhone 联系电话
+     * @param serviceId 救援服务主键
+     * @param faultDesc 故障描述
+     * @param longitude 现场经度
+     * @param latitude 现场纬度
+     * @param fullAddress 现场详细地址
+     * @return 已创建的订单实体
      */
     DistRescueOrder createAppOrder(Long distUserId,
                                    String contactName,
@@ -38,9 +49,12 @@ public interface IDistRescueOrderService extends IService<DistRescueOrder> {
      */
     DistRescueOrder getAppOrderDetail(Long distUserId, Long orderId);
 
+    /** @param userId 用户主键 @return 当前未完成救援订单数量 */
     long countPendingByUserId(Long userId);
 
+    /** @param status 订单状态编码 @return 是否属于已取消的终态 */
     boolean isCancelledStatus(String status);
 
+    /** @param status 原始订单状态编码 @return 对应状态文本；仅供历史调用方兼容 */
     String resolveStatusText(String status);
 }

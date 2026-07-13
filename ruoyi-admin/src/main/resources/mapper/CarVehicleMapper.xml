@@ -1,0 +1,60 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.ruoyi.backend.mapper.CarVehicleMapper">
+
+    <select id="selectAvailableStoresByVariantId" resultType="com.ruoyi.backend.entity.vo.CarAvailableStoreVo">
+        SELECT store_inventory.store_id AS store_id,
+               s.store_name AS store_name,
+               s.location AS location,
+               SUM(store_inventory.available_count) AS available_count,
+               GROUP_CONCAT(store_inventory.vehicle_color ORDER BY store_inventory.vehicle_color SEPARATOR '、') AS vehicle_colors,
+               GROUP_CONCAT(
+                   CONCAT(store_inventory.vehicle_color, ':', IFNULL(store_inventory.vin, ''))
+                   ORDER BY store_inventory.vehicle_color
+                   SEPARATOR '、'
+               ) AS color_vin_map
+        FROM (
+            SELECT v.store_id,
+                   v.vehicle_color,
+                   MIN(v.vin) AS vin,
+                   COUNT(1) AS available_count
+            FROM car_vehicle v
+            WHERE v.variant_id = #{variantId}
+              AND v.inventory_status = 'available'
+              AND v.store_id IS NOT NULL
+            GROUP BY v.store_id, v.vehicle_color
+        ) store_inventory
+        INNER JOIN dist_store s ON s.id = store_inventory.store_id
+        WHERE (s.status IS NULL OR s.status = '0')
+        GROUP BY store_inventory.store_id, s.store_name, s.location
+        ORDER BY available_count DESC, store_inventory.store_id ASC
+    </select>
+
+    <select id="selectFirstAvailableForUpdate" resultType="com.ruoyi.backend.entity.domain.CarVehicle">
+        SELECT id,
+               variant_id,
+               vin,
+               vehicle_color,
+               store_id,
+               inventory_status,
+               locked_order_id,
+               locked_time,
+               sold_time,
+               delivered_time,
+               production_date,
+               arrival_time,
+               create_by,
+               create_time,
+               update_by,
+               update_time,
+               remark
+        FROM car_vehicle
+        WHERE variant_id = #{variantId}
+          AND store_id = #{storeId}
+          AND vehicle_color = #{vehicleColor}
+          AND inventory_status = 'available'
+        ORDER BY id ASC
+        LIMIT 1
+        FOR UPDATE
+    </select>
+</mapper>

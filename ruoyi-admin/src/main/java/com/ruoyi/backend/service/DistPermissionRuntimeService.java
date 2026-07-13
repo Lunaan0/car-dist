@@ -24,6 +24,13 @@ import java.util.Set;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 
+/**
+ * 分销后台运行时菜单与权限过滤服务。
+ *
+ * <p>该服务在系统原有菜单和权限集合上做收缩过滤，不负责授予任何新权限。总部账号保持原始集合；
+ * 普通分销账号只保留其自定义角色授权的分销菜单及必要父节点，同时显式移除角色管理能力，
+ * 防止用户借助自身菜单配置提升权限。</p>
+ */
 @Service
 @RequiredArgsConstructor
 public class DistPermissionRuntimeService {

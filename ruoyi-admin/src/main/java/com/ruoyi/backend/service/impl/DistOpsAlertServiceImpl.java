@@ -295,19 +295,20 @@ public class DistOpsAlertServiceImpl implements IDistOpsAlertService {
     private void collectStagnantOrders(Map<String, WarningCandidate> candidateMap, LocalDateTime now) {
         Date threshold = toDate(now.minusDays(STAGNANT_ORDER_DAYS));
         List<CarOrder> orders = carOrderMapper.selectList(new LambdaQueryWrapper<CarOrder>()
-            .select(CarOrder::getId, CarOrder::getOrderNo, CarOrder::getUserId, CarOrder::getStoreId, CarOrder::getOrderStatus, CarOrder::getCreateTime)
+            .select(CarOrder::getId, CarOrder::getOrderNo, CarOrder::getUserId, CarOrder::getCustomerUserId,
+                CarOrder::getStoreId, CarOrder::getOrderStatus, CarOrder::getCreateTime)
             .in(CarOrder::getOrderStatus, CarOrderStatus.PENDING, CarOrderStatus.PROCESSING)
             .le(CarOrder::getCreateTime, threshold));
         if (orders.isEmpty()) {
             return;
         }
-        Map<Long, CarOrderInfo> infoMap = loadCarOrderInfoMap(orders.stream().map(CarOrder::getId).collect(Collectors.toSet()));
         Map<Long, DistUser> userMap = loadUserMap(orders.stream().map(CarOrder::getUserId).collect(Collectors.toSet()));
+        Map<Long, DistUser> customerMap = loadUserMap(orders.stream().map(this::resolveCustomerUserId).collect(Collectors.toSet()));
         Map<Long, DistStore> storeMap = loadStoreMap(orders.stream().map(CarOrder::getStoreId).collect(Collectors.toSet()));
         for (CarOrder order : orders) {
             DistUser user = userMap.get(order.getUserId());
+            DistUser customer = customerMap.get(resolveCustomerUserId(order));
             DistStore store = storeMap.get(order.getStoreId());
-            CarOrderInfo info = infoMap.get(order.getId());
             int overdueDays = daysBetween(toLocalDateTime(order.getCreateTime()).toLocalDate(), now.toLocalDate()) - STAGNANT_ORDER_DAYS;
             candidateMap.put(buildWarningCode(WARNING_STAGNANT_ORDER, "car_order", order.getId()), new WarningCandidate()
                 .setWarningCode(buildWarningCode(WARNING_STAGNANT_ORDER, "car_order", order.getId()))
@@ -320,7 +321,7 @@ public class DistOpsAlertServiceImpl implements IDistOpsAlertService {
                 .setRelatedOrderId(order.getId())
                 .applySubjectStoreContext(order.getUserId(), user, order.getStoreId(), store)
                 .setWarningTitle("订单滞留超过" + STAGNANT_ORDER_DAYS + "天")
-                .setWarningContent("订单" + safeValue(order.getOrderNo()) + "当前仍未完结，客户=" + safeValue(info == null ? null : info.getCustomerName()) + "，负责人=" + resolveDisplayName(user))
+                .setWarningContent("订单" + safeValue(order.getOrderNo()) + "当前仍未完结，客户=" + resolveDisplayName(customer) + "，负责人=" + resolveDisplayName(user))
                 .setMetricValue("滞留" + Math.max(overdueDays, 0) + "天")
                 .setOverdueDays(Math.max(overdueDays, 0)));
         }
@@ -341,8 +342,8 @@ public class DistOpsAlertServiceImpl implements IDistOpsAlertService {
         }
         Set<Long> orderIds = repayments.stream().map(CarOrderRepaymentRecord::getOrderId).filter(Objects::nonNull).collect(Collectors.toSet());
         Map<Long, CarOrder> orderMap = loadOrderMap(orderIds);
-        Map<Long, CarOrderInfo> infoMap = loadCarOrderInfoMap(orderIds);
         Map<Long, DistUser> userMap = loadUserMap(orderMap.values().stream().map(CarOrder::getUserId).collect(Collectors.toSet()));
+        Map<Long, DistUser> customerMap = loadUserMap(orderMap.values().stream().map(this::resolveCustomerUserId).collect(Collectors.toSet()));
         Map<Long, DistStore> storeMap = loadStoreMap(orderMap.values().stream().map(CarOrder::getStoreId).collect(Collectors.toSet()));
         for (CarOrderRepaymentRecord repayment : repayments) {
             CarOrder order = orderMap.get(repayment.getOrderId());
@@ -350,8 +351,8 @@ public class DistOpsAlertServiceImpl implements IDistOpsAlertService {
                 continue;
             }
             DistUser user = userMap.get(order.getUserId());
+            DistUser customer = customerMap.get(resolveCustomerUserId(order));
             DistStore store = storeMap.get(order.getStoreId());
-            CarOrderInfo info = infoMap.get(order.getId());
             int overdueDays = daysBetween(repayment.getDueDate(), today);
             candidateMap.put(buildWarningCode(WARNING_OVERDUE_REPAYMENT, "repayment", repayment.getId()), new WarningCandidate()
                 .setWarningCode(buildWarningCode(WARNING_OVERDUE_REPAYMENT, "repayment", repayment.getId()))
@@ -364,7 +365,7 @@ public class DistOpsAlertServiceImpl implements IDistOpsAlertService {
                 .setRelatedOrderId(order.getId())
                 .applySubjectStoreContext(order.getUserId(), user, order.getStoreId(), store)
                 .setWarningTitle("月供已逾期")
-                .setWarningContent("订单" + safeValue(order.getOrderNo()) + "第" + safeValue(repayment.getPeriodNo()) + "期月供未按时支付，客户=" + safeValue(info == null ? null : info.getCustomerName()))
+                .setWarningContent("订单" + safeValue(order.getOrderNo()) + "第" + safeValue(repayment.getPeriodNo()) + "期月供未按时支付，客户=" + resolveDisplayName(customer))
                 .setMetricValue(centsToYuanText(repayment.getDueAmountCents()))
                 .setOverdueDays(overdueDays));
         }
@@ -376,7 +377,7 @@ public class DistOpsAlertServiceImpl implements IDistOpsAlertService {
     private void collectExpiredInsurance(Map<String, WarningCandidate> candidateMap, LocalDateTime now) {
         LocalDate today = now.toLocalDate();
         List<CarOrderInfo> orderInfos = carOrderInfoMapper.selectList(new LambdaQueryWrapper<CarOrderInfo>()
-            .select(CarOrderInfo::getOrderId, CarOrderInfo::getCustomerName, CarOrderInfo::getCustomerPhone, CarOrderInfo::getInsuranceExpireDate)
+            .select(CarOrderInfo::getOrderId, CarOrderInfo::getInsuranceExpireDate)
             .le(CarOrderInfo::getInsuranceExpireDate, today));
         if (orderInfos.isEmpty()) {
             return;
@@ -384,6 +385,7 @@ public class DistOpsAlertServiceImpl implements IDistOpsAlertService {
         Set<Long> orderIds = orderInfos.stream().map(CarOrderInfo::getOrderId).filter(Objects::nonNull).collect(Collectors.toSet());
         Map<Long, CarOrder> orderMap = loadOrderMap(orderIds);
         Map<Long, DistUser> userMap = loadUserMap(orderMap.values().stream().map(CarOrder::getUserId).collect(Collectors.toSet()));
+        Map<Long, DistUser> customerMap = loadUserMap(orderMap.values().stream().map(this::resolveCustomerUserId).collect(Collectors.toSet()));
         Map<Long, DistStore> storeMap = loadStoreMap(orderMap.values().stream().map(CarOrder::getStoreId).collect(Collectors.toSet()));
         for (CarOrderInfo info : orderInfos) {
             CarOrder order = orderMap.get(info.getOrderId());
@@ -391,6 +393,7 @@ public class DistOpsAlertServiceImpl implements IDistOpsAlertService {
                 continue;
             }
             DistUser user = userMap.get(order.getUserId());
+            DistUser customer = customerMap.get(resolveCustomerUserId(order));
             DistStore store = storeMap.get(order.getStoreId());
             int overdueDays = daysBetween(info.getInsuranceExpireDate(), today);
             candidateMap.put(buildWarningCode(WARNING_INSURANCE_EXPIRED, "car_order_info", info.getOrderId()), new WarningCandidate()
@@ -404,7 +407,7 @@ public class DistOpsAlertServiceImpl implements IDistOpsAlertService {
                 .setRelatedOrderId(order.getId())
                 .applySubjectStoreContext(order.getUserId(), user, order.getStoreId(), store)
                 .setWarningTitle("保险已到期未续保")
-                .setWarningContent("客户" + safeValue(info.getCustomerName()) + "的车险已到期，订单=" + safeValue(order.getOrderNo()) + "，联系电话=" + safeValue(info.getCustomerPhone()))
+                .setWarningContent("客户" + resolveDisplayName(customer) + "的车险已到期，订单=" + safeValue(order.getOrderNo()) + "，联系电话=" + safeValue(customer == null ? null : customer.getPhone()))
                 .setMetricValue(info.getInsuranceExpireDate().format(DATE_FORMATTER))
                 .setOverdueDays(overdueDays));
         }
@@ -415,7 +418,7 @@ public class DistOpsAlertServiceImpl implements IDistOpsAlertService {
      */
     private void collectMaintenanceDue(Map<String, WarningCandidate> candidateMap, LocalDateTime now) {
         List<CarOrderInfo> orderInfos = carOrderInfoMapper.selectList(new LambdaQueryWrapper<CarOrderInfo>()
-            .select(CarOrderInfo::getOrderId, CarOrderInfo::getCustomerName, CarOrderInfo::getCustomerPhone, CarOrderInfo::getMaintenanceRemainingKm)
+            .select(CarOrderInfo::getOrderId, CarOrderInfo::getMaintenanceRemainingKm)
             .isNotNull(CarOrderInfo::getMaintenanceRemainingKm)
             .le(CarOrderInfo::getMaintenanceRemainingKm, 0));
         if (orderInfos.isEmpty()) {
@@ -424,6 +427,7 @@ public class DistOpsAlertServiceImpl implements IDistOpsAlertService {
         Set<Long> orderIds = orderInfos.stream().map(CarOrderInfo::getOrderId).filter(Objects::nonNull).collect(Collectors.toSet());
         Map<Long, CarOrder> orderMap = loadOrderMap(orderIds);
         Map<Long, DistUser> userMap = loadUserMap(orderMap.values().stream().map(CarOrder::getUserId).collect(Collectors.toSet()));
+        Map<Long, DistUser> customerMap = loadUserMap(orderMap.values().stream().map(this::resolveCustomerUserId).collect(Collectors.toSet()));
         Map<Long, DistStore> storeMap = loadStoreMap(orderMap.values().stream().map(CarOrder::getStoreId).collect(Collectors.toSet()));
         for (CarOrderInfo info : orderInfos) {
             CarOrder order = orderMap.get(info.getOrderId());
@@ -431,6 +435,7 @@ public class DistOpsAlertServiceImpl implements IDistOpsAlertService {
                 continue;
             }
             DistUser user = userMap.get(order.getUserId());
+            DistUser customer = customerMap.get(resolveCustomerUserId(order));
             DistStore store = storeMap.get(order.getStoreId());
             int exceededKm = Math.abs(info.getMaintenanceRemainingKm() == null ? 0 : info.getMaintenanceRemainingKm());
             candidateMap.put(buildWarningCode(WARNING_MAINTENANCE_DUE, "car_order_info", info.getOrderId()), new WarningCandidate()
@@ -444,7 +449,7 @@ public class DistOpsAlertServiceImpl implements IDistOpsAlertService {
                 .setRelatedOrderId(order.getId())
                 .applySubjectStoreContext(order.getUserId(), user, order.getStoreId(), store)
                 .setWarningTitle("客户保养已超提醒里程")
-                .setWarningContent("客户" + safeValue(info.getCustomerName()) + "尚未完成保养跟进，订单=" + safeValue(order.getOrderNo()) + "，联系电话=" + safeValue(info.getCustomerPhone()))
+                .setWarningContent("客户" + resolveDisplayName(customer) + "尚未完成保养跟进，订单=" + safeValue(order.getOrderNo()) + "，联系电话=" + safeValue(customer == null ? null : customer.getPhone()))
                 .setMetricValue("超出" + exceededKm + "km")
                 .setOverdueDays(null));
         }
@@ -567,15 +572,15 @@ public class DistOpsAlertServiceImpl implements IDistOpsAlertService {
             return Collections.emptyList();
         }
         Map<Long, CarOrder> orderMap = loadOrderMap(logs.stream().map(CarOrderFlowLog::getOrderId).collect(Collectors.toSet()));
-        Map<Long, CarOrderInfo> infoMap = loadCarOrderInfoMap(orderMap.keySet());
+        Map<Long, DistUser> customerMap = loadUserMap(orderMap.values().stream().map(this::resolveCustomerUserId).collect(Collectors.toSet()));
         List<DistOpsTraceVO> records = new ArrayList<>();
         for (CarOrderFlowLog log : logs) {
             CarOrder order = orderMap.get(log.getOrderId());
             if (!isUserAccessible(context.scopedUserIds, order == null ? null : order.getUserId())) {
                 continue;
             }
-            CarOrderInfo info = infoMap.get(log.getOrderId());
-            String subjectName = info != null && StringUtils.isNotEmpty(info.getCustomerName()) ? info.getCustomerName() : safeValue(order == null ? null : order.getOrderNo());
+            DistUser customer = customerMap.get(resolveCustomerUserId(order));
+            String subjectName = customer != null ? resolveDisplayName(customer) : safeValue(order == null ? null : order.getOrderNo());
             if (!containsKeyword(context.keyword, order == null ? null : order.getOrderNo(), log.getOperatorName(), log.getStepDesc(), log.getRemark(), subjectName)) {
                 continue;
             }
@@ -751,6 +756,16 @@ public class DistOpsAlertServiceImpl implements IDistOpsAlertService {
         }
         return distUserMapper.selectBatchIds(validIds).stream()
             .collect(Collectors.toMap(DistUser::getId, item -> item));
+    }
+
+    /**
+     * 客户身份以订单上的 customerUserId 为准；历史订单未写入时回退到 userId，兼容旧数据。
+     */
+    private Long resolveCustomerUserId(CarOrder order) {
+        if (order == null) {
+            return null;
+        }
+        return order.getCustomerUserId() != null ? order.getCustomerUserId() : order.getUserId();
     }
 
     private Map<Long, DistStore> loadStoreMap(Collection<Long> storeIds) {

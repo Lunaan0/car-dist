@@ -65,6 +65,12 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.stream.Collectors;
 
+/**
+ * 分销运营报表的跨业务域聚合实现。
+ *
+ * <p>各业务域先归集到统一累加器，再一次性生成总览、趋势和构成数据，避免同一指标在不同图表中
+ * 使用不同筛选口径。新增业务指标应接入累加器，不能在单一展示模块中单独查询。</p>
+ */
 @Service
 @RequiredArgsConstructor
 public class DistReportCenterServiceImpl implements IDistReportCenterService {

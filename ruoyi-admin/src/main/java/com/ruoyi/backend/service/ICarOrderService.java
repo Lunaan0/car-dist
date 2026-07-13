@@ -5,14 +5,25 @@ import com.ruoyi.backend.entity.vo.AppOrderRepaymentDetailVO;
 import com.baomidou.mybatisplus.extension.service.IService;
 
 /**
- * <p>
- * 分销订单表 服务类
- * </p>
+ * 购车订单应用服务。
+ *
+ * <p>除继承的订单持久化能力外，该接口承载 App 端贷款订单的还款信息聚合。
+ * 服务层仅返回可计算的原始状态、金额和日期；展示金额、状态文本等字段为现有 App 协议的兼容字段，
+ * 新增调用方应优先基于原始字段进行展示转换。</p>
  *
  * @author author
  * @since 2026-07-01
  */
 public interface ICarOrderService extends IService<CarOrder> {
 
+    /**
+     * 查询当前 App 用户有权访问的贷款订单还款明细。
+     *
+     * <p>允许订单下单人或实际购车人访问；非贷款订单、缺少贷款快照或无访问权限时抛出业务异常。</p>
+     *
+     * @param distUserId 当前登录的分销用户主键
+     * @param orderId 购车订单主键
+     * @return 贷款本金、期数、进度和最近还款记录
+     */
     AppOrderRepaymentDetailVO getRepaymentDetail(Long distUserId, Long orderId);
 }

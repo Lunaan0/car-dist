@@ -10,11 +10,17 @@ public class AppLoginDTO {
     @Schema(description = "微信小程序登录 code；传入时走微信登录流程", example = "081234abcd")
     private String code;
 
-    @Schema(description = "账号密码登录账号，可传后台账号或已绑定的手机号", example = "13800138000")
+    @Schema(description = "手机号密码登录账号；兼容旧前端字段，建议新请求使用 phone", example = "13800138000")
     private String username;
+
+    @Schema(description = "手机号密码登录手机号；优先级高于 username，兼容前端逐步切换字段名", example = "13800138000")
+    private String phone;
 
     @Schema(description = "账号密码登录密码", example = "123456")
     private String password;
+
+    @Schema(description = "登录方式：WECHAT微信登录，PASSWORD手机号密码登录；与 loginType 等价", example = "PASSWORD")
+    private String type;
 
     @Schema(description = "登录来源标识，PASSWORD 表示账号密码登录，WECHAT 表示微信登录；后端也会根据字段自动识别", example = "PASSWORD")
     private String loginType;

@@ -16,6 +16,7 @@ public class GaodeMapProperties {
     private String key;                    // 高德 Key
     private String reverseGeocodeUrl = "https://restapi.amap.com/v3/geocode/regeo";
     private String geocodeUrl = "https://restapi.amap.com/v3/geocode/geo";
+    private String distanceUrl = "https://restapi.amap.com/v3/distance";
     private long timeoutMs = 3000;         // 3秒超时
     private long cacheSeconds = 86400;     // 缓存1天
     /**

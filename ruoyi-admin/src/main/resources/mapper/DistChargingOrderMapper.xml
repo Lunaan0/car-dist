@@ -2,4 +2,75 @@
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="com.ruoyi.backend.mapper.DistChargingOrderMapper">
 
+    <select id="selectAppHistoryPage" resultType="com.ruoyi.backend.entity.vo.AppChargingOrderHistoryVO">
+        SELECT
+            o.id,
+            o.order_no AS orderNo,
+            o.station_id AS stationId,
+            s.station_name AS stationName,
+            o.pile_id AS pileId,
+            p.pile_no AS pileNo,
+            p.pile_name AS pileName,
+            o.order_status AS orderStatus,
+            o.pay_status AS payStatus,
+            o.start_time AS startTime,
+            o.end_time AS endTime,
+            o.duration_min AS durationMin,
+            o.electricity_kwh AS electricityKwh,
+            o.total_amount AS totalAmount,
+            o.create_time AS createTime
+        FROM dist_charging_order o
+        LEFT JOIN dist_charging_station s ON s.id = o.station_id
+        LEFT JOIN dist_charging_pile p ON p.id = o.pile_id
+        WHERE o.user_id = #{userId}
+        ORDER BY o.start_time DESC, o.create_time DESC, o.id DESC
+    </select>
+
+    <select id="selectAppDetail" resultType="com.ruoyi.backend.entity.vo.AppChargingOrderDetailVO">
+        SELECT
+            o.id,
+            o.order_no AS orderNo,
+            o.station_id AS stationId,
+            s.station_name AS stationName,
+            CONCAT(IFNULL(s.province, ''), IFNULL(s.city, ''), IFNULL(s.district, ''), IFNULL(s.address, '')) AS stationAddress,
+            o.pile_id AS pileId,
+            p.pile_no AS pileNo,
+            p.pile_name AS pileName,
+            p.pile_no AS deviceNo,
+            p.power_kw AS pilePowerKw,
+            sn.current_a AS currentA,
+            sn.voltage AS voltage,
+            COALESCE(sn.power_kw, p.power_kw) AS powerKw,
+            sn.soc AS soc,
+            COALESCE(sn.electricity_kwh, o.electricity_kwh) AS electricityKwh,
+            o.total_amount AS totalAmount,
+            o.service_fee AS serviceFee,
+            o.electricity_fee AS electricityFee,
+            o.parking_fee AS parkingFee,
+            (IFNULL(s.service_fee, 0) + IFNULL(s.electricity_fee, 0)) AS unitFee,
+            o.duration_min AS durationMin,
+            o.order_status AS orderStatus,
+            o.pay_status AS payStatus,
+            o.start_time AS startTime,
+            o.end_time AS endTime,
+            o.pay_time AS payTime,
+            sn.record_time AS snapshotTime,
+            o.create_time AS createTime
+        FROM dist_charging_order o
+        LEFT JOIN dist_charging_station s ON s.id = o.station_id
+        LEFT JOIN dist_charging_pile p ON p.id = o.pile_id
+        LEFT JOIN (
+            SELECT latest.*
+            FROM dist_charging_order_snapshot latest
+            INNER JOIN (
+                SELECT order_id, MAX(record_time) AS record_time
+                FROM dist_charging_order_snapshot
+                GROUP BY order_id
+            ) picked ON picked.order_id = latest.order_id AND picked.record_time = latest.record_time
+        ) sn ON sn.order_id = o.id
+        WHERE o.id = #{orderId}
+          AND o.user_id = #{userId}
+        LIMIT 1
+    </select>
+
 </mapper>

@@ -1,8 +1,11 @@
 package com.ruoyi.extend.service;
 
 import com.ruoyi.backend.entity.vo.AppMapGeoCodeVo;
+import com.ruoyi.backend.entity.vo.AppMapDistanceVo;
 import com.ruoyi.backend.entity.vo.AppMapLocationVo;
 import com.ruoyi.extend.entity.vo.GaodeIpLocationVo;
+
+import java.util.List;
 
 /**
  * 腾讯地图服务接口。
@@ -29,6 +32,21 @@ public interface MapService {
      * @return 经纬度信息
      */
     AppMapGeoCodeVo geocoding(String address, String city);
+
+    /**
+     * 测量起点到终点的距离。
+     *
+     * <p>当前业务只有高德实现具备测距能力，因此这里保留默认实现，避免腾讯地图实现类被迫暴露一个
+     * 实际不可用的接口。调用方需要使用高德服务 Bean。</p>
+     *
+     * @param origins 起点坐标，格式为“经度,纬度”，多个起点使用英文竖线分隔
+     * @param destination 终点坐标，格式为“经度,纬度”
+     * @param type 距离类型，0 直线距离、1 驾车距离、3 步行距离；为空时由实现选择默认值
+     * @return 测距结果列表
+     */
+    default List<AppMapDistanceVo> distance(String origins, String destination, Integer type) {
+        return List.of();
+    }
 
     /**
      * IP定位

@@ -34,19 +34,14 @@ public class CarOrderInfo implements Serializable {
     private Long orderId;
 
     /**
-     * 客户姓名
-     */
-    private String customerName;
-
-    /**
-     * 客户手机号
-     */
-    private String customerPhone;
-
-    /**
      * 车型配置版本ID
      */
     private Long variantId;
+
+    /**
+     * 锁定实车ID，关联 car_vehicle.id；未分配实车时为空
+     */
+    private Long vehicleId;
 
     /**
      * 车辆颜色

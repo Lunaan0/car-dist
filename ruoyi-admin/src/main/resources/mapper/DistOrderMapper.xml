@@ -7,8 +7,8 @@
                o.order_no,
                o.user_id,
                o.customer_user_id,
-               i.customer_name,
-               i.customer_phone,
+               COALESCE(cu.real_name, cu.username) AS customer_name,
+               cu.phone AS customer_phone,
                o.store_id,
                s.store_name,
                o.order_type,
@@ -21,16 +21,18 @@
                o.create_time
         FROM car_order o
         LEFT JOIN car_order_info i ON i.order_id = o.id
+        LEFT JOIN dist_user cu ON cu.id = COALESCE(o.customer_user_id, o.user_id)
         LEFT JOIN dist_store s ON s.id = o.store_id
         <where>
             <if test="dto.orderStatus != null and dto.orderStatus != ''">
                 AND o.order_status = #{dto.orderStatus}
             </if>
             <if test="dto.customerName != null and dto.customerName != ''">
-                AND i.customer_name LIKE CONCAT('%', #{dto.customerName}, '%')
+                AND (cu.real_name LIKE CONCAT('%', #{dto.customerName}, '%')
+                    OR cu.username LIKE CONCAT('%', #{dto.customerName}, '%'))
             </if>
             <if test="dto.customerPhone != null and dto.customerPhone != ''">
-                AND i.customer_phone LIKE CONCAT('%', #{dto.customerPhone}, '%')
+                AND cu.phone LIKE CONCAT('%', #{dto.customerPhone}, '%')
             </if>
             <if test="userIds != null and userIds.size() &gt; 0 and storeIds != null and storeIds.size() &gt; 0">
                 AND (

@@ -8,13 +8,23 @@ import com.ruoyi.backend.entity.dto.OrderServiceFeeUpdateDTO;
 import com.ruoyi.backend.entity.vo.OrderDetailVo;
 import com.ruoyi.backend.entity.vo.OrderManagePageVo;
 
+/**
+ * 购车订单创建、查询与交付服务费维护服务。
+ *
+ * <p>订单创建需在同一事务内完成价格快照、实车锁定和代理链路快照；订单详情按后台数据范围或 App 用户归属隔离。
+ * 历史订单中的金额与归属信息均为下单时事实，不能由当前车型、库存或组织关系直接重算覆盖。</p>
+ */
 public interface IOrderService
 {
     CarOrder createOrder(CreateOrderDTO dto);
 
     IPage<OrderManagePageVo> listPage(OrderPageDTO pageDTO);
 
+    IPage<OrderDetailVo> listAppOrders(Long distUserId, Integer pageNum, Integer pageSize);
+
     OrderDetailVo getDetail(Long id);
+
+    OrderDetailVo getAppDetail(Long distUserId, Long id);
 
     void updateServiceFee(OrderServiceFeeUpdateDTO dto);
 }

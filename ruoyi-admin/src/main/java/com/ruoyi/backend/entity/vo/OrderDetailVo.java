@@ -27,6 +27,9 @@ public class OrderDetailVo
 
     // ===== CarOrderInfo fields =====
     private Long variantId;
+    private Long vehicleId;
+    private String vehicleColor;
+    private String vin;
     private Long carPriceCents;
     private Long downPaymentCents;
     private Long loanAmountCents;

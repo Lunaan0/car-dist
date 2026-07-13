@@ -7,17 +7,29 @@ import com.ruoyi.backend.entity.vo.DistStoreManageVo;
 
 import java.util.List;
 
+/**
+ * 分销门店主数据服务。
+ *
+ * <p>门店是车辆提车、员工归属和部分订单数据范围的共同维度。删除门店前必须由实现校验成员、订单或
+ * 其他依赖，防止产生失去归属的业务记录。</p>
+ */
 public interface IDistStoreService extends IService<DistStore> {
 
+    /** @return 按名称、状态和签约状态筛选的管理端门店分页数据 */
     IPage<DistStoreManageVo> listPage(Integer pageNum, Integer pageSize, String storeName, String status, String contractStatus);
 
+    /** @param distStore 待新增门店 */
     void addDistStore(DistStore distStore);
 
+    /** @param distStore 含主键的待修改门店 */
     void editDistStore(DistStore distStore);
 
+    /** @param ids 待删除门店主键数组；有关联业务数据时拒绝删除 */
     void removeDistStore(Long[] ids);
 
+    /** @return 全部门店；调用方负责按自身数据范围进一步过滤 */
     List<DistStore> getAll();
 
+    /** @param id 门店主键 @return 管理端编辑所需门店实体 */
     DistStore getManageInfo(Long id);
 }

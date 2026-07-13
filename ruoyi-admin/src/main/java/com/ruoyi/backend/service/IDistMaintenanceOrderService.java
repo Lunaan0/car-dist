@@ -7,9 +7,10 @@ import com.ruoyi.backend.entity.dto.MaintenanceOrderDTO;
 import java.util.List;
 
 /**
- * <p>
- * 上门维保预约订单 服务类
- * </p>
+ * 上门维保预约订单服务。
+ *
+ * <p>App 用户只能操作自己的订单。订单金额、服务项目和预约信息在创建时固化，
+ * 后续服务项目价格变化不应反向影响已创建订单。</p>
  *
  * @author author
  * @since 2026-07-02
@@ -18,7 +19,13 @@ public interface IDistMaintenanceOrderService extends IService<DistMaintenanceOr
 
     /**
      * App 端创建上门维保订单。
-     * 联系人信息允许由控制层先兜底为当前用户信息，再交给服务层做最终校验与落库。
+     * 联系人信息允许缺省，服务层负责最终校验和落库兜底。
+     *
+     * @param distUserId 当前 App 用户主键
+     * @param contactName 联系人姓名
+     * @param contactPhone 联系电话
+     * @param dto 预约时间、地址及服务项目
+     * @return 已创建的订单实体
      */
     DistMaintenanceOrder createAppOrder(Long distUserId, String contactName, String contactPhone, MaintenanceOrderDTO dto);
 
@@ -32,9 +39,12 @@ public interface IDistMaintenanceOrderService extends IService<DistMaintenanceOr
      */
     DistMaintenanceOrder getAppOrderDetail(Long distUserId, Long orderId);
 
+    /** @param userId 用户主键 @return 当前未完成维保订单数量 */
     long countPendingByUserId(Long userId);
 
+    /** @param status 订单状态编码 @return 是否属于已取消的终态 */
     boolean isCancelledStatus(String status);
 
+    /** @param status 原始订单状态编码 @return 对应状态文本；仅供历史调用方兼容 */
     String resolveStatusText(String status);
 }

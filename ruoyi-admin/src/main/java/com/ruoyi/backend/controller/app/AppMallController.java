@@ -1,13 +1,20 @@
 package com.ruoyi.backend.controller.app;
 
+import com.ruoyi.backend.entity.dto.CartAddDTO;
+import com.ruoyi.backend.entity.vo.MallCartVO;
 import com.ruoyi.backend.service.AppMallService;
+import com.ruoyi.backend.utils.AppControllerSupport;
 import com.ruoyi.common.core.domain.AjaxResult;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import lombok.RequiredArgsConstructor;
+import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
+import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
@@ -16,7 +23,7 @@ import org.springframework.web.bind.annotation.RestController;
 @RestController
 @RequestMapping("/app/mall")
 @RequiredArgsConstructor
-public class AppMallController {
+public class AppMallController extends AppControllerSupport {
 
     private final AppMallService appMallService;
 
@@ -34,7 +41,6 @@ public class AppMallController {
 
             @Parameter(description = "配件分类编码", example = "1")
             @RequestParam(required = false) Integer categoryType) {
-        System.out.println("categoryType,"+categoryType);
         return AjaxResult.success(appMallService.list(pageNum, pageSize, accessoryName, categoryType));
     }
 
@@ -44,5 +50,35 @@ public class AppMallController {
             @Parameter(description = "配件商品 ID", required = true, example = "1001")
             @PathVariable Long id) {
         return AjaxResult.success(appMallService.detail(id));
+    }
+
+    @Operation(summary = "加入商城购物车", description = "将已上架且库存充足的配件商品加入当前 App 用户购物车。")
+    @PostMapping("/cart/add")
+    public AjaxResult addCart(
+            @Validated @RequestBody CartAddDTO dto,
+            @Parameter(description = "联调兜底用户 ID，App 正常访问时可不传，由 App-Authorization 解析", example = "8")
+            @RequestParam(required = false) Long userId) {
+        appMallService.addToCart(dto, resolveUserId(userId));
+        return AjaxResult.success();
+    }
+
+    @Operation(summary = "减少购物车商品数量", description = "将当前 App 用户购物车中的指定配件商品数量减一；当数量减到 0 时会自动移出购物车。")
+    @PutMapping("/cart/decrease/{productId}")
+    public AjaxResult decreaseCartItem(
+            @Parameter(description = "配件商品 ID", required = true, example = "1001")
+            @PathVariable Long productId,
+            @Parameter(description = "联调兜底用户 ID，App 正常访问时可不传，由 App-Authorization 解析", example = "8")
+            @RequestParam(required = false) Long userId) {
+        appMallService.decreaseCartItem(productId, resolveUserId(userId));
+        return AjaxResult.success();
+    }
+
+    @Operation(summary = "查看商城购物车", description = "查询当前 App 用户配件商城购物车商品列表，并返回购物车汇总信息。")
+    @GetMapping("/cart")
+    public AjaxResult cart(
+            @Parameter(description = "联调兜底用户 ID，App 正常访问时可不传，由 App-Authorization 解析", example = "8")
+            @RequestParam(required = false) Long userId) {
+        MallCartVO cart = appMallService.cart(resolveUserId(userId));
+        return AjaxResult.success(cart);
     }
 }

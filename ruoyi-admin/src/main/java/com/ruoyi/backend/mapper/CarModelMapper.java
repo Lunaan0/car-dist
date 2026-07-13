@@ -4,6 +4,8 @@ import com.ruoyi.backend.entity.domain.CarModel;
 import com.ruoyi.backend.entity.vo.CarModelDetailVo;
 import com.ruoyi.backend.entity.vo.CarModelVo;
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
+import com.baomidou.mybatisplus.core.metadata.IPage;
+import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import org.apache.ibatis.annotations.Param;
 
 import java.util.List;
@@ -20,5 +22,5 @@ public interface CarModelMapper extends BaseMapper<CarModel> {
 
     CarModelDetailVo getInfoById(@Param("id") Long id);
 
-    List<CarModelVo> getList(@Param("statusCode") Integer statusCode);
+    IPage<CarModelVo> getList(Page<CarModelVo> page, @Param("statusCode") Integer statusCode);
 }

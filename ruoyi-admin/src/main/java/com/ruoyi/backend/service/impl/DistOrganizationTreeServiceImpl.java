@@ -22,10 +22,20 @@ import java.util.Map;
 import java.util.Set;
 import java.util.stream.Collectors;
 
+/**
+ * 分销组织闭包表维护实现。
+ *
+ * <p>每位成员会写入本人到自己的深度为零关系，以及每个上级到该成员的关系。
+ * 构建过程检测循环引用并限制最大向上深度，避免异常组织数据造成无限遍历或权限范围失控。</p>
+ */
 @Service
 public class DistOrganizationTreeServiceImpl extends ServiceImpl<DistOrganizationTreeMapper, DistOrganizationTree>
     implements IDistOrganizationTreeService {
 
+    /**
+     * 以全量重建方式保持闭包表与成员父子关系一致。删除旧关系后才批量写入新关系，
+     * 因此调用方应在合适的事务或维护窗口内执行，避免并发查询读取到短暂空表。
+     */
     @Override
     public void rebuildRelations(Collection<DistUser> users) {
         List<DistUser> userList = users == null ? Collections.emptyList() : new ArrayList<>(users);
@@ -56,6 +66,10 @@ public class DistOrganizationTreeServiceImpl extends ServiceImpl<DistOrganizatio
         }
     }
 
+    /**
+     * 优先读取闭包表；当闭包表尚未建立时，退化为在调用方提供的成员集合中递归查找后代。
+     * 闭包表存在记录即视为权威来源，即便结果为空也不再使用兜底集合，避免混合两套组织视图。
+     */
     @Override
     public Set<Long> listDescendantIds(Long ancestorId, Collection<DistUser> fallbackUsers) {
         List<DistOrganizationTree> relations = list(new LambdaQueryWrapper<DistOrganizationTree>()

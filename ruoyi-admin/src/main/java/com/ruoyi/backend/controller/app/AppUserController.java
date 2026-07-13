@@ -1,16 +1,19 @@
 package com.ruoyi.backend.controller.app;
 
-import com.ruoyi.backend.context.AppUserContext;
 import com.ruoyi.backend.entity.domain.DistUser;
 import com.ruoyi.backend.entity.dto.AppSmsCodeSendDTO;
+import com.ruoyi.backend.entity.dto.AppUserIdentityBindDTO;
 import com.ruoyi.backend.entity.dto.AppUserPhoneUpdateDTO;
 import com.ruoyi.backend.entity.dto.AppUserReminderSettingUpdateDTO;
 import com.ruoyi.backend.entity.vo.AppMineVO;
+import com.ruoyi.backend.entity.vo.AppUserProfileVO;
 import com.ruoyi.backend.entity.vo.AppUserReminderSettingVO;
 import com.ruoyi.backend.service.AppMineService;
+import com.ruoyi.backend.service.AppUserProfileService;
 import com.ruoyi.backend.service.IAppAuthService;
 import com.ruoyi.backend.service.IDistUserReminderSettingService;
 import com.ruoyi.backend.service.IDistUserService;
+import com.ruoyi.backend.utils.AppControllerSupport;
 import com.ruoyi.common.core.domain.AjaxResult;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -27,17 +30,18 @@ import org.springframework.web.bind.annotation.RestController;
 @RestController
 @RequestMapping("/app/user")
 @RequiredArgsConstructor
-public class AppUserController {
+public class AppUserController extends AppControllerSupport {
 
     private final IDistUserService distUserService;
     private final AppMineService appMineService;
+    private final AppUserProfileService appUserProfileService;
     private final IAppAuthService appAuthService;
     private final IDistUserReminderSettingService distUserReminderSettingService;
 
     @Operation(summary = "查询我的页面聚合数据", description = "查询 App 我的页面所需的用户卡片、订单跟踪、提醒和推广进度。")
     @GetMapping("/mine")
     public AjaxResult getMine() {
-        Long distUserId = AppUserContext.getDistUserId();
+        Long distUserId = getRequiredDistUserId();
         AppMineVO mineInfo = appMineService.getMineInfo(distUserId);
         if (mineInfo == null) {
             return AjaxResult.error("用户不存在");
@@ -53,6 +57,20 @@ public class AppUserController {
             return AjaxResult.error("用户不存在");
         }
         return AjaxResult.success(user);
+    }
+
+    @Operation(summary = "查询当前用户个人档案", description = "返回姓名、身份证等敏感字段的脱敏展示值，以及是否需要完成身份证绑定。")
+    @GetMapping("/profile")
+    public AjaxResult getProfile() {
+        AppUserProfileVO profile = appUserProfileService.getProfile(getRequiredDistUserId());
+        return AjaxResult.success(profile);
+    }
+
+    @Operation(summary = "绑定当前用户身份证", description = "校验姓名和18位居民身份证后绑定到当前 App 用户，成功后返回更新后的脱敏个人档案。")
+    @PutMapping("/profile/identity")
+    public AjaxResult bindIdentity(@Valid @RequestBody AppUserIdentityBindDTO dto) {
+        AppUserProfileVO profile = appUserProfileService.bindIdentity(getRequiredDistUserId(), dto);
+        return AjaxResult.success(profile);
     }
 
     @Operation(summary = "查询当前用户分享信息", description = "根据 App-Authorization 解析当前用户，并返回分享页面所需的用户 ID、昵称和头像。")
@@ -110,10 +128,6 @@ public class AppUserController {
     }
 
     private DistUser getCurrentUser() {
-        Long distUserId = AppUserContext.getDistUserId();
-        if (distUserId == null) {
-            return null;
-        }
-        return distUserService.getById(distUserId);
+        return distUserService.getById(getRequiredDistUserId());
     }
 }

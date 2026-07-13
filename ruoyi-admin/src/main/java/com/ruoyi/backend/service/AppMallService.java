@@ -1,12 +1,13 @@
 package com.ruoyi.backend.service;
 
+import com.ruoyi.backend.entity.dto.CartAddDTO;
 import com.ruoyi.backend.entity.vo.MallAccessoryPageVO;
 import com.ruoyi.backend.entity.vo.MallAccessoryVo;
+import com.ruoyi.backend.entity.vo.MallCartVO;
 
 /**
  * App 商城配件服务。
- * 这里统一承接 App 侧商城接口的查询条件组装、上架校验和返回数据转换，
- * controller 只负责接收参数并返回统一响应，避免把业务逻辑散落在控制层。
+ * 统一收口配件商城的查询和购物车入口，避免控制层直接拼装商城业务逻辑。
  */
 public interface AppMallService {
 
@@ -28,4 +29,29 @@ public interface AppMallService {
      * @return 已上架配件详情
      */
     MallAccessoryVo detail(Long id);
+
+    /**
+     * 将配件商品加入 App 商城购物车。
+     *
+     * @param dto 加购请求
+     * @param userId App 用户 ID
+     */
+    void addToCart(CartAddDTO dto, Long userId);
+
+    /**
+     * 将购物车中指定配件商品的数量减一。
+     * 当商品原数量为 1 时，本次操作会直接将该商品移出购物车。
+     *
+     * @param productId 配件商品 ID
+     * @param userId App 用户 ID
+     */
+    void decreaseCartItem(Long productId, Long userId);
+
+    /**
+     * 查询 App 商城购物车页面数据。
+     *
+     * @param userId App 用户 ID
+     * @return 购物车商品列表和汇总信息
+     */
+    MallCartVO cart(Long userId);
 }

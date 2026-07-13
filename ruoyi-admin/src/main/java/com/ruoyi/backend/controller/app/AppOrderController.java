@@ -1,29 +1,64 @@
 package com.ruoyi.backend.controller.app;
 
-import com.ruoyi.backend.context.AppUserContext;
+import com.ruoyi.backend.entity.domain.CarOrder;
+import com.ruoyi.backend.entity.dto.CreateOrderDTO;
 import com.ruoyi.backend.entity.vo.AppOrderRepaymentDetailVO;
+import com.ruoyi.backend.entity.vo.OrderDetailVo;
 import com.ruoyi.backend.service.ICarOrderService;
+import com.ruoyi.backend.service.IOrderService;
+import com.baomidou.mybatisplus.core.metadata.IPage;
+import com.ruoyi.backend.utils.AppControllerSupport;
 import com.ruoyi.common.core.domain.AjaxResult;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import lombok.RequiredArgsConstructor;
+import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.bind.annotation.RequestParam;
 
 @Tag(name = "AppOrder", description = "App 购车订单接口")
 @RestController
 @RequestMapping("/app/order")
 @RequiredArgsConstructor
-public class AppOrderController {
+public class AppOrderController extends AppControllerSupport {
 
     private final ICarOrderService carOrderService;
+    private final IOrderService orderService;
+
+    @Operation(summary = "创建购车订单", description = "根据用户选择的车型配置、提车门店和金融方案创建购车订单，并锁定一台可售实车。")
+    @PostMapping("/create")
+    public AjaxResult create(@Validated @RequestBody CreateOrderDTO dto) {
+        CarOrder order = orderService.createOrder(dto);
+        return AjaxResult.success(order);
+    }
+
+    @Operation(summary = "查询我的购车订单", description = "分页返回当前登录用户作为下单人或购车客户的订单，不暴露其他用户订单。")
+    @GetMapping("/list")
+    public AjaxResult list(
+            @RequestParam(defaultValue = "1") Integer pageNum,
+            @RequestParam(defaultValue = "10") Integer pageSize) {
+        Long distUserId = getRequiredDistUserId();
+        IPage<OrderDetailVo> page = orderService.listAppOrders(distUserId, pageNum, pageSize);
+        return AjaxResult.success(page);
+    }
+
+    @Operation(summary = "查询购车订单详情", description = "返回当前 App 用户自己的购车订单详情，包含合同所需的车辆 VIN、颜色和价格快照。")
+    @GetMapping("/{orderId}")
+    public AjaxResult detail(@PathVariable Long orderId) {
+        Long distUserId = getRequiredDistUserId();
+        OrderDetailVo detail = orderService.getAppDetail(distUserId, orderId);
+        return AjaxResult.success(detail);
+    }
 
     @Operation(summary = "查询订单还款详情", description = "返回当前 App 用户指定购车订单的还款汇总、还款进度和最近记录。")
     @GetMapping("/{orderId}/repayment-detail")
     public AjaxResult getRepaymentDetail(@PathVariable Long orderId) {
-        Long distUserId = AppUserContext.getDistUserId();
+        Long distUserId = getRequiredDistUserId();
         AppOrderRepaymentDetailVO detail = carOrderService.getRepaymentDetail(distUserId, orderId);
         return AjaxResult.success(detail);
     }

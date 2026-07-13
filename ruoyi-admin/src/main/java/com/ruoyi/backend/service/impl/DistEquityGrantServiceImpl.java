@@ -237,6 +237,12 @@ public class DistEquityGrantServiceImpl extends ServiceImpl<DistEquityGrantMappe
         }
     }
 
+    /**
+     * 股权期权属于总部统一核定事项，不能依赖一般数据范围权限。
+     *
+     * <p>系统管理员以及绑定了总部层级分销用户的账号均可操作；其他账号即使能够读取部分组织数据，
+     * 也不能进入本模块，以避免把区域管理权限误放大为权益发放权限。</p>
+     */
     private void assertHeadquartersOperator() {
         if (SecurityUtils.isAdmin()) {
             return;
@@ -456,6 +462,10 @@ public class DistEquityGrantServiceImpl extends ServiceImpl<DistEquityGrantMappe
         return "EQ" + LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMddHHmmss")) + String.format("%02d", sequence) + IdUtils.fastSimpleUUID().substring(0, 4).toUpperCase();
     }
 
+    /**
+     * 根据日期确定权益状态。边界日按当天生效、当天解锁处理：
+     * 生效日大于今天为待生效，解锁日大于今天为锁定中，其余均为已激活。
+     */
     private String resolveGrantStatus(LocalDate effectiveDate, LocalDate unlockDate) {
         LocalDate today = LocalDate.now();
         if (effectiveDate != null && effectiveDate.isAfter(today)) {
@@ -467,6 +477,9 @@ public class DistEquityGrantServiceImpl extends ServiceImpl<DistEquityGrantMappe
         return STATUS_ACTIVE;
     }
 
+    /**
+     * 锁定期按自然月加算。零个月和未配置锁定期均不生成解锁日，表示权益在生效日即可激活。
+     */
     private LocalDate resolveUnlockDate(LocalDate effectiveDate, Integer lockMonths) {
         if (effectiveDate == null) {
             return null;

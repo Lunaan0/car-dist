@@ -1,10 +1,13 @@
 package com.ruoyi.backend.controller.app;
 
+import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.ruoyi.backend.entity.dto.CalculatePriceDto;
 import com.ruoyi.backend.entity.vo.CalculatePriceVo;
+import com.ruoyi.backend.entity.vo.CarAvailableStoreVo;
 import com.ruoyi.backend.entity.vo.CarModelDetailVo;
 import com.ruoyi.backend.entity.vo.CarModelVo;
 import com.ruoyi.backend.service.ICarModelService;
+import com.ruoyi.backend.service.ICarVehicleService;
 import com.ruoyi.backend.service.PriceCalculateService;
 import com.ruoyi.common.core.domain.Result;
 import io.swagger.v3.oas.annotations.Operation;
@@ -29,6 +32,7 @@ import java.util.List;
 public class AppCarController {
 
     private final ICarModelService carModelService;
+    private final ICarVehicleService carVehicleService;
     private final PriceCalculateService priceCalculateService;
 
     @Operation(summary = "车辆价格试算", description = "根据车型、配置版本、首付比例和分期年限计算首付、贷款、月供等价格信息。")
@@ -40,10 +44,14 @@ public class AppCarController {
 
     @Operation(summary = "查询车型列表", description = "查询 App 展示用车型列表，可通过 statusCode 过滤车型状态。")
     @GetMapping("/list")
-    public Result<List<CarModelVo>> getList(
+    public Result<IPage<CarModelVo>> getList(
             @Parameter(description = "车型状态编码，非必填", example = "0")
-            @RequestParam(required = false) Integer statusCode) {
-        return Result.success(carModelService.getList(statusCode));
+            @RequestParam(required = false) Integer statusCode,
+            @Parameter(description = "页码，从 1 开始", example = "1")
+            @RequestParam(defaultValue = "1") Integer pageNum,
+            @Parameter(description = "每页条数", example = "5")
+            @RequestParam(defaultValue = "5") Integer pageSize) {
+        return Result.success(carModelService.getList(statusCode, pageNum, pageSize));
     }
 
     @Operation(summary = "查询车型详情", description = "根据车型 ID 查询车型详情、默认配置和配置版本列表。")
@@ -56,5 +64,15 @@ public class AppCarController {
             return Result.error("未找到该数据");
         }
         return Result.success(vo);
+    }
+
+    @Operation(summary = "查询车型可售门店", description = "根据车型和配置查询当前有可售实车的门店，供用户下单前选择提车门店。")
+    @GetMapping("/{id}/available-stores")
+    public Result<List<CarAvailableStoreVo>> getAvailableStores(
+            @Parameter(description = "车型 ID", required = true, example = "1")
+            @PathVariable("id") Long id,
+            @Parameter(description = "配置版本 ID，不传时使用该车型默认配置", example = "1")
+            @RequestParam(required = false) Long variantId) {
+        return Result.success(carVehicleService.listAvailableStores(id, variantId));
     }
 }

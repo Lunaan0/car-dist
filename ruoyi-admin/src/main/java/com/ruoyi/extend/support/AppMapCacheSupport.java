@@ -31,6 +31,22 @@ public class AppMapCacheSupport {
         return APP_MAP_CACHE_PREFIX + "geo:" + normalize(address) + ":" + normalize(city);
     }
 
+    /**
+     * 构建高德距离测量缓存 Key。
+     *
+     * <p>origins 支持多个起点坐标，直接规整整个字符串可以保留高德原有的起终点对应关系；
+     * type 参与缓存，避免直线距离、驾车距离、步行距离互相命中。</p>
+     *
+     * @param origins 起点坐标，多个坐标用英文竖线分隔
+     * @param destination 终点坐标
+     * @param type 距离类型，0 直线距离、1 驾车距离、3 步行距离
+     * @return Redis Key
+     */
+    public static String buildDistanceCacheKey(String origins, String destination, Integer type) {
+        return APP_MAP_CACHE_PREFIX + "distance:"
+                + normalize(origins) + ":" + normalize(destination) + ":" + normalize(String.valueOf(type));
+    }
+
     /** 经纬度保留 3 位小数，让相近坐标命中同一缓存 */
     private static String normalizeLocation(String location) {
         String[] parts = location.split(",");

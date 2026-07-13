@@ -1,12 +1,12 @@
 package com.ruoyi.backend.controller.app;
 
-import com.ruoyi.backend.context.AppUserContext;
 import com.ruoyi.backend.entity.dto.CartAddDTO;
 import com.ruoyi.backend.entity.dto.CartSelectAllDTO;
 import com.ruoyi.backend.entity.dto.CartUpdateDTO;
 import com.ruoyi.backend.entity.vo.CartItemVo;
 import com.ruoyi.backend.entity.vo.CartSummaryVO;
 import com.ruoyi.backend.service.ICartService;
+import com.ruoyi.backend.utils.AppControllerSupport;
 import com.ruoyi.common.core.domain.AjaxResult;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
@@ -29,20 +29,9 @@ import java.util.List;
 @RestController
 @RequestMapping("/app/cart")
 @RequiredArgsConstructor
-public class AppCartController {
+public class AppCartController extends AppControllerSupport {
 
     private final ICartService cartService;
-
-    private Long resolveUserId(Long requestUserId) {
-        if (requestUserId != null) {
-            return requestUserId;
-        }
-        Long contextUserId = AppUserContext.getDistUserId();
-        if (contextUserId == null) {
-            throw new RuntimeException("无法获取用户信息，请传入userId参数或通过小程序端访问");
-        }
-        return contextUserId;
-    }
 
     @Operation(summary = "加入购物车", description = "将配件商品加入当前用户购物车。App 正常访问时从 App-Authorization 解析用户；管理端测试可传 userId。")
     @PostMapping("/add")

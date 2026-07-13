@@ -47,4 +47,12 @@ public class CacheConstants
      */
     public static final String APP_LOGIN_TOKEN_KEY = "app_login_tokens:";
 
+    /**
+     * App current-token index by distribution user ID.
+     *
+     * The index lets the App token service invalidate an old device login
+     * without sharing the administrative user token namespace.
+     */
+    public static final String APP_LOGIN_USER_TOKEN_KEY = "app_login_user_tokens:";
+
 }

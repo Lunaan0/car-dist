@@ -4,6 +4,7 @@ import com.baomidou.mybatisplus.annotation.IdType;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
 import com.fasterxml.jackson.annotation.JsonFormat;
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.ruoyi.backend.enums.DistUserLevel;
 import com.ruoyi.backend.enums.DistUserRoleType;
 import com.ruoyi.common.core.domain.BaseEntity;
@@ -34,6 +35,13 @@ public class DistUser extends BaseEntity {
     private String email;
 
     private String phone;
+
+    /**
+     * App 端手机号密码登录使用的 BCrypt 密码。
+     * 该字段只用于服务端校验，不允许通过登录、个人信息等接口序列化返回给前端。
+     */
+    @JsonIgnore
+    private String password;
 
     private String avatar;
 

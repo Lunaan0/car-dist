@@ -1,7 +1,12 @@
 package com.ruoyi.backend.mapper;
 
+import com.baomidou.mybatisplus.core.metadata.IPage;
+import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.ruoyi.backend.entity.domain.DistChargingOrder;
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
+import com.ruoyi.backend.entity.vo.AppChargingOrderDetailVO;
+import com.ruoyi.backend.entity.vo.AppChargingOrderHistoryVO;
+import org.apache.ibatis.annotations.Param;
 
 /**
  * <p>
@@ -13,4 +18,9 @@ import com.baomidou.mybatisplus.core.mapper.BaseMapper;
  */
 public interface DistChargingOrderMapper extends BaseMapper<DistChargingOrder> {
 
+    IPage<AppChargingOrderHistoryVO> selectAppHistoryPage(Page<AppChargingOrderHistoryVO> page,
+                                                          @Param("userId") Long userId);
+
+    AppChargingOrderDetailVO selectAppDetail(@Param("orderId") Long orderId,
+                                             @Param("userId") Long userId);
 }

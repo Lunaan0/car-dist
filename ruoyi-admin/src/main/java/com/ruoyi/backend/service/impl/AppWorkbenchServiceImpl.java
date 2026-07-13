@@ -518,9 +518,6 @@ public class AppWorkbenchServiceImpl implements AppWorkbenchService {
     }
 
     private String buildCarOrderSubtitle(CarOrder order, CarOrderInfo orderInfo) {
-        if (orderInfo != null && defaultString(orderInfo.getCustomerName()).length() > 0) {
-            return orderInfo.getCustomerName() + " 的订单";
-        }
         return defaultText(order.getOrderNo(), "购车订单");
     }
 

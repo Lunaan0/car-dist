@@ -66,6 +66,8 @@ import java.util.stream.Collectors;
 public class DistUserServiceImpl extends ServiceImpl<DistUserMapper, DistUser> implements IDistUserService {
 
     private static final List<String> ALLOWED_JOB_STATUS = List.of("active", "suspended", "transferred", "left");
+    private static final int APP_PASSWORD_MIN_LENGTH = 6;
+    private static final int APP_PASSWORD_MAX_LENGTH = 20;
 
     private final IDistOrganizationTreeService distOrganizationTreeService;
     private final DistPermissionRoleMapper distPermissionRoleMapper;
@@ -233,6 +235,7 @@ public class DistUserServiceImpl extends ServiceImpl<DistUserMapper, DistUser> i
         assertPermissionRoleAssignableIfChanged(null, dto.getPermissionRoleId());
         DistUser distUser = new DistUser();
         applySaveDto(distUser, dto);
+        ensureAppPasswordPresent(distUser);
         if (!checkPhoneUnique(distUser)) {
             throw new ServiceException("新增账号失败，手机号已存在");
         }
@@ -503,6 +506,7 @@ public class DistUserServiceImpl extends ServiceImpl<DistUserMapper, DistUser> i
         distUser.setIdCardNo(normalizeText(dto.getIdCardNo()));
         distUser.setEmail(normalizeText(dto.getEmail()));
         distUser.setPhone(normalizeText(dto.getPhone()));
+        applyAppPassword(distUser, dto.getPassword());
         distUser.setAvatar(normalizeText(dto.getAvatar()));
         distUser.setRoleType(roleType);
         distUser.setLevel(level);
@@ -1003,6 +1007,27 @@ public class DistUserServiceImpl extends ServiceImpl<DistUserMapper, DistUser> i
         }
         String trimmed = value.trim();
         return trimmed.isEmpty() ? null : trimmed;
+    }
+
+    private void applyAppPassword(DistUser distUser, String rawPassword) {
+        String normalizedPassword = normalizeText(rawPassword);
+        if (normalizedPassword == null) {
+            return;
+        }
+        validateAppPassword(normalizedPassword);
+        distUser.setPassword(SecurityUtils.encryptPassword(normalizedPassword));
+    }
+
+    private void ensureAppPasswordPresent(DistUser distUser) {
+        if (StringUtils.isEmpty(distUser.getPassword())) {
+            throw new ServiceException("App登录密码不能为空");
+        }
+    }
+
+    private void validateAppPassword(String rawPassword) {
+        if (rawPassword.length() < APP_PASSWORD_MIN_LENGTH || rawPassword.length() > APP_PASSWORD_MAX_LENGTH) {
+            throw new ServiceException("App登录密码长度必须在6到20位之间");
+        }
     }
 
     private Comparator<DistUser> buildUserComparator() {

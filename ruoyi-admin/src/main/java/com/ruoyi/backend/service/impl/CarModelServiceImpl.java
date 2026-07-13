@@ -39,9 +39,10 @@ import java.util.Objects;
 import java.util.stream.Collectors;
 
 /**
- * <p>
- * 车型主数据服务实现类
- * </p>
+ * 车型主数据及 App 查询聚合服务。
+ *
+ * <p>车型详情由车型主表与套餐配置组合而成。套餐中的默认标记优先于车型表的展示套餐字段，
+ * 以保证运营人员调整默认套餐后，App 查询无需同步修改车型主表。</p>
  *
  * @author author
  * @since 2026-06-30
@@ -50,7 +51,8 @@ import java.util.stream.Collectors;
 @RequiredArgsConstructor
 public class CarModelServiceImpl extends ServiceImpl<CarModelMapper, CarModel> implements ICarModelService {
     /**
-     * 这里是获取最低月供的比例
+     * 车型列表在没有用户自选金融方案时使用的统一预估口径：40% 首付、4 年贷款。
+     * 实际下单必须以用户选择的方案重新算价，不能复用此预估值。
      */
     private static final int DEFAULT_DOWN_PAYMENT_RATIO = 40;
     private static final int DEFAULT_LOAN_YEARS = 4;
@@ -59,6 +61,10 @@ public class CarModelServiceImpl extends ServiceImpl<CarModelMapper, CarModel> i
     private final ICarVariantService carVariantService;
     private final ObjectMapper objectMapper;
 
+    /**
+     * 组装车型详情并确定默认套餐。套餐默认标记缺失时回退到 SQL 提供的展示套餐，
+     * 防止历史车型因未配置默认套餐而无法展示价格。
+     */
     @Override
     public CarModelDetailVo getInfoById(Long id) {
         CarModelDetailVo vo = baseMapper.getInfoById(id);
@@ -77,13 +83,19 @@ public class CarModelServiceImpl extends ServiceImpl<CarModelMapper, CarModel> i
     }
 
     @Override
-    public List<CarModelVo> getList(Integer statusCode) {
+    public IPage<CarModelVo> getList(Integer statusCode, Integer pageNum, Integer pageSize) {
         CarStatus carStatus = null;
         if (statusCode!= null) {
             carStatus = EnumUtils.getByCode(CarStatus.class, statusCode);
         }
-        List<CarModelVo> list = baseMapper.getList(carStatus == null ? null : carStatus.getCode());
-        list = list.stream().peek(model -> {
+        int resolvedPageNum = pageNum == null || pageNum < 1 ? 1 : pageNum;
+        int resolvedPageSize = pageSize == null || pageSize < 1 ? 5 : pageSize;
+        IPage<CarModelVo> result = baseMapper.getList(
+            new Page<>(resolvedPageNum, resolvedPageSize), carStatus == null ? null : carStatus.getCode());
+
+        // Keep presentation enrichment after database pagination so this endpoint never
+        // loads the full model catalogue merely to render a single App page.
+        result.setRecords(result.getRecords().stream().peek(model -> {
             if (model.getVariantId() == null) {
                 model.setVariantId(model.getDisplayVariantId());
             }
@@ -91,8 +103,8 @@ public class CarModelServiceImpl extends ServiceImpl<CarModelMapper, CarModel> i
             if (priceCents != null) {
                 model.setMonthlyPayment(priceCalculateService.getMinMonthlyPaymentCents(priceCents));
             }
-        }).collect(Collectors.toList());
-        return CollectionUtils.isEmpty(list) ? Collections.emptyList() : list;
+        }).collect(Collectors.toList()));
+        return result;
     }
 
     @Override
@@ -282,6 +294,12 @@ public class CarModelServiceImpl extends ServiceImpl<CarModelMapper, CarModel> i
             .orElse(fallbackPrice);
     }
 
+    /**
+     * 填充历史 App 协议仍在使用的展示字段。
+     *
+     * <p>新接口应优先使用 {@code minPriceCents}、{@code minMonthlyPaymentCents}、状态枚举等原始字段，
+     * 并在前端生成金额、月供和状态文案。此处保留文本字段仅为兼容已发布的 App 版本。</p>
+     */
     private void fillDetailDisplayFields(CarModelDetailVo carModelVo) {
         if (carModelVo.getMinPriceCents() != null) {
             carModelVo.setMinMonthlyPaymentCents(

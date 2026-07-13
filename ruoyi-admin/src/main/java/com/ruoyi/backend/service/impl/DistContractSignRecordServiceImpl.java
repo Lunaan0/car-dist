@@ -30,6 +30,12 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 
+/**
+ * App 合同签署编排服务。
+ *
+ * <p>合同记录是用户确认动作的审计事实；经理资格、门店签约和订单进度等业务摘要由合同类型决定，
+ * 在签署事务中同步更新，避免出现合同已签而业务状态仍停留在待签的短暂不一致。</p>
+ */
 @Service
 @RequiredArgsConstructor
 public class DistContractSignRecordServiceImpl extends ServiceImpl<DistContractSignRecordMapper, DistContractSignRecord> implements IDistContractSignRecordService {

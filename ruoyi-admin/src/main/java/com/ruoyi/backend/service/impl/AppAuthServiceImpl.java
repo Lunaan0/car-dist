@@ -13,23 +13,19 @@ import com.ruoyi.backend.enums.DistUserRoleType;
 import com.ruoyi.backend.service.AppTokenService;
 import com.ruoyi.backend.service.IAppAuthService;
 import com.ruoyi.backend.service.IDistUserService;
-import com.ruoyi.common.core.domain.entity.SysUser;
 import com.ruoyi.common.core.redis.RedisCache;
-import com.ruoyi.common.enums.UserStatus;
 import com.ruoyi.common.exception.ServiceException;
 import com.ruoyi.common.utils.SecurityUtils;
 import com.ruoyi.common.utils.StringUtils;
 import com.ruoyi.extend.service.impl.AliyunPhoneAuthService;
 import com.ruoyi.extend.service.impl.AliyunSmsAuthService;
 import com.ruoyi.extend.service.impl.WeChatService;
-import com.ruoyi.system.service.ISysUserService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-import java.util.List;
 import java.util.Random;
 import java.util.concurrent.TimeUnit;
 import java.util.regex.Pattern;
@@ -41,13 +37,16 @@ public class AppAuthServiceImpl implements IAppAuthService {
 
     private static final String CODE_PREFIX = "LC";
     private static final int PROMOTION_CODE_LENGTH = 6;
+    private static final int PASSWORD_MIN_LENGTH = 6;
+    private static final int PASSWORD_MAX_LENGTH = 20;
     private static final String SCENE_REGISTER = "app_register";
     private static final String SCENE_UPDATE_PHONE = "app_update_phone";
+    private static final String LOGIN_TYPE_WECHAT = "WECHAT";
+    private static final String LOGIN_TYPE_PASSWORD = "PASSWORD";
     private static final Pattern PHONE_PATTERN = Pattern.compile("^1\\d{10}$");
 
     private final WeChatService weChatService;
     private final IDistUserService distUserService;
-    private final ISysUserService sysUserService;
     private final AppTokenService appTokenService;
     private final RedisCache redisCache;
     private final AliyunPhoneAuthService aliyunPhoneAuthService;
@@ -56,21 +55,83 @@ public class AppAuthServiceImpl implements IAppAuthService {
 
     /**
      * App 统一登录入口。
-     * 有微信 code 时走微信 openid 登录；没有 code 时走账号密码登录，账号密码只用于后台账号校验，
-     * 最终仍转换为 dist_user 的 App 登录态，保证 App 后续接口统一通过 AppUserContext 获取分销用户。
+     * 登录方式优先由 type 显式指定，同时兼容旧前端 loginType；两者都未传时按 code 或手机号密码字段自动识别。
+     * 这里使用策略分发，后续接入短信登录、验证码登录等新方式时，只需要新增策略并加入列表。
      */
     @Override
     public AppLoginVo login(AppLoginDTO dto) {
         if (dto == null) {
             throw new ServiceException("登录参数不能为空");
         }
-        if (StringUtils.isNotEmpty(dto.getCode())) {
-            return loginByWechat(dto.getCode());
-        }
-        return loginByPassword(dto);
+        return resolveLoginStrategy(dto).login(dto);
     }
 
-    private AppLoginVo loginByWechat(String code) {
+    private AppLoginStrategy resolveLoginStrategy(AppLoginDTO dto) {
+        String loginType = normalizeLoginType(dto);
+        AppLoginStrategy[] strategies = new AppLoginStrategy[] {
+            new WechatLoginStrategy(),
+            new PhonePasswordLoginStrategy()
+        };
+        for (AppLoginStrategy strategy : strategies) {
+            if (strategy.supports(loginType)) {
+                return strategy;
+            }
+        }
+        throw new ServiceException("不支持的登录方式");
+    }
+
+    private String normalizeLoginType(AppLoginDTO dto) {
+        if (StringUtils.isNotEmpty(dto.getType())) {
+            return dto.getType().trim().toUpperCase();
+        }
+        if (StringUtils.isNotEmpty(dto.getLoginType())) {
+            return dto.getLoginType().trim().toUpperCase();
+        }
+        return StringUtils.isNotEmpty(dto.getCode()) ? LOGIN_TYPE_WECHAT : LOGIN_TYPE_PASSWORD;
+    }
+
+    private interface AppLoginStrategy {
+        boolean supports(String loginType);
+
+        AppLoginVo login(AppLoginDTO dto);
+    }
+
+    private class WechatLoginStrategy implements AppLoginStrategy {
+        @Override
+        public boolean supports(String loginType) {
+            return LOGIN_TYPE_WECHAT.equals(loginType);
+        }
+
+        @Override
+        public AppLoginVo login(AppLoginDTO dto) {
+            return loginByWechatCode(normalizeRequiredText(dto.getCode(), "微信登录code不能为空"));
+        }
+    }
+
+    private class PhonePasswordLoginStrategy implements AppLoginStrategy {
+        @Override
+        public boolean supports(String loginType) {
+            return LOGIN_TYPE_PASSWORD.equals(loginType);
+        }
+
+        @Override
+        public AppLoginVo login(AppLoginDTO dto) {
+            String phone = normalizeRequiredPhone(resolvePhoneLoginAccount(dto));
+            String password = normalizeRequiredText(dto.getPassword(), "密码不能为空");
+            DistUser distUser = distUserService.getOne(
+                new LambdaQueryWrapper<DistUser>().eq(DistUser::getPhone, phone),
+                false
+            );
+            if (distUser == null || !matchesDistUserPassword(password, distUser.getPassword())) {
+                throw new ServiceException("手机号或密码错误");
+            }
+            ensureDistUserEnabled(distUser);
+            ensurePasswordLoginAllowed(distUser);
+            return buildLoginVo(distUser);
+        }
+    }
+
+    private AppLoginVo loginByWechatCode(String code) {
         WeChatService.WeChatSession session = weChatService.code2session(code);
         String openid = session.getOpenid();
 
@@ -88,66 +149,40 @@ public class AppAuthServiceImpl implements IAppAuthService {
         return buildLoginVo(distUser);
     }
 
-    private AppLoginVo loginByPassword(AppLoginDTO dto) {
-        String account = normalizeRequiredText(dto.getUsername(), "账号不能为空");
-        String password = normalizeRequiredText(dto.getPassword(), "密码不能为空");
-
-        DistUser matchedDistUser = findDistUserByAccount(account);
-        SysUser sysUser = findSysUserForAppLogin(account, matchedDistUser);
-        ensureSysUserCanLogin(sysUser);
-        if (!SecurityUtils.matchesPassword(password, sysUser.getPassword())) {
-            throw new ServiceException("账号或密码错误");
+    private String resolvePhoneLoginAccount(AppLoginDTO dto) {
+        if (StringUtils.isNotEmpty(dto.getPhone())) {
+            return dto.getPhone();
         }
-
-        DistUser distUser = matchedDistUser;
-        if (distUser == null || distUser.getSysUserId() == null || !sysUser.getUserId().equals(distUser.getSysUserId())) {
-            distUser = distUserService.getOne(
-                new LambdaQueryWrapper<DistUser>().eq(DistUser::getSysUserId, sysUser.getUserId()), false);
-        }
-        if (distUser == null && StringUtils.isNotEmpty(sysUser.getPhonenumber())) {
-            distUser = distUserService.getOne(
-                new LambdaQueryWrapper<DistUser>().eq(DistUser::getPhone, sysUser.getPhonenumber()), false);
-        }
-        if (distUser == null) {
-            throw new ServiceException("当前账号未绑定App分销用户");
-        }
-
-        ensureDistUserEnabled(distUser);
-        return buildLoginVo(distUser);
+        return dto.getUsername();
     }
 
-    private SysUser findSysUserForAppLogin(String account, DistUser matchedDistUser) {
-        SysUser sysUser = sysUserService.selectUserByUserName(account);
-        if (sysUser != null) {
-            return sysUser;
+    private boolean matchesDistUserPassword(String rawPassword, String encodedPassword) {
+        if (StringUtils.isEmpty(encodedPassword)) {
+            return false;
         }
-        if (matchedDistUser != null && matchedDistUser.getSysUserId() != null) {
-            return sysUserService.selectUserById(matchedDistUser.getSysUserId());
+        try {
+            return SecurityUtils.matchesPassword(rawPassword, encodedPassword);
+        } catch (IllegalArgumentException ex) {
+            log.warn("dist_user 密码不是有效 BCrypt 密文，拒绝本次手机号密码登录");
+            return false;
         }
-
-        SysUser query = new SysUser();
-        query.setPhonenumber(account);
-        List<SysUser> users = sysUserService.selectUserList(query);
-        return users == null || users.isEmpty() ? null : users.get(0);
     }
 
-    private DistUser findDistUserByAccount(String account) {
-        LambdaQueryWrapper<DistUser> queryWrapper = new LambdaQueryWrapper<DistUser>()
-            .eq(DistUser::getPhone, account)
-            .or()
-            .eq(DistUser::getUsername, account);
-        return distUserService.getOne(queryWrapper, false);
-    }
-
-    private void ensureSysUserCanLogin(SysUser sysUser) {
-        if (sysUser == null) {
-            throw new ServiceException("账号或密码错误");
+    private void ensurePasswordLoginAllowed(DistUser distUser) {
+        if (distUser.getLevel() == DistUserLevel.OWNER || distUser.getRoleType() == DistUserRoleType.OWNER) {
+            throw new ServiceException("普通用户请使用微信登录");
         }
-        if (UserStatus.DELETED.getCode().equals(sysUser.getDelFlag())) {
-            throw new ServiceException("账号已被删除");
+        boolean allowed = distUser.getLevel() == DistUserLevel.SALESMAN
+            || distUser.getLevel() == DistUserLevel.STORE
+            || distUser.getLevel() == DistUserLevel.DISTRICT_AGENT
+            || distUser.getLevel() == DistUserLevel.CITY_AGENT
+            || distUser.getLevel() == DistUserLevel.PROVINCE_AGENT
+            || distUser.getLevel() == DistUserLevel.ADMIN;
+        if (!allowed) {
+            throw new ServiceException("当前账号不支持手机号密码登录");
         }
-        if (UserStatus.DISABLE.getCode().equals(sysUser.getStatus())) {
-            throw new ServiceException("账号已被停用");
+        if (StringUtils.isNotEmpty(distUser.getJobStatus()) && !"active".equals(distUser.getJobStatus())) {
+            throw new ServiceException("账号当前不在岗，无法登录");
         }
     }
 
@@ -183,6 +218,14 @@ public class AppAuthServiceImpl implements IAppAuthService {
         return normalizedValue;
     }
 
+    private String encodeRequiredPassword(String password) {
+        String normalizedPassword = normalizeRequiredText(password, "密码不能为空");
+        if (normalizedPassword.length() < PASSWORD_MIN_LENGTH || normalizedPassword.length() > PASSWORD_MAX_LENGTH) {
+            throw new ServiceException("密码长度必须在6到20位之间");
+        }
+        return SecurityUtils.encryptPassword(normalizedPassword);
+    }
+
     /**
      * 微信新用户注册。
      * 手机号可以通过短信认证服务验证码核验，也可以通过号码认证 accessToken 直接取号；
@@ -207,6 +250,7 @@ public class AppAuthServiceImpl implements IAppAuthService {
         DistUser distUser = new DistUser();
         distUser.setOpenid(dto.getOpenid());
         distUser.setPhone(verifiedPhone);
+        distUser.setPassword(encodeRequiredPassword(dto.getPassword()));
         distUser.setUsername(dto.getUsername() != null
             ? dto.getUsername()
             : ("用户" + verifiedPhone.substring(Math.max(0, verifiedPhone.length() - 4))));

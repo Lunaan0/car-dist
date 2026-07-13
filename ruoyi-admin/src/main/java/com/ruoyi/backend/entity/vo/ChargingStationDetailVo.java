@@ -43,6 +43,16 @@ public class ChargingStationDetailVo {
     /** 详细地址 */
     private String address;
 
+    /**
+     * 经度。详情页静态地图和后续导航入口需要使用站点原始坐标。
+     */
+    private BigDecimal longitude;
+
+    /**
+     * 纬度。与 longitude 一起由前端决定展示、导航或距离计算方式。
+     */
+    private BigDecimal latitude;
+
     /** 营业时间 */
     private String businessHours;
 

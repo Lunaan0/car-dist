@@ -17,4 +17,6 @@ public class CreateOrderDTO
     private String paymentType;
 
     private Long storeId;
+
+    private String vehicleColor;
 }

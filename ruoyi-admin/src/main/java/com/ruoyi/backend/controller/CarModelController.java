@@ -51,7 +51,10 @@ public class CarModelController {
 
     @GetMapping("/list")
     public Result<List<CarModelVo>> getList(@RequestParam(required = false) Integer statusCode){
-        List<CarModelVo> list = carModelService.getList(statusCode);
+        // This legacy management endpoint keeps its list-shaped response. The App
+        // endpoint owns normal pagination; use one bounded service page here only
+        // to preserve existing back-office consumers during that migration.
+        List<CarModelVo> list = carModelService.getList(statusCode, 1, Integer.MAX_VALUE).getRecords();
         if(CollectionUtils.isEmpty(list)){
             return Result.success(Collections.emptyList());
         }

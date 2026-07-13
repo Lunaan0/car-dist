@@ -9,6 +9,8 @@ import com.ruoyi.common.utils.uuid.IdUtils;
 import lombok.RequiredArgsConstructor;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
+
+import java.util.Collection;
 import java.util.concurrent.TimeUnit;
 @Component
 @RequiredArgsConstructor
@@ -28,6 +30,10 @@ public class AppTokenService {
         appLoginUser.setToken(token);
         appLoginUser.setLoginTime(System.currentTimeMillis());
         appLoginUser.setExpireTime(appLoginUser.getLoginTime() + expireTime * 60 * 1000L);
+        String previousToken = getActiveUserToken(appLoginUser.getDistUserId());
+        if (StringUtils.isNotEmpty(previousToken) && !StringUtils.equals(previousToken, token)) {
+            redisCache.deleteObject(getTokenKey(previousToken));
+        }
         refreshToken(appLoginUser);
         return token;
     }
@@ -39,8 +45,27 @@ public class AppTokenService {
         if (StringUtils.isEmpty(token)) {
             return null;
         }
-        String key = getTokenKey(token);
-        return redisCache.getCacheObject(key);
+        AppLoginUser loginUser = redisCache.getCacheObject(getTokenKey(token));
+        if (loginUser == null || loginUser.getDistUserId() == null) {
+            return null;
+        }
+
+        String activeToken = getActiveUserToken(loginUser.getDistUserId());
+        if (StringUtils.isEmpty(activeToken)) {
+            /*
+             * Tokens created before the per-user index was introduced still
+             * contain a valid user snapshot. Let the first request recover
+             * that user and claim the only active App token; later requests
+            * carrying any other historical token are rejected below.
+             */
+            saveActiveUserToken(loginUser.getDistUserId(), token);
+            removeOtherHistoricalUserTokens(loginUser.getDistUserId(), token);
+            return loginUser;
+        }
+
+        // The per-user index is the source of truth when a user has logged in
+        // again. It also closes the short race where an old snapshot remains.
+        return StringUtils.equals(token, activeToken) ? loginUser : null;
     }
 
     /**
@@ -51,8 +76,9 @@ public class AppTokenService {
         appLoginUser.setExpireTime(appLoginUser.getLoginTime() + expireTime * 60 * 1000L);
         String key = getTokenKey(appLoginUser.getToken());
         // App token 本身只是随机 UUID，用户身份快照必须落到 Redis；
-        // 后续 AppTokenFilter 依靠这份快照恢复 AppUserContext。
+        // 后续 AppTokenFilter 依靠这份快照恢复 App 端 SecurityContext。
         redisCache.setCacheObject(key, appLoginUser, expireTime, TimeUnit.MINUTES);
+        saveActiveUserToken(appLoginUser.getDistUserId(), appLoginUser.getToken());
     }
 
     /**
@@ -60,11 +86,51 @@ public class AppTokenService {
      */
     public void removeToken(String token) {
         if (StringUtils.isNotEmpty(token)) {
+            AppLoginUser loginUser = redisCache.getCacheObject(getTokenKey(token));
             redisCache.deleteObject(getTokenKey(token));
+            if (loginUser != null && loginUser.getDistUserId() != null
+                    && StringUtils.equals(token, getActiveUserToken(loginUser.getDistUserId()))) {
+                redisCache.deleteObject(getUserTokenKey(loginUser.getDistUserId()));
+            }
         }
     }
 
     private String getTokenKey(String token) {
         return CacheConstants.APP_LOGIN_TOKEN_KEY + token;
+    }
+
+    private String getActiveUserToken(Long distUserId) {
+        return distUserId == null ? null : redisCache.getCacheObject(getUserTokenKey(distUserId));
+    }
+
+    private void saveActiveUserToken(Long distUserId, String token) {
+        if (distUserId != null && StringUtils.isNotEmpty(token)) {
+            redisCache.setCacheObject(getUserTokenKey(distUserId), token, expireTime, TimeUnit.MINUTES);
+        }
+    }
+
+    /**
+     * One-time cleanup for tokens issued before the user-token index existed.
+     * Normal logins know the previous token directly and never need this scan.
+     */
+    private void removeOtherHistoricalUserTokens(Long distUserId, String currentToken) {
+        Collection<String> tokenKeys = redisCache.keys(CacheConstants.APP_LOGIN_TOKEN_KEY + "*");
+        if (tokenKeys == null || tokenKeys.isEmpty()) {
+            return;
+        }
+        String currentTokenKey = getTokenKey(currentToken);
+        for (String tokenKey : tokenKeys) {
+            if (StringUtils.equals(currentTokenKey, tokenKey)) {
+                continue;
+            }
+            AppLoginUser historicalLoginUser = redisCache.getCacheObject(tokenKey);
+            if (historicalLoginUser != null && distUserId.equals(historicalLoginUser.getDistUserId())) {
+                redisCache.deleteObject(tokenKey);
+            }
+        }
+    }
+
+    private String getUserTokenKey(Long distUserId) {
+        return CacheConstants.APP_LOGIN_USER_TOKEN_KEY + distUserId;
     }
 }

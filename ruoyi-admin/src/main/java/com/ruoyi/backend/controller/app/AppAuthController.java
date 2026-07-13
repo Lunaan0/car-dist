@@ -30,7 +30,7 @@ public class AppAuthController {
     private final IAppAuthService appAuthService;
     private final AppTokenService appTokenService;
 
-    @Operation(summary = "微信小程序登录", description = "通过微信小程序 code 登录。已注册用户返回 token 和用户信息，新用户返回 openid 并标记需要注册。")
+    @Operation(summary = "App统一登录", description = "根据 type/loginType 选择微信登录或手机号密码登录。微信登录面向普通用户，手机号密码登录面向业务员、门店和代理商。")
     @PostMapping("/login")
     public AjaxResult login(@Valid @RequestBody AppLoginDTO dto) {
         AppLoginVo vo = appAuthService.login(dto);
@@ -44,6 +44,11 @@ public class AppAuthController {
         return AjaxResult.success(vo);
     }
 
+    /**
+     * 发送短信的接口，短信认证服务
+     * @param dto
+     * @return
+     */
     @Operation(summary = "发送注册短信认证验证码", description = "向注册手机号发送阿里云短信认证服务验证码，用于完成注册校验。")
     @PostMapping("/register/sms-code/send")
     public AjaxResult sendRegisterSmsCode(@Valid @RequestBody AppSmsCodeSendDTO dto) {
