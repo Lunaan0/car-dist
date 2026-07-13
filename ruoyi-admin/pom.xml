@@ -47,8 +47,6 @@
             <artifactId>lombok</artifactId>
         </dependency>
 
-
-
         <!-- 核心模块-->
         <dependency>
             <groupId>com.ruoyi</groupId>
@@ -71,6 +69,15 @@
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-test</artifactId>
             <scope>test</scope>
+        </dependency>
+
+        <!--
+            DeepSeek 官方接口兼容 OpenAI 协议；版本统一由根 POM 的 spring-ai-bom 管理，
+            防止后续引入 RAG、向量库等 Spring AI 模块时出现版本不一致。
+        -->
+        <dependency>
+            <groupId>org.springframework.ai</groupId>
+            <artifactId>spring-ai-starter-model-openai</artifactId>
         </dependency>
 
 

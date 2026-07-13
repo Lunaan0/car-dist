@@ -99,6 +99,31 @@ public class DistMaintenanceOrder extends BaseEntity {
      */
     private String payStatus;
 
+    /**
+     * 是否已评价：0否，1是。
+     */
+    private String reviewed;
+
+    /**
+     * 用户评分，取值范围为 1 至 5。
+     */
+    private Integer reviewScore;
+
+    /**
+     * 用户填写的评价内容。
+     */
+    private String reviewContent;
+
+    /**
+     * 评价图片地址 JSON 数组。当前仅预留数据库字段，暂不提供图片上传功能。
+     */
+    private String reviewImages;
+
+    /**
+     * 用户提交评价的时间。
+     */
+    private LocalDateTime reviewTime;
+
     private String delFlag;
 
 }

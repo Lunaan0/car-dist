@@ -15,6 +15,10 @@ public class OrderManagePageVo {
     private String customerPhone;
     private Long storeId;
     private String storeName;
+    private Long handlerSysUserId;
+    private Long handlerDeptId;
+    private String handlerUserName;
+    private String handlerDeptName;
     private String orderType;
     private String paymentType;
     private String orderStatus;

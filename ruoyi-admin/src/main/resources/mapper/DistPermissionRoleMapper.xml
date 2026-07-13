@@ -94,6 +94,8 @@
             OR m.perms LIKE 'dist:%'
             OR m.perms LIKE 'order:%'
           )
+          <!-- 订单评论管理使用标准 sys_role_menu 授权，不纳入分销自定义角色二次过滤。 -->
+          AND (m.perms IS NULL OR m.perms NOT LIKE 'dist:service-order-review:%')
         ORDER BY m.parent_id ASC, m.order_num ASC, m.menu_id ASC
     </select>
 

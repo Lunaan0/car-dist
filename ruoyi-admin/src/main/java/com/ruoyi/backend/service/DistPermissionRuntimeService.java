@@ -91,7 +91,9 @@ public class DistPermissionRuntimeService {
         }
         DistUser currentUser = distAccessScopeService.getCurrentBoundUser();
         if (currentUser == null) {
-            return new RuntimeContext(menuContext.distMenuIdSet, Collections.emptySet(), menuContext.distPermissionSet, Collections.emptySet());
+            // 六大业务部门使用 sys_user/sys_role 授权，并不绑定分销 dist_user。
+            // 未绑定分销成员时不应由分销运行时过滤器收缩其系统角色菜单，否则会只剩首页。
+            return null;
         }
 
         DistPermissionRole role = loadActiveRole(currentUser.getPermissionRoleId());

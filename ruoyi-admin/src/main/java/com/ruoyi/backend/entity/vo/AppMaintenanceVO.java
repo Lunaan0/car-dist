@@ -87,6 +87,10 @@ public class AppMaintenanceVO {
         private String orderStatus;
         @Schema(description = "支付状态编码", example = "0")
         private String payStatus;
+        @Schema(description = "当前订单是否已评价", example = "false")
+        private Boolean reviewed;
+        @Schema(description = "订单评价原始数据，未评价时返回 null")
+        private ServiceOrderReviewVO review;
     }
 
     @Data
@@ -123,6 +127,10 @@ public class AppMaintenanceVO {
         private String payStatus;
         @Schema(description = "服务项明细")
         private List<OrderItemVO> items;
+        @Schema(description = "当前订单是否已评价", example = "false")
+        private Boolean reviewed;
+        @Schema(description = "订单评价原始数据，未评价时返回 null")
+        private ServiceOrderReviewVO review;
     }
 
     @Data

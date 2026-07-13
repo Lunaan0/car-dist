@@ -62,6 +62,16 @@ public class CarOrder extends BaseEntity {
     private Long storeId;
 
     /**
+     * 后台经办账号，关联 sys_user.user_id；APP 下单后为空，后台领取或分派后写入。
+     */
+    private Long handlerSysUserId;
+
+    /**
+     * 后台经办部门，关联 sys_dept.dept_id，供 RuoYi 角色数据范围过滤使用。
+     */
+    private Long handlerDeptId;
+
+    /**
      * 订单类型：new_car-新车, accessory-配件, service-服务
      */
     private String orderType;

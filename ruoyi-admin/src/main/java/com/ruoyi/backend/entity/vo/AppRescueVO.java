@@ -62,6 +62,10 @@ public class AppRescueVO {
         private BigDecimal totalAmount;
         @Schema(description = "订单状态编码", example = "0")
         private String orderStatus;
+        @Schema(description = "当前订单是否已评价", example = "false")
+        private Boolean reviewed;
+        @Schema(description = "订单评价原始数据，未评价时返回 null")
+        private ServiceOrderReviewVO review;
     }
 
     @Data
@@ -90,6 +94,8 @@ public class AppRescueVO {
         private BigDecimal totalAmount;
         @Schema(description = "订单状态编码", example = "0")
         private String orderStatus;
+        private Boolean reviewed;
+        private ServiceOrderReviewVO review;
     }
 
     @Data
@@ -134,6 +140,10 @@ public class AppRescueVO {
         private LocalDateTime finishTime;
         @Schema(description = "救援进度")
         private List<ProgressVO> progressList;
+        @Schema(description = "当前订单是否已评价", example = "false")
+        private Boolean reviewed;
+        @Schema(description = "订单评价原始数据，未评价时返回 null")
+        private ServiceOrderReviewVO review;
     }
 
     @Data

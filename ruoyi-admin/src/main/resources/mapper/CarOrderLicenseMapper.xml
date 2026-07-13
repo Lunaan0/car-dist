@@ -1,0 +1,58 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.ruoyi.backend.mapper.CarOrderLicenseMapper">
+
+    <sql id="licenseColumns">
+        license.id, license.order_id, orders.order_no,
+        COALESCE(customer.real_name, customer.username) AS customer_name,
+        customer.phone AS customer_phone, store.store_name,
+        license.vehicle_id, license.vin, license.license_status, license.material_status,
+        license.material_remark, license.material_urls, license.handler_sys_user_id,
+        handler.nick_name AS handler_name, license.expected_finish_time, license.completed_time,
+        license.acceptance_no, license.acceptance_voucher_url, license.selection_mode,
+        license.selection_time, license.plate_no, license.driving_license_no,
+        license.driving_license_url, license.registration_archive_urls, license.archive_time,
+        license.create_time
+    </sql>
+
+    <select id="selectManagePage" resultType="com.ruoyi.backend.entity.vo.CarOrderLicensePageVO">
+        SELECT <include refid="licenseColumns"/>
+        FROM car_order_license license
+        INNER JOIN car_order orders ON orders.id = license.order_id
+        LEFT JOIN dist_user customer ON customer.id = COALESCE(orders.customer_user_id, orders.user_id)
+        LEFT JOIN dist_store store ON store.id = orders.store_id
+        LEFT JOIN sys_user handler ON handler.user_id = license.handler_sys_user_id
+        <where>
+            <if test="status != null and status != ''">AND license.license_status = #{status}</if>
+            <if test="orderNo != null and orderNo != ''">AND orders.order_no LIKE CONCAT('%', #{orderNo}, '%')</if>
+            <if test="handlerSysUserId != null">AND license.handler_sys_user_id = #{handlerSysUserId}</if>
+            <if test="keyword != null and keyword != ''">
+                AND (license.vin LIKE CONCAT('%', #{keyword}, '%')
+                    OR license.plate_no LIKE CONCAT('%', #{keyword}, '%')
+                    OR customer.real_name LIKE CONCAT('%', #{keyword}, '%')
+                    OR customer.phone LIKE CONCAT('%', #{keyword}, '%'))
+            </if>
+        </where>
+        ORDER BY CASE WHEN license.license_status = 'COMPLETED' THEN 1 ELSE 0 END,
+                 license.expected_finish_time ASC, license.create_time DESC
+    </select>
+
+    <select id="selectManageDetail" resultType="com.ruoyi.backend.entity.vo.CarOrderLicenseDetailVO">
+        SELECT <include refid="licenseColumns"/>
+        FROM car_order_license license
+        INNER JOIN car_order orders ON orders.id = license.order_id
+        LEFT JOIN dist_user customer ON customer.id = COALESCE(orders.customer_user_id, orders.user_id)
+        LEFT JOIN dist_store store ON store.id = orders.store_id
+        LEFT JOIN sys_user handler ON handler.user_id = license.handler_sys_user_id
+        WHERE license.id = #{id}
+    </select>
+
+    <select id="selectStatistics" resultType="com.ruoyi.backend.entity.vo.CarOrderLicenseStatisticsVO">
+        SELECT COUNT(*) AS total_count,
+               SUM(CASE WHEN license_status IN ('PENDING_MATERIAL', 'MATERIAL_REJECTED') THEN 1 ELSE 0 END) AS pending_material_count,
+               SUM(CASE WHEN license_status IN ('MATERIAL_REVIEW', 'PROCESSING', 'SELECTED', 'ARCHIVED') THEN 1 ELSE 0 END) AS processing_count,
+               SUM(CASE WHEN license_status = 'COMPLETED' THEN 1 ELSE 0 END) AS completed_count,
+               SUM(CASE WHEN completed_time IS NULL AND expected_finish_time IS NOT NULL AND expected_finish_time &lt; NOW() THEN 1 ELSE 0 END) AS overdue_count
+        FROM car_order_license
+    </select>
+</mapper>

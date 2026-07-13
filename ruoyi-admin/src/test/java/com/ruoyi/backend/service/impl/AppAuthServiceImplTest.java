@@ -2,15 +2,19 @@ package com.ruoyi.backend.service.impl;
 
 import com.ruoyi.backend.config.AppAuthSmsCodeProperties;
 import com.ruoyi.backend.entity.domain.DistUser;
+import com.ruoyi.backend.entity.dto.AppLoginDTO;
 import com.ruoyi.backend.entity.dto.AppRegisterDTO;
 import com.ruoyi.backend.entity.dto.AppUserPhoneUpdateDTO;
 import com.ruoyi.backend.entity.vo.AppLoginVo;
+import com.ruoyi.backend.enums.DistUserLevel;
+import com.ruoyi.backend.enums.DistUserRoleType;
 import com.ruoyi.backend.service.AppTokenService;
 import com.ruoyi.backend.service.IDistUserService;
 import com.ruoyi.common.core.redis.RedisCache;
 import com.ruoyi.common.exception.ServiceException;
-import com.ruoyi.extend.service.AliyunSmsService;
+import com.ruoyi.common.utils.SecurityUtils;
 import com.ruoyi.extend.service.impl.AliyunPhoneAuthService;
+import com.ruoyi.extend.service.impl.AliyunSmsAuthService;
 import com.ruoyi.extend.service.impl.WeChatService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -45,7 +49,7 @@ class AppAuthServiceImplTest {
     private RedisCache redisCache;
 
     @Mock
-    private AliyunSmsService aliyunSmsService;
+    private AliyunSmsAuthService aliyunSmsAuthService;
 
     @Mock
     private AliyunPhoneAuthService aliyunPhoneAuthService;
@@ -63,8 +67,8 @@ class AppAuthServiceImplTest {
             distUserService,
             appTokenService,
             redisCache,
-            aliyunSmsService,
             aliyunPhoneAuthService,
+            aliyunSmsAuthService,
             properties
         );
     }
@@ -75,6 +79,7 @@ class AppAuthServiceImplTest {
         dto.setOpenid("openid-1");
         dto.setPhoneAuthAccessToken("token-1");
         dto.setUsername("测试用户");
+        dto.setPassword("123456");
 
         when(aliyunPhoneAuthService.getMobileByToken("token-1")).thenReturn("13800138000");
         when(distUserService.count(any())).thenReturn(0L);
@@ -91,8 +96,59 @@ class AppAuthServiceImplTest {
         ArgumentCaptor<DistUser> userCaptor = ArgumentCaptor.forClass(DistUser.class);
         verify(distUserService).save(userCaptor.capture());
         assertEquals("13800138000", userCaptor.getValue().getPhone());
+        org.junit.jupiter.api.Assertions.assertTrue(SecurityUtils.matchesPassword("123456", userCaptor.getValue().getPassword()));
         assertEquals("app-token", result.getToken());
         assertFalse(result.getNeedRegister());
+    }
+
+    @Test
+    void shouldLoginByPhonePasswordForOrganizationUser() {
+        DistUser distUser = buildDistUser(DistUserRoleType.SALESMAN, DistUserLevel.SALESMAN);
+        AppLoginDTO dto = new AppLoginDTO();
+        dto.setType("PASSWORD");
+        dto.setPhone("13800138000");
+        dto.setPassword("123456");
+
+        when(distUserService.getOne(any(), eq(false))).thenReturn(distUser);
+        when(appTokenService.createToken(any())).thenReturn("app-token");
+
+        AppLoginVo result = appAuthService.login(dto);
+
+        assertEquals("app-token", result.getToken());
+        assertEquals(distUser, result.getDistUser());
+        verifyNoInteractions(weChatService);
+    }
+
+    @Test
+    void shouldRejectOwnerWhenUsingPhonePasswordLogin() {
+        DistUser distUser = buildDistUser(DistUserRoleType.OWNER, DistUserLevel.OWNER);
+        AppLoginDTO dto = new AppLoginDTO();
+        dto.setType("PASSWORD");
+        dto.setPhone("13800138000");
+        dto.setPassword("123456");
+
+        when(distUserService.getOne(any(), eq(false))).thenReturn(distUser);
+
+        assertThrows(ServiceException.class, () -> appAuthService.login(dto));
+        verifyNoInteractions(appTokenService);
+    }
+
+    @Test
+    void shouldDispatchWechatLoginByType() {
+        WeChatService.WeChatSession session = new WeChatService.WeChatSession();
+        session.setOpenid("openid-1");
+        DistUser distUser = buildDistUser(DistUserRoleType.OWNER, DistUserLevel.OWNER);
+        AppLoginDTO dto = new AppLoginDTO();
+        dto.setType("WECHAT");
+        dto.setCode("wx-code");
+
+        when(weChatService.code2session("wx-code")).thenReturn(session);
+        when(distUserService.getOne(any())).thenReturn(distUser);
+        when(appTokenService.createToken(any())).thenReturn("wechat-token");
+
+        AppLoginVo result = appAuthService.login(dto);
+
+        assertEquals("wechat-token", result.getToken());
     }
 
     @Test
@@ -106,6 +162,7 @@ class AppAuthServiceImplTest {
 
         when(distUserService.getById(100L)).thenReturn(distUser);
         when(distUserService.count(any())).thenReturn(0L);
+        when(redisCache.getCacheObject("app:auth:sms:code:app_update_phone:13800138000")).thenReturn("123456");
 
         appAuthService.updatePhone(100L, dto);
 
@@ -117,8 +174,8 @@ class AppAuthServiceImplTest {
     void shouldSkipAliyunWhenSendingCodeInTestMode() {
         appAuthService.sendRegisterSmsCode("13800138000");
 
-        verifyNoInteractions(redisCache);
-        verifyNoInteractions(aliyunSmsService);
+        verify(redisCache).hasKey("app:auth:sms:lock:app_register:13800138000");
+        verifyNoInteractions(aliyunSmsAuthService);
     }
 
     @Test
@@ -151,8 +208,21 @@ class AppAuthServiceImplTest {
         dto.setSmsCode("123456");
 
         when(distUserService.getById(10L)).thenReturn(distUser);
+        when(redisCache.getCacheObject("app:auth:sms:code:app_update_phone:13800138000")).thenReturn("123456");
         when(distUserService.count(any())).thenReturn(1L);
 
         assertThrows(ServiceException.class, () -> appAuthService.updatePhone(10L, dto));
+    }
+
+    private DistUser buildDistUser(DistUserRoleType roleType, DistUserLevel level) {
+        DistUser distUser = new DistUser();
+        distUser.setId(10L);
+        distUser.setPhone("13800138000");
+        distUser.setPassword(SecurityUtils.encryptPassword("123456"));
+        distUser.setRoleType(roleType);
+        distUser.setLevel(level);
+        distUser.setStatus(false);
+        distUser.setJobStatus("active");
+        return distUser;
     }
 }

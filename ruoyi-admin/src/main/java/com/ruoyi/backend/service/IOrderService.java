@@ -26,5 +26,10 @@ public interface IOrderService
 
     OrderDetailVo getAppDetail(Long distUserId, Long id);
 
+    /**
+     * 将待领取订单绑定到当前后台账号及所属部门。
+     */
+    void claimOrder(Long id);
+
     void updateServiceFee(OrderServiceFeeUpdateDTO dto);
 }

@@ -23,7 +23,7 @@ public class AppUserProfileVO {
     private String displayName;
 
     @Schema(description = "脱敏后的真实姓名；未绑定时固定为李**")
-    private String maskedName;
+    private String realName;
 
     @Schema(description = "是否已完成姓名和身份证绑定")
     private Boolean identityBound;
@@ -33,6 +33,12 @@ public class AppUserProfileVO {
 
     @Schema(description = "脱敏手机号")
     private String phone;
+
+    @Schema(description = "脱敏邮箱；未绑定时为空")
+    private String maskedEmail;
+
+    @Schema(description = "注册时间，格式 yyyy-MM-dd HH:mm:ss")
+    private String registeredAt;
 
     @Schema(description = "头像地址")
     private String avatar;

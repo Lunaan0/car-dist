@@ -6,7 +6,9 @@ import com.ruoyi.backend.entity.domain.DistMaintenanceService;
 import com.ruoyi.backend.entity.domain.DistUser;
 import com.ruoyi.backend.entity.dto.MaintenanceOrderDTO;
 import com.ruoyi.backend.entity.vo.AppMaintenanceVO;
+import com.ruoyi.backend.entity.vo.ServiceOrderReviewVO;
 import com.ruoyi.backend.service.AppMaintenanceService;
+import com.ruoyi.backend.service.AppServiceOrderReviewService;
 import com.ruoyi.backend.service.IDistMaintenanceOrderItemService;
 import com.ruoyi.backend.service.IDistMaintenanceOrderService;
 import com.ruoyi.backend.service.IDistMaintenanceServiceService;
@@ -14,13 +16,15 @@ import com.ruoyi.backend.service.IDistUserService;
 import com.ruoyi.common.exception.ServiceException;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
+import org.springframework.util.StringUtils;
 
 import java.util.List;
+import java.sql.Timestamp;
 import java.util.stream.Collectors;
 
 /**
  * App 上门维保服务实现。
- * 这里只返回原始业务字段，不再派生金额文案、时长文案、状态文案，避免把展示层规则固化到后端。
+ * 返回结构只保留前端需要的原始业务字段，避免把展示层文案和状态格式化规则固化在服务层。
  */
 @Service
 @RequiredArgsConstructor
@@ -53,7 +57,8 @@ public class AppMaintenanceServiceImpl implements AppMaintenanceService {
     @Override
     public List<AppMaintenanceVO.OrderListItemVO> listOrders(Long distUserId) {
         requireCurrentUser(distUserId);
-        return distMaintenanceOrderService.listAppOrders(distUserId).stream()
+        List<DistMaintenanceOrder> orders = distMaintenanceOrderService.listAppOrders(distUserId);
+        return orders.stream()
             .map(this::buildOrderListItem)
             .collect(Collectors.toList());
     }
@@ -67,8 +72,7 @@ public class AppMaintenanceServiceImpl implements AppMaintenanceService {
     }
 
     /**
-     * App 端维保接口都依赖登录用户。
-     * 统一收口到 service 后，controller 不需要重复写用户存在性校验。
+     * App 侧接口全部依赖登录用户，这里统一收口后 controller 就不需要重复做用户有效性校验。
      */
     private DistUser requireCurrentUser(Long distUserId) {
         if (distUserId == null) {
@@ -82,17 +86,16 @@ public class AppMaintenanceServiceImpl implements AppMaintenanceService {
     }
 
     /**
-     * 联系人姓名允许前端不传。
-     * 不传时优先取实名，其次取用户名，保证工单中始终存在可识别联系人。
+     * 联系人姓名允许前端不传，不传时优先取实名，其次取用户名，保证工单里始终存在可识别联系人。
      */
     private String resolveContactName(DistUser currentUser, String explicitName) {
-        if (org.springframework.util.StringUtils.hasText(explicitName)) {
+        if (StringUtils.hasText(explicitName)) {
             return explicitName.trim();
         }
-        if (currentUser != null && org.springframework.util.StringUtils.hasText(currentUser.getRealName())) {
+        if (currentUser != null && StringUtils.hasText(currentUser.getRealName())) {
             return currentUser.getRealName().trim();
         }
-        if (currentUser != null && org.springframework.util.StringUtils.hasText(currentUser.getUsername())) {
+        if (currentUser != null && StringUtils.hasText(currentUser.getUsername())) {
             return currentUser.getUsername().trim();
         }
         return null;
@@ -102,10 +105,10 @@ public class AppMaintenanceServiceImpl implements AppMaintenanceService {
      * 联系电话同样允许前端不传，服务层统一兜底取当前登录用户手机号。
      */
     private String resolveContactPhone(DistUser currentUser, String explicitPhone) {
-        if (org.springframework.util.StringUtils.hasText(explicitPhone)) {
+        if (StringUtils.hasText(explicitPhone)) {
             return explicitPhone.trim();
         }
-        if (currentUser != null && org.springframework.util.StringUtils.hasText(currentUser.getPhone())) {
+        if (currentUser != null && StringUtils.hasText(currentUser.getPhone())) {
             return currentUser.getPhone().trim();
         }
         return null;
@@ -146,10 +149,13 @@ public class AppMaintenanceServiceImpl implements AppMaintenanceService {
             .totalAmount(order.getTotalAmount())
             .orderStatus(order.getOrderStatus())
             .payStatus(order.getPayStatus())
+            .reviewed(isReviewed(order))
+            .review(toReview(order))
             .build();
     }
 
-    private AppMaintenanceVO.OrderDetailVO buildOrderDetail(DistMaintenanceOrder order, List<DistMaintenanceOrderItem> items) {
+    private AppMaintenanceVO.OrderDetailVO buildOrderDetail(DistMaintenanceOrder order,
+                                                            List<DistMaintenanceOrderItem> items) {
         return AppMaintenanceVO.OrderDetailVO.builder()
             .id(order.getId())
             .orderNo(order.getOrderNo())
@@ -165,6 +171,8 @@ public class AppMaintenanceServiceImpl implements AppMaintenanceService {
             .orderStatus(order.getOrderStatus())
             .payStatus(order.getPayStatus())
             .items(items.stream().map(this::buildOrderItem).collect(Collectors.toList()))
+            .reviewed(isReviewed(order))
+            .review(toReview(order))
             .build();
     }
 
@@ -178,5 +186,26 @@ public class AppMaintenanceServiceImpl implements AppMaintenanceService {
             .estimatedDuration(item.getEstimatedDuration())
             .subtotal(item.getSubtotal())
             .build();
+    }
+
+    /**
+     * 订单列表查询已带回评价列，这里直接组装，避免为每条订单重复访问数据库。
+     */
+    private boolean isReviewed(DistMaintenanceOrder order) {
+        return "1".equals(order.getReviewed());
+    }
+
+    private ServiceOrderReviewVO toReview(DistMaintenanceOrder order) {
+        if (!isReviewed(order)) {
+            return null;
+        }
+        ServiceOrderReviewVO review = new ServiceOrderReviewVO();
+        review.setId(order.getId());
+        review.setOrderType(AppServiceOrderReviewService.MAINTENANCE);
+        review.setOrderId(order.getId());
+        review.setScore(order.getReviewScore());
+        review.setContent(order.getReviewContent());
+        review.setCreateTime(order.getReviewTime() == null ? null : Timestamp.valueOf(order.getReviewTime()));
+        return review;
     }
 }

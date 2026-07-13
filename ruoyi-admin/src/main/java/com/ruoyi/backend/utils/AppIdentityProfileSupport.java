@@ -4,6 +4,9 @@ import com.ruoyi.backend.entity.domain.DistUser;
 import com.ruoyi.backend.entity.vo.AppUserProfileVO;
 import com.ruoyi.common.utils.StringUtils;
 
+import java.text.SimpleDateFormat;
+import java.util.Date;
+
 /**
  * App 端个人身份展示规则。
  *
@@ -23,11 +26,13 @@ public final class AppIdentityProfileSupport {
         boolean identityBound = isIdentityBound(user.getRealName(), user.getIdCardNo());
         String maskedName = identityBound ? maskName(user.getRealName()) : UNBOUND_MASKED_NAME;
         return AppUserProfileVO.builder()
-            .displayName(identityBound ? user.getRealName() + resolveTitle(user.getIdCardNo()) : UNBOUND_MASKED_NAME)
-            .maskedName(maskedName)
+            .displayName(identityBound ? maskedName + resolveTitle(user.getIdCardNo()) : UNBOUND_MASKED_NAME)
+            .realName(maskedName)
             .identityBound(identityBound)
             .maskedIdCardNo(identityBound ? maskIdCardNo(user.getIdCardNo()) : "")
             .phone(StringUtils.hide(user.getPhone(), 3, 7))
+            .maskedEmail(maskEmail(user.getEmail()))
+            .registeredAt(formatRegisteredAt(user.getCreateTime()))
             .avatar(user.getAvatar())
             .username(user.getUsername())
             .build();
@@ -67,5 +72,24 @@ public final class AppIdentityProfileSupport {
 
     private static String maskIdCardNo(String idCardNo) {
         return idCardNo.substring(0, 6) + "********" + idCardNo.substring(14).toUpperCase();
+    }
+
+    /**
+     * 邮箱只保留本地部分首字符和完整域名，既便于用户确认绑定账号，也避免泄露完整邮箱。
+     */
+    private static String maskEmail(String email) {
+        if (StringUtils.isEmpty(email)) {
+            return "";
+        }
+        String normalizedEmail = email.trim();
+        int atIndex = normalizedEmail.indexOf('@');
+        if (atIndex <= 0 || atIndex == normalizedEmail.length() - 1) {
+            return "***";
+        }
+        return normalizedEmail.substring(0, 1) + "***" + normalizedEmail.substring(atIndex);
+    }
+
+    private static String formatRegisteredAt(Date createTime) {
+        return createTime == null ? "" : new SimpleDateFormat("yyyy-MM-dd HH:mm:ss").format(createTime);
     }
 }

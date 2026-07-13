@@ -53,6 +53,15 @@ public class OrderController
     }
 
     @PreAuthorize("@ss.hasPermi('order:edit')")
+    @Log(title = "新车订单领取", businessType = BusinessType.UPDATE)
+    @PostMapping("/{id}/claim")
+    public Result<Void> claim(@PathVariable Long id)
+    {
+        orderService.claimOrder(id);
+        return Result.success();
+    }
+
+    @PreAuthorize("@ss.hasPermi('order:edit')")
     @Log(title = "新车订单交付服务费", businessType = BusinessType.UPDATE)
     @PutMapping("/service-fee")
     public Result<Void> updateServiceFee(@Validated @RequestBody OrderServiceFeeUpdateDTO dto) {

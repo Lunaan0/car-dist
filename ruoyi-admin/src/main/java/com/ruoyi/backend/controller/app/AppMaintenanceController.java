@@ -1,8 +1,10 @@
 package com.ruoyi.backend.controller.app;
 
 import com.ruoyi.backend.entity.dto.MaintenanceOrderDTO;
+import com.ruoyi.backend.entity.dto.ServiceOrderReviewCreateDTO;
 import com.ruoyi.backend.entity.vo.AppMaintenanceVO;
 import com.ruoyi.backend.service.AppMaintenanceService;
+import com.ruoyi.backend.service.AppServiceOrderReviewService;
 import com.ruoyi.backend.utils.AppControllerSupport;
 import com.ruoyi.common.core.domain.AjaxResult;
 import io.swagger.v3.oas.annotations.Operation;
@@ -29,6 +31,7 @@ import java.util.List;
 public class AppMaintenanceController extends AppControllerSupport {
 
     private final AppMaintenanceService appMaintenanceService;
+    private final AppServiceOrderReviewService appServiceOrderReviewService;
 
     @Operation(summary = "查询上门维保服务项", description = "返回 App 端可预约的上门维保服务项列表，只包含启用中的服务。")
     @GetMapping("/services")
@@ -56,5 +59,17 @@ public class AppMaintenanceController extends AppControllerSupport {
     public AjaxResult getOrderDetail(@PathVariable Long orderId) {
         Long distUserId = getRequiredDistUserId();
         return AjaxResult.success(appMaintenanceService.getOrderDetail(distUserId, orderId));
+    }
+
+    @Operation(summary = "提交维保订单评价", description = "仅订单本人可对已完成维保订单提交一次评价。")
+    @PostMapping("/orders/{orderId}/review")
+    public AjaxResult createReview(@PathVariable Long orderId, @Valid @RequestBody ServiceOrderReviewCreateDTO dto) {
+        return AjaxResult.success(appServiceOrderReviewService.create("MAINTENANCE", getRequiredDistUserId(), orderId, dto));
+    }
+
+    @Operation(summary = "查询维保订单评价", description = "返回当前用户订单的原始评价数据，未评价时返回空数据。")
+    @GetMapping("/orders/{orderId}/review")
+    public AjaxResult getReview(@PathVariable Long orderId) {
+        return AjaxResult.success(appServiceOrderReviewService.get("MAINTENANCE", getRequiredDistUserId(), orderId));
     }
 }

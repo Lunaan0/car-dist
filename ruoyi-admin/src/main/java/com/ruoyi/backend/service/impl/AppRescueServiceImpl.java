@@ -6,7 +6,9 @@ import com.ruoyi.backend.entity.domain.DistRescueService;
 import com.ruoyi.backend.entity.domain.DistUser;
 import com.ruoyi.backend.entity.dto.RescueOrderCreateDTO;
 import com.ruoyi.backend.entity.vo.AppRescueVO;
+import com.ruoyi.backend.entity.vo.ServiceOrderReviewVO;
 import com.ruoyi.backend.service.AppRescueService;
+import com.ruoyi.backend.service.AppServiceOrderReviewService;
 import com.ruoyi.backend.service.IDistRescueOrderProgressService;
 import com.ruoyi.backend.service.IDistRescueOrderService;
 import com.ruoyi.backend.service.IDistRescueServiceService;
@@ -16,6 +18,7 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 
 import java.util.List;
+import java.sql.Timestamp;
 import java.util.stream.Collectors;
 
 /**
@@ -57,7 +60,8 @@ public class AppRescueServiceImpl implements AppRescueService {
     @Override
     public List<AppRescueVO.OrderListItemVO> listOrders(Long distUserId) {
         requireCurrentUser(distUserId);
-        return distRescueOrderService.listAppOrders(distUserId).stream()
+        List<DistRescueOrder> orders = distRescueOrderService.listAppOrders(distUserId);
+        return orders.stream()
             .map(this::buildOrderListItem)
             .collect(Collectors.toList());
     }
@@ -149,10 +153,13 @@ public class AppRescueServiceImpl implements AppRescueService {
             .estimatedArrivalMin(order.getEstimatedArrivalMin())
             .totalAmount(order.getTotalAmount())
             .orderStatus(order.getOrderStatus())
+            .reviewed(isReviewed(order))
+            .review(toReview(order))
             .build();
     }
 
-    private AppRescueVO.OrderDetailVO buildOrderDetail(DistRescueOrder order, List<DistRescueOrderProgress> progressList) {
+    private AppRescueVO.OrderDetailVO buildOrderDetail(DistRescueOrder order,
+                                                        List<DistRescueOrderProgress> progressList) {
         return AppRescueVO.OrderDetailVO.builder()
             .id(order.getId())
             .orderNo(order.getOrderNo())
@@ -172,6 +179,8 @@ public class AppRescueServiceImpl implements AppRescueService {
             .cancelReason(order.getCancelReason())
             .finishTime(order.getFinishTime())
             .progressList(progressList.stream().map(this::buildProgressItem).collect(Collectors.toList()))
+            .reviewed(isReviewed(order))
+            .review(toReview(order))
             .build();
     }
 
@@ -182,5 +191,26 @@ public class AppRescueServiceImpl implements AppRescueService {
             .operatorName(progress.getOperatorName())
             .createTime(progress.getCreateTime())
             .build();
+    }
+
+    /**
+     * 订单查询已包含评价字段，直接转换以避免订单列表产生额外评价查询。
+     */
+    private boolean isReviewed(DistRescueOrder order) {
+        return "1".equals(order.getReviewed());
+    }
+
+    private ServiceOrderReviewVO toReview(DistRescueOrder order) {
+        if (!isReviewed(order)) {
+            return null;
+        }
+        ServiceOrderReviewVO review = new ServiceOrderReviewVO();
+        review.setId(order.getId());
+        review.setOrderType(AppServiceOrderReviewService.RESCUE);
+        review.setOrderId(order.getId());
+        review.setScore(order.getReviewScore());
+        review.setContent(order.getReviewContent());
+        review.setCreateTime(order.getReviewTime() == null ? null : Timestamp.valueOf(order.getReviewTime()));
+        return review;
     }
 }

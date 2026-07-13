@@ -1,0 +1,14 @@
+spring:
+  ai:
+    model:
+      chat: openai
+    openai:
+      base-url: ${DEEPSEEK_BASE_URL:https://api.deepseek.com}
+      api-key: ${DEEPSEEK_API_KEY:}
+      chat:
+        options:
+          model: ${DEEPSEEK_CHAT_MODEL:deepseek-chat}
+          temperature: ${DEEPSEEK_CHAT_TEMPERATURE:0.7}
+
+agent:
+  system-prompt-resource: classpath:prompts/agent-system-prompt.md

@@ -10,6 +10,10 @@
                COALESCE(cu.real_name, cu.username) AS customer_name,
                cu.phone AS customer_phone,
                o.store_id,
+               o.handler_sys_user_id,
+               o.handler_dept_id,
+               su.nick_name AS handler_user_name,
+               sd.dept_name AS handler_dept_name,
                s.store_name,
                o.order_type,
                o.payment_type,
@@ -23,7 +27,21 @@
         LEFT JOIN car_order_info i ON i.order_id = o.id
         LEFT JOIN dist_user cu ON cu.id = COALESCE(o.customer_user_id, o.user_id)
         LEFT JOIN dist_store s ON s.id = o.store_id
+        LEFT JOIN sys_user su ON su.user_id = o.handler_sys_user_id
+        LEFT JOIN sys_dept sd ON sd.dept_id = o.handler_dept_id
         <where>
+            <choose>
+                <when test="departmentScope != null and departmentScope.type.name() == 'NONE'">
+                    AND 1 = 0
+                </when>
+                <when test="departmentScope != null and departmentScope.type.name() == 'SELF'">
+                    AND (o.handler_sys_user_id = #{departmentScope.userId}
+                        <if test="departmentScope.includeUnassigned">OR o.handler_sys_user_id IS NULL</if>)
+                </when>
+                <when test="departmentScope != null and departmentScope.type.name() == 'DEPARTMENT'">
+                    AND o.handler_dept_id = #{departmentScope.deptId}
+                </when>
+            </choose>
             <if test="dto.orderStatus != null and dto.orderStatus != ''">
                 AND o.order_status = #{dto.orderStatus}
             </if>

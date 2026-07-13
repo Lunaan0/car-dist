@@ -24,6 +24,7 @@ import com.ruoyi.backend.mapper.CarOrderInfoMapper;
 import com.ruoyi.backend.mapper.CarVehicleMapper;
 import com.ruoyi.backend.mapper.DistOrderMapper;
 import com.ruoyi.backend.service.DistAccessScopeService;
+import com.ruoyi.backend.service.DepartmentTaskScopePolicy;
 import com.ruoyi.backend.service.IDeliveryRuleConfigService;
 import com.ruoyi.backend.service.IDistAgentSnapshotService;
 import com.ruoyi.backend.service.IDistUserService;
@@ -155,14 +156,9 @@ public class OrderServiceImpl implements IOrderService
         int pageNum = pageDTO.getPageNum() != null ? pageDTO.getPageNum() : 1;
         int pageSize = pageDTO.getPageSize() != null ? pageDTO.getPageSize() : 10;
         Page<OrderManagePageVo> page = new Page<>(pageNum, pageSize);
-        List<Long> userIds = distAccessScopeService.resolveScopedUserIds(true);
-        List<Long> storeIds = resolveVisibleOrderStoreIds(userIds);
-        if ((userIds != null && userIds.isEmpty()) && (storeIds != null && storeIds.isEmpty())) {
-            page.setRecords(Collections.emptyList());
-            page.setTotal(0);
-            return page;
-        }
-        IPage<OrderManagePageVo> result = distOrderMapper.selectPageWithCustomer(page, pageDTO, userIds, storeIds);
+        DepartmentTaskScopePolicy.Scope departmentScope = resolveDepartmentScope();
+        IPage<OrderManagePageVo> result = distOrderMapper.selectPageWithCustomer(
+            page, pageDTO, null, null, departmentScope);
         for (OrderManagePageVo record : result.getRecords()) {
             fillDeliveryOwnerPreview(record);
         }
@@ -214,6 +210,31 @@ public class OrderServiceImpl implements IOrderService
             throw new ServiceException("无权访问当前订单数据");
         }
         return buildOrderDetailVo(order);
+    }
+
+    @Override
+    @Transactional
+    public void claimOrder(Long id) {
+        CarOrder order = distOrderMapper.selectById(id);
+        if (order == null) {
+            throw new ServiceException("订单不存在");
+        }
+        DepartmentTaskScopePolicy.Scope scope = resolveDepartmentScope();
+        if (scope.type() == DepartmentTaskScopePolicy.ScopeType.NONE) {
+            throw new ServiceException("当前账号未配置有效的订单数据范围");
+        }
+        Long currentUserId = SecurityUtils.getUserId();
+        if (order.getHandlerSysUserId() != null && !Objects.equals(order.getHandlerSysUserId(), currentUserId)) {
+            throw new ServiceException("订单已被其他后台人员领取");
+        }
+        if (order.getHandlerSysUserId() == null) {
+            order.setHandlerSysUserId(currentUserId);
+            order.setHandlerDeptId(SecurityUtils.getDeptId());
+            order.setUpdateBy(SecurityUtils.getUsername());
+            if (distOrderMapper.updateById(order) != 1) {
+                throw new ServiceException("领取订单失败");
+            }
+        }
     }
 
     @Override
@@ -367,6 +388,47 @@ public class OrderServiceImpl implements IOrderService
     }
 
     private void assertOrderAccessible(CarOrder order) {
+        DepartmentTaskScopePolicy.Scope departmentScope = resolveDepartmentScope();
+        if (departmentScope.type() == DepartmentTaskScopePolicy.ScopeType.ALL) {
+            return;
+        }
+        if (departmentScope.type() == DepartmentTaskScopePolicy.ScopeType.SELF
+            && (Objects.equals(order.getHandlerSysUserId(), departmentScope.userId())
+                || (departmentScope.includeUnassigned() && order.getHandlerSysUserId() == null))) {
+            return;
+        }
+        if (departmentScope.type() == DepartmentTaskScopePolicy.ScopeType.DEPARTMENT
+            && Objects.equals(order.getHandlerDeptId(), departmentScope.deptId())) {
+            return;
+        }
+        throw new ServiceException("无权访问当前订单数据");
+    }
+
+    private DepartmentTaskScopePolicy.Scope resolveDepartmentScope() {
+        if (SecurityUtils.isAdmin()) {
+            return DepartmentTaskScopePolicy.resolve("1", SecurityUtils.getUserId(), SecurityUtils.getDeptId());
+        }
+        String scope = SecurityUtils.getLoginUser().getUser().getRoles().stream()
+            .map(role -> role.getDataScope())
+            .filter(Objects::nonNull)
+            .min((left, right) -> Integer.compare(scopePriority(left), scopePriority(right)))
+            .orElse(null);
+        return DepartmentTaskScopePolicy.resolve(scope, SecurityUtils.getUserId(), SecurityUtils.getDeptId());
+    }
+
+    private int scopePriority(String scope) {
+        if ("1".equals(scope)) return 1;
+        if ("4".equals(scope)) return 2;
+        if ("3".equals(scope)) return 3;
+        if ("5".equals(scope)) return 4;
+        return 100;
+    }
+
+    /*
+     * 历史的分销组织范围校验已由上方 sys_role 数据范围替代。订单后台的可见性
+     * 不再由 dist_user 上下级关系决定，避免后台部门人员因分销绑定关系看到越权订单。
+     */
+    private void assertOrderAccessibleLegacy(CarOrder order) {
         if (order == null || distAccessScopeService.hasFullAccess()) {
             return;
         }
