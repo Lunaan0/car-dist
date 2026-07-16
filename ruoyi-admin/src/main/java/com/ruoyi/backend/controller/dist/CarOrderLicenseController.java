@@ -2,11 +2,13 @@ package com.ruoyi.backend.controller.dist;
 
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.ruoyi.backend.entity.dto.CarOrderLicenseArchiveDTO;
-import com.ruoyi.backend.entity.dto.CarOrderLicenseMaterialDTO;
+import com.ruoyi.backend.entity.dto.CarOrderLicenseMaterialReviewDTO;
+import com.ruoyi.backend.entity.dto.CarOrderLicenseMaterialSaveDTO;
 import com.ruoyi.backend.entity.dto.CarOrderLicensePageDTO;
 import com.ruoyi.backend.entity.dto.CarOrderLicenseProgressDTO;
 import com.ruoyi.backend.entity.dto.CarOrderLicenseSelectionDTO;
 import com.ruoyi.backend.entity.vo.CarOrderLicenseDetailVO;
+import com.ruoyi.backend.entity.vo.CarOrderLicenseMaterialVO;
 import com.ruoyi.backend.entity.vo.CarOrderLicensePageVO;
 import com.ruoyi.backend.entity.vo.CarOrderLicenseStatisticsVO;
 import com.ruoyi.backend.service.ICarOrderLicenseService;
@@ -23,6 +25,8 @@ import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
+
+import java.util.List;
 
 /** 后台购车订单牌证办理、台账与统计接口。 */
 @RestController
@@ -52,10 +56,23 @@ public class CarOrderLicenseController {
     }
 
     @PreAuthorize("@ss.hasPermi('dist:car-order-license:edit')")
-    @Log(title = "上牌资料", businessType = BusinessType.UPDATE)
-    @PutMapping("/materials")
-    public Result<Void> saveMaterials(@Valid @RequestBody CarOrderLicenseMaterialDTO dto) {
-        licenseService.saveMaterials(dto);
+    @Log(title = "上牌资料", businessType = BusinessType.INSERT)
+    @PostMapping("/{id}/materials")
+    public Result<Long> addMaterial(@PathVariable Long id, @Valid @RequestBody CarOrderLicenseMaterialSaveDTO dto) {
+        return Result.success(licenseService.addMaterial(id, dto));
+    }
+
+    @PreAuthorize("@ss.hasPermi('dist:car-order-license:query')")
+    @GetMapping("/{id}/materials")
+    public Result<List<CarOrderLicenseMaterialVO>> listMaterials(@PathVariable Long id) {
+        return Result.success(licenseService.listMaterials(id));
+    }
+
+    @PreAuthorize("@ss.hasPermi('dist:car-order-license:edit')")
+    @Log(title = "上牌资料审核", businessType = BusinessType.UPDATE)
+    @PutMapping("/material-review")
+    public Result<Void> reviewMaterial(@Valid @RequestBody CarOrderLicenseMaterialReviewDTO dto) {
+        licenseService.reviewMaterial(dto);
         return Result.success();
     }
 

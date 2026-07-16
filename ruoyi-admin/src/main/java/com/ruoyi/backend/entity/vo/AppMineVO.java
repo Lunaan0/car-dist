@@ -1,12 +1,14 @@
 package com.ruoyi.backend.entity.vo;
 
 import io.swagger.v3.oas.annotations.media.Schema;
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.Data;
 import lombok.NoArgsConstructor;
 
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 
 @Data
 @Builder
@@ -15,23 +17,57 @@ import java.time.LocalDate;
 @Schema(description = "App 我的页面聚合数据")
 public class AppMineVO {
 
+    /* Legacy display-model fields are kept for source compatibility only. */
+    @JsonIgnore
     @Schema(description = "用户卡片")
     private UserCardVO userCard;
 
+    @JsonIgnore
     @Schema(description = "订单跟踪卡片")
     private OrderTrackingVO orderTracking;
 
+    @JsonIgnore
     @Schema(description = "提醒信息")
     private AlertsVO alerts;
 
+    @JsonIgnore
     @Schema(description = "推广进度")
     private ReferralProgressVO referralProgress;
 
+    @JsonIgnore
     @Schema(description = "营销经理卡片")
     private MarketingManagerCardVO marketingManagerCard;
 
+    @JsonIgnore
     @Schema(description = "门店合同卡片")
     private StoreContractCardVO storeContractCard;
+
+    @Schema(description = "当前用户原始数据")
+    private UserRawVO user;
+
+    @Schema(description = "当前用户最近一笔新车订单原始数据")
+    private OrderRawVO order;
+
+    @Schema(description = "当前订单详情原始数据")
+    private OrderInfoRawVO orderInfo;
+
+    @Schema(description = "订单车型原始数据")
+    private ModelRawVO model;
+
+    @Schema(description = "订单配置版本原始数据")
+    private VariantRawVO variant;
+
+    @Schema(description = "当前用户推广奖励汇总原始数据")
+    private DistReferralRewardRawVO referralReward;
+
+    @Schema(description = "当前用户推广角色原始数据")
+    private UserRoleRawVO userRole;
+
+    @Schema(description = "当前用户所属门店原始数据")
+    private StoreRawVO store;
+
+    @Schema(description = "当前生效的车主推荐奖励配置")
+    private OwnerReferralRewardRuleVO rewardRule;
 
     @Data
     @Builder
@@ -195,5 +231,144 @@ public class AppMineVO {
         private String statusText;
         @Schema(description = "操作按钮文案")
         private String actionText;
+    }
+
+    @Data
+    @Builder
+    @NoArgsConstructor
+    @AllArgsConstructor
+    @Schema(description = "我的页面用户原始数据")
+    public static class UserRawVO {
+        private Long id;
+        private String username;
+        private String realName;
+        private String avatar;
+        private String roleType;
+        private String promotionCode;
+        private Integer level;
+        private Long storeId;
+    }
+
+    @Data
+    @Builder
+    @NoArgsConstructor
+    @AllArgsConstructor
+    @Schema(description = "我的页面订单原始数据")
+    public static class OrderRawVO {
+        private Long id;
+        private String orderNo;
+        private Long storeId;
+        private String paymentType;
+        private String orderStatus;
+        private LocalDateTime orderPaidTime;
+        private LocalDateTime deliveredTime;
+    }
+
+    @Data
+    @Builder
+    @NoArgsConstructor
+    @AllArgsConstructor
+    @Schema(description = "我的页面订单详情原始数据")
+    public static class OrderInfoRawVO {
+        private Long orderId;
+        private Long variantId;
+        private String vehicleColor;
+        private String vin;
+        private LocalDate purchaseDate;
+        private Integer mileageKm;
+        private LocalDate insuranceExpireDate;
+        private Integer currentStep;
+        private Integer estimatedFinishDays;
+        private Long followerId;
+        private String followerName;
+        private LocalDate nextPaymentDate;
+        private Integer maintenanceRemainingKm;
+        private Integer insuranceExpireDays;
+        private Long monthlyPaymentCents;
+        private Integer paidPeriods;
+        private Long remainingPrincipalCents;
+        private LocalDate lastPaymentDate;
+        private String repaymentBank;
+        private String repaymentStatus;
+    }
+
+    @Data
+    @Builder
+    @NoArgsConstructor
+    @AllArgsConstructor
+    @Schema(description = "我的页面车型原始数据")
+    public static class ModelRawVO {
+        private Long id;
+        private String name;
+        private String imagePath;
+    }
+
+    @Data
+    @Builder
+    @NoArgsConstructor
+    @AllArgsConstructor
+    @Schema(description = "我的页面配置版本原始数据")
+    public static class VariantRawVO {
+        private Long id;
+        private Long modelId;
+        private String name;
+    }
+
+    @Data
+    @Builder
+    @NoArgsConstructor
+    @AllArgsConstructor
+    @Schema(description = "我的页面推广奖励汇总原始数据")
+    public static class DistReferralRewardRawVO {
+        private Long userId;
+        private Integer totalReferred;
+        private Integer carReferralCnt;
+        private Integer carDeliveredCnt;
+        private Integer milestoneTarget;
+        private Integer milestoneClaimed;
+        private Long singleTotalCents;
+        private Long orderPayCents;
+        private Long deliverySupplement;
+        private Long storeReferralBonus;
+        private Integer storeReferredCnt;
+        private Long totalIncomeCents;
+        private Long pendingIncomeCents;
+        private Long availableIncomeCents;
+        private Long settledIncomeCents;
+        private Long reversedIncomeCents;
+        private Long managerBonusCents;
+        private Long managerBonusTotalCents;
+        private Long milestoneRewardTotalCents;
+    }
+
+    @Data
+    @Builder
+    @NoArgsConstructor
+    @AllArgsConstructor
+    @Schema(description = "我的页面推广角色原始数据")
+    public static class UserRoleRawVO {
+        private Long userId;
+        private String ownerType;
+        private Boolean isDistributor;
+        private String distributorStatus;
+        private LocalDateTime distributorEffectiveAt;
+        private Boolean isMarketingMgr;
+        private String mgrStatus;
+        private Integer mgrOrderCount;
+        private Integer mgrTargetCount;
+        private Boolean contractSigned;
+        private String mgrContractNo;
+        private String mgrContractUrl;
+        private LocalDateTime mgrEffectiveAt;
+    }
+
+    @Data
+    @Builder
+    @NoArgsConstructor
+    @AllArgsConstructor
+    @Schema(description = "我的页面所属门店原始数据")
+    public static class StoreRawVO {
+        private Long id;
+        private String storeName;
     }
 }

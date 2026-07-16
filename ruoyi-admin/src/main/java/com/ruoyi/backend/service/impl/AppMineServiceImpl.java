@@ -7,17 +7,21 @@ import com.ruoyi.backend.entity.domain.CarOrderInfo;
 import com.ruoyi.backend.entity.domain.CarVariant;
 import com.ruoyi.backend.entity.domain.DistReferralRecord;
 import com.ruoyi.backend.entity.domain.DistReferralReward;
+import com.ruoyi.backend.entity.domain.DistStore;
 import com.ruoyi.backend.entity.domain.DistUser;
 import com.ruoyi.backend.entity.domain.DistUserRole;
 import com.ruoyi.backend.entity.vo.AppMineVO;
+import com.ruoyi.backend.entity.vo.OwnerReferralRewardRuleVO;
 import com.ruoyi.backend.enums.CarOrderCurrentStep;
 import com.ruoyi.backend.service.AppMineService;
 import com.ruoyi.backend.service.ICarModelService;
 import com.ruoyi.backend.service.ICarOrderInfoService;
 import com.ruoyi.backend.service.ICarOrderService;
 import com.ruoyi.backend.service.ICarVariantService;
+import com.ruoyi.backend.service.IDeliveryRuleConfigService;
 import com.ruoyi.backend.service.IDistReferralRecordService;
 import com.ruoyi.backend.service.IDistReferralRewardService;
+import com.ruoyi.backend.service.IDistStoreService;
 import com.ruoyi.backend.service.IDistUserRoleService;
 import com.ruoyi.backend.service.IDistUserService;
 import com.ruoyi.common.utils.StringUtils;
@@ -27,6 +31,7 @@ import org.springframework.stereotype.Service;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.text.DecimalFormat;
+import java.time.LocalDate;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
@@ -55,7 +60,9 @@ public class AppMineServiceImpl implements AppMineService {
     private final ICarModelService carModelService;
     private final IDistReferralRewardService distReferralRewardService;
     private final IDistReferralRecordService distReferralRecordService;
+    private final IDistStoreService distStoreService;
     private final IDistUserRoleService distUserRoleService;
+    private final IDeliveryRuleConfigService deliveryRuleConfigService;
 
     /**
      * “我的”页面聚合入口：把用户信息、车辆跟踪、提醒、推荐进度和经理/合同卡片一次性组装给前端。
@@ -67,20 +74,150 @@ public class AppMineServiceImpl implements AppMineService {
             return null;
         }
 
-        // 这些数据分散在用户、订单、推荐、角色多张表里，这里统一拼成页面读模型。
+        // 查询页面所需的原始记录；展示文案和计算字段由 App 负责。
         DistUserRole userRole = distUserRoleService.getById(distUserId);
         DistReferralReward referralReward = distReferralRewardService.getById(distUserId);
-        List<DistReferralRecord> referralRecords = listReferralRecords(distUserId);
         VehicleContext vehicleContext = buildVehicleContext(distUserId);
+        DistStore store = resolveStore(user, vehicleContext.getOrder());
+        OwnerReferralRewardRuleVO ownerReferralRewardRule = deliveryRuleConfigService.getEffectiveOwnerReferralRewardRule();
 
         return AppMineVO.builder()
-            .userCard(buildUserCard(user))
-            .orderTracking(buildOrderTracking(vehicleContext))
-            .alerts(buildAlerts(vehicleContext))
-            .referralProgress(buildReferralProgress(referralReward, referralRecords))
-            .marketingManagerCard(buildMarketingManagerCard(userRole, referralReward))
-            .storeContractCard(buildStoreContractCard(userRole))
-//            .quickActions(buildQuickActions())
+            .user(toUserRaw(user))
+            .order(toOrderRaw(vehicleContext.getOrder()))
+            .orderInfo(toOrderInfoRaw(vehicleContext.getOrderInfo()))
+            .model(toModelRaw(vehicleContext.getModel()))
+            .variant(toVariantRaw(vehicleContext.getVariant()))
+            .referralReward(toReferralRewardRaw(referralReward))
+            .userRole(toUserRoleRaw(userRole))
+            .store(toStoreRaw(store))
+            .rewardRule(ownerReferralRewardRule)
+            .build();
+    }
+
+    private AppMineVO.UserRawVO toUserRaw(DistUser user) {
+        return user == null ? null : AppMineVO.UserRawVO.builder()
+            .id(user.getId())
+            .username(user.getUsername())
+            .realName(user.getRealName())
+            .avatar(user.getAvatar())
+            .roleType(user.getRoleType() != null ? user.getRoleType().getCode() : null)
+            .promotionCode(user.getPromotionCode())
+            .level(user.getLevel() != null ? user.getLevel().getCode() : null)
+            .storeId(user.getStoreId())
+            .build();
+    }
+
+    private AppMineVO.OrderRawVO toOrderRaw(CarOrder order) {
+        return order == null ? null : AppMineVO.OrderRawVO.builder()
+            .id(order.getId())
+            .orderNo(order.getOrderNo())
+            .storeId(order.getStoreId())
+            .paymentType(order.getPaymentType() != null ? order.getPaymentType().getValue() : null)
+            .orderStatus(order.getOrderStatus() != null ? order.getOrderStatus().getCode() : null)
+            .orderPaidTime(order.getOrderPaidTime())
+            .deliveredTime(order.getDeliveredTime())
+            .build();
+    }
+
+    private AppMineVO.OrderInfoRawVO toOrderInfoRaw(CarOrderInfo orderInfo) {
+        return orderInfo == null ? null : AppMineVO.OrderInfoRawVO.builder()
+            .orderId(orderInfo.getOrderId())
+            .variantId(orderInfo.getVariantId())
+            .vehicleColor(orderInfo.getVehicleColor())
+            .vin(orderInfo.getVin())
+            .purchaseDate(orderInfo.getPurchaseDate())
+            .mileageKm(orderInfo.getMileageKm())
+            .insuranceExpireDate(orderInfo.getInsuranceExpireDate())
+            .currentStep(orderInfo.getCurrentStep() != null ? orderInfo.getCurrentStep().getCode() : null)
+            .estimatedFinishDays(orderInfo.getEstimatedFinishDays())
+            .followerId(orderInfo.getFollowerId())
+            .followerName(orderInfo.getFollowerName())
+            .nextPaymentDate(orderInfo.getNextPaymentDate())
+            .maintenanceRemainingKm(orderInfo.getMaintenanceRemainingKm())
+            .insuranceExpireDays(resolveInsuranceExpireDays(orderInfo.getInsuranceExpireDate()))
+            .monthlyPaymentCents(orderInfo.getMonthlyPaymentCents())
+            .paidPeriods(orderInfo.getPaidPeriods())
+            .remainingPrincipalCents(orderInfo.getRemainingPrincipalCents())
+            .lastPaymentDate(orderInfo.getLastPaymentDate())
+            .repaymentBank(orderInfo.getRepaymentBank())
+            .repaymentStatus(orderInfo.getRepaymentStatus())
+            .build();
+    }
+
+    private AppMineVO.ModelRawVO toModelRaw(CarModel model) {
+        return model == null ? null : AppMineVO.ModelRawVO.builder()
+            .id(model.getId())
+            .name(model.getName())
+            .imagePath(model.getImagePath())
+            .build();
+    }
+
+    private AppMineVO.VariantRawVO toVariantRaw(CarVariant variant) {
+        return variant == null ? null : AppMineVO.VariantRawVO.builder()
+            .id(variant.getId())
+            .modelId(variant.getModelId())
+            .name(variant.getName())
+            .build();
+    }
+
+    private AppMineVO.DistReferralRewardRawVO toReferralRewardRaw(DistReferralReward reward) {
+        return reward == null ? null : AppMineVO.DistReferralRewardRawVO.builder()
+            .userId(reward.getUserId())
+            .totalReferred(reward.getTotalReferred())
+            .carReferralCnt(reward.getCarReferralCnt())
+            .carDeliveredCnt(reward.getCarDeliveredCnt())
+            .milestoneTarget(reward.getMilestoneTarget())
+            .milestoneClaimed(reward.getMilestoneClaimed())
+            .singleTotalCents(reward.getSingleTotalCents())
+            .orderPayCents(reward.getOrderPayCents())
+            .deliverySupplement(reward.getDeliverySupplement())
+            .storeReferralBonus(reward.getStoreReferralBonus())
+            .storeReferredCnt(reward.getStoreReferredCnt())
+            .totalIncomeCents(reward.getTotalIncomeCents())
+            .pendingIncomeCents(reward.getPendingIncomeCents())
+            .availableIncomeCents(reward.getAvailableIncomeCents())
+            .settledIncomeCents(reward.getSettledIncomeCents())
+            .reversedIncomeCents(reward.getReversedIncomeCents())
+            .managerBonusCents(reward.getManagerBonusCents())
+            .managerBonusTotalCents(reward.getManagerBonusTotalCents())
+            .milestoneRewardTotalCents(reward.getMilestoneRewardTotalCents())
+            .build();
+    }
+
+    private AppMineVO.UserRoleRawVO toUserRoleRaw(DistUserRole userRole) {
+        return userRole == null ? null : AppMineVO.UserRoleRawVO.builder()
+            .userId(userRole.getUserId())
+            .ownerType(userRole.getOwnerType() != null ? userRole.getOwnerType().getCode() : null)
+            .isDistributor(userRole.getIsDistributor())
+            .distributorStatus(userRole.getDistributorStatus() != null ? userRole.getDistributorStatus().getCode() : null)
+            .distributorEffectiveAt(userRole.getDistributorEffectiveAt())
+            .isMarketingMgr(userRole.getIsMarketingMgr())
+            .mgrStatus(userRole.getMgrStatus())
+            .mgrOrderCount(userRole.getMgrOrderCount())
+            .mgrTargetCount(userRole.getMgrTargetCount())
+            .contractSigned(userRole.getContractSigned())
+            .mgrContractNo(userRole.getMgrContractNo())
+            .mgrContractUrl(userRole.getMgrContractUrl())
+            .mgrEffectiveAt(userRole.getMgrEffectiveAt())
+            .build();
+    }
+
+    /**
+     * 个人档案中的归属门店优先使用用户当前组织归属；历史用户没有维护该字段时，
+     * 再回退到最近购车订单的门店，避免为了档案页额外增加一次前端请求。
+     */
+    private DistStore resolveStore(DistUser user, CarOrder order) {
+        Long storeId = user != null ? user.getStoreId() : null;
+        if (storeId == null && order != null) {
+            storeId = order.getStoreId();
+        }
+        return storeId != null ? distStoreService.getById(storeId) : null;
+    }
+
+    private AppMineVO.StoreRawVO toStoreRaw(DistStore store) {
+        return store == null ? null : AppMineVO.StoreRawVO.builder()
+            .id(store.getId())
+            .storeName(store.getStoreName())
             .build();
     }
 
@@ -164,19 +301,36 @@ public class AppMineServiceImpl implements AppMineService {
         return AppMineVO.AlertsVO.builder()
             .nextPaymentDate(orderInfo.getNextPaymentDate())
             .maintenanceRemainingKm(orderInfo.getMaintenanceRemainingKm())
-            .insuranceExpireDays(orderInfo.getInsuranceExpireDays())
+            .insuranceExpireDays(resolveInsuranceExpireDays(orderInfo.getInsuranceExpireDate()))
             .build();
     }
 
     /**
      * 推荐进度优先读取奖励表中的沉淀统计，缺值时再回退到实时推荐记录推导。
      */
+    private Integer resolveInsuranceExpireDays(LocalDate expiryDate) {
+        return expiryDate == null ? null : (int) java.time.temporal.ChronoUnit.DAYS.between(LocalDate.now(), expiryDate);
+    }
+
     private AppMineVO.ReferralProgressVO buildReferralProgress(DistReferralReward reward,
-                                                               List<DistReferralRecord> referralRecords) {
-        long singleTotalCents = valueOrDefault(reward != null ? reward.getSingleTotalCents() : null, DEFAULT_SINGLE_TOTAL_CENTS);
-        long orderPayCents = valueOrDefault(reward != null ? reward.getOrderPayCents() : null, DEFAULT_ORDER_PAY_CENTS);
-        long deliverySupplement = valueOrDefault(reward != null ? reward.getDeliverySupplement() : null, DEFAULT_DELIVERY_SUPPLEMENT_CENTS);
-        long storeReferralBonus = valueOrDefault(reward != null ? reward.getStoreReferralBonus() : null, DEFAULT_STORE_REFERRAL_BONUS_CENTS);
+                                                               List<DistReferralRecord> referralRecords,
+                                                               OwnerReferralRewardRuleVO ownerReferralRewardRule) {
+        long orderPayCents = effectiveCents(
+            ownerReferralRewardRule != null ? ownerReferralRewardRule.getReferralOrderRewardCents() : null,
+            DEFAULT_ORDER_PAY_CENTS
+        );
+        long deliverySupplement = effectiveCents(
+            ownerReferralRewardRule != null ? ownerReferralRewardRule.getReferralDeliveryRewardCents() : null,
+            DEFAULT_DELIVERY_SUPPLEMENT_CENTS
+        );
+        long singleTotalCents = effectiveCents(
+            ownerReferralRewardRule != null ? ownerReferralRewardRule.getReferralSingleTotalRewardCents() : null,
+            orderPayCents + deliverySupplement
+        );
+        long storeReferralBonus = effectiveCents(
+            ownerReferralRewardRule != null ? ownerReferralRewardRule.getReferralStoreRewardCents() : null,
+            DEFAULT_STORE_REFERRAL_BONUS_CENTS
+        );
         long managerBonusCents = valueOrDefault(reward != null ? reward.getManagerBonusCents() : null, DEFAULT_MANAGER_BONUS_CENTS);
 
         int carReferralCnt = firstNonNull(
@@ -393,6 +547,10 @@ public class AppMineServiceImpl implements AppMineService {
 
     private long valueOrDefault(Long value, long defaultValue) {
         return value != null ? value : defaultValue;
+    }
+
+    private long effectiveCents(Long value, long defaultValue) {
+        return value != null && value >= 0 ? value : defaultValue;
     }
 
     private String defaultString(String value) {

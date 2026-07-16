@@ -7,7 +7,6 @@ import com.ruoyi.backend.entity.dto.DistUserEmployeeUpdateDTO;
 import com.ruoyi.backend.entity.dto.DistUserManageQueryDTO;
 import com.ruoyi.backend.entity.dto.DistUserManageSaveDTO;
 import com.ruoyi.backend.entity.dto.DistUserParentBindDTO;
-import com.ruoyi.backend.entity.dto.DistUserPermissionResetDTO;
 import com.ruoyi.backend.entity.dto.DistUserRegionUpdateDTO;
 import com.ruoyi.backend.entity.dto.DistUserStatusUpdateDTO;
 import com.ruoyi.backend.entity.vo.DistUserArchiveVO;
@@ -15,8 +14,8 @@ import com.ruoyi.backend.entity.vo.DistUserChangeLogVO;
 import com.ruoyi.backend.entity.vo.DistUserDashboardVO;
 import com.ruoyi.backend.entity.vo.DistUserManageVO;
 import com.ruoyi.backend.entity.vo.DistUserOptionVO;
-import com.ruoyi.backend.entity.vo.DistPermissionRoleOptionVO;
 import com.ruoyi.backend.entity.vo.DistUserTreeNodeVO;
+import com.ruoyi.backend.service.AppTokenService;
 import com.ruoyi.backend.service.IDistUserService;
 import com.ruoyi.common.annotation.Log;
 import com.ruoyi.common.core.domain.Result;
@@ -44,6 +43,7 @@ import java.util.List;
 public class DistUserController {
 
     private final IDistUserService distUserService;
+    private final AppTokenService appTokenService;
 
     @PreAuthorize("@ss.hasPermi('dist:user:list')")
     @PostMapping("/list")
@@ -74,12 +74,6 @@ public class DistUserController {
     public Result<List<DistUserOptionVO>> parentOptions(@RequestParam Integer level,
                                                         @RequestParam(required = false) Long excludeUserId) {
         return Result.success(distUserService.getParentOptions(level, excludeUserId));
-    }
-
-    @PreAuthorize("@ss.hasPermi('dist:user:query')")
-    @GetMapping("/permission-role-options")
-    public Result<List<DistPermissionRoleOptionVO>> permissionRoleOptions() {
-        return Result.success(distUserService.getPermissionRoleOptions());
     }
 
     @PreAuthorize("@ss.hasPermi('dist:user:query')")
@@ -128,6 +122,7 @@ public class DistUserController {
         return Result.success();
     }
 
+
     @Log(title = "六级组织架构管理", businessType = BusinessType.UPDATE)
     @PreAuthorize("@ss.hasPermi('dist:user:edit')")
     @PutMapping("/status")
@@ -136,11 +131,18 @@ public class DistUserController {
         return Result.success();
     }
 
+    /**
+     * 撤销指定用户当前的 App 登录态。App 客户端下次发起接口请求或重新回到前台后，
+     * 会因 token 失效跳转登录页；服务端无法主动操控已打开小程序的页面路由。
+     */
     @Log(title = "六级组织架构管理", businessType = BusinessType.UPDATE)
-    @PreAuthorize("@ss.hasPermi('dist:user:reset')")
-    @PutMapping("/reset-permission")
-    public Result<Void> resetPermission(@Valid @RequestBody DistUserPermissionResetDTO dto) {
-        distUserService.resetPermission(dto);
+    @PreAuthorize("@ss.hasPermi('dist:user:edit')")
+    @PostMapping("/{id}/force-logout")
+    public Result<Void> forceLogout(@PathVariable Long id) {
+        if (distUserService.getById(id) == null) {
+            return Result.error("用户不存在");
+        }
+        appTokenService.forceLogout(id);
         return Result.success();
     }
 

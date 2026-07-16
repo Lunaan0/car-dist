@@ -49,9 +49,9 @@ public interface ICarModelService extends IService<CarModel> {
      * 查询管理端编辑所需的车型实体。
      *
      * @param id 车型主键
-     * @return 车型实体；不存在时抛出业务异常
+     * @return 可直接回填管理端表单的车型原始字段；不存在时抛出业务异常
      */
-    CarModel getAdminInfoById(Long id);
+    CarModelAdminVo getAdminInfoById(Long id);
 
     /**
      * 新增车型主数据，并填充默认启用状态和排序值。
@@ -68,7 +68,7 @@ public interface ICarModelService extends IService<CarModel> {
     void editCarModel(CarModel carModel);
 
     /**
-     * 删除车型；存在任一套餐配置时拒绝删除，避免产生孤立配置。
+     * 删除车型；存在任一版本配置时拒绝删除，避免级联删除被库存或订单引用的数据。
      *
      * @param ids 待删除的车型主键数组
      */

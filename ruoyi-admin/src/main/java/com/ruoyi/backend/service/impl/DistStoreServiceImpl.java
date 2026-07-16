@@ -84,6 +84,13 @@ public class DistStoreServiceImpl extends ServiceImpl<DistStoreMapper, DistStore
     }
 
     @Override
+    public List<DistStore> listNationalSalesStores() {
+        return list(new LambdaQueryWrapper<DistStore>()
+            .eq(DistStore::getStatus, "0")
+            .orderByAsc(DistStore::getId));
+    }
+
+    @Override
     public DistStore getManageInfo(Long id) {
         distAccessScopeService.assertStoreAccessible(id, true);
         DistStore store = getById(id);

@@ -29,6 +29,8 @@ public class DistReportExportVO {
     @Excel(name = "保险录入数")
     private Long insuranceRecordCount;
 
+    private BigDecimal insurancePremiumAmount;
+
     @Excel(name = "上牌审核数")
     private Long licenseAuditCount;
 

@@ -8,7 +8,6 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RestController;
-import com.ruoyi.backend.service.DistPermissionRuntimeService;
 import com.ruoyi.common.constant.Constants;
 import com.ruoyi.common.core.domain.AjaxResult;
 import com.ruoyi.common.core.domain.entity.SysMenu;
@@ -41,9 +40,6 @@ public class SysLoginController
 
     @Autowired
     private SysPermissionService permissionService;
-
-    @Autowired
-    private DistPermissionRuntimeService distPermissionRuntimeService;
 
     @Autowired
     private TokenService tokenService;
@@ -82,7 +78,6 @@ public class SysLoginController
         Set<String> roles = permissionService.getRolePermission(user);
         // 权限集合
         Set<String> permissions = permissionService.getMenuPermission(user);
-        permissions = distPermissionRuntimeService.filterMenuPermissions(permissions);
         if (!loginUser.getPermissions().equals(permissions))
         {
             loginUser.setPermissions(permissions);
@@ -108,7 +103,6 @@ public class SysLoginController
     {
         Long userId = SecurityUtils.getUserId();
         List<SysMenu> menus = menuService.selectMenuTreeByUserId(userId);
-        menus = distPermissionRuntimeService.filterMenuTree(menus);
         return AjaxResult.success(menuService.buildMenus(menus));
     }
 

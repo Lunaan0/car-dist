@@ -2,6 +2,7 @@ package com.ruoyi.backend.entity.vo;
 
 import lombok.Data;
 
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 
 @Data
@@ -30,6 +31,10 @@ public class OrderDetailVo
     private Long vehicleId;
     private String vehicleColor;
     private String vin;
+    private Integer warrantyYears;
+    private String warrantyScope;
+    private LocalDate warrantyStartDate;
+    private LocalDate warrantyEndDate;
     private Long carPriceCents;
     private Long downPaymentCents;
     private Long loanAmountCents;

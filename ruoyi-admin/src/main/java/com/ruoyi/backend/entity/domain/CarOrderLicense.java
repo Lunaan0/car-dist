@@ -2,6 +2,7 @@ package com.ruoyi.backend.entity.domain;
 
 import com.baomidou.mybatisplus.annotation.IdType;
 import com.baomidou.mybatisplus.annotation.TableId;
+import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableName;
 import com.ruoyi.common.core.domain.BaseEntity;
 import lombok.Data;
@@ -12,9 +13,8 @@ import java.time.LocalDateTime;
 /**
  * 购车订单的牌证办理记录。
  *
- * <p>一笔购车订单最多对应一条有效办理记录；资料、凭证和归档附件以 JSON 数组保存，
- * 过程中的每一次业务动作仍写入 {@code car_order_flow_log}，从而避免把单据快照与
- * 可追溯操作日志混在同一张表中。</p>
+ * <p>一笔购车订单最多对应一条有效办理记录。资料明细及办理事件保存在独立表中，
+ * 本表仅保留受理、选号、归档等当前快照。</p>
  */
 @Data
 @EqualsAndHashCode(callSuper = true)
@@ -52,14 +52,12 @@ public class CarOrderLicense extends BaseEntity {
     /** 审核意见或补件原因；资料驳回时必须填写。 */
     private String materialRemark;
 
-    /** 上牌资料附件地址 JSON 数组，保留多文件能力，不在本表拆分资料明细。 */
-    private String materialUrls;
-
     /** 车管所受理号。 */
     private String acceptanceNo;
 
-    /** 上牌受理、缴费等凭证文件地址。 */
-    private String acceptanceVoucherUrl;
+    /** 上牌受理、缴费等凭证的私有 OSS 对象键。 */
+    @TableField("acceptance_voucher_object_key")
+    private String acceptanceVoucherObjectKey;
 
     /** 选号方式，例如线上自编、随机选号、现场选号。 */
     private String selectionMode;
@@ -73,11 +71,13 @@ public class CarOrderLicense extends BaseEntity {
     /** 行驶证编号。 */
     private String drivingLicenseNo;
 
-    /** 已归档行驶证文件地址。 */
-    private String drivingLicenseUrl;
+    /** 已归档行驶证的私有 OSS 对象键。 */
+    @TableField("driving_license_object_key")
+    private String drivingLicenseObjectKey;
 
-    /** 车辆备案资料文件地址 JSON 数组，可存登记证、合格证等多个文件。 */
-    private String registrationArchiveUrls;
+    /** 已归档车辆备案资料的私有 OSS 对象键。 */
+    @TableField("registration_archive_object_key")
+    private String registrationArchiveObjectKey;
 
     /** 行驶证及车辆备案资料完成归档的时间。 */
     private LocalDateTime archiveTime;

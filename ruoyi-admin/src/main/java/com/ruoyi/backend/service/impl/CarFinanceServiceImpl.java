@@ -1,0 +1,422 @@
+package com.ruoyi.backend.service.impl;
+
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.metadata.IPage;
+import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
+import com.ruoyi.backend.entity.domain.CarFinanceApprovalRecord;
+import com.ruoyi.backend.entity.domain.CarFinanceCase;
+import com.ruoyi.backend.entity.domain.CarFinanceMaterial;
+import com.ruoyi.backend.entity.domain.CarOrder;
+import com.ruoyi.backend.entity.domain.CarOrderInfo;
+import com.ruoyi.backend.entity.domain.CarOrderRepaymentRecord;
+import com.ruoyi.backend.entity.domain.CarVariant;
+import com.ruoyi.backend.entity.domain.DistUser;
+import com.ruoyi.backend.entity.dto.FinanceCaseQueryDTO;
+import com.ruoyi.backend.entity.dto.FinanceCaseSaveDTO;
+import com.ruoyi.backend.entity.dto.FinanceCaseTransitionDTO;
+import com.ruoyi.backend.entity.dto.FinanceMaterialSaveDTO;
+import com.ruoyi.backend.entity.dto.FinanceMaterialReviewDTO;
+import com.ruoyi.backend.entity.dto.FinanceRepaymentRegisterDTO;
+import com.ruoyi.backend.entity.vo.FinanceApprovalRecordVO;
+import com.ruoyi.backend.entity.vo.FinanceCaseVO;
+import com.ruoyi.backend.entity.vo.FinanceLoanOrderOptionVO;
+import com.ruoyi.backend.entity.vo.FinanceMaterialVO;
+import com.ruoyi.backend.entity.vo.FinanceRepaymentRecordVO;
+import com.ruoyi.backend.enums.PaymentType;
+import com.ruoyi.backend.mapper.CarFinanceApprovalRecordMapper;
+import com.ruoyi.backend.mapper.CarFinanceCaseMapper;
+import com.ruoyi.backend.mapper.CarFinanceMaterialMapper;
+import com.ruoyi.backend.mapper.CarOrderInfoMapper;
+import com.ruoyi.backend.mapper.CarOrderRepaymentRecordMapper;
+import com.ruoyi.backend.mapper.CarVariantMapper;
+import com.ruoyi.backend.mapper.DistOrderMapper;
+import com.ruoyi.backend.mapper.DistUserMapper;
+import com.ruoyi.backend.service.ICarFinanceService;
+import com.ruoyi.common.exception.ServiceException;
+import com.ruoyi.common.utils.SecurityUtils;
+import com.ruoyi.extend.service.ObjectStorageService;
+import lombok.RequiredArgsConstructor;
+import org.springframework.beans.BeanUtils;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.util.StringUtils;
+
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.stream.Collectors;
+
+/** 金融档案、审批、放款及月供台账的统一服务。 */
+@Service
+@RequiredArgsConstructor
+public class CarFinanceServiceImpl implements ICarFinanceService {
+    public static final String DRAFT = "draft";
+    public static final String MATERIAL_REVIEW = "material_review";
+    public static final String APPROVAL_IN_PROGRESS = "approval_in_progress";
+    public static final String APPROVED = "approved";
+    public static final String REJECTED = "rejected";
+    public static final String FUNDING_IN_PROGRESS = "funding_in_progress";
+    public static final String FUNDED = "funded";
+    public static final String REPAYING = "repaying";
+    public static final String SETTLED = "settled";
+
+    private final CarFinanceCaseMapper financeCaseMapper;
+    private final CarFinanceMaterialMapper financeMaterialMapper;
+    private final CarFinanceApprovalRecordMapper approvalRecordMapper;
+    private final DistOrderMapper orderMapper;
+    private final CarOrderInfoMapper orderInfoMapper;
+    private final CarOrderRepaymentRecordMapper repaymentRecordMapper;
+    private final CarVariantMapper carVariantMapper;
+    private final DistUserMapper distUserMapper;
+    private final ObjectStorageService objectStorageService;
+
+    @Override
+    public IPage<FinanceCaseVO> listCases(FinanceCaseQueryDTO queryDTO) {
+        FinanceCaseQueryDTO query = queryDTO == null ? new FinanceCaseQueryDTO() : queryDTO;
+        int pageNum = query.getPageNum() == null || query.getPageNum() < 1 ? 1 : query.getPageNum();
+        int pageSize = query.getPageSize() == null || query.getPageSize() < 1 ? 10 : Math.min(query.getPageSize(), 50);
+        LambdaQueryWrapper<CarFinanceCase> wrapper = new LambdaQueryWrapper<CarFinanceCase>()
+            .eq(StringUtils.hasText(query.getStatus()), CarFinanceCase::getStatus, query.getStatus())
+            .like(StringUtils.hasText(query.getInstitutionName()), CarFinanceCase::getInstitutionName, query.getInstitutionName());
+        if (StringUtils.hasText(query.getOrderNo())) {
+            List<Long> orderIds = orderMapper.selectList(new LambdaQueryWrapper<CarOrder>()
+                    .select(CarOrder::getId)
+                    .like(CarOrder::getOrderNo, query.getOrderNo().trim()))
+                .stream().map(CarOrder::getId).collect(Collectors.toList());
+            if (orderIds.isEmpty()) return new Page<>(pageNum, pageSize, 0);
+            wrapper.in(CarFinanceCase::getOrderId, orderIds);
+        }
+        Page<CarFinanceCase> page = financeCaseMapper.selectPage(new Page<>(pageNum, pageSize),
+            wrapper.orderByDesc(CarFinanceCase::getUpdateTime));
+        Page<FinanceCaseVO> result = new Page<>(page.getCurrent(), page.getSize(), page.getTotal());
+        result.setRecords(page.getRecords().stream().map(item -> toCaseVo(item, false)).collect(Collectors.toList()));
+        return result;
+    }
+
+    @Override
+    public FinanceCaseVO getCase(Long financeCaseId) {
+        return toCaseVo(requireCase(financeCaseId), true);
+    }
+
+    @Override
+    public List<FinanceLoanOrderOptionVO> listLoanOrderOptions() {
+        List<CarOrder> loanOrders = orderMapper.selectList(new LambdaQueryWrapper<CarOrder>()
+            .eq(CarOrder::getPaymentType, PaymentType.LOAN)
+            .orderByDesc(CarOrder::getId));
+        if (loanOrders == null || loanOrders.isEmpty()) {
+            return Collections.emptyList();
+        }
+        Set<Long> archivedOrderIds = financeCaseMapper.selectList(new LambdaQueryWrapper<CarFinanceCase>()
+                .select(CarFinanceCase::getOrderId))
+            .stream().map(CarFinanceCase::getOrderId).collect(Collectors.toSet());
+        return loanOrders.stream().filter(order -> !archivedOrderIds.contains(order.getId()))
+            .map(this::toLoanOrderOption).collect(Collectors.toList());
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public Long saveCase(FinanceCaseSaveDTO saveDTO) {
+        if (saveDTO.getTotalPeriods() % 12 != 0) {
+            throw new ServiceException("当前 App 按贷款年限展示，贷款期数必须为12的整数倍");
+        }
+        CarOrder order = requireLoanOrder(saveDTO.getOrderId());
+        CarFinanceCase financeCase = financeCaseMapper.selectOne(new LambdaQueryWrapper<CarFinanceCase>()
+            .eq(CarFinanceCase::getOrderId, order.getId()).last("limit 1"));
+        boolean created = financeCase == null;
+        if (created && (saveDTO.getMaterials() == null || saveDTO.getMaterials().isEmpty())) {
+            throw new ServiceException("建立金融档案时至少要上传一份按揭资料");
+        }
+        if (created) {
+            financeCase = new CarFinanceCase();
+            financeCase.setOrderId(order.getId());
+            financeCase.setStatus(DRAFT);
+            financeCase.setCreateBy(SecurityUtils.getUsername());
+        } else if (!Arrays.asList(DRAFT, MATERIAL_REVIEW, REJECTED).contains(financeCase.getStatus())) {
+            throw new ServiceException("当前金融档案已进入审批或放款阶段，不能修改贷款方案");
+        }
+        BeanUtils.copyProperties(saveDTO, financeCase, "orderId", "materials");
+        financeCase.setInstitutionName(saveDTO.getInstitutionName().trim());
+        financeCase.setProductName(saveDTO.getProductName().trim());
+        financeCase.setRemark(trimToNull(saveDTO.getRemark()));
+        financeCase.setUpdateBy(SecurityUtils.getUsername());
+        if (created) {
+            financeCaseMapper.insert(financeCase);
+            appendRecord(financeCase.getId(), null, DRAFT, "创建金融档案");
+        } else {
+            financeCaseMapper.updateById(financeCase);
+        }
+        appendMaterials(financeCase.getId(), saveDTO.getMaterials());
+        syncLoanPlan(financeCase);
+        return financeCase.getId();
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void transition(FinanceCaseTransitionDTO transitionDTO) {
+        CarFinanceCase financeCase = requireCase(transitionDTO.getFinanceCaseId());
+        String target = transitionDTO.getTargetStatus().trim().toLowerCase();
+        if (!canTransition(financeCase.getStatus(), target)) {
+            throw new ServiceException("金融状态不能从" + financeCase.getStatus() + "流转到" + target);
+        }
+        if (REJECTED.equals(target) && !StringUtils.hasText(transitionDTO.getRemark())) {
+            throw new ServiceException("审批驳回时必须填写原因");
+        }
+        if (APPROVAL_IN_PROGRESS.equals(target)) {
+            assertMaterialsApproved(financeCase.getId());
+        }
+        if (FUNDING_IN_PROGRESS.equals(target) && transitionDTO.getExpectedFundingDate() == null) {
+            throw new ServiceException("进入放款处理中时必须填写预计放款日");
+        }
+        if (FUNDED.equals(target) && (transitionDTO.getFundedAmountCents() == null || transitionDTO.getFundedAmountCents() <= 0)) {
+            throw new ServiceException("登记放款时必须填写实际放款金额");
+        }
+        if (FUNDED.equals(target) && !transitionDTO.getFundedAmountCents().equals(financeCase.getApprovedAmountCents())) {
+            throw new ServiceException("实际放款金额与审批金额不一致，请先重新录入审批方案并完成审批");
+        }
+        String previous = financeCase.getStatus();
+        financeCase.setStatus(target);
+        financeCase.setUpdateBy(SecurityUtils.getUsername());
+        if (APPROVAL_IN_PROGRESS.equals(target)) financeCase.setSubmittedTime(LocalDateTime.now());
+        if (APPROVED.equals(target)) financeCase.setApprovedTime(LocalDateTime.now());
+        if (REJECTED.equals(target)) financeCase.setRejectionReason(transitionDTO.getRemark().trim());
+        if (FUNDING_IN_PROGRESS.equals(target)) financeCase.setExpectedFundingDate(transitionDTO.getExpectedFundingDate());
+        if (FUNDED.equals(target)) {
+            financeCase.setFundedAmountCents(transitionDTO.getFundedAmountCents());
+            financeCase.setFundedTime(LocalDateTime.now());
+        }
+        financeCaseMapper.updateById(financeCase);
+        appendRecord(financeCase.getId(), previous, target, trimToNull(transitionDTO.getRemark()));
+        if (REPAYING.equals(target) || SETTLED.equals(target)) {
+            updateOrderRepaymentStatus(financeCase, target);
+        }
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void registerRepayment(FinanceRepaymentRegisterDTO registerDTO) {
+        CarOrderRepaymentRecord record = repaymentRecordMapper.selectById(registerDTO.getRepaymentRecordId());
+        if (record == null) throw new ServiceException("还款期次不存在");
+        if ("paid".equals(record.getStatus())) throw new ServiceException("该期月供已登记，不可重复操作");
+        CarFinanceCase financeCase = financeCaseMapper.selectOne(new LambdaQueryWrapper<CarFinanceCase>()
+            .eq(CarFinanceCase::getOrderId, record.getOrderId()).last("limit 1"));
+        if (financeCase == null || !Arrays.asList(REPAYING, FUNDED).contains(financeCase.getStatus())) {
+            throw new ServiceException("当前订单尚未进入还款阶段");
+        }
+        record.setStatus("paid");
+        long discountCents = registerDTO.getDiscountCents() == null ? 0L : registerDTO.getDiscountCents();
+        if (discountCents > safeLong(record.getDueAmountCents())) {
+            throw new ServiceException("抵扣金额不能超过本期应还金额");
+        }
+        long previousRemaining = safeLong(infoRemainingPrincipal(record.getOrderId(), financeCase));
+        if (registerDTO.getRemainingPrincipalCents() > previousRemaining) {
+            throw new ServiceException("本期后剩余本金不能大于上期剩余本金");
+        }
+        if (registerDTO.getRemainingPrincipalCents() == 0L && record.getPeriodNo() < financeCase.getTotalPeriods()) {
+            throw new ServiceException("提前结清需先调整还款计划，不能直接将非末期台账登记为结清");
+        }
+        record.setDiscountCents(discountCents);
+        record.setPaidTime(registerDTO.getPaidTime() == null ? LocalDateTime.now() : registerDTO.getPaidTime());
+        record.setRemark(trimToNull(registerDTO.getRemark()));
+        record.setUpdateBy(SecurityUtils.getUsername());
+        repaymentRecordMapper.updateById(record);
+
+        List<CarOrderRepaymentRecord> records = listRepayments(record.getOrderId());
+        int paidPeriods = (int) records.stream().filter(item -> "paid".equals(item.getStatus())).count();
+        if (registerDTO.getRemainingPrincipalCents() == 0L && paidPeriods < financeCase.getTotalPeriods()) {
+            throw new ServiceException("存在未登记期次，不能将剩余本金登记为0");
+        }
+        CarOrderInfo info = requireOrderInfo(record.getOrderId());
+        int totalPeriods = financeCase.getTotalPeriods();
+        info.setPaidPeriods(paidPeriods);
+        info.setRemainingPrincipalCents(registerDTO.getRemainingPrincipalCents());
+        info.setLastPaymentDate(record.getPaidTime().toLocalDate());
+        info.setNextPaymentDate(records.stream().filter(item -> !"paid".equals(item.getStatus()))
+            .map(CarOrderRepaymentRecord::getDueDate).filter(item -> item != null).findFirst().orElse(null));
+        boolean settled = paidPeriods >= totalPeriods && registerDTO.getRemainingPrincipalCents() == 0L;
+        info.setRepaymentStatus(settled ? SETTLED : REPAYING);
+        orderInfoMapper.updateById(info);
+        if (settled && !SETTLED.equals(financeCase.getStatus())) {
+            String previous = financeCase.getStatus();
+            financeCase.setStatus(SETTLED);
+            financeCase.setUpdateBy(SecurityUtils.getUsername());
+            financeCaseMapper.updateById(financeCase);
+            appendRecord(financeCase.getId(), previous, SETTLED, "月供全部登记完成");
+        }
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void reviewMaterial(FinanceMaterialReviewDTO reviewDTO) {
+        CarFinanceMaterial material = financeMaterialMapper.selectById(reviewDTO.getMaterialId());
+        if (material == null) throw new ServiceException("金融资料不存在");
+        if (!"pending".equals(material.getReviewStatus())) {
+            throw new ServiceException("资料已完成核验，不能直接改判；请上传新的补充资料");
+        }
+        String status = reviewDTO.getReviewStatus().trim().toLowerCase();
+        if (!Arrays.asList("approved", "rejected").contains(status)) {
+            throw new ServiceException("资料核验结果只能为approved或rejected");
+        }
+        if ("rejected".equals(status) && !StringUtils.hasText(reviewDTO.getReviewRemark())) {
+            throw new ServiceException("驳回资料时必须填写原因");
+        }
+        material.setReviewStatus(status);
+        material.setReviewRemark(trimToNull(reviewDTO.getReviewRemark()));
+        material.setReviewedBy(SecurityUtils.getUsername());
+        material.setReviewedTime(LocalDateTime.now());
+        material.setUpdateBy(SecurityUtils.getUsername());
+        financeMaterialMapper.updateById(material);
+    }
+
+    private void syncLoanPlan(CarFinanceCase financeCase) {
+        CarOrderInfo info = requireOrderInfo(financeCase.getOrderId());
+        long monthly = financeCase.getMonthlyPaymentCents();
+        info.setLoanAmountCents(financeCase.getApprovedAmountCents());
+        info.setMonthlyPaymentCents(monthly);
+        info.setLoanYears(financeCase.getTotalPeriods() / 12);
+        info.setNextPaymentDate(financeCase.getFirstRepaymentDate());
+        info.setRepaymentBank(financeCase.getInstitutionName());
+        info.setPaidPeriods(0);
+        info.setRemainingPrincipalCents(financeCase.getApprovedAmountCents());
+        info.setRepaymentStatus(DRAFT);
+        orderInfoMapper.updateById(info);
+        generateRepaymentRecords(financeCase);
+    }
+
+    private void generateRepaymentRecords(CarFinanceCase financeCase) {
+        List<CarOrderRepaymentRecord> existing = listRepayments(financeCase.getOrderId());
+        if (existing.stream().anyMatch(item -> "paid".equals(item.getStatus()))) {
+            throw new ServiceException("已有还款登记，不能重建还款计划");
+        }
+        if (!existing.isEmpty()) repaymentRecordMapper.delete(new LambdaQueryWrapper<CarOrderRepaymentRecord>()
+            .eq(CarOrderRepaymentRecord::getOrderId, financeCase.getOrderId()));
+        for (int period = 1; period <= financeCase.getTotalPeriods(); period++) {
+            CarOrderRepaymentRecord record = new CarOrderRepaymentRecord();
+            record.setOrderId(financeCase.getOrderId());
+            record.setPeriodNo(period);
+            record.setDueDate(financeCase.getFirstRepaymentDate().plusMonths(period - 1L));
+            record.setDueAmountCents(financeCase.getMonthlyPaymentCents());
+            record.setDiscountCents(0L);
+            record.setStatus("unpaid");
+            record.setCreateBy(SecurityUtils.getUsername());
+            repaymentRecordMapper.insert(record);
+        }
+    }
+
+    private void updateOrderRepaymentStatus(CarFinanceCase financeCase, String status) {
+        CarOrderInfo info = requireOrderInfo(financeCase.getOrderId());
+        info.setRepaymentStatus(status);
+        if (SETTLED.equals(status)) info.setRemainingPrincipalCents(0L);
+        orderInfoMapper.updateById(info);
+    }
+
+    private void appendMaterials(Long financeCaseId, List<FinanceMaterialSaveDTO> materials) {
+        if (materials == null || materials.isEmpty()) return;
+        Set<String> currentKeys = financeMaterialMapper.selectList(new LambdaQueryWrapper<CarFinanceMaterial>()
+                .eq(CarFinanceMaterial::getFinanceCaseId, financeCaseId))
+            .stream().map(CarFinanceMaterial::getObjectKey).collect(Collectors.toSet());
+        for (FinanceMaterialSaveDTO material : materials) {
+            if (currentKeys.contains(material.getObjectKey())) continue;
+            assertFinanceMaterialObjectKey(material.getObjectKey());
+            CarFinanceMaterial entity = new CarFinanceMaterial();
+            entity.setFinanceCaseId(financeCaseId);
+            entity.setMaterialType(material.getMaterialType().trim());
+            entity.setFileName(material.getFileName().trim());
+            entity.setObjectKey(material.getObjectKey().trim());
+            entity.setReviewStatus("pending");
+            entity.setCreateBy(SecurityUtils.getUsername());
+            financeMaterialMapper.insert(entity);
+        }
+    }
+
+    private void appendRecord(Long financeCaseId, String fromStatus, String toStatus, String remark) {
+        CarFinanceApprovalRecord record = new CarFinanceApprovalRecord();
+        record.setFinanceCaseId(financeCaseId);
+        record.setFromStatus(fromStatus);
+        record.setToStatus(toStatus);
+        record.setActionRemark(remark);
+        record.setOperatorName(SecurityUtils.getUsername());
+        record.setCreateBy(SecurityUtils.getUsername());
+        approvalRecordMapper.insert(record);
+    }
+
+    private boolean canTransition(String current, String target) {
+        Map<String, Set<String>> transitions = new HashMap<>();
+        transitions.put(DRAFT, Set.of(MATERIAL_REVIEW));
+        transitions.put(MATERIAL_REVIEW, Set.of(APPROVAL_IN_PROGRESS, REJECTED));
+        transitions.put(REJECTED, Set.of(MATERIAL_REVIEW));
+        transitions.put(APPROVAL_IN_PROGRESS, Set.of(APPROVED, REJECTED));
+        transitions.put(APPROVED, Set.of(FUNDING_IN_PROGRESS));
+        transitions.put(FUNDING_IN_PROGRESS, Set.of(FUNDED));
+        transitions.put(FUNDED, Set.of(REPAYING));
+        transitions.put(REPAYING, Set.of(SETTLED));
+        return transitions.getOrDefault(current, Collections.emptySet()).contains(target);
+    }
+
+    private FinanceCaseVO toCaseVo(CarFinanceCase financeCase, boolean includeDetails) {
+        FinanceCaseVO vo = new FinanceCaseVO();
+        BeanUtils.copyProperties(financeCase, vo);
+        CarOrder order = orderMapper.selectById(financeCase.getOrderId());
+        if (order != null) {
+            vo.setOrderNo(order.getOrderNo());
+            DistUser customer = order.getCustomerUserId() == null ? null : distUserMapper.selectById(order.getCustomerUserId());
+            vo.setCustomerName(customer == null ? null : (StringUtils.hasText(customer.getRealName()) ? customer.getRealName() : customer.getUsername()));
+            CarOrderInfo info = orderInfoMapper.selectById(order.getId());
+            CarVariant variant = info == null || info.getVariantId() == null ? null : carVariantMapper.selectById(info.getVariantId());
+            vo.setVariantName(variant == null ? null : variant.getName());
+        }
+        if (includeDetails) {
+            vo.setMaterials(financeMaterialMapper.selectList(new LambdaQueryWrapper<CarFinanceMaterial>()
+                    .eq(CarFinanceMaterial::getFinanceCaseId, financeCase.getId()).orderByDesc(CarFinanceMaterial::getId))
+                .stream().map(this::toMaterialVo).collect(Collectors.toList()));
+            vo.setApprovalRecords(approvalRecordMapper.selectList(new LambdaQueryWrapper<CarFinanceApprovalRecord>()
+                    .eq(CarFinanceApprovalRecord::getFinanceCaseId, financeCase.getId()).orderByDesc(CarFinanceApprovalRecord::getId))
+                .stream().map(this::toApprovalVo).collect(Collectors.toList()));
+            vo.setRepaymentRecords(listRepayments(financeCase.getOrderId()).stream()
+                .map(this::toRepaymentVo).collect(Collectors.toList()));
+        }
+        return vo;
+    }
+
+    private FinanceLoanOrderOptionVO toLoanOrderOption(CarOrder order) {
+        FinanceLoanOrderOptionVO vo = new FinanceLoanOrderOptionVO();
+        vo.setOrderId(order.getId());
+        vo.setOrderNo(order.getOrderNo());
+        CarOrderInfo info = requireOrderInfo(order.getId());
+        vo.setLoanAmountCents(info.getLoanAmountCents());
+        vo.setMonthlyPaymentCents(info.getMonthlyPaymentCents());
+        CarVariant variant = info.getVariantId() == null ? null : carVariantMapper.selectById(info.getVariantId());
+        vo.setVariantName(variant == null ? null : variant.getName());
+        DistUser customer = order.getCustomerUserId() == null ? null : distUserMapper.selectById(order.getCustomerUserId());
+        vo.setCustomerName(customer == null ? null : (StringUtils.hasText(customer.getRealName()) ? customer.getRealName() : customer.getUsername()));
+        return vo;
+    }
+
+    private FinanceMaterialVO toMaterialVo(CarFinanceMaterial source) { FinanceMaterialVO target = new FinanceMaterialVO(); BeanUtils.copyProperties(source, target); return target; }
+    private FinanceApprovalRecordVO toApprovalVo(CarFinanceApprovalRecord source) { FinanceApprovalRecordVO target = new FinanceApprovalRecordVO(); BeanUtils.copyProperties(source, target); return target; }
+    private FinanceRepaymentRecordVO toRepaymentVo(CarOrderRepaymentRecord source) { FinanceRepaymentRecordVO target = new FinanceRepaymentRecordVO(); BeanUtils.copyProperties(source, target); return target; }
+    private CarFinanceCase requireCase(Long id) { CarFinanceCase result = financeCaseMapper.selectById(id); if (result == null) throw new ServiceException("金融档案不存在"); return result; }
+    private CarOrder requireLoanOrder(Long id) { CarOrder order = orderMapper.selectById(id); if (order == null) throw new ServiceException("订单不存在"); if (order.getPaymentType() != PaymentType.LOAN) throw new ServiceException("只有贷款订单可以建立金融档案"); return order; }
+    private CarOrderInfo requireOrderInfo(Long orderId) { CarOrderInfo info = orderInfoMapper.selectById(orderId); if (info == null) throw new ServiceException("订单金融快照不存在"); return info; }
+    private Long infoRemainingPrincipal(Long orderId, CarFinanceCase financeCase) { CarOrderInfo info = requireOrderInfo(orderId); return info.getRemainingPrincipalCents() == null ? financeCase.getApprovedAmountCents() : info.getRemainingPrincipalCents(); }
+    private List<CarOrderRepaymentRecord> listRepayments(Long orderId) { return repaymentRecordMapper.selectList(new LambdaQueryWrapper<CarOrderRepaymentRecord>().eq(CarOrderRepaymentRecord::getOrderId, orderId).orderByAsc(CarOrderRepaymentRecord::getPeriodNo)); }
+    private void assertMaterialsApproved(Long financeCaseId) {
+        List<CarFinanceMaterial> materials = financeMaterialMapper.selectList(new LambdaQueryWrapper<CarFinanceMaterial>().eq(CarFinanceMaterial::getFinanceCaseId, financeCaseId));
+        if (materials.isEmpty()) throw new ServiceException("尚未上传按揭资料，不能提交审批");
+        if (materials.stream().anyMatch(item -> !"approved".equals(item.getReviewStatus()))) {
+            throw new ServiceException("所有按揭资料均核验通过后才能提交审批");
+        }
+    }
+    private void assertFinanceMaterialObjectKey(String objectKey) {
+        String normalized = trimToNull(objectKey);
+        if (normalized == null || !normalized.startsWith("finance/material/")) {
+            throw new ServiceException("金融资料必须通过金融资料上传接口上传");
+        }
+    }
+    private String trimToNull(String value) { return StringUtils.hasText(value) ? value.trim() : null; }
+    private long safeLong(Long value) { return value == null ? 0L : value; }
+}

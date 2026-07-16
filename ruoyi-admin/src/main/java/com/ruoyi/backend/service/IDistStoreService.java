@@ -30,6 +30,12 @@ public interface IDistStoreService extends IService<DistStore> {
     /** @return 全部门店；调用方负责按自身数据范围进一步过滤 */
     List<DistStore> getAll();
 
+    /**
+     * 查询全国可对外展示的售车门店。
+     * 售车门店口径为状态正常，不应用后台人员的数据权限范围。
+     */
+    List<DistStore> listNationalSalesStores();
+
     /** @param id 门店主键 @return 管理端编辑所需门店实体 */
     DistStore getManageInfo(Long id);
 }

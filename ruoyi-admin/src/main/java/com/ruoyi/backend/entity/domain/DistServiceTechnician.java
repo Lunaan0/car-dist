@@ -1,0 +1,50 @@
+package com.ruoyi.backend.entity.domain;
+
+import com.baomidou.mybatisplus.annotation.IdType;
+import com.baomidou.mybatisplus.annotation.TableId;
+import com.baomidou.mybatisplus.annotation.TableName;
+import com.ruoyi.common.core.domain.BaseEntity;
+import lombok.Data;
+import lombok.EqualsAndHashCode;
+import lombok.experimental.Accessors;
+
+import java.math.BigDecimal;
+
+/**
+ * 统一服务技师档案。
+ * 一名 App 用户只允许登记一份档案，通过 serviceTypes 声明可承接上门维保、道路救援或两者；
+ * 旧的两张技师表只作为历史数据保留，新增派单一律以本表为准。
+ */
+@Data
+@EqualsAndHashCode(callSuper = false)
+@Accessors(chain = true)
+@TableName("dist_service_technician")
+public class DistServiceTechnician extends BaseEntity {
+
+    @TableId(value = "id", type = IdType.AUTO)
+    private Long id;
+    private Long userId;
+    /** 历史档案来源；新申请为空。 */
+    private String legacySource;
+    /** 历史档案主键；新申请为空。 */
+    private Long legacyId;
+    private String name;
+    private String phone;
+    private String avatar;
+    private Integer workYears;
+    /** 逗号分隔：MAINTENANCE、RESCUE。 */
+    private String serviceTypes;
+    private String serviceArea;
+    private String skillSummary;
+    private String certificateUrls;
+    /** PENDING、APPROVED、REJECTED。 */
+    private String auditStatus;
+    private String auditRemark;
+    /** AVAILABLE、RESTING、DISABLED。仅审核通过的 AVAILABLE 技师可被派单。 */
+    private String serviceStatus;
+    private BigDecimal rating;
+    private Integer serviceCount;
+    private Integer rescueCount;
+    private Integer maintenanceCount;
+    private String delFlag;
+}

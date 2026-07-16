@@ -20,5 +20,5 @@ public interface CarOrderLicenseMapper extends BaseMapper<CarOrderLicense> {
 
     CarOrderLicenseDetailVO selectManageDetail(@Param("id") Long id);
 
-    CarOrderLicenseStatisticsVO selectStatistics();
+    CarOrderLicenseStatisticsVO selectStatistics(@Param("handlerSysUserId") Long handlerSysUserId);
 }

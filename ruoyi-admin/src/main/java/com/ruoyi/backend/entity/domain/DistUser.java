@@ -68,8 +68,6 @@ public class DistUser extends BaseEntity {
 
     private Long sysUserId;
 
-    private Long permissionRoleId;
-
     private String provinceName;
 
     private String cityName;
@@ -81,15 +79,10 @@ public class DistUser extends BaseEntity {
      */
     private String jobStatus;
 
-    private Integer permissionVersion;
-
-    private String permissionResetBy;
+    
     /**
      * 最近权限重置时间
      */
-    @JsonFormat(pattern = "yyyy-MM-dd HH:mm:ss")
-    private Date permissionResetTime;
-
     /**
      * 最近层级迁移时间
      */

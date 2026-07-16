@@ -1,8 +1,11 @@
 package com.ruoyi.backend.service;
 
 import com.baomidou.mybatisplus.extension.service.IService;
+import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.ruoyi.backend.entity.domain.CarVehicle;
+import com.ruoyi.backend.entity.dto.CarVehicleAdminQueryDTO;
 import com.ruoyi.backend.entity.vo.CarAvailableStoreVo;
+import com.ruoyi.backend.entity.vo.CarVehicleAdminVo;
 
 import java.util.List;
 
@@ -15,4 +18,14 @@ import java.util.List;
 public interface ICarVehicleService extends IService<CarVehicle> {
 
     List<CarAvailableStoreVo> listAvailableStores(Long modelId, Long variantId);
+
+    IPage<CarVehicleAdminVo> listAdminPage(CarVehicleAdminQueryDTO queryDTO);
+
+    CarVehicleAdminVo getAdminInfoById(Long id);
+
+    void addCarVehicle(CarVehicle carVehicle);
+
+    void editCarVehicle(CarVehicle carVehicle);
+
+    void removeCarVehicles(Long[] ids);
 }

@@ -4,7 +4,9 @@ import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.ruoyi.backend.entity.domain.CarOrder;
 import com.ruoyi.backend.entity.dto.CreateOrderDTO;
 import com.ruoyi.backend.entity.dto.OrderPageDTO;
+import com.ruoyi.backend.entity.dto.OrderPaymentConfirmDTO;
 import com.ruoyi.backend.entity.dto.OrderServiceFeeUpdateDTO;
+import com.ruoyi.backend.entity.dto.OrderDeliveryConfirmDTO;
 import com.ruoyi.backend.entity.vo.OrderDetailVo;
 import com.ruoyi.backend.entity.vo.OrderManagePageVo;
 import com.ruoyi.backend.service.IOrderService;
@@ -66,6 +68,23 @@ public class OrderController
     @PutMapping("/service-fee")
     public Result<Void> updateServiceFee(@Validated @RequestBody OrderServiceFeeUpdateDTO dto) {
         orderService.updateServiceFee(dto);
+        return Result.success();
+    }
+
+    @PreAuthorize("@ss.hasPermi('order:edit')")
+    @Log(title = "新车订单确认收款", businessType = BusinessType.UPDATE)
+    @PostMapping("/{id}/payment/confirm")
+    public Result<Void> confirmPayment(@PathVariable Long id, @Validated @RequestBody OrderPaymentConfirmDTO dto) {
+        dto.setId(id);
+        orderService.confirmPayment(dto);
+        return Result.success();
+    }
+
+    @PreAuthorize("@ss.hasPermi('order:edit')")
+    @Log(title = "新车订单确认交付", businessType = BusinessType.UPDATE)
+    @PostMapping("/{id}/delivery")
+    public Result<Void> confirmDelivery(@PathVariable Long id, @Validated @RequestBody OrderDeliveryConfirmDTO dto) {
+        orderService.confirmDelivery(id, dto);
         return Result.success();
     }
 }

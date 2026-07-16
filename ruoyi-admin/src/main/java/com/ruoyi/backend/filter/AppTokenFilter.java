@@ -55,6 +55,14 @@ public class AppTokenFilter extends OncePerRequestFilter {
                     authenticationToken.setDetails(new WebAuthenticationDetailsSource().buildDetails(request));
                     SecurityContextHolder.getContext().setAuthentication(authenticationToken);
                     appAuthenticationSet = true;
+                } else if (!isAnonymousAuthPath(request.getServletPath())) {
+                    // A revoked App token must fail as 401 instead of falling through as an
+                    // anonymous /app request. uni-app then clears its local session and
+                    // returns to the login page on the next operation or foreground check.
+                    response.setStatus(HttpServletResponse.SC_UNAUTHORIZED);
+                    response.setContentType("application/json;charset=UTF-8");
+                    response.getWriter().write("{\"code\":401,\"msg\":\"登录状态已失效，请重新登录\"}");
+                    return;
                 }
             }
             chain.doFilter(request, response);
@@ -77,5 +85,17 @@ public class AppTokenFilter extends OncePerRequestFilter {
             return authorization.substring(BEARER_PREFIX.length());
         }
         return authorization;
+    }
+
+    /**
+     * These endpoints create or clear a session and must still work when the
+     * client happens to carry a stale token in its default request headers.
+     */
+    private boolean isAnonymousAuthPath(String servletPath) {
+        return "/app/login".equals(servletPath)
+            || "/app/register".equals(servletPath)
+            || "/app/register/sms-code/send".equals(servletPath)
+            || "/app/phone-auth/mobile".equals(servletPath)
+            || "/app/logout".equals(servletPath);
     }
 }

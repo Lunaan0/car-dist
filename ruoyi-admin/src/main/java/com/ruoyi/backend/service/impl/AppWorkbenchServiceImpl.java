@@ -221,7 +221,7 @@ public class AppWorkbenchServiceImpl implements AppWorkbenchService {
             if (isMaintenanceDueSoon(orderInfo, maintenanceKmBefore)) {
                 maintenanceCount++;
             }
-            if (isInsuranceDueSoon(orderInfo, insuranceDaysBefore)) {
+            if (isInsuranceDueSoon(orderInfo, today, insuranceDaysBefore)) {
                 insuranceCount++;
             }
         }
@@ -243,6 +243,10 @@ public class AppWorkbenchServiceImpl implements AppWorkbenchService {
     }
 
     private boolean isMonthlyPaymentDueSoon(CarOrderInfo orderInfo, LocalDate today, int daysBefore) {
+        // 金融专员录入但尚未放款的方案会同步计划草稿；只有进入还款中才向 App 推送月供提醒。
+        if (orderInfo.getRepaymentStatus() != null && !"repaying".equals(orderInfo.getRepaymentStatus())) {
+            return false;
+        }
         LocalDate nextPaymentDate = orderInfo.getNextPaymentDate();
         if (nextPaymentDate == null) {
             return false;
@@ -256,9 +260,10 @@ public class AppWorkbenchServiceImpl implements AppWorkbenchService {
         return remainingKm != null && remainingKm <= kmBefore;
     }
 
-    private boolean isInsuranceDueSoon(CarOrderInfo orderInfo, int daysBefore) {
-        Integer expireDays = orderInfo.getInsuranceExpireDays();
-        return expireDays != null && expireDays <= daysBefore;
+    private boolean isInsuranceDueSoon(CarOrderInfo orderInfo, LocalDate today, int daysBefore) {
+        LocalDate expiryDate = orderInfo.getInsuranceExpireDate();
+        // 到期提醒按当前日期实时计算，不能依赖保单录入时写入的历史剩余天数。
+        return expiryDate != null && !expiryDate.isAfter(today.plusDays(daysBefore));
     }
 
     private List<AppWorkbenchVO.ReminderCardVO> buildReminderCards(ReminderContext context) {

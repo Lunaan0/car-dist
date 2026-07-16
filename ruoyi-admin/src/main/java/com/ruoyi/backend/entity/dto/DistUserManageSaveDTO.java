@@ -50,8 +50,6 @@ public class DistUserManageSaveDTO {
 
     private Long sysUserId;
 
-    private Long permissionRoleId;
-
     private String provinceName;
 
     private String cityName;

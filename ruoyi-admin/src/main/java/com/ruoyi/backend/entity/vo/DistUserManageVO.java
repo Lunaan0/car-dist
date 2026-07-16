@@ -46,23 +46,10 @@ public class DistUserManageVO {
 
     private String districtName;
 
-    private Integer permissionVersion;
-
-    private String permissionResetBy;
-
-    @JsonFormat(pattern = "yyyy-MM-dd HH:mm:ss")
-    private Date permissionResetTime;
-
     @JsonFormat(pattern = "yyyy-MM-dd HH:mm:ss")
     private Date lastTransferTime;
 
     private Long sysUserId;
-
-    private Long permissionRoleId;
-
-    private String permissionRoleName;
-
-    private String permissionRoleKey;
 
     private String remark;
 

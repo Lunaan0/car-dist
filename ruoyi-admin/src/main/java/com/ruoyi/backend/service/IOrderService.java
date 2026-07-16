@@ -4,7 +4,9 @@ import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.ruoyi.backend.entity.domain.CarOrder;
 import com.ruoyi.backend.entity.dto.CreateOrderDTO;
 import com.ruoyi.backend.entity.dto.OrderPageDTO;
+import com.ruoyi.backend.entity.dto.OrderPaymentConfirmDTO;
 import com.ruoyi.backend.entity.dto.OrderServiceFeeUpdateDTO;
+import com.ruoyi.backend.entity.dto.OrderDeliveryConfirmDTO;
 import com.ruoyi.backend.entity.vo.OrderDetailVo;
 import com.ruoyi.backend.entity.vo.OrderManagePageVo;
 
@@ -17,6 +19,8 @@ import com.ruoyi.backend.entity.vo.OrderManagePageVo;
 public interface IOrderService
 {
     CarOrder createOrder(CreateOrderDTO dto);
+
+    CarOrder createOrder(Long distUserId, CreateOrderDTO dto);
 
     IPage<OrderManagePageVo> listPage(OrderPageDTO pageDTO);
 
@@ -32,4 +36,10 @@ public interface IOrderService
     void claimOrder(Long id);
 
     void updateServiceFee(OrderServiceFeeUpdateDTO dto);
+
+    /** 确认购车款到账，并将订单推进为可交付状态。 */
+    void confirmPayment(OrderPaymentConfirmDTO dto);
+
+    /** 确认实车实际交付，并按订单快照启用质保。 */
+    void confirmDelivery(Long id, OrderDeliveryConfirmDTO dto);
 }

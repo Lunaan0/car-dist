@@ -1,5 +1,11 @@
 package com.ruoyi.backend.entity.dto;
 
+import jakarta.validation.constraints.Max;
+import jakarta.validation.constraints.Min;
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.PositiveOrZero;
+import jakarta.validation.constraints.Size;
 import lombok.Data;
 
 @Data
@@ -7,21 +13,45 @@ public class CarVariantAdminSaveDTO {
 
     private Long id;
 
+    @NotNull(message = "所属车型不能为空")
     private Long modelId;
 
+    @NotBlank(message = "版本名称不能为空")
+    @Size(max = 64, message = "版本名称不能超过64个字符")
     private String name;
 
+    @NotNull(message = "官方售价不能为空")
+    @PositiveOrZero(message = "官方售价不能小于0")
     private Long priceCents;
 
+    @NotNull(message = "续航里程不能为空")
+    @Min(value = 0, message = "续航里程不能小于0")
+    @Max(value = 32767, message = "续航里程不能超过32767公里")
     private Integer rangeKm;
 
+    @NotNull(message = "驱动形式不能为空")
     private Integer driveType;
 
+    @NotNull(message = "能源类型不能为空")
     private Integer energyType;
 
+    @NotNull(message = "座位数不能为空")
+    @Min(value = 1, message = "座位数不能小于1")
+    @Max(value = 127, message = "座位数不能超过127")
     private Integer seats;
 
     private String features;
 
     private Boolean isDefault;
+
+    @NotNull(message = "质保年限不能为空")
+    @Min(value = 0, message = "质保年限不能小于0")
+    @Max(value = 20, message = "质保年限不能超过20年")
+    private Integer warrantyYears;
+
+    @Size(max = 1000, message = "质保范围不能超过1000个字符")
+    private String warrantyScope;
+
+    @Size(max = 255, message = "版本备注不能超过255个字符")
+    private String remark;
 }

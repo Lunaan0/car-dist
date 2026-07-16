@@ -33,7 +33,8 @@ public class AppOrderController extends AppControllerSupport {
     @Operation(summary = "创建购车订单", description = "根据用户选择的车型配置、提车门店和金融方案创建购车订单，并锁定一台可售实车。")
     @PostMapping("/create")
     public AjaxResult create(@Validated @RequestBody CreateOrderDTO dto) {
-        CarOrder order = orderService.createOrder(dto);
+        Long distUserId = getRequiredDistUserId();
+        CarOrder order = orderService.createOrder(distUserId, dto);
         return AjaxResult.success(order);
     }
 
@@ -52,6 +53,21 @@ public class AppOrderController extends AppControllerSupport {
     public AjaxResult detail(@PathVariable Long orderId) {
         Long distUserId = getRequiredDistUserId();
         OrderDetailVo detail = orderService.getAppDetail(distUserId, orderId);
+        return AjaxResult.success(detail);
+    }
+
+    @Operation(summary = "查询订单流程", description = "返回当前 App 用户指定订单的流程节点、当前进度和流程日志")
+    @GetMapping("/{orderId}/flow")
+    public AjaxResult flow(@PathVariable Long orderId) {
+        Long distUserId = getRequiredDistUserId();
+        return AjaxResult.success(carOrderService.getAppOrderFlow(distUserId, orderId));
+    }
+
+    @Operation(summary = "查询当前贷款还款详情", description = "返回当前 App 用户最新一笔可用贷款订单的还款汇总、还款进度和最近记录。")
+    @GetMapping("/repayment-detail/current")
+    public AjaxResult getCurrentRepaymentDetail() {
+        Long distUserId = getRequiredDistUserId();
+        AppOrderRepaymentDetailVO detail = carOrderService.getCurrentRepaymentDetail(distUserId);
         return AjaxResult.success(detail);
     }
 

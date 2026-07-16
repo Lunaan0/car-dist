@@ -8,6 +8,7 @@ import com.ruoyi.backend.entity.dto.CommissionBusinessRuleDTO;
 import com.ruoyi.backend.entity.dto.CommissionLevelRateDTO;
 import com.ruoyi.backend.entity.dto.DeliveryRuleConfigDTO;
 import com.ruoyi.backend.entity.vo.DeliveryOwnerPreviewVO;
+import com.ruoyi.backend.entity.vo.OwnerReferralRewardRuleVO;
 import com.ruoyi.backend.service.IDeliveryRuleConfigService;
 import com.ruoyi.backend.service.IDistStoreService;
 import com.ruoyi.backend.service.IDistUserService;
@@ -52,6 +53,9 @@ public class DeliveryRuleConfigServiceImpl implements IDeliveryRuleConfigService
     private static final String SETTLEMENT_CYCLE_WEEKLY = "weekly";
     private static final String SETTLEMENT_CYCLE_DAILY = "daily";
     private static final String SETTLEMENT_CYCLE_MANUAL = "manual";
+    private static final long DEFAULT_REFERRAL_ORDER_REWARD_CENTS = 200000L;
+    private static final long DEFAULT_REFERRAL_DELIVERY_REWARD_CENTS = 300000L;
+    private static final long DEFAULT_REFERRAL_STORE_REWARD_CENTS = 1000000L;
     private static final Set<String> ALLOWED_SETTLEMENT_CYCLE = Set.of(
         SETTLEMENT_CYCLE_DAILY, SETTLEMENT_CYCLE_WEEKLY, SETTLEMENT_CYCLE_MONTHLY, SETTLEMENT_CYCLE_MANUAL
     );
@@ -83,11 +87,38 @@ public class DeliveryRuleConfigServiceImpl implements IDeliveryRuleConfigService
         config.setSettlementCycle(getStringConfig(SETTLEMENT_CYCLE_KEY, SETTLEMENT_CYCLE_MONTHLY));
         config.setWithdrawThresholdCents(getLongConfig(WITHDRAW_THRESHOLD_KEY, 10000L));
         config.setOwnerReferralEnabled(getBooleanConfig(OWNER_REFERRAL_ENABLED_KEY, false));
-        config.setReferralOrderRewardCents(getLongConfig(REFERRAL_ORDER_REWARD_KEY, 200000L));
-        config.setReferralDeliveryRewardCents(getLongConfig(REFERRAL_DELIVERY_REWARD_KEY, 300000L));
-        config.setReferralStoreRewardCents(getLongConfig(REFERRAL_STORE_REWARD_KEY, 1000000L));
+        config.setReferralOrderRewardCents(getLongConfig(REFERRAL_ORDER_REWARD_KEY, DEFAULT_REFERRAL_ORDER_REWARD_CENTS));
+        config.setReferralDeliveryRewardCents(getLongConfig(REFERRAL_DELIVERY_REWARD_KEY, DEFAULT_REFERRAL_DELIVERY_REWARD_CENTS));
+        config.setReferralStoreRewardCents(getLongConfig(REFERRAL_STORE_REWARD_KEY, DEFAULT_REFERRAL_STORE_REWARD_CENTS));
         config.setBusinessRules(loadBusinessRules());
         return config;
+    }
+
+    /**
+     * 对外展示的奖励金额和后台表单金额保持解耦：开关关闭时，后台保存值只作为草稿保留，
+     * App 首页、推广收益页以及其他前端读取奖励规则时统一返回既有默认金额。
+     */
+    @Override
+    public OwnerReferralRewardRuleVO getEffectiveOwnerReferralRewardRule() {
+        DeliveryRuleConfigDTO config = getConfig();
+        boolean configApplied = Boolean.TRUE.equals(config.getOwnerReferralEnabled());
+        long orderRewardCents = configApplied
+            ? safeCents(config.getReferralOrderRewardCents(), DEFAULT_REFERRAL_ORDER_REWARD_CENTS)
+            : DEFAULT_REFERRAL_ORDER_REWARD_CENTS;
+        long deliveryRewardCents = configApplied
+            ? safeCents(config.getReferralDeliveryRewardCents(), DEFAULT_REFERRAL_DELIVERY_REWARD_CENTS)
+            : DEFAULT_REFERRAL_DELIVERY_REWARD_CENTS;
+        long storeRewardCents = configApplied
+            ? safeCents(config.getReferralStoreRewardCents(), DEFAULT_REFERRAL_STORE_REWARD_CENTS)
+            : DEFAULT_REFERRAL_STORE_REWARD_CENTS;
+        return OwnerReferralRewardRuleVO.builder()
+            .ownerReferralEnabled(config.getOwnerReferralEnabled())
+            .configApplied(configApplied)
+            .referralOrderRewardCents(orderRewardCents)
+            .referralDeliveryRewardCents(deliveryRewardCents)
+            .referralSingleTotalRewardCents(orderRewardCents + deliveryRewardCents)
+            .referralStoreRewardCents(storeRewardCents)
+            .build();
     }
 
     /**
@@ -274,9 +305,9 @@ public class DeliveryRuleConfigServiceImpl implements IDeliveryRuleConfigService
         dto.setSettlementCycle(SETTLEMENT_CYCLE_MONTHLY);
         dto.setWithdrawThresholdCents(10000L);
         dto.setOwnerReferralEnabled(false);
-        dto.setReferralOrderRewardCents(200000L);
-        dto.setReferralDeliveryRewardCents(300000L);
-        dto.setReferralStoreRewardCents(1000000L);
+        dto.setReferralOrderRewardCents(DEFAULT_REFERRAL_ORDER_REWARD_CENTS);
+        dto.setReferralDeliveryRewardCents(DEFAULT_REFERRAL_DELIVERY_REWARD_CENTS);
+        dto.setReferralStoreRewardCents(DEFAULT_REFERRAL_STORE_REWARD_CENTS);
         dto.setBusinessRules(loadDefaultBusinessRules());
         return dto;
     }
@@ -348,6 +379,10 @@ public class DeliveryRuleConfigServiceImpl implements IDeliveryRuleConfigService
         } catch (NumberFormatException ex) {
             return defaultValue;
         }
+    }
+
+    private long safeCents(Long value, long defaultValue) {
+        return value != null && value >= 0 ? value : defaultValue;
     }
 
     private String getStringConfig(String key, String defaultValue) {

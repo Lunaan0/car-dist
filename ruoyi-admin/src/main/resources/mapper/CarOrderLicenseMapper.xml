@@ -7,11 +7,11 @@
         COALESCE(customer.real_name, customer.username) AS customer_name,
         customer.phone AS customer_phone, store.store_name,
         license.vehicle_id, license.vin, license.license_status, license.material_status,
-        license.material_remark, license.material_urls, license.handler_sys_user_id,
+        license.material_remark, license.handler_sys_user_id,
         handler.nick_name AS handler_name, license.expected_finish_time, license.completed_time,
-        license.acceptance_no, license.acceptance_voucher_url, license.selection_mode,
+        license.acceptance_no, license.acceptance_voucher_object_key, license.selection_mode,
         license.selection_time, license.plate_no, license.driving_license_no,
-        license.driving_license_url, license.registration_archive_urls, license.archive_time,
+        license.driving_license_object_key, license.registration_archive_object_key, license.archive_time,
         license.create_time
     </sql>
 
@@ -54,5 +54,6 @@
                SUM(CASE WHEN license_status = 'COMPLETED' THEN 1 ELSE 0 END) AS completed_count,
                SUM(CASE WHEN completed_time IS NULL AND expected_finish_time IS NOT NULL AND expected_finish_time &lt; NOW() THEN 1 ELSE 0 END) AS overdue_count
         FROM car_order_license
+        <where><if test="handlerSysUserId != null">handler_sys_user_id = #{handlerSysUserId}</if></where>
     </select>
 </mapper>

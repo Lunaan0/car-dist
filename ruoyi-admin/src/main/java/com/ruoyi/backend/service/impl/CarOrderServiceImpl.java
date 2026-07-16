@@ -2,22 +2,26 @@ package com.ruoyi.backend.service.impl;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
+import com.ruoyi.backend.entity.domain.CarModel;
 import com.ruoyi.backend.entity.domain.CarOrder;
 import com.ruoyi.backend.entity.domain.CarOrderInfo;
 import com.ruoyi.backend.entity.domain.CarOrderRepaymentRecord;
+import com.ruoyi.backend.entity.domain.CarVariant;
 import com.ruoyi.backend.entity.vo.AppOrderRepaymentDetailVO;
+import com.ruoyi.backend.entity.domain.CarOrderFlowLog;
+import com.ruoyi.backend.entity.vo.AppOrderFlowVO;
+import com.ruoyi.backend.enums.PaymentType;
+import com.ruoyi.backend.mapper.CarModelMapper;
 import com.ruoyi.backend.mapper.CarOrderInfoMapper;
 import com.ruoyi.backend.mapper.CarOrderRepaymentRecordMapper;
+import com.ruoyi.backend.mapper.CarOrderFlowLogMapper;
+import com.ruoyi.backend.mapper.CarVariantMapper;
 import com.ruoyi.backend.mapper.DistOrderMapper;
 import com.ruoyi.backend.service.ICarOrderService;
 import com.ruoyi.common.exception.ServiceException;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 
-import java.math.BigDecimal;
-import java.math.RoundingMode;
-import java.text.DecimalFormat;
-import java.time.LocalDate;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
@@ -46,6 +50,62 @@ public class CarOrderServiceImpl extends ServiceImpl<DistOrderMapper, CarOrder> 
 
     private final CarOrderInfoMapper carOrderInfoMapper;
     private final CarOrderRepaymentRecordMapper carOrderRepaymentRecordMapper;
+    private final CarOrderFlowLogMapper carOrderFlowLogMapper;
+    private final CarVariantMapper carVariantMapper;
+    private final CarModelMapper carModelMapper;
+
+    @Override
+    public AppOrderFlowVO getAppOrderFlow(Long distUserId, Long orderId) {
+        if (distUserId == null) {
+            throw new ServiceException("用户未登录");
+        }
+        CarOrder order = getById(orderId);
+        if (order == null) {
+            throw new ServiceException("订单不存在");
+        }
+        if (!isCurrentUserOrder(order, distUserId)) {
+            throw new ServiceException("无权查看该订单");
+        }
+
+        CarOrderInfo info = getOrderInfo(orderId);
+        CarVariant variant = info != null && info.getVariantId() != null
+            ? carVariantMapper.selectById(info.getVariantId()) : null;
+        CarModel model = variant != null && variant.getModelId() != null
+            ? carModelMapper.selectById(variant.getModelId()) : null;
+        List<CarOrderFlowLog> logs = carOrderFlowLogMapper.selectList(
+            new LambdaQueryWrapper<CarOrderFlowLog>()
+                .eq(CarOrderFlowLog::getOrderId, orderId)
+                .orderByAsc(CarOrderFlowLog::getStepCode)
+                .orderByAsc(CarOrderFlowLog::getId)
+        );
+
+        return AppOrderFlowVO.builder()
+            .orderId(order.getId())
+            .orderNo(order.getOrderNo())
+            .modelName(model != null ? model.getName() : null)
+            .variantName(variant != null ? variant.getName() : null)
+            .currentStep(info != null && info.getCurrentStep() != null ? info.getCurrentStep().getCode() : null)
+            .estimatedFinishDays(info != null ? info.getEstimatedFinishDays() : null)
+            .followerName(info != null ? info.getFollowerName() : null)
+            .orderStatus(order.getOrderStatus() != null ? order.getOrderStatus().getCode() : null)
+            .flowLogs(logs.stream().map(this::toFlowLogRaw).collect(Collectors.toList()))
+            .build();
+    }
+
+    private AppOrderFlowVO.FlowLogRawVO toFlowLogRaw(CarOrderFlowLog log) {
+        return AppOrderFlowVO.FlowLogRawVO.builder()
+            .id(log.getId())
+            .orderId(log.getOrderId())
+            .stepCode(log.getStepCode() != null ? log.getStepCode().getCode() : null)
+            .stepDesc(log.getStepDesc())
+            .stepStatus(log.getStepStatus() != null ? log.getStepStatus().getCode() : null)
+            .completedTime(log.getCompletedTime())
+            .operatorId(log.getOperatorId())
+            .operatorName(log.getOperatorName())
+            .remark(log.getRemark())
+            .createTime(log.getCreateTime())
+            .build();
+    }
 
     /**
      * 组装 App 端还款明细，并在进入数据聚合前完成身份、订单归属及贷款类型校验。
@@ -66,17 +126,49 @@ public class CarOrderServiceImpl extends ServiceImpl<DistOrderMapper, CarOrder> 
         if (!isCurrentUserOrder(order, distUserId)) {
             throw new ServiceException("\u65e0\u6743\u67e5\u770b\u8be5\u8ba2\u5355");
         }
-        if (!PAYMENT_TYPE_LOAN.equals(order.getPaymentType())) {
+        String paymentType = order.getPaymentType() != null ? order.getPaymentType().getValue() : null;
+        if (!PAYMENT_TYPE_LOAN.equals(paymentType)) {
             throw new ServiceException("\u8be5\u8ba2\u5355\u4e0d\u662f\u8d37\u6b3e\u8ba2\u5355\uff0c\u65e0\u6708\u4f9b\u660e\u7ec6");
         }
 
-        CarOrderInfo info = carOrderInfoMapper.selectOne(new LambdaQueryWrapper<CarOrderInfo>()
-            .eq(CarOrderInfo::getOrderId, orderId)
-            .last("limit 1"));
+        CarOrderInfo info = getOrderInfo(orderId);
         if (info == null) {
             throw new ServiceException("\u8ba2\u5355\u8d37\u6b3e\u4fe1\u606f\u4e0d\u5b58\u5728");
         }
 
+        return buildRepaymentDetail(order, info);
+    }
+
+    /**
+     * 默认月供入口只返回“可用于展示月供明细”的贷款订单。
+     *
+     * <p>用户最近一笔订单可能是全款订单，或者是历史测试数据导致缺少贷款快照；
+     * 服务端在这里统一过滤，避免前端为了找可用订单而多次试错请求。</p>
+     */
+    @Override
+    public AppOrderRepaymentDetailVO getCurrentRepaymentDetail(Long distUserId) {
+        if (distUserId == null) {
+            throw new ServiceException("\u7528\u6237\u672a\u767b\u5f55");
+        }
+        List<CarOrder> loanOrders = list(new LambdaQueryWrapper<CarOrder>()
+            .and(wrapper -> wrapper
+                .eq(CarOrder::getCustomerUserId, distUserId)
+                .or()
+                .eq(CarOrder::getUserId, distUserId))
+            .eq(CarOrder::getPaymentType, PaymentType.LOAN)
+            .orderByDesc(CarOrder::getId)
+            .last("limit 20"));
+        for (CarOrder order : loanOrders) {
+            CarOrderInfo info = getOrderInfo(order.getId());
+            if (info != null) {
+                return buildRepaymentDetail(order, info);
+            }
+        }
+        throw new ServiceException("\u6682\u65e0\u8d37\u6b3e\u8ba2\u5355\u6708\u4f9b\u660e\u7ec6");
+    }
+
+    private AppOrderRepaymentDetailVO buildRepaymentDetail(CarOrder order, CarOrderInfo info) {
+        Long orderId = order.getId();
         List<CarOrderRepaymentRecord> records = listRepaymentRecords(orderId);
         int totalPeriods = safeInt(info.getLoanYears()) * 12;
         int paidPeriods = resolvePaidPeriods(info, records);
@@ -86,26 +178,35 @@ public class CarOrderServiceImpl extends ServiceImpl<DistOrderMapper, CarOrder> 
         long remainingPrincipalCents = resolveRemainingPrincipal(info, loanAmountCents, monthlyPaymentCents, paidPeriods);
         long totalDiscountCents = records.stream().mapToLong(record -> safeLong(record.getDiscountCents())).sum();
         int discountedPeriods = (int) records.stream().filter(record -> safeLong(record.getDiscountCents()) > 0).count();
+        CarVariant variant = info.getVariantId() != null ? carVariantMapper.selectById(info.getVariantId()) : null;
+        CarModel model = variant != null && variant.getModelId() != null ? carModelMapper.selectById(variant.getModelId()) : null;
+        String paymentType = order.getPaymentType() != null ? order.getPaymentType().getValue() : null;
+        String repaymentStatus = resolveRepaymentStatus(info, remainingPeriods);
 
         return AppOrderRepaymentDetailVO.builder()
             .orderId(order.getId())
             .orderNo(order.getOrderNo())
+            .modelName(model != null ? model.getName() : null)
+            .variantName(variant != null ? variant.getName() : null)
+            .paymentType(paymentType)
             .repaymentBank(info.getRepaymentBank())
             .loanAmountCents(loanAmountCents)
-            .loanAmountText(formatCurrency(loanAmountCents))
             .monthlyPaymentCents(monthlyPaymentCents)
-            .monthlyPaymentText(formatCurrency(monthlyPaymentCents))
             .totalPeriods(totalPeriods)
             .paidPeriods(paidPeriods)
             .remainingPeriods(remainingPeriods)
             .remainingPrincipalCents(remainingPrincipalCents)
-            .remainingPrincipalText(formatCurrency(remainingPrincipalCents))
-            .repaymentStatus(resolveRepaymentStatus(info, remainingPeriods))
-            .repaymentStatusText(resolveRepaymentStatusText(resolveRepaymentStatus(info, remainingPeriods)))
+            .repaymentStatus(repaymentStatus)
             .discountSummary(buildDiscountSummary(totalDiscountCents, discountedPeriods))
             .progressList(buildProgressList(totalPeriods, records))
             .recentRecords(buildRecentRecords(records))
             .build();
+    }
+
+    private CarOrderInfo getOrderInfo(Long orderId) {
+        return carOrderInfoMapper.selectOne(new LambdaQueryWrapper<CarOrderInfo>()
+            .eq(CarOrderInfo::getOrderId, orderId)
+            .last("limit 1"));
     }
 
     /**
@@ -150,9 +251,7 @@ public class CarOrderServiceImpl extends ServiceImpl<DistOrderMapper, CarOrder> 
     private AppOrderRepaymentDetailVO.DiscountSummaryVO buildDiscountSummary(long totalDiscountCents, int discountedPeriods) {
         return AppOrderRepaymentDetailVO.DiscountSummaryVO.builder()
             .totalDiscountCents(totalDiscountCents)
-            .totalDiscountText(formatCurrency(totalDiscountCents))
             .discountedPeriods(discountedPeriods)
-            .tipText(null)
             .build();
     }
 
@@ -169,7 +268,6 @@ public class CarOrderServiceImpl extends ServiceImpl<DistOrderMapper, CarOrder> 
                 return AppOrderRepaymentDetailVO.ProgressItemVO.builder()
                     .periodNo(periodNo)
                     .status(status)
-                    .statusText(resolvePeriodStatusText(status))
                     .discounted(discountCents > 0)
                     .build();
             })
@@ -185,14 +283,10 @@ public class CarOrderServiceImpl extends ServiceImpl<DistOrderMapper, CarOrder> 
                 return AppOrderRepaymentDetailVO.RecentRecordVO.builder()
                     .periodNo(record.getPeriodNo())
                     .dueDate(record.getDueDate())
-                    .dueDateText(formatDate(record.getDueDate()))
                     .dueAmountCents(dueAmountCents)
-                    .dueAmountText(formatCurrency(dueAmountCents))
                     .discountCents(discountCents)
-                    .discountText(formatCurrency(discountCents))
                     .paidTime(record.getPaidTime())
                     .status(record.getStatus())
-                    .statusText(resolveRecentStatusText(record.getStatus(), discountCents))
                     .build();
             })
             .collect(Collectors.toList());
@@ -203,57 +297,6 @@ public class CarOrderServiceImpl extends ServiceImpl<DistOrderMapper, CarOrder> 
             return info.getRepaymentStatus();
         }
         return remainingPeriods <= 0 ? "settled" : "repaying";
-    }
-
-    private String resolveRepaymentStatusText(String status) {
-        if ("settled".equals(status)) {
-            return "\u5df2\u7ed3\u6e05";
-        }
-        if (STATUS_OVERDUE.equals(status)) {
-            return "\u5df2\u903e\u671f";
-        }
-        return "\u8fd8\u6b3e\u4e2d";
-    }
-
-    private String resolvePeriodStatusText(String status) {
-        if (STATUS_PAID.equals(status)) {
-            return "\u5df2\u8fd8\u6b3e";
-        }
-        if (STATUS_OVERDUE.equals(status)) {
-            return "\u5df2\u903e\u671f";
-        }
-        return "\u5f85\u8fd8\u6b3e";
-    }
-
-    private String resolveRecentStatusText(String status, long discountCents) {
-        if (discountCents > 0 && STATUS_PAID.equals(status)) {
-            return "\u8f6c\u4ecb\u7ecd\u5956\u52b1\u62b5\u6263";
-        }
-        if (discountCents > 0 && STATUS_UNPAID.equals(status)) {
-            return "\u5f85\u62b5\u6263";
-        }
-        if (STATUS_PAID.equals(status)) {
-            return "\u94f6\u884c\u81ea\u52a8\u6263\u6b3e";
-        }
-        if (STATUS_OVERDUE.equals(status)) {
-            return "\u5df2\u903e\u671f";
-        }
-        return "\u5f85\u8fd8\u6b3e";
-    }
-
-    private String formatCurrency(long cents) {
-        BigDecimal yuan = BigDecimal.valueOf(cents)
-            .divide(BigDecimal.valueOf(100), 2, RoundingMode.HALF_UP)
-            .stripTrailingZeros();
-        DecimalFormat format = new DecimalFormat("#,##0.##");
-        return "\u00a5" + format.format(yuan);
-    }
-
-    private String formatDate(LocalDate date) {
-        if (date == null) {
-            return "";
-        }
-        return date.getYear() + "\u5e74" + date.getMonthValue() + "\u6708" + date.getDayOfMonth() + "\u65e5";
     }
 
     private long safeLong(Long value) {

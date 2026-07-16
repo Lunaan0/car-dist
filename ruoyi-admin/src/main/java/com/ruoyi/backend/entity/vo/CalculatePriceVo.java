@@ -13,6 +13,15 @@ public class CalculatePriceVo {
     @Schema(description = "车价，单位分", example = "18980000")
     private Long carPriceCents;
 
+    @Schema(description = "所选销售套餐ID，不选择套餐时为空")
+    private Long packageId;
+
+    @Schema(description = "所选销售套餐名称，不选择套餐时为空")
+    private String packageName;
+
+    @Schema(description = "套餐对裸车价的调整，单位分；正数加价、负数优惠")
+    private Long packageAdjustmentCents;
+
     @Schema(description = "首付比例，单位百分比", example = "20")
     private Integer downPaymentRatio;
 

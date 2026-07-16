@@ -1,0 +1,28 @@
+package com.ruoyi.backend.controller.app;
+
+import com.ruoyi.backend.service.ServiceTechnicianDispatchService;
+import com.ruoyi.backend.utils.AppControllerSupport;
+import com.ruoyi.common.core.domain.AjaxResult;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.tags.Tag;
+import lombok.RequiredArgsConstructor;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
+
+/** 技师对后台指派订单作出接单确认，不能绕过审核状态直接接单。 */
+@Tag(name = "AppTechnicianOrder", description = "App 技师接单接口")
+@RestController
+@RequestMapping("/app/technician/orders")
+@RequiredArgsConstructor
+public class AppTechnicianOrderController extends AppControllerSupport {
+    private final ServiceTechnicianDispatchService dispatchService;
+
+    @Operation(summary = "确认接单", description = "仅审核通过且被明确指派的技师可确认对应维保或道路救援订单。")
+    @PostMapping("/{orderType}/{orderId}/accept")
+    public AjaxResult accept(@PathVariable String orderType, @PathVariable Long orderId) {
+        dispatchService.accept(getRequiredDistUserId(), orderType, orderId);
+        return AjaxResult.success();
+    }
+}

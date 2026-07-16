@@ -6,11 +6,15 @@ import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.ruoyi.backend.entity.domain.CarOrder;
 import com.ruoyi.backend.entity.domain.CarOrderInfo;
 import com.ruoyi.backend.entity.domain.CarVehicle;
+import com.ruoyi.backend.entity.domain.CarVariant;
+import com.ruoyi.backend.entity.domain.CarSalePackage;
 import com.ruoyi.backend.entity.domain.DistUser;
 import com.ruoyi.backend.entity.dto.CalculatePriceDto;
 import com.ruoyi.backend.entity.dto.CreateOrderDTO;
 import com.ruoyi.backend.entity.dto.OrderPageDTO;
+import com.ruoyi.backend.entity.dto.OrderPaymentConfirmDTO;
 import com.ruoyi.backend.entity.dto.OrderServiceFeeUpdateDTO;
+import com.ruoyi.backend.entity.dto.OrderDeliveryConfirmDTO;
 import com.ruoyi.backend.entity.vo.CalculatePriceVo;
 import com.ruoyi.backend.entity.vo.DeliveryOwnerPreviewVO;
 import com.ruoyi.backend.entity.vo.OrderDetailVo;
@@ -22,6 +26,7 @@ import com.ruoyi.backend.enums.PaymentType;
 import com.ruoyi.backend.enums.SettlementStatus;
 import com.ruoyi.backend.mapper.CarOrderInfoMapper;
 import com.ruoyi.backend.mapper.CarVehicleMapper;
+import com.ruoyi.backend.mapper.CarVariantMapper;
 import com.ruoyi.backend.mapper.DistOrderMapper;
 import com.ruoyi.backend.service.DistAccessScopeService;
 import com.ruoyi.backend.service.DepartmentTaskScopePolicy;
@@ -29,6 +34,7 @@ import com.ruoyi.backend.service.IDeliveryRuleConfigService;
 import com.ruoyi.backend.service.IDistAgentSnapshotService;
 import com.ruoyi.backend.service.IDistUserService;
 import com.ruoyi.backend.service.IOrderService;
+import com.ruoyi.backend.service.ICarSalePackageService;
 import com.ruoyi.backend.service.PriceCalculateService;
 import com.ruoyi.common.exception.ServiceException;
 import com.ruoyi.common.utils.SecurityUtils;
@@ -40,6 +46,7 @@ import org.springframework.util.StringUtils;
 
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.util.Collections;
 import java.util.List;
@@ -56,7 +63,9 @@ public class OrderServiceImpl implements IOrderService
     private final DistOrderMapper distOrderMapper;
     private final CarOrderInfoMapper carOrderInfoMapper;
     private final CarVehicleMapper carVehicleMapper;
+    private final CarVariantMapper carVariantMapper;
     private final PriceCalculateService priceCalculateService;
+    private final ICarSalePackageService carSalePackageService;
     private final IDistUserService distUserService;
     private final IDistAgentSnapshotService distAgentSnapshotService;
     private final IDeliveryRuleConfigService deliveryRuleConfigService;
@@ -66,12 +75,17 @@ public class OrderServiceImpl implements IOrderService
     @Transactional
     public CarOrder createOrder(CreateOrderDTO dto)
     {
-//        Long distUserId = App 端 SecurityContext.getDistUserId();
-//        if (distUserId == null) {
-//            throw new ServiceException("当前用户未登录");
-//        }
-        // TODO 这里还没有对接前端登录态，先沿用测试用户
-        Long distUserId = 7L;
+        // 后台旧入口暂未提供购车客户选择，继续沿用原有测试用户，避免影响管理端现有调用。
+        return createOrder(7L, dto);
+    }
+
+    @Override
+    @Transactional
+    public CarOrder createOrder(Long distUserId, CreateOrderDTO dto)
+    {
+        if (distUserId == null) {
+            throw new ServiceException("当前用户未登录");
+        }
         DistUser currentUser = distUserService.getById(distUserId);
         if (currentUser == null) {
             throw new ServiceException("当前用户不存在");
@@ -103,13 +117,26 @@ public class OrderServiceImpl implements IOrderService
         }
 
         CarVehicle lockedVehicle = lockAvailableVehicle(dto, order.getId());
+        CarVariant selectedVariant = carVariantMapper.selectById(dto.getVariantId());
+        if (selectedVariant == null) {
+            throw new ServiceException("所选车型配置不存在");
+        }
+        CarSalePackage selectedPackage = dto.getPackageId() == null ? null
+            : carSalePackageService.getAvailablePackage(dto.getPackageId(), dto.getVariantId());
 
         CarOrderInfo info = new CarOrderInfo();
         info.setOrderId(order.getId());
         info.setVariantId(dto.getVariantId());
+        info.setPackageId(selectedPackage == null ? null : selectedPackage.getId());
+        info.setPackageName(selectedPackage == null ? null : selectedPackage.getPackageName());
+        info.setPackageAdjustmentCents(selectedPackage == null ? 0L : selectedPackage.getPriceAdjustmentCents());
+        info.setPackageContent(selectedPackage == null ? null : selectedPackage.getPackageContent());
         info.setVehicleId(lockedVehicle.getId());
         info.setVin(lockedVehicle.getVin());
         info.setVehicleColor(lockedVehicle.getVehicleColor());
+        // 质保规则在下单时固化到订单车辆档案，避免后续车型配置调整影响已售车辆。
+        info.setWarrantyYears(selectedVariant.getWarrantyYears());
+        info.setWarrantyScope(selectedVariant.getWarrantyScope());
         info.setDownPaymentRatio(priceVo.getDownPaymentRatio());
         info.setLoanYears(priceVo.getLoanYears());
         info.setCarPriceCents(priceVo.getCarPriceCents());
@@ -257,6 +284,93 @@ public class OrderServiceImpl implements IOrderService
         }
     }
 
+    /**
+     * 确认车辆实际交付，并在同一事务中启用订单质保。
+     *
+     * <p>质保不能以订单创建日或付款日替代交付日。本方法同时更新订单、实车和订单
+     * 车辆快照，保证 VIN 对应车辆的交付状态与质保起算日期一致。</p>
+     */
+    @Override
+    @Transactional
+    public void confirmPayment(OrderPaymentConfirmDTO dto) {
+        CarOrder order = distOrderMapper.selectById(dto.getId());
+        if (order == null) {
+            throw new ServiceException("订单不存在");
+        }
+        assertOrderAccessible(order);
+        assertCurrentHandler(order);
+        if (order.getDeliveredTime() != null || CarOrderStatus.CANCELED.equals(order.getOrderStatus())) {
+            throw new ServiceException("当前订单不能确认收款");
+        }
+        if (order.getOrderPaidTime() != null) {
+            throw new ServiceException("订单已确认收款，不能重复操作");
+        }
+        LocalDateTime paidTime = dto.getPaidTime() == null ? LocalDateTime.now() : dto.getPaidTime();
+        if (paidTime.isAfter(LocalDateTime.now()) || (order.getCreateTime() != null
+            && paidTime.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli() < order.getCreateTime().getTime())) {
+            throw new ServiceException("收款时间必须在订单创建后且不能晚于当前时间");
+        }
+        order.setOrderPaidTime(paidTime);
+        order.setOrderStatus(CarOrderStatus.PROCESSING);
+        order.setUpdateBy(SecurityUtils.getUsername());
+        if (distOrderMapper.updateById(order) != 1) {
+            throw new ServiceException("确认订单收款失败");
+        }
+    }
+
+    @Override
+    @Transactional
+    public void confirmDelivery(Long id, OrderDeliveryConfirmDTO dto) {
+        CarOrder order = distOrderMapper.selectById(id);
+        if (order == null) {
+            throw new ServiceException("订单不存在");
+        }
+        assertOrderAccessible(order);
+        assertCurrentHandler(order);
+        if (order.getDeliveredTime() != null) {
+            throw new ServiceException("订单已确认交付，不能重复操作");
+        }
+        if (order.getOrderPaidTime() == null || !CarOrderStatus.PROCESSING.equals(order.getOrderStatus())) {
+            throw new ServiceException("订单须先确认收款并处于处理中，才能确认交付");
+        }
+
+        CarOrderInfo info = carOrderInfoMapper.selectById(id);
+        if (info == null || info.getVehicleId() == null) {
+            throw new ServiceException("订单尚未关联实车，不能确认交付");
+        }
+        CarVehicle vehicle = carVehicleMapper.selectById(info.getVehicleId());
+        if (vehicle == null || !Objects.equals(vehicle.getLockedOrderId(), order.getId())
+            || vehicle.getInventoryStatus() != CarVehicleInventoryStatus.LOCKED) {
+            throw new ServiceException("订单关联实车状态异常，不能确认交付");
+        }
+
+        LocalDateTime deliveredTime = dto.getDeliveredTime();
+        if (deliveredTime.isAfter(LocalDateTime.now()) || deliveredTime.isBefore(order.getOrderPaidTime())) {
+            throw new ServiceException("实际交付时间必须在收款时间之后且不能晚于当前时间");
+        }
+        LocalDate warrantyStartDate = deliveredTime.toLocalDate();
+        order.setDeliveredTime(deliveredTime);
+        order.setOrderStatus(CarOrderStatus.COMPLETED);
+        order.setUpdateBy(SecurityUtils.getUsername());
+        if (distOrderMapper.updateById(order) != 1) {
+            throw new ServiceException("确认订单交付失败");
+        }
+
+        vehicle.setInventoryStatus(CarVehicleInventoryStatus.DELIVERED);
+        vehicle.setDeliveredTime(deliveredTime);
+        vehicle.setUpdateBy(SecurityUtils.getUsername());
+        if (carVehicleMapper.updateById(vehicle) != 1) {
+            throw new ServiceException("更新实车交付状态失败");
+        }
+
+        info.setWarrantyStartDate(warrantyStartDate);
+        info.setWarrantyEndDate(info.getWarrantyYears() != null && info.getWarrantyYears() > 0
+            ? warrantyStartDate.plusYears(info.getWarrantyYears()) : null);
+        if (carOrderInfoMapper.updateById(info) != 1) {
+            throw new ServiceException("写入订单质保信息失败");
+        }
+    }
+
     private String resolvePaymentType(CreateOrderDTO dto) {
         if (StringUtils.hasText(dto.getPaymentType())) {
             String paymentType = dto.getPaymentType().trim().toLowerCase();
@@ -315,11 +429,12 @@ public class OrderServiceImpl implements IOrderService
 
     private CalculatePriceVo buildPriceVo(CreateOrderDTO dto, String paymentType) {
         if (PAYMENT_TYPE_FULL.equals(paymentType)) {
-            return priceCalculateService.calculateFullPayment(dto.getVariantId());
+            return priceCalculateService.calculateFullPayment(dto.getVariantId(), dto.getPackageId());
         }
 
         CalculatePriceDto priceDto = new CalculatePriceDto();
         priceDto.setVariantId(dto.getVariantId());
+        priceDto.setPackageId(dto.getPackageId());
         priceDto.setDownPaymentRatio(dto.getDownPaymentRatio());
         priceDto.setLoanYears(dto.getLoanYears());
         return priceCalculateService.calculate(priceDto);
@@ -385,6 +500,16 @@ public class OrderServiceImpl implements IOrderService
         record.setCurrentDeliveryOwnerType(preview.getOwnerType());
         record.setCurrentDeliveryOwnerName(preview.getOwnerName());
         record.setCurrentDeliveryOwnerRemark(preview.getOwnerRemark());
+    }
+
+    /**
+     * 收款和交付会改变订单与质保事实，只允许已经领取该订单的实际经办人执行。
+     * 数据范围用于读取和分派，不足以代表具备确认业务事实的操作资格。
+     */
+    private void assertCurrentHandler(CarOrder order) {
+        if (order.getHandlerSysUserId() == null || !Objects.equals(order.getHandlerSysUserId(), SecurityUtils.getUserId())) {
+            throw new ServiceException("请先领取订单，仅订单经办人可确认收款或交付");
+        }
     }
 
     private void assertOrderAccessible(CarOrder order) {

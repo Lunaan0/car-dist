@@ -10,8 +10,9 @@ import java.util.Date;
 /**
  * App 端个人身份展示规则。
  *
- * <p>该类是纯计算逻辑，供接口和单元测试共用：只有姓名与合法的 18 位身份证同时存在
- * 才视为已绑定。身份证第 17 位（下标 16）奇数为男性、偶数为女性。</p>
+ * <p>该类是纯计算逻辑，供接口和单元测试共用。资料查询以数据库是否已保存姓名和身份证号为准，
+ * 暂不重复校验姓名内容、身份证格式或校验位，以兼容已有历史资料；身份证第 17 位（下标 16）
+ * 为数字时，奇数显示先生、偶数显示女士。</p>
  */
 public final class AppIdentityProfileSupport {
 
@@ -22,24 +23,39 @@ public final class AppIdentityProfileSupport {
     private AppIdentityProfileSupport() {
     }
 
-    public static AppUserProfileVO buildProfile(DistUser user) {
+    public static AppUserProfileVO buildProfile(DistUser user, String storeName, String parentName) {
         boolean identityBound = isIdentityBound(user.getRealName(), user.getIdCardNo());
         String maskedName = identityBound ? maskName(user.getRealName()) : UNBOUND_MASKED_NAME;
         return AppUserProfileVO.builder()
+            // 原始字段
+            .realNameRaw(user.getRealName())
+            .idCardNoRaw(user.getIdCardNo())
+            .phoneRaw(user.getPhone())
+            .emailRaw(user.getEmail())
+            .username(user.getUsername())
+            .avatar(user.getAvatar())
+            .roleType(user.getRoleType() != null ? user.getRoleType().getCode() : null)
+            .promotionCode(user.getPromotionCode())
+            .level(user.getLevel() != null ? user.getLevel().getCode() : null)
+            .registeredAt(formatRegisteredAt(user.getCreateTime()))
+            .storeName(storeName)
+            .provinceName(user.getProvinceName())
+            .cityName(user.getCityName())
+            .districtName(user.getDistrictName())
+            .parentName(parentName)
+            // 脱敏展示字段
             .displayName(identityBound ? maskedName + resolveTitle(user.getIdCardNo()) : UNBOUND_MASKED_NAME)
             .realName(maskedName)
             .identityBound(identityBound)
             .maskedIdCardNo(identityBound ? maskIdCardNo(user.getIdCardNo()) : "")
-            .phone(StringUtils.hide(user.getPhone(), 3, 7))
+            .phone(maskPhone(user.getPhone()))
             .maskedEmail(maskEmail(user.getEmail()))
-            .registeredAt(formatRegisteredAt(user.getCreateTime()))
-            .avatar(user.getAvatar())
-            .username(user.getUsername())
             .build();
     }
 
     public static boolean isIdentityBound(String realName, String idCardNo) {
-        return StringUtils.isNotEmpty(realName) && isValidIdCardNo(idCardNo);
+        // 已保存的历史资料可能未经过当前接口的身份证校验位规则，查询时不能将其错误降级为未绑定。
+        return hasText(realName) && hasText(idCardNo);
     }
 
     public static boolean isValidIdCardNo(String idCardNo) {
@@ -55,14 +71,15 @@ public final class AppIdentityProfileSupport {
     }
 
     public static String resolveTitle(String idCardNo) {
-        if (!isValidIdCardNo(idCardNo)) {
+        if (idCardNo == null || idCardNo.length() <= 16 || !Character.isDigit(idCardNo.charAt(16))) {
             return "";
         }
         int genderSequence = Character.digit(idCardNo.charAt(16), 10);
         return genderSequence % 2 == 0 ? "女士" : "先生";
     }
 
-    private static String maskName(String realName) {
+    /** 姓名仅保留首字符，供所有 App 接口复用同一脱敏口径。 */
+    public static String maskName(String realName) {
         String normalizedName = realName.trim();
         if (normalizedName.length() <= 1) {
             return normalizedName + "**";
@@ -70,14 +87,26 @@ public final class AppIdentityProfileSupport {
         return normalizedName.substring(0, 1) + "**";
     }
 
-    private static String maskIdCardNo(String idCardNo) {
+    /** 身份证号保留前六位和后四位，中间统一隐藏。 */
+    public static String maskIdCardNo(String idCardNo) {
+        // 非标准长度的历史值仍需可查询，但不能按 18 位规则截取，以免接口因脏数据抛出下标异常。
+        if (idCardNo.length() < 15) {
+            return "***";
+        }
         return idCardNo.substring(0, 6) + "********" + idCardNo.substring(14).toUpperCase();
     }
 
-    /**
-     * 邮箱只保留本地部分首字符和完整域名，既便于用户确认绑定账号，也避免泄露完整邮箱。
-     */
-    private static String maskEmail(String email) {
+    private static boolean hasText(String value) {
+        return StringUtils.isNotEmpty(value) && StringUtils.isNotEmpty(value.trim());
+    }
+
+    /** 手机号保留前三位和后四位。 */
+    public static String maskPhone(String phone) {
+        return StringUtils.hide(phone, 3, 7);
+    }
+
+    /** 邮箱仅保留本地部分首字符和完整域名。 */
+    public static String maskEmail(String email) {
         if (StringUtils.isEmpty(email)) {
             return "";
         }

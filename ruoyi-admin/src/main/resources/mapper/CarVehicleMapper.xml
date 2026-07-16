@@ -57,4 +57,45 @@
         LIMIT 1
         FOR UPDATE
     </select>
+
+    <sql id="adminVehicleColumns">
+        SELECT v.id,
+               v.variant_id,
+               m.code AS model_code,
+               m.name AS model_name,
+               cv.name AS variant_name,
+               v.vin,
+               v.vehicle_color,
+               v.store_id,
+               s.store_name,
+               v.inventory_status,
+               v.locked_order_id,
+               v.production_date,
+               v.arrival_time,
+               v.locked_time,
+               v.sold_time,
+               v.delivered_time,
+               v.remark
+        FROM car_vehicle v
+        INNER JOIN car_variant cv ON cv.id = v.variant_id
+        INNER JOIN car_model m ON m.id = cv.model_id
+        LEFT JOIN dist_store s ON s.id = v.store_id
+    </sql>
+
+    <select id="selectAdminPage" resultType="com.ruoyi.backend.entity.vo.CarVehicleAdminVo">
+        <include refid="adminVehicleColumns"/>
+        <where>
+            <if test="query.modelId != null">AND m.id = #{query.modelId}</if>
+            <if test="query.variantId != null">AND v.variant_id = #{query.variantId}</if>
+            <if test="query.storeId != null">AND v.store_id = #{query.storeId}</if>
+            <if test="query.inventoryStatus != null and query.inventoryStatus != ''">AND v.inventory_status = #{query.inventoryStatus}</if>
+            <if test="query.vin != null and query.vin != ''">AND v.vin LIKE CONCAT('%', #{query.vin}, '%')</if>
+        </where>
+        ORDER BY v.arrival_time DESC, v.id DESC
+    </select>
+
+    <select id="selectAdminInfoById" resultType="com.ruoyi.backend.entity.vo.CarVehicleAdminVo">
+        <include refid="adminVehicleColumns"/>
+        WHERE v.id = #{id}
+    </select>
 </mapper>

@@ -10,7 +10,9 @@ import com.ruoyi.backend.entity.domain.DistUser;
 import com.ruoyi.backend.entity.domain.DistUserRole;
 import com.ruoyi.backend.entity.vo.AppReferralIncomeVO;
 import com.ruoyi.backend.entity.vo.AppReferralManagerVO;
+import com.ruoyi.backend.entity.vo.OwnerReferralRewardRuleVO;
 import com.ruoyi.backend.mapper.DistReferralRewardMapper;
+import com.ruoyi.backend.service.IDeliveryRuleConfigService;
 import com.ruoyi.backend.service.IDistReferralIncomeDetailService;
 import com.ruoyi.backend.service.IDistReferralRecordService;
 import com.ruoyi.backend.service.IDistReferralRewardService;
@@ -71,6 +73,7 @@ public class DistReferralRewardServiceImpl extends ServiceImpl<DistReferralRewar
     private final IDistReferralRecordService distReferralRecordService;
     private final IDistReferralIncomeDetailService distReferralIncomeDetailService;
     private final IDistReferralTeamTreeService distReferralTeamTreeService;
+    private final IDeliveryRuleConfigService deliveryRuleConfigService;
 
     /**
      * 组装车主推荐收益页，把奖励规则、最近推荐记录和分销身份状态统一拼成前端读模型。
@@ -87,7 +90,7 @@ public class DistReferralRewardServiceImpl extends ServiceImpl<DistReferralRewar
         DistReferralReward reward = getById(distUserId);
         List<DistReferralRecord> records = listReferralRecords(distUserId);
 
-        RewardRule rule = RewardRule.from(reward);
+        RewardRule rule = RewardRule.from(reward, deliveryRuleConfigService.getEffectiveOwnerReferralRewardRule());
         return AppReferralIncomeVO.builder()
             .profileCard(buildProfileCard(user, userRole))
             .ownerTypeTabs(buildOwnerTypeTabs(userRole))
@@ -792,16 +795,36 @@ public class DistReferralRewardServiceImpl extends ServiceImpl<DistReferralRewar
             this.deliveryDelayDays = deliveryDelayDays;
         }
 
-        private static RewardRule from(DistReferralReward reward) {
+        private static RewardRule from(DistReferralReward reward, OwnerReferralRewardRuleVO ownerReferralRewardRule) {
+            long orderPayCents = effectiveCents(
+                ownerReferralRewardRule != null ? ownerReferralRewardRule.getReferralOrderRewardCents() : null,
+                DEFAULT_ORDER_PAY_CENTS
+            );
+            long deliverySupplement = effectiveCents(
+                ownerReferralRewardRule != null ? ownerReferralRewardRule.getReferralDeliveryRewardCents() : null,
+                DEFAULT_DELIVERY_SUPPLEMENT_CENTS
+            );
+            long singleTotalCents = effectiveCents(
+                ownerReferralRewardRule != null ? ownerReferralRewardRule.getReferralSingleTotalRewardCents() : null,
+                orderPayCents + deliverySupplement
+            );
+            long storeReferralBonus = effectiveCents(
+                ownerReferralRewardRule != null ? ownerReferralRewardRule.getReferralStoreRewardCents() : null,
+                DEFAULT_STORE_REFERRAL_BONUS_CENTS
+            );
             return new RewardRule(
-                reward != null && reward.getSingleTotalCents() != null ? reward.getSingleTotalCents() : DEFAULT_SINGLE_TOTAL_CENTS,
-                reward != null && reward.getOrderPayCents() != null ? reward.getOrderPayCents() : DEFAULT_ORDER_PAY_CENTS,
-                reward != null && reward.getDeliverySupplement() != null ? reward.getDeliverySupplement() : DEFAULT_DELIVERY_SUPPLEMENT_CENTS,
-                reward != null && reward.getStoreReferralBonus() != null ? reward.getStoreReferralBonus() : DEFAULT_STORE_REFERRAL_BONUS_CENTS,
+                singleTotalCents,
+                orderPayCents,
+                deliverySupplement,
+                storeReferralBonus,
                 reward != null && reward.getMilestoneTarget() != null ? reward.getMilestoneTarget() : DEFAULT_MILESTONE_TARGET,
                 reward != null && reward.getOrderPayDelayHrs() != null ? reward.getOrderPayDelayHrs() : DEFAULT_ORDER_PAY_DELAY_HRS,
                 reward != null && reward.getDeliveryDelayDays() != null ? reward.getDeliveryDelayDays() : DEFAULT_DELIVERY_DELAY_DAYS
             );
+        }
+
+        private static long effectiveCents(Long value, long defaultValue) {
+            return value != null && value >= 0 ? value : defaultValue;
         }
     }
 

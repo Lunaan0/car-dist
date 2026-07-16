@@ -20,9 +20,10 @@ import com.ruoyi.common.enums.BusinessType;
 import com.ruoyi.common.utils.DateUtils;
 import com.ruoyi.common.utils.SecurityUtils;
 import com.ruoyi.common.utils.StringUtils;
-import com.ruoyi.common.utils.file.FileUploadUtils;
 import com.ruoyi.common.utils.file.FileUtils;
-import com.ruoyi.common.utils.file.MimeTypeUtils;
+import com.ruoyi.extend.enums.ObjectStorageAccessPolicy;
+import com.ruoyi.extend.entity.vo.ObjectStorageUploadVo;
+import com.ruoyi.extend.service.ObjectStorageService;
 import com.ruoyi.framework.web.service.TokenService;
 import com.ruoyi.system.service.ISysUserService;
 
@@ -40,6 +41,9 @@ public class SysProfileController extends BaseController
 
     @Autowired
     private TokenService tokenService;
+
+    @Autowired
+    private ObjectStorageService objectStorageService;
 
     /**
      * 个人信息
@@ -128,13 +132,15 @@ public class SysProfileController extends BaseController
         if (!file.isEmpty())
         {
             LoginUser loginUser = getLoginUser();
-            String avatar = FileUploadUtils.upload(RuoYiConfig.getAvatarPath(), file, MimeTypeUtils.IMAGE_EXTENSION, true);
+            ObjectStorageUploadVo uploadResult = objectStorageService.upload(
+                    file, "avatar", ObjectStorageAccessPolicy.PUBLIC);
+            String avatar = uploadResult.getAccessUrl();
             if (userService.updateUserAvatar(loginUser.getUserId(), avatar))
             {
                 String oldAvatar = loginUser.getUser().getAvatar();
                 if (StringUtils.isNotEmpty(oldAvatar))
                 {
-                    FileUtils.deleteFile(RuoYiConfig.getProfile() + FileUtils.stripPrefix(oldAvatar));
+                    deleteOldAvatar(oldAvatar);
                 }
                 AjaxResult ajax = AjaxResult.success();
                 ajax.put("imgUrl", avatar);
@@ -143,7 +149,30 @@ public class SysProfileController extends BaseController
                 tokenService.setLoginUser(loginUser);
                 return ajax;
             }
+            // 数据库更新失败时回收刚上传的对象，避免产生无法关联到用户的孤儿文件。
+            objectStorageService.delete(uploadResult.getBucket(), uploadResult.getObjectKey());
         }
         return error("上传图片异常，请联系管理员");
+    }
+
+    private void deleteOldAvatar(String oldAvatar)
+    {
+        try
+        {
+            if (oldAvatar.startsWith("http://") || oldAvatar.startsWith("https://"))
+            {
+                objectStorageService.deletePublicObjectByUrl(oldAvatar);
+            }
+            else
+            {
+                // 兼容迁移前保存在本地 profile 目录中的历史头像。
+                FileUtils.deleteFile(RuoYiConfig.getProfile() + FileUtils.stripPrefix(oldAvatar));
+            }
+        }
+        catch (Exception exception)
+        {
+            // 头像已经更新成功，清理旧文件失败不回滚用户数据，交由日志和后续清理任务处理。
+            logger.warn("清理旧头像失败: {}", oldAvatar, exception);
+        }
     }
 }

@@ -7,7 +7,6 @@ import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.ruoyi.backend.entity.domain.DistOrganizationTree;
-import com.ruoyi.backend.entity.domain.DistPermissionRole;
 import com.ruoyi.backend.entity.domain.DistStore;
 import com.ruoyi.backend.entity.domain.DistUser;
 import com.ruoyi.backend.entity.domain.DistUserChangeLog;
@@ -16,24 +15,20 @@ import com.ruoyi.backend.entity.dto.DistUserEmployeeUpdateDTO;
 import com.ruoyi.backend.entity.dto.DistUserManageQueryDTO;
 import com.ruoyi.backend.entity.dto.DistUserManageSaveDTO;
 import com.ruoyi.backend.entity.dto.DistUserParentBindDTO;
-import com.ruoyi.backend.entity.dto.DistUserPermissionResetDTO;
 import com.ruoyi.backend.entity.dto.DistUserRegionUpdateDTO;
 import com.ruoyi.backend.entity.dto.DistUserStatusUpdateDTO;
 import com.ruoyi.backend.entity.vo.DistUserArchiveVO;
 import com.ruoyi.backend.entity.vo.DistUserChangeLogVO;
 import com.ruoyi.backend.entity.vo.DistUserDashboardVO;
 import com.ruoyi.backend.entity.vo.DistUserManageVO;
-import com.ruoyi.backend.entity.vo.DistPermissionRoleOptionVO;
 import com.ruoyi.backend.entity.vo.DistUserOptionVO;
 import com.ruoyi.backend.entity.vo.DistUserTreeNodeVO;
 import com.ruoyi.backend.enums.DistUserLevel;
 import com.ruoyi.backend.enums.DistUserRoleType;
-import com.ruoyi.backend.mapper.DistPermissionRoleMapper;
 import com.ruoyi.backend.mapper.DistStoreMapper;
 import com.ruoyi.backend.mapper.DistUserChangeLogMapper;
 import com.ruoyi.backend.mapper.DistUserMapper;
 import com.ruoyi.backend.service.DistAccessScopeService;
-import com.ruoyi.backend.service.DistPermissionRuntimeService;
 import com.ruoyi.backend.service.IDistOrganizationTreeService;
 import com.ruoyi.backend.service.IDistUserService;
 import com.ruoyi.backend.utils.EnumUtils;
@@ -46,7 +41,6 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.Comparator;
@@ -70,11 +64,9 @@ public class DistUserServiceImpl extends ServiceImpl<DistUserMapper, DistUser> i
     private static final int APP_PASSWORD_MAX_LENGTH = 20;
 
     private final IDistOrganizationTreeService distOrganizationTreeService;
-    private final DistPermissionRoleMapper distPermissionRoleMapper;
     private final DistStoreMapper distStoreMapper;
     private final DistUserChangeLogMapper distUserChangeLogMapper;
     private final DistAccessScopeService distAccessScopeService;
-    private final DistPermissionRuntimeService distPermissionRuntimeService;
     private final ObjectMapper objectMapper;
 
     /**
@@ -214,32 +206,15 @@ public class DistUserServiceImpl extends ServiceImpl<DistUserMapper, DistUser> i
     }
 
     @Override
-    public List<DistPermissionRoleOptionVO> getPermissionRoleOptions() {
-        List<DistPermissionRoleOptionVO> options = distPermissionRoleMapper.selectEnabledOptions();
-        if (options.isEmpty() || distAccessScopeService.hasFullAccess()) {
-            return options;
-        }
-        Set<Long> allowedMenuIds = distPermissionRuntimeService.getCurrentAllowedDistMenuIds();
-        if (allowedMenuIds == null) {
-            return options;
-        }
-        return options.stream()
-            .filter(option -> canAssignPermissionRole(option.getId(), allowedMenuIds))
-            .collect(Collectors.toList());
-    }
-
-    @Override
     @Transactional(rollbackFor = Exception.class)
     public void addDistUser(DistUserManageSaveDTO dto) {
         distAccessScopeService.assertDirectChildCreation(dto.getParentId());
-        assertPermissionRoleAssignableIfChanged(null, dto.getPermissionRoleId());
         DistUser distUser = new DistUser();
         applySaveDto(distUser, dto);
         ensureAppPasswordPresent(distUser);
         if (!checkPhoneUnique(distUser)) {
             throw new ServiceException("新增账号失败，手机号已存在");
         }
-        distUser.setPermissionVersion(1);
         distUser.setCreateBy(SecurityUtils.getUsername());
         if (!save(distUser)) {
             throw new ServiceException("新增账号失败");
@@ -258,7 +233,6 @@ public class DistUserServiceImpl extends ServiceImpl<DistUserMapper, DistUser> i
         DistUser existing = getRequiredUser(dto.getId());
         distAccessScopeService.assertUserAccessible(existing.getId(), false);
         DistUser before = copyUser(existing);
-        assertPermissionRoleAssignableIfChanged(before.getPermissionRoleId(), dto.getPermissionRoleId());
         applySaveDto(existing, dto);
         if (!checkPhoneUnique(existing)) {
             throw new ServiceException("修改账号失败，手机号已存在");
@@ -366,24 +340,6 @@ public class DistUserServiceImpl extends ServiceImpl<DistUserMapper, DistUser> i
             "账号状态切换为" + (Boolean.TRUE.equals(dto.getStatus()) ? "停用" : "启用") + "，在岗状态为" + dto.getJobStatus(), dto.getRemark());
     }
 
-    @Override
-    @Transactional(rollbackFor = Exception.class)
-    public void resetPermission(DistUserPermissionResetDTO dto) {
-        assertPermissionRoleAdmin();
-        DistUser distUser = getRequiredUser(dto.getId());
-        distAccessScopeService.assertUserAccessible(distUser.getId(), false);
-        DistUser before = copyUser(distUser);
-        distUser.setPermissionVersion(distUser.getPermissionVersion() == null ? 1 : distUser.getPermissionVersion() + 1);
-        distUser.setPermissionResetBy(SecurityUtils.getUsername());
-        distUser.setPermissionResetTime(new Date());
-        distUser.setUpdateBy(SecurityUtils.getUsername());
-        if (!updateById(distUser)) {
-            throw new ServiceException("重置权限失败");
-        }
-        logChange(distUser.getId(), "PERMISSION_RESET", "重置权限", before, distUser,
-            "权限版本重置为 V" + distUser.getPermissionVersion(), dto.getRemark());
-    }
-
     /**
      * 删除前强制检查是否仍有下级成员，避免批量删除后留下断裂的组织树分支。
      */
@@ -465,6 +421,48 @@ public class DistUserServiceImpl extends ServiceImpl<DistUserMapper, DistUser> i
         return count(new LambdaQueryWrapper<DistUser>().eq(DistUser::getPromotionCode, code)) > 0;
     }
 
+    @Override
+    public void bindPromoter(Long distUserId, String promotionCode) {
+        DistUser currentUser = getById(distUserId);
+        if (currentUser == null){
+            throw new ServiceException("用户不存在");
+        }
+        if (currentUser.getReferrerId() != null){
+            throw new ServiceException("您已绑定推广人，无法重复绑定");
+        }
+
+        DistUser referrerUser = getUserByPromotionCode(promotionCode);
+        if (referrerUser == null){
+            throw new ServiceException("推广码不存在");
+        }
+        if (referrerUser.getStatus()){
+            throw new ServiceException("推荐人已停用");
+        }
+        // 5. 防止自推荐
+        if (referrerUser.getId().equals(currentUser.getId())) {
+            throw new ServiceException("不能绑定自己为推荐人");
+        }
+
+        // 6. 防止循环引用（检查推荐人的推荐人是否当前用户）
+        if (referrerUser.getReferrerId() != null &&
+                referrerUser.getReferrerId().equals(currentUser.getId())) {
+            throw new ServiceException("不能形成循环推荐");
+        }
+
+        // 绑定推荐人id
+        currentUser.setReferrerId(referrerUser.getId());
+
+        int updated = this.baseMapper.updateById(currentUser);
+        if (updated == 0) {
+            throw new ServiceException("绑定失败，请稍后重试");
+        }
+
+    }
+
+    private DistUser getUserByPromotionCode(String promotionCode) {
+        return getOne(new LambdaQueryWrapper<DistUser>().eq(DistUser::getPromotionCode, promotionCode));
+    }
+
     private long countByLevel(List<DistUser> users, DistUserLevel level) {
         return users.stream()
             .filter(user -> user.getLevel() == level)
@@ -491,7 +489,6 @@ public class DistUserServiceImpl extends ServiceImpl<DistUserMapper, DistUser> i
     }
 
     /**
-     * 将保存 DTO 映射回可变实体，并统一触发层级、门店、权限角色等完整校验链路。
      */
     private void applySaveDto(DistUser distUser, DistUserManageSaveDTO dto) {
         DistUserRoleType roleType = EnumUtils.getByCode(DistUserRoleType.class, dto.getRoleType());
@@ -517,7 +514,6 @@ public class DistUserServiceImpl extends ServiceImpl<DistUserMapper, DistUser> i
         distUser.setIsStoreEmployee(Boolean.TRUE.equals(dto.getIsStoreEmployee()));
         distUser.setStatus(Boolean.TRUE.equals(dto.getStatus()));
         distUser.setSysUserId(dto.getSysUserId());
-        distUser.setPermissionRoleId(dto.getPermissionRoleId());
         distUser.setProvinceName(normalizeText(dto.getProvinceName()));
         distUser.setCityName(normalizeText(dto.getCityName()));
         distUser.setDistrictName(normalizeText(dto.getDistrictName()));
@@ -566,7 +562,6 @@ public class DistUserServiceImpl extends ServiceImpl<DistUserMapper, DistUser> i
         validateRoleLevel(distUser.getRoleType(), distUser.getLevel());
         validateParent(distUser, currentUserId);
         validateStore(distUser);
-        validatePermissionRole(distUser);
     }
 
     private void validateManagedLevel(DistUserLevel level) {
@@ -656,75 +651,6 @@ public class DistUserServiceImpl extends ServiceImpl<DistUserMapper, DistUser> i
     }
 
     /**
-     * 校验所选权限角色必须启用、未删除，并且适用于当前成员的层级和角色类型。
-     */
-    private void validatePermissionRole(DistUser distUser) {
-        if (distUser.getPermissionRoleId() == null) {
-            return;
-        }
-        DistPermissionRole role = distPermissionRoleMapper.selectById(distUser.getPermissionRoleId());
-        if (role == null || !"0".equals(role.getDelFlag())) {
-            throw new ServiceException("缁戝畾鐨勬潈闄愯鑹蹭笉瀛樺湪");
-        }
-        if (!"0".equals(role.getStatus())) {
-            throw new ServiceException("缁戝畾鐨勬潈闄愯鑹茶鍋滅敤锛岃鍏堝惎鐢�");
-        }
-        if (StringUtils.isNotEmpty(role.getApplicableLevels())
-            && Arrays.stream(role.getApplicableLevels().split(","))
-            .map(String::trim)
-            .filter(StringUtils::isNotEmpty)
-            .noneMatch(item -> Objects.equals(item, String.valueOf(distUser.getLevel().getCode())))) {
-            throw new ServiceException("褰撳墠鏉冮檺瑙掕壊涓嶉€傜敤浜庤缁勭粐灞傜骇");
-        }
-        if (StringUtils.isNotEmpty(role.getApplicableRoleTypes())
-            && Arrays.stream(role.getApplicableRoleTypes().split(","))
-            .map(String::trim)
-            .filter(StringUtils::isNotEmpty)
-            .noneMatch(item -> Objects.equals(item, distUser.getRoleType().getCode()))) {
-            throw new ServiceException("褰撳墠鏉冮檺瑙掕壊涓嶉€傜敤浜庤宀椾綅绫诲瀷");
-        }
-    }
-
-    private void assertPermissionRoleAssignableIfChanged(Long beforeRoleId, Long afterRoleId) {
-        if (Objects.equals(beforeRoleId, afterRoleId)) {
-            return;
-        }
-        assertPermissionRoleAssignable(afterRoleId);
-    }
-
-    private void assertPermissionRoleAssignable(Long roleId) {
-        if (roleId == null || distAccessScopeService.hasFullAccess()) {
-            return;
-        }
-        Set<Long> allowedMenuIds = distPermissionRuntimeService.getCurrentAllowedDistMenuIds();
-        if (!canAssignPermissionRole(roleId, allowedMenuIds)) {
-            throw new ServiceException("当前账号不可分配该权限角色，请选择权限范围不超过自身的角色");
-        }
-    }
-
-    private boolean canAssignPermissionRole(Long roleId, Set<Long> allowedMenuIds) {
-        if (roleId == null || allowedMenuIds == null) {
-            return true;
-        }
-        DistPermissionRole role = distPermissionRoleMapper.selectById(roleId);
-        if (role == null || !"0".equals(role.getDelFlag()) || !"0".equals(role.getStatus())) {
-            return false;
-        }
-        List<Long> roleMenuIds = distPermissionRoleMapper.selectCheckedMenuIds(roleId);
-        if (roleMenuIds == null || roleMenuIds.isEmpty()) {
-            return true;
-        }
-        return allowedMenuIds.containsAll(roleMenuIds);
-    }
-
-    private void assertPermissionRoleAdmin() {
-        if (!distAccessScopeService.hasFullAccess()) {
-            throw new ServiceException("仅总部管理员可配置或重置权限角色");
-        }
-    }
-
-    /**
-     * 每次组织层级发生变动后，都要重建祖先-后代关系表，并同步刷新门店代理归属信息。
      */
     private void refreshOrganizationRelations() {
         List<DistUser> managedUsers = listManagedUsers(true);
@@ -1098,9 +1024,6 @@ public class DistUserServiceImpl extends ServiceImpl<DistUserMapper, DistUser> i
         snapshot.put("provinceName", user.getProvinceName());
         snapshot.put("cityName", user.getCityName());
         snapshot.put("districtName", user.getDistrictName());
-        snapshot.put("permissionVersion", user.getPermissionVersion());
-        snapshot.put("permissionResetBy", user.getPermissionResetBy());
-        snapshot.put("permissionResetTime", user.getPermissionResetTime());
         snapshot.put("lastTransferTime", user.getLastTransferTime());
         snapshot.put("remark", user.getRemark());
         try {

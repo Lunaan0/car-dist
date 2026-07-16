@@ -42,6 +42,11 @@ nbdist/
 *.xml.versionsBackup
 *.swp
 
+# 本地模型密钥、数据库密码等运行环境配置，不允许提交到版本库。
+.env
+.env.*
+!.env.example
+
 !*/build/*.java
 !*/build/*.html
 !*/build/*.xml
@@ -53,3 +58,6 @@ application-druid.yml
 .codex/
 
 ruoyi-ui/
+uploadPath/
+doc/
+docs/

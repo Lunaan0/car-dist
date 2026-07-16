@@ -95,6 +95,25 @@ public class AppTokenService {
         }
     }
 
+    /**
+     * 按分销用户 ID 强制注销当前 App 会话。
+     *
+     * 每个用户只维护一个有效 App token，用户 ID 到 token 的索引是唯一可信来源。
+     * 通过既有 removeToken 处理删除，能同时清理 token 快照及用户索引，并避免在
+     * 并发重新登录时误删新 token。
+     *
+     * @param distUserId 分销用户 ID
+     * @return 是否存在并注销了有效 App 会话
+     */
+    public boolean forceLogout(Long distUserId) {
+        String activeToken = getActiveUserToken(distUserId);
+        if (StringUtils.isEmpty(activeToken)) {
+            return false;
+        }
+        removeToken(activeToken);
+        return true;
+    }
+
     private String getTokenKey(String token) {
         return CacheConstants.APP_LOGIN_TOKEN_KEY + token;
     }

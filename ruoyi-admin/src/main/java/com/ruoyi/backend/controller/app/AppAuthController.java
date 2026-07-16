@@ -78,5 +78,13 @@ public class AppAuthController {
         return AjaxResult.success();
     }
 
+    @Operation(summary = "退出 App 登录", description = "删除 App-Authorization 对应的服务端登录令牌；令牌为空或已失效时也按退出成功处理。")
+    @PostMapping("/logout")
+    public AjaxResult logout(
+        @Parameter(description = "App 登录 token，请通过 App-Authorization 请求头传递")
+        @RequestHeader(value = "App-Authorization", required = false) String token) {
+        appTokenService.removeToken(token);
+        return AjaxResult.success();
+    }
 
 }

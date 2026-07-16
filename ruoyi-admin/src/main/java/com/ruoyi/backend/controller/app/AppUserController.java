@@ -19,12 +19,7 @@ import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
-import org.springframework.web.bind.annotation.GetMapping;
-import org.springframework.web.bind.annotation.PostMapping;
-import org.springframework.web.bind.annotation.PutMapping;
-import org.springframework.web.bind.annotation.RequestBody;
-import org.springframework.web.bind.annotation.RequestMapping;
-import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.bind.annotation.*;
 
 @Tag(name = "AppUser", description = "App 用户中心接口")
 @RestController
@@ -37,6 +32,17 @@ public class AppUserController extends AppControllerSupport {
     private final AppUserProfileService appUserProfileService;
     private final IAppAuthService appAuthService;
     private final IDistUserReminderSettingService distUserReminderSettingService;
+
+    @Operation(summary = "扫码绑定推广人")
+    @PostMapping("/bind-promoter")
+    public AjaxResult bindPromoter(@RequestParam String promotionCode) {
+        Long distUserId = getRequiredDistUserId();
+        if (distUserId == null) {
+            return AjaxResult.error("推广人不存在");
+        }
+        distUserService.bindPromoter(distUserId,promotionCode);
+        return AjaxResult.success();
+    }
 
     @Operation(summary = "查询我的页面聚合数据", description = "查询 App 我的页面所需的用户卡片、订单跟踪、提醒和推广进度。")
     @GetMapping("/mine")

@@ -34,6 +34,9 @@ public interface PriceCalculateService {
      */
     CalculatePriceVo calculateFullPayment(Long variantId);
 
+    /** 按全款方式计算，套餐金额与裸车价格一并纳入订单金额。 */
+    CalculatePriceVo calculateFullPayment(Long variantId, Long packageId);
+
     /**
      * 根据当前默认金融规则预估最低月供。
      *

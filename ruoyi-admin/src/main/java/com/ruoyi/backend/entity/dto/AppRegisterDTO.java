@@ -8,8 +8,7 @@ import lombok.Data;
 @Schema(description = "微信小程序注册请求")
 public class AppRegisterDTO {
 
-    @NotBlank(message = "openid不能为空")
-    @Schema(description = "微信 openid", example = "oUpF8uMuAJO_M2pxb1Q9zNjWeS6o", requiredMode = Schema.RequiredMode.REQUIRED)
+    @Schema(description = "微信 openid；微信登录补充资料时必填，手机号自助注册时不需要传", example = "oUpF8uMuAJO_M2pxb1Q9zNjWeS6o")
     private String openid;
 
     @Schema(description = "手机号，使用短信验证码注册时必填", example = "13800138000")
@@ -30,6 +29,12 @@ public class AppRegisterDTO {
 
     @Schema(description = "头像地址", example = "https://example.com/avatar.png")
     private String avatar;
+
+    @Schema(description = "注册身份，可不传；不传时默认创建车主账号。支持 car_owner、salesman、store_manager、district_agent、city_agent、province_agent", example = "district_agent")
+    private String appRole;
+
+    @Schema(description = "注册身份兼容字段，和 appRole 同时传入时必须表示同一身份", example = "district_agent")
+    private String role;
 
     @Schema(description = "推荐人分销用户 ID", example = "8")
     private Long referrerId;

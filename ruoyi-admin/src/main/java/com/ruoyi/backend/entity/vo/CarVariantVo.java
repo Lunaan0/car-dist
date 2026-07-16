@@ -33,4 +33,13 @@ public class CarVariantVo {
 
     @Schema(description = "是否默认展示", example = "true")
     private Boolean isDefault;
+
+    @Schema(description = "整车质保年限，0表示当前版本不提供整车质保", example = "3")
+    private Integer warrantyYears;
+
+    @Schema(description = "整车质保范围", example = "三电系统、驱动总成及整车核心部件")
+    private String warrantyScope;
+
+    /** 当前版本可选且已上架的销售套餐。 */
+    private List<CarSalePackageVo> packageList;
 }

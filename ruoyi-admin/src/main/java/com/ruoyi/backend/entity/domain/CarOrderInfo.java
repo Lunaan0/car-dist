@@ -38,6 +38,18 @@ public class CarOrderInfo implements Serializable {
      */
     private Long variantId;
 
+    /** 下单时选择的销售套餐ID。 */
+    private Long packageId;
+
+    /** 套餐名称快照。 */
+    private String packageName;
+
+    /** 套餐金额调整快照，单位分。 */
+    private Long packageAdjustmentCents;
+
+    /** 套餐内容快照，JSON 字符串数组。 */
+    private String packageContent;
+
     /**
      * 锁定实车ID，关联 car_vehicle.id；未分配实车时为空
      */
@@ -52,6 +64,18 @@ public class CarOrderInfo implements Serializable {
      * 车辆VIN码
      */
     private String vin;
+
+    /** 下单时从车型配置复制的整车质保年限；0 表示无整车质保。 */
+    private Integer warrantyYears;
+
+    /** 下单时从车型配置复制的整车质保范围，避免车型规则调整影响历史订单。 */
+    private String warrantyScope;
+
+    /** 实际确认交付日期，也是质保起算日期；未交付订单为空。 */
+    private LocalDate warrantyStartDate;
+
+    /** 按质保起算日期和质保年限计算的到期日期；未交付或无质保时为空。 */
+    private LocalDate warrantyEndDate;
 
     /**
      * 购车日期

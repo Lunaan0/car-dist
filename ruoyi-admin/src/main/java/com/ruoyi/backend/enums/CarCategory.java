@@ -13,8 +13,8 @@ public enum CarCategory {
     SEDAN("轿车"),
     SUV("SUV"),
     MPV("MPV"),
-    COUPE(" Coupe"),
-    HATCHBACK(" 轿车"),
+    COUPE("Coupe"),
+    HATCHBACK("掀背车"),
     CONVERTIBLE("敞篷车"),
     PICKUP("皮卡"),
     CROSSOVER("跨界车"),
@@ -22,7 +22,7 @@ public enum CarCategory {
     LIMOUSINE("商务车"),
     ALL_TERRAIN("越野车"),
     ELECTRIC("电动车"),
-    HYBRID("混合车"),
+    HYBRID("混动车"),
     OTHER("其他");
     @JsonValue
     @EnumValue

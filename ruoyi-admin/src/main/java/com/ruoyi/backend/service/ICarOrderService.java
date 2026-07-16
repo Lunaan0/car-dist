@@ -2,6 +2,7 @@ package com.ruoyi.backend.service;
 
 import com.ruoyi.backend.entity.domain.CarOrder;
 import com.ruoyi.backend.entity.vo.AppOrderRepaymentDetailVO;
+import com.ruoyi.backend.entity.vo.AppOrderFlowVO;
 import com.baomidou.mybatisplus.extension.service.IService;
 
 /**
@@ -17,6 +18,11 @@ import com.baomidou.mybatisplus.extension.service.IService;
 public interface ICarOrderService extends IService<CarOrder> {
 
     /**
+     * 查询当前 App 用户有权访问的指定订单流程。
+     */
+    AppOrderFlowVO getAppOrderFlow(Long distUserId, Long orderId);
+
+    /**
      * 查询当前 App 用户有权访问的贷款订单还款明细。
      *
      * <p>允许订单下单人或实际购车人访问；非贷款订单、缺少贷款快照或无访问权限时抛出业务异常。</p>
@@ -26,4 +32,15 @@ public interface ICarOrderService extends IService<CarOrder> {
      * @return 贷款本金、期数、进度和最近还款记录
      */
     AppOrderRepaymentDetailVO getRepaymentDetail(Long distUserId, Long orderId);
+
+    /**
+     * 查询当前 App 用户最新一笔可用的贷款订单还款明细。
+     *
+     * <p>月供抵扣页默认入口不应拿“最近任意订单”查询，否则全款订单或未补齐贷款快照的订单会误报。
+     * 这里在服务端筛选贷款订单，并跳过缺少贷款快照的历史异常数据。</p>
+     *
+     * @param distUserId 当前登录的分销用户主键
+     * @return 最新可用贷款订单的还款明细
+     */
+    AppOrderRepaymentDetailVO getCurrentRepaymentDetail(Long distUserId);
 }

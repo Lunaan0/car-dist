@@ -3,6 +3,7 @@ package com.ruoyi.backend.service.impl;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.ruoyi.backend.entity.domain.CarOrder;
 import com.ruoyi.backend.entity.domain.CarOrderInfo;
+import com.ruoyi.backend.entity.domain.CarInsurancePolicy;
 import com.ruoyi.backend.entity.domain.DistAccessoryOrder;
 import com.ruoyi.backend.entity.domain.DistAccessoryOrderItem;
 import com.ruoyi.backend.entity.domain.DistChargingOrder;
@@ -39,6 +40,7 @@ import com.ruoyi.backend.service.IDistReferralRecordService;
 import com.ruoyi.backend.service.IDistReportCenterService;
 import com.ruoyi.backend.service.IDistRescueOrderService;
 import com.ruoyi.backend.service.IDistUserService;
+import com.ruoyi.backend.mapper.CarInsurancePolicyMapper;
 import com.ruoyi.common.utils.StringUtils;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
@@ -76,6 +78,7 @@ import java.util.stream.Collectors;
 public class DistReportCenterServiceImpl implements IDistReportCenterService {
 
     private static final String BUSINESS_NEW_CAR = "new_car";
+    private static final String BUSINESS_INSURANCE = "insurance";
     private static final String BUSINESS_ACCESSORY = "accessory";
     private static final String BUSINESS_CHARGING = "charging";
     private static final String BUSINESS_AFTER_SALE = "after_sale";
@@ -85,6 +88,7 @@ public class DistReportCenterServiceImpl implements IDistReportCenterService {
 
     private static final List<String> ALL_BUSINESS_TYPES = List.of(
         BUSINESS_NEW_CAR,
+        BUSINESS_INSURANCE,
         BUSINESS_ACCESSORY,
         BUSINESS_CHARGING,
         BUSINESS_AFTER_SALE,
@@ -116,6 +120,7 @@ public class DistReportCenterServiceImpl implements IDistReportCenterService {
     private final IDistReferralIncomeDetailService distReferralIncomeDetailService;
     private final IDistEquityGrantService distEquityGrantService;
     private final IDistUserService distUserService;
+    private final CarInsurancePolicyMapper insurancePolicyMapper;
 
     /**
      * 通过一个统一累加器串行汇总各业务域数据，确保总览卡片、趋势图、构成图使用同一套口径。
@@ -130,6 +135,7 @@ public class DistReportCenterServiceImpl implements IDistReportCenterService {
 
         OverviewAccumulator accumulator = new OverviewAccumulator(context);
         processCarOrders(context, accumulator);
+        processInsurancePolicies(context, accumulator);
         processAccessoryOrders(context, accumulator);
         processChargingOrders(context, accumulator);
         processAfterSaleOrders(context, accumulator);
@@ -155,6 +161,7 @@ public class DistReportCenterServiceImpl implements IDistReportCenterService {
             row.setFinanceOrderCount(trendVO.getFinanceOrderCount());
             row.setFinanceLoanAmount(trendVO.getFinanceLoanAmount());
             row.setInsuranceRecordCount(trendVO.getInsuranceRecordCount());
+            row.setInsurancePremiumAmount(trendVO.getInsurancePremiumAmount());
             row.setLicenseAuditCount(trendVO.getLicenseAuditCount());
             row.setAccessoryOrderCount(trendVO.getAccessoryOrderCount());
             row.setAccessorySalesUnits(trendVO.getAccessorySalesUnits());
@@ -177,6 +184,7 @@ public class DistReportCenterServiceImpl implements IDistReportCenterService {
         summaryRow.setFinanceOrderCount(overview.getFinanceOrderCount());
         summaryRow.setFinanceLoanAmount(overview.getFinanceLoanAmount());
         summaryRow.setInsuranceRecordCount(overview.getInsuranceRecordCount());
+        summaryRow.setInsurancePremiumAmount(overview.getInsurancePremiumAmount());
         summaryRow.setLicenseAuditCount(overview.getLicenseAuditCount());
         summaryRow.setAccessoryOrderCount(overview.getAccessoryOrderCount());
         summaryRow.setAccessorySalesUnits(overview.getAccessorySalesUnits());
@@ -213,6 +221,7 @@ public class DistReportCenterServiceImpl implements IDistReportCenterService {
         overview.setFinanceOrderCount(0L);
         overview.setFinanceLoanAmount(BigDecimal.ZERO);
         overview.setInsuranceRecordCount(0L);
+        overview.setInsurancePremiumAmount(BigDecimal.ZERO);
         overview.setLicenseAuditCount(0L);
         overview.setAccessoryOrderCount(0L);
         overview.setAccessorySalesUnits(0L);
@@ -247,6 +256,7 @@ public class DistReportCenterServiceImpl implements IDistReportCenterService {
         overview.setFinanceOrderCount(accumulator.financeOrderCount);
         overview.setFinanceLoanAmount(scale(accumulator.financeLoanAmount));
         overview.setInsuranceRecordCount(accumulator.insuranceRecordCount);
+        overview.setInsurancePremiumAmount(scale(accumulator.insurancePremiumAmount));
         overview.setLicenseAuditCount(accumulator.licenseAuditCount);
         overview.setAccessoryOrderCount(accumulator.accessoryOrderCount);
         overview.setAccessorySalesUnits(accumulator.accessorySalesUnits);
@@ -327,10 +337,6 @@ public class DistReportCenterServiceImpl implements IDistReportCenterService {
                     trend.setFinanceOrderCount(trend.getFinanceOrderCount() + 1);
                     trend.setFinanceLoanAmount(trend.getFinanceLoanAmount().add(loanAmount));
                 }
-                if (info != null && info.getInsuranceExpireDate() != null) {
-                    accumulator.insuranceRecordCount++;
-                    trend.setInsuranceRecordCount(trend.getInsuranceRecordCount() + 1);
-                }
                 if (info != null && info.getCurrentStep() != null
                     && info.getCurrentStep().getCode() >= CarOrderCurrentStep.LICENSE_AUDIT.getCode()) {
                     accumulator.licenseAuditCount++;
@@ -348,6 +354,45 @@ public class DistReportCenterServiceImpl implements IDistReportCenterService {
                     accumulator.commissionPendingAmount = accumulator.commissionPendingAmount.add(serviceFee);
                 }
                 recordCommissionExpense(accumulator, order.getCreateTime(), serviceFee);
+            }
+        }
+    }
+
+    /**
+     * 保险业绩以已生效保单为准，按保单生效日归属统计周期；不再依据订单上的到期提醒字段推断成交。
+     * 保费计入保险业务成交额，保单佣金计入统一分佣支出，二者均需先通过订单归属的权限过滤。
+     */
+    private void processInsurancePolicies(QueryContext context, OverviewAccumulator accumulator) {
+        if (!context.includes(BUSINESS_INSURANCE) && !context.includes(BUSINESS_COMMISSION)) {
+            return;
+        }
+        List<CarInsurancePolicy> policies = insurancePolicyMapper.selectList(new LambdaQueryWrapper<CarInsurancePolicy>()
+            .eq(CarInsurancePolicy::getStatus, "effective")
+            .ge(CarInsurancePolicy::getEffectiveDate, context.beginDate)
+            .le(CarInsurancePolicy::getEffectiveDate, context.endDate));
+        if (policies.isEmpty()) return;
+        Set<Long> orderIds = policies.stream().map(CarInsurancePolicy::getOrderId).filter(Objects::nonNull).collect(Collectors.toSet());
+        Map<Long, CarOrder> orderMap = carOrderService.listByIds(orderIds).stream().collect(Collectors.toMap(CarOrder::getId, item -> item));
+        Set<Long> userIds = orderMap.values().stream().map(CarOrder::getUserId).filter(Objects::nonNull).collect(Collectors.toSet());
+        Map<Long, DistUser> userMap = loadUserMap(userIds);
+        for (CarInsurancePolicy policy : policies) {
+            CarOrder order = orderMap.get(policy.getOrderId());
+            if (order == null || resolveMatchedUser(context, order.getUserId(), userMap) == null) continue;
+            DistReportTrendVO trend = accumulator.getTrend(policy.getEffectiveDate().format(DATE_FORMATTER));
+            BigDecimal premium = centsToYuan(policy.getPremiumCents());
+            if (context.includes(BUSINESS_INSURANCE)) {
+                accumulator.insuranceRecordCount++;
+                accumulator.insurancePremiumAmount = accumulator.insurancePremiumAmount.add(premium);
+                mergeBusinessAmount(accumulator, BUSINESS_INSURANCE, premium);
+                trend.setInsuranceRecordCount(trend.getInsuranceRecordCount() + 1);
+                trend.setInsurancePremiumAmount(trend.getInsurancePremiumAmount().add(premium));
+            }
+            if (context.includes(BUSINESS_COMMISSION) && policy.getCommissionCents() != null && policy.getCommissionCents() > 0) {
+                BigDecimal commission = centsToYuan(policy.getCommissionCents());
+                accumulator.commissionExpenseTotal = accumulator.commissionExpenseTotal.add(commission);
+                // 保单没有单独结算状态，成交并生效即按待结算佣金纳入，后续结算模块可更新该口径。
+                accumulator.commissionPendingAmount = accumulator.commissionPendingAmount.add(commission);
+                recordCommissionExpense(accumulator, java.sql.Date.valueOf(policy.getEffectiveDate()), commission);
             }
         }
     }
@@ -1015,6 +1060,7 @@ public class DistReportCenterServiceImpl implements IDistReportCenterService {
         private long financeOrderCount;
         private BigDecimal financeLoanAmount = BigDecimal.ZERO;
         private long insuranceRecordCount;
+        private BigDecimal insurancePremiumAmount = BigDecimal.ZERO;
         private long licenseAuditCount;
         private long accessoryOrderCount;
         private long accessorySalesUnits;
@@ -1063,6 +1109,7 @@ public class DistReportCenterServiceImpl implements IDistReportCenterService {
             trendVO.setFinanceOrderCount(0L);
             trendVO.setFinanceLoanAmount(BigDecimal.ZERO);
             trendVO.setInsuranceRecordCount(0L);
+            trendVO.setInsurancePremiumAmount(BigDecimal.ZERO);
             trendVO.setLicenseAuditCount(0L);
             trendVO.setAccessoryOrderCount(0L);
             trendVO.setAccessorySalesUnits(0L);

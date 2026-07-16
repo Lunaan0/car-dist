@@ -2,6 +2,7 @@ package com.ruoyi.backend.service;
 
 import com.ruoyi.backend.entity.dto.DeliveryRuleConfigDTO;
 import com.ruoyi.backend.entity.vo.DeliveryOwnerPreviewVO;
+import com.ruoyi.backend.entity.vo.OwnerReferralRewardRuleVO;
 
 /**
  * 交付服务费归属与全网分佣规则配置服务。
@@ -17,6 +18,16 @@ public interface IDeliveryRuleConfigService {
      * @return 可直接用于后台编辑和业务判定的完整配置
      */
     DeliveryRuleConfigDTO getConfig();
+
+    /**
+     * 读取车主转介绍奖励对外生效金额。
+     *
+     * <p>管理端保存的金额只有在“启用车主转介绍奖励”打开时才参与前端展示；
+     * 关闭时统一回落到当前 App 端既有默认金额，避免未启用配置时把后台草稿值暴露给业务页面。</p>
+     *
+     * @return 可直接返回给前端或供 App 聚合接口复用的有效金额
+     */
+    OwnerReferralRewardRuleVO getEffectiveOwnerReferralRewardRule();
 
     /**
      * 校验并持久化完整规则集，同时更新兼容旧业务逻辑的历史配置键。

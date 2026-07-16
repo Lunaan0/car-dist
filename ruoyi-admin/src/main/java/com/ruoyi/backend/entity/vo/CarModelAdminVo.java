@@ -17,11 +17,11 @@ public class CarModelAdminVo {
 
     private String brand;
 
-    private Object category;
+    private String category;
 
     private String description;
 
-    private Object status;
+    private Integer status;
 
     private Boolean isActive;
 

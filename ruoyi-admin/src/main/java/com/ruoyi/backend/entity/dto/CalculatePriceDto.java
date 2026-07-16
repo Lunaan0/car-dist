@@ -20,6 +20,9 @@ public class CalculatePriceDto {
     @Schema(description = "配置版本 ID", example = "10")
     private Long variantId;
 
+    @Schema(description = "销售套餐 ID，不传表示不选择套餐", example = "100")
+    private Long packageId;
+
     @NotNull
     @Min(0)
     @Max(100)

@@ -122,7 +122,10 @@ public class AppAuthServiceImpl implements IAppAuthService {
                 new LambdaQueryWrapper<DistUser>().eq(DistUser::getPhone, phone),
                 false
             );
-            if (distUser == null || !matchesDistUserPassword(password, distUser.getPassword())) {
+            if (distUser == null) {
+                throw new ServiceException("该手机号未注册，请先注册");
+            }
+            if (!matchesDistUserPassword(password, distUser.getPassword())) {
                 throw new ServiceException("手机号或密码错误");
             }
             ensureDistUserEnabled(distUser);
@@ -169,18 +172,8 @@ public class AppAuthServiceImpl implements IAppAuthService {
     }
 
     private void ensurePasswordLoginAllowed(DistUser distUser) {
-        if (distUser.getLevel() == DistUserLevel.OWNER || distUser.getRoleType() == DistUserRoleType.OWNER) {
-            throw new ServiceException("普通用户请使用微信登录");
-        }
-        boolean allowed = distUser.getLevel() == DistUserLevel.SALESMAN
-            || distUser.getLevel() == DistUserLevel.STORE
-            || distUser.getLevel() == DistUserLevel.DISTRICT_AGENT
-            || distUser.getLevel() == DistUserLevel.CITY_AGENT
-            || distUser.getLevel() == DistUserLevel.PROVINCE_AGENT
-            || distUser.getLevel() == DistUserLevel.ADMIN;
-        if (!allowed) {
-            throw new ServiceException("当前账号不支持手机号密码登录");
-        }
+        // 登录页的手机号密码入口面向所有已创建账号。账号角色只决定登录后的首页，
+        // 不能作为拒绝车主登录的条件，否则手机号自助注册创建的账号无法再次登录。
         if (StringUtils.isNotEmpty(distUser.getJobStatus()) && !"active".equals(distUser.getJobStatus())) {
             throw new ServiceException("账号当前不在岗，无法登录");
         }
@@ -241,24 +234,28 @@ public class AppAuthServiceImpl implements IAppAuthService {
             dto.getPhoneAuthAccessToken());
         ensurePhoneAvailable(verifiedPhone, null, "该手机号已被注册");
 
-        long count = distUserService.count(
-            new LambdaQueryWrapper<DistUser>().eq(DistUser::getOpenid, dto.getOpenid()));
-        if (count > 0) {
-            throw new ServiceException("该微信已绑定其他账号");
+        String openid = StringUtils.isEmpty(dto.getOpenid()) ? null : dto.getOpenid().trim();
+        if (StringUtils.isNotEmpty(openid)) {
+            long count = distUserService.count(
+                new LambdaQueryWrapper<DistUser>().eq(DistUser::getOpenid, openid));
+            if (count > 0) {
+                throw new ServiceException("该微信已绑定其他账号");
+            }
         }
 
+        DistUserRoleType roleType = resolveRegistrationRole(dto);
         DistUser distUser = new DistUser();
-        distUser.setOpenid(dto.getOpenid());
+        distUser.setOpenid(openid);
         distUser.setPhone(verifiedPhone);
         distUser.setPassword(encodeRequiredPassword(dto.getPassword()));
         distUser.setUsername(dto.getUsername() != null
             ? dto.getUsername()
             : ("用户" + verifiedPhone.substring(Math.max(0, verifiedPhone.length() - 4))));
         distUser.setAvatar(dto.getAvatar());
-        distUser.setRoleType(DistUserRoleType.OWNER);
-        distUser.setLevel(DistUserLevel.OWNER);
+        distUser.setRoleType(roleType);
+        distUser.setLevel(resolveUserLevel(roleType));
         distUser.setStatus(false);
-        distUser.setIsStoreEmployee(false);
+        distUser.setIsStoreEmployee(roleType == DistUserRoleType.SALESMAN || roleType == DistUserRoleType.STORE);
 
         if (dto.getReferrerId() != null) {
             DistUser referrer = distUserService.getById(dto.getReferrerId());
@@ -270,6 +267,47 @@ public class AppAuthServiceImpl implements IAppAuthService {
 
         saveWithRetry(distUser);
         return buildLoginVo(distUser);
+    }
+
+    /**
+     * Identity is optional for ordinary buyers. The app sends both appRole and
+     * the legacy role alias while migrating; reject mismatches rather than
+     * silently creating an account with an unexpected identity.
+     */
+    private DistUserRoleType resolveRegistrationRole(AppRegisterDTO dto) {
+        DistUserRoleType appRole = parseRegistrationRole(dto.getAppRole());
+        DistUserRoleType role = parseRegistrationRole(dto.getRole());
+        if (appRole != null && role != null && appRole != role) {
+            throw new ServiceException("appRole 与 role 注册身份不一致");
+        }
+        return appRole != null ? appRole : (role != null ? role : DistUserRoleType.OWNER);
+    }
+
+    private DistUserRoleType parseRegistrationRole(String value) {
+        if (StringUtils.isEmpty(value)) {
+            return null;
+        }
+        return switch (value.trim().toLowerCase()) {
+            case "car_owner", "owner" -> DistUserRoleType.OWNER;
+            case "salesman" -> DistUserRoleType.SALESMAN;
+            case "store_manager", "store" -> DistUserRoleType.STORE;
+            case "district_agent" -> DistUserRoleType.DISTRICT_AGENT;
+            case "city_agent" -> DistUserRoleType.CITY_AGENT;
+            case "province_agent" -> DistUserRoleType.PROVINCE_AGENT;
+            default -> throw new ServiceException("不支持的注册身份");
+        };
+    }
+
+    private DistUserLevel resolveUserLevel(DistUserRoleType roleType) {
+        return switch (roleType) {
+            case OWNER -> DistUserLevel.OWNER;
+            case SALESMAN -> DistUserLevel.SALESMAN;
+            case STORE -> DistUserLevel.STORE;
+            case DISTRICT_AGENT -> DistUserLevel.DISTRICT_AGENT;
+            case CITY_AGENT -> DistUserLevel.CITY_AGENT;
+            case PROVINCE_AGENT -> DistUserLevel.PROVINCE_AGENT;
+            case ADMIN -> DistUserLevel.ADMIN;
+        };
     }
 
     @Override

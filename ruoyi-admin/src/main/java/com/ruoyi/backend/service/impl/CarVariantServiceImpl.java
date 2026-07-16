@@ -1,18 +1,31 @@
 package com.ruoyi.backend.service.impl;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.ruoyi.backend.entity.domain.CarVariant;
+import com.ruoyi.backend.entity.domain.CarOrderInfo;
+import com.ruoyi.backend.entity.domain.CarVehicle;
+import com.ruoyi.backend.mapper.CarOrderInfoMapper;
 import com.ruoyi.backend.mapper.CarModelMapper;
+import com.ruoyi.backend.mapper.CarVehicleMapper;
 import com.ruoyi.backend.service.ICarVariantService;
 import com.ruoyi.backend.mapper.CarVariantMapper;
+import com.ruoyi.backend.mapper.CarSalePackageMapper;
+import com.ruoyi.backend.entity.domain.CarSalePackage;
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
 import com.ruoyi.common.exception.ServiceException;
 import com.ruoyi.common.utils.SecurityUtils;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.util.StringUtils;
 
 import java.util.Arrays;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Set;
 
 /**
  * <p>
@@ -27,6 +40,10 @@ import java.util.List;
 public class CarVariantServiceImpl extends ServiceImpl<CarVariantMapper, CarVariant> implements ICarVariantService {
 
     private final CarModelMapper carModelMapper;
+    private final CarVehicleMapper carVehicleMapper;
+    private final CarOrderInfoMapper carOrderInfoMapper;
+    private final ObjectMapper objectMapper;
+    private final CarSalePackageMapper carSalePackageMapper;
 
     @Override
     public List<CarVariant> listByModelId(Long modelId) {
@@ -38,57 +55,95 @@ public class CarVariantServiceImpl extends ServiceImpl<CarVariantMapper, CarVari
     }
 
     @Override
+    @Transactional(rollbackFor = Exception.class)
     public void addCarVariant(CarVariant carVariant) {
+        normalizeCarVariant(carVariant);
         validateCarVariant(carVariant);
-        if (carVariant.getIsDefault() == null) {
-            carVariant.setIsDefault(count(new LambdaQueryWrapper<CarVariant>()
-                .eq(CarVariant::getModelId, carVariant.getModelId())) == 0);
+        long existingCount = count(new LambdaQueryWrapper<CarVariant>()
+            .eq(CarVariant::getModelId, carVariant.getModelId()));
+        // 首个版本必须成为默认版本，后续新增版本未明确指定时按普通版本处理。
+        if (existingCount == 0) {
+            carVariant.setIsDefault(Boolean.TRUE);
+        } else if (carVariant.getIsDefault() == null) {
+            carVariant.setIsDefault(Boolean.FALSE);
         }
         if (Boolean.TRUE.equals(carVariant.getIsDefault())) {
             clearDefaultVariant(carVariant.getModelId(), null);
         }
         carVariant.setCreateBy(SecurityUtils.getUsername());
         if (!save(carVariant)) {
-            throw new ServiceException("新增车型套餐失败");
+            throw new ServiceException("新增车型版本配置失败");
         }
+        // 兼容历史数据没有默认标记的情况，任意一次维护后都恢复默认版本约束。
+        ensureDefaultVariant(carVariant.getModelId());
     }
 
     @Override
+    @Transactional(rollbackFor = Exception.class)
     public void editCarVariant(CarVariant carVariant) {
         if (carVariant.getId() == null) {
-            throw new ServiceException("套餐ID不能为空");
+            throw new ServiceException("版本配置ID不能为空");
         }
+        CarVariant existing = getById(carVariant.getId());
+        if (existing == null) {
+            throw new ServiceException("版本配置不存在");
+        }
+        // 版本归属创建后不可变，避免通过篡改 modelId 绕过原车型的默认版本约束和引用检查。
+        carVariant.setModelId(existing.getModelId());
+        if (carVariant.getIsDefault() == null) {
+            carVariant.setIsDefault(existing.getIsDefault());
+        }
+        normalizeCarVariant(carVariant);
         validateCarVariant(carVariant);
         if (Boolean.TRUE.equals(carVariant.getIsDefault())) {
             clearDefaultVariant(carVariant.getModelId(), carVariant.getId());
         }
         carVariant.setUpdateBy(SecurityUtils.getUsername());
         if (!updateById(carVariant)) {
-            throw new ServiceException("修改车型套餐失败");
+            throw new ServiceException("修改车型版本配置失败");
+        }
+        if (Boolean.TRUE.equals(existing.getIsDefault()) && !Boolean.TRUE.equals(carVariant.getIsDefault())) {
+            assignDefaultVariant(carVariant.getModelId(), carVariant.getId());
+        } else {
+            ensureDefaultVariant(carVariant.getModelId());
         }
     }
 
     @Override
+    @Transactional(rollbackFor = Exception.class)
     public void removeCarVariants(Long[] ids) {
+        if (ids == null || ids.length == 0) {
+            throw new ServiceException("请选择要删除的版本配置");
+        }
         List<CarVariant> variants = listByIds(Arrays.asList(ids));
         if (variants.isEmpty()) {
-            return;
+            throw new ServiceException("版本配置不存在");
         }
-        Long modelId = variants.get(0).getModelId();
-        boolean removedDefault = variants.stream().anyMatch(item -> Boolean.TRUE.equals(item.getIsDefault()));
-        if (!removeByIds(Arrays.asList(ids))) {
-            throw new ServiceException("删除车型套餐失败");
+        List<Long> variantIds = variants.stream().map(CarVariant::getId).toList();
+        Long vehicleCount = carVehicleMapper.selectCount(new LambdaQueryWrapper<CarVehicle>()
+            .in(CarVehicle::getVariantId, variantIds));
+        if (vehicleCount != null && vehicleCount > 0) {
+            throw new ServiceException("该版本配置已关联实车库存，不能删除");
         }
-        if (removedDefault) {
-            CarVariant nextDefault = getOne(new LambdaQueryWrapper<CarVariant>()
-                .eq(CarVariant::getModelId, modelId)
-                .orderByAsc(CarVariant::getPriceCents)
-                .orderByAsc(CarVariant::getId)
-                .last("limit 1"));
-            if (nextDefault != null) {
-                nextDefault.setIsDefault(Boolean.TRUE);
-                updateById(nextDefault);
-            }
+        Long orderCount = carOrderInfoMapper.selectCount(new LambdaQueryWrapper<CarOrderInfo>()
+            .in(CarOrderInfo::getVariantId, variantIds));
+        if (orderCount != null && orderCount > 0) {
+            throw new ServiceException("该版本配置已被历史订单使用，不能删除");
+        }
+        Long packageCount = carSalePackageMapper.selectCount(new LambdaQueryWrapper<CarSalePackage>()
+            .in(CarSalePackage::getVariantId, variantIds));
+        if (packageCount != null && packageCount > 0) {
+            throw new ServiceException("请先删除该版本下的销售套餐后再删除版本配置");
+        }
+        Set<Long> affectedModelIds = variants.stream()
+            .map(CarVariant::getModelId)
+            .collect(java.util.stream.Collectors.toCollection(LinkedHashSet::new));
+        if (!removeByIds(variantIds)) {
+            throw new ServiceException("删除车型版本配置失败");
+        }
+        // 批量删除可能同时影响多个车型，逐个补齐默认版本，不能只处理第一条数据所属车型。
+        for (Long modelId : affectedModelIds) {
+            ensureDefaultVariant(modelId);
         }
     }
 
@@ -100,10 +155,28 @@ public class CarVariantServiceImpl extends ServiceImpl<CarVariantMapper, CarVari
             throw new ServiceException("所属车型不存在");
         }
         if (carVariant.getName() == null || carVariant.getName().trim().isEmpty()) {
-            throw new ServiceException("套餐名称不能为空");
+            throw new ServiceException("版本名称不能为空");
         }
         if (carVariant.getPriceCents() == null || carVariant.getPriceCents() < 0) {
-            throw new ServiceException("套餐售价不能为空");
+            throw new ServiceException("官方售价不能为空且不能小于0");
+        }
+        if (carVariant.getRangeKm() == null || carVariant.getRangeKm() < 0) {
+            throw new ServiceException("续航里程不能为空且不能小于0");
+        }
+        if (carVariant.getDriveType() == null) {
+            throw new ServiceException("驱动形式不能为空");
+        }
+        if (carVariant.getEnergyType() == null) {
+            throw new ServiceException("能源类型不能为空");
+        }
+        if (carVariant.getSeats() == null || carVariant.getSeats() < 1) {
+            throw new ServiceException("座位数不能为空且不能小于1");
+        }
+        if (carVariant.getWarrantyYears() == null || carVariant.getWarrantyYears() < 0 || carVariant.getWarrantyYears() > 20) {
+            throw new ServiceException("质保年限必须在0到20年之间");
+        }
+        if (carVariant.getWarrantyYears() > 0 && !StringUtils.hasText(carVariant.getWarrantyScope())) {
+            throw new ServiceException("提供质保的车型版本必须填写质保范围");
         }
         Long currentId = carVariant.getId() == null ? -1L : carVariant.getId();
         boolean nameExists = count(new LambdaQueryWrapper<CarVariant>()
@@ -111,8 +184,44 @@ public class CarVariantServiceImpl extends ServiceImpl<CarVariantMapper, CarVari
             .eq(CarVariant::getName, carVariant.getName())
             .ne(CarVariant::getId, currentId)) > 0;
         if (nameExists) {
-            throw new ServiceException("同一车型下套餐名称已存在");
+            throw new ServiceException("同一车型下版本名称已存在");
         }
+    }
+
+    private void normalizeCarVariant(CarVariant carVariant) {
+        carVariant.setName(carVariant.getName() == null ? null : carVariant.getName().trim());
+        carVariant.setFeatures(normalizeFeatures(carVariant.getFeatures()));
+        carVariant.setWarrantyScope(trimToNull(carVariant.getWarrantyScope()));
+        carVariant.setRemark(trimToNull(carVariant.getRemark()));
+    }
+
+    /**
+     * 数据库字段类型为 JSON，且 App 端按字符串数组解析。这里在入库前统一校验并序列化，
+     * 避免非法 JSON 或对象结构直到数据库执行阶段才暴露为难以理解的 SQL 异常。
+     */
+    private String normalizeFeatures(String features) {
+        String normalized = trimToNull(features);
+        if (normalized == null) {
+            return null;
+        }
+        try {
+            JsonNode root = objectMapper.readTree(normalized);
+            if (!root.isArray()) {
+                throw new ServiceException("亮点配置必须是字符串数组");
+            }
+            for (JsonNode item : root) {
+                if (!item.isTextual()) {
+                    throw new ServiceException("亮点配置中的每一项都必须是文字");
+                }
+            }
+            return objectMapper.writeValueAsString(root);
+        } catch (JsonProcessingException e) {
+            throw new ServiceException("亮点配置格式不合法");
+        }
+    }
+
+    private String trimToNull(String value) {
+        return StringUtils.hasText(value) ? value.trim() : null;
     }
 
     private void clearDefaultVariant(Long modelId, Long excludeId) {
@@ -126,6 +235,35 @@ public class CarVariantServiceImpl extends ServiceImpl<CarVariantMapper, CarVari
         for (CarVariant currentDefault : currentDefaults) {
             currentDefault.setIsDefault(Boolean.FALSE);
             updateById(currentDefault);
+        }
+    }
+
+    private void ensureDefaultVariant(Long modelId) {
+        long defaultCount = count(new LambdaQueryWrapper<CarVariant>()
+            .eq(CarVariant::getModelId, modelId)
+            .eq(CarVariant::getIsDefault, true));
+        if (defaultCount == 0) {
+            assignDefaultVariant(modelId, null);
+        }
+    }
+
+    private void assignDefaultVariant(Long modelId, Long excludeId) {
+        LambdaQueryWrapper<CarVariant> queryWrapper = new LambdaQueryWrapper<CarVariant>()
+            .eq(CarVariant::getModelId, modelId)
+            .orderByAsc(CarVariant::getPriceCents)
+            .orderByAsc(CarVariant::getId)
+            .last("limit 1");
+        if (excludeId != null) {
+            queryWrapper.ne(CarVariant::getId, excludeId);
+        }
+        CarVariant nextDefault = getOne(queryWrapper);
+        if (nextDefault == null && excludeId != null) {
+            nextDefault = getById(excludeId);
+        }
+        if (nextDefault != null) {
+            nextDefault.setIsDefault(Boolean.TRUE);
+            nextDefault.setUpdateBy(SecurityUtils.getUsername());
+            updateById(nextDefault);
         }
     }
 }

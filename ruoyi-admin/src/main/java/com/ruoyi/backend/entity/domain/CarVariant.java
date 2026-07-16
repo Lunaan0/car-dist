@@ -72,4 +72,15 @@ public class CarVariant extends BaseEntity {
      * 是否默认展示
      */
     private Boolean isDefault;
+
+    /**
+     * 整车质量保证年限；0 表示当前版本不提供整车质保。
+     * 下单时会复制到订单车辆档案，后续调整不追溯影响历史订单。
+     */
+    private Integer warrantyYears;
+
+    /**
+     * 整车质量保证范围；年限大于 0 时必须填写。
+     */
+    private String warrantyScope;
 }

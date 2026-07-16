@@ -1,10 +1,12 @@
 package com.ruoyi.backend.service.impl;
 
 import com.ruoyi.backend.entity.domain.CarVariant;
+import com.ruoyi.backend.entity.domain.CarSalePackage;
 import com.ruoyi.backend.entity.dto.CalculatePriceDto;
 import com.ruoyi.backend.entity.vo.CalculatePriceVo;
 import com.ruoyi.backend.mapper.CarVariantMapper;
 import com.ruoyi.backend.service.PriceCalculateService;
+import com.ruoyi.backend.service.ICarSalePackageService;
 import com.ruoyi.common.exception.ServiceException;
 import lombok.RequiredArgsConstructor;
 import org.springframework.beans.factory.annotation.Value;
@@ -18,6 +20,7 @@ import java.math.RoundingMode;
 public class PriceCalculateServiceImpl implements PriceCalculateService {
 
     private final CarVariantMapper carVariantMapper;
+    private final ICarSalePackageService carSalePackageService;
 
     @Value("${car.default-loan-rate:4.9}")
     private double defaultLoanRate;
@@ -31,13 +34,14 @@ public class PriceCalculateServiceImpl implements PriceCalculateService {
     @Override
     public CalculatePriceVo calculate(CalculatePriceDto priceDto) {
         CarVariant variant = getVariant(priceDto.getVariantId());
-        long carPrice = variant.getPriceCents();
+        CarSalePackage salePackage = resolvePackage(priceDto.getPackageId(), variant);
+        long carPrice = resolveEffectivePrice(variant, salePackage);
         int downPaymentRatio = priceDto.getDownPaymentRatio();
         int loanYears = priceDto.getLoanYears();
 
         // 前端未选择金融方案时，只回传车辆基础价格信息，不生成贷款相关金额。
         if (downPaymentRatio <= 0 && loanYears <= 0) {
-            return buildResponse(variant, 0, 0, carPrice, 0L, 0L, 0L, carPrice);
+            return buildResponse(variant, salePackage, 0, 0, carPrice, 0L, 0L, 0L, carPrice);
         }
 
         long downPayment = percentOf(carPrice, downPaymentRatio);
@@ -45,7 +49,7 @@ public class PriceCalculateServiceImpl implements PriceCalculateService {
         long monthlyPayment = calculateMonthlyPayment(loanAmount, loanYears, defaultLoanRate);
         long totalInterest = Math.max(0L, monthlyPayment * loanYears * 12L - loanAmount);
 
-        return buildResponse(variant, downPaymentRatio, loanYears, carPrice, downPayment,
+        return buildResponse(variant, salePackage, downPaymentRatio, loanYears, carPrice, downPayment,
             monthlyPayment, totalInterest, carPrice);
     }
 
@@ -54,9 +58,15 @@ public class PriceCalculateServiceImpl implements PriceCalculateService {
      */
     @Override
     public CalculatePriceVo calculateFullPayment(Long variantId) {
+        return calculateFullPayment(variantId, null);
+    }
+
+    @Override
+    public CalculatePriceVo calculateFullPayment(Long variantId, Long packageId) {
         CarVariant variant = getVariant(variantId);
-        long carPrice = variant.getPriceCents();
-        return buildResponse(variant, 100, 0, carPrice, carPrice, 0L, 0L, carPrice);
+        CarSalePackage salePackage = resolvePackage(packageId, variant);
+        long carPrice = resolveEffectivePrice(variant, salePackage);
+        return buildResponse(variant, salePackage, 100, 0, carPrice, carPrice, 0L, 0L, carPrice);
     }
 
     @Override
@@ -109,7 +119,21 @@ public class PriceCalculateServiceImpl implements PriceCalculateService {
         return BigDecimal.valueOf(amount).setScale(0, RoundingMode.HALF_UP).longValue();
     }
 
+    private CarSalePackage resolvePackage(Long packageId, CarVariant variant) {
+        return packageId == null ? null : carSalePackageService.getAvailablePackage(packageId, variant.getId());
+    }
+
+    private long resolveEffectivePrice(CarVariant variant, CarSalePackage salePackage) {
+        long adjustment = salePackage == null ? 0L : salePackage.getPriceAdjustmentCents();
+        long effectivePrice = variant.getPriceCents() + adjustment;
+        if (effectivePrice < 0) {
+            throw new ServiceException("套餐优惠金额不能使成交车价小于0");
+        }
+        return effectivePrice;
+    }
+
     private CalculatePriceVo buildResponse(CarVariant variant,
+                                           CarSalePackage salePackage,
                                            int downPaymentRatio,
                                            int loanYears,
                                            long carPrice,
@@ -120,6 +144,9 @@ public class PriceCalculateServiceImpl implements PriceCalculateService {
         CalculatePriceVo resp = new CalculatePriceVo();
         resp.setVariantName(variant.getName());
         resp.setCarPriceCents(carPrice);
+        resp.setPackageId(salePackage == null ? null : salePackage.getId());
+        resp.setPackageName(salePackage == null ? null : salePackage.getPackageName());
+        resp.setPackageAdjustmentCents(salePackage == null ? 0L : salePackage.getPriceAdjustmentCents());
         resp.setDownPaymentRatio(downPaymentRatio);
         resp.setLoanYears(loanYears);
         resp.setDownPaymentCents(downPayment);

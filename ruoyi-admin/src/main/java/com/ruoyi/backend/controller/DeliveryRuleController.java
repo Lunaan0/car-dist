@@ -1,6 +1,7 @@
 package com.ruoyi.backend.controller;
 
 import com.ruoyi.backend.entity.dto.DeliveryRuleConfigDTO;
+import com.ruoyi.backend.entity.vo.OwnerReferralRewardRuleVO;
 import com.ruoyi.backend.service.IDeliveryRuleConfigService;
 import com.ruoyi.common.annotation.Log;
 import com.ruoyi.common.core.domain.Result;
@@ -25,6 +26,12 @@ public class DeliveryRuleController {
     @GetMapping
     public Result<DeliveryRuleConfigDTO> getConfig() {
         return Result.success(deliveryRuleConfigService.getConfig());
+    }
+
+    @PreAuthorize("@ss.hasPermi('dist:deliveryRule:query')")
+    @GetMapping("/owner-referral-reward")
+    public Result<OwnerReferralRewardRuleVO> getOwnerReferralRewardRule() {
+        return Result.success(deliveryRuleConfigService.getEffectiveOwnerReferralRewardRule());
     }
 
     @PreAuthorize("@ss.hasPermi('dist:deliveryRule:edit')")

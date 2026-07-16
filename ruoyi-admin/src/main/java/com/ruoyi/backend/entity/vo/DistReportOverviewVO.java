@@ -25,6 +25,8 @@ public class DistReportOverviewVO {
 
     private Long insuranceRecordCount;
 
+    private BigDecimal insurancePremiumAmount;
+
     private Long licenseAuditCount;
 
     private Long accessoryOrderCount;

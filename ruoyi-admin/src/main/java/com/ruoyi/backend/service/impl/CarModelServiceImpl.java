@@ -18,6 +18,7 @@ import com.ruoyi.backend.enums.CarStatus;
 import com.ruoyi.backend.mapper.CarModelMapper;
 import com.ruoyi.backend.service.ICarModelService;
 import com.ruoyi.backend.service.ICarVariantService;
+import com.ruoyi.backend.service.ICarSalePackageService;
 import com.ruoyi.backend.service.PriceCalculateService;
 import com.ruoyi.backend.utils.EnumUtils;
 import com.ruoyi.common.exception.ServiceException;
@@ -41,8 +42,8 @@ import java.util.stream.Collectors;
 /**
  * 车型主数据及 App 查询聚合服务。
  *
- * <p>车型详情由车型主表与套餐配置组合而成。套餐中的默认标记优先于车型表的展示套餐字段，
- * 以保证运营人员调整默认套餐后，App 查询无需同步修改车型主表。</p>
+ * <p>车型详情由车型主表与版本配置组合而成。版本配置中的默认标记优先于车型表的展示版本字段，
+ * 以保证运营人员调整默认版本后，App 查询无需同步修改车型主表。</p>
  *
  * @author author
  * @since 2026-06-30
@@ -59,11 +60,12 @@ public class CarModelServiceImpl extends ServiceImpl<CarModelMapper, CarModel> i
 
     private final PriceCalculateService priceCalculateService;
     private final ICarVariantService carVariantService;
+    private final ICarSalePackageService carSalePackageService;
     private final ObjectMapper objectMapper;
 
     /**
-     * 组装车型详情并确定默认套餐。套餐默认标记缺失时回退到 SQL 提供的展示套餐，
-     * 防止历史车型因未配置默认套餐而无法展示价格。
+     * 组装车型详情并确定默认版本。版本默认标记缺失时回退到 SQL 提供的展示版本，
+     * 防止历史车型因未配置默认版本而无法展示价格。
      */
     @Override
     public CarModelDetailVo getInfoById(Long id) {
@@ -134,16 +136,17 @@ public class CarModelServiceImpl extends ServiceImpl<CarModelMapper, CarModel> i
     }
 
     @Override
-    public CarModel getAdminInfoById(Long id) {
+    public CarModelAdminVo getAdminInfoById(Long id) {
         CarModel carModel = getById(id);
         if (carModel == null) {
             throw new ServiceException("车型不存在");
         }
-        return carModel;
+        return toAdminVo(carModel, carVariantService.listByModelId(id));
     }
 
     @Override
     public void addCarModel(CarModel carModel) {
+        normalizeCarModel(carModel);
         validateCarModel(carModel);
         if (carModel.getIsActive() == null) {
             carModel.setIsActive(Boolean.TRUE);
@@ -162,6 +165,10 @@ public class CarModelServiceImpl extends ServiceImpl<CarModelMapper, CarModel> i
         if (carModel.getId() == null) {
             throw new ServiceException("车型ID不能为空");
         }
+        if (getById(carModel.getId()) == null) {
+            throw new ServiceException("车型不存在");
+        }
+        normalizeCarModel(carModel);
         validateCarModel(carModel);
         carModel.setUpdateBy(SecurityUtils.getUsername());
         if (!updateById(carModel)) {
@@ -171,10 +178,13 @@ public class CarModelServiceImpl extends ServiceImpl<CarModelMapper, CarModel> i
 
     @Override
     public void removeCarModels(Long[] ids) {
+        if (ids == null || ids.length == 0) {
+            throw new ServiceException("请选择要删除的车型");
+        }
         List<Long> idList = Arrays.asList(ids);
         Long variantCount = carVariantService.count(new LambdaQueryWrapper<CarVariant>().in(CarVariant::getModelId, idList));
         if (variantCount != null && variantCount > 0) {
-            throw new ServiceException("请先删除车型下的套餐配置后再删除车型");
+            throw new ServiceException("请先删除车型下的版本配置后再删除车型");
         }
         if (!removeByIds(idList)) {
             throw new ServiceException("删除车型失败");
@@ -207,6 +217,9 @@ public class CarModelServiceImpl extends ServiceImpl<CarModelMapper, CarModel> i
     private CarModelAdminVo toAdminVo(CarModel model, List<CarVariant> variants) {
         CarModelAdminVo vo = new CarModelAdminVo();
         BeanUtils.copyProperties(model, vo);
+        // 管理端协议返回数据库使用的原始枚举值，避免 @JsonValue 将状态转成文案后无法回填编辑表单。
+        vo.setCategory(model.getCategory() == null ? null : model.getCategory().getName());
+        vo.setStatus(model.getStatus() == null ? null : model.getStatus().getCode());
         if (CollectionUtils.isEmpty(variants)) {
             vo.setVariantCount(0);
             return vo;
@@ -234,6 +247,9 @@ public class CarModelServiceImpl extends ServiceImpl<CarModelMapper, CarModel> i
         if (!StringUtils.hasText(carModel.getName())) {
             throw new ServiceException("车型名称不能为空");
         }
+        if (!StringUtils.hasText(carModel.getBrand())) {
+            throw new ServiceException("品牌不能为空");
+        }
         if (carModel.getCategory() == null) {
             throw new ServiceException("车型类别不能为空");
         }
@@ -254,10 +270,28 @@ public class CarModelServiceImpl extends ServiceImpl<CarModelMapper, CarModel> i
         }
     }
 
+    private void normalizeCarModel(CarModel carModel) {
+        carModel.setCode(trimToNull(carModel.getCode()));
+        carModel.setName(trimToNull(carModel.getName()));
+        carModel.setBrand(trimToNull(carModel.getBrand()));
+        carModel.setImagePath(trimToNull(carModel.getImagePath()));
+        carModel.setDescription(trimToNull(carModel.getDescription()));
+        carModel.setRemark(trimToNull(carModel.getRemark()));
+    }
+
+    private String trimToNull(String value) {
+        if (!StringUtils.hasText(value)) {
+            return null;
+        }
+        return value.trim();
+    }
+
     private CarVariantVo toVariantVo(CarVariant variant) {
         CarVariantVo vo = new CarVariantVo();
         BeanUtils.copyProperties(variant, vo);
         vo.setFeatures(parseFeatures(variant.getFeatures()));
+        // 套餐按版本归属，App 只接收已上架项，防止下架套餐仍可被试算或下单。
+        vo.setPackageList(carSalePackageService.listByVariantId(variant.getId(), true));
         return vo;
     }
 

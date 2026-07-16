@@ -1,0 +1,34 @@
+package com.ruoyi.backend.controller.app;
+
+import com.ruoyi.backend.entity.dto.ServiceTechnicianApplyDTO;
+import com.ruoyi.backend.service.IDistServiceTechnicianService;
+import com.ruoyi.backend.utils.AppControllerSupport;
+import com.ruoyi.common.core.domain.AjaxResult;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.tags.Tag;
+import jakarta.validation.Valid;
+import lombok.RequiredArgsConstructor;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
+
+/** App 技师入驻。账号注册与技师资质申请分开，避免把普通车主账号误授予接单权限。 */
+@Tag(name = "AppServiceTechnician", description = "App 服务技师注册与档案接口")
+@RestController
+@RequestMapping("/app/service-technician")
+@RequiredArgsConstructor
+public class AppServiceTechnicianController extends AppControllerSupport {
+    private final IDistServiceTechnicianService technicianService;
+
+    @Operation(summary = "提交服务技师申请", description = "当前 App 用户提交上门维保或道路救援资质，资料每次修改后都需要后台重新审核。")
+    @PostMapping("/application")
+    public AjaxResult apply(@Valid @RequestBody ServiceTechnicianApplyDTO dto) {
+        return AjaxResult.success(technicianService.apply(getRequiredDistUserId(), dto));
+    }
+
+    @Operation(summary = "查询我的技师申请", description = "返回当前账号的审核状态、接单状态和原始资质字段。")
+    @GetMapping("/profile")
+    public AjaxResult profile() { return AjaxResult.success(technicianService.getMyProfile(getRequiredDistUserId())); }
+}

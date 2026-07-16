@@ -7,44 +7,54 @@ import com.ruoyi.backend.entity.domain.CarOrder;
 import com.ruoyi.backend.entity.domain.CarOrderFlowLog;
 import com.ruoyi.backend.entity.domain.CarOrderInfo;
 import com.ruoyi.backend.entity.domain.CarOrderLicense;
+import com.ruoyi.backend.entity.domain.CarOrderLicenseEvent;
+import com.ruoyi.backend.entity.domain.CarOrderLicenseMaterial;
+import com.ruoyi.backend.entity.domain.CarVehicle;
 import com.ruoyi.backend.entity.dto.CarOrderLicenseArchiveDTO;
-import com.ruoyi.backend.entity.dto.CarOrderLicenseMaterialDTO;
+import com.ruoyi.backend.entity.dto.CarOrderLicenseMaterialReviewDTO;
+import com.ruoyi.backend.entity.dto.CarOrderLicenseMaterialSaveDTO;
 import com.ruoyi.backend.entity.dto.CarOrderLicensePageDTO;
 import com.ruoyi.backend.entity.dto.CarOrderLicenseProgressDTO;
 import com.ruoyi.backend.entity.dto.CarOrderLicenseSelectionDTO;
 import com.ruoyi.backend.entity.vo.CarOrderLicenseDetailVO;
+import com.ruoyi.backend.entity.vo.CarOrderLicenseEventVO;
+import com.ruoyi.backend.entity.vo.CarOrderLicenseMaterialVO;
 import com.ruoyi.backend.entity.vo.CarOrderLicensePageVO;
 import com.ruoyi.backend.entity.vo.CarOrderLicenseStatisticsVO;
 import com.ruoyi.backend.enums.CarOrderCurrentStep;
 import com.ruoyi.backend.enums.CarOrderStatus;
 import com.ruoyi.backend.mapper.CarOrderFlowLogMapper;
 import com.ruoyi.backend.mapper.CarOrderInfoMapper;
+import com.ruoyi.backend.mapper.CarOrderLicenseEventMapper;
 import com.ruoyi.backend.mapper.CarOrderLicenseMapper;
+import com.ruoyi.backend.mapper.CarOrderLicenseMaterialMapper;
+import com.ruoyi.backend.mapper.CarVehicleMapper;
 import com.ruoyi.backend.mapper.DistOrderMapper;
 import com.ruoyi.backend.service.ICarOrderLicenseService;
 import com.ruoyi.common.exception.ServiceException;
 import com.ruoyi.common.utils.SecurityUtils;
 import com.ruoyi.common.utils.StringUtils;
+import com.ruoyi.extend.service.ObjectStorageService;
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.BeanUtils;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
-import java.util.Arrays;
-import java.util.Collections;
 import java.util.List;
+import java.util.Objects;
 import java.util.Set;
+import java.util.stream.Collectors;
 
 /**
- * 牌证办理业务实现。
+ * 牌证资料审核、上牌节点、选号及归档的统一服务。
  *
- * <p>工单只保存当前业务快照；所有审核、受理、选号、归档和完成动作均追加至订单流程日志，
- * 以便在不增加明细表的前提下复盘完整上牌过程。</p>
+ * <p>状态只能依次向前推进。资料、凭证和归档文件只持久化受控私有目录的对象键；
+ * 每次动作写入独立事件表，订单流程日志仅写入创建和完成两个业务闭环节点。</p>
  */
 @Service
 @RequiredArgsConstructor
 public class CarOrderLicenseServiceImpl implements ICarOrderLicenseService {
-
     private static final String PENDING_MATERIAL = "PENDING_MATERIAL";
     private static final String MATERIAL_REVIEW = "MATERIAL_REVIEW";
     private static final String MATERIAL_REJECTED = "MATERIAL_REJECTED";
@@ -52,179 +62,255 @@ public class CarOrderLicenseServiceImpl implements ICarOrderLicenseService {
     private static final String SELECTED = "SELECTED";
     private static final String ARCHIVED = "ARCHIVED";
     private static final String COMPLETED = "COMPLETED";
-    private static final Set<String> PROGRESS_STATUSES = Set.of(PENDING_MATERIAL, MATERIAL_REVIEW,
-        MATERIAL_REJECTED, PROCESSING, SELECTED, ARCHIVED);
+    private static final String REVIEW_PENDING = "PENDING";
+    private static final String REVIEW_APPROVED = "APPROVED";
+    private static final String REVIEW_REJECTED = "REJECTED";
+    private static final Set<String> REQUIRED_MATERIAL_TYPES = Set.of(
+        "IDENTITY_PROOF", "VEHICLE_CERTIFICATE", "PURCHASE_INVOICE", "COMPULSORY_INSURANCE");
 
     private final CarOrderLicenseMapper licenseMapper;
+    private final CarOrderLicenseMaterialMapper materialMapper;
+    private final CarOrderLicenseEventMapper eventMapper;
     private final DistOrderMapper orderMapper;
     private final CarOrderInfoMapper orderInfoMapper;
     private final CarOrderFlowLogMapper flowLogMapper;
+    private final CarVehicleMapper carVehicleMapper;
+    private final ObjectStorageService objectStorageService;
 
     @Override
     public IPage<CarOrderLicensePageVO> listPage(CarOrderLicensePageDTO query) {
         CarOrderLicensePageDTO effective = query == null ? new CarOrderLicensePageDTO() : query;
         long pageNum = effective.getPageNum() == null || effective.getPageNum() < 1 ? 1 : effective.getPageNum();
         long pageSize = effective.getPageSize() == null || effective.getPageSize() < 1 ? 10 : Math.min(effective.getPageSize(), 100);
-        return licenseMapper.selectManagePage(new Page<>(pageNum, pageSize), normalize(effective.getLicenseStatus()),
-            normalize(effective.getOrderNo()), normalize(effective.getKeyword()), effective.getHandlerSysUserId());
+        Long handlerId = SecurityUtils.isAdmin() ? effective.getHandlerSysUserId() : SecurityUtils.getUserId();
+        return licenseMapper.selectManagePage(new Page<>(pageNum, pageSize), trimToNull(effective.getLicenseStatus()),
+            trimToNull(effective.getOrderNo()), trimToNull(effective.getKeyword()), handlerId);
     }
 
     @Override
     public CarOrderLicenseDetailVO getDetail(Long id) {
+        // 先完成数据范围校验，再加载订单和客户快照，避免越权请求参与详情查询。
+        requireLicense(id);
         CarOrderLicenseDetailVO detail = licenseMapper.selectManageDetail(id);
-        if (detail == null) {
-            throw new ServiceException("上牌工单不存在");
-        }
-        List<CarOrderFlowLog> logs = flowLogMapper.selectList(new LambdaQueryWrapper<CarOrderFlowLog>()
-            .eq(CarOrderFlowLog::getOrderId, detail.getOrderId())
-            .eq(CarOrderFlowLog::getStepCode, CarOrderCurrentStep.LICENSE_AUDIT)
-            .orderByDesc(CarOrderFlowLog::getCreateTime));
-        detail.setFlowLogs(logs == null ? Collections.emptyList() : logs);
+        if (detail == null) throw new ServiceException("上牌工单不存在");
+        detail.setMaterials(listMaterials(id));
+        detail.setEvents(eventMapper.selectList(new LambdaQueryWrapper<CarOrderLicenseEvent>()
+                .eq(CarOrderLicenseEvent::getLicenseId, id).orderByDesc(CarOrderLicenseEvent::getId))
+            .stream().map(this::toEventVo).collect(Collectors.toList()));
         return detail;
     }
 
     @Override
-    @Transactional
+    @Transactional(rollbackFor = Exception.class)
     public Long createForOrder(Long orderId) {
-        if (orderId == null) {
-            throw new ServiceException("购车订单ID不能为空");
-        }
+        if (orderId == null) throw new ServiceException("购车订单ID不能为空");
         CarOrderLicense existing = licenseMapper.selectOne(new LambdaQueryWrapper<CarOrderLicense>()
             .eq(CarOrderLicense::getOrderId, orderId));
-        if (existing != null) {
-            return existing.getId();
-        }
+        if (existing != null) return existing.getId();
         CarOrder order = orderMapper.selectById(orderId);
-        if (order == null) {
-            throw new ServiceException("购车订单不存在");
-        }
+        if (order == null) throw new ServiceException("购车订单不存在");
+        assertOrderAccessible(order);
         CarOrderInfo info = orderInfoMapper.selectById(orderId);
+        if (info == null || info.getCurrentStep() != CarOrderCurrentStep.LICENSE_AUDIT) {
+            throw new ServiceException("订单未流转至上牌审核，不能创建牌证工单");
+        }
+        validateVehicleSnapshot(orderId, info);
         CarOrderLicense license = new CarOrderLicense();
         license.setOrderId(orderId);
-        license.setVehicleId(info == null ? null : info.getVehicleId());
-        license.setVin(info == null ? null : info.getVin());
+        license.setVehicleId(info.getVehicleId());
+        license.setVin(trimToNull(info.getVin()));
         license.setLicenseStatus(PENDING_MATERIAL);
         license.setMaterialStatus(PENDING_MATERIAL);
         license.setHandlerSysUserId(SecurityUtils.getUserId());
         license.setCreateBy(SecurityUtils.getUsername());
-        if (licenseMapper.insert(license) != 1) {
-            throw new ServiceException("创建上牌工单失败");
-        }
-        if (info != null && info.getCurrentStep() != CarOrderCurrentStep.LICENSE_AUDIT) {
-            info.setCurrentStep(CarOrderCurrentStep.LICENSE_AUDIT);
-            orderInfoMapper.updateById(info);
-        }
-        appendLog(orderId, "创建上牌工单，等待提交上牌资料", CarOrderStatus.PENDING);
+        if (licenseMapper.insert(license) != 1) throw new ServiceException("创建上牌工单失败");
+        appendEvent(license.getId(), "CREATE", null, PENDING_MATERIAL, "创建上牌工单，等待提交资料");
+        appendOrderLog(orderId, "创建上牌工单", CarOrderStatus.PROCESSING);
         return license.getId();
     }
 
     @Override
-    @Transactional
-    public void saveMaterials(CarOrderLicenseMaterialDTO dto) {
-        CarOrderLicense license = requireLicense(dto.getLicenseId());
-        if (StringUtils.isEmpty(dto.getMaterialUrls())) {
-            throw new ServiceException("请先上传上牌资料");
+    @Transactional(rollbackFor = Exception.class)
+    public Long addMaterial(Long licenseId, CarOrderLicenseMaterialSaveDTO dto) {
+        CarOrderLicense license = requireLicense(licenseId);
+        if (!Set.of(PENDING_MATERIAL, MATERIAL_REVIEW, MATERIAL_REJECTED).contains(license.getLicenseStatus())) {
+            throw new ServiceException("当前上牌状态不能新增资料");
         }
-        license.setMaterialUrls(dto.getMaterialUrls());
-        license.setMaterialRemark(normalize(dto.getMaterialRemark()));
-        String status = normalize(dto.getMaterialStatus());
-        if ("APPROVED".equals(status)) {
-            license.setMaterialStatus("APPROVED");
-            license.setLicenseStatus(PROCESSING);
-            appendLog(license.getOrderId(), "上牌资料审核通过", CarOrderStatus.COMPLETED);
-        } else if ("REJECTED".equals(status)) {
-            if (StringUtils.isEmpty(license.getMaterialRemark())) {
-                throw new ServiceException("驳回资料时必须填写补件原因");
-            }
-            license.setMaterialStatus("REJECTED");
-            license.setLicenseStatus(MATERIAL_REJECTED);
-            appendLog(license.getOrderId(), "上牌资料审核驳回：" + license.getMaterialRemark(), CarOrderStatus.PENDING);
-        } else {
-            license.setMaterialStatus(MATERIAL_REVIEW);
-            license.setLicenseStatus(MATERIAL_REVIEW);
-            appendLog(license.getOrderId(), "提交上牌资料，等待审核", CarOrderStatus.PROCESSING);
+        String materialType = dto.getMaterialType().trim().toUpperCase();
+        if (!REQUIRED_MATERIAL_TYPES.contains(materialType)) {
+            throw new ServiceException("资料类型不合法，必须为身份证明、车辆合格证、购车发票或交强险凭证");
         }
-        updateLicense(license);
+        String objectKey = requireObjectKey(dto.getObjectKey(), licenseId, "material", "上牌资料");
+        boolean duplicated = materialMapper.selectCount(new LambdaQueryWrapper<CarOrderLicenseMaterial>()
+            .eq(CarOrderLicenseMaterial::getLicenseId, licenseId)
+            .eq(CarOrderLicenseMaterial::getObjectKey, objectKey)) > 0;
+        if (duplicated) throw new ServiceException("该资料已登记到当前上牌工单");
+        CarOrderLicenseMaterial material = new CarOrderLicenseMaterial();
+        material.setLicenseId(licenseId);
+        material.setMaterialType(materialType);
+        material.setFileName(dto.getFileName().trim());
+        material.setObjectKey(objectKey);
+        material.setReviewStatus(REVIEW_PENDING);
+        material.setCreateBy(SecurityUtils.getUsername());
+        materialMapper.insert(material);
+        String previous = license.getLicenseStatus();
+        license.setLicenseStatus(MATERIAL_REVIEW);
+        license.setMaterialStatus(MATERIAL_REVIEW);
+        updateLicense(license, previous);
+        appendEvent(licenseId, "MATERIAL_UPLOAD", previous, MATERIAL_REVIEW, "上传资料：" + material.getMaterialType());
+        return material.getId();
     }
 
     @Override
-    @Transactional
+    @Transactional(rollbackFor = Exception.class)
+    public void reviewMaterial(CarOrderLicenseMaterialReviewDTO dto) {
+        CarOrderLicenseMaterial material = materialMapper.selectById(dto.getMaterialId());
+        if (material == null) throw new ServiceException("上牌资料不存在");
+        if (!REVIEW_PENDING.equals(material.getReviewStatus())) {
+            throw new ServiceException("资料已完成审核，不能改判；需要补件请重新上传");
+        }
+        CarOrderLicense license = requireLicense(material.getLicenseId());
+        if (!MATERIAL_REVIEW.equals(license.getLicenseStatus())) {
+            throw new ServiceException("当前工单未处于资料审核阶段");
+        }
+        String reviewStatus = dto.getReviewStatus().trim().toUpperCase();
+        if (!Set.of(REVIEW_APPROVED, REVIEW_REJECTED).contains(reviewStatus)) {
+            throw new ServiceException("审核结果只能为APPROVED或REJECTED");
+        }
+        String remark = trimToNull(dto.getReviewRemark());
+        if (REVIEW_REJECTED.equals(reviewStatus) && remark == null) {
+            throw new ServiceException("驳回资料时必须填写补件原因");
+        }
+        material.setReviewStatus(reviewStatus);
+        material.setReviewRemark(remark);
+        material.setReviewedBy(SecurityUtils.getUsername());
+        material.setReviewedTime(LocalDateTime.now());
+        material.setUpdateBy(SecurityUtils.getUsername());
+        materialMapper.updateById(material);
+        String previous = license.getLicenseStatus();
+        if (REVIEW_REJECTED.equals(reviewStatus)) {
+            license.setLicenseStatus(MATERIAL_REJECTED);
+            license.setMaterialStatus(REVIEW_REJECTED);
+            appendEvent(license.getId(), "MATERIAL_REVIEW", previous, MATERIAL_REJECTED,
+                "驳回资料：" + material.getMaterialType() + "，原因：" + remark);
+        } else if (!hasPendingMaterial(license.getId()) && hasAllRequiredMaterialsApproved(license.getId())) {
+            license.setMaterialStatus(REVIEW_APPROVED);
+            appendEvent(license.getId(), "MATERIAL_REVIEW", previous, previous,
+                "审核通过资料：" + material.getMaterialType() + "；资料核验完成");
+        } else {
+            appendEvent(license.getId(), "MATERIAL_REVIEW", previous, previous,
+                "审核通过资料：" + material.getMaterialType());
+        }
+        updateLicense(license, previous);
+    }
+
+    @Override
+    public List<CarOrderLicenseMaterialVO> listMaterials(Long licenseId) {
+        requireLicense(licenseId);
+        return materialMapper.selectList(new LambdaQueryWrapper<CarOrderLicenseMaterial>()
+                .eq(CarOrderLicenseMaterial::getLicenseId, licenseId).orderByDesc(CarOrderLicenseMaterial::getId))
+            .stream().map(this::toMaterialVo).collect(Collectors.toList());
+    }
+
+    @Override
+    public String getPresignedObjectUrl(Long licenseId, String objectKey) {
+        CarOrderLicense license = requireLicense(licenseId);
+        String key = trimToNull(objectKey);
+        if (key == null || !key.startsWith("license/" + licenseId + "/")) {
+            throw new ServiceException("文件不属于当前牌证工单");
+        }
+        boolean isSnapshotFile = key.equals(license.getAcceptanceVoucherObjectKey())
+            || key.equals(license.getDrivingLicenseObjectKey())
+            || key.equals(license.getRegistrationArchiveObjectKey());
+        boolean isMaterialFile = materialMapper.selectCount(new LambdaQueryWrapper<CarOrderLicenseMaterial>()
+            .eq(CarOrderLicenseMaterial::getLicenseId, licenseId)
+            .eq(CarOrderLicenseMaterial::getObjectKey, key)) > 0;
+        if (!isSnapshotFile && !isMaterialFile) throw new ServiceException("文件未登记到当前牌证工单");
+        return objectStorageService.createPresignedGetUrl(null, key);
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
     public void updateProgress(CarOrderLicenseProgressDTO dto) {
         CarOrderLicense license = requireLicense(dto.getLicenseId());
-        String status = normalize(dto.getLicenseStatus());
-        if (!PROGRESS_STATUSES.contains(status)) {
-            throw new ServiceException("不支持的上牌节点状态");
+        String target = dto.getLicenseStatus().trim().toUpperCase();
+        if (!PROCESSING.equals(target) || !MATERIAL_REVIEW.equals(license.getLicenseStatus())
+            || !REVIEW_APPROVED.equals(license.getMaterialStatus()) || hasPendingMaterial(license.getId())
+            || !hasAllRequiredMaterialsApproved(license.getId())) {
+            throw new ServiceException("全部资料审核通过后，才能登记受理并进入办理中");
         }
-        license.setLicenseStatus(status);
-        if (StringUtils.hasText(dto.getAcceptanceNo())) {
-            license.setAcceptanceNo(dto.getAcceptanceNo().trim());
-        }
-        if (StringUtils.hasText(dto.getAcceptanceVoucherUrl())) {
-            license.setAcceptanceVoucherUrl(dto.getAcceptanceVoucherUrl().trim());
-        }
-        if (dto.getExpectedFinishTime() != null) {
-            license.setExpectedFinishTime(dto.getExpectedFinishTime());
-        }
-        updateLicense(license);
-        appendLog(license.getOrderId(), "上牌节点更新为：" + status + appendRemark(dto.getRemark()), CarOrderStatus.PROCESSING);
+        license.setAcceptanceNo(dto.getAcceptanceNo().trim());
+        license.setAcceptanceVoucherObjectKey(requireObjectKey(dto.getAcceptanceVoucherObjectKey(), license.getId(), "voucher", "受理凭证"));
+        license.setExpectedFinishTime(dto.getExpectedFinishTime());
+        license.setLicenseStatus(PROCESSING);
+        updateLicense(license, MATERIAL_REVIEW);
+        appendEvent(license.getId(), "ACCEPTANCE", MATERIAL_REVIEW, PROCESSING,
+            "已登记车管所受理号：" + license.getAcceptanceNo() + appendRemark(dto.getRemark()));
     }
 
     @Override
-    @Transactional
+    @Transactional(rollbackFor = Exception.class)
     public void saveSelection(CarOrderLicenseSelectionDTO dto) {
         CarOrderLicense license = requireLicense(dto.getLicenseId());
+        if (!PROCESSING.equals(license.getLicenseStatus())) {
+            throw new ServiceException("仅办理中的工单可以登记选号");
+        }
         String plateNo = dto.getPlateNo().trim().toUpperCase();
+        if (plateNo.length() > 32 || plateNo.contains(" ")) throw new ServiceException("车牌号格式不正确");
         CarOrderLicense duplicate = licenseMapper.selectOne(new LambdaQueryWrapper<CarOrderLicense>()
             .eq(CarOrderLicense::getPlateNo, plateNo).ne(CarOrderLicense::getId, license.getId()));
-        if (duplicate != null) {
-            throw new ServiceException("该车牌号已登记到其他上牌工单");
-        }
+        if (duplicate != null) throw new ServiceException("该车牌号已登记到其他上牌工单");
         license.setPlateNo(plateNo);
-        license.setSelectionMode(normalize(dto.getSelectionMode()));
+        license.setSelectionMode(trimToNull(dto.getSelectionMode()));
         license.setSelectionTime(dto.getSelectionTime() == null ? LocalDateTime.now() : dto.getSelectionTime());
         license.setLicenseStatus(SELECTED);
-        updateLicense(license);
-        appendLog(license.getOrderId(), "选号登记完成：" + plateNo, CarOrderStatus.COMPLETED);
+        updateLicense(license, PROCESSING);
+        appendEvent(license.getId(), "PLATE_SELECTION", PROCESSING, SELECTED, "选号登记完成：" + plateNo);
     }
 
     @Override
-    @Transactional
+    @Transactional(rollbackFor = Exception.class)
     public void archive(CarOrderLicenseArchiveDTO dto) {
         CarOrderLicense license = requireLicense(dto.getLicenseId());
-        license.setDrivingLicenseNo(normalize(dto.getDrivingLicenseNo()));
-        license.setDrivingLicenseUrl(normalize(dto.getDrivingLicenseUrl()));
-        license.setRegistrationArchiveUrls(normalize(dto.getRegistrationArchiveUrls()));
+        if (!SELECTED.equals(license.getLicenseStatus())) throw new ServiceException("完成选号后才能归档行驶证和车辆备案资料");
+        license.setDrivingLicenseNo(dto.getDrivingLicenseNo().trim());
+        license.setDrivingLicenseObjectKey(requireObjectKey(dto.getDrivingLicenseObjectKey(), license.getId(), "archive", "行驶证"));
+        license.setRegistrationArchiveObjectKey(requireObjectKey(dto.getRegistrationArchiveObjectKey(), license.getId(), "archive", "车辆备案资料"));
+        if (Objects.equals(license.getDrivingLicenseObjectKey(), license.getRegistrationArchiveObjectKey())) {
+            throw new ServiceException("行驶证与车辆备案资料不能使用同一份文件");
+        }
         license.setArchiveTime(LocalDateTime.now());
         license.setLicenseStatus(ARCHIVED);
-        updateLicense(license);
-        appendLog(license.getOrderId(), "行驶证及车辆备案资料已归档", CarOrderStatus.COMPLETED);
+        updateLicense(license, SELECTED);
+        appendEvent(license.getId(), "ARCHIVE", SELECTED, ARCHIVED, "行驶证及车辆备案资料已归档");
     }
 
     @Override
-    @Transactional
+    @Transactional(rollbackFor = Exception.class)
     public void complete(Long id) {
         CarOrderLicense license = requireLicense(id);
-        if (StringUtils.isEmpty(license.getPlateNo()) || StringUtils.isEmpty(license.getDrivingLicenseUrl())
-            || StringUtils.isEmpty(license.getRegistrationArchiveUrls())) {
-            throw new ServiceException("请完成车牌登记、行驶证归档和车辆备案后再完成上牌");
+        if (!ARCHIVED.equals(license.getLicenseStatus()) || StringUtils.isEmpty(license.getPlateNo())
+            || StringUtils.isEmpty(license.getDrivingLicenseObjectKey())
+            || StringUtils.isEmpty(license.getRegistrationArchiveObjectKey())) {
+            throw new ServiceException("请完成选号、行驶证归档和车辆备案后再完成上牌");
+        }
+        CarOrderInfo info = orderInfoMapper.selectById(license.getOrderId());
+        if (info == null || info.getCurrentStep() != CarOrderCurrentStep.LICENSE_AUDIT) {
+            throw new ServiceException("订单当前不在上牌审核节点，不能完成牌证工单");
         }
         license.setLicenseStatus(COMPLETED);
         license.setCompletedTime(LocalDateTime.now());
-        updateLicense(license);
-        CarOrderInfo info = orderInfoMapper.selectById(license.getOrderId());
-        if (info != null) {
-            info.setCurrentStep(CarOrderCurrentStep.CAR_PREP);
-            orderInfoMapper.updateById(info);
-        }
-        appendLog(license.getOrderId(), "上牌办理完成，订单流转至车辆整备", CarOrderStatus.COMPLETED);
+        updateLicense(license, ARCHIVED);
+        info.setCurrentStep(CarOrderCurrentStep.CAR_PREP);
+        orderInfoMapper.updateById(info);
+        appendEvent(license.getId(), "COMPLETE", ARCHIVED, COMPLETED, "上牌办理完成，订单流转至车辆整备");
+        appendOrderLog(license.getOrderId(), "上牌办理完成，订单流转至车辆整备", CarOrderStatus.COMPLETED);
     }
 
     @Override
     public CarOrderLicenseStatisticsVO statistics() {
-        CarOrderLicenseStatisticsVO result = licenseMapper.selectStatistics();
-        if (result == null) {
-            result = new CarOrderLicenseStatisticsVO();
-        }
+        CarOrderLicenseStatisticsVO result = licenseMapper.selectStatistics(SecurityUtils.isAdmin() ? null : SecurityUtils.getUserId());
+        if (result == null) result = new CarOrderLicenseStatisticsVO();
         result.setTotalCount(result.getTotalCount() == null ? 0L : result.getTotalCount());
         result.setPendingMaterialCount(result.getPendingMaterialCount() == null ? 0L : result.getPendingMaterialCount());
         result.setProcessingCount(result.getProcessingCount() == null ? 0L : result.getProcessingCount());
@@ -234,24 +320,53 @@ public class CarOrderLicenseServiceImpl implements ICarOrderLicenseService {
     }
 
     private CarOrderLicense requireLicense(Long id) {
-        if (id == null) {
-            throw new ServiceException("上牌工单ID不能为空");
-        }
+        if (id == null) throw new ServiceException("上牌工单ID不能为空");
         CarOrderLicense license = licenseMapper.selectById(id);
-        if (license == null) {
-            throw new ServiceException("上牌工单不存在");
+        if (license == null) throw new ServiceException("上牌工单不存在");
+        if (!SecurityUtils.isAdmin() && !Objects.equals(license.getHandlerSysUserId(), SecurityUtils.getUserId())) {
+            throw new ServiceException("无权访问非本人经办的牌证工单");
         }
         return license;
     }
 
-    private void updateLicense(CarOrderLicense license) {
+    private boolean hasPendingMaterial(Long licenseId) {
+        return materialMapper.selectCount(new LambdaQueryWrapper<CarOrderLicenseMaterial>()
+            .eq(CarOrderLicenseMaterial::getLicenseId, licenseId)
+            .eq(CarOrderLicenseMaterial::getReviewStatus, REVIEW_PENDING)) > 0;
+    }
+
+    private boolean hasAllRequiredMaterialsApproved(Long licenseId) {
+        for (String type : REQUIRED_MATERIAL_TYPES) {
+            if (materialMapper.selectCount(new LambdaQueryWrapper<CarOrderLicenseMaterial>()
+                .eq(CarOrderLicenseMaterial::getLicenseId, licenseId)
+                .eq(CarOrderLicenseMaterial::getMaterialType, type)
+                .eq(CarOrderLicenseMaterial::getReviewStatus, REVIEW_APPROVED)) == 0) return false;
+        }
+        return true;
+    }
+
+    private void updateLicense(CarOrderLicense license, String expectedStatus) {
         license.setUpdateBy(SecurityUtils.getUsername());
-        if (licenseMapper.updateById(license) != 1) {
-            throw new ServiceException("更新上牌工单失败");
+        if (licenseMapper.update(license, new LambdaQueryWrapper<CarOrderLicense>()
+            .eq(CarOrderLicense::getId, license.getId())
+            .eq(CarOrderLicense::getLicenseStatus, expectedStatus)) != 1) {
+            throw new ServiceException("工单状态已变化，请刷新后重试");
         }
     }
 
-    private void appendLog(Long orderId, String description, CarOrderStatus status) {
+    private void appendEvent(Long licenseId, String eventType, String fromStatus, String toStatus, String content) {
+        CarOrderLicenseEvent event = new CarOrderLicenseEvent();
+        event.setLicenseId(licenseId);
+        event.setEventType(eventType);
+        event.setFromStatus(fromStatus);
+        event.setToStatus(toStatus);
+        event.setEventContent(content);
+        event.setOperatorName(SecurityUtils.getUsername());
+        event.setCreateBy(SecurityUtils.getUsername());
+        eventMapper.insert(event);
+    }
+
+    private void appendOrderLog(Long orderId, String description, CarOrderStatus status) {
         CarOrderFlowLog log = new CarOrderFlowLog();
         log.setOrderId(orderId);
         log.setStepCode(CarOrderCurrentStep.LICENSE_AUDIT);
@@ -264,12 +379,50 @@ public class CarOrderLicenseServiceImpl implements ICarOrderLicenseService {
         flowLogMapper.insert(log);
     }
 
-    private String normalize(String value) {
+    private CarOrderLicenseMaterialVO toMaterialVo(CarOrderLicenseMaterial source) {
+        CarOrderLicenseMaterialVO target = new CarOrderLicenseMaterialVO();
+        BeanUtils.copyProperties(source, target);
+        return target;
+    }
+
+    private CarOrderLicenseEventVO toEventVo(CarOrderLicenseEvent source) {
+        CarOrderLicenseEventVO target = new CarOrderLicenseEventVO();
+        BeanUtils.copyProperties(source, target);
+        return target;
+    }
+
+    private String requireObjectKey(String value, Long licenseId, String category, String label) {
+        String objectKey = trimToNull(value);
+        if (objectKey == null || !objectKey.startsWith("license/" + licenseId + "/" + category + "/")) {
+            throw new ServiceException(label + "必须通过牌证资料上传接口上传");
+        }
+        return objectKey;
+    }
+
+    private String trimToNull(String value) {
         return StringUtils.isEmpty(value) ? null : value.trim();
     }
 
     private String appendRemark(String remark) {
-        String normalized = normalize(remark);
-        return normalized == null ? "" : "，" + normalized;
+        String normalized = trimToNull(remark);
+        return normalized == null ? "" : "；" + normalized;
+    }
+
+    private void assertOrderAccessible(CarOrder order) {
+        if (!SecurityUtils.isAdmin() && !Objects.equals(order.getHandlerSysUserId(), SecurityUtils.getUserId())) {
+            throw new ServiceException("无权从当前订单创建牌证工单");
+        }
+    }
+
+    private void validateVehicleSnapshot(Long orderId, CarOrderInfo info) {
+        String vin = trimToNull(info.getVin());
+        if (info.getVehicleId() == null || vin == null || !vin.matches("[A-HJ-NPR-Z0-9]{17}")) {
+            throw new ServiceException("订单必须锁定具有有效VIN的实车后才能创建牌证工单");
+        }
+        CarVehicle vehicle = carVehicleMapper.selectById(info.getVehicleId());
+        if (vehicle == null || !Objects.equals(vehicle.getLockedOrderId(), orderId)
+            || !vin.equalsIgnoreCase(trimToNull(vehicle.getVin()))) {
+            throw new ServiceException("订单实车锁定或VIN快照不一致，不能创建牌证工单");
+        }
     }
 }
