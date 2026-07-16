@@ -1,0 +1,689 @@
+package com.ruoyi.extend.service.impl;
+
+import com.ruoyi.common.exception.ServiceException;
+import com.ruoyi.common.utils.StringUtils;
+import com.ruoyi.extend.config.S3ObjectStorageProperties;
+import com.ruoyi.extend.entity.dto.ObjectStoragePresignUploadRequest;
+import com.ruoyi.extend.enums.ObjectStorageAccessPolicy;
+import com.ruoyi.extend.entity.vo.ObjectStoragePresignUploadVo;
+import com.ruoyi.extend.entity.vo.ObjectStorageUploadVo;
+import com.ruoyi.extend.service.ObjectStorageService;
+import jakarta.annotation.PreDestroy;
+import org.apache.commons.io.FilenameUtils;
+import org.springframework.http.MediaType;
+import org.springframework.stereotype.Service;
+import org.springframework.web.multipart.MultipartFile;
+import org.springframework.web.util.UriComponentsBuilder;
+import software.amazon.awssdk.auth.credentials.AwsBasicCredentials;
+import software.amazon.awssdk.auth.credentials.StaticCredentialsProvider;
+import software.amazon.awssdk.core.exception.SdkException;
+import software.amazon.awssdk.core.ResponseBytes;
+import software.amazon.awssdk.core.sync.RequestBody;
+import software.amazon.awssdk.core.sync.ResponseTransformer;
+import software.amazon.awssdk.regions.Region;
+import software.amazon.awssdk.services.s3.S3Client;
+import software.amazon.awssdk.services.s3.S3Configuration;
+import software.amazon.awssdk.services.s3.model.CreateBucketRequest;
+import software.amazon.awssdk.services.s3.model.CopyObjectRequest;
+import software.amazon.awssdk.services.s3.model.DeleteObjectRequest;
+import software.amazon.awssdk.services.s3.model.GetObjectRequest;
+import software.amazon.awssdk.services.s3.model.GetObjectResponse;
+import software.amazon.awssdk.services.s3.model.HeadBucketRequest;
+import software.amazon.awssdk.services.s3.model.HeadObjectRequest;
+import software.amazon.awssdk.services.s3.model.HeadObjectResponse;
+import software.amazon.awssdk.services.s3.model.NoSuchBucketException;
+import software.amazon.awssdk.services.s3.model.PutObjectRequest;
+import software.amazon.awssdk.services.s3.model.PutObjectResponse;
+import software.amazon.awssdk.services.s3.model.S3Exception;
+import software.amazon.awssdk.services.s3.presigner.S3Presigner;
+import software.amazon.awssdk.services.s3.presigner.model.GetObjectPresignRequest;
+import software.amazon.awssdk.services.s3.presigner.model.PresignedGetObjectRequest;
+import software.amazon.awssdk.services.s3.presigner.model.PresignedPutObjectRequest;
+import software.amazon.awssdk.services.s3.presigner.model.PutObjectPresignRequest;
+
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.BufferedInputStream;
+import java.net.URI;
+import java.time.Duration;
+import java.time.LocalDate;
+import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.HashMap;
+import java.util.Set;
+import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipInputStream;
+
+/**
+ * 基于 AWS SDK v2 的 S3 兼容对象存储实现。
+ *
+ * <p>实现不依赖 RustFS 特有 SDK，因此 RustFS 仅作为一项 S3 兼容服务配置存在。
+ * 公共与私有对象在桶级别分离；访问权限由 Bucket Policy 和预签名 URL 管理，不依赖 ACL。</p>
+ */
+@Service
+public class S3ObjectStorageServiceImpl implements ObjectStorageService {
+
+    private static final String DEFAULT_FOLDER = "common";
+    private static final DateTimeFormatter DATE_FORMATTER = DateTimeFormatter.ofPattern("yyyy/MM/dd");
+
+    private static final String CONTENT_TYPE_DOC = "application/msword";
+    private static final String CONTENT_TYPE_XLS = "application/vnd.ms-excel";
+    private static final String CONTENT_TYPE_PPT = "application/vnd.ms-powerpoint";
+    private static final String CONTENT_TYPE_DOCX =
+            "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+    private static final String CONTENT_TYPE_XLSX =
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+    private static final String CONTENT_TYPE_PPTX =
+            "application/vnd.openxmlformats-officedocument.presentationml.presentation";
+
+    private static final Map<String, Set<String>> EXTENSION_CONTENT_TYPES = buildExtensionContentTypes();
+
+    private final S3ObjectStorageProperties properties;
+    private final Object clientMonitor = new Object();
+    private final Set<String> readyBuckets = ConcurrentHashMap.newKeySet();
+
+    private volatile S3Client s3Client;
+    private volatile S3Presigner s3Presigner;
+
+    public S3ObjectStorageServiceImpl(S3ObjectStorageProperties properties) {
+        this.properties = properties;
+    }
+
+    @Override
+    public ObjectStorageUploadVo upload(MultipartFile file, String folder, ObjectStorageAccessPolicy accessPolicy) {
+        ensureServiceEnabled();
+        String trustedContentType = validateFile(file);
+        ObjectStorageAccessPolicy resolvedPolicy = normalizeAccessPolicy(accessPolicy);
+        String bucket = resolveBucket(resolvedPolicy);
+        ensureBucketExistsIfNecessary(bucket);
+
+        String objectKey = buildObjectKey(file.getOriginalFilename(), folder);
+        PutObjectRequest request = PutObjectRequest.builder()
+                .bucket(bucket)
+                .key(objectKey)
+                .contentType(trustedContentType)
+                .build();
+
+        try (InputStream inputStream = file.getInputStream()) {
+            PutObjectResponse response = getS3Client().putObject(
+                    request, RequestBody.fromInputStream(inputStream, file.getSize()));
+            return buildUploadResult(bucket, objectKey, file.getOriginalFilename(), trustedContentType,
+                    file.getSize(), response.eTag());
+        } catch (IOException exception) {
+            throw new ServiceException("读取上传文件失败");
+        } catch (SdkException exception) {
+            throw storageException("对象存储上传失败", exception);
+        }
+    }
+
+    @Override
+    public String createPresignedGetUrl(String bucket, String objectKey) {
+        ensureServiceEnabled();
+        String resolvedBucket = resolveRequestedBucket(bucket);
+        String normalizedObjectKey = normalizeObjectKey(objectKey);
+        ensureObjectKeyNotBlank(normalizedObjectKey);
+        ensureBucketExistsIfNecessary(resolvedBucket);
+        requireObjectExists(resolvedBucket, normalizedObjectKey);
+
+        GetObjectPresignRequest request = GetObjectPresignRequest.builder()
+                .signatureDuration(Duration.ofSeconds(resolveExpireSeconds(properties.getPresignGetExpireSeconds())))
+                .getObjectRequest(GetObjectRequest.builder().bucket(resolvedBucket).key(normalizedObjectKey).build())
+                .build();
+        try {
+            PresignedGetObjectRequest presignedRequest = getS3Presigner().presignGetObject(request);
+            return presignedRequest.url().toString();
+        } catch (SdkException exception) {
+            throw storageException("生成临时访问地址失败", exception);
+        }
+    }
+
+    @Override
+    public ObjectStoragePresignUploadVo createPresignedPutUrl(ObjectStoragePresignUploadRequest request) {
+        ensureServiceEnabled();
+        ObjectStorageAccessPolicy accessPolicy = normalizeAccessPolicy(request.getAccessPolicy());
+        String contentType = validateFileMetadata(request.getFilename(), request.getContentType(), request.getSize());
+        if (!properties.getDirectUploadAllowedContentTypes().contains(contentType)) {
+            throw new ServiceException("该文件类型不支持前端直传，请使用普通上传接口");
+        }
+        String bucket = resolveBucket(accessPolicy);
+        ensureBucketExistsIfNecessary(bucket);
+        String objectKey = "_staging/" + buildObjectKey(request.getFilename(), request.getFolder());
+
+        PutObjectPresignRequest presignRequest = PutObjectPresignRequest.builder()
+                .signatureDuration(Duration.ofSeconds(resolveExpireSeconds(properties.getPresignPutExpireSeconds())))
+                .putObjectRequest(PutObjectRequest.builder()
+                        .bucket(bucket)
+                        .key(objectKey)
+                        .contentType(contentType)
+                        .contentLength(request.getSize())
+                        .build())
+                .build();
+        try {
+            PresignedPutObjectRequest presignedRequest = getS3Presigner().presignPutObject(presignRequest);
+            ObjectStoragePresignUploadVo result = new ObjectStoragePresignUploadVo();
+            result.setBucket(bucket);
+            result.setObjectKey(objectKey);
+            result.setAccessPolicy(accessPolicy);
+            result.setContentType(contentType);
+            result.setSize(request.getSize());
+            result.setUploadUrl(presignedRequest.url().toString());
+            result.setHeaders(flattenHeaders(presignedRequest.signedHeaders()));
+            return result;
+        } catch (SdkException exception) {
+            throw storageException("生成直传地址失败", exception);
+        }
+    }
+
+    @Override
+    public ObjectStorageUploadVo confirmUpload(String bucket, String objectKey,
+                                               long expectedSize, String expectedContentType) {
+        ensureServiceEnabled();
+        String resolvedBucket = resolveRequestedBucket(bucket);
+        String normalizedObjectKey = normalizeObjectKey(objectKey);
+        ensureObjectKeyNotBlank(normalizedObjectKey);
+        if (!normalizedObjectKey.startsWith("_staging/")) {
+            throw new ServiceException("只能确认由直传申请生成的临时对象");
+        }
+        HeadObjectResponse object = requireObjectExists(resolvedBucket, normalizedObjectKey);
+        String normalizedExpectedContentType = normalizeContentType(expectedContentType);
+        if (object.contentLength() != expectedSize
+                || !normalizedExpectedContentType.equals(normalizeContentType(object.contentType()))) {
+            delete(resolvedBucket, normalizedObjectKey);
+            throw new ServiceException("远端对象元数据与上传申请不一致，文件已删除");
+        }
+        validateDirectUploadObject(resolvedBucket, normalizedObjectKey, object);
+        String finalObjectKey = normalizedObjectKey.substring("_staging/".length());
+        try {
+            // 条件复制保证校验完成后源对象若被再次覆盖，本次确认会失败，不会把竞态内容转入正式目录。
+            getS3Client().copyObject(CopyObjectRequest.builder()
+                    .copySource(resolvedBucket + "/" + normalizedObjectKey)
+                    .bucket(resolvedBucket)
+                    .key(finalObjectKey)
+                    .copySourceIfMatch(object.eTag())
+                    .build());
+            HeadObjectResponse finalObject = requireObjectExists(resolvedBucket, finalObjectKey);
+            delete(resolvedBucket, normalizedObjectKey);
+            return buildUploadResult(resolvedBucket, finalObjectKey, null, finalObject.contentType(),
+                    finalObject.contentLength(), finalObject.eTag());
+        } catch (SdkException exception) {
+            throw storageException("确认直传对象失败", exception);
+        }
+    }
+
+    @Override
+    public void delete(String bucket, String objectKey) {
+        ensureServiceEnabled();
+        String resolvedBucket = resolveRequestedBucket(bucket);
+        String normalizedObjectKey = normalizeObjectKey(objectKey);
+        ensureObjectKeyNotBlank(normalizedObjectKey);
+        try {
+            // 使用同步客户端；远端确认删除成功后，业务层才应删除本地元数据。
+            getS3Client().deleteObject(DeleteObjectRequest.builder().bucket(resolvedBucket).key(normalizedObjectKey).build());
+        } catch (SdkException exception) {
+            throw storageException("删除对象失败", exception);
+        }
+    }
+
+    @Override
+    public void deletePublicObjectByUrl(String objectUrl) {
+        ensureServiceEnabled();
+        if (StringUtils.isBlank(objectUrl)) {
+            return;
+        }
+        String publicUrlPrefix = resolvePublicUrlPrefix() + "/";
+        if (!objectUrl.startsWith(publicUrlPrefix)) {
+            throw new ServiceException("对象地址不属于当前公开文件桶");
+        }
+        String objectKey = objectUrl.substring(publicUrlPrefix.length());
+        int queryIndex = objectKey.indexOf('?');
+        if (queryIndex >= 0) {
+            objectKey = objectKey.substring(0, queryIndex);
+        }
+        delete(resolveBucket(ObjectStorageAccessPolicy.PUBLIC), objectKey);
+    }
+
+    private ObjectStorageUploadVo buildUploadResult(String bucket, String objectKey, String originalFilename,
+                                                      String contentType, long size, String etag) {
+        ObjectStorageAccessPolicy accessPolicy = resolveAccessPolicy(bucket);
+        ObjectStorageUploadVo result = new ObjectStorageUploadVo();
+        result.setBucket(bucket);
+        result.setObjectKey(objectKey);
+        result.setOriginalFilename(originalFilename);
+        result.setContentType(contentType);
+        result.setSize(size);
+        result.setEtag(etag);
+        result.setAccessPolicy(accessPolicy);
+        result.setAccessUrl(accessPolicy == ObjectStorageAccessPolicy.PUBLIC
+                ? buildPublicObjectUrl(objectKey)
+                : createPresignedGetUrl(bucket, objectKey));
+        return result;
+    }
+
+    private S3Client getS3Client() {
+        if (s3Client != null) {
+            return s3Client;
+        }
+        synchronized (clientMonitor) {
+            if (s3Client == null) {
+                s3Client = S3Client.builder()
+                        .credentialsProvider(buildCredentialsProvider())
+                        .endpointOverride(URI.create(properties.getEndpoint().trim()))
+                        .region(Region.of(properties.getRegion().trim()))
+                        .serviceConfiguration(S3Configuration.builder()
+                                .pathStyleAccessEnabled(properties.isPathStyleAccessEnabled()).build())
+                        .build();
+            }
+            return s3Client;
+        }
+    }
+
+    private S3Presigner getS3Presigner() {
+        if (s3Presigner != null) {
+            return s3Presigner;
+        }
+        synchronized (clientMonitor) {
+            if (s3Presigner == null) {
+                s3Presigner = S3Presigner.builder()
+                        .credentialsProvider(buildCredentialsProvider())
+                        .endpointOverride(URI.create(properties.getEndpoint().trim()))
+                        .region(Region.of(properties.getRegion().trim()))
+                        .serviceConfiguration(S3Configuration.builder()
+                                .pathStyleAccessEnabled(properties.isPathStyleAccessEnabled()).build())
+                        .build();
+            }
+            return s3Presigner;
+        }
+    }
+
+    private StaticCredentialsProvider buildCredentialsProvider() {
+        return StaticCredentialsProvider.create(AwsBasicCredentials.create(
+                properties.getAccessKey().trim(), properties.getSecretKey().trim()));
+    }
+
+    private void ensureBucketExistsIfNecessary(String bucket) {
+        if (readyBuckets.contains(bucket)) {
+            return;
+        }
+        synchronized (clientMonitor) {
+            if (readyBuckets.contains(bucket)) {
+                return;
+            }
+            try {
+                getS3Client().headBucket(HeadBucketRequest.builder().bucket(bucket).build());
+                readyBuckets.add(bucket);
+                return;
+            } catch (NoSuchBucketException exception) {
+                // 本地环境可由下方逻辑补齐桶；生产环境通常关闭 autoCreateBucket。
+            } catch (S3Exception exception) {
+                if (exception.statusCode() != 404) {
+                    throw storageException("检查对象存储桶失败", exception);
+                }
+            }
+            if (!properties.isAutoCreateBucket()) {
+                throw new ServiceException("对象存储桶不存在: " + bucket);
+            }
+            try {
+                getS3Client().createBucket(CreateBucketRequest.builder().bucket(bucket).build());
+                readyBuckets.add(bucket);
+            } catch (SdkException exception) {
+                throw storageException("创建对象存储桶失败", exception);
+            }
+        }
+    }
+
+    private HeadObjectResponse requireObjectExists(String bucket, String objectKey) {
+        try {
+            return getS3Client().headObject(HeadObjectRequest.builder().bucket(bucket).key(objectKey).build());
+        } catch (SdkException exception) {
+            throw storageException("对象不存在或不可访问", exception);
+        }
+    }
+
+    private String validateFile(MultipartFile file) {
+        if (file == null || file.isEmpty()) {
+            throw new ServiceException("上传文件不能为空");
+        }
+        String extension = FilenameUtils.getExtension(file.getOriginalFilename() == null
+                ? "" : file.getOriginalFilename()).toLowerCase(Locale.ROOT);
+        String detectedContentType = detectContentType(file, extension);
+        String declaredContentType = normalizeContentType(file.getContentType());
+        if (StringUtils.isBlank(detectedContentType)) {
+            throw new ServiceException("无法识别文件内容类型，仅允许上传图片或 PDF 文件");
+        }
+        if (StringUtils.isNotBlank(declaredContentType)
+                && !MediaType.APPLICATION_OCTET_STREAM_VALUE.equals(declaredContentType)
+                && !detectedContentType.equals(declaredContentType)) {
+            throw new ServiceException("文件声明类型与文件内容不一致");
+        }
+        return validateFileMetadata(file.getOriginalFilename(), detectedContentType, file.getSize());
+    }
+
+    private String validateFileMetadata(String filename, String contentType, long size) {
+        if (size <= 0 || size > properties.getMaxFileSizeBytes()) {
+            throw new ServiceException("文件大小必须在 1 到 " + properties.getMaxFileSizeBytes() + " 字节之间");
+        }
+        String extension = FilenameUtils.getExtension(filename == null ? "" : filename).toLowerCase(Locale.ROOT);
+        if (StringUtils.isBlank(extension) || !properties.getAllowedFileExtensions().contains(extension)) {
+            throw new ServiceException("不支持的文件扩展名: " + extension);
+        }
+        String normalizedContentType = normalizeContentType(contentType);
+        if (StringUtils.isBlank(normalizedContentType) || !properties.getAllowedContentTypes().contains(normalizedContentType)) {
+            throw new ServiceException("不支持的文件类型: " + contentType);
+        }
+        Set<String> contentTypes = EXTENSION_CONTENT_TYPES.get(extension);
+        if (contentTypes == null || !contentTypes.contains(normalizedContentType)) {
+            throw new ServiceException("文件扩展名与内容类型不匹配");
+        }
+        return normalizedContentType;
+    }
+
+    private String detectContentType(MultipartFile file, String extension) {
+        try (InputStream inputStream = new BufferedInputStream(file.getInputStream())) {
+            byte[] header = inputStream.readNBytes(16);
+            String fixedHeaderContentType = detectFixedHeaderContentType(header);
+            if (fixedHeaderContentType != null) {
+                return fixedHeaderContentType;
+            }
+            if (isZipHeader(header)) {
+                return detectOoxmlContentType(file);
+            }
+            if (isOle2Header(header)) {
+                return switch (extension) {
+                    case "doc" -> CONTENT_TYPE_DOC;
+                    case "xls" -> CONTENT_TYPE_XLS;
+                    case "ppt" -> CONTENT_TYPE_PPT;
+                    default -> null;
+                };
+            }
+            if ("txt".equals(extension) && isPlainText(file)) {
+                return MediaType.TEXT_PLAIN_VALUE;
+            }
+            return null;
+        } catch (IOException exception) {
+            throw new ServiceException("读取上传文件失败");
+        }
+    }
+
+    private String detectFixedHeaderContentType(byte[] header) {
+        if (header.length >= 8 && header[0] == (byte) 0x89 && header[1] == 0x50 && header[2] == 0x4E
+                && header[3] == 0x47 && header[4] == 0x0D && header[5] == 0x0A && header[6] == 0x1A
+                && header[7] == 0x0A) {
+            return MediaType.IMAGE_PNG_VALUE;
+        }
+        if (header.length >= 3 && header[0] == (byte) 0xFF && header[1] == (byte) 0xD8
+                && header[2] == (byte) 0xFF) {
+            return MediaType.IMAGE_JPEG_VALUE;
+        }
+        if (header.length >= 12 && header[0] == 'R' && header[1] == 'I' && header[2] == 'F'
+                && header[3] == 'F' && header[8] == 'W' && header[9] == 'E' && header[10] == 'B'
+                && header[11] == 'P') {
+            return "image/webp";
+        }
+        if (header.length >= 5 && header[0] == '%' && header[1] == 'P' && header[2] == 'D'
+                && header[3] == 'F' && header[4] == '-') {
+            return MediaType.APPLICATION_PDF_VALUE;
+        }
+        return null;
+    }
+
+    private String detectOoxmlContentType(MultipartFile file) throws IOException {
+        try (ZipInputStream zipInputStream = new ZipInputStream(file.getInputStream())) {
+            ZipEntry entry;
+            int checkedEntries = 0;
+            while ((entry = zipInputStream.getNextEntry()) != null && checkedEntries++ < 2048) {
+                String entryName = entry.getName();
+                if (entryName.startsWith("word/")) {
+                    return CONTENT_TYPE_DOCX;
+                }
+                if (entryName.startsWith("xl/")) {
+                    return CONTENT_TYPE_XLSX;
+                }
+                if (entryName.startsWith("ppt/")) {
+                    return CONTENT_TYPE_PPTX;
+                }
+            }
+            return null;
+        }
+    }
+
+    private boolean isPlainText(MultipartFile file) throws IOException {
+        try (InputStream inputStream = file.getInputStream()) {
+            byte[] sample = inputStream.readNBytes(8192);
+            for (byte value : sample) {
+                if (value == 0) {
+                    return false;
+                }
+            }
+            return true;
+        }
+    }
+
+    private boolean isZipHeader(byte[] header) {
+        return header.length >= 4 && header[0] == 'P' && header[1] == 'K'
+                && (header[2] == 3 || header[2] == 5 || header[2] == 7)
+                && (header[3] == 4 || header[3] == 6 || header[3] == 8);
+    }
+
+    private boolean isOle2Header(byte[] header) {
+        byte[] magic = {(byte) 0xD0, (byte) 0xCF, 0x11, (byte) 0xE0,
+                (byte) 0xA1, (byte) 0xB1, 0x1A, (byte) 0xE1};
+        if (header.length < magic.length) {
+            return false;
+        }
+        for (int index = 0; index < magic.length; index++) {
+            if (header[index] != magic[index]) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private void validateDirectUploadObject(String bucket, String objectKey, HeadObjectResponse object) {
+        try {
+            String normalizedContentType = validateFileMetadata(objectKey, object.contentType(), object.contentLength());
+            if (!properties.getDirectUploadAllowedContentTypes().contains(normalizedContentType)) {
+                throw new ServiceException("直传对象类型不在允许范围内");
+            }
+            ResponseBytes<GetObjectResponse> response = getS3Client().getObject(
+                    GetObjectRequest.builder().bucket(bucket).key(objectKey).range("bytes=0-15").build(),
+                    ResponseTransformer.toBytes());
+            String detectedContentType = detectFixedHeaderContentType(response.asByteArray());
+            if (!normalizedContentType.equals(detectedContentType)) {
+                throw new ServiceException("直传对象的实际内容与声明类型不一致");
+            }
+        } catch (ServiceException exception) {
+            delete(bucket, objectKey);
+            throw exception;
+        } catch (SdkException exception) {
+            throw storageException("校验直传对象内容失败", exception);
+        }
+    }
+
+    private String buildObjectKey(String originalFilename, String folder) {
+        String extension = FilenameUtils.getExtension(originalFilename == null ? "" : originalFilename)
+                .toLowerCase(Locale.ROOT);
+        return normalizeFolder(folder) + "/" + LocalDate.now().format(DATE_FORMATTER) + "/"
+                + UUID.randomUUID().toString().replace("-", "") + "." + extension;
+    }
+
+    private String normalizeFolder(String folder) {
+        if (StringUtils.isBlank(folder)) {
+            return DEFAULT_FOLDER;
+        }
+        List<String> segments = new ArrayList<>();
+        for (String rawSegment : folder.trim().replace("\\", "/").split("/")) {
+            String segment = StringUtils.trim(rawSegment);
+            if (StringUtils.isBlank(segment)) {
+                continue;
+            }
+            if (".".equals(segment) || "..".equals(segment) || !segment.matches("[A-Za-z0-9_-]+")) {
+                throw new ServiceException("folder 仅允许英文、数字、下划线和连字符");
+            }
+            segments.add(segment);
+        }
+        return segments.isEmpty() ? DEFAULT_FOLDER : String.join("/", segments);
+    }
+
+    private String buildPublicObjectUrl(String objectKey) {
+        List<String> segments = splitObjectKeySegments(objectKey);
+        return UriComponentsBuilder.fromHttpUrl(resolvePublicUrlPrefix())
+                .pathSegment(segments.toArray(new String[0])).build().toUriString();
+    }
+
+    private String resolvePublicUrlPrefix() {
+        String baseUrl = StringUtils.isNotBlank(properties.getPublicUrlPrefix())
+                ? properties.getPublicUrlPrefix().trim()
+                : trimTrailingSlash(properties.getEndpoint()) + "/" + properties.getPublicBucket().trim();
+        return trimTrailingSlash(baseUrl);
+    }
+
+    private Map<String, String> flattenHeaders(Map<String, List<String>> signedHeaders) {
+        Map<String, String> headers = new LinkedHashMap<>();
+        signedHeaders.forEach((name, values) -> {
+            // Host 和 Content-Length 都由浏览器自动生成，客户端脚本不能主动设置。
+            if (!"host".equalsIgnoreCase(name) && !"content-length".equalsIgnoreCase(name)) {
+                headers.put(name, String.join(",", values));
+            }
+        });
+        return headers;
+    }
+
+    private ObjectStorageAccessPolicy normalizeAccessPolicy(ObjectStorageAccessPolicy accessPolicy) {
+        return accessPolicy == null ? ObjectStorageAccessPolicy.PUBLIC : accessPolicy;
+    }
+
+    private String resolveBucket(ObjectStorageAccessPolicy accessPolicy) {
+        String bucket = accessPolicy == ObjectStorageAccessPolicy.PRIVATE
+                ? properties.getPrivateBucket() : properties.getPublicBucket();
+        if (StringUtils.isBlank(bucket)) {
+            throw new ServiceException(accessPolicy == ObjectStorageAccessPolicy.PRIVATE
+                    ? "未配置私有文件桶" : "未配置公开文件桶");
+        }
+        return bucket.trim();
+    }
+
+    private String resolveRequestedBucket(String bucket) {
+        String resolvedBucket = StringUtils.isBlank(bucket) ? resolveBucket(ObjectStorageAccessPolicy.PUBLIC) : bucket.trim();
+        resolveAccessPolicy(resolvedBucket);
+        return resolvedBucket;
+    }
+
+    private ObjectStorageAccessPolicy resolveAccessPolicy(String bucket) {
+        if (bucket.equals(resolveBucket(ObjectStorageAccessPolicy.PUBLIC))) {
+            return ObjectStorageAccessPolicy.PUBLIC;
+        }
+        if (StringUtils.isNotBlank(properties.getPrivateBucket())
+                && bucket.equals(resolveBucket(ObjectStorageAccessPolicy.PRIVATE))) {
+            return ObjectStorageAccessPolicy.PRIVATE;
+        }
+        throw new ServiceException("不允许访问未配置的对象存储桶");
+    }
+
+    private String normalizeObjectKey(String objectKey) {
+        if (objectKey == null) {
+            return null;
+        }
+        String normalized = objectKey.trim().replace("\\", "/");
+        while (normalized.startsWith("/")) {
+            normalized = normalized.substring(1);
+        }
+        if (normalized.contains("../") || normalized.equals("..")) {
+            throw new ServiceException("objectKey 不合法");
+        }
+        return normalized;
+    }
+
+    private List<String> splitObjectKeySegments(String objectKey) {
+        String normalizedObjectKey = normalizeObjectKey(objectKey);
+        ensureObjectKeyNotBlank(normalizedObjectKey);
+        List<String> segments = new ArrayList<>();
+        for (String segment : normalizedObjectKey.split("/")) {
+            if (StringUtils.isNotBlank(segment)) {
+                segments.add(segment);
+            }
+        }
+        return segments;
+    }
+
+    private String normalizeContentType(String contentType) {
+        if (StringUtils.isBlank(contentType)) {
+            return null;
+        }
+        String normalized = contentType.substring(0, contentType.indexOf(';') >= 0
+                ? contentType.indexOf(';') : contentType.length()).trim().toLowerCase(Locale.ROOT);
+        return "image/jpg".equals(normalized) ? MediaType.IMAGE_JPEG_VALUE : normalized;
+    }
+
+    private void ensureServiceEnabled() {
+        if (!properties.isEnabled()) {
+            throw new ServiceException("对象存储服务未启用");
+        }
+        if (StringUtils.isBlank(properties.getEndpoint()) || StringUtils.isBlank(properties.getAccessKey())
+                || StringUtils.isBlank(properties.getSecretKey()) || StringUtils.isBlank(properties.getRegion())) {
+            throw new ServiceException("对象存储 S3 配置不完整");
+        }
+        String publicBucket = resolveBucket(ObjectStorageAccessPolicy.PUBLIC);
+        if (StringUtils.isNotBlank(properties.getPrivateBucket()) && publicBucket.equals(properties.getPrivateBucket().trim())) {
+            throw new ServiceException("公开文件桶和私有文件桶不能使用同一个桶");
+        }
+    }
+
+    private void ensureObjectKeyNotBlank(String objectKey) {
+        if (StringUtils.isBlank(objectKey)) {
+            throw new ServiceException("objectKey 不能为空");
+        }
+    }
+
+    private long resolveExpireSeconds(long configuredSeconds) {
+        return Math.max(60L, configuredSeconds);
+    }
+
+    private ServiceException storageException(String message, SdkException exception) {
+        if (exception instanceof S3Exception s3Exception && s3Exception.awsErrorDetails() != null
+                && StringUtils.isNotBlank(s3Exception.awsErrorDetails().errorMessage())) {
+            return new ServiceException(message + ": " + s3Exception.awsErrorDetails().errorMessage());
+        }
+        return new ServiceException(message + ": " + exception.getMessage());
+    }
+
+    private static Map<String, Set<String>> buildExtensionContentTypes() {
+        Map<String, Set<String>> mappings = new HashMap<>();
+        mappings.put("jpg", Set.of(MediaType.IMAGE_JPEG_VALUE));
+        mappings.put("jpeg", Set.of(MediaType.IMAGE_JPEG_VALUE));
+        mappings.put("png", Set.of(MediaType.IMAGE_PNG_VALUE));
+        mappings.put("webp", Set.of("image/webp"));
+        mappings.put("pdf", Set.of(MediaType.APPLICATION_PDF_VALUE));
+        mappings.put("txt", Set.of(MediaType.TEXT_PLAIN_VALUE));
+        mappings.put("doc", Set.of(CONTENT_TYPE_DOC));
+        mappings.put("xls", Set.of(CONTENT_TYPE_XLS));
+        mappings.put("ppt", Set.of(CONTENT_TYPE_PPT));
+        mappings.put("docx", Set.of(CONTENT_TYPE_DOCX));
+        mappings.put("xlsx", Set.of(CONTENT_TYPE_XLSX));
+        mappings.put("pptx", Set.of(CONTENT_TYPE_PPTX));
+        return Map.copyOf(mappings);
+    }
+
+    private String trimTrailingSlash(String value) {
+        String result = value;
+        while (result.endsWith("/")) {
+            result = result.substring(0, result.length() - 1);
+        }
+        return result;
+    }
+
+    @PreDestroy
+    public void destroy() {
+        if (s3Presigner != null) {
+            s3Presigner.close();
+        }
+        if (s3Client != null) {
+            s3Client.close();
+        }
+    }
+}

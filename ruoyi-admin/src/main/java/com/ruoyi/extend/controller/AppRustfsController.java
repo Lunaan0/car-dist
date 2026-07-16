@@ -1,0 +1,116 @@
+package com.ruoyi.extend.controller;
+
+import com.ruoyi.common.core.domain.Result;
+import com.ruoyi.common.exception.ServiceException;
+import com.ruoyi.backend.utils.AppSecurityUtils;
+import com.ruoyi.extend.entity.dto.ObjectStoragePresignUploadRequest;
+import com.ruoyi.extend.enums.ObjectStorageAccessPolicy;
+import com.ruoyi.extend.entity.vo.ObjectStoragePresignUploadVo;
+import com.ruoyi.extend.entity.vo.ObjectStorageUploadVo;
+import com.ruoyi.extend.service.ObjectStorageDirectUploadService;
+import com.ruoyi.extend.service.ObjectStorageService;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.tags.Tag;
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.NotBlank;
+import lombok.RequiredArgsConstructor;
+import org.springframework.http.MediaType;
+import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.validation.annotation.Validated;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.multipart.MultipartFile;
+
+/**
+ * 对象存储接口。
+ *
+ * <p>RustFS 作为 S3 兼容服务接入。业务服务应注入 ObjectStorageService，
+ * 并将 bucket、objectKey、accessPolicy 持久化，而不是保存会过期的访问地址。</p>
+ */
+@Validated
+@RestController
+@RequiredArgsConstructor
+@RequestMapping({"/app/storage", "/app/rustfs"})
+@Tag(name = "App对象存储", description = "App 端对象存储上传与临时访问接口")
+public class AppRustfsController {
+
+    private final ObjectStorageService objectStorageService;
+    private final ObjectStorageDirectUploadService directUploadService;
+
+    /**
+     * 后端中转上传，适用于图片和小型附件。大文件应使用 presign-put 进行前端直传。
+     */
+    @PreAuthorize("isAuthenticated()")
+    @Operation(summary = "上传对象存储文件", description = "使用 multipart/form-data 上传 file 字段；公开文件使用稳定直链，私有文件返回临时签名地址。")
+    @PostMapping(value = "/upload", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    public Result<ObjectStorageUploadVo> upload(
+            @Parameter(description = "上传文件，表单字段名固定为 file", required = true)
+            @RequestParam("file") MultipartFile file,
+            @Parameter(description = "业务目录前缀，例如 avatar、contract、order；为空时默认使用 common")
+            @RequestParam(value = "folder", required = false) String folder,
+            @Parameter(description = "访问策略；通用接口只允许 PUBLIC，私有文件必须由已完成业务鉴权的业务接口上传")
+            @RequestParam(value = "accessPolicy", required = false) ObjectStorageAccessPolicy accessPolicy) {
+        AppSecurityUtils.getRequiredDistUserId();
+        ensurePublicAccessPolicy(accessPolicy);
+        return Result.success(objectStorageService.upload(file, folder, accessPolicy));
+    }
+
+    /**
+     * 为现有对象生成临时签名访问地址。公开文件也可调用此接口，但通常应直接使用其稳定直链。
+     */
+    @PreAuthorize("isAuthenticated()")
+    @Operation(summary = "生成公开对象临时访问地址", description = "根据 objectKey 生成有时效的签名地址。私有文件必须由完成资源归属校验的业务接口生成签名地址。")
+    @GetMapping("/presign")
+    public Result<String> presign(
+            @Parameter(description = "对象键，例如 avatar/2026/07/15/abc123.png", required = true)
+            @RequestParam("objectKey") @NotBlank(message = "objectKey 不能为空") String objectKey) {
+        AppSecurityUtils.getRequiredDistUserId();
+        return Result.success(objectStorageService.createPresignedGetUrl(null, objectKey));
+        // 该入口只生成公开桶对象的短时读取地址。后台车型管理与 App 均使用同一
+        // 对象键读取封面图；公开对象本身没有用户归属限制，因此只要求已登录，
+        // 不能再强制要求 principal 必须是 AppLoginUser。
+    }
+
+    /**
+     * 申请前端直传地址。客户端 PUT 完成后必须调用 confirm 接口，业务侧确认对象存在后才能写入业务表。
+     */
+    @PreAuthorize("isAuthenticated()")
+    @Operation(summary = "申请前端直传地址", description = "校验文件名、类型和大小后返回短时 PUT 签名地址；大文件可绕过后端中转。")
+    @PostMapping("/presign-put")
+    public Result<ObjectStoragePresignUploadVo> presignPut(
+            @Valid @RequestBody ObjectStoragePresignUploadRequest request) {
+        Long distUserId = AppSecurityUtils.getRequiredDistUserId();
+        return Result.success(directUploadService.createUploadUrl(request, distUserId));
+    }
+
+    /**
+     * 确认前端直传对象已存在。该接口仅验证对象元数据；业务记录写入和归属校验应由具体业务接口负责。
+     */
+    @PreAuthorize("isAuthenticated()")
+    @Operation(summary = "确认前端直传完成", description = "通过 HeadObject 校验指定对象存在，并返回对象元数据和访问地址。")
+    @PostMapping("/confirm")
+    public Result<ObjectStorageUploadVo> confirm(
+            @Parameter(description = "存储桶名，由申请直传接口返回", required = true)
+            @RequestParam("bucket") @NotBlank(message = "bucket 不能为空") String bucket,
+            @Parameter(description = "对象键", required = true)
+            @RequestParam("objectKey") @NotBlank(message = "objectKey 不能为空") String objectKey) {
+        Long distUserId = AppSecurityUtils.getRequiredDistUserId();
+        return Result.success(directUploadService.confirmUpload(bucket, objectKey, distUserId));
+    }
+
+    /**
+     * 通用 App 接口没有具体业务资源的归属信息，不能把私有文件的读取、上传和确认权限交给任意登录用户。
+     * 私有桶仍由 ObjectStorageService 支持，但必须在合同、实名认证等具体业务服务完成授权后调用。
+     */
+    private void ensurePublicAccessPolicy(ObjectStorageAccessPolicy accessPolicy) {
+        if (accessPolicy != null && accessPolicy != ObjectStorageAccessPolicy.PUBLIC) {
+            throw new ServiceException("通用对象存储接口只允许上传公开文件");
+        }
+    }
+
+}
