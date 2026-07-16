@@ -9,6 +9,27 @@ spring:
         options:
           model: ${DEEPSEEK_CHAT_MODEL:deepseek-chat}
           temperature: ${DEEPSEEK_CHAT_TEMPERATURE:0.7}
+      embedding:
+        # Chat remains on DeepSeek. Embeddings use DashScope's OpenAI-compatible endpoint.
+        base-url: ${DASHSCOPE_EMBEDDING_BASE_URL:https://dashscope.aliyuncs.com/compatible-mode}
+        api-key: ${DASHSCOPE_API_KEY:}
+        options:
+          model: ${DASHSCOPE_EMBEDDING_MODEL:text-embedding-v3}
+    vectorstore:
+      redis:
+        # RAG 向量索引与令牌、验证码等业务缓存使用不同前缀。
+        index-name: rag-knowledge-index
+        prefix: rag:document
+        initialize-schema: true
 
 agent:
   system-prompt-resource: classpath:prompts/agent-system-prompt.md
+  knowledge-resource: classpath:knowledge/customer-service-business-knowledge.md
+  rag:
+    auto-index: ${AGENT_RAG_AUTO_INDEX:true}
+    chunk-size: ${AGENT_RAG_CHUNK_SIZE:800}
+    chunk-overlap: ${AGENT_RAG_CHUNK_OVERLAP:100}
+    # DashScope 嵌入接口单次 input.contents 最多为 10 条；切换模型时可通过环境变量调整。
+    embedding-batch-size: ${AGENT_RAG_EMBEDDING_BATCH_SIZE:10}
+    top-k: ${AGENT_RAG_TOP_K:4}
+    similarity-threshold: ${AGENT_RAG_SIMILARITY_THRESHOLD:0.65}

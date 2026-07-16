@@ -47,12 +47,16 @@ user:
 
 # Spring配置
 spring:
+  # 本地开发和非容器部署统一从项目根目录的 .env 加载模型密钥等敏感配置。
+  # [.properties] 指定 .env 按 KEY=VALUE 的 properties 格式解析。
+  config:
+    import: optional:file:.env[.properties],optional:file:../.env[.properties]
   # 资源信息
   messages:
     # 国际化资源文件路径
     basename: i18n/messages
   profiles:
-    active: druid,agent
+    active: druid,agent,oss
   # 文件上传
   servlet:
     multipart:
@@ -211,7 +215,9 @@ springdoc:
     - group: 'app'
       display-name: 'App接口'
       paths-to-match: '/app/**'
-      packages-to-scan: com.ruoyi.backend.controller.app
+      packages-to-scan:
+        - com.ruoyi.backend.controller.app
+        - com.ruoyi.extend.controller
 
 # 防盗链配置
 referer:

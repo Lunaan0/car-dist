@@ -80,6 +80,23 @@
             <artifactId>spring-ai-starter-model-openai</artifactId>
         </dependency>
 
+        <!-- Redis Stack 的 RediSearch 模块提供向量索引，RAG 文档与现有业务缓存使用不同的键前缀。 -->
+        <dependency>
+            <groupId>org.springframework.ai</groupId>
+            <artifactId>spring-ai-starter-vector-store-redis</artifactId>
+        </dependency>
+
+        <!--
+            RustFS 对外兼容 Amazon S3 协议，这里直接复用 AWS SDK v2 的 S3 客户端。
+            这样后端后续如果需要切换到 MinIO、腾讯 COS 兼容网关、对象存储私有网关，
+            也可以继续沿用同一套调用抽象，不必把业务代码绑死在某个厂商 SDK 上。
+        -->
+        <dependency>
+            <groupId>software.amazon.awssdk</groupId>
+            <artifactId>s3</artifactId>
+            <version>2.48.0</version>
+        </dependency>
+
 
         <dependency>
             <groupId>com.aliyun</groupId>

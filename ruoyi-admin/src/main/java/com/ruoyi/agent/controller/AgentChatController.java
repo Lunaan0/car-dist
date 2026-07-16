@@ -1,0 +1,125 @@
+package com.ruoyi.agent.controller;
+
+import com.ruoyi.agent.service.IAgentChatService;
+import com.ruoyi.agent.service.IAgentConversationService;
+import com.ruoyi.agent.service.AgentConversationLock;
+import com.ruoyi.agent.model.vo.AgentStreamResponseVo;
+import com.ruoyi.backend.utils.AppControllerSupport;
+import com.ruoyi.common.core.domain.Result;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.tags.Tag;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RestController;
+import org.springframework.http.MediaType;
+import org.springframework.http.codec.ServerSentEvent;
+import reactor.core.publisher.Flux;
+import reactor.core.publisher.Mono;
+import reactor.core.publisher.SignalType;
+
+import java.util.UUID;
+import java.util.concurrent.atomic.AtomicBoolean;
+
+/** 智能助手基础连通性测试接口。 */
+@Tag(name = "智能助手", description = "智能助手基础对话接口")
+@RestController
+@RequestMapping("/app/agent")
+public class AgentChatController extends AppControllerSupport {
+
+    private static final int MAX_MESSAGE_LENGTH = 2000;
+
+    private final IAgentChatService agentChatService;
+    private final IAgentConversationService conversationService;
+    private final AgentConversationLock conversationLock;
+
+    public AgentChatController(IAgentChatService agentChatService,
+                               IAgentConversationService conversationService,
+                               AgentConversationLock conversationLock) {
+        this.agentChatService = agentChatService;
+        this.conversationService = conversationService;
+        this.conversationLock = conversationLock;
+    }
+
+    /**
+     * 客户端按片段接收模型输出。RAG 检索会在订阅流前完成，保证同一轮回答始终使用同一批知识上下文。
+     */
+    @GetMapping(value = "/chat", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
+    public Flux<ServerSentEvent<AgentStreamResponseVo>> stream(@RequestParam String message, @RequestParam(required = false) String conversationId) {
+        return Flux.defer(() -> {
+            validateRequest(message, conversationId);
+            Long userId = getRequiredDistUserId();
+            // 新建会话尚无共享 ID，无需互斥；续聊期间锁覆盖整个 SSE 生命周期。
+            AgentConversationLock.LockHandle lock = conversationId == null || conversationId.isBlank()
+                ? null : conversationLock.acquireConversation(conversationId);
+            IAgentConversationService.ConversationTurn turn;
+            try {
+                turn = conversationService.openTurn(userId, conversationId, message);
+            } catch (RuntimeException exception) {
+                releaseLock(lock);
+                return Flux.error(exception);
+            }
+            StringBuilder answer = new StringBuilder();
+            AtomicBoolean terminalStateSaved = new AtomicBoolean(false);
+            return agentChatService.streamChat(message, turn.context(), turn.profile(), turn.memorySummary())
+                .doOnNext(answer::append)
+                .map(content -> ServerSentEvent.builder(AgentStreamResponseVo.delta(content, turn.conversationId())).event("message").build())
+                // 正常完成事件与最后一个增量事件分开，前端不必通过空字符串猜测流是否结束。
+                .doOnComplete(() -> {
+                    conversationService.completeAssistant(turn.conversationId(), userId, turn.userMessageId(), answer.toString());
+                    terminalStateSaved.set(true);
+                })
+                .concatWith(Mono.just(ServerSentEvent.builder(AgentStreamResponseVo.complete(turn.conversationId())).event("complete").build()))
+                .onErrorResume(exception -> {
+                    if (terminalStateSaved.compareAndSet(false, true)) {
+                        conversationService.failAssistant(turn.conversationId(), userId, turn.userMessageId(), answer.toString());
+                    }
+                    return Flux.just(ServerSentEvent.builder(AgentStreamResponseVo.error("智能客服暂时无法响应，请稍后重试", turn.conversationId())).event("error").build());
+                })
+                .doFinally(signalType -> {
+                    try {
+                        if (signalType == SignalType.CANCEL && terminalStateSaved.compareAndSet(false, true)) {
+                            conversationService.cancelAssistant(turn.conversationId(), userId, turn.userMessageId(), answer.toString());
+                        }
+                    } finally {
+                        // 无论取消状态落库是否成功，都必须释放分布式锁，避免会话被阻塞到 TTL 到期。
+                        releaseLock(lock);
+                    }
+                });
+        }).onErrorResume(exception -> Flux.just(ServerSentEvent.builder(
+            AgentStreamResponseVo.error(resolveRequestErrorMessage(exception), conversationId)).event("error").build()));
+    }
+
+    /** 在写入消息和调用模型前拒绝空问题、超长问题与非法会话标识。 */
+    private void validateRequest(String message, String conversationId) {
+        if (message == null || message.isBlank()) {
+            throw new com.ruoyi.common.exception.ServiceException("请输入需要咨询的问题");
+        }
+        if (message.length() > MAX_MESSAGE_LENGTH) {
+            throw new com.ruoyi.common.exception.ServiceException("咨询内容不能超过 " + MAX_MESSAGE_LENGTH + " 个字符");
+        }
+        if (conversationId != null && !conversationId.isBlank()) {
+            try {
+                UUID.fromString(conversationId);
+            } catch (IllegalArgumentException exception) {
+                throw new com.ruoyi.common.exception.ServiceException("会话标识格式不正确");
+            }
+        }
+    }
+
+    private String resolveRequestErrorMessage(Throwable exception) {
+        if (exception instanceof com.ruoyi.common.exception.ServiceException
+            && exception.getMessage() != null && !exception.getMessage().isBlank()) {
+            return exception.getMessage();
+        }
+        return "智能客服请求处理失败，请稍后重试";
+    }
+
+    private void releaseLock(AgentConversationLock.LockHandle lock) {
+        if (lock != null) {
+            lock.close();
+        }
+    }
+
+}

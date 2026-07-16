@@ -9,34 +9,51 @@ import org.springframework.util.StreamUtils;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 
-/**
- * Agent 模块的可配置行为参数。
- *
- * <p>系统提示词由配置文件集中维护，业务服务只读取该属性，避免将提示词散落在 Controller 或模型调用代码中。</p>
- */
+/** Agent 模块统一配置。 */
 @Data
 @Component
 @ConfigurationProperties(prefix = "agent")
 public class AgentProperties {
 
-    /** 系统提示词资源路径，默认从 classpath 的 prompts 目录加载。 */
     private Resource systemPromptResource;
+    private Resource knowledgeResource;
+    private Rag rag = new Rag();
 
-    /**
-     * 读取系统提示词正文。
-     *
-     * <p>提示词放在 resources 中而不是 YAML 内，便于维护长文本并避免因 YAML 转义或缩进改变提示词语义。</p>
-     *
-     * @return UTF-8 编码的系统提示词
-     */
+    @Data
+    public static class Rag {
+        /** 限制切片长度，避免将无关业务规则同时注入模型上下文。 */
+        private int chunkSize = 800;
+        private int chunkOverlap = 100;
+        private int topK = 4;
+        /** 排除低相似度片段，降低模型依据无关内容作答的风险。 */
+        private double similarityThreshold = 0.65;
+        /** 自动入库失败只记录日志，不影响订单等主业务模块启动。 */
+        private boolean autoIndex = true;
+
+        /**
+         * 单次调用嵌入模型时提交的最大文本数。
+         *
+         * <p>DashScope text-embedding-v3/v4 当前单次最多接收 10 条文本；保留为配置项，
+         * 以便后续切换模型供应商或其批量限制变化时无需修改业务代码。</p>
+         */
+        private int embeddingBatchSize = 10;
+    }
+
     public String getSystemPrompt() {
-        if (systemPromptResource == null) {
-            throw new IllegalStateException("未配置 Agent 系统提示词资源");
-        }
-        try (var inputStream = systemPromptResource.getInputStream()) {
+        return readResource(systemPromptResource, "system prompt");
+    }
+
+    /** 知识正文放在 Markdown 资源中，便于运营更新规则后重新入库。 */
+    public String getKnowledgeContent() {
+        return readResource(knowledgeResource, "knowledge document");
+    }
+
+    private String readResource(Resource resource, String resourceName) {
+        if (resource == null) throw new IllegalStateException("Agent " + resourceName + " resource is not configured");
+        try (var inputStream = resource.getInputStream()) {
             return StreamUtils.copyToString(inputStream, StandardCharsets.UTF_8).trim();
         } catch (IOException exception) {
-            throw new IllegalStateException("无法读取 Agent 系统提示词资源", exception);
+            throw new IllegalStateException("Cannot read Agent " + resourceName, exception);
         }
     }
 }
