@@ -14,12 +14,17 @@ import com.ruoyi.backend.enums.CommonPowerStatus;
 import com.ruoyi.backend.enums.MaterialType;
 import com.ruoyi.backend.mapper.DistMaterialMapper;
 import com.ruoyi.backend.service.IDistMaterialService;
+import com.ruoyi.extend.service.ObjectStorageService;
+import com.ruoyi.extend.util.JavaCvMediaUtil;
 import com.ruoyi.common.exception.ServiceException;
 import com.ruoyi.common.utils.SecurityUtils;
 import com.ruoyi.common.utils.StringUtils;
 import org.springframework.stereotype.Service;
 
 import java.time.LocalDateTime;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Objects;
@@ -27,6 +32,12 @@ import java.util.regex.Pattern;
 
 @Service
 public class DistMaterialServiceImpl extends ServiceImpl<DistMaterialMapper, DistMaterial> implements IDistMaterialService {
+
+    private final ObjectStorageService objectStorageService;
+
+    public DistMaterialServiceImpl(ObjectStorageService objectStorageService) {
+        this.objectStorageService = objectStorageService;
+    }
 
     private static final Pattern PRICE_PATTERN = Pattern.compile("(\\d+(\\.\\d+)?)\\s*元");
 
@@ -54,7 +65,9 @@ public class DistMaterialServiceImpl extends ServiceImpl<DistMaterialMapper, Dis
     public void addMaterial(DistMaterial material) {
         normalizeMaterial(material);
         fillDefaultFields(material);
+        clearSubmittedMediaMetadata(material);
         validateMaterial(material, false);
+        populateMediaMetadata(material);
         checkTitleUnique(material);
         material.setCreateBy(SecurityUtils.getUsername());
         if (!save(material)) {
@@ -76,7 +89,9 @@ public class DistMaterialServiceImpl extends ServiceImpl<DistMaterialMapper, Dis
         }
         normalizeMaterial(material);
         fillDefaultFields(material);
+        clearSubmittedMediaMetadata(material);
         validateMaterial(material, false);
+        populateMediaMetadata(material);
         checkTitleUnique(material);
         material.setUpdateBy(SecurityUtils.getUsername());
         if (!updateById(material)) {
@@ -185,6 +200,21 @@ public class DistMaterialServiceImpl extends ServiceImpl<DistMaterialMapper, Dis
     @Override
     public IPage<DistMaterial> listAppPage(DistMaterialPageDTO pageDTO) {
         Page<DistMaterial> page = new Page<>(defaultPageNum(pageDTO.getPageNum()), defaultPageSize(pageDTO.getPageSize()));
+        return page(page, buildAppQueryWrapper(pageDTO));
+    }
+
+    /**
+     * 筛选项查询与列表共用完全相同的可见性条件，只选择专题、特质两列。
+     * 不能通过后台查询入口取数，否则草稿、下架或已过期素材的筛选条件会泄露到业务员端。
+     */
+    @Override
+    public List<DistMaterial> listAppFilterSource(DistMaterialPageDTO pageDTO) {
+        LambdaQueryWrapper<DistMaterial> queryWrapper = buildAppQueryWrapper(pageDTO);
+        queryWrapper.select(DistMaterial::getTopicName, DistMaterial::getFeatureTags);
+        return list(queryWrapper);
+    }
+
+    private LambdaQueryWrapper<DistMaterial> buildAppQueryWrapper(DistMaterialPageDTO pageDTO) {
         LambdaQueryWrapper<DistMaterial> queryWrapper = new LambdaQueryWrapper<>();
         MaterialType materialType = resolveMaterialTypeIfPresent(pageDTO.getMaterialType());
         queryWrapper.eq(DistMaterial::getStatus, "0");
@@ -192,6 +222,8 @@ public class DistMaterialServiceImpl extends ServiceImpl<DistMaterialMapper, Dis
         queryWrapper.eq(materialType != null, DistMaterial::getMaterialType, materialType);
         queryWrapper.like(StringUtils.isNotEmpty(pageDTO.getCategoryName()), DistMaterial::getCategoryName, pageDTO.getCategoryName());
         queryWrapper.like(StringUtils.isNotEmpty(pageDTO.getTopicName()), DistMaterial::getTopicName, pageDTO.getTopicName());
+        // 标签以英文逗号拼接存储；FIND_IN_SET 通过参数绑定精确匹配，避免“SUV”命中“大型SUV”。
+        queryWrapper.apply(StringUtils.isNotEmpty(pageDTO.getFeatureTag()), "FIND_IN_SET({0}, feature_tags)", pageDTO.getFeatureTag());
         queryWrapper.like(StringUtils.isNotEmpty(pageDTO.getApplicableModel()), DistMaterial::getApplicableModel, pageDTO.getApplicableModel());
         queryWrapper.and(StringUtils.isNotEmpty(pageDTO.getKeyword()), wrapper -> wrapper
             .like(DistMaterial::getTitle, pageDTO.getKeyword())
@@ -206,7 +238,7 @@ public class DistMaterialServiceImpl extends ServiceImpl<DistMaterialMapper, Dis
         queryWrapper.orderByAsc(DistMaterial::getSortOrder);
         queryWrapper.orderByDesc(DistMaterial::getPublishedTime);
         queryWrapper.orderByDesc(DistMaterial::getCreateTime);
-        return page(page, queryWrapper);
+        return queryWrapper;
     }
 
     /**
@@ -333,6 +365,78 @@ public class DistMaterialServiceImpl extends ServiceImpl<DistMaterialMapper, Dis
     }
 
     /**
+     * 管理端传入的尺寸、时长和文件大小不可信，统一以对象存储中实际媒体文件的解析结果覆盖。
+     * 素材只能引用本系统公开桶的稳定 URL；临时下载文件会在当前保存流程结束前删除。
+     */
+    private void populateMediaMetadata(DistMaterial material) {
+        switch (material.getMaterialType()) {
+            case POSTER -> populatePosterMetadata(material);
+            case VIDEO -> populateVideoMetadata(material);
+            case ARTICLE -> {
+                // 文章不对应独立媒体文件，切换类型时也不能保留上一次海报或视频的元数据。
+                material.setPosterWidth(null);
+                material.setPosterHeight(null);
+                material.setVideoDuration(null);
+                material.setFileSize(null);
+            }
+            default -> throw new ServiceException("素材类型不支持");
+        }
+    }
+
+    /** 前端字段仅为页面回显，保存时必须清空后再从实际文件重新生成。 */
+    private void clearSubmittedMediaMetadata(DistMaterial material) {
+        material.setPosterWidth(null);
+        material.setPosterHeight(null);
+        material.setVideoDuration(null);
+        material.setFileSize(null);
+    }
+
+    private void populatePosterMetadata(DistMaterial material) {
+        Path localFile = objectStorageService.downloadPublicObjectToTemporaryFile(material.getContentUrl());
+        try {
+            JavaCvMediaUtil.ImageSize imageSize = JavaCvMediaUtil.getImageSize(localFile.toString());
+            material.setPosterWidth(imageSize.width());
+            material.setPosterHeight(imageSize.height());
+            material.setVideoDuration(null);
+            material.setFileSize(Files.size(localFile));
+        } catch (IOException exception) {
+            throw new ServiceException("读取海报文件大小失败").setDetailMessage(exception.getMessage());
+        } finally {
+            deleteTemporaryMediaFile(localFile);
+        }
+    }
+
+    private void populateVideoMetadata(DistMaterial material) {
+        Path localFile = objectStorageService.downloadPublicObjectToTemporaryFile(material.getContentUrl());
+        try {
+            long durationMillis = JavaCvMediaUtil.getVideoDurationMillis(localFile.toString());
+            long durationSeconds = Math.max(1L, (durationMillis + 999L) / 1000L);
+            if (durationSeconds > Integer.MAX_VALUE) {
+                throw new ServiceException("视频时长超出可保存范围");
+            }
+            material.setPosterWidth(null);
+            material.setPosterHeight(null);
+            material.setVideoDuration((int) durationSeconds);
+            material.setFileSize(Files.size(localFile));
+        } catch (IOException exception) {
+            throw new ServiceException("读取视频文件大小失败").setDetailMessage(exception.getMessage());
+        } finally {
+            deleteTemporaryMediaFile(localFile);
+        }
+    }
+
+    private void deleteTemporaryMediaFile(Path localFile) {
+        if (localFile == null) {
+            return;
+        }
+        try {
+            Files.deleteIfExists(localFile);
+        } catch (IOException exception) {
+            throw new ServiceException("清理媒体临时文件失败").setDetailMessage(exception.getMessage());
+        }
+    }
+
+    /**
      * 素材校验会同时覆盖基础字段、类型特定要求、分享要求和合规要求。
      */
     private void validateMaterial(DistMaterial material, boolean publishScene) {
@@ -437,7 +541,12 @@ public class DistMaterialServiceImpl extends ServiceImpl<DistMaterialMapper, Dis
     }
 
     private int defaultPageSize(Integer pageSize) {
-        return pageSize == null || pageSize < 1 ? 10 : pageSize;
+        // App 与后台列表都不允许客户端一次请求无界记录数，避免大页查询挤占数据库和应用内存。
+        final int maxPageSize = 100;
+        if (pageSize == null || pageSize < 1) {
+            return 10;
+        }
+        return Math.min(pageSize, maxPageSize);
     }
 
     private String safeTrim(String value) {

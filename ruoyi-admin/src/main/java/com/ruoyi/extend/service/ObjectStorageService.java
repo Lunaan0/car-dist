@@ -6,12 +6,20 @@ import com.ruoyi.extend.entity.vo.ObjectStoragePresignUploadVo;
 import com.ruoyi.extend.entity.vo.ObjectStorageUploadVo;
 import org.springframework.web.multipart.MultipartFile;
 
+import java.nio.file.Path;
+
 /** 业务层使用的对象存储抽象。 */
 public interface ObjectStorageService {
 
     ObjectStorageUploadVo upload(MultipartFile file, String folder, ObjectStorageAccessPolicy accessPolicy);
 
     String createPresignedGetUrl(String bucket, String objectKey);
+
+    /**
+     * 将当前公开文件桶中的稳定访问地址下载到本地临时文件。
+     * 调用方负责在使用完毕后删除返回文件，禁止把任意外部 URL 作为服务端下载目标。
+     */
+    Path downloadPublicObjectToTemporaryFile(String objectUrl);
 
     ObjectStoragePresignUploadVo createPresignedPutUrl(ObjectStoragePresignUploadRequest request);
 

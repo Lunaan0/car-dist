@@ -1,8 +1,6 @@
 package com.ruoyi.backend.controller;
 
 import com.baomidou.mybatisplus.core.metadata.IPage;
-import com.ruoyi.backend.entity.domain.CarOrder;
-import com.ruoyi.backend.entity.dto.CreateOrderDTO;
 import com.ruoyi.backend.entity.dto.OrderPageDTO;
 import com.ruoyi.backend.entity.dto.OrderPaymentConfirmDTO;
 import com.ruoyi.backend.entity.dto.OrderServiceFeeUpdateDTO;
@@ -30,13 +28,6 @@ import org.springframework.web.bind.annotation.RestController;
 public class OrderController
 {
     private final IOrderService orderService;
-
-    @Log(title = "新车订单", businessType = BusinessType.INSERT)
-    @PostMapping("/create")
-    public Result<CarOrder> create(@Validated @RequestBody CreateOrderDTO dto) {
-        CarOrder order = orderService.createOrder(dto);
-        return Result.success(order);
-    }
 
     @PreAuthorize("@ss.hasPermi('order:list')")
     @PostMapping("/list")

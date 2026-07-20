@@ -422,6 +422,7 @@ public class DistUserServiceImpl extends ServiceImpl<DistUserMapper, DistUser> i
     }
 
     @Override
+    @Transactional(rollbackFor = Exception.class)
     public void bindPromoter(Long distUserId, String promotionCode) {
         DistUser currentUser = getById(distUserId);
         if (currentUser == null){
@@ -435,19 +436,10 @@ public class DistUserServiceImpl extends ServiceImpl<DistUserMapper, DistUser> i
         if (referrerUser == null){
             throw new ServiceException("推广码不存在");
         }
-        if (referrerUser.getStatus()){
+        if (Boolean.TRUE.equals(referrerUser.getStatus())) {
             throw new ServiceException("推荐人已停用");
         }
-        // 5. 防止自推荐
-        if (referrerUser.getId().equals(currentUser.getId())) {
-            throw new ServiceException("不能绑定自己为推荐人");
-        }
-
-        // 6. 防止循环引用（检查推荐人的推荐人是否当前用户）
-        if (referrerUser.getReferrerId() != null &&
-                referrerUser.getReferrerId().equals(currentUser.getId())) {
-            throw new ServiceException("不能形成循环推荐");
-        }
+        assertNoPromotionCycle(currentUser.getId(), referrerUser);
 
         // 绑定推荐人id
         currentUser.setReferrerId(referrerUser.getId());
@@ -461,6 +453,32 @@ public class DistUserServiceImpl extends ServiceImpl<DistUserMapper, DistUser> i
 
     private DistUser getUserByPromotionCode(String promotionCode) {
         return getOne(new LambdaQueryWrapper<DistUser>().eq(DistUser::getPromotionCode, promotionCode));
+    }
+
+    /**
+     * 候选推广人的上级链中只要回到了当前用户，就会形成直接或多级循环。
+     * 同时检测历史数据本身的环，避免在损坏的推荐关系上继续挂接新成员。
+     */
+    private void assertNoPromotionCycle(Long currentUserId, DistUser referrerUser) {
+        Set<Long> visitedIds = new LinkedHashSet<>();
+        DistUser cursor = referrerUser;
+        while (cursor != null) {
+            Long cursorId = cursor.getId();
+            if (cursorId == null || !visitedIds.add(cursorId)) {
+                throw new ServiceException("推荐关系数据异常，无法完成绑定");
+            }
+            if (Objects.equals(cursorId, currentUserId)) {
+                throw new ServiceException("不能形成循环推荐");
+            }
+            Long parentId = cursor.getReferrerId();
+            if (parentId == null) {
+                return;
+            }
+            cursor = getById(parentId);
+            if (cursor == null) {
+                throw new ServiceException("推荐关系数据异常，无法完成绑定");
+            }
+        }
     }
 
     private long countByLevel(List<DistUser> users, DistUserLevel level) {

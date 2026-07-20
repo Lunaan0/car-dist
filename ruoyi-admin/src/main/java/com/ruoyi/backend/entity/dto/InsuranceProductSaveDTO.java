@@ -9,6 +9,7 @@ import java.util.List;
     @NotBlank @Size(max=100) private String productName;
     @NotBlank @Size(max=32) private String insuranceType;
     @Size(max=10000) private String coverageContent;
+    @Size(max=20000) private String coverageConfigJson;
     @Size(max=500) private String deductibleClause;
     @Min(0) private Long suggestedPremiumCents;
     @NotNull @DecimalMin("0") @DecimalMax("100") private Double commissionRate;

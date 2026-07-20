@@ -6,7 +6,7 @@ import com.ruoyi.backend.entity.dto.CartUpdateDTO;
 import com.ruoyi.backend.entity.vo.CartItemVo;
 import com.ruoyi.backend.entity.vo.CartSummaryVO;
 import com.ruoyi.backend.service.ICartService;
-import com.ruoyi.backend.utils.AppControllerSupport;
+import static com.ruoyi.backend.utils.AppSecurityUtils.resolveDistUserId;
 import com.ruoyi.common.core.domain.AjaxResult;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
@@ -29,7 +29,7 @@ import java.util.List;
 @RestController
 @RequestMapping("/app/cart")
 @RequiredArgsConstructor
-public class AppCartController extends AppControllerSupport {
+public class AppCartController {
 
     private final ICartService cartService;
 
@@ -38,7 +38,7 @@ public class AppCartController extends AppControllerSupport {
     public AjaxResult add(@Validated @RequestBody CartAddDTO dto,
                           @Parameter(description = "测试兜底用户 ID；App 正常访问时可不传，由 App-Authorization 解析", example = "8")
                           @RequestParam(required = false) Long userId) {
-        cartService.add(dto, resolveUserId(userId));
+        cartService.add(dto, resolveDistUserId(userId));
         return AjaxResult.success();
     }
 
@@ -47,7 +47,7 @@ public class AppCartController extends AppControllerSupport {
     public AjaxResult list(
             @Parameter(description = "测试兜底用户 ID；App 正常访问时可不传，由 App-Authorization 解析", example = "8")
             @RequestParam(required = false) Long userId) {
-        List<CartItemVo> items = cartService.list(resolveUserId(userId));
+        List<CartItemVo> items = cartService.list(resolveDistUserId(userId));
         return AjaxResult.success(items);
     }
 
@@ -56,7 +56,7 @@ public class AppCartController extends AppControllerSupport {
     public AjaxResult update(@Validated @RequestBody CartUpdateDTO dto,
                              @Parameter(description = "测试兜底用户 ID；App 正常访问时可不传，由 App-Authorization 解析", example = "8")
                              @RequestParam(required = false) Long userId) {
-        cartService.update(dto, resolveUserId(userId));
+        cartService.update(dto, resolveDistUserId(userId));
         return AjaxResult.success();
     }
 
@@ -67,7 +67,7 @@ public class AppCartController extends AppControllerSupport {
             @PathVariable Long productId,
             @Parameter(description = "测试兜底用户 ID；App 正常访问时可不传，由 App-Authorization 解析", example = "8")
             @RequestParam(required = false) Long userId) {
-        cartService.remove(productId, resolveUserId(userId));
+        cartService.remove(productId, resolveDistUserId(userId));
         return AjaxResult.success();
     }
 
@@ -78,7 +78,7 @@ public class AppCartController extends AppControllerSupport {
             @PathVariable Long productId,
             @Parameter(description = "测试兜底用户 ID；App 正常访问时可不传，由 App-Authorization 解析", example = "8")
             @RequestParam(required = false) Long userId) {
-        cartService.toggleSelect(productId, resolveUserId(userId));
+        cartService.toggleSelect(productId, resolveDistUserId(userId));
         return AjaxResult.success();
     }
 
@@ -87,7 +87,7 @@ public class AppCartController extends AppControllerSupport {
     public AjaxResult selectAll(@Validated @RequestBody CartSelectAllDTO dto,
                                 @Parameter(description = "测试兜底用户 ID；App 正常访问时可不传，由 App-Authorization 解析", example = "8")
                                 @RequestParam(required = false) Long userId) {
-        cartService.selectAll(dto.getSelected(), resolveUserId(userId));
+        cartService.selectAll(dto.getSelected(), resolveDistUserId(userId));
         return AjaxResult.success();
     }
 
@@ -96,7 +96,7 @@ public class AppCartController extends AppControllerSupport {
     public AjaxResult clear(
             @Parameter(description = "测试兜底用户 ID；App 正常访问时可不传，由 App-Authorization 解析", example = "8")
             @RequestParam(required = false) Long userId) {
-        cartService.clear(resolveUserId(userId));
+        cartService.clear(resolveDistUserId(userId));
         return AjaxResult.success();
     }
 
@@ -105,7 +105,7 @@ public class AppCartController extends AppControllerSupport {
     public AjaxResult summary(
             @Parameter(description = "测试兜底用户 ID；App 正常访问时可不传，由 App-Authorization 解析", example = "8")
             @RequestParam(required = false) Long userId) {
-        CartSummaryVO summary = cartService.summary(resolveUserId(userId));
+        CartSummaryVO summary = cartService.summary(resolveDistUserId(userId));
         return AjaxResult.success(summary);
     }
 }

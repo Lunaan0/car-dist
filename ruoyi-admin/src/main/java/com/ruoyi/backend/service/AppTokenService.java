@@ -17,7 +17,11 @@ import java.util.concurrent.TimeUnit;
 public class AppTokenService {
 
     /** 令牌有效期（默认30天） */
-    @Value("${app.token.expire-time}")
+    /**
+     * 允许 IDE DevTools 重启、精简测试上下文等未加载主 YAML 的场景使用默认值。
+     * 正常运行时 application.yml 或外部环境变量仍可覆盖该值。
+     */
+    @Value("${app.token.expire-time:43200}")
     private int expireTime;
 
     private final RedisCache redisCache;

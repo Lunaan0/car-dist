@@ -31,6 +31,12 @@ import java.util.Optional;
 @RequiredArgsConstructor
 public class CarModelController {
 
+    /**
+     * 旧列表协议没有分页元数据，保留足够大的兼容上限以覆盖车型目录，
+     * 同时避免错误的超大页参数被下推为数据库的近乎全表读取。
+     */
+    private static final int LEGACY_LIST_LIMIT = 1000;
+
     private final ICarModelService carModelService;
     private final PriceCalculateService priceCalculateService;
 
@@ -54,7 +60,7 @@ public class CarModelController {
         // This legacy management endpoint keeps its list-shaped response. The App
         // endpoint owns normal pagination; use one bounded service page here only
         // to preserve existing back-office consumers during that migration.
-        List<CarModelVo> list = carModelService.getList(statusCode, 1, Integer.MAX_VALUE).getRecords();
+        List<CarModelVo> list = carModelService.getList(statusCode, 1, LEGACY_LIST_LIMIT).getRecords();
         if(CollectionUtils.isEmpty(list)){
             return Result.success(Collections.emptyList());
         }

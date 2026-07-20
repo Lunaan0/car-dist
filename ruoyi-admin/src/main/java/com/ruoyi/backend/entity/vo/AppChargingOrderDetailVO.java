@@ -105,4 +105,13 @@ public class AppChargingOrderDetailVO {
     /** 订单创建时间 */
     @JsonFormat(pattern = "yyyy-MM-dd HH:mm:ss")
     private Date createTime;
+
+    /** 用户评分，null 表示尚未评价。 */
+    private Integer reviewScore;
+
+    /** 用户评价内容。 */
+    private String reviewContent;
+
+    /** 是否已经提交过评价，供 App 决定展示入口或结果。 */
+    private Boolean reviewed;
 }

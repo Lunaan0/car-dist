@@ -1,6 +1,8 @@
 package com.ruoyi.backend.entity.dto;
 
+import com.fasterxml.jackson.annotation.JsonFormat;
 import lombok.Data;
+import org.springframework.format.annotation.DateTimeFormat;
 
 import java.time.LocalDateTime;
 
@@ -59,8 +61,16 @@ public class DistMaterialAdminSaveDTO {
 
     private Integer sortOrder;
 
+    /**
+     * 管理端日期选择器提交的格式为 yyyy-MM-dd HH:mm:ss。
+     * 显式声明格式，避免 Jackson 按 LocalDateTime 默认 ISO 格式（含 T）反序列化失败。
+     */
+    @JsonFormat(pattern = "yyyy-MM-dd HH:mm:ss")
+    @DateTimeFormat(pattern = "yyyy-MM-dd HH:mm:ss")
     private LocalDateTime publishStartTime;
 
+    @JsonFormat(pattern = "yyyy-MM-dd HH:mm:ss")
+    @DateTimeFormat(pattern = "yyyy-MM-dd HH:mm:ss")
     private LocalDateTime publishEndTime;
 
     private String remark;

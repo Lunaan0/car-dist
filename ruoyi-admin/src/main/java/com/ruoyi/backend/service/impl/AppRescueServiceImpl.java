@@ -201,7 +201,7 @@ public class AppRescueServiceImpl implements AppRescueService {
     }
 
     private ServiceOrderReviewVO toReview(DistRescueOrder order) {
-        if (!isReviewed(order)) {
+        if (!isReviewed(order) || "1".equals(order.getReviewDeleted())) {
             return null;
         }
         ServiceOrderReviewVO review = new ServiceOrderReviewVO();

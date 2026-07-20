@@ -1,13 +1,7 @@
 package com.ruoyi.backend.controller.app;
 
-import com.baomidou.mybatisplus.core.metadata.IPage;
-import com.ruoyi.backend.entity.domain.DistMaterial;
-import com.ruoyi.backend.entity.dto.DistMaterialPageDTO;
-import com.ruoyi.backend.entity.vo.MaterialAppVo;
-import com.ruoyi.backend.entity.vo.MaterialPageVO;
-import com.ruoyi.backend.enums.CommonPowerStatus;
-import com.ruoyi.backend.enums.MaterialType;
-import com.ruoyi.backend.service.IDistMaterialService;
+import com.ruoyi.backend.entity.dto.SalesmanMaterialQueryDTO;
+import com.ruoyi.backend.service.SalesmanMaterialService;
 import com.ruoyi.common.core.domain.AjaxResult;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
@@ -19,8 +13,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
-import java.util.List;
-import java.util.stream.Collectors;
+import static com.ruoyi.backend.utils.AppSecurityUtils.getRequiredDistUserId;
 
 @Tag(name = "AppMaterial", description = "App 营销素材接口")
 @RestController
@@ -28,7 +21,7 @@ import java.util.stream.Collectors;
 @RequiredArgsConstructor
 public class AppMaterialController {
 
-    private final IDistMaterialService distMaterialService;
+    private final SalesmanMaterialService salesmanMaterialService;
 
     @Operation(summary = "查询营销素材列表", description = "分页查询已审核且已上架的海报、短视频和推广文案，支持按类型、分类、专题和关键词筛选。")
     @GetMapping("/list")
@@ -47,27 +40,16 @@ public class AppMaterialController {
         @RequestParam(required = false) String applicableModel,
         @Parameter(description = "关键词，支持标题和亮点模糊检索", example = "补贴")
         @RequestParam(required = false) String keyword) {
-        DistMaterialPageDTO pageDTO = new DistMaterialPageDTO();
-        pageDTO.setPageNum(pageNum);
-        pageDTO.setPageSize(pageSize);
-        pageDTO.setMaterialType(materialType);
-        pageDTO.setCategoryName(categoryName);
-        pageDTO.setTopicName(topicName);
-        pageDTO.setApplicableModel(applicableModel);
-        pageDTO.setKeyword(keyword);
-        IPage<DistMaterial> result = distMaterialService.listAppPage(pageDTO);
-
-        List<MaterialAppVo> records = result.getRecords().stream()
-            .map(this::toVo)
-            .collect(Collectors.toList());
-
-        MaterialPageVO data = new MaterialPageVO();
-        data.setTotal(result.getTotal());
-        data.setPages(result.getPages());
-        data.setCurrent(result.getCurrent());
-        data.setSize(result.getSize());
-        data.setRecords(records);
-        return AjaxResult.success(data);
+        // 历史地址保留用于平滑升级，但身份、可见性和返回字段必须与业务员正式入口完全一致。
+        SalesmanMaterialQueryDTO queryDTO = new SalesmanMaterialQueryDTO();
+        queryDTO.setPageNum(pageNum);
+        queryDTO.setPageSize(pageSize);
+        queryDTO.setMaterialType(materialType);
+        queryDTO.setCategoryName(categoryName);
+        queryDTO.setTopicName(topicName);
+        queryDTO.setApplicableModel(applicableModel);
+        queryDTO.setKeyword(keyword);
+        return AjaxResult.success(salesmanMaterialService.listForSalesman(getRequiredDistUserId(), queryDTO));
     }
 
     @Operation(summary = "查询营销素材详情", description = "根据素材ID查询已审核且已上架的营销素材详情，返回统一推广话术、价格口径和合规提示。")
@@ -75,43 +57,7 @@ public class AppMaterialController {
     public AjaxResult detail(
         @Parameter(description = "素材ID", required = true, example = "100")
         @PathVariable Long id) {
-        DistMaterial material = distMaterialService.getAppDetail(id);
-        if (material == null) {
-            return AjaxResult.error("素材不存在或暂不可用");
-        }
-        return AjaxResult.success(toVo(material));
+        return AjaxResult.success(salesmanMaterialService.getDetailForSalesman(getRequiredDistUserId(), id));
     }
 
-    private MaterialAppVo toVo(DistMaterial material) {
-        MaterialAppVo vo = new MaterialAppVo();
-        vo.setId(material.getId());
-        vo.setTitle(material.getTitle());
-        vo.setSubTitle(material.getSubTitle());
-        vo.setMaterialType(material.getMaterialType() != null ? material.getMaterialType().getCode() : null);
-        vo.setMaterialTypeName(material.getMaterialType() != null ? material.getMaterialType().getMessage() : null);
-        vo.setCategoryName(material.getCategoryName());
-        vo.setTopicName(material.getTopicName());
-        vo.setFeatureTags(material.getFeatureTags());
-        vo.setApplicableModel(material.getApplicableModel());
-        vo.setCoverUrl(material.getCoverUrl());
-        vo.setContentUrl(material.getContentUrl());
-        vo.setContentText(material.getContentText());
-        vo.setShareTitle(material.getShareTitle());
-        vo.setShareDesc(material.getShareDesc());
-        vo.setShareText(material.getShareText());
-        vo.setPricePolicy(material.getPricePolicy());
-        vo.setComplianceNotice(material.getComplianceNotice());
-        vo.setPosterWidth(material.getPosterWidth());
-        vo.setPosterHeight(material.getPosterHeight());
-        vo.setVideoDuration(material.getVideoDuration());
-        vo.setFileSize(material.getFileSize());
-        vo.setAllowPreview(material.getAllowPreview() != null ? material.getAllowPreview().getCode() : CommonPowerStatus.DISABLED.getCode());
-        vo.setAllowSave(material.getAllowSave() != null ? material.getAllowSave().getCode() : CommonPowerStatus.DISABLED.getCode());
-        vo.setAllowShare(material.getAllowShare() != null ? material.getAllowShare().getCode() : CommonPowerStatus.DISABLED.getCode());
-        vo.setAllowGenerate(material.getAllowGenerate() != null ? material.getAllowGenerate().getCode() : CommonPowerStatus.DISABLED.getCode());
-        vo.setPublishStartTime(material.getPublishStartTime());
-        vo.setPublishEndTime(material.getPublishEndTime());
-        vo.setPublishedTime(material.getPublishedTime());
-        return vo;
-    }
 }

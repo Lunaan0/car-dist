@@ -18,8 +18,6 @@ import com.ruoyi.backend.entity.vo.OrderManagePageVo;
  */
 public interface IOrderService
 {
-    CarOrder createOrder(CreateOrderDTO dto);
-
     CarOrder createOrder(Long distUserId, CreateOrderDTO dto);
 
     IPage<OrderManagePageVo> listPage(OrderPageDTO pageDTO);

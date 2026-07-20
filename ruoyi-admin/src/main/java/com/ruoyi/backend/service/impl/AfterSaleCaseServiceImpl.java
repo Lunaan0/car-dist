@@ -1,6 +1,7 @@
 package com.ruoyi.backend.service.impl;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.ruoyi.backend.entity.domain.CarOrder;
@@ -37,6 +38,7 @@ import java.time.format.DateTimeFormatter;
 import java.util.Collections;
 import java.util.Map;
 import java.util.Set;
+import java.util.UUID;
 import java.util.stream.Collectors;
 
 /** 售后案件负责跨业务编排，具体维保、救援和配件订单仍由各自模块执行。 */
@@ -103,12 +105,17 @@ public class AfterSaleCaseServiceImpl implements IAfterSaleCaseService {
         String target = handleDTO.getTargetStatus().trim().toLowerCase();
         if (!canTransition(caseEntity.getCaseStatus(), target)) throw new ServiceException("当前售后案件不能流转到目标状态");
         String previous = caseEntity.getCaseStatus();
-        caseEntity.setCaseStatus(target);
-        if (handleDTO.getHandlerSysUserId() != null) caseEntity.setHandlerSysUserId(handleDTO.getHandlerSysUserId());
-        if (StringUtils.hasText(handleDTO.getHandlerName())) caseEntity.setHandlerName(handleDTO.getHandlerName().trim());
-        if (CLOSED.equals(target) || CANCELLED.equals(target)) caseEntity.setClosedTime(LocalDateTime.now());
-        caseEntity.setUpdateBy(SecurityUtils.getUsername());
-        caseMapper.updateById(caseEntity);
+        LambdaUpdateWrapper<DistAfterSaleCase> update = new LambdaUpdateWrapper<DistAfterSaleCase>()
+            .eq(DistAfterSaleCase::getId, caseEntity.getId())
+            .eq(DistAfterSaleCase::getCaseStatus, previous)
+            .set(DistAfterSaleCase::getCaseStatus, target)
+            .set(DistAfterSaleCase::getUpdateBy, SecurityUtils.getUsername())
+            .set(handleDTO.getHandlerSysUserId() != null, DistAfterSaleCase::getHandlerSysUserId, handleDTO.getHandlerSysUserId())
+            .set(StringUtils.hasText(handleDTO.getHandlerName()), DistAfterSaleCase::getHandlerName, trimToNull(handleDTO.getHandlerName()))
+            .set(CLOSED.equals(target) || CANCELLED.equals(target), DistAfterSaleCase::getClosedTime, LocalDateTime.now());
+        if (caseMapper.update(null, update) != 1) {
+            throw new ServiceException("售后案件状态已变化，请刷新后重试");
+        }
         appendEvent(caseEntity.getId(), "status", previous, target, handleDTO.getContent().trim());
     }
 
@@ -120,6 +127,9 @@ public class AfterSaleCaseServiceImpl implements IAfterSaleCaseService {
         }
         DistMaintenanceOrder maintenance = maintenanceOrderMapper.selectById(completeDTO.getMaintenanceOrderId());
         if (maintenance == null || "1".equals(maintenance.getDelFlag())) throw new ServiceException("维保工单不存在");
+        if (!Set.of("1", "2").contains(maintenance.getOrderStatus())) {
+            throw new ServiceException("仅已接单或服务中的维保工单可以完工");
+        }
         CarOrder order = orderMapper.selectById(completeDTO.getCarOrderId());
         if (order == null || !sameOwner(maintenance.getUserId(), order)) throw new ServiceException("维保工单与购车订单不属于同一车主");
         CarOrderInfo info = orderInfoMapper.selectById(order.getId());
@@ -129,16 +139,24 @@ public class AfterSaleCaseServiceImpl implements IAfterSaleCaseService {
         info.setMileageSource("maintenance");
         info.setMaintenanceRemainingKm(completeDTO.getNextMaintenanceMileageKm() - completeDTO.getMileageKm());
         orderInfoMapper.updateById(info);
-        maintenance.setOrderStatus("3");
-        maintenance.setUpdateBy(SecurityUtils.getUsername());
-        maintenanceOrderMapper.updateById(maintenance);
+        if (maintenanceOrderMapper.update(null, new LambdaUpdateWrapper<DistMaintenanceOrder>()
+            .eq(DistMaintenanceOrder::getId, maintenance.getId())
+            .eq(DistMaintenanceOrder::getOrderStatus, maintenance.getOrderStatus())
+            .set(DistMaintenanceOrder::getOrderStatus, "3")
+            .set(DistMaintenanceOrder::getUpdateBy, SecurityUtils.getUsername())) != 1) {
+            throw new ServiceException("维保工单状态已变化，请刷新后重试");
+        }
 
         DistAfterSaleCase caseEntity = findOrCreateSourceCase("maintenance", maintenance.getId(), order.getId(), maintenance.getUserId(),
             "上门维保工单 " + maintenance.getOrderNo(), "维保服务已完工，已回写保养提醒里程");
         String previous = caseEntity.getCaseStatus();
-        caseEntity.setCaseStatus(WAITING_CUSTOMER);
-        caseEntity.setUpdateBy(SecurityUtils.getUsername());
-        caseMapper.updateById(caseEntity);
+        if (caseMapper.update(null, new LambdaUpdateWrapper<DistAfterSaleCase>()
+            .eq(DistAfterSaleCase::getId, caseEntity.getId())
+            .eq(DistAfterSaleCase::getCaseStatus, previous)
+            .set(DistAfterSaleCase::getCaseStatus, WAITING_CUSTOMER)
+            .set(DistAfterSaleCase::getUpdateBy, SecurityUtils.getUsername())) != 1) {
+            throw new ServiceException("售后案件状态已变化，请刷新后重试");
+        }
         appendEvent(caseEntity.getId(), "maintenance_complete", previous, WAITING_CUSTOMER,
             StringUtils.hasText(completeDTO.getContent()) ? completeDTO.getContent().trim() : "维保完工，等待客户评价确认");
     }
@@ -195,6 +213,6 @@ public class AfterSaleCaseServiceImpl implements IAfterSaleCaseService {
     private DistAfterSaleCase requireCase(Long id) { DistAfterSaleCase result = caseMapper.selectById(id); if (result == null) throw new ServiceException("售后案件不存在"); return result; }
     private void appendEvent(Long caseId, String eventType, String fromStatus, String toStatus, String content) { DistAfterSaleCaseEvent event = new DistAfterSaleCaseEvent(); event.setCaseId(caseId); event.setEventType(eventType); event.setFromStatus(fromStatus); event.setToStatus(toStatus); event.setEventContent(content); event.setOperatorName(SecurityUtils.getUsername()); event.setCreateBy(SecurityUtils.getUsername()); eventMapper.insert(event); }
     private AfterSaleCaseVO toVo(DistAfterSaleCase source, boolean details) { AfterSaleCaseVO target = new AfterSaleCaseVO(); BeanUtils.copyProperties(source, target); DistUser user = source.getUserId() == null ? null : userMapper.selectById(source.getUserId()); target.setCustomerName(user == null ? null : (StringUtils.hasText(user.getRealName()) ? user.getRealName() : user.getUsername())); if (details) target.setEvents(eventMapper.selectList(new LambdaQueryWrapper<DistAfterSaleCaseEvent>().eq(DistAfterSaleCaseEvent::getCaseId, source.getId()).orderByDesc(DistAfterSaleCaseEvent::getId)).stream().map(item -> { AfterSaleCaseEventVO vo = new AfterSaleCaseEventVO(); BeanUtils.copyProperties(item, vo); return vo; }).collect(Collectors.toList())); return target; }
-    private String generateCaseNo() { String prefix = "AS" + LocalDate.now().format(DateTimeFormatter.ofPattern("yyyyMMdd")); long count = caseMapper.selectCount(new LambdaQueryWrapper<DistAfterSaleCase>().likeRight(DistAfterSaleCase::getCaseNo, prefix)); return prefix + String.format("%06d", count + 1); }
+    private String generateCaseNo() { return "AS" + LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMddHHmmssSSS")) + UUID.randomUUID().toString().replace("-", "").substring(0, 8).toUpperCase(); }
     private String trimToNull(String value) { return StringUtils.hasText(value) ? value.trim() : null; }
 }

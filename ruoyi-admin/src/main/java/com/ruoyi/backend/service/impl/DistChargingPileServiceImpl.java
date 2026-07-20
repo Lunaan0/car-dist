@@ -103,6 +103,7 @@ public class DistChargingPileServiceImpl extends ServiceImpl<DistChargingPileMap
         }
 
         ChargingConfirmVo vo = new ChargingConfirmVo();
+        vo.setStationId(station.getId());
         vo.setPileId(pile.getId());
         vo.setPileNo(pile.getPileNo());
         if (pile.getStatus() != null) {

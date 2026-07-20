@@ -118,6 +118,23 @@
             <version>2.0.0</version>
         </dependency>
 
+<!--        &lt;!&ndash; 1. JavaCV 核心 API (不包含本地库) &ndash;&gt;-->
+<!--        <dependency>-->
+<!--            <groupId>org.bytedeco</groupId>-->
+<!--            <artifactId>javacv</artifactId>-->
+<!--        </dependency>-->
+
+<!--        &lt;!&ndash; 2. FFmpeg 的本地库 (按需指定平台) &ndash;&gt;-->
+<!--        <dependency>-->
+<!--            <groupId>org.bytedeco</groupId>-->
+<!--            <artifactId>ffmpeg</artifactId>-->
+<!--        </dependency>-->
+        <dependency>
+            <groupId>org.bytedeco</groupId>
+            <artifactId>javacv-platform</artifactId>
+            <version>1.5.10</version>
+        </dependency>
+
     </dependencies>
 
     <build>

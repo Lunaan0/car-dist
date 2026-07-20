@@ -1,0 +1,36 @@
+package com.ruoyi.backend.controller.dist;
+
+import com.baomidou.mybatisplus.core.metadata.IPage;
+import com.ruoyi.backend.entity.dto.ServiceOrderPageDTO;
+import com.ruoyi.backend.entity.vo.ServiceOrderVO;
+import com.ruoyi.backend.service.IServiceOrderCenterService;
+import com.ruoyi.common.core.domain.Result;
+import lombok.RequiredArgsConstructor;
+import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.DeleteMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
+
+/** 后台统一查询配件、充电、维保和救援订单。 */
+@RestController
+@RequiredArgsConstructor
+@RequestMapping("/dist-admin/service-order")
+public class DistServiceOrderCenterController {
+    private final IServiceOrderCenterService serviceOrderCenterService;
+    @PreAuthorize("@ss.hasPermi('dist:service-order:list')")
+    @GetMapping("/list") public Result<IPage<ServiceOrderVO>> list(ServiceOrderPageDTO dto) { return Result.success(serviceOrderCenterService.list(dto)); }
+    @PreAuthorize("@ss.hasPermi('dist:service-order:query')")
+    @GetMapping("/{orderType}/{id}") public Result<ServiceOrderVO> detail(@PathVariable String orderType, @PathVariable Long id) { return Result.success(serviceOrderCenterService.getDetail(orderType, id)); }
+
+    /**
+     * 删除仅写入逻辑删除标记，订单明细和金额记录继续保留，满足财务审计与历史追溯需求。
+     */
+    @PreAuthorize("@ss.hasPermi('dist:service-order:remove')")
+    @DeleteMapping("/{orderType}/{id}")
+    public Result<Void> delete(@PathVariable String orderType, @PathVariable Long id) {
+        serviceOrderCenterService.softDelete(orderType, id);
+        return Result.success();
+    }
+}

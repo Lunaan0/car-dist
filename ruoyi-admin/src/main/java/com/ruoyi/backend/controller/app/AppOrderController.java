@@ -7,7 +7,7 @@ import com.ruoyi.backend.entity.vo.OrderDetailVo;
 import com.ruoyi.backend.service.ICarOrderService;
 import com.ruoyi.backend.service.IOrderService;
 import com.baomidou.mybatisplus.core.metadata.IPage;
-import com.ruoyi.backend.utils.AppControllerSupport;
+import static com.ruoyi.backend.utils.AppSecurityUtils.getRequiredDistUserId;
 import com.ruoyi.common.core.domain.AjaxResult;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -25,7 +25,7 @@ import org.springframework.web.bind.annotation.RequestParam;
 @RestController
 @RequestMapping("/app/order")
 @RequiredArgsConstructor
-public class AppOrderController extends AppControllerSupport {
+public class AppOrderController {
 
     private final ICarOrderService carOrderService;
     private final IOrderService orderService;

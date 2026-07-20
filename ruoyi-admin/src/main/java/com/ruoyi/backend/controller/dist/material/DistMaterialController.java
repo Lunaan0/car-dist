@@ -11,6 +11,9 @@ import com.ruoyi.backend.enums.CommonPowerStatus;
 import com.ruoyi.backend.enums.MaterialType;
 import com.ruoyi.backend.service.IDistMaterialService;
 import com.ruoyi.backend.utils.EnumUtils;
+import com.ruoyi.extend.entity.vo.ObjectStorageUploadVo;
+import com.ruoyi.extend.enums.ObjectStorageAccessPolicy;
+import com.ruoyi.extend.service.ObjectStorageService;
 import com.ruoyi.common.annotation.Log;
 import com.ruoyi.common.core.domain.Result;
 import com.ruoyi.common.enums.BusinessType;
@@ -29,6 +32,8 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.http.MediaType;
+import org.springframework.web.multipart.MultipartFile;
 
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
@@ -39,7 +44,10 @@ import java.util.List;
 @RequiredArgsConstructor
 public class DistMaterialController {
 
+    private static final String MATERIAL_MEDIA_FOLDER = "material/media";
+
     private final IDistMaterialService distMaterialService;
+    private final ObjectStorageService objectStorageService;
 
     @PreAuthorize("@ss.hasPermi('dist:material:list')")
     @GetMapping("/list")
@@ -113,6 +121,23 @@ public class DistMaterialController {
     public Result<Void> edit(@RequestBody DistMaterialAdminSaveDTO saveDTO) {
         distMaterialService.editMaterial(toEntity(saveDTO));
         return Result.success();
+    }
+
+    /**
+     * 营销素材统一上传到公开对象桶。上传服务先完成文件头、扩展名、MIME 和大小校验，
+     * 新增或编辑素材时再由 JavaCV 读取该对象的实际尺寸或时长。
+     */
+    @PreAuthorize("@ss.hasAnyPermi('dist:material:add,dist:material:edit')")
+    @Log(title = "营销素材管理", businessType = BusinessType.INSERT)
+    @PostMapping(value = "/upload", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    public Result<ObjectStorageUploadVo> upload(@RequestParam("file") MultipartFile file) {
+        ObjectStorageUploadVo uploaded = objectStorageService.upload(
+            file, MATERIAL_MEDIA_FOLDER, ObjectStorageAccessPolicy.PUBLIC);
+        if (!uploaded.getContentType().startsWith("image/") && !"video/mp4".equals(uploaded.getContentType())) {
+            objectStorageService.deletePublicObjectByUrl(uploaded.getAccessUrl());
+            throw new ServiceException("营销素材仅支持图片和 MP4 视频");
+        }
+        return Result.success(uploaded);
     }
 
     @PreAuthorize("@ss.hasPermi('dist:material:remove')")

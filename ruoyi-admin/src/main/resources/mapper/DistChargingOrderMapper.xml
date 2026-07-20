@@ -23,6 +23,7 @@
         LEFT JOIN dist_charging_station s ON s.id = o.station_id
         LEFT JOIN dist_charging_pile p ON p.id = o.pile_id
         WHERE o.user_id = #{userId}
+          AND o.del_flag = '0'
         ORDER BY o.start_time DESC, o.create_time DESC, o.id DESC
     </select>
 
@@ -54,6 +55,9 @@
             o.start_time AS startTime,
             o.end_time AS endTime,
             o.pay_time AS payTime,
+            CASE WHEN o.review_deleted = '1' THEN NULL ELSE o.review_score END AS reviewScore,
+            CASE WHEN o.review_deleted = '1' THEN NULL ELSE o.review_content END AS reviewContent,
+            CASE WHEN o.review_score IS NULL OR o.review_deleted = '1' THEN FALSE ELSE TRUE END AS reviewed,
             sn.record_time AS snapshotTime,
             o.create_time AS createTime
         FROM dist_charging_order o
@@ -70,6 +74,7 @@
         ) sn ON sn.order_id = o.id
         WHERE o.id = #{orderId}
           AND o.user_id = #{userId}
+          AND o.del_flag = '0'
         LIMIT 1
     </select>
 

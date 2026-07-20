@@ -45,6 +45,12 @@ public interface IDistMaterialService extends IService<DistMaterial> {
     /** @param pageDTO App 端筛选与分页条件 @return 仅包含已发布素材的分页数据 */
     IPage<DistMaterial> listAppPage(DistMaterialPageDTO pageDTO);
 
+    /**
+     * App 端筛选项数据源，仅查询已发布且仍在有效期内素材的专题、特质字段。
+     * 不读取正文、原文件地址等大字段，避免筛选下拉框触发全量素材内容查询。
+     */
+    List<DistMaterial> listAppFilterSource(DistMaterialPageDTO pageDTO);
+
     /** @param id 素材主键 @return 已发布素材详情；不可展示时抛出业务异常 */
     DistMaterial getAppDetail(Long id);
 }

@@ -13,19 +13,21 @@ import com.ruoyi.backend.service.AppUserProfileService;
 import com.ruoyi.backend.service.IAppAuthService;
 import com.ruoyi.backend.service.IDistUserReminderSettingService;
 import com.ruoyi.backend.service.IDistUserService;
-import com.ruoyi.backend.utils.AppControllerSupport;
+import static com.ruoyi.backend.utils.AppSecurityUtils.getRequiredDistUserId;
 import com.ruoyi.common.core.domain.AjaxResult;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
 
 @Tag(name = "AppUser", description = "App 用户中心接口")
 @RestController
 @RequestMapping("/app/user")
 @RequiredArgsConstructor
-public class AppUserController extends AppControllerSupport {
+@PreAuthorize("isAuthenticated()")
+public class AppUserController {
 
     private final IDistUserService distUserService;
     private final AppMineService appMineService;
@@ -107,6 +109,8 @@ public class AppUserController extends AppControllerSupport {
     @Operation(summary = "发送改绑手机号短信认证验证码", description = "向新的手机号发送阿里云短信认证服务验证码，用于改绑手机号校验。")
     @PostMapping("/phone/sms-code/send")
     public AjaxResult sendUpdatePhoneSmsCode(@Valid @RequestBody AppSmsCodeSendDTO dto) {
+        // 改绑验证码只能由已登录用户申请，避免匿名请求滥用短信额度向任意号码发送验证码。
+        getRequiredDistUserId();
         appAuthService.sendUpdatePhoneSmsCode(dto.getPhone());
         return AjaxResult.success();
     }

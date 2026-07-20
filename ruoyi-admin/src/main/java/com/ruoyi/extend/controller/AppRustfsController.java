@@ -1,6 +1,7 @@
 package com.ruoyi.extend.controller;
 
 import com.ruoyi.common.core.domain.Result;
+import com.ruoyi.common.core.domain.AjaxResult;
 import com.ruoyi.common.exception.ServiceException;
 import com.ruoyi.backend.utils.AppSecurityUtils;
 import com.ruoyi.extend.entity.dto.ObjectStoragePresignUploadRequest;
@@ -15,13 +16,14 @@ import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import lombok.RequiredArgsConstructor;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.http.MediaType;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
-import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.multipart.MultipartFile;
@@ -35,9 +37,10 @@ import org.springframework.web.multipart.MultipartFile;
 @Validated
 @RestController
 @RequiredArgsConstructor
-@RequestMapping({"/app/storage", "/app/rustfs"})
 @Tag(name = "App对象存储", description = "App 端对象存储上传与临时访问接口")
 public class AppRustfsController {
+
+    private static final Logger log = LoggerFactory.getLogger(AppRustfsController.class);
 
     private final ObjectStorageService objectStorageService;
     private final ObjectStorageDirectUploadService directUploadService;
@@ -47,7 +50,8 @@ public class AppRustfsController {
      */
     @PreAuthorize("isAuthenticated()")
     @Operation(summary = "上传对象存储文件", description = "使用 multipart/form-data 上传 file 字段；公开文件使用稳定直链，私有文件返回临时签名地址。")
-    @PostMapping(value = "/upload", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    @PostMapping(value = {"/app/storage/upload", "/app/rustfs/upload"},
+        consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     public Result<ObjectStorageUploadVo> upload(
             @Parameter(description = "上传文件，表单字段名固定为 file", required = true)
             @RequestParam("file") MultipartFile file,
@@ -61,11 +65,37 @@ public class AppRustfsController {
     }
 
     /**
+     * 兼容旧版 App 的上传响应字段。旧路径与新版对象存储接口共用同一套身份和内容校验，
+     * 不再为协议字段差异保留独立 Controller 类。
+     */
+    @PostMapping(value = "/app/upload", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    @Operation(summary = "兼容旧版 App 文件上传", description = "保留旧版上传响应字段，文件仍写入公开对象存储桶。")
+    public AjaxResult legacyUpload(@RequestParam("file") MultipartFile file) {
+        // 身份失败交由统一异常处理，不记录成存储故障，避免匿名请求制造错误堆栈噪声。
+        AppSecurityUtils.getRequiredDistUserId();
+        try {
+            ObjectStorageUploadVo result = objectStorageService.upload(
+                file, "app/common", ObjectStorageAccessPolicy.PUBLIC);
+            AjaxResult ajax = AjaxResult.success();
+            ajax.put("url", result.getAccessUrl());
+            ajax.put("fileName", result.getAccessUrl());
+            ajax.put("newFileName", result.getObjectKey().substring(result.getObjectKey().lastIndexOf('/') + 1));
+            ajax.put("originalFilename", file.getOriginalFilename());
+            ajax.put("bucket", result.getBucket());
+            ajax.put("objectKey", result.getObjectKey());
+            return ajax;
+        } catch (Exception exception) {
+            log.error("App 文件上传失败", exception);
+            return AjaxResult.error(exception.getMessage());
+        }
+    }
+
+    /**
      * 为现有对象生成临时签名访问地址。公开文件也可调用此接口，但通常应直接使用其稳定直链。
      */
     @PreAuthorize("isAuthenticated()")
     @Operation(summary = "生成公开对象临时访问地址", description = "根据 objectKey 生成有时效的签名地址。私有文件必须由完成资源归属校验的业务接口生成签名地址。")
-    @GetMapping("/presign")
+    @GetMapping({"/app/storage/presign", "/app/rustfs/presign"})
     public Result<String> presign(
             @Parameter(description = "对象键，例如 avatar/2026/07/15/abc123.png", required = true)
             @RequestParam("objectKey") @NotBlank(message = "objectKey 不能为空") String objectKey) {
@@ -81,7 +111,7 @@ public class AppRustfsController {
      */
     @PreAuthorize("isAuthenticated()")
     @Operation(summary = "申请前端直传地址", description = "校验文件名、类型和大小后返回短时 PUT 签名地址；大文件可绕过后端中转。")
-    @PostMapping("/presign-put")
+    @PostMapping({"/app/storage/presign-put", "/app/rustfs/presign-put"})
     public Result<ObjectStoragePresignUploadVo> presignPut(
             @Valid @RequestBody ObjectStoragePresignUploadRequest request) {
         Long distUserId = AppSecurityUtils.getRequiredDistUserId();
@@ -93,7 +123,7 @@ public class AppRustfsController {
      */
     @PreAuthorize("isAuthenticated()")
     @Operation(summary = "确认前端直传完成", description = "通过 HeadObject 校验指定对象存在，并返回对象元数据和访问地址。")
-    @PostMapping("/confirm")
+    @PostMapping({"/app/storage/confirm", "/app/rustfs/confirm"})
     public Result<ObjectStorageUploadVo> confirm(
             @Parameter(description = "存储桶名，由申请直传接口返回", required = true)
             @RequestParam("bucket") @NotBlank(message = "bucket 不能为空") String bucket,

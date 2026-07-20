@@ -26,17 +26,17 @@ import com.ruoyi.backend.enums.OrderStatus;
 import com.ruoyi.backend.enums.PayStatus;
 import com.ruoyi.backend.enums.PaymentType;
 import com.ruoyi.backend.enums.SettlementStatus;
+import com.ruoyi.backend.mapper.DistAccessoryOrderItemMapper;
 import com.ruoyi.backend.service.DistAccessScopeService;
-import com.ruoyi.backend.service.ICarOrderInfoService;
+import com.ruoyi.backend.service.CarOrderInfoService;
 import com.ruoyi.backend.service.ICarOrderService;
-import com.ruoyi.backend.service.IDistAccessoryOrderItemService;
 import com.ruoyi.backend.service.IDistAccessoryOrderService;
 import com.ruoyi.backend.service.IDistChargingOrderService;
 import com.ruoyi.backend.service.IDistChargingStationService;
 import com.ruoyi.backend.service.IDistEquityGrantService;
 import com.ruoyi.backend.service.IDistMaintenanceOrderService;
-import com.ruoyi.backend.service.IDistReferralIncomeDetailService;
-import com.ruoyi.backend.service.IDistReferralRecordService;
+import com.ruoyi.backend.service.DistReferralIncomeDetailService;
+import com.ruoyi.backend.service.DistReferralRecordService;
 import com.ruoyi.backend.service.IDistReportCenterService;
 import com.ruoyi.backend.service.IDistRescueOrderService;
 import com.ruoyi.backend.service.IDistUserService;
@@ -109,15 +109,15 @@ public class DistReportCenterServiceImpl implements IDistReportCenterService {
 
     private final DistAccessScopeService distAccessScopeService;
     private final ICarOrderService carOrderService;
-    private final ICarOrderInfoService carOrderInfoService;
+    private final CarOrderInfoService carOrderInfoService;
     private final IDistAccessoryOrderService distAccessoryOrderService;
-    private final IDistAccessoryOrderItemService distAccessoryOrderItemService;
+    private final DistAccessoryOrderItemMapper distAccessoryOrderItemMapper;
     private final IDistChargingOrderService distChargingOrderService;
     private final IDistChargingStationService distChargingStationService;
     private final IDistMaintenanceOrderService distMaintenanceOrderService;
     private final IDistRescueOrderService distRescueOrderService;
-    private final IDistReferralRecordService distReferralRecordService;
-    private final IDistReferralIncomeDetailService distReferralIncomeDetailService;
+    private final DistReferralRecordService distReferralRecordService;
+    private final DistReferralIncomeDetailService distReferralIncomeDetailService;
     private final IDistEquityGrantService distEquityGrantService;
     private final IDistUserService distUserService;
     private final CarInsurancePolicyMapper insurancePolicyMapper;
@@ -434,7 +434,7 @@ public class DistReportCenterServiceImpl implements IDistReportCenterService {
         if (matchedOrderIds.isEmpty()) {
             return;
         }
-        List<DistAccessoryOrderItem> items = distAccessoryOrderItemService.list(new LambdaQueryWrapper<DistAccessoryOrderItem>()
+        List<DistAccessoryOrderItem> items = distAccessoryOrderItemMapper.selectList(new LambdaQueryWrapper<DistAccessoryOrderItem>()
             .select(DistAccessoryOrderItem::getOrderId, DistAccessoryOrderItem::getQuantity)
             .in(DistAccessoryOrderItem::getOrderId, matchedOrderIds));
         Map<Long, Long> quantityMap = new LinkedHashMap<>();

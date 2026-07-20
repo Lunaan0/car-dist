@@ -5,7 +5,7 @@ import com.ruoyi.backend.entity.vo.AppReferralManagerVO;
 import com.ruoyi.backend.entity.vo.OwnerReferralRewardRuleVO;
 import com.ruoyi.backend.service.IDeliveryRuleConfigService;
 import com.ruoyi.backend.service.IDistReferralRewardService;
-import com.ruoyi.backend.utils.AppControllerSupport;
+import static com.ruoyi.backend.utils.AppSecurityUtils.getRequiredDistUserId;
 import com.ruoyi.common.core.domain.AjaxResult;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -18,7 +18,7 @@ import org.springframework.web.bind.annotation.RestController;
 @RestController
 @RequestMapping("/app/referral")
 @RequiredArgsConstructor
-public class AppReferralController extends AppControllerSupport {
+public class AppReferralController {
 
     private final IDistReferralRewardService distReferralRewardService;
     private final IDeliveryRuleConfigService deliveryRuleConfigService;

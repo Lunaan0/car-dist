@@ -18,8 +18,8 @@ import org.springframework.transaction.annotation.Transactional;
 /**
  * App 端个人档案服务实现。
  *
- * <p>档案查询时同时加载用户、门店和上级信息，将所有可用字段返回给前端；
- * 前端自行决定展示逻辑，后端不裁剪数据。</p>
+ * <p>档案查询时同时加载用户、门店和上级信息；身份和联系方式由展示模型统一脱敏，
+ * 不向前端返回数据库中的完整证件号。</p>
  */
 @Service
 @RequiredArgsConstructor

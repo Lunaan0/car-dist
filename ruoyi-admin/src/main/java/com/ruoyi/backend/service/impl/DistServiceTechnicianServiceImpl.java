@@ -1,6 +1,7 @@
 package com.ruoyi.backend.service.impl;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
 import com.ruoyi.backend.entity.domain.DistServiceTechnician;
 import com.ruoyi.backend.entity.domain.DistUser;
@@ -75,9 +76,14 @@ public class DistServiceTechnicianServiceImpl extends ServiceImpl<DistServiceTec
             throw new ServiceException("该申请已处理；技师修改资料重新提交后才能再次审核");
         }
         String result = normalizeAuditStatus(dto.getAuditStatus());
-        technician.setAuditStatus(result).setAuditRemark(trimToNull(dto.getAuditRemark()))
-            .setServiceStatus(AUDIT_APPROVED.equals(result) ? STATUS_AVAILABLE : "RESTING");
-        if (!updateById(technician)) throw new ServiceException("审核技师申请失败");
+        if (!update(new LambdaUpdateWrapper<DistServiceTechnician>()
+            .eq(DistServiceTechnician::getId, technician.getId())
+            .eq(DistServiceTechnician::getAuditStatus, AUDIT_PENDING)
+            .set(DistServiceTechnician::getAuditStatus, result)
+            .set(DistServiceTechnician::getAuditRemark, trimToNull(dto.getAuditRemark()))
+            .set(DistServiceTechnician::getServiceStatus, AUDIT_APPROVED.equals(result) ? STATUS_AVAILABLE : "RESTING"))) {
+            throw new ServiceException("技师申请已被其他审核操作处理，请刷新后重试");
+        }
     }
 
     @Override

@@ -28,4 +28,25 @@ public enum OrderStatus implements BaseEnum<Integer>{
     public String getMessage() {
         return message;
     }
+
+    /**
+     * 按数据库和接口使用的原始状态编码解析枚举。
+     *
+     * <p>订单表中保留的是数值编码，接口也只传递该原始业务值；
+     * 业务代码应通过此方法消除 0、1、2、3 等状态魔法数字。</p>
+     *
+     * @param code 原始订单状态编码
+     * @return 对应状态；编码为空或不在定义范围内时返回 {@code null}
+     */
+    public static OrderStatus fromCode(Integer code) {
+        if (code == null) {
+            return null;
+        }
+        for (OrderStatus status : values()) {
+            if (status.code.equals(code)) {
+                return status;
+            }
+        }
+        return null;
+    }
 }

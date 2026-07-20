@@ -26,6 +26,15 @@ public interface SysOperLogMapper
     public List<SysOperLog> selectOperLogList(SysOperLog operLog);
 
     /**
+     * 统计系统操作日志总量。
+     *
+     * <p>运营预警首页只需要总数，不应为了 {@code List#size()} 将全部日志记录加载到应用内存。</p>
+     *
+     * @return 操作日志数量
+     */
+    public long countOperLogList();
+
+    /**
      * 批量删除系统操作日志
      * 
      * @param operIds 需要删除的操作日志ID

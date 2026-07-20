@@ -3,7 +3,7 @@ package com.ruoyi.backend.controller.app;
 import com.ruoyi.backend.entity.vo.AppContractDetailVO;
 import com.ruoyi.backend.entity.vo.AppContractSignCenterVO;
 import com.ruoyi.backend.service.IDistContractSignRecordService;
-import com.ruoyi.backend.utils.AppControllerSupport;
+import static com.ruoyi.backend.utils.AppSecurityUtils.getRequiredDistUserId;
 import com.ruoyi.common.core.domain.AjaxResult;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -18,7 +18,7 @@ import org.springframework.web.bind.annotation.RestController;
 @RestController
 @RequestMapping("/app/contract")
 @RequiredArgsConstructor
-public class AppContractController extends AppControllerSupport {
+public class AppContractController {
 
     private final IDistContractSignRecordService distContractSignRecordService;
 

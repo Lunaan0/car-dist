@@ -24,4 +24,7 @@ public class AppLoginDTO {
 
     @Schema(description = "登录来源标识，PASSWORD 表示账号密码登录，WECHAT 表示微信登录；后端也会根据字段自动识别", example = "PASSWORD")
     private String loginType;
+
+    @Schema(description = "客户端类型：USER 用户端，SALESMAN 业务员端；未传时按 USER 处理，防止用户端登录组织账号", example = "USER")
+    private String clientType;
 }

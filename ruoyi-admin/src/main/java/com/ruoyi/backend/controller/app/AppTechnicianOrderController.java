@@ -1,7 +1,7 @@
 package com.ruoyi.backend.controller.app;
 
 import com.ruoyi.backend.service.ServiceTechnicianDispatchService;
-import com.ruoyi.backend.utils.AppControllerSupport;
+import static com.ruoyi.backend.utils.AppSecurityUtils.getRequiredDistUserId;
 import com.ruoyi.common.core.domain.AjaxResult;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -16,7 +16,7 @@ import org.springframework.web.bind.annotation.RestController;
 @RestController
 @RequestMapping("/app/technician/orders")
 @RequiredArgsConstructor
-public class AppTechnicianOrderController extends AppControllerSupport {
+public class AppTechnicianOrderController {
     private final ServiceTechnicianDispatchService dispatchService;
 
     @Operation(summary = "确认接单", description = "仅审核通过且被明确指派的技师可确认对应维保或道路救援订单。")

@@ -38,11 +38,30 @@
         <jaxb-api.version>2.3.1</jaxb-api.version>
         <springdoc.version>2.8.17</springdoc.version>
         <lombok.version>1.18.30</lombok.version>
+
+
+        <javacv.version>1.5.10</javacv.version>
+        <javacpp.platform>windows-x86_64</javacpp.platform> <!-- 根据你的系统替换：linux-x86_64, macosx-x86_64 等 -->
     </properties>
 
     <!-- 依赖声明 -->
     <dependencyManagement>
         <dependencies>
+
+            <!-- 1. JavaCV 核心 API (不包含本地库) -->
+<!--            <dependency>-->
+<!--                <groupId>org.bytedeco</groupId>-->
+<!--                <artifactId>javacv</artifactId>-->
+<!--                <version>${javacv.version}</version>-->
+<!--            </dependency>-->
+
+<!--            &lt;!&ndash; 2. FFmpeg 的本地库 (按需指定平台) &ndash;&gt;-->
+<!--            <dependency>-->
+<!--                <groupId>org.bytedeco</groupId>-->
+<!--                <artifactId>ffmpeg</artifactId>-->
+<!--                <version>6.1.1-${javacv.version}</version>-->
+<!--                <classifier>${javacpp.platform}</classifier>-->
+<!--            </dependency>-->
 
             <!-- SpringBoot的依赖配置 -->
             <dependency>
@@ -51,7 +70,8 @@
                 <version>${spring-boot.version}</version>
                 <type>pom</type>
                 <scope>import</scope>
-            </dependency>
+            </dependency>
+
 
             <!-- Spring AI 依赖版本管理 -->
             <dependency>

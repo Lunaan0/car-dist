@@ -7,10 +7,9 @@ import lombok.Data;
 import lombok.NoArgsConstructor;
 
 /**
- * App 个人档案展示模型，同时返回原始数据和脱敏数据。
+ * App 个人档案展示模型。
  *
- * <p>后端仅负责查询并返回数据库原始值，同时附带服务端统一口径的脱敏展示值；
- * 前端优先使用原始字段自行展示，脱敏值仅作为向后兼容的兜底。</p>
+ * <p>身份证号、手机号和邮箱只返回服务端统一生成的脱敏值，避免前端缓存或日志意外保存完整敏感信息。</p>
  */
 @Data
 @Builder
@@ -18,20 +17,6 @@ import lombok.NoArgsConstructor;
 @AllArgsConstructor
 @Schema(description = "App 个人档案资料")
 public class AppUserProfileVO {
-
-    /* ---------- 原始字段 ---------- */
-
-    @Schema(description = "真实姓名（原始值，未脱敏）")
-    private String realNameRaw;
-
-    @Schema(description = "身份证号（原始值，未脱敏）")
-    private String idCardNoRaw;
-
-    @Schema(description = "手机号（原始值，未脱敏）")
-    private String phoneRaw;
-
-    @Schema(description = "邮箱（原始值，未脱敏）")
-    private String emailRaw;
 
     @Schema(description = "用户昵称")
     private String username;
@@ -66,7 +51,7 @@ public class AppUserProfileVO {
     @Schema(description = "上级用户名称")
     private String parentName;
 
-    /* ---------- 脱敏展示字段（向后兼容，由服务端统一口径） ---------- */
+    /* ---------- 脱敏展示字段 ---------- */
 
     @Schema(description = "用于页面展示的姓名；已绑定时为真实姓名加先生或女士，未绑定时固定为李**")
     private String displayName;

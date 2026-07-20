@@ -2,14 +2,19 @@ package com.ruoyi.backend.controller.app;
 
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.ruoyi.backend.entity.dto.ChargingStationPageDTO;
+import com.ruoyi.backend.entity.dto.ChargingOrderCreateDTO;
+import com.ruoyi.backend.entity.dto.ChargingOrderReviewDTO;
+import com.ruoyi.backend.entity.vo.AppChargingOrderCreateVO;
 import com.ruoyi.backend.entity.vo.AppChargingOrderDetailVO;
 import com.ruoyi.backend.entity.vo.AppChargingOrderHistoryVO;
 import com.ruoyi.backend.entity.vo.ChargingAllStatsVo;
+import com.ruoyi.backend.entity.vo.ChargingConfirmVo;
 import com.ruoyi.backend.entity.vo.ChargingStationDetailVo;
 import com.ruoyi.backend.entity.vo.ChargingStationVo;
 import com.ruoyi.backend.service.IDistChargingOrderService;
+import com.ruoyi.backend.service.IDistChargingPileService;
 import com.ruoyi.backend.service.IDistChargingStationService;
-import com.ruoyi.backend.utils.AppControllerSupport;
+import static com.ruoyi.backend.utils.AppSecurityUtils.resolveDistUserId;
 import com.ruoyi.common.core.domain.AjaxResult;
 import com.ruoyi.common.utils.StringUtils;
 import com.ruoyi.common.utils.ip.IpUtils;
@@ -22,6 +27,9 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.validation.annotation.Validated;
 
 /**
  * App 充电站接口。
@@ -33,9 +41,10 @@ import org.springframework.web.bind.annotation.RestController;
 @RestController
 @RequestMapping("/app/charging")
 @RequiredArgsConstructor
-public class AppChargingStationController extends AppControllerSupport {
+public class AppChargingStationController {
 
     private final IDistChargingStationService chargingStationService;
+    private final IDistChargingPileService chargingPileService;
     private final IDistChargingOrderService chargingOrderService;
 
     @Operation(summary = "查询充电站统计", description = "返回 App 充电站首页顶部展示的覆盖城市、充电桩数量和全天服务信息。")
@@ -85,13 +94,20 @@ public class AppChargingStationController extends AppControllerSupport {
         return AjaxResult.success(data);
     }
 
+    @Operation(summary = "查询充电下单确认信息", description = "返回所选充电桩的可用状态、所属站点、实时电参和每度综合单价，供 App 在创建订单前展示和校验。")
+    @GetMapping("/piles/{pileId}/confirm")
+    public AjaxResult confirmInfo(@PathVariable Long pileId) {
+        ChargingConfirmVo data = chargingPileService.getConfirmInfo(pileId);
+        return AjaxResult.success(data);
+    }
+
     @Operation(summary = "查询历史充电订单", description = "返回当前 App 用户的历史充电订单列表。")
     @GetMapping("/orders/history")
     public AjaxResult historyOrders(
             @RequestParam(required = false) Long userId,
             @RequestParam(required = false, defaultValue = "1") Integer pageNum,
             @RequestParam(required = false, defaultValue = "10") Integer pageSize) {
-        Long distUserId = resolveUserId(userId);
+        Long distUserId = resolveDistUserId(userId);
         IPage<AppChargingOrderHistoryVO> data = chargingOrderService.listAppHistory(distUserId, pageNum, pageSize);
         return AjaxResult.success(data);
     }
@@ -101,8 +117,33 @@ public class AppChargingStationController extends AppControllerSupport {
     public AjaxResult orderDetail(
             @PathVariable Long orderId,
             @RequestParam(required = false) Long userId) {
-        Long distUserId = resolveUserId(userId);
+        Long distUserId = resolveDistUserId(userId);
         AppChargingOrderDetailVO data = chargingOrderService.getAppDetail(distUserId, orderId);
         return AjaxResult.success(data);
+    }
+
+    @Operation(summary = "创建并启动充电订单", description = "校验充电站和充电桩可用后占用充电桩，创建充电中订单并返回订单主键。")
+    @PostMapping("/orders")
+    public AjaxResult createOrder(@Validated @RequestBody ChargingOrderCreateDTO dto,
+                                  @RequestParam(required = false) Long userId) {
+        AppChargingOrderCreateVO data = chargingOrderService.createAppOrder(resolveDistUserId(userId), dto);
+        return AjaxResult.success(data);
+    }
+
+    @Operation(summary = "结束充电订单", description = "仅订单所属用户可结束充电中的订单，结束后释放充电桩并允许提交评价。")
+    @PostMapping("/orders/{orderId}/finish")
+    public AjaxResult finishOrder(@PathVariable Long orderId,
+                                  @RequestParam(required = false) Long userId) {
+        chargingOrderService.finishAppOrder(resolveDistUserId(userId), orderId);
+        return AjaxResult.success();
+    }
+
+    @Operation(summary = "提交充电订单评价", description = "仅订单所属用户可对已完成的充电订单提交一次 1 至 5 分评价。")
+    @PostMapping("/orders/{orderId}/review")
+    public AjaxResult reviewOrder(@PathVariable Long orderId,
+                                  @Validated @RequestBody ChargingOrderReviewDTO dto,
+                                  @RequestParam(required = false) Long userId) {
+        chargingOrderService.reviewAppOrder(resolveDistUserId(userId), orderId, dto);
+        return AjaxResult.success();
     }
 }

@@ -6,6 +6,7 @@ import com.ruoyi.backend.entity.domain.DistChargingOrder;
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
 import com.ruoyi.backend.entity.vo.AppChargingOrderDetailVO;
 import com.ruoyi.backend.entity.vo.AppChargingOrderHistoryVO;
+import org.apache.ibatis.annotations.Select;
 import org.apache.ibatis.annotations.Param;
 
 /**
@@ -17,6 +18,13 @@ import org.apache.ibatis.annotations.Param;
  * @since 2026-07-01
  */
 public interface DistChargingOrderMapper extends BaseMapper<DistChargingOrder> {
+
+    /**
+     * 以用户行锁串行化同一用户的创建充电订单请求。
+     * 仅靠充电桩状态只能避免同一桩重复占用，不能避免同一用户并发占用不同充电桩。
+     */
+    @Select("SELECT id FROM dist_user WHERE id = #{userId} FOR UPDATE")
+    Long lockUserForCharging(@Param("userId") Long userId);
 
     IPage<AppChargingOrderHistoryVO> selectAppHistoryPage(Page<AppChargingOrderHistoryVO> page,
                                                           @Param("userId") Long userId);

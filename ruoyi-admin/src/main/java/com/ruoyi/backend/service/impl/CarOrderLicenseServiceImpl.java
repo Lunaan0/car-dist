@@ -1,6 +1,7 @@
 package com.ruoyi.backend.service.impl;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.ruoyi.backend.entity.domain.CarOrder;
@@ -181,12 +182,16 @@ public class CarOrderLicenseServiceImpl implements ICarOrderLicenseService {
         if (REVIEW_REJECTED.equals(reviewStatus) && remark == null) {
             throw new ServiceException("驳回资料时必须填写补件原因");
         }
-        material.setReviewStatus(reviewStatus);
-        material.setReviewRemark(remark);
-        material.setReviewedBy(SecurityUtils.getUsername());
-        material.setReviewedTime(LocalDateTime.now());
-        material.setUpdateBy(SecurityUtils.getUsername());
-        materialMapper.updateById(material);
+        if (materialMapper.update(null, new LambdaUpdateWrapper<CarOrderLicenseMaterial>()
+            .eq(CarOrderLicenseMaterial::getId, material.getId())
+            .eq(CarOrderLicenseMaterial::getReviewStatus, REVIEW_PENDING)
+            .set(CarOrderLicenseMaterial::getReviewStatus, reviewStatus)
+            .set(CarOrderLicenseMaterial::getReviewRemark, remark)
+            .set(CarOrderLicenseMaterial::getReviewedBy, SecurityUtils.getUsername())
+            .set(CarOrderLicenseMaterial::getReviewedTime, LocalDateTime.now())
+            .set(CarOrderLicenseMaterial::getUpdateBy, SecurityUtils.getUsername())) != 1) {
+            throw new ServiceException("资料已被其他审核操作处理，请刷新后重试");
+        }
         String previous = license.getLicenseStatus();
         if (REVIEW_REJECTED.equals(reviewStatus)) {
             license.setLicenseStatus(MATERIAL_REJECTED);

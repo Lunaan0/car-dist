@@ -58,17 +58,18 @@ public class S3ObjectStorageProperties {
     private long presignPutExpireSeconds = 600L;
 
     /** 单文件上限，仍应同时受 spring.servlet.multipart 配置约束。 */
-    private long maxFileSizeBytes = 10L * 1024L * 1024L;
+    /** 营销短视频场景沿用管理端 100MB 上传上限，生产环境可通过配置进一步收紧。 */
+    private long maxFileSizeBytes = 100L * 1024L * 1024L;
 
     /** 允许上传的扩展名白名单，不带点。 */
     private List<String> allowedFileExtensions = new ArrayList<>(List.of(
-            "jpg", "jpeg", "png", "webp", "pdf",
+            "jpg", "jpeg", "png", "webp", "mp4", "pdf",
             "doc", "docx", "xls", "xlsx", "ppt", "pptx", "txt"
     ));
 
     /** 允许上传的 MIME 类型白名单。 */
     private List<String> allowedContentTypes = new ArrayList<>(List.of(
-            "image/jpeg", "image/png", "image/webp", "application/pdf", "text/plain",
+            "image/jpeg", "image/png", "image/webp", "video/mp4", "application/pdf", "text/plain",
             "application/msword", "application/vnd.ms-excel", "application/vnd.ms-powerpoint",
             "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
             "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",

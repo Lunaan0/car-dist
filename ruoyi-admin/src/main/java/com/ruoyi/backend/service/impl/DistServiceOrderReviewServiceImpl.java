@@ -1,21 +1,29 @@
 package com.ruoyi.backend.service.impl;
 
 import com.baomidou.mybatisplus.core.metadata.IPage;
+import com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
+import com.ruoyi.backend.entity.domain.DistChargingOrder;
+import com.ruoyi.backend.entity.domain.DistMaintenanceOrder;
+import com.ruoyi.backend.entity.domain.DistRescueOrder;
 import com.ruoyi.backend.entity.dto.ServiceOrderReviewPageDTO;
 import com.ruoyi.backend.entity.vo.DistServiceOrderReviewDetailVO;
 import com.ruoyi.backend.entity.vo.DistServiceOrderReviewPageVO;
 import com.ruoyi.backend.mapper.DistServiceOrderReviewMapper;
+import com.ruoyi.backend.mapper.DistChargingOrderMapper;
+import com.ruoyi.backend.mapper.DistMaintenanceOrderMapper;
+import com.ruoyi.backend.mapper.DistRescueOrderMapper;
 import com.ruoyi.backend.service.IDistServiceOrderReviewService;
 import com.ruoyi.common.exception.ServiceException;
 import com.ruoyi.common.utils.StringUtils;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 /**
  * 后台评论查询服务。
  *
- * <p>运营后台只可查询用户原始评价，禁止通过此服务修改、删除评价，确保订单复盘记录可追溯。</p>
+ * <p>运营后台可下架不宜展示的评价。下架只设置评价删除标记，订单和评价原始内容仍保留用于审计。</p>
  */
 @Service
 @RequiredArgsConstructor
@@ -23,6 +31,9 @@ public class DistServiceOrderReviewServiceImpl
     implements IDistServiceOrderReviewService {
 
     private final DistServiceOrderReviewMapper reviewMapper;
+    private final DistMaintenanceOrderMapper maintenanceOrderMapper;
+    private final DistRescueOrderMapper rescueOrderMapper;
+    private final DistChargingOrderMapper chargingOrderMapper;
 
     @Override
     public IPage<DistServiceOrderReviewPageVO> listManagePage(ServiceOrderReviewPageDTO query) {
@@ -51,6 +62,39 @@ public class DistServiceOrderReviewServiceImpl
             throw new ServiceException("订单评论不存在或已删除");
         }
         return detail;
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void markReviewDeleted(String orderType, Long orderId) {
+        if (orderId == null) {
+            throw new ServiceException("订单不存在或已删除");
+        }
+        int updated;
+        if ("MAINTENANCE".equals(orderType)) {
+            updated = maintenanceOrderMapper.update(null, new UpdateWrapper<DistMaintenanceOrder>()
+                .eq("id", orderId)
+                .eq("reviewed", "1")
+                .eq("review_deleted", "0")
+                .set("review_deleted", "1"));
+        } else if ("RESCUE".equals(orderType)) {
+            updated = rescueOrderMapper.update(null, new UpdateWrapper<DistRescueOrder>()
+                .eq("id", orderId)
+                .eq("reviewed", "1")
+                .eq("review_deleted", "0")
+                .set("review_deleted", "1"));
+        } else if ("CHARGING".equals(orderType)) {
+            updated = chargingOrderMapper.update(null, new UpdateWrapper<DistChargingOrder>()
+                .eq("id", orderId)
+                .isNotNull("review_score")
+                .eq("review_deleted", "0")
+                .set("review_deleted", "1"));
+        } else {
+            throw new ServiceException("订单类型不合法");
+        }
+        if (updated == 0) {
+            throw new ServiceException("评价不存在或已删除");
+        }
     }
 
     private String normalize(String value) {

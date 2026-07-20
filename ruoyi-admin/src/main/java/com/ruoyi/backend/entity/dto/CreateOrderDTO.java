@@ -12,10 +12,10 @@ public class CreateOrderDTO
     /** 所选销售套餐；为空时按裸车版本下单。 */
     private Long packageId;
 
-//    @NotNull(message = "首付比例不能为空")
+    /** 贷款订单必填；全款订单必须为空或为 0，具体组合规则由订单服务统一校验。 */
     private Integer downPaymentRatio;
 
-//    @NotNull(message = "贷款年限不能为空")
+    /** 贷款订单必填；全款订单必须为空或为 0，避免 DTO 层的无条件校验误伤全款流程。 */
     private Integer loanYears;
     private String paymentType;
 

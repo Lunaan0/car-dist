@@ -4,7 +4,7 @@ import com.ruoyi.agent.service.IAgentChatService;
 import com.ruoyi.agent.service.IAgentConversationService;
 import com.ruoyi.agent.service.AgentConversationLock;
 import com.ruoyi.agent.model.vo.AgentStreamResponseVo;
-import com.ruoyi.backend.utils.AppControllerSupport;
+import static com.ruoyi.backend.utils.AppSecurityUtils.getRequiredDistUserId;
 import com.ruoyi.common.core.domain.Result;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
@@ -26,7 +26,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 @Tag(name = "智能助手", description = "智能助手基础对话接口")
 @RestController
 @RequestMapping("/app/agent")
-public class AgentChatController extends AppControllerSupport {
+public class AgentChatController {
 
     private static final int MAX_MESSAGE_LENGTH = 2000;
 
@@ -47,9 +47,19 @@ public class AgentChatController extends AppControllerSupport {
      */
     @GetMapping(value = "/chat", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
     public Flux<ServerSentEvent<AgentStreamResponseVo>> stream(@RequestParam String message, @RequestParam(required = false) String conversationId) {
-        return Flux.defer(() -> {
+        final Long userId;
+        try {
             validateRequest(message, conversationId);
-            Long userId = getRequiredDistUserId();
+            /*
+             * AppTokenFilter 会在请求结束时清理线程安全上下文。用户身份必须在返回响应式流之前捕获，
+             * 后续异步订阅只传递已校验的用户 ID，不能再次依赖 ThreadLocal SecurityContext。
+             */
+            userId = getRequiredDistUserId();
+        } catch (RuntimeException exception) {
+            return Flux.just(ServerSentEvent.builder(
+                AgentStreamResponseVo.error(resolveRequestErrorMessage(exception), conversationId)).event("error").build());
+        }
+        return Flux.defer(() -> {
             // 新建会话尚无共享 ID，无需互斥；续聊期间锁覆盖整个 SSE 生命周期。
             AgentConversationLock.LockHandle lock = conversationId == null || conversationId.isBlank()
                 ? null : conversationLock.acquireConversation(conversationId);

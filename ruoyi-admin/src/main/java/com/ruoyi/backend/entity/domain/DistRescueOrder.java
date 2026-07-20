@@ -1,6 +1,7 @@
 package com.ruoyi.backend.entity.domain;
 
 import java.math.BigDecimal;
+import com.baomidou.mybatisplus.annotation.TableLogic;
 import com.baomidou.mybatisplus.annotation.TableName;
 import com.baomidou.mybatisplus.annotation.IdType;
 import com.baomidou.mybatisplus.annotation.TableId;
@@ -136,5 +137,14 @@ public class DistRescueOrder extends BaseEntity {
      */
     private LocalDateTime reviewTime;
 
+    /**
+     * 评价删除标记：0 表示正常展示，1 表示后台已下架。仅影响评价展示，不影响订单本身。
+     */
+    private String reviewDeleted;
+
+    /**
+     * 逻辑删除标记：0 表示正常，2 表示已删除。订单记录保留用于对账，不执行物理删除。
+     */
+    @TableLogic(value = "0", delval = "2")
     private String delFlag;
 }

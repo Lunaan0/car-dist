@@ -5,7 +5,7 @@ import com.ruoyi.backend.entity.dto.ServiceOrderReviewCreateDTO;
 import com.ruoyi.backend.entity.vo.AppRescueVO;
 import com.ruoyi.backend.service.AppRescueService;
 import com.ruoyi.backend.service.AppServiceOrderReviewService;
-import com.ruoyi.backend.utils.AppControllerSupport;
+import static com.ruoyi.backend.utils.AppSecurityUtils.getRequiredDistUserId;
 import com.ruoyi.common.core.domain.AjaxResult;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -28,7 +28,7 @@ import java.util.List;
 @RestController
 @RequestMapping("/app/rescue")
 @RequiredArgsConstructor
-public class AppRescueController extends AppControllerSupport {
+public class AppRescueController {
 
     private final AppRescueService appRescueService;
     private final AppServiceOrderReviewService appServiceOrderReviewService;

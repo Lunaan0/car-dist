@@ -31,7 +31,7 @@ public class CalculatePriceDto {
 
     @NotNull
     @Min(0)
-    @Max(5)
+    @Max(7)
     @Schema(description = "分期年限", example = "3", requiredMode = Schema.RequiredMode.REQUIRED)
     private Integer loanYears;
 }

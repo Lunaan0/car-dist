@@ -23,15 +23,17 @@ public final class AppIdentityProfileSupport {
     private AppIdentityProfileSupport() {
     }
 
+    /**
+     * 兼容只需要基础身份资料的旧调用方；组织名称缺失时保持原有空值语义。
+     */
+    public static AppUserProfileVO buildProfile(DistUser user) {
+        return buildProfile(user, null, null);
+    }
+
     public static AppUserProfileVO buildProfile(DistUser user, String storeName, String parentName) {
         boolean identityBound = isIdentityBound(user.getRealName(), user.getIdCardNo());
         String maskedName = identityBound ? maskName(user.getRealName()) : UNBOUND_MASKED_NAME;
         return AppUserProfileVO.builder()
-            // 原始字段
-            .realNameRaw(user.getRealName())
-            .idCardNoRaw(user.getIdCardNo())
-            .phoneRaw(user.getPhone())
-            .emailRaw(user.getEmail())
             .username(user.getUsername())
             .avatar(user.getAvatar())
             .roleType(user.getRoleType() != null ? user.getRoleType().getCode() : null)

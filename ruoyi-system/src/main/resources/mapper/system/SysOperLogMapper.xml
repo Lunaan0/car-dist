@@ -67,6 +67,11 @@ PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
 		</where>
 		order by oper_id desc
 	</select>
+
+	<!-- 首页汇总仅需数量，避免读取全部日志实体后再在 Java 内存中计数。 -->
+	<select id="countOperLogList" resultType="long">
+		select count(1) from sys_oper_log
+	</select>
 	
 	<delete id="deleteOperLogByIds" parameterType="Long">
  		delete from sys_oper_log where oper_id in

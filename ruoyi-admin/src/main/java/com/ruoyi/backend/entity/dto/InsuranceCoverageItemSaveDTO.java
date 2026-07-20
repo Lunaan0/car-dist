@@ -1,6 +1,7 @@
 package com.ruoyi.backend.entity.dto;
 
 import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
 import lombok.Data;
@@ -32,6 +33,9 @@ public class InsuranceCoverageItemSaveDTO {
     private String coverageDescription;
 
     private Integer sortOrder;
+
+    @Min(value = 0, message = "默认保费不能小于0")
+    private Long defaultPremiumCents;
 
     @Pattern(regexp = "enabled|disabled", message = "保障项目状态只能为enabled或disabled")
     private String status;

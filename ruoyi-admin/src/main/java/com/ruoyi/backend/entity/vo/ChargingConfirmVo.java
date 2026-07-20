@@ -6,6 +6,7 @@ import java.math.BigDecimal;
 
 @Data
 public class ChargingConfirmVo {
+    private Long stationId;
     private Long pileId;
     private String pileNo;
     private Integer status;

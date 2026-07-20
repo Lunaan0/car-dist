@@ -1,6 +1,7 @@
 package com.ruoyi.backend.service.impl;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.ruoyi.backend.entity.domain.CarOrder;
@@ -36,6 +37,7 @@ import com.ruoyi.backend.service.IDistUserService;
 import com.ruoyi.backend.service.IOrderService;
 import com.ruoyi.backend.service.ICarSalePackageService;
 import com.ruoyi.backend.service.PriceCalculateService;
+import com.ruoyi.backend.service.SalesLeadService;
 import com.ruoyi.common.exception.ServiceException;
 import com.ruoyi.common.utils.SecurityUtils;
 import lombok.RequiredArgsConstructor;
@@ -70,14 +72,7 @@ public class OrderServiceImpl implements IOrderService
     private final IDistAgentSnapshotService distAgentSnapshotService;
     private final IDeliveryRuleConfigService deliveryRuleConfigService;
     private final DistAccessScopeService distAccessScopeService;
-
-    @Override
-    @Transactional
-    public CarOrder createOrder(CreateOrderDTO dto)
-    {
-        // 后台旧入口暂未提供购车客户选择，继续沿用原有测试用户，避免影响管理端现有调用。
-        return createOrder(7L, dto);
-    }
+    private final SalesLeadService salesLeadService;
 
     @Override
     @Transactional
@@ -153,6 +148,8 @@ public class OrderServiceImpl implements IOrderService
 
         List<DistUser> chain = distUserService.traceUpline(customerUserId);
         distAgentSnapshotService.createSnapshot(order.getId(), customerUserId, chain);
+        // 订单和线索在同一事务中同步，确保业务员看到已下单客户时必然能追溯到真实订单。
+        salesLeadService.syncOrderedLead(order, currentUser);
 
         return order;
     }
@@ -247,20 +244,22 @@ public class OrderServiceImpl implements IOrderService
             throw new ServiceException("订单不存在");
         }
         DepartmentTaskScopePolicy.Scope scope = resolveDepartmentScope();
-        if (scope.type() == DepartmentTaskScopePolicy.ScopeType.NONE) {
-            throw new ServiceException("当前账号未配置有效的订单数据范围");
-        }
         Long currentUserId = SecurityUtils.getUserId();
         if (order.getHandlerSysUserId() != null && !Objects.equals(order.getHandlerSysUserId(), currentUserId)) {
             throw new ServiceException("订单已被其他后台人员领取");
         }
         if (order.getHandlerSysUserId() == null) {
-            order.setHandlerSysUserId(currentUserId);
-            order.setHandlerDeptId(SecurityUtils.getDeptId());
-            order.setUpdateBy(SecurityUtils.getUsername());
-            if (distOrderMapper.updateById(order) != 1) {
-                throw new ServiceException("领取订单失败");
+            assertUnassignedOrderClaimable(scope);
+            if (distOrderMapper.update(null, new LambdaUpdateWrapper<CarOrder>()
+                .eq(CarOrder::getId, order.getId())
+                .isNull(CarOrder::getHandlerSysUserId)
+                .set(CarOrder::getHandlerSysUserId, currentUserId)
+                .set(CarOrder::getHandlerDeptId, SecurityUtils.getDeptId())
+                .set(CarOrder::getUpdateBy, SecurityUtils.getUsername())) != 1) {
+                throw new ServiceException("订单已被其他后台人员领取，请刷新后重试");
             }
+        } else {
+            assertOrderAccessible(order);
         }
     }
 
@@ -510,6 +509,18 @@ public class OrderServiceImpl implements IOrderService
         if (order.getHandlerSysUserId() == null || !Objects.equals(order.getHandlerSysUserId(), SecurityUtils.getUserId())) {
             throw new ServiceException("请先领取订单，仅订单经办人可确认收款或交付");
         }
+    }
+
+    /**
+     * 未领取订单没有经办人和经办部门，不能用详情校验直接判断归属。此处严格复用数据范围策略：
+     * 全部数据范围可领取，"仅本人"工作台可领取未分派任务，部门范围和无范围账号不可通过订单 ID 越权抢单。
+     */
+    private void assertUnassignedOrderClaimable(DepartmentTaskScopePolicy.Scope scope) {
+        if (scope.type() == DepartmentTaskScopePolicy.ScopeType.ALL
+            || (scope.type() == DepartmentTaskScopePolicy.ScopeType.SELF && scope.includeUnassigned())) {
+            return;
+        }
+        throw new ServiceException("当前数据范围不允许领取未分派订单");
     }
 
     private void assertOrderAccessible(CarOrder order) {

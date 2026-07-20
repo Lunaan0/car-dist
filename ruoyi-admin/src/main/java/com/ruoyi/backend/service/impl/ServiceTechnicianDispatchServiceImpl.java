@@ -1,5 +1,6 @@
 package com.ruoyi.backend.service.impl;
 
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.ruoyi.backend.entity.domain.DistMaintenanceOrder;
 import com.ruoyi.backend.entity.domain.DistRescueOrder;
 import com.ruoyi.backend.entity.domain.DistServiceTechnician;
@@ -29,17 +30,26 @@ public class ServiceTechnicianDispatchServiceImpl implements ServiceTechnicianDi
     @Transactional(rollbackFor = Exception.class)
     public void assign(String orderType, Long orderId, Long technicianId) {
         String type = normalizeType(orderType);
-        technicianService.requireAssignable(technicianId, type);
         if ("MAINTENANCE".equals(type)) {
             DistMaintenanceOrder order = requireMaintenanceOrder(orderId);
             assertDispatchable(order.getOrderStatus());
-            order.setTechnicianId(technicianId);
-            if (!maintenanceOrderService.updateById(order)) throw new ServiceException("维保订单派单失败");
+            technicianService.requireAssignable(technicianId, type);
+            if (!maintenanceOrderService.update(new LambdaUpdateWrapper<DistMaintenanceOrder>()
+                .eq(DistMaintenanceOrder::getId, order.getId())
+                .eq(DistMaintenanceOrder::getOrderStatus, "0")
+                .set(DistMaintenanceOrder::getTechnicianId, technicianId))) {
+                throw new ServiceException("维保订单状态已变化，请刷新后重试");
+            }
         } else {
             DistRescueOrder order = requireRescueOrder(orderId);
             assertDispatchable(order.getOrderStatus());
-            order.setTechnicianId(technicianId);
-            if (!rescueOrderService.updateById(order)) throw new ServiceException("救援订单派单失败");
+            technicianService.requireAssignable(technicianId, type);
+            if (!rescueOrderService.update(new LambdaUpdateWrapper<DistRescueOrder>()
+                .eq(DistRescueOrder::getId, order.getId())
+                .eq(DistRescueOrder::getOrderStatus, "0")
+                .set(DistRescueOrder::getTechnicianId, technicianId))) {
+                throw new ServiceException("救援订单状态已变化，请刷新后重试");
+            }
         }
     }
 
@@ -52,20 +62,30 @@ public class ServiceTechnicianDispatchServiceImpl implements ServiceTechnicianDi
             DistMaintenanceOrder order = requireMaintenanceOrder(orderId);
             assertAssignedTo(order.getTechnicianId(), technician.getId());
             if (!"0".equals(order.getOrderStatus())) throw new ServiceException("当前维保订单无法接单");
-            order.setOrderStatus("1");
-            if (!maintenanceOrderService.updateById(order)) throw new ServiceException("确认维保订单失败");
+            if (!maintenanceOrderService.update(new LambdaUpdateWrapper<DistMaintenanceOrder>()
+                .eq(DistMaintenanceOrder::getId, order.getId())
+                .eq(DistMaintenanceOrder::getTechnicianId, technician.getId())
+                .eq(DistMaintenanceOrder::getOrderStatus, "0")
+                .set(DistMaintenanceOrder::getOrderStatus, "1"))) {
+                throw new ServiceException("维保订单已被改派或状态已变化，请刷新后重试");
+            }
         } else {
             DistRescueOrder order = requireRescueOrder(orderId);
             assertAssignedTo(order.getTechnicianId(), technician.getId());
             if (!"0".equals(order.getOrderStatus())) throw new ServiceException("当前救援订单无法接单");
-            order.setOrderStatus("1");
-            if (!rescueOrderService.updateById(order)) throw new ServiceException("确认救援订单失败");
+            if (!rescueOrderService.update(new LambdaUpdateWrapper<DistRescueOrder>()
+                .eq(DistRescueOrder::getId, order.getId())
+                .eq(DistRescueOrder::getTechnicianId, technician.getId())
+                .eq(DistRescueOrder::getOrderStatus, "0")
+                .set(DistRescueOrder::getOrderStatus, "1"))) {
+                throw new ServiceException("救援订单已被改派或状态已变化，请刷新后重试");
+            }
         }
     }
 
     private DistMaintenanceOrder requireMaintenanceOrder(Long id) { DistMaintenanceOrder order = maintenanceOrderService.getById(id); if (order == null || !"0".equals(order.getDelFlag())) throw new ServiceException("维保订单不存在"); return order; }
     private DistRescueOrder requireRescueOrder(Long id) { DistRescueOrder order = rescueOrderService.getById(id); if (order == null || !"0".equals(order.getDelFlag())) throw new ServiceException("救援订单不存在"); return order; }
-    private void assertDispatchable(String status) { if ("3".equals(status) || "4".equals(status)) throw new ServiceException("已完成或已取消的订单不能派单"); }
+    private void assertDispatchable(String status) { if (!"0".equals(status)) throw new ServiceException("仅待接单订单可以派单或改派"); }
     private void assertAssignedTo(Long assignedId, Long technicianId) { if (assignedId == null || !assignedId.equals(technicianId)) throw new ServiceException("该订单未指派给当前技师"); }
     private String normalizeType(String type) { String value = type == null ? null : type.trim().toUpperCase(Locale.ROOT); if (!"MAINTENANCE".equals(value) && !"RESCUE".equals(value)) throw new ServiceException("订单类型仅支持 MAINTENANCE 或 RESCUE"); return value; }
 }

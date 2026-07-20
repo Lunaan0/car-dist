@@ -1,8 +1,7 @@
 package com.ruoyi.backend.controller.app;
 
-import com.ruoyi.backend.entity.vo.AppWorkbenchVO;
-import com.ruoyi.backend.service.AppWorkbenchService;
-import com.ruoyi.backend.utils.AppControllerSupport;
+import com.ruoyi.backend.entity.vo.AppOrganizationDashboardVO;
+import com.ruoyi.backend.service.AppOrganizationDashboardService;
 import com.ruoyi.common.core.domain.AjaxResult;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -11,22 +10,23 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
-@Tag(name = "AppWorkbench", description = "App 业务员工作台接口")
+import static com.ruoyi.backend.utils.AppSecurityUtils.getRequiredDistUserId;
+
+@Tag(name = "AppOrganizationDashboard", description = "App 门店和代理组织仪表盘接口")
 @RestController
 @RequestMapping("/app/workbench")
 @RequiredArgsConstructor
-public class AppWorkbenchController extends AppControllerSupport {
+public class AppWorkbenchController {
 
-    private final AppWorkbenchService appWorkbenchService;
+    private final AppOrganizationDashboardService appOrganizationDashboardService;
 
-    @Operation(summary = "查询业务员工作台首页", description = "聚合返回业务员端首页需要的今日业务总览、待办提醒、快捷入口和最新动态。")
-    @GetMapping("/home")
-    public AjaxResult getHome() {
-        Long distUserId = getRequiredDistUserId();
-        AppWorkbenchVO workbench = appWorkbenchService.getWorkbench(distUserId);
-        if (workbench == null) {
+    @Operation(summary = "查询门店或代理组织仪表盘", description = "按当前 App 用户的门店或区域代理组织范围，返回本月订单、销售额、本人收益和直属组织数据。")
+    @GetMapping("/organization-home")
+    public AjaxResult getOrganizationHome() {
+        AppOrganizationDashboardVO dashboard = appOrganizationDashboardService.getDashboard(getRequiredDistUserId());
+        if (dashboard == null) {
             return AjaxResult.error("用户不存在");
         }
-        return AjaxResult.success(workbench);
+        return AjaxResult.success(dashboard);
     }
 }

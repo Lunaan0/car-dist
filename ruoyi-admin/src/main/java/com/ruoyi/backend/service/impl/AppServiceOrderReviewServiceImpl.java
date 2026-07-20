@@ -70,10 +70,16 @@ public class AppServiceOrderReviewServiceImpl implements AppServiceOrderReviewSe
     public ServiceOrderReviewVO get(String orderType, Long userId, Long orderId) {
         if (MAINTENANCE.equals(orderType)) {
             DistMaintenanceOrder order = requireMaintenanceOrder(userId, orderId);
+            if ("1".equals(order.getReviewDeleted())) {
+                return null;
+            }
             return toVo(MAINTENANCE, orderId, order.getReviewScore(), order.getReviewContent(), order.getReviewTime());
         }
         if (RESCUE.equals(orderType)) {
             DistRescueOrder order = requireRescueOrder(userId, orderId);
+            if ("1".equals(order.getReviewDeleted())) {
+                return null;
+            }
             return toVo(RESCUE, orderId, order.getReviewScore(), order.getReviewContent(), order.getReviewTime());
         }
         throw new ServiceException("不支持的订单类型");

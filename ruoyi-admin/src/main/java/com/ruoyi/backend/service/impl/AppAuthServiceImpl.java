@@ -43,6 +43,8 @@ public class AppAuthServiceImpl implements IAppAuthService {
     private static final String SCENE_UPDATE_PHONE = "app_update_phone";
     private static final String LOGIN_TYPE_WECHAT = "WECHAT";
     private static final String LOGIN_TYPE_PASSWORD = "PASSWORD";
+    private static final String CLIENT_TYPE_USER = "USER";
+    private static final String CLIENT_TYPE_SALESMAN = "SALESMAN";
     private static final Pattern PHONE_PATTERN = Pattern.compile("^1\\d{10}$");
 
     private final WeChatService weChatService;
@@ -104,7 +106,9 @@ public class AppAuthServiceImpl implements IAppAuthService {
 
         @Override
         public AppLoginVo login(AppLoginDTO dto) {
-            return loginByWechatCode(normalizeRequiredText(dto.getCode(), "微信登录code不能为空"));
+            return loginByWechatCode(
+                normalizeRequiredText(dto.getCode(), "微信登录code不能为空"),
+                resolveClientType(dto));
         }
     }
 
@@ -119,11 +123,15 @@ public class AppAuthServiceImpl implements IAppAuthService {
             String phone = normalizeRequiredPhone(resolvePhoneLoginAccount(dto));
             String password = normalizeRequiredText(dto.getPassword(), "密码不能为空");
             DistUser distUser = distUserService.getOne(
-                new LambdaQueryWrapper<DistUser>().eq(DistUser::getPhone, phone),
+                new LambdaQueryWrapper<DistUser>()
+                    .eq(DistUser::getPhone, phone)
+                    // 普通车主和组织员工可能使用同一手机号；密码入口只服务业务员和门店，
+                    // 必须在查询阶段先排除车主记录，不能在取到任意一条记录后再碰运气校验密码。
+                    .in(DistUser::getRoleType, DistUserRoleType.SALESMAN, DistUserRoleType.STORE),
                 false
             );
             if (distUser == null) {
-                throw new ServiceException("该手机号未注册，请先注册");
+                throw new ServiceException("该手机号未注册业务员或门店账号");
             }
             if (!matchesDistUserPassword(password, distUser.getPassword())) {
                 throw new ServiceException("手机号或密码错误");
@@ -134,7 +142,7 @@ public class AppAuthServiceImpl implements IAppAuthService {
         }
     }
 
-    private AppLoginVo loginByWechatCode(String code) {
+    private AppLoginVo loginByWechatCode(String code, String clientType) {
         WeChatService.WeChatSession session = weChatService.code2session(code);
         String openid = session.getOpenid();
 
@@ -149,7 +157,35 @@ public class AppAuthServiceImpl implements IAppAuthService {
         }
 
         ensureDistUserEnabled(distUser);
+        ensureRoleMatchesClient(distUser, clientType);
         return buildLoginVo(distUser);
+    }
+
+    /**
+     * 用户端与业务员端共用用户表，但认证后的业务范围完全不同。未传客户端类型时按用户端处理，
+     * 防止旧客户端或伪造请求把组织账号带入用户端。
+     */
+    private String resolveClientType(AppLoginDTO dto) {
+        String clientType = dto == null ? null : dto.getClientType();
+        if (StringUtils.isEmpty(clientType)) {
+            return CLIENT_TYPE_USER;
+        }
+        String normalizedClientType = clientType.trim().toUpperCase();
+        if (CLIENT_TYPE_USER.equals(normalizedClientType) || CLIENT_TYPE_SALESMAN.equals(normalizedClientType)) {
+            return normalizedClientType;
+        }
+        throw new ServiceException("不支持的客户端类型");
+    }
+
+    private void ensureRoleMatchesClient(DistUser distUser, String clientType) {
+        if (CLIENT_TYPE_USER.equals(clientType) && distUser.getRoleType() != DistUserRoleType.OWNER) {
+            throw new ServiceException("当前账号属于业务员或门店，请使用业务员端登录");
+        }
+        if (CLIENT_TYPE_SALESMAN.equals(clientType)
+            && distUser.getRoleType() != DistUserRoleType.SALESMAN
+            && distUser.getRoleType() != DistUserRoleType.STORE) {
+            throw new ServiceException("当前账号属于车主，请使用用户端登录");
+        }
     }
 
     private String resolvePhoneLoginAccount(AppLoginDTO dto) {
@@ -172,8 +208,12 @@ public class AppAuthServiceImpl implements IAppAuthService {
     }
 
     private void ensurePasswordLoginAllowed(DistUser distUser) {
-        // 登录页的手机号密码入口面向所有已创建账号。账号角色只决定登录后的首页，
-        // 不能作为拒绝车主登录的条件，否则手机号自助注册创建的账号无法再次登录。
+        // 查询条件已经排除了普通用户；这里保留角色校验作为防御性约束，避免后续修改查询时
+        // 让车主账号重新进入业务员/门店专用的手机号密码登录入口。
+        if (distUser.getRoleType() != DistUserRoleType.SALESMAN
+            && distUser.getRoleType() != DistUserRoleType.STORE) {
+            throw new ServiceException("该账号不支持手机号密码登录");
+        }
         if (StringUtils.isNotEmpty(distUser.getJobStatus()) && !"active".equals(distUser.getJobStatus())) {
             throw new ServiceException("账号当前不在岗，无法登录");
         }
@@ -270,9 +310,8 @@ public class AppAuthServiceImpl implements IAppAuthService {
     }
 
     /**
-     * Identity is optional for ordinary buyers. The app sends both appRole and
-     * the legacy role alias while migrating; reject mismatches rather than
-     * silently creating an account with an unexpected identity.
+     * 公开注册仅允许创建车主账号。appRole 和 role 是旧客户端的兼容字段，传入组织身份时必须拒绝，
+     * 不能因字段兼容而把身份决定权交给客户端；业务员、门店和各级代理均须由后台审核后创建。
      */
     private DistUserRoleType resolveRegistrationRole(AppRegisterDTO dto) {
         DistUserRoleType appRole = parseRegistrationRole(dto.getAppRole());
@@ -289,11 +328,9 @@ public class AppAuthServiceImpl implements IAppAuthService {
         }
         return switch (value.trim().toLowerCase()) {
             case "car_owner", "owner" -> DistUserRoleType.OWNER;
-            case "salesman" -> DistUserRoleType.SALESMAN;
-            case "store_manager", "store" -> DistUserRoleType.STORE;
-            case "district_agent" -> DistUserRoleType.DISTRICT_AGENT;
-            case "city_agent" -> DistUserRoleType.CITY_AGENT;
-            case "province_agent" -> DistUserRoleType.PROVINCE_AGENT;
+            // 公开注册接口只能创建车主。组织身份必须由后台审核、授权后创建，不能由客户端声明。
+            case "salesman", "store_manager", "store", "district_agent", "city_agent", "province_agent" ->
+                throw new ServiceException("公开注册不支持创建组织身份，请联系管理员开通账号");
             default -> throw new ServiceException("不支持的注册身份");
         };
     }

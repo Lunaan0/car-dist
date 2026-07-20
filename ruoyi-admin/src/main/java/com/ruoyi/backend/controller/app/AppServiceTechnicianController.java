@@ -2,7 +2,7 @@ package com.ruoyi.backend.controller.app;
 
 import com.ruoyi.backend.entity.dto.ServiceTechnicianApplyDTO;
 import com.ruoyi.backend.service.IDistServiceTechnicianService;
-import com.ruoyi.backend.utils.AppControllerSupport;
+import static com.ruoyi.backend.utils.AppSecurityUtils.getRequiredDistUserId;
 import com.ruoyi.common.core.domain.AjaxResult;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -19,7 +19,7 @@ import org.springframework.web.bind.annotation.RestController;
 @RestController
 @RequestMapping("/app/service-technician")
 @RequiredArgsConstructor
-public class AppServiceTechnicianController extends AppControllerSupport {
+public class AppServiceTechnicianController {
     private final IDistServiceTechnicianService technicianService;
 
     @Operation(summary = "提交服务技师申请", description = "当前 App 用户提交上门维保或道路救援资质，资料每次修改后都需要后台重新审核。")

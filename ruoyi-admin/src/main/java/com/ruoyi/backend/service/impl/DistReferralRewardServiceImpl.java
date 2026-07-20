@@ -12,12 +12,12 @@ import com.ruoyi.backend.entity.vo.AppReferralIncomeVO;
 import com.ruoyi.backend.entity.vo.AppReferralManagerVO;
 import com.ruoyi.backend.entity.vo.OwnerReferralRewardRuleVO;
 import com.ruoyi.backend.mapper.DistReferralRewardMapper;
+import com.ruoyi.backend.mapper.DistReferralTeamTreeMapper;
 import com.ruoyi.backend.service.IDeliveryRuleConfigService;
-import com.ruoyi.backend.service.IDistReferralIncomeDetailService;
-import com.ruoyi.backend.service.IDistReferralRecordService;
+import com.ruoyi.backend.service.DistReferralIncomeDetailService;
+import com.ruoyi.backend.service.DistReferralRecordService;
 import com.ruoyi.backend.service.IDistReferralRewardService;
-import com.ruoyi.backend.service.IDistReferralTeamTreeService;
-import com.ruoyi.backend.service.IDistUserRoleService;
+import com.ruoyi.backend.service.DistUserRoleService;
 import com.ruoyi.backend.service.IDistUserService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
@@ -69,10 +69,10 @@ public class DistReferralRewardServiceImpl extends ServiceImpl<DistReferralRewar
     private static final String ACTION_CODE_CONTACT_STORE_SIGN = "contact_store_sign";
 
     private final IDistUserService distUserService;
-    private final IDistUserRoleService distUserRoleService;
-    private final IDistReferralRecordService distReferralRecordService;
-    private final IDistReferralIncomeDetailService distReferralIncomeDetailService;
-    private final IDistReferralTeamTreeService distReferralTeamTreeService;
+    private final DistUserRoleService distUserRoleService;
+    private final DistReferralRecordService distReferralRecordService;
+    private final DistReferralIncomeDetailService distReferralIncomeDetailService;
+    private final DistReferralTeamTreeMapper distReferralTeamTreeMapper;
     private final IDeliveryRuleConfigService deliveryRuleConfigService;
 
     /**
@@ -519,7 +519,7 @@ public class DistReferralRewardServiceImpl extends ServiceImpl<DistReferralRewar
         }
 
         // 团队树表是额外的统计来源，存在时优先复用，避免重新推导总人数等指标。
-        List<DistReferralTeamTree> teamTreeList = distReferralTeamTreeService.list(
+        List<DistReferralTeamTree> teamTreeList = distReferralTeamTreeMapper.selectList(
             new LambdaQueryWrapper<DistReferralTeamTree>()
                 .eq(DistReferralTeamTree::getAncestorUserId, distUserId)
         );

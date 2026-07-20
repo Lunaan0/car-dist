@@ -3,28 +3,21 @@ package com.ruoyi.backend.service.impl;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.ruoyi.backend.entity.domain.CarOrder;
 import com.ruoyi.backend.entity.domain.CarOrderInfo;
-import com.ruoyi.backend.entity.domain.DistAccessoryOrder;
-import com.ruoyi.backend.entity.domain.DistMaintenanceOrder;
 import com.ruoyi.backend.entity.domain.DistReferralRecord;
-import com.ruoyi.backend.entity.domain.DistRescueOrder;
 import com.ruoyi.backend.entity.domain.DistUser;
 import com.ruoyi.backend.entity.domain.DistUserReminderSetting;
 import com.ruoyi.backend.entity.vo.AppWorkbenchVO;
 import com.ruoyi.backend.enums.CarOrderStatus;
 import com.ruoyi.backend.service.AppWorkbenchService;
-import com.ruoyi.backend.service.ICarOrderInfoService;
+import com.ruoyi.backend.service.CarOrderInfoService;
 import com.ruoyi.backend.service.ICarOrderService;
-import com.ruoyi.backend.service.IDistAccessoryOrderService;
-import com.ruoyi.backend.service.IDistMaintenanceOrderService;
-import com.ruoyi.backend.service.IDistReferralRecordService;
-import com.ruoyi.backend.service.IDistRescueOrderService;
+import com.ruoyi.backend.service.DistReferralRecordService;
 import com.ruoyi.backend.service.IDistUserReminderSettingService;
 import com.ruoyi.backend.service.IDistUserService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 
 import java.math.BigDecimal;
-import java.math.RoundingMode;
 import java.text.DecimalFormat;
 import java.time.Instant;
 import java.time.LocalDate;
@@ -42,7 +35,6 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.function.Function;
-import java.util.function.Predicate;
 import java.util.stream.Collectors;
 
 @Service
@@ -66,11 +58,8 @@ public class AppWorkbenchServiceImpl implements AppWorkbenchService {
 
     private final IDistUserService distUserService;
     private final ICarOrderService carOrderService;
-    private final ICarOrderInfoService carOrderInfoService;
-    private final IDistReferralRecordService distReferralRecordService;
-    private final IDistAccessoryOrderService distAccessoryOrderService;
-    private final IDistMaintenanceOrderService distMaintenanceOrderService;
-    private final IDistRescueOrderService distRescueOrderService;
+    private final CarOrderInfoService carOrderInfoService;
+    private final DistReferralRecordService distReferralRecordService;
     private final IDistUserReminderSettingService distUserReminderSettingService;
 
     /**
@@ -90,13 +79,8 @@ public class AppWorkbenchServiceImpl implements AppWorkbenchService {
         // 这些待办指标分散在不同业务域里，先统一取齐，再拼成首页概览。
         int pendingLeadCount = countPendingLeads(distUserId);
         int pendingCarOrderCount = countPendingCarOrders(distUserId);
-        int pendingAccessoryOrderCount = countPendingAccessoryOrders(distUserId);
-        int pendingMaintenanceCount = countPendingMaintenanceOrders(distUserId);
-        int pendingRescueCount = countPendingRescueOrders(distUserId);
 
         Long todayPerformanceCents = calculateTodayPerformanceCents(distUserId, dayStart, nextDayStart);
-        int pendingOrderCount = pendingCarOrderCount + pendingAccessoryOrderCount;
-        int afterSaleTodoCount = pendingMaintenanceCount + pendingRescueCount;
 
         ReminderContext reminderContext = buildReminderContext(distUserId);
         List<AppWorkbenchVO.ReminderCardVO> reminderCards = buildReminderCards(reminderContext);
@@ -109,14 +93,14 @@ public class AppWorkbenchServiceImpl implements AppWorkbenchService {
                 .todayPerformanceText(formatCents(todayPerformanceCents))
                 .targetPerformanceCents(null)
                 .pendingLeadCount(pendingLeadCount)
-                .pendingOrderCount(pendingOrderCount)
-                .afterSaleTodoCount(afterSaleTodoCount)
+                .pendingOrderCount(pendingCarOrderCount)
+                .afterSaleTodoCount(0)
                 .build())
             .reminderSection(AppWorkbenchVO.ReminderSectionVO.builder()
                 .totalCount(reminderCards.stream().mapToInt(card -> safeInt(card.getCount())).sum())
                 .items(reminderCards)
                 .build())
-            .shortcuts(buildShortcuts(pendingLeadCount, pendingCarOrderCount, pendingAccessoryOrderCount, afterSaleTodoCount))
+            .shortcuts(buildShortcuts(pendingLeadCount, pendingCarOrderCount))
             .latestActivities(buildLatestActivities(distUserId))
             .build();
     }
@@ -133,20 +117,11 @@ public class AppWorkbenchServiceImpl implements AppWorkbenchService {
             .in(CarOrder::getOrderStatus, CarOrderStatus.PENDING, CarOrderStatus.PROCESSING)));
     }
 
-    private int countPendingAccessoryOrders(Long distUserId) {
-        return Math.toIntExact(distAccessoryOrderService.countPendingByUserId(distUserId));
-    }
-
-    private int countPendingMaintenanceOrders(Long distUserId) {
-        return Math.toIntExact(distMaintenanceOrderService.countPendingByUserId(distUserId));
-    }
-
-    private int countPendingRescueOrders(Long distUserId) {
-        return Math.toIntExact(distRescueOrderService.countPendingByUserId(distUserId));
-    }
-
     /**
-     * 统计今日业绩：覆盖购车、精品、保养和救援订单，并按各域自己的取消规则剔除无效金额。
+     * 统计当前业务员今日促成的购车订单金额。
+     *
+     * <p>配件、维保和救援订单目前只保存下单客户 ID，没有业务员或门店归属字段，不能按当前
+     * 业务员 ID 查询，否则会把业务员自己的消费误算为销售业绩。</p>
      */
     private Long calculateTodayPerformanceCents(Long distUserId, Date dayStart, Date nextDayStart) {
         long totalCents = 0L;
@@ -161,30 +136,6 @@ public class AppWorkbenchServiceImpl implements AppWorkbenchService {
             totalCents += order.getTotalAmount() != null ? order.getTotalAmount() : 0L;
         }
 
-        // 其余订单域金额字段是元，统一复用公共 helper 转成分并过滤取消状态。
-        List<DistAccessoryOrder> todayAccessoryOrders = distAccessoryOrderService.list(new LambdaQueryWrapper<DistAccessoryOrder>()
-            .eq(DistAccessoryOrder::getUserId, distUserId)
-            .ge(DistAccessoryOrder::getCreateTime, dayStart)
-            .lt(DistAccessoryOrder::getCreateTime, nextDayStart));
-        totalCents += sumValidOrderAmountCents(todayAccessoryOrders,
-            order -> distAccessoryOrderService.isCancelledStatus(order.getOrderStatus()),
-            DistAccessoryOrder::getPayAmount);
-
-        List<DistMaintenanceOrder> todayMaintenanceOrders = distMaintenanceOrderService.list(new LambdaQueryWrapper<DistMaintenanceOrder>()
-            .eq(DistMaintenanceOrder::getUserId, distUserId)
-            .ge(DistMaintenanceOrder::getCreateTime, dayStart)
-            .lt(DistMaintenanceOrder::getCreateTime, nextDayStart));
-        totalCents += sumValidOrderAmountCents(todayMaintenanceOrders,
-            order -> distMaintenanceOrderService.isCancelledStatus(order.getOrderStatus()),
-            DistMaintenanceOrder::getTotalAmount);
-
-        List<DistRescueOrder> todayRescueOrders = distRescueOrderService.list(new LambdaQueryWrapper<DistRescueOrder>()
-            .eq(DistRescueOrder::getUserId, distUserId)
-            .ge(DistRescueOrder::getCreateTime, dayStart)
-            .lt(DistRescueOrder::getCreateTime, nextDayStart));
-        totalCents += sumValidOrderAmountCents(todayRescueOrders,
-            order -> distRescueOrderService.isCancelledStatus(order.getOrderStatus()),
-            DistRescueOrder::getTotalAmount);
         return totalCents;
     }
 
@@ -293,9 +244,7 @@ public class AppWorkbenchServiceImpl implements AppWorkbenchService {
      * 构造工作台固定快捷入口，只动态替换角标数量，保证首页入口布局稳定。
      */
     private List<AppWorkbenchVO.ShortcutVO> buildShortcuts(int pendingLeadCount,
-                                                           int pendingCarOrderCount,
-                                                           int pendingAccessoryOrderCount,
-                                                           int afterSaleTodoCount) {
+                                                           int pendingCarOrderCount) {
         List<AppWorkbenchVO.ShortcutVO> shortcuts = new ArrayList<>();
         shortcuts.add(AppWorkbenchVO.ShortcutVO.builder()
             .code("lead_manage")
@@ -309,18 +258,6 @@ public class AppWorkbenchServiceImpl implements AppWorkbenchService {
             .subtitle("订单管理")
             .badgeCount(pendingCarOrderCount)
             .build());
-        shortcuts.add(AppWorkbenchVO.ShortcutVO.builder()
-            .code("accessory_order")
-            .title("配件订单")
-            .subtitle("配件管理")
-            .badgeCount(pendingAccessoryOrderCount)
-            .build());
-        shortcuts.add(AppWorkbenchVO.ShortcutVO.builder()
-            .code("after_sale")
-            .title("售后工单")
-            .subtitle("工单处理")
-            .badgeCount(afterSaleTodoCount)
-            .build());
         return shortcuts;
     }
 
@@ -332,9 +269,6 @@ public class AppWorkbenchServiceImpl implements AppWorkbenchService {
         // 每个业务域先各自产出统一结构的动态卡片，最后再做全局排序。
         activities.addAll(buildReferralActivities(distUserId));
         activities.addAll(buildCarOrderActivities(distUserId));
-        activities.addAll(buildAccessoryActivities(distUserId));
-        activities.addAll(buildMaintenanceActivities(distUserId));
-        activities.addAll(buildRescueActivities(distUserId));
 
         activities.sort(Comparator.comparing(AppWorkbenchVO.ActivityVO::getActionTime,
             Comparator.nullsLast(Comparator.reverseOrder())));
@@ -405,66 +339,6 @@ public class AppWorkbenchServiceImpl implements AppWorkbenchService {
         });
     }
 
-    private List<AppWorkbenchVO.ActivityVO> buildAccessoryActivities(Long distUserId) {
-        List<DistAccessoryOrder> orders = distAccessoryOrderService.list(new LambdaQueryWrapper<DistAccessoryOrder>()
-            .eq(DistAccessoryOrder::getUserId, distUserId)
-            .orderByDesc(DistAccessoryOrder::getId)
-            .last("limit 5"));
-        return mapActivities(orders, order -> {
-            LocalDateTime actionTime = toLocalDateTime(order.getCreateTime());
-            return AppWorkbenchVO.ActivityVO.builder()
-                .type("accessory_order")
-                .title("配件订单" + distAccessoryOrderService.resolveStatusText(order.getOrderStatus()))
-                .subtitle(defaultText(order.getReceiverName(), order.getOrderNo()))
-                .status(order.getOrderStatus() != null ? String.valueOf(order.getOrderStatus()) : "")
-                .statusText(distAccessoryOrderService.resolveStatusText(order.getOrderStatus()))
-                .businessId(order.getId())
-                .actionTime(actionTime)
-                .actionTimeText(formatActivityTime(actionTime))
-                .build();
-        });
-    }
-
-    private List<AppWorkbenchVO.ActivityVO> buildMaintenanceActivities(Long distUserId) {
-        List<DistMaintenanceOrder> orders = distMaintenanceOrderService.list(new LambdaQueryWrapper<DistMaintenanceOrder>()
-            .eq(DistMaintenanceOrder::getUserId, distUserId)
-            .orderByDesc(DistMaintenanceOrder::getId)
-            .last("limit 5"));
-        return mapActivities(orders, order -> {
-            LocalDateTime actionTime = toLocalDateTime(order.getCreateTime());
-            return AppWorkbenchVO.ActivityVO.builder()
-                .type("maintenance_order")
-                .title("售后工单" + distMaintenanceOrderService.resolveStatusText(order.getOrderStatus()))
-                .subtitle(buildMaintenanceSubtitle(order))
-                .status(order.getOrderStatus())
-                .statusText(distMaintenanceOrderService.resolveStatusText(order.getOrderStatus()))
-                .businessId(order.getId())
-                .actionTime(actionTime)
-                .actionTimeText(formatActivityTime(actionTime))
-                .build();
-        });
-    }
-
-    private List<AppWorkbenchVO.ActivityVO> buildRescueActivities(Long distUserId) {
-        List<DistRescueOrder> orders = distRescueOrderService.list(new LambdaQueryWrapper<DistRescueOrder>()
-            .eq(DistRescueOrder::getUserId, distUserId)
-            .orderByDesc(DistRescueOrder::getId)
-            .last("limit 5"));
-        return mapActivities(orders, order -> {
-            LocalDateTime actionTime = firstNonNull(order.getFinishTime(), toLocalDateTime(order.getCreateTime()));
-            return AppWorkbenchVO.ActivityVO.builder()
-                .type("rescue_order")
-                .title("救援工单" + distRescueOrderService.resolveStatusText(order.getOrderStatus()))
-                .subtitle(buildRescueSubtitle(order))
-                .status(order.getOrderStatus())
-                .statusText(distRescueOrderService.resolveStatusText(order.getOrderStatus()))
-                .businessId(order.getId())
-                .actionTime(actionTime)
-                .actionTimeText(formatActivityTime(actionTime))
-                .build();
-        });
-    }
-
     private String resolveReferralTitle(String status) {
         if (REFERRAL_STATUS_ORDERED.equals(status)) {
             return "新线索已转订单";
@@ -526,21 +400,6 @@ public class AppWorkbenchServiceImpl implements AppWorkbenchService {
         return defaultText(order.getOrderNo(), "购车订单");
     }
 
-    private String buildMaintenanceSubtitle(DistMaintenanceOrder order) {
-        String dateText = order.getAppointmentDate() != null ? order.getAppointmentDate().toString() : "";
-        if (!defaultString(order.getContactName()).isEmpty() && !dateText.isEmpty()) {
-            return order.getContactName() + " " + dateText;
-        }
-        return defaultText(order.getOrderNo(), "保养订单");
-    }
-
-    private String buildRescueSubtitle(DistRescueOrder order) {
-        if (!defaultString(order.getContactName()).isEmpty() && !defaultString(order.getFullAddress()).isEmpty()) {
-            return order.getContactName() + " " + order.getFullAddress();
-        }
-        return defaultText(order.getOrderNo(), "救援订单");
-    }
-
     private String formatActivityTime(LocalDateTime value) {
         if (value == null) {
             return "";
@@ -557,29 +416,6 @@ public class AppWorkbenchServiceImpl implements AppWorkbenchService {
 
     private int safeInt(Integer value) {
         return value != null ? value : 0;
-    }
-
-    /**
-     * 通用金额汇总工具：不同订单域只要提供取消判断和金额提取方式，就能复用同一套累计逻辑。
-     */
-    private <T> long sumValidOrderAmountCents(List<T> orders, Predicate<T> cancelledPredicate,
-                                              Function<T, BigDecimal> amountExtractor) {
-        long totalCents = 0L;
-        for (T order : safeList(orders)) {
-            // 取消单不计入业绩，直接跳过，剩下的金额统一转成分后累加。
-            if (cancelledPredicate.test(order)) {
-                continue;
-            }
-            totalCents += yuanToCents(amountExtractor.apply(order));
-        }
-        return totalCents;
-    }
-
-    private long yuanToCents(BigDecimal amount) {
-        if (amount == null) {
-            return 0L;
-        }
-        return amount.movePointRight(2).setScale(0, RoundingMode.HALF_UP).longValue();
     }
 
     private String formatCents(Long cents) {

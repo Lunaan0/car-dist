@@ -3,170 +3,419 @@ package com.ruoyi.backend.service.impl;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
-import com.ruoyi.backend.entity.domain.*;
-import com.ruoyi.backend.entity.dto.*;
+import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.ruoyi.backend.entity.domain.CarInsuranceCoverageItem;
+import com.ruoyi.backend.entity.domain.CarInsuranceEvent;
+import com.ruoyi.backend.entity.domain.CarInsurancePolicy;
+import com.ruoyi.backend.entity.domain.CarInsuranceProduct;
+import com.ruoyi.backend.entity.domain.CarOrder;
+import com.ruoyi.backend.entity.dto.InsuranceClaimSaveDTO;
+import com.ruoyi.backend.entity.dto.InsuranceCoverageItemSaveDTO;
+import com.ruoyi.backend.entity.dto.InsuranceFollowupSaveDTO;
+import com.ruoyi.backend.entity.dto.InsuranceMaterialSaveDTO;
+import com.ruoyi.backend.entity.dto.InsurancePolicySaveDTO;
+import com.ruoyi.backend.entity.dto.InsuranceProductSaveDTO;
+import com.ruoyi.backend.entity.dto.NewCarInsuranceCalculationDTO;
 import com.ruoyi.backend.entity.vo.InsurancePolicyVO;
-import com.ruoyi.backend.mapper.*;
+import com.ruoyi.backend.entity.vo.InsuranceMaterialVO;
+import com.ruoyi.backend.mapper.CarInsuranceEventMapper;
+import com.ruoyi.backend.mapper.CarInsuranceCoverageItemMapper;
+import com.ruoyi.backend.mapper.CarInsurancePolicyMapper;
+import com.ruoyi.backend.mapper.CarInsuranceProductMapper;
+import com.ruoyi.backend.mapper.CarOrderInfoMapper;
+import com.ruoyi.backend.mapper.CarVariantMapper;
+import com.ruoyi.backend.mapper.DistOrderMapper;
+import com.ruoyi.backend.mapper.DistUserMapper;
 import com.ruoyi.backend.service.ICarInsuranceService;
 import com.ruoyi.common.exception.ServiceException;
 import com.ruoyi.common.utils.SecurityUtils;
+import com.ruoyi.backend.utils.NewCarInsuranceCalculatorSupport;
 import lombok.RequiredArgsConstructor;
 import org.springframework.beans.BeanUtils;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
+
 import java.time.LocalDate;
+import java.math.BigDecimal;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.EnumSet;
+import java.util.HashSet;
 import java.util.List;
+import java.util.LinkedHashMap;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
 import java.util.stream.Collectors;
 
-/** 保险部台账服务，保单、续保和出险均以保单为唯一业务锚点。 */
-@Service @RequiredArgsConstructor
+/** 三表收敛后的保险服务：产品、保单、保单动态。 */
+@Service
+@RequiredArgsConstructor
 public class CarInsuranceServiceImpl implements ICarInsuranceService {
-    private final CarInsuranceProductMapper productMapper; private final CarInsuranceCoverageItemMapper coverageItemMapper;
-    private final CarInsuranceProductCoverageMapper productCoverageMapper; private final CarInsurancePolicyMapper policyMapper;
-    private final CarInsuranceMaterialMapper materialMapper; private final CarInsuranceRenewalFollowupMapper followupMapper;
-    private final CarInsuranceClaimMapper claimMapper; private final DistOrderMapper orderMapper;
-    private final CarOrderInfoMapper orderInfoMapper; private final DistUserMapper userMapper; private final CarVariantMapper variantMapper;
+    private static final String EVENT_RENEWAL = "renewal";
+    private static final String EVENT_CLAIM = "claim";
+    private static final String NEW_CAR_CALCULATION_VERSION = "new_car_v1";
+    private static final String POLICY_STATUS_DRAFT = "draft";
+    private static final String POLICY_STATUS_EFFECTIVE = "effective";
+    private static final String POLICY_STATUS_EXPIRED = "expired";
+    private static final String POLICY_STATUS_CANCELLED = "cancelled";
+    private final CarInsuranceProductMapper productMapper;
+    private final CarInsuranceCoverageItemMapper coverageItemMapper;
+    private final CarInsurancePolicyMapper policyMapper;
+    private final CarInsuranceEventMapper eventMapper;
+    private final DistOrderMapper orderMapper;
+    private final CarOrderInfoMapper orderInfoMapper;
+    private final DistUserMapper userMapper;
+    private final CarVariantMapper variantMapper;
+    private final ObjectMapper objectMapper;
 
-    @Override public IPage<CarInsuranceProduct> listProducts(Integer pageNum, Integer pageSize, String keyword, String status) {
-        IPage<CarInsuranceProduct> page = productMapper.selectPage(new Page<CarInsuranceProduct>(safePageNum(pageNum), safePageSize(pageSize)), new LambdaQueryWrapper<CarInsuranceProduct>()
-            .eq(StringUtils.hasText(status), CarInsuranceProduct::getStatus,status)
-            .and(StringUtils.hasText(keyword), w -> w.like(CarInsuranceProduct::getInsurerName,keyword).or().like(CarInsuranceProduct::getProductName,keyword))
+    @Override
+    public IPage<CarInsuranceProduct> listProducts(Integer pageNum, Integer pageSize, String keyword, String status) {
+        return productMapper.selectPage(new Page<>(safePageNum(pageNum), safePageSize(pageSize)), new LambdaQueryWrapper<CarInsuranceProduct>()
+            .eq(StringUtils.hasText(status), CarInsuranceProduct::getStatus, status)
+            .and(StringUtils.hasText(keyword), w -> w.like(CarInsuranceProduct::getInsurerName, keyword).or().like(CarInsuranceProduct::getProductName, keyword))
             .orderByDesc(CarInsuranceProduct::getUpdateTime));
-        page.getRecords().forEach(this::fillProductCoverageItems);
-        return page;
     }
-    @Override @Transactional(rollbackFor=Exception.class) public Long saveProduct(InsuranceProductSaveDTO dto) {
-        CarInsuranceProduct entity = dto.getId()==null ? new CarInsuranceProduct() : requireProduct(dto.getId());
-        List<InsuranceProductCoverageSaveDTO> coverageItems = normalizeCoverageItems(dto);
-        String coverageContent = StringUtils.hasText(dto.getCoverageContent()) ? dto.getCoverageContent().trim() : resolveCoverageSummary(coverageItems);
-        if (!StringUtils.hasText(coverageContent)) throw new ServiceException("请填写保障内容摘要或至少选择一个保障项目");
-        BeanUtils.copyProperties(dto,entity,"id"); entity.setInsurerName(dto.getInsurerName().trim()); entity.setProductName(dto.getProductName().trim());
-        entity.setCoverageContent(coverageContent); entity.setStatus(StringUtils.hasText(dto.getStatus())?dto.getStatus():"enabled"); entity.setUpdateBy(SecurityUtils.getUsername());
-        if (entity.getId()==null) { entity.setCreateBy(SecurityUtils.getUsername()); productMapper.insert(entity); } else productMapper.updateById(entity);
-        replaceProductCoverageItems(entity.getId(), coverageItems);
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public Long saveProduct(InsuranceProductSaveDTO dto) {
+        CarInsuranceProduct entity = dto.getId() == null ? new CarInsuranceProduct() : requireProduct(dto.getId());
+        String config = resolveCoverageConfig(dto);
+        String summary = StringUtils.hasText(dto.getCoverageContent()) ? dto.getCoverageContent().trim() : coverageSummary(config);
+        if (!StringUtils.hasText(summary)) throw new ServiceException("请至少配置一个保障小项或填写保障内容摘要");
+        BeanUtils.copyProperties(dto, entity, "id", "coverageItemIds", "coverageItems");
+        entity.setInsurerName(dto.getInsurerName().trim());
+        entity.setProductName(dto.getProductName().trim());
+        entity.setCoverageContent(summary);
+        entity.setCoverageConfigJson(config);
+        entity.setStatus(StringUtils.hasText(dto.getStatus()) ? dto.getStatus() : "enabled");
+        entity.setUpdateBy(SecurityUtils.getUsername());
+        if (entity.getId() == null) { entity.setCreateBy(SecurityUtils.getUsername()); productMapper.insert(entity); } else productMapper.updateById(entity);
         return entity.getId();
     }
-    @Override @Transactional(rollbackFor=Exception.class) public void deleteProduct(Long id) {
-        long used=policyMapper.selectCount(new LambdaQueryWrapper<CarInsurancePolicy>().eq(CarInsurancePolicy::getProductId,id));
-        if(used>0) throw new ServiceException("该保险方案已有保单引用，不能删除；请停用方案以保留历史台账");
-        productCoverageMapper.delete(new LambdaQueryWrapper<CarInsuranceProductCoverage>().eq(CarInsuranceProductCoverage::getProductId, id));
-        if(productMapper.deleteById(id)==0) throw new ServiceException("保险方案不存在");
+
+    @Override
+    public void deleteProduct(Long id) {
+        if (policyMapper.selectCount(new LambdaQueryWrapper<CarInsurancePolicy>().eq(CarInsurancePolicy::getProductId, id)) > 0) throw new ServiceException("该保险产品已被保单引用，请停用后保留历史记录");
+        if (productMapper.deleteById(id) == 0) throw new ServiceException("保险产品不存在");
     }
+
     @Override public IPage<CarInsuranceCoverageItem> listCoverageItems(Integer pageNum, Integer pageSize, String keyword, String status) {
-        return coverageItemMapper.selectPage(new Page<CarInsuranceCoverageItem>(safePageNum(pageNum), safePageSize(pageSize)),
-            new LambdaQueryWrapper<CarInsuranceCoverageItem>()
-                .eq(StringUtils.hasText(status), CarInsuranceCoverageItem::getStatus, status)
-                .and(StringUtils.hasText(keyword), w -> w.like(CarInsuranceCoverageItem::getItemCode, keyword)
-                    .or().like(CarInsuranceCoverageItem::getItemName, keyword))
-                .orderByAsc(CarInsuranceCoverageItem::getSortOrder).orderByDesc(CarInsuranceCoverageItem::getId));
+        return coverageItemMapper.selectPage(new Page<>(safePageNum(pageNum), safePageSize(pageSize)), new LambdaQueryWrapper<CarInsuranceCoverageItem>()
+            .eq(StringUtils.hasText(status), CarInsuranceCoverageItem::getStatus, status)
+            .and(StringUtils.hasText(keyword), q -> q.like(CarInsuranceCoverageItem::getItemName, keyword).or().like(CarInsuranceCoverageItem::getItemCode, keyword))
+            .orderByAsc(CarInsuranceCoverageItem::getSortOrder));
     }
-    @Override @Transactional(rollbackFor=Exception.class) public Long saveCoverageItem(InsuranceCoverageItemSaveDTO dto) {
-        CarInsuranceCoverageItem entity = dto.getId() == null ? new CarInsuranceCoverageItem() : coverageItemMapper.selectById(dto.getId());
-        if (entity == null) throw new ServiceException("保障项目不存在");
-        boolean duplicate = coverageItemMapper.exists(new LambdaQueryWrapper<CarInsuranceCoverageItem>()
-            .eq(CarInsuranceCoverageItem::getItemCode, dto.getItemCode().trim()).ne(entity.getId() != null, CarInsuranceCoverageItem::getId, entity.getId()));
-        if (duplicate) throw new ServiceException("保障项目编码已存在");
+    @Override public Long saveCoverageItem(InsuranceCoverageItemSaveDTO dto) {
+        CarInsuranceCoverageItem item = dto.getId() == null ? new CarInsuranceCoverageItem() : coverageItemMapper.selectById(dto.getId());
+        if (item == null) throw new ServiceException("保险小项目不存在");
+        BeanUtils.copyProperties(dto, item, "id"); item.setItemCode(dto.getItemCode().trim()); item.setItemName(dto.getItemName().trim());
+        item.setCoverageDescription(dto.getCoverageDescription().trim()); item.setStatus(StringUtils.hasText(dto.getStatus()) ? dto.getStatus() : "enabled");
+        item.setDefaultPremiumCents(dto.getDefaultPremiumCents() == null ? 0L : dto.getDefaultPremiumCents());
+        if (item.getId() == null) { item.setCreateBy(SecurityUtils.getUsername()); coverageItemMapper.insert(item); } else coverageItemMapper.updateById(item);
+        return item.getId();
+    }
+    @Override public void deleteCoverageItem(Long id) { if (coverageItemMapper.deleteById(id) == 0) throw new ServiceException("保险小项目不存在"); }
+
+    @Override
+    public IPage<InsurancePolicyVO> listPolicies(Integer pageNum, Integer pageSize, String keyword, String status, String expiryBefore) {
+        LambdaQueryWrapper<CarInsurancePolicy> query = new LambdaQueryWrapper<CarInsurancePolicy>()
+            .eq(StringUtils.hasText(status), CarInsurancePolicy::getStatus, status)
+            .and(StringUtils.hasText(keyword), w -> w.like(CarInsurancePolicy::getPolicyNo, keyword).or().like(CarInsurancePolicy::getProductName, keyword));
+        if (!SecurityUtils.isAdmin()) {
+            List<Long> scopedOrderIds = resolveAccessibleOrderIds();
+            query.and(scope -> {
+                scope.eq(CarInsurancePolicy::getHandlerSysUserId, SecurityUtils.getUserId());
+                if (!scopedOrderIds.isEmpty()) {
+                    scope.or().in(CarInsurancePolicy::getOrderId, scopedOrderIds);
+                }
+            });
+        }
+        if (StringUtils.hasText(expiryBefore)) query.le(CarInsurancePolicy::getExpiryDate, LocalDate.parse(expiryBefore));
+        Page<CarInsurancePolicy> source = policyMapper.selectPage(new Page<>(safePageNum(pageNum), safePageSize(pageSize)), query.orderByAsc(CarInsurancePolicy::getExpiryDate));
+        Page<InsurancePolicyVO> result = new Page<>(source.getCurrent(), source.getSize(), source.getTotal());
+        result.setRecords(source.getRecords().stream().map(item -> toVo(item, false)).collect(Collectors.toList()));
+        return result;
+    }
+
+    @Override public InsurancePolicyVO getPolicy(Long id) { return toVo(requirePolicy(id), true); }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public Long savePolicy(InsurancePolicySaveDTO dto) {
+        requireAccessibleOrder(dto.getOrderId());
+        // productId 是保单与现有保险方案表的可选关联；不允许保存一个无法查询、无法追溯的方案 ID。
+        if (dto.getProductId() != null) requireProduct(dto.getProductId());
+        CarInsurancePolicy entity = dto.getId() == null ? new CarInsurancePolicy() : requirePolicy(dto.getId());
+        if (entity.getId() != null && !entity.getOrderId().equals(dto.getOrderId())) throw new ServiceException("已建档保单不允许变更关联订单");
+        String previousStatus = entity.getStatus();
         BeanUtils.copyProperties(dto, entity, "id");
-        entity.setItemCode(dto.getItemCode().trim()); entity.setItemName(dto.getItemName().trim());
-        entity.setCoverageDescription(dto.getCoverageDescription().trim()); entity.setSortOrder(dto.getSortOrder() == null ? 0 : dto.getSortOrder());
-        entity.setStatus(StringUtils.hasText(dto.getStatus()) ? dto.getStatus() : "enabled"); entity.setUpdateBy(SecurityUtils.getUsername());
-        if (entity.getId() == null) { entity.setCreateBy(SecurityUtils.getUsername()); coverageItemMapper.insert(entity); } else coverageItemMapper.updateById(entity);
+        String targetStatus = StringUtils.hasText(dto.getStatus())
+            ? dto.getStatus()
+            : (entity.getId() == null ? POLICY_STATUS_DRAFT : previousStatus);
+        validatePolicyStatus(previousStatus, targetStatus, entity.getEffectiveDate(), entity.getExpiryDate());
+        entity.setStatus(targetStatus);
+        entity.setPolicyNo(dto.getPolicyNo().trim()); entity.setInsurerName(dto.getInsurerName().trim()); entity.setProductName(dto.getProductName().trim());
+        applyNewCarCalculation(dto.getNewCarCalculation(), entity);
+        entity.setUpdateBy(SecurityUtils.getUsername());
+        if (entity.getId() == null) {
+            entity.setHandlerSysUserId(SecurityUtils.getUserId());
+            entity.setCreateBy(SecurityUtils.getUsername());
+            policyMapper.insert(entity);
+        } else {
+            policyMapper.updateById(entity);
+        }
+        syncExpiry(entity);
         return entity.getId();
     }
-    @Override @Transactional(rollbackFor=Exception.class) public void deleteCoverageItem(Long id) {
-        long used = productCoverageMapper.selectCount(new LambdaQueryWrapper<CarInsuranceProductCoverage>().eq(CarInsuranceProductCoverage::getCoverageItemId, id));
-        if (used > 0) throw new ServiceException("该保障项目已被保险产品引用，不能删除；请先在产品中移除后再删除");
-        if (coverageItemMapper.deleteById(id) == 0) throw new ServiceException("保障项目不存在");
+
+    @Override public void addMaterial(InsuranceMaterialSaveDTO dto) {
+        CarInsurancePolicy policy = requirePolicy(dto.getPolicyId());
+        String policyMaterialPrefix = "insurance/material/" + policy.getId() + "/";
+        if (!dto.getObjectKey().startsWith(policyMaterialPrefix)) throw new ServiceException("资料必须通过对应保单的上传入口上传");
+        List<Map<String, Object>> materials = readList(policy.getMaterialJson());
+        materials.add(Map.of("type", dto.getMaterialType(), "fileName", dto.getFileName(), "objectKey", dto.getObjectKey()));
+        policy.setMaterialJson(write(materials)); policyMapper.updateById(policy);
     }
-    @Override public IPage<InsurancePolicyVO> listPolicies(Integer pageNum,Integer pageSize,String keyword,String status,String expiryBefore) {
-        LambdaQueryWrapper<CarInsurancePolicy> w=new LambdaQueryWrapper<CarInsurancePolicy>().eq(StringUtils.hasText(status),CarInsurancePolicy::getStatus,status)
-            .and(StringUtils.hasText(keyword),x->x.like(CarInsurancePolicy::getPolicyNo,keyword).or().like(CarInsurancePolicy::getInsurerName,keyword).or().like(CarInsurancePolicy::getProductName,keyword));
-        if(StringUtils.hasText(expiryBefore)) w.le(CarInsurancePolicy::getExpiryDate,LocalDate.parse(expiryBefore));
-        Page<CarInsurancePolicy> source=policyMapper.selectPage(new Page<CarInsurancePolicy>(safePageNum(pageNum), safePageSize(pageSize)),w.orderByAsc(CarInsurancePolicy::getExpiryDate).orderByDesc(CarInsurancePolicy::getId));
-        Page<InsurancePolicyVO> result=new Page<>(source.getCurrent(),source.getSize(),source.getTotal()); result.setRecords(source.getRecords().stream().map(p->toVo(p,false)).collect(Collectors.toList())); return result;
+
+    @Override public void addFollowup(InsuranceFollowupSaveDTO dto) {
+        Map<String, Object> extra = new LinkedHashMap<>();
+        if (dto.getNextFollowupDate() != null) {
+            extra.put("nextFollowupDate", dto.getNextFollowupDate());
+        }
+        addEvent(dto.getPolicyId(), EVENT_RENEWAL, dto.getFollowupDate(), dto.getFollowupStatus(),
+            dto.getFollowupContent(), extra.isEmpty() ? null : extra);
     }
-    @Override public InsurancePolicyVO getPolicy(Long id){return toVo(requirePolicy(id),true);}
-    @Override @Transactional(rollbackFor=Exception.class) public Long savePolicy(InsurancePolicySaveDTO dto) {
-        if(orderMapper.selectById(dto.getOrderId())==null) throw new ServiceException("关联订单不存在");
-        String status=StringUtils.hasText(dto.getStatus())?dto.getStatus():"draft";
-        if("effective".equals(status) && (dto.getEffectiveDate()==null||dto.getExpiryDate()==null||!dto.getExpiryDate().isAfter(dto.getEffectiveDate()))) throw new ServiceException("生效保单必须填写有效且晚于生效日的到期日期");
-        CarInsurancePolicy entity=dto.getId()==null?new CarInsurancePolicy():requirePolicy(dto.getId());
-        if(entity.getId()!=null&&!entity.getOrderId().equals(dto.getOrderId())) throw new ServiceException("已建档保单不允许变更关联订单");
-        if(dto.getProductId()!=null&&productMapper.selectById(dto.getProductId())==null) throw new ServiceException("保险方案不存在");
-        BeanUtils.copyProperties(dto,entity,"id"); entity.setStatus(status); entity.setPolicyNo(dto.getPolicyNo().trim()); entity.setInsurerName(dto.getInsurerName().trim()); entity.setProductName(dto.getProductName().trim()); entity.setUpdateBy(SecurityUtils.getUsername());
-        if(entity.getId()==null){entity.setCreateBy(SecurityUtils.getUsername()); policyMapper.insert(entity);} else policyMapper.updateById(entity);
-        syncOrderInsuranceExpiry(entity); return entity.getId();
+
+    @Override public void addClaim(InsuranceClaimSaveDTO dto) {
+        Map<String, Object> extra = new LinkedHashMap<>();
+        extra.put("claimNo", dto.getClaimNo());
+        if (dto.getClaimAmountCents() != null) {
+            extra.put("claimAmountCents", dto.getClaimAmountCents());
+        }
+        addEvent(dto.getPolicyId(), EVENT_CLAIM, dto.getAccidentDate(), dto.getStatus(), dto.getDescription(), extra);
     }
-    @Override @Transactional(rollbackFor=Exception.class) public void addFollowup(InsuranceFollowupSaveDTO dto){
-        requirePolicy(dto.getPolicyId()); CarInsuranceRenewalFollowup e=new CarInsuranceRenewalFollowup(); BeanUtils.copyProperties(dto,e); e.setFollowupDate(dto.getFollowupDate()==null?LocalDate.now():dto.getFollowupDate()); e.setFollowupStatus(StringUtils.hasText(dto.getFollowupStatus())?dto.getFollowupStatus():"pending"); e.setFollowupContent(dto.getFollowupContent().trim()); e.setHandlerSysUserId(SecurityUtils.getUserId()); e.setCreateBy(SecurityUtils.getUsername()); followupMapper.insert(e);
+
+    private void addEvent(Long policyId, String type, LocalDate date, String status, String content, Map<String, Object> extra) {
+        requirePolicy(policyId); CarInsuranceEvent event = new CarInsuranceEvent();
+        event.setPolicyId(policyId); event.setEventType(type); event.setEventDate(date == null ? LocalDate.now() : date); event.setEventStatus(status); event.setEventContent(content.trim());
+        event.setExtraJson(extra == null ? null : write(extra)); event.setHandlerSysUserId(SecurityUtils.getUserId()); event.setCreateBy(SecurityUtils.getUsername()); eventMapper.insert(event);
     }
-    @Override @Transactional(rollbackFor=Exception.class) public void addMaterial(InsuranceMaterialSaveDTO dto){
-        requirePolicy(dto.getPolicyId());
-        String objectKey = dto.getObjectKey().trim();
-        // 归档材料必须来自保险资料上传目录，防止将其他业务的私有对象越权挂接到保单。
-        if (!objectKey.startsWith("insurance/material/")) throw new ServiceException("保单资料必须通过保险资料上传入口上传");
-        long existing = materialMapper.selectCount(new LambdaQueryWrapper<CarInsuranceMaterial>().eq(CarInsuranceMaterial::getPolicyId,dto.getPolicyId()).eq(CarInsuranceMaterial::getObjectKey,objectKey));
-        if (existing > 0) throw new ServiceException("该资料已归档，请勿重复提交");
-        CarInsuranceMaterial entity = new CarInsuranceMaterial(); BeanUtils.copyProperties(dto,entity); entity.setMaterialType(dto.getMaterialType().trim()); entity.setFileName(dto.getFileName().trim()); entity.setObjectKey(objectKey); entity.setCreateBy(SecurityUtils.getUsername()); materialMapper.insert(entity);
+
+    private InsurancePolicyVO toVo(CarInsurancePolicy policy, boolean details) {
+        InsurancePolicyVO vo = new InsurancePolicyVO(); BeanUtils.copyProperties(policy, vo);
+        if (details) {
+            List<InsuranceMaterialVO> materials = new ArrayList<>();
+            for (Map<String, Object> item : readList(policy.getMaterialJson())) {
+                InsuranceMaterialVO material = new InsuranceMaterialVO();
+                material.setMaterialType(String.valueOf(item.get("type")));
+                material.setFileName(String.valueOf(item.get("fileName")));
+                material.setObjectKey(String.valueOf(item.get("objectKey")));
+                materials.add(material);
+            }
+            vo.setMaterials(materials);
+            vo.setEvents(eventMapper.selectList(new LambdaQueryWrapper<CarInsuranceEvent>()
+                .eq(CarInsuranceEvent::getPolicyId, policy.getId())
+                .orderByDesc(CarInsuranceEvent::getEventDate)
+                .orderByDesc(CarInsuranceEvent::getId)));
+        }
+        return vo;
     }
-    @Override @Transactional(rollbackFor=Exception.class) public void addClaim(InsuranceClaimSaveDTO dto){
-        requirePolicy(dto.getPolicyId()); CarInsuranceClaim e=new CarInsuranceClaim(); BeanUtils.copyProperties(dto,e); e.setStatus(StringUtils.hasText(dto.getStatus())?dto.getStatus():"reported"); e.setDescription(dto.getDescription().trim()); e.setCreateBy(SecurityUtils.getUsername()); claimMapper.insert(e);
+
+    /**
+     * 将新车计算器选择和计算结果写入现有保单的保障快照字段。
+     *
+     * <p>数据库没有独立报价表，coverage_snapshot_json 就是该保单的保险选择快照。前端不传各项保费和总保费，
+     * 服务端根据支持类统一计算后覆盖 premium_cents，保证门店、小程序与后台保存的是同一套计算口径。</p>
+     */
+    private void applyNewCarCalculation(NewCarInsuranceCalculationDTO calculator, CarInsurancePolicy policy) {
+        if (calculator == null) {
+            if (policy.getPremiumCents() == null) {
+                throw new ServiceException("手工录入保单时实收保费不能为空");
+            }
+            return;
+        }
+
+        NewCarInsuranceCalculatorSupport.VehicleType vehicleType = parseEnum(
+            calculator.getVehicleType(), NewCarInsuranceCalculatorSupport.VehicleType.class, "车辆类型");
+        NewCarInsuranceCalculatorSupport.ThirdPartyCoverage thirdPartyCoverage = parseEnum(
+            calculator.getThirdPartyCoverage(), NewCarInsuranceCalculatorSupport.ThirdPartyCoverage.class, "三者险保额档位");
+        NewCarInsuranceCalculatorSupport.SeatCoverage seatCoverage = parseEnum(
+            calculator.getSeatCoverage(), NewCarInsuranceCalculatorSupport.SeatCoverage.class, "座位险额度档位");
+        Set<NewCarInsuranceCalculatorSupport.AdditionalCoverage> additionalCoverages = parseAdditionalCoverages(calculator.getAdditionalCoverages());
+
+        // 数据库金额以分存储；计算支持类以元为口径。小数点精确移动避免除法或 double 转换造成金额精度偏差。
+        NewCarInsuranceCalculatorSupport.CalculationResult calculation = NewCarInsuranceCalculatorSupport.calculate(
+            BigDecimal.valueOf(calculator.getVehiclePriceCents(), 2), vehicleType, thirdPartyCoverage, seatCoverage, additionalCoverages);
+        List<String> additionalCoverageCodes = additionalCoverages.stream()
+            .map(item -> item.name().toLowerCase(Locale.ROOT)).collect(Collectors.toList());
+        Map<String, Object> snapshot = new LinkedHashMap<>();
+        snapshot.put("calculationVersion", NEW_CAR_CALCULATION_VERSION);
+        snapshot.put("vehiclePriceCents", calculator.getVehiclePriceCents());
+        snapshot.put("vehicleType", calculator.getVehicleType());
+        snapshot.put("thirdPartyCoverage", calculator.getThirdPartyCoverage());
+        snapshot.put("seatCoverage", calculator.getSeatCoverage());
+        snapshot.put("additionalCoverages", additionalCoverageCodes);
+        snapshot.put("compulsoryInsurancePremiumCents", toCents(calculation.compulsoryInsurancePremium()));
+        snapshot.put("thirdPartyPremiumCents", toCents(calculation.thirdPartyPremium()));
+        snapshot.put("damagePremiumCents", toCents(calculation.damagePremium()));
+        snapshot.put("seatPremiumCents", toCents(calculation.seatPremium()));
+        snapshot.put("additionalPremiumCents", toCents(calculation.additionalPremium()));
+        snapshot.put("totalPremiumCents", toCents(calculation.totalPremium()));
+        policy.setCoverageSnapshotJson(write(snapshot));
+        policy.setPremiumCents(toCents(calculation.totalPremium()));
     }
-    private void syncOrderInsuranceExpiry(CarInsurancePolicy policy){
-        if(!"effective".equals(policy.getStatus())) return;
-        CarOrderInfo info=orderInfoMapper.selectById(policy.getOrderId()); if(info==null) return;
-        // 同一订单可存在交强险和商业险，仅采用最晚有效保单日期，避免短期附加险覆盖年度主保单提醒。
-        LocalDate latest=policyMapper.selectList(new LambdaQueryWrapper<CarInsurancePolicy>().eq(CarInsurancePolicy::getOrderId,policy.getOrderId()).eq(CarInsurancePolicy::getStatus,"effective").isNotNull(CarInsurancePolicy::getExpiryDate)).stream().map(CarInsurancePolicy::getExpiryDate).max(LocalDate::compareTo).orElse(null);
-        info.setInsuranceExpireDate(latest); info.setInsuranceExpireDays(latest==null?null:(int)java.time.temporal.ChronoUnit.DAYS.between(LocalDate.now(),latest)); orderInfoMapper.updateById(info);
+
+    private Set<NewCarInsuranceCalculatorSupport.AdditionalCoverage> parseAdditionalCoverages(List<String> values) {
+        if (values == null || values.isEmpty()) {
+            return Collections.emptySet();
+        }
+        Set<NewCarInsuranceCalculatorSupport.AdditionalCoverage> result = EnumSet.noneOf(NewCarInsuranceCalculatorSupport.AdditionalCoverage.class);
+        for (String value : values) {
+            result.add(parseEnum(value, NewCarInsuranceCalculatorSupport.AdditionalCoverage.class, "附加险"));
+        }
+        return result;
     }
-    private InsurancePolicyVO toVo(CarInsurancePolicy p,boolean details){
-        InsurancePolicyVO vo=new InsurancePolicyVO(); BeanUtils.copyProperties(p,vo); CarOrder order=orderMapper.selectById(p.getOrderId());
-        if(order!=null){vo.setOrderNo(order.getOrderNo()); DistUser u=order.getCustomerUserId()==null?null:userMapper.selectById(order.getCustomerUserId()); vo.setCustomerName(u==null?null:(StringUtils.hasText(u.getRealName())?u.getRealName():u.getUsername())); CarOrderInfo info=orderInfoMapper.selectById(order.getId()); CarVariant v=info==null||info.getVariantId()==null?null:variantMapper.selectById(info.getVariantId()); vo.setVariantName(v==null?null:v.getName());}
-        if(details){vo.setMaterials(materialMapper.selectList(new LambdaQueryWrapper<CarInsuranceMaterial>().eq(CarInsuranceMaterial::getPolicyId,p.getId()).orderByDesc(CarInsuranceMaterial::getId))); vo.setFollowups(followupMapper.selectList(new LambdaQueryWrapper<CarInsuranceRenewalFollowup>().eq(CarInsuranceRenewalFollowup::getPolicyId,p.getId()).orderByDesc(CarInsuranceRenewalFollowup::getFollowupDate))); vo.setClaims(claimMapper.selectList(new LambdaQueryWrapper<CarInsuranceClaim>().eq(CarInsuranceClaim::getPolicyId,p.getId()).orderByDesc(CarInsuranceClaim::getAccidentDate)));} return vo;
-    }
-    private String resolveCoverageSummary(List<InsuranceProductCoverageSaveDTO> coverageItems) {
-        if (coverageItems == null || coverageItems.isEmpty()) return "";
-        List<CarInsuranceCoverageItem> items = coverageItemMapper.selectBatchIds(coverageItems.stream().map(InsuranceProductCoverageSaveDTO::getCoverageItemId).filter(java.util.Objects::nonNull).distinct().collect(Collectors.toList()));
-        return items.stream().map(CarInsuranceCoverageItem::getItemName).collect(Collectors.joining("、"));
-    }
-    private List<InsuranceProductCoverageSaveDTO> normalizeCoverageItems(InsuranceProductSaveDTO dto) {
-        if (dto.getCoverageItems() != null) return dto.getCoverageItems();
-        if (dto.getCoverageItemIds() == null) return java.util.Collections.emptyList();
-        return dto.getCoverageItemIds().stream().filter(java.util.Objects::nonNull).map(id -> {
-            InsuranceProductCoverageSaveDTO item = new InsuranceProductCoverageSaveDTO();
-            item.setCoverageItemId(id); item.setPremiumCents(0L); item.setBasicDefault(false); return item;
-        }).collect(Collectors.toList());
-    }
-    private void replaceProductCoverageItems(Long productId, List<InsuranceProductCoverageSaveDTO> coverageItems) {
-        productCoverageMapper.delete(new LambdaQueryWrapper<CarInsuranceProductCoverage>().eq(CarInsuranceProductCoverage::getProductId, productId));
-        if (coverageItems == null || coverageItems.isEmpty()) return;
-        List<Long> distinctIds = coverageItems.stream().map(InsuranceProductCoverageSaveDTO::getCoverageItemId).filter(java.util.Objects::nonNull).distinct().collect(Collectors.toList());
-        if (distinctIds.size() != coverageItems.size()) throw new ServiceException("保障项目不能重复选择");
-        List<CarInsuranceCoverageItem> items = coverageItemMapper.selectBatchIds(distinctIds);
-        if (items.size() != distinctIds.size()) throw new ServiceException("选择的保障项目不存在");
-        for (int index = 0; index < coverageItems.size(); index++) {
-            InsuranceProductCoverageSaveDTO item = coverageItems.get(index);
-            if (item.getPremiumCents() == null || item.getPremiumCents() < 0) throw new ServiceException("保障项目保费不能小于0");
-            CarInsuranceProductCoverage relation = new CarInsuranceProductCoverage();
-            relation.setProductId(productId); relation.setCoverageItemId(item.getCoverageItemId()); relation.setPremiumCents(item.getPremiumCents());
-            relation.setBasicDefault(Boolean.TRUE.equals(item.getBasicDefault())); relation.setSortOrder(index);
-            relation.setCreateBy(SecurityUtils.getUsername()); productCoverageMapper.insert(relation);
+
+    private <E extends Enum<E>> E parseEnum(String value, Class<E> enumType, String fieldName) {
+        try {
+            return Enum.valueOf(enumType, value.trim().toUpperCase(Locale.ROOT));
+        } catch (Exception exception) {
+            // DTO 校验是接口第一道防线；这里保留校验，确保服务层被其他内部调用时也不会接受未知档位。
+            throw new ServiceException(fieldName + "不正确");
         }
     }
-    private void fillProductCoverageItems(CarInsuranceProduct product) {
-        List<CarInsuranceProductCoverage> relations = productCoverageMapper.selectList(new LambdaQueryWrapper<CarInsuranceProductCoverage>()
-            .eq(CarInsuranceProductCoverage::getProductId, product.getId()).orderByAsc(CarInsuranceProductCoverage::getSortOrder));
-        List<Long> ids = relations.stream().map(CarInsuranceProductCoverage::getCoverageItemId).collect(Collectors.toList());
-        product.setCoverageItemIds(ids);
-        product.setCoverageItems(relations);
-        if (ids.isEmpty()) { product.setCoverageItemNames(java.util.Collections.emptyList()); return; }
-        java.util.Map<Long, String> names = coverageItemMapper.selectBatchIds(ids).stream()
-            .collect(Collectors.toMap(CarInsuranceCoverageItem::getId, CarInsuranceCoverageItem::getItemName));
-        product.setCoverageItemNames(ids.stream().map(names::get).filter(java.util.Objects::nonNull).collect(Collectors.toList()));
+
+    private Long toCents(BigDecimal yuan) {
+        return yuan.setScale(2, java.math.RoundingMode.UNNECESSARY).movePointRight(2).longValueExact();
     }
-    private int safePageNum(Integer value){return value==null||value<1?1:value;}
-    private int safePageSize(Integer value){return value==null||value<1?10:Math.min(value,50);}
-    private CarInsuranceProduct requireProduct(Long id){CarInsuranceProduct e=productMapper.selectById(id);if(e==null)throw new ServiceException("保险方案不存在");return e;}
-    private CarInsurancePolicy requirePolicy(Long id){CarInsurancePolicy e=policyMapper.selectById(id);if(e==null)throw new ServiceException("保单不存在");return e;}
+
+    /**
+     * 将方案选择的保障项解析为 JSON 快照，而不依赖不存在的产品保障关联表。
+     *
+     * <p>新提交的数据必须携带 coverageItems 或 coverageItemIds，由服务端查询保障项主数据后写入
+     * coverageConfigJson。保留仅提交原始 JSON 的分支，是为了可编辑历史方案；历史 JSON 不会被静默重写。</p>
+     */
+    private String resolveCoverageConfig(InsuranceProductSaveDTO dto) {
+        boolean hasCoverageItems = dto.getCoverageItems() != null && !dto.getCoverageItems().isEmpty();
+        boolean hasCoverageItemIds = dto.getCoverageItemIds() != null && !dto.getCoverageItemIds().isEmpty();
+        boolean hasRawConfig = StringUtils.hasText(dto.getCoverageConfigJson());
+        if ((hasCoverageItems && hasCoverageItemIds) || ((hasCoverageItems || hasCoverageItemIds) && hasRawConfig)) {
+            throw new ServiceException("保障项配置只能在coverageItems、coverageItemIds或coverageConfigJson中选择一种提交方式");
+        }
+        if (!hasCoverageItems && !hasCoverageItemIds) {
+            return normalizeCoverageConfig(dto.getCoverageConfigJson());
+        }
+
+        List<Map<String, Object>> config = new ArrayList<>();
+        Set<Long> selectedIds = new HashSet<>();
+        if (hasCoverageItems) {
+            for (var selected : dto.getCoverageItems()) {
+                CarInsuranceCoverageItem item = requireEnabledCoverageItem(selected.getCoverageItemId(), selectedIds,
+                    dto.getInsuranceType());
+                config.add(buildCoverageConfigItem(item, selected.getPremiumCents(), selected.getBasicDefault()));
+            }
+        } else {
+            for (Long coverageItemId : dto.getCoverageItemIds()) {
+                CarInsuranceCoverageItem item = requireEnabledCoverageItem(coverageItemId, selectedIds,
+                    dto.getInsuranceType());
+                config.add(buildCoverageConfigItem(item, item.getDefaultPremiumCents(), Boolean.FALSE));
+            }
+        }
+        return write(config);
+    }
+
+    private CarInsuranceCoverageItem requireEnabledCoverageItem(Long coverageItemId, Set<Long> selectedIds,
+                                                                 String productInsuranceType) {
+        if (coverageItemId == null || !selectedIds.add(coverageItemId)) {
+            throw new ServiceException("保障项不能为空且不能重复选择");
+        }
+        CarInsuranceCoverageItem item = coverageItemMapper.selectById(coverageItemId);
+        if (item == null || !"enabled".equals(item.getStatus())) {
+            throw new ServiceException("保障项不存在或已停用");
+        }
+        if (!productInsuranceType.equals(item.getInsuranceType())) {
+            throw new ServiceException("保障项适用险种与保险方案不一致");
+        }
+        return item;
+    }
+
+    private Map<String, Object> buildCoverageConfigItem(CarInsuranceCoverageItem item, Long premiumCents,
+                                                        Boolean basicDefault) {
+        Map<String, Object> config = new LinkedHashMap<>();
+        config.put("coverageItemId", item.getId());
+        config.put("itemCode", item.getItemCode());
+        config.put("itemName", item.getItemName());
+        config.put("insuranceType", item.getInsuranceType());
+        config.put("itemCategory", item.getItemCategory());
+        config.put("description", item.getCoverageDescription());
+        config.put("premiumCents", premiumCents == null ? item.getDefaultPremiumCents() : premiumCents);
+        config.put("basicDefault", Boolean.TRUE.equals(basicDefault));
+        return config;
+    }
+
+    private void validatePolicyStatus(String previousStatus, String targetStatus, LocalDate effectiveDate,
+                                      LocalDate expiryDate) {
+        if (POLICY_STATUS_EFFECTIVE.equals(targetStatus) || POLICY_STATUS_EXPIRED.equals(targetStatus)) {
+            if (effectiveDate == null || expiryDate == null) {
+                throw new ServiceException("生效或到期保单必须填写生效日期和到期日期");
+            }
+            if (!expiryDate.isAfter(effectiveDate)) {
+                throw new ServiceException("保单到期日期必须晚于生效日期");
+            }
+        }
+        if (!StringUtils.hasText(previousStatus) || previousStatus.equals(targetStatus)) {
+            return;
+        }
+        if (POLICY_STATUS_CANCELLED.equals(previousStatus) || POLICY_STATUS_EXPIRED.equals(previousStatus)) {
+            throw new ServiceException("已作废或已到期的保单不允许变更状态");
+        }
+        if (POLICY_STATUS_DRAFT.equals(previousStatus) && POLICY_STATUS_EXPIRED.equals(targetStatus)) {
+            throw new ServiceException("草稿保单必须先进入生效状态后才能标记为到期");
+        }
+    }
+
+    private String normalizeCoverageConfig(String json) { if (!StringUtils.hasText(json)) return "[]"; try { return write(objectMapper.readValue(json, new TypeReference<List<Map<String, Object>>>() {})); } catch (Exception e) { throw new ServiceException("保障小项配置格式不正确"); } }
+    private String coverageSummary(String json) { return readList(json).stream().map(item -> String.valueOf(item.getOrDefault("itemName", ""))).filter(StringUtils::hasText).collect(Collectors.joining("、")); }
+    private List<Map<String, Object>> readList(String json) { if (!StringUtils.hasText(json)) return new ArrayList<>(); try { return objectMapper.readValue(json, new TypeReference<List<Map<String, Object>>>() {}); } catch (Exception e) { return new ArrayList<>(); } }
+    private String write(Object value) { try { return objectMapper.writeValueAsString(value); } catch (Exception e) { throw new ServiceException("保险数据序列化失败"); } }
+    private void syncExpiry(CarInsurancePolicy policy) { if (!"effective".equals(policy.getStatus())) return; var info = orderInfoMapper.selectById(policy.getOrderId()); if (info != null) { info.setInsuranceExpireDate(policy.getExpiryDate()); orderInfoMapper.updateById(info); } }
+    private int safePageNum(Integer value) { return value == null || value < 1 ? 1 : value; }
+    private int safePageSize(Integer value) { return value == null || value < 1 ? 10 : Math.min(value, 50); }
+    private List<Long> resolveAccessibleOrderIds() {
+        if (SecurityUtils.isAdmin()) {
+            return null;
+        }
+        return orderMapper.selectList(new LambdaQueryWrapper<CarOrder>()
+                .select(CarOrder::getId)
+                .eq(CarOrder::getHandlerSysUserId, SecurityUtils.getUserId()))
+            .stream().map(CarOrder::getId).collect(Collectors.toList());
+    }
+
+    private CarOrder requireAccessibleOrder(Long orderId) {
+        CarOrder order = orderMapper.selectById(orderId);
+        if (order == null) {
+            throw new ServiceException("关联订单不存在");
+        }
+        if (!SecurityUtils.isAdmin() && !Objects.equals(order.getHandlerSysUserId(), SecurityUtils.getUserId())) {
+            throw new ServiceException("无权访问当前订单的保险数据");
+        }
+        return order;
+    }
+
+    private CarInsuranceProduct requireProduct(Long id) { CarInsuranceProduct product = productMapper.selectById(id); if (product == null) throw new ServiceException("保险产品不存在"); return product; }
+    private CarInsurancePolicy requirePolicy(Long id) {
+        CarInsurancePolicy policy = policyMapper.selectById(id);
+        if (policy == null) {
+            throw new ServiceException("保单不存在");
+        }
+        if (!SecurityUtils.isAdmin() && !Objects.equals(policy.getHandlerSysUserId(), SecurityUtils.getUserId())) {
+            requireAccessibleOrder(policy.getOrderId());
+        }
+        return policy;
+    }
 }

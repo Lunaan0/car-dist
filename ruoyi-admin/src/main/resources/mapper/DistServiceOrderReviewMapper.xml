@@ -38,7 +38,7 @@
         FROM dist_maintenance_order mo
         LEFT JOIN dist_user customer ON customer.id = mo.user_id
         LEFT JOIN dist_user technician ON technician.id = mo.technician_id
-        WHERE mo.del_flag = '0' AND mo.reviewed = '1'
+        WHERE mo.del_flag = '0' AND mo.reviewed = '1' AND mo.review_deleted = '0'
 
         UNION ALL
 
@@ -64,7 +64,35 @@
         FROM dist_rescue_order ro
         LEFT JOIN dist_user customer ON customer.id = ro.user_id
         LEFT JOIN dist_user technician ON technician.id = ro.technician_id
-        WHERE ro.del_flag = '0' AND ro.reviewed = '1'
+        WHERE ro.del_flag = '0' AND ro.reviewed = '1' AND ro.review_deleted = '0'
+
+        UNION ALL
+
+        SELECT
+            1000000000 + co.id AS id,
+            'CHARGING' AS order_type,
+            co.id AS order_id,
+            co.order_no,
+            co.user_id,
+            COALESCE(customer.real_name, customer.username) AS user_name,
+            customer.phone AS user_phone,
+            NULL AS technician_id,
+            NULL AS technician_name,
+            NULL AS technician_phone,
+            co.review_score AS score,
+            co.review_content AS content,
+            CONCAT(IFNULL(st.province, ''), IFNULL(st.city, ''), IFNULL(st.district, ''), IFNULL(st.address, '')) AS full_address,
+            DATE_FORMAT(co.start_time, '%Y-%m-%d %H:%i:%s') AS appointment_time,
+            CONCAT(IFNULL(st.station_name, '充电站'), ' / ', IFNULL(p.pile_name, p.pile_no)) AS service_summary,
+            co.order_status,
+            co.create_time AS order_create_time,
+            co.review_time
+        FROM dist_charging_order co
+        LEFT JOIN dist_user customer ON customer.id = co.user_id
+        LEFT JOIN dist_charging_station st ON st.id = co.station_id
+        LEFT JOIN dist_charging_pile p ON p.id = co.pile_id
+        WHERE co.del_flag = '0' AND co.review_score IS NOT NULL AND co.review_deleted = '0'
+
     </sql>
 
     <sql id="pageFilters">

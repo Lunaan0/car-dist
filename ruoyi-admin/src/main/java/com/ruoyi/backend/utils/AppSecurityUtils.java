@@ -73,10 +73,14 @@ public class AppSecurityUtils {
      * 这些接口保持“显式参数优先，其次 App token”的兼容行为；正式 App 请求不传 userId，
      * 会从 Spring Security 的 AppLoginUser 中读取当前分销用户。</p>
      */
-    public static Long resolveDistUserId(Long requestUserId) {
-        if (requestUserId != null) {
-            return requestUserId;
-        }
+    /**
+     * 以已鉴权的 App token 解析当前用户，忽略历史接口遗留的请求用户 ID。
+     *
+     * <p>客户端可任意构造请求参数，因此它不能作为身份或数据归属校验依据。保留参数仅是为了
+     * 让尚未移除该字段的客户端能够平滑升级；没有有效 App token 时仍必须拒绝请求。</p>
+     */
+    public static Long resolveDistUserId(Long ignoredRequestUserId) {
+        // 请求参数可被客户端任意伪造，不能作为 App 用户身份依据；始终以已鉴权令牌为准。
         return getRequiredDistUserId();
     }
 }

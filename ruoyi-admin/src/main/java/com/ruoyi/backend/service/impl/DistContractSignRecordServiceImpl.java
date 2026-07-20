@@ -15,9 +15,9 @@ import com.ruoyi.backend.enums.ContractType;
 import com.ruoyi.backend.mapper.DistContractSignRecordMapper;
 import com.ruoyi.backend.service.ICarOrderService;
 import com.ruoyi.backend.service.IDistContractSignRecordService;
-import com.ruoyi.backend.service.IDistReferralRecordService;
+import com.ruoyi.backend.service.DistReferralRecordService;
 import com.ruoyi.backend.service.IDistStoreService;
-import com.ruoyi.backend.service.IDistUserRoleService;
+import com.ruoyi.backend.service.DistUserRoleService;
 import com.ruoyi.backend.service.IDistUserService;
 import com.ruoyi.common.exception.ServiceException;
 import lombok.RequiredArgsConstructor;
@@ -46,9 +46,9 @@ public class DistContractSignRecordServiceImpl extends ServiceImpl<DistContractS
     private static final DateTimeFormatter DATE_TIME_FORMATTER = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
 
     private final IDistUserService distUserService;
-    private final IDistUserRoleService distUserRoleService;
+    private final DistUserRoleService distUserRoleService;
     private final IDistStoreService distStoreService;
-    private final IDistReferralRecordService distReferralRecordService;
+    private final DistReferralRecordService distReferralRecordService;
     private final ICarOrderService carOrderService;
 
     /**

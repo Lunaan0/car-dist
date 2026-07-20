@@ -18,6 +18,7 @@ import software.amazon.awssdk.auth.credentials.AwsBasicCredentials;
 import software.amazon.awssdk.auth.credentials.StaticCredentialsProvider;
 import software.amazon.awssdk.core.exception.SdkException;
 import software.amazon.awssdk.core.ResponseBytes;
+import software.amazon.awssdk.core.ResponseInputStream;
 import software.amazon.awssdk.core.sync.RequestBody;
 import software.amazon.awssdk.core.sync.ResponseTransformer;
 import software.amazon.awssdk.regions.Region;
@@ -45,6 +46,9 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.BufferedInputStream;
 import java.net.URI;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.time.Duration;
 import java.time.LocalDate;
 import java.time.format.DateTimeFormatter;
@@ -144,6 +148,38 @@ public class S3ObjectStorageServiceImpl implements ObjectStorageService {
     }
 
     @Override
+    public Path downloadPublicObjectToTemporaryFile(String objectUrl) {
+        ensureServiceEnabled();
+        PublicObjectLocation location = resolvePublicObjectLocation(objectUrl);
+        HeadObjectResponse object = requireObjectExists(location.bucket(), location.objectKey());
+        if (object.contentLength() == null || object.contentLength() <= 0
+                || object.contentLength() > properties.getMaxFileSizeBytes()) {
+            throw new ServiceException("媒体文件大小不符合对象存储限制");
+        }
+        String extension = FilenameUtils.getExtension(location.objectKey());
+        String suffix = StringUtils.isBlank(extension) ? ".media" : "." + extension;
+        Path temporaryFile = null;
+        try {
+            temporaryFile = Files.createTempFile("ruoyi-material-", suffix);
+            GetObjectRequest request = GetObjectRequest.builder()
+                    .bucket(location.bucket()).key(location.objectKey()).build();
+            // RustFS 在当前环境下与 SDK 的 toFile 响应转换器不兼容；改用响应流复制，
+            // 既避免该转换器的反序列化错误，也能在 finally/调用方统一处理临时文件生命周期。
+            try (ResponseInputStream<GetObjectResponse> inputStream = getS3Client().getObject(
+                    request, ResponseTransformer.toInputStream())) {
+                Files.copy(inputStream, temporaryFile, StandardCopyOption.REPLACE_EXISTING);
+            }
+            return temporaryFile;
+        } catch (IOException exception) {
+            deleteTemporaryFileQuietly(temporaryFile);
+            throw new ServiceException("创建或写入媒体临时文件失败").setDetailMessage(exception.getMessage());
+        } catch (SdkException exception) {
+            deleteTemporaryFileQuietly(temporaryFile);
+            throw storageException("下载媒体文件失败", exception);
+        }
+    }
+
+    @Override
     public ObjectStoragePresignUploadVo createPresignedPutUrl(ObjectStoragePresignUploadRequest request) {
         ensureServiceEnabled();
         ObjectStorageAccessPolicy accessPolicy = normalizeAccessPolicy(request.getAccessPolicy());
@@ -233,19 +269,10 @@ public class S3ObjectStorageServiceImpl implements ObjectStorageService {
     @Override
     public void deletePublicObjectByUrl(String objectUrl) {
         ensureServiceEnabled();
-        if (StringUtils.isBlank(objectUrl)) {
-            return;
+        if (StringUtils.isNotBlank(objectUrl)) {
+            PublicObjectLocation location = resolvePublicObjectLocation(objectUrl);
+            delete(location.bucket(), location.objectKey());
         }
-        String publicUrlPrefix = resolvePublicUrlPrefix() + "/";
-        if (!objectUrl.startsWith(publicUrlPrefix)) {
-            throw new ServiceException("对象地址不属于当前公开文件桶");
-        }
-        String objectKey = objectUrl.substring(publicUrlPrefix.length());
-        int queryIndex = objectKey.indexOf('?');
-        if (queryIndex >= 0) {
-            objectKey = objectKey.substring(0, queryIndex);
-        }
-        delete(resolveBucket(ObjectStorageAccessPolicy.PUBLIC), objectKey);
     }
 
     private ObjectStorageUploadVo buildUploadResult(String bucket, String objectKey, String originalFilename,
@@ -425,6 +452,11 @@ public class S3ObjectStorageServiceImpl implements ObjectStorageService {
                 && header[11] == 'P') {
             return "image/webp";
         }
+        // ISO Base Media File Format 的 MP4 文件在第 5 至第 8 字节包含 ftyp 标识；
+        // 后续素材保存仍会由 JavaCV 实际解码，避免仅凭文件头放行伪造视频。
+        if (header.length >= 8 && header[4] == 'f' && header[5] == 't' && header[6] == 'y' && header[7] == 'p') {
+            return "video/mp4";
+        }
         if (header.length >= 5 && header[0] == '%' && header[1] == 'P' && header[2] == 'D'
                 && header[3] == 'F' && header[4] == '-') {
             return MediaType.APPLICATION_PDF_VALUE;
@@ -536,6 +568,25 @@ public class S3ObjectStorageServiceImpl implements ObjectStorageService {
                 .pathSegment(segments.toArray(new String[0])).build().toUriString();
     }
 
+    /** 将公开桶的稳定 URL 反解为受控对象键，避免业务服务被用作 SSRF 下载器。 */
+    private PublicObjectLocation resolvePublicObjectLocation(String objectUrl) {
+        if (StringUtils.isBlank(objectUrl)) {
+            throw new ServiceException("公开媒体地址不能为空");
+        }
+        String publicUrlPrefix = resolvePublicUrlPrefix() + "/";
+        if (!objectUrl.startsWith(publicUrlPrefix)) {
+            throw new ServiceException("对象地址不属于当前公开文件桶");
+        }
+        String objectKey = objectUrl.substring(publicUrlPrefix.length());
+        int queryIndex = objectKey.indexOf('?');
+        if (queryIndex >= 0) {
+            objectKey = objectKey.substring(0, queryIndex);
+        }
+        objectKey = normalizeObjectKey(objectKey);
+        ensureObjectKeyNotBlank(objectKey);
+        return new PublicObjectLocation(resolveBucket(ObjectStorageAccessPolicy.PUBLIC), objectKey);
+    }
+
     private String resolvePublicUrlPrefix() {
         String baseUrl = StringUtils.isNotBlank(properties.getPublicUrlPrefix())
                 ? properties.getPublicUrlPrefix().trim()
@@ -640,6 +691,20 @@ public class S3ObjectStorageServiceImpl implements ObjectStorageService {
         }
     }
 
+    private void deleteTemporaryFileQuietly(Path temporaryFile) {
+        if (temporaryFile == null) {
+            return;
+        }
+        try {
+            Files.deleteIfExists(temporaryFile);
+        } catch (IOException ignored) {
+            // 下载失败时优先保留原始存储异常；临时目录会由系统后续回收。
+        }
+    }
+
+    private record PublicObjectLocation(String bucket, String objectKey) {
+    }
+
     private long resolveExpireSeconds(long configuredSeconds) {
         return Math.max(60L, configuredSeconds);
     }
@@ -658,6 +723,7 @@ public class S3ObjectStorageServiceImpl implements ObjectStorageService {
         mappings.put("jpeg", Set.of(MediaType.IMAGE_JPEG_VALUE));
         mappings.put("png", Set.of(MediaType.IMAGE_PNG_VALUE));
         mappings.put("webp", Set.of("image/webp"));
+        mappings.put("mp4", Set.of("video/mp4"));
         mappings.put("pdf", Set.of(MediaType.APPLICATION_PDF_VALUE));
         mappings.put("txt", Set.of(MediaType.TEXT_PLAIN_VALUE));
         mappings.put("doc", Set.of(CONTENT_TYPE_DOC));

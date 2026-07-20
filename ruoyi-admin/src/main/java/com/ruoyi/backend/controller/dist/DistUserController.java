@@ -139,9 +139,9 @@ public class DistUserController {
     @PreAuthorize("@ss.hasPermi('dist:user:edit')")
     @PostMapping("/{id}/force-logout")
     public Result<Void> forceLogout(@PathVariable Long id) {
-        if (distUserService.getById(id) == null) {
-            return Result.error("用户不存在");
-        }
+        // getManageInfo 会同时校验目标成员存在性和当前操作者的数据范围，
+        // 不能直接 getById，否则拥有编辑权限的下级账号可使其他组织成员强制下线。
+        distUserService.getManageInfo(id);
         appTokenService.forceLogout(id);
         return Result.success();
     }

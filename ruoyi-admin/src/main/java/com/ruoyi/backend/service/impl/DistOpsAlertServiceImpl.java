@@ -107,12 +107,14 @@ public class DistOpsAlertServiceImpl implements IDistOpsAlertService {
     private volatile LocalDateTime lastScanTime;
 
     /**
-     * 先刷新一遍预警快照，再基于当前权限范围内的预警记录和各类追踪流水，
+     * 基于最近一次任务或人工刷新落库的预警快照，以及当前权限范围内的追踪流水，
      * 组装运营预警首页需要的统计汇总。
+     *
+     * <p>读取接口不触发全量预警扫描。扫描过程会读取多个业务源并更新共享预警表，
+     * 已由定时任务和具备刷新权限的人工入口负责，避免普通查询请求放大为全库读写。</p>
      */
     @Override
     public DistOpsWarningSummaryVO getWarningSummary() {
-        refreshWarnings();
         DistOpsWarningSummaryVO summary = new DistOpsWarningSummaryVO();
         List<DistOpsWarningRecord> records = listScopedWarnings();
         summary.setTotalActiveCount(records.stream().filter(item -> STATUS_ACTIVE.equals(item.getWarningStatus())).count());
@@ -124,20 +126,20 @@ public class DistOpsAlertServiceImpl implements IDistOpsAlertService {
         summary.setMaintenanceDueCount(countByType(records, WARNING_MAINTENANCE_DUE));
         summary.setBenefitExpiredCount(countByType(records, WARNING_BENEFIT_EXPIRED));
         summary.setLeadFollowUpOverdueCount(countByType(records, WARNING_LEAD_FOLLOW_UP_OVERDUE));
-        summary.setOperationTraceCount((long) sysOperLogMapper.selectOperLogList(new SysOperLog()).size());
-        summary.setOrderChangeTraceCount(carOrderFlowLogMapper.selectCount(new LambdaQueryWrapper<>()));
-        summary.setCommissionTraceCount(distReferralIncomeDetailMapper.selectCount(new LambdaQueryWrapper<>()));
-        summary.setMessageTraceCount(distMessageNotifyLogMapper.selectCount(new LambdaQueryWrapper<>()));
+        TraceQueryContext traceContext = buildTraceQueryContext(new DistOpsTracePageDTO());
+        summary.setOperationTraceCount(countOperationTraces(traceContext));
+        summary.setOrderChangeTraceCount(countOrderChangeTraces(traceContext));
+        summary.setCommissionTraceCount(countCommissionTraces(traceContext));
+        summary.setMessageTraceCount(countMessageTraces(traceContext));
         summary.setLastScanTime(lastScanTime);
         return summary;
     }
 
     /**
-     * 查询预警列表前强制做一次刷新，避免页面看到的是上一次扫描遗留下来的旧数据。
+     * 查询最近一次扫描落库的预警快照。需要立即重算时，应调用受单独权限保护的刷新接口。
      */
     @Override
     public IPage<DistOpsWarningRecord> listWarningPage(DistOpsWarningPageDTO query) {
-        refreshWarnings();
         DistOpsWarningPageDTO safeQuery = query == null ? new DistOpsWarningPageDTO() : query;
         Page<DistOpsWarningRecord> page = new Page<>(defaultPageNum(safeQuery.getPageNum()), defaultPageSize(safeQuery.getPageSize()));
         LambdaQueryWrapper<DistOpsWarningRecord> wrapper = Wrappers.lambdaQuery();
@@ -533,6 +535,14 @@ public class DistOpsAlertServiceImpl implements IDistOpsAlertService {
      * 加载系统操作日志，并按统一的时间和关键字条件过滤后映射为通用追踪对象。
      */
     private List<DistOpsTraceVO> loadOperationTraces(TraceQueryContext context) {
+        /*
+         * sys_oper_log 只保存后台操作人名称，并没有可用于关联分销成员的业务主键。
+         * 若按名称猜测归属会把同名账号或未绑定账号的数据错误暴露给非总部成员，
+         * 因此该系统级审计日志仅允许具备全量数据权限的总部账号访问。
+         */
+        if (!context.fullAccess) {
+            return Collections.emptyList();
+        }
         List<SysOperLog> logs = sysOperLogMapper.selectOperLogList(new SysOperLog());
         List<DistOpsTraceVO> records = new ArrayList<>();
         for (SysOperLog log : logs) {
@@ -677,6 +687,46 @@ public class DistOpsAlertServiceImpl implements IDistOpsAlertService {
         return distOpsWarningRecordMapper.selectList(wrapper);
     }
 
+    /**
+     * 轨迹汇总与列表使用同一数据范围口径，避免非总部账号通过统计卡片获知其他组织的数据量。
+     */
+    private long countOperationTraces(TraceQueryContext context) {
+        return context.fullAccess ? sysOperLogMapper.countOperLogList() : 0L;
+    }
+
+    private long countOrderChangeTraces(TraceQueryContext context) {
+        LambdaQueryWrapper<CarOrderFlowLog> wrapper = new LambdaQueryWrapper<>();
+        wrapper.ge(context.beginTime != null, CarOrderFlowLog::getCreateTime, context.beginTime);
+        wrapper.le(context.endTime != null, CarOrderFlowLog::getCreateTime, context.endTime);
+        List<CarOrderFlowLog> logs = carOrderFlowLogMapper.selectList(wrapper);
+        if (logs.isEmpty()) {
+            return 0L;
+        }
+        Map<Long, CarOrder> orderMap = loadOrderMap(logs.stream()
+            .map(CarOrderFlowLog::getOrderId)
+            .collect(Collectors.toSet()));
+        return logs.stream()
+            .map(log -> orderMap.get(log.getOrderId()))
+            .filter(order -> isUserAccessible(context.scopedUserIds, order == null ? null : order.getUserId()))
+            .count();
+    }
+
+    private long countCommissionTraces(TraceQueryContext context) {
+        LambdaQueryWrapper<DistReferralIncomeDetail> wrapper = new LambdaQueryWrapper<>();
+        wrapper.ge(context.beginDate != null, DistReferralIncomeDetail::getCreateTime, context.beginDate);
+        wrapper.le(context.endDate != null, DistReferralIncomeDetail::getCreateTime, context.endDate);
+        applyScopedUserFilter(wrapper, DistReferralIncomeDetail::getId, DistReferralIncomeDetail::getUserId, context.scopedUserIds);
+        return distReferralIncomeDetailMapper.selectCount(wrapper);
+    }
+
+    private long countMessageTraces(TraceQueryContext context) {
+        LambdaQueryWrapper<DistMessageNotifyLog> wrapper = new LambdaQueryWrapper<>();
+        wrapper.ge(context.beginDate != null, DistMessageNotifyLog::getCreateTime, context.beginDate);
+        wrapper.le(context.endDate != null, DistMessageNotifyLog::getCreateTime, context.endDate);
+        applyScopedUserFilter(wrapper, DistMessageNotifyLog::getId, DistMessageNotifyLog::getReceiverUserId, context.scopedUserIds);
+        return distMessageNotifyLogMapper.selectCount(wrapper);
+    }
+
     private void applyWarningScope(LambdaQueryWrapper<DistOpsWarningRecord> wrapper) {
         applyScopedUserFilter(wrapper, DistOpsWarningRecord::getId, DistOpsWarningRecord::getSubjectUserId, loadScopedUserIdSet());
     }
@@ -701,7 +751,11 @@ public class DistOpsAlertServiceImpl implements IDistOpsAlertService {
     }
 
     private Set<Long> loadScopedUserIdSet() {
-        if (distAccessScopeService.hasFullAccess()) {
+        return loadScopedUserIdSet(distAccessScopeService.hasFullAccess());
+    }
+
+    private Set<Long> loadScopedUserIdSet(boolean fullAccess) {
+        if (fullAccess) {
             return null;
         }
         List<Long> scopedUserIds = distAccessScopeService.resolveScopedUserIds(true);
@@ -721,13 +775,15 @@ public class DistOpsAlertServiceImpl implements IDistOpsAlertService {
     private TraceQueryContext buildTraceQueryContext(DistOpsTracePageDTO query) {
         LocalDateTime beginTime = parseBeginTime(query.getBeginTime());
         LocalDateTime endTime = parseEndTime(query.getEndTime());
+        boolean fullAccess = distAccessScopeService.hasFullAccess();
         return new TraceQueryContext(
             beginTime,
             endTime,
             toDate(beginTime),
             toDate(endTime),
             query.getKeyword(),
-            loadScopedUserIdSet()
+            loadScopedUserIdSet(fullAccess),
+            fullAccess
         );
     }
 
@@ -1030,7 +1086,8 @@ public class DistOpsAlertServiceImpl implements IDistOpsAlertService {
         Date beginDate,
         Date endDate,
         String keyword,
-        Set<Long> scopedUserIds
+        Set<Long> scopedUserIds,
+        boolean fullAccess
     ) {
     }
 
