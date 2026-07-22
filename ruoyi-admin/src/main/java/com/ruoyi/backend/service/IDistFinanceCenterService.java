@@ -11,6 +11,12 @@ import com.ruoyi.backend.entity.dto.FinanceWithdrawalCreateDTO;
 import com.ruoyi.backend.entity.vo.FinanceOverviewVO;
 
 public interface IDistFinanceCenterService {
+    /**
+     * 同步已满足完成条件的业务到财务台账。
+     * <p>同步时才读取当前分佣规则并把金额、比例快照固化到台账；已经生成的订单佣金不会被重新计算。</p>
+     */
+    void syncBusinessLedgers();
+
     FinanceOverviewVO getOverview();
     IPage<DistFinanceLedger> listLedger(FinanceLedgerQueryDTO query);
     IPage<DistFinanceSettlement> listSettlement(Integer pageNum, Integer pageSize);

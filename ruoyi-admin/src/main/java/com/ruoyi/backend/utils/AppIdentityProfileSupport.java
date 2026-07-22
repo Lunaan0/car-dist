@@ -7,6 +7,8 @@ import com.ruoyi.common.utils.StringUtils;
 import java.text.SimpleDateFormat;
 import java.util.Date;
 
+import static org.apache.commons.lang3.StringUtils.isNotBlank;
+
 /**
  * App 端个人身份展示规则。
  *
@@ -57,7 +59,7 @@ public final class AppIdentityProfileSupport {
 
     public static boolean isIdentityBound(String realName, String idCardNo) {
         // 已保存的历史资料可能未经过当前接口的身份证校验位规则，查询时不能将其错误降级为未绑定。
-        return hasText(realName) && hasText(idCardNo);
+        return isNotBlank(realName) && isNotBlank(idCardNo);
     }
 
     public static boolean isValidIdCardNo(String idCardNo) {
@@ -98,8 +100,33 @@ public final class AppIdentityProfileSupport {
         return idCardNo.substring(0, 6) + "********" + idCardNo.substring(14).toUpperCase();
     }
 
-    private static boolean hasText(String value) {
-        return StringUtils.isNotEmpty(value) && StringUtils.isNotEmpty(value.trim());
+    /**
+     * 解析 App 服务订单联系人。客户端未填写时优先使用实名，其次使用账号名称。
+     */
+    public static String resolveContactName(DistUser user, String explicitName) {
+        if (isNotBlank(explicitName)) {
+            return explicitName.trim();
+        }
+        if (user != null && isNotBlank(user.getRealName())) {
+            return user.getRealName().trim();
+        }
+        if (user != null && isNotBlank(user.getUsername())) {
+            return user.getUsername().trim();
+        }
+        return null;
+    }
+
+    /**
+     * 解析 App 服务订单联系电话。客户端未填写时使用当前用户手机号。
+     */
+    public static String resolveContactPhone(DistUser user, String explicitPhone) {
+        if (isNotBlank(explicitPhone)) {
+            return explicitPhone.trim();
+        }
+        if (user != null && isNotBlank(user.getPhone())) {
+            return user.getPhone().trim();
+        }
+        return null;
     }
 
     /** 手机号保留前三位和后四位。 */

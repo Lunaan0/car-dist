@@ -4,6 +4,7 @@ import com.ruoyi.backend.entity.dto.AppLoginDTO;
 import com.ruoyi.backend.entity.dto.AppRegisterDTO;
 import com.ruoyi.backend.entity.dto.AppUserPhoneUpdateDTO;
 import com.ruoyi.backend.entity.vo.AppLoginVo;
+import jakarta.servlet.http.HttpServletRequest;
 
 /**
  * App 认证与账户绑定服务。
@@ -14,8 +15,10 @@ import com.ruoyi.backend.entity.vo.AppLoginVo;
 public interface IAppAuthService {
     AppLoginVo login(AppLoginDTO dto);
     AppLoginVo register(AppRegisterDTO dto);
+    AppLoginVo register(AppRegisterDTO dto, HttpServletRequest request);
     void sendRegisterSmsCode(String phoneNumber);
     void sendUpdatePhoneSmsCode(String phoneNumber);
+    void verifySensitiveOperationSmsCode(String phoneNumber, String smsCode);
     String resolvePhoneByAccessToken(String accessToken);
 
     void updatePhone(Long distUserId, AppUserPhoneUpdateDTO dto);

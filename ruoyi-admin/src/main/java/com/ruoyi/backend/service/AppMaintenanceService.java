@@ -1,48 +1,149 @@
 package com.ruoyi.backend.service;
 
+import com.ruoyi.backend.entity.domain.DistMaintenanceOrder;
+import com.ruoyi.backend.entity.domain.DistMaintenanceOrderItem;
+import com.ruoyi.backend.entity.domain.DistMaintenanceService;
+import com.ruoyi.backend.entity.domain.DistUser;
 import com.ruoyi.backend.entity.dto.MaintenanceOrderDTO;
 import com.ruoyi.backend.entity.vo.AppMaintenanceVO;
+import com.ruoyi.backend.entity.vo.ServiceOrderReviewVO;
+import lombok.RequiredArgsConstructor;
+import org.springframework.stereotype.Service;
 
 import java.util.List;
+import java.util.stream.Collectors;
+
+import static com.ruoyi.backend.utils.AppIdentityProfileSupport.resolveContactName;
+import static com.ruoyi.backend.utils.AppIdentityProfileSupport.resolveContactPhone;
 
 /**
  * App 上门维保服务。
- * controller 只负责收参与转发，当前用户校验、默认值兜底、VO 组装统一放在这里处理。
+ *
+ * <p>该 facade 只有一个实现和一个 Controller 调用方，直接作为 Spring Service 使用，避免保留无扩展价值的
+ * 接口与 Impl 双层。Controller 仍只负责协议转发，用户校验、默认值和 VO 组装均在此处理。</p>
  */
-public interface AppMaintenanceService {
+@Service
+@RequiredArgsConstructor
+public class AppMaintenanceService {
 
-    /**
-     * 查询可下单的上门维保服务项目。
-     *
-     * @return 启用服务项目的原始价格、时长和描述
-     */
-    List<AppMaintenanceVO.ServiceItemVO> listServices();
+    private final IDistUserService distUserService;
+    private final IDistMaintenanceServiceService distMaintenanceServiceService;
+    private final IDistMaintenanceOrderService distMaintenanceOrderService;
+    private final IDistMaintenanceOrderItemService distMaintenanceOrderItemService;
 
-    /**
-     * 以当前 App 用户身份创建上门维保订单。
-     *
-     * <p>联系人信息允许缺省，服务层将按实名、用户名和手机号顺序补齐。</p>
-     *
-     * @param distUserId 当前登录用户主键
-     * @param dto 下单内容
-     * @return 已创建订单的原始状态与金额
-     */
-    AppMaintenanceVO.OrderCreateVO createOrder(Long distUserId, MaintenanceOrderDTO dto);
+    public List<AppMaintenanceVO.ServiceItemVO> listServices() {
+        return distMaintenanceServiceService.listEnabledServices().stream()
+            .map(this::buildServiceItem)
+            .collect(Collectors.toList());
+    }
 
-    /**
-     * 查询当前用户自己的维保订单。
-     *
-     * @param distUserId 当前登录用户主键
-     * @return 按业务服务定义排序的订单列表
-     */
-    List<AppMaintenanceVO.OrderListItemVO> listOrders(Long distUserId);
+    public AppMaintenanceVO.OrderCreateVO createOrder(Long distUserId, MaintenanceOrderDTO dto) {
+        DistUser currentUser = distUserService.getRequiredAppUser(distUserId);
+        DistMaintenanceOrder order = distMaintenanceOrderService.createAppOrder(
+            currentUser.getId(),
+            resolveContactName(currentUser, dto.getContactName()),
+            resolveContactPhone(currentUser, dto.getContactPhone()),
+            dto
+        );
+        return buildOrderCreate(order);
+    }
 
-    /**
-     * 查询当前用户有权访问的维保订单详情及项目明细。
-     *
-     * @param distUserId 当前登录用户主键
-     * @param orderId 维保订单主键
-     * @return 订单及其服务项目
-     */
-    AppMaintenanceVO.OrderDetailVO getOrderDetail(Long distUserId, Long orderId);
+    public List<AppMaintenanceVO.OrderListItemVO> listOrders(Long distUserId) {
+        distUserService.getRequiredAppUser(distUserId);
+        return distMaintenanceOrderService.listAppOrders(distUserId).stream()
+            .map(this::buildOrderListItem)
+            .collect(Collectors.toList());
+    }
+
+    public AppMaintenanceVO.OrderDetailVO getOrderDetail(Long distUserId, Long orderId) {
+        distUserService.getRequiredAppUser(distUserId);
+        DistMaintenanceOrder order = distMaintenanceOrderService.getAppOrderDetail(distUserId, orderId);
+        List<DistMaintenanceOrderItem> items = distMaintenanceOrderItemService.listByOrderId(order.getId());
+        return buildOrderDetail(order, items);
+    }
+
+    private AppMaintenanceVO.ServiceItemVO buildServiceItem(DistMaintenanceService service) {
+        return AppMaintenanceVO.ServiceItemVO.builder()
+            .id(service.getId())
+            .serviceName(service.getServiceName())
+            .serviceDesc(service.getServiceDesc())
+            .price(service.getPrice())
+            .estimatedDuration(service.getEstimatedDuration())
+            .build();
+    }
+
+    private AppMaintenanceVO.OrderCreateVO buildOrderCreate(DistMaintenanceOrder order) {
+        return AppMaintenanceVO.OrderCreateVO.builder()
+            .id(order.getId())
+            .orderNo(order.getOrderNo())
+            .appointmentDate(order.getAppointmentDate())
+            .appointmentTime(order.getAppointmentTime())
+            .estimatedDuration(order.getEstimatedDuration())
+            .serviceFee(order.getServiceFee())
+            .totalAmount(order.getTotalAmount())
+            .orderStatus(order.getOrderStatus())
+            .payStatus(order.getPayStatus())
+            .build();
+    }
+
+    private AppMaintenanceVO.OrderListItemVO buildOrderListItem(DistMaintenanceOrder order) {
+        return AppMaintenanceVO.OrderListItemVO.builder()
+            .id(order.getId())
+            .orderNo(order.getOrderNo())
+            .appointmentDate(order.getAppointmentDate())
+            .appointmentTime(order.getAppointmentTime())
+            .estimatedDuration(order.getEstimatedDuration())
+            .serviceFee(order.getServiceFee())
+            .totalAmount(order.getTotalAmount())
+            .orderStatus(order.getOrderStatus())
+            .payStatus(order.getPayStatus())
+            .reviewed("1".equals(order.getReviewed()))
+            .review(buildReview(order))
+            .build();
+    }
+
+    private AppMaintenanceVO.OrderDetailVO buildOrderDetail(DistMaintenanceOrder order,
+                                                            List<DistMaintenanceOrderItem> items) {
+        return AppMaintenanceVO.OrderDetailVO.builder()
+            .id(order.getId())
+            .orderNo(order.getOrderNo())
+            .contactName(order.getContactName())
+            .contactPhone(order.getContactPhone())
+            .fullAddress(order.getFullAddress())
+            .appointmentDate(order.getAppointmentDate())
+            .appointmentTime(order.getAppointmentTime())
+            .technicianId(order.getTechnicianId())
+            .estimatedDuration(order.getEstimatedDuration())
+            .serviceFee(order.getServiceFee())
+            .totalAmount(order.getTotalAmount())
+            .orderStatus(order.getOrderStatus())
+            .payStatus(order.getPayStatus())
+            .items(items.stream().map(this::buildOrderItem).collect(Collectors.toList()))
+            .reviewed("1".equals(order.getReviewed()))
+            .review(buildReview(order))
+            .build();
+    }
+
+    private AppMaintenanceVO.OrderItemVO buildOrderItem(DistMaintenanceOrderItem item) {
+        return AppMaintenanceVO.OrderItemVO.builder()
+            .serviceId(item.getServiceId())
+            .serviceName(item.getServiceName())
+            .serviceDesc(item.getServiceDesc())
+            .price(item.getPrice())
+            .quantity(item.getQuantity())
+            .estimatedDuration(item.getEstimatedDuration())
+            .subtotal(item.getSubtotal())
+            .build();
+    }
+
+    private ServiceOrderReviewVO buildReview(DistMaintenanceOrder order) {
+        return ServiceOrderReviewVO.fromOrder(
+            AppServiceOrderReviewService.MAINTENANCE,
+            order.getId(),
+            order.getReviewed(),
+            order.getReviewDeleted(),
+            order.getReviewScore(),
+            order.getReviewContent(),
+            order.getReviewTime());
+    }
 }

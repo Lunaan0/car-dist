@@ -34,6 +34,7 @@ import com.ruoyi.backend.mapper.DistUserMapper;
 import com.ruoyi.backend.mapper.DistUserRoleMapper;
 import com.ruoyi.backend.service.DistAccessScopeService;
 import com.ruoyi.backend.service.IDistOpsAlertService;
+import com.ruoyi.common.utils.PageUtils;
 import com.ruoyi.common.utils.StringUtils;
 import com.ruoyi.system.domain.SysOperLog;
 import com.ruoyi.system.mapper.SysOperLogMapper;
@@ -141,7 +142,8 @@ public class DistOpsAlertServiceImpl implements IDistOpsAlertService {
     @Override
     public IPage<DistOpsWarningRecord> listWarningPage(DistOpsWarningPageDTO query) {
         DistOpsWarningPageDTO safeQuery = query == null ? new DistOpsWarningPageDTO() : query;
-        Page<DistOpsWarningRecord> page = new Page<>(defaultPageNum(safeQuery.getPageNum()), defaultPageSize(safeQuery.getPageSize()));
+        Page<DistOpsWarningRecord> page = new Page<>(PageUtils.normalizePageNum(safeQuery.getPageNum()),
+            PageUtils.normalizePageSize(safeQuery.getPageSize(), 10, 100));
         LambdaQueryWrapper<DistOpsWarningRecord> wrapper = Wrappers.lambdaQuery();
         wrapper.eq(StringUtils.isNotEmpty(safeQuery.getWarningType()), DistOpsWarningRecord::getWarningType, safeQuery.getWarningType());
         wrapper.eq(StringUtils.isNotEmpty(safeQuery.getSeverity()), DistOpsWarningRecord::getSeverity, safeQuery.getSeverity());
@@ -200,7 +202,8 @@ public class DistOpsAlertServiceImpl implements IDistOpsAlertService {
             }
             return rightTime.compareTo(leftTime);
         });
-        return toPage(traces, defaultPageNum(safeQuery.getPageNum()), defaultPageSize(safeQuery.getPageSize()));
+        return toPage(traces, PageUtils.normalizePageNum(safeQuery.getPageNum()),
+            PageUtils.normalizePageSize(safeQuery.getPageSize(), 10, 100));
     }
 
     /**
@@ -731,10 +734,6 @@ public class DistOpsAlertServiceImpl implements IDistOpsAlertService {
         applyScopedUserFilter(wrapper, DistOpsWarningRecord::getId, DistOpsWarningRecord::getSubjectUserId, loadScopedUserIdSet());
     }
 
-    private void applyMessageScope(LambdaQueryWrapper<DistMessageNotifyLog> wrapper) {
-        applyScopedUserFilter(wrapper, DistMessageNotifyLog::getId, DistMessageNotifyLog::getReceiverUserId, loadScopedUserIdSet());
-    }
-
     /**
      * 将当前账号可见的用户范围收敛成一段通用 SQL 条件，方便不同表复用同一套权限过滤逻辑。
      */
@@ -794,15 +793,6 @@ public class DistOpsAlertServiceImpl implements IDistOpsAlertService {
         }
         return carOrderMapper.selectBatchIds(validIds).stream()
             .collect(Collectors.toMap(CarOrder::getId, item -> item));
-    }
-
-    private Map<Long, CarOrderInfo> loadCarOrderInfoMap(Collection<Long> orderIds) {
-        Set<Long> validIds = normalizeIds(orderIds);
-        if (validIds.isEmpty()) {
-            return Collections.emptyMap();
-        }
-        return carOrderInfoMapper.selectBatchIds(validIds).stream()
-            .collect(Collectors.toMap(CarOrderInfo::getOrderId, item -> item));
     }
 
     private Map<Long, DistUser> loadUserMap(Collection<Long> userIds) {
@@ -873,14 +863,6 @@ public class DistOpsAlertServiceImpl implements IDistOpsAlertService {
         int toIndex = Math.min(fromIndex + pageSize, source.size());
         page.setRecords(source.subList(fromIndex, toIndex));
         return page;
-    }
-
-    private int defaultPageNum(Integer pageNum) {
-        return pageNum == null || pageNum < 1 ? 1 : pageNum;
-    }
-
-    private int defaultPageSize(Integer pageSize) {
-        return pageSize == null || pageSize < 1 ? 10 : Math.min(pageSize, 100);
     }
 
     private LocalDateTime parseBeginTime(String value) {

@@ -60,4 +60,25 @@ public class AppUserReminderSettingVO {
 
     @Schema(description = "最近一次订阅授权时间")
     private LocalDateTime lastSubscribeTime;
+
+    @Schema(description = "订单进度通知开关，0关闭，1开启")
+    private Integer orderProgressNotificationEnabled;
+
+    @Schema(description = "线索提醒开关，0关闭，1开启")
+    private Integer leadReminderEnabled;
+
+    @Schema(description = "售后提醒开关，0关闭，1开启")
+    private Integer afterSaleReminderEnabled;
+
+    @Schema(description = "佣金结算通知开关，0关闭，1开启")
+    private Integer commissionSettlementNotificationEnabled;
+
+    @Schema(description = "业绩更新通知开关，0关闭，1开启")
+    private Integer performanceUpdateNotificationEnabled;
+
+    @Schema(description = "系统公告开关，0关闭，1开启")
+    private Integer systemAnnouncementEnabled;
+
+    @Schema(description = "权益通知开关，0关闭，1开启")
+    private Integer benefitNotificationEnabled;
 }

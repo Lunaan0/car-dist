@@ -15,6 +15,7 @@ import com.ruoyi.backend.mapper.DistMaintenanceOrderMapper;
 import com.ruoyi.backend.mapper.DistRescueOrderMapper;
 import com.ruoyi.backend.service.IDistServiceOrderReviewService;
 import com.ruoyi.common.exception.ServiceException;
+import com.ruoyi.common.utils.PageUtils;
 import com.ruoyi.common.utils.StringUtils;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
@@ -38,10 +39,8 @@ public class DistServiceOrderReviewServiceImpl
     @Override
     public IPage<DistServiceOrderReviewPageVO> listManagePage(ServiceOrderReviewPageDTO query) {
         ServiceOrderReviewPageDTO effectiveQuery = query == null ? new ServiceOrderReviewPageDTO() : query;
-        long pageNum = effectiveQuery.getPageNum() == null || effectiveQuery.getPageNum() < 1
-            ? 1 : effectiveQuery.getPageNum();
-        long pageSize = effectiveQuery.getPageSize() == null || effectiveQuery.getPageSize() < 1
-            ? 10 : Math.min(effectiveQuery.getPageSize(), 100);
+        long pageNum = PageUtils.normalizePageNum(effectiveQuery.getPageNum());
+        long pageSize = PageUtils.normalizePageSize(effectiveQuery.getPageSize(), 10, 100);
 
         return reviewMapper.selectManagePage(
             new Page<>(pageNum, pageSize),

@@ -12,6 +12,7 @@ import com.ruoyi.backend.mapper.DistStoreMapper;
 import com.ruoyi.backend.service.IDistStoreService;
 import com.ruoyi.backend.entity.vo.DistStoreManageVo;
 import com.ruoyi.common.exception.ServiceException;
+import com.ruoyi.common.utils.PageUtils;
 import com.ruoyi.common.utils.SecurityUtils;
 import com.ruoyi.common.utils.StringUtils;
 import lombok.RequiredArgsConstructor;
@@ -25,7 +26,8 @@ public class DistStoreServiceImpl extends ServiceImpl<DistStoreMapper, DistStore
 
     @Override
     public IPage<DistStoreManageVo> listPage(Integer pageNum, Integer pageSize, String storeName, String status, String contractStatus) {
-        Page<DistStoreManageVo> page = new Page<>(pageNum != null ? pageNum : 1, pageSize != null ? pageSize : 10);
+        Page<DistStoreManageVo> page = new Page<>(PageUtils.normalizePageNum(pageNum),
+            PageUtils.normalizePageSize(pageSize, 10, 100));
         List<Long> storeIds = distAccessScopeService.resolveScopedStoreIds(true);
         if (storeIds != null && storeIds.isEmpty()) {
             page.setRecords(java.util.Collections.emptyList());

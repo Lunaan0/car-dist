@@ -1,0 +1,108 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.ruoyi.backend.mapper.SalesmanPromotionLedgerMapper">
+
+    <sql id="ledgerFrom">
+        FROM dist_sales_lead sales_lead
+        INNER JOIN car_order car_order ON car_order.id = sales_lead.converted_order_id
+    </sql>
+
+    <sql id="ledgerWhere">
+        WHERE sales_lead.assigned_salesman_id = #{salesmanId}
+          AND car_order.referrer_user_id = #{salesmanId}
+          AND sales_lead.lead_status = 'ordered'
+          AND car_order.order_type = 'new_car'
+          AND car_order.order_status != 'canceled'
+          <if test="startTime != null">AND COALESCE(car_order.order_paid_time, car_order.create_time) &gt;= #{startTime}</if>
+          <if test="endTimeExclusive != null">AND COALESCE(car_order.order_paid_time, car_order.create_time) &lt; #{endTimeExclusive}</if>
+          <if test="carModelName != null and carModelName != ''">AND sales_lead.desired_car_model_name = #{carModelName}</if>
+    </sql>
+
+    <sql id="recordColumns">
+        SELECT sales_lead.id AS lead_id, car_order.id AS order_id, sales_lead.customer_name, sales_lead.customer_phone,
+               sales_lead.desired_car_model_name AS car_model_name, car_order.order_no,
+               car_order.total_amount AS transaction_amount_cents,
+               COALESCE(car_order.order_paid_time, car_order.create_time) AS transaction_time,
+               attributed_salesman.id AS attribution_salesman_id,
+               attributed_salesman.real_name AS attribution_salesman_name,
+               promotion_link.channel AS attribution_channel, promotion_event.create_time AS attribution_time
+    </sql>
+
+    <select id="selectSummary" resultType="com.ruoyi.backend.entity.vo.SalesmanPromotionLedgerVO">
+        SELECT COUNT(*) AS transaction_order_count,
+               COUNT(DISTINCT COALESCE(sales_lead.customer_user_id, -sales_lead.id)) AS transaction_customer_count,
+               COALESCE(SUM(car_order.total_amount), 0) AS transaction_amount_cents
+        <include refid="ledgerFrom"/>
+        <include refid="ledgerWhere"/>
+    </select>
+
+    <select id="countRecords" resultType="long">
+        SELECT COUNT(*)
+        <include refid="ledgerFrom"/>
+        <include refid="ledgerWhere"/>
+    </select>
+
+    <select id="selectCarModelOptions" resultType="string">
+        SELECT DISTINCT sales_lead.desired_car_model_name
+        <include refid="ledgerFrom"/>
+        WHERE sales_lead.assigned_salesman_id = #{salesmanId}
+          AND car_order.referrer_user_id = #{salesmanId}
+          AND sales_lead.lead_status = 'ordered'
+          AND car_order.order_type = 'new_car'
+          AND car_order.order_status != 'canceled'
+          AND sales_lead.desired_car_model_name IS NOT NULL
+          AND sales_lead.desired_car_model_name != ''
+          <if test="startTime != null">AND COALESCE(car_order.order_paid_time, car_order.create_time) &gt;= #{startTime}</if>
+          <if test="endTimeExclusive != null">AND COALESCE(car_order.order_paid_time, car_order.create_time) &lt; #{endTimeExclusive}</if>
+        ORDER BY sales_lead.desired_car_model_name
+    </select>
+
+    <select id="selectPage" resultType="com.ruoyi.backend.entity.vo.SalesmanPromotionLedgerVO$Record">
+        <include refid="recordColumns"/>
+        <include refid="ledgerFrom"/>
+        LEFT JOIN dist_user attributed_salesman ON attributed_salesman.id = #{salesmanId}
+        <!-- 归因事件必须属于当前业务员的推广入口，不能取客户最后一次来自其他推广人的绑定。 -->
+        LEFT JOIN dist_saleman_promotion_event promotion_event ON promotion_event.id = (
+            SELECT MAX(event_item.id)
+            FROM dist_saleman_promotion_event event_item
+            INNER JOIN dist_saleman_promotion_link link_item
+                    ON link_item.id = event_item.promotion_link_id
+                   AND link_item.promoter_id = #{salesmanId}
+            WHERE event_item.visitor_user_id = sales_lead.customer_user_id
+              AND event_item.event_type = 'bind'
+        )
+        LEFT JOIN dist_saleman_promotion_link promotion_link
+               ON promotion_link.id = promotion_event.promotion_link_id
+        <include refid="ledgerWhere"/>
+        ORDER BY transaction_time DESC, sales_lead.id DESC
+        LIMIT #{offset}, #{pageSize}
+    </select>
+
+    <select id="selectRecord" resultType="com.ruoyi.backend.entity.vo.SalesmanPromotionLedgerVO$Record">
+        <include refid="recordColumns"/>
+        <include refid="ledgerFrom"/>
+        LEFT JOIN dist_user attributed_salesman ON attributed_salesman.id = #{salesmanId}
+        <!-- 详情沿用列表的归因边界，避免同一条记录在两个页面显示不同来源。 -->
+        LEFT JOIN dist_saleman_promotion_event promotion_event ON promotion_event.id = (
+            SELECT MAX(event_item.id)
+            FROM dist_saleman_promotion_event event_item
+            INNER JOIN dist_saleman_promotion_link link_item
+                    ON link_item.id = event_item.promotion_link_id
+                   AND link_item.promoter_id = #{salesmanId}
+            WHERE event_item.visitor_user_id = sales_lead.customer_user_id
+              AND event_item.event_type = 'bind'
+        )
+        LEFT JOIN dist_saleman_promotion_link promotion_link
+               ON promotion_link.id = promotion_event.promotion_link_id
+        <include refid="ledgerWhere"/>
+        AND sales_lead.id = #{leadId}
+        LIMIT 1
+    </select>
+
+    <select id="selectFollowLogs" resultType="com.ruoyi.backend.entity.vo.SalesmanPromotionLedgerVO$FollowLog">
+        SELECT id, lead_id, follow_method, follow_content, follow_result, followed_at
+        FROM dist_sales_lead_follow_log
+        WHERE salesman_id = #{salesmanId} AND lead_id = #{leadId}
+        ORDER BY followed_at DESC, id DESC
+    </select>
+</mapper>

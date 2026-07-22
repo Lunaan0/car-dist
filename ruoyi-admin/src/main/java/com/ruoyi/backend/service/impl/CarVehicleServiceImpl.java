@@ -1,5 +1,7 @@
 package com.ruoyi.backend.service.impl;
 
+import static org.apache.commons.lang3.StringUtils.trimToNull;
+
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
@@ -15,6 +17,7 @@ import com.ruoyi.backend.service.IDistStoreService;
 import com.ruoyi.backend.service.ICarVariantService;
 import com.ruoyi.backend.service.ICarVehicleService;
 import com.ruoyi.common.exception.ServiceException;
+import com.ruoyi.common.utils.PageUtils;
 import com.ruoyi.common.utils.SecurityUtils;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
@@ -39,8 +42,8 @@ public class CarVehicleServiceImpl extends ServiceImpl<CarVehicleMapper, CarVehi
 
     @Override
     public IPage<CarVehicleAdminVo> listAdminPage(CarVehicleAdminQueryDTO queryDTO) {
-        int pageNum = queryDTO.getPageNum() == null || queryDTO.getPageNum() < 1 ? 1 : queryDTO.getPageNum();
-        int pageSize = queryDTO.getPageSize() == null || queryDTO.getPageSize() < 1 ? 10 : queryDTO.getPageSize();
+        int pageNum = PageUtils.normalizePageNum(queryDTO.getPageNum());
+        int pageSize = PageUtils.normalizePageSize(queryDTO.getPageSize(), 10, 100);
         return baseMapper.selectAdminPage(new Page<>(pageNum, pageSize), queryDTO);
     }
 
@@ -181,7 +184,4 @@ public class CarVehicleServiceImpl extends ServiceImpl<CarVehicleMapper, CarVehi
                 || status == CarVehicleInventoryStatus.DELIVERED;
     }
 
-    private String trimToNull(String value) {
-        return value == null || value.trim().isEmpty() ? null : value.trim();
-    }
 }

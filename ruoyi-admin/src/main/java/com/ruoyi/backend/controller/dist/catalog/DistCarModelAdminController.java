@@ -15,7 +15,6 @@ import com.ruoyi.backend.entity.vo.CarModelAdminVo;
 import com.ruoyi.backend.entity.vo.CarVariantAdminVo;
 import com.ruoyi.backend.entity.vo.CarVehicleAdminVo;
 import com.ruoyi.backend.entity.vo.CarSalePackageVo;
-import com.ruoyi.backend.enums.BaseEnum;
 import com.ruoyi.backend.enums.CarCategory;
 import com.ruoyi.backend.enums.CarStatus;
 import com.ruoyi.backend.enums.DriveType;
@@ -24,7 +23,6 @@ import com.ruoyi.backend.service.ICarModelService;
 import com.ruoyi.backend.service.ICarVariantService;
 import com.ruoyi.backend.service.ICarVehicleService;
 import com.ruoyi.backend.service.ICarSalePackageService;
-import com.ruoyi.backend.utils.EnumUtils;
 import com.ruoyi.common.annotation.Log;
 import com.ruoyi.common.core.domain.Result;
 import com.ruoyi.common.enums.BusinessType;
@@ -41,6 +39,8 @@ import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
+
+import static com.ruoyi.backend.utils.EnumUtils.resolveEnum;
 
 import java.util.List;
 import java.util.stream.Collectors;
@@ -212,7 +212,7 @@ public class DistCarModelAdminController {
         CarModel carModel = new CarModel();
         BeanUtils.copyProperties(saveDTO, carModel);
         carModel.setCategory(resolveCarCategory(saveDTO.getCategory()));
-        carModel.setStatus(resolveCarStatus(saveDTO.getStatus()));
+        carModel.setStatus(resolveEnum(CarStatus.class, saveDTO.getStatus(), "车源状态不合法"));
         return carModel;
     }
 
@@ -247,25 +247,4 @@ public class DistCarModelAdminController {
         return value;
     }
 
-    private CarStatus resolveCarStatus(Integer status) {
-        if (status == null) {
-            return null;
-        }
-        CarStatus value = EnumUtils.getByCode(CarStatus.class,status);
-        if (value == null) {
-            throw new ServiceException("车源状态不合法");
-        }
-        return value;
-    }
-
-    private <E extends Enum<E> & BaseEnum<Integer>> E resolveEnum(Class<E> enumClass, Integer code, String errorMessage) {
-        if (code == null) {
-            return null;
-        }
-        E value = EnumUtils.getByCode(enumClass, code);
-        if (value == null) {
-            throw new ServiceException(errorMessage);
-        }
-        return value;
-    }
 }

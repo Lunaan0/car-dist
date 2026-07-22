@@ -24,11 +24,10 @@ import com.ruoyi.backend.mapper.CarInsuranceCoverageItemMapper;
 import com.ruoyi.backend.mapper.CarInsurancePolicyMapper;
 import com.ruoyi.backend.mapper.CarInsuranceProductMapper;
 import com.ruoyi.backend.mapper.CarOrderInfoMapper;
-import com.ruoyi.backend.mapper.CarVariantMapper;
 import com.ruoyi.backend.mapper.DistOrderMapper;
-import com.ruoyi.backend.mapper.DistUserMapper;
 import com.ruoyi.backend.service.ICarInsuranceService;
 import com.ruoyi.common.exception.ServiceException;
+import com.ruoyi.common.utils.PageUtils;
 import com.ruoyi.common.utils.SecurityUtils;
 import com.ruoyi.backend.utils.NewCarInsuranceCalculatorSupport;
 import lombok.RequiredArgsConstructor;
@@ -68,13 +67,11 @@ public class CarInsuranceServiceImpl implements ICarInsuranceService {
     private final CarInsuranceEventMapper eventMapper;
     private final DistOrderMapper orderMapper;
     private final CarOrderInfoMapper orderInfoMapper;
-    private final DistUserMapper userMapper;
-    private final CarVariantMapper variantMapper;
     private final ObjectMapper objectMapper;
 
     @Override
     public IPage<CarInsuranceProduct> listProducts(Integer pageNum, Integer pageSize, String keyword, String status) {
-        return productMapper.selectPage(new Page<>(safePageNum(pageNum), safePageSize(pageSize)), new LambdaQueryWrapper<CarInsuranceProduct>()
+        return productMapper.selectPage(new Page<>(PageUtils.normalizePageNum(pageNum), PageUtils.normalizePageSize(pageSize, 10, 50)), new LambdaQueryWrapper<CarInsuranceProduct>()
             .eq(StringUtils.hasText(status), CarInsuranceProduct::getStatus, status)
             .and(StringUtils.hasText(keyword), w -> w.like(CarInsuranceProduct::getInsurerName, keyword).or().like(CarInsuranceProduct::getProductName, keyword))
             .orderByDesc(CarInsuranceProduct::getUpdateTime));
@@ -105,7 +102,7 @@ public class CarInsuranceServiceImpl implements ICarInsuranceService {
     }
 
     @Override public IPage<CarInsuranceCoverageItem> listCoverageItems(Integer pageNum, Integer pageSize, String keyword, String status) {
-        return coverageItemMapper.selectPage(new Page<>(safePageNum(pageNum), safePageSize(pageSize)), new LambdaQueryWrapper<CarInsuranceCoverageItem>()
+        return coverageItemMapper.selectPage(new Page<>(PageUtils.normalizePageNum(pageNum), PageUtils.normalizePageSize(pageSize, 10, 50)), new LambdaQueryWrapper<CarInsuranceCoverageItem>()
             .eq(StringUtils.hasText(status), CarInsuranceCoverageItem::getStatus, status)
             .and(StringUtils.hasText(keyword), q -> q.like(CarInsuranceCoverageItem::getItemName, keyword).or().like(CarInsuranceCoverageItem::getItemCode, keyword))
             .orderByAsc(CarInsuranceCoverageItem::getSortOrder));
@@ -136,7 +133,7 @@ public class CarInsuranceServiceImpl implements ICarInsuranceService {
             });
         }
         if (StringUtils.hasText(expiryBefore)) query.le(CarInsurancePolicy::getExpiryDate, LocalDate.parse(expiryBefore));
-        Page<CarInsurancePolicy> source = policyMapper.selectPage(new Page<>(safePageNum(pageNum), safePageSize(pageSize)), query.orderByAsc(CarInsurancePolicy::getExpiryDate));
+        Page<CarInsurancePolicy> source = policyMapper.selectPage(new Page<>(PageUtils.normalizePageNum(pageNum), PageUtils.normalizePageSize(pageSize, 10, 50)), query.orderByAsc(CarInsurancePolicy::getExpiryDate));
         Page<InsurancePolicyVO> result = new Page<>(source.getCurrent(), source.getSize(), source.getTotal());
         result.setRecords(source.getRecords().stream().map(item -> toVo(item, false)).collect(Collectors.toList()));
         return result;
@@ -384,8 +381,6 @@ public class CarInsuranceServiceImpl implements ICarInsuranceService {
     private List<Map<String, Object>> readList(String json) { if (!StringUtils.hasText(json)) return new ArrayList<>(); try { return objectMapper.readValue(json, new TypeReference<List<Map<String, Object>>>() {}); } catch (Exception e) { return new ArrayList<>(); } }
     private String write(Object value) { try { return objectMapper.writeValueAsString(value); } catch (Exception e) { throw new ServiceException("保险数据序列化失败"); } }
     private void syncExpiry(CarInsurancePolicy policy) { if (!"effective".equals(policy.getStatus())) return; var info = orderInfoMapper.selectById(policy.getOrderId()); if (info != null) { info.setInsuranceExpireDate(policy.getExpiryDate()); orderInfoMapper.updateById(info); } }
-    private int safePageNum(Integer value) { return value == null || value < 1 ? 1 : value; }
-    private int safePageSize(Integer value) { return value == null || value < 1 ? 10 : Math.min(value, 50); }
     private List<Long> resolveAccessibleOrderIds() {
         if (SecurityUtils.isAdmin()) {
             return null;

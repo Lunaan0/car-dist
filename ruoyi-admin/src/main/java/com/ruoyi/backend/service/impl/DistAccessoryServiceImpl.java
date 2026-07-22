@@ -6,6 +6,7 @@ import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
 import com.ruoyi.common.exception.ServiceException;
+import com.ruoyi.common.utils.PageUtils;
 import com.ruoyi.common.utils.SecurityUtils;
 import com.ruoyi.common.utils.StringUtils;
 import com.ruoyi.backend.entity.domain.DistAccessory;
@@ -19,8 +20,8 @@ public class DistAccessoryServiceImpl extends ServiceImpl<DistAccessoryMapper, D
 
     @Override
     public IPage<DistAccessory> listPage(DistAccessoryPageDTO pageDTO) {
-        int pageNum = pageDTO.getPageNum() != null ? pageDTO.getPageNum() : 1;
-        int pageSize = pageDTO.getPageSize() != null ? pageDTO.getPageSize() : 10;
+        int pageNum = PageUtils.normalizePageNum(pageDTO.getPageNum());
+        int pageSize = PageUtils.normalizePageSize(pageDTO.getPageSize(), 10, 100);
         Page<DistAccessory> page = new Page<>(pageNum, pageSize);
 
         LambdaQueryWrapper<DistAccessory> queryWrapper = new LambdaQueryWrapper<>();

@@ -1,0 +1,100 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper
+        PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.ruoyi.backend.mapper.SalesmanAfterSaleMapper">
+
+    <sql id="caseSalesmanWhere">
+        FROM dist_after_sale_case after_sale_case
+        INNER JOIN car_order car_order ON car_order.id = after_sale_case.car_order_id
+        WHERE car_order.referrer_user_id = #{salesmanId}
+        <if test="query != null and query.keyword != null and query.keyword != ''">
+            AND (after_sale_case.case_no LIKE CONCAT('%', #{query.keyword}, '%')
+                 OR after_sale_case.title LIKE CONCAT('%', #{query.keyword}, '%')
+                 OR after_sale_case.content LIKE CONCAT('%', #{query.keyword}, '%'))
+        </if>
+        <if test="query != null and query.caseType != null and query.caseType != ''">
+            AND after_sale_case.case_type = #{query.caseType}
+        </if>
+        <if test="query != null and query.caseStatus != null and query.caseStatus != ''">
+            AND after_sale_case.case_status = #{query.caseStatus}
+        </if>
+    </sql>
+
+    <select id="countCasesBySalesman" resultType="long">
+        SELECT COUNT(*)
+        <include refid="caseSalesmanWhere"/>
+    </select>
+
+    <select id="selectCasePageBySalesman" resultType="com.ruoyi.backend.entity.domain.DistAfterSaleCase">
+        SELECT after_sale_case.*
+        <include refid="caseSalesmanWhere"/>
+        ORDER BY after_sale_case.update_time DESC, after_sale_case.id DESC
+        LIMIT #{offset}, #{pageSize}
+    </select>
+
+    <select id="selectCaseByIdForSalesman" resultType="com.ruoyi.backend.entity.domain.DistAfterSaleCase">
+        SELECT after_sale_case.*
+        FROM dist_after_sale_case after_sale_case
+        INNER JOIN car_order car_order ON car_order.id = after_sale_case.car_order_id
+        WHERE after_sale_case.id = #{caseId}
+          AND car_order.referrer_user_id = #{salesmanId}
+        LIMIT 1
+    </select>
+
+    <select id="countFinanceCasesBySalesman" resultType="long">
+        SELECT COUNT(*)
+        FROM car_finance_case finance_case
+        INNER JOIN car_order car_order ON car_order.id = finance_case.order_id
+        WHERE car_order.referrer_user_id = #{salesmanId}
+          AND finance_case.status IN ('funded', 'repaying')
+    </select>
+
+    <select id="selectFinanceCasePageBySalesman" resultType="com.ruoyi.backend.entity.vo.SalesmanFinanceReminderRaw">
+        SELECT finance_case.id, finance_case.order_id, finance_case.status,
+               finance_case.monthly_payment_cents, finance_case.first_repayment_date
+        FROM car_finance_case finance_case
+        INNER JOIN car_order car_order ON car_order.id = finance_case.order_id
+        WHERE car_order.referrer_user_id = #{salesmanId}
+          AND finance_case.status IN ('funded', 'repaying')
+        ORDER BY finance_case.first_repayment_date ASC, finance_case.id DESC
+        LIMIT #{offset}, #{pageSize}
+    </select>
+
+    <select id="countInsurancePoliciesBySalesman" resultType="long">
+        SELECT COUNT(*)
+        FROM car_insurance_policy insurance_policy
+        INNER JOIN car_order car_order ON car_order.id = insurance_policy.order_id
+        WHERE car_order.referrer_user_id = #{salesmanId}
+          AND insurance_policy.status = 'effective'
+    </select>
+
+    <select id="selectInsurancePolicyPageBySalesman" resultType="com.ruoyi.backend.entity.vo.SalesmanInsuranceReminderRaw">
+        SELECT insurance_policy.id, insurance_policy.order_id, insurance_policy.policy_no,
+               insurance_policy.insurer_name, insurance_policy.product_name, insurance_policy.insurance_type,
+               insurance_policy.status, insurance_policy.effective_date, insurance_policy.expiry_date,
+               insurance_policy.premium_cents
+        FROM car_insurance_policy insurance_policy
+        INNER JOIN car_order car_order ON car_order.id = insurance_policy.order_id
+        WHERE car_order.referrer_user_id = #{salesmanId}
+          AND insurance_policy.status = 'effective'
+        ORDER BY insurance_policy.expiry_date ASC, insurance_policy.id DESC
+        LIMIT #{offset}, #{pageSize}
+    </select>
+
+    <select id="countAfterSaleCasesBySalesman" resultType="long">
+        SELECT COUNT(*)
+        FROM dist_after_sale_case after_sale_case
+        INNER JOIN car_order car_order ON car_order.id = after_sale_case.car_order_id
+        WHERE car_order.referrer_user_id = #{salesmanId}
+    </select>
+
+    <select id="selectAfterSaleCasePageBySalesman" resultType="com.ruoyi.backend.entity.domain.DistAfterSaleCase">
+        SELECT after_sale_case.*
+        FROM dist_after_sale_case after_sale_case
+        INNER JOIN car_order car_order ON car_order.id = after_sale_case.car_order_id
+        WHERE car_order.referrer_user_id = #{salesmanId}
+        ORDER BY after_sale_case.sla_due_time ASC, after_sale_case.id DESC
+        LIMIT #{offset}, #{pageSize}
+    </select>
+</mapper>

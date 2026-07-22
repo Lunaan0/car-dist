@@ -1,5 +1,7 @@
 package com.ruoyi.backend.service.impl;
 
+import static org.apache.commons.lang3.StringUtils.trimToNull;
+
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
 import com.baomidou.mybatisplus.core.metadata.IPage;
@@ -19,6 +21,7 @@ import com.ruoyi.backend.mapper.CarOrderInfoMapper;
 import com.ruoyi.backend.service.ICarSalePackageService;
 import com.ruoyi.backend.service.ICarVariantService;
 import com.ruoyi.common.exception.ServiceException;
+import com.ruoyi.common.utils.PageUtils;
 import com.ruoyi.common.utils.SecurityUtils;
 import lombok.RequiredArgsConstructor;
 import org.springframework.beans.BeanUtils;
@@ -50,8 +53,8 @@ public class CarSalePackageServiceImpl extends ServiceImpl<CarSalePackageMapper,
 
     @Override
     public IPage<CarSalePackageAdminVo> listAdminPage(CarSalePackageAdminQueryDTO queryDTO) {
-        int pageNum = queryDTO.getPageNum() == null || queryDTO.getPageNum() < 1 ? 1 : queryDTO.getPageNum();
-        int pageSize = queryDTO.getPageSize() == null || queryDTO.getPageSize() < 1 ? 10 : queryDTO.getPageSize();
+        int pageNum = PageUtils.normalizePageNum(queryDTO.getPageNum());
+        int pageSize = PageUtils.normalizePageSize(queryDTO.getPageSize(), 10, 100);
         IPage<CarSalePackageAdminVo> result = baseMapper.selectAdminPage(new Page<>(pageNum, pageSize), queryDTO);
         result.getRecords().forEach(item -> item.setPackageContent(parseContent(item.getPackageContentJson())));
         return result;
@@ -152,5 +155,4 @@ public class CarSalePackageServiceImpl extends ServiceImpl<CarSalePackageMapper,
         }
     }
 
-    private String trimToNull(String value) { return StringUtils.hasText(value) ? value.trim() : null; }
 }

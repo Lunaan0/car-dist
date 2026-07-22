@@ -15,6 +15,7 @@ import com.ruoyi.backend.mapper.DistMaintenanceOrderMapper;
 import com.ruoyi.backend.mapper.DistRescueOrderMapper;
 import com.ruoyi.backend.service.IServiceOrderCenterService;
 import com.ruoyi.common.exception.ServiceException;
+import com.ruoyi.common.utils.PageUtils;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -24,8 +25,6 @@ import java.util.Date;
 @Service
 @RequiredArgsConstructor
 public class ServiceOrderCenterServiceImpl implements IServiceOrderCenterService {
-    private static final int MAX_PAGE_SIZE = 100;
-
     private final DistAccessoryOrderMapper accessoryOrderMapper;
     private final DistChargingOrderMapper chargingOrderMapper;
     private final DistMaintenanceOrderMapper maintenanceOrderMapper;
@@ -35,9 +34,8 @@ public class ServiceOrderCenterServiceImpl implements IServiceOrderCenterService
     public IPage<ServiceOrderVO> list(ServiceOrderPageDTO query) {
         query = query == null ? new ServiceOrderPageDTO() : query;
         String type = normalizeType(query.getOrderType());
-        int pageNum = query.getPageNum() == null || query.getPageNum() < 1 ? 1 : query.getPageNum();
-        int pageSize = query.getPageSize() == null || query.getPageSize() < 1
-            ? 10 : Math.min(query.getPageSize(), MAX_PAGE_SIZE);
+        int pageNum = PageUtils.normalizePageNum(query.getPageNum());
+        int pageSize = PageUtils.normalizePageSize(query.getPageSize(), 10, 100);
         Page<?> page = new Page<>(pageNum, pageSize);
         if ("accessory".equals(type)) {
             return accessoryOrderMapper.selectPage((Page<DistAccessoryOrder>) page, new LambdaQueryWrapper<DistAccessoryOrder>()

@@ -3,7 +3,6 @@ package com.ruoyi.backend.service;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.ruoyi.backend.entity.domain.DistUser;
 import com.ruoyi.backend.enums.DistUserLevel;
-import com.ruoyi.backend.mapper.DistStoreMapper;
 import com.ruoyi.backend.mapper.DistUserMapper;
 import com.ruoyi.common.exception.ServiceException;
 import com.ruoyi.common.utils.SecurityUtils;
@@ -29,8 +28,6 @@ import java.util.stream.Collectors;
 public class DistAccessScopeService {
 
     private final DistUserMapper distUserMapper;
-    private final DistStoreMapper distStoreMapper;
-
     /**
      * 判断当前系统账号是否具有总部全量数据权限。
      *

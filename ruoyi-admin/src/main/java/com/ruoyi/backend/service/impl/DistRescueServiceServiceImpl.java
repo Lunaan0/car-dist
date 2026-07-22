@@ -5,6 +5,7 @@ import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
 import com.ruoyi.common.exception.ServiceException;
+import com.ruoyi.common.utils.PageUtils;
 import com.ruoyi.common.utils.SecurityUtils;
 import com.ruoyi.common.utils.StringUtils;
 import com.ruoyi.backend.entity.domain.DistRescueService;
@@ -20,7 +21,8 @@ public class DistRescueServiceServiceImpl extends ServiceImpl<DistRescueServiceM
 
     @Override
     public IPage<DistRescueService> listPage(Integer pageNum, Integer pageSize, String serviceName, String status) {
-        Page<DistRescueService> page = new Page<>(pageNum != null ? pageNum : 1, pageSize != null ? pageSize : 10);
+        Page<DistRescueService> page = new Page<>(PageUtils.normalizePageNum(pageNum),
+            PageUtils.normalizePageSize(pageSize, 10, 100));
         LambdaQueryWrapper<DistRescueService> wrapper = new LambdaQueryWrapper<>();
         wrapper.like(StringUtils.isNotEmpty(serviceName), DistRescueService::getServiceName, serviceName);
         wrapper.eq(StringUtils.isNotEmpty(status), DistRescueService::getStatus, status);

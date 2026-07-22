@@ -1,6 +1,7 @@
 package com.ruoyi.backend.utils;
 
 import com.ruoyi.backend.enums.BaseEnum;
+import com.ruoyi.common.exception.ServiceException;
 
 import java.util.Arrays;
 import java.util.Objects;
@@ -23,6 +24,22 @@ public class EnumUtils {
                 .filter(e -> Objects.equals(code, e.getCode()))
                 .findFirst()
                 .orElse(null);
+    }
+
+    /**
+     * 解析允许为空的枚举编码；未传编码时保持原有空值语义，传入非法编码时统一抛出业务异常。
+     * Controller 只负责提供字段对应的错误文案，避免各接口重复维护相同的查找和判空流程。
+     */
+    public static <E extends Enum<E> & BaseEnum<T>, T> E resolveEnum(Class<E> enumClass, T code,
+                                                                     String errorMessage) {
+        if (code == null) {
+            return null;
+        }
+        E value = getByCode(enumClass, code);
+        if (value == null) {
+            throw new ServiceException(errorMessage);
+        }
+        return value;
     }
     
     /**

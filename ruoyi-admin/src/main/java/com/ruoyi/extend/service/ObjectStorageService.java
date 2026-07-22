@@ -16,6 +16,12 @@ public interface ObjectStorageService {
     String createPresignedGetUrl(String bucket, String objectKey);
 
     /**
+     * 从公开桶稳定访问地址中解析对象键。业务接口应先按自身目录和资源归属校验该对象键，
+     * 再生成短时读取地址，不能把前端传入的任意 URL 直接作为浏览器回显地址。
+     */
+    String resolvePublicObjectKey(String objectUrl);
+
+    /**
      * 将当前公开文件桶中的稳定访问地址下载到本地临时文件。
      * 调用方负责在使用完毕后删除返回文件，禁止把任意外部 URL 作为服务端下载目标。
      */

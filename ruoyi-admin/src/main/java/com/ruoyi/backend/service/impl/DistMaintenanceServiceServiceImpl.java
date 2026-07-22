@@ -6,6 +6,7 @@ import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
 import com.ruoyi.common.exception.ServiceException;
+import com.ruoyi.common.utils.PageUtils;
 import com.ruoyi.common.utils.SecurityUtils;
 import com.ruoyi.common.utils.StringUtils;
 import com.ruoyi.backend.entity.domain.DistMaintenanceService;
@@ -21,8 +22,8 @@ public class DistMaintenanceServiceServiceImpl extends ServiceImpl<DistMaintenan
 
     @Override
     public IPage<DistMaintenanceService> listPage(DistMaintenanceServicePageDTO pageDTO) {
-        Integer pageNum = pageDTO.getPageNum() != null ? pageDTO.getPageNum() : 1;
-        Integer pageSize = pageDTO.getPageSize() != null ? pageDTO.getPageSize() : 10;
+        Integer pageNum = PageUtils.normalizePageNum(pageDTO.getPageNum());
+        Integer pageSize = PageUtils.normalizePageSize(pageDTO.getPageSize(), 10, 100);
         Page<DistMaintenanceService> page = new Page<>(pageNum, pageSize);
 
         LambdaQueryWrapper<DistMaintenanceService> queryWrapper = new LambdaQueryWrapper<>();

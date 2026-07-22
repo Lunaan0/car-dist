@@ -80,6 +80,27 @@ public class DistUserReminderSetting implements Serializable {
      */
     private LocalDateTime lastSubscribeTime;
 
+    /** 业务员订单进度通知开关:0关,1开 */
+    private Integer orderProgressNotificationEnabled;
+
+    /** 业务员线索提醒开关:0关,1开 */
+    private Integer leadReminderEnabled;
+
+    /** 业务员售后提醒开关:0关,1开 */
+    private Integer afterSaleReminderEnabled;
+
+    /** 业务员佣金结算通知开关:0关,1开 */
+    private Integer commissionSettlementNotificationEnabled;
+
+    /** 业务员业绩更新通知开关:0关,1开 */
+    private Integer performanceUpdateNotificationEnabled;
+
+    /** 系统公告通知开关:0关,1开 */
+    private Integer systemAnnouncementEnabled;
+
+    /** 权益通知开关:0关,1开 */
+    private Integer benefitNotificationEnabled;
+
     /**
      * 创建时间
      */

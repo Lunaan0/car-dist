@@ -1,5 +1,7 @@
 package com.ruoyi.backend.service.impl;
 
+import static org.apache.commons.lang3.StringUtils.trimToNull;
+
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.core.metadata.IPage;
@@ -25,6 +27,7 @@ import com.ruoyi.backend.mapper.DistOrderMapper;
 import com.ruoyi.backend.mapper.DistUserMapper;
 import com.ruoyi.backend.service.IAfterSaleCaseService;
 import com.ruoyi.common.exception.ServiceException;
+import com.ruoyi.common.utils.PageUtils;
 import com.ruoyi.common.utils.SecurityUtils;
 import lombok.RequiredArgsConstructor;
 import org.springframework.beans.BeanUtils;
@@ -62,8 +65,8 @@ public class AfterSaleCaseServiceImpl implements IAfterSaleCaseService {
     @Override
     public IPage<AfterSaleCaseVO> listCases(AfterSaleCaseQueryDTO queryDTO) {
         AfterSaleCaseQueryDTO query = queryDTO == null ? new AfterSaleCaseQueryDTO() : queryDTO;
-        int pageNum = query.getPageNum() == null || query.getPageNum() < 1 ? 1 : query.getPageNum();
-        int pageSize = query.getPageSize() == null || query.getPageSize() < 1 ? 10 : Math.min(query.getPageSize(), 50);
+        int pageNum = PageUtils.normalizePageNum(query.getPageNum());
+        int pageSize = PageUtils.normalizePageSize(query.getPageSize(), 10, 50);
         IPage<DistAfterSaleCase> page = caseMapper.selectPage(new Page<>(pageNum, pageSize), new LambdaQueryWrapper<DistAfterSaleCase>()
             .eq(StringUtils.hasText(query.getCaseType()), DistAfterSaleCase::getCaseType, query.getCaseType())
             .eq(StringUtils.hasText(query.getCaseStatus()), DistAfterSaleCase::getCaseStatus, query.getCaseStatus())
@@ -214,5 +217,4 @@ public class AfterSaleCaseServiceImpl implements IAfterSaleCaseService {
     private void appendEvent(Long caseId, String eventType, String fromStatus, String toStatus, String content) { DistAfterSaleCaseEvent event = new DistAfterSaleCaseEvent(); event.setCaseId(caseId); event.setEventType(eventType); event.setFromStatus(fromStatus); event.setToStatus(toStatus); event.setEventContent(content); event.setOperatorName(SecurityUtils.getUsername()); event.setCreateBy(SecurityUtils.getUsername()); eventMapper.insert(event); }
     private AfterSaleCaseVO toVo(DistAfterSaleCase source, boolean details) { AfterSaleCaseVO target = new AfterSaleCaseVO(); BeanUtils.copyProperties(source, target); DistUser user = source.getUserId() == null ? null : userMapper.selectById(source.getUserId()); target.setCustomerName(user == null ? null : (StringUtils.hasText(user.getRealName()) ? user.getRealName() : user.getUsername())); if (details) target.setEvents(eventMapper.selectList(new LambdaQueryWrapper<DistAfterSaleCaseEvent>().eq(DistAfterSaleCaseEvent::getCaseId, source.getId()).orderByDesc(DistAfterSaleCaseEvent::getId)).stream().map(item -> { AfterSaleCaseEventVO vo = new AfterSaleCaseEventVO(); BeanUtils.copyProperties(item, vo); return vo; }).collect(Collectors.toList())); return target; }
     private String generateCaseNo() { return "AS" + LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMddHHmmssSSS")) + UUID.randomUUID().toString().replace("-", "").substring(0, 8).toUpperCase(); }
-    private String trimToNull(String value) { return StringUtils.hasText(value) ? value.trim() : null; }
 }

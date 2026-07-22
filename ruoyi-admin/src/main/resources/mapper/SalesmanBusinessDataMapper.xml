@@ -1,0 +1,204 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper
+        PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.ruoyi.backend.mapper.SalesmanBusinessDataMapper">
+
+    <sql id="businessDetailUnion">
+        SELECT 'new_car' AS business_type, ledger.source_id AS business_id, ledger.source_no AS order_no,
+               COALESCE(car.customer_user_id, car.user_id) AS customer_user_id,
+               COALESCE(CAST(JSON_UNQUOTE(JSON_EXTRACT(ledger.snapshot_json, '$.commissionBaseAmountCents')) AS SIGNED),
+                        car.total_amount, 0) AS transaction_amount_cents,
+               ledger.amount_cents AS commission_amount_cents,
+               JSON_UNQUOTE(JSON_EXTRACT(ledger.snapshot_json, '$.ratePercent')) AS commission_rate_percent,
+               ledger.ledger_status AS order_status, ledger.occurred_time AS transaction_time
+        FROM dist_finance_ledger ledger
+        LEFT JOIN car_order car ON car.id = ledger.source_id
+        WHERE ledger.beneficiary_user_id = #{salesmanId}
+          AND ledger.source_type = 'car_order_commission'
+          AND ledger.ledger_status &lt;&gt; 'reversed'
+          AND ledger.occurred_time &gt;= #{startTime} AND ledger.occurred_time &lt; #{endTimeExclusive}
+        UNION ALL
+        SELECT 'accessory', ledger.source_id, ledger.source_no, accessory.user_id,
+               COALESCE(CAST(JSON_UNQUOTE(JSON_EXTRACT(ledger.snapshot_json, '$.commissionBaseAmountCents')) AS SIGNED),
+                        CAST(COALESCE(accessory.pay_amount, accessory.total_amount, 0) * 100 AS SIGNED)),
+               ledger.amount_cents, JSON_UNQUOTE(JSON_EXTRACT(ledger.snapshot_json, '$.ratePercent')),
+               ledger.ledger_status, ledger.occurred_time
+        FROM dist_finance_ledger ledger
+        LEFT JOIN dist_accessory_order accessory ON accessory.id = ledger.source_id
+        WHERE ledger.beneficiary_user_id = #{salesmanId}
+          AND ledger.source_type = 'accessory_order_commission'
+          AND ledger.ledger_status &lt;&gt; 'reversed'
+          AND ledger.occurred_time &gt;= #{startTime} AND ledger.occurred_time &lt; #{endTimeExclusive}
+        UNION ALL
+        SELECT 'charging', ledger.source_id, ledger.source_no, charging.user_id,
+               COALESCE(CAST(JSON_UNQUOTE(JSON_EXTRACT(ledger.snapshot_json, '$.commissionBaseAmountCents')) AS SIGNED),
+                        CAST(COALESCE(charging.total_amount, 0) * 100 AS SIGNED)),
+               ledger.amount_cents, JSON_UNQUOTE(JSON_EXTRACT(ledger.snapshot_json, '$.ratePercent')),
+               ledger.ledger_status, ledger.occurred_time
+        FROM dist_finance_ledger ledger
+        LEFT JOIN dist_charging_order charging ON charging.id = ledger.source_id
+        WHERE ledger.beneficiary_user_id = #{salesmanId}
+          AND ledger.source_type = 'charging_order_commission'
+          AND ledger.ledger_status &lt;&gt; 'reversed'
+          AND ledger.occurred_time &gt;= #{startTime} AND ledger.occurred_time &lt; #{endTimeExclusive}
+        UNION ALL
+        SELECT 'after_sale', ledger.source_id, ledger.source_no, maintenance.user_id,
+               COALESCE(CAST(JSON_UNQUOTE(JSON_EXTRACT(ledger.snapshot_json, '$.commissionBaseAmountCents')) AS SIGNED),
+                        CAST(COALESCE(maintenance.total_amount, 0) * 100 AS SIGNED)),
+               ledger.amount_cents, JSON_UNQUOTE(JSON_EXTRACT(ledger.snapshot_json, '$.ratePercent')),
+               ledger.ledger_status, ledger.occurred_time
+        FROM dist_finance_ledger ledger
+        LEFT JOIN dist_maintenance_order maintenance ON maintenance.id = ledger.source_id
+        WHERE ledger.beneficiary_user_id = #{salesmanId}
+          AND ledger.source_type = 'maintenance_order_commission'
+          AND ledger.ledger_status &lt;&gt; 'reversed'
+          AND ledger.occurred_time &gt;= #{startTime} AND ledger.occurred_time &lt; #{endTimeExclusive}
+        UNION ALL
+        SELECT 'after_sale', ledger.source_id, ledger.source_no, rescue.user_id,
+               COALESCE(CAST(JSON_UNQUOTE(JSON_EXTRACT(ledger.snapshot_json, '$.commissionBaseAmountCents')) AS SIGNED),
+                        CAST(COALESCE(rescue.total_amount, 0) * 100 AS SIGNED)),
+               ledger.amount_cents, JSON_UNQUOTE(JSON_EXTRACT(ledger.snapshot_json, '$.ratePercent')),
+               ledger.ledger_status, ledger.occurred_time
+        FROM dist_finance_ledger ledger
+        LEFT JOIN dist_rescue_order rescue ON rescue.id = ledger.source_id
+        WHERE ledger.beneficiary_user_id = #{salesmanId}
+          AND ledger.source_type = 'rescue_order_commission'
+          AND ledger.ledger_status &lt;&gt; 'reversed'
+          AND ledger.occurred_time &gt;= #{startTime} AND ledger.occurred_time &lt; #{endTimeExclusive}
+        UNION ALL
+        SELECT 'customer_referral', ledger.source_id, ledger.source_no, referral.source_user_id,
+               COALESCE(ledger.amount_cents, 0), ledger.amount_cents, NULL,
+               ledger.ledger_status, ledger.occurred_time
+        FROM dist_finance_ledger ledger
+        LEFT JOIN dist_referral_income_detail referral ON referral.id = ledger.source_id
+        WHERE ledger.beneficiary_user_id = #{salesmanId}
+           AND ledger.source_type = 'referral_income'
+           AND referral.business_type = 'referral'
+          AND ledger.ledger_status &lt;&gt; 'reversed'
+          AND ledger.occurred_time &gt;= #{startTime} AND ledger.occurred_time &lt; #{endTimeExclusive}
+    </sql>
+
+    <select id="selectStatistics" resultType="com.ruoyi.backend.entity.vo.SalesmanBusinessDataVO$BusinessTypeStatisticsVO">
+        SELECT business_type,
+               COALESCE(SUM(transaction_amount_cents), 0) AS transaction_amount_cents,
+               COUNT(*) AS transaction_order_count,
+               COUNT(DISTINCT customer_user_id) AS transaction_customer_count,
+               COALESCE(SUM(commission_amount_cents), 0) AS commission_amount_cents
+        FROM (<include refid="businessDetailUnion"/>) business_detail
+        GROUP BY business_type
+    </select>
+
+    <sql id="businessDetailFilters">
+        <where>
+            <if test="businessType != null and businessType != ''">
+                AND business_type = #{businessType}
+            </if>
+            <if test="ledgerStatus == 'pending'">
+                AND order_status IN ('pending', 'settling')
+            </if>
+            <if test="ledgerStatus == 'available'">
+                AND order_status = 'available'
+            </if>
+            <if test="ledgerStatus == 'settled'">
+                AND order_status IN ('settled', 'withdrawing', 'withdrawn')
+            </if>
+        </where>
+    </sql>
+
+    <select id="countDetails" resultType="long">
+        SELECT COUNT(*) FROM (<include refid="businessDetailUnion"/>) business_detail
+        <include refid="businessDetailFilters"/>
+    </select>
+
+    <select id="countDistinctCustomers" resultType="long">
+        SELECT COUNT(DISTINCT customer_user_id)
+        FROM (<include refid="businessDetailUnion"/>) business_detail
+        WHERE business_type &lt;&gt; 'customer_referral'
+    </select>
+
+    <select id="selectDetailPage" resultType="com.ruoyi.backend.entity.vo.SalesmanBusinessDataVO$BusinessDetailVO">
+        SELECT business_type, business_id, order_no, customer_user_id, transaction_amount_cents,
+               commission_amount_cents, commission_rate_percent, order_status, transaction_time
+        FROM (<include refid="businessDetailUnion"/>) business_detail
+        <include refid="businessDetailFilters"/>
+        ORDER BY transaction_time DESC, business_id DESC, business_type ASC
+        LIMIT #{offset}, #{pageSize}
+    </select>
+
+    <sql id="commissionIncomeLedgerWhere">
+        WHERE beneficiary_user_id = #{salesmanId}
+          AND ledger_type IN ('commission', 'delivery_service_fee')
+          AND ledger_status &lt;&gt; 'reversed'
+          <if test="ledgerStatus == 'pending'">
+              AND ledger_status IN ('pending', 'available', 'settling')
+          </if>
+          <if test="ledgerStatus == 'available'">
+              AND ledger_status = 'settled' AND withdrawal_id IS NULL
+          </if>
+          <if test="ledgerStatus == 'settled'">
+              AND ledger_status IN ('settled', 'withdrawing', 'withdrawn')
+          </if>
+    </sql>
+
+    <select id="countCommissionIncomeLedgers" resultType="long">
+        SELECT COUNT(*)
+        FROM dist_finance_ledger
+        <include refid="commissionIncomeLedgerWhere"/>
+    </select>
+
+    <select id="selectCommissionIncomeLedgerPage" resultType="com.ruoyi.backend.entity.domain.DistFinanceLedger">
+        SELECT *
+        FROM dist_finance_ledger
+        <include refid="commissionIncomeLedgerWhere"/>
+        ORDER BY occurred_time DESC, id DESC
+        LIMIT #{offset}, #{pageSize}
+    </select>
+
+    <!--
+      佣金页汇总严格按当前业务员的已有现金台账读取。冲正记录只保留审计用途，不能进入
+      任何可展示金额；已结算口径同时包含结算完成、提现中和已提现，避免提现后金额从历史
+      收益中消失。
+    -->
+    <select id="selectCommissionIncomeSummary" resultType="com.ruoyi.backend.entity.vo.SalesmanCommissionIncomeSummaryVO">
+        SELECT COALESCE(SUM(CASE WHEN ledger_status IN ('pending', 'available', 'settling') THEN amount_cents ELSE 0 END), 0)
+                   AS pending_amount_cents,
+               COALESCE(SUM(CASE WHEN ledger_status = 'settled' AND withdrawal_id IS NULL THEN amount_cents ELSE 0 END), 0)
+                   AS available_amount_cents,
+               COALESCE(SUM(CASE WHEN ledger_status IN ('settled', 'withdrawing', 'withdrawn') THEN amount_cents ELSE 0 END), 0)
+                   AS settled_amount_cents
+        FROM dist_finance_ledger
+        WHERE beneficiary_user_id = #{salesmanId}
+          AND ledger_type IN ('commission', 'delivery_service_fee')
+          AND ledger_status &lt;&gt; 'reversed'
+    </select>
+
+    <select id="selectCommissionIncomeTypeSummaries" resultType="com.ruoyi.backend.entity.vo.SalesmanCommissionIncomeSummaryVO$IncomeTypeSummaryVO">
+        SELECT ledger_type,
+               COALESCE(SUM(amount_cents), 0) AS total_amount_cents,
+               COALESCE(SUM(CASE WHEN ledger_status IN ('pending', 'available', 'settling') THEN amount_cents ELSE 0 END), 0)
+                   AS pending_amount_cents,
+               COALESCE(SUM(CASE WHEN ledger_status = 'settled' AND withdrawal_id IS NULL THEN amount_cents ELSE 0 END), 0)
+                   AS available_amount_cents,
+               COALESCE(SUM(CASE WHEN ledger_status IN ('settled', 'withdrawing', 'withdrawn') THEN amount_cents ELSE 0 END), 0)
+                   AS settled_amount_cents
+        FROM dist_finance_ledger
+        WHERE beneficiary_user_id = #{salesmanId}
+          AND ledger_type IN ('commission', 'delivery_service_fee')
+          AND ledger_status &lt;&gt; 'reversed'
+        GROUP BY ledger_type
+        ORDER BY ledger_type ASC
+    </select>
+
+    <select id="selectRegularCommissionLevelSummaries" resultType="com.ruoyi.backend.entity.vo.SalesmanCommissionIncomeSummaryVO$LevelSummaryVO">
+        SELECT CAST(JSON_UNQUOTE(JSON_EXTRACT(snapshot_json, '$.roleLevel')) AS SIGNED) AS role_level,
+               COALESCE(SUM(amount_cents), 0) AS amount_cents
+        FROM dist_finance_ledger
+        WHERE beneficiary_user_id = #{salesmanId}
+          AND ledger_type = 'commission'
+          AND ledger_status &lt;&gt; 'reversed'
+          AND JSON_EXTRACT(snapshot_json, '$.roleLevel') IS NOT NULL
+        GROUP BY CAST(JSON_UNQUOTE(JSON_EXTRACT(snapshot_json, '$.roleLevel')) AS SIGNED)
+        ORDER BY role_level ASC
+    </select>
+</mapper>

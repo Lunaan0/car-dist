@@ -43,6 +43,16 @@ public class DistUserReminderSettingServiceImpl extends ServiceImpl<DistUserRemi
         entity.setMaintenanceKmBefore(resolveValue(dto.getMaintenanceKmBefore(), entity.getMaintenanceKmBefore()));
         entity.setInsuranceEnabled(resolveValue(dto.getInsuranceEnabled(), entity.getInsuranceEnabled()));
         entity.setInsuranceDaysBefore(resolveValue(dto.getInsuranceDaysBefore(), entity.getInsuranceDaysBefore()));
+        entity.setOrderProgressNotificationEnabled(resolveValue(dto.getOrderProgressNotificationEnabled(),
+                defaultEnabled(entity.getOrderProgressNotificationEnabled())));
+        entity.setLeadReminderEnabled(resolveValue(dto.getLeadReminderEnabled(), defaultEnabled(entity.getLeadReminderEnabled())));
+        entity.setAfterSaleReminderEnabled(resolveValue(dto.getAfterSaleReminderEnabled(), defaultEnabled(entity.getAfterSaleReminderEnabled())));
+        entity.setCommissionSettlementNotificationEnabled(resolveValue(dto.getCommissionSettlementNotificationEnabled(),
+                defaultEnabled(entity.getCommissionSettlementNotificationEnabled())));
+        entity.setPerformanceUpdateNotificationEnabled(resolveValue(dto.getPerformanceUpdateNotificationEnabled(),
+                defaultEnabled(entity.getPerformanceUpdateNotificationEnabled())));
+        entity.setSystemAnnouncementEnabled(resolveValue(dto.getSystemAnnouncementEnabled(), defaultEnabled(entity.getSystemAnnouncementEnabled())));
+        entity.setBenefitNotificationEnabled(resolveValue(dto.getBenefitNotificationEnabled(), defaultEnabled(entity.getBenefitNotificationEnabled())));
 
         Integer wxSubscribeEnabled = resolveValue(dto.getWxSubscribeEnabled(), entity.getWxSubscribeEnabled());
         entity.setWxSubscribeEnabled(wxSubscribeEnabled);
@@ -86,6 +96,13 @@ public class DistUserReminderSettingServiceImpl extends ServiceImpl<DistUserRemi
                 .wxSubscribeStatusText(resolveSubscribeText(wxSubscribeEnabled))
                 .wxTemplateIds(splitTemplateIds(entity.getWxTemplateIds()))
                 .lastSubscribeTime(entity.getLastSubscribeTime())
+                .orderProgressNotificationEnabled(defaultEnabled(entity.getOrderProgressNotificationEnabled()))
+                .leadReminderEnabled(defaultEnabled(entity.getLeadReminderEnabled()))
+                .afterSaleReminderEnabled(defaultEnabled(entity.getAfterSaleReminderEnabled()))
+                .commissionSettlementNotificationEnabled(defaultEnabled(entity.getCommissionSettlementNotificationEnabled()))
+                .performanceUpdateNotificationEnabled(defaultEnabled(entity.getPerformanceUpdateNotificationEnabled()))
+                .systemAnnouncementEnabled(defaultEnabled(entity.getSystemAnnouncementEnabled()))
+                .benefitNotificationEnabled(defaultEnabled(entity.getBenefitNotificationEnabled()))
                 .build();
     }
 
@@ -106,6 +123,13 @@ public class DistUserReminderSettingServiceImpl extends ServiceImpl<DistUserRemi
                 .wxSubscribeStatusText(UNSUBSCRIBED_TEXT)
                 .wxTemplateIds(Collections.emptyList())
                 .lastSubscribeTime(null)
+                .orderProgressNotificationEnabled(1)
+                .leadReminderEnabled(1)
+                .afterSaleReminderEnabled(1)
+                .commissionSettlementNotificationEnabled(1)
+                .performanceUpdateNotificationEnabled(1)
+                .systemAnnouncementEnabled(1)
+                .benefitNotificationEnabled(1)
                 .build();
     }
 
@@ -115,6 +139,10 @@ public class DistUserReminderSettingServiceImpl extends ServiceImpl<DistUserRemi
 
     private Integer safeInteger(Integer value) {
         return value == null ? DISABLED : value;
+    }
+
+    private Integer defaultEnabled(Integer value) {
+        return value == null ? 1 : value;
     }
 
     private String resolveEnabledText(Integer enabled) {

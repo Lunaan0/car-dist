@@ -9,6 +9,7 @@ import com.ruoyi.backend.entity.domain.DistEquityGrant;
 import com.ruoyi.backend.entity.domain.DistFinanceLedger;
 import com.ruoyi.backend.entity.domain.DistFinanceSettlement;
 import com.ruoyi.backend.entity.domain.DistFinanceWithdrawal;
+import com.ruoyi.backend.entity.domain.DistUserBankCard;
 import com.ruoyi.backend.entity.domain.DistReferralIncomeDetail;
 import com.ruoyi.backend.entity.domain.DistUser;
 import com.ruoyi.backend.entity.domain.DistAccessoryOrder;
@@ -40,7 +41,10 @@ import com.ruoyi.backend.service.IDeliveryRuleConfigService;
 import com.ruoyi.backend.service.IDistReportCenterService;
 import com.ruoyi.backend.service.DistReferralIncomeDetailService;
 import com.ruoyi.backend.service.IDistUserService;
+import com.ruoyi.backend.service.IDistUserBankCardService;
 import com.ruoyi.common.exception.ServiceException;
+import com.ruoyi.common.utils.DateUtils;
+import com.ruoyi.common.utils.PageUtils;
 import com.ruoyi.common.utils.SecurityUtils;
 import com.ruoyi.common.utils.StringUtils;
 import com.ruoyi.common.utils.uuid.IdUtils;
@@ -50,10 +54,8 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.dao.DuplicateKeyException;
 
 import java.time.LocalDateTime;
-import java.time.ZoneId;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
-import java.util.Date;
 import java.util.Collection;
 import java.util.List;
 import java.util.Map;
@@ -89,14 +91,21 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
     private final IDistEquityGrantService equityGrantService;
     private final IDeliveryRuleConfigService deliveryRuleConfigService;
     private final IDistReportCenterService reportCenterService;
+    private final IDistUserBankCardService distUserBankCardService;
     private final IDistAccessoryOrderService accessoryOrderService;
     private final IDistChargingOrderService chargingOrderService;
     private final IDistMaintenanceOrderService maintenanceOrderService;
     private final IDistRescueOrderService rescueOrderService;
 
     @Override
-    public FinanceOverviewVO getOverview() {
+    @Transactional(rollbackFor = Exception.class)
+    public void syncBusinessLedgers() {
         syncSourceLedgers();
+    }
+
+    @Override
+    public FinanceOverviewVO getOverview() {
+        syncBusinessLedgers();
         FinanceOverviewVO result = new FinanceOverviewVO();
         List<DistFinanceLedger> ledgers = ledgerMapper.selectList(new LambdaQueryWrapper<>());
         result.setLedgerCount((long) ledgers.size());
@@ -130,9 +139,10 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
 
     @Override
     public IPage<DistFinanceLedger> listLedger(FinanceLedgerQueryDTO query) {
-        syncSourceLedgers();
+        syncBusinessLedgers();
         FinanceLedgerQueryDTO safeQuery = query == null ? new FinanceLedgerQueryDTO() : query;
-        Page<DistFinanceLedger> page = new Page<>(safePageNum(safeQuery.getPageNum()), safePageSize(safeQuery.getPageSize()));
+        Page<DistFinanceLedger> page = new Page<>(PageUtils.normalizePageNum(safeQuery.getPageNum()),
+            PageUtils.normalizePageSize(safeQuery.getPageSize(), 20, 200));
         LambdaQueryWrapper<DistFinanceLedger> wrapper = new LambdaQueryWrapper<>();
         wrapper.eq(StringUtils.isNotEmpty(safeQuery.getLedgerType()), DistFinanceLedger::getLedgerType, safeQuery.getLedgerType());
         wrapper.eq(StringUtils.isNotEmpty(safeQuery.getLedgerStatus()), DistFinanceLedger::getLedgerStatus, safeQuery.getLedgerStatus());
@@ -145,13 +155,13 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
 
     @Override
     public IPage<DistFinanceSettlement> listSettlement(Integer pageNum, Integer pageSize) {
-        return settlementMapper.selectPage(new Page<>(safePageNum(pageNum), safePageSize(pageSize)),
+        return settlementMapper.selectPage(new Page<>(PageUtils.normalizePageNum(pageNum), PageUtils.normalizePageSize(pageSize, 20, 200)),
             new LambdaQueryWrapper<DistFinanceSettlement>().orderByDesc(DistFinanceSettlement::getCreateTime));
     }
 
     @Override
     public IPage<DistFinanceWithdrawal> listWithdrawal(Integer pageNum, Integer pageSize) {
-        return withdrawalMapper.selectPage(new Page<>(safePageNum(pageNum), safePageSize(pageSize)),
+        return withdrawalMapper.selectPage(new Page<>(PageUtils.normalizePageNum(pageNum), PageUtils.normalizePageSize(pageSize, 20, 200)),
             new LambdaQueryWrapper<DistFinanceWithdrawal>().orderByDesc(DistFinanceWithdrawal::getCreateTime));
     }
 
@@ -248,6 +258,14 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
         withdrawal.setWithdrawalNo("FW" + IdUtils.fastSimpleUUID().substring(0, 20).toUpperCase());
         withdrawal.setApplicantUserId(dto.getApplicantUserId());
         withdrawal.setApplicantName(ledgers.get(0).getBeneficiaryName());
+        DistUserBankCard bankCard = distUserBankCardService.getCurrentBankCardEntity(dto.getApplicantUserId());
+        if (bankCard != null) {
+            // 提现单冻结当前银行卡快照；用户后续换卡不能改变已经进入审核流程的收款账户。
+            withdrawal.setBankCardId(bankCard.getId());
+            withdrawal.setBankName(bankCard.getBankName());
+            withdrawal.setBankCardCiphertext(bankCard.getBankCardCiphertext());
+            withdrawal.setCardHolder(bankCard.getCardHolder());
+        }
         withdrawal.setApplyAmountCents(dto.getApplyAmountCents());
         withdrawal.setAuditStatus("pending");
         withdrawal.setRemark(dto.getRemark());
@@ -316,7 +334,7 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
             DistUser user = userMap.get(income.getUserId());
             upsertSourceLedger(TYPE_COMMISSION, income.getBusinessType(), "referral_income", income.getId(), income.getBusinessNo(),
                 income.getUserId(), user == null ? null : displayName(user), income.getStoreId(), income.getAmountCents(),
-                normalizeIncomeStatus(income.getIncomeStatus()), toLocalDateTime(income.getCreateTime()), income.getAvailableTime());
+                normalizeIncomeStatus(income.getIncomeStatus()), DateUtils.toLocalDateTime(income.getCreateTime()), income.getAvailableTime());
         }
         // 同一次扫描既要同步交付服务费，也要覆盖服务费为零但已交付、需要参与层级佣金核算的新车订单。
         List<CarOrder> orders = carOrderService.list(new LambdaQueryWrapper<CarOrder>().and(item -> item
@@ -332,7 +350,7 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
             upsertSourceLedger(TYPE_DELIVERY, "new_car", "car_order_service_fee", order.getId(), order.getOrderNo(), order.getUserId(),
                 user == null ? null : displayName(user), order.getStoreId(), order.getServiceFee(),
                 "settled".equals(String.valueOf(order.getServiceFeeStatus()).toLowerCase()) ? STATUS_SETTLED : STATUS_AVAILABLE,
-                order.getDeliveredTime() == null ? toLocalDateTime(order.getCreateTime()) : order.getDeliveredTime(), order.getDeliveredTime());
+                order.getDeliveredTime() == null ? DateUtils.toLocalDateTime(order.getCreateTime()) : order.getDeliveredTime(), order.getDeliveredTime());
         }
         syncDeliveredOrderCommissions(orders);
         syncOtherBusinessCommissions();
@@ -404,7 +422,8 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
                 if (order.getUserId() != null && order.getPayAmount() != null && order.getPayAmount().compareTo(BigDecimal.ZERO) > 0
                     && Integer.valueOf(2).equals(order.getOrderStatus())) {
                     syncBusinessCommission("accessory", "accessory_order_commission", order.getId(), order.getOrderNo(), order.getUserId(),
-                        yuanToCents(order.getPayAmount()), toLocalDateTime(order.getCreateTime()), accessoryRule);
+                        yuanToCents(order.getPayAmount()), order.getPaidAt() == null
+                ? DateUtils.toLocalDateTime(order.getUpdateTime()) : order.getPaidAt(), accessoryRule);
                 }
             }
         }
@@ -414,7 +433,7 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
                 if (order.getUserId() != null && order.getTotalAmount() != null && order.getOrderStatus() != null && order.getPayStatus() != null
                     && order.getOrderStatus().getCode() == 2 && order.getPayStatus().getCode() == 1) {
                     syncBusinessCommission("charging", "charging_order_commission", order.getId(), order.getOrderNo(), order.getUserId(),
-                        yuanToCents(order.getTotalAmount()), order.getPayTime() == null ? toLocalDateTime(order.getCreateTime()) : order.getPayTime(), chargingRule);
+            yuanToCents(order.getTotalAmount()), order.getPayTime() == null ? DateUtils.toLocalDateTime(order.getCreateTime()) : order.getPayTime(), chargingRule);
                 }
             }
         }
@@ -424,14 +443,14 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
                 if (order.getUserId() != null && order.getTotalAmount() != null && order.getTotalAmount().compareTo(BigDecimal.ZERO) > 0
                     && "3".equals(order.getOrderStatus()) && "1".equals(order.getPayStatus())) {
                     syncBusinessCommission("after_sale", "maintenance_order_commission", order.getId(), order.getOrderNo(), order.getUserId(),
-                        yuanToCents(order.getTotalAmount()), toLocalDateTime(order.getCreateTime()), afterSaleRule);
+            yuanToCents(order.getTotalAmount()), DateUtils.toLocalDateTime(order.getUpdateTime()), afterSaleRule);
                 }
             }
             for (DistRescueOrder order : rescueOrderService.list()) {
                 if (order.getUserId() != null && order.getTotalAmount() != null && order.getTotalAmount().compareTo(BigDecimal.ZERO) > 0
                     && "3".equals(order.getOrderStatus())) {
                     syncBusinessCommission("after_sale", "rescue_order_commission", order.getId(), order.getOrderNo(), order.getUserId(),
-                        yuanToCents(order.getTotalAmount()), order.getFinishTime() == null ? toLocalDateTime(order.getCreateTime()) : order.getFinishTime(), afterSaleRule);
+            yuanToCents(order.getTotalAmount()), order.getFinishTime() == null ? DateUtils.toLocalDateTime(order.getCreateTime()) : order.getFinishTime(), afterSaleRule);
                 }
             }
         }
@@ -451,12 +470,20 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
             DistUser beneficiary = entry.getValue();
             upsertSourceLedger(TYPE_COMMISSION, businessType, sourceType, sourceId, sourceNo, beneficiary.getId(), displayName(beneficiary),
                 beneficiary.getStoreId(), commission, STATUS_AVAILABLE, occurredTime, occurredTime,
-                "{\"ratePercent\":\"" + rate + "\",\"roleLevel\":" + entry.getKey().getCode() + "}");
+                commissionSnapshot(rate, entry.getKey(), amountCents));
         }
     }
 
     private long yuanToCents(BigDecimal amount) {
         return amount.movePointRight(2).setScale(0, RoundingMode.HALF_UP).longValue();
+    }
+
+    /**
+     * 冻结佣金比例及其计算基数，营业查询不得再依赖会被改价、退款或删除的订单金额。
+     */
+    private String commissionSnapshot(BigDecimal rate, DistUserLevel level, long commissionBaseAmountCents) {
+        return "{\"ratePercent\":\"" + rate + "\",\"roleLevel\":" + level.getCode()
+            + ",\"commissionBaseAmountCents\":" + commissionBaseAmountCents + "}";
     }
 
     /**
@@ -487,7 +514,7 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
                 DistUser beneficiary = entry.getValue();
                 upsertSourceLedger(TYPE_COMMISSION, "new_car", "car_order_commission", order.getId(), order.getOrderNo(),
                     beneficiary.getId(), displayName(beneficiary), beneficiary.getStoreId(), amount, STATUS_AVAILABLE,
-                    order.getDeliveredTime(), order.getDeliveredTime(), "{\"ratePercent\":\"" + rate + "\",\"roleLevel\":" + entry.getKey().getCode() + "}");
+                    order.getDeliveredTime(), order.getDeliveredTime(), commissionSnapshot(rate, entry.getKey(), order.getTotalAmount()));
             }
         }
     }
@@ -707,11 +734,4 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
         return ledgers.stream().mapToLong(item -> item.getAmountCents() == null ? 0L : item.getAmountCents()).sum();
     }
 
-    /** 基础审计字段使用 Date，现金台账业务字段使用 LocalDateTime，统一在来源同步边界转换。 */
-    private LocalDateTime toLocalDateTime(Date value) {
-        return value == null ? null : value.toInstant().atZone(ZoneId.systemDefault()).toLocalDateTime();
-    }
-
-    private long safePageNum(Integer value) { return value == null || value < 1 ? 1 : value; }
-    private long safePageSize(Integer value) { return value == null || value < 1 ? 20 : Math.min(value, 200); }
 }

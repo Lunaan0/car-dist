@@ -7,6 +7,7 @@ import com.ruoyi.backend.entity.dto.DistMaterialAuditDTO;
 import com.ruoyi.backend.entity.dto.DistMaterialOfflineDTO;
 import com.ruoyi.backend.entity.dto.DistMaterialPageDTO;
 import com.ruoyi.backend.entity.dto.DistMaterialPublishDTO;
+import com.ruoyi.backend.entity.vo.DistMaterialFormOptionsVO;
 
 import java.util.List;
 
@@ -50,6 +51,9 @@ public interface IDistMaterialService extends IService<DistMaterial> {
      * 不读取正文、原文件地址等大字段，避免筛选下拉框触发全量素材内容查询。
      */
     List<DistMaterial> listAppFilterSource(DistMaterialPageDTO pageDTO);
+
+    /** @return 管理端录入素材时使用的车型候选项 */
+    DistMaterialFormOptionsVO listFormOptions();
 
     /** @param id 素材主键 @return 已发布素材详情；不可展示时抛出业务异常 */
     DistMaterial getAppDetail(Long id);

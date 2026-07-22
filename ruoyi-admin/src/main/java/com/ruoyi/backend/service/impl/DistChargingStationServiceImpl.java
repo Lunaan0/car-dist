@@ -20,6 +20,7 @@ import com.ruoyi.backend.mapper.DistChargingPileRealtimeMapper;
 import com.ruoyi.backend.mapper.DistChargingStationMapper;
 import com.ruoyi.backend.service.IDistChargingStationService;
 import com.ruoyi.common.exception.ServiceException;
+import com.ruoyi.common.utils.PageUtils;
 import com.ruoyi.common.utils.SecurityUtils;
 import com.ruoyi.common.utils.StringUtils;
 import com.ruoyi.common.utils.bean.BeanUtils;
@@ -68,8 +69,8 @@ public class DistChargingStationServiceImpl extends ServiceImpl<DistChargingStat
 
     @Override
     public IPage<ChargingStationVo> listPage(ChargingStationPageDTO pageDTO) {
-        Integer pageNum = pageDTO.getPageNum() != null ? pageDTO.getPageNum() : 1;
-        int pageSize = pageDTO.getPageSize() != null ? pageDTO.getPageSize() : 10;
+        Integer pageNum = PageUtils.normalizePageNum(pageDTO.getPageNum());
+        int pageSize = PageUtils.normalizePageSize(pageDTO.getPageSize(), 10, 100);
         Page<DistChargingStation> page = new Page<>(pageNum, pageSize);
 
         IPage<DistChargingStation> entityPage = page(page, buildAppStationQueryWrapper(pageDTO, true));
@@ -105,8 +106,8 @@ public class DistChargingStationServiceImpl extends ServiceImpl<DistChargingStat
 
     @Override
     public IPage<ChargingStationVo> listAdminPage(ChargingStationAdminPageDTO pageDTO) {
-        int pageNum = pageDTO.getPageNum() != null ? pageDTO.getPageNum() : 1;
-        int pageSize = pageDTO.getPageSize() != null ? pageDTO.getPageSize() : 10;
+        int pageNum = PageUtils.normalizePageNum(pageDTO.getPageNum());
+        int pageSize = PageUtils.normalizePageSize(pageDTO.getPageSize(), 10, 100);
         Page<DistChargingStation> page = new Page<>(pageNum, pageSize);
 
         LambdaQueryWrapper<DistChargingStation> queryWrapper = new LambdaQueryWrapper<>();

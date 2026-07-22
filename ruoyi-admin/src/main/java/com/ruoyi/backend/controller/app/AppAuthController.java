@@ -13,6 +13,7 @@ import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
+import jakarta.servlet.http.HttpServletRequest;
 import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -39,8 +40,8 @@ public class AppAuthController {
 
     @Operation(summary = "微信小程序注册", description = "新用户使用 openid 及手机号信息完成注册。手机号可通过短信验证码或阿里云号码认证完成校验。")
     @PostMapping("/register")
-    public AjaxResult register(@Valid @RequestBody AppRegisterDTO dto) {
-        AppLoginVo vo = appAuthService.register(dto);
+    public AjaxResult register(@Valid @RequestBody AppRegisterDTO dto, HttpServletRequest request) {
+        AppLoginVo vo = appAuthService.register(dto, request);
         return AjaxResult.success(vo);
     }
 

@@ -1,6 +1,8 @@
 package com.ruoyi.backend.controller.app.saleman;
 
 import com.ruoyi.backend.entity.dto.SalesLeadCreateDTO;
+import com.ruoyi.backend.entity.dto.SalesLeadFollowCreateDTO;
+import com.ruoyi.backend.entity.dto.SalesLeadFollowLogQueryDTO;
 import com.ruoyi.backend.entity.dto.SalesLeadLedgerQueryDTO;
 import com.ruoyi.backend.entity.dto.SalesLeadPlanCreateDTO;
 import com.ruoyi.backend.entity.dto.SalesLeadPlanExecuteDTO;
@@ -19,6 +21,9 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.bind.annotation.PutMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.http.MediaType;
+import org.springframework.web.multipart.MultipartFile;
 
 import static com.ruoyi.backend.utils.AppSecurityUtils.getRequiredDistUserId;
 
@@ -49,6 +54,12 @@ public class SalesLeadController {
         return AjaxResult.success(salesLeadService.listLedgerForSalesman(getRequiredDistUserId(), queryDTO));
     }
 
+    @Operation(summary = "查询我的客户实际跟进日志", description = "只返回当前业务员当前门店名下客户的实际沟通记录，可按客户、方式和实际跟进时间筛选。")
+    @GetMapping("/follow-logs")
+    public AjaxResult followLogs(SalesLeadFollowLogQueryDTO queryDTO) {
+        return AjaxResult.success(salesLeadService.listFollowLogsForSalesman(getRequiredDistUserId(), queryDTO));
+    }
+
     @Operation(summary = "领取门店待分配线索", description = "当前业务员只能领取本人所在门店尚未分配且有效的线索。")
     @PostMapping("/unassigned/{leadId}/claim")
     public AjaxResult claim(@PathVariable Long leadId) {
@@ -66,6 +77,19 @@ public class SalesLeadController {
     @PostMapping
     public AjaxResult create(@Valid @RequestBody SalesLeadCreateDTO createDTO) {
         return AjaxResult.success(salesLeadService.createForSalesman(getRequiredDistUserId(), createDTO));
+    }
+
+    @Operation(summary = "上传线索跟进附件", description = "仅允许已登录业务员上传图片附件；文件会写入当前业务员专属目录，后续提交跟进日志时服务端会再次校验归属。")
+    @PostMapping(value = "/attachments", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    public AjaxResult uploadAttachment(@RequestParam("file") MultipartFile file) {
+        return AjaxResult.success(salesLeadService.uploadFollowAttachment(getRequiredDistUserId(), file));
+    }
+
+    @Operation(summary = "提交客户跟进日志", description = "在一个事务内保存当前实际跟进记录，并按需创建下一次跟进计划，避免客户端拆分调用造成计划残留。")
+    @PostMapping("/{leadId}/follow-logs")
+    public AjaxResult recordFollow(@PathVariable Long leadId,
+                                   @Valid @RequestBody SalesLeadFollowCreateDTO createDTO) {
+        return AjaxResult.success(salesLeadService.recordFollowForSalesman(getRequiredDistUserId(), leadId, createDTO));
     }
 
     @Operation(summary = "制定客户跟进计划", description = "为当前业务员负责的有效线索创建未来的跟进计划。")

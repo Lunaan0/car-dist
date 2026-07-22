@@ -3,6 +3,7 @@ package com.ruoyi.backend.entity.domain;
 import com.baomidou.mybatisplus.annotation.TableName;
 import com.baomidou.mybatisplus.annotation.IdType;
 import com.baomidou.mybatisplus.annotation.TableId;
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import java.time.LocalDateTime;
 import java.io.Serializable;
 
@@ -144,8 +145,10 @@ public class DistMaterial extends BaseEntity {
     private CommonPowerStatus allowShare;
 
     /**
-     * 是否允许生成我的海报：0否 1是
+     * 历史“生成我的海报”开关。数据库列暂时保留以兼容存量记录，但该功能已下线，
+     * 因此所有素材接口均不得序列化或接收此字段。
      */
+    @JsonIgnore
     private CommonPowerStatus allowGenerate;
 
     /**

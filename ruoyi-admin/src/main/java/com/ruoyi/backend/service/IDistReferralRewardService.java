@@ -3,6 +3,7 @@ package com.ruoyi.backend.service;
 import com.ruoyi.backend.entity.vo.AppReferralIncomeVO;
 import com.ruoyi.backend.entity.vo.AppReferralManagerVO;
 import com.ruoyi.backend.entity.domain.DistReferralReward;
+import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.baomidou.mybatisplus.extension.service.IService;
 
 /**
@@ -17,12 +18,31 @@ import com.baomidou.mybatisplus.extension.service.IService;
 public interface IDistReferralRewardService extends IService<DistReferralReward> {
 
     /**
-     * 查询车主转介绍收益概览、奖励规则和个人转介绍记录。
+     * 查询车主转介绍收益概览和奖励规则。
      *
      * @param distUserId 当前登录 App 用户主键
-     * @return 当前用户的收益与转介绍信息
+     * @return 当前用户的收益汇总信息
      */
     AppReferralIncomeVO getIncomeInfo(Long distUserId);
+
+    /**
+     * 分页查询当前用户的推荐业务记录。
+     *
+     * <p>stage 只接受 pending、completed 或空值。关键词在被推荐人、车型、门店和订单号中匹配，
+     * 过滤必须在数据库分页前完成，避免客户端只过滤当前页而漏掉其他页记录。</p>
+     *
+     * @param distUserId 当前登录 App 用户主键
+     * @param pageNum 页码，从 1 开始
+     * @param pageSize 每页条数，服务端最大允许 100
+     * @param stage 业务阶段 pending/completed，空值表示全部
+     * @param keyword 客户、车型、门店或订单号关键词
+     * @return 当前用户有权查看的推荐记录分页
+     */
+    IPage<AppReferralIncomeVO.ReferralRecordVO> listReferralRecords(Long distUserId,
+                                                                    Integer pageNum,
+                                                                    Integer pageSize,
+                                                                    String stage,
+                                                                    String keyword);
 
     /**
      * 查询车主经理资格、团队规模和晋升进度。

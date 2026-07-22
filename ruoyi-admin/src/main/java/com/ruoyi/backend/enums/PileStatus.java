@@ -8,7 +8,7 @@ import com.fasterxml.jackson.annotation.JsonValue;
  * @since 2026/7/1
  */
 
-public enum PileStatus {
+public enum PileStatus implements BaseEnum<Integer> {
     AVAILABLE(0, "可用"),
     OCCUPIED(1, "占用中"),
     FAULT(2, "故障"),
@@ -28,15 +28,4 @@ public enum PileStatus {
         return message;
     }
 
-    public static PileStatus getByCode(Integer code) {
-        if (code == null) {
-            return null;
-        }
-        for (PileStatus value : values()) {
-            if (value.code.equals(code)) {
-                return value;
-            }
-        }
-        return null;
-    }
 }

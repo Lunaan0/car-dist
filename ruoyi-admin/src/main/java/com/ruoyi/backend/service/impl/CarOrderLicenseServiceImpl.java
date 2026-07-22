@@ -1,5 +1,7 @@
 package com.ruoyi.backend.service.impl;
 
+import static org.apache.commons.lang3.StringUtils.trimToNull;
+
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.core.metadata.IPage;
@@ -33,6 +35,7 @@ import com.ruoyi.backend.mapper.CarVehicleMapper;
 import com.ruoyi.backend.mapper.DistOrderMapper;
 import com.ruoyi.backend.service.ICarOrderLicenseService;
 import com.ruoyi.common.exception.ServiceException;
+import com.ruoyi.common.utils.PageUtils;
 import com.ruoyi.common.utils.SecurityUtils;
 import com.ruoyi.common.utils.StringUtils;
 import com.ruoyi.extend.service.ObjectStorageService;
@@ -81,8 +84,8 @@ public class CarOrderLicenseServiceImpl implements ICarOrderLicenseService {
     @Override
     public IPage<CarOrderLicensePageVO> listPage(CarOrderLicensePageDTO query) {
         CarOrderLicensePageDTO effective = query == null ? new CarOrderLicensePageDTO() : query;
-        long pageNum = effective.getPageNum() == null || effective.getPageNum() < 1 ? 1 : effective.getPageNum();
-        long pageSize = effective.getPageSize() == null || effective.getPageSize() < 1 ? 10 : Math.min(effective.getPageSize(), 100);
+        long pageNum = PageUtils.normalizePageNum(effective.getPageNum());
+        long pageSize = PageUtils.normalizePageSize(effective.getPageSize(), 10, 100);
         Long handlerId = SecurityUtils.isAdmin() ? effective.getHandlerSysUserId() : SecurityUtils.getUserId();
         return licenseMapper.selectManagePage(new Page<>(pageNum, pageSize), trimToNull(effective.getLicenseStatus()),
             trimToNull(effective.getOrderNo()), trimToNull(effective.getKeyword()), handlerId);
@@ -402,10 +405,6 @@ public class CarOrderLicenseServiceImpl implements ICarOrderLicenseService {
             throw new ServiceException(label + "必须通过牌证资料上传接口上传");
         }
         return objectKey;
-    }
-
-    private String trimToNull(String value) {
-        return StringUtils.isEmpty(value) ? null : value.trim();
     }
 
     private String appendRemark(String remark) {

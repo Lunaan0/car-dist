@@ -23,6 +23,8 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.stream.Collectors;
 
+import static org.apache.commons.lang3.StringUtils.isNotBlank;
+
 /**
  * 聚合门店和区域代理的组织范围、购车订单与本人收益。
  *
@@ -159,20 +161,16 @@ public class AppOrganizationDashboardService {
     }
 
     private String resolveRegionName(DistUser user) {
-        if (user.getRoleType() == DistUserRoleType.PROVINCE_AGENT && hasText(user.getProvinceName())) return user.getProvinceName();
-        if (user.getRoleType() == DistUserRoleType.CITY_AGENT && hasText(user.getCityName())) return user.getCityName();
-        if (user.getRoleType() == DistUserRoleType.DISTRICT_AGENT && hasText(user.getDistrictName())) return user.getDistrictName();
+        if (user.getRoleType() == DistUserRoleType.PROVINCE_AGENT && isNotBlank(user.getProvinceName())) return user.getProvinceName();
+        if (user.getRoleType() == DistUserRoleType.CITY_AGENT && isNotBlank(user.getCityName())) return user.getCityName();
+        if (user.getRoleType() == DistUserRoleType.DISTRICT_AGENT && isNotBlank(user.getDistrictName())) return user.getDistrictName();
         return resolveName(user);
     }
 
     private String resolveName(DistUser user) {
-        if (hasText(user.getRealName())) return user.getRealName();
-        if (hasText(user.getUsername())) return user.getUsername();
+        if (isNotBlank(user.getRealName())) return user.getRealName();
+        if (isNotBlank(user.getUsername())) return user.getUsername();
         return "未命名成员";
-    }
-
-    private boolean hasText(String value) {
-        return value != null && !value.trim().isEmpty();
     }
 
     private <T> List<T> safeList(List<T> source) {

@@ -15,7 +15,11 @@ public class DistAfterSaleCaseEvent extends BaseEntity {
     @TableId(value = "id", type = IdType.AUTO)
     private Long id;
     private Long caseId;
+    /** 写入事件的 App 账号 ID；用于区分业务员客户跟进与后台案件处理。 */
+    private Long operatorUserId;
     private String eventType;
+    /** 业务员实际采用的沟通方式；非跟进事件保持为空。 */
+    private String followMethod;
     private String fromStatus;
     private String toStatus;
     private String eventContent;

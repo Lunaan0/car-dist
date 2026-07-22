@@ -1,5 +1,7 @@
 package com.ruoyi.backend.service.impl;
 
+import static org.apache.commons.lang3.StringUtils.trimToNull;
+
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -218,10 +220,6 @@ public class CarVariantServiceImpl extends ServiceImpl<CarVariantMapper, CarVari
         } catch (JsonProcessingException e) {
             throw new ServiceException("亮点配置格式不合法");
         }
-    }
-
-    private String trimToNull(String value) {
-        return StringUtils.hasText(value) ? value.trim() : null;
     }
 
     private void clearDefaultVariant(Long modelId, Long excludeId) {

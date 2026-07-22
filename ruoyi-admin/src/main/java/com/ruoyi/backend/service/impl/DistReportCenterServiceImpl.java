@@ -41,6 +41,7 @@ import com.ruoyi.backend.service.IDistReportCenterService;
 import com.ruoyi.backend.service.IDistRescueOrderService;
 import com.ruoyi.backend.service.IDistUserService;
 import com.ruoyi.backend.mapper.CarInsurancePolicyMapper;
+import com.ruoyi.common.utils.DateUtils;
 import com.ruoyi.common.utils.StringUtils;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
@@ -66,6 +67,8 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.stream.Collectors;
+
+import static org.apache.commons.lang3.StringUtils.trim;
 
 /**
  * 分销运营报表的跨业务域聚合实现。
@@ -784,11 +787,11 @@ public class DistReportCenterServiceImpl implements IDistReportCenterService {
         return new QueryContext(
             beginDate,
             endDate,
-            toDate(beginDate.atStartOfDay()),
-            toDate(endDate.plusDays(1).atStartOfDay()),
-            safeTrim(queryDTO.getProvinceName()),
-            safeTrim(queryDTO.getCityName()),
-            safeTrim(queryDTO.getDistrictName()),
+            DateUtils.toDate(beginDate.atStartOfDay()),
+            DateUtils.toDate(endDate.plusDays(1).atStartOfDay()),
+            trim(queryDTO.getProvinceName()),
+            trim(queryDTO.getCityName()),
+            trim(queryDTO.getDistrictName()),
             queryDTO.getLevel(),
             businessTypes,
             scopedUserIds,
@@ -935,10 +938,6 @@ public class DistReportCenterServiceImpl implements IDistReportCenterService {
         return DATE_FORMATTER.format(Instant.ofEpochMilli(date.getTime()).atZone(ZoneId.systemDefault()).toLocalDate());
     }
 
-    private Date toDate(LocalDateTime localDateTime) {
-        return Date.from(localDateTime.atZone(ZoneId.systemDefault()).toInstant());
-    }
-
     private BigDecimal centsToYuan(Long cents) {
         if (cents == null) {
             return BigDecimal.ZERO;
@@ -956,10 +955,6 @@ public class DistReportCenterServiceImpl implements IDistReportCenterService {
 
     private BigDecimal scale(BigDecimal value, int scale) {
         return (value == null ? BigDecimal.ZERO : value).setScale(scale, RoundingMode.HALF_UP);
-    }
-
-    private String safeTrim(String value) {
-        return value == null ? null : value.trim();
     }
 
     /**

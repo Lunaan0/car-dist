@@ -20,6 +20,7 @@ import com.ruoyi.backend.mapper.DistUserMapper;
 import com.ruoyi.backend.service.DistAccessScopeService;
 import com.ruoyi.backend.service.IDistEquityGrantService;
 import com.ruoyi.common.exception.ServiceException;
+import com.ruoyi.common.utils.PageUtils;
 import com.ruoyi.common.utils.SecurityUtils;
 import com.ruoyi.common.utils.StringUtils;
 import com.ruoyi.common.utils.uuid.IdUtils;
@@ -43,6 +44,9 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.stream.Collectors;
+
+import static org.apache.commons.lang3.StringUtils.defaultString;
+import static org.apache.commons.lang3.StringUtils.trim;
 
 @Service
 @RequiredArgsConstructor
@@ -71,7 +75,8 @@ public class DistEquityGrantServiceImpl extends ServiceImpl<DistEquityGrantMappe
     public IPage<DistEquityGrant> listPage(DistEquityGrantPageDTO query) {
         assertHeadquartersOperator();
         syncGrantStatuses();
-        Page<DistEquityGrant> page = new Page<>(defaultPageNum(query.getPageNum()), defaultPageSize(query.getPageSize()));
+        Page<DistEquityGrant> page = new Page<>(PageUtils.normalizePageNum(query.getPageNum()),
+            PageUtils.normalizePageSize(query.getPageSize(), 10, 100));
         return page(page, buildGrantQueryWrapper(query));
     }
 
@@ -138,7 +143,8 @@ public class DistEquityGrantServiceImpl extends ServiceImpl<DistEquityGrantMappe
     @Override
     public IPage<DistEquityTargetVO> listTargetPage(DistEquityTargetPageDTO query) {
         assertHeadquartersOperator();
-        Page<DistUser> page = new Page<>(defaultPageNum(query.getPageNum()), defaultPageSize(query.getPageSize()));
+        Page<DistUser> page = new Page<>(PageUtils.normalizePageNum(query.getPageNum()),
+            PageUtils.normalizePageSize(query.getPageSize(), 10, 100));
         LambdaQueryWrapper<DistUser> wrapper = new LambdaQueryWrapper<>();
         wrapper.in(DistUser::getLevel, ELIGIBLE_LEVELS);
         wrapper.and(StringUtils.isNotEmpty(query.getKeyword()), item -> item
@@ -209,13 +215,13 @@ public class DistEquityGrantServiceImpl extends ServiceImpl<DistEquityGrantMappe
         grant.setEffectiveDate(dto.getEffectiveDate());
         grant.setLockMonths(defaultLockMonths(dto.getLockMonths()));
         grant.setUnlockDate(resolveUnlockDate(dto.getEffectiveDate(), defaultLockMonths(dto.getLockMonths())));
-        grant.setPayoutCondition(safeTrim(dto.getPayoutCondition()));
+        grant.setPayoutCondition(trim(dto.getPayoutCondition()));
         grant.setOfficialNotice(OFFICIAL_NOTICE);
         grant.setGrantStatus(resolveGrantStatus(grant.getEffectiveDate(), grant.getUnlockDate()));
         grant.setGrantSubject(GRANT_SUBJECT);
         grant.setGrantedBy(operator);
-        grant.setSupplementaryRemark(safeTrim(dto.getSupplementaryRemark()));
-        grant.setRemark(safeTrim(dto.getRemark()));
+        grant.setSupplementaryRemark(trim(dto.getSupplementaryRemark()));
+        grant.setRemark(trim(dto.getRemark()));
         grant.setUpdateBy(operator);
         if (!updateById(grant)) {
             throw new ServiceException("修改股权期权记录失败");
@@ -302,7 +308,7 @@ public class DistEquityGrantServiceImpl extends ServiceImpl<DistEquityGrantMappe
             vo.setParentName(parent == null ? "-" : resolveDisplayName(parent));
             vo.setStoreId(user.getStoreId());
             DistStore store = storeMap.get(user.getStoreId());
-            vo.setStoreName(store == null ? "-" : safeValue(store.getStoreName()));
+            vo.setStoreName(store == null ? "-" : defaultString(store.getStoreName()));
             vo.setStatus(user.getStatus());
             vo.setJobStatus(user.getJobStatus());
             vo.setProvinceName(user.getProvinceName());
@@ -374,11 +380,11 @@ public class DistEquityGrantServiceImpl extends ServiceImpl<DistEquityGrantMappe
         grant.setTargetName(resolveDisplayName(user));
         grant.setTargetUsername(user.getUsername());
         grant.setTargetPhone(user.getPhone());
-        grant.setProvinceName(safeTrim(user.getProvinceName()));
-        grant.setCityName(safeTrim(user.getCityName()));
-        grant.setDistrictName(safeTrim(user.getDistrictName()));
+        grant.setProvinceName(trim(user.getProvinceName()));
+        grant.setCityName(trim(user.getCityName()));
+        grant.setDistrictName(trim(user.getDistrictName()));
         grant.setStoreId(user.getStoreId());
-        grant.setStoreName(store == null ? null : safeTrim(store.getStoreName()));
+        grant.setStoreName(store == null ? null : trim(store.getStoreName()));
     }
 
     /**
@@ -391,13 +397,13 @@ public class DistEquityGrantServiceImpl extends ServiceImpl<DistEquityGrantMappe
         grant.setEffectiveDate(dto.getEffectiveDate());
         grant.setLockMonths(defaultLockMonths(dto.getLockMonths()));
         grant.setUnlockDate(resolveUnlockDate(dto.getEffectiveDate(), defaultLockMonths(dto.getLockMonths())));
-        grant.setPayoutCondition(safeTrim(dto.getPayoutCondition()));
+        grant.setPayoutCondition(trim(dto.getPayoutCondition()));
         grant.setOfficialNotice(OFFICIAL_NOTICE);
         grant.setGrantStatus(resolveGrantStatus(grant.getEffectiveDate(), grant.getUnlockDate()));
         grant.setGrantSubject(GRANT_SUBJECT);
         grant.setGrantedBy(operator);
-        grant.setSupplementaryRemark(safeTrim(dto.getSupplementaryRemark()));
-        grant.setRemark(safeTrim(dto.getRemark()));
+        grant.setSupplementaryRemark(trim(dto.getSupplementaryRemark()));
+        grant.setRemark(trim(dto.getRemark()));
         grant.setCreateBy(operator);
         grant.setUpdateBy(operator);
     }
@@ -487,14 +493,6 @@ public class DistEquityGrantServiceImpl extends ServiceImpl<DistEquityGrantMappe
         return effectiveDate.plusMonths(lockMonths == null ? 0 : lockMonths);
     }
 
-    private int defaultPageNum(Integer pageNum) {
-        return pageNum == null || pageNum < 1 ? 1 : pageNum;
-    }
-
-    private int defaultPageSize(Integer pageSize) {
-        return pageSize == null || pageSize < 1 ? 10 : pageSize;
-    }
-
     private Integer defaultLockMonths(Integer lockMonths) {
         return lockMonths == null ? 0 : lockMonths;
     }
@@ -532,11 +530,4 @@ public class DistEquityGrantServiceImpl extends ServiceImpl<DistEquityGrantMappe
         return "ID:" + user.getId();
     }
 
-    private String safeTrim(String value) {
-        return value == null ? null : value.trim();
-    }
-
-    private String safeValue(String value) {
-        return value == null ? "" : value;
-    }
 }

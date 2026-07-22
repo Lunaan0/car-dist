@@ -23,6 +23,7 @@ import com.ruoyi.backend.service.IDistChargingOrderSnapshotService;
 import com.ruoyi.backend.service.IDistChargingStationService;
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
 import com.ruoyi.common.exception.ServiceException;
+import com.ruoyi.common.utils.PageUtils;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -50,8 +51,8 @@ public class DistChargingOrderServiceImpl extends ServiceImpl<DistChargingOrderM
 
     @Override
     public IPage<AppChargingOrderHistoryVO> listAppHistory(Long userId, Integer pageNum, Integer pageSize) {
-        int current = pageNum != null && pageNum > 0 ? pageNum : 1;
-        int size = pageSize != null && pageSize > 0 ? pageSize : 10;
+        int current = PageUtils.normalizePageNum(pageNum);
+        int size = PageUtils.normalizePageSize(pageSize, 10, 100);
         Page<AppChargingOrderHistoryVO> page = new Page<>(current, size);
         if (userId == null) {
             return page;

@@ -29,6 +29,8 @@ import java.util.function.Function;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 
+import static org.apache.commons.lang3.StringUtils.isNotBlank;
+
 /**
  * App 贷款订单还款明细聚合服务。
  *
@@ -263,7 +265,7 @@ public class CarOrderServiceImpl extends ServiceImpl<DistOrderMapper, CarOrder> 
         return IntStream.rangeClosed(1, totalPeriods)
             .mapToObj(periodNo -> {
                 CarOrderRepaymentRecord record = recordMap.get(periodNo);
-                String status = record != null && hasText(record.getStatus()) ? record.getStatus() : STATUS_UNPAID;
+                String status = record != null && isNotBlank(record.getStatus()) ? record.getStatus() : STATUS_UNPAID;
                 long discountCents = record != null ? safeLong(record.getDiscountCents()) : 0L;
                 return AppOrderRepaymentDetailVO.ProgressItemVO.builder()
                     .periodNo(periodNo)
@@ -293,7 +295,7 @@ public class CarOrderServiceImpl extends ServiceImpl<DistOrderMapper, CarOrder> 
     }
 
     private String resolveRepaymentStatus(CarOrderInfo info, int remainingPeriods) {
-        if (hasText(info.getRepaymentStatus())) {
+        if (isNotBlank(info.getRepaymentStatus())) {
             return info.getRepaymentStatus();
         }
         return remainingPeriods <= 0 ? "settled" : "repaying";
@@ -307,7 +309,4 @@ public class CarOrderServiceImpl extends ServiceImpl<DistOrderMapper, CarOrder> 
         return value != null ? value : 0;
     }
 
-    private boolean hasText(String value) {
-        return value != null && !value.trim().isEmpty();
-    }
 }

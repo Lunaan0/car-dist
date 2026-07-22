@@ -1,5 +1,7 @@
 package com.ruoyi.extend.config;
 
+import static org.apache.commons.lang3.StringUtils.trimToNull;
+
 import com.ruoyi.common.utils.StringUtils;
 import lombok.Data;
 import org.springframework.boot.context.properties.ConfigurationProperties;
@@ -111,10 +113,6 @@ public class AliyunSmsAuthProperties {
 
     public String resolveCountryCode() {
         return StringUtils.isEmpty(countryCode) ? "86" : countryCode.trim();
-    }
-
-    private String trimToNull(String value) {
-        return StringUtils.isEmpty(value) ? null : value.trim();
     }
 
     private String normalizeEnvScene(String sceneCode) {

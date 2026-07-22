@@ -6,20 +6,28 @@ import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
 import com.ruoyi.backend.entity.domain.DistMaterial;
+import com.ruoyi.backend.entity.domain.CarModel;
 import com.ruoyi.backend.entity.dto.DistMaterialAuditDTO;
 import com.ruoyi.backend.entity.dto.DistMaterialOfflineDTO;
 import com.ruoyi.backend.entity.dto.DistMaterialPageDTO;
 import com.ruoyi.backend.entity.dto.DistMaterialPublishDTO;
+import com.ruoyi.backend.entity.vo.DistMaterialFormOptionsVO;
 import com.ruoyi.backend.enums.CommonPowerStatus;
 import com.ruoyi.backend.enums.MaterialType;
 import com.ruoyi.backend.mapper.DistMaterialMapper;
 import com.ruoyi.backend.service.IDistMaterialService;
+import com.ruoyi.backend.service.ICarModelService;
 import com.ruoyi.extend.service.ObjectStorageService;
 import com.ruoyi.extend.util.JavaCvMediaUtil;
 import com.ruoyi.common.exception.ServiceException;
+import com.ruoyi.common.utils.PageUtils;
 import com.ruoyi.common.utils.SecurityUtils;
 import com.ruoyi.common.utils.StringUtils;
+import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.core.task.TaskExecutor;
 import org.springframework.stereotype.Service;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import java.time.LocalDateTime;
 import java.io.IOException;
@@ -29,24 +37,41 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.Objects;
 import java.util.regex.Pattern;
+import java.util.stream.Collectors;
+import java.util.concurrent.RejectedExecutionException;
+
+import static org.apache.commons.lang3.StringUtils.defaultString;
+import static org.apache.commons.lang3.StringUtils.trim;
 
 @Service
 public class DistMaterialServiceImpl extends ServiceImpl<DistMaterialMapper, DistMaterial> implements IDistMaterialService {
 
-    private final ObjectStorageService objectStorageService;
+    private static final Logger log = LoggerFactory.getLogger(DistMaterialServiceImpl.class);
 
-    public DistMaterialServiceImpl(ObjectStorageService objectStorageService) {
+    private final ObjectStorageService objectStorageService;
+    private final TaskExecutor taskExecutor;
+    private final ICarModelService carModelService;
+
+    public DistMaterialServiceImpl(ObjectStorageService objectStorageService,
+                                   @Qualifier("threadPoolTaskExecutor") TaskExecutor taskExecutor,
+                                   ICarModelService carModelService) {
         this.objectStorageService = objectStorageService;
+        this.taskExecutor = taskExecutor;
+        this.carModelService = carModelService;
     }
 
     private static final Pattern PRICE_PATTERN = Pattern.compile("(\\d+(\\.\\d+)?)\\s*元");
+    private static final List<String> MATERIAL_CATEGORIES = List.of("新品上市", "门店活动");
+    private static final int MAX_FEATURE_TAG_COUNT = 10;
+    private static final int MAX_FEATURE_TAG_LENGTH = 20;
 
     /**
      * 后台素材分页查询，聚焦素材类型、审核状态、上架状态和主题标签等维度。
      */
     @Override
     public IPage<DistMaterial> listPage(DistMaterialPageDTO pageDTO) {
-        Page<DistMaterial> page = new Page<>(defaultPageNum(pageDTO.getPageNum()), defaultPageSize(pageDTO.getPageSize()));
+        Page<DistMaterial> page = new Page<>(PageUtils.normalizePageNum(pageDTO.getPageNum()),
+            PageUtils.normalizePageSize(pageDTO.getPageSize(), 10, 100));
         return page(page, buildAdminQueryWrapper(pageDTO));
     }
 
@@ -67,12 +92,12 @@ public class DistMaterialServiceImpl extends ServiceImpl<DistMaterialMapper, Dis
         fillDefaultFields(material);
         clearSubmittedMediaMetadata(material);
         validateMaterial(material, false);
-        populateMediaMetadata(material);
         checkTitleUnique(material);
         material.setCreateBy(SecurityUtils.getUsername());
         if (!save(material)) {
             throw new ServiceException("新增营销素材失败");
         }
+        submitMediaMetadataTask(material);
     }
 
     /**
@@ -91,12 +116,14 @@ public class DistMaterialServiceImpl extends ServiceImpl<DistMaterialMapper, Dis
         fillDefaultFields(material);
         clearSubmittedMediaMetadata(material);
         validateMaterial(material, false);
-        populateMediaMetadata(material);
         checkTitleUnique(material);
         material.setUpdateBy(SecurityUtils.getUsername());
         if (!updateById(material)) {
             throw new ServiceException("修改营销素材失败");
         }
+        // MyBatis-Plus 默认不会更新 null 值。显式清空旧元数据，避免素材改为文章或替换文件后仍展示上一个文件的尺寸、时长。
+        clearPersistedMediaMetadata(material);
+        submitMediaMetadataTask(material);
     }
 
     /**
@@ -131,7 +158,7 @@ public class DistMaterialServiceImpl extends ServiceImpl<DistMaterialMapper, Dis
             .set(DistMaterial::getAuditStatus, auditDTO.getAuditStatus())
             .set(DistMaterial::getAuditBy, SecurityUtils.getUsername())
             .set(DistMaterial::getAuditTime, LocalDateTime.now())
-            .set(DistMaterial::getAuditRemark, safeTrim(auditDTO.getAuditRemark()))
+            .set(DistMaterial::getAuditRemark, trim(auditDTO.getAuditRemark()))
             .set(DistMaterial::getUpdateBy, SecurityUtils.getUsername())
             .set(DistMaterial::getUpdateTime, LocalDateTime.now());
         // 审核驳回且当前并未上架时，回退到待编辑/待重新提交状态。
@@ -152,6 +179,9 @@ public class DistMaterialServiceImpl extends ServiceImpl<DistMaterialMapper, Dis
         DistMaterial material = requireMaterial(publishDTO.getId());
         validatePublishWindow(publishDTO.getPublishStartTime(), publishDTO.getPublishEndTime());
         validateMaterial(material, true);
+        if (isMediaMaterial(material) && !isMediaMetadataReady(material)) {
+            throw new ServiceException("媒体信息仍在解析或解析失败，暂不能上架");
+        }
         if (!"1".equals(material.getAuditStatus())) {
             throw new ServiceException("素材审核通过后才能上架");
         }
@@ -186,7 +216,7 @@ public class DistMaterialServiceImpl extends ServiceImpl<DistMaterialMapper, Dis
             .set(DistMaterial::getStatus, "1")
             .set(DistMaterial::getOfflineBy, SecurityUtils.getUsername())
             .set(DistMaterial::getOfflineTime, LocalDateTime.now())
-            .set(DistMaterial::getOfflineReason, safeTrim(offlineDTO.getOfflineReason()))
+            .set(DistMaterial::getOfflineReason, trim(offlineDTO.getOfflineReason()))
             .set(DistMaterial::getUpdateBy, SecurityUtils.getUsername())
             .set(DistMaterial::getUpdateTime, LocalDateTime.now());
         if (!update(updateWrapper)) {
@@ -199,7 +229,8 @@ public class DistMaterialServiceImpl extends ServiceImpl<DistMaterialMapper, Dis
      */
     @Override
     public IPage<DistMaterial> listAppPage(DistMaterialPageDTO pageDTO) {
-        Page<DistMaterial> page = new Page<>(defaultPageNum(pageDTO.getPageNum()), defaultPageSize(pageDTO.getPageSize()));
+        Page<DistMaterial> page = new Page<>(PageUtils.normalizePageNum(pageDTO.getPageNum()),
+            PageUtils.normalizePageSize(pageDTO.getPageSize(), 10, 100));
         return page(page, buildAppQueryWrapper(pageDTO));
     }
 
@@ -212,6 +243,18 @@ public class DistMaterialServiceImpl extends ServiceImpl<DistMaterialMapper, Dis
         LambdaQueryWrapper<DistMaterial> queryWrapper = buildAppQueryWrapper(pageDTO);
         queryWrapper.select(DistMaterial::getTopicName, DistMaterial::getFeatureTags);
         return list(queryWrapper);
+    }
+
+    @Override
+    public DistMaterialFormOptionsVO listFormOptions() {
+        List<CarModel> activeModels = carModelService.list(new LambdaQueryWrapper<CarModel>()
+            .select(CarModel::getName)
+            .eq(CarModel::getIsActive, Boolean.TRUE)
+            .orderByAsc(CarModel::getSortOrder)
+            .orderByAsc(CarModel::getId));
+        DistMaterialFormOptionsVO options = new DistMaterialFormOptionsVO();
+        options.setApplicableModels(distinctNonBlank(activeModels.stream().map(CarModel::getName)));
+        return options;
     }
 
     private LambdaQueryWrapper<DistMaterial> buildAppQueryWrapper(DistMaterialPageDTO pageDTO) {
@@ -323,9 +366,6 @@ public class DistMaterialServiceImpl extends ServiceImpl<DistMaterialMapper, Dis
         if (material.getAllowShare() == null) {
             material.setAllowShare(CommonPowerStatus.ENABLED);
         }
-        if (material.getAllowGenerate() == null) {
-            material.setAllowGenerate(CommonPowerStatus.DISABLED);
-        }
         if (StringUtils.isEmpty(material.getAuditStatus())) {
             material.setAuditStatus("0");
         }
@@ -347,43 +387,24 @@ public class DistMaterialServiceImpl extends ServiceImpl<DistMaterialMapper, Dis
     }
 
     private void normalizeMaterial(DistMaterial material) {
-        material.setTitle(safeTrim(material.getTitle()));
-        material.setSubTitle(safeTrim(material.getSubTitle()));
-        material.setCategoryName(safeTrim(material.getCategoryName()));
-        material.setTopicName(safeTrim(material.getTopicName()));
-        material.setFeatureTags(safeTrim(material.getFeatureTags()));
-        material.setApplicableModel(safeTrim(material.getApplicableModel()));
-        material.setCoverUrl(safeTrim(material.getCoverUrl()));
-        material.setContentUrl(safeTrim(material.getContentUrl()));
-        material.setContentText(safeTrim(material.getContentText()));
-        material.setShareTitle(safeTrim(material.getShareTitle()));
-        material.setShareDesc(safeTrim(material.getShareDesc()));
-        material.setShareText(safeTrim(material.getShareText()));
-        material.setPricePolicy(safeTrim(material.getPricePolicy()));
-        material.setComplianceNotice(safeTrim(material.getComplianceNotice()));
-        material.setRemark(safeTrim(material.getRemark()));
+        material.setTitle(trim(material.getTitle()));
+        material.setSubTitle(trim(material.getSubTitle()));
+        material.setCategoryName(trim(material.getCategoryName()));
+        material.setTopicName(trim(material.getTopicName()));
+        material.setFeatureTags(normalizeFeatureTags(material.getFeatureTags()));
+        material.setApplicableModel(trim(material.getApplicableModel()));
+        material.setCoverUrl(trim(material.getCoverUrl()));
+        material.setContentUrl(trim(material.getContentUrl()));
+        material.setContentText(trim(material.getContentText()));
+        material.setShareTitle(trim(material.getShareTitle()));
+        material.setShareDesc(trim(material.getShareDesc()));
+        material.setShareText(trim(material.getShareText()));
+        material.setPricePolicy(trim(material.getPricePolicy()));
+        material.setComplianceNotice(trim(material.getComplianceNotice()));
+        material.setRemark(trim(material.getRemark()));
     }
 
-    /**
-     * 管理端传入的尺寸、时长和文件大小不可信，统一以对象存储中实际媒体文件的解析结果覆盖。
-     * 素材只能引用本系统公开桶的稳定 URL；临时下载文件会在当前保存流程结束前删除。
-     */
-    private void populateMediaMetadata(DistMaterial material) {
-        switch (material.getMaterialType()) {
-            case POSTER -> populatePosterMetadata(material);
-            case VIDEO -> populateVideoMetadata(material);
-            case ARTICLE -> {
-                // 文章不对应独立媒体文件，切换类型时也不能保留上一次海报或视频的元数据。
-                material.setPosterWidth(null);
-                material.setPosterHeight(null);
-                material.setVideoDuration(null);
-                material.setFileSize(null);
-            }
-            default -> throw new ServiceException("素材类型不支持");
-        }
-    }
-
-    /** 前端字段仅为页面回显，保存时必须清空后再从实际文件重新生成。 */
+    /** 前端字段仅为页面回显，保存时必须清空；媒体任务完成后再以实际文件结果回填。 */
     private void clearSubmittedMediaMetadata(DistMaterial material) {
         material.setPosterWidth(null);
         material.setPosterHeight(null);
@@ -391,49 +412,126 @@ public class DistMaterialServiceImpl extends ServiceImpl<DistMaterialMapper, Dis
         material.setFileSize(null);
     }
 
-    private void populatePosterMetadata(DistMaterial material) {
-        Path localFile = objectStorageService.downloadPublicObjectToTemporaryFile(material.getContentUrl());
+    /**
+     * 将对象存储下载和 JavaCV 解码交给共享线程池执行。保存接口只落库并提交任务，
+     * 因此视频体积、网络抖动和 FFmpeg 初始化不会占用用户请求线程。
+     */
+    private void submitMediaMetadataTask(DistMaterial material) {
+        if (!isMediaMaterial(material)) {
+            return;
+        }
+        Long materialId = material.getId();
+        MaterialType materialType = material.getMaterialType();
+        String contentUrl = material.getContentUrl();
         try {
-            JavaCvMediaUtil.ImageSize imageSize = JavaCvMediaUtil.getImageSize(localFile.toString());
-            material.setPosterWidth(imageSize.width());
-            material.setPosterHeight(imageSize.height());
-            material.setVideoDuration(null);
-            material.setFileSize(Files.size(localFile));
-        } catch (IOException exception) {
-            throw new ServiceException("读取海报文件大小失败").setDetailMessage(exception.getMessage());
-        } finally {
-            deleteTemporaryMediaFile(localFile);
+            taskExecutor.execute(() -> processMediaMetadata(materialId, materialType, contentUrl));
+        } catch (RejectedExecutionException exception) {
+            // 保存已成功时不能因线程池饱和把成功结果改成异常；记录日志后可通过重新保存重试。
+            log.error("营销素材媒体解析任务提交失败，素材ID：{}，文件：{}", materialId, contentUrl, exception);
         }
     }
 
-    private void populateVideoMetadata(DistMaterial material) {
-        Path localFile = objectStorageService.downloadPublicObjectToTemporaryFile(material.getContentUrl());
+    private void clearPersistedMediaMetadata(DistMaterial material) {
+        update(new LambdaUpdateWrapper<DistMaterial>()
+            .eq(DistMaterial::getId, material.getId())
+            .set(DistMaterial::getPosterWidth, null)
+            .set(DistMaterial::getPosterHeight, null)
+            .set(DistMaterial::getVideoDuration, null)
+            .set(DistMaterial::getFileSize, null));
+    }
+
+    private void processMediaMetadata(Long materialId, MaterialType materialType, String contentUrl) {
+        Path localFile = null;
         try {
-            long durationMillis = JavaCvMediaUtil.getVideoDurationMillis(localFile.toString());
-            long durationSeconds = Math.max(1L, (durationMillis + 999L) / 1000L);
-            if (durationSeconds > Integer.MAX_VALUE) {
-                throw new ServiceException("视频时长超出可保存范围");
+            localFile = objectStorageService.downloadPublicObjectToTemporaryFile(contentUrl);
+            LambdaUpdateWrapper<DistMaterial> update = new LambdaUpdateWrapper<DistMaterial>()
+                .eq(DistMaterial::getId, materialId)
+                // 编辑后旧任务晚到时不得覆盖新文件的解析结果。
+                .eq(DistMaterial::getContentUrl, contentUrl)
+                .set(DistMaterial::getFileSize, Files.size(localFile));
+            if (materialType == MaterialType.POSTER) {
+                JavaCvMediaUtil.ImageSize size = JavaCvMediaUtil.getImageSize(localFile.toString());
+                update.set(DistMaterial::getPosterWidth, size.width())
+                    .set(DistMaterial::getPosterHeight, size.height())
+                    .set(DistMaterial::getVideoDuration, null);
+            } else if (materialType == MaterialType.VIDEO) {
+                long durationSeconds = Math.max(1L, (JavaCvMediaUtil.getVideoDurationMillis(localFile.toString()) + 999L) / 1000L);
+                if (durationSeconds > Integer.MAX_VALUE) {
+                    throw new ServiceException("视频时长超出可保存范围");
+                }
+                update.set(DistMaterial::getPosterWidth, null)
+                    .set(DistMaterial::getPosterHeight, null)
+                    .set(DistMaterial::getVideoDuration, (int) durationSeconds);
             }
-            material.setPosterWidth(null);
-            material.setPosterHeight(null);
-            material.setVideoDuration((int) durationSeconds);
-            material.setFileSize(Files.size(localFile));
-        } catch (IOException exception) {
-            throw new ServiceException("读取视频文件大小失败").setDetailMessage(exception.getMessage());
+            update(update);
+        } catch (Exception exception) {
+            log.error("营销素材媒体信息解析失败，素材ID：{}，文件：{}", materialId, contentUrl, exception);
         } finally {
-            deleteTemporaryMediaFile(localFile);
+            deleteTemporaryMediaFileQuietly(localFile);
         }
     }
 
-    private void deleteTemporaryMediaFile(Path localFile) {
+    private void deleteTemporaryMediaFileQuietly(Path localFile) {
         if (localFile == null) {
             return;
         }
         try {
             Files.deleteIfExists(localFile);
-        } catch (IOException exception) {
-            throw new ServiceException("清理媒体临时文件失败").setDetailMessage(exception.getMessage());
+        } catch (IOException ignored) {
+            // 清理失败不能覆盖已经得到的媒体解析结果，临时目录会由系统后续回收。
         }
+    }
+
+    private boolean isMediaMaterial(DistMaterial material) {
+        return material.getMaterialType() == MaterialType.POSTER || material.getMaterialType() == MaterialType.VIDEO;
+    }
+
+    private List<String> distinctNonBlank(java.util.stream.Stream<String> values) {
+        return values.map(org.apache.commons.lang3.StringUtils::trim)
+            .filter(StringUtils::isNotEmpty)
+            .distinct()
+            .sorted()
+            .collect(Collectors.toList());
+    }
+
+    /**
+     * 标签在数据库中继续使用英文逗号存储，以兼容现有 App 筛选和历史数据。服务端统一拆分、
+     * 去空白和去重，因此即使调用方绕过管理端直接提交中文逗号、空标签或重复标签，也不会
+     * 形成不可预测的数据。数量和单项长度同时受限，避免任意请求把 varchar(255) 字段写爆。
+     */
+    private String normalizeFeatureTags(String value) {
+        List<String> tags = splitFeatureTags(value);
+        if (tags.size() > MAX_FEATURE_TAG_COUNT) {
+            throw new ServiceException("标签最多添加" + MAX_FEATURE_TAG_COUNT + "个");
+        }
+        for (String tag : tags) {
+            if (tag.length() > MAX_FEATURE_TAG_LENGTH) {
+                throw new ServiceException("单个标签不能超过" + MAX_FEATURE_TAG_LENGTH + "个字符");
+            }
+        }
+        return String.join(",", tags);
+    }
+
+    /**
+     * 同时兼容历史英文逗号和用户粘贴的中文逗号，并按首次出现顺序去重。
+     */
+    private List<String> splitFeatureTags(String value) {
+        if (StringUtils.isEmpty(value)) {
+            return List.of();
+        }
+        return Arrays.stream(value.split("[,，]"))
+            .map(org.apache.commons.lang3.StringUtils::trim)
+            .filter(StringUtils::isNotEmpty)
+            .distinct()
+            .collect(Collectors.toList());
+    }
+
+    private boolean isMediaMetadataReady(DistMaterial material) {
+        if (material.getMaterialType() == MaterialType.POSTER) {
+            return material.getPosterWidth() != null && material.getPosterHeight() != null && material.getFileSize() != null;
+        }
+        return material.getMaterialType() == MaterialType.VIDEO
+            && material.getVideoDuration() != null && material.getFileSize() != null;
     }
 
     /**
@@ -448,6 +546,9 @@ public class DistMaterialServiceImpl extends ServiceImpl<DistMaterialMapper, Dis
         }
         if (material.getSortOrder() != null && material.getSortOrder() < 0) {
             throw new ServiceException("排序值不能小于0");
+        }
+        if (StringUtils.isNotEmpty(material.getCategoryName()) && !MATERIAL_CATEGORIES.contains(material.getCategoryName())) {
+            throw new ServiceException("素材分类仅支持新品上市或门店活动");
         }
         if (material.getFileSize() != null && material.getFileSize() < 0) {
             throw new ServiceException("文件大小不能小于0");
@@ -514,12 +615,12 @@ public class DistMaterialServiceImpl extends ServiceImpl<DistMaterialMapper, Dis
      */
     private boolean hasPriceRisk(DistMaterial material) {
         String mergedText = String.join(" ",
-            safeValue(material.getTitle()),
-            safeValue(material.getSubTitle()),
-            safeValue(material.getContentText()),
-            safeValue(material.getShareTitle()),
-            safeValue(material.getShareDesc()),
-            safeValue(material.getShareText()));
+            defaultString(material.getTitle()),
+            defaultString(material.getSubTitle()),
+            defaultString(material.getContentText()),
+            defaultString(material.getShareTitle()),
+            defaultString(material.getShareDesc()),
+            defaultString(material.getShareText()));
         return mergedText.contains("价格")
             || mergedText.contains("底价")
             || mergedText.contains("优惠")
@@ -536,24 +637,4 @@ public class DistMaterialServiceImpl extends ServiceImpl<DistMaterialMapper, Dis
         return Objects.equals(CommonPowerStatus.ENABLED.getCode(), status == null ? null : status.getCode());
     }
 
-    private int defaultPageNum(Integer pageNum) {
-        return pageNum == null || pageNum < 1 ? 1 : pageNum;
-    }
-
-    private int defaultPageSize(Integer pageSize) {
-        // App 与后台列表都不允许客户端一次请求无界记录数，避免大页查询挤占数据库和应用内存。
-        final int maxPageSize = 100;
-        if (pageSize == null || pageSize < 1) {
-            return 10;
-        }
-        return Math.min(pageSize, maxPageSize);
-    }
-
-    private String safeTrim(String value) {
-        return value == null ? null : value.trim();
-    }
-
-    private String safeValue(String value) {
-        return value == null ? "" : value;
-    }
 }

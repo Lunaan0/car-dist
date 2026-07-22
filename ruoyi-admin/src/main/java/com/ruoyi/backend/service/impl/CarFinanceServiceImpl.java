@@ -1,5 +1,7 @@
 package com.ruoyi.backend.service.impl;
 
+import static org.apache.commons.lang3.StringUtils.trimToNull;
+
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.core.metadata.IPage;
@@ -34,8 +36,8 @@ import com.ruoyi.backend.mapper.DistOrderMapper;
 import com.ruoyi.backend.mapper.DistUserMapper;
 import com.ruoyi.backend.service.ICarFinanceService;
 import com.ruoyi.common.exception.ServiceException;
+import com.ruoyi.common.utils.PageUtils;
 import com.ruoyi.common.utils.SecurityUtils;
-import com.ruoyi.extend.service.ObjectStorageService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.beans.BeanUtils;
 import org.springframework.stereotype.Service;
@@ -74,13 +76,11 @@ public class CarFinanceServiceImpl implements ICarFinanceService {
     private final CarOrderRepaymentRecordMapper repaymentRecordMapper;
     private final CarVariantMapper carVariantMapper;
     private final DistUserMapper distUserMapper;
-    private final ObjectStorageService objectStorageService;
-
     @Override
     public IPage<FinanceCaseVO> listCases(FinanceCaseQueryDTO queryDTO) {
         FinanceCaseQueryDTO query = queryDTO == null ? new FinanceCaseQueryDTO() : queryDTO;
-        int pageNum = query.getPageNum() == null || query.getPageNum() < 1 ? 1 : query.getPageNum();
-        int pageSize = query.getPageSize() == null || query.getPageSize() < 1 ? 10 : Math.min(query.getPageSize(), 50);
+        int pageNum = PageUtils.normalizePageNum(query.getPageNum());
+        int pageSize = PageUtils.normalizePageSize(query.getPageSize(), 10, 50);
         LambdaQueryWrapper<CarFinanceCase> wrapper = new LambdaQueryWrapper<CarFinanceCase>()
             .eq(StringUtils.hasText(query.getStatus()), CarFinanceCase::getStatus, query.getStatus())
             .like(StringUtils.hasText(query.getInstitutionName()), CarFinanceCase::getInstitutionName, query.getInstitutionName());
@@ -455,6 +455,5 @@ public class CarFinanceServiceImpl implements ICarFinanceService {
             throw new ServiceException("金融资料必须通过金融资料上传接口上传");
         }
     }
-    private String trimToNull(String value) { return StringUtils.hasText(value) ? value.trim() : null; }
     private long safeLong(Long value) { return value == null ? 0L : value; }
 }

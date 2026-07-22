@@ -16,6 +16,7 @@ import com.ruoyi.backend.entity.vo.DistUserDashboardVO;
 import com.ruoyi.backend.entity.vo.DistUserManageVO;
 import com.ruoyi.backend.entity.vo.DistUserOptionVO;
 import com.ruoyi.backend.entity.vo.DistUserTreeNodeVO;
+import com.ruoyi.common.exception.ServiceException;
 
 import java.util.List;
 
@@ -25,6 +26,23 @@ import java.util.List;
  * 并在涉及父子关系时同步维护组织闭包表。后台查询还应叠加当前操作人的数据范围限制。</p>
  */
 public interface IDistUserService extends IService<DistUser> {
+
+    /**
+     * 获取 App 当前用户并统一处理失效登录态和已删除用户。
+     *
+     * <p>维修、救援等 App 业务都需要相同校验。放在已有用户服务中复用，避免各业务服务复制
+     * 查询与异常文案，同时保持原接口错误提示不变。</p>
+     */
+    default DistUser getRequiredAppUser(Long distUserId) {
+        if (distUserId == null) {
+            throw new ServiceException("当前登录状态已失效，请重新登录");
+        }
+        DistUser user = getById(distUserId);
+        if (user == null) {
+            throw new ServiceException("当前用户不存在");
+        }
+        return user;
+    }
 
     IPage<DistUserManageVO> listManagePage(DistUserManageQueryDTO query);
 

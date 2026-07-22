@@ -1,5 +1,6 @@
 package com.ruoyi.backend.controller.app;
 
+import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.ruoyi.backend.entity.vo.AppReferralIncomeVO;
 import com.ruoyi.backend.entity.vo.AppReferralManagerVO;
 import com.ruoyi.backend.entity.vo.OwnerReferralRewardRuleVO;
@@ -12,6 +13,7 @@ import io.swagger.v3.oas.annotations.tags.Tag;
 import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 @Tag(name = "AppReferral", description = "App 推广收益接口")
@@ -30,7 +32,7 @@ public class AppReferralController {
         return AjaxResult.success(rewardRule);
     }
 
-    @Operation(summary = "查询推广收益详情", description = "查询当前 App 用户的推广收益、奖励规则、推介记录和分享配置。")
+    @Operation(summary = "查询推广收益详情", description = "查询当前 App 用户的推广收益汇总、身份状态、里程碑进度和奖励规则。")
     @GetMapping("/income")
     public AjaxResult getIncome() {
         Long distUserId = getRequiredDistUserId();
@@ -39,6 +41,19 @@ public class AppReferralController {
             return AjaxResult.error("用户不存在");
         }
         return AjaxResult.success(incomeInfo);
+    }
+
+    @Operation(summary = "分页查询推荐记录", description = "分页查询当前 App 用户自己的推荐购车和推荐门店记录，支持按待转化、已成交阶段及关键词筛选。")
+    @GetMapping("/records")
+    public AjaxResult getRecords(
+            @RequestParam(defaultValue = "1") Integer pageNum,
+            @RequestParam(defaultValue = "20") Integer pageSize,
+            @RequestParam(required = false) String stage,
+            @RequestParam(required = false) String keyword) {
+        Long distUserId = getRequiredDistUserId();
+        IPage<AppReferralIncomeVO.ReferralRecordVO> page = distReferralRewardService.listReferralRecords(
+            distUserId, pageNum, pageSize, stage, keyword);
+        return AjaxResult.success(page);
     }
 
     @Operation(summary = "查询营销主管页面", description = "查询当前 App 用户营销主管页面的动态状态、团队概览和分支奖励。")

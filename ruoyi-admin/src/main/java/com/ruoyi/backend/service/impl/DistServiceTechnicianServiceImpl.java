@@ -1,5 +1,7 @@
 package com.ruoyi.backend.service.impl;
 
+import static org.apache.commons.lang3.StringUtils.trimToNull;
+
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
@@ -137,6 +139,5 @@ public class DistServiceTechnicianServiceImpl extends ServiceImpl<DistServiceTec
     private String normalizeType(String value) { String type = normalizeCode(value); if (!TYPE_MAINTENANCE.equals(type) && !TYPE_RESCUE.equals(type)) throw new ServiceException("服务类型仅支持 MAINTENANCE 或 RESCUE"); return type; }
     private String normalizeAuditStatus(String value) { String status = normalizeCode(value); if (!AUDIT_APPROVED.equals(status) && !AUDIT_REJECTED.equals(status)) throw new ServiceException("审核结果仅支持 APPROVED 或 REJECTED"); return status; }
     private boolean containsType(String types, String expected) { return types != null && java.util.Arrays.asList(types.split(",")).contains(expected); }
-    private String trimToNull(String value) { return StringUtils.isEmpty(value) ? null : value.trim(); }
     private String normalizeCode(String value) { String normalized = trimToNull(value); return normalized == null ? null : normalized.toUpperCase(java.util.Locale.ROOT); }
 }

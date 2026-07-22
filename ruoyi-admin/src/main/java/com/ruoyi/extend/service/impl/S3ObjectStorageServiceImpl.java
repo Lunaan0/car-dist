@@ -148,6 +148,12 @@ public class S3ObjectStorageServiceImpl implements ObjectStorageService {
     }
 
     @Override
+    public String resolvePublicObjectKey(String objectUrl) {
+        ensureServiceEnabled();
+        return resolvePublicObjectLocation(objectUrl).objectKey();
+    }
+
+    @Override
     public Path downloadPublicObjectToTemporaryFile(String objectUrl) {
         ensureServiceEnabled();
         PublicObjectLocation location = resolvePublicObjectLocation(objectUrl);

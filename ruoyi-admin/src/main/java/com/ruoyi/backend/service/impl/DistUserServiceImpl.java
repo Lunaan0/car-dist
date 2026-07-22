@@ -33,6 +33,7 @@ import com.ruoyi.backend.service.IDistOrganizationTreeService;
 import com.ruoyi.backend.service.IDistUserService;
 import com.ruoyi.backend.utils.EnumUtils;
 import com.ruoyi.common.exception.ServiceException;
+import com.ruoyi.common.utils.PageUtils;
 import com.ruoyi.common.utils.SecurityUtils;
 import com.ruoyi.common.utils.StringUtils;
 import lombok.RequiredArgsConstructor;
@@ -75,8 +76,8 @@ public class DistUserServiceImpl extends ServiceImpl<DistUserMapper, DistUser> i
     @Override
     public IPage<DistUserManageVO> listManagePage(DistUserManageQueryDTO query) {
         Page<DistUserManageVO> page = new Page<>(
-            query.getPageNum() != null ? query.getPageNum() : 1,
-            query.getPageSize() != null ? query.getPageSize() : 10
+            PageUtils.normalizePageNum(query.getPageNum()),
+            PageUtils.normalizePageSize(query.getPageSize(), 10, 100)
         );
         List<Long> scopeIds = mergeScopeIds(resolveVisibleUserIds(true), resolveScopeIds(query.getTreeNodeId()));
         if (scopeIds != null && scopeIds.isEmpty()) {
@@ -370,8 +371,8 @@ public class DistUserServiceImpl extends ServiceImpl<DistUserMapper, DistUser> i
     @Override
     public IPage<DistUserChangeLogVO> listChangeLogs(DistUserChangeLogQueryDTO query) {
         Page<DistUserChangeLogVO> page = new Page<>(
-            query.getPageNum() != null ? query.getPageNum() : 1,
-            query.getPageSize() != null ? query.getPageSize() : 10
+            PageUtils.normalizePageNum(query.getPageNum()),
+            PageUtils.normalizePageSize(query.getPageSize(), 10, 100)
         );
         List<Long> scopeIds = mergeScopeIds(resolveVisibleUserIds(true), resolveScopeIds(query.getTreeNodeId()));
         if (scopeIds != null && scopeIds.isEmpty()) {

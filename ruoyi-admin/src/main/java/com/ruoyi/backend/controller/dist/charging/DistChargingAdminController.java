@@ -8,7 +8,6 @@ import com.ruoyi.backend.entity.dto.ChargingStationAdminPageDTO;
 import com.ruoyi.backend.entity.dto.ChargingStationAdminSaveDTO;
 import com.ruoyi.backend.entity.vo.ChargingStationVo;
 import com.ruoyi.backend.entity.vo.PileItemVo;
-import com.ruoyi.backend.enums.BaseEnum;
 import com.ruoyi.backend.enums.ChargeType;
 import com.ruoyi.backend.enums.ChargingInterfaceType;
 import com.ruoyi.backend.enums.ChargingOperatorType;
@@ -16,11 +15,9 @@ import com.ruoyi.backend.enums.CurrentType;
 import com.ruoyi.backend.enums.PileStatus;
 import com.ruoyi.backend.service.IDistChargingPileService;
 import com.ruoyi.backend.service.IDistChargingStationService;
-import com.ruoyi.backend.utils.EnumUtils;
 import com.ruoyi.common.annotation.Log;
 import com.ruoyi.common.core.domain.Result;
 import com.ruoyi.common.enums.BusinessType;
-import com.ruoyi.common.exception.ServiceException;
 import lombok.RequiredArgsConstructor;
 import org.springframework.beans.BeanUtils;
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -32,6 +29,8 @@ import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
+
+import static com.ruoyi.backend.utils.EnumUtils.resolveEnum;
 
 import java.util.List;
 
@@ -122,29 +121,8 @@ public class DistChargingAdminController {
         pile.setChargeType(resolveEnum(ChargeType.class, saveDTO.getChargeType(), "充电类型不合法"));
         pile.setCurrentType(resolveEnum(CurrentType.class, saveDTO.getCurrentType(), "电流类型不合法"));
         pile.setInterfaceType(resolveEnum(ChargingInterfaceType.class, saveDTO.getInterfaceType(), "接口标准不合法"));
-        pile.setStatus(resolvePileStatus(saveDTO.getStatus()));
+        pile.setStatus(resolveEnum(PileStatus.class, saveDTO.getStatus(), "设备状态不合法"));
         return pile;
     }
 
-    private PileStatus resolvePileStatus(Integer status) {
-        if (status == null) {
-            return null;
-        }
-        PileStatus value = PileStatus.getByCode(status);
-        if (value == null) {
-            throw new ServiceException("设备状态不合法");
-        }
-        return value;
-    }
-
-    private <E extends Enum<E> & BaseEnum<Integer>> E resolveEnum(Class<E> enumClass, Integer code, String errorMessage) {
-        if (code == null) {
-            return null;
-        }
-        E value = EnumUtils.getByCode(enumClass, code);
-        if (value == null) {
-            throw new ServiceException(errorMessage);
-        }
-        return value;
-    }
 }

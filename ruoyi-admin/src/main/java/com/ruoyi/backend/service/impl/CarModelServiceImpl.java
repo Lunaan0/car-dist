@@ -1,5 +1,7 @@
 package com.ruoyi.backend.service.impl;
 
+import static org.apache.commons.lang3.StringUtils.trimToNull;
+
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
@@ -22,6 +24,7 @@ import com.ruoyi.backend.service.ICarSalePackageService;
 import com.ruoyi.backend.service.PriceCalculateService;
 import com.ruoyi.backend.utils.EnumUtils;
 import com.ruoyi.common.exception.ServiceException;
+import com.ruoyi.common.utils.PageUtils;
 import com.ruoyi.common.utils.SecurityUtils;
 import lombok.RequiredArgsConstructor;
 import org.springframework.beans.BeanUtils;
@@ -90,8 +93,8 @@ public class CarModelServiceImpl extends ServiceImpl<CarModelMapper, CarModel> i
         if (statusCode!= null) {
             carStatus = EnumUtils.getByCode(CarStatus.class, statusCode);
         }
-        int resolvedPageNum = pageNum == null || pageNum < 1 ? 1 : pageNum;
-        int resolvedPageSize = pageSize == null || pageSize < 1 ? 5 : pageSize;
+        int resolvedPageNum = PageUtils.normalizePageNum(pageNum);
+        int resolvedPageSize = PageUtils.normalizePageSize(pageSize, 5, 100);
         IPage<CarModelVo> result = baseMapper.getList(
             new Page<>(resolvedPageNum, resolvedPageSize), carStatus == null ? null : carStatus.getCode());
 
@@ -111,8 +114,8 @@ public class CarModelServiceImpl extends ServiceImpl<CarModelMapper, CarModel> i
 
     @Override
     public IPage<CarModelAdminVo> listAdminPage(CarModelAdminQueryDTO queryDTO) {
-        int pageNum = queryDTO.getPageNum() != null ? queryDTO.getPageNum() : 1;
-        int pageSize = queryDTO.getPageSize() != null ? queryDTO.getPageSize() : 10;
+        int pageNum = PageUtils.normalizePageNum(queryDTO.getPageNum());
+        int pageSize = PageUtils.normalizePageSize(queryDTO.getPageSize(), 10, 100);
         Page<CarModel> page = new Page<>(pageNum, pageSize);
 
         LambdaQueryWrapper<CarModel> queryWrapper = new LambdaQueryWrapper<>();
@@ -277,13 +280,6 @@ public class CarModelServiceImpl extends ServiceImpl<CarModelMapper, CarModel> i
         carModel.setImagePath(trimToNull(carModel.getImagePath()));
         carModel.setDescription(trimToNull(carModel.getDescription()));
         carModel.setRemark(trimToNull(carModel.getRemark()));
-    }
-
-    private String trimToNull(String value) {
-        if (!StringUtils.hasText(value)) {
-            return null;
-        }
-        return value.trim();
     }
 
     private CarVariantVo toVariantVo(CarVariant variant) {

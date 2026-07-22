@@ -20,6 +20,10 @@ import com.ruoyi.common.utils.StringUtils;
 import com.ruoyi.extend.service.impl.AliyunPhoneAuthService;
 import com.ruoyi.extend.service.impl.AliyunSmsAuthService;
 import com.ruoyi.extend.service.impl.WeChatService;
+import com.ruoyi.extend.service.impl.GaodeMapServiceImpl;
+import com.ruoyi.extend.entity.vo.GaodeIpLocationVo;
+import com.ruoyi.common.utils.ip.IpUtils;
+import jakarta.servlet.http.HttpServletRequest;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.dao.DuplicateKeyException;
@@ -54,6 +58,8 @@ public class AppAuthServiceImpl implements IAppAuthService {
     private final AliyunPhoneAuthService aliyunPhoneAuthService;
     private final AliyunSmsAuthService aliyunSmsAuthService;
     private final AppAuthSmsCodeProperties smsCodeProperties;
+    /** 注册 IP 归属地固定使用高德实现，避免 MapService 的多个实现导致 Spring 无法选择 Bean。 */
+    private final GaodeMapServiceImpl gaodeMapService;
 
     /**
      * App 统一登录入口。
@@ -267,6 +273,12 @@ public class AppAuthServiceImpl implements IAppAuthService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     public AppLoginVo register(AppRegisterDTO dto) {
+        return register(dto, null);
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public AppLoginVo register(AppRegisterDTO dto, HttpServletRequest request) {
         String verifiedPhone = resolveVerifiedPhone(
             SCENE_REGISTER,
             dto.getPhone(),
@@ -296,6 +308,7 @@ public class AppAuthServiceImpl implements IAppAuthService {
         distUser.setLevel(resolveUserLevel(roleType));
         distUser.setStatus(false);
         distUser.setIsStoreEmployee(roleType == DistUserRoleType.SALESMAN || roleType == DistUserRoleType.STORE);
+        applyIpLocation(distUser, request);
 
         if (dto.getReferrerId() != null) {
             DistUser referrer = distUserService.getById(dto.getReferrerId());
@@ -307,6 +320,22 @@ public class AppAuthServiceImpl implements IAppAuthService {
 
         saveWithRetry(distUser);
         return buildLoginVo(distUser);
+    }
+
+    /** IP 归属地仅用于注册初始地域；第三方查询异常不影响注册，区县因 IP 接口不提供而保留为空。 */
+    private void applyIpLocation(DistUser user, HttpServletRequest request) {
+        if (request == null) return;
+        String ip = IpUtils.getIpAddr(request);
+        if (StringUtils.isEmpty(ip) || IpUtils.isUnknown(ip) || IpUtils.internalIp(ip)) return;
+        try {
+            GaodeIpLocationVo location = gaodeMapService.ipLocation(ip);
+            if (location != null) {
+                user.setProvinceName(StringUtils.trim(location.getProvince()));
+                user.setCityName(StringUtils.trim(location.getCity()));
+            }
+        } catch (Exception exception) {
+            log.warn("注册 IP 定位失败，ip={}", ip, exception);
+        }
     }
 
     /**
@@ -355,6 +384,11 @@ public class AppAuthServiceImpl implements IAppAuthService {
     @Override
     public void sendUpdatePhoneSmsCode(String phoneNumber) {
         sendSmsCode(SCENE_UPDATE_PHONE, phoneNumber);
+    }
+
+    @Override
+    public void verifySensitiveOperationSmsCode(String phoneNumber, String smsCode) {
+        verifySmsCode(SCENE_UPDATE_PHONE, phoneNumber, smsCode);
     }
 
     /**

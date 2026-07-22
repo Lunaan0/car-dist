@@ -30,6 +30,9 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 
+import static org.apache.commons.lang3.StringUtils.defaultString;
+import static org.apache.commons.lang3.StringUtils.isNotBlank;
+
 /**
  * App 合同签署编排服务。
  *
@@ -121,10 +124,10 @@ public class DistContractSignRecordServiceImpl extends ServiceImpl<DistContractS
         }
         record.setContractStatus(ContractStatus.SIGNED);
         record.setSignedAt(signedAt);
-        if (!hasText(record.getConfirmSource())) {
+        if (!isNotBlank(record.getConfirmSource())) {
             record.setConfirmSource(CONFIRM_SOURCE_APP_MANUAL);
         }
-        if (!hasText(record.getSignChannel())) {
+        if (!isNotBlank(record.getSignChannel())) {
             record.setSignChannel(SIGN_CHANNEL_MINIAPP);
         }
         updateById(record);
@@ -397,15 +400,7 @@ public class DistContractSignRecordServiceImpl extends ServiceImpl<DistContractS
         return value != null ? value.format(DATE_TIME_FORMATTER) : "";
     }
 
-    private String defaultString(String value) {
-        return value != null ? value : "";
-    }
-
     private String defaultDisplay(String value) {
-        return hasText(value) ? value : "--";
-    }
-
-    private boolean hasText(String value) {
-        return value != null && !value.trim().isEmpty();
+        return isNotBlank(value) ? value : "--";
     }
 }

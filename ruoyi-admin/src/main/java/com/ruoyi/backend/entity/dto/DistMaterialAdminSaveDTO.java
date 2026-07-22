@@ -55,8 +55,6 @@ public class DistMaterialAdminSaveDTO {
 
     private Integer allowShare;
 
-    private Integer allowGenerate;
-
     private String status;
 
     private Integer sortOrder;

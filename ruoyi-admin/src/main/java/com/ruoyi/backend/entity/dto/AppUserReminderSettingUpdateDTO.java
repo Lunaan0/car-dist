@@ -48,4 +48,32 @@ public class AppUserReminderSettingUpdateDTO {
 
     @Schema(description = "微信订阅模板ID列表")
     private List<String> wxTemplateIds;
+
+    @Min(value = 0, message = "订单进度通知开关只能为0或1")
+    @Max(value = 1, message = "订单进度通知开关只能为0或1")
+    private Integer orderProgressNotificationEnabled;
+
+    @Min(value = 0, message = "线索提醒开关只能为0或1")
+    @Max(value = 1, message = "线索提醒开关只能为0或1")
+    private Integer leadReminderEnabled;
+
+    @Min(value = 0, message = "售后提醒开关只能为0或1")
+    @Max(value = 1, message = "售后提醒开关只能为0或1")
+    private Integer afterSaleReminderEnabled;
+
+    @Min(value = 0, message = "佣金结算通知开关只能为0或1")
+    @Max(value = 1, message = "佣金结算通知开关只能为0或1")
+    private Integer commissionSettlementNotificationEnabled;
+
+    @Min(value = 0, message = "业绩更新通知开关只能为0或1")
+    @Max(value = 1, message = "业绩更新通知开关只能为0或1")
+    private Integer performanceUpdateNotificationEnabled;
+
+    @Min(value = 0, message = "系统公告开关只能为0或1")
+    @Max(value = 1, message = "系统公告开关只能为0或1")
+    private Integer systemAnnouncementEnabled;
+
+    @Min(value = 0, message = "权益通知开关只能为0或1")
+    @Max(value = 1, message = "权益通知开关只能为0或1")
+    private Integer benefitNotificationEnabled;
 }

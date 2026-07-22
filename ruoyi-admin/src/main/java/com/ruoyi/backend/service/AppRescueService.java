@@ -1,48 +1,155 @@
 package com.ruoyi.backend.service;
 
+import com.ruoyi.backend.entity.domain.DistRescueOrder;
+import com.ruoyi.backend.entity.domain.DistRescueOrderProgress;
+import com.ruoyi.backend.entity.domain.DistRescueService;
+import com.ruoyi.backend.entity.domain.DistUser;
 import com.ruoyi.backend.entity.dto.RescueOrderCreateDTO;
 import com.ruoyi.backend.entity.vo.AppRescueVO;
+import com.ruoyi.backend.entity.vo.ServiceOrderReviewVO;
+import lombok.RequiredArgsConstructor;
+import org.springframework.stereotype.Service;
 
 import java.util.List;
+import java.util.stream.Collectors;
+
+import static com.ruoyi.backend.utils.AppIdentityProfileSupport.resolveContactName;
+import static com.ruoyi.backend.utils.AppIdentityProfileSupport.resolveContactPhone;
 
 /**
  * App 道路救援服务。
- * 对外只暴露裁剪后的 VO，避免 controller 直接处理实体或展示逻辑。
+ *
+ * <p>该 facade 只有一个实现和一个 Controller 调用方，直接作为 Spring Service 使用，避免无扩展价值的
+ * 接口与 Impl 双层。对外仍只返回裁剪后的 VO，Controller 与前端契约均保持不变。</p>
  */
-public interface AppRescueService {
+@Service
+@RequiredArgsConstructor
+public class AppRescueService {
 
-    /**
-     * 查询 App 可下单的道路救援服务项目。
-     *
-     * @return 启用服务的原始起步价、单价和描述
-     */
-    List<AppRescueVO.ServiceItemVO> listServices();
+    private final IDistUserService distUserService;
+    private final IDistRescueServiceService distRescueServiceService;
+    private final IDistRescueOrderService distRescueOrderService;
+    private final IDistRescueOrderProgressService distRescueOrderProgressService;
 
-    /**
-     * 以当前 App 用户身份创建道路救援订单。
-     *
-     * <p>联系人信息可以不传，服务层会使用当前用户资料兜底；故障描述与定位信息按下单 DTO 原样传递。</p>
-     *
-     * @param distUserId 当前登录用户主键
-     * @param dto 救援下单内容
-     * @return 已创建订单的原始状态与金额
-     */
-    AppRescueVO.OrderCreateVO createOrder(Long distUserId, RescueOrderCreateDTO dto);
+    public List<AppRescueVO.ServiceItemVO> listServices() {
+        return distRescueServiceService.listAll(null, "0").stream()
+            .map(this::buildServiceItem)
+            .collect(Collectors.toList());
+    }
 
-    /**
-     * 查询当前用户自己的救援订单。
-     *
-     * @param distUserId 当前登录用户主键
-     * @return 救援订单列表
-     */
-    List<AppRescueVO.OrderListItemVO> listOrders(Long distUserId);
+    public AppRescueVO.OrderCreateVO createOrder(Long distUserId, RescueOrderCreateDTO dto) {
+        DistUser currentUser = distUserService.getRequiredAppUser(distUserId);
+        DistRescueOrder order = distRescueOrderService.createAppOrder(
+            currentUser.getId(),
+            resolveContactName(currentUser, dto.getContactName()),
+            resolveContactPhone(currentUser, dto.getContactPhone()),
+            dto.getServiceId(),
+            dto.getFaultDesc(),
+            dto.getLongitude(),
+            dto.getLatitude(),
+            dto.getFullAddress()
+        );
+        return buildOrderCreate(order);
+    }
 
-    /**
-     * 查询当前用户有权访问的救援订单及进度记录。
-     *
-     * @param distUserId 当前登录用户主键
-     * @param orderId 救援订单主键
-     * @return 订单详情及进度明细
-     */
-    AppRescueVO.OrderDetailVO getOrderDetail(Long distUserId, Long orderId);
+    public List<AppRescueVO.OrderListItemVO> listOrders(Long distUserId) {
+        distUserService.getRequiredAppUser(distUserId);
+        return distRescueOrderService.listAppOrders(distUserId).stream()
+            .map(this::buildOrderListItem)
+            .collect(Collectors.toList());
+    }
+
+    public AppRescueVO.OrderDetailVO getOrderDetail(Long distUserId, Long orderId) {
+        distUserService.getRequiredAppUser(distUserId);
+        DistRescueOrder order = distRescueOrderService.getAppOrderDetail(distUserId, orderId);
+        List<DistRescueOrderProgress> progressList = distRescueOrderProgressService.listByOrderId(order.getId());
+        return buildOrderDetail(order, progressList);
+    }
+
+    private AppRescueVO.ServiceItemVO buildServiceItem(DistRescueService service) {
+        return AppRescueVO.ServiceItemVO.builder()
+            .id(service.getId())
+            .serviceName(service.getServiceName())
+            .serviceDesc(service.getServiceDesc())
+            .icon(service.getIcon())
+            .startPrice(service.getStartPrice())
+            .unitPrice(service.getUnitPrice())
+            .build();
+    }
+
+    private AppRescueVO.OrderCreateVO buildOrderCreate(DistRescueOrder order) {
+        return AppRescueVO.OrderCreateVO.builder()
+            .id(order.getId())
+            .orderNo(order.getOrderNo())
+            .serviceId(order.getServiceId())
+            .serviceName(order.getServiceName())
+            .fullAddress(order.getFullAddress())
+            .estimatedArrivalMin(order.getEstimatedArrivalMin())
+            .totalAmount(order.getTotalAmount())
+            .orderStatus(order.getOrderStatus())
+            .build();
+    }
+
+    private AppRescueVO.OrderListItemVO buildOrderListItem(DistRescueOrder order) {
+        return AppRescueVO.OrderListItemVO.builder()
+            .id(order.getId())
+            .orderNo(order.getOrderNo())
+            .serviceId(order.getServiceId())
+            .serviceName(order.getServiceName())
+            .faultDesc(order.getFaultDesc())
+            .fullAddress(order.getFullAddress())
+            .createTime(order.getCreateTime())
+            .estimatedArrivalMin(order.getEstimatedArrivalMin())
+            .totalAmount(order.getTotalAmount())
+            .orderStatus(order.getOrderStatus())
+            .reviewed("1".equals(order.getReviewed()))
+            .review(buildReview(order))
+            .build();
+    }
+
+    private AppRescueVO.OrderDetailVO buildOrderDetail(DistRescueOrder order,
+                                                        List<DistRescueOrderProgress> progressList) {
+        return AppRescueVO.OrderDetailVO.builder()
+            .id(order.getId())
+            .orderNo(order.getOrderNo())
+            .serviceId(order.getServiceId())
+            .serviceName(order.getServiceName())
+            .faultDesc(order.getFaultDesc())
+            .longitude(order.getLongitude())
+            .latitude(order.getLatitude())
+            .fullAddress(order.getFullAddress())
+            .contactName(order.getContactName())
+            .contactPhone(order.getContactPhone())
+            .technicianId(order.getTechnicianId())
+            .distance(order.getDistance())
+            .estimatedArrivalMin(order.getEstimatedArrivalMin())
+            .totalAmount(order.getTotalAmount())
+            .orderStatus(order.getOrderStatus())
+            .cancelReason(order.getCancelReason())
+            .finishTime(order.getFinishTime())
+            .progressList(progressList.stream().map(this::buildProgressItem).collect(Collectors.toList()))
+            .reviewed("1".equals(order.getReviewed()))
+            .review(buildReview(order))
+            .build();
+    }
+
+    private AppRescueVO.ProgressVO buildProgressItem(DistRescueOrderProgress progress) {
+        return AppRescueVO.ProgressVO.builder()
+            .progressStatus(progress.getProgressStatus())
+            .progressDesc(progress.getProgressDesc())
+            .operatorName(progress.getOperatorName())
+            .createTime(progress.getCreateTime())
+            .build();
+    }
+
+    private ServiceOrderReviewVO buildReview(DistRescueOrder order) {
+        return ServiceOrderReviewVO.fromOrder(
+            AppServiceOrderReviewService.RESCUE,
+            order.getId(),
+            order.getReviewed(),
+            order.getReviewDeleted(),
+            order.getReviewScore(),
+            order.getReviewContent(),
+            order.getReviewTime());
+    }
 }
