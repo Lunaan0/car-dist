@@ -157,18 +157,29 @@ public class S3ObjectStorageServiceImpl implements ObjectStorageService {
     public Path downloadPublicObjectToTemporaryFile(String objectUrl) {
         ensureServiceEnabled();
         PublicObjectLocation location = resolvePublicObjectLocation(objectUrl);
-        HeadObjectResponse object = requireObjectExists(location.bucket(), location.objectKey());
+        return downloadObjectToTemporaryFile(location.bucket(), location.objectKey());
+    }
+
+    @Override
+    public Path downloadPublicObjectToTemporaryFileByKey(String objectKey) {
+        ensureServiceEnabled();
+        String normalizedObjectKey = normalizeObjectKey(objectKey);
+        ensureObjectKeyNotBlank(normalizedObjectKey);
+        return downloadObjectToTemporaryFile(resolveBucket(ObjectStorageAccessPolicy.PUBLIC), normalizedObjectKey);
+    }
+
+    private Path downloadObjectToTemporaryFile(String bucket, String objectKey) {
+        HeadObjectResponse object = requireObjectExists(bucket, objectKey);
         if (object.contentLength() == null || object.contentLength() <= 0
                 || object.contentLength() > properties.getMaxFileSizeBytes()) {
             throw new ServiceException("媒体文件大小不符合对象存储限制");
         }
-        String extension = FilenameUtils.getExtension(location.objectKey());
+        String extension = FilenameUtils.getExtension(objectKey);
         String suffix = StringUtils.isBlank(extension) ? ".media" : "." + extension;
         Path temporaryFile = null;
         try {
             temporaryFile = Files.createTempFile("ruoyi-material-", suffix);
-            GetObjectRequest request = GetObjectRequest.builder()
-                    .bucket(location.bucket()).key(location.objectKey()).build();
+            GetObjectRequest request = GetObjectRequest.builder().bucket(bucket).key(objectKey).build();
             // RustFS 在当前环境下与 SDK 的 toFile 响应转换器不兼容；改用响应流复制，
             // 既避免该转换器的反序列化错误，也能在 finally/调用方统一处理临时文件生命周期。
             try (ResponseInputStream<GetObjectResponse> inputStream = getS3Client().getObject(
@@ -580,10 +591,15 @@ public class S3ObjectStorageServiceImpl implements ObjectStorageService {
             throw new ServiceException("公开媒体地址不能为空");
         }
         String publicUrlPrefix = resolvePublicUrlPrefix() + "/";
-        if (!objectUrl.startsWith(publicUrlPrefix)) {
+        String legacyPublicUrlPrefix = trimTrailingSlash(properties.getEndpoint()) + "/"
+                + properties.getPublicBucket().trim() + "/";
+        String matchedPrefix = objectUrl.startsWith(publicUrlPrefix) ? publicUrlPrefix
+                : objectUrl.startsWith(legacyPublicUrlPrefix) ? legacyPublicUrlPrefix : null;
+        if (matchedPrefix == null) {
             throw new ServiceException("对象地址不属于当前公开文件桶");
         }
-        String objectKey = objectUrl.substring(publicUrlPrefix.length());
+        // 升级前已保存的 localhost:9000 地址仍可被日志提交接口识别，避免历史附件被配置切换阻断。
+        String objectKey = objectUrl.substring(matchedPrefix.length());
         int queryIndex = objectKey.indexOf('?');
         if (queryIndex >= 0) {
             objectKey = objectKey.substring(0, queryIndex);

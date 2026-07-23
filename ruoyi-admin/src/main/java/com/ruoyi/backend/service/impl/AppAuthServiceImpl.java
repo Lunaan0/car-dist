@@ -30,6 +30,7 @@ import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.util.List;
 import java.util.Random;
 import java.util.concurrent.TimeUnit;
 import java.util.regex.Pattern;
@@ -128,17 +129,21 @@ public class AppAuthServiceImpl implements IAppAuthService {
         public AppLoginVo login(AppLoginDTO dto) {
             String phone = normalizeRequiredPhone(resolvePhoneLoginAccount(dto));
             String password = normalizeRequiredText(dto.getPassword(), "密码不能为空");
-            DistUser distUser = distUserService.getOne(
+            List<DistUser> matchedUsers = distUserService.list(
                 new LambdaQueryWrapper<DistUser>()
                     .eq(DistUser::getPhone, phone)
                     // 普通车主和组织员工可能使用同一手机号；密码入口只服务业务员和门店，
                     // 必须在查询阶段先排除车主记录，不能在取到任意一条记录后再碰运气校验密码。
-                    .in(DistUser::getRoleType, DistUserRoleType.SALESMAN, DistUserRoleType.STORE),
-                false
+                    .in(DistUser::getRoleType, DistUserRoleType.SALESMAN, DistUserRoleType.STORE)
             );
-            if (distUser == null) {
+            if (matchedUsers == null || matchedUsers.isEmpty()) {
                 throw new ServiceException("该手机号未注册业务员或门店账号");
             }
+            // 组织账号手机号重复时不能依赖数据库的返回顺序选择账号，否则同一手机号可能签发到错误门店。
+            if (matchedUsers.size() > 1) {
+                throw new ServiceException("该手机号存在多个组织账号，请联系管理员处理");
+            }
+            DistUser distUser = matchedUsers.get(0);
             if (!matchesDistUserPassword(password, distUser.getPassword())) {
                 throw new ServiceException("手机号或密码错误");
             }

@@ -3,6 +3,8 @@ package com.ruoyi.backend.controller.app.store;
 import com.ruoyi.backend.entity.dto.SalesmanOrderQueryDTO;
 import com.ruoyi.backend.entity.dto.StoreAccessoryOrderAssignDTO;
 import com.ruoyi.backend.service.SalesmanOrderService;
+import com.ruoyi.backend.entity.dto.StoreServiceOrderQueryDTO;
+import com.ruoyi.backend.service.StoreOrderCenterService;
 import com.ruoyi.common.core.domain.AjaxResult;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -25,6 +27,7 @@ import static com.ruoyi.backend.utils.AppSecurityUtils.getRequiredDistUserId;
 public class StoreOrderController {
 
     private final SalesmanOrderService salesmanOrderService;
+    private final StoreOrderCenterService storeOrderCenterService;
 
     @Operation(summary = "查询本门店购车订单", description = "仅门店账号可查询当前绑定门店的全部购车订单。")
     @GetMapping("/cars")
@@ -56,5 +59,23 @@ public class StoreOrderController {
                                             @Valid @RequestBody StoreAccessoryOrderAssignDTO assignDTO) {
         salesmanOrderService.assignUnassignedAccessoryOrderForStore(getRequiredDistUserId(), orderId, assignDTO);
         return AjaxResult.success();
+    }
+
+    @Operation(summary = "查询本门店售后工单", description = "仅返回关联到当前门店购车订单的售后工单，支持分页、关键词和工单状态筛选。")
+    @GetMapping("/after-sales")
+    public AjaxResult listAfterSaleCases(@Valid StoreServiceOrderQueryDTO queryDTO) {
+        return AjaxResult.success(storeOrderCenterService.listAfterSaleCases(getRequiredDistUserId(), queryDTO));
+    }
+
+    @Operation(summary = "查询本门店上门服务订单", description = "仅返回已指派给当前门店技师的上门服务订单，未派单订单不会跨门店暴露。")
+    @GetMapping("/maintenance")
+    public AjaxResult listMaintenanceOrders(@Valid StoreServiceOrderQueryDTO queryDTO) {
+        return AjaxResult.success(storeOrderCenterService.listMaintenanceOrders(getRequiredDistUserId(), queryDTO));
+    }
+
+    @Operation(summary = "查询本门店救援工单", description = "仅返回已指派给当前门店技师的救援工单，支持分页、关键词和工单状态筛选。")
+    @GetMapping("/rescue")
+    public AjaxResult listRescueOrders(@Valid StoreServiceOrderQueryDTO queryDTO) {
+        return AjaxResult.success(storeOrderCenterService.listRescueOrders(getRequiredDistUserId(), queryDTO));
     }
 }

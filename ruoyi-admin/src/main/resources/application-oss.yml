@@ -6,10 +6,13 @@ object-storage:
     secret-key: ${RUSTFS_SECRET_KEY:Fdy1025}
     region: ${RUSTFS_REGION:us-east-1}
     path-style-access-enabled: true
-    auto-create-bucket: ${RUSTFS_AUTO_CREATE_BUCKET:false}
+    # 本地或新部署环境首次上传时自动创建公开文件桶；生产环境可通过环境变量显式设为 false，交由运维预创建并配置 Bucket Policy。
+    auto-create-bucket: ${RUSTFS_AUTO_CREATE_BUCKET:true}
     public-bucket: ${RUSTFS_PUBLIC_BUCKET:ruoyi-files}
     private-bucket: ${RUSTFS_PRIVATE_BUCKET:ruoyi-private}
-    public-url-prefix: ${RUSTFS_PUBLIC_URL_PREFIX:}
+    # 客户端经 8080 业务服务读取公共文件，避免小程序直接访问仅供后端使用的 OSS 9000 端口。
+    # 生产环境请通过 RUSTFS_PUBLIC_URL_PREFIX 配置成实际的业务域名，例如 https://api.example.com/app/storage/public。
+    public-url-prefix: ${RUSTFS_PUBLIC_URL_PREFIX:http://localhost:8080/app/storage/public}
     presign-get-expire-seconds: ${RUSTFS_PRESIGN_GET_EXPIRE_SECONDS:300}
     presign-put-expire-seconds: ${RUSTFS_PRESIGN_PUT_EXPIRE_SECONDS:600}
     max-file-size-bytes: ${RUSTFS_MAX_FILE_SIZE_BYTES:104857600}

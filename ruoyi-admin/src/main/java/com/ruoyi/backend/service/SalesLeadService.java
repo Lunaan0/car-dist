@@ -362,14 +362,16 @@ public class SalesLeadService {
     }
 
     /**
-     * 上传跟进图片到当前业务员专属目录。日志提交时仍会复验 URL 对应的对象键，
-     * 因此业务员不能把他人的文件地址或任意外部 URL 绑定到自己的客户线索上。
+     * 上传跟进图片到当前业务员专属目录，并返回 ObjectKey。
+     *
+     * <p>业务日志必须持久化 ObjectKey，不能保存会过期的预签名访问地址。客户端仅在当次预览时
+     * 根据 ObjectKey 获取临时读取地址；提交日志时服务端仍会复验对象键的业务员目录归属。</p>
      */
     public String uploadFollowAttachment(Long salesmanId, org.springframework.web.multipart.MultipartFile file) {
         ensureSalesmanStore(salesmanId);
         ObjectStorageUploadVo upload = objectStorageService.upload(file,
             FOLLOW_ATTACHMENT_FOLDER + "/" + salesmanId, ObjectStorageAccessPolicy.PUBLIC);
-        return upload.getAccessUrl();
+        return upload.getObjectKey();
     }
 
     /**
@@ -387,7 +389,7 @@ public class SalesLeadService {
             throw new ServiceException("实际跟进时间不能晚于当前时间");
         }
         validateNextPlan(createDTO.getNextPlannedAt(), createDTO.getNextPlanContent(), followedAt);
-        String attachmentUrls = normalizeFollowAttachmentUrls(salesmanId, createDTO.getAttachmentUrls());
+        String attachmentObjectKeys = normalizeFollowAttachmentObjectKeys(salesmanId, createDTO.getAttachmentUrls());
         if (leadMapper.update(null, new LambdaUpdateWrapper<DistSalesLead>()
             .eq(DistSalesLead::getId, leadId)
             .eq(DistSalesLead::getStoreId, lead.getStoreId())
@@ -404,7 +406,7 @@ public class SalesLeadService {
         log.setFollowMethod(createDTO.getFollowMethod());
         log.setFollowContent(trim(createDTO.getFollowContent()));
         log.setFollowResult(trimToNull(createDTO.getFollowResult()));
-        log.setAttachmentUrls(attachmentUrls);
+        log.setAttachmentUrls(attachmentObjectKeys);
         log.setFollowedAt(followedAt);
         followLogMapper.insert(log);
         if (createDTO.getNextPlannedAt() != null) {
@@ -482,7 +484,7 @@ public class SalesLeadService {
         log.setFollowMethod(plan.getFollowMethod());
         log.setFollowContent(trim(executeDTO.getFollowContent()));
         log.setFollowResult(trimToNull(executeDTO.getFollowResult()));
-        log.setAttachmentUrls(trimToNull(executeDTO.getAttachmentUrls()));
+        log.setAttachmentUrls(normalizeFollowAttachmentObjectKeys(salesmanId, executeDTO.getAttachmentUrls()));
         log.setFollowedAt(followedAt);
         followLogMapper.insert(log);
         if (executeDTO.getNextPlannedAt() != null || StringUtils.hasText(executeDTO.getNextPlanContent())) {
@@ -731,31 +733,39 @@ public class SalesLeadService {
         }
     }
 
-    private String normalizeFollowAttachmentUrls(Long salesmanId, String rawUrls) {
+    /**
+     * 将附件输入规范化为逗号分隔的 ObjectKey 后再写入日志表。
+     *
+     * <p>新客户端直接提交 ObjectKey；为兼容已经发布的客户端，仍接受旧的公开地址或预签名地址，
+     * 但只从中解析对象键，绝不把地址本身持久化。这样历史客户端升级前也不会继续写入会过期的 URL。</p>
+     */
+    private String normalizeFollowAttachmentObjectKeys(Long salesmanId, String rawUrls) {
         String value = trimToNull(rawUrls);
         if (value == null) {
             return null;
         }
         String prefix = FOLLOW_ATTACHMENT_FOLDER + "/" + salesmanId + "/";
-        LinkedHashSet<String> urls = new LinkedHashSet<>();
-        for (String url : Arrays.asList(value.split(","))) {
-            String normalized = trimToNull(url);
+        LinkedHashSet<String> objectKeys = new LinkedHashSet<>();
+        for (String attachment : Arrays.asList(value.split(","))) {
+            String normalized = trimToNull(attachment);
             if (normalized == null) {
                 continue;
             }
-            String objectKey = objectStorageService.resolvePublicObjectKey(normalized);
+            String objectKey = normalized.startsWith(prefix)
+                ? normalized
+                : objectStorageService.resolvePublicObjectKey(normalized);
             if (!objectKey.startsWith(prefix)) {
                 throw new ServiceException("附件不属于当前业务员，不能关联到线索记录");
             }
-            urls.add(normalized);
+            objectKeys.add(objectKey);
         }
-        if (urls.isEmpty()) {
+        if (objectKeys.isEmpty()) {
             return null;
         }
-        if (urls.size() > 3) {
+        if (objectKeys.size() > 3) {
             throw new ServiceException("单次跟进最多上传3个附件");
         }
-        return String.join(",", urls);
+        return String.join(",", objectKeys);
     }
 
     private String trim(String value) {

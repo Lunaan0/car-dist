@@ -14,7 +14,8 @@ public class SalesLeadPlanExecuteDTO {
     private String followContent;
     @Size(max = 500, message = "跟进结果不能超过500个字符")
     private String followResult;
-    @Size(max = 2000, message = "附件地址不能超过2000个字符")
+    /** 仅保存经当前业务员目录校验的 ObjectKey，不能保存会过期的访问地址。 */
+    @Size(max = 2000, message = "附件对象键不能超过2000个字符")
     private String attachmentUrls;
     private LocalDateTime followedAt;
     private LocalDateTime nextPlannedAt;

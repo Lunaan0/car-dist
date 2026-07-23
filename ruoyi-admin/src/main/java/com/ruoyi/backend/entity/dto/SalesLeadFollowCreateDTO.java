@@ -27,8 +27,8 @@ public class SalesLeadFollowCreateDTO {
     @Size(max = 500, message = "跟进结果不能超过500个字符")
     private String followResult;
 
-    /** 仅允许保存由当前业务员附件接口上传并经服务端归属校验的公开对象地址。 */
-    @Size(max = 2000, message = "附件地址不能超过2000个字符")
+    /** 仅允许保存由当前业务员附件接口上传并经服务端归属校验的 ObjectKey，多个以逗号分隔。 */
+    @Size(max = 2000, message = "附件对象键不能超过2000个字符")
     private String attachmentUrls;
 
     /** 不传时以服务端当前时间作为实际跟进时间。 */

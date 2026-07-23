@@ -19,6 +19,7 @@ public class DistSalesLeadFollowLog extends BaseEntity {
     @TableId(value = "id", type = IdType.AUTO)
     private Long id;
     private Long leadId;
+    /** 直接记录实际跟进时为空；执行既有跟进计划时保存对应计划 ID。 */
     private Long planId;
     private Long storeId;
     private Long salesmanId;

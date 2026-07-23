@@ -27,6 +27,12 @@ public interface ObjectStorageService {
      */
     Path downloadPublicObjectToTemporaryFile(String objectUrl);
 
+    /**
+     * 按公共桶对象键下载文件。公开读取接口使用该方法，避免先拼接 OSS 内网地址再反解，
+     * 从而允许业务服务通过自身域名向客户端代理返回公共文件。
+     */
+    Path downloadPublicObjectToTemporaryFileByKey(String objectKey);
+
     ObjectStoragePresignUploadVo createPresignedPutUrl(ObjectStoragePresignUploadRequest request);
 
     ObjectStorageUploadVo confirmUpload(String bucket, String objectKey, long expectedSize, String expectedContentType);

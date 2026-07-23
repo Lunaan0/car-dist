@@ -19,14 +19,23 @@ import lombok.RequiredArgsConstructor;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.MediaType;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.validation.annotation.Validated;
+import org.springframework.web.servlet.mvc.method.annotation.StreamingResponseBody;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.multipart.MultipartFile;
+
+import java.io.IOException;
+import java.io.InputStream;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import jakarta.servlet.http.HttpServletRequest;
 
 /**
  * 对象存储接口。
@@ -41,6 +50,7 @@ import org.springframework.web.multipart.MultipartFile;
 public class AppRustfsController {
 
     private static final Logger log = LoggerFactory.getLogger(AppRustfsController.class);
+    private static final String PUBLIC_OBJECT_PATH = "/app/storage/public/";
 
     private final ObjectStorageService objectStorageService;
     private final ObjectStorageDirectUploadService directUploadService;
@@ -87,6 +97,52 @@ public class AppRustfsController {
         } catch (Exception exception) {
             log.error("App 文件上传失败", exception);
             return AjaxResult.error(exception.getMessage());
+        }
+    }
+
+    /**
+     * 通过业务服务的 8080 端口返回公共 OSS 文件。OSS 仍仅作为后端的 S3 存储端，
+     * 小程序无需也不应直接访问本机 9000 端口；对象键会经过存储层标准化和存在性校验。
+     */
+    @GetMapping("/app/storage/public/**")
+    @Operation(summary = "读取公共对象存储文件", description = "经业务服务代理读取公共桶文件，避免客户端直接访问 OSS 服务端口")
+    public ResponseEntity<StreamingResponseBody> getPublicObject(HttpServletRequest request) {
+        String requestPath = request.getRequestURI().substring(request.getContextPath().length());
+        if (!requestPath.startsWith(PUBLIC_OBJECT_PATH) || requestPath.length() == PUBLIC_OBJECT_PATH.length()) {
+            throw new ServiceException("对象键不能为空");
+        }
+        String objectKey = requestPath.substring(PUBLIC_OBJECT_PATH.length());
+        Path temporaryFile = objectStorageService.downloadPublicObjectToTemporaryFileByKey(objectKey);
+        try {
+            MediaType mediaType = MediaType.APPLICATION_OCTET_STREAM;
+            try {
+                String detectedType = Files.probeContentType(temporaryFile);
+                if (detectedType != null) {
+                    mediaType = MediaType.parseMediaType(detectedType);
+                }
+            } catch (IOException ignored) {
+                // 无法从临时文件推断 MIME 时使用二进制响应，避免读取失败影响已成功上传的对象。
+            }
+            return ResponseEntity.ok()
+                    .header(HttpHeaders.CACHE_CONTROL, "public, max-age=86400")
+                    .contentType(mediaType)
+                    .contentLength(Files.size(temporaryFile))
+                    .body(outputStream -> {
+                        try (InputStream inputStream = Files.newInputStream(temporaryFile)) {
+                            inputStream.transferTo(outputStream);
+                        } finally {
+                            Files.deleteIfExists(temporaryFile);
+                        }
+                    });
+        } catch (IOException exception) {
+            throw new ServiceException("读取对象存储文件失败").setDetailMessage(exception.getMessage());
+        } catch (RuntimeException exception) {
+            try {
+                Files.deleteIfExists(temporaryFile);
+            } catch (IOException deleteException) {
+                log.warn("删除对象存储临时文件失败: {}", temporaryFile, deleteException);
+            }
+            throw exception;
         }
     }
 

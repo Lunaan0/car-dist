@@ -118,6 +118,30 @@ public class AppTokenService {
         return true;
     }
 
+    /**
+     * 统计指定用户中仍持有有效 App 会话的数量。
+     *
+     * <p>用户 Token 索引和 Token 快照必须同时存在才计为在线，避免把已注销或已被新设备
+     * 替换的旧会话纳入统计。该方法只接受服务端已完成门店范围校验后的用户 ID 集合。</p>
+     */
+    public int countOnlineUsers(Collection<Long> distUserIds) {
+        if (distUserIds == null || distUserIds.isEmpty()) {
+            return 0;
+        }
+        int onlineCount = 0;
+        for (Long distUserId : distUserIds) {
+            String token = getActiveUserToken(distUserId);
+            if (StringUtils.isEmpty(token)) {
+                continue;
+            }
+            AppLoginUser loginUser = redisCache.getCacheObject(getTokenKey(token));
+            if (loginUser != null && StringUtils.equals(token, loginUser.getToken())) {
+                onlineCount++;
+            }
+        }
+        return onlineCount;
+    }
+
     private String getTokenKey(String token) {
         return CacheConstants.APP_LOGIN_TOKEN_KEY + token;
     }

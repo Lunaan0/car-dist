@@ -79,10 +79,12 @@ public class SalesLeadController {
         return AjaxResult.success(salesLeadService.createForSalesman(getRequiredDistUserId(), createDTO));
     }
 
-    @Operation(summary = "上传线索跟进附件", description = "仅允许已登录业务员上传图片附件；文件会写入当前业务员专属目录，后续提交跟进日志时服务端会再次校验归属。")
+    @Operation(summary = "上传线索跟进附件", description = "仅允许已登录业务员上传图片附件；文件会写入当前业务员专属目录并返回 ObjectKey，后续提交跟进日志时服务端会再次校验归属。")
     @PostMapping(value = "/attachments", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     public AjaxResult uploadAttachment(@RequestParam("file") MultipartFile file) {
-        return AjaxResult.success(salesLeadService.uploadFollowAttachment(getRequiredDistUserId(), file));
+        // 显式传入成功消息，确保 ObjectKey 落在 data 字段。访问地址只能用于临时预览，不能写入业务表。
+        String objectKey = salesLeadService.uploadFollowAttachment(getRequiredDistUserId(), file);
+        return AjaxResult.success("附件上传成功", objectKey);
     }
 
     @Operation(summary = "提交客户跟进日志", description = "在一个事务内保存当前实际跟进记录，并按需创建下一次跟进计划，避免客户端拆分调用造成计划残留。")

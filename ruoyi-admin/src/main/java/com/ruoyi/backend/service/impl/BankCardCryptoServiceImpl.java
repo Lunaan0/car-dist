@@ -28,6 +28,11 @@ public class BankCardCryptoServiceImpl implements BankCardCryptoService {
     private static final int IV_LENGTH = 12;
     private static final int TAG_LENGTH_BITS = 128;
     private static final int AES_256_KEY_BYTES = 32;
+    /**
+     * 本项目当前仅模拟提现流程，未接入真实支付或清结算渠道时用于保证演示数据可重复读取的固定密钥。
+     * 该值不具备生产环境的密钥强度和轮换能力，生产环境必须关闭模拟模式并通过环境变量提供独立密钥。
+     */
+    private static final String MOCK_KEY_BASE64 = "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=";
     /** 密钥未配置时返回的提示消息 */
     private static final String KEY_NOT_CONFIGURED_MSG = "银行卡加密密钥未配置，请在 app.finance.bank-card-encryption-key 中设置 32 字节 Base64 密钥";
 
@@ -39,8 +44,14 @@ public class BankCardCryptoServiceImpl implements BankCardCryptoService {
      * @param keyBase64 配置项 {@code app.finance.bank-card-encryption-key}，允许为空（开发环境常见），
      *                  但实际加解密调用前必须配置好有效密钥。
      */
-    public BankCardCryptoServiceImpl(@Value("${app.finance.bank-card-encryption-key:}") String keyBase64) {
+    public BankCardCryptoServiceImpl(@Value("${app.finance.bank-card-encryption-key:}") String keyBase64,
+                                     @Value("${app.finance.bank-card-encryption-mock-enabled:false}") boolean mockEnabled) {
         if (keyBase64 == null || keyBase64.isBlank()) {
+            if (mockEnabled) {
+                log.warn("未配置银行卡加密密钥，当前仅按模拟提现流程使用内置演示密钥；生产环境必须关闭模拟模式并配置独立密钥");
+                key = Base64.getDecoder().decode(MOCK_KEY_BASE64);
+                return;
+            }
             log.warn("app.finance.bank-card-encryption-key 未配置，银行卡加解密功能暂不可用");
             key = null;
             return;

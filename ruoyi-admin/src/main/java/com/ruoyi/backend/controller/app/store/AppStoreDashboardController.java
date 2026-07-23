@@ -1,0 +1,51 @@
+package com.ruoyi.backend.controller.app.store;
+
+import com.ruoyi.backend.service.AppStoreDashboardService;
+import com.ruoyi.common.core.domain.AjaxResult;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.tags.Tag;
+import lombok.RequiredArgsConstructor;
+import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
+
+import static com.ruoyi.backend.utils.AppSecurityUtils.getRequiredDistUserId;
+
+/** 店长 App 端门店工作台接口。 */
+@Tag(name = "门店端工作台", description = "店长查看当前门店经营数据和员工信息")
+@RestController
+@RequestMapping("/app/store")
+@RequiredArgsConstructor
+@PreAuthorize("isAuthenticated()")
+public class AppStoreDashboardController {
+
+    private final AppStoreDashboardService storeDashboardService;
+
+    @Operation(summary = "查询门店工作台", description = "根据当前店长登录态返回其所属门店当日经营概览、近七日趋势和待办统计。")
+    @GetMapping("/home")
+    public AjaxResult home() {
+        return AjaxResult.success(storeDashboardService.getHome(getRequiredDistUserId()));
+    }
+
+    @Operation(summary = "查询门店人员", description = "仅返回当前店长所属门店的销售人员，并对手机号进行脱敏处理。")
+    @GetMapping("/employees")
+    public AjaxResult employees() {
+        return AjaxResult.success(storeDashboardService.listEmployees(getRequiredDistUserId()));
+    }
+
+    @Operation(summary = "查询门店人员概览", description = "返回当前门店的在职人数、当前在线人数、本月订单和本周待办任务。")
+    @GetMapping("/employees/overview")
+    public AjaxResult employeeOverview() {
+        return AjaxResult.success(storeDashboardService.getEmployeeOverview(getRequiredDistUserId()));
+    }
+
+    @Operation(summary = "查询门店人员详情", description = "仅允许店长查询本门店销售人员的业绩与订单统计。")
+    @GetMapping("/employees/{employeeUserId}")
+    public AjaxResult employee(
+        @Parameter(description = "人员分销用户ID", required = true) @PathVariable Long employeeUserId) {
+        return AjaxResult.success(storeDashboardService.getEmployee(getRequiredDistUserId(), employeeUserId));
+    }
+}
