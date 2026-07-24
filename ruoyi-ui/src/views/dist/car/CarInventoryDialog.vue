@@ -1,0 +1,102 @@
+<template>
+  <el-dialog :visible="visible" append-to-body title="实车库存管理" width="1180px" @close="$emit('update:visible', false)">
+    <el-form :model="query" inline size="small" class="inventory-filter">
+      <el-form-item label="车型"><span>{{ model.name || '-' }}</span></el-form-item>
+      <el-form-item label="版本">
+        <el-select v-model="query.variantId" clearable placeholder="全部版本" @change="search">
+          <el-option v-for="item in variants" :key="item.id" :label="item.name" :value="item.id" />
+        </el-select>
+      </el-form-item>
+      <el-form-item label="VIN"><el-input v-model.trim="query.vin" clearable placeholder="VIN码" @keyup.enter.native="search" /></el-form-item>
+      <el-form-item label="库存状态">
+        <el-select v-model="query.inventoryStatus" clearable placeholder="全部">
+          <el-option v-for="item in inventoryStatusOptions" :key="item.value" :label="item.label" :value="item.value" />
+        </el-select>
+      </el-form-item>
+      <el-form-item><el-button type="primary" icon="el-icon-search" @click="search">查询</el-button></el-form-item>
+      <el-form-item><el-button type="primary" icon="el-icon-plus" @click="openAdd" v-hasPermi="['dist:car:add']">录入实车</el-button></el-form-item>
+    </el-form>
+
+    <el-table v-loading="loading" :data="vehicles" border>
+      <el-table-column label="版本" prop="variantName" min-width="150" />
+      <el-table-column label="VIN" prop="vin" min-width="160"><template slot-scope="scope">{{ scope.row.vin || '-' }}</template></el-table-column>
+      <el-table-column label="颜色" prop="vehicleColor" width="110" />
+      <el-table-column label="提车门店" prop="storeName" min-width="170"><template slot-scope="scope">{{ scope.row.storeName || '未分配' }}</template></el-table-column>
+      <el-table-column label="库存状态" width="110"><template slot-scope="scope"><el-tag size="small" :type="statusType(scope.row.inventoryStatus)">{{ statusLabel(scope.row.inventoryStatus) }}</el-tag></template></el-table-column>
+      <el-table-column label="到店时间" prop="arrivalTime" width="165"><template slot-scope="scope">{{ parseTime(scope.row.arrivalTime) || '-' }}</template></el-table-column>
+      <el-table-column label="锁定订单" prop="lockedOrderId" width="110"><template slot-scope="scope">{{ scope.row.lockedOrderId || '-' }}</template></el-table-column>
+      <el-table-column label="操作" fixed="right" width="130"><template slot-scope="scope">
+        <el-button size="mini" type="text" :disabled="isSystemStatus(scope.row.inventoryStatus)" @click="openEdit(scope.row)" v-hasPermi="['dist:car:edit']">编辑</el-button>
+        <el-button size="mini" type="text" :disabled="isSystemStatus(scope.row.inventoryStatus)" @click="remove(scope.row)" v-hasPermi="['dist:car:remove']">删除</el-button>
+      </template></el-table-column>
+    </el-table>
+    <pagination v-show="total > 0" :total="total" :page.sync="query.pageNum" :limit.sync="query.pageSize" @pagination="load" />
+
+    <el-dialog :visible.sync="formOpen" append-to-body :title="form.id ? '编辑实车库存' : '录入实车库存'" width="620px">
+      <el-form ref="form" :model="form" :rules="rules" label-width="100px">
+        <el-row :gutter="16">
+          <el-col :span="12"><el-form-item label="车型版本" prop="variantId"><el-select v-model="form.variantId" style="width:100%" placeholder="请选择"><el-option v-for="item in variants" :key="item.id" :label="item.name" :value="item.id" /></el-select></el-form-item></el-col>
+          <el-col :span="12"><el-form-item label="库存状态" prop="inventoryStatus"><el-select v-model="form.inventoryStatus" style="width:100%"><el-option v-for="item in manualStatusOptions" :key="item.value" :label="item.label" :value="item.value" /></el-select></el-form-item></el-col>
+          <el-col :span="12"><el-form-item label="VIN码"><el-input v-model.trim="form.vin" maxlength="32" /></el-form-item></el-col>
+          <el-col :span="12"><el-form-item label="车辆颜色" prop="vehicleColor"><el-input v-model.trim="form.vehicleColor" maxlength="32" /></el-form-item></el-col>
+          <el-col :span="12"><el-form-item label="提车门店"><el-select v-model="form.storeId" clearable style="width:100%" placeholder="不可售可不选"><el-option v-for="item in stores" :key="item.id" :label="item.storeName" :value="item.id" /></el-select></el-form-item></el-col>
+          <el-col :span="12"><el-form-item label="生产日期"><el-date-picker v-model="form.productionDate" type="date" value-format="yyyy-MM-dd" style="width:100%" /></el-form-item></el-col>
+          <el-col :span="12"><el-form-item label="到店时间"><el-date-picker v-model="form.arrivalTime" type="datetime" value-format="yyyy-MM-dd HH:mm:ss" style="width:100%" /></el-form-item></el-col>
+          <el-col :span="24"><el-form-item label="备注"><el-input v-model.trim="form.remark" type="textarea" maxlength="255" show-word-limit /></el-form-item></el-col>
+        </el-row>
+      </el-form>
+      <div slot="footer"><el-button type="primary" @click="save">确定</el-button><el-button @click="formOpen = false">取消</el-button></div>
+    </el-dialog>
+  </el-dialog>
+</template>
+
+<script>
+import { addCarVehicle, getCarVehicle, listCarVariants, listCarVehicles, removeCarVehicle, updateCarVehicle } from '@/api/dist/car'
+import { listDistStoreAll } from '@/api/dist/store'
+
+export default {
+  name: 'CarInventoryDialog',
+  props: { visible: Boolean, model: { type: Object, default: () => ({}) } },
+  data() {
+    return {
+      loading: false, total: 0, vehicles: [], variants: [], stores: [], formOpen: false,
+      query: { pageNum: 1, pageSize: 10, modelId: undefined, variantId: undefined, vin: undefined, inventoryStatus: undefined },
+      form: this.emptyForm(),
+      inventoryStatusOptions: [{ label: '可售', value: 'available' }, { label: '已锁定', value: 'locked' }, { label: '已售', value: 'sold' }, { label: '已交付', value: 'delivered' }, { label: '不可售', value: 'unavailable' }],
+      manualStatusOptions: [{ label: '可售', value: 'available' }, { label: '不可售', value: 'unavailable' }],
+      rules: { variantId: [{ required: true, message: '请选择车型版本', trigger: 'change' }], vehicleColor: [{ required: true, message: '请输入车辆颜色', trigger: 'blur' }], inventoryStatus: [{ required: true, message: '请选择库存状态', trigger: 'change' }] }
+    }
+  },
+  watch: { visible(open) { if (open) this.initialize() } },
+  methods: {
+    emptyForm() { return { id: undefined, variantId: undefined, vin: '', vehicleColor: '', storeId: undefined, inventoryStatus: 'available', productionDate: undefined, arrivalTime: undefined, remark: '' } },
+    initialize() {
+      this.query.modelId = this.model.id
+      this.query.variantId = undefined
+      Promise.all([listCarVariants(this.model.id), listDistStoreAll()]).then(([variantResponse, storeResponse]) => {
+        this.variants = variantResponse.data || []
+        this.stores = storeResponse.data || []
+        this.load()
+      })
+    },
+    load() {
+      this.loading = true
+      listCarVehicles(this.query).then(response => { const page = response.data || {}; this.vehicles = page.records || []; this.total = page.total || 0 }).finally(() => { this.loading = false })
+    },
+    search() { this.query.pageNum = 1; this.load() },
+    openAdd() { this.form = this.emptyForm(); this.formOpen = true },
+    openEdit(row) { getCarVehicle(row.id).then(response => { this.form = Object.assign(this.emptyForm(), response.data || {}); this.formOpen = true }) },
+    save() {
+      this.$refs.form.validate(valid => { if (!valid) return; const request = this.form.id ? updateCarVehicle(this.form) : addCarVehicle(this.form); request.then(() => { this.$modal.msgSuccess('保存成功'); this.formOpen = false; this.load() }) })
+    },
+    remove(row) { this.$modal.confirm(`确认删除实车库存${row.vin ? ' VIN：' + row.vin : ''}吗？`).then(() => removeCarVehicle(row.id)).then(() => { this.$modal.msgSuccess('删除成功'); this.load() }).catch(() => {}) },
+    statusLabel(status) { const item = this.inventoryStatusOptions.find(item => item.value === status); return item ? item.label : status },
+    statusType(status) { return status === 'available' ? 'success' : status === 'unavailable' ? 'info' : status === 'locked' ? 'warning' : 'danger' },
+    isSystemStatus(status) { return ['locked', 'sold', 'delivered'].includes(status) }
+  }
+}
+</script>
+
+<style scoped>
+.inventory-filter { margin-bottom: 10px; }
+</style>

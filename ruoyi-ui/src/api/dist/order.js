@@ -1,0 +1,47 @@
+import request from '@/utils/request'
+
+export function listCarOrder(data) {
+  return request({
+    url: '/order/list',
+    method: 'post',
+    data: data
+  })
+}
+
+export function getCarOrder(id) {
+  return request({
+    url: '/order/' + id,
+    method: 'get'
+  })
+}
+
+export function claimCarOrder(id) {
+  return request({
+    url: '/order/' + id + '/claim',
+    method: 'post'
+  })
+}
+
+export function updateOrderServiceFee(data) {
+  return request({
+    url: '/order/service-fee',
+    method: 'put',
+    data: data
+  })
+}
+
+export function confirmCarOrderPayment(id, data) {
+  return request({
+    url: '/order/' + id + '/payment/confirm',
+    method: 'post',
+    data: data
+  })
+}
+
+export function confirmCarOrderDelivery(id, data) {
+  return request({
+    url: '/order/' + id + '/delivery',
+    method: 'post',
+    data: data
+  })
+}

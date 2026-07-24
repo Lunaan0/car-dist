@@ -10,6 +10,7 @@ import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import static com.ruoyi.backend.utils.AppSecurityUtils.getRequiredDistUserId;
@@ -24,10 +25,12 @@ public class AppStoreDashboardController {
 
     private final AppStoreDashboardService storeDashboardService;
 
-    @Operation(summary = "查询门店工作台", description = "根据当前店长登录态返回其所属门店当日经营概览、近七日趋势和待办统计。")
+    @Operation(summary = "查询门店工作台", description = "根据当前店长登录态返回其所属门店经营概览、近七日趋势和待办统计。period 支持 today/yesterday/week/month，默认 today。")
     @GetMapping("/home")
-    public AjaxResult home() {
-        return AjaxResult.success(storeDashboardService.getHome(getRequiredDistUserId()));
+    public AjaxResult home(
+        @Parameter(description = "统计周期：today-今日, yesterday-昨日, week-本周, month-上月")
+        @RequestParam(defaultValue = "today") String period) {
+        return AjaxResult.success(storeDashboardService.getHome(getRequiredDistUserId(), period));
     }
 
     @Operation(summary = "查询门店人员", description = "仅返回当前店长所属门店的销售人员，并对手机号进行脱敏处理。")
@@ -47,5 +50,11 @@ public class AppStoreDashboardController {
     public AjaxResult employee(
         @Parameter(description = "人员分销用户ID", required = true) @PathVariable Long employeeUserId) {
         return AjaxResult.success(storeDashboardService.getEmployee(getRequiredDistUserId(), employeeUserId));
+    }
+
+    @Operation(summary = "查询门店人员业绩排名", description = "返回当前门店本月成交订单数TOP5的人员业绩列表，按成交订单数降序排列。")
+    @GetMapping("/performance-rank")
+    public AjaxResult performanceRank() {
+        return AjaxResult.success(storeDashboardService.getPerformanceRank(getRequiredDistUserId()));
     }
 }

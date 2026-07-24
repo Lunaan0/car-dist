@@ -56,8 +56,8 @@ sql
 application-druid.yml
 
 .codex/
+.trae/
 
-ruoyi-ui/
 uploadPath/
 doc/
 docs/

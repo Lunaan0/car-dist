@@ -30,7 +30,7 @@
     <!-- 文件列表 -->
     <transition-group ref="uploadFileList" class="upload-file-list el-upload-list el-upload-list--text" name="el-fade-in-linear" tag="ul">
       <li :key="file.url" class="el-upload-list__item ele-upload-list__item-content" v-for="(file, index) in fileList">
-        <el-link :href="`${baseUrl}${file.url}`" :underline="false" target="_blank">
+        <el-link :href="resolveFileUrl(file.url)" :underline="false" target="_blank">
           <span class="el-icon-document"> {{ getFileName(file.name) }} </span>
         </el-link>
         <div class="ele-upload-list__item-content-action">
@@ -43,6 +43,7 @@
 
 <script>
 import { getToken } from "@/utils/auth"
+import { isExternal } from "@/utils/validate"
 import Sortable from 'sortablejs'
 
 export default {
@@ -222,6 +223,10 @@ export default {
       } else {
         return name
       }
+    },
+    // 历史数据是后端相对路径，新上传对象是完整 URL；展示时同时兼容两种格式。
+    resolveFileUrl(url) {
+      return isExternal(url) ? url : this.baseUrl + url
     },
     // 对象转成指定字符串分隔
     listToString(list, separator) {

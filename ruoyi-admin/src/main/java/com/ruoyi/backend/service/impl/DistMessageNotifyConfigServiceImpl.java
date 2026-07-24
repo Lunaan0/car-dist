@@ -183,11 +183,12 @@ public class DistMessageNotifyConfigServiceImpl implements IDistMessageNotifyCon
         }
         // 运行态还要额外告诉前端当前短信/公众号通道是否真正可用，避免只看到配置值却不知道外部能力状态。
         config.setAliyunConfigured(aliyunSmsService.isConfigured());
-        config.setAliyunTemplateScenes(buildAliyunTemplateScenes());
+        config.setAliyunTemplateScenes(buildTemplateScenes(CHANNEL_SMS));
+        ArrayList<String> wechatTemplateScenes = buildTemplateScenes(CHANNEL_WECHAT);
         config.setWechatConfigured(StringUtils.isNotEmpty(weChatProperties.getAppId())
             && StringUtils.isNotEmpty(weChatProperties.getAppSecret())
-            && !buildWechatTemplateScenes().isEmpty());
-        config.setWechatTemplateScenes(buildWechatTemplateScenes());
+            && !wechatTemplateScenes.isEmpty());
+        config.setWechatTemplateScenes(wechatTemplateScenes);
         return config;
     }
 
@@ -783,23 +784,10 @@ public class DistMessageNotifyConfigServiceImpl implements IDistMessageNotifyCon
         return scene;
     }
 
-    private ArrayList<String> buildAliyunTemplateScenes() {
+    private ArrayList<String> buildTemplateScenes(String channelType) {
         Set<String> scenes = new LinkedHashSet<>();
         distMessageNotifyTemplateMapper.selectList(Wrappers.<DistMessageNotifyTemplate>lambdaQuery()
-                .eq(DistMessageNotifyTemplate::getChannelType, CHANNEL_SMS)
-                .eq(DistMessageNotifyTemplate::getTemplateEnabled, 1)
-                .orderByAsc(DistMessageNotifyTemplate::getSortOrder, DistMessageNotifyTemplate::getId))
-            .stream()
-            .map(DistMessageNotifyTemplate::getSceneCode)
-            .filter(StringUtils::isNotEmpty)
-            .forEach(scenes::add);
-        return new ArrayList<>(scenes);
-    }
-
-    private ArrayList<String> buildWechatTemplateScenes() {
-        Set<String> scenes = new LinkedHashSet<>();
-        distMessageNotifyTemplateMapper.selectList(Wrappers.<DistMessageNotifyTemplate>lambdaQuery()
-                .eq(DistMessageNotifyTemplate::getChannelType, CHANNEL_WECHAT)
+                .eq(DistMessageNotifyTemplate::getChannelType, channelType)
                 .eq(DistMessageNotifyTemplate::getTemplateEnabled, 1)
                 .orderByAsc(DistMessageNotifyTemplate::getSortOrder, DistMessageNotifyTemplate::getId))
             .stream()

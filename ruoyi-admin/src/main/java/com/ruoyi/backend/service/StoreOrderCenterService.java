@@ -4,6 +4,7 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.ruoyi.backend.entity.domain.CarOrder;
+import com.ruoyi.backend.entity.domain.CarOrderInfo;
 import com.ruoyi.backend.entity.domain.DistAfterSaleCase;
 import com.ruoyi.backend.entity.domain.DistMaintenanceOrder;
 import com.ruoyi.backend.entity.domain.DistRescueOrder;
@@ -14,6 +15,7 @@ import com.ruoyi.backend.entity.dto.StoreServiceOrderQueryDTO;
 import com.ruoyi.backend.entity.vo.AfterSaleCaseVO;
 import com.ruoyi.backend.entity.vo.ServiceOrderVO;
 import com.ruoyi.backend.enums.DistUserRoleType;
+import com.ruoyi.backend.mapper.CarOrderInfoMapper;
 import com.ruoyi.backend.mapper.DistAfterSaleCaseMapper;
 import com.ruoyi.backend.mapper.DistMaintenanceOrderMapper;
 import com.ruoyi.backend.mapper.DistOrderMapper;
@@ -30,6 +32,7 @@ import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.util.Collections;
 import java.util.Date;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -52,6 +55,7 @@ public class StoreOrderCenterService {
     private final DistRescueOrderMapper rescueOrderMapper;
     private final DistServiceTechnicianMapper technicianMapper;
     private final DistOrderMapper carOrderMapper;
+    private final CarOrderInfoMapper carOrderInfoMapper;
     private final DistUserMapper userMapper;
     private final IDistStoreService storeService;
 
@@ -62,12 +66,25 @@ public class StoreOrderCenterService {
         if (carOrderIds.isEmpty()) {
             return emptyPage(query);
         }
+        // 提前 trim 避免 Java 参数评估顺序导致 NPE：.eq() 的第三个参数会在条件判断前被求值。
+        String orderStatus = StringUtils.hasText(query.getOrderStatus()) ? query.getOrderStatus().trim() : null;
+        String keyword = StringUtils.hasText(query.getKeyword()) ? query.getKeyword().trim() : null;
+        Set<Long> matchedCustomerIds = findCustomerIds(keyword);
+        Set<Long> matchedCarOrderIds = matchedCarOrderIdsInStore(storeId, keyword, matchedCustomerIds);
         Page<DistAfterSaleCase> page = afterSaleCaseMapper.selectPage(page(query), new LambdaQueryWrapper<DistAfterSaleCase>()
             .in(DistAfterSaleCase::getCarOrderId, carOrderIds)
-            .eq(StringUtils.hasText(query.getOrderStatus()), DistAfterSaleCase::getCaseStatus, query.getOrderStatus().trim())
-            .and(StringUtils.hasText(query.getKeyword()), wrapper -> wrapper
-                .like(DistAfterSaleCase::getCaseNo, query.getKeyword().trim())
-                .or().like(DistAfterSaleCase::getTitle, query.getKeyword().trim()))
+            .eq(orderStatus != null, DistAfterSaleCase::getCaseStatus, orderStatus)
+            .and(keyword != null, wrapper -> {
+                wrapper.like(DistAfterSaleCase::getCaseNo, keyword)
+                    .or().like(DistAfterSaleCase::getTitle, keyword)
+                    .or().like(DistAfterSaleCase::getContent, keyword);
+                if (!matchedCustomerIds.isEmpty()) {
+                    wrapper.or().in(DistAfterSaleCase::getUserId, matchedCustomerIds);
+                }
+                if (!matchedCarOrderIds.isEmpty()) {
+                    wrapper.or().in(DistAfterSaleCase::getCarOrderId, matchedCarOrderIds);
+                }
+            })
             .orderByDesc(DistAfterSaleCase::getUpdateTime));
         Map<Long, DistUser> users = userMap(page.getRecords().stream().map(DistAfterSaleCase::getUserId).collect(Collectors.toSet()));
         return page.convert(item -> toAfterSaleCaseVO(item, users.get(item.getUserId())));
@@ -79,13 +96,22 @@ public class StoreOrderCenterService {
         if (technicianIds.isEmpty()) {
             return emptyPage(query);
         }
+        // 提前 trim 避免 Java 参数评估顺序导致 NPE
+        String orderStatus = StringUtils.hasText(query.getOrderStatus()) ? query.getOrderStatus().trim() : null;
+        String keyword = StringUtils.hasText(query.getKeyword()) ? query.getKeyword().trim() : null;
+        Set<Long> matchedCustomerIds = findCustomerIds(keyword);
         return maintenanceOrderMapper.selectPage(page(query), new LambdaQueryWrapper<DistMaintenanceOrder>()
             .in(DistMaintenanceOrder::getTechnicianId, technicianIds)
-            .eq(StringUtils.hasText(query.getOrderStatus()), DistMaintenanceOrder::getOrderStatus, query.getOrderStatus().trim())
-            .and(StringUtils.hasText(query.getKeyword()), wrapper -> wrapper
-                .like(DistMaintenanceOrder::getOrderNo, query.getKeyword().trim())
-                .or().like(DistMaintenanceOrder::getContactName, query.getKeyword().trim())
-                .or().like(DistMaintenanceOrder::getContactPhone, query.getKeyword().trim()))
+            .eq(orderStatus != null, DistMaintenanceOrder::getOrderStatus, orderStatus)
+            .and(keyword != null, wrapper -> {
+                wrapper.like(DistMaintenanceOrder::getOrderNo, keyword)
+                    .or().like(DistMaintenanceOrder::getContactName, keyword)
+                    .or().like(DistMaintenanceOrder::getContactPhone, keyword)
+                    .or().like(DistMaintenanceOrder::getFullAddress, keyword);
+                if (!matchedCustomerIds.isEmpty()) {
+                    wrapper.or().in(DistMaintenanceOrder::getUserId, matchedCustomerIds);
+                }
+            })
             .orderByDesc(DistMaintenanceOrder::getCreateTime)).convert(this::toMaintenanceVO);
     }
 
@@ -95,14 +121,24 @@ public class StoreOrderCenterService {
         if (technicianIds.isEmpty()) {
             return emptyPage(query);
         }
+        // 提前 trim 避免 Java 参数评估顺序导致 NPE
+        String orderStatus = StringUtils.hasText(query.getOrderStatus()) ? query.getOrderStatus().trim() : null;
+        String keyword = StringUtils.hasText(query.getKeyword()) ? query.getKeyword().trim() : null;
+        Set<Long> matchedCustomerIds = findCustomerIds(keyword);
         return rescueOrderMapper.selectPage(page(query), new LambdaQueryWrapper<DistRescueOrder>()
             .in(DistRescueOrder::getTechnicianId, technicianIds)
-            .eq(StringUtils.hasText(query.getOrderStatus()), DistRescueOrder::getOrderStatus, query.getOrderStatus().trim())
-            .and(StringUtils.hasText(query.getKeyword()), wrapper -> wrapper
-                .like(DistRescueOrder::getOrderNo, query.getKeyword().trim())
-                .or().like(DistRescueOrder::getContactName, query.getKeyword().trim())
-                .or().like(DistRescueOrder::getContactPhone, query.getKeyword().trim())
-                .or().like(DistRescueOrder::getServiceName, query.getKeyword().trim()))
+            .eq(orderStatus != null, DistRescueOrder::getOrderStatus, orderStatus)
+            .and(keyword != null, wrapper -> {
+                wrapper.like(DistRescueOrder::getOrderNo, keyword)
+                    .or().like(DistRescueOrder::getContactName, keyword)
+                    .or().like(DistRescueOrder::getContactPhone, keyword)
+                    .or().like(DistRescueOrder::getServiceName, keyword)
+                    .or().like(DistRescueOrder::getFullAddress, keyword)
+                    .or().like(DistRescueOrder::getFaultDesc, keyword);
+                if (!matchedCustomerIds.isEmpty()) {
+                    wrapper.or().in(DistRescueOrder::getUserId, matchedCustomerIds);
+                }
+            })
             .orderByDesc(DistRescueOrder::getCreateTime)).convert(this::toRescueVO);
     }
 
@@ -136,6 +172,57 @@ public class StoreOrderCenterService {
         return technicianMapper.selectList(new LambdaQueryWrapper<DistServiceTechnician>().select(DistServiceTechnician::getId)
                 .in(DistServiceTechnician::getUserId, userIds))
             .stream().map(DistServiceTechnician::getId).collect(Collectors.toSet());
+    }
+
+    /**
+     * 门店订单中心的搜索框会在多个服务类页签之间复用，因此这里统一把客户姓名、登录名和手机号
+     * 解析成用户 ID，后续各类工单只需要按用户 ID 过滤即可，避免每个接口都重复维护客户搜索口径。
+     */
+    private Set<Long> findCustomerIds(String keyword) {
+        if (!StringUtils.hasText(keyword)) {
+            return Collections.emptySet();
+        }
+        String value = keyword.trim();
+        return userMapper.selectList(new LambdaQueryWrapper<DistUser>().select(DistUser::getId)
+                .and(wrapper -> wrapper.like(DistUser::getRealName, value)
+                    .or().like(DistUser::getUsername, value)
+                    .or().like(DistUser::getPhone, value)))
+            .stream().map(DistUser::getId).filter(java.util.Objects::nonNull).collect(Collectors.toSet());
+    }
+
+    /**
+     * 售后工单与购车订单存在直接关联关系，所以门店在售后页签输入订单号、客户信息或 VIN 时，
+     * 需要先定位到门店内匹配的购车订单，再用这些订单 ID 反查售后工单，保证搜索结果与门店归属一致。
+     */
+    private Set<Long> matchedCarOrderIdsInStore(Long storeId, String keyword, Set<Long> matchedCustomerIds) {
+        if (!StringUtils.hasText(keyword)) {
+            return Collections.emptySet();
+        }
+        String value = keyword.trim();
+        Set<Long> matchedOrderIds = new HashSet<>(carOrderMapper.selectList(new LambdaQueryWrapper<CarOrder>()
+                .select(CarOrder::getId)
+                .eq(CarOrder::getStoreId, storeId)
+                .and(wrapper -> {
+                    wrapper.like(CarOrder::getOrderNo, value);
+                    if (!matchedCustomerIds.isEmpty()) {
+                        wrapper.or().in(CarOrder::getCustomerUserId, matchedCustomerIds)
+                            .or().in(CarOrder::getUserId, matchedCustomerIds);
+                    }
+                }))
+            .stream().map(CarOrder::getId).collect(Collectors.toSet()));
+        Set<Long> vinMatchedOrderIds = carOrderInfoMapper.selectList(new LambdaQueryWrapper<CarOrderInfo>()
+                .select(CarOrderInfo::getOrderId)
+                .like(CarOrderInfo::getVin, value))
+            .stream().map(CarOrderInfo::getOrderId).filter(java.util.Objects::nonNull).collect(Collectors.toSet());
+        if (vinMatchedOrderIds.isEmpty()) {
+            return matchedOrderIds;
+        }
+        matchedOrderIds.addAll(carOrderMapper.selectList(new LambdaQueryWrapper<CarOrder>()
+                .select(CarOrder::getId)
+                .eq(CarOrder::getStoreId, storeId)
+                .in(CarOrder::getId, vinMatchedOrderIds))
+            .stream().map(CarOrder::getId).collect(Collectors.toSet()));
+        return matchedOrderIds;
     }
 
     private Map<Long, DistUser> userMap(Set<Long> userIds) {

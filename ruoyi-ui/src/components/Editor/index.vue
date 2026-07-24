@@ -159,7 +159,7 @@ export default {
     },
     // 上传前校检格式和大小
     handleBeforeUpload(file) {
-      const type = ["image/jpeg", "image/jpg", "image/png", "image/svg"]
+      const type = ["image/jpeg", "image/jpg", "image/png"]
       const isJPG = type.includes(file.type)
       // 检验文件格式
       if (!isJPG) {
@@ -184,7 +184,7 @@ export default {
         // 获取光标所在位置
         let length = quill.getSelection().index
         // 插入图片  res.url为服务器返回的图片地址
-        quill.insertEmbed(length, "image", process.env.VUE_APP_BASE_API + res.fileName)
+        quill.insertEmbed(length, "image", this.resolveFileUrl(res.fileName))
         // 调整光标到最后
         quill.setSelection(length + 1)
       } else {
@@ -193,6 +193,9 @@ export default {
     },
     handleUploadError() {
       this.$message.error("图片插入失败")
+    },
+    resolveFileUrl(url) {
+      return /^(https?:)?\/\//.test(url) ? url : process.env.VUE_APP_BASE_API + url
     },
     // 复制粘贴图片处理
     handlePasteCapture(e) {

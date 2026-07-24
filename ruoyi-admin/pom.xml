@@ -71,6 +71,12 @@
             <scope>test</scope>
         </dependency>
 
+        <!-- OCPP 1.6J 使用 JSON over WebSocket，设备连接直接由当前应用承接。 -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-websocket</artifactId>
+        </dependency>
+
         <!--
             DeepSeek 官方接口兼容 OpenAI 协议；版本统一由根 POM 的 spring-ai-bom 管理，
             防止后续引入 RAG、向量库等 Spring AI 模块时出现版本不一致。

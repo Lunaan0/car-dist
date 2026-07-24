@@ -1,0 +1,53 @@
+import request from '@/utils/request'
+
+export function listCarOrderLicense(params) {
+  return request({ url: '/car-order-license/list', method: 'get', params })
+}
+
+export function getCarOrderLicense(id) {
+  return request({ url: '/car-order-license/' + id, method: 'get' })
+}
+
+export function getCarOrderLicenseStatistics() {
+  return request({ url: '/car-order-license/statistics', method: 'get' })
+}
+
+export function createCarOrderLicense(orderId) {
+  return request({ url: '/car-order-license/order/' + orderId, method: 'post' })
+}
+
+export function addCarOrderLicenseMaterial(licenseId, data) {
+  return request({ url: '/car-order-license/' + licenseId + '/materials', method: 'post', data })
+}
+
+export function reviewCarOrderLicenseMaterial(data) {
+  return request({ url: '/car-order-license/material-review', method: 'put', data })
+}
+
+export function uploadCarOrderLicenseFile(licenseId, file, category) {
+  const data = new FormData()
+  data.append('file', file)
+  data.append('category', category)
+  data.append('licenseId', licenseId)
+  return request({ url: '/oss/storage/license-material', method: 'post', data, headers: { 'Content-Type': 'multipart/form-data', repeatSubmit: false } })
+}
+
+export function presignCarOrderLicenseFile(licenseId, objectKey) {
+  return request({ url: '/oss/storage/license-material/presign', method: 'get', params: { licenseId, objectKey } })
+}
+
+export function updateCarOrderLicenseProgress(data) {
+  return request({ url: '/car-order-license/progress', method: 'put', data })
+}
+
+export function saveCarOrderLicenseSelection(data) {
+  return request({ url: '/car-order-license/selection', method: 'put', data })
+}
+
+export function archiveCarOrderLicense(data) {
+  return request({ url: '/car-order-license/archive', method: 'put', data })
+}
+
+export function completeCarOrderLicense(id) {
+  return request({ url: '/car-order-license/' + id + '/complete', method: 'put' })
+}

@@ -12,6 +12,7 @@ import com.ruoyi.backend.service.ServiceTechnicianDispatchService;
 import com.ruoyi.common.annotation.Log;
 import com.ruoyi.common.core.domain.Result;
 import com.ruoyi.common.enums.BusinessType;
+import com.ruoyi.common.utils.PageUtils;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -33,11 +34,13 @@ public class DistServiceTechnicianController {
 
     @PreAuthorize("@ss.hasPermi('dist:service-technician:list')")
     @GetMapping("/list")
-    public Result<IPage<DistServiceTechnician>> list(@RequestParam(defaultValue = "1") long pageNum,
-                                                       @RequestParam(defaultValue = "10") long pageSize,
+    public Result<IPage<DistServiceTechnician>> list(@RequestParam(defaultValue = "1") Integer pageNum,
+                                                       @RequestParam(defaultValue = "10") Integer pageSize,
                                                        @RequestParam(required = false) String auditStatus,
                                                        @RequestParam(required = false) String keyword) {
-        return Result.success(technicianService.page(new Page<>(pageNum, pageSize), new LambdaQueryWrapper<DistServiceTechnician>()
+        int normalizedPageNum = PageUtils.normalizePageNum(pageNum);
+        int normalizedPageSize = PageUtils.normalizePageSize(pageSize, 10, 100);
+        return Result.success(technicianService.page(new Page<>(normalizedPageNum, normalizedPageSize), new LambdaQueryWrapper<DistServiceTechnician>()
             .eq(DistServiceTechnician::getDelFlag, "0")
             .eq(auditStatus != null && !auditStatus.trim().isEmpty(), DistServiceTechnician::getAuditStatus, auditStatus)
             .and(keyword != null && !keyword.trim().isEmpty(), wrapper -> wrapper

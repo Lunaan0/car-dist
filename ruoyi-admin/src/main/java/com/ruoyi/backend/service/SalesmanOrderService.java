@@ -217,16 +217,23 @@ public class SalesmanOrderService {
     public IPage<SalesmanCarOrderVO> listCarOrdersForStore(Long storeUserId, SalesmanOrderQueryDTO queryDTO) {
         DistUser storeUser = requireStoreUser(storeUserId);
         Set<Long> matchedCustomerIds = findCustomerIds(queryDTO.getKeyword());
+        Set<Long> matchedVinOrderIds = findCarOrderIdsByVin(queryDTO.getKeyword(), storeUser.getStoreId());
         CarOrderStatus status = queryDTO.getCarOrderStatus();
         Page<CarOrder> page = carOrderMapper.selectPage(new Page<>(PageUtils.normalizePageNum(queryDTO.getPageNum()),
             PageUtils.normalizePageSize(queryDTO.getPageSize(), 10, 50)),
             new LambdaQueryWrapper<CarOrder>()
                 .eq(CarOrder::getStoreId, storeUser.getStoreId())
                 .eq(status != null, CarOrder::getOrderStatus, status)
-                .and(StringUtils.hasText(queryDTO.getKeyword()), wrapper -> wrapper
-                    .like(CarOrder::getOrderNo, queryDTO.getKeyword().trim())
-                    .or().in(!matchedCustomerIds.isEmpty(), CarOrder::getCustomerUserId, matchedCustomerIds)
-                    .or().in(!matchedCustomerIds.isEmpty(), CarOrder::getUserId, matchedCustomerIds))
+                .and(StringUtils.hasText(queryDTO.getKeyword()), wrapper -> {
+                    wrapper.like(CarOrder::getOrderNo, queryDTO.getKeyword().trim());
+                    if (!matchedCustomerIds.isEmpty()) {
+                        wrapper.or().in(CarOrder::getCustomerUserId, matchedCustomerIds)
+                            .or().in(CarOrder::getUserId, matchedCustomerIds);
+                    }
+                    if (!matchedVinOrderIds.isEmpty()) {
+                        wrapper.or().in(CarOrder::getId, matchedVinOrderIds);
+                    }
+                })
                 .orderByDesc(CarOrder::getCreateTime));
         Map<Long, CarOrderInfo> infoMap = listOrderInfos(page.getRecords());
         Map<Long, CarVariant> variantMap = listVariants(infoMap.values());
@@ -355,6 +362,27 @@ public class SalesmanOrderService {
                     .or().like(DistUser::getUsername, value)
                     .or().like(DistUser::getPhone, value)))
             .stream().map(DistUser::getId).filter(Objects::nonNull).collect(Collectors.toSet());
+    }
+
+    /**
+     * 门店订单中心的购车订单搜索框提示支持车架号，因此这里额外从车辆快照表匹配 VIN，
+     * 再将命中的订单 ID 限定回当前门店范围，避免跨门店把其它订单带进来。
+     */
+    private Set<Long> findCarOrderIdsByVin(String keyword, Long storeId) {
+        if (!StringUtils.hasText(keyword)) return Collections.emptySet();
+        String value = keyword.trim();
+        Set<Long> orderIds = carOrderInfoMapper.selectList(new LambdaQueryWrapper<CarOrderInfo>()
+                .select(CarOrderInfo::getOrderId)
+                .like(CarOrderInfo::getVin, value))
+            .stream().map(CarOrderInfo::getOrderId).filter(Objects::nonNull).collect(Collectors.toSet());
+        if (orderIds.isEmpty()) {
+            return Collections.emptySet();
+        }
+        return carOrderMapper.selectList(new LambdaQueryWrapper<CarOrder>()
+                .select(CarOrder::getId)
+                .eq(CarOrder::getStoreId, storeId)
+                .in(CarOrder::getId, orderIds))
+            .stream().map(CarOrder::getId).collect(Collectors.toSet());
     }
 
     private Map<Long, List<DistAccessoryOrderItem>> listAccessoryItems(List<DistAccessoryOrder> orders) {

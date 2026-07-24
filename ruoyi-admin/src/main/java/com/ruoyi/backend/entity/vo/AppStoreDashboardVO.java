@@ -20,6 +20,10 @@ public class AppStoreDashboardVO {
 
     private String storeName;
     private Long storeId;
+    /** 当前周期标题，如"今日数据"、"上月数据" */
+    private String periodLabel;
+    /** 当前周期日期显示，如"2026-06-12"、"2026-06" */
+    private String periodDate;
     private Overview overview;
     private List<TrendItem> trends;
     private Todo todo;
