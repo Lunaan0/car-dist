@@ -26,19 +26,49 @@ public class OcppMessageCodec {
 
     private final ObjectMapper objectMapper;
 
-    public OcppCall parseCall(String rawMessage) {
-        try {
-            JsonNode root = objectMapper.readTree(rawMessage);
-            if (!root.isArray() || root.size() != 4 || root.path(0).asInt(-1) != CALL) {
-                throw new OcppProtocolException("FormationViolation", "OCPP CALL 报文结构不正确");
-            }
-            if (!root.path(1).isTextual() || !root.path(2).isTextual() || !root.path(3).isObject()) {
-                throw new OcppProtocolException("FormationViolation", "OCPP CALL 报文缺少唯一标识、动作或对象载荷");
-            }
-            return new OcppCall(root.get(1).asText(), root.get(2).asText(), root.get(3));
-        } catch (JsonProcessingException exception) {
-            throw new OcppProtocolException("FormationViolation", "OCPP 报文不是合法 JSON");
+    /**
+     * 读取帧类型，但不把非 CALL 帧误交给业务 Action 处理。
+     */
+    public int parseMessageType(String rawMessage) {
+        JsonNode root = parseFrame(rawMessage);
+        if (!root.isArray() || root.isEmpty() || !root.path(0).canConvertToInt()) {
+            throw new OcppProtocolException("FormationViolation", "OCPP 报文结构不正确");
         }
+        int messageType = root.path(0).asInt(-1);
+        if (messageType != CALL && messageType != CALL_RESULT && messageType != CALL_ERROR) {
+            throw new OcppProtocolException("FormationViolation", "OCPP 报文类型不支持");
+        }
+        return messageType;
+    }
+
+    public OcppCall parseCall(String rawMessage) {
+        JsonNode root = parseFrame(rawMessage);
+        if (!root.isArray() || root.size() != 4 || root.path(0).asInt(-1) != CALL) {
+            throw new OcppProtocolException("FormationViolation", "OCPP CALL 报文结构不正确");
+        }
+        if (!root.path(1).isTextual() || !root.path(2).isTextual() || !root.path(3).isObject()) {
+            throw new OcppProtocolException("FormationViolation", "OCPP CALL 报文缺少唯一标识、动作或对象载荷");
+        }
+        return new OcppCall(root.get(1).asText(), root.get(2).asText(), root.get(3));
+    }
+
+    public OcppCallResult parseCallResult(String rawMessage) {
+        JsonNode root = parseFrame(rawMessage);
+        if (!root.isArray() || root.size() != 3 || root.path(0).asInt(-1) != CALL_RESULT
+            || !root.path(1).isTextual() || !root.path(2).isObject()) {
+            throw new OcppProtocolException("FormationViolation", "OCPP CALLRESULT 报文结构不正确");
+        }
+        return new OcppCallResult(root.get(1).asText(), root.get(2));
+    }
+
+    public OcppCallError parseCallError(String rawMessage) {
+        JsonNode root = parseFrame(rawMessage);
+        if (!root.isArray() || root.size() != 5 || root.path(0).asInt(-1) != CALL_ERROR
+            || !root.path(1).isTextual() || !root.path(2).isTextual() || !root.path(3).isTextual()
+            || !root.path(4).isObject()) {
+            throw new OcppProtocolException("FormationViolation", "OCPP CALLERROR 报文结构不正确");
+        }
+        return new OcppCallError(root.get(1).asText(), root.get(2).asText(), root.get(3).asText(), root.get(4));
     }
 
     public String callResult(String uniqueId, ObjectNode payload) {
@@ -77,6 +107,14 @@ public class OcppMessageCodec {
             return objectMapper.writeValueAsString(frame);
         } catch (JsonProcessingException exception) {
             throw new IllegalStateException("序列化 OCPP 报文失败", exception);
+        }
+    }
+
+    private JsonNode parseFrame(String rawMessage) {
+        try {
+            return objectMapper.readTree(rawMessage);
+        } catch (JsonProcessingException exception) {
+            throw new OcppProtocolException("FormationViolation", "OCPP 报文不是合法 JSON");
         }
     }
 }

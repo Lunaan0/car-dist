@@ -43,7 +43,7 @@ public class AppMineVO {
         private Long id;
         @Schema(description = "用户昵称", example = "张三")
         private String username;
-        @Schema(description = "头像地址")
+        @Schema(description = "头像对象键；客户端展示前需通过对象存储读取接口获取地址")
         private String avatar;
         @Schema(description = "手机号", example = "13800138000")
         private String phone;

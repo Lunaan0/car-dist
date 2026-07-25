@@ -1,24 +1,33 @@
 package com.ruoyi.backend.controller.app.finance;
 
+import com.ruoyi.backend.entity.domain.DistFinanceLedger;
+import com.ruoyi.backend.entity.dto.AppFinanceDetailQueryDTO;
 import com.ruoyi.backend.service.AppFinanceService;
+import com.ruoyi.common.annotation.Log;
 import com.ruoyi.common.core.domain.AjaxResult;
+import com.ruoyi.common.enums.BusinessType;
+import com.ruoyi.common.utils.poi.ExcelUtil;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
+import jakarta.validation.Valid;
+import jakarta.servlet.http.HttpServletResponse;
 import lombok.RequiredArgsConstructor;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
+import java.util.List;
+
 import static com.ruoyi.backend.utils.AppSecurityUtils.getRequiredDistUserId;
 
 /**
  * 门店端财务中心接口。
  *
- * <p>按业务拆分为三个独立接口：核心数据、收益趋势、近期收益概览。
- * 所有接口均基于当前店长登录态，仅返回所属门店的财务数据。</p>
+ * <p>本次按前端页面拆分保留四个路径，但接口返回值统一改为数据库中的原始财务台账记录，
+ * 不再负责金额汇总、趋势聚合、日期文案或展示结构加工。</p>
  */
-@Tag(name = "门店端财务中心", description = "店长查看门店收益、佣金、结算等财务数据")
+@Tag(name = "门店端财务中心", description = "店长查看门店财务原始台账数据")
 @RestController
 @RequestMapping("/app/finance")
 @RequiredArgsConstructor
@@ -27,21 +36,40 @@ public class AppFinanceController {
 
     private final AppFinanceService appFinanceService;
 
-    @Operation(summary = "查询财务核心数据", description = "返回门店总收益（累计）、本月佣金（本月累计）、待结算金额、已结算金额四个核心指标。")
+    @Operation(summary = "查询财务原始台账", description = "返回当前门店全部未冲正的原始财务台账记录，不做汇总和展示层加工。")
     @GetMapping("/core")
     public AjaxResult core() {
-        return AjaxResult.success(appFinanceService.getCore(getRequiredDistUserId()));
+        List<DistFinanceLedger> ledgers = appFinanceService.getCore(getRequiredDistUserId());
+        return AjaxResult.success(ledgers);
     }
 
-    @Operation(summary = "查询本月收益趋势", description = "返回本月每天的收益金额，按日期升序排列，用于折线图展示。")
+    @Operation(summary = "查询本月原始台账", description = "返回当前门店本自然月内的原始财务台账记录，按发生时间升序排列，不做趋势聚合。")
     @GetMapping("/trend")
     public AjaxResult trend() {
-        return AjaxResult.success(appFinanceService.getTrend(getRequiredDistUserId()));
+        List<DistFinanceLedger> ledgers = appFinanceService.getTrend(getRequiredDistUserId());
+        return AjaxResult.success(ledgers);
     }
 
-    @Operation(summary = "查询近期收益概览", description = "返回最近7天按日期和收益类型分组的收益汇总列表，按日期降序排列。")
+    @Operation(summary = "查询近七天原始台账", description = "返回当前门店最近七天的原始财务台账记录，按发生时间倒序排列，不做日期分组。")
     @GetMapping("/recent-income")
     public AjaxResult recentIncome() {
-        return AjaxResult.success(appFinanceService.getRecentIncome(getRequiredDistUserId()));
+        List<DistFinanceLedger> ledgers = appFinanceService.getRecentIncome(getRequiredDistUserId());
+        return AjaxResult.success(ledgers);
+    }
+
+    @Operation(summary = "查询收益明细原始台账", description = "按前端筛选条件返回原始财务台账记录，只做查询条件过滤，不做字段改写或展示口径加工。")
+    @GetMapping("/detail")
+    public AjaxResult detail(@Valid AppFinanceDetailQueryDTO queryDTO) {
+        List<DistFinanceLedger> ledgers = appFinanceService.getDetail(getRequiredDistUserId(), queryDTO);
+        return AjaxResult.success(ledgers);
+    }
+
+    @Log(title = "门店收益明细", businessType = BusinessType.EXPORT)
+    @Operation(summary = "导出收益明细报表", description = "按当前门店、页签、类型和月份筛选条件导出收益明细 Excel，导出范围与页面列表一致。")
+    @GetMapping("/detail/export")
+    public void exportDetail(@Valid AppFinanceDetailQueryDTO queryDTO, HttpServletResponse response) {
+        List<DistFinanceLedger> exportRows = appFinanceService.listDetailExport(getRequiredDistUserId(), queryDTO);
+        ExcelUtil<DistFinanceLedger> util = new ExcelUtil<>(DistFinanceLedger.class);
+        util.exportExcel(response, exportRows, "门店收益明细");
     }
 }

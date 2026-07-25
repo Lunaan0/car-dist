@@ -2,6 +2,7 @@ package com.ruoyi.extend.ocpp.handler;
 
 import com.ruoyi.extend.config.OcppProperties;
 import com.ruoyi.extend.ocpp.service.OcppMessageService;
+import com.ruoyi.extend.ocpp.support.OcppChargePointId;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
@@ -61,7 +62,10 @@ public class OcppWebSocketHandler extends TextWebSocketHandler {
             session.close(CloseStatus.POLICY_VIOLATION.withReason("OCPP 设备尚未完成登记"));
             return;
         }
-        messageService.sendResponse(chargePointId, messageService.handleCall(chargePointId, message.getPayload()));
+        String response = messageService.handleMessage(chargePointId, message.getPayload());
+        if (response != null) {
+            messageService.sendResponse(chargePointId, response);
+        }
     }
 
     @Override
@@ -100,6 +104,6 @@ public class OcppWebSocketHandler extends TextWebSocketHandler {
         }
         String encoded = uri.getPath().substring(separator + 1);
         String chargePointId = UriUtils.decode(encoded, StandardCharsets.UTF_8);
-        return chargePointId.isBlank() || chargePointId.contains("/") ? null : chargePointId;
+        return OcppChargePointId.isValid(chargePointId) ? chargePointId : null;
     }
 }

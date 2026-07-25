@@ -2,6 +2,7 @@ package com.ruoyi.extend.ocpp.interceptor;
 
 import com.ruoyi.common.utils.StringUtils;
 import com.ruoyi.extend.config.OcppProperties;
+import com.ruoyi.extend.ocpp.support.OcppChargePointId;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
@@ -30,12 +31,22 @@ public class OcppHandshakeInterceptor implements HandshakeInterceptor {
     @Override
     public boolean beforeHandshake(ServerHttpRequest request, ServerHttpResponse response,
                                    WebSocketHandler webSocketHandler, Map<String, Object> attributes) {
-        if (!properties.isEnabled() || StringUtils.isBlank(properties.getAccessToken())) {
+        if (!properties.isEnabled() || (StringUtils.isBlank(properties.getAccessToken())
+            && properties.getChargePointTokens().isEmpty())) {
             response.setStatusCode(HttpStatus.SERVICE_UNAVAILABLE);
             return false;
         }
+        if (properties.isRequireSecureTransport() && !isSecureTransport(request)) {
+            response.setStatusCode(HttpStatus.UPGRADE_REQUIRED);
+            return false;
+        }
+        String chargePointId = resolveChargePointId(request);
+        if (!OcppChargePointId.isValid(chargePointId)) {
+            response.setStatusCode(HttpStatus.BAD_REQUEST);
+            return false;
+        }
         String authorization = request.getHeaders().getFirst(HttpHeaders.AUTHORIZATION);
-        if (!isAuthorized(request, authorization)) {
+        if (!isAuthorized(chargePointId, authorization)) {
             response.setStatusCode(HttpStatus.UNAUTHORIZED);
             return false;
         }
@@ -48,9 +59,12 @@ public class OcppHandshakeInterceptor implements HandshakeInterceptor {
         // 设备身份由 WebSocket 路径和业务桩登记信息在连接建立后再次校验。
     }
 
-    private boolean isAuthorized(ServerHttpRequest request, String authorization) {
-        String token = properties.getAccessToken();
-        if (("Bearer " + token).equals(authorization)) {
+    private boolean isAuthorized(String chargePointId, String authorization) {
+        String token = properties.resolveAccessToken(chargePointId);
+        if (StringUtils.isBlank(token)) {
+            return false;
+        }
+        if (constantTimeEquals("Bearer " + token, authorization)) {
             return true;
         }
         if (authorization == null || !authorization.startsWith("Basic ")) {
@@ -64,7 +78,7 @@ public class OcppHandshakeInterceptor implements HandshakeInterceptor {
             }
             String username = credential.substring(0, delimiter);
             String password = credential.substring(delimiter + 1);
-            return resolveChargePointId(request).equals(username) && token.equals(password);
+            return chargePointId.equals(username) && constantTimeEquals(token, password);
         } catch (IllegalArgumentException exception) {
             return false;
         }
@@ -74,5 +88,19 @@ public class OcppHandshakeInterceptor implements HandshakeInterceptor {
         String path = request.getURI().getPath();
         int separator = path.lastIndexOf('/');
         return separator >= 0 && separator < path.length() - 1 ? path.substring(separator + 1) : "";
+    }
+
+    private boolean isSecureTransport(ServerHttpRequest request) {
+        String scheme = request.getURI().getScheme();
+        if ("https".equalsIgnoreCase(scheme) || "wss".equalsIgnoreCase(scheme)) {
+            return true;
+        }
+        return properties.isTrustForwardedHeaders()
+            && "https".equalsIgnoreCase(request.getHeaders().getFirst("X-Forwarded-Proto"));
+    }
+
+    private boolean constantTimeEquals(String expected, String actual) {
+        return actual != null && java.security.MessageDigest.isEqual(
+            expected.getBytes(StandardCharsets.UTF_8), actual.getBytes(StandardCharsets.UTF_8));
     }
 }

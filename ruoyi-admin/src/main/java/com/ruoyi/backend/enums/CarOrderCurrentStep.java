@@ -14,25 +14,28 @@ import lombok.Getter;
  */
 @Getter
 public enum CarOrderCurrentStep {
-    ONLINE_ORDER     (0, "在线下单"),
-    DATA_AUDIT       (1, "资料审核"),
-    FINANCE_HANDLE   (2, "金融办理"),
-    INSURANCE_ENTRY  (3, "保险录入"),
-    LICENSE_AUDIT    (4, "上牌审核"),
-    LOAN_APPROVAL    (5, "放款审批"),
-    CAR_PREP         (6, "车辆整备"),
-    CAR_INSPECTION   (7, "到店验车"),
-    FINAL_PAYMENT    (8, "尾款结算"),
-    CAR_DELIVERED    (9, "提车归档");
+    ONLINE_ORDER     (0, "在线下单", "下单"),
+    DATA_AUDIT       (1, "资料审核", "资料"),
+    FINANCE_HANDLE   (2, "金融办理", "金融"),
+    INSURANCE_ENTRY  (3, "保险录入", "保险"),
+    LICENSE_AUDIT    (4, "上牌审核", "上牌"),
+    LOAN_APPROVAL    (5, "放款审批", "放款"),
+    CAR_PREP         (6, "车辆整备", "整备"),
+    CAR_INSPECTION   (7, "到店验车", "验车"),
+    FINAL_PAYMENT    (8, "尾款结算", "结算"),
+    CAR_DELIVERED    (9, "提车归档", "归档");
 
     @EnumValue
     @JsonValue
     private final int code;
     private final String desc;
+    /** 流程节点时间线展示的简称，如"金融"、"保险"、"上牌"。 */
+    private final String shortName;
 
-    CarOrderCurrentStep(int code, String desc) {
+    CarOrderCurrentStep(int code, String desc, String shortName) {
         this.code = code;
         this.desc = desc;
+        this.shortName = shortName;
     }
 
     /** 根据code获取枚举 */

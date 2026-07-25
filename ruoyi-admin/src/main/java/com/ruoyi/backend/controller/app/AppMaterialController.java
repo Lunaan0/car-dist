@@ -49,7 +49,15 @@ public class AppMaterialController {
         queryDTO.setTopicName(topicName);
         queryDTO.setApplicableModel(applicableModel);
         queryDTO.setKeyword(keyword);
-        return AjaxResult.success(salesmanMaterialService.listForSalesman(getRequiredDistUserId(), queryDTO));
+        return AjaxResult.success(salesmanMaterialService.listForAppViewer(getRequiredDistUserId(), queryDTO));
+    }
+
+    @Operation(summary = "查询营销素材筛选项", description = "返回当前登录用户可见素材中的专题和特质原始值，门店端与业务员端共用。")
+    @GetMapping("/filters")
+    public AjaxResult filters(
+        @Parameter(description = "素材类型：poster 海报 / video 短视频 / article 推广文案", example = "poster")
+        @RequestParam(required = false) String materialType) {
+        return AjaxResult.success(salesmanMaterialService.listFiltersForAppViewer(getRequiredDistUserId(), materialType));
     }
 
     @Operation(summary = "查询营销素材详情", description = "根据素材ID查询已审核且已上架的营销素材详情，返回统一推广话术、价格口径和合规提示。")
@@ -57,7 +65,7 @@ public class AppMaterialController {
     public AjaxResult detail(
         @Parameter(description = "素材ID", required = true, example = "100")
         @PathVariable Long id) {
-        return AjaxResult.success(salesmanMaterialService.getDetailForSalesman(getRequiredDistUserId(), id));
+        return AjaxResult.success(salesmanMaterialService.getDetailForAppViewer(getRequiredDistUserId(), id));
     }
 
 }

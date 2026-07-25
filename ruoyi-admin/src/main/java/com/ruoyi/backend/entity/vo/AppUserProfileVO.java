@@ -21,7 +21,7 @@ public class AppUserProfileVO {
     @Schema(description = "用户昵称")
     private String username;
 
-    @Schema(description = "头像地址")
+    @Schema(description = "头像对象键；客户端展示前需通过对象存储读取接口获取地址")
     private String avatar;
 
     @Schema(description = "用户角色类型编码：owner/salesman/store/district_agent/city_agent/province_agent")

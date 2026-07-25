@@ -4,9 +4,13 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
+import com.ruoyi.backend.entity.domain.CarFinanceCase;
+import com.ruoyi.backend.entity.domain.CarInsurancePolicy;
+import com.ruoyi.backend.entity.domain.CarModel;
 import com.ruoyi.backend.entity.domain.CarOrder;
 import com.ruoyi.backend.entity.domain.CarOrderFlowLog;
 import com.ruoyi.backend.entity.domain.CarOrderInfo;
+import com.ruoyi.backend.entity.domain.CarOrderLicense;
 import com.ruoyi.backend.entity.domain.CarVariant;
 import com.ruoyi.backend.entity.domain.DistAccessoryOrder;
 import com.ruoyi.backend.entity.domain.DistAccessoryOrderItem;
@@ -21,8 +25,13 @@ import com.ruoyi.backend.entity.vo.SalesmanCarOrderVO;
 import com.ruoyi.backend.enums.CarOrderStatus;
 import com.ruoyi.backend.enums.DistUserRoleType;
 import com.ruoyi.backend.enums.OrderStatus;
+import com.ruoyi.backend.enums.PaymentType;
+import com.ruoyi.backend.mapper.CarFinanceCaseMapper;
+import com.ruoyi.backend.mapper.CarInsurancePolicyMapper;
+import com.ruoyi.backend.mapper.CarModelMapper;
 import com.ruoyi.backend.mapper.CarOrderFlowLogMapper;
 import com.ruoyi.backend.mapper.CarOrderInfoMapper;
+import com.ruoyi.backend.mapper.CarOrderLicenseMapper;
 import com.ruoyi.backend.mapper.CarVariantMapper;
 import com.ruoyi.backend.mapper.DistAccessoryOrderItemMapper;
 import com.ruoyi.backend.mapper.DistAccessoryOrderMapper;
@@ -37,6 +46,7 @@ import org.springframework.stereotype.Service;
 
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.Optional;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -57,7 +67,11 @@ public class SalesmanOrderService {
     private final DistOrderMapper carOrderMapper;
     private final CarOrderInfoMapper carOrderInfoMapper;
     private final CarOrderFlowLogMapper carOrderFlowLogMapper;
+    private final CarFinanceCaseMapper carFinanceCaseMapper;
+    private final CarInsurancePolicyMapper carInsurancePolicyMapper;
+    private final CarOrderLicenseMapper carOrderLicenseMapper;
     private final CarVariantMapper carVariantMapper;
+    private final CarModelMapper carModelMapper;
     private final DistAccessoryOrderMapper accessoryOrderMapper;
     private final DistAccessoryOrderItemMapper accessoryOrderItemMapper;
     private final IDistUserService distUserService;
@@ -87,7 +101,8 @@ public class SalesmanOrderService {
         Map<Long, CarOrderInfo> infoMap = listOrderInfos(page.getRecords());
         Map<Long, CarVariant> variantMap = listVariants(infoMap.values());
         Map<Long, DistUser> customerMap = listCustomers(page.getRecords());
-        return copyPage(page, order -> toCarOrderVO(order, infoMap.get(order.getId()), variantMap, customerMap));
+        return copyPage(page, order -> toCarOrderVO(order, infoMap.get(order.getId()), variantMap, customerMap,
+            null, null, null, null, null));
     }
 
     public SalesmanCarOrderDetailVO getCarOrderDetail(Long salesmanId, Long orderId) {
@@ -102,8 +117,22 @@ public class SalesmanOrderService {
             : mapById(carVariantMapper.selectList(new LambdaQueryWrapper<CarVariant>()
                 .in(CarVariant::getId, Collections.singleton(info.getVariantId()))), CarVariant::getId);
         Map<Long, DistUser> customerMap = listCustomers(Collections.singletonList(order));
+        // 补充门店名称、支付方式、销售顾问信息、车型品牌名称
+        DistStore store = distStoreService.getById(order.getStoreId());
+        String followerPhone = info != null && info.getFollowerId() != null
+            ? Optional.ofNullable(distUserService.getById(info.getFollowerId())).map(DistUser::getPhone).orElse(null) : null;
+        Map<Long, CarModel> modelMap = listModels(variantMap);
+        String modelName = info == null || info.getVariantId() == null ? null
+            : Optional.ofNullable(variantMap.get(info.getVariantId()))
+                .map(v -> modelMap.get(v.getModelId())).map(CarModel::getName).orElse(null);
         SalesmanCarOrderDetailVO detail = new SalesmanCarOrderDetailVO();
-        detail.setOrder(toCarOrderVO(order, info, variantMap, customerMap));
+        detail.setOrder(toCarOrderVO(order, info, variantMap, customerMap,
+            store == null ? null : store.getStoreName(), order.getPaymentType(),
+            info == null ? null : info.getFollowerName(), followerPhone, modelName));
+        detail.setOrderInfo(info);
+        detail.setFinanceCase(loadLatestFinanceCase(orderId));
+        detail.setInsurancePolicy(loadLatestInsurancePolicy(orderId));
+        detail.setOrderLicense(loadLatestOrderLicense(orderId));
         detail.setFlowLogs(carOrderFlowLogMapper.selectList(new LambdaQueryWrapper<CarOrderFlowLog>()
             .eq(CarOrderFlowLog::getOrderId, orderId)
             .orderByAsc(CarOrderFlowLog::getStepCode)
@@ -131,7 +160,8 @@ public class SalesmanOrderService {
                     .or().like(DistAccessoryOrder::getReceiverPhone, queryDTO.getKeyword().trim()))
                 .orderByDesc(DistAccessoryOrder::getCreateTime));
         Map<Long, List<DistAccessoryOrderItem>> items = listAccessoryItems(page.getRecords());
-        return copyPage(page, order -> toAccessoryOrderVO(order, items.get(order.getId())));
+        return copyPage(page, order -> toAccessoryOrderVO(order, items.get(order.getId()),
+            null, null, null, null));
     }
 
     public SalesmanAccessoryOrderVO getAccessoryOrderDetail(Long salesmanId, Long orderId) {
@@ -143,7 +173,12 @@ public class SalesmanOrderService {
         }
         List<DistAccessoryOrderItem> items = accessoryOrderItemMapper.selectList(new LambdaQueryWrapper<DistAccessoryOrderItem>()
             .eq(DistAccessoryOrderItem::getOrderId, orderId).orderByAsc(DistAccessoryOrderItem::getId));
-        return toAccessoryOrderVO(order, items);
+        // 补充客户信息
+        DistUser customer = order.getUserId() != null ? distUserService.getById(order.getUserId()) : null;
+        return toAccessoryOrderVO(order, items, order.getDeliveryMethod(),
+            customer == null ? null : displayName(customer),
+            customer == null ? null : customer.getPhone(),
+            customer == null ? null : customer.getAvatar());
     }
 
     public void recordAccessoryOrderProgress(Long salesmanId, Long orderId,
@@ -238,7 +273,8 @@ public class SalesmanOrderService {
         Map<Long, CarOrderInfo> infoMap = listOrderInfos(page.getRecords());
         Map<Long, CarVariant> variantMap = listVariants(infoMap.values());
         Map<Long, DistUser> customerMap = listCustomers(page.getRecords());
-        return copyPage(page, order -> toCarOrderVO(order, infoMap.get(order.getId()), variantMap, customerMap));
+        return copyPage(page, order -> toCarOrderVO(order, infoMap.get(order.getId()), variantMap, customerMap,
+            null, null, null, null, null));
     }
 
     public SalesmanCarOrderDetailVO getCarOrderDetailForStore(Long storeUserId, Long orderId) {
@@ -251,8 +287,22 @@ public class SalesmanOrderService {
         Map<Long, CarVariant> variantMap = info == null || info.getVariantId() == null ? Collections.emptyMap()
             : mapById(carVariantMapper.selectList(new LambdaQueryWrapper<CarVariant>()
                 .in(CarVariant::getId, Collections.singleton(info.getVariantId()))), CarVariant::getId);
+        // 补充门店名称、支付方式、销售顾问信息、车型品牌名称
+        DistStore store = distStoreService.getById(order.getStoreId());
+        String followerPhone = info != null && info.getFollowerId() != null
+            ? Optional.ofNullable(distUserService.getById(info.getFollowerId())).map(DistUser::getPhone).orElse(null) : null;
+        Map<Long, CarModel> modelMap = listModels(variantMap);
+        String modelName = info == null || info.getVariantId() == null ? null
+            : Optional.ofNullable(variantMap.get(info.getVariantId()))
+                .map(v -> modelMap.get(v.getModelId())).map(CarModel::getName).orElse(null);
         SalesmanCarOrderDetailVO detail = new SalesmanCarOrderDetailVO();
-        detail.setOrder(toCarOrderVO(order, info, variantMap, listCustomers(Collections.singletonList(order))));
+        detail.setOrder(toCarOrderVO(order, info, variantMap, listCustomers(Collections.singletonList(order)),
+            store == null ? null : store.getStoreName(), order.getPaymentType(),
+            info == null ? null : info.getFollowerName(), followerPhone, modelName));
+        detail.setOrderInfo(info);
+        detail.setFinanceCase(loadLatestFinanceCase(orderId));
+        detail.setInsurancePolicy(loadLatestInsurancePolicy(orderId));
+        detail.setOrderLicense(loadLatestOrderLicense(orderId));
         detail.setFlowLogs(carOrderFlowLogMapper.selectList(new LambdaQueryWrapper<CarOrderFlowLog>()
             .eq(CarOrderFlowLog::getOrderId, orderId).orderByAsc(CarOrderFlowLog::getStepCode)
             .orderByAsc(CarOrderFlowLog::getId)));
@@ -273,7 +323,8 @@ public class SalesmanOrderService {
                     .or().like(DistAccessoryOrder::getReceiverPhone, queryDTO.getKeyword().trim()))
                 .orderByDesc(DistAccessoryOrder::getCreateTime));
         Map<Long, List<DistAccessoryOrderItem>> items = listAccessoryItems(page.getRecords());
-        return copyPage(page, order -> toAccessoryOrderVO(order, items.get(order.getId())));
+        return copyPage(page, order -> toAccessoryOrderVO(order, items.get(order.getId()),
+            null, null, null, null));
     }
 
     public SalesmanAccessoryOrderVO getAccessoryOrderDetailForStore(Long storeUserId, Long orderId) {
@@ -284,7 +335,12 @@ public class SalesmanOrderService {
         }
         List<DistAccessoryOrderItem> items = accessoryOrderItemMapper.selectList(new LambdaQueryWrapper<DistAccessoryOrderItem>()
             .eq(DistAccessoryOrderItem::getOrderId, orderId).orderByAsc(DistAccessoryOrderItem::getId));
-        return toAccessoryOrderVO(order, items);
+        // 补充客户信息
+        DistUser customer = order.getUserId() != null ? distUserService.getById(order.getUserId()) : null;
+        return toAccessoryOrderVO(order, items, order.getDeliveryMethod(),
+            customer == null ? null : displayName(customer),
+            customer == null ? null : customer.getPhone(),
+            customer == null ? null : customer.getAvatar());
     }
 
     public void assignUnassignedAccessoryOrderForStore(Long storeUserId, Long orderId,
@@ -347,6 +403,14 @@ public class SalesmanOrderService {
             .in(CarVariant::getId, ids)), CarVariant::getId);
     }
 
+    /** 根据 variant 的 modelId 批量查询车型主数据，返回 modelId → CarModel 映射。 */
+    private Map<Long, CarModel> listModels(Map<Long, CarVariant> variantMap) {
+        Set<Long> modelIds = variantMap.values().stream()
+            .map(CarVariant::getModelId).filter(Objects::nonNull).collect(Collectors.toSet());
+        return modelIds.isEmpty() ? Collections.emptyMap()
+            : mapById(carModelMapper.selectList(new LambdaQueryWrapper<CarModel>().in(CarModel::getId, modelIds)), CarModel::getId);
+    }
+
     private Map<Long, DistUser> listCustomers(List<CarOrder> orders) {
         Set<Long> ids = orders.stream().map(order -> order.getCustomerUserId() != null ? order.getCustomerUserId() : order.getUserId())
             .filter(Objects::nonNull).collect(Collectors.toSet());
@@ -393,8 +457,17 @@ public class SalesmanOrderService {
             .stream().collect(Collectors.groupingBy(DistAccessoryOrderItem::getOrderId));
     }
 
+    /**
+     * 构建购车订单 VO。
+     *
+     * <p>storeName / paymentType / followerName / followerPhone / modelName 为可选补充字段，
+     * 列表场景传 null 即可，详情场景由调用方填充。</p>
+     */
     private SalesmanCarOrderVO toCarOrderVO(CarOrder order, CarOrderInfo info, Map<Long, CarVariant> variants,
-                                             Map<Long, DistUser> customers) {
+                                             Map<Long, DistUser> customers,
+                                             String storeName, PaymentType paymentType,
+                                             String followerName, String followerPhone,
+                                             String modelName) {
         Long customerId = order.getCustomerUserId() != null ? order.getCustomerUserId() : order.getUserId();
         DistUser customer = customers.get(customerId);
         CarVariant variant = info == null ? null : variants.get(info.getVariantId());
@@ -403,16 +476,56 @@ public class SalesmanOrderService {
             .variantId(info == null ? null : info.getVariantId()).variantName(variant == null ? null : variant.getName())
             .orderStatus(order.getOrderStatus()).currentStep(info == null ? null : info.getCurrentStep())
             .totalAmount(order.getTotalAmount()).createTime(order.getCreateTime()).orderPaidTime(order.getOrderPaidTime())
-            .deliveredTime(order.getDeliveredTime()).build();
+            .deliveredTime(order.getDeliveredTime())
+            .storeName(storeName).paymentType(paymentType)
+            .followerName(followerName).followerPhone(followerPhone)
+            .modelName(modelName)
+            .build();
     }
 
-    private SalesmanAccessoryOrderVO toAccessoryOrderVO(DistAccessoryOrder order, List<DistAccessoryOrderItem> items) {
+    /**
+     * 构建配件订单 VO。
+     *
+     * <p>deliveryMethod / customerName / customerPhone / customerAvatar 为可选补充字段，
+     * 列表场景传 null 即可，详情场景由调用方填充。</p>
+     */
+    private SalesmanAccessoryOrderVO toAccessoryOrderVO(DistAccessoryOrder order, List<DistAccessoryOrderItem> items,
+                                                         String deliveryMethod,
+                                                         String customerName, String customerPhone, String customerAvatar) {
         return SalesmanAccessoryOrderVO.builder().id(order.getId()).orderNo(order.getOrderNo()).orderStatus(order.getOrderStatus())
             .payType(order.getPayType()).totalAmount(order.getTotalAmount()).discountAmount(order.getDiscountAmount())
             .payAmount(order.getPayAmount()).receiverName(order.getReceiverName()).receiverPhone(order.getReceiverPhone())
             .receiverAddress(order.getReceiverAddress()).createTime(order.getCreateTime()).paidAt(order.getPaidAt())
             .shippedAt(order.getShippedAt()).installedAt(order.getInstalledAt()).completedAt(order.getCompletedAt())
+            .deliveryMethod(deliveryMethod)
+            .customerName(customerName).customerPhone(customerPhone).customerAvatar(customerAvatar)
             .items(items == null ? Collections.emptyList() : items).build();
+    }
+
+    /**
+     * 详情页要展示当前流程节点的原始业务事实，因此这里把订单关联的金融、保险、牌证主记录直接带出。
+     *
+     * <p>若历史上存在重复建档，按主键倒序取最新一条，保证前端看到的是当前快照。</p>
+     */
+    private CarFinanceCase loadLatestFinanceCase(Long orderId) {
+        return carFinanceCaseMapper.selectOne(new LambdaQueryWrapper<CarFinanceCase>()
+            .eq(CarFinanceCase::getOrderId, orderId)
+            .orderByDesc(CarFinanceCase::getId)
+            .last("limit 1"));
+    }
+
+    private CarInsurancePolicy loadLatestInsurancePolicy(Long orderId) {
+        return carInsurancePolicyMapper.selectOne(new LambdaQueryWrapper<CarInsurancePolicy>()
+            .eq(CarInsurancePolicy::getOrderId, orderId)
+            .orderByDesc(CarInsurancePolicy::getId)
+            .last("limit 1"));
+    }
+
+    private CarOrderLicense loadLatestOrderLicense(Long orderId) {
+        return carOrderLicenseMapper.selectOne(new LambdaQueryWrapper<CarOrderLicense>()
+            .eq(CarOrderLicense::getOrderId, orderId)
+            .orderByDesc(CarOrderLicense::getId)
+            .last("limit 1"));
     }
 
     private String displayName(DistUser user) { return StringUtils.hasText(user.getRealName()) ? user.getRealName() : user.getUsername(); }

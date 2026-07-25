@@ -1,0 +1,112 @@
+import request, { download } from '@/utils/request'
+
+export function listDistUser(data) {
+  return request({
+    url: '/dist-user/list',
+    method: 'post',
+    data
+  })
+}
+
+export function getDistUserDashboard() {
+  return request({
+    url: '/dist-user/dashboard',
+    method: 'get'
+  })
+}
+
+export function getDistUserTree() {
+  return request({
+    url: '/dist-user/tree',
+    method: 'get'
+  })
+}
+
+export function getDistUser(id) {
+  return request({
+    url: '/dist-user/' + id,
+    method: 'get'
+  })
+}
+
+export function getDistUserArchive(id) {
+  return request({
+    url: '/dist-user/archive/' + id,
+    method: 'get'
+  })
+}
+
+export function getDistUserParentOptions(level, excludeUserId) {
+  return request({
+    url: '/dist-user/parent-options',
+    method: 'get',
+    params: { level, excludeUserId }
+  })
+}
+
+export function addDistUser(data) {
+  return request({
+    url: '/dist-user',
+    method: 'post',
+    data
+  })
+}
+
+export function updateDistUser(data) {
+  return request({
+    url: '/dist-user',
+    method: 'put',
+    data
+  })
+}
+
+export function updateDistUserEmployee(data) {
+  return request({
+    url: '/dist-user/employee',
+    method: 'put',
+    data
+  })
+}
+
+export function updateDistUserParent(data) {
+  return request({
+    url: '/dist-user/parent',
+    method: 'put',
+    data
+  })
+}
+
+export function updateDistUserRegion(data) {
+  return request({
+    url: '/dist-user/region',
+    method: 'put',
+    data
+  })
+}
+
+export function updateDistUserStatus(data) {
+  return request({
+    url: '/dist-user/status',
+    method: 'put',
+    data
+  })
+}
+
+export function listDistUserChangeLog(data) {
+  return request({
+    url: '/dist-user/change-log/list',
+    method: 'post',
+    data
+  })
+}
+
+export function deleteDistUser(ids) {
+  return request({
+    url: '/dist-user/' + ids,
+    method: 'delete'
+  })
+}
+
+export function exportDistUser(query) {
+  return download('/dist-user/export', query || {}, `dist_user_${new Date().getTime()}.xlsx`)
+}

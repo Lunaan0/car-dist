@@ -27,7 +27,7 @@ public class AppRegisterDTO {
     @Schema(description = "用户昵称", example = "张三")
     private String username;
 
-    @Schema(description = "头像地址", example = "https://example.com/avatar.png")
+    @Schema(description = "头像对象键，仅支持已上传至公开 avatar 目录的 objectKey", example = "avatar/2026/07/25/example.jpg")
     private String avatar;
 
     @Schema(description = "注册身份，可不传；不传时默认创建车主账号。支持 car_owner、salesman、store_manager、district_agent、city_agent、province_agent", example = "district_agent")

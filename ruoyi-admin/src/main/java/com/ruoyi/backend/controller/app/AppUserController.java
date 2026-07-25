@@ -2,6 +2,7 @@ package com.ruoyi.backend.controller.app;
 
 import com.ruoyi.backend.entity.domain.DistUser;
 import com.ruoyi.backend.entity.dto.AppSmsCodeSendDTO;
+import com.ruoyi.backend.entity.dto.AppUserAvatarUpdateDTO;
 import com.ruoyi.backend.entity.dto.AppUserIdentityBindDTO;
 import com.ruoyi.backend.entity.dto.AppUserPhoneUpdateDTO;
 import com.ruoyi.backend.entity.dto.AppUserReminderSettingUpdateDTO;
@@ -77,6 +78,7 @@ public class AppUserController {
         if (user == null) {
             return AjaxResult.error("用户不存在");
         }
+        appUserProfileService.normalizeStoredAvatarObjectKey(user);
         return AjaxResult.success(user);
     }
 
@@ -94,6 +96,15 @@ public class AppUserController {
         return AjaxResult.success(profile);
     }
 
+    @Operation(summary = "修改当前用户头像", description = "业务员、门店及其他 App 账号均使用当前 App-Authorization 对应的用户更新头像。头像文件需先上传至公开 avatar 目录，本接口仅接收上传结果中的 objectKey，数据库不保存访问地址。")
+    @PutMapping("/avatar")
+    public AjaxResult updateAvatar(@Valid @RequestBody AppUserAvatarUpdateDTO dto) {
+        String avatar = appUserProfileService.updateAvatar(getRequiredDistUserId(), dto);
+        AjaxResult result = AjaxResult.success();
+        result.put("objectKey", avatar);
+        return result;
+    }
+
     @Operation(summary = "查询当前用户分享信息", description = "根据 App-Authorization 解析当前用户，并返回分享页面所需的用户 ID、昵称和头像。")
     @GetMapping("/share-info")
     public AjaxResult getShareInfo() {
@@ -101,6 +112,7 @@ public class AppUserController {
         if (user == null) {
             return AjaxResult.error("用户不存在");
         }
+        appUserProfileService.normalizeStoredAvatarObjectKey(user);
         AjaxResult result = AjaxResult.success();
         result.put("userId", user.getId());
         result.put("username", user.getUsername());

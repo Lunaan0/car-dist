@@ -3,6 +3,7 @@ package com.ruoyi.backend.entity.domain;
 import com.baomidou.mybatisplus.annotation.IdType;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
+import com.ruoyi.common.annotation.Excel;
 import com.ruoyi.common.core.domain.BaseEntity;
 import lombok.Data;
 import lombok.EqualsAndHashCode;
@@ -21,24 +22,40 @@ import java.time.LocalDateTime;
 public class DistFinanceLedger extends BaseEntity {
 
     @TableId(value = "id", type = IdType.AUTO)
+    @Excel(name = "台账ID")
     private Long id;
 
+    @Excel(name = "台账编号", width = 24)
     private String ledgerNo;
+    @Excel(name = "台账类型", width = 20)
     private String ledgerType;
+    @Excel(name = "业务类型", width = 20)
     private String businessType;
+    @Excel(name = "来源类型", width = 20)
     private String sourceType;
+    @Excel(name = "来源记录ID")
     private Long sourceId;
+    @Excel(name = "来源单据号", width = 24)
     private String sourceNo;
+    @Excel(name = "受益用户ID")
     private Long beneficiaryUserId;
+    @Excel(name = "受益人姓名", width = 16)
     private String beneficiaryName;
+    @Excel(name = "门店ID")
     private Long storeId;
+    @Excel(name = "金额（分）", width = 16)
     private Long amountCents;
+    @Excel(name = "台账状态", width = 16)
     private String ledgerStatus;
     /** 结算单一对多关联；一笔台账只能进入一张结算单。 */
+    @Excel(name = "结算单ID")
     private Long settlementId;
     /** 提现申请一对多关联；一笔台账只能进入一笔提现申请。 */
+    @Excel(name = "提现申请ID")
     private Long withdrawalId;
+    @Excel(name = "发生时间", width = 20, dateFormat = "yyyy-MM-dd HH:mm:ss")
     private LocalDateTime occurredTime;
+    @Excel(name = "可用时间", width = 20, dateFormat = "yyyy-MM-dd HH:mm:ss")
     private LocalDateTime availableTime;
     private String snapshotJson;
 }

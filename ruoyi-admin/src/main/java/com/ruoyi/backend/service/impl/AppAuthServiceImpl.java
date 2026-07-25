@@ -12,6 +12,7 @@ import com.ruoyi.backend.enums.DistUserLevel;
 import com.ruoyi.backend.enums.DistUserRoleType;
 import com.ruoyi.backend.service.AppTokenService;
 import com.ruoyi.backend.service.IAppAuthService;
+import com.ruoyi.backend.service.AppAvatarService;
 import com.ruoyi.backend.service.IDistUserService;
 import com.ruoyi.common.core.redis.RedisCache;
 import com.ruoyi.common.exception.ServiceException;
@@ -54,6 +55,7 @@ public class AppAuthServiceImpl implements IAppAuthService {
 
     private final WeChatService weChatService;
     private final IDistUserService distUserService;
+    private final AppAvatarService appAvatarService;
     private final AppTokenService appTokenService;
     private final RedisCache redisCache;
     private final AliyunPhoneAuthService aliyunPhoneAuthService;
@@ -308,7 +310,8 @@ public class AppAuthServiceImpl implements IAppAuthService {
         distUser.setUsername(dto.getUsername() != null
             ? dto.getUsername()
             : ("用户" + verifiedPhone.substring(Math.max(0, verifiedPhone.length() - 4))));
-        distUser.setAvatar(dto.getAvatar());
+        distUser.setAvatar(StringUtils.isEmpty(dto.getAvatar())
+            ? null : appAvatarService.validateUploadedAvatarObjectKey(dto.getAvatar()));
         distUser.setRoleType(roleType);
         distUser.setLevel(resolveUserLevel(roleType));
         distUser.setStatus(false);

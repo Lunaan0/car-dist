@@ -2,6 +2,7 @@ package com.ruoyi.backend.entity.vo;
 
 import com.ruoyi.backend.enums.CarOrderCurrentStep;
 import com.ruoyi.backend.enums.CarOrderStatus;
+import com.ruoyi.backend.enums.PaymentType;
 import lombok.Builder;
 import lombok.Data;
 
@@ -24,4 +25,19 @@ public class SalesmanCarOrderVO {
     private Date createTime;
     private LocalDateTime orderPaidTime;
     private LocalDateTime deliveredTime;
+
+    /** 交付门店名称，来自 dist_store.store_name，仅详情接口返回。 */
+    private String storeName;
+
+    /** 销售顾问姓名，来自 car_order_info.follower_name，仅详情接口返回。 */
+    private String followerName;
+
+    /** 销售顾问手机号，通过 car_order_info.follower_id 关联 dist_user.phone，仅详情接口返回。 */
+    private String followerPhone;
+
+    /** 支付方式：full-全款，loan-贷款，来自 car_order.payment_type，仅详情接口返回。 */
+    private PaymentType paymentType;
+
+    /** 车型品牌名称，来自 car_model.name（通过 variant.modelId 关联），仅详情接口返回。 */
+    private String modelName;
 }

@@ -179,7 +179,17 @@ app:
 # 不能复用后台用户 JWT 或把令牌写入版本库。
 ocpp:
   enabled: ${OCPP_ENABLED:false}
+  # 未配置 charge-point-tokens 时使用全局令牌，仅用于兼容存量桩；真实桩应配置每台设备独立令牌。
   access-token: ${OCPP_ACCESS_TOKEN:}
+  # 示例：charge-point-tokens: { CP-001: ${OCPP_CP_001_TOKEN:} }
+  charge-point-tokens: {}
+  # 真实设备接入默认要求 WSS；本地 ws 联调必须显式设为 false，禁止在线上环境降级。
+  require-secure-transport: ${OCPP_REQUIRE_SECURE_TRANSPORT:true}
+  # 仅当 OCPP 前置代理会清除外部伪造的 X-Forwarded-Proto 后才能开启。
+  trust-forwarded-headers: ${OCPP_TRUST_FORWARDED_HEADERS:false}
+  # 订单计费默认只接受携带且匹配 transactionId 的遥测。旧设备兼容需经联调后显式开启。
+  allow-meter-values-without-transaction-id: ${OCPP_ALLOW_METER_VALUES_WITHOUT_TRANSACTION_ID:false}
+  maximum-clock-skew-seconds: ${OCPP_MAXIMUM_CLOCK_SKEW_SECONDS:300}
   heartbeat-interval-seconds: ${OCPP_HEARTBEAT_INTERVAL_SECONDS:60}
   message-size-limit-bytes: ${OCPP_MESSAGE_SIZE_LIMIT_BYTES:65536}
 

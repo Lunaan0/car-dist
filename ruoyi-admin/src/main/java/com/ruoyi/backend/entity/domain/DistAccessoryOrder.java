@@ -64,6 +64,9 @@ public class DistAccessoryOrder extends BaseEntity {
     /** 订单实际完成时间。 */
     private LocalDateTime completedAt;
 
+    /** 配送方式，如"快递配送"、"门店自提"。 */
+    private String deliveryMethod;
+
     /**
      * 逻辑删除标记：0 表示正常，2 表示已删除。订单记录保留用于对账，不执行物理删除。
      */

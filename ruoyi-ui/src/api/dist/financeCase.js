@@ -1,0 +1,39 @@
+import request from '@/utils/request'
+
+export function listFinanceCases(query) {
+  return request({ url: '/dist-finance/case/list', method: 'get', params: query })
+}
+
+export function getFinanceCase(id) {
+  return request({ url: `/dist-finance/case/${id}`, method: 'get' })
+}
+
+export function listFinanceLoanOrderOptions() {
+  return request({ url: '/dist-finance/case/loan-order-options', method: 'get' })
+}
+
+export function saveFinanceCase(data) {
+  return request({ url: '/dist-finance/case', method: 'post', data })
+}
+
+export function transitionFinanceCase(data) {
+  return request({ url: '/dist-finance/case/transition', method: 'put', data })
+}
+
+export function reviewFinanceMaterial(data) {
+  return request({ url: '/dist-finance/case/material-review', method: 'put', data })
+}
+
+export function registerFinanceRepayment(data) {
+  return request({ url: '/dist-finance/case/repayment', method: 'put', data })
+}
+
+export function uploadFinanceMaterial(file) {
+  const data = new FormData()
+  data.append('file', file)
+  return request({ url: '/oss/storage/finance-material', method: 'post', data, headers: { 'Content-Type': 'multipart/form-data' } })
+}
+
+export function getFinanceMaterialPresign(objectKey) {
+  return request({ url: '/oss/storage/finance-material/presign', method: 'get', params: { objectKey } })
+}

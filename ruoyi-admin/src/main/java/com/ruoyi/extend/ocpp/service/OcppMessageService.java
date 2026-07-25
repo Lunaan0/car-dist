@@ -18,6 +18,8 @@ import com.ruoyi.common.exception.ServiceException;
 import com.ruoyi.common.utils.StringUtils;
 import com.ruoyi.extend.config.OcppProperties;
 import com.ruoyi.extend.ocpp.model.OcppMessageCodec;
+import com.ruoyi.extend.ocpp.model.OcppCallError;
+import com.ruoyi.extend.ocpp.model.OcppCallResult;
 import com.ruoyi.extend.ocpp.config.OcppMeterBaselineRegistry;
 import com.ruoyi.extend.ocpp.exceptions.OcppProtocolException;
 import com.ruoyi.extend.ocpp.model.OcppCall;
@@ -55,6 +57,7 @@ public class OcppMessageService {
     private final OcppProperties properties;
     private final OcppMessageCodec codec;
     private final OcppSessionRegistry sessionRegistry;
+    private final OcppCommandTracker commandTracker;
     private final OcppMeterBaselineRegistry meterBaselineRegistry;
     private final DistChargingPileMapper pileMapper;
     private final DistChargingPileRealtimeMapper realtimeMapper;
@@ -77,8 +80,10 @@ public class OcppMessageService {
     }
 
     public void unregisterSession(String chargePointId, String sessionId) {
-        sessionRegistry.unregister(chargePointId, sessionId);
-        responseCacheByChargePoint.remove(chargePointId);
+        if (sessionRegistry.unregister(chargePointId, sessionId)) {
+            // 新连接可能已经替换旧连接；旧连接的关闭回调不能清除新连接刚生成的幂等响应缓存。
+            responseCacheByChargePoint.remove(chargePointId);
+        }
     }
 
     /**
@@ -88,6 +93,33 @@ public class OcppMessageService {
         sessionRegistry.send(chargePointId, response);
     }
 
+    /**
+     * 处理桩端发来的任意 OCPP 1.6J 帧。
+     *
+     * <p>只有 CALL 需要返回协议响应；CALLRESULT 和 CALLERROR 仅完成平台远控命令的关联，
+     * 返回 {@code null} 表示 WebSocket 层不得再次向桩端回包。</p>
+     */
+    public String handleMessage(String chargePointId, String rawMessage) {
+        int messageType;
+        try {
+            messageType = codec.parseMessageType(rawMessage);
+        } catch (OcppProtocolException exception) {
+            return codec.callError(null, exception.getErrorCode(), exception.getMessage());
+        }
+        if (messageType == 3) {
+            OcppCallResult result = codec.parseCallResult(rawMessage);
+            commandTracker.completeResult(chargePointId, result);
+            return null;
+        }
+        if (messageType == 4) {
+            OcppCallError error = codec.parseCallError(rawMessage);
+            commandTracker.completeError(chargePointId, error);
+            return null;
+        }
+        return handleCall(chargePointId, rawMessage);
+    }
+
+    /** 保留为业务测试和内部适配器使用的 CALL 入口。 */
     public String handleCall(String chargePointId, String rawMessage) {
         OcppCall call = null;
         try {
@@ -158,14 +190,22 @@ public class OcppMessageService {
 
     private ObjectNode handleMeterValues(String chargePointId, JsonNode payload) {
         DistChargingPile pile = requirePile(chargePointId);
+        int connectorId = requiredPositiveInt(payload, "connectorId", false);
+        if (connectorId > 1) {
+            throw new OcppProtocolException("PropertyConstraintViolation", "当前业务仅支持 connectorId=1 的 MeterValues");
+        }
         OcppTelemetry telemetry = parseTelemetry(payload);
+        validateTelemetry(pile, telemetry);
+        DistChargingOrder order = telemetry.absoluteEnergyKwh() == null ? null : findChargingOrder(pile.getId());
+        if (order != null) {
+            // 在写入实时表前先完成订单归属校验，避免错误 transactionId 连设备状态也一并污染。
+            validateOrderTimestamp(order, telemetry.recordTime());
+            validateMeterTransaction(payload, order);
+        }
         updateRealtime(pile.getId(), telemetry);
 
-        if (telemetry.absoluteEnergyKwh() != null) {
-            DistChargingOrder order = findChargingOrder(pile.getId());
-            if (order != null) {
-                recordOrderSnapshot(order, telemetry, telemetry.absoluteEnergyKwh());
-            }
+        if (order != null) {
+            recordOrderSnapshot(order, telemetry, telemetry.absoluteEnergyKwh());
         }
         return codec.objectNode();
     }
@@ -186,8 +226,9 @@ public class OcppMessageService {
             return response;
         }
 
-        BigDecimal meterStartKwh = whToKwh(requiredDecimal(payload, "meterStart"));
+        BigDecimal meterStartKwh = whToKwh(requiredNonNegativeDecimal(payload, "meterStart"));
         LocalDateTime recordTime = requiredTimestamp(payload, "timestamp");
+        validateTimestamp(recordTime);
         meterBaselineRegistry.rememberStart(order.getId(), meterStartKwh);
         recordInitialSnapshot(order, recordTime);
 
@@ -206,8 +247,9 @@ public class OcppMessageService {
             throw new OcppProtocolException("PropertyConstraintViolation", "StopTransaction 未匹配到充电中的业务订单");
         }
 
-        BigDecimal meterStopKwh = whToKwh(requiredDecimal(payload, "meterStop"));
+        BigDecimal meterStopKwh = whToKwh(requiredNonNegativeDecimal(payload, "meterStop"));
         LocalDateTime recordTime = requiredTimestamp(payload, "timestamp");
+        validateOrderTimestamp(order, recordTime);
         recordOrderSnapshot(order, new OcppTelemetry(recordTime, null, null, null, null, null, meterStopKwh), meterStopKwh);
         meterBaselineRegistry.forget(order.getId());
         return codec.objectNode();
@@ -331,6 +373,63 @@ public class OcppMessageService {
         return new OcppTelemetry(recordTime, voltage, currentA, powerKw, interfaceTemp, soc, absoluteEnergyKwh);
     }
 
+    /**
+     * 校验单枪设备可提供的常规电参边界。上限优先使用桩档案额定值并保留 20% 测量误差，
+     * 档案缺失时采用足以拦截明显异常值的保守绝对上限。
+     */
+    private void validateTelemetry(DistChargingPile pile, OcppTelemetry telemetry) {
+        validateTimestamp(telemetry.recordTime());
+        validateRange("Voltage", telemetry.voltage(), BigDecimal.ZERO,
+            upperBound(pile.getVoltageMax(), new BigDecimal("1200")));
+        validateRange("Current.Import", telemetry.currentA(), BigDecimal.ZERO,
+            upperBound(pile.getCurrentMax(), new BigDecimal("1000")));
+        validateRange("Power.Active.Import", telemetry.powerKw(), BigDecimal.ZERO,
+            upperBound(pile.getPowerKw(), new BigDecimal("1000")));
+        validateRange("Temperature", telemetry.interfaceTemp(), new BigDecimal("-50"), new BigDecimal("150"));
+        validateRange("Energy.Active.Import.Register", telemetry.absoluteEnergyKwh(), BigDecimal.ZERO, null);
+    }
+
+    private BigDecimal upperBound(BigDecimal ratedValue, BigDecimal fallback) {
+        return ratedValue == null || ratedValue.signum() <= 0
+            ? fallback : ratedValue.multiply(new BigDecimal("1.20"));
+    }
+
+    private void validateRange(String field, BigDecimal value, BigDecimal minimum, BigDecimal maximum) {
+        if (value == null) {
+            return;
+        }
+        if (minimum != null && value.compareTo(minimum) < 0 || maximum != null && value.compareTo(maximum) > 0) {
+            throw new OcppProtocolException("PropertyConstraintViolation", field + " 超出允许范围");
+        }
+    }
+
+    private void validateMeterTransaction(JsonNode payload, DistChargingOrder order) {
+        Long transactionId = optionalPositiveLong(payload, "transactionId");
+        if (transactionId == null) {
+            if (!properties.isAllowMeterValuesWithoutTransactionId()) {
+                throw new OcppProtocolException("PropertyConstraintViolation",
+                    "充电中的 MeterValues 必须携带与订单一致的 transactionId");
+            }
+            return;
+        }
+        if (!order.getId().equals(transactionId)) {
+            throw new OcppProtocolException("PropertyConstraintViolation", "MeterValues transactionId 与当前订单不一致");
+        }
+    }
+
+    private void validateOrderTimestamp(DistChargingOrder order, LocalDateTime recordTime) {
+        validateTimestamp(recordTime);
+        if (order.getStartTime() != null && recordTime.isBefore(order.getStartTime().minusSeconds(properties.getMaximumClockSkewSeconds()))) {
+            throw new OcppProtocolException("PropertyConstraintViolation", "设备上报时间早于当前订单开始时间");
+        }
+    }
+
+    private void validateTimestamp(LocalDateTime recordTime) {
+        if (recordTime.isAfter(LocalDateTime.now().plusSeconds(properties.getMaximumClockSkewSeconds()))) {
+            throw new OcppProtocolException("PropertyConstraintViolation", "设备上报时间超过平台允许的未来偏差");
+        }
+    }
+
     private DistChargingPile requirePile(String chargePointId) {
         DistChargingPile pile = findPileByChargePointId(chargePointId);
         if (pile == null) {
@@ -424,6 +523,30 @@ public class OcppMessageService {
             return new BigDecimal(value.asText());
         } catch (NumberFormatException exception) {
             throw new OcppProtocolException("PropertyConstraintViolation", field + " 不是有效数值");
+        }
+    }
+
+    private BigDecimal requiredNonNegativeDecimal(JsonNode payload, String field) {
+        BigDecimal value = requiredDecimal(payload, field);
+        if (value.signum() < 0) {
+            throw new OcppProtocolException("PropertyConstraintViolation", field + " 不能为负数");
+        }
+        return value;
+    }
+
+    private Long optionalPositiveLong(JsonNode payload, String field) {
+        JsonNode value = payload.get(field);
+        if (value == null || value.isNull() || StringUtils.isBlank(value.asText())) {
+            return null;
+        }
+        try {
+            long number = new BigDecimal(value.asText()).longValueExact();
+            if (number <= 0) {
+                throw new ArithmeticException();
+            }
+            return number;
+        } catch (ArithmeticException | NumberFormatException exception) {
+            throw new OcppProtocolException("PropertyConstraintViolation", field + " 必须是有效的正整数");
         }
     }
 

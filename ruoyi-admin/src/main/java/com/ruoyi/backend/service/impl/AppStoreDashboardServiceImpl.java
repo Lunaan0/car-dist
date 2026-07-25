@@ -117,6 +117,46 @@ public class AppStoreDashboardServiceImpl implements AppStoreDashboardService {
             .build();
     }
 
+    /**
+     * 返回当前店长绑定门店的原始实体。
+     *
+     * <p>该接口用于门店设置等页面，前端明确要求自行处理展示格式，因此这里直接返回
+     * {@link DistStore}，不额外拼接地址、不转换合同状态文案，也不复用工作台 VO。</p>
+     */
+    @Override
+    public DistStore getStoreDetail(Long managerUserId) {
+        return resolveStoreContext(managerUserId).store;
+    }
+
+    /**
+     * 修改当前店长绑定门店的基础资料。
+     *
+     * <p>请求体使用 {@link DistStore} 是为了和“原始字段”接口保持一致；但 App 端只开放门店名称、
+     * 地址和备注这三个可由店长维护的字段。合同、归属代理、状态等管理字段即使被前端提交，也不会写入，
+     * 避免 App 端绕过后台管理权限修改门店核心归属或启停状态。</p>
+     */
+    @Override
+    public void updateStoreDetail(Long managerUserId, DistStore store) {
+        StoreContext context = resolveStoreContext(managerUserId);
+        if (store == null) {
+            throw new ServiceException("门店信息不能为空");
+        }
+
+        DistStore update = new DistStore();
+        update.setId(context.storeId);
+        update.setStoreName(store.getStoreName());
+        update.setLocation(store.getLocation());
+        update.setRemark(store.getRemark());
+
+        // 三个字段都未提交时直接返回成功，避免生成没有 SET 字段的更新 SQL。
+        if (update.getStoreName() == null && update.getLocation() == null && update.getRemark() == null) {
+            return;
+        }
+        if (!distStoreService.updateById(update)) {
+            throw new ServiceException("修改门店信息失败");
+        }
+    }
+
     /** 周期区间：起止日期、标题和日期显示文本 */
     private record PeriodRange(LocalDate start, LocalDate end, String label, String dateDisplay) { }
 
@@ -172,6 +212,18 @@ public class AppStoreDashboardServiceImpl implements AppStoreDashboardService {
         return employees.stream().map(employee -> buildEmployee(employee, statistics)).collect(Collectors.toList());
     }
 
+    /**
+     * 返回当前门店销售成员原始实体。
+     *
+     * <p>与 {@link #listEmployees(Long)} 的工作台展示接口不同，本接口不做手机号脱敏、不补岗位文案、
+     * 不统计订单或佣金，只返回数据库实体字段。密码字段由 {@link DistUser} 上的序列化注解统一屏蔽。</p>
+     */
+    @Override
+    public List<DistUser> listStoreMembers(Long managerUserId) {
+        StoreContext context = resolveStoreContext(managerUserId);
+        return listEmployeesInStore(context.storeId, managerUserId);
+    }
+
     @Override
     public AppStoreEmployeeOverviewVO getEmployeeOverview(Long managerUserId) {
         StoreContext context = resolveStoreContext(managerUserId);
@@ -214,6 +266,23 @@ public class AppStoreDashboardServiceImpl implements AppStoreDashboardService {
             throw new ServiceException("人员不存在或不属于当前门店");
         }
         return buildEmployee(employee, loadEmployeeStatistics(context.storeId, Collections.singletonList(employee)));
+    }
+
+    /**
+     * 返回当前门店指定销售成员原始实体。
+     *
+     * <p>人员 ID 来自路径参数，但数据范围始终以当前登录店长绑定的门店为准；只有同门店销售人员才允许返回，
+     * 防止通过枚举用户 ID 读取其他门店或其他角色的用户资料。</p>
+     */
+    @Override
+    public DistUser getStoreMember(Long managerUserId, Long memberUserId) {
+        StoreContext context = resolveStoreContext(managerUserId);
+        DistUser member = distUserService.getById(memberUserId);
+        if (member == null || !Objects.equals(context.storeId, member.getStoreId())
+            || member.getRoleType() != DistUserRoleType.SALESMAN) {
+            throw new ServiceException("人员不存在或不属于当前门店");
+        }
+        return member;
     }
 
     /**
@@ -323,7 +392,7 @@ public class AppStoreDashboardServiceImpl implements AppStoreDashboardService {
         if (store == null || !"0".equals(store.getStatus())) {
             throw new ServiceException("所属门店不存在或已停用");
         }
-        return new StoreContext(store.getId(), StringUtils.defaultIfBlank(store.getStoreName(), "未命名门店"));
+        return new StoreContext(store.getId(), StringUtils.defaultIfBlank(store.getStoreName(), "未命名门店"), store);
     }
 
     private List<DistUser> listEmployeesInStore(Long storeId, Long managerUserId) {
@@ -382,7 +451,7 @@ public class AppStoreDashboardServiceImpl implements AppStoreDashboardService {
     private boolean isActiveEmployee(DistUser user) { return !Boolean.TRUE.equals(user.getStatus()) && (StringUtils.isBlank(user.getJobStatus()) || "active".equals(user.getJobStatus())); }
     private String maskPhone(String phone) { return StringUtils.length(phone) == 11 ? phone.substring(0, 3) + "****" + phone.substring(7) : ""; }
 
-    private record StoreContext(Long storeId, String storeName) { }
+    private record StoreContext(Long storeId, String storeName, DistStore store) { }
 
     /**
      * 按业务员维度统计本月配件订单数量。

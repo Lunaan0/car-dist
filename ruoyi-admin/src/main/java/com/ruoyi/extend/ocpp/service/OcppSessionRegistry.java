@@ -36,9 +36,12 @@ public class OcppSessionRegistry {
         return session != null && session.isOpen() ? Optional.of(session) : Optional.empty();
     }
 
-    public void unregister(String chargePointId, String sessionId) {
-        sessions.computeIfPresent(chargePointId, (ignored, current) ->
-            current.getId().equals(sessionId) ? null : current);
+    public boolean unregister(String chargePointId, String sessionId) {
+        WebSocketSession current = sessions.get(chargePointId);
+        if (current == null || !current.getId().equals(sessionId)) {
+            return false;
+        }
+        return sessions.remove(chargePointId, current);
     }
 
     public void send(String chargePointId, String payload) {

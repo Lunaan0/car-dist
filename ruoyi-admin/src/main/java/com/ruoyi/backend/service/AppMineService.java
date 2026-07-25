@@ -58,6 +58,7 @@ public class AppMineService {
     private final DistReferralRecordService distReferralRecordService;
     private final DistUserRoleService distUserRoleService;
     private final IDeliveryRuleConfigService deliveryRuleConfigService;
+    private final AppAvatarService appAvatarService;
 
     /**
      * “我的”页面聚合入口：把用户信息、车辆跟踪、提醒、推荐进度和经理/合同卡片一次性组装给前端。
@@ -67,6 +68,7 @@ public class AppMineService {
         if (user == null) {
             return null;
         }
+        appAvatarService.normalizeStoredAvatarObjectKey(user);
 
         // 一次查询齐页面需要的事实数据，再统一组装稳定的展示模型，避免前端重复实现业务口径。
         DistUserRole userRole = distUserRoleService.getById(distUserId);
