@@ -92,8 +92,9 @@ public class AppTokenFilter extends OncePerRequestFilter {
      * client happens to carry a stale token in its default request headers.
      */
     private boolean isAnonymousAuthPath(String servletPath) {
-        return "/app/login".equals(servletPath)
+            return "/app/login".equals(servletPath)
             || "/app/register".equals(servletPath)
+            || "/app/register/stores".equals(servletPath)
             || "/app/register/sms-code/send".equals(servletPath)
             || "/app/phone-auth/mobile".equals(servletPath)
             || "/app/logout".equals(servletPath);

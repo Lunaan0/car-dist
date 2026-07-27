@@ -153,6 +153,10 @@
 
 <script>
 import { getDeliveryRule, updateDeliveryRule } from '@/api/dist/deliveryRule'
+// 引入通用金额校验，与后端 DeliveryRuleConfigDTO 的 @NotNull @Min(0) 注解对齐
+// 说明：表格内 levelRates 各层级比例已有 :min="0" :max="100" 输入限制，
+//       合计列 danger 提示 + submitForm 拦截 + 后端 @DecimalMax(100) 形成四重保障
+import { amountRule } from '@/utils/dist-form-rules'
 
 const buildBusinessRules = () => ([
   {
@@ -216,22 +220,17 @@ export default {
         { label: '门店', key: 'storeRate' },
         { label: '业务员', key: 'salesmanRate' }
       ],
+      // 表单校验：与后端 DeliveryRuleConfigDTO 的 @NotBlank/@NotNull/@Min(0) 注解对齐
       rules: {
         settlementCycle: [
           { required: true, message: '请选择结算周期', trigger: 'change' }
         ],
-        withdrawThresholdYuan: [
-          { required: true, message: '请输入提现门槛', trigger: 'blur' }
-        ],
-        referralOrderRewardYuan: [
-          { required: true, message: '请输入下单奖励', trigger: 'blur' }
-        ],
-        referralDeliveryRewardYuan: [
-          { required: true, message: '请输入交付奖励', trigger: 'blur' }
-        ],
-        referralStoreRewardYuan: [
-          { required: true, message: '请输入推荐门店奖励', trigger: 'blur' }
-        ]
+        // 提现门槛对应后端 withdrawThresholdCents @NotNull @Min(0)
+        withdrawThresholdYuan: amountRule('提现门槛', { min: 0.01, allowZero: false }),
+        // 三类奖励对应后端 *RewardCents @NotNull @Min(0)
+        referralOrderRewardYuan: amountRule('下单奖励', { min: 0.01, allowZero: false }),
+        referralDeliveryRewardYuan: amountRule('交付奖励', { min: 0.01, allowZero: false }),
+        referralStoreRewardYuan: amountRule('推荐门店奖励', { min: 0.01, allowZero: false })
       }
     }
   },

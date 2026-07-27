@@ -7,6 +7,7 @@ import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
 import com.ruoyi.backend.entity.domain.DistMaterial;
 import com.ruoyi.backend.entity.domain.CarModel;
+import com.ruoyi.backend.entity.dto.DistMaterialAdminSaveDTO;
 import com.ruoyi.backend.entity.dto.DistMaterialAuditDTO;
 import com.ruoyi.backend.entity.dto.DistMaterialOfflineDTO;
 import com.ruoyi.backend.entity.dto.DistMaterialPageDTO;
@@ -24,6 +25,7 @@ import com.ruoyi.common.utils.PageUtils;
 import com.ruoyi.common.utils.SecurityUtils;
 import com.ruoyi.common.utils.StringUtils;
 import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.beans.BeanUtils;
 import org.springframework.core.task.TaskExecutor;
 import org.springframework.stereotype.Service;
 import org.slf4j.Logger;
@@ -42,6 +44,7 @@ import java.util.concurrent.RejectedExecutionException;
 
 import static org.apache.commons.lang3.StringUtils.defaultString;
 import static org.apache.commons.lang3.StringUtils.trim;
+import static com.ruoyi.backend.utils.EnumUtils.resolveEnum;
 
 @Service
 public class DistMaterialServiceImpl extends ServiceImpl<DistMaterialMapper, DistMaterial> implements IDistMaterialService {
@@ -64,6 +67,30 @@ public class DistMaterialServiceImpl extends ServiceImpl<DistMaterialMapper, Dis
     private static final List<String> MATERIAL_CATEGORIES = List.of("新品上市", "门店活动");
     private static final int MAX_FEATURE_TAG_COUNT = 10;
     private static final int MAX_FEATURE_TAG_LENGTH = 20;
+
+    @Override
+    public void addMaterial(DistMaterialAdminSaveDTO saveDTO) {
+        addMaterial(toEntity(saveDTO));
+    }
+
+    @Override
+    public void editMaterial(DistMaterialAdminSaveDTO saveDTO) {
+        editMaterial(toEntity(saveDTO));
+    }
+
+    private DistMaterial toEntity(DistMaterialAdminSaveDTO saveDTO) {
+        DistMaterial material = new DistMaterial();
+        BeanUtils.copyProperties(saveDTO, material);
+        MaterialType materialType = MaterialType.getByCode(saveDTO.getMaterialType());
+        if (materialType == null) {
+            throw new ServiceException("素材类型不合法");
+        }
+        material.setMaterialType(materialType);
+        material.setAllowPreview(resolveEnum(CommonPowerStatus.class, saveDTO.getAllowPreview(), "素材权限配置不合法"));
+        material.setAllowSave(resolveEnum(CommonPowerStatus.class, saveDTO.getAllowSave(), "素材权限配置不合法"));
+        material.setAllowShare(resolveEnum(CommonPowerStatus.class, saveDTO.getAllowShare(), "素材权限配置不合法"));
+        return material;
+    }
 
     /**
      * 后台素材分页查询，聚焦素材类型、审核状态、上架状态和主题标签等维度。

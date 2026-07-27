@@ -7,6 +7,7 @@ import com.ruoyi.backend.entity.dto.CartAddDTO;
 import com.ruoyi.backend.entity.dto.CartUpdateDTO;
 import com.ruoyi.backend.entity.vo.CartItemVo;
 import com.ruoyi.backend.entity.vo.CartSummaryVO;
+import com.ruoyi.backend.service.CartSummaryCalculator;
 import com.ruoyi.backend.mapper.DistAccessoryMapper;
 import com.ruoyi.backend.service.ICartService;
 import com.ruoyi.common.core.redis.RedisCache;
@@ -207,27 +208,7 @@ public class CartServiceImpl implements ICartService {
 
     @Override
     public CartSummaryVO summary(Long userId) {
-        List<CartItemVo> items = list(userId);
-        int totalCount = 0;
-        int selectedCount = 0;
-        BigDecimal totalPrice = BigDecimal.ZERO;
-
-        for (CartItemVo item : items) {
-            int quantity = item.getQuantity() == null ? 0 : item.getQuantity();
-            totalCount += quantity;
-            if (Boolean.TRUE.equals(item.getSelected())) {
-                selectedCount += quantity;
-                if (item.getSubtotal() != null) {
-                    totalPrice = totalPrice.add(item.getSubtotal());
-                }
-            }
-        }
-
-        CartSummaryVO result = new CartSummaryVO();
-        result.setTotalCount(totalCount);
-        result.setSelectedCount(selectedCount);
-        result.setTotalPrice(totalPrice);
-        return result;
+        return CartSummaryCalculator.calculate(list(userId));
     }
 
     private String buildKey(Long userId) {

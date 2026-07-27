@@ -4,7 +4,7 @@ import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.ruoyi.backend.entity.dto.ServiceOrderReviewPageDTO;
 import com.ruoyi.backend.entity.vo.DistServiceOrderReviewDetailVO;
 import com.ruoyi.backend.entity.vo.DistServiceOrderReviewPageVO;
-import com.ruoyi.backend.service.IDistServiceOrderReviewService;
+import com.ruoyi.backend.service.DistServiceOrderReviewService;
 import com.ruoyi.common.core.domain.Result;
 import lombok.RequiredArgsConstructor;
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -20,7 +20,7 @@ import org.springframework.web.bind.annotation.RestController;
 @RequiredArgsConstructor
 public class DistServiceOrderReviewController {
 
-    private final IDistServiceOrderReviewService reviewService;
+    private final DistServiceOrderReviewService reviewService;
 
     @PreAuthorize("@ss.hasPermi('dist:service-order-review:list')")
     @GetMapping("/list")

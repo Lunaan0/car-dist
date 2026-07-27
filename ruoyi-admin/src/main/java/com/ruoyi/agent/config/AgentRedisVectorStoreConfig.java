@@ -7,6 +7,7 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean
 import org.springframework.boot.autoconfigure.data.redis.RedisProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.util.StringUtils;
 import redis.clients.jedis.DefaultJedisClientConfig;
 import redis.clients.jedis.HostAndPort;
 import redis.clients.jedis.JedisPooled;
@@ -24,7 +25,9 @@ public class AgentRedisVectorStoreConfig {
     @ConditionalOnMissingBean(VectorStore.class)
     public VectorStore agentVectorStore(EmbeddingModel embeddingModel, RedisProperties redisProperties) {
         DefaultJedisClientConfig.Builder clientConfig = DefaultJedisClientConfig.builder();
-        if (redisProperties.getPassword() != null) {
+        // 空字符串代表未启用 Redis 认证；Jedis 若收到空密码仍会发送 AUTH，
+        // 会使未启用认证的本地 Redis 启动失败，因此只有存在有效密码时才配置认证。
+        if (StringUtils.hasText(redisProperties.getPassword())) {
             clientConfig.password(redisProperties.getPassword());
         }
         if (redisProperties.getTimeout() != null) {

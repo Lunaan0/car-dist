@@ -122,12 +122,12 @@
         <el-row :gutter="20">
           <el-col :span="12">
             <el-form-item label="角色名称" prop="roleName">
-              <el-input v-model="form.roleName" placeholder="请输入权限角色名称" />
+              <el-input v-model="form.roleName" maxlength="50" show-word-limit placeholder="请输入权限角色名称" />
             </el-form-item>
           </el-col>
           <el-col :span="12">
             <el-form-item label="角色标识" prop="roleKey">
-              <el-input v-model="form.roleKey" placeholder="请输入权限角色标识" />
+              <el-input v-model="form.roleKey" maxlength="100" show-word-limit placeholder="请输入权限角色标识" />
             </el-form-item>
           </el-col>
           <el-col :span="8">
@@ -150,14 +150,14 @@
             </el-form-item>
           </el-col>
           <el-col :span="12">
-            <el-form-item label="适用层级">
+            <el-form-item label="适用层级" prop="applicableLevels">
               <el-select v-model="form.applicableLevels" multiple collapse-tags placeholder="全部层级可用">
                 <el-option v-for="item in levelOptions" :key="item.value" :label="item.label" :value="item.value" />
               </el-select>
             </el-form-item>
           </el-col>
           <el-col :span="12">
-            <el-form-item label="适用岗位">
+            <el-form-item label="适用岗位" prop="applicableRoleTypes">
               <el-select v-model="form.applicableRoleTypes" multiple collapse-tags placeholder="全部岗位可用">
                 <el-option v-for="item in roleTypeOptions" :key="item.value" :label="item.label" :value="item.value" />
               </el-select>
@@ -265,7 +265,7 @@
         </el-card>
 
         <el-form-item label="备注">
-          <el-input v-model="form.remark" type="textarea" :rows="3" placeholder="请输入角色说明或隔离规则备注" />
+          <el-input v-model="form.remark" type="textarea" :rows="3" maxlength="500" show-word-limit placeholder="请输入角色说明或隔离规则备注" />
         </el-form-item>
       </el-form>
 
@@ -288,6 +288,10 @@ import {
   updateDistPermissionRole
 } from '@/api/dist/role'
 import { getDistUserTree } from '@/api/dist/user'
+// 引入通用长度校验，对齐 SysRole 实体 @Size 注解：
+// - roleName: max=50（与 system/role 保持一致）
+// - roleKey:  max=100
+import { lengthRule, requiredMultiple } from '@/utils/dist-form-rules'
 
 export default {
   name: 'DistRoleAdmin',
@@ -348,11 +352,20 @@ export default {
       ],
       form: this.getEmptyForm(),
       rules: {
-        roleName: [{ required: true, message: '请输入权限角色名称', trigger: 'blur' }],
-        roleKey: [{ required: true, message: '请输入权限角色标识', trigger: 'blur' }],
+        roleName: [
+          { required: true, message: '请输入权限角色名称', trigger: 'blur' },
+          ...lengthRule('权限角色名称', 50)
+        ],
+        roleKey: [
+          { required: true, message: '请输入权限角色标识', trigger: 'blur' },
+          ...lengthRule('权限角色标识', 100)
+        ],
         roleSort: [{ required: true, message: '请输入显示顺序', trigger: 'change' }],
         status: [{ required: true, message: '请选择状态', trigger: 'change' }],
-        dataScope: [{ required: true, message: '请选择数据范围', trigger: 'change' }]
+        dataScope: [{ required: true, message: '请选择数据范围', trigger: 'change' }],
+        // 适用层级/适用岗位：六层分销与岗位范围控制，影响角色分配
+        applicableLevels: requiredMultiple('适用层级'),
+        applicableRoleTypes: requiredMultiple('适用岗位')
       }
     }
   },

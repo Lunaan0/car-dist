@@ -22,8 +22,12 @@
         <div class="summary-value">{{ summaryDisabledStations }}</div>
       </div>
       <div class="summary-card">
-        <div class="summary-label">平均度电服务费</div>
-        <div class="summary-value">{{ summaryServiceFee }}</div>
+        <div class="summary-label">平均服务费（元/度）</div>
+        <div class="summary-value">{{ summaryServiceFeeByMode(0) }}</div>
+      </div>
+      <div class="summary-card">
+        <div class="summary-label">平均服务费（元/时）</div>
+        <div class="summary-value">{{ summaryServiceFeeByMode(1) }}</div>
       </div>
     </div>
 
@@ -70,8 +74,8 @@
       </el-table-column>
       <el-table-column label="收费标准" min-width="220">
         <template slot-scope="scope">
-          <div>电费 {{ decimal(scope.row.electricityFee) }} / 度</div>
-          <div>服务费 {{ decimal(scope.row.serviceFee) }} / 度</div>
+          <div>电费 {{ decimal(scope.row.electricityFee) }} / {{ billingUnit(scope.row.electricityFeeBillingMode) }}</div>
+          <div>服务费 {{ decimal(scope.row.serviceFee) }} / {{ billingUnit(scope.row.serviceFeeBillingMode) }}</div>
           <div>停车费 {{ decimal(scope.row.parkingFee) }} / 小时</div>
         </template>
       </el-table-column>
@@ -105,12 +109,12 @@
         <el-row :gutter="16">
           <el-col :span="12">
             <el-form-item label="站点名称" prop="stationName">
-              <el-input v-model="stationForm.stationName" placeholder="请输入站点名称" />
+              <el-input v-model="stationForm.stationName" maxlength="64" show-word-limit placeholder="请输入站点名称" />
             </el-form-item>
           </el-col>
           <el-col :span="12">
             <el-form-item label="站点编号" prop="stationCode">
-              <el-input v-model="stationForm.stationCode" placeholder="请输入站点编号" />
+              <el-input v-model="stationForm.stationCode" maxlength="64" show-word-limit placeholder="请输入站点编号" />
             </el-form-item>
           </el-col>
           <el-col :span="12">
@@ -121,37 +125,39 @@
             </el-form-item>
           </el-col>
           <el-col :span="12">
-            <el-form-item label="营业时间">
-              <el-input v-model="stationForm.businessHours" placeholder="如 24小时营业 / 08:00-22:00" />
+            <el-form-item label="营业时间" prop="businessHours">
+              <el-input v-model="stationForm.businessHours" maxlength="32" show-word-limit placeholder="如 24小时营业 / 08:00-22:00" />
+            </el-form-item>
+          </el-col>
+        </el-row>
+        <el-row :gutter="16">
+          <el-col :span="8">
+            <el-form-item label="省份" prop="province">
+              <el-input v-model="stationForm.province" maxlength="32" placeholder="请输入省份" />
             </el-form-item>
           </el-col>
           <el-col :span="8">
-            <el-form-item label="省份">
-              <el-input v-model="stationForm.province" placeholder="请输入省份" />
+            <el-form-item label="城市" prop="city">
+              <el-input v-model="stationForm.city" maxlength="32" placeholder="请输入城市" />
             </el-form-item>
           </el-col>
           <el-col :span="8">
-            <el-form-item label="城市">
-              <el-input v-model="stationForm.city" placeholder="请输入城市" />
-            </el-form-item>
-          </el-col>
-          <el-col :span="8">
-            <el-form-item label="区县">
-              <el-input v-model="stationForm.district" placeholder="请输入区县" />
+            <el-form-item label="区县" prop="district">
+              <el-input v-model="stationForm.district" maxlength="32" placeholder="请输入区县" />
             </el-form-item>
           </el-col>
           <el-col :span="24">
-            <el-form-item label="详细地址">
-              <el-input v-model="stationForm.address" placeholder="请输入详细地址" />
+            <el-form-item label="详细地址" prop="address">
+              <el-input v-model="stationForm.address" maxlength="200" show-word-limit placeholder="请输入详细地址" />
             </el-form-item>
           </el-col>
           <el-col :span="8">
-            <el-form-item label="经度">
+            <el-form-item label="经度" prop="longitude">
               <el-input-number v-model="stationForm.longitude" :precision="6" :step="0.000001" controls-position="right" style="width: 100%" />
             </el-form-item>
           </el-col>
           <el-col :span="8">
-            <el-form-item label="纬度">
+            <el-form-item label="纬度" prop="latitude">
               <el-input-number v-model="stationForm.latitude" :precision="6" :step="0.000001" controls-position="right" style="width: 100%" />
             </el-form-item>
           </el-col>
@@ -160,18 +166,34 @@
               <el-input-number v-model="stationForm.rating" :min="0" :max="5" :precision="1" :step="0.1" controls-position="right" style="width: 100%" />
             </el-form-item>
           </el-col>
+          <el-col :span="12">
+            <el-form-item label="电费计费方式" prop="electricityFeeBillingMode">
+              <el-radio-group v-model="stationForm.electricityFeeBillingMode">
+                <el-radio :label="0">按度计费（元/度）</el-radio>
+                <el-radio :label="1">按时计费（元/时）</el-radio>
+              </el-radio-group>
+            </el-form-item>
+          </el-col>
+          <el-col :span="12">
+            <el-form-item label="服务费计费方式" prop="serviceFeeBillingMode">
+              <el-radio-group v-model="stationForm.serviceFeeBillingMode">
+                <el-radio :label="0">按度计费（元/度）</el-radio>
+                <el-radio :label="1">按时计费（元/时）</el-radio>
+              </el-radio-group>
+            </el-form-item>
+          </el-col>
           <el-col :span="8">
-            <el-form-item label="电费(元/度)">
+            <el-form-item :label="`电费(元/${billingUnit(stationForm.electricityFeeBillingMode)})`" prop="electricityFee">
               <el-input-number v-model="stationForm.electricityFee" :min="0" :precision="2" controls-position="right" style="width: 100%" />
             </el-form-item>
           </el-col>
           <el-col :span="8">
-            <el-form-item label="服务费(元/度)">
+            <el-form-item :label="`服务费(元/${billingUnit(stationForm.serviceFeeBillingMode)})`" prop="serviceFee">
               <el-input-number v-model="stationForm.serviceFee" :min="0" :precision="2" controls-position="right" style="width: 100%" />
             </el-form-item>
           </el-col>
           <el-col :span="8">
-            <el-form-item label="停车费(元/时)">
+            <el-form-item label="停车费(元/时)" prop="parkingFee">
               <el-input-number v-model="stationForm.parkingFee" :min="0" :precision="2" controls-position="right" style="width: 100%" />
             </el-form-item>
           </el-col>
@@ -181,7 +203,7 @@
             </el-form-item>
           </el-col>
           <el-col :span="12">
-            <el-form-item label="状态">
+            <el-form-item label="状态" prop="status">
               <el-radio-group v-model="stationForm.status">
                 <el-radio label="0">启用</el-radio>
                 <el-radio label="1">停用</el-radio>
@@ -190,7 +212,23 @@
           </el-col>
           <el-col :span="24">
             <el-form-item label="站点标签">
-              <el-input v-model="stationForm.tags" placeholder="多个标签请用逗号分隔，如 超快充,免费停车" />
+              <div class="feature-tag-editor" @click="focusStationTagInput">
+                <el-tag
+                  v-for="tag in stationTagValues"
+                  :key="tag"
+                  closable
+                  disable-transitions
+                  @close="removeStationTag(tag)"
+                >{{ tag }}</el-tag>
+                <el-input
+                  ref="stationTagInput"
+                  v-model="stationTagInput"
+                  class="feature-tag-input"
+                  placeholder="输入标签后按回车"
+                  @keyup.enter.native.stop.prevent="addStationTags"
+                  @blur="addStationTags"
+                />
+              </div>
             </el-form-item>
           </el-col>
           <el-col :span="24">
@@ -232,8 +270,9 @@
             <el-tag size="small" :type="pileStatusType(scope.row.status)">{{ pileStatusLabel(scope.row.status) }}</el-tag>
           </template>
         </el-table-column>
-        <el-table-column label="操作" width="150">
+        <el-table-column label="操作" width="200">
           <template slot-scope="scope">
+            <el-button size="mini" type="text" @click="handleRealtime(scope.row)" v-hasPermi="['dist:charging:edit']">实时数据</el-button>
             <el-button size="mini" type="text" @click="handleEditPile(scope.row)" v-hasPermi="['dist:charging:edit']">编辑</el-button>
             <el-button size="mini" type="text" @click="handleDeletePile(scope.row)" v-hasPermi="['dist:charging:remove']">删除</el-button>
           </template>
@@ -246,12 +285,12 @@
         <el-row :gutter="16">
           <el-col :span="12">
             <el-form-item label="桩编号" prop="pileNo">
-              <el-input v-model="pileForm.pileNo" placeholder="如 A1 / B02" />
+              <el-input v-model="pileForm.pileNo" maxlength="32" show-word-limit placeholder="如 A1 / B02" />
             </el-form-item>
           </el-col>
           <el-col :span="12">
-            <el-form-item label="桩名称">
-              <el-input v-model="pileForm.pileName" placeholder="请输入桩名称" />
+            <el-form-item label="桩名称" prop="pileName">
+              <el-input v-model="pileForm.pileName" maxlength="32" show-word-limit placeholder="请输入桩名称" />
             </el-form-item>
           </el-col>
           <el-col :span="12">
@@ -276,17 +315,17 @@
             </el-form-item>
           </el-col>
           <el-col :span="12">
-            <el-form-item label="额定功率(kW)">
+            <el-form-item label="额定功率(kW)" prop="powerKw">
               <el-input-number v-model="pileForm.powerKw" :min="0" :precision="2" controls-position="right" style="width: 100%" />
             </el-form-item>
           </el-col>
           <el-col :span="8">
-            <el-form-item label="最小电压">
+            <el-form-item label="最小电压" prop="voltageMin">
               <el-input-number v-model="pileForm.voltageMin" :min="0" :precision="2" controls-position="right" style="width: 100%" />
             </el-form-item>
           </el-col>
           <el-col :span="8">
-            <el-form-item label="最大电压">
+            <el-form-item label="最大电压" prop="voltageMax">
               <el-input-number v-model="pileForm.voltageMax" :min="0" :precision="2" controls-position="right" style="width: 100%" />
             </el-form-item>
           </el-col>
@@ -296,7 +335,7 @@
             </el-form-item>
           </el-col>
           <el-col :span="12">
-            <el-form-item label="设备状态">
+            <el-form-item label="设备状态" prop="status">
               <el-select v-model="pileForm.status" placeholder="请选择" style="width: 100%">
                 <el-option v-for="item in pileStatusOptions" :key="item.value" :label="item.label" :value="item.value" />
               </el-select>
@@ -314,6 +353,46 @@
         <el-button @click="pileFormOpen = false">取消</el-button>
       </div>
     </el-dialog>
+
+    <!-- 实时数据编辑弹窗 -->
+    <el-dialog title="充电桩实时数据" :visible.sync="realtimeOpen" width="620px" append-to-body>
+      <div class="realtime-hint">
+        桩编号：{{ currentPile.pileNo || '-' }}&nbsp;&nbsp;|&nbsp;&nbsp;桩名称：{{ currentPile.pileName || '-' }}
+      </div>
+      <el-form ref="realtimeFormRef" :model="realtimeForm" :rules="realtimeRules" label-width="120px">
+        <el-row :gutter="16">
+          <el-col :span="12">
+            <el-form-item label="当前电压(V)">
+              <el-input-number v-model="realtimeForm.voltage" :min="0" :precision="2" controls-position="right" style="width: 100%" />
+            </el-form-item>
+          </el-col>
+          <el-col :span="12">
+            <el-form-item label="当前电流(A)">
+              <el-input-number v-model="realtimeForm.currentA" :min="0" :precision="2" controls-position="right" style="width: 100%" />
+            </el-form-item>
+          </el-col>
+          <el-col :span="12">
+            <el-form-item label="当前功率(kW)">
+              <el-input-number v-model="realtimeForm.powerKw" :min="0" :precision="2" controls-position="right" style="width: 100%" />
+            </el-form-item>
+          </el-col>
+          <el-col :span="12">
+            <el-form-item label="接口温度(°C)">
+              <el-input-number v-model="realtimeForm.interfaceTemp" :min="0" :precision="1" controls-position="right" style="width: 100%" />
+            </el-form-item>
+          </el-col>
+          <el-col :span="12">
+            <el-form-item label="累计运行天数">
+              <el-input-number v-model="realtimeForm.runningDays" :min="0" :precision="0" controls-position="right" style="width: 100%" />
+            </el-form-item>
+          </el-col>
+        </el-row>
+      </el-form>
+      <div slot="footer">
+        <el-button type="primary" :loading="realtimeLoading" @click="submitRealtime">保存</el-button>
+        <el-button @click="realtimeOpen = false">取消</el-button>
+      </div>
+    </el-dialog>
   </div>
 </template>
 
@@ -322,13 +401,16 @@ import {
   addChargingPile,
   addChargingStation,
   getChargingStation,
+  getPileRealtime,
   listChargingPiles,
   listChargingStations,
   removeChargingPile,
   removeChargingStation,
   updateChargingPile,
-  updateChargingStation
+  updateChargingStation,
+  updatePileRealtime
 } from '@/api/dist/charging'
+import { lengthRule, requiredSelect, requiredString, amountRule } from '@/utils/dist-form-rules'
 
 export default {
   name: 'DistChargingAdmin',
@@ -342,7 +424,13 @@ export default {
       stationOpen: false,
       pileOpen: false,
       pileFormOpen: false,
+      realtimeOpen: false,
+      realtimeLoading: false,
+      realtimeForm: this.getRealtimeForm(),
+      currentPile: {},
       currentStation: {},
+      stationTagValues: [],
+      stationTagInput: '',
       queryParams: {
         pageNum: 1,
         pageSize: 10,
@@ -386,16 +474,62 @@ export default {
         { label: '故障', value: 2 },
         { label: '维护中', value: 3 }
       ],
+      // 充电站表单校验：
+      // - stationName/stationCode：必填 + 长度 64
+      // - operatorType：必选
+      // - province/city/district/address：地理定位必填
+      // - longitude/latitude：地图标注必填
+      // - businessHours：营业时段必填
+      // - electricityFee/serviceFee/parkingFee：收费标准必填（停车费允许 0）
+      // - status：启用/停用必选
       stationRules: {
-        stationName: [{ required: true, message: '请输入站点名称', trigger: 'blur' }],
-        stationCode: [{ required: true, message: '请输入站点编号', trigger: 'blur' }],
-        operatorType: [{ required: true, message: '请选择运营类型', trigger: 'change' }]
+        stationName: [
+          { required: true, message: '请输入站点名称', trigger: 'blur' },
+          ...lengthRule('站点名称', 64)
+        ],
+        stationCode: [
+          { required: true, message: '请输入站点编号', trigger: 'blur' },
+          ...lengthRule('站点编号', 64)
+        ],
+        operatorType: requiredSelect('运营类型'),
+        businessHours: requiredString('营业时间', 32),
+        province: requiredString('省份', 32),
+        city: requiredString('城市', 32),
+        district: requiredString('区县', 32),
+        address: requiredString('详细地址', 200),
+        longitude: amountRule('经度', { min: -180, max: 180, allowNegative: true }),
+        latitude: amountRule('纬度', { min: -90, max: 90, allowNegative: true }),
+        electricityFee: amountRule('电费', { min: 0.01, allowZero: false }),
+        serviceFee: amountRule('服务费', { min: 0.01, allowZero: false }),
+        parkingFee: amountRule('停车费', { min: 0.01, allowZero: false }),
+        status: requiredSelect('状态')
       },
+      // 充电桩表单校验：
+      // - pileNo 必填+长度 32；pileName 必填+长度 32
+      // - chargeType/currentType/interfaceTypeCode：必选
+      // - powerKw/voltageMin/voltageMax：设备规格必填
+      // - status：设备状态必选
       pileRules: {
-        pileNo: [{ required: true, message: '请输入桩编号', trigger: 'blur' }],
-        chargeType: [{ required: true, message: '请选择充电类型', trigger: 'change' }],
-        currentType: [{ required: true, message: '请选择电流类型', trigger: 'change' }],
-        interfaceTypeCode: [{ required: true, message: '请选择接口标准', trigger: 'change' }]
+        pileNo: [
+          { required: true, message: '请输入桩编号', trigger: 'blur' },
+          ...lengthRule('桩编号', 32)
+        ],
+        pileName: requiredString('桩名称', 32),
+        chargeType: requiredSelect('充电类型'),
+        currentType: requiredSelect('电流类型'),
+        interfaceTypeCode: requiredSelect('接口标准'),
+        powerKw: amountRule('额定功率', { min: 0, allowZero: true }),
+        voltageMin: amountRule('最小电压', { min: 0, allowZero: true, required: false }),
+        voltageMax: amountRule('最大电压', { min: 0, allowZero: true, required: false }),
+        status: requiredSelect('设备状态')
+      },
+      // 实时数据表单校验：数值字段非必填，但填写时必须 >= 0
+      realtimeRules: {
+        voltage: amountRule('当前电压', { min: 0, allowZero: true, required: false }),
+        currentA: amountRule('当前电流', { min: 0, allowZero: true, required: false }),
+        powerKw: amountRule('当前功率', { min: 0, allowZero: true, required: false }),
+        interfaceTemp: amountRule('接口温度', { min: 0, allowZero: true, required: false }),
+        runningDays: amountRule('累计运行天数', { min: 0, allowZero: true, required: false })
       }
     }
   },
@@ -406,13 +540,6 @@ export default {
     summaryDisabledStations() {
       return this.stationList.filter(item => item.status === '1').length
     },
-    summaryServiceFee() {
-      if (!this.stationList.length) {
-        return '0.00'
-      }
-      const total = this.stationList.reduce((sum, item) => sum + Number(item.serviceFee || 0), 0)
-      return (total / this.stationList.length).toFixed(2)
-    },
     pileDialogTitle() {
       return this.currentStation.stationName ? `充电桩管理 - ${this.currentStation.stationName}` : '充电桩管理'
     }
@@ -421,6 +548,14 @@ export default {
     this.getList()
   },
   methods: {
+    summaryServiceFeeByMode(billingMode) {
+      const stations = this.stationList.filter(item => Number(item.serviceFeeBillingMode || 0) === billingMode)
+      if (!stations.length) {
+        return '0.00'
+      }
+      const total = stations.reduce((sum, item) => sum + Number(item.serviceFee || 0), 0)
+      return (total / stations.length).toFixed(2)
+    },
     getStationForm() {
       return {
         id: undefined,
@@ -436,6 +571,8 @@ export default {
         businessHours: '',
         imageUrl: '',
         rating: 4.5,
+        electricityFeeBillingMode: 0,
+        serviceFeeBillingMode: 0,
         serviceFee: 0,
         electricityFee: 0,
         parkingFee: 0,
@@ -459,6 +596,16 @@ export default {
         currentMax: 0,
         status: 0,
         sortOrder: 0
+      }
+    },
+    getRealtimeForm() {
+      return {
+        pileId: undefined,
+        voltage: undefined,
+        currentA: undefined,
+        powerKw: undefined,
+        interfaceTemp: undefined,
+        runningDays: undefined
       }
     },
     getList() {
@@ -491,11 +638,15 @@ export default {
     },
     handleAddStation() {
       this.stationForm = this.getStationForm()
+      this.stationTagValues = []
+      this.stationTagInput = ''
       this.stationOpen = true
     },
     handleEditStation(row) {
       getChargingStation(row.id).then(response => {
         this.stationForm = Object.assign(this.getStationForm(), response.data || {})
+        this.stationTagValues = this.parseStationTags(this.stationForm.tags)
+        this.stationTagInput = ''
         this.stationOpen = true
       })
     },
@@ -504,13 +655,74 @@ export default {
         if (!valid) {
           return
         }
-        const request = this.stationForm.id ? updateChargingStation(this.stationForm) : addChargingStation(this.stationForm)
+        const data = Object.assign({}, this.stationForm, {
+          tags: this.stationTagValues.join(',')
+        })
+        const request = this.stationForm.id ? updateChargingStation(data) : addChargingStation(data)
         request.then(() => {
           this.$modal.msgSuccess('站点保存成功')
           this.stationOpen = false
           this.getList()
         })
       })
+    },
+    /**
+     * 解析站点标签字符串为数组。
+     * 支持中英文逗号分隔，自动去重和去空格。
+     *
+     * @param {string} value 标签字符串
+     * @returns {string[]} 标签数组
+     */
+    parseStationTags(value) {
+      const tags = []
+      String(value || '').split(/[,，]/).forEach(item => {
+        const tag = item.trim()
+        if (tag && !tags.includes(tag)) {
+          tags.push(tag)
+        }
+      })
+      return tags
+    },
+    /**
+     * 添加站点标签。
+     * 支持中英文逗号批量输入，自动去重，最多 10 个标签，单个标签不超过 20 字符。
+     */
+    addStationTags() {
+      const newTags = this.parseStationTags(this.stationTagInput)
+      if (!newTags.length) {
+        this.stationTagInput = ''
+        return
+      }
+      if (newTags.some(tag => tag.length > 20)) {
+        this.$modal.msgWarning('单个标签不能超过 20 个字符')
+        return
+      }
+      const mergedTags = this.stationTagValues.slice()
+      newTags.forEach(tag => {
+        if (!mergedTags.includes(tag)) {
+          mergedTags.push(tag)
+        }
+      })
+      if (mergedTags.length > 10) {
+        this.$modal.msgWarning('标签最多添加 10 个')
+        return
+      }
+      this.stationTagValues = mergedTags
+      this.stationTagInput = ''
+    },
+    /**
+     * 移除站点标签。
+     *
+     * @param {string} tag 要移除的标签
+     */
+    removeStationTag(tag) {
+      this.stationTagValues = this.stationTagValues.filter(item => item !== tag)
+    },
+    /**
+     * 聚焦站点标签输入框。
+     */
+    focusStationTagInput() {
+      this.$refs.stationTagInput && this.$refs.stationTagInput.focus()
     },
     handleDeleteStation(row) {
       this.$modal.confirm(`确认删除站点“${row.stationName}”吗？`).then(() => {
@@ -577,7 +789,7 @@ export default {
       })
     },
     handleDeletePile(row) {
-      this.$modal.confirm(`确认删除充电桩“${row.pileNo}”吗？`).then(() => {
+      this.$modal.confirm(`确认删除充电桩"${row.pileNo}"吗？`).then(() => {
         return removeChargingPile(row.pileId)
       }).then(() => {
         this.$modal.msgSuccess('删除成功')
@@ -585,9 +797,54 @@ export default {
         this.getList()
       }).catch(() => {})
     },
+    /**
+     * 打开充电桩实时数据编辑弹窗。
+     * 先查询已有实时数据，回显到表单中供修改。
+     */
+    handleRealtime(row) {
+      this.currentPile = row
+      this.realtimeForm = this.getRealtimeForm()
+      this.realtimeForm.pileId = row.pileId
+      this.realtimeOpen = true
+      this.realtimeLoading = true
+      getPileRealtime(row.pileId).then(response => {
+        const data = response.data
+        if (data) {
+          this.realtimeForm = Object.assign(this.getRealtimeForm(), data)
+        }
+        this.realtimeLoading = false
+      }).catch(() => {
+        this.realtimeLoading = false
+      })
+    },
+    /**
+     * 保存充电桩实时数据。
+     * 调用 saveOrUpdate 接口，按 pileId 自动判断新增或更新。
+     * 提交前剔除 id 字段，避免后端误用旧主键插入新记录。
+     */
+    submitRealtime() {
+      this.$refs.realtimeFormRef.validate(valid => {
+        if (!valid) {
+          return
+        }
+        this.realtimeLoading = true
+        const payload = Object.assign({}, this.realtimeForm)
+        delete payload.id
+        updatePileRealtime(payload).then(() => {
+          this.$modal.msgSuccess('实时数据保存成功')
+          this.realtimeOpen = false
+          this.realtimeLoading = false
+        }).catch(() => {
+          this.realtimeLoading = false
+        })
+      })
+    },
     formatOperator(value) {
       const item = this.operatorOptions.find(option => option.value === value)
       return item ? item.label : value
+    },
+    billingUnit(billingMode) {
+      return Number(billingMode) === 1 ? '时' : '度'
     },
     chargeTypeLabel(value) {
       const item = this.chargeTypeOptions.find(option => option.value === value)
@@ -717,6 +974,50 @@ export default {
 .pile-hint {
   color: #5f6b7a;
   font-weight: 500;
+}
+
+.realtime-hint {
+  margin-bottom: 16px;
+  padding: 10px 14px;
+  border-radius: 8px;
+  background: #f0f9ff;
+  color: #4a6fa5;
+  font-size: 13px;
+}
+
+.feature-tag-editor {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-height: 40px;
+  padding: 4px 8px;
+  border: 1px solid #dcdfe6;
+  border-radius: 4px;
+  background: #fff;
+  transition: border-color 0.2s, box-shadow 0.2s;
+  cursor: text;
+}
+
+.feature-tag-editor:hover {
+  border-color: #c0c4cc;
+}
+
+.feature-tag-editor:focus-within {
+  border-color: #409eff;
+  box-shadow: 0 0 0 1px #409eff inset;
+}
+
+.feature-tag-input {
+  flex: 1;
+  min-width: 150px;
+}
+
+.feature-tag-editor ::v-deep .feature-tag-input .el-input__inner {
+  height: 30px;
+  padding: 0;
+  border: 0;
+  box-shadow: none;
 }
 
 @media (max-width: 1200px) {

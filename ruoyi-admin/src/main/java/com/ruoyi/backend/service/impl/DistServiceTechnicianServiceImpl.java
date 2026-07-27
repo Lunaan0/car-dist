@@ -4,6 +4,8 @@ import static org.apache.commons.lang3.StringUtils.trimToNull;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
+import com.baomidou.mybatisplus.core.metadata.IPage;
+import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
 import com.ruoyi.backend.entity.domain.DistServiceTechnician;
 import com.ruoyi.backend.entity.domain.DistUser;
@@ -13,6 +15,7 @@ import com.ruoyi.backend.mapper.DistServiceTechnicianMapper;
 import com.ruoyi.backend.service.IDistServiceTechnicianService;
 import com.ruoyi.backend.service.IDistUserService;
 import com.ruoyi.common.exception.ServiceException;
+import com.ruoyi.common.utils.PageUtils;
 import com.ruoyi.common.utils.StringUtils;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
@@ -36,6 +39,28 @@ public class DistServiceTechnicianServiceImpl extends ServiceImpl<DistServiceTec
     private static final String STATUS_AVAILABLE = "AVAILABLE";
 
     private final IDistUserService distUserService;
+
+    @Override
+    public IPage<DistServiceTechnician> listManagePage(Integer pageNum, Integer pageSize,
+                                                       String auditStatus, String keyword) {
+        Page<DistServiceTechnician> page = new Page<>(PageUtils.normalizePageNum(pageNum),
+            PageUtils.normalizePageSize(pageSize, 10, 100));
+        String normalizedAuditStatus = trimToNull(auditStatus);
+        String normalizedKeyword = trimToNull(keyword);
+        return page(page, new LambdaQueryWrapper<DistServiceTechnician>()
+            .eq(DistServiceTechnician::getDelFlag, "0")
+            .eq(normalizedAuditStatus != null, DistServiceTechnician::getAuditStatus, normalizedAuditStatus)
+            .and(normalizedKeyword != null, wrapper -> wrapper
+                .like(DistServiceTechnician::getName, normalizedKeyword)
+                .or()
+                .like(DistServiceTechnician::getPhone, normalizedKeyword))
+            .orderByDesc(DistServiceTechnician::getId));
+    }
+
+    @Override
+    public DistServiceTechnician getManageDetail(Long id) {
+        return getRequired(id);
+    }
 
     @Override
     @Transactional(rollbackFor = Exception.class)

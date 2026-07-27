@@ -1,6 +1,8 @@
 package com.ruoyi.backend.entity.dto;
 
 import com.fasterxml.jackson.annotation.JsonFormat;
+import jakarta.validation.constraints.Min;
+import jakarta.validation.constraints.NotBlank;
 import lombok.Data;
 import org.springframework.format.annotation.DateTimeFormat;
 
@@ -11,10 +13,12 @@ public class DistMaterialAdminSaveDTO {
 
     private Long id;
 
+    @NotBlank(message = "素材标题不能为空")
     private String title;
 
     private String subTitle;
 
+    @NotBlank(message = "素材类型不能为空")
     private String materialType;
 
     private String categoryName;
@@ -57,6 +61,7 @@ public class DistMaterialAdminSaveDTO {
 
     private String status;
 
+    @Min(value = 0, message = "排序值不能小于0")
     private Integer sortOrder;
 
     /**

@@ -33,7 +33,7 @@ public class DistRescueOrderProgress implements Serializable {
     private Long orderId;
 
     /**
-     * 0已确认 1赶来中 2救援中 3已完成
+     * 0待确认 1赶来中 2救援中 3已完成 4已取消
      */
     private String progressStatus;
 

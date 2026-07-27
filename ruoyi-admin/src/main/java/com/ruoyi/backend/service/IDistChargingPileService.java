@@ -2,6 +2,7 @@ package com.ruoyi.backend.service;
 
 import com.baomidou.mybatisplus.extension.service.IService;
 import com.ruoyi.backend.entity.domain.DistChargingPile;
+import com.ruoyi.backend.entity.dto.ChargingPileAdminSaveDTO;
 import com.ruoyi.backend.entity.vo.ChargingConfirmVo;
 import com.ruoyi.backend.entity.vo.PileItemVo;
 
@@ -21,8 +22,12 @@ public interface IDistChargingPileService extends IService<DistChargingPile> {
     /** @param pile 待新增的充电桩 */
     void addPile(DistChargingPile pile);
 
+    void addPile(ChargingPileAdminSaveDTO saveDTO);
+
     /** @param pile 含主键的待修改充电桩 */
     void editPile(DistChargingPile pile);
+
+    void editPile(ChargingPileAdminSaveDTO saveDTO);
 
     /** @param ids 待删除充电桩主键数组 */
     void removePile(Long[] ids);

@@ -255,8 +255,8 @@
             <el-col :span="12"><el-form-item label="邮箱"><el-input v-model="form.email" /></el-form-item></el-col>
             <el-col :span="12"><el-form-item label="角色类型" prop="roleType"><el-select v-model="form.roleType" @change="handleRoleTypeChange"><el-option v-for="item in roleTypeOptions" :key="item.value" :label="item.label" :value="item.value" /></el-select></el-form-item></el-col>
             <el-col :span="12"><el-form-item label="组织层级" prop="level"><el-select v-model="form.level" @change="handleLevelChange"><el-option v-for="item in levelOptions" :key="item.value" :label="item.label" :value="item.value" /></el-select></el-form-item></el-col>
-            <el-col :span="12"><el-form-item label="上级账号"><el-select v-model="form.parentId" clearable><el-option v-for="item in parentOptions" :key="item.id" :label="item.label" :value="item.id" /></el-select></el-form-item></el-col>
-            <el-col :span="12"><el-form-item label="账号状态"><el-switch v-model="form.status" /></el-form-item></el-col>
+            <el-col :span="12"><el-form-item label="上级账号" prop="parentId"><el-select v-model="form.parentId" clearable placeholder="请选择上级账号"><el-option v-for="item in parentOptions" :key="item.id" :label="item.label" :value="item.id" /></el-select></el-form-item></el-col>
+            <el-col :span="12"><el-form-item label="账号状态" prop="status"><el-switch v-model="form.status" /></el-form-item></el-col>
             <el-col :span="24"><el-form-item label="备注"><el-input v-model="form.remark" type="textarea" :rows="3" /></el-form-item></el-col>
           </el-row>
         </el-form>
@@ -286,6 +286,7 @@ import {
 import { listDistStoreAll } from '@/api/dist/store'
 import InsightDonutChart from './InsightDonutChart'
 import TreePanel from '@/components/TreePanel'
+import { phoneRule, lengthRule } from '@/utils/dist-form-rules'
 
 export default {
   name: 'DistUserAdmin',
@@ -396,13 +397,54 @@ export default {
         { label: '正式员工', value: 'EMPLOYEE_FLAG' },
         { label: '删除账号', value: 'DELETE' }
       ],
+      // 会员表单校验规则：
+      // - username/realName：必填 + 长度上限（账号 32、姓名 32）
+      // - phone：必填 + 11 位手机号正则
+      // - roleType/level/jobStatus：必选（change 触发）
+      // - parentId：条件必填（level !== 6 时必须有上级账号，总部除外）
+      // - status：账号状态必选（Boolean，true 停用 / false 启用，必须有值）
       memberRules: {
-        username: [{ required: true, message: '请输入账号名称', trigger: 'blur' }],
-        realName: [{ required: true, message: '请输入真实姓名', trigger: 'blur' }],
-        phone: [{ required: true, message: '请输入手机号', trigger: 'blur' }],
+        username: [
+          { required: true, message: '请输入账号名称', trigger: 'blur' },
+          ...lengthRule('账号名称', 32)
+        ],
+        realName: [
+          { required: true, message: '请输入真实姓名', trigger: 'blur' },
+          ...lengthRule('真实姓名', 32)
+        ],
+        phone: phoneRule(),
         roleType: [{ required: true, message: '请选择角色类型', trigger: 'change' }],
         level: [{ required: true, message: '请选择组织层级', trigger: 'change' }],
-        jobStatus: [{ required: true, message: '请选择在岗状态', trigger: 'change' }]
+        jobStatus: [{ required: true, message: '请选择在岗状态', trigger: 'change' }],
+        parentId: [
+          {
+            validator: (rule, value, callback) => {
+              // 总部（level=6）无上级账号，跳过校验
+              if (Number(this.form.level) === 6) {
+                return callback()
+              }
+              // 非总部账号必须有上级，否则无法挂载到组织树
+              if (value === undefined || value === null || value === '') {
+                return callback(new Error('请选择上级账号'))
+              }
+              callback()
+            },
+            trigger: 'change'
+          }
+        ],
+        status: [
+          {
+            required: true,
+            validator: (rule, value, callback) => {
+              // Boolean 字段：true 停用 / false 启用，仅 null/undefined 视为未选
+              if (value === undefined || value === null) {
+                return callback(new Error('请选择账号状态'))
+              }
+              callback()
+            },
+            trigger: 'change'
+          }
+        ]
       }
     }
   },

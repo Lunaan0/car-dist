@@ -76,6 +76,11 @@ public class DistMaintenanceOrder extends BaseEntity {
     private Long technicianId;
 
     /**
+     * 派单时写入的门店快照。技师后续转店不应改变历史订单的数据归属和访问范围。
+     */
+    private Long storeId;
+
+    /**
      * 预计时长（分钟）
      */
     private Integer estimatedDuration;

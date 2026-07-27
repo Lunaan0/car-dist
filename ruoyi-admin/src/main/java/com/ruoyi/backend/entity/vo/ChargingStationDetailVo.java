@@ -2,6 +2,7 @@ package com.ruoyi.backend.entity.vo;
 
 import com.fasterxml.jackson.annotation.JsonFormat;
 import com.ruoyi.backend.enums.ChargeType;
+import com.ruoyi.backend.enums.ChargingBillingMode;
 import com.ruoyi.backend.enums.ChargingInterfaceType;
 import lombok.Data;
 
@@ -69,6 +70,13 @@ public class ChargingStationDetailVo {
     /** 可用桩数 */
     private Integer availablePiles;
 
+    /** 电费和服务费共用的计费模式。 */
+    private ChargingBillingMode billingMode;
+
+    private ChargingBillingMode electricityFeeBillingMode;
+
+    private ChargingBillingMode serviceFeeBillingMode;
+
     /** 可用状态文案，如：3/6 可用 */
     private String availableText;
 
@@ -122,8 +130,8 @@ public class ChargingStationDetailVo {
     /** 停车费（元/小时），如：8.00 */
     private BigDecimal parkingFee;
 
-    /** 合计单价（元/度），如：1.45 */
-    private BigDecimal totalPricePerKwh;
+    /** 两项费用模式一致时的合计单价；混合模式返回 null。 */
+    private BigDecimal totalUnitFee;
 
     /** 费用信息更新时间 */
     @JsonFormat(pattern = "yyyy-MM-dd HH:mm:ss")

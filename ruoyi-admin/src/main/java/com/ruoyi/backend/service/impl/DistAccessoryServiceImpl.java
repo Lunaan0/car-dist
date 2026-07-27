@@ -1,6 +1,7 @@
 package com.ruoyi.backend.service.impl;
 
 import java.util.Arrays;
+import java.util.List;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
@@ -10,13 +11,39 @@ import com.ruoyi.common.utils.PageUtils;
 import com.ruoyi.common.utils.SecurityUtils;
 import com.ruoyi.common.utils.StringUtils;
 import com.ruoyi.backend.entity.domain.DistAccessory;
+import com.ruoyi.backend.entity.dto.DistAccessoryAdminSaveDTO;
 import com.ruoyi.backend.entity.dto.DistAccessoryPageDTO;
+import com.ruoyi.backend.enums.CategoryType;
 import com.ruoyi.backend.mapper.DistAccessoryMapper;
 import com.ruoyi.backend.service.IDistAccessoryService;
 import org.springframework.stereotype.Service;
+import org.springframework.beans.BeanUtils;
 
 @Service
 public class DistAccessoryServiceImpl extends ServiceImpl<DistAccessoryMapper, DistAccessory> implements IDistAccessoryService {
+
+    @Override
+    public void addDistAccessory(DistAccessoryAdminSaveDTO saveDTO) {
+        addDistAccessory(toEntity(saveDTO));
+    }
+
+    @Override
+    public void editDistAccessory(DistAccessoryAdminSaveDTO saveDTO) {
+        editDistAccessory(toEntity(saveDTO));
+    }
+
+    private DistAccessory toEntity(DistAccessoryAdminSaveDTO saveDTO) {
+        DistAccessory accessory = new DistAccessory();
+        BeanUtils.copyProperties(saveDTO, accessory);
+        if (saveDTO.getCategoryType() != null) {
+            CategoryType categoryType = CategoryType.getByCode(saveDTO.getCategoryType());
+            if (categoryType == null) {
+                throw new ServiceException("商品分类不合法");
+            }
+            accessory.setCategoryType(categoryType);
+        }
+        return accessory;
+    }
 
     @Override
     public IPage<DistAccessory> listPage(DistAccessoryPageDTO pageDTO) {
@@ -24,13 +51,26 @@ public class DistAccessoryServiceImpl extends ServiceImpl<DistAccessoryMapper, D
         int pageSize = PageUtils.normalizePageSize(pageDTO.getPageSize(), 10, 100);
         Page<DistAccessory> page = new Page<>(pageNum, pageSize);
 
+        return page(page, buildQueryWrapper(pageDTO));
+    }
+
+    @Override
+    public List<DistAccessory> listExportData(DistAccessoryPageDTO pageDTO) {
+        return list(buildQueryWrapper(pageDTO));
+    }
+
+    /**
+     * 列表与导出必须共用同一套筛选和排序规则，防止用户按条件检索后导出结果与页面不一致。
+     */
+    private LambdaQueryWrapper<DistAccessory> buildQueryWrapper(DistAccessoryPageDTO pageDTO) {
         LambdaQueryWrapper<DistAccessory> queryWrapper = new LambdaQueryWrapper<>();
         queryWrapper.like(StringUtils.isNotEmpty(pageDTO.getAccessoryName()), DistAccessory::getAccessoryName, pageDTO.getAccessoryName());
-        queryWrapper.eq(pageDTO.getCategoryType() != null, DistAccessory::getCategoryType, pageDTO.getCategoryType() != null ? pageDTO.getCategoryType().getCode() : null);
+        queryWrapper.eq(pageDTO.getCategoryType() != null, DistAccessory::getCategoryType,
+            pageDTO.getCategoryType() != null ? pageDTO.getCategoryType().getCode() : null);
         queryWrapper.eq(StringUtils.isNotEmpty(pageDTO.getStatus()), DistAccessory::getStatus, pageDTO.getStatus());
         queryWrapper.orderByAsc(DistAccessory::getSortOrder);
         queryWrapper.orderByDesc(DistAccessory::getCreateTime);
-        return page(page, queryWrapper);
+        return queryWrapper;
     }
 
     @Override

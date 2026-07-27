@@ -4,6 +4,7 @@ import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.baomidou.mybatisplus.extension.service.IService;
 import com.ruoyi.backend.entity.domain.DistChargingStation;
 import com.ruoyi.backend.entity.dto.ChargingStationAdminPageDTO;
+import com.ruoyi.backend.entity.dto.ChargingStationAdminSaveDTO;
 import com.ruoyi.backend.entity.dto.ChargingStationPageDTO;
 import com.ruoyi.backend.entity.vo.ChargingAllStatsVo;
 import com.ruoyi.backend.entity.vo.ChargingStationDetailVo;
@@ -35,7 +36,11 @@ public interface IDistChargingStationService extends IService<DistChargingStatio
 
     void addStation(DistChargingStation station);
 
+    void addStation(ChargingStationAdminSaveDTO saveDTO);
+
     void editStation(DistChargingStation station);
+
+    void editStation(ChargingStationAdminSaveDTO saveDTO);
 
     void removeStation(Long[] ids);
 

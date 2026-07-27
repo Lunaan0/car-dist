@@ -49,6 +49,22 @@ public interface IDistRescueOrderService extends IService<DistRescueOrder> {
      */
     DistRescueOrder getAppOrderDetail(Long distUserId, Long orderId);
 
+    void assignTechnician(Long orderId, Long technicianId, Long storeId);
+
+    void acceptByTechnician(Long orderId, Long technicianId, Long operatorId, String operatorName);
+
+    void startByTechnician(Long orderId, Long technicianId, Long operatorId, String operatorName);
+
+    void completeByTechnician(Long orderId, Long technicianId, Long operatorId, String operatorName);
+
+    void completeFromAfterSale(Long orderId, String operatorName);
+
+    void cancelAppOrder(Long distUserId, Long orderId, String reason);
+
+    void cancelFromAfterSale(Long orderId, String reason);
+
+    boolean isCompletedStatus(String status);
+
     /** @param userId 用户主键 @return 当前未完成救援订单数量 */
     long countPendingByUserId(Long userId);
 

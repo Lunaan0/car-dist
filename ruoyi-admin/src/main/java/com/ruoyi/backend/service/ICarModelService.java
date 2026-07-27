@@ -3,6 +3,7 @@ package com.ruoyi.backend.service;
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.baomidou.mybatisplus.extension.service.IService;
 import com.ruoyi.backend.entity.domain.CarModel;
+import com.ruoyi.backend.entity.dto.CarModelAdminSaveDTO;
 import com.ruoyi.backend.entity.dto.CarModelAdminQueryDTO;
 import com.ruoyi.backend.entity.vo.CarModelAdminVo;
 import com.ruoyi.backend.entity.vo.CarModelDetailVo;
@@ -46,6 +47,19 @@ public interface ICarModelService extends IService<CarModel> {
     IPage<CarModelAdminVo> listAdminPage(CarModelAdminQueryDTO queryDTO);
 
     /**
+     * 分页查询已有车型品牌名称，用于管理端车型表单的品牌候选项。
+     *
+     * <p>品牌仍然是车型主数据上的文本字段，不单独建立品牌主表；该接口只返回数据库中已录入的非空品牌原始值。
+     * 前端可以把这些原始字符串渲染为下拉选项，同时继续允许运营人员手动输入新品牌。</p>
+     *
+     * @param keyword 品牌关键字；为空时按品牌名称分页返回全部已有品牌
+     * @param pageNum 页码
+     * @param pageSize 每页数量
+     * @return 去重后的品牌名称分页数据
+     */
+    IPage<String> listDistinctBrands(String keyword, Integer pageNum, Integer pageSize);
+
+    /**
      * 查询管理端编辑所需的车型实体。
      *
      * @param id 车型主键
@@ -60,12 +74,16 @@ public interface ICarModelService extends IService<CarModel> {
      */
     void addCarModel(CarModel carModel);
 
+    void addCarModel(CarModelAdminSaveDTO saveDTO);
+
     /**
      * 修改已有车型主数据。
      *
      * @param carModel 含主键的完整车型信息
      */
     void editCarModel(CarModel carModel);
+
+    void editCarModel(CarModelAdminSaveDTO saveDTO);
 
     /**
      * 删除车型；存在任一版本配置时拒绝删除，避免级联删除被库存或订单引用的数据。

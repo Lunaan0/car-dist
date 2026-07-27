@@ -23,7 +23,6 @@ import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
-import org.springframework.transaction.annotation.Transactional;
 
 @Tag(name = "AppUser", description = "App 用户中心接口")
 @RestController
@@ -41,22 +40,9 @@ public class AppUserController {
 
     @Operation(summary = "扫码绑定推广人")
     @PostMapping("/bind-promoter")
-    @Transactional(rollbackFor = Exception.class)
     public AjaxResult bindPromoter(@RequestParam(required = false) String promotionCode,
                                    @RequestParam(required = false) String token) {
-        Long distUserId = getRequiredDistUserId();
-        if (distUserId == null) {
-            return AjaxResult.error("推广人不存在");
-        }
-        // 渠道入口优先解析为冻结时的推广码，防止客户端伪造推广码把扫码归属绑定到其他人。
-        String resolvedPromotionCode = token == null || token.trim().isEmpty()
-            ? promotionCode : appPromotionService.resolvePromotionCode(token);
-        if (resolvedPromotionCode == null || resolvedPromotionCode.trim().isEmpty()) {
-            return AjaxResult.error("推广码不能为空");
-        }
-        distUserService.bindPromoter(distUserId, resolvedPromotionCode);
-        // 绑定成功后才写入渠道转化事件，失败或已绑定的请求不能制造虚假的渠道转化量。
-        appPromotionService.recordBind(token, distUserId);
+        appPromotionService.bindPromoter(getRequiredDistUserId(), promotionCode, token);
         return AjaxResult.success();
     }
 

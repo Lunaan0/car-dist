@@ -5,78 +5,54 @@
 <mapper namespace="com.ruoyi.backend.mapper.SalesmanBusinessDataMapper">
 
     <sql id="businessDetailUnion">
-        SELECT 'new_car' AS business_type, ledger.source_id AS business_id, ledger.source_no AS order_no,
-               COALESCE(car.customer_user_id, car.user_id) AS customer_user_id,
-               COALESCE(CAST(JSON_UNQUOTE(JSON_EXTRACT(ledger.snapshot_json, '$.commissionBaseAmountCents')) AS SIGNED),
-                        car.total_amount, 0) AS transaction_amount_cents,
+        SELECT CASE ledger.source_type
+                   WHEN 'car_order_commission' THEN 'new_car'
+                   WHEN 'accessory_order_commission' THEN 'accessory'
+                   WHEN 'charging_order_commission' THEN 'charging'
+                   WHEN 'maintenance_order_commission' THEN 'after_sale'
+                   WHEN 'rescue_order_commission' THEN 'after_sale'
+                   WHEN 'referral_income' THEN 'customer_referral'
+               END AS business_type,
+               ledger.source_id AS business_id,
+               ledger.source_no AS order_no,
+               CASE ledger.source_type
+                   WHEN 'car_order_commission' THEN COALESCE(car.customer_user_id, car.user_id)
+                   WHEN 'accessory_order_commission' THEN accessory.user_id
+                   WHEN 'charging_order_commission' THEN charging.user_id
+                   WHEN 'maintenance_order_commission' THEN maintenance.user_id
+                   WHEN 'rescue_order_commission' THEN rescue.user_id
+                   WHEN 'referral_income' THEN referral.source_user_id
+               END AS customer_user_id,
+               COALESCE(
+                   CAST(JSON_UNQUOTE(JSON_EXTRACT(ledger.snapshot_json, '$.commissionBaseAmountCents')) AS SIGNED),
+                   CASE ledger.source_type
+                       WHEN 'car_order_commission' THEN car.total_amount
+                       WHEN 'accessory_order_commission' THEN CAST(COALESCE(accessory.pay_amount, accessory.total_amount, 0) * 100 AS SIGNED)
+                       WHEN 'charging_order_commission' THEN CAST(COALESCE(charging.total_amount, 0) * 100 AS SIGNED)
+                       WHEN 'maintenance_order_commission' THEN CAST(COALESCE(maintenance.total_amount, 0) * 100 AS SIGNED)
+                       WHEN 'rescue_order_commission' THEN CAST(COALESCE(rescue.total_amount, 0) * 100 AS SIGNED)
+                       WHEN 'referral_income' THEN COALESCE(ledger.amount_cents, 0)
+                   END,
+                   0
+               ) AS transaction_amount_cents,
                ledger.amount_cents AS commission_amount_cents,
                JSON_UNQUOTE(JSON_EXTRACT(ledger.snapshot_json, '$.ratePercent')) AS commission_rate_percent,
-               ledger.ledger_status AS order_status, ledger.occurred_time AS transaction_time
+               ledger.ledger_status AS order_status,
+               ledger.occurred_time AS transaction_time
         FROM dist_finance_ledger ledger
-        LEFT JOIN car_order car ON car.id = ledger.source_id
+        LEFT JOIN car_order car ON ledger.source_type = 'car_order_commission' AND car.id = ledger.source_id
+        LEFT JOIN dist_accessory_order accessory ON ledger.source_type = 'accessory_order_commission' AND accessory.id = ledger.source_id
+        LEFT JOIN dist_charging_order charging ON ledger.source_type = 'charging_order_commission' AND charging.id = ledger.source_id
+        LEFT JOIN dist_maintenance_order maintenance ON ledger.source_type = 'maintenance_order_commission' AND maintenance.id = ledger.source_id
+        LEFT JOIN dist_rescue_order rescue ON ledger.source_type = 'rescue_order_commission' AND rescue.id = ledger.source_id
+        LEFT JOIN dist_referral_income_detail referral ON ledger.source_type = 'referral_income' AND referral.id = ledger.source_id
         WHERE ledger.beneficiary_user_id = #{salesmanId}
-          AND ledger.source_type = 'car_order_commission'
+          AND ledger.source_type IN ('car_order_commission', 'accessory_order_commission', 'charging_order_commission',
+                                     'maintenance_order_commission', 'rescue_order_commission', 'referral_income')
+          AND (ledger.source_type &lt;&gt; 'referral_income' OR referral.business_type = 'referral')
           AND ledger.ledger_status &lt;&gt; 'reversed'
-          AND ledger.occurred_time &gt;= #{startTime} AND ledger.occurred_time &lt; #{endTimeExclusive}
-        UNION ALL
-        SELECT 'accessory', ledger.source_id, ledger.source_no, accessory.user_id,
-               COALESCE(CAST(JSON_UNQUOTE(JSON_EXTRACT(ledger.snapshot_json, '$.commissionBaseAmountCents')) AS SIGNED),
-                        CAST(COALESCE(accessory.pay_amount, accessory.total_amount, 0) * 100 AS SIGNED)),
-               ledger.amount_cents, JSON_UNQUOTE(JSON_EXTRACT(ledger.snapshot_json, '$.ratePercent')),
-               ledger.ledger_status, ledger.occurred_time
-        FROM dist_finance_ledger ledger
-        LEFT JOIN dist_accessory_order accessory ON accessory.id = ledger.source_id
-        WHERE ledger.beneficiary_user_id = #{salesmanId}
-          AND ledger.source_type = 'accessory_order_commission'
-          AND ledger.ledger_status &lt;&gt; 'reversed'
-          AND ledger.occurred_time &gt;= #{startTime} AND ledger.occurred_time &lt; #{endTimeExclusive}
-        UNION ALL
-        SELECT 'charging', ledger.source_id, ledger.source_no, charging.user_id,
-               COALESCE(CAST(JSON_UNQUOTE(JSON_EXTRACT(ledger.snapshot_json, '$.commissionBaseAmountCents')) AS SIGNED),
-                        CAST(COALESCE(charging.total_amount, 0) * 100 AS SIGNED)),
-               ledger.amount_cents, JSON_UNQUOTE(JSON_EXTRACT(ledger.snapshot_json, '$.ratePercent')),
-               ledger.ledger_status, ledger.occurred_time
-        FROM dist_finance_ledger ledger
-        LEFT JOIN dist_charging_order charging ON charging.id = ledger.source_id
-        WHERE ledger.beneficiary_user_id = #{salesmanId}
-          AND ledger.source_type = 'charging_order_commission'
-          AND ledger.ledger_status &lt;&gt; 'reversed'
-          AND ledger.occurred_time &gt;= #{startTime} AND ledger.occurred_time &lt; #{endTimeExclusive}
-        UNION ALL
-        SELECT 'after_sale', ledger.source_id, ledger.source_no, maintenance.user_id,
-               COALESCE(CAST(JSON_UNQUOTE(JSON_EXTRACT(ledger.snapshot_json, '$.commissionBaseAmountCents')) AS SIGNED),
-                        CAST(COALESCE(maintenance.total_amount, 0) * 100 AS SIGNED)),
-               ledger.amount_cents, JSON_UNQUOTE(JSON_EXTRACT(ledger.snapshot_json, '$.ratePercent')),
-               ledger.ledger_status, ledger.occurred_time
-        FROM dist_finance_ledger ledger
-        LEFT JOIN dist_maintenance_order maintenance ON maintenance.id = ledger.source_id
-        WHERE ledger.beneficiary_user_id = #{salesmanId}
-          AND ledger.source_type = 'maintenance_order_commission'
-          AND ledger.ledger_status &lt;&gt; 'reversed'
-          AND ledger.occurred_time &gt;= #{startTime} AND ledger.occurred_time &lt; #{endTimeExclusive}
-        UNION ALL
-        SELECT 'after_sale', ledger.source_id, ledger.source_no, rescue.user_id,
-               COALESCE(CAST(JSON_UNQUOTE(JSON_EXTRACT(ledger.snapshot_json, '$.commissionBaseAmountCents')) AS SIGNED),
-                        CAST(COALESCE(rescue.total_amount, 0) * 100 AS SIGNED)),
-               ledger.amount_cents, JSON_UNQUOTE(JSON_EXTRACT(ledger.snapshot_json, '$.ratePercent')),
-               ledger.ledger_status, ledger.occurred_time
-        FROM dist_finance_ledger ledger
-        LEFT JOIN dist_rescue_order rescue ON rescue.id = ledger.source_id
-        WHERE ledger.beneficiary_user_id = #{salesmanId}
-          AND ledger.source_type = 'rescue_order_commission'
-          AND ledger.ledger_status &lt;&gt; 'reversed'
-          AND ledger.occurred_time &gt;= #{startTime} AND ledger.occurred_time &lt; #{endTimeExclusive}
-        UNION ALL
-        SELECT 'customer_referral', ledger.source_id, ledger.source_no, referral.source_user_id,
-               COALESCE(ledger.amount_cents, 0), ledger.amount_cents, NULL,
-               ledger.ledger_status, ledger.occurred_time
-        FROM dist_finance_ledger ledger
-        LEFT JOIN dist_referral_income_detail referral ON referral.id = ledger.source_id
-        WHERE ledger.beneficiary_user_id = #{salesmanId}
-           AND ledger.source_type = 'referral_income'
-           AND referral.business_type = 'referral'
-          AND ledger.ledger_status &lt;&gt; 'reversed'
-          AND ledger.occurred_time &gt;= #{startTime} AND ledger.occurred_time &lt; #{endTimeExclusive}
+          AND ledger.occurred_time &gt;= #{startTime}
+          AND ledger.occurred_time &lt; #{endTimeExclusive}
     </sql>
 
     <select id="selectStatistics" resultType="com.ruoyi.backend.entity.vo.SalesmanBusinessDataVO$BusinessTypeStatisticsVO">
@@ -148,7 +124,10 @@
     </select>
 
     <select id="selectCommissionIncomeLedgerPage" resultType="com.ruoyi.backend.entity.domain.DistFinanceLedger">
-        SELECT *
+        SELECT id, ledger_no, ledger_type, business_type, source_type, source_id, source_no,
+               beneficiary_user_id, beneficiary_name, store_id, amount_cents, ledger_status,
+               occurred_time, available_time, settlement_id, withdrawal_id, snapshot_json,
+               create_by, create_time, update_by, update_time, remark
         FROM dist_finance_ledger
         <include refid="commissionIncomeLedgerWhere"/>
         ORDER BY occurred_time DESC, id DESC

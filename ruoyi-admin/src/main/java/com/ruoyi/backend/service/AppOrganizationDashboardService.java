@@ -36,7 +36,7 @@ public class AppOrganizationDashboardService {
 
     private final IDistUserService distUserService;
     private final IDistStoreService distStoreService;
-    private final IDistOrganizationTreeService organizationTreeService;
+    private final DistOrganizationTreeService organizationTreeService;
     private final ICarOrderService carOrderService;
     private final DistReferralIncomeDetailService incomeDetailService;
 

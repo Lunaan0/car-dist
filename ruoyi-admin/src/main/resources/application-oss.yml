@@ -2,8 +2,9 @@ object-storage:
   s3:
     enabled: true
     endpoint: ${RUSTFS_ENDPOINT:http://localhost:9000}
-    access-key: ${RUSTFS_ACCESS_KEY:rustfsadmin}
-    secret-key: ${RUSTFS_SECRET_KEY:Fdy1025}
+    # 访问凭据必须由部署环境注入，禁止在仓库中提供可用默认值。
+    access-key: ${RUSTFS_ACCESS_KEY:}
+    secret-key: ${RUSTFS_SECRET_KEY:}
     region: ${RUSTFS_REGION:us-east-1}
     path-style-access-enabled: true
     # 本地或新部署环境首次上传时自动创建公开文件桶；生产环境可通过环境变量显式设为 false，交由运维预创建并配置 Bucket Policy。

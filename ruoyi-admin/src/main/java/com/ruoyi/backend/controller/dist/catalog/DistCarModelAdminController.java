@@ -1,10 +1,6 @@
 package com.ruoyi.backend.controller.dist.catalog;
 
 import com.baomidou.mybatisplus.core.metadata.IPage;
-import com.ruoyi.backend.entity.domain.CarModel;
-import com.ruoyi.backend.entity.domain.CarVariant;
-import com.ruoyi.backend.entity.domain.CarVehicle;
-import com.ruoyi.backend.entity.domain.CarSalePackage;
 import com.ruoyi.backend.entity.dto.CarModelAdminQueryDTO;
 import com.ruoyi.backend.entity.dto.CarModelAdminSaveDTO;
 import com.ruoyi.backend.entity.dto.CarVariantAdminSaveDTO;
@@ -15,10 +11,6 @@ import com.ruoyi.backend.entity.vo.CarModelAdminVo;
 import com.ruoyi.backend.entity.vo.CarVariantAdminVo;
 import com.ruoyi.backend.entity.vo.CarVehicleAdminVo;
 import com.ruoyi.backend.entity.vo.CarSalePackageVo;
-import com.ruoyi.backend.enums.CarCategory;
-import com.ruoyi.backend.enums.CarStatus;
-import com.ruoyi.backend.enums.DriveType;
-import com.ruoyi.backend.enums.EnergyType;
 import com.ruoyi.backend.service.ICarModelService;
 import com.ruoyi.backend.service.ICarVariantService;
 import com.ruoyi.backend.service.ICarVehicleService;
@@ -26,10 +18,8 @@ import com.ruoyi.backend.service.ICarSalePackageService;
 import com.ruoyi.common.annotation.Log;
 import com.ruoyi.common.core.domain.Result;
 import com.ruoyi.common.enums.BusinessType;
-import com.ruoyi.common.exception.ServiceException;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
-import org.springframework.beans.BeanUtils;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -38,12 +28,10 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
-import static com.ruoyi.backend.utils.EnumUtils.resolveEnum;
-
 import java.util.List;
-import java.util.stream.Collectors;
 
 @RestController
 @RequestMapping("/dist-admin/car-model")
@@ -61,6 +49,14 @@ public class DistCarModelAdminController {
         return Result.success(carModelService.listAdminPage(queryDTO));
     }
 
+    @PreAuthorize("@ss.hasPermi('dist:car:list')")
+    @GetMapping("/brands")
+    public Result<IPage<String>> listBrands(@RequestParam(required = false) String keyword,
+                                            @RequestParam(required = false) Integer pageNum,
+                                            @RequestParam(required = false) Integer pageSize) {
+        return Result.success(carModelService.listDistinctBrands(keyword, pageNum, pageSize));
+    }
+
     @PreAuthorize("@ss.hasPermi('dist:car:query')")
     @GetMapping("/{id}")
     public Result<CarModelAdminVo> getInfo(@PathVariable Long id) {
@@ -71,7 +67,7 @@ public class DistCarModelAdminController {
     @Log(title = "车型主数据", businessType = BusinessType.INSERT)
     @PostMapping
     public Result<Void> add(@RequestBody @Valid CarModelAdminSaveDTO saveDTO) {
-        carModelService.addCarModel(toCarModel(saveDTO));
+        carModelService.addCarModel(saveDTO);
         return Result.success();
     }
 
@@ -79,7 +75,7 @@ public class DistCarModelAdminController {
     @Log(title = "车型主数据", businessType = BusinessType.UPDATE)
     @PutMapping
     public Result<Void> edit(@RequestBody @Valid CarModelAdminSaveDTO saveDTO) {
-        carModelService.editCarModel(toCarModel(saveDTO));
+        carModelService.editCarModel(saveDTO);
         return Result.success();
     }
 
@@ -94,17 +90,14 @@ public class DistCarModelAdminController {
     @PreAuthorize("@ss.hasPermi('dist:car:query')")
     @GetMapping("/{modelId}/variants")
     public Result<List<CarVariantAdminVo>> listVariants(@PathVariable Long modelId) {
-        List<CarVariantAdminVo> list = carVariantService.listByModelId(modelId).stream()
-            .map(this::toVariantVo)
-            .collect(Collectors.toList());
-        return Result.success(list);
+        return Result.success(carVariantService.listAdminByModelId(modelId));
     }
 
     @PreAuthorize("@ss.hasPermi('dist:car:edit')")
     @Log(title = "车型版本配置", businessType = BusinessType.INSERT)
     @PostMapping("/variant")
     public Result<Void> addVariant(@RequestBody @Valid CarVariantAdminSaveDTO saveDTO) {
-        carVariantService.addCarVariant(toCarVariant(saveDTO));
+        carVariantService.addCarVariant(saveDTO);
         return Result.success();
     }
 
@@ -112,7 +105,7 @@ public class DistCarModelAdminController {
     @Log(title = "车型版本配置", businessType = BusinessType.UPDATE)
     @PutMapping("/variant")
     public Result<Void> editVariant(@RequestBody @Valid CarVariantAdminSaveDTO saveDTO) {
-        carVariantService.editCarVariant(toCarVariant(saveDTO));
+        carVariantService.editCarVariant(saveDTO);
         return Result.success();
     }
 
@@ -134,7 +127,7 @@ public class DistCarModelAdminController {
     @Log(title = "车型销售套餐", businessType = BusinessType.INSERT)
     @PostMapping("/package")
     public Result<Void> addPackage(@RequestBody @Valid CarSalePackageSaveDTO saveDTO) {
-        carSalePackageService.addCarSalePackage(toCarSalePackage(saveDTO));
+        carSalePackageService.addCarSalePackage(saveDTO);
         return Result.success();
     }
 
@@ -142,7 +135,7 @@ public class DistCarModelAdminController {
     @Log(title = "车型销售套餐", businessType = BusinessType.UPDATE)
     @PutMapping("/package")
     public Result<Void> editPackage(@RequestBody @Valid CarSalePackageSaveDTO saveDTO) {
-        carSalePackageService.editCarSalePackage(toCarSalePackage(saveDTO));
+        carSalePackageService.editCarSalePackage(saveDTO);
         return Result.success();
     }
 
@@ -170,7 +163,7 @@ public class DistCarModelAdminController {
     @Log(title = "实车库存", businessType = BusinessType.INSERT)
     @PostMapping("/vehicle")
     public Result<Void> addVehicle(@RequestBody @Valid CarVehicleAdminSaveDTO saveDTO) {
-        carVehicleService.addCarVehicle(toCarVehicle(saveDTO));
+        carVehicleService.addCarVehicle(saveDTO);
         return Result.success();
     }
 
@@ -178,7 +171,7 @@ public class DistCarModelAdminController {
     @Log(title = "实车库存", businessType = BusinessType.UPDATE)
     @PutMapping("/vehicle")
     public Result<Void> editVehicle(@RequestBody @Valid CarVehicleAdminSaveDTO saveDTO) {
-        carVehicleService.editCarVehicle(toCarVehicle(saveDTO));
+        carVehicleService.editCarVehicle(saveDTO);
         return Result.success();
     }
 
@@ -188,63 +181,6 @@ public class DistCarModelAdminController {
     public Result<Void> removeVehicle(@PathVariable Long[] ids) {
         carVehicleService.removeCarVehicles(ids);
         return Result.success();
-    }
-
-    private CarVariantAdminVo toVariantVo(CarVariant carVariant) {
-        CarVariantAdminVo vo = new CarVariantAdminVo();
-        vo.setId(carVariant.getId());
-        vo.setModelId(carVariant.getModelId());
-        vo.setName(carVariant.getName());
-        vo.setPriceCents(carVariant.getPriceCents());
-        vo.setRangeKm(carVariant.getRangeKm());
-        vo.setDriveType(carVariant.getDriveType() == null ? null : carVariant.getDriveType().getCode());
-        vo.setEnergyType(carVariant.getEnergyType() == null ? null : carVariant.getEnergyType().getCode());
-        vo.setSeats(carVariant.getSeats());
-        vo.setFeatures(carVariant.getFeatures());
-        vo.setIsDefault(carVariant.getIsDefault());
-        vo.setWarrantyYears(carVariant.getWarrantyYears());
-        vo.setWarrantyScope(carVariant.getWarrantyScope());
-        vo.setRemark(carVariant.getRemark());
-        return vo;
-    }
-
-    private CarModel toCarModel(CarModelAdminSaveDTO saveDTO) {
-        CarModel carModel = new CarModel();
-        BeanUtils.copyProperties(saveDTO, carModel);
-        carModel.setCategory(resolveCarCategory(saveDTO.getCategory()));
-        carModel.setStatus(resolveEnum(CarStatus.class, saveDTO.getStatus(), "车源状态不合法"));
-        return carModel;
-    }
-
-    private CarVariant toCarVariant(CarVariantAdminSaveDTO saveDTO) {
-        CarVariant carVariant = new CarVariant();
-        BeanUtils.copyProperties(saveDTO, carVariant);
-        carVariant.setDriveType(resolveEnum(DriveType.class, saveDTO.getDriveType(), "驱动形式不合法"));
-        carVariant.setEnergyType(resolveEnum(EnergyType.class, saveDTO.getEnergyType(), "能源类型不合法"));
-        return carVariant;
-    }
-
-    private CarVehicle toCarVehicle(CarVehicleAdminSaveDTO saveDTO) {
-        CarVehicle carVehicle = new CarVehicle();
-        BeanUtils.copyProperties(saveDTO, carVehicle);
-        return carVehicle;
-    }
-
-    private CarSalePackage toCarSalePackage(CarSalePackageSaveDTO saveDTO) {
-        CarSalePackage salePackage = new CarSalePackage();
-        BeanUtils.copyProperties(saveDTO, salePackage);
-        return salePackage;
-    }
-
-    private CarCategory resolveCarCategory(String category) {
-        if (category == null || category.isBlank()) {
-            return null;
-        }
-        CarCategory value = CarCategory.getByName(category);
-        if (value == null) {
-            throw new ServiceException("车型类别不合法");
-        }
-        return value;
     }
 
 }

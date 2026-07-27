@@ -34,6 +34,7 @@ import com.ruoyi.backend.mapper.CarOrderLicenseMaterialMapper;
 import com.ruoyi.backend.mapper.CarVehicleMapper;
 import com.ruoyi.backend.mapper.DistOrderMapper;
 import com.ruoyi.backend.service.ICarOrderLicenseService;
+import com.ruoyi.backend.service.DepartmentTaskScopePolicy;
 import com.ruoyi.common.exception.ServiceException;
 import com.ruoyi.common.utils.PageUtils;
 import com.ruoyi.common.utils.SecurityUtils;
@@ -86,16 +87,15 @@ public class CarOrderLicenseServiceImpl implements ICarOrderLicenseService {
         CarOrderLicensePageDTO effective = query == null ? new CarOrderLicensePageDTO() : query;
         long pageNum = PageUtils.normalizePageNum(effective.getPageNum());
         long pageSize = PageUtils.normalizePageSize(effective.getPageSize(), 10, 100);
-        Long handlerId = SecurityUtils.isAdmin() ? effective.getHandlerSysUserId() : SecurityUtils.getUserId();
+        DepartmentTaskScopePolicy.Scope scope = DepartmentTaskScopePolicy.resolveCurrent();
         return licenseMapper.selectManagePage(new Page<>(pageNum, pageSize), trimToNull(effective.getLicenseStatus()),
-            trimToNull(effective.getOrderNo()), trimToNull(effective.getKeyword()), handlerId);
+            trimToNull(effective.getOrderNo()), trimToNull(effective.getKeyword()), effective.getHandlerSysUserId(), scope);
     }
 
     @Override
     public CarOrderLicenseDetailVO getDetail(Long id) {
         // 先完成数据范围校验，再加载订单和客户快照，避免越权请求参与详情查询。
-        requireLicense(id);
-        CarOrderLicenseDetailVO detail = licenseMapper.selectManageDetail(id);
+        CarOrderLicenseDetailVO detail = licenseMapper.selectManageDetail(id, DepartmentTaskScopePolicy.resolveCurrent());
         if (detail == null) throw new ServiceException("上牌工单不存在");
         detail.setMaterials(listMaterials(id));
         detail.setEvents(eventMapper.selectList(new LambdaQueryWrapper<CarOrderLicenseEvent>()
@@ -317,7 +317,7 @@ public class CarOrderLicenseServiceImpl implements ICarOrderLicenseService {
 
     @Override
     public CarOrderLicenseStatisticsVO statistics() {
-        CarOrderLicenseStatisticsVO result = licenseMapper.selectStatistics(SecurityUtils.isAdmin() ? null : SecurityUtils.getUserId());
+        CarOrderLicenseStatisticsVO result = licenseMapper.selectStatistics(DepartmentTaskScopePolicy.resolveCurrent());
         if (result == null) result = new CarOrderLicenseStatisticsVO();
         result.setTotalCount(result.getTotalCount() == null ? 0L : result.getTotalCount());
         result.setPendingMaterialCount(result.getPendingMaterialCount() == null ? 0L : result.getPendingMaterialCount());

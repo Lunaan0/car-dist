@@ -50,6 +50,11 @@ public class DistAccessoryOrderItem implements Serializable {
     private String accessoryImage;
 
     /**
+     * 商品分类名称快照（如"原厂配件"、"副厂替换"、"周边精品"），下单时从 CategoryType 枚举取值保存。
+     */
+    private String categoryName;
+
+    /**
      * 下单时单价
      */
     private BigDecimal price;

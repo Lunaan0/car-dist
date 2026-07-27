@@ -1,6 +1,7 @@
 package com.ruoyi.backend.entity.vo;
 
 import com.ruoyi.backend.enums.ChargingOperatorType;
+import com.ruoyi.backend.enums.ChargingBillingMode;
 import lombok.Data;
 
 import java.math.BigDecimal;
@@ -90,6 +91,13 @@ public class ChargingStationVo {
      * 可用桩数
      */
     private Integer availablePiles;
+
+    /** 电费和服务费共用的计费模式，由前端决定显示元/度或元/时。 */
+    private ChargingBillingMode billingMode;
+
+    private ChargingBillingMode electricityFeeBillingMode;
+
+    private ChargingBillingMode serviceFeeBillingMode;
 
     /**
      * 服务费（元/度）

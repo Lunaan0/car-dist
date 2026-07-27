@@ -6,6 +6,7 @@ import com.ruoyi.backend.entity.dto.AppPhoneAuthAccessTokenDTO;
 import com.ruoyi.backend.entity.dto.AppRegisterDTO;
 import com.ruoyi.backend.entity.dto.AppSmsCodeSendDTO;
 import com.ruoyi.backend.entity.vo.AppLoginVo;
+import com.ruoyi.backend.entity.vo.AppRegistrationStoreVO;
 import com.ruoyi.backend.service.AppTokenService;
 import com.ruoyi.backend.service.IAppAuthService;
 import com.ruoyi.common.core.domain.AjaxResult;
@@ -21,6 +22,8 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
+
+import java.util.List;
 
 @Tag(name = "AppAuth", description = "App 登录、注册和 token 刷新接口")
 @RestController
@@ -43,6 +46,13 @@ public class AppAuthController {
     public AjaxResult register(@Valid @RequestBody AppRegisterDTO dto, HttpServletRequest request) {
         AppLoginVo vo = appAuthService.register(dto, request);
         return AjaxResult.success(vo);
+    }
+
+    @Operation(summary = "查询业务员注册可选门店", description = "仅返回启用门店的 ID、名称和地址，供未登录的业务员注册页选择申请加入的门店。")
+    @GetMapping("/register/stores")
+    public AjaxResult registrationStores() {
+        List<AppRegistrationStoreVO> stores = appAuthService.listSalesmanRegistrationStores();
+        return AjaxResult.success(stores);
     }
 
     /**

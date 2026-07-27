@@ -147,19 +147,19 @@
           <el-input v-model="form.dictType" :disabled="true" />
         </el-form-item>
         <el-form-item label="数据标签" prop="dictLabel">
-          <el-input v-model="form.dictLabel" placeholder="请输入数据标签" />
+          <el-input v-model="form.dictLabel" placeholder="请输入数据标签" maxlength="100" show-word-limit />
         </el-form-item>
         <el-form-item label="数据键值" prop="dictValue">
-          <el-input v-model="form.dictValue" placeholder="请输入数据键值" />
+          <el-input v-model="form.dictValue" placeholder="请输入数据键值" maxlength="100" show-word-limit />
         </el-form-item>
         <el-form-item label="样式属性" prop="cssClass">
-          <el-input v-model="form.cssClass" placeholder="请输入样式属性" />
+          <el-input v-model="form.cssClass" placeholder="请输入样式属性" maxlength="100" show-word-limit />
         </el-form-item>
         <el-form-item label="显示排序" prop="dictSort">
           <el-input-number v-model="form.dictSort" controls-position="right" :min="0" />
         </el-form-item>
         <el-form-item label="回显样式" prop="listClass">
-          <el-select v-model="form.listClass">
+          <el-select v-model="form.listClass" placeholder="请选择回显样式">
             <el-option
               v-for="item in listClassOptions"
               :key="item.value"
@@ -178,7 +178,7 @@
           </el-radio-group>
         </el-form-item>
         <el-form-item label="备注" prop="remark">
-          <el-input v-model="form.remark" type="textarea" placeholder="请输入内容"></el-input>
+          <el-input v-model="form.remark" type="textarea" placeholder="请输入内容" maxlength="500" show-word-limit></el-input>
         </el-form-item>
       </el-form>
       <div slot="footer" class="dialog-footer">
@@ -192,6 +192,7 @@
 <script>
 import { listData, getData, delData, addData, updateData } from "@/api/system/dict/data"
 import { optionselect as getDictOptionselect, getType } from "@/api/system/dict/type"
+import { lengthRule, requiredSelect } from "@/utils/dist-form-rules"
 
 export default {
   name: "Data",
@@ -260,14 +261,21 @@ export default {
       // 表单校验
       rules: {
         dictLabel: [
-          { required: true, message: "数据标签不能为空", trigger: "blur" }
+          { required: true, message: "数据标签不能为空", trigger: "blur" },
+          ...lengthRule('数据标签', 100)
         ],
         dictValue: [
-          { required: true, message: "数据键值不能为空", trigger: "blur" }
+          { required: true, message: "数据键值不能为空", trigger: "blur" },
+          ...lengthRule('数据键值', 100)
+        ],
+        cssClass: [
+          ...lengthRule('样式属性', 100)
         ],
         dictSort: [
           { required: true, message: "数据顺序不能为空", trigger: "blur" }
-        ]
+        ],
+        listClass: requiredSelect('回显样式'),
+        status: requiredSelect('状态')
       }
     }
   },

@@ -3,11 +3,18 @@ package com.ruoyi.backend.service.impl;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
 import com.ruoyi.backend.entity.domain.DistChargingPile;
+import com.ruoyi.backend.entity.domain.DistChargingPileRealtime;
 import com.ruoyi.backend.entity.domain.DistChargingStation;
+import com.ruoyi.backend.entity.dto.ChargingPileAdminSaveDTO;
 import com.ruoyi.backend.entity.vo.ChargingConfirmVo;
 import com.ruoyi.backend.entity.vo.PileItemVo;
+import com.ruoyi.backend.enums.ChargeType;
+import com.ruoyi.backend.enums.ChargingInterfaceType;
+import com.ruoyi.backend.enums.CurrentType;
 import com.ruoyi.backend.enums.PileStatus;
+import com.ruoyi.backend.enums.ChargingBillingMode;
 import com.ruoyi.backend.mapper.DistChargingPileMapper;
+import com.ruoyi.backend.mapper.DistChargingPileRealtimeMapper;
 import com.ruoyi.backend.mapper.DistChargingStationMapper;
 import com.ruoyi.backend.service.IDistChargingPileService;
 import com.ruoyi.backend.service.IDistChargingStationService;
@@ -15,11 +22,15 @@ import com.ruoyi.common.exception.ServiceException;
 import com.ruoyi.common.utils.SecurityUtils;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
+import org.springframework.beans.BeanUtils;
 
+import java.math.BigDecimal;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Objects;
 import java.util.stream.Collectors;
+
+import static com.ruoyi.backend.utils.EnumUtils.resolveEnum;
 
 @Service
 @RequiredArgsConstructor
@@ -27,7 +38,28 @@ public class DistChargingPileServiceImpl extends ServiceImpl<DistChargingPileMap
     implements IDistChargingPileService {
 
     private final DistChargingStationMapper stationMapper;
+    private final DistChargingPileRealtimeMapper realtimeMapper;
     private final IDistChargingStationService chargingStationService;
+
+    @Override
+    public void addPile(ChargingPileAdminSaveDTO saveDTO) {
+        addPile(toEntity(saveDTO));
+    }
+
+    @Override
+    public void editPile(ChargingPileAdminSaveDTO saveDTO) {
+        editPile(toEntity(saveDTO));
+    }
+
+    private DistChargingPile toEntity(ChargingPileAdminSaveDTO saveDTO) {
+        DistChargingPile pile = new DistChargingPile();
+        BeanUtils.copyProperties(saveDTO, pile);
+        pile.setChargeType(resolveEnum(ChargeType.class, saveDTO.getChargeType(), "充电类型不合法"));
+        pile.setCurrentType(resolveEnum(CurrentType.class, saveDTO.getCurrentType(), "电流类型不合法"));
+        pile.setInterfaceType(resolveEnum(ChargingInterfaceType.class, saveDTO.getInterfaceType(), "接口标准不合法"));
+        pile.setStatus(resolveEnum(PileStatus.class, saveDTO.getStatus(), "设备状态不合法"));
+        return pile;
+    }
 
     @Override
     public List<PileItemVo> listByStationId(Long stationId) {
@@ -73,6 +105,13 @@ public class DistChargingPileServiceImpl extends ServiceImpl<DistChargingPileMap
         if (!removeByIds(Arrays.asList(ids))) {
             throw new ServiceException("删除充电桩失败");
         }
+        // 级联删除充电桩对应的实时数据记录，避免产生孤立数据
+        for (Long pileId : ids) {
+            DistChargingPileRealtime realtime = realtimeMapper.selectByPileId(pileId);
+            if (realtime != null) {
+                realtimeMapper.deleteById(realtime.getId());
+            }
+        }
         piles.stream().map(DistChargingPile::getStationId).filter(Objects::nonNull).distinct()
             .forEach(chargingStationService::refreshPileStats);
     }
@@ -112,8 +151,21 @@ public class DistChargingPileServiceImpl extends ServiceImpl<DistChargingPileMap
         }
         vo.setStationName(station.getStationName());
         vo.setBusinessHours(station.getBusinessHours());
-        if (station.getElectricityFee() != null && station.getServiceFee() != null) {
-            vo.setPricePerKwh(station.getElectricityFee().add(station.getServiceFee()));
+        vo.setBillingMode(station.getBillingMode() == null ? ChargingBillingMode.KWH : station.getBillingMode());
+        vo.setElectricityFeeBillingMode(station.getElectricityFeeBillingMode() == null
+            ? vo.getBillingMode() : station.getElectricityFeeBillingMode());
+        vo.setServiceFeeBillingMode(station.getServiceFeeBillingMode() == null
+            ? vo.getBillingMode() : station.getServiceFeeBillingMode());
+        /*
+         * 单位相同才允许汇总为一个单价。混合模式下 unitFee 和 pricePerKwh 均保持为空，
+         * 调用方必须使用两个独立费率及其模式，避免将元/度与元/时相加后错误展示或预估。
+         */
+        if (Objects.equals(vo.getElectricityFeeBillingMode(), vo.getServiceFeeBillingMode())) {
+            BigDecimal combinedUnitFee = defaultZero(station.getElectricityFee()).add(defaultZero(station.getServiceFee()));
+            vo.setUnitFee(combinedUnitFee);
+            if (vo.getElectricityFeeBillingMode() == ChargingBillingMode.KWH) {
+                vo.setPricePerKwh(combinedUnitFee);
+            }
         }
         vo.setCurrentA(pile.getCurrentMax());
         vo.setVoltage(pile.getVoltageMin());
@@ -148,6 +200,10 @@ public class DistChargingPileServiceImpl extends ServiceImpl<DistChargingPileMap
         if (pileNoExists) {
             throw new ServiceException("同一站点下充电桩编号已存在");
         }
+    }
+
+    private BigDecimal defaultZero(BigDecimal value) {
+        return value == null ? BigDecimal.ZERO : value;
     }
 
     private PileItemVo toVo(DistChargingPile pile) {

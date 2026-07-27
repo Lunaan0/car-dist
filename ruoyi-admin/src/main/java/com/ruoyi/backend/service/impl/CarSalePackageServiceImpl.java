@@ -10,6 +10,7 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.ruoyi.backend.entity.domain.CarSalePackage;
+import com.ruoyi.backend.entity.dto.CarSalePackageSaveDTO;
 import com.ruoyi.backend.entity.domain.CarVariant;
 import com.ruoyi.backend.entity.domain.CarOrderInfo;
 import com.ruoyi.backend.entity.vo.CarSalePackageVo;
@@ -40,6 +41,22 @@ public class CarSalePackageServiceImpl extends ServiceImpl<CarSalePackageMapper,
     private final ICarVariantService carVariantService;
     private final ObjectMapper objectMapper;
     private final CarOrderInfoMapper carOrderInfoMapper;
+
+    @Override
+    public void addCarSalePackage(CarSalePackageSaveDTO saveDTO) {
+        addCarSalePackage(toEntity(saveDTO));
+    }
+
+    @Override
+    public void editCarSalePackage(CarSalePackageSaveDTO saveDTO) {
+        editCarSalePackage(toEntity(saveDTO));
+    }
+
+    private CarSalePackage toEntity(CarSalePackageSaveDTO saveDTO) {
+        CarSalePackage salePackage = new CarSalePackage();
+        BeanUtils.copyProperties(saveDTO, salePackage);
+        return salePackage;
+    }
 
     @Override
     public List<CarSalePackageVo> listByVariantId(Long variantId, boolean onlyActive) {

@@ -268,13 +268,16 @@
         </div>
       </el-card>
 
+    </el-form>
+
+    <el-form ref="testFormRef" :model="testForm" :rules="testRules" label-width="120px" class="test-form">
       <el-card shadow="never" class="test-card">
         <div slot="header" class="summary-card__header">
           <span>短信测试</span>
           <em>用于验证模板编码与参数是否可用</em>
         </div>
         <div class="test-grid">
-          <el-form-item label="测试场景" class="test-grid__item">
+          <el-form-item label="测试场景" prop="sceneCode" class="test-grid__item">
             <el-select v-model="testForm.sceneCode" placeholder="请选择场景" clearable style="width: 100%">
               <el-option
                 v-for="scene in form.sceneConfigs"
@@ -284,13 +287,13 @@
               />
             </el-select>
           </el-form-item>
-          <el-form-item label="手机号码" class="test-grid__item">
-            <el-input v-model="testForm.phoneNumber" maxlength="20" placeholder="请输入测试手机号" />
+          <el-form-item label="手机号码" prop="phoneNumber" class="test-grid__item">
+            <el-input v-model="testForm.phoneNumber" maxlength="11" placeholder="请输入测试手机号" />
           </el-form-item>
-          <el-form-item label="模板编码" class="test-grid__item">
+          <el-form-item label="模板编码" prop="templateCode" class="test-grid__item">
             <el-input v-model="testForm.templateCode" maxlength="80" placeholder="留空则优先取当前场景模板编码" />
           </el-form-item>
-          <el-form-item label="模板参数(JSON)" class="test-grid__item test-grid__item--wide">
+          <el-form-item label="模板参数(JSON)" prop="templateParamsText" class="test-grid__item test-grid__item--wide">
             <el-input
               v-model="testForm.templateParamsText"
               type="textarea"
@@ -305,31 +308,32 @@
           </el-button>
         </div>
       </el-card>
-
-      <div class="action-bar">
-        <div class="action-bar__meta">
-          <strong>{{ hasFormChanged ? '配置已修改' : '当前无未保存修改' }}</strong>
-          <span>{{ hasFormChanged ? '可以直接保存当前通知规则与模板内容' : '修改任一场景配置后，这里会自动激活保存按钮' }}</span>
-        </div>
-        <div class="action-bar__buttons">
-          <el-button
-            type="primary"
-            :loading="saveLoading"
-            :disabled="saveButtonDisabled"
-            @click="submitForm"
-            v-hasPermi="['dist:messageNotify:edit']"
-          >
-            保存配置
-          </el-button>
-          <el-button @click="getConfig">重新加载</el-button>
-        </div>
-      </div>
     </el-form>
+
+    <div class="action-bar">
+      <div class="action-bar__meta">
+        <strong>{{ hasFormChanged ? '配置已修改' : '当前无未保存修改' }}</strong>
+        <span>{{ hasFormChanged ? '可以直接保存当前通知规则与模板内容' : '修改任一场景配置后，这里会自动激活保存按钮' }}</span>
+      </div>
+      <div class="action-bar__buttons">
+        <el-button
+          type="primary"
+          :loading="saveLoading"
+          :disabled="saveButtonDisabled"
+          @click="submitForm"
+          v-hasPermi="['dist:messageNotify:edit']"
+        >
+          保存配置
+        </el-button>
+        <el-button @click="getConfig">重新加载</el-button>
+      </div>
+    </div>
   </div>
 </template>
 
 <script>
 import { getMessageNotifyConfig, testMessageNotifySms, updateMessageNotifyConfig } from '@/api/dist/messageNotify'
+import { requiredSelect, phoneRule, jsonStringRule } from '@/utils/dist-form-rules'
 
 const buildDefaultScenes = () => ([
   {
@@ -490,7 +494,17 @@ export default {
       saveLoading: false,
       testLoading: false,
       originalPayloadSnapshot: '',
-      testForm: buildDefaultTestForm()
+      testForm: buildDefaultTestForm(),
+      // 短信测试表单校验规则：
+      // - sceneCode：必选（测试时需要明确场景，避免误用默认场景）
+      // - phoneNumber：手机号正则（11 位、1 开头、第二位 3-9）
+      // - templateCode：可选（留空时后端取当前场景模板编码）
+      // - templateParamsText：可选，但填写时必须为合法 JSON
+      testRules: {
+        sceneCode: requiredSelect('测试场景'),
+        phoneNumber: phoneRule(),
+        templateParamsText: jsonStringRule('模板参数')
+      }
     }
   },
   computed: {
@@ -582,6 +596,17 @@ export default {
       if (this.saveButtonDisabled) {
         return
       }
+      // 场景配置的手动校验：
+      // Element UI 对 v-model="activeScene.xxx" 这种动态切换的深层字段难以通过 prop+rules 触发，
+      // 这里在保存前对"启用渠道→对应模板必填"做一次业务级校验，避免保存出无效配置。
+      const sceneError = this.validateSceneConfigs()
+      if (sceneError) {
+        this.$modal.msgError(sceneError)
+        // 自动切换到出错场景，便于用户定位
+        const match = this.form.sceneConfigs.find(s => sceneError.indexOf(s.sceneName) >= 0)
+        if (match) this.activeSceneCode = match.sceneCode
+        return
+      }
       this.saveLoading = true
       updateMessageNotifyConfig(this.buildPayload()).then(() => {
         this.$modal.msgSuccess('保存成功')
@@ -590,30 +615,57 @@ export default {
         this.saveLoading = false
       })
     },
-    handleSmsTest() {
-      if (!this.testForm.phoneNumber) {
-        this.$modal.msgError('请输入测试手机号')
-        return
-      }
-      let templateParams = {}
-      if (this.testForm.templateParamsText) {
-        try {
-          templateParams = JSON.parse(this.testForm.templateParamsText)
-        } catch (error) {
-          this.$modal.msgError('模板参数必须是合法 JSON')
-          return
+    /**
+     * 校验场景配置：启用渠道时对应模板内容必填
+     * 返回值：null 表示通过；字符串表示错误信息
+     */
+    validateSceneConfigs() {
+      for (const scene of this.form.sceneConfigs) {
+        if (!scene.sceneEnabled) continue
+        if (scene.appPushEnabled) {
+          if (!scene.appPushTitleTemplate || !scene.appPushTitleTemplate.trim()) {
+            return `场景「${scene.sceneName}」已启用 APP 推送，请填写标题模板`
+          }
+          if (!scene.appPushContentTemplate || !scene.appPushContentTemplate.trim()) {
+            return `场景「${scene.sceneName}」已启用 APP 推送，请填写内容模板`
+          }
+        }
+        if (scene.smsEnabled) {
+          if (!scene.smsSignName || !scene.smsSignName.trim()) {
+            return `场景「${scene.sceneName}」已启用短信推送，请填写短信签名`
+          }
+          if (!scene.smsTemplateCode || !scene.smsTemplateCode.trim()) {
+            return `场景「${scene.sceneName}」已启用短信推送，请填写模板编码`
+          }
+        }
+        if (scene.wechatEnabled) {
+          if (!scene.wechatTemplateId || !scene.wechatTemplateId.trim()) {
+            return `场景「${scene.sceneName}」已启用微信消息，请填写模板 ID`
+          }
         }
       }
-      this.testLoading = true
-      testMessageNotifySms({
-        phoneNumber: this.testForm.phoneNumber,
-        sceneCode: this.testForm.sceneCode || undefined,
-        templateCode: this.testForm.templateCode || undefined,
-        templateParams: templateParams
-      }).then(() => {
-        this.$modal.msgSuccess('测试短信已提交，请检查接收结果')
-      }).finally(() => {
-        this.testLoading = false
+      return null
+    },
+    handleSmsTest() {
+      // 先走 Element UI 表单校验（手机号正则、JSON 格式、sceneCode 必选）
+      this.$refs.testFormRef.validate(valid => {
+        if (!valid) return
+        // templateParamsText 在校验阶段已确保是合法 JSON，这里直接 parse
+        let templateParams = {}
+        if (this.testForm.templateParamsText) {
+          templateParams = JSON.parse(this.testForm.templateParamsText)
+        }
+        this.testLoading = true
+        testMessageNotifySms({
+          phoneNumber: this.testForm.phoneNumber,
+          sceneCode: this.testForm.sceneCode || undefined,
+          templateCode: this.testForm.templateCode || undefined,
+          templateParams: templateParams
+        }).then(() => {
+          this.$modal.msgSuccess('测试短信已提交，请检查接收结果')
+        }).finally(() => {
+          this.testLoading = false
+        })
       })
     },
     serializePayload(payload) {

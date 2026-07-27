@@ -122,7 +122,7 @@
 
     <!-- 添加或修改菜单对话框 -->
     <el-dialog :title="title" :visible.sync="open" width="680px" append-to-body>
-      <el-form ref="form" :model="form" :rules="rules" label-width="100px">
+      <el-form ref="form" :model="form" :rules="rulesWithConditions" label-width="100px">
         <el-row>
           <el-col :span="24">
             <el-form-item label="上级菜单" prop="parentId">
@@ -178,7 +178,7 @@
         <el-row>
           <el-col :span="12">
             <el-form-item label="菜单名称" prop="menuName">
-              <el-input v-model="form.menuName" placeholder="请输入菜单名称" />
+              <el-input v-model="form.menuName" maxlength="50" show-word-limit placeholder="请输入菜单名称" />
             </el-form-item>
           </el-col>
           <el-col :span="12" v-if="form.menuType == 'C'">
@@ -216,7 +216,7 @@
                 </el-tooltip>
                 路由地址
               </span>
-              <el-input v-model="form.path" placeholder="请输入路由地址" />
+              <el-input v-model="form.path" maxlength="200" show-word-limit placeholder="请输入路由地址" />
             </el-form-item>
           </el-col>
         </el-row>
@@ -229,7 +229,7 @@
                 </el-tooltip>
                 组件路径
               </span>
-              <el-input v-model="form.component" placeholder="请输入组件路径" />
+              <el-input v-model="form.component" maxlength="255" show-word-limit placeholder="请输入组件路径" />
             </el-form-item>
           </el-col>
           <el-col :span="12" v-if="form.menuType != 'M'">
@@ -321,6 +321,13 @@ import { listMenu, getMenu, delMenu, addMenu, updateMenu, updateMenuSort } from 
 import Treeselect from "@riophae/vue-treeselect"
 import "@riophae/vue-treeselect/dist/vue-treeselect.css"
 import IconSelect from "@/components/IconSelect"
+// 引入通用校验，与后端 SysMenu 实体的 @Size 注解一致：
+// - menuName: @NotBlank @Size(max=50)
+// - orderNum: @NotNull
+// - path:     @Size(max=200)  非按钮菜单（M/C）必填
+// - component:@Size(max=255)  菜单类型为 C 时必填
+// - perms:    @Size(max=100)  非目录（C/F）必填
+import { lengthRule, conditionalRequiredRule } from '@/utils/dist-form-rules'
 
 export default {
   name: "Menu",
@@ -353,18 +360,37 @@ export default {
       },
       // 表单参数
       form: {},
-      // 表单校验
+      // 基础 rules：menuName/orderNum 必填
+      // path/component/perms 条件必填通过 computed 注入
       rules: {
         menuName: [
-          { required: true, message: "菜单名称不能为空", trigger: "blur" }
+          { required: true, message: "菜单名称不能为空", trigger: "blur" },
+          // 对应后端 @Size(max=50)
+          ...lengthRule('菜单名称', 50)
         ],
         orderNum: [
           { required: true, message: "菜单顺序不能为空", trigger: "blur" }
-        ],
-        path: [
-          { required: true, message: "路由地址不能为空", trigger: "blur" }
         ]
       }
+    }
+  },
+  computed: {
+    // 注入条件必填后的 rules
+    rulesWithConditions() {
+      return Object.assign({}, this.rules, {
+        // 路由地址：非按钮（F）必填 + 长度 200
+        path: [
+          ...conditionalRequiredRule('路由地址', () => this.form.menuType !== 'F', { max: 200 })
+        ],
+        // 组件路径：菜单类型为 C 时必填 + 长度 255
+        component: [
+          ...conditionalRequiredRule('组件路径', () => this.form.menuType === 'C', { max: 255 })
+        ],
+        // 权限字符：非目录（M）必填 + 长度 100
+        perms: [
+          ...conditionalRequiredRule('权限字符', () => this.form.menuType !== 'M', { max: 100 })
+        ]
+      })
     }
   },
   created() {

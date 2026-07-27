@@ -9,11 +9,9 @@ import com.ruoyi.backend.service.IDistAccessoryService;
 import com.ruoyi.common.annotation.Log;
 import com.ruoyi.common.core.domain.Result;
 import com.ruoyi.common.enums.BusinessType;
-import com.ruoyi.common.exception.ServiceException;
 import com.ruoyi.common.utils.poi.ExcelUtil;
 import jakarta.servlet.http.HttpServletResponse;
 import lombok.RequiredArgsConstructor;
-import org.springframework.beans.BeanUtils;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.DeleteMapping;
@@ -58,9 +56,17 @@ public class DistAccessoryController {
 
     @Log(title = "配件管理", businessType = BusinessType.EXPORT)
     @PreAuthorize("@ss.hasPermi('dist:accessory:export')")
-    @GetMapping("/export")
-    public void export(HttpServletResponse response) throws Exception {
-        List<DistAccessory> list = distAccessoryService.list();
+    @PostMapping("/export")
+    public void export(HttpServletResponse response,
+                       @RequestParam(required = false) String accessoryName,
+                       @RequestParam(required = false) Integer categoryType,
+                       @RequestParam(required = false) String status) throws Exception {
+        // 前端通用下载方法以 POST 表单提交筛选条件；导出结果必须与当前列表筛选口径一致。
+        DistAccessoryPageDTO pageDTO = new DistAccessoryPageDTO();
+        pageDTO.setAccessoryName(accessoryName);
+        pageDTO.setCategoryType(categoryType == null ? null : CategoryType.getByCode(categoryType));
+        pageDTO.setStatus(status);
+        List<DistAccessory> list = distAccessoryService.listExportData(pageDTO);
         String fileName = URLEncoder.encode("配件数据", StandardCharsets.UTF_8).replace("+", "%20");
         response.setContentType("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
         response.setCharacterEncoding("utf-8");
@@ -79,7 +85,7 @@ public class DistAccessoryController {
     @Log(title = "配件管理", businessType = BusinessType.INSERT)
     @PostMapping
     public Result<Void> add(@Validated @RequestBody DistAccessoryAdminSaveDTO saveDTO) {
-        distAccessoryService.addDistAccessory(toEntity(saveDTO));
+        distAccessoryService.addDistAccessory(saveDTO);
         return Result.success();
     }
 
@@ -87,7 +93,7 @@ public class DistAccessoryController {
     @Log(title = "配件管理", businessType = BusinessType.UPDATE)
     @PutMapping
     public Result<Void> edit(@Validated @RequestBody DistAccessoryAdminSaveDTO saveDTO) {
-        distAccessoryService.editDistAccessory(toEntity(saveDTO));
+        distAccessoryService.editDistAccessory(saveDTO);
         return Result.success();
     }
 
@@ -99,16 +105,4 @@ public class DistAccessoryController {
         return Result.success();
     }
 
-    private DistAccessory toEntity(DistAccessoryAdminSaveDTO saveDTO) {
-        DistAccessory distAccessory = new DistAccessory();
-        BeanUtils.copyProperties(saveDTO, distAccessory);
-        if (saveDTO.getCategoryType() != null) {
-            CategoryType categoryType = CategoryType.getByCode(saveDTO.getCategoryType());
-            if (categoryType == null) {
-                throw new ServiceException("商品分类不合法");
-            }
-            distAccessory.setCategoryType(categoryType);
-        }
-        return distAccessory;
-    }
 }

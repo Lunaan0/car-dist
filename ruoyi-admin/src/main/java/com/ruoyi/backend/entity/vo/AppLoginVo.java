@@ -14,6 +14,9 @@ public class AppLoginVo {
     @Schema(description = "是否需要注册，true 表示新用户需要补充注册信息", example = "false")
     private Boolean needRegister;
 
+    @Schema(description = "是否等待门店同意加入；为 true 时不会签发登录 token", example = "false")
+    private Boolean pendingApproval;
+
     @Schema(description = "微信 openid，新用户注册时使用")
     private String openid;
 

@@ -29,7 +29,7 @@ import com.ruoyi.backend.mapper.DistStoreMapper;
 import com.ruoyi.backend.mapper.DistUserChangeLogMapper;
 import com.ruoyi.backend.mapper.DistUserMapper;
 import com.ruoyi.backend.service.DistAccessScopeService;
-import com.ruoyi.backend.service.IDistOrganizationTreeService;
+import com.ruoyi.backend.service.DistOrganizationTreeService;
 import com.ruoyi.backend.service.IDistUserService;
 import com.ruoyi.backend.utils.EnumUtils;
 import com.ruoyi.common.exception.ServiceException;
@@ -64,7 +64,7 @@ public class DistUserServiceImpl extends ServiceImpl<DistUserMapper, DistUser> i
     private static final int APP_PASSWORD_MIN_LENGTH = 6;
     private static final int APP_PASSWORD_MAX_LENGTH = 20;
 
-    private final IDistOrganizationTreeService distOrganizationTreeService;
+    private final DistOrganizationTreeService distOrganizationTreeService;
     private final DistStoreMapper distStoreMapper;
     private final DistUserChangeLogMapper distUserChangeLogMapper;
     private final DistAccessScopeService distAccessScopeService;

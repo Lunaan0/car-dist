@@ -7,8 +7,8 @@ spring:
             # 主库数据源
             master:
                 url: jdbc:mysql://localhost:3306/car_dist?useUnicode=true&characterEncoding=utf8&zeroDateTimeBehavior=convertToNull&transformedBitIsBoolean=true&allowPublicKeyRetrieval=true&useSSL=false&serverTimezone=Asia/Shanghai
-                username: root
-                password: Fdy1025
+                username: ${DB_MASTER_USERNAME:}
+                password: ${DB_MASTER_PASSWORD:}
             # 从库数据源
             slave:
                 # 从数据源开关/默认关闭
@@ -40,15 +40,15 @@ spring:
             testOnBorrow: false
             testOnReturn: false
             webStatFilter: 
-                enabled: true
+                enabled: ${DRUID_STAT_VIEW_ENABLED:false}
             statViewServlet:
                 enabled: true
                 # 设置白名单，不填则允许所有访问
                 allow:
                 url-pattern: /druid/*
                 # 控制台管理用户名和密码
-                login-username: ruoyi
-                login-password: 123456
+                login-username: ${DRUID_STAT_VIEW_USERNAME:}
+                login-password: ${DRUID_STAT_VIEW_PASSWORD:}
             filter:
                 stat:
                     enabled: true

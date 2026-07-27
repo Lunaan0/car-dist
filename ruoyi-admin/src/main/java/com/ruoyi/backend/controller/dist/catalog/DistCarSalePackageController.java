@@ -1,7 +1,6 @@
 package com.ruoyi.backend.controller.dist.catalog;
 
 import com.baomidou.mybatisplus.core.metadata.IPage;
-import com.ruoyi.backend.entity.domain.CarSalePackage;
 import com.ruoyi.backend.entity.dto.CarSalePackageAdminQueryDTO;
 import com.ruoyi.backend.entity.dto.CarSalePackageSaveDTO;
 import com.ruoyi.backend.entity.vo.CarSalePackageAdminVo;
@@ -12,7 +11,6 @@ import com.ruoyi.common.core.domain.Result;
 import com.ruoyi.common.enums.BusinessType;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
-import org.springframework.beans.BeanUtils;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -48,7 +46,7 @@ public class DistCarSalePackageController {
     @Log(title = "车辆套餐管理", businessType = BusinessType.INSERT)
     @PostMapping
     public Result<Void> add(@RequestBody @Valid CarSalePackageSaveDTO saveDTO) {
-        carSalePackageService.addCarSalePackage(toEntity(saveDTO));
+        carSalePackageService.addCarSalePackage(saveDTO);
         return Result.success();
     }
 
@@ -56,7 +54,7 @@ public class DistCarSalePackageController {
     @Log(title = "车辆套餐管理", businessType = BusinessType.UPDATE)
     @PutMapping
     public Result<Void> edit(@RequestBody @Valid CarSalePackageSaveDTO saveDTO) {
-        carSalePackageService.editCarSalePackage(toEntity(saveDTO));
+        carSalePackageService.editCarSalePackage(saveDTO);
         return Result.success();
     }
 
@@ -68,9 +66,4 @@ public class DistCarSalePackageController {
         return Result.success();
     }
 
-    private CarSalePackage toEntity(CarSalePackageSaveDTO saveDTO) {
-        CarSalePackage salePackage = new CarSalePackage();
-        BeanUtils.copyProperties(saveDTO, salePackage);
-        return salePackage;
-    }
 }

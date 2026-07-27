@@ -106,8 +106,17 @@
             </el-form-item>
           </el-col>
           <el-col :span="12">
-            <el-form-item label="销售单位">
-              <el-input v-model="form.unit" placeholder="如 件 / 套 / 个" />
+            <el-form-item label="销售单位" prop="unit">
+              <el-select
+                v-model="form.unit"
+                filterable
+                allow-create
+                default-first-option
+                placeholder="请选择或输入销售单位"
+                style="width: 100%"
+              >
+                <el-option v-for="item in unitOptions" :key="item" :label="item" :value="item" />
+              </el-select>
             </el-form-item>
           </el-col>
           <el-col :span="12">
@@ -121,21 +130,38 @@
             </el-form-item>
           </el-col>
           <el-col :span="24">
-            <el-form-item label="商品图片">
+            <el-form-item label="商品图片" prop="accessoryImage">
               <ImageUpload v-model="form.accessoryImage" :limit="1" :file-size="5" />
             </el-form-item>
           </el-col>
           <el-col :span="12">
-            <el-form-item label="状态">
+            <el-form-item label="状态" prop="status">
               <el-radio-group v-model="form.status">
                 <el-radio label="0">上架</el-radio>
                 <el-radio label="1">停用</el-radio>
               </el-radio-group>
             </el-form-item>
           </el-col>
-          <el-col :span="12">
+          <el-col :span="12" />
+          <el-col :span="24">
             <el-form-item label="标签">
-              <el-input v-model="form.tags" placeholder="多个标签用逗号分隔" />
+              <div class="tag-editor-flat">
+                <el-tag
+                  v-for="tag in tagValues"
+                  :key="tag"
+                  closable
+                  disable-transitions
+                  @close="removeTag(tag)"
+                >{{ tag }}</el-tag>
+                <el-input
+                  ref="tagInput"
+                  v-model="tagInput"
+                  class="tag-input-flat"
+                  placeholder="输入标签后按回车"
+                  @keyup.enter.native.stop.prevent="addTags"
+                  @blur="addTags"
+                />
+              </div>
             </el-form-item>
           </el-col>
           <el-col :span="24">
@@ -172,6 +198,7 @@ import {
   removeAccessory,
   updateAccessory
 } from '@/api/dist/accessory'
+import { amountRule, lengthRule, requiredString, requiredSelect, requiredUpload } from '@/utils/dist-form-rules'
 
 export default {
   name: 'DistAccessoryAdmin',
@@ -181,6 +208,8 @@ export default {
       total: 0,
       open: false,
       accessoryList: [],
+      tagValues: [],
+      tagInput: '',
       queryParams: {
         pageNum: 1,
         pageSize: 10,
@@ -198,10 +227,25 @@ export default {
         { label: '上架', value: '0' },
         { label: '停用', value: '1' }
       ],
+      // 常用销售单位预设（支持 allow-create 自由输入）
+      unitOptions: ['件', '套', '个', '条', '瓶', '盒', '对', '组', '台', '副', '米', '升', '包', '箱'],
+      // 配件商品表单校验规则：
+      // - accessoryName：必填 + 长度上限 100
+      // - categoryType：必选
+      // - price：金额校验，必填、非负、数字格式（el-input-number 已限制 min=0，仍做后端一致性校验）
+      // - unit：销售单位必填 + 长度 20（商品必须有计量单位）
+      // - accessoryImage：商品图片必填（商城列表与详情依赖图片展示）
+      // - status：状态必选（默认 '0' 上架）
       rules: {
-        accessoryName: [{ required: true, message: '请输入商品名称', trigger: 'blur' }],
+        accessoryName: [
+          { required: true, message: '请输入商品名称', trigger: 'blur' },
+          ...lengthRule('商品名称', 100)
+        ],
         categoryType: [{ required: true, message: '请选择商品分类', trigger: 'change' }],
-        price: [{ required: true, message: '请输入商品售价', trigger: 'blur' }]
+        price: amountRule('商品售价', { min: 0.01, allowZero: false }),
+        unit: [...requiredString('销售单位', 20)],
+        accessoryImage: requiredUpload('商品图片'),
+        status: requiredSelect('状态')
       }
     }
   },
@@ -256,11 +300,15 @@ export default {
     },
     handleAdd() {
       this.form = this.getForm()
+      this.tagValues = []
+      this.tagInput = ''
       this.open = true
     },
     handleEdit(row) {
       getAccessory(row.id).then(response => {
         this.form = Object.assign(this.getForm(), response.data || {})
+        this.tagValues = this.parseTags(this.form.tags)
+        this.tagInput = ''
         this.open = true
       })
     },
@@ -269,13 +317,74 @@ export default {
         if (!valid) {
           return
         }
-        const request = this.form.id ? updateAccessory(this.form) : addAccessory(this.form)
+        const data = Object.assign({}, this.form, {
+          tags: this.tagValues.join(',')
+        })
+        const request = this.form.id ? updateAccessory(data) : addAccessory(data)
         request.then(() => {
           this.$modal.msgSuccess('保存成功')
           this.open = false
           this.getList()
         })
       })
+    },
+    /**
+     * 解析标签字符串为数组。
+     * 支持中英文逗号分隔，自动去重和去空格。
+     *
+     * @param {string} value 标签字符串
+     * @returns {string[]} 标签数组
+     */
+    parseTags(value) {
+      const tags = []
+      String(value || '').split(/[,，]/).forEach(item => {
+        const tag = item.trim()
+        if (tag && !tags.includes(tag)) {
+          tags.push(tag)
+        }
+      })
+      return tags
+    },
+    /**
+     * 添加标签。
+     * 支持中英文逗号批量输入，自动去重，最多 10 个标签，单个标签不超过 20 字符。
+     */
+    addTags() {
+      const newTags = this.parseTags(this.tagInput)
+      if (!newTags.length) {
+        this.tagInput = ''
+        return
+      }
+      if (newTags.some(tag => tag.length > 20)) {
+        this.$modal.msgWarning('单个标签不能超过 20 个字符')
+        return
+      }
+      const mergedTags = this.tagValues.slice()
+      newTags.forEach(tag => {
+        if (!mergedTags.includes(tag)) {
+          mergedTags.push(tag)
+        }
+      })
+      if (mergedTags.length > 10) {
+        this.$modal.msgWarning('标签最多添加 10 个')
+        return
+      }
+      this.tagValues = mergedTags
+      this.tagInput = ''
+    },
+    /**
+     * 移除标签。
+     *
+     * @param {string} tag 要移除的标签
+     */
+    removeTag(tag) {
+      this.tagValues = this.tagValues.filter(item => item !== tag)
+    },
+    /**
+     * 聚焦标签输入框。
+     */
+    focusTagInput() {
+      this.$refs.tagInput && this.$refs.tagInput.focus()
     },
     handleDelete(row) {
       this.$modal.confirm(`确认删除商品“${row.accessoryName}”吗？`).then(() => {
@@ -360,5 +469,57 @@ export default {
   justify-content: center;
   text-align: center;
   line-height: 1.4;
+}
+
+.feature-tag-editor {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-height: 40px;
+  padding: 4px 8px;
+  border: 1px solid #dcdfe6;
+  border-radius: 4px;
+  background: #fff;
+  transition: border-color 0.2s, box-shadow 0.2s;
+  cursor: text;
+}
+
+.feature-tag-editor:hover {
+  border-color: #c0c4cc;
+}
+
+.feature-tag-editor:focus-within {
+  border-color: #409eff;
+  box-shadow: 0 0 0 1px #409eff inset;
+}
+
+.feature-tag-input {
+  flex: 1;
+  min-width: 150px;
+}
+
+.feature-tag-editor ::v-deep .feature-tag-input .el-input__inner {
+  height: 30px;
+  padding: 0;
+  border: 0;
+  box-shadow: none;
+}
+
+/* 平铺标签样式：无边框容器，标签与输入框自然排列 */
+.tag-editor-flat {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-height: 32px;
+}
+
+.tag-input-flat {
+  width: 180px;
+}
+
+.tag-input-flat ::v-deep .el-input__inner {
+  height: 32px;
 }
 </style>

@@ -187,7 +187,7 @@
     />
 
     <el-dialog :title="dialogTitle" :visible.sync="open" width="920px" append-to-body>
-      <el-form ref="formRef" :model="form" :rules="rules" label-width="110px">
+      <el-form ref="formRef" :model="form" :rules="rulesWithAtLeastOne" label-width="110px">
         <div class="dialog-section">
           <div class="dialog-section__head">
             <span>发放对象</span>
@@ -238,17 +238,17 @@
           </el-col>
           <el-col :span="24">
             <el-form-item label="兑付条件">
-              <el-input v-model="form.payoutCondition" type="textarea" :rows="3" placeholder="请输入股权期权兑付条件、合作条件或考核说明" />
+              <el-input v-model="form.payoutCondition" type="textarea" :rows="3" maxlength="500" show-word-limit placeholder="请输入股权期权兑付条件、合作条件或考核说明" />
             </el-form-item>
           </el-col>
           <el-col :span="24">
             <el-form-item label="补充说明">
-              <el-input v-model="form.supplementaryRemark" type="textarea" :rows="3" placeholder="支持录入锁定补充说明、合作权益说明等" />
+              <el-input v-model="form.supplementaryRemark" type="textarea" :rows="3" maxlength="500" show-word-limit placeholder="支持录入锁定补充说明、合作权益说明等" />
             </el-form-item>
           </el-col>
           <el-col :span="24">
             <el-form-item label="内部备注">
-              <el-input v-model="form.remark" type="textarea" :rows="2" placeholder="用于财务归档、资本备案或特殊跟进备注" />
+              <el-input v-model="form.remark" type="textarea" :rows="2" maxlength="500" show-word-limit placeholder="用于财务归档、资本备案或特殊跟进备注" />
             </el-form-item>
           </el-col>
         </el-row>
@@ -343,6 +343,10 @@ import {
   listDistEquityTargets,
   updateDistEquity
 } from '@/api/dist/equity'
+// 引入通用长度校验，保持与后端实体字段语义一致
+// 说明：DistEquityGrantSaveDTO 中 equityAmount/optionAmount/shareQuantity 仅 @PositiveOrZero，
+//       业务规则要求"三选一必填且>0"，通过下方 computed 中的 atLeastOneValidator 实现
+import { lengthRule } from '@/utils/dist-form-rules'
 
 const buildDefaultQuery = () => ({
   pageNum: 1,
@@ -409,6 +413,8 @@ export default {
         { label: '锁定中', value: 'locked' },
         { label: '已生效', value: 'active' }
       ],
+      // 基础 rules：effectiveDate 必填、lockMonths 必填
+      // 三选一校验（equityAmount/optionAmount/shareQuantity 至少一项>0）通过 computed 注入
       rules: {
         effectiveDate: [
           { required: true, message: '请选择生效日期', trigger: 'change' }
@@ -417,6 +423,26 @@ export default {
           { required: true, message: '请输入锁定期', trigger: 'blur' }
         ]
       }
+    }
+  },
+  computed: {
+    // 注入"三选一必填且>0"校验后的 rules
+    // 触发任一额度字段 blur 时都会校验，提示信息一致
+    rulesWithAtLeastOne() {
+      const atLeastOneValidator = (rule, value, callback) => {
+        const eq = Number(this.form.equityAmount || 0)
+        const op = Number(this.form.optionAmount || 0)
+        const sq = Number(this.form.shareQuantity || 0)
+        if (eq <= 0 && op <= 0 && sq <= 0) {
+          return callback(new Error('股权额度、期权额度、赠送份额至少填写一项且必须大于0'))
+        }
+        callback()
+      }
+      return Object.assign({}, this.rules, {
+        equityAmount: [{ validator: atLeastOneValidator, trigger: 'blur' }],
+        optionAmount: [{ validator: atLeastOneValidator, trigger: 'blur' }],
+        shareQuantity: [{ validator: atLeastOneValidator, trigger: 'blur' }]
+      })
     }
   },
   created() {

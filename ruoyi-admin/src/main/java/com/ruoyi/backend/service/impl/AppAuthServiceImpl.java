@@ -2,18 +2,21 @@ package com.ruoyi.backend.service.impl;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.ruoyi.backend.config.AppAuthSmsCodeProperties;
+import com.ruoyi.backend.entity.domain.DistStore;
 import com.ruoyi.backend.entity.domain.DistUser;
 import com.ruoyi.backend.entity.dto.AppLoginDTO;
 import com.ruoyi.backend.entity.dto.AppLoginUser;
 import com.ruoyi.backend.entity.dto.AppRegisterDTO;
 import com.ruoyi.backend.entity.dto.AppUserPhoneUpdateDTO;
 import com.ruoyi.backend.entity.vo.AppLoginVo;
+import com.ruoyi.backend.entity.vo.AppRegistrationStoreVO;
 import com.ruoyi.backend.enums.DistUserLevel;
 import com.ruoyi.backend.enums.DistUserRoleType;
 import com.ruoyi.backend.service.AppTokenService;
 import com.ruoyi.backend.service.IAppAuthService;
 import com.ruoyi.backend.service.AppAvatarService;
 import com.ruoyi.backend.service.IDistUserService;
+import com.ruoyi.backend.service.IDistStoreService;
 import com.ruoyi.common.core.redis.RedisCache;
 import com.ruoyi.common.exception.ServiceException;
 import com.ruoyi.common.utils.SecurityUtils;
@@ -49,12 +52,11 @@ public class AppAuthServiceImpl implements IAppAuthService {
     private static final String SCENE_UPDATE_PHONE = "app_update_phone";
     private static final String LOGIN_TYPE_WECHAT = "WECHAT";
     private static final String LOGIN_TYPE_PASSWORD = "PASSWORD";
-    private static final String CLIENT_TYPE_USER = "USER";
-    private static final String CLIENT_TYPE_SALESMAN = "SALESMAN";
     private static final Pattern PHONE_PATTERN = Pattern.compile("^1\\d{10}$");
 
     private final WeChatService weChatService;
     private final IDistUserService distUserService;
+    private final IDistStoreService distStoreService;
     private final AppAvatarService appAvatarService;
     private final AppTokenService appTokenService;
     private final RedisCache redisCache;
@@ -75,6 +77,20 @@ public class AppAuthServiceImpl implements IAppAuthService {
             throw new ServiceException("登录参数不能为空");
         }
         return resolveLoginStrategy(dto).login(dto);
+    }
+
+    /**
+     * 注册页只展示可申请加入的启用门店，避免把门店合同、代理关系等经营字段暴露给未登录用户。
+     */
+    @Override
+    public List<AppRegistrationStoreVO> listSalesmanRegistrationStores() {
+        return distStoreService.listNationalSalesStores().stream().map(store -> {
+            AppRegistrationStoreVO result = new AppRegistrationStoreVO();
+            result.setId(store.getId());
+            result.setStoreName(store.getStoreName());
+            result.setLocation(store.getLocation());
+            return result;
+        }).toList();
     }
 
     private AppLoginStrategy resolveLoginStrategy(AppLoginDTO dto) {
@@ -115,9 +131,7 @@ public class AppAuthServiceImpl implements IAppAuthService {
 
         @Override
         public AppLoginVo login(AppLoginDTO dto) {
-            return loginByWechatCode(
-                normalizeRequiredText(dto.getCode(), "微信登录code不能为空"),
-                resolveClientType(dto));
+            return loginByWechatCode(normalizeRequiredText(dto.getCode(), "微信登录code不能为空"));
         }
     }
 
@@ -155,7 +169,7 @@ public class AppAuthServiceImpl implements IAppAuthService {
         }
     }
 
-    private AppLoginVo loginByWechatCode(String code, String clientType) {
+    private AppLoginVo loginByWechatCode(String code) {
         WeChatService.WeChatSession session = weChatService.code2session(code);
         String openid = session.getOpenid();
 
@@ -170,34 +184,20 @@ public class AppAuthServiceImpl implements IAppAuthService {
         }
 
         ensureDistUserEnabled(distUser);
-        ensureRoleMatchesClient(distUser, clientType);
+        ensureWechatOwner(distUser);
+        // 微信一键登录是车主小程序的身份入口。clientType 来自请求体，不能作为
+        // 组织账号登录授权依据，否则调用方只需伪造 SALESMAN 即可绕过车主端隔离。
+        // 业务员和门店仍通过手机号密码登录，其权限边界由该独立登录分支保证。
+        ensureWechatOwner(distUser);
         return buildLoginVo(distUser);
     }
 
     /**
-     * 用户端与业务员端共用用户表，但认证后的业务范围完全不同。未传客户端类型时按用户端处理，
-     * 防止旧客户端或伪造请求把组织账号带入用户端。
+     * 微信登录只面向车主账号。账号角色属于服务端数据，不能由调用方传入的客户端类型决定。
      */
-    private String resolveClientType(AppLoginDTO dto) {
-        String clientType = dto == null ? null : dto.getClientType();
-        if (StringUtils.isEmpty(clientType)) {
-            return CLIENT_TYPE_USER;
-        }
-        String normalizedClientType = clientType.trim().toUpperCase();
-        if (CLIENT_TYPE_USER.equals(normalizedClientType) || CLIENT_TYPE_SALESMAN.equals(normalizedClientType)) {
-            return normalizedClientType;
-        }
-        throw new ServiceException("不支持的客户端类型");
-    }
-
-    private void ensureRoleMatchesClient(DistUser distUser, String clientType) {
-        if (CLIENT_TYPE_USER.equals(clientType) && distUser.getRoleType() != DistUserRoleType.OWNER) {
+    private void ensureWechatOwner(DistUser distUser) {
+        if (distUser.getRoleType() != DistUserRoleType.OWNER) {
             throw new ServiceException("当前账号属于业务员或门店，请使用业务员端登录");
-        }
-        if (CLIENT_TYPE_SALESMAN.equals(clientType)
-            && distUser.getRoleType() != DistUserRoleType.SALESMAN
-            && distUser.getRoleType() != DistUserRoleType.STORE) {
-            throw new ServiceException("当前账号属于车主，请使用用户端登录");
         }
     }
 
@@ -228,6 +228,9 @@ public class AppAuthServiceImpl implements IAppAuthService {
             throw new ServiceException("该账号不支持手机号密码登录");
         }
         if (StringUtils.isNotEmpty(distUser.getJobStatus()) && !"active".equals(distUser.getJobStatus())) {
+            if ("pending".equals(distUser.getJobStatus())) {
+                throw new ServiceException("业务员申请待门店同意，暂不能登录");
+            }
             throw new ServiceException("账号当前不在岗，无法登录");
         }
     }
@@ -235,6 +238,9 @@ public class AppAuthServiceImpl implements IAppAuthService {
     private void ensureDistUserEnabled(DistUser distUser) {
         if (distUser == null) {
             throw new ServiceException("App用户不存在");
+        }
+        if ("rejected".equals(distUser.getJobStatus())) {
+            throw new ServiceException("业务员申请已被门店拒绝，请联系门店后重新申请");
         }
         if (Boolean.TRUE.equals(distUser.getStatus())) {
             throw new ServiceException("账号已被停用");
@@ -249,6 +255,7 @@ public class AppAuthServiceImpl implements IAppAuthService {
         AppLoginVo vo = new AppLoginVo();
         vo.setToken(appTokenService.createToken(loginUser));
         vo.setNeedRegister(false);
+        vo.setPendingApproval(false);
         vo.setDistUser(distUser);
         return vo;
     }
@@ -303,6 +310,7 @@ public class AppAuthServiceImpl implements IAppAuthService {
         }
 
         DistUserRoleType roleType = resolveRegistrationRole(dto);
+        DistStore selectedStore = roleType == DistUserRoleType.SALESMAN ? requireRegistrationStore(dto.getStoreId()) : null;
         DistUser distUser = new DistUser();
         distUser.setOpenid(openid);
         distUser.setPhone(verifiedPhone);
@@ -315,7 +323,14 @@ public class AppAuthServiceImpl implements IAppAuthService {
         distUser.setRoleType(roleType);
         distUser.setLevel(resolveUserLevel(roleType));
         distUser.setStatus(false);
-        distUser.setIsStoreEmployee(roleType == DistUserRoleType.SALESMAN || roleType == DistUserRoleType.STORE);
+        if (roleType == DistUserRoleType.SALESMAN) {
+            // 业务员只能申请加入已启用门店。门店同意前不计入正式员工，且 password 登录会被 pending 状态拦截。
+            distUser.setStoreId(selectedStore.getId());
+            distUser.setIsStoreEmployee(false);
+            distUser.setJobStatus("pending");
+        } else {
+            distUser.setIsStoreEmployee(false);
+        }
         applyIpLocation(distUser, request);
 
         if (dto.getReferrerId() != null) {
@@ -327,6 +342,13 @@ public class AppAuthServiceImpl implements IAppAuthService {
         }
 
         saveWithRetry(distUser);
+        if (roleType == DistUserRoleType.SALESMAN) {
+            AppLoginVo pending = new AppLoginVo();
+            pending.setNeedRegister(false);
+            pending.setPendingApproval(true);
+            pending.setDistUser(distUser);
+            return pending;
+        }
         return buildLoginVo(distUser);
     }
 
@@ -366,10 +388,23 @@ public class AppAuthServiceImpl implements IAppAuthService {
         return switch (value.trim().toLowerCase()) {
             case "car_owner", "owner" -> DistUserRoleType.OWNER;
             // 公开注册接口只能创建车主。组织身份必须由后台审核、授权后创建，不能由客户端声明。
-            case "salesman", "store_manager", "store", "district_agent", "city_agent", "province_agent" ->
+            case "salesman" -> DistUserRoleType.SALESMAN;
+            case "store_manager", "store", "district_agent", "city_agent", "province_agent" ->
                 throw new ServiceException("公开注册不支持创建组织身份，请联系管理员开通账号");
             default -> throw new ServiceException("不支持的注册身份");
         };
+    }
+
+    /** 业务员必须选择状态正常的真实门店，不能仅信任客户端传入的门店编号。 */
+    private DistStore requireRegistrationStore(Long storeId) {
+        if (storeId == null) {
+            throw new ServiceException("请选择申请加入的门店");
+        }
+        DistStore store = distStoreService.getById(storeId);
+        if (store == null || !"0".equals(store.getStatus())) {
+            throw new ServiceException("所选门店不存在或已停用");
+        }
+        return store;
     }
 
     private DistUserLevel resolveUserLevel(DistUserRoleType roleType) {

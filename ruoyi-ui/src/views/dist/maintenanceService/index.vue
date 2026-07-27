@@ -76,7 +76,14 @@
       @pagination="getList"
     />
 
-    <el-dialog :title="form.id ? '编辑维保服务' : '新增维保服务'" :visible.sync="open" width="760px" append-to-body>
+    <el-dialog
+      :title="form.id ? '编辑维保服务' : '新增维保服务'"
+      :visible.sync="open"
+      width="760px"
+      top="5vh"
+      custom-class="maintenance-service-dialog"
+      append-to-body
+    >
       <el-form ref="formRef" :model="form" :rules="rules" label-width="126px" class="maintenance-service-form">
         <el-row :gutter="16" class="maintenance-service-form-row">
           <el-col :xs="24" :sm="12">
@@ -86,14 +93,14 @@
           </el-col>
           <el-col :xs="24" :sm="12">
             <el-form-item label="服务价格(元)" prop="price">
-              <el-input-number v-model="form.price" :min="0" :precision="2" controls-position="right" style="width: 100%" />
+              <el-input-number v-model="form.price" :min="0.01" :precision="2" controls-position="right" style="width: 100%" />
             </el-form-item>
           </el-col>
         </el-row>
         <el-row :gutter="16" class="maintenance-service-form-row">
           <el-col :xs="24" :sm="12">
             <el-form-item label="预计时长(分钟)" prop="estimatedDuration">
-              <el-input-number v-model="form.estimatedDuration" :min="0" controls-position="right" style="width: 100%" />
+              <el-input-number v-model="form.estimatedDuration" :min="1" controls-position="right" style="width: 100%" />
             </el-form-item>
           </el-col>
           <el-col :xs="24" :sm="12">
@@ -103,8 +110,8 @@
           </el-col>
         </el-row>
         <el-row :gutter="16" class="maintenance-service-form-row">
-          <el-col :xs="24" :sm="{ span: 12, offset: 12 }">
-            <el-form-item :label="'\u72b6\u6001'">
+          <el-col :xs="24" :sm="12">
+            <el-form-item :label="'\u72b6\u6001'" prop="status">
               <el-radio-group v-model="form.status">
                 <el-radio label="0">启用</el-radio>
                 <el-radio label="1">停用</el-radio>
@@ -114,8 +121,16 @@
         </el-row>
         <el-row :gutter="16" class="maintenance-service-form-row">
           <el-col :span="24">
-            <el-form-item label="服务描述">
-              <el-input v-model="form.serviceDesc" type="textarea" :rows="4" maxlength="500" show-word-limit placeholder="请输入服务内容描述、适用场景、注意事项等" />
+            <el-form-item label="服务描述" prop="serviceDesc">
+              <el-input
+                v-model="form.serviceDesc"
+                type="textarea"
+                :rows="4"
+                maxlength="500"
+                show-word-limit
+                placeholder="请输入服务内容描述、适用场景、注意事项等"
+                class="desc-textarea"
+              />
             </el-form-item>
           </el-col>
         </el-row>
@@ -143,6 +158,7 @@ import {
   removeMaintenanceService,
   updateMaintenanceService
 } from '@/api/dist/maintenanceService'
+import { amountRule, integerRangeRule, lengthRule, requiredSelect, requiredString } from '@/utils/dist-form-rules'
 
 export default {
   name: 'DistMaintenanceServiceAdmin',
@@ -163,10 +179,21 @@ export default {
         { label: '启用', value: '0' },
         { label: '停用', value: '1' }
       ],
+      // 维保服务表单校验规则：
+      // - serviceName：必填 + 长度上限 50
+      // - price：金额校验，必填、非负
+      // - estimatedDuration：整数校验，必填、≥1 分钟（el-input-number 已设 min=0，这里补 1 分钟下限）
+      // - status：启用/停用必选（默认 '0' 启用，仍走表单校验保证不丢值）
       rules: {
-        serviceName: [{ required: true, message: '\u8bf7\u8f93\u5165\u670d\u52a1\u540d\u79f0', trigger: 'blur' }],
-        price: [{ required: true, message: '\u8bf7\u8f93\u5165\u670d\u52a1\u4ef7\u683c', trigger: 'blur' }],
-        estimatedDuration: [{ required: true, message: '\u8bf7\u8f93\u5165\u9884\u8ba1\u65f6\u957f', trigger: 'blur' }]
+        serviceName: [
+          { required: true, message: '请输入服务名称', trigger: 'blur' },
+          ...lengthRule('服务名称', 50)
+        ],
+        price: amountRule('服务价格', { min: 0.01, allowZero: false }),
+        estimatedDuration: integerRangeRule('预计时长', { min: 1 }),
+        status: requiredSelect('状态'),
+        // 服务描述：必填，前端客户展示依赖此字段
+        serviceDesc: [...requiredString('服务描述', 500)]
       }
     }
   },
@@ -198,7 +225,7 @@ export default {
         id: undefined,
         serviceName: '',
         serviceDesc: '',
-        price: 0,
+        price: 0.01,
         estimatedDuration: 30,
         sortOrder: 0,
         status: '0',
@@ -341,8 +368,41 @@ export default {
   flex-wrap: wrap;
 }
 
+/* Keep the dialog footer reachable when the browser viewport is short. */
+.maintenance-service-dialog {
+  display: flex;
+  flex-direction: column;
+  width: calc(100vw - 32px) !important;
+  max-width: 760px;
+  max-height: 90vh;
+}
+
+.maintenance-service-dialog ::v-deep .el-dialog__body {
+  overflow-y: auto;
+  max-height: calc(90vh - 116px);
+}
+
 .maintenance-service-form ::v-deep .el-form-item__label {
   white-space: nowrap;
+}
+
+/* 服务描述 textarea 美化 */
+.desc-textarea ::v-deep .el-textarea__inner {
+  border-radius: 8px;
+  border-color: #dcdfe6;
+  font-size: 14px;
+  line-height: 1.6;
+  padding: 10px 12px;
+  transition: border-color 0.2s, box-shadow 0.2s;
+}
+
+.desc-textarea ::v-deep .el-textarea__inner:hover {
+  border-color: #c0c4cc;
+}
+
+.desc-textarea ::v-deep .el-textarea__inner:focus {
+  border-color: #409eff;
+  box-shadow: 0 0 0 2px rgba(64, 158, 255, 0.15);
 }
 
 @media (max-width: 1200px) {

@@ -11,6 +11,7 @@ import com.ruoyi.backend.entity.domain.DistUser;
 import com.ruoyi.backend.entity.dto.DistEquityGrantPageDTO;
 import com.ruoyi.backend.entity.dto.DistEquityGrantSaveDTO;
 import com.ruoyi.backend.entity.dto.DistEquityTargetPageDTO;
+import com.ruoyi.backend.entity.vo.DistEquityGrantExportVO;
 import com.ruoyi.backend.entity.vo.DistEquitySummaryVO;
 import com.ruoyi.backend.entity.vo.DistEquityTargetVO;
 import com.ruoyi.backend.enums.DistUserLevel;
@@ -88,6 +89,73 @@ public class DistEquityGrantServiceImpl extends ServiceImpl<DistEquityGrantMappe
         assertHeadquartersOperator();
         syncGrantStatuses();
         return list(buildGrantQueryWrapper(query));
+    }
+
+    @Override
+    public List<DistEquityGrantExportVO> listExportRows(DistEquityGrantPageDTO query) {
+        return listByQuery(query).stream().map(this::toExportRow).toList();
+    }
+
+    private DistEquityGrantExportVO toExportRow(DistEquityGrant grant) {
+        DistEquityGrantExportVO vo = new DistEquityGrantExportVO();
+        vo.setGrantNo(grant.getGrantNo());
+        vo.setBatchNo(grant.getBatchNo());
+        vo.setGrantSubject(grant.getGrantSubject());
+        vo.setGrantedBy(grant.getGrantedBy());
+        vo.setTargetName(grant.getTargetName());
+        vo.setTargetUsername(grant.getTargetUsername());
+        vo.setTargetPhone(grant.getTargetPhone());
+        vo.setTargetLevelText(resolveLevelText(grant.getTargetLevel()));
+        vo.setRegionText(buildRegionText(grant));
+        vo.setStoreName(grant.getStoreName());
+        vo.setEquityAmount(grant.getEquityAmount());
+        vo.setOptionAmount(grant.getOptionAmount());
+        vo.setShareQuantity(grant.getShareQuantity());
+        vo.setEffectiveDate(grant.getEffectiveDate());
+        vo.setLockMonths(grant.getLockMonths());
+        vo.setUnlockDate(grant.getUnlockDate());
+        vo.setPayoutCondition(grant.getPayoutCondition());
+        vo.setGrantStatusText(resolveGrantStatusText(grant.getGrantStatus()));
+        vo.setSupplementaryRemark(grant.getSupplementaryRemark());
+        vo.setRemark(grant.getRemark());
+        vo.setCreateTime(grant.getCreateTime());
+        return vo;
+    }
+
+    private String buildRegionText(DistEquityGrant grant) {
+        String regionText = java.util.stream.Stream.of(
+                grant.getProvinceName(), grant.getCityName(), grant.getDistrictName())
+            .map(org.apache.commons.lang3.StringUtils::trimToNull)
+            .filter(Objects::nonNull)
+            .collect(Collectors.joining("/"));
+        return regionText.isEmpty() ? "-" : regionText;
+    }
+
+    private String resolveLevelText(Integer level) {
+        if (level == null) {
+            return "-";
+        }
+        return switch (level) {
+            case 2 -> "门店";
+            case 3 -> "区县代";
+            case 4 -> "市代";
+            case 5 -> "省代";
+            case 6 -> "总部";
+            default -> "未知";
+        };
+    }
+
+    private String resolveGrantStatusText(String status) {
+        if (STATUS_PENDING_EFFECTIVE.equals(status)) {
+            return "待生效";
+        }
+        if (STATUS_LOCKED.equals(status)) {
+            return "锁定中";
+        }
+        if (STATUS_ACTIVE.equals(status)) {
+            return "已生效";
+        }
+        return status == null ? "-" : status;
     }
 
     /**

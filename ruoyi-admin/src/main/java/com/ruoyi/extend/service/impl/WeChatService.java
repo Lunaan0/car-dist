@@ -14,6 +14,8 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
 
@@ -150,12 +152,7 @@ public class WeChatService {
      * 用小程序 code 换取 openid 和 session_key。
      */
     public WeChatSession code2session(String code) {
-        String url = String.format(
-                CODE2SESSION_URL,
-                weChatProperties.getAppId(),
-                weChatProperties.getAppSecret(),
-                code
-        );
+        String url = buildCode2SessionUrl(weChatProperties.getAppId(), weChatProperties.getAppSecret(), code);
 
         HttpClient client = HttpClient.newHttpClient();
         try {
@@ -189,6 +186,23 @@ public class WeChatService {
             log.error("微信 code2session 异常", e);
             throw new ServiceException("微信登录请求失败");
         }
+    }
+
+    /**
+     * 微信登录 code 是短时且只能使用一次的凭据，其中可能包含加号、斜杠等 URL 保留字符。
+     * 必须按查询参数编码后再发送，否则微信会收到被篡改的 code 并返回 invalid code。
+     */
+    static String buildCode2SessionUrl(String appId, String appSecret, String code) {
+        return String.format(
+            CODE2SESSION_URL,
+            encodeQueryParameter(appId),
+            encodeQueryParameter(appSecret),
+            encodeQueryParameter(code)
+        );
+    }
+
+    private static String encodeQueryParameter(String value) {
+        return URLEncoder.encode(StringUtils.defaultString(value), StandardCharsets.UTF_8);
     }
 
     private String buildWechatLoginError(int errCode, String errMsg) {

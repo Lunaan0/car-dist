@@ -16,10 +16,11 @@ import com.ruoyi.backend.entity.dto.ChargingOrderReviewDTO;
 import com.ruoyi.backend.enums.OrderStatus;
 import com.ruoyi.backend.enums.PayStatus;
 import com.ruoyi.backend.enums.PileStatus;
+import com.ruoyi.backend.enums.ChargingBillingMode;
 import com.ruoyi.backend.mapper.DistChargingOrderMapper;
 import com.ruoyi.backend.service.IDistChargingPileService;
 import com.ruoyi.backend.service.IDistChargingOrderService;
-import com.ruoyi.backend.service.IDistChargingOrderSnapshotService;
+import com.ruoyi.backend.service.DistChargingOrderSnapshotService;
 import com.ruoyi.backend.service.IDistChargingStationService;
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
 import com.ruoyi.common.exception.ServiceException;
@@ -29,6 +30,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.time.Duration;
 import java.time.LocalDateTime;
 import java.util.concurrent.ThreadLocalRandom;
@@ -47,7 +49,7 @@ public class DistChargingOrderServiceImpl extends ServiceImpl<DistChargingOrderM
 
     private final IDistChargingPileService chargingPileService;
     private final IDistChargingStationService chargingStationService;
-    private final IDistChargingOrderSnapshotService chargingOrderSnapshotService;
+    private final DistChargingOrderSnapshotService chargingOrderSnapshotService;
 
     @Override
     public IPage<AppChargingOrderHistoryVO> listAppHistory(Long userId, Integer pageNum, Integer pageSize) {
@@ -123,6 +125,13 @@ public class DistChargingOrderServiceImpl extends ServiceImpl<DistChargingOrderM
         order.setStartTime(now);
         order.setDurationMin(0);
         order.setElectricityKwh(BigDecimal.ZERO);
+        // 订单开始时分别冻结电费、服务费的模式和单价；后续站点调价或切换任一模式不得影响已经开始的充电。
+        order.setElectricityFeeBillingMode(resolveStationBillingMode(
+            station.getElectricityFeeBillingMode(), station.getBillingMode()));
+        order.setServiceFeeBillingMode(resolveStationBillingMode(
+            station.getServiceFeeBillingMode(), station.getBillingMode()));
+        order.setElectricityFeeRate(defaultZero(station.getElectricityFee()));
+        order.setServiceFeeRate(defaultZero(station.getServiceFee()));
         order.setServiceFee(BigDecimal.ZERO);
         order.setElectricityFee(BigDecimal.ZERO);
         order.setParkingFee(BigDecimal.ZERO);
@@ -170,10 +179,20 @@ public class DistChargingOrderServiceImpl extends ServiceImpl<DistChargingOrderM
         }
 
         BigDecimal electricityKwh = finalSnapshot.getElectricityKwh();
-        BigDecimal electricityFee = electricityKwh.multiply(defaultZero(station.getElectricityFee()));
-        BigDecimal serviceFee = electricityKwh.multiply(defaultZero(station.getServiceFee()));
         LocalDateTime endTime = finalSnapshot.getRecordTime();
         int durationMin = (int) Math.max(0, Duration.between(order.getStartTime(), endTime).toMinutes());
+        ChargingBillingMode electricityBillingMode = resolveOrderBillingMode(
+            order.getElectricityFeeBillingMode(), order.getBillingMode(),
+            station.getElectricityFeeBillingMode(), station.getBillingMode());
+        ChargingBillingMode serviceBillingMode = resolveOrderBillingMode(
+            order.getServiceFeeBillingMode(), order.getBillingMode(),
+            station.getServiceFeeBillingMode(), station.getBillingMode());
+        BigDecimal electricityRate = order.getElectricityFeeRate() == null
+            ? defaultZero(station.getElectricityFee()) : order.getElectricityFeeRate();
+        BigDecimal serviceRate = order.getServiceFeeRate() == null
+            ? defaultZero(station.getServiceFee()) : order.getServiceFeeRate();
+        BigDecimal electricityFee = calculateChargeFee(electricityBillingMode, electricityRate, electricityKwh, durationMin);
+        BigDecimal serviceFee = calculateChargeFee(serviceBillingMode, serviceRate, electricityKwh, durationMin);
         BigDecimal totalAmount = electricityFee.add(serviceFee).add(defaultZero(order.getParkingFee()));
         /*
          * 两个结束请求可能同时读取到“充电中”。数据库更新必须再次带上旧状态和用户归属，
@@ -212,7 +231,7 @@ public class DistChargingOrderServiceImpl extends ServiceImpl<DistChargingOrderM
             throw new ServiceException("充电订单不存在或无权评价");
         }
         // 实时充电过程尚未完成时数据会继续变化，不能提前评价。
-        if (order.getOrderStatus() == null || order.getOrderStatus().getCode() != 2) {
+        if (!OrderStatus.COMPLETED.equals(order.getOrderStatus())) {
             throw new ServiceException("充电完成后才可以评价");
         }
         if (order.getReviewScore() != null) {
@@ -253,5 +272,43 @@ public class DistChargingOrderServiceImpl extends ServiceImpl<DistChargingOrderM
 
     private BigDecimal defaultZero(BigDecimal value) {
         return value == null ? BigDecimal.ZERO : value;
+    }
+
+    /**
+     * 按时模式的界面单价使用元/时，但结算必须使用完整分钟折算，避免只按整小时导致用户费用失真。
+     * 每一项费用独立保留两位小数后再汇总，与账单的电费、服务费明细保持一致。
+     */
+    static BigDecimal calculateChargeFee(ChargingBillingMode billingMode, BigDecimal rate,
+                                         BigDecimal electricityKwh, int durationMin) {
+        BigDecimal base = billingMode == ChargingBillingMode.HOUR
+            ? BigDecimal.valueOf(Math.max(0, durationMin)).divide(BigDecimal.valueOf(60), 8, RoundingMode.HALF_UP)
+            : (electricityKwh == null ? BigDecimal.ZERO : electricityKwh);
+        return (rate == null ? BigDecimal.ZERO : rate).multiply(base).setScale(2, RoundingMode.HALF_UP);
+    }
+
+    private ChargingBillingMode resolveBillingMode(ChargingBillingMode billingMode) {
+        return billingMode == null ? ChargingBillingMode.KWH : billingMode;
+    }
+
+    /**
+     * 优先使用订单快照，确保下单后的站点改价或改模式不影响结算。旧订单没有独立快照时，
+     * 依次回退到订单的历史统一模式、站点独立模式和站点历史统一模式。
+     */
+    private ChargingBillingMode resolveOrderBillingMode(ChargingBillingMode orderIndependentMode,
+                                                         ChargingBillingMode orderLegacyMode,
+                                                         ChargingBillingMode stationIndependentMode,
+                                                         ChargingBillingMode stationLegacyMode) {
+        if (orderIndependentMode != null) {
+            return orderIndependentMode;
+        }
+        if (orderLegacyMode != null) {
+            return orderLegacyMode;
+        }
+        return stationIndependentMode == null ? resolveBillingMode(stationLegacyMode) : stationIndependentMode;
+    }
+
+    private ChargingBillingMode resolveStationBillingMode(ChargingBillingMode independentMode,
+                                                           ChargingBillingMode legacyMode) {
+        return independentMode == null ? resolveBillingMode(legacyMode) : independentMode;
     }
 }

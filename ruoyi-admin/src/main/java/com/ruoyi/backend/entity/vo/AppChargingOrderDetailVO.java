@@ -2,6 +2,7 @@ package com.ruoyi.backend.entity.vo;
 
 import com.fasterxml.jackson.annotation.JsonFormat;
 import lombok.Data;
+import com.ruoyi.backend.enums.ChargingBillingMode;
 
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
@@ -76,6 +77,15 @@ public class AppChargingOrderDetailVO {
 
     /** 当前站点单度费用，单位：元/度 */
     private BigDecimal unitFee;
+
+    /** 下单时锁定的计费模式，前端据此显示元/度或元/时。 */
+    private ChargingBillingMode billingMode;
+
+    /** 电费的订单快照计费方式；旧订单为空时前端回退 billingMode。 */
+    private ChargingBillingMode electricityFeeBillingMode;
+
+    /** 服务费的订单快照计费方式；旧订单为空时前端回退 billingMode。 */
+    private ChargingBillingMode serviceFeeBillingMode;
 
     /** 充电时长，单位：分钟 */
     private Integer durationMin;

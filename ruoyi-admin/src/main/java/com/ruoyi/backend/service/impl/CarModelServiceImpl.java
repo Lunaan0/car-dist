@@ -10,6 +10,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.ruoyi.backend.entity.domain.CarModel;
 import com.ruoyi.backend.entity.domain.CarVariant;
 import com.ruoyi.backend.entity.dto.CarModelAdminQueryDTO;
+import com.ruoyi.backend.entity.dto.CarModelAdminSaveDTO;
 import com.ruoyi.backend.entity.vo.CalculatePriceVo;
 import com.ruoyi.backend.entity.vo.CarModelAdminVo;
 import com.ruoyi.backend.entity.vo.CarModelDetailVo;
@@ -139,12 +140,43 @@ public class CarModelServiceImpl extends ServiceImpl<CarModelMapper, CarModel> i
     }
 
     @Override
+    public IPage<String> listDistinctBrands(String keyword, Integer pageNum, Integer pageSize) {
+        int resolvedPageNum = PageUtils.normalizePageNum(pageNum);
+        int resolvedPageSize = PageUtils.normalizePageSize(pageSize, 20, 100);
+        // 品牌目前存储在车型主表的文本字段中，这里只做去重分页查询，不在服务端拼接展示文案。
+        // 前端负责把返回的原始品牌字符串展示为候选项，并通过 allow-create 保留手动录入新品牌的能力。
+        return baseMapper.selectDistinctBrands(new Page<>(resolvedPageNum, resolvedPageSize), trimToNull(keyword));
+    }
+
+    @Override
     public CarModelAdminVo getAdminInfoById(Long id) {
         CarModel carModel = getById(id);
         if (carModel == null) {
             throw new ServiceException("车型不存在");
         }
         return toAdminVo(carModel, carVariantService.listByModelId(id));
+    }
+
+    @Override
+    public void addCarModel(CarModelAdminSaveDTO saveDTO) {
+        addCarModel(toEntity(saveDTO));
+    }
+
+    @Override
+    public void editCarModel(CarModelAdminSaveDTO saveDTO) {
+        editCarModel(toEntity(saveDTO));
+    }
+
+    private CarModel toEntity(CarModelAdminSaveDTO saveDTO) {
+        CarModel carModel = new CarModel();
+        BeanUtils.copyProperties(saveDTO, carModel);
+        CarCategory category = CarCategory.getByName(saveDTO.getCategory());
+        if (category == null) {
+            throw new ServiceException("车型类别不合法");
+        }
+        carModel.setCategory(category);
+        carModel.setStatus(EnumUtils.resolveEnum(CarStatus.class, saveDTO.getStatus(), "车源状态不合法"));
+        return carModel;
     }
 
     @Override

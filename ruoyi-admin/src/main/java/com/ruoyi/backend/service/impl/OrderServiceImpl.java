@@ -28,9 +28,11 @@ import com.ruoyi.backend.mapper.CarOrderInfoMapper;
 import com.ruoyi.backend.mapper.CarVehicleMapper;
 import com.ruoyi.backend.mapper.CarVariantMapper;
 import com.ruoyi.backend.mapper.DistOrderMapper;
+import com.ruoyi.system.mapper.SysDeptMapper;
+import com.ruoyi.common.core.domain.entity.SysDept;
 import com.ruoyi.backend.service.DepartmentTaskScopePolicy;
 import com.ruoyi.backend.service.IDeliveryRuleConfigService;
-import com.ruoyi.backend.service.IDistAgentSnapshotService;
+import com.ruoyi.backend.service.DistAgentSnapshotService;
 import com.ruoyi.backend.service.IDistUserService;
 import com.ruoyi.backend.service.IOrderService;
 import com.ruoyi.backend.service.ICarSalePackageService;
@@ -62,13 +64,14 @@ public class OrderServiceImpl implements IOrderService
     private static final String PAYMENT_TYPE_LOAN = "loan";
 
     private final DistOrderMapper distOrderMapper;
+    private final SysDeptMapper sysDeptMapper;
     private final CarOrderInfoMapper carOrderInfoMapper;
     private final CarVehicleMapper carVehicleMapper;
     private final CarVariantMapper carVariantMapper;
     private final PriceCalculateService priceCalculateService;
     private final ICarSalePackageService carSalePackageService;
     private final IDistUserService distUserService;
-    private final IDistAgentSnapshotService distAgentSnapshotService;
+    private final DistAgentSnapshotService distAgentSnapshotService;
     private final IDeliveryRuleConfigService deliveryRuleConfigService;
     private final SalesLeadService salesLeadService;
 
@@ -273,11 +276,16 @@ public class OrderServiceImpl implements IOrderService
         if (settlementStatus == null) {
             throw new ServiceException("交付服务费结算状态不合法");
         }
-        order.setServiceFee(dto.getServiceFee());
-        order.setServiceFeeStatus(settlementStatus);
-        order.setUpdateBy(SecurityUtils.getUsername());
-        if (distOrderMapper.updateById(order) != 1) {
-            throw new ServiceException("更新交付服务费失败");
+        int rows = distOrderMapper.update(null, new LambdaUpdateWrapper<CarOrder>()
+            // 服务费可能由多个后台操作员维护；以读取时的金额和结算状态作为比较条件，避免后到请求覆盖先到请求。
+            .eq(CarOrder::getId, order.getId())
+            .eq(CarOrder::getServiceFee, order.getServiceFee())
+            .eq(CarOrder::getServiceFeeStatus, order.getServiceFeeStatus())
+            .set(CarOrder::getServiceFee, dto.getServiceFee())
+            .set(CarOrder::getServiceFeeStatus, settlementStatus)
+            .set(CarOrder::getUpdateBy, SecurityUtils.getUsername()));
+        if (rows != 1) {
+            throw new ServiceException("订单服务费已被其他操作更新，请刷新后重试");
         }
     }
 
@@ -307,11 +315,17 @@ public class OrderServiceImpl implements IOrderService
             && paidTime.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli() < order.getCreateTime().getTime())) {
             throw new ServiceException("收款时间必须在订单创建后且不能晚于当前时间");
         }
-        order.setOrderPaidTime(paidTime);
-        order.setOrderStatus(CarOrderStatus.PROCESSING);
-        order.setUpdateBy(SecurityUtils.getUsername());
-        if (distOrderMapper.updateById(order) != 1) {
-            throw new ServiceException("确认订单收款失败");
+        int rows = distOrderMapper.update(null, new LambdaUpdateWrapper<CarOrder>()
+            // 仅允许未收款、未取消且未交付的快照完成收款，数据库条件是并发场景下的最终裁决。
+            .eq(CarOrder::getId, order.getId())
+            .isNull(CarOrder::getOrderPaidTime)
+            .isNull(CarOrder::getDeliveredTime)
+            .ne(CarOrder::getOrderStatus, CarOrderStatus.CANCELED)
+            .set(CarOrder::getOrderPaidTime, paidTime)
+            .set(CarOrder::getOrderStatus, CarOrderStatus.PROCESSING)
+            .set(CarOrder::getUpdateBy, SecurityUtils.getUsername()));
+        if (rows != 1) {
+            throw new ServiceException("订单状态已变化，不能确认收款，请刷新后重试");
         }
     }
 
@@ -346,11 +360,17 @@ public class OrderServiceImpl implements IOrderService
             throw new ServiceException("实际交付时间必须在收款时间之后且不能晚于当前时间");
         }
         LocalDate warrantyStartDate = deliveredTime.toLocalDate();
-        order.setDeliveredTime(deliveredTime);
-        order.setOrderStatus(CarOrderStatus.COMPLETED);
-        order.setUpdateBy(SecurityUtils.getUsername());
-        if (distOrderMapper.updateById(order) != 1) {
-            throw new ServiceException("确认订单交付失败");
+        int rows = distOrderMapper.update(null, new LambdaUpdateWrapper<CarOrder>()
+            // 交付必须基于刚才校验过的“已收款 + 处理中”快照；条件不成立说明订单已被取消或由其他请求处理。
+            .eq(CarOrder::getId, order.getId())
+            .eq(CarOrder::getOrderPaidTime, order.getOrderPaidTime())
+            .eq(CarOrder::getOrderStatus, CarOrderStatus.PROCESSING)
+            .isNull(CarOrder::getDeliveredTime)
+            .set(CarOrder::getDeliveredTime, deliveredTime)
+            .set(CarOrder::getOrderStatus, CarOrderStatus.COMPLETED)
+            .set(CarOrder::getUpdateBy, SecurityUtils.getUsername()));
+        if (rows != 1) {
+            throw new ServiceException("订单状态已变化，不能确认交付，请刷新后重试");
         }
 
         vehicle.setInventoryStatus(CarVehicleInventoryStatus.DELIVERED);
@@ -531,9 +551,18 @@ public class OrderServiceImpl implements IOrderService
                 || (departmentScope.includeUnassigned() && order.getHandlerSysUserId() == null))) {
             return;
         }
-        if (departmentScope.type() == DepartmentTaskScopePolicy.ScopeType.DEPARTMENT
-            && Objects.equals(order.getHandlerDeptId(), departmentScope.deptId())) {
-            return;
+        if (departmentScope.type() == DepartmentTaskScopePolicy.ScopeType.DEPARTMENT) {
+            if (Objects.equals(order.getHandlerDeptId(), departmentScope.deptId())) {
+                return;
+            }
+            if (departmentScope.includeDescendants() && order.getHandlerDeptId() != null) {
+                SysDept handlerDept = sysDeptMapper.selectDeptById(order.getHandlerDeptId());
+                String ancestors = handlerDept == null ? null : handlerDept.getAncestors();
+                if (ancestors != null && java.util.Arrays.asList(ancestors.split(","))
+                    .contains(String.valueOf(departmentScope.deptId()))) {
+                    return;
+                }
+            }
         }
         throw new ServiceException("无权访问当前订单数据");
     }

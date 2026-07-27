@@ -2,6 +2,7 @@ package com.ruoyi.backend.entity.vo;
 
 import com.fasterxml.jackson.annotation.JsonFormat;
 import lombok.Data;
+import com.ruoyi.backend.enums.ChargingBillingMode;
 
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
@@ -15,6 +16,13 @@ import java.util.Date;
  */
 @Data
 public class AppChargingOrderHistoryVO {
+
+    /** 下单时锁定的计费模式，前端可据此补充单位文案。 */
+    private ChargingBillingMode billingMode;
+
+    private ChargingBillingMode electricityFeeBillingMode;
+
+    private ChargingBillingMode serviceFeeBillingMode;
 
     /** 订单ID */
     private Long id;

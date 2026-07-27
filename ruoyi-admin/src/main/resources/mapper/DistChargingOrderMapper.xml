@@ -18,6 +18,9 @@
             o.duration_min AS durationMin,
             o.electricity_kwh AS electricityKwh,
             o.total_amount AS totalAmount,
+            o.billing_mode AS billingMode,
+            o.electricity_fee_billing_mode AS electricityFeeBillingMode,
+            o.service_fee_billing_mode AS serviceFeeBillingMode,
             o.create_time AS createTime
         FROM dist_charging_order o
         LEFT JOIN dist_charging_station s ON s.id = o.station_id
@@ -48,7 +51,9 @@
             o.service_fee AS serviceFee,
             o.electricity_fee AS electricityFee,
             o.parking_fee AS parkingFee,
-            (IFNULL(s.service_fee, 0) + IFNULL(s.electricity_fee, 0)) AS unitFee,
+            o.billing_mode AS billingMode,
+            o.electricity_fee_billing_mode AS electricityFeeBillingMode,
+            o.service_fee_billing_mode AS serviceFeeBillingMode,
             o.duration_min AS durationMin,
             o.order_status AS orderStatus,
             o.pay_status AS payStatus,
@@ -64,13 +69,11 @@
         LEFT JOIN dist_charging_station s ON s.id = o.station_id
         LEFT JOIN dist_charging_pile p ON p.id = o.pile_id
         LEFT JOIN (
-            SELECT latest.*
-            FROM dist_charging_order_snapshot latest
-            INNER JOIN (
-                SELECT order_id, MAX(record_time) AS record_time
-                FROM dist_charging_order_snapshot
-                GROUP BY order_id
-            ) picked ON picked.order_id = latest.order_id AND picked.record_time = latest.record_time
+            SELECT *
+            FROM dist_charging_order_snapshot
+            WHERE order_id = #{orderId}
+            ORDER BY record_time DESC, id DESC
+            LIMIT 1
         ) sn ON sn.order_id = o.id
         WHERE o.id = #{orderId}
           AND o.user_id = #{userId}

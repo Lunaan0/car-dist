@@ -9,6 +9,10 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.ruoyi.backend.entity.domain.CarVariant;
 import com.ruoyi.backend.entity.domain.CarOrderInfo;
 import com.ruoyi.backend.entity.domain.CarVehicle;
+import com.ruoyi.backend.entity.dto.CarVariantAdminSaveDTO;
+import com.ruoyi.backend.entity.vo.CarVariantAdminVo;
+import com.ruoyi.backend.enums.DriveType;
+import com.ruoyi.backend.enums.EnergyType;
 import com.ruoyi.backend.mapper.CarOrderInfoMapper;
 import com.ruoyi.backend.mapper.CarModelMapper;
 import com.ruoyi.backend.mapper.CarVehicleMapper;
@@ -19,8 +23,10 @@ import com.ruoyi.backend.entity.domain.CarSalePackage;
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
 import com.ruoyi.common.exception.ServiceException;
 import com.ruoyi.common.utils.SecurityUtils;
+import com.ruoyi.backend.utils.EnumUtils;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
+import org.springframework.beans.BeanUtils;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
 
@@ -54,6 +60,37 @@ public class CarVariantServiceImpl extends ServiceImpl<CarVariantMapper, CarVari
             .orderByDesc(CarVariant::getIsDefault)
             .orderByAsc(CarVariant::getPriceCents)
             .orderByAsc(CarVariant::getId));
+    }
+
+    @Override
+    public List<CarVariantAdminVo> listAdminByModelId(Long modelId) {
+        return listByModelId(modelId).stream().map(this::toAdminVo).toList();
+    }
+
+    @Override
+    public void addCarVariant(CarVariantAdminSaveDTO saveDTO) {
+        addCarVariant(toEntity(saveDTO));
+    }
+
+    @Override
+    public void editCarVariant(CarVariantAdminSaveDTO saveDTO) {
+        editCarVariant(toEntity(saveDTO));
+    }
+
+    private CarVariant toEntity(CarVariantAdminSaveDTO saveDTO) {
+        CarVariant carVariant = new CarVariant();
+        BeanUtils.copyProperties(saveDTO, carVariant);
+        carVariant.setDriveType(EnumUtils.resolveEnum(DriveType.class, saveDTO.getDriveType(), "驱动形式不合法"));
+        carVariant.setEnergyType(EnumUtils.resolveEnum(EnergyType.class, saveDTO.getEnergyType(), "能源类型不合法"));
+        return carVariant;
+    }
+
+    private CarVariantAdminVo toAdminVo(CarVariant carVariant) {
+        CarVariantAdminVo vo = new CarVariantAdminVo();
+        BeanUtils.copyProperties(carVariant, vo);
+        vo.setDriveType(carVariant.getDriveType() == null ? null : carVariant.getDriveType().getCode());
+        vo.setEnergyType(carVariant.getEnergyType() == null ? null : carVariant.getEnergyType().getCode());
+        return vo;
     }
 
     @Override

@@ -4,6 +4,7 @@ import com.ruoyi.common.core.domain.Result;
 import com.ruoyi.common.core.domain.AjaxResult;
 import com.ruoyi.common.exception.ServiceException;
 import com.ruoyi.backend.utils.AppSecurityUtils;
+import com.ruoyi.backend.service.CarModelCoverPresignService;
 import com.ruoyi.extend.entity.dto.ObjectStoragePresignUploadRequest;
 import com.ruoyi.extend.enums.ObjectStorageAccessPolicy;
 import com.ruoyi.extend.entity.vo.ObjectStoragePresignUploadVo;
@@ -54,6 +55,7 @@ public class AppRustfsController {
 
     private final ObjectStorageService objectStorageService;
     private final ObjectStorageDirectUploadService directUploadService;
+    private final CarModelCoverPresignService carModelCoverPresignService;
 
     /**
      * 后端中转上传，适用于图片和小型附件。大文件应使用 presign-put 进行前端直传。
@@ -156,7 +158,10 @@ public class AppRustfsController {
             @Parameter(description = "对象键，例如 avatar/2026/07/15/abc123.png", required = true)
             @RequestParam("objectKey") @NotBlank(message = "objectKey 不能为空") String objectKey) {
         AppSecurityUtils.getRequiredDistUserId();
-        return Result.success(objectStorageService.createPresignedGetUrl(null, objectKey));
+        String presignedUrl = carModelCoverPresignService.supports(objectKey)
+                ? carModelCoverPresignService.getPresignedUrl(objectKey)
+                : objectStorageService.createPresignedGetUrl(null, objectKey);
+        return Result.success(presignedUrl);
         // 该入口只生成公开桶对象的短时读取地址。后台车型管理与 App 均使用同一
         // 对象键读取封面图；公开对象本身没有用户归属限制，因此只要求已登录，
         // 不能再强制要求 principal 必须是 AppLoginUser。

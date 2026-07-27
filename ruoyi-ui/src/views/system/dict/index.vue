@@ -166,10 +166,10 @@
     <el-dialog :title="title" :visible.sync="open" width="500px" append-to-body>
       <el-form ref="form" :model="form" :rules="rules" label-width="100px">
         <el-form-item label="字典名称" prop="dictName">
-          <el-input v-model="form.dictName" placeholder="请输入字典名称" />
+          <el-input v-model="form.dictName" placeholder="请输入字典名称" maxlength="100" show-word-limit />
         </el-form-item>
         <el-form-item prop="dictType">
-          <el-input v-model="form.dictType" placeholder="请输入字典类型" maxlength="100" />
+          <el-input v-model="form.dictType" placeholder="请输入字典类型" maxlength="100" show-word-limit />
           <span slot="label">
             <el-tooltip content="数据存储中的Key值，如：sys_user_sex" placement="top">
               <i class="el-icon-question"></i>
@@ -187,7 +187,7 @@
           </el-radio-group>
         </el-form-item>
         <el-form-item label="备注" prop="remark">
-          <el-input v-model="form.remark" type="textarea" placeholder="请输入内容"></el-input>
+          <el-input v-model="form.remark" type="textarea" placeholder="请输入内容" maxlength="500" show-word-limit></el-input>
         </el-form-item>
       </el-form>
       <div slot="footer" class="dialog-footer">
@@ -203,6 +203,7 @@
 <script>
 import DictDataDrawer from './detail'
 import { listType, getType, delType, addType, updateType, refreshCache } from "@/api/system/dict/type"
+import { lengthRule, requiredSelect } from "@/utils/dist-form-rules"
 
 export default {
   name: "Dict",
@@ -247,11 +248,15 @@ export default {
       // 表单校验
       rules: {
         dictName: [
-          { required: true, message: "字典名称不能为空", trigger: "blur" }
+          { required: true, message: "字典名称不能为空", trigger: "blur" },
+          ...lengthRule('字典名称', 100)
         ],
         dictType: [
-          { required: true, message: "字典类型不能为空", trigger: "blur" }
-        ]
+          { required: true, message: "字典类型不能为空", trigger: "blur" },
+          ...lengthRule('字典类型', 100),
+          { pattern: /^[a-z][a-z0-9_]*$/, message: '字典类型必须以字母开头，且只能为（小写字母，数字，下滑线）', trigger: 'blur' }
+        ],
+        status: requiredSelect('状态')
       }
     }
   },

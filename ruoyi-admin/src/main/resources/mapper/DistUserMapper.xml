@@ -26,12 +26,7 @@
         u.sys_user_id,
         u.remark,
         u.create_time,
-        (
-            SELECT COUNT(1)
-            FROM dist_user child
-            WHERE child.parent_id = u.id
-              AND child.level &gt;= 1
-        ) AS subordinate_count
+        COALESCE(children.subordinate_count, 0) AS subordinate_count
     </sql>
 
     <select id="selectManagePage" resultType="com.ruoyi.backend.entity.vo.DistUserManageVO">
@@ -40,6 +35,12 @@
         FROM dist_user u
         LEFT JOIN dist_user p ON p.id = u.parent_id
         LEFT JOIN dist_store s ON s.id = u.store_id
+        LEFT JOIN (
+            SELECT parent_id, COUNT(1) AS subordinate_count
+            FROM dist_user
+            WHERE level &gt;= 1 AND parent_id IS NOT NULL
+            GROUP BY parent_id
+        ) children ON children.parent_id = u.id
         <where>
             u.level <![CDATA[ >= ]]> 1
             <if test="keyword != null and keyword != ''">
@@ -95,6 +96,12 @@
         FROM dist_user u
         LEFT JOIN dist_user p ON p.id = u.parent_id
         LEFT JOIN dist_store s ON s.id = u.store_id
+        LEFT JOIN (
+            SELECT parent_id, COUNT(1) AS subordinate_count
+            FROM dist_user
+            WHERE level &gt;= 1 AND parent_id IS NOT NULL
+            GROUP BY parent_id
+        ) children ON children.parent_id = u.id
         WHERE u.id = #{id}
         LIMIT 1
     </select>

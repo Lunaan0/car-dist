@@ -25,4 +25,18 @@ public class AppTechnicianOrderController {
         dispatchService.accept(getRequiredDistUserId(), orderType, orderId);
         return AjaxResult.success();
     }
+
+    @Operation(summary = "开始服务", description = "已接单技师开始对应的维保或道路救援服务。")
+    @PostMapping("/{orderType}/{orderId}/start")
+    public AjaxResult start(@PathVariable String orderType, @PathVariable Long orderId) {
+        dispatchService.start(getRequiredDistUserId(), orderType, orderId);
+        return AjaxResult.success();
+    }
+
+    @Operation(summary = "完成道路救援", description = "救援中的订单由被指派技师确认完工；维保完工需通过售后入口回写车辆里程。")
+    @PostMapping("/{orderType}/{orderId}/complete")
+    public AjaxResult complete(@PathVariable String orderType, @PathVariable Long orderId) {
+        dispatchService.complete(getRequiredDistUserId(), orderType, orderId);
+        return AjaxResult.success();
+    }
 }

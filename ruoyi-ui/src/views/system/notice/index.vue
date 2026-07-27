@@ -134,7 +134,7 @@
         <el-row>
           <el-col :span="12">
             <el-form-item label="公告标题" prop="noticeTitle">
-              <el-input v-model="form.noticeTitle" placeholder="请输入公告标题" />
+              <el-input v-model="form.noticeTitle" maxlength="50" show-word-limit placeholder="请输入公告标题" />
             </el-form-item>
           </el-col>
           <el-col :span="12">
@@ -161,7 +161,7 @@
             </el-form-item>
           </el-col>
           <el-col :span="24">
-            <el-form-item label="内容">
+            <el-form-item label="内容" prop="noticeContent">
               <editor v-model="form.noticeContent" :min-height="192"/>
             </el-form-item>
           </el-col>
@@ -182,6 +182,10 @@
 import NoticeDetailView from "@/layout/components/HeaderNotice/DetailView"
 import ReadUsersDialog from "./ReadUsers"
 import { listNotice, getNotice, delNotice, addNotice, updateNotice } from "@/api/system/notice"
+// 引入通用长度校验，与后端 SysNotice 实体的 @Size 注解一致：
+// - noticeTitle: @NotBlank @Size(max=50)
+// - noticeContent: 后端无注解，但业务必填，通过下方 validator 去除 HTML 标签后判空
+import { lengthRule } from '@/utils/dist-form-rules'
 
 export default {
   name: "Notice",
@@ -217,13 +221,28 @@ export default {
       },
       // 表单参数
       form: {},
-      // 表单校验
+      // 表单校验：与后端 SysNotice 实体的 @NotBlank/@Size 注解对齐
       rules: {
         noticeTitle: [
-          { required: true, message: "公告标题不能为空", trigger: "blur" }
+          { required: true, message: "公告标题不能为空", trigger: "blur" },
+          // 对应后端 @Size(max=50)
+          ...lengthRule('公告标题', 50)
         ],
         noticeType: [
           { required: true, message: "公告类型不能为空", trigger: "change" }
+        ],
+        // 公告内容：富文本，去除 HTML 标签与空白后判空
+        noticeContent: [
+          {
+            validator: (rule, value, callback) => {
+              const text = (value || '').replace(/<[^>]+>/g, '').replace(/&nbsp;/g, '').trim()
+              if (!text) {
+                return callback(new Error('公告内容不能为空'))
+              }
+              callback()
+            },
+            trigger: 'change'
+          }
         ]
       }
     }

@@ -16,6 +16,8 @@
             COALESCE(customer.real_name, customer.username, mo.contact_name) AS user_name,
             COALESCE(customer.phone, mo.contact_phone) AS user_phone,
             mo.technician_id,
+            technician.sys_user_id AS handler_sys_user_id,
+            technician_sys.dept_id AS handler_dept_id,
             COALESCE(technician.real_name, technician.username) AS technician_name,
             technician.phone AS technician_phone,
             mo.review_score AS score,
@@ -27,17 +29,19 @@
                     THEN DATE_FORMAT(mo.appointment_date, '%Y-%m-%d')
                 ELSE CONCAT(DATE_FORMAT(mo.appointment_date, '%Y-%m-%d'), ' ', mo.appointment_time)
             END AS appointment_time,
-            (
-                SELECT GROUP_CONCAT(item.service_name ORDER BY item.id SEPARATOR ', ')
-                FROM dist_maintenance_order_item item
-                WHERE item.order_id = mo.id
-            ) AS service_summary,
+            item_summary.service_summary,
             mo.order_status,
             mo.create_time AS order_create_time,
             mo.review_time
         FROM dist_maintenance_order mo
         LEFT JOIN dist_user customer ON customer.id = mo.user_id
         LEFT JOIN dist_user technician ON technician.id = mo.technician_id
+        LEFT JOIN sys_user technician_sys ON technician_sys.user_id = technician.sys_user_id
+        LEFT JOIN (
+            SELECT order_id, GROUP_CONCAT(service_name ORDER BY id SEPARATOR ', ') AS service_summary
+            FROM dist_maintenance_order_item
+            GROUP BY order_id
+        ) item_summary ON item_summary.order_id = mo.id
         WHERE mo.del_flag = '0' AND mo.reviewed = '1' AND mo.review_deleted = '0'
 
         UNION ALL
@@ -51,6 +55,8 @@
             COALESCE(customer.real_name, customer.username, ro.contact_name) AS user_name,
             COALESCE(customer.phone, ro.contact_phone) AS user_phone,
             ro.technician_id,
+            technician.sys_user_id AS handler_sys_user_id,
+            technician_sys.dept_id AS handler_dept_id,
             COALESCE(technician.real_name, technician.username) AS technician_name,
             technician.phone AS technician_phone,
             ro.review_score AS score,
@@ -64,6 +70,7 @@
         FROM dist_rescue_order ro
         LEFT JOIN dist_user customer ON customer.id = ro.user_id
         LEFT JOIN dist_user technician ON technician.id = ro.technician_id
+        LEFT JOIN sys_user technician_sys ON technician_sys.user_id = technician.sys_user_id
         WHERE ro.del_flag = '0' AND ro.reviewed = '1' AND ro.review_deleted = '0'
 
         UNION ALL
@@ -77,6 +84,8 @@
             COALESCE(customer.real_name, customer.username) AS user_name,
             customer.phone AS user_phone,
             NULL AS technician_id,
+            NULL AS handler_sys_user_id,
+            NULL AS handler_dept_id,
             NULL AS technician_name,
             NULL AS technician_phone,
             co.review_score AS score,
@@ -93,6 +102,27 @@
         LEFT JOIN dist_charging_pile p ON p.id = co.pile_id
         WHERE co.del_flag = '0' AND co.review_score IS NOT NULL AND co.review_deleted = '0'
 
+    </sql>
+
+    <sql id="departmentScopeFilters">
+        <choose>
+            <when test="departmentScope != null and departmentScope.type.name() == 'NONE'">AND 1 = 0</when>
+            <when test="departmentScope != null and departmentScope.type.name() == 'SELF'">
+                AND review.handler_sys_user_id = #{departmentScope.userId}
+            </when>
+            <when test="departmentScope != null and departmentScope.type.name() == 'DEPARTMENT'">
+                <choose>
+                    <when test="departmentScope.includeDescendants">
+                        AND review.handler_dept_id IN (
+                            SELECT dept_id FROM sys_dept
+                            WHERE dept_id = #{departmentScope.deptId}
+                               OR FIND_IN_SET(#{departmentScope.deptId}, ancestors)
+                        )
+                    </when>
+                    <otherwise>AND review.handler_dept_id = #{departmentScope.deptId}</otherwise>
+                </choose>
+            </when>
+        </choose>
     </sql>
 
     <sql id="pageFilters">
@@ -121,6 +151,7 @@
             <include refid="reviewUnion"/>
         ) review
         WHERE 1 = 1
+        <include refid="departmentScopeFilters"/>
         <include refid="pageFilters"/>
         ORDER BY review.review_time DESC, review.order_create_time DESC, review.id DESC
     </select>
@@ -131,6 +162,7 @@
             <include refid="reviewUnion"/>
         ) review
         WHERE review.id = #{id}
+        <include refid="departmentScopeFilters"/>
         LIMIT 1
     </select>
 

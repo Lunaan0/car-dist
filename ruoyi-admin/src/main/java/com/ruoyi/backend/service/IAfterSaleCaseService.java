@@ -4,6 +4,7 @@ import com.ruoyi.backend.entity.dto.AfterSaleCaseCreateDTO;
 import com.ruoyi.backend.entity.dto.AfterSaleCaseHandleDTO;
 import com.ruoyi.backend.entity.dto.AfterSaleCaseQueryDTO;
 import com.ruoyi.backend.entity.dto.AfterSaleMaintenanceCompleteDTO;
+import com.ruoyi.backend.entity.dto.AfterSaleRescueCompleteDTO;
 import com.ruoyi.backend.entity.vo.AfterSaleCaseVO;
 import com.ruoyi.backend.entity.vo.AfterSaleWorkbenchVO;
 public interface IAfterSaleCaseService {
@@ -12,5 +13,6 @@ public interface IAfterSaleCaseService {
     Long createCase(AfterSaleCaseCreateDTO createDTO);
     void handleCase(AfterSaleCaseHandleDTO handleDTO);
     void completeMaintenance(AfterSaleMaintenanceCompleteDTO completeDTO);
+    void completeRescue(AfterSaleRescueCompleteDTO completeDTO);
     AfterSaleWorkbenchVO getWorkbench();
 }

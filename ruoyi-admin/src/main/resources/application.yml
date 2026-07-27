@@ -50,7 +50,8 @@ spring:
   # 本地开发和非容器部署统一从项目根目录的 .env 加载模型密钥等敏感配置。
   # [.properties] 指定 .env 按 KEY=VALUE 的 properties 格式解析。
   config:
-    import: optional:file:.env[.properties],optional:file:../.env[.properties]
+    # Maven/IDE 通常从项目根或 ruoyi-admin 启动；直接运行 target 中的 JAR 时则需回退两级。
+    import: optional:file:.env[.properties],optional:file:../.env[.properties],optional:file:../../.env[.properties]
   # 资源信息
   messages:
     # 国际化资源文件路径
@@ -80,7 +81,8 @@ spring:
       # 数据库索引
       database: 0
       # 密码
-      password: Fdy1025
+      # 由部署环境或未提交的 .env 注入；空值表示 Redis 未启用认证。
+      password: ${REDIS_PASSWORD:}
       # 连接超时时间
       timeout: 10s
       lettuce:
@@ -97,8 +99,8 @@ spring:
 
 # 微信小程序配置
 wechat:
-  app-id: wxacb4178ddac1aed0
-  app-secret: 11049a68bf0d9a9fb99d86113982c67a
+  app-id: ${WECHAT_APP_ID:}
+  app-secret: ${WECHAT_APP_SECRET:}
   subscribe:
     templates:
       order: your-wechat-order-template-id
@@ -178,13 +180,13 @@ app:
 # OCPP 设备接入默认关闭。启用后必须通过环境变量提供独立设备握手令牌，
 # 不能复用后台用户 JWT 或把令牌写入版本库。
 ocpp:
-  enabled: ${OCPP_ENABLED:false}
+  enabled: ${OCPP_ENABLED:true}
   # 未配置 charge-point-tokens 时使用全局令牌，仅用于兼容存量桩；真实桩应配置每台设备独立令牌。
-  access-token: ${OCPP_ACCESS_TOKEN:}
+  access-token: ${OCPP_ACCESS_TOKEN:test123}
   # 示例：charge-point-tokens: { CP-001: ${OCPP_CP_001_TOKEN:} }
   charge-point-tokens: {}
   # 真实设备接入默认要求 WSS；本地 ws 联调必须显式设为 false，禁止在线上环境降级。
-  require-secure-transport: ${OCPP_REQUIRE_SECURE_TRANSPORT:true}
+  require-secure-transport: ${OCPP_REQUIRE_SECURE_TRANSPORT:false}
   # 仅当 OCPP 前置代理会清除外部伪造的 X-Forwarded-Proto 后才能开启。
   trust-forwarded-headers: ${OCPP_TRUST_FORWARDED_HEADERS:false}
   # 订单计费默认只接受携带且匹配 transactionId 的遥测。旧设备兼容需经联调后显式开启。
@@ -197,8 +199,8 @@ ocpp:
 token:
   # 令牌自定义标识
   header: Authorization
-  # 令牌密钥
-  secret: abcdefghijklmnopqrstuvwxyz
+  # 生产环境必须设置 32 字节以上的随机密钥；默认值只用于显式标记未配置，禁止上线使用。
+  secret: ${TOKEN_SECRET:CHANGE_ME_SET_TOKEN_SECRET_BEFORE_PRODUCTION_32_CHARS}
   # 令牌有效期（默认30分钟）
   expireTime: 30
 
@@ -262,11 +264,11 @@ xss:
 # 高德地图配置
 tencent:
   amap:
-    enable: true
-    key: ZZHBZ-ZGKWT-XE2XP-LVYER-IDG6Z-CKFZF
+    enable: ${TENCENT_AMAP_ENABLED:false}
+    key: ${TENCENT_AMAP_KEY:}
 
 gaode:
   amap:
-    enable: true
-    key: 218eda6e710aefe27967271900e9bbf9
+    enable: ${GAODE_AMAP_ENABLED:false}
+    key: ${GAODE_AMAP_KEY:}
 

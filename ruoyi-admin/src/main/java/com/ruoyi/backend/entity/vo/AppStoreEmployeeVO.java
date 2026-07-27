@@ -17,6 +17,8 @@ public class AppStoreEmployeeVO {
     private String avatar;
     private String jobTitle;
     private String jobStatus;
+    /** 当前成员是否等待店长同意加入。待确认成员不会计入在职人员，也不能登录。 */
+    private Boolean pendingApproval;
     private Integer orderCount;
     private Integer dealCount;
     private Long salesAmountCents;

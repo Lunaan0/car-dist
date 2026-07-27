@@ -11,21 +11,24 @@ import com.ruoyi.backend.entity.domain.CarOrderInfo;
 import com.ruoyi.backend.entity.domain.DistAfterSaleCase;
 import com.ruoyi.backend.entity.domain.DistAfterSaleCaseEvent;
 import com.ruoyi.backend.entity.domain.DistMaintenanceOrder;
+import com.ruoyi.backend.entity.domain.DistRescueOrder;
 import com.ruoyi.backend.entity.domain.DistUser;
 import com.ruoyi.backend.entity.dto.AfterSaleCaseCreateDTO;
 import com.ruoyi.backend.entity.dto.AfterSaleCaseHandleDTO;
 import com.ruoyi.backend.entity.dto.AfterSaleCaseQueryDTO;
 import com.ruoyi.backend.entity.dto.AfterSaleMaintenanceCompleteDTO;
+import com.ruoyi.backend.entity.dto.AfterSaleRescueCompleteDTO;
 import com.ruoyi.backend.entity.vo.AfterSaleCaseEventVO;
 import com.ruoyi.backend.entity.vo.AfterSaleCaseVO;
 import com.ruoyi.backend.entity.vo.AfterSaleWorkbenchVO;
 import com.ruoyi.backend.mapper.CarOrderInfoMapper;
 import com.ruoyi.backend.mapper.DistAfterSaleCaseEventMapper;
 import com.ruoyi.backend.mapper.DistAfterSaleCaseMapper;
-import com.ruoyi.backend.mapper.DistMaintenanceOrderMapper;
 import com.ruoyi.backend.mapper.DistOrderMapper;
 import com.ruoyi.backend.mapper.DistUserMapper;
 import com.ruoyi.backend.service.IAfterSaleCaseService;
+import com.ruoyi.backend.service.IDistMaintenanceOrderService;
+import com.ruoyi.backend.service.IDistRescueOrderService;
 import com.ruoyi.common.exception.ServiceException;
 import com.ruoyi.common.utils.PageUtils;
 import com.ruoyi.common.utils.SecurityUtils;
@@ -57,7 +60,8 @@ public class AfterSaleCaseServiceImpl implements IAfterSaleCaseService {
 
     private final DistAfterSaleCaseMapper caseMapper;
     private final DistAfterSaleCaseEventMapper eventMapper;
-    private final DistMaintenanceOrderMapper maintenanceOrderMapper;
+    private final IDistMaintenanceOrderService maintenanceOrderService;
+    private final IDistRescueOrderService rescueOrderService;
     private final DistOrderMapper orderMapper;
     private final CarOrderInfoMapper orderInfoMapper;
     private final DistUserMapper userMapper;
@@ -107,6 +111,9 @@ public class AfterSaleCaseServiceImpl implements IAfterSaleCaseService {
         DistAfterSaleCase caseEntity = requireCase(handleDTO.getCaseId());
         String target = handleDTO.getTargetStatus().trim().toLowerCase();
         if (!canTransition(caseEntity.getCaseStatus(), target)) throw new ServiceException("当前售后案件不能流转到目标状态");
+        if (CLOSED.equals(target)) {
+            validateLinkedSourceCompleted(caseEntity);
+        }
         String previous = caseEntity.getCaseStatus();
         LambdaUpdateWrapper<DistAfterSaleCase> update = new LambdaUpdateWrapper<DistAfterSaleCase>()
             .eq(DistAfterSaleCase::getId, caseEntity.getId())
@@ -119,6 +126,9 @@ public class AfterSaleCaseServiceImpl implements IAfterSaleCaseService {
         if (caseMapper.update(null, update) != 1) {
             throw new ServiceException("售后案件状态已变化，请刷新后重试");
         }
+        if (CANCELLED.equals(target)) {
+            cancelLinkedSource(caseEntity, handleDTO.getContent().trim());
+        }
         appendEvent(caseEntity.getId(), "status", previous, target, handleDTO.getContent().trim());
     }
 
@@ -128,7 +138,7 @@ public class AfterSaleCaseServiceImpl implements IAfterSaleCaseService {
         if (completeDTO.getNextMaintenanceMileageKm() < completeDTO.getMileageKm()) {
             throw new ServiceException("下次建议保养里程不能小于当前里程");
         }
-        DistMaintenanceOrder maintenance = maintenanceOrderMapper.selectById(completeDTO.getMaintenanceOrderId());
+        DistMaintenanceOrder maintenance = maintenanceOrderService.getById(completeDTO.getMaintenanceOrderId());
         if (maintenance == null || "1".equals(maintenance.getDelFlag())) throw new ServiceException("维保工单不存在");
         if (!Set.of("1", "2").contains(maintenance.getOrderStatus())) {
             throw new ServiceException("仅已接单或服务中的维保工单可以完工");
@@ -142,13 +152,7 @@ public class AfterSaleCaseServiceImpl implements IAfterSaleCaseService {
         info.setMileageSource("maintenance");
         info.setMaintenanceRemainingKm(completeDTO.getNextMaintenanceMileageKm() - completeDTO.getMileageKm());
         orderInfoMapper.updateById(info);
-        if (maintenanceOrderMapper.update(null, new LambdaUpdateWrapper<DistMaintenanceOrder>()
-            .eq(DistMaintenanceOrder::getId, maintenance.getId())
-            .eq(DistMaintenanceOrder::getOrderStatus, maintenance.getOrderStatus())
-            .set(DistMaintenanceOrder::getOrderStatus, "3")
-            .set(DistMaintenanceOrder::getUpdateBy, SecurityUtils.getUsername())) != 1) {
-            throw new ServiceException("维保工单状态已变化，请刷新后重试");
-        }
+        maintenanceOrderService.completeFromAfterSale(maintenance.getId());
 
         DistAfterSaleCase caseEntity = findOrCreateSourceCase("maintenance", maintenance.getId(), order.getId(), maintenance.getUserId(),
             "上门维保工单 " + maintenance.getOrderNo(), "维保服务已完工，已回写保养提醒里程");
@@ -162,6 +166,29 @@ public class AfterSaleCaseServiceImpl implements IAfterSaleCaseService {
         }
         appendEvent(caseEntity.getId(), "maintenance_complete", previous, WAITING_CUSTOMER,
             StringUtils.hasText(completeDTO.getContent()) ? completeDTO.getContent().trim() : "维保完工，等待客户评价确认");
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void completeRescue(AfterSaleRescueCompleteDTO completeDTO) {
+        DistRescueOrder rescue = rescueOrderService.getById(completeDTO.getRescueOrderId());
+        if (rescue == null || !"0".equals(rescue.getDelFlag())) {
+            throw new ServiceException("救援订单不存在");
+        }
+        rescueOrderService.completeFromAfterSale(rescue.getId(), SecurityUtils.getUsername());
+
+        DistAfterSaleCase caseEntity = findOrCreateSourceCase("rescue", rescue.getId(), null, rescue.getUserId(),
+            "道路救援订单 " + rescue.getOrderNo(), "道路救援已完工，等待客户确认");
+        String previous = caseEntity.getCaseStatus();
+        if (caseMapper.update(null, new LambdaUpdateWrapper<DistAfterSaleCase>()
+            .eq(DistAfterSaleCase::getId, caseEntity.getId())
+            .eq(DistAfterSaleCase::getCaseStatus, previous)
+            .set(DistAfterSaleCase::getCaseStatus, WAITING_CUSTOMER)
+            .set(DistAfterSaleCase::getUpdateBy, SecurityUtils.getUsername())) != 1) {
+            throw new ServiceException("售后案件状态已变化，请刷新后重试");
+        }
+        appendEvent(caseEntity.getId(), "rescue_complete", previous, WAITING_CUSTOMER,
+            StringUtils.hasText(completeDTO.getContent()) ? completeDTO.getContent().trim() : "道路救援完工，等待客户确认");
     }
 
     @Override
@@ -186,6 +213,55 @@ public class AfterSaleCaseServiceImpl implements IAfterSaleCaseService {
     }
 
     private boolean sameOwner(Long maintenanceUserId, CarOrder order) { return maintenanceUserId != null && (maintenanceUserId.equals(order.getCustomerUserId()) || maintenanceUserId.equals(order.getUserId())); }
+
+    /** 关联执行单未完工时不能提前关闭售后案件，避免两个业务状态相互矛盾。 */
+    private void validateLinkedSourceCompleted(DistAfterSaleCase caseEntity) {
+        String sourceType = normalizeSourceType(caseEntity.getSourceOrderType());
+        if (sourceType == null) {
+            return;
+        }
+        Long sourceId = caseEntity.getSourceOrderId();
+        if (sourceId == null) {
+            throw new ServiceException("售后案件缺少关联执行单，不能关闭");
+        }
+        if ("maintenance".equals(sourceType)) {
+            DistMaintenanceOrder order = maintenanceOrderService.getById(sourceId);
+            if (order == null || !maintenanceOrderService.isCompletedStatus(order.getOrderStatus())) {
+                throw new ServiceException("关联维保订单尚未完工，不能关闭售后案件");
+            }
+        } else if ("rescue".equals(sourceType)) {
+            DistRescueOrder order = rescueOrderService.getById(sourceId);
+            if (order == null || !rescueOrderService.isCompletedStatus(order.getOrderStatus())) {
+                throw new ServiceException("关联救援订单尚未完工，不能关闭售后案件");
+            }
+        }
+    }
+
+    /** 案件取消与关联执行单处于同一事务，任一侧失败都会整体回滚。 */
+    private void cancelLinkedSource(DistAfterSaleCase caseEntity, String reason) {
+        String sourceType = normalizeSourceType(caseEntity.getSourceOrderType());
+        if (sourceType == null) {
+            return;
+        }
+        Long sourceId = caseEntity.getSourceOrderId();
+        if (sourceId == null) {
+            throw new ServiceException("售后案件缺少关联执行单，不能取消");
+        }
+        if ("maintenance".equals(sourceType)) {
+            maintenanceOrderService.cancelFromAfterSale(sourceId, reason);
+        } else if ("rescue".equals(sourceType)) {
+            rescueOrderService.cancelFromAfterSale(sourceId, reason);
+        }
+    }
+
+    private String normalizeSourceType(String sourceType) {
+        String normalized = trimToNull(sourceType);
+        if (normalized == null) {
+            return null;
+        }
+        normalized = normalized.toLowerCase();
+        return Set.of("maintenance", "rescue").contains(normalized) ? normalized : null;
+    }
     /**
      * 质保案件必须关联已交付且仍在保的订单车辆。仅把案件类型标记为 warranty
      * 并不代表存在质保资格，因此这里在落库前统一阻断无效申请。

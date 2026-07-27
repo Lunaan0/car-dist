@@ -5,6 +5,7 @@ import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.ruoyi.backend.entity.vo.DistServiceOrderReviewDetailVO;
 import com.ruoyi.backend.entity.vo.DistServiceOrderReviewPageVO;
 import org.apache.ibatis.annotations.Param;
+import com.ruoyi.backend.service.DepartmentTaskScopePolicy;
 
 /**
  * Read model for reviews stored directly on service-order rows.
@@ -19,7 +20,9 @@ public interface DistServiceOrderReviewMapper {
                                                          @Param("orderType") String orderType,
                                                          @Param("orderNo") String orderNo,
                                                          @Param("score") Integer score,
-                                                         @Param("keyword") String keyword);
+                                                         @Param("keyword") String keyword,
+                                                         @Param("departmentScope") DepartmentTaskScopePolicy.Scope departmentScope);
 
-    DistServiceOrderReviewDetailVO selectManageDetail(@Param("id") Long id);
+    DistServiceOrderReviewDetailVO selectManageDetail(@Param("id") Long id,
+                                                       @Param("departmentScope") DepartmentTaskScopePolicy.Scope departmentScope);
 }

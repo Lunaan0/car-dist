@@ -9,6 +9,7 @@ import com.ruoyi.backend.entity.domain.CarVariant;
 import com.ruoyi.backend.entity.domain.CarVehicle;
 import com.ruoyi.backend.entity.domain.DistStore;
 import com.ruoyi.backend.entity.dto.CarVehicleAdminQueryDTO;
+import com.ruoyi.backend.entity.dto.CarVehicleAdminSaveDTO;
 import com.ruoyi.backend.entity.vo.CarAvailableStoreVo;
 import com.ruoyi.backend.entity.vo.CarVehicleAdminVo;
 import com.ruoyi.backend.enums.CarVehicleInventoryStatus;
@@ -21,6 +22,7 @@ import com.ruoyi.common.utils.PageUtils;
 import com.ruoyi.common.utils.SecurityUtils;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
+import org.springframework.beans.BeanUtils;
 import org.springframework.util.CollectionUtils;
 
 import java.util.List;
@@ -53,6 +55,23 @@ public class CarVehicleServiceImpl extends ServiceImpl<CarVehicleMapper, CarVehi
         if (vehicle == null) {
             throw new ServiceException("实车库存不存在");
         }
+        return vehicle;
+    }
+
+    @Override
+    public void addCarVehicle(CarVehicleAdminSaveDTO saveDTO) {
+        addCarVehicle(toEntity(saveDTO));
+    }
+
+    @Override
+    public void editCarVehicle(CarVehicleAdminSaveDTO saveDTO) {
+        editCarVehicle(toEntity(saveDTO));
+    }
+
+    private CarVehicle toEntity(CarVehicleAdminSaveDTO saveDTO) {
+        CarVehicle vehicle = new CarVehicle();
+        BeanUtils.copyProperties(saveDTO, vehicle);
+        vehicle.setInventoryStatus(resolveManualInventoryStatus(saveDTO.getInventoryStatus()));
         return vehicle;
     }
 

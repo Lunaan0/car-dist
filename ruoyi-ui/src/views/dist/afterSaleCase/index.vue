@@ -31,7 +31,7 @@
     <el-dialog title="新建售后案件" :visible.sync="createOpen" width="680px" append-to-body>
       <el-form ref="createForm" :model="createForm" :rules="createRules" label-width="110px">
         <el-row :gutter="16"><el-col :span="12"><el-form-item label="业务类型" prop="caseType"><el-select v-model="createForm.caseType" style="width:100%"><el-option v-for="item in typeOptions" :key="item.value" :label="item.label" :value="item.value" /></el-select></el-form-item></el-col><el-col :span="12"><el-form-item label="车主用户ID" prop="userId"><el-input-number v-model="createForm.userId" :min="1" controls-position="right" style="width:100%" /></el-form-item></el-col></el-row>
-        <el-row :gutter="16"><el-col :span="12"><el-form-item label="关联购车订单"><el-input-number v-model="createForm.carOrderId" :min="1" controls-position="right" style="width:100%" /></el-form-item></el-col><el-col :span="12"><el-form-item label="优先级"><el-select v-model="createForm.priority" style="width:100%"><el-option label="低" value="low" /><el-option label="普通" value="normal" /><el-option label="高" value="high" /><el-option label="紧急" value="urgent" /></el-select></el-form-item></el-col></el-row>
+        <el-row :gutter="16"><el-col :span="12"><el-form-item label="关联购车订单" prop="carOrderId"><el-input-number v-model="createForm.carOrderId" :min="1" controls-position="right" style="width:100%" /></el-form-item></el-col><el-col :span="12"><el-form-item label="优先级" prop="priority"><el-select v-model="createForm.priority" style="width:100%"><el-option label="低" value="low" /><el-option label="普通" value="normal" /><el-option label="高" value="high" /><el-option label="紧急" value="urgent" /></el-select></el-form-item></el-col></el-row>
         <el-form-item label="案件标题" prop="title"><el-input v-model.trim="createForm.title" maxlength="128" /></el-form-item>
         <el-form-item label="问题描述" prop="content"><el-input v-model.trim="createForm.content" type="textarea" :rows="4" maxlength="2000" show-word-limit /></el-form-item>
       </el-form>
@@ -53,7 +53,25 @@
       <div v-if="detail" class="drawer-content">
         <div class="drawer-head"><div><div class="drawer-title">{{ detail.caseNo }}</div><div class="drawer-subtitle">{{ detail.title }}</div></div><el-tag :type="statusMeta(detail.caseStatus).type">{{ statusMeta(detail.caseStatus).label }}</el-tag></div>
         <el-descriptions :column="2" border size="small"><el-descriptions-item label="车主">{{ detail.customerName || '-' }}</el-descriptions-item><el-descriptions-item label="优先级">{{ priorityMeta(detail.priority).label }}</el-descriptions-item><el-descriptions-item label="处理人">{{ detail.handlerName || '-' }}</el-descriptions-item><el-descriptions-item label="处理时限">{{ detail.slaDueTime || '-' }}</el-descriptions-item><el-descriptions-item label="问题描述" :span="2">{{ detail.content }}</el-descriptions-item></el-descriptions>
-        <section><div class="section-title">案件处理</div><div class="action-row"><el-select v-model="handleForm.targetStatus" placeholder="下一状态" style="width:150px"><el-option v-for="item in nextStatuses(detail.caseStatus)" :key="item.value" :label="item.label" :value="item.value" /></el-select><el-input v-model.trim="handleForm.handlerName" placeholder="处理人" style="width:120px" /><el-input v-model.trim="handleForm.content" placeholder="处理说明" /><el-button v-hasPermi="['dist:after-sale:edit']" type="primary" @click="submitHandle">提交</el-button></div></section>
+        <section>
+          <div class="section-title">案件处理</div>
+          <el-form ref="handleFormRef" :model="handleForm" :rules="handleRules" inline size="small" class="handle-form">
+            <el-form-item label="下一状态" prop="targetStatus">
+              <el-select v-model="handleForm.targetStatus" placeholder="请选择" style="width:150px">
+                <el-option v-for="item in nextStatuses(detail.caseStatus)" :key="item.value" :label="item.label" :value="item.value" />
+              </el-select>
+            </el-form-item>
+            <el-form-item label="处理人" prop="handlerName">
+              <el-input v-model.trim="handleForm.handlerName" placeholder="请输入处理人" maxlength="32" style="width:120px" />
+            </el-form-item>
+            <el-form-item label="处理说明" prop="content">
+              <el-input v-model.trim="handleForm.content" placeholder="请输入处理说明" maxlength="500" show-word-limit style="width:280px" />
+            </el-form-item>
+            <el-form-item>
+              <el-button v-hasPermi="['dist:after-sale:edit']" type="primary" @click="submitHandle">提交</el-button>
+            </el-form-item>
+          </el-form>
+        </section>
         <section><div class="section-title">处理时间线</div><el-timeline><el-timeline-item v-for="item in detail.events || []" :key="item.id" :timestamp="item.createTime">{{ statusMeta(item.fromStatus).label }} → {{ statusMeta(item.toStatus).label }}：{{ item.eventContent }} <span class="operator">{{ item.operatorName }}</span></el-timeline-item></el-timeline></section>
       </div>
     </el-drawer>
@@ -62,11 +80,66 @@
 
 <script>
 import { completeAfterSaleMaintenance, createAfterSaleCase, getAfterSaleCase, getAfterSaleWorkbench, handleAfterSaleCase, listAfterSaleCases } from '@/api/dist/afterSaleCase'
+import { requiredSelect, requiredString, lengthRule } from '@/utils/dist-form-rules'
 const TYPES = [['maintenance', '维保', 'success'], ['rescue', '救援', 'danger'], ['accessory', '配件', 'warning'], ['complaint', '投诉', 'danger'], ['other', '其他', 'info']]
 const STATUSES = [['pending', '待受理', 'warning'], ['assigned', '已分派', 'primary'], ['processing', '处理中', 'primary'], ['waiting_customer', '待客户确认', 'warning'], ['closed', '已关闭', 'success'], ['cancelled', '已取消', 'info']]
 export default {
   name: 'DistAfterSaleCase',
-  data() { return { loading: false, createOpen: false, maintenanceOpen: false, detailOpen: false, total: 0, caseList: [], detail: null, workbench: {}, queryParams: { pageNum: 1, pageSize: 10, caseType: undefined, caseStatus: undefined }, createForm: this.emptyCreate(), maintenanceForm: this.emptyMaintenance(), handleForm: { targetStatus: '', handlerName: '', content: '' }, typeOptions: TYPES.map(item => ({ value: item[0], label: item[1] })), statusOptions: STATUSES.map(item => ({ value: item[0], label: item[1] })), summaryCards: [{ key: 'pendingCount', label: '待受理' }, { key: 'processingCount', label: '处理中' }, { key: 'waitingCustomerCount', label: '待客户确认' }, { key: 'overdueCount', label: '已超时' }, { key: 'complaintCount', label: '投诉处理中' }], createRules: { caseType: [{ required: true, message: '请选择业务类型', trigger: 'change' }], userId: [{ required: true, message: '请输入车主用户ID', trigger: 'change' }], title: [{ required: true, message: '请输入案件标题', trigger: 'blur' }], content: [{ required: true, message: '请输入问题描述', trigger: 'blur' }] }, maintenanceRules: { maintenanceOrderId: [{ required: true, message: '请输入维保工单ID', trigger: 'change' }], carOrderId: [{ required: true, message: '请输入购车订单ID', trigger: 'change' }], mileageKm: [{ required: true, message: '请输入当前里程', trigger: 'change' }], nextMaintenanceMileageKm: [{ required: true, message: '请输入下次保养里程', trigger: 'change' }] } } },
+  data() {
+    return {
+      loading: false,
+      createOpen: false,
+      maintenanceOpen: false,
+      detailOpen: false,
+      total: 0,
+      caseList: [],
+      detail: null,
+      workbench: {},
+      queryParams: { pageNum: 1, pageSize: 10, caseType: undefined, caseStatus: undefined },
+      createForm: this.emptyCreate(),
+      maintenanceForm: this.emptyMaintenance(),
+      handleForm: { targetStatus: '', handlerName: '', content: '' },
+      typeOptions: TYPES.map(item => ({ value: item[0], label: item[1] })),
+      statusOptions: STATUSES.map(item => ({ value: item[0], label: item[1] })),
+      summaryCards: [
+        { key: 'pendingCount', label: '待受理' },
+        { key: 'processingCount', label: '处理中' },
+        { key: 'waitingCustomerCount', label: '待客户确认' },
+        { key: 'overdueCount', label: '已超时' },
+        { key: 'complaintCount', label: '投诉处理中' }
+      ],
+      // 创建案件表单校验：
+      // - caseType/userId：必选/必填（change 触发）
+      // - carOrderId：关联购车订单必填（案件需关联到订单便于追溯履约链路）
+      // - priority：优先级必选（默认 normal，但必须显式校验）
+      // - title：必填 + 长度 128（与 maxlength 一致）
+      // - content：必填 + 长度 2000（与 maxlength 一致）
+      createRules: {
+        caseType: [{ required: true, message: '请选择业务类型', trigger: 'change' }],
+        userId: [{ required: true, message: '请输入车主用户ID', trigger: 'change' }],
+        carOrderId: [{ required: true, message: '请输入关联购车订单', trigger: 'change' }],
+        priority: requiredSelect('优先级'),
+        title: [...requiredString('案件标题', 128)],
+        content: [...requiredString('问题描述', 2000)]
+      },
+      // 维保完工表单校验：所有 ID/里程字段必填（el-input-number 已限制 min=0，仍保留校验）
+      maintenanceRules: {
+        maintenanceOrderId: [{ required: true, message: '请输入维保工单ID', trigger: 'change' }],
+        carOrderId: [{ required: true, message: '请输入购车订单ID', trigger: 'change' }],
+        mileageKm: [{ required: true, message: '请输入当前里程', trigger: 'change' }],
+        nextMaintenanceMileageKm: [{ required: true, message: '请输入下次保养里程', trigger: 'change' }]
+      },
+      // 案件处理表单校验：
+      // - targetStatus：必选（决定流转方向）
+      // - handlerName：必填 + 长度 32
+      // - content：必填 + 长度 500（处理说明，限制不能过长）
+      handleRules: {
+        targetStatus: requiredSelect('下一状态'),
+        handlerName: [...requiredString('处理人', 32)],
+        content: [...requiredString('处理说明', 500)]
+      }
+    }
+  },
   created() { this.getCases(); this.getWorkbench() },
   methods: {
     emptyCreate() { return { caseType: 'complaint', userId: undefined, carOrderId: undefined, priority: 'normal', title: '', content: '' } },
@@ -79,8 +152,32 @@ export default {
     openMaintenanceComplete() { this.maintenanceForm = this.emptyMaintenance(); this.maintenanceOpen = true; this.$nextTick(() => this.resetForm('maintenanceForm')) },
     submitCreate() { this.$refs.createForm.validate(valid => { if (!valid) return; createAfterSaleCase(this.createForm).then(() => { this.$modal.msgSuccess('售后案件已创建'); this.createOpen = false; this.getCases(); this.getWorkbench() }) }) },
     submitMaintenanceComplete() { this.$refs.maintenanceForm.validate(valid => { if (!valid) return; completeAfterSaleMaintenance(this.maintenanceForm).then(() => { this.$modal.msgSuccess('维保已完工，保养提醒已回写'); this.maintenanceOpen = false; this.getCases(); this.getWorkbench() }) }) },
-    openDetail(row) { getAfterSaleCase(row.id).then(res => { this.detail = res.data; this.handleForm = { targetStatus: '', handlerName: this.detail.handlerName || '', content: '' }; this.detailOpen = true }) },
-    submitHandle() { if (!this.handleForm.targetStatus || !this.handleForm.content) { this.$modal.msgError('请选择下一状态并填写处理说明'); return } handleAfterSaleCase({ caseId: this.detail.id, targetStatus: this.handleForm.targetStatus, handlerName: this.handleForm.handlerName, content: this.handleForm.content }).then(() => { this.$modal.msgSuccess('案件已更新'); this.openDetail(this.detail); this.getCases(); this.getWorkbench() }) },
+    openDetail(row) {
+      getAfterSaleCase(row.id).then(res => {
+        this.detail = res.data
+        this.handleForm = { targetStatus: '', handlerName: this.detail.handlerName || '', content: '' }
+        this.detailOpen = true
+        this.$nextTick(() => {
+          if (this.$refs.handleFormRef) this.$refs.handleFormRef.clearValidate()
+        })
+      })
+    },
+    submitHandle() {
+      this.$refs.handleFormRef.validate(valid => {
+        if (!valid) return
+        handleAfterSaleCase({
+          caseId: this.detail.id,
+          targetStatus: this.handleForm.targetStatus,
+          handlerName: this.handleForm.handlerName,
+          content: this.handleForm.content
+        }).then(() => {
+          this.$modal.msgSuccess('案件已更新')
+          this.openDetail(this.detail)
+          this.getCases()
+          this.getWorkbench()
+        })
+      })
+    },
     typeMeta(value) { const item = TYPES.find(item => item[0] === value); return item ? { label: item[1], type: item[2] } : { label: value || '-', type: 'info' } },
     statusMeta(value) { const item = STATUSES.find(item => item[0] === value); return item ? { label: item[1], type: item[2] } : { label: value || '-', type: 'info' } },
     priorityMeta(value) { return { low: { label: '低', type: 'info' }, normal: { label: '普通', type: '' }, high: { label: '高', type: 'warning' }, urgent: { label: '紧急', type: 'danger' } }[value] || { label: '普通', type: '' } },

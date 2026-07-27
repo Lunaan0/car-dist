@@ -29,7 +29,7 @@ public class AppMaintenanceService {
     private final IDistUserService distUserService;
     private final IDistMaintenanceServiceService distMaintenanceServiceService;
     private final IDistMaintenanceOrderService distMaintenanceOrderService;
-    private final IDistMaintenanceOrderItemService distMaintenanceOrderItemService;
+    private final DistMaintenanceOrderItemService distMaintenanceOrderItemService;
 
     public List<AppMaintenanceVO.ServiceItemVO> listServices() {
         return distMaintenanceServiceService.listEnabledServices().stream()
@@ -60,6 +60,11 @@ public class AppMaintenanceService {
         DistMaintenanceOrder order = distMaintenanceOrderService.getAppOrderDetail(distUserId, orderId);
         List<DistMaintenanceOrderItem> items = distMaintenanceOrderItemService.listByOrderId(order.getId());
         return buildOrderDetail(order, items);
+    }
+
+    public void cancelOrder(Long distUserId, Long orderId, String reason) {
+        distUserService.getRequiredAppUser(distUserId);
+        distMaintenanceOrderService.cancelAppOrder(distUserId, orderId, reason);
     }
 
     private AppMaintenanceVO.ServiceItemVO buildServiceItem(DistMaintenanceService service) {

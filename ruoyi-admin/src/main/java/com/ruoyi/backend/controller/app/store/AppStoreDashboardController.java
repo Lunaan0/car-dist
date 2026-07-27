@@ -1,6 +1,10 @@
 package com.ruoyi.backend.controller.app.store;
 
 import com.ruoyi.backend.service.AppStoreDashboardService;
+import com.ruoyi.backend.service.AppStoreReminderService;
+import com.ruoyi.backend.service.StoreNotificationService;
+import com.ruoyi.backend.entity.dto.AppStoreMaintenanceReminderQueryDTO;
+import com.ruoyi.backend.entity.dto.AppStoreRenewalReminderQueryDTO;
 import com.ruoyi.common.core.domain.AjaxResult;
 import com.ruoyi.backend.entity.domain.DistStore;
 import io.swagger.v3.oas.annotations.Operation;
@@ -27,6 +31,8 @@ import static com.ruoyi.backend.utils.AppSecurityUtils.getRequiredDistUserId;
 public class AppStoreDashboardController {
 
     private final AppStoreDashboardService storeDashboardService;
+    private final StoreNotificationService storeNotificationService;
+    private final AppStoreReminderService storeReminderService;
 
     @Operation(summary = "查询门店工作台", description = "根据当前店长登录态返回其所属门店经营概览、近七日趋势和待办统计。period 支持 today/yesterday/week/month，默认 today。")
     @GetMapping("/home")
@@ -74,6 +80,22 @@ public class AppStoreDashboardController {
         return AjaxResult.success(storeDashboardService.listStoreMembers(getRequiredDistUserId()));
     }
 
+    @Operation(summary = "同意业务员加入门店", description = "仅店长可同意已申请加入本门店且处于待确认状态的业务员；同意后业务员才可使用手机号密码登录。")
+    @PutMapping("/employees/{employeeUserId}/approve")
+    public AjaxResult approveEmployee(
+        @Parameter(description = "待确认业务员的分销用户 ID", required = true) @PathVariable Long employeeUserId) {
+        storeDashboardService.approvePendingEmployee(getRequiredDistUserId(), employeeUserId);
+        return AjaxResult.success();
+    }
+
+    @Operation(summary = "拒绝业务员加入门店", description = "仅店长可拒绝已申请加入本门店且处于待确认状态的业务员；拒绝后账号会被停用，不能再登录。")
+    @PutMapping("/employees/{employeeUserId}/reject")
+    public AjaxResult rejectEmployee(
+        @Parameter(description = "待确认业务员的分销用户 ID", required = true) @PathVariable Long employeeUserId) {
+        storeDashboardService.rejectPendingEmployee(getRequiredDistUserId(), employeeUserId);
+        return AjaxResult.success();
+    }
+
     @Operation(summary = "查询门店成员详情", description = "根据当前店长登录态返回本门店指定销售成员的数据库原始字段，不进行展示层加工。")
     @GetMapping("/members/{memberUserId}")
     public AjaxResult member(
@@ -85,5 +107,42 @@ public class AppStoreDashboardController {
     @GetMapping("/performance-rank")
     public AjaxResult performanceRank() {
         return AjaxResult.success(storeDashboardService.getPerformanceRank(getRequiredDistUserId()));
+    }
+
+    @Operation(summary = "分页查询门店通知", description = "按当前店长身份查询门店通知，可按分类和已读状态筛选。")
+    @GetMapping("/notifications")
+    public AjaxResult listNotifications(
+        @RequestParam(defaultValue = "1") Integer pageNum,
+        @RequestParam(defaultValue = "20") Integer pageSize,
+        @RequestParam(required = false) String category,
+        @RequestParam(required = false) String readStatus) {
+        return AjaxResult.success(storeNotificationService.listNotifications(
+            getRequiredDistUserId(), null, pageNum, pageSize, category, readStatus));
+    }
+
+    @Operation(summary = "标记门店通知已读", description = "仅标记当前店长可见的指定通知。")
+    @PutMapping("/notifications/{id}/read")
+    public AjaxResult markNotificationRead(@PathVariable Long id) {
+        storeNotificationService.markRead(getRequiredDistUserId(), null, id);
+        return AjaxResult.success();
+    }
+
+    @Operation(summary = "全部标记门店通知已读", description = "标记当前店长可见的全部通知。")
+    @PutMapping("/notifications/read-all")
+    public AjaxResult markAllNotificationsRead() {
+        storeNotificationService.markAllRead(getRequiredDistUserId(), null);
+        return AjaxResult.success();
+    }
+
+    @Operation(summary = "查询门店保养提醒", description = "按当前店长所属门店返回待跟进的保养提醒。")
+    @GetMapping("/maintenance-reminders")
+    public AjaxResult maintenanceReminders(@jakarta.validation.Valid AppStoreMaintenanceReminderQueryDTO queryDTO) {
+        return AjaxResult.success(storeReminderService.listMaintenanceReminders(getRequiredDistUserId(), queryDTO));
+    }
+
+    @Operation(summary = "查询门店续保提醒", description = "按当前店长所属门店返回待跟进的续保提醒。")
+    @GetMapping("/renewal-reminders")
+    public AjaxResult renewalReminders(@jakarta.validation.Valid AppStoreRenewalReminderQueryDTO queryDTO) {
+        return AjaxResult.success(storeReminderService.listRenewalReminders(getRequiredDistUserId(), queryDTO));
     }
 }

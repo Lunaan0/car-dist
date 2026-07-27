@@ -81,4 +81,15 @@
         ORDER BY m.sort_order, v.is_default DESC, v.price_cents ASC, v.id ASC
     </select>
 
+    <select id="selectDistinctBrands" resultType="java.lang.String">
+        SELECT DISTINCT brand
+        FROM car_model
+        WHERE brand IS NOT NULL
+          AND TRIM(brand) != ''
+        <if test="keyword != null and keyword != ''">
+          AND brand LIKE CONCAT('%', #{keyword}, '%')
+        </if>
+        ORDER BY brand ASC
+    </select>
+
 </mapper>

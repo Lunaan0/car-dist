@@ -2,6 +2,8 @@ package com.ruoyi.backend.service;
 
 import com.baomidou.mybatisplus.extension.service.IService;
 import com.ruoyi.backend.entity.domain.CarVariant;
+import com.ruoyi.backend.entity.dto.CarVariantAdminSaveDTO;
+import com.ruoyi.backend.entity.vo.CarVariantAdminVo;
 
 import java.util.List;
 
@@ -19,11 +21,17 @@ public interface ICarVariantService extends IService<CarVariant> {
     /** @param modelId 车型主键 @return 按业务排序的版本配置列表 */
     List<CarVariant> listByModelId(Long modelId);
 
+    List<CarVariantAdminVo> listAdminByModelId(Long modelId);
+
     /** @param carVariant 待新增版本；实现负责校验默认版本和车型归属约束 */
     void addCarVariant(CarVariant carVariant);
 
+    void addCarVariant(CarVariantAdminSaveDTO saveDTO);
+
     /** @param carVariant 含主键的待修改版本 */
     void editCarVariant(CarVariant carVariant);
+
+    void editCarVariant(CarVariantAdminSaveDTO saveDTO);
 
     /** @param ids 待删除版本主键数组；存在订单或库存依赖时应拒绝删除 */
     void removeCarVariants(Long[] ids);

@@ -14,8 +14,8 @@
         <el-form-item label="价格调整" prop="priceYuan"><el-input-number v-model="form.priceYuan" :precision="2" style="width:100%" /><div class="tip">正数为服务包加价，负数为套餐优惠</div></el-form-item>
         <el-form-item label="套餐内容"><el-input v-model="form.contentText" type="textarea" :rows="3" placeholder="每行一项" /></el-form-item>
         <el-form-item label="套餐说明"><el-input v-model.trim="form.description" type="textarea" maxlength="500" /></el-form-item>
-        <el-form-item label="上架状态"><el-switch v-model="form.isActive" /></el-form-item>
-        <el-form-item label="排序"><el-input-number v-model="form.sortOrder" :min="0" :max="32767" /></el-form-item>
+        <el-form-item label="上架状态" prop="isActive"><el-switch v-model="form.isActive" /></el-form-item>
+        <el-form-item label="排序" prop="sortOrder"><el-input-number v-model="form.sortOrder" :min="0" :max="32767" /></el-form-item>
         <el-form-item label="备注"><el-input v-model.trim="form.remark" maxlength="255" /></el-form-item>
       </el-form>
       <div slot="footer"><el-button type="primary" @click="save">确定</el-button><el-button @click="formOpen = false">取消</el-button></div>
@@ -25,9 +25,28 @@
 
 <script>
 import { addCarSalePackage, listCarSalePackages, removeCarSalePackage, updateCarSalePackage } from '@/api/dist/car'
+import { requiredString, amountRule, integerRangeRule, lengthRule, switchRequired } from '@/utils/dist-form-rules'
 export default {
   name: 'CarSalePackageDialog', props: { visible: Boolean, variant: { type: Object, default: () => ({}) } },
-  data() { return { loading: false, packages: [], formOpen: false, form: this.empty(), rules: { packageName: [{ required: true, message: '请输入套餐名称', trigger: 'blur' }], priceYuan: [{ required: true, message: '请输入价格调整', trigger: 'change' }] } } },
+  data() {
+    return {
+      loading: false,
+      packages: [],
+      formOpen: false,
+      form: this.empty(),
+      // 销售套餐表单校验：
+      // - packageName：必填 + 长度 64
+      // - priceYuan：金额校验，允许负数（优惠套餐）、允许 0（赠品）
+      // - sortOrder：整数 0-32767
+      rules: {
+        packageName: [...requiredString('套餐名称', 64)],
+        priceYuan: amountRule('价格调整', { allowNegative: true, allowZero: true }),
+        // 上架状态：boolean 开关，业务上必须明确（true=上架 / false=下架）
+        isActive: switchRequired('上架状态'),
+        sortOrder: integerRangeRule('排序', { min: 0, max: 32767 })
+      }
+    }
+  },
   watch: { visible(open) { if (open) this.load() } },
   methods: {
     empty() { return { id: undefined, variantId: undefined, packageName: '', priceYuan: 0, contentText: '', description: '', isActive: true, sortOrder: 0, remark: '' } },

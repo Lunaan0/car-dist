@@ -1,23 +1,26 @@
 package com.ruoyi.backend.service.impl;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
+import com.baomidou.mybatisplus.core.toolkit.IdWorker;
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
 import com.ruoyi.backend.entity.domain.DistRescueOrder;
 import com.ruoyi.backend.entity.domain.DistRescueOrderProgress;
 import com.ruoyi.backend.entity.domain.DistRescueService;
+import com.ruoyi.backend.enums.RescueOrderStatus;
 import com.ruoyi.backend.mapper.DistRescueOrderMapper;
-import com.ruoyi.backend.service.IDistRescueOrderProgressService;
+import com.ruoyi.backend.service.DistRescueOrderProgressService;
 import com.ruoyi.backend.service.IDistRescueOrderService;
 import com.ruoyi.backend.service.IDistRescueServiceService;
 import com.ruoyi.common.exception.ServiceException;
 import com.ruoyi.common.utils.StringUtils;
+import com.ruoyi.common.utils.SecurityUtils;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
-import java.time.LocalDate;
-import java.time.format.DateTimeFormatter;
+import java.time.LocalDateTime;
 import java.util.List;
 
 /**
@@ -33,14 +36,9 @@ import java.util.List;
 public class DistRescueOrderServiceImpl extends ServiceImpl<DistRescueOrderMapper, DistRescueOrder> implements IDistRescueOrderService {
 
     private static final String DEL_FLAG_NORMAL = "0";
-    private static final String STATUS_CONFIRMED = "0";
-    private static final String STATUS_ON_THE_WAY = "1";
-    private static final String STATUS_RESCUING = "2";
-    private static final String STATUS_COMPLETED = "3";
-    private static final String STATUS_CANCELLED = "4";
 
     private final IDistRescueServiceService distRescueServiceService;
-    private final IDistRescueOrderProgressService distRescueOrderProgressService;
+    private final DistRescueOrderProgressService distRescueOrderProgressService;
 
     @Override
     @Transactional(rollbackFor = Exception.class)
@@ -89,7 +87,7 @@ public class DistRescueOrderServiceImpl extends ServiceImpl<DistRescueOrderMappe
             .setContactPhone(contactPhone)
             .setEstimatedArrivalMin(30)
             .setTotalAmount(service.getStartPrice() == null ? BigDecimal.ZERO : service.getStartPrice())
-            .setOrderStatus(STATUS_CONFIRMED)
+            .setOrderStatus(RescueOrderStatus.PENDING.getCode())
             .setDelFlag(DEL_FLAG_NORMAL);
         if (!save(order)) {
             throw new ServiceException("提交道路救援失败");
@@ -97,7 +95,7 @@ public class DistRescueOrderServiceImpl extends ServiceImpl<DistRescueOrderMappe
 
         DistRescueOrderProgress progress = new DistRescueOrderProgress()
             .setOrderId(order.getId())
-            .setProgressStatus(STATUS_CONFIRMED)
+            .setProgressStatus(RescueOrderStatus.PENDING.getCode())
             .setProgressDesc("用户已提交道路救援申请，等待平台确认")
             .setOperatorId(distUserId)
             .setOperatorName(contactName);
@@ -135,56 +133,159 @@ public class DistRescueOrderServiceImpl extends ServiceImpl<DistRescueOrderMappe
     }
 
     @Override
+    public void assignTechnician(Long orderId, Long technicianId, Long storeId) {
+        if (storeId == null) {
+            throw new ServiceException("派单技师未绑定有效门店");
+        }
+        if (!update(new LambdaUpdateWrapper<DistRescueOrder>()
+            .eq(DistRescueOrder::getId, orderId)
+            .eq(DistRescueOrder::getOrderStatus, RescueOrderStatus.PENDING.getCode())
+            // 与技师一起写入门店快照，防止技师转店后订单被新门店越权读取。
+            .set(DistRescueOrder::getTechnicianId, technicianId)
+            .set(DistRescueOrder::getStoreId, storeId))) {
+            throw new ServiceException("救援订单状态已变化，请刷新后重试");
+        }
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void acceptByTechnician(Long orderId, Long technicianId, Long operatorId, String operatorName) {
+        transitionForTechnician(orderId, technicianId, RescueOrderStatus.PENDING,
+            RescueOrderStatus.ON_THE_WAY, operatorId, operatorName, "救援技师已接单，正在赶往现场");
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void startByTechnician(Long orderId, Long technicianId, Long operatorId, String operatorName) {
+        transitionForTechnician(orderId, technicianId, RescueOrderStatus.ON_THE_WAY,
+            RescueOrderStatus.RESCUING, operatorId, operatorName, "救援技师已到达现场，开始救援");
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void completeByTechnician(Long orderId, Long technicianId, Long operatorId, String operatorName) {
+        if (!update(new LambdaUpdateWrapper<DistRescueOrder>()
+            .eq(DistRescueOrder::getId, orderId)
+            .eq(DistRescueOrder::getTechnicianId, technicianId)
+            .eq(DistRescueOrder::getOrderStatus, RescueOrderStatus.RESCUING.getCode())
+            .set(DistRescueOrder::getOrderStatus, RescueOrderStatus.COMPLETED.getCode())
+            .set(DistRescueOrder::getFinishTime, LocalDateTime.now()))) {
+            throw new ServiceException("当前救援订单无法完工");
+        }
+        appendProgress(orderId, RescueOrderStatus.COMPLETED, "道路救援已完成", operatorId, operatorName);
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void completeFromAfterSale(Long orderId, String operatorName) {
+        DistRescueOrder order = requireOrder(orderId);
+        RescueOrderStatus current = RescueOrderStatus.fromCode(order.getOrderStatus());
+        if (current != RescueOrderStatus.ON_THE_WAY && current != RescueOrderStatus.RESCUING) {
+            throw new ServiceException("仅赶往现场或救援中的订单可以完工");
+        }
+        if (!update(new LambdaUpdateWrapper<DistRescueOrder>()
+            .eq(DistRescueOrder::getId, orderId)
+            .eq(DistRescueOrder::getOrderStatus, current.getCode())
+            .set(DistRescueOrder::getOrderStatus, RescueOrderStatus.COMPLETED.getCode())
+            .set(DistRescueOrder::getFinishTime, LocalDateTime.now()))) {
+            throw new ServiceException("救援订单状态已变化，请刷新后重试");
+        }
+        appendProgress(orderId, RescueOrderStatus.COMPLETED, "道路救援已由售后确认完工", null, operatorName);
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void cancelAppOrder(Long distUserId, Long orderId, String reason) {
+        DistRescueOrder order = getAppOrderDetail(distUserId, orderId);
+        cancelOrder(order, reason, false, distUserId, order.getContactName());
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void cancelFromAfterSale(Long orderId, String reason) {
+        cancelOrder(requireOrder(orderId), reason, true, null, SecurityUtils.getUsername());
+    }
+
+    @Override
+    public boolean isCompletedStatus(String status) {
+        return RescueOrderStatus.COMPLETED.getCode().equals(status);
+    }
+
+    @Override
     public long countPendingByUserId(Long userId) {
         return count(new LambdaQueryWrapper<DistRescueOrder>()
             .eq(DistRescueOrder::getUserId, userId)
-            .notIn(DistRescueOrder::getOrderStatus, STATUS_COMPLETED, STATUS_CANCELLED));
+            .notIn(DistRescueOrder::getOrderStatus,
+                RescueOrderStatus.COMPLETED.getCode(), RescueOrderStatus.CANCELLED.getCode()));
     }
 
     @Override
     public boolean isCancelledStatus(String status) {
-        return STATUS_CANCELLED.equals(status);
+        return RescueOrderStatus.CANCELLED.getCode().equals(status);
     }
 
     @Override
     public String resolveStatusText(String status) {
-        if (STATUS_CONFIRMED.equals(status)) {
-            return "已确认";
-        }
-        if (STATUS_ON_THE_WAY.equals(status)) {
-            return "赶来中";
-        }
-        if (STATUS_RESCUING.equals(status)) {
-            return "救援中";
-        }
-        if (STATUS_COMPLETED.equals(status)) {
-            return "已完成";
-        }
-        if (STATUS_CANCELLED.equals(status)) {
-            return "已取消";
-        }
-        return "处理中";
+        RescueOrderStatus orderStatus = RescueOrderStatus.fromCode(status);
+        return orderStatus == null ? "处理中" : orderStatus.getText();
     }
 
-    /**
-     * 道路救援订单单独使用 RO 前缀。
-     * 这里保留按日递增的可读编号，方便客服和调度在电话沟通时直接核对工单。
-     */
-    private String generateOrderNo() {
-        String datePrefix = "RO" + LocalDate.now().format(DateTimeFormatter.ofPattern("yyyyMMdd"));
-        DistRescueOrder latest = getOne(new LambdaQueryWrapper<DistRescueOrder>()
-            .likeRight(DistRescueOrder::getOrderNo, datePrefix)
-            .orderByDesc(DistRescueOrder::getOrderNo)
-            .last("limit 1"));
-        int seq = 1;
-        if (latest != null && StringUtils.isNotEmpty(latest.getOrderNo())
-            && latest.getOrderNo().length() == datePrefix.length() + 6) {
-            try {
-                seq = Integer.parseInt(latest.getOrderNo().substring(datePrefix.length())) + 1;
-            } catch (NumberFormatException ignored) {
-                // 历史脏编号不应阻塞新订单创建。
-            }
+    private void transitionForTechnician(Long orderId, Long technicianId, RescueOrderStatus expected,
+                                         RescueOrderStatus target, Long operatorId, String operatorName,
+                                         String progressDesc) {
+        if (!update(new LambdaUpdateWrapper<DistRescueOrder>()
+            .eq(DistRescueOrder::getId, orderId)
+            .eq(DistRescueOrder::getTechnicianId, technicianId)
+            .eq(DistRescueOrder::getOrderStatus, expected.getCode())
+            .set(DistRescueOrder::getOrderStatus, target.getCode()))) {
+            throw new ServiceException("救援订单已被改派或状态已变化，请刷新后重试");
         }
-        return datePrefix + String.format("%06d", seq);
+        appendProgress(orderId, target, progressDesc, operatorId, operatorName);
+    }
+
+    private void cancelOrder(DistRescueOrder order, String reason, boolean allowRescuing,
+                             Long operatorId, String operatorName) {
+        RescueOrderStatus current = RescueOrderStatus.fromCode(order.getOrderStatus());
+        boolean cancellable = current == RescueOrderStatus.PENDING || current == RescueOrderStatus.ON_THE_WAY
+            || (allowRescuing && current == RescueOrderStatus.RESCUING);
+        if (!cancellable) {
+            throw new ServiceException("当前救援订单无法取消");
+        }
+        String normalizedReason = reason == null ? null : reason.trim();
+        if (!update(new LambdaUpdateWrapper<DistRescueOrder>()
+            .eq(DistRescueOrder::getId, order.getId())
+            .eq(DistRescueOrder::getOrderStatus, current.getCode())
+            .set(DistRescueOrder::getOrderStatus, RescueOrderStatus.CANCELLED.getCode())
+            .set(DistRescueOrder::getCancelReason, normalizedReason))) {
+            throw new ServiceException("救援订单状态已变化，请刷新后重试");
+        }
+        appendProgress(order.getId(), RescueOrderStatus.CANCELLED,
+            "道路救援已取消：" + normalizedReason, operatorId, operatorName);
+    }
+
+    private void appendProgress(Long orderId, RescueOrderStatus status, String description,
+                                Long operatorId, String operatorName) {
+        DistRescueOrderProgress progress = new DistRescueOrderProgress()
+            .setOrderId(orderId)
+            .setProgressStatus(status.getCode())
+            .setProgressDesc(description)
+            .setOperatorId(operatorId)
+            .setOperatorName(operatorName);
+        if (!distRescueOrderProgressService.save(progress)) {
+            throw new ServiceException("保存救援进度失败");
+        }
+    }
+
+    private DistRescueOrder requireOrder(Long orderId) {
+        DistRescueOrder order = getById(orderId);
+        if (order == null || !DEL_FLAG_NORMAL.equals(order.getDelFlag())) {
+            throw new ServiceException("救援订单不存在");
+        }
+        return order;
+    }
+
+    /** 使用全局唯一的 Snowflake ID，避免“查询最大序号再加一”的并发碰撞。 */
+    private String generateOrderNo() {
+        return "RO" + IdWorker.getIdStr();
     }
 }

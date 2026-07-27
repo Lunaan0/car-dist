@@ -29,7 +29,7 @@ public class AppRescueService {
     private final IDistUserService distUserService;
     private final IDistRescueServiceService distRescueServiceService;
     private final IDistRescueOrderService distRescueOrderService;
-    private final IDistRescueOrderProgressService distRescueOrderProgressService;
+    private final DistRescueOrderProgressService distRescueOrderProgressService;
 
     public List<AppRescueVO.ServiceItemVO> listServices() {
         return distRescueServiceService.listAll(null, "0").stream()
@@ -64,6 +64,11 @@ public class AppRescueService {
         DistRescueOrder order = distRescueOrderService.getAppOrderDetail(distUserId, orderId);
         List<DistRescueOrderProgress> progressList = distRescueOrderProgressService.listByOrderId(order.getId());
         return buildOrderDetail(order, progressList);
+    }
+
+    public void cancelOrder(Long distUserId, Long orderId, String reason) {
+        distUserService.getRequiredAppUser(distUserId);
+        distRescueOrderService.cancelAppOrder(distUserId, orderId, reason);
     }
 
     private AppRescueVO.ServiceItemVO buildServiceItem(DistRescueService service) {

@@ -39,6 +39,20 @@ public interface IDistMaintenanceOrderService extends IService<DistMaintenanceOr
      */
     DistMaintenanceOrder getAppOrderDetail(Long distUserId, Long orderId);
 
+    void assignTechnician(Long orderId, Long technicianId, Long storeId);
+
+    void acceptByTechnician(Long orderId, Long technicianId);
+
+    void startByTechnician(Long orderId, Long technicianId);
+
+    void completeFromAfterSale(Long orderId);
+
+    void cancelAppOrder(Long distUserId, Long orderId, String reason);
+
+    void cancelFromAfterSale(Long orderId, String reason);
+
+    boolean isCompletedStatus(String status);
+
     /** @param userId 用户主键 @return 当前未完成维保订单数量 */
     long countPendingByUserId(Long userId);
 

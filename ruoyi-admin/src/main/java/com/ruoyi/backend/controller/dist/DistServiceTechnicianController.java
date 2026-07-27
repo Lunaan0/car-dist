@@ -1,8 +1,6 @@
 package com.ruoyi.backend.controller.dist;
 
-import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.metadata.IPage;
-import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.ruoyi.backend.entity.domain.DistServiceTechnician;
 import com.ruoyi.backend.entity.dto.ServiceTechnicianAuditDTO;
 import com.ruoyi.backend.entity.dto.ServiceTechnicianAssignDTO;
@@ -12,7 +10,6 @@ import com.ruoyi.backend.service.ServiceTechnicianDispatchService;
 import com.ruoyi.common.annotation.Log;
 import com.ruoyi.common.core.domain.Result;
 import com.ruoyi.common.enums.BusinessType;
-import com.ruoyi.common.utils.PageUtils;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -38,24 +35,13 @@ public class DistServiceTechnicianController {
                                                        @RequestParam(defaultValue = "10") Integer pageSize,
                                                        @RequestParam(required = false) String auditStatus,
                                                        @RequestParam(required = false) String keyword) {
-        int normalizedPageNum = PageUtils.normalizePageNum(pageNum);
-        int normalizedPageSize = PageUtils.normalizePageSize(pageSize, 10, 100);
-        return Result.success(technicianService.page(new Page<>(normalizedPageNum, normalizedPageSize), new LambdaQueryWrapper<DistServiceTechnician>()
-            .eq(DistServiceTechnician::getDelFlag, "0")
-            .eq(auditStatus != null && !auditStatus.trim().isEmpty(), DistServiceTechnician::getAuditStatus, auditStatus)
-            .and(keyword != null && !keyword.trim().isEmpty(), wrapper -> wrapper
-                .like(DistServiceTechnician::getName, keyword.trim()).or().like(DistServiceTechnician::getPhone, keyword.trim()))
-            .orderByDesc(DistServiceTechnician::getId)));
+        return Result.success(technicianService.listManagePage(pageNum, pageSize, auditStatus, keyword));
     }
 
     @PreAuthorize("@ss.hasPermi('dist:service-technician:list')")
     @GetMapping("/{id}")
     public Result<DistServiceTechnician> detail(@PathVariable Long id) {
-        DistServiceTechnician technician = technicianService.getById(id);
-        if (technician == null || !"0".equals(technician.getDelFlag())) {
-            return Result.error("技师档案不存在");
-        }
-        return Result.success(technician);
+        return Result.success(technicianService.getManageDetail(id));
     }
 
     @PreAuthorize("@ss.hasPermi('dist:service-technician:audit')")

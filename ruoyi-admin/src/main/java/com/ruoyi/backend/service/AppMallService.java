@@ -87,18 +87,6 @@ public class AppMallService {
         return toVo(accessory);
     }
 
-    public void addToCart(CartAddDTO dto, Long userId) {
-        cartService.add(dto, userId);
-    }
-
-    public void decreaseCartItem(Long productId, Long userId) {
-        cartService.decrease(productId, userId);
-    }
-
-    public void removeCartItem(Long productId, Long userId) {
-        cartService.remove(productId, userId);
-    }
-
     @Transactional(rollbackFor = Exception.class)
     public DistAccessoryOrder checkout(Long userId) {
         return checkout(userId, null);
@@ -147,6 +135,8 @@ public class AppMallService {
             orderItem.setAccessoryId(accessory.getId());
             orderItem.setAccessoryName(accessory.getAccessoryName());
             orderItem.setAccessoryImage(accessory.getAccessoryImage());
+            // 保存分类名称快照，前端配件订单详情页直接展示，无需再关联查询配件主表
+            orderItem.setCategoryName(accessory.getCategoryType() != null ? accessory.getCategoryType().getName() : null);
             orderItem.setPrice(price);
             orderItem.setQuantity(cartItem.getQuantity());
             BigDecimal itemTotalAmount = price.multiply(BigDecimal.valueOf(cartItem.getQuantity()));
@@ -170,7 +160,7 @@ public class AppMallService {
 
         MallCartVO cart = new MallCartVO();
         cart.setItems(items);
-        cart.setSummary(buildSummary(items));
+        cart.setSummary(CartSummaryCalculator.calculate(items));
         return cart;
     }
 
@@ -301,26 +291,4 @@ public class AppMallService {
      * 购物车页面需要同时返回商品明细和底部结算汇总。
      * 这里直接基于已查询出的明细计算，避免同一请求重复读取购物车数据。
      */
-    private CartSummaryVO buildSummary(List<CartItemVo> items) {
-        int totalCount = 0;
-        int selectedCount = 0;
-        BigDecimal totalPrice = BigDecimal.ZERO;
-
-        for (CartItemVo item : items) {
-            int quantity = item.getQuantity() == null ? 0 : item.getQuantity();
-            totalCount += quantity;
-            if (Boolean.TRUE.equals(item.getSelected())) {
-                selectedCount += quantity;
-                if (item.getSubtotal() != null) {
-                    totalPrice = totalPrice.add(item.getSubtotal());
-                }
-            }
-        }
-
-        CartSummaryVO summary = new CartSummaryVO();
-        summary.setTotalCount(totalCount);
-        summary.setSelectedCount(selectedCount);
-        summary.setTotalPrice(totalPrice);
-        return summary;
-    }
 }

@@ -2,6 +2,7 @@ package com.ruoyi.backend.controller.app;
 
 import com.ruoyi.backend.entity.dto.MaintenanceOrderDTO;
 import com.ruoyi.backend.entity.dto.ServiceOrderReviewCreateDTO;
+import com.ruoyi.backend.entity.dto.ServiceOrderCancelDTO;
 import com.ruoyi.backend.entity.vo.AppMaintenanceVO;
 import com.ruoyi.backend.service.AppMaintenanceService;
 import com.ruoyi.backend.service.AppServiceOrderReviewService;
@@ -59,6 +60,13 @@ public class AppMaintenanceController {
     public AjaxResult getOrderDetail(@PathVariable Long orderId) {
         Long distUserId = getRequiredDistUserId();
         return AjaxResult.success(appMaintenanceService.getOrderDetail(distUserId, orderId));
+    }
+
+    @Operation(summary = "取消维保订单", description = "当前用户取消自己尚未开始服务的维保订单，并记录取消原因。")
+    @PostMapping("/orders/{orderId}/cancel")
+    public AjaxResult cancelOrder(@PathVariable Long orderId, @Valid @RequestBody ServiceOrderCancelDTO dto) {
+        appMaintenanceService.cancelOrder(getRequiredDistUserId(), orderId, dto.getReason());
+        return AjaxResult.success();
     }
 
     @Operation(summary = "提交维保订单评价", description = "仅订单本人可对已完成维保订单提交一次评价。")

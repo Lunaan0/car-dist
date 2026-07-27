@@ -1,5 +1,9 @@
 package com.ruoyi.backend.service;
 
+import com.ruoyi.common.utils.SecurityUtils;
+
+import java.util.Objects;
+
 /**
  * 后台部门任务的数据范围策略。
  *
@@ -26,18 +30,39 @@ public final class DepartmentTaskScopePolicy {
      */
     public static Scope resolve(String dataScope, Long userId, Long deptId) {
         if ("1".equals(dataScope)) {
-            return new Scope(ScopeType.ALL, userId, deptId, false);
+            return new Scope(ScopeType.ALL, userId, deptId, false, true);
         }
         if ("3".equals(dataScope) || "4".equals(dataScope)) {
             if (deptId == null) {
-                return new Scope(ScopeType.NONE, userId, null, false);
+                return new Scope(ScopeType.NONE, userId, null, false, false);
             }
-            return new Scope(ScopeType.DEPARTMENT, userId, deptId, false);
+            return new Scope(ScopeType.DEPARTMENT, userId, deptId, false, "4".equals(dataScope));
         }
         if ("5".equals(dataScope) && userId != null) {
-            return new Scope(ScopeType.SELF, userId, deptId, true);
+            return new Scope(ScopeType.SELF, userId, deptId, true, false);
         }
-        return new Scope(ScopeType.NONE, userId, deptId, false);
+        return new Scope(ScopeType.NONE, userId, deptId, false, false);
+    }
+
+    /** 按当前后台用户的所有角色选择最宽的数据范围，供各任务模块统一复用。 */
+    public static Scope resolveCurrent() {
+        if (SecurityUtils.isAdmin()) {
+            return resolve("1", SecurityUtils.getUserId(), SecurityUtils.getDeptId());
+        }
+        String dataScope = SecurityUtils.getLoginUser().getUser().getRoles().stream()
+            .map(role -> role.getDataScope())
+            .filter(Objects::nonNull)
+            .min((left, right) -> Integer.compare(scopePriority(left), scopePriority(right)))
+            .orElse(null);
+        return resolve(dataScope, SecurityUtils.getUserId(), SecurityUtils.getDeptId());
+    }
+
+    private static int scopePriority(String scope) {
+        if ("1".equals(scope)) return 1;
+        if ("4".equals(scope)) return 2;
+        if ("3".equals(scope)) return 3;
+        if ("5".equals(scope)) return 4;
+        return 100;
     }
 
     public enum ScopeType {
@@ -47,6 +72,7 @@ public final class DepartmentTaskScopePolicy {
         NONE
     }
 
-    public record Scope(ScopeType type, Long userId, Long deptId, boolean includeUnassigned) {
+    public record Scope(ScopeType type, Long userId, Long deptId, boolean includeUnassigned,
+                        boolean includeDescendants) {
     }
 }

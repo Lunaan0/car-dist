@@ -8,6 +8,7 @@ import java.time.LocalDateTime;
 import java.io.Serializable;
 
 import com.ruoyi.backend.enums.ChargingOperatorType;
+import com.ruoyi.backend.enums.ChargingBillingMode;
 import com.ruoyi.common.core.domain.BaseEntity;
 import lombok.Data;
 import lombok.EqualsAndHashCode;
@@ -103,6 +104,19 @@ public class DistChargingStation extends BaseEntity {
      * 可用桩数
      */
     private Integer availablePiles;
+
+    /**
+     * 电费和服务费共用的计费模式。
+     *
+     * <p>按时模式仅改变这两个价格字段的单位为元/时；停车费始终单独按元/时处理。</p>
+     */
+    private ChargingBillingMode billingMode;
+
+    /** 电费计费方式。新站点必须独立配置；为空时兼容旧字段 billingMode。 */
+    private ChargingBillingMode electricityFeeBillingMode;
+
+    /** 服务费计费方式。新站点必须独立配置；为空时兼容旧字段 billingMode。 */
+    private ChargingBillingMode serviceFeeBillingMode;
 
     /**
      * 服务费（元/度）

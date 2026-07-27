@@ -139,6 +139,9 @@
 <script>
 import { claimCarOrder, confirmCarOrderPayment, confirmCarOrderDelivery, getCarOrder, listCarOrder, updateOrderServiceFee } from '@/api/dist/order'
 import { createCarOrderLicense } from '@/api/dist/carOrderLicense'
+// 引入通用整数校验，与后端 OrderServiceFeeUpdateDTO 的 @NotNull @Min(0) 注解对齐
+// 说明：serviceFee 单位为"分"（Long），用 integerRangeRule 而非 amountRule（元）
+import { integerRangeRule } from '@/utils/dist-form-rules'
 
 export default {
   name: 'CarOrderAdmin',
@@ -164,10 +167,10 @@ export default {
         serviceFee: 0,
         serviceFeeStatus: 'UNSETTLED'
       },
+      // 表单校验：与后端 OrderServiceFeeUpdateDTO 的 @NotNull/@Min(0)/@NotBlank 注解对齐
       rules: {
-        serviceFee: [
-          { required: true, message: '请输入交付服务费', trigger: 'blur' }
-        ],
+        // serviceFee 单位为"分"，对应后端 @NotNull @Min(0)
+        serviceFee: integerRangeRule('交付服务费', { min: 0 }),
         serviceFeeStatus: [
           { required: true, message: '请选择服务费状态', trigger: 'change' }
         ]

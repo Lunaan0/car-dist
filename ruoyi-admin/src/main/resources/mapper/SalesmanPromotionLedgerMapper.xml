@@ -28,6 +28,21 @@
                promotion_link.channel AS attribution_channel, promotion_event.create_time AS attribution_time
     </sql>
 
+    <sql id="attributionJoins">
+        LEFT JOIN dist_user attributed_salesman ON attributed_salesman.id = #{salesmanId}
+        LEFT JOIN (
+            SELECT event_item.visitor_user_id, MAX(event_item.id) AS event_id
+            FROM dist_saleman_promotion_event event_item
+            INNER JOIN dist_saleman_promotion_link link_item
+                    ON link_item.id = event_item.promotion_link_id
+                   AND link_item.promoter_id = #{salesmanId}
+            WHERE event_item.event_type = 'bind'
+            GROUP BY event_item.visitor_user_id
+        ) latest_attribution ON latest_attribution.visitor_user_id = sales_lead.customer_user_id
+        LEFT JOIN dist_saleman_promotion_event promotion_event ON promotion_event.id = latest_attribution.event_id
+        LEFT JOIN dist_saleman_promotion_link promotion_link ON promotion_link.id = promotion_event.promotion_link_id
+    </sql>
+
     <select id="selectSummary" resultType="com.ruoyi.backend.entity.vo.SalesmanPromotionLedgerVO">
         SELECT COUNT(*) AS transaction_order_count,
                COUNT(DISTINCT COALESCE(sales_lead.customer_user_id, -sales_lead.id)) AS transaction_customer_count,
@@ -60,19 +75,7 @@
     <select id="selectPage" resultType="com.ruoyi.backend.entity.vo.SalesmanPromotionLedgerVO$Record">
         <include refid="recordColumns"/>
         <include refid="ledgerFrom"/>
-        LEFT JOIN dist_user attributed_salesman ON attributed_salesman.id = #{salesmanId}
-        <!-- 归因事件必须属于当前业务员的推广入口，不能取客户最后一次来自其他推广人的绑定。 -->
-        LEFT JOIN dist_saleman_promotion_event promotion_event ON promotion_event.id = (
-            SELECT MAX(event_item.id)
-            FROM dist_saleman_promotion_event event_item
-            INNER JOIN dist_saleman_promotion_link link_item
-                    ON link_item.id = event_item.promotion_link_id
-                   AND link_item.promoter_id = #{salesmanId}
-            WHERE event_item.visitor_user_id = sales_lead.customer_user_id
-              AND event_item.event_type = 'bind'
-        )
-        LEFT JOIN dist_saleman_promotion_link promotion_link
-               ON promotion_link.id = promotion_event.promotion_link_id
+        <include refid="attributionJoins"/>
         <include refid="ledgerWhere"/>
         ORDER BY transaction_time DESC, sales_lead.id DESC
         LIMIT #{offset}, #{pageSize}
@@ -81,19 +84,7 @@
     <select id="selectRecord" resultType="com.ruoyi.backend.entity.vo.SalesmanPromotionLedgerVO$Record">
         <include refid="recordColumns"/>
         <include refid="ledgerFrom"/>
-        LEFT JOIN dist_user attributed_salesman ON attributed_salesman.id = #{salesmanId}
-        <!-- 详情沿用列表的归因边界，避免同一条记录在两个页面显示不同来源。 -->
-        LEFT JOIN dist_saleman_promotion_event promotion_event ON promotion_event.id = (
-            SELECT MAX(event_item.id)
-            FROM dist_saleman_promotion_event event_item
-            INNER JOIN dist_saleman_promotion_link link_item
-                    ON link_item.id = event_item.promotion_link_id
-                   AND link_item.promoter_id = #{salesmanId}
-            WHERE event_item.visitor_user_id = sales_lead.customer_user_id
-              AND event_item.event_type = 'bind'
-        )
-        LEFT JOIN dist_saleman_promotion_link promotion_link
-               ON promotion_link.id = promotion_event.promotion_link_id
+        <include refid="attributionJoins"/>
         <include refid="ledgerWhere"/>
         AND sales_lead.id = #{leadId}
         LIMIT 1

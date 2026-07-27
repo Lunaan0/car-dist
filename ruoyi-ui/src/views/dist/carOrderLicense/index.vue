@@ -16,8 +16,59 @@
       <el-descriptions :column="2" border size="small"><el-descriptions-item label="购车订单">{{ detail.orderNo || '-' }}</el-descriptions-item><el-descriptions-item label="客户">{{ contactText(detail.customerName, detail.customerPhone) }}</el-descriptions-item><el-descriptions-item label="VIN">{{ detail.vin || '-' }}</el-descriptions-item><el-descriptions-item label="当前状态">{{ statusText(detail.licenseStatus) }}</el-descriptions-item><el-descriptions-item label="受理号">{{ detail.acceptanceNo || '-' }}</el-descriptions-item><el-descriptions-item label="最终车牌">{{ detail.plateNo || '-' }}</el-descriptions-item></el-descriptions>
       <el-tabs v-model="activeTab" class="mt16">
         <el-tab-pane label="资料审核" name="materials"><el-form :model="materialForm" inline size="small"><el-form-item label="资料类型"><el-select v-model="materialForm.materialType" placeholder="请选择"><el-option label="身份证明" value="IDENTITY_PROOF" /><el-option label="车辆合格证" value="VEHICLE_CERTIFICATE" /><el-option label="购车发票" value="PURCHASE_INVOICE" /><el-option label="交强险凭证" value="COMPULSORY_INSURANCE" /></el-select></el-form-item><el-form-item><el-upload :show-file-list="false" :http-request="uploadMaterial"><el-button type="primary" icon="el-icon-upload">上传资料</el-button></el-upload></el-form-item></el-form><el-table :data="detail.materials || []" size="small" border><el-table-column label="类型" prop="materialType" width="120" /><el-table-column label="文件名" prop="fileName" min-width="170" show-overflow-tooltip /><el-table-column label="审核" width="90"><template slot-scope="scope"><el-tag size="mini" :type="reviewType(scope.row.reviewStatus)">{{ reviewText(scope.row.reviewStatus) }}</el-tag></template></el-table-column><el-table-column label="说明" prop="reviewRemark" min-width="150" show-overflow-tooltip /><el-table-column label="操作" width="170"><template slot-scope="scope"><el-button type="text" size="mini" @click="openObject(scope.row.objectKey)">查看</el-button><el-button v-if="scope.row.reviewStatus === 'PENDING'" type="text" size="mini" @click="reviewMaterial(scope.row, 'APPROVED')">通过</el-button><el-button v-if="scope.row.reviewStatus === 'PENDING'" type="text" size="mini" @click="reviewMaterial(scope.row, 'REJECTED')">驳回</el-button></template></el-table-column></el-table></el-tab-pane>
-        <el-tab-pane label="受理与凭证" name="progress"><el-form :model="progressForm" label-width="110px" size="small"><el-form-item label="车管所受理号"><el-input v-model="progressForm.acceptanceNo" /></el-form-item><el-form-item label="受理凭证"><el-upload :show-file-list="false" :http-request="uploadVoucher"><el-button size="small" icon="el-icon-upload">上传受理凭证</el-button></el-upload><span v-if="progressForm.acceptanceVoucherObjectKey" class="file-key">已上传 <el-button type="text" size="mini" @click="openObject(progressForm.acceptanceVoucherObjectKey)">查看</el-button></span></el-form-item><el-form-item label="预计办结"><el-date-picker v-model="progressForm.expectedFinishTime" type="datetime" value-format="yyyy-MM-dd HH:mm:ss" style="width:100%" /></el-form-item><el-form-item label="节点说明"><el-input v-model="progressForm.remark" type="textarea" :rows="2" /></el-form-item><el-button type="primary" size="small" :disabled="detail.licenseStatus !== 'MATERIAL_REVIEW' || detail.materialStatus !== 'APPROVED'" @click="submitProgress">登记受理并进入办理中</el-button></el-form></el-tab-pane>
-        <el-tab-pane label="选号与归档" name="archive"><el-form :model="selectionForm" label-width="110px" size="small"><el-form-item label="最终车牌"><el-input v-model="selectionForm.plateNo" /></el-form-item><el-form-item label="选号方式"><el-input v-model="selectionForm.selectionMode" /></el-form-item><el-form-item label="选号时间"><el-date-picker v-model="selectionForm.selectionTime" type="datetime" value-format="yyyy-MM-dd HH:mm:ss" style="width:100%" /></el-form-item><el-button type="primary" size="small" :disabled="detail.licenseStatus !== 'PROCESSING'" @click="submitSelection">登记选号</el-button></el-form><el-divider /><el-form :model="archiveForm" label-width="110px" size="small"><el-form-item label="行驶证编号"><el-input v-model="archiveForm.drivingLicenseNo" /></el-form-item><el-form-item label="行驶证文件"><el-upload :show-file-list="false" :http-request="uploadDrivingLicense"><el-button size="small" icon="el-icon-upload">上传行驶证</el-button></el-upload><span v-if="archiveForm.drivingLicenseObjectKey" class="file-key">已上传</span></el-form-item><el-form-item label="备案资料"><el-upload :show-file-list="false" :http-request="uploadArchive"><el-button size="small" icon="el-icon-upload">上传备案资料</el-button></el-upload><span v-if="archiveForm.registrationArchiveObjectKey" class="file-key">已上传</span></el-form-item><el-button type="primary" size="small" :disabled="detail.licenseStatus !== 'SELECTED'" @click="submitArchive">归档资料</el-button></el-form></el-tab-pane>
+        <el-tab-pane label="受理与凭证" name="progress">
+          <el-form ref="progressFormRef" :model="progressForm" :rules="progressRules" label-width="110px" size="small">
+            <el-form-item label="车管所受理号" prop="acceptanceNo">
+              <el-input v-model="progressForm.acceptanceNo" placeholder="请输入车管所受理号" maxlength="64" />
+            </el-form-item>
+            <el-form-item label="受理凭证" prop="acceptanceVoucherObjectKey">
+              <el-upload :show-file-list="false" :http-request="uploadVoucher">
+                <el-button size="small" icon="el-icon-upload">上传受理凭证</el-button>
+              </el-upload>
+              <span v-if="progressForm.acceptanceVoucherObjectKey" class="file-key">已上传 <el-button type="text" size="mini" @click="openObject(progressForm.acceptanceVoucherObjectKey)">查看</el-button></span>
+            </el-form-item>
+            <el-form-item label="预计办结" prop="expectedFinishTime">
+              <el-date-picker v-model="progressForm.expectedFinishTime" type="datetime" value-format="yyyy-MM-dd HH:mm:ss" placeholder="请选择预计办结时间" style="width:100%" />
+            </el-form-item>
+            <el-form-item label="节点说明" prop="remark">
+              <el-input v-model="progressForm.remark" type="textarea" :rows="2" maxlength="500" show-word-limit placeholder="可填写节点处理说明" />
+            </el-form-item>
+            <el-button type="primary" size="small" :disabled="detail.licenseStatus !== 'MATERIAL_REVIEW' || detail.materialStatus !== 'APPROVED'" @click="submitProgress">登记受理并进入办理中</el-button>
+          </el-form>
+        </el-tab-pane>
+        <el-tab-pane label="选号与归档" name="archive">
+          <el-form ref="selectionFormRef" :model="selectionForm" :rules="selectionRules" label-width="110px" size="small">
+            <el-form-item label="最终车牌" prop="plateNo">
+              <el-input v-model="selectionForm.plateNo" placeholder="如：京A12345" maxlength="8" />
+            </el-form-item>
+            <el-form-item label="选号方式" prop="selectionMode">
+              <el-input v-model="selectionForm.selectionMode" placeholder="如：自编/随机" maxlength="32" />
+            </el-form-item>
+            <el-form-item label="选号时间" prop="selectionTime">
+              <el-date-picker v-model="selectionForm.selectionTime" type="datetime" value-format="yyyy-MM-dd HH:mm:ss" placeholder="请选择选号时间" style="width:100%" />
+            </el-form-item>
+            <el-button type="primary" size="small" :disabled="detail.licenseStatus !== 'PROCESSING'" @click="submitSelection">登记选号</el-button>
+          </el-form>
+          <el-divider />
+          <el-form ref="archiveFormRef" :model="archiveForm" :rules="archiveRules" label-width="110px" size="small">
+            <el-form-item label="行驶证编号" prop="drivingLicenseNo">
+              <el-input v-model="archiveForm.drivingLicenseNo" placeholder="请输入行驶证编号" maxlength="32" />
+            </el-form-item>
+            <el-form-item label="行驶证文件" prop="drivingLicenseObjectKey">
+              <el-upload :show-file-list="false" :http-request="uploadDrivingLicense">
+                <el-button size="small" icon="el-icon-upload">上传行驶证</el-button>
+              </el-upload>
+              <span v-if="archiveForm.drivingLicenseObjectKey" class="file-key">已上传</span>
+            </el-form-item>
+            <el-form-item label="备案资料" prop="registrationArchiveObjectKey">
+              <el-upload :show-file-list="false" :http-request="uploadArchive">
+                <el-button size="small" icon="el-icon-upload">上传备案资料</el-button>
+              </el-upload>
+              <span v-if="archiveForm.registrationArchiveObjectKey" class="file-key">已上传</span>
+            </el-form-item>
+            <el-button type="primary" size="small" :disabled="detail.licenseStatus !== 'SELECTED'" @click="submitArchive">归档资料</el-button>
+          </el-form>
+        </el-tab-pane>
         <el-tab-pane label="过程追溯" name="trace"><el-timeline><el-timeline-item v-for="item in detail.events || []" :key="item.id" :timestamp="parseTime(item.createTime)" placement="top"><p>{{ item.eventContent }}</p><small>{{ item.operatorName || '-' }}</small></el-timeline-item></el-timeline></el-tab-pane>
       </el-tabs>
     </div></el-drawer>
@@ -25,11 +76,51 @@
 </template>
 <script>
 import { addCarOrderLicenseMaterial, archiveCarOrderLicense, completeCarOrderLicense, getCarOrderLicense, getCarOrderLicenseStatistics, listCarOrderLicense, presignCarOrderLicenseFile, reviewCarOrderLicenseMaterial, saveCarOrderLicenseSelection, updateCarOrderLicenseProgress, uploadCarOrderLicenseFile } from '@/api/dist/carOrderLicense'
-export default { name: 'CarOrderLicense', data() { return { loading: false, detailOpen: false, activeTab: 'materials', total: 0, rows: [], detail: {}, statistics: {}, queryParams: { pageNum: 1, pageSize: 10, licenseStatus: this.$route.query.licenseStatus || undefined, orderNo: undefined, keyword: undefined }, statusOptions: [{ label: '待资料', value: 'PENDING_MATERIAL' }, { label: '资料审核', value: 'MATERIAL_REVIEW' }, { label: '待补件', value: 'MATERIAL_REJECTED' }, { label: '办理中', value: 'PROCESSING' }, { label: '已选号', value: 'SELECTED' }, { label: '已归档', value: 'ARCHIVED' }, { label: '已完成', value: 'COMPLETED' }], summaryCards: [{ key: 'totalCount', label: '全部工单', className: 'blue' }, { key: 'pendingMaterialCount', label: '待补资料', className: 'orange' }, { key: 'processingCount', label: '办理中', className: 'cyan' }, { key: 'completedCount', label: '已完成', className: 'green' }, { key: 'overdueCount', label: '已超期', className: 'red' }], materialForm: { materialType: '' }, progressForm: {}, selectionForm: {}, archiveForm: {} } }, created() { this.getList(); this.getStatistics() }, methods: {
+import { requiredString, requiredUpload, plateNoRule, lengthRule } from '@/utils/dist-form-rules'
+export default { name: 'CarOrderLicense', data() { return { loading: false, detailOpen: false, activeTab: 'materials', total: 0, rows: [], detail: {}, statistics: {}, queryParams: { pageNum: 1, pageSize: 10, licenseStatus: this.$route.query.licenseStatus || undefined, orderNo: undefined, keyword: undefined }, statusOptions: [{ label: '待资料', value: 'PENDING_MATERIAL' }, { label: '资料审核', value: 'MATERIAL_REVIEW' }, { label: '待补件', value: 'MATERIAL_REJECTED' }, { label: '办理中', value: 'PROCESSING' }, { label: '已选号', value: 'SELECTED' }, { label: '已归档', value: 'ARCHIVED' }, { label: '已完成', value: 'COMPLETED' }], summaryCards: [{ key: 'totalCount', label: '全部工单', className: 'blue' }, { key: 'pendingMaterialCount', label: '待补资料', className: 'orange' }, { key: 'processingCount', label: '办理中', className: 'cyan' }, { key: 'completedCount', label: '已完成', className: 'green' }, { key: 'overdueCount', label: '已超期', className: 'red' }], materialForm: { materialType: '' }, progressForm: {}, selectionForm: {}, archiveForm: {},
+        // 受理与凭证表单校验：
+        // - acceptanceNo：必填，最大 64 字符（车管所受理号是关键业务字段）
+        // - acceptanceVoucherObjectKey：必填（受理凭证必须上传）
+        // - expectedFinishTime：必填，且必须晚于当前时间（预计办结应在未来）
+        // - remark：非必填，最大 500 字
+        progressRules: {
+          acceptanceNo: requiredString('车管所受理号', 64),
+          acceptanceVoucherObjectKey: requiredUpload('受理凭证'),
+          expectedFinishTime: [
+            { required: true, message: '请选择预计办结时间', trigger: 'change' },
+            {
+              validator: (rule, value, callback) => {
+                if (!value) return callback()
+                if (new Date(value).getTime() <= Date.now()) {
+                  return callback(new Error('预计办结时间必须晚于当前时间'))
+                }
+                callback()
+              },
+              trigger: 'change'
+            }
+          ],
+          remark: lengthRule('节点说明', 500)
+        },
+        // 选号表单校验：
+        // - plateNo：车牌正则（支持新能源 6 位与普通 5 位）
+        // - selectionMode：选号方式必填 + 长度 32（自编/随机等关键业务属性，必须明确记录）
+        // - selectionTime：选号时间必选（车管所选号的时间戳，归档追溯依赖）
+        selectionRules: {
+          plateNo: plateNoRule(),
+          selectionMode: [...requiredString('选号方式', 32)],
+          selectionTime: [{ required: true, message: '请选择选号时间', trigger: 'change' }]
+        },
+        // 归档表单校验：行驶证编号/行驶证文件/备案资料均必填
+        archiveRules: {
+          drivingLicenseNo: requiredString('行驶证编号', 32),
+          drivingLicenseObjectKey: requiredUpload('行驶证文件'),
+          registrationArchiveObjectKey: requiredUpload('备案资料')
+        }
+      } }, created() { this.getList(); this.getStatistics() }, methods: {
   getList() { this.loading = true; listCarOrderLicense(this.queryParams).then(res => { const page = res.data || {}; this.rows = page.records || []; this.total = page.total || 0 }).finally(() => { this.loading = false }) }, getStatistics() { getCarOrderLicenseStatistics().then(res => { this.statistics = res.data || {} }) }, handleQuery() { this.queryParams.pageNum = 1; this.getList() }, resetQuery() { this.resetForm('queryForm'); this.handleQuery() },
   openDetail(row) { getCarOrderLicense(row.id).then(res => { this.detail = res.data || {}; this.materialForm = { materialType: '' }; this.progressForm = { licenseId: row.id, licenseStatus: 'PROCESSING', acceptanceNo: this.detail.acceptanceNo, acceptanceVoucherObjectKey: this.detail.acceptanceVoucherObjectKey, expectedFinishTime: this.detail.expectedFinishTime, remark: '' }; this.selectionForm = { licenseId: row.id, plateNo: this.detail.plateNo, selectionMode: this.detail.selectionMode, selectionTime: this.detail.selectionTime }; this.archiveForm = { licenseId: row.id, drivingLicenseNo: this.detail.drivingLicenseNo, drivingLicenseObjectKey: this.detail.drivingLicenseObjectKey, registrationArchiveObjectKey: this.detail.registrationArchiveObjectKey }; this.detailOpen = true }) }, refreshDetail() { const id = this.detail.id; this.getList(); this.getStatistics(); this.openDetail({ id }) },
   uploadMaterial(option) { if (!this.materialForm.materialType) { this.$modal.msgWarning('请先选择资料类型'); return } uploadCarOrderLicenseFile(this.detail.id, option.file, 'material').then(res => addCarOrderLicenseMaterial(this.detail.id, { materialType: this.materialForm.materialType, fileName: res.data.originalFilename, objectKey: res.data.objectKey })).then(() => { this.$modal.msgSuccess('资料已上传，等待审核'); this.refreshDetail() }).catch(() => {}) }, uploadVoucher(option) { this.uploadInto(option.file, 'voucher', key => { this.progressForm.acceptanceVoucherObjectKey = key }) }, uploadDrivingLicense(option) { this.uploadInto(option.file, 'archive', key => { this.archiveForm.drivingLicenseObjectKey = key }) }, uploadArchive(option) { this.uploadInto(option.file, 'archive', key => { this.archiveForm.registrationArchiveObjectKey = key }) }, uploadInto(file, category, callback) { uploadCarOrderLicenseFile(this.detail.id, file, category).then(res => { callback(res.data.objectKey); this.$modal.msgSuccess('文件已上传') }).catch(() => {}) },
-  reviewMaterial(row, status) { const run = remark => reviewCarOrderLicenseMaterial({ materialId: row.id, reviewStatus: status, reviewRemark: remark }).then(() => { this.$modal.msgSuccess('审核结果已保存'); this.refreshDetail() }); if (status === 'REJECTED') { this.$prompt('请输入补件原因', '驳回资料', { inputPattern: /\S+/, inputErrorMessage: '补件原因不能为空' }).then(({ value }) => run(value)).catch(() => {}) } else { run('') } }, submitProgress() { updateCarOrderLicenseProgress(this.progressForm).then(() => { this.$modal.msgSuccess('已登记受理'); this.refreshDetail() }) }, submitSelection() { saveCarOrderLicenseSelection(this.selectionForm).then(() => { this.$modal.msgSuccess('选号已登记'); this.refreshDetail() }) }, submitArchive() { archiveCarOrderLicense(this.archiveForm).then(() => { this.$modal.msgSuccess('资料已归档'); this.refreshDetail() }) }, handleComplete(row) { this.$modal.confirm('确认完成上牌办理？订单将流转至车辆整备。').then(() => completeCarOrderLicense(row.id)).then(() => { this.$modal.msgSuccess('上牌办理已完成'); this.getList(); this.getStatistics(); this.detailOpen = false }).catch(() => {}) }, openObject(objectKey) { presignCarOrderLicenseFile(this.detail.id, objectKey).then(res => window.open(res.data, '_blank', 'noopener')) },
+  reviewMaterial(row, status) { const run = remark => reviewCarOrderLicenseMaterial({ materialId: row.id, reviewStatus: status, reviewRemark: remark }).then(() => { this.$modal.msgSuccess('审核结果已保存'); this.refreshDetail() }); if (status === 'REJECTED') { this.$prompt('请输入补件原因', '驳回资料', { inputPattern: /\S+/, inputErrorMessage: '补件原因不能为空' }).then(({ value }) => run(value)).catch(() => {}) } else { run('') } }, submitProgress() { this.$refs.progressFormRef.validate(valid => { if (!valid) return; updateCarOrderLicenseProgress(this.progressForm).then(() => { this.$modal.msgSuccess('已登记受理'); this.refreshDetail() }) }) }, submitSelection() { this.$refs.selectionFormRef.validate(valid => { if (!valid) return; saveCarOrderLicenseSelection(this.selectionForm).then(() => { this.$modal.msgSuccess('选号已登记'); this.refreshDetail() }) }) }, submitArchive() { this.$refs.archiveFormRef.validate(valid => { if (!valid) return; archiveCarOrderLicense(this.archiveForm).then(() => { this.$modal.msgSuccess('资料已归档'); this.refreshDetail() }) }) }, handleComplete(row) { this.$modal.confirm('确认完成上牌办理？订单将流转至车辆整备。').then(() => completeCarOrderLicense(row.id)).then(() => { this.$modal.msgSuccess('上牌办理已完成'); this.getList(); this.getStatistics(); this.detailOpen = false }).catch(() => {}) }, openObject(objectKey) { presignCarOrderLicenseFile(this.detail.id, objectKey).then(res => window.open(res.data, '_blank', 'noopener')) },
   statusText(status) { const item = this.statusOptions.find(x => x.value === status); return item ? item.label : status || '-' }, materialText(status) { return ({ PENDING_MATERIAL: '待提交', MATERIAL_REVIEW: '审核中', APPROVED: '已通过', REJECTED: '已驳回' })[status] || '-' }, reviewText(status) { return ({ PENDING: '待审核', APPROVED: '已通过', REJECTED: '已驳回' })[status] || '-' }, reviewType(status) { return ({ PENDING: 'warning', APPROVED: 'success', REJECTED: 'danger' })[status] || 'info' }, statusType(status) { return ({ PENDING_MATERIAL: 'info', MATERIAL_REVIEW: 'warning', MATERIAL_REJECTED: 'danger', PROCESSING: '', SELECTED: 'success', ARCHIVED: 'success', COMPLETED: 'success' })[status] || 'info' }, contactText(name, phone) { return [name, phone].filter(Boolean).join(' / ') || '-' }
 } }
 </script>

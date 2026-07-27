@@ -3,6 +3,7 @@ package com.ruoyi.backend.controller.app;
 import com.ruoyi.backend.entity.dto.CartAddDTO;
 import com.ruoyi.backend.entity.vo.MallCartVO;
 import com.ruoyi.backend.service.AppMallService;
+import com.ruoyi.backend.service.ICartService;
 import static com.ruoyi.backend.utils.AppSecurityUtils.resolveDistUserId;
 import com.ruoyi.common.core.domain.AjaxResult;
 import io.swagger.v3.oas.annotations.Operation;
@@ -27,6 +28,7 @@ import org.springframework.web.bind.annotation.RestController;
 public class AppMallController {
 
     private final AppMallService appMallService;
+    private final ICartService cartService;
 
     @Operation(summary = "查询商城配件列表", description = "分页查询已上架配件商品，可按商品名称和分类过滤。")
     @GetMapping("/list")
@@ -59,7 +61,7 @@ public class AppMallController {
             @Validated @RequestBody CartAddDTO dto,
             @Parameter(description = "联调兜底用户 ID，App 正常访问时可不传，由 App-Authorization 解析", example = "8")
             @RequestParam(required = false) Long userId) {
-        appMallService.addToCart(dto, resolveDistUserId(userId));
+        cartService.add(dto, resolveDistUserId(userId));
         return AjaxResult.success();
     }
 
@@ -70,7 +72,7 @@ public class AppMallController {
             @PathVariable Long productId,
             @Parameter(description = "联调兜底用户 ID，App 正常访问时可不传，由 App-Authorization 解析", example = "8")
             @RequestParam(required = false) Long userId) {
-        appMallService.decreaseCartItem(productId, resolveDistUserId(userId));
+        cartService.decrease(productId, resolveDistUserId(userId));
         return AjaxResult.success();
     }
 
@@ -81,7 +83,7 @@ public class AppMallController {
             @PathVariable Long productId,
             @Parameter(description = "联调兜底用户 ID；App 正常访问时可不传，由 App-Authorization 解析", example = "8")
             @RequestParam(required = false) Long userId) {
-        appMallService.removeCartItem(productId, resolveDistUserId(userId));
+        cartService.remove(productId, resolveDistUserId(userId));
         return AjaxResult.success();
     }
 

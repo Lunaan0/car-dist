@@ -15,6 +15,28 @@
         license.create_time
     </sql>
 
+    <sql id="departmentScopeFilter">
+        <choose>
+            <when test="departmentScope != null and departmentScope.type.name() == 'NONE'">AND 1 = 0</when>
+            <when test="departmentScope != null and departmentScope.type.name() == 'SELF'">
+                AND (license.handler_sys_user_id = #{departmentScope.userId}
+                    <if test="departmentScope.includeUnassigned">OR license.handler_sys_user_id IS NULL</if>)
+            </when>
+            <when test="departmentScope != null and departmentScope.type.name() == 'DEPARTMENT'">
+                <choose>
+                    <when test="departmentScope.includeDescendants">
+                        AND orders.handler_dept_id IN (
+                            SELECT dept_id FROM sys_dept
+                            WHERE dept_id = #{departmentScope.deptId}
+                               OR FIND_IN_SET(#{departmentScope.deptId}, ancestors)
+                        )
+                    </when>
+                    <otherwise>AND orders.handler_dept_id = #{departmentScope.deptId}</otherwise>
+                </choose>
+            </when>
+        </choose>
+    </sql>
+
     <select id="selectManagePage" resultType="com.ruoyi.backend.entity.vo.CarOrderLicensePageVO">
         SELECT <include refid="licenseColumns"/>
         FROM car_order_license license
@@ -26,6 +48,7 @@
             <if test="status != null and status != ''">AND license.license_status = #{status}</if>
             <if test="orderNo != null and orderNo != ''">AND orders.order_no LIKE CONCAT('%', #{orderNo}, '%')</if>
             <if test="handlerSysUserId != null">AND license.handler_sys_user_id = #{handlerSysUserId}</if>
+            <include refid="departmentScopeFilter"/>
             <if test="keyword != null and keyword != ''">
                 AND (license.vin LIKE CONCAT('%', #{keyword}, '%')
                     OR license.plate_no LIKE CONCAT('%', #{keyword}, '%')
@@ -45,6 +68,7 @@
         LEFT JOIN dist_store store ON store.id = orders.store_id
         LEFT JOIN sys_user handler ON handler.user_id = license.handler_sys_user_id
         WHERE license.id = #{id}
+        <include refid="departmentScopeFilter"/>
     </select>
 
     <select id="selectStatistics" resultType="com.ruoyi.backend.entity.vo.CarOrderLicenseStatisticsVO">
@@ -53,7 +77,8 @@
                SUM(CASE WHEN license_status IN ('MATERIAL_REVIEW', 'PROCESSING', 'SELECTED', 'ARCHIVED') THEN 1 ELSE 0 END) AS processing_count,
                SUM(CASE WHEN license_status = 'COMPLETED' THEN 1 ELSE 0 END) AS completed_count,
                SUM(CASE WHEN completed_time IS NULL AND expected_finish_time IS NOT NULL AND expected_finish_time &lt; NOW() THEN 1 ELSE 0 END) AS overdue_count
-        FROM car_order_license
-        <where><if test="handlerSysUserId != null">handler_sys_user_id = #{handlerSysUserId}</if></where>
+        FROM car_order_license license
+        INNER JOIN car_order orders ON orders.id = license.order_id
+        <where><include refid="departmentScopeFilter"/></where>
     </select>
 </mapper>

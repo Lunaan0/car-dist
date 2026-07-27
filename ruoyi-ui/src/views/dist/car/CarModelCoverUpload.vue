@@ -89,16 +89,18 @@ export default {
       this.previewUrl = file.url
       this.previewOpen = true
     },
-    resolvePreviewUrl(objectKey) {
-      if (!objectKey) {
+    resolvePreviewUrl(imagePath) {
+      if (!imagePath) {
         this.fileList = []
         return
       }
-      if (/^https?:\/\//i.test(objectKey)) {
-        this.fileList = [{ name: '车型封面图', url: objectKey }]
+      // 兼容旧的 car-model/yyyy/... 对象键和新的 car-model/cover/yyyy/... 对象键；
+      // 仅车型照片目录内的对象键通过受限签名接口读取。
+      if (!imagePath.startsWith('car-model/')) {
+        this.fileList = [{ name: '车型封面图', url: imagePath }]
         return
       }
-      presignCarModelCover(objectKey).then(response => {
+      presignCarModelCover(imagePath).then(response => {
         this.fileList = response.data ? [{ name: '车型封面图', url: response.data }] : []
       }).catch(() => {
         this.fileList = []

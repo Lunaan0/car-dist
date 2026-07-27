@@ -41,7 +41,7 @@
         <el-form-item label="金额调整(元)" prop="priceYuan"><el-input-number v-model="form.priceYuan" :precision="2" controls-position="right" style="width: 100%" /><div class="form-tip">正数为加价服务包，负数为优惠套餐，0 为随单赠品或下单即送礼品。</div></el-form-item>
         <el-form-item label="套餐内容"><el-input v-model="form.contentText" type="textarea" :rows="4" placeholder="每行一项，例如：原厂脚垫" /></el-form-item>
         <el-form-item label="套餐说明"><el-input v-model.trim="form.description" type="textarea" :rows="3" maxlength="500" show-word-limit /></el-form-item>
-        <el-row :gutter="16"><el-col :span="12"><el-form-item label="上架状态"><el-switch v-model="form.isActive" /></el-form-item></el-col><el-col :span="12"><el-form-item label="展示排序"><el-input-number v-model="form.sortOrder" :min="0" :max="32767" :precision="0" controls-position="right" style="width: 100%" /></el-form-item></el-col></el-row>
+        <el-row :gutter="16"><el-col :span="12"><el-form-item label="上架状态" prop="isActive"><el-switch v-model="form.isActive" /></el-form-item></el-col><el-col :span="12"><el-form-item label="展示排序" prop="sortOrder"><el-input-number v-model="form.sortOrder" :min="0" :max="32767" :precision="0" controls-position="right" style="width: 100%" /></el-form-item></el-col></el-row>
         <el-form-item label="备注"><el-input v-model.trim="form.remark" maxlength="255" /></el-form-item>
       </el-form>
       <div slot="footer"><el-button type="primary" @click="submitForm">确定</el-button><el-button @click="open = false">取消</el-button></div>
@@ -51,6 +51,7 @@
 
 <script>
 import { addCarSalePackage, listCarSalePackageVariantOptions, listCarSalePackages, removeCarSalePackage, updateCarSalePackage } from '@/api/dist/carSalePackage'
+import { requiredString, amountRule, integerRangeRule } from '@/utils/dist-form-rules'
 
 export default {
   name: 'DistCarSalePackageAdmin',
@@ -59,7 +60,30 @@ export default {
       loading: false, open: false, total: 0, packageList: [], variantOptions: [],
       queryParams: { pageNum: 1, pageSize: 10, variantId: undefined, packageName: undefined, isActive: undefined },
       form: this.emptyForm(),
-      rules: { variantId: [{ required: true, message: '请选择所属车型版本', trigger: 'change' }], packageName: [{ required: true, message: '请输入套餐名称', trigger: 'blur' }], priceYuan: [{ required: true, message: '请输入金额调整，赠品请填 0', trigger: 'change' }] }
+      // 销售套餐表单校验：
+      // - variantId：必选
+      // - packageName：必填 + 长度 64
+      // - priceYuan：金额校验，允许负数（优惠套餐）、允许 0（赠品）
+      // - sortOrder：整数 0-32767
+      // - isActive：上架状态 Boolean 必选（el-switch，默认 true 仍走表单校验保证不丢值）
+      rules: {
+        variantId: [{ required: true, message: '请选择所属车型版本', trigger: 'change' }],
+        packageName: [...requiredString('套餐名称', 64)],
+        priceYuan: amountRule('金额调整', { allowNegative: true, allowZero: true }),
+        sortOrder: integerRangeRule('展示排序', { min: 0, max: 32767 }),
+        isActive: [
+          {
+            required: true,
+            validator: (rule, value, callback) => {
+              if (value === undefined || value === null) {
+                return callback(new Error('请选择上架状态'))
+              }
+              callback()
+            },
+            trigger: 'change'
+          }
+        ]
+      }
     }
   },
   created() { this.loadVariantOptions(); this.getList() },

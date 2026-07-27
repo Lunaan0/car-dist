@@ -2,6 +2,7 @@ package com.ruoyi.backend.controller.app;
 
 import com.ruoyi.backend.entity.dto.RescueOrderCreateDTO;
 import com.ruoyi.backend.entity.dto.ServiceOrderReviewCreateDTO;
+import com.ruoyi.backend.entity.dto.ServiceOrderCancelDTO;
 import com.ruoyi.backend.entity.vo.AppRescueVO;
 import com.ruoyi.backend.service.AppRescueService;
 import com.ruoyi.backend.service.AppServiceOrderReviewService;
@@ -59,6 +60,13 @@ public class AppRescueController {
     public AjaxResult getOrderDetail(@PathVariable Long orderId) {
         Long distUserId = getRequiredDistUserId();
         return AjaxResult.success(appRescueService.getOrderDetail(distUserId, orderId));
+    }
+
+    @Operation(summary = "取消救援订单", description = "当前用户取消自己尚未开始救援的订单，并记录取消原因。")
+    @PostMapping("/orders/{orderId}/cancel")
+    public AjaxResult cancelOrder(@PathVariable Long orderId, @Valid @RequestBody ServiceOrderCancelDTO dto) {
+        appRescueService.cancelOrder(getRequiredDistUserId(), orderId, dto.getReason());
+        return AjaxResult.success();
     }
 
     @Operation(summary = "提交救援订单评价", description = "仅订单本人可对已完成救援订单提交一次评价。")

@@ -54,7 +54,28 @@
         <div class="drawer-head"><div><div class="drawer-title">{{ detail.orderNo }}</div><div class="drawer-subtitle">{{ detail.customerName || '-' }} · {{ detail.variantName || '-' }}</div></div><el-tag :type="statusMeta(detail.status).type">{{ statusMeta(detail.status).label }}</el-tag></div>
         <el-descriptions :column="2" border size="small"><el-descriptions-item label="贷款机构">{{ detail.institutionName }}</el-descriptions-item><el-descriptions-item label="金融产品">{{ detail.productName }}</el-descriptions-item><el-descriptions-item label="审批金额">{{ money(detail.approvedAmountCents) }}</el-descriptions-item><el-descriptions-item label="月供">{{ money(detail.monthlyPaymentCents) }} / {{ detail.totalPeriods }}期</el-descriptions-item><el-descriptions-item label="首期还款日">{{ detail.firstRepaymentDate }}</el-descriptions-item><el-descriptions-item label="预计放款日">{{ detail.expectedFundingDate || '-' }}</el-descriptions-item></el-descriptions>
 
-        <section><div class="section-title">办理流转</div><div class="action-row"><el-select v-model="transitionForm.targetStatus" placeholder="下一状态" style="width:180px"><el-option v-for="item in nextStatuses(detail.status)" :key="item.value" :label="item.label" :value="item.value" /></el-select><el-date-picker v-if="transitionForm.targetStatus === 'funding_in_progress'" v-model="transitionForm.expectedFundingDate" type="date" value-format="yyyy-MM-dd" placeholder="预计放款日" /><el-input-number v-if="transitionForm.targetStatus === 'funded'" v-model="transitionForm.fundedAmountYuan" :min="0.01" :precision="2" controls-position="right" placeholder="实际放款金额" /><el-input v-model.trim="transitionForm.remark" placeholder="处理说明或驳回原因" /><el-button v-hasPermi="['dist:finance:edit']" type="primary" @click="submitTransition">提交</el-button></div></section>
+        <section>
+          <div class="section-title">办理流转</div>
+          <el-form ref="transitionFormRef" :model="transitionForm" :rules="transitionRules" inline size="small" class="transition-form">
+            <el-form-item label="下一状态" prop="targetStatus">
+              <el-select v-model="transitionForm.targetStatus" placeholder="请选择" style="width:180px">
+                <el-option v-for="item in nextStatuses(detail.status)" :key="item.value" :label="item.label" :value="item.value" />
+              </el-select>
+            </el-form-item>
+            <el-form-item v-if="transitionForm.targetStatus === 'funding_in_progress'" label="预计放款日" prop="expectedFundingDate">
+              <el-date-picker v-model="transitionForm.expectedFundingDate" type="date" value-format="yyyy-MM-dd" placeholder="请选择" style="width:160px" />
+            </el-form-item>
+            <el-form-item v-if="transitionForm.targetStatus === 'funded'" label="实际放款金额" prop="fundedAmountYuan">
+              <el-input-number v-model="transitionForm.fundedAmountYuan" :min="0.01" :precision="2" controls-position="right" style="width:160px" />
+            </el-form-item>
+            <el-form-item label="处理说明" prop="remark">
+              <el-input v-model.trim="transitionForm.remark" placeholder="处理说明或驳回原因" maxlength="500" show-word-limit style="width:260px" />
+            </el-form-item>
+            <el-form-item>
+              <el-button v-hasPermi="['dist:finance:edit']" type="primary" @click="submitTransition">提交</el-button>
+            </el-form-item>
+          </el-form>
+        </section>
 
         <section><div class="section-title">资料核验</div><el-table :data="detail.materials || []" size="small" border><el-table-column prop="materialType" label="类型" width="100" /><el-table-column prop="fileName" label="文件" min-width="140" show-overflow-tooltip /><el-table-column prop="objectKey" label="OSS对象键" min-width="180" show-overflow-tooltip /><el-table-column label="状态" width="90"><template slot-scope="scope"><el-tag size="mini" :type="materialType(scope.row.reviewStatus)">{{ materialStatus(scope.row.reviewStatus) }}</el-tag></template></el-table-column><el-table-column label="操作" width="160"><template slot-scope="scope"><el-button v-hasPermi="['dist:finance:query']" type="text" size="mini" @click="viewMaterial(scope.row)">查看</el-button><el-button v-if="scope.row.reviewStatus === 'pending'" v-hasPermi="['dist:finance:edit']" type="text" size="mini" @click="reviewMaterial(scope.row, 'approved')">通过</el-button><el-button v-if="scope.row.reviewStatus === 'pending'" v-hasPermi="['dist:finance:edit']" type="text" size="mini" @click="reviewMaterial(scope.row, 'rejected')">驳回</el-button></template></el-table-column></el-table></section>
 
@@ -68,6 +89,7 @@
 
 <script>
 import { getFinanceCase, getFinanceMaterialPresign, listFinanceCases, listFinanceLoanOrderOptions, registerFinanceRepayment, reviewFinanceMaterial, saveFinanceCase, transitionFinanceCase, uploadFinanceMaterial } from '@/api/dist/financeCase'
+import { requiredSelect, requiredString, conditionalRequiredRule, lengthRule, amountRule, futureDateRule } from '@/utils/dist-form-rules'
 
 const STATUSES = [
   ['draft', '待建档', 'info'], ['material_review', '资料核验', 'warning'], ['approval_in_progress', '审批中', 'warning'], ['approved', '审批通过', 'success'], ['rejected', '审批驳回', 'danger'], ['funding_in_progress', '放款处理中', 'warning'], ['funded', '已放款', 'success'], ['repaying', '还款中', 'primary'], ['settled', '已结清', 'success']
@@ -76,7 +98,77 @@ const STATUSES = [
 export default {
   name: 'DistFinanceCase',
   data() {
-    return { loading: false, addOpen: false, detailOpen: false, detail: null, caseList: [], total: 0, loanOrderOptions: [], queryParams: { pageNum: 1, pageSize: 10, orderNo: undefined, institutionName: undefined, status: undefined }, form: this.emptyForm(), transitionForm: this.emptyTransition(), statusOptions: STATUSES.map(item => ({ value: item[0], label: item[1] })), rules: { orderId: [{ required: true, message: '请选择贷款订单', trigger: 'change' }], institutionName: [{ required: true, message: '请输入贷款机构', trigger: 'blur' }], productName: [{ required: true, message: '请输入金融产品', trigger: 'blur' }], approvedAmountYuan: [{ required: true, message: '请输入审批金额', trigger: 'change' }], annualRate: [{ required: true, message: '请输入年利率', trigger: 'change' }], totalPeriods: [{ required: true, message: '请输入还款期数', trigger: 'change' }], monthlyPaymentYuan: [{ required: true, message: '请输入月供', trigger: 'change' }], firstRepaymentDate: [{ required: true, message: '请选择首期还款日', trigger: 'change' }] } }
+    return {
+      loading: false,
+      addOpen: false,
+      detailOpen: false,
+      detail: null,
+      caseList: [],
+      total: 0,
+      loanOrderOptions: [],
+      queryParams: { pageNum: 1, pageSize: 10, orderNo: undefined, institutionName: undefined, status: undefined },
+      form: this.emptyForm(),
+      transitionForm: this.emptyTransition(),
+      statusOptions: STATUSES.map(item => ({ value: item[0], label: item[1] })),
+      // 主表单校验：建档必填字段
+      // - orderId/institutionName/productName：必填 + 长度上限
+      // - approvedAmountYuan/monthlyPaymentYuan：金额校验（≥0）
+      // - annualRate：年利率，金额校验（允许 0，常见 0 利率金融方案）
+      // - totalPeriods：整数 ≥1
+      // - firstRepaymentDate：必选日期
+      rules: {
+        orderId: requiredSelect('贷款订单'),
+        institutionName: [...requiredString('贷款机构', 64)],
+        productName: [...requiredString('金融产品', 64)],
+        approvedAmountYuan: amountRule('审批金额', { min: 0.01, allowZero: false }),
+        annualRate: amountRule('年利率', { min: 0, allowZero: true }),
+        totalPeriods: [
+          { required: true, message: '请输入还款期数', trigger: 'change' },
+          {
+            validator: (rule, value, callback) => {
+              if (value === undefined || value === null || value === '') return callback()
+              const num = Number(value)
+              if (!Number.isInteger(num) || num < 1) {
+                return callback(new Error('还款期数必须为 ≥1 的整数'))
+              }
+              callback()
+            },
+            trigger: 'change'
+          }
+        ],
+        monthlyPaymentYuan: amountRule('月供', { min: 0, allowZero: true }),
+        firstRepaymentDate: [{ required: true, message: '请选择首期还款日', trigger: 'change' }]
+      },
+      // 办理流转表单校验：
+      // - targetStatus：必选（决定后续字段是否必填）
+      // - expectedFundingDate：仅当 targetStatus === 'funding_in_progress' 时必填，且必须晚于当前
+      // - fundedAmountYuan：仅当 targetStatus === 'funded' 时必填，金额 > 0
+      // - remark：条件必填（驳回时必填，参考 transitionFinanceCase 后端语义），最长 500
+      transitionRules: {
+        targetStatus: requiredSelect('下一状态'),
+        expectedFundingDate: [
+          ...conditionalRequiredRule('预计放款日', () => this.transitionForm.targetStatus === 'funding_in_progress'),
+          {
+            validator: (rule, value, callback) => {
+              if (!value) return callback()
+              if (new Date(value).getTime() <= Date.now()) {
+                return callback(new Error('预计放款日必须晚于当前日期'))
+              }
+              callback()
+            },
+            trigger: 'change'
+          }
+        ],
+        fundedAmountYuan: [
+          ...conditionalRequiredRule('实际放款金额', () => this.transitionForm.targetStatus === 'funded'),
+          ...amountRule('实际放款金额', { required: false, min: 0.01, allowZero: false })
+        ],
+        remark: [
+          ...conditionalRequiredRule('处理说明', () => this.transitionForm.targetStatus === 'rejected'),
+          ...lengthRule('处理说明', 500)
+        ]
+      }
+    }
   },
   created() { this.getList() },
   methods: {
@@ -88,9 +180,38 @@ export default {
     handleAdd() { this.form = this.emptyForm(); listFinanceLoanOrderOptions().then(res => { this.loanOrderOptions = res.data || []; this.addOpen = true; this.$nextTick(() => this.resetForm('formRef')) }) },
     fillOrderDefaults(orderId) { const order = this.loanOrderOptions.find(item => item.orderId === orderId); if (order) { this.form.approvedAmountYuan = Number((Number(order.loanAmountCents || 0) / 100).toFixed(2)); this.form.monthlyPaymentYuan = Number((Number(order.monthlyPaymentCents || 0) / 100).toFixed(2)) } },
     submitForm() { this.$refs.formRef.validate(valid => { if (!valid) return; if (!this.form.uploadedMaterials.length) { this.$modal.msgError('请至少上传一份按揭资料'); return } const data = { orderId: this.form.orderId, institutionName: this.form.institutionName, productName: this.form.productName, approvedAmountCents: Math.round(Number(this.form.approvedAmountYuan) * 100), annualRate: this.form.annualRate, totalPeriods: this.form.totalPeriods, monthlyPaymentCents: Math.round(Number(this.form.monthlyPaymentYuan) * 100), firstRepaymentDate: this.form.firstRepaymentDate, materials: this.form.uploadedMaterials, remark: this.form.remark }; saveFinanceCase(data).then(() => { this.$modal.msgSuccess('金融档案已建立，下一步请进行资料核验'); this.addOpen = false; this.getList() }) }) },
-    openDetail(row) { getFinanceCase(row.id).then(res => { this.detail = res.data; this.transitionForm = this.emptyTransition(); this.detailOpen = true }) },
+    openDetail(row) {
+      getFinanceCase(row.id).then(res => {
+        this.detail = res.data
+        this.transitionForm = this.emptyTransition()
+        this.detailOpen = true
+        this.$nextTick(() => {
+          if (this.$refs.transitionFormRef) this.$refs.transitionFormRef.clearValidate()
+        })
+      })
+    },
     refreshDetail() { if (this.detail) this.openDetail(this.detail) },
-    submitTransition() { if (!this.transitionForm.targetStatus) { this.$modal.msgError('请选择下一状态'); return } const data = { financeCaseId: this.detail.id, targetStatus: this.transitionForm.targetStatus, expectedFundingDate: this.transitionForm.expectedFundingDate || undefined, fundedAmountCents: this.transitionForm.fundedAmountYuan === undefined ? undefined : Math.round(Number(this.transitionForm.fundedAmountYuan) * 100), remark: this.transitionForm.remark }; transitionFinanceCase(data).then(() => { this.$modal.msgSuccess('状态已更新'); this.transitionForm = this.emptyTransition(); this.refreshDetail(); this.getList() }) },
+    submitTransition() {
+      this.$refs.transitionFormRef.validate(valid => {
+        if (!valid) return
+        const data = {
+          financeCaseId: this.detail.id,
+          targetStatus: this.transitionForm.targetStatus,
+          expectedFundingDate: this.transitionForm.expectedFundingDate || undefined,
+          fundedAmountCents: this.transitionForm.fundedAmountYuan === undefined ? undefined : Math.round(Number(this.transitionForm.fundedAmountYuan) * 100),
+          remark: this.transitionForm.remark
+        }
+        transitionFinanceCase(data).then(() => {
+          this.$modal.msgSuccess('状态已更新')
+          this.transitionForm = this.emptyTransition()
+          this.$nextTick(() => {
+            if (this.$refs.transitionFormRef) this.$refs.transitionFormRef.clearValidate()
+          })
+          this.refreshDetail()
+          this.getList()
+        })
+      })
+    },
     reviewMaterial(row, status) { const reject = status === 'rejected'; const done = remark => reviewFinanceMaterial({ materialId: row.id, reviewStatus: status, reviewRemark: remark || '' }).then(() => { this.$modal.msgSuccess('资料核验已保存'); this.refreshDetail() }); if (reject) { this.$prompt('请输入驳回原因', '驳回资料', { inputPattern: /\S+/, inputErrorMessage: '驳回原因不能为空' }).then(({ value }) => done(value)).catch(() => {}) } else done('资料核验通过') },
     registerRepayment(row) { this.$prompt('请按银行回单填写本期还款后的剩余本金（元）', `登记第 ${row.periodNo} 期还款`, { inputPattern: /^\d+(\.\d{1,2})?$/, inputErrorMessage: '请输入非负金额，最多两位小数' }).then(({ value }) => registerFinanceRepayment({ repaymentRecordId: row.id, discountCents: 0, remainingPrincipalCents: Math.round(Number(value) * 100), remark: '金融部登记还款' })).then(() => { this.$modal.msgSuccess('还款已登记'); this.refreshDetail(); this.getList() }).catch(() => {}) },
     uploadMaterial(option) { if (!this.form.materialType) { this.$modal.msgError('请先填写资料类型'); option.onError(new Error('missing material type')); return } uploadFinanceMaterial(option.file).then(res => { const data = res.data || {}; this.form.uploadedMaterials.push({ materialType: this.form.materialType, fileName: data.originalFilename || option.file.name, objectKey: data.objectKey }); option.onSuccess(data) }).catch(error => option.onError(error)) },

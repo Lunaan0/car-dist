@@ -105,8 +105,31 @@
             </el-form-item>
           </el-col>
           <el-col :span="12">
-            <el-form-item label="品牌" prop="brand">
-              <el-input v-model.trim="modelForm.brand" maxlength="32" placeholder="请输入品牌" />
+            <el-form-item
+              label="品牌"
+              prop="brand"
+              :class="{ 'brand-field-selected': isBrandSelected }"
+            >
+              <el-select
+                v-model.trim="modelForm.brand"
+                filterable
+                remote
+                allow-create
+                default-first-option
+                clearable
+                reserve-keyword
+                :remote-method="remoteSearchBrands"
+                :loading="brandLoading"
+                placeholder="请选择或输入品牌"
+                popper-class="car-brand-select-dropdown"
+                style="width: 100%"
+                @visible-change="handleBrandVisibleChange"
+                @clear="remoteSearchBrands('')"
+              >
+                <el-option v-for="item in brandOptions" :key="item" :label="item" :value="item" />
+                <el-option v-if="brandLoading && brandOptions.length" key="__brand_loading__" label="加载中..." value="__brand_loading__" disabled />
+                <el-option v-if="!brandHasMore && brandOptions.length" key="__brand_no_more__" label="没有更多品牌" value="__brand_no_more__" disabled />
+              </el-select>
             </el-form-item>
           </el-col>
           <el-col :span="12">
@@ -129,12 +152,12 @@
             </el-form-item>
           </el-col>
           <el-col :span="24">
-            <el-form-item label="封面图">
+            <el-form-item label="封面图" prop="imagePath">
               <CarModelCoverUpload v-model="modelForm.imagePath" />
             </el-form-item>
           </el-col>
           <el-col :span="12">
-            <el-form-item label="是否上架">
+            <el-form-item label="是否上架" prop="isActive">
               <el-switch v-model="modelForm.isActive" />
             </el-form-item>
           </el-col>
@@ -253,7 +276,7 @@
             </el-form-item>
           </el-col>
           <el-col :span="24">
-            <el-form-item label="默认展示">
+            <el-form-item label="默认展示" prop="isDefault">
               <el-switch v-model="variantForm.isDefault" />
             </el-form-item>
           </el-col>
@@ -280,6 +303,7 @@ import {
   addCarModel,
   addCarVariant,
   getCarModel,
+  listCarModelBrands,
   listCarModels,
   listCarVariants,
   removeCarModel,
@@ -291,6 +315,11 @@ import {
 import CarModelCoverUpload from './CarModelCoverUpload'
 import CarInventoryDialog from './CarInventoryDialog'
 import CarSalePackageDialog from './CarSalePackageDialog'
+import { requiredString, requiredSelect, amountRule, integerRangeRule, lengthRule, conditionalRequiredRule, requiredUpload, switchRequired } from '@/utils/dist-form-rules'
+
+// S3 预签名地址默认有效 5 分钟；前端提前失效，避免使用临界过期地址。
+const COVER_URL_CACHE_TTL = 45 * 1000
+const coverPreviewUrlRequests = new Map()
 
 export default {
   name: 'DistCarAdmin',
@@ -301,6 +330,8 @@ export default {
       variantLoading: false,
       total: 0,
       carList: [],
+      coverPreviewUrlCache: {},
+      listRequestSeq: 0,
       variantList: [],
       modelOpen: false,
       variantOpen: false,
@@ -309,6 +340,14 @@ export default {
       packageOpen: false,
       currentModel: {},
       currentVariant: {},
+      brandOptions: [],
+      brandPageNum: 1,
+      brandPageSize: 20,
+      brandKeyword: '',
+      brandLoading: false,
+      brandHasMore: true,
+      brandRequestSeq: 0,
+      brandScrollWrap: null,
       queryParams: {
         pageNum: 1,
         pageSize: 10,
@@ -359,20 +398,52 @@ export default {
         { label: '增程式', value: 4 },
         { label: '氢燃料电池', value: 5 }
       ],
+      // 车型表单校验：
+      // - code/name/brand：必填 + 长度上限（编码 32、名称 64、品牌 32）
+      // - category/status：必选
+      // - imagePath：封面图必填（车型列表与前端选车依赖封面图展示）
+      // - isActive：是否上架必选（Boolean，true 上架 / false 下架，必须有值）
       modelRules: {
-        code: [{ required: true, message: '请输入车型编码', trigger: 'blur' }],
-        name: [{ required: true, message: '请输入车型名称', trigger: 'blur' }],
-        brand: [{ required: true, message: '请输入品牌', trigger: 'blur' }],
-        category: [{ required: true, message: '请选择车型类别', trigger: 'change' }],
-        status: [{ required: true, message: '请选择车源状态', trigger: 'change' }]
+        code: [...requiredString('车型编码', 32)],
+        name: [...requiredString('车型名称', 64)],
+        brand: [...requiredString('品牌', 32)],
+        category: requiredSelect('车型类别'),
+        status: requiredSelect('车源状态'),
+        imagePath: requiredUpload('封面图'),
+        isActive: [
+          {
+            required: true,
+            validator: (rule, value, callback) => {
+              // Boolean 字段：true 上架 / false 下架，仅 null/undefined 视为未选
+              if (value === undefined || value === null) {
+                return callback(new Error('请选择是否上架'))
+              }
+              callback()
+            },
+            trigger: 'change'
+          }
+        ]
       },
+      // 版本表单校验：
+      // - name：必填 + 长度 64
+      // - priceYuan：金额校验 ≥0（允许 0 元特价车型）
+      // - rangeKm：整数 ≥0
+      // - seats：整数 1-127（el-input-number 已设上下限，仍做后端一致性校验）
+      // - driveType/energyType：必选
+      // - warrantyScope：条件必填（warrantyYears>0 时必须填写，与后端实体注释一致），最长 1000 字符
       variantRules: {
-        name: [{ required: true, message: '请输入版本名称', trigger: 'blur' }],
-        priceYuan: [{ required: true, message: '请输入官方售价', trigger: 'change' }],
-        rangeKm: [{ required: true, message: '请输入续航里程', trigger: 'change' }],
-        driveType: [{ required: true, message: '请选择驱动形式', trigger: 'change' }],
-        energyType: [{ required: true, message: '请选择能源类型', trigger: 'change' }],
-        seats: [{ required: true, message: '请输入座位数', trigger: 'change' }]
+        name: [...requiredString('版本名称', 64)],
+        priceYuan: amountRule('官方售价', { min: 0.01, allowZero: false }),
+        rangeKm: integerRangeRule('续航里程', { min: 0, max: 32767 }),
+        driveType: requiredSelect('驱动形式'),
+        energyType: requiredSelect('能源类型'),
+        seats: integerRangeRule('座位数', { min: 1, max: 127 }),
+        // 默认展示开关：业务上必须明确（true/false），避免接口默认值丢失导致默认版本缺失
+        isDefault: switchRequired('默认展示'),
+        warrantyScope: [
+          ...conditionalRequiredRule('质保范围', () => Number(this.variantForm.warrantyYears) > 0),
+          ...lengthRule('质保范围', 1000)
+        ]
       }
     }
   },
@@ -382,10 +453,17 @@ export default {
     },
     variantDialogTitle() {
       return this.currentModel.name ? `版本配置 - ${this.currentModel.name}` : '版本配置'
+    },
+    // 品牌字段是否已选择值，用于区分选中/未选中的视觉样式
+    isBrandSelected() {
+      return !!(this.modelForm && this.modelForm.brand)
     }
   },
   created() {
     this.getList()
+  },
+  beforeDestroy() {
+    this.unbindBrandDropdownScroll()
   },
   methods: {
     getModelForm() {
@@ -421,32 +499,170 @@ export default {
       }
     },
     getList() {
+      const requestSeq = ++this.listRequestSeq
       this.loading = true
       listCarModels(this.queryParams).then(response => {
         const page = response.data || {}
+        this.removeExpiredCoverUrls()
         this.hydrateCoverUrls(page.records || []).then(list => {
+          if (requestSeq !== this.listRequestSeq) {
+            return
+          }
           this.carList = list
+          this.total = page.total || 0
+          this.loading = false
         })
-        this.total = page.total || 0
-        this.loading = false
       }).catch(() => {
-        this.loading = false
+        if (requestSeq === this.listRequestSeq) {
+          this.loading = false
+        }
       })
+    },
+    resetBrandPagination(keyword = '') {
+      this.brandOptions = []
+      this.brandPageNum = 1
+      this.brandKeyword = keyword || ''
+      this.brandHasMore = true
+      this.brandLoading = false
+      this.brandRequestSeq += 1
+    },
+    loadBrands() {
+      if (this.brandLoading || !this.brandHasMore) {
+        return
+      }
+      const requestPage = this.brandPageNum
+      const requestSeq = ++this.brandRequestSeq
+      this.brandLoading = true
+      listCarModelBrands({
+        keyword: this.brandKeyword,
+        pageNum: requestPage,
+        pageSize: this.brandPageSize
+      }).then(response => {
+        if (requestSeq !== this.brandRequestSeq) {
+          return
+        }
+        const page = response.data || {}
+        const records = (page.records || []).filter(Boolean)
+        const exists = new Set(this.brandOptions)
+        const nextOptions = requestPage === 1 ? [] : this.brandOptions.slice()
+        records.forEach(item => {
+          if (!exists.has(item)) {
+            exists.add(item)
+            nextOptions.push(item)
+          }
+        })
+        this.brandOptions = nextOptions
+        const current = Number(page.current || requestPage)
+        const pages = Number(page.pages || 0)
+        this.brandHasMore = pages > 0 ? current < pages : records.length >= this.brandPageSize
+        this.brandPageNum = requestPage + 1
+        this.bindBrandDropdownScroll()
+      }).finally(() => {
+        if (requestSeq === this.brandRequestSeq) {
+          this.brandLoading = false
+        }
+      })
+    },
+    remoteSearchBrands(keyword) {
+      this.resetBrandPagination(keyword)
+      this.loadBrands()
+    },
+    handleBrandVisibleChange(visible) {
+      if (visible) {
+        if (!this.brandOptions.length) {
+          this.resetBrandPagination(this.brandKeyword)
+          this.loadBrands()
+        }
+        this.bindBrandDropdownScroll()
+        return
+      }
+      this.unbindBrandDropdownScroll()
+    },
+    bindBrandDropdownScroll() {
+      this.$nextTick(() => {
+        window.setTimeout(() => {
+          const wrap = document.querySelector('.car-brand-select-dropdown .el-select-dropdown__wrap')
+          if (!wrap || wrap === this.brandScrollWrap) {
+            return
+          }
+          this.unbindBrandDropdownScroll()
+          this.brandScrollWrap = wrap
+          wrap.addEventListener('scroll', this.handleBrandDropdownScroll)
+        }, 0)
+      })
+    },
+    unbindBrandDropdownScroll() {
+      if (this.brandScrollWrap) {
+        this.brandScrollWrap.removeEventListener('scroll', this.handleBrandDropdownScroll)
+        this.brandScrollWrap = null
+      }
+    },
+    handleBrandDropdownScroll(event) {
+      const target = event.target
+      if (target.scrollTop + target.clientHeight >= target.scrollHeight - 24) {
+        this.loadBrands()
+      }
     },
     handleQuery() {
       this.queryParams.pageNum = 1
       this.getList()
+    },
+    getCachedCoverUrl(objectKey) {
+      const cacheItem = this.coverPreviewUrlCache[objectKey]
+      if (cacheItem && cacheItem.expiresAt > Date.now()) {
+        return cacheItem.url
+      }
+      if (cacheItem) {
+        this.$delete(this.coverPreviewUrlCache, objectKey)
+      }
+      return ''
+    },
+    removeExpiredCoverUrls() {
+      const now = Date.now()
+      Object.keys(this.coverPreviewUrlCache).forEach(objectKey => {
+        if (this.coverPreviewUrlCache[objectKey].expiresAt <= now) {
+          this.$delete(this.coverPreviewUrlCache, objectKey)
+        }
+      })
+    },
+    resolveCoverUrl(objectKey) {
+      const pendingRequest = coverPreviewUrlRequests.get(objectKey)
+      if (pendingRequest) {
+        return pendingRequest
+      }
+      const request = presignCarModelCover(objectKey)
+        .then(response => {
+          const coverUrl = response.data || ''
+          if (coverUrl) {
+            this.$set(this.coverPreviewUrlCache, objectKey, {
+              url: coverUrl,
+              expiresAt: Date.now() + COVER_URL_CACHE_TTL
+            })
+          }
+          return coverUrl
+        })
+        .finally(() => {
+          coverPreviewUrlRequests.delete(objectKey)
+        })
+      coverPreviewUrlRequests.set(objectKey, request)
+      return request
     },
     hydrateCoverUrls(records) {
       return Promise.all(records.map(item => {
         if (!item.imagePath) {
           return Object.assign({}, item, { coverUrl: '' })
         }
-        if (/^https?:\/\//i.test(item.imagePath)) {
+        // 兼容旧的 car-model/yyyy/... 对象键和新的 car-model/cover/yyyy/... 对象键；
+        // 两者都属于车型照片目录，需要按需获取预签名地址。
+        if (!item.imagePath.startsWith('car-model/')) {
           return Object.assign({}, item, { coverUrl: item.imagePath })
         }
-        return presignCarModelCover(item.imagePath)
-          .then(response => Object.assign({}, item, { coverUrl: response.data || '' }))
+        const cachedCoverUrl = this.getCachedCoverUrl(item.imagePath)
+        if (cachedCoverUrl) {
+          return Object.assign({}, item, { coverUrl: cachedCoverUrl })
+        }
+        return this.resolveCoverUrl(item.imagePath)
+          .then(coverUrl => Object.assign({}, item, { coverUrl }))
           .catch(() => Object.assign({}, item, { coverUrl: '' }))
       }))
     },
@@ -465,11 +681,13 @@ export default {
     },
     handleAdd() {
       this.modelForm = this.getModelForm()
+      this.resetBrandPagination('')
       this.modelOpen = true
     },
     handleEdit(row) {
       getCarModel(row.id).then(response => {
         this.modelForm = Object.assign(this.getModelForm(), response.data || {})
+        this.resetBrandPagination('')
         this.modelOpen = true
       })
     },
@@ -708,5 +926,23 @@ export default {
 .variant-tip {
   color: #5f6b7a;
   font-weight: 500;
+}
+
+/* 品牌字段选中状态高亮：浅蓝背景 + 主题色边框 + 加粗文字，与未选中状态形成明显视觉差异 */
+.brand-field-selected ::v-deep .el-input__inner {
+  background-color: #f0f7ff;
+  border-color: #409eff;
+  font-weight: 500;
+  color: #303133;
+}
+
+/* 品牌下拉面板自定义样式 */
+.car-brand-select-dropdown .el-select-dropdown__item {
+  font-size: 14px;
+}
+
+.car-brand-select-dropdown .el-select-dropdown__item.is-disabled {
+  color: #a8abb2;
+  font-style: italic;
 }
 </style>

@@ -89,6 +89,11 @@ public class DistRescueOrder extends BaseEntity {
     private Long technicianId;
 
     /**
+     * 派单时写入的门店快照。技师后续转店不应改变历史订单的数据归属和访问范围。
+     */
+    private Long storeId;
+
+    /**
      * 技师距用户距离（km）
      */
     private BigDecimal distance;
@@ -104,7 +109,7 @@ public class DistRescueOrder extends BaseEntity {
     private BigDecimal totalAmount;
 
     /**
-     * 0已确认 1赶来中 2救援中 3已完成 4已取消
+     * 0待确认 1赶来中 2救援中 3已完成 4已取消
      */
     private String orderStatus;
 

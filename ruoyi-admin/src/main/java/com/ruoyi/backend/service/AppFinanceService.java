@@ -1,53 +1,223 @@
 package com.ruoyi.backend.service;
 
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.ruoyi.backend.entity.domain.DistFinanceLedger;
+import com.ruoyi.backend.entity.domain.DistStore;
+import com.ruoyi.backend.entity.domain.DistUser;
 import com.ruoyi.backend.entity.dto.AppFinanceDetailQueryDTO;
+import com.ruoyi.backend.enums.DistUserRoleType;
+import com.ruoyi.backend.mapper.DistFinanceLedgerMapper;
+import com.ruoyi.common.exception.ServiceException;
+import lombok.RequiredArgsConstructor;
+import org.springframework.stereotype.Service;
 
+import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.util.List;
+import java.util.Set;
 
 /**
- * 门店端财务中心数据服务。
+ * 门店端财务中心原始台账查询服务。
  *
- * <p>为门店店长提供财务中心页面所需的三类独立数据：核心指标、本月收益趋势、近期收益概览。
- * 所有查询均基于当前店长所属门店的财务台账，金额统一使用分返回。</p>
+ * <p>前端页面仍然保留“核心数据 / 趋势 / 近期收益 / 收益明细”四个入口，但后端返回值统一为
+ * {@code dist_finance_ledger} 表中的原始记录，只负责门店身份校验和必要的查询条件过滤，
+ * 不再在服务层做聚合、展示文案映射或结构重组。</p>
  */
-public interface AppFinanceService {
+@Service
+@RequiredArgsConstructor
+public class AppFinanceService {
+
+    private static final String STATUS_REVERSED = "reversed";
+    private static final String STATUS_PENDING = "pending";
+    private static final String STATUS_AVAILABLE = "available";
+    private static final String STATUS_SETTLING = "settling";
+    private static final String STATUS_SETTLED = "settled";
+    private static final String STATUS_WITHDRAWING = "withdrawing";
+    private static final String STATUS_WITHDRAWN = "withdrawn";
+
+    private static final String LEDGER_TYPE_COMMISSION = "commission";
+    private static final String LEDGER_TYPE_DELIVERY = "delivery_service_fee";
+
+    private static final String DETAIL_TAB_INCOME = "income";
+    private static final String DETAIL_TAB_EXPENSE = "expense";
+    private static final String DETAIL_TAB_SETTLED = "settled";
+    private static final String DETAIL_TAB_PENDING = "pending";
+
+    private static final String DETAIL_TYPE_ALL = "all";
+    private static final String DETAIL_TYPE_ORDER = "order";
+    private static final String DETAIL_TYPE_COMMISSION = "commission";
+    private static final String DETAIL_TYPE_OTHER = "other";
+
+    private static final String DETAIL_MONTH_CURRENT = "current";
+    private static final String DETAIL_MONTH_LAST = "last";
+    private static final String DETAIL_MONTH_THREE = "3months";
+
+    private static final Set<String> PENDING_STATUSES = Set.of(STATUS_PENDING, STATUS_AVAILABLE, STATUS_SETTLING);
+    private static final Set<String> SETTLED_STATUSES = Set.of(STATUS_SETTLED, STATUS_WITHDRAWING, STATUS_WITHDRAWN);
+
+    private final IDistUserService distUserService;
+    private final IDistStoreService distStoreService;
+    private final DistFinanceLedgerMapper ledgerMapper;
+
+    public List<DistFinanceLedger> getCore(Long managerUserId) {
+        Long storeId = resolveStoreId(managerUserId);
+        LambdaQueryWrapper<DistFinanceLedger> wrapper = baseStoreWrapper(storeId)
+            .orderByDesc(DistFinanceLedger::getOccurredTime)
+            .orderByDesc(DistFinanceLedger::getId);
+        return ledgerMapper.selectList(wrapper);
+    }
+
+    public List<DistFinanceLedger> getTrend(Long managerUserId) {
+        Long storeId = resolveStoreId(managerUserId);
+        LocalDateTime monthStart = LocalDate.now().withDayOfMonth(1).atStartOfDay();
+        LocalDateTime monthEndExclusive = capAtNowExclusive(monthStart.plusMonths(1));
+
+        LambdaQueryWrapper<DistFinanceLedger> wrapper = baseStoreWrapper(storeId)
+            .ge(DistFinanceLedger::getOccurredTime, monthStart)
+            .lt(DistFinanceLedger::getOccurredTime, monthEndExclusive)
+            .orderByAsc(DistFinanceLedger::getOccurredTime)
+            .orderByAsc(DistFinanceLedger::getId);
+        return ledgerMapper.selectList(wrapper);
+    }
+
+    public List<DistFinanceLedger> getRecentIncome(Long managerUserId) {
+        Long storeId = resolveStoreId(managerUserId);
+        LocalDateTime recentStart = LocalDate.now().minusDays(6).atStartOfDay();
+        LocalDateTime nowExclusive = LocalDateTime.now().plusNanos(1);
+
+        LambdaQueryWrapper<DistFinanceLedger> wrapper = baseStoreWrapper(storeId)
+            .ge(DistFinanceLedger::getOccurredTime, recentStart)
+            .lt(DistFinanceLedger::getOccurredTime, nowExclusive)
+            .gt(DistFinanceLedger::getAmountCents, 0L)
+            .orderByDesc(DistFinanceLedger::getOccurredTime)
+            .orderByDesc(DistFinanceLedger::getId);
+        return ledgerMapper.selectList(wrapper);
+    }
+
+    public List<DistFinanceLedger> getDetail(Long managerUserId, AppFinanceDetailQueryDTO queryDTO) {
+        Long storeId = resolveStoreId(managerUserId);
+        String detailTab = normalizeDetailTab(queryDTO == null ? null : queryDTO.getTab());
+        String detailType = normalizeDetailType(queryDTO == null ? null : queryDTO.getType());
+        MonthWindow monthWindow = resolveMonthWindow(queryDTO == null ? null : queryDTO.getMonth());
+
+        LambdaQueryWrapper<DistFinanceLedger> wrapper = baseStoreWrapper(storeId)
+            .ge(DistFinanceLedger::getOccurredTime, monthWindow.startTime())
+            .lt(DistFinanceLedger::getOccurredTime, monthWindow.endTimeExclusive());
+
+        applyDetailTabFilter(wrapper, detailTab);
+        applyDetailTypeFilter(wrapper, detailType);
+
+        wrapper
+            .orderByDesc(DistFinanceLedger::getOccurredTime)
+            .orderByDesc(DistFinanceLedger::getId);
+        return ledgerMapper.selectList(wrapper);
+    }
+
+    public List<DistFinanceLedger> listDetailExport(Long managerUserId, AppFinanceDetailQueryDTO queryDTO) {
+        // 导出直接复用原始台账查询，金额、状态和类型均不做任何展示层转换。
+        return getDetail(managerUserId, queryDTO);
+    }
+
+    private LambdaQueryWrapper<DistFinanceLedger> baseStoreWrapper(Long storeId) {
+        return new LambdaQueryWrapper<DistFinanceLedger>()
+            .eq(DistFinanceLedger::getStoreId, storeId)
+            .ne(DistFinanceLedger::getLedgerStatus, STATUS_REVERSED);
+    }
+
+    private void applyDetailTabFilter(LambdaQueryWrapper<DistFinanceLedger> wrapper, String detailTab) {
+        switch (detailTab) {
+            case DETAIL_TAB_INCOME -> wrapper.gt(DistFinanceLedger::getAmountCents, 0L);
+            case DETAIL_TAB_EXPENSE -> wrapper.lt(DistFinanceLedger::getAmountCents, 0L);
+            case DETAIL_TAB_SETTLED -> wrapper.in(DistFinanceLedger::getLedgerStatus, SETTLED_STATUSES);
+            case DETAIL_TAB_PENDING -> wrapper.in(DistFinanceLedger::getLedgerStatus, PENDING_STATUSES);
+            default -> {
+            }
+        }
+    }
+
+    private void applyDetailTypeFilter(LambdaQueryWrapper<DistFinanceLedger> wrapper, String detailType) {
+        switch (detailType) {
+            case DETAIL_TYPE_ORDER -> wrapper.eq(DistFinanceLedger::getLedgerType, LEDGER_TYPE_DELIVERY);
+            case DETAIL_TYPE_COMMISSION -> wrapper.eq(DistFinanceLedger::getLedgerType, LEDGER_TYPE_COMMISSION);
+            case DETAIL_TYPE_OTHER -> wrapper.and(item -> item
+                .notIn(DistFinanceLedger::getLedgerType, LEDGER_TYPE_COMMISSION, LEDGER_TYPE_DELIVERY)
+                .or()
+                .isNull(DistFinanceLedger::getLedgerType));
+            default -> {
+                // all 不追加类型过滤
+            }
+        }
+    }
+
+    private String normalizeDetailTab(String detailTab) {
+        if (detailTab == null || detailTab.isBlank()) {
+            return DETAIL_TAB_INCOME;
+        }
+        return switch (detailTab) {
+            case DETAIL_TAB_INCOME, DETAIL_TAB_EXPENSE, DETAIL_TAB_SETTLED, DETAIL_TAB_PENDING -> detailTab;
+            default -> throw new ServiceException("不支持的收益明细 Tab 筛选条件");
+        };
+    }
+
+    private String normalizeDetailType(String detailType) {
+        if (detailType == null || detailType.isBlank()) {
+            return DETAIL_TYPE_ALL;
+        }
+        return switch (detailType) {
+            case DETAIL_TYPE_ALL, DETAIL_TYPE_ORDER, DETAIL_TYPE_COMMISSION, DETAIL_TYPE_OTHER -> detailType;
+            default -> throw new ServiceException("不支持的收益类型筛选条件");
+        };
+    }
+
+    private MonthWindow resolveMonthWindow(String monthScope) {
+        LocalDate currentMonthStart = LocalDate.now().withDayOfMonth(1);
+        LocalDateTime nowExclusive = LocalDateTime.now().plusNanos(1);
+        String normalizedScope = monthScope == null || monthScope.isBlank() ? DETAIL_MONTH_CURRENT : monthScope;
+
+        return switch (normalizedScope) {
+            case DETAIL_MONTH_CURRENT -> new MonthWindow(
+                currentMonthStart.atStartOfDay(),
+                capAtNowExclusive(currentMonthStart.plusMonths(1).atStartOfDay(), nowExclusive)
+            );
+            case DETAIL_MONTH_LAST -> new MonthWindow(
+                currentMonthStart.minusMonths(1).atStartOfDay(),
+                currentMonthStart.atStartOfDay()
+            );
+            case DETAIL_MONTH_THREE -> new MonthWindow(
+                currentMonthStart.minusMonths(2).atStartOfDay(),
+                capAtNowExclusive(currentMonthStart.plusMonths(1).atStartOfDay(), nowExclusive)
+            );
+            default -> throw new ServiceException("不支持的月份范围筛选条件");
+        };
+    }
 
     /**
-     * 查询门店财务核心数据。
-     *
-     * @param managerUserId 店长用户ID
-     * @return 包含门店总收益、本月佣金、待结算金额、已结算金额的核心指标
+     * 以“当前时刻”为上界截断当前月相关查询，避免未来脏数据提前进入趋势图、近期收益和近三个月明细。
      */
-    List<DistFinanceLedger> getCore(Long managerUserId);
+    private LocalDateTime capAtNowExclusive(LocalDateTime upperBoundExclusive) {
+        return capAtNowExclusive(upperBoundExclusive, LocalDateTime.now().plusNanos(1));
+    }
+
+    private LocalDateTime capAtNowExclusive(LocalDateTime upperBoundExclusive, LocalDateTime nowExclusive) {
+        return upperBoundExclusive.isBefore(nowExclusive) ? upperBoundExclusive : nowExclusive;
+    }
 
     /**
-     * 查询门店本月收益趋势（按日）。
-     *
-     * @param managerUserId 店长用户ID
-     * @return 本月每天的收益金额列表，按日期升序排列
+     * 从店长账号解析所属门店 ID，避免跨门店读取台账。
      */
-    List<DistFinanceLedger> getTrend(Long managerUserId);
+    private Long resolveStoreId(Long managerUserId) {
+        DistUser manager = distUserService.getById(managerUserId);
+        if (manager == null || manager.getRoleType() != DistUserRoleType.STORE || manager.getStoreId() == null) {
+            throw new ServiceException("当前账号不是已绑定门店的店长");
+        }
 
-    /**
-     * 查询门店近期收益概览列表。
-     *
-     * @param managerUserId 店长用户ID
-     * @return 最近几天的收益汇总列表，按日期降序排列
-     */
-    List<DistFinanceLedger> getRecentIncome(Long managerUserId);
+        DistStore store = distStoreService.getById(manager.getStoreId());
+        if (store == null || !"0".equals(store.getStatus())) {
+            throw new ServiceException("所属门店不存在或已停用");
+        }
+        return store.getId();
+    }
 
-    List<DistFinanceLedger> getDetail(Long managerUserId, AppFinanceDetailQueryDTO queryDTO);
-
-    /**
-     * 按收益明细页面当前筛选条件生成导出行。
-     *
-     * <p>数据范围必须与 {@link #getDetail(Long, AppFinanceDetailQueryDTO)} 完全一致，
-     * 防止页面展示和导出结果因筛选口径不同而产生对账差异。</p>
-     *
-     * @param managerUserId 当前店长用户 ID
-     * @param queryDTO 页面筛选条件
-     * @return Excel 导出行
-     */
-    List<DistFinanceLedger> listDetailExport(Long managerUserId, AppFinanceDetailQueryDTO queryDTO);
+    private record MonthWindow(LocalDateTime startTime, LocalDateTime endTimeExclusive) {
+    }
 }

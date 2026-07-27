@@ -7,8 +7,8 @@
                o.order_no,
                o.user_id,
                o.customer_user_id,
-               COALESCE(cu.real_name, cu.username) AS customer_name,
-               cu.phone AS customer_phone,
+               COALESCE(customer.real_name, customer.username, creator.real_name, creator.username) AS customer_name,
+               COALESCE(customer.phone, creator.phone) AS customer_phone,
                o.store_id,
                o.handler_sys_user_id,
                o.handler_dept_id,
@@ -24,8 +24,8 @@
                o.total_amount,
                o.create_time
         FROM car_order o
-        LEFT JOIN car_order_info i ON i.order_id = o.id
-        LEFT JOIN dist_user cu ON cu.id = COALESCE(o.customer_user_id, o.user_id)
+        LEFT JOIN dist_user customer ON customer.id = o.customer_user_id
+        LEFT JOIN dist_user creator ON creator.id = o.user_id AND o.customer_user_id IS NULL
         LEFT JOIN dist_store s ON s.id = o.store_id
         LEFT JOIN sys_user su ON su.user_id = o.handler_sys_user_id
         LEFT JOIN sys_dept sd ON sd.dept_id = o.handler_dept_id
@@ -39,26 +39,41 @@
                         <if test="departmentScope.includeUnassigned">OR o.handler_sys_user_id IS NULL</if>)
                 </when>
                 <when test="departmentScope != null and departmentScope.type.name() == 'DEPARTMENT'">
-                    AND o.handler_dept_id = #{departmentScope.deptId}
+                    <choose>
+                        <when test="departmentScope.includeDescendants">
+                            AND o.handler_dept_id IN (
+                                SELECT dept_id FROM sys_dept
+                                WHERE dept_id = #{departmentScope.deptId}
+                                   OR FIND_IN_SET(#{departmentScope.deptId}, ancestors)
+                            )
+                        </when>
+                        <otherwise>AND o.handler_dept_id = #{departmentScope.deptId}</otherwise>
+                    </choose>
                 </when>
             </choose>
             <if test="dto.orderStatus != null and dto.orderStatus != ''">
                 AND o.order_status = #{dto.orderStatus}
             </if>
             <if test="dto.customerName != null and dto.customerName != ''">
-                AND (cu.real_name LIKE CONCAT('%', #{dto.customerName}, '%')
-                    OR cu.username LIKE CONCAT('%', #{dto.customerName}, '%'))
+                AND (customer.real_name LIKE CONCAT('%', #{dto.customerName}, '%')
+                    OR customer.username LIKE CONCAT('%', #{dto.customerName}, '%')
+                    OR creator.real_name LIKE CONCAT('%', #{dto.customerName}, '%')
+                    OR creator.username LIKE CONCAT('%', #{dto.customerName}, '%'))
             </if>
             <if test="dto.customerPhone != null and dto.customerPhone != ''">
-                AND cu.phone LIKE CONCAT('%', #{dto.customerPhone}, '%')
+                AND (customer.phone LIKE CONCAT('%', #{dto.customerPhone}, '%')
+                    OR creator.phone LIKE CONCAT('%', #{dto.customerPhone}, '%'))
             </if>
             <if test="userIds != null and userIds.size() &gt; 0 and storeIds != null and storeIds.size() &gt; 0">
-                AND (
-                    o.user_id IN
+                AND o.id IN (
+                    SELECT scoped_order.id FROM car_order scoped_order
+                    WHERE scoped_order.user_id IN
                     <foreach collection="userIds" item="userId" open="(" separator="," close=")">
                         #{userId}
                     </foreach>
-                    OR o.store_id IN
+                    UNION
+                    SELECT scoped_store_order.id FROM car_order scoped_store_order
+                    WHERE scoped_store_order.store_id IN
                     <foreach collection="storeIds" item="storeId" open="(" separator="," close=")">
                         #{storeId}
                     </foreach>

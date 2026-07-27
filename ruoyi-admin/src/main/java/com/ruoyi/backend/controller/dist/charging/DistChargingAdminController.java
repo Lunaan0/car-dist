@@ -1,25 +1,21 @@
 package com.ruoyi.backend.controller.dist.charging;
 
 import com.baomidou.mybatisplus.core.metadata.IPage;
-import com.ruoyi.backend.entity.domain.DistChargingPile;
+import com.ruoyi.backend.entity.domain.DistChargingPileRealtime;
 import com.ruoyi.backend.entity.domain.DistChargingStation;
 import com.ruoyi.backend.entity.dto.ChargingPileAdminSaveDTO;
 import com.ruoyi.backend.entity.dto.ChargingStationAdminPageDTO;
 import com.ruoyi.backend.entity.dto.ChargingStationAdminSaveDTO;
 import com.ruoyi.backend.entity.vo.ChargingStationVo;
 import com.ruoyi.backend.entity.vo.PileItemVo;
-import com.ruoyi.backend.enums.ChargeType;
-import com.ruoyi.backend.enums.ChargingInterfaceType;
-import com.ruoyi.backend.enums.ChargingOperatorType;
-import com.ruoyi.backend.enums.CurrentType;
-import com.ruoyi.backend.enums.PileStatus;
+import com.ruoyi.backend.service.IDistChargingPileRealtimeService;
 import com.ruoyi.backend.service.IDistChargingPileService;
 import com.ruoyi.backend.service.IDistChargingStationService;
 import com.ruoyi.common.annotation.Log;
 import com.ruoyi.common.core.domain.Result;
 import com.ruoyi.common.enums.BusinessType;
+import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
-import org.springframework.beans.BeanUtils;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -30,8 +26,6 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
-import static com.ruoyi.backend.utils.EnumUtils.resolveEnum;
-
 import java.util.List;
 
 @RestController
@@ -41,6 +35,7 @@ public class DistChargingAdminController {
 
     private final IDistChargingStationService chargingStationService;
     private final IDistChargingPileService chargingPileService;
+    private final IDistChargingPileRealtimeService chargingPileRealtimeService;
 
     @PreAuthorize("@ss.hasPermi('dist:charging:list')")
     @GetMapping("/station/list")
@@ -57,16 +52,16 @@ public class DistChargingAdminController {
     @PreAuthorize("@ss.hasPermi('dist:charging:add')")
     @Log(title = "充电站管理", businessType = BusinessType.INSERT)
     @PostMapping("/station")
-    public Result<Void> addStation(@RequestBody ChargingStationAdminSaveDTO saveDTO) {
-        chargingStationService.addStation(toStation(saveDTO));
+    public Result<Void> addStation(@Valid @RequestBody ChargingStationAdminSaveDTO saveDTO) {
+        chargingStationService.addStation(saveDTO);
         return Result.success();
     }
 
     @PreAuthorize("@ss.hasPermi('dist:charging:edit')")
     @Log(title = "充电站管理", businessType = BusinessType.UPDATE)
     @PutMapping("/station")
-    public Result<Void> editStation(@RequestBody ChargingStationAdminSaveDTO saveDTO) {
-        chargingStationService.editStation(toStation(saveDTO));
+    public Result<Void> editStation(@Valid @RequestBody ChargingStationAdminSaveDTO saveDTO) {
+        chargingStationService.editStation(saveDTO);
         return Result.success();
     }
 
@@ -87,16 +82,16 @@ public class DistChargingAdminController {
     @PreAuthorize("@ss.hasPermi('dist:charging:add')")
     @Log(title = "充电桩管理", businessType = BusinessType.INSERT)
     @PostMapping("/pile")
-    public Result<Void> addPile(@RequestBody ChargingPileAdminSaveDTO saveDTO) {
-        chargingPileService.addPile(toPile(saveDTO));
+    public Result<Void> addPile(@Valid @RequestBody ChargingPileAdminSaveDTO saveDTO) {
+        chargingPileService.addPile(saveDTO);
         return Result.success();
     }
 
     @PreAuthorize("@ss.hasPermi('dist:charging:edit')")
     @Log(title = "充电桩管理", businessType = BusinessType.UPDATE)
     @PutMapping("/pile")
-    public Result<Void> editPile(@RequestBody ChargingPileAdminSaveDTO saveDTO) {
-        chargingPileService.editPile(toPile(saveDTO));
+    public Result<Void> editPile(@Valid @RequestBody ChargingPileAdminSaveDTO saveDTO) {
+        chargingPileService.editPile(saveDTO);
         return Result.success();
     }
 
@@ -108,21 +103,33 @@ public class DistChargingAdminController {
         return Result.success();
     }
 
-    private DistChargingStation toStation(ChargingStationAdminSaveDTO saveDTO) {
-        DistChargingStation station = new DistChargingStation();
-        BeanUtils.copyProperties(saveDTO, station);
-        station.setOperatorType(resolveEnum(ChargingOperatorType.class, saveDTO.getOperatorType(), "运营类型不合法"));
-        return station;
+    /**
+     * 获取充电桩实时数据。
+     *
+     * <p>优先返回上次保存的实时数据；若无记录，则从充电桩表取额定参数作为默认值。</p>
+     *
+     * @param pileId 充电桩主键
+     * @return 实时数据或默认数据
+     */
+    @PreAuthorize("@ss.hasPermi('dist:charging:query')")
+    @GetMapping("/pile/{pileId}/realtime")
+    public Result<DistChargingPileRealtime> getPileRealtime(@PathVariable Long pileId) {
+        return Result.success(chargingPileRealtimeService.getRealtimeOrDefault(pileId));
     }
 
-    private DistChargingPile toPile(ChargingPileAdminSaveDTO saveDTO) {
-        DistChargingPile pile = new DistChargingPile();
-        BeanUtils.copyProperties(saveDTO, pile);
-        pile.setChargeType(resolveEnum(ChargeType.class, saveDTO.getChargeType(), "充电类型不合法"));
-        pile.setCurrentType(resolveEnum(CurrentType.class, saveDTO.getCurrentType(), "电流类型不合法"));
-        pile.setInterfaceType(resolveEnum(ChargingInterfaceType.class, saveDTO.getInterfaceType(), "接口标准不合法"));
-        pile.setStatus(resolveEnum(PileStatus.class, saveDTO.getStatus(), "设备状态不合法"));
-        return pile;
+    /**
+     * 保存或更新充电桩实时数据。
+     *
+     * <p>根据 pileId 查找已有记录，存在则更新，不存在则新增。</p>
+     *
+     * @param realtime 实时数据（pileId 必填）
+     */
+    @PreAuthorize("@ss.hasPermi('dist:charging:edit')")
+    @Log(title = "充电桩实时数据", businessType = BusinessType.UPDATE)
+    @PutMapping("/pile/realtime")
+    public Result<Void> updatePileRealtime(@RequestBody DistChargingPileRealtime realtime) {
+        chargingPileRealtimeService.saveOrUpdateRealtime(realtime);
+        return Result.success();
     }
 
 }

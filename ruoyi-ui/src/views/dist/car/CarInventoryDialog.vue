@@ -37,7 +37,7 @@
         <el-row :gutter="16">
           <el-col :span="12"><el-form-item label="车型版本" prop="variantId"><el-select v-model="form.variantId" style="width:100%" placeholder="请选择"><el-option v-for="item in variants" :key="item.id" :label="item.name" :value="item.id" /></el-select></el-form-item></el-col>
           <el-col :span="12"><el-form-item label="库存状态" prop="inventoryStatus"><el-select v-model="form.inventoryStatus" style="width:100%"><el-option v-for="item in manualStatusOptions" :key="item.value" :label="item.label" :value="item.value" /></el-select></el-form-item></el-col>
-          <el-col :span="12"><el-form-item label="VIN码"><el-input v-model.trim="form.vin" maxlength="32" /></el-form-item></el-col>
+          <el-col :span="12"><el-form-item label="VIN码" prop="vin"><el-input v-model.trim="form.vin" maxlength="17" show-word-limit placeholder="17 位 VIN 码，可留空" /></el-form-item></el-col>
           <el-col :span="12"><el-form-item label="车辆颜色" prop="vehicleColor"><el-input v-model.trim="form.vehicleColor" maxlength="32" /></el-form-item></el-col>
           <el-col :span="12"><el-form-item label="提车门店"><el-select v-model="form.storeId" clearable style="width:100%" placeholder="不可售可不选"><el-option v-for="item in stores" :key="item.id" :label="item.storeName" :value="item.id" /></el-select></el-form-item></el-col>
           <el-col :span="12"><el-form-item label="生产日期"><el-date-picker v-model="form.productionDate" type="date" value-format="yyyy-MM-dd" style="width:100%" /></el-form-item></el-col>
@@ -53,6 +53,7 @@
 <script>
 import { addCarVehicle, getCarVehicle, listCarVariants, listCarVehicles, removeCarVehicle, updateCarVehicle } from '@/api/dist/car'
 import { listDistStoreAll } from '@/api/dist/store'
+import { vinRule, lengthRule } from '@/utils/dist-form-rules'
 
 export default {
   name: 'CarInventoryDialog',
@@ -64,7 +65,19 @@ export default {
       form: this.emptyForm(),
       inventoryStatusOptions: [{ label: '可售', value: 'available' }, { label: '已锁定', value: 'locked' }, { label: '已售', value: 'sold' }, { label: '已交付', value: 'delivered' }, { label: '不可售', value: 'unavailable' }],
       manualStatusOptions: [{ label: '可售', value: 'available' }, { label: '不可售', value: 'unavailable' }],
-      rules: { variantId: [{ required: true, message: '请选择车型版本', trigger: 'change' }], vehicleColor: [{ required: true, message: '请输入车辆颜色', trigger: 'blur' }], inventoryStatus: [{ required: true, message: '请选择库存状态', trigger: 'change' }] }
+      // 实车库存表单校验：
+      // - variantId/inventoryStatus：必选
+      // - vehicleColor：必填 + 长度 32
+      // - vin：非必填（后端注释"未录入时可为空"），但填写时必须为 17 位 VIN 格式
+      rules: {
+        variantId: [{ required: true, message: '请选择车型版本', trigger: 'change' }],
+        vehicleColor: [
+          { required: true, message: '请输入车辆颜色', trigger: 'blur' },
+          ...lengthRule('车辆颜色', 32)
+        ],
+        inventoryStatus: [{ required: true, message: '请选择库存状态', trigger: 'change' }],
+        vin: vinRule({ required: false })
+      }
     }
   },
   watch: { visible(open) { if (open) this.initialize() } },

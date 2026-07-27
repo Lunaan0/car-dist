@@ -3,6 +3,7 @@ package com.ruoyi.backend.service;
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.baomidou.mybatisplus.extension.service.IService;
 import com.ruoyi.backend.entity.domain.DistMaterial;
+import com.ruoyi.backend.entity.dto.DistMaterialAdminSaveDTO;
 import com.ruoyi.backend.entity.dto.DistMaterialAuditDTO;
 import com.ruoyi.backend.entity.dto.DistMaterialOfflineDTO;
 import com.ruoyi.backend.entity.dto.DistMaterialPageDTO;
@@ -28,8 +29,14 @@ public interface IDistMaterialService extends IService<DistMaterial> {
     /** @param material 待创建素材 */
     void addMaterial(DistMaterial material);
 
+    /** 管理端 DTO 的实体转换与枚举校验在服务层完成。 */
+    void addMaterial(DistMaterialAdminSaveDTO saveDTO);
+
     /** @param material 含主键的待修改素材 */
     void editMaterial(DistMaterial material);
+
+    /** 管理端 DTO 的实体转换与枚举校验在服务层完成。 */
+    void editMaterial(DistMaterialAdminSaveDTO saveDTO);
 
     /** @param ids 待删除素材主键数组 */
     void removeMaterial(Long[] ids);

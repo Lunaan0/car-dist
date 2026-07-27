@@ -122,7 +122,7 @@
         <el-row :gutter="16" class="material-form-grid">
           <el-col :span="12">
             <el-form-item label="素材标题" prop="title">
-              <el-input v-model="form.title" placeholder="请输入素材标题" />
+              <el-input v-model="form.title" maxlength="64" show-word-limit placeholder="请输入素材标题" />
             </el-form-item>
           </el-col>
           <el-col :span="12">
@@ -133,7 +133,7 @@
             </el-form-item>
           </el-col>
           <el-col :span="12">
-            <el-form-item label="分类名称">
+            <el-form-item label="分类名称" prop="categoryName">
               <el-select
                 v-model="form.categoryName"
                 clearable
@@ -145,19 +145,19 @@
             </el-form-item>
           </el-col>
           <el-col :span="12">
-            <el-form-item label="专题名称">
-              <el-input v-model="form.topicName" placeholder="如：七月成交冲刺" />
+            <el-form-item label="专题名称" prop="topicName">
+              <el-input v-model="form.topicName" maxlength="64" show-word-limit placeholder="如：七月成交冲刺" />
             </el-form-item>
           </el-col>
           <el-col :span="12">
-            <el-form-item label="适用车型">
+            <el-form-item label="适用车型" prop="applicableModel">
               <el-select v-model="form.applicableModel" filterable clearable placeholder="请选择适用车型" style="width: 100%">
                 <el-option v-for="item in formOptions.applicableModels" :key="item" :label="item" :value="item" />
               </el-select>
             </el-form-item>
           </el-col>
           <el-col :span="12">
-            <el-form-item label="标签">
+            <el-form-item label="标签" prop="featureTags">
               <div class="feature-tag-editor" @click="focusFeatureTagInput">
                 <el-tag
                   v-for="tag in featureTagValues"
@@ -178,12 +178,12 @@
             </el-form-item>
           </el-col>
           <el-col :span="24">
-            <el-form-item label="副标题">
-              <el-input v-model="form.subTitle" placeholder="补充说明或一句话卖点" />
+            <el-form-item label="副标题" prop="subTitle">
+              <el-input v-model="form.subTitle" maxlength="128" show-word-limit placeholder="补充说明或一句话卖点" />
             </el-form-item>
           </el-col>
           <el-col :span="24">
-            <el-form-item label="封面图片">
+            <el-form-item label="封面图片" prop="coverUrl">
               <el-upload :show-file-list="false" accept="image/jpeg,image/png,image/webp" :http-request="request => uploadMedia(request, 'coverUrl')">
                 <el-button size="small" icon="el-icon-upload">上传封面</el-button>
               </el-upload>
@@ -193,7 +193,7 @@
 
           <template v-if="form.materialType === 'poster'">
             <el-col :span="24">
-              <el-form-item label="海报原图">
+              <el-form-item label="海报原图" prop="contentUrl">
                 <el-upload :show-file-list="false" accept="image/jpeg,image/png,image/webp" :http-request="request => uploadMedia(request, 'contentUrl')">
                   <el-button size="small" icon="el-icon-upload">上传海报原图</el-button>
                 </el-upload>
@@ -204,7 +204,7 @@
 
           <template v-if="form.materialType === 'video'">
             <el-col :span="24">
-              <el-form-item label="视频文件">
+              <el-form-item label="视频文件" prop="contentUrl">
                 <el-upload :show-file-list="false" accept="video/mp4" :http-request="request => uploadMedia(request, 'contentUrl')">
                   <el-button size="small" icon="el-icon-upload">上传 MP4 视频</el-button>
                 </el-upload>
@@ -215,56 +215,56 @@
 
           <template v-if="form.materialType === 'article'">
             <el-col :span="24">
-              <el-form-item label="推广正文">
+              <el-form-item label="推广正文" prop="contentText">
                 <el-input v-model="form.contentText" type="textarea" :rows="8" placeholder="请输入标准推广文案正文，供全员统一引用。" />
               </el-form-item>
             </el-col>
           </template>
 
           <el-col :span="24">
-            <el-form-item label="分享标题">
-              <el-input v-model="form.shareTitle" placeholder="全员分享时统一展示的标题" />
+            <el-form-item label="分享标题" prop="shareTitle">
+              <el-input v-model="form.shareTitle" maxlength="128" show-word-limit placeholder="全员分享时统一展示的标题" />
             </el-form-item>
           </el-col>
           <el-col :span="24">
-            <el-form-item label="分享描述">
-              <el-input v-model="form.shareDesc" type="textarea" :rows="2" placeholder="分享卡片描述文案" />
+            <el-form-item label="分享描述" prop="shareDesc">
+              <el-input v-model="form.shareDesc" type="textarea" :rows="2" maxlength="500" show-word-limit placeholder="分享卡片描述文案" />
             </el-form-item>
           </el-col>
           <el-col :span="24">
-            <el-form-item label="统一话术">
-              <el-input v-model="form.shareText" type="textarea" :rows="4" placeholder="总部统一推广话术，所有成员按此转发。" />
+            <el-form-item label="统一话术" prop="shareText">
+              <el-input v-model="form.shareText" type="textarea" :rows="4" maxlength="1000" show-word-limit placeholder="总部统一推广话术，所有成员按此转发。" />
             </el-form-item>
           </el-col>
           <el-col :span="24">
-            <el-form-item label="价格口径">
-              <el-input v-model="form.pricePolicy" type="textarea" :rows="2" placeholder="如涉及价格、补贴、活动方案，请统一说明口径。" />
+            <el-form-item label="价格口径" prop="pricePolicy">
+              <el-input v-model="form.pricePolicy" type="textarea" :rows="2" maxlength="500" show-word-limit placeholder="如涉及价格、补贴、活动方案，请统一说明口径。" />
             </el-form-item>
           </el-col>
           <el-col :span="24">
-            <el-form-item label="合规提示">
-              <el-input v-model="form.complianceNotice" type="textarea" :rows="3" placeholder="填写总部统一合规提示、禁用词提醒、不可承诺事项等。" />
+            <el-form-item label="合规提示" prop="complianceNotice">
+              <el-input v-model="form.complianceNotice" type="textarea" :rows="3" maxlength="500" show-word-limit placeholder="填写总部统一合规提示、禁用词提醒、不可承诺事项等。" />
             </el-form-item>
           </el-col>
 
           <el-col :span="6">
-            <el-form-item label="允许预览">
+            <el-form-item label="允许预览" prop="allowPreview">
               <el-switch v-model="form.allowPreview" :active-value="1" :inactive-value="0" />
             </el-form-item>
           </el-col>
           <el-col :span="6">
-            <el-form-item label="允许保存">
+            <el-form-item label="允许保存" prop="allowSave">
               <el-switch v-model="form.allowSave" :active-value="1" :inactive-value="0" />
             </el-form-item>
           </el-col>
           <el-col :span="6">
-            <el-form-item label="允许分享">
+            <el-form-item label="允许分享" prop="allowShare">
               <el-switch v-model="form.allowShare" :active-value="1" :inactive-value="0" />
             </el-form-item>
           </el-col>
 
           <el-col :span="12">
-            <el-form-item label="默认状态">
+            <el-form-item label="默认状态" prop="status">
               <el-radio-group v-model="form.status">
                 <el-radio label="2">草稿</el-radio>
                 <el-radio label="1">下架</el-radio>
@@ -272,12 +272,12 @@
             </el-form-item>
           </el-col>
           <el-col :span="12">
-            <el-form-item label="排序值">
+            <el-form-item label="排序值" prop="sortOrder">
               <el-input-number v-model="form.sortOrder" :min="0" controls-position="right" style="width: 100%" />
             </el-form-item>
           </el-col>
           <el-col :span="12">
-            <el-form-item label="开始时间">
+            <el-form-item label="开始时间" prop="publishStartTime">
               <el-date-picker
                 v-model="form.publishStartTime"
                 type="datetime"
@@ -288,7 +288,7 @@
             </el-form-item>
           </el-col>
           <el-col :span="12">
-            <el-form-item label="结束时间">
+            <el-form-item label="结束时间" prop="publishEndTime">
               <el-date-picker
                 v-model="form.publishEndTime"
                 type="datetime"
@@ -299,8 +299,8 @@
             </el-form-item>
           </el-col>
           <el-col :span="24">
-            <el-form-item label="运营备注">
-              <el-input v-model="form.remark" type="textarea" :rows="2" placeholder="内部运营备注，如投放场景、适用范围、更新提醒等。" />
+            <el-form-item label="运营备注" prop="remark">
+              <el-input v-model="form.remark" type="textarea" :rows="2" maxlength="255" show-word-limit placeholder="内部运营备注，如投放场景、适用范围、更新提醒等。" />
             </el-form-item>
           </el-col>
         </el-row>
@@ -385,6 +385,7 @@ import {
   uploadMaterialMedia,
   updateMaterial
 } from '@/api/dist/material'
+import { conditionalRequiredRule, lengthRule, requiredSelect, requiredUpload, switchRequired, integerRangeRule, dateStartRule, dateEndRule, requiredString } from '@/utils/dist-form-rules'
 
 export default {
   name: 'DistMaterialAdmin',
@@ -441,11 +442,82 @@ export default {
       publishForm: this.getPublishForm(),
       offlineForm: this.getOfflineForm(),
       rules: {
-        title: [{ required: true, message: '请输入素材标题', trigger: 'blur' }],
-        materialType: [{ required: true, message: '请选择素材类型', trigger: 'change' }]
+        // 素材标题：必填 + 最长 64 字符（与 maxlength 一致）
+        title: [...requiredString('素材标题', 64)],
+        // 素材类型：必选
+        materialType: requiredSelect('素材类型'),
+        // 封面图片必填：素材列表与前端分享都依赖封面图展示
+        coverUrl: requiredUpload('封面图片'),
+        // 内容资源条件必填：根据 materialType 决定上传海报/视频还是填写推广正文
+        // - poster/video：必须上传 contentUrl
+        // - article：必须填写 contentText
+        contentUrl: [
+          {
+            validator: (rule, value, callback) => {
+              if (this.form.materialType === 'poster' || this.form.materialType === 'video') {
+                if (!value) {
+                  return callback(new Error('请上传内容资源'))
+                }
+              }
+              callback()
+            },
+            trigger: 'change'
+          }
+        ],
+        contentText: [
+          {
+            validator: (rule, value, callback) => {
+              if (this.form.materialType === 'article') {
+                if (!value || !String(value).trim()) {
+                  return callback(new Error('请输入推广正文'))
+                }
+              }
+              callback()
+            },
+            trigger: 'blur'
+          }
+        ],
+        // 副标题：非必填，填写时限制长度
+        subTitle: lengthRule('副标题', 128),
+        // 分类名称：必填，素材归档需要分类
+        categoryName: [...requiredSelect('分类名称'), ...lengthRule('分类名称', 64)],
+        // 专题名称：非必填，填写时限制长度
+        topicName: lengthRule('专题名称', 64),
+        // 适用车型：必填，汽车素材需要关联车型
+        applicableModel: requiredSelect('适用车型'),
+        // 分享标题：必填，分享推广时需要标题
+        shareTitle: [...requiredString('分享标题', 128)],
+        // 分享描述：非必填，填写时限制长度
+        shareDesc: lengthRule('分享描述', 500),
+        // 统一话术：必填，推广素材需要统一话术
+        shareText: [...requiredString('统一话术', 1000)],
+        // 价格口径：非必填，填写时限制长度
+        pricePolicy: lengthRule('价格口径', 500),
+        // 合规提示：非必填，填写时限制长度
+        complianceNotice: lengthRule('合规提示', 500),
+        // 默认状态必选：草稿/下架
+        status: requiredSelect('默认状态'),
+        // 三个权限开关：业务上必须明确设置（1=允许 / 0=禁止），避免接口默认值丢失导致权限异常
+        allowPreview: switchRequired('允许预览'),
+        allowSave: switchRequired('允许保存'),
+        allowShare: switchRequired('允许分享'),
+        // 排序值：整数 0-32767
+        sortOrder: integerRangeRule('排序值', { min: 0, max: 32767 }),
+        // 上架时间窗：开始时间必须早于结束时间
+        publishStartTime: dateStartRule('上架开始时间', () => this.form.publishEndTime, { required: false }),
+        publishEndTime: dateEndRule('上架结束时间', () => this.form.publishStartTime, { required: false }),
+        // 运营备注：非必填，填写时限制长度
+        remark: lengthRule('运营备注', 255)
       },
+      // 素材审核表单校验：
+      // - auditStatus：必选
+      // - auditRemark：驳回时必填（auditStatus === '2'），最长 500 字符；通过时非必填但仍校验长度
       auditRules: {
-        auditStatus: [{ required: true, message: '请选择审核结果', trigger: 'change' }]
+        auditStatus: [{ required: true, message: '请选择审核结果', trigger: 'change' }],
+        auditRemark: [
+          ...conditionalRequiredRule('审核备注', () => this.auditForm.auditStatus === '2'),
+          ...lengthRule('审核备注', 500)
+        ]
       }
     }
   },
@@ -576,14 +648,13 @@ export default {
       if (!objectUrl) {
         return Promise.resolve('')
       }
-      if (this.mediaPreviewUrlCache[objectUrl]) {
+      if (Object.prototype.hasOwnProperty.call(this.mediaPreviewUrlCache, objectUrl)) {
         return Promise.resolve(this.mediaPreviewUrlCache[objectUrl])
       }
       return getMaterialMediaPreviewUrl(objectUrl).then(response => {
         const previewUrl = response.data || ''
-        if (previewUrl) {
-          this.$set(this.mediaPreviewUrlCache, objectUrl, previewUrl)
-        }
+        // 空字符串也要缓存：OSS 未配置或预览不可用时，避免列表每次刷新都重复请求并刷屏提示。
+        this.$set(this.mediaPreviewUrlCache, objectUrl, previewUrl)
         return previewUrl
       })
     },

@@ -31,7 +31,7 @@ import com.ruoyi.backend.mapper.DistFinanceLedgerMapper;
 import com.ruoyi.backend.mapper.DistFinanceSettlementMapper;
 import com.ruoyi.backend.mapper.DistFinanceWithdrawalMapper;
 import com.ruoyi.backend.service.ICarOrderService;
-import com.ruoyi.backend.service.IDistAccessoryOrderService;
+import com.ruoyi.backend.service.DistAccessoryOrderService;
 import com.ruoyi.backend.service.IDistChargingOrderService;
 import com.ruoyi.backend.service.IDistMaintenanceOrderService;
 import com.ruoyi.backend.service.IDistRescueOrderService;
@@ -92,7 +92,7 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
     private final IDeliveryRuleConfigService deliveryRuleConfigService;
     private final IDistReportCenterService reportCenterService;
     private final IDistUserBankCardService distUserBankCardService;
-    private final IDistAccessoryOrderService accessoryOrderService;
+    private final DistAccessoryOrderService accessoryOrderService;
     private final IDistChargingOrderService chargingOrderService;
     private final IDistMaintenanceOrderService maintenanceOrderService;
     private final IDistRescueOrderService rescueOrderService;
@@ -352,8 +352,11 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
                 "settled".equals(String.valueOf(order.getServiceFeeStatus()).toLowerCase()) ? STATUS_SETTLED : STATUS_AVAILABLE,
                 order.getDeliveredTime() == null ? DateUtils.toLocalDateTime(order.getCreateTime()) : order.getDeliveredTime(), order.getDeliveredTime());
         }
-        syncDeliveredOrderCommissions(orders);
-        syncOtherBusinessCommissions();
+        // 分佣链在一次同步中共享同一份用户索引，避免每笔订单逐级查询父用户形成 N+1。
+        Map<Long, DistUser> commissionUserIndex = distUserService.list().stream()
+            .collect(Collectors.toMap(DistUser::getId, Function.identity()));
+        syncDeliveredOrderCommissions(orders, commissionUserIndex);
+        syncOtherBusinessCommissions(commissionUserIndex);
     }
 
     /**
@@ -412,7 +415,7 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
     }
 
     /** 其余业务沿用同一分销链和规则快照，完成条件由各自订单状态决定。 */
-    private void syncOtherBusinessCommissions() {
+    private void syncOtherBusinessCommissions(Map<Long, DistUser> commissionUserIndex) {
         Map<String, CommissionBusinessRuleDTO> rules = deliveryRuleConfigService.getConfig().getBusinessRules().stream()
             .filter(item -> Boolean.TRUE.equals(item.getEnabled()))
             .collect(Collectors.toMap(CommissionBusinessRuleDTO::getBusinessType, Function.identity(), (left, right) -> left));
@@ -423,7 +426,7 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
                     && Integer.valueOf(2).equals(order.getOrderStatus())) {
                     syncBusinessCommission("accessory", "accessory_order_commission", order.getId(), order.getOrderNo(), order.getUserId(),
                         yuanToCents(order.getPayAmount()), order.getPaidAt() == null
-                ? DateUtils.toLocalDateTime(order.getUpdateTime()) : order.getPaidAt(), accessoryRule);
+                ? DateUtils.toLocalDateTime(order.getUpdateTime()) : order.getPaidAt(), accessoryRule, commissionUserIndex);
                 }
             }
         }
@@ -433,7 +436,7 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
                 if (order.getUserId() != null && order.getTotalAmount() != null && order.getOrderStatus() != null && order.getPayStatus() != null
                     && order.getOrderStatus().getCode() == 2 && order.getPayStatus().getCode() == 1) {
                     syncBusinessCommission("charging", "charging_order_commission", order.getId(), order.getOrderNo(), order.getUserId(),
-            yuanToCents(order.getTotalAmount()), order.getPayTime() == null ? DateUtils.toLocalDateTime(order.getCreateTime()) : order.getPayTime(), chargingRule);
+            yuanToCents(order.getTotalAmount()), order.getPayTime() == null ? DateUtils.toLocalDateTime(order.getCreateTime()) : order.getPayTime(), chargingRule, commissionUserIndex);
                 }
             }
         }
@@ -443,25 +446,26 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
                 if (order.getUserId() != null && order.getTotalAmount() != null && order.getTotalAmount().compareTo(BigDecimal.ZERO) > 0
                     && "3".equals(order.getOrderStatus()) && "1".equals(order.getPayStatus())) {
                     syncBusinessCommission("after_sale", "maintenance_order_commission", order.getId(), order.getOrderNo(), order.getUserId(),
-            yuanToCents(order.getTotalAmount()), DateUtils.toLocalDateTime(order.getUpdateTime()), afterSaleRule);
+            yuanToCents(order.getTotalAmount()), DateUtils.toLocalDateTime(order.getUpdateTime()), afterSaleRule, commissionUserIndex);
                 }
             }
             for (DistRescueOrder order : rescueOrderService.list()) {
                 if (order.getUserId() != null && order.getTotalAmount() != null && order.getTotalAmount().compareTo(BigDecimal.ZERO) > 0
                     && "3".equals(order.getOrderStatus())) {
                     syncBusinessCommission("after_sale", "rescue_order_commission", order.getId(), order.getOrderNo(), order.getUserId(),
-            yuanToCents(order.getTotalAmount()), order.getFinishTime() == null ? DateUtils.toLocalDateTime(order.getCreateTime()) : order.getFinishTime(), afterSaleRule);
+            yuanToCents(order.getTotalAmount()), order.getFinishTime() == null ? DateUtils.toLocalDateTime(order.getCreateTime()) : order.getFinishTime(), afterSaleRule, commissionUserIndex);
                 }
             }
         }
     }
 
     private void syncBusinessCommission(String businessType, String sourceType, Long sourceId, String sourceNo, Long userId,
-                                        long amountCents, LocalDateTime occurredTime, CommissionBusinessRuleDTO rule) {
+                                        long amountCents, LocalDateTime occurredTime, CommissionBusinessRuleDTO rule,
+                                        Map<Long, DistUser> commissionUserIndex) {
         if (amountCents <= 0) {
             return;
         }
-        for (Map.Entry<DistUserLevel, DistUser> entry : resolveCommissionChain(userId).entrySet()) {
+        for (Map.Entry<DistUserLevel, DistUser> entry : resolveCommissionChain(userId, commissionUserIndex).entrySet()) {
             BigDecimal rate = resolveRate(rule.getLevelRates(), entry.getKey());
             long commission = calculateCommission(amountCents, rate);
             if (commission <= 0) {
@@ -490,7 +494,7 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
      * 将已交付新车按现有六级规则拆成各角色的佣金台账。只落已交付订单，且每个角色以
      * “订单 + 角色受益人”作为唯一来源，规则调整后不会覆盖已进入财务流程的历史记录。
      */
-    private void syncDeliveredOrderCommissions(List<CarOrder> orders) {
+    private void syncDeliveredOrderCommissions(List<CarOrder> orders, Map<Long, DistUser> commissionUserIndex) {
         DeliveryRuleConfigDTO config = deliveryRuleConfigService.getConfig();
         CommissionBusinessRuleDTO rule = config.getBusinessRules().stream()
             .filter(item -> "new_car".equals(item.getBusinessType()) && Boolean.TRUE.equals(item.getEnabled()))
@@ -504,7 +508,7 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
                 || order.getTotalAmount() == null || order.getTotalAmount() <= 0 || order.getUserId() == null) {
                 continue;
             }
-            Map<DistUserLevel, DistUser> chain = resolveCommissionChain(order.getUserId());
+            Map<DistUserLevel, DistUser> chain = resolveCommissionChain(order.getUserId(), commissionUserIndex);
             for (Map.Entry<DistUserLevel, DistUser> entry : chain.entrySet()) {
                 BigDecimal rate = resolveRate(rates, entry.getKey());
                 long amount = calculateCommission(order.getTotalAmount(), rate);
@@ -520,15 +524,16 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
     }
 
     /** 沿分销父链向上查找各层级，遇到重复层级时保留距离订单最近的实际归属人。 */
-    private Map<DistUserLevel, DistUser> resolveCommissionChain(Long orderUserId) {
+    private Map<DistUserLevel, DistUser> resolveCommissionChain(Long orderUserId,
+                                                                Map<Long, DistUser> commissionUserIndex) {
         Map<DistUserLevel, DistUser> chain = new LinkedHashMap<>();
-        DistUser current = distUserService.getById(orderUserId);
+        DistUser current = commissionUserIndex.get(orderUserId);
         int maxDepth = 12;
         while (current != null && maxDepth-- > 0) {
             if (current.getLevel() != null) {
                 chain.putIfAbsent(current.getLevel(), current);
             }
-            current = current.getParentId() == null ? null : distUserService.getById(current.getParentId());
+            current = current.getParentId() == null ? null : commissionUserIndex.get(current.getParentId());
         }
         return chain;
     }

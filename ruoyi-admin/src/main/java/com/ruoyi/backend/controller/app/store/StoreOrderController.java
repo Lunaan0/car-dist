@@ -67,15 +67,21 @@ public class StoreOrderController {
         return AjaxResult.success(storeOrderCenterService.listAfterSaleCases(getRequiredDistUserId(), queryDTO));
     }
 
-    @Operation(summary = "查询本门店上门服务订单", description = "仅返回已指派给当前门店技师的上门服务订单，未派单订单不会跨门店暴露。")
-    @GetMapping("/maintenance")
-    public AjaxResult listMaintenanceOrders(@Valid StoreServiceOrderQueryDTO queryDTO) {
-        return AjaxResult.success(storeOrderCenterService.listMaintenanceOrders(getRequiredDistUserId(), queryDTO));
+    @Operation(summary = "查询本门店售后工单详情", description = "返回售后案件及关联购车订单、客户、执行工单和事件的原始记录；仅可查询当前门店归属购车订单下的案件。")
+    @GetMapping("/after-sales/{caseId}")
+    public AjaxResult afterSaleCaseDetail(@PathVariable Long caseId) {
+        return AjaxResult.success(storeOrderCenterService.getAfterSaleCaseDetail(getRequiredDistUserId(), caseId));
     }
 
     @Operation(summary = "查询本门店救援工单", description = "仅返回已指派给当前门店技师的救援工单，支持分页、关键词和工单状态筛选。")
     @GetMapping("/rescue")
     public AjaxResult listRescueOrders(@Valid StoreServiceOrderQueryDTO queryDTO) {
         return AjaxResult.success(storeOrderCenterService.listRescueOrders(getRequiredDistUserId(), queryDTO));
+    }
+
+    @Operation(summary = "查询本门店救援工单详情", description = "返回救援订单、进度记录、客户和已指派技师的原始记录；仅可查询已指派给当前门店技师的工单。")
+    @GetMapping("/rescue/{orderId}")
+    public AjaxResult rescueOrderDetail(@PathVariable Long orderId) {
+        return AjaxResult.success(storeOrderCenterService.getRescueOrderDetail(getRequiredDistUserId(), orderId));
     }
 }

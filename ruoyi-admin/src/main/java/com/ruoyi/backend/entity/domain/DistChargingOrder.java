@@ -11,6 +11,7 @@ import java.io.Serializable;
 import com.ruoyi.backend.enums.OrderStatus;
 import com.ruoyi.backend.enums.PayStatus;
 import com.ruoyi.backend.enums.PayWay;
+import com.ruoyi.backend.enums.ChargingBillingMode;
 import com.ruoyi.common.core.domain.BaseEntity;
 import lombok.Data;
 import lombok.EqualsAndHashCode;
@@ -86,6 +87,25 @@ public class DistChargingOrder extends BaseEntity {
      * 结束SOC
      */
     private Integer endSoc;
+
+    /**
+     * 下单时锁定的计费模式。
+     *
+     * <p>站点配置可以在订单进行中修改，订单必须仍按创建时的模式和单价结算，不能在结束时重新读取站点配置。</p>
+     */
+    private ChargingBillingMode billingMode;
+
+    /** 下单时锁定的电费计费方式；历史订单为空时回退到 billingMode。 */
+    private ChargingBillingMode electricityFeeBillingMode;
+
+    /** 下单时锁定的服务费计费方式；历史订单为空时回退到 billingMode。 */
+    private ChargingBillingMode serviceFeeBillingMode;
+
+    /** 下单时锁定的服务费单价，单位由 billingMode 决定。 */
+    private BigDecimal serviceFeeRate;
+
+    /** 下单时锁定的电费单价，单位由 billingMode 决定。 */
+    private BigDecimal electricityFeeRate;
 
     /**
      * 服务费

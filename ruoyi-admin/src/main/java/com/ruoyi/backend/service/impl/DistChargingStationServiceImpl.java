@@ -8,12 +8,14 @@ import com.ruoyi.backend.entity.domain.DistChargingPile;
 import com.ruoyi.backend.entity.domain.DistChargingPileRealtime;
 import com.ruoyi.backend.entity.domain.DistChargingStation;
 import com.ruoyi.backend.entity.dto.ChargingStationAdminPageDTO;
+import com.ruoyi.backend.entity.dto.ChargingStationAdminSaveDTO;
 import com.ruoyi.backend.entity.dto.ChargingStationPageDTO;
 import com.ruoyi.backend.entity.vo.ChargingAllStatsVo;
 import com.ruoyi.backend.entity.vo.ChargingStationDetailVo;
 import com.ruoyi.backend.entity.vo.ChargingStationVo;
 import com.ruoyi.backend.entity.vo.PileItemVo;
 import com.ruoyi.backend.enums.ChargingOperatorType;
+import com.ruoyi.backend.enums.ChargingBillingMode;
 import com.ruoyi.backend.enums.PileStatus;
 import com.ruoyi.backend.mapper.DistChargingPileMapper;
 import com.ruoyi.backend.mapper.DistChargingPileRealtimeMapper;
@@ -40,6 +42,8 @@ import java.util.List;
 import java.util.Objects;
 import java.util.stream.Collectors;
 
+import static com.ruoyi.backend.utils.EnumUtils.resolveEnum;
+
 @Service
 @RequiredArgsConstructor
 public class DistChargingStationServiceImpl extends ServiceImpl<DistChargingStationMapper, DistChargingStation>
@@ -52,6 +56,31 @@ public class DistChargingStationServiceImpl extends ServiceImpl<DistChargingStat
 
     @Resource(name = "gaodeMapService")
     private MapService gaodeMapService;
+
+    @Override
+    public void addStation(ChargingStationAdminSaveDTO saveDTO) {
+        addStation(toEntity(saveDTO));
+    }
+
+    @Override
+    public void editStation(ChargingStationAdminSaveDTO saveDTO) {
+        editStation(toEntity(saveDTO));
+    }
+
+    private DistChargingStation toEntity(ChargingStationAdminSaveDTO saveDTO) {
+        DistChargingStation station = new DistChargingStation();
+        BeanUtils.copyProperties(saveDTO, station);
+        station.setOperatorType(resolveEnum(ChargingOperatorType.class, saveDTO.getOperatorType(), "运营类型不合法"));
+        station.setBillingMode(saveDTO.getBillingMode() == null ? ChargingBillingMode.KWH
+            : resolveEnum(ChargingBillingMode.class, saveDTO.getBillingMode(), "计费模式不合法"));
+        station.setElectricityFeeBillingMode(resolveBillingMode(saveDTO.getElectricityFeeBillingMode() == null
+            ? station.getBillingMode()
+            : resolveEnum(ChargingBillingMode.class, saveDTO.getElectricityFeeBillingMode(), "电费计费方式不合法")));
+        station.setServiceFeeBillingMode(resolveBillingMode(saveDTO.getServiceFeeBillingMode() == null
+            ? station.getBillingMode()
+            : resolveEnum(ChargingBillingMode.class, saveDTO.getServiceFeeBillingMode(), "服务费计费方式不合法")));
+        return station;
+    }
 
     @Override
     public ChargingAllStatsVo allInfo() {
@@ -154,6 +183,15 @@ public class DistChargingStationServiceImpl extends ServiceImpl<DistChargingStat
         if (StringUtils.isEmpty(station.getStatus())) {
             station.setStatus("0");
         }
+        if (station.getBillingMode() == null) {
+            station.setBillingMode(ChargingBillingMode.KWH);
+        }
+        if (station.getElectricityFeeBillingMode() == null) {
+            station.setElectricityFeeBillingMode(resolveBillingMode(station.getBillingMode()));
+        }
+        if (station.getServiceFeeBillingMode() == null) {
+            station.setServiceFeeBillingMode(resolveBillingMode(station.getBillingMode()));
+        }
         station.setTotalPiles(0);
         station.setAvailablePiles(0);
         station.setCreateBy(SecurityUtils.getUsername());
@@ -220,8 +258,14 @@ public class DistChargingStationServiceImpl extends ServiceImpl<DistChargingStat
         vo.setServiceFee(station.getServiceFee());
         vo.setElectricityFee(station.getElectricityFee());
         vo.setParkingFee(station.getParkingFee());
-        if (station.getServiceFee() != null && station.getElectricityFee() != null) {
-            vo.setTotalPricePerKwh(station.getServiceFee().add(station.getElectricityFee()));
+        vo.setBillingMode(resolveBillingMode(station.getBillingMode()));
+        vo.setElectricityFeeBillingMode(resolveStationBillingMode(station.getElectricityFeeBillingMode(), station.getBillingMode()));
+        vo.setServiceFeeBillingMode(resolveStationBillingMode(station.getServiceFeeBillingMode(), station.getBillingMode()));
+        // 两项费用只有采用相同计费单位时才能相加；混合模式必须由前端分别展示，
+        // 不能把“元/度”和“元/时”伪装成一个合计单价。
+        if (Objects.equals(vo.getElectricityFeeBillingMode(), vo.getServiceFeeBillingMode())
+            && station.getServiceFee() != null && station.getElectricityFee() != null) {
+            vo.setTotalUnitFee(station.getServiceFee().add(station.getElectricityFee()));
         }
         vo.setFeeUpdateTime(LocalDateTime.now());
         return vo;
@@ -295,7 +339,23 @@ public class DistChargingStationServiceImpl extends ServiceImpl<DistChargingStat
     private ChargingStationVo toVo(DistChargingStation entity) {
         ChargingStationVo vo = new ChargingStationVo();
         BeanUtils.copyProperties(entity, vo);
+        vo.setBillingMode(resolveBillingMode(entity.getBillingMode()));
+        vo.setElectricityFeeBillingMode(resolveStationBillingMode(entity.getElectricityFeeBillingMode(), entity.getBillingMode()));
+        vo.setServiceFeeBillingMode(resolveStationBillingMode(entity.getServiceFeeBillingMode(), entity.getBillingMode()));
         return vo;
+    }
+
+    /** 兼容旧站点缺少模式字段的情况，沿用原有按度计费口径。 */
+    private ChargingBillingMode resolveBillingMode(ChargingBillingMode billingMode) {
+        return billingMode == null ? ChargingBillingMode.KWH : billingMode;
+    }
+
+    /**
+     * 新列为空只会出现在迁移前的旧站点。此时继承历史统一模式，避免管理端回显或 App 展示改变既有收费口径。
+     */
+    private ChargingBillingMode resolveStationBillingMode(ChargingBillingMode independentMode,
+                                                           ChargingBillingMode legacyMode) {
+        return independentMode == null ? resolveBillingMode(legacyMode) : independentMode;
     }
 
     /**

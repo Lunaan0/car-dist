@@ -159,7 +159,7 @@
     <el-dialog :title="title" :visible.sync="open" width="500px" append-to-body>
       <el-form ref="form" :model="form" :rules="rules" label-width="100px">
         <el-form-item label="角色名称" prop="roleName">
-          <el-input v-model="form.roleName" placeholder="请输入角色名称" />
+          <el-input v-model="form.roleName" maxlength="30" show-word-limit placeholder="请输入角色名称" />
         </el-form-item>
         <el-form-item prop="roleKey">
           <span slot="label">
@@ -168,7 +168,7 @@
             </el-tooltip>
             权限字符
           </span>
-          <el-input v-model="form.roleKey" placeholder="请输入权限字符" />
+          <el-input v-model="form.roleKey" maxlength="100" show-word-limit placeholder="请输入权限字符" />
         </el-form-item>
         <el-form-item label="角色顺序" prop="roleSort">
           <el-input-number v-model="form.roleSort" controls-position="right" :min="0" />
@@ -198,7 +198,7 @@
           ></el-tree>
         </el-form-item>
         <el-form-item label="备注">
-          <el-input v-model="form.remark" type="textarea" placeholder="请输入内容"></el-input>
+          <el-input v-model="form.remark" type="textarea" maxlength="500" show-word-limit placeholder="请输入内容"></el-input>
         </el-form-item>
       </el-form>
       <div slot="footer" class="dialog-footer">
@@ -254,6 +254,10 @@
 <script>
 import { listRole, getRole, delRole, addRole, updateRole, dataScope, changeRoleStatus, deptTreeSelect } from "@/api/system/role"
 import { treeselect as menuTreeselect, roleMenuTreeselect } from "@/api/system/menu"
+// 引入通用长度校验规则，保持与后端 SysRole 实体的 @Size 注解一致：
+// - roleName: @NotBlank @Size(max=30)
+// - roleKey:  @NotBlank @Size(max=100)（后端未限制字符格式，故只用 lengthRule 而非 codeKeyRule）
+import { lengthRule } from '@/utils/dist-form-rules'
 
 export default {
   name: "Role",
@@ -327,13 +331,17 @@ export default {
         children: "children",
         label: "label"
       },
-      // 表单校验
+      // 表单校验：与后端 SysRole 实体的 @NotBlank / @Size 注解对齐
       rules: {
         roleName: [
-          { required: true, message: "角色名称不能为空", trigger: "blur" }
+          { required: true, message: "角色名称不能为空", trigger: "blur" },
+          // 对应后端 @Size(max=30)
+          ...lengthRule('角色名称', 30)
         ],
         roleKey: [
-          { required: true, message: "权限字符不能为空", trigger: "blur" }
+          { required: true, message: "权限字符不能为空", trigger: "blur" },
+          // 对应后端 @Size(max=100)，且后端未限制字符格式
+          ...lengthRule('权限字符', 100)
         ],
         roleSort: [
           { required: true, message: "角色顺序不能为空", trigger: "blur" }

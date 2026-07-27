@@ -8,8 +8,6 @@ import com.ruoyi.backend.entity.dto.DistMaterialOfflineDTO;
 import com.ruoyi.backend.entity.dto.DistMaterialPageDTO;
 import com.ruoyi.backend.entity.dto.DistMaterialPublishDTO;
 import com.ruoyi.backend.entity.vo.DistMaterialFormOptionsVO;
-import com.ruoyi.backend.enums.CommonPowerStatus;
-import com.ruoyi.backend.enums.MaterialType;
 import com.ruoyi.backend.service.IDistMaterialService;
 import com.ruoyi.extend.entity.vo.ObjectStorageUploadVo;
 import com.ruoyi.extend.enums.ObjectStorageAccessPolicy;
@@ -20,8 +18,8 @@ import com.ruoyi.common.enums.BusinessType;
 import com.ruoyi.common.exception.ServiceException;
 import com.ruoyi.common.utils.poi.ExcelUtil;
 import jakarta.servlet.http.HttpServletResponse;
+import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
-import org.springframework.beans.BeanUtils;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -33,7 +31,6 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
-import static com.ruoyi.backend.utils.EnumUtils.resolveEnum;
 import org.springframework.http.MediaType;
 import org.springframework.web.multipart.MultipartFile;
 
@@ -119,11 +116,20 @@ public class DistMaterialController {
     @PreAuthorize("@ss.hasPermi('dist:material:query')")
     @GetMapping("/media-preview-url")
     public Result<String> getMediaPreviewUrl(@RequestParam("objectUrl") String objectUrl) {
-        String objectKey = objectStorageService.resolvePublicObjectKey(objectUrl);
-        if (!objectKey.startsWith(MATERIAL_MEDIA_FOLDER + "/")) {
-            throw new ServiceException("不允许读取非营销素材文件");
+        try {
+            String objectKey = objectStorageService.resolvePublicObjectKey(objectUrl);
+            if (!objectKey.startsWith(MATERIAL_MEDIA_FOLDER + "/")) {
+                throw new ServiceException("不允许读取非营销素材文件");
+            }
+            return Result.success(objectStorageService.createPresignedGetUrl(null, objectKey));
+        } catch (ServiceException exception) {
+            if (!isObjectStorageUnavailable(exception)) {
+                throw exception;
+            }
+            // 预览地址只服务于管理端页面回显。OSS 未配置时返回空地址，让前端展示占位图；
+            // 上传、保存、下载等强依赖对象存储的业务入口仍继续抛出配置异常，避免静默丢文件。
+            return Result.success("");
         }
-        return Result.success(objectStorageService.createPresignedGetUrl(null, objectKey));
     }
 
     /**
@@ -138,16 +144,16 @@ public class DistMaterialController {
     @PreAuthorize("@ss.hasPermi('dist:material:add')")
     @Log(title = "营销素材管理", businessType = BusinessType.INSERT)
     @PostMapping
-    public Result<Void> add(@RequestBody DistMaterialAdminSaveDTO saveDTO) {
-        distMaterialService.addMaterial(toEntity(saveDTO));
+    public Result<Void> add(@Valid @RequestBody DistMaterialAdminSaveDTO saveDTO) {
+        distMaterialService.addMaterial(saveDTO);
         return Result.success();
     }
 
     @PreAuthorize("@ss.hasPermi('dist:material:edit')")
     @Log(title = "营销素材管理", businessType = BusinessType.UPDATE)
     @PutMapping
-    public Result<Void> edit(@RequestBody DistMaterialAdminSaveDTO saveDTO) {
-        distMaterialService.editMaterial(toEntity(saveDTO));
+    public Result<Void> edit(@Valid @RequestBody DistMaterialAdminSaveDTO saveDTO) {
+        distMaterialService.editMaterial(saveDTO);
         return Result.success();
     }
 
@@ -179,7 +185,7 @@ public class DistMaterialController {
     @PreAuthorize("@ss.hasPermi('dist:material:audit')")
     @Log(title = "营销素材审核", businessType = BusinessType.UPDATE)
     @PostMapping("/audit")
-    public Result<Void> audit(@RequestBody DistMaterialAuditDTO auditDTO) {
+    public Result<Void> audit(@Valid @RequestBody DistMaterialAuditDTO auditDTO) {
         distMaterialService.auditMaterial(auditDTO);
         return Result.success();
     }
@@ -187,7 +193,7 @@ public class DistMaterialController {
     @PreAuthorize("@ss.hasPermi('dist:material:publish')")
     @Log(title = "营销素材上架", businessType = BusinessType.UPDATE)
     @PostMapping("/publish")
-    public Result<Void> publish(@RequestBody DistMaterialPublishDTO publishDTO) {
+    public Result<Void> publish(@Valid @RequestBody DistMaterialPublishDTO publishDTO) {
         distMaterialService.publishMaterial(publishDTO);
         return Result.success();
     }
@@ -195,27 +201,14 @@ public class DistMaterialController {
     @PreAuthorize("@ss.hasPermi('dist:material:offline')")
     @Log(title = "营销素材下架", businessType = BusinessType.UPDATE)
     @PostMapping("/offline")
-    public Result<Void> offline(@RequestBody DistMaterialOfflineDTO offlineDTO) {
+    public Result<Void> offline(@Valid @RequestBody DistMaterialOfflineDTO offlineDTO) {
         distMaterialService.offlineMaterial(offlineDTO);
         return Result.success();
     }
 
-    private DistMaterial toEntity(DistMaterialAdminSaveDTO saveDTO) {
-        DistMaterial material = new DistMaterial();
-        BeanUtils.copyProperties(saveDTO, material);
-        material.setMaterialType(resolveMaterialType(saveDTO.getMaterialType()));
-        material.setAllowPreview(resolveEnum(CommonPowerStatus.class, saveDTO.getAllowPreview(), "素材权限配置不合法"));
-        material.setAllowSave(resolveEnum(CommonPowerStatus.class, saveDTO.getAllowSave(), "素材权限配置不合法"));
-        material.setAllowShare(resolveEnum(CommonPowerStatus.class, saveDTO.getAllowShare(), "素材权限配置不合法"));
-        return material;
-    }
-
-    private MaterialType resolveMaterialType(String code) {
-        MaterialType materialType = MaterialType.getByCode(code);
-        if (materialType == null) {
-            throw new ServiceException("素材类型不合法");
-        }
-        return materialType;
+    private boolean isObjectStorageUnavailable(ServiceException exception) {
+        String message = exception.getMessage();
+        return "对象存储服务未启用".equals(message) || "对象存储 S3 配置不完整".equals(message);
     }
 
 }

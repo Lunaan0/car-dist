@@ -1,7 +1,10 @@
 package com.ruoyi.backend.controller.dist.notify;
 
 import com.ruoyi.backend.entity.dto.DistMessageNotifyConfigDTO;
+import com.ruoyi.backend.entity.dto.DistMessageNotifyDispatchDTO;
 import com.ruoyi.backend.entity.dto.DistMessageNotifyTestSmsDTO;
+import com.ruoyi.backend.entity.vo.DistMessageNotifyDispatchVO;
+import com.ruoyi.backend.service.DistMessageNotifyService;
 import com.ruoyi.backend.service.IDistMessageNotifyConfigService;
 import com.ruoyi.common.annotation.Log;
 import com.ruoyi.common.core.domain.Result;
@@ -23,6 +26,7 @@ import org.springframework.web.bind.annotation.RestController;
 public class DistMessageNotifyConfigController {
 
     private final IDistMessageNotifyConfigService distMessageNotifyConfigService;
+    private final DistMessageNotifyService distMessageNotifyService;
 
     @PreAuthorize("@ss.hasPermi('dist:messageNotify:query')")
     @GetMapping("/config")
@@ -43,5 +47,13 @@ public class DistMessageNotifyConfigController {
     @PostMapping("/test-sms")
     public Result<AliyunSmsSendResult> testSms(@Validated @RequestBody DistMessageNotifyTestSmsDTO dto) {
         return Result.success(distMessageNotifyConfigService.sendTestSms(dto));
+    }
+
+    @PreAuthorize("@ss.hasPermi('dist:messageNotify:edit')")
+    @Log(title = "消息与通知全局配置", businessType = BusinessType.OTHER)
+    @PostMapping("/dispatch-test")
+    public Result<DistMessageNotifyDispatchVO> dispatchTest(
+        @Validated @RequestBody DistMessageNotifyDispatchDTO dto) {
+        return Result.success(distMessageNotifyService.dispatchSceneNotification(dto));
     }
 }

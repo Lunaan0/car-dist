@@ -36,6 +36,9 @@ public class AppRegisterDTO {
     @Schema(description = "注册身份兼容字段，和 appRole 同时传入时必须表示同一身份", example = "district_agent")
     private String role;
 
+    @Schema(description = "业务员申请加入的门店 ID；注册身份为 salesman 时必填", example = "1001")
+    private Long storeId;
+
     @Schema(description = "推荐人分销用户 ID", example = "8")
     private Long referrerId;
 }

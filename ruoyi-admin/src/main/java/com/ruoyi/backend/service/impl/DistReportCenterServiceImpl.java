@@ -30,7 +30,7 @@ import com.ruoyi.backend.mapper.DistAccessoryOrderItemMapper;
 import com.ruoyi.backend.service.DistAccessScopeService;
 import com.ruoyi.backend.service.CarOrderInfoService;
 import com.ruoyi.backend.service.ICarOrderService;
-import com.ruoyi.backend.service.IDistAccessoryOrderService;
+import com.ruoyi.backend.service.DistAccessoryOrderService;
 import com.ruoyi.backend.service.IDistChargingOrderService;
 import com.ruoyi.backend.service.IDistChargingStationService;
 import com.ruoyi.backend.service.IDistEquityGrantService;
@@ -113,7 +113,7 @@ public class DistReportCenterServiceImpl implements IDistReportCenterService {
     private final DistAccessScopeService distAccessScopeService;
     private final ICarOrderService carOrderService;
     private final CarOrderInfoService carOrderInfoService;
-    private final IDistAccessoryOrderService distAccessoryOrderService;
+    private final DistAccessoryOrderService distAccessoryOrderService;
     private final DistAccessoryOrderItemMapper distAccessoryOrderItemMapper;
     private final IDistChargingOrderService distChargingOrderService;
     private final IDistChargingStationService distChargingStationService;

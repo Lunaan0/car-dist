@@ -6,6 +6,7 @@ import com.ruoyi.backend.entity.domain.DistEquityGrant;
 import com.ruoyi.backend.entity.dto.DistEquityGrantPageDTO;
 import com.ruoyi.backend.entity.dto.DistEquityGrantSaveDTO;
 import com.ruoyi.backend.entity.dto.DistEquityTargetPageDTO;
+import com.ruoyi.backend.entity.vo.DistEquityGrantExportVO;
 import com.ruoyi.backend.entity.vo.DistEquitySummaryVO;
 import com.ruoyi.backend.entity.vo.DistEquityTargetVO;
 
@@ -34,6 +35,9 @@ public interface IDistEquityGrantService extends IService<DistEquityGrant> {
      * @return 发放记录列表
      */
     List<DistEquityGrant> listByQuery(DistEquityGrantPageDTO query);
+
+    /** @param query 筛选条件 @return 已完成业务文案转换的导出行 */
+    List<DistEquityGrantExportVO> listExportRows(DistEquityGrantPageDTO query);
 
     /**
      * 查询一条发放记录详情，并在返回前同步其权益状态。

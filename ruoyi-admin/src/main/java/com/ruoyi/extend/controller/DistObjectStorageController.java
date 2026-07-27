@@ -1,8 +1,10 @@
 package com.ruoyi.extend.controller;
 
 import com.ruoyi.common.core.domain.Result;
+import com.ruoyi.common.exception.ServiceException;
 import com.ruoyi.extend.enums.ObjectStorageAccessPolicy;
 import com.ruoyi.extend.entity.vo.ObjectStorageUploadVo;
+import com.ruoyi.backend.service.CarModelCoverPresignService;
 import com.ruoyi.extend.service.ObjectStorageService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -32,18 +34,21 @@ public class DistObjectStorageController {
     private static final String CAR_MODEL_COVER_FOLDER = "car-model/cover";
 
     private final ObjectStorageService objectStorageService;
+    private final CarModelCoverPresignService carModelCoverPresignService;
 
     /**
-     * 根据车型封面图对象键生成短时读取地址。
+     * 根据车型封面图对象键生成短时有效的 S3 预签名读取地址。
      *
-     * <p>车型表保存对象键而不是会失效的签名 URL。管理端列表和编辑回显使用
-     * 此接口即时获取读取地址；读取权限与车型查询权限保持一致。</p>
+     * <p>页面列表不持久化会过期的 URL，而是在每次查询后调用本接口获取当前访问地址。</p>
      */
     @PreAuthorize("@ss.hasPermi('dist:car:query')")
     @GetMapping("/presign")
-    @Operation(summary = "获取车型封面图签名地址", description = "根据对象键生成短时有效的车型封面图读取地址")
+    @Operation(summary = "获取车型封面图访问地址", description = "根据对象键生成短时有效的车型封面图 S3 预签名访问地址")
     public Result<String> presignCarModelCover(@RequestParam("objectKey") String objectKey) {
-        return Result.success(objectStorageService.createPresignedGetUrl(null, objectKey));
+        if (!carModelCoverPresignService.supports(objectKey)) {
+            throw new ServiceException("不允许读取非车型封面文件");
+        }
+        return Result.success(carModelCoverPresignService.getPresignedUrl(objectKey));
     }
 
     /**

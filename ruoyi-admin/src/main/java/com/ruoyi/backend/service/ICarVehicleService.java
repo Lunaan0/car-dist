@@ -4,6 +4,7 @@ import com.baomidou.mybatisplus.extension.service.IService;
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.ruoyi.backend.entity.domain.CarVehicle;
 import com.ruoyi.backend.entity.dto.CarVehicleAdminQueryDTO;
+import com.ruoyi.backend.entity.dto.CarVehicleAdminSaveDTO;
 import com.ruoyi.backend.entity.vo.CarAvailableStoreVo;
 import com.ruoyi.backend.entity.vo.CarVehicleAdminVo;
 
@@ -25,7 +26,11 @@ public interface ICarVehicleService extends IService<CarVehicle> {
 
     void addCarVehicle(CarVehicle carVehicle);
 
+    void addCarVehicle(CarVehicleAdminSaveDTO saveDTO);
+
     void editCarVehicle(CarVehicle carVehicle);
+
+    void editCarVehicle(CarVehicleAdminSaveDTO saveDTO);
 
     void removeCarVehicles(Long[] ids);
 }
