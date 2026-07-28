@@ -23,4 +23,8 @@ public interface DistAccessoryMapper extends BaseMapper<DistAccessory> {
             + "WHERE id = #{productId} AND status = '0' AND stock >= #{quantity}")
     int decreaseStock(@Param("productId") Long productId, @Param("quantity") Integer quantity);
 
+    /** 待付款订单取消后归还结算时锁定的库存；商品下架不影响历史订单的库存回滚。 */
+    @Update("UPDATE dist_accessory SET stock = stock + #{quantity} WHERE id = #{productId}")
+    int increaseStock(@Param("productId") Long productId, @Param("quantity") Integer quantity);
+
 }
