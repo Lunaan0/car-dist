@@ -1,6 +1,7 @@
 package com.ruoyi.backend.service;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.ruoyi.backend.entity.domain.DistAccessory;
 import com.ruoyi.backend.entity.domain.DistAccessoryOrder;
@@ -17,6 +18,7 @@ import com.ruoyi.backend.entity.vo.MallAccessoryVo;
 import com.ruoyi.backend.entity.vo.MallCartVO;
 import com.ruoyi.backend.enums.CategoryType;
 import com.ruoyi.backend.enums.DistUserRoleType;
+import com.ruoyi.backend.enums.OrderStatus;
 import com.ruoyi.backend.mapper.DistAccessoryMapper;
 import com.ruoyi.backend.mapper.DistAccessoryOrderItemMapper;
 import com.ruoyi.backend.mapper.DistAccessoryOrderMapper;
@@ -36,6 +38,7 @@ import java.util.Collections;
 import java.util.Date;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.stream.Collectors;
 
 /**
@@ -45,6 +48,9 @@ import java.util.stream.Collectors;
 @Service
 @RequiredArgsConstructor
 public class AppMallService {
+
+    private static final int PAYMENT_EXPIRE_MINUTES = 15;
+    private static final String TIMEOUT_CANCEL_REASON = "支付超时自动取消";
 
     private final IDistAccessoryService distAccessoryService;
     private final ICartService cartService;
@@ -87,15 +93,38 @@ public class AppMallService {
         return toVo(accessory);
     }
 
+    /**
+     * 返回可用于配件下单的门店原始数据。
+     *
+     * <p>门店距离依赖小程序端的实时定位，不能在此处按服务端位置排序；前端拿到地址后调用地图服务测距并决定展示顺序。</p>
+     *
+     * @return 状态正常的下单门店
+     */
+    public List<DistStore> listCheckoutStores() {
+        return distStoreService.listNationalSalesStores();
+    }
+
     @Transactional(rollbackFor = Exception.class)
     public DistAccessoryOrder checkout(Long userId) {
-        return checkout(userId, null);
+        return checkout(userId, null, "STORE_INSTALL", null);
     }
 
     @Transactional(rollbackFor = Exception.class)
     public DistAccessoryOrder checkout(Long userId, Long selectedStoreId) {
+        return checkout(userId, selectedStoreId, "STORE_INSTALL", null);
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public DistAccessoryOrder checkout(Long userId, Long selectedStoreId, String installationMethod, String serviceAddress) {
+        DistAccessoryOrder lockedOrder = findLockedPendingOrder(userId);
+        if (lockedOrder != null) {
+            return lockedOrder;
+        }
         DistUser buyer = distUserService.getById(userId);
         Long storeId = resolveCheckoutStoreId(buyer, selectedStoreId);
+        DistStore store = distStoreService.getById(storeId);
+        String normalizedInstallationMethod = resolveInstallationMethod(installationMethod);
+        String resolvedAddress = resolveInstallationAddress(normalizedInstallationMethod, serviceAddress, store);
         Long salesmanId = resolveCheckoutSalesmanId(buyer, storeId);
         List<CartItemVo> selectedItems = cartService.list(userId).stream()
                 .filter(item -> Boolean.TRUE.equals(item.getSelected()))
@@ -108,6 +137,11 @@ public class AppMallService {
         order.setOrderNo(buildOrderNo(userId));
         order.setUserId(userId);
         order.setStoreId(storeId);
+        // 当前配件订单按选中门店自提，订单创建时冻结下单人的联系方式及门店地址；后续资料或门店信息变更不影响历史订单详情。
+        order.setReceiverName(resolveReceiverName(buyer));
+        order.setReceiverPhone(buyer.getPhone());
+        order.setReceiverAddress(resolvedAddress);
+        order.setInstallationMethod(normalizedInstallationMethod);
         // 订单创建时固化负责人；后续推荐关系变更不应影响已下单订单的处理归属。
         order.setSalesmanId(salesmanId);
         order.setOrderStatus(0);
@@ -115,6 +149,7 @@ public class AppMallService {
         order.setTotalAmount(BigDecimal.ZERO);
         order.setDiscountAmount(BigDecimal.ZERO);
         order.setPayAmount(BigDecimal.ZERO);
+        order.setPaymentExpireTime(LocalDateTime.now().plusMinutes(PAYMENT_EXPIRE_MINUTES));
         order.setCreateTime(new Date());
         accessoryOrderMapper.insert(order);
 
@@ -150,8 +185,9 @@ public class AppMallService {
         order.setPayAmount(totalAmount);
         accessoryOrderMapper.updateById(order);
 
-        // 数据库订单提交成功后才移除已结算商品；未选中的购物车商品必须保留。
-        selectedItems.forEach(item -> cartService.remove(item.getProductId(), userId));
+        // 待付款订单保留原购物车商品并锁定它们。取消时解锁、支付成功才删除，
+        // 这样用户不会因误触结算而丢失商品，也不能重复创建同一笔待付款订单。
+        cartService.lockForOrder(order.getId(), userId, selectedItems);
         return order;
     }
 
@@ -165,6 +201,7 @@ public class AppMallService {
     }
 
     public List<AppAccessoryOrderVO> listOrders(Long userId) {
+        expirePendingOrders();
         List<DistAccessoryOrder> orders = accessoryOrderMapper.selectList(
                 new LambdaQueryWrapper<DistAccessoryOrder>()
                         .eq(DistAccessoryOrder::getUserId, userId)
@@ -188,6 +225,7 @@ public class AppMallService {
     }
 
     public AppAccessoryOrderVO getOrder(Long orderId, Long userId) {
+        expirePendingOrders();
         DistAccessoryOrder order = accessoryOrderMapper.selectOne(
                 new LambdaQueryWrapper<DistAccessoryOrder>()
                         .eq(DistAccessoryOrder::getId, orderId)
@@ -200,6 +238,81 @@ public class AppMallService {
                         .eq(DistAccessoryOrderItem::getOrderId, orderId)
                         .orderByAsc(DistAccessoryOrderItem::getId));
         return toOrderVo(order, items);
+    }
+
+    /**
+     * 车主只能取消自己的待付款订单。订单创建时已经扣减库存，因此状态变更成功后必须按订单快照归还库存；
+     * 整个过程在同一事务内执行，任何商品不存在或回滚失败都会撤销取消状态。
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public void cancelOrder(Long orderId, Long userId, String reason) {
+        cancelPendingOrder(orderId, userId, reason.trim());
+    }
+
+    /** 由每分钟任务和读接口兜底调用，避免任务短暂不可用时超时订单仍可支付。 */
+    @Transactional(rollbackFor = Exception.class)
+    public int expirePendingOrders() {
+        List<DistAccessoryOrder> expiredOrders = accessoryOrderMapper.selectList(new LambdaQueryWrapper<DistAccessoryOrder>()
+                .eq(DistAccessoryOrder::getOrderStatus, OrderStatus.WAIT_PAY.getCode())
+                .le(DistAccessoryOrder::getPaymentExpireTime, LocalDateTime.now()));
+        int expired = 0;
+        for (DistAccessoryOrder order : expiredOrders) {
+            if (cancelPendingOrder(order.getId(), order.getUserId(), TIMEOUT_CANCEL_REASON)) expired++;
+        }
+        return expired;
+    }
+
+    private boolean cancelPendingOrder(Long orderId, Long userId, String reason) {
+        int updated = accessoryOrderMapper.update(null, new LambdaUpdateWrapper<DistAccessoryOrder>()
+                .eq(DistAccessoryOrder::getId, orderId)
+                .eq(DistAccessoryOrder::getUserId, userId)
+                .eq(DistAccessoryOrder::getOrderStatus, OrderStatus.WAIT_PAY.getCode())
+                .set(DistAccessoryOrder::getOrderStatus, OrderStatus.CANCELED.getCode())
+                .set(DistAccessoryOrder::getCanceledAt, LocalDateTime.now())
+                .set(DistAccessoryOrder::getCancelReason, reason));
+        if (updated != 1) {
+            if (TIMEOUT_CANCEL_REASON.equals(reason)) return false;
+            throw new ServiceException("订单不存在或当前状态不可取消");
+        }
+        List<DistAccessoryOrderItem> items = accessoryOrderItemMapper.selectList(
+                new LambdaQueryWrapper<DistAccessoryOrderItem>().eq(DistAccessoryOrderItem::getOrderId, orderId));
+        for (DistAccessoryOrderItem item : items) {
+            if (item.getAccessoryId() == null || item.getQuantity() == null || item.getQuantity() < 1
+                    || accessoryMapper.increaseStock(item.getAccessoryId(), item.getQuantity()) != 1) {
+                throw new ServiceException("订单商品不存在，无法归还库存");
+            }
+        }
+        cartService.releaseOrderItems(orderId, userId);
+        return true;
+    }
+
+    /**
+     * 同一购物车存在锁定项时，重复点击结算必须回到原待付款订单，而不是再次扣减库存。
+     * 若锁定订单已取消、已支付或已过期，同时修复 Redis 购物车锁，避免遗留项无法继续结算。
+     */
+    private DistAccessoryOrder findLockedPendingOrder(Long userId) {
+        Long orderId = cartService.getPendingOrderId(userId);
+        if (orderId == null) {
+            return null;
+        }
+        DistAccessoryOrder order = accessoryOrderMapper.selectById(orderId);
+        if (order == null || !Objects.equals(order.getUserId(), userId)) {
+            cartService.releaseOrderItems(orderId, userId);
+            return null;
+        }
+        if (OrderStatus.WAIT_PAY.getCode().equals(order.getOrderStatus())) {
+            if (order.getPaymentExpireTime() == null || order.getPaymentExpireTime().isAfter(LocalDateTime.now())) {
+                return order;
+            }
+            cancelPendingOrder(orderId, userId, TIMEOUT_CANCEL_REASON);
+            return null;
+        }
+        if (OrderStatus.CANCELED.getCode().equals(order.getOrderStatus())) {
+            cartService.releaseOrderItems(orderId, userId);
+        } else {
+            cartService.removeOrderItems(orderId, userId);
+        }
+        return null;
     }
 
     private boolean isOnShelf(DistAccessory accessory) {
@@ -218,6 +331,10 @@ public class AppMallService {
         vo.setReceiverName(order.getReceiverName());
         vo.setReceiverPhone(order.getReceiverPhone());
         vo.setReceiverAddress(order.getReceiverAddress());
+        vo.setInstallationMethod(order.getInstallationMethod());
+        vo.setPaymentExpireTime(order.getPaymentExpireTime());
+        vo.setCanceledAt(order.getCanceledAt());
+        vo.setCancelReason(order.getCancelReason());
         vo.setCreateTime(order.getCreateTime());
         vo.setItems(items);
         return vo;
@@ -259,6 +376,39 @@ public class AppMallService {
             return null;
         }
         return salesman.getId();
+    }
+
+    /**
+     * 订单需要保存可读的取货人快照。实名信息缺失时退回登录名，避免详情页仅因资料尚未完善而展示为空。
+     */
+    private String resolveReceiverName(DistUser buyer) {
+        if (buyer == null) {
+            return null;
+        }
+        if (buyer.getRealName() != null && !buyer.getRealName().trim().isEmpty()) {
+            return buyer.getRealName();
+        }
+        return buyer.getUsername();
+    }
+
+    private String resolveInstallationMethod(String installationMethod) {
+        if ("STORE_INSTALL".equals(installationMethod) || "HOME_INSTALL".equals(installationMethod)) {
+            return installationMethod;
+        }
+        throw new ServiceException("请选择安装方式");
+    }
+
+    /**
+     * 到店安装使用下单门店地址，上门安装必须由用户明确填写服务地址；两种场景都在订单中冻结地址快照。
+     */
+    private String resolveInstallationAddress(String installationMethod, String serviceAddress, DistStore store) {
+        if ("STORE_INSTALL".equals(installationMethod)) {
+            return store == null ? null : store.getLocation();
+        }
+        if (serviceAddress == null || serviceAddress.trim().isEmpty()) {
+            throw new ServiceException("请选择上门安装地址");
+        }
+        return serviceAddress.trim();
     }
 
     private String buildOrderNo(Long userId) {

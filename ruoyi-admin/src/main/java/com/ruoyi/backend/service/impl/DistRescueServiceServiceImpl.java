@@ -9,6 +9,7 @@ import com.ruoyi.common.utils.PageUtils;
 import com.ruoyi.common.utils.SecurityUtils;
 import com.ruoyi.common.utils.StringUtils;
 import com.ruoyi.backend.entity.domain.DistRescueService;
+import com.ruoyi.backend.enums.ServiceTechnicianSkill;
 import com.ruoyi.backend.mapper.DistRescueServiceMapper;
 import com.ruoyi.backend.service.IDistRescueServiceService;
 import org.springframework.stereotype.Service;
@@ -53,6 +54,7 @@ public class DistRescueServiceServiceImpl extends ServiceImpl<DistRescueServiceM
         if (StringUtils.isEmpty(entity.getStatus())) {
             entity.setStatus("0");
         }
+        validateRequiredSkillCodes(entity.getRequiredSkillCodes(), entity.getStatus());
         if (!save(entity)) {
             throw new ServiceException("新增救援服务失败");
         }
@@ -62,6 +64,7 @@ public class DistRescueServiceServiceImpl extends ServiceImpl<DistRescueServiceM
     public void editService(DistRescueService entity) {
         checkNameUnique(entity);
         entity.setUpdateBy(SecurityUtils.getUsername());
+        validateRequiredSkillCodes(entity.getRequiredSkillCodes(), entity.getStatus());
         if (!updateById(entity)) {
             throw new ServiceException("修改救援服务失败");
         }
@@ -81,6 +84,21 @@ public class DistRescueServiceServiceImpl extends ServiceImpl<DistRescueServiceM
                 .ne(DistRescueService::getId, id));
         if (StringUtils.isNotNull(exist)) {
             throw new ServiceException("救援服务名称'" + entity.getServiceName() + "'已存在");
+        }
+    }
+
+    private void validateRequiredSkillCodes(String requiredSkillCodes, String status) {
+        if (!"0".equals(status)) {
+            return;
+        }
+        if (StringUtils.isEmpty(requiredSkillCodes)) {
+            throw new ServiceException("启用的救援服务必须配置必需技能");
+        }
+        for (String rawCode : requiredSkillCodes.split(",")) {
+            ServiceTechnicianSkill skill = ServiceTechnicianSkill.fromCode(rawCode);
+            if (skill == null || (!"RESCUE".equals(skill.getServiceDomain()) && !"SPECIAL".equals(skill.getServiceDomain()))) {
+                throw new ServiceException("救援服务只能配置有效的救援或专项技能");
+            }
         }
     }
 }

@@ -24,6 +24,7 @@ import java.util.Collections;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
 import java.util.stream.Collectors;
@@ -46,12 +47,15 @@ public class CartServiceImpl implements ICartService {
         String field = String.valueOf(dto.getProductId());
 
         CartItem existing = getCartItem(key, field);
+        if (isLocked(existing)) {
+            throw new ServiceException("商品正在待付款订单中，暂不能修改");
+        }
         int currentQuantity = isValidCartItem(existing) ? existing.getQuantity() : 0;
         int targetQuantity = currentQuantity + dto.getQuantity();
         validateStock(accessory, targetQuantity);
 
         boolean selected = existing == null || existing.getSelected() == null || existing.getSelected();
-        CartItem item = new CartItem(dto.getProductId(), targetQuantity, selected);
+        CartItem item = new CartItem(dto.getProductId(), targetQuantity, selected, null);
         saveCartItem(key, field, item);
         redisCache.expire(key, CART_EXPIRE_DAYS, TimeUnit.DAYS);
     }
@@ -108,6 +112,7 @@ public class CartServiceImpl implements ICartService {
             vo.setStock(stock);
             vo.setQuantity(item.getQuantity());
             vo.setSelected(item.getSelected());
+            vo.setPendingOrderId(item.getPendingOrderId());
             vo.setSubtotal(price.multiply(BigDecimal.valueOf(item.getQuantity())));
             vos.add(vo);
         }
@@ -126,6 +131,7 @@ public class CartServiceImpl implements ICartService {
         if (!isValidCartItem(existing)) {
             throw new ServiceException("购物车中不存在该商品");
         }
+        assertNotLocked(existing);
 
         validateStock(accessory, dto.getQuantity());
         existing.setQuantity(dto.getQuantity());
@@ -143,6 +149,7 @@ public class CartServiceImpl implements ICartService {
         if (!isValidCartItem(existing)) {
             throw new ServiceException("购物车中不存在该商品");
         }
+        assertNotLocked(existing);
 
         int targetQuantity = existing.getQuantity() - 1;
         if (targetQuantity <= 0) {
@@ -159,6 +166,8 @@ public class CartServiceImpl implements ICartService {
     @Override
     public void remove(Long productId, Long userId) {
         String key = buildKey(userId);
+        CartItem existing = getCartItem(key, String.valueOf(productId));
+        assertNotLocked(existing);
         redisCache.deleteCacheMapValue(key, String.valueOf(productId));
     }
 
@@ -171,6 +180,7 @@ public class CartServiceImpl implements ICartService {
         if (!isValidCartItem(existing)) {
             throw new ServiceException("购物车中不存在该商品");
         }
+        assertNotLocked(existing);
 
         existing.setSelected(!Boolean.TRUE.equals(existing.getSelected()));
         saveCartItem(key, field, existing);
@@ -193,6 +203,9 @@ public class CartServiceImpl implements ICartService {
                 invalidFields.add(entry.getKey());
                 continue;
             }
+            if (isLocked(item)) {
+                continue;
+            }
             item.setSelected(targetSelected);
             saveCartItem(key, entry.getKey(), item);
         }
@@ -203,7 +216,67 @@ public class CartServiceImpl implements ICartService {
 
     @Override
     public void clear(Long userId) {
-        redisCache.deleteObject(buildKey(userId));
+        String key = buildKey(userId);
+        Map<String, String> hashEntries = redisCache.getCacheMap(key);
+        if (hashEntries == null || hashEntries.isEmpty()) {
+            return;
+        }
+        for (Map.Entry<String, String> entry : hashEntries.entrySet()) {
+            CartItem item = parseCartItem(entry.getValue());
+            if (!isLocked(item)) {
+                redisCache.deleteCacheMapValue(key, entry.getKey());
+            }
+        }
+    }
+
+    @Override
+    public void lockForOrder(Long orderId, Long userId, List<CartItemVo> selectedItems) {
+        if (orderId == null || selectedItems == null || selectedItems.isEmpty()) {
+            throw new ServiceException("待付款订单缺少锁定商品");
+        }
+        String key = buildKey(userId);
+        Map<String, CartItem> itemsToLock = new java.util.LinkedHashMap<>();
+        for (CartItemVo selectedItem : selectedItems) {
+            String field = String.valueOf(selectedItem.getProductId());
+            CartItem item = getCartItem(key, field);
+            if (!isValidCartItem(item) || !Boolean.TRUE.equals(item.getSelected()) || isLocked(item)
+                || !Objects.equals(item.getQuantity(), selectedItem.getQuantity())) {
+                throw new ServiceException("购物车商品状态已变化，请刷新后重试");
+            }
+            itemsToLock.put(field, item);
+        }
+        for (Map.Entry<String, CartItem> entry : itemsToLock.entrySet()) {
+            CartItem item = entry.getValue();
+            item.setPendingOrderId(orderId);
+            item.setSelected(false);
+            saveCartItem(key, entry.getKey(), item);
+        }
+        redisCache.expire(key, CART_EXPIRE_DAYS, TimeUnit.DAYS);
+    }
+
+    @Override
+    public void releaseOrderItems(Long orderId, Long userId) {
+        updateOrderItems(orderId, userId, false);
+    }
+
+    @Override
+    public void removeOrderItems(Long orderId, Long userId) {
+        updateOrderItems(orderId, userId, true);
+    }
+
+    @Override
+    public Long getPendingOrderId(Long userId) {
+        Map<String, String> hashEntries = redisCache.getCacheMap(buildKey(userId));
+        if (hashEntries == null || hashEntries.isEmpty()) {
+            return null;
+        }
+        for (String json : hashEntries.values()) {
+            CartItem item = parseCartItem(json);
+            if (isLocked(item)) {
+                return item.getPendingOrderId();
+            }
+        }
+        return null;
     }
 
     @Override
@@ -236,6 +309,41 @@ public class CartServiceImpl implements ICartService {
                 && item.getProductId() != null
                 && item.getQuantity() != null
                 && item.getQuantity() > 0;
+    }
+
+    private boolean isLocked(CartItem item) {
+        return item != null && item.getPendingOrderId() != null;
+    }
+
+    private void assertNotLocked(CartItem item) {
+        if (isLocked(item)) {
+            throw new ServiceException("商品正在待付款订单中，暂不能修改");
+        }
+    }
+
+    private void updateOrderItems(Long orderId, Long userId, boolean remove) {
+        if (orderId == null) {
+            return;
+        }
+        String key = buildKey(userId);
+        Map<String, String> hashEntries = redisCache.getCacheMap(key);
+        if (hashEntries == null || hashEntries.isEmpty()) {
+            return;
+        }
+        for (Map.Entry<String, String> entry : hashEntries.entrySet()) {
+            CartItem item = parseCartItem(entry.getValue());
+            if (!isLocked(item) || !Objects.equals(orderId, item.getPendingOrderId())) {
+                continue;
+            }
+            if (remove) {
+                redisCache.deleteCacheMapValue(key, entry.getKey());
+            } else {
+                item.setPendingOrderId(null);
+                item.setSelected(true);
+                saveCartItem(key, entry.getKey(), item);
+            }
+        }
+        redisCache.expire(key, CART_EXPIRE_DAYS, TimeUnit.DAYS);
     }
 
     /**
@@ -296,5 +404,6 @@ public class CartServiceImpl implements ICartService {
         private Long productId;
         private Integer quantity;
         private Boolean selected;
+        private Long pendingOrderId;
     }
 }

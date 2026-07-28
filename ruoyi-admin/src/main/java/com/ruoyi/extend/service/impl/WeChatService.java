@@ -17,6 +17,7 @@ import java.net.http.HttpResponse;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.util.Map;
+import java.util.LinkedHashMap;
 import java.util.concurrent.TimeUnit;
 
 @Slf4j
@@ -99,22 +100,26 @@ public class WeChatService {
      */
     public boolean sendSubscribeMessage(String openid, String templateId,
                                         String page, Map<String, String> data) {
+        if (weChatProperties.isMockSubscribeMode()) {
+            log.info("Mock WeChat subscription delivery: openid={}, templateId={}, page={}, data={}", openid, templateId, page, data);
+            // 开发环境只记录本次应发送的内容，不申请 token、不访问微信，便于验证通知触发、模板参数和日志留痕。
+            log.info("微信订阅消息模拟发送成功: openid={}, templateId={}, page={}, data={}", openid, templateId, page, data);
+            return true;
+        }
         try {
+            weChatProperties.validateSubscribeConfiguration();
             String accessToken = getAccessToken();
             String url = String.format(SUBSCRIBE_SEND_URL, accessToken);
 
-            // 构建 data 部分的 JSON
-            StringBuilder dataJson = new StringBuilder("{");
-            data.forEach((key, value) -> {
-                if (dataJson.length() > 1) dataJson.append(",");
-                dataJson.append(String.format("\"%s\":{\"value\":\"%s\"}", key, value));
-            });
-            dataJson.append("}");
-
-            String body = String.format(
-                    "{\"touser\":\"%s\",\"template_id\":\"%s\",\"page\":\"%s\",\"data\":%s,\"miniprogram_state\":\"formal\"}",
-                    openid, templateId, StringUtils.defaultString(page, ""), dataJson
-            );
+            Map<String, Map<String, String>> templateData = new LinkedHashMap<>();
+            data.forEach((key, value) -> templateData.put(key, Map.of("value", StringUtils.defaultString(value))));
+            Map<String, Object> payload = new LinkedHashMap<>();
+            payload.put("touser", openid);
+            payload.put("template_id", templateId);
+            payload.put("page", StringUtils.defaultString(page, ""));
+            payload.put("data", templateData);
+            payload.put("miniprogram_state", weChatProperties.getResolvedMiniprogramState());
+            String body = objectMapper.writeValueAsString(payload);
 
             HttpClient client = HttpClient.newHttpClient();
             HttpRequest request = HttpRequest.newBuilder()

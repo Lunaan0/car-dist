@@ -102,12 +102,17 @@ wechat:
   app-id: ${WECHAT_APP_ID:}
   app-secret: ${WECHAT_APP_SECRET:}
   subscribe:
+    permanent-template-ids: ${WECHAT_SUBSCRIBE_PERMANENT_TEMPLATE_IDS:}
+    # mock 为默认开发模式，只写通知日志；将 WECHAT_SUBSCRIBE_MODE 改为 wechat 即启用真实发送。
+    mode: ${WECHAT_SUBSCRIBE_MODE:mock}
+    # 留空时自动随 mode 推导：mock=developer，wechat=formal；仅需体验版或开发版真实调试时再显式设置。
+    miniprogram-state: ${WECHAT_MINIPROGRAM_STATE:}
     templates:
-      order: your-wechat-order-template-id
-      after_sale: your-wechat-after-sale-template-id
-      reward: your-wechat-reward-template-id
-      performance: your-wechat-performance-template-id
-      system_announcement: your-wechat-system-announcement-template-id
+      order: ${WECHAT_SUBSCRIBE_TEMPLATE_ORDER:}
+      after_sale: ${WECHAT_SUBSCRIBE_TEMPLATE_AFTER_SALE:}
+      reward: ${WECHAT_SUBSCRIBE_TEMPLATE_REWARD:}
+      performance: ${WECHAT_SUBSCRIBE_TEMPLATE_PERFORMANCE:}
+      system_announcement: ${WECHAT_SUBSCRIBE_TEMPLATE_SYSTEM_ANNOUNCEMENT:}
     pages:
       order: pages/order/detail/index
       after_sale: pages/afterSale/detail/index
@@ -270,5 +275,5 @@ tencent:
 gaode:
   amap:
     enable: ${GAODE_AMAP_ENABLED:false}
-    key: ${GAODE_AMAP_KEY:}
+    key: ${GAODE_AMAP_KEY:187fb490af107eb7df023b6631408068}
 

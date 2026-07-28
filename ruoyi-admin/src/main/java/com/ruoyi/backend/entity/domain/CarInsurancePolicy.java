@@ -8,6 +8,7 @@ import lombok.Data;
 import lombok.EqualsAndHashCode;
 
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 
 /** 已成交或录入中的保单台账，方案名称保留快照以保证历史数据可追溯。 */
 @Data
@@ -53,6 +54,12 @@ public class CarInsurancePolicy extends BaseEntity {
 
     /** 实收保费，单位为分；使用新车计算器时由服务端统一计算。 */
     private Long premiumCents;
+
+    /** 0未支付，1已支付；保单流程状态与付款状态分离，避免保单生效被误当成收款成功。 */
+    private String payStatus;
+
+    /** 支付确认时间。 */
+    private LocalDateTime paidTime;
 
     /** 该保单产生的佣金，单位为分。 */
     private Long commissionCents;

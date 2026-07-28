@@ -10,8 +10,8 @@ import java.util.List;
 /**
  * S3 兼容对象存储配置。
  *
- * <p>RustFS、MinIO 和多数私有对象存储网关都可以通过此配置接入。业务代码只依赖对象存储服务，
- * 不直接感知 RustFS；后续切换为其他 S3 兼容服务时通常只需调整配置。</p>
+ * <p>腾讯云 COS、RustFS、MinIO 和多数私有对象存储网关都可以通过此配置接入。业务代码只依赖对象存储服务，
+ * 不直接感知具体厂商；后续切换为其他 S3 兼容服务时通常只需调整配置。</p>
  */
 @Data
 @Configuration
@@ -21,8 +21,8 @@ public class S3ObjectStorageProperties {
     /** 是否启用对象存储。 */
     private boolean enabled = true;
 
-    /** S3 API 地址，例如 http://localhost:9000。 */
-    private String endpoint = "http://localhost:9000";
+    /** S3 API 地址；腾讯云 COS 例如 https://cos.ap-shanghai.myqcloud.com。 */
+    private String endpoint;
 
     /** 项目专用的 Access Key。 */
     private String accessKey;
@@ -30,14 +30,14 @@ public class S3ObjectStorageProperties {
     /** 项目专用的 Secret Key。 */
     private String secretKey;
 
-    /** S3 SDK 必填的区域标识。 */
-    private String region = "us-east-1";
+    /** S3 SDK 必填的区域标识；腾讯云 COS 必须与桶所在地域一致，例如 ap-shanghai。 */
+    private String region;
 
-    /** RustFS 等内网 S3 服务通常使用 path-style 访问。 */
-    private boolean pathStyleAccessEnabled = true;
-
-    /** 本地联调可开启；生产环境应由运维预先创建桶并配置 Bucket Policy。 */
-    private boolean autoCreateBucket;
+    /**
+     * 是否使用 path-style 访问。腾讯云 COS 使用虚拟主机风格地址，必须设为 false，
+     * 否则预签名 URL 的主机名与 COS 的签名校验规则不匹配。
+     */
+    private boolean pathStyleAccessEnabled;
 
     /** 公开文件桶，用于二维码、公开图片等可长期直链访问的文件。 */
     private String publicBucket = "ruoyi-files";

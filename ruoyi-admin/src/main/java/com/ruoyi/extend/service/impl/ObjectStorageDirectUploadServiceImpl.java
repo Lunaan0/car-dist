@@ -21,6 +21,9 @@ import java.util.concurrent.TimeUnit;
 public class ObjectStorageDirectUploadServiceImpl implements ObjectStorageDirectUploadService {
 
     private static final String UPLOAD_INTENT_CACHE_PREFIX = "object-storage:upload-intent:";
+    private static final String UPLOAD_RATE_LIMIT_CACHE_PREFIX = "object-storage:upload-rate:";
+    private static final int UPLOAD_RATE_LIMIT_SECONDS = 60;
+    private static final long UPLOAD_RATE_LIMIT_COUNT = 10L;
 
     private final ObjectStorageService objectStorageService;
     private final S3ObjectStorageProperties properties;
@@ -29,6 +32,7 @@ public class ObjectStorageDirectUploadServiceImpl implements ObjectStorageDirect
     @Override
     public ObjectStoragePresignUploadVo createUploadUrl(ObjectStoragePresignUploadRequest request, Long distUserId) {
         ensurePublicAccessPolicy(request.getAccessPolicy());
+        ensureUploadRateLimit(distUserId);
         ObjectStoragePresignUploadVo result = objectStorageService.createPresignedPutUrl(request);
 
         ObjectStorageUploadIntent uploadIntent = new ObjectStorageUploadIntent();
@@ -73,6 +77,17 @@ public class ObjectStorageDirectUploadServiceImpl implements ObjectStorageDirect
 
     private String buildUploadIntentKey(String bucket, String objectKey) {
         return UPLOAD_INTENT_CACHE_PREFIX + bucket + ":" + objectKey;
+    }
+
+    private void ensureUploadRateLimit(Long distUserId) {
+        String rateLimitKey = UPLOAD_RATE_LIMIT_CACHE_PREFIX + distUserId;
+        Long requestCount = redisCache.redisTemplate.opsForValue().increment(rateLimitKey);
+        if (requestCount != null && requestCount == 1L) {
+            redisCache.expire(rateLimitKey, UPLOAD_RATE_LIMIT_SECONDS, TimeUnit.SECONDS);
+        }
+        if (requestCount == null || requestCount > UPLOAD_RATE_LIMIT_COUNT) {
+            throw new ServiceException("上传申请过于频繁，请稍后再试");
+        }
     }
 
     private int resolveUploadIntentTtlSeconds() {

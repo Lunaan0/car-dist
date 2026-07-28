@@ -134,6 +134,8 @@ public class AppRescueVO {
         private BigDecimal totalAmount;
         @Schema(description = "订单状态编码", example = "0")
         private String orderStatus;
+        @Schema(description = "Payment status: 0 unpaid, 1 paid", example = "0")
+        private String payStatus;
         @Schema(description = "取消原因")
         private String cancelReason;
         @Schema(description = "完成时间")

@@ -4,11 +4,14 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.ruoyi.backend.entity.domain.DistAccessoryOrder;
+import com.ruoyi.backend.entity.domain.DistAccessoryOrderItem;
 import com.ruoyi.backend.entity.domain.DistChargingOrder;
 import com.ruoyi.backend.entity.domain.DistMaintenanceOrder;
 import com.ruoyi.backend.entity.domain.DistRescueOrder;
 import com.ruoyi.backend.entity.dto.ServiceOrderPageDTO;
 import com.ruoyi.backend.entity.vo.ServiceOrderVO;
+import com.ruoyi.backend.entity.vo.ServiceOrderItemVO;
+import com.ruoyi.backend.mapper.DistAccessoryOrderItemMapper;
 import com.ruoyi.backend.mapper.DistAccessoryOrderMapper;
 import com.ruoyi.backend.mapper.DistChargingOrderMapper;
 import com.ruoyi.backend.mapper.DistMaintenanceOrderMapper;
@@ -21,11 +24,14 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.Date;
+import java.util.List;
+import java.util.stream.Collectors;
 
 @Service
 @RequiredArgsConstructor
 public class ServiceOrderCenterServiceImpl implements IServiceOrderCenterService {
     private final DistAccessoryOrderMapper accessoryOrderMapper;
+    private final DistAccessoryOrderItemMapper accessoryOrderItemMapper;
     private final DistChargingOrderMapper chargingOrderMapper;
     private final DistMaintenanceOrderMapper maintenanceOrderMapper;
     private final DistRescueOrderMapper rescueOrderMapper;
@@ -69,7 +75,16 @@ public class ServiceOrderCenterServiceImpl implements IServiceOrderCenterService
     public ServiceOrderVO getDetail(String orderType, Long id) {
         String type = normalizeType(orderType);
         ServiceOrderVO result;
-        if ("accessory".equals(type)) result = accessoryVo(accessoryOrderMapper.selectById(id));
+        if ("accessory".equals(type)) {
+            result = accessoryVo(accessoryOrderMapper.selectById(id));
+            if (result != null) {
+                result.setAccessoryItems(accessoryOrderItemMapper.selectList(new LambdaQueryWrapper<DistAccessoryOrderItem>()
+                                .eq(DistAccessoryOrderItem::getOrderId, id))
+                        .stream()
+                        .map(this::accessoryItemVo)
+                        .collect(Collectors.toList()));
+            }
+        }
         else if ("charging".equals(type)) result = chargingVo(chargingOrderMapper.selectById(id));
         else if ("maintenance".equals(type)) result = maintenanceVo(maintenanceOrderMapper.selectById(id));
         else result = rescueVo(rescueOrderMapper.selectById(id));
@@ -119,7 +134,29 @@ public class ServiceOrderCenterServiceImpl implements IServiceOrderCenterService
     private boolean isAccessoryFinalStatus(Integer status) { return status != null && (status == 2 || status == 3); }
     private boolean isChargingFinalStatus(DistChargingOrder order) { return order.getOrderStatus() == com.ruoyi.backend.enums.OrderStatus.COMPLETED || order.getOrderStatus() == com.ruoyi.backend.enums.OrderStatus.CANCELED; }
     private boolean isServiceFinalStatus(String status) { return "3".equals(status) || "4".equals(status); }
-    private ServiceOrderVO accessoryVo(DistAccessoryOrder x) { if (x == null) return null; ServiceOrderVO v=base(x.getId(),"accessory",x.getOrderNo(),x.getUserId(),String.valueOf(x.getOrderStatus()),null,x.getTotalAmount(),x.getCreateTime()); v.setContactName(x.getReceiverName());v.setContactPhone(x.getReceiverPhone());v.setSummary(x.getReceiverAddress());return v; }
+    private ServiceOrderVO accessoryVo(DistAccessoryOrder x) {
+        if (x == null) return null;
+        ServiceOrderVO v = base(x.getId(), "accessory", x.getOrderNo(), x.getUserId(),
+                String.valueOf(x.getOrderStatus()), null, x.getTotalAmount(), x.getCreateTime());
+        v.setContactName(x.getReceiverName());
+        v.setContactPhone(x.getReceiverPhone());
+        v.setSummary(x.getReceiverAddress());
+        // Installation and delivery are order snapshots. Returning them avoids inferring historical fulfilment from current store settings.
+        v.setInstallationMethod(x.getInstallationMethod());
+        v.setDeliveryMethod(x.getDeliveryMethod());
+        v.setCancelReason(x.getCancelReason());
+        return v;
+    }
+    private ServiceOrderItemVO accessoryItemVo(DistAccessoryOrderItem item) {
+        ServiceOrderItemVO v = new ServiceOrderItemVO();
+        v.setAccessoryName(item.getAccessoryName());
+        v.setAccessoryImage(item.getAccessoryImage());
+        v.setCategoryName(item.getCategoryName());
+        v.setPrice(item.getPrice());
+        v.setQuantity(item.getQuantity());
+        v.setTotalAmount(item.getTotalAmount());
+        return v;
+    }
     private ServiceOrderVO chargingVo(DistChargingOrder x) { if (x == null) return null; ServiceOrderVO v=base(x.getId(),"charging",x.getOrderNo(),x.getUserId(),String.valueOf(x.getOrderStatus()),String.valueOf(x.getPayStatus()),x.getTotalAmount(),x.getCreateTime());v.setSummary("站点ID: " + x.getStationId() + " / 充电桩ID: " + x.getPileId());return v; }
     private ServiceOrderVO maintenanceVo(DistMaintenanceOrder x) { if (x == null) return null; ServiceOrderVO v=base(x.getId(),"maintenance",x.getOrderNo(),x.getUserId(),x.getOrderStatus(),x.getPayStatus(),x.getTotalAmount(),x.getCreateTime());v.setContactName(x.getContactName());v.setContactPhone(x.getContactPhone());v.setSummary(x.getAppointmentDate()+" "+x.getAppointmentTime()+" / "+x.getFullAddress());return v; }
     private ServiceOrderVO rescueVo(DistRescueOrder x) { if (x == null) return null; ServiceOrderVO v=base(x.getId(),"rescue",x.getOrderNo(),x.getUserId(),x.getOrderStatus(),null,x.getTotalAmount(),x.getCreateTime());v.setContactName(x.getContactName());v.setContactPhone(x.getContactPhone());v.setSummary(x.getServiceName()+" / "+x.getFullAddress());return v; }

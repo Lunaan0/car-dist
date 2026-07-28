@@ -24,7 +24,6 @@ import software.amazon.awssdk.core.sync.ResponseTransformer;
 import software.amazon.awssdk.regions.Region;
 import software.amazon.awssdk.services.s3.S3Client;
 import software.amazon.awssdk.services.s3.S3Configuration;
-import software.amazon.awssdk.services.s3.model.CreateBucketRequest;
 import software.amazon.awssdk.services.s3.model.CopyObjectRequest;
 import software.amazon.awssdk.services.s3.model.DeleteObjectRequest;
 import software.amazon.awssdk.services.s3.model.GetObjectRequest;
@@ -32,7 +31,6 @@ import software.amazon.awssdk.services.s3.model.GetObjectResponse;
 import software.amazon.awssdk.services.s3.model.HeadBucketRequest;
 import software.amazon.awssdk.services.s3.model.HeadObjectRequest;
 import software.amazon.awssdk.services.s3.model.HeadObjectResponse;
-import software.amazon.awssdk.services.s3.model.NoSuchBucketException;
 import software.amazon.awssdk.services.s3.model.PutObjectRequest;
 import software.amazon.awssdk.services.s3.model.PutObjectResponse;
 import software.amazon.awssdk.services.s3.model.S3Exception;
@@ -67,7 +65,7 @@ import java.util.zip.ZipInputStream;
 /**
  * 基于 AWS SDK v2 的 S3 兼容对象存储实现。
  *
- * <p>实现不依赖 RustFS 特有 SDK，因此 RustFS 仅作为一项 S3 兼容服务配置存在。
+ * <p>实现不依赖任何厂商特有 SDK，腾讯云 COS 通过 S3 兼容接口接入。
  * 公共与私有对象在桶级别分离；访问权限由 Bucket Policy 和预签名 URL 管理，不依赖 ACL。</p>
  */
 @Service
@@ -145,6 +143,15 @@ public class S3ObjectStorageServiceImpl implements ObjectStorageService {
         } catch (SdkException exception) {
             throw storageException("生成临时访问地址失败", exception);
         }
+    }
+
+    @Override
+    public String getPublicObjectUrl(String objectKey) {
+        ensureServiceEnabled();
+        String normalizedObjectKey = normalizeObjectKey(objectKey);
+        ensureObjectKeyNotBlank(normalizedObjectKey);
+        requireObjectExists(resolveBucket(ObjectStorageAccessPolicy.PUBLIC), normalizedObjectKey);
+        return buildPublicObjectUrl(normalizedObjectKey);
     }
 
     @Override
@@ -362,21 +369,13 @@ public class S3ObjectStorageServiceImpl implements ObjectStorageService {
                 getS3Client().headBucket(HeadBucketRequest.builder().bucket(bucket).build());
                 readyBuckets.add(bucket);
                 return;
-            } catch (NoSuchBucketException exception) {
-                // 本地环境可由下方逻辑补齐桶；生产环境通常关闭 autoCreateBucket。
-            } catch (S3Exception exception) {
-                if (exception.statusCode() != 404) {
-                    throw storageException("检查对象存储桶失败", exception);
-                }
-            }
-            if (!properties.isAutoCreateBucket()) {
-                throw new ServiceException("对象存储桶不存在: " + bucket);
-            }
-            try {
-                getS3Client().createBucket(CreateBucketRequest.builder().bucket(bucket).build());
-                readyBuckets.add(bucket);
             } catch (SdkException exception) {
-                throw storageException("创建对象存储桶失败", exception);
+                /*
+                 * COS 桶必须在控制台按指定地域预先创建；运行时创建不仅需要额外 CAM 权限，
+                 * 还容易因地域、命名或 Bucket Policy 不一致产生不可预期的访问行为。
+                 * 因此统一要求部署前准备好桶，并在首次访问时给出明确错误。
+                 */
+                throw storageException("对象存储桶不存在或当前密钥无访问权限: " + bucket, exception);
             }
         }
     }

@@ -76,6 +76,11 @@ public class DistUserReminderSetting implements Serializable {
     private String wxTemplateIds;
 
     /**
+     * 订阅授权产生时的发送模式。mock 授权只能用于开发演练，切换到 wechat 后必须重新取得用户真实授权。
+     */
+    private String wxSubscribeMode;
+
+    /**
      * 最近订阅授权时间
      */
     private LocalDateTime lastSubscribeTime;

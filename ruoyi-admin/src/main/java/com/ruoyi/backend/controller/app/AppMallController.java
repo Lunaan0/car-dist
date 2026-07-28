@@ -1,6 +1,8 @@
 package com.ruoyi.backend.controller.app;
 
 import com.ruoyi.backend.entity.dto.CartAddDTO;
+import com.ruoyi.backend.entity.dto.AccessoryCheckoutDTO;
+import com.ruoyi.backend.entity.dto.AccessoryOrderCancelDTO;
 import com.ruoyi.backend.entity.vo.MallCartVO;
 import com.ruoyi.backend.service.AppMallService;
 import com.ruoyi.backend.service.ICartService;
@@ -55,6 +57,17 @@ public class AppMallController {
         return AjaxResult.success(appMallService.detail(id));
     }
 
+    /**
+     * 配件结算前返回可供选择的正常门店。
+     *
+     * <p>该接口只提供门店原始资料，距离由小程序端结合用户实时位置调用地图接口计算，避免将服务端 IP 或历史位置误作为用户当前位置。</p>
+     */
+    @Operation(summary = "查询配件下单门店", description = "返回状态正常的门店原始信息，小程序端根据实时定位计算距离并排序展示。")
+    @GetMapping("/checkout-stores")
+    public AjaxResult checkoutStores() {
+        return AjaxResult.success(appMallService.listCheckoutStores());
+    }
+
     @Operation(summary = "加入商城购物车", description = "将已上架且库存充足的配件商品加入当前 App 用户购物车。")
     @PostMapping("/cart/add")
     public AjaxResult addCart(
@@ -90,10 +103,11 @@ public class AppMallController {
     @Operation(summary = "结算购物车", description = "将当前 App 用户购物车中已选中的配件创建为待付款订单，并在库存扣减成功后移除对应购物车商品。")
     @PostMapping("/cart/checkout")
     public AjaxResult checkout(
-            @RequestParam(required = false) Long storeId,
+            @Validated @RequestBody AccessoryCheckoutDTO dto,
             @Parameter(description = "联调兜底用户 ID；App 正常访问时可不传，由 App-Authorization 解析", example = "8")
             @RequestParam(required = false) Long userId) {
-        return AjaxResult.success(appMallService.checkout(resolveDistUserId(userId), storeId));
+        return AjaxResult.success(appMallService.checkout(resolveDistUserId(userId), dto.getStoreId(),
+                dto.getInstallationMethod(), dto.getServiceAddress()));
     }
 
     @Operation(summary = "查看商城购物车", description = "查询当前 App 用户配件商城购物车商品列表，并返回购物车汇总信息。")
@@ -121,5 +135,14 @@ public class AppMallController {
             @Parameter(description = "联调兜底用户 ID；App 正常访问时可不传，由 App-Authorization 解析", example = "8")
             @RequestParam(required = false) Long userId) {
         return AjaxResult.success(appMallService.getOrder(orderId, resolveDistUserId(userId)));
+    }
+
+    @Operation(summary = "取消配件订单", description = "车主仅可取消自己的待付款配件订单。")
+    @PostMapping("/orders/{orderId}/cancel")
+    public AjaxResult cancelOrder(@PathVariable Long orderId,
+                                  @Validated @RequestBody AccessoryOrderCancelDTO dto,
+                                  @RequestParam(required = false) Long userId) {
+        appMallService.cancelOrder(orderId, resolveDistUserId(userId), dto.getReason());
+        return AjaxResult.success();
     }
 }

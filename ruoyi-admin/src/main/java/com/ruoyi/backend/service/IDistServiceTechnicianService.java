@@ -5,7 +5,9 @@ import com.baomidou.mybatisplus.extension.service.IService;
 import com.ruoyi.backend.entity.domain.DistServiceTechnician;
 import com.ruoyi.backend.entity.dto.ServiceTechnicianApplyDTO;
 import com.ruoyi.backend.entity.dto.ServiceTechnicianAuditDTO;
+import com.ruoyi.backend.entity.vo.ServiceTechnicianSkillOptionVO;
 
+import java.util.Collection;
 import java.util.List;
 
 public interface IDistServiceTechnicianService extends IService<DistServiceTechnician> {
@@ -17,5 +19,8 @@ public interface IDistServiceTechnicianService extends IService<DistServiceTechn
     void updateServiceStatus(Long technicianId, String serviceStatus);
     List<DistServiceTechnician> listAssignable(String serviceType);
     DistServiceTechnician requireAssignable(Long technicianId, String serviceType);
+    DistServiceTechnician requireAssignable(Long technicianId, String serviceType, Collection<String> requiredSkillCodes);
+    boolean hasApprovedSkills(Long technicianId, Collection<String> requiredSkillCodes);
     DistServiceTechnician requireApprovedByUserId(Long userId);
+    List<ServiceTechnicianSkillOptionVO> listSkillOptions();
 }

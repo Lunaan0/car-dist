@@ -57,6 +57,9 @@ public class DistRescueService extends BaseEntity {
      */
     private String serviceDesc;
 
+    /** 服务所需技能编码，逗号分隔；未配置时不对技师开放抢单，避免按名称猜测资质。 */
+    private String requiredSkillCodes;
+
     /**
      * 排序
      */

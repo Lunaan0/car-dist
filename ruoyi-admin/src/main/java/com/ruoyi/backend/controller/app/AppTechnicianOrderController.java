@@ -1,6 +1,8 @@
 package com.ruoyi.backend.controller.app;
 
 import com.ruoyi.backend.service.ServiceTechnicianDispatchService;
+import com.ruoyi.backend.service.TechnicianOrderService;
+import com.ruoyi.backend.entity.dto.TechnicianOrderQueryDTO;
 import static com.ruoyi.backend.utils.AppSecurityUtils.getRequiredDistUserId;
 import com.ruoyi.common.core.domain.AjaxResult;
 import io.swagger.v3.oas.annotations.Operation;
@@ -8,6 +10,7 @@ import io.swagger.v3.oas.annotations.tags.Tag;
 import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
@@ -18,6 +21,32 @@ import org.springframework.web.bind.annotation.RestController;
 @RequiredArgsConstructor
 public class AppTechnicianOrderController {
     private final ServiceTechnicianDispatchService dispatchService;
+    private final TechnicianOrderService technicianOrderService;
+
+    @Operation(summary = "查询可接订单", description = "仅返回当前已审核、已开启接单且具备服务所需技能的未承接订单；配件配送和到店安装不限制具体技能。")
+    @GetMapping("/available")
+    public AjaxResult available(TechnicianOrderQueryDTO query) {
+        return AjaxResult.success(technicianOrderService.listAvailable(getRequiredDistUserId(), query));
+    }
+
+    @Operation(summary = "查询我的处理中订单", description = "返回当前技师已承接但尚未完成或取消的救援、维保和配件订单，供抢单后继续确认、开始和跟进。")
+    @GetMapping("/active")
+    public AjaxResult active(TechnicianOrderQueryDTO query) {
+        return AjaxResult.success(technicianOrderService.listActive(getRequiredDistUserId(), query));
+    }
+
+    @Operation(summary = "承接订单", description = "用条件更新锁定未承接订单；承接成功后订单立即不再出现在其他技师的可接订单列表。")
+    @PostMapping("/{orderType}/{orderId}/claim")
+    public AjaxResult claim(@PathVariable String orderType, @PathVariable Long orderId) {
+        technicianOrderService.claim(getRequiredDistUserId(), orderType, orderId);
+        return AjaxResult.success();
+    }
+
+    @Operation(summary = "查询已完成订单", description = "返回当前技师实际承接且已经完成的道路救援、上门维保和配件订单。")
+    @GetMapping("/completed")
+    public AjaxResult completed(TechnicianOrderQueryDTO query) {
+        return AjaxResult.success(technicianOrderService.listCompleted(getRequiredDistUserId(), query));
+    }
 
     @Operation(summary = "确认接单", description = "仅审核通过且被明确指派的技师可确认对应维保或道路救援订单。")
     @PostMapping("/{orderType}/{orderId}/accept")

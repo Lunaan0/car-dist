@@ -98,6 +98,8 @@ public class AppOrderRepaymentDetailVO {
     @AllArgsConstructor
     @Schema(description = "Recent repayment record")
     public static class RecentRecordVO {
+        @Schema(description = "Repayment record ID, used to initiate payment", example = "1001")
+        private Long id;
         @Schema(description = "Period number", example = "1")
         private Integer periodNo;
         @Schema(description = "Due date")

@@ -59,8 +59,10 @@ public class DistServiceTechnicianController {
 
     @PreAuthorize("@ss.hasPermi('dist:service-technician:dispatch')")
     @GetMapping("/candidates")
-    public Result<java.util.List<DistServiceTechnician>> candidates(@RequestParam String orderType) {
-        return Result.success(dispatchService.listCandidates(orderType));
+    public Result<java.util.List<DistServiceTechnician>> candidates(@RequestParam String orderType,
+                                                                      @RequestParam(required = false) Long orderId) {
+        return Result.success(orderId == null ? dispatchService.listCandidates(orderType)
+            : dispatchService.listCandidates(orderType, orderId));
     }
 
     @PreAuthorize("@ss.hasPermi('dist:service-technician:dispatch')")

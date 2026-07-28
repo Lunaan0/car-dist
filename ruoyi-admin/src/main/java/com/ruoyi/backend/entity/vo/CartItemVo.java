@@ -33,6 +33,9 @@ public class CartItemVo {
     @Schema(description = "是否选中", example = "true")
     private Boolean selected;
 
+    @Schema(description = "关联的待付款订单 ID；非空时该购物车项已锁定")
+    private Long pendingOrderId;
+
     @Schema(description = "小计金额", example = "398.00")
     private BigDecimal subtotal;
 }

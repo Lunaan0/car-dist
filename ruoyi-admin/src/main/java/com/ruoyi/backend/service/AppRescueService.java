@@ -130,6 +130,7 @@ public class AppRescueService {
             .estimatedArrivalMin(order.getEstimatedArrivalMin())
             .totalAmount(order.getTotalAmount())
             .orderStatus(order.getOrderStatus())
+            .payStatus(order.getPayStatus())
             .cancelReason(order.getCancelReason())
             .finishTime(order.getFinishTime())
             .progressList(progressList.stream().map(this::buildProgressItem).collect(Collectors.toList()))

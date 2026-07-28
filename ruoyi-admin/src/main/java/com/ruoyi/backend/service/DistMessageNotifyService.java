@@ -130,6 +130,11 @@ public class DistMessageNotifyService {
                                    DistMessageNotifyDispatchDTO dto, DistUser receiver) {
         String templateId = resolveWechatTemplateId(dto, sceneConfig);
         String page = resolveWechatPage(dto, sceneConfig);
+        if (weChatProperties.isMockSubscribeMode() && StringUtils.isEmpty(templateId)) {
+            templateId = "mock:" + sceneConfig.getSceneCode();
+            // 开发账号尚未申请模板时仍允许用场景编码演练完整的通知分发与日志链路。
+            templateId = "mock:" + sceneConfig.getSceneCode();
+        }
         result.setWechatTemplateId(templateId);
         if (!isChannelEnabled(config.getConfigEnabled(), sceneConfig.getSceneEnabled(),
             config.getWechatEnabled(), sceneConfig.getWechatEnabled())) {
@@ -139,11 +144,14 @@ public class DistMessageNotifyService {
             return;
         }
         String openid = resolveOpenid(dto, receiver);
-        if (StringUtils.isEmpty(openid)) {
+        if (StringUtils.isEmpty(openid) && !weChatProperties.isMockSubscribeMode()) {
             result.setWechatAttempted(false);
             result.setWechatSuccess(false);
             result.setWechatMessage("接收用户未绑定微信openid");
             return;
+        }
+        if (StringUtils.isEmpty(openid)) {
+            openid = "mock:user-" + (receiver == null || receiver.getId() == null ? "unknown" : receiver.getId());
         }
         if (StringUtils.isEmpty(templateId)) {
             result.setWechatAttempted(false);
@@ -163,6 +171,10 @@ public class DistMessageNotifyService {
             boolean success = weChatService.sendSubscribeMessage(openid, templateId, page, data);
             result.setWechatAttempted(true);
             result.setWechatSuccess(success);
+            if (success && weChatProperties.isWechatSubscribeMode() && !weChatProperties.isPersistentTemplate(templateId)
+                    && receiver != null && receiver.getId() != null) {
+                distUserReminderSettingService.consumeWechatSubscribeAuthorization(receiver.getId(), templateId);
+            }
             result.setWechatMessage(success ? "微信订阅消息发送成功" : "微信订阅消息发送失败");
         } catch (Exception e) {
             log.error("微信消息发送异常, sceneCode={}, openid={}", sceneConfig.getSceneCode(), openid, e);
@@ -190,12 +202,18 @@ public class DistMessageNotifyService {
      */
     private boolean canUserReceiveWechatTemplate(DistUser receiver, String templateId) {
         if (receiver == null || receiver.getId() == null) {
-            return true;
+            return weChatProperties.isMockSubscribeMode();
         }
         DistUserReminderSetting setting = distUserReminderSettingService.getOne(Wrappers.<DistUserReminderSetting>lambdaQuery()
             .eq(DistUserReminderSetting::getUserId, receiver.getId())
             .last("limit 1"));
         if (setting == null || !Integer.valueOf(1).equals(setting.getWxSubscribeEnabled())) {
+            return false;
+        }
+        if (weChatProperties.isMockSubscribeMode()) {
+            return "mock".equalsIgnoreCase(setting.getWxSubscribeMode());
+        }
+        if (!weChatProperties.isWechatSubscribeMode() || !"wechat".equalsIgnoreCase(setting.getWxSubscribeMode())) {
             return false;
         }
         List<String> templateIds = splitTemplateIds(setting.getWxTemplateIds());

@@ -8,6 +8,7 @@ import com.ruoyi.backend.entity.domain.DistRescueOrder;
 import com.ruoyi.backend.entity.domain.DistRescueOrderProgress;
 import com.ruoyi.backend.entity.domain.DistRescueService;
 import com.ruoyi.backend.enums.RescueOrderStatus;
+import com.ruoyi.backend.enums.ServiceTechnicianSkill;
 import com.ruoyi.backend.mapper.DistRescueOrderMapper;
 import com.ruoyi.backend.service.DistRescueOrderProgressService;
 import com.ruoyi.backend.service.IDistRescueOrderService;
@@ -73,12 +74,14 @@ public class DistRescueOrderServiceImpl extends ServiceImpl<DistRescueOrderMappe
         if (service == null) {
             throw new ServiceException("所选救援服务不存在或已停用");
         }
+        String requiredSkillCodes = normalizeRequiredSkills(service.getRequiredSkillCodes());
 
         DistRescueOrder order = new DistRescueOrder()
             .setOrderNo(generateOrderNo())
             .setUserId(distUserId)
             .setServiceId(service.getId())
             .setServiceName(service.getServiceName())
+            .setRequiredSkillCodes(requiredSkillCodes)
             .setFaultDesc(faultDesc)
             .setLongitude(longitude)
             .setLatitude(latitude)
@@ -140,6 +143,7 @@ public class DistRescueOrderServiceImpl extends ServiceImpl<DistRescueOrderMappe
         if (!update(new LambdaUpdateWrapper<DistRescueOrder>()
             .eq(DistRescueOrder::getId, orderId)
             .eq(DistRescueOrder::getOrderStatus, RescueOrderStatus.PENDING.getCode())
+            .isNull(DistRescueOrder::getTechnicianId)
             // 与技师一起写入门店快照，防止技师转店后订单被新门店越权读取。
             .set(DistRescueOrder::getTechnicianId, technicianId)
             .set(DistRescueOrder::getStoreId, storeId))) {
@@ -287,5 +291,24 @@ public class DistRescueOrderServiceImpl extends ServiceImpl<DistRescueOrderMappe
     /** 使用全局唯一的 Snowflake ID，避免“查询最大序号再加一”的并发碰撞。 */
     private String generateOrderNo() {
         return "RO" + IdWorker.getIdStr();
+    }
+
+    /** Rejects incomplete catalog configuration before an order can be created. */
+    private String normalizeRequiredSkills(String configuredCodes) {
+        if (StringUtils.isBlank(configuredCodes)) {
+            throw new ServiceException("救援服务未配置必需技能，暂不能创建救援订单");
+        }
+        java.util.LinkedHashSet<String> codes = new java.util.LinkedHashSet<>();
+        for (String rawCode : configuredCodes.split(",")) {
+            ServiceTechnicianSkill skill = ServiceTechnicianSkill.fromCode(rawCode);
+            if (skill == null) {
+                throw new ServiceException("救援服务配置了无效的必需技能");
+            }
+            codes.add(skill.name());
+        }
+        if (codes.isEmpty()) {
+            throw new ServiceException("救援服务未配置必需技能，暂不能创建救援订单");
+        }
+        return String.join(",", codes);
     }
 }

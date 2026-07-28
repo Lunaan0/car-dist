@@ -61,6 +61,19 @@ public class StoreOrderController {
         return AjaxResult.success();
     }
 
+//    @PostMapping("/accessories/{orderId}/cancel")
+//    public AjaxResult cancelAccessoryOrder(@PathVariable Long orderId) {
+//        salesmanOrderService.cancelAccessoryOrderForStore(getRequiredDistUserId(), orderId);
+//        return AjaxResult.success();
+//    }
+
+    @Operation(summary = "取消本门店配件订单", description = "仅允许取消本门店尚未付款的配件订单。")
+    @PostMapping("/accessories/{orderId}/cancel")
+    public AjaxResult cancelAccessoryOrder(@PathVariable Long orderId) {
+        salesmanOrderService.cancelAccessoryOrderForStore(getRequiredDistUserId(), orderId);
+        return AjaxResult.success();
+    }
+
     @Operation(summary = "查询本门店售后工单", description = "仅返回关联到当前门店购车订单的售后工单，支持分页、关键词和工单状态筛选。")
     @GetMapping("/after-sales")
     public AjaxResult listAfterSaleCases(@Valid StoreServiceOrderQueryDTO queryDTO) {

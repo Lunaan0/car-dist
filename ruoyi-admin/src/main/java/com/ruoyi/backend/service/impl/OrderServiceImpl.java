@@ -331,6 +331,47 @@ public class OrderServiceImpl implements IOrderService
 
     @Override
     @Transactional
+    public void confirmPaymentByChannel(Long orderId, LocalDateTime paidTime) {
+        CarOrder order = distOrderMapper.selectById(orderId);
+        if (order == null) {
+            throw new ServiceException("订单不存在");
+        }
+        if (paidTime == null || paidTime.isAfter(LocalDateTime.now())) {
+            throw new ServiceException("支付成功时间不合法");
+        }
+        int rows = distOrderMapper.update(null, new LambdaUpdateWrapper<CarOrder>()
+            // 渠道回执可能重复到达，条件更新确保只有首个成功回执能够推进订单。
+            .eq(CarOrder::getId, orderId)
+            .isNull(CarOrder::getOrderPaidTime)
+            .isNull(CarOrder::getDeliveredTime)
+            .ne(CarOrder::getOrderStatus, CarOrderStatus.CANCELED)
+            .set(CarOrder::getOrderPaidTime, paidTime)
+            .set(CarOrder::getOrderStatus, CarOrderStatus.PROCESSING)
+            .set(CarOrder::getUpdateBy, "payment-channel"));
+        if (rows != 1) {
+            throw new ServiceException("订单状态已变化，不能确认渠道收款");
+        }
+    }
+
+    @Override
+    @Transactional
+    public void rollbackPaymentByChannel(Long orderId) {
+        int rows = distOrderMapper.update(null, new LambdaUpdateWrapper<CarOrder>()
+            // 退款不能撤销已经交付的订单，防止将已进入售后链路的车辆重新置为待处理。
+            .eq(CarOrder::getId, orderId)
+            .isNull(CarOrder::getDeliveredTime)
+            .isNotNull(CarOrder::getOrderPaidTime)
+            .eq(CarOrder::getOrderStatus, CarOrderStatus.PROCESSING)
+            .set(CarOrder::getOrderPaidTime, null)
+            .set(CarOrder::getOrderStatus, CarOrderStatus.PENDING)
+            .set(CarOrder::getUpdateBy, "payment-refund"));
+        if (rows != 1) {
+            throw new ServiceException("订单状态已变化，不能撤销渠道收款");
+        }
+    }
+
+    @Override
+    @Transactional
     public void confirmDelivery(Long id, OrderDeliveryConfirmDTO dto) {
         CarOrder order = distOrderMapper.selectById(id);
         if (order == null) {

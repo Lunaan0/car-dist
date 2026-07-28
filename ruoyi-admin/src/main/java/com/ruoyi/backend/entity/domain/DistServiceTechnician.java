@@ -3,12 +3,14 @@ package com.ruoyi.backend.entity.domain;
 import com.baomidou.mybatisplus.annotation.IdType;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
+import com.baomidou.mybatisplus.annotation.TableField;
 import com.ruoyi.common.core.domain.BaseEntity;
 import lombok.Data;
 import lombok.EqualsAndHashCode;
 import lombok.experimental.Accessors;
 
 import java.math.BigDecimal;
+import java.util.List;
 
 /**
  * 统一服务技师档案。
@@ -47,4 +49,8 @@ public class DistServiceTechnician extends BaseEntity {
     private Integer rescueCount;
     private Integer maintenanceCount;
     private String delFlag;
+
+    /** 技能明细不落在主表，查询档案时由服务层按需填充。 */
+    @TableField(exist = false)
+    private List<DistServiceTechnicianSkill> skills;
 }

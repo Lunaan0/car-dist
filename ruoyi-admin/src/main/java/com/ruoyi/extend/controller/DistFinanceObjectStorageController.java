@@ -1,7 +1,7 @@
 package com.ruoyi.extend.controller;
 
 import com.ruoyi.common.core.domain.Result;
-import com.ruoyi.common.exception.ServiceException;
+import com.ruoyi.backend.service.ICarFinanceService;
 import com.ruoyi.extend.entity.vo.ObjectStorageUploadVo;
 import com.ruoyi.extend.enums.ObjectStorageAccessPolicy;
 import com.ruoyi.extend.service.ObjectStorageService;
@@ -26,6 +26,7 @@ public class DistFinanceObjectStorageController {
     private static final String FINANCE_MATERIAL_FOLDER = "finance/material";
 
     private final ObjectStorageService objectStorageService;
+    private final ICarFinanceService carFinanceService;
 
     @PreAuthorize("@ss.hasPermi('dist:finance:add')")
     @PostMapping(consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
@@ -38,9 +39,6 @@ public class DistFinanceObjectStorageController {
     @GetMapping("/presign")
     @Operation(summary = "获取金融资料访问地址", description = "仅允许读取金融资料私有目录中的对象，返回短时有效的预签名地址")
     public Result<String> presign(@RequestParam("objectKey") String objectKey) {
-        if (objectKey == null || !objectKey.trim().startsWith(FINANCE_MATERIAL_FOLDER + "/")) {
-            throw new ServiceException("不允许访问非金融资料对象");
-        }
-        return Result.success(objectStorageService.createPresignedGetUrl(null, objectKey.trim()));
+        return Result.success(carFinanceService.getPresignedMaterialUrl(objectKey));
     }
 }

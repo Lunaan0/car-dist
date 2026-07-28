@@ -9,6 +9,7 @@ import com.ruoyi.backend.entity.domain.DistMaintenanceService;
 import com.ruoyi.backend.entity.domain.DistMaintenanceOrder;
 import com.ruoyi.backend.entity.dto.MaintenanceOrderDTO;
 import com.ruoyi.backend.enums.MaintenanceOrderStatus;
+import com.ruoyi.backend.enums.ServiceTechnicianSkill;
 import com.ruoyi.backend.mapper.DistMaintenanceOrderMapper;
 import com.ruoyi.backend.service.DistMaintenanceOrderItemService;
 import com.ruoyi.backend.service.IDistMaintenanceOrderService;
@@ -83,6 +84,7 @@ public class DistMaintenanceOrderServiceImpl extends ServiceImpl<DistMaintenance
 
         BigDecimal totalAmount = BigDecimal.ZERO;
         int totalDuration = 0;
+        LinkedHashSet<String> requiredSkillCodes = new LinkedHashSet<>();
         List<DistMaintenanceOrderItem> items = new ArrayList<>();
         for (Long serviceId : distinctServiceIds) {
             DistMaintenanceService service = serviceMap.get(serviceId);
@@ -90,6 +92,7 @@ public class DistMaintenanceOrderServiceImpl extends ServiceImpl<DistMaintenance
             int duration = service.getEstimatedDuration() == null ? 0 : service.getEstimatedDuration();
             totalAmount = totalAmount.add(price);
             totalDuration += duration;
+            requiredSkillCodes.addAll(normalizeRequiredSkills(service.getRequiredSkillCodes()));
             items.add(new DistMaintenanceOrderItem()
                 .setServiceId(service.getId())
                 .setServiceName(service.getServiceName())
@@ -108,6 +111,7 @@ public class DistMaintenanceOrderServiceImpl extends ServiceImpl<DistMaintenance
             .setFullAddress(dto.getFullAddress())
             .setAppointmentDate(dto.getAppointmentDate())
             .setAppointmentTime(dto.getAppointmentTime())
+            .setRequiredSkillCodes(String.join(",", requiredSkillCodes))
             .setEstimatedDuration(totalDuration)
             .setServiceFee(totalAmount)
             .setTotalAmount(totalAmount)
@@ -160,6 +164,7 @@ public class DistMaintenanceOrderServiceImpl extends ServiceImpl<DistMaintenance
         if (!update(new LambdaUpdateWrapper<DistMaintenanceOrder>()
             .eq(DistMaintenanceOrder::getId, orderId)
             .eq(DistMaintenanceOrder::getOrderStatus, MaintenanceOrderStatus.WAITING.getCode())
+            .isNull(DistMaintenanceOrder::getTechnicianId)
             // 技师转店后不能用当前用户档案反推历史订单归属，因此必须与 technicianId 同时固化快照。
             .set(DistMaintenanceOrder::getTechnicianId, technicianId)
             .set(DistMaintenanceOrder::getStoreId, storeId))) {
@@ -189,7 +194,8 @@ public class DistMaintenanceOrderServiceImpl extends ServiceImpl<DistMaintenance
         if (!update(new LambdaUpdateWrapper<DistMaintenanceOrder>()
             .eq(DistMaintenanceOrder::getId, orderId)
             .eq(DistMaintenanceOrder::getOrderStatus, current.getCode())
-            .set(DistMaintenanceOrder::getOrderStatus, MaintenanceOrderStatus.COMPLETED.getCode()))) {
+            .set(DistMaintenanceOrder::getOrderStatus, MaintenanceOrderStatus.COMPLETED.getCode())
+            .set(DistMaintenanceOrder::getFinishTime, java.time.LocalDateTime.now()))) {
             throw new ServiceException("维保工单状态已变化，请刷新后重试");
         }
     }
@@ -267,5 +273,24 @@ public class DistMaintenanceOrderServiceImpl extends ServiceImpl<DistMaintenance
     /** 使用全局唯一的 Snowflake ID，避免“查询最大序号再加一”的并发碰撞。 */
     private String generateOrderNo() {
         return "MB" + IdWorker.getIdStr();
+    }
+
+    /** Rejects incomplete catalog configuration before an order can be created. */
+    private java.util.Set<String> normalizeRequiredSkills(String configuredCodes) {
+        if (StringUtils.isBlank(configuredCodes)) {
+            throw new ServiceException("维保服务未配置必需技能，暂不能创建预约订单");
+        }
+        LinkedHashSet<String> codes = new LinkedHashSet<>();
+        for (String rawCode : configuredCodes.split(",")) {
+            ServiceTechnicianSkill skill = ServiceTechnicianSkill.fromCode(rawCode);
+            if (skill == null) {
+                throw new ServiceException("维保服务配置了无效的必需技能");
+            }
+            codes.add(skill.name());
+        }
+        if (codes.isEmpty()) {
+            throw new ServiceException("维保服务未配置必需技能，暂不能创建预约订单");
+        }
+        return codes;
     }
 }

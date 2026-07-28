@@ -70,6 +70,9 @@ public class DistMaintenanceOrder extends BaseEntity {
      */
     private String appointmentTime;
 
+    /** Skills frozen when the appointment is created. */
+    private String requiredSkillCodes;
+
     /**
      * 指派技师ID
      */
@@ -99,6 +102,9 @@ public class DistMaintenanceOrder extends BaseEntity {
      * 0待接单 1已接单 2服务中 3已完成 4已取消
      */
     private String orderStatus;
+
+    /** Actual completion time, used for technician history ordering. */
+    private LocalDateTime finishTime;
 
     /**
      * 0未支付 1已支付

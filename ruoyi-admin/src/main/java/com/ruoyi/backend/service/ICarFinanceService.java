@@ -19,4 +19,9 @@ public interface ICarFinanceService {
     void transition(FinanceCaseTransitionDTO transitionDTO);
     void reviewMaterial(FinanceMaterialReviewDTO reviewDTO);
     void registerRepayment(FinanceRepaymentRegisterDTO registerDTO);
+
+    /**
+     * 仅为已登记到金融档案的私有资料生成短时读取地址，禁止用目录前缀替代资料归属校验。
+     */
+    String getPresignedMaterialUrl(String objectKey);
 }

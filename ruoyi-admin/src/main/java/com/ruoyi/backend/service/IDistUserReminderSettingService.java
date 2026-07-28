@@ -5,6 +5,8 @@ import com.ruoyi.backend.entity.domain.DistUserReminderSetting;
 import com.ruoyi.backend.entity.dto.AppUserReminderSettingUpdateDTO;
 import com.ruoyi.backend.entity.vo.AppUserReminderSettingVO;
 
+import java.util.List;
+
 /**
  * App 用户提醒偏好设置服务。
  *
@@ -16,4 +18,8 @@ public interface IDistUserReminderSettingService extends IService<DistUserRemind
     AppUserReminderSettingVO getReminderSetting(Long userId);
 
     AppUserReminderSettingVO saveReminderSetting(Long userId, AppUserReminderSettingUpdateDTO dto);
+
+    AppUserReminderSettingVO recordWechatSubscribeAuthorization(Long userId, List<String> acceptedTemplateIds, String subscribeMode);
+
+    void consumeWechatSubscribeAuthorization(Long userId, String templateId);
 }

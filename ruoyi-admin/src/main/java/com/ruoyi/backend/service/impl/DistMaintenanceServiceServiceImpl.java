@@ -11,6 +11,7 @@ import com.ruoyi.common.utils.SecurityUtils;
 import com.ruoyi.common.utils.StringUtils;
 import com.ruoyi.backend.entity.domain.DistMaintenanceService;
 import com.ruoyi.backend.entity.dto.DistMaintenanceServicePageDTO;
+import com.ruoyi.backend.enums.ServiceTechnicianSkill;
 import com.ruoyi.backend.mapper.DistMaintenanceServiceMapper;
 import com.ruoyi.backend.service.IDistMaintenanceServiceService;
 import org.springframework.stereotype.Service;
@@ -54,6 +55,7 @@ public class DistMaintenanceServiceServiceImpl extends ServiceImpl<DistMaintenan
         if (StringUtils.isEmpty(distMaintenanceService.getStatus())) {
             distMaintenanceService.setStatus("0");
         }
+        validateRequiredSkillCodes(distMaintenanceService.getRequiredSkillCodes(), distMaintenanceService.getStatus());
         boolean success = save(distMaintenanceService);
         if (!success) {
             throw new ServiceException("新增服务项失败");
@@ -66,6 +68,7 @@ public class DistMaintenanceServiceServiceImpl extends ServiceImpl<DistMaintenan
             throw new ServiceException("修改服务项'" + distMaintenanceService.getServiceName() + "'失败，服务名称已存在");
         }
         distMaintenanceService.setUpdateBy(SecurityUtils.getUsername());
+        validateRequiredSkillCodes(distMaintenanceService.getRequiredSkillCodes(), distMaintenanceService.getStatus());
         boolean success = updateById(distMaintenanceService);
         if (!success) {
             throw new ServiceException("修改服务项失败");
@@ -89,5 +92,20 @@ public class DistMaintenanceServiceServiceImpl extends ServiceImpl<DistMaintenan
             .eq(DistMaintenanceService::getDelFlag, "0")
             .ne(DistMaintenanceService::getId, id));
         return StringUtils.isNull(info);
+    }
+
+    private void validateRequiredSkillCodes(String requiredSkillCodes, String status) {
+        if (!"0".equals(status)) {
+            return;
+        }
+        if (StringUtils.isEmpty(requiredSkillCodes)) {
+            throw new ServiceException("启用的维保服务必须配置必需技能");
+        }
+        for (String rawCode : requiredSkillCodes.split(",")) {
+            ServiceTechnicianSkill skill = ServiceTechnicianSkill.fromCode(rawCode);
+            if (skill == null || !"MAINTENANCE".equals(skill.getServiceDomain())) {
+                throw new ServiceException("维保服务只能配置有效的维保技能");
+            }
+        }
     }
 }

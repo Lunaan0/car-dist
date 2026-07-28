@@ -35,6 +35,7 @@ import com.ruoyi.backend.mapper.CarOrderLicenseMapper;
 import com.ruoyi.backend.mapper.CarVariantMapper;
 import com.ruoyi.backend.mapper.DistAccessoryOrderItemMapper;
 import com.ruoyi.backend.mapper.DistAccessoryOrderMapper;
+import com.ruoyi.backend.mapper.DistAccessoryMapper;
 import com.ruoyi.backend.mapper.DistOrderMapper;
 import com.ruoyi.backend.service.IDistStoreService;
 import com.ruoyi.backend.service.IDistUserService;
@@ -43,6 +44,7 @@ import com.ruoyi.common.utils.PageUtils;
 import com.ruoyi.common.utils.StringUtils;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.util.Collections;
 import java.util.HashMap;
@@ -74,6 +76,7 @@ public class SalesmanOrderService {
     private final CarModelMapper carModelMapper;
     private final DistAccessoryOrderMapper accessoryOrderMapper;
     private final DistAccessoryOrderItemMapper accessoryOrderItemMapper;
+    private final DistAccessoryMapper accessoryMapper;
     private final IDistUserService distUserService;
     private final IDistStoreService distStoreService;
 
@@ -210,7 +213,7 @@ public class SalesmanOrderService {
             case "shipped" -> {
                 // 发货不改变订单主状态，只有已付款且未记录发货时间的处理中订单允许执行。
                 if (OrderStatus.fromCode(order.getOrderStatus()) != OrderStatus.CHARGING
-                    || order.getPaidAt() == null || order.getShippedAt() != null) {
+                    || order.getPaidAt() == null || order.getShippedAt() != null || order.getTechnicianId() == null) {
                     throw new ServiceException("配件订单须付款后才能确认发货");
                 }
                 update.eq(DistAccessoryOrder::getOrderStatus, OrderStatus.CHARGING.getCode())
@@ -221,7 +224,7 @@ public class SalesmanOrderService {
             case "installed" -> {
                 // 安装是可选履约节点，但一旦记录不可覆盖，且必须发生在实际发货之后。
                 if (OrderStatus.fromCode(order.getOrderStatus()) != OrderStatus.CHARGING
-                    || order.getShippedAt() == null || order.getInstalledAt() != null) {
+                    || order.getShippedAt() == null || order.getInstalledAt() != null || order.getTechnicianId() == null) {
                     throw new ServiceException("配件订单须发货后才能确认安装");
                 }
                 update.eq(DistAccessoryOrder::getOrderStatus, OrderStatus.CHARGING.getCode())
@@ -232,7 +235,7 @@ public class SalesmanOrderService {
             case "completed" -> {
                 // 完成以发货为最低前置条件；是否安装由订单实际履约方式决定，不强制要求安装时间。
                 if (OrderStatus.fromCode(order.getOrderStatus()) != OrderStatus.CHARGING
-                    || order.getShippedAt() == null || order.getCompletedAt() != null) {
+                    || order.getShippedAt() == null || order.getCompletedAt() != null || order.getTechnicianId() == null) {
                     throw new ServiceException("配件订单须发货后才能确认完成");
                 }
                 update.eq(DistAccessoryOrder::getOrderStatus, OrderStatus.CHARGING.getCode())
@@ -360,6 +363,43 @@ public class SalesmanOrderService {
             .set(DistAccessoryOrder::getSalesmanId, salesman.getId()));
         if (updated != 1) {
             throw new ServiceException("配件订单不存在、不属于当前门店或已分配业务员");
+        }
+    }
+
+    /** 门店端仅可取消本门店尚未付款的配件订单，使用状态条件避免并发下误取消已付款订单。 */
+//    public void cancelAccessoryOrderForStore(Long storeUserId, Long orderId) {
+//        DistUser storeUser = requireStoreUser(storeUserId);
+//        int updated = accessoryOrderMapper.update(null, new LambdaUpdateWrapper<DistAccessoryOrder>()
+//            .eq(DistAccessoryOrder::getId, orderId)
+//            .eq(DistAccessoryOrder::getStoreId, storeUser.getStoreId())
+//            .eq(DistAccessoryOrder::getOrderStatus, OrderStatus.WAIT_PAY.getCode())
+//            .set(DistAccessoryOrder::getOrderStatus, OrderStatus.CANCELED.getCode()));
+//        if (updated != 1) {
+//            throw new ServiceException("配件订单不存在、不属于当前门店或当前状态不可取消");
+//        }
+//    }
+
+    /** 门店端仅可取消本门店尚未付款的配件订单，使用状态条件避免并发下误取消已付款订单。 */
+    @Transactional(rollbackFor = Exception.class)
+    public void cancelAccessoryOrderForStore(Long storeUserId, Long orderId) {
+        DistUser storeUser = requireStoreUser(storeUserId);
+        int updated = accessoryOrderMapper.update(null, new LambdaUpdateWrapper<DistAccessoryOrder>()
+            .eq(DistAccessoryOrder::getId, orderId)
+            .eq(DistAccessoryOrder::getStoreId, storeUser.getStoreId())
+            .eq(DistAccessoryOrder::getOrderStatus, OrderStatus.WAIT_PAY.getCode())
+            .set(DistAccessoryOrder::getOrderStatus, OrderStatus.CANCELED.getCode())
+            .set(DistAccessoryOrder::getCanceledAt, LocalDateTime.now())
+            .set(DistAccessoryOrder::getCancelReason, "门店取消订单"));
+        if (updated != 1) {
+            throw new ServiceException("配件订单不存在、不属于当前门店或当前状态不可取消");
+        }
+        List<DistAccessoryOrderItem> items = accessoryOrderItemMapper.selectList(
+            new LambdaQueryWrapper<DistAccessoryOrderItem>().eq(DistAccessoryOrderItem::getOrderId, orderId));
+        for (DistAccessoryOrderItem item : items) {
+            if (item.getAccessoryId() == null || item.getQuantity() == null || item.getQuantity() < 1
+                || accessoryMapper.increaseStock(item.getAccessoryId(), item.getQuantity()) != 1) {
+                throw new ServiceException("订单商品不存在，无法归还库存");
+            }
         }
     }
 

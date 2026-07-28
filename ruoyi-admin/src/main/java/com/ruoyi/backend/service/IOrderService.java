@@ -38,6 +38,16 @@ public interface IOrderService
     /** 确认购车款到账，并将订单推进为可交付状态。 */
     void confirmPayment(OrderPaymentConfirmDTO dto);
 
+    /**
+     * 由已验明成功的支付渠道推进订单收款状态。
+     *
+     * <p>该方法不用于后台人工收款；调用方必须已在同一事务中将渠道流水从待支付原子更新为成功。</p>
+     */
+    void confirmPaymentByChannel(Long orderId, java.time.LocalDateTime paidTime);
+
+    /** 由已成功的渠道退款撤销未交付订单的收款状态。 */
+    void rollbackPaymentByChannel(Long orderId);
+
     /** 确认实车实际交付，并按订单快照启用质保。 */
     void confirmDelivery(Long id, OrderDeliveryConfirmDTO dto);
 }

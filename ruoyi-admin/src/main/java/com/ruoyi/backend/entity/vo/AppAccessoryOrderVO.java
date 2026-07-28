@@ -1,12 +1,15 @@
 package com.ruoyi.backend.entity.vo;
 
 import com.ruoyi.backend.entity.domain.DistAccessoryOrderItem;
+import com.ruoyi.common.annotation.Sensitive;
+import com.ruoyi.common.enums.DesensitizedType;
 import io.swagger.v3.oas.annotations.media.Schema;
 import lombok.Data;
 
 import java.math.BigDecimal;
 import java.util.Collections;
 import java.util.Date;
+import java.time.LocalDateTime;
 import java.util.List;
 
 /**
@@ -25,9 +28,16 @@ public class AppAccessoryOrderVO {
     private BigDecimal totalAmount;
     private BigDecimal discountAmount;
     private BigDecimal payAmount;
+    @Sensitive(desensitizedType = DesensitizedType.USERNAME)
     private String receiverName;
+
+    @Sensitive(desensitizedType = DesensitizedType.PHONE)
     private String receiverPhone;
     private String receiverAddress;
+    private String installationMethod;
+    private LocalDateTime paymentExpireTime;
+    private LocalDateTime canceledAt;
+    private String cancelReason;
     private Date createTime;
     private List<DistAccessoryOrderItem> items = Collections.emptyList();
 }

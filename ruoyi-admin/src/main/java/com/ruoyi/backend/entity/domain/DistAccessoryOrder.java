@@ -36,6 +36,9 @@ public class DistAccessoryOrder extends BaseEntity {
      */
     private Long salesmanId;
 
+    /** 承接配送或到店安装的服务技师；配件订单没有技能门槛，但同一订单只能被一名技师承接。 */
+    private Long technicianId;
+
     private Integer orderStatus;
 
     private Integer payType;
@@ -51,6 +54,18 @@ public class DistAccessoryOrder extends BaseEntity {
     private String receiverPhone;
 
     private String receiverAddress;
+
+    /** 安装方式快照：STORE_INSTALL 到店安装，HOME_INSTALL 上门安装。 */
+    private String installationMethod;
+
+    /** 待付款截止时间，创建后 15 分钟内未支付即自动取消。 */
+    private LocalDateTime paymentExpireTime;
+
+    /** 取消时间；支付超时与用户主动取消均记录。 */
+    private LocalDateTime canceledAt;
+
+    /** 取消原因快照；用户取消必填，超时取消由系统写入固定原因。 */
+    private String cancelReason;
 
     /** 实际付款时间，不保存预计送货时间。 */
     private LocalDateTime paidAt;

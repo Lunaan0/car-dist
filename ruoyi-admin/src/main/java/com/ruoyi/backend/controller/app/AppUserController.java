@@ -6,6 +6,7 @@ import com.ruoyi.backend.entity.dto.AppUserAvatarUpdateDTO;
 import com.ruoyi.backend.entity.dto.AppUserIdentityBindDTO;
 import com.ruoyi.backend.entity.dto.AppUserPhoneUpdateDTO;
 import com.ruoyi.backend.entity.dto.AppUserReminderSettingUpdateDTO;
+import com.ruoyi.backend.entity.dto.AppWechatSubscribeAuthDTO;
 import com.ruoyi.backend.entity.vo.AppMineVO;
 import com.ruoyi.backend.entity.vo.AppUserProfileVO;
 import com.ruoyi.backend.entity.vo.AppUserReminderSettingVO;
@@ -17,12 +18,21 @@ import com.ruoyi.backend.service.IDistUserService;
 import com.ruoyi.backend.service.AppPromotionService;
 import static com.ruoyi.backend.utils.AppSecurityUtils.getRequiredDistUserId;
 import com.ruoyi.common.core.domain.AjaxResult;
+import com.ruoyi.common.exception.ServiceException;
+import com.ruoyi.common.utils.StringUtils;
+import com.ruoyi.extend.config.WeChatProperties;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
+
+import java.util.Collections;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
 
 @Tag(name = "AppUser", description = "App 用户中心接口")
 @RestController
@@ -37,6 +47,7 @@ public class AppUserController {
     private final IAppAuthService appAuthService;
     private final IDistUserReminderSettingService distUserReminderSettingService;
     private final AppPromotionService appPromotionService;
+    private final WeChatProperties weChatProperties;
 
     @Operation(summary = "扫码绑定推广人")
     @PostMapping("/bind-promoter")
@@ -146,6 +157,46 @@ public class AppUserController {
         }
         AppUserReminderSettingVO vo = distUserReminderSettingService.saveReminderSetting(user.getId(), dto);
         return AjaxResult.success(vo);
+    }
+    @GetMapping("/wechat-subscribe/config")
+    public AjaxResult getWechatSubscribeConfig() {
+        getRequiredDistUserId();
+        Map<String, Object> config = new LinkedHashMap<>();
+        config.put("mode", weChatProperties.isMockSubscribeMode() ? "mock" : "wechat");
+        config.put("templateIds", weChatProperties.isMockSubscribeMode()
+                ? Collections.emptyList()
+                : weChatProperties.getConfiguredTemplateScenes().stream()
+                    .map(weChatProperties::getTemplateId)
+                    .limit(3)
+                    .toList());
+        return AjaxResult.success(config);
+    }
+
+    @PostMapping("/wechat-subscribe/auth")
+    public AjaxResult reportWechatSubscribeAuthorization(@Valid @RequestBody AppWechatSubscribeAuthDTO dto) {
+        Long userId = getRequiredDistUserId();
+        List<String> requestedTemplateIds = dto.getTemplateIds() == null ? Collections.emptyList() : dto.getTemplateIds();
+        if (weChatProperties.isMockSubscribeMode()) {
+            return AjaxResult.success(distUserReminderSettingService.recordWechatSubscribeAuthorization(userId,
+                    Collections.emptyList(), "mock"));
+        }
+        Set<String> configuredTemplateIds = weChatProperties.getConfiguredTemplateScenes().stream()
+                .map(weChatProperties::getTemplateId)
+                .collect(java.util.stream.Collectors.toSet());
+        if (configuredTemplateIds.isEmpty()) {
+            throw new ServiceException("Wechat subscription templates are not configured");
+        }
+        if (requestedTemplateIds.stream().anyMatch(templateId -> StringUtils.isEmpty(templateId) || !configuredTemplateIds.contains(templateId))) {
+            throw new ServiceException("Requested template must be configured");
+        }
+        List<String> acceptedTemplateIds = requestedTemplateIds.stream()
+                .filter(templateId -> "accept".equals(dto.getAuthResults() == null ? null : dto.getAuthResults().get(templateId)))
+                .toList();
+        if (acceptedTemplateIds.isEmpty()) {
+            return AjaxResult.success(distUserReminderSettingService.getReminderSetting(userId));
+        }
+        return AjaxResult.success(distUserReminderSettingService.recordWechatSubscribeAuthorization(userId,
+                acceptedTemplateIds, "wechat"));
     }
 
     private DistUser getCurrentUser() {

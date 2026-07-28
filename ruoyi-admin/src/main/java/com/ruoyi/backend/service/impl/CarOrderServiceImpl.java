@@ -283,6 +283,7 @@ public class CarOrderServiceImpl extends ServiceImpl<DistOrderMapper, CarOrder> 
                 long dueAmountCents = safeLong(record.getDueAmountCents());
                 long discountCents = safeLong(record.getDiscountCents());
                 return AppOrderRepaymentDetailVO.RecentRecordVO.builder()
+                    .id(record.getId())
                     .periodNo(record.getPeriodNo())
                     .dueDate(record.getDueDate())
                     .dueAmountCents(dueAmountCents)

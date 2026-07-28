@@ -31,4 +31,8 @@ public class AppServiceTechnicianController {
     @Operation(summary = "查询我的技师申请", description = "返回当前账号的审核状态、接单状态和原始资质字段。")
     @GetMapping("/profile")
     public AjaxResult profile() { return AjaxResult.success(technicianService.getMyProfile(getRequiredDistUserId())); }
+
+    @Operation(summary = "查询技师可选技能", description = "返回技师注册页面的标准技能编码、名称和所属服务域，提交申请时必须使用返回的技能编码。")
+    @GetMapping("/skill-options")
+    public AjaxResult skillOptions() { return AjaxResult.success(technicianService.listSkillOptions()); }
 }

@@ -13,6 +13,7 @@ import java.time.LocalDateTime;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
+import java.util.LinkedHashSet;
 import java.util.stream.Collectors;
 
 @Service
@@ -67,6 +68,47 @@ public class DistUserReminderSettingServiceImpl extends ServiceImpl<DistUserRemi
             updateById(entity);
         }
         return toVo(entity);
+    }
+
+    @Override
+    public AppUserReminderSettingVO recordWechatSubscribeAuthorization(Long userId, List<String> acceptedTemplateIds, String subscribeMode) {
+        DistUserReminderSetting entity = getByUserId(userId);
+        if (entity == null) {
+            entity = new DistUserReminderSetting();
+            entity.setUserId(userId);
+        }
+        entity.setWxSubscribeEnabled(1);
+        entity.setWxSubscribeEnabled(1);
+        // mock 模式也保存授权状态以便开发期验证完整链路；发送时会严格校验模式，不能跨环境复用该状态。
+        entity.setWxSubscribeEnabled(1);
+        entity.setWxSubscribeMode(subscribeMode);
+        entity.setWxTemplateIds(mergeTemplateIds(acceptedTemplateIds, entity.getWxTemplateIds()));
+        entity.setLastSubscribeTime(LocalDateTime.now());
+        if (entity.getId() == null) {
+            save(entity);
+        } else {
+            updateById(entity);
+        }
+        return toVo(entity);
+    }
+
+    @Override
+    public void consumeWechatSubscribeAuthorization(Long userId, String templateId) {
+        DistUserReminderSetting entity = getByUserId(userId);
+        if (entity == null || !"wechat".equalsIgnoreCase(entity.getWxSubscribeMode())) {
+            return;
+        }
+        List<String> templateIds = splitTemplateIds(entity.getWxTemplateIds());
+        if (templateIds.isEmpty()) {
+            entity.setWxSubscribeEnabled(DISABLED);
+        } else {
+            List<String> remainingTemplateIds = templateIds.stream()
+                    .filter(item -> !templateId.equals(item))
+                    .collect(Collectors.toList());
+            entity.setWxTemplateIds(remainingTemplateIds.isEmpty() ? null : String.join(",", remainingTemplateIds));
+            entity.setWxSubscribeEnabled(remainingTemplateIds.isEmpty() ? DISABLED : 1);
+        }
+        updateById(entity);
     }
 
     private DistUserReminderSetting getByUserId(Long userId) {
@@ -162,6 +204,17 @@ public class DistUserReminderSettingServiceImpl extends ServiceImpl<DistUserRemi
                 .map(String::trim)
                 .collect(Collectors.toList());
         return filtered.isEmpty() ? null : String.join(",", filtered);
+    }
+
+    private String mergeTemplateIds(List<String> templateIds, String currentValue) {
+        LinkedHashSet<String> merged = new LinkedHashSet<>(splitTemplateIds(currentValue));
+        if (templateIds != null) {
+            templateIds.stream()
+                    .filter(item -> item != null && !item.trim().isEmpty())
+                    .map(String::trim)
+                    .forEach(merged::add);
+        }
+        return merged.isEmpty() ? null : String.join(",", merged);
     }
 
     private List<String> splitTemplateIds(String templateIds) {

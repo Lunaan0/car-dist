@@ -53,6 +53,9 @@ public class DistRescueOrder extends BaseEntity {
      */
     private String serviceName;
 
+    /** Skills frozen when the rescue order is created. */
+    private String requiredSkillCodes;
+
     /**
      * 故障描述
      */
@@ -107,6 +110,15 @@ public class DistRescueOrder extends BaseEntity {
      * 订单金额
      */
     private BigDecimal totalAmount;
+
+    /** 0未支付，1已支付；救援流程状态不能替代收款事实。 */
+    private String payStatus;
+
+    /** 成功支付所使用的方式，当前可记录 wechat，后续可扩展。 */
+    private String payWay;
+
+    /** 渠道确认成功的时间。 */
+    private LocalDateTime paidTime;
 
     /**
      * 0待确认 1赶来中 2救援中 3已完成 4已取消

@@ -38,6 +38,8 @@ import com.ruoyi.backend.service.ICarFinanceService;
 import com.ruoyi.common.exception.ServiceException;
 import com.ruoyi.common.utils.PageUtils;
 import com.ruoyi.common.utils.SecurityUtils;
+import com.ruoyi.extend.config.S3ObjectStorageProperties;
+import com.ruoyi.extend.service.ObjectStorageService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.beans.BeanUtils;
 import org.springframework.stereotype.Service;
@@ -76,6 +78,8 @@ public class CarFinanceServiceImpl implements ICarFinanceService {
     private final CarOrderRepaymentRecordMapper repaymentRecordMapper;
     private final CarVariantMapper carVariantMapper;
     private final DistUserMapper distUserMapper;
+    private final ObjectStorageService objectStorageService;
+    private final S3ObjectStorageProperties objectStorageProperties;
     @Override
     public IPage<FinanceCaseVO> listCases(FinanceCaseQueryDTO queryDTO) {
         FinanceCaseQueryDTO query = queryDTO == null ? new FinanceCaseQueryDTO() : queryDTO;
@@ -454,6 +458,18 @@ public class CarFinanceServiceImpl implements ICarFinanceService {
         if (normalized == null || !normalized.startsWith("finance/material/")) {
             throw new ServiceException("金融资料必须通过金融资料上传接口上传");
         }
+    }
+
+    @Override
+    public String getPresignedMaterialUrl(String objectKey) {
+        String normalized = trimToNull(objectKey);
+        assertFinanceMaterialObjectKey(normalized);
+        boolean registered = financeMaterialMapper.selectCount(new LambdaQueryWrapper<CarFinanceMaterial>()
+            .eq(CarFinanceMaterial::getObjectKey, normalized)) > 0;
+        if (!registered) {
+            throw new ServiceException("金融资料未登记到金融档案，禁止生成访问地址");
+        }
+        return objectStorageService.createPresignedGetUrl(objectStorageProperties.getPrivateBucket(), normalized);
     }
     private long safeLong(Long value) { return value == null ? 0L : value; }
 }

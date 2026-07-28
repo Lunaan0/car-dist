@@ -16,6 +16,12 @@ public interface ObjectStorageService {
     String createPresignedGetUrl(String bucket, String objectKey);
 
     /**
+     * 返回公开对象的稳定代理读取地址。业务表仍只保存 objectKey，客户端通过应用服务读取 OSS，
+     * 不直接暴露本机或内网 S3 端点。
+     */
+    String getPublicObjectUrl(String objectKey);
+
+    /**
      * 从公开桶稳定访问地址中解析对象键。业务接口应先按自身目录和资源归属校验该对象键，
      * 再生成短时读取地址，不能把前端传入的任意 URL 直接作为浏览器回显地址。
      */

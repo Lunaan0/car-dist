@@ -2,6 +2,8 @@ package com.ruoyi.extend.controller;
 
 import com.ruoyi.common.core.domain.Result;
 import com.ruoyi.common.core.domain.AjaxResult;
+import com.ruoyi.common.annotation.RateLimiter;
+import com.ruoyi.common.enums.LimitType;
 import com.ruoyi.common.exception.ServiceException;
 import com.ruoyi.backend.utils.AppSecurityUtils;
 import com.ruoyi.backend.service.CarModelCoverPresignService;
@@ -107,6 +109,7 @@ public class AppRustfsController {
      * 小程序无需也不应直接访问本机 9000 端口；对象键会经过存储层标准化和存在性校验。
      */
     @GetMapping("/app/storage/public/**")
+    @RateLimiter(time = 60, count = 10, limitType = LimitType.IP)
     @Operation(summary = "读取公共对象存储文件", description = "经业务服务代理读取公共桶文件，避免客户端直接访问 OSS 服务端口")
     public ResponseEntity<StreamingResponseBody> getPublicObject(HttpServletRequest request) {
         String requestPath = request.getRequestURI().substring(request.getContextPath().length());

@@ -17,13 +17,22 @@ public class ServiceTechnicianDispatchService {
     private final IDistUserService distUserService;
     private final IDistMaintenanceOrderService maintenanceOrderService;
     private final IDistRescueOrderService rescueOrderService;
+    private final TechnicianOrderEligibilityService eligibilityService;
 
     public List<DistServiceTechnician> listCandidates(String orderType) { return technicianService.listAssignable(normalizeType(orderType)); }
+
+    public List<DistServiceTechnician> listCandidates(String orderType, Long orderId) {
+        String type = normalizeType(orderType);
+        java.util.Set<String> requiredSkills = eligibilityService.resolveRequiredSkills(type, orderId);
+        return technicianService.listAssignable(type).stream()
+            .filter(technician -> technicianService.hasApprovedSkills(technician.getId(), requiredSkills)).toList();
+    }
 
     @Transactional(rollbackFor = Exception.class)
     public void assign(String orderType, Long orderId, Long technicianId) {
         String type = normalizeType(orderType);
-        DistServiceTechnician technician = technicianService.requireAssignable(technicianId, type);
+        DistServiceTechnician technician = technicianService.requireAssignable(technicianId, type,
+            eligibilityService.resolveRequiredSkills(type, orderId));
         DistUser technicianUser = technician.getUserId() == null ? null : distUserService.getById(technician.getUserId());
         if (technicianUser == null || technicianUser.getStoreId() == null || Boolean.TRUE.equals(technicianUser.getStatus())) {
             throw new ServiceException("派单技师未绑定有效门店");
