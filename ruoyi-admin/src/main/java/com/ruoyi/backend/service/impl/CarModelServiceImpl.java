@@ -318,6 +318,7 @@ public class CarModelServiceImpl extends ServiceImpl<CarModelMapper, CarModel> i
         CarVariantVo vo = new CarVariantVo();
         BeanUtils.copyProperties(variant, vo);
         vo.setFeatures(parseFeatures(variant.getFeatures()));
+        vo.setSpecifications(parseSpecifications(variant.getSpecificationsJson()));
         // 套餐按版本归属，App 只接收已上架项，防止下架套餐仍可被试算或下单。
         vo.setPackageList(carSalePackageService.listByVariantId(variant.getId(), true));
         return vo;
@@ -333,6 +334,19 @@ public class CarModelServiceImpl extends ServiceImpl<CarModelMapper, CarModel> i
                 objectMapper.getTypeFactory().constructCollectionType(List.class, String.class));
         } catch (IOException ignored) {
             return Collections.emptyList();
+        }
+    }
+
+    /** 参数格式已在后台保存时校验；这里仍容错处理历史异常数据，避免影响整个车型详情页。 */
+    @SuppressWarnings("unchecked")
+    private Map<String, Object> parseSpecifications(String specificationsJson) {
+        if (!StringUtils.hasText(specificationsJson)) {
+            return Collections.emptyMap();
+        }
+        try {
+            return objectMapper.readValue(specificationsJson, Map.class);
+        } catch (IOException ignored) {
+            return Collections.emptyMap();
         }
     }
 

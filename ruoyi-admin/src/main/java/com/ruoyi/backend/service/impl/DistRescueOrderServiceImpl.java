@@ -136,17 +136,13 @@ public class DistRescueOrderServiceImpl extends ServiceImpl<DistRescueOrderMappe
     }
 
     @Override
-    public void assignTechnician(Long orderId, Long technicianId, Long storeId) {
-        if (storeId == null) {
-            throw new ServiceException("派单技师未绑定有效门店");
-        }
+    public void assignTechnician(Long orderId, Long technicianId) {
         if (!update(new LambdaUpdateWrapper<DistRescueOrder>()
             .eq(DistRescueOrder::getId, orderId)
             .eq(DistRescueOrder::getOrderStatus, RescueOrderStatus.PENDING.getCode())
             .isNull(DistRescueOrder::getTechnicianId)
-            // 与技师一起写入门店快照，防止技师转店后订单被新门店越权读取。
-            .set(DistRescueOrder::getTechnicianId, technicianId)
-            .set(DistRescueOrder::getStoreId, storeId))) {
+            // 门店归属由订单来源预先固化；派单只变更承接人，避免技师转店或独立接单改变门店业绩。
+            .set(DistRescueOrder::getTechnicianId, technicianId))) {
             throw new ServiceException("救援订单状态已变化，请刷新后重试");
         }
     }

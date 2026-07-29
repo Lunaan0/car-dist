@@ -53,6 +53,8 @@ nbdist/
 
 AGENTS.md
 /sql/*
+!/sql/20260729_retire_legacy_rescue_technician.sql
+!/sql/20260729_retire_legacy_maintenance_technician.sql
 !/sql/20260727_charging_fee_billing_modes.sql
 !/sql/20260727_accessory_order_item_category_name.sql
 !/sql/20260727_service_order_store_snapshot.sql

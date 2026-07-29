@@ -48,7 +48,6 @@ import org.springframework.stereotype.Service;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
-import java.text.DecimalFormat;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
@@ -106,7 +105,6 @@ public class DistReportCenterServiceImpl implements IDistReportCenterService {
     private static final String REFERRAL_SETTLE_AVAILABLE = "available";
     private static final String REFERRAL_SETTLE_SETTLED = "settled";
 
-    private static final DecimalFormat DECIMAL_FORMAT = new DecimalFormat("0.00");
     private static final DateTimeFormatter DATE_FORMATTER = DateTimeFormatter.ofPattern("yyyy-MM-dd");
     private static final String COMMISSION_REMARK = "当前佣金口径 = 转介绍收益流水 + 车辆交付服务费；其余业务统一分佣流水待接入后可继续扩展。";
 

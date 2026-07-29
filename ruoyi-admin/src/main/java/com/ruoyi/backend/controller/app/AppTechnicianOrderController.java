@@ -23,7 +23,7 @@ public class AppTechnicianOrderController {
     private final ServiceTechnicianDispatchService dispatchService;
     private final TechnicianOrderService technicianOrderService;
 
-    @Operation(summary = "查询可接订单", description = "仅返回当前已审核、已开启接单且具备服务所需技能的未承接订单；配件配送和到店安装不限制具体技能。")
+    @Operation(summary = "查询可接订单", description = "返回当前已审核、已开启接单且具备服务所需技能的其他用户未承接订单；本人下单或下单账号缺失的订单不会开放自主接单。已认证但暂停接单时正常返回空分页，不报错；配件配送和到店安装不限制具体技能。")
     @GetMapping("/available")
     public AjaxResult available(TechnicianOrderQueryDTO query) {
         return AjaxResult.success(technicianOrderService.listAvailable(getRequiredDistUserId(), query));
@@ -62,7 +62,7 @@ public class AppTechnicianOrderController {
         return AjaxResult.success();
     }
 
-    @Operation(summary = "完成道路救援", description = "救援中的订单由被指派技师确认完工；维保完工需通过售后入口回写车辆里程。")
+    @Operation(summary = "完成服务订单", description = "救援中的订单由被指派技师确认完工；配件订单仅能由承接技师在处理中确认完成；维保完工仍需通过售后入口回写车辆里程。")
     @PostMapping("/{orderType}/{orderId}/complete")
     public AjaxResult complete(@PathVariable String orderType, @PathVariable Long orderId) {
         dispatchService.complete(getRequiredDistUserId(), orderType, orderId);

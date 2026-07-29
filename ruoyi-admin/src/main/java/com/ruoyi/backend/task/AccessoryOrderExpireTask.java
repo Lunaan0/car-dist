@@ -10,7 +10,6 @@ import org.springframework.stereotype.Component;
 @RequiredArgsConstructor
 public class AccessoryOrderExpireTask {
     private final AppMallService appMallService;
-
     @Scheduled(cron = "0 */1 * * * ?")
     public void expirePendingAccessoryOrders() {
         appMallService.expirePendingOrders();

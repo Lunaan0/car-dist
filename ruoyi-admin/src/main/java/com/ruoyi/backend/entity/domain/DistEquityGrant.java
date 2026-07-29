@@ -140,9 +140,14 @@ public class DistEquityGrant extends BaseEntity {
     private String officialNotice;
 
     /**
-     * 状态：pending_effective待生效 locked锁定中 active已生效
+     * 状态：pending_effective待生效 locked锁定中 active已生效 revoked已作废
      */
     private String grantStatus;
+
+    /** 作废不删除原台账，保留作废原因、操作人与时间以满足资本审计。 */
+    private String revokeReason;
+    private String revokedBy;
+    private LocalDateTime revokedTime;
 
     /**
      * 赠送主体

@@ -36,4 +36,7 @@ public class DistFinanceWithdrawal extends BaseEntity {
     private String auditRemark;
     private String paidBy;
     private LocalDateTime paidTime;
+    /** 付款凭证号与支付渠道，和冻结的收款账户快照共同构成付款证据。 */
+    private String paymentVoucherNo;
+    private String paymentChannel;
 }

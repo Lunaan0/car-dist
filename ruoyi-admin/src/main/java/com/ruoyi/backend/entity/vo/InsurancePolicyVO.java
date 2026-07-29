@@ -4,6 +4,7 @@ import com.ruoyi.backend.entity.domain.CarInsuranceEvent;
 import lombok.Data;
 
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.util.List;
 
 /** 保单台账展示对象，客户和车辆字段来自订单，不重复沉淀。 */
@@ -19,6 +20,12 @@ public class InsurancePolicyVO {
     private Long premiumCents;
 
     private Long commissionCents;
+
+    /** 0 未确认收款，1 已确认收款。 */
+    private String payStatus;
+
+    /** 收款确认时间。 */
+    private LocalDateTime paidTime;
 
     private String orderNo;
 

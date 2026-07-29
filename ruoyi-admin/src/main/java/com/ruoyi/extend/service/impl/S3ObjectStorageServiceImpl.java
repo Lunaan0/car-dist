@@ -88,10 +88,13 @@ public class S3ObjectStorageServiceImpl implements ObjectStorageService {
 
     private final S3ObjectStorageProperties properties;
     private final Object clientMonitor = new Object();
+    /**
+     * Clients are isolated by provider so a runtime switch does not reuse a RustFS client for
+     * COS (or the reverse). Both configurations are immutable deployment settings at runtime.
+     */
     private final Set<String> readyBuckets = ConcurrentHashMap.newKeySet();
-
-    private volatile S3Client s3Client;
-    private volatile S3Presigner s3Presigner;
+    private final Map<String, S3Client> s3Clients = new ConcurrentHashMap<>();
+    private final Map<String, S3Presigner> s3Presigners = new ConcurrentHashMap<>();
 
     public S3ObjectStorageServiceImpl(S3ObjectStorageProperties properties) {
         this.properties = properties;
@@ -317,38 +320,36 @@ public class S3ObjectStorageServiceImpl implements ObjectStorageService {
     }
 
     private S3Client getS3Client() {
-        if (s3Client != null) {
-            return s3Client;
+        String provider = properties.getActiveProvider();
+        S3Client existingClient = s3Clients.get(provider);
+        if (existingClient != null) {
+            return existingClient;
         }
         synchronized (clientMonitor) {
-            if (s3Client == null) {
-                s3Client = S3Client.builder()
+            return s3Clients.computeIfAbsent(provider, ignored -> S3Client.builder()
                         .credentialsProvider(buildCredentialsProvider())
                         .endpointOverride(URI.create(properties.getEndpoint().trim()))
                         .region(Region.of(properties.getRegion().trim()))
                         .serviceConfiguration(S3Configuration.builder()
                                 .pathStyleAccessEnabled(properties.isPathStyleAccessEnabled()).build())
-                        .build();
-            }
-            return s3Client;
+                        .build());
         }
     }
 
     private S3Presigner getS3Presigner() {
-        if (s3Presigner != null) {
-            return s3Presigner;
+        String provider = properties.getActiveProvider();
+        S3Presigner existingPresigner = s3Presigners.get(provider);
+        if (existingPresigner != null) {
+            return existingPresigner;
         }
         synchronized (clientMonitor) {
-            if (s3Presigner == null) {
-                s3Presigner = S3Presigner.builder()
+            return s3Presigners.computeIfAbsent(provider, ignored -> S3Presigner.builder()
                         .credentialsProvider(buildCredentialsProvider())
                         .endpointOverride(URI.create(properties.getEndpoint().trim()))
                         .region(Region.of(properties.getRegion().trim()))
                         .serviceConfiguration(S3Configuration.builder()
                                 .pathStyleAccessEnabled(properties.isPathStyleAccessEnabled()).build())
-                        .build();
-            }
-            return s3Presigner;
+                        .build());
         }
     }
 
@@ -358,16 +359,17 @@ public class S3ObjectStorageServiceImpl implements ObjectStorageService {
     }
 
     private void ensureBucketExistsIfNecessary(String bucket) {
-        if (readyBuckets.contains(bucket)) {
+        String providerBucket = properties.getActiveProvider() + ":" + bucket;
+        if (readyBuckets.contains(providerBucket)) {
             return;
         }
         synchronized (clientMonitor) {
-            if (readyBuckets.contains(bucket)) {
+            if (readyBuckets.contains(providerBucket)) {
                 return;
             }
             try {
                 getS3Client().headBucket(HeadBucketRequest.builder().bucket(bucket).build());
-                readyBuckets.add(bucket);
+                readyBuckets.add(providerBucket);
                 return;
             } catch (SdkException exception) {
                 /*
@@ -556,8 +558,13 @@ public class S3ObjectStorageServiceImpl implements ObjectStorageService {
     private String buildObjectKey(String originalFilename, String folder) {
         String extension = FilenameUtils.getExtension(originalFilename == null ? "" : originalFilename)
                 .toLowerCase(Locale.ROOT);
-        return normalizeFolder(folder) + "/" + LocalDate.now().format(DATE_FORMATTER) + "/"
-                + UUID.randomUUID().toString().replace("-", "") + "." + extension;
+        String normalizedFolder = normalizeFolder(folder);
+        String fileId = UUID.randomUUID().toString().replace("-", "") + "." + extension;
+        // 技师证明以用户 ID 目录隔离，申请审核和历史材料回溯都以账号为边界，不再按日期拆分。
+        if (normalizedFolder.startsWith("technician-certificate/")) {
+            return normalizedFolder + "/" + fileId;
+        }
+        return normalizedFolder + "/" + LocalDate.now().format(DATE_FORMATTER) + "/" + fileId;
     }
 
     private String normalizeFolder(String folder) {
@@ -701,8 +708,9 @@ public class S3ObjectStorageServiceImpl implements ObjectStorageService {
             throw new ServiceException("对象存储 S3 配置不完整");
         }
         String publicBucket = resolveBucket(ObjectStorageAccessPolicy.PUBLIC);
-        if (StringUtils.isNotBlank(properties.getPrivateBucket()) && publicBucket.equals(properties.getPrivateBucket().trim())) {
-            throw new ServiceException("公开文件桶和私有文件桶不能使用同一个桶");
+        if (StringUtils.isNotBlank(properties.getPrivateBucket()) && publicBucket.equals(properties.getPrivateBucket().trim())
+                && !properties.isAllowSharedBucket()) {
+            throw new ServiceException("公开文件桶和私有文件桶不能使用同一个桶；如确需共用，请显式开启 allow-shared-bucket");
         }
     }
 
@@ -766,11 +774,7 @@ public class S3ObjectStorageServiceImpl implements ObjectStorageService {
 
     @PreDestroy
     public void destroy() {
-        if (s3Presigner != null) {
-            s3Presigner.close();
-        }
-        if (s3Client != null) {
-            s3Client.close();
-        }
+        s3Presigners.values().forEach(S3Presigner::close);
+        s3Clients.values().forEach(S3Client::close);
     }
 }

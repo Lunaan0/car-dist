@@ -32,4 +32,7 @@ public class DistFinanceSettlement extends BaseEntity {
     private LocalDateTime confirmedTime;
     private String paidBy;
     private LocalDateTime paidTime;
+    /** 线下或三方付款流水号，付款登记必须留存。 */
+    private String paymentVoucherNo;
+    private String paymentChannel;
 }

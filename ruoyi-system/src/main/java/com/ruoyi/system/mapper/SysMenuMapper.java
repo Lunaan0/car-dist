@@ -43,6 +43,14 @@ public interface SysMenuMapper
     public List<String> selectMenuPermsByRoleId(Long roleId);
 
     /**
+     * 根据角色已授权菜单及其全部下级节点查询权限。
+     *
+     * @param roleId 角色ID
+     * @return 权限列表
+     */
+    public List<String> selectMenuPermsByRoleIdIncludingChildren(Long roleId);
+
+    /**
      * 根据用户ID查询权限
      *
      * @param userId 用户ID

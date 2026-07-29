@@ -5,10 +5,12 @@ import com.ruoyi.backend.entity.domain.DistFinanceLedger;
 import com.ruoyi.backend.entity.domain.DistFinanceSettlement;
 import com.ruoyi.backend.entity.domain.DistFinanceWithdrawal;
 import com.ruoyi.backend.entity.dto.FinanceLedgerQueryDTO;
+import com.ruoyi.backend.entity.dto.FinanceLedgerReverseDTO;
 import com.ruoyi.backend.entity.dto.FinanceAuditDTO;
 import com.ruoyi.backend.entity.dto.FinanceSettlementCreateDTO;
 import com.ruoyi.backend.entity.dto.FinanceWithdrawalCreateDTO;
 import com.ruoyi.backend.entity.vo.FinanceOverviewVO;
+import com.ruoyi.backend.entity.vo.FinanceReconciliationVO;
 import com.ruoyi.backend.service.IDistFinanceCenterService;
 import com.ruoyi.common.annotation.Log;
 import com.ruoyi.common.core.domain.Result;
@@ -23,6 +25,9 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.format.annotation.DateTimeFormat;
+
+import java.time.LocalDate;
 
 /** 财务部后台：现金台账、结算单、提现审核与权益台账入口。 */
 @RestController
@@ -38,10 +43,26 @@ public class DistFinanceCenterController {
         return Result.success(financeCenterService.getOverview());
     }
 
+    @PreAuthorize("@ss.hasPermi('dist:finance:overview')")
+    @GetMapping("/reconciliation")
+    public Result<FinanceReconciliationVO> reconciliation(
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate beginDate,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate endDate) {
+        return Result.success(financeCenterService.getReconciliation(beginDate, endDate));
+    }
+
     @PreAuthorize("@ss.hasPermi('dist:finance:ledger:list')")
     @PostMapping("/ledger/list")
     public Result<IPage<DistFinanceLedger>> listLedger(@RequestBody(required = false) FinanceLedgerQueryDTO query) {
         return Result.success(financeCenterService.listLedger(query));
+    }
+
+    @Log(title = "财务台账冲正", businessType = BusinessType.UPDATE)
+    @PreAuthorize("@ss.hasPermi('dist:finance:ledger:reverse')")
+    @PostMapping("/ledger/{id}/reverse")
+    public Result<Void> reverseLedger(@PathVariable Long id, @Valid @RequestBody FinanceLedgerReverseDTO dto) {
+        financeCenterService.reverseLedger(id, dto);
+        return Result.success();
     }
 
     @PreAuthorize("@ss.hasPermi('dist:finance:settlement:list')")

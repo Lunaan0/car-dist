@@ -1,86 +1,185 @@
 package com.ruoyi.extend.config;
 
+import com.ruoyi.common.exception.ServiceException;
+import com.ruoyi.common.utils.StringUtils;
+import com.ruoyi.system.service.ISysConfigService;
 import lombok.Data;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.context.annotation.Lazy;
 
 import java.util.ArrayList;
 import java.util.List;
 
 /**
- * S3 兼容对象存储配置。
+ * S3-compatible object storage configuration.
  *
- * <p>腾讯云 COS、RustFS、MinIO 和多数私有对象存储网关都可以通过此配置接入。业务代码只依赖对象存储服务，
- * 不直接感知具体厂商；后续切换为其他 S3 兼容服务时通常只需调整配置。</p>
+ * <p>RustFS and Tencent COS keep independent connection settings. The active provider is
+ * selected by {@value #ACTIVE_PROVIDER_CONFIG_KEY} in sys_config, so changes made through
+ * the system configuration page take effect for subsequent storage requests without a restart.
+ * Access keys remain deployment environment configuration and are never stored in sys_config.</p>
  */
-@Data
 @Configuration
-@ConfigurationProperties(prefix = "object-storage.s3")
+@ConfigurationProperties(prefix = "object-storage")
 public class S3ObjectStorageProperties {
 
-    /** 是否启用对象存储。 */
-    private boolean enabled = true;
+    public static final String ACTIVE_PROVIDER_CONFIG_KEY = "object.storage.provider";
+    public static final String PROVIDER_RUSTFS = "rustfs";
+    public static final String PROVIDER_COS = "cos";
 
-    /** S3 API 地址；腾讯云 COS 例如 https://cos.ap-shanghai.myqcloud.com。 */
-    private String endpoint;
+    /** Fallback when the database parameter has not yet been initialized. */
+    private String defaultProvider = PROVIDER_RUSTFS;
 
-    /** 项目专用的 Access Key。 */
-    private String accessKey;
+    private ProviderProperties rustfs = new ProviderProperties();
+    private ProviderProperties cos = new ProviderProperties();
 
-    /** 项目专用的 Secret Key。 */
-    private String secretKey;
+    @Autowired(required = false)
+    @Lazy
+    private ISysConfigService sysConfigService;
 
-    /** S3 SDK 必填的区域标识；腾讯云 COS 必须与桶所在地域一致，例如 ap-shanghai。 */
-    private String region;
+    public String getDefaultProvider() {
+        return defaultProvider;
+    }
 
-    /**
-     * 是否使用 path-style 访问。腾讯云 COS 使用虚拟主机风格地址，必须设为 false，
-     * 否则预签名 URL 的主机名与 COS 的签名校验规则不匹配。
-     */
-    private boolean pathStyleAccessEnabled;
+    public void setDefaultProvider(String defaultProvider) {
+        this.defaultProvider = defaultProvider;
+    }
 
-    /** 公开文件桶，用于二维码、公开图片等可长期直链访问的文件。 */
-    private String publicBucket = "ruoyi-files";
+    public ProviderProperties getRustfs() {
+        return rustfs;
+    }
 
-    /** 私有文件桶，用于证件、合同等敏感文件；留空时禁止私有文件上传。 */
-    private String privateBucket;
+    public void setRustfs(ProviderProperties rustfs) {
+        this.rustfs = rustfs;
+    }
 
-    /**
-     * 公开桶对象的访问前缀，必须已包含桶名，例如 http://localhost:9000/ruoyi-files。
-     * 留空时按 endpoint/publicBucket 自动拼接 path-style 地址。
-     */
-    private String publicUrlPrefix;
+    public ProviderProperties getCos() {
+        return cos;
+    }
 
-    /** 私有对象预签名读取地址有效期，单位秒。 */
-    private long presignGetExpireSeconds = 300L;
-
-    /** 前端直传的预签名上传地址有效期，单位秒。 */
-    private long presignPutExpireSeconds = 600L;
-
-    /** 单文件上限，仍应同时受 spring.servlet.multipart 配置约束。 */
-    /** 营销短视频场景沿用管理端 100MB 上传上限，生产环境可通过配置进一步收紧。 */
-    private long maxFileSizeBytes = 100L * 1024L * 1024L;
-
-    /** 允许上传的扩展名白名单，不带点。 */
-    private List<String> allowedFileExtensions = new ArrayList<>(List.of(
-            "jpg", "jpeg", "png", "webp", "mp4", "pdf",
-            "doc", "docx", "xls", "xlsx", "ppt", "pptx", "txt"
-    ));
-
-    /** 允许上传的 MIME 类型白名单。 */
-    private List<String> allowedContentTypes = new ArrayList<>(List.of(
-            "image/jpeg", "image/png", "image/webp", "video/mp4", "application/pdf", "text/plain",
-            "application/msword", "application/vnd.ms-excel", "application/vnd.ms-powerpoint",
-            "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-            "application/vnd.openxmlformats-officedocument.presentationml.presentation"
-    ));
+    public void setCos(ProviderProperties cos) {
+        this.cos = cos;
+    }
 
     /**
-     * 前端直传确认只读取对象起始字节验证内容，因此仅开放可通过固定文件头可靠识别的类型。
-     * Office 和文本文件继续通过后端中转上传，避免仅凭客户端声明判断文件格式。
+     * Resolves the provider for the current request. SysConfigService reads its Redis cache,
+     * and updates to the configuration page refresh that cache immediately.
      */
-    private List<String> directUploadAllowedContentTypes = new ArrayList<>(List.of(
-            "image/jpeg", "image/png", "image/webp", "application/pdf"
-    ));
+    public String getActiveProvider() {
+        String provider = sysConfigService == null ? null
+                : sysConfigService.selectConfigByKey(ACTIVE_PROVIDER_CONFIG_KEY);
+        if (StringUtils.isBlank(provider)) {
+            provider = defaultProvider;
+        }
+        provider = provider.trim().toLowerCase();
+        if (!PROVIDER_RUSTFS.equals(provider) && !PROVIDER_COS.equals(provider)) {
+            throw new ServiceException("对象存储提供方配置无效，仅支持 rustfs 或 cos");
+        }
+        return provider;
+    }
+
+    public boolean isEnabled() {
+        return getActiveProperties().isEnabled();
+    }
+
+    public String getEndpoint() {
+        return getActiveProperties().getEndpoint();
+    }
+
+    public String getAccessKey() {
+        return getActiveProperties().getAccessKey();
+    }
+
+    public String getSecretKey() {
+        return getActiveProperties().getSecretKey();
+    }
+
+    public String getRegion() {
+        return getActiveProperties().getRegion();
+    }
+
+    public boolean isPathStyleAccessEnabled() {
+        return getActiveProperties().isPathStyleAccessEnabled();
+    }
+
+    /**
+     * Whether the public and private access policies may share one physical bucket.
+     * This does not make private objects public: private reads still require the existing
+     * business authorization and use short-lived pre-signed URLs.
+     */
+    public boolean isAllowSharedBucket() {
+        return getActiveProperties().isAllowSharedBucket();
+    }
+
+    public String getPublicBucket() {
+        return getActiveProperties().getPublicBucket();
+    }
+
+    public String getPrivateBucket() {
+        return getActiveProperties().getPrivateBucket();
+    }
+
+    public String getPublicUrlPrefix() {
+        return getActiveProperties().getPublicUrlPrefix();
+    }
+
+    public long getPresignGetExpireSeconds() {
+        return getActiveProperties().getPresignGetExpireSeconds();
+    }
+
+    public long getPresignPutExpireSeconds() {
+        return getActiveProperties().getPresignPutExpireSeconds();
+    }
+
+    public long getMaxFileSizeBytes() {
+        return getActiveProperties().getMaxFileSizeBytes();
+    }
+
+    public List<String> getAllowedFileExtensions() {
+        return getActiveProperties().getAllowedFileExtensions();
+    }
+
+    public List<String> getAllowedContentTypes() {
+        return getActiveProperties().getAllowedContentTypes();
+    }
+
+    public List<String> getDirectUploadAllowedContentTypes() {
+        return getActiveProperties().getDirectUploadAllowedContentTypes();
+    }
+
+    private ProviderProperties getActiveProperties() {
+        return PROVIDER_COS.equals(getActiveProvider()) ? cos : rustfs;
+    }
+
+    @Data
+    public static class ProviderProperties {
+        private boolean enabled = true;
+        private String endpoint;
+        private String accessKey;
+        private String secretKey;
+        private String region;
+        private boolean pathStyleAccessEnabled;
+        private boolean allowSharedBucket;
+        private String publicBucket = "ruoyi-files";
+        private String privateBucket;
+        private String publicUrlPrefix;
+        private long presignGetExpireSeconds = 300L;
+        private long presignPutExpireSeconds = 600L;
+        private long maxFileSizeBytes = 100L * 1024L * 1024L;
+        private List<String> allowedFileExtensions = new ArrayList<>(List.of(
+                "jpg", "jpeg", "png", "webp", "mp4", "pdf",
+                "doc", "docx", "xls", "xlsx", "ppt", "pptx", "txt"
+        ));
+        private List<String> allowedContentTypes = new ArrayList<>(List.of(
+                "image/jpeg", "image/png", "image/webp", "video/mp4", "application/pdf", "text/plain",
+                "application/msword", "application/vnd.ms-excel", "application/vnd.ms-powerpoint",
+                "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                "application/vnd.openxmlformats-officedocument.presentationml.presentation"
+        ));
+        private List<String> directUploadAllowedContentTypes = new ArrayList<>(List.of(
+                "image/jpeg", "image/png", "image/webp", "application/pdf"
+        ));
+    }
 }

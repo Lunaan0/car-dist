@@ -42,6 +42,9 @@ public class CarVariantAdminSaveDTO {
 
     private String features;
 
+    @Size(max = 2000, message = "整车参数不能超过2000个字符")
+    private String specificationsJson;
+
     private Boolean isDefault;
 
     @NotNull(message = "质保年限不能为空")

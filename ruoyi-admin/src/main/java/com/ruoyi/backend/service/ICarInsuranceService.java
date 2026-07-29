@@ -2,6 +2,7 @@ package com.ruoyi.backend.service;
 
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.ruoyi.backend.entity.domain.CarInsuranceCoverageItem;
+import com.ruoyi.backend.entity.domain.CarInsuranceEvent;
 import com.ruoyi.backend.entity.domain.CarInsuranceProduct;
 import com.ruoyi.backend.entity.dto.InsuranceClaimSaveDTO;
 import com.ruoyi.backend.entity.dto.InsuranceCoverageItemSaveDTO;
@@ -10,6 +11,7 @@ import com.ruoyi.backend.entity.dto.InsuranceMaterialSaveDTO;
 import com.ruoyi.backend.entity.dto.InsurancePolicySaveDTO;
 import com.ruoyi.backend.entity.dto.InsuranceProductSaveDTO;
 import com.ruoyi.backend.entity.vo.InsurancePolicyVO;
+import com.ruoyi.backend.entity.vo.InsuranceDashboardVO;
 
 /** 保险方案、保单及保单动态的服务接口。 */
 public interface ICarInsuranceService {
@@ -32,6 +34,15 @@ public interface ICarInsuranceService {
     InsurancePolicyVO getPolicy(Long id);
 
     Long savePolicy(InsurancePolicySaveDTO dto);
+
+    /** 确认有效保单已经实际到账，作为保险业绩统计的唯一入账条件。 */
+    void confirmPayment(Long policyId);
+
+    InsuranceDashboardVO dashboard();
+
+    IPage<InsurancePolicyVO> listRenewalTasks(Integer pageNum, Integer pageSize, Integer days);
+
+    IPage<CarInsuranceEvent> listClaims(Integer pageNum, Integer pageSize, String status);
 
     void addMaterial(InsuranceMaterialSaveDTO dto);
 

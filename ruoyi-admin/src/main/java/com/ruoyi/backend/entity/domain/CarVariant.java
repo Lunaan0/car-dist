@@ -69,6 +69,12 @@ public class CarVariant extends BaseEntity {
     private String features;
 
     /**
+     * 整车结构化参数 JSON。仅保存版本固有的可展示参数，例如车身尺寸、轴距、整备质量、
+     * 功率、扭矩、电池容量、充电时间和能耗；价格、库存和套餐仍使用各自独立业务字段。
+     */
+    private String specificationsJson;
+
+    /**
      * 是否默认展示
      */
     private Boolean isDefault;

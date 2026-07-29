@@ -34,6 +34,7 @@ import java.util.Arrays;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.Iterator;
 
 /**
  * <p>
@@ -46,6 +47,12 @@ import java.util.Set;
 @Service
 @RequiredArgsConstructor
 public class CarVariantServiceImpl extends ServiceImpl<CarVariantMapper, CarVariant> implements ICarVariantService {
+
+    /** 后台与 App 共同使用的参数编码，防止任意 JSON 字段导致无法统一展示与统计。 */
+    private static final Set<String> SPECIFICATION_KEYS = Set.of(
+        "lengthMm", "widthMm", "heightMm", "wheelbaseMm", "curbWeightKg",
+        "maxPowerKw", "maxTorqueNm", "batteryCapacityKwh", "fastChargeMinutes",
+        "zeroToHundredSeconds", "fuelConsumptionLPer100Km");
 
     private final CarModelMapper carModelMapper;
     private final CarVehicleMapper carVehicleMapper;
@@ -230,6 +237,7 @@ public class CarVariantServiceImpl extends ServiceImpl<CarVariantMapper, CarVari
     private void normalizeCarVariant(CarVariant carVariant) {
         carVariant.setName(carVariant.getName() == null ? null : carVariant.getName().trim());
         carVariant.setFeatures(normalizeFeatures(carVariant.getFeatures()));
+        carVariant.setSpecificationsJson(normalizeSpecifications(carVariant.getSpecificationsJson()));
         carVariant.setWarrantyScope(trimToNull(carVariant.getWarrantyScope()));
         carVariant.setRemark(trimToNull(carVariant.getRemark()));
     }
@@ -256,6 +264,35 @@ public class CarVariantServiceImpl extends ServiceImpl<CarVariantMapper, CarVari
             return objectMapper.writeValueAsString(root);
         } catch (JsonProcessingException e) {
             throw new ServiceException("亮点配置格式不合法");
+        }
+    }
+
+    /**
+     * 结构化整车参数只接受白名单中的非负数值。参数并非订单计价来源，因此不写入订单快照，
+     * 但必须在入库前标准化，保证 App、后台与后续报表能够按同一编码读取。
+     */
+    private String normalizeSpecifications(String specificationsJson) {
+        String normalized = trimToNull(specificationsJson);
+        if (normalized == null) {
+            return null;
+        }
+        try {
+            JsonNode root = objectMapper.readTree(normalized);
+            if (!root.isObject() || root.size() > SPECIFICATION_KEYS.size()) {
+                throw new ServiceException("整车参数必须是受支持字段组成的 JSON 对象");
+            }
+            Iterator<String> fields = root.fieldNames();
+            while (fields.hasNext()) {
+                String field = fields.next();
+                JsonNode value = root.get(field);
+                if (!SPECIFICATION_KEYS.contains(field) || value == null || !value.isNumber()
+                    || value.decimalValue().signum() < 0) {
+                    throw new ServiceException("整车参数包含不支持的字段或非法数值");
+                }
+            }
+            return objectMapper.writeValueAsString(root);
+        } catch (JsonProcessingException exception) {
+            throw new ServiceException("整车参数必须是合法 JSON 对象");
         }
     }
 

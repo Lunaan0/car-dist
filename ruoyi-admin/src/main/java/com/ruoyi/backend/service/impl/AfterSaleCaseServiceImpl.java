@@ -27,11 +27,14 @@ import com.ruoyi.backend.mapper.DistAfterSaleCaseMapper;
 import com.ruoyi.backend.mapper.DistOrderMapper;
 import com.ruoyi.backend.mapper.DistUserMapper;
 import com.ruoyi.backend.service.IAfterSaleCaseService;
+import com.ruoyi.backend.service.DepartmentTaskScopePolicy;
 import com.ruoyi.backend.service.IDistMaintenanceOrderService;
 import com.ruoyi.backend.service.IDistRescueOrderService;
 import com.ruoyi.common.exception.ServiceException;
 import com.ruoyi.common.utils.PageUtils;
 import com.ruoyi.common.utils.SecurityUtils;
+import com.ruoyi.common.core.domain.entity.SysUser;
+import com.ruoyi.system.mapper.SysUserMapper;
 import lombok.RequiredArgsConstructor;
 import org.springframework.beans.BeanUtils;
 import org.springframework.stereotype.Service;
@@ -44,6 +47,7 @@ import java.time.format.DateTimeFormatter;
 import java.util.Collections;
 import java.util.Map;
 import java.util.Set;
+import java.util.List;
 import java.util.UUID;
 import java.util.stream.Collectors;
 
@@ -51,6 +55,7 @@ import java.util.stream.Collectors;
 @Service
 @RequiredArgsConstructor
 public class AfterSaleCaseServiceImpl implements IAfterSaleCaseService {
+    private static final int MAINTENANCE_REMINDER_THRESHOLD_KM = 1000;
     private static final String PENDING = "pending";
     private static final String ASSIGNED = "assigned";
     private static final String PROCESSING = "processing";
@@ -65,24 +70,27 @@ public class AfterSaleCaseServiceImpl implements IAfterSaleCaseService {
     private final DistOrderMapper orderMapper;
     private final CarOrderInfoMapper orderInfoMapper;
     private final DistUserMapper userMapper;
+    private final SysUserMapper sysUserMapper;
 
     @Override
     public IPage<AfterSaleCaseVO> listCases(AfterSaleCaseQueryDTO queryDTO) {
         AfterSaleCaseQueryDTO query = queryDTO == null ? new AfterSaleCaseQueryDTO() : queryDTO;
         int pageNum = PageUtils.normalizePageNum(query.getPageNum());
         int pageSize = PageUtils.normalizePageSize(query.getPageSize(), 10, 50);
-        IPage<DistAfterSaleCase> page = caseMapper.selectPage(new Page<>(pageNum, pageSize), new LambdaQueryWrapper<DistAfterSaleCase>()
+        LambdaQueryWrapper<DistAfterSaleCase> wrapper = new LambdaQueryWrapper<DistAfterSaleCase>()
             .eq(StringUtils.hasText(query.getCaseType()), DistAfterSaleCase::getCaseType, query.getCaseType())
             .eq(StringUtils.hasText(query.getCaseStatus()), DistAfterSaleCase::getCaseStatus, query.getCaseStatus())
             .eq(StringUtils.hasText(query.getPriority()), DistAfterSaleCase::getPriority, query.getPriority())
-            .orderByDesc(DistAfterSaleCase::getUpdateTime));
+            .orderByDesc(DistAfterSaleCase::getUpdateTime);
+        applyAfterSaleScope(wrapper);
+        IPage<DistAfterSaleCase> page = caseMapper.selectPage(new Page<>(pageNum, pageSize), wrapper);
         Page<AfterSaleCaseVO> result = new Page<>(page.getCurrent(), page.getSize(), page.getTotal());
         result.setRecords(page.getRecords().stream().map(item -> toVo(item, false)).collect(Collectors.toList()));
         return result;
     }
 
     @Override
-    public AfterSaleCaseVO getCase(Long caseId) { return toVo(requireCase(caseId), true); }
+    public AfterSaleCaseVO getCase(Long caseId) { return toVo(requireAccessibleCase(caseId), true); }
 
     @Override
     @Transactional(rollbackFor = Exception.class)
@@ -108,20 +116,27 @@ public class AfterSaleCaseServiceImpl implements IAfterSaleCaseService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void handleCase(AfterSaleCaseHandleDTO handleDTO) {
-        DistAfterSaleCase caseEntity = requireCase(handleDTO.getCaseId());
+        DistAfterSaleCase caseEntity = requireAccessibleCase(handleDTO.getCaseId());
         String target = handleDTO.getTargetStatus().trim().toLowerCase();
         if (!canTransition(caseEntity.getCaseStatus(), target)) throw new ServiceException("当前售后案件不能流转到目标状态");
         if (CLOSED.equals(target)) {
             validateLinkedSourceCompleted(caseEntity);
         }
         String previous = caseEntity.getCaseStatus();
+        boolean needsAutoAssignment = (ASSIGNED.equals(target) || PROCESSING.equals(target))
+            && caseEntity.getHandlerSysUserId() == null && handleDTO.getHandlerSysUserId() == null;
+        Long targetHandlerId = handleDTO.getHandlerSysUserId() != null
+            ? handleDTO.getHandlerSysUserId() : (needsAutoAssignment ? SecurityUtils.getUserId() : null);
+        String targetHandlerName = StringUtils.hasText(handleDTO.getHandlerName())
+            ? trimToNull(handleDTO.getHandlerName()) : (needsAutoAssignment ? SecurityUtils.getUsername() : null);
         LambdaUpdateWrapper<DistAfterSaleCase> update = new LambdaUpdateWrapper<DistAfterSaleCase>()
             .eq(DistAfterSaleCase::getId, caseEntity.getId())
             .eq(DistAfterSaleCase::getCaseStatus, previous)
             .set(DistAfterSaleCase::getCaseStatus, target)
             .set(DistAfterSaleCase::getUpdateBy, SecurityUtils.getUsername())
-            .set(handleDTO.getHandlerSysUserId() != null, DistAfterSaleCase::getHandlerSysUserId, handleDTO.getHandlerSysUserId())
-            .set(StringUtils.hasText(handleDTO.getHandlerName()), DistAfterSaleCase::getHandlerName, trimToNull(handleDTO.getHandlerName()))
+            // 首次受理没有指定转派对象时，必须绑定当前操作人；仅保存姓名会破坏后续的数据权限范围。
+            .set(targetHandlerId != null, DistAfterSaleCase::getHandlerSysUserId, targetHandlerId)
+            .set(targetHandlerName != null, DistAfterSaleCase::getHandlerName, targetHandlerName)
             .set(CLOSED.equals(target) || CANCELLED.equals(target), DistAfterSaleCase::getClosedTime, LocalDateTime.now());
         if (caseMapper.update(null, update) != 1) {
             throw new ServiceException("售后案件状态已变化，请刷新后重试");
@@ -194,12 +209,62 @@ public class AfterSaleCaseServiceImpl implements IAfterSaleCaseService {
     @Override
     public AfterSaleWorkbenchVO getWorkbench() {
         AfterSaleWorkbenchVO vo = new AfterSaleWorkbenchVO();
-        vo.setPendingCount(caseMapper.selectCount(new LambdaQueryWrapper<DistAfterSaleCase>().eq(DistAfterSaleCase::getCaseStatus, PENDING)));
-        vo.setProcessingCount(caseMapper.selectCount(new LambdaQueryWrapper<DistAfterSaleCase>().in(DistAfterSaleCase::getCaseStatus, ASSIGNED, PROCESSING)));
-        vo.setWaitingCustomerCount(caseMapper.selectCount(new LambdaQueryWrapper<DistAfterSaleCase>().eq(DistAfterSaleCase::getCaseStatus, WAITING_CUSTOMER)));
-        vo.setOverdueCount(caseMapper.selectCount(new LambdaQueryWrapper<DistAfterSaleCase>().lt(DistAfterSaleCase::getSlaDueTime, LocalDateTime.now()).notIn(DistAfterSaleCase::getCaseStatus, CLOSED, CANCELLED)));
-        vo.setComplaintCount(caseMapper.selectCount(new LambdaQueryWrapper<DistAfterSaleCase>().eq(DistAfterSaleCase::getCaseType, "complaint").notIn(DistAfterSaleCase::getCaseStatus, CLOSED, CANCELLED)));
+        // 工作台与案件列表必须使用同一数据范围。此前统计直接查全表，会导致专员看到其他部门的待办数量。
+        vo.setPendingCount(countWorkbenchCases(new LambdaQueryWrapper<DistAfterSaleCase>()
+            .eq(DistAfterSaleCase::getCaseStatus, PENDING)));
+        vo.setProcessingCount(countWorkbenchCases(new LambdaQueryWrapper<DistAfterSaleCase>()
+            .in(DistAfterSaleCase::getCaseStatus, ASSIGNED, PROCESSING)));
+        vo.setWaitingCustomerCount(countWorkbenchCases(new LambdaQueryWrapper<DistAfterSaleCase>()
+            .eq(DistAfterSaleCase::getCaseStatus, WAITING_CUSTOMER)));
+        vo.setOverdueCount(countWorkbenchCases(new LambdaQueryWrapper<DistAfterSaleCase>()
+            .lt(DistAfterSaleCase::getSlaDueTime, LocalDateTime.now())
+            .notIn(DistAfterSaleCase::getCaseStatus, CLOSED, CANCELLED)));
+        vo.setComplaintCount(countWorkbenchCases(new LambdaQueryWrapper<DistAfterSaleCase>()
+            .eq(DistAfterSaleCase::getCaseType, "complaint")
+            .notIn(DistAfterSaleCase::getCaseStatus, CLOSED, CANCELLED)));
+        vo.setMaintenanceFollowupCount(countWorkbenchCases(new LambdaQueryWrapper<DistAfterSaleCase>()
+            .eq(DistAfterSaleCase::getCaseType, "maintenance")
+            .eq(DistAfterSaleCase::getCaseStatus, WAITING_CUSTOMER)));
+        vo.setRescueFollowupCount(countWorkbenchCases(new LambdaQueryWrapper<DistAfterSaleCase>()
+            .eq(DistAfterSaleCase::getCaseType, "rescue")
+            .eq(DistAfterSaleCase::getCaseStatus, WAITING_CUSTOMER)));
+        vo.setAccessoryFulfillmentCount(countWorkbenchCases(new LambdaQueryWrapper<DistAfterSaleCase>()
+            .eq(DistAfterSaleCase::getCaseType, "accessory")
+            .notIn(DistAfterSaleCase::getCaseStatus, CLOSED, CANCELLED)));
+        vo.setMaintenanceReminderCount(countMaintenanceReminders());
         return vo;
+    }
+
+    private long countWorkbenchCases(LambdaQueryWrapper<DistAfterSaleCase> wrapper) {
+        applyAfterSaleScope(wrapper);
+        return caseMapper.selectCount(wrapper);
+    }
+
+    /**
+     * 保养提醒由车辆档案中的剩余保养里程驱动，而不是虚构一个到期日期。
+     * 为了与售后案件保持一致，先按当前部门可见的购车订单限定车辆范围，再统计阈值内车辆。
+     */
+    private long countMaintenanceReminders() {
+        List<Long> handlerIds = scopedHandlerIds();
+        LambdaQueryWrapper<CarOrderInfo> infoQuery = new LambdaQueryWrapper<CarOrderInfo>()
+            .isNotNull(CarOrderInfo::getMaintenanceRemainingKm)
+            .le(CarOrderInfo::getMaintenanceRemainingKm, MAINTENANCE_REMINDER_THRESHOLD_KM);
+        if (handlerIds == null) {
+            return orderInfoMapper.selectCount(infoQuery);
+        }
+        if (handlerIds.isEmpty()) {
+            return 0L;
+        }
+        DepartmentTaskScopePolicy.Scope scope = DepartmentTaskScopePolicy.resolveCurrent();
+        List<Long> orderIds = orderMapper.selectList(new LambdaQueryWrapper<CarOrder>()
+                .select(CarOrder::getId)
+                .and(order -> order.in(CarOrder::getHandlerSysUserId, handlerIds)
+                    .or(scope.includeUnassigned(), empty -> empty.isNull(CarOrder::getHandlerSysUserId))))
+            .stream().map(CarOrder::getId).collect(Collectors.toList());
+        if (orderIds.isEmpty()) {
+            return 0L;
+        }
+        return orderInfoMapper.selectCount(infoQuery.in(CarOrderInfo::getOrderId, orderIds));
     }
 
     private DistAfterSaleCase findOrCreateSourceCase(String sourceType, Long sourceId, Long carOrderId, Long userId, String title, String content) {
@@ -290,6 +355,43 @@ public class AfterSaleCaseServiceImpl implements IAfterSaleCaseService {
     private String normalizePriority(String priority) { return priority != null && Set.of("low", "normal", "high", "urgent").contains(priority) ? priority : "normal"; }
     private void validateCaseType(String type) { if (!Set.of("maintenance", "rescue", "accessory", "warranty", "complaint", "other").contains(type == null ? null : type.trim().toLowerCase())) throw new ServiceException("售后案件类型不合法"); }
     private DistAfterSaleCase requireCase(Long id) { DistAfterSaleCase result = caseMapper.selectById(id); if (result == null) throw new ServiceException("售后案件不存在"); return result; }
+
+    /** 售后案件的列表和详情使用同一范围，专员可见本人及待领取工单，主管仅可见本部门已分派工单。 */
+    private DistAfterSaleCase requireAccessibleCase(Long id) {
+        DistAfterSaleCase result = requireCase(id);
+        List<Long> handlerIds = scopedHandlerIds();
+        if (handlerIds != null && (handlerIds.isEmpty() || (result.getHandlerSysUserId() != null && !handlerIds.contains(result.getHandlerSysUserId()))
+            || (result.getHandlerSysUserId() == null && !DepartmentTaskScopePolicy.resolveCurrent().includeUnassigned()))) {
+            throw new ServiceException("无权访问该售后案件");
+        }
+        return result;
+    }
+
+    private void applyAfterSaleScope(LambdaQueryWrapper<DistAfterSaleCase> wrapper) {
+        DepartmentTaskScopePolicy.Scope scope = DepartmentTaskScopePolicy.resolveCurrent();
+        List<Long> handlerIds = scopedHandlerIds();
+        if (handlerIds == null) return;
+        if (handlerIds.isEmpty()) { wrapper.apply("1 = 0"); return; }
+        wrapper.and(item -> item.in(DistAfterSaleCase::getHandlerSysUserId, handlerIds)
+            .or(scope.includeUnassigned(), empty -> empty.isNull(DistAfterSaleCase::getHandlerSysUserId)));
+    }
+
+    private List<Long> scopedHandlerIds() {
+        DepartmentTaskScopePolicy.Scope scope = DepartmentTaskScopePolicy.resolveCurrent();
+        return switch (scope.type()) {
+            case ALL -> null;
+            case NONE -> Collections.emptyList();
+            case SELF -> List.of(scope.userId());
+            case DEPARTMENT -> departmentUserIds(scope.deptId());
+        };
+    }
+
+    private List<Long> departmentUserIds(Long deptId) {
+        if (deptId == null) return Collections.emptyList();
+        SysUser query = new SysUser();
+        query.setDeptId(deptId);
+        return sysUserMapper.selectUserList(query).stream().map(SysUser::getUserId).collect(Collectors.toList());
+    }
     private void appendEvent(Long caseId, String eventType, String fromStatus, String toStatus, String content) { DistAfterSaleCaseEvent event = new DistAfterSaleCaseEvent(); event.setCaseId(caseId); event.setEventType(eventType); event.setFromStatus(fromStatus); event.setToStatus(toStatus); event.setEventContent(content); event.setOperatorName(SecurityUtils.getUsername()); event.setCreateBy(SecurityUtils.getUsername()); eventMapper.insert(event); }
     private AfterSaleCaseVO toVo(DistAfterSaleCase source, boolean details) { AfterSaleCaseVO target = new AfterSaleCaseVO(); BeanUtils.copyProperties(source, target); DistUser user = source.getUserId() == null ? null : userMapper.selectById(source.getUserId()); target.setCustomerName(user == null ? null : (StringUtils.hasText(user.getRealName()) ? user.getRealName() : user.getUsername())); if (details) target.setEvents(eventMapper.selectList(new LambdaQueryWrapper<DistAfterSaleCaseEvent>().eq(DistAfterSaleCaseEvent::getCaseId, source.getId()).orderByDesc(DistAfterSaleCaseEvent::getId)).stream().map(item -> { AfterSaleCaseEventVO vo = new AfterSaleCaseEventVO(); BeanUtils.copyProperties(item, vo); return vo; }).collect(Collectors.toList())); return target; }
     private String generateCaseNo() { return "AS" + LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMddHHmmssSSS")) + UUID.randomUUID().toString().replace("-", "").substring(0, 8).toUpperCase(); }

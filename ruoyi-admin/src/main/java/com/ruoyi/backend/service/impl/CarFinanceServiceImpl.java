@@ -22,6 +22,7 @@ import com.ruoyi.backend.entity.dto.FinanceMaterialReviewDTO;
 import com.ruoyi.backend.entity.dto.FinanceRepaymentRegisterDTO;
 import com.ruoyi.backend.entity.vo.FinanceApprovalRecordVO;
 import com.ruoyi.backend.entity.vo.FinanceCaseVO;
+import com.ruoyi.backend.entity.vo.FinanceCaseOverviewVO;
 import com.ruoyi.backend.entity.vo.FinanceLoanOrderOptionVO;
 import com.ruoyi.backend.entity.vo.FinanceMaterialVO;
 import com.ruoyi.backend.entity.vo.FinanceRepaymentRecordVO;
@@ -35,11 +36,14 @@ import com.ruoyi.backend.mapper.CarVariantMapper;
 import com.ruoyi.backend.mapper.DistOrderMapper;
 import com.ruoyi.backend.mapper.DistUserMapper;
 import com.ruoyi.backend.service.ICarFinanceService;
+import com.ruoyi.backend.service.DepartmentTaskScopePolicy;
 import com.ruoyi.common.exception.ServiceException;
 import com.ruoyi.common.utils.PageUtils;
 import com.ruoyi.common.utils.SecurityUtils;
 import com.ruoyi.extend.config.S3ObjectStorageProperties;
 import com.ruoyi.extend.service.ObjectStorageService;
+import com.ruoyi.common.core.domain.entity.SysUser;
+import com.ruoyi.system.mapper.SysUserMapper;
 import lombok.RequiredArgsConstructor;
 import org.springframework.beans.BeanUtils;
 import org.springframework.stereotype.Service;
@@ -51,8 +55,10 @@ import java.time.LocalDateTime;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.stream.Collectors;
 
@@ -80,6 +86,7 @@ public class CarFinanceServiceImpl implements ICarFinanceService {
     private final DistUserMapper distUserMapper;
     private final ObjectStorageService objectStorageService;
     private final S3ObjectStorageProperties objectStorageProperties;
+    private final SysUserMapper sysUserMapper;
     @Override
     public IPage<FinanceCaseVO> listCases(FinanceCaseQueryDTO queryDTO) {
         FinanceCaseQueryDTO query = queryDTO == null ? new FinanceCaseQueryDTO() : queryDTO;
@@ -88,6 +95,7 @@ public class CarFinanceServiceImpl implements ICarFinanceService {
         LambdaQueryWrapper<CarFinanceCase> wrapper = new LambdaQueryWrapper<CarFinanceCase>()
             .eq(StringUtils.hasText(query.getStatus()), CarFinanceCase::getStatus, query.getStatus())
             .like(StringUtils.hasText(query.getInstitutionName()), CarFinanceCase::getInstitutionName, query.getInstitutionName());
+        applyFinanceScope(wrapper);
         if (StringUtils.hasText(query.getOrderNo())) {
             List<Long> orderIds = orderMapper.selectList(new LambdaQueryWrapper<CarOrder>()
                     .select(CarOrder::getId)
@@ -104,15 +112,54 @@ public class CarFinanceServiceImpl implements ICarFinanceService {
     }
 
     @Override
+    public FinanceCaseOverviewVO getOverview() {
+        LambdaQueryWrapper<CarFinanceCase> caseQuery = new LambdaQueryWrapper<>();
+        applyFinanceScope(caseQuery);
+        List<CarFinanceCase> cases = financeCaseMapper.selectList(caseQuery);
+        FinanceCaseOverviewVO overview = new FinanceCaseOverviewVO();
+        overview.setTotalCaseCount(cases.size());
+        overview.setMaterialReviewCount(countCasesByStatus(cases, MATERIAL_REVIEW));
+        overview.setApprovalPendingCount(countCasesByStatus(cases, APPROVAL_IN_PROGRESS));
+        overview.setFundingPendingCount(countCasesByStatus(cases, FUNDING_IN_PROGRESS));
+        overview.setRejectedCaseCount(countCasesByStatus(cases, REJECTED));
+        if (cases.isEmpty()) {
+            return overview;
+        }
+
+        Set<Long> caseIds = cases.stream().map(CarFinanceCase::getId).collect(Collectors.toSet());
+        Set<Long> orderIds = cases.stream().map(CarFinanceCase::getOrderId).collect(Collectors.toSet());
+        Set<Long> rejectedMaterialCaseIds = financeMaterialMapper.selectList(new LambdaQueryWrapper<CarFinanceMaterial>()
+                .in(CarFinanceMaterial::getFinanceCaseId, caseIds)
+                .eq(CarFinanceMaterial::getReviewStatus, "rejected"))
+            .stream().map(CarFinanceMaterial::getFinanceCaseId).collect(Collectors.toSet());
+        Set<Long> overdueOrderIds = repaymentRecordMapper.selectList(new LambdaQueryWrapper<CarOrderRepaymentRecord>()
+                .in(CarOrderRepaymentRecord::getOrderId, orderIds)
+                .lt(CarOrderRepaymentRecord::getDueDate, LocalDate.now())
+                .ne(CarOrderRepaymentRecord::getStatus, "paid"))
+            .stream().map(CarOrderRepaymentRecord::getOrderId).collect(Collectors.toSet());
+        Set<Long> overdueCaseIds = cases.stream()
+            .filter(item -> overdueOrderIds.contains(item.getOrderId()))
+            .map(CarFinanceCase::getId).collect(Collectors.toSet());
+        Set<Long> riskCaseIds = new HashSet<>(rejectedMaterialCaseIds);
+        riskCaseIds.addAll(overdueCaseIds);
+        cases.stream().filter(item -> REJECTED.equals(item.getStatus())).map(CarFinanceCase::getId).forEach(riskCaseIds::add);
+        overview.setRejectedMaterialCaseCount(rejectedMaterialCaseIds.size());
+        overview.setOverdueRepaymentCaseCount(overdueCaseIds.size());
+        overview.setRiskCaseCount(riskCaseIds.size());
+        return overview;
+    }
+
+    @Override
     public FinanceCaseVO getCase(Long financeCaseId) {
-        return toCaseVo(requireCase(financeCaseId), true);
+        return toCaseVo(requireAccessibleCase(financeCaseId), true);
     }
 
     @Override
     public List<FinanceLoanOrderOptionVO> listLoanOrderOptions() {
-        List<CarOrder> loanOrders = orderMapper.selectList(new LambdaQueryWrapper<CarOrder>()
-            .eq(CarOrder::getPaymentType, PaymentType.LOAN)
-            .orderByDesc(CarOrder::getId));
+        LambdaQueryWrapper<CarOrder> orderQuery = new LambdaQueryWrapper<CarOrder>()
+            .eq(CarOrder::getPaymentType, PaymentType.LOAN);
+        applyLoanOrderScope(orderQuery);
+        List<CarOrder> loanOrders = orderMapper.selectList(orderQuery.orderByDesc(CarOrder::getId));
         if (loanOrders == null || loanOrders.isEmpty()) {
             return Collections.emptyList();
         }
@@ -140,6 +187,8 @@ public class CarFinanceServiceImpl implements ICarFinanceService {
             financeCase = new CarFinanceCase();
             financeCase.setOrderId(order.getId());
             financeCase.setStatus(DRAFT);
+            // 档案建立即视为领取金融任务，后续专员本人和主管部门的查询范围均以此经办人字段为准。
+            financeCase.setHandlerSysUserId(SecurityUtils.getUserId());
             financeCase.setCreateBy(SecurityUtils.getUsername());
         } else if (!Arrays.asList(DRAFT, MATERIAL_REVIEW, REJECTED).contains(financeCase.getStatus())) {
             throw new ServiceException("当前金融档案已进入审批或放款阶段，不能修改贷款方案");
@@ -163,7 +212,7 @@ public class CarFinanceServiceImpl implements ICarFinanceService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void transition(FinanceCaseTransitionDTO transitionDTO) {
-        CarFinanceCase financeCase = requireCase(transitionDTO.getFinanceCaseId());
+        CarFinanceCase financeCase = requireAccessibleCase(transitionDTO.getFinanceCaseId());
         String target = transitionDTO.getTargetStatus().trim().toLowerCase();
         if (!canTransition(financeCase.getStatus(), target)) {
             throw new ServiceException("金融状态不能从" + financeCase.getStatus() + "流转到" + target);
@@ -430,8 +479,84 @@ public class CarFinanceServiceImpl implements ICarFinanceService {
     private FinanceMaterialVO toMaterialVo(CarFinanceMaterial source) { FinanceMaterialVO target = new FinanceMaterialVO(); BeanUtils.copyProperties(source, target); return target; }
     private FinanceApprovalRecordVO toApprovalVo(CarFinanceApprovalRecord source) { FinanceApprovalRecordVO target = new FinanceApprovalRecordVO(); BeanUtils.copyProperties(source, target); return target; }
     private FinanceRepaymentRecordVO toRepaymentVo(CarOrderRepaymentRecord source) { FinanceRepaymentRecordVO target = new FinanceRepaymentRecordVO(); BeanUtils.copyProperties(source, target); return target; }
+    private long countCasesByStatus(List<CarFinanceCase> cases, String status) {
+        return cases.stream().filter(item -> status.equals(item.getStatus())).count();
+    }
+
     private CarFinanceCase requireCase(Long id) { CarFinanceCase result = financeCaseMapper.selectById(id); if (result == null) throw new ServiceException("金融档案不存在"); return result; }
-    private CarOrder requireLoanOrder(Long id) { CarOrder order = orderMapper.selectById(id); if (order == null) throw new ServiceException("订单不存在"); if (order.getPaymentType() != PaymentType.LOAN) throw new ServiceException("只有贷款订单可以建立金融档案"); return order; }
+
+    /** 金融档案读写均按后台部门任务范围校验，避免列表已过滤但详情接口仍可越权访问。 */
+    private CarFinanceCase requireAccessibleCase(Long id) {
+        CarFinanceCase result = requireCase(id);
+        List<Long> handlerIds = scopedHandlerIds();
+        if (handlerIds != null && (handlerIds.isEmpty() || !handlerIds.contains(result.getHandlerSysUserId()))) {
+            throw new ServiceException("无权访问该金融档案");
+        }
+        return result;
+    }
+
+    private void applyFinanceScope(LambdaQueryWrapper<CarFinanceCase> wrapper) {
+        List<Long> handlerIds = scopedHandlerIds();
+        if (handlerIds == null) return;
+        if (handlerIds.isEmpty()) { wrapper.apply("1 = 0"); return; }
+        wrapper.in(CarFinanceCase::getHandlerSysUserId, handlerIds);
+    }
+
+    private List<Long> scopedHandlerIds() {
+        DepartmentTaskScopePolicy.Scope scope = DepartmentTaskScopePolicy.resolveCurrent();
+        return switch (scope.type()) {
+            case ALL -> null;
+            case NONE -> Collections.emptyList();
+            case SELF -> List.of(scope.userId());
+            case DEPARTMENT -> departmentUserIds(scope.deptId());
+        };
+    }
+
+    private List<Long> departmentUserIds(Long deptId) {
+        if (deptId == null) return Collections.emptyList();
+        SysUser query = new SysUser();
+        query.setDeptId(deptId);
+        return sysUserMapper.selectUserList(query).stream().map(SysUser::getUserId).collect(Collectors.toList());
+    }
+    private void applyLoanOrderScope(LambdaQueryWrapper<CarOrder> wrapper) {
+        DepartmentTaskScopePolicy.Scope scope = DepartmentTaskScopePolicy.resolveCurrent();
+        switch (scope.type()) {
+            case ALL -> {
+                return;
+            }
+            case NONE -> wrapper.apply("1 = 0");
+            case SELF -> wrapper.and(query -> query.eq(CarOrder::getHandlerSysUserId, scope.userId())
+                .or().isNull(CarOrder::getHandlerSysUserId));
+            case DEPARTMENT -> {
+                List<Long> userIds = departmentUserIds(scope.deptId());
+                if (userIds.isEmpty()) {
+                    wrapper.apply("1 = 0");
+                } else {
+                    wrapper.in(CarOrder::getHandlerSysUserId, userIds);
+                }
+            }
+        }
+    }
+
+    /** 详情和写入接口必须使用与候选订单相同的范围，不能只依赖前端下拉框过滤。 */
+    private boolean isAccessibleLoanOrder(CarOrder order) {
+        DepartmentTaskScopePolicy.Scope scope = DepartmentTaskScopePolicy.resolveCurrent();
+        return switch (scope.type()) {
+            case ALL -> true;
+            case NONE -> false;
+            case SELF -> Objects.equals(order.getHandlerSysUserId(), scope.userId())
+                || (scope.includeUnassigned() && order.getHandlerSysUserId() == null);
+            case DEPARTMENT -> departmentUserIds(scope.deptId()).contains(order.getHandlerSysUserId());
+        };
+    }
+
+    private CarOrder requireLoanOrder(Long id) {
+        CarOrder order = orderMapper.selectById(id);
+        if (order == null) throw new ServiceException("订单不存在");
+        if (order.getPaymentType() != PaymentType.LOAN) throw new ServiceException("只有贷款订单可以建立金融档案");
+        if (!isAccessibleLoanOrder(order)) throw new ServiceException("无权为该订单建立金融档案");
+        return order;
+    }
     private CarOrderInfo requireOrderInfo(Long orderId) { CarOrderInfo info = orderInfoMapper.selectById(orderId); if (info == null) throw new ServiceException("订单金融快照不存在"); return info; }
     private Long infoRemainingPrincipal(Long orderId, CarFinanceCase financeCase) { CarOrderInfo info = requireOrderInfo(orderId); return info.getRemainingPrincipalCents() == null ? financeCase.getApprovedAmountCents() : info.getRemainingPrincipalCents(); }
     private List<CarOrderRepaymentRecord> listRepayments(Long orderId) { return repaymentRecordMapper.selectList(new LambdaQueryWrapper<CarOrderRepaymentRecord>().eq(CarOrderRepaymentRecord::getOrderId, orderId).orderByAsc(CarOrderRepaymentRecord::getPeriodNo)); }

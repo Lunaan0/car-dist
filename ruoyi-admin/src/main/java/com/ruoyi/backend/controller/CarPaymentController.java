@@ -2,7 +2,7 @@ package com.ruoyi.backend.controller;
 
 import com.ruoyi.backend.entity.dto.CarPaymentRefundDTO;
 import com.ruoyi.backend.entity.vo.CarPaymentVO;
-import com.ruoyi.backend.service.ICarPaymentService;
+import com.ruoyi.backend.service.CarPaymentService;
 import com.ruoyi.backend.service.IOrderService;
 import com.ruoyi.common.annotation.Log;
 import com.ruoyi.common.core.domain.Result;
@@ -24,7 +24,7 @@ import org.springframework.web.bind.annotation.RestController;
 public class CarPaymentController {
 
     private final IOrderService orderService;
-    private final ICarPaymentService paymentService;
+    private final CarPaymentService paymentService;
 
     @PreAuthorize("@ss.hasPermi('order:query')")
     @GetMapping

@@ -122,8 +122,16 @@ public class DistChargingStationServiceImpl extends ServiceImpl<DistChargingStat
     private LambdaQueryWrapper<DistChargingStation> buildAppStationQueryWrapper(
             ChargingStationPageDTO pageDTO, boolean includeCity) {
         LambdaQueryWrapper<DistChargingStation> queryWrapper = new LambdaQueryWrapper<>();
-        queryWrapper.like(StringUtils.isNotEmpty(pageDTO.getStationName()),
-            DistChargingStation::getStationName, pageDTO.getStationName());
+        queryWrapper.and(StringUtils.isNotEmpty(pageDTO.getStationName()), keywordQuery ->
+            // App 搜索框只传一个关键词；将站点名称与省、市、区组成同一个 OR 分组，
+            // 才能保证后续的城市定位、站点状态等条件仍然作为整体的 AND 过滤条件生效。
+            keywordQuery.like(DistChargingStation::getStationName, pageDTO.getStationName())
+                .or()
+                .like(DistChargingStation::getProvince, pageDTO.getStationName())
+                .or()
+                .like(DistChargingStation::getCity, pageDTO.getStationName())
+                .or()
+                .like(DistChargingStation::getDistrict, pageDTO.getStationName()));
         queryWrapper.eq(StringUtils.isNotEmpty(pageDTO.getStationCode()),
             DistChargingStation::getStationCode, pageDTO.getStationCode());
         queryWrapper.like(includeCity && StringUtils.isNotEmpty(pageDTO.getCity()),

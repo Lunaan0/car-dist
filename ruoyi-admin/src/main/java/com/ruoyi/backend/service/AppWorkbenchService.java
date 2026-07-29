@@ -18,7 +18,6 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 
 import java.math.BigDecimal;
-import java.text.DecimalFormat;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
@@ -45,7 +44,6 @@ public class AppWorkbenchService {
     private static final int DEFAULT_INSURANCE_DAYS = 7;
     private static final int LATEST_ACTIVITY_LIMIT = 4;
 
-    private static final DecimalFormat AMOUNT_FORMAT = new DecimalFormat("0.00");
     private static final DateTimeFormatter SAME_DAY_TIME_FORMATTER = DateTimeFormatter.ofPattern("HH:mm");
     private static final DateTimeFormatter DEFAULT_TIME_FORMATTER = DateTimeFormatter.ofPattern("MM-dd HH:mm");
 
@@ -392,7 +390,8 @@ public class AppWorkbenchService {
         if (cents == null) {
             return "0.00";
         }
-        return AMOUNT_FORMAT.format(BigDecimal.valueOf(cents).movePointLeft(2));
+        // Spring Service is shared by concurrent requests; use immutable BigDecimal formatting instead of DecimalFormat.
+        return BigDecimal.valueOf(cents, 2).toPlainString();
     }
 
     @SafeVarargs

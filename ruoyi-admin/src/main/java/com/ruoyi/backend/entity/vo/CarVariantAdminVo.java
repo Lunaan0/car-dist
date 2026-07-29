@@ -23,6 +23,8 @@ public class CarVariantAdminVo {
 
     private String features;
 
+    private String specificationsJson;
+
     private Boolean isDefault;
 
     private Integer warrantyYears;

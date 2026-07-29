@@ -85,7 +85,7 @@ public class DistServiceTechnicianServiceImpl extends ServiceImpl<DistServiceTec
         DistServiceTechnician technician = getMyProfile(userId);
         if (technician == null) {
             // 历史技师没有登录账号；同手机号注册并申请时，将旧档案绑定到新账号，保留评分和服务统计。
-            technician = findUnboundLegacyProfile(user.getPhone());
+            // 历史档案不得仅凭手机号自动认领，避免号码回收或历史重复数据造成错绑。
         }
         if (technician == null) {
             technician = new DistServiceTechnician().setUserId(userId).setRating(BigDecimal.ZERO)
@@ -97,14 +97,28 @@ public class DistServiceTechnicianServiceImpl extends ServiceImpl<DistServiceTec
         }
         List<DistServiceTechnicianSkill> existingSkills = technician.getId() == null
             ? Collections.emptyList() : listSkills(technician.getId());
+        boolean hasApprovedServiceDomainSkill = existingSkills.stream()
+            .anyMatch(skill -> AUDIT_APPROVED.equals(skill.getAuditStatus())
+                && (TYPE_MAINTENANCE.equals(requireSkill(skill.getSkillCode()).getServiceDomain())
+                || TYPE_RESCUE.equals(requireSkill(skill.getSkillCode()).getServiceDomain())));
         Map<String, DistServiceTechnicianSkill> existingByCode = existingSkills.stream()
             .collect(Collectors.toMap(DistServiceTechnicianSkill::getSkillCode, Function.identity()));
         List<DistServiceTechnicianSkill> skillsToSave = new ArrayList<>();
         for (ServiceTechnicianSkillApplyDTO requested : requestedSkills) {
             ServiceTechnicianSkill definition = requireSkill(requested.getSkillCode());
+            // 专项能力只能在已经具备基础服务资质后补充，不能单独形成可接单的技师档案。
+            if ("SPECIAL".equals(definition.getServiceDomain()) && !hasApprovedServiceDomainSkill) {
+                throw new ServiceException("专项能力须在已有审核通过的道路救援或上门维保技能后申请");
+            }
             DistServiceTechnicianSkill existing = existingByCode.get(definition.name());
             if (existing != null && AUDIT_APPROVED.equals(existing.getAuditStatus())) {
                 throw new ServiceException("技能“" + definition.getSkillName() + "”已审核通过，无需重复申报");
+            }
+            // 待审核记录中的证明材料已经进入后台审核队列。再次提交若直接复用该记录，
+            // 会让技师在审核期间替换材料，导致审核人员看到的内容与提交时不一致。
+            // 只有被驳回的技能才允许补充材料后重新申请。
+            if (existing != null && AUDIT_PENDING.equals(existing.getAuditStatus())) {
+                throw new ServiceException("技能“" + definition.getSkillName() + "”正在审核中，请等待审核结果后再操作");
             }
             DistServiceTechnicianSkill skill = existing == null ? new DistServiceTechnicianSkill()
                 .setSkillCode(definition.name()).setSkillName(definition.getSkillName()).setDelFlag("0") : existing;
@@ -116,10 +130,23 @@ public class DistServiceTechnicianServiceImpl extends ServiceImpl<DistServiceTec
             throw new ServiceException("首次申请必须至少提交一项技能及证明材料");
         }
 
-        // 首次申请或原申请被拒绝后重新提交，需要重新审核档案；已入驻人员补充技能时保留既有接单资格。
+        // 已通过的技师补充技能属于单项技能申请，不能用空值或新文本覆盖已经审核生效的档案说明。
+        // 首次申请及整体驳回后的补正仍需填写说明，且允许据此更新主档案。
+        boolean preserveExistingSkillSummary = !firstApplication && AUDIT_APPROVED.equals(technician.getAuditStatus());
+        String skillSummary = trimToNull(dto.getSkillSummary());
+        if (!preserveExistingSkillSummary && skillSummary == null) {
+            throw new ServiceException("技能说明不能为空");
+        }
         technician.setUserId(userId).setName(resolveName(user)).setPhone(user.getPhone()).setAvatar(user.getAvatar())
-            .setWorkYears(dto.getWorkYears()).setServiceArea(dto.getServiceArea().trim())
-            .setSkillSummary(trimToNull(dto.getSkillSummary()));
+            .setWorkYears(dto.getWorkYears()).setServiceArea(dto.getServiceArea().trim());
+        if (!preserveExistingSkillSummary) {
+            technician.setSkillSummary(skillSummary);
+        }
+        // service_types 是技师主表的必填兼容字段，不能等技能明细入库后再回写；
+        // 首次申请时直接根据本次申请的技能生成，历史档案缺失该值时也同步补齐。
+        if (firstApplication || trimToNull(technician.getServiceTypes()) == null) {
+            technician.setServiceTypes(resolveServiceTypes(skillsToSave));
+        }
         if (firstApplication || !AUDIT_APPROVED.equals(technician.getAuditStatus())) {
             technician.setAuditStatus(AUDIT_PENDING).setAuditRemark(null).setServiceStatus("RESTING");
         }
@@ -128,7 +155,20 @@ public class DistServiceTechnicianServiceImpl extends ServiceImpl<DistServiceTec
         }
         for (DistServiceTechnicianSkill skill : skillsToSave) {
             skill.setTechnicianId(technician.getId());
-            if (skill.getId() == null ? technicianSkillMapper.insert(skill) != 1 : technicianSkillMapper.updateById(skill) != 1) {
+            if (skill.getId() == null ? technicianSkillMapper.insert(skill) != 1
+                : technicianSkillMapper.update(null, new LambdaUpdateWrapper<DistServiceTechnicianSkill>()
+                    .eq(DistServiceTechnicianSkill::getId, skill.getId())
+                    .eq(DistServiceTechnicianSkill::getTechnicianId, technician.getId())
+                    .eq(DistServiceTechnicianSkill::getDelFlag, "0")
+                    // 重新申请只能从已驳回状态流转到待审核。该条件同时防止并发请求
+                    // 覆盖审核中的材料或把刚通过审核的技能回写为 PENDING。
+                    .eq(DistServiceTechnicianSkill::getAuditStatus, AUDIT_REJECTED)
+                    .set(DistServiceTechnicianSkill::getSkillName, skill.getSkillName())
+                    .set(DistServiceTechnicianSkill::getCertificateUrls, skill.getCertificateUrls())
+                    .set(DistServiceTechnicianSkill::getAuditStatus, skill.getAuditStatus())
+                    .set(DistServiceTechnicianSkill::getAuditRemark, skill.getAuditRemark())
+                    .set(DistServiceTechnicianSkill::getAuditTime, skill.getAuditTime())
+                    .set(DistServiceTechnicianSkill::getDelFlag, skill.getDelFlag())) != 1) {
                 throw new ServiceException("保存技师技能申请失败");
             }
         }
@@ -153,39 +193,28 @@ public class DistServiceTechnicianServiceImpl extends ServiceImpl<DistServiceTec
     }
 
     @Override
+    @Transactional(rollbackFor = Exception.class)
     public void audit(ServiceTechnicianAuditDTO dto) {
         DistServiceTechnician technician = getRequired(dto.getTechnicianId());
         if (technician.getUserId() == null) {
             throw new ServiceException("该历史技师尚未关联 App 账号，不能审核接单资格");
         }
         String result = normalizeAuditStatus(dto.getAuditStatus());
-        List<DistServiceTechnicianSkill> pendingSkills = listPendingSkills(technician.getId(), dto.getSkillIds());
-        if (pendingSkills.isEmpty()) {
-            throw new ServiceException("没有可审核的待审核技能");
+        String auditRemark = trimToNull(dto.getAuditRemark());
+        if (AUDIT_REJECTED.equals(result) && auditRemark == null) {
+            throw new ServiceException("驳回技能时必须填写审核意见");
         }
-        boolean auditWholeApplication = dto.getSkillIds() == null || dto.getSkillIds().isEmpty();
-        if (auditWholeApplication && !AUDIT_PENDING.equals(technician.getAuditStatus())) {
-            throw new ServiceException("已入驻技师补充技能时请指定待审核技能");
+        if (technicianSkillMapper.update(null, new LambdaUpdateWrapper<DistServiceTechnicianSkill>()
+            .eq(DistServiceTechnicianSkill::getId, dto.getSkillId())
+            .eq(DistServiceTechnicianSkill::getTechnicianId, technician.getId())
+            .eq(DistServiceTechnicianSkill::getDelFlag, "0")
+            .eq(DistServiceTechnicianSkill::getAuditStatus, AUDIT_PENDING)
+            .set(DistServiceTechnicianSkill::getAuditStatus, result)
+            .set(DistServiceTechnicianSkill::getAuditRemark, auditRemark)
+            .set(DistServiceTechnicianSkill::getAuditTime, LocalDateTime.now())) != 1) {
+            throw new ServiceException("技师技能已被其他审核操作处理，请刷新后重试");
         }
-        for (DistServiceTechnicianSkill skill : pendingSkills) {
-            if (technicianSkillMapper.update(null, new LambdaUpdateWrapper<DistServiceTechnicianSkill>()
-                .eq(DistServiceTechnicianSkill::getId, skill.getId())
-                .eq(DistServiceTechnicianSkill::getTechnicianId, technician.getId())
-                .eq(DistServiceTechnicianSkill::getAuditStatus, AUDIT_PENDING)
-                .set(DistServiceTechnicianSkill::getAuditStatus, result)
-                .set(DistServiceTechnicianSkill::getAuditRemark, trimToNull(dto.getAuditRemark()))
-                .set(DistServiceTechnicianSkill::getAuditTime, LocalDateTime.now())) != 1) {
-                throw new ServiceException("技师技能已被其他审核操作处理，请刷新后重试");
-            }
-        }
-        if (auditWholeApplication && !update(new LambdaUpdateWrapper<DistServiceTechnician>()
-            .eq(DistServiceTechnician::getId, technician.getId())
-            .eq(DistServiceTechnician::getAuditStatus, AUDIT_PENDING)
-            .set(DistServiceTechnician::getAuditStatus, result)
-            .set(DistServiceTechnician::getAuditRemark, trimToNull(dto.getAuditRemark()))
-            .set(DistServiceTechnician::getServiceStatus, AUDIT_APPROVED.equals(result) ? STATUS_AVAILABLE : "RESTING"))) {
-            throw new ServiceException("技师申请已被其他审核操作处理，请刷新后重试");
-        }
+        refreshTechnicianAuditState(technician, auditRemark);
     }
 
     @Override
@@ -196,6 +225,23 @@ public class DistServiceTechnicianServiceImpl extends ServiceImpl<DistServiceTec
         if (!STATUS_AVAILABLE.equals(status) && !"RESTING".equals(status)) throw new ServiceException("接单状态仅支持 AVAILABLE 或 RESTING");
         technician.setServiceStatus(status);
         if (!updateById(technician)) throw new ServiceException("更新接单状态失败");
+    }
+
+    @Override
+    public void updateProfile(Long technicianId, String serviceArea, Integer workYears) {
+        DistServiceTechnician technician = getRequired(technicianId);
+        String normalizedServiceArea = trimToNull(serviceArea);
+        if (normalizedServiceArea == null || normalizedServiceArea.length() > 255) {
+            throw new ServiceException("服务区域不能为空且不能超过255个字符");
+        }
+        if (workYears == null || workYears < 0 || workYears > 80) {
+            throw new ServiceException("从业年限须为0到80之间的整数");
+        }
+        // 后台更正基础资料不影响已有审核结论、接单开关和按技能计算的派单资格。
+        technician.setServiceArea(normalizedServiceArea).setWorkYears(workYears);
+        if (!updateById(technician)) {
+            throw new ServiceException("更新技师基础资料失败");
+        }
     }
 
     @Override
@@ -265,7 +311,27 @@ public class DistServiceTechnicianServiceImpl extends ServiceImpl<DistServiceTec
     private DistServiceTechnician attachSkills(DistServiceTechnician technician) { technician.setSkills(listSkills(technician.getId())); return technician; }
     private void fillSkills(List<DistServiceTechnician> technicians) { technicians.forEach(this::attachSkills); }
     private List<DistServiceTechnicianSkill> listSkills(Long technicianId) { return technicianId == null ? Collections.emptyList() : technicianSkillMapper.selectList(new LambdaQueryWrapper<DistServiceTechnicianSkill>().eq(DistServiceTechnicianSkill::getTechnicianId, technicianId).eq(DistServiceTechnicianSkill::getDelFlag, "0").orderByAsc(DistServiceTechnicianSkill::getId)); }
-    private List<DistServiceTechnicianSkill> listPendingSkills(Long technicianId, List<Long> skillIds) { return technicianSkillMapper.selectList(new LambdaQueryWrapper<DistServiceTechnicianSkill>().eq(DistServiceTechnicianSkill::getTechnicianId, technicianId).eq(DistServiceTechnicianSkill::getDelFlag, "0").eq(DistServiceTechnicianSkill::getAuditStatus, AUDIT_PENDING).in(skillIds != null && !skillIds.isEmpty(), DistServiceTechnicianSkill::getId, skillIds)); }
+    /**
+     * 单项技能审核后，主档案只保存聚合状态：任一技能通过即可维持技师接单资格；
+     * 没有通过项但仍存在待审技能时保持待审；全部技能均被驳回时才标记为驳回。
+     */
+    private void refreshTechnicianAuditState(DistServiceTechnician technician, String currentAuditRemark) {
+        List<DistServiceTechnicianSkill> skills = listSkills(technician.getId());
+        boolean hasApproved = skills.stream().anyMatch(skill -> AUDIT_APPROVED.equals(skill.getAuditStatus()));
+        boolean hasPending = skills.stream().anyMatch(skill -> AUDIT_PENDING.equals(skill.getAuditStatus()));
+        String auditStatus = hasApproved ? AUDIT_APPROVED : (hasPending ? AUDIT_PENDING : AUDIT_REJECTED);
+        String serviceStatus = hasApproved
+            ? (AUDIT_APPROVED.equals(technician.getAuditStatus()) ? technician.getServiceStatus() : STATUS_AVAILABLE)
+            : "RESTING";
+        String auditRemark = AUDIT_REJECTED.equals(auditStatus) ? currentAuditRemark : null;
+        if (!update(new LambdaUpdateWrapper<DistServiceTechnician>()
+            .eq(DistServiceTechnician::getId, technician.getId())
+            .set(DistServiceTechnician::getAuditStatus, auditStatus)
+            .set(DistServiceTechnician::getAuditRemark, auditRemark)
+            .set(DistServiceTechnician::getServiceStatus, serviceStatus))) {
+            throw new ServiceException("更新技师档案审核状态失败");
+        }
+    }
     private List<ServiceTechnicianSkillApplyDTO> normalizeSkills(List<ServiceTechnicianSkillApplyDTO> skills) { if (skills == null) return Collections.emptyList(); Set<String> codes = new LinkedHashSet<>(); List<ServiceTechnicianSkillApplyDTO> result = new ArrayList<>(); for (ServiceTechnicianSkillApplyDTO skill : skills) { if (skill == null || trimToNull(skill.getCertificateUrls()) == null) throw new ServiceException("每项技能均需上传证明材料"); String code = normalizeSkillCode(skill.getSkillCode()); if (!codes.add(code)) throw new ServiceException("技能不能重复选择"); skill.setSkillCode(code); result.add(skill); } return result; }
     private ServiceTechnicianSkill requireSkill(String code) { ServiceTechnicianSkill skill = ServiceTechnicianSkill.fromCode(code); if (skill == null) throw new ServiceException("不支持的技师技能编码"); return skill; }
     private String normalizeSkillCode(String code) { return requireSkill(code).name(); }

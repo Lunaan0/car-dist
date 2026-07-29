@@ -3,6 +3,8 @@ package com.ruoyi.agent.controller;
 import com.ruoyi.agent.service.IAgentChatService;
 import com.ruoyi.agent.service.IAgentConversationService;
 import com.ruoyi.agent.service.AgentConversationLock;
+import com.ruoyi.agent.model.dto.AgentChatRequest;
+import com.ruoyi.agent.model.vo.AgentChatResponse;
 import com.ruoyi.agent.model.vo.AgentStreamResponseVo;
 import static com.ruoyi.backend.utils.AppSecurityUtils.getRequiredDistUserId;
 import com.ruoyi.common.core.domain.Result;
@@ -10,6 +12,8 @@ import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
@@ -40,6 +44,39 @@ public class AgentChatController {
         this.agentChatService = agentChatService;
         this.conversationService = conversationService;
         this.conversationLock = conversationLock;
+    }
+
+    /**
+     * 小程序当前的请求客户端不能消费 SSE 增量，因此在保留流式接口的同时提供完整回复接口。
+     * 每次请求仍复用与流式接口一致的会话打开、上下文恢复和消息落库流程，避免两种客户端产生不同的对话记忆。
+     */
+    @PostMapping("/chat")
+    public Result<AgentChatResponse> chat(@RequestBody AgentChatRequest request) {
+        String message = request == null ? null : request.message();
+        String conversationId = request == null ? null : request.conversationId();
+        validateRequest(message, conversationId);
+
+        Long userId = getRequiredDistUserId();
+        AgentConversationLock.LockHandle lock = conversationId == null || conversationId.isBlank()
+            ? null : conversationLock.acquireConversation(conversationId);
+        IAgentConversationService.ConversationTurn turn = null;
+        try {
+            turn = conversationService.openTurn(userId, conversationId, message);
+            // 模型内部仍按流式生成；这里汇总后返回，兼容 uni.request 的普通 JSON 响应能力。
+            String content = agentChatService.streamChat(message, turn.context(), turn.profile(), turn.memorySummary())
+                .collectList()
+                .map(parts -> String.join("", parts))
+                .block();
+            conversationService.completeAssistant(turn.conversationId(), userId, turn.userMessageId(), content);
+            return Result.success(new AgentChatResponse(turn.conversationId(), content));
+        } catch (RuntimeException exception) {
+            if (turn != null) {
+                conversationService.failAssistant(turn.conversationId(), userId, turn.userMessageId(), "");
+            }
+            throw exception;
+        } finally {
+            releaseLock(lock);
+        }
     }
 
     /**

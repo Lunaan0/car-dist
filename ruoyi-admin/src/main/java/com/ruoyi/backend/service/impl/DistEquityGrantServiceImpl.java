@@ -10,6 +10,7 @@ import com.ruoyi.backend.entity.domain.DistStore;
 import com.ruoyi.backend.entity.domain.DistUser;
 import com.ruoyi.backend.entity.dto.DistEquityGrantPageDTO;
 import com.ruoyi.backend.entity.dto.DistEquityGrantSaveDTO;
+import com.ruoyi.backend.entity.dto.DistEquityGrantRevokeDTO;
 import com.ruoyi.backend.entity.dto.DistEquityTargetPageDTO;
 import com.ruoyi.backend.entity.vo.DistEquityGrantExportVO;
 import com.ruoyi.backend.entity.vo.DistEquitySummaryVO;
@@ -35,7 +36,6 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.LinkedHashMap;
@@ -56,6 +56,7 @@ public class DistEquityGrantServiceImpl extends ServiceImpl<DistEquityGrantMappe
     private static final String STATUS_PENDING_EFFECTIVE = "pending_effective";
     private static final String STATUS_LOCKED = "locked";
     private static final String STATUS_ACTIVE = "active";
+    private static final String STATUS_REVOKED = "revoked";
     private static final String GRANT_SUBJECT = "总部";
     private static final String OFFICIAL_NOTICE = "平台无偿向门店、区县代理、市级代理、省级代理赠送对应额度期权股权，赠送额度由总部后台统一录入核定；所赠股权绑定合作主体，享有公司上市后资本增值分红权益，依据企业上市估值核算股权收益，股权相关权益规则最终以平台官方公示为准；股权不可私下交易转让，权益仅限合作存续期间有效。";
     private static final List<DistUserLevel> ELIGIBLE_LEVELS = List.of(
@@ -276,6 +277,9 @@ public class DistEquityGrantServiceImpl extends ServiceImpl<DistEquityGrantMappe
         if (grant == null) {
             throw new ServiceException("股权期权记录不存在");
         }
+        if (STATUS_REVOKED.equals(grant.getGrantStatus())) {
+            throw new ServiceException("已作废的股权期权记录不能修改");
+        }
         String operator = SecurityUtils.getUsername();
         grant.setEquityAmount(normalizeAmount(dto.getEquityAmount()));
         grant.setOptionAmount(normalizeAmount(dto.getOptionAmount()));
@@ -296,18 +300,27 @@ public class DistEquityGrantServiceImpl extends ServiceImpl<DistEquityGrantMappe
         }
     }
 
-    /**
-     * 删除发放记录为硬删除，适用于后台录入纠错场景。
-     */
     @Override
     @Transactional(rollbackFor = Exception.class)
-    public void removeGrant(Long[] ids) {
+    public void revokeGrant(DistEquityGrantRevokeDTO dto) {
         assertHeadquartersOperator();
-        if (ids == null || ids.length == 0) {
-            throw new ServiceException("请选择需要删除的记录");
+        List<Long> ids = dto.getIds().stream().filter(Objects::nonNull).distinct().toList();
+        if (ids.isEmpty()) {
+            throw new ServiceException("请选择需要作废的记录");
         }
-        if (!removeByIds(Arrays.asList(ids))) {
-            throw new ServiceException("删除股权期权记录失败");
+        if (count(new LambdaQueryWrapper<DistEquityGrant>().in(DistEquityGrant::getId, ids)) != ids.size()) {
+            throw new ServiceException("存在不存在的股权期权记录");
+        }
+        boolean updated = update(new LambdaUpdateWrapper<DistEquityGrant>()
+            .in(DistEquityGrant::getId, ids)
+            .ne(DistEquityGrant::getGrantStatus, STATUS_REVOKED)
+            .set(DistEquityGrant::getGrantStatus, STATUS_REVOKED)
+            .set(DistEquityGrant::getRevokeReason, trim(dto.getReason()))
+            .set(DistEquityGrant::getRevokedBy, SecurityUtils.getUsername())
+            .set(DistEquityGrant::getRevokedTime, LocalDateTime.now())
+            .set(DistEquityGrant::getUpdateBy, SecurityUtils.getUsername()));
+        if (!updated) {
+            throw new ServiceException("存在已作废的股权期权记录，请刷新后重试");
         }
     }
 

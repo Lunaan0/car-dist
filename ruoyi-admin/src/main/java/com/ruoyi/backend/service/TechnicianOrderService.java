@@ -8,7 +8,6 @@ import com.ruoyi.backend.entity.domain.DistAccessoryOrder;
 import com.ruoyi.backend.entity.domain.DistMaintenanceOrder;
 import com.ruoyi.backend.entity.domain.DistRescueOrder;
 import com.ruoyi.backend.entity.domain.DistServiceTechnician;
-import com.ruoyi.backend.entity.domain.DistUser;
 import com.ruoyi.backend.entity.dto.TechnicianOrderQueryDTO;
 import com.ruoyi.backend.entity.vo.TechnicianOrderVO;
 import com.ruoyi.backend.enums.MaintenanceOrderStatus;
@@ -38,27 +37,39 @@ import java.util.stream.Collectors;
 @Slf4j
 public class TechnicianOrderService {
     private final IDistServiceTechnicianService technicianService;
-    private final IDistUserService distUserService;
     private final TechnicianOrderEligibilityService eligibilityService;
     private final DistRescueOrderMapper rescueOrderMapper;
     private final DistMaintenanceOrderMapper maintenanceOrderMapper;
     private final DistAccessoryOrderMapper accessoryOrderMapper;
 
     public IPage<TechnicianOrderVO> listAvailable(Long userId, TechnicianOrderQueryDTO query) {
-        DistServiceTechnician technician = requireAvailableTechnician(userId);
+        DistServiceTechnician technician = technicianService.requireApprovedByUserId(userId);
+        // 暂停接单只限制新的抢单操作，不影响已认证技师进入工作台或查看自己的历史、处理中订单。
+        // 待接列表在暂停期间返回空分页，避免管理端正常暂停操作被 App 误呈现为接口异常。
+        if (!"AVAILABLE".equals(technician.getServiceStatus())) {
+            return page(List.of(), query);
+        }
         List<TechnicianOrderVO> records = new ArrayList<>();
         rescueOrderMapper.selectList(new LambdaQueryWrapper<DistRescueOrder>()
                 .eq(DistRescueOrder::getDelFlag, "0").eq(DistRescueOrder::getOrderStatus, RescueOrderStatus.PENDING.getCode())
-                .isNull(DistRescueOrder::getTechnicianId).orderByAsc(DistRescueOrder::getCreateTime))
+                .isNull(DistRescueOrder::getTechnicianId)
+                // 自主接单仅面向其他用户的服务需求。下单账号缺失的历史脏数据也不开放，
+                // 以免技师通过待接列表承接本人或归属不明确的订单。
+                .isNotNull(DistRescueOrder::getUserId).ne(DistRescueOrder::getUserId, userId)
+                .orderByAsc(DistRescueOrder::getCreateTime))
             .forEach(order -> appendIfQualified(records, technician, TechnicianOrderEligibilityService.ORDER_RESCUE, order.getId(), () -> rescueVo(order)));
         maintenanceOrderMapper.selectList(new LambdaQueryWrapper<DistMaintenanceOrder>()
                 .eq(DistMaintenanceOrder::getDelFlag, "0").eq(DistMaintenanceOrder::getOrderStatus, MaintenanceOrderStatus.WAITING.getCode())
-                .isNull(DistMaintenanceOrder::getTechnicianId).orderByAsc(DistMaintenanceOrder::getAppointmentDate).orderByAsc(DistMaintenanceOrder::getAppointmentTime))
+                .isNull(DistMaintenanceOrder::getTechnicianId)
+                .isNotNull(DistMaintenanceOrder::getUserId).ne(DistMaintenanceOrder::getUserId, userId)
+                .orderByAsc(DistMaintenanceOrder::getAppointmentDate).orderByAsc(DistMaintenanceOrder::getAppointmentTime))
             .forEach(order -> appendIfQualified(records, technician, TechnicianOrderEligibilityService.ORDER_MAINTENANCE, order.getId(), () -> maintenanceVo(order)));
         // 配件配送和到店安装没有指定技能门槛；已审核且空闲的技师均可承接。
         accessoryOrderMapper.selectList(new LambdaQueryWrapper<DistAccessoryOrder>()
                 .eq(DistAccessoryOrder::getDelFlag, "0").eq(DistAccessoryOrder::getOrderStatus, OrderStatus.CHARGING.getCode())
-                .isNull(DistAccessoryOrder::getTechnicianId).orderByAsc(DistAccessoryOrder::getPaidAt))
+                .isNull(DistAccessoryOrder::getTechnicianId)
+                .isNotNull(DistAccessoryOrder::getUserId).ne(DistAccessoryOrder::getUserId, userId)
+                .orderByAsc(DistAccessoryOrder::getPaidAt))
             .forEach(order -> records.add(accessoryVo(order)));
         records.sort(Comparator.comparing(TechnicianOrderVO::getCreateTime, Comparator.nullsLast(Comparator.naturalOrder())));
         return page(records, query);
@@ -68,10 +79,6 @@ public class TechnicianOrderService {
     public void claim(Long userId, String orderType, Long orderId) {
         DistServiceTechnician technician = requireAvailableTechnician(userId);
         String type = eligibilityService.normalizeOrderType(orderType);
-        DistUser user = distUserService.getById(technician.getUserId());
-        if (user == null || user.getStoreId() == null || Boolean.TRUE.equals(user.getStatus())) {
-            throw new ServiceException("技师未绑定有效门店，不能接单");
-        }
         Set<String> requiredSkills = eligibilityService.resolveRequiredSkills(type, orderId);
         if (!TechnicianOrderEligibilityService.ORDER_ACCESSORY.equals(type)) {
             technicianService.requireAssignable(technician.getId(), type, requiredSkills);
@@ -81,20 +88,26 @@ public class TechnicianOrderService {
             rows = rescueOrderMapper.update(null, new LambdaUpdateWrapper<DistRescueOrder>()
                 .eq(DistRescueOrder::getId, orderId).eq(DistRescueOrder::getDelFlag, "0")
                 .eq(DistRescueOrder::getOrderStatus, RescueOrderStatus.PENDING.getCode()).isNull(DistRescueOrder::getTechnicianId)
-                .set(DistRescueOrder::getTechnicianId, technician.getId()).set(DistRescueOrder::getStoreId, user.getStoreId()));
+                // 列表过滤只是体验优化；条件更新必须再次保证技师不能通过接口承接自己下的订单。
+                .isNotNull(DistRescueOrder::getUserId).ne(DistRescueOrder::getUserId, userId)
+                // 门店归属由订单来源固化，技师可自由接单，不能按技师账号覆盖原门店业绩和可见范围。
+                .set(DistRescueOrder::getTechnicianId, technician.getId()));
         } else if (TechnicianOrderEligibilityService.ORDER_MAINTENANCE.equals(type)) {
             rows = maintenanceOrderMapper.update(null, new LambdaUpdateWrapper<DistMaintenanceOrder>()
                 .eq(DistMaintenanceOrder::getId, orderId).eq(DistMaintenanceOrder::getDelFlag, "0")
                 .eq(DistMaintenanceOrder::getOrderStatus, MaintenanceOrderStatus.WAITING.getCode()).isNull(DistMaintenanceOrder::getTechnicianId)
-                .set(DistMaintenanceOrder::getTechnicianId, technician.getId()).set(DistMaintenanceOrder::getStoreId, user.getStoreId()));
+                .isNotNull(DistMaintenanceOrder::getUserId).ne(DistMaintenanceOrder::getUserId, userId)
+                // 同上：仅写入承接技师，保留订单已有的门店归属快照。
+                .set(DistMaintenanceOrder::getTechnicianId, technician.getId()));
         } else {
             rows = accessoryOrderMapper.update(null, new LambdaUpdateWrapper<DistAccessoryOrder>()
                 .eq(DistAccessoryOrder::getId, orderId).eq(DistAccessoryOrder::getDelFlag, "0")
                 .eq(DistAccessoryOrder::getOrderStatus, OrderStatus.CHARGING.getCode()).isNull(DistAccessoryOrder::getTechnicianId)
+                .isNotNull(DistAccessoryOrder::getUserId).ne(DistAccessoryOrder::getUserId, userId)
                 .set(DistAccessoryOrder::getTechnicianId, technician.getId()));
         }
         if (rows != 1) {
-            throw new ServiceException("订单已被其他技师承接或状态已变化，请刷新后重试");
+            throw new ServiceException("订单不可承接、已被其他技师承接或状态已变化，请刷新后重试");
         }
     }
 
@@ -142,11 +155,11 @@ public class TechnicianOrderService {
                                    java.util.function.Supplier<TechnicianOrderVO> supplier) {
         try {
             Set<String> requiredSkills = eligibilityService.resolveRequiredSkills(type, orderId);
-            if (technicianService.hasApprovedSkills(technician.getId(), requiredSkills)) {
-                TechnicianOrderVO order = supplier.get();
-                order.setRequiredSkillCodes(new ArrayList<>(requiredSkills));
-                records.add(order);
-            }
+            // 可见列表必须使用与真正领取相同的服务域、审核状态和具体技能校验。
+            technicianService.requireAssignable(technician.getId(), type, requiredSkills);
+            TechnicianOrderVO order = supplier.get();
+            order.setRequiredSkillCodes(new ArrayList<>(requiredSkills));
+            records.add(order);
         } catch (ServiceException exception) {
             // Keep the incomplete order out of the claim queue, but make the
             // configuration/data problem observable instead of disappearing

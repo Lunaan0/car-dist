@@ -117,7 +117,9 @@ public class SysMenuServiceImpl implements ISysMenuService
     @Override
     public Set<String> selectMenuPermsByRoleId(Long roleId)
     {
-        List<String> perms = menuMapper.selectMenuPermsByRoleId(roleId);
+        // 菜单授权代表该菜单下业务可完整办理。查询时递归包含子菜单与操作按钮，
+        // 使已存在的角色不需要重新保存也能立即取得遗漏的操作权限。
+        List<String> perms = menuMapper.selectMenuPermsByRoleIdIncludingChildren(roleId);
         Set<String> permsSet = new HashSet<>();
         for (String perm : perms)
         {

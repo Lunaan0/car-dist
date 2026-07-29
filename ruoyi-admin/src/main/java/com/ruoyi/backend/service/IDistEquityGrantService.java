@@ -5,6 +5,7 @@ import com.baomidou.mybatisplus.extension.service.IService;
 import com.ruoyi.backend.entity.domain.DistEquityGrant;
 import com.ruoyi.backend.entity.dto.DistEquityGrantPageDTO;
 import com.ruoyi.backend.entity.dto.DistEquityGrantSaveDTO;
+import com.ruoyi.backend.entity.dto.DistEquityGrantRevokeDTO;
 import com.ruoyi.backend.entity.dto.DistEquityTargetPageDTO;
 import com.ruoyi.backend.entity.vo.DistEquityGrantExportVO;
 import com.ruoyi.backend.entity.vo.DistEquitySummaryVO;
@@ -78,10 +79,6 @@ public interface IDistEquityGrantService extends IService<DistEquityGrant> {
      */
     void editGrant(DistEquityGrantSaveDTO dto);
 
-    /**
-     * 删除后台录入错误的发放记录。
-     *
-     * @param ids 待删除记录主键数组
-     */
-    void removeGrant(Long[] ids);
+    /** 作废记录但不删除原始授予台账，保证资本权益可审计。 */
+    void revokeGrant(DistEquityGrantRevokeDTO dto);
 }

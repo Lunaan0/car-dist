@@ -7,6 +7,7 @@ import com.ruoyi.backend.entity.dto.FinanceCaseTransitionDTO;
 import com.ruoyi.backend.entity.dto.FinanceMaterialReviewDTO;
 import com.ruoyi.backend.entity.dto.FinanceRepaymentRegisterDTO;
 import com.ruoyi.backend.entity.vo.FinanceCaseVO;
+import com.ruoyi.backend.entity.vo.FinanceCaseOverviewVO;
 import com.ruoyi.backend.entity.vo.FinanceLoanOrderOptionVO;
 import com.ruoyi.backend.service.ICarFinanceService;
 import com.ruoyi.common.annotation.Log;
@@ -38,6 +39,13 @@ public class DistFinanceCaseController {
         return Result.success(carFinanceService.listCases(queryDTO));
     }
 
+    /** 供金融部门首页展示当前人员可处理案件的待办和风险数量。 */
+    @PreAuthorize("@ss.hasPermi('dist:finance:list')")
+    @GetMapping("/overview")
+    public Result<FinanceCaseOverviewVO> overview() {
+        return Result.success(carFinanceService.getOverview());
+    }
+
     @PreAuthorize("@ss.hasPermi('dist:finance:query')")
     @GetMapping("/{id}")
     public Result<FinanceCaseVO> getInfo(@PathVariable Long id) {
@@ -58,7 +66,8 @@ public class DistFinanceCaseController {
     }
 
     @Log(title = "金融状态流转", businessType = BusinessType.UPDATE)
-    @PreAuthorize("@ss.hasPermi('dist:finance:edit')")
+    // 审批、放款等会改变客户授信结论，只允许金融主管执行；资料录入和月供登记仍由专员处理。
+    @PreAuthorize("@ss.hasPermi('dist:finance:audit')")
     @PutMapping("/transition")
     public Result<Void> transition(@Valid @RequestBody FinanceCaseTransitionDTO transitionDTO) {
         carFinanceService.transition(transitionDTO);

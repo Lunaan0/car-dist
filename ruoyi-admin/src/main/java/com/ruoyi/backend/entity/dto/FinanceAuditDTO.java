@@ -1,6 +1,7 @@
 package com.ruoyi.backend.entity.dto;
 
 import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.Size;
 import lombok.Data;
 
 /**
@@ -16,4 +17,10 @@ public class FinanceAuditDTO {
     private String action;
 
     private String remark;
+
+    @Size(max = 64, message = "付款凭证号不能超过64个字符")
+    private String paymentVoucherNo;
+
+    @Size(max = 32, message = "付款渠道不能超过32个字符")
+    private String paymentChannel;
 }

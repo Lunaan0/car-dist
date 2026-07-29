@@ -10,6 +10,8 @@ import com.ruoyi.backend.entity.dto.InsuranceMaterialSaveDTO;
 import com.ruoyi.backend.entity.dto.InsurancePolicySaveDTO;
 import com.ruoyi.backend.entity.dto.InsuranceProductSaveDTO;
 import com.ruoyi.backend.entity.vo.InsurancePolicyVO;
+import com.ruoyi.backend.entity.vo.InsuranceDashboardVO;
+import com.ruoyi.backend.entity.domain.CarInsuranceEvent;
 import com.ruoyi.backend.service.ICarInsuranceService;
 import com.ruoyi.common.annotation.Log;
 import com.ruoyi.common.core.domain.Result;
@@ -62,7 +64,8 @@ public class DistInsuranceController {
         return Result.success(service.saveCoverageItem(dto));
     }
 
-    @PreAuthorize("@ss.hasPermi('dist:insurance:edit')")
+    // 删除会影响历史方案可选范围，只开放给保险主管；专员只能新增和维护在用资料。
+    @PreAuthorize("@ss.hasPermi('dist:insurance:remove')")
     @DeleteMapping("/coverage-item/{id}")
     public Result<Void> deleteCoverageItem(@PathVariable Long id) {
         service.deleteCoverageItem(id);
@@ -77,7 +80,7 @@ public class DistInsuranceController {
     }
 
     @Log(title = "保险方案", businessType = BusinessType.DELETE)
-    @PreAuthorize("@ss.hasPermi('dist:insurance:edit')")
+    @PreAuthorize("@ss.hasPermi('dist:insurance:remove')")
     @DeleteMapping("/product/{id}")
     public Result<Void> deleteProduct(@PathVariable Long id) {
         service.deleteProduct(id);
@@ -102,6 +105,33 @@ public class DistInsuranceController {
     @PostMapping("/policy")
     public Result<Long> savePolicy(@Valid @RequestBody InsurancePolicySaveDTO dto) {
         return Result.success(service.savePolicy(dto));
+    }
+
+    @Log(title = "保险保单收款确认", businessType = BusinessType.UPDATE)
+    @PreAuthorize("@ss.hasPermi('dist:insurance:add')")
+    @PostMapping("/policy/{id}/confirm-payment")
+    public Result<Void> confirmPayment(@PathVariable Long id) {
+        service.confirmPayment(id);
+        return Result.success();
+    }
+
+    @PreAuthorize("@ss.hasPermi('dist:insurance:list')")
+    @GetMapping("/dashboard")
+    public Result<InsuranceDashboardVO> dashboard() {
+        return Result.success(service.dashboard());
+    }
+
+    @PreAuthorize("@ss.hasPermi('dist:insurance:list')")
+    @GetMapping("/renewal-task/list")
+    public Result<IPage<InsurancePolicyVO>> renewalTasks(Integer pageNum, Integer pageSize,
+                                                           @RequestParam(required = false) Integer days) {
+        return Result.success(service.listRenewalTasks(pageNum, pageSize, days));
+    }
+
+    @PreAuthorize("@ss.hasPermi('dist:insurance:list')")
+    @GetMapping("/claim/list")
+    public Result<IPage<CarInsuranceEvent>> claims(Integer pageNum, Integer pageSize, String status) {
+        return Result.success(service.listClaims(pageNum, pageSize, status));
     }
 
     @Log(title = "保险资料归档", businessType = BusinessType.INSERT)

@@ -1,18 +1,35 @@
 object-storage:
-  s3:
+  # sys_config.object.storage.provider is the runtime switch. The default is used only
+  # before that parameter is initialized; credentials stay in the deployment environment.
+  default-provider: ${OBJECT_STORAGE_DEFAULT_PROVIDER:cos}
+  rustfs:
     enabled: true
-    # 腾讯云 COS 的 S3 兼容 endpoint；地域必须与桶所在地域一致，例如 ap-shanghai。
+    endpoint: ${RUSTFS_ENDPOINT:http://localhost:9000}
+    access-key: ${RUSTFS_ACCESS_KEY:}
+    secret-key: ${RUSTFS_SECRET_KEY:}
+    region: ${RUSTFS_REGION:us-east-1}
+    path-style-access-enabled: true
+    public-bucket: ${RUSTFS_PUBLIC_BUCKET:ruoyi-files}
+    private-bucket: ${RUSTFS_PRIVATE_BUCKET:ruoyi-private}
+    public-url-prefix: ${RUSTFS_PUBLIC_URL_PREFIX:http://localhost:8080/app/storage/public}
+    presign-get-expire-seconds: ${RUSTFS_PRESIGN_GET_EXPIRE_SECONDS:300}
+    presign-put-expire-seconds: ${RUSTFS_PRESIGN_PUT_EXPIRE_SECONDS:600}
+    max-file-size-bytes: ${RUSTFS_MAX_FILE_SIZE_BYTES:104857600}
+    allowed-file-extensions: jpg,jpeg,png,webp,mp4,pdf,doc,docx,xls,xlsx,ppt,pptx,txt
+    allowed-content-types: image/jpeg,image/png,image/webp,video/mp4,application/pdf,text/plain,application/msword,application/vnd.ms-excel,application/vnd.ms-powerpoint,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.openxmlformats-officedocument.presentationml.presentation
+    direct-upload-allowed-content-types: image/jpeg,image/png,image/webp,application/pdf
+  cos:
+    enabled: true
     endpoint: ${TENCENT_COS_ENDPOINT:}
-    # 访问凭据必须由部署环境注入，禁止在仓库中提供可用默认值。
     access-key: ${TENCENT_COS_SECRET_ID:}
     secret-key: ${TENCENT_COS_SECRET_KEY:}
     region: ${TENCENT_COS_REGION:}
-    # COS 使用虚拟主机风格 URL，例如 https://bucket-appid.cos.ap-shanghai.myqcloud.com/key。
+    # Tencent COS requires virtual-hosted URLs; path-style signatures are invalid.
     path-style-access-enabled: false
+    # 当前 COS 账户仅有一个桶时允许公私访问策略共用该桶；私有对象仍由业务接口鉴权并生成短期签名 URL。
+    allow-shared-bucket: ${TENCENT_COS_ALLOW_SHARED_BUCKET:true}
     public-bucket: ${TENCENT_COS_PUBLIC_BUCKET:}
-    private-bucket: ${TENCENT_COS_PRIVATE_BUCKET:}
-    # 客户端经业务服务读取公共文件，避免暴露仅供后端使用的 COS 管理 endpoint。
-    # 生产环境请通过 TENCENT_COS_PUBLIC_URL_PREFIX 配置实际业务域名，例如 https://api.example.com/app/storage/public。
+    private-bucket: ${TENCENT_COS_PRIVATE_BUCKET:${TENCENT_COS_PUBLIC_BUCKET:}}
     public-url-prefix: ${TENCENT_COS_PUBLIC_URL_PREFIX:http://localhost:8080/app/storage/public}
     presign-get-expire-seconds: ${TENCENT_COS_PRESIGN_GET_EXPIRE_SECONDS:300}
     presign-put-expire-seconds: ${TENCENT_COS_PRESIGN_PUT_EXPIRE_SECONDS:600}

@@ -58,4 +58,8 @@ public class DistFinanceLedger extends BaseEntity {
     @Excel(name = "可用时间", width = 20, dateFormat = "yyyy-MM-dd HH:mm:ss")
     private LocalDateTime availableTime;
     private String snapshotJson;
+    /** 冲正后仍保留原台账、原结算与原提现关联，便于审计追溯。 */
+    private String reversalReason;
+    private String reversedBy;
+    private LocalDateTime reversedTime;
 }

@@ -7,6 +7,7 @@ import com.ruoyi.common.enums.LimitType;
 import com.ruoyi.common.exception.ServiceException;
 import com.ruoyi.backend.utils.AppSecurityUtils;
 import com.ruoyi.backend.service.CarModelCoverPresignService;
+import com.ruoyi.backend.service.ServiceTechnicianCertificateService;
 import com.ruoyi.extend.entity.dto.ObjectStoragePresignUploadRequest;
 import com.ruoyi.extend.enums.ObjectStorageAccessPolicy;
 import com.ruoyi.extend.entity.vo.ObjectStoragePresignUploadVo;
@@ -54,10 +55,12 @@ public class AppRustfsController {
 
     private static final Logger log = LoggerFactory.getLogger(AppRustfsController.class);
     private static final String PUBLIC_OBJECT_PATH = "/app/storage/public/";
+    private static final String TECHNICIAN_CERTIFICATE_FOLDER = "technician-certificate";
 
     private final ObjectStorageService objectStorageService;
     private final ObjectStorageDirectUploadService directUploadService;
     private final CarModelCoverPresignService carModelCoverPresignService;
+    private final ServiceTechnicianCertificateService technicianCertificateService;
 
     /**
      * 后端中转上传，适用于图片和小型附件。大文件应使用 presign-put 进行前端直传。
@@ -73,9 +76,9 @@ public class AppRustfsController {
             @RequestParam(value = "folder", required = false) String folder,
             @Parameter(description = "访问策略；通用接口只允许 PUBLIC，私有文件必须由已完成业务鉴权的业务接口上传")
             @RequestParam(value = "accessPolicy", required = false) ObjectStorageAccessPolicy accessPolicy) {
-        AppSecurityUtils.getRequiredDistUserId();
+        Long userId = AppSecurityUtils.getRequiredDistUserId();
         ensurePublicAccessPolicy(accessPolicy);
-        return Result.success(objectStorageService.upload(file, folder, accessPolicy));
+        return Result.success(objectStorageService.upload(file, resolveUploadFolder(folder, userId), accessPolicy));
     }
 
     /**
@@ -205,6 +208,34 @@ public class AppRustfsController {
         if (accessPolicy != null && accessPolicy != ObjectStorageAccessPolicy.PUBLIC) {
             throw new ServiceException("通用对象存储接口只允许上传公开文件");
         }
+    }
+
+    /** 技师资质属于个人敏感材料，必须进入私有桶，不能通过通用公开上传接口处理。 */
+    @PreAuthorize("isAuthenticated()")
+    @PostMapping(value = "/app/storage/technician-certificate/upload", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    @Operation(summary = "上传技师技能证明", description = "材料按当前 App 账户目录写入私有对象存储，业务数据仅保存 objectKey")
+    public Result<ObjectStorageUploadVo> uploadTechnicianCertificate(@RequestParam("file") MultipartFile file) {
+        return Result.success(technicianCertificateService.upload(AppSecurityUtils.getRequiredDistUserId(), file));
+    }
+
+    @PreAuthorize("isAuthenticated()")
+    @GetMapping("/app/storage/technician-certificate/presign")
+    @Operation(summary = "查看我的技师技能证明", description = "仅允许当前 App 账户读取自己目录内的私有证明材料")
+    public Result<String> presignTechnicianCertificate(@RequestParam("objectKey") @NotBlank(message = "objectKey 不能为空") String objectKey) {
+        return Result.success(technicianCertificateService.getMyCertificateUrl(AppSecurityUtils.getRequiredDistUserId(), objectKey));
+    }
+
+    /**
+     * 技师证明按当前登录账号归档，客户端传入的任意子目录均不会生效，避免借由 folder 参数
+     * 将材料写入其他用户目录。其余业务目录保持原有上传规则，由各自业务接口自行约束。
+     */
+    private String resolveUploadFolder(String folder, Long userId) {
+        String requestedFolder = folder == null ? "" : folder.trim();
+        if (TECHNICIAN_CERTIFICATE_FOLDER.equals(requestedFolder)
+                || requestedFolder.startsWith(TECHNICIAN_CERTIFICATE_FOLDER + "/")) {
+            return TECHNICIAN_CERTIFICATE_FOLDER + "/" + userId;
+        }
+        return folder;
     }
 
 }

@@ -39,7 +39,11 @@ public interface IDistMaintenanceOrderService extends IService<DistMaintenanceOr
      */
     DistMaintenanceOrder getAppOrderDetail(Long distUserId, Long orderId);
 
-    void assignTechnician(Long orderId, Long technicianId, Long storeId);
+    /**
+     * 指派技师但不改变订单已有的门店归属快照。
+     * 技师可以独立接单，门店业绩和可见范围始终以订单来源写入的 storeId 为准。
+     */
+    void assignTechnician(Long orderId, Long technicianId);
 
     void acceptByTechnician(Long orderId, Long technicianId);
 

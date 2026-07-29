@@ -4,6 +4,7 @@ import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.ruoyi.backend.entity.domain.DistEquityGrant;
 import com.ruoyi.backend.entity.dto.DistEquityGrantPageDTO;
 import com.ruoyi.backend.entity.dto.DistEquityGrantSaveDTO;
+import com.ruoyi.backend.entity.dto.DistEquityGrantRevokeDTO;
 import com.ruoyi.backend.entity.dto.DistEquityTargetPageDTO;
 import com.ruoyi.backend.entity.vo.DistEquityGrantExportVO;
 import com.ruoyi.backend.entity.vo.DistEquitySummaryVO;
@@ -17,7 +18,6 @@ import jakarta.servlet.http.HttpServletResponse;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.security.access.prepost.PreAuthorize;
-import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -75,11 +75,11 @@ public class DistEquityGrantController {
         return Result.success();
     }
 
-    @Log(title = "股权期权管理", businessType = BusinessType.DELETE)
+    @Log(title = "股权期权作废", businessType = BusinessType.UPDATE)
     @PreAuthorize("@ss.hasPermi('dist:equity:remove')")
-    @DeleteMapping("/{ids}")
-    public Result<Void> remove(@PathVariable Long[] ids) {
-        distEquityGrantService.removeGrant(ids);
+    @PutMapping("/revoke")
+    public Result<Void> revoke(@Valid @RequestBody DistEquityGrantRevokeDTO dto) {
+        distEquityGrantService.revokeGrant(dto);
         return Result.success();
     }
 

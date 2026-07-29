@@ -17,6 +17,7 @@ public interface IDistServiceTechnicianService extends IService<DistServiceTechn
     DistServiceTechnician getMyProfile(Long userId);
     void audit(ServiceTechnicianAuditDTO dto);
     void updateServiceStatus(Long technicianId, String serviceStatus);
+    void updateProfile(Long technicianId, String serviceArea, Integer workYears);
     List<DistServiceTechnician> listAssignable(String serviceType);
     DistServiceTechnician requireAssignable(Long technicianId, String serviceType);
     DistServiceTechnician requireAssignable(Long technicianId, String serviceType, Collection<String> requiredSkillCodes);

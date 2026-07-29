@@ -157,17 +157,13 @@ public class DistMaintenanceOrderServiceImpl extends ServiceImpl<DistMaintenance
     }
 
     @Override
-    public void assignTechnician(Long orderId, Long technicianId, Long storeId) {
-        if (storeId == null) {
-            throw new ServiceException("派单技师未绑定有效门店");
-        }
+    public void assignTechnician(Long orderId, Long technicianId) {
         if (!update(new LambdaUpdateWrapper<DistMaintenanceOrder>()
             .eq(DistMaintenanceOrder::getId, orderId)
             .eq(DistMaintenanceOrder::getOrderStatus, MaintenanceOrderStatus.WAITING.getCode())
             .isNull(DistMaintenanceOrder::getTechnicianId)
-            // 技师转店后不能用当前用户档案反推历史订单归属，因此必须与 technicianId 同时固化快照。
-            .set(DistMaintenanceOrder::getTechnicianId, technicianId)
-            .set(DistMaintenanceOrder::getStoreId, storeId))) {
+            // 门店归属由订单来源预先固化；派单只变更承接人，避免技师转店或独立接单改变门店业绩。
+            .set(DistMaintenanceOrder::getTechnicianId, technicianId))) {
             throw new ServiceException("维保订单状态已变化，请刷新后重试");
         }
     }

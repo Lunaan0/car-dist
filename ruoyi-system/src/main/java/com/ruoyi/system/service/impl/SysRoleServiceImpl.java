@@ -1,15 +1,21 @@
 package com.ruoyi.system.service.impl;
 
 import java.util.ArrayList;
+import java.util.ArrayDeque;
 import java.util.Arrays;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
+import java.util.Queue;
 import java.util.Set;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import com.ruoyi.common.annotation.DataScope;
 import com.ruoyi.common.constant.UserConstants;
+import com.ruoyi.common.core.domain.entity.SysMenu;
 import com.ruoyi.common.core.domain.entity.SysRole;
 import com.ruoyi.common.exception.ServiceException;
 import com.ruoyi.common.utils.SecurityUtils;
@@ -19,6 +25,7 @@ import com.ruoyi.system.domain.SysRoleDept;
 import com.ruoyi.system.domain.SysRoleMenu;
 import com.ruoyi.system.domain.SysUserRole;
 import com.ruoyi.system.mapper.SysRoleDeptMapper;
+import com.ruoyi.system.mapper.SysMenuMapper;
 import com.ruoyi.system.mapper.SysRoleMapper;
 import com.ruoyi.system.mapper.SysRoleMenuMapper;
 import com.ruoyi.system.mapper.SysUserRoleMapper;
@@ -37,6 +44,9 @@ public class SysRoleServiceImpl implements ISysRoleService
 
     @Autowired
     private SysRoleMenuMapper roleMenuMapper;
+
+    @Autowired
+    private SysMenuMapper menuMapper;
 
     @Autowired
     private SysUserRoleMapper userRoleMapper;
@@ -293,9 +303,14 @@ public class SysRoleServiceImpl implements ISysRoleService
     public int insertRoleMenu(SysRole role)
     {
         int rows = 1;
+        Set<Long> menuIds = expandMenuIdsWithAllOperations(role.getMenuIds());
+        role.setMenuIds(menuIds.toArray(new Long[0]));
+
+        // 新增角色与菜单关联。菜单被授权时，所有下级操作按钮也必须同步授予，保证
+        // 后端 @PreAuthorize 校验和前端按钮显示使用同一套完整权限，且不依赖调用方是否传入按钮 ID。
         // 新增用户与角色管理
         List<SysRoleMenu> list = new ArrayList<SysRoleMenu>();
-        for (Long menuId : role.getMenuIds())
+        for (Long menuId : menuIds)
         {
             SysRoleMenu rm = new SysRoleMenu();
             rm.setRoleId(role.getRoleId());
@@ -307,6 +322,58 @@ public class SysRoleServiceImpl implements ISysRoleService
             rows = roleMenuMapper.batchRoleMenu(list);
         }
         return rows;
+    }
+
+    /**
+     * 将已选菜单递归展开为全部后代节点。系统的页面、按钮和操作权限均存放在 sys_menu
+     * 一棵树中；若只写入页面节点，登录时只能取得页面权限，具体办理、编辑等操作会被
+     * 拦截。此处在持久化边界统一扩展，接口调用、批量脚本和管理页面均遵循同一规则。
+     *
+     * @param selectedMenuIds 调用方选择的菜单节点
+     * @return 含所有下级操作节点的去重菜单 ID 集合
+     */
+    private Set<Long> expandMenuIdsWithAllOperations(Long[] selectedMenuIds)
+    {
+        Set<Long> expandedMenuIds = new LinkedHashSet<Long>();
+        if (selectedMenuIds == null || selectedMenuIds.length == 0)
+        {
+            return expandedMenuIds;
+        }
+
+        Map<Long, List<Long>> childrenByParentId = new LinkedHashMap<Long, List<Long>>();
+        for (SysMenu menu : menuMapper.selectMenuList(new SysMenu()))
+        {
+            if (menu.getMenuId() != null && menu.getParentId() != null)
+            {
+                childrenByParentId.computeIfAbsent(menu.getParentId(), key -> new ArrayList<Long>())
+                    .add(menu.getMenuId());
+            }
+        }
+
+        Queue<Long> pendingMenuIds = new ArrayDeque<Long>();
+        for (Long menuId : selectedMenuIds)
+        {
+            if (menuId != null && expandedMenuIds.add(menuId))
+            {
+                pendingMenuIds.offer(menuId);
+            }
+        }
+        while (!pendingMenuIds.isEmpty())
+        {
+            List<Long> childMenuIds = childrenByParentId.get(pendingMenuIds.poll());
+            if (childMenuIds == null)
+            {
+                continue;
+            }
+            for (Long childMenuId : childMenuIds)
+            {
+                if (expandedMenuIds.add(childMenuId))
+                {
+                    pendingMenuIds.offer(childMenuId);
+                }
+            }
+        }
+        return expandedMenuIds;
     }
 
     /**

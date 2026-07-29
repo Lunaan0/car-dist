@@ -49,7 +49,12 @@ public final class DepartmentTaskScopePolicy {
         if (SecurityUtils.isAdmin()) {
             return resolve("1", SecurityUtils.getUserId(), SecurityUtils.getDeptId());
         }
-        String dataScope = SecurityUtils.getLoginUser().getUser().getRoles().stream()
+        var roles = SecurityUtils.getLoginUser().getUser().getRoles();
+        if (roles == null || roles.isEmpty()) {
+            // 部分轻量登录上下文不会预加载角色；缺少角色时按无数据处理，不能抛 NPE 或放宽权限。
+            return resolve(null, SecurityUtils.getUserId(), SecurityUtils.getDeptId());
+        }
+        String dataScope = roles.stream()
             .map(role -> role.getDataScope())
             .filter(Objects::nonNull)
             .min((left, right) -> Integer.compare(scopePriority(left), scopePriority(right)))

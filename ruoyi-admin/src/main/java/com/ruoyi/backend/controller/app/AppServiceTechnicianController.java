@@ -2,6 +2,7 @@ package com.ruoyi.backend.controller.app;
 
 import com.ruoyi.backend.entity.dto.ServiceTechnicianApplyDTO;
 import com.ruoyi.backend.service.IDistServiceTechnicianService;
+import com.ruoyi.backend.service.ServiceTechnicianCertificateService;
 import static com.ruoyi.backend.utils.AppSecurityUtils.getRequiredDistUserId;
 import com.ruoyi.common.core.domain.AjaxResult;
 import io.swagger.v3.oas.annotations.Operation;
@@ -21,11 +22,14 @@ import org.springframework.web.bind.annotation.RestController;
 @RequiredArgsConstructor
 public class AppServiceTechnicianController {
     private final IDistServiceTechnicianService technicianService;
+    private final ServiceTechnicianCertificateService technicianCertificateService;
 
     @Operation(summary = "提交服务技师申请", description = "当前 App 用户提交上门维保或道路救援资质，资料每次修改后都需要后台重新审核。")
     @PostMapping("/application")
     public AjaxResult apply(@Valid @RequestBody ServiceTechnicianApplyDTO dto) {
-        return AjaxResult.success(technicianService.apply(getRequiredDistUserId(), dto));
+        Long userId = getRequiredDistUserId();
+        technicianCertificateService.validateApplicationCertificates(userId, dto);
+        return AjaxResult.success(technicianService.apply(userId, dto));
     }
 
     @Operation(summary = "查询我的技师申请", description = "返回当前账号的审核状态、接单状态和原始资质字段。")

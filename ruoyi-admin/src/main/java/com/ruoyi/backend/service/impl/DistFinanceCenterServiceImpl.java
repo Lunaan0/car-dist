@@ -5,6 +5,7 @@ import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.ruoyi.backend.entity.domain.CarOrder;
+import com.ruoyi.backend.entity.domain.CarInsurancePolicy;
 import com.ruoyi.backend.entity.domain.DistEquityGrant;
 import com.ruoyi.backend.entity.domain.DistFinanceLedger;
 import com.ruoyi.backend.entity.domain.DistFinanceSettlement;
@@ -17,6 +18,7 @@ import com.ruoyi.backend.entity.domain.DistChargingOrder;
 import com.ruoyi.backend.entity.domain.DistMaintenanceOrder;
 import com.ruoyi.backend.entity.domain.DistRescueOrder;
 import com.ruoyi.backend.entity.dto.FinanceLedgerQueryDTO;
+import com.ruoyi.backend.entity.dto.FinanceLedgerReverseDTO;
 import com.ruoyi.backend.entity.dto.FinanceAuditDTO;
 import com.ruoyi.backend.entity.dto.FinanceSettlementCreateDTO;
 import com.ruoyi.backend.entity.dto.FinanceWithdrawalCreateDTO;
@@ -25,11 +27,13 @@ import com.ruoyi.backend.entity.dto.CommissionBusinessRuleDTO;
 import com.ruoyi.backend.entity.dto.CommissionLevelRateDTO;
 import com.ruoyi.backend.entity.dto.DeliveryRuleConfigDTO;
 import com.ruoyi.backend.entity.vo.FinanceOverviewVO;
+import com.ruoyi.backend.entity.vo.FinanceReconciliationVO;
 import com.ruoyi.backend.entity.vo.DistReportOverviewVO;
 import com.ruoyi.backend.enums.DistUserLevel;
 import com.ruoyi.backend.mapper.DistFinanceLedgerMapper;
 import com.ruoyi.backend.mapper.DistFinanceSettlementMapper;
 import com.ruoyi.backend.mapper.DistFinanceWithdrawalMapper;
+import com.ruoyi.backend.mapper.CarInsurancePolicyMapper;
 import com.ruoyi.backend.service.ICarOrderService;
 import com.ruoyi.backend.service.DistAccessoryOrderService;
 import com.ruoyi.backend.service.IDistChargingOrderService;
@@ -54,6 +58,7 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.dao.DuplicateKeyException;
 
 import java.time.LocalDateTime;
+import java.time.LocalDate;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.util.Collection;
@@ -96,6 +101,7 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
     private final IDistChargingOrderService chargingOrderService;
     private final IDistMaintenanceOrderService maintenanceOrderService;
     private final IDistRescueOrderService rescueOrderService;
+    private final CarInsurancePolicyMapper insurancePolicyMapper;
 
     @Override
     @Transactional(rollbackFor = Exception.class)
@@ -138,6 +144,44 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
     }
 
     @Override
+    public FinanceReconciliationVO getReconciliation(LocalDate beginDate, LocalDate endDate) {
+        LocalDate end = endDate == null ? LocalDate.now() : endDate;
+        LocalDate begin = beginDate == null ? end.withDayOfMonth(1) : beginDate;
+        if (begin.isAfter(end)) {
+            throw new ServiceException("对账开始日期不能晚于结束日期");
+        }
+        syncBusinessLedgers();
+        LocalDateTime beginTime = begin.atStartOfDay();
+        LocalDateTime endTimeExclusive = end.plusDays(1).atStartOfDay();
+        List<DistFinanceLedger> ledgers = ledgerMapper.selectList(new LambdaQueryWrapper<DistFinanceLedger>()
+            .ge(DistFinanceLedger::getOccurredTime, beginTime)
+            .lt(DistFinanceLedger::getOccurredTime, endTimeExclusive));
+        DistReportQueryDTO reportQuery = new DistReportQueryDTO();
+        reportQuery.setBeginDate(begin.toString());
+        reportQuery.setEndDate(end.toString());
+        DistReportOverviewVO report = reportCenterService.getOverview(reportQuery);
+        BigDecimal revenue = nullSafe(report.getNewCarSalesAmount())
+            .add(nullSafe(report.getInsurancePremiumAmount()))
+            .add(nullSafe(report.getAccessorySalesAmount()))
+            .add(nullSafe(report.getChargingRevenue()))
+            .add(nullSafe(report.getAfterSaleRevenue()));
+        FinanceReconciliationVO result = new FinanceReconciliationVO();
+        result.setPeriodLabel(begin + " 至 " + end);
+        result.setBusinessRevenueYuan(revenue.setScale(2, RoundingMode.HALF_UP));
+        result.setLedgerCount((long) ledgers.size());
+        result.setAvailableAmountCents(sumByStatus(ledgers, STATUS_AVAILABLE));
+        result.setSettlingAmountCents(sumByStatus(ledgers, STATUS_SETTLING));
+        result.setSettledAmountCents(sumByStatus(ledgers, STATUS_SETTLED));
+        result.setWithdrawingAmountCents(sumByStatus(ledgers, STATUS_WITHDRAWING));
+        result.setWithdrawnAmountCents(sumByStatus(ledgers, STATUS_WITHDRAWN));
+        result.setReversedAmountCents(sumByStatus(ledgers, "reversed"));
+        result.setReversedLedgerCount(ledgers.stream().filter(item -> "reversed".equals(item.getLedgerStatus())).count());
+        result.setCashExpenseCents(ledgers.stream().filter(item -> !"reversed".equals(item.getLedgerStatus()))
+            .mapToLong(item -> item.getAmountCents() == null ? 0L : item.getAmountCents()).sum());
+        return result;
+    }
+
+    @Override
     public IPage<DistFinanceLedger> listLedger(FinanceLedgerQueryDTO query) {
         syncBusinessLedgers();
         FinanceLedgerQueryDTO safeQuery = query == null ? new FinanceLedgerQueryDTO() : query;
@@ -151,6 +195,28 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
         wrapper.le(safeQuery.getEndTime() != null, DistFinanceLedger::getOccurredTime, safeQuery.getEndTime());
         wrapper.orderByDesc(DistFinanceLedger::getOccurredTime).orderByDesc(DistFinanceLedger::getId);
         return ledgerMapper.selectPage(page, wrapper);
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void reverseLedger(Long id, FinanceLedgerReverseDTO dto) {
+        DistFinanceLedger ledger = ledgerMapper.selectById(id);
+        if (ledger == null) {
+            throw new ServiceException("财务台账不存在");
+        }
+        if (!List.of(STATUS_AVAILABLE, STATUS_SETTLED, STATUS_WITHDRAWN).contains(ledger.getLedgerStatus())) {
+            throw new ServiceException("仅可结算、已结算或已提现台账允许冲正");
+        }
+        if (ledgerMapper.update(null, new LambdaUpdateWrapper<DistFinanceLedger>()
+            .eq(DistFinanceLedger::getId, id)
+            .eq(DistFinanceLedger::getLedgerStatus, ledger.getLedgerStatus())
+            .set(DistFinanceLedger::getLedgerStatus, "reversed")
+            .set(DistFinanceLedger::getReversalReason, dto.getReason().trim())
+            .set(DistFinanceLedger::getReversedBy, SecurityUtils.getUsername())
+            .set(DistFinanceLedger::getReversedTime, LocalDateTime.now())
+            .set(DistFinanceLedger::getUpdateBy, SecurityUtils.getUsername())) != 1) {
+            throw new ServiceException("台账状态已变化，请刷新后重试");
+        }
     }
 
     @Override
@@ -211,6 +277,9 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
         } else {
             throw new ServiceException("当前结算单不支持该操作");
         }
+        if ("pay".equals(action)) {
+            requirePaymentVoucher(dto);
+        }
 
         LambdaUpdateWrapper<DistFinanceSettlement> update = new LambdaUpdateWrapper<DistFinanceSettlement>()
             .eq(DistFinanceSettlement::getId, id)
@@ -224,7 +293,9 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
                 .set(DistFinanceSettlement::getConfirmedTime, operatedTime);
         } else if ("pay".equals(action)) {
             update.set(DistFinanceSettlement::getPaidBy, SecurityUtils.getUsername())
-                .set(DistFinanceSettlement::getPaidTime, operatedTime);
+                .set(DistFinanceSettlement::getPaidTime, operatedTime)
+                .set(DistFinanceSettlement::getPaymentVoucherNo, dto.getPaymentVoucherNo().trim())
+                .set(DistFinanceSettlement::getPaymentChannel, trimToNull(dto.getPaymentChannel()));
         }
         /*
          * 审核请求可能并发到达。只有数据库中的状态仍等于本次读取到的旧状态时才允许迁移，
@@ -296,6 +367,9 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
         } else {
             throw new ServiceException("当前提现申请不支持该操作");
         }
+        if ("pay".equals(action)) {
+            requirePaymentVoucher(dto);
+        }
 
         LambdaUpdateWrapper<DistFinanceWithdrawal> update = new LambdaUpdateWrapper<DistFinanceWithdrawal>()
             .eq(DistFinanceWithdrawal::getId, id)
@@ -309,7 +383,9 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
                 .set(DistFinanceWithdrawal::getAuditTime, operatedTime);
         } else if ("pay".equals(action)) {
             update.set(DistFinanceWithdrawal::getPaidBy, SecurityUtils.getUsername())
-                .set(DistFinanceWithdrawal::getPaidTime, operatedTime);
+                .set(DistFinanceWithdrawal::getPaidTime, operatedTime)
+                .set(DistFinanceWithdrawal::getPaymentVoucherNo, dto.getPaymentVoucherNo().trim())
+                .set(DistFinanceWithdrawal::getPaymentChannel, trimToNull(dto.getPaymentChannel()));
         }
         /* 提现审核同样使用旧状态作为 CAS 条件，保证审核结论与后续台账动作来自同一次成功迁移。 */
         if (withdrawalMapper.update(null, update) != 1) {
@@ -337,13 +413,12 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
                 normalizeIncomeStatus(income.getIncomeStatus()), DateUtils.toLocalDateTime(income.getCreateTime()), income.getAvailableTime());
         }
         // 同一次扫描既要同步交付服务费，也要覆盖服务费为零但已交付、需要参与层级佣金核算的新车订单。
-        List<CarOrder> orders = carOrderService.list(new LambdaQueryWrapper<CarOrder>().and(item -> item
-            .gt(CarOrder::getServiceFee, 0)
-            .or()
-            .isNotNull(CarOrder::getDeliveredTime)));
+        List<CarOrder> orders = carOrderService.list(new LambdaQueryWrapper<CarOrder>()
+            .isNotNull(CarOrder::getDeliveredTime));
         Map<Long, DistUser> orderUserMap = loadUsers(orders.stream().map(CarOrder::getUserId).toList());
         for (CarOrder order : orders) {
-            if (order.getUserId() == null || order.getServiceFee() == null || order.getServiceFee() <= 0) {
+            if (order.getUserId() == null || order.getDeliveredTime() == null
+                || order.getServiceFee() == null || order.getServiceFee() <= 0) {
                 continue;
             }
             DistUser user = orderUserMap.get(order.getUserId());
@@ -456,6 +531,42 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
             yuanToCents(order.getTotalAmount()), order.getFinishTime() == null ? DateUtils.toLocalDateTime(order.getCreateTime()) : order.getFinishTime(), afterSaleRule, commissionUserIndex);
                 }
             }
+        }
+        syncInsuranceCommissions(rules.get("insurance"), commissionUserIndex);
+    }
+
+    /**
+     * 保险保单以“已支付且已生效”为成交条件，不能仅凭录入草稿或报价就生成分佣。
+     * 保单佣金字段是保险公司结算信息，分销链路仍按保险业务规则和实收保费计算，
+     * 以便与新车、配件等业务保持统一的角色分佣口径。
+     */
+    private void syncInsuranceCommissions(CommissionBusinessRuleDTO insuranceRule,
+                                          Map<Long, DistUser> commissionUserIndex) {
+        if (insuranceRule == null) {
+            return;
+        }
+        List<CarInsurancePolicy> policies = insurancePolicyMapper.selectList(new LambdaQueryWrapper<CarInsurancePolicy>()
+            .eq(CarInsurancePolicy::getStatus, "effective")
+            .eq(CarInsurancePolicy::getPayStatus, "1"));
+        if (policies.isEmpty()) {
+            return;
+        }
+        List<Long> orderIds = policies.stream().map(CarInsurancePolicy::getOrderId)
+            .filter(java.util.Objects::nonNull).distinct().toList();
+        if (orderIds.isEmpty()) {
+            return;
+        }
+        Map<Long, CarOrder> orderIndex = carOrderService.list().stream()
+            .filter(order -> orderIds.contains(order.getId()))
+            .collect(Collectors.toMap(CarOrder::getId, Function.identity()));
+        for (CarInsurancePolicy policy : policies) {
+            CarOrder order = orderIndex.get(policy.getOrderId());
+            if (order == null || order.getUserId() == null || policy.getPremiumCents() == null
+                || policy.getPremiumCents() <= 0) {
+                continue;
+            }
+            syncBusinessCommission("insurance", "insurance_policy_commission", policy.getId(), policy.getPolicyNo(),
+                order.getUserId(), policy.getPremiumCents(), policy.getPaidTime(), insuranceRule, commissionUserIndex);
         }
     }
 
@@ -737,6 +848,20 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
 
     private long sumAmount(List<DistFinanceLedger> ledgers) {
         return ledgers.stream().mapToLong(item -> item.getAmountCents() == null ? 0L : item.getAmountCents()).sum();
+    }
+
+    private void requirePaymentVoucher(FinanceAuditDTO dto) {
+        if (StringUtils.isEmpty(trimToNull(dto.getPaymentVoucherNo()))) {
+            throw new ServiceException("登记付款必须填写付款凭证号");
+        }
+    }
+
+    private String trimToNull(String value) {
+        if (StringUtils.isEmpty(value)) {
+            return null;
+        }
+        String trimmed = value.trim();
+        return trimmed.isEmpty() ? null : trimmed;
     }
 
 }

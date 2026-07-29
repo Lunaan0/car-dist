@@ -94,11 +94,16 @@ public class DistRescueServiceServiceImpl extends ServiceImpl<DistRescueServiceM
         if (StringUtils.isEmpty(requiredSkillCodes)) {
             throw new ServiceException("启用的救援服务必须配置必需技能");
         }
+        boolean hasRescueSkill = false;
         for (String rawCode : requiredSkillCodes.split(",")) {
             ServiceTechnicianSkill skill = ServiceTechnicianSkill.fromCode(rawCode);
             if (skill == null || (!"RESCUE".equals(skill.getServiceDomain()) && !"SPECIAL".equals(skill.getServiceDomain()))) {
                 throw new ServiceException("救援服务只能配置有效的救援或专项技能");
             }
+            hasRescueSkill = hasRescueSkill || "RESCUE".equals(skill.getServiceDomain());
+        }
+        if (!hasRescueSkill) {
+            throw new ServiceException("救援服务至少需要配置一项道路救援基础技能，专项能力仅可作为附加条件");
         }
     }
 }

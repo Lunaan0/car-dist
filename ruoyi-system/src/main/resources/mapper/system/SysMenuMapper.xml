@@ -118,6 +118,22 @@
 			 left join sys_role_menu rm on m.menu_id = rm.menu_id
 		where m.status = '0' and rm.role_id = #{roleId}
 	</select>
+
+	<select id="selectMenuPermsByRoleIdIncludingChildren" parameterType="Long" resultType="String">
+		WITH RECURSIVE role_menu_tree AS (
+			select rm.menu_id
+			from sys_role_menu rm
+			where rm.role_id = #{roleId}
+			UNION DISTINCT
+			select child.menu_id
+			from sys_menu child
+				inner join role_menu_tree parent on child.parent_id = parent.menu_id
+		)
+		select distinct m.perms
+		from sys_menu m
+			inner join role_menu_tree rmt on m.menu_id = rmt.menu_id
+		where m.status = '0' and m.perms is not null and m.perms != ''
+	</select>
 	
 	<select id="selectMenuById" parameterType="Long" resultMap="SysMenuResult">
 		<include refid="selectMenuVo"/>
@@ -212,4 +228,4 @@
 	    delete from sys_menu where menu_id = #{menuId}
 	</delete>
 
-</mapper> 
+</mapper>

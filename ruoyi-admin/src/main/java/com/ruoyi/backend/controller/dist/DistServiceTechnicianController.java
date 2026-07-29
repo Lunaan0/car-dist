@@ -5,8 +5,10 @@ import com.ruoyi.backend.entity.domain.DistServiceTechnician;
 import com.ruoyi.backend.entity.dto.ServiceTechnicianAuditDTO;
 import com.ruoyi.backend.entity.dto.ServiceTechnicianAssignDTO;
 import com.ruoyi.backend.entity.dto.ServiceTechnicianStatusDTO;
+import com.ruoyi.backend.entity.dto.ServiceTechnicianProfileUpdateDTO;
 import com.ruoyi.backend.service.IDistServiceTechnicianService;
 import com.ruoyi.backend.service.ServiceTechnicianDispatchService;
+import com.ruoyi.backend.service.ServiceTechnicianCertificateService;
 import com.ruoyi.common.annotation.Log;
 import com.ruoyi.common.core.domain.Result;
 import com.ruoyi.common.enums.BusinessType;
@@ -28,6 +30,7 @@ import org.springframework.web.bind.annotation.PathVariable;
 public class DistServiceTechnicianController {
     private final IDistServiceTechnicianService technicianService;
     private final ServiceTechnicianDispatchService dispatchService;
+    private final ServiceTechnicianCertificateService technicianCertificateService;
 
     @PreAuthorize("@ss.hasPermi('dist:service-technician:list')")
     @GetMapping("/list")
@@ -44,6 +47,13 @@ public class DistServiceTechnicianController {
         return Result.success(technicianService.getManageDetail(id));
     }
 
+    @PreAuthorize("@ss.hasPermi('dist:service-technician:list')")
+    @GetMapping("/{id}/skills/{skillId}/certificate-url")
+    public Result<String> certificateUrl(@PathVariable Long id, @PathVariable Long skillId,
+                                         @RequestParam String objectKey) {
+        return Result.success(technicianCertificateService.getManageCertificateUrl(id, skillId, objectKey));
+    }
+
     @PreAuthorize("@ss.hasPermi('dist:service-technician:audit')")
     @Log(title = "服务技师审核", businessType = BusinessType.UPDATE)
     @PutMapping("/audit")
@@ -54,6 +64,14 @@ public class DistServiceTechnicianController {
     @PutMapping("/service-status")
     public Result<Void> updateServiceStatus(@Valid @RequestBody ServiceTechnicianStatusDTO dto) {
         technicianService.updateServiceStatus(dto.getTechnicianId(), dto.getServiceStatus());
+        return Result.success();
+    }
+
+    @PreAuthorize("@ss.hasPermi('dist:service-technician:edit')")
+    @Log(title = "服务技师基础资料", businessType = BusinessType.UPDATE)
+    @PutMapping("/profile")
+    public Result<Void> updateProfile(@Valid @RequestBody ServiceTechnicianProfileUpdateDTO dto) {
+        technicianService.updateProfile(dto.getTechnicianId(), dto.getServiceArea(), dto.getWorkYears());
         return Result.success();
     }
 

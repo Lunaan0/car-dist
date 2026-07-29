@@ -5,6 +5,7 @@ import io.swagger.v3.oas.annotations.media.Schema;
 import lombok.Data;
 
 import java.util.List;
+import java.util.Map;
 
 @Data
 @Schema(description = "车型配置版本")
@@ -30,6 +31,12 @@ public class CarVariantVo {
 
     @ArraySchema(schema = @Schema(description = "配置亮点", example = "L2 智驾"))
     private List<String> features;
+
+    /**
+     * 版本整车参数，键为固定的参数编码，值为数值。客户端依据参数编码展示单位和中文名称，
+     * 避免把后台录入文本直接拼接到页面。
+     */
+    private Map<String, Object> specifications;
 
     @Schema(description = "是否默认展示", example = "true")
     private Boolean isDefault;
