@@ -5,10 +5,14 @@ export const deleteInsuranceProduct = id => request({ url: `/dist-insurance/prod
 export const listInsurancePolicies = params => request({ url: '/dist-insurance/policy/list', method: 'get', params })
 export const getInsurancePolicy = id => request({ url: `/dist-insurance/policy/${id}`, method: 'get' })
 export const saveInsurancePolicy = data => request({ url: '/dist-insurance/policy', method: 'post', data })
+export const confirmInsurancePayment = id => request({ url: `/dist-insurance/policy/${id}/confirm-payment`, method: 'post' })
+export const getInsuranceDashboard = () => request({ url: '/dist-insurance/dashboard', method: 'get' })
+export const listInsuranceRenewalTasks = params => request({ url: '/dist-insurance/renewal-task/list', method: 'get', params })
+export const listInsuranceClaims = params => request({ url: '/dist-insurance/claim/list', method: 'get', params })
 export const addInsuranceFollowup = data => request({ url: '/dist-insurance/followup', method: 'post', data })
 export const addInsuranceClaim = data => request({ url: '/dist-insurance/claim', method: 'post', data })
 export const addInsuranceMaterial = data => request({ url: '/dist-insurance/material', method: 'post', data })
 export const listInsuranceCoverageItems = params => request({ url: '/dist-insurance/coverage-item/list', method: 'get', params })
 export const saveInsuranceCoverageItem = data => request({ url: '/dist-insurance/coverage-item', method: 'post', data })
 export const deleteInsuranceCoverageItem = id => request({ url: `/dist-insurance/coverage-item/${id}`, method: 'delete' })
-export function uploadInsuranceMaterial (file) { const data = new FormData(); data.append('file', file); return request({ url: '/dist-insurance/material/upload', method: 'post', data, headers: { 'Content-Type': 'multipart/form-data' } }) }
+export function uploadInsuranceMaterial (policyId, file) { const data = new FormData(); data.append('policyId', policyId); data.append('file', file); return request({ url: '/dist-insurance/material/upload', method: 'post', data, headers: { 'Content-Type': 'multipart/form-data' } }) }

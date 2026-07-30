@@ -1,6 +1,7 @@
 package com.ruoyi.common.core.redis;
 
 import java.util.Collection;
+import java.util.Collections;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
@@ -12,6 +13,7 @@ import org.springframework.data.redis.core.BoundSetOperations;
 import org.springframework.data.redis.core.HashOperations;
 import org.springframework.data.redis.core.RedisTemplate;
 import org.springframework.data.redis.core.ValueOperations;
+import org.springframework.data.redis.core.script.DefaultRedisScript;
 import org.springframework.stereotype.Component;
 
 /**
@@ -23,6 +25,9 @@ import org.springframework.stereotype.Component;
 @Component
 public class RedisCache
 {
+    private static final DefaultRedisScript<Long> DELETE_IF_VALUE_MATCHES = new DefaultRedisScript<>(
+        "if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('del', KEYS[1]) else return 0 end", Long.class);
+
     @Autowired
     public RedisTemplate redisTemplate;
 
@@ -48,6 +53,39 @@ public class RedisCache
     public <T> void setCacheObject(final String key, final T value, final Integer timeout, final java.util.concurrent.TimeUnit timeUnit)
     {
         redisTemplate.opsForValue().set(key, value, timeout, timeUnit);
+    }
+
+    /**
+     * 仅当键不存在时写入缓存，并同时设置过期时间。
+     *
+     * <p>该方法对应 Redis 的 SET key value NX EX 原子语义，适用于验证码重发、幂等令牌等场景；
+     * 不允许先查询键是否存在、再写入，否则并发请求会同时穿透判断。</p>
+     *
+     * @param key 缓存键
+     * @param value 缓存值
+     * @param timeout 过期时间
+     * @param timeUnit 时间单位
+     * @return true 表示当前调用成功占位，false 表示键已存在
+     */
+    public <T> boolean setCacheObjectIfAbsent(final String key, final T value, final long timeout,
+                                              final java.util.concurrent.TimeUnit timeUnit)
+    {
+        return Boolean.TRUE.equals(redisTemplate.opsForValue().setIfAbsent(key, value, timeout, timeUnit));
+    }
+
+    /**
+     * 仅当当前值仍等于预期令牌时删除缓存。
+     *
+     * <p>适用于带过期时间的分布式锁：旧请求超时后，不能删除后续请求重新占用的同一个键。</p>
+     *
+     * @param key 缓存键
+     * @param expectedValue 当前调用持有的令牌
+     * @return true 表示删除了当前调用持有的键
+     */
+    public boolean deleteObjectIfValueMatches(final String key, final Object expectedValue)
+    {
+        Long deleted = (Long) redisTemplate.execute(DELETE_IF_VALUE_MATCHES, Collections.singletonList(key), expectedValue);
+        return deleted != null && deleted > 0;
     }
 
     /**

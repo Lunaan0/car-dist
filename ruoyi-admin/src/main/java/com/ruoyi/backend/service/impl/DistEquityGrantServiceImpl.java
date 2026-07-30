@@ -19,7 +19,6 @@ import com.ruoyi.backend.enums.DistUserLevel;
 import com.ruoyi.backend.mapper.DistEquityGrantMapper;
 import com.ruoyi.backend.mapper.DistStoreMapper;
 import com.ruoyi.backend.mapper.DistUserMapper;
-import com.ruoyi.backend.service.DistAccessScopeService;
 import com.ruoyi.backend.service.IDistEquityGrantService;
 import com.ruoyi.common.exception.ServiceException;
 import com.ruoyi.common.utils.PageUtils;
@@ -68,14 +67,13 @@ public class DistEquityGrantServiceImpl extends ServiceImpl<DistEquityGrantMappe
 
     private final DistUserMapper distUserMapper;
     private final DistStoreMapper distStoreMapper;
-    private final DistAccessScopeService distAccessScopeService;
 
     /**
      * 总部分页查询股权期权发放记录，查询前先把库中状态同步到当前自然日对应的状态。
      */
     @Override
     public IPage<DistEquityGrant> listPage(DistEquityGrantPageDTO query) {
-        assertHeadquartersOperator();
+        assertEquityPermission("dist:equity:list");
         syncGrantStatuses();
         Page<DistEquityGrant> page = new Page<>(PageUtils.normalizePageNum(query.getPageNum()),
             PageUtils.normalizePageSize(query.getPageSize(), 10, 100));
@@ -87,7 +85,7 @@ public class DistEquityGrantServiceImpl extends ServiceImpl<DistEquityGrantMappe
      */
     @Override
     public List<DistEquityGrant> listByQuery(DistEquityGrantPageDTO query) {
-        assertHeadquartersOperator();
+        assertEquityPermission("dist:equity:export");
         syncGrantStatuses();
         return list(buildGrantQueryWrapper(query));
     }
@@ -164,7 +162,7 @@ public class DistEquityGrantServiceImpl extends ServiceImpl<DistEquityGrantMappe
      */
     @Override
     public DistEquityGrant getGrantInfo(Long id) {
-        assertHeadquartersOperator();
+        assertEquityPermission("dist:equity:query");
         syncGrantStatuses();
         DistEquityGrant grant = getById(id);
         if (grant == null) {
@@ -178,7 +176,7 @@ public class DistEquityGrantServiceImpl extends ServiceImpl<DistEquityGrantMappe
      */
     @Override
     public DistEquitySummaryVO getSummary() {
-        assertHeadquartersOperator();
+        assertEquityPermission("dist:equity:query");
         syncGrantStatuses();
         List<DistEquityGrant> grants = list(new LambdaQueryWrapper<DistEquityGrant>()
             .select(
@@ -211,7 +209,7 @@ public class DistEquityGrantServiceImpl extends ServiceImpl<DistEquityGrantMappe
      */
     @Override
     public IPage<DistEquityTargetVO> listTargetPage(DistEquityTargetPageDTO query) {
-        assertHeadquartersOperator();
+        assertEquityPermission("dist:equity:query");
         Page<DistUser> page = new Page<>(PageUtils.normalizePageNum(query.getPageNum()),
             PageUtils.normalizePageSize(query.getPageSize(), 10, 100));
         LambdaQueryWrapper<DistUser> wrapper = new LambdaQueryWrapper<>();
@@ -239,7 +237,7 @@ public class DistEquityGrantServiceImpl extends ServiceImpl<DistEquityGrantMappe
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void addGrant(DistEquityGrantSaveDTO dto) {
-        assertHeadquartersOperator();
+        assertEquityPermission("dist:equity:add");
         validateGrantInput(dto, true);
         List<DistUser> targets = loadTargetUsers(dto.getTargetUserIds());
         String batchNo = generateBatchNo();
@@ -268,7 +266,7 @@ public class DistEquityGrantServiceImpl extends ServiceImpl<DistEquityGrantMappe
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void editGrant(DistEquityGrantSaveDTO dto) {
-        assertHeadquartersOperator();
+        assertEquityPermission("dist:equity:edit");
         validateGrantInput(dto, false);
         if (dto.getId() == null) {
             throw new ServiceException("记录ID不能为空");
@@ -280,6 +278,7 @@ public class DistEquityGrantServiceImpl extends ServiceImpl<DistEquityGrantMappe
         if (STATUS_REVOKED.equals(grant.getGrantStatus())) {
             throw new ServiceException("已作废的股权期权记录不能修改");
         }
+        String previousGrantStatus = grant.getGrantStatus();
         String operator = SecurityUtils.getUsername();
         grant.setEquityAmount(normalizeAmount(dto.getEquityAmount()));
         grant.setOptionAmount(normalizeAmount(dto.getOptionAmount()));
@@ -295,15 +294,37 @@ public class DistEquityGrantServiceImpl extends ServiceImpl<DistEquityGrantMappe
         grant.setSupplementaryRemark(trim(dto.getSupplementaryRemark()));
         grant.setRemark(trim(dto.getRemark()));
         grant.setUpdateBy(operator);
-        if (!updateById(grant)) {
-            throw new ServiceException("修改股权期权记录失败");
+        LambdaUpdateWrapper<DistEquityGrant> update = new LambdaUpdateWrapper<DistEquityGrant>()
+            .eq(DistEquityGrant::getId, grant.getId())
+            .eq(DistEquityGrant::getGrantStatus, previousGrantStatus)
+            .set(DistEquityGrant::getEquityAmount, grant.getEquityAmount())
+            .set(DistEquityGrant::getOptionAmount, grant.getOptionAmount())
+            .set(DistEquityGrant::getShareQuantity, grant.getShareQuantity())
+            .set(DistEquityGrant::getEffectiveDate, grant.getEffectiveDate())
+            .set(DistEquityGrant::getLockMonths, grant.getLockMonths())
+            .set(DistEquityGrant::getUnlockDate, grant.getUnlockDate())
+            .set(DistEquityGrant::getPayoutCondition, grant.getPayoutCondition())
+            .set(DistEquityGrant::getOfficialNotice, grant.getOfficialNotice())
+            .set(DistEquityGrant::getGrantStatus, grant.getGrantStatus())
+            .set(DistEquityGrant::getGrantSubject, grant.getGrantSubject())
+            .set(DistEquityGrant::getGrantedBy, grant.getGrantedBy())
+            .set(DistEquityGrant::getSupplementaryRemark, grant.getSupplementaryRemark())
+            .set(DistEquityGrant::getRemark, grant.getRemark())
+            .set(DistEquityGrant::getUpdateBy, operator);
+        if (grant.getUpdateTime() == null) {
+            update.isNull(DistEquityGrant::getUpdateTime);
+        } else {
+            update.eq(DistEquityGrant::getUpdateTime, grant.getUpdateTime());
+        }
+        if (getBaseMapper().update(null, update) != 1) {
+            throw new ServiceException("股权期权记录已被其他操作修改，请刷新后重试");
         }
     }
 
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void revokeGrant(DistEquityGrantRevokeDTO dto) {
-        assertHeadquartersOperator();
+        assertEquityPermission("dist:equity:remove");
         List<Long> ids = dto.getIds().stream().filter(Objects::nonNull).distinct().toList();
         if (ids.isEmpty()) {
             throw new ServiceException("请选择需要作废的记录");
@@ -325,20 +346,16 @@ public class DistEquityGrantServiceImpl extends ServiceImpl<DistEquityGrantMappe
     }
 
     /**
-     * 股权期权属于总部统一核定事项，不能依赖一般数据范围权限。
+     * 股权期权台账由总部统一管理，但功能访问以角色已分配的模块权限为准。
      *
-     * <p>系统管理员以及绑定了总部层级分销用户的账号均可操作；其他账号即使能够读取部分组织数据，
-     * 也不能进入本模块，以避免把区域管理权限误放大为权益发放权限。</p>
+     * <p>不能额外要求账号绑定总部层级分销成员，否则已获授权的总部财务账号会在进入页面后被错误拦截。
+     * 控制器和服务层均执行同一项权限校验，避免通过其他调用路径绕过接口授权。</p>
      */
-    private void assertHeadquartersOperator() {
-        if (SecurityUtils.isAdmin()) {
+    private void assertEquityPermission(String permission) {
+        if (SecurityUtils.hasPermi(permission)) {
             return;
         }
-        DistUser currentUser = distAccessScopeService.getCurrentBoundUser();
-        if (currentUser != null && currentUser.getLevel() == DistUserLevel.ADMIN) {
-            return;
-        }
-        throw new ServiceException("仅总部账号可操作股权期权管理模块");
+        throw new ServiceException("当前账号无股权期权管理权限");
     }
 
     /**

@@ -2,7 +2,6 @@ package com.ruoyi.backend.controller.app.store;
 
 import com.ruoyi.backend.service.AppStoreDashboardService;
 import com.ruoyi.backend.service.AppStoreReminderService;
-import com.ruoyi.backend.service.StoreNotificationService;
 import com.ruoyi.backend.entity.dto.AppStoreMaintenanceReminderQueryDTO;
 import com.ruoyi.backend.entity.dto.AppStoreRenewalReminderQueryDTO;
 import com.ruoyi.common.core.domain.AjaxResult;
@@ -31,7 +30,6 @@ import static com.ruoyi.backend.utils.AppSecurityUtils.getRequiredDistUserId;
 public class AppStoreDashboardController {
 
     private final AppStoreDashboardService storeDashboardService;
-    private final StoreNotificationService storeNotificationService;
     private final AppStoreReminderService storeReminderService;
 
     @Operation(summary = "查询门店工作台", description = "根据当前店长登录态返回其所属门店经营概览、近七日趋势和待办统计。period 支持 today/yesterday/week/month，默认 today。")
@@ -116,21 +114,21 @@ public class AppStoreDashboardController {
         @RequestParam(defaultValue = "20") Integer pageSize,
         @RequestParam(required = false) String category,
         @RequestParam(required = false) String readStatus) {
-        return AjaxResult.success(storeNotificationService.listNotifications(
-            getRequiredDistUserId(), null, pageNum, pageSize, category, readStatus));
+        return AjaxResult.success(storeDashboardService.listNotifications(
+            getRequiredDistUserId(), pageNum, pageSize, category, readStatus));
     }
 
     @Operation(summary = "标记门店通知已读", description = "仅标记当前店长可见的指定通知。")
     @PutMapping("/notifications/{id}/read")
     public AjaxResult markNotificationRead(@PathVariable Long id) {
-        storeNotificationService.markRead(getRequiredDistUserId(), null, id);
+        storeDashboardService.markNotificationRead(getRequiredDistUserId(), id);
         return AjaxResult.success();
     }
 
     @Operation(summary = "全部标记门店通知已读", description = "标记当前店长可见的全部通知。")
     @PutMapping("/notifications/read-all")
     public AjaxResult markAllNotificationsRead() {
-        storeNotificationService.markAllRead(getRequiredDistUserId(), null);
+        storeDashboardService.markAllNotificationsRead(getRequiredDistUserId());
         return AjaxResult.success();
     }
 

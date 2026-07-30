@@ -67,3 +67,18 @@ export function removeChargingPile(ids) {
     method: 'delete'
   })
 }
+
+export function getPileRealtime(pileId) {
+  return request({
+    url: '/dist-admin/charging/pile/' + pileId + '/realtime',
+    method: 'get'
+  })
+}
+
+export function updatePileRealtime(data) {
+  return request({
+    url: '/dist-admin/charging/pile/realtime',
+    method: 'put',
+    data: data
+  })
+}

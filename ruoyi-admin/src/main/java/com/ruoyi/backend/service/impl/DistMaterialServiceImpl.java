@@ -177,6 +177,10 @@ public class DistMaterialServiceImpl extends ServiceImpl<DistMaterialMapper, Dis
         if (!"1".equals(auditDTO.getAuditStatus()) && !"2".equals(auditDTO.getAuditStatus())) {
             throw new ServiceException("审核状态不合法");
         }
+        // 驳回原因是运营修改并重新提交的依据，不能只依赖前端校验，避免直接调用接口时留下无原因的驳回记录。
+        if ("2".equals(auditDTO.getAuditStatus()) && StringUtils.isEmpty(trim(auditDTO.getAuditRemark()))) {
+            throw new ServiceException("驳回原因不能为空");
+        }
         if ("0".equals(material.getStatus()) && "2".equals(auditDTO.getAuditStatus())) {
             throw new ServiceException("已上架素材请先下架，再执行驳回");
         }

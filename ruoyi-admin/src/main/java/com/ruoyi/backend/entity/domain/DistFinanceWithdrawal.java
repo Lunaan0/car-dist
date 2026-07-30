@@ -4,6 +4,7 @@ import com.baomidou.mybatisplus.annotation.IdType;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
 import com.baomidou.mybatisplus.annotation.TableField;
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.ruoyi.common.core.domain.BaseEntity;
 import lombok.Data;
 import lombok.EqualsAndHashCode;
@@ -27,6 +28,7 @@ public class DistFinanceWithdrawal extends BaseEntity {
     private String bankName;
     /** 提现时冻结的银行卡密文，兼容数据库历史列名 bank_card_no。 */
     @TableField("bank_card_no")
+    @JsonIgnore
     private String bankCardCiphertext;
     private String cardHolder;
     private Long applyAmountCents;

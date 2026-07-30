@@ -11,16 +11,21 @@ import com.ruoyi.backend.entity.dto.MaintenanceOrderDTO;
 import com.ruoyi.backend.enums.MaintenanceOrderStatus;
 import com.ruoyi.backend.enums.ServiceTechnicianSkill;
 import com.ruoyi.backend.mapper.DistMaintenanceOrderMapper;
-import com.ruoyi.backend.service.DistMaintenanceOrderItemService;
+import com.ruoyi.backend.mapper.DistMaintenanceOrderItemMapper;
 import com.ruoyi.backend.service.IDistMaintenanceOrderService;
 import com.ruoyi.backend.service.IDistMaintenanceServiceService;
 import com.ruoyi.common.exception.ServiceException;
 import com.ruoyi.common.utils.StringUtils;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
+import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
+import java.time.LocalDateTime;
+import java.time.LocalTime;
+import java.time.format.DateTimeFormatter;
+import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -43,13 +48,17 @@ public class DistMaintenanceOrderServiceImpl extends ServiceImpl<DistMaintenance
     private static final String DEL_FLAG_NORMAL = "0";
 
     private final IDistMaintenanceServiceService distMaintenanceServiceService;
-    private final DistMaintenanceOrderItemService distMaintenanceOrderItemService;
+    private final DistMaintenanceOrderItemMapper distMaintenanceOrderItemMapper;
 
     @Override
     @Transactional(rollbackFor = Exception.class)
     public DistMaintenanceOrder createAppOrder(Long distUserId, String contactName, String contactPhone, MaintenanceOrderDTO dto) {
         if (distUserId == null) {
             throw new ServiceException("当前登录状态已失效，请重新登录");
+        }
+        if (countCompletedUnpaidByUserId(distUserId) > 0) {
+            // 服务完成后形成确定应付款，未结清前禁止再次预约，避免同一用户累积欠款。
+            throw new ServiceException("存在未支付的维保订单，请先完成支付后再预约");
         }
         if (dto == null || dto.getServiceIds() == null || dto.getServiceIds().isEmpty()) {
             throw new ServiceException("请至少选择一个维保服务项");
@@ -117,13 +126,16 @@ public class DistMaintenanceOrderServiceImpl extends ServiceImpl<DistMaintenance
             .setTotalAmount(totalAmount)
             .setOrderStatus(MaintenanceOrderStatus.WAITING.getCode())
             .setPayStatus("0")
+            // 评价更新使用 reviewed=0 作为并发条件；显式赋值避免依赖不同环境的数据库默认值。
+            .setReviewed("0")
+            .setReviewDeleted("0")
             .setDelFlag(DEL_FLAG_NORMAL);
         if (!save(order)) {
             throw new ServiceException("提交上门维保预约失败");
         }
 
         items.forEach(item -> item.setOrderId(order.getId()));
-        if (!items.isEmpty() && !distMaintenanceOrderItemService.saveBatch(items)) {
+        if (!items.isEmpty() && !items.stream().allMatch(item -> distMaintenanceOrderItemMapper.insert(item) == 1)) {
             throw new ServiceException("保存维保服务项明细失败");
         }
         return order;
@@ -134,6 +146,7 @@ public class DistMaintenanceOrderServiceImpl extends ServiceImpl<DistMaintenance
         if (distUserId == null) {
             throw new ServiceException("当前登录状态已失效，请重新登录");
         }
+        refreshDueOrderStatuses();
         return list(new LambdaQueryWrapper<DistMaintenanceOrder>()
             .eq(DistMaintenanceOrder::getUserId, distUserId)
             .eq(DistMaintenanceOrder::getDelFlag, DEL_FLAG_NORMAL)
@@ -145,6 +158,7 @@ public class DistMaintenanceOrderServiceImpl extends ServiceImpl<DistMaintenance
         if (distUserId == null) {
             throw new ServiceException("当前登录状态已失效，请重新登录");
         }
+        refreshDueOrderStatuses();
         DistMaintenanceOrder order = getOne(new LambdaQueryWrapper<DistMaintenanceOrder>()
             .eq(DistMaintenanceOrder::getId, orderId)
             .eq(DistMaintenanceOrder::getUserId, distUserId)
@@ -154,6 +168,13 @@ public class DistMaintenanceOrderServiceImpl extends ServiceImpl<DistMaintenance
             throw new ServiceException("维保订单不存在");
         }
         return order;
+    }
+
+    @Override
+    public List<DistMaintenanceOrderItem> listOrderItems(Long orderId) {
+        return distMaintenanceOrderItemMapper.selectList(new LambdaQueryWrapper<DistMaintenanceOrderItem>()
+            .eq(DistMaintenanceOrderItem::getOrderId, orderId)
+            .orderByAsc(DistMaintenanceOrderItem::getId));
     }
 
     @Override
@@ -176,8 +197,27 @@ public class DistMaintenanceOrderServiceImpl extends ServiceImpl<DistMaintenance
 
     @Override
     public void startByTechnician(Long orderId, Long technicianId) {
+        DistMaintenanceOrder order = requireOrder(orderId);
+        LocalDateTime appointmentStart = parseAppointmentStart(order);
+        if (appointmentStart != null && appointmentStart.isAfter(LocalDateTime.now())) {
+            // “服务中”以预约开始时间为下限，避免技师接单后提前把尚未到时的预约推进。
+            throw new ServiceException("未到预约服务时间，暂不能开始服务");
+        }
         transitionForTechnician(orderId, technicianId, MaintenanceOrderStatus.ACCEPTED,
             MaintenanceOrderStatus.SERVICING, "当前维保订单无法开始服务");
+    }
+
+    @Override
+    public void completeByTechnician(Long orderId, Long technicianId) {
+        // 完工确认只能由实际承接该订单的技师发起，且仅服务中订单可以完成，避免跨订单或跳过服务过程直接结单。
+        if (!update(new LambdaUpdateWrapper<DistMaintenanceOrder>()
+            .eq(DistMaintenanceOrder::getId, orderId)
+            .eq(DistMaintenanceOrder::getTechnicianId, technicianId)
+            .eq(DistMaintenanceOrder::getOrderStatus, MaintenanceOrderStatus.SERVICING.getCode())
+            .set(DistMaintenanceOrder::getOrderStatus, MaintenanceOrderStatus.COMPLETED.getCode())
+            .set(DistMaintenanceOrder::getFinishTime, LocalDateTime.now()))) {
+            throw new ServiceException("当前维保订单无法确认完成");
+        }
     }
 
     @Override
@@ -198,8 +238,44 @@ public class DistMaintenanceOrderServiceImpl extends ServiceImpl<DistMaintenance
 
     @Override
     public void cancelAppOrder(Long distUserId, Long orderId, String reason) {
+        // Controller 的 DTO 校验只能覆盖 HTTP 入口；服务层仍需兜底，避免内部调用绕过校验后写入无效取消原因。
+        if (StringUtils.isBlank(reason)) {
+            throw new ServiceException("取消原因不能为空");
+        }
         DistMaintenanceOrder order = getAppOrderDetail(distUserId, orderId);
-        cancelOrder(order, reason, false);
+        cancelOrder(order, reason.trim(), false);
+    }
+
+    @Override
+    @Scheduled(fixedDelay = 60000)
+    public void refreshDueOrderStatuses() {
+        LocalDateTime now = LocalDateTime.now();
+        List<DistMaintenanceOrder> acceptedOrders = list(new LambdaQueryWrapper<DistMaintenanceOrder>()
+            .eq(DistMaintenanceOrder::getOrderStatus, MaintenanceOrderStatus.ACCEPTED.getCode())
+            .eq(DistMaintenanceOrder::getDelFlag, DEL_FLAG_NORMAL)
+            .le(DistMaintenanceOrder::getAppointmentDate, now.toLocalDate()));
+        for (DistMaintenanceOrder order : acceptedOrders) {
+            LocalDateTime appointmentStart = parseAppointmentStart(order);
+            if (appointmentStart != null && !appointmentStart.isAfter(now)) {
+                // 条件更新确保技师手动开工与定时推进并发时不会重复改变状态。
+                update(new LambdaUpdateWrapper<DistMaintenanceOrder>()
+                    .eq(DistMaintenanceOrder::getId, order.getId())
+                    .eq(DistMaintenanceOrder::getOrderStatus, MaintenanceOrderStatus.ACCEPTED.getCode())
+                    .set(DistMaintenanceOrder::getOrderStatus, MaintenanceOrderStatus.SERVICING.getCode()));
+            }
+        }
+    }
+
+    @Override
+    public long countCompletedUnpaidByUserId(Long userId) {
+        if (userId == null) {
+            return 0;
+        }
+        return count(new LambdaQueryWrapper<DistMaintenanceOrder>()
+            .eq(DistMaintenanceOrder::getUserId, userId)
+            .eq(DistMaintenanceOrder::getOrderStatus, MaintenanceOrderStatus.COMPLETED.getCode())
+            .eq(DistMaintenanceOrder::getPayStatus, "0")
+            .eq(DistMaintenanceOrder::getDelFlag, DEL_FLAG_NORMAL));
     }
 
     @Override
@@ -244,8 +320,10 @@ public class DistMaintenanceOrderServiceImpl extends ServiceImpl<DistMaintenance
 
     private void cancelOrder(DistMaintenanceOrder order, String reason, boolean allowServicing) {
         MaintenanceOrderStatus current = MaintenanceOrderStatus.fromCode(order.getOrderStatus());
-        boolean cancellable = current == MaintenanceOrderStatus.WAITING || current == MaintenanceOrderStatus.ACCEPTED
-            || (allowServicing && current == MaintenanceOrderStatus.SERVICING);
+        boolean cancellable = allowServicing
+            ? current == MaintenanceOrderStatus.WAITING || current == MaintenanceOrderStatus.ACCEPTED
+                || current == MaintenanceOrderStatus.SERVICING
+            : current == MaintenanceOrderStatus.WAITING;
         if (!cancellable) {
             throw new ServiceException("当前维保订单无法取消");
         }
@@ -264,6 +342,27 @@ public class DistMaintenanceOrderServiceImpl extends ServiceImpl<DistMaintenance
             throw new ServiceException("维保订单不存在");
         }
         return order;
+    }
+
+    /**
+     * 历史预约时段可兼容“09:00-11:00”，状态机只使用首个时间作为开始边界。
+     */
+    private LocalDateTime parseAppointmentStart(DistMaintenanceOrder order) {
+        if (order.getAppointmentDate() == null || StringUtils.isBlank(order.getAppointmentTime())) {
+            return null;
+        }
+        String timeText = order.getAppointmentTime().trim();
+        int separator = timeText.indexOf('-');
+        if (separator > 0) {
+            timeText = timeText.substring(0, separator).trim();
+        }
+        try {
+            return LocalDateTime.of(order.getAppointmentDate(),
+                LocalTime.parse(timeText, DateTimeFormatter.ofPattern("HH:mm")));
+        } catch (DateTimeParseException exception) {
+            // 异常历史时段不得被自动误推进，仍由技师手动开始服务。
+            return null;
+        }
     }
 
     /** 使用全局唯一的 Snowflake ID，避免“查询最大序号再加一”的并发碰撞。 */

@@ -4,6 +4,10 @@ export function listFinanceCases(query) {
   return request({ url: '/dist-finance/case/list', method: 'get', params: query })
 }
 
+export function getFinanceCaseOverview() {
+  return request({ url: '/dist-finance/case/overview', method: 'get' })
+}
+
 export function getFinanceCase(id) {
   return request({ url: `/dist-finance/case/${id}`, method: 'get' })
 }

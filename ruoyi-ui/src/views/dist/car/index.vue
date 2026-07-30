@@ -271,6 +271,12 @@
             </el-form-item>
           </el-col>
           <el-col :span="24">
+            <el-form-item label="整车参数(JSON)">
+              <el-input v-model.trim="variantForm.specificationsJson" type="textarea" :rows="4" maxlength="2000" show-word-limit placeholder='仅填写数值字段，例如：{"lengthMm":4800,"widthMm":1900,"heightMm":1650,"wheelbaseMm":2900,"maxPowerKw":230}' />
+              <div class="el-form-item__tip">支持：长/宽/高/轴距(mm)、整备质量(kg)、最大功率(kW)、最大扭矩(N·m)、电池容量(kWh)、快充时间(min)、0-100km/h(s)、综合油耗(L/100km)。</div>
+            </el-form-item>
+          </el-col>
+          <el-col :span="24">
             <el-form-item label="质保范围" prop="warrantyScope">
               <el-input v-model.trim="variantForm.warrantyScope" type="textarea" :rows="3" maxlength="1000" show-word-limit placeholder="质保年限大于 0 时必填，例如：三电系统、驱动总成及整车核心部件" />
             </el-form-item>
@@ -495,6 +501,7 @@ export default {
         warrantyScope: '',
         isDefault: false,
         featuresText: '',
+        specificationsJson: '',
         remark: ''
       }
     },
@@ -750,6 +757,7 @@ export default {
         warrantyScope: row.warrantyScope || '',
         isDefault: row.isDefault,
         featuresText: this.featuresToLines(row.features),
+        specificationsJson: row.specificationsJson || '',
         remark: row.remark || ''
       }
       this.variantFormOpen = true
@@ -776,6 +784,7 @@ export default {
           warrantyScope: this.variantForm.warrantyScope,
           isDefault: this.variantForm.isDefault,
           features: JSON.stringify(this.featuresToArray(this.variantForm.featuresText)),
+          specificationsJson: this.variantForm.specificationsJson,
           remark: this.variantForm.remark
         }
         const request = payload.id ? updateCarVariant(payload) : addCarVariant(payload)

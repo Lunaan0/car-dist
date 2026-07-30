@@ -6,6 +6,7 @@ import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
 import com.ruoyi.backend.entity.domain.DistWechatAdSlot;
 import com.ruoyi.backend.entity.dto.DistWechatAdSlotSaveDTO;
+import com.ruoyi.backend.entity.dto.AppWechatAdRuntimeReportDTO;
 import com.ruoyi.backend.entity.vo.AppWechatAdSlotVO;
 import com.ruoyi.backend.entity.vo.DistWechatAdSlotVO;
 import com.ruoyi.backend.mapper.DistWechatAdSlotMapper;
@@ -17,6 +18,9 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 
+import java.time.LocalDateTime;
+import java.util.Map;
+
 /** 微信小程序流量主广告位服务实现。 */
 @Service
 @RequiredArgsConstructor
@@ -26,6 +30,9 @@ public class DistWechatAdSlotServiceImpl extends ServiceImpl<DistWechatAdSlotMap
     private static final String COMPONENT_AD = "ad";
     private static final String COMPONENT_AD_CUSTOM = "ad-custom";
     private static final String STATUS_ENABLED = "0";
+    private static final String HOME_BANNER = "HOME_BANNER";
+    private static final Map<String, String> BUILT_IN_SLOT_PAGES = Map.of(HOME_BANNER, "owner_home");
+    private static final String WECHAT_UNIT_ID_PATTERN = "adunit-[0-9a-fA-F]{16}";
 
     @Override
     public IPage<DistWechatAdSlotVO> listPage(Integer pageNum, Integer pageSize, String slotCode, String status) {
@@ -61,6 +68,10 @@ public class DistWechatAdSlotServiceImpl extends ServiceImpl<DistWechatAdSlotMap
             throw new ServiceException("编辑广告位时广告位ID不能为空");
         }
         DistWechatAdSlot slot = requireSlot(saveDTO.getId());
+        if (!slot.getSlotCode().equals(normalizeSlotCode(saveDTO.getSlotCode()))) {
+            // 客户端可以绕过管理界面构造请求，不能通过改名把内置广告位变成可删除的普通记录。
+            throw new ServiceException("广告位代码创建后不能修改");
+        }
         fillSlot(slot, saveDTO, false);
         try {
             updateById(slot);
@@ -73,6 +84,13 @@ public class DistWechatAdSlotServiceImpl extends ServiceImpl<DistWechatAdSlotMap
     public void removeSlots(Long[] ids) {
         if (ids == null || ids.length == 0) {
             throw new ServiceException("请选择需要删除的广告位");
+        }
+        for (Long id : ids) {
+            DistWechatAdSlot slot = requireSlot(id);
+            if (BUILT_IN_SLOT_PAGES.containsKey(slot.getSlotCode())) {
+                // 内置广告位承担固定页面协议，删除会让客户端在下一次刷新后永久丢失配置。
+                throw new ServiceException("内置广告位不能删除，请通过停用功能停止投放");
+            }
         }
         removeByIds(java.util.List.of(ids));
     }
@@ -98,6 +116,24 @@ public class DistWechatAdSlotServiceImpl extends ServiceImpl<DistWechatAdSlotMap
         return view;
     }
 
+    @Override
+    public void reportRuntimeStatus(String slotCode, AppWechatAdRuntimeReportDTO reportDTO) {
+        DistWechatAdSlot slot = getOne(new LambdaQueryWrapper<DistWechatAdSlot>()
+            .eq(DistWechatAdSlot::getSlotCode, normalizeSlotCode(slotCode))
+            .eq(DistWechatAdSlot::getStatus, STATUS_ENABLED)
+            .last("limit 1"));
+        if (slot == null) {
+            // 停用、删除或过期配置上报不应把广告位重新暴露给客户端，也不制造错误记录。
+            return;
+        }
+        boolean loaded = "LOAD".equals(reportDTO.getRuntimeStatus());
+        slot.setLastRuntimeStatus(reportDTO.getRuntimeStatus());
+        slot.setLastErrorCode(loaded ? null : StringUtils.trim(reportDTO.getErrorCode()));
+        slot.setLastErrorMessage(loaded ? null : StringUtils.trim(reportDTO.getErrorMessage()));
+        slot.setLastRuntimeTime(LocalDateTime.now());
+        updateById(slot);
+    }
+
     private void fillSlot(DistWechatAdSlot slot, DistWechatAdSlotSaveDTO saveDTO, boolean creating) {
         String componentType = normalizeComponentType(saveDTO.getComponentType());
         String status = StringUtils.trim(saveDTO.getStatus());
@@ -105,6 +141,7 @@ public class DistWechatAdSlotServiceImpl extends ServiceImpl<DistWechatAdSlotMap
         String unitId = StringUtils.trim(saveDTO.getUnitId());
         validateUnitId(unitId, status);
         String adType = normalizeAdType(componentType, saveDTO.getAdType());
+        validateBuiltInSlotPage(saveDTO.getSlotCode(), saveDTO.getPageCode());
         slot.setSlotCode(normalizeSlotCode(saveDTO.getSlotCode()));
         slot.setSlotName(StringUtils.trim(saveDTO.getSlotName()));
         slot.setPageCode(StringUtils.trim(saveDTO.getPageCode()));
@@ -160,8 +197,15 @@ public class DistWechatAdSlotServiceImpl extends ServiceImpl<DistWechatAdSlotMap
     private void validateUnitId(String unitId, String status) {
         // 初始化脚本会写入停用的“待配置”占位值，只有启用时才要求真实广告单元格式，
         // 这样既能安全发布表结构，又能阻止占位值或其他小程序的非广告位字符串进入运行态接口。
-        if (STATUS_ENABLED.equals(status) && !unitId.startsWith("adunit-")) {
+        if (STATUS_ENABLED.equals(status) && !unitId.matches(WECHAT_UNIT_ID_PATTERN)) {
             throw new ServiceException("启用广告位前请填写当前小程序的真实微信广告单元ID");
+        }
+    }
+
+    private void validateBuiltInSlotPage(String slotCode, String pageCode) {
+        String expectedPageCode = BUILT_IN_SLOT_PAGES.get(normalizeSlotCode(slotCode));
+        if (expectedPageCode != null && !expectedPageCode.equals(StringUtils.trim(pageCode))) {
+            throw new ServiceException("内置广告位" + slotCode + "必须绑定页面" + expectedPageCode);
         }
     }
 

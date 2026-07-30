@@ -519,7 +519,7 @@ export default {
     },
     syncTreeCheckedKeys() {
       if (this.$refs.menuTree) {
-        this.$refs.menuTree.setCheckedKeys(this.form.menuIds || [])
+        this.$refs.menuTree.setCheckedKeys(this.getMenuIdsWithAllOperations(this.form.menuIds || []))
       }
       if (this.$refs.scopeTree) {
         this.$refs.scopeTree.setCheckedKeys(this.form.scopeUserIds || [])
@@ -576,12 +576,35 @@ export default {
       const halfCheckedKeys = tree.getHalfCheckedKeys()
       return Array.from(new Set([].concat(checkedKeys, halfCheckedKeys)))
     },
+    getMenuIdsWithAllOperations(menuIds) {
+      const checkedIds = new Set(menuIds || [])
+      const collectChildren = nodes => {
+        const currentNodes = nodes || []
+        currentNodes.forEach(node => {
+          if (checkedIds.has(node.id)) {
+            // 角色只要被授予某个菜单，就应同时拥有该菜单下全部操作权限；操作按钮在菜单树中
+            // 也是子节点。这里统一补齐所有后代节点，避免受“菜单父子联动”配置影响而漏传按钮权限。
+            const collectDescendants = children => {
+              const currentChildren = children || []
+              currentChildren.forEach(child => {
+                checkedIds.add(child.id)
+                collectDescendants(child.children)
+              })
+            }
+            collectDescendants(node.children)
+          }
+          collectChildren(node.children)
+        })
+      }
+      collectChildren(this.menuTreeData)
+      return Array.from(checkedIds)
+    },
     buildSubmitData() {
       const data = {
         ...this.form,
         applicableLevels: this.form.applicableLevels || [],
         applicableRoleTypes: this.form.applicableRoleTypes || [],
-        menuIds: this.getTreeCheckedKeys('menuTree'),
+        menuIds: this.getMenuIdsWithAllOperations(this.getTreeCheckedKeys('menuTree')),
         scopeUserIds: this.form.dataScope === 'custom_org' ? this.getTreeCheckedKeys('scopeTree') : [],
         scopeRegions: this.form.dataScope === 'custom_region'
           ? (this.form.scopeRegions || [])

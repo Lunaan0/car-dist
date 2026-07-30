@@ -2,8 +2,6 @@ package com.ruoyi.backend.service;
 
 import com.ruoyi.backend.entity.vo.SalesmanNotificationPageVO;
 import com.ruoyi.backend.entity.vo.SalesmanNotificationVO;
-import com.ruoyi.backend.entity.domain.DistUser;
-import com.ruoyi.backend.enums.DistUserRoleType;
 import com.ruoyi.backend.mapper.SalesmanNotificationMapper;
 import com.ruoyi.common.exception.ServiceException;
 import com.ruoyi.common.utils.PageUtils;
@@ -20,11 +18,11 @@ import java.util.List;
 public class SalesmanNotificationService {
 
     private final SalesmanNotificationMapper mapper;
-    private final IDistUserService distUserService;
+    private final SalesmanStoreAccessService salesmanStoreAccessService;
 
     public SalesmanNotificationPageVO listNotifications(Long userId, Integer pageNum, Integer pageSize,
                                                          String readStatus) {
-        requireActiveSalesman(userId);
+        salesmanStoreAccessService.requireActiveSalesmanStore(userId);
         int current = PageUtils.normalizePageNum(pageNum);
         int size = PageUtils.normalizePageSize(pageSize, 20, 100);
         String normalizedStatus = normalizeReadStatus(readStatus);
@@ -44,7 +42,7 @@ public class SalesmanNotificationService {
 
     @Transactional(rollbackFor = Exception.class)
     public void markRead(Long userId, Long notificationId) {
-        requireActiveSalesman(userId);
+        salesmanStoreAccessService.requireActiveSalesmanStore(userId);
         if (notificationId == null || mapper.countOwnedNotification(userId, notificationId) == 0) {
             throw new ServiceException("通知不存在或无权访问");
         }
@@ -53,7 +51,7 @@ public class SalesmanNotificationService {
 
     @Transactional(rollbackFor = Exception.class)
     public void markAllRead(Long userId) {
-        requireActiveSalesman(userId);
+        salesmanStoreAccessService.requireActiveSalesmanStore(userId);
         mapper.markAllRead(userId);
     }
 
@@ -67,10 +65,4 @@ public class SalesmanNotificationService {
         throw new ServiceException("通知状态只支持 all、unread 或 read");
     }
 
-    private void requireActiveSalesman(Long userId) {
-        DistUser user = distUserService.getById(userId);
-        if (user == null || user.getRoleType() != DistUserRoleType.SALESMAN || Boolean.TRUE.equals(user.getStatus())) {
-            throw new ServiceException("当前用户不是启用状态的业务员");
-        }
-    }
 }

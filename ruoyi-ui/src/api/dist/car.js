@@ -30,6 +30,14 @@ export function listCarModels(query) {
   })
 }
 
+export function listCarModelBrands(query) {
+  return request({
+    url: '/dist-admin/car-model/brands',
+    method: 'get',
+    params: query
+  })
+}
+
 export function getCarModel(id) {
   return request({
     url: '/dist-admin/car-model/' + id,

@@ -133,6 +133,20 @@
               />
             </template>
           </el-table-column>
+          <el-table-column label="下单业务员奖励" min-width="160" align="center">
+            <template slot-scope="{ row }">
+              <el-input-number
+                v-if="row.businessType === 'new_car'"
+                v-model="row.salesmanOrderRewardYuan"
+                :min="0"
+                :precision="2"
+                :step="100"
+                controls-position="right"
+                class="ratio-input"
+              />
+              <span v-else>-</span>
+            </template>
+          </el-table-column>
           <el-table-column label="合计" width="110" align="center">
             <template slot-scope="{ row }">
               <span :class="['ratio-total', { danger: calcBusinessTotal(row) > 100 }]">
@@ -163,24 +177,35 @@ const buildBusinessRules = () => ([
     businessType: 'new_car',
     businessName: '新车',
     enabled: true,
+    salesmanOrderRewardYuan: 0,
     levelRates: { headquartersRate: 0, provinceRate: 0, cityRate: 0, districtRate: 0, storeRate: 0, salesmanRate: 0 }
   },
   {
     businessType: 'accessory',
     businessName: '配件',
     enabled: true,
+    salesmanOrderRewardYuan: 0,
     levelRates: { headquartersRate: 0, provinceRate: 0, cityRate: 0, districtRate: 0, storeRate: 0, salesmanRate: 0 }
   },
   {
     businessType: 'charging',
     businessName: '充电',
     enabled: true,
+    salesmanOrderRewardYuan: 0,
     levelRates: { headquartersRate: 0, provinceRate: 0, cityRate: 0, districtRate: 0, storeRate: 0, salesmanRate: 0 }
   },
   {
     businessType: 'after_sale',
     businessName: '售后',
     enabled: true,
+    salesmanOrderRewardYuan: 0,
+    levelRates: { headquartersRate: 0, provinceRate: 0, cityRate: 0, districtRate: 0, storeRate: 0, salesmanRate: 0 }
+  },
+  {
+    businessType: 'insurance',
+    businessName: '保险',
+    enabled: false,
+    salesmanOrderRewardYuan: 0,
     levelRates: { headquartersRate: 0, provinceRate: 0, cityRate: 0, districtRate: 0, storeRate: 0, salesmanRate: 0 }
   }
 ])
@@ -266,6 +291,7 @@ export default {
           businessType: item.businessType,
           businessName: current.businessName || item.businessName,
           enabled: current.enabled !== undefined ? current.enabled : item.enabled,
+          salesmanOrderRewardYuan: this.fenToYuanNumber(current.salesmanOrderRewardCents, item.salesmanOrderRewardYuan),
           levelRates: Object.assign({}, item.levelRates, current.levelRates || {})
         }
       })
@@ -319,6 +345,7 @@ export default {
           businessType: item.businessType,
           businessName: item.businessName,
           enabled: item.enabled,
+          salesmanOrderRewardCents: item.businessType === 'new_car' ? this.yuanToFen(item.salesmanOrderRewardYuan) : 0,
           levelRates: Object.assign({}, item.levelRates)
         }))
       }

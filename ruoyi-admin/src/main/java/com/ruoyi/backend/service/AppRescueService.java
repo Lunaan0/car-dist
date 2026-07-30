@@ -3,6 +3,7 @@ package com.ruoyi.backend.service;
 import com.ruoyi.backend.entity.domain.DistRescueOrder;
 import com.ruoyi.backend.entity.domain.DistRescueOrderProgress;
 import com.ruoyi.backend.entity.domain.DistRescueService;
+import com.ruoyi.backend.entity.domain.DistServiceTechnician;
 import com.ruoyi.backend.entity.domain.DistUser;
 import com.ruoyi.backend.entity.dto.RescueOrderCreateDTO;
 import com.ruoyi.backend.entity.vo.AppRescueVO;
@@ -29,7 +30,7 @@ public class AppRescueService {
     private final IDistUserService distUserService;
     private final IDistRescueServiceService distRescueServiceService;
     private final IDistRescueOrderService distRescueOrderService;
-    private final DistRescueOrderProgressService distRescueOrderProgressService;
+    private final IDistServiceTechnicianService distServiceTechnicianService;
 
     public List<AppRescueVO.ServiceItemVO> listServices() {
         return distRescueServiceService.listAll(null, "0").stream()
@@ -62,7 +63,7 @@ public class AppRescueService {
     public AppRescueVO.OrderDetailVO getOrderDetail(Long distUserId, Long orderId) {
         distUserService.getRequiredAppUser(distUserId);
         DistRescueOrder order = distRescueOrderService.getAppOrderDetail(distUserId, orderId);
-        List<DistRescueOrderProgress> progressList = distRescueOrderProgressService.listByOrderId(order.getId());
+        List<DistRescueOrderProgress> progressList = distRescueOrderService.listOrderProgress(order.getId());
         return buildOrderDetail(order, progressList);
     }
 
@@ -126,6 +127,8 @@ public class AppRescueService {
             .contactName(order.getContactName())
             .contactPhone(order.getContactPhone())
             .technicianId(order.getTechnicianId())
+            .technician(order.getTechnicianId() == null || "0".equals(order.getOrderStatus()) ? null
+                : buildTechnician(distServiceTechnicianService.getById(order.getTechnicianId())))
             .distance(order.getDistance())
             .estimatedArrivalMin(order.getEstimatedArrivalMin())
             .totalAmount(order.getTotalAmount())
@@ -136,6 +139,21 @@ public class AppRescueService {
             .progressList(progressList.stream().map(this::buildProgressItem).collect(Collectors.toList()))
             .reviewed("1".equals(order.getReviewed()))
             .review(buildReview(order))
+            .build();
+    }
+
+    private AppRescueVO.TechnicianVO buildTechnician(DistServiceTechnician technician) {
+        if (technician == null) {
+            return null;
+        }
+        return AppRescueVO.TechnicianVO.builder()
+            .id(technician.getId())
+            .name(technician.getName())
+            .avatar(technician.getAvatar())
+            .phone(technician.getPhone())
+            .workYears(technician.getWorkYears())
+            .rating(technician.getRating())
+            .serviceCount(technician.getServiceCount())
             .build();
     }
 

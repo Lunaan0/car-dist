@@ -3,6 +3,7 @@ package com.ruoyi.backend.service;
 import com.ruoyi.backend.entity.domain.DistMaintenanceOrder;
 import com.ruoyi.backend.entity.domain.DistMaintenanceOrderItem;
 import com.ruoyi.backend.entity.domain.DistMaintenanceService;
+import com.ruoyi.backend.entity.domain.DistServiceTechnician;
 import com.ruoyi.backend.entity.domain.DistUser;
 import com.ruoyi.backend.entity.dto.MaintenanceOrderDTO;
 import com.ruoyi.backend.entity.vo.AppMaintenanceVO;
@@ -29,7 +30,7 @@ public class AppMaintenanceService {
     private final IDistUserService distUserService;
     private final IDistMaintenanceServiceService distMaintenanceServiceService;
     private final IDistMaintenanceOrderService distMaintenanceOrderService;
-    private final DistMaintenanceOrderItemService distMaintenanceOrderItemService;
+    private final IDistServiceTechnicianService distServiceTechnicianService;
 
     public List<AppMaintenanceVO.ServiceItemVO> listServices() {
         return distMaintenanceServiceService.listEnabledServices().stream()
@@ -58,13 +59,30 @@ public class AppMaintenanceService {
     public AppMaintenanceVO.OrderDetailVO getOrderDetail(Long distUserId, Long orderId) {
         distUserService.getRequiredAppUser(distUserId);
         DistMaintenanceOrder order = distMaintenanceOrderService.getAppOrderDetail(distUserId, orderId);
-        List<DistMaintenanceOrderItem> items = distMaintenanceOrderItemService.listByOrderId(order.getId());
+        List<DistMaintenanceOrderItem> items = distMaintenanceOrderService.listOrderItems(order.getId());
         return buildOrderDetail(order, items);
     }
 
     public void cancelOrder(Long distUserId, Long orderId, String reason) {
         distUserService.getRequiredAppUser(distUserId);
         distMaintenanceOrderService.cancelAppOrder(distUserId, orderId, reason);
+    }
+
+    public AppMaintenanceVO.AppointmentEligibilityVO getAppointmentEligibility(Long distUserId) {
+        distUserService.getRequiredAppUser(distUserId);
+        long unpaidOrderCount = distMaintenanceOrderService.countCompletedUnpaidByUserId(distUserId);
+        return AppMaintenanceVO.AppointmentEligibilityVO.builder()
+            .eligible(unpaidOrderCount == 0)
+            .unpaidOrderCount(unpaidOrderCount)
+            .build();
+    }
+
+    public AppMaintenanceVO.TechnicianVO getOrderTechnician(Long distUserId, Long orderId) {
+        DistMaintenanceOrder order = distMaintenanceOrderService.getAppOrderDetail(distUserId, orderId);
+        if (order.getTechnicianId() == null || "0".equals(order.getOrderStatus())) {
+            return null;
+        }
+        return buildTechnician(distServiceTechnicianService.getById(order.getTechnicianId()));
     }
 
     private AppMaintenanceVO.ServiceItemVO buildServiceItem(DistMaintenanceService service) {
@@ -118,6 +136,8 @@ public class AppMaintenanceService {
             .appointmentDate(order.getAppointmentDate())
             .appointmentTime(order.getAppointmentTime())
             .technicianId(order.getTechnicianId())
+            .technician(order.getTechnicianId() == null || "0".equals(order.getOrderStatus()) ? null
+                : buildTechnician(distServiceTechnicianService.getById(order.getTechnicianId())))
             .estimatedDuration(order.getEstimatedDuration())
             .serviceFee(order.getServiceFee())
             .totalAmount(order.getTotalAmount())
@@ -138,6 +158,21 @@ public class AppMaintenanceService {
             .quantity(item.getQuantity())
             .estimatedDuration(item.getEstimatedDuration())
             .subtotal(item.getSubtotal())
+            .build();
+    }
+
+    private AppMaintenanceVO.TechnicianVO buildTechnician(DistServiceTechnician technician) {
+        if (technician == null) {
+            return null;
+        }
+        return AppMaintenanceVO.TechnicianVO.builder()
+            .id(technician.getId())
+            .name(technician.getName())
+            .avatar(technician.getAvatar())
+            .phone(technician.getPhone())
+            .workYears(technician.getWorkYears())
+            .rating(technician.getRating())
+            .serviceCount(technician.getServiceCount())
             .build();
     }
 

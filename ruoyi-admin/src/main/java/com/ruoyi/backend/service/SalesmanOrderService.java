@@ -79,10 +79,11 @@ public class SalesmanOrderService {
     private final DistAccessoryMapper accessoryMapper;
     private final IDistUserService distUserService;
     private final IDistStoreService distStoreService;
+    private final SalesmanStoreAccessService salesmanStoreAccessService;
 
     public IPage<SalesmanCarOrderVO> listCarOrders(Long salesmanId, SalesmanOrderQueryDTO queryDTO) {
         // 获取到当前的业务员
-        DistUser salesman = requireSalesmanStore(salesmanId);
+        DistUser salesman = salesmanStoreAccessService.requireActiveSalesmanStore(salesmanId);
         // 这里是通过关键词，例如姓名，手机号去匹配客户，这里获取到的存在消费客户ID
         Set<Long> matchedCustomerIds = findCustomerIds(queryDTO.getKeyword());
         // Query DTO 已完成编码到枚举的绑定，查询直接使用枚举，禁止再经文案反向解析。
@@ -109,7 +110,7 @@ public class SalesmanOrderService {
     }
 
     public SalesmanCarOrderDetailVO getCarOrderDetail(Long salesmanId, Long orderId) {
-        DistUser salesman = requireSalesmanStore(salesmanId);
+        DistUser salesman = salesmanStoreAccessService.requireActiveSalesmanStore(salesmanId);
         CarOrder order = carOrderMapper.selectById(orderId);
         if (order == null || !Objects.equals(order.getReferrerUserId(), salesmanId)
             || !Objects.equals(order.getStoreId(), salesman.getStoreId())) {
@@ -144,7 +145,7 @@ public class SalesmanOrderService {
     }
 
     public IPage<SalesmanAccessoryOrderVO> listAccessoryOrders(Long salesmanId, SalesmanOrderQueryDTO queryDTO) {
-        DistUser salesman = requireSalesmanStore(salesmanId);
+        DistUser salesman = salesmanStoreAccessService.requireActiveSalesmanStore(salesmanId);
         // LambdaQueryWrapper 的参数会在调用前全部求值；先提取可空编码，避免未传筛选条件时调用枚举方法。
         Integer accessoryOrderStatusCode = queryDTO.getAccessoryOrderStatus() == null
             ? null : queryDTO.getAccessoryOrderStatus().getCode();
@@ -168,7 +169,7 @@ public class SalesmanOrderService {
     }
 
     public SalesmanAccessoryOrderVO getAccessoryOrderDetail(Long salesmanId, Long orderId) {
-        DistUser salesman = requireSalesmanStore(salesmanId);
+        DistUser salesman = salesmanStoreAccessService.requireActiveSalesmanStore(salesmanId);
         DistAccessoryOrder order = accessoryOrderMapper.selectById(orderId);
         if (order == null || !Objects.equals(order.getSalesmanId(), salesmanId)
             || !Objects.equals(order.getStoreId(), salesman.getStoreId())) {
@@ -186,7 +187,7 @@ public class SalesmanOrderService {
 
     public void recordAccessoryOrderProgress(Long salesmanId, Long orderId,
                                              SalesmanAccessoryOrderProgressDTO progressDTO) {
-        DistUser salesman = requireSalesmanStore(salesmanId);
+        DistUser salesman = salesmanStoreAccessService.requireActiveSalesmanStore(salesmanId);
         DistAccessoryOrder order = accessoryOrderMapper.selectById(orderId);
         if (order == null || !Objects.equals(order.getSalesmanId(), salesmanId)
             || !Objects.equals(order.getStoreId(), salesman.getStoreId())) {
@@ -401,19 +402,6 @@ public class SalesmanOrderService {
                 throw new ServiceException("订单商品不存在，无法归还库存");
             }
         }
-    }
-
-    private DistUser requireSalesmanStore(Long salesmanId) {
-        DistUser salesman = distUserService.getById(salesmanId);
-        if (salesman == null || salesman.getStoreId() == null || salesman.getRoleType() != DistUserRoleType.SALESMAN
-            || Boolean.TRUE.equals(salesman.getStatus())) {
-            throw new ServiceException("当前业务员未绑定有效门店，不能查看门店订单");
-        }
-        DistStore store = distStoreService.getById(salesman.getStoreId());
-        if (store == null || !"0".equals(store.getStatus())) {
-            throw new ServiceException("门店不存在或已停用");
-        }
-        return salesman;
     }
 
     /** 门店端仅允许有效 STORE 账号查看所属门店的全量订单。 */

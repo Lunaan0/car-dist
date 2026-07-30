@@ -40,6 +40,7 @@ public class AppServiceOrderReviewService {
                 .eq(DistMaintenanceOrder::getId, orderId)
                 .eq(DistMaintenanceOrder::getUserId, userId)
                 .eq(DistMaintenanceOrder::getOrderStatus, COMPLETED_STATUS)
+                .eq(DistMaintenanceOrder::getPayStatus, "1")
                 .eq(DistMaintenanceOrder::getReviewed, UNREVIEWED)
                 .set(DistMaintenanceOrder::getReviewed, REVIEWED)
                 .set(DistMaintenanceOrder::getReviewScore, dto.getScore())
@@ -87,6 +88,9 @@ public class AppServiceOrderReviewService {
         DistMaintenanceOrder order = maintenanceOrderService.getById(orderId);
         verifyOwnedCompletedOrder(order == null ? null : order.getUserId(),
             order == null ? null : order.getOrderStatus(), userId);
+        if (!"1".equals(order.getPayStatus())) {
+            throw new ServiceException("请先完成维保订单支付后再评价");
+        }
         return order;
     }
 

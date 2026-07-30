@@ -40,7 +40,7 @@ public class CarPaymentService {
     private final CarPaymentEnvironmentResolver environmentResolver;
     private final IOrderService orderService;
 
-    @Transactional
+    @Transactional(rollbackFor = Exception.class)
     public CarPaymentVO createOrGetPendingPayment(Long orderId) {
         CarOrder order = requireOrder(orderId);
         if (order.getOrderPaidTime() != null) {
@@ -81,7 +81,7 @@ public class CarPaymentService {
         return payment == null ? null : toVo(payment);
     }
 
-    @Transactional
+    @Transactional(rollbackFor = Exception.class)
     public void confirmMockPayment(Long orderId) {
         CarPayment payment = requireLatestPayment(orderId);
         if (CarPaymentStatus.PAID.name().equals(payment.getStatus())) {
@@ -107,7 +107,7 @@ public class CarPaymentService {
         orderService.confirmPaymentByChannel(orderId, paidTime);
     }
 
-    @Transactional
+    @Transactional(rollbackFor = Exception.class)
     public void refund(Long orderId, CarPaymentRefundDTO dto) {
         CarPayment payment = requireLatestPayment(orderId);
         if (!CarPaymentStatus.PAID.name().equals(payment.getStatus())) {
@@ -140,7 +140,8 @@ public class CarPaymentService {
             throw new ServiceException("创建退款流水失败");
         }
 
-        orderService.rollbackPaymentByChannel(orderId);
+        // Mock 退款一旦成功即视为订单终止；退款、释放车辆和奖励冲正在同一事务中提交。
+        orderService.cancelOrderAfterRefundByChannel(orderId, refund.getReason());
         refund.setStatus("SUCCESS");
         if (paymentMapper.update(null, new LambdaUpdateWrapper<CarPayment>()
             .eq(CarPayment::getId, payment.getId())

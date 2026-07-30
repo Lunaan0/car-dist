@@ -332,6 +332,8 @@ public class DeliveryRuleConfigServiceImpl implements IDeliveryRuleConfigService
         rule.setBusinessName(BUSINESS_NAME_MAP.get(businessType));
         // 保险需要先由财务确认分佣比例后才能参与台账同步，不能沿用其他业务的默认启用状态。
         rule.setEnabled(!"insurance".equals(businessType));
+        // 仅新车支持下单阶段的业务员固定奖励；默认 0 表示不开启，不再隐含固定 2000 元。
+        rule.setSalesmanOrderRewardCents(0L);
         rule.setLevelRates(defaultLevelRates());
         return rule;
     }

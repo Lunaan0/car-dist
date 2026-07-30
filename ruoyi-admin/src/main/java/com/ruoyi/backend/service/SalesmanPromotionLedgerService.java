@@ -1,10 +1,7 @@
 package com.ruoyi.backend.service;
 
-import com.ruoyi.backend.entity.domain.DistStore;
-import com.ruoyi.backend.entity.domain.DistUser;
 import com.ruoyi.backend.entity.dto.SalesmanPromotionLedgerQueryDTO;
 import com.ruoyi.backend.entity.vo.SalesmanPromotionLedgerVO;
-import com.ruoyi.backend.enums.DistUserRoleType;
 import com.ruoyi.backend.mapper.SalesmanPromotionLedgerMapper;
 import com.ruoyi.common.exception.ServiceException;
 import com.ruoyi.common.utils.PageUtils;
@@ -21,11 +18,10 @@ import java.time.LocalDateTime;
 public class SalesmanPromotionLedgerService {
 
     private final SalesmanPromotionLedgerMapper ledgerMapper;
-    private final IDistUserService distUserService;
-    private final IDistStoreService distStoreService;
+    private final SalesmanStoreAccessService salesmanStoreAccessService;
 
     public SalesmanPromotionLedgerVO page(Long salesmanId, SalesmanPromotionLedgerQueryDTO queryDTO) {
-        requireActiveSalesman(salesmanId);
+        salesmanStoreAccessService.requireActiveSalesmanStore(salesmanId);
         SalesmanPromotionLedgerQueryDTO query = queryDTO == null
             ? new SalesmanPromotionLedgerQueryDTO() : queryDTO;
         QueryWindow window = queryWindow(query);
@@ -52,7 +48,7 @@ public class SalesmanPromotionLedgerService {
     }
 
     public SalesmanPromotionLedgerVO.Detail detail(Long salesmanId, Long leadId) {
-        requireActiveSalesman(salesmanId);
+        salesmanStoreAccessService.requireActiveSalesmanStore(salesmanId);
         if (leadId == null) {
             throw new ServiceException("成交线索 ID 不能为空");
         }
@@ -77,18 +73,6 @@ public class SalesmanPromotionLedgerService {
         }
         return startDate == null ? new QueryWindow(null, null)
             : new QueryWindow(startDate.atStartOfDay(), endDate.plusDays(1).atStartOfDay());
-    }
-
-    private void requireActiveSalesman(Long salesmanId) {
-        DistUser salesman = salesmanId == null ? null : distUserService.getById(salesmanId);
-        if (salesman == null || salesman.getRoleType() != DistUserRoleType.SALESMAN
-            || Boolean.TRUE.equals(salesman.getStatus()) || salesman.getStoreId() == null) {
-            throw new ServiceException("当前用户不是可用的门店业务员");
-        }
-        DistStore store = distStoreService.getById(salesman.getStoreId());
-        if (store == null || !"0".equals(store.getStatus())) {
-            throw new ServiceException("当前门店不存在或已停用");
-        }
     }
 
     private record QueryWindow(LocalDateTime startTime, LocalDateTime endTimeExclusive) {

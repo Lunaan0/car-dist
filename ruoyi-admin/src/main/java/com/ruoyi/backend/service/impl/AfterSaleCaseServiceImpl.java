@@ -37,6 +37,7 @@ import com.ruoyi.common.core.domain.entity.SysUser;
 import com.ruoyi.system.mapper.SysUserMapper;
 import lombok.RequiredArgsConstructor;
 import org.springframework.beans.BeanUtils;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
@@ -162,11 +163,28 @@ public class AfterSaleCaseServiceImpl implements IAfterSaleCaseService {
         if (order == null || !sameOwner(maintenance.getUserId(), order)) throw new ServiceException("维保工单与购车订单不属于同一车主");
         CarOrderInfo info = orderInfoMapper.selectById(order.getId());
         if (info == null) throw new ServiceException("购车订单车辆档案不存在");
-        info.setMileageKm(completeDTO.getMileageKm());
-        info.setMileageUpdateTime(LocalDateTime.now());
-        info.setMileageSource("maintenance");
-        info.setMaintenanceRemainingKm(completeDTO.getNextMaintenanceMileageKm() - completeDTO.getMileageKm());
-        orderInfoMapper.updateById(info);
+        Integer previousMileageKm = info.getMileageKm();
+        Integer previousMaintenanceRemainingKm = info.getMaintenanceRemainingKm();
+        LambdaUpdateWrapper<CarOrderInfo> orderInfoUpdate = new LambdaUpdateWrapper<CarOrderInfo>()
+            .eq(CarOrderInfo::getOrderId, info.getOrderId())
+            .set(CarOrderInfo::getMileageKm, completeDTO.getMileageKm())
+            .set(CarOrderInfo::getMileageUpdateTime, LocalDateTime.now())
+            .set(CarOrderInfo::getMileageSource, "maintenance")
+            .set(CarOrderInfo::getMaintenanceRemainingKm,
+                completeDTO.getNextMaintenanceMileageKm() - completeDTO.getMileageKm());
+        if (previousMileageKm == null) {
+            orderInfoUpdate.isNull(CarOrderInfo::getMileageKm);
+        } else {
+            orderInfoUpdate.eq(CarOrderInfo::getMileageKm, previousMileageKm);
+        }
+        if (previousMaintenanceRemainingKm == null) {
+            orderInfoUpdate.isNull(CarOrderInfo::getMaintenanceRemainingKm);
+        } else {
+            orderInfoUpdate.eq(CarOrderInfo::getMaintenanceRemainingKm, previousMaintenanceRemainingKm);
+        }
+        if (orderInfoMapper.update(null, orderInfoUpdate) != 1) {
+            throw new ServiceException("车辆里程已被其他操作更新，请刷新后重试");
+        }
         maintenanceOrderService.completeFromAfterSale(maintenance.getId());
 
         DistAfterSaleCase caseEntity = findOrCreateSourceCase("maintenance", maintenance.getId(), order.getId(), maintenance.getUserId(),
@@ -272,7 +290,19 @@ public class AfterSaleCaseServiceImpl implements IAfterSaleCaseService {
         if (result != null) return result;
         result = new DistAfterSaleCase();
         result.setCaseNo(generateCaseNo()); result.setCaseType(sourceType); result.setSourceOrderType(sourceType); result.setSourceOrderId(sourceId); result.setCarOrderId(carOrderId); result.setUserId(userId); result.setTitle(title); result.setContent(content); result.setPriority("normal"); result.setCaseStatus(PROCESSING); result.setSlaDueTime(LocalDateTime.now().plusHours(24)); result.setCreateBy(SecurityUtils.getUsername());
-        caseMapper.insert(result);
+        try {
+            caseMapper.insert(result);
+        } catch (DuplicateKeyException exception) {
+            // 唯一索引由并发请求中的另一事务占用时，复用其创建的案件，而不是再生成重复案件。
+            result = caseMapper.selectOne(new LambdaQueryWrapper<DistAfterSaleCase>()
+                .eq(DistAfterSaleCase::getSourceOrderType, sourceType)
+                .eq(DistAfterSaleCase::getSourceOrderId, sourceId)
+                .last("limit 1"));
+            if (result == null) {
+                throw exception;
+            }
+            return result;
+        }
         appendEvent(result.getId(), "source_link", null, PROCESSING, "关联已有" + sourceType + "执行工单");
         return result;
     }

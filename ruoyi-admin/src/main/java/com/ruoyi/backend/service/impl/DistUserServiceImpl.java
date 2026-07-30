@@ -1,6 +1,7 @@
 package com.ruoyi.backend.service.impl;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
@@ -442,12 +443,13 @@ public class DistUserServiceImpl extends ServiceImpl<DistUserMapper, DistUser> i
         }
         assertNoPromotionCycle(currentUser.getId(), referrerUser);
 
-        // 绑定推荐人id
-        currentUser.setReferrerId(referrerUser.getId());
-
-        int updated = this.baseMapper.updateById(currentUser);
-        if (updated == 0) {
-            throw new ServiceException("绑定失败，请稍后重试");
+        // 推荐人一经绑定不可变更。条件更新将“尚未绑定”的校验和写入合并，防止并发请求相互覆盖。
+        int updated = this.baseMapper.update(null, new LambdaUpdateWrapper<DistUser>()
+            .eq(DistUser::getId, currentUser.getId())
+            .isNull(DistUser::getReferrerId)
+            .set(DistUser::getReferrerId, referrerUser.getId()));
+        if (updated != 1) {
+            throw new ServiceException("您已绑定推广人，请勿重复操作");
         }
 
     }

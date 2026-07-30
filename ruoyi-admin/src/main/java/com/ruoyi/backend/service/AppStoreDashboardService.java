@@ -15,6 +15,8 @@ import com.ruoyi.backend.entity.vo.AppStoreDashboardVO;
 import com.ruoyi.backend.entity.vo.AppStoreEmployeeOverviewVO;
 import com.ruoyi.backend.entity.vo.AppStoreEmployeeVO;
 import com.ruoyi.backend.entity.vo.AppStorePerformanceRankVO;
+import com.ruoyi.backend.entity.vo.StoreNotificationPageVO;
+import com.ruoyi.backend.entity.vo.StoreNotificationVO;
 import com.ruoyi.backend.enums.CarOrderStatus;
 import com.ruoyi.backend.enums.DistUserRoleType;
 import com.ruoyi.backend.enums.SalesLeadPlanStatus;
@@ -24,10 +26,13 @@ import com.ruoyi.backend.mapper.DistMaintenanceOrderMapper;
 import com.ruoyi.backend.mapper.DistRescueOrderMapper;
 import com.ruoyi.backend.mapper.DistSalesLeadPlanMapper;
 import com.ruoyi.backend.mapper.DistServiceTechnicianMapper;
+import com.ruoyi.backend.mapper.StoreNotificationMapper;
 import com.ruoyi.common.exception.ServiceException;
+import com.ruoyi.common.utils.PageUtils;
 import lombok.RequiredArgsConstructor;
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDate;
 import java.time.DayOfWeek;
@@ -66,6 +71,7 @@ public class AppStoreDashboardService {
     private final DistMaintenanceOrderMapper maintenanceOrderMapper;
     private final DistRescueOrderMapper rescueOrderMapper;
     private final DistServiceTechnicianMapper serviceTechnicianMapper;
+    private final StoreNotificationMapper storeNotificationMapper;
 
     /**
      * 门店工作台首页数据，支持按周期（今日/昨日/本周/上月）查询。
@@ -108,6 +114,50 @@ public class AppStoreDashboardService {
             .todo(AppStoreDashboardVO.Todo.builder().abnormalOrderCount(abnormalCount)
                 .pendingCustomerCount(0).pendingWorkOrderCount(0).pendingReconciliationCount(0).build())
             .build();
+    }
+
+    /**
+     * 查询当前店长本人可见的工作台通知。
+     *
+     * <p>通知以接收人账号为边界，而非由客户端提供门店编号决定范围；先解析店长所属有效门店，
+     * 可避免停用账号或停用门店继续读取工作台数据。</p>
+     */
+    public StoreNotificationPageVO listNotifications(Long managerUserId, Integer pageNum, Integer pageSize,
+                                                      String category, String readStatus) {
+        resolveStoreContext(managerUserId);
+        int current = PageUtils.normalizePageNum(pageNum);
+        int size = PageUtils.normalizePageSize(pageSize, 20, 100);
+        String normalizedStatus = normalizeNotificationReadStatus(readStatus);
+        String normalizedCategory = normalizeNotificationCategory(category);
+        long total = storeNotificationMapper.countNotifications(managerUserId, normalizedCategory, normalizedStatus);
+        long offset = (long) (current - 1) * size;
+        List<StoreNotificationVO> records = offset >= total ? Collections.emptyList()
+            : storeNotificationMapper.selectNotificationPage(managerUserId, normalizedCategory, normalizedStatus, offset, size);
+        return StoreNotificationPageVO.builder()
+            .total(total)
+            .pages(total == 0 ? 0 : (total + size - 1) / size)
+            .current(current)
+            .size(size)
+            .unreadCount(storeNotificationMapper.countUnread(managerUserId, normalizedCategory))
+            .records(records)
+            .build();
+    }
+
+    /** 仅允许店长标记本人接收且当前仍可见的通知。 */
+    @Transactional(rollbackFor = Exception.class)
+    public void markNotificationRead(Long managerUserId, Long notificationId) {
+        resolveStoreContext(managerUserId);
+        if (notificationId == null || storeNotificationMapper.countOwnedNotification(managerUserId, notificationId) == 0) {
+            throw new ServiceException("通知不存在或无权访问");
+        }
+        storeNotificationMapper.markRead(managerUserId, notificationId);
+    }
+
+    /** 标记当前店长本人可见的全部通知为已读。 */
+    @Transactional(rollbackFor = Exception.class)
+    public void markAllNotificationsRead(Long managerUserId) {
+        resolveStoreContext(managerUserId);
+        storeNotificationMapper.markAllRead(managerUserId);
     }
 
     /**
@@ -429,6 +479,26 @@ public class AppStoreDashboardService {
         return new StoreContext(store.getId(), StringUtils.defaultIfBlank(store.getStoreName(), "未命名门店"), store);
     }
 
+    private String normalizeNotificationCategory(String category) {
+        if (category == null || category.isBlank() || "all".equals(category)) {
+            return null;
+        }
+        return switch (category) {
+            case "system", "finance", "equity", "work" -> category;
+            default -> throw new ServiceException("不支持的通知分类：" + category);
+        };
+    }
+
+    private String normalizeNotificationReadStatus(String readStatus) {
+        if (readStatus == null || readStatus.isBlank() || "all".equals(readStatus)) {
+            return null;
+        }
+        if ("unread".equals(readStatus) || "read".equals(readStatus)) {
+            return readStatus;
+        }
+        throw new ServiceException("通知状态只支持 all、unread 或 read");
+    }
+
     private List<DistUser> listEmployeesInStore(Long storeId, Long managerUserId) {
         return distUserService.list(new LambdaQueryWrapper<DistUser>().eq(DistUser::getStoreId, storeId)
             .eq(DistUser::getRoleType, DistUserRoleType.SALESMAN).ne(DistUser::getId, managerUserId)
@@ -474,10 +544,6 @@ public class AppStoreDashboardService {
 
     private long sumIncomeCents(List<DistReferralIncomeDetail> details) {
         return details.stream().map(DistReferralIncomeDetail::getAmountCents).filter(Objects::nonNull).mapToLong(Long::longValue).sum();
-    }
-
-    private boolean isCreatedOn(CarOrder order, LocalDate date) {
-        return order.getCreateTime() != null && date.equals(order.getCreateTime().toInstant().atZone(ZONE_ID).toLocalDate());
     }
 
     private Date atStartOfDay(LocalDate date) { return Date.from(date.atStartOfDay(ZONE_ID).toInstant()); }

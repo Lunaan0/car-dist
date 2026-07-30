@@ -62,7 +62,7 @@ public class AppTechnicianOrderController {
         return AjaxResult.success();
     }
 
-    @Operation(summary = "完成服务订单", description = "救援中的订单由被指派技师确认完工；配件订单仅能由承接技师在处理中确认完成；维保完工仍需通过售后入口回写车辆里程。")
+    @Operation(summary = "完成服务订单", description = "维保、救援和配件订单均仅能由承接技师在服务或处理过程中确认完成。")
     @PostMapping("/{orderType}/{orderId}/complete")
     public AjaxResult complete(@PathVariable String orderType, @PathVariable Long orderId) {
         dispatchService.complete(getRequiredDistUserId(), orderType, orderId);

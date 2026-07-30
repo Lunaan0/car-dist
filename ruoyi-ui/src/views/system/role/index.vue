@@ -372,11 +372,33 @@ export default {
     // 所有菜单节点数据
     getMenuAllCheckedKeys() {
       // 目前被选中的菜单节点
-      let checkedKeys = this.$refs.menu.getCheckedKeys()
+      const checkedKeys = this.$refs.menu.getCheckedKeys()
       // 半选中的菜单节点
-      let halfCheckedKeys = this.$refs.menu.getHalfCheckedKeys()
-      checkedKeys.unshift.apply(checkedKeys, halfCheckedKeys)
-      return checkedKeys
+      const halfCheckedKeys = this.$refs.menu.getHalfCheckedKeys()
+      return this.getMenuIdsWithAllOperations([].concat(checkedKeys, halfCheckedKeys))
+    },
+    getMenuIdsWithAllOperations(menuIds) {
+      const checkedIds = new Set(menuIds || [])
+      const collectChildren = nodes => {
+        const currentNodes = nodes || []
+        currentNodes.forEach(node => {
+          if (checkedIds.has(node.id)) {
+            // 角色获得菜单即代表可完整办理该菜单业务。操作按钮同样是该菜单的子节点，
+            // 需要与菜单一并保存，不能因父子联动关闭或仅勾选父节点而漏掉按钮权限。
+            const collectDescendants = children => {
+              const currentChildren = children || []
+              currentChildren.forEach(child => {
+                checkedIds.add(child.id)
+                collectDescendants(child.children)
+              })
+            }
+            collectDescendants(node.children)
+          }
+          collectChildren(node.children)
+        })
+      }
+      collectChildren(this.menuOptions)
+      return Array.from(checkedIds)
     },
     // 所有部门节点数据
     getDeptAllCheckedKeys() {
@@ -522,7 +544,7 @@ export default {
         this.open = true
         this.$nextTick(() => {
           roleMenu.then(res => {
-            let checkedKeys = res.checkedKeys
+            const checkedKeys = this.getMenuIdsWithAllOperations(res.checkedKeys)
             checkedKeys.forEach((v) => {
                 this.$nextTick(()=>{
                     this.$refs.menu.setChecked(v, true ,false)

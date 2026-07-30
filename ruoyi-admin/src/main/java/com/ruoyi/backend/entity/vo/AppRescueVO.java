@@ -126,6 +126,8 @@ public class AppRescueVO {
         private String contactPhone;
         @Schema(description = "指派技师 ID", example = "6")
         private Long technicianId;
+        @Schema(description = "接单救援技师信息；订单尚未接单时返回 null")
+        private TechnicianVO technician;
         @Schema(description = "技师距离，单位 km", example = "3.2")
         private BigDecimal distance;
         @Schema(description = "预计到达时长，单位分钟", example = "30")
@@ -146,6 +148,21 @@ public class AppRescueVO {
         private Boolean reviewed;
         @Schema(description = "订单评价原始数据，未评价时返回 null")
         private ServiceOrderReviewVO review;
+    }
+
+    @Data
+    @Builder
+    @NoArgsConstructor
+    @AllArgsConstructor
+    @Schema(description = "接单救援技师信息")
+    public static class TechnicianVO {
+        private Long id;
+        private String name;
+        private String avatar;
+        private String phone;
+        private Integer workYears;
+        private BigDecimal rating;
+        private Integer serviceCount;
     }
 
     @Data

@@ -37,5 +37,8 @@ public class DistServiceTechnicianSkill {
 
     private LocalDateTime auditTime;
 
+    /** AVAILABLE：该技能可匹配新订单；RESTING：仅暂停该技能的新订单匹配，不影响其他技能和已接订单。 */
+    private String serviceStatus;
+
     private String delFlag;
 }

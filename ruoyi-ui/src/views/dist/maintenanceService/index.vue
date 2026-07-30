@@ -3,7 +3,7 @@
     <div class="page-head">
       <div>
         <div class="page-title">维保服务管理</div>
-        <div class="page-subtitle">统一维护上门维保服务项目的名称、价格、预计时长与上下架状态，直接支撑前端维保服务展示与预约下单。</div>
+        <div class="page-subtitle">统一维护上门维保服务项目，明确服务类型、价格与预约时长。</div>
       </div>
       <el-button type="primary" icon="el-icon-plus" size="small" @click="handleAdd" v-hasPermi="['dist:maintenance-service:add']">新增服务</el-button>
     </div>
@@ -50,6 +50,9 @@
       </el-table-column>
       <el-table-column label="预计时长" width="120" align="center">
         <template slot-scope="scope">{{ durationText(scope.row.estimatedDuration) }}</template>
+      </el-table-column>
+      <el-table-column :label="'\u670d\u52a1\u7c7b\u578b'" min-width="140" align="center">
+        <template slot-scope="scope">{{ serviceTypeText(scope.row.serviceType) }}</template>
       </el-table-column>
       <el-table-column label="排序" prop="sortOrder" width="90" align="center" />
       <el-table-column :label="'\u72b6\u6001'" width="100" align="center">
@@ -118,7 +121,21 @@
               </el-radio-group>
             </el-form-item>
           </el-col>
+          <el-col :xs="24" :sm="12">
+            <el-form-item :label="'\u670d\u52a1\u7c7b\u578b'" prop="serviceType">
+              <el-select v-model="form.serviceType" :placeholder="'\u8bf7\u9009\u62e9\u670d\u52a1\u7c7b\u578b'" style="width: 100%">
+                <el-option v-for="item in serviceTypeOptions" :key="item.value" :label="item.label" :value="item.value" />
+              </el-select>
+            </el-form-item>
+          </el-col>
         </el-row>
+        <el-alert
+          title="请选择与 App 技师端一致的服务类型，系统将按所选类型配置派单所需技能。"
+          type="info"
+          :closable="false"
+          show-icon
+          class="skill-auto-tip"
+        />
         <el-row :gutter="16" class="maintenance-service-form-row">
           <el-col :span="24">
             <el-form-item label="服务描述" prop="serviceDesc">
@@ -179,11 +196,19 @@ export default {
         { label: '启用', value: '0' },
         { label: '停用', value: '1' }
       ],
+      serviceTypeOptions: [
+        { label: '\u5e38\u89c4\u4fdd\u517b', value: 'MAINTENANCE_BASIC' },
+        { label: '\u8f6e\u80ce\u670d\u52a1', value: 'MAINTENANCE_TIRE' },
+        { label: '\u7535\u6c14\u670d\u52a1', value: 'MAINTENANCE_BATTERY' },
+        { label: '\u8bca\u65ad\u68c0\u4fee', value: 'MAINTENANCE_DIAGNOSIS' },
+        { label: '\u65b0\u80fd\u6e90\u9ad8\u538b', value: 'NEW_ENERGY_HIGH_VOLTAGE' }
+      ],
       // 维保服务表单校验规则：
       // - serviceName：必填 + 长度上限 50
       // - price：金额校验，必填、非负
       // - estimatedDuration：整数校验，必填、≥1 分钟（el-input-number 已设 min=0，这里补 1 分钟下限）
       // - status：启用/停用必选（默认 '0' 启用，仍走表单校验保证不丢值）
+      // - serviceType：固定五类维保服务之一，后端依据该值确定技师必需技能
       rules: {
         serviceName: [
           { required: true, message: '请输入服务名称', trigger: 'blur' },
@@ -192,6 +217,7 @@ export default {
         price: amountRule('服务价格', { min: 0.01, allowZero: false }),
         estimatedDuration: integerRangeRule('预计时长', { min: 1 }),
         status: requiredSelect('状态'),
+        serviceType: requiredSelect('服务类型'),
         // 服务描述：必填，前端客户展示依赖此字段
         serviceDesc: [...requiredString('服务描述', 500)]
       }
@@ -225,6 +251,7 @@ export default {
         id: undefined,
         serviceName: '',
         serviceDesc: '',
+        serviceType: '',
         price: 0.01,
         estimatedDuration: 30,
         sortOrder: 0,
@@ -299,6 +326,10 @@ export default {
         return '-'
       }
       return `${value} \u5206\u949f`
+    },
+    serviceTypeText(value) {
+      const option = this.serviceTypeOptions.find(item => item.value === value)
+      return option ? option.label : '-'
     }
   }
 }
@@ -366,6 +397,10 @@ export default {
 .maintenance-service-form-row {
   display: flex;
   flex-wrap: wrap;
+}
+
+.skill-auto-tip {
+  margin: 0 0 18px;
 }
 
 /* Keep the dialog footer reachable when the browser viewport is short. */

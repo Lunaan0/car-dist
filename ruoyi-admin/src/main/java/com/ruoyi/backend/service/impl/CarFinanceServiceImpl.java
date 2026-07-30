@@ -46,6 +46,7 @@ import com.ruoyi.common.core.domain.entity.SysUser;
 import com.ruoyi.system.mapper.SysUserMapper;
 import lombok.RequiredArgsConstructor;
 import org.springframework.beans.BeanUtils;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
@@ -180,6 +181,7 @@ public class CarFinanceServiceImpl implements ICarFinanceService {
         CarFinanceCase financeCase = financeCaseMapper.selectOne(new LambdaQueryWrapper<CarFinanceCase>()
             .eq(CarFinanceCase::getOrderId, order.getId()).last("limit 1"));
         boolean created = financeCase == null;
+        String previousStatus = created ? null : financeCase.getStatus();
         if (created && (saveDTO.getMaterials() == null || saveDTO.getMaterials().isEmpty())) {
             throw new ServiceException("建立金融档案时至少要上传一份按揭资料");
         }
@@ -199,10 +201,32 @@ public class CarFinanceServiceImpl implements ICarFinanceService {
         financeCase.setRemark(trimToNull(saveDTO.getRemark()));
         financeCase.setUpdateBy(SecurityUtils.getUsername());
         if (created) {
-            financeCaseMapper.insert(financeCase);
+            try {
+                financeCaseMapper.insert(financeCase);
+            } catch (DuplicateKeyException exception) {
+                // 同一订单只能有一份金融档案。并发创建时复用已成功落库的档案，避免向前端暴露唯一键异常。
+                CarFinanceCase concurrentCase = financeCaseMapper.selectOne(new LambdaQueryWrapper<CarFinanceCase>()
+                    .eq(CarFinanceCase::getOrderId, order.getId()).last("limit 1"));
+                if (concurrentCase == null) {
+                    throw exception;
+                }
+                return concurrentCase.getId();
+            }
             appendRecord(financeCase.getId(), null, DRAFT, "创建金融档案");
         } else {
-            financeCaseMapper.updateById(financeCase);
+            // 金融档案与审批、放款、还款登记共用状态机。使用状态和更新时间作为快照条件，
+            // 避免金融专员保存旧表单时覆盖另一操作刚推进的状态或额度。
+            LambdaUpdateWrapper<CarFinanceCase> update = new LambdaUpdateWrapper<CarFinanceCase>()
+                .eq(CarFinanceCase::getId, financeCase.getId())
+                .eq(CarFinanceCase::getStatus, previousStatus);
+            if (financeCase.getUpdateTime() == null) {
+                update.isNull(CarFinanceCase::getUpdateTime);
+            } else {
+                update.eq(CarFinanceCase::getUpdateTime, financeCase.getUpdateTime());
+            }
+            if (financeCaseMapper.update(financeCase, update) != 1) {
+                throw new ServiceException("金融档案已被其他操作修改，请刷新后重试");
+            }
         }
         appendMaterials(financeCase.getId(), saveDTO.getMaterials());
         syncLoanPlan(financeCase);
@@ -303,15 +327,33 @@ public class CarFinanceServiceImpl implements ICarFinanceService {
             throw new ServiceException("存在未登记期次，不能将剩余本金登记为0");
         }
         CarOrderInfo info = requireOrderInfo(record.getOrderId());
+        Integer previousPaidPeriods = info.getPaidPeriods();
+        Long previousRemainingPrincipalCents = info.getRemainingPrincipalCents();
         int totalPeriods = financeCase.getTotalPeriods();
-        info.setPaidPeriods(paidPeriods);
-        info.setRemainingPrincipalCents(registerDTO.getRemainingPrincipalCents());
-        info.setLastPaymentDate(record.getPaidTime().toLocalDate());
-        info.setNextPaymentDate(records.stream().filter(item -> !"paid".equals(item.getStatus()))
-            .map(CarOrderRepaymentRecord::getDueDate).filter(item -> item != null).findFirst().orElse(null));
+        LocalDate lastPaymentDate = record.getPaidTime().toLocalDate();
+        LocalDate nextPaymentDate = records.stream().filter(item -> !"paid".equals(item.getStatus()))
+            .map(CarOrderRepaymentRecord::getDueDate).filter(item -> item != null).findFirst().orElse(null);
         boolean settled = paidPeriods >= totalPeriods && registerDTO.getRemainingPrincipalCents() == 0L;
-        info.setRepaymentStatus(settled ? SETTLED : REPAYING);
-        orderInfoMapper.updateById(info);
+        LambdaUpdateWrapper<CarOrderInfo> orderInfoUpdate = new LambdaUpdateWrapper<CarOrderInfo>()
+            .eq(CarOrderInfo::getOrderId, info.getOrderId())
+            .set(CarOrderInfo::getPaidPeriods, paidPeriods)
+            .set(CarOrderInfo::getRemainingPrincipalCents, registerDTO.getRemainingPrincipalCents())
+            .set(CarOrderInfo::getLastPaymentDate, lastPaymentDate)
+            .set(CarOrderInfo::getNextPaymentDate, nextPaymentDate)
+            .set(CarOrderInfo::getRepaymentStatus, settled ? SETTLED : REPAYING);
+        if (previousPaidPeriods == null) {
+            orderInfoUpdate.isNull(CarOrderInfo::getPaidPeriods);
+        } else {
+            orderInfoUpdate.eq(CarOrderInfo::getPaidPeriods, previousPaidPeriods);
+        }
+        if (previousRemainingPrincipalCents == null) {
+            orderInfoUpdate.isNull(CarOrderInfo::getRemainingPrincipalCents);
+        } else {
+            orderInfoUpdate.eq(CarOrderInfo::getRemainingPrincipalCents, previousRemainingPrincipalCents);
+        }
+        if (orderInfoMapper.update(null, orderInfoUpdate) != 1) {
+            throw new ServiceException("订单还款汇总已被其他操作更新，请刷新后重试");
+        }
         if (settled && !SETTLED.equals(financeCase.getStatus())) {
             String previous = financeCase.getStatus();
             if (financeCaseMapper.update(null, new LambdaUpdateWrapper<CarFinanceCase>()
@@ -355,15 +397,19 @@ public class CarFinanceServiceImpl implements ICarFinanceService {
     private void syncLoanPlan(CarFinanceCase financeCase) {
         CarOrderInfo info = requireOrderInfo(financeCase.getOrderId());
         long monthly = financeCase.getMonthlyPaymentCents();
-        info.setLoanAmountCents(financeCase.getApprovedAmountCents());
-        info.setMonthlyPaymentCents(monthly);
-        info.setLoanYears(financeCase.getTotalPeriods() / 12);
-        info.setNextPaymentDate(financeCase.getFirstRepaymentDate());
-        info.setRepaymentBank(financeCase.getInstitutionName());
-        info.setPaidPeriods(0);
-        info.setRemainingPrincipalCents(financeCase.getApprovedAmountCents());
-        info.setRepaymentStatus(DRAFT);
-        orderInfoMapper.updateById(info);
+        // 仅维护贷款计划字段。车辆里程、质保、上牌节点等字段由其他业务域维护，不能做全对象回写。
+        if (orderInfoMapper.update(null, new LambdaUpdateWrapper<CarOrderInfo>()
+            .eq(CarOrderInfo::getOrderId, info.getOrderId())
+            .set(CarOrderInfo::getLoanAmountCents, financeCase.getApprovedAmountCents())
+            .set(CarOrderInfo::getMonthlyPaymentCents, monthly)
+            .set(CarOrderInfo::getLoanYears, financeCase.getTotalPeriods() / 12)
+            .set(CarOrderInfo::getNextPaymentDate, financeCase.getFirstRepaymentDate())
+            .set(CarOrderInfo::getRepaymentBank, financeCase.getInstitutionName())
+            .set(CarOrderInfo::getPaidPeriods, 0)
+            .set(CarOrderInfo::getRemainingPrincipalCents, financeCase.getApprovedAmountCents())
+            .set(CarOrderInfo::getRepaymentStatus, DRAFT)) != 1) {
+            throw new ServiceException("订单贷款计划已被删除，请刷新后重试");
+        }
         generateRepaymentRecords(financeCase);
     }
 

@@ -17,6 +17,10 @@ public class DistWechatAdSlotVO {
     private String adType;
     private Integer adIntervals;
     private String status;
+    private String lastRuntimeStatus;
+    private String lastErrorCode;
+    private String lastErrorMessage;
+    private LocalDateTime lastRuntimeTime;
     private String remark;
     private String createBy;
     private LocalDateTime createTime;

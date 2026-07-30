@@ -4,8 +4,8 @@ import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.ruoyi.backend.entity.domain.DistServiceTechnician;
 import com.ruoyi.backend.entity.dto.ServiceTechnicianAuditDTO;
 import com.ruoyi.backend.entity.dto.ServiceTechnicianAssignDTO;
-import com.ruoyi.backend.entity.dto.ServiceTechnicianStatusDTO;
 import com.ruoyi.backend.entity.dto.ServiceTechnicianProfileUpdateDTO;
+import com.ruoyi.backend.entity.dto.ServiceTechnicianSkillStatusDTO;
 import com.ruoyi.backend.service.IDistServiceTechnicianService;
 import com.ruoyi.backend.service.ServiceTechnicianDispatchService;
 import com.ruoyi.backend.service.ServiceTechnicianCertificateService;
@@ -59,11 +59,11 @@ public class DistServiceTechnicianController {
     @PutMapping("/audit")
     public Result<Void> audit(@Valid @RequestBody ServiceTechnicianAuditDTO dto) { technicianService.audit(dto); return Result.success(); }
 
-    @PreAuthorize("@ss.hasPermi('dist:service-technician:status')")
-    @Log(title = "服务技师接单状态", businessType = BusinessType.UPDATE)
-    @PutMapping("/service-status")
-    public Result<Void> updateServiceStatus(@Valid @RequestBody ServiceTechnicianStatusDTO dto) {
-        technicianService.updateServiceStatus(dto.getTechnicianId(), dto.getServiceStatus());
+    @PreAuthorize("@ss.hasPermi('dist:service-technician:edit')")
+    @Log(title = "服务技师技能接单状态", businessType = BusinessType.UPDATE)
+    @PutMapping("/skill-status")
+    public Result<Void> updateSkillServiceStatus(@Valid @RequestBody ServiceTechnicianSkillStatusDTO dto) {
+        technicianService.updateSkillServiceStatus(dto.getTechnicianId(), dto.getSkillId(), dto.getServiceStatus());
         return Result.success();
     }
 

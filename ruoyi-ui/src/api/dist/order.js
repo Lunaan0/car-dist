@@ -45,3 +45,32 @@ export function confirmCarOrderDelivery(id, data) {
     data: data
   })
 }
+
+export function getCarOrderPayment(id) {
+  return request({
+    url: '/order/' + id + '/payment',
+    method: 'get'
+  })
+}
+
+export function createCarOrderPayment(id) {
+  return request({
+    url: '/order/' + id + '/payment',
+    method: 'post'
+  })
+}
+
+export function confirmMockCarOrderPayment(id) {
+  return request({
+    url: '/order/' + id + '/payment/mock-success',
+    method: 'post'
+  })
+}
+
+export function refundCarOrderPayment(id, data) {
+  return request({
+    url: '/order/' + id + '/payment/refund',
+    method: 'post',
+    data: data
+  })
+}

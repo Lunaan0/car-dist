@@ -1,5 +1,12 @@
 <template>
   <div class="app-container">
+    <el-row :gutter="12" class="workbench-row">
+      <el-col v-for="item in workbenchCards" :key="item.key" :xs="12" :sm="8" :md="4">
+        <button type="button" class="workbench-card" :class="item.level" @click="applyWorkbenchFilter(item)">
+          <span>{{ item.label }}</span><strong>{{ item.value }}</strong>
+        </button>
+      </el-col>
+    </el-row>
     <div class="page-head">
       <div>
         <div class="page-title">金融业务管理</div>
@@ -72,7 +79,7 @@
               <el-input v-model.trim="transitionForm.remark" placeholder="处理说明或驳回原因" maxlength="500" show-word-limit style="width:260px" />
             </el-form-item>
             <el-form-item>
-              <el-button v-hasPermi="['dist:finance:edit']" type="primary" @click="submitTransition">提交</el-button>
+<el-button v-hasPermi="['dist:finance:audit']" type="primary" @click="submitTransition">提交</el-button>
             </el-form-item>
           </el-form>
         </section>
@@ -88,7 +95,7 @@
 </template>
 
 <script>
-import { getFinanceCase, getFinanceMaterialPresign, listFinanceCases, listFinanceLoanOrderOptions, registerFinanceRepayment, reviewFinanceMaterial, saveFinanceCase, transitionFinanceCase, uploadFinanceMaterial } from '@/api/dist/financeCase'
+import { getFinanceCase, getFinanceCaseOverview, getFinanceMaterialPresign, listFinanceCases, listFinanceLoanOrderOptions, registerFinanceRepayment, reviewFinanceMaterial, saveFinanceCase, transitionFinanceCase, uploadFinanceMaterial } from '@/api/dist/financeCase'
 import { requiredSelect, requiredString, conditionalRequiredRule, lengthRule, amountRule, futureDateRule } from '@/utils/dist-form-rules'
 
 const STATUSES = [
@@ -103,6 +110,7 @@ export default {
       addOpen: false,
       detailOpen: false,
       detail: null,
+      overview: {},
       caseList: [],
       total: 0,
       loanOrderOptions: [],
@@ -170,11 +178,32 @@ export default {
       }
     }
   },
-  created() { this.getList() },
+  computed: {
+    workbenchCards() {
+      return [
+        { key: 'all', label: '我的金融案件', value: this.overview.totalCaseCount || 0, level: 'normal' },
+        { key: 'material_review', label: '待资料核验', value: this.overview.materialReviewCount || 0, level: 'warning' },
+        { key: 'approval_in_progress', label: '待审批', value: this.overview.approvalPendingCount || 0, level: 'warning' },
+        { key: 'funding_in_progress', label: '待放款', value: this.overview.fundingPendingCount || 0, level: 'warning' },
+        { key: 'risk', label: '风险案件', value: this.overview.riskCaseCount || 0, level: 'danger' },
+        { key: 'overdue', label: '逾期月供', value: this.overview.overdueRepaymentCaseCount || 0, level: 'danger' }
+      ]
+    }
+  },
+  created() { this.getList(); this.getOverview() },
   methods: {
     emptyForm() { return { orderId: undefined, institutionName: '', productName: '', approvedAmountYuan: undefined, annualRate: 0, totalPeriods: 36, monthlyPaymentYuan: undefined, firstRepaymentDate: '', materialType: '', uploadedMaterials: [], remark: '' } },
     emptyTransition() { return { targetStatus: '', expectedFundingDate: '', fundedAmountYuan: undefined, remark: '' } },
     getList() { this.loading = true; listFinanceCases(this.queryParams).then(res => { const page = res.data || {}; this.caseList = page.records || []; this.total = page.total || 0 }).finally(() => { this.loading = false }) },
+    getOverview() { getFinanceCaseOverview().then(res => { this.overview = res.data || {} }) },
+    applyWorkbenchFilter(item) {
+      if (item.key === 'all') this.queryParams.status = undefined
+      else if (item.key === 'risk' || item.key === 'overdue') {
+        this.$modal.msgInfo(item.key === 'risk' ? '风险案件包含资料驳回、审批驳回和逾期月供，请在案件详情中核查处理记录。' : '逾期月供已纳入风险案件，请在案件详情的月供台账中登记银行回单。')
+        return
+      } else this.queryParams.status = item.key
+      this.handleQuery()
+    },
     handleQuery() { this.queryParams.pageNum = 1; this.getList() },
     resetQuery() { this.resetForm('queryForm'); this.queryParams = { pageNum: 1, pageSize: 10, orderNo: undefined, institutionName: undefined, status: undefined }; this.getList() },
     handleAdd() { this.form = this.emptyForm(); listFinanceLoanOrderOptions().then(res => { this.loanOrderOptions = res.data || []; this.addOpen = true; this.$nextTick(() => this.resetForm('formRef')) }) },
@@ -228,6 +257,12 @@ export default {
 </script>
 
 <style scoped>
+.workbench-row { margin-bottom: 16px; }
+.workbench-card { display: flex; width: 100%; min-height: 78px; padding: 14px; border: 1px solid #dcdfe6; border-radius: 4px; background: #fff; color: #606266; cursor: pointer; text-align: left; flex-direction: column; justify-content: space-between; }
+.workbench-card:hover { border-color: #409eff; }
+.workbench-card strong { color: #303133; font-size: 24px; line-height: 28px; }
+.workbench-card.warning strong { color: #e6a23c; }
+.workbench-card.danger strong { color: #f56c6c; }
 .page-head { display: flex; align-items: flex-start; justify-content: space-between; margin-bottom: 20px; }
 .page-title { color: #303133; font-size: 20px; font-weight: 600; }
 .page-subtitle { margin-top: 8px; color: #909399; font-size: 13px; }

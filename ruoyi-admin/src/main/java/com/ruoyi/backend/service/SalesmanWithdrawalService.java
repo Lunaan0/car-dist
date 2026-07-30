@@ -3,14 +3,12 @@ package com.ruoyi.backend.service;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.ruoyi.backend.entity.domain.DistFinanceLedger;
 import com.ruoyi.backend.entity.domain.DistFinanceWithdrawal;
-import com.ruoyi.backend.entity.domain.DistUser;
 import com.ruoyi.backend.entity.dto.FinanceWithdrawalCreateDTO;
 import com.ruoyi.backend.entity.dto.SalesmanWithdrawalCreateDTO;
 import com.ruoyi.backend.entity.vo.SalesmanWithdrawalOverviewVO;
 import com.ruoyi.backend.entity.vo.SalesmanWithdrawalResultVO;
 import com.ruoyi.backend.mapper.DistFinanceLedgerMapper;
 import com.ruoyi.backend.mapper.DistFinanceWithdrawalMapper;
-import com.ruoyi.backend.enums.DistUserRoleType;
 import com.ruoyi.common.exception.ServiceException;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
@@ -29,10 +27,10 @@ public class SalesmanWithdrawalService {
     private final IDistUserBankCardService bankCardService;
     private final IDeliveryRuleConfigService deliveryRuleConfigService;
     private final IDistFinanceCenterService financeCenterService;
-    private final IDistUserService distUserService;
+    private final SalesmanStoreAccessService salesmanStoreAccessService;
 
     public SalesmanWithdrawalOverviewVO getOverview(Long salesmanId) {
-        requireActiveSalesman(salesmanId);
+        salesmanStoreAccessService.requireActiveSalesmanStore(salesmanId);
         long availableAmount = loadWithdrawableLedgers(salesmanId).stream()
             .map(DistFinanceLedger::getAmountCents)
             .mapToLong(value -> value == null ? 0L : value)
@@ -51,7 +49,7 @@ public class SalesmanWithdrawalService {
     }
 
     public SalesmanWithdrawalResultVO createWithdrawal(Long salesmanId, SalesmanWithdrawalCreateDTO request) {
-        requireActiveSalesman(salesmanId);
+        salesmanStoreAccessService.requireActiveSalesmanStore(salesmanId);
         if (bankCardService.getCurrentBankCardEntity(salesmanId) == null) {
             throw new ServiceException("请先绑定提现银行卡");
         }
@@ -91,10 +89,4 @@ public class SalesmanWithdrawalService {
             .orderByAsc(DistFinanceLedger::getId));
     }
 
-    private void requireActiveSalesman(Long userId) {
-        DistUser user = distUserService.getById(userId);
-        if (user == null || user.getRoleType() != DistUserRoleType.SALESMAN || Boolean.TRUE.equals(user.getStatus())) {
-            throw new ServiceException("当前用户不是启用状态的业务员");
-        }
-    }
 }

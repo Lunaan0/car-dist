@@ -15,6 +15,7 @@ import com.ruoyi.backend.service.payment.DisabledPaymentChannel;
 import com.ruoyi.backend.service.payment.PaymentChannel;
 import com.ruoyi.common.exception.ServiceException;
 import lombok.RequiredArgsConstructor;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -55,7 +56,7 @@ public class UniversalPaymentServiceImpl implements IUniversalPaymentService {
     private final List<PaymentChannel> channelList;
 
     @Override
-    @Transactional
+    @Transactional(rollbackFor = Exception.class)
     public PaymentTransactionVO create(Long payerUserId, PaymentCreateDTO dto) {
         PaymentBizType bizType = PaymentBizType.fromCode(dto.getBizType());
         PaymentMethod method = PaymentMethod.fromCode(dto.getPaymentMethod());
@@ -75,7 +76,18 @@ public class UniversalPaymentServiceImpl implements IUniversalPaymentService {
         transaction.setAmountCents(target.amountCents());
         transaction.setStatus(PENDING);
         channel(method).create(transaction);
-        if (transactionMapper.insert(transaction) != 1) throw new ServiceException("创建支付交易失败");
+        try {
+            if (transactionMapper.insert(transaction) != 1) {
+                throw new ServiceException("创建支付交易失败");
+            }
+        } catch (DuplicateKeyException exception) {
+            // 同一业务订单只允许存在一笔待支付交易；并发请求命中唯一键后返回已创建的交易。
+            PaymentTransaction pending = latestPending(bizType, dto.getBizId());
+            if (pending == null) {
+                throw exception;
+            }
+            return toVo(pending);
+        }
         return toVo(transaction);
     }
 
@@ -88,7 +100,7 @@ public class UniversalPaymentServiceImpl implements IUniversalPaymentService {
     }
 
     @Override
-    @Transactional
+    @Transactional(rollbackFor = Exception.class)
     public void confirmMock(Long payerUserId, String tradeNo) {
         PaymentTransaction transaction = requireTransaction(payerUserId, tradeNo);
         if (PAID.equals(transaction.getStatus())) return;
@@ -108,13 +120,16 @@ public class UniversalPaymentServiceImpl implements IUniversalPaymentService {
     }
 
     @Override
-    @Transactional
+    @Transactional(rollbackFor = Exception.class)
     public void refund(Long payerUserId, String tradeNo, PaymentRefundDTO dto) {
         PaymentTransaction transaction = requireTransaction(payerUserId, tradeNo);
         if (!PAID.equals(transaction.getStatus())) throw new ServiceException("仅已支付交易可以退款");
         if (!Objects.equals(transaction.getAmountCents(), dto.getAmountCents())) {
             throw new ServiceException("当前仅支持整单退款，退款金额必须与实际支付金额一致");
         }
+        assertRefundable(PaymentBizType.fromCode(transaction.getBizType()), transaction.getBizId());
+        // 渠道退款属于不可由数据库事务回滚的外部副作用，必须在调用前完成业务单可退款校验。
+        // 否则已交付购车订单会出现渠道已退款、随后订单状态回滚失败的资金与业务状态不一致。
         channel(PaymentMethod.fromCode(transaction.getPaymentMethod())).refund(transaction);
         if (transactionMapper.update(null, new LambdaUpdateWrapper<PaymentTransaction>()
             .eq(PaymentTransaction::getId, transaction.getId()).eq(PaymentTransaction::getStatus, PAID)
@@ -171,7 +186,14 @@ public class UniversalPaymentServiceImpl implements IUniversalPaymentService {
         return target(order.getOrderNo(), cents(order.getPayAmount()));
     }
     private Target chargingTarget(Long userId, Long id) { DistChargingOrder order=require(chargingOrderMapper.selectById(id),"充电订单不存在"); assertOwner(userId,order.getUserId()); if (!OrderStatus.COMPLETED.equals(order.getOrderStatus())) throw new ServiceException("充电结束结算后才能支付"); return target(order.getOrderNo(),cents(order.getTotalAmount())); }
-    private Target maintenanceTarget(Long userId, Long id) { DistMaintenanceOrder order=require(maintenanceOrderMapper.selectById(id),"维保订单不存在"); assertOwner(userId,order.getUserId()); return target(order.getOrderNo(),cents(order.getTotalAmount())); }
+    private Target maintenanceTarget(Long userId, Long id) {
+        DistMaintenanceOrder order = require(maintenanceOrderMapper.selectById(id), "维保订单不存在");
+        assertOwner(userId, order.getUserId());
+        if (!"3".equals(order.getOrderStatus()) || !"0".equals(order.getPayStatus())) {
+            throw new ServiceException("仅已完成且未支付的维保订单可以支付");
+        }
+        return target(order.getOrderNo(), cents(order.getTotalAmount()));
+    }
     private Target rescueTarget(Long userId, Long id) { DistRescueOrder order=require(rescueOrderMapper.selectById(id),"救援订单不存在"); assertOwner(userId,order.getUserId()); return target(order.getOrderNo(),cents(order.getTotalAmount())); }
     private Target insuranceTarget(Long userId, Long id) { CarInsurancePolicy policy=require(insurancePolicyMapper.selectById(id),"保单不存在"); CarOrder order=require(carOrderMapper.selectById(policy.getOrderId()),"关联购车订单不存在"); assertCarOwner(userId,order); return target(policy.getPolicyNo()==null?"INS"+policy.getId():policy.getPolicyNo(),value(policy.getPremiumCents())); }
 
@@ -215,8 +237,25 @@ public class UniversalPaymentServiceImpl implements IUniversalPaymentService {
         }; if(rows!=1) throw new ServiceException("业务订单状态已变化，不能退款");
     }
 
+    /**
+     * 在调用不可回滚的支付渠道前校验业务单仍可退款。
+     *
+     * <p>目前只有购车订单在支付后可能进入交付链路；一旦实车已交付，不能再由支付模块发起退款。
+     * 其余业务单的最终并发状态裁决仍由 {@link #rollbackPaid(PaymentBizType, Long)} 的条件更新负责。</p>
+     */
+    private void assertRefundable(PaymentBizType type, Long id) {
+        if (type != PaymentBizType.CAR_ORDER) {
+            return;
+        }
+        CarOrder order = require(carOrderMapper.selectById(id), "购车订单不存在");
+        if (order.getDeliveredTime() != null) {
+            throw new ServiceException("车辆已交付，不能在支付模块直接退款");
+        }
+    }
+
     private PaymentChannel channel(PaymentMethod method) { return channelList.stream().filter(c->c.getMethod()==method).findFirst().orElseGet(()->new DisabledPaymentChannel(method)); }
     private PaymentTransaction latest(PaymentBizType type,Long id){return transactionMapper.selectOne(new LambdaQueryWrapper<PaymentTransaction>().eq(PaymentTransaction::getBizType,type.getCode()).eq(PaymentTransaction::getBizId,id).orderByDesc(PaymentTransaction::getId).last("LIMIT 1"),false);}
+    private PaymentTransaction latestPending(PaymentBizType type,Long id){return transactionMapper.selectOne(new LambdaQueryWrapper<PaymentTransaction>().eq(PaymentTransaction::getBizType,type.getCode()).eq(PaymentTransaction::getBizId,id).eq(PaymentTransaction::getStatus,PENDING).orderByDesc(PaymentTransaction::getId).last("LIMIT 1"),false);}
     private PaymentTransaction requireTransaction(Long userId,String no){PaymentTransaction t=transactionMapper.selectOne(new LambdaQueryWrapper<PaymentTransaction>().eq(PaymentTransaction::getTradeNo,no).eq(PaymentTransaction::getPayerUserId,userId).last("LIMIT 1"));if(t==null)throw new ServiceException("支付交易不存在");return t;}
     private PaymentTransactionVO toVo(PaymentTransaction t){PaymentTransactionVO v=new PaymentTransactionVO();v.setId(t.getId());v.setTradeNo(t.getTradeNo());v.setBizType(t.getBizType());v.setBizId(t.getBizId());v.setBizNo(t.getBizNo());v.setPaymentMethod(t.getPaymentMethod());v.setPaymentEnvironment(t.getPaymentEnvironment());v.setAmountCents(t.getAmountCents());v.setStatus(t.getStatus());v.setPaidTime(t.getPaidTime());v.setRefundedTime(t.getRefundedTime());return v;}
     private String nextNo(String p){return p+NO_TIME.format(LocalDateTime.now())+UUID.randomUUID().toString().replace("-","").substring(0,8).toUpperCase();}

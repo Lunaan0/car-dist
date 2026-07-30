@@ -38,6 +38,7 @@ import java.util.stream.Collectors;
 public class TechnicianOrderService {
     private final IDistServiceTechnicianService technicianService;
     private final TechnicianOrderEligibilityService eligibilityService;
+    private final IDistRescueOrderService rescueOrderService;
     private final DistRescueOrderMapper rescueOrderMapper;
     private final DistMaintenanceOrderMapper maintenanceOrderMapper;
     private final DistAccessoryOrderMapper accessoryOrderMapper;
@@ -83,22 +84,21 @@ public class TechnicianOrderService {
         if (!TechnicianOrderEligibilityService.ORDER_ACCESSORY.equals(type)) {
             technicianService.requireAssignable(technician.getId(), type, requiredSkills);
         }
-        int rows;
         if (TechnicianOrderEligibilityService.ORDER_RESCUE.equals(type)) {
-            rows = rescueOrderMapper.update(null, new LambdaUpdateWrapper<DistRescueOrder>()
-                .eq(DistRescueOrder::getId, orderId).eq(DistRescueOrder::getDelFlag, "0")
-                .eq(DistRescueOrder::getOrderStatus, RescueOrderStatus.PENDING.getCode()).isNull(DistRescueOrder::getTechnicianId)
-                // 列表过滤只是体验优化；条件更新必须再次保证技师不能通过接口承接自己下的订单。
-                .isNotNull(DistRescueOrder::getUserId).ne(DistRescueOrder::getUserId, userId)
-                // 门店归属由订单来源固化，技师可自由接单，不能按技师账号覆盖原门店业绩和可见范围。
-                .set(DistRescueOrder::getTechnicianId, technician.getId()));
-        } else if (TechnicianOrderEligibilityService.ORDER_MAINTENANCE.equals(type)) {
+            // 救援自主抢单一次性完成技师归属与状态推进，防止车主取消抢在两步更新之间生效。
+            rescueOrderService.claimAndAcceptByTechnician(orderId, technician.getId(), userId, technician.getName());
+            return;
+        }
+        int rows;
+        if (TechnicianOrderEligibilityService.ORDER_MAINTENANCE.equals(type)) {
             rows = maintenanceOrderMapper.update(null, new LambdaUpdateWrapper<DistMaintenanceOrder>()
                 .eq(DistMaintenanceOrder::getId, orderId).eq(DistMaintenanceOrder::getDelFlag, "0")
                 .eq(DistMaintenanceOrder::getOrderStatus, MaintenanceOrderStatus.WAITING.getCode()).isNull(DistMaintenanceOrder::getTechnicianId)
                 .isNotNull(DistMaintenanceOrder::getUserId).ne(DistMaintenanceOrder::getUserId, userId)
-                // 同上：仅写入承接技师，保留订单已有的门店归属快照。
-                .set(DistMaintenanceOrder::getTechnicianId, technician.getId()));
+                // 维保自主接单即表示技师已经承接，必须与技师归属在同一条条件更新中推进到“待处理”。
+                // 若只写 technicianId，车主端仍会按状态 0 显示“待接单”，并且在并发窗口内仍可能被取消或再次认领。
+                .set(DistMaintenanceOrder::getTechnicianId, technician.getId())
+                .set(DistMaintenanceOrder::getOrderStatus, MaintenanceOrderStatus.ACCEPTED.getCode()));
         } else {
             rows = accessoryOrderMapper.update(null, new LambdaUpdateWrapper<DistAccessoryOrder>()
                 .eq(DistAccessoryOrder::getId, orderId).eq(DistAccessoryOrder::getDelFlag, "0")

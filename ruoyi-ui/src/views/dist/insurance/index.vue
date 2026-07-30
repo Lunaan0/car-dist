@@ -2,7 +2,24 @@
   <div class="app-container">
     <div class="header"><h2>保险管理</h2><el-button type="primary" size="small" @click="openPolicy()">新增保单</el-button></div>
     <el-tabs v-model="tab" @tab-click="load">
-      <el-tab-pane label="保单管理" name="policies"><el-form :inline="true" size="small"><el-input v-model="query.keyword" placeholder="保单号" clearable/><el-select v-model="query.status" clearable placeholder="保单状态"><el-option v-for="x in statuses" :key="x.value" :label="x.label" :value="x.value"/></el-select><el-button type="primary" @click="loadPolicies">查询</el-button></el-form><el-table :data="policies" v-loading="loading" border><el-table-column prop="policyNo" label="保单号"/><el-table-column prop="orderNo" label="订单号"/><el-table-column prop="customerName" label="客户"/><el-table-column prop="insurerName" label="保险公司"/><el-table-column prop="productName" label="保险产品"/><el-table-column prop="expiryDate" label="到期日"/><el-table-column label="操作"><template slot-scope="s"><el-button type="text" @click="openPolicy(s.row)">编辑</el-button><el-button type="text" @click="openDetail(s.row)">保单台账</el-button></template></el-table-column></el-table><pagination v-show="total>0" :total="total" :page.sync="query.pageNum" :limit.sync="query.pageSize" @pagination="loadPolicies"/></el-tab-pane>
+      <el-tab-pane label="保单管理" name="policies"><el-form :inline="true" size="small"><el-input v-model="query.keyword" placeholder="保单号" clearable/><el-select v-model="query.status" clearable placeholder="保单状态"><el-option v-for="x in statuses" :key="x.value" :label="x.label" :value="x.value"/></el-select><el-button type="primary" @click="loadPolicies">查询</el-button></el-form><el-table :data="policies" v-loading="loading" border><el-table-column prop="policyNo" label="保单号"/><el-table-column prop="orderNo" label="订单号"/><el-table-column prop="customerName" label="客户"/><el-table-column prop="insurerName" label="保险公司"/><el-table-column prop="productName" label="保险产品"/><el-table-column prop="expiryDate" label="到期日"/><el-table-column label="收款"><template slot-scope="s"><el-tag :type="s.row.payStatus === '1' ? 'success' : 'info'">{{ s.row.payStatus === '1' ? '已收款' : '待确认' }}</el-tag></template></el-table-column><el-table-column label="操作" width="190"><template slot-scope="s"><el-button type="text" @click="openPolicy(s.row)">编辑</el-button><el-button type="text" @click="openDetail(s.row)">保单台账</el-button><el-button v-if="s.row.status === 'effective' && s.row.payStatus !== '1'" type="text" @click="confirmPayment(s.row)">确认收款</el-button></template></el-table-column></el-table><pagination v-show="total>0" :total="total" :page.sync="query.pageNum" :limit.sync="query.pageSize" @pagination="loadPolicies"/></el-tab-pane>
+      <el-tab-pane label="工作台" name="dashboard">
+        <el-row :gutter="12" class="dashboard-cards">
+          <el-col :span="4"><div class="metric"><div>保单总数</div><strong>{{ dashboard.policyCount || 0 }}</strong></div></el-col>
+          <el-col :span="4"><div class="metric warning"><div>待确认收款</div><strong>{{ dashboard.pendingPaymentCount || 0 }}</strong></div></el-col>
+          <el-col :span="4"><div class="metric warning"><div>7天内到期</div><strong>{{ dashboard.expiringWithin7DaysCount || 0 }}</strong></div></el-col>
+          <el-col :span="4"><div class="metric"><div>60天续保任务</div><strong>{{ dashboard.expiringWithin60DaysCount || 0 }}</strong></div></el-col>
+          <el-col :span="4"><div class="metric"><div>理赔案件</div><strong>{{ dashboard.claimCount || 0 }}</strong></div></el-col>
+          <el-col :span="4"><div class="metric success"><div>已收佣金(元)</div><strong>{{ formatYuan(dashboard.paidCommissionCents) }}</strong></div></el-col>
+        </el-row>
+        <el-table :data="renewalTasks.slice(0, 5)" size="small" border><el-table-column prop="policyNo" label="保单号"/><el-table-column prop="customerName" label="客户"/><el-table-column prop="productName" label="产品"/><el-table-column prop="expiryDate" label="到期日"/><el-table-column label="操作" width="90"><template slot-scope="scope"><el-button type="text" @click="openDetail(scope.row)">跟进</el-button></template></el-table-column></el-table>
+      </el-tab-pane>
+      <el-tab-pane label="续保任务" name="renewals">
+        <el-table :data="renewalTasks" v-loading="loading" border><el-table-column prop="policyNo" label="保单号"/><el-table-column prop="customerName" label="客户"/><el-table-column prop="insurerName" label="保险公司"/><el-table-column prop="productName" label="产品"/><el-table-column prop="expiryDate" label="到期日"/><el-table-column label="操作" width="90"><template slot-scope="scope"><el-button type="text" @click="openDetail(scope.row)">跟进</el-button></template></el-table-column></el-table>
+      </el-tab-pane>
+      <el-tab-pane label="理赔案件" name="claims">
+        <el-table :data="claims" v-loading="loading" border><el-table-column prop="policyId" label="保单ID"/><el-table-column prop="eventDate" label="出险日期"/><el-table-column prop="eventStatus" label="处理状态"/><el-table-column prop="eventContent" label="出险说明" min-width="260" show-overflow-tooltip/><el-table-column prop="createBy" label="经办人"/></el-table>
+      </el-tab-pane>
       <el-tab-pane label="保险产品" name="products"><div class="toolbar"><el-button type="primary" size="small" @click="openProduct()">新增产品</el-button></div><el-table :data="products" v-loading="loading" border><el-table-column prop="insurerName" label="保险公司"/><el-table-column prop="productName" label="产品名称"/><el-table-column prop="insuranceType" label="保险类型"/><el-table-column prop="coverageContent" label="保障内容"/><el-table-column prop="commissionRate" label="佣金比例(%)"/><el-table-column label="操作"><template slot-scope="s"><el-button type="text" @click="openProduct(s.row)">编辑</el-button><el-button type="text" @click="remove(s.row)">删除</el-button></template></el-table-column></el-table></el-tab-pane>
       <el-tab-pane label="保障项目" name="coverageItems">
         <div class="toolbar"><el-button type="primary" size="small" @click="openCoverageItem()">新增保障项目</el-button></div>
@@ -58,10 +75,14 @@ import {
   addInsuranceMaterial,
   deleteInsuranceCoverageItem,
   deleteInsuranceProduct,
+  confirmInsurancePayment,
+  getInsuranceDashboard,
   getInsurancePolicy,
+  listInsuranceClaims,
   listInsuranceCoverageItems,
   listInsurancePolicies,
   listInsuranceProducts,
+  listInsuranceRenewalTasks,
   saveInsuranceCoverageItem,
   saveInsurancePolicy,
   saveInsuranceProduct,
@@ -76,7 +97,7 @@ const emptyCoverageItem = () => ({ id: null, itemCode: '', itemName: '', insuran
 export default {
   data () {
     return {
-      tab: 'policies', loading: false, products: [], policies: [], coverageItems: [], enabledCoverageItems: [], total: 0,
+      tab: 'policies', loading: false, products: [], policies: [], coverageItems: [], enabledCoverageItems: [], renewalTasks: [], claims: [], dashboard: {}, total: 0,
       productOpen: false, policyOpen: false, detailOpen: false, coverageItemOpen: false, current: null, productCoverageRows: [],
       product: emptyProduct(), policy: emptyPolicy(), coverageItem: emptyCoverageItem(),
       material: { materialType: '', fileName: '', objectKey: '' },
@@ -124,6 +145,8 @@ export default {
   created () {
     this.loadPolicies()
     this.loadCoverageItems()
+    this.loadDashboard()
+    this.loadRenewalTasks()
   },
   computed: {
     allPremiumYuan () {
@@ -143,7 +166,10 @@ export default {
   },
   methods: {
     load () {
-      if (this.tab === 'products') this.loadProducts()
+      if (this.tab === 'dashboard') { this.loadDashboard(); this.loadRenewalTasks() }
+      else if (this.tab === 'renewals') this.loadRenewalTasks()
+      else if (this.tab === 'claims') this.loadClaims()
+      else if (this.tab === 'products') this.loadProducts()
       else if (this.tab === 'coverageItems') this.loadCoverageItems()
       else this.loadPolicies()
     },
@@ -165,6 +191,21 @@ export default {
         const page = response.data || {}
         this.policies = page.records || []
         this.total = Number(page.total || 0)
+      }).finally(() => { this.loading = false })
+    },
+    loadDashboard () {
+      getInsuranceDashboard().then(response => { this.dashboard = response.data || {} })
+    },
+    loadRenewalTasks () {
+      this.loading = true
+      return listInsuranceRenewalTasks({ pageNum: 1, pageSize: 50, days: 60 }).then(response => {
+        this.renewalTasks = (response.data || {}).records || []
+      }).finally(() => { this.loading = false })
+    },
+    loadClaims () {
+      this.loading = true
+      return listInsuranceClaims({ pageNum: 1, pageSize: 50 }).then(response => {
+        this.claims = (response.data || {}).records || []
       }).finally(() => { this.loading = false })
     },
     openProduct (row) {
@@ -225,10 +266,28 @@ export default {
         saveInsurancePolicy(payload).then(() => { this.policyOpen = false; this.loadPolicies() })
       })
     },
-    openDetail (row) { getInsurancePolicy(row.id).then(response => { this.current = response.data || {}; this.detailOpen = true }) },
-    refreshDetail () { return getInsurancePolicy(this.current.id).then(response => { this.current = response.data || {} }) },
+    confirmPayment (row) {
+      this.$modal.confirm(`确认保单 ${row.policyNo} 已实际到账？确认后将计入保险已收业绩。`).then(() => confirmInsurancePayment(row.id)).then(() => {
+        this.$modal.msgSuccess('收款确认成功')
+        this.loadPolicies()
+        this.loadDashboard()
+      }).catch(() => {})
+    },
+    openDetail (row) { getInsurancePolicy(row.id).then(response => { this.current = this.enrichPolicyDetail(response.data || {}); this.detailOpen = true }) },
+    refreshDetail () { return getInsurancePolicy(this.current.id).then(response => { this.current = this.enrichPolicyDetail(response.data || {}) }) },
+    enrichPolicyDetail (policy) {
+      const events = policy.events || []
+      // 后端统一返回保单事件，页面按业务类型派生展示字段，避免维护两套跟进、理赔数据源。
+      policy.followups = events.filter(event => event.eventType === 'renewal').map(event => ({ followupDate: event.eventDate, followupStatus: event.eventStatus, followupContent: event.eventContent }))
+      policy.claims = events.filter(event => event.eventType === 'claim').map(event => {
+        let extra = {}
+        try { extra = event.extraJson ? JSON.parse(event.extraJson) : {} } catch (error) { extra = {} }
+        return { claimNo: extra.claimNo || '', accidentDate: event.eventDate, status: event.eventStatus }
+      })
+      return policy
+    },
     uploadMaterialFile (request) {
-      uploadInsuranceMaterial(request.file).then(response => {
+      uploadInsuranceMaterial(this.current.id, request.file).then(response => {
         const data = response.data || {}
         this.material.objectKey = data.objectKey
         this.material.fileName = data.fileName
@@ -257,4 +316,4 @@ export default {
   }
 }
 </script>
-<style scoped>.header{display:flex;justify-content:space-between;align-items:center;margin-bottom:16px}.toolbar{margin-bottom:12px}</style>
+<style scoped>.header{display:flex;justify-content:space-between;align-items:center;margin-bottom:16px}.toolbar{margin-bottom:12px}.dashboard-cards{margin:0 0 16px}.metric{min-height:84px;padding:14px;border:1px solid #dfe4ed;background:#fff;color:#606266}.metric strong{display:block;margin-top:8px;font-size:22px;color:#303133}.metric.warning strong{color:#e6a23c}.metric.success strong{color:#67c23a}</style>

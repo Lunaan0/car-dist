@@ -247,16 +247,16 @@
         </el-tabs>
       </el-card>
       <el-dialog :title="memberDialogTitle" :visible.sync="memberDialogOpen" width="720px" append-to-body>
-        <el-form ref="memberForm" :model="form" :rules="memberRules" label-width="100px">
+        <el-form ref="memberForm" :model="form" :rules="memberRules" label-width="100px" class="member-dialog-form">
           <el-row :gutter="16">
-            <el-col :span="12"><el-form-item label="账号" prop="username"><el-input v-model="form.username" /></el-form-item></el-col>
-            <el-col :span="12"><el-form-item label="姓名" prop="realName"><el-input v-model="form.realName" /></el-form-item></el-col>
-            <el-col :span="12"><el-form-item label="手机号" prop="phone"><el-input v-model="form.phone" /></el-form-item></el-col>
-            <el-col :span="12"><el-form-item label="邮箱"><el-input v-model="form.email" /></el-form-item></el-col>
-            <el-col :span="12"><el-form-item label="角色类型" prop="roleType"><el-select v-model="form.roleType" @change="handleRoleTypeChange"><el-option v-for="item in roleTypeOptions" :key="item.value" :label="item.label" :value="item.value" /></el-select></el-form-item></el-col>
-            <el-col :span="12"><el-form-item label="组织层级" prop="level"><el-select v-model="form.level" @change="handleLevelChange"><el-option v-for="item in levelOptions" :key="item.value" :label="item.label" :value="item.value" /></el-select></el-form-item></el-col>
-            <el-col :span="12"><el-form-item label="上级账号" prop="parentId"><el-select v-model="form.parentId" clearable placeholder="请选择上级账号"><el-option v-for="item in parentOptions" :key="item.id" :label="item.label" :value="item.id" /></el-select></el-form-item></el-col>
-            <el-col :span="12"><el-form-item label="账号状态" prop="status"><el-switch v-model="form.status" /></el-form-item></el-col>
+            <el-col :span="12"><el-form-item class="member-dialog-form__item" label="账号" prop="username"><el-input v-model="form.username" /></el-form-item></el-col>
+            <el-col :span="12"><el-form-item class="member-dialog-form__item" label="姓名" prop="realName"><el-input v-model="form.realName" /></el-form-item></el-col>
+            <el-col :span="12"><el-form-item class="member-dialog-form__item" label="手机号" prop="phone"><el-input v-model="form.phone" /></el-form-item></el-col>
+            <el-col :span="12"><el-form-item class="member-dialog-form__item" label="邮箱"><el-input v-model="form.email" /></el-form-item></el-col>
+            <el-col :span="12"><el-form-item class="member-dialog-form__item" label="角色类型" prop="roleType"><el-select v-model="form.roleType" @change="handleRoleTypeChange"><el-option v-for="item in roleTypeOptions" :key="item.value" :label="item.label" :value="item.value" /></el-select></el-form-item></el-col>
+            <el-col :span="12"><el-form-item class="member-dialog-form__item" label="组织层级" prop="level"><el-select v-model="form.level" @change="handleLevelChange"><el-option v-for="item in levelOptions" :key="item.value" :label="item.label" :value="item.value" /></el-select></el-form-item></el-col>
+            <el-col :span="12"><el-form-item class="member-dialog-form__item" label="上级账号" prop="parentId"><el-select v-model="form.parentId" clearable placeholder="请选择上级账号"><el-option v-for="item in parentOptions" :key="item.id" :label="item.label" :value="item.id" /></el-select></el-form-item></el-col>
+            <el-col :span="12"><el-form-item class="member-dialog-form__item" label="账号状态" prop="status"><el-switch v-model="form.status" active-text="停用" inactive-text="启用" /></el-form-item></el-col>
             <el-col :span="24"><el-form-item label="备注"><el-input v-model="form.remark" type="textarea" :rows="3" /></el-form-item></el-col>
           </el-row>
         </el-form>
@@ -385,7 +385,9 @@ export default {
         { label: '正常在岗', value: 'active' },
         { label: '暂停在岗', value: 'suspended' },
         { label: '迁移中', value: 'transferred' },
-        { label: '已离岗', value: 'left' }
+        { label: '已离岗', value: 'left' },
+        { label: '待审核', value: 'pending' },
+        { label: '已拒绝', value: 'rejected' }
       ],
       changeTypeOptions: [
         { label: '新增账号', value: 'CREATE' },
@@ -881,6 +883,12 @@ export default {
       if (value === 'left') {
         return 'info'
       }
+      if (value === 'pending') {
+        return 'warning'
+      }
+      if (value === 'rejected') {
+        return 'danger'
+      }
       return ''
     },
     formatChangeType(value) {
@@ -892,6 +900,12 @@ export default {
 </script>
 
 <style lang="scss" scoped>
+.member-dialog-form__item {
+  // 预留校验提示空间，姓名为空时显示错误信息也不会改变后续字段的位置。
+  min-height: 62px;
+  margin-bottom: 0;
+}
+
 .org-manage-page {
   display: flex;
   gap: 16px;

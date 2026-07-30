@@ -44,4 +44,16 @@ public class DistWechatAdSlot extends BaseEntity {
 
     /** 0 启用，1 停用。 */
     private String status;
+
+    /** 小程序最近一次上报的组件运行状态：LOAD 或 ERROR。 */
+    private String lastRuntimeStatus;
+
+    /** 微信组件最近一次错误码；加载成功时清空。 */
+    private String lastErrorCode;
+
+    /** 微信组件最近一次错误信息；仅用于运营排查，不记录用户信息。 */
+    private String lastErrorMessage;
+
+    /** 最近一次小程序运行状态上报时间。 */
+    private java.time.LocalDateTime lastRuntimeTime;
 }

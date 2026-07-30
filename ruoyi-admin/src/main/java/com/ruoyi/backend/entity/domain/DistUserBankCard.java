@@ -4,6 +4,7 @@ import com.baomidou.mybatisplus.annotation.IdType;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
 import com.baomidou.mybatisplus.annotation.TableField;
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.ruoyi.common.core.domain.BaseEntity;
 import lombok.Data;
 import lombok.EqualsAndHashCode;
@@ -28,6 +29,7 @@ public class DistUserBankCard extends BaseEntity {
      * 银行卡密文。数据库沿用历史列名 bank_card_no，但该列严禁保存或返回明文卡号。
      */
     @TableField("bank_card_no")
+    @JsonIgnore
     private String bankCardCiphertext;
     private String status;
 }

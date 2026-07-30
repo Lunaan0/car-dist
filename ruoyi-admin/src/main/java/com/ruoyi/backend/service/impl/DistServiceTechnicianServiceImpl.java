@@ -86,8 +86,6 @@ public class DistServiceTechnicianServiceImpl extends ServiceImpl<DistServiceTec
         if (technician == null) {
             // 历史技师没有登录账号；同手机号注册并申请时，将旧档案绑定到新账号，保留评分和服务统计。
             // 历史档案不得仅凭手机号自动认领，避免号码回收或历史重复数据造成错绑。
-        }
-        if (technician == null) {
             technician = new DistServiceTechnician().setUserId(userId).setRating(BigDecimal.ZERO)
                 .setServiceCount(0).setRescueCount(0).setMaintenanceCount(0).setDelFlag("0");
         }
@@ -123,7 +121,9 @@ public class DistServiceTechnicianServiceImpl extends ServiceImpl<DistServiceTec
             DistServiceTechnicianSkill skill = existing == null ? new DistServiceTechnicianSkill()
                 .setSkillCode(definition.name()).setSkillName(definition.getSkillName()).setDelFlag("0") : existing;
             skill.setSkillName(definition.getSkillName()).setCertificateUrls(requested.getCertificateUrls().trim())
-                .setAuditStatus(AUDIT_PENDING).setAuditRemark(null).setAuditTime(null).setDelFlag("0");
+                // 待审核或被驳回的技能不能参与接单匹配；审核通过时再由审核流程显式恢复为可接单，
+                // 避免历史的暂停状态在重新申报后被错误继承。
+                .setAuditStatus(AUDIT_PENDING).setAuditRemark(null).setAuditTime(null).setServiceStatus("RESTING").setDelFlag("0");
             skillsToSave.add(skill);
         }
         if (firstApplication && skillsToSave.isEmpty()) {
@@ -211,20 +211,34 @@ public class DistServiceTechnicianServiceImpl extends ServiceImpl<DistServiceTec
             .eq(DistServiceTechnicianSkill::getAuditStatus, AUDIT_PENDING)
             .set(DistServiceTechnicianSkill::getAuditStatus, result)
             .set(DistServiceTechnicianSkill::getAuditRemark, auditRemark)
-            .set(DistServiceTechnicianSkill::getAuditTime, LocalDateTime.now())) != 1) {
+            .set(DistServiceTechnicianSkill::getAuditTime, LocalDateTime.now())
+            // 单项技能审核通过后默认开放该技能接单；驳回时明确保持暂停，防止状态字段与审核结论冲突。
+            .set(DistServiceTechnicianSkill::getServiceStatus,
+                AUDIT_APPROVED.equals(result) ? STATUS_AVAILABLE : "RESTING")) != 1) {
             throw new ServiceException("技师技能已被其他审核操作处理，请刷新后重试");
         }
         refreshTechnicianAuditState(technician, auditRemark);
     }
 
     @Override
-    public void updateServiceStatus(Long technicianId, String serviceStatus) {
+    public void updateSkillServiceStatus(Long technicianId, Long skillId, String serviceStatus) {
         DistServiceTechnician technician = getRequired(technicianId);
-        if (!AUDIT_APPROVED.equals(technician.getAuditStatus())) throw new ServiceException("仅审核通过的技师可以调整接单状态");
+        if (!AUDIT_APPROVED.equals(technician.getAuditStatus())) {
+            throw new ServiceException("仅审核通过的技师可以调整技能接单状态");
+        }
         String status = normalizeCode(serviceStatus);
-        if (!STATUS_AVAILABLE.equals(status) && !"RESTING".equals(status)) throw new ServiceException("接单状态仅支持 AVAILABLE 或 RESTING");
-        technician.setServiceStatus(status);
-        if (!updateById(technician)) throw new ServiceException("更新接单状态失败");
+        if (!STATUS_AVAILABLE.equals(status) && !"RESTING".equals(status)) {
+            throw new ServiceException("技能接单状态仅支持 AVAILABLE 或 RESTING");
+        }
+        // 管理端只修改指定技能的候选、派单和抢单资格，不撤销既有订单，也不影响同档案下的其他技能。
+        if (technicianSkillMapper.update(null, new LambdaUpdateWrapper<DistServiceTechnicianSkill>()
+            .eq(DistServiceTechnicianSkill::getId, skillId)
+            .eq(DistServiceTechnicianSkill::getTechnicianId, technician.getId())
+            .eq(DistServiceTechnicianSkill::getDelFlag, "0")
+            .eq(DistServiceTechnicianSkill::getAuditStatus, AUDIT_APPROVED)
+            .set(DistServiceTechnicianSkill::getServiceStatus, status)) != 1) {
+            throw new ServiceException("技能不存在、未审核通过或不属于当前技师");
+        }
     }
 
     @Override
@@ -271,12 +285,34 @@ public class DistServiceTechnicianServiceImpl extends ServiceImpl<DistServiceTec
     }
 
     @Override
+    public boolean isOrderTypeAssignable(Long technicianId, String orderType) {
+        if (technicianId == null) {
+            return false;
+        }
+        String type = normalizeType(orderType);
+        DistServiceTechnician technician = getById(technicianId);
+        return technician != null && "0".equals(technician.getDelFlag())
+            && AUDIT_APPROVED.equals(technician.getAuditStatus())
+            && STATUS_AVAILABLE.equals(technician.getServiceStatus())
+            && containsType(technician.getServiceTypes(), type)
+            && hasApprovedSkillInDomain(technician.getId(), type);
+    }
+
+    @Override
+    public void requireOrderTypeAssignable(Long technicianId, String orderType) {
+        if (!isOrderTypeAssignable(technicianId, orderType)) {
+            throw new ServiceException("该技师当前不具备此类服务的接单资格");
+        }
+    }
+
+    @Override
     public boolean hasApprovedSkills(Long technicianId, Collection<String> requiredSkillCodes) {
         if (requiredSkillCodes == null || requiredSkillCodes.isEmpty()) {
             return true;
         }
         Set<String> expected = requiredSkillCodes.stream().map(this::normalizeSkillCode).collect(Collectors.toSet());
-        Set<String> approved = listSkills(technicianId).stream().filter(skill -> AUDIT_APPROVED.equals(skill.getAuditStatus()))
+        Set<String> approved = listSkills(technicianId).stream()
+            .filter(skill -> AUDIT_APPROVED.equals(skill.getAuditStatus()) && STATUS_AVAILABLE.equals(skill.getServiceStatus()))
             .map(DistServiceTechnicianSkill::getSkillCode).collect(Collectors.toSet());
         return approved.containsAll(expected);
     }
@@ -300,14 +336,6 @@ public class DistServiceTechnicianServiceImpl extends ServiceImpl<DistServiceTec
     }
 
     private DistServiceTechnician getRequired(Long id) { DistServiceTechnician value = getById(id); if (value == null || !"0".equals(value.getDelFlag())) throw new ServiceException("技师档案不存在"); return value; }
-    private DistServiceTechnician findUnboundLegacyProfile(String phone) {
-        if (StringUtils.isEmpty(phone)) {
-            return null;
-        }
-        return getOne(new LambdaQueryWrapper<DistServiceTechnician>()
-            .isNull(DistServiceTechnician::getUserId).eq(DistServiceTechnician::getPhone, phone)
-            .eq(DistServiceTechnician::getDelFlag, "0").last("limit 1"));
-    }
     private DistServiceTechnician attachSkills(DistServiceTechnician technician) { technician.setSkills(listSkills(technician.getId())); return technician; }
     private void fillSkills(List<DistServiceTechnician> technicians) { technicians.forEach(this::attachSkills); }
     private List<DistServiceTechnicianSkill> listSkills(Long technicianId) { return technicianId == null ? Collections.emptyList() : technicianSkillMapper.selectList(new LambdaQueryWrapper<DistServiceTechnicianSkill>().eq(DistServiceTechnicianSkill::getTechnicianId, technicianId).eq(DistServiceTechnicianSkill::getDelFlag, "0").orderByAsc(DistServiceTechnicianSkill::getId)); }
@@ -336,7 +364,10 @@ public class DistServiceTechnicianServiceImpl extends ServiceImpl<DistServiceTec
     private ServiceTechnicianSkill requireSkill(String code) { ServiceTechnicianSkill skill = ServiceTechnicianSkill.fromCode(code); if (skill == null) throw new ServiceException("不支持的技师技能编码"); return skill; }
     private String normalizeSkillCode(String code) { return requireSkill(code).name(); }
     private String resolveServiceTypes(List<DistServiceTechnicianSkill> skills) { return skills.stream().map(skill -> ServiceTechnicianSkill.fromCode(skill.getSkillCode())).filter(java.util.Objects::nonNull).map(ServiceTechnicianSkill::getServiceDomain).filter(domain -> TYPE_MAINTENANCE.equals(domain) || TYPE_RESCUE.equals(domain)).distinct().collect(Collectors.joining(",")); }
-    private boolean hasApprovedSkillInDomain(Long technicianId, String domain) { return listSkills(technicianId).stream().anyMatch(skill -> AUDIT_APPROVED.equals(skill.getAuditStatus()) && domain.equals(requireSkill(skill.getSkillCode()).getServiceDomain())); }
+    private boolean hasApprovedSkillInDomain(Long technicianId, String domain) {
+        return listSkills(technicianId).stream().anyMatch(skill -> AUDIT_APPROVED.equals(skill.getAuditStatus())
+            && STATUS_AVAILABLE.equals(skill.getServiceStatus()) && domain.equals(requireSkill(skill.getSkillCode()).getServiceDomain()));
+    }
     private DistUser requireUser(Long userId) { DistUser user = distUserService.getById(userId); if (user == null || Boolean.TRUE.equals(user.getStatus())) throw new ServiceException("当前登录账号不可用"); return user; }
     private String resolveName(DistUser user) { return StringUtils.isNotEmpty(user.getRealName()) ? user.getRealName() : user.getUsername(); }
     private String normalizeType(String value) { String type = normalizeCode(value); if (!TYPE_MAINTENANCE.equals(type) && !TYPE_RESCUE.equals(type)) throw new ServiceException("服务类型仅支持 MAINTENANCE 或 RESCUE"); return type; }

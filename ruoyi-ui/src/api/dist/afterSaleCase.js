@@ -6,3 +6,4 @@ export function getAfterSaleCase(id) { return request({ url: `/dist-after-sale/c
 export function createAfterSaleCase(data) { return request({ url: '/dist-after-sale/case', method: 'post', data }) }
 export function handleAfterSaleCase(data) { return request({ url: '/dist-after-sale/case/handle', method: 'put', data }) }
 export function completeAfterSaleMaintenance(data) { return request({ url: '/dist-after-sale/case/maintenance/complete', method: 'put', data }) }
+export function completeAfterSaleRescue(data) { return request({ url: '/dist-after-sale/case/rescue/complete', method: 'put', data }) }

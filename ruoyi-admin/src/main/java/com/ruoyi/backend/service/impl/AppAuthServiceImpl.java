@@ -1,6 +1,7 @@
 package com.ruoyi.backend.service.impl;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper;
 import com.ruoyi.backend.config.AppAuthSmsCodeProperties;
 import com.ruoyi.backend.entity.domain.DistStore;
 import com.ruoyi.backend.entity.domain.DistUser;
@@ -36,6 +37,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.util.List;
 import java.util.Random;
+import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 import java.util.regex.Pattern;
 
@@ -445,26 +447,31 @@ public class AppAuthServiceImpl implements IAppAuthService {
         String normalizedPhone = normalizeRequiredPhone(phoneNumber);
 
         String lockKey = buildLockKey(normalizedSceneCode, normalizedPhone);
-        if (Boolean.TRUE.equals(redisCache.hasKey(lockKey))) {
+        String lockToken = UUID.randomUUID().toString();
+        if (!redisCache.setCacheObjectIfAbsent(lockKey, lockToken, safeResendIntervalSeconds(), TimeUnit.SECONDS)) {
             throw new ServiceException("短信发送过于频繁，请稍后再试");
         }
 
         if (isTestMode()) {
             redisCache.setCacheObject(buildCodeKey(normalizedSceneCode, normalizedPhone), resolveTestCode(), safeTtlSeconds(), TimeUnit.SECONDS);
-            redisCache.setCacheObject(lockKey, "1", safeResendIntervalSeconds(), TimeUnit.SECONDS);
             return;
         }
 
-        aliyunSmsAuthService.sendVerifyCode(
-            normalizedSceneCode,
-            normalizedPhone,
-            safeTtlSeconds(),
-            safeResendIntervalSeconds(),
-            safeCodeLength(),
-            resolveTemplateParamName()
-        );
-        redisCache.setCacheObject(buildCodeKey(normalizedSceneCode, normalizedPhone), "SENT", safeTtlSeconds(), TimeUnit.SECONDS);
-        redisCache.setCacheObject(lockKey, "1", safeResendIntervalSeconds(), TimeUnit.SECONDS);
+        try {
+            aliyunSmsAuthService.sendVerifyCode(
+                normalizedSceneCode,
+                normalizedPhone,
+                safeTtlSeconds(),
+                safeResendIntervalSeconds(),
+                safeCodeLength(),
+                resolveTemplateParamName()
+            );
+            redisCache.setCacheObject(buildCodeKey(normalizedSceneCode, normalizedPhone), "SENT", safeTtlSeconds(), TimeUnit.SECONDS);
+        } catch (RuntimeException exception) {
+            // 短信平台调用失败时仅释放本请求持有的占位，不能误删过期后被新请求占用的锁。
+            redisCache.deleteObjectIfValueMatches(lockKey, lockToken);
+            throw exception;
+        }
     }
 
     /**
@@ -495,8 +502,18 @@ public class AppAuthServiceImpl implements IAppAuthService {
             dto.getPhoneAuthAccessToken()
         );
         ensurePhoneAvailable(phone, distUserId, "该手机号已被其他用户绑定");
-        user.setPhone(phone);
-        distUserService.updateById(user);
+        // 只更新手机号，并确认读取时的原手机号尚未变化，避免覆盖资料维护等并发写入。
+        UpdateWrapper<DistUser> update = new UpdateWrapper<DistUser>()
+            .eq("id", distUserId)
+            .set("phone", phone);
+        if (user.getPhone() == null) {
+            update.isNull("phone");
+        } else {
+            update.eq("phone", user.getPhone());
+        }
+        if (!distUserService.update(update)) {
+            throw new ServiceException("手机号已被其他操作更新，请刷新后重试");
+        }
     }
 
     /**
@@ -580,6 +597,10 @@ public class AppAuthServiceImpl implements IAppAuthService {
                     return;
                 }
             } catch (DuplicateKeyException e) {
+                // 数据库唯一键还覆盖手机号、openid 等字段，只有推广码确实被占用时才允许重试。
+                if (!distUserService.countByPromotionCode(distUser.getPromotionCode())) {
+                    throw new ServiceException("手机号或微信账号已被注册");
+                }
                 log.warn("推广码冲突，第{}次重试", i + 1);
                 if (i == 2) {
                     throw new ServiceException("注册失败，请重试");

@@ -32,6 +32,12 @@ public class DistServiceOrderCenterController {
         return Result.success();
     }
 
+    @PreAuthorize("@ss.hasPermi('dist:service-order:edit')")
+    @PutMapping("/maintenance/{id}/next-status")
+    public Result<ServiceOrderVO> advanceMaintenanceOrderStatus(@PathVariable Long id) {
+        return Result.success(serviceOrderCenterService.advanceMaintenanceOrderStatus(id));
+    }
+
     /**
      * 删除仅写入逻辑删除标记，订单明细和金额记录继续保留，满足财务审计与历史追溯需求。
      */

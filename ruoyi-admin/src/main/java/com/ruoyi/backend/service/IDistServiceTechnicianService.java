@@ -16,11 +16,13 @@ public interface IDistServiceTechnicianService extends IService<DistServiceTechn
     DistServiceTechnician apply(Long userId, ServiceTechnicianApplyDTO dto);
     DistServiceTechnician getMyProfile(Long userId);
     void audit(ServiceTechnicianAuditDTO dto);
-    void updateServiceStatus(Long technicianId, String serviceStatus);
+    void updateSkillServiceStatus(Long technicianId, Long skillId, String serviceStatus);
     void updateProfile(Long technicianId, String serviceArea, Integer workYears);
     List<DistServiceTechnician> listAssignable(String serviceType);
     DistServiceTechnician requireAssignable(Long technicianId, String serviceType);
     DistServiceTechnician requireAssignable(Long technicianId, String serviceType, Collection<String> requiredSkillCodes);
+    boolean isOrderTypeAssignable(Long technicianId, String orderType);
+    void requireOrderTypeAssignable(Long technicianId, String orderType);
     boolean hasApprovedSkills(Long technicianId, Collection<String> requiredSkillCodes);
     DistServiceTechnician requireApprovedByUserId(Long userId);
     List<ServiceTechnicianSkillOptionVO> listSkillOptions();

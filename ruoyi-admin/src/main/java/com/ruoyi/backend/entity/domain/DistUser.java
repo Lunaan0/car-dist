@@ -30,6 +30,10 @@ public class DistUser extends BaseEntity {
 
     private String realName;
 
+    /**
+     * 身份证号只用于服务端身份核验；实体被直接作为响应对象时不得序列化到客户端。
+     */
+    @JsonIgnore
     private String idCardNo;
 
     private String email;
@@ -59,6 +63,10 @@ public class DistUser extends BaseEntity {
 
     private Boolean isStoreEmployee;
 
+    /**
+     * 微信账号绑定标识仅供服务端鉴权和账号关联使用，不能随用户实体响应下发。
+     */
+    @JsonIgnore
     private String openid;
 
     /**

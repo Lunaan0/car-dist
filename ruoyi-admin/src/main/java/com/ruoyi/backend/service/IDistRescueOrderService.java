@@ -1,6 +1,7 @@
 package com.ruoyi.backend.service;
 
 import com.ruoyi.backend.entity.domain.DistRescueOrder;
+import com.ruoyi.backend.entity.domain.DistRescueOrderProgress;
 import com.baomidou.mybatisplus.extension.service.IService;
 
 import java.math.BigDecimal;
@@ -45,6 +46,11 @@ public interface IDistRescueOrderService extends IService<DistRescueOrder> {
     List<DistRescueOrder> listAppOrders(Long distUserId);
 
     /**
+     * 查询订单状态流转产生的进度记录。进度写入由救援订单聚合统一维护。
+     */
+    List<DistRescueOrderProgress> listOrderProgress(Long orderId);
+
+    /**
      * 查询当前 App 用户自己的救援订单详情。
      */
     DistRescueOrder getAppOrderDetail(Long distUserId, Long orderId);
@@ -54,6 +60,12 @@ public interface IDistRescueOrderService extends IService<DistRescueOrder> {
      * 技师可以独立接单，门店业绩和可见范围始终以订单来源写入的 storeId 为准。
      */
     void assignTechnician(Long orderId, Long technicianId);
+
+    /**
+     * 技师自主抢单：在一次条件更新中同时写入承接技师并推进至“赶来中”。
+     * 这样车主取消与技师接单并发时只能有一个操作成功，避免已接单订单被取消。
+     */
+    void claimAndAcceptByTechnician(Long orderId, Long technicianId, Long operatorId, String operatorName);
 
     void acceptByTechnician(Long orderId, Long technicianId, Long operatorId, String operatorName);
 

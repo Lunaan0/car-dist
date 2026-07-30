@@ -41,6 +41,7 @@ import com.ruoyi.common.utils.SecurityUtils;
 import com.ruoyi.common.utils.StringUtils;
 import com.ruoyi.extend.service.ObjectStorageService;
 import lombok.RequiredArgsConstructor;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.beans.BeanUtils;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -127,7 +128,19 @@ public class CarOrderLicenseServiceImpl implements ICarOrderLicenseService {
         license.setMaterialStatus(PENDING_MATERIAL);
         license.setHandlerSysUserId(SecurityUtils.getUserId());
         license.setCreateBy(SecurityUtils.getUsername());
-        if (licenseMapper.insert(license) != 1) throw new ServiceException("创建上牌工单失败");
+        try {
+            if (licenseMapper.insert(license) != 1) {
+                throw new ServiceException("创建上牌工单失败");
+            }
+        } catch (DuplicateKeyException exception) {
+            // 订单唯一工单约束命中时，另一并发请求已先创建成功；直接返回该工单保证创建接口幂等。
+            CarOrderLicense concurrentLicense = licenseMapper.selectOne(new LambdaQueryWrapper<CarOrderLicense>()
+                .eq(CarOrderLicense::getOrderId, orderId).last("limit 1"));
+            if (concurrentLicense == null) {
+                throw exception;
+            }
+            return concurrentLicense.getId();
+        }
         appendEvent(license.getId(), "CREATE", null, PENDING_MATERIAL, "创建上牌工单，等待提交资料");
         appendOrderLog(orderId, "创建上牌工单", CarOrderStatus.PROCESSING);
         return license.getId();
@@ -309,8 +322,13 @@ public class CarOrderLicenseServiceImpl implements ICarOrderLicenseService {
         license.setLicenseStatus(COMPLETED);
         license.setCompletedTime(LocalDateTime.now());
         updateLicense(license, ARCHIVED);
-        info.setCurrentStep(CarOrderCurrentStep.CAR_PREP);
-        orderInfoMapper.updateById(info);
+        // 上牌完成只允许从刚校验的上牌节点推进，不能用完整订单档案覆盖还款、里程等其他域字段。
+        if (orderInfoMapper.update(null, new LambdaUpdateWrapper<CarOrderInfo>()
+            .eq(CarOrderInfo::getOrderId, info.getOrderId())
+            .eq(CarOrderInfo::getCurrentStep, CarOrderCurrentStep.LICENSE_AUDIT)
+            .set(CarOrderInfo::getCurrentStep, CarOrderCurrentStep.CAR_PREP)) != 1) {
+            throw new ServiceException("订单节点已变化，不能完成上牌工单");
+        }
         appendEvent(license.getId(), "COMPLETE", ARCHIVED, COMPLETED, "上牌办理完成，订单流转至车辆整备");
         appendOrderLog(license.getOrderId(), "上牌办理完成，订单流转至车辆整备", CarOrderStatus.COMPLETED);
     }

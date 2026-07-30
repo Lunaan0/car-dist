@@ -38,6 +38,7 @@ import com.ruoyi.backend.service.IOrderService;
 import com.ruoyi.backend.service.ICarSalePackageService;
 import com.ruoyi.backend.service.PriceCalculateService;
 import com.ruoyi.backend.service.SalesLeadService;
+import com.ruoyi.backend.service.OrderPrepaidCommissionService;
 import com.ruoyi.common.exception.ServiceException;
 import com.ruoyi.common.utils.PageUtils;
 import com.ruoyi.common.utils.SecurityUtils;
@@ -74,9 +75,10 @@ public class OrderServiceImpl implements IOrderService
     private final DistAgentSnapshotService distAgentSnapshotService;
     private final IDeliveryRuleConfigService deliveryRuleConfigService;
     private final SalesLeadService salesLeadService;
+    private final OrderPrepaidCommissionService orderPrepaidCommissionService;
 
     @Override
-    @Transactional
+    @Transactional(rollbackFor = Exception.class)
     public CarOrder createOrder(Long distUserId, CreateOrderDTO dto)
     {
         if (distUserId == null) {
@@ -149,6 +151,8 @@ public class OrderServiceImpl implements IOrderService
 
         List<DistUser> chain = distUserService.traceUpline(customerUserId);
         distAgentSnapshotService.createSnapshot(order.getId(), customerUserId, chain);
+        // 业务员下单提成以创建订单时的代理链为准，避免后续调岗或上级关系调整改变受益人。
+        orderPrepaidCommissionService.creditSalesmanPrepaidCommission(order, chain);
         // 订单和线索在同一事务中同步，确保业务员看到已下单客户时必然能追溯到真实订单。
         salesLeadService.syncOrderedLead(order, currentUser);
 
@@ -238,7 +242,64 @@ public class OrderServiceImpl implements IOrderService
     }
 
     @Override
-    @Transactional
+    @Transactional(rollbackFor = Exception.class)
+    public void cancelAppOrder(Long distUserId, Long id, String reason) {
+        if (distUserId == null) {
+            throw new ServiceException("请先登录");
+        }
+        CarOrder order = distOrderMapper.selectById(id);
+        if (order == null || (!Objects.equals(order.getUserId(), distUserId)
+            && !Objects.equals(order.getCustomerUserId(), distUserId))) {
+            throw new ServiceException("订单不存在或无权取消");
+        }
+        if (order.getDeliveredTime() != null) {
+            throw new ServiceException("车辆已交付，不能取消订单");
+        }
+        if (order.getOrderPaidTime() != null) {
+            // 已付款订单必须先走支付退款，不能用取消接口绕过客户款项的退款流水。
+            throw new ServiceException("订单已付款，请先完成退款后再取消订单");
+        }
+        String normalizedReason = reason == null ? null : reason.trim();
+        if (!StringUtils.hasText(normalizedReason)) {
+            throw new ServiceException("取消原因不能为空");
+        }
+        if (CarOrderStatus.CANCELED.equals(order.getOrderStatus())) {
+            return;
+        }
+        if (!CarOrderStatus.PENDING.equals(order.getOrderStatus())) {
+            throw new ServiceException("当前订单状态不支持客户取消");
+        }
+
+        int updated = distOrderMapper.update(null, new LambdaUpdateWrapper<CarOrder>()
+            // 订单状态是取消与提成冲正的并发裁决点，保证同一订单只执行一次资金回退。
+            .eq(CarOrder::getId, order.getId())
+            .eq(CarOrder::getOrderStatus, order.getOrderStatus())
+            .isNull(CarOrder::getDeliveredTime)
+            .isNull(CarOrder::getOrderPaidTime)
+            .set(CarOrder::getOrderStatus, CarOrderStatus.CANCELED)
+            .set(CarOrder::getCancelledTime, LocalDateTime.now())
+            .set(CarOrder::getRemark, normalizedReason)
+            .set(CarOrder::getUpdateBy, "app-cancel"));
+        if (updated != 1) {
+            throw new ServiceException("订单状态已变化，不能取消");
+        }
+        releaseLockedVehicle(order.getId());
+        orderPrepaidCommissionService.reverseSalesmanPrepaidCommission(order.getId(), normalizedReason, "app-cancel");
+    }
+
+    /** 订单取消后仅释放仍由该订单锁定的实车，避免误改后续订单已重新锁定的库存。 */
+    private void releaseLockedVehicle(Long orderId) {
+        carVehicleMapper.update(null, new LambdaUpdateWrapper<CarVehicle>()
+            .eq(CarVehicle::getLockedOrderId, orderId)
+            .eq(CarVehicle::getInventoryStatus, CarVehicleInventoryStatus.LOCKED)
+            .set(CarVehicle::getInventoryStatus, CarVehicleInventoryStatus.AVAILABLE)
+            .set(CarVehicle::getLockedOrderId, null)
+            .set(CarVehicle::getLockedTime, null)
+            .set(CarVehicle::getUpdateBy, "app-cancel"));
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
     public void claimOrder(Long id) {
         CarOrder order = distOrderMapper.selectById(id);
         if (order == null) {
@@ -265,7 +326,7 @@ public class OrderServiceImpl implements IOrderService
     }
 
     @Override
-    @Transactional
+    @Transactional(rollbackFor = Exception.class)
     public void updateServiceFee(OrderServiceFeeUpdateDTO dto) {
         CarOrder order = distOrderMapper.selectById(dto.getId());
         if (order == null) {
@@ -296,7 +357,7 @@ public class OrderServiceImpl implements IOrderService
      * 车辆快照，保证 VIN 对应车辆的交付状态与质保起算日期一致。</p>
      */
     @Override
-    @Transactional
+    @Transactional(rollbackFor = Exception.class)
     public void confirmPayment(OrderPaymentConfirmDTO dto) {
         CarOrder order = distOrderMapper.selectById(dto.getId());
         if (order == null) {
@@ -330,7 +391,7 @@ public class OrderServiceImpl implements IOrderService
     }
 
     @Override
-    @Transactional
+    @Transactional(rollbackFor = Exception.class)
     public void confirmPaymentByChannel(Long orderId, LocalDateTime paidTime) {
         CarOrder order = distOrderMapper.selectById(orderId);
         if (order == null) {
@@ -354,7 +415,7 @@ public class OrderServiceImpl implements IOrderService
     }
 
     @Override
-    @Transactional
+    @Transactional(rollbackFor = Exception.class)
     public void rollbackPaymentByChannel(Long orderId) {
         int rows = distOrderMapper.update(null, new LambdaUpdateWrapper<CarOrder>()
             // 退款不能撤销已经交付的订单，防止将已进入售后链路的车辆重新置为待处理。
@@ -371,7 +432,36 @@ public class OrderServiceImpl implements IOrderService
     }
 
     @Override
-    @Transactional
+    @Transactional(rollbackFor = Exception.class)
+    public void cancelOrderAfterRefundByChannel(Long orderId, String reason) {
+        String normalizedReason = reason == null ? null : reason.trim();
+        if (!StringUtils.hasText(normalizedReason)) {
+            normalizedReason = "购车款退款";
+        }
+        CarOrder order = distOrderMapper.selectById(orderId);
+        if (order == null) {
+            throw new ServiceException("订单不存在");
+        }
+        int rows = distOrderMapper.update(null, new LambdaUpdateWrapper<CarOrder>()
+            // 退款与取消在同一状态迁移中完成，避免订单回到待处理后遗留可结算奖励。
+            .eq(CarOrder::getId, orderId)
+            .eq(CarOrder::getOrderStatus, CarOrderStatus.PROCESSING)
+            .isNotNull(CarOrder::getOrderPaidTime)
+            .isNull(CarOrder::getDeliveredTime)
+            .set(CarOrder::getOrderPaidTime, null)
+            .set(CarOrder::getOrderStatus, CarOrderStatus.CANCELED)
+            .set(CarOrder::getCancelledTime, LocalDateTime.now())
+            .set(CarOrder::getRemark, normalizedReason)
+            .set(CarOrder::getUpdateBy, "payment-refund"));
+        if (rows != 1) {
+            throw new ServiceException("订单状态已变化，不能完成退款取消");
+        }
+        releaseLockedVehicle(orderId);
+        orderPrepaidCommissionService.reverseSalesmanPrepaidCommission(orderId, normalizedReason, "payment-refund");
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
     public void confirmDelivery(Long id, OrderDeliveryConfirmDTO dto) {
         CarOrder order = distOrderMapper.selectById(id);
         if (order == null) {
@@ -414,19 +504,26 @@ public class OrderServiceImpl implements IOrderService
             throw new ServiceException("订单状态已变化，不能确认交付，请刷新后重试");
         }
 
-        vehicle.setInventoryStatus(CarVehicleInventoryStatus.DELIVERED);
-        vehicle.setDeliveredTime(deliveredTime);
-        vehicle.setUpdateBy(SecurityUtils.getUsername());
-        if (carVehicleMapper.updateById(vehicle) != 1) {
-            throw new ServiceException("更新实车交付状态失败");
+        if (carVehicleMapper.update(null, new LambdaUpdateWrapper<CarVehicle>()
+            .eq(CarVehicle::getId, vehicle.getId())
+            .eq(CarVehicle::getLockedOrderId, order.getId())
+            .eq(CarVehicle::getInventoryStatus, CarVehicleInventoryStatus.LOCKED)
+            .set(CarVehicle::getInventoryStatus, CarVehicleInventoryStatus.DELIVERED)
+            .set(CarVehicle::getDeliveredTime, deliveredTime)
+            .set(CarVehicle::getUpdateBy, SecurityUtils.getUsername())) != 1) {
+            throw new ServiceException("实车状态已变化，不能确认交付");
         }
 
-        info.setWarrantyStartDate(warrantyStartDate);
-        info.setWarrantyEndDate(info.getWarrantyYears() != null && info.getWarrantyYears() > 0
-            ? warrantyStartDate.plusYears(info.getWarrantyYears()) : null);
-        if (carOrderInfoMapper.updateById(info) != 1) {
+        LocalDate warrantyEndDate = info.getWarrantyYears() != null && info.getWarrantyYears() > 0
+            ? warrantyStartDate.plusYears(info.getWarrantyYears()) : null;
+        if (carOrderInfoMapper.update(null, new LambdaUpdateWrapper<CarOrderInfo>()
+            .eq(CarOrderInfo::getOrderId, info.getOrderId())
+            .eq(CarOrderInfo::getVehicleId, vehicle.getId())
+            .set(CarOrderInfo::getWarrantyStartDate, warrantyStartDate)
+            .set(CarOrderInfo::getWarrantyEndDate, warrantyEndDate)) != 1) {
             throw new ServiceException("写入订单质保信息失败");
         }
+        orderPrepaidCommissionService.releaseSalesmanPrepaidCommission(order.getId(), SecurityUtils.getUsername());
     }
 
     private String resolvePaymentType(CreateOrderDTO dto) {

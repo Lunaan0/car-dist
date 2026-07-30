@@ -1,6 +1,7 @@
 package com.ruoyi.backend.service;
 
 import com.ruoyi.backend.entity.domain.DistMaintenanceOrder;
+import com.ruoyi.backend.entity.domain.DistMaintenanceOrderItem;
 import com.baomidou.mybatisplus.extension.service.IService;
 import com.ruoyi.backend.entity.dto.MaintenanceOrderDTO;
 
@@ -39,6 +40,8 @@ public interface IDistMaintenanceOrderService extends IService<DistMaintenanceOr
      */
     DistMaintenanceOrder getAppOrderDetail(Long distUserId, Long orderId);
 
+    List<DistMaintenanceOrderItem> listOrderItems(Long orderId);
+
     /**
      * 指派技师但不改变订单已有的门店归属快照。
      * 技师可以独立接单，门店业绩和可见范围始终以订单来源写入的 storeId 为准。
@@ -49,11 +52,26 @@ public interface IDistMaintenanceOrderService extends IService<DistMaintenanceOr
 
     void startByTechnician(Long orderId, Long technicianId);
 
+    /**
+     * 仅承接该订单的技师可将服务中的维保订单确认为已完成。
+     */
+    void completeByTechnician(Long orderId, Long technicianId);
+
     void completeFromAfterSale(Long orderId);
 
     void cancelAppOrder(Long distUserId, Long orderId, String reason);
 
     void cancelFromAfterSale(Long orderId, String reason);
+
+    /**
+     * 将已接单且已到预约开始时间的订单推进至服务中。
+     */
+    void refreshDueOrderStatuses();
+
+    /**
+     * 查询已完成但尚未付款的维保订单数量，用于限制继续预约。
+     */
+    long countCompletedUnpaidByUserId(Long userId);
 
     boolean isCompletedStatus(String status);
 

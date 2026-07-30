@@ -48,6 +48,12 @@ public class AppMaintenanceController {
         return AjaxResult.success(appMaintenanceService.createOrder(distUserId, dto));
     }
 
+    @Operation(summary = "查询维保预约资格", description = "存在已完成但未支付的维保订单时不可继续预约，并返回待支付订单数量。")
+    @GetMapping("/appointment-eligibility")
+    public AjaxResult getAppointmentEligibility() {
+        return AjaxResult.success(appMaintenanceService.getAppointmentEligibility(getRequiredDistUserId()));
+    }
+
     @Operation(summary = "查询我的维保订单", description = "返回当前 App 用户自己的上门维保订单列表。")
     @GetMapping("/orders")
     public AjaxResult listOrders() {
@@ -62,7 +68,13 @@ public class AppMaintenanceController {
         return AjaxResult.success(appMaintenanceService.getOrderDetail(distUserId, orderId));
     }
 
-    @Operation(summary = "取消维保订单", description = "当前用户取消自己尚未开始服务的维保订单，并记录取消原因。")
+    @Operation(summary = "查询接单维保技师信息", description = "仅订单已接单后返回接单技师的电话、从业年限、评分和服务量。")
+    @GetMapping("/orders/{orderId}/technician")
+    public AjaxResult getOrderTechnician(@PathVariable Long orderId) {
+        return AjaxResult.success(appMaintenanceService.getOrderTechnician(getRequiredDistUserId(), orderId));
+    }
+
+    @Operation(summary = "取消维保订单", description = "当前用户仅可取消自己尚未接单的维保预约，并记录取消原因。")
     @PostMapping("/orders/{orderId}/cancel")
     public AjaxResult cancelOrder(@PathVariable Long orderId, @Valid @RequestBody ServiceOrderCancelDTO dto) {
         appMaintenanceService.cancelOrder(getRequiredDistUserId(), orderId, dto.getReason());

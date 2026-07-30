@@ -1,6 +1,7 @@
 package com.ruoyi.backend.service.impl;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
 import com.ruoyi.backend.entity.domain.CarOrder;
 import com.ruoyi.backend.entity.domain.DistContractSignRecord;
@@ -114,23 +115,41 @@ public class DistContractSignRecordServiceImpl extends ServiceImpl<DistContractS
     public AppContractDetailVO confirmSigned(Long distUserId, Long recordId) {
         DistContractSignRecord record = requireAccessibleRecord(distUserId, recordId);
         if (record.getContractStatus() == ContractStatus.CANCELLED) {
-            throw new ServiceException("璇ュ悎鍚屽凡鍙栨秷锛屾棤娉曠‘璁ょ缃?");
+            throw new ServiceException("该合同已取消，无法确认签署");
+        }
+        if (record.getContractStatus() == ContractStatus.SIGNED) {
+            return toDetailVo(record);
         }
 
         // 历史上如果已经带了签署时间，就沿用原值，避免二次确认把真实签约时刻覆盖掉。
         LocalDateTime signedAt = record.getSignedAt() != null ? record.getSignedAt() : LocalDateTime.now();
-        if (record.getViewedAt() == null) {
-            record.setViewedAt(signedAt);
+        LocalDateTime viewedAt = record.getViewedAt() != null ? record.getViewedAt() : signedAt;
+        String confirmSource = isNotBlank(record.getConfirmSource()) ? record.getConfirmSource() : CONFIRM_SOURCE_APP_MANUAL;
+        String signChannel = isNotBlank(record.getSignChannel()) ? record.getSignChannel() : SIGN_CHANNEL_MINIAPP;
+        if (baseMapper.update(null, new LambdaUpdateWrapper<DistContractSignRecord>()
+            .eq(DistContractSignRecord::getId, record.getId())
+            .eq(DistContractSignRecord::getUserId, distUserId)
+            .eq(DistContractSignRecord::getContractStatus, ContractStatus.PENDING_SIGN)
+            .set(DistContractSignRecord::getContractStatus, ContractStatus.SIGNED)
+            .set(DistContractSignRecord::getViewedAt, viewedAt)
+            .set(DistContractSignRecord::getSignedAt, signedAt)
+            .set(DistContractSignRecord::getConfirmSource, confirmSource)
+            .set(DistContractSignRecord::getSignChannel, signChannel)) != 1) {
+            DistContractSignRecord latest = requireAccessibleRecord(distUserId, recordId);
+            if (latest.getContractStatus() == ContractStatus.CANCELLED) {
+                throw new ServiceException("该合同已取消，无法确认签署");
+            }
+            if (latest.getContractStatus() == ContractStatus.SIGNED) {
+                return toDetailVo(latest);
+            }
+            throw new ServiceException("合同状态已变更，请刷新后重试");
         }
+
+        record.setViewedAt(viewedAt);
         record.setContractStatus(ContractStatus.SIGNED);
         record.setSignedAt(signedAt);
-        if (!isNotBlank(record.getConfirmSource())) {
-            record.setConfirmSource(CONFIRM_SOURCE_APP_MANUAL);
-        }
-        if (!isNotBlank(record.getSignChannel())) {
-            record.setSignChannel(SIGN_CHANNEL_MINIAPP);
-        }
-        updateById(record);
+        record.setConfirmSource(confirmSource);
+        record.setSignChannel(signChannel);
 
         // 合同签署只是入口动作，真正的业务状态还要同步到经理、门店或订单等摘要表。
         syncBusinessSummary(record);
@@ -142,11 +161,11 @@ public class DistContractSignRecordServiceImpl extends ServiceImpl<DistContractS
      */
     private DistUser requireCurrentUser(Long distUserId) {
         if (distUserId == null) {
-            throw new ServiceException("鐢ㄦ埛鏈櫥褰?");
+            throw new ServiceException("用户未登录");
         }
         DistUser user = distUserService.getById(distUserId);
         if (user == null) {
-            throw new ServiceException("鐢ㄦ埛涓嶅瓨鍦?");
+            throw new ServiceException("用户不存在");
         }
         return user;
     }
@@ -158,10 +177,10 @@ public class DistContractSignRecordServiceImpl extends ServiceImpl<DistContractS
         requireCurrentUser(distUserId);
         DistContractSignRecord record = getById(recordId);
         if (record == null) {
-            throw new ServiceException("鍚堝悓璁板綍涓嶅瓨鍦?");
+            throw new ServiceException("合同记录不存在");
         }
         if (record.getUserId() == null || !record.getUserId().equals(distUserId)) {
-            throw new ServiceException("鏃犳潈鏌ョ湅璇ュ悎鍚?");
+            throw new ServiceException("无权查看该合同");
         }
         return record;
     }
@@ -268,7 +287,7 @@ public class DistContractSignRecordServiceImpl extends ServiceImpl<DistContractS
     private void syncMarketingManagerSummary(DistContractSignRecord record) {
         Long userId = record.getUserId();
         if (userId == null) {
-            throw new ServiceException("钀ラ攢涓荤鍚堝悓缂哄皯绛剧讲鐢ㄦ埛");
+            throw new ServiceException("营销主管合同缺少签署用户");
         }
 
         DistUserRole role = distUserRoleService.getById(userId);
@@ -300,12 +319,12 @@ public class DistContractSignRecordServiceImpl extends ServiceImpl<DistContractS
     private void syncStoreSummary(DistContractSignRecord record) {
         Long storeId = record.getBizId();
         if (storeId == null) {
-            throw new ServiceException("闂ㄥ簵鍚堝悓缂哄皯涓氬姟ID");
+            throw new ServiceException("门店合同缺少业务 ID");
         }
 
         DistStore store = distStoreService.getById(storeId);
         if (store == null) {
-            throw new ServiceException("闂ㄥ簵涓嶅瓨鍦?");
+            throw new ServiceException("门店不存在");
         }
         store.setContractStatus(ContractStatus.SIGNED.getCode());
         store.setContractNo(record.getContractNo());
@@ -334,7 +353,7 @@ public class DistContractSignRecordServiceImpl extends ServiceImpl<DistContractS
         }
         CarOrder order = carOrderService.getById(orderId);
         if (order == null) {
-            throw new ServiceException("杞﹁締璁㈠崟涓嶅瓨鍦?");
+            throw new ServiceException("车辆订单不存在");
         }
     }
 
@@ -356,18 +375,18 @@ public class DistContractSignRecordServiceImpl extends ServiceImpl<DistContractS
 
     private String resolveContractTypeText(ContractType contractType) {
         if (contractType == ContractType.CAR_PURCHASE) {
-            return "璐溅鍚堝悓";
+            return "购车合同";
         }
         if (contractType == ContractType.MARKETING_MANAGER) {
-            return "钀ラ攢涓荤鍔冲姟鍚堜綔鍗忚";
+            return "营销主管劳务合作协议";
         }
         if (contractType == ContractType.STORE_COOPERATION) {
-            return "闂ㄥ簵鍚堜綔鍚堝悓";
+            return "门店合作合同";
         }
         if (contractType == ContractType.AREA_AUTHORIZATION) {
-            return "鍖哄煙鎺堟潈鍚堝悓";
+            return "区域授权合同";
         }
-        return "鍚堝悓";
+        return "合同";
     }
 
     private String resolveContractStatusText(ContractStatus contractStatus) {
@@ -376,12 +395,12 @@ public class DistContractSignRecordServiceImpl extends ServiceImpl<DistContractS
 
     private String resolveActionText(ContractStatus contractStatus) {
         if (contractStatus == ContractStatus.SIGNED) {
-            return "鏌ョ湅";
+            return "查看";
         }
         if (contractStatus == ContractStatus.CANCELLED) {
-            return "宸插彇娑?";
+            return "已取消";
         }
-        return "鍘荤缃?";
+        return "去签署";
     }
 
     private boolean resolveActionEnabled(ContractStatus contractStatus) {

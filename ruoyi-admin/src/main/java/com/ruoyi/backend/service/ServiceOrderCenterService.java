@@ -1,6 +1,7 @@
 package com.ruoyi.backend.service;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.ruoyi.backend.entity.domain.DistAccessoryOrder;
@@ -11,6 +12,7 @@ import com.ruoyi.backend.entity.domain.DistRescueOrder;
 import com.ruoyi.backend.entity.dto.ServiceOrderPageDTO;
 import com.ruoyi.backend.entity.vo.ServiceOrderVO;
 import com.ruoyi.backend.entity.vo.ServiceOrderItemVO;
+import com.ruoyi.backend.enums.MaintenanceOrderStatus;
 import com.ruoyi.backend.mapper.DistAccessoryOrderItemMapper;
 import com.ruoyi.backend.mapper.DistAccessoryOrderMapper;
 import com.ruoyi.backend.mapper.DistChargingOrderMapper;
@@ -22,8 +24,8 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-import java.util.Date;
 import java.time.LocalDateTime;
+import java.util.Date;
 import java.util.List;
 import java.util.stream.Collectors;
 
@@ -91,6 +93,50 @@ public class ServiceOrderCenterService {
         else result = rescueVo(rescueOrderMapper.selectById(id));
         if (result == null) throw new ServiceException("订单不存在");
         return result;
+    }
+
+    /**
+     * 后台人工推进维保订单的下一个状态。接口不接收目标状态，避免调用方跳过状态机或将终态订单回退。
+     * 待接单推进为待处理前必须已有接单技师；后台人工推进不校验预约时间，
+     * 由管理员在确认不可逆提示后决定是否提前推进；
+     * 服务完成时同步写入完成时间，供支付、评价和历史排序使用。
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public ServiceOrderVO advanceMaintenanceOrderStatus(Long id) {
+        DistMaintenanceOrder order = maintenanceOrderMapper.selectById(id);
+        if (order == null || !"0".equals(order.getDelFlag())) {
+            throw new ServiceException("维保订单不存在");
+        }
+        MaintenanceOrderStatus current = MaintenanceOrderStatus.fromCode(order.getOrderStatus());
+        if (current == null) {
+            throw new ServiceException("维保订单状态无效，无法推进");
+        }
+        assertAdminAdvanceAllowed(order, current);
+        MaintenanceOrderStatus next = switch (current) {
+            case WAITING -> MaintenanceOrderStatus.ACCEPTED;
+            case ACCEPTED -> MaintenanceOrderStatus.SERVICING;
+            case SERVICING -> MaintenanceOrderStatus.COMPLETED;
+            case COMPLETED, CANCELLED -> throw new ServiceException("当前维保订单已处于终态，无法继续推进");
+        };
+        LambdaUpdateWrapper<DistMaintenanceOrder> update = new LambdaUpdateWrapper<DistMaintenanceOrder>()
+            .eq(DistMaintenanceOrder::getId, id)
+            .eq(DistMaintenanceOrder::getDelFlag, "0")
+            .eq(DistMaintenanceOrder::getOrderStatus, current.getCode())
+            .set(DistMaintenanceOrder::getOrderStatus, next.getCode());
+        LocalDateTime finishTime = next == MaintenanceOrderStatus.COMPLETED ? LocalDateTime.now() : null;
+        if (finishTime != null) update.set(DistMaintenanceOrder::getFinishTime, finishTime);
+        if (maintenanceOrderMapper.update(null, update) != 1) {
+            throw new ServiceException("维保订单状态已变化，请刷新后重试");
+        }
+        order.setOrderStatus(next.getCode());
+        if (finishTime != null) order.setFinishTime(finishTime);
+        return maintenanceVo(order);
+    }
+
+    private void assertAdminAdvanceAllowed(DistMaintenanceOrder order, MaintenanceOrderStatus current) {
+        if (current == MaintenanceOrderStatus.WAITING && order.getTechnicianId() == null) {
+            throw new ServiceException("请先为维保订单指派接单技师");
+        }
     }
 
     /**
@@ -173,6 +219,18 @@ public class ServiceOrderCenterService {
         v.setInstallationMethod(x.getInstallationMethod());
         v.setDeliveryMethod(x.getDeliveryMethod());
         v.setCancelReason(x.getCancelReason());
+        v.setStoreId(x.getStoreId());
+        v.setSalesmanId(x.getSalesmanId());
+        v.setTechnicianId(x.getTechnicianId());
+        v.setPayType(x.getPayType());
+        v.setDiscountAmount(x.getDiscountAmount());
+        v.setPayAmount(x.getPayAmount());
+        v.setPaymentExpireTime(x.getPaymentExpireTime());
+        v.setCanceledAt(x.getCanceledAt());
+        v.setPaidAt(x.getPaidAt());
+        v.setShippedAt(x.getShippedAt());
+        v.setInstalledAt(x.getInstalledAt());
+        v.setCompletedAt(x.getCompletedAt());
         return v;
     }
     private ServiceOrderItemVO accessoryItemVo(DistAccessoryOrderItem item) {
@@ -185,9 +243,84 @@ public class ServiceOrderCenterService {
         v.setTotalAmount(item.getTotalAmount());
         return v;
     }
-    private ServiceOrderVO chargingVo(DistChargingOrder x) { if (x == null) return null; ServiceOrderVO v=base(x.getId(),"charging",x.getOrderNo(),x.getUserId(),toNullableString(x.getOrderStatus()),toNullableString(x.getPayStatus()),x.getTotalAmount(),x.getCreateTime());v.setSummary("站点ID: " + x.getStationId() + " / 充电桩ID: " + x.getPileId());return v; }
-    private ServiceOrderVO maintenanceVo(DistMaintenanceOrder x) { if (x == null) return null; ServiceOrderVO v=base(x.getId(),"maintenance",x.getOrderNo(),x.getUserId(),x.getOrderStatus(),x.getPayStatus(),x.getTotalAmount(),x.getCreateTime());v.setContactName(x.getContactName());v.setContactPhone(x.getContactPhone());v.setSummary(x.getAppointmentDate()+" "+x.getAppointmentTime()+" / "+x.getFullAddress());return v; }
-    private ServiceOrderVO rescueVo(DistRescueOrder x) { if (x == null) return null; ServiceOrderVO v=base(x.getId(),"rescue",x.getOrderNo(),x.getUserId(),x.getOrderStatus(),null,x.getTotalAmount(),x.getCreateTime());v.setContactName(x.getContactName());v.setContactPhone(x.getContactPhone());v.setSummary(x.getServiceName()+" / "+x.getFullAddress());return v; }
+    private ServiceOrderVO chargingVo(DistChargingOrder x) {
+        if (x == null) return null;
+        ServiceOrderVO v = base(x.getId(), "charging", x.getOrderNo(), x.getUserId(),
+                toNullableString(x.getOrderStatus()), toNullableString(x.getPayStatus()), x.getTotalAmount(), x.getCreateTime());
+        v.setSummary("站点ID: " + x.getStationId() + " / 充电桩ID: " + x.getPileId());
+        v.setStationId(x.getStationId());
+        v.setPileId(x.getPileId());
+        v.setStartTime(x.getStartTime());
+        v.setEndTime(x.getEndTime());
+        v.setDurationMin(x.getDurationMin());
+        v.setElectricityKwh(x.getElectricityKwh());
+        v.setStartSoc(x.getStartSoc());
+        v.setEndSoc(x.getEndSoc());
+        v.setBillingMode(toNullableString(x.getBillingMode()));
+        v.setElectricityFeeBillingMode(toNullableString(x.getElectricityFeeBillingMode()));
+        v.setServiceFeeBillingMode(toNullableString(x.getServiceFeeBillingMode()));
+        v.setElectricityFeeRate(x.getElectricityFeeRate());
+        v.setServiceFeeRate(x.getServiceFeeRate());
+        v.setElectricityFee(x.getElectricityFee());
+        v.setServiceFee(x.getServiceFee());
+        v.setParkingFee(x.getParkingFee());
+        v.setPayWay(toNullableString(x.getPayWay()));
+        v.setPayTime(x.getPayTime());
+        v.setReviewScore(x.getReviewScore());
+        v.setReviewContent(x.getReviewContent());
+        v.setReviewTime(x.getReviewTime());
+        return v;
+    }
+
+    private ServiceOrderVO maintenanceVo(DistMaintenanceOrder x) {
+        if (x == null) return null;
+        ServiceOrderVO v = base(x.getId(), "maintenance", x.getOrderNo(), x.getUserId(), x.getOrderStatus(), x.getPayStatus(), x.getTotalAmount(), x.getCreateTime());
+        v.setContactName(x.getContactName());
+        v.setContactPhone(x.getContactPhone());
+        v.setSummary(x.getAppointmentDate() + " " + x.getAppointmentTime() + " / " + x.getFullAddress());
+        v.setStoreId(x.getStoreId());
+        v.setTechnicianId(x.getTechnicianId());
+        v.setAppointmentDate(x.getAppointmentDate());
+        v.setAppointmentTime(x.getAppointmentTime());
+        v.setRequiredSkillCodes(x.getRequiredSkillCodes());
+        v.setEstimatedDuration(x.getEstimatedDuration());
+        v.setServiceFee(x.getServiceFee());
+        v.setFinishTime(x.getFinishTime());
+        v.setReviewed(x.getReviewed());
+        v.setReviewScore(x.getReviewScore());
+        v.setReviewContent(x.getReviewContent());
+        v.setReviewImages(x.getReviewImages());
+        v.setReviewTime(x.getReviewTime());
+        return v;
+    }
+
+    private ServiceOrderVO rescueVo(DistRescueOrder x) {
+        if (x == null) return null;
+        ServiceOrderVO v = base(x.getId(), "rescue", x.getOrderNo(), x.getUserId(), x.getOrderStatus(), x.getPayStatus(), x.getTotalAmount(), x.getCreateTime());
+        v.setContactName(x.getContactName());
+        v.setContactPhone(x.getContactPhone());
+        v.setSummary(x.getServiceName() + " / " + x.getFullAddress());
+        v.setStoreId(x.getStoreId());
+        v.setTechnicianId(x.getTechnicianId());
+        v.setServiceId(x.getServiceId());
+        v.setServiceName(x.getServiceName());
+        v.setRequiredSkillCodes(x.getRequiredSkillCodes());
+        v.setFaultDesc(x.getFaultDesc());
+        v.setLongitude(x.getLongitude());
+        v.setLatitude(x.getLatitude());
+        v.setDistance(x.getDistance());
+        v.setEstimatedArrivalMin(x.getEstimatedArrivalMin());
+        v.setPayWay(x.getPayWay());
+        v.setPaidTime(x.getPaidTime());
+        v.setFinishTime(x.getFinishTime());
+        v.setCancelReason(x.getCancelReason());
+        v.setReviewed(x.getReviewed());
+        v.setReviewScore(x.getReviewScore());
+        v.setReviewContent(x.getReviewContent());
+        v.setReviewImages(x.getReviewImages());
+        v.setReviewTime(x.getReviewTime());
+        return v;
+    }
     private String toNullableString(Object value) { return value == null ? null : value.toString(); }
     private ServiceOrderVO base(Long id,String type,String no,Long userId,String status,String pay,java.math.BigDecimal amount,Date time){ServiceOrderVO v=new ServiceOrderVO();v.setId(id);v.setOrderType(type);v.setOrderNo(no);v.setUserId(userId);v.setOrderStatus(status);v.setPayStatus(pay);v.setTotalAmount(amount);v.setCreateTime(time);return v;}
 }

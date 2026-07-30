@@ -1,30 +1,695 @@
 <template>
   <div class="app-container">
-    <div class="page-head"><div><div class="page-title">服务订单中心</div><div class="page-subtitle">统一查看配件、充电、维保和道路救援订单</div></div></div>
-    <el-tabs v-model="queryParams.orderType" @tab-click="handleTypeChange"><el-tab-pane v-for="item in types" :key="item.value" :label="item.label" :name="item.value" /></el-tabs>
+    <div class="page-head">
+      <div>
+        <div class="page-title">服务订单中心</div>
+        <div class="page-subtitle">统一查看配件、充电、维保和道路救援订单</div>
+      </div>
+    </div>
+    <el-tabs v-model="queryParams.orderType" @tab-click="handleTypeChange"
+      ><el-tab-pane
+        v-for="item in types"
+        :key="item.value"
+        :label="item.label"
+        :name="item.value"
+    /></el-tabs>
     <el-form :model="queryParams" :inline="true" size="small">
-      <el-form-item label="订单号"><el-input v-model="queryParams.orderNo" clearable placeholder="请输入订单号" @keyup.enter.native="handleQuery" /></el-form-item>
-      <el-form-item label="用户ID"><el-input-number v-model="queryParams.userId" :min="1" controls-position="right" /></el-form-item>
-      <el-form-item label="状态"><el-input v-model="queryParams.orderStatus" clearable placeholder="状态编码" @keyup.enter.native="handleQuery" /></el-form-item>
-      <el-form-item><el-button type="primary" icon="el-icon-search" @click="handleQuery">搜索</el-button><el-button icon="el-icon-refresh" @click="resetQuery">重置</el-button></el-form-item>
+      <el-form-item label="订单号"
+        ><el-input
+          v-model="queryParams.orderNo"
+          clearable
+          placeholder="请输入订单号"
+          @keyup.enter.native="handleQuery"
+      /></el-form-item>
+      <el-form-item label="用户ID"
+        ><el-input-number
+          v-model="queryParams.userId"
+          :min="1"
+          controls-position="right"
+      /></el-form-item>
+      <el-form-item label="状态"
+        ><el-input
+          v-model="queryParams.orderStatus"
+          clearable
+          placeholder="状态编码"
+          @keyup.enter.native="handleQuery"
+      /></el-form-item>
+      <el-form-item
+        ><el-button type="primary" icon="el-icon-search" @click="handleQuery"
+          >搜索</el-button
+        ><el-button icon="el-icon-refresh" @click="resetQuery"
+          >重置</el-button
+        ></el-form-item
+      >
     </el-form>
     <el-table v-loading="loading" :data="list" border>
-      <el-table-column prop="orderNo" label="订单号" min-width="180" show-overflow-tooltip />
+      <el-table-column
+        prop="orderNo"
+        label="订单号"
+        min-width="180"
+        show-overflow-tooltip
+      />
       <el-table-column prop="userId" label="用户ID" width="100" />
-      <el-table-column label="订单状态" width="110"><template slot-scope="scope"><el-tag size="mini" :type="statusType(scope.row.orderStatus)">{{ statusText(scope.row.orderType, scope.row.orderStatus) }}</el-tag></template></el-table-column>
-      <el-table-column label="支付状态" width="110"><template slot-scope="scope">{{ payText(scope.row.payStatus) }}</template></el-table-column>
-      <el-table-column label="订单金额" width="130"><template slot-scope="scope">¥{{ money(scope.row.totalAmount) }}</template></el-table-column>
-      <el-table-column prop="contactName" label="联系人" width="110" /><el-table-column prop="contactPhone" label="联系电话" width="140" />
-      <el-table-column prop="summary" label="服务信息" min-width="230" show-overflow-tooltip /><el-table-column prop="createTime" label="创建时间" width="170" />
-      <el-table-column label="操作" width="120" fixed="right"><template slot-scope="scope"><el-button type="text" size="mini" v-hasPermi="['dist:service-order:query']" @click="showDetail(scope.row)">查看</el-button><el-button type="text" size="mini" v-hasPermi="['dist:service-order:remove']" @click="handleDelete(scope.row)">删除</el-button></template></el-table-column>
+      <el-table-column label="订单状态" width="110"
+        ><template slot-scope="scope"
+          ><el-tag
+            size="mini"
+            :type="statusType(scope.row.orderType, scope.row.orderStatus)"
+            >{{
+              statusText(scope.row.orderType, scope.row.orderStatus)
+            }}</el-tag
+          ></template
+        ></el-table-column
+      >
+      <el-table-column label="支付状态" width="110"
+        ><template slot-scope="scope"
+          ><el-tag size="mini" :type="payTagType(scope.row)">{{
+            payText(scope.row)
+          }}</el-tag></template
+        ></el-table-column
+      >
+      <el-table-column label="订单金额" width="130"
+        ><template slot-scope="scope"
+          >¥{{ money(scope.row.totalAmount) }}</template
+        ></el-table-column
+      >
+      <el-table-column label="联系人" width="130"
+        ><template slot-scope="scope"
+          ><div>{{ scope.row.contactName || "-" }}</div>
+          <div class="table-secondary">
+            {{ maskPhone(scope.row.contactPhone) }}
+          </div></template
+        ></el-table-column
+      >
+      <el-table-column label="服务信息" min-width="250" show-overflow-tooltip
+        ><template slot-scope="scope"
+          ><div class="service-summary">
+            <el-tag
+              v-if="scope.row.installationMethod"
+              size="mini"
+              effect="plain"
+              >{{ installationText(scope.row.installationMethod) }}</el-tag
+            ><span>{{ displaySummary(scope.row) }}</span>
+          </div></template
+        ></el-table-column
+      ><el-table-column prop="createTime" label="创建时间" width="170" />
+      <el-table-column label="操作" width="220" fixed="right"
+        ><template slot-scope="scope"
+          ><el-button
+            type="text"
+            size="mini"
+            v-hasPermi="['dist:service-order:query']"
+            @click="showDetail(scope.row)"
+            >查看</el-button
+          ><el-button
+            v-if="canDispatch(scope.row)"
+            type="text"
+            size="mini"
+            v-hasPermi="['dist:service-technician:dispatch']"
+            @click="openDispatch(scope.row)"
+            >派单</el-button
+          ><el-button
+            v-if="canAdvanceMaintenanceStatus(scope.row)"
+            type="text"
+            size="mini"
+            v-hasPermi="['dist:service-order:edit']"
+            @click="handleAdvanceMaintenanceStatus(scope.row)"
+            >推进状态</el-button
+          ><el-button
+            v-if="canCompleteAccessoryFulfillment(scope.row)"
+            type="text"
+            size="mini"
+            v-hasPermi="['dist:service-order:edit']"
+            @click="handleCompleteAccessoryFulfillment(scope.row)"
+            >完成履约</el-button
+          ><el-button
+            type="text"
+            size="mini"
+            v-hasPermi="['dist:service-order:remove']"
+            @click="handleDelete(scope.row)"
+            >删除</el-button
+          ></template
+        ></el-table-column
+      >
     </el-table>
-    <pagination v-show="total > 0" :total="total" :page.sync="queryParams.pageNum" :limit.sync="queryParams.pageSize" @pagination="getList" />
-    <el-drawer :visible.sync="detailOpen" size="560px" title="订单详情" append-to-body><div class="detail"><el-descriptions :column="1" border size="small"><el-descriptions-item label="订单类型">{{ typeLabel(detail.orderType) }}</el-descriptions-item><el-descriptions-item label="订单号">{{ detail.orderNo }}</el-descriptions-item><el-descriptions-item label="用户ID">{{ detail.userId }}</el-descriptions-item><el-descriptions-item label="订单状态">{{ statusText(detail.orderType, detail.orderStatus) }}</el-descriptions-item><el-descriptions-item label="支付状态">{{ payText(detail.payStatus) }}</el-descriptions-item><el-descriptions-item label="订单金额">¥{{ money(detail.totalAmount) }}</el-descriptions-item><el-descriptions-item label="联系人">{{ detail.contactName || '-' }} {{ detail.contactPhone || '' }}</el-descriptions-item><el-descriptions-item label="服务信息">{{ detail.summary || '-' }}</el-descriptions-item><el-descriptions-item label="创建时间">{{ detail.createTime }}</el-descriptions-item></el-descriptions></div></el-drawer>
+    <pagination
+      v-show="total > 0"
+      :total="total"
+      :page.sync="queryParams.pageNum"
+      :limit.sync="queryParams.pageSize"
+      @pagination="getList"
+    />
+    <el-dialog
+      title="指派服务技师"
+      :visible.sync="dispatchOpen"
+      width="460px"
+      append-to-body
+    >
+      <el-form label-width="92px"
+        ><el-form-item label="服务订单"
+          ><span>{{ dispatchRow.orderNo || "-" }}</span></el-form-item
+        ><el-form-item label="可接单技师"
+          ><el-select
+            v-model="dispatchTechnicianId"
+            filterable
+            placeholder="请选择技师"
+            style="width: 100%"
+            ><el-option
+              v-for="item in dispatchCandidates"
+              :key="item.id"
+              :label="`${item.name || '-'} ${item.phone || ''}`"
+              :value="item.id" /></el-select></el-form-item
+      ></el-form>
+      <div slot="footer">
+        <el-button
+          type="primary"
+          :loading="dispatchLoading"
+          :disabled="!dispatchTechnicianId"
+          @click="submitDispatch"
+          >确认派单</el-button
+        ><el-button @click="dispatchOpen = false">取消</el-button>
+      </div>
+    </el-dialog>
+    <el-drawer
+      :visible.sync="detailOpen"
+      size="760px"
+      title="订单详情"
+      append-to-body
+    >
+      <div class="detail">
+        <el-descriptions :column="2" border size="small">
+          <el-descriptions-item label="订单类型">{{
+            typeLabel(detail.orderType)
+          }}</el-descriptions-item
+          ><el-descriptions-item label="订单号">{{
+            detail.orderNo || "-"
+          }}</el-descriptions-item>
+          <el-descriptions-item label="用户ID">{{
+            detail.userId || "-"
+          }}</el-descriptions-item
+          ><el-descriptions-item label="订单状态">{{
+            statusText(detail.orderType, detail.orderStatus)
+          }}</el-descriptions-item>
+          <el-descriptions-item label="支付状态">{{
+            payText(detail)
+          }}</el-descriptions-item
+          ><el-descriptions-item label="订单金额"
+            >¥{{ money(detail.totalAmount) }}</el-descriptions-item
+          >
+          <el-descriptions-item label="联系人">{{
+            detail.contactName || "-"
+          }}</el-descriptions-item
+          ><el-descriptions-item label="联系电话">{{
+            detail.contactPhone || "-"
+          }}</el-descriptions-item>
+          <el-descriptions-item :span="2" label="服务信息">{{
+            detail.summary || "-"
+          }}</el-descriptions-item>
+          <el-descriptions-item
+            v-if="detail.cancelReason"
+            :span="2"
+            label="取消原因"
+            >{{ detail.cancelReason }}</el-descriptions-item
+          >
+          <el-descriptions-item label="创建时间">{{
+            detail.createTime || "-"
+          }}</el-descriptions-item
+          ><el-descriptions-item label="完成时间">{{
+            detail.completedAt || detail.finishTime || "-"
+          }}</el-descriptions-item>
+        </el-descriptions>
+        <template v-if="detail.orderType === 'accessory'">
+          <el-divider content-position="left">配件履约与结算</el-divider>
+          <el-descriptions :column="2" border size="small"
+            ><el-descriptions-item label="门店ID">{{
+              detail.storeId || "-"
+            }}</el-descriptions-item
+            ><el-descriptions-item label="业务员ID">{{
+              detail.salesmanId || "-"
+            }}</el-descriptions-item
+            ><el-descriptions-item label="服务技师ID">{{
+              detail.technicianId || "-"
+            }}</el-descriptions-item
+            ><el-descriptions-item label="安装方式">{{
+              installationText(detail.installationMethod)
+            }}</el-descriptions-item
+            ><el-descriptions-item label="配送方式">{{
+              detail.deliveryMethod || "-"
+            }}</el-descriptions-item
+            ><el-descriptions-item label="实付金额"
+              >¥{{ money(detail.payAmount) }}</el-descriptions-item
+            ><el-descriptions-item label="优惠金额"
+              >¥{{ money(detail.discountAmount) }}</el-descriptions-item
+            ><el-descriptions-item label="支付时间">{{
+              detail.paidAt || "-"
+            }}</el-descriptions-item
+            ><el-descriptions-item label="发货时间">{{
+              detail.shippedAt || "-"
+            }}</el-descriptions-item
+            ><el-descriptions-item label="安装完成">{{
+              detail.installedAt || "-"
+            }}</el-descriptions-item></el-descriptions
+          >
+          <el-divider content-position="left">购买配件</el-divider
+          ><el-table
+            v-if="detail.accessoryItems && detail.accessoryItems.length"
+            :data="detail.accessoryItems"
+            border
+            size="mini"
+            ><el-table-column
+              prop="accessoryName"
+              label="配件名称"
+              min-width="190"
+              show-overflow-tooltip
+            /><el-table-column
+              prop="categoryName"
+              label="分类"
+              width="105"
+              show-overflow-tooltip
+            /><el-table-column label="单价" width="100"
+              ><template slot-scope="scope"
+                >¥{{ money(scope.row.price) }}</template
+              ></el-table-column
+            ><el-table-column
+              prop="quantity"
+              label="数量"
+              width="70"
+              align="center"
+            /><el-table-column label="小计" width="105"
+              ><template slot-scope="scope"
+                >¥{{ money(scope.row.totalAmount) }}</template
+              ></el-table-column
+            ></el-table
+          ><el-empty v-else description="该订单暂无配件明细" :image-size="64" />
+        </template>
+        <template v-else-if="detail.orderType === 'charging'"
+          ><el-divider content-position="left">充电过程与结算</el-divider
+          ><el-descriptions :column="2" border size="small"
+            ><el-descriptions-item label="站点ID">{{
+              detail.stationId || "-"
+            }}</el-descriptions-item
+            ><el-descriptions-item label="充电桩ID">{{
+              detail.pileId || "-"
+            }}</el-descriptions-item
+            ><el-descriptions-item label="开始时间">{{
+              detail.startTime || "-"
+            }}</el-descriptions-item
+            ><el-descriptions-item label="结束时间">{{
+              detail.endTime || "-"
+            }}</el-descriptions-item
+            ><el-descriptions-item label="充电时长">{{
+              detail.durationMin == null ? "-" : detail.durationMin + " 分钟"
+            }}</el-descriptions-item
+            ><el-descriptions-item label="充电电量">{{
+              detail.electricityKwh == null
+                ? "-"
+                : detail.electricityKwh + " 度"
+            }}</el-descriptions-item
+            ><el-descriptions-item label="电费"
+              >¥{{ money(detail.electricityFee) }}</el-descriptions-item
+            ><el-descriptions-item label="服务费"
+              >¥{{ money(detail.serviceFee) }}</el-descriptions-item
+            ><el-descriptions-item label="停车费"
+              >¥{{ money(detail.parkingFee) }}</el-descriptions-item
+            ><el-descriptions-item label="支付方式">{{
+              payWayText(detail.payWay)
+            }}</el-descriptions-item></el-descriptions
+          ></template
+        >
+        <template v-else-if="detail.orderType === 'maintenance'"
+          ><el-divider content-position="left">维保服务信息</el-divider
+          ><el-descriptions :column="2" border size="small"
+            ><el-descriptions-item label="预约日期">{{
+              detail.appointmentDate || "-"
+            }}</el-descriptions-item
+            ><el-descriptions-item label="预约时段">{{
+              detail.appointmentTime || "-"
+            }}</el-descriptions-item
+            ><el-descriptions-item label="门店ID">{{
+              detail.storeId || "-"
+            }}</el-descriptions-item
+            ><el-descriptions-item label="服务技师ID">{{
+              detail.technicianId || "-"
+            }}</el-descriptions-item
+            ><el-descriptions-item label="预计时长">{{
+              detail.estimatedDuration == null
+                ? "-"
+                : detail.estimatedDuration + " 分钟"
+            }}</el-descriptions-item
+            ><el-descriptions-item label="服务费用"
+              >¥{{ money(detail.serviceFee) }}</el-descriptions-item
+            ><el-descriptions-item :span="2" label="所需技能">{{
+              detail.requiredSkillCodes || "-"
+            }}</el-descriptions-item></el-descriptions
+          ></template
+        >
+        <template v-else-if="detail.orderType === 'rescue'"
+          ><el-divider content-position="left">救援服务信息</el-divider
+          ><el-descriptions :column="2" border size="small"
+            ><el-descriptions-item label="救援服务">{{
+              detail.serviceName || "-"
+            }}</el-descriptions-item
+            ><el-descriptions-item label="服务ID">{{
+              detail.serviceId || "-"
+            }}</el-descriptions-item
+            ><el-descriptions-item label="门店ID">{{
+              detail.storeId || "-"
+            }}</el-descriptions-item
+            ><el-descriptions-item label="服务技师ID">{{
+              detail.technicianId || "-"
+            }}</el-descriptions-item
+            ><el-descriptions-item label="预计到达">{{
+              detail.estimatedArrivalMin == null
+                ? "-"
+                : detail.estimatedArrivalMin + " 分钟"
+            }}</el-descriptions-item
+            ><el-descriptions-item label="技师距离">{{
+              detail.distance == null ? "-" : detail.distance + " km"
+            }}</el-descriptions-item
+            ><el-descriptions-item :span="2" label="故障描述">{{
+              detail.faultDesc || "-"
+            }}</el-descriptions-item
+            ><el-descriptions-item :span="2" label="所需技能">{{
+              detail.requiredSkillCodes || "-"
+            }}</el-descriptions-item></el-descriptions
+          ></template
+        >
+        <template v-if="detail.reviewScore || detail.reviewContent"
+          ><el-divider content-position="left">用户评价</el-divider
+          ><el-descriptions :column="1" border size="small"
+            ><el-descriptions-item label="评分">{{
+              detail.reviewScore ? detail.reviewScore + " 分" : "-"
+            }}</el-descriptions-item
+            ><el-descriptions-item label="评价时间">{{
+              detail.reviewTime || "-"
+            }}</el-descriptions-item
+            ><el-descriptions-item label="评价内容">{{
+              detail.reviewContent || "-"
+            }}</el-descriptions-item></el-descriptions
+          ></template
+        >
+      </div>
+    </el-drawer>
   </div>
 </template>
 <script>
-import { deleteServiceOrder, getServiceOrder, listServiceOrders } from '@/api/dist/serviceOrder'
-const TYPES=[['accessory','配件订单'],['charging','充电订单'],['maintenance','维保订单'],['rescue','救援订单']]
-export default { name:'DistServiceOrder', data(){return{loading:false,total:0,list:[],detail:{},detailOpen:false,types:TYPES.map(x=>({value:x[0],label:x[1]})),queryParams:{pageNum:1,pageSize:10,orderType:'accessory',orderNo:undefined,userId:undefined,orderStatus:undefined}}},created(){this.getList()},methods:{getList(){this.loading=true;listServiceOrders(this.queryParams).then(res=>{const page=res.data||{};this.list=page.records||[];this.total=page.total||0}).finally(()=>{this.loading=false})},handleTypeChange(){this.handleQuery()},handleQuery(){this.queryParams.pageNum=1;this.getList()},resetQuery(){this.queryParams={pageNum:1,pageSize:10,orderType:this.queryParams.orderType,orderNo:undefined,userId:undefined,orderStatus:undefined};this.getList()},showDetail(row){getServiceOrder(row.orderType,row.id).then(res=>{this.detail=res.data||{};this.detailOpen=true})},handleDelete(row){this.$modal.confirm(`确认删除订单“${row.orderNo}”吗？删除后不可在订单中心查看。`).then(()=>deleteServiceOrder(row.orderType,row.id)).then(()=>{this.$modal.msgSuccess('删除成功');this.getList()}).catch(()=>{})},typeLabel(v){const x=TYPES.find(x=>x[0]===v);return x?x[1]:v},money(v){return Number(v||0).toFixed(2)},payText(v){return v==='1'||v==='PAID'?'已支付':v==='0'||v==='UNPAID'?'未支付':v||'-'},statusText(type,v){const map={accessory:{'0':'待付款','1':'处理中','2':'已完成','3':'已取消'},charging:{'0':'待支付','1':'充电中','2':'已完成','3':'已取消'},maintenance:{'0':'待接单','1':'已接单','2':'服务中','3':'已完成','4':'已取消'},rescue:{'0':'已确认','1':'赶来中','2':'救援中','3':'已完成','4':'已取消'}};return (map[type]||{})[v]||v||'-'},statusType(v){return ['2','3'].includes(String(v))?'success':['3','4'].includes(String(v))?'danger':'warning'}} }
+import {
+  advanceMaintenanceOrderStatus,
+  completeAccessoryFulfillment,
+  deleteServiceOrder,
+  getServiceOrder,
+  listServiceOrders,
+} from "@/api/dist/serviceOrder";
+import {
+  assignServiceOrder,
+  listDispatchCandidates,
+} from "@/api/dist/serviceTechnician";
+const TYPES = [
+  ["maintenance", "维保订单"],
+  ["accessory", "配件订单"],
+  ["charging", "充电订单"],
+  ["rescue", "救援订单"],
+];
+export default {
+  name: "DistServiceOrder",
+  data() {
+    return {
+      loading: false,
+      total: 0,
+      list: [],
+      detail: {},
+      detailOpen: false,
+      dispatchOpen: false,
+      dispatchLoading: false,
+      dispatchRow: {},
+      dispatchCandidates: [],
+      dispatchTechnicianId: undefined,
+      types: TYPES.map((x) => ({ value: x[0], label: x[1] })),
+      queryParams: {
+        pageNum: 1,
+        pageSize: 10,
+        // 用户确认预约后生成的第一类待处理服务单是维保订单，
+        // 服务订单中心默认落在此页，避免新预约被配件订单首屏遮蔽。
+        orderType: "maintenance",
+        orderNo: undefined,
+        userId: undefined,
+        orderStatus: undefined,
+      },
+    };
+  },
+  created() {
+    this.getList();
+  },
+  methods: {
+    getList() {
+      this.loading = true;
+      listServiceOrders(this.queryParams)
+        .then((res) => {
+          const page = res.data || {};
+          this.list = page.records || [];
+          this.total = page.total || 0;
+        })
+        .finally(() => {
+          this.loading = false;
+        });
+    },
+    handleTypeChange() {
+      this.handleQuery();
+    },
+    handleQuery() {
+      this.queryParams.pageNum = 1;
+      this.getList();
+    },
+    resetQuery() {
+      this.queryParams = {
+        pageNum: 1,
+        pageSize: 10,
+        orderType: this.queryParams.orderType,
+        orderNo: undefined,
+        userId: undefined,
+        orderStatus: undefined,
+      };
+      this.getList();
+    },
+    showDetail(row) {
+      getServiceOrder(row.orderType, row.id).then((res) => {
+        this.detail = res.data || {};
+        this.detailOpen = true;
+      });
+    },
+    canDispatch(row) {
+      return (
+        ["maintenance", "rescue"].includes(row.orderType) &&
+        String(row.orderStatus) === "0"
+      );
+    },
+    canAdvanceMaintenanceStatus(row) {
+      return (
+        row.orderType === "maintenance" &&
+        ["0", "1", "2"].includes(String(row.orderStatus))
+      );
+    },
+    canCompleteAccessoryFulfillment(row) {
+      return row.orderType === "accessory" && String(row.orderStatus) === "1";
+    },
+    openDispatch(row) {
+      this.dispatchRow = row;
+      this.dispatchTechnicianId = undefined;
+      this.dispatchCandidates = [];
+      listDispatchCandidates(row.orderType, row.id).then((res) => {
+        this.dispatchCandidates = res.data || [];
+        this.dispatchOpen = true;
+      });
+    },
+    submitDispatch() {
+      if (!this.dispatchTechnicianId) return;
+      this.dispatchLoading = true;
+      assignServiceOrder(
+        this.dispatchRow.orderType,
+        this.dispatchRow.id,
+        this.dispatchTechnicianId
+      )
+        .then(() => {
+          this.$modal.msgSuccess("派单成功");
+          this.dispatchOpen = false;
+          this.getList();
+        })
+        .finally(() => {
+          this.dispatchLoading = false;
+        });
+    },
+    handleAdvanceMaintenanceStatus(row) {
+      this.$modal
+        .confirm(
+          `确认将维保订单“${row.orderNo}”推进至下一状态吗？该操作不可逆，请确认服务状态无误。`
+        )
+        .then(() => advanceMaintenanceOrderStatus(row.id))
+        .then(() => {
+          this.$modal.msgSuccess("订单状态已推进");
+          this.getList();
+        })
+        .catch(() => {});
+    },
+    handleCompleteAccessoryFulfillment(row) {
+      this.$modal
+        .confirm(`确认订单“${row.orderNo}”已完成配送或安装吗？`)
+        .then(() => completeAccessoryFulfillment(row.id))
+        .then(() => {
+          this.$modal.msgSuccess("履约已完成");
+          this.getList();
+        })
+        .catch(() => {});
+    },
+    handleDelete(row) {
+      this.$modal
+        .confirm(`确认删除订单“${row.orderNo}”吗？删除后不可在订单中心查看。`)
+        .then(() => deleteServiceOrder(row.orderType, row.id))
+        .then(() => {
+          this.$modal.msgSuccess("删除成功");
+          this.getList();
+        })
+        .catch(() => {});
+    },
+    typeLabel(v) {
+      const x = TYPES.find((x) => x[0] === v);
+      return x ? x[1] : v;
+    },
+    money(v) {
+      return Number(v || 0).toFixed(2);
+    },
+    payText(row = {}) {
+      const value = String(row.payStatus || "");
+      if (value === "1" || value === "PAID") return "已支付";
+      if (value === "0" || value === "UNPAID") return "未支付";
+      if (value === "2" || value === "REFUNDING") return "退款中";
+      if (value === "3" || value === "REFUNDED") return "已退款";
+      if (row.orderType === "accessory") {
+        return String(row.orderStatus) === "0"
+          ? "待支付"
+          : String(row.orderStatus) === "3"
+          ? "未支付"
+          : "已支付";
+      }
+      return "-";
+    },
+    payTagType(row) {
+      const text = this.payText(row);
+      return text === "已支付"
+        ? "success"
+        : text === "待支付" || text === "退款中"
+        ? "warning"
+        : "info";
+    },
+    payWayText(v) {
+      const value = String(v || "");
+      return value === "0" || value === "WECHAT" || value === "wechat"
+        ? "微信"
+        : value === "1" || value === "ALIPAY" || value === "alipay"
+        ? "支付宝"
+        : "-";
+    },
+    statusText(type, v) {
+      const map = {
+        accessory: { 0: "待付款", 1: "处理中", 2: "已完成", 3: "已取消" },
+        charging: {
+          0: "待支付",
+          1: "充电中",
+          2: "已完成",
+          3: "已取消",
+          WAIT_PAY: "待支付",
+          CHARGING: "充电中",
+          COMPLETED: "已完成",
+          CANCELED: "已取消",
+        },
+        maintenance: {
+          0: "待接单",
+          1: "待处理",
+          2: "服务中",
+          3: "已完成",
+          4: "已取消",
+        },
+        rescue: {
+          0: "已确认",
+          1: "赶来中",
+          2: "救援中",
+          3: "已完成",
+          4: "已取消",
+        },
+      };
+      return (map[type] || {})[String(v)] || "-";
+    },
+    statusType(type, v) {
+      const status = String(v);
+      const cancelled =
+        type === "accessory" || type === "charging"
+          ? ["3", "CANCELED"].includes(status)
+          : status === "4";
+      if (cancelled) return "info";
+      const completed =
+        type === "accessory" || type === "charging"
+          ? ["2", "COMPLETED"].includes(status)
+          : status === "3";
+      return completed ? "success" : "warning";
+    },
+    installationText(v) {
+      return v === "HOME_INSTALL"
+        ? "上门安装"
+        : v === "STORE_INSTALL"
+        ? "到店安装"
+        : v || "-";
+    },
+    maskPhone(v) {
+      const value = String(v || "");
+      return /^1\d{10}$/.test(value)
+        ? `${value.slice(0, 3)}****${value.slice(-4)}`
+        : value || "-";
+    },
+    maskAddress(v) {
+      const value = String(v || "");
+      if (!value) return "-";
+      return value.length > 10
+        ? `${value.slice(0, 6)}****${value.slice(-4)}`
+        : value;
+    },
+    displaySummary(row) {
+      if (["accessory", "maintenance", "rescue"].includes(row.orderType))
+        return this.maskAddress(row.summary);
+      return row.summary || "-";
+    },
+  },
+};
 </script>
-<style scoped>.page-head{margin-bottom:18px}.page-title{font-size:20px;font-weight:600;color:#303133}.page-subtitle{margin-top:7px;color:#909399;font-size:13px}.detail{padding:20px}</style>
+<style scoped>
+.page-head {
+  margin-bottom: 18px;
+}
+.page-title {
+  font-size: 20px;
+  font-weight: 600;
+  color: #303133;
+}
+.page-subtitle {
+  margin-top: 7px;
+  color: #909399;
+  font-size: 13px;
+}
+.detail {
+  padding: 20px;
+}
+.table-secondary {
+  margin-top: 4px;
+  color: #909399;
+  font-size: 12px;
+}
+.service-summary {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.service-summary span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+</style>

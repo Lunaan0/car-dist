@@ -5,7 +5,7 @@ import java.util.Arrays;
 /** 上门维保订单状态。编码保持与现有数据库字段兼容。 */
 public enum MaintenanceOrderStatus {
     WAITING("0", "待接单"),
-    ACCEPTED("1", "已接单"),
+    ACCEPTED("1", "待处理"),
     SERVICING("2", "服务中"),
     COMPLETED("3", "已完成"),
     CANCELLED("4", "已取消");

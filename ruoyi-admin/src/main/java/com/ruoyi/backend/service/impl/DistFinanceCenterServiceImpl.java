@@ -111,7 +111,6 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
 
     @Override
     public FinanceOverviewVO getOverview() {
-        syncBusinessLedgers();
         FinanceOverviewVO result = new FinanceOverviewVO();
         List<DistFinanceLedger> ledgers = ledgerMapper.selectList(new LambdaQueryWrapper<>());
         result.setLedgerCount((long) ledgers.size());
@@ -150,7 +149,6 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
         if (begin.isAfter(end)) {
             throw new ServiceException("对账开始日期不能晚于结束日期");
         }
-        syncBusinessLedgers();
         LocalDateTime beginTime = begin.atStartOfDay();
         LocalDateTime endTimeExclusive = end.plusDays(1).atStartOfDay();
         List<DistFinanceLedger> ledgers = ledgerMapper.selectList(new LambdaQueryWrapper<DistFinanceLedger>()
@@ -183,7 +181,6 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
 
     @Override
     public IPage<DistFinanceLedger> listLedger(FinanceLedgerQueryDTO query) {
-        syncBusinessLedgers();
         FinanceLedgerQueryDTO safeQuery = query == null ? new FinanceLedgerQueryDTO() : query;
         Page<DistFinanceLedger> page = new Page<>(PageUtils.normalizePageNum(safeQuery.getPageNum()),
             PageUtils.normalizePageSize(safeQuery.getPageSize(), 20, 200));
@@ -268,6 +265,12 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
         String expectedStatus = settlement.getSettlementStatus();
         String targetStatus;
         if ("confirm".equals(action) && "draft".equals(settlement.getSettlementStatus())) {
+            /*
+             * 佣金及来源台账属于结算流程产生的财务数据，不能由概览、对账或列表查询被动写入。
+             * 确认结算单前统一同步，既使本次结算可选择到最新业务收入，也保证写入与状态流转处于同一事务中。
+             */
+            // 当前方法已经处于结算审核事务中，直接调用内部同步逻辑，避免依赖同类调用无法触发的 AOP 代理。
+            syncSourceLedgers();
             targetStatus = "confirmed";
         } else if ("pay".equals(action) && "confirmed".equals(settlement.getSettlementStatus())) {
             assertSettlementSourcesEligible(id);
@@ -693,11 +696,14 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
             // 订单层级佣金还额外冻结了比例快照，即使尚未结算也不能因后台改规则而重算历史订单。
             if (!sourceType.endsWith("_commission")
                 && (STATUS_PENDING.equals(existing.getLedgerStatus()) || STATUS_AVAILABLE.equals(existing.getLedgerStatus()))) {
-                existing.setAmountCents(amount);
-                existing.setLedgerStatus(status);
-                existing.setAvailableTime(availableTime);
-                existing.setSnapshotJson(snapshotJson);
-                ledgerMapper.updateById(existing);
+                // 状态条件与更新必须在同一条 SQL 中执行，避免结算或提现已推进后被来源同步回写。
+                ledgerMapper.update(null, new LambdaUpdateWrapper<DistFinanceLedger>()
+                    .eq(DistFinanceLedger::getId, existing.getId())
+                    .in(DistFinanceLedger::getLedgerStatus, STATUS_PENDING, STATUS_AVAILABLE)
+                    .set(DistFinanceLedger::getAmountCents, amount)
+                    .set(DistFinanceLedger::getLedgerStatus, status)
+                    .set(DistFinanceLedger::getAvailableTime, availableTime)
+                    .set(DistFinanceLedger::getSnapshotJson, snapshotJson));
             }
             return;
         }

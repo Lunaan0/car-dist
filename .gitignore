@@ -53,6 +53,7 @@ nbdist/
 
 AGENTS.md
 /sql/*
+!/sql/20260730_wechat_ad_slot_hardening.sql
 !/sql/20260729_retire_legacy_rescue_technician.sql
 !/sql/20260729_retire_legacy_maintenance_technician.sql
 !/sql/20260727_charging_fee_billing_modes.sql

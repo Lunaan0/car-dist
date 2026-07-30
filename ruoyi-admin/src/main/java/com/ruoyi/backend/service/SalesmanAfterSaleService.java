@@ -8,7 +8,6 @@ import com.ruoyi.backend.entity.domain.DistAfterSaleCase;
 import com.ruoyi.backend.entity.domain.DistAfterSaleCaseEvent;
 import com.ruoyi.backend.entity.domain.DistMaintenanceOrder;
 import com.ruoyi.backend.entity.domain.DistRescueOrder;
-import com.ruoyi.backend.entity.domain.DistStore;
 import com.ruoyi.backend.entity.domain.DistUser;
 import com.ruoyi.backend.entity.dto.SalesmanAfterSaleCaseQueryDTO;
 import com.ruoyi.backend.entity.dto.SalesmanAfterSaleFollowRecordCreateDTO;
@@ -16,7 +15,6 @@ import com.ruoyi.backend.entity.dto.SalesmanAfterSaleReminderQueryDTO;
 import com.ruoyi.backend.entity.vo.SalesmanAfterSaleCaseDetailRaw;
 import com.ruoyi.backend.entity.vo.SalesmanAfterSaleCustomerRaw;
 import com.ruoyi.backend.entity.vo.SalesmanAfterSaleReminderRaw;
-import com.ruoyi.backend.enums.DistUserRoleType;
 import com.ruoyi.backend.mapper.DistAfterSaleCaseEventMapper;
 import com.ruoyi.backend.mapper.DistMaintenanceOrderMapper;
 import com.ruoyi.backend.mapper.DistOrderMapper;
@@ -50,11 +48,11 @@ public class SalesmanAfterSaleService {
     private final DistMaintenanceOrderMapper maintenanceOrderMapper;
     private final DistRescueOrderMapper rescueOrderMapper;
     private final IDistUserService distUserService;
-    private final IDistStoreService distStoreService;
+    private final SalesmanStoreAccessService salesmanStoreAccessService;
 
     /** 查询当前业务员成交客户的原始售后案件记录。 */
     public IPage<DistAfterSaleCase> listCases(Long salesmanId, SalesmanAfterSaleCaseQueryDTO queryDTO) {
-        requireSalesmanStore(salesmanId);
+        salesmanStoreAccessService.requireActiveSalesmanStore(salesmanId);
         SalesmanAfterSaleCaseQueryDTO query = queryDTO == null ? new SalesmanAfterSaleCaseQueryDTO() : queryDTO;
         int pageNum = PageUtils.normalizePageNum(query.getPageNum());
         int pageSize = PageUtils.normalizePageSize(query.getPageSize(), 20, 100);
@@ -110,7 +108,7 @@ public class SalesmanAfterSaleService {
      */
     @Transactional(rollbackFor = Exception.class)
     public Long createFollowRecord(Long salesmanId, Long caseId, SalesmanAfterSaleFollowRecordCreateDTO createDTO) {
-        DistUser salesman = requireSalesmanStore(salesmanId);
+        DistUser salesman = salesmanStoreAccessService.requireActiveSalesmanStore(salesmanId);
         requireCaseForSalesman(salesmanId, caseId);
         DistAfterSaleCaseEvent event = new DistAfterSaleCaseEvent();
         event.setCaseId(caseId);
@@ -131,7 +129,7 @@ public class SalesmanAfterSaleService {
      * 不计算剩余天数，也不将不同表记录合成为统一展示卡片。</p>
      */
     public SalesmanAfterSaleReminderRaw listReminderSources(Long salesmanId, SalesmanAfterSaleReminderQueryDTO queryDTO) {
-        requireSalesmanStore(salesmanId);
+        salesmanStoreAccessService.requireActiveSalesmanStore(salesmanId);
         SalesmanAfterSaleReminderQueryDTO query = queryDTO == null ? new SalesmanAfterSaleReminderQueryDTO() : queryDTO;
         int pageNum = PageUtils.normalizePageNum(query.getPageNum());
         int pageSize = PageUtils.normalizePageSize(query.getPageSize(), 20, 100);
@@ -155,19 +153,6 @@ public class SalesmanAfterSaleService {
             throw new ServiceException("售后案件不存在或不属于当前业务员的成交客户");
         }
         return afterSaleCase;
-    }
-
-    private DistUser requireSalesmanStore(Long salesmanId) {
-        DistUser salesman = distUserService.getById(salesmanId);
-        if (salesman == null || salesman.getStoreId() == null
-            || salesman.getRoleType() != DistUserRoleType.SALESMAN || Boolean.TRUE.equals(salesman.getStatus())) {
-            throw new ServiceException("当前账号不是已绑定有效门店的业务员");
-        }
-        DistStore store = distStoreService.getById(salesman.getStoreId());
-        if (store == null || !"0".equals(store.getStatus())) {
-            throw new ServiceException("业务员所属门店不存在或已停用");
-        }
-        return salesman;
     }
 
     private String resolveUserName(DistUser user) {

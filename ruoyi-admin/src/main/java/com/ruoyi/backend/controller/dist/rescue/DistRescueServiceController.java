@@ -36,6 +36,7 @@ public class DistRescueServiceController {
     /**
      * 不分页查询救援服务列表
      */
+    @PreAuthorize("@ss.hasPermi('rescue:service:list')")
     @GetMapping("/all")
     public Result<List<DistRescueService>> all(@RequestParam(required = false) String serviceName,
                                                 @RequestParam(required = false) String status) {

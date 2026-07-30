@@ -28,6 +28,9 @@ public interface IOrderService
 
     OrderDetailVo getAppDetail(Long distUserId, Long id);
 
+    /** 客户取消自己尚未交付的购车订单，并冲正该订单已预发的业务员提成。 */
+    void cancelAppOrder(Long distUserId, Long id, String reason);
+
     /**
      * 将待领取订单绑定到当前后台账号及所属部门。
      */
@@ -47,6 +50,11 @@ public interface IOrderService
 
     /** 由已成功的渠道退款撤销未交付订单的收款状态。 */
     void rollbackPaymentByChannel(Long orderId);
+
+    /**
+     * 支付渠道退款成功后取消未交付订单，并冲正该订单下单时冻结的业务员奖励。
+     */
+    void cancelOrderAfterRefundByChannel(Long orderId, String reason);
 
     /** 确认实车实际交付，并按订单快照启用质保。 */
     void confirmDelivery(Long id, OrderDeliveryConfirmDTO dto);

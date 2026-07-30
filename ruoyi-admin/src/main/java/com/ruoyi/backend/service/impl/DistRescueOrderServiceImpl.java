@@ -10,7 +10,7 @@ import com.ruoyi.backend.entity.domain.DistRescueService;
 import com.ruoyi.backend.enums.RescueOrderStatus;
 import com.ruoyi.backend.enums.ServiceTechnicianSkill;
 import com.ruoyi.backend.mapper.DistRescueOrderMapper;
-import com.ruoyi.backend.service.DistRescueOrderProgressService;
+import com.ruoyi.backend.mapper.DistRescueOrderProgressMapper;
 import com.ruoyi.backend.service.IDistRescueOrderService;
 import com.ruoyi.backend.service.IDistRescueServiceService;
 import com.ruoyi.common.exception.ServiceException;
@@ -39,7 +39,7 @@ public class DistRescueOrderServiceImpl extends ServiceImpl<DistRescueOrderMappe
     private static final String DEL_FLAG_NORMAL = "0";
 
     private final IDistRescueServiceService distRescueServiceService;
-    private final DistRescueOrderProgressService distRescueOrderProgressService;
+    private final DistRescueOrderProgressMapper distRescueOrderProgressMapper;
 
     @Override
     @Transactional(rollbackFor = Exception.class)
@@ -102,7 +102,7 @@ public class DistRescueOrderServiceImpl extends ServiceImpl<DistRescueOrderMappe
             .setProgressDesc("用户已提交道路救援申请，等待平台确认")
             .setOperatorId(distUserId)
             .setOperatorName(contactName);
-        if (!distRescueOrderProgressService.save(progress)) {
+        if (distRescueOrderProgressMapper.insert(progress) != 1) {
             throw new ServiceException("保存救援进度失败");
         }
         return order;
@@ -136,6 +136,13 @@ public class DistRescueOrderServiceImpl extends ServiceImpl<DistRescueOrderMappe
     }
 
     @Override
+    public List<DistRescueOrderProgress> listOrderProgress(Long orderId) {
+        return distRescueOrderProgressMapper.selectList(new LambdaQueryWrapper<DistRescueOrderProgress>()
+            .eq(DistRescueOrderProgress::getOrderId, orderId)
+            .orderByAsc(DistRescueOrderProgress::getId));
+    }
+
+    @Override
     public void assignTechnician(Long orderId, Long technicianId) {
         if (!update(new LambdaUpdateWrapper<DistRescueOrder>()
             .eq(DistRescueOrder::getId, orderId)
@@ -145,6 +152,24 @@ public class DistRescueOrderServiceImpl extends ServiceImpl<DistRescueOrderMappe
             .set(DistRescueOrder::getTechnicianId, technicianId))) {
             throw new ServiceException("救援订单状态已变化，请刷新后重试");
         }
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void claimAndAcceptByTechnician(Long orderId, Long technicianId, Long operatorId, String operatorName) {
+        if (!update(new LambdaUpdateWrapper<DistRescueOrder>()
+            .eq(DistRescueOrder::getId, orderId)
+            .eq(DistRescueOrder::getDelFlag, DEL_FLAG_NORMAL)
+            .eq(DistRescueOrder::getOrderStatus, RescueOrderStatus.PENDING.getCode())
+            .isNull(DistRescueOrder::getTechnicianId)
+            // 自主抢单不允许承接自己创建的救援订单，且在数据库条件中再次校验。
+            .isNotNull(DistRescueOrder::getUserId)
+            .ne(DistRescueOrder::getUserId, operatorId)
+            .set(DistRescueOrder::getTechnicianId, technicianId)
+            .set(DistRescueOrder::getOrderStatus, RescueOrderStatus.ON_THE_WAY.getCode()))) {
+            throw new ServiceException("订单不可承接、已被其他技师承接或状态已变化，请刷新后重试");
+        }
+        appendProgress(orderId, RescueOrderStatus.ON_THE_WAY, "救援技师已接单，正在赶往现场", operatorId, operatorName);
     }
 
     @Override
@@ -246,8 +271,11 @@ public class DistRescueOrderServiceImpl extends ServiceImpl<DistRescueOrderMappe
     private void cancelOrder(DistRescueOrder order, String reason, boolean allowRescuing,
                              Long operatorId, String operatorName) {
         RescueOrderStatus current = RescueOrderStatus.fromCode(order.getOrderStatus());
-        boolean cancellable = current == RescueOrderStatus.PENDING || current == RescueOrderStatus.ON_THE_WAY
-            || (allowRescuing && current == RescueOrderStatus.RESCUING);
+        // 车主只能在技师尚未接单的“待接单”阶段撤销。技师接单会以同一状态条件
+        // 原子推进到“赶来中”，因此取消与接单并发时只有一个操作能够成功。
+        // 售后人员保留对“赶来中/救援中”异常工单的处置权限，不受车主规则限制。
+        boolean cancellable = current == RescueOrderStatus.PENDING
+            || (allowRescuing && (current == RescueOrderStatus.ON_THE_WAY || current == RescueOrderStatus.RESCUING));
         if (!cancellable) {
             throw new ServiceException("当前救援订单无法取消");
         }
@@ -271,7 +299,7 @@ public class DistRescueOrderServiceImpl extends ServiceImpl<DistRescueOrderMappe
             .setProgressDesc(description)
             .setOperatorId(operatorId)
             .setOperatorName(operatorName);
-        if (!distRescueOrderProgressService.save(progress)) {
+        if (distRescueOrderProgressMapper.insert(progress) != 1) {
             throw new ServiceException("保存救援进度失败");
         }
     }

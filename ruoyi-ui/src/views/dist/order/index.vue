@@ -96,6 +96,10 @@
         <el-descriptions-item label="客户姓名">{{ detail.customerName || '-' }}</el-descriptions-item>
         <el-descriptions-item label="客户手机号">{{ detail.customerPhone || '-' }}</el-descriptions-item>
         <el-descriptions-item label="付款方式">{{ formatPaymentType(detail.paymentType) }}</el-descriptions-item>
+        <el-descriptions-item label="支付流水号">{{ payment.tradeNo || '-' }}</el-descriptions-item>
+        <el-descriptions-item label="支付环境">{{ payment.paymentEnvironment || '-' }}</el-descriptions-item>
+        <el-descriptions-item label="支付状态">{{ formatPaymentStatus(payment.status) }}</el-descriptions-item>
+        <el-descriptions-item label="实际支付金额">{{ fenToYuan(payment.amountCents) }}</el-descriptions-item>
         <el-descriptions-item label="交付服务费">{{ fenToYuan(detail.serviceFee) }}</el-descriptions-item>
         <el-descriptions-item label="服务费状态">{{ formatServiceFeeStatus(detail.serviceFeeStatus) }}</el-descriptions-item>
         <el-descriptions-item label="订单总额">{{ fenToYuan(detail.totalAmount) }}</el-descriptions-item>
@@ -108,7 +112,10 @@
         <el-descriptions-item label="质保范围" :span="2">{{ detail.warrantyScope || '-' }}</el-descriptions-item>
       </el-descriptions>
       <div slot="footer" class="dialog-footer">
-        <el-button v-if="!detail.orderPaidTime" type="primary" @click="handlePayment(detail)">确认收款</el-button>
+        <el-button v-if="!payment.id && !detail.orderPaidTime" type="primary" @click="handleCreatePayment(detail)">发起模拟支付</el-button>
+        <el-button v-if="payment.status === 'PENDING' && payment.paymentEnvironment === 'mock'" type="primary" @click="handleMockPayment(detail)">模拟支付成功</el-button>
+        <el-button v-if="payment.status === 'PAID' && !detail.deliveredTime" type="danger" @click="handleRefundPayment(detail)">退款</el-button>
+        <el-button v-if="!detail.orderPaidTime && payment.status !== 'PENDING'" type="primary" @click="handlePayment(detail)">确认收款</el-button>
         <el-button v-if="detail.orderPaidTime && !detail.deliveredTime" type="primary" @click="handleDelivery(detail)">确认交付</el-button>
         <el-button @click="detailOpen = false">关闭</el-button>
       </div>
@@ -137,7 +144,7 @@
 </template>
 
 <script>
-import { claimCarOrder, confirmCarOrderPayment, confirmCarOrderDelivery, getCarOrder, listCarOrder, updateOrderServiceFee } from '@/api/dist/order'
+import { claimCarOrder, confirmCarOrderPayment, confirmCarOrderDelivery, createCarOrderPayment, confirmMockCarOrderPayment, getCarOrder, getCarOrderPayment, listCarOrder, refundCarOrderPayment, updateOrderServiceFee } from '@/api/dist/order'
 import { createCarOrderLicense } from '@/api/dist/carOrderLicense'
 // 引入通用整数校验，与后端 OrderServiceFeeUpdateDTO 的 @NotNull @Min(0) 注解对齐
 // 说明：serviceFee 单位为"分"（Long），用 integerRangeRule 而非 amountRule（元）
@@ -154,6 +161,7 @@ export default {
       detailOpen: false,
       editOpen: false,
       detail: {},
+      payment: {},
       queryParams: {
         pageNum: 1,
         pageSize: 10,
@@ -247,6 +255,16 @@ export default {
       }
       return map[value] || value || '-'
     },
+    formatPaymentStatus(value) {
+      const map = {
+        PENDING: '待支付',
+        PAID: '已支付',
+        REFUNDING: '退款中',
+        REFUNDED: '已退款',
+        CLOSED: '已关闭'
+      }
+      return map[value] || value || '-'
+    },
     serviceFeeStatusType(value) {
       return value === 'SETTLED' || value === 'settled' ? 'success' : 'info'
     },
@@ -259,8 +277,41 @@ export default {
     handleView(row) {
       getCarOrder(row.id).then(response => {
         this.detail = response.data || {}
+        // 详情弹窗复用同一个对象；先清空上一笔流水，避免异步读取期间短暂展示错误订单的支付信息。
+        this.payment = {}
         this.detailOpen = true
+        this.loadPayment(row.id)
       })
+    },
+    loadPayment(orderId) {
+      getCarOrderPayment(orderId).then(response => {
+        this.payment = response.data || {}
+      })
+    },
+    handleCreatePayment(row) {
+      createCarOrderPayment(row.id).then(response => {
+        this.payment = response.data || {}
+        this.$modal.msgSuccess('已生成模拟支付流水')
+      })
+    },
+    handleMockPayment(row) {
+      this.$modal.confirm('确认模拟该订单支付成功吗？').then(() => {
+        return confirmMockCarOrderPayment(row.id)
+      }).then(() => {
+        this.$modal.msgSuccess('模拟支付成功，订单进入待交付流程')
+        this.refreshDetailAndList(row.id)
+      }).catch(() => {})
+    },
+    handleRefundPayment(row) {
+      this.$prompt('请输入退款原因', '退款', {
+        inputPattern: /\S+/,
+        inputErrorMessage: '退款原因不能为空'
+      }).then(({ value }) => {
+        return refundCarOrderPayment(row.id, { amountCents: this.payment.amountCents, reason: value })
+      }).then(() => {
+        this.$modal.msgSuccess('退款成功，订单已恢复待处理状态')
+        this.refreshDetailAndList(row.id)
+      }).catch(() => {})
     },
     handleClaim(row) {
       this.$modal.confirm('确认领取订单“' + row.orderNo + '”吗？').then(() => {
@@ -299,6 +350,7 @@ export default {
       getCarOrder(orderId).then(response => {
         this.detail = response.data || {}
       })
+      this.loadPayment(orderId)
     },
     currentDateTime() {
       const date = new Date()
@@ -318,7 +370,9 @@ export default {
         id: row.id,
         orderNo: row.orderNo,
         serviceFee: row.serviceFee || 0,
-        serviceFeeStatus: row.serviceFeeStatus === 'settled' ? 'SETTLED' : (row.serviceFeeStatus || 'UNSETTLED')
+        serviceFeeStatus: row.serviceFeeStatus === 'settled'
+          ? 'SETTLED'
+          : (row.serviceFeeStatus === 'unsettled' ? 'UNSETTLED' : (row.serviceFeeStatus || 'UNSETTLED'))
       }
       this.editOpen = true
     },

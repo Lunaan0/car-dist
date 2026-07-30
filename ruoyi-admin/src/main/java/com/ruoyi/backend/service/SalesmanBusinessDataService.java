@@ -3,13 +3,11 @@ package com.ruoyi.backend.service;
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.ruoyi.backend.entity.domain.DistFinanceLedger;
-import com.ruoyi.backend.entity.domain.DistStore;
 import com.ruoyi.backend.entity.domain.DistUser;
 import com.ruoyi.backend.entity.dto.SalesmanCommissionIncomeQueryDTO;
 import com.ruoyi.backend.entity.dto.SalesmanBusinessDataQueryDTO;
 import com.ruoyi.backend.entity.vo.SalesmanBusinessDataVO;
 import com.ruoyi.backend.entity.vo.SalesmanCommissionIncomeSummaryVO;
-import com.ruoyi.backend.enums.DistUserRoleType;
 import com.ruoyi.backend.mapper.SalesmanBusinessDataMapper;
 import com.ruoyi.common.exception.ServiceException;
 import com.ruoyi.common.utils.PageUtils;
@@ -38,11 +36,10 @@ public class SalesmanBusinessDataService {
     private static final String BUSINESS_TYPE_AFTER_SALE = "after_sale";
 
     private final SalesmanBusinessDataMapper salesmanBusinessDataMapper;
-    private final IDistUserService distUserService;
-    private final IDistStoreService distStoreService;
+    private final SalesmanStoreAccessService salesmanStoreAccessService;
 
     public SalesmanBusinessDataVO getBusinessData(Long salesmanId, SalesmanBusinessDataQueryDTO queryDTO) {
-        requireSalesmanStore(salesmanId);
+        salesmanStoreAccessService.requireActiveSalesmanStore(salesmanId);
         // 查询接口只读取已冻结的本人台账，绝不能触发全量佣金计算、冲正或任何财务状态写入。
         QueryWindow queryWindow = queryWindow(queryDTO);
         List<SalesmanBusinessDataVO.BusinessTypeStatisticsVO> statistics = salesmanBusinessDataMapper.selectStatistics(
@@ -62,7 +59,7 @@ public class SalesmanBusinessDataService {
 
     public IPage<SalesmanBusinessDataVO.BusinessDetailVO> listBusinessDetails(Long salesmanId,
                                                                                 SalesmanBusinessDataQueryDTO queryDTO) {
-        requireSalesmanStore(salesmanId);
+        salesmanStoreAccessService.requireActiveSalesmanStore(salesmanId);
         // 明细查询与概览查询均为纯读取；订单完成后的入账由订单事件或财务补偿任务负责。
         QueryWindow queryWindow = queryWindow(queryDTO);
         int pageNum = PageUtils.normalizePageNum(queryDTO.getPageNum());
@@ -84,7 +81,7 @@ public class SalesmanBusinessDataService {
      */
     public IPage<DistFinanceLedger> listCommissionIncomeLedgers(Long salesmanId,
                                                                   SalesmanCommissionIncomeQueryDTO queryDTO) {
-        requireSalesmanStore(salesmanId);
+        salesmanStoreAccessService.requireActiveSalesmanStore(salesmanId);
         int pageNum = PageUtils.normalizePageNum(queryDTO.getPageNum());
         int pageSize = PageUtils.normalizePageSize(queryDTO.getPageSize(), 20, 100);
         long total = salesmanBusinessDataMapper.countCommissionIncomeLedgers(salesmanId, queryDTO.getLedgerStatus());
@@ -102,7 +99,7 @@ public class SalesmanBusinessDataService {
      * 数据越权问题。该方法仅执行 SQL 聚合，不调用财务中心的同步或提现流程。</p>
      */
     public SalesmanCommissionIncomeSummaryVO getCommissionIncomeSummary(Long salesmanId) {
-        requireSalesmanStore(salesmanId);
+        salesmanStoreAccessService.requireActiveSalesmanStore(salesmanId);
         SalesmanCommissionIncomeSummaryVO result = salesmanBusinessDataMapper.selectCommissionIncomeSummary(salesmanId);
         if (result == null) {
             result = new SalesmanCommissionIncomeSummaryVO();
@@ -180,19 +177,6 @@ public class SalesmanBusinessDataService {
         LocalDate startDate = queryDTO.getStartDate() == null ? today : queryDTO.getStartDate();
         LocalDate endDate = queryDTO.getEndDate() == null ? today : queryDTO.getEndDate();
         return new QueryWindow(startDate, endDate, startDate.atStartOfDay(), endDate.plusDays(1).atStartOfDay());
-    }
-
-    private DistUser requireSalesmanStore(Long salesmanId) {
-        DistUser salesman = distUserService.getById(salesmanId);
-        if (salesman == null || salesman.getStoreId() == null || salesman.getRoleType() != DistUserRoleType.SALESMAN
-            || Boolean.TRUE.equals(salesman.getStatus())) {
-            throw new ServiceException("当前业务员未绑定有效门店，不能查询营业数据");
-        }
-        DistStore store = distStoreService.getById(salesman.getStoreId());
-        if (store == null || !"0".equals(store.getStatus())) {
-            throw new ServiceException("门店不存在或已停用");
-        }
-        return salesman;
     }
 
     private static class QueryWindow {

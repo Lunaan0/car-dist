@@ -2,11 +2,11 @@
   <div class="app-container">
     <div class="page-head">
       <div><div class="page-title">售后业务管理</div><div class="page-subtitle">统一跟进维保、救援、配件履约与客户投诉</div></div>
-      <div><el-button v-hasPermi="['dist:after-sale:edit']" size="small" icon="el-icon-finished" @click="openMaintenanceComplete">维保完工回写</el-button><el-button v-hasPermi="['dist:after-sale:add']" type="primary" size="small" icon="el-icon-plus" @click="openCreate">新建售后案件</el-button></div>
+      <div><el-button v-hasPermi="['dist:after-sale:edit']" size="small" icon="el-icon-finished" @click="openMaintenanceComplete">维保完工回写</el-button><el-button v-hasPermi="['dist:after-sale:edit']" size="small" icon="el-icon-finished" @click="openRescueComplete">救援完工回写</el-button><el-button v-hasPermi="['dist:after-sale:add']" type="primary" size="small" icon="el-icon-plus" @click="openCreate">新建售后案件</el-button></div>
     </div>
 
     <el-row :gutter="12" class="summary-row">
-      <el-col v-for="item in summaryCards" :key="item.key" :xs="12" :sm="8" :md="4"><div class="summary-card"><div class="summary-label">{{ item.label }}</div><div class="summary-value">{{ workbench[item.key] || 0 }}</div></div></el-col>
+      <el-col v-for="item in summaryCards" :key="item.key" :xs="12" :sm="8" :md="4"><div class="summary-card" :class="{ clickable: item.query }" @click="applyWorkbenchFilter(item)"><div class="summary-label">{{ item.label }}</div><div class="summary-value">{{ workbench[item.key] || 0 }}</div></div></el-col>
     </el-row>
 
     <el-form ref="queryForm" :model="queryParams" :inline="true" size="small" class="filter-form">
@@ -49,6 +49,14 @@
       <div slot="footer"><el-button type="primary" @click="submitMaintenanceComplete">确认完工</el-button><el-button @click="maintenanceOpen = false">取消</el-button></div>
     </el-dialog>
 
+    <el-dialog title="救援完工回写" :visible.sync="rescueOpen" width="520px" append-to-body>
+      <el-form ref="rescueForm" :model="rescueForm" :rules="rescueRules" label-width="110px">
+        <el-form-item label="救援工单ID" prop="rescueOrderId"><el-input-number v-model="rescueForm.rescueOrderId" :min="1" controls-position="right" style="width:100%" /></el-form-item>
+        <el-form-item label="完工说明" prop="content"><el-input v-model.trim="rescueForm.content" type="textarea" :rows="3" maxlength="500" show-word-limit /></el-form-item>
+      </el-form>
+      <div slot="footer"><el-button type="primary" @click="submitRescueComplete">确认完工</el-button><el-button @click="rescueOpen = false">取消</el-button></div>
+    </el-dialog>
+
     <el-drawer :visible.sync="detailOpen" size="680px" :with-header="false" append-to-body>
       <div v-if="detail" class="drawer-content">
         <div class="drawer-head"><div><div class="drawer-title">{{ detail.caseNo }}</div><div class="drawer-subtitle">{{ detail.title }}</div></div><el-tag :type="statusMeta(detail.caseStatus).type">{{ statusMeta(detail.caseStatus).label }}</el-tag></div>
@@ -79,7 +87,7 @@
 </template>
 
 <script>
-import { completeAfterSaleMaintenance, createAfterSaleCase, getAfterSaleCase, getAfterSaleWorkbench, handleAfterSaleCase, listAfterSaleCases } from '@/api/dist/afterSaleCase'
+import { completeAfterSaleMaintenance, completeAfterSaleRescue, createAfterSaleCase, getAfterSaleCase, getAfterSaleWorkbench, handleAfterSaleCase, listAfterSaleCases } from '@/api/dist/afterSaleCase'
 import { requiredSelect, requiredString, lengthRule } from '@/utils/dist-form-rules'
 const TYPES = [['maintenance', '维保', 'success'], ['rescue', '救援', 'danger'], ['accessory', '配件', 'warning'], ['complaint', '投诉', 'danger'], ['other', '其他', 'info']]
 const STATUSES = [['pending', '待受理', 'warning'], ['assigned', '已分派', 'primary'], ['processing', '处理中', 'primary'], ['waiting_customer', '待客户确认', 'warning'], ['closed', '已关闭', 'success'], ['cancelled', '已取消', 'info']]
@@ -90,6 +98,7 @@ export default {
       loading: false,
       createOpen: false,
       maintenanceOpen: false,
+      rescueOpen: false,
       detailOpen: false,
       total: 0,
       caseList: [],
@@ -98,15 +107,20 @@ export default {
       queryParams: { pageNum: 1, pageSize: 10, caseType: undefined, caseStatus: undefined },
       createForm: this.emptyCreate(),
       maintenanceForm: this.emptyMaintenance(),
+      rescueForm: this.emptyRescue(),
       handleForm: { targetStatus: '', handlerName: '', content: '' },
       typeOptions: TYPES.map(item => ({ value: item[0], label: item[1] })),
       statusOptions: STATUSES.map(item => ({ value: item[0], label: item[1] })),
       summaryCards: [
-        { key: 'pendingCount', label: '待受理' },
-        { key: 'processingCount', label: '处理中' },
-        { key: 'waitingCustomerCount', label: '待客户确认' },
+        { key: 'pendingCount', label: '待受理', query: { caseStatus: 'pending' } },
+        { key: 'processingCount', label: '处理中', query: { caseStatus: 'processing' } },
+        { key: 'waitingCustomerCount', label: '待客户确认', query: { caseStatus: 'waiting_customer' } },
         { key: 'overdueCount', label: '已超时' },
-        { key: 'complaintCount', label: '投诉处理中' }
+        { key: 'complaintCount', label: '投诉处理中', query: { caseType: 'complaint' } },
+        { key: 'maintenanceFollowupCount', label: '维保待回访', query: { caseType: 'maintenance', caseStatus: 'waiting_customer' } },
+        { key: 'rescueFollowupCount', label: '救援待回访', query: { caseType: 'rescue', caseStatus: 'waiting_customer' } },
+        { key: 'accessoryFulfillmentCount', label: '配件履约中', query: { caseType: 'accessory' } },
+        { key: 'maintenanceReminderCount', label: '保养提醒车辆' }
       ],
       // 创建案件表单校验：
       // - caseType/userId：必选/必填（change 触发）
@@ -129,6 +143,10 @@ export default {
         mileageKm: [{ required: true, message: '请输入当前里程', trigger: 'change' }],
         nextMaintenanceMileageKm: [{ required: true, message: '请输入下次保养里程', trigger: 'change' }]
       },
+      rescueRules: {
+        rescueOrderId: [{ required: true, message: '请输入救援工单ID', trigger: 'change' }],
+        content: [...requiredString('完工说明', 500)]
+      },
       // 案件处理表单校验：
       // - targetStatus：必选（决定流转方向）
       // - handlerName：必填 + 长度 32
@@ -144,14 +162,22 @@ export default {
   methods: {
     emptyCreate() { return { caseType: 'complaint', userId: undefined, carOrderId: undefined, priority: 'normal', title: '', content: '' } },
     emptyMaintenance() { return { maintenanceOrderId: undefined, carOrderId: undefined, mileageKm: undefined, nextMaintenanceMileageKm: undefined, content: '' } },
+    emptyRescue() { return { rescueOrderId: undefined, content: '' } },
     getCases() { this.loading = true; listAfterSaleCases(this.queryParams).then(res => { const page = res.data || {}; this.caseList = page.records || []; this.total = page.total || 0 }).finally(() => { this.loading = false }) },
     getWorkbench() { getAfterSaleWorkbench().then(res => { this.workbench = res.data || {} }) },
     queryCases() { this.queryParams.pageNum = 1; this.getCases() },
     resetQuery() { this.queryParams = { pageNum: 1, pageSize: 10, caseType: undefined, caseStatus: undefined }; this.getCases() },
+    applyWorkbenchFilter(item) {
+      if (!item.query) return
+      this.queryParams = Object.assign({ pageNum: 1, pageSize: 10, caseType: undefined, caseStatus: undefined }, item.query)
+      this.getCases()
+    },
     openCreate() { this.createForm = this.emptyCreate(); this.createOpen = true; this.$nextTick(() => this.resetForm('createForm')) },
     openMaintenanceComplete() { this.maintenanceForm = this.emptyMaintenance(); this.maintenanceOpen = true; this.$nextTick(() => this.resetForm('maintenanceForm')) },
+    openRescueComplete() { this.rescueForm = this.emptyRescue(); this.rescueOpen = true; this.$nextTick(() => this.resetForm('rescueForm')) },
     submitCreate() { this.$refs.createForm.validate(valid => { if (!valid) return; createAfterSaleCase(this.createForm).then(() => { this.$modal.msgSuccess('售后案件已创建'); this.createOpen = false; this.getCases(); this.getWorkbench() }) }) },
     submitMaintenanceComplete() { this.$refs.maintenanceForm.validate(valid => { if (!valid) return; completeAfterSaleMaintenance(this.maintenanceForm).then(() => { this.$modal.msgSuccess('维保已完工，保养提醒已回写'); this.maintenanceOpen = false; this.getCases(); this.getWorkbench() }) }) },
+    submitRescueComplete() { this.$refs.rescueForm.validate(valid => { if (!valid) return; completeAfterSaleRescue(this.rescueForm).then(() => { this.$modal.msgSuccess('救援已完工，已进入客户确认'); this.rescueOpen = false; this.getCases(); this.getWorkbench() }) }) },
     openDetail(row) {
       getAfterSaleCase(row.id).then(res => {
         this.detail = res.data
@@ -191,7 +217,7 @@ export default {
 .page-title,.drawer-title { color:#303133; font-size:20px; font-weight:600; }
 .page-subtitle,.drawer-subtitle { margin-top:7px; color:#909399; font-size:13px; }
 .summary-row { margin-bottom:16px; }
-.summary-card { min-height:82px; padding:14px; border:1px solid #e4e7ed; border-radius:4px; background:#fff; }
+.summary-card { min-height:82px; padding:14px; border:1px solid #e4e7ed; border-radius:4px; background:#fff; }.summary-card.clickable { cursor:pointer; }.summary-card.clickable:hover { border-color:#409eff; box-shadow:0 2px 8px rgba(64,158,255,.12); }
 .summary-label { color:#909399; font-size:13px; }
 .summary-value { margin-top:8px; color:#303133; font-size:24px; font-weight:600; }
 .filter-form { margin-bottom:16px; padding:16px 16px 4px; background:#f8fafc; }

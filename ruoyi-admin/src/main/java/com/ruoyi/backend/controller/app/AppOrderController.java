@@ -2,6 +2,7 @@ package com.ruoyi.backend.controller.app;
 
 import com.ruoyi.backend.entity.domain.CarOrder;
 import com.ruoyi.backend.entity.dto.CreateOrderDTO;
+import com.ruoyi.backend.entity.dto.CarOrderCancelDTO;
 import com.ruoyi.backend.entity.vo.AppOrderRepaymentDetailVO;
 import com.ruoyi.backend.entity.vo.OrderDetailVo;
 import com.ruoyi.backend.service.ICarOrderService;
@@ -13,6 +14,7 @@ import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import lombok.RequiredArgsConstructor;
 import org.springframework.validation.annotation.Validated;
+import jakarta.validation.Valid;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -54,6 +56,13 @@ public class AppOrderController {
         Long distUserId = getRequiredDistUserId();
         OrderDetailVo detail = orderService.getAppDetail(distUserId, orderId);
         return AjaxResult.success(detail);
+    }
+
+    @Operation(summary = "取消购车订单", description = "客户仅可取消自己的未交付购车订单；取消成功后会释放锁定实车，并冲正该订单已预发的业务员提成。")
+    @PostMapping("/{orderId}/cancel")
+    public AjaxResult cancel(@PathVariable Long orderId, @Valid @RequestBody CarOrderCancelDTO dto) {
+        orderService.cancelAppOrder(getRequiredDistUserId(), orderId, dto.getReason());
+        return AjaxResult.success();
     }
 
     @Operation(summary = "查询订单流程", description = "返回当前 App 用户指定订单的流程节点、当前进度和流程日志")

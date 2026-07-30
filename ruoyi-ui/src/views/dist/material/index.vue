@@ -319,8 +319,13 @@
             <el-radio label="2">审核驳回</el-radio>
           </el-radio-group>
         </el-form-item>
-        <el-form-item label="审核备注" prop="auditRemark">
-          <el-input v-model="auditForm.auditRemark" type="textarea" :rows="4" placeholder="驳回时建议填写原因，便于运营修改。" />
+        <el-form-item :label="auditForm.auditStatus === '2' ? '驳回原因' : '审核备注'" prop="auditRemark">
+          <el-input
+            v-model="auditForm.auditRemark"
+            type="textarea"
+            :rows="4"
+            :placeholder="auditForm.auditStatus === '2' ? '请填写驳回原因，便于运营修改后重新提交。' : '可填写审核备注。'"
+          />
         </el-form-item>
       </el-form>
       <div slot="footer">
@@ -511,12 +516,12 @@ export default {
       },
       // 素材审核表单校验：
       // - auditStatus：必选
-      // - auditRemark：驳回时必填（auditStatus === '2'），最长 500 字符；通过时非必填但仍校验长度
+      // - auditRemark：驳回时作为驳回原因必填（auditStatus === '2'），最长 500 字符；通过时作为审核备注非必填但仍校验长度
       auditRules: {
         auditStatus: [{ required: true, message: '请选择审核结果', trigger: 'change' }],
         auditRemark: [
-          ...conditionalRequiredRule('审核备注', () => this.auditForm.auditStatus === '2'),
-          ...lengthRule('审核备注', 500)
+          ...conditionalRequiredRule('驳回原因', () => this.auditForm.auditStatus === '2'),
+          ...lengthRule('驳回原因', 500)
         ]
       }
     }

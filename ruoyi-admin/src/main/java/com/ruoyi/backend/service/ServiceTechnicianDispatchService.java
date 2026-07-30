@@ -68,10 +68,11 @@ public class ServiceTechnicianDispatchService {
     @Transactional(rollbackFor = Exception.class)
     public void complete(Long userId, String orderType, Long orderId) {
         String type = normalizeCompletionType(orderType);
-        if ("MAINTENANCE".equals(type)) {
-            throw new ServiceException("维保完工需由售后入口同时回写车辆里程");
-        }
         DistServiceTechnician technician = technicianService.requireApprovedByUserId(userId);
+        if ("MAINTENANCE".equals(type)) {
+            maintenanceOrderService.completeByTechnician(orderId, technician.getId());
+            return;
+        }
         if ("ACCESSORY".equals(type)) {
             // 配件订单被技师领取后保持 CHARGING，只有承接技师才能把该状态推进到 COMPLETED。
             // 将归属和状态放在同一次条件更新中，避免重复点击或其他账号越权完成订单。

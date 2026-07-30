@@ -91,23 +91,17 @@ public class SalesLeadService {
         }
         DistUser salesman = ensureSalesmanStore(salesmanId);
         SalesLeadPlanStatus planStatus = parsePlanStatus(query.getPlanStatus());
-        // 当前项目未配置计划状态调度任务，因此在读取当前业务员台账前补齐逾期状态。
-        // 仅更新本人、当前门店且仍待执行的历史计划，不会影响其他业务员的数据边界。
-        planMapper.update(null, new LambdaUpdateWrapper<DistSalesLeadPlan>()
+        LocalDateTime now = LocalDateTime.now();
+        LambdaQueryWrapper<DistSalesLeadPlan> planQuery = new LambdaQueryWrapper<DistSalesLeadPlan>()
             .eq(DistSalesLeadPlan::getSalesmanId, salesmanId)
-            .eq(DistSalesLeadPlan::getStoreId, salesman.getStoreId())
-            .eq(DistSalesLeadPlan::getPlanStatus, SalesLeadPlanStatus.PENDING)
-            .lt(DistSalesLeadPlan::getPlannedAt, LocalDateTime.now())
-            .set(DistSalesLeadPlan::getPlanStatus, SalesLeadPlanStatus.OVERDUE));
-        IPage<DistSalesLeadPlan> planPage = planMapper.selectPage(new Page<>(pageNum, pageSize),
-            new LambdaQueryWrapper<DistSalesLeadPlan>()
-                .eq(DistSalesLeadPlan::getSalesmanId, salesmanId)
-                .eq(DistSalesLeadPlan::getStoreId, salesman.getStoreId())
-                .eq(planStatus != null, DistSalesLeadPlan::getPlanStatus, planStatus)
-                .ge(query.getPlannedStartAt() != null, DistSalesLeadPlan::getPlannedAt, query.getPlannedStartAt())
-                .le(query.getPlannedEndAt() != null, DistSalesLeadPlan::getPlannedAt, query.getPlannedEndAt())
-                .orderByDesc(DistSalesLeadPlan::getPlannedAt)
-                .orderByDesc(DistSalesLeadPlan::getId));
+            .eq(DistSalesLeadPlan::getStoreId, salesman.getStoreId());
+        applyPlanStatusFilter(planQuery, planStatus, now);
+        planQuery
+            .ge(query.getPlannedStartAt() != null, DistSalesLeadPlan::getPlannedAt, query.getPlannedStartAt())
+            .le(query.getPlannedEndAt() != null, DistSalesLeadPlan::getPlannedAt, query.getPlannedEndAt())
+            .orderByDesc(DistSalesLeadPlan::getPlannedAt)
+            .orderByDesc(DistSalesLeadPlan::getId);
+        IPage<DistSalesLeadPlan> planPage = planMapper.selectPage(new Page<>(pageNum, pageSize), planQuery);
         List<Long> leadIds = planPage.getRecords().stream().map(DistSalesLeadPlan::getLeadId).collect(Collectors.toList());
         Map<Long, DistSalesLead> leads = leadIds.isEmpty() ? new HashMap<>() : leadMapper.selectBatchIds(leadIds).stream()
             // 台账必须再次核对门店和负责人，防止历史脏数据借由计划记录泄露客户信息。
@@ -126,11 +120,35 @@ public class SalesLeadService {
                 .plannedAt(plan.getPlannedAt())
                 .followMethod(plan.getFollowMethod())
                 .planContent(plan.getPlanContent())
-                .planStatus(plan.getPlanStatus())
+                .planStatus(resolvePlanStatus(plan, now))
                 .completedAt(plan.getCompletedAt())
                 .build();
         }).collect(Collectors.toList()));
         return result;
+    }
+
+    /**
+     * 逾期是由计划时间和当前时间共同决定的派生状态，查询接口不应为了展示结果修改数据库。
+     * 筛选“待执行”时排除已过期记录；筛选“已逾期”时同时兼容历史上已经落库的 OVERDUE 状态。
+     */
+    private void applyPlanStatusFilter(LambdaQueryWrapper<DistSalesLeadPlan> query,
+                                       SalesLeadPlanStatus status, LocalDateTime now) {
+        if (status == SalesLeadPlanStatus.PENDING) {
+            query.eq(DistSalesLeadPlan::getPlanStatus, SalesLeadPlanStatus.PENDING)
+                .ge(DistSalesLeadPlan::getPlannedAt, now);
+        } else if (status == SalesLeadPlanStatus.OVERDUE) {
+            query.and(scope -> scope.eq(DistSalesLeadPlan::getPlanStatus, SalesLeadPlanStatus.OVERDUE)
+                .or(overdue -> overdue.eq(DistSalesLeadPlan::getPlanStatus, SalesLeadPlanStatus.PENDING)
+                    .lt(DistSalesLeadPlan::getPlannedAt, now)));
+        } else if (status != null) {
+            query.eq(DistSalesLeadPlan::getPlanStatus, status);
+        }
+    }
+
+    /** 历史 PENDING 记录到期后仅在响应中展示为逾期，持久化状态仍保留真实操作结果。 */
+    private SalesLeadPlanStatus resolvePlanStatus(DistSalesLeadPlan plan, LocalDateTime now) {
+        return plan.getPlanStatus() == SalesLeadPlanStatus.PENDING && plan.getPlannedAt() != null
+            && plan.getPlannedAt().isBefore(now) ? SalesLeadPlanStatus.OVERDUE : plan.getPlanStatus();
     }
 
     /**

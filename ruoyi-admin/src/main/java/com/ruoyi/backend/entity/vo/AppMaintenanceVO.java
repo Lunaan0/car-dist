@@ -115,6 +115,8 @@ public class AppMaintenanceVO {
         private String appointmentTime;
         @Schema(description = "指派技师 ID", example = "12")
         private Long technicianId;
+        @Schema(description = "接单技师信息；订单尚未接单时返回 null")
+        private TechnicianVO technician;
         @Schema(description = "预计时长，单位分钟", example = "90")
         private Integer estimatedDuration;
         @Schema(description = "服务费用，单位元", example = "328.00")
@@ -131,6 +133,31 @@ public class AppMaintenanceVO {
         private Boolean reviewed;
         @Schema(description = "订单评价原始数据，未评价时返回 null")
         private ServiceOrderReviewVO review;
+    }
+
+    @Data
+    @Builder
+    @NoArgsConstructor
+    @AllArgsConstructor
+    @Schema(description = "接单维保技师信息")
+    public static class TechnicianVO {
+        private Long id;
+        private String name;
+        private String avatar;
+        private String phone;
+        private Integer workYears;
+        private BigDecimal rating;
+        private Integer serviceCount;
+    }
+
+    @Data
+    @Builder
+    @NoArgsConstructor
+    @AllArgsConstructor
+    @Schema(description = "维保预约资格")
+    public static class AppointmentEligibilityVO {
+        private Boolean eligible;
+        private Long unpaidOrderCount;
     }
 
     @Data
