@@ -2,12 +2,12 @@ package com.ruoyi.backend.service;
 
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
-import com.ruoyi.backend.entity.domain.DistFinanceLedger;
 import com.ruoyi.backend.entity.domain.DistUser;
 import com.ruoyi.backend.entity.dto.SalesmanCommissionIncomeQueryDTO;
 import com.ruoyi.backend.entity.dto.SalesmanBusinessDataQueryDTO;
 import com.ruoyi.backend.entity.vo.SalesmanBusinessDataVO;
 import com.ruoyi.backend.entity.vo.SalesmanCommissionIncomeSummaryVO;
+import com.ruoyi.backend.entity.vo.AppFinanceLedgerVO;
 import com.ruoyi.backend.mapper.SalesmanBusinessDataMapper;
 import com.ruoyi.common.exception.ServiceException;
 import com.ruoyi.common.utils.PageUtils;
@@ -79,13 +79,13 @@ public class SalesmanBusinessDataService {
      * 佣金收益页的原始台账查询。
      * <p>不解析快照、不计算汇总；常规佣金的层级保留在 {@code snapshotJson.roleLevel}，交付服务费等无该字段的记录由客户端显示为“无分级”。</p>
      */
-    public IPage<DistFinanceLedger> listCommissionIncomeLedgers(Long salesmanId,
-                                                                  SalesmanCommissionIncomeQueryDTO queryDTO) {
+    public IPage<AppFinanceLedgerVO> listCommissionIncomeLedgers(Long salesmanId,
+                                                                   SalesmanCommissionIncomeQueryDTO queryDTO) {
         salesmanStoreAccessService.requireActiveSalesmanStore(salesmanId);
         int pageNum = PageUtils.normalizePageNum(queryDTO.getPageNum());
         int pageSize = PageUtils.normalizePageSize(queryDTO.getPageSize(), 20, 100);
         long total = salesmanBusinessDataMapper.countCommissionIncomeLedgers(salesmanId, queryDTO.getLedgerStatus());
-        Page<DistFinanceLedger> page = new Page<>(pageNum, pageSize, total);
+        Page<AppFinanceLedgerVO> page = new Page<>(pageNum, pageSize, total);
         long offset = (long) (pageNum - 1) * pageSize;
         page.setRecords(offset >= total ? Collections.emptyList() : salesmanBusinessDataMapper.selectCommissionIncomeLedgerPage(
             salesmanId, queryDTO.getLedgerStatus(), offset, pageSize));

@@ -5,6 +5,7 @@ import com.ruoyi.backend.entity.domain.DistFinanceLedger;
 import com.ruoyi.backend.entity.domain.DistStore;
 import com.ruoyi.backend.entity.domain.DistUser;
 import com.ruoyi.backend.entity.dto.AppFinanceDetailQueryDTO;
+import com.ruoyi.backend.entity.vo.AppFinanceLedgerVO;
 import com.ruoyi.backend.enums.DistUserRoleType;
 import com.ruoyi.backend.mapper.DistFinanceLedgerMapper;
 import com.ruoyi.common.exception.ServiceException;
@@ -59,15 +60,15 @@ public class AppFinanceService {
     private final IDistStoreService distStoreService;
     private final DistFinanceLedgerMapper ledgerMapper;
 
-    public List<DistFinanceLedger> getCore(Long managerUserId) {
+    public List<AppFinanceLedgerVO> getCore(Long managerUserId) {
         Long storeId = resolveStoreId(managerUserId);
         LambdaQueryWrapper<DistFinanceLedger> wrapper = baseStoreWrapper(storeId)
             .orderByDesc(DistFinanceLedger::getOccurredTime)
             .orderByDesc(DistFinanceLedger::getId);
-        return ledgerMapper.selectList(wrapper);
+        return toAppLedgerVos(ledgerMapper.selectList(wrapper));
     }
 
-    public List<DistFinanceLedger> getTrend(Long managerUserId) {
+    public List<AppFinanceLedgerVO> getTrend(Long managerUserId) {
         Long storeId = resolveStoreId(managerUserId);
         LocalDateTime monthStart = LocalDate.now().withDayOfMonth(1).atStartOfDay();
         LocalDateTime monthEndExclusive = capAtNowExclusive(monthStart.plusMonths(1));
@@ -77,10 +78,10 @@ public class AppFinanceService {
             .lt(DistFinanceLedger::getOccurredTime, monthEndExclusive)
             .orderByAsc(DistFinanceLedger::getOccurredTime)
             .orderByAsc(DistFinanceLedger::getId);
-        return ledgerMapper.selectList(wrapper);
+        return toAppLedgerVos(ledgerMapper.selectList(wrapper));
     }
 
-    public List<DistFinanceLedger> getRecentIncome(Long managerUserId) {
+    public List<AppFinanceLedgerVO> getRecentIncome(Long managerUserId) {
         Long storeId = resolveStoreId(managerUserId);
         LocalDateTime recentStart = LocalDate.now().minusDays(6).atStartOfDay();
         LocalDateTime nowExclusive = LocalDateTime.now().plusNanos(1);
@@ -91,10 +92,21 @@ public class AppFinanceService {
             .gt(DistFinanceLedger::getAmountCents, 0L)
             .orderByDesc(DistFinanceLedger::getOccurredTime)
             .orderByDesc(DistFinanceLedger::getId);
-        return ledgerMapper.selectList(wrapper);
+        return toAppLedgerVos(ledgerMapper.selectList(wrapper));
     }
 
-    public List<DistFinanceLedger> getDetail(Long managerUserId, AppFinanceDetailQueryDTO queryDTO) {
+    public List<AppFinanceLedgerVO> getDetail(Long managerUserId, AppFinanceDetailQueryDTO queryDTO) {
+        return toAppLedgerVos(listDetailLedgers(managerUserId, queryDTO));
+    }
+
+    /**
+     * 导出在服务端生成，仍可使用持久化实体中的 Excel 注解；JSON 接口则必须走白名单 VO。
+     */
+    public List<DistFinanceLedger> listDetailExport(Long managerUserId, AppFinanceDetailQueryDTO queryDTO) {
+        return listDetailLedgers(managerUserId, queryDTO);
+    }
+
+    private List<DistFinanceLedger> listDetailLedgers(Long managerUserId, AppFinanceDetailQueryDTO queryDTO) {
         Long storeId = resolveStoreId(managerUserId);
         String detailTab = normalizeDetailTab(queryDTO == null ? null : queryDTO.getTab());
         String detailType = normalizeDetailType(queryDTO == null ? null : queryDTO.getType());
@@ -113,9 +125,20 @@ public class AppFinanceService {
         return ledgerMapper.selectList(wrapper);
     }
 
-    public List<DistFinanceLedger> listDetailExport(Long managerUserId, AppFinanceDetailQueryDTO queryDTO) {
-        // 导出直接复用原始台账查询，金额、状态和类型均不做任何展示层转换。
-        return getDetail(managerUserId, queryDTO);
+    private List<AppFinanceLedgerVO> toAppLedgerVos(List<DistFinanceLedger> ledgers) {
+        return ledgers.stream().map(ledger -> AppFinanceLedgerVO.builder()
+            .id(ledger.getId())
+            .ledgerNo(ledger.getLedgerNo())
+            .ledgerType(ledger.getLedgerType())
+            .businessType(ledger.getBusinessType())
+            .sourceType(ledger.getSourceType())
+            .sourceNo(ledger.getSourceNo())
+            .beneficiaryName(ledger.getBeneficiaryName())
+            .amountCents(ledger.getAmountCents())
+            .ledgerStatus(ledger.getLedgerStatus())
+            .occurredTime(ledger.getOccurredTime())
+            .availableTime(ledger.getAvailableTime())
+            .build()).toList();
     }
 
     private LambdaQueryWrapper<DistFinanceLedger> baseStoreWrapper(Long storeId) {

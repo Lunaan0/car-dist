@@ -5,6 +5,7 @@ import com.ruoyi.common.annotation.Log;
 import com.ruoyi.common.core.domain.Result;
 import com.ruoyi.common.enums.BusinessType;
 import com.ruoyi.backend.entity.domain.DistMaintenanceService;
+import com.ruoyi.backend.entity.vo.DistMaintenanceServiceManageVO;
 import com.ruoyi.backend.entity.dto.DistMaintenanceServicePageDTO;
 import com.ruoyi.backend.service.IDistMaintenanceServiceService;
 import lombok.RequiredArgsConstructor;
@@ -29,7 +30,7 @@ public class DistMaintenanceServiceController {
 
     @PreAuthorize("@ss.hasPermi('dist:maintenance-service:list')")
     @GetMapping("/list")
-    public Result<IPage<DistMaintenanceService>> list(@RequestParam(defaultValue = "1") Integer pageNum,
+    public Result<IPage<DistMaintenanceServiceManageVO>> list(@RequestParam(defaultValue = "1") Integer pageNum,
                                                        @RequestParam(defaultValue = "10") Integer pageSize,
                                                        @RequestParam(required = false) String serviceName,
                                                        @RequestParam(required = false) String status) {
@@ -38,14 +39,14 @@ public class DistMaintenanceServiceController {
         pageDTO.setPageSize(pageSize);
         pageDTO.setServiceName(serviceName);
         pageDTO.setStatus(status);
-        IPage<DistMaintenanceService> result = distMaintenanceServiceService.listPage(pageDTO);
+        IPage<DistMaintenanceServiceManageVO> result = distMaintenanceServiceService.listPage(pageDTO);
         return Result.success(result);
     }
 
     @PreAuthorize("@ss.hasPermi('dist:maintenance-service:query')")
     @GetMapping(value = "/{id}")
-    public Result<DistMaintenanceService> getInfo(@PathVariable Long id) {
-        return Result.success(distMaintenanceServiceService.getById(id));
+    public Result<DistMaintenanceServiceManageVO> getInfo(@PathVariable Long id) {
+        return Result.success(distMaintenanceServiceService.getManageInfo(id));
     }
 
     @PreAuthorize("@ss.hasPermi('dist:maintenance-service:add')")

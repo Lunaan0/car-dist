@@ -208,14 +208,20 @@ public class DistMaintenanceOrderServiceImpl extends ServiceImpl<DistMaintenance
     }
 
     @Override
-    public void completeByTechnician(Long orderId, Long technicianId) {
-        // 完工确认只能由实际承接该订单的技师发起，且仅服务中订单可以完成，避免跨订单或跳过服务过程直接结单。
+    public void completeByTechnician(Long orderId, Long technicianId, String completionImages, String completionRemark) {
+        // 上门维保一旦派单即进入技师的处理中列表，可由承接技师直接提交完工信息。
+        // technicianId 条件必须保留，防止未派单订单或其他技师的订单被越权推进。
         if (!update(new LambdaUpdateWrapper<DistMaintenanceOrder>()
             .eq(DistMaintenanceOrder::getId, orderId)
             .eq(DistMaintenanceOrder::getTechnicianId, technicianId)
-            .eq(DistMaintenanceOrder::getOrderStatus, MaintenanceOrderStatus.SERVICING.getCode())
+            .in(DistMaintenanceOrder::getOrderStatus,
+                MaintenanceOrderStatus.WAITING.getCode(),
+                MaintenanceOrderStatus.ACCEPTED.getCode(),
+                MaintenanceOrderStatus.SERVICING.getCode())
             .set(DistMaintenanceOrder::getOrderStatus, MaintenanceOrderStatus.COMPLETED.getCode())
-            .set(DistMaintenanceOrder::getFinishTime, LocalDateTime.now()))) {
+            .set(DistMaintenanceOrder::getFinishTime, LocalDateTime.now())
+            .set(DistMaintenanceOrder::getCompletionImages, completionImages)
+            .set(DistMaintenanceOrder::getCompletionRemark, completionRemark))) {
             throw new ServiceException("当前维保订单无法确认完成");
         }
     }

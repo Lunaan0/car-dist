@@ -20,6 +20,8 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.stream.Collectors;
 
@@ -75,9 +77,22 @@ public class TechnicianOrderEligibilityService {
         if (items.isEmpty()) {
             throw new ServiceException("维保订单未包含服务项目，不能开放技师接单");
         }
+        Set<Long> serviceIds = items.stream()
+            .map(DistMaintenanceOrderItem::getServiceId)
+            .filter(Objects::nonNull)
+            .collect(Collectors.toSet());
+        // 历史订单没有技能快照时，必须以当前服务主数据补算资格。这里统一批量读取，
+        // 避免一个订单的多个服务项触发多次 selectById；缺失服务仍在下面按原有口径拦截。
+        Map<Long, DistMaintenanceService> servicesById = serviceIds.isEmpty() ? Collections.emptyMap()
+            : maintenanceServiceMapper.selectList(new LambdaQueryWrapper<DistMaintenanceService>()
+                    .in(DistMaintenanceService::getId, serviceIds))
+                .stream()
+                .filter(Objects::nonNull)
+                .filter(service -> service.getId() != null)
+                .collect(Collectors.toMap(DistMaintenanceService::getId, service -> service, (left, right) -> left));
         Set<String> result = new LinkedHashSet<>();
         for (DistMaintenanceOrderItem item : items) {
-            DistMaintenanceService service = maintenanceServiceMapper.selectById(item.getServiceId());
+            DistMaintenanceService service = servicesById.get(item.getServiceId());
             if (service == null || !"0".equals(service.getDelFlag()) || !"0".equals(service.getStatus())) {
                 throw new ServiceException("维保订单对应服务已不存在或停用");
             }

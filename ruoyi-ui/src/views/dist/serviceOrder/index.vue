@@ -109,11 +109,11 @@
             @click="openDispatch(scope.row)"
             >派单</el-button
           ><el-button
-            v-if="canAdvanceMaintenanceStatus(scope.row)"
+            v-if="canAdvanceServiceStatus(scope.row)"
             type="text"
             size="mini"
             v-hasPermi="['dist:service-order:edit']"
-            @click="handleAdvanceMaintenanceStatus(scope.row)"
+            @click="handleAdvanceServiceStatus(scope.row)"
             >推进状态</el-button
           ><el-button
             v-if="canCompleteAccessoryFulfillment(scope.row)"
@@ -395,6 +395,7 @@
 <script>
 import {
   advanceMaintenanceOrderStatus,
+  advanceRescueOrderStatus,
   completeAccessoryFulfillment,
   deleteServiceOrder,
   getServiceOrder,
@@ -483,10 +484,12 @@ export default {
         String(row.orderStatus) === "0"
       );
     },
-    canAdvanceMaintenanceStatus(row) {
+    canAdvanceServiceStatus(row) {
+      const status = String(row.orderStatus);
       return (
-        row.orderType === "maintenance" &&
-        ["0", "1", "2"].includes(String(row.orderStatus))
+        ["maintenance", "rescue"].includes(row.orderType) &&
+        Boolean(row.technicianId) &&
+        ["0", "1", "2"].includes(status)
       );
     },
     canCompleteAccessoryFulfillment(row) {
@@ -518,12 +521,15 @@ export default {
           this.dispatchLoading = false;
         });
     },
-    handleAdvanceMaintenanceStatus(row) {
+    handleAdvanceServiceStatus(row) {
+      const advanceRequest = row.orderType === "rescue"
+        ? advanceRescueOrderStatus
+        : advanceMaintenanceOrderStatus;
       this.$modal
         .confirm(
-          `确认将维保订单“${row.orderNo}”推进至下一状态吗？该操作不可逆，请确认服务状态无误。`
+          `确认将${this.typeLabel(row.orderType)}“${row.orderNo}”推进至下一状态吗？该操作不可逆，请确认服务状态无误。`
         )
-        .then(() => advanceMaintenanceOrderStatus(row.id))
+        .then(() => advanceRequest(row.id))
         .then(() => {
           this.$modal.msgSuccess("订单状态已推进");
           this.getList();

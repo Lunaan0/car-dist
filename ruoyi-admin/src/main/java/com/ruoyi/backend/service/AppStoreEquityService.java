@@ -6,6 +6,7 @@ import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.ruoyi.backend.entity.domain.DistEquityGrant;
 import com.ruoyi.backend.entity.domain.DistStore;
 import com.ruoyi.backend.entity.domain.DistUser;
+import com.ruoyi.backend.entity.vo.AppStoreEquityGrantVO;
 import com.ruoyi.backend.entity.vo.AppStoreEquitySummaryVO;
 import com.ruoyi.backend.enums.DistUserRoleType;
 import com.ruoyi.common.exception.ServiceException;
@@ -82,15 +83,45 @@ public class AppStoreEquityService {
      * @param pageSize      每页大小
      * @return 发放记录分页数据
      */
-    public IPage<DistEquityGrant> listGrants(Long managerUserId, Integer pageNum, Integer pageSize) {
+    public IPage<AppStoreEquityGrantVO> listGrants(Long managerUserId, Integer pageNum, Integer pageSize) {
         Long storeId = resolveStoreId(managerUserId);
         Page<DistEquityGrant> page = new Page<>(pageNum, pageSize);
-        return distEquityGrantService.page(page,
+        IPage<DistEquityGrant> grants = distEquityGrantService.page(page,
             new LambdaQueryWrapper<DistEquityGrant>()
                 .eq(DistEquityGrant::getStoreId, storeId)
                 .eq(DistEquityGrant::getTargetUserId, managerUserId)
                 .orderByDesc(DistEquityGrant::getCreateTime)
         );
+        Page<AppStoreEquityGrantVO> result = new Page<>(grants.getCurrent(), grants.getSize(), grants.getTotal());
+        result.setRecords(grants.getRecords().stream().map(this::toAppGrantVo).toList());
+        return result;
+    }
+
+    private AppStoreEquityGrantVO toAppGrantVo(DistEquityGrant grant) {
+        return AppStoreEquityGrantVO.builder()
+            .id(grant.getId())
+            .grantNo(grant.getGrantNo())
+            .batchNo(grant.getBatchNo())
+            .targetLevel(grant.getTargetLevel())
+            .targetRoleType(grant.getTargetRoleType())
+            .targetName(grant.getTargetName())
+            .provinceName(grant.getProvinceName())
+            .cityName(grant.getCityName())
+            .districtName(grant.getDistrictName())
+            .storeName(grant.getStoreName())
+            .equityAmount(grant.getEquityAmount())
+            .optionAmount(grant.getOptionAmount())
+            .shareQuantity(grant.getShareQuantity())
+            .effectiveDate(grant.getEffectiveDate())
+            .lockMonths(grant.getLockMonths())
+            .unlockDate(grant.getUnlockDate())
+            .payoutCondition(grant.getPayoutCondition())
+            .officialNotice(grant.getOfficialNotice())
+            .grantStatus(grant.getGrantStatus())
+            .grantSubject(grant.getGrantSubject())
+            .supplementaryRemark(grant.getSupplementaryRemark())
+            .createTime(grant.getCreateTime())
+            .build();
     }
 
     /**

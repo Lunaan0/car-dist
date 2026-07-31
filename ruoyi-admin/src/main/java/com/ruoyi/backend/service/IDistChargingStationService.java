@@ -32,7 +32,7 @@ public interface IDistChargingStationService extends IService<DistChargingStatio
 
     ChargingStationVo getVoById(Long id);
 
-    DistChargingStation getAdminInfoById(Long id);
+    ChargingStationVo getAdminInfoById(Long id);
 
     void addStation(DistChargingStation station);
 

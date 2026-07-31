@@ -13,6 +13,7 @@ import com.ruoyi.backend.entity.dto.DistMaterialOfflineDTO;
 import com.ruoyi.backend.entity.dto.DistMaterialPageDTO;
 import com.ruoyi.backend.entity.dto.DistMaterialPublishDTO;
 import com.ruoyi.backend.entity.vo.DistMaterialFormOptionsVO;
+import com.ruoyi.backend.entity.vo.DistMaterialManageVO;
 import com.ruoyi.backend.enums.CommonPowerStatus;
 import com.ruoyi.backend.enums.MaterialType;
 import com.ruoyi.backend.mapper.DistMaterialMapper;
@@ -96,10 +97,25 @@ public class DistMaterialServiceImpl extends ServiceImpl<DistMaterialMapper, Dis
      * 后台素材分页查询，聚焦素材类型、审核状态、上架状态和主题标签等维度。
      */
     @Override
-    public IPage<DistMaterial> listPage(DistMaterialPageDTO pageDTO) {
+    public IPage<DistMaterialManageVO> listPage(DistMaterialPageDTO pageDTO) {
         Page<DistMaterial> page = new Page<>(PageUtils.normalizePageNum(pageDTO.getPageNum()),
             PageUtils.normalizePageSize(pageDTO.getPageSize(), 10, 100));
-        return page(page, buildAdminQueryWrapper(pageDTO));
+        return page(page, buildAdminQueryWrapper(pageDTO)).convert(this::toManageVO);
+    }
+
+    @Override
+    public DistMaterialManageVO getManageInfo(Long id) {
+        DistMaterial material = getById(id);
+        if (material == null) {
+            throw new ServiceException("营销素材不存在");
+        }
+        return toManageVO(material);
+    }
+
+    private DistMaterialManageVO toManageVO(DistMaterial material) {
+        DistMaterialManageVO vo = new DistMaterialManageVO();
+        BeanUtils.copyProperties(material, vo);
+        return vo;
     }
 
     /**

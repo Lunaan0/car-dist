@@ -7,10 +7,12 @@ import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
 import com.ruoyi.backend.entity.domain.DistRescueOrder;
 import com.ruoyi.backend.entity.domain.DistRescueOrderProgress;
 import com.ruoyi.backend.entity.domain.DistRescueService;
+import com.ruoyi.backend.entity.domain.DistServiceTechnician;
 import com.ruoyi.backend.enums.RescueOrderStatus;
 import com.ruoyi.backend.enums.ServiceTechnicianSkill;
 import com.ruoyi.backend.mapper.DistRescueOrderMapper;
 import com.ruoyi.backend.mapper.DistRescueOrderProgressMapper;
+import com.ruoyi.backend.mapper.DistServiceTechnicianMapper;
 import com.ruoyi.backend.service.IDistRescueOrderService;
 import com.ruoyi.backend.service.IDistRescueServiceService;
 import com.ruoyi.common.exception.ServiceException;
@@ -40,6 +42,7 @@ public class DistRescueOrderServiceImpl extends ServiceImpl<DistRescueOrderMappe
 
     private final IDistRescueServiceService distRescueServiceService;
     private final DistRescueOrderProgressMapper distRescueOrderProgressMapper;
+    private final DistServiceTechnicianMapper distServiceTechnicianMapper;
 
     @Override
     @Transactional(rollbackFor = Exception.class)
@@ -88,8 +91,8 @@ public class DistRescueOrderServiceImpl extends ServiceImpl<DistRescueOrderMappe
             .setFullAddress(fullAddress)
             .setContactName(contactName)
             .setContactPhone(contactPhone)
-            .setEstimatedArrivalMin(30)
             .setTotalAmount(service.getStartPrice() == null ? BigDecimal.ZERO : service.getStartPrice())
+            .setPayStatus("0")
             .setOrderStatus(RescueOrderStatus.PENDING.getCode())
             .setDelFlag(DEL_FLAG_NORMAL);
         if (!save(order)) {
@@ -143,7 +146,9 @@ public class DistRescueOrderServiceImpl extends ServiceImpl<DistRescueOrderMappe
     }
 
     @Override
+    @Transactional(rollbackFor = Exception.class)
     public void assignTechnician(Long orderId, Long technicianId) {
+        requireNoActiveRescueOrder(technicianId);
         if (!update(new LambdaUpdateWrapper<DistRescueOrder>()
             .eq(DistRescueOrder::getId, orderId)
             .eq(DistRescueOrder::getOrderStatus, RescueOrderStatus.PENDING.getCode())
@@ -152,11 +157,13 @@ public class DistRescueOrderServiceImpl extends ServiceImpl<DistRescueOrderMappe
             .set(DistRescueOrder::getTechnicianId, technicianId))) {
             throw new ServiceException("救援订单状态已变化，请刷新后重试");
         }
+        clearPreviousLocation(technicianId);
     }
 
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void claimAndAcceptByTechnician(Long orderId, Long technicianId, Long operatorId, String operatorName) {
+        requireNoActiveRescueOrder(technicianId);
         if (!update(new LambdaUpdateWrapper<DistRescueOrder>()
             .eq(DistRescueOrder::getId, orderId)
             .eq(DistRescueOrder::getDelFlag, DEL_FLAG_NORMAL)
@@ -169,6 +176,7 @@ public class DistRescueOrderServiceImpl extends ServiceImpl<DistRescueOrderMappe
             .set(DistRescueOrder::getOrderStatus, RescueOrderStatus.ON_THE_WAY.getCode()))) {
             throw new ServiceException("订单不可承接、已被其他技师承接或状态已变化，请刷新后重试");
         }
+        clearPreviousLocation(technicianId);
         appendProgress(orderId, RescueOrderStatus.ON_THE_WAY, "救援技师已接单，正在赶往现场", operatorId, operatorName);
     }
 
@@ -188,13 +196,18 @@ public class DistRescueOrderServiceImpl extends ServiceImpl<DistRescueOrderMappe
 
     @Override
     @Transactional(rollbackFor = Exception.class)
-    public void completeByTechnician(Long orderId, Long technicianId, Long operatorId, String operatorName) {
+    public void completeByTechnician(Long orderId, Long technicianId, Long operatorId, String operatorName,
+                                     String completionImages, String completionRemark) {
         if (!update(new LambdaUpdateWrapper<DistRescueOrder>()
             .eq(DistRescueOrder::getId, orderId)
             .eq(DistRescueOrder::getTechnicianId, technicianId)
+            // 必须先由承接技师确认到达，将订单推进到“救援中”，才能完成服务。
+            // 技师归属和当前状态同时作为更新条件，避免绕过到达确认或重复结单。
             .eq(DistRescueOrder::getOrderStatus, RescueOrderStatus.RESCUING.getCode())
             .set(DistRescueOrder::getOrderStatus, RescueOrderStatus.COMPLETED.getCode())
-            .set(DistRescueOrder::getFinishTime, LocalDateTime.now()))) {
+            .set(DistRescueOrder::getFinishTime, LocalDateTime.now())
+            .set(DistRescueOrder::getCompletionImages, completionImages)
+            .set(DistRescueOrder::getCompletionRemark, completionRemark))) {
             throw new ServiceException("当前救援订单无法完工");
         }
         appendProgress(orderId, RescueOrderStatus.COMPLETED, "道路救援已完成", operatorId, operatorName);
@@ -310,6 +323,41 @@ public class DistRescueOrderServiceImpl extends ServiceImpl<DistRescueOrderMappe
             throw new ServiceException("救援订单不存在");
         }
         return order;
+    }
+
+    /**
+     * A technician's row is the serialization point for rescue assignment. A plain "not exists"
+     * condition on two candidate orders is insufficient: concurrent transactions could both observe
+     * no active order and then assign different orders to the same technician.
+     */
+    private void requireNoActiveRescueOrder(Long technicianId) {
+        if (technicianId == null || distServiceTechnicianMapper.lockTechnicianForRescue(technicianId) == null) {
+            throw new ServiceException("技师不存在或已停用，无法承接救援订单");
+        }
+        long activeOrderCount = count(new LambdaQueryWrapper<DistRescueOrder>()
+            .eq(DistRescueOrder::getTechnicianId, technicianId)
+            .eq(DistRescueOrder::getDelFlag, DEL_FLAG_NORMAL)
+            .notIn(DistRescueOrder::getOrderStatus,
+                RescueOrderStatus.COMPLETED.getCode(), RescueOrderStatus.CANCELLED.getCode()));
+        if (activeOrderCount > 0) {
+            throw new ServiceException("当前技师存在处理中救援订单，暂不能承接新的救援订单");
+        }
+    }
+
+    /**
+     * Position data belongs to the previous service context once a technician starts a new rescue.
+     * Clearing it in the same transaction forces the owner view to wait for a fresh report instead
+     * of briefly disclosing a valid-but-unrelated last position.
+     */
+    private void clearPreviousLocation(Long technicianId) {
+        if (distServiceTechnicianMapper.update(null, new LambdaUpdateWrapper<DistServiceTechnician>()
+            .eq(DistServiceTechnician::getId, technicianId)
+            .eq(DistServiceTechnician::getDelFlag, DEL_FLAG_NORMAL)
+            .set(DistServiceTechnician::getCurrentLongitude, null)
+            .set(DistServiceTechnician::getCurrentLatitude, null)
+            .set(DistServiceTechnician::getLocationUpdateTime, null)) != 1) {
+            throw new ServiceException("清理技师上一订单的位置失败");
+        }
     }
 
     /** 使用全局唯一的 Snowflake ID，避免“查询最大序号再加一”的并发碰撞。 */

@@ -131,7 +131,6 @@ public class DistMessageNotifyService {
         String templateId = resolveWechatTemplateId(dto, sceneConfig);
         String page = resolveWechatPage(dto, sceneConfig);
         if (weChatProperties.isMockSubscribeMode() && StringUtils.isEmpty(templateId)) {
-            templateId = "mock:" + sceneConfig.getSceneCode();
             // 开发账号尚未申请模板时仍允许用场景编码演练完整的通知分发与日志链路。
             templateId = "mock:" + sceneConfig.getSceneCode();
         }

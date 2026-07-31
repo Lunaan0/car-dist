@@ -25,6 +25,7 @@ import com.ruoyi.backend.service.IDistChargingStationService;
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
 import com.ruoyi.common.exception.ServiceException;
 import com.ruoyi.common.utils.PageUtils;
+import com.ruoyi.extend.ocpp.service.OcppSimulatorLauncher;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -50,6 +51,7 @@ public class DistChargingOrderServiceImpl extends ServiceImpl<DistChargingOrderM
     private final IDistChargingPileService chargingPileService;
     private final IDistChargingStationService chargingStationService;
     private final DistChargingOrderSnapshotService chargingOrderSnapshotService;
+    private final OcppSimulatorLauncher ocppSimulatorLauncher;
 
     @Override
     public IPage<AppChargingOrderHistoryVO> listAppHistory(Long userId, Integer pageNum, Integer pageSize) {
@@ -95,6 +97,11 @@ public class DistChargingOrderServiceImpl extends ServiceImpl<DistChargingOrderM
             .last("LIMIT 1"), false);
         if (activeOrder != null) {
             // 网络超时重试时返回原订单，调用方可继续进入充电详情而不是误判为下单失败。
+            DistChargingPile activePile = chargingPileService.getById(activeOrder.getPileId());
+            if (activePile != null) {
+                // 本地模拟进程可能因后端重启而中断；重复点击返回原订单时允许按订单级锁安全恢复模拟。
+                ocppSimulatorLauncher.launchAfterOrderCommitted(activeOrder.getId(), activePile.getPileNo());
+            }
             return toCreateResult(activeOrder);
         }
 
@@ -143,6 +150,8 @@ public class DistChargingOrderServiceImpl extends ServiceImpl<DistChargingOrderM
             throw new ServiceException("创建充电订单失败");
         }
         chargingStationService.refreshPileStats(station.getId());
+        // 必须等订单事务提交后再拉起模拟桩，否则桩端的 Authorize/StartTransaction 可能先于订单提交执行。
+        ocppSimulatorLauncher.launchAfterOrderCommitted(order.getId(), pile.getPileNo());
 
         return toCreateResult(order);
     }

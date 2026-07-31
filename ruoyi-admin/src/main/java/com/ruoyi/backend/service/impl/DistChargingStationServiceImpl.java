@@ -176,13 +176,13 @@ public class DistChargingStationServiceImpl extends ServiceImpl<DistChargingStat
     }
 
     @Override
-    public DistChargingStation getAdminInfoById(Long id) {
+    public ChargingStationVo getAdminInfoById(Long id) {
         DistChargingStation entity = getById(id);
         if (entity == null) {
             throw new ServiceException("充电站不存在");
         }
         refreshPileStats(id);
-        return getById(id);
+        return toVo(getById(id));
     }
 
     @Override

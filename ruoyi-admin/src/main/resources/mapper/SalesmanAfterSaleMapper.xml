@@ -21,13 +21,20 @@
         </if>
     </sql>
 
+    <!-- 业务员列表只加载可对外返回的案件事实字段，避免将后台分派和客户关联字段带入应用内存。 -->
+    <sql id="salesmanCaseVisibleColumns">
+        after_sale_case.id, after_sale_case.case_no, after_sale_case.case_type, after_sale_case.source_order_type,
+        after_sale_case.title, after_sale_case.content, after_sale_case.priority, after_sale_case.case_status,
+        after_sale_case.sla_due_time, after_sale_case.closed_time, after_sale_case.create_time, after_sale_case.update_time
+    </sql>
+
     <select id="countCasesBySalesman" resultType="long">
         SELECT COUNT(*)
         <include refid="caseSalesmanWhere"/>
     </select>
 
-    <select id="selectCasePageBySalesman" resultType="com.ruoyi.backend.entity.domain.DistAfterSaleCase">
-        SELECT after_sale_case.*
+    <select id="selectCasePageBySalesman" resultType="com.ruoyi.backend.entity.vo.SalesmanAfterSaleCaseVO">
+        SELECT <include refid="salesmanCaseVisibleColumns"/>
         <include refid="caseSalesmanWhere"/>
         ORDER BY after_sale_case.update_time DESC, after_sale_case.id DESC
         LIMIT #{offset}, #{pageSize}
@@ -89,8 +96,8 @@
         WHERE car_order.referrer_user_id = #{salesmanId}
     </select>
 
-    <select id="selectAfterSaleCasePageBySalesman" resultType="com.ruoyi.backend.entity.domain.DistAfterSaleCase">
-        SELECT after_sale_case.*
+    <select id="selectAfterSaleCasePageBySalesman" resultType="com.ruoyi.backend.entity.vo.SalesmanAfterSaleCaseVO">
+        SELECT <include refid="salesmanCaseVisibleColumns"/>
         FROM dist_after_sale_case after_sale_case
         INNER JOIN car_order car_order ON car_order.id = after_sale_case.car_order_id
         WHERE car_order.referrer_user_id = #{salesmanId}

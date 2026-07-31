@@ -52,7 +52,7 @@ public interface IDistUserService extends IService<DistUser> {
 
     DistUserArchiveVO getArchive(Long id);
 
-    DistUser getManageInfo(Long id);
+    DistUserManageVO getManageInfo(Long id);
 
     List<DistUserOptionVO> getParentOptions(Integer level, Long excludeUserId);
 

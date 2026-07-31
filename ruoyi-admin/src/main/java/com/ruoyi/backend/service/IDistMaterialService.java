@@ -9,6 +9,7 @@ import com.ruoyi.backend.entity.dto.DistMaterialOfflineDTO;
 import com.ruoyi.backend.entity.dto.DistMaterialPageDTO;
 import com.ruoyi.backend.entity.dto.DistMaterialPublishDTO;
 import com.ruoyi.backend.entity.vo.DistMaterialFormOptionsVO;
+import com.ruoyi.backend.entity.vo.DistMaterialManageVO;
 
 import java.util.List;
 
@@ -21,7 +22,9 @@ import java.util.List;
 public interface IDistMaterialService extends IService<DistMaterial> {
 
     /** @param pageDTO 管理端筛选与分页条件 @return 管理端素材分页数据 */
-    IPage<DistMaterial> listPage(DistMaterialPageDTO pageDTO);
+    IPage<DistMaterialManageVO> listPage(DistMaterialPageDTO pageDTO);
+
+    DistMaterialManageVO getManageInfo(Long id);
 
     /** @param pageDTO 管理端筛选条件 @return 用于导出等非分页场景的素材集合 */
     List<DistMaterial> listByQuery(DistMaterialPageDTO pageDTO);

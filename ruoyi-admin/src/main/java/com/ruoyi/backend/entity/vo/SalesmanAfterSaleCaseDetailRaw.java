@@ -1,10 +1,5 @@
 package com.ruoyi.backend.entity.vo;
 
-import com.ruoyi.backend.entity.domain.CarOrder;
-import com.ruoyi.backend.entity.domain.DistAfterSaleCase;
-import com.ruoyi.backend.entity.domain.DistAfterSaleCaseEvent;
-import com.ruoyi.backend.entity.domain.DistMaintenanceOrder;
-import com.ruoyi.backend.entity.domain.DistRescueOrder;
 import lombok.Data;
 
 import java.util.List;
@@ -17,15 +12,15 @@ import java.util.List;
 @Data
 public class SalesmanAfterSaleCaseDetailRaw {
 
-    private DistAfterSaleCase afterSaleCase;
+    private SalesmanAfterSaleCaseVO afterSaleCase;
 
-    private List<DistAfterSaleCaseEvent> afterSaleCaseEvents;
+    private List<SalesmanAfterSaleCaseEventVO> afterSaleCaseEvents;
 
-    private CarOrder carOrder;
+    private SalesmanCarOrderVO carOrder;
 
     private SalesmanAfterSaleCustomerRaw customer;
 
-    private DistMaintenanceOrder maintenanceOrder;
+    private AppMaintenanceVO.OrderListItemVO maintenanceOrder;
 
-    private DistRescueOrder rescueOrder;
+    private SalesmanAfterSaleRescueOrderVO rescueOrder;
 }

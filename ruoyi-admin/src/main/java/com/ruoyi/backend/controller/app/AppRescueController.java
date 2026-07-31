@@ -17,8 +17,10 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
+import java.math.BigDecimal;
 import java.util.List;
 
 /**
@@ -33,6 +35,12 @@ public class AppRescueController {
 
     private final AppRescueService appRescueService;
     private final AppServiceOrderReviewService appServiceOrderReviewService;
+
+    @Operation(summary = "查询道路救援急救热线", description = "返回道路救援页一键呼叫使用的原始数字号码。")
+    @GetMapping("/emergency-contact")
+    public AjaxResult getEmergencyContact() {
+        return AjaxResult.success(appRescueService.getEmergencyContact());
+    }
 
     @Operation(summary = "查询道路救援服务项", description = "返回 App 端可发起的道路救援服务列表，只包含启用中的服务。")
     @GetMapping("/services")
@@ -60,6 +68,15 @@ public class AppRescueController {
     public AjaxResult getOrderDetail(@PathVariable Long orderId) {
         Long distUserId = getRequiredDistUserId();
         return AjaxResult.success(appRescueService.getOrderDetail(distUserId, orderId));
+    }
+
+    @Operation(summary = "查询救援实时位置", description = "技师接单后返回双方最新位置、行车距离和预计到达时间；待接单或位置未上报时不返回预计到达时间。")
+    @GetMapping("/orders/{orderId}/tracking")
+    public AjaxResult getOrderTracking(@PathVariable Long orderId,
+                                       @RequestParam(required = false) BigDecimal longitude,
+                                       @RequestParam(required = false) BigDecimal latitude) {
+        return AjaxResult.success(appRescueService.getOrderTracking(
+            getRequiredDistUserId(), orderId, longitude, latitude));
     }
 
     @Operation(summary = "取消救援订单", description = "当前用户取消自己尚未开始救援的订单，并记录取消原因。")

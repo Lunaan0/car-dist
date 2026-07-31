@@ -31,3 +31,9 @@ export function advanceMaintenanceOrderStatus(id) {
     method: "put",
   });
 }
+export function advanceRescueOrderStatus(id) {
+  return request({
+    url: `/dist-admin/service-order/rescue/${id}/next-status`,
+    method: "put",
+  });
+}

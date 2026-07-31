@@ -4,6 +4,7 @@ import com.ruoyi.backend.entity.domain.DistRescueService;
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.baomidou.mybatisplus.extension.service.IService;
 import java.util.List;
+import com.ruoyi.backend.entity.vo.DistRescueServiceManageVO;
 
 /**
  * 道路救援服务项目目录服务。
@@ -13,9 +14,13 @@ import java.util.List;
  */
 public interface IDistRescueServiceService extends IService<DistRescueService> {
 
-    IPage<DistRescueService> listPage(Integer pageNum, Integer pageSize, String serviceName, String status);
+    IPage<DistRescueServiceManageVO> listPage(Integer pageNum, Integer pageSize, String serviceName, String status);
 
     List<DistRescueService> listAll(String serviceName, String status);
+
+    List<DistRescueServiceManageVO> listManageAll(String serviceName, String status);
+
+    DistRescueServiceManageVO getManageInfo(Long id);
 
     DistRescueService getByServiceName(String serviceName);
 

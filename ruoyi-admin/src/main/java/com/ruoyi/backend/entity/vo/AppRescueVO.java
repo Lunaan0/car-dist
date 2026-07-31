@@ -20,6 +20,17 @@ public class AppRescueVO {
     private AppRescueVO() {
     }
 
+    /** 道路救援紧急联系原始数据，不包含页面展示文案。 */
+    @Data
+    @Builder
+    @NoArgsConstructor
+    @AllArgsConstructor
+    @Schema(description = "道路救援紧急联系信息")
+    public static class EmergencyContactVO {
+        @Schema(description = "急救热线纯数字号码", example = "4008889999")
+        private String phoneNumber;
+    }
+
     @Data
     @Builder
     @NoArgsConstructor
@@ -94,6 +105,8 @@ public class AppRescueVO {
         private BigDecimal totalAmount;
         @Schema(description = "订单状态编码", example = "0")
         private String orderStatus;
+        @Schema(description = "支付状态：0 未支付，1 已支付", example = "0")
+        private String payStatus;
         private Boolean reviewed;
         private ServiceOrderReviewVO review;
     }
@@ -136,6 +149,8 @@ public class AppRescueVO {
         private BigDecimal totalAmount;
         @Schema(description = "订单状态编码", example = "0")
         private String orderStatus;
+        @Schema(description = "下单时间")
+        private Date createTime;
         @Schema(description = "Payment status: 0 unpaid, 1 paid", example = "0")
         private String payStatus;
         @Schema(description = "取消原因")
@@ -163,6 +178,24 @@ public class AppRescueVO {
         private Integer workYears;
         private BigDecimal rating;
         private Integer serviceCount;
+    }
+
+    /** 已接单救援订单的双方位置与动态路程信息；待接单订单不返回该对象。 */
+    @Data
+    @Builder
+    @NoArgsConstructor
+    @AllArgsConstructor
+    @Schema(description = "道路救援实时追踪信息")
+    public static class TrackingVO {
+        private BigDecimal userLongitude;
+        private BigDecimal userLatitude;
+        private BigDecimal technicianLongitude;
+        private BigDecimal technicianLatitude;
+        private LocalDateTime technicianLocationUpdateTime;
+        private BigDecimal distanceKilometers;
+        private Integer estimatedArrivalMin;
+        /** 高德路线时长不可用时，基于双方直线距离估算的参考时间。 */
+        private Boolean estimatedArrivalReference;
     }
 
     @Data

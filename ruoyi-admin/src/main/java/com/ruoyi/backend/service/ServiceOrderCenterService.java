@@ -9,15 +9,18 @@ import com.ruoyi.backend.entity.domain.DistAccessoryOrderItem;
 import com.ruoyi.backend.entity.domain.DistChargingOrder;
 import com.ruoyi.backend.entity.domain.DistMaintenanceOrder;
 import com.ruoyi.backend.entity.domain.DistRescueOrder;
+import com.ruoyi.backend.entity.domain.DistRescueOrderProgress;
 import com.ruoyi.backend.entity.dto.ServiceOrderPageDTO;
 import com.ruoyi.backend.entity.vo.ServiceOrderVO;
 import com.ruoyi.backend.entity.vo.ServiceOrderItemVO;
 import com.ruoyi.backend.enums.MaintenanceOrderStatus;
+import com.ruoyi.backend.enums.RescueOrderStatus;
 import com.ruoyi.backend.mapper.DistAccessoryOrderItemMapper;
 import com.ruoyi.backend.mapper.DistAccessoryOrderMapper;
 import com.ruoyi.backend.mapper.DistChargingOrderMapper;
 import com.ruoyi.backend.mapper.DistMaintenanceOrderMapper;
 import com.ruoyi.backend.mapper.DistRescueOrderMapper;
+import com.ruoyi.backend.mapper.DistRescueOrderProgressMapper;
 import com.ruoyi.common.exception.ServiceException;
 import com.ruoyi.common.utils.PageUtils;
 import lombok.RequiredArgsConstructor;
@@ -37,6 +40,7 @@ public class ServiceOrderCenterService {
     private final DistChargingOrderMapper chargingOrderMapper;
     private final DistMaintenanceOrderMapper maintenanceOrderMapper;
     private final DistRescueOrderMapper rescueOrderMapper;
+    private final DistRescueOrderProgressMapper rescueOrderProgressMapper;
 
     public IPage<ServiceOrderVO> list(ServiceOrderPageDTO query) {
         query = query == null ? new ServiceOrderPageDTO() : query;
@@ -97,7 +101,7 @@ public class ServiceOrderCenterService {
 
     /**
      * 后台人工推进维保订单的下一个状态。接口不接收目标状态，避免调用方跳过状态机或将终态订单回退。
-     * 待接单推进为待处理前必须已有接单技师；后台人工推进不校验预约时间，
+     * 任一非终态推进前均必须已有接单技师；后台人工推进不校验预约时间，
      * 由管理员在确认不可逆提示后决定是否提前推进；
      * 服务完成时同步写入完成时间，供支付、评价和历史排序使用。
      */
@@ -111,7 +115,7 @@ public class ServiceOrderCenterService {
         if (current == null) {
             throw new ServiceException("维保订单状态无效，无法推进");
         }
-        assertAdminAdvanceAllowed(order, current);
+        assertAdminAdvanceAllowed(order);
         MaintenanceOrderStatus next = switch (current) {
             case WAITING -> MaintenanceOrderStatus.ACCEPTED;
             case ACCEPTED -> MaintenanceOrderStatus.SERVICING;
@@ -121,6 +125,7 @@ public class ServiceOrderCenterService {
         LambdaUpdateWrapper<DistMaintenanceOrder> update = new LambdaUpdateWrapper<DistMaintenanceOrder>()
             .eq(DistMaintenanceOrder::getId, id)
             .eq(DistMaintenanceOrder::getDelFlag, "0")
+            .isNotNull(DistMaintenanceOrder::getTechnicianId)
             .eq(DistMaintenanceOrder::getOrderStatus, current.getCode())
             .set(DistMaintenanceOrder::getOrderStatus, next.getCode());
         LocalDateTime finishTime = next == MaintenanceOrderStatus.COMPLETED ? LocalDateTime.now() : null;
@@ -133,8 +138,70 @@ public class ServiceOrderCenterService {
         return maintenanceVo(order);
     }
 
-    private void assertAdminAdvanceAllowed(DistMaintenanceOrder order, MaintenanceOrderStatus current) {
-        if (current == MaintenanceOrderStatus.WAITING && order.getTechnicianId() == null) {
+    /**
+     * 后台人工将救援订单推进到下一状态，并同步写入车主可见的救援进度。
+     * 接口不接收目标状态，避免跳过“赶来中”或“救援中”，也防止终态订单被回退。
+     * 任一非终态推进前均必须已经派单；更新条件包含原状态和技师，用于处理管理员重复点击或并发操作。
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public ServiceOrderVO advanceRescueOrderStatus(Long id, Long operatorId, String operatorName) {
+        DistRescueOrder order = rescueOrderMapper.selectById(id);
+        if (order == null || !"0".equals(order.getDelFlag())) {
+            throw new ServiceException("救援订单不存在");
+        }
+        RescueOrderStatus current = RescueOrderStatus.fromCode(order.getOrderStatus());
+        if (current == null) {
+            throw new ServiceException("救援订单状态无效，无法推进");
+        }
+        if (order.getTechnicianId() == null) {
+            throw new ServiceException("请先为救援订单指派接单技师");
+        }
+        RescueOrderStatus next = switch (current) {
+            case PENDING -> RescueOrderStatus.ON_THE_WAY;
+            case ON_THE_WAY -> RescueOrderStatus.RESCUING;
+            case RESCUING -> RescueOrderStatus.COMPLETED;
+            case COMPLETED, CANCELLED -> throw new ServiceException("当前救援订单已处于终态，无法继续推进");
+        };
+        LocalDateTime finishTime = next == RescueOrderStatus.COMPLETED ? LocalDateTime.now() : null;
+        LambdaUpdateWrapper<DistRescueOrder> update = new LambdaUpdateWrapper<DistRescueOrder>()
+            .eq(DistRescueOrder::getId, id)
+            .eq(DistRescueOrder::getDelFlag, "0")
+            .isNotNull(DistRescueOrder::getTechnicianId)
+            .eq(DistRescueOrder::getOrderStatus, current.getCode())
+            .set(DistRescueOrder::getOrderStatus, next.getCode());
+        if (finishTime != null) {
+            update.set(DistRescueOrder::getFinishTime, finishTime);
+        }
+        if (rescueOrderMapper.update(null, update) != 1) {
+            throw new ServiceException("救援订单状态已变化，请刷新后重试");
+        }
+        DistRescueOrderProgress progress = new DistRescueOrderProgress()
+            .setOrderId(id)
+            .setProgressStatus(next.getCode())
+            .setProgressDesc(rescueProgressDescription(next))
+            .setOperatorId(operatorId)
+            .setOperatorName(operatorName);
+        if (rescueOrderProgressMapper.insert(progress) != 1) {
+            throw new ServiceException("保存救援进度失败");
+        }
+        order.setOrderStatus(next.getCode());
+        if (finishTime != null) {
+            order.setFinishTime(finishTime);
+        }
+        return rescueVo(order);
+    }
+
+    private String rescueProgressDescription(RescueOrderStatus status) {
+        return switch (status) {
+            case ON_THE_WAY -> "后台已确认派单，救援技师正在赶往现场";
+            case RESCUING -> "救援技师已到达现场，开始实施救援";
+            case COMPLETED -> "道路救援已完成";
+            default -> throw new ServiceException("不支持写入当前救援进度");
+        };
+    }
+
+    private void assertAdminAdvanceAllowed(DistMaintenanceOrder order) {
+        if (order.getTechnicianId() == null) {
             throw new ServiceException("请先为维保订单指派接单技师");
         }
     }

@@ -15,6 +15,7 @@ import com.ruoyi.backend.entity.dto.DistEquityTargetPageDTO;
 import com.ruoyi.backend.entity.vo.DistEquityGrantExportVO;
 import com.ruoyi.backend.entity.vo.DistEquitySummaryVO;
 import com.ruoyi.backend.entity.vo.DistEquityTargetVO;
+import com.ruoyi.backend.entity.vo.DistEquityGrantVO;
 import com.ruoyi.backend.enums.DistUserLevel;
 import com.ruoyi.backend.mapper.DistEquityGrantMapper;
 import com.ruoyi.backend.mapper.DistStoreMapper;
@@ -28,6 +29,7 @@ import com.ruoyi.common.utils.uuid.IdUtils;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.beans.BeanUtils;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
@@ -72,12 +74,12 @@ public class DistEquityGrantServiceImpl extends ServiceImpl<DistEquityGrantMappe
      * 总部分页查询股权期权发放记录，查询前先把库中状态同步到当前自然日对应的状态。
      */
     @Override
-    public IPage<DistEquityGrant> listPage(DistEquityGrantPageDTO query) {
+    public IPage<DistEquityGrantVO> listPage(DistEquityGrantPageDTO query) {
         assertEquityPermission("dist:equity:list");
         syncGrantStatuses();
         Page<DistEquityGrant> page = new Page<>(PageUtils.normalizePageNum(query.getPageNum()),
             PageUtils.normalizePageSize(query.getPageSize(), 10, 100));
-        return page(page, buildGrantQueryWrapper(query));
+        return page(page, buildGrantQueryWrapper(query)).convert(this::toGrantVO);
     }
 
     /**
@@ -161,14 +163,20 @@ public class DistEquityGrantServiceImpl extends ServiceImpl<DistEquityGrantMappe
      * 查看单条发放记录详情时也同步状态，避免明细页看到的状态与列表页不一致。
      */
     @Override
-    public DistEquityGrant getGrantInfo(Long id) {
+    public DistEquityGrantVO getGrantInfo(Long id) {
         assertEquityPermission("dist:equity:query");
         syncGrantStatuses();
         DistEquityGrant grant = getById(id);
         if (grant == null) {
             throw new ServiceException("股权期权记录不存在");
         }
-        return grant;
+        return toGrantVO(grant);
+    }
+
+    private DistEquityGrantVO toGrantVO(DistEquityGrant grant) {
+        DistEquityGrantVO vo = new DistEquityGrantVO();
+        BeanUtils.copyProperties(grant, vo);
+        return vo;
     }
 
     /**

@@ -5,6 +5,7 @@ import com.ruoyi.backend.entity.dto.ServiceOrderPageDTO;
 import com.ruoyi.backend.entity.vo.ServiceOrderVO;
 import com.ruoyi.backend.service.ServiceOrderCenterService;
 import com.ruoyi.common.core.domain.Result;
+import com.ruoyi.common.utils.SecurityUtils;
 import lombok.RequiredArgsConstructor;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -36,6 +37,13 @@ public class DistServiceOrderCenterController {
     @PutMapping("/maintenance/{id}/next-status")
     public Result<ServiceOrderVO> advanceMaintenanceOrderStatus(@PathVariable Long id) {
         return Result.success(serviceOrderCenterService.advanceMaintenanceOrderStatus(id));
+    }
+
+    @PreAuthorize("@ss.hasPermi('dist:service-order:edit')")
+    @PutMapping("/rescue/{id}/next-status")
+    public Result<ServiceOrderVO> advanceRescueOrderStatus(@PathVariable Long id) {
+        return Result.success(serviceOrderCenterService.advanceRescueOrderStatus(
+            id, SecurityUtils.getUserId(), SecurityUtils.getUsername()));
     }
 
     /**

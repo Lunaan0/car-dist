@@ -9,10 +9,12 @@ import com.ruoyi.common.utils.PageUtils;
 import com.ruoyi.common.utils.SecurityUtils;
 import com.ruoyi.common.utils.StringUtils;
 import com.ruoyi.backend.entity.domain.DistRescueService;
+import com.ruoyi.backend.entity.vo.DistRescueServiceManageVO;
 import com.ruoyi.backend.enums.ServiceTechnicianSkill;
 import com.ruoyi.backend.mapper.DistRescueServiceMapper;
 import com.ruoyi.backend.service.IDistRescueServiceService;
 import org.springframework.stereotype.Service;
+import org.springframework.beans.BeanUtils;
 
 import java.util.Arrays;
 import java.util.List;
@@ -21,7 +23,7 @@ import java.util.List;
 public class DistRescueServiceServiceImpl extends ServiceImpl<DistRescueServiceMapper, DistRescueService> implements IDistRescueServiceService {
 
     @Override
-    public IPage<DistRescueService> listPage(Integer pageNum, Integer pageSize, String serviceName, String status) {
+    public IPage<DistRescueServiceManageVO> listPage(Integer pageNum, Integer pageSize, String serviceName, String status) {
         Page<DistRescueService> page = new Page<>(PageUtils.normalizePageNum(pageNum),
             PageUtils.normalizePageSize(pageSize, 10, 100));
         LambdaQueryWrapper<DistRescueService> wrapper = new LambdaQueryWrapper<>();
@@ -29,7 +31,7 @@ public class DistRescueServiceServiceImpl extends ServiceImpl<DistRescueServiceM
         wrapper.eq(StringUtils.isNotEmpty(status), DistRescueService::getStatus, status);
         wrapper.orderByAsc(DistRescueService::getSortOrder);
         wrapper.orderByDesc(DistRescueService::getCreateTime);
-        return page(page, wrapper);
+        return page(page, wrapper).convert(this::toManageVO);
     }
 
     @Override
@@ -39,6 +41,26 @@ public class DistRescueServiceServiceImpl extends ServiceImpl<DistRescueServiceM
         wrapper.eq(StringUtils.isNotEmpty(status), DistRescueService::getStatus, status);
         wrapper.orderByAsc(DistRescueService::getSortOrder);
         return list(wrapper);
+    }
+
+    @Override
+    public List<DistRescueServiceManageVO> listManageAll(String serviceName, String status) {
+        return listAll(serviceName, status).stream().map(this::toManageVO).toList();
+    }
+
+    @Override
+    public DistRescueServiceManageVO getManageInfo(Long id) {
+        DistRescueService service = getById(id);
+        if (service == null) {
+            throw new ServiceException("救援服务不存在");
+        }
+        return toManageVO(service);
+    }
+
+    private DistRescueServiceManageVO toManageVO(DistRescueService service) {
+        DistRescueServiceManageVO vo = new DistRescueServiceManageVO();
+        BeanUtils.copyProperties(service, vo);
+        return vo;
     }
 
     @Override

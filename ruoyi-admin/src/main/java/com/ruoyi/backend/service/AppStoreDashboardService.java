@@ -11,7 +11,9 @@ import com.ruoyi.backend.entity.domain.DistServiceTechnician;
 import com.ruoyi.backend.entity.domain.DistStore;
 import com.ruoyi.backend.entity.domain.DistUser;
 import com.ruoyi.backend.entity.domain.DistSalesLeadPlan;
+import com.ruoyi.backend.entity.dto.AppStoreDetailUpdateDTO;
 import com.ruoyi.backend.entity.vo.AppStoreDashboardVO;
+import com.ruoyi.backend.entity.vo.AppStoreDetailVO;
 import com.ruoyi.backend.entity.vo.AppStoreEmployeeOverviewVO;
 import com.ruoyi.backend.entity.vo.AppStoreEmployeeVO;
 import com.ruoyi.backend.entity.vo.AppStorePerformanceRankVO;
@@ -161,33 +163,42 @@ public class AppStoreDashboardService {
     }
 
     /**
-     * 返回当前店长绑定门店的原始实体。
+     * 返回当前店长绑定门店的可见资料。
      *
-     * <p>该接口用于门店设置等页面，前端明确要求自行处理展示格式，因此这里直接返回
-     * {@link DistStore}，不额外拼接地址、不转换合同状态文案，也不复用工作台 VO。</p>
+     * <p>门店设置页面仍获得未格式化的业务原始值，但通过专用 VO 排除推荐链、代理链、
+     * 管理账号和审计字段，避免 App 接口直接暴露持久化实体。</p>
      */
-    public DistStore getStoreDetail(Long managerUserId) {
-        return resolveStoreContext(managerUserId).store;
+    public AppStoreDetailVO getStoreDetail(Long managerUserId) {
+        DistStore store = resolveStoreContext(managerUserId).store;
+        return AppStoreDetailVO.builder()
+            .storeName(store.getStoreName())
+            .location(store.getLocation())
+            .contractStatus(store.getContractStatus())
+            .contractNo(store.getContractNo())
+            .contractUrl(store.getContractUrl())
+            .signedTime(store.getSignedTime())
+            .status(store.getStatus())
+            .remark(store.getRemark())
+            .build();
     }
 
     /**
      * 修改当前店长绑定门店的基础资料。
      *
-     * <p>请求体使用 {@link DistStore} 是为了和“原始字段”接口保持一致；但 App 端只开放门店名称、
-     * 地址和备注这三个可由店长维护的字段。合同、归属代理、状态等管理字段即使被前端提交，也不会写入，
+     * <p>请求 DTO 只定义门店名称、地址和备注。合同、归属代理、状态等管理字段在输入层即不可提交，
      * 避免 App 端绕过后台管理权限修改门店核心归属或启停状态。</p>
      */
-    public void updateStoreDetail(Long managerUserId, DistStore store) {
+    public void updateStoreDetail(Long managerUserId, AppStoreDetailUpdateDTO dto) {
         StoreContext context = resolveStoreContext(managerUserId);
-        if (store == null) {
+        if (dto == null) {
             throw new ServiceException("门店信息不能为空");
         }
 
         DistStore update = new DistStore();
         update.setId(context.storeId);
-        update.setStoreName(store.getStoreName());
-        update.setLocation(store.getLocation());
-        update.setRemark(store.getRemark());
+        update.setStoreName(dto.getStoreName());
+        update.setLocation(dto.getLocation());
+        update.setRemark(dto.getRemark());
 
         // 三个字段都未提交时直接返回成功，避免生成没有 SET 字段的更新 SQL。
         if (update.getStoreName() == null && update.getLocation() == null && update.getRemark() == null) {
@@ -253,14 +264,15 @@ public class AppStoreDashboardService {
     }
 
     /**
-     * 返回当前门店销售成员原始实体。
+     * 返回当前门店销售成员的基础资料。
      *
-     * <p>与 {@link #listEmployees(Long)} 的工作台展示接口不同，本接口不做手机号脱敏、不补岗位文案、
-     * 不统计订单或佣金，只返回数据库实体字段。密码字段由 {@link DistUser} 上的序列化注解统一屏蔽。</p>
+     * <p>成员管理不计算订单或佣金，但手机号仍需脱敏，且不能暴露用户实体中的组织链和账号内部字段。</p>
      */
-    public List<DistUser> listStoreMembers(Long managerUserId) {
+    public List<AppStoreEmployeeVO> listStoreMembers(Long managerUserId) {
         StoreContext context = resolveStoreContext(managerUserId);
-        return listEmployeesInStore(context.storeId, managerUserId);
+        return listEmployeesInStore(context.storeId, managerUserId).stream()
+            .map(this::toMemberVo)
+            .collect(Collectors.toList());
     }
 
     /**
@@ -354,19 +366,34 @@ public class AppStoreDashboardService {
     }
 
     /**
-     * 返回当前门店指定销售成员原始实体。
+     * 返回当前门店指定销售成员的基础资料。
      *
      * <p>人员 ID 来自路径参数，但数据范围始终以当前登录店长绑定的门店为准；只有同门店销售人员才允许返回，
      * 防止通过枚举用户 ID 读取其他门店或其他角色的用户资料。</p>
      */
-    public DistUser getStoreMember(Long managerUserId, Long memberUserId) {
+    public AppStoreEmployeeVO getStoreMember(Long managerUserId, Long memberUserId) {
         StoreContext context = resolveStoreContext(managerUserId);
         DistUser member = distUserService.getById(memberUserId);
         if (member == null || !Objects.equals(context.storeId, member.getStoreId())
             || member.getRoleType() != DistUserRoleType.SALESMAN) {
             throw new ServiceException("人员不存在或不属于当前门店");
         }
-        return member;
+        return toMemberVo(member);
+    }
+
+    /**
+     * 成员管理只需要基础身份资料，不应向 App 下发用户实体中的组织链、账号和敏感字段。
+     */
+    private AppStoreEmployeeVO toMemberVo(DistUser member) {
+        return AppStoreEmployeeVO.builder()
+            .userId(member.getId())
+            .name(resolveName(member))
+            .phone(maskPhone(member.getPhone()))
+            .avatar(member.getAvatar())
+            .jobTitle(resolveJobTitle(member))
+            .jobStatus(resolveJobStatus(member))
+            .pendingApproval("pending".equals(member.getJobStatus()))
+            .build();
     }
 
     /**

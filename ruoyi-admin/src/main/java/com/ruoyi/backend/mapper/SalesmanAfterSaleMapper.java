@@ -1,7 +1,8 @@
 package com.ruoyi.backend.mapper;
 
-import com.ruoyi.backend.entity.domain.DistAfterSaleCase;
 import com.ruoyi.backend.entity.dto.SalesmanAfterSaleCaseQueryDTO;
+import com.ruoyi.backend.entity.domain.DistAfterSaleCase;
+import com.ruoyi.backend.entity.vo.SalesmanAfterSaleCaseVO;
 import com.ruoyi.backend.entity.vo.SalesmanFinanceReminderRaw;
 import com.ruoyi.backend.entity.vo.SalesmanInsuranceReminderRaw;
 import org.apache.ibatis.annotations.Param;
@@ -14,10 +15,10 @@ public interface SalesmanAfterSaleMapper {
     long countCasesBySalesman(@Param("salesmanId") Long salesmanId,
                               @Param("query") SalesmanAfterSaleCaseQueryDTO query);
 
-    List<DistAfterSaleCase> selectCasePageBySalesman(@Param("salesmanId") Long salesmanId,
-                                                      @Param("query") SalesmanAfterSaleCaseQueryDTO query,
-                                                      @Param("offset") long offset,
-                                                      @Param("pageSize") long pageSize);
+    List<SalesmanAfterSaleCaseVO> selectCasePageBySalesman(@Param("salesmanId") Long salesmanId,
+                                                            @Param("query") SalesmanAfterSaleCaseQueryDTO query,
+                                                            @Param("offset") long offset,
+                                                            @Param("pageSize") long pageSize);
 
     DistAfterSaleCase selectCaseByIdForSalesman(@Param("salesmanId") Long salesmanId,
                                                  @Param("caseId") Long caseId);
@@ -36,7 +37,7 @@ public interface SalesmanAfterSaleMapper {
 
     long countAfterSaleCasesBySalesman(@Param("salesmanId") Long salesmanId);
 
-    List<DistAfterSaleCase> selectAfterSaleCasePageBySalesman(@Param("salesmanId") Long salesmanId,
-                                                               @Param("offset") long offset,
-                                                               @Param("pageSize") long pageSize);
+    List<SalesmanAfterSaleCaseVO> selectAfterSaleCasePageBySalesman(@Param("salesmanId") Long salesmanId,
+                                                                      @Param("offset") long offset,
+                                                                      @Param("pageSize") long pageSize);
 }

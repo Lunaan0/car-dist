@@ -1,11 +1,11 @@
 package com.ruoyi.backend.controller.dist.ops;
 
 import com.baomidou.mybatisplus.core.metadata.IPage;
-import com.ruoyi.backend.entity.domain.DistOpsWarningRecord;
 import com.ruoyi.backend.entity.dto.DistOpsTracePageDTO;
 import com.ruoyi.backend.entity.dto.DistOpsWarningPageDTO;
 import com.ruoyi.backend.entity.vo.DistOpsTraceVO;
 import com.ruoyi.backend.entity.vo.DistOpsWarningSummaryVO;
+import com.ruoyi.backend.entity.vo.DistOpsWarningVO;
 import com.ruoyi.backend.service.IDistOpsAlertService;
 import com.ruoyi.common.annotation.Log;
 import com.ruoyi.common.core.domain.Result;
@@ -33,7 +33,7 @@ public class DistOpsAlertController {
 
     @PreAuthorize("@ss.hasPermi('dist:opsAlert:query')")
     @PostMapping("/warning/list")
-    public Result<IPage<DistOpsWarningRecord>> warningList(@RequestBody(required = false) DistOpsWarningPageDTO query) {
+    public Result<IPage<DistOpsWarningVO>> warningList(@RequestBody(required = false) DistOpsWarningPageDTO query) {
         return Result.success(distOpsAlertService.listWarningPage(query == null ? new DistOpsWarningPageDTO() : query));
     }
 

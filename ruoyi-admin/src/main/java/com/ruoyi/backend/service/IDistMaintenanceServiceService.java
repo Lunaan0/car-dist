@@ -4,12 +4,15 @@ import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.baomidou.mybatisplus.extension.service.IService;
 import com.ruoyi.backend.entity.domain.DistMaintenanceService;
 import com.ruoyi.backend.entity.dto.DistMaintenanceServicePageDTO;
+import com.ruoyi.backend.entity.vo.DistMaintenanceServiceManageVO;
 
 import java.util.List;
 
 public interface IDistMaintenanceServiceService extends IService<DistMaintenanceService> {
 
-    IPage<DistMaintenanceService> listPage(DistMaintenanceServicePageDTO pageDTO);
+    IPage<DistMaintenanceServiceManageVO> listPage(DistMaintenanceServicePageDTO pageDTO);
+
+    DistMaintenanceServiceManageVO getManageInfo(Long id);
 
     /**
      * 返回 App 端可选的启用服务项。

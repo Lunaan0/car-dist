@@ -4,6 +4,8 @@ import java.util.List;
 
 import com.ruoyi.backend.entity.domain.DistStore;
 import com.ruoyi.backend.entity.vo.DistStoreManageVo;
+import com.ruoyi.backend.entity.vo.DistStoreDetailVO;
+import com.ruoyi.backend.entity.vo.DistStoreOptionVO;
 import jakarta.servlet.http.HttpServletResponse;
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.ruoyi.common.annotation.Log;
@@ -53,7 +55,7 @@ public class DistStoreController {
 
     @PreAuthorize("@ss.hasPermi('dist:store:query')")
     @GetMapping("/{id}")
-    public Result<DistStore> getInfo(@PathVariable Long id) {
+    public Result<DistStoreDetailVO> getInfo(@PathVariable Long id) {
         return Result.success(distStoreService.getManageInfo(id));
     }
 
@@ -83,7 +85,7 @@ public class DistStoreController {
 
     @PreAuthorize("@ss.hasPermi('dist:store:query')")
     @GetMapping("/all")
-    public Result<List<DistStore>> getAll() {
-        return Result.success(distStoreService.getAll());
+    public Result<List<DistStoreOptionVO>> getAll() {
+        return Result.success(distStoreService.listOptions());
     }
 }

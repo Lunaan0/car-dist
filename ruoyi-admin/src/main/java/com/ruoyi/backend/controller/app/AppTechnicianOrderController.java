@@ -2,6 +2,7 @@ package com.ruoyi.backend.controller.app;
 
 import com.ruoyi.backend.service.ServiceTechnicianDispatchService;
 import com.ruoyi.backend.service.TechnicianOrderService;
+import com.ruoyi.backend.entity.dto.TechnicianOrderCompleteDTO;
 import com.ruoyi.backend.entity.dto.TechnicianOrderQueryDTO;
 import static com.ruoyi.backend.utils.AppSecurityUtils.getRequiredDistUserId;
 import com.ruoyi.common.core.domain.AjaxResult;
@@ -12,7 +13,9 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RestController;
+import jakarta.validation.Valid;
 
 /** 技师对后台指派订单作出接单确认，不能绕过审核状态直接接单。 */
 @Tag(name = "AppTechnicianOrder", description = "App 技师接单接口")
@@ -62,10 +65,11 @@ public class AppTechnicianOrderController {
         return AjaxResult.success();
     }
 
-    @Operation(summary = "完成服务订单", description = "维保、救援和配件订单均仅能由承接技师在服务或处理过程中确认完成。")
+    @Operation(summary = "完成服务订单", description = "维保、救援和配件订单均仅能由承接技师确认完成；完工图片和备注均为可选资料。")
     @PostMapping("/{orderType}/{orderId}/complete")
-    public AjaxResult complete(@PathVariable String orderType, @PathVariable Long orderId) {
-        dispatchService.complete(getRequiredDistUserId(), orderType, orderId);
+    public AjaxResult complete(@PathVariable String orderType, @PathVariable Long orderId,
+                               @Valid @RequestBody(required = false) TechnicianOrderCompleteDTO completion) {
+        dispatchService.complete(getRequiredDistUserId(), orderType, orderId, completion);
         return AjaxResult.success();
     }
 }

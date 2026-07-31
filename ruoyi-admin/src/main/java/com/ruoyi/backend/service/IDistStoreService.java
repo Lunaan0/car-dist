@@ -4,6 +4,8 @@ import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.baomidou.mybatisplus.extension.service.IService;
 import com.ruoyi.backend.entity.domain.DistStore;
 import com.ruoyi.backend.entity.vo.DistStoreManageVo;
+import com.ruoyi.backend.entity.vo.DistStoreDetailVO;
+import com.ruoyi.backend.entity.vo.DistStoreOptionVO;
 
 import java.util.List;
 
@@ -30,6 +32,9 @@ public interface IDistStoreService extends IService<DistStore> {
     /** @return 全部门店；调用方负责按自身数据范围进一步过滤 */
     List<DistStore> getAll();
 
+    /** @return 当前数据范围内启用门店的精简下拉选项 */
+    List<DistStoreOptionVO> listOptions();
+
     /**
      * 查询全国可对外展示的售车门店。
      * 售车门店口径为状态正常，不应用后台人员的数据权限范围。
@@ -37,5 +42,5 @@ public interface IDistStoreService extends IService<DistStore> {
     List<DistStore> listNationalSalesStores();
 
     /** @param id 门店主键 @return 管理端编辑所需门店实体 */
-    DistStore getManageInfo(Long id);
+    DistStoreDetailVO getManageInfo(Long id);
 }

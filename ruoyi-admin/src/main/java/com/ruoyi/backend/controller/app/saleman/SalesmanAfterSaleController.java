@@ -1,10 +1,10 @@
 package com.ruoyi.backend.controller.app.saleman;
 
 import com.baomidou.mybatisplus.core.metadata.IPage;
-import com.ruoyi.backend.entity.domain.DistAfterSaleCase;
 import com.ruoyi.backend.entity.dto.SalesmanAfterSaleCaseQueryDTO;
 import com.ruoyi.backend.entity.dto.SalesmanAfterSaleFollowRecordCreateDTO;
 import com.ruoyi.backend.entity.dto.SalesmanAfterSaleReminderQueryDTO;
+import com.ruoyi.backend.entity.vo.SalesmanAfterSaleCaseVO;
 import com.ruoyi.backend.service.SalesmanAfterSaleService;
 import com.ruoyi.common.core.domain.AjaxResult;
 import io.swagger.v3.oas.annotations.Operation;
@@ -32,11 +32,11 @@ public class SalesmanAfterSaleController {
     @Operation(summary = "查询我的客户售后案件", description = "仅返回当前业务员推广成交客户的原始售后案件记录，不返回展示文案或履约进度计算结果。")
     @GetMapping("/cases")
     public AjaxResult listCases(SalesmanAfterSaleCaseQueryDTO queryDTO) {
-        IPage<DistAfterSaleCase> result = salesmanAfterSaleService.listCases(getRequiredDistUserId(), queryDTO);
+        IPage<SalesmanAfterSaleCaseVO> result = salesmanAfterSaleService.listCases(getRequiredDistUserId(), queryDTO);
         return AjaxResult.success(result);
     }
 
-    @Operation(summary = "查询客户售后案件原始详情", description = "返回案件、事件、购车订单、客户和来源履约工单的原始实体；仅限当前业务员自己的成交客户。")
+    @Operation(summary = "查询客户售后案件原始详情", description = "返回案件、跟进事件、购车订单、客户和来源履约工单的白名单原始业务字段；仅限当前业务员自己的成交客户。")
     @GetMapping("/cases/{caseId}")
     public AjaxResult getCaseDetail(@PathVariable Long caseId) {
         return AjaxResult.success(salesmanAfterSaleService.getCaseDetail(getRequiredDistUserId(), caseId));

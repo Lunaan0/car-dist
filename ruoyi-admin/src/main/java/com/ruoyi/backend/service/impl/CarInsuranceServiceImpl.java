@@ -20,6 +20,9 @@ import com.ruoyi.backend.entity.dto.NewCarInsuranceCalculationDTO;
 import com.ruoyi.backend.entity.vo.InsurancePolicyVO;
 import com.ruoyi.backend.entity.vo.InsuranceDashboardVO;
 import com.ruoyi.backend.entity.vo.InsuranceMaterialVO;
+import com.ruoyi.backend.entity.vo.InsuranceProductVO;
+import com.ruoyi.backend.entity.vo.InsuranceCoverageItemVO;
+import com.ruoyi.backend.entity.vo.InsuranceClaimVO;
 import com.ruoyi.backend.mapper.CarInsuranceEventMapper;
 import com.ruoyi.backend.mapper.CarInsuranceCoverageItemMapper;
 import com.ruoyi.backend.mapper.CarInsurancePolicyMapper;
@@ -76,11 +79,12 @@ public class CarInsuranceServiceImpl implements ICarInsuranceService {
     private final SysUserMapper sysUserMapper;
 
     @Override
-    public IPage<CarInsuranceProduct> listProducts(Integer pageNum, Integer pageSize, String keyword, String status) {
-        return productMapper.selectPage(new Page<>(PageUtils.normalizePageNum(pageNum), PageUtils.normalizePageSize(pageSize, 10, 50)), new LambdaQueryWrapper<CarInsuranceProduct>()
+    public IPage<InsuranceProductVO> listProducts(Integer pageNum, Integer pageSize, String keyword, String status) {
+        IPage<CarInsuranceProduct> page = productMapper.selectPage(new Page<>(PageUtils.normalizePageNum(pageNum), PageUtils.normalizePageSize(pageSize, 10, 50)), new LambdaQueryWrapper<CarInsuranceProduct>()
             .eq(StringUtils.hasText(status), CarInsuranceProduct::getStatus, status)
             .and(StringUtils.hasText(keyword), w -> w.like(CarInsuranceProduct::getInsurerName, keyword).or().like(CarInsuranceProduct::getProductName, keyword))
             .orderByDesc(CarInsuranceProduct::getUpdateTime));
+        return page.convert(item -> copyTo(item, new InsuranceProductVO()));
     }
 
     @Override
@@ -107,11 +111,12 @@ public class CarInsuranceServiceImpl implements ICarInsuranceService {
         if (productMapper.deleteById(id) == 0) throw new ServiceException("保险产品不存在");
     }
 
-    @Override public IPage<CarInsuranceCoverageItem> listCoverageItems(Integer pageNum, Integer pageSize, String keyword, String status) {
-        return coverageItemMapper.selectPage(new Page<>(PageUtils.normalizePageNum(pageNum), PageUtils.normalizePageSize(pageSize, 10, 50)), new LambdaQueryWrapper<CarInsuranceCoverageItem>()
+    @Override public IPage<InsuranceCoverageItemVO> listCoverageItems(Integer pageNum, Integer pageSize, String keyword, String status) {
+        IPage<CarInsuranceCoverageItem> page = coverageItemMapper.selectPage(new Page<>(PageUtils.normalizePageNum(pageNum), PageUtils.normalizePageSize(pageSize, 10, 50)), new LambdaQueryWrapper<CarInsuranceCoverageItem>()
             .eq(StringUtils.hasText(status), CarInsuranceCoverageItem::getStatus, status)
             .and(StringUtils.hasText(keyword), q -> q.like(CarInsuranceCoverageItem::getItemName, keyword).or().like(CarInsuranceCoverageItem::getItemCode, keyword))
             .orderByAsc(CarInsuranceCoverageItem::getSortOrder));
+        return page.convert(item -> copyTo(item, new InsuranceCoverageItemVO()));
     }
     @Override public Long saveCoverageItem(InsuranceCoverageItemSaveDTO dto) {
         CarInsuranceCoverageItem item = dto.getId() == null ? new CarInsuranceCoverageItem() : coverageItemMapper.selectById(dto.getId());
@@ -211,18 +216,24 @@ public class CarInsuranceServiceImpl implements ICarInsuranceService {
     }
 
     @Override
-    public IPage<CarInsuranceEvent> listClaims(Integer pageNum, Integer pageSize, String status) {
+    public IPage<InsuranceClaimVO> listClaims(Integer pageNum, Integer pageSize, String status) {
         List<Long> policyIds = listScopedPolicies().stream().map(CarInsurancePolicy::getId).collect(Collectors.toList());
         Page<CarInsuranceEvent> result = new Page<>(PageUtils.normalizePageNum(pageNum), PageUtils.normalizePageSize(pageSize, 10, 50));
         if (policyIds.isEmpty()) {
-            return result;
+            return new Page<>(result.getCurrent(), result.getSize(), 0);
         }
         return eventMapper.selectPage(result, new LambdaQueryWrapper<CarInsuranceEvent>()
             .eq(CarInsuranceEvent::getEventType, EVENT_CLAIM)
             .eq(StringUtils.hasText(status), CarInsuranceEvent::getEventStatus, status)
             .in(CarInsuranceEvent::getPolicyId, policyIds)
             .orderByDesc(CarInsuranceEvent::getEventDate)
-            .orderByDesc(CarInsuranceEvent::getId));
+            .orderByDesc(CarInsuranceEvent::getId))
+            .convert(item -> copyTo(item, new InsuranceClaimVO()));
+    }
+
+    private <T> T copyTo(Object source, T target) {
+        BeanUtils.copyProperties(source, target);
+        return target;
     }
 
     @Override
@@ -396,17 +407,26 @@ public class CarInsuranceServiceImpl implements ICarInsuranceService {
             return normalizeCoverageConfig(dto.getCoverageConfigJson());
         }
 
-        List<Map<String, Object>> config = new ArrayList<>();
+        List<Long> coverageItemIds = hasCoverageItems
+            ? dto.getCoverageItems().stream().map(item -> item.getCoverageItemId()).collect(Collectors.toList())
+            : dto.getCoverageItemIds();
         Set<Long> selectedIds = new HashSet<>();
+        for (Long coverageItemId : coverageItemIds) {
+            validateCoverageItemId(coverageItemId, selectedIds);
+        }
+        // 一个方案通常会配置多个保障项。先完整校验请求编号再使用 IN 一次性读取主数据，
+        // 避免按保障项逐条查库；后续仍按请求顺序生成快照，页面展示顺序保持不变。
+        Map<Long, CarInsuranceCoverageItem> coverageItemsById = loadCoverageItems(selectedIds);
+        List<Map<String, Object>> config = new ArrayList<>();
         if (hasCoverageItems) {
             for (var selected : dto.getCoverageItems()) {
-                CarInsuranceCoverageItem item = requireEnabledCoverageItem(selected.getCoverageItemId(), selectedIds,
+                CarInsuranceCoverageItem item = requireEnabledCoverageItem(selected.getCoverageItemId(), coverageItemsById,
                     dto.getInsuranceType());
                 config.add(buildCoverageConfigItem(item, selected.getPremiumCents(), selected.getBasicDefault()));
             }
         } else {
             for (Long coverageItemId : dto.getCoverageItemIds()) {
-                CarInsuranceCoverageItem item = requireEnabledCoverageItem(coverageItemId, selectedIds,
+                CarInsuranceCoverageItem item = requireEnabledCoverageItem(coverageItemId, coverageItemsById,
                     dto.getInsuranceType());
                 config.add(buildCoverageConfigItem(item, item.getDefaultPremiumCents(), Boolean.FALSE));
             }
@@ -414,12 +434,34 @@ public class CarInsuranceServiceImpl implements ICarInsuranceService {
         return write(config);
     }
 
-    private CarInsuranceCoverageItem requireEnabledCoverageItem(Long coverageItemId, Set<Long> selectedIds,
-                                                                 String productInsuranceType) {
+    private void validateCoverageItemId(Long coverageItemId, Set<Long> selectedIds) {
         if (coverageItemId == null || !selectedIds.add(coverageItemId)) {
             throw new ServiceException("保障项不能为空且不能重复选择");
         }
-        CarInsuranceCoverageItem item = coverageItemMapper.selectById(coverageItemId);
+    }
+
+    /**
+     * 批量读取本次方案引用的保障项主数据。
+     *
+     * <p>主数据在保存时重新读取，不能信任前端提交的名称、状态或险种；未查询到的编号仍由后续统一校验处理，
+     * 以维持原有“保障项不存在或已停用”提示。</p>
+     */
+    private Map<Long, CarInsuranceCoverageItem> loadCoverageItems(Set<Long> coverageItemIds) {
+        if (coverageItemIds.isEmpty()) {
+            return Collections.emptyMap();
+        }
+        return coverageItemMapper.selectList(new LambdaQueryWrapper<CarInsuranceCoverageItem>()
+                .in(CarInsuranceCoverageItem::getId, coverageItemIds))
+            .stream()
+            .filter(Objects::nonNull)
+            .filter(item -> item.getId() != null)
+            .collect(Collectors.toMap(CarInsuranceCoverageItem::getId, item -> item, (left, right) -> left));
+    }
+
+    private CarInsuranceCoverageItem requireEnabledCoverageItem(Long coverageItemId,
+                                                                 Map<Long, CarInsuranceCoverageItem> coverageItemsById,
+                                                                 String productInsuranceType) {
+        CarInsuranceCoverageItem item = coverageItemsById.get(coverageItemId);
         if (item == null || !"enabled".equals(item.getStatus())) {
             throw new ServiceException("保障项不存在或已停用");
         }

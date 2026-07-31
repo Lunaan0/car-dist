@@ -9,12 +9,14 @@ import com.ruoyi.common.utils.PageUtils;
 import com.ruoyi.common.utils.SecurityUtils;
 import com.ruoyi.common.utils.StringUtils;
 import com.ruoyi.backend.entity.domain.DistMaintenanceService;
+import com.ruoyi.backend.entity.vo.DistMaintenanceServiceManageVO;
 import com.ruoyi.backend.entity.dto.DistMaintenanceServicePageDTO;
 import com.ruoyi.backend.enums.MaintenanceServiceType;
 import com.ruoyi.backend.enums.ServiceTechnicianSkill;
 import com.ruoyi.backend.mapper.DistMaintenanceServiceMapper;
 import com.ruoyi.backend.service.IDistMaintenanceServiceService;
 import org.springframework.stereotype.Service;
+import org.springframework.beans.BeanUtils;
 
 import java.util.List;
 
@@ -22,7 +24,7 @@ import java.util.List;
 public class DistMaintenanceServiceServiceImpl extends ServiceImpl<DistMaintenanceServiceMapper, DistMaintenanceService> implements IDistMaintenanceServiceService {
 
     @Override
-    public IPage<DistMaintenanceService> listPage(DistMaintenanceServicePageDTO pageDTO) {
+    public IPage<DistMaintenanceServiceManageVO> listPage(DistMaintenanceServicePageDTO pageDTO) {
         Integer pageNum = PageUtils.normalizePageNum(pageDTO.getPageNum());
         Integer pageSize = PageUtils.normalizePageSize(pageDTO.getPageSize(), 10, 100);
         Page<DistMaintenanceService> page = new Page<>(pageNum, pageSize);
@@ -33,7 +35,22 @@ public class DistMaintenanceServiceServiceImpl extends ServiceImpl<DistMaintenan
         queryWrapper.eq(StringUtils.isNotEmpty(pageDTO.getStatus()), DistMaintenanceService::getStatus, pageDTO.getStatus());
         queryWrapper.orderByAsc(DistMaintenanceService::getSortOrder);
         queryWrapper.orderByDesc(DistMaintenanceService::getCreateTime);
-        return page(page, queryWrapper);
+        return page(page, queryWrapper).convert(this::toManageVO);
+    }
+
+    @Override
+    public DistMaintenanceServiceManageVO getManageInfo(Long id) {
+        DistMaintenanceService service = getById(id);
+        if (service == null) {
+            throw new ServiceException("维保服务不存在");
+        }
+        return toManageVO(service);
+    }
+
+    private DistMaintenanceServiceManageVO toManageVO(DistMaintenanceService service) {
+        DistMaintenanceServiceManageVO vo = new DistMaintenanceServiceManageVO();
+        BeanUtils.copyProperties(service, vo);
+        return vo;
     }
 
     @Override

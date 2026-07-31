@@ -175,11 +175,11 @@ public class DistUserServiceImpl extends ServiceImpl<DistUserMapper, DistUser> i
     }
 
     @Override
-    public DistUser getManageInfo(Long id) {
+    public DistUserManageVO getManageInfo(Long id) {
         distAccessScopeService.assertUserAccessible(id, true);
-        DistUser user = baseMapper.selectManageUser(id);
+        DistUserManageVO user = baseMapper.selectManageDetail(id);
         if (user == null) {
-            throw new ServiceException("缁勭粐鎴愬憳涓嶅瓨鍦");
+            throw new ServiceException("组织成员不存在");
         }
         return user;
     }

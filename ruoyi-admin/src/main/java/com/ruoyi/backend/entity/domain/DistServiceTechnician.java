@@ -10,6 +10,7 @@ import lombok.EqualsAndHashCode;
 import lombok.experimental.Accessors;
 
 import java.math.BigDecimal;
+import java.time.LocalDateTime;
 import java.util.List;
 
 /**
@@ -48,6 +49,12 @@ public class DistServiceTechnician extends BaseEntity {
     private Integer serviceCount;
     private Integer rescueCount;
     private Integer maintenanceCount;
+    /** 技师最近一次由 App 主动上报的 GCJ-02 经度。 */
+    private BigDecimal currentLongitude;
+    /** 技师最近一次由 App 主动上报的 GCJ-02 纬度。 */
+    private BigDecimal currentLatitude;
+    /** 位置上报时间，用于客户端识别追踪数据的新鲜度。 */
+    private LocalDateTime locationUpdateTime;
     private String delFlag;
 
     /** 技能明细不落在主表，查询档案时由服务层按需填充。 */

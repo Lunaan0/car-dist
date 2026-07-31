@@ -2,12 +2,12 @@ package com.ruoyi.backend.controller.dist.charging;
 
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.ruoyi.backend.entity.domain.DistChargingPileRealtime;
-import com.ruoyi.backend.entity.domain.DistChargingStation;
 import com.ruoyi.backend.entity.dto.ChargingPileAdminSaveDTO;
 import com.ruoyi.backend.entity.dto.ChargingStationAdminPageDTO;
 import com.ruoyi.backend.entity.dto.ChargingStationAdminSaveDTO;
 import com.ruoyi.backend.entity.vo.ChargingStationVo;
 import com.ruoyi.backend.entity.vo.PileItemVo;
+import com.ruoyi.backend.entity.vo.ChargingPileRealtimeVO;
 import com.ruoyi.backend.service.IDistChargingPileRealtimeService;
 import com.ruoyi.backend.service.IDistChargingPileService;
 import com.ruoyi.backend.service.IDistChargingStationService;
@@ -45,7 +45,7 @@ public class DistChargingAdminController {
 
     @PreAuthorize("@ss.hasPermi('dist:charging:query')")
     @GetMapping("/station/{id}")
-    public Result<DistChargingStation> getStationInfo(@PathVariable Long id) {
+    public Result<ChargingStationVo> getStationInfo(@PathVariable Long id) {
         return Result.success(chargingStationService.getAdminInfoById(id));
     }
 
@@ -113,8 +113,8 @@ public class DistChargingAdminController {
      */
     @PreAuthorize("@ss.hasPermi('dist:charging:query')")
     @GetMapping("/pile/{pileId}/realtime")
-    public Result<DistChargingPileRealtime> getPileRealtime(@PathVariable Long pileId) {
-        return Result.success(chargingPileRealtimeService.getRealtimeOrDefault(pileId));
+    public Result<ChargingPileRealtimeVO> getPileRealtime(@PathVariable Long pileId) {
+        return Result.success(chargingPileRealtimeService.getRealtimeView(pileId));
     }
 
     /**

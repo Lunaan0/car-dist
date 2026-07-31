@@ -2,6 +2,7 @@ package com.ruoyi.backend.service;
 
 import com.baomidou.mybatisplus.extension.service.IService;
 import com.ruoyi.backend.entity.domain.DistChargingPileRealtime;
+import com.ruoyi.backend.entity.vo.ChargingPileRealtimeVO;
 
 /**
  * 充电桩实时状态数据服务。
@@ -29,6 +30,9 @@ public interface IDistChargingPileRealtimeService extends IService<DistChargingP
      * @return 实时数据或默认数据，不会返回 null
      */
     DistChargingPileRealtime getRealtimeOrDefault(Long pileId);
+
+    /** @return 管理端允许展示的实时字段，不包含实时表内部主键 */
+    ChargingPileRealtimeVO getRealtimeView(Long pileId);
 
     /**
      * 保存或更新充电桩实时数据。

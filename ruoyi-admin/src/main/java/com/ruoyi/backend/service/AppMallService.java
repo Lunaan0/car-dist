@@ -153,10 +153,13 @@ public class AppMallService {
         order.setCreateTime(new Date());
         accessoryOrderMapper.insert(order);
 
+        // 购物车可能包含多种商品。商品主表必须在结算时一次性读取，既保证价格、状态取自当前数据库，
+        // 又避免购物车条目增多时按条目 selectById 形成 N+1 查询；库存扣减仍在下方逐项原子执行。
+        Map<Long, DistAccessory> accessoriesById = loadCheckoutAccessories(selectedItems);
         BigDecimal totalAmount = BigDecimal.ZERO;
         for (CartItemVo cartItem : selectedItems) {
             // 价格和库存以结算瞬间的商品数据为准，不能信任购物车中可能已过期的展示快照。
-            DistAccessory accessory = accessoryMapper.selectById(cartItem.getProductId());
+            DistAccessory accessory = accessoriesById.get(cartItem.getProductId());
             if (!isOnShelf(accessory) || cartItem.getQuantity() == null || cartItem.getQuantity() < 1) {
                 throw new ServiceException("商品已下架或数量无效，请刷新购物车后重试");
             }
@@ -189,6 +192,29 @@ public class AppMallService {
         // 这样用户不会因误触结算而丢失商品，也不能重复创建同一笔待付款订单。
         cartService.lockForOrder(order.getId(), userId, selectedItems);
         return order;
+    }
+
+    /**
+     * 批量读取本次结算涉及的商品。
+     *
+     * <p>商品 ID 为空或查询不到时不在此处提前抛出，而是让结算循环按原有的“商品已下架或数量无效”
+     * 统一提示处理，保证接口对历史异常购物车数据的行为不变。</p>
+     */
+    private Map<Long, DistAccessory> loadCheckoutAccessories(List<CartItemVo> selectedItems) {
+        List<Long> productIds = selectedItems.stream()
+            .map(CartItemVo::getProductId)
+            .filter(Objects::nonNull)
+            .distinct()
+            .collect(Collectors.toList());
+        if (productIds.isEmpty()) {
+            return Collections.emptyMap();
+        }
+        return accessoryMapper.selectList(new LambdaQueryWrapper<DistAccessory>()
+                .in(DistAccessory::getId, productIds))
+            .stream()
+            .filter(Objects::nonNull)
+            .filter(accessory -> accessory.getId() != null)
+            .collect(Collectors.toMap(DistAccessory::getId, accessory -> accessory, (left, right) -> left));
     }
 
     public MallCartVO cart(Long userId) {

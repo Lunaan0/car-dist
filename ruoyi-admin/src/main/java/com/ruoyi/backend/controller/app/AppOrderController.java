@@ -1,6 +1,5 @@
 package com.ruoyi.backend.controller.app;
 
-import com.ruoyi.backend.entity.domain.CarOrder;
 import com.ruoyi.backend.entity.dto.CreateOrderDTO;
 import com.ruoyi.backend.entity.dto.CarOrderCancelDTO;
 import com.ruoyi.backend.entity.vo.AppOrderRepaymentDetailVO;
@@ -36,7 +35,8 @@ public class AppOrderController {
     @PostMapping("/create")
     public AjaxResult create(@Validated @RequestBody CreateOrderDTO dto) {
         Long distUserId = getRequiredDistUserId();
-        CarOrder order = orderService.createOrder(distUserId, dto);
+        // 创建结果沿用 App 订单详情模型，避免将经办人、部门和结算等后台字段暴露给客户端。
+        OrderDetailVo order = orderService.createOrder(distUserId, dto);
         return AjaxResult.success(order);
     }
 

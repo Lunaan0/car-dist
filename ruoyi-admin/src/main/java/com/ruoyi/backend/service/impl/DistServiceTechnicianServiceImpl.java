@@ -12,12 +12,20 @@ import com.ruoyi.backend.entity.domain.DistServiceTechnicianSkill;
 import com.ruoyi.backend.entity.domain.DistUser;
 import com.ruoyi.backend.entity.dto.ServiceTechnicianApplyDTO;
 import com.ruoyi.backend.entity.dto.ServiceTechnicianAuditDTO;
+import com.ruoyi.backend.entity.dto.TechnicianLocationUpdateDTO;
 import com.ruoyi.backend.entity.dto.ServiceTechnicianSkillApplyDTO;
 import com.ruoyi.backend.entity.vo.ServiceTechnicianSkillOptionVO;
+import com.ruoyi.backend.entity.vo.DistServiceTechnicianManageVO;
+import com.ruoyi.backend.entity.vo.DistServiceTechnicianSkillVO;
+import com.ruoyi.backend.entity.vo.DistServiceTechnicianSkillSummaryVO;
+import com.ruoyi.backend.entity.vo.DistServiceTechnicianDetailVO;
 import com.ruoyi.backend.enums.ServiceTechnicianSkill;
 import com.ruoyi.backend.mapper.DistServiceTechnicianMapper;
 import com.ruoyi.backend.mapper.DistServiceTechnicianSkillMapper;
+import com.ruoyi.backend.mapper.DistRescueOrderMapper;
 import com.ruoyi.backend.service.IDistServiceTechnicianService;
+import com.ruoyi.backend.enums.RescueOrderStatus;
+import com.ruoyi.backend.entity.domain.DistRescueOrder;
 import com.ruoyi.backend.service.IDistUserService;
 import com.ruoyi.common.exception.ServiceException;
 import com.ruoyi.common.utils.PageUtils;
@@ -25,6 +33,7 @@ import com.ruoyi.common.utils.StringUtils;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.beans.BeanUtils;
 
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
@@ -52,10 +61,11 @@ public class DistServiceTechnicianServiceImpl extends ServiceImpl<DistServiceTec
 
     private final IDistUserService distUserService;
     private final DistServiceTechnicianSkillMapper technicianSkillMapper;
+    private final DistRescueOrderMapper distRescueOrderMapper;
 
     @Override
-    public IPage<DistServiceTechnician> listManagePage(Integer pageNum, Integer pageSize,
-                                                       String auditStatus, String keyword) {
+    public IPage<DistServiceTechnicianManageVO> listManagePage(Integer pageNum, Integer pageSize,
+                                                               String auditStatus, String keyword) {
         Page<DistServiceTechnician> page = new Page<>(PageUtils.normalizePageNum(pageNum),
             PageUtils.normalizePageSize(pageSize, 10, 100));
         String normalizedAuditStatus = trimToNull(auditStatus);
@@ -69,12 +79,33 @@ public class DistServiceTechnicianServiceImpl extends ServiceImpl<DistServiceTec
                 .like(DistServiceTechnician::getPhone, normalizedKeyword))
             .orderByDesc(DistServiceTechnician::getId));
         fillSkills(result.getRecords());
-        return result;
+        return result.convert(this::toManageVO);
     }
 
     @Override
-    public DistServiceTechnician getManageDetail(Long id) {
-        return attachSkills(getRequired(id));
+    public DistServiceTechnicianDetailVO getManageDetail(Long id) {
+        DistServiceTechnician technician = attachSkills(getRequired(id));
+        DistServiceTechnicianDetailVO vo = new DistServiceTechnicianDetailVO();
+        BeanUtils.copyProperties(technician, vo, "skills");
+        vo.setSkills(technician.getSkills().stream().map(skill -> {
+            DistServiceTechnicianSkillVO skillVO = new DistServiceTechnicianSkillVO();
+            BeanUtils.copyProperties(skill, skillVO);
+            return skillVO;
+        }).toList());
+        return vo;
+    }
+
+    private DistServiceTechnicianManageVO toManageVO(DistServiceTechnician technician) {
+        DistServiceTechnicianManageVO vo = new DistServiceTechnicianManageVO();
+        BeanUtils.copyProperties(technician, vo, "skills");
+        if (technician.getSkills() != null) {
+            vo.setSkills(technician.getSkills().stream().map(skill -> {
+                DistServiceTechnicianSkillSummaryVO skillVO = new DistServiceTechnicianSkillSummaryVO();
+                BeanUtils.copyProperties(skill, skillVO);
+                return skillVO;
+            }).toList());
+        }
+        return vo;
     }
 
     @Override
@@ -322,6 +353,37 @@ public class DistServiceTechnicianServiceImpl extends ServiceImpl<DistServiceTec
         DistServiceTechnician technician = getMyProfile(userId);
         if (technician == null || !AUDIT_APPROVED.equals(technician.getAuditStatus())) throw new ServiceException("当前账号不是审核通过的服务技师");
         return technician;
+    }
+
+    @Override
+    public void updateCurrentLocation(Long userId, TechnicianLocationUpdateDTO dto) {
+        // 0,0 是设备定位失败或客户端默认值，落库后会把救援路线错误拉到几内亚湾，必须在入口拒绝。
+        if (BigDecimal.ZERO.compareTo(dto.getLongitude()) == 0 && BigDecimal.ZERO.compareTo(dto.getLatitude()) == 0) {
+            throw new ServiceException("定位坐标无效，请确认已开启定位服务后重试");
+        }
+        DistServiceTechnician technician = requireApprovedByUserId(userId);
+        long activeRescueOrderCount = distRescueOrderMapper.selectCount(new LambdaQueryWrapper<DistRescueOrder>()
+            .eq(DistRescueOrder::getTechnicianId, technician.getId())
+            .eq(DistRescueOrder::getDelFlag, "0")
+            .in(DistRescueOrder::getOrderStatus,
+                RescueOrderStatus.ON_THE_WAY.getCode(), RescueOrderStatus.RESCUING.getCode()));
+        if (activeRescueOrderCount == 0) {
+            throw new ServiceException("仅可在处理中的道路救援订单期间上报位置");
+        }
+        LocalDateTime now = LocalDateTime.now();
+        // The App reports every 30 seconds. Reject tighter repeats server-side so a modified client
+        // cannot turn the location endpoint into an unbounded database write path.
+        LocalDateTime earliestAcceptedUpdateTime = now.minusSeconds(20);
+        if (!update(new LambdaUpdateWrapper<DistServiceTechnician>()
+            .eq(DistServiceTechnician::getId, technician.getId())
+            .eq(DistServiceTechnician::getDelFlag, "0")
+            .and(wrapper -> wrapper.isNull(DistServiceTechnician::getLocationUpdateTime)
+                .or().le(DistServiceTechnician::getLocationUpdateTime, earliestAcceptedUpdateTime))
+            .set(DistServiceTechnician::getCurrentLongitude, dto.getLongitude())
+            .set(DistServiceTechnician::getCurrentLatitude, dto.getLatitude())
+            .set(DistServiceTechnician::getLocationUpdateTime, now))) {
+            throw new ServiceException("位置上报过于频繁或技师状态已变更，请稍后重试");
+        }
     }
 
     @Override

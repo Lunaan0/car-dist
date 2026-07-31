@@ -28,6 +28,9 @@ import com.ruoyi.backend.entity.dto.CommissionLevelRateDTO;
 import com.ruoyi.backend.entity.dto.DeliveryRuleConfigDTO;
 import com.ruoyi.backend.entity.vo.FinanceOverviewVO;
 import com.ruoyi.backend.entity.vo.FinanceReconciliationVO;
+import com.ruoyi.backend.entity.vo.FinanceLedgerVO;
+import com.ruoyi.backend.entity.vo.FinanceSettlementVO;
+import com.ruoyi.backend.entity.vo.FinanceWithdrawalVO;
 import com.ruoyi.backend.entity.vo.DistReportOverviewVO;
 import com.ruoyi.backend.enums.DistUserLevel;
 import com.ruoyi.backend.mapper.DistFinanceLedgerMapper;
@@ -56,6 +59,7 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.dao.DuplicateKeyException;
+import org.springframework.beans.BeanUtils;
 
 import java.time.LocalDateTime;
 import java.time.LocalDate;
@@ -66,6 +70,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.LinkedHashMap;
 import java.util.function.Function;
+import java.util.function.Supplier;
 import java.util.stream.Collectors;
 
 /**
@@ -180,7 +185,7 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
     }
 
     @Override
-    public IPage<DistFinanceLedger> listLedger(FinanceLedgerQueryDTO query) {
+    public IPage<FinanceLedgerVO> listLedger(FinanceLedgerQueryDTO query) {
         FinanceLedgerQueryDTO safeQuery = query == null ? new FinanceLedgerQueryDTO() : query;
         Page<DistFinanceLedger> page = new Page<>(PageUtils.normalizePageNum(safeQuery.getPageNum()),
             PageUtils.normalizePageSize(safeQuery.getPageSize(), 20, 200));
@@ -191,7 +196,7 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
         wrapper.ge(safeQuery.getBeginTime() != null, DistFinanceLedger::getOccurredTime, safeQuery.getBeginTime());
         wrapper.le(safeQuery.getEndTime() != null, DistFinanceLedger::getOccurredTime, safeQuery.getEndTime());
         wrapper.orderByDesc(DistFinanceLedger::getOccurredTime).orderByDesc(DistFinanceLedger::getId);
-        return ledgerMapper.selectPage(page, wrapper);
+        return ledgerMapper.selectPage(page, wrapper).convert(item -> copyTo(item, FinanceLedgerVO::new));
     }
 
     @Override
@@ -217,15 +222,25 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
     }
 
     @Override
-    public IPage<DistFinanceSettlement> listSettlement(Integer pageNum, Integer pageSize) {
-        return settlementMapper.selectPage(new Page<>(PageUtils.normalizePageNum(pageNum), PageUtils.normalizePageSize(pageSize, 20, 200)),
+    public IPage<FinanceSettlementVO> listSettlement(Integer pageNum, Integer pageSize) {
+        IPage<DistFinanceSettlement> page = settlementMapper.selectPage(
+            new Page<>(PageUtils.normalizePageNum(pageNum), PageUtils.normalizePageSize(pageSize, 20, 200)),
             new LambdaQueryWrapper<DistFinanceSettlement>().orderByDesc(DistFinanceSettlement::getCreateTime));
+        return page.convert(item -> copyTo(item, FinanceSettlementVO::new));
     }
 
     @Override
-    public IPage<DistFinanceWithdrawal> listWithdrawal(Integer pageNum, Integer pageSize) {
-        return withdrawalMapper.selectPage(new Page<>(PageUtils.normalizePageNum(pageNum), PageUtils.normalizePageSize(pageSize, 20, 200)),
+    public IPage<FinanceWithdrawalVO> listWithdrawal(Integer pageNum, Integer pageSize) {
+        IPage<DistFinanceWithdrawal> page = withdrawalMapper.selectPage(
+            new Page<>(PageUtils.normalizePageNum(pageNum), PageUtils.normalizePageSize(pageSize, 20, 200)),
             new LambdaQueryWrapper<DistFinanceWithdrawal>().orderByDesc(DistFinanceWithdrawal::getCreateTime));
+        return page.convert(item -> copyTo(item, FinanceWithdrawalVO::new));
+    }
+
+    private <T> T copyTo(Object source, Supplier<T> targetFactory) {
+        T target = targetFactory.get();
+        BeanUtils.copyProperties(source, target);
+        return target;
     }
 
     @Override

@@ -126,11 +126,10 @@
         <include refid="commissionIncomeLedgerWhere"/>
     </select>
 
-    <select id="selectCommissionIncomeLedgerPage" resultType="com.ruoyi.backend.entity.domain.DistFinanceLedger">
-        SELECT id, ledger_no, ledger_type, business_type, source_type, source_id, source_no,
-               beneficiary_user_id, beneficiary_name, store_id, amount_cents, ledger_status,
-               occurred_time, available_time, settlement_id, withdrawal_id, snapshot_json,
-               create_by, create_time, update_by, update_time, remark
+    <!-- 佣金页不需要结算、提现、门店、受益人 ID 或规则快照；在 SQL 层按响应白名单投影以降低泄露面。 -->
+    <select id="selectCommissionIncomeLedgerPage" resultType="com.ruoyi.backend.entity.vo.AppFinanceLedgerVO">
+        SELECT id, ledger_no, ledger_type, business_type, source_type, source_no, beneficiary_name,
+               amount_cents, ledger_status, occurred_time, available_time
         FROM dist_finance_ledger
         <include refid="commissionIncomeLedgerWhere"/>
         ORDER BY occurred_time DESC, id DESC

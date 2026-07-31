@@ -1,6 +1,7 @@
 package com.ruoyi.backend.controller.app;
 
 import com.ruoyi.backend.entity.dto.ServiceTechnicianApplyDTO;
+import com.ruoyi.backend.entity.dto.TechnicianLocationUpdateDTO;
 import com.ruoyi.backend.service.IDistServiceTechnicianService;
 import com.ruoyi.backend.service.ServiceTechnicianCertificateService;
 import static com.ruoyi.backend.utils.AppSecurityUtils.getRequiredDistUserId;
@@ -35,6 +36,13 @@ public class AppServiceTechnicianController {
     @Operation(summary = "查询我的技师申请", description = "返回当前账号的审核状态、接单状态和原始资质字段。")
     @GetMapping("/profile")
     public AjaxResult profile() { return AjaxResult.success(technicianService.getMyProfile(getRequiredDistUserId())); }
+
+    @Operation(summary = "上报技师当前位置", description = "审核通过的技师在处理救援订单期间上报 GCJ-02 坐标，供车主查看实时进度和计算预计到达时间。")
+    @PostMapping("/location")
+    public AjaxResult updateLocation(@Valid @RequestBody TechnicianLocationUpdateDTO dto) {
+        technicianService.updateCurrentLocation(getRequiredDistUserId(), dto);
+        return AjaxResult.success();
+    }
 
     @Operation(summary = "查询技师可选技能", description = "返回技师注册页面的标准技能编码、名称和所属服务域，提交申请时必须使用返回的技能编码。")
     @GetMapping("/skill-options")

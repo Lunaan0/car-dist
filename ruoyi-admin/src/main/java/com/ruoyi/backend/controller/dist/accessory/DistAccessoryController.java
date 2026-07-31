@@ -2,6 +2,7 @@ package com.ruoyi.backend.controller.dist.accessory;
 
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.ruoyi.backend.entity.domain.DistAccessory;
+import com.ruoyi.backend.entity.vo.DistAccessoryManageVO;
 import com.ruoyi.backend.entity.dto.DistAccessoryAdminSaveDTO;
 import com.ruoyi.backend.entity.dto.DistAccessoryPageDTO;
 import com.ruoyi.backend.enums.CategoryType;
@@ -37,7 +38,7 @@ public class DistAccessoryController {
 
     @PreAuthorize("@ss.hasPermi('dist:accessory:list')")
     @GetMapping("/list")
-    public Result<IPage<DistAccessory>> list(@RequestParam(defaultValue = "1") Integer pageNum,
+    public Result<IPage<DistAccessoryManageVO>> list(@RequestParam(defaultValue = "1") Integer pageNum,
                                              @RequestParam(defaultValue = "10") Integer pageSize,
                                              @RequestParam(required = false) String accessoryName,
                                              @RequestParam(required = false) Integer categoryType,
@@ -50,7 +51,7 @@ public class DistAccessoryController {
             pageDTO.setCategoryType(CategoryType.getByCode(categoryType));
         }
         pageDTO.setStatus(status);
-        IPage<DistAccessory> result = distAccessoryService.listPage(pageDTO);
+        IPage<DistAccessoryManageVO> result = distAccessoryService.listManagePage(pageDTO);
         return Result.success(result);
     }
 
@@ -77,8 +78,8 @@ public class DistAccessoryController {
 
     @PreAuthorize("@ss.hasPermi('dist:accessory:query')")
     @GetMapping(value = "/{id}")
-    public Result<DistAccessory> getInfo(@PathVariable Long id) {
-        return Result.success(distAccessoryService.getById(id));
+    public Result<DistAccessoryManageVO> getInfo(@PathVariable Long id) {
+        return Result.success(distAccessoryService.getManageInfo(id));
     }
 
     @PreAuthorize("@ss.hasPermi('dist:accessory:add')")

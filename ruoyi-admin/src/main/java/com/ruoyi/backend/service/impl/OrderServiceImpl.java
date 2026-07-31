@@ -79,7 +79,7 @@ public class OrderServiceImpl implements IOrderService
 
     @Override
     @Transactional(rollbackFor = Exception.class)
-    public CarOrder createOrder(Long distUserId, CreateOrderDTO dto)
+    public OrderDetailVo createOrder(Long distUserId, CreateOrderDTO dto)
     {
         if (distUserId == null) {
             throw new ServiceException("当前用户未登录");
@@ -156,7 +156,8 @@ public class OrderServiceImpl implements IOrderService
         // 订单和线索在同一事务中同步，确保业务员看到已下单客户时必然能追溯到真实订单。
         salesLeadService.syncOrderedLead(order, currentUser);
 
-        return order;
+        // 订单和订单快照均在当前事务内刚完成持久化，直接组装白名单响应，避免控制器再次回查实体后再转换。
+        return buildOrderDetailVo(order, info);
     }
 
     private CarVehicle lockAvailableVehicle(CreateOrderDTO dto, Long orderId) {
@@ -607,9 +608,14 @@ public class OrderServiceImpl implements IOrderService
     }
 
     private OrderDetailVo buildOrderDetailVo(CarOrder order) {
-        CarOrderInfo info = carOrderInfoMapper.selectOne(
-            new LambdaQueryWrapper<CarOrderInfo>().eq(CarOrderInfo::getOrderId, order.getId()));
+        CarOrderInfo info = carOrderInfoMapper.selectById(order.getId());
+        return buildOrderDetailVo(order, info);
+    }
 
+    /**
+     * 订单创建完成时可传入同一事务中新建的快照，避免重复查询；其他详情场景仍从数据库加载快照。
+     */
+    private OrderDetailVo buildOrderDetailVo(CarOrder order, CarOrderInfo info) {
         OrderDetailVo vo = new OrderDetailVo();
         BeanUtils.copyProperties(order, vo);
         if (info != null) {

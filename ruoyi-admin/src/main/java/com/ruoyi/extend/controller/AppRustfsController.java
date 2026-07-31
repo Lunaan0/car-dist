@@ -56,6 +56,7 @@ public class AppRustfsController {
     private static final Logger log = LoggerFactory.getLogger(AppRustfsController.class);
     private static final String PUBLIC_OBJECT_PATH = "/app/storage/public/";
     private static final String TECHNICIAN_CERTIFICATE_FOLDER = "technician-certificate";
+    private static final String TECHNICIAN_COMPLETION_FOLDER = "technician-service-completion";
 
     private final ObjectStorageService objectStorageService;
     private final ObjectStorageDirectUploadService directUploadService;
@@ -234,6 +235,12 @@ public class AppRustfsController {
         if (TECHNICIAN_CERTIFICATE_FOLDER.equals(requestedFolder)
                 || requestedFolder.startsWith(TECHNICIAN_CERTIFICATE_FOLDER + "/")) {
             return TECHNICIAN_CERTIFICATE_FOLDER + "/" + userId;
+        }
+        // 完工图片是订单凭证，按上传技师账号分目录保存；完成订单时会用此前缀再次校验，
+        // 因此客户端不能借由公开对象键把其他技师的图片写入当前订单。
+        if (TECHNICIAN_COMPLETION_FOLDER.equals(requestedFolder)
+                || requestedFolder.startsWith(TECHNICIAN_COMPLETION_FOLDER + "/")) {
+            return TECHNICIAN_COMPLETION_FOLDER + "/" + userId;
         }
         return folder;
     }

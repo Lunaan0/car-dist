@@ -1,7 +1,6 @@
 package com.ruoyi.backend.entity.vo;
 
 import com.baomidou.mybatisplus.core.metadata.IPage;
-import com.ruoyi.backend.entity.domain.DistAfterSaleCase;
 import lombok.Data;
 
 /**
@@ -16,5 +15,5 @@ public class SalesmanAfterSaleReminderRaw {
 
     private IPage<SalesmanInsuranceReminderRaw> insurancePolicies;
 
-    private IPage<DistAfterSaleCase> afterSaleCases;
+    private IPage<SalesmanAfterSaleCaseVO> afterSaleCases;
 }

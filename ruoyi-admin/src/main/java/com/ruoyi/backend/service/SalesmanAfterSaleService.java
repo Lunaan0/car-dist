@@ -12,9 +12,14 @@ import com.ruoyi.backend.entity.domain.DistUser;
 import com.ruoyi.backend.entity.dto.SalesmanAfterSaleCaseQueryDTO;
 import com.ruoyi.backend.entity.dto.SalesmanAfterSaleFollowRecordCreateDTO;
 import com.ruoyi.backend.entity.dto.SalesmanAfterSaleReminderQueryDTO;
+import com.ruoyi.backend.entity.vo.AppMaintenanceVO;
 import com.ruoyi.backend.entity.vo.SalesmanAfterSaleCaseDetailRaw;
+import com.ruoyi.backend.entity.vo.SalesmanAfterSaleCaseEventVO;
+import com.ruoyi.backend.entity.vo.SalesmanAfterSaleCaseVO;
 import com.ruoyi.backend.entity.vo.SalesmanAfterSaleCustomerRaw;
 import com.ruoyi.backend.entity.vo.SalesmanAfterSaleReminderRaw;
+import com.ruoyi.backend.entity.vo.SalesmanAfterSaleRescueOrderVO;
+import com.ruoyi.backend.entity.vo.SalesmanCarOrderVO;
 import com.ruoyi.backend.mapper.DistAfterSaleCaseEventMapper;
 import com.ruoyi.backend.mapper.DistMaintenanceOrderMapper;
 import com.ruoyi.backend.mapper.DistOrderMapper;
@@ -51,13 +56,13 @@ public class SalesmanAfterSaleService {
     private final SalesmanStoreAccessService salesmanStoreAccessService;
 
     /** 查询当前业务员成交客户的原始售后案件记录。 */
-    public IPage<DistAfterSaleCase> listCases(Long salesmanId, SalesmanAfterSaleCaseQueryDTO queryDTO) {
+    public IPage<SalesmanAfterSaleCaseVO> listCases(Long salesmanId, SalesmanAfterSaleCaseQueryDTO queryDTO) {
         salesmanStoreAccessService.requireActiveSalesmanStore(salesmanId);
         SalesmanAfterSaleCaseQueryDTO query = queryDTO == null ? new SalesmanAfterSaleCaseQueryDTO() : queryDTO;
         int pageNum = PageUtils.normalizePageNum(query.getPageNum());
         int pageSize = PageUtils.normalizePageSize(query.getPageSize(), 20, 100);
         long total = salesmanAfterSaleMapper.countCasesBySalesman(salesmanId, query);
-        Page<DistAfterSaleCase> page = new Page<>(pageNum, pageSize, total);
+        Page<SalesmanAfterSaleCaseVO> page = new Page<>(pageNum, pageSize, total);
         long offset = (long) (pageNum - 1) * pageSize;
         page.setRecords(offset >= total ? Collections.emptyList()
             : salesmanAfterSaleMapper.selectCasePageBySalesman(salesmanId, query, offset, pageSize));
@@ -71,18 +76,21 @@ public class SalesmanAfterSaleService {
      * 既不猜测来源，也不会将技师端的状态加工成业务员端展示状态。</p>
      */
     public SalesmanAfterSaleCaseDetailRaw getCaseDetail(Long salesmanId, Long caseId) {
+        // 详情接口与列表、提醒接口必须使用同一账号有效性边界，防止已离职或失去门店归属的账号继续读取历史客户数据。
+        salesmanStoreAccessService.requireActiveSalesmanStore(salesmanId);
         DistAfterSaleCase afterSaleCase = requireCaseForSalesman(salesmanId, caseId);
         SalesmanAfterSaleCaseDetailRaw result = new SalesmanAfterSaleCaseDetailRaw();
-        result.setAfterSaleCase(afterSaleCase);
+        result.setAfterSaleCase(toAfterSaleCaseVO(afterSaleCase));
         result.setAfterSaleCaseEvents(afterSaleCaseEventMapper.selectList(
             new LambdaQueryWrapper<DistAfterSaleCaseEvent>()
                 .eq(DistAfterSaleCaseEvent::getCaseId, caseId)
                 .eq(DistAfterSaleCaseEvent::getOperatorUserId, salesmanId)
                 .eq(DistAfterSaleCaseEvent::getEventType, EVENT_TYPE_SALESMAN_FOLLOW)
-                .orderByDesc(DistAfterSaleCaseEvent::getId)));
+                .orderByDesc(DistAfterSaleCaseEvent::getId)).stream()
+            .map(this::toAfterSaleCaseEventVO).toList());
 
         CarOrder carOrder = afterSaleCase.getCarOrderId() == null ? null : carOrderMapper.selectById(afterSaleCase.getCarOrderId());
-        result.setCarOrder(carOrder);
+        result.setCarOrder(toSalesmanCarOrderVO(carOrder));
         Long customerId = carOrder == null ? afterSaleCase.getUserId()
             : (carOrder.getCustomerUserId() == null ? carOrder.getUserId() : carOrder.getCustomerUserId());
         result.setCustomer(toCustomerRaw(customerId == null ? null : distUserService.getById(customerId)));
@@ -90,12 +98,12 @@ public class SalesmanAfterSaleService {
         if ("maintenance".equalsIgnoreCase(afterSaleCase.getSourceOrderType()) && afterSaleCase.getSourceOrderId() != null) {
             DistMaintenanceOrder maintenanceOrder = maintenanceOrderMapper.selectById(afterSaleCase.getSourceOrderId());
             assertFulfillmentOrderCustomer(afterSaleCase, customerId, maintenanceOrder == null ? null : maintenanceOrder.getUserId());
-            result.setMaintenanceOrder(maintenanceOrder);
+            result.setMaintenanceOrder(toMaintenanceOrderVO(maintenanceOrder));
         }
         if ("rescue".equalsIgnoreCase(afterSaleCase.getSourceOrderType()) && afterSaleCase.getSourceOrderId() != null) {
             DistRescueOrder rescueOrder = rescueOrderMapper.selectById(afterSaleCase.getSourceOrderId());
             assertFulfillmentOrderCustomer(afterSaleCase, customerId, rescueOrder == null ? null : rescueOrder.getUserId());
-            result.setRescueOrder(rescueOrder);
+            result.setRescueOrder(toRescueOrderVO(rescueOrder));
         }
         return result;
     }
@@ -189,6 +197,95 @@ public class SalesmanAfterSaleService {
         result.setRealName(customer.getRealName());
         result.setPhone(customer.getPhone());
         result.setAvatar(customer.getAvatar());
+        return result;
+    }
+
+    /**
+     * 将案件实体转换为业务员端白名单响应。详情查询仍需读取实体以校验客户和来源单归属，
+     * 因此在服务边界完成转换，禁止实体随聚合对象直接序列化。
+     */
+    private SalesmanAfterSaleCaseVO toAfterSaleCaseVO(DistAfterSaleCase afterSaleCase) {
+        if (afterSaleCase == null) {
+            return null;
+        }
+        SalesmanAfterSaleCaseVO result = new SalesmanAfterSaleCaseVO();
+        result.setId(afterSaleCase.getId());
+        result.setCaseNo(afterSaleCase.getCaseNo());
+        result.setCaseType(afterSaleCase.getCaseType());
+        result.setSourceOrderType(afterSaleCase.getSourceOrderType());
+        result.setTitle(afterSaleCase.getTitle());
+        result.setContent(afterSaleCase.getContent());
+        result.setPriority(afterSaleCase.getPriority());
+        result.setCaseStatus(afterSaleCase.getCaseStatus());
+        result.setSlaDueTime(afterSaleCase.getSlaDueTime());
+        result.setClosedTime(afterSaleCase.getClosedTime());
+        result.setCreateTime(afterSaleCase.getCreateTime());
+        result.setUpdateTime(afterSaleCase.getUpdateTime());
+        return result;
+    }
+
+    private SalesmanAfterSaleCaseEventVO toAfterSaleCaseEventVO(DistAfterSaleCaseEvent event) {
+        SalesmanAfterSaleCaseEventVO result = new SalesmanAfterSaleCaseEventVO();
+        result.setId(event.getId());
+        result.setEventType(event.getEventType());
+        result.setFollowMethod(event.getFollowMethod());
+        result.setEventContent(event.getEventContent());
+        result.setOperatorName(event.getOperatorName());
+        result.setCreateTime(event.getCreateTime());
+        return result;
+    }
+
+    private SalesmanCarOrderVO toSalesmanCarOrderVO(CarOrder order) {
+        if (order == null) {
+            return null;
+        }
+        return SalesmanCarOrderVO.builder()
+            .id(order.getId())
+            .orderNo(order.getOrderNo())
+            .orderStatus(order.getOrderStatus())
+            .totalAmount(order.getTotalAmount())
+            .createTime(order.getCreateTime())
+            .orderPaidTime(order.getOrderPaidTime())
+            .deliveredTime(order.getDeliveredTime())
+            .paymentType(order.getPaymentType())
+            .build();
+    }
+
+    private AppMaintenanceVO.OrderListItemVO toMaintenanceOrderVO(DistMaintenanceOrder order) {
+        if (order == null) {
+            return null;
+        }
+        return AppMaintenanceVO.OrderListItemVO.builder()
+            .id(order.getId())
+            .orderNo(order.getOrderNo())
+            .appointmentDate(order.getAppointmentDate())
+            .appointmentTime(order.getAppointmentTime())
+            .estimatedDuration(order.getEstimatedDuration())
+            .serviceFee(order.getServiceFee())
+            .totalAmount(order.getTotalAmount())
+            .orderStatus(order.getOrderStatus())
+            .payStatus(order.getPayStatus())
+            .reviewed("1".equals(order.getReviewed()))
+            .build();
+    }
+
+    private SalesmanAfterSaleRescueOrderVO toRescueOrderVO(DistRescueOrder order) {
+        if (order == null) {
+            return null;
+        }
+        SalesmanAfterSaleRescueOrderVO result = new SalesmanAfterSaleRescueOrderVO();
+        result.setId(order.getId());
+        result.setOrderNo(order.getOrderNo());
+        result.setServiceName(order.getServiceName());
+        result.setFaultDesc(order.getFaultDesc());
+        result.setEstimatedArrivalMin(order.getEstimatedArrivalMin());
+        result.setTotalAmount(order.getTotalAmount());
+        result.setOrderStatus(order.getOrderStatus());
+        result.setPayStatus(order.getPayStatus());
+        result.setPayWay(order.getPayWay());
+        result.setPaidTime(order.getPaidTime());
+        result.setCancelReason(order.getCancelReason());
+        result.setFinishTime(order.getFinishTime());
         return result;
     }
 

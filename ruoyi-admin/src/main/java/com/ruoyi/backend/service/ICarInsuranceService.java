@@ -1,9 +1,6 @@
 package com.ruoyi.backend.service;
 
 import com.baomidou.mybatisplus.core.metadata.IPage;
-import com.ruoyi.backend.entity.domain.CarInsuranceCoverageItem;
-import com.ruoyi.backend.entity.domain.CarInsuranceEvent;
-import com.ruoyi.backend.entity.domain.CarInsuranceProduct;
 import com.ruoyi.backend.entity.dto.InsuranceClaimSaveDTO;
 import com.ruoyi.backend.entity.dto.InsuranceCoverageItemSaveDTO;
 import com.ruoyi.backend.entity.dto.InsuranceFollowupSaveDTO;
@@ -12,17 +9,20 @@ import com.ruoyi.backend.entity.dto.InsurancePolicySaveDTO;
 import com.ruoyi.backend.entity.dto.InsuranceProductSaveDTO;
 import com.ruoyi.backend.entity.vo.InsurancePolicyVO;
 import com.ruoyi.backend.entity.vo.InsuranceDashboardVO;
+import com.ruoyi.backend.entity.vo.InsuranceProductVO;
+import com.ruoyi.backend.entity.vo.InsuranceCoverageItemVO;
+import com.ruoyi.backend.entity.vo.InsuranceClaimVO;
 
 /** 保险方案、保单及保单动态的服务接口。 */
 public interface ICarInsuranceService {
 
-    IPage<CarInsuranceProduct> listProducts(Integer pageNum, Integer pageSize, String keyword, String status);
+    IPage<InsuranceProductVO> listProducts(Integer pageNum, Integer pageSize, String keyword, String status);
 
     Long saveProduct(InsuranceProductSaveDTO dto);
 
     void deleteProduct(Long id);
 
-    IPage<CarInsuranceCoverageItem> listCoverageItems(Integer pageNum, Integer pageSize, String keyword, String status);
+    IPage<InsuranceCoverageItemVO> listCoverageItems(Integer pageNum, Integer pageSize, String keyword, String status);
 
     Long saveCoverageItem(InsuranceCoverageItemSaveDTO dto);
 
@@ -42,7 +42,7 @@ public interface ICarInsuranceService {
 
     IPage<InsurancePolicyVO> listRenewalTasks(Integer pageNum, Integer pageSize, Integer days);
 
-    IPage<CarInsuranceEvent> listClaims(Integer pageNum, Integer pageSize, String status);
+    IPage<InsuranceClaimVO> listClaims(Integer pageNum, Integer pageSize, String status);
 
     void addMaterial(InsuranceMaterialSaveDTO dto);
 

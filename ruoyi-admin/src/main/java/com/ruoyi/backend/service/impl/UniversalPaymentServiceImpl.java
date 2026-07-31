@@ -194,7 +194,15 @@ public class UniversalPaymentServiceImpl implements IUniversalPaymentService {
         }
         return target(order.getOrderNo(), cents(order.getTotalAmount()));
     }
-    private Target rescueTarget(Long userId, Long id) { DistRescueOrder order=require(rescueOrderMapper.selectById(id),"救援订单不存在"); assertOwner(userId,order.getUserId()); return target(order.getOrderNo(),cents(order.getTotalAmount())); }
+    private Target rescueTarget(Long userId, Long id) {
+        DistRescueOrder order = require(rescueOrderMapper.selectById(id), "救援订单不存在");
+        assertOwner(userId, order.getUserId());
+        if (!RescueOrderStatus.COMPLETED.getCode().equals(order.getOrderStatus())
+            || !"0".equals(order.getPayStatus())) {
+            throw new ServiceException("仅已完成且未支付的救援订单可以支付");
+        }
+        return target(order.getOrderNo(), cents(order.getTotalAmount()));
+    }
     private Target insuranceTarget(Long userId, Long id) { CarInsurancePolicy policy=require(insurancePolicyMapper.selectById(id),"保单不存在"); CarOrder order=require(carOrderMapper.selectById(policy.getOrderId()),"关联购车订单不存在"); assertCarOwner(userId,order); return target(policy.getPolicyNo()==null?"INS"+policy.getId():policy.getPolicyNo(),value(policy.getPremiumCents())); }
 
     private void markPaid(PaymentBizType type, Long id, LocalDateTime time) {

@@ -5,14 +5,17 @@ import com.baomidou.mybatisplus.extension.service.IService;
 import com.ruoyi.backend.entity.domain.DistServiceTechnician;
 import com.ruoyi.backend.entity.dto.ServiceTechnicianApplyDTO;
 import com.ruoyi.backend.entity.dto.ServiceTechnicianAuditDTO;
+import com.ruoyi.backend.entity.dto.TechnicianLocationUpdateDTO;
 import com.ruoyi.backend.entity.vo.ServiceTechnicianSkillOptionVO;
+import com.ruoyi.backend.entity.vo.DistServiceTechnicianManageVO;
+import com.ruoyi.backend.entity.vo.DistServiceTechnicianDetailVO;
 
 import java.util.Collection;
 import java.util.List;
 
 public interface IDistServiceTechnicianService extends IService<DistServiceTechnician> {
-    IPage<DistServiceTechnician> listManagePage(Integer pageNum, Integer pageSize, String auditStatus, String keyword);
-    DistServiceTechnician getManageDetail(Long id);
+    IPage<DistServiceTechnicianManageVO> listManagePage(Integer pageNum, Integer pageSize, String auditStatus, String keyword);
+    DistServiceTechnicianDetailVO getManageDetail(Long id);
     DistServiceTechnician apply(Long userId, ServiceTechnicianApplyDTO dto);
     DistServiceTechnician getMyProfile(Long userId);
     void audit(ServiceTechnicianAuditDTO dto);
@@ -25,5 +28,6 @@ public interface IDistServiceTechnicianService extends IService<DistServiceTechn
     void requireOrderTypeAssignable(Long technicianId, String orderType);
     boolean hasApprovedSkills(Long technicianId, Collection<String> requiredSkillCodes);
     DistServiceTechnician requireApprovedByUserId(Long userId);
+    void updateCurrentLocation(Long userId, TechnicianLocationUpdateDTO dto);
     List<ServiceTechnicianSkillOptionVO> listSkillOptions();
 }

@@ -71,12 +71,9 @@ public class AppUserController {
     @Operation(summary = "查询当前用户信息", description = "根据 App-Authorization 解析当前用户，并返回用户基础信息。")
     @GetMapping("/info")
     public AjaxResult getInfo() {
-        DistUser user = getCurrentUser();
-        if (user == null) {
-            return AjaxResult.error("用户不存在");
-        }
-        appUserProfileService.normalizeStoredAvatarObjectKey(user);
-        return AjaxResult.success(user);
+        // 个人资料模型已统一完成字段白名单与敏感信息脱敏，App 接口不得直接序列化数据库实体。
+        AppUserProfileVO profile = appUserProfileService.getProfile(getRequiredDistUserId());
+        return AjaxResult.success(profile);
     }
 
     @Operation(summary = "查询当前用户个人档案", description = "返回姓名、身份证等敏感字段的脱敏展示值，以及是否需要完成身份证绑定。")

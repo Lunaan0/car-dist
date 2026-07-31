@@ -5,6 +5,7 @@ import com.ruoyi.common.annotation.Log;
 import com.ruoyi.common.core.domain.Result;
 import com.ruoyi.common.enums.BusinessType;
 import com.ruoyi.backend.entity.domain.DistRescueService;
+import com.ruoyi.backend.entity.vo.DistRescueServiceManageVO;
 import com.ruoyi.backend.service.IDistRescueServiceService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -25,11 +26,11 @@ public class DistRescueServiceController {
      */
     @PreAuthorize("@ss.hasPermi('rescue:service:list')")
     @GetMapping("/list")
-    public Result<IPage<DistRescueService>> list(@RequestParam(defaultValue = "1") Integer pageNum,
+    public Result<IPage<DistRescueServiceManageVO>> list(@RequestParam(defaultValue = "1") Integer pageNum,
                                                   @RequestParam(defaultValue = "10") Integer pageSize,
                                                   @RequestParam(required = false) String serviceName,
                                                   @RequestParam(required = false) String status) {
-        IPage<DistRescueService> result = rescueServiceService.listPage(pageNum, pageSize, serviceName, status);
+        IPage<DistRescueServiceManageVO> result = rescueServiceService.listPage(pageNum, pageSize, serviceName, status);
         return Result.success(result);
     }
 
@@ -38,9 +39,9 @@ public class DistRescueServiceController {
      */
     @PreAuthorize("@ss.hasPermi('rescue:service:list')")
     @GetMapping("/all")
-    public Result<List<DistRescueService>> all(@RequestParam(required = false) String serviceName,
+    public Result<List<DistRescueServiceManageVO>> all(@RequestParam(required = false) String serviceName,
                                                 @RequestParam(required = false) String status) {
-        List<DistRescueService> list = rescueServiceService.listAll(serviceName, status);
+        List<DistRescueServiceManageVO> list = rescueServiceService.listManageAll(serviceName, status);
         return Result.success(list);
     }
 
@@ -49,8 +50,8 @@ public class DistRescueServiceController {
      */
     @PreAuthorize("@ss.hasPermi('rescue:service:query')")
     @GetMapping("/{id}")
-    public Result<DistRescueService> getInfo(@PathVariable Long id) {
-        return Result.success(rescueServiceService.getById(id));
+    public Result<DistRescueServiceManageVO> getInfo(@PathVariable Long id) {
+        return Result.success(rescueServiceService.getManageInfo(id));
     }
 
     /**

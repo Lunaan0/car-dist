@@ -48,6 +48,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.stream.Collectors;
@@ -362,13 +363,15 @@ public class CarOrderLicenseServiceImpl implements ICarOrderLicenseService {
     }
 
     private boolean hasAllRequiredMaterialsApproved(Long licenseId) {
-        for (String type : REQUIRED_MATERIAL_TYPES) {
-            if (materialMapper.selectCount(new LambdaQueryWrapper<CarOrderLicenseMaterial>()
+        // 一次读取全部必需资料并按类型汇总，避免必需资料类型增加时产生 N 次数据库查询。
+        Map<String, Long> approvedCountByType = materialMapper.selectList(new LambdaQueryWrapper<CarOrderLicenseMaterial>()
                 .eq(CarOrderLicenseMaterial::getLicenseId, licenseId)
-                .eq(CarOrderLicenseMaterial::getMaterialType, type)
-                .eq(CarOrderLicenseMaterial::getReviewStatus, REVIEW_APPROVED)) == 0) return false;
-        }
-        return true;
+                .in(CarOrderLicenseMaterial::getMaterialType, REQUIRED_MATERIAL_TYPES)
+                .eq(CarOrderLicenseMaterial::getReviewStatus, REVIEW_APPROVED))
+            .stream()
+            .collect(Collectors.groupingBy(CarOrderLicenseMaterial::getMaterialType, Collectors.counting()));
+        return REQUIRED_MATERIAL_TYPES.stream()
+            .allMatch(type -> approvedCountByType.getOrDefault(type, 0L) > 0);
     }
 
     private void updateLicense(CarOrderLicense license, String expectedStatus) {

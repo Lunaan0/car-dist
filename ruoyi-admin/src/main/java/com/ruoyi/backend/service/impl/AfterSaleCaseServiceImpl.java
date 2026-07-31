@@ -86,7 +86,11 @@ public class AfterSaleCaseServiceImpl implements IAfterSaleCaseService {
         applyAfterSaleScope(wrapper);
         IPage<DistAfterSaleCase> page = caseMapper.selectPage(new Page<>(pageNum, pageSize), wrapper);
         Page<AfterSaleCaseVO> result = new Page<>(page.getCurrent(), page.getSize(), page.getTotal());
-        result.setRecords(page.getRecords().stream().map(item -> toVo(item, false)).collect(Collectors.toList()));
+        // 客户名称是列表展示字段。按本页案件的客户编号批量查询，避免分页记录逐条读取 dist_user。
+        Map<Long, DistUser> customersById = listCaseCustomers(page.getRecords());
+        result.setRecords(page.getRecords().stream()
+            .map(item -> toVo(item, false, customersById.get(item.getUserId())))
+            .collect(Collectors.toList()));
         return result;
     }
 
@@ -423,6 +427,52 @@ public class AfterSaleCaseServiceImpl implements IAfterSaleCaseService {
         return sysUserMapper.selectUserList(query).stream().map(SysUser::getUserId).collect(Collectors.toList());
     }
     private void appendEvent(Long caseId, String eventType, String fromStatus, String toStatus, String content) { DistAfterSaleCaseEvent event = new DistAfterSaleCaseEvent(); event.setCaseId(caseId); event.setEventType(eventType); event.setFromStatus(fromStatus); event.setToStatus(toStatus); event.setEventContent(content); event.setOperatorName(SecurityUtils.getUsername()); event.setCreateBy(SecurityUtils.getUsername()); eventMapper.insert(event); }
-    private AfterSaleCaseVO toVo(DistAfterSaleCase source, boolean details) { AfterSaleCaseVO target = new AfterSaleCaseVO(); BeanUtils.copyProperties(source, target); DistUser user = source.getUserId() == null ? null : userMapper.selectById(source.getUserId()); target.setCustomerName(user == null ? null : (StringUtils.hasText(user.getRealName()) ? user.getRealName() : user.getUsername())); if (details) target.setEvents(eventMapper.selectList(new LambdaQueryWrapper<DistAfterSaleCaseEvent>().eq(DistAfterSaleCaseEvent::getCaseId, source.getId()).orderByDesc(DistAfterSaleCaseEvent::getId)).stream().map(item -> { AfterSaleCaseEventVO vo = new AfterSaleCaseEventVO(); BeanUtils.copyProperties(item, vo); return vo; }).collect(Collectors.toList())); return target; }
+
+    /**
+     * 批量查询售后案件列表对应的客户。
+     *
+     * <p>客户不存在时返回空映射，由转换逻辑按原有口径输出空客户名称；这里不提前报错，
+     * 避免历史案件因关联用户已清理而无法继续查看。</p>
+     */
+    private Map<Long, DistUser> listCaseCustomers(List<DistAfterSaleCase> cases) {
+        Set<Long> customerIds = cases.stream()
+            .map(DistAfterSaleCase::getUserId)
+            .filter(java.util.Objects::nonNull)
+            .collect(Collectors.toSet());
+        if (customerIds.isEmpty()) {
+            return Collections.emptyMap();
+        }
+        return userMapper.selectList(new LambdaQueryWrapper<DistUser>().in(DistUser::getId, customerIds))
+            .stream()
+            .filter(item -> item.getId() != null)
+            .collect(Collectors.toMap(DistUser::getId, item -> item, (left, right) -> left));
+    }
+
+    private AfterSaleCaseVO toVo(DistAfterSaleCase source, boolean details) {
+        DistUser customer = source.getUserId() == null ? null : userMapper.selectById(source.getUserId());
+        return toVo(source, details, customer);
+    }
+
+    private AfterSaleCaseVO toVo(DistAfterSaleCase source, boolean details, DistUser customer) {
+        AfterSaleCaseVO target = new AfterSaleCaseVO();
+        BeanUtils.copyProperties(source, target);
+        target.setCustomerName(customer == null ? null
+            : (StringUtils.hasText(customer.getRealName()) ? customer.getRealName() : customer.getUsername()));
+        if (details) {
+            target.setEvents(eventMapper.selectList(new LambdaQueryWrapper<DistAfterSaleCaseEvent>()
+                    .eq(DistAfterSaleCaseEvent::getCaseId, source.getId())
+                    .orderByDesc(DistAfterSaleCaseEvent::getId))
+                .stream()
+                .map(this::toEventVo)
+                .collect(Collectors.toList()));
+        }
+        return target;
+    }
+
+    private AfterSaleCaseEventVO toEventVo(DistAfterSaleCaseEvent source) {
+        AfterSaleCaseEventVO target = new AfterSaleCaseEventVO();
+        BeanUtils.copyProperties(source, target);
+        return target;
+    }
     private String generateCaseNo() { return "AS" + LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMddHHmmssSSS")) + UUID.randomUUID().toString().replace("-", "").substring(0, 8).toUpperCase(); }
 }

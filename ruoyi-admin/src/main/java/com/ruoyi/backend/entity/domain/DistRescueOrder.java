@@ -129,6 +129,12 @@ public class DistRescueOrder extends BaseEntity {
 
     private LocalDateTime finishTime;
 
+    /** 技师完成服务时提交的现场图片对象键 JSON 数组；未上传时为空。 */
+    private String completionImages;
+
+    /** 技师完成服务时填写的补充说明；未填写时为空。 */
+    private String completionRemark;
+
     /**
      * 是否已评价：0否，1是。
      */

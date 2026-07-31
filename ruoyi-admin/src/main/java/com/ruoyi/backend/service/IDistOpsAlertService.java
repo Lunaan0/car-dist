@@ -1,11 +1,11 @@
 package com.ruoyi.backend.service;
 
 import com.baomidou.mybatisplus.core.metadata.IPage;
-import com.ruoyi.backend.entity.domain.DistOpsWarningRecord;
 import com.ruoyi.backend.entity.dto.DistOpsTracePageDTO;
 import com.ruoyi.backend.entity.dto.DistOpsWarningPageDTO;
 import com.ruoyi.backend.entity.vo.DistOpsTraceVO;
 import com.ruoyi.backend.entity.vo.DistOpsWarningSummaryVO;
+import com.ruoyi.backend.entity.vo.DistOpsWarningVO;
 
 /**
  * 运营预警与处理轨迹查询服务。
@@ -19,7 +19,7 @@ public interface IDistOpsAlertService {
     DistOpsWarningSummaryVO getWarningSummary();
 
     /** @param query 预警类型、状态及分页条件 @return 预警记录分页数据 */
-    IPage<DistOpsWarningRecord> listWarningPage(DistOpsWarningPageDTO query);
+    IPage<DistOpsWarningVO> listWarningPage(DistOpsWarningPageDTO query);
 
     /** @param query 预警处理轨迹筛选与分页条件 @return 处理轨迹分页数据 */
     IPage<DistOpsTraceVO> listTracePage(DistOpsTracePageDTO query);

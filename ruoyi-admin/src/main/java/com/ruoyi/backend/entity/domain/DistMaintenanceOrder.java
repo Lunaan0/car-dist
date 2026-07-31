@@ -106,6 +106,12 @@ public class DistMaintenanceOrder extends BaseEntity {
     /** Actual completion time, used for technician history ordering. */
     private LocalDateTime finishTime;
 
+    /** 技师完成服务时提交的现场图片对象键 JSON 数组；未上传时为空。 */
+    private String completionImages;
+
+    /** 技师完成服务时填写的补充说明；未填写时为空。 */
+    private String completionRemark;
+
     /**
      * 0未支付 1已支付
      */

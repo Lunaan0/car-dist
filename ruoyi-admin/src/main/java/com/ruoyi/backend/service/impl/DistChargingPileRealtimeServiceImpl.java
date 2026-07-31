@@ -3,12 +3,14 @@ package com.ruoyi.backend.service.impl;
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
 import com.ruoyi.backend.entity.domain.DistChargingPile;
 import com.ruoyi.backend.entity.domain.DistChargingPileRealtime;
+import com.ruoyi.backend.entity.vo.ChargingPileRealtimeVO;
 import com.ruoyi.backend.mapper.DistChargingPileMapper;
 import com.ruoyi.backend.mapper.DistChargingPileRealtimeMapper;
 import com.ruoyi.backend.service.IDistChargingPileRealtimeService;
 import com.ruoyi.common.exception.ServiceException;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
+import org.springframework.beans.BeanUtils;
 
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
@@ -52,6 +54,13 @@ public class DistChargingPileRealtimeServiceImpl
             throw new ServiceException("充电桩不存在");
         }
         return buildDefaultRealtime(pile);
+    }
+
+    @Override
+    public ChargingPileRealtimeVO getRealtimeView(Long pileId) {
+        ChargingPileRealtimeVO vo = new ChargingPileRealtimeVO();
+        BeanUtils.copyProperties(getRealtimeOrDefault(pileId), vo);
+        return vo;
     }
 
     /**

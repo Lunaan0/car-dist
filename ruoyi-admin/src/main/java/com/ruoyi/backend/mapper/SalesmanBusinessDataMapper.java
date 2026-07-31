@@ -2,7 +2,7 @@ package com.ruoyi.backend.mapper;
 
 import com.ruoyi.backend.entity.vo.SalesmanBusinessDataVO;
 import com.ruoyi.backend.entity.vo.SalesmanCommissionIncomeSummaryVO;
-import com.ruoyi.backend.entity.domain.DistFinanceLedger;
+import com.ruoyi.backend.entity.vo.AppFinanceLedgerVO;
 import org.apache.ibatis.annotations.Param;
 
 import java.time.LocalDateTime;
@@ -36,7 +36,7 @@ public interface SalesmanBusinessDataMapper {
     long countCommissionIncomeLedgers(@Param("salesmanId") Long salesmanId,
                                       @Param("ledgerStatus") String ledgerStatus);
 
-    List<DistFinanceLedger> selectCommissionIncomeLedgerPage(@Param("salesmanId") Long salesmanId,
+    List<AppFinanceLedgerVO> selectCommissionIncomeLedgerPage(@Param("salesmanId") Long salesmanId,
                                                                @Param("ledgerStatus") String ledgerStatus,
                                                                @Param("offset") long offset,
                                                                @Param("pageSize") long pageSize);

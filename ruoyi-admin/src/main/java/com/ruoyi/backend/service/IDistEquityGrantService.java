@@ -10,6 +10,7 @@ import com.ruoyi.backend.entity.dto.DistEquityTargetPageDTO;
 import com.ruoyi.backend.entity.vo.DistEquityGrantExportVO;
 import com.ruoyi.backend.entity.vo.DistEquitySummaryVO;
 import com.ruoyi.backend.entity.vo.DistEquityTargetVO;
+import com.ruoyi.backend.entity.vo.DistEquityGrantVO;
 
 import java.util.List;
 
@@ -27,7 +28,7 @@ public interface IDistEquityGrantService extends IService<DistEquityGrant> {
      * @param query 筛选与分页条件
      * @return 发放记录分页数据
      */
-    IPage<DistEquityGrant> listPage(DistEquityGrantPageDTO query);
+    IPage<DistEquityGrantVO> listPage(DistEquityGrantPageDTO query);
 
     /**
      * 查询完整发放记录集合，用于导出等非分页场景；筛选口径与分页查询一致。
@@ -46,7 +47,7 @@ public interface IDistEquityGrantService extends IService<DistEquityGrant> {
      * @param id 发放记录主键
      * @return 发放记录；不存在时抛出业务异常
      */
-    DistEquityGrant getGrantInfo(Long id);
+    DistEquityGrantVO getGrantInfo(Long id);
 
     /**
      * 汇总全网发放规模、受赠主体数和状态分布。

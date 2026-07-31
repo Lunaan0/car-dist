@@ -55,7 +55,15 @@ public interface IDistMaintenanceOrderService extends IService<DistMaintenanceOr
     /**
      * 仅承接该订单的技师可将服务中的维保订单确认为已完成。
      */
-    void completeByTechnician(Long orderId, Long technicianId);
+    /**
+     * 仅承接该订单的技师可确认完成，并可附带非必填的完工图片和备注。
+     */
+    void completeByTechnician(Long orderId, Long technicianId, String completionImages, String completionRemark);
+
+    /** 保留内部旧调用的无凭证完成方式，避免非 App 入口的既有流程受影响。 */
+    default void completeByTechnician(Long orderId, Long technicianId) {
+        completeByTechnician(orderId, technicianId, null, null);
+    }
 
     void completeFromAfterSale(Long orderId);
 

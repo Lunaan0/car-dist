@@ -1,7 +1,9 @@
 package com.ruoyi.backend.controller.dist;
 
 import com.baomidou.mybatisplus.core.metadata.IPage;
-import com.ruoyi.backend.entity.domain.DistServiceTechnician;
+import com.ruoyi.backend.entity.vo.DistServiceTechnicianManageVO;
+import com.ruoyi.backend.entity.vo.DistServiceTechnicianDetailVO;
+import com.ruoyi.backend.entity.vo.ServiceTechnicianCandidateVO;
 import com.ruoyi.backend.entity.dto.ServiceTechnicianAuditDTO;
 import com.ruoyi.backend.entity.dto.ServiceTechnicianAssignDTO;
 import com.ruoyi.backend.entity.dto.ServiceTechnicianProfileUpdateDTO;
@@ -34,7 +36,7 @@ public class DistServiceTechnicianController {
 
     @PreAuthorize("@ss.hasPermi('dist:service-technician:list')")
     @GetMapping("/list")
-    public Result<IPage<DistServiceTechnician>> list(@RequestParam(defaultValue = "1") Integer pageNum,
+    public Result<IPage<DistServiceTechnicianManageVO>> list(@RequestParam(defaultValue = "1") Integer pageNum,
                                                        @RequestParam(defaultValue = "10") Integer pageSize,
                                                        @RequestParam(required = false) String auditStatus,
                                                        @RequestParam(required = false) String keyword) {
@@ -43,7 +45,7 @@ public class DistServiceTechnicianController {
 
     @PreAuthorize("@ss.hasPermi('dist:service-technician:list')")
     @GetMapping("/{id}")
-    public Result<DistServiceTechnician> detail(@PathVariable Long id) {
+    public Result<DistServiceTechnicianDetailVO> detail(@PathVariable Long id) {
         return Result.success(technicianService.getManageDetail(id));
     }
 
@@ -77,7 +79,7 @@ public class DistServiceTechnicianController {
 
     @PreAuthorize("@ss.hasPermi('dist:service-technician:dispatch')")
     @GetMapping("/candidates")
-    public Result<java.util.List<DistServiceTechnician>> candidates(@RequestParam String orderType,
+    public Result<java.util.List<ServiceTechnicianCandidateVO>> candidates(@RequestParam String orderType,
                                                                       @RequestParam(required = false) Long orderId) {
         return Result.success(orderId == null ? dispatchService.listCandidates(orderType)
             : dispatchService.listCandidates(orderType, orderId));

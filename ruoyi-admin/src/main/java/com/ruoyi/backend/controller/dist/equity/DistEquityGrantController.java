@@ -1,7 +1,6 @@
 package com.ruoyi.backend.controller.dist.equity;
 
 import com.baomidou.mybatisplus.core.metadata.IPage;
-import com.ruoyi.backend.entity.domain.DistEquityGrant;
 import com.ruoyi.backend.entity.dto.DistEquityGrantPageDTO;
 import com.ruoyi.backend.entity.dto.DistEquityGrantSaveDTO;
 import com.ruoyi.backend.entity.dto.DistEquityGrantRevokeDTO;
@@ -9,6 +8,7 @@ import com.ruoyi.backend.entity.dto.DistEquityTargetPageDTO;
 import com.ruoyi.backend.entity.vo.DistEquityGrantExportVO;
 import com.ruoyi.backend.entity.vo.DistEquitySummaryVO;
 import com.ruoyi.backend.entity.vo.DistEquityTargetVO;
+import com.ruoyi.backend.entity.vo.DistEquityGrantVO;
 import com.ruoyi.backend.service.IDistEquityGrantService;
 import com.ruoyi.common.annotation.Log;
 import com.ruoyi.common.core.domain.Result;
@@ -37,7 +37,7 @@ public class DistEquityGrantController {
 
     @PreAuthorize("@ss.hasPermi('dist:equity:list')")
     @PostMapping("/list")
-    public Result<IPage<DistEquityGrant>> list(@RequestBody(required = false) DistEquityGrantPageDTO query) {
+    public Result<IPage<DistEquityGrantVO>> list(@RequestBody(required = false) DistEquityGrantPageDTO query) {
         return Result.success(distEquityGrantService.listPage(query == null ? new DistEquityGrantPageDTO() : query));
     }
 
@@ -55,7 +55,7 @@ public class DistEquityGrantController {
 
     @PreAuthorize("@ss.hasPermi('dist:equity:query')")
     @GetMapping("/{id}")
-    public Result<DistEquityGrant> getInfo(@PathVariable Long id) {
+    public Result<DistEquityGrantVO> getInfo(@PathVariable Long id) {
         return Result.success(distEquityGrantService.getGrantInfo(id));
     }
 

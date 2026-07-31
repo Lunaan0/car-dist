@@ -1,0 +1,31 @@
+package com.ruoyi.backend.entity.vo;
+
+import lombok.Data;
+
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.util.Date;
+
+/** 财务结算单管理视图。 */
+@Data
+public class FinanceSettlementVO {
+
+    private Long id;
+    private String settlementNo;
+    private Long beneficiaryUserId;
+    private String beneficiaryName;
+    private String ledgerType;
+    private Long totalAmountCents;
+    private Integer ledgerCount;
+    private String settlementStatus;
+    private LocalDate periodStart;
+    private LocalDate periodEnd;
+    private String confirmedBy;
+    private LocalDateTime confirmedTime;
+    private String paidBy;
+    private LocalDateTime paidTime;
+    private String paymentVoucherNo;
+    private String paymentChannel;
+    private String remark;
+    private Date createTime;
+}

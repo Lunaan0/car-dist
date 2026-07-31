@@ -1,7 +1,6 @@
 package com.ruoyi.backend.controller.dist;
 
 import com.baomidou.mybatisplus.core.metadata.IPage;
-import com.ruoyi.backend.entity.domain.DistUser;
 import com.ruoyi.backend.entity.dto.DistUserChangeLogQueryDTO;
 import com.ruoyi.backend.entity.dto.DistUserEmployeeUpdateDTO;
 import com.ruoyi.backend.entity.dto.DistUserManageQueryDTO;
@@ -78,7 +77,7 @@ public class DistUserController {
 
     @PreAuthorize("@ss.hasPermi('dist:user:query')")
     @GetMapping("/{id}")
-    public Result<DistUser> getInfo(@PathVariable Long id) {
+    public Result<DistUserManageVO> getInfo(@PathVariable Long id) {
         return Result.success(distUserService.getManageInfo(id));
     }
 

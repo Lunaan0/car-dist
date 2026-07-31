@@ -134,6 +134,7 @@ public class OcppMessageService {
             ObjectNode response = switch (call.action()) {
                 case "BootNotification" -> handleBootNotification(chargePointId);
                 case "Heartbeat" -> handleHeartbeat(chargePointId);
+                case "Authorize" -> handleAuthorize(chargePointId, call.payload());
                 case "StatusNotification" -> handleStatusNotification(chargePointId, call.payload());
                 case "MeterValues" -> handleMeterValues(chargePointId, call.payload());
                 case "StartTransaction" -> handleStartTransaction(chargePointId, call.payload());
@@ -169,6 +170,21 @@ public class OcppMessageService {
         touchRealtime(requirePile(chargePointId).getId());
         ObjectNode response = codec.objectNode();
         response.put("currentTime", Instant.now().toString());
+        return response;
+    }
+
+    /**
+     * 当前业务订单不保存物理刷卡标签，不能仅凭 idTag 决定是否允许交易。
+     * 因此先校验桩端报文完整性，再以该桩是否存在充电中的业务订单作为授权依据；
+     * StartTransaction 会继续校验订单归属并复用订单主键作为 transactionId。
+     */
+    private ObjectNode handleAuthorize(String chargePointId, JsonNode payload) {
+        DistChargingPile pile = requirePile(chargePointId);
+        requiredText(payload, "idTag");
+
+        ObjectNode response = codec.objectNode();
+        response.putObject("idTagInfo")
+            .put("status", findChargingOrder(pile.getId()) == null ? "Invalid" : "Accepted");
         return response;
     }
 

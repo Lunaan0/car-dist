@@ -5,6 +5,7 @@ import com.baomidou.mybatisplus.extension.service.IService;
 import com.ruoyi.backend.entity.domain.DistAccessory;
 import com.ruoyi.backend.entity.dto.DistAccessoryAdminSaveDTO;
 import com.ruoyi.backend.entity.dto.DistAccessoryPageDTO;
+import com.ruoyi.backend.entity.vo.DistAccessoryManageVO;
 
 import java.util.List;
 
@@ -18,6 +19,11 @@ public interface IDistAccessoryService extends IService<DistAccessory> {
 
     /** @param pageDTO 管理端查询和分页条件 @return 配件目录分页数据 */
     IPage<DistAccessory> listPage(DistAccessoryPageDTO pageDTO);
+
+    /** @return 后台白名单字段组成的配件分页数据 */
+    IPage<DistAccessoryManageVO> listManagePage(DistAccessoryPageDTO pageDTO);
+
+    DistAccessoryManageVO getManageInfo(Long id);
 
     /**
      * 按管理端查询条件获取配件导出数据，筛选与列表页保持一致。

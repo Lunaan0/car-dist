@@ -71,7 +71,14 @@ public interface IDistRescueOrderService extends IService<DistRescueOrder> {
 
     void startByTechnician(Long orderId, Long technicianId, Long operatorId, String operatorName);
 
-    void completeByTechnician(Long orderId, Long technicianId, Long operatorId, String operatorName);
+    /** 技师确认道路救援完成时，可同时保存非必填的完工图片和备注。 */
+    void completeByTechnician(Long orderId, Long technicianId, Long operatorId, String operatorName,
+                              String completionImages, String completionRemark);
+
+    /** 保留内部旧调用的无凭证完成方式，避免非 App 入口的既有流程受影响。 */
+    default void completeByTechnician(Long orderId, Long technicianId, Long operatorId, String operatorName) {
+        completeByTechnician(orderId, technicianId, operatorId, operatorName, null, null);
+    }
 
     void completeFromAfterSale(Long orderId, String operatorName);
 

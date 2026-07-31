@@ -79,6 +79,12 @@ public class DistAccessoryOrder extends BaseEntity {
     /** 订单实际完成时间。 */
     private LocalDateTime completedAt;
 
+    /** 技师完成配送或安装时提交的现场图片对象键 JSON 数组；未上传时为空。 */
+    private String completionImages;
+
+    /** 技师完成配送或安装时填写的补充说明；未填写时为空。 */
+    private String completionRemark;
+
     /** 配送方式，如"快递配送"、"门店自提"。 */
     private String deliveryMethod;
 

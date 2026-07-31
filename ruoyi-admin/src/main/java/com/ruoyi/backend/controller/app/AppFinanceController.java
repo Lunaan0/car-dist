@@ -1,7 +1,8 @@
-package com.ruoyi.backend.controller.app.finance;
+package com.ruoyi.backend.controller.app;
 
 import com.ruoyi.backend.entity.domain.DistFinanceLedger;
 import com.ruoyi.backend.entity.dto.AppFinanceDetailQueryDTO;
+import com.ruoyi.backend.entity.vo.AppFinanceLedgerVO;
 import com.ruoyi.backend.service.AppFinanceService;
 import com.ruoyi.common.annotation.Log;
 import com.ruoyi.common.core.domain.AjaxResult;
@@ -39,28 +40,28 @@ public class AppFinanceController {
     @Operation(summary = "查询财务原始台账", description = "返回当前门店全部未冲正的原始财务台账记录，不做汇总和展示层加工。")
     @GetMapping("/core")
     public AjaxResult core() {
-        List<DistFinanceLedger> ledgers = appFinanceService.getCore(getRequiredDistUserId());
+        List<AppFinanceLedgerVO> ledgers = appFinanceService.getCore(getRequiredDistUserId());
         return AjaxResult.success(ledgers);
     }
 
     @Operation(summary = "查询本月原始台账", description = "返回当前门店本自然月内的原始财务台账记录，按发生时间升序排列，不做趋势聚合。")
     @GetMapping("/trend")
     public AjaxResult trend() {
-        List<DistFinanceLedger> ledgers = appFinanceService.getTrend(getRequiredDistUserId());
+        List<AppFinanceLedgerVO> ledgers = appFinanceService.getTrend(getRequiredDistUserId());
         return AjaxResult.success(ledgers);
     }
 
     @Operation(summary = "查询近七天原始台账", description = "返回当前门店最近七天的原始财务台账记录，按发生时间倒序排列，不做日期分组。")
     @GetMapping("/recent-income")
     public AjaxResult recentIncome() {
-        List<DistFinanceLedger> ledgers = appFinanceService.getRecentIncome(getRequiredDistUserId());
+        List<AppFinanceLedgerVO> ledgers = appFinanceService.getRecentIncome(getRequiredDistUserId());
         return AjaxResult.success(ledgers);
     }
 
     @Operation(summary = "查询收益明细原始台账", description = "按前端筛选条件返回原始财务台账记录，只做查询条件过滤，不做字段改写或展示口径加工。")
     @GetMapping("/detail")
     public AjaxResult detail(@Valid AppFinanceDetailQueryDTO queryDTO) {
-        List<DistFinanceLedger> ledgers = appFinanceService.getDetail(getRequiredDistUserId(), queryDTO);
+        List<AppFinanceLedgerVO> ledgers = appFinanceService.getDetail(getRequiredDistUserId(), queryDTO);
         return AjaxResult.success(ledgers);
     }
 

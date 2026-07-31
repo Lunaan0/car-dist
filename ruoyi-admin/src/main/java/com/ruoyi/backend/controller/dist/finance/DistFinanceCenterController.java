@@ -1,9 +1,6 @@
 package com.ruoyi.backend.controller.dist.finance;
 
 import com.baomidou.mybatisplus.core.metadata.IPage;
-import com.ruoyi.backend.entity.domain.DistFinanceLedger;
-import com.ruoyi.backend.entity.domain.DistFinanceSettlement;
-import com.ruoyi.backend.entity.domain.DistFinanceWithdrawal;
 import com.ruoyi.backend.entity.dto.FinanceLedgerQueryDTO;
 import com.ruoyi.backend.entity.dto.FinanceLedgerReverseDTO;
 import com.ruoyi.backend.entity.dto.FinanceAuditDTO;
@@ -11,6 +8,9 @@ import com.ruoyi.backend.entity.dto.FinanceSettlementCreateDTO;
 import com.ruoyi.backend.entity.dto.FinanceWithdrawalCreateDTO;
 import com.ruoyi.backend.entity.vo.FinanceOverviewVO;
 import com.ruoyi.backend.entity.vo.FinanceReconciliationVO;
+import com.ruoyi.backend.entity.vo.FinanceLedgerVO;
+import com.ruoyi.backend.entity.vo.FinanceSettlementVO;
+import com.ruoyi.backend.entity.vo.FinanceWithdrawalVO;
 import com.ruoyi.backend.service.IDistFinanceCenterService;
 import com.ruoyi.common.annotation.Log;
 import com.ruoyi.common.core.domain.Result;
@@ -53,7 +53,7 @@ public class DistFinanceCenterController {
 
     @PreAuthorize("@ss.hasPermi('dist:finance:ledger:list')")
     @PostMapping("/ledger/list")
-    public Result<IPage<DistFinanceLedger>> listLedger(@RequestBody(required = false) FinanceLedgerQueryDTO query) {
+    public Result<IPage<FinanceLedgerVO>> listLedger(@RequestBody(required = false) FinanceLedgerQueryDTO query) {
         return Result.success(financeCenterService.listLedger(query));
     }
 
@@ -67,7 +67,7 @@ public class DistFinanceCenterController {
 
     @PreAuthorize("@ss.hasPermi('dist:finance:settlement:list')")
     @GetMapping("/settlement/list")
-    public Result<IPage<DistFinanceSettlement>> listSettlement(@RequestParam(required = false) Integer pageNum,
+    public Result<IPage<FinanceSettlementVO>> listSettlement(@RequestParam(required = false) Integer pageNum,
                                                                  @RequestParam(required = false) Integer pageSize) {
         return Result.success(financeCenterService.listSettlement(pageNum, pageSize));
     }
@@ -89,7 +89,7 @@ public class DistFinanceCenterController {
 
     @PreAuthorize("@ss.hasPermi('dist:finance:withdrawal:list')")
     @GetMapping("/withdrawal/list")
-    public Result<IPage<DistFinanceWithdrawal>> listWithdrawal(@RequestParam(required = false) Integer pageNum,
+    public Result<IPage<FinanceWithdrawalVO>> listWithdrawal(@RequestParam(required = false) Integer pageNum,
                                                                  @RequestParam(required = false) Integer pageSize) {
         return Result.success(financeCenterService.listWithdrawal(pageNum, pageSize));
     }

@@ -8,6 +8,7 @@ import com.ruoyi.backend.entity.dto.DistMaterialOfflineDTO;
 import com.ruoyi.backend.entity.dto.DistMaterialPageDTO;
 import com.ruoyi.backend.entity.dto.DistMaterialPublishDTO;
 import com.ruoyi.backend.entity.vo.DistMaterialFormOptionsVO;
+import com.ruoyi.backend.entity.vo.DistMaterialManageVO;
 import com.ruoyi.backend.service.IDistMaterialService;
 import com.ruoyi.extend.entity.vo.ObjectStorageUploadVo;
 import com.ruoyi.extend.enums.ObjectStorageAccessPolicy;
@@ -50,7 +51,7 @@ public class DistMaterialController {
 
     @PreAuthorize("@ss.hasPermi('dist:material:list')")
     @GetMapping("/list")
-    public Result<IPage<DistMaterial>> list(@RequestParam(defaultValue = "1") Integer pageNum,
+    public Result<IPage<DistMaterialManageVO>> list(@RequestParam(defaultValue = "1") Integer pageNum,
                                             @RequestParam(defaultValue = "10") Integer pageSize,
                                             @RequestParam(required = false) String title,
                                             @RequestParam(required = false) String materialType,
@@ -102,8 +103,8 @@ public class DistMaterialController {
 
     @PreAuthorize("@ss.hasPermi('dist:material:query')")
     @GetMapping("/{id}")
-    public Result<DistMaterial> getInfo(@PathVariable Long id) {
-        return Result.success(distMaterialService.getById(id));
+    public Result<DistMaterialManageVO> getInfo(@PathVariable Long id) {
+        return Result.success(distMaterialService.getManageInfo(id));
     }
 
     /**

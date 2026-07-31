@@ -57,4 +57,41 @@ public class OcppProperties {
 
     /** 单条 OCPP JSON 文本报文的最大字节数，防止异常设备占用过多内存。 */
     private int messageSizeLimitBytes = 65536;
+
+    /**
+     * 仅用于本地联调的 SEM 自动模拟配置。
+     * 生产环境保持关闭，由真实充电桩主动连接平台；不能通过 App 请求传入脚本路径或命令。
+     */
+    private Simulator simulator = new Simulator();
+
+    @Data
+    public static class Simulator {
+
+        /** 是否在 App 成功创建充电订单后自动拉起本地 SEM 模拟进程。 */
+        private boolean enabled;
+
+        /** 仅对指定桩号启用模拟，避免本地调试误操作其他已接入设备。 */
+        private String pileNo = "A2";
+
+        /** 相对于 ruoyi-admin 运行目录的 PowerShell 启动脚本位置。 */
+        private String startScript = "../sem/scripts/start-a2-auto-charge.ps1";
+
+        /** 单次模拟充电时长，单位秒；结束后用户仍需在 App 端确认结束订单。 */
+        private int durationSeconds = 600;
+
+        /** 模拟桩恒功率上限，单位瓦。 */
+        private int powerWatts = 60000;
+
+        /** 模拟桩遥测上报间隔，单位秒。 */
+        private int meterIntervalSeconds = 60;
+
+        /** DC 模拟初始电池荷电状态，单位百分比。 */
+        private int socStart = 20;
+
+        /** DC 模拟目标电池荷电状态，单位百分比。 */
+        private int socEnd = 80;
+
+        /** DC 模拟电池容量，单位 Wh。 */
+        private int batteryCapacityWh = 60000;
+    }
 }

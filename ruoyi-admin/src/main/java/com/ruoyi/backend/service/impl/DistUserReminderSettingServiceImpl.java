@@ -77,8 +77,6 @@ public class DistUserReminderSettingServiceImpl extends ServiceImpl<DistUserRemi
             entity = new DistUserReminderSetting();
             entity.setUserId(userId);
         }
-        entity.setWxSubscribeEnabled(1);
-        entity.setWxSubscribeEnabled(1);
         // mock 模式也保存授权状态以便开发期验证完整链路；发送时会严格校验模式，不能跨环境复用该状态。
         entity.setWxSubscribeEnabled(1);
         entity.setWxSubscribeMode(subscribeMode);

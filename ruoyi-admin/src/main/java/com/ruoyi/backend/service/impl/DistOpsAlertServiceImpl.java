@@ -20,6 +20,7 @@ import com.ruoyi.backend.entity.dto.DistOpsTracePageDTO;
 import com.ruoyi.backend.entity.dto.DistOpsWarningPageDTO;
 import com.ruoyi.backend.entity.vo.DistOpsTraceVO;
 import com.ruoyi.backend.entity.vo.DistOpsWarningSummaryVO;
+import com.ruoyi.backend.entity.vo.DistOpsWarningVO;
 import com.ruoyi.backend.enums.CarOrderStatus;
 import com.ruoyi.backend.mapper.CarOrderFlowLogMapper;
 import com.ruoyi.backend.mapper.CarOrderInfoMapper;
@@ -40,6 +41,7 @@ import com.ruoyi.system.domain.SysOperLog;
 import com.ruoyi.system.mapper.SysOperLogMapper;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
+import org.springframework.beans.BeanUtils;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
@@ -140,7 +142,7 @@ public class DistOpsAlertServiceImpl implements IDistOpsAlertService {
      * 查询最近一次扫描落库的预警快照。需要立即重算时，应调用受单独权限保护的刷新接口。
      */
     @Override
-    public IPage<DistOpsWarningRecord> listWarningPage(DistOpsWarningPageDTO query) {
+    public IPage<DistOpsWarningVO> listWarningPage(DistOpsWarningPageDTO query) {
         DistOpsWarningPageDTO safeQuery = query == null ? new DistOpsWarningPageDTO() : query;
         Page<DistOpsWarningRecord> page = new Page<>(PageUtils.normalizePageNum(safeQuery.getPageNum()),
             PageUtils.normalizePageSize(safeQuery.getPageSize(), 10, 100));
@@ -163,7 +165,11 @@ public class DistOpsAlertServiceImpl implements IDistOpsAlertService {
             .orderByDesc(DistOpsWarningRecord::getLastDetectedTime)
             .orderByDesc(DistOpsWarningRecord::getOverdueDays)
             .orderByDesc(DistOpsWarningRecord::getId);
-        return distOpsWarningRecordMapper.selectPage(page, wrapper);
+        return distOpsWarningRecordMapper.selectPage(page, wrapper).convert(item -> {
+            DistOpsWarningVO vo = new DistOpsWarningVO();
+            BeanUtils.copyProperties(item, vo);
+            return vo;
+        });
     }
 
     /**

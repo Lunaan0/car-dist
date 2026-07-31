@@ -13,6 +13,7 @@ import com.ruoyi.common.utils.StringUtils;
 import com.ruoyi.backend.entity.domain.DistAccessory;
 import com.ruoyi.backend.entity.dto.DistAccessoryAdminSaveDTO;
 import com.ruoyi.backend.entity.dto.DistAccessoryPageDTO;
+import com.ruoyi.backend.entity.vo.DistAccessoryManageVO;
 import com.ruoyi.backend.enums.CategoryType;
 import com.ruoyi.backend.mapper.DistAccessoryMapper;
 import com.ruoyi.backend.service.IDistAccessoryService;
@@ -52,6 +53,26 @@ public class DistAccessoryServiceImpl extends ServiceImpl<DistAccessoryMapper, D
         Page<DistAccessory> page = new Page<>(pageNum, pageSize);
 
         return page(page, buildQueryWrapper(pageDTO));
+    }
+
+    @Override
+    public IPage<DistAccessoryManageVO> listManagePage(DistAccessoryPageDTO pageDTO) {
+        return listPage(pageDTO).convert(this::toManageVO);
+    }
+
+    @Override
+    public DistAccessoryManageVO getManageInfo(Long id) {
+        DistAccessory accessory = getById(id);
+        if (accessory == null) {
+            throw new ServiceException("配件不存在");
+        }
+        return toManageVO(accessory);
+    }
+
+    private DistAccessoryManageVO toManageVO(DistAccessory accessory) {
+        DistAccessoryManageVO vo = new DistAccessoryManageVO();
+        BeanUtils.copyProperties(accessory, vo);
+        return vo;
     }
 
     @Override

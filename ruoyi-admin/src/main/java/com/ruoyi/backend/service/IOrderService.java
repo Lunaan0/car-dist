@@ -1,7 +1,6 @@
 package com.ruoyi.backend.service;
 
 import com.baomidou.mybatisplus.core.metadata.IPage;
-import com.ruoyi.backend.entity.domain.CarOrder;
 import com.ruoyi.backend.entity.dto.CreateOrderDTO;
 import com.ruoyi.backend.entity.dto.OrderPageDTO;
 import com.ruoyi.backend.entity.dto.OrderPaymentConfirmDTO;
@@ -18,7 +17,7 @@ import com.ruoyi.backend.entity.vo.OrderManagePageVo;
  */
 public interface IOrderService
 {
-    CarOrder createOrder(Long distUserId, CreateOrderDTO dto);
+    OrderDetailVo createOrder(Long distUserId, CreateOrderDTO dto);
 
     IPage<OrderManagePageVo> listPage(OrderPageDTO pageDTO);
 

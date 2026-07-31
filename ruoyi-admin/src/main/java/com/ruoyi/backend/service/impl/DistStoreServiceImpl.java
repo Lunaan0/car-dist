@@ -11,12 +11,15 @@ import com.ruoyi.backend.service.DistAccessScopeService;
 import com.ruoyi.backend.mapper.DistStoreMapper;
 import com.ruoyi.backend.service.IDistStoreService;
 import com.ruoyi.backend.entity.vo.DistStoreManageVo;
+import com.ruoyi.backend.entity.vo.DistStoreDetailVO;
+import com.ruoyi.backend.entity.vo.DistStoreOptionVO;
 import com.ruoyi.common.exception.ServiceException;
 import com.ruoyi.common.utils.PageUtils;
 import com.ruoyi.common.utils.SecurityUtils;
 import com.ruoyi.common.utils.StringUtils;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
+import org.springframework.beans.BeanUtils;
 
 @Service
 @RequiredArgsConstructor
@@ -86,6 +89,16 @@ public class DistStoreServiceImpl extends ServiceImpl<DistStoreMapper, DistStore
     }
 
     @Override
+    public List<DistStoreOptionVO> listOptions() {
+        return getAll().stream().map(store -> {
+            DistStoreOptionVO option = new DistStoreOptionVO();
+            option.setId(store.getId());
+            option.setStoreName(store.getStoreName());
+            return option;
+        }).toList();
+    }
+
+    @Override
     public List<DistStore> listNationalSalesStores() {
         return list(new LambdaQueryWrapper<DistStore>()
             .eq(DistStore::getStatus, "0")
@@ -93,13 +106,15 @@ public class DistStoreServiceImpl extends ServiceImpl<DistStoreMapper, DistStore
     }
 
     @Override
-    public DistStore getManageInfo(Long id) {
+    public DistStoreDetailVO getManageInfo(Long id) {
         distAccessScopeService.assertStoreAccessible(id, true);
         DistStore store = getById(id);
         if (store == null) {
-            throw new ServiceException("闂ㄥ簵涓嶅瓨鍦?");
+            throw new ServiceException("门店不存在");
         }
-        return store;
+        DistStoreDetailVO detail = new DistStoreDetailVO();
+        BeanUtils.copyProperties(store, detail);
+        return detail;
     }
 
     private boolean checkStoreNameUnique(DistStore distStore) {

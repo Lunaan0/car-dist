@@ -1,7 +1,7 @@
 package com.ruoyi.backend.controller.app.store;
 
 import com.baomidou.mybatisplus.core.metadata.IPage;
-import com.ruoyi.backend.entity.domain.DistEquityGrant;
+import com.ruoyi.backend.entity.vo.AppStoreEquityGrantVO;
 import com.ruoyi.backend.entity.vo.AppStoreEquitySummaryVO;
 import com.ruoyi.backend.service.AppStoreEquityService;
 import com.ruoyi.common.core.domain.AjaxResult;
@@ -44,7 +44,7 @@ public class AppStoreEquityController {
     public AjaxResult grants(
         @Parameter(description = "页码，默认1") @RequestParam(defaultValue = "1") Integer pageNum,
         @Parameter(description = "每页大小，默认20") @RequestParam(defaultValue = "20") Integer pageSize) {
-        IPage<DistEquityGrant> page = appStoreEquityService.listGrants(getRequiredDistUserId(), pageNum, pageSize);
+        IPage<AppStoreEquityGrantVO> page = appStoreEquityService.listGrants(getRequiredDistUserId(), pageNum, pageSize);
         return AjaxResult.success(page);
     }
 }

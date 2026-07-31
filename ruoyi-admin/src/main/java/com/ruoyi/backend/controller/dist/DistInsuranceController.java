@@ -1,8 +1,6 @@
 package com.ruoyi.backend.controller.dist;
 
 import com.baomidou.mybatisplus.core.metadata.IPage;
-import com.ruoyi.backend.entity.domain.CarInsuranceCoverageItem;
-import com.ruoyi.backend.entity.domain.CarInsuranceProduct;
 import com.ruoyi.backend.entity.dto.InsuranceClaimSaveDTO;
 import com.ruoyi.backend.entity.dto.InsuranceCoverageItemSaveDTO;
 import com.ruoyi.backend.entity.dto.InsuranceFollowupSaveDTO;
@@ -11,7 +9,9 @@ import com.ruoyi.backend.entity.dto.InsurancePolicySaveDTO;
 import com.ruoyi.backend.entity.dto.InsuranceProductSaveDTO;
 import com.ruoyi.backend.entity.vo.InsurancePolicyVO;
 import com.ruoyi.backend.entity.vo.InsuranceDashboardVO;
-import com.ruoyi.backend.entity.domain.CarInsuranceEvent;
+import com.ruoyi.backend.entity.vo.InsuranceProductVO;
+import com.ruoyi.backend.entity.vo.InsuranceCoverageItemVO;
+import com.ruoyi.backend.entity.vo.InsuranceClaimVO;
 import com.ruoyi.backend.service.ICarInsuranceService;
 import com.ruoyi.common.annotation.Log;
 import com.ruoyi.common.core.domain.Result;
@@ -47,13 +47,13 @@ public class DistInsuranceController {
 
     @PreAuthorize("@ss.hasPermi('dist:insurance:list')")
     @GetMapping("/product/list")
-    public Result<IPage<CarInsuranceProduct>> products(Integer pageNum, Integer pageSize, String keyword, String status) {
+    public Result<IPage<InsuranceProductVO>> products(Integer pageNum, Integer pageSize, String keyword, String status) {
         return Result.success(service.listProducts(pageNum, pageSize, keyword, status));
     }
 
     @PreAuthorize("@ss.hasPermi('dist:insurance:list')")
     @GetMapping("/coverage-item/list")
-    public Result<IPage<CarInsuranceCoverageItem>> coverageItems(Integer pageNum, Integer pageSize, String keyword,
+    public Result<IPage<InsuranceCoverageItemVO>> coverageItems(Integer pageNum, Integer pageSize, String keyword,
                                                                    String status) {
         return Result.success(service.listCoverageItems(pageNum, pageSize, keyword, status));
     }
@@ -130,7 +130,7 @@ public class DistInsuranceController {
 
     @PreAuthorize("@ss.hasPermi('dist:insurance:list')")
     @GetMapping("/claim/list")
-    public Result<IPage<CarInsuranceEvent>> claims(Integer pageNum, Integer pageSize, String status) {
+    public Result<IPage<InsuranceClaimVO>> claims(Integer pageNum, Integer pageSize, String status) {
         return Result.success(service.listClaims(pageNum, pageSize, status));
     }
 

@@ -199,6 +199,18 @@ ocpp:
   maximum-clock-skew-seconds: ${OCPP_MAXIMUM_CLOCK_SKEW_SECONDS:300}
   heartbeat-interval-seconds: ${OCPP_HEARTBEAT_INTERVAL_SECONDS:60}
   message-size-limit-bytes: ${OCPP_MESSAGE_SIZE_LIMIT_BYTES:65536}
+  # 仅本地联调使用。启用后，App 创建指定桩号的充电订单会启动项目内 SEM 自动模拟脚本。
+  # 生产环境必须保持 false，真实设备由其自身的 OCPP 客户端主动接入。
+  simulator:
+    enabled: ${OCPP_SIMULATOR_ENABLED:false}
+    pile-no: ${OCPP_SIMULATOR_PILE_NO:A2}
+    start-script: ${OCPP_SIMULATOR_START_SCRIPT:../sem/scripts/start-a2-auto-charge.ps1}
+    duration-seconds: ${OCPP_SIMULATOR_DURATION_SECONDS:600}
+    power-watts: ${OCPP_SIMULATOR_POWER_WATTS:60000}
+    meter-interval-seconds: ${OCPP_SIMULATOR_METER_INTERVAL_SECONDS:60}
+    soc-start: ${OCPP_SIMULATOR_SOC_START:20}
+    soc-end: ${OCPP_SIMULATOR_SOC_END:80}
+    battery-capacity-wh: ${OCPP_SIMULATOR_BATTERY_CAPACITY_WH:60000}
 
 # token配置
 token:

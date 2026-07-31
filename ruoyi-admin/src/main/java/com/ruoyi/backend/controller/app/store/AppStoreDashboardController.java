@@ -2,13 +2,14 @@ package com.ruoyi.backend.controller.app.store;
 
 import com.ruoyi.backend.service.AppStoreDashboardService;
 import com.ruoyi.backend.service.AppStoreReminderService;
+import com.ruoyi.backend.entity.dto.AppStoreDetailUpdateDTO;
 import com.ruoyi.backend.entity.dto.AppStoreMaintenanceReminderQueryDTO;
 import com.ruoyi.backend.entity.dto.AppStoreRenewalReminderQueryDTO;
 import com.ruoyi.common.core.domain.AjaxResult;
-import com.ruoyi.backend.entity.domain.DistStore;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.tags.Tag;
+import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -48,8 +49,8 @@ public class AppStoreDashboardController {
 
     @Operation(summary = "修改门店详情", description = "根据当前店长登录态修改其所属门店的基础字段，仅接收门店名称、地址和备注。")
     @PutMapping("/detail")
-    public AjaxResult editDetail(@RequestBody DistStore store) {
-        storeDashboardService.updateStoreDetail(getRequiredDistUserId(), store);
+    public AjaxResult editDetail(@Valid @RequestBody AppStoreDetailUpdateDTO dto) {
+        storeDashboardService.updateStoreDetail(getRequiredDistUserId(), dto);
         return AjaxResult.success();
     }
 
