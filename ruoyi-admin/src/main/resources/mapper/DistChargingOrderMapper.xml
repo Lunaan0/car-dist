@@ -18,6 +18,7 @@
             o.duration_min AS durationMin,
             o.electricity_kwh AS electricityKwh,
             o.total_amount AS totalAmount,
+            CASE WHEN o.review_score IS NULL OR o.review_deleted = '1' THEN FALSE ELSE TRUE END AS reviewed,
             o.billing_mode AS billingMode,
             o.electricity_fee_billing_mode AS electricityFeeBillingMode,
             o.service_fee_billing_mode AS serviceFeeBillingMode,
@@ -42,15 +43,19 @@
             p.pile_name AS pileName,
             p.pile_no AS deviceNo,
             p.power_kw AS pilePowerKw,
-            sn.current_a AS currentA,
-            sn.voltage AS voltage,
-            COALESCE(sn.power_kw, p.power_kw) AS powerKw,
-            sn.soc AS soc,
+            CASE WHEN o.order_status = 2 THEN COALESCE(sm.current_a, sn.current_a) ELSE sn.current_a END AS currentA,
+            CASE WHEN o.order_status = 2 THEN COALESCE(sm.voltage, sn.voltage) ELSE sn.voltage END AS voltage,
+            CASE WHEN o.order_status = 2 THEN COALESCE(sm.power_kw, sn.power_kw, p.power_kw)
+                 ELSE COALESCE(sn.power_kw, p.power_kw) END AS powerKw,
+            CASE WHEN o.order_status = 2 THEN COALESCE(sm.soc, sn.soc) ELSE sn.soc END AS soc,
             COALESCE(sn.electricity_kwh, o.electricity_kwh) AS electricityKwh,
             o.total_amount AS totalAmount,
             o.service_fee AS serviceFee,
             o.electricity_fee AS electricityFee,
             o.parking_fee AS parkingFee,
+            o.electricity_fee_rate AS unitFee,
+            o.electricity_fee_rate AS electricityFeeRate,
+            o.service_fee_rate AS serviceFeeRate,
             o.billing_mode AS billingMode,
             o.electricity_fee_billing_mode AS electricityFeeBillingMode,
             o.service_fee_billing_mode AS serviceFeeBillingMode,
@@ -75,6 +80,14 @@
             ORDER BY record_time DESC, id DESC
             LIMIT 1
         ) sn ON sn.order_id = o.id
+        LEFT JOIN (
+            SELECT *
+            FROM dist_charging_order_snapshot
+            WHERE order_id = #{orderId}
+              AND (voltage &gt; 0 OR current_a &gt; 0 OR power_kw &gt; 0)
+            ORDER BY record_time DESC, id DESC
+            LIMIT 1
+        ) sm ON sm.order_id = o.id
         WHERE o.id = #{orderId}
           AND o.user_id = #{userId}
           AND o.del_flag = '0'

@@ -70,6 +70,12 @@ public class AppRescueController {
         return AjaxResult.success(appRescueService.getOrderDetail(distUserId, orderId));
     }
 
+    @Operation(summary = "查询救援技师当前服务表现", description = "仅返回当前用户救援订单已接单技师的实时累计服务量和服务评分，不参与地图轮询。")
+    @GetMapping("/orders/{orderId}/technician-performance")
+    public AjaxResult getTechnicianPerformance(@PathVariable Long orderId) {
+        return AjaxResult.success(appRescueService.getTechnicianPerformance(getRequiredDistUserId(), orderId));
+    }
+
     @Operation(summary = "查询救援实时位置", description = "技师接单后返回双方最新位置、行车距离和预计到达时间；待接单或位置未上报时不返回预计到达时间。")
     @GetMapping("/orders/{orderId}/tracking")
     public AjaxResult getOrderTracking(@PathVariable Long orderId,

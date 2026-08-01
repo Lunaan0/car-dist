@@ -11,7 +11,6 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.ruoyi.backend.entity.domain.CarSalePackage;
 import com.ruoyi.backend.entity.dto.CarSalePackageSaveDTO;
-import com.ruoyi.backend.entity.domain.CarVariant;
 import com.ruoyi.backend.entity.domain.CarOrderInfo;
 import com.ruoyi.backend.entity.vo.CarSalePackageVo;
 import com.ruoyi.backend.entity.vo.CarSalePackageAdminVo;

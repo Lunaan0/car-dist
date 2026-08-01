@@ -28,8 +28,6 @@ import com.ruoyi.backend.mapper.CarOrderInfoMapper;
 import com.ruoyi.backend.mapper.CarVehicleMapper;
 import com.ruoyi.backend.mapper.CarVariantMapper;
 import com.ruoyi.backend.mapper.DistOrderMapper;
-import com.ruoyi.system.mapper.SysDeptMapper;
-import com.ruoyi.common.core.domain.entity.SysDept;
 import com.ruoyi.backend.service.DepartmentTaskScopePolicy;
 import com.ruoyi.backend.service.IDeliveryRuleConfigService;
 import com.ruoyi.backend.service.DistAgentSnapshotService;
@@ -52,7 +50,6 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
-import java.util.Collections;
 import java.util.List;
 import java.util.Objects;
 import java.util.stream.Collectors;
@@ -65,7 +62,7 @@ public class OrderServiceImpl implements IOrderService
     private static final String PAYMENT_TYPE_LOAN = "loan";
 
     private final DistOrderMapper distOrderMapper;
-    private final SysDeptMapper sysDeptMapper;
+    private final OrderAccessPolicy orderAccessPolicy;
     private final CarOrderInfoMapper carOrderInfoMapper;
     private final CarVehicleMapper carVehicleMapper;
     private final CarVariantMapper carVariantMapper;
@@ -186,7 +183,7 @@ public class OrderServiceImpl implements IOrderService
         int pageNum = PageUtils.normalizePageNum(pageDTO.getPageNum());
         int pageSize = PageUtils.normalizePageSize(pageDTO.getPageSize(), 10, 100);
         Page<OrderManagePageVo> page = new Page<>(pageNum, pageSize);
-        DepartmentTaskScopePolicy.Scope departmentScope = resolveDepartmentScope();
+        DepartmentTaskScopePolicy.Scope departmentScope = orderAccessPolicy.currentScope();
         IPage<OrderManagePageVo> result = distOrderMapper.selectPageWithCustomer(
             page, pageDTO, null, null, departmentScope);
         for (OrderManagePageVo record : result.getRecords()) {
@@ -222,7 +219,7 @@ public class OrderServiceImpl implements IOrderService
             throw new ServiceException("订单不存在");
         }
 
-        assertOrderAccessible(order);
+        orderAccessPolicy.assertAccessible(order);
         return buildOrderDetailVo(order);
     }
 
@@ -306,13 +303,13 @@ public class OrderServiceImpl implements IOrderService
         if (order == null) {
             throw new ServiceException("订单不存在");
         }
-        DepartmentTaskScopePolicy.Scope scope = resolveDepartmentScope();
+        DepartmentTaskScopePolicy.Scope scope = orderAccessPolicy.currentScope();
         Long currentUserId = SecurityUtils.getUserId();
         if (order.getHandlerSysUserId() != null && !Objects.equals(order.getHandlerSysUserId(), currentUserId)) {
             throw new ServiceException("订单已被其他后台人员领取");
         }
         if (order.getHandlerSysUserId() == null) {
-            assertUnassignedOrderClaimable(scope);
+            orderAccessPolicy.assertUnassignedClaimable(scope);
             if (distOrderMapper.update(null, new LambdaUpdateWrapper<CarOrder>()
                 .eq(CarOrder::getId, order.getId())
                 .isNull(CarOrder::getHandlerSysUserId)
@@ -322,7 +319,7 @@ public class OrderServiceImpl implements IOrderService
                 throw new ServiceException("订单已被其他后台人员领取，请刷新后重试");
             }
         } else {
-            assertOrderAccessible(order);
+            orderAccessPolicy.assertAccessible(order);
         }
     }
 
@@ -333,7 +330,7 @@ public class OrderServiceImpl implements IOrderService
         if (order == null) {
             throw new ServiceException("订单不存在");
         }
-        assertOrderAccessible(order);
+        orderAccessPolicy.assertAccessible(order);
         SettlementStatus settlementStatus = SettlementStatus.fromCode(dto.getServiceFeeStatus());
         if (settlementStatus == null) {
             throw new ServiceException("交付服务费结算状态不合法");
@@ -364,8 +361,8 @@ public class OrderServiceImpl implements IOrderService
         if (order == null) {
             throw new ServiceException("订单不存在");
         }
-        assertOrderAccessible(order);
-        assertCurrentHandler(order);
+        orderAccessPolicy.assertAccessible(order);
+        orderAccessPolicy.assertCurrentHandler(order);
         if (order.getDeliveredTime() != null || CarOrderStatus.CANCELED.equals(order.getOrderStatus())) {
             throw new ServiceException("当前订单不能确认收款");
         }
@@ -468,8 +465,8 @@ public class OrderServiceImpl implements IOrderService
         if (order == null) {
             throw new ServiceException("订单不存在");
         }
-        assertOrderAccessible(order);
-        assertCurrentHandler(order);
+        orderAccessPolicy.assertAccessible(order);
+        orderAccessPolicy.assertCurrentHandler(order);
         if (order.getDeliveredTime() != null) {
             throw new ServiceException("订单已确认交付，不能重复操作");
         }
@@ -661,74 +658,6 @@ public class OrderServiceImpl implements IOrderService
         record.setCurrentDeliveryOwnerType(preview.getOwnerType());
         record.setCurrentDeliveryOwnerName(preview.getOwnerName());
         record.setCurrentDeliveryOwnerRemark(preview.getOwnerRemark());
-    }
-
-    /**
-     * 收款和交付会改变订单与质保事实，只允许已经领取该订单的实际经办人执行。
-     * 数据范围用于读取和分派，不足以代表具备确认业务事实的操作资格。
-     */
-    private void assertCurrentHandler(CarOrder order) {
-        if (order.getHandlerSysUserId() == null || !Objects.equals(order.getHandlerSysUserId(), SecurityUtils.getUserId())) {
-            throw new ServiceException("请先领取订单，仅订单经办人可确认收款或交付");
-        }
-    }
-
-    /**
-     * 未领取订单没有经办人和经办部门，不能用详情校验直接判断归属。此处严格复用数据范围策略：
-     * 全部数据范围可领取，"仅本人"工作台可领取未分派任务，部门范围和无范围账号不可通过订单 ID 越权抢单。
-     */
-    private void assertUnassignedOrderClaimable(DepartmentTaskScopePolicy.Scope scope) {
-        if (scope.type() == DepartmentTaskScopePolicy.ScopeType.ALL
-            || (scope.type() == DepartmentTaskScopePolicy.ScopeType.SELF && scope.includeUnassigned())) {
-            return;
-        }
-        throw new ServiceException("当前数据范围不允许领取未分派订单");
-    }
-
-    private void assertOrderAccessible(CarOrder order) {
-        DepartmentTaskScopePolicy.Scope departmentScope = resolveDepartmentScope();
-        if (departmentScope.type() == DepartmentTaskScopePolicy.ScopeType.ALL) {
-            return;
-        }
-        if (departmentScope.type() == DepartmentTaskScopePolicy.ScopeType.SELF
-            && (Objects.equals(order.getHandlerSysUserId(), departmentScope.userId())
-                || (departmentScope.includeUnassigned() && order.getHandlerSysUserId() == null))) {
-            return;
-        }
-        if (departmentScope.type() == DepartmentTaskScopePolicy.ScopeType.DEPARTMENT) {
-            if (Objects.equals(order.getHandlerDeptId(), departmentScope.deptId())) {
-                return;
-            }
-            if (departmentScope.includeDescendants() && order.getHandlerDeptId() != null) {
-                SysDept handlerDept = sysDeptMapper.selectDeptById(order.getHandlerDeptId());
-                String ancestors = handlerDept == null ? null : handlerDept.getAncestors();
-                if (ancestors != null && java.util.Arrays.asList(ancestors.split(","))
-                    .contains(String.valueOf(departmentScope.deptId()))) {
-                    return;
-                }
-            }
-        }
-        throw new ServiceException("无权访问当前订单数据");
-    }
-
-    private DepartmentTaskScopePolicy.Scope resolveDepartmentScope() {
-        if (SecurityUtils.isAdmin()) {
-            return DepartmentTaskScopePolicy.resolve("1", SecurityUtils.getUserId(), SecurityUtils.getDeptId());
-        }
-        String scope = SecurityUtils.getLoginUser().getUser().getRoles().stream()
-            .map(role -> role.getDataScope())
-            .filter(Objects::nonNull)
-            .min((left, right) -> Integer.compare(scopePriority(left), scopePriority(right)))
-            .orElse(null);
-        return DepartmentTaskScopePolicy.resolve(scope, SecurityUtils.getUserId(), SecurityUtils.getDeptId());
-    }
-
-    private int scopePriority(String scope) {
-        if ("1".equals(scope)) return 1;
-        if ("4".equals(scope)) return 2;
-        if ("3".equals(scope)) return 3;
-        if ("5".equals(scope)) return 4;
-        return 100;
     }
 
     /**

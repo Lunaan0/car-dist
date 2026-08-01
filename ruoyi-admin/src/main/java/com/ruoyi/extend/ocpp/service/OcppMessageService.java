@@ -1,6 +1,7 @@
 package com.ruoyi.extend.ocpp.service;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.ruoyi.backend.entity.domain.DistChargingOrder;
@@ -14,6 +15,7 @@ import com.ruoyi.backend.mapper.DistChargingPileMapper;
 import com.ruoyi.backend.mapper.DistChargingPileRealtimeMapper;
 import com.ruoyi.backend.service.DistChargingOrderSnapshotService;
 import com.ruoyi.backend.service.IDistChargingStationService;
+import com.ruoyi.backend.service.IDistChargingOrderService;
 import com.ruoyi.common.exception.ServiceException;
 import com.ruoyi.common.utils.StringUtils;
 import com.ruoyi.extend.config.OcppProperties;
@@ -26,6 +28,7 @@ import com.ruoyi.extend.ocpp.model.OcppCall;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.socket.WebSocketSession;
 
 import java.math.BigDecimal;
@@ -64,6 +67,7 @@ public class OcppMessageService {
     private final DistChargingOrderMapper orderMapper;
     private final DistChargingOrderSnapshotService snapshotService;
     private final IDistChargingStationService stationService;
+    private final IDistChargingOrderService chargingOrderService;
     private final Map<String, Map<String, String>> responseCacheByChargePoint = new ConcurrentHashMap<>();
 
     /**
@@ -83,14 +87,30 @@ public class OcppMessageService {
         if (sessionRegistry.unregister(chargePointId, sessionId)) {
             // 新连接可能已经替换旧连接；旧连接的关闭回调不能清除新连接刚生成的幂等响应缓存。
             responseCacheByChargePoint.remove(chargePointId);
+            DistChargingPile pile = findPileByChargePointId(chargePointId);
+            if (pile != null) {
+                try {
+                    DistChargingOrder order = findChargingOrder(pile.getId());
+                    if (order != null) {
+                        // 保留交易活跃标记以禁止提前结算，同时允许重连后的 StartTransaction 重建计量分段。
+                        meterBaselineRegistry.markDisconnected(order.getId());
+                    }
+                } catch (ServiceException exception) {
+                    log.error("OCPP 会话断开后标记交易失败，chargePointId={}", chargePointId, exception);
+                }
+            }
         }
     }
 
     /**
      * 通过会话注册表发送协议响应，确保与后台线程下发的远程命令共用串行化会话包装器。
      */
-    public void sendResponse(String chargePointId, String response) {
-        sessionRegistry.send(chargePointId, response);
+    public boolean isCurrentSession(String chargePointId, String sessionId) {
+        return sessionRegistry.isCurrent(chargePointId, sessionId);
+    }
+
+    public boolean sendResponse(String chargePointId, String sessionId, String response) {
+        return sessionRegistry.sendIfCurrent(chargePointId, sessionId, response);
     }
 
     /**
@@ -99,6 +119,7 @@ public class OcppMessageService {
      * <p>只有 CALL 需要返回协议响应；CALLRESULT 和 CALLERROR 仅完成平台远控命令的关联，
      * 返回 {@code null} 表示 WebSocket 层不得再次向桩端回包。</p>
      */
+    @Transactional(rollbackFor = Exception.class)
     public String handleMessage(String chargePointId, String rawMessage) {
         int messageType;
         try {
@@ -120,6 +141,7 @@ public class OcppMessageService {
     }
 
     /** 保留为业务测试和内部适配器使用的 CALL 入口。 */
+    @Transactional(rollbackFor = Exception.class)
     public String handleCall(String chargePointId, String rawMessage) {
         OcppCall call = null;
         try {
@@ -198,7 +220,16 @@ public class OcppMessageService {
          * 多枪桩先正常应答，避免因暂未建枪口模型断开设备，但不覆盖该业务桩的主状态。
          */
         if (connectorId <= 1) {
-            updatePileStatus(pile, toPileStatus(status));
+            PileStatus nextStatus = toPileStatus(status);
+            /*
+             * SEM 或真实设备在物理交易结束后会先报告 Available，但本系统的订单仍需由用户确认结算。
+             * 在业务订单完成前释放桩会允许另一位用户创建第二笔充电中订单，因此 Available 只能更新
+             * 设备在线时间，不能越过订单状态释放业务占用；真正释放由 finishAppOrder 原子完成。
+             */
+            if (nextStatus == PileStatus.AVAILABLE && findChargingOrder(pile.getId()) != null) {
+                nextStatus = PileStatus.OCCUPIED;
+            }
+            updatePileStatus(pile, nextStatus);
         }
         touchRealtime(pile.getId());
         return codec.objectNode();
@@ -210,7 +241,7 @@ public class OcppMessageService {
         if (connectorId > 1) {
             throw new OcppProtocolException("PropertyConstraintViolation", "当前业务仅支持 connectorId=1 的 MeterValues");
         }
-        OcppTelemetry telemetry = parseTelemetry(payload);
+        OcppTelemetry telemetry = enrichSimulatorTelemetry(pile, parseTelemetry(payload));
         validateTelemetry(pile, telemetry);
         DistChargingOrder order = telemetry.absoluteEnergyKwh() == null ? null : findChargingOrder(pile.getId());
         if (order != null) {
@@ -229,6 +260,7 @@ public class OcppMessageService {
     private ObjectNode handleStartTransaction(String chargePointId, JsonNode payload) {
         DistChargingPile pile = requirePile(chargePointId);
         int connectorId = requiredPositiveInt(payload, "connectorId", false);
+        requiredText(payload, "idTag");
         ObjectNode response = codec.objectNode();
         if (connectorId > 1) {
             response.putObject("idTagInfo").put("status", "Invalid");
@@ -244,9 +276,18 @@ public class OcppMessageService {
 
         BigDecimal meterStartKwh = whToKwh(requiredNonNegativeDecimal(payload, "meterStart"));
         LocalDateTime recordTime = requiredTimestamp(payload, "timestamp");
-        validateTimestamp(recordTime);
-        meterBaselineRegistry.rememberStart(order.getId(), meterStartKwh);
-        recordInitialSnapshot(order, recordTime);
+        validateOrderTimestamp(order, recordTime);
+        recordTime = normalizeOrderRecordTime(order, recordTime);
+        DistChargingOrderSnapshot latest = findLatestSnapshot(order);
+        BigDecimal carriedConsumption = latest == null || latest.getElectricityKwh() == null
+            ? BigDecimal.ZERO : latest.getElectricityKwh();
+        /*
+         * 先持久化分段起点，再更新内存基线。若数据库写入失败，本次 StartTransaction 会返回错误，
+         * 注册表不会误留“交易已开始”状态；重连后的新电表从 0Wh 开始时仍会承接已有累计电量。
+         */
+        recordInitialSnapshot(order, recordTime, carriedConsumption, latest, simulatorInitialTelemetry(pile, recordTime));
+        markDeviceTransactionActive(order, true);
+        meterBaselineRegistry.rememberStart(order.getId(), meterStartKwh, carriedConsumption);
 
         // 复用业务订单主键作为 OCPP transactionId，保证 StopTransaction 可稳定回查订单。
         response.put("transactionId", order.getId());
@@ -258,6 +299,12 @@ public class OcppMessageService {
         DistChargingPile pile = requirePile(chargePointId);
         long transactionId = requiredDecimal(payload, "transactionId").longValueExact();
         DistChargingOrder order = orderMapper.selectById(transactionId);
+        // 本地模拟器离线兜底可能已经完成订单；迟到或重放的 StopTransaction 应幂等确认，不能返回协议错误。
+        if (order != null && order.getOrderStatus() == OrderStatus.COMPLETED
+            && pile.getId().equals(order.getPileId())) {
+            meterBaselineRegistry.forget(order.getId());
+            return codec.objectNode();
+        }
         if (order == null || order.getOrderStatus() != OrderStatus.CHARGING
             || !pile.getId().equals(order.getPileId())) {
             throw new OcppProtocolException("PropertyConstraintViolation", "StopTransaction 未匹配到充电中的业务订单");
@@ -267,8 +314,26 @@ public class OcppMessageService {
         LocalDateTime recordTime = requiredTimestamp(payload, "timestamp");
         validateOrderTimestamp(order, recordTime);
         recordOrderSnapshot(order, new OcppTelemetry(recordTime, null, null, null, null, null, meterStopKwh), meterStopKwh);
+        /*
+         * StopTransaction 的终态必须与最后一笔计量快照一起成功落库，之后 App 才能结算订单。
+         * 该状态不能只存内存：服务重启后仍需拦截用户提前结束订单，直到设备明确上报停止交易。
+         */
+        markDeviceTransactionActive(order, false);
         meterBaselineRegistry.forget(order.getId());
+        // 终态快照、交易结束标记和订单结算必须处于同一事务，避免 App 需要再次点击才能完成订单。
+        chargingOrderService.finishDeviceStoppedOrder(order.getId());
         return codec.objectNode();
+    }
+
+    private void markDeviceTransactionActive(DistChargingOrder order, boolean active) {
+        int updated = orderMapper.update(null, new UpdateWrapper<DistChargingOrder>()
+            .eq("id", order.getId())
+            .eq("order_status", OrderStatus.CHARGING)
+            .set("device_transaction_active", active));
+        if (updated != 1) {
+            throw new ServiceException("充电订单状态已变化，无法更新 OCPP 设备交易状态");
+        }
+        order.setDeviceTransactionActive(active);
     }
 
     private void updatePileStatus(DistChargingPile pile, PileStatus nextStatus) {
@@ -286,6 +351,9 @@ public class OcppMessageService {
         if (created) {
             realtime = new DistChargingPileRealtime();
             realtime.setPileId(pileId);
+        } else if (realtime.getUpdateTime() != null && telemetry.recordTime().isBefore(realtime.getUpdateTime())) {
+            // 延迟或重放的旧报文不能把 App 正在展示的实时值和更新时间回滚。
+            return;
         }
         if (telemetry.voltage() != null) {
             realtime.setVoltage(telemetry.voltage());
@@ -312,30 +380,90 @@ public class OcppMessageService {
     }
 
     private void recordOrderSnapshot(DistChargingOrder order, OcppTelemetry telemetry, BigDecimal absoluteEnergyKwh) {
-        DistChargingOrderSnapshot latest = snapshotService.getOne(new LambdaQueryWrapper<DistChargingOrderSnapshot>()
-            .eq(DistChargingOrderSnapshot::getOrderId, order.getId())
-            .eq(DistChargingOrderSnapshot::getPileId, order.getPileId())
-            .orderByDesc(DistChargingOrderSnapshot::getRecordTime)
-            .last("LIMIT 1"), false);
+        DistChargingOrderSnapshot latest = findLatestSnapshot(order);
         BigDecimal latestConsumption = latest == null ? null : latest.getElectricityKwh();
         BigDecimal consumption = meterBaselineRegistry.resolveConsumption(order.getId(), absoluteEnergyKwh, latestConsumption);
-        if (latest != null && telemetry.recordTime().equals(latest.getRecordTime())
+        LocalDateTime recordTime = normalizeOrderRecordTime(order, telemetry.recordTime());
+        if (latest != null && recordTime.equals(latest.getRecordTime())
             && latest.getElectricityKwh() != null && consumption.compareTo(latest.getElectricityKwh()) == 0) {
             return;
         }
-        recordSnapshot(order, telemetry.recordTime(), telemetry.voltage(), telemetry.currentA(), telemetry.powerKw(),
-            telemetry.soc(), consumption);
+        // StopTransaction 以及部分桩的增量 MeterValues 可能只携带电量。
+        // 快照中的展示电参沿用上一条可信值，最终电量和记录时间仍以当前报文为准。
+        recordSnapshot(order, recordTime,
+            telemetry.voltage() == null && latest != null ? latest.getVoltage() : telemetry.voltage(),
+            telemetry.currentA() == null && latest != null ? latest.getCurrentA() : telemetry.currentA(),
+            telemetry.powerKw() == null && latest != null ? latest.getPowerKw() : telemetry.powerKw(),
+            telemetry.soc() == null && latest != null ? latest.getSoc() : telemetry.soc(),
+            consumption);
     }
 
-    private void recordInitialSnapshot(DistChargingOrder order, LocalDateTime recordTime) {
-        DistChargingOrderSnapshot existing = snapshotService.getOne(new LambdaQueryWrapper<DistChargingOrderSnapshot>()
+    private void recordInitialSnapshot(DistChargingOrder order, LocalDateTime recordTime,
+                                       BigDecimal carriedConsumption, DistChargingOrderSnapshot latest,
+                                       OcppTelemetry initialTelemetry) {
+        if (latest == null || latest.getRecordTime() == null || recordTime.isAfter(latest.getRecordTime())) {
+            recordSnapshot(order, recordTime, initialTelemetry == null ? null : initialTelemetry.voltage(),
+                initialTelemetry == null ? null : initialTelemetry.currentA(),
+                initialTelemetry == null ? null : initialTelemetry.powerKw(),
+                initialTelemetry == null ? null : initialTelemetry.soc(), carriedConsumption);
+        }
+    }
+
+    /**
+     * SEM 当前的 charge 命令只稳定发送电量、功率和 SoC；尽管配置中声明了 Voltage/Current，
+     * 实际 MeterValues 可能不带这两个 measurand。仅在明确开启本地模拟器时，使用桩档案的
+     * 标称电压和模拟功率补全展示所需电参。真实桩的缺失值保持为空，绝不由平台臆造。
+     */
+    private OcppTelemetry enrichSimulatorTelemetry(DistChargingPile pile, OcppTelemetry telemetry) {
+        if (!isSimulatorPile(pile)) {
+            return telemetry;
+        }
+        BigDecimal voltage = telemetry.voltage();
+        BigDecimal powerKw = telemetry.powerKw();
+        if (voltage == null && pile.getVoltageMax() != null && pile.getVoltageMax().signum() > 0) {
+            voltage = pile.getVoltageMax();
+        }
+        if (powerKw == null && pile.getPowerKw() != null && pile.getPowerKw().signum() > 0) {
+            powerKw = pile.getPowerKw();
+        }
+        BigDecimal currentA = telemetry.currentA();
+        if (currentA == null && voltage != null && voltage.signum() > 0 && powerKw != null && powerKw.signum() > 0) {
+            currentA = powerKw.multiply(THOUSAND).divide(voltage, 1, RoundingMode.HALF_UP);
+        }
+        return new OcppTelemetry(telemetry.recordTime(), voltage, currentA, powerKw,
+            telemetry.interfaceTemp(), telemetry.soc(), telemetry.absoluteEnergyKwh());
+    }
+
+    /** 为 SEM 刚启动、尚未发送首条 MeterValues 的短暂窗口写入可展示的初始实时快照。 */
+    private OcppTelemetry simulatorInitialTelemetry(DistChargingPile pile, LocalDateTime recordTime) {
+        if (!isSimulatorPile(pile)) {
+            return null;
+        }
+        OcppTelemetry telemetry = new OcppTelemetry(recordTime, null, null, null, null,
+            properties.getSimulator().getSocStart(), null);
+        return enrichSimulatorTelemetry(pile, telemetry);
+    }
+
+    private boolean isSimulatorPile(DistChargingPile pile) {
+        if (!properties.getSimulator().isEnabled()) {
+            return false;
+        }
+        String configuredPileNo = properties.getSimulator().getPileNo();
+        return StringUtils.isBlank(configuredPileNo) || configuredPileNo.equals(pile.getPileNo());
+    }
+
+    private DistChargingOrderSnapshot findLatestSnapshot(DistChargingOrder order) {
+        return snapshotService.getOne(new LambdaQueryWrapper<DistChargingOrderSnapshot>()
             .eq(DistChargingOrderSnapshot::getOrderId, order.getId())
             .eq(DistChargingOrderSnapshot::getPileId, order.getPileId())
-            .eq(DistChargingOrderSnapshot::getRecordTime, recordTime)
+            .orderByDesc(DistChargingOrderSnapshot::getRecordTime)
+            .orderByDesc(DistChargingOrderSnapshot::getId)
             .last("LIMIT 1"), false);
-        if (existing == null) {
-            recordSnapshot(order, recordTime, null, null, null, null, BigDecimal.ZERO);
-        }
+    }
+
+    private LocalDateTime normalizeOrderRecordTime(DistChargingOrder order, LocalDateTime recordTime) {
+        return order.getStartTime() != null && recordTime.isBefore(order.getStartTime())
+            ? order.getStartTime() : recordTime;
     }
 
     private void recordSnapshot(DistChargingOrder order, LocalDateTime recordTime, BigDecimal voltage,
@@ -459,7 +587,7 @@ public class OcppMessageService {
             return null;
         }
         List<DistChargingPile> piles = pileMapper.selectList(new LambdaQueryWrapper<DistChargingPile>()
-            .eq(DistChargingPile::getPileNo, chargePointId));
+            .eq(DistChargingPile::getOcppChargePointId, chargePointId));
         return piles.size() == 1 ? piles.get(0) : null;
     }
 

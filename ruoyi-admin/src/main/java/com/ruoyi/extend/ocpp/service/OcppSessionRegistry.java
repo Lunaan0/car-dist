@@ -36,6 +36,11 @@ public class OcppSessionRegistry {
         return session != null && session.isOpen() ? Optional.of(session) : Optional.empty();
     }
 
+    public boolean isCurrent(String chargePointId, String sessionId) {
+        WebSocketSession current = sessions.get(chargePointId);
+        return current != null && current.isOpen() && current.getId().equals(sessionId);
+    }
+
     public boolean unregister(String chargePointId, String sessionId) {
         WebSocketSession current = sessions.get(chargePointId);
         if (current == null || !current.getId().equals(sessionId)) {
@@ -47,6 +52,22 @@ public class OcppSessionRegistry {
     public void send(String chargePointId, String payload) {
         WebSocketSession session = get(chargePointId)
             .orElseThrow(() -> new IllegalStateException("充电桩当前不在线，无法下发指令"));
+        send(chargePointId, session, payload);
+    }
+
+    /**
+     * 仅向产生当前请求的会话回包。设备重连替换会话后，旧会话迟到的处理结果不得发送到新连接。
+     */
+    public boolean sendIfCurrent(String chargePointId, String expectedSessionId, String payload) {
+        WebSocketSession session = sessions.get(chargePointId);
+        if (session == null || !session.isOpen() || !session.getId().equals(expectedSessionId)) {
+            return false;
+        }
+        send(chargePointId, session, payload);
+        return true;
+    }
+
+    private void send(String chargePointId, WebSocketSession session, String payload) {
         try {
             session.sendMessage(new TextMessage(payload));
         } catch (IOException exception) {

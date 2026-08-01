@@ -42,6 +42,7 @@ import com.ruoyi.backend.service.IDistRescueOrderService;
 import com.ruoyi.backend.service.IDistUserService;
 import com.ruoyi.backend.mapper.CarInsurancePolicyMapper;
 import com.ruoyi.common.utils.DateUtils;
+import com.ruoyi.common.utils.MoneyUtils;
 import com.ruoyi.common.utils.StringUtils;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
@@ -50,14 +51,12 @@ import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.Instant;
 import java.time.LocalDate;
-import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.Date;
-import java.util.EnumMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -321,7 +320,7 @@ public class DistReportCenterServiceImpl implements IDistReportCenterService {
                 CarOrderInfo info = infoMap.get(order.getId());
                 DistReportTrendVO trend = resolveTrend(accumulator, order.getCreateTime());
                 if (isDelivered(order)) {
-                    BigDecimal salesAmount = centsToYuan(order.getTotalAmount());
+                    BigDecimal salesAmount = MoneyUtils.centsToYuan(order.getTotalAmount());
                     accumulator.newCarSalesCount++;
                     accumulator.newCarSalesAmount = accumulator.newCarSalesAmount.add(salesAmount);
                     mergeBusinessAmount(accumulator, BUSINESS_NEW_CAR, salesAmount);
@@ -333,7 +332,7 @@ public class DistReportCenterServiceImpl implements IDistReportCenterService {
                 }
                 if (PaymentType.LOAN.equals(order.getPaymentType()) && info != null) {
                     accumulator.financeOrderCount++;
-                    BigDecimal loanAmount = centsToYuan(info.getLoanAmountCents());
+                    BigDecimal loanAmount = MoneyUtils.centsToYuan(info.getLoanAmountCents());
                     accumulator.financeLoanAmount = accumulator.financeLoanAmount.add(loanAmount);
                     trend.setFinanceOrderCount(trend.getFinanceOrderCount() + 1);
                     trend.setFinanceLoanAmount(trend.getFinanceLoanAmount().add(loanAmount));
@@ -347,7 +346,7 @@ public class DistReportCenterServiceImpl implements IDistReportCenterService {
 
             if (context.includes(BUSINESS_COMMISSION) && order.getServiceFee() != null && order.getServiceFee() > 0) {
                 // 服务费按已结算/待结算拆分，供佣金支出卡片直接展示。
-                BigDecimal serviceFee = centsToYuan(order.getServiceFee());
+                BigDecimal serviceFee = MoneyUtils.centsToYuan(order.getServiceFee());
                 accumulator.commissionExpenseTotal = accumulator.commissionExpenseTotal.add(serviceFee);
                 if (SettlementStatus.SETTLED.equals(order.getServiceFeeStatus())) {
                     accumulator.commissionSettledAmount = accumulator.commissionSettledAmount.add(serviceFee);
@@ -380,7 +379,7 @@ public class DistReportCenterServiceImpl implements IDistReportCenterService {
             CarOrder order = orderMap.get(policy.getOrderId());
             if (order == null || resolveMatchedUser(context, order.getUserId(), userMap) == null) continue;
             DistReportTrendVO trend = accumulator.getTrend(policy.getEffectiveDate().format(DATE_FORMATTER));
-            BigDecimal premium = centsToYuan(policy.getPremiumCents());
+            BigDecimal premium = MoneyUtils.centsToYuan(policy.getPremiumCents());
             if (context.includes(BUSINESS_INSURANCE)) {
                 accumulator.insuranceRecordCount++;
                 accumulator.insurancePremiumAmount = accumulator.insurancePremiumAmount.add(premium);
@@ -389,7 +388,7 @@ public class DistReportCenterServiceImpl implements IDistReportCenterService {
                 trend.setInsurancePremiumAmount(trend.getInsurancePremiumAmount().add(premium));
             }
             if (context.includes(BUSINESS_COMMISSION) && policy.getCommissionCents() != null && policy.getCommissionCents() > 0) {
-                BigDecimal commission = centsToYuan(policy.getCommissionCents());
+                BigDecimal commission = MoneyUtils.centsToYuan(policy.getCommissionCents());
                 accumulator.commissionExpenseTotal = accumulator.commissionExpenseTotal.add(commission);
                 // 保单没有单独结算状态，成交并生效即按待结算佣金纳入，后续结算模块可更新该口径。
                 accumulator.commissionPendingAmount = accumulator.commissionPendingAmount.add(commission);
@@ -424,7 +423,7 @@ public class DistReportCenterServiceImpl implements IDistReportCenterService {
             }
             matchedOrderIds.add(order.getId());
             addLevelRecord(accumulator, user);
-            BigDecimal payAmount = nullSafe(order.getPayAmount());
+            BigDecimal payAmount = MoneyUtils.zeroIfNull(order.getPayAmount());
             accumulator.accessoryOrderCount++;
             accumulator.accessorySalesAmount = accumulator.accessorySalesAmount.add(payAmount);
             mergeBusinessAmount(accumulator, BUSINESS_ACCESSORY, payAmount);
@@ -491,9 +490,9 @@ public class DistReportCenterServiceImpl implements IDistReportCenterService {
             }
             addLevelRecord(accumulator, user);
             accumulator.chargingOrderCount++;
-            BigDecimal revenue = isPaidChargingOrder(order) ? nullSafe(order.getTotalAmount()) : BigDecimal.ZERO;
+            BigDecimal revenue = isPaidChargingOrder(order) ? MoneyUtils.zeroIfNull(order.getTotalAmount()) : BigDecimal.ZERO;
             accumulator.chargingRevenue = accumulator.chargingRevenue.add(revenue);
-            accumulator.chargingElectricityKwh = accumulator.chargingElectricityKwh.add(nullSafe(order.getElectricityKwh()));
+            accumulator.chargingElectricityKwh = accumulator.chargingElectricityKwh.add(MoneyUtils.zeroIfNull(order.getElectricityKwh()));
             mergeBusinessAmount(accumulator, BUSINESS_CHARGING, revenue);
             DistReportTrendVO trend = resolveTrend(accumulator, order.getCreateTime());
             trend.setChargingOrderCount(trend.getChargingOrderCount() + 1);
@@ -529,14 +528,14 @@ public class DistReportCenterServiceImpl implements IDistReportCenterService {
             if (user == null || isCancelledMaintenanceOrder(order)) {
                 continue;
             }
-            recordAfterSaleOrder(accumulator, user, order.getCreateTime(), nullSafe(order.getTotalAmount()), true);
+            recordAfterSaleOrder(accumulator, user, order.getCreateTime(), MoneyUtils.zeroIfNull(order.getTotalAmount()), true);
         }
         for (DistRescueOrder order : rescueOrders) {
             DistUser user = resolveMatchedUser(context, order.getUserId(), userMap);
             if (user == null || isCancelledRescueOrder(order)) {
                 continue;
             }
-            recordAfterSaleOrder(accumulator, user, order.getCreateTime(), nullSafe(order.getTotalAmount()), false);
+            recordAfterSaleOrder(accumulator, user, order.getCreateTime(), MoneyUtils.zeroIfNull(order.getTotalAmount()), false);
         }
     }
 
@@ -558,7 +557,7 @@ public class DistReportCenterServiceImpl implements IDistReportCenterService {
                     continue;
                 }
                 addLevelRecord(accumulator, user);
-                BigDecimal rewardAmount = centsToYuan(record.getTotalBonusCents());
+                BigDecimal rewardAmount = MoneyUtils.centsToYuan(record.getTotalBonusCents());
                 accumulator.referralRecordCount++;
                 accumulator.referralRewardAmount = accumulator.referralRewardAmount.add(rewardAmount);
                 mergeBusinessAmount(accumulator, BUSINESS_REFERRAL, rewardAmount);
@@ -587,7 +586,7 @@ public class DistReportCenterServiceImpl implements IDistReportCenterService {
                 continue;
             }
             addLevelRecord(accumulator, user);
-            BigDecimal amount = centsToYuan(detail.getAmountCents());
+            BigDecimal amount = MoneyUtils.centsToYuan(detail.getAmountCents());
             accumulator.commissionExpenseTotal = accumulator.commissionExpenseTotal.add(amount);
             if (REFERRAL_SETTLE_SETTLED.equals(detail.getIncomeStatus())) {
                 accumulator.commissionSettledAmount = accumulator.commissionSettledAmount.add(amount);
@@ -620,11 +619,11 @@ public class DistReportCenterServiceImpl implements IDistReportCenterService {
             }
             addLevelRecord(accumulator, user);
             accumulator.equityGrantCount++;
-            BigDecimal equityAmount = nullSafe(grant.getEquityAmount());
-            BigDecimal optionAmount = nullSafe(grant.getOptionAmount());
+            BigDecimal equityAmount = MoneyUtils.zeroIfNull(grant.getEquityAmount());
+            BigDecimal optionAmount = MoneyUtils.zeroIfNull(grant.getOptionAmount());
             accumulator.equityGrantAmount = accumulator.equityGrantAmount.add(equityAmount);
             accumulator.optionGrantAmount = accumulator.optionGrantAmount.add(optionAmount);
-            accumulator.shareGrantQuantity = accumulator.shareGrantQuantity.add(nullSafe(grant.getShareQuantity()));
+            accumulator.shareGrantQuantity = accumulator.shareGrantQuantity.add(MoneyUtils.zeroIfNull(grant.getShareQuantity()));
             mergeBusinessAmount(accumulator, BUSINESS_EQUITY, equityAmount.add(optionAmount));
             DistReportTrendVO trend = resolveTrend(accumulator, grant.getCreateTime());
             trend.setEquityGrantCount(trend.getEquityGrantCount() + 1);
@@ -936,17 +935,6 @@ public class DistReportCenterServiceImpl implements IDistReportCenterService {
         return DATE_FORMATTER.format(Instant.ofEpochMilli(date.getTime()).atZone(ZoneId.systemDefault()).toLocalDate());
     }
 
-    private BigDecimal centsToYuan(Long cents) {
-        if (cents == null) {
-            return BigDecimal.ZERO;
-        }
-        return BigDecimal.valueOf(cents).divide(BigDecimal.valueOf(100), 2, RoundingMode.HALF_UP);
-    }
-
-    private BigDecimal nullSafe(BigDecimal value) {
-        return value == null ? BigDecimal.ZERO : value;
-    }
-
     private BigDecimal scale(BigDecimal value) {
         return scale(value, 2);
     }
@@ -955,166 +943,4 @@ public class DistReportCenterServiceImpl implements IDistReportCenterService {
         return (value == null ? BigDecimal.ZERO : value).setScale(scale, RoundingMode.HALF_UP);
     }
 
-    /**
-     * 报表聚合流程共享的只读查询上下文。
-     */
-    private static final class QueryContext {
-        private final LocalDate beginDate;
-        private final LocalDate endDate;
-        private final Date beginTime;
-        private final Date endTimeExclusive;
-        private final String provinceName;
-        private final String cityName;
-        private final String districtName;
-        private final Integer level;
-        private final Set<String> businessTypes;
-        private final List<Long> scopedUserIds;
-        private final boolean noDataScope;
-
-        private QueryContext(LocalDate beginDate, LocalDate endDate, Date beginTime, Date endTimeExclusive,
-                             String provinceName, String cityName, String districtName, Integer level,
-                             Set<String> businessTypes, List<Long> scopedUserIds, boolean noDataScope) {
-            this.beginDate = beginDate;
-            this.endDate = endDate;
-            this.beginTime = beginTime;
-            this.endTimeExclusive = endTimeExclusive;
-            this.provinceName = provinceName;
-            this.cityName = cityName;
-            this.districtName = districtName;
-            this.level = level;
-            this.businessTypes = businessTypes;
-            this.scopedUserIds = scopedUserIds;
-            this.noDataScope = noDataScope;
-        }
-
-        private boolean includes(String businessType) {
-            return businessTypes.contains(businessType);
-        }
-
-        private boolean noDataScope() {
-            return noDataScope;
-        }
-
-        private String filterSummary() {
-            List<String> parts = new ArrayList<>();
-            parts.add(beginDate.format(DATE_FORMATTER) + " 至 " + endDate.format(DATE_FORMATTER));
-            if (StringUtils.isNotEmpty(provinceName) || StringUtils.isNotEmpty(cityName) || StringUtils.isNotEmpty(districtName)) {
-                StringBuilder region = new StringBuilder();
-                if (StringUtils.isNotEmpty(provinceName)) {
-                    region.append(provinceName);
-                }
-                if (StringUtils.isNotEmpty(cityName)) {
-                    if (region.length() > 0) {
-                        region.append("/");
-                    }
-                    region.append(cityName);
-                }
-                if (StringUtils.isNotEmpty(districtName)) {
-                    if (region.length() > 0) {
-                        region.append("/");
-                    }
-                    region.append(districtName);
-                }
-                parts.add("区域:" + region);
-            } else {
-                parts.add("区域:全网");
-            }
-            if (level != null) {
-                parts.add("层级:" + level);
-            } else {
-                parts.add("层级:全部");
-            }
-            parts.add("业务:" + businessTypes.stream().map(this::resolveBusinessName).collect(Collectors.joining("、")));
-            return String.join(" | ", parts);
-        }
-
-        private String resolveBusinessName(String businessType) {
-            return switch (businessType) {
-                case BUSINESS_NEW_CAR -> "新车";
-                case BUSINESS_ACCESSORY -> "配件";
-                case BUSINESS_CHARGING -> "充电";
-                case BUSINESS_AFTER_SALE -> "售后";
-                case BUSINESS_REFERRAL -> "转介绍";
-                case BUSINESS_COMMISSION -> "佣金";
-                case BUSINESS_EQUITY -> "股权期权";
-                default -> businessType;
-            };
-        }
-    }
-
-    /**
-     * 报表聚合阶段使用的可变累加器，各业务域扫描时都往这里写统计结果。
-     */
-    private static final class OverviewAccumulator {
-        private final QueryContext context;
-        private long newCarSalesCount;
-        private BigDecimal newCarSalesAmount = BigDecimal.ZERO;
-        private long newCarDeliveredCount;
-        private long financeOrderCount;
-        private BigDecimal financeLoanAmount = BigDecimal.ZERO;
-        private long insuranceRecordCount;
-        private BigDecimal insurancePremiumAmount = BigDecimal.ZERO;
-        private long licenseAuditCount;
-        private long accessoryOrderCount;
-        private long accessorySalesUnits;
-        private BigDecimal accessorySalesAmount = BigDecimal.ZERO;
-        private long chargingOrderCount;
-        private BigDecimal chargingRevenue = BigDecimal.ZERO;
-        private BigDecimal chargingElectricityKwh = BigDecimal.ZERO;
-        private long afterSaleOrderCount;
-        private long maintenanceOrderCount;
-        private long rescueOrderCount;
-        private BigDecimal afterSaleRevenue = BigDecimal.ZERO;
-        private long referralRecordCount;
-        private long referralCompletedCount;
-        private BigDecimal referralRewardAmount = BigDecimal.ZERO;
-        private BigDecimal commissionExpenseTotal = BigDecimal.ZERO;
-        private BigDecimal commissionPendingAmount = BigDecimal.ZERO;
-        private BigDecimal commissionSettledAmount = BigDecimal.ZERO;
-        private long equityGrantCount;
-        private BigDecimal equityGrantAmount = BigDecimal.ZERO;
-        private BigDecimal optionGrantAmount = BigDecimal.ZERO;
-        private BigDecimal shareGrantQuantity = BigDecimal.ZERO;
-        private final Map<String, Long> orderFlowCount = new LinkedHashMap<>();
-        private final Map<String, BigDecimal> businessAmountMap = new LinkedHashMap<>();
-        private final Map<DistUserLevel, Long> levelCount = new EnumMap<>(DistUserLevel.class);
-        private final LinkedHashMap<String, DistReportTrendVO> trendMap = new LinkedHashMap<>();
-
-        private OverviewAccumulator(QueryContext context) {
-            this.context = context;
-            LocalDate current = context.beginDate;
-            while (!current.isAfter(context.endDate)) {
-                String statDate = current.format(DATE_FORMATTER);
-                trendMap.put(statDate, createTrend(statDate));
-                current = current.plusDays(1);
-            }
-        }
-
-        private DistReportTrendVO getTrend(String statDate) {
-            return trendMap.computeIfAbsent(statDate, this::createTrend);
-        }
-
-        private DistReportTrendVO createTrend(String statDate) {
-            DistReportTrendVO trendVO = new DistReportTrendVO();
-            trendVO.setStatDate(statDate);
-            trendVO.setNewCarSalesCount(0L);
-            trendVO.setNewCarSalesAmount(BigDecimal.ZERO);
-            trendVO.setFinanceOrderCount(0L);
-            trendVO.setFinanceLoanAmount(BigDecimal.ZERO);
-            trendVO.setInsuranceRecordCount(0L);
-            trendVO.setInsurancePremiumAmount(BigDecimal.ZERO);
-            trendVO.setLicenseAuditCount(0L);
-            trendVO.setAccessoryOrderCount(0L);
-            trendVO.setAccessorySalesUnits(0L);
-            trendVO.setAccessorySalesAmount(BigDecimal.ZERO);
-            trendVO.setChargingOrderCount(0L);
-            trendVO.setChargingRevenue(BigDecimal.ZERO);
-            trendVO.setAfterSaleOrderCount(0L);
-            trendVO.setAfterSaleRevenue(BigDecimal.ZERO);
-            trendVO.setReferralCount(0L);
-            trendVO.setCommissionExpenseAmount(BigDecimal.ZERO);
-            trendVO.setEquityGrantCount(0L);
-            return trendVO;
-        }
-    }
 }

@@ -2,7 +2,6 @@ package com.ruoyi.backend.mapper;
 
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
-import com.ruoyi.backend.entity.vo.DistServiceOrderReviewDetailVO;
 import com.ruoyi.backend.entity.vo.DistServiceOrderReviewPageVO;
 import org.apache.ibatis.annotations.Param;
 import com.ruoyi.backend.service.DepartmentTaskScopePolicy;
@@ -23,6 +22,6 @@ public interface DistServiceOrderReviewMapper {
                                                          @Param("keyword") String keyword,
                                                          @Param("departmentScope") DepartmentTaskScopePolicy.Scope departmentScope);
 
-    DistServiceOrderReviewDetailVO selectManageDetail(@Param("id") Long id,
-                                                       @Param("departmentScope") DepartmentTaskScopePolicy.Scope departmentScope);
+    DistServiceOrderReviewPageVO selectManageDetail(@Param("id") Long id,
+                                                     @Param("departmentScope") DepartmentTaskScopePolicy.Scope departmentScope);
 }

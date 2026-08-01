@@ -4,8 +4,6 @@ import java.math.BigDecimal;
 import com.baomidou.mybatisplus.annotation.TableName;
 import com.baomidou.mybatisplus.annotation.IdType;
 import com.baomidou.mybatisplus.annotation.TableId;
-import java.time.LocalDateTime;
-import java.io.Serializable;
 
 import com.ruoyi.backend.enums.ChargeType;
 import com.ruoyi.backend.enums.ChargingInterfaceType;
@@ -46,6 +44,15 @@ public class DistChargingPile extends BaseEntity {
      * 桩编号，如：A1、B1、01
      */
     private String pileNo;
+
+    /**
+     * OCPP 协议设备标识。
+     *
+     * <p>该值用于 WebSocket URL、设备鉴权及遥测反查，必须在全局唯一且符合 OCPP
+     * chargePointId 的 ASCII 规则。业务桩编号 {@link #pileNo} 可用于页面展示，允许按站点重复，
+     * 两者不可混用。</p>
+     */
+    private String ocppChargePointId;
 
     /**
      * 桩展示名称

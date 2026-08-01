@@ -2,8 +2,6 @@ package com.ruoyi.backend.entity.vo;
 
 import lombok.Data;
 
-import java.util.List;
-
 @Data
 public class ChargingAllStatsVo {
     private Integer cityCount;      // 覆盖城市

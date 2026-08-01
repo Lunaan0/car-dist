@@ -3,7 +3,6 @@ package com.ruoyi.extend.controller;
 import com.ruoyi.backend.entity.vo.AppMapGeoCodeVo;
 import com.ruoyi.backend.entity.vo.AppMapDistanceVo;
 import com.ruoyi.backend.entity.vo.AppMapLocationVo;
-import com.ruoyi.common.utils.StringUtils;
 import com.ruoyi.common.utils.ip.IpUtils;
 import com.ruoyi.extend.entity.vo.GaodeIpLocationVo;
 import com.ruoyi.extend.service.MapService;
@@ -68,27 +67,9 @@ public class AppMapController {
             @RequestParam(required = false) String ip,
             HttpServletRequest request
     ){
-        String lookupIp = resolveLookupIp(ip, request);
+        String lookupIp = IpUtils.getPublicIpAddr(ip, request);
         return Result.success(gaodeMapService.ipLocation(lookupIp));
     }
-
-    /**
-     * 解析高德 IP 定位使用的 IP。
-     *
-     * <p>App 端通常不会主动传 IP，而是直接调用 /app/map/ip。这里优先使用入参，
-     * 入参为空时从请求头和 remoteAddr 中解析客户端 IP。开发环境经常会得到
-     * 127.0.0.1、192.168.x.x 等内网地址，高德无法用这些地址定位，因此这类地址
-     * 回退为空，让高德按服务端出口公网 IP 尝试定位，避免把无效内网 IP 传给高德。</p>
-     */
-    private String resolveLookupIp(String ip, HttpServletRequest request) {
-        String lookupIp = StringUtils.isNotBlank(ip) ? StringUtils.trim(ip) : IpUtils.getIpAddr(request);
-        if (IpUtils.isUnknown(lookupIp) || IpUtils.internalIp(lookupIp)) {
-            return null;
-        }
-        return lookupIp;
-    }
-
-
 
     @Operation(summary = "逆地理编码", description = "根据经纬度查询地址信息。location 格式为 经度,纬度。")
     @GetMapping("/tencent/regeo")

@@ -78,6 +78,12 @@ public class AppChargingOrderDetailVO {
     /** 当前站点单度费用，单位：元/度 */
     private BigDecimal unitFee;
 
+    /** 下单时冻结的电费单价，用于充电中的实时预估结算。 */
+    private BigDecimal electricityFeeRate;
+
+    /** 下单时冻结的服务费单价，用于充电中的实时预估结算。 */
+    private BigDecimal serviceFeeRate;
+
     /** 下单时锁定的计费模式，前端据此显示元/度或元/时。 */
     private ChargingBillingMode billingMode;
 

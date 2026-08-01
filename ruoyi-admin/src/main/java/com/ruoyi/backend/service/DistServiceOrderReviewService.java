@@ -7,7 +7,6 @@ import com.ruoyi.backend.entity.domain.DistChargingOrder;
 import com.ruoyi.backend.entity.domain.DistMaintenanceOrder;
 import com.ruoyi.backend.entity.domain.DistRescueOrder;
 import com.ruoyi.backend.entity.dto.ServiceOrderReviewPageDTO;
-import com.ruoyi.backend.entity.vo.DistServiceOrderReviewDetailVO;
 import com.ruoyi.backend.entity.vo.DistServiceOrderReviewPageVO;
 import com.ruoyi.backend.mapper.DistServiceOrderReviewMapper;
 import com.ruoyi.backend.mapper.DistChargingOrderMapper;
@@ -49,11 +48,11 @@ public class DistServiceOrderReviewService {
         );
     }
 
-    public DistServiceOrderReviewDetailVO getManageDetail(Long id) {
+    public DistServiceOrderReviewPageVO getManageDetail(Long id) {
         if (id == null || id == 0) {
             throw new ServiceException("订单评论不存在或已删除");
         }
-        DistServiceOrderReviewDetailVO detail = reviewMapper.selectManageDetail(id, DepartmentTaskScopePolicy.resolveCurrent());
+        DistServiceOrderReviewPageVO detail = reviewMapper.selectManageDetail(id, DepartmentTaskScopePolicy.resolveCurrent());
         if (detail == null) {
             throw new ServiceException("订单评论不存在或已删除");
         }
@@ -67,7 +66,7 @@ public class DistServiceOrderReviewService {
         }
         long reviewId = "RESCUE".equals(orderType) ? -orderId
             : "CHARGING".equals(orderType) ? 1_000_000_000L + orderId : orderId;
-        DistServiceOrderReviewDetailVO accessible = getManageDetail(reviewId);
+        DistServiceOrderReviewPageVO accessible = getManageDetail(reviewId);
         if (!orderType.equals(accessible.getOrderType()) || !orderId.equals(accessible.getOrderId())) {
             throw new ServiceException("无权操作当前订单评价");
         }

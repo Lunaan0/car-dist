@@ -6,7 +6,6 @@ import com.baomidou.mybatisplus.annotation.IdType;
 import java.time.LocalDate;
 import com.baomidou.mybatisplus.annotation.TableId;
 import java.time.LocalDateTime;
-import java.io.Serializable;
 
 import com.ruoyi.common.core.domain.BaseEntity;
 import lombok.Data;

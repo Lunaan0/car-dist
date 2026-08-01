@@ -69,6 +69,38 @@ public class IpUtils
     }
 
     /**
+     * 获取可供第三方定位服务查询的公网客户端 IP。
+     *
+     * <p>本机、内网和 unknown 地址无法被公网定位服务识别，此时统一返回 {@code null}，
+     * 由第三方服务按当前服务器的公网出口 IP 处理。该口径集中在公共工具中，避免各 App
+     * Controller 重复实现并逐渐产生差异。</p>
+     *
+     * @param request 请求对象
+     * @return 公网客户端 IP；无法用于公网定位时返回 {@code null}
+     */
+    public static String getPublicIpAddr(HttpServletRequest request)
+    {
+        return normalizePublicIp(getIpAddr(request));
+    }
+
+    /**
+     * 优先使用显式 IP，否则从请求中解析可供第三方定位服务查询的公网客户端 IP。
+     *
+     * @param ip 显式传入的 IP
+     * @param request 请求对象
+     * @return 公网客户端 IP；无法用于公网定位时返回 {@code null}
+     */
+    public static String getPublicIpAddr(String ip, HttpServletRequest request)
+    {
+        return normalizePublicIp(StringUtils.isNotBlank(ip) ? StringUtils.trim(ip) : getIpAddr(request));
+    }
+
+    private static String normalizePublicIp(String ip)
+    {
+        return isUnknown(ip) || internalIp(ip) ? null : ip;
+    }
+
+    /**
      * 检查是否为内部IP地址
      * 
      * @param ip IP地址
@@ -112,6 +144,8 @@ public class IpUtils
                 {
                     return true;
                 }
+                // 172.16-31 才是私网段；必须在此结束，避免 172.168.x.x 落入 192.168.x.x 分支。
+                return false;
             case SECTION_5:
                 switch (b1)
                 {

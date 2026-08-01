@@ -5,7 +5,6 @@ import com.baomidou.mybatisplus.annotation.IdType;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import java.time.LocalDateTime;
-import java.io.Serializable;
 
 import com.ruoyi.backend.enums.CommonPowerStatus;
 import com.ruoyi.backend.enums.MaterialType;

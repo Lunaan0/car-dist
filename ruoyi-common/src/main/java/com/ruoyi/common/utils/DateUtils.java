@@ -176,6 +176,10 @@ public class DateUtils extends org.apache.commons.lang3.time.DateUtils
      */
     public static Date toDate(LocalDateTime temporalAccessor)
     {
+        if (temporalAccessor == null)
+        {
+            return null;
+        }
         ZonedDateTime zdt = temporalAccessor.atZone(ZoneId.systemDefault());
         return Date.from(zdt.toInstant());
     }

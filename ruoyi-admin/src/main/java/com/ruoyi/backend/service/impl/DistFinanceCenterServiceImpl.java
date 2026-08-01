@@ -4,61 +4,39 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
-import com.ruoyi.backend.entity.domain.CarOrder;
-import com.ruoyi.backend.entity.domain.CarInsurancePolicy;
-import com.ruoyi.backend.entity.domain.DistEquityGrant;
 import com.ruoyi.backend.entity.domain.DistFinanceLedger;
 import com.ruoyi.backend.entity.domain.DistFinanceSettlement;
 import com.ruoyi.backend.entity.domain.DistFinanceWithdrawal;
 import com.ruoyi.backend.entity.domain.DistUserBankCard;
-import com.ruoyi.backend.entity.domain.DistReferralIncomeDetail;
-import com.ruoyi.backend.entity.domain.DistUser;
-import com.ruoyi.backend.entity.domain.DistAccessoryOrder;
-import com.ruoyi.backend.entity.domain.DistChargingOrder;
-import com.ruoyi.backend.entity.domain.DistMaintenanceOrder;
-import com.ruoyi.backend.entity.domain.DistRescueOrder;
 import com.ruoyi.backend.entity.dto.FinanceLedgerQueryDTO;
 import com.ruoyi.backend.entity.dto.FinanceLedgerReverseDTO;
 import com.ruoyi.backend.entity.dto.FinanceAuditDTO;
 import com.ruoyi.backend.entity.dto.FinanceSettlementCreateDTO;
 import com.ruoyi.backend.entity.dto.FinanceWithdrawalCreateDTO;
 import com.ruoyi.backend.entity.dto.DistReportQueryDTO;
-import com.ruoyi.backend.entity.dto.CommissionBusinessRuleDTO;
-import com.ruoyi.backend.entity.dto.CommissionLevelRateDTO;
-import com.ruoyi.backend.entity.dto.DeliveryRuleConfigDTO;
 import com.ruoyi.backend.entity.vo.FinanceOverviewVO;
 import com.ruoyi.backend.entity.vo.FinanceReconciliationVO;
 import com.ruoyi.backend.entity.vo.FinanceLedgerVO;
 import com.ruoyi.backend.entity.vo.FinanceSettlementVO;
 import com.ruoyi.backend.entity.vo.FinanceWithdrawalVO;
 import com.ruoyi.backend.entity.vo.DistReportOverviewVO;
-import com.ruoyi.backend.enums.DistUserLevel;
 import com.ruoyi.backend.mapper.DistFinanceLedgerMapper;
 import com.ruoyi.backend.mapper.DistFinanceSettlementMapper;
 import com.ruoyi.backend.mapper.DistFinanceWithdrawalMapper;
-import com.ruoyi.backend.mapper.CarInsurancePolicyMapper;
-import com.ruoyi.backend.service.ICarOrderService;
-import com.ruoyi.backend.service.DistAccessoryOrderService;
-import com.ruoyi.backend.service.IDistChargingOrderService;
-import com.ruoyi.backend.service.IDistMaintenanceOrderService;
-import com.ruoyi.backend.service.IDistRescueOrderService;
 import com.ruoyi.backend.service.IDistEquityGrantService;
 import com.ruoyi.backend.service.IDistFinanceCenterService;
 import com.ruoyi.backend.service.IDeliveryRuleConfigService;
 import com.ruoyi.backend.service.IDistReportCenterService;
-import com.ruoyi.backend.service.DistReferralIncomeDetailService;
-import com.ruoyi.backend.service.IDistUserService;
 import com.ruoyi.backend.service.IDistUserBankCardService;
 import com.ruoyi.common.exception.ServiceException;
-import com.ruoyi.common.utils.DateUtils;
 import com.ruoyi.common.utils.PageUtils;
 import com.ruoyi.common.utils.SecurityUtils;
+import com.ruoyi.common.utils.MoneyUtils;
 import com.ruoyi.common.utils.StringUtils;
 import com.ruoyi.common.utils.uuid.IdUtils;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
-import org.springframework.dao.DuplicateKeyException;
 import org.springframework.beans.BeanUtils;
 
 import java.time.LocalDateTime;
@@ -67,11 +45,7 @@ import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.util.Collection;
 import java.util.List;
-import java.util.Map;
-import java.util.LinkedHashMap;
-import java.util.function.Function;
 import java.util.function.Supplier;
-import java.util.stream.Collectors;
 
 /**
  * 财务现金中心。
@@ -85,7 +59,6 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
 
     private static final String TYPE_COMMISSION = "commission";
     private static final String TYPE_DELIVERY = "delivery_service_fee";
-    private static final String STATUS_PENDING = "pending";
     private static final String STATUS_AVAILABLE = "available";
     private static final String STATUS_SETTLING = "settling";
     private static final String STATUS_SETTLED = "settled";
@@ -93,25 +66,18 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
     private static final String STATUS_WITHDRAWN = "withdrawn";
 
     private final DistFinanceLedgerMapper ledgerMapper;
+    private final FinanceCommissionSyncService financeCommissionSyncService;
     private final DistFinanceSettlementMapper settlementMapper;
     private final DistFinanceWithdrawalMapper withdrawalMapper;
-    private final DistReferralIncomeDetailService referralIncomeService;
-    private final ICarOrderService carOrderService;
-    private final IDistUserService distUserService;
     private final IDistEquityGrantService equityGrantService;
     private final IDeliveryRuleConfigService deliveryRuleConfigService;
     private final IDistReportCenterService reportCenterService;
     private final IDistUserBankCardService distUserBankCardService;
-    private final DistAccessoryOrderService accessoryOrderService;
-    private final IDistChargingOrderService chargingOrderService;
-    private final IDistMaintenanceOrderService maintenanceOrderService;
-    private final IDistRescueOrderService rescueOrderService;
-    private final CarInsurancePolicyMapper insurancePolicyMapper;
 
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void syncBusinessLedgers() {
-        syncSourceLedgers();
+        financeCommissionSyncService.syncSourceLedgers();
     }
 
     @Override
@@ -129,11 +95,11 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
             .in(DistFinanceWithdrawal::getAuditStatus, "pending", "approved")));
         result.setEquityGrantCount(equityGrantService.count());
         DistReportOverviewVO report = reportCenterService.getOverview(new DistReportQueryDTO());
-        BigDecimal revenue = nullSafe(report.getNewCarSalesAmount())
-            .add(nullSafe(report.getInsurancePremiumAmount()))
-            .add(nullSafe(report.getAccessorySalesAmount()))
-            .add(nullSafe(report.getChargingRevenue()))
-            .add(nullSafe(report.getAfterSaleRevenue()));
+        BigDecimal revenue = MoneyUtils.zeroIfNull(report.getNewCarSalesAmount())
+            .add(MoneyUtils.zeroIfNull(report.getInsurancePremiumAmount()))
+            .add(MoneyUtils.zeroIfNull(report.getAccessorySalesAmount()))
+            .add(MoneyUtils.zeroIfNull(report.getChargingRevenue()))
+            .add(MoneyUtils.zeroIfNull(report.getAfterSaleRevenue()));
         BigDecimal cashExpense = BigDecimal.valueOf(ledgers.stream()
             // 已冲正来源只保留审计痕迹，不属于仍应承担的现金支出。
             .filter(item -> !"reversed".equals(item.getLedgerStatus()))
@@ -163,11 +129,11 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
         reportQuery.setBeginDate(begin.toString());
         reportQuery.setEndDate(end.toString());
         DistReportOverviewVO report = reportCenterService.getOverview(reportQuery);
-        BigDecimal revenue = nullSafe(report.getNewCarSalesAmount())
-            .add(nullSafe(report.getInsurancePremiumAmount()))
-            .add(nullSafe(report.getAccessorySalesAmount()))
-            .add(nullSafe(report.getChargingRevenue()))
-            .add(nullSafe(report.getAfterSaleRevenue()));
+        BigDecimal revenue = MoneyUtils.zeroIfNull(report.getNewCarSalesAmount())
+            .add(MoneyUtils.zeroIfNull(report.getInsurancePremiumAmount()))
+            .add(MoneyUtils.zeroIfNull(report.getAccessorySalesAmount()))
+            .add(MoneyUtils.zeroIfNull(report.getChargingRevenue()))
+            .add(MoneyUtils.zeroIfNull(report.getAfterSaleRevenue()));
         FinanceReconciliationVO result = new FinanceReconciliationVO();
         result.setPeriodLabel(begin + " 至 " + end);
         result.setBusinessRevenueYuan(revenue.setScale(2, RoundingMode.HALF_UP));
@@ -285,7 +251,7 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
              * 确认结算单前统一同步，既使本次结算可选择到最新业务收入，也保证写入与状态流转处于同一事务中。
              */
             // 当前方法已经处于结算审核事务中，直接调用内部同步逻辑，避免依赖同类调用无法触发的 AOP 代理。
-            syncSourceLedgers();
+            financeCommissionSyncService.syncSourceLedgers();
             targetStatus = "confirmed";
         } else if ("pay".equals(action) && "confirmed".equals(settlement.getSettlementStatus())) {
             assertSettlementSourcesEligible(id);
@@ -416,338 +382,6 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
         }
     }
 
-    private void syncSourceLedgers() {
-        reverseInvalidOpenLedgers();
-        List<DistReferralIncomeDetail> incomes = referralIncomeService.list(new LambdaQueryWrapper<DistReferralIncomeDetail>()
-            .in(DistReferralIncomeDetail::getIncomeStatus, STATUS_PENDING, STATUS_AVAILABLE, STATUS_SETTLED));
-        Map<Long, DistUser> userMap = loadUsers(incomes.stream().map(DistReferralIncomeDetail::getUserId).toList());
-        for (DistReferralIncomeDetail income : incomes) {
-            if (income.getUserId() == null || income.getAmountCents() == null || income.getAmountCents() == 0) {
-                continue;
-            }
-            DistUser user = userMap.get(income.getUserId());
-            upsertSourceLedger(TYPE_COMMISSION, income.getBusinessType(), "referral_income", income.getId(), income.getBusinessNo(),
-                income.getUserId(), user == null ? null : displayName(user), income.getStoreId(), income.getAmountCents(),
-                normalizeIncomeStatus(income.getIncomeStatus()), DateUtils.toLocalDateTime(income.getCreateTime()), income.getAvailableTime());
-        }
-        // 同一次扫描既要同步交付服务费，也要覆盖服务费为零但已交付、需要参与层级佣金核算的新车订单。
-        List<CarOrder> orders = carOrderService.list(new LambdaQueryWrapper<CarOrder>()
-            .isNotNull(CarOrder::getDeliveredTime));
-        Map<Long, DistUser> orderUserMap = loadUsers(orders.stream().map(CarOrder::getUserId).toList());
-        for (CarOrder order : orders) {
-            if (order.getUserId() == null || order.getDeliveredTime() == null
-                || order.getServiceFee() == null || order.getServiceFee() <= 0) {
-                continue;
-            }
-            DistUser user = orderUserMap.get(order.getUserId());
-            upsertSourceLedger(TYPE_DELIVERY, "new_car", "car_order_service_fee", order.getId(), order.getOrderNo(), order.getUserId(),
-                user == null ? null : displayName(user), order.getStoreId(), order.getServiceFee(),
-                "settled".equals(String.valueOf(order.getServiceFeeStatus()).toLowerCase()) ? STATUS_SETTLED : STATUS_AVAILABLE,
-                order.getDeliveredTime() == null ? DateUtils.toLocalDateTime(order.getCreateTime()) : order.getDeliveredTime(), order.getDeliveredTime());
-        }
-        // 分佣链在一次同步中共享同一份用户索引，避免每笔订单逐级查询父用户形成 N+1。
-        Map<Long, DistUser> commissionUserIndex = distUserService.list().stream()
-            .collect(Collectors.toMap(DistUser::getId, Function.identity()));
-        syncDeliveredOrderCommissions(orders, commissionUserIndex);
-        syncOtherBusinessCommissions(commissionUserIndex);
-    }
-
-    /**
-     * 来源订单取消、退款或收入明细冲正后，尚未冻结的台账不得继续参与结算。
-     * 已进入结算、提现或付款流程的数据保留原状态，必须通过人工冲正处理，避免后台同步绕过审计流程。
-     */
-    private void reverseInvalidOpenLedgers() {
-        List<DistFinanceLedger> openLedgers = ledgerMapper.selectList(new LambdaQueryWrapper<DistFinanceLedger>()
-            .in(DistFinanceLedger::getLedgerStatus, STATUS_PENDING, STATUS_AVAILABLE));
-        for (DistFinanceLedger ledger : openLedgers) {
-            if (!isSourceEligible(ledger)) {
-                updateLedgerStatus(ledger.getId(), "reversed");
-            }
-        }
-    }
-
-    private boolean isSourceEligible(DistFinanceLedger ledger) {
-        if (ledger.getSourceId() == null || StringUtils.isEmpty(ledger.getSourceType())) {
-            return false;
-        }
-        return switch (ledger.getSourceType()) {
-            case "referral_income" -> {
-                DistReferralIncomeDetail income = referralIncomeService.getById(ledger.getSourceId());
-                yield income != null && (STATUS_PENDING.equals(income.getIncomeStatus())
-                    || STATUS_AVAILABLE.equals(income.getIncomeStatus()) || STATUS_SETTLED.equals(income.getIncomeStatus()));
-            }
-            case "car_order_service_fee" -> {
-                CarOrder order = carOrderService.getById(ledger.getSourceId());
-                yield order != null && order.getServiceFee() != null && order.getServiceFee() > 0 && order.getDeliveredTime() != null;
-            }
-            case "car_order_commission" -> {
-                CarOrder order = carOrderService.getById(ledger.getSourceId());
-                yield order != null && "new_car".equals(order.getOrderType()) && order.getDeliveredTime() != null
-                    && order.getTotalAmount() != null && order.getTotalAmount() > 0;
-            }
-            case "accessory_order_commission" -> {
-                DistAccessoryOrder order = accessoryOrderService.getById(ledger.getSourceId());
-                yield order != null && Integer.valueOf(2).equals(order.getOrderStatus())
-                    && order.getPayAmount() != null && order.getPayAmount().compareTo(BigDecimal.ZERO) > 0;
-            }
-            case "charging_order_commission" -> {
-                DistChargingOrder order = chargingOrderService.getById(ledger.getSourceId());
-                yield order != null && order.getOrderStatus() != null && order.getPayStatus() != null
-                    && order.getOrderStatus().getCode() == 2 && order.getPayStatus().getCode() == 1;
-            }
-            case "maintenance_order_commission" -> {
-                DistMaintenanceOrder order = maintenanceOrderService.getById(ledger.getSourceId());
-                yield order != null && "3".equals(order.getOrderStatus()) && "1".equals(order.getPayStatus());
-            }
-            case "rescue_order_commission" -> {
-                DistRescueOrder order = rescueOrderService.getById(ledger.getSourceId());
-                yield order != null && "3".equals(order.getOrderStatus());
-            }
-            default -> true;
-        };
-    }
-
-    /** 其余业务沿用同一分销链和规则快照，完成条件由各自订单状态决定。 */
-    private void syncOtherBusinessCommissions(Map<Long, DistUser> commissionUserIndex) {
-        Map<String, CommissionBusinessRuleDTO> rules = deliveryRuleConfigService.getConfig().getBusinessRules().stream()
-            .filter(item -> Boolean.TRUE.equals(item.getEnabled()))
-            .collect(Collectors.toMap(CommissionBusinessRuleDTO::getBusinessType, Function.identity(), (left, right) -> left));
-        CommissionBusinessRuleDTO accessoryRule = rules.get("accessory");
-        if (accessoryRule != null) {
-            for (DistAccessoryOrder order : accessoryOrderService.list()) {
-                if (order.getUserId() != null && order.getPayAmount() != null && order.getPayAmount().compareTo(BigDecimal.ZERO) > 0
-                    && Integer.valueOf(2).equals(order.getOrderStatus())) {
-                    syncBusinessCommission("accessory", "accessory_order_commission", order.getId(), order.getOrderNo(), order.getUserId(),
-                        yuanToCents(order.getPayAmount()), order.getPaidAt() == null
-                ? DateUtils.toLocalDateTime(order.getUpdateTime()) : order.getPaidAt(), accessoryRule, commissionUserIndex);
-                }
-            }
-        }
-        CommissionBusinessRuleDTO chargingRule = rules.get("charging");
-        if (chargingRule != null) {
-            for (DistChargingOrder order : chargingOrderService.list()) {
-                if (order.getUserId() != null && order.getTotalAmount() != null && order.getOrderStatus() != null && order.getPayStatus() != null
-                    && order.getOrderStatus().getCode() == 2 && order.getPayStatus().getCode() == 1) {
-                    syncBusinessCommission("charging", "charging_order_commission", order.getId(), order.getOrderNo(), order.getUserId(),
-            yuanToCents(order.getTotalAmount()), order.getPayTime() == null ? DateUtils.toLocalDateTime(order.getCreateTime()) : order.getPayTime(), chargingRule, commissionUserIndex);
-                }
-            }
-        }
-        CommissionBusinessRuleDTO afterSaleRule = rules.get("after_sale");
-        if (afterSaleRule != null) {
-            for (DistMaintenanceOrder order : maintenanceOrderService.list()) {
-                if (order.getUserId() != null && order.getTotalAmount() != null && order.getTotalAmount().compareTo(BigDecimal.ZERO) > 0
-                    && "3".equals(order.getOrderStatus()) && "1".equals(order.getPayStatus())) {
-                    syncBusinessCommission("after_sale", "maintenance_order_commission", order.getId(), order.getOrderNo(), order.getUserId(),
-            yuanToCents(order.getTotalAmount()), DateUtils.toLocalDateTime(order.getUpdateTime()), afterSaleRule, commissionUserIndex);
-                }
-            }
-            for (DistRescueOrder order : rescueOrderService.list()) {
-                if (order.getUserId() != null && order.getTotalAmount() != null && order.getTotalAmount().compareTo(BigDecimal.ZERO) > 0
-                    && "3".equals(order.getOrderStatus())) {
-                    syncBusinessCommission("after_sale", "rescue_order_commission", order.getId(), order.getOrderNo(), order.getUserId(),
-            yuanToCents(order.getTotalAmount()), order.getFinishTime() == null ? DateUtils.toLocalDateTime(order.getCreateTime()) : order.getFinishTime(), afterSaleRule, commissionUserIndex);
-                }
-            }
-        }
-        syncInsuranceCommissions(rules.get("insurance"), commissionUserIndex);
-    }
-
-    /**
-     * 保险保单以“已支付且已生效”为成交条件，不能仅凭录入草稿或报价就生成分佣。
-     * 保单佣金字段是保险公司结算信息，分销链路仍按保险业务规则和实收保费计算，
-     * 以便与新车、配件等业务保持统一的角色分佣口径。
-     */
-    private void syncInsuranceCommissions(CommissionBusinessRuleDTO insuranceRule,
-                                          Map<Long, DistUser> commissionUserIndex) {
-        if (insuranceRule == null) {
-            return;
-        }
-        List<CarInsurancePolicy> policies = insurancePolicyMapper.selectList(new LambdaQueryWrapper<CarInsurancePolicy>()
-            .eq(CarInsurancePolicy::getStatus, "effective")
-            .eq(CarInsurancePolicy::getPayStatus, "1"));
-        if (policies.isEmpty()) {
-            return;
-        }
-        List<Long> orderIds = policies.stream().map(CarInsurancePolicy::getOrderId)
-            .filter(java.util.Objects::nonNull).distinct().toList();
-        if (orderIds.isEmpty()) {
-            return;
-        }
-        Map<Long, CarOrder> orderIndex = carOrderService.list().stream()
-            .filter(order -> orderIds.contains(order.getId()))
-            .collect(Collectors.toMap(CarOrder::getId, Function.identity()));
-        for (CarInsurancePolicy policy : policies) {
-            CarOrder order = orderIndex.get(policy.getOrderId());
-            if (order == null || order.getUserId() == null || policy.getPremiumCents() == null
-                || policy.getPremiumCents() <= 0) {
-                continue;
-            }
-            syncBusinessCommission("insurance", "insurance_policy_commission", policy.getId(), policy.getPolicyNo(),
-                order.getUserId(), policy.getPremiumCents(), policy.getPaidTime(), insuranceRule, commissionUserIndex);
-        }
-    }
-
-    private void syncBusinessCommission(String businessType, String sourceType, Long sourceId, String sourceNo, Long userId,
-                                        long amountCents, LocalDateTime occurredTime, CommissionBusinessRuleDTO rule,
-                                        Map<Long, DistUser> commissionUserIndex) {
-        if (amountCents <= 0) {
-            return;
-        }
-        for (Map.Entry<DistUserLevel, DistUser> entry : resolveCommissionChain(userId, commissionUserIndex).entrySet()) {
-            BigDecimal rate = resolveRate(rule.getLevelRates(), entry.getKey());
-            long commission = calculateCommission(amountCents, rate);
-            if (commission <= 0) {
-                continue;
-            }
-            DistUser beneficiary = entry.getValue();
-            upsertSourceLedger(TYPE_COMMISSION, businessType, sourceType, sourceId, sourceNo, beneficiary.getId(), displayName(beneficiary),
-                beneficiary.getStoreId(), commission, STATUS_AVAILABLE, occurredTime, occurredTime,
-                commissionSnapshot(rate, entry.getKey(), amountCents));
-        }
-    }
-
-    private long yuanToCents(BigDecimal amount) {
-        return amount.movePointRight(2).setScale(0, RoundingMode.HALF_UP).longValue();
-    }
-
-    /**
-     * 冻结佣金比例及其计算基数，营业查询不得再依赖会被改价、退款或删除的订单金额。
-     */
-    private String commissionSnapshot(BigDecimal rate, DistUserLevel level, long commissionBaseAmountCents) {
-        return "{\"ratePercent\":\"" + rate + "\",\"roleLevel\":" + level.getCode()
-            + ",\"commissionBaseAmountCents\":" + commissionBaseAmountCents + "}";
-    }
-
-    /**
-     * 将已交付新车按现有六级规则拆成各角色的佣金台账。只落已交付订单，且每个角色以
-     * “订单 + 角色受益人”作为唯一来源，规则调整后不会覆盖已进入财务流程的历史记录。
-     */
-    private void syncDeliveredOrderCommissions(List<CarOrder> orders, Map<Long, DistUser> commissionUserIndex) {
-        DeliveryRuleConfigDTO config = deliveryRuleConfigService.getConfig();
-        CommissionBusinessRuleDTO rule = config.getBusinessRules().stream()
-            .filter(item -> "new_car".equals(item.getBusinessType()) && Boolean.TRUE.equals(item.getEnabled()))
-            .findFirst().orElse(null);
-        if (rule == null) {
-            return;
-        }
-        CommissionLevelRateDTO rates = rule.getLevelRates();
-        for (CarOrder order : orders) {
-            if (!"new_car".equals(order.getOrderType()) || order.getDeliveredTime() == null
-                || order.getTotalAmount() == null || order.getTotalAmount() <= 0 || order.getUserId() == null) {
-                continue;
-            }
-            Map<DistUserLevel, DistUser> chain = resolveCommissionChain(order.getUserId(), commissionUserIndex);
-            for (Map.Entry<DistUserLevel, DistUser> entry : chain.entrySet()) {
-                BigDecimal rate = resolveRate(rates, entry.getKey());
-                long amount = calculateCommission(order.getTotalAmount(), rate);
-                if (amount <= 0) {
-                    continue;
-                }
-                DistUser beneficiary = entry.getValue();
-                upsertSourceLedger(TYPE_COMMISSION, "new_car", "car_order_commission", order.getId(), order.getOrderNo(),
-                    beneficiary.getId(), displayName(beneficiary), beneficiary.getStoreId(), amount, STATUS_AVAILABLE,
-                    order.getDeliveredTime(), order.getDeliveredTime(), commissionSnapshot(rate, entry.getKey(), order.getTotalAmount()));
-            }
-        }
-    }
-
-    /** 沿分销父链向上查找各层级，遇到重复层级时保留距离订单最近的实际归属人。 */
-    private Map<DistUserLevel, DistUser> resolveCommissionChain(Long orderUserId,
-                                                                Map<Long, DistUser> commissionUserIndex) {
-        Map<DistUserLevel, DistUser> chain = new LinkedHashMap<>();
-        DistUser current = commissionUserIndex.get(orderUserId);
-        int maxDepth = 12;
-        while (current != null && maxDepth-- > 0) {
-            if (current.getLevel() != null) {
-                chain.putIfAbsent(current.getLevel(), current);
-            }
-            current = current.getParentId() == null ? null : commissionUserIndex.get(current.getParentId());
-        }
-        return chain;
-    }
-
-    private BigDecimal resolveRate(CommissionLevelRateDTO rates, DistUserLevel level) {
-        if (rates == null || level == null) {
-            return BigDecimal.ZERO;
-        }
-        return switch (level) {
-            case SALESMAN -> rates.getSalesmanRate();
-            case STORE -> rates.getStoreRate();
-            case DISTRICT_AGENT -> rates.getDistrictRate();
-            case CITY_AGENT -> rates.getCityRate();
-            case PROVINCE_AGENT -> rates.getProvinceRate();
-            // 总部不一定有 dist_user 归属记录，不能伪造一笔无受益人的现金台账。
-            default -> BigDecimal.ZERO;
-        };
-    }
-
-    private long calculateCommission(Long totalAmountCents, BigDecimal rate) {
-        if (rate == null || rate.compareTo(BigDecimal.ZERO) <= 0) {
-            return 0L;
-        }
-        return BigDecimal.valueOf(totalAmountCents).multiply(rate).divide(BigDecimal.valueOf(100), 0, RoundingMode.HALF_UP).longValue();
-    }
-
-    private BigDecimal nullSafe(BigDecimal value) {
-        return value == null ? BigDecimal.ZERO : value;
-    }
-
-    private void upsertSourceLedger(String ledgerType, String businessType, String sourceType, Long sourceId, String sourceNo,
-                                    Long beneficiaryId, String beneficiaryName, Long storeId, Long amount, String status,
-                                    LocalDateTime occurredTime, LocalDateTime availableTime) {
-        upsertSourceLedger(ledgerType, businessType, sourceType, sourceId, sourceNo, beneficiaryId, beneficiaryName, storeId,
-            amount, status, occurredTime, availableTime, null);
-    }
-
-    private void upsertSourceLedger(String ledgerType, String businessType, String sourceType, Long sourceId, String sourceNo,
-                                    Long beneficiaryId, String beneficiaryName, Long storeId, Long amount, String status,
-                                    LocalDateTime occurredTime, LocalDateTime availableTime, String snapshotJson) {
-        DistFinanceLedger existing = ledgerMapper.selectOne(new LambdaQueryWrapper<DistFinanceLedger>()
-            .eq(DistFinanceLedger::getLedgerType, ledgerType).eq(DistFinanceLedger::getSourceType, sourceType)
-            .eq(DistFinanceLedger::getSourceId, sourceId).eq(DistFinanceLedger::getBeneficiaryUserId, beneficiaryId));
-        if (existing != null) {
-            // 进入结算或提现流程后状态由财务动作维护，不能被来源表的旧状态回写覆盖。
-            // 订单层级佣金还额外冻结了比例快照，即使尚未结算也不能因后台改规则而重算历史订单。
-            if (!sourceType.endsWith("_commission")
-                && (STATUS_PENDING.equals(existing.getLedgerStatus()) || STATUS_AVAILABLE.equals(existing.getLedgerStatus()))) {
-                // 状态条件与更新必须在同一条 SQL 中执行，避免结算或提现已推进后被来源同步回写。
-                ledgerMapper.update(null, new LambdaUpdateWrapper<DistFinanceLedger>()
-                    .eq(DistFinanceLedger::getId, existing.getId())
-                    .in(DistFinanceLedger::getLedgerStatus, STATUS_PENDING, STATUS_AVAILABLE)
-                    .set(DistFinanceLedger::getAmountCents, amount)
-                    .set(DistFinanceLedger::getLedgerStatus, status)
-                    .set(DistFinanceLedger::getAvailableTime, availableTime)
-                    .set(DistFinanceLedger::getSnapshotJson, snapshotJson));
-            }
-            return;
-        }
-        DistFinanceLedger ledger = new DistFinanceLedger();
-        ledger.setLedgerNo("FL" + IdUtils.fastSimpleUUID().substring(0, 20).toUpperCase());
-        ledger.setLedgerType(ledgerType);
-        ledger.setBusinessType(StringUtils.isEmpty(businessType) ? "other" : businessType);
-        ledger.setSourceType(sourceType);
-        ledger.setSourceId(sourceId);
-        ledger.setSourceNo(sourceNo);
-        ledger.setBeneficiaryUserId(beneficiaryId);
-        ledger.setBeneficiaryName(beneficiaryName);
-        ledger.setStoreId(storeId);
-        ledger.setAmountCents(amount);
-        ledger.setLedgerStatus(status);
-        ledger.setOccurredTime(occurredTime == null ? LocalDateTime.now() : occurredTime);
-        ledger.setAvailableTime(availableTime);
-        ledger.setSnapshotJson(snapshotJson);
-        ledger.setCreateBy("finance-sync");
-        try {
-            ledgerMapper.insert(ledger);
-        } catch (DuplicateKeyException exception) {
-            /*
-             * 同一来源被两个并发的列表/总览请求首次同步时，唯一索引会由其中一个事务完成落账。
-             * 此处不把已由另一事务成功写入的同一笔台账误报为页面错误。
-             */
-        }
-    }
-
     private List<DistFinanceLedger> loadLedgers(Collection<Long> ids, String expectedStatus) {
         if (ids == null || ids.isEmpty() || ids.stream().anyMatch(item -> item == null)) {
             throw new ServiceException("台账选择不合法");
@@ -813,7 +447,8 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
     private void assertSettlementSourcesEligible(Long settlementId) {
         List<DistFinanceLedger> ledgers = ledgerMapper.selectList(new LambdaQueryWrapper<DistFinanceLedger>()
             .eq(DistFinanceLedger::getSettlementId, settlementId));
-        if (ledgers.isEmpty() || ledgers.stream().anyMatch(item -> !isSourceEligible(item))) {
+        if (ledgers.isEmpty()
+            || ledgers.stream().anyMatch(item -> !financeCommissionSyncService.isSourceEligible(item))) {
             throw new ServiceException("结算单存在已失效来源，不能登记付款，请取消结算单后重新核算");
         }
     }
@@ -840,27 +475,6 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
         if (updated != 1) {
             throw new ServiceException("台账状态已变化，请重新选择后提现");
         }
-    }
-
-    private Map<Long, DistUser> loadUsers(List<Long> ids) {
-        List<Long> userIds = ids == null ? List.of() : ids.stream()
-            .filter(java.util.Objects::nonNull)
-            .distinct()
-            .toList();
-        // MyBatis-Plus 对空集合会拼出 IN ()，MySQL 会直接报语法错误；无用户时无需查询。
-        if (userIds.isEmpty()) {
-            return Map.of();
-        }
-        return distUserService.listByIds(userIds).stream()
-            .collect(Collectors.toMap(DistUser::getId, Function.identity()));
-    }
-
-    private String displayName(DistUser user) {
-        return StringUtils.isNotEmpty(user.getRealName()) ? user.getRealName() : user.getUsername();
-    }
-
-    private String normalizeIncomeStatus(String status) {
-        return STATUS_SETTLED.equals(status) ? STATUS_SETTLED : STATUS_AVAILABLE.equals(status) ? STATUS_AVAILABLE : STATUS_PENDING;
     }
 
     private long sumByStatus(List<DistFinanceLedger> ledgers, String status) {

@@ -36,7 +36,7 @@ public class OcppCommandService {
         ObjectNode payload = codec.objectNode();
         payload.put("connectorId", 1);
         payload.put("idTag", idTag);
-        return send(pile.getPileNo(), "RemoteStartTransaction", payload);
+        return send(pile.getOcppChargePointId(), "RemoteStartTransaction", payload);
     }
 
     public String remoteStop(Long pileId, Long transactionId) {
@@ -46,7 +46,7 @@ public class OcppCommandService {
         DistChargingPile pile = requirePile(pileId);
         ObjectNode payload = codec.objectNode();
         payload.put("transactionId", transactionId);
-        return send(pile.getPileNo(), "RemoteStopTransaction", payload);
+        return send(pile.getOcppChargePointId(), "RemoteStopTransaction", payload);
     }
 
     /**
@@ -75,7 +75,7 @@ public class OcppCommandService {
             throw new ServiceException("充电桩 ID 不能为空");
         }
         DistChargingPile pile = pileMapper.selectById(pileId);
-        if (pile == null || StringUtils.isBlank(pile.getPileNo())) {
+        if (pile == null || StringUtils.isBlank(pile.getOcppChargePointId())) {
             throw new ServiceException("充电桩不存在或未配置 OCPP chargePointId");
         }
         return pile;

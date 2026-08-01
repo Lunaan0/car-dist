@@ -21,10 +21,8 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
-import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.util.*;
-import java.util.stream.Collectors;
 
 /**
  * 所有用户收款订单共用的支付编排服务。
@@ -185,7 +183,20 @@ public class UniversalPaymentServiceImpl implements IUniversalPaymentService {
         }
         return target(order.getOrderNo(), cents(order.getPayAmount()));
     }
-    private Target chargingTarget(Long userId, Long id) { DistChargingOrder order=require(chargingOrderMapper.selectById(id),"充电订单不存在"); assertOwner(userId,order.getUserId()); if (!OrderStatus.COMPLETED.equals(order.getOrderStatus())) throw new ServiceException("充电结束结算后才能支付"); return target(order.getOrderNo(),cents(order.getTotalAmount())); }
+    private Target chargingTarget(Long userId, Long id) {
+        DistChargingOrder order = require(chargingOrderMapper.selectById(id), "充电订单不存在");
+        assertOwner(userId, order.getUserId());
+        if (!OrderStatus.COMPLETED.equals(order.getOrderStatus())) {
+            throw new ServiceException("充电结束结算后才能支付");
+        }
+        if (!PayStatus.UNPAID.equals(order.getPayStatus())) {
+            throw new ServiceException("该充电订单已结清，请勿重复支付");
+        }
+        if (order.getTotalAmount() == null || order.getTotalAmount().compareTo(BigDecimal.ZERO) <= 0) {
+            throw new ServiceException("零金额充电订单无需支付，请刷新订单状态");
+        }
+        return target(order.getOrderNo(), cents(order.getTotalAmount()));
+    }
     private Target maintenanceTarget(Long userId, Long id) {
         DistMaintenanceOrder order = require(maintenanceOrderMapper.selectById(id), "维保订单不存在");
         assertOwner(userId, order.getUserId());

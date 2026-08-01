@@ -6,7 +6,6 @@ import com.baomidou.mybatisplus.annotation.TableLogic;
 import com.baomidou.mybatisplus.annotation.IdType;
 import com.baomidou.mybatisplus.annotation.TableId;
 import java.time.LocalDateTime;
-import java.io.Serializable;
 
 import com.ruoyi.backend.enums.OrderStatus;
 import com.ruoyi.backend.enums.PayStatus;
@@ -87,6 +86,13 @@ public class DistChargingOrder extends BaseEntity {
      * 结束SOC
      */
     private Integer endSoc;
+
+    /**
+     * OCPP 设备交易是否仍处于活跃状态。该字段与订单“充电中”状态分离：订单需要由 App 结算，
+     * 但只有设备已经完成 StopTransaction 后才允许结算，避免应用重启丢失内存状态后提前释放订单。
+     * 历史订单为空时保留旧逻辑兼容，由首次 OCPP 报文补齐状态。
+     */
+    private Boolean deviceTransactionActive;
 
     /**
      * 下单时锁定的计费模式。

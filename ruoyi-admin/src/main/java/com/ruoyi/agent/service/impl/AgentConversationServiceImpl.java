@@ -8,7 +8,7 @@ import com.ruoyi.agent.mapper.AgentMessageMapper;
 import com.ruoyi.agent.model.AgentContextMessage;
 import com.ruoyi.agent.model.AgentUserProfile;
 import com.ruoyi.agent.service.IAgentConversationService;
-import com.ruoyi.agent.service.IAgentConversationSummaryService;
+import com.ruoyi.agent.service.AgentConversationSummaryService;
 import com.ruoyi.agent.service.AgentConversationLock;
 import com.ruoyi.backend.entity.domain.DistUser;
 import com.ruoyi.backend.service.IDistUserService;
@@ -40,7 +40,7 @@ public class AgentConversationServiceImpl implements IAgentConversationService {
     private final AgentMessageMapper messageMapper;
     private final RedisCache redisCache;
     private final IDistUserService distUserService;
-    private final IAgentConversationSummaryService conversationSummaryService;
+    private final AgentConversationSummaryService conversationSummaryService;
     private final AgentConversationLock conversationLock;
     private final TaskExecutor taskExecutor;
 
@@ -48,7 +48,7 @@ public class AgentConversationServiceImpl implements IAgentConversationService {
                                         AgentMessageMapper messageMapper,
                                         RedisCache redisCache,
                                         IDistUserService distUserService,
-                                        IAgentConversationSummaryService conversationSummaryService,
+                                        AgentConversationSummaryService conversationSummaryService,
                                         AgentConversationLock conversationLock,
                                         @Qualifier("threadPoolTaskExecutor") TaskExecutor taskExecutor) {
         this.conversationMapper = conversationMapper;

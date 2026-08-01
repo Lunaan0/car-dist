@@ -2,10 +2,7 @@ package com.ruoyi.backend.entity.domain;
 
 import com.baomidou.mybatisplus.annotation.*;
 
-import java.time.LocalDateTime;
-import java.io.Serializable;
 
-import com.fasterxml.jackson.annotation.JsonFormat;
 import com.ruoyi.backend.enums.DriveType;
 import com.ruoyi.backend.enums.EnergyType;
 import com.ruoyi.common.core.domain.BaseEntity;

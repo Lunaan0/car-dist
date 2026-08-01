@@ -19,6 +19,7 @@ import com.ruoyi.backend.entity.vo.DistServiceTechnicianManageVO;
 import com.ruoyi.backend.entity.vo.DistServiceTechnicianSkillVO;
 import com.ruoyi.backend.entity.vo.DistServiceTechnicianSkillSummaryVO;
 import com.ruoyi.backend.entity.vo.DistServiceTechnicianDetailVO;
+import com.ruoyi.backend.entity.vo.ServiceTechnicianPerformanceVO;
 import com.ruoyi.backend.enums.ServiceTechnicianSkill;
 import com.ruoyi.backend.mapper.DistServiceTechnicianMapper;
 import com.ruoyi.backend.mapper.DistServiceTechnicianSkillMapper;
@@ -353,6 +354,14 @@ public class DistServiceTechnicianServiceImpl extends ServiceImpl<DistServiceTec
         DistServiceTechnician technician = getMyProfile(userId);
         if (technician == null || !AUDIT_APPROVED.equals(technician.getAuditStatus())) throw new ServiceException("当前账号不是审核通过的服务技师");
         return technician;
+    }
+
+    @Override
+    public ServiceTechnicianPerformanceVO getLivePerformance(Long technicianId) {
+        if (technicianId == null) {
+            return null;
+        }
+        return baseMapper.selectLivePerformance(technicianId);
     }
 
     @Override

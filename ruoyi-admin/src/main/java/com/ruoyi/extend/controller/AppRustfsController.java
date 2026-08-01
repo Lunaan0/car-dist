@@ -164,14 +164,13 @@ public class AppRustfsController {
     public Result<String> presign(
             @Parameter(description = "对象键，例如 avatar/2026/07/15/abc123.png", required = true)
             @RequestParam("objectKey") @NotBlank(message = "objectKey 不能为空") String objectKey) {
+        // 该入口面向 App 用户生成公开桶对象的短时读取地址，因此既要求请求已认证，
+        // 也要求认证主体是 AppLoginUser，避免后台管理登录态误用 App 资源接口。
         AppSecurityUtils.getRequiredDistUserId();
         String presignedUrl = carModelCoverPresignService.supports(objectKey)
                 ? carModelCoverPresignService.getPresignedUrl(objectKey)
                 : objectStorageService.createPresignedGetUrl(null, objectKey);
         return Result.success(presignedUrl);
-        // 该入口只生成公开桶对象的短时读取地址。后台车型管理与 App 均使用同一
-        // 对象键读取封面图；公开对象本身没有用户归属限制，因此只要求已登录，
-        // 不能再强制要求 principal 必须是 AppLoginUser。
     }
 
     /**

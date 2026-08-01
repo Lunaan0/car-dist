@@ -156,7 +156,7 @@
         ORDER BY review.review_time DESC, review.order_create_time DESC, review.id DESC
     </select>
 
-    <select id="selectManageDetail" resultType="com.ruoyi.backend.entity.vo.DistServiceOrderReviewDetailVO">
+    <select id="selectManageDetail" resultType="com.ruoyi.backend.entity.vo.DistServiceOrderReviewPageVO">
         SELECT review.*
         FROM (
             <include refid="reviewUnion"/>

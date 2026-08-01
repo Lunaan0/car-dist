@@ -2,7 +2,6 @@ package com.ruoyi.backend.controller.dist;
 
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.ruoyi.backend.entity.dto.ServiceOrderReviewPageDTO;
-import com.ruoyi.backend.entity.vo.DistServiceOrderReviewDetailVO;
 import com.ruoyi.backend.entity.vo.DistServiceOrderReviewPageVO;
 import com.ruoyi.backend.service.DistServiceOrderReviewService;
 import com.ruoyi.common.core.domain.Result;
@@ -30,7 +29,7 @@ public class DistServiceOrderReviewController {
 
     @PreAuthorize("@ss.hasPermi('dist:service-order-review:query')")
     @GetMapping("/{id}")
-    public Result<DistServiceOrderReviewDetailVO> detail(@PathVariable Long id) {
+    public Result<DistServiceOrderReviewPageVO> detail(@PathVariable Long id) {
         return Result.success(reviewService.getManageDetail(id));
     }
 

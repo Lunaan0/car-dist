@@ -7,6 +7,7 @@ import com.ruoyi.backend.entity.dto.ChargingOrderReviewDTO;
 import com.ruoyi.backend.entity.vo.AppChargingOrderCreateVO;
 import com.ruoyi.backend.entity.vo.AppChargingOrderDetailVO;
 import com.ruoyi.backend.entity.vo.AppChargingOrderHistoryVO;
+import com.ruoyi.backend.entity.vo.AppChargingOrderFinishVO;
 import com.ruoyi.backend.entity.vo.ChargingAllStatsVo;
 import com.ruoyi.backend.entity.vo.ChargingConfirmVo;
 import com.ruoyi.backend.entity.vo.ChargingStationDetailVo;
@@ -16,7 +17,6 @@ import com.ruoyi.backend.service.IDistChargingPileService;
 import com.ruoyi.backend.service.IDistChargingStationService;
 import static com.ruoyi.backend.utils.AppSecurityUtils.resolveDistUserId;
 import com.ruoyi.common.core.domain.AjaxResult;
-import com.ruoyi.common.utils.StringUtils;
 import com.ruoyi.common.utils.ip.IpUtils;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -67,24 +67,9 @@ public class AppChargingStationController {
         pageDTO.setStationName(keyword);
         pageDTO.setPageNum(pageNum);
         pageDTO.setPageSize(pageSize);
-        pageDTO.setClientIp(resolveLookupIp(request));
+        pageDTO.setClientIp(IpUtils.getPublicIpAddr(request));
         IPage<ChargingStationVo> data = chargingStationService.listPage(pageDTO);
         return AjaxResult.success(data);
-    }
-
-    /**
-     * 解析高德 IP 定位使用的客户端 IP。
-     *
-     * <p>App 端列表不额外要求传经纬度，后端会从请求头和 remoteAddr 解析当前客户端 IP。开发环境、
-     * 内网代理或本机调试时经常只能拿到 127.0.0.1、192.168.x.x 等内网地址，高德无法用这类 IP
-     * 定位，因此这里返回 null，让高德按服务端出口公网 IP 尝试定位，避免把无效内网 IP 传给高德。</p>
-     */
-    private String resolveLookupIp(HttpServletRequest request) {
-        String lookupIp = IpUtils.getIpAddr(request);
-        if (StringUtils.isBlank(lookupIp) || IpUtils.isUnknown(lookupIp) || IpUtils.internalIp(lookupIp)) {
-            return null;
-        }
-        return lookupIp;
     }
 
     @Operation(summary = "查询充电站详情", description = "返回 App 充电站详情页需要的站点、费用、充电桩和实时状态信息。")
@@ -122,7 +107,7 @@ public class AppChargingStationController {
         return AjaxResult.success(data);
     }
 
-    @Operation(summary = "创建并启动充电订单", description = "校验充电站和充电桩可用后占用充电桩，创建充电中订单并返回订单主键。")
+    @Operation(summary = "创建并启动充电订单", description = "同一用户已有充电中订单时返回原订单，存在已完成但未支付订单时返回该账单并要求先支付；仅在没有阻断订单且充电桩可用时创建新订单。")
     @PostMapping("/orders")
     public AjaxResult createOrder(@Validated @RequestBody ChargingOrderCreateDTO dto,
                                   @RequestParam(required = false) Long userId) {
@@ -130,12 +115,12 @@ public class AppChargingStationController {
         return AjaxResult.success(data);
     }
 
-    @Operation(summary = "结束充电订单", description = "仅订单所属用户可结束充电中的订单，结束后释放充电桩并允许提交评价。")
+    @Operation(summary = "结束充电订单", description = "仅订单所属用户可发起结束充电；平台向在线充电桩下发远程停止指令，收到设备终态报文后自动结算并释放充电桩。")
     @PostMapping("/orders/{orderId}/finish")
     public AjaxResult finishOrder(@PathVariable Long orderId,
                                   @RequestParam(required = false) Long userId) {
-        chargingOrderService.finishAppOrder(resolveDistUserId(userId), orderId);
-        return AjaxResult.success();
+        AppChargingOrderFinishVO data = chargingOrderService.finishAppOrder(resolveDistUserId(userId), orderId);
+        return AjaxResult.success(data);
     }
 
     @Operation(summary = "提交充电订单评价", description = "仅订单所属用户可对已完成的充电订单提交一次 1 至 5 分评价。")

@@ -4,10 +4,8 @@ import com.baomidou.mybatisplus.annotation.TableName;
 import com.baomidou.mybatisplus.annotation.IdType;
 import com.baomidou.mybatisplus.annotation.TableId;
 import java.time.LocalDateTime;
-import java.io.Serializable;
 
 import com.ruoyi.backend.enums.CarOrderStatus;
-import com.ruoyi.backend.enums.OrderStatus;
 import com.ruoyi.backend.enums.PaymentType;
 import com.ruoyi.backend.enums.SettlementStatus;
 import com.ruoyi.common.core.domain.BaseEntity;

@@ -1,7 +1,6 @@
 package com.ruoyi.backend.controller.dist.home;
 
 import com.baomidou.mybatisplus.core.metadata.IPage;
-import com.ruoyi.backend.entity.domain.DistHomeContent;
 import com.ruoyi.backend.entity.dto.DistHomeContentSaveDTO;
 import com.ruoyi.backend.entity.vo.DistHomeContentVO;
 import com.ruoyi.backend.service.IDistHomeContentService;

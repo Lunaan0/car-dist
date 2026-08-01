@@ -222,9 +222,6 @@ public class GaodeMapServiceImpl implements MapService {
         }
     }
 
-    /**
-     * 构建高德静态地图请求地址。
-     */
     /** 仅缓存可被客户端解码的 PNG/JPEG 静态地图，避免将服务商错误报文伪装成图片。 */
     private boolean isStaticMapImage(byte[] image) {
         if (image == null || image.length < 8) {
@@ -444,7 +441,6 @@ public class GaodeMapServiceImpl implements MapService {
         if (StringUtils.isNotBlank(coordinateType)) {
             builder.queryParam("coordsys", coordinateType);
         }
-//        return builder.build(true).toUri();
         return builder.build().toUri();
     }
 
@@ -462,7 +458,6 @@ public class GaodeMapServiceImpl implements MapService {
         if (StringUtils.isNotBlank(city)) {
             builder.queryParam("city", StringUtils.trim(city));
         }
-//        return builder.build(true).toUri();
         return builder.build().toUri();
     }
 

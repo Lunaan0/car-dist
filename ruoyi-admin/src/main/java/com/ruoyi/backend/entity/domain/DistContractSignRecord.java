@@ -4,9 +4,7 @@ import com.baomidou.mybatisplus.annotation.TableName;
 import com.baomidou.mybatisplus.annotation.IdType;
 import com.baomidou.mybatisplus.annotation.TableId;
 import java.time.LocalDateTime;
-import java.io.Serializable;
 
-import com.ruoyi.backend.enums.BaseEnum;
 import com.ruoyi.backend.enums.ContractBizType;
 import com.ruoyi.backend.enums.ContractStatus;
 import com.ruoyi.backend.enums.ContractType;

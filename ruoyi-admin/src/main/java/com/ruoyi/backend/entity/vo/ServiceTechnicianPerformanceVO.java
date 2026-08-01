@@ -1,0 +1,22 @@
+package com.ruoyi.backend.entity.vo;
+
+import lombok.Data;
+
+import java.math.BigDecimal;
+
+/**
+ * Live performance metrics aggregated from the technician's order history.
+ *
+ * <p>The metrics are for the current profile only and must never be copied to a
+ * historical order. Completed rescue, maintenance, and accessory orders count as
+ * services. Only active submitted rescue and maintenance reviews affect rating.</p>
+ */
+@Data
+public class ServiceTechnicianPerformanceVO {
+
+    /** Total number of completed services. */
+    private Integer serviceCount;
+
+    /** Average score of active reviews; zero when there are no reviews. */
+    private BigDecimal rating;
+}

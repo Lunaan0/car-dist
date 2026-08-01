@@ -4,6 +4,7 @@ import lombok.Data;
 import com.ruoyi.backend.enums.ChargingBillingMode;
 
 import java.math.BigDecimal;
+import java.time.LocalDateTime;
 
 @Data
 public class ChargingConfirmVo {
@@ -27,4 +28,13 @@ public class ChargingConfirmVo {
     private BigDecimal currentA;       // 电流
     private BigDecimal voltage;        // 电压
     private BigDecimal powerKw;        // 功率
+
+    /** 所选充电桩接口温度，来自实时状态表；尚未上报时返回 null。 */
+    private BigDecimal interfaceTemp;
+
+    /** 所选充电桩累计运行天数，来自实时状态表；尚未上报时返回 null。 */
+    private Integer runningDays;
+
+    /** 所选充电桩实时状态的最后更新时间。 */
+    private LocalDateTime realtimeUpdateTime;
 }

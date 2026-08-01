@@ -8,8 +8,6 @@ import com.ruoyi.backend.entity.dto.CarModelAdminQueryDTO;
 import com.ruoyi.backend.entity.vo.CarModelAdminVo;
 import com.ruoyi.backend.entity.vo.CarModelDetailVo;
 import com.ruoyi.backend.entity.vo.CarModelVo;
-import java.util.List;
-import com.ruoyi.backend.enums.CarStatus;
 
 /**
  * 车型主数据服务。

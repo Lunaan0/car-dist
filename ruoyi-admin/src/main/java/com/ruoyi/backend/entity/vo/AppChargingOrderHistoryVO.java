@@ -68,6 +68,9 @@ public class AppChargingOrderHistoryVO {
     /** 订单总金额，单位：元 */
     private BigDecimal totalAmount;
 
+    /** 是否已提交评价，用于历史列表决定展示“去评价”或不展示操作入口。 */
+    private Boolean reviewed;
+
     /** 订单创建时间 */
     @JsonFormat(pattern = "yyyy-MM-dd HH:mm:ss")
     private Date createTime;

@@ -185,13 +185,13 @@ app:
 # OCPP 设备接入默认关闭。启用后必须通过环境变量提供独立设备握手令牌，
 # 不能复用后台用户 JWT 或把令牌写入版本库。
 ocpp:
-  enabled: ${OCPP_ENABLED:true}
+  enabled: ${OCPP_ENABLED:false}
   # 未配置 charge-point-tokens 时使用全局令牌，仅用于兼容存量桩；真实桩应配置每台设备独立令牌。
-  access-token: ${OCPP_ACCESS_TOKEN:test123}
+  access-token: ${OCPP_ACCESS_TOKEN:}
   # 示例：charge-point-tokens: { CP-001: ${OCPP_CP_001_TOKEN:} }
   charge-point-tokens: {}
   # 真实设备接入默认要求 WSS；本地 ws 联调必须显式设为 false，禁止在线上环境降级。
-  require-secure-transport: ${OCPP_REQUIRE_SECURE_TRANSPORT:false}
+  require-secure-transport: ${OCPP_REQUIRE_SECURE_TRANSPORT:true}
   # 仅当 OCPP 前置代理会清除外部伪造的 X-Forwarded-Proto 后才能开启。
   trust-forwarded-headers: ${OCPP_TRUST_FORWARDED_HEADERS:false}
   # 订单计费默认只接受携带且匹配 transactionId 的遥测。旧设备兼容需经联调后显式开启。
@@ -199,12 +199,13 @@ ocpp:
   maximum-clock-skew-seconds: ${OCPP_MAXIMUM_CLOCK_SKEW_SECONDS:300}
   heartbeat-interval-seconds: ${OCPP_HEARTBEAT_INTERVAL_SECONDS:60}
   message-size-limit-bytes: ${OCPP_MESSAGE_SIZE_LIMIT_BYTES:65536}
-  # 仅本地联调使用。启用后，App 创建指定桩号的充电订单会启动项目内 SEM 自动模拟脚本。
+  # 仅本地联调使用。启用后，App 创建充电订单会把订单桩的档案参数传给项目内 SEM 自动模拟脚本。
   # 生产环境必须保持 false，真实设备由其自身的 OCPP 客户端主动接入。
   simulator:
     enabled: ${OCPP_SIMULATOR_ENABLED:false}
-    pile-no: ${OCPP_SIMULATOR_PILE_NO:A2}
-    start-script: ${OCPP_SIMULATOR_START_SCRIPT:../sem/scripts/start-a2-auto-charge.ps1}
+    # 留空表示本地订单桩均可模拟；配置具体桩号时只模拟该桩。
+    pile-no: ${OCPP_SIMULATOR_PILE_NO:}
+    start-script: ${OCPP_SIMULATOR_START_SCRIPT:sem/scripts/start-a2-auto-charge.ps1}
     duration-seconds: ${OCPP_SIMULATOR_DURATION_SECONDS:600}
     power-watts: ${OCPP_SIMULATOR_POWER_WATTS:60000}
     meter-interval-seconds: ${OCPP_SIMULATOR_METER_INTERVAL_SECONDS:60}

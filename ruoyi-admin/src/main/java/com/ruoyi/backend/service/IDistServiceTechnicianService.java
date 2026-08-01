@@ -7,6 +7,7 @@ import com.ruoyi.backend.entity.dto.ServiceTechnicianApplyDTO;
 import com.ruoyi.backend.entity.dto.ServiceTechnicianAuditDTO;
 import com.ruoyi.backend.entity.dto.TechnicianLocationUpdateDTO;
 import com.ruoyi.backend.entity.vo.ServiceTechnicianSkillOptionVO;
+import com.ruoyi.backend.entity.vo.ServiceTechnicianPerformanceVO;
 import com.ruoyi.backend.entity.vo.DistServiceTechnicianManageVO;
 import com.ruoyi.backend.entity.vo.DistServiceTechnicianDetailVO;
 
@@ -28,6 +29,7 @@ public interface IDistServiceTechnicianService extends IService<DistServiceTechn
     void requireOrderTypeAssignable(Long technicianId, String orderType);
     boolean hasApprovedSkills(Long technicianId, Collection<String> requiredSkillCodes);
     DistServiceTechnician requireApprovedByUserId(Long userId);
+    ServiceTechnicianPerformanceVO getLivePerformance(Long technicianId);
     void updateCurrentLocation(Long userId, TechnicianLocationUpdateDTO dto);
     List<ServiceTechnicianSkillOptionVO> listSkillOptions();
 }

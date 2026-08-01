@@ -5,12 +5,8 @@ import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.ObjectMapper;
-import com.ruoyi.backend.entity.domain.DistOrganizationTree;
 import com.ruoyi.backend.entity.domain.DistStore;
 import com.ruoyi.backend.entity.domain.DistUser;
-import com.ruoyi.backend.entity.domain.DistUserChangeLog;
 import com.ruoyi.backend.entity.dto.DistUserChangeLogQueryDTO;
 import com.ruoyi.backend.entity.dto.DistUserEmployeeUpdateDTO;
 import com.ruoyi.backend.entity.dto.DistUserManageQueryDTO;
@@ -33,6 +29,7 @@ import com.ruoyi.backend.service.DistAccessScopeService;
 import com.ruoyi.backend.service.DistOrganizationTreeService;
 import com.ruoyi.backend.service.IDistUserService;
 import com.ruoyi.backend.utils.EnumUtils;
+import com.ruoyi.backend.utils.DistUserDisplayUtils;
 import com.ruoyi.common.exception.ServiceException;
 import com.ruoyi.common.utils.PageUtils;
 import com.ruoyi.common.utils.SecurityUtils;
@@ -47,9 +44,7 @@ import java.util.Collection;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.Date;
-import java.util.HashMap;
 import java.util.HashSet;
-import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -68,8 +63,8 @@ public class DistUserServiceImpl extends ServiceImpl<DistUserMapper, DistUser> i
     private final DistOrganizationTreeService distOrganizationTreeService;
     private final DistStoreMapper distStoreMapper;
     private final DistUserChangeLogMapper distUserChangeLogMapper;
+    private final DistUserChangeLogService distUserChangeLogService;
     private final DistAccessScopeService distAccessScopeService;
-    private final ObjectMapper objectMapper;
 
     /**
      * 将运行时权限范围和组织树节点筛选组合起来，确保管理列表不会越权看到其他组织成员。
@@ -127,35 +122,7 @@ public class DistUserServiceImpl extends ServiceImpl<DistUserMapper, DistUser> i
      */
     @Override
     public List<DistUserTreeNodeVO> getOrganizationTree() {
-        List<DistUser> users = listManagedUsers(true);
-        Map<Long, Integer> childrenCountMap = buildChildrenCountMap(users);
-        Map<Long, DistUserTreeNodeVO> nodeMap = new LinkedHashMap<>();
-        for (DistUser user : users) {
-            DistUserTreeNodeVO node = new DistUserTreeNodeVO();
-            node.setId(user.getId());
-            node.setUsername(user.getUsername());
-            node.setRealName(user.getRealName());
-            node.setPhone(user.getPhone());
-            node.setRoleType(user.getRoleType() != null ? user.getRoleType().getCode() : null);
-            node.setLevel(user.getLevel() != null ? user.getLevel().getCode() : null);
-            node.setStatus(user.getStatus());
-            node.setJobStatus(user.getJobStatus());
-            node.setChildrenCount(childrenCountMap.getOrDefault(user.getId(), 0));
-            node.setLabel(buildOptionLabel(user));
-            nodeMap.put(user.getId(), node);
-        }
-
-        List<DistUserTreeNodeVO> roots = new ArrayList<>();
-        for (DistUser user : users) {
-            DistUserTreeNodeVO current = nodeMap.get(user.getId());
-            if (user.getParentId() != null && nodeMap.containsKey(user.getParentId())) {
-                nodeMap.get(user.getParentId()).getChildren().add(current);
-            } else {
-                roots.add(current);
-            }
-        }
-        sortTreeNodes(roots);
-        return roots;
+        return distOrganizationTreeService.buildTree(listManagedUsers(true));
     }
 
     @Override
@@ -222,7 +189,7 @@ public class DistUserServiceImpl extends ServiceImpl<DistUserMapper, DistUser> i
             throw new ServiceException("新增账号失败");
         }
         refreshOrganizationRelations();
-        logChange(distUser.getId(), "CREATE", "新增账号", null, distUser,
+        distUserChangeLogService.record(distUser.getId(), "CREATE", "新增账号", null, distUser,
             "新增组织账号：" + buildOptionLabel(distUser), dto.getRemark());
     }
 
@@ -247,7 +214,7 @@ public class DistUserServiceImpl extends ServiceImpl<DistUserMapper, DistUser> i
             throw new ServiceException("修改账号失败");
         }
         refreshOrganizationRelations();
-        logChange(existing.getId(), "PROFILE_UPDATE", "编辑档案", before, existing,
+        distUserChangeLogService.record(existing.getId(), "PROFILE_UPDATE", "编辑档案", before, existing,
             buildDiffSummary(before, existing), dto.getRemark());
     }
 
@@ -262,7 +229,7 @@ public class DistUserServiceImpl extends ServiceImpl<DistUserMapper, DistUser> i
         if (!updateById(distUser)) {
             throw new ServiceException("更新正式员工标记失败");
         }
-        logChange(distUser.getId(), "EMPLOYEE_FLAG", "正式员工标记", before, distUser,
+        distUserChangeLogService.record(distUser.getId(), "EMPLOYEE_FLAG", "正式员工标记", before, distUser,
             "正式员工标记调整为" + yesNo(dto.getIsStoreEmployee()), null);
     }
 
@@ -281,7 +248,7 @@ public class DistUserServiceImpl extends ServiceImpl<DistUserMapper, DistUser> i
             throw new ServiceException("绑定上下级失败");
         }
         refreshOrganizationRelations();
-        logChange(distUser.getId(), "PARENT_BIND", "绑定上下级", before, distUser,
+        distUserChangeLogService.record(distUser.getId(), "PARENT_BIND", "绑定上下级", before, distUser,
             "上级绑定调整为" + resolveParentLabel(distUser.getParentId()), dto.getRemark());
     }
 
@@ -299,7 +266,7 @@ public class DistUserServiceImpl extends ServiceImpl<DistUserMapper, DistUser> i
         if (!updateById(distUser)) {
             throw new ServiceException("调整区域失败");
         }
-        logChange(distUser.getId(), "REGION_UPDATE", "调整区域", before, distUser,
+        distUserChangeLogService.record(distUser.getId(), "REGION_UPDATE", "调整区域", before, distUser,
             buildRegionSummary(before, distUser), dto.getRemark());
 
         if (Boolean.TRUE.equals(dto.getCascadeToChildren())) {
@@ -318,7 +285,7 @@ public class DistUserServiceImpl extends ServiceImpl<DistUserMapper, DistUser> i
                 }
                 updateBatchById(children);
                 for (DistUser child : children) {
-                    logChange(child.getId(), "REGION_CASCADE", "级联区域同步", null, child,
+                    distUserChangeLogService.record(child.getId(), "REGION_CASCADE", "级联区域同步", null, child,
                         "跟随上级同步区域为" + buildRegionText(child), dto.getRemark());
                 }
             }
@@ -338,7 +305,7 @@ public class DistUserServiceImpl extends ServiceImpl<DistUserMapper, DistUser> i
         if (!updateById(distUser)) {
             throw new ServiceException("更新账号状态失败");
         }
-        logChange(distUser.getId(), "STATUS_UPDATE", "冻结启用账号", before, distUser,
+        distUserChangeLogService.record(distUser.getId(), "STATUS_UPDATE", "冻结启用账号", before, distUser,
             "账号状态切换为" + (Boolean.TRUE.equals(dto.getStatus()) ? "停用" : "启用") + "，在岗状态为" + dto.getJobStatus(), dto.getRemark());
     }
 
@@ -361,7 +328,7 @@ public class DistUserServiceImpl extends ServiceImpl<DistUserMapper, DistUser> i
         }
         List<DistUser> users = listByIds(idList);
         for (DistUser user : users) {
-            logChange(user.getId(), "DELETE", "删除账号", user, null, "删除组织账号：" + buildOptionLabel(user), null);
+            distUserChangeLogService.record(user.getId(), "DELETE", "删除账号", user, null, "删除组织账号：" + buildOptionLabel(user), null);
         }
         if (!removeByIds(idList)) {
             throw new ServiceException("删除账号失败");
@@ -737,18 +704,8 @@ public class DistUserServiceImpl extends ServiceImpl<DistUserMapper, DistUser> i
         if (treeNodeId == null) {
             return null;
         }
-        List<DistOrganizationTree> relations = distOrganizationTreeService.list(
-            new LambdaQueryWrapper<DistOrganizationTree>().eq(DistOrganizationTree::getAncestorId, treeNodeId)
-        );
-        if (relations.isEmpty()) {
-            return exists(new LambdaQueryWrapper<DistUser>().eq(DistUser::getId, treeNodeId))
-                ? List.of(treeNodeId)
-                : Collections.emptyList();
-        }
-        return relations.stream()
-            .map(DistOrganizationTree::getDescendantId)
-            .distinct()
-            .collect(Collectors.toList());
+        boolean treeNodeExists = exists(new LambdaQueryWrapper<DistUser>().eq(DistUser::getId, treeNodeId));
+        return distOrganizationTreeService.listSubtreeIds(treeNodeId, treeNodeExists);
     }
 
     private Set<Long> loadDescendantIds(Long userId) {
@@ -787,52 +744,11 @@ public class DistUserServiceImpl extends ServiceImpl<DistUserMapper, DistUser> i
     }
 
     private String buildOptionLabel(DistUser user) {
-        String levelText = user.getLevel() != null ? resolveLevelText(user.getLevel().getCode()) : "未知层级";
-        String name = StringUtils.isNotEmpty(user.getRealName()) ? user.getRealName() : user.getUsername();
-        return name + " / " + levelText + " / " + user.getPhone();
+        return DistUserDisplayUtils.optionLabel(user);
     }
 
     private String resolveLevelText(Integer level) {
-        if (Objects.equals(level, 1)) {
-            return "业务员";
-        }
-        if (Objects.equals(level, 2)) {
-            return "门店";
-        }
-        if (Objects.equals(level, 3)) {
-            return "区县代";
-        }
-        if (Objects.equals(level, 4)) {
-            return "市代";
-        }
-        if (Objects.equals(level, 5)) {
-            return "省代";
-        }
-        if (Objects.equals(level, 6)) {
-            return "总部";
-        }
-        return "未知";
-    }
-
-    private void sortTreeNodes(List<DistUserTreeNodeVO> nodes) {
-        nodes.sort(Comparator
-            .comparing(DistUserTreeNodeVO::getLevel, Comparator.nullsLast(Comparator.reverseOrder()))
-            .thenComparing(DistUserTreeNodeVO::getId));
-        for (DistUserTreeNodeVO node : nodes) {
-            if (!node.getChildren().isEmpty()) {
-                sortTreeNodes(node.getChildren());
-            }
-        }
-    }
-
-    private Map<Long, Integer> buildChildrenCountMap(List<DistUser> users) {
-        Map<Long, Integer> result = new HashMap<>();
-        for (DistUser user : users) {
-            if (user.getParentId() != null) {
-                result.merge(user.getParentId(), 1, Integer::sum);
-            }
-        }
-        return result;
+        return DistUserDisplayUtils.levelText(level);
     }
 
     private DistUser getRequiredUser(Long id) {
@@ -1007,50 +923,4 @@ public class DistUserServiceImpl extends ServiceImpl<DistUserMapper, DistUser> i
             .collect(Collectors.toList());
     }
 
-    /**
-     * 记录组织变更日志，同时保存前后快照，方便后续回溯每次成员调整的具体内容。
-     */
-    private void logChange(Long userId, String changeType, String actionName, DistUser before, DistUser after,
-                           String summary, String remark) {
-        DistUserChangeLog log = new DistUserChangeLog();
-        log.setUserId(userId);
-        log.setChangeType(changeType);
-        log.setActionName(actionName);
-        log.setChangeSummary(summary);
-        log.setBeforeSnapshot(toSnapshot(before));
-        log.setAfterSnapshot(toSnapshot(after));
-        log.setOperatorName(SecurityUtils.getUsername());
-        log.setOperatorSysUserId(SecurityUtils.getUserId());
-        log.setRemark(normalizeText(remark));
-        log.setCreateTime(new Date());
-        distUserChangeLogMapper.insert(log);
-    }
-
-    private String toSnapshot(DistUser user) {
-        if (user == null) {
-            return null;
-        }
-        Map<String, Object> snapshot = new LinkedHashMap<>();
-        // 快照只保留后续排查组织变更真正需要的关键字段，避免日志里塞入过多冗余信息。
-        snapshot.put("id", user.getId());
-        snapshot.put("username", user.getUsername());
-        snapshot.put("realName", user.getRealName());
-        snapshot.put("phone", user.getPhone());
-        snapshot.put("roleType", user.getRoleType() != null ? user.getRoleType().getCode() : null);
-        snapshot.put("level", user.getLevel() != null ? user.getLevel().getCode() : null);
-        snapshot.put("parentId", user.getParentId());
-        snapshot.put("storeId", user.getStoreId());
-        snapshot.put("status", user.getStatus());
-        snapshot.put("jobStatus", user.getJobStatus());
-        snapshot.put("provinceName", user.getProvinceName());
-        snapshot.put("cityName", user.getCityName());
-        snapshot.put("districtName", user.getDistrictName());
-        snapshot.put("lastTransferTime", user.getLastTransferTime());
-        snapshot.put("remark", user.getRemark());
-        try {
-            return objectMapper.writeValueAsString(snapshot);
-        } catch (JsonProcessingException e) {
-            return snapshot.toString();
-        }
-    }
 }

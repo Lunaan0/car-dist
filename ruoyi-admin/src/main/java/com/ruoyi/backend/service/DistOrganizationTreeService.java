@@ -4,7 +4,9 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
 import com.ruoyi.backend.entity.domain.DistOrganizationTree;
 import com.ruoyi.backend.entity.domain.DistUser;
+import com.ruoyi.backend.entity.vo.DistUserTreeNodeVO;
 import com.ruoyi.backend.mapper.DistOrganizationTreeMapper;
+import com.ruoyi.backend.utils.DistUserDisplayUtils;
 import com.ruoyi.common.exception.ServiceException;
 import org.springframework.stereotype.Service;
 
@@ -12,6 +14,7 @@ import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.Deque;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -69,10 +72,10 @@ public class DistOrganizationTreeService extends ServiceImpl<DistOrganizationTre
      */
     public Set<Long> listDescendantIds(Long ancestorId, Collection<DistUser> fallbackUsers) {
         List<DistOrganizationTree> relations = list(new LambdaQueryWrapper<DistOrganizationTree>()
-            .eq(DistOrganizationTree::getAncestorId, ancestorId)
-            .gt(DistOrganizationTree::getDepth, 0));
+            .eq(DistOrganizationTree::getAncestorId, ancestorId));
         if (!relations.isEmpty()) {
             return relations.stream()
+                .filter(item -> item.getDepth() != null && item.getDepth() > 0)
                 .map(DistOrganizationTree::getDescendantId)
                 .collect(Collectors.toCollection(LinkedHashSet::new));
         }
@@ -85,6 +88,65 @@ public class DistOrganizationTreeService extends ServiceImpl<DistOrganizationTre
         Set<Long> descendants = new LinkedHashSet<>();
         collectChildren(ancestorId, childrenMap, descendants);
         return descendants;
+    }
+
+    /** 返回树节点本人及全部后代；闭包表尚未建立时由调用方提供的存在性结果兜底。 */
+    public List<Long> listSubtreeIds(Long ancestorId, boolean ancestorExists) {
+        List<DistOrganizationTree> relations = list(new LambdaQueryWrapper<DistOrganizationTree>()
+            .eq(DistOrganizationTree::getAncestorId, ancestorId));
+        if (relations.isEmpty()) {
+            return ancestorExists ? List.of(ancestorId) : Collections.emptyList();
+        }
+        return relations.stream()
+            .map(DistOrganizationTree::getDescendantId)
+            .distinct()
+            .collect(Collectors.toList());
+    }
+
+    /** 将当前权限范围内的平铺成员组装成前端组织树。 */
+    public List<DistUserTreeNodeVO> buildTree(Collection<DistUser> users) {
+        List<DistUser> userList = users == null ? Collections.emptyList() : new ArrayList<>(users);
+        Map<Long, Integer> childrenCountMap = new HashMap<>();
+        for (DistUser user : userList) {
+            if (user.getParentId() != null) {
+                childrenCountMap.merge(user.getParentId(), 1, Integer::sum);
+            }
+        }
+
+        Map<Long, DistUserTreeNodeVO> nodeMap = new HashMap<>();
+        for (DistUser user : userList) {
+            if (user.getId() == null) {
+                continue;
+            }
+            DistUserTreeNodeVO node = new DistUserTreeNodeVO();
+            node.setId(user.getId());
+            node.setUsername(user.getUsername());
+            node.setRealName(user.getRealName());
+            node.setPhone(user.getPhone());
+            node.setRoleType(user.getRoleType() == null ? null : user.getRoleType().getCode());
+            node.setLevel(user.getLevel() == null ? null : user.getLevel().getCode());
+            node.setStatus(user.getStatus());
+            node.setJobStatus(user.getJobStatus());
+            node.setChildrenCount(childrenCountMap.getOrDefault(user.getId(), 0));
+            node.setLabel(DistUserDisplayUtils.optionLabel(user));
+            nodeMap.put(user.getId(), node);
+        }
+
+        List<DistUserTreeNodeVO> roots = new ArrayList<>();
+        for (DistUser user : userList) {
+            DistUserTreeNodeVO current = nodeMap.get(user.getId());
+            if (current == null) {
+                continue;
+            }
+            DistUserTreeNodeVO parent = nodeMap.get(user.getParentId());
+            if (parent == null) {
+                roots.add(current);
+            } else {
+                parent.getChildren().add(current);
+            }
+        }
+        sortTreeNodes(roots);
+        return roots;
     }
 
     private List<Long> buildLineage(DistUser user, Map<Long, DistUser> userMap) {
@@ -100,7 +162,21 @@ public class DistOrganizationTreeService extends ServiceImpl<DistOrganizationTre
             DistUser current = userMap.get(currentId);
             currentId = current != null ? current.getParentId() : null;
         }
+        if (currentId != null) {
+            throw new ServiceException("组织链路超过最大深度10级，请检查上级绑定关系");
+        }
         return new ArrayList<>(stack);
+    }
+
+    private void sortTreeNodes(List<DistUserTreeNodeVO> nodes) {
+        nodes.sort(Comparator
+            .comparing(DistUserTreeNodeVO::getLevel, Comparator.nullsLast(Comparator.reverseOrder()))
+            .thenComparing(DistUserTreeNodeVO::getId));
+        for (DistUserTreeNodeVO node : nodes) {
+            if (!node.getChildren().isEmpty()) {
+                sortTreeNodes(node.getChildren());
+            }
+        }
     }
 
     private void collectChildren(Long userId, Map<Long, List<DistUser>> childrenMap, Set<Long> descendants) {

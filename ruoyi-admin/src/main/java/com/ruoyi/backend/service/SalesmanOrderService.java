@@ -368,19 +368,6 @@ public class SalesmanOrderService {
     }
 
     /** 门店端仅可取消本门店尚未付款的配件订单，使用状态条件避免并发下误取消已付款订单。 */
-//    public void cancelAccessoryOrderForStore(Long storeUserId, Long orderId) {
-//        DistUser storeUser = requireStoreUser(storeUserId);
-//        int updated = accessoryOrderMapper.update(null, new LambdaUpdateWrapper<DistAccessoryOrder>()
-//            .eq(DistAccessoryOrder::getId, orderId)
-//            .eq(DistAccessoryOrder::getStoreId, storeUser.getStoreId())
-//            .eq(DistAccessoryOrder::getOrderStatus, OrderStatus.WAIT_PAY.getCode())
-//            .set(DistAccessoryOrder::getOrderStatus, OrderStatus.CANCELED.getCode()));
-//        if (updated != 1) {
-//            throw new ServiceException("配件订单不存在、不属于当前门店或当前状态不可取消");
-//        }
-//    }
-
-    /** 门店端仅可取消本门店尚未付款的配件订单，使用状态条件避免并发下误取消已付款订单。 */
     @Transactional(rollbackFor = Exception.class)
     public void cancelAccessoryOrderForStore(Long storeUserId, Long orderId) {
         DistUser storeUser = requireStoreUser(storeUserId);

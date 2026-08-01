@@ -12,6 +12,7 @@ import com.ruoyi.backend.entity.dto.ChargingOrderCreateDTO;
 import com.ruoyi.backend.entity.vo.AppChargingOrderDetailVO;
 import com.ruoyi.backend.entity.vo.AppChargingOrderHistoryVO;
 import com.ruoyi.backend.entity.vo.AppChargingOrderCreateVO;
+import com.ruoyi.backend.entity.vo.AppChargingOrderFinishVO;
 import com.ruoyi.backend.entity.dto.ChargingOrderReviewDTO;
 import com.ruoyi.backend.enums.OrderStatus;
 import com.ruoyi.backend.enums.PayStatus;
@@ -25,7 +26,9 @@ import com.ruoyi.backend.service.IDistChargingStationService;
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
 import com.ruoyi.common.exception.ServiceException;
 import com.ruoyi.common.utils.PageUtils;
+import com.ruoyi.extend.ocpp.config.OcppMeterBaselineRegistry;
 import com.ruoyi.extend.ocpp.service.OcppSimulatorLauncher;
+import com.ruoyi.extend.ocpp.service.OcppCommandService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -52,6 +55,8 @@ public class DistChargingOrderServiceImpl extends ServiceImpl<DistChargingOrderM
     private final IDistChargingStationService chargingStationService;
     private final DistChargingOrderSnapshotService chargingOrderSnapshotService;
     private final OcppSimulatorLauncher ocppSimulatorLauncher;
+    private final OcppMeterBaselineRegistry meterBaselineRegistry;
+    private final OcppCommandService ocppCommandService;
 
     @Override
     public IPage<AppChargingOrderHistoryVO> listAppHistory(Long userId, Integer pageNum, Integer pageSize) {
@@ -76,7 +81,35 @@ public class DistChargingOrderServiceImpl extends ServiceImpl<DistChargingOrderM
         if (detail == null) {
             throw new ServiceException("充电订单不存在或无权查看");
         }
+        enrichRealtimeSettlement(detail);
         return detail;
+    }
+
+    /**
+     * 充电中的订单尚未落库最终结算金额，但 App 每次刷新都需要看到与最终结算口径一致的时长、
+     * 电费、服务费和总额。这里仅对 CHARGING 状态按最新 OCPP 快照和当前时间计算预估值；
+     * 已完成订单始终返回落库的最终结算值，避免历史账单被重新计算。
+     */
+    private void enrichRealtimeSettlement(AppChargingOrderDetailVO detail) {
+        if (!OrderStatus.CHARGING.getCode().equals(detail.getOrderStatus())
+            || detail.getStartTime() == null) {
+            return;
+        }
+        int durationMin = (int) Math.max(0,
+            Duration.between(detail.getStartTime(), LocalDateTime.now()).toMinutes());
+        BigDecimal electricityKwh = defaultZero(detail.getElectricityKwh());
+        ChargingBillingMode electricityMode = resolveBillingMode(detail.getElectricityFeeBillingMode() == null
+            ? detail.getBillingMode() : detail.getElectricityFeeBillingMode());
+        ChargingBillingMode serviceMode = resolveBillingMode(detail.getServiceFeeBillingMode() == null
+            ? detail.getBillingMode() : detail.getServiceFeeBillingMode());
+        BigDecimal electricityFee = calculateChargeFee(electricityMode, detail.getElectricityFeeRate(),
+            electricityKwh, durationMin);
+        BigDecimal serviceFee = calculateChargeFee(serviceMode, detail.getServiceFeeRate(),
+            electricityKwh, durationMin);
+        detail.setDurationMin(durationMin);
+        detail.setElectricityFee(electricityFee);
+        detail.setServiceFee(serviceFee);
+        detail.setTotalAmount(electricityFee.add(serviceFee).add(defaultZero(detail.getParkingFee())));
     }
 
     @Override
@@ -100,9 +133,21 @@ public class DistChargingOrderServiceImpl extends ServiceImpl<DistChargingOrderM
             DistChargingPile activePile = chargingPileService.getById(activeOrder.getPileId());
             if (activePile != null) {
                 // 本地模拟进程可能因后端重启而中断；重复点击返回原订单时允许按订单级锁安全恢复模拟。
-                ocppSimulatorLauncher.launchAfterOrderCommitted(activeOrder.getId(), activePile.getPileNo());
+                ocppSimulatorLauncher.launchAfterOrderCommitted(activeOrder.getId(), activePile);
             }
-            return toCreateResult(activeOrder);
+            return toCreateResult(activeOrder, AppChargingOrderCreateVO.ACTION_CONTINUE_CHARGING);
+        }
+
+        // 充电结束后产生的账单必须先结清。这里在用户行锁内查询，确保“检查旧账单”和“创建新订单”
+        // 对同一用户串行执行，避免用户连续点击或并发请求绕过未支付校验。
+        DistChargingOrder unpaidOrder = getOne(new LambdaQueryWrapper<DistChargingOrder>()
+            .eq(DistChargingOrder::getUserId, userId)
+            .eq(DistChargingOrder::getOrderStatus, OrderStatus.COMPLETED)
+            .eq(DistChargingOrder::getPayStatus, PayStatus.UNPAID)
+            .orderByDesc(DistChargingOrder::getId)
+            .last("LIMIT 1"), false);
+        if (unpaidOrder != null) {
+            return toCreateResult(unpaidOrder, AppChargingOrderCreateVO.ACTION_PAYMENT_REQUIRED);
         }
 
         DistChargingStation station = chargingStationService.getById(dto.getStationId());
@@ -145,20 +190,22 @@ public class DistChargingOrderServiceImpl extends ServiceImpl<DistChargingOrderM
         // 金额只能在收到终态设备快照后结算，创建时不得采用客户端传入的金额。
         order.setTotalAmount(BigDecimal.ZERO);
         order.setOrderStatus(OrderStatus.CHARGING);
+        // App 订单创建不代表设备已开始交易；必须收到 OCPP StartTransaction 后才允许标记为活跃。
+        order.setDeviceTransactionActive(false);
         order.setPayStatus(PayStatus.UNPAID);
         if (!save(order)) {
             throw new ServiceException("创建充电订单失败");
         }
         chargingStationService.refreshPileStats(station.getId());
         // 必须等订单事务提交后再拉起模拟桩，否则桩端的 Authorize/StartTransaction 可能先于订单提交执行。
-        ocppSimulatorLauncher.launchAfterOrderCommitted(order.getId(), pile.getPileNo());
+        ocppSimulatorLauncher.launchAfterOrderCommitted(order.getId(), pile);
 
-        return toCreateResult(order);
+        return toCreateResult(order, AppChargingOrderCreateVO.ACTION_CREATED);
     }
 
     @Override
     @Transactional(rollbackFor = Exception.class)
-    public void finishAppOrder(Long userId, Long orderId) {
+    public AppChargingOrderFinishVO finishAppOrder(Long userId, Long orderId) {
         if (userId == null) {
             throw new ServiceException("请先登录后再结束充电");
         }
@@ -169,6 +216,74 @@ public class DistChargingOrderServiceImpl extends ServiceImpl<DistChargingOrderM
         if (order.getOrderStatus() != OrderStatus.CHARGING) {
             throw new ServiceException("当前订单不是充电中状态，无法结束充电");
         }
+        if (isDeviceTransactionActive(order)) {
+            try {
+                String commandId = ocppCommandService.remoteStop(order.getPileId(), order.getId());
+                return new AppChargingOrderFinishVO(false, commandId);
+            } catch (IllegalStateException exception) {
+                DistChargingPile pile = chargingPileService.getById(order.getPileId());
+                if (!ocppSimulatorLauncher.isEnabledFor(pile)) {
+                    throw new ServiceException("充电桩当前不在线，无法远程结束充电，请检查设备连接后重试");
+                }
+                finishDisconnectedSimulatorOrder(order, userId);
+                return new AppChargingOrderFinishVO(true, null);
+            }
+        }
+
+        settleStoppedOrder(order, userId);
+        return new AppChargingOrderFinishVO(true, null);
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void finishDeviceStoppedOrder(Long orderId) {
+        DistChargingOrder order = getById(orderId);
+        if (order == null) {
+            throw new ServiceException("充电订单不存在，无法完成设备终态结算");
+        }
+        if (OrderStatus.COMPLETED.equals(order.getOrderStatus())) {
+            return;
+        }
+        if (!OrderStatus.CHARGING.equals(order.getOrderStatus())) {
+            throw new ServiceException("当前订单状态不允许执行设备终态结算");
+        }
+        if (isDeviceTransactionActive(order)) {
+            throw new ServiceException("充电设备交易尚未结束，无法执行终态结算");
+        }
+        settleStoppedOrder(order, order.getUserId());
+    }
+
+    private boolean isDeviceTransactionActive(DistChargingOrder order) {
+        return Boolean.TRUE.equals(order.getDeviceTransactionActive())
+            || (order.getDeviceTransactionActive() == null
+                && meterBaselineRegistry.isTransactionActive(order.getId()));
+    }
+
+    /**
+     * 本地 SEM 进程异常退出后不会再发送 StopTransaction。仅对明确启用的本地模拟桩，
+     * 将最后一条已持久化计量快照作为终态，避免测试订单永久卡在充电中。
+     * 真实设备不走此分支，防止设备断网但仍在物理充电时提前少计费。
+     */
+    private void finishDisconnectedSimulatorOrder(DistChargingOrder order, Long userId) {
+        boolean stopped = update(new LambdaUpdateWrapper<DistChargingOrder>()
+            .eq(DistChargingOrder::getId, order.getId())
+            .eq(DistChargingOrder::getUserId, userId)
+            .eq(DistChargingOrder::getOrderStatus, OrderStatus.CHARGING)
+            .set(DistChargingOrder::getDeviceTransactionActive, false));
+        if (!stopped) {
+            throw new ServiceException("订单状态已变化，请刷新后重试");
+        }
+        order.setDeviceTransactionActive(false);
+        settleStoppedOrder(order, userId);
+        meterBaselineRegistry.forget(order.getId());
+    }
+
+    /**
+     * 仅在设备交易已经结束后结算。最终电量和结束时间必须来自 StopTransaction 同一事务内
+     * 写入的最后快照，不能使用 App 点击时间替代设备终态。
+     */
+    private void settleStoppedOrder(DistChargingOrder order, Long userId) {
+        Long orderId = order.getId();
 
         DistChargingOrderSnapshot finalSnapshot = chargingOrderSnapshotService.getOne(
             new LambdaQueryWrapper<DistChargingOrderSnapshot>()
@@ -177,9 +292,14 @@ public class DistChargingOrderServiceImpl extends ServiceImpl<DistChargingOrderM
                 .ge(DistChargingOrderSnapshot::getRecordTime, order.getStartTime())
                 .orderByDesc(DistChargingOrderSnapshot::getRecordTime)
                 .last("LIMIT 1"), false);
+        /*
+         * StopTransaction 是设备确认交易结束的权威报文。用户在首个计量周期前结束时，
+         * 合法终态电量可以是 0.00 kWh；只有缺失或负数电量才视为无效，不能因此回滚
+         * StopTransaction 并让 App 永久停留在“正在结束充电”。
+         */
         if (finalSnapshot == null || finalSnapshot.getRecordTime() == null
             || finalSnapshot.getElectricityKwh() == null
-            || finalSnapshot.getElectricityKwh().compareTo(BigDecimal.ZERO) <= 0) {
+            || finalSnapshot.getElectricityKwh().compareTo(BigDecimal.ZERO) < 0) {
             throw new ServiceException("尚未收到充电设备的有效终态数据，暂不能结束订单");
         }
         DistChargingStation station = chargingStationService.getById(order.getStationId());
@@ -203,6 +323,7 @@ public class DistChargingOrderServiceImpl extends ServiceImpl<DistChargingOrderM
         BigDecimal electricityFee = calculateChargeFee(electricityBillingMode, electricityRate, electricityKwh, durationMin);
         BigDecimal serviceFee = calculateChargeFee(serviceBillingMode, serviceRate, electricityKwh, durationMin);
         BigDecimal totalAmount = electricityFee.add(serviceFee).add(defaultZero(order.getParkingFee()));
+        boolean freeOrder = totalAmount.compareTo(BigDecimal.ZERO) == 0;
         /*
          * 两个结束请求可能同时读取到“充电中”。数据库更新必须再次带上旧状态和用户归属，
          * 只有第一个请求能写入终态快照，后到请求不能用另一份快照覆盖已结算金额。
@@ -217,6 +338,9 @@ public class DistChargingOrderServiceImpl extends ServiceImpl<DistChargingOrderM
             .set(DistChargingOrder::getElectricityFee, electricityFee)
             .set(DistChargingOrder::getServiceFee, serviceFee)
             .set(DistChargingOrder::getTotalAmount, totalAmount)
+            // 零金额订单没有可发起的支付交易，设备终态结算成功即视为已结清。
+            .set(DistChargingOrder::getPayStatus, freeOrder ? PayStatus.PAID : PayStatus.UNPAID)
+            .set(DistChargingOrder::getPayTime, freeOrder ? endTime : null)
             .set(DistChargingOrder::getOrderStatus, OrderStatus.COMPLETED));
         if (!finished) {
             throw new ServiceException("订单状态已变化，请勿重复结束充电");
@@ -243,6 +367,9 @@ public class DistChargingOrderServiceImpl extends ServiceImpl<DistChargingOrderM
         if (!OrderStatus.COMPLETED.equals(order.getOrderStatus())) {
             throw new ServiceException("充电完成后才可以评价");
         }
+        if (!PayStatus.PAID.equals(order.getPayStatus())) {
+            throw new ServiceException("请先完成支付后再评价");
+        }
         if (order.getReviewScore() != null) {
             throw new ServiceException("该充电订单已评价，请勿重复提交");
         }
@@ -255,6 +382,7 @@ public class DistChargingOrderServiceImpl extends ServiceImpl<DistChargingOrderM
             .eq(DistChargingOrder::getId, orderId)
             .eq(DistChargingOrder::getUserId, userId)
             .eq(DistChargingOrder::getOrderStatus, OrderStatus.COMPLETED)
+            .eq(DistChargingOrder::getPayStatus, PayStatus.PAID)
             .isNull(DistChargingOrder::getReviewScore)
             .set(DistChargingOrder::getReviewScore, dto.getScore())
             .set(DistChargingOrder::getReviewContent, content)
@@ -272,10 +400,11 @@ public class DistChargingOrderServiceImpl extends ServiceImpl<DistChargingOrderM
         return "CHG" + System.currentTimeMillis() + ThreadLocalRandom.current().nextInt(1000, 10000);
     }
 
-    private AppChargingOrderCreateVO toCreateResult(DistChargingOrder order) {
+    private AppChargingOrderCreateVO toCreateResult(DistChargingOrder order, String nextAction) {
         AppChargingOrderCreateVO result = new AppChargingOrderCreateVO();
         result.setId(order.getId());
         result.setOrderNo(order.getOrderNo());
+        result.setNextAction(nextAction);
         return result;
     }
 

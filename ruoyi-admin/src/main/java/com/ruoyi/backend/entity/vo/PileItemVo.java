@@ -21,6 +21,9 @@ public class PileItemVo {
     /** 桩编号，如：01号桩 */
     private String pileNo;
 
+    /** OCPP 协议设备标识，仅供运营端配置和排查使用。 */
+    private String ocppChargePointId;
+
     /** 桩名称，如：01号桩 */
     private String pileName;
 

@@ -2,7 +2,6 @@ package com.ruoyi.backend.controller.app;
 
 import com.ruoyi.backend.entity.dto.PaymentCreateDTO;
 import com.ruoyi.backend.entity.dto.PaymentRefundDTO;
-import com.ruoyi.backend.entity.vo.PaymentTransactionVO;
 import com.ruoyi.backend.service.IUniversalPaymentService;
 import com.ruoyi.common.core.domain.AjaxResult;
 import io.swagger.v3.oas.annotations.Operation;

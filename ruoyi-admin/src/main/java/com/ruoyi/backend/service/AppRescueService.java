@@ -8,6 +8,7 @@ import com.ruoyi.backend.entity.domain.DistUser;
 import com.ruoyi.backend.entity.dto.RescueOrderCreateDTO;
 import com.ruoyi.backend.entity.vo.AppRescueVO;
 import com.ruoyi.backend.entity.vo.AppMapDistanceVo;
+import com.ruoyi.backend.entity.vo.ServiceTechnicianPerformanceVO;
 import com.ruoyi.backend.entity.vo.ServiceOrderReviewVO;
 import com.ruoyi.backend.enums.RescueOrderStatus;
 import com.ruoyi.common.exception.ServiceException;
@@ -36,7 +37,7 @@ import static com.ruoyi.backend.utils.AppIdentityProfileSupport.resolveContactPh
 @RequiredArgsConstructor
 public class AppRescueService {
 
-    /** A position older than this is not suitable for showing a live technician marker or ETA. */
+    /** 超过该时限的位置数据不能用于展示实时技师位置或预计到达时间。 */
     private static final Duration TRACKING_LOCATION_MAX_AGE = Duration.ofMinutes(3);
     /** 高德路线服务暂不可用时，用于提示用户的保守参考行驶速度。 */
     private static final double REFERENCE_RESCUE_SPEED_KM_PER_HOUR = 35D;
@@ -95,6 +96,20 @@ public class AppRescueService {
         DistRescueOrder order = distRescueOrderService.getAppOrderDetail(distUserId, orderId);
         List<DistRescueOrderProgress> progressList = distRescueOrderService.listOrderProgress(order.getId());
         return buildOrderDetail(order, progressList);
+    }
+
+    /**
+     * 返回当前用户救援订单所分配技师的实时绩效。
+     *
+     * <p>该接口与订单详情分离，供地图高频轮询时使用，避免重复组装完整订单数据。</p>
+     */
+    public ServiceTechnicianPerformanceVO getTechnicianPerformance(Long distUserId, Long orderId) {
+        distUserService.getRequiredAppUser(distUserId);
+        DistRescueOrder order = distRescueOrderService.getAppOrderDetail(distUserId, orderId);
+        if (order.getTechnicianId() == null || !isTechnicianVisible(order.getOrderStatus())) {
+            return null;
+        }
+        return distServiceTechnicianService.getLivePerformance(order.getTechnicianId());
     }
 
     public void cancelOrder(Long distUserId, Long orderId, String reason) {
@@ -200,10 +215,7 @@ public class AppRescueService {
 
     private AppRescueVO.OrderDetailVO buildOrderDetail(DistRescueOrder order,
                                                         List<DistRescueOrderProgress> progressList) {
-        boolean showTechnician = order.getTechnicianId() != null
-            && (RescueOrderStatus.ON_THE_WAY.getCode().equals(order.getOrderStatus())
-            || RescueOrderStatus.RESCUING.getCode().equals(order.getOrderStatus())
-            || RescueOrderStatus.COMPLETED.getCode().equals(order.getOrderStatus()));
+        boolean showTechnician = order.getTechnicianId() != null && isTechnicianVisible(order.getOrderStatus());
         return AppRescueVO.OrderDetailVO.builder()
             .id(order.getId())
             .orderNo(order.getOrderNo())
@@ -243,8 +255,8 @@ public class AppRescueService {
             .avatar(technician.getAvatar())
             .phone(technician.getPhone())
             .workYears(technician.getWorkYears())
-            .rating(technician.getRating())
-            .serviceCount(technician.getServiceCount())
+            .rating(null)
+            .serviceCount(null)
             .build();
     }
 
@@ -271,6 +283,12 @@ public class AppRescueService {
     private boolean isTrackingStatus(String orderStatus) {
         return RescueOrderStatus.ON_THE_WAY.getCode().equals(orderStatus)
             || RescueOrderStatus.RESCUING.getCode().equals(orderStatus);
+    }
+
+    private boolean isTechnicianVisible(String orderStatus) {
+        return RescueOrderStatus.ON_THE_WAY.getCode().equals(orderStatus)
+            || RescueOrderStatus.RESCUING.getCode().equals(orderStatus)
+            || RescueOrderStatus.COMPLETED.getCode().equals(orderStatus);
     }
 
     private boolean isValidLocation(BigDecimal longitude, BigDecimal latitude) {

@@ -70,11 +70,14 @@ public class OcppProperties {
         /** 是否在 App 成功创建充电订单后自动拉起本地 SEM 模拟进程。 */
         private boolean enabled;
 
-        /** 仅对指定桩号启用模拟，避免本地调试误操作其他已接入设备。 */
-        private String pileNo = "A2";
+        /**
+         * 本地模拟桩白名单。留空时，所有由 App 创建的本地充电订单都会按其实际桩号启动模拟；
+         * 配置具体桩号时仅允许该桩启动，用于与真实设备混合联调时隔离模拟流量。
+         */
+        private String pileNo;
 
         /** 相对于 ruoyi-admin 运行目录的 PowerShell 启动脚本位置。 */
-        private String startScript = "../sem/scripts/start-a2-auto-charge.ps1";
+        private String startScript = "sem/scripts/start-a2-auto-charge.ps1";
 
         /** 单次模拟充电时长，单位秒；结束后用户仍需在 App 端确认结束订单。 */
         private int durationSeconds = 600;

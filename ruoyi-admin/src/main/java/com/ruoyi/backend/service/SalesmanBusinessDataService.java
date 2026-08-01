@@ -2,7 +2,6 @@ package com.ruoyi.backend.service;
 
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
-import com.ruoyi.backend.entity.domain.DistUser;
 import com.ruoyi.backend.entity.dto.SalesmanCommissionIncomeQueryDTO;
 import com.ruoyi.backend.entity.dto.SalesmanBusinessDataQueryDTO;
 import com.ruoyi.backend.entity.vo.SalesmanBusinessDataVO;

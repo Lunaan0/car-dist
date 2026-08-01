@@ -6,6 +6,7 @@ import com.baomidou.mybatisplus.extension.service.IService;
 import com.ruoyi.backend.entity.vo.AppChargingOrderDetailVO;
 import com.ruoyi.backend.entity.vo.AppChargingOrderHistoryVO;
 import com.ruoyi.backend.entity.vo.AppChargingOrderCreateVO;
+import com.ruoyi.backend.entity.vo.AppChargingOrderFinishVO;
 import com.ruoyi.backend.entity.dto.ChargingOrderCreateDTO;
 import com.ruoyi.backend.entity.dto.ChargingOrderReviewDTO;
 
@@ -47,8 +48,14 @@ public interface IDistChargingOrderService extends IService<DistChargingOrder> {
      */
     AppChargingOrderCreateVO createAppOrder(Long userId, ChargingOrderCreateDTO dto);
 
-    /** 完成当前用户正在充电的订单，并释放对应充电桩。 */
-    void finishAppOrder(Long userId, Long orderId);
+    /**
+     * 发起结束当前用户的充电订单。设备交易仍活跃时先下发 OCPP 远程停止指令，
+     * 已收到设备终态报文时直接完成结算。
+     */
+    AppChargingOrderFinishVO finishAppOrder(Long userId, Long orderId);
+
+    /** 收到桩端 StopTransaction 后，按终态计量快照自动完成订单结算。 */
+    void finishDeviceStoppedOrder(Long orderId);
 
     void reviewAppOrder(Long userId, Long orderId, ChargingOrderReviewDTO dto);
 }

@@ -61,12 +61,6 @@ public class StoreOrderController {
         return AjaxResult.success();
     }
 
-//    @PostMapping("/accessories/{orderId}/cancel")
-//    public AjaxResult cancelAccessoryOrder(@PathVariable Long orderId) {
-//        salesmanOrderService.cancelAccessoryOrderForStore(getRequiredDistUserId(), orderId);
-//        return AjaxResult.success();
-//    }
-
     @Operation(summary = "取消本门店配件订单", description = "仅允许取消本门店尚未付款的配件订单。")
     @PostMapping("/accessories/{orderId}/cancel")
     public AjaxResult cancelAccessoryOrder(@PathVariable Long orderId) {

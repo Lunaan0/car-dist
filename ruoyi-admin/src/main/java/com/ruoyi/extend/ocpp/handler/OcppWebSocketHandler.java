@@ -62,9 +62,15 @@ public class OcppWebSocketHandler extends TextWebSocketHandler {
             session.close(CloseStatus.POLICY_VIOLATION.withReason("OCPP 设备尚未完成登记"));
             return;
         }
+        if (!messageService.isCurrentSession(chargePointId, session.getId())) {
+            // 新连接已替换当前会话时，旧连接不能继续写入设备状态或订单快照。
+            session.close(CloseStatus.NORMAL.withReason("OCPP 设备会话已被新连接替换"));
+            return;
+        }
         String response = messageService.handleMessage(chargePointId, message.getPayload());
-        if (response != null) {
-            messageService.sendResponse(chargePointId, response);
+        if (response != null && !messageService.sendResponse(chargePointId, session.getId(), response)) {
+            // 处理期间发生重连时丢弃旧会话响应，避免把旧请求的 uniqueId 回给新连接。
+            session.close(CloseStatus.NORMAL.withReason("OCPP 设备会话已被新连接替换"));
         }
     }
 

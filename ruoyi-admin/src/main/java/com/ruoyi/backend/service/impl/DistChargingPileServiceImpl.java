@@ -17,9 +17,11 @@ import com.ruoyi.backend.mapper.DistChargingPileMapper;
 import com.ruoyi.backend.mapper.DistChargingPileRealtimeMapper;
 import com.ruoyi.backend.mapper.DistChargingStationMapper;
 import com.ruoyi.backend.service.IDistChargingPileService;
+import com.ruoyi.backend.service.IDistChargingPileRealtimeService;
 import com.ruoyi.backend.service.IDistChargingStationService;
 import com.ruoyi.common.exception.ServiceException;
 import com.ruoyi.common.utils.SecurityUtils;
+import com.ruoyi.extend.ocpp.support.OcppChargePointId;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.beans.BeanUtils;
@@ -38,6 +40,7 @@ public class DistChargingPileServiceImpl extends ServiceImpl<DistChargingPileMap
     implements IDistChargingPileService {
 
     private final DistChargingStationMapper stationMapper;
+    private final IDistChargingPileRealtimeService chargingPileRealtimeService;
     private final DistChargingPileRealtimeMapper realtimeMapper;
     private final IDistChargingStationService chargingStationService;
 
@@ -156,6 +159,11 @@ public class DistChargingPileServiceImpl extends ServiceImpl<DistChargingPileMap
             ? vo.getBillingMode() : station.getElectricityFeeBillingMode());
         vo.setServiceFeeBillingMode(station.getServiceFeeBillingMode() == null
             ? vo.getBillingMode() : station.getServiceFeeBillingMode());
+        // billingMode 是兼容字段。当电费与服务费使用同一新模式时，应返回实际生效模式，
+        // 不能继续暴露可能尚未同步的历史 billing_mode，否则 App 会把按度错误显示成按小时。
+        if (Objects.equals(vo.getElectricityFeeBillingMode(), vo.getServiceFeeBillingMode())) {
+            vo.setBillingMode(vo.getElectricityFeeBillingMode());
+        }
         /*
          * 单位相同才允许汇总为一个单价。混合模式下 unitFee 和 pricePerKwh 均保持为空，
          * 调用方必须使用两个独立费率及其模式，避免将元/度与元/时相加后错误展示或预估。
@@ -167,9 +175,21 @@ public class DistChargingPileServiceImpl extends ServiceImpl<DistChargingPileMap
                 vo.setPricePerKwh(combinedUnitFee);
             }
         }
-        vo.setCurrentA(pile.getCurrentMax());
-        vo.setVoltage(pile.getVoltageMin());
-        vo.setPowerKw(pile.getPowerKw());
+        // 确认页优先展示实时表遥测；尚无记录或单项尚未上报时，按产品口径回退桩档案上限/额定值，
+        // 保证用户开始充电前仍能看到完整设备能力。订单运行页仍只使用订单快照展示实际充电数据。
+        DistChargingPileRealtime realtime = chargingPileRealtimeService.getByPileId(pileId);
+        vo.setCurrentA(realtime == null || realtime.getCurrentA() == null
+            ? pile.getCurrentMax() : realtime.getCurrentA());
+        vo.setVoltage(realtime == null || realtime.getVoltage() == null
+            ? pile.getVoltageMax() : realtime.getVoltage());
+        vo.setPowerKw(realtime == null || realtime.getPowerKw() == null
+            ? pile.getPowerKw() : realtime.getPowerKw());
+        if (realtime != null) {
+            // 温度和累计运行时长没有可靠的桩档案静态值，只返回所选桩实际上报的数据。
+            vo.setInterfaceTemp(realtime.getInterfaceTemp());
+            vo.setRunningDays(realtime.getRunningDays());
+            vo.setRealtimeUpdateTime(realtime.getUpdateTime());
+        }
         return vo;
     }
 
@@ -182,6 +202,9 @@ public class DistChargingPileServiceImpl extends ServiceImpl<DistChargingPileMap
         }
         if (pile.getPileNo() == null || pile.getPileNo().trim().isEmpty()) {
             throw new ServiceException("充电桩编号不能为空");
+        }
+        if (!OcppChargePointId.isValid(pile.getOcppChargePointId())) {
+            throw new ServiceException("OCPP设备标识格式不正确");
         }
         if (pile.getChargeType() == null) {
             throw new ServiceException("充电类型不能为空");
@@ -200,6 +223,12 @@ public class DistChargingPileServiceImpl extends ServiceImpl<DistChargingPileMap
         if (pileNoExists) {
             throw new ServiceException("同一站点下充电桩编号已存在");
         }
+        boolean ocppChargePointIdExists = count(new LambdaQueryWrapper<DistChargingPile>()
+            .eq(DistChargingPile::getOcppChargePointId, pile.getOcppChargePointId())
+            .ne(DistChargingPile::getId, currentId)) > 0;
+        if (ocppChargePointIdExists) {
+            throw new ServiceException("OCPP设备标识已被其他充电桩使用");
+        }
     }
 
     private BigDecimal defaultZero(BigDecimal value) {
@@ -211,6 +240,7 @@ public class DistChargingPileServiceImpl extends ServiceImpl<DistChargingPileMap
         item.setPileId(pile.getId());
         item.setStationId(pile.getStationId());
         item.setPileNo(pile.getPileNo());
+        item.setOcppChargePointId(pile.getOcppChargePointId());
         item.setPileName(pile.getPileName());
         item.setChargeType(pile.getChargeType() == null ? null : pile.getChargeType().getCode());
         item.setCurrentType(pile.getCurrentType() == null ? null : pile.getCurrentType().getCode());

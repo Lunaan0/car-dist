@@ -289,6 +289,11 @@
             </el-form-item>
           </el-col>
           <el-col :span="12">
+            <el-form-item label="OCPP设备标识" prop="ocppChargePointId">
+              <el-input v-model="pileForm.ocppChargePointId" maxlength="64" show-word-limit placeholder="如 CP-001 / A2" />
+            </el-form-item>
+          </el-col>
+          <el-col :span="12">
             <el-form-item label="桩名称" prop="pileName">
               <el-input v-model="pileForm.pileName" maxlength="32" show-word-limit placeholder="请输入桩名称" />
             </el-form-item>
@@ -501,7 +506,7 @@ export default {
         latitude: amountRule('纬度', { min: -90, max: 90, allowNegative: true }),
         electricityFee: amountRule('电费', { min: 0.01, allowZero: false }),
         serviceFee: amountRule('服务费', { min: 0.01, allowZero: false }),
-        parkingFee: amountRule('停车费', { min: 0.01, allowZero: false }),
+        parkingFee: amountRule('停车费', { min: 0, allowZero: true }),
         status: requiredSelect('状态')
       },
       // 充电桩表单校验：
@@ -513,6 +518,10 @@ export default {
         pileNo: [
           { required: true, message: '请输入桩编号', trigger: 'blur' },
           ...lengthRule('桩编号', 32)
+        ],
+        ocppChargePointId: [
+          { required: true, message: '请输入OCPP设备标识', trigger: 'blur' },
+          { pattern: /^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$/, message: '仅支持字母、数字、点、下划线、连字符和冒号', trigger: 'blur' }
         ],
         pileName: requiredString('桩名称', 32),
         chargeType: requiredSelect('充电类型'),
@@ -586,6 +595,7 @@ export default {
         id: undefined,
         stationId: undefined,
         pileNo: '',
+        ocppChargePointId: '',
         pileName: '',
         chargeType: 0,
         currentType: 0,
@@ -768,6 +778,7 @@ export default {
           id: this.pileForm.id,
           stationId: this.pileForm.stationId,
           pileNo: this.pileForm.pileNo,
+          ocppChargePointId: this.pileForm.ocppChargePointId,
           pileName: this.pileForm.pileName,
           chargeType: this.pileForm.chargeType,
           currentType: this.pileForm.currentType,
