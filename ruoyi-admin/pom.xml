@@ -103,6 +103,13 @@
             <version>2.48.0</version>
         </dependency>
 
+        <!-- 腾讯电子签官方 SDK；合同模板、企业主体和访问凭证由部署环境配置，不写入代码。 -->
+        <dependency>
+            <groupId>com.tencentcloudapi</groupId>
+            <artifactId>tencentcloud-sdk-java-ess</artifactId>
+            <version>3.1.1446</version>
+        </dependency>
+
 
         <dependency>
             <groupId>com.aliyun</groupId>

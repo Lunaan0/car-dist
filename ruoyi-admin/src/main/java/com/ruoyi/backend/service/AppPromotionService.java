@@ -13,6 +13,7 @@ import com.ruoyi.backend.mapper.DistPromotionLinkMapper;
 import com.ruoyi.backend.mapper.DistReferralRecordMapper;
 import com.ruoyi.backend.mapper.DistUserMapper;
 import com.ruoyi.backend.mapper.DistOrderMapper;
+import com.ruoyi.common.core.redis.RedisCache;
 import com.ruoyi.common.exception.ServiceException;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
@@ -30,6 +31,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.TimeUnit;
 import java.util.stream.Collectors;
 
 /**
@@ -44,12 +46,17 @@ public class AppPromotionService {
         "wechat_scan", "moments", "poster", "sea_share", "other"
     );
 
+    /** 推广绑定全局互斥锁，串行化“读推荐链 + 写归属”，避免并发互绑形成环。 */
+    private static final String PROMOTION_BIND_LOCK_KEY = "promotion:bind:lock";
+    private static final long PROMOTION_BIND_LOCK_TIMEOUT_SECONDS = 10L;
+
     private final DistPromotionLinkMapper promotionLinkMapper;
     private final DistPromotionEventMapper promotionEventMapper;
     private final DistReferralRecordMapper referralRecordMapper;
     private final DistUserMapper distUserMapper;
     private final DistOrderMapper distOrderMapper;
     private final IDistUserService distUserService;
+    private final RedisCache redisCache;
 
     /**
      * 推广归属与渠道转化事件必须在同一事务内完成，避免用户已绑定但渠道事件缺失。
@@ -65,9 +72,20 @@ public class AppPromotionService {
         if (resolvedPromotionCode == null || resolvedPromotionCode.trim().isEmpty()) {
             throw new ServiceException("推广码不能为空");
         }
-        distUserService.bindPromoter(distUserId, resolvedPromotionCode);
-        // 只有推广关系落库成功后才记录转化，失败请求不会制造虚假渠道数据。
-        recordBind(linkToken, distUserId);
+        String lockValue = UUID.randomUUID().toString();
+        boolean locked = redisCache.setCacheObjectIfAbsent(
+            PROMOTION_BIND_LOCK_KEY, lockValue, PROMOTION_BIND_LOCK_TIMEOUT_SECONDS, TimeUnit.SECONDS);
+        if (!locked) {
+            throw new ServiceException("推广绑定操作繁忙，请稍后重试");
+        }
+        try {
+            // 同一推广人重复扫码按幂等成功处理；绑定不同推广人仍会被拒绝。
+            distUserService.bindPromoter(distUserId, resolvedPromotionCode);
+            // 只有推广关系校验通过后才记录转化，失败请求不会制造虚假渠道数据。
+            recordBind(linkToken, distUserId);
+        } finally {
+            redisCache.deleteObjectIfValueMatches(PROMOTION_BIND_LOCK_KEY, lockValue);
+        }
     }
     @Transactional(rollbackFor = Exception.class)
     public AppPromotionOverviewVO getOverview(Long promoterId, Integer days) {
@@ -92,12 +110,18 @@ public class AppPromotionService {
         List<DistReferralRecord> referralRecords = referralRecordMapper.selectList(
             new LambdaQueryWrapper<DistReferralRecord>().eq(DistReferralRecord::getReferrerId, promoterId)
         );
+        // 预计佣金与成交数共用同一周期口径：只统计周期内下单、付款或交车的未取消推荐记录，
+        // 避免“今日/近7日/近30日”页面混入历史累计佣金。
+        List<DistReferralRecord> periodReferralRecords = referralRecords.stream()
+            .filter(record -> isRecordInPeriod(record, startTime))
+            .filter(record -> !"cancelled".equalsIgnoreCase(record.getStatus()))
+            .collect(Collectors.toList());
 
         long visits = 0L;
         Map<Long, Long> completedOrdersByCustomer = loadCompletedOrderCounts(
             promoterId, allBoundUserIds, startTime);
         long completedOrders = completedOrdersByCustomer.values().stream().mapToLong(Long::longValue).sum();
-        long expectedCommissionCents = referralRecords.stream()
+        long expectedCommissionCents = periodReferralRecords.stream()
             .filter(record -> (record.getBindUserId() != null && allBoundUserIds.contains(record.getBindUserId()))
                 || (record.getRefereeUserId() != null && allBoundUserIds.contains(record.getRefereeUserId())))
             .mapToLong(record -> safeLong(record.getTotalBonusCents())).sum();
@@ -106,7 +130,7 @@ public class AppPromotionService {
             List<DistPromotionEvent> linkEvents = eventsByLink.getOrDefault(link.getId(), Collections.emptyList());
             long visitCount = linkEvents.stream().filter(event -> "visit".equals(event.getEventType())).count();
             Set<Long> boundUserIds = bindUsersByLink.getOrDefault(link.getId(), Collections.emptySet());
-            List<DistReferralRecord> channelRecords = referralRecords.stream()
+            List<DistReferralRecord> channelRecords = periodReferralRecords.stream()
                 .filter(record -> (record.getBindUserId() != null && boundUserIds.contains(record.getBindUserId()))
                     || (record.getRefereeUserId() != null && boundUserIds.contains(record.getRefereeUserId())))
                 .collect(Collectors.toList());
@@ -156,9 +180,9 @@ public class AppPromotionService {
         if (exists == 0) {
             try {
                 promotionEventMapper.insert(new DistPromotionEvent().setPromotionLinkId(link.getId())
-                    .setEventType("bind").setVisitorUserId(visitorUserId).setEventDate(LocalDate.of(1970, 1, 1)));
+                    .setEventType("bind").setVisitorUserId(visitorUserId).setEventDate(LocalDate.now()));
             } catch (DuplicateKeyException ignored) {
-                // 并发重试由唯一索引收敛为一条绑定事件，推广关系已完成时应按幂等成功处理。
+                // 并发重试由“每入口每用户仅一次绑定”的唯一索引收敛，推广关系已完成时按幂等成功处理。
             }
         }
     }
@@ -168,19 +192,23 @@ public class AppPromotionService {
     }
 
     private List<DistPromotionLink> ensureDefaultLinks(Long promoterId, String promotionCode) {
-        List<DistPromotionLink> links = promotionLinkMapper.selectList(new LambdaQueryWrapper<DistPromotionLink>()
-            .eq(DistPromotionLink::getPromoterId, promoterId).orderByAsc(DistPromotionLink::getId));
-        Set<String> channels = links.stream().map(DistPromotionLink::getChannel).collect(Collectors.toSet());
+        LambdaQueryWrapper<DistPromotionLink> query = new LambdaQueryWrapper<DistPromotionLink>()
+            .eq(DistPromotionLink::getPromoterId, promoterId).orderByAsc(DistPromotionLink::getId);
+        Set<String> channels = promotionLinkMapper.selectList(query).stream()
+            .map(DistPromotionLink::getChannel).collect(Collectors.toSet());
         for (String channel : DEFAULT_CHANNELS) {
             if (!channels.contains(channel)) {
                 DistPromotionLink link = new DistPromotionLink().setPromoterId(promoterId).setPromotionCode(promotionCode)
                     .setChannel(channel).setLinkToken(UUID.randomUUID().toString().replace("-", ""))
                     .setStatus(1);
-                promotionLinkMapper.insert(link);
-                links.add(link);
+                try {
+                    promotionLinkMapper.insert(link);
+                } catch (DuplicateKeyException ignored) {
+                    // 首次并发访问时另一请求已创建同一渠道入口，统一在下面重新查询兜底。
+                }
             }
         }
-        return links;
+        return promotionLinkMapper.selectList(query);
     }
 
     private Map<Long, List<DistPromotionEvent>> loadEvents(List<DistPromotionLink> links, LocalDateTime startTime) {
@@ -221,10 +249,20 @@ public class AppPromotionService {
         if (days == null || days <= 1) {
             return LocalDateTime.now().toLocalDate().atStartOfDay();
         }
-        if (days == 7 || days == 30) {
+        if (days == 7 || days == 30 || days == 365) {
             return LocalDateTime.now().toLocalDate().minusDays(days - 1L).atStartOfDay();
         }
-        throw new ServiceException("统计周期只支持 1、7、30 天");
+        throw new ServiceException("统计周期只支持 1、7、30、365 天");
+    }
+
+    private boolean isRecordInPeriod(DistReferralRecord record, LocalDateTime startTime) {
+        return isNotBefore(record.getBindTime(), startTime)
+            || isNotBefore(record.getOrderPaidTime(), startTime)
+            || isNotBefore(record.getDeliveryTime(), startTime);
+    }
+
+    private boolean isNotBefore(LocalDateTime time, LocalDateTime startTime) {
+        return time != null && !time.isBefore(startTime);
     }
 
     private Map<Long, Long> loadCompletedOrderCounts(Long promoterId, Set<Long> customerUserIds,

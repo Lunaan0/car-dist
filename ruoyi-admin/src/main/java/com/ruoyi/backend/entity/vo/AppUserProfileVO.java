@@ -39,6 +39,15 @@ public class AppUserProfileVO {
     @Schema(description = "归属门店名称")
     private String storeName;
 
+    @Schema(description = "当前账号代表的工商主体 ID")
+    private Long companyId;
+
+    @Schema(description = "当前账号代表的工商主体名称")
+    private String companyName;
+
+    @Schema(description = "当前账号代表的工商主体层级")
+    private String companyType;
+
     @Schema(description = "省级名称")
     private String provinceName;
 

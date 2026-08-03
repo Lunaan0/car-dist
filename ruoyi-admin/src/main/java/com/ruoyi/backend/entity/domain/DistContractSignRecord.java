@@ -40,7 +40,7 @@ public class DistContractSignRecord extends BaseEntity {
     private String contractNo;
 
     /**
-     * 合同类型：car_purchase/marketing_manager/store_cooperation/area_authorization
+     * 合同类型：car_purchase/marketing_manager/store_cooperation/area_authorization/region_operation
      */
     private ContractType contractType;
 
@@ -58,6 +58,9 @@ public class DistContractSignRecord extends BaseEntity {
      * 签署用户ID(dist_user.id)
      */
     private Long userId;
+
+    /** 合同创建时冻结的工商主体 ID，避免后续账号换绑影响既有合同。 */
+    private Long companyId;
 
     /**
      * 业务类型：car_order/dist_user_role/dist_store
@@ -83,6 +86,12 @@ public class DistContractSignRecord extends BaseEntity {
      * 合同模板版本
      */
     private String templateVersion;
+
+    /**
+     * 创建合同时冻结的腾讯模板参与方 ID。模板后续改版时不得影响已发起或已签合同。
+     */
+    private String organizationRecipientId;
+    private String personRecipientId;
 
     /**
      * 合同正文快照(JSON/HTML/纯文本)
@@ -133,5 +142,18 @@ public class DistContractSignRecord extends BaseEntity {
      * 签署渠道：miniapp/h5/admin
      */
     private String signChannel;
+
+    /** 电子签供应商及其不可变签署流程标识。 */
+    private String providerCode;
+    private String providerFlowId;
+    private String providerStatus;
+
+    /** 已签合同和证据归档信息；业务合同仅在归档完成后生效。 */
+    private String evidenceUrl;
+    private LocalDateTime archivedAt;
+
+    /** 本合同快照选定的腾讯电子签企业主体和印章。 */
+    private String companyTenantId;
+    private String sealId;
 
 }

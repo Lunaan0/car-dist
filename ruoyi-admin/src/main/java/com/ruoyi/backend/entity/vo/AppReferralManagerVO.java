@@ -25,6 +25,12 @@ public class AppReferralManagerVO {
     @ArraySchema(schema = @Schema(description = "直属团队成员分支列表", implementation = TeamMemberVO.class))
     private List<TeamMemberVO> teamMemberList;
 
+    @Schema(description = "营销主管晋升进度，供 App 按实际资格、合同和任职状态展示")
+    private PromotionProgressVO promotionProgress;
+
+    @Schema(description = "当前阶段允许执行的主操作")
+    private PrimaryActionVO primaryAction;
+
     @Data
     @Builder
     @NoArgsConstructor
@@ -83,5 +89,31 @@ public class AppReferralManagerVO {
         private Long branchRewardCents;
         @Schema(description = "是否平级截止", example = "false")
         private Boolean peerManagerStop;
+    }
+
+    @Data
+    @Builder
+    @NoArgsConstructor
+    @AllArgsConstructor
+    @Schema(description = "营销主管晋升三步状态")
+    public static class PromotionProgressVO {
+        @Schema(description = "已达到三张有效购车订单门槛")
+        private Boolean step1Reached;
+        @Schema(description = "营销主管劳务合同已经签署")
+        private Boolean step2Signed;
+        @Schema(description = "已绑定门店正式员工关系并正式生效")
+        private Boolean step3Effective;
+    }
+
+    @Data
+    @Builder
+    @NoArgsConstructor
+    @AllArgsConstructor
+    @Schema(description = "营销主管当前可执行主操作")
+    public static class PrimaryActionVO {
+        @Schema(description = "操作编码：keep_promoting/prepare_contract/wait_contract/manage_team")
+        private String action;
+        @Schema(description = "按钮文案")
+        private String text;
     }
 }

@@ -6,7 +6,8 @@ public enum ContractType {
     CAR_PURCHASE("car_purchase"),
     MARKETING_MANAGER("marketing_manager"),
     STORE_COOPERATION("store_cooperation"),
-    AREA_AUTHORIZATION("area_authorization");
+    AREA_AUTHORIZATION("area_authorization"),
+    REGION_OPERATION("region_operation");
 
     @EnumValue
     private final String value;

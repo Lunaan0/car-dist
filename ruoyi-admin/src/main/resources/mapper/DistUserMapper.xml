@@ -16,6 +16,9 @@
         COALESCE(p.real_name, p.username) AS parent_name,
         u.store_id,
         s.store_name,
+        u.company_id,
+        c.company_name,
+        c.company_type,
         CASE WHEN u.is_store_employee = '1' THEN 1 ELSE 0 END AS is_store_employee,
         CASE WHEN u.status = '1' THEN 1 ELSE 0 END AS status,
         u.job_status,
@@ -35,6 +38,7 @@
         FROM dist_user u
         LEFT JOIN dist_user p ON p.id = u.parent_id
         LEFT JOIN dist_store s ON s.id = u.store_id
+        LEFT JOIN dist_company c ON c.id = u.company_id
         LEFT JOIN (
             SELECT parent_id, COUNT(1) AS subordinate_count
             FROM dist_user
@@ -96,6 +100,7 @@
         FROM dist_user u
         LEFT JOIN dist_user p ON p.id = u.parent_id
         LEFT JOIN dist_store s ON s.id = u.store_id
+        LEFT JOIN dist_company c ON c.id = u.company_id
         LEFT JOIN (
             SELECT parent_id, COUNT(1) AS subordinate_count
             FROM dist_user

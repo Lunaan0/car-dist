@@ -2,6 +2,8 @@ package com.ruoyi.backend.controller.app;
 
 import com.ruoyi.backend.entity.vo.AppContractDetailVO;
 import com.ruoyi.backend.entity.vo.AppContractSignCenterVO;
+import com.ruoyi.backend.entity.vo.ElectronicContractLaunchVO;
+import com.ruoyi.backend.service.ElectronicSignProvider;
 import com.ruoyi.backend.service.IDistContractSignRecordService;
 import static com.ruoyi.backend.utils.AppSecurityUtils.getRequiredDistUserId;
 import com.ruoyi.common.core.domain.AjaxResult;
@@ -13,6 +15,8 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestHeader;
 
 @Tag(name = "AppContract", description = "App 合同接口")
 @RestController
@@ -21,6 +25,7 @@ import org.springframework.web.bind.annotation.RestController;
 public class AppContractController {
 
     private final IDistContractSignRecordService distContractSignRecordService;
+    private final ElectronicSignProvider electronicSignProvider;
 
     @Operation(summary = "查询签约中心", description = "返回当前用户的合同签约中心卡片列表。")
     @GetMapping("/sign-center")
@@ -52,5 +57,69 @@ public class AppContractController {
         Long distUserId = getRequiredDistUserId();
         AppContractDetailVO data = distContractSignRecordService.confirmSigned(distUserId, recordId);
         return AjaxResult.success(data);
+    }
+
+    @Operation(summary = "为已支付定金的本人购车订单生成综合合同")
+    @PostMapping("/purchase/order/{orderId}/prepare")
+    public AjaxResult preparePurchaseContract(@PathVariable Long orderId) {
+        return AjaxResult.success(distContractSignRecordService.preparePurchaseContract(
+            getRequiredDistUserId(), orderId));
+    }
+
+    @Operation(summary = "三单达标后生成营销主管劳务合同")
+    @PostMapping("/marketing-manager/prepare")
+    public AjaxResult prepareMarketingManagerContract() {
+        return AjaxResult.success(distContractSignRecordService.prepareMarketingManagerContract(
+            getRequiredDistUserId()));
+    }
+
+    @Operation(summary = "生成门店合作电子合同")
+    @PostMapping("/store/{storeId}/prepare")
+    public AjaxResult prepareStoreCooperationContract(@PathVariable Long storeId) {
+        return AjaxResult.success(distContractSignRecordService.prepareStoreCooperationContract(
+            getRequiredDistUserId(), storeId));
+    }
+
+    @Operation(summary = "达到12家有效门店后生成省级区域授权合同")
+    @PostMapping("/area-authorization/prepare")
+    public AjaxResult prepareAreaAuthorizationContract() {
+        return AjaxResult.success(distContractSignRecordService.prepareAreaAuthorizationContract(
+            getRequiredDistUserId()));
+    }
+
+    @Operation(summary = "生成市代或区代分公司经营协议", description = "为已绑定对应公司主体的市代或区代账号生成经营协议。")
+    @PostMapping("/region-operation/prepare")
+    public AjaxResult prepareRegionOperationContract() {
+        return AjaxResult.success(distContractSignRecordService.prepareRegionOperationContract(
+            getRequiredDistUserId()));
+    }
+
+    @Operation(summary = "发起腾讯电子签并获取 App H5 签署链接")
+    @PostMapping("/{recordId}/sign-url")
+    public AjaxResult startSigning(@PathVariable Long recordId) {
+        ElectronicContractLaunchVO data = distContractSignRecordService.startSigning(
+            getRequiredDistUserId(), recordId);
+        return AjaxResult.success(data);
+    }
+
+    @Operation(summary = "本地模拟完成合同签署", description = "仅在本地模拟开关开启时生效；复用正式签署的订单和部门任务回写，不调用腾讯电子签。")
+    @PostMapping("/{recordId}/simulate-sign")
+    public AjaxResult simulateSigning(@PathVariable Long recordId) {
+        ElectronicContractLaunchVO data = distContractSignRecordService.simulateSigning(
+            getRequiredDistUserId(), recordId);
+        return AjaxResult.success(data);
+    }
+
+    /**
+     * 腾讯调用该端点时不携带 App 端令牌；在任意业务状态变更之前，由电子签提供方
+     * 校验 Content-Signature 与原始请求体完全一致。
+     */
+    @PostMapping("/provider/tencent-ess/callback")
+    public AjaxResult tencentEssCallback(
+            @RequestBody String rawBody,
+            @RequestHeader(value = "Content-Signature", required = false) String contentSignature) {
+        var callback = electronicSignProvider.verifyAndDecodeCallback(rawBody, contentSignature);
+        distContractSignRecordService.applyProviderCallback(callback);
+        return AjaxResult.success();
     }
 }

@@ -54,6 +54,14 @@ public class AppAuthServiceImpl implements IAppAuthService {
     private static final String SCENE_UPDATE_PHONE = "app_update_phone";
     private static final String LOGIN_TYPE_WECHAT = "WECHAT";
     private static final String LOGIN_TYPE_PASSWORD = "PASSWORD";
+    private static final List<DistUserRoleType> PASSWORD_LOGIN_ROLE_TYPES = List.of(
+        DistUserRoleType.SALESMAN,
+        DistUserRoleType.STORE,
+        DistUserRoleType.DISTRICT_AGENT,
+        DistUserRoleType.CITY_AGENT,
+        DistUserRoleType.PROVINCE_AGENT,
+        DistUserRoleType.ADMIN
+    );
     private static final Pattern PHONE_PATTERN = Pattern.compile("^1\\d{10}$");
 
     private final WeChatService weChatService;
@@ -150,12 +158,12 @@ public class AppAuthServiceImpl implements IAppAuthService {
             List<DistUser> matchedUsers = distUserService.list(
                 new LambdaQueryWrapper<DistUser>()
                     .eq(DistUser::getPhone, phone)
-                    // 普通车主和组织员工可能使用同一手机号；密码入口只服务业务员和门店，
+                    // 普通车主和组织成员可能使用同一手机号；密码入口只查询后台创建的组织账号，
                     // 必须在查询阶段先排除车主记录，不能在取到任意一条记录后再碰运气校验密码。
-                    .in(DistUser::getRoleType, DistUserRoleType.SALESMAN, DistUserRoleType.STORE)
+                    .in(DistUser::getRoleType, PASSWORD_LOGIN_ROLE_TYPES)
             );
             if (matchedUsers == null || matchedUsers.isEmpty()) {
-                throw new ServiceException("该手机号未注册业务员或门店账号");
+                throw new ServiceException("该手机号未注册可登录的组织账号");
             }
             // 组织账号手机号重复时不能依赖数据库的返回顺序选择账号，否则同一手机号可能签发到错误门店。
             if (matchedUsers.size() > 1) {
@@ -223,10 +231,8 @@ public class AppAuthServiceImpl implements IAppAuthService {
     }
 
     private void ensurePasswordLoginAllowed(DistUser distUser) {
-        // 查询条件已经排除了普通用户；这里保留角色校验作为防御性约束，避免后续修改查询时
-        // 让车主账号重新进入业务员/门店专用的手机号密码登录入口。
-        if (distUser.getRoleType() != DistUserRoleType.SALESMAN
-            && distUser.getRoleType() != DistUserRoleType.STORE) {
+        // 查询条件已经排除了普通用户；这里复用同一角色集合做防御性校验，避免两处口径再次分叉。
+        if (!PASSWORD_LOGIN_ROLE_TYPES.contains(distUser.getRoleType())) {
             throw new ServiceException("该账号不支持手机号密码登录");
         }
         if (StringUtils.isNotEmpty(distUser.getJobStatus()) && !"active".equals(distUser.getJobStatus())) {
@@ -337,10 +343,12 @@ public class AppAuthServiceImpl implements IAppAuthService {
 
         if (dto.getReferrerId() != null) {
             DistUser referrer = distUserService.getById(dto.getReferrerId());
-            if (referrer != null) {
-                distUser.setReferrerId(dto.getReferrerId());
-                distUser.setParentId(dto.getReferrerId());
+            if (referrer == null || Boolean.TRUE.equals(referrer.getStatus())) {
+                throw new ServiceException("推荐人不存在或已停用");
             }
+            // 推广关系只写 referrer_id；parent_id 属于组织树，不能由推荐关系顺带设置，
+            // 否则车主等非组织成员会被错误挂进组织层级。
+            distUser.setReferrerId(dto.getReferrerId());
         }
 
         saveWithRetry(distUser);

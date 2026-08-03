@@ -43,6 +43,9 @@ public class CarPaymentService {
     @Transactional(rollbackFor = Exception.class)
     public CarPaymentVO createOrGetPendingPayment(Long orderId) {
         CarOrder order = requireOrder(orderId);
+        if (order.getDepositAmountCents() != null) {
+            throw new ServiceException("当前购车订单须通过定金和尾款分阶段支付，不能发起历史整单支付");
+        }
         if (order.getOrderPaidTime() != null) {
             throw new ServiceException("订单已确认收款，无需重复发起支付");
         }

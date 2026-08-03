@@ -1,6 +1,7 @@
 package com.ruoyi.backend.entity.dto;
 
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotEmpty;
@@ -44,8 +45,34 @@ public class DeliveryRuleConfigDTO {
     @Min(value = 0, message = "推荐门店奖励不能小于0")
     private Long referralStoreRewardCents;
 
+    @NotNull(message = "营销主管管理奖不能为空")
+    @Min(value = 0, message = "营销主管管理奖不能小于0")
+    @Max(value = 1000000000L, message = "营销主管管理奖单笔不能超过1000万元")
+    private Long managerRewardCents;
+
+    @NotNull(message = "分销商推荐门店奖励不能为空")
+    @Min(value = 0, message = "分销商推荐门店奖励不能小于0")
+    @Max(value = 1000000000L, message = "分销商推荐门店奖励单笔不能超过1000万元")
+    private Long distributorStoreRewardCents;
+
+    @NotNull(message = "门店推荐门店奖励不能为空")
+    @Min(value = 0, message = "门店推荐门店奖励不能小于0")
+    @Max(value = 1000000000L, message = "门店推荐门店奖励单笔不能超过1000万元")
+    private Long storeStoreRewardCents;
+
+    /** 兼容旧版单一省级固定奖；新配置使用新增门店奖和新车奖两个分项。 */
+    private Long provinceFixedRewardCents;
+
+    @Min(value = 0, message = "省级新增有效门店固定奖不能小于0")
+    @Max(value = 1000000000L, message = "省级新增有效门店固定奖单笔不能超过1000万元")
+    private Long provinceNewStoreRewardCents;
+
+    @Min(value = 0, message = "省级每台新车固定奖不能小于0")
+    @Max(value = 1000000000L, message = "省级每台新车固定奖单笔不能超过1000万元")
+    private Long provinceCarRewardCents;
+
     @Valid
     @NotEmpty(message = "业务分佣规则不能为空")
-    @Size(min = 4, max = 4, message = "业务分佣规则必须覆盖新车、配件、充电、售后四类业务")
+    @Size(min = 5, max = 5, message = "业务分佣规则必须覆盖新车、配件、充电、保险、售后五类业务")
     private List<CommissionBusinessRuleDTO> businessRules;
 }

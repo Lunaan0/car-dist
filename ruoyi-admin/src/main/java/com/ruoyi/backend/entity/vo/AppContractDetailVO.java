@@ -1,5 +1,7 @@
 package com.ruoyi.backend.entity.vo;
 
+import com.ruoyi.common.annotation.Sensitive;
+import com.ruoyi.common.enums.DesensitizedType;
 import io.swagger.v3.oas.annotations.media.Schema;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
@@ -58,9 +60,11 @@ public class AppContractDetailVO {
     private String signerName;
 
     @Schema(description = "签署人手机号")
+    @Sensitive(desensitizedType = DesensitizedType.PHONE)
     private String signerPhone;
 
     @Schema(description = "签署人身份证号")
+    @Sensitive(desensitizedType = DesensitizedType.ID_CARD)
     private String signerIdCardNo;
 
     @Schema(description = "业务类型", example = "dist_user_role")
@@ -92,4 +96,11 @@ public class AppContractDetailVO {
 
     @Schema(description = "按钮是否可点击", example = "true")
     private Boolean actionEnabled;
+
+    /** 电子签供应商侧流程和归档结果原始字段。 */
+    private String providerCode;
+    private String providerFlowId;
+    private String providerStatus;
+    private String evidenceUrl;
+    private LocalDateTime archivedAt;
 }

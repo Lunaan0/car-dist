@@ -5,6 +5,9 @@ import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotNull;
 import lombok.Data;
+import jakarta.validation.constraints.Pattern;
+
+import java.util.List;
 
 /**
  * @author Liuwl
@@ -34,4 +37,14 @@ public class CalculatePriceDto {
     @Max(7)
     @Schema(description = "分期年限", example = "3", requiredMode = Schema.RequiredMode.REQUIRED)
     private Integer loanYears;
+
+    @Pattern(regexp = "million_100|million_200|million_300|million_500", message = "三者险保额选项不合法")
+    private String thirdPartyCoverage;
+
+    @Pattern(regexp = "per_seat_10_thousand|per_seat_50_thousand|per_seat_100_thousand|per_seat_200_thousand",
+            message = "座位险保额选项不合法")
+    private String seatCoverage;
+
+    /** 车损险等附加险编码，具体可选项由报价服务校验。 */
+    private List<String> additionalCoverages;
 }

@@ -22,8 +22,16 @@ public class OrderDetailVo
     private String orderStatus;
     private String commissionStatus;
     private Long serviceFee;
+    private Long deliveryBeneficiaryUserId;
     private String serviceFeeStatus;
     private Long totalAmount;
+    private Long depositAmountCents;
+    private LocalDateTime depositPaidTime;
+    private LocalDateTime finalPaymentPaidTime;
+    private LocalDateTime contractSignedTime;
+    private LocalDateTime orderPaidTime;
+    private LocalDateTime deliveredTime;
+    private String purchaseStage;
     private LocalDateTime createTime;
 
     // ===== CarOrderInfo fields =====
@@ -42,4 +50,13 @@ public class OrderDetailVo
     private Long totalCents;
     private Integer downPaymentRatio;
     private Integer loanYears;
+    private Long quotedPurchaseTaxCents;
+    private Long quotedInsuranceCents;
+    private Long quotedLicenseFeeCents;
+    private Long confirmedPurchaseTaxCents;
+    private Long confirmedInsuranceCents;
+    private Long confirmedLicenseFeeCents;
+    private String quoteRuleVersion;
+    private String insurancePlanSnapshotJson;
+    private String feeAdjustmentStatus;
 }

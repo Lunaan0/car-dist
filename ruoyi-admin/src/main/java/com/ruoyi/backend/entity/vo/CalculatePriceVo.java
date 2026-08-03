@@ -37,8 +37,19 @@ public class CalculatePriceVo {
     @Schema(description = "贷款利息，单位分", example = "1296800")
     private Long totalInterestCents;
 
-    @Schema(description = "总价，单位分，仅包含车辆本身价格", example = "20690000")
+    @Schema(description = "落地总价，单位分，包含车辆、购置税、保险预估和上牌服务费", example = "20690000")
     private Long totalLandingCents;
+
+    /** 落地费用、贷款本金和计价规则的原始快照字段。 */
+    private Long purchaseTaxCents;
+    private Long insuranceCents;
+    private Long licenseServiceFeeCents;
+    private Long financedPrincipalCents;
+    private String taxRuleVersion;
+    private String insuranceRuleVersion;
+    private String thirdPartyCoverage;
+    private String seatCoverage;
+    private java.util.List<String> additionalCoverages;
 
     public static String toWan(Long cents) {
         if (cents == null) {

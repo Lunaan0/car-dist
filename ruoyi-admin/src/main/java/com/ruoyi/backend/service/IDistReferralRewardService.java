@@ -2,6 +2,7 @@ package com.ruoyi.backend.service;
 
 import com.ruoyi.backend.entity.vo.AppReferralIncomeVO;
 import com.ruoyi.backend.entity.vo.AppReferralManagerVO;
+import com.ruoyi.backend.entity.vo.AppManagerTeamOrderVO;
 import com.ruoyi.backend.entity.domain.DistReferralReward;
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.baomidou.mybatisplus.extension.service.IService;
@@ -51,4 +52,16 @@ public interface IDistReferralRewardService extends IService<DistReferralReward>
      * @return 当前用户的经理运营信息
      */
     AppReferralManagerVO getManagerInfo(Long distUserId);
+
+    /**
+     * 分页查询当前营销主管全部下级成员的购车订单摘要。
+     *
+     * @param distUserId 当前登录 App 用户主键
+     * @param pageNum 页码，从 1 开始
+     * @param pageSize 每页条数，最大 100
+     * @return 团队成员购车订单分页，不包含证件和贷款资料等敏感字段
+     */
+    IPage<AppManagerTeamOrderVO> listManagerTeamOrders(Long distUserId,
+                                                        Integer pageNum,
+                                                        Integer pageSize);
 }

@@ -13,6 +13,8 @@ import com.ruoyi.backend.enums.ServiceTechnicianSkill;
 import com.ruoyi.backend.mapper.DistRescueOrderMapper;
 import com.ruoyi.backend.mapper.DistRescueOrderProgressMapper;
 import com.ruoyi.backend.mapper.DistServiceTechnicianMapper;
+import com.ruoyi.backend.service.DistBusinessAttributionSnapshotService;
+
 import com.ruoyi.backend.service.IDistRescueOrderService;
 import com.ruoyi.backend.service.IDistRescueServiceService;
 import com.ruoyi.common.exception.ServiceException;
@@ -43,6 +45,8 @@ public class DistRescueOrderServiceImpl extends ServiceImpl<DistRescueOrderMappe
     private final IDistRescueServiceService distRescueServiceService;
     private final DistRescueOrderProgressMapper distRescueOrderProgressMapper;
     private final DistServiceTechnicianMapper distServiceTechnicianMapper;
+    private final DistBusinessAttributionSnapshotService attributionSnapshotService;
+
 
     @Override
     @Transactional(rollbackFor = Exception.class)
@@ -108,6 +112,10 @@ public class DistRescueOrderServiceImpl extends ServiceImpl<DistRescueOrderMappe
         if (distRescueOrderProgressMapper.insert(progress) != 1) {
             throw new ServiceException("保存救援进度失败");
         }
+        attributionSnapshotService.capture(
+            "after_sale", "rescue_order_commission", order.getId(), order.getOrderNo(),
+            distUserId, null, null
+        );
         return order;
     }
 

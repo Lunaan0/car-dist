@@ -6,12 +6,14 @@ import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
 import com.ruoyi.backend.entity.domain.DistStore;
+import com.ruoyi.backend.entity.domain.DistCompany;
 import com.ruoyi.backend.entity.domain.DistUser;
 import com.ruoyi.backend.entity.dto.DistUserChangeLogQueryDTO;
 import com.ruoyi.backend.entity.dto.DistUserEmployeeUpdateDTO;
 import com.ruoyi.backend.entity.dto.DistUserManageQueryDTO;
 import com.ruoyi.backend.entity.dto.DistUserManageSaveDTO;
 import com.ruoyi.backend.entity.dto.DistUserParentBindDTO;
+import com.ruoyi.backend.entity.dto.DistUserPasswordResetDTO;
 import com.ruoyi.backend.entity.dto.DistUserRegionUpdateDTO;
 import com.ruoyi.backend.entity.dto.DistUserStatusUpdateDTO;
 import com.ruoyi.backend.entity.vo.DistUserArchiveVO;
@@ -23,6 +25,7 @@ import com.ruoyi.backend.entity.vo.DistUserTreeNodeVO;
 import com.ruoyi.backend.enums.DistUserLevel;
 import com.ruoyi.backend.enums.DistUserRoleType;
 import com.ruoyi.backend.mapper.DistStoreMapper;
+import com.ruoyi.backend.mapper.DistCompanyMapper;
 import com.ruoyi.backend.mapper.DistUserChangeLogMapper;
 import com.ruoyi.backend.mapper.DistUserMapper;
 import com.ruoyi.backend.service.DistAccessScopeService;
@@ -62,6 +65,7 @@ public class DistUserServiceImpl extends ServiceImpl<DistUserMapper, DistUser> i
 
     private final DistOrganizationTreeService distOrganizationTreeService;
     private final DistStoreMapper distStoreMapper;
+    private final DistCompanyMapper distCompanyMapper;
     private final DistUserChangeLogMapper distUserChangeLogMapper;
     private final DistUserChangeLogService distUserChangeLogService;
     private final DistAccessScopeService distAccessScopeService;
@@ -180,6 +184,7 @@ public class DistUserServiceImpl extends ServiceImpl<DistUserMapper, DistUser> i
         distAccessScopeService.assertDirectChildCreation(dto.getParentId());
         DistUser distUser = new DistUser();
         applySaveDto(distUser, dto);
+        applyAppPassword(distUser, dto.getPassword());
         ensureAppPasswordPresent(distUser);
         if (!checkPhoneUnique(distUser)) {
             throw new ServiceException("新增账号失败，手机号已存在");
@@ -216,6 +221,32 @@ public class DistUserServiceImpl extends ServiceImpl<DistUserMapper, DistUser> i
         refreshOrganizationRelations();
         distUserChangeLogService.record(existing.getId(), "PROFILE_UPDATE", "编辑档案", before, existing,
             buildDiffSummary(before, existing), dto.getRemark());
+    }
+
+    /**
+     * 独立重置 App 登录密码。普通档案编辑不处理密码，所有凭据变更都必须经过该入口的数据范围校验和日志记录。
+     */
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void resetAppPassword(DistUserPasswordResetDTO dto) {
+        DistUser distUser = getRequiredUser(dto.getId());
+        distAccessScopeService.assertUserAccessible(distUser.getId(), false);
+        if (!Objects.equals(dto.getPassword(), dto.getConfirmPassword())) {
+            throw new ServiceException("两次输入的密码不一致");
+        }
+        String password = normalizeText(dto.getPassword());
+        if (password == null) {
+            throw new ServiceException("新密码不能为空");
+        }
+        validateAppPassword(password);
+        distUser.setPassword(SecurityUtils.encryptPassword(password));
+        distUser.setUpdateBy(SecurityUtils.getUsername());
+        if (!updateById(distUser)) {
+            throw new ServiceException("修改App登录密码失败");
+        }
+        // 密码和密码密文均不得写入变更日志，只记录发生过凭据重置及操作人。
+        distUserChangeLogService.record(distUser.getId(), "PASSWORD_RESET", "重置App登录密码", null, null,
+            "后台管理员已重置App登录密码", null);
     }
 
     @Override
@@ -392,17 +423,23 @@ public class DistUserServiceImpl extends ServiceImpl<DistUserMapper, DistUser> i
 
     @Override
     @Transactional(rollbackFor = Exception.class)
-    public void bindPromoter(Long distUserId, String promotionCode) {
-        DistUser currentUser = getById(distUserId);
-        if (currentUser == null){
+    public boolean bindPromoter(Long distUserId, String promotionCode) {
+        DistUser currentUser = selectUserForUpdate(distUserId);
+        if (currentUser == null) {
             throw new ServiceException("用户不存在");
         }
-        if (currentUser.getReferrerId() != null){
+        if (currentUser.getReferrerId() != null) {
+            DistUser alreadyBound = getById(currentUser.getReferrerId());
+            // 同一推广人重复扫码属于幂等成功，调用方仍可补记渠道事件；换绑其他推广人必须拒绝。
+            if (alreadyBound != null && promotionCode != null
+                && promotionCode.equals(alreadyBound.getPromotionCode())) {
+                return false;
+            }
             throw new ServiceException("您已绑定推广人，无法重复绑定");
         }
 
         DistUser referrerUser = getUserByPromotionCode(promotionCode);
-        if (referrerUser == null){
+        if (referrerUser == null) {
             throw new ServiceException("推广码不存在");
         }
         if (Boolean.TRUE.equals(referrerUser.getStatus())) {
@@ -418,11 +455,20 @@ public class DistUserServiceImpl extends ServiceImpl<DistUserMapper, DistUser> i
         if (updated != 1) {
             throw new ServiceException("您已绑定推广人，请勿重复操作");
         }
-
+        return true;
     }
 
     private DistUser getUserByPromotionCode(String promotionCode) {
         return getOne(new LambdaQueryWrapper<DistUser>().eq(DistUser::getPromotionCode, promotionCode));
+    }
+
+    private DistUser selectUserForUpdate(Long userId) {
+        if (userId == null) {
+            return null;
+        }
+        return getOne(new LambdaQueryWrapper<DistUser>()
+            .eq(DistUser::getId, userId)
+            .last("FOR UPDATE"));
     }
 
     /**
@@ -444,7 +490,7 @@ public class DistUserServiceImpl extends ServiceImpl<DistUserMapper, DistUser> i
             if (parentId == null) {
                 return;
             }
-            cursor = getById(parentId);
+            cursor = selectUserForUpdate(parentId);
             if (cursor == null) {
                 throw new ServiceException("推荐关系数据异常，无法完成绑定");
             }
@@ -491,7 +537,6 @@ public class DistUserServiceImpl extends ServiceImpl<DistUserMapper, DistUser> i
         distUser.setIdCardNo(normalizeText(dto.getIdCardNo()));
         distUser.setEmail(normalizeText(dto.getEmail()));
         distUser.setPhone(normalizeText(dto.getPhone()));
-        applyAppPassword(distUser, dto.getPassword());
         distUser.setAvatar(normalizeText(dto.getAvatar()));
         distUser.setRoleType(roleType);
         distUser.setLevel(level);
@@ -499,6 +544,8 @@ public class DistUserServiceImpl extends ServiceImpl<DistUserMapper, DistUser> i
         distUser.setReferrerId(dto.getReferrerId());
         distUser.setPromotionCode(normalizeText(dto.getPromotionCode()));
         distUser.setStoreId(dto.getStoreId());
+        // 所有组织账号在每次保存时都必须明确提交代表主体，不能让历史兼容逻辑长期保留无主体账号。
+        distUser.setCompanyId(dto.getCompanyId());
         distUser.setIsStoreEmployee(Boolean.TRUE.equals(dto.getIsStoreEmployee()));
         distUser.setStatus(Boolean.TRUE.equals(dto.getStatus()));
         distUser.setSysUserId(dto.getSysUserId());
@@ -510,6 +557,7 @@ public class DistUserServiceImpl extends ServiceImpl<DistUserMapper, DistUser> i
 
         // 门店、区域和上级关系会互相影响，所以放到字段映射完成后再集中修正和校验。
         normalizeStoreBinding(distUser);
+        normalizeCompanyBinding(distUser);
         validateUserForManagement(distUser, distUser.getId());
     }
 
@@ -550,6 +598,7 @@ public class DistUserServiceImpl extends ServiceImpl<DistUserMapper, DistUser> i
         validateRoleLevel(distUser.getRoleType(), distUser.getLevel());
         validateParent(distUser, currentUserId);
         validateStore(distUser);
+        validateCompanyHierarchy(distUser);
     }
 
     private void validateManagedLevel(DistUserLevel level) {
@@ -640,6 +689,39 @@ public class DistUserServiceImpl extends ServiceImpl<DistUserMapper, DistUser> i
 
     /**
      */
+    /**
+     * 账号组织树和公司主体树必须表达同一条归属链。否则虽然账号类型和主体类型分别合法，
+     * 仍可能出现“市代账号挂在甲省代下，却代表乙省下属公司”的越权签章问题。
+     */
+    private void validateCompanyHierarchy(DistUser distUser) {
+        if (distUser.getCompanyId() == null) {
+            return;
+        }
+        DistCompany company = distCompanyMapper.selectById(distUser.getCompanyId());
+        if (company == null) {
+            throw new ServiceException("绑定的分公司主体不存在");
+        }
+        if (distUser.getLevel() == DistUserLevel.ADMIN) {
+            if (company.getParentId() != null) {
+                throw new ServiceException("总部账号只能代表集团根主体");
+            }
+            return;
+        }
+        DistUser parent = distUser.getParentId() == null ? null : getById(distUser.getParentId());
+        if (parent == null || parent.getCompanyId() == null) {
+            throw new ServiceException("请先为上级账号绑定其代表的公司主体");
+        }
+        if (distUser.getLevel() == DistUserLevel.SALESMAN) {
+            if (!Objects.equals(company.getId(), parent.getCompanyId())) {
+                throw new ServiceException("业务员必须与所属门店账号代表同一公司主体");
+            }
+            return;
+        }
+        if (!Objects.equals(company.getParentId(), parent.getCompanyId())) {
+            throw new ServiceException("账号上下级与公司主体上下级不一致");
+        }
+    }
+
     private void refreshOrganizationRelations() {
         List<DistUser> managedUsers = listManagedUsers(true);
         distOrganizationTreeService.rebuildRelations(managedUsers);
@@ -738,6 +820,7 @@ public class DistUserServiceImpl extends ServiceImpl<DistUserMapper, DistUser> i
         option.setRealName(user.getRealName());
         option.setPhone(user.getPhone());
         option.setLevel(user.getLevel() != null ? user.getLevel().getCode() : null);
+        option.setCompanyId(user.getCompanyId());
         option.setStatus(user.getStatus());
         option.setLabel(buildOptionLabel(user));
         return option;
@@ -745,6 +828,49 @@ public class DistUserServiceImpl extends ServiceImpl<DistUserMapper, DistUser> i
 
     private String buildOptionLabel(DistUser user) {
         return DistUserDisplayUtils.optionLabel(user);
+    }
+
+    /**
+     * 将组织账号绑定到工商主体，并校验主体层级与账号层级一致。
+     * 门店、业务员可以从 store_id 反查门店主体；省/市/区代必须在后台选择已维护的公司主体，
+     * 防止合同签署时误用平台默认主体。历史账号暂不强制补录，直到下一次显式绑定或发起合同时再拦截。
+     */
+    private void normalizeCompanyBinding(DistUser distUser) {
+        if (distUser.getLevel() == null || distUser.getLevel() == DistUserLevel.OWNER) {
+            return;
+        }
+        if (distUser.getCompanyId() == null
+            && (distUser.getLevel() == DistUserLevel.STORE || distUser.getLevel() == DistUserLevel.SALESMAN)
+            && distUser.getStoreId() != null) {
+            DistCompany storeCompany = distCompanyMapper.selectOne(new LambdaQueryWrapper<DistCompany>()
+                .eq(DistCompany::getCompanyType, "store")
+                .eq(DistCompany::getStoreId, distUser.getStoreId())
+                .last("LIMIT 1"));
+            if (storeCompany != null) {
+                distUser.setCompanyId(storeCompany.getId());
+            }
+        }
+        if (distUser.getCompanyId() == null) {
+            throw new ServiceException("请先维护并绑定该账号代表的分公司主体");
+        }
+        DistCompany company = distCompanyMapper.selectById(distUser.getCompanyId());
+        if (company == null || !"0".equals(company.getStatus())) {
+            throw new ServiceException("绑定的分公司主体不存在或已停用");
+        }
+        String expectedType = switch (distUser.getLevel()) {
+            case ADMIN -> "group";
+            case PROVINCE_AGENT -> "province";
+            case CITY_AGENT -> "city";
+            case DISTRICT_AGENT -> "district";
+            case STORE, SALESMAN -> "store";
+            default -> null;
+        };
+        if (expectedType != null && !expectedType.equals(company.getCompanyType())) {
+            throw new ServiceException("账号层级与代表主体类型不匹配");
+        }
+        if ("store".equals(expectedType) && !Objects.equals(company.getStoreId(), distUser.getStoreId())) {
+            throw new ServiceException("门店或业务员账号必须绑定所属门店主体");
+        }
     }
 
     private String resolveLevelText(Integer level) {

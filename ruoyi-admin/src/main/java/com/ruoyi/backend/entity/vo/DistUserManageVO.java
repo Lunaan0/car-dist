@@ -34,6 +34,12 @@ public class DistUserManageVO {
 
     private String storeName;
 
+    private Long companyId;
+
+    private String companyName;
+
+    private String companyType;
+
     private Boolean isStoreEmployee;
 
     private Boolean status;

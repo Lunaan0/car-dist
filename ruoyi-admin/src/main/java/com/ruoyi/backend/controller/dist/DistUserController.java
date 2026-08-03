@@ -6,6 +6,7 @@ import com.ruoyi.backend.entity.dto.DistUserEmployeeUpdateDTO;
 import com.ruoyi.backend.entity.dto.DistUserManageQueryDTO;
 import com.ruoyi.backend.entity.dto.DistUserManageSaveDTO;
 import com.ruoyi.backend.entity.dto.DistUserParentBindDTO;
+import com.ruoyi.backend.entity.dto.DistUserPasswordResetDTO;
 import com.ruoyi.backend.entity.dto.DistUserRegionUpdateDTO;
 import com.ruoyi.backend.entity.dto.DistUserStatusUpdateDTO;
 import com.ruoyi.backend.entity.vo.DistUserArchiveVO;
@@ -19,8 +20,6 @@ import com.ruoyi.backend.service.IDistUserService;
 import com.ruoyi.common.annotation.Log;
 import com.ruoyi.common.core.domain.Result;
 import com.ruoyi.common.enums.BusinessType;
-import com.ruoyi.common.utils.poi.ExcelUtil;
-import jakarta.servlet.http.HttpServletResponse;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -97,6 +96,16 @@ public class DistUserController {
         return Result.success();
     }
 
+    @Log(title = "分销用户密码管理", businessType = BusinessType.UPDATE)
+    @PreAuthorize("@ss.hasPermi('dist:user:edit')")
+    @PutMapping("/password")
+    public Result<Void> resetPassword(@Valid @RequestBody DistUserPasswordResetDTO dto) {
+        distUserService.resetAppPassword(dto);
+        // 密码变更后立即撤销旧会话，避免已经登录的设备继续使用旧凭据对应的登录态。
+        appTokenService.forceLogout(dto.getId());
+        return Result.success();
+    }
+
     @Log(title = "六级组织架构管理", businessType = BusinessType.UPDATE)
     @PreAuthorize("@ss.hasPermi('dist:user:edit')")
     @PutMapping("/employee")
@@ -149,15 +158,6 @@ public class DistUserController {
     @PostMapping("/change-log/list")
     public Result<IPage<DistUserChangeLogVO>> changeLogList(@RequestBody(required = false) DistUserChangeLogQueryDTO query) {
         return Result.success(distUserService.listChangeLogs(query == null ? new DistUserChangeLogQueryDTO() : query));
-    }
-
-    @Log(title = "六级组织架构管理", businessType = BusinessType.EXPORT)
-    @PreAuthorize("@ss.hasPermi('dist:user:export')")
-    @PostMapping("/export")
-    public void export(HttpServletResponse response, DistUserManageQueryDTO query) {
-        IPage<DistUserManageVO> page = distUserService.listManagePage(query == null ? new DistUserManageQueryDTO() : query);
-        ExcelUtil<DistUserManageVO> util = new ExcelUtil<>(DistUserManageVO.class);
-        util.exportExcel(response, page.getRecords(), "六级组织架构账号数据");
     }
 
     @Log(title = "六级组织架构管理", businessType = BusinessType.DELETE)

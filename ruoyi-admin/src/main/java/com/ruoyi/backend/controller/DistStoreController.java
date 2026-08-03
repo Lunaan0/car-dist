@@ -13,6 +13,7 @@ import com.ruoyi.common.core.domain.Result;
 import com.ruoyi.common.enums.BusinessType;
 import com.ruoyi.common.utils.poi.ExcelUtil;
 import com.ruoyi.backend.service.IDistStoreService;
+import com.ruoyi.backend.service.RegionQualificationService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.validation.annotation.Validated;
@@ -32,6 +33,7 @@ import org.springframework.web.bind.annotation.RestController;
 public class DistStoreController {
 
     private final IDistStoreService distStoreService;
+    private final RegionQualificationService regionQualificationService;
 
     @PreAuthorize("@ss.hasPermi('dist:store:list')")
     @PostMapping("/list")
@@ -72,6 +74,8 @@ public class DistStoreController {
     @PutMapping
     public Result<Void> edit(@Validated @RequestBody DistStore distStore) {
         distStoreService.editDistStore(distStore);
+        // 区县控制状态或结构化地址变化后立即重算，达标后只升级不降级。
+        regionQualificationService.evaluateProvinceByStore(distStore.getId());
         return Result.success();
     }
 

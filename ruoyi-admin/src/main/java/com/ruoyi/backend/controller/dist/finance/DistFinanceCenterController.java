@@ -6,6 +6,7 @@ import com.ruoyi.backend.entity.dto.FinanceLedgerReverseDTO;
 import com.ruoyi.backend.entity.dto.FinanceAuditDTO;
 import com.ruoyi.backend.entity.dto.FinanceSettlementCreateDTO;
 import com.ruoyi.backend.entity.dto.FinanceWithdrawalCreateDTO;
+import com.ruoyi.backend.entity.dto.FinanceLedgerAdjustmentDTO;
 import com.ruoyi.backend.entity.vo.FinanceOverviewVO;
 import com.ruoyi.backend.entity.vo.FinanceReconciliationVO;
 import com.ruoyi.backend.entity.vo.FinanceLedgerVO;
@@ -63,6 +64,13 @@ public class DistFinanceCenterController {
     public Result<Void> reverseLedger(@PathVariable Long id, @Valid @RequestBody FinanceLedgerReverseDTO dto) {
         financeCenterService.reverseLedger(id, dto);
         return Result.success();
+    }
+
+    @Log(title = "收益佣金人工调账", businessType = BusinessType.INSERT)
+    @PreAuthorize("@ss.hasPermi('dist:finance:ledger:adjust')")
+    @PostMapping("/ledger/adjustment")
+    public Result<Long> createLedgerAdjustment(@Valid @RequestBody FinanceLedgerAdjustmentDTO dto) {
+        return Result.success(financeCenterService.createLedgerAdjustment(dto));
     }
 
     @PreAuthorize("@ss.hasPermi('dist:finance:settlement:list')")

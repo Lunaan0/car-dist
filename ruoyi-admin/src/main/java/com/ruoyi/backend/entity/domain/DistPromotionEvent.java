@@ -31,7 +31,8 @@ public class DistPromotionEvent extends BaseEntity {
     private Long visitorUserId;
 
     /**
-     * 访问按自然日去重；绑定事件固定使用 1970-01-01，借助同一唯一索引保证一个用户只能归因到一个入口一次。
+     * 事件归因日期。访问事件按自然日去重；绑定事件记录真实日期，并由
+     * uk_promotion_bind_once_per_link 唯一索引保证一个用户对一个入口最多只归因一次。
      */
     private LocalDate eventDate;
 }

@@ -14,10 +14,8 @@ import com.ruoyi.backend.entity.dto.DistOpsTracePageDTO;
 import com.ruoyi.backend.entity.vo.DistOpsTraceVO;
 import com.ruoyi.backend.mapper.CarOrderFlowLogMapper;
 import com.ruoyi.backend.mapper.DistMessageNotifyLogMapper;
-import com.ruoyi.backend.mapper.DistOrderMapper;
 import com.ruoyi.backend.mapper.DistReferralIncomeDetailMapper;
 import com.ruoyi.backend.mapper.DistReferralRecordMapper;
-import com.ruoyi.backend.mapper.DistUserMapper;
 import com.ruoyi.backend.service.DistAccessScopeService;
 import com.ruoyi.backend.utils.DistUserDisplayUtils;
 import com.ruoyi.common.utils.PageUtils;
@@ -68,11 +66,10 @@ class OpsTraceAggregator {
     private static final DateTimeFormatter DATE_FORMATTER = DateTimeFormatter.ofPattern("yyyy-MM-dd");
 
     private final DistMessageNotifyLogMapper distMessageNotifyLogMapper;
-    private final DistOrderMapper carOrderMapper;
     private final CarOrderFlowLogMapper carOrderFlowLogMapper;
     private final DistReferralRecordMapper distReferralRecordMapper;
     private final DistReferralIncomeDetailMapper distReferralIncomeDetailMapper;
-    private final DistUserMapper distUserMapper;
+    private final OpsEntityLookup entityLookup;
     private final SysOperLogMapper sysOperLogMapper;
     private final DistAccessScopeService distAccessScopeService;
 
@@ -165,16 +162,17 @@ class OpsTraceAggregator {
         if (logs.isEmpty()) {
             return Collections.emptyList();
         }
-        Map<Long, CarOrder> orderMap = loadOrderMap(logs.stream().map(CarOrderFlowLog::getOrderId).collect(Collectors.toSet()));
-        Map<Long, DistUser> customerMap = loadUserMap(orderMap.values().stream()
-            .map(this::resolveCustomerUserId).collect(Collectors.toSet()));
+        Map<Long, CarOrder> orderMap = entityLookup.loadOrderMap(
+            logs.stream().map(CarOrderFlowLog::getOrderId).collect(Collectors.toSet()));
+        Map<Long, DistUser> customerMap = entityLookup.loadUserMap(orderMap.values().stream()
+            .map(entityLookup::resolveCustomerUserId).collect(Collectors.toSet()));
         List<DistOpsTraceVO> records = new ArrayList<>();
         for (CarOrderFlowLog log : logs) {
             CarOrder order = orderMap.get(log.getOrderId());
             if (!isUserAccessible(context.scopedUserIds, order == null ? null : order.getUserId())) {
                 continue;
             }
-            DistUser customer = customerMap.get(resolveCustomerUserId(order));
+            DistUser customer = customerMap.get(entityLookup.resolveCustomerUserId(order));
             String subjectName = customer != null ? DistUserDisplayUtils.displayNameOrDash(customer)
                 : safeValue(order == null ? null : order.getOrderNo());
             if (!containsKeyword(context.keyword, order == null ? null : order.getOrderNo(),
@@ -206,7 +204,7 @@ class OpsTraceAggregator {
         if (incomes.isEmpty()) {
             return Collections.emptyList();
         }
-        Map<Long, DistUser> userMap = loadUserMap(incomes.stream()
+        Map<Long, DistUser> userMap = entityLookup.loadUserMap(incomes.stream()
             .map(DistReferralIncomeDetail::getUserId).collect(Collectors.toSet()));
         Map<Long, DistReferralRecord> referralMap = loadReferralMap(incomes.stream()
             .map(DistReferralIncomeDetail::getReferralRecordId).collect(Collectors.toSet()));
@@ -281,7 +279,7 @@ class OpsTraceAggregator {
         if (logs.isEmpty()) {
             return 0L;
         }
-        Map<Long, CarOrder> orderMap = loadOrderMap(logs.stream()
+        Map<Long, CarOrder> orderMap = entityLookup.loadOrderMap(logs.stream()
             .map(CarOrderFlowLog::getOrderId).collect(Collectors.toSet()));
         return logs.stream()
             .map(log -> orderMap.get(log.getOrderId()))
@@ -344,32 +342,6 @@ class OpsTraceAggregator {
 
     private boolean isUserAccessible(Set<Long> scopedUserIds, Long userId) {
         return scopedUserIds == null || (userId != null && scopedUserIds.contains(userId));
-    }
-
-    private Map<Long, CarOrder> loadOrderMap(Collection<Long> orderIds) {
-        Set<Long> validIds = normalizeIds(orderIds);
-        if (validIds.isEmpty()) {
-            return Collections.emptyMap();
-        }
-        return carOrderMapper.selectBatchIds(validIds).stream()
-            .collect(Collectors.toMap(CarOrder::getId, item -> item));
-    }
-
-    private Map<Long, DistUser> loadUserMap(Collection<Long> userIds) {
-        Set<Long> validIds = normalizeIds(userIds);
-        if (validIds.isEmpty()) {
-            return Collections.emptyMap();
-        }
-        return distUserMapper.selectBatchIds(validIds).stream()
-            .collect(Collectors.toMap(DistUser::getId, item -> item));
-    }
-
-    /** 客户身份优先使用 customerUserId，历史订单缺失时回退到 userId。 */
-    private Long resolveCustomerUserId(CarOrder order) {
-        if (order == null) {
-            return null;
-        }
-        return order.getCustomerUserId() != null ? order.getCustomerUserId() : order.getUserId();
     }
 
     private Map<Long, DistReferralRecord> loadReferralMap(Collection<Long> referralIds) {

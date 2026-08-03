@@ -40,6 +40,11 @@ public class CarOrder extends BaseEntity {
     private String orderNo;
 
     /**
+     * 车主端下单幂等键，与 user_id 组成唯一约束，避免重复提交生成多张订单。
+     */
+    private String clientRequestId;
+
+    /**
      * 下单人分销用户ID
      */
     private Long userId;
@@ -89,6 +94,23 @@ public class CarOrder extends BaseEntity {
      */
     private LocalDateTime orderPaidTime;
 
+    /** 固定购车定金，单位为分。 */
+    private Long depositAmountCents;
+
+    /** 定金渠道支付成功时间。 */
+    private LocalDateTime depositPaidTime;
+
+    /** 全款尾款或按揭首付差额支付成功时间。 */
+    private LocalDateTime finalPaymentPaidTime;
+
+    /** 综合购车合同完成全部签署并归档后的生效时间。 */
+    private LocalDateTime contractSignedTime;
+
+    /**
+     * 购车细粒度阶段，用于串联定金、合同、资料、尾款、配车和交付。
+     */
+    private String purchaseStage;
+
     /**
      * 提车完成时间
      */
@@ -113,6 +135,12 @@ public class CarOrder extends BaseEntity {
      * 车辆交付服务费（单位：分，独立于六级分润）
      */
     private Long serviceFee;
+
+    /**
+     * 实际完成交付的门店正式员工 dist_user.id。
+     * 该归属随交付费一同冻结，不能按事后人员关系重算。
+     */
+    private Long deliveryBeneficiaryUserId;
 
     /**
      * 服务费结算状态：unsettled-未结算, settled-已结算（独立于佣金）

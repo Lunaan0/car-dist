@@ -19,6 +19,7 @@ import com.ruoyi.backend.entity.dto.CarOrderLicenseMaterialSaveDTO;
 import com.ruoyi.backend.entity.dto.CarOrderLicensePageDTO;
 import com.ruoyi.backend.entity.dto.CarOrderLicenseProgressDTO;
 import com.ruoyi.backend.entity.dto.CarOrderLicenseSelectionDTO;
+import com.ruoyi.backend.entity.dto.OrderActualFeeUpdateDTO;
 import com.ruoyi.backend.entity.vo.CarOrderLicenseDetailVO;
 import com.ruoyi.backend.entity.vo.CarOrderLicenseEventVO;
 import com.ruoyi.backend.entity.vo.CarOrderLicenseMaterialVO;
@@ -35,6 +36,8 @@ import com.ruoyi.backend.mapper.CarVehicleMapper;
 import com.ruoyi.backend.mapper.DistOrderMapper;
 import com.ruoyi.backend.service.ICarOrderLicenseService;
 import com.ruoyi.backend.service.DepartmentTaskScopePolicy;
+import com.ruoyi.backend.service.BusinessOutboxService;
+import com.ruoyi.backend.service.PurchaseFeeFinalizationService;
 import com.ruoyi.common.exception.ServiceException;
 import com.ruoyi.common.utils.PageUtils;
 import com.ruoyi.common.utils.SecurityUtils;
@@ -83,6 +86,8 @@ public class CarOrderLicenseServiceImpl implements ICarOrderLicenseService {
     private final CarOrderFlowLogMapper flowLogMapper;
     private final CarVehicleMapper carVehicleMapper;
     private final ObjectStorageService objectStorageService;
+    private final PurchaseFeeFinalizationService purchaseFeeFinalizationService;
+    private final BusinessOutboxService outboxService;
 
     @Override
     public IPage<CarOrderLicensePageVO> listPage(CarOrderLicensePageDTO query) {
@@ -117,10 +122,15 @@ public class CarOrderLicenseServiceImpl implements ICarOrderLicenseService {
         if (order == null) throw new ServiceException("购车订单不存在");
         assertOrderAccessible(order);
         CarOrderInfo info = orderInfoMapper.selectById(orderId);
-        if (info == null || info.getCurrentStep() != CarOrderCurrentStep.LICENSE_AUDIT) {
-            throw new ServiceException("订单未流转至上牌审核，不能创建牌证工单");
+        if (order.getDepositPaidTime() == null || order.getContractSignedTime() == null) {
+            throw new ServiceException("定金支付且综合购车合同生效后才能创建牌证工单");
+        }
+        if (info == null) {
+            throw new ServiceException("购车订单缺少车辆和价格快照");
         }
         validateVehicleSnapshot(orderId, info);
+        info.setCurrentStep(CarOrderCurrentStep.LICENSE_AUDIT);
+        orderInfoMapper.updateById(info);
         CarOrderLicense license = new CarOrderLicense();
         license.setOrderId(orderId);
         license.setVehicleId(info.getVehicleId());
@@ -304,6 +314,11 @@ public class CarOrderLicenseServiceImpl implements ICarOrderLicenseService {
         license.setArchiveTime(LocalDateTime.now());
         license.setLicenseStatus(ARCHIVED);
         updateLicense(license, SELECTED);
+        OrderActualFeeUpdateDTO feeUpdate = new OrderActualFeeUpdateDTO();
+        feeUpdate.setOrderId(license.getOrderId());
+        feeUpdate.setPurchaseTaxCents(dto.getPurchaseTaxCents());
+        feeUpdate.setLicenseFeeCents(dto.getLicenseFeeCents());
+        purchaseFeeFinalizationService.recordActualFees(feeUpdate);
         appendEvent(license.getId(), "ARCHIVE", SELECTED, ARCHIVED, "行驶证及车辆备案资料已归档");
     }
 
@@ -317,8 +332,8 @@ public class CarOrderLicenseServiceImpl implements ICarOrderLicenseService {
             throw new ServiceException("请完成选号、行驶证归档和车辆备案后再完成上牌");
         }
         CarOrderInfo info = orderInfoMapper.selectById(license.getOrderId());
-        if (info == null || info.getCurrentStep() != CarOrderCurrentStep.LICENSE_AUDIT) {
-            throw new ServiceException("订单当前不在上牌审核节点，不能完成牌证工单");
+        if (info == null) {
+            throw new ServiceException("购车订单缺少流程快照");
         }
         license.setLicenseStatus(COMPLETED);
         license.setCompletedTime(LocalDateTime.now());
@@ -332,6 +347,12 @@ public class CarOrderLicenseServiceImpl implements ICarOrderLicenseService {
         }
         appendEvent(license.getId(), "COMPLETE", ARCHIVED, COMPLETED, "上牌办理完成，订单流转至车辆整备");
         appendOrderLog(license.getOrderId(), "上牌办理完成，订单流转至车辆整备", CarOrderStatus.COMPLETED);
+        outboxService.append(
+            "car_order", license.getOrderId(), "LICENSE_COMPLETED",
+            "LICENSE_COMPLETED:" + license.getOrderId(),
+            java.util.Map.of("orderId", license.getOrderId(), "licenseId", license.getId(),
+                "plateNo", license.getPlateNo())
+        );
     }
 
     @Override

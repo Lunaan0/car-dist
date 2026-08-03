@@ -9,7 +9,7 @@ import com.ruoyi.backend.entity.dto.ServiceTechnicianAssignDTO;
 import com.ruoyi.backend.entity.dto.ServiceTechnicianProfileUpdateDTO;
 import com.ruoyi.backend.entity.dto.ServiceTechnicianSkillStatusDTO;
 import com.ruoyi.backend.service.IDistServiceTechnicianService;
-import com.ruoyi.backend.service.ServiceTechnicianDispatchService;
+import com.ruoyi.backend.service.TechnicianOrderService;
 import com.ruoyi.backend.service.ServiceTechnicianCertificateService;
 import com.ruoyi.common.annotation.Log;
 import com.ruoyi.common.core.domain.Result;
@@ -31,7 +31,7 @@ import org.springframework.web.bind.annotation.PathVariable;
 @RequiredArgsConstructor
 public class DistServiceTechnicianController {
     private final IDistServiceTechnicianService technicianService;
-    private final ServiceTechnicianDispatchService dispatchService;
+    private final TechnicianOrderService technicianOrderService;
     private final ServiceTechnicianCertificateService technicianCertificateService;
 
     @PreAuthorize("@ss.hasPermi('dist:service-technician:list')")
@@ -81,8 +81,8 @@ public class DistServiceTechnicianController {
     @GetMapping("/candidates")
     public Result<java.util.List<ServiceTechnicianCandidateVO>> candidates(@RequestParam String orderType,
                                                                       @RequestParam(required = false) Long orderId) {
-        return Result.success(orderId == null ? dispatchService.listCandidates(orderType)
-            : dispatchService.listCandidates(orderType, orderId));
+        return Result.success(orderId == null ? technicianOrderService.listCandidates(orderType)
+            : technicianOrderService.listCandidates(orderType, orderId));
     }
 
     @PreAuthorize("@ss.hasPermi('dist:service-technician:dispatch')")
@@ -91,7 +91,7 @@ public class DistServiceTechnicianController {
     public Result<Void> assign(@org.springframework.web.bind.annotation.PathVariable String orderType,
                                @org.springframework.web.bind.annotation.PathVariable Long orderId,
                                @Valid @RequestBody ServiceTechnicianAssignDTO dto) {
-        dispatchService.assign(orderType, orderId, dto.getTechnicianId());
+        technicianOrderService.assign(orderType, orderId, dto.getTechnicianId());
         return Result.success();
     }
 }

@@ -12,6 +12,8 @@ import com.ruoyi.backend.enums.MaintenanceOrderStatus;
 import com.ruoyi.backend.enums.ServiceTechnicianSkill;
 import com.ruoyi.backend.mapper.DistMaintenanceOrderMapper;
 import com.ruoyi.backend.mapper.DistMaintenanceOrderItemMapper;
+import com.ruoyi.backend.service.DistBusinessAttributionSnapshotService;
+
 import com.ruoyi.backend.service.IDistMaintenanceOrderService;
 import com.ruoyi.backend.service.IDistMaintenanceServiceService;
 import com.ruoyi.common.exception.ServiceException;
@@ -49,6 +51,7 @@ public class DistMaintenanceOrderServiceImpl extends ServiceImpl<DistMaintenance
 
     private final IDistMaintenanceServiceService distMaintenanceServiceService;
     private final DistMaintenanceOrderItemMapper distMaintenanceOrderItemMapper;
+    private final DistBusinessAttributionSnapshotService attributionSnapshotService;
 
     @Override
     @Transactional(rollbackFor = Exception.class)
@@ -138,6 +141,10 @@ public class DistMaintenanceOrderServiceImpl extends ServiceImpl<DistMaintenance
         if (!items.isEmpty() && !items.stream().allMatch(item -> distMaintenanceOrderItemMapper.insert(item) == 1)) {
             throw new ServiceException("保存维保服务项明细失败");
         }
+        attributionSnapshotService.capture(
+            "after_sale", "maintenance_order_commission", order.getId(), order.getOrderNo(),
+            distUserId, null, null
+        );
         return order;
     }
 

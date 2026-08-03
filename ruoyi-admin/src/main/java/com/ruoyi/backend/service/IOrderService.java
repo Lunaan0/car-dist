@@ -6,6 +6,7 @@ import com.ruoyi.backend.entity.dto.OrderPageDTO;
 import com.ruoyi.backend.entity.dto.OrderPaymentConfirmDTO;
 import com.ruoyi.backend.entity.dto.OrderServiceFeeUpdateDTO;
 import com.ruoyi.backend.entity.dto.OrderDeliveryConfirmDTO;
+import com.ruoyi.backend.entity.dto.OrderActualFeeUpdateDTO;
 import com.ruoyi.backend.entity.vo.OrderDetailVo;
 import com.ruoyi.backend.entity.vo.OrderManagePageVo;
 
@@ -27,6 +28,9 @@ public interface IOrderService
 
     OrderDetailVo getAppDetail(Long distUserId, Long id);
 
+    /** 供跨部门子资源复用订单数据范围校验，防止仅凭子资源 ID 绕过订单权限。 */
+    void assertAdminOrderAccessible(Long id);
+
     /** 客户取消自己尚未交付的购车订单，并冲正该订单已预发的业务员提成。 */
     void cancelAppOrder(Long distUserId, Long id, String reason);
 
@@ -36,6 +40,12 @@ public interface IOrderService
     void claimOrder(Long id);
 
     void updateServiceFee(OrderServiceFeeUpdateDTO dto);
+
+    /** 后台按部门登记购置税、保险和上牌服务费实额。 */
+    void updateActualFees(OrderActualFeeUpdateDTO dto);
+
+    /** 由购车人本人确认最终落地费用和应补差额。 */
+    void confirmActualFees(Long ownerUserId, Long orderId);
 
     /** 确认购车款到账，并将订单推进为可交付状态。 */
     void confirmPayment(OrderPaymentConfirmDTO dto);
@@ -54,6 +64,9 @@ public interface IOrderService
      * 支付渠道退款成功后取消未交付订单，并冲正该订单下单时冻结的业务员奖励。
      */
     void cancelOrderAfterRefundByChannel(Long orderId, String reason);
+
+    /** 合同、款项和部门前置条件满足后，由订单经办人锁定一台实车。 */
+    void allocateVehicle(Long id);
 
     /** 确认实车实际交付，并按订单快照启用质保。 */
     void confirmDelivery(Long id, OrderDeliveryConfirmDTO dto);

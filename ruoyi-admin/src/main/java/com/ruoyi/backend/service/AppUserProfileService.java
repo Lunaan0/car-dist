@@ -3,6 +3,7 @@ package com.ruoyi.backend.service;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.ruoyi.backend.entity.domain.DistStore;
 import com.ruoyi.backend.entity.domain.DistUser;
+import com.ruoyi.backend.entity.domain.DistCompany;
 import com.ruoyi.backend.entity.dto.AppUserIdentityBindDTO;
 import com.ruoyi.backend.entity.dto.AppUserAvatarUpdateDTO;
 import com.ruoyi.backend.entity.vo.AppUserProfileVO;
@@ -26,12 +27,14 @@ public class AppUserProfileService {
     private final IDistUserService distUserService;
     private final IDistStoreService distStoreService;
     private final AppAvatarService appAvatarService;
+    private final IDistCompanyService distCompanyService;
 
     public AppUserProfileVO getProfile(Long distUserId) {
         DistUser user = getRequiredUser(distUserId);
         normalizeStoredAvatarObjectKey(user);
         String storeName = resolveStoreName(user.getStoreId());
         String parentName = resolveParentName(user.getParentId());
+        applyCompanyToUser(user);
         return AppIdentityProfileSupport.buildProfile(user, storeName, parentName);
     }
 
@@ -54,6 +57,7 @@ public class AppUserProfileService {
         }
         String storeName = resolveStoreName(user.getStoreId());
         String parentName = resolveParentName(user.getParentId());
+        applyCompanyToUser(user);
         return AppIdentityProfileSupport.buildProfile(user, storeName, parentName);
     }
 
@@ -100,5 +104,14 @@ public class AppUserProfileService {
             return "";
         }
         return StringUtils.isNotEmpty(parent.getRealName()) ? parent.getRealName() : parent.getUsername();
+    }
+
+    private void applyCompanyToUser(DistUser user) {
+        DistCompany company = distCompanyService.resolveForUser(user.getId());
+        if (company != null) {
+            user.setCompanyId(company.getId());
+            user.setCompanyName(company.getCompanyName());
+            user.setCompanyType(company.getCompanyType());
+        }
     }
 }

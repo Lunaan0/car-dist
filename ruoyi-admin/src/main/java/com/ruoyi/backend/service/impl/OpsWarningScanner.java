@@ -13,8 +13,6 @@ import com.ruoyi.backend.mapper.CarOrderInfoMapper;
 import com.ruoyi.backend.mapper.CarOrderRepaymentRecordMapper;
 import com.ruoyi.backend.mapper.DistOrderMapper;
 import com.ruoyi.backend.mapper.DistReferralRecordMapper;
-import com.ruoyi.backend.mapper.DistStoreMapper;
-import com.ruoyi.backend.mapper.DistUserMapper;
 import com.ruoyi.backend.mapper.DistUserRoleMapper;
 import com.ruoyi.common.utils.DateUtils;
 import com.ruoyi.common.utils.StringUtils;
@@ -28,15 +26,10 @@ import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.time.temporal.ChronoUnit;
-import java.util.Collection;
-import java.util.Collections;
 import java.util.Date;
 import java.util.LinkedHashMap;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
-import java.util.Set;
 import java.util.stream.Collectors;
 
 /**
@@ -67,9 +60,8 @@ class OpsWarningScanner {
     private final CarOrderInfoMapper carOrderInfoMapper;
     private final CarOrderRepaymentRecordMapper carOrderRepaymentRecordMapper;
     private final DistReferralRecordMapper distReferralRecordMapper;
-    private final DistUserMapper distUserMapper;
-    private final DistStoreMapper distStoreMapper;
     private final DistUserRoleMapper distUserRoleMapper;
+    private final OpsEntityLookup entityLookup;
 
     /** 按固定顺序执行全部规则，使相同预警编码冲突时的覆盖行为保持稳定。 */
     Map<String, OpsWarningCandidate> scan(LocalDateTime now) {
@@ -93,12 +85,12 @@ class OpsWarningScanner {
         if (orders.isEmpty()) {
             return;
         }
-        Map<Long, DistUser> userMap = loadUserMap(orders.stream().map(CarOrder::getUserId).collect(Collectors.toSet()));
-        Map<Long, DistUser> customerMap = loadUserMap(orders.stream().map(this::resolveCustomerUserId).collect(Collectors.toSet()));
-        Map<Long, DistStore> storeMap = loadStoreMap(orders.stream().map(CarOrder::getStoreId).collect(Collectors.toSet()));
+        Map<Long, DistUser> userMap = entityLookup.loadUserMap(orders.stream().map(CarOrder::getUserId).collect(Collectors.toSet()));
+        Map<Long, DistUser> customerMap = entityLookup.loadUserMap(orders.stream().map(entityLookup::resolveCustomerUserId).collect(Collectors.toSet()));
+        Map<Long, DistStore> storeMap = entityLookup.loadStoreMap(orders.stream().map(CarOrder::getStoreId).collect(Collectors.toSet()));
         for (CarOrder order : orders) {
             DistUser user = userMap.get(order.getUserId());
-            DistUser customer = customerMap.get(resolveCustomerUserId(order));
+            DistUser customer = customerMap.get(entityLookup.resolveCustomerUserId(order));
             DistStore store = storeMap.get(order.getStoreId());
             int overdueDays = daysBetween(toLocalDateTime(order.getCreateTime()).toLocalDate(), now.toLocalDate())
                 - STAGNANT_ORDER_DAYS;
@@ -133,18 +125,18 @@ class OpsWarningScanner {
         if (repayments.isEmpty()) {
             return;
         }
-        Map<Long, CarOrder> orderMap = loadOrderMap(repayments.stream()
+        Map<Long, CarOrder> orderMap = entityLookup.loadOrderMap(repayments.stream()
             .map(CarOrderRepaymentRecord::getOrderId).collect(Collectors.toSet()));
-        Map<Long, DistUser> userMap = loadUserMap(orderMap.values().stream().map(CarOrder::getUserId).collect(Collectors.toSet()));
-        Map<Long, DistUser> customerMap = loadUserMap(orderMap.values().stream().map(this::resolveCustomerUserId).collect(Collectors.toSet()));
-        Map<Long, DistStore> storeMap = loadStoreMap(orderMap.values().stream().map(CarOrder::getStoreId).collect(Collectors.toSet()));
+        Map<Long, DistUser> userMap = entityLookup.loadUserMap(orderMap.values().stream().map(CarOrder::getUserId).collect(Collectors.toSet()));
+        Map<Long, DistUser> customerMap = entityLookup.loadUserMap(orderMap.values().stream().map(entityLookup::resolveCustomerUserId).collect(Collectors.toSet()));
+        Map<Long, DistStore> storeMap = entityLookup.loadStoreMap(orderMap.values().stream().map(CarOrder::getStoreId).collect(Collectors.toSet()));
         for (CarOrderRepaymentRecord repayment : repayments) {
             CarOrder order = orderMap.get(repayment.getOrderId());
             if (order == null) {
                 continue;
             }
             DistUser user = userMap.get(order.getUserId());
-            DistUser customer = customerMap.get(resolveCustomerUserId(order));
+            DistUser customer = customerMap.get(entityLookup.resolveCustomerUserId(order));
             DistStore store = storeMap.get(order.getStoreId());
             int overdueDays = daysBetween(repayment.getDueDate(), today);
             String warningCode = buildWarningCode(WARNING_OVERDUE_REPAYMENT, "repayment", repayment.getId());
@@ -174,17 +166,17 @@ class OpsWarningScanner {
         if (orderInfos.isEmpty()) {
             return;
         }
-        Map<Long, CarOrder> orderMap = loadOrderMap(orderInfos.stream().map(CarOrderInfo::getOrderId).collect(Collectors.toSet()));
-        Map<Long, DistUser> userMap = loadUserMap(orderMap.values().stream().map(CarOrder::getUserId).collect(Collectors.toSet()));
-        Map<Long, DistUser> customerMap = loadUserMap(orderMap.values().stream().map(this::resolveCustomerUserId).collect(Collectors.toSet()));
-        Map<Long, DistStore> storeMap = loadStoreMap(orderMap.values().stream().map(CarOrder::getStoreId).collect(Collectors.toSet()));
+        Map<Long, CarOrder> orderMap = entityLookup.loadOrderMap(orderInfos.stream().map(CarOrderInfo::getOrderId).collect(Collectors.toSet()));
+        Map<Long, DistUser> userMap = entityLookup.loadUserMap(orderMap.values().stream().map(CarOrder::getUserId).collect(Collectors.toSet()));
+        Map<Long, DistUser> customerMap = entityLookup.loadUserMap(orderMap.values().stream().map(entityLookup::resolveCustomerUserId).collect(Collectors.toSet()));
+        Map<Long, DistStore> storeMap = entityLookup.loadStoreMap(orderMap.values().stream().map(CarOrder::getStoreId).collect(Collectors.toSet()));
         for (CarOrderInfo info : orderInfos) {
             CarOrder order = orderMap.get(info.getOrderId());
             if (order == null) {
                 continue;
             }
             DistUser user = userMap.get(order.getUserId());
-            DistUser customer = customerMap.get(resolveCustomerUserId(order));
+            DistUser customer = customerMap.get(entityLookup.resolveCustomerUserId(order));
             DistStore store = storeMap.get(order.getStoreId());
             int overdueDays = daysBetween(info.getInsuranceExpireDate(), today);
             String warningCode = buildWarningCode(WARNING_INSURANCE_EXPIRED, "car_order_info", info.getOrderId());
@@ -215,17 +207,17 @@ class OpsWarningScanner {
         if (orderInfos.isEmpty()) {
             return;
         }
-        Map<Long, CarOrder> orderMap = loadOrderMap(orderInfos.stream().map(CarOrderInfo::getOrderId).collect(Collectors.toSet()));
-        Map<Long, DistUser> userMap = loadUserMap(orderMap.values().stream().map(CarOrder::getUserId).collect(Collectors.toSet()));
-        Map<Long, DistUser> customerMap = loadUserMap(orderMap.values().stream().map(this::resolveCustomerUserId).collect(Collectors.toSet()));
-        Map<Long, DistStore> storeMap = loadStoreMap(orderMap.values().stream().map(CarOrder::getStoreId).collect(Collectors.toSet()));
+        Map<Long, CarOrder> orderMap = entityLookup.loadOrderMap(orderInfos.stream().map(CarOrderInfo::getOrderId).collect(Collectors.toSet()));
+        Map<Long, DistUser> userMap = entityLookup.loadUserMap(orderMap.values().stream().map(CarOrder::getUserId).collect(Collectors.toSet()));
+        Map<Long, DistUser> customerMap = entityLookup.loadUserMap(orderMap.values().stream().map(entityLookup::resolveCustomerUserId).collect(Collectors.toSet()));
+        Map<Long, DistStore> storeMap = entityLookup.loadStoreMap(orderMap.values().stream().map(CarOrder::getStoreId).collect(Collectors.toSet()));
         for (CarOrderInfo info : orderInfos) {
             CarOrder order = orderMap.get(info.getOrderId());
             if (order == null) {
                 continue;
             }
             DistUser user = userMap.get(order.getUserId());
-            DistUser customer = customerMap.get(resolveCustomerUserId(order));
+            DistUser customer = customerMap.get(entityLookup.resolveCustomerUserId(order));
             DistStore store = storeMap.get(order.getStoreId());
             int exceededKm = Math.abs(info.getMaintenanceRemainingKm() == null ? 0 : info.getMaintenanceRemainingKm());
             String warningCode = buildWarningCode(WARNING_MAINTENANCE_DUE, "car_order_info", info.getOrderId());
@@ -258,8 +250,8 @@ class OpsWarningScanner {
         if (userRoles.isEmpty()) {
             return;
         }
-        Map<Long, DistUser> userMap = loadUserMap(userRoles.stream().map(DistUserRole::getUserId).collect(Collectors.toSet()));
-        Map<Long, DistStore> storeMap = loadStoreMap(userMap.values().stream().map(DistUser::getStoreId).collect(Collectors.toSet()));
+        Map<Long, DistUser> userMap = entityLookup.loadUserMap(userRoles.stream().map(DistUserRole::getUserId).collect(Collectors.toSet()));
+        Map<Long, DistStore> storeMap = entityLookup.loadStoreMap(userMap.values().stream().map(DistUser::getStoreId).collect(Collectors.toSet()));
         for (DistUserRole userRole : userRoles) {
             DistUser user = userMap.get(userRole.getUserId());
             if (user == null) {
@@ -297,8 +289,8 @@ class OpsWarningScanner {
         if (records.isEmpty()) {
             return;
         }
-        Map<Long, DistUser> userMap = loadUserMap(records.stream().map(DistReferralRecord::getReferrerId).collect(Collectors.toSet()));
-        Map<Long, DistStore> storeMap = loadStoreMap(userMap.values().stream().map(DistUser::getStoreId).collect(Collectors.toSet()));
+        Map<Long, DistUser> userMap = entityLookup.loadUserMap(records.stream().map(DistReferralRecord::getReferrerId).collect(Collectors.toSet()));
+        Map<Long, DistStore> storeMap = entityLookup.loadStoreMap(userMap.values().stream().map(DistUser::getStoreId).collect(Collectors.toSet()));
         for (DistReferralRecord record : records) {
             DistUser user = userMap.get(record.getReferrerId());
             DistStore store = user == null ? null : storeMap.get(user.getStoreId());
@@ -322,48 +314,6 @@ class OpsWarningScanner {
                 .setMetricValue("超期" + Math.max(overdueDays, 0) + "天")
                 .setOverdueDays(Math.max(overdueDays, 0)));
         }
-    }
-
-    private Map<Long, CarOrder> loadOrderMap(Collection<Long> orderIds) {
-        Set<Long> validIds = normalizeIds(orderIds);
-        if (validIds.isEmpty()) {
-            return Collections.emptyMap();
-        }
-        return carOrderMapper.selectBatchIds(validIds).stream()
-            .collect(Collectors.toMap(CarOrder::getId, item -> item));
-    }
-
-    private Map<Long, DistUser> loadUserMap(Collection<Long> userIds) {
-        Set<Long> validIds = normalizeIds(userIds);
-        if (validIds.isEmpty()) {
-            return Collections.emptyMap();
-        }
-        return distUserMapper.selectBatchIds(validIds).stream()
-            .collect(Collectors.toMap(DistUser::getId, item -> item));
-    }
-
-    private Map<Long, DistStore> loadStoreMap(Collection<Long> storeIds) {
-        Set<Long> validIds = normalizeIds(storeIds);
-        if (validIds.isEmpty()) {
-            return Collections.emptyMap();
-        }
-        return distStoreMapper.selectBatchIds(validIds).stream()
-            .collect(Collectors.toMap(DistStore::getId, item -> item));
-    }
-
-    private Set<Long> normalizeIds(Collection<Long> ids) {
-        if (ids == null) {
-            return Collections.emptySet();
-        }
-        return ids.stream().filter(Objects::nonNull).collect(Collectors.toCollection(LinkedHashSet::new));
-    }
-
-    /** 历史订单未写入 customerUserId 时回退到 userId，避免老数据丢失客户上下文。 */
-    private Long resolveCustomerUserId(CarOrder order) {
-        if (order == null) {
-            return null;
-        }
-        return order.getCustomerUserId() != null ? order.getCustomerUserId() : order.getUserId();
     }
 
     private String buildWarningCode(String warningType, String businessType, Long businessId) {

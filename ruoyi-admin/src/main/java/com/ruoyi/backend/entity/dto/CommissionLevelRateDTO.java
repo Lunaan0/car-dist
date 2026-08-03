@@ -10,9 +10,13 @@ import java.math.BigDecimal;
 @Data
 public class CommissionLevelRateDTO {
 
-    @NotNull(message = "总部分佣比例不能为空")
-    @DecimalMin(value = "0.00", message = "总部分佣比例不能小于0")
-    @DecimalMax(value = "100.00", message = "总部分佣比例不能大于100")
+    /**
+     * 兼容旧版配置。总部是出款方而非分佣受益层级，新配置必须保存为 0；
+     * 未分配份额由计算结果记入总部平台留存账户。
+     */
+    @NotNull(message = "总部兼容比例不能为空")
+    @DecimalMin(value = "0.00", message = "总部兼容比例不能小于0")
+    @DecimalMax(value = "0.00", message = "总部不是分佣受益层级，兼容比例必须为0")
     private BigDecimal headquartersRate;
 
     @NotNull(message = "省代分佣比例不能为空")
@@ -39,4 +43,9 @@ public class CommissionLevelRateDTO {
     @DecimalMin(value = "0.00", message = "业务员分佣比例不能小于0")
     @DecimalMax(value = "100.00", message = "业务员分佣比例不能大于100")
     private BigDecimal salesmanRate;
+
+    @NotNull(message = "分销商分佣比例不能为空")
+    @DecimalMin(value = "0.00", message = "分销商分佣比例不能小于0")
+    @DecimalMax(value = "100.00", message = "分销商分佣比例不能大于100")
+    private BigDecimal distributorRate;
 }

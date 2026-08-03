@@ -4,32 +4,54 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
 import com.ruoyi.backend.entity.domain.CarOrder;
+import com.ruoyi.backend.entity.domain.CarOrderInfo;
 import com.ruoyi.backend.entity.domain.DistContractSignRecord;
+import com.ruoyi.backend.entity.domain.DistContractParticipant;
 import com.ruoyi.backend.entity.domain.DistReferralRecord;
+import com.ruoyi.backend.entity.domain.DistRegionQualification;
 import com.ruoyi.backend.entity.domain.DistStore;
 import com.ruoyi.backend.entity.domain.DistUser;
 import com.ruoyi.backend.entity.domain.DistUserRole;
+import com.ruoyi.backend.entity.domain.DistCompany;
+import com.ruoyi.backend.entity.domain.DistContractTemplate;
 import com.ruoyi.backend.entity.vo.AppContractDetailVO;
 import com.ruoyi.backend.entity.vo.AppContractSignCenterVO;
+import com.ruoyi.backend.entity.vo.ElectronicContractLaunchVO;
+import com.ruoyi.backend.entity.dto.ElectronicContractCallbackDTO;
+import com.ruoyi.backend.config.TencentEssProperties;
+import com.ruoyi.backend.enums.ContractBizType;
 import com.ruoyi.backend.enums.ContractStatus;
 import com.ruoyi.backend.enums.ContractType;
 import com.ruoyi.backend.mapper.DistContractSignRecordMapper;
+import com.ruoyi.backend.mapper.DistContractParticipantMapper;
+import com.ruoyi.backend.mapper.CarOrderInfoMapper;
+import com.ruoyi.backend.mapper.DistCompanyMapper;
+import com.ruoyi.backend.mapper.DistContractTemplateMapper;
 import com.ruoyi.backend.service.ICarOrderService;
 import com.ruoyi.backend.service.IDistContractSignRecordService;
 import com.ruoyi.backend.service.DistReferralRecordService;
 import com.ruoyi.backend.service.IDistStoreService;
 import com.ruoyi.backend.service.DistUserRoleService;
 import com.ruoyi.backend.service.IDistUserService;
+import com.ruoyi.backend.service.BusinessOutboxService;
+import com.ruoyi.backend.service.ElectronicSignProvider;
+import com.ruoyi.backend.service.StoreEmploymentService;
+import com.ruoyi.backend.service.RegionQualificationService;
 import com.ruoyi.common.exception.ServiceException;
+import com.ruoyi.common.utils.uuid.IdUtils;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
+import java.time.Instant;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Map;
+import java.util.Objects;
 
 import static org.apache.commons.lang3.StringUtils.defaultString;
 import static org.apache.commons.lang3.StringUtils.isNotBlank;
@@ -47,6 +69,9 @@ public class DistContractSignRecordServiceImpl extends ServiceImpl<DistContractS
     private static final String CONFIRM_SOURCE_APP_MANUAL = "app_manual_confirm";
     private static final String SIGN_CHANNEL_MINIAPP = "miniapp";
     private static final String MANAGER_STATUS_EFFECTIVE = "effective";
+    private static final String DEFAULT_PLATFORM_PARTY_A_NAME = "平台签约主体";
+    private static final String LEGACY_PLATFORM_PARTY_A_NAME = "Platform contracting company";
+    private static final String CAR_PURCHASE_CONTRACT_TITLE = "购车及经销综合协议";
     private static final DateTimeFormatter DATE_TIME_FORMATTER = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
 
     private final IDistUserService distUserService;
@@ -54,6 +79,16 @@ public class DistContractSignRecordServiceImpl extends ServiceImpl<DistContractS
     private final IDistStoreService distStoreService;
     private final DistReferralRecordService distReferralRecordService;
     private final ICarOrderService carOrderService;
+    private final BusinessOutboxService outboxService;
+    private final DistContractParticipantMapper participantMapper;
+    private final ElectronicSignProvider electronicSignProvider;
+    private final StoreEmploymentService storeEmploymentService;
+    private final RegionQualificationService regionQualificationService;
+    private final CarOrderInfoMapper carOrderInfoMapper;
+    private final ObjectMapper objectMapper;
+    private final TencentEssProperties tencentEssProperties;
+    private final DistCompanyMapper distCompanyMapper;
+    private final DistContractTemplateMapper distContractTemplateMapper;
 
     /**
      * 签约中心首页按合同类型和签约状态排序，聚合出待签数量、已签数量和合同卡片列表。
@@ -111,8 +146,434 @@ public class DistContractSignRecordServiceImpl extends ServiceImpl<DistContractS
      * 用户在小程序端确认签约后，除了更新合同状态，还要同步回各业务域摘要字段。
      */
     @Override
-    @Transactional(rollbackFor = Exception.class)
     public AppContractDetailVO confirmSigned(Long distUserId, Long recordId) {
+        requireAccessibleRecord(distUserId, recordId);
+        throw new ServiceException("App 手工确认签署已停用，只有通过校验的电子签回调才能使合同生效");
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public AppContractDetailVO preparePurchaseContract(Long distUserId, Long orderId) {
+        DistUser owner = requireCurrentUser(distUserId);
+        CarOrder order = carOrderService.getById(orderId);
+        if (order == null) throw new ServiceException("购车订单不存在");
+        if (!Objects.equals(resolveOrderOwnerUserId(order), distUserId)) {
+            throw new ServiceException("只能由该订单的购车人本人生成购车合同");
+        }
+        if (order.getDepositPaidTime() == null) {
+            throw new ServiceException("请先支付购车定金，再生成购车合同");
+        }
+        DistContractSignRecord existing = getOne(new LambdaQueryWrapper<DistContractSignRecord>()
+            .eq(DistContractSignRecord::getContractType, ContractType.CAR_PURCHASE)
+            .eq(DistContractSignRecord::getBizId, orderId)
+            .ne(DistContractSignRecord::getContractStatus, ContractStatus.CANCELLED)
+            .last("LIMIT 1"), false);
+        if (existing != null) {
+            backfillPendingPurchaseCompanySnapshot(existing, order);
+            syncLegacyPurchaseContractPartyA(existing, order);
+            ensureParticipants(existing);
+            return toDetailVo(existing);
+        }
+
+        DistContractSignRecord record = new DistContractSignRecord();
+        record.setContractNo("CP" + IdUtils.fastSimpleUUID().substring(0, 20).toUpperCase());
+        record.setContractType(ContractType.CAR_PURCHASE);
+        record.setContractTitle(CAR_PURCHASE_CONTRACT_TITLE);
+        record.setContractStatus(ContractStatus.PENDING_SIGN);
+        record.setUserId(distUserId);
+        record.setBizType(ContractBizType.CAR_ORDER);
+        record.setBizId(orderId);
+        record.setTemplateVersion("pending-template-upload");
+        record.setContentSnapshot(buildPurchaseContractSnapshot(order, owner));
+        // 购车合同的甲方是下单时选择的提车分公司，而非电子签平台的默认企业主体。
+        record.setPartyAName(resolvePurchaseContractPartyAName(order));
+        record.setPartyBName(isNotBlank(owner.getRealName()) ? owner.getRealName() : owner.getUsername());
+        record.setSignerName(record.getPartyBName());
+        record.setSignerPhone(owner.getPhone());
+        record.setSignerIdCardNo(owner.getIdCardNo());
+        record.setProviderCode(resolveSignProviderCode());
+        record.setProviderStatus("not_started");
+        record.setSignChannel("app_h5");
+        record.setCreateBy("owner:" + distUserId);
+        applyPurchaseCompanySnapshot(record, order);
+        if (!save(record)) throw new ServiceException("生成购车合同失败");
+        ensureParticipants(record);
+        return toDetailVo(record);
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void compensatePurchaseContractRefund(Long distUserId, Long orderId) {
+        DistContractSignRecord record = getOne(
+            new LambdaQueryWrapper<DistContractSignRecord>()
+                .eq(DistContractSignRecord::getContractType, ContractType.CAR_PURCHASE)
+                .eq(DistContractSignRecord::getBizId, orderId)
+                .eq(DistContractSignRecord::getUserId, distUserId)
+                .ne(DistContractSignRecord::getContractStatus, ContractStatus.CANCELLED)
+                .last("LIMIT 1"), false);
+        if (record == null) {
+            return;
+        }
+        if (record.getContractStatus() == ContractStatus.PENDING_SIGN) {
+            record.setContractStatus(ContractStatus.CANCELLED);
+            record.setProviderStatus("deposit_refunded");
+        } else {
+            // 已签电子合同不能删除或伪造为从未签署，保留归档证据并进入人工终止流程。
+            record.setProviderStatus("termination_required");
+        }
+        record.setUpdateBy("deposit-refund-compensation");
+        if (!updateById(record)) {
+            throw new ServiceException("购车综合合同退款补偿失败");
+        }
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public AppContractDetailVO prepareMarketingManagerContract(Long distUserId) {
+        DistUser user = requireCurrentUser(distUserId);
+        DistUserRole role = distUserRoleService.getById(distUserId);
+        int completedOrders = role == null || role.getMgrOrderCount() == null ? 0 : role.getMgrOrderCount();
+        int target = role == null || role.getMgrTargetCount() == null ? 3 : role.getMgrTargetCount();
+        if (completedOrders < target) {
+            throw new ServiceException("完成三张有效购车订单后才能申请营销主管");
+        }
+        if (user.getStoreId() == null) {
+            throw new ServiceException("申请营销主管前必须先绑定所属门店");
+        }
+        DistStore store = distStoreService.getById(user.getStoreId());
+        if (store == null || !"0".equals(store.getStatus())) {
+            throw new ServiceException("所属门店不存在或已停用");
+        }
+        DistContractSignRecord existing = findActiveContract(
+            ContractType.MARKETING_MANAGER, distUserId);
+        if (existing != null) {
+            backfillPendingUserCompanySnapshot(existing, user);
+            ensureParticipants(existing);
+            return toDetailVo(existing);
+        }
+        DistContractSignRecord record = baseContract(user, ContractType.MARKETING_MANAGER,
+            ContractBizType.DIST_USER_ROLE, distUserId, "营销主管服务合作协议");
+        record.setContentSnapshot(writeSnapshot(java.util.Map.of(
+            "userId", distUserId, "storeId", store.getId(), "storeName", store.getStoreName(),
+            "qualifiedOrderCount", completedOrders, "targetOrderCount", target)));
+        if (!save(record)) throw new ServiceException("生成营销主管劳务合同失败");
+        if (role != null && !"effective".equals(role.getMgrStatus())) {
+            role.setMgrStatus("pending_contract");
+            role.setMgrApplyTime(LocalDateTime.now());
+            distUserRoleService.updateById(role);
+        }
+        ensureParticipants(record);
+        return toDetailVo(record);
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public AppContractDetailVO prepareRegionOperationContract(Long distUserId) {
+        DistUser agent = requireCurrentUser(distUserId);
+        boolean cityAgent = agent.getRoleType() == com.ruoyi.backend.enums.DistUserRoleType.CITY_AGENT;
+        boolean districtAgent = agent.getRoleType() == com.ruoyi.backend.enums.DistUserRoleType.DISTRICT_AGENT;
+        if (!cityAgent && !districtAgent) {
+            throw new ServiceException("只有市代或区代账号可以生成分公司经营协议");
+        }
+        DistContractSignRecord existing = findActiveContract(ContractType.REGION_OPERATION, distUserId);
+        if (existing != null) {
+            backfillPendingUserCompanySnapshot(existing, agent);
+            ensureParticipants(existing);
+            return toDetailVo(existing);
+        }
+        String levelName = cityAgent ? "市级" : "区县级";
+        DistContractSignRecord record = baseContract(agent, ContractType.REGION_OPERATION,
+            ContractBizType.DIST_USER_ROLE, distUserId, levelName + "分公司经营协议");
+        Map<String, Object> snapshot = new java.util.LinkedHashMap<>();
+        snapshot.put("agentUserId", distUserId);
+        snapshot.put("companyId", record.getCompanyId());
+        snapshot.put("companyName", record.getPartyAName());
+        snapshot.put("organizationLevel", cityAgent ? "city" : "district");
+        snapshot.put("provinceName", defaultString(agent.getProvinceName()));
+        snapshot.put("cityName", defaultString(agent.getCityName()));
+        snapshot.put("districtName", defaultString(agent.getDistrictName()));
+        record.setContentSnapshot(writeSnapshot(snapshot));
+        if (!save(record)) {
+            throw new ServiceException("生成分公司经营协议失败");
+        }
+        ensureParticipants(record);
+        return toDetailVo(record);
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void cancelPendingMarketingManagerContract(Long distUserId) {
+        if (distUserId == null) {
+            return;
+        }
+        DistContractSignRecord record = getOne(new LambdaQueryWrapper<DistContractSignRecord>()
+            .eq(DistContractSignRecord::getContractType, ContractType.MARKETING_MANAGER)
+            .eq(DistContractSignRecord::getBizId, distUserId)
+            .eq(DistContractSignRecord::getContractStatus, ContractStatus.PENDING_SIGN)
+            .last("LIMIT 1"), false);
+        if (record == null) {
+            return;
+        }
+        record.setContractStatus(ContractStatus.CANCELLED);
+        record.setProviderStatus("qualification_lost");
+        record.setUpdateBy("manager-qualification-compensation");
+        if (!updateById(record)) {
+            throw new ServiceException("撤销待签营销主管劳务合同失败");
+        }
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public AppContractDetailVO prepareStoreCooperationContract(Long distUserId, Long storeId) {
+        DistUser user = requireCurrentUser(distUserId);
+        DistStore store = distStoreService.getById(storeId);
+        if (store == null) {
+            throw new ServiceException("门店不存在");
+        }
+        if (!Objects.equals(store.getUserId(), distUserId)) {
+            throw new ServiceException("只有门店负责人本人可以发起门店合作合同");
+        }
+        DistContractSignRecord existing = findActiveContract(ContractType.STORE_COOPERATION, storeId);
+        if (existing != null) {
+            backfillPendingUserCompanySnapshot(existing, user);
+            ensureParticipants(existing);
+            return toDetailVo(existing);
+        }
+        DistContractSignRecord record = baseContract(user, ContractType.STORE_COOPERATION,
+            ContractBizType.DIST_STORE, storeId, "门店合作协议");
+        record.setPartyBName(store.getStoreName());
+        record.setContentSnapshot(writeSnapshot(java.util.Map.of(
+            "storeId", storeId, "storeName", store.getStoreName(),
+            "location", defaultString(store.getLocation()),
+            "referrerUserId", store.getReferrerUserId() == null ? 0L : store.getReferrerUserId())));
+        if (!save(record)) throw new ServiceException("生成门店合作合同失败");
+        store.setContractStatus(ContractStatus.PENDING_SIGN.getCode());
+        distStoreService.updateById(store);
+        ensureParticipants(record);
+        return toDetailVo(record);
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public AppContractDetailVO prepareAreaAuthorizationContract(Long distUserId) {
+        DistUser agent = requireCurrentUser(distUserId);
+        if (agent.getRoleType() != com.ruoyi.backend.enums.DistUserRoleType.PROVINCE_AGENT) {
+            throw new ServiceException("只有已达标的省级代理可生成区域授权合同");
+        }
+        DistRegionQualification qualification =
+            regionQualificationService.requireQualifiedProvince(distUserId);
+        DistContractSignRecord existing = findActiveContract(
+            ContractType.AREA_AUTHORIZATION, qualification.getId());
+        if (existing != null) {
+            backfillPendingUserCompanySnapshot(existing, agent);
+            ensureParticipants(existing);
+            return toDetailVo(existing);
+        }
+        DistContractSignRecord record = baseContract(agent, ContractType.AREA_AUTHORIZATION,
+            ContractBizType.DIST_USER_ROLE, qualification.getId(), "省级区域授权协议");
+        record.setContentSnapshot(writeSnapshot(java.util.Map.of(
+            "qualificationId", qualification.getId(),
+            "agentUserId", distUserId,
+            "provinceName", qualification.getProvinceName(),
+            "effectiveStoreCount", qualification.getEffectiveStoreCount(),
+            "thresholdStoreCount", qualification.getThresholdStoreCount(),
+            "noAutomaticDowngrade", Boolean.TRUE)));
+        if (!save(record)) {
+            throw new ServiceException("生成区域授权合同失败");
+        }
+        regionQualificationService.markPendingContract(qualification.getId());
+        ensureParticipants(record);
+        return toDetailVo(record);
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public ElectronicContractLaunchVO startSigning(Long distUserId, Long recordId) {
+        DistContractSignRecord record = requireAccessibleRecord(distUserId, recordId);
+        if (record.getContractStatus() == ContractStatus.CANCELLED) {
+            throw new ServiceException("合同已取消，不能继续签署");
+        }
+        if (record.getContractStatus() == ContractStatus.SIGNED) {
+            return ElectronicContractLaunchVO.builder()
+                .recordId(record.getId()).providerCode(record.getProviderCode())
+                .providerFlowId(record.getProviderFlowId())
+                .contractStatus(record.getContractStatus().getCode()).build();
+        }
+        if (record.getContractType() == ContractType.CAR_PURCHASE) {
+            CarOrder order = carOrderService.getById(record.getBizId());
+            if (order == null || order.getDepositPaidTime() == null) {
+                throw new ServiceException("购车定金支付成功后才能签署合同");
+            }
+            backfillPendingPurchaseCompanySnapshot(record, order);
+        } else {
+            backfillPendingUserCompanySnapshot(record, distUserService.getById(record.getUserId()));
+        }
+        assertMarketingManagerStillQualified(record);
+        List<DistContractParticipant> participants = ensureParticipants(record);
+        // 模拟签署和真实电子签必须使用同一参与人校验，避免开发开关成为越权签署入口。
+        DistContractParticipant current = participants.stream()
+            .filter(item -> "person".equals(item.getParticipantType()))
+            .filter(item -> Objects.equals(item.getParticipantUserId(), distUserId))
+            .findFirst()
+            .orElseThrow(() -> new ServiceException("当前用户不是该合同的个人签署参与人"));
+        if (tencentEssProperties.isSimulationEnabled()) {
+            return simulateSigning(record, participants);
+        }
+        assertTencentSigningReady(record);
+        if (!isNotBlank(record.getProviderFlowId())) {
+            record.setProviderFlowId(electronicSignProvider.createAndStartFlow(record, participants));
+            record.setProviderStatus("signing");
+            record.setProviderCode(resolveSignProviderCode());
+            if (!updateById(record)) throw new ServiceException("保存电子签流程失败");
+        }
+        String signUrl = electronicSignProvider.createSignUrl(record, current);
+        return ElectronicContractLaunchVO.builder()
+            .recordId(record.getId())
+            .providerCode(record.getProviderCode())
+            .providerFlowId(record.getProviderFlowId())
+            .signUrl(signUrl)
+            .expireAt(LocalDateTime.now().plusMinutes(30))
+            .contractStatus(record.getContractStatus().getCode())
+            .build();
+    }
+
+    /**
+     * 供本地或测试环境直接驱动合同完成态。实际操作仍沿用 startSigning 的用户归属、
+     * 定金、资格和参与方校验，不能将任意合同直接改为已签。
+     */
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public ElectronicContractLaunchVO simulateSigning(Long distUserId, Long recordId) {
+        if (!tencentEssProperties.isSimulationEnabled()) {
+            throw new ServiceException("本地模拟签署未启用，请设置 TENCENT_ESS_SIMULATION_ENABLED=true 后重试");
+        }
+        return startSigning(distUserId, recordId);
+    }
+
+    /**
+     * 测试环境中的本地签署模拟。它复用正式签署完成后的业务回写，但不会调用第三方，
+     * 且以独立的 providerCode、确认来源和签署渠道标识，防止与真实电子签证据混淆。
+     */
+    private ElectronicContractLaunchVO simulateSigning(DistContractSignRecord record,
+                                                        List<DistContractParticipant> participants) {
+        LocalDateTime signedAt = LocalDateTime.now();
+        String simulatedFlowId = "simulation-" + record.getId();
+        int activated = baseMapper.update(null, new LambdaUpdateWrapper<DistContractSignRecord>()
+            .eq(DistContractSignRecord::getId, record.getId())
+            .eq(DistContractSignRecord::getContractStatus, ContractStatus.PENDING_SIGN)
+            .set(DistContractSignRecord::getProviderCode, "local_simulation")
+            .set(DistContractSignRecord::getProviderFlowId, simulatedFlowId)
+            .set(DistContractSignRecord::getProviderStatus, "completed")
+            .set(DistContractSignRecord::getContractStatus, ContractStatus.SIGNED)
+            .set(DistContractSignRecord::getSignedAt, signedAt)
+            .set(DistContractSignRecord::getViewedAt,
+                record.getViewedAt() == null ? signedAt : record.getViewedAt())
+            .set(DistContractSignRecord::getConfirmSource, "local_simulation")
+            .set(DistContractSignRecord::getSignChannel, "simulation"));
+        if (activated != 1) {
+            DistContractSignRecord latest = getById(record.getId());
+            if (latest != null && latest.getContractStatus() == ContractStatus.SIGNED) {
+                return ElectronicContractLaunchVO.builder()
+                    .recordId(latest.getId()).providerCode(latest.getProviderCode())
+                    .providerFlowId(latest.getProviderFlowId())
+                    .contractStatus(latest.getContractStatus().getCode()).build();
+            }
+            throw new ServiceException("合同状态已变更，请刷新后重试");
+        }
+        record.setProviderCode("local_simulation");
+        record.setProviderFlowId(simulatedFlowId);
+        record.setProviderStatus("completed");
+        record.setContractStatus(ContractStatus.SIGNED);
+        record.setSignedAt(signedAt);
+        record.setViewedAt(record.getViewedAt() == null ? signedAt : record.getViewedAt());
+        record.setConfirmSource("local_simulation");
+        record.setSignChannel("simulation");
+        completeActivatedContract(record);
+        return ElectronicContractLaunchVO.builder()
+            .recordId(record.getId()).providerCode(record.getProviderCode())
+            .providerFlowId(record.getProviderFlowId())
+            .contractStatus(record.getContractStatus().getCode()).build();
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void applyProviderCallback(ElectronicContractCallbackDTO callback) {
+        DistContractSignRecord record = getOne(new LambdaQueryWrapper<DistContractSignRecord>()
+            .eq(DistContractSignRecord::getProviderFlowId, callback.getFlowId())
+            .last("LIMIT 1"), false);
+        if (record == null) throw new ServiceException("电子签流程尚未登记");
+        if (record.getContractStatus() == ContractStatus.SIGNED) return;
+        // 本地补偿已撤销的合同，不能因为供应商延迟回调而重新生效。
+        if (record.getContractStatus() == ContractStatus.CANCELLED) return;
+        if (record.getContractType() == ContractType.MARKETING_MANAGER
+            && !hasCurrentMarketingManagerQualification(record)) {
+            // 签约供应商的流程可能已经完成，但三单资格在此期间被退款补偿掉了。
+            // 仅取消本地待签记录，保留供应商回调审计；不能将其落成正式员工关系。
+            cancelPendingMarketingManagerContract(record.getUserId());
+            return;
+        }
+        record.setProviderStatus(defaultString(callback.getFlowStatus(), callback.getEventType()));
+        if (!isProviderFlowCompleted(callback)) {
+            updateParticipantProgress(record, callback);
+            /*
+             * 非完成回调只能刷新供应商过程状态，禁止整行回写旧快照。
+             * 如果签署完成或业务补偿取消与本回调并发，pending_sign 条件会使迟到回调自然失效。
+             */
+            baseMapper.update(null, new LambdaUpdateWrapper<DistContractSignRecord>()
+                .eq(DistContractSignRecord::getId, record.getId())
+                .eq(DistContractSignRecord::getContractStatus, ContractStatus.PENDING_SIGN)
+                .set(DistContractSignRecord::getProviderStatus, record.getProviderStatus()));
+            return;
+        }
+
+        LocalDateTime signedAt = callback.getOccurredAt() == null
+            ? LocalDateTime.now()
+            : LocalDateTime.ofInstant(Instant.ofEpochSecond(callback.getOccurredAt()),
+                java.time.ZoneId.systemDefault());
+        String archiveUrl = firstNonBlank(callback.getSignedFileUrl(),
+            electronicSignProvider.getCompletedContractUrl(record));
+        if (!isNotBlank(archiveUrl)) {
+            throw new ServiceException("已签合同归档文件尚未就绪，请等待腾讯电子签重试回调");
+        }
+        String evidenceUrl = firstNonBlank(callback.getEvidenceUrl(), archiveUrl);
+        LocalDateTime archivedAt = LocalDateTime.now();
+        LocalDateTime viewedAt = record.getViewedAt() == null ? signedAt : record.getViewedAt();
+        int activated = baseMapper.update(null, new LambdaUpdateWrapper<DistContractSignRecord>()
+            .eq(DistContractSignRecord::getId, record.getId())
+            .eq(DistContractSignRecord::getProviderFlowId, callback.getFlowId())
+            .eq(DistContractSignRecord::getContractStatus, ContractStatus.PENDING_SIGN)
+            .set(DistContractSignRecord::getContractUrl, archiveUrl)
+            .set(DistContractSignRecord::getEvidenceUrl, evidenceUrl)
+            .set(DistContractSignRecord::getArchivedAt, archivedAt)
+            .set(DistContractSignRecord::getSignedAt, signedAt)
+            .set(DistContractSignRecord::getViewedAt, viewedAt)
+            .set(DistContractSignRecord::getContractStatus, ContractStatus.SIGNED)
+            .set(DistContractSignRecord::getConfirmSource, "tencent_ess_callback")
+            .set(DistContractSignRecord::getSignChannel, "app_h5")
+            .set(DistContractSignRecord::getProviderStatus, "completed"));
+        if (activated != 1) {
+            DistContractSignRecord latest = getById(record.getId());
+            if (latest != null && (latest.getContractStatus() == ContractStatus.SIGNED
+                || latest.getContractStatus() == ContractStatus.CANCELLED)) {
+                return;
+            }
+            throw new ServiceException("回调生效前合同状态已变化，请重试");
+        }
+
+        record.setContractUrl(archiveUrl);
+        record.setEvidenceUrl(evidenceUrl);
+        record.setArchivedAt(archivedAt);
+        record.setSignedAt(signedAt);
+        record.setViewedAt(viewedAt);
+        record.setContractStatus(ContractStatus.SIGNED);
+        record.setConfirmSource("tencent_ess_callback");
+        record.setSignChannel("app_h5");
+        record.setProviderStatus("completed");
+        completeActivatedContract(record);
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    private AppContractDetailVO confirmSignedLegacy(Long distUserId, Long recordId) {
         DistContractSignRecord record = requireAccessibleRecord(distUserId, recordId);
         if (record.getContractStatus() == ContractStatus.CANCELLED) {
             throw new ServiceException("该合同已取消，无法确认签署");
@@ -153,12 +614,188 @@ public class DistContractSignRecordServiceImpl extends ServiceImpl<DistContractS
 
         // 合同签署只是入口动作，真正的业务状态还要同步到经理、门店或订单等摘要表。
         syncBusinessSummary(record);
+        outboxService.append(
+            "contract", record.getId(), "CONTRACT_SIGNED", "CONTRACT_SIGNED:" + record.getId(),
+            java.util.Map.of("contractRecordId", record.getId(), "contractType", record.getContractType().getValue(),
+                "bizId", String.valueOf(record.getBizId()), "signedAt", record.getSignedAt().toString())
+        );
         return toDetailVo(record);
     }
 
     /**
      * 校验当前用户存在，作为所有签约操作的统一前置条件。
      */
+    private List<DistContractParticipant> ensureParticipants(DistContractSignRecord record) {
+        List<DistContractParticipant> existing = participantMapper.selectList(
+            new LambdaQueryWrapper<DistContractParticipant>()
+                .eq(DistContractParticipant::getContractRecordId, record.getId())
+                .orderByAsc(DistContractParticipant::getSignOrder));
+        if (existing != null && !existing.isEmpty()
+            && record.getContractType() == ContractType.MARKETING_MANAGER
+            && record.getContractStatus() == ContractStatus.PENDING_SIGN
+            && !isNotBlank(record.getProviderFlowId())
+            && existing.stream().noneMatch(item -> "organization".equals(item.getParticipantType()))) {
+            // 旧实现把门店负责人和主管都建成个人参与方，尚未发起第三方流程时可安全重建。
+            participantMapper.delete(new LambdaQueryWrapper<DistContractParticipant>()
+                .eq(DistContractParticipant::getContractRecordId, record.getId()));
+            existing = List.of();
+        }
+        if (existing != null && !existing.isEmpty()) {
+            syncPendingParticipantRecipientIds(record, existing);
+            return existing;
+        }
+
+        List<DistContractParticipant> created = new ArrayList<>();
+        if (record.getContractType() == ContractType.MARKETING_MANAGER) {
+            DistUser manager = distUserService.getById(record.getUserId());
+            created.add(insertCompanyParticipant(record, 1));
+            created.add(insertPersonParticipant(record, "marketing_manager", manager, 2));
+            return created;
+        }
+
+        created.add(insertCompanyParticipant(record, 1));
+        DistUser applicantUser = distUserService.getById(record.getUserId());
+        created.add(insertPersonParticipant(record,
+            record.getContractType() == ContractType.CAR_PURCHASE ? "buyer" : "applicant",
+            applicantUser, 2));
+        return created;
+    }
+
+    private DistContractParticipant insertCompanyParticipant(DistContractSignRecord record, int signOrder) {
+        DistContractParticipant company = new DistContractParticipant();
+        company.setContractRecordId(record.getId());
+        company.setParticipantType("organization");
+        company.setParticipantRole("company");
+        company.setParticipantName(defaultString(record.getPartyAName(), DEFAULT_PLATFORM_PARTY_A_NAME));
+        company.setProviderParticipantId(record.getOrganizationRecipientId());
+        company.setSignOrder(signOrder);
+        company.setSignStatus("pending");
+        company.setCreateTime(LocalDateTime.now());
+        participantMapper.insert(company);
+        return company;
+    }
+
+    /** 联系方式和证件号在发起合同流前冻结，后续个人资料修改不应改变已发起签署人。 */
+    private DistContractParticipant insertPersonParticipant(DistContractSignRecord record, String role,
+                                                            DistUser user, int signOrder) {
+        if (user == null || !isNotBlank(user.getPhone())) {
+            throw new ServiceException("合同签署人的实名姓名和手机号不完整");
+        }
+        DistContractParticipant participant = new DistContractParticipant();
+        participant.setContractRecordId(record.getId());
+        participant.setParticipantType("person");
+        participant.setParticipantRole(role);
+        participant.setParticipantUserId(user.getId());
+        participant.setParticipantName(isNotBlank(user.getRealName()) ? user.getRealName() : user.getUsername());
+        participant.setParticipantMobile(user.getPhone());
+        participant.setParticipantIdCardNo(user.getIdCardNo());
+        participant.setProviderParticipantId(record.getPersonRecipientId());
+        participant.setSignOrder(signOrder);
+        participant.setSignStatus("pending");
+        participant.setCreateTime(LocalDateTime.now());
+        participantMapper.insert(participant);
+        return participant;
+    }
+
+    /**
+     * 历史待签合同在尚未创建腾讯流程时，可以补齐模板 RecipientId。流程一旦创建，参与方
+     * 已成为供应商侧法律事实，不再随模板配置变化而改写。
+     */
+    private void syncPendingParticipantRecipientIds(DistContractSignRecord record,
+                                                     List<DistContractParticipant> participants) {
+        if (record.getContractStatus() != ContractStatus.PENDING_SIGN
+            || isNotBlank(record.getProviderFlowId())) {
+            return;
+        }
+        for (DistContractParticipant participant : participants) {
+            String expected = "organization".equals(participant.getParticipantType())
+                ? record.getOrganizationRecipientId() : record.getPersonRecipientId();
+            if (!isNotBlank(expected) || Objects.equals(expected, participant.getProviderParticipantId())) {
+                continue;
+            }
+            participant.setProviderParticipantId(expected);
+            participant.setUpdateTime(LocalDateTime.now());
+            participantMapper.updateById(participant);
+        }
+    }
+
+    private void updateParticipantProgress(DistContractSignRecord record,
+                                           ElectronicContractCallbackDTO callback) {
+        if (!isNotBlank(callback.getParticipantRole())
+            && !isNotBlank(callback.getParticipantId())) return;
+        var update = new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<DistContractParticipant>()
+            .eq(DistContractParticipant::getContractRecordId, record.getId());
+        if (isNotBlank(callback.getParticipantRole())) {
+            update.eq(DistContractParticipant::getParticipantRole, callback.getParticipantRole());
+        } else {
+            update.eq(DistContractParticipant::getProviderParticipantId, callback.getParticipantId());
+        }
+        String callbackStatus = defaultString(callback.getParticipantStatus(), "processing")
+            .trim().toLowerCase();
+        String status = isParticipantSignedStatus(callbackStatus)
+            ? "signed" : callbackStatus;
+        // 完成态统一存为 signed，并以数据库条件阻止迟到的处理中回调把签署结果倒退。
+        update.ne(DistContractParticipant::getSignStatus, "signed")
+            .set(DistContractParticipant::getSignStatus, status)
+            .set(DistContractParticipant::getUpdateTime, LocalDateTime.now());
+        if ("signed".equals(status)) {
+            update.set(DistContractParticipant::getSignedAt, LocalDateTime.now());
+        }
+        participantMapper.update(null, update);
+    }
+
+    private boolean isProviderFlowCompleted(ElectronicContractCallbackDTO callback) {
+        String event = normalizeProviderStatus(callback.getEventType());
+        String status = normalizeProviderStatus(callback.getFlowStatus());
+        return List.of("flow_complete", "flow_completed", "flow_finish", "flow_finished")
+            .contains(event)
+            || List.of("2", "complete", "completed", "finish", "finished", "signed")
+            .contains(status);
+    }
+
+    /**
+     * 供应商可能返回 unsigned、not_signed、complete_failed 等包含关键字的失败态，
+     * 因此参与方和合同完成状态都只能使用明确白名单，不能使用 contains 模糊判断。
+     */
+    private boolean isParticipantSignedStatus(String status) {
+        return List.of("2", "sign", "signed", "complete", "completed", "finish", "finished")
+            .contains(normalizeProviderStatus(status));
+    }
+
+    private String normalizeProviderStatus(String value) {
+        return defaultString(value).trim().toLowerCase()
+            .replace('-', '_').replace(' ', '_');
+    }
+
+    /**
+     * 合同记录通过 CAS 激活为已签后，模拟签署和腾讯完成回调统一从这里推进后续业务。
+     * 第三方归档文件、证据地址等供应商数据由各自入口在调用前写入；参与人状态、业务摘要
+     * 和 CONTRACT_SIGNED 事件属于平台业务结果，必须保持完全一致，避免测试流程绕过正式链路。
+     */
+    private void completeActivatedContract(DistContractSignRecord record) {
+        participantMapper.update(null, new LambdaUpdateWrapper<DistContractParticipant>()
+            .eq(DistContractParticipant::getContractRecordId, record.getId())
+            .ne(DistContractParticipant::getSignStatus, "signed")
+            .set(DistContractParticipant::getSignStatus, "signed")
+            .set(DistContractParticipant::getSignedAt, record.getSignedAt())
+            .set(DistContractParticipant::getUpdateTime, record.getSignedAt()));
+        syncBusinessSummary(record);
+        outboxService.append(
+            "contract", record.getId(), "CONTRACT_SIGNED", "CONTRACT_SIGNED:" + record.getId(),
+            java.util.Map.of("contractRecordId", record.getId(),
+                "contractType", record.getContractType().getValue(),
+                "bizId", String.valueOf(record.getBizId()),
+                "signedAt", record.getSignedAt().toString())
+        );
+    }
+
+    private String firstNonBlank(String... values) {
+        for (String value : values) {
+            if (isNotBlank(value)) return value.trim();
+        }
+        return null;
+    }
+
     private DistUser requireCurrentUser(Long distUserId) {
         if (distUserId == null) {
             throw new ServiceException("用户未登录");
@@ -179,7 +816,11 @@ public class DistContractSignRecordServiceImpl extends ServiceImpl<DistContractS
         if (record == null) {
             throw new ServiceException("合同记录不存在");
         }
-        if (record.getUserId() == null || !record.getUserId().equals(distUserId)) {
+        boolean participant = participantMapper.selectCount(
+            new LambdaQueryWrapper<DistContractParticipant>()
+                .eq(DistContractParticipant::getContractRecordId, recordId)
+                .eq(DistContractParticipant::getParticipantUserId, distUserId)) > 0;
+        if (!Objects.equals(record.getUserId(), distUserId) && !participant) {
             throw new ServiceException("无权查看该合同");
         }
         return record;
@@ -189,9 +830,17 @@ public class DistContractSignRecordServiceImpl extends ServiceImpl<DistContractS
      * 签约中心按用户拉取全部记录，再由内存排序决定展示优先级。
      */
     private List<DistContractSignRecord> listUserRecords(Long userId) {
+        List<Long> participantRecordIds = participantMapper.selectList(
+            new LambdaQueryWrapper<DistContractParticipant>()
+                .eq(DistContractParticipant::getParticipantUserId, userId))
+            .stream().map(DistContractParticipant::getContractRecordId).distinct().toList();
+        LambdaQueryWrapper<DistContractSignRecord> query = new LambdaQueryWrapper<>();
+        query.eq(DistContractSignRecord::getUserId, userId);
+        if (!participantRecordIds.isEmpty()) {
+            query.or().in(DistContractSignRecord::getId, participantRecordIds);
+        }
         List<DistContractSignRecord> records = list(
-            new LambdaQueryWrapper<DistContractSignRecord>()
-                .eq(DistContractSignRecord::getUserId, userId)
+            query
         );
         return records != null ? records : new ArrayList<>();
     }
@@ -221,7 +870,7 @@ public class DistContractSignRecordServiceImpl extends ServiceImpl<DistContractS
             .contractUrl(defaultString(record.getContractUrl()))
             .bizType(record.getBizType() != null ? record.getBizType().getValue() : "")
             .bizId(record.getBizId())
-            .partyAName(defaultString(record.getPartyAName()))
+            .partyAName(resolvePartyADisplayName(record))
             .partyBName(defaultString(record.getPartyBName()))
             .signedAt(record.getSignedAt())
             .signedAtText(formatDateTime(record.getSignedAt()))
@@ -246,7 +895,7 @@ public class DistContractSignRecordServiceImpl extends ServiceImpl<DistContractS
             .templateCode(defaultString(record.getTemplateCode()))
             .templateVersion(defaultString(record.getTemplateVersion()))
             .contentSnapshot(defaultString(record.getContentSnapshot()))
-            .partyAName(defaultString(record.getPartyAName()))
+            .partyAName(resolvePartyADisplayName(record))
             .partyBName(defaultString(record.getPartyBName()))
             .signerName(defaultString(record.getSignerName()))
             .signerPhone(defaultString(record.getSignerPhone()))
@@ -261,7 +910,282 @@ public class DistContractSignRecordServiceImpl extends ServiceImpl<DistContractS
             .signChannel(defaultString(record.getSignChannel()))
             .actionText(resolveActionText(record.getContractStatus()))
             .actionEnabled(resolveActionEnabled(record.getContractStatus()))
+            .providerCode(defaultString(record.getProviderCode()))
+            .providerFlowId(defaultString(record.getProviderFlowId()))
+            .providerStatus(defaultString(record.getProviderStatus()))
+            .evidenceUrl(defaultString(record.getEvidenceUrl()))
+            .archivedAt(record.getArchivedAt())
             .build();
+    }
+
+    private DistContractSignRecord findActiveContract(ContractType type, Long bizId) {
+        return getOne(new LambdaQueryWrapper<DistContractSignRecord>()
+            .eq(DistContractSignRecord::getContractType, type)
+            .eq(DistContractSignRecord::getBizId, bizId)
+            .ne(DistContractSignRecord::getContractStatus, ContractStatus.CANCELLED)
+            .last("LIMIT 1"), false);
+    }
+
+    private DistContractSignRecord baseContract(DistUser signer, ContractType type,
+                                                ContractBizType bizType, Long bizId,
+                                                String title) {
+        DistContractSignRecord record = new DistContractSignRecord();
+        record.setContractNo(type.name().substring(0, Math.min(3, type.name().length()))
+            + IdUtils.fastSimpleUUID().substring(0, 20).toUpperCase());
+        record.setContractType(type);
+        record.setContractTitle(title);
+        record.setContractStatus(ContractStatus.PENDING_SIGN);
+        record.setUserId(signer.getId());
+        record.setBizType(bizType);
+        record.setBizId(bizId);
+        record.setTemplateVersion("pending-template-upload");
+        applyUserCompanySnapshot(record, signer);
+        record.setPartyBName(isNotBlank(signer.getRealName()) ? signer.getRealName() : signer.getUsername());
+        record.setSignerName(record.getPartyBName());
+        record.setSignerPhone(signer.getPhone());
+        record.setSignerIdCardNo(signer.getIdCardNo());
+        record.setProviderCode(resolveSignProviderCode());
+        record.setProviderStatus("not_started");
+        record.setSignChannel("app_h5");
+        record.setCreateBy("app:" + signer.getId());
+        return record;
+    }
+
+    /** 订单或账号的企业主体和模板在合同创建时冻结，后续换绑不会影响既有签署证据。 */
+    private void applyPurchaseCompanySnapshot(DistContractSignRecord record, CarOrder order) {
+        if (order == null || order.getStoreId() == null) {
+            throw new ServiceException("购车订单缺少提车门店，无法确定签约主体");
+        }
+        DistCompany company = distCompanyMapper.selectOne(new LambdaQueryWrapper<DistCompany>()
+            .eq(DistCompany::getCompanyType, "store")
+            .eq(DistCompany::getStoreId, order.getStoreId())
+            .last("LIMIT 1"), false);
+        applyCompanySnapshot(record, company);
+    }
+
+    private void backfillPendingPurchaseCompanySnapshot(DistContractSignRecord record, CarOrder order) {
+        if (!canBackfillCompanySnapshot(record) || !isCompanySnapshotIncomplete(record)) {
+            return;
+        }
+        applyPurchaseCompanySnapshot(record, order);
+        persistCompanySnapshotBackfill(record, "purchase-contract-company-backfill");
+    }
+
+    private void backfillPendingUserCompanySnapshot(DistContractSignRecord record, DistUser signer) {
+        if (!canBackfillCompanySnapshot(record) || !isCompanySnapshotIncomplete(record)) {
+            return;
+        }
+        applyUserCompanySnapshot(record, signer);
+        persistCompanySnapshotBackfill(record, "user-contract-company-backfill");
+    }
+
+    private boolean canBackfillCompanySnapshot(DistContractSignRecord record) {
+        return record != null
+            && record.getContractStatus() == ContractStatus.PENDING_SIGN
+            && !isNotBlank(record.getProviderFlowId());
+    }
+
+    private boolean isCompanySnapshotIncomplete(DistContractSignRecord record) {
+        return record.getCompanyId() == null
+            || !isNotBlank(record.getCompanyTenantId())
+            || !isNotBlank(record.getSealId())
+            || !isNotBlank(record.getTemplateCode())
+            || !isNotBlank(record.getOrganizationRecipientId())
+            || !isNotBlank(record.getPersonRecipientId())
+            || !isNotBlank(record.getPartyAName())
+            || LEGACY_PLATFORM_PARTY_A_NAME.equals(record.getPartyAName());
+    }
+
+    private void persistCompanySnapshotBackfill(DistContractSignRecord record, String updateBy) {
+        record.setUpdateBy(updateBy);
+        if (!updateById(record)) {
+            throw new ServiceException("补齐合同主体和模板快照失败");
+        }
+    }
+
+    private void applyUserCompanySnapshot(DistContractSignRecord record, DistUser signer) {
+        DistCompany company = signer == null || signer.getCompanyId() == null
+            ? null : distCompanyMapper.selectById(signer.getCompanyId());
+        if (company == null && signer != null && signer.getStoreId() != null) {
+            company = distCompanyMapper.selectOne(new LambdaQueryWrapper<DistCompany>()
+                .eq(DistCompany::getCompanyType, "store")
+                .eq(DistCompany::getStoreId, signer.getStoreId())
+                .last("LIMIT 1"), false);
+        }
+        applyCompanySnapshot(record, company);
+    }
+
+    private void applyCompanySnapshot(DistContractSignRecord record, DistCompany company) {
+        if (company == null || !isNotBlank(company.getCompanyName())) {
+            throw new ServiceException("账号或订单尚未绑定有效的分公司主体");
+        }
+        record.setCompanyId(company.getId());
+        record.setCompanyTenantId(company.getTencentOrganizationId());
+        record.setSealId(company.getTencentSealId());
+        record.setPartyAName(company.getCompanyName());
+        DistContractTemplate template = distContractTemplateMapper.selectOne(new LambdaQueryWrapper<DistContractTemplate>()
+            .eq(DistContractTemplate::getTemplateKey, record.getContractType().getValue())
+            .eq(DistContractTemplate::getProviderCode, "tencent_ess")
+            .eq(DistContractTemplate::getEnabled, "1")
+            .last("LIMIT 1"), false);
+        if (template != null) {
+            record.setTemplateCode(template.getTemplateCode());
+            record.setTemplateVersion(isNotBlank(template.getTemplateVersion())
+                ? template.getTemplateVersion() : "pending-template-upload");
+            record.setOrganizationRecipientId(template.getOrganizationRecipientId());
+            record.setPersonRecipientId(template.getPersonRecipientId());
+        } else {
+            record.setTemplateVersion("pending-template-upload");
+        }
+    }
+
+    /**
+     * 本地模拟允许在腾讯尚未开通时验证业务回写；正式签署则必须使用后台已审核并启用的完整主体配置。
+     * 合同创建后冻结企业身份、印章和模板，后台换绑不会静默改变待签合同的法律主体。
+     */
+    private void assertTencentSigningReady(DistContractSignRecord record) {
+        if (record.getCompanyId() == null) {
+            throw new ServiceException("合同未冻结分公司主体，请重新生成合同");
+        }
+        DistCompany company = distCompanyMapper.selectById(record.getCompanyId());
+        if (company == null || !"0".equals(company.getStatus())) {
+            throw new ServiceException("合同对应的分公司主体不存在或已停用");
+        }
+        if (!"ready".equals(company.getTencentStatus())) {
+            throw new ServiceException("分公司腾讯电子签企业身份尚未就绪");
+        }
+        if (!isNotBlank(company.getTencentOrganizationId())
+            || !isNotBlank(company.getTencentOperatorUserId())
+            || !isNotBlank(company.getTencentSignerName())
+            || !isNotBlank(company.getTencentSignerMobile())
+            || !isNotBlank(company.getTencentSealId())) {
+            throw new ServiceException("分公司腾讯电子签企业身份、经办人、签署人或印章配置不完整");
+        }
+        if (!isNotBlank(record.getCompanyTenantId())
+            || !record.getCompanyTenantId().equals(company.getTencentOrganizationId())) {
+            throw new ServiceException("合同冻结的腾讯企业身份已与当前主体配置不一致，请取消后重新生成合同");
+        }
+        if (!isNotBlank(record.getSealId()) || !isNotBlank(record.getTemplateCode())
+            || !isNotBlank(record.getTemplateVersion())
+            || "pending-template-upload".equals(record.getTemplateVersion())
+            || !isNotBlank(record.getOrganizationRecipientId())
+            || !isNotBlank(record.getPersonRecipientId())) {
+            throw new ServiceException("合同冻结的腾讯印章、模板或参与方 ID 不完整，请维护配置后重新生成合同");
+        }
+    }
+
+    /**
+     * 合同甲方必须与发起腾讯电子签时选定的企业主体保持一致。部署未配置企业名称时，
+     * 使用中文兜底文案，避免把内部英文占位符展示给用户或写入新的合同参与方记录。
+     */
+    private String resolvePlatformPartyAName(ContractType contractType) {
+        return DEFAULT_PLATFORM_PARTY_A_NAME;
+    }
+
+    /**
+     * 已创建的待签合同可能仍保存英文占位甲方。展示时按该合同的企业主体解析分公司名称，
+     * 使历史数据无需等待迁移也能正确显示；真实签署前仍建议执行迁移脚本同步参与方快照。
+     */
+    private String resolvePartyADisplayName(DistContractSignRecord record) {
+        if (record != null && record.getContractType() == ContractType.CAR_PURCHASE
+            && LEGACY_PLATFORM_PARTY_A_NAME.equals(record.getPartyAName())) {
+            CarOrder order = record.getBizId() == null ? null : carOrderService.getById(record.getBizId());
+            if (order != null) {
+                return resolvePurchaseContractPartyAName(order);
+            }
+        }
+        if (record != null && LEGACY_PLATFORM_PARTY_A_NAME.equals(record.getPartyAName())
+            && record.getContractType() != null) {
+            return resolvePlatformPartyAName(record.getContractType());
+        }
+        return defaultString(record == null ? null : record.getPartyAName());
+    }
+
+    /**
+     * 购车合同以订单的提车门店作为甲方。订单创建时已校验并冻结 storeId，
+     * 不能等待实车分配后再决定合同主体，否则会让签约主体随库存调拨而变化。
+     */
+    private String resolvePurchaseContractPartyAName(CarOrder order) {
+        if (order == null || order.getStoreId() == null) {
+            throw new ServiceException("购车订单缺少提车分公司，无法生成合同");
+        }
+        DistCompany company = distCompanyMapper.selectOne(new LambdaQueryWrapper<DistCompany>()
+            .eq(DistCompany::getCompanyType, "store")
+            .eq(DistCompany::getStoreId, order.getStoreId())
+            .last("LIMIT 1"), false);
+        if (company == null || !isNotBlank(company.getCompanyName())) {
+            throw new ServiceException("所选提车门店尚未维护对应分公司主体，无法生成合同");
+        }
+        return company.getCompanyName();
+    }
+
+    /**
+     * 兼容修复已创建但仍使用旧平台占位甲方的待签购车合同，并同步组织参与方快照。
+     * 已签或已取消合同不改写，避免变更既有签署证据。
+     */
+    private void syncLegacyPurchaseContractPartyA(DistContractSignRecord record, CarOrder order) {
+        if (record.getContractStatus() != ContractStatus.PENDING_SIGN
+            || !LEGACY_PLATFORM_PARTY_A_NAME.equals(record.getPartyAName())) {
+            return;
+        }
+        String partyAName = resolvePurchaseContractPartyAName(order);
+        record.setPartyAName(partyAName);
+        updateById(record);
+        participantMapper.update(null, new LambdaUpdateWrapper<DistContractParticipant>()
+            .eq(DistContractParticipant::getContractRecordId, record.getId())
+            .eq(DistContractParticipant::getParticipantType, "organization")
+            .eq(DistContractParticipant::getParticipantRole, "company")
+            .set(DistContractParticipant::getParticipantName, partyAName)
+            .set(DistContractParticipant::getUpdateTime, LocalDateTime.now()));
+    }
+
+    private String resolveSignProviderCode() {
+        return tencentEssProperties.isSimulationEnabled() ? "local_simulation"
+            : electronicSignProvider.providerCode();
+    }
+
+    private String buildPurchaseContractSnapshot(CarOrder order, DistUser owner) {
+        CarOrderInfo info = carOrderInfoMapper.selectById(order.getId());
+        java.util.Map<String, Object> fields = new java.util.LinkedHashMap<>();
+        fields.put("orderId", order.getId());
+        fields.put("orderNo", order.getOrderNo());
+        fields.put("storeId", order.getStoreId());
+        fields.put("partyAName", resolvePurchaseContractPartyAName(order));
+        fields.put("buyerUserId", owner.getId());
+        fields.put("buyerName", isNotBlank(owner.getRealName()) ? owner.getRealName() : owner.getUsername());
+        fields.put("purchaseMode", order.getPaymentType() == null ? "" : order.getPaymentType().getValue());
+        fields.put("fullPaymentSelected", order.getPaymentType() == com.ruoyi.backend.enums.PaymentType.FULL);
+        fields.put("loanSelected", order.getPaymentType() == com.ruoyi.backend.enums.PaymentType.LOAN);
+        fields.put("totalAmountCents", order.getTotalAmount());
+        fields.put("depositAmountCents", order.getDepositAmountCents());
+        fields.put("distributionQualificationSelected", true);
+        fields.put("distributionQualificationTrigger", "deposit_paid");
+        fields.put("distributorStatusAfterDeposit", "EFFECTIVE");
+        if (info != null) {
+            fields.put("vehiclePriceCents", info.getCarPriceCents());
+            fields.put("purchaseTaxCents", info.getQuotedPurchaseTaxCents());
+            fields.put("insuranceCents", info.getQuotedInsuranceCents());
+            fields.put("insurancePlanSnapshot", defaultString(info.getInsurancePlanSnapshotJson()));
+            fields.put("licenseServiceFeeCents", info.getQuotedLicenseFeeCents());
+            fields.put("downPaymentCents", info.getDownPaymentCents());
+            fields.put("financedPrincipalCents", info.getLoanAmountCents());
+            fields.put("loanYears", info.getLoanYears());
+            fields.put("quoteRuleVersion", info.getQuoteRuleVersion());
+        }
+        return writeSnapshot(fields);
+    }
+
+    /** 历史代下单记录可能没有 customerUserId，此时回退到订单创建用户作为购车人。 */
+    private Long resolveOrderOwnerUserId(CarOrder order) {
+        return order.getCustomerUserId() != null ? order.getCustomerUserId() : order.getUserId();
+    }
+
+    private String writeSnapshot(Object value) {
+        try {
+            return objectMapper.writeValueAsString(value);
+        } catch (Exception exception) {
+            throw new ServiceException("合同业务快照生成失败");
+        }
     }
 
     /**
@@ -278,6 +1202,10 @@ public class DistContractSignRecordServiceImpl extends ServiceImpl<DistContractS
         }
         if (record.getContractType() == ContractType.CAR_PURCHASE) {
             syncCarOrderSummary(record);
+            return;
+        }
+        if (record.getContractType() == ContractType.AREA_AUTHORIZATION) {
+            regionQualificationService.activateByContract(record);
         }
     }
 
@@ -289,6 +1217,8 @@ public class DistContractSignRecordServiceImpl extends ServiceImpl<DistContractS
         if (userId == null) {
             throw new ServiceException("营销主管合同缺少签署用户");
         }
+
+        assertMarketingManagerStillQualified(record);
 
         DistUserRole role = distUserRoleService.getById(userId);
         if (role == null) {
@@ -311,6 +1241,30 @@ public class DistContractSignRecordServiceImpl extends ServiceImpl<DistContractS
         } else {
             distUserRoleService.updateById(role);
         }
+        storeEmploymentService.activateManager(distUserService.getById(userId), record);
+    }
+
+    /** 在生成签约链接、供应商回调和业务生效三个入口都重验三单资格。 */
+    private void assertMarketingManagerStillQualified(DistContractSignRecord record) {
+        if (record == null || record.getContractType() != ContractType.MARKETING_MANAGER) {
+            return;
+        }
+        if (!hasCurrentMarketingManagerQualification(record)) {
+            throw new ServiceException("营销主管资格已失效，请完成三张有效购车订单后重新申请");
+        }
+    }
+
+    private boolean hasCurrentMarketingManagerQualification(DistContractSignRecord record) {
+        if (record == null || record.getContractType() != ContractType.MARKETING_MANAGER) {
+            return true;
+        }
+        DistUserRole role = distUserRoleService.getById(record.getUserId());
+        int orderCount = role == null || role.getMgrOrderCount() == null ? 0 : role.getMgrOrderCount();
+        int target = role == null || role.getMgrTargetCount() == null ? 3 : role.getMgrTargetCount();
+        boolean alreadyEffective = role != null && Boolean.TRUE.equals(role.getIsMarketingMgr())
+            && MANAGER_STATUS_EFFECTIVE.equals(role.getMgrStatus())
+            && Boolean.TRUE.equals(role.getContractSigned());
+        return alreadyEffective || orderCount >= target;
     }
 
     /**
@@ -343,9 +1297,7 @@ public class DistContractSignRecordServiceImpl extends ServiceImpl<DistContractS
         }
     }
 
-    /**
-     * 购车合同目前只校验订单存在，后续若补充订单签署摘要可继续在这里扩展。
-     */
+    /** 购车综合合同生效后回写订单，付款与部门编排只能读取这一服务端事实。 */
     private void syncCarOrderSummary(DistContractSignRecord record) {
         Long orderId = record.getBizId();
         if (orderId == null) {
@@ -354,6 +1306,18 @@ public class DistContractSignRecordServiceImpl extends ServiceImpl<DistContractS
         CarOrder order = carOrderService.getById(orderId);
         if (order == null) {
             throw new ServiceException("车辆订单不存在");
+        }
+        if (order.getDepositPaidTime() == null) {
+            throw new ServiceException("购车定金尚未支付，合同不能生效");
+        }
+        if (order.getContractSignedTime() == null) {
+            order.setContractSignedTime(record.getSignedAt());
+            order.setPurchaseStage(order.getPaymentType() == com.ruoyi.backend.enums.PaymentType.LOAN
+                ? "wait_material" : "wait_final_payment");
+            order.setUpdateBy("contract-sign");
+            if (!carOrderService.updateById(order)) {
+                throw new ServiceException("回写购车合同生效状态失败");
+            }
         }
     }
 
@@ -370,6 +1334,9 @@ public class DistContractSignRecordServiceImpl extends ServiceImpl<DistContractS
         if (contractType == ContractType.AREA_AUTHORIZATION) {
             return 4;
         }
+        if (contractType == ContractType.REGION_OPERATION) {
+            return 5;
+        }
         return 99;
     }
 
@@ -385,6 +1352,9 @@ public class DistContractSignRecordServiceImpl extends ServiceImpl<DistContractS
         }
         if (contractType == ContractType.AREA_AUTHORIZATION) {
             return "区域授权合同";
+        }
+        if (contractType == ContractType.REGION_OPERATION) {
+            return "分公司经营协议";
         }
         return "合同";
     }

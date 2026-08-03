@@ -3,6 +3,7 @@ package com.ruoyi.backend.entity.domain;
 import com.baomidou.mybatisplus.annotation.IdType;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
+import com.baomidou.mybatisplus.annotation.TableField;
 import com.fasterxml.jackson.annotation.JsonFormat;
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.ruoyi.backend.enums.DistUserLevel;
@@ -60,6 +61,16 @@ public class DistUser extends BaseEntity {
     private String promotionCode;
 
     private Long storeId;
+
+    /** 账号代表的工商主体；门店和业务员通常对应门店主体，省/市/区代对应各自公司主体。 */
+    private Long companyId;
+
+    /** 仅用于 App 登录和个人档案展示的主体快照，不落库。 */
+    @TableField(exist = false)
+    private String companyName;
+
+    @TableField(exist = false)
+    private String companyType;
 
     private Boolean isStoreEmployee;
 

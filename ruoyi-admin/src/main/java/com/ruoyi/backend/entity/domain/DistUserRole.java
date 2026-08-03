@@ -63,6 +63,15 @@ public class DistUserRole extends BaseEntity {
     private LocalDateTime activatedAt;
 
     /**
+     * 首次激活分销资格的购车订单。资格补偿和事件重放只认该冻结来源，
+     * 不根据当前上下级关系或其他订单重新推导。
+     */
+    private Long distributorSourceOrderId;
+
+    /** 与分销资格关联的综合购车/分销合同记录。 */
+    private Long distributorContractRecordId;
+
+    /**
      * 车主类型
      * good_credit_delivered：好征信-提车
      *  bad_credit_pending：差征信-未提

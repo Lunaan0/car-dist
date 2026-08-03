@@ -1,6 +1,7 @@
 package com.ruoyi.backend.service;
 
 import com.ruoyi.backend.enums.PaymentEnvironment;
+import com.ruoyi.common.exception.ServiceException;
 import com.ruoyi.system.service.ISysConfigService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
@@ -22,6 +23,13 @@ public class CarPaymentEnvironmentResolver {
 
     public PaymentEnvironment resolve() {
         String value = configService.selectConfigByKey(CONFIG_KEY);
-        return StringUtils.hasText(value) ? PaymentEnvironment.fromValue(value) : PaymentEnvironment.MOCK;
+        if (!StringUtils.hasText(value)) {
+            /*
+             * 模拟支付会允许当前登录人直接确认自己的交易成功，因此不能把“缺少配置”解释为 Mock。
+             * 联调环境必须在系统参数中明确配置 payment.environment=mock，配置丢失时一律拒绝创建交易。
+             */
+            throw new ServiceException("支付环境未配置，请明确设置 payment.environment=mock 后再进行联调");
+        }
+        return PaymentEnvironment.fromValue(value);
     }
 }

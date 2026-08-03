@@ -6,6 +6,7 @@ import com.ruoyi.backend.entity.dto.FinanceLedgerReverseDTO;
 import com.ruoyi.backend.entity.dto.FinanceAuditDTO;
 import com.ruoyi.backend.entity.dto.FinanceSettlementCreateDTO;
 import com.ruoyi.backend.entity.dto.FinanceWithdrawalCreateDTO;
+import com.ruoyi.backend.entity.dto.FinanceLedgerAdjustmentDTO;
 import com.ruoyi.backend.entity.vo.FinanceOverviewVO;
 import com.ruoyi.backend.entity.vo.FinanceReconciliationVO;
 import com.ruoyi.backend.entity.vo.FinanceLedgerVO;
@@ -21,6 +22,9 @@ public interface IDistFinanceCenterService {
      */
     void syncBusinessLedgers();
 
+    /** 按配置周期汇总可结算台账，生成待财务确认的结算单。 */
+    int createScheduledSettlements(LocalDate runDate);
+
     FinanceOverviewVO getOverview();
     FinanceReconciliationVO getReconciliation(LocalDate beginDate, LocalDate endDate);
     IPage<FinanceLedgerVO> listLedger(FinanceLedgerQueryDTO query);
@@ -31,4 +35,7 @@ public interface IDistFinanceCenterService {
     void auditSettlement(Long id, FinanceAuditDTO dto);
     Long createWithdrawal(FinanceWithdrawalCreateDTO dto);
     void auditWithdrawal(Long id, FinanceAuditDTO dto);
+
+    /** 创建有审计来源的财务调账台账，不直接改写历史台账金额。 */
+    Long createLedgerAdjustment(FinanceLedgerAdjustmentDTO dto);
 }

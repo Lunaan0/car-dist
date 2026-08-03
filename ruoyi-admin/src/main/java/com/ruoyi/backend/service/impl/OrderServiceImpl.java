@@ -10,12 +10,14 @@ import com.ruoyi.backend.entity.domain.CarVehicle;
 import com.ruoyi.backend.entity.domain.CarVariant;
 import com.ruoyi.backend.entity.domain.CarSalePackage;
 import com.ruoyi.backend.entity.domain.DistUser;
+import com.ruoyi.backend.entity.domain.DistReferralRecord;
 import com.ruoyi.backend.entity.dto.CalculatePriceDto;
 import com.ruoyi.backend.entity.dto.CreateOrderDTO;
 import com.ruoyi.backend.entity.dto.OrderPageDTO;
 import com.ruoyi.backend.entity.dto.OrderPaymentConfirmDTO;
 import com.ruoyi.backend.entity.dto.OrderServiceFeeUpdateDTO;
 import com.ruoyi.backend.entity.dto.OrderDeliveryConfirmDTO;
+import com.ruoyi.backend.entity.dto.OrderActualFeeUpdateDTO;
 import com.ruoyi.backend.entity.vo.CalculatePriceVo;
 import com.ruoyi.backend.entity.vo.DeliveryOwnerPreviewVO;
 import com.ruoyi.backend.entity.vo.OrderDetailVo;
@@ -28,19 +30,27 @@ import com.ruoyi.backend.mapper.CarOrderInfoMapper;
 import com.ruoyi.backend.mapper.CarVehicleMapper;
 import com.ruoyi.backend.mapper.CarVariantMapper;
 import com.ruoyi.backend.mapper.DistOrderMapper;
+import com.ruoyi.backend.mapper.OrderDepartmentTaskMapper;
+import com.ruoyi.system.mapper.SysDeptMapper;
+import com.ruoyi.common.core.domain.entity.SysDept;
 import com.ruoyi.backend.service.DepartmentTaskScopePolicy;
 import com.ruoyi.backend.service.IDeliveryRuleConfigService;
-import com.ruoyi.backend.service.DistAgentSnapshotService;
+import com.ruoyi.backend.service.DistBusinessAttributionSnapshotService;
+import com.ruoyi.backend.service.BusinessOutboxService;
 import com.ruoyi.backend.service.IDistUserService;
 import com.ruoyi.backend.service.IOrderService;
 import com.ruoyi.backend.service.ICarSalePackageService;
 import com.ruoyi.backend.service.PriceCalculateService;
+import com.ruoyi.backend.service.PurchaseFeeFinalizationService;
 import com.ruoyi.backend.service.SalesLeadService;
+import com.ruoyi.backend.service.DistReferralRecordService;
+import com.ruoyi.backend.service.StoreEmploymentService;
 import com.ruoyi.backend.service.OrderPrepaidCommissionService;
 import com.ruoyi.common.exception.ServiceException;
 import com.ruoyi.common.utils.PageUtils;
 import com.ruoyi.common.utils.SecurityUtils;
 import lombok.RequiredArgsConstructor;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.beans.BeanUtils;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -50,6 +60,7 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
+import java.util.Collections;
 import java.util.List;
 import java.util.Objects;
 import java.util.stream.Collectors;
@@ -60,19 +71,26 @@ public class OrderServiceImpl implements IOrderService
 {
     private static final String PAYMENT_TYPE_FULL = "full";
     private static final String PAYMENT_TYPE_LOAN = "loan";
+    private static final long PURCHASE_DEPOSIT_CENTS = 500_000L;
 
     private final DistOrderMapper distOrderMapper;
-    private final OrderAccessPolicy orderAccessPolicy;
+    private final SysDeptMapper sysDeptMapper;
     private final CarOrderInfoMapper carOrderInfoMapper;
     private final CarVehicleMapper carVehicleMapper;
     private final CarVariantMapper carVariantMapper;
     private final PriceCalculateService priceCalculateService;
     private final ICarSalePackageService carSalePackageService;
     private final IDistUserService distUserService;
-    private final DistAgentSnapshotService distAgentSnapshotService;
+    private final DistBusinessAttributionSnapshotService attributionSnapshotService;
     private final IDeliveryRuleConfigService deliveryRuleConfigService;
     private final SalesLeadService salesLeadService;
+    private final BusinessOutboxService outboxService;
+    private final PurchaseFeeFinalizationService purchaseFeeFinalizationService;
+    private final DistReferralRecordService distReferralRecordService;
+    private final OrderDepartmentTaskMapper orderDepartmentTaskMapper;
+    private final StoreEmploymentService storeEmploymentService;
     private final OrderPrepaidCommissionService orderPrepaidCommissionService;
+
 
     @Override
     @Transactional(rollbackFor = Exception.class)
@@ -85,14 +103,24 @@ public class OrderServiceImpl implements IOrderService
         if (currentUser == null) {
             throw new ServiceException("当前用户不存在");
         }
+        if (!StringUtils.hasText(dto.getClientRequestId())) {
+            throw new ServiceException("下单幂等键不能为空");
+        }
 
         String paymentType = resolvePaymentType(dto);
         validatePaymentParams(dto, paymentType);
-        CalculatePriceVo priceVo = buildPriceVo(dto, paymentType);
         Long customerUserId = resolveCustomerUserId(distUserId, currentUser);
+        String clientRequestId = dto.getClientRequestId().trim();
+        CarOrder replayed = findIdempotentOrder(distUserId, clientRequestId);
+        if (replayed != null) {
+            assertSameCreateIntent(replayed, dto, paymentType);
+            return buildOrderDetailVo(replayed);
+        }
+        CalculatePriceVo priceVo = buildPriceVo(dto, paymentType);
 
         CarOrder order = new CarOrder();
         order.setOrderNo(generateOrderNo());
+        order.setClientRequestId(clientRequestId);
         order.setUserId(distUserId);
         order.setCustomerUserId(customerUserId);
         order.setReferrerUserId(currentUser.getReferrerId());
@@ -103,15 +131,26 @@ public class OrderServiceImpl implements IOrderService
         order.setCommissionStatus(SettlementStatus.UNSETTLED);
         order.setServiceFee(0L);
         order.setServiceFeeStatus(SettlementStatus.UNSETTLED);
-        order.setTotalAmount(priceVo.getCarPriceCents());
+        order.setTotalAmount(priceVo.getTotalLandingCents());
+        order.setDepositAmountCents(PURCHASE_DEPOSIT_CENTS);
+        order.setPurchaseStage("wait_deposit");
         order.setCreateBy(resolveCreateBy(currentUser));
 
-        int rows = distOrderMapper.insert(order);
+        int rows;
+        try {
+            rows = distOrderMapper.insert(order);
+        } catch (DuplicateKeyException exception) {
+            CarOrder concurrentReplay = findIdempotentOrder(distUserId, clientRequestId);
+            if (concurrentReplay != null) {
+                assertSameCreateIntent(concurrentReplay, dto, paymentType);
+                return buildOrderDetailVo(concurrentReplay);
+            }
+            throw exception;
+        }
         if (rows != 1) {
             throw new ServiceException("创建订单失败");
         }
 
-        CarVehicle lockedVehicle = lockAvailableVehicle(dto, order.getId());
         CarVariant selectedVariant = carVariantMapper.selectById(dto.getVariantId());
         if (selectedVariant == null) {
             throw new ServiceException("所选车型配置不存在");
@@ -126,9 +165,10 @@ public class OrderServiceImpl implements IOrderService
         info.setPackageName(selectedPackage == null ? null : selectedPackage.getPackageName());
         info.setPackageAdjustmentCents(selectedPackage == null ? 0L : selectedPackage.getPriceAdjustmentCents());
         info.setPackageContent(selectedPackage == null ? null : selectedPackage.getPackageContent());
-        info.setVehicleId(lockedVehicle.getId());
-        info.setVin(lockedVehicle.getVin());
-        info.setVehicleColor(lockedVehicle.getVehicleColor());
+        // 下单仅冻结车型、颜色和门店意向；实车在合同、款项和部门前置条件满足后再分配。
+        info.setVehicleId(null);
+        info.setVin(null);
+        info.setVehicleColor(dto.getVehicleColor().trim());
         // 质保规则在下单时固化到订单车辆档案，避免后续车型配置调整影响已售车辆。
         info.setWarrantyYears(selectedVariant.getWarrantyYears());
         info.setWarrantyScope(selectedVariant.getWarrantyScope());
@@ -137,31 +177,122 @@ public class OrderServiceImpl implements IOrderService
         info.setCarPriceCents(priceVo.getCarPriceCents());
         info.setDownPaymentCents(priceVo.getDownPaymentCents());
         // 算价返回已精简，不再单独返回贷款额，订单落库时按车价减首付现算。
-        info.setLoanAmountCents(Math.max(0L, priceVo.getCarPriceCents() - priceVo.getDownPaymentCents()));
+        info.setLoanAmountCents(priceVo.getFinancedPrincipalCents());
         info.setMonthlyPaymentCents(priceVo.getMonthlyPaymentCents());
         info.setTotalCents(priceVo.getTotalLandingCents());
+        info.setQuotedPurchaseTaxCents(priceVo.getPurchaseTaxCents());
+        info.setQuotedInsuranceCents(priceVo.getInsuranceCents());
+        info.setQuotedLicenseFeeCents(priceVo.getLicenseServiceFeeCents());
+        info.setQuoteRuleVersion(priceVo.getTaxRuleVersion() + "+" + priceVo.getInsuranceRuleVersion());
+        info.setInsurancePlanSnapshotJson(insurancePlanSnapshot(priceVo));
+        info.setFeeAdjustmentStatus("quoted");
 
         rows = carOrderInfoMapper.insert(info);
         if (rows != 1) {
             throw new ServiceException("保存算价信息失败");
         }
 
-        List<DistUser> chain = distUserService.traceUpline(customerUserId);
-        distAgentSnapshotService.createSnapshot(order.getId(), customerUserId, chain);
-        // 业务员下单提成以创建订单时的代理链为准，避免后续调岗或上级关系调整改变受益人。
-        orderPrepaidCommissionService.creditSalesmanPrepaidCommission(order, chain);
+        // 新订单只写通用业务归属快照。历史 dist_agent_snapshot 及其记录继续保留，但不再双写同一订单链路。
+        attributionSnapshotService.capture(
+            "new_car", "car_order_commission", order.getId(), order.getOrderNo(),
+            customerUserId, order.getStoreId(), null
+        );
+        outboxService.append(
+            "car_order", order.getId(), "CAR_ORDER_CREATED", "CAR_ORDER_CREATED:" + order.getId(),
+            java.util.Map.of("orderId", order.getId(), "orderNo", order.getOrderNo(),
+                "buyerUserId", customerUserId, "purchaseMode", paymentType)
+        );
+//         业务员下单提成以创建订单时的代理链为准，避免后续调岗或上级关系调整改变受益人。
+//        orderPrepaidCommissionService.creditSalesmanPrepaidCommission(order, chain);
+
         // 订单和线索在同一事务中同步，确保业务员看到已下单客户时必然能追溯到真实订单。
         salesLeadService.syncOrderedLead(order, currentUser);
+        ensureReferralRecord(order, currentUser);
 
         // 订单和订单快照均在当前事务内刚完成持久化，直接组装白名单响应，避免控制器再次回查实体后再转换。
         return buildOrderDetailVo(order, info);
     }
 
-    private CarVehicle lockAvailableVehicle(CreateOrderDTO dto, Long orderId) {
+    private CarOrder findIdempotentOrder(Long ownerUserId, String clientRequestId) {
+        return distOrderMapper.selectOne(new LambdaQueryWrapper<CarOrder>()
+            .eq(CarOrder::getUserId, ownerUserId)
+            .eq(CarOrder::getClientRequestId, clientRequestId)
+            .last("LIMIT 1 FOR UPDATE"), false);
+    }
+
+    /**
+     * 同一个幂等键只能表示同一份购买意图；若客户端错误复用键，明确拒绝而不是静默返回错单。
+     */
+    private void assertSameCreateIntent(CarOrder existing, CreateOrderDTO dto, String paymentType) {
+        CarOrderInfo info = carOrderInfoMapper.selectById(existing.getId());
+        boolean same = info != null
+            && Objects.equals(existing.getStoreId(), dto.getStoreId())
+            && Objects.equals(existing.getPaymentType(), PaymentType.fromValue(paymentType))
+            && Objects.equals(info.getVariantId(), dto.getVariantId())
+            && Objects.equals(info.getPackageId(), dto.getPackageId())
+            && Objects.equals(info.getVehicleColor(), dto.getVehicleColor() == null
+                ? null : dto.getVehicleColor().trim());
+        if (!same) {
+            throw new ServiceException("下单幂等键已被另一份购车意图使用，请刷新页面后重试");
+        }
+    }
+
+    /**
+     * 推荐关系在下单时冻结为订单推荐记录，后续奖励不能再读取用户当前上级关系。
+     */
+    private void ensureReferralRecord(CarOrder order, DistUser buyer) {
+        if (order.getReferrerUserId() == null) {
+            return;
+        }
+        DistReferralRecord existing = distReferralRecordService.getOne(
+            new LambdaQueryWrapper<DistReferralRecord>()
+                .eq(DistReferralRecord::getOrderId, order.getId())
+                .last("LIMIT 1"), false);
+        if (existing != null) {
+            return;
+        }
+        DistReferralRecord record = new DistReferralRecord();
+        record.setBusinessNo("REF-CAR-" + order.getOrderNo());
+        record.setReferrerId(order.getReferrerUserId());
+        DistUser referrer = distUserService.getById(order.getReferrerUserId());
+        // 推荐码属于推广人而不是下单车主；此处与推荐人 ID 一并冻结，避免后续换绑污染奖励归属。
+        record.setPromotionCode(referrer == null ? null : referrer.getPromotionCode());
+        record.setBindUserId(order.getCustomerUserId());
+        record.setBindTime(LocalDateTime.now());
+        record.setReferralType("car");
+        record.setRefereeUserId(order.getCustomerUserId());
+        record.setRefereeName(resolveUserDisplayName(buyer));
+        record.setRefereePhone(buyer.getPhone());
+        record.setOrderId(order.getId());
+        record.setOrderNo(order.getOrderNo());
+        record.setStatus("ordered");
+        record.setSettleStatus("pending");
+        record.setOrderBonusPaid(0);
+        record.setDeliveryBonusPaid(0);
+        record.setBonusPaid(0);
+        record.setMilestoneCounted(0);
+        record.setRuleSnapshot("{\"source\":\"order_attribution\",\"version\":\"referral_v1\"}");
+        record.setCreateBy(order.getCreateBy());
+        distReferralRecordService.save(record);
+    }
+
+    private String insurancePlanSnapshot(CalculatePriceVo price) {
+        String additional = price.getAdditionalCoverages() == null ? ""
+            : price.getAdditionalCoverages().stream()
+                .map(value -> "\"" + value + "\"")
+                .collect(Collectors.joining(","));
+        return "{\"thirdPartyCoverage\":\"" + price.getThirdPartyCoverage()
+            + "\",\"seatCoverage\":\"" + price.getSeatCoverage()
+            + "\",\"additionalCoverages\":[" + additional
+            + "],\"quotedPremiumCents\":" + price.getInsuranceCents()
+            + ",\"ruleVersion\":\"" + price.getInsuranceRuleVersion() + "\"}";
+    }
+
+    private CarVehicle lockAvailableVehicle(Long variantId, Long storeId, String vehicleColor, Long orderId) {
         CarVehicle vehicle = carVehicleMapper.selectFirstAvailableForUpdate(
-            dto.getVariantId(),
-            dto.getStoreId(),
-            dto.getVehicleColor().trim()
+            variantId,
+            storeId,
+            vehicleColor == null ? null : vehicleColor.trim()
         );
         if (vehicle == null) {
             throw new ServiceException("所选门店当前没有该颜色的可售车辆，请重新选择颜色或提车门店");
@@ -178,12 +309,71 @@ public class OrderServiceImpl implements IOrderService
     }
 
     @Override
+    @Transactional
+    public void allocateVehicle(Long id) {
+        CarOrder order = distOrderMapper.selectById(id);
+        if (order == null) {
+            throw new ServiceException("订单不存在");
+        }
+        assertOrderAccessible(order);
+        assertCurrentHandler(order);
+        if (order.getContractSignedTime() == null || order.getDepositPaidTime() == null) {
+            throw new ServiceException("综合合同生效且定金支付后才能分配实车");
+        }
+        CarOrderInfo info = carOrderInfoMapper.selectById(id);
+        if (info == null) {
+            throw new ServiceException("订单价格快照不存在");
+        }
+        if (info.getVehicleId() != null) {
+            appendVehicleAllocatedEvent(order, info.getVehicleId());
+            return;
+        }
+        CarVehicle vehicle = lockAvailableVehicle(info.getVariantId(), order.getStoreId(), info.getVehicleColor(), order.getId());
+        /*
+         * 两个经办请求可能在读取快照时都看到 vehicle_id 为空，并分别锁到不同实车。
+         * 订单快照必须以 vehicle_id 仍为空作为最终裁决；后到事务失败后会整体回滚，
+         * 其刚写入的实车锁定也随事务释放，不会遗留同一订单锁住两辆车。
+         */
+        if (carOrderInfoMapper.update(null, new LambdaUpdateWrapper<CarOrderInfo>()
+            .eq(CarOrderInfo::getOrderId, info.getOrderId())
+            .isNull(CarOrderInfo::getVehicleId)
+            .set(CarOrderInfo::getVehicleId, vehicle.getId())
+            .set(CarOrderInfo::getVin, vehicle.getVin())
+            .set(CarOrderInfo::getVehicleColor, vehicle.getVehicleColor())) != 1) {
+            throw new ServiceException("订单已由其他请求分配实车，请刷新后重试");
+        }
+        /*
+         * 配车和尾款允许由不同部门并行推进。只有尾款已经到账时配车才使订单进入待交付；
+         * 否则保留当前的资料/费用/尾款阶段，避免后台和车主端过早显示“可交付”。
+         */
+        if (order.getFinalPaymentPaidTime() != null) {
+            order.setPurchaseStage("ready_for_delivery");
+            order.setUpdateBy(SecurityUtils.getUsername());
+            if (distOrderMapper.updateById(order) != 1) {
+                throw new ServiceException("更新购车阶段失败");
+            }
+        }
+        appendVehicleAllocatedEvent(order, vehicle.getId());
+    }
+
+    /**
+     * 配车由后台经办人完成，部门任务则由 Outbox 消费推进，避免定时线程伪造登录上下文。
+     * 幂等键按订单固定，重复点击只会复用原事件，不会重复完成任务。
+     */
+    private void appendVehicleAllocatedEvent(CarOrder order, Long vehicleId) {
+        outboxService.append(
+            "car_order", order.getId(), "VEHICLE_ALLOCATED", "VEHICLE_ALLOCATED:" + order.getId(),
+            java.util.Map.of("orderId", order.getId(), "orderNo", order.getOrderNo(),
+                "vehicleId", vehicleId));
+    }
+
+    @Override
     public IPage<OrderManagePageVo> listPage(OrderPageDTO pageDTO)
     {
         int pageNum = PageUtils.normalizePageNum(pageDTO.getPageNum());
         int pageSize = PageUtils.normalizePageSize(pageDTO.getPageSize(), 10, 100);
         Page<OrderManagePageVo> page = new Page<>(pageNum, pageSize);
-        DepartmentTaskScopePolicy.Scope departmentScope = orderAccessPolicy.currentScope();
+        DepartmentTaskScopePolicy.Scope departmentScope = resolveDepartmentScope();
         IPage<OrderManagePageVo> result = distOrderMapper.selectPageWithCustomer(
             page, pageDTO, null, null, departmentScope);
         for (OrderManagePageVo record : result.getRecords()) {
@@ -219,7 +409,7 @@ public class OrderServiceImpl implements IOrderService
             throw new ServiceException("订单不存在");
         }
 
-        orderAccessPolicy.assertAccessible(order);
+        assertOrderAccessible(order);
         return buildOrderDetailVo(order);
     }
 
@@ -237,6 +427,15 @@ public class OrderServiceImpl implements IOrderService
             throw new ServiceException("无权访问当前订单数据");
         }
         return buildOrderDetailVo(order);
+    }
+
+    @Override
+    public void assertAdminOrderAccessible(Long id) {
+        CarOrder order = distOrderMapper.selectById(id);
+        if (order == null) {
+            throw new ServiceException("订单不存在");
+        }
+        assertOrderAccessible(order);
     }
 
     @Override
@@ -303,13 +502,13 @@ public class OrderServiceImpl implements IOrderService
         if (order == null) {
             throw new ServiceException("订单不存在");
         }
-        DepartmentTaskScopePolicy.Scope scope = orderAccessPolicy.currentScope();
+        DepartmentTaskScopePolicy.Scope scope = resolveDepartmentScope();
         Long currentUserId = SecurityUtils.getUserId();
         if (order.getHandlerSysUserId() != null && !Objects.equals(order.getHandlerSysUserId(), currentUserId)) {
             throw new ServiceException("订单已被其他后台人员领取");
         }
         if (order.getHandlerSysUserId() == null) {
-            orderAccessPolicy.assertUnassignedClaimable(scope);
+            assertUnassignedOrderClaimable(scope);
             if (distOrderMapper.update(null, new LambdaUpdateWrapper<CarOrder>()
                 .eq(CarOrder::getId, order.getId())
                 .isNull(CarOrder::getHandlerSysUserId)
@@ -319,7 +518,7 @@ public class OrderServiceImpl implements IOrderService
                 throw new ServiceException("订单已被其他后台人员领取，请刷新后重试");
             }
         } else {
-            orderAccessPolicy.assertAccessible(order);
+            assertOrderAccessible(order);
         }
     }
 
@@ -330,7 +529,7 @@ public class OrderServiceImpl implements IOrderService
         if (order == null) {
             throw new ServiceException("订单不存在");
         }
-        orderAccessPolicy.assertAccessible(order);
+        assertOrderAccessible(order);
         SettlementStatus settlementStatus = SettlementStatus.fromCode(dto.getServiceFeeStatus());
         if (settlementStatus == null) {
             throw new ServiceException("交付服务费结算状态不合法");
@@ -361,8 +560,11 @@ public class OrderServiceImpl implements IOrderService
         if (order == null) {
             throw new ServiceException("订单不存在");
         }
-        orderAccessPolicy.assertAccessible(order);
-        orderAccessPolicy.assertCurrentHandler(order);
+        assertOrderAccessible(order);
+        assertCurrentHandler(order);
+        if (isStagedPurchaseOrder(order)) {
+            throw new ServiceException("购车订单必须通过定金、综合合同和尾款/首付差额支付流水推进，后台不能直接确认整单收款");
+        }
         if (order.getDeliveredTime() != null || CarOrderStatus.CANCELED.equals(order.getOrderStatus())) {
             throw new ServiceException("当前订单不能确认收款");
         }
@@ -397,6 +599,9 @@ public class OrderServiceImpl implements IOrderService
         }
         if (paidTime == null || paidTime.isAfter(LocalDateTime.now())) {
             throw new ServiceException("支付成功时间不合法");
+        }
+        if (isStagedPurchaseOrder(order)) {
+            throw new ServiceException("购车订单必须由 CAR_DEPOSIT 和 CAR_FINAL_PAYMENT 支付流水推进，不能使用历史整单渠道回执");
         }
         int rows = distOrderMapper.update(null, new LambdaUpdateWrapper<CarOrder>()
             // 渠道回执可能重复到达，条件更新确保只有首个成功回执能够推进订单。
@@ -465,14 +670,24 @@ public class OrderServiceImpl implements IOrderService
         if (order == null) {
             throw new ServiceException("订单不存在");
         }
-        orderAccessPolicy.assertAccessible(order);
-        orderAccessPolicy.assertCurrentHandler(order);
+        assertOrderAccessible(order);
+        assertCurrentHandler(order);
         if (order.getDeliveredTime() != null) {
             throw new ServiceException("订单已确认交付，不能重复操作");
         }
-        if (order.getOrderPaidTime() == null || !CarOrderStatus.PROCESSING.equals(order.getOrderStatus())) {
-            throw new ServiceException("订单须先确认收款并处于处理中，才能确认交付");
+        boolean stagedPurchaseOrder = isStagedPurchaseOrder(order);
+        LocalDateTime effectivePaidTime = stagedPurchaseOrder
+            ? order.getFinalPaymentPaidTime() : order.getOrderPaidTime();
+        if (effectivePaidTime == null || !CarOrderStatus.PROCESSING.equals(order.getOrderStatus())) {
+            throw new ServiceException(stagedPurchaseOrder
+                ? "订单须完成尾款或首付差额支付并处于处理中，才能确认交付"
+                : "订单须先确认收款并处于处理中，才能确认交付");
         }
+        // 历史整单支付订单没有部门任务和分阶段时间戳，只按原有收款事实交付；新订单必须通过完整流程闸门。
+        if (stagedPurchaseOrder) {
+            assertDepartmentFlowReady(order);
+        }
+        Long deliveryEmployeeId = resolveDeliveryEmployee(order, dto.getDeliveryEmployeeUserId());
 
         CarOrderInfo info = carOrderInfoMapper.selectById(id);
         if (info == null || info.getVehicleId() == null) {
@@ -485,19 +700,29 @@ public class OrderServiceImpl implements IOrderService
         }
 
         LocalDateTime deliveredTime = dto.getDeliveredTime();
-        if (deliveredTime.isAfter(LocalDateTime.now()) || deliveredTime.isBefore(order.getOrderPaidTime())) {
-            throw new ServiceException("实际交付时间必须在收款时间之后且不能晚于当前时间");
+        if (deliveredTime.isAfter(LocalDateTime.now()) || deliveredTime.isBefore(effectivePaidTime)) {
+            throw new ServiceException(stagedPurchaseOrder
+                ? "实际交付时间必须在尾款或首付差额支付后且不能晚于当前时间"
+                : "实际交付时间必须在收款时间之后且不能晚于当前时间");
         }
         LocalDate warrantyStartDate = deliveredTime.toLocalDate();
-        int rows = distOrderMapper.update(null, new LambdaUpdateWrapper<CarOrder>()
+        LambdaUpdateWrapper<CarOrder> deliveryUpdate = new LambdaUpdateWrapper<CarOrder>()
             // 交付必须基于刚才校验过的“已收款 + 处理中”快照；条件不成立说明订单已被取消或由其他请求处理。
             .eq(CarOrder::getId, order.getId())
-            .eq(CarOrder::getOrderPaidTime, order.getOrderPaidTime())
             .eq(CarOrder::getOrderStatus, CarOrderStatus.PROCESSING)
             .isNull(CarOrder::getDeliveredTime)
             .set(CarOrder::getDeliveredTime, deliveredTime)
+            // 订单主状态用于财务与售后判断，购车阶段用于前后台展示流程位置；交付时必须同步收口。
+            .set(stagedPurchaseOrder, CarOrder::getPurchaseStage, "delivered")
+            .set(CarOrder::getDeliveryBeneficiaryUserId, deliveryEmployeeId)
             .set(CarOrder::getOrderStatus, CarOrderStatus.COMPLETED)
-            .set(CarOrder::getUpdateBy, SecurityUtils.getUsername()));
+            .set(CarOrder::getUpdateBy, SecurityUtils.getUsername());
+        if (stagedPurchaseOrder) {
+            deliveryUpdate.eq(CarOrder::getFinalPaymentPaidTime, effectivePaidTime);
+        } else {
+            deliveryUpdate.eq(CarOrder::getOrderPaidTime, effectivePaidTime);
+        }
+        int rows = distOrderMapper.update(null, deliveryUpdate);
         if (rows != 1) {
             throw new ServiceException("订单状态已变化，不能确认交付，请刷新后重试");
         }
@@ -522,6 +747,88 @@ public class OrderServiceImpl implements IOrderService
             throw new ServiceException("写入订单质保信息失败");
         }
         orderPrepaidCommissionService.releaseSalesmanPrepaidCommission(order.getId(), SecurityUtils.getUsername());
+
+        outboxService.append(
+            "car_order", order.getId(), "VEHICLE_DELIVERED", "VEHICLE_DELIVERED:" + order.getId(),
+            java.util.Map.of("orderId", order.getId(), "orderNo", order.getOrderNo(),
+                "deliveredTime", deliveredTime.toString())
+        );
+    }
+
+    /**
+     * 交车是跨部门流程的最终闸门。这里只读取已经物化的工单事实，不临时调用部门接口，
+     * 从而保证重复确认和事件补放不会出现不同结论。
+     */
+    private void assertDepartmentFlowReady(CarOrder order) {
+        if (order.getDepositPaidTime() == null || order.getContractSignedTime() == null
+            || order.getFinalPaymentPaidTime() == null) {
+            throw new ServiceException("定金、合同和尾款尚未全部完成，不能交付车辆");
+        }
+        List<com.ruoyi.backend.entity.domain.OrderDepartmentTask> tasks =
+            orderDepartmentTaskMapper.selectList(
+                new LambdaQueryWrapper<com.ruoyi.backend.entity.domain.OrderDepartmentTask>()
+                    .eq(com.ruoyi.backend.entity.domain.OrderDepartmentTask::getOrderId, order.getId())
+                    .eq(com.ruoyi.backend.entity.domain.OrderDepartmentTask::getTaskRound, 1));
+        java.util.Map<String, String> statuses = tasks.stream().collect(Collectors.toMap(
+            task -> task.getDepartmentType() + ":" + task.getTaskType(),
+            com.ruoyi.backend.entity.domain.OrderDepartmentTask::getTaskStatus,
+            (left, right) -> right));
+        List<String> required = new java.util.ArrayList<>(List.of(
+            "vehicle:allocate_vehicle", "insurance:issue_policy",
+            "license:register_vehicle", "payment:final_payment"));
+        if (PaymentType.LOAN.equals(order.getPaymentType())) {
+            required.add("finance:review_loan_materials");
+            required.add("finance_payment:confirm_bank_funding");
+        }
+        List<String> unfinished = required.stream()
+            .filter(key -> !"completed".equals(statuses.get(key)))
+            .toList();
+        if (!unfinished.isEmpty()) {
+            throw new ServiceException("部门流程尚未完成，不能交付车辆：" + String.join("、", unfinished));
+        }
+    }
+
+    /**
+     * 有交付服务费时必须在交车动作中冻结实际交车人；该人员必须是同门店有效正式员工。
+     */
+    private Long resolveDeliveryEmployee(CarOrder order, Long employeeUserId) {
+        if ((order.getServiceFee() == null || order.getServiceFee() <= 0L)
+            && employeeUserId == null) {
+            return null;
+        }
+        if (employeeUserId == null) {
+            throw new ServiceException("订单存在交付服务费，请选择实际交车的门店正式员工");
+        }
+        DistUser employee = distUserService.getById(employeeUserId);
+        boolean legacyEmployee = employee != null
+            && Objects.equals(employee.getStoreId(), order.getStoreId())
+            && Boolean.TRUE.equals(employee.getIsStoreEmployee())
+            && !Boolean.TRUE.equals(employee.getStatus())
+            && !"left".equals(employee.getJobStatus());
+        if (!legacyEmployee && !storeEmploymentService.isEffectiveEmployee(employeeUserId, order.getStoreId())) {
+            throw new ServiceException("交车人不是该门店的有效正式员工");
+        }
+        return employeeUserId;
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void updateActualFees(OrderActualFeeUpdateDTO dto) {
+        if (!SecurityUtils.isAdmin()) {
+            throw new ServiceException("通用落地费用接口仅限管理员纠错，保险费和牌证费请从对应业务模块登记");
+        }
+        CarOrder order = distOrderMapper.selectById(dto.getOrderId());
+        if (order == null) {
+            throw new ServiceException("订单不存在");
+        }
+        assertOrderAccessible(order);
+        purchaseFeeFinalizationService.recordActualFees(dto);
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void confirmActualFees(Long ownerUserId, Long orderId) {
+        purchaseFeeFinalizationService.confirmByOwner(ownerUserId, orderId);
     }
 
     private String resolvePaymentType(CreateOrderDTO dto) {
@@ -581,15 +888,14 @@ public class OrderServiceImpl implements IOrderService
     }
 
     private CalculatePriceVo buildPriceVo(CreateOrderDTO dto, String paymentType) {
-        if (PAYMENT_TYPE_FULL.equals(paymentType)) {
-            return priceCalculateService.calculateFullPayment(dto.getVariantId(), dto.getPackageId());
-        }
-
         CalculatePriceDto priceDto = new CalculatePriceDto();
         priceDto.setVariantId(dto.getVariantId());
         priceDto.setPackageId(dto.getPackageId());
-        priceDto.setDownPaymentRatio(dto.getDownPaymentRatio());
-        priceDto.setLoanYears(dto.getLoanYears());
+        priceDto.setDownPaymentRatio(PAYMENT_TYPE_FULL.equals(paymentType) ? 0 : dto.getDownPaymentRatio());
+        priceDto.setLoanYears(PAYMENT_TYPE_FULL.equals(paymentType) ? 0 : dto.getLoanYears());
+        priceDto.setThirdPartyCoverage(dto.getThirdPartyCoverage());
+        priceDto.setSeatCoverage(dto.getSeatCoverage());
+        priceDto.setAdditionalCoverages(dto.getAdditionalCoverages());
         return priceCalculateService.calculate(priceDto);
     }
 
@@ -618,12 +924,16 @@ public class OrderServiceImpl implements IOrderService
         if (info != null) {
             BeanUtils.copyProperties(info, vo);
         }
+        // CarOrder 使用 PaymentType 枚举，而 App 订单详情 VO 按接口约定返回 full/loan 原始字符串。
+        // BeanUtils 不会跨枚举和字符串类型复制该字段，必须显式转换，否则前端会把空值误判为全款订单。
+        vo.setPaymentType(order.getPaymentType() == null ? null : order.getPaymentType().getValue());
         fillCustomerInfo(vo, order);
         return vo;
     }
 
     /**
-     * 当前下单接口还没有单独传购车客户，先用当前登录分销用户作为客户归属。
+     * 购车订单只能由车主本人发起，买方永久取当前登录车主。
+     * DTO 不提供可替换买方的字段，业务员和门店仅参与归属及后续协同。
      */
     private Long resolveCustomerUserId(Long distUserId, DistUser currentUser) {
         if (distUserId == null || currentUser == null) {
@@ -658,6 +968,83 @@ public class OrderServiceImpl implements IOrderService
         record.setCurrentDeliveryOwnerType(preview.getOwnerType());
         record.setCurrentDeliveryOwnerName(preview.getOwnerName());
         record.setCurrentDeliveryOwnerRemark(preview.getOwnerRemark());
+    }
+
+    /**
+     * 收款和交付会改变订单与质保事实，只允许已经领取该订单的实际经办人执行。
+     * 数据范围用于读取和分派，不足以代表具备确认业务事实的操作资格。
+     */
+    private void assertCurrentHandler(CarOrder order) {
+        if (order.getHandlerSysUserId() == null || !Objects.equals(order.getHandlerSysUserId(), SecurityUtils.getUserId())) {
+            throw new ServiceException("请先领取订单，仅订单经办人可确认收款或交付");
+        }
+    }
+
+    /**
+     * 新购车订单必须按“定金—合同—尾款/首付差额”推进；旧的整单收款接口只为历史数据保留。
+     */
+    private boolean isStagedPurchaseOrder(CarOrder order) {
+        return order != null
+            && "new_car".equals(order.getOrderType())
+            && (order.getDepositAmountCents() != null || StringUtils.hasText(order.getPurchaseStage()));
+    }
+
+    /**
+     * 未领取订单没有经办人和经办部门，不能用详情校验直接判断归属。此处严格复用数据范围策略：
+     * 全部数据范围可领取，"仅本人"工作台可领取未分派任务，部门范围和无范围账号不可通过订单 ID 越权抢单。
+     */
+    private void assertUnassignedOrderClaimable(DepartmentTaskScopePolicy.Scope scope) {
+        if (scope.type() == DepartmentTaskScopePolicy.ScopeType.ALL
+            || (scope.type() == DepartmentTaskScopePolicy.ScopeType.SELF && scope.includeUnassigned())) {
+            return;
+        }
+        throw new ServiceException("当前数据范围不允许领取未分派订单");
+    }
+
+    private void assertOrderAccessible(CarOrder order) {
+        DepartmentTaskScopePolicy.Scope departmentScope = resolveDepartmentScope();
+        if (departmentScope.type() == DepartmentTaskScopePolicy.ScopeType.ALL) {
+            return;
+        }
+        if (departmentScope.type() == DepartmentTaskScopePolicy.ScopeType.SELF
+            && (Objects.equals(order.getHandlerSysUserId(), departmentScope.userId())
+                || (departmentScope.includeUnassigned() && order.getHandlerSysUserId() == null))) {
+            return;
+        }
+        if (departmentScope.type() == DepartmentTaskScopePolicy.ScopeType.DEPARTMENT) {
+            if (Objects.equals(order.getHandlerDeptId(), departmentScope.deptId())) {
+                return;
+            }
+            if (departmentScope.includeDescendants() && order.getHandlerDeptId() != null) {
+                SysDept handlerDept = sysDeptMapper.selectDeptById(order.getHandlerDeptId());
+                String ancestors = handlerDept == null ? null : handlerDept.getAncestors();
+                if (ancestors != null && java.util.Arrays.asList(ancestors.split(","))
+                    .contains(String.valueOf(departmentScope.deptId()))) {
+                    return;
+                }
+            }
+        }
+        throw new ServiceException("无权访问当前订单数据");
+    }
+
+    private DepartmentTaskScopePolicy.Scope resolveDepartmentScope() {
+        if (SecurityUtils.isAdmin()) {
+            return DepartmentTaskScopePolicy.resolve("1", SecurityUtils.getUserId(), SecurityUtils.getDeptId());
+        }
+        String scope = SecurityUtils.getLoginUser().getUser().getRoles().stream()
+            .map(role -> role.getDataScope())
+            .filter(Objects::nonNull)
+            .min((left, right) -> Integer.compare(scopePriority(left), scopePriority(right)))
+            .orElse(null);
+        return DepartmentTaskScopePolicy.resolve(scope, SecurityUtils.getUserId(), SecurityUtils.getDeptId());
+    }
+
+    private int scopePriority(String scope) {
+        if ("1".equals(scope)) return 1;
+        if ("4".equals(scope)) return 2;
+        if ("3".equals(scope)) return 3;
+        if ("5".equals(scope)) return 4;
+        return 100;
     }
 
     /**

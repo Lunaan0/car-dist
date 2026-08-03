@@ -9,6 +9,8 @@ import com.ruoyi.common.exception.ServiceException;
  */
 public enum PaymentBizType {
     CAR_ORDER("CAR_ORDER", "购车款"),
+    CAR_DEPOSIT("CAR_DEPOSIT", "购车定金"),
+    CAR_FINAL_PAYMENT("CAR_FINAL_PAYMENT", "购车尾款或首付差额"),
     CAR_REPAYMENT("CAR_REPAYMENT", "车贷月供"),
     ACCESSORY_ORDER("ACCESSORY_ORDER", "配件订单"),
     CHARGING_ORDER("CHARGING_ORDER", "充电订单"),

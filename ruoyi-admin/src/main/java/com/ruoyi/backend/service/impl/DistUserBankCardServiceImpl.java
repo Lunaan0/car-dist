@@ -3,11 +3,16 @@ package com.ruoyi.backend.service.impl;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
 import com.ruoyi.backend.entity.domain.DistUserBankCard;
+import com.ruoyi.backend.entity.domain.DistUser;
 import com.ruoyi.backend.entity.dto.AppUserBankCardBindDTO;
 import com.ruoyi.backend.entity.vo.AppUserBankCardVO;
 import com.ruoyi.backend.mapper.DistUserBankCardMapper;
 import com.ruoyi.backend.service.BankCardCryptoService;
+import com.ruoyi.backend.service.IAppAuthService;
+import com.ruoyi.backend.service.IDistUserService;
 import com.ruoyi.backend.service.IDistUserBankCardService;
+import com.ruoyi.common.exception.ServiceException;
+import com.ruoyi.common.utils.StringUtils;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -20,6 +25,8 @@ public class DistUserBankCardServiceImpl extends ServiceImpl<DistUserBankCardMap
 
     private static final String STATUS_ENABLED = "enabled";
     private final BankCardCryptoService bankCardCryptoService;
+    private final IDistUserService distUserService;
+    private final IAppAuthService appAuthService;
 
     @Override
     public AppUserBankCardVO getCurrentBankCard(Long userId) {
@@ -37,6 +44,21 @@ public class DistUserBankCardServiceImpl extends ServiceImpl<DistUserBankCardMap
     @Override
     @Transactional(rollbackFor = Exception.class)
     public AppUserBankCardVO bindCurrentBankCard(Long userId, AppUserBankCardBindDTO dto) {
+        DistUser user = distUserService.getById(userId);
+        if (user == null) {
+            throw new ServiceException("用户不存在");
+        }
+        if (StringUtils.isEmpty(user.getRealName())) {
+            throw new ServiceException("请先完成实名认证后再绑定提现银行卡");
+        }
+        if (!user.getRealName().trim().equals(dto.getCardHolder().trim())) {
+            throw new ServiceException("银行卡开户人必须与当前用户实名信息一致");
+        }
+        if (StringUtils.isEmpty(user.getPhone())) {
+            throw new ServiceException("当前账号未绑定手机号，不能绑定提现银行卡");
+        }
+        // DTO 已要求短信验证码，但旧实现未消费该字段；绑卡或换卡必须通过当前绑定手机号的二次验证。
+        appAuthService.verifySensitiveOperationSmsCode(user.getPhone(), dto.getSmsCode());
         DistUserBankCard card = getOne(new LambdaQueryWrapper<DistUserBankCard>()
             .eq(DistUserBankCard::getUserId, userId)
             .last("LIMIT 1"));

@@ -27,6 +27,12 @@ public class DistFinanceLedger extends BaseEntity {
 
     @Excel(name = "台账编号", width = 24)
     private String ledgerNo;
+
+    /**
+     * 业务事件维度唯一键，其中包含分佣层级，保证同一用户兼任多级时不会被错误合并。
+     */
+    private String idempotencyKey;
+
     @Excel(name = "台账类型", width = 20)
     private String ledgerType;
     @Excel(name = "业务类型", width = 20)

@@ -22,8 +22,11 @@ public interface ICarFinanceService {
     void reviewMaterial(FinanceMaterialReviewDTO reviewDTO);
     void registerRepayment(FinanceRepaymentRegisterDTO registerDTO);
 
+    /** 校验订单和当前人员的数据范围后，返回该订单唯一的私有资料目录。 */
+    String getMaterialUploadFolder(Long orderId);
+
     /**
-     * 仅为已登记到金融档案的私有资料生成短时读取地址，禁止用目录前缀替代资料归属校验。
+     * 仅为指定且当前人员有权访问的金融档案资料生成短时读取地址。
      */
-    String getPresignedMaterialUrl(String objectKey);
+    String getPresignedMaterialUrl(Long financeCaseId, String objectKey);
 }

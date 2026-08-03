@@ -33,8 +33,6 @@ import com.ruoyi.backend.service.IDistRescueOrderService;
 import com.ruoyi.common.exception.ServiceException;
 import com.ruoyi.common.utils.PageUtils;
 import com.ruoyi.common.utils.SecurityUtils;
-import com.ruoyi.common.core.domain.entity.SysUser;
-import com.ruoyi.system.mapper.SysUserMapper;
 import lombok.RequiredArgsConstructor;
 import org.springframework.beans.BeanUtils;
 import org.springframework.dao.DuplicateKeyException;
@@ -71,7 +69,7 @@ public class AfterSaleCaseServiceImpl implements IAfterSaleCaseService {
     private final DistOrderMapper orderMapper;
     private final CarOrderInfoMapper orderInfoMapper;
     private final DistUserMapper userMapper;
-    private final SysUserMapper sysUserMapper;
+    private final DepartmentTaskScopePolicy departmentTaskScopePolicy;
 
     @Override
     public IPage<AfterSaleCaseVO> listCases(AfterSaleCaseQueryDTO queryDTO) {
@@ -393,9 +391,7 @@ public class AfterSaleCaseServiceImpl implements IAfterSaleCaseService {
     /** 售后案件的列表和详情使用同一范围，专员可见本人及待领取工单，主管仅可见本部门已分派工单。 */
     private DistAfterSaleCase requireAccessibleCase(Long id) {
         DistAfterSaleCase result = requireCase(id);
-        List<Long> handlerIds = scopedHandlerIds();
-        if (handlerIds != null && (handlerIds.isEmpty() || (result.getHandlerSysUserId() != null && !handlerIds.contains(result.getHandlerSysUserId()))
-            || (result.getHandlerSysUserId() == null && !DepartmentTaskScopePolicy.resolveCurrent().includeUnassigned()))) {
+        if (!departmentTaskScopePolicy.canAccessCurrentHandler(result.getHandlerSysUserId())) {
             throw new ServiceException("无权访问该售后案件");
         }
         return result;
@@ -411,20 +407,7 @@ public class AfterSaleCaseServiceImpl implements IAfterSaleCaseService {
     }
 
     private List<Long> scopedHandlerIds() {
-        DepartmentTaskScopePolicy.Scope scope = DepartmentTaskScopePolicy.resolveCurrent();
-        return switch (scope.type()) {
-            case ALL -> null;
-            case NONE -> Collections.emptyList();
-            case SELF -> List.of(scope.userId());
-            case DEPARTMENT -> departmentUserIds(scope.deptId());
-        };
-    }
-
-    private List<Long> departmentUserIds(Long deptId) {
-        if (deptId == null) return Collections.emptyList();
-        SysUser query = new SysUser();
-        query.setDeptId(deptId);
-        return sysUserMapper.selectUserList(query).stream().map(SysUser::getUserId).collect(Collectors.toList());
+        return departmentTaskScopePolicy.resolveCurrentHandlerIds();
     }
     private void appendEvent(Long caseId, String eventType, String fromStatus, String toStatus, String content) { DistAfterSaleCaseEvent event = new DistAfterSaleCaseEvent(); event.setCaseId(caseId); event.setEventType(eventType); event.setFromStatus(fromStatus); event.setToStatus(toStatus); event.setEventContent(content); event.setOperatorName(SecurityUtils.getUsername()); event.setCreateBy(SecurityUtils.getUsername()); eventMapper.insert(event); }
 

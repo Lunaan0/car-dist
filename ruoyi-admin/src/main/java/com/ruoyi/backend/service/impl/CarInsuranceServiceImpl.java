@@ -10,6 +10,10 @@ import com.ruoyi.backend.entity.domain.CarInsuranceEvent;
 import com.ruoyi.backend.entity.domain.CarInsurancePolicy;
 import com.ruoyi.backend.entity.domain.CarInsuranceProduct;
 import com.ruoyi.backend.entity.domain.CarOrder;
+import com.ruoyi.backend.entity.domain.CarOrderInfo;
+import com.ruoyi.backend.entity.domain.CarVariant;
+import com.ruoyi.backend.entity.domain.CarModel;
+import com.ruoyi.backend.entity.domain.DistUser;
 import com.ruoyi.backend.entity.dto.InsuranceClaimSaveDTO;
 import com.ruoyi.backend.entity.dto.InsuranceCoverageItemSaveDTO;
 import com.ruoyi.backend.entity.dto.InsuranceFollowupSaveDTO;
@@ -17,6 +21,7 @@ import com.ruoyi.backend.entity.dto.InsuranceMaterialSaveDTO;
 import com.ruoyi.backend.entity.dto.InsurancePolicySaveDTO;
 import com.ruoyi.backend.entity.dto.InsuranceProductSaveDTO;
 import com.ruoyi.backend.entity.dto.NewCarInsuranceCalculationDTO;
+import com.ruoyi.backend.entity.dto.OrderActualFeeUpdateDTO;
 import com.ruoyi.backend.entity.vo.InsurancePolicyVO;
 import com.ruoyi.backend.entity.vo.InsuranceDashboardVO;
 import com.ruoyi.backend.entity.vo.InsuranceMaterialVO;
@@ -28,14 +33,19 @@ import com.ruoyi.backend.mapper.CarInsuranceCoverageItemMapper;
 import com.ruoyi.backend.mapper.CarInsurancePolicyMapper;
 import com.ruoyi.backend.mapper.CarInsuranceProductMapper;
 import com.ruoyi.backend.mapper.CarOrderInfoMapper;
+import com.ruoyi.backend.mapper.CarVariantMapper;
+import com.ruoyi.backend.mapper.CarModelMapper;
 import com.ruoyi.backend.mapper.DistOrderMapper;
 import com.ruoyi.backend.service.ICarInsuranceService;
 import com.ruoyi.backend.service.DepartmentTaskScopePolicy;
+import com.ruoyi.backend.service.DistBusinessAttributionSnapshotService;
+import com.ruoyi.backend.service.BusinessOutboxService;
+import com.ruoyi.backend.service.PurchaseFeeFinalizationService;
+import com.ruoyi.backend.service.IDistUserService;
+import com.ruoyi.backend.service.OrderDepartmentTaskService;
 import com.ruoyi.common.exception.ServiceException;
 import com.ruoyi.common.utils.PageUtils;
 import com.ruoyi.common.utils.SecurityUtils;
-import com.ruoyi.common.core.domain.entity.SysUser;
-import com.ruoyi.system.mapper.SysUserMapper;
 import com.ruoyi.backend.utils.NewCarInsuranceCalculatorSupport;
 import lombok.RequiredArgsConstructor;
 import org.springframework.beans.BeanUtils;
@@ -51,10 +61,10 @@ import java.util.Collections;
 import java.util.EnumSet;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Objects;
 import java.util.LinkedHashMap;
 import java.util.Locale;
 import java.util.Map;
-import java.util.Objects;
 import java.util.Set;
 import java.util.stream.Collectors;
 
@@ -76,7 +86,14 @@ public class CarInsuranceServiceImpl implements ICarInsuranceService {
     private final DistOrderMapper orderMapper;
     private final CarOrderInfoMapper orderInfoMapper;
     private final ObjectMapper objectMapper;
-    private final SysUserMapper sysUserMapper;
+    private final DepartmentTaskScopePolicy departmentTaskScopePolicy;
+    private final DistBusinessAttributionSnapshotService attributionSnapshotService;
+    private final BusinessOutboxService outboxService;
+    private final PurchaseFeeFinalizationService purchaseFeeFinalizationService;
+    private final IDistUserService distUserService;
+    private final CarVariantMapper variantMapper;
+    private final CarModelMapper modelMapper;
+    private final OrderDepartmentTaskService orderDepartmentTaskService;
 
     @Override
     public IPage<InsuranceProductVO> listProducts(Integer pageNum, Integer pageSize, String keyword, String status) {
@@ -242,11 +259,17 @@ public class CarInsuranceServiceImpl implements ICarInsuranceService {
         // productId 是保单与现有保险方案表的可选关联；不允许保存一个无法查询、无法追溯的方案 ID。
         if (dto.getProductId() != null) requireProduct(dto.getProductId());
         CarInsurancePolicy entity = dto.getId() == null ? new CarInsurancePolicy() : requirePolicy(dto.getId());
+        CarOrder order;
         if (entity.getId() == null) {
             // 新建保单只能从当前人员可接入的订单发起；一旦建档，后续处理均按保单自身经办人归属。
-            requireAccessibleOrder(dto.getOrderId());
+            order = requireAccessibleOrder(dto.getOrderId());
         } else if (!entity.getOrderId().equals(dto.getOrderId())) {
             throw new ServiceException("已建档保单不允许变更关联订单");
+        } else {
+            order = orderMapper.selectById(entity.getOrderId());
+            if (order == null) {
+                throw new ServiceException("保单关联购车订单不存在");
+            }
         }
         String previousStatus = entity.getStatus();
         BeanUtils.copyProperties(dto, entity, "id");
@@ -254,6 +277,9 @@ public class CarInsuranceServiceImpl implements ICarInsuranceService {
             ? dto.getStatus()
             : (entity.getId() == null ? POLICY_STATUS_DRAFT : previousStatus);
         validatePolicyStatus(previousStatus, targetStatus, entity.getEffectiveDate(), entity.getExpiryDate());
+        if (POLICY_STATUS_EFFECTIVE.equals(targetStatus)) {
+            assertPurchaseWorkflowReady(order);
+        }
         entity.setStatus(targetStatus);
         entity.setPolicyNo(dto.getPolicyNo().trim()); entity.setInsurerName(dto.getInsurerName().trim()); entity.setProductName(dto.getProductName().trim());
         applyNewCarCalculation(dto.getNewCarCalculation(), entity);
@@ -262,8 +288,29 @@ public class CarInsuranceServiceImpl implements ICarInsuranceService {
             entity.setHandlerSysUserId(SecurityUtils.getUserId());
             entity.setCreateBy(SecurityUtils.getUsername());
             policyMapper.insert(entity);
+            attributionSnapshotService.capture(
+                "insurance", "insurance_policy_commission", entity.getId(), entity.getPolicyNo(),
+                order.getCustomerUserId() == null ? order.getUserId() : order.getCustomerUserId(),
+                order.getStoreId(), null
+            );
         } else {
             policyMapper.updateById(entity);
+        }
+        // 合同签署 Outbox 与保险部建档可能紧邻发生，先幂等物化部门任务，再把保险任务推进到处理中。
+        // 保单生效事件最终将该任务置为 completed，避免保险部只能看到孤立保单或任务永远停在 pending。
+        orderDepartmentTaskService.ensurePurchaseTasks(entity.getOrderId());
+        orderDepartmentTaskService.markProcessing(entity.getOrderId(), "insurance", "issue_policy");
+        if (POLICY_STATUS_EFFECTIVE.equals(entity.getStatus())) {
+            OrderActualFeeUpdateDTO feeUpdate = new OrderActualFeeUpdateDTO();
+            feeUpdate.setOrderId(entity.getOrderId());
+            feeUpdate.setInsuranceCents(sumEffectivePolicyPremiums(entity.getOrderId()));
+            purchaseFeeFinalizationService.recordActualFees(feeUpdate);
+            outboxService.append(
+                "insurance_policy", entity.getId(), "INSURANCE_POLICY_EFFECTIVE",
+                "INSURANCE_POLICY_EFFECTIVE:" + entity.getId(),
+                Map.of("policyId", entity.getId(), "orderId", entity.getOrderId(),
+                    "premiumCents", entity.getPremiumCents() == null ? 0L : entity.getPremiumCents())
+            );
         }
         syncExpiry(entity);
         return entity.getId();
@@ -304,6 +351,26 @@ public class CarInsuranceServiceImpl implements ICarInsuranceService {
 
     private InsurancePolicyVO toVo(CarInsurancePolicy policy, boolean details) {
         InsurancePolicyVO vo = new InsurancePolicyVO(); BeanUtils.copyProperties(policy, vo);
+        CarOrder order = policy.getOrderId() == null ? null : orderMapper.selectById(policy.getOrderId());
+        if (order != null) {
+            vo.setOrderNo(order.getOrderNo());
+            Long customerId = order.getCustomerUserId() == null ? order.getUserId() : order.getCustomerUserId();
+            DistUser customer = customerId == null ? null : distUserService.getById(customerId);
+            if (customer != null) {
+                vo.setCustomerName(StringUtils.hasText(customer.getRealName()) ? customer.getRealName() : customer.getUsername());
+            }
+            CarOrderInfo orderInfo = orderInfoMapper.selectById(order.getId());
+            if (orderInfo != null && orderInfo.getVariantId() != null) {
+                CarVariant variant = variantMapper.selectById(orderInfo.getVariantId());
+                if (variant != null) {
+                    CarModel model = variant.getModelId() == null ? null : modelMapper.selectById(variant.getModelId());
+                    String modelName = model == null ? "" : model.getName();
+                    vo.setVariantName(StringUtils.hasText(modelName) && StringUtils.hasText(variant.getName())
+                        ? modelName + " / " + variant.getName()
+                        : (StringUtils.hasText(modelName) ? modelName : variant.getName()));
+                }
+            }
+        }
         if (details) {
             List<InsuranceMaterialVO> materials = new ArrayList<>();
             for (Map<String, Object> item : readList(policy.getMaterialJson())) {
@@ -519,6 +586,30 @@ public class CarInsuranceServiceImpl implements ICarInsuranceService {
             throw new ServiceException("保险JSON数据格式异常，请修复原始数据后重试");
         }
     }
+
+    private void assertPurchaseWorkflowReady(CarOrder order) {
+        if (order.getDepositPaidTime() == null) {
+            throw new ServiceException("购车定金支付成功后才能使新车保单生效");
+        }
+        if (order.getContractSignedTime() == null) {
+            throw new ServiceException("购车合同生效后才能使新车保单生效");
+        }
+    }
+
+    /** 同一订单可拆分交强险和商业险，最终保险费按所有已生效保单汇总，不能被后一张覆盖。 */
+    private long sumEffectivePolicyPremiums(Long orderId) {
+        try {
+            long total = 0L;
+            for (CarInsurancePolicy policy : policyMapper.selectList(new LambdaQueryWrapper<CarInsurancePolicy>()
+                .eq(CarInsurancePolicy::getOrderId, orderId)
+                .eq(CarInsurancePolicy::getStatus, POLICY_STATUS_EFFECTIVE))) {
+                total = Math.addExact(total, policy.getPremiumCents() == null ? 0L : policy.getPremiumCents());
+            }
+            return total;
+        } catch (ArithmeticException exception) {
+            throw new ServiceException("订单保险费汇总金额超出系统可处理范围，请核对保单金额");
+        }
+    }
     private String write(Object value) { try { return objectMapper.writeValueAsString(value); } catch (Exception e) { throw new ServiceException("保险数据序列化失败"); } }
     private void syncExpiry(CarInsurancePolicy policy) { if (!"effective".equals(policy.getStatus())) return; var info = orderInfoMapper.selectById(policy.getOrderId()); if (info != null) { info.setInsuranceExpireDate(policy.getExpiryDate()); orderInfoMapper.updateById(info); } }
     private CarOrder requireAccessibleOrder(Long orderId) {
@@ -567,31 +658,10 @@ public class CarInsuranceServiceImpl implements ICarInsuranceService {
     }
 
     private boolean isAccessibleOrder(CarOrder order) {
-        DepartmentTaskScopePolicy.Scope scope = DepartmentTaskScopePolicy.resolveCurrent();
-        return switch (scope.type()) {
-            case ALL -> true;
-            case NONE -> false;
-            case SELF -> Objects.equals(order.getHandlerSysUserId(), scope.userId())
-                || (scope.includeUnassigned() && order.getHandlerSysUserId() == null);
-            case DEPARTMENT -> departmentUserIds(scope.deptId()).contains(order.getHandlerSysUserId());
-        };
+        return departmentTaskScopePolicy.canAccessCurrentHandler(order.getHandlerSysUserId());
     }
 
     private List<Long> scopedHandlerIds() {
-        DepartmentTaskScopePolicy.Scope scope = DepartmentTaskScopePolicy.resolveCurrent();
-        return switch (scope.type()) {
-            case ALL -> null;
-            case NONE -> Collections.emptyList();
-            case SELF -> List.of(scope.userId());
-            case DEPARTMENT -> departmentUserIds(scope.deptId());
-        };
-    }
-
-    private List<Long> departmentUserIds(Long deptId) {
-        if (deptId == null) return Collections.emptyList();
-        SysUser query = new SysUser();
-        query.setDeptId(deptId);
-        return sysUserMapper.selectUserList(query).stream()
-            .map(SysUser::getUserId).collect(Collectors.toList());
+        return departmentTaskScopePolicy.resolveCurrentHandlerIds();
     }
 }

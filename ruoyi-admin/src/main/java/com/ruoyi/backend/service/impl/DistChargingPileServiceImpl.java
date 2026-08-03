@@ -67,7 +67,7 @@ public class DistChargingPileServiceImpl extends ServiceImpl<DistChargingPileMap
     @Override
     public List<PileItemVo> listByStationId(Long stationId) {
         List<DistChargingPile> piles = baseMapper.selectByStationId(stationId);
-        return piles.stream().map(this::toVo).collect(Collectors.toList());
+        return piles.stream().map(PileItemVo::fromManagementView).collect(Collectors.toList());
     }
 
     @Override
@@ -126,7 +126,7 @@ public class DistChargingPileServiceImpl extends ServiceImpl<DistChargingPileMap
             throw new ServiceException("充电桩不存在");
         }
         ensureStationAvailable(pile.getStationId());
-        return toVo(pile);
+        return PileItemVo.fromManagementView(pile);
     }
 
     @Override
@@ -233,41 +233,6 @@ public class DistChargingPileServiceImpl extends ServiceImpl<DistChargingPileMap
 
     private BigDecimal defaultZero(BigDecimal value) {
         return value == null ? BigDecimal.ZERO : value;
-    }
-
-    private PileItemVo toVo(DistChargingPile pile) {
-        PileItemVo item = new PileItemVo();
-        item.setPileId(pile.getId());
-        item.setStationId(pile.getStationId());
-        item.setPileNo(pile.getPileNo());
-        item.setOcppChargePointId(pile.getOcppChargePointId());
-        item.setPileName(pile.getPileName());
-        item.setChargeType(pile.getChargeType() == null ? null : pile.getChargeType().getCode());
-        item.setCurrentType(pile.getCurrentType() == null ? null : pile.getCurrentType().getCode());
-        item.setInterfaceTypeCode(pile.getInterfaceType() == null ? null : pile.getInterfaceType().getCode());
-        item.setChargeTypeText(pile.getChargeType());
-        item.setCurrentTypeText(pile.getCurrentType());
-        item.setInterfaceType(pile.getInterfaceType());
-        item.setPowerKw(pile.getPowerKw());
-        item.setVoltageMin(pile.getVoltageMin());
-        item.setVoltageMax(pile.getVoltageMax());
-        item.setCurrentMax(pile.getCurrentMax());
-        item.setSortOrder(pile.getSortOrder());
-        if (pile.getStatus() != null) {
-            item.setStatus(pile.getStatus().getCode());
-            item.setStatusText(pile.getStatus().getMessage());
-            item.setStatusColor(getStatusColor(pile.getStatus()));
-        }
-        return item;
-    }
-
-    private String getStatusColor(PileStatus status) {
-        return switch (status) {
-            case AVAILABLE -> "green";
-            case OCCUPIED -> "orange";
-            case FAULT -> "red";
-            case MAINTENANCE -> "gray";
-        };
     }
 
     private void ensureStationAvailable(Long stationId) {

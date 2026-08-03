@@ -5,6 +5,7 @@ import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
 import com.ruoyi.backend.entity.domain.DistReferralIncomeDetail;
+import com.ruoyi.backend.entity.domain.CarOrder;
 import com.ruoyi.backend.entity.domain.DistReferralRecord;
 import com.ruoyi.backend.entity.domain.DistReferralReward;
 import com.ruoyi.backend.entity.domain.DistReferralTeamTree;
@@ -12,15 +13,18 @@ import com.ruoyi.backend.entity.domain.DistUser;
 import com.ruoyi.backend.entity.domain.DistUserRole;
 import com.ruoyi.backend.entity.vo.AppReferralIncomeVO;
 import com.ruoyi.backend.entity.vo.AppReferralManagerVO;
+import com.ruoyi.backend.entity.vo.AppManagerTeamOrderVO;
 import com.ruoyi.backend.entity.vo.OwnerReferralRewardRuleVO;
 import com.ruoyi.backend.mapper.DistReferralRewardMapper;
 import com.ruoyi.backend.mapper.DistReferralTeamTreeMapper;
+import com.ruoyi.backend.mapper.DistOrderMapper;
 import com.ruoyi.backend.service.IDeliveryRuleConfigService;
 import com.ruoyi.backend.service.DistReferralIncomeDetailService;
 import com.ruoyi.backend.service.DistReferralRecordService;
 import com.ruoyi.backend.service.IDistReferralRewardService;
 import com.ruoyi.backend.service.DistUserRoleService;
 import com.ruoyi.backend.service.IDistUserService;
+import com.ruoyi.backend.service.StoreEmploymentService;
 import com.ruoyi.common.exception.ServiceException;
 import com.ruoyi.common.utils.DateUtils;
 import com.ruoyi.common.utils.PageUtils;
@@ -74,7 +78,9 @@ public class DistReferralRewardServiceImpl extends ServiceImpl<DistReferralRewar
     private final DistReferralRecordService distReferralRecordService;
     private final DistReferralIncomeDetailService distReferralIncomeDetailService;
     private final DistReferralTeamTreeMapper distReferralTeamTreeMapper;
+    private final DistOrderMapper distOrderMapper;
     private final IDeliveryRuleConfigService deliveryRuleConfigService;
+    private final StoreEmploymentService storeEmploymentService;
 
     /**
      * 组装车主推荐收益页，只聚合身份、收益和奖励规则；推荐记录由独立分页接口提供。
@@ -158,12 +164,95 @@ public class DistReferralRewardServiceImpl extends ServiceImpl<DistReferralRewar
         boolean contractSigned = currentRole != null && Boolean.TRUE.equals(currentRole.getContractSigned());
         String mgrStatus = currentRole != null && isNotBlank(currentRole.getMgrStatus()) ? currentRole.getMgrStatus() : "not_started";
         boolean effective = isEffectiveManager(currentRole);
+        boolean effectiveEmployment = effective
+            && storeEmploymentService.isEffectiveManager(distUserId, currentUser.getStoreId());
         long monthlyManagerBonusCents = calculateMonthlyManagerBonus(distUserId);
+        AppReferralManagerVO.PromotionProgressVO promotionProgress = buildPromotionProgress(
+            mgrOrderCount, mgrTargetCount, contractSigned, effectiveEmployment);
 
         return AppReferralManagerVO.builder()
-            .managerCard(buildManagerCard(currentRole, mgrStatus, mgrOrderCount, mgrTargetCount, contractSigned, managerBonusCents, effective))
+            .managerCard(buildManagerCard(currentRole, mgrStatus, mgrOrderCount, mgrTargetCount, contractSigned, managerBonusCents, effectiveEmployment))
             .teamOverview(buildTeamOverview(reward, monthlyManagerBonusCents, teamContext))
             .teamMemberList(buildTeamMemberList(teamContext, managerBonusCents))
+            .promotionProgress(promotionProgress)
+            .primaryAction(buildPrimaryAction(promotionProgress))
+            .build();
+    }
+
+    @Override
+    public IPage<AppManagerTeamOrderVO> listManagerTeamOrders(Long distUserId,
+                                                              Integer pageNum,
+                                                              Integer pageSize) {
+        DistUser currentUser = distUserService.getById(distUserId);
+        DistUserRole currentRole = distUserRoleService.getById(distUserId);
+        if (currentUser == null || !isEffectiveManager(currentRole)
+            || !storeEmploymentService.isEffectiveManager(distUserId, currentUser.getStoreId())) {
+            throw new ServiceException("仅已签署劳务合同并建立门店正式任职关系的营销主管可查看团队订单");
+        }
+
+        int current = PageUtils.normalizePageNum(pageNum);
+        int size = PageUtils.normalizePageSize(pageSize, DEFAULT_REFERRAL_PAGE_SIZE, MAX_REFERRAL_PAGE_SIZE);
+        TeamContext teamContext = buildTeamContext(distUserId);
+        if (teamContext.userMap.isEmpty()) {
+            return new Page<>(current, size);
+        }
+
+        List<Long> teamUserIds = new ArrayList<>(teamContext.userMap.keySet());
+        IPage<CarOrder> orderPage = distOrderMapper.selectPage(new Page<>(current, size),
+            new LambdaQueryWrapper<CarOrder>()
+                .eq(CarOrder::getOrderType, "new_car")
+                .and(query -> query.in(CarOrder::getCustomerUserId, teamUserIds)
+                    .or().in(CarOrder::getUserId, teamUserIds))
+                .orderByDesc(CarOrder::getId));
+        return orderPage.convert(order -> buildManagerTeamOrder(order, teamContext.userMap));
+    }
+
+    private AppReferralManagerVO.PromotionProgressVO buildPromotionProgress(int orderCount,
+                                                                             int targetCount,
+                                                                             boolean contractSigned,
+                                                                             boolean effectiveEmployment) {
+        return AppReferralManagerVO.PromotionProgressVO.builder()
+            .step1Reached(orderCount >= targetCount)
+            .step2Signed(contractSigned)
+            .step3Effective(effectiveEmployment)
+            .build();
+    }
+
+    private AppReferralManagerVO.PrimaryActionVO buildPrimaryAction(
+            AppReferralManagerVO.PromotionProgressVO progress) {
+        if (!Boolean.TRUE.equals(progress.getStep1Reached())) {
+            return AppReferralManagerVO.PrimaryActionVO.builder()
+                .action("keep_promoting").text("继续推广").build();
+        }
+        if (!Boolean.TRUE.equals(progress.getStep2Signed())) {
+            return AppReferralManagerVO.PrimaryActionVO.builder()
+                .action("prepare_contract").text("准备签署合同").build();
+        }
+        if (!Boolean.TRUE.equals(progress.getStep3Effective())) {
+            return AppReferralManagerVO.PrimaryActionVO.builder()
+                .action("wait_contract").text("等待合同生效").build();
+        }
+        return AppReferralManagerVO.PrimaryActionVO.builder()
+            .action("manage_team").text("管理团队").build();
+    }
+
+    private AppManagerTeamOrderVO buildManagerTeamOrder(CarOrder order, Map<Long, DistUser> teamUserMap) {
+        Long ownerUserId = order.getCustomerUserId() != null ? order.getCustomerUserId() : order.getUserId();
+        DistUser owner = teamUserMap.get(ownerUserId);
+        return AppManagerTeamOrderVO.builder()
+            .orderId(order.getId())
+            .orderNo(order.getOrderNo())
+            .ownerName(owner == null ? "--" : defaultDisplay(owner.getUsername()))
+            .paymentType(order.getPaymentType() == null ? null : order.getPaymentType().getValue())
+            .orderStatus(order.getOrderStatus() == null ? null : order.getOrderStatus().getCode())
+            .purchaseStage(order.getPurchaseStage())
+            .totalAmountCents(order.getTotalAmount())
+            .depositAmountCents(order.getDepositAmountCents())
+            .depositPaidTime(order.getDepositPaidTime())
+            .contractSignedTime(order.getContractSignedTime())
+            .finalPaymentPaidTime(order.getFinalPaymentPaidTime())
+            .deliveredTime(order.getDeliveredTime())
+            .createTime(DateUtils.toLocalDateTime(order.getCreateTime()))
             .build();
     }
 

@@ -249,7 +249,7 @@ public class DistChargingStationServiceImpl extends ServiceImpl<DistChargingStat
         vo.setStatusText(Objects.equals(station.getStatus(), "0") ? "可用" : "不可用");
 
         List<DistChargingPile> piles = pileMapper.selectByStationId(stationId);
-        List<PileItemVo> pileItems = piles.stream().map(this::toPileItem).collect(Collectors.toList());
+        List<PileItemVo> pileItems = piles.stream().map(PileItemVo::fromPublicView).collect(Collectors.toList());
         vo.setPileList(pileItems);
         vo.setTotalPiles(piles.size());
         vo.setAvailablePiles((int) piles.stream().filter(p -> p.getStatus() == PileStatus.AVAILABLE).count());
@@ -289,40 +289,6 @@ public class DistChargingStationServiceImpl extends ServiceImpl<DistChargingStat
             return;
         }
         fillStationPileStats(station);
-    }
-
-    private PileItemVo toPileItem(DistChargingPile pile) {
-        PileItemVo item = new PileItemVo();
-        item.setPileId(pile.getId());
-        item.setStationId(pile.getStationId());
-        item.setPileNo(pile.getPileNo());
-        item.setPileName(pile.getPileName());
-        item.setChargeType(pile.getChargeType() == null ? null : pile.getChargeType().getCode());
-        item.setCurrentType(pile.getCurrentType() == null ? null : pile.getCurrentType().getCode());
-        item.setInterfaceTypeCode(pile.getInterfaceType() == null ? null : pile.getInterfaceType().getCode());
-        item.setChargeTypeText(pile.getChargeType());
-        item.setCurrentTypeText(pile.getCurrentType());
-        item.setInterfaceType(pile.getInterfaceType());
-        item.setPowerKw(pile.getPowerKw());
-        item.setVoltageMin(pile.getVoltageMin());
-        item.setVoltageMax(pile.getVoltageMax());
-        item.setCurrentMax(pile.getCurrentMax());
-        item.setSortOrder(pile.getSortOrder());
-        if (pile.getStatus() != null) {
-            item.setStatus(pile.getStatus().getCode());
-            item.setStatusText(pile.getStatus().getMessage());
-            item.setStatusColor(getStatusColor(pile.getStatus()));
-        }
-        return item;
-    }
-
-    private String getStatusColor(PileStatus status) {
-        return switch (status) {
-            case AVAILABLE -> "green";
-            case OCCUPIED -> "orange";
-            case FAULT -> "red";
-            case MAINTENANCE -> "gray";
-        };
     }
 
     private void fillSelectedPileInfo(ChargingStationDetailVo vo, DistChargingPile pile) {

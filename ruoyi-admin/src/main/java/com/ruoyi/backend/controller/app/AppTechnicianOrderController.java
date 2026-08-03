@@ -1,6 +1,5 @@
 package com.ruoyi.backend.controller.app;
 
-import com.ruoyi.backend.service.ServiceTechnicianDispatchService;
 import com.ruoyi.backend.service.TechnicianOrderService;
 import com.ruoyi.backend.entity.dto.TechnicianOrderCompleteDTO;
 import com.ruoyi.backend.entity.dto.TechnicianOrderQueryDTO;
@@ -23,7 +22,6 @@ import jakarta.validation.Valid;
 @RequestMapping("/app/technician/orders")
 @RequiredArgsConstructor
 public class AppTechnicianOrderController {
-    private final ServiceTechnicianDispatchService dispatchService;
     private final TechnicianOrderService technicianOrderService;
 
     @Operation(summary = "查询可接订单", description = "返回当前已审核、已开启接单且具备服务所需技能的其他用户未承接订单；本人下单或下单账号缺失的订单不会开放自主接单。已认证但暂停接单时正常返回空分页，不报错；配件配送和到店安装不限制具体技能。")
@@ -54,14 +52,14 @@ public class AppTechnicianOrderController {
     @Operation(summary = "确认接单", description = "仅审核通过且被明确指派的技师可确认对应维保或道路救援订单。")
     @PostMapping("/{orderType}/{orderId}/accept")
     public AjaxResult accept(@PathVariable String orderType, @PathVariable Long orderId) {
-        dispatchService.accept(getRequiredDistUserId(), orderType, orderId);
+        technicianOrderService.accept(getRequiredDistUserId(), orderType, orderId);
         return AjaxResult.success();
     }
 
     @Operation(summary = "开始服务", description = "已接单技师开始对应的维保或道路救援服务。")
     @PostMapping("/{orderType}/{orderId}/start")
     public AjaxResult start(@PathVariable String orderType, @PathVariable Long orderId) {
-        dispatchService.start(getRequiredDistUserId(), orderType, orderId);
+        technicianOrderService.start(getRequiredDistUserId(), orderType, orderId);
         return AjaxResult.success();
     }
 
@@ -69,7 +67,7 @@ public class AppTechnicianOrderController {
     @PostMapping("/{orderType}/{orderId}/complete")
     public AjaxResult complete(@PathVariable String orderType, @PathVariable Long orderId,
                                @Valid @RequestBody(required = false) TechnicianOrderCompleteDTO completion) {
-        dispatchService.complete(getRequiredDistUserId(), orderType, orderId, completion);
+        technicianOrderService.complete(getRequiredDistUserId(), orderType, orderId, completion);
         return AjaxResult.success();
     }
 }

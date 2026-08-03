@@ -3,9 +3,11 @@ package com.ruoyi.backend.controller.app;
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.ruoyi.backend.entity.vo.AppReferralIncomeVO;
 import com.ruoyi.backend.entity.vo.AppReferralManagerVO;
+import com.ruoyi.backend.entity.vo.AppManagerTeamOrderVO;
 import com.ruoyi.backend.entity.vo.OwnerReferralRewardRuleVO;
 import com.ruoyi.backend.service.IDeliveryRuleConfigService;
 import com.ruoyi.backend.service.IDistReferralRewardService;
+import com.ruoyi.backend.service.IncomeCompatibilityService;
 import static com.ruoyi.backend.utils.AppSecurityUtils.getRequiredDistUserId;
 import com.ruoyi.common.core.domain.AjaxResult;
 import io.swagger.v3.oas.annotations.Operation;
@@ -24,12 +26,19 @@ public class AppReferralController {
 
     private final IDistReferralRewardService distReferralRewardService;
     private final IDeliveryRuleConfigService deliveryRuleConfigService;
+    private final IncomeCompatibilityService incomeCompatibilityService;
 
     @Operation(summary = "查询车主转介绍奖励金额", description = "查询 App 端展示车主转介绍奖励时使用的有效金额；后台开关关闭时返回默认金额，开启时返回后台配置金额。")
     @GetMapping("/reward-rule")
     public AjaxResult getRewardRule() {
         OwnerReferralRewardRuleVO rewardRule = deliveryRuleConfigService.getEffectiveOwnerReferralRewardRule();
         return AjaxResult.success(rewardRule);
+    }
+
+    @Operation(summary = "查询收益兼容矩阵")
+    @GetMapping("/income-compatibility")
+    public AjaxResult incomeCompatibility() {
+        return AjaxResult.success(incomeCompatibilityService.matrix());
     }
 
     @Operation(summary = "查询推广收益详情", description = "查询当前 App 用户的推广收益汇总、身份状态、里程碑进度和奖励规则。")
@@ -65,5 +74,15 @@ public class AppReferralController {
             return AjaxResult.error("用户不存在");
         }
         return AjaxResult.success(managerInfo);
+    }
+
+    @Operation(summary = "分页查看营销主管团队购车订单", description = "仅已完成劳务合同并绑定门店正式员工关系的营销主管可查看其全部下级团队订单摘要。")
+    @GetMapping("/manager/orders")
+    public AjaxResult getManagerTeamOrders(
+            @RequestParam(defaultValue = "1") Integer pageNum,
+            @RequestParam(defaultValue = "20") Integer pageSize) {
+        IPage<AppManagerTeamOrderVO> page = distReferralRewardService.listManagerTeamOrders(
+            getRequiredDistUserId(), pageNum, pageSize);
+        return AjaxResult.success(page);
     }
 }

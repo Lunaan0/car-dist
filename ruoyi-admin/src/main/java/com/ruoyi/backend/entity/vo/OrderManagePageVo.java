@@ -22,6 +22,10 @@ public class OrderManagePageVo {
     private String orderType;
     private String paymentType;
     private String orderStatus;
+    private String purchaseStage;
+    private LocalDateTime depositPaidTime;
+    private LocalDateTime contractSignedTime;
+    private LocalDateTime finalPaymentPaidTime;
     private String commissionStatus;
     private Long serviceFee;
     private String serviceFeeStatus;

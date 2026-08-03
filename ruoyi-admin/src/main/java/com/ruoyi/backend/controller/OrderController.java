@@ -4,10 +4,13 @@ import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.ruoyi.backend.entity.dto.OrderPageDTO;
 import com.ruoyi.backend.entity.dto.OrderPaymentConfirmDTO;
 import com.ruoyi.backend.entity.dto.OrderServiceFeeUpdateDTO;
+import com.ruoyi.backend.entity.dto.OrderActualFeeUpdateDTO;
 import com.ruoyi.backend.entity.dto.OrderDeliveryConfirmDTO;
 import com.ruoyi.backend.entity.vo.OrderDetailVo;
 import com.ruoyi.backend.entity.vo.OrderManagePageVo;
 import com.ruoyi.backend.service.IOrderService;
+import com.ruoyi.backend.service.OrderDepartmentTaskService;
+import com.ruoyi.backend.entity.domain.OrderDepartmentTask;
 import com.ruoyi.common.annotation.Log;
 import com.ruoyi.common.core.domain.Result;
 import com.ruoyi.common.enums.BusinessType;
@@ -22,12 +25,15 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
+import java.util.List;
+
 @RestController
 @RequestMapping("/order")
 @RequiredArgsConstructor
 public class OrderController
 {
     private final IOrderService orderService;
+    private final OrderDepartmentTaskService orderDepartmentTaskService;
 
     @PreAuthorize("@ss.hasPermi('order:list')")
     @PostMapping("/list")
@@ -43,6 +49,13 @@ public class OrderController
     {
         OrderDetailVo vo = orderService.getDetail(id);
         return Result.success(vo);
+    }
+
+    @PreAuthorize("@ss.hasPermi('order:query')")
+    @GetMapping("/{id}/department-tasks")
+    public Result<List<OrderDepartmentTask>> departmentTasks(@PathVariable Long id)
+    {
+        return Result.success(orderDepartmentTaskService.listAdminOrderTasks(id));
     }
 
     @PreAuthorize("@ss.hasPermi('order:edit')")
@@ -63,11 +76,27 @@ public class OrderController
     }
 
     @PreAuthorize("@ss.hasPermi('order:edit')")
+    @Log(title = "新车订单落地费用", businessType = BusinessType.UPDATE)
+    @PutMapping("/actual-fees")
+    public Result<Void> updateActualFees(@Validated @RequestBody OrderActualFeeUpdateDTO dto) {
+        orderService.updateActualFees(dto);
+        return Result.success();
+    }
+
+    @PreAuthorize("@ss.hasPermi('order:edit')")
     @Log(title = "新车订单确认收款", businessType = BusinessType.UPDATE)
     @PostMapping("/{id}/payment/confirm")
     public Result<Void> confirmPayment(@PathVariable Long id, @Validated @RequestBody OrderPaymentConfirmDTO dto) {
         dto.setId(id);
         orderService.confirmPayment(dto);
+        return Result.success();
+    }
+
+    @PreAuthorize("@ss.hasPermi('order:edit')")
+    @Log(title = "新车订单分配实车", businessType = BusinessType.UPDATE)
+    @PostMapping("/{id}/vehicle/allocate")
+    public Result<Void> allocateVehicle(@PathVariable Long id) {
+        orderService.allocateVehicle(id);
         return Result.success();
     }
 

@@ -8,9 +8,11 @@ import com.ruoyi.backend.entity.domain.DistAccessoryOrder;
 import com.ruoyi.backend.entity.domain.DistAccessoryOrderItem;
 import com.ruoyi.backend.entity.domain.DistUser;
 import com.ruoyi.backend.entity.domain.DistStore;
+import com.ruoyi.backend.entity.dto.CartAddDTO;
 import com.ruoyi.backend.entity.dto.DistAccessoryPageDTO;
 import com.ruoyi.backend.entity.vo.AppAccessoryOrderVO;
 import com.ruoyi.backend.entity.vo.CartItemVo;
+import com.ruoyi.backend.entity.vo.CartSummaryVO;
 import com.ruoyi.backend.entity.vo.MallAccessoryPageVO;
 import com.ruoyi.backend.entity.vo.MallAccessoryVo;
 import com.ruoyi.backend.entity.vo.MallCartVO;
@@ -57,6 +59,7 @@ public class AppMallService {
     private final DistAccessoryOrderItemMapper accessoryOrderItemMapper;
     private final IDistUserService distUserService;
     private final IDistStoreService distStoreService;
+    private final DistBusinessAttributionSnapshotService attributionSnapshotService;
 
     public MallAccessoryPageVO list(Integer pageNum, Integer pageSize, String accessoryName, Integer categoryType) {
         DistAccessoryPageDTO pageDTO = new DistAccessoryPageDTO();
@@ -189,6 +192,10 @@ public class AppMallService {
         // 待付款订单保留原购物车商品并锁定它们。取消时解锁、支付成功才删除，
         // 这样用户不会因误触结算而丢失商品，也不能重复创建同一笔待付款订单。
         cartService.lockForOrder(order.getId(), userId, selectedItems);
+        attributionSnapshotService.capture(
+            "accessory", "accessory_order_commission", order.getId(), order.getOrderNo(),
+            userId, storeId, salesmanId
+        );
         return order;
     }
 

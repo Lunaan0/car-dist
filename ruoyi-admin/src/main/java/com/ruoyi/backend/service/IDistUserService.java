@@ -8,6 +8,7 @@ import com.ruoyi.backend.entity.dto.DistUserEmployeeUpdateDTO;
 import com.ruoyi.backend.entity.dto.DistUserManageQueryDTO;
 import com.ruoyi.backend.entity.dto.DistUserManageSaveDTO;
 import com.ruoyi.backend.entity.dto.DistUserParentBindDTO;
+import com.ruoyi.backend.entity.dto.DistUserPasswordResetDTO;
 import com.ruoyi.backend.entity.dto.DistUserRegionUpdateDTO;
 import com.ruoyi.backend.entity.dto.DistUserStatusUpdateDTO;
 import com.ruoyi.backend.entity.vo.DistUserArchiveVO;
@@ -60,6 +61,8 @@ public interface IDistUserService extends IService<DistUser> {
 
     void editDistUser(DistUserManageSaveDTO dto);
 
+    void resetAppPassword(DistUserPasswordResetDTO dto);
+
     void updateEmployeeFlag(DistUserEmployeeUpdateDTO dto);
 
     void bindParent(DistUserParentBindDTO dto);
@@ -78,5 +81,10 @@ public interface IDistUserService extends IService<DistUser> {
 
     boolean countByPromotionCode(String code);
 
-    void bindPromoter(Long distUserId, String promotionCode);
+    /**
+     * 绑定当前用户的推广人，推荐关系一经绑定不可变更。
+     *
+     * @return true 表示本次完成新绑定；false 表示已绑定同一推广人（幂等命中）
+     */
+    boolean bindPromoter(Long distUserId, String promotionCode);
 }

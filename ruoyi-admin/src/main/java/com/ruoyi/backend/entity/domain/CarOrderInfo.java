@@ -202,5 +202,24 @@ public class CarOrderInfo implements Serializable {
      */
     private String repaymentStatus;
 
+    /** 下单时的购置税、保险和上牌费报价快照，金额单位均为分。 */
+    private Long quotedPurchaseTaxCents;
+    private Long quotedInsuranceCents;
+    private Long quotedLicenseFeeCents;
+
+    /** 各部门办理完成后登记的实际落地费用，金额单位均为分。 */
+    private Long confirmedPurchaseTaxCents;
+    private Long confirmedInsuranceCents;
+    private Long confirmedLicenseFeeCents;
+
+    /** 报价规则版本，用于解释历史订单金额口径。 */
+    private String quoteRuleVersion;
+
+    /** 车主下单时选择的三者险、座位险和附加险编码 JSON。 */
+    private String insurancePlanSnapshotJson;
+
+    /** 费用调整状态：pending_owner_confirm/confirmed。 */
+    private String feeAdjustmentStatus;
+
 
 }

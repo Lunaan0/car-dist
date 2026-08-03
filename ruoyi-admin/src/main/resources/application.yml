@@ -35,7 +35,16 @@ server:
 logging:
   level:
     com.ruoyi: debug
+    # Outbox 定时任务空闲时会按固定间隔查询待发布事件；Mapper 日志保持 warn，避免正常空查询持续输出 SQL。
+    com.ruoyi.backend.mapper: warn
     org.springframework: warn
+
+# 分销财务异步事件配置
+dist:
+  finance:
+    outbox:
+      # 空闲轮询间隔。30 秒兼顾事件处理时效与数据库空查询开销；紧急场景可通过部署配置覆盖。
+      fixed-delay-ms: 30000
 
 # 用户配置
 user:
@@ -168,7 +177,7 @@ app:
     # 银行卡号只以 AES-256-GCM 密文保存；真实密钥从本地 .env 或部署环境变量注入，严禁写入版本库。
     bank-card-encryption-key: ${APP_FINANCE_BANK_CARD_ENCRYPTION_KEY:}
     # 当前项目只模拟提现流程；接入真实支付或清结算前，必须设为 false 并配置独立密钥。
-    bank-card-encryption-mock-enabled: ${APP_FINANCE_BANK_CARD_ENCRYPTION_MOCK_ENABLED:true}
+    bank-card-encryption-mock-enabled: ${APP_FINANCE_BANK_CARD_ENCRYPTION_MOCK_ENABLED:false}
   token:
     expire-time: 43200
   auth:
@@ -235,7 +244,8 @@ mybatis-plus:
     # 开启驼峰命名转换
     map-underscore-to-camel-case: true
     # 配置日志
-    log-impl: org.apache.ibatis.logging.stdout.StdOutImpl
+    # 交由 SLF4J 按日志级别输出，避免 StdOutImpl 无条件打印每一次 Outbox 空轮询 SQL。
+    log-impl: org.apache.ibatis.logging.slf4j.Slf4jImpl
 
 # PageHelper分页插件
 pagehelper:
@@ -281,6 +291,17 @@ xss:
 
 # 高德地图配置
 tencent:
+  ess:
+    # 这里只保留腾讯云 API 全局凭证、区域和回调安全参数；企业身份、印章和模板由后台数据库维护。
+    enabled: ${TENCENT_ESS_ENABLED:false}
+    simulation-enabled: ${TENCENT_ESS_SIMULATION_ENABLED:false}
+    secret-id: ${TENCENT_ESS_SECRET_ID:}
+    secret-key: ${TENCENT_ESS_SECRET_KEY:}
+    region: ${TENCENT_ESS_REGION:ap-guangzhou}
+    callback-verify-token: ${TENCENT_ESS_CALLBACK_VERIFY_TOKEN:}
+    callback-encryption-key: ${TENCENT_ESS_CALLBACK_ENCRYPTION_KEY:}
+    app-jump-url: ${TENCENT_ESS_APP_JUMP_URL:}
+    sign-url-expire-seconds: ${TENCENT_ESS_SIGN_URL_EXPIRE_SECONDS:1800}
   amap:
     enable: ${TENCENT_AMAP_ENABLED:false}
     key: ${TENCENT_AMAP_KEY:}

@@ -17,5 +17,8 @@ public class DistUserOptionVO {
 
     private Integer level;
 
+    /** 上级选择后用于联动筛选其直属公司主体。 */
+    private Long companyId;
+
     private Boolean status;
 }

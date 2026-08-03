@@ -1,8 +1,15 @@
 package com.ruoyi.backend.service;
 
+import com.ruoyi.common.core.domain.entity.SysUser;
 import com.ruoyi.common.utils.SecurityUtils;
+import com.ruoyi.system.mapper.SysUserMapper;
+import lombok.RequiredArgsConstructor;
+import org.springframework.stereotype.Component;
 
+import java.util.Collections;
+import java.util.List;
 import java.util.Objects;
+import java.util.stream.Collectors;
 
 /**
  * 后台部门任务的数据范围策略。
@@ -11,10 +18,11 @@ import java.util.Objects;
  * 因而可以被任务列表、详情校验和指派校验一致复用。业务部门任务不使用分销组织树，
  * 防止 {@code dist_user} 的上下级范围意外扩大后台人员可见的订单数据。</p>
  */
-public final class DepartmentTaskScopePolicy {
+@Component
+@RequiredArgsConstructor
+public class DepartmentTaskScopePolicy {
 
-    private DepartmentTaskScopePolicy() {
-    }
+    private final SysUserMapper sysUserMapper;
 
     /**
      * 将 RuoYi 角色数据范围转换为部门任务查询范围。
@@ -60,6 +68,51 @@ public final class DepartmentTaskScopePolicy {
             .min((left, right) -> Integer.compare(scopePriority(left), scopePriority(right)))
             .orElse(null);
         return resolve(dataScope, SecurityUtils.getUserId(), SecurityUtils.getDeptId());
+    }
+
+    /**
+     * 将当前范围转换为可处理后台用户 ID。
+     *
+     * <p>{@code null} 表示全量可见，空集合表示无数据；调用方必须保留这两个值的区别，
+     * 不能把空集合当作未设置条件，否则会意外放宽数据权限。</p>
+     */
+    public List<Long> resolveCurrentHandlerIds() {
+        return resolveHandlerIds(resolveCurrent());
+    }
+
+    List<Long> resolveHandlerIds(Scope scope) {
+        return switch (scope.type()) {
+            case ALL -> null;
+            case NONE -> Collections.emptyList();
+            case SELF -> List.of(scope.userId());
+            case DEPARTMENT -> departmentUserIds(scope.deptId());
+        };
+    }
+
+    /** 详情、更新与列表共用该判断，未分派任务是否可见由当前范围策略统一决定。 */
+    public boolean canAccessCurrentHandler(Long handlerSysUserId) {
+        return canAccessHandler(resolveCurrent(), handlerSysUserId);
+    }
+
+    boolean canAccessHandler(Scope scope, Long handlerSysUserId) {
+        return switch (scope.type()) {
+            case ALL -> true;
+            case NONE -> false;
+            case SELF -> Objects.equals(handlerSysUserId, scope.userId())
+                || (scope.includeUnassigned() && handlerSysUserId == null);
+            case DEPARTMENT -> departmentUserIds(scope.deptId()).contains(handlerSysUserId);
+        };
+    }
+
+    private List<Long> departmentUserIds(Long deptId) {
+        if (deptId == null) {
+            return Collections.emptyList();
+        }
+        SysUser query = new SysUser();
+        query.setDeptId(deptId);
+        return sysUserMapper.selectUserList(query).stream()
+            .map(SysUser::getUserId)
+            .collect(Collectors.toList());
     }
 
     private static int scopePriority(String scope) {

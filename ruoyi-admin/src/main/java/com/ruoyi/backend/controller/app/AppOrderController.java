@@ -6,6 +6,7 @@ import com.ruoyi.backend.entity.vo.AppOrderRepaymentDetailVO;
 import com.ruoyi.backend.entity.vo.OrderDetailVo;
 import com.ruoyi.backend.service.ICarOrderService;
 import com.ruoyi.backend.service.IOrderService;
+import com.ruoyi.backend.service.OrderDepartmentTaskService;
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import static com.ruoyi.backend.utils.AppSecurityUtils.getRequiredDistUserId;
 import com.ruoyi.common.core.domain.AjaxResult;
@@ -30,8 +31,9 @@ public class AppOrderController {
 
     private final ICarOrderService carOrderService;
     private final IOrderService orderService;
+    private final OrderDepartmentTaskService orderDepartmentTaskService;
 
-    @Operation(summary = "创建购车订单", description = "根据用户选择的车型配置、提车门店和金融方案创建购车订单，并锁定一台可售实车。")
+    @Operation(summary = "车主本人创建购车订单", description = "买方固定为当前登录车主；保存车型、颜色、门店、全款/按揭和收益归属快照，暂不锁定具体实车。")
     @PostMapping("/create")
     public AjaxResult create(@Validated @RequestBody CreateOrderDTO dto) {
         Long distUserId = getRequiredDistUserId();
@@ -50,7 +52,7 @@ public class AppOrderController {
         return AjaxResult.success(page);
     }
 
-    @Operation(summary = "查询购车订单详情", description = "返回当前 App 用户自己的购车订单详情，包含合同所需的车辆 VIN、颜色和价格快照。")
+    @Operation(summary = "查询购车订单详情", description = "返回当前 App 用户自己的订单、定金、合同、尾款和价格快照；VIN 仅在后续实车分配后出现。")
     @GetMapping("/{orderId}")
     public AjaxResult detail(@PathVariable Long orderId) {
         Long distUserId = getRequiredDistUserId();
@@ -70,6 +72,20 @@ public class AppOrderController {
     public AjaxResult flow(@PathVariable Long orderId) {
         Long distUserId = getRequiredDistUserId();
         return AjaxResult.success(carOrderService.getAppOrderFlow(distUserId, orderId));
+    }
+
+    @Operation(summary = "查询购车订单跨部门办理进度")
+    @GetMapping("/{orderId}/department-tasks")
+    public AjaxResult departmentTasks(@PathVariable Long orderId) {
+        return AjaxResult.success(orderDepartmentTaskService.listOwnerOrderTasks(
+            getRequiredDistUserId(), orderId));
+    }
+
+    @Operation(summary = "车主本人确认购置税、保险费和上牌服务费最终金额")
+    @PostMapping("/{orderId}/actual-fees/confirm")
+    public AjaxResult confirmActualFees(@PathVariable Long orderId) {
+        orderService.confirmActualFees(getRequiredDistUserId(), orderId);
+        return AjaxResult.success();
     }
 
     @Operation(summary = "查询当前贷款还款详情", description = "返回当前 App 用户最新一笔可用贷款订单的还款汇总、还款进度和最近记录。")

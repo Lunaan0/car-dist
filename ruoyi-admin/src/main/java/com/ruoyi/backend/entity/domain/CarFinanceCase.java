@@ -38,4 +38,10 @@ public class CarFinanceCase extends BaseEntity {
     private LocalDateTime fundedTime;
     private Long fundedAmountCents;
     private Long handlerSysUserId;
+
+    /** 冻结实际承接申请的银行通道及外部申请号，供回调、轮询和对账使用。 */
+    private String bankProviderCode;
+    private String bankApplicationNo;
+    private String bankProviderStatus;
+    private LocalDateTime bankLastSyncTime;
 }

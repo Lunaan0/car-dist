@@ -71,6 +71,14 @@ public class DistStore implements Serializable {
      */
     private String location;
 
+    /** 门店结构化地址，用于区域收益归属和省级资格统计。 */
+    private String provinceName;
+    private String cityName;
+    private String districtName;
+
+    /** 区县公司控制状态：pending/effective/suspended。 */
+    private String districtControlStatus;
+
     /**
      * 合同状态 unsigned/pending/signed/cancelled
      */

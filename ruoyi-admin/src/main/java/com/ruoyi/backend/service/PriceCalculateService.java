@@ -1,11 +1,12 @@
 package com.ruoyi.backend.service;
 
-import com.ruoyi.backend.entity.domain.CarVariant;
 import com.ruoyi.backend.entity.domain.CarSalePackage;
+import com.ruoyi.backend.entity.domain.CarVariant;
 import com.ruoyi.backend.entity.dto.CalculatePriceDto;
 import com.ruoyi.backend.entity.vo.CalculatePriceVo;
+import com.ruoyi.backend.enums.EnergyType;
 import com.ruoyi.backend.mapper.CarVariantMapper;
-import com.ruoyi.backend.service.ICarSalePackageService;
+import com.ruoyi.backend.utils.NewCarInsuranceCalculatorSupport;
 import com.ruoyi.common.exception.ServiceException;
 import lombok.RequiredArgsConstructor;
 import org.springframework.beans.factory.annotation.Value;
@@ -13,10 +14,18 @@ import org.springframework.stereotype.Service;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
+import java.util.EnumSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Set;
+import java.util.stream.Collectors;
 
+/** 服务端一次性计算车辆、税费、保险、牌证与金融的不可变报价。 */
 @Service
 @RequiredArgsConstructor
 public class PriceCalculateService {
+    private static final String TAX_RULE_VERSION = "purchase_tax_20260716";
+    private static final String INSURANCE_RULE_VERSION = "new_car_v1";
 
     private final CarVariantMapper carVariantMapper;
     private final ICarSalePackageService carSalePackageService;
@@ -24,94 +33,123 @@ public class PriceCalculateService {
     @Value("${car.default-loan-rate:4.9}")
     private double defaultLoanRate;
 
-    /**
-     * 采用等额本息方式计算贷款方案。
-     *
-     * <p>首付金额及月供都在服务端按分四舍五入，订单创建时直接持久化该快照，
-     * 以免后续默认利率变更导致历史订单与下单时确认的金额不一致。</p>
-     */
-    public CalculatePriceVo calculate(CalculatePriceDto priceDto) {
-        CarVariant variant = getVariant(priceDto.getVariantId());
-        CarSalePackage salePackage = resolvePackage(priceDto.getPackageId(), variant);
+    /** 客户未提供该费用金额，由部署配置统一控制。 */
+    @Value("${car.default-license-service-fee-cents:0}")
+    private long defaultLicenseServiceFeeCents;
+
+    public CalculatePriceVo calculate(CalculatePriceDto dto) {
+        CarVariant variant = getVariant(dto.getVariantId());
+        CarSalePackage salePackage = resolvePackage(dto.getPackageId(), variant);
         long carPrice = resolveEffectivePrice(variant, salePackage);
-        int downPaymentRatio = priceDto.getDownPaymentRatio();
-        int loanYears = priceDto.getLoanYears();
+        int downPaymentRatio = dto.getDownPaymentRatio() == null ? 0 : dto.getDownPaymentRatio();
+        int loanYears = dto.getLoanYears() == null ? 0 : dto.getLoanYears();
+        ExtraQuote extras = calculateExtras(variant, carPrice, dto);
+        long totalLanding = Math.addExact(carPrice, extras.totalCents());
 
-        // 前端未选择金融方案时，只回传车辆基础价格信息，不生成贷款相关金额。
         if (downPaymentRatio <= 0 && loanYears <= 0) {
-            return buildResponse(variant, salePackage, 0, 0, carPrice, 0L, 0L, 0L, carPrice);
+            return buildResponse(variant, salePackage, 0, 0, carPrice, totalLanding,
+                0L, 0L, 0L, totalLanding, extras);
         }
-
-        long downPayment = percentOf(carPrice, downPaymentRatio);
-        long loanAmount = carPrice - downPayment;
-        long monthlyPayment = calculateMonthlyPayment(loanAmount, loanYears, defaultLoanRate);
-        long totalInterest = Math.max(0L, monthlyPayment * loanYears * 12L - loanAmount);
-
-        return buildResponse(variant, salePackage, downPaymentRatio, loanYears, carPrice, downPayment,
-            monthlyPayment, totalInterest, carPrice);
+        long vehicleDownPayment = percentOf(carPrice, downPaymentRatio);
+        long financedPrincipal = carPrice - vehicleDownPayment;
+        long upfrontAmount = Math.addExact(vehicleDownPayment, extras.totalCents());
+        long monthlyPayment = calculateMonthlyPayment(financedPrincipal, loanYears, defaultLoanRate);
+        long totalInterest = Math.max(0L, monthlyPayment * loanYears * 12L - financedPrincipal);
+        return buildResponse(variant, salePackage, downPaymentRatio, loanYears, carPrice, upfrontAmount,
+            financedPrincipal, monthlyPayment, totalInterest, totalLanding, extras);
     }
 
-    /**
-     * 全款订单的首付金额等于车价；贷款相关字段统一归零，便于调用方按同一数据结构消费。
-     */
     public CalculatePriceVo calculateFullPayment(Long variantId) {
         return calculateFullPayment(variantId, null);
     }
 
     public CalculatePriceVo calculateFullPayment(Long variantId, Long packageId) {
-        CarVariant variant = getVariant(variantId);
-        CarSalePackage salePackage = resolvePackage(packageId, variant);
-        long carPrice = resolveEffectivePrice(variant, salePackage);
-        return buildResponse(variant, salePackage, 100, 0, carPrice, carPrice, 0L, 0L, carPrice);
+        CalculatePriceDto dto = new CalculatePriceDto();
+        dto.setVariantId(variantId);
+        dto.setPackageId(packageId);
+        dto.setDownPaymentRatio(0);
+        dto.setLoanYears(0);
+        return calculate(dto);
     }
 
     public Long getMinMonthlyPaymentCents(Long carPrice) {
         long downPayment = percentOf(carPrice, 40);
-        long loanAmount = carPrice - downPayment;
-        return calculateMonthlyPayment(loanAmount, 4, defaultLoanRate);
+        return calculateMonthlyPayment(carPrice - downPayment, 4, defaultLoanRate);
+    }
+
+    private ExtraQuote calculateExtras(CarVariant variant, long carPriceCents, CalculatePriceDto dto) {
+        boolean newEnergy = variant.getEnergyType() != EnergyType.FUEL
+            && variant.getEnergyType() != EnergyType.HEV;
+        BigDecimal divisor = new BigDecimal("11.3")
+            .multiply(newEnergy ? new BigDecimal("2") : BigDecimal.ONE);
+        long purchaseTax = BigDecimal.valueOf(carPriceCents)
+            .divide(divisor, 0, RoundingMode.HALF_UP).longValueExact();
+
+        String thirdParty = defaultText(dto.getThirdPartyCoverage(), "million_200");
+        String seat = defaultText(dto.getSeatCoverage(), "per_seat_10_thousand");
+        List<String> additional = dto.getAdditionalCoverages() == null ? List.of()
+            : dto.getAdditionalCoverages().stream()
+                .map(value -> defaultText(value, ""))
+                .filter(value -> !value.isEmpty())
+                .distinct().collect(Collectors.toList());
+        try {
+            Set<NewCarInsuranceCalculatorSupport.AdditionalCoverage> additions = additional.stream()
+                .map(value -> NewCarInsuranceCalculatorSupport.AdditionalCoverage.valueOf(
+                    value.toUpperCase(Locale.ROOT)))
+                .collect(Collectors.toCollection(() -> EnumSet.noneOf(
+                    NewCarInsuranceCalculatorSupport.AdditionalCoverage.class)));
+            var insurance = NewCarInsuranceCalculatorSupport.calculate(
+                BigDecimal.valueOf(carPriceCents).movePointLeft(2),
+                newEnergy ? NewCarInsuranceCalculatorSupport.VehicleType.NEW_ENERGY
+                    : NewCarInsuranceCalculatorSupport.VehicleType.FUEL,
+                NewCarInsuranceCalculatorSupport.ThirdPartyCoverage.valueOf(
+                    thirdParty.toUpperCase(Locale.ROOT)),
+                NewCarInsuranceCalculatorSupport.SeatCoverage.valueOf(
+                    seat.toUpperCase(Locale.ROOT)),
+                additions);
+            long insuranceCents = insurance.totalPremium().movePointRight(2).longValueExact();
+            return new ExtraQuote(purchaseTax, insuranceCents,
+                Math.max(0L, defaultLicenseServiceFeeCents), thirdParty, seat, List.copyOf(additional));
+        } catch (IllegalArgumentException | ArithmeticException exception) {
+            throw new ServiceException("Invalid new-car insurance selection");
+        }
+    }
+
+    private CalculatePriceVo buildResponse(CarVariant variant, CarSalePackage salePackage,
+                                            int downPaymentRatio, int loanYears,
+                                            long carPrice, long upfrontAmount,
+                                            long financedPrincipal, long monthlyPayment,
+                                            long totalInterest, long totalLanding,
+                                            ExtraQuote extras) {
+        CalculatePriceVo result = new CalculatePriceVo();
+        result.setVariantName(variant.getName());
+        result.setCarPriceCents(carPrice);
+        result.setPackageId(salePackage == null ? null : salePackage.getId());
+        result.setPackageName(salePackage == null ? null : salePackage.getPackageName());
+        result.setPackageAdjustmentCents(salePackage == null ? 0L : salePackage.getPriceAdjustmentCents());
+        result.setDownPaymentRatio(downPaymentRatio);
+        result.setLoanYears(loanYears);
+        result.setDownPaymentCents(upfrontAmount);
+        result.setFinancedPrincipalCents(financedPrincipal);
+        result.setMonthlyPaymentCents(monthlyPayment);
+        result.setTotalInterestCents(totalInterest);
+        result.setTotalLandingCents(totalLanding);
+        result.setPurchaseTaxCents(extras.purchaseTaxCents());
+        result.setInsuranceCents(extras.insuranceCents());
+        result.setLicenseServiceFeeCents(extras.licenseFeeCents());
+        result.setTaxRuleVersion(TAX_RULE_VERSION);
+        result.setInsuranceRuleVersion(INSURANCE_RULE_VERSION);
+        result.setThirdPartyCoverage(extras.thirdPartyCoverage());
+        result.setSeatCoverage(extras.seatCoverage());
+        result.setAdditionalCoverages(extras.additionalCoverages());
+        return result;
     }
 
     private CarVariant getVariant(Long variantId) {
         CarVariant variant = carVariantMapper.selectById(variantId);
-        if (variant == null) {
-            throw new ServiceException("未找到该配置版本");
-        }
+        if (variant == null) throw new ServiceException("Vehicle variant does not exist");
+        if (variant.getEnergyType() == null) throw new ServiceException("Vehicle energy type is not configured");
         return variant;
-    }
-
-    /**
-     * 计算百分比金额并按分四舍五入。
-     *
-     * <p>不能使用 {@code base * percent / 100} 的整数运算，因为其会直接截断小数，
-     * 在首付金额等涉及资金结算的场景会系统性低估金额。</p>
-     */
-    private long percentOf(long base, int percent) {
-        return BigDecimal.valueOf(base)
-            .multiply(BigDecimal.valueOf(percent).divide(BigDecimal.valueOf(100), 6, RoundingMode.HALF_UP))
-            .setScale(0, RoundingMode.HALF_UP)
-            .longValue();
-    }
-
-    /**
-     * 依据等额本息公式计算每期应还金额。
-     *
-     * <p>年利率为零时退化为贷款本金平均分摊，避免分母为零；调用方已完成贷款参数校验，
-     * 此处仍对非正本金和期限兜底返回零，确保预览场景不会产生非法金额。</p>
-     */
-    private long calculateMonthlyPayment(long loanAmount, int loanYears, double annualRate) {
-        if (loanAmount <= 0 || loanYears <= 0) {
-            return 0L;
-        }
-        double monthlyRate = annualRate / 100.0 / 12.0;
-        int months = loanYears * 12;
-        if (monthlyRate == 0) {
-            return BigDecimal.valueOf(loanAmount)
-                .divide(BigDecimal.valueOf(months), 0, RoundingMode.HALF_UP)
-                .longValue();
-        }
-        double pow = Math.pow(1 + monthlyRate, months);
-        double amount = loanAmount * (monthlyRate * pow) / (pow - 1);
-        return BigDecimal.valueOf(amount).setScale(0, RoundingMode.HALF_UP).longValue();
     }
 
     private CarSalePackage resolvePackage(Long packageId, CarVariant variant) {
@@ -120,35 +158,39 @@ public class PriceCalculateService {
 
     private long resolveEffectivePrice(CarVariant variant, CarSalePackage salePackage) {
         long adjustment = salePackage == null ? 0L : salePackage.getPriceAdjustmentCents();
-        long effectivePrice = variant.getPriceCents() + adjustment;
-        if (effectivePrice < 0) {
-            throw new ServiceException("套餐优惠金额不能使成交车价小于0");
-        }
+        long effectivePrice = Math.addExact(variant.getPriceCents(), adjustment);
+        if (effectivePrice < 0) throw new ServiceException("Package discount cannot make vehicle price negative");
         return effectivePrice;
     }
 
-    private CalculatePriceVo buildResponse(CarVariant variant,
-                                           CarSalePackage salePackage,
-                                           int downPaymentRatio,
-                                           int loanYears,
-                                           long carPrice,
-                                           long downPayment,
-                                           long monthlyPayment,
-                                           long totalInterest,
-                                           long totalPrice) {
-        CalculatePriceVo resp = new CalculatePriceVo();
-        resp.setVariantName(variant.getName());
-        resp.setCarPriceCents(carPrice);
-        resp.setPackageId(salePackage == null ? null : salePackage.getId());
-        resp.setPackageName(salePackage == null ? null : salePackage.getPackageName());
-        resp.setPackageAdjustmentCents(salePackage == null ? 0L : salePackage.getPriceAdjustmentCents());
-        resp.setDownPaymentRatio(downPaymentRatio);
-        resp.setLoanYears(loanYears);
-        resp.setDownPaymentCents(downPayment);
-        resp.setMonthlyPaymentCents(monthlyPayment);
-        resp.setTotalInterestCents(totalInterest);
-        // 当前 App 卡片里的“总价”口径只表示车身价，不叠加税费、保险、上牌费等附加成本。
-        resp.setTotalLandingCents(totalPrice);
-        return resp;
+    private long percentOf(long base, int percent) {
+        return BigDecimal.valueOf(base)
+            .multiply(BigDecimal.valueOf(percent).divide(BigDecimal.valueOf(100), 6, RoundingMode.HALF_UP))
+            .setScale(0, RoundingMode.HALF_UP).longValue();
+    }
+
+    private long calculateMonthlyPayment(long principal, int years, double annualRate) {
+        if (principal <= 0 || years <= 0) return 0L;
+        double monthlyRate = annualRate / 100.0 / 12.0;
+        int months = years * 12;
+        if (monthlyRate == 0) {
+            return BigDecimal.valueOf(principal)
+                .divide(BigDecimal.valueOf(months), 0, RoundingMode.HALF_UP).longValue();
+        }
+        double power = Math.pow(1 + monthlyRate, months);
+        return BigDecimal.valueOf(principal * (monthlyRate * power) / (power - 1))
+            .setScale(0, RoundingMode.HALF_UP).longValue();
+    }
+
+    private String defaultText(String value, String fallback) {
+        return value == null || value.isBlank() ? fallback : value.trim().toLowerCase(Locale.ROOT);
+    }
+
+    private record ExtraQuote(long purchaseTaxCents, long insuranceCents, long licenseFeeCents,
+                              String thirdPartyCoverage, String seatCoverage,
+                              List<String> additionalCoverages) {
+        private long totalCents() {
+            return Math.addExact(Math.addExact(purchaseTaxCents, insuranceCents), licenseFeeCents);
+        }
     }
 }
