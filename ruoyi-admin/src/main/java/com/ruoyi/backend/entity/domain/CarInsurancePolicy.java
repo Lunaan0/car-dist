@@ -25,7 +25,7 @@ public class CarInsurancePolicy extends BaseEntity {
     /** 关联保险产品主键；允许为空以支持手工录入的非目录产品。 */
     private Long productId;
 
-    /** 保险公司出具的保单号。 */
+    /** 系统生成的保单业务号；创建后不可由客户端修改。 */
     private String policyNo;
 
     /** 承保保险公司名称。 */

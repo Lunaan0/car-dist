@@ -98,7 +98,8 @@ public class GlobalExceptionHandler
     {
         String requestURI = request.getRequestURI();
         log.error("请求地址'{}',发生未知异常.", requestURI, e);
-        return AjaxResult.error(e.getMessage());
+        // 不把底层英文异常（如 SQL 约束错误）直接透传给客户端，完整堆栈保留在服务端日志。
+        return AjaxResult.error("系统异常，请稍后重试");
     }
 
     /**
@@ -109,7 +110,7 @@ public class GlobalExceptionHandler
     {
         String requestURI = request.getRequestURI();
         log.error("请求地址'{}',发生系统异常.", requestURI, e);
-        return AjaxResult.error(e.getMessage());
+        return AjaxResult.error("系统异常，请稍后重试");
     }
 
     /**

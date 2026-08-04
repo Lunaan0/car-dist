@@ -4,6 +4,7 @@ export const saveInsuranceProduct = data => request({ url: '/dist-insurance/prod
 export const deleteInsuranceProduct = id => request({ url: `/dist-insurance/product/${id}`, method: 'delete' })
 export const listInsurancePolicies = params => request({ url: '/dist-insurance/policy/list', method: 'get', params })
 export const getInsurancePolicy = id => request({ url: `/dist-insurance/policy/${id}`, method: 'get' })
+export const listInsurancePolicyOrderOptions = () => request({ url: '/dist-insurance/policy-order-options', method: 'get' })
 export const saveInsurancePolicy = data => request({ url: '/dist-insurance/policy', method: 'post', data })
 export const confirmInsurancePayment = id => request({ url: `/dist-insurance/policy/${id}/confirm-payment`, method: 'post' })
 export const getInsuranceDashboard = () => request({ url: '/dist-insurance/dashboard', method: 'get' })

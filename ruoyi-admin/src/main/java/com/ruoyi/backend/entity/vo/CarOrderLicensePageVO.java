@@ -1,5 +1,6 @@
 package com.ruoyi.backend.entity.vo;
 
+import com.fasterxml.jackson.annotation.JsonFormat;
 import lombok.Data;
 
 import java.time.LocalDateTime;
@@ -19,7 +20,13 @@ public class CarOrderLicensePageVO {
     private Long handlerSysUserId;
     private String handlerName;
     private String plateNo;
+    private String ownerHandlingMode;
+    private String ownerSubmittedPlateNo;
+    private String ownerSelectionReviewStatus;
+    @JsonFormat(pattern = "yyyy-MM-dd HH:mm:ss")
     private LocalDateTime expectedFinishTime;
+    @JsonFormat(pattern = "yyyy-MM-dd HH:mm:ss")
     private LocalDateTime completedTime;
+    @JsonFormat(pattern = "yyyy-MM-dd HH:mm:ss")
     private LocalDateTime createTime;
 }

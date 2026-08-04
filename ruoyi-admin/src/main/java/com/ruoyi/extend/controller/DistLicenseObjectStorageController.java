@@ -8,8 +8,10 @@ import com.ruoyi.extend.enums.ObjectStorageAccessPolicy;
 import com.ruoyi.extend.service.ObjectStorageService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
+import jakarta.servlet.http.HttpServletResponse;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.MediaType;
+import org.springframework.http.MediaTypeFactory;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -17,6 +19,11 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.multipart.MultipartFile;
+
+import java.io.IOException;
+import java.io.InputStream;
+import java.nio.file.Files;
+import java.nio.file.Path;
 
 /** 牌证资料使用私有 OSS 存储，读取时按牌证权限生成短时地址。 */
 @RestController
@@ -40,10 +47,40 @@ public class DistLicenseObjectStorageController {
 
     @PreAuthorize("@ss.hasPermi('dist:car-order-license:query')")
     @GetMapping("/presign")
-    @Operation(summary = "获取牌证资料访问地址", description = "只允许读取牌证私有目录对象，返回短时有效预签名地址")
+    @Operation(summary = "获取牌证资料预览地址", description = "校验牌证资料归属后返回短时有效的在线预览地址")
     public Result<String> presign(@RequestParam("licenseId") Long licenseId,
                                   @RequestParam("objectKey") String objectKey) {
         return Result.success(licenseService.getPresignedObjectUrl(licenseId, objectKey));
+    }
+
+    @PreAuthorize("@ss.hasPermi('dist:car-order-license:query')")
+    @GetMapping("/preview")
+    @Operation(summary = "在线查看牌证资料", description = "校验牌证资料归属后由应用服务代理返回文件流，避免对象存储强制下载")
+    public void preview(@RequestParam("licenseId") Long licenseId,
+                        @RequestParam("objectKey") String objectKey,
+                        HttpServletResponse response) throws IOException {
+        Path temporaryFile = licenseService.getObjectPreviewFile(licenseId, objectKey);
+        try {
+            MediaType mediaType = MediaTypeFactory.getMediaType(objectKey).orElse(MediaType.APPLICATION_OCTET_STREAM);
+            response.setContentType(mediaType.toString());
+            response.setHeader("Content-Disposition", "inline");
+            response.setContentLengthLong(Files.size(temporaryFile));
+            try (InputStream inputStream = Files.newInputStream(temporaryFile)) {
+                // 保持在已完成 JWT 和牌证权限校验的当前请求中写出，避免异步二次派发丢失认证上下文。
+                inputStream.transferTo(response.getOutputStream());
+                response.flushBuffer();
+            }
+        } finally {
+            Files.deleteIfExists(temporaryFile);
+        }
+    }
+
+    @PreAuthorize("@ss.hasPermi('dist:car-order-license:query')")
+    @GetMapping("/download")
+    @Operation(summary = "获取牌证资料下载地址", description = "校验牌证资料归属后返回短时有效的附件下载地址，并保留资料原始文件名")
+    public Result<String> download(@RequestParam("licenseId") Long licenseId,
+                                   @RequestParam("objectKey") String objectKey) {
+        return Result.success(licenseService.getPresignedDownloadUrl(licenseId, objectKey));
     }
 
     private String resolveFolder(Long licenseId, String category) {

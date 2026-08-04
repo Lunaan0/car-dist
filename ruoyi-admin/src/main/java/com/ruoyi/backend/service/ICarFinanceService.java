@@ -29,4 +29,7 @@ public interface ICarFinanceService {
      * 仅为指定且当前人员有权访问的金融档案资料生成短时读取地址。
      */
     String getPresignedMaterialUrl(Long financeCaseId, String objectKey);
+
+    /** 按资料记录校验数据权限后，生成携带原文件名的强制下载地址。 */
+    String getPresignedMaterialDownloadUrl(Long materialId);
 }

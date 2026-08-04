@@ -9,6 +9,10 @@ import java.time.LocalDateTime;
 public class CarOrderLicenseMaterialVO {
     private Long id;
     private String materialType;
+    /** 上传来源：STAFF 后台经办人上传，CUSTOMER 客户 App 上传。 */
+    private String materialSource;
+    /** 审核目标：MATERIAL 普通资料明细，OWNER_SELECTION 客户自主选号结果。 */
+    private String reviewTarget;
     private String fileName;
     private String objectKey;
     private String reviewStatus;

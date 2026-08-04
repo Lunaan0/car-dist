@@ -23,10 +23,6 @@ public class InsurancePolicySaveDTO {
 
     @NotBlank
     @Size(max = 100)
-    private String policyNo;
-
-    @NotBlank
-    @Size(max = 100)
     private String insurerName;
 
     @NotBlank

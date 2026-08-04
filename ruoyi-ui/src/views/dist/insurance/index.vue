@@ -45,7 +45,29 @@
       </el-form>
       <span slot="footer"><el-button type="primary" @click="saveProduct">保存</el-button><el-button @click="productOpen=false">取消</el-button></span>
     </el-dialog>
-    <el-dialog :visible.sync="policyOpen" title="保险保单" width="600px"><el-form ref="policyForm" :model="policy" :rules="policyRulesWithDates" label-width="110px"><el-form-item label="订单ID" prop="orderId"><el-input-number v-model="policy.orderId" :min="1"/></el-form-item><el-form-item label="保单号" prop="policyNo"><el-input v-model="policy.policyNo" maxlength="64" show-word-limit/></el-form-item><el-form-item label="保险公司" prop="insurerName"><el-input v-model="policy.insurerName" maxlength="64" show-word-limit/></el-form-item><el-form-item label="产品名称" prop="productName"><el-input v-model="policy.productName" maxlength="64" show-word-limit/></el-form-item><el-form-item label="保险类型" prop="insuranceType"><el-input v-model="policy.insuranceType" maxlength="32" show-word-limit/></el-form-item><el-form-item label="保费(元)" prop="premiumYuan"><el-input-number v-model="policy.premiumYuan" :min="0" :precision="2"/></el-form-item><el-form-item label="佣金(元)" prop="commissionYuan"><el-input-number v-model="policy.commissionYuan" :min="0" :precision="2"/></el-form-item><el-form-item label="状态" prop="status"><el-select v-model="policy.status"><el-option v-for="x in statuses" :key="x.value" :label="x.label" :value="x.value"/></el-select></el-form-item><el-form-item label="生效日期" prop="effectiveDate"><el-date-picker v-model="policy.effectiveDate" type="date" value-format="yyyy-MM-dd"/></el-form-item><el-form-item label="到期日期" prop="expiryDate"><el-date-picker v-model="policy.expiryDate" type="date" value-format="yyyy-MM-dd"/></el-form-item></el-form><span slot="footer"><el-button type="primary" @click="savePolicy">保存</el-button><el-button @click="policyOpen=false">取消</el-button></span></el-dialog>
+    <el-dialog :visible.sync="policyOpen" title="保险保单" width="600px" append-to-body>
+      <el-form ref="policyForm" :model="policy" :rules="policyRulesWithDates" label-width="110px">
+        <el-form-item label="车辆订单号" prop="orderId">
+          <el-input v-if="policy.id" :value="policy.orderNo" disabled/>
+          <el-select v-else v-model="policy.orderId" filterable placeholder="请选择车辆订单号" style="width:100%">
+            <el-option v-for="item in policyOrderOptions" :key="item.orderId" :label="policyOrderOptionLabel(item)" :value="item.orderId"/>
+          </el-select>
+        </el-form-item>
+        <el-form-item label="保单号">
+          <el-input v-if="policy.id" v-model="policy.policyNo" disabled/>
+          <el-input v-else value="保存后由系统自动生成" disabled/>
+        </el-form-item>
+        <el-form-item label="保险公司" prop="insurerName"><el-input v-model="policy.insurerName" maxlength="64" show-word-limit/></el-form-item>
+        <el-form-item label="产品名称" prop="productName"><el-input v-model="policy.productName" maxlength="64" show-word-limit/></el-form-item>
+        <el-form-item label="保险类型" prop="insuranceType"><el-input v-model="policy.insuranceType" maxlength="32" show-word-limit/></el-form-item>
+        <el-form-item label="保费(元)" prop="premiumYuan"><el-input-number v-model="policy.premiumYuan" :min="0" :precision="2"/></el-form-item>
+        <el-form-item label="佣金(元)" prop="commissionYuan"><el-input-number v-model="policy.commissionYuan" :min="0" :precision="2"/></el-form-item>
+        <el-form-item label="状态" prop="status"><el-select v-model="policy.status"><el-option v-for="x in statuses" :key="x.value" :label="x.label" :value="x.value"/></el-select></el-form-item>
+        <el-form-item label="生效日期" prop="effectiveDate"><el-date-picker v-model="policy.effectiveDate" type="date" value-format="yyyy-MM-dd"/></el-form-item>
+        <el-form-item label="到期日期" prop="expiryDate"><el-date-picker v-model="policy.expiryDate" type="date" value-format="yyyy-MM-dd"/></el-form-item>
+      </el-form>
+      <span slot="footer"><el-button type="primary" @click="savePolicy">保存</el-button><el-button @click="policyOpen=false">取消</el-button></span>
+    </el-dialog>
     <el-dialog :visible.sync="coverageItemOpen" title="保障项目" width="560px">
       <el-form ref="coverageItemForm" :model="coverageItem" :rules="coverageItemRules" label-width="110px">
         <el-form-item label="项目编码" prop="itemCode"><el-input v-model="coverageItem.itemCode"/></el-form-item>
@@ -59,7 +81,86 @@
       </el-form>
       <span slot="footer"><el-button type="primary" @click="saveCoverageItem">保存</el-button><el-button @click="coverageItemOpen=false">取消</el-button></span>
     </el-dialog>
-    <el-drawer :visible.sync="detailOpen" :with-header="false" size="620px"><div class="drawer" v-if="current"><h3>{{ current.policyNo }}</h3><h4>资料归档</h4><el-form inline size="small"><el-input v-model="material.materialType" placeholder="资料类型"/><el-upload action="" :http-request="uploadMaterialFile" :show-file-list="false" accept=".pdf,.jpg,.jpeg,.png,.doc,.docx"><el-button size="small">上传文件</el-button></el-upload><el-input v-model="material.fileName" placeholder="文件名称" readonly/><el-button type="primary" :disabled="!material.objectKey" @click="saveMaterial">归档</el-button></el-form><el-table :data="current.materials" size="small" border><el-table-column prop="materialType" label="资料类型"/><el-table-column prop="fileName" label="文件名称"/><el-table-column prop="objectKey" label="对象存储键"/></el-table><h4>续保跟进</h4><el-form inline size="small"><el-select v-model="followup.followupStatus" placeholder="跟进状态"><el-option v-for="x in followupStatuses" :key="x.value" :label="x.label" :value="x.value"/></el-select><el-input v-model="followup.followupContent" placeholder="跟进内容"/><el-button type="primary" @click="saveFollowup">保存</el-button></el-form><el-table :data="current.followups" size="small" border><el-table-column prop="followupDate" label="跟进日期"/><el-table-column prop="followupStatus" label="跟进状态"/><el-table-column prop="followupContent" label="跟进内容"/></el-table><h4>出险记录</h4><el-form inline size="small"><el-input v-model="claim.claimNo" placeholder="理赔编号"/><el-date-picker v-model="claim.accidentDate" type="date" value-format="yyyy-MM-dd" placeholder="出险日期"/><el-input v-model="claim.description" placeholder="出险说明"/><el-button type="primary" @click="saveClaim">保存</el-button></el-form><el-table :data="current.claims" size="small" border><el-table-column prop="claimNo" label="理赔编号"/><el-table-column prop="accidentDate" label="出险日期"/><el-table-column prop="status" label="处理状态"/></el-table></div></el-drawer>
+    <el-drawer :visible.sync="detailOpen" :with-header="false" custom-class="policy-ledger-drawer" size="min(860px, 92vw)">
+      <div v-if="current" class="ledger">
+        <header class="ledger-header">
+          <div class="ledger-header__main">
+            <div class="ledger-eyebrow">保单台账</div>
+            <div class="ledger-title-row">
+              <h3>{{ current.policyNo || '未填写保单号' }}</h3>
+              <el-tag size="small" :type="policyStatusType(current.status)">{{ policyStatusLabel(current.status) }}</el-tag>
+            </div>
+            <div class="ledger-meta">
+              <span><i class="el-icon-user"/>{{ current.customerName || '未关联客户' }}</span>
+              <span><i class="el-icon-office-building"/>{{ current.insurerName || '未填写保险公司' }}</span>
+              <span><i class="el-icon-tickets"/>{{ current.productName || '未填写保险产品' }}</span>
+            </div>
+          </div>
+          <el-button class="ledger-close" type="text" icon="el-icon-close" title="关闭" @click="detailOpen = false"/>
+        </header>
+
+        <main class="ledger-body">
+          <section class="ledger-section">
+            <div class="section-heading">
+              <div><h4>资料归档</h4><p>集中保存保单、发票及相关证明材料</p></div>
+              <span class="section-count">{{ (current.materials || []).length }} 份</span>
+            </div>
+            <div class="entry-grid entry-grid--material">
+              <el-input v-model="material.materialType" size="small" placeholder="资料类型，如保单原件" clearable/>
+              <el-input v-model="material.fileName" size="small" placeholder="请先上传文件" readonly>
+                <i slot="prefix" class="el-input__icon el-icon-document"/>
+              </el-input>
+              <el-upload action="" :http-request="uploadMaterialFile" :show-file-list="false" accept=".pdf,.jpg,.jpeg,.png,.doc,.docx">
+                <el-button size="small" icon="el-icon-upload2">选择文件</el-button>
+              </el-upload>
+              <el-button type="primary" size="small" :disabled="!material.objectKey" @click="saveMaterial">确认归档</el-button>
+            </div>
+            <el-table :data="current.materials || []" size="small" class="ledger-table" empty-text="暂无归档资料">
+              <el-table-column prop="materialType" label="资料类型" width="150" show-overflow-tooltip/>
+              <el-table-column prop="fileName" label="文件名称" min-width="220" show-overflow-tooltip/>
+              <el-table-column prop="objectKey" label="存储位置" min-width="200" show-overflow-tooltip/>
+            </el-table>
+          </section>
+
+          <section class="ledger-section">
+            <div class="section-heading">
+              <div><h4>续保跟进</h4><p>记录客户触达、报价及续保结果</p></div>
+              <span class="section-count">{{ (current.followups || []).length }} 条</span>
+            </div>
+            <div class="entry-grid entry-grid--followup">
+              <el-select v-model="followup.followupStatus" size="small" placeholder="跟进状态">
+                <el-option v-for="x in followupStatuses" :key="x.value" :label="x.label" :value="x.value"/>
+              </el-select>
+              <el-input v-model="followup.followupContent" size="small" placeholder="填写本次沟通内容" clearable @keyup.enter.native="saveFollowup"/>
+              <el-button type="primary" size="small" @click="saveFollowup">保存跟进</el-button>
+            </div>
+            <el-table :data="current.followups || []" size="small" class="ledger-table" empty-text="暂无续保跟进记录">
+              <el-table-column prop="followupDate" label="跟进日期" width="130"/>
+              <el-table-column label="跟进状态" width="110"><template slot-scope="scope"><el-tag size="mini" effect="plain">{{ followupStatusLabel(scope.row.followupStatus) }}</el-tag></template></el-table-column>
+              <el-table-column prop="followupContent" label="跟进内容" min-width="300" show-overflow-tooltip/>
+            </el-table>
+          </section>
+
+          <section class="ledger-section">
+            <div class="section-heading">
+              <div><h4>出险记录</h4><p>登记事故信息并持续跟踪理赔进度</p></div>
+              <span class="section-count">{{ (current.claims || []).length }} 条</span>
+            </div>
+            <div class="entry-grid entry-grid--claim">
+              <el-input v-model="claim.claimNo" size="small" placeholder="理赔编号" clearable/>
+              <el-date-picker v-model="claim.accidentDate" size="small" type="date" value-format="yyyy-MM-dd" placeholder="出险日期"/>
+              <el-input v-model="claim.description" size="small" placeholder="简要说明出险情况" clearable/>
+              <el-button type="primary" size="small" @click="saveClaim">登记出险</el-button>
+            </div>
+            <el-table :data="current.claims || []" size="small" class="ledger-table" empty-text="暂无出险记录">
+              <el-table-column prop="claimNo" label="理赔编号" min-width="180" show-overflow-tooltip/>
+              <el-table-column prop="accidentDate" label="出险日期" width="130"/>
+              <el-table-column prop="status" label="处理状态" width="120"/>
+            </el-table>
+          </section>
+        </main>
+      </div>
+    </el-drawer>
   </div>
 </template>
 <script>/*
@@ -81,6 +182,7 @@ import {
   listInsuranceClaims,
   listInsuranceCoverageItems,
   listInsurancePolicies,
+  listInsurancePolicyOrderOptions,
   listInsuranceProducts,
   listInsuranceRenewalTasks,
   saveInsuranceCoverageItem,
@@ -97,7 +199,7 @@ const emptyCoverageItem = () => ({ id: null, itemCode: '', itemName: '', insuran
 export default {
   data () {
     return {
-      tab: 'policies', loading: false, products: [], policies: [], coverageItems: [], enabledCoverageItems: [], renewalTasks: [], claims: [], dashboard: {}, total: 0,
+      tab: 'policies', loading: false, products: [], policies: [], policyOrderOptions: [], coverageItems: [], enabledCoverageItems: [], renewalTasks: [], claims: [], dashboard: {}, total: 0,
       productOpen: false, policyOpen: false, detailOpen: false, coverageItemOpen: false, current: null, productCoverageRows: [],
       product: emptyProduct(), policy: emptyPolicy(), coverageItem: emptyCoverageItem(),
       material: { materialType: '', fileName: '', objectKey: '' },
@@ -118,11 +220,10 @@ export default {
         commissionRate: amountRule('佣金比例', { min: 0, max: 1, allowZero: true }),
         status: requiredSelect('状态')
       },
-      // 保单表单校验：orderId 必选；保单号/保险公司/产品/类型必填；保费金额≥0；佣金金额≥0；status 必选
+      // 保单表单校验：车辆订单必选；保单号由服务端生成；保险公司/产品/类型必填；保费金额≥0；佣金金额≥0；status 必选
       // effectiveDate/expiryDate 在 computed 中以 policyRulesComputed 提供日期范围校验
       policyRules: {
         orderId: requiredSelect('订单'),
-        policyNo: [...requiredString('保单号', 64)],
         insurerName: [...requiredString('保险公司', 64)],
         productName: [...requiredString('产品名称', 64)],
         insuranceType: [...requiredString('保险类型', 32)],
@@ -253,14 +354,38 @@ export default {
     formatYuan (value) {
       return (Number(value || 0) / 100).toFixed(2)
     },
+    policyStatusLabel (value) {
+      const status = this.statuses.find(item => item.value === value)
+      return status ? status.label : (value || '未知状态')
+    },
+    policyStatusType (value) {
+      return { effective: 'success', expired: 'warning', cancelled: 'info' }[value] || ''
+    },
+    followupStatusLabel (value) {
+      const status = this.followupStatuses.find(item => item.value === value)
+      return status ? status.label : (value || '-')
+    },
     openPolicy (row) {
-      this.policy = row ? Object.assign({}, row, { premiumYuan: row.premiumCents / 100, commissionYuan: row.commissionCents / 100 }) : emptyPolicy()
-      this.policyOpen = true
+      if (row) {
+        this.policy = Object.assign({}, row, { premiumYuan: row.premiumCents / 100, commissionYuan: row.commissionCents / 100 })
+        this.policyOpen = true
+        return
+      }
+      this.policy = emptyPolicy()
+      listInsurancePolicyOrderOptions().then(response => {
+        this.policyOrderOptions = response.data || []
+        this.policyOpen = true
+        this.$nextTick(() => this.$refs.policyForm && this.$refs.policyForm.clearValidate())
+      })
+    },
+    policyOrderOptionLabel (item) {
+      return [item.orderNo, item.customerName, item.variantName].filter(Boolean).join(' · ')
     },
     savePolicy () {
       this.$refs.policyForm.validate(valid => {
         if (!valid) return
         const payload = Object.assign({}, this.policy, { premiumCents: Math.round(this.policy.premiumYuan * 100), commissionCents: Math.round(this.policy.commissionYuan * 100) })
+        delete payload.policyNo
         delete payload.premiumYuan
         delete payload.commissionYuan
         saveInsurancePolicy(payload).then(() => { this.policyOpen = false; this.loadPolicies() })
@@ -316,4 +441,8 @@ export default {
   }
 }
 </script>
-<style scoped>.header{display:flex;justify-content:space-between;align-items:center;margin-bottom:16px}.toolbar{margin-bottom:12px}.dashboard-cards{margin:0 0 16px}.metric{min-height:84px;padding:14px;border:1px solid #dfe4ed;background:#fff;color:#606266}.metric strong{display:block;margin-top:8px;font-size:22px;color:#303133}.metric.warning strong{color:#e6a23c}.metric.success strong{color:#67c23a}</style>
+<style scoped>
+.header{display:flex;justify-content:space-between;align-items:center;margin-bottom:16px}.toolbar{margin-bottom:12px}.dashboard-cards{margin:0 0 16px}.metric{min-height:84px;padding:14px;border:1px solid #dfe4ed;background:#fff;color:#606266}.metric strong{display:block;margin-top:8px;font-size:22px;color:#303133}.metric.warning strong{color:#e6a23c}.metric.success strong{color:#67c23a}
+.ledger{min-height:100vh;background:#f7f8fa;color:#303133}.ledger-header{position:sticky;top:0;z-index:2;display:flex;justify-content:space-between;align-items:flex-start;padding:22px 28px 20px;border-bottom:1px solid #e4e7ed;background:#fff}.ledger-header__main{min-width:0}.ledger-eyebrow{margin-bottom:6px;color:#909399;font-size:12px}.ledger-title-row{display:flex;align-items:center;gap:10px}.ledger-title-row h3{overflow:hidden;margin:0;color:#1f2329;font-size:21px;font-weight:600;line-height:30px;text-overflow:ellipsis;white-space:nowrap}.ledger-meta{display:flex;flex-wrap:wrap;gap:8px 22px;margin-top:12px;color:#606266;font-size:13px}.ledger-meta span{display:flex;align-items:center;min-width:0}.ledger-meta i{margin-right:6px;color:#909399}.ledger-close{flex:0 0 36px;margin:-4px -8px 0 16px;padding:8px;color:#606266;font-size:18px}.ledger-body{padding:0 28px 32px}.ledger-section{padding:25px 0 28px;border-bottom:1px solid #e4e7ed}.ledger-section:last-child{border-bottom:0}.section-heading{display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:16px}.section-heading h4{margin:0;color:#303133;font-size:16px;font-weight:600;line-height:22px}.section-heading p{margin:4px 0 0;color:#909399;font-size:12px;line-height:18px}.section-count{flex:none;margin-left:16px;padding:3px 9px;border:1px solid #dcdfe6;border-radius:4px;background:#fff;color:#606266;font-size:12px;line-height:18px}.entry-grid{display:grid;gap:10px;margin-bottom:16px;padding:14px;border:1px solid #e4e7ed;border-radius:4px;background:#fff}.entry-grid--material{grid-template-columns:160px minmax(180px,1fr) auto auto}.entry-grid--followup{grid-template-columns:150px minmax(260px,1fr) auto}.entry-grid--claim{grid-template-columns:150px 150px minmax(220px,1fr) auto}.entry-grid .el-select,.entry-grid .el-date-editor{width:100%}.ledger-table{width:100%;border:1px solid #ebeef5;border-bottom:0}.ledger-table::before{display:none}
+@media (max-width: 768px){.ledger-header{padding:18px 16px}.ledger-title-row{align-items:flex-start;flex-direction:column;gap:6px}.ledger-meta{gap:7px 14px}.ledger-body{padding:0 16px 24px}.entry-grid--material,.entry-grid--followup,.entry-grid--claim{grid-template-columns:1fr}.entry-grid .el-button,.entry-grid .el-upload,.entry-grid .el-upload .el-button{width:100%}.section-heading p{max-width:240px}}
+</style>

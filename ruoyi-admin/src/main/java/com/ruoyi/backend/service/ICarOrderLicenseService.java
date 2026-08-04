@@ -7,10 +7,13 @@ import com.ruoyi.backend.entity.dto.CarOrderLicenseMaterialSaveDTO;
 import com.ruoyi.backend.entity.dto.CarOrderLicensePageDTO;
 import com.ruoyi.backend.entity.dto.CarOrderLicenseProgressDTO;
 import com.ruoyi.backend.entity.dto.CarOrderLicenseSelectionDTO;
+import com.ruoyi.backend.entity.dto.OwnerLicenseSelectionReviewDTO;
 import com.ruoyi.backend.entity.vo.CarOrderLicenseDetailVO;
 import com.ruoyi.backend.entity.vo.CarOrderLicenseMaterialVO;
 import com.ruoyi.backend.entity.vo.CarOrderLicensePageVO;
 import com.ruoyi.backend.entity.vo.CarOrderLicenseStatisticsVO;
+
+import java.nio.file.Path;
 
 /** 后台牌证办理服务。 */
 public interface ICarOrderLicenseService {
@@ -21,8 +24,11 @@ public interface ICarOrderLicenseService {
     void reviewMaterial(CarOrderLicenseMaterialReviewDTO dto);
     java.util.List<CarOrderLicenseMaterialVO> listMaterials(Long licenseId);
     String getPresignedObjectUrl(Long licenseId, String objectKey);
+    String getPresignedDownloadUrl(Long licenseId, String objectKey);
+    Path getObjectPreviewFile(Long licenseId, String objectKey);
     void updateProgress(CarOrderLicenseProgressDTO dto);
     void saveSelection(CarOrderLicenseSelectionDTO dto);
+    void reviewOwnerSelection(OwnerLicenseSelectionReviewDTO dto);
     void archive(CarOrderLicenseArchiveDTO dto);
     void complete(Long id);
     CarOrderLicenseStatisticsVO statistics();

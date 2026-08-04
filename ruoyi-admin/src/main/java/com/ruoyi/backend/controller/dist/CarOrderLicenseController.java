@@ -7,6 +7,7 @@ import com.ruoyi.backend.entity.dto.CarOrderLicenseMaterialSaveDTO;
 import com.ruoyi.backend.entity.dto.CarOrderLicensePageDTO;
 import com.ruoyi.backend.entity.dto.CarOrderLicenseProgressDTO;
 import com.ruoyi.backend.entity.dto.CarOrderLicenseSelectionDTO;
+import com.ruoyi.backend.entity.dto.OwnerLicenseSelectionReviewDTO;
 import com.ruoyi.backend.entity.vo.CarOrderLicenseDetailVO;
 import com.ruoyi.backend.entity.vo.CarOrderLicenseMaterialVO;
 import com.ruoyi.backend.entity.vo.CarOrderLicensePageVO;
@@ -89,6 +90,14 @@ public class CarOrderLicenseController {
     @PutMapping("/selection")
     public Result<Void> saveSelection(@Valid @RequestBody CarOrderLicenseSelectionDTO dto) {
         licenseService.saveSelection(dto);
+        return Result.success();
+    }
+
+    @PreAuthorize("@ss.hasPermi('dist:car-order-license:edit')")
+    @Log(title = "车主选号结果审核", businessType = BusinessType.UPDATE)
+    @PutMapping("/owner-selection-review")
+    public Result<Void> reviewOwnerSelection(@Valid @RequestBody OwnerLicenseSelectionReviewDTO dto) {
+        licenseService.reviewOwnerSelection(dto);
         return Result.success();
     }
 

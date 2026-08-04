@@ -9,7 +9,11 @@
         license.vehicle_id, license.vin, license.license_status, license.material_status,
         license.material_remark, license.handler_sys_user_id,
         handler.nick_name AS handler_name, license.expected_finish_time, license.completed_time,
-        license.acceptance_no, license.acceptance_voucher_object_key, license.selection_mode,
+        license.acceptance_no, license.acceptance_voucher_object_key,
+        license.owner_handling_mode, license.registration_city, license.owner_submitted_plate_no,
+        license.owner_selection_voucher_object_key, license.owner_selection_submitted_time,
+        license.owner_selection_review_status, license.owner_selection_review_remark,
+        license.owner_selection_reviewed_time, license.selection_mode,
         license.selection_time, license.plate_no, license.driving_license_no,
         license.driving_license_object_key, license.registration_archive_object_key, license.archive_time,
         license.create_time
@@ -52,6 +56,7 @@
             <if test="keyword != null and keyword != ''">
                 AND (license.vin LIKE CONCAT('%', #{keyword}, '%')
                     OR license.plate_no LIKE CONCAT('%', #{keyword}, '%')
+                    OR license.owner_submitted_plate_no LIKE CONCAT('%', #{keyword}, '%')
                     OR customer.real_name LIKE CONCAT('%', #{keyword}, '%')
                     OR customer.phone LIKE CONCAT('%', #{keyword}, '%'))
             </if>

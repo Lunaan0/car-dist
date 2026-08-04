@@ -39,6 +39,7 @@ import com.ruoyi.backend.service.ICarFinanceService;
 import com.ruoyi.backend.service.BusinessOutboxService;
 import com.ruoyi.backend.service.DepartmentTaskScopePolicy;
 import com.ruoyi.backend.service.OrderDepartmentTaskService;
+import com.ruoyi.backend.service.OwnerLoanApplicationService;
 import com.ruoyi.backend.service.finance.BankLoanProvider;
 import com.ruoyi.common.exception.ServiceException;
 import com.ruoyi.common.utils.PageUtils;
@@ -56,6 +57,7 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -101,10 +103,18 @@ public class CarFinanceServiceImpl implements ICarFinanceService {
             .eq(StringUtils.hasText(query.getStatus()), CarFinanceCase::getStatus, query.getStatus())
             .like(StringUtils.hasText(query.getInstitutionName()), CarFinanceCase::getInstitutionName, query.getInstitutionName());
         applyFinanceScope(wrapper);
-        if (StringUtils.hasText(query.getOrderNo())) {
+        if (StringUtils.hasText(query.getOrderNo()) || StringUtils.hasText(query.getPaymentType())) {
+            PaymentType paymentType = null;
+            if (StringUtils.hasText(query.getPaymentType())) {
+                paymentType = PaymentType.fromValue(query.getPaymentType().trim());
+                if (paymentType == null) {
+                    throw new ServiceException("付款方式仅支持 loan 或 full");
+                }
+            }
             List<Long> orderIds = orderMapper.selectList(new LambdaQueryWrapper<CarOrder>()
                     .select(CarOrder::getId)
-                    .like(CarOrder::getOrderNo, query.getOrderNo().trim()))
+                    .like(StringUtils.hasText(query.getOrderNo()), CarOrder::getOrderNo, query.getOrderNo())
+                    .eq(paymentType != null, CarOrder::getPaymentType, paymentType))
                 .stream().map(CarOrder::getId).collect(Collectors.toList());
             if (orderIds.isEmpty()) return new Page<>(pageNum, pageSize, 0);
             wrapper.in(CarFinanceCase::getOrderId, orderIds);
@@ -188,6 +198,9 @@ public class CarFinanceServiceImpl implements ICarFinanceService {
             .eq(CarFinanceCase::getOrderId, order.getId()).last("limit 1"));
         boolean created = financeCase == null;
         if (!created) {
+            // 补件和方案修改必须与提交审批共用父记录行锁。取得锁后重新读取，避免使用等待锁期间已经过期的状态快照。
+            financeCaseMapper.lockById(financeCase.getId());
+            financeCase = requireCase(financeCase.getId());
             financeCase = claimCaseIfNeeded(financeCase);
         }
         String previousStatus = created ? null : financeCase.getStatus();
@@ -245,6 +258,7 @@ public class CarFinanceServiceImpl implements ICarFinanceService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void transition(FinanceCaseTransitionDTO transitionDTO) {
+        financeCaseMapper.lockById(transitionDTO.getFinanceCaseId());
         CarFinanceCase financeCase = claimCaseIfNeeded(requireAccessibleCase(transitionDTO.getFinanceCaseId()));
         assertPurchaseWorkflowReady(requireFinanceOrder(financeCase.getOrderId()));
         String target = transitionDTO.getTargetStatus().trim().toLowerCase();
@@ -256,6 +270,9 @@ public class CarFinanceServiceImpl implements ICarFinanceService {
         }
         if (APPROVAL_IN_PROGRESS.equals(target)) {
             assertMaterialsApproved(financeCase.getId());
+        }
+        if (APPROVED.equals(target)) {
+            assertBankApproval(financeCase, transitionDTO.getRemark());
         }
         if (FUNDING_IN_PROGRESS.equals(target) && transitionDTO.getExpectedFundingDate() == null) {
             throw new ServiceException("进入放款处理中时必须填写预计放款日");
@@ -412,7 +429,14 @@ public class CarFinanceServiceImpl implements ICarFinanceService {
     public void reviewMaterial(FinanceMaterialReviewDTO reviewDTO) {
         CarFinanceMaterial material = financeMaterialMapper.selectById(reviewDTO.getMaterialId());
         if (material == null) throw new ServiceException("金融资料不存在");
-        claimCaseIfNeeded(requireAccessibleCase(material.getFinanceCaseId()));
+        financeCaseMapper.lockById(material.getFinanceCaseId());
+        // 等待父记录锁期间资料或档案状态可能已经变化，必须在锁内重新读取并校验。
+        material = financeMaterialMapper.selectById(reviewDTO.getMaterialId());
+        if (material == null) throw new ServiceException("金融资料不存在");
+        CarFinanceCase financeCase = claimCaseIfNeeded(requireAccessibleCase(material.getFinanceCaseId()));
+        if (!Arrays.asList(DRAFT, MATERIAL_REVIEW, REJECTED).contains(financeCase.getStatus())) {
+            throw new ServiceException("金融档案已进入审批或后续阶段，不能继续修改资料核验结果");
+        }
         if (!"pending".equals(material.getReviewStatus())) {
             throw new ServiceException("资料已完成核验，不能直接改判；请上传新的补充资料");
         }
@@ -530,6 +554,7 @@ public class CarFinanceServiceImpl implements ICarFinanceService {
         CarOrder order = orderMapper.selectById(financeCase.getOrderId());
         if (order != null) {
             vo.setOrderNo(order.getOrderNo());
+            vo.setPaymentType(order.getPaymentType() == null ? null : order.getPaymentType().getValue());
             DistUser customer = order.getCustomerUserId() == null ? null : distUserMapper.selectById(order.getCustomerUserId());
             vo.setCustomerName(customer == null ? null : (StringUtils.hasText(customer.getRealName()) ? customer.getRealName() : customer.getUsername()));
             CarOrderInfo info = orderInfoMapper.selectById(order.getId());
@@ -578,6 +603,23 @@ public class CarFinanceServiceImpl implements ICarFinanceService {
             .filter(provider -> provider.supports(institutionName))
             .findFirst()
             .orElseThrow(() -> new ServiceException("当前贷款机构尚未配置银行接口或人工通道"));
+    }
+
+    private void assertBankApproval(CarFinanceCase financeCase, String remark) {
+        BankLoanProvider provider = bankLoanProviders.stream()
+            .filter(item -> item.providerCode().equals(financeCase.getBankProviderCode()))
+            .findFirst()
+            .orElse(null);
+        // 兼容接入渠道字段前已经提交的历史档案：只能按人工审批处理，并强制保留可追溯的审批依据。
+        if (provider == null || provider.allowsManualApproval()) {
+            if (!StringUtils.hasText(remark)) {
+                throw new ServiceException("人工确认审批通过时必须填写银行审批依据或回执编号");
+            }
+            return;
+        }
+        if (!provider.isApprovalGranted(financeCase.getBankProviderStatus())) {
+            throw new ServiceException("银行渠道尚未返回审批通过结果，不能将金融档案标记为审批通过");
+        }
     }
 
     private CarFinanceCase requireCase(Long id) { CarFinanceCase result = financeCaseMapper.selectById(id); if (result == null) throw new ServiceException("金融档案不存在"); return result; }
@@ -693,8 +735,35 @@ public class CarFinanceServiceImpl implements ICarFinanceService {
     private void assertMaterialsApproved(Long financeCaseId) {
         List<CarFinanceMaterial> materials = financeMaterialMapper.selectList(new LambdaQueryWrapper<CarFinanceMaterial>().eq(CarFinanceMaterial::getFinanceCaseId, financeCaseId));
         if (materials.isEmpty()) throw new ServiceException("尚未上传按揭资料，不能提交审批");
-        if (materials.stream().anyMatch(item -> !"approved".equals(item.getReviewStatus()))) {
-            throw new ServiceException("所有按揭资料均核验通过后才能提交审批");
+        // 同一类型允许驳回后补传。ID 最大的记录代表当前版本，旧的驳回件仅保留审计痕迹，不再阻塞新版本提交。
+        Map<String, CarFinanceMaterial> currentMaterials = materials.stream()
+            .filter(item -> StringUtils.hasText(item.getMaterialType()))
+            .collect(Collectors.toMap(CarFinanceMaterial::getMaterialType, item -> item,
+                (left, right) -> Comparator.nullsFirst(Long::compareTo).compare(left.getId(), right.getId()) >= 0
+                    ? left : right));
+        List<String> missingTypes = OwnerLoanApplicationService.LOAN_REQUIRED_TYPES.stream()
+            .filter(type -> !currentMaterials.containsKey(type))
+            .collect(Collectors.toList());
+        if (!missingTypes.isEmpty()) {
+            throw new ServiceException("缺少必交贷款资料，不能提交审批: " + String.join(",", missingTypes));
+        }
+        List<String> pendingTypes = OwnerLoanApplicationService.LOAN_REQUIRED_TYPES.stream()
+            .filter(type -> "pending".equals(currentMaterials.get(type).getReviewStatus()))
+            .collect(Collectors.toList());
+        if (!pendingTypes.isEmpty()) {
+            throw new ServiceException("以下必交贷款资料尚待核验：" + String.join("、", pendingTypes));
+        }
+        List<String> rejectedTypes = OwnerLoanApplicationService.LOAN_REQUIRED_TYPES.stream()
+            .filter(type -> "rejected".equals(currentMaterials.get(type).getReviewStatus()))
+            .collect(Collectors.toList());
+        if (!rejectedTypes.isEmpty()) {
+            throw new ServiceException("以下必交贷款资料已驳回，请补件后重新核验：" + String.join("、", rejectedTypes));
+        }
+        List<String> abnormalTypes = OwnerLoanApplicationService.LOAN_REQUIRED_TYPES.stream()
+            .filter(type -> !"approved".equals(currentMaterials.get(type).getReviewStatus()))
+            .collect(Collectors.toList());
+        if (!abnormalTypes.isEmpty()) {
+            throw new ServiceException("以下必交贷款资料核验状态异常：" + String.join("、", abnormalTypes));
         }
     }
     /**
@@ -710,8 +779,23 @@ public class CarFinanceServiceImpl implements ICarFinanceService {
     }
     private void assertFinanceMaterialObjectKey(Long orderId, String objectKey) {
         String normalized = trimToNull(objectKey);
-        String expectedPrefix = "finance/material/order-" + orderId + "/";
-        if (normalized == null || !normalized.startsWith(expectedPrefix)) {
+        String adminUploadPrefix = "finance/material/order-" + orderId + "/";
+        if (normalized != null && normalized.startsWith(adminUploadPrefix)) {
+            return;
+        }
+
+        /*
+         * 金融后台和车主 App 都会把资料登记到同一金融档案：后台目录只按订单划分，
+         * 车主目录还包含购车人 ID。这里不能仅按后台目录判断，否则车主已合法上传的
+         * 资料在金融人员查看时会被误判为跨订单；同时必须从订单反查真实购车人，避免
+         * 仅伪造相同订单号的 owner 目录绕过资料归属校验。
+         */
+        CarOrder order = orderMapper.selectById(orderId);
+        Long ownerUserId = order == null ? null
+            : order.getCustomerUserId() != null ? order.getCustomerUserId() : order.getUserId();
+        String ownerUploadPrefix = ownerUserId == null ? null
+            : "finance/material/owner-" + ownerUserId + "/order-" + orderId + "/";
+        if (ownerUploadPrefix == null || normalized == null || !normalized.startsWith(ownerUploadPrefix)) {
             throw new ServiceException("金融资料不属于当前订单，请通过该订单的金融资料入口重新上传");
         }
     }
@@ -735,7 +819,20 @@ public class CarFinanceServiceImpl implements ICarFinanceService {
         if (!registered) {
             throw new ServiceException("金融资料未登记到金融档案，禁止生成访问地址");
         }
-        return objectStorageService.createPresignedGetUrl(objectStorageProperties.getPrivateBucket(), normalized);
+        return objectStorageService.createPresignedPreviewUrl(objectStorageProperties.getPrivateBucket(), normalized);
+    }
+
+    @Override
+    public String getPresignedMaterialDownloadUrl(Long materialId) {
+        CarFinanceMaterial material = financeMaterialMapper.selectById(materialId);
+        if (material == null) {
+            throw new ServiceException("金融资料不存在");
+        }
+        CarFinanceCase financeCase = requireAccessibleCase(material.getFinanceCaseId());
+        String objectKey = trimToNull(material.getObjectKey());
+        assertFinanceMaterialObjectKey(financeCase.getOrderId(), objectKey);
+        return objectStorageService.createPresignedDownloadUrl(
+            objectStorageProperties.getPrivateBucket(), objectKey, material.getFileName());
     }
     private long safeLong(Long value) { return value == null ? 0L : value; }
 }

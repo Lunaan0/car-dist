@@ -10,6 +10,7 @@ import com.ruoyi.extend.entity.vo.ObjectStorageUploadVo;
 import com.ruoyi.extend.service.ObjectStorageService;
 import jakarta.annotation.PreDestroy;
 import org.apache.commons.io.FilenameUtils;
+import org.springframework.http.ContentDisposition;
 import org.springframework.http.MediaType;
 import org.springframework.stereotype.Service;
 import org.springframework.web.multipart.MultipartFile;
@@ -47,6 +48,7 @@ import java.net.URI;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.LocalDate;
 import java.time.format.DateTimeFormatter;
@@ -129,6 +131,59 @@ public class S3ObjectStorageServiceImpl implements ObjectStorageService {
 
     @Override
     public String createPresignedGetUrl(String bucket, String objectKey) {
+        return createPresignedGetUrl(bucket, objectKey, null, null);
+    }
+
+    @Override
+    public String createPresignedPreviewUrl(String bucket, String objectKey) {
+        return createPresignedGetUrl(bucket, objectKey, "inline", resolvePreviewContentType(objectKey));
+    }
+
+    @Override
+    public String createPresignedDownloadUrl(String bucket, String objectKey, String fileName) {
+        String safeFileName = FilenameUtils.getName(StringUtils.isBlank(fileName) ? objectKey : fileName);
+        if (StringUtils.isBlank(safeFileName)) {
+            safeFileName = "download";
+        }
+        String disposition = ContentDisposition.attachment()
+                .filename(safeFileName, StandardCharsets.UTF_8)
+                .build()
+                .toString();
+        return createPresignedGetUrl(bucket, objectKey, disposition, null);
+    }
+
+    @Override
+    public Path downloadPrivateObjectToTemporaryFile(String bucket, String objectKey) {
+        ensureServiceEnabled();
+        String resolvedBucket = resolveRequestedBucket(bucket);
+        String normalizedObjectKey = normalizeObjectKey(objectKey);
+        ensureObjectKeyNotBlank(normalizedObjectKey);
+        ensureBucketExistsIfNecessary(resolvedBucket);
+        return downloadObjectToTemporaryFile(resolvedBucket, normalizedObjectKey);
+    }
+
+    @Override
+    public boolean exists(String bucket, String objectKey) {
+        ensureServiceEnabled();
+        String resolvedBucket = resolveRequestedBucket(bucket);
+        String normalizedObjectKey = normalizeObjectKey(objectKey);
+        ensureObjectKeyNotBlank(normalizedObjectKey);
+        ensureBucketExistsIfNecessary(resolvedBucket);
+        try {
+            getS3Client().headObject(HeadObjectRequest.builder().bucket(resolvedBucket).key(normalizedObjectKey).build());
+            return true;
+        } catch (S3Exception exception) {
+            if (exception.statusCode() == 404) {
+                return false;
+            }
+            throw storageException("检查对象是否存在失败", exception);
+        } catch (SdkException exception) {
+            throw storageException("检查对象是否存在失败", exception);
+        }
+    }
+
+    private String createPresignedGetUrl(String bucket, String objectKey, String responseContentDisposition,
+                                         String responseContentType) {
         ensureServiceEnabled();
         String resolvedBucket = resolveRequestedBucket(bucket);
         String normalizedObjectKey = normalizeObjectKey(objectKey);
@@ -136,9 +191,22 @@ public class S3ObjectStorageServiceImpl implements ObjectStorageService {
         ensureBucketExistsIfNecessary(resolvedBucket);
         requireObjectExists(resolvedBucket, normalizedObjectKey);
 
+        // 预览地址在签名阶段覆盖对象的下载处置方式，避免历史对象带有 attachment 元数据时
+        // 即使由新窗口打开也被浏览器强制下载；普通读取地址保留原有行为供下载类场景使用。
+        GetObjectRequest.Builder getObjectRequest = GetObjectRequest.builder()
+                .bucket(resolvedBucket)
+                .key(normalizedObjectKey);
+        if (StringUtils.isNotBlank(responseContentDisposition)) {
+            getObjectRequest.responseContentDisposition(responseContentDisposition);
+        }
+        if (StringUtils.isNotBlank(responseContentType)) {
+            // 历史对象可能以 application/octet-stream 保存。仅设置 inline 仍会触发浏览器下载，
+            // 因此预览场景同时按已校验扩展名覆盖响应类型；未知或不支持的扩展名不强行内联。
+            getObjectRequest.responseContentType(responseContentType);
+        }
         GetObjectPresignRequest request = GetObjectPresignRequest.builder()
                 .signatureDuration(Duration.ofSeconds(resolveExpireSeconds(properties.getPresignGetExpireSeconds())))
-                .getObjectRequest(GetObjectRequest.builder().bucket(resolvedBucket).key(normalizedObjectKey).build())
+                .getObjectRequest(getObjectRequest.build())
                 .build();
         try {
             PresignedGetObjectRequest presignedRequest = getS3Presigner().presignGetObject(request);
@@ -146,6 +214,12 @@ public class S3ObjectStorageServiceImpl implements ObjectStorageService {
         } catch (SdkException exception) {
             throw storageException("生成临时访问地址失败", exception);
         }
+    }
+
+    private String resolvePreviewContentType(String objectKey) {
+        String extension = FilenameUtils.getExtension(StringUtils.defaultString(objectKey)).toLowerCase(Locale.ROOT);
+        Set<String> contentTypes = EXTENSION_CONTENT_TYPES.get(extension);
+        return contentTypes == null || contentTypes.isEmpty() ? null : contentTypes.iterator().next();
     }
 
     @Override

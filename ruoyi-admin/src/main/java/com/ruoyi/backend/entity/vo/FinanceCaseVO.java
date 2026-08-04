@@ -14,6 +14,7 @@ public class FinanceCaseVO {
     private String orderNo;
     private String customerName;
     private String variantName;
+    private String paymentType;
     private String status;
     private String institutionName;
     private String productName;

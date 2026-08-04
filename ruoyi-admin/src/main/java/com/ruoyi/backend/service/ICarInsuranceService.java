@@ -12,6 +12,9 @@ import com.ruoyi.backend.entity.vo.InsuranceDashboardVO;
 import com.ruoyi.backend.entity.vo.InsuranceProductVO;
 import com.ruoyi.backend.entity.vo.InsuranceCoverageItemVO;
 import com.ruoyi.backend.entity.vo.InsuranceClaimVO;
+import com.ruoyi.backend.entity.vo.InsurancePolicyOrderOptionVO;
+
+import java.util.List;
 
 /** 保险方案、保单及保单动态的服务接口。 */
 public interface ICarInsuranceService {
@@ -32,6 +35,9 @@ public interface ICarInsuranceService {
                                            String expiryBefore);
 
     InsurancePolicyVO getPolicy(Long id);
+
+    /** 查询当前保险经办范围内可关联的车辆订单，前端只展示订单号及业务摘要。 */
+    List<InsurancePolicyOrderOptionVO> listPolicyOrderOptions();
 
     Long savePolicy(InsurancePolicySaveDTO dto);
 

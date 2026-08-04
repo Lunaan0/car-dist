@@ -12,6 +12,7 @@ import com.ruoyi.backend.entity.vo.InsuranceDashboardVO;
 import com.ruoyi.backend.entity.vo.InsuranceProductVO;
 import com.ruoyi.backend.entity.vo.InsuranceCoverageItemVO;
 import com.ruoyi.backend.entity.vo.InsuranceClaimVO;
+import com.ruoyi.backend.entity.vo.InsurancePolicyOrderOptionVO;
 import com.ruoyi.backend.service.ICarInsuranceService;
 import com.ruoyi.common.annotation.Log;
 import com.ruoyi.common.core.domain.Result;
@@ -34,6 +35,7 @@ import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.multipart.MultipartFile;
 
 import java.util.Map;
+import java.util.List;
 
 /** 保险方案、保单、续保和理赔的后台管理接口。 */
 @RestController
@@ -98,6 +100,12 @@ public class DistInsuranceController {
     @GetMapping("/policy/{id}")
     public Result<InsurancePolicyVO> policy(@PathVariable Long id) {
         return Result.success(service.getPolicy(id));
+    }
+
+    @PreAuthorize("@ss.hasPermi('dist:insurance:add')")
+    @GetMapping("/policy-order-options")
+    public Result<List<InsurancePolicyOrderOptionVO>> policyOrderOptions() {
+        return Result.success(service.listPolicyOrderOptions());
     }
 
     @Log(title = "保险保单", businessType = BusinessType.INSERT)

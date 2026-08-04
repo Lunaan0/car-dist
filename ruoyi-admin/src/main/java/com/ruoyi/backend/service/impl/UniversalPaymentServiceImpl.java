@@ -9,8 +9,10 @@ import com.ruoyi.backend.entity.vo.PaymentTransactionVO;
 import com.ruoyi.backend.enums.*;
 import com.ruoyi.backend.mapper.*;
 import com.ruoyi.backend.service.CarPaymentEnvironmentResolver;
+import com.ruoyi.backend.service.BusinessOutboxService;
 import com.ruoyi.backend.service.ICartService;
 import com.ruoyi.backend.service.IUniversalPaymentService;
+import com.ruoyi.backend.service.PurchaseFeeFinalizationService;
 import com.ruoyi.backend.service.payment.DisabledPaymentChannel;
 import com.ruoyi.backend.service.payment.PaymentChannel;
 import com.ruoyi.common.exception.ServiceException;
@@ -51,6 +53,8 @@ public class UniversalPaymentServiceImpl implements IUniversalPaymentService {
     private final CarInsurancePolicyMapper insurancePolicyMapper;
     private final ICartService cartService;
     private final CarPaymentEnvironmentResolver environmentResolver;
+    private final BusinessOutboxService outboxService;
+    private final PurchaseFeeFinalizationService purchaseFeeFinalizationService;
     private final List<PaymentChannel> channelList;
 
     @Override
@@ -122,13 +126,19 @@ public class UniversalPaymentServiceImpl implements IUniversalPaymentService {
     public void refund(Long payerUserId, String tradeNo, PaymentRefundDTO dto) {
         PaymentTransaction transaction = requireTransaction(payerUserId, tradeNo);
         if (!PAID.equals(transaction.getStatus())) throw new ServiceException("仅已支付交易可以退款");
+        if (!PaymentEnvironment.MOCK.getValue().equals(transaction.getPaymentEnvironment())) {
+            /* 当前只实现 Mock 退款。真实渠道必须先引入渠道退款单号、结果查询和对账补偿，不能复用本地事务假装原子退款。 */
+            throw new ServiceException("真实支付退款通道尚未接入，当前仅支持 Mock 交易退款");
+        }
         if (!Objects.equals(transaction.getAmountCents(), dto.getAmountCents())) {
             throw new ServiceException("当前仅支持整单退款，退款金额必须与实际支付金额一致");
         }
         assertRefundable(PaymentBizType.fromCode(transaction.getBizType()), transaction.getBizId());
-        // 渠道退款属于不可由数据库事务回滚的外部副作用，必须在调用前完成业务单可退款校验。
-        // 否则已交付购车订单会出现渠道已退款、随后订单状态回滚失败的资金与业务状态不一致。
-        channel(PaymentMethod.fromCode(transaction.getPaymentMethod())).refund(transaction);
+        /*
+         * 渠道退款属于不可由数据库事务回滚的外部副作用。业务可退款校验完成后，先用状态 CAS
+         * 抢占本次退款并持有交易行锁，再调用渠道；否则两个并发请求会先各自调用一次渠道，
+         * 直到第二个请求更新交易状态时才发现冲突，形成重复退款。
+         */
         if (transactionMapper.update(null, new LambdaUpdateWrapper<PaymentTransaction>()
             .eq(PaymentTransaction::getId, transaction.getId()).eq(PaymentTransaction::getStatus, PAID)
             .set(PaymentTransaction::getStatus, REFUNDING)) != 1) throw new ServiceException("支付交易状态已变化");
@@ -136,6 +146,8 @@ public class UniversalPaymentServiceImpl implements IUniversalPaymentService {
         refund.setTransactionId(transaction.getId()); refund.setRefundNo(nextNo("PR"));
         refund.setAmountCents(dto.getAmountCents()); refund.setReason(dto.getReason().trim()); refund.setStatus("PROCESSING");
         if (refundMapper.insert(refund) != 1) throw new ServiceException("创建退款流水失败");
+        /* Mock 渠道没有外部资金副作用；先落退款流水，确保后续模拟动作失败时整笔事务一起回滚。 */
+        channel(PaymentMethod.fromCode(transaction.getPaymentMethod())).refund(transaction);
         rollbackPaid(PaymentBizType.fromCode(transaction.getBizType()), transaction.getBizId());
         refund.setStatus("SUCCESS");
         if (refundMapper.updateById(refund) != 1 || transactionMapper.update(null, new LambdaUpdateWrapper<PaymentTransaction>()
@@ -143,12 +155,20 @@ public class UniversalPaymentServiceImpl implements IUniversalPaymentService {
             .set(PaymentTransaction::getStatus, REFUNDED).set(PaymentTransaction::getRefundedTime, LocalDateTime.now())) != 1) {
             throw new ServiceException("更新退款结果失败");
         }
+        PaymentBizType refundedType = PaymentBizType.fromCode(transaction.getBizType());
+        outboxService.append(
+            "payment", transaction.getBizId(), "PAYMENT_REFUNDED",
+            "PAYMENT_REFUNDED:" + transaction.getId(),
+            Map.of("bizType", refundedType.getCode(), "bizId", transaction.getBizId(),
+                "tradeNo", transaction.getTradeNo(), "amountCents", transaction.getAmountCents()));
     }
 
     private Target resolveTarget(Long payerUserId, PaymentBizType type, Long id) {
         if (payerUserId == null) throw new ServiceException("请先登录后再支付");
         return switch (type) {
             case CAR_ORDER -> carTarget(payerUserId, id);
+            case CAR_DEPOSIT -> carDepositTarget(payerUserId, id);
+            case CAR_FINAL_PAYMENT -> carFinalPaymentTarget(payerUserId, id);
             case CAR_REPAYMENT -> repaymentTarget(payerUserId, id);
             case ACCESSORY_ORDER -> accessoryTarget(payerUserId, id);
             case CHARGING_ORDER -> chargingTarget(payerUserId, id);
@@ -161,11 +181,45 @@ public class UniversalPaymentServiceImpl implements IUniversalPaymentService {
     private Target carTarget(Long userId, Long id) {
         CarOrder order = require(carOrderMapper.selectById(id), "购车订单不存在");
         if (!Objects.equals(userId, order.getUserId()) && !Objects.equals(userId, order.getCustomerUserId())) throw new ServiceException("无权支付该购车订单");
+        if (order.getDepositAmountCents() != null) {
+            throw new ServiceException("当前购车订单须按定金和尾款流程支付");
+        }
         long amount = order.getTotalAmount() == null ? 0L : order.getTotalAmount();
         if (PaymentType.LOAN.equals(order.getPaymentType())) {
             CarOrderInfo info = require(carOrderInfoMapper.selectById(id), "购车订单缺少价格快照"); amount = info.getDownPaymentCents() == null ? 0L : info.getDownPaymentCents();
         }
         return target(order.getOrderNo(), amount);
+    }
+
+    private Target carDepositTarget(Long userId, Long id) {
+        CarOrder order = require(carOrderMapper.selectById(id), "购车订单不存在");
+        assertCarOwner(userId, order);
+        if (CarOrderStatus.CANCELED.equals(order.getOrderStatus()) || order.getDeliveredTime() != null) {
+            throw new ServiceException("当前购车订单不可支付定金");
+        }
+        if (order.getDepositPaidTime() != null) {
+            throw new ServiceException("购车定金已经支付，请勿重复支付");
+        }
+        return target(order.getOrderNo() + "-DEPOSIT", value(order.getDepositAmountCents()));
+    }
+
+    private Target carFinalPaymentTarget(Long userId, Long id) {
+        CarOrder order = require(carOrderMapper.selectById(id), "购车订单不存在");
+        assertCarOwner(userId, order);
+        if (order.getDepositPaidTime() == null) {
+            throw new ServiceException("请先完成购车定金支付");
+        }
+        if (order.getContractSignedTime() == null) {
+            throw new ServiceException("购车合同尚未完成全部签署");
+        }
+        if (order.getFinalPaymentPaidTime() != null) {
+            throw new ServiceException("购车尾款或首付差额已经支付");
+        }
+        purchaseFeeFinalizationService.assertReadyForFinalPayment(id);
+        CarOrderInfo info = require(carOrderInfoMapper.selectById(id), "购车订单缺少价格快照");
+        long finalUpfrontCents = value(info.getDownPaymentCents());
+        long remainingCents = Math.max(0L, finalUpfrontCents - value(order.getDepositAmountCents()));
+        return target(order.getOrderNo() + "-FINAL", remainingCents);
     }
     private Target repaymentTarget(Long userId, Long id) {
         CarOrderRepaymentRecord record = require(repaymentMapper.selectById(id), "还款记录不存在");
@@ -219,14 +273,49 @@ public class UniversalPaymentServiceImpl implements IUniversalPaymentService {
     private void markPaid(PaymentBizType type, Long id, LocalDateTime time) {
         int rows = switch(type) {
             case CAR_ORDER -> carOrderMapper.update(null,new LambdaUpdateWrapper<CarOrder>().eq(CarOrder::getId,id).isNull(CarOrder::getOrderPaidTime).isNull(CarOrder::getDeliveredTime).ne(CarOrder::getOrderStatus,CarOrderStatus.CANCELED).set(CarOrder::getOrderPaidTime,time).set(CarOrder::getOrderStatus,CarOrderStatus.PROCESSING));
+            case CAR_DEPOSIT -> carOrderMapper.update(null, new LambdaUpdateWrapper<CarOrder>()
+                .eq(CarOrder::getId, id)
+                .isNull(CarOrder::getDepositPaidTime)
+                .isNull(CarOrder::getDeliveredTime)
+                .ne(CarOrder::getOrderStatus, CarOrderStatus.CANCELED)
+                .set(CarOrder::getDepositPaidTime, time)
+                .set(CarOrder::getPurchaseStage, "wait_contract"));
+            case CAR_FINAL_PAYMENT -> carOrderMapper.update(null, new LambdaUpdateWrapper<CarOrder>()
+                .eq(CarOrder::getId, id)
+                .isNotNull(CarOrder::getDepositPaidTime)
+                .isNotNull(CarOrder::getContractSignedTime)
+                .isNull(CarOrder::getFinalPaymentPaidTime)
+                .isNull(CarOrder::getDeliveredTime)
+                .ne(CarOrder::getOrderStatus, CarOrderStatus.CANCELED)
+                .set(CarOrder::getFinalPaymentPaidTime, time)
+                .set(CarOrder::getOrderPaidTime, time)
+                .set(CarOrder::getOrderStatus, CarOrderStatus.PROCESSING)
+                // 尾款与配车可并行完成；如果实车已分配，付款后直接进入待交付阶段。
+                .set(CarOrder::getPurchaseStage, resolveFinalPaymentStage(id)));
             case CAR_REPAYMENT -> repaymentMapper.update(null,new LambdaUpdateWrapper<CarOrderRepaymentRecord>().eq(CarOrderRepaymentRecord::getId,id).eq(CarOrderRepaymentRecord::getStatus,"unpaid").set(CarOrderRepaymentRecord::getStatus,"paid").set(CarOrderRepaymentRecord::getPaidTime,time));
             case ACCESSORY_ORDER -> markAccessoryPaid(id, time);
             case CHARGING_ORDER -> chargingOrderMapper.update(null,new LambdaUpdateWrapper<DistChargingOrder>().eq(DistChargingOrder::getId,id).eq(DistChargingOrder::getPayStatus,PayStatus.UNPAID).set(DistChargingOrder::getPayStatus,PayStatus.PAID).set(DistChargingOrder::getPayWay,PayWay.WECHAT).set(DistChargingOrder::getPayTime,time));
             case MAINTENANCE_ORDER -> maintenanceOrderMapper.update(null,new LambdaUpdateWrapper<DistMaintenanceOrder>().eq(DistMaintenanceOrder::getId,id).eq(DistMaintenanceOrder::getPayStatus,"0").set(DistMaintenanceOrder::getPayStatus,"1"));
             case RESCUE_ORDER -> rescueOrderMapper.update(null,new LambdaUpdateWrapper<DistRescueOrder>().eq(DistRescueOrder::getId,id).eq(DistRescueOrder::getPayStatus,"0").set(DistRescueOrder::getPayStatus,"1").set(DistRescueOrder::getPayWay,"wechat").set(DistRescueOrder::getPaidTime,time));
             case INSURANCE_POLICY -> insurancePolicyMapper.update(null,new LambdaUpdateWrapper<CarInsurancePolicy>().eq(CarInsurancePolicy::getId,id).eq(CarInsurancePolicy::getPayStatus,"0").set(CarInsurancePolicy::getPayStatus,"1").set(CarInsurancePolicy::getPaidTime,time));
-        }; if(rows!=1) throw new ServiceException("业务订单状态已变化，不能确认支付");
+        };
+        if (rows != 1) {
+            throw new ServiceException("业务订单状态已变化，不能确认支付");
+        }
+        if (type == PaymentBizType.CAR_DEPOSIT || type == PaymentBizType.CAR_FINAL_PAYMENT) {
+            String eventType = type == PaymentBizType.CAR_DEPOSIT
+                ? "CAR_DEPOSIT_PAID" : "CAR_FINAL_PAYMENT_PAID";
+            outboxService.append(
+                "car_order", id, eventType, eventType + ":" + id,
+                Map.of("orderId", id, "bizType", type.getCode(), "paidTime", time.toString()));
+        }
     }
+
+    private String resolveFinalPaymentStage(Long orderId) {
+        CarOrderInfo info = carOrderInfoMapper.selectById(orderId);
+        return info != null && info.getVehicleId() != null ? "ready_for_delivery" : "wait_vehicle";
+    }
+
     private int markAccessoryPaid(Long orderId, LocalDateTime paidTime) {
         DistAccessoryOrder order = require(accessoryOrderMapper.selectById(orderId), "配件订单不存在");
         int rows = accessoryOrderMapper.update(null, new LambdaUpdateWrapper<DistAccessoryOrder>()
@@ -247,6 +336,21 @@ public class UniversalPaymentServiceImpl implements IUniversalPaymentService {
     private void rollbackPaid(PaymentBizType type, Long id) {
         int rows = switch(type) {
             case CAR_ORDER -> carOrderMapper.update(null,new LambdaUpdateWrapper<CarOrder>().eq(CarOrder::getId,id).isNull(CarOrder::getDeliveredTime).isNotNull(CarOrder::getOrderPaidTime).eq(CarOrder::getOrderStatus,CarOrderStatus.PROCESSING).set(CarOrder::getOrderPaidTime,null).set(CarOrder::getOrderStatus,CarOrderStatus.PENDING));
+            case CAR_DEPOSIT -> carOrderMapper.update(null, new LambdaUpdateWrapper<CarOrder>()
+                .eq(CarOrder::getId, id)
+                .isNull(CarOrder::getDeliveredTime)
+                .isNull(CarOrder::getFinalPaymentPaidTime)
+                .isNotNull(CarOrder::getDepositPaidTime)
+                .set(CarOrder::getDepositPaidTime, null)
+                .set(CarOrder::getPurchaseStage, "wait_deposit"));
+            case CAR_FINAL_PAYMENT -> carOrderMapper.update(null, new LambdaUpdateWrapper<CarOrder>()
+                .eq(CarOrder::getId, id)
+                .isNull(CarOrder::getDeliveredTime)
+                .isNotNull(CarOrder::getFinalPaymentPaidTime)
+                .set(CarOrder::getFinalPaymentPaidTime, null)
+                .set(CarOrder::getOrderPaidTime, null)
+                .set(CarOrder::getOrderStatus, CarOrderStatus.PENDING)
+                .set(CarOrder::getPurchaseStage, "wait_final_payment"));
             case CAR_REPAYMENT -> repaymentMapper.update(null,new LambdaUpdateWrapper<CarOrderRepaymentRecord>().eq(CarOrderRepaymentRecord::getId,id).eq(CarOrderRepaymentRecord::getStatus,"paid").set(CarOrderRepaymentRecord::getStatus,"unpaid").set(CarOrderRepaymentRecord::getPaidTime,null));
             case ACCESSORY_ORDER -> accessoryOrderMapper.update(null,new LambdaUpdateWrapper<DistAccessoryOrder>().eq(DistAccessoryOrder::getId,id).eq(DistAccessoryOrder::getOrderStatus,1).set(DistAccessoryOrder::getOrderStatus,0).set(DistAccessoryOrder::getPaidAt,null));
             case CHARGING_ORDER -> chargingOrderMapper.update(null,new LambdaUpdateWrapper<DistChargingOrder>().eq(DistChargingOrder::getId,id).eq(DistChargingOrder::getPayStatus,PayStatus.PAID).set(DistChargingOrder::getPayStatus,PayStatus.UNPAID).set(DistChargingOrder::getPayTime,null));
@@ -263,7 +367,9 @@ public class UniversalPaymentServiceImpl implements IUniversalPaymentService {
      * 其余业务单的最终并发状态裁决仍由 {@link #rollbackPaid(PaymentBizType, Long)} 的条件更新负责。</p>
      */
     private void assertRefundable(PaymentBizType type, Long id) {
-        if (type != PaymentBizType.CAR_ORDER) {
+        if (type != PaymentBizType.CAR_ORDER
+            && type != PaymentBizType.CAR_DEPOSIT
+            && type != PaymentBizType.CAR_FINAL_PAYMENT) {
             return;
         }
         CarOrder order = require(carOrderMapper.selectById(id), "购车订单不存在");

@@ -59,6 +59,30 @@ public class CarOrderLicense extends BaseEntity {
     @TableField("acceptance_voucher_object_key")
     private String acceptanceVoucherObjectKey;
 
+    /** 车主选择的办理方式：DEALER 门店代办，SELF 车主自行通过交管平台选号。 */
+    private String ownerHandlingMode;
+
+    /** 车主申请的上牌城市，仅作为牌证部办理依据，不代表最终登记机关。 */
+    private String registrationCity;
+
+    /** 车主自行选号后提交的候选车牌；牌证部核验前不能写入最终车牌字段。 */
+    private String ownerSubmittedPlateNo;
+
+    /** 车主自行选号的交管平台结果凭证，保存于当前工单私有目录。 */
+    private String ownerSelectionVoucherObjectKey;
+
+    /** 车主提交选号结果的时间。 */
+    private LocalDateTime ownerSelectionSubmittedTime;
+
+    /** 车主选号结果审核状态：PENDING、APPROVED、REJECTED。 */
+    private String ownerSelectionReviewStatus;
+
+    /** 牌证部驳回车主选号结果时填写的原因。 */
+    private String ownerSelectionReviewRemark;
+
+    /** 牌证部完成车主选号结果审核的时间。 */
+    private LocalDateTime ownerSelectionReviewedTime;
+
     /** 选号方式，例如线上自编、随机选号、现场选号。 */
     private String selectionMode;
 

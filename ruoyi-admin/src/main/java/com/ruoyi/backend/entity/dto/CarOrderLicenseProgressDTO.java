@@ -1,5 +1,6 @@
 package com.ruoyi.backend.entity.dto;
 
+import com.fasterxml.jackson.annotation.JsonFormat;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
@@ -20,6 +21,7 @@ public class CarOrderLicenseProgressDTO {
     @NotBlank(message = "受理凭证OSS对象键不能为空")
     @Size(max = 512, message = "受理凭证对象键不能超过512个字符")
     private String acceptanceVoucherObjectKey;
+    @JsonFormat(pattern = "yyyy-MM-dd HH:mm:ss")
     private LocalDateTime expectedFinishTime;
     private String remark;
 }

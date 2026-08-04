@@ -28,6 +28,19 @@ public class JwtAuthenticationTokenFilter extends OncePerRequestFilter
     private TokenService tokenService;
 
     @Override
+    protected boolean shouldNotFilter(HttpServletRequest request)
+    {
+        String servletPath = request.getServletPath();
+        /*
+         * App 端使用 Redis 中的随机 UUID 令牌，由 AppTokenFilter 专门完成认证。
+         * 该令牌不是后台管理端的 JWT，如果继续交给 TokenService 解析，会产生
+         * “JWT strings must contain exactly 2 period characters”异常日志。
+         * /app 接口已经由独立过滤器校验身份，因此后台 JWT 过滤器必须跳过这条链路。
+         */
+        return "/app".equals(servletPath) || servletPath.startsWith("/app/");
+    }
+
+    @Override
     protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain chain)
             throws ServletException, IOException
     {

@@ -11,6 +11,7 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.http.MediaType;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
@@ -23,22 +24,30 @@ import org.springframework.web.multipart.MultipartFile;
 @RequestMapping("/oss/storage/finance-material")
 @Tag(name = "金融资料对象存储", description = "金融部按揭资料的私有上传和受控读取接口")
 public class DistFinanceObjectStorageController {
-    private static final String FINANCE_MATERIAL_FOLDER = "finance/material";
-
     private final ObjectStorageService objectStorageService;
     private final ICarFinanceService carFinanceService;
 
     @PreAuthorize("@ss.hasPermi('dist:finance:add')")
     @PostMapping(consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     @Operation(summary = "上传金融资料", description = "上传身份证明、收入证明等私有金融资料，返回可持久化的 OSS 对象键")
-    public Result<ObjectStorageUploadVo> upload(@RequestParam("file") MultipartFile file) {
-        return Result.success(objectStorageService.upload(file, FINANCE_MATERIAL_FOLDER, ObjectStorageAccessPolicy.PRIVATE));
+    public Result<ObjectStorageUploadVo> upload(@RequestParam("orderId") Long orderId,
+                                                @RequestParam("file") MultipartFile file) {
+        String folder = carFinanceService.getMaterialUploadFolder(orderId);
+        return Result.success(objectStorageService.upload(file, folder, ObjectStorageAccessPolicy.PRIVATE));
     }
 
     @PreAuthorize("@ss.hasPermi('dist:finance:query')")
     @GetMapping("/presign")
     @Operation(summary = "获取金融资料访问地址", description = "仅允许读取金融资料私有目录中的对象，返回短时有效的预签名地址")
-    public Result<String> presign(@RequestParam("objectKey") String objectKey) {
-        return Result.success(carFinanceService.getPresignedMaterialUrl(objectKey));
+    public Result<String> presign(@RequestParam("financeCaseId") Long financeCaseId,
+                                  @RequestParam("objectKey") String objectKey) {
+        return Result.success(carFinanceService.getPresignedMaterialUrl(financeCaseId, objectKey));
+    }
+
+    @PreAuthorize("@ss.hasPermi('dist:finance:query')")
+    @GetMapping("/{materialId}/download-presign")
+    @Operation(summary = "获取金融资料下载地址", description = "按金融资料记录校验数据权限，并返回携带原文件名的短时下载地址")
+    public Result<String> downloadPresign(@PathVariable("materialId") Long materialId) {
+        return Result.success(carFinanceService.getPresignedMaterialDownloadUrl(materialId));
     }
 }

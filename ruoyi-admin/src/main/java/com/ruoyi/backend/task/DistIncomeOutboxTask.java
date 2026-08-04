@@ -1,0 +1,51 @@
+package com.ruoyi.backend.task;
+
+import com.ruoyi.backend.entity.domain.BusinessOutbox;
+import com.ruoyi.backend.service.BusinessOutboxService;
+import com.ruoyi.backend.service.IDistFinanceCenterService;
+import com.ruoyi.backend.service.OrderDepartmentTaskService;
+import com.ruoyi.backend.service.ReferralRewardOrchestrationService;
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.scheduling.annotation.Scheduled;
+import org.springframework.stereotype.Component;
+
+import java.util.List;
+
+/**
+ * 近实时消费收益相关业务事件。
+ *
+ * <p>当前消费者复用幂等台账同步器；后续可按事件类型拆成更细的消费者而不改变生产端。</p>
+ */
+@Slf4j
+@Component
+@RequiredArgsConstructor
+public class DistIncomeOutboxTask {
+
+    private final BusinessOutboxService outboxService;
+    private final IDistFinanceCenterService financeCenterService;
+    private final OrderDepartmentTaskService orderDepartmentTaskService;
+    private final ReferralRewardOrchestrationService referralRewardOrchestrationService;
+
+    @Scheduled(fixedDelayString = "${dist.finance.outbox.fixed-delay-ms:3000}")
+    public void consumeIncomeEvents() {
+        List<BusinessOutbox> events = outboxService.listPending(100);
+        for (BusinessOutbox event : events) {
+            // 多实例可能读取到同一批候选事件；只有取得租约的实例可以执行后续业务副作用。
+            if (!outboxService.tryClaim(event.getId())) {
+                continue;
+            }
+            try {
+                orderDepartmentTaskService.onBusinessEvent(event);
+                referralRewardOrchestrationService.onBusinessEvent(event);
+                financeCenterService.syncBusinessLedgers();
+                outboxService.markPublished(event.getId());
+            } catch (Exception exception) {
+                outboxService.markRetry(event.getId(), exception.getMessage());
+                log.error("收益事件消费失败，eventId={}", event.getEventId(), exception);
+                // 同一聚合按 sequence 消费；前序失败后本批停止，避免越级发布后续事实。
+                break;
+            }
+        }
+    }
+}

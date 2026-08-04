@@ -32,12 +32,17 @@ export function registerFinanceRepayment(data) {
   return request({ url: '/dist-finance/case/repayment', method: 'put', data })
 }
 
-export function uploadFinanceMaterial(file) {
+export function uploadFinanceMaterial(orderId, file) {
   const data = new FormData()
+  data.append('orderId', orderId)
   data.append('file', file)
   return request({ url: '/oss/storage/finance-material', method: 'post', data, headers: { 'Content-Type': 'multipart/form-data' } })
 }
 
-export function getFinanceMaterialPresign(objectKey) {
-  return request({ url: '/oss/storage/finance-material/presign', method: 'get', params: { objectKey } })
+export function getFinanceMaterialPresign(financeCaseId, objectKey) {
+  return request({ url: '/oss/storage/finance-material/presign', method: 'get', params: { financeCaseId, objectKey } })
+}
+
+export function getFinanceMaterialDownloadPresign(materialId) {
+  return request({ url: `/oss/storage/finance-material/${materialId}/download-presign`, method: 'get' })
 }

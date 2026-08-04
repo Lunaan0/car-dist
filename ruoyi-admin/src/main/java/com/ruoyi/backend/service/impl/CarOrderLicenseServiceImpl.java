@@ -20,6 +20,7 @@ import com.ruoyi.backend.entity.dto.CarOrderLicensePageDTO;
 import com.ruoyi.backend.entity.dto.CarOrderLicenseProgressDTO;
 import com.ruoyi.backend.entity.dto.CarOrderLicenseSelectionDTO;
 import com.ruoyi.backend.entity.dto.OrderActualFeeUpdateDTO;
+import com.ruoyi.backend.entity.dto.OwnerLicenseSelectionReviewDTO;
 import com.ruoyi.backend.entity.vo.CarOrderLicenseDetailVO;
 import com.ruoyi.backend.entity.vo.CarOrderLicenseEventVO;
 import com.ruoyi.backend.entity.vo.CarOrderLicenseMaterialVO;
@@ -50,7 +51,10 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
+import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.HashSet;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
@@ -75,6 +79,13 @@ public class CarOrderLicenseServiceImpl implements ICarOrderLicenseService {
     private static final String REVIEW_PENDING = "PENDING";
     private static final String REVIEW_APPROVED = "APPROVED";
     private static final String REVIEW_REJECTED = "REJECTED";
+    private static final String HANDLING_MODE_DEALER = "DEALER";
+    private static final String HANDLING_MODE_SELF = "SELF";
+    private static final String OWNER_SELECTION_VOUCHER = "OWNER_SELECTION_VOUCHER";
+    private static final String MATERIAL_SOURCE_STAFF = "STAFF";
+    private static final String MATERIAL_SOURCE_CUSTOMER = "CUSTOMER";
+    private static final String REVIEW_TARGET_MATERIAL = "MATERIAL";
+    private static final String REVIEW_TARGET_OWNER_SELECTION = "OWNER_SELECTION";
     private static final Set<String> REQUIRED_MATERIAL_TYPES = Set.of(
         "IDENTITY_PROOF", "VEHICLE_CERTIFICATE", "PURCHASE_INVOICE", "COMPULSORY_INSURANCE");
 
@@ -105,9 +116,14 @@ public class CarOrderLicenseServiceImpl implements ICarOrderLicenseService {
         CarOrderLicenseDetailVO detail = licenseMapper.selectManageDetail(id, DepartmentTaskScopePolicy.resolveCurrent());
         if (detail == null) throw new ServiceException("上牌工单不存在");
         detail.setMaterials(listMaterials(id));
+        Set<String> displayedOwnerPreferences = new HashSet<>();
         detail.setEvents(eventMapper.selectList(new LambdaQueryWrapper<CarOrderLicenseEvent>()
                 .eq(CarOrderLicenseEvent::getLicenseId, id).orderByDesc(CarOrderLicenseEvent::getId))
-            .stream().map(this::toEventVo).collect(Collectors.toList()));
+            .stream()
+            // 历史版本会因 App 重复点击写入相同偏好事件。审计表禁止删除，详情层仅折叠完全相同的重试记录。
+            .filter(event -> !"OWNER_PREFERENCE".equals(event.getEventType())
+                || displayedOwnerPreferences.add(event.getEventType() + "|" + event.getEventContent()))
+            .map(this::toEventVo).collect(Collectors.toList()));
         return detail;
     }
 
@@ -238,27 +254,60 @@ public class CarOrderLicenseServiceImpl implements ICarOrderLicenseService {
 
     @Override
     public List<CarOrderLicenseMaterialVO> listMaterials(Long licenseId) {
-        requireLicense(licenseId);
-        return materialMapper.selectList(new LambdaQueryWrapper<CarOrderLicenseMaterial>()
+        CarOrderLicense license = requireLicense(licenseId);
+        List<CarOrderLicenseMaterialVO> materials = materialMapper.selectList(new LambdaQueryWrapper<CarOrderLicenseMaterial>()
                 .eq(CarOrderLicenseMaterial::getLicenseId, licenseId).orderByDesc(CarOrderLicenseMaterial::getId))
-            .stream().map(this::toMaterialVo).collect(Collectors.toList());
+            .stream().map(this::toMaterialVo).collect(Collectors.toCollection(ArrayList::new));
+        if (StringUtils.isNotEmpty(license.getOwnerSelectionVoucherObjectKey())) {
+            /*
+             * 客户自主选号凭证保存在牌证主表，并由独立的选号核验状态机管理。
+             * 这里仅把它投影成资料审核行，不能复制到资料明细表，否则普通资料审核状态
+             * 和选号核验状态会形成两个可信来源，驳回重提时也容易残留重复记录。
+             */
+            materials.add(0, toOwnerSelectionMaterialVo(license));
+        }
+        return materials;
     }
 
     @Override
     public String getPresignedObjectUrl(Long licenseId, String objectKey) {
+        String key = trimToNull(objectKey);
+        requireRegisteredObject(licenseId, key);
+        return objectStorageService.createPresignedPreviewUrl(null, key);
+    }
+
+    @Override
+    public String getPresignedDownloadUrl(Long licenseId, String objectKey) {
+        String key = trimToNull(objectKey);
+        CarOrderLicenseMaterial material = requireRegisteredObject(licenseId, key);
+        String fileName = material == null ? key.substring(key.lastIndexOf('/') + 1) : material.getFileName();
+        return objectStorageService.createPresignedDownloadUrl(null, key, fileName);
+    }
+
+    @Override
+    public Path getObjectPreviewFile(Long licenseId, String objectKey) {
+        String key = trimToNull(objectKey);
+        requireRegisteredObject(licenseId, key);
+        return objectStorageService.downloadPrivateObjectToTemporaryFile(null, key);
+    }
+
+    /** 校验文件属于当前经办范围内的牌证工单，并返回对应资料记录；工单快照文件没有资料记录时返回 null。 */
+    private CarOrderLicenseMaterial requireRegisteredObject(Long licenseId, String objectKey) {
         CarOrderLicense license = requireLicense(licenseId);
         String key = trimToNull(objectKey);
         if (key == null || !key.startsWith("license/" + licenseId + "/")) {
             throw new ServiceException("文件不属于当前牌证工单");
         }
         boolean isSnapshotFile = key.equals(license.getAcceptanceVoucherObjectKey())
+            || key.equals(license.getOwnerSelectionVoucherObjectKey())
             || key.equals(license.getDrivingLicenseObjectKey())
             || key.equals(license.getRegistrationArchiveObjectKey());
-        boolean isMaterialFile = materialMapper.selectCount(new LambdaQueryWrapper<CarOrderLicenseMaterial>()
+        CarOrderLicenseMaterial material = materialMapper.selectOne(new LambdaQueryWrapper<CarOrderLicenseMaterial>()
             .eq(CarOrderLicenseMaterial::getLicenseId, licenseId)
-            .eq(CarOrderLicenseMaterial::getObjectKey, key)) > 0;
-        if (!isSnapshotFile && !isMaterialFile) throw new ServiceException("文件未登记到当前牌证工单");
-        return objectStorageService.createPresignedGetUrl(null, key);
+            .eq(CarOrderLicenseMaterial::getObjectKey, key)
+            .last("limit 1"));
+        if (!isSnapshotFile && material == null) throw new ServiceException("文件未登记到当前牌证工单");
+        return material;
     }
 
     @Override
@@ -289,6 +338,18 @@ public class CarOrderLicenseServiceImpl implements ICarOrderLicenseService {
         }
         String plateNo = dto.getPlateNo().trim().toUpperCase();
         if (plateNo.length() > 32 || plateNo.contains(" ")) throw new ServiceException("车牌号格式不正确");
+        String handlingMode = trimToNull(license.getOwnerHandlingMode());
+        if (!HANDLING_MODE_DEALER.equals(handlingMode) && !HANDLING_MODE_SELF.equals(handlingMode)) {
+            throw new ServiceException("车主确认门店代办或自行选号后，才能登记最终车牌");
+        }
+        if (HANDLING_MODE_SELF.equals(handlingMode)) {
+            if (!REVIEW_APPROVED.equals(license.getOwnerSelectionReviewStatus())) {
+                throw new ServiceException("车主自主选号结果审核通过后才能登记最终车牌");
+            }
+            if (!plateNo.equalsIgnoreCase(license.getOwnerSubmittedPlateNo())) {
+                throw new ServiceException("最终车牌必须与已核验的车主选号结果一致");
+            }
+        }
         CarOrderLicense duplicate = licenseMapper.selectOne(new LambdaQueryWrapper<CarOrderLicense>()
             .eq(CarOrderLicense::getPlateNo, plateNo).ne(CarOrderLicense::getId, license.getId()));
         if (duplicate != null) throw new ServiceException("该车牌号已登记到其他上牌工单");
@@ -298,6 +359,43 @@ public class CarOrderLicenseServiceImpl implements ICarOrderLicenseService {
         license.setLicenseStatus(SELECTED);
         updateLicense(license, PROCESSING);
         appendEvent(license.getId(), "PLATE_SELECTION", PROCESSING, SELECTED, "选号登记完成：" + plateNo);
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void reviewOwnerSelection(OwnerLicenseSelectionReviewDTO dto) {
+        CarOrderLicense license = requireLicense(dto.getLicenseId());
+        if (!"SELF".equals(license.getOwnerHandlingMode())
+            || !REVIEW_PENDING.equals(license.getOwnerSelectionReviewStatus())
+            || StringUtils.isEmpty(license.getOwnerSubmittedPlateNo())
+            || StringUtils.isEmpty(license.getOwnerSelectionVoucherObjectKey())) {
+            throw new ServiceException("当前工单没有待核验的车主选号结果");
+        }
+        String reviewStatus = dto.getReviewStatus().trim().toUpperCase();
+        if (!Set.of(REVIEW_APPROVED, REVIEW_REJECTED).contains(reviewStatus)) {
+            throw new ServiceException("选号审核结果只能为APPROVED或REJECTED");
+        }
+        String remark = trimToNull(dto.getReviewRemark());
+        if (REVIEW_REJECTED.equals(reviewStatus) && remark == null) {
+            throw new ServiceException("驳回选号结果时必须填写原因");
+        }
+        LocalDateTime reviewedTime = LocalDateTime.now();
+        int updated = licenseMapper.update(null, new LambdaUpdateWrapper<CarOrderLicense>()
+            .eq(CarOrderLicense::getId, license.getId())
+            .eq(CarOrderLicense::getOwnerHandlingMode, "SELF")
+            .eq(CarOrderLicense::getOwnerSelectionReviewStatus, REVIEW_PENDING)
+            .isNotNull(CarOrderLicense::getOwnerSubmittedPlateNo)
+            .isNotNull(CarOrderLicense::getOwnerSelectionVoucherObjectKey)
+            .set(CarOrderLicense::getOwnerSelectionReviewStatus, reviewStatus)
+            .set(CarOrderLicense::getOwnerSelectionReviewRemark, remark)
+            .set(CarOrderLicense::getOwnerSelectionReviewedTime, reviewedTime)
+            .set(CarOrderLicense::getUpdateBy, SecurityUtils.getUsername()));
+        if (updated != 1) {
+            // 同一待核验结果只能被处理一次，防止两个经办人同时操作时后提交的结果覆盖先提交的结果。
+            throw new ServiceException("选号结果已由其他经办人处理，请刷新后查看");
+        }
+        appendEvent(license.getId(), "OWNER_SELECTION_REVIEW", license.getLicenseStatus(), license.getLicenseStatus(),
+            REVIEW_APPROVED.equals(reviewStatus) ? "车主选号结果核验通过" : "车主选号结果被驳回：" + remark);
     }
 
     @Override
@@ -432,7 +530,32 @@ public class CarOrderLicenseServiceImpl implements ICarOrderLicenseService {
     private CarOrderLicenseMaterialVO toMaterialVo(CarOrderLicenseMaterial source) {
         CarOrderLicenseMaterialVO target = new CarOrderLicenseMaterialVO();
         BeanUtils.copyProperties(source, target);
+        target.setMaterialSource(MATERIAL_SOURCE_STAFF);
+        target.setReviewTarget(REVIEW_TARGET_MATERIAL);
         return target;
+    }
+
+    private CarOrderLicenseMaterialVO toOwnerSelectionMaterialVo(CarOrderLicense license) {
+        CarOrderLicenseMaterialVO target = new CarOrderLicenseMaterialVO();
+        target.setMaterialType(OWNER_SELECTION_VOUCHER);
+        target.setMaterialSource(MATERIAL_SOURCE_CUSTOMER);
+        target.setReviewTarget(REVIEW_TARGET_OWNER_SELECTION);
+        target.setFileName(ownerSelectionFileName(license.getOwnerSelectionVoucherObjectKey()));
+        target.setObjectKey(license.getOwnerSelectionVoucherObjectKey());
+        target.setReviewStatus(license.getOwnerSelectionReviewStatus());
+        target.setReviewRemark(license.getOwnerSelectionReviewRemark());
+        target.setReviewedTime(license.getOwnerSelectionReviewedTime());
+        target.setCreateTime(license.getOwnerSelectionSubmittedTime());
+        return target;
+    }
+
+    private String ownerSelectionFileName(String objectKey) {
+        int fileNameStart = objectKey.lastIndexOf('/') + 1;
+        String storedFileName = objectKey.substring(fileNameStart);
+        int extensionStart = storedFileName.lastIndexOf('.');
+        return extensionStart >= 0 && extensionStart < storedFileName.length() - 1
+            ? "客户选号凭证" + storedFileName.substring(extensionStart)
+            : "客户选号凭证";
     }
 
     private CarOrderLicenseEventVO toEventVo(CarOrderLicenseEvent source) {

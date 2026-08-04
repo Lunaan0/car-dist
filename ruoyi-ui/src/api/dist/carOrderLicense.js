@@ -32,8 +32,12 @@ export function uploadCarOrderLicenseFile(licenseId, file, category) {
   return request({ url: '/oss/storage/license-material', method: 'post', data, headers: { 'Content-Type': 'multipart/form-data', repeatSubmit: false } })
 }
 
-export function presignCarOrderLicenseFile(licenseId, objectKey) {
-  return request({ url: '/oss/storage/license-material/presign', method: 'get', params: { licenseId, objectKey } })
+export function previewCarOrderLicenseFile(licenseId, objectKey) {
+  return request({ url: '/oss/storage/license-material/preview', method: 'get', params: { licenseId, objectKey }, responseType: 'blob' })
+}
+
+export function downloadCarOrderLicenseFile(licenseId, objectKey) {
+  return request({ url: '/oss/storage/license-material/download', method: 'get', params: { licenseId, objectKey } })
 }
 
 export function updateCarOrderLicenseProgress(data) {
@@ -42,6 +46,10 @@ export function updateCarOrderLicenseProgress(data) {
 
 export function saveCarOrderLicenseSelection(data) {
   return request({ url: '/car-order-license/selection', method: 'put', data })
+}
+
+export function reviewOwnerLicenseSelection(data) {
+  return request({ url: '/car-order-license/owner-selection-review', method: 'put', data })
 }
 
 export function archiveCarOrderLicense(data) {

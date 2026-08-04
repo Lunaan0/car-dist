@@ -28,6 +28,7 @@ import com.ruoyi.backend.entity.vo.InsuranceMaterialVO;
 import com.ruoyi.backend.entity.vo.InsuranceProductVO;
 import com.ruoyi.backend.entity.vo.InsuranceCoverageItemVO;
 import com.ruoyi.backend.entity.vo.InsuranceClaimVO;
+import com.ruoyi.backend.entity.vo.InsurancePolicyOrderOptionVO;
 import com.ruoyi.backend.mapper.CarInsuranceEventMapper;
 import com.ruoyi.backend.mapper.CarInsuranceCoverageItemMapper;
 import com.ruoyi.backend.mapper.CarInsurancePolicyMapper;
@@ -55,6 +56,7 @@ import org.springframework.util.StringUtils;
 
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.time.format.DateTimeFormatter;
 import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -66,6 +68,7 @@ import java.util.LinkedHashMap;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.UUID;
 import java.util.stream.Collectors;
 
 /** 三表收敛后的保险服务：产品、保单、保单动态。 */
@@ -79,6 +82,7 @@ public class CarInsuranceServiceImpl implements ICarInsuranceService {
     private static final String POLICY_STATUS_EFFECTIVE = "effective";
     private static final String POLICY_STATUS_EXPIRED = "expired";
     private static final String POLICY_STATUS_CANCELLED = "cancelled";
+    private static final DateTimeFormatter POLICY_NO_TIME_FORMATTER = DateTimeFormatter.ofPattern("yyyyMMddHHmmssSSS");
     private final CarInsuranceProductMapper productMapper;
     private final CarInsuranceCoverageItemMapper coverageItemMapper;
     private final CarInsurancePolicyMapper policyMapper;
@@ -160,6 +164,18 @@ public class CarInsuranceServiceImpl implements ICarInsuranceService {
     }
 
     @Override public InsurancePolicyVO getPolicy(Long id) { return toVo(requirePolicy(id), true); }
+
+    @Override
+    public List<InsurancePolicyOrderOptionVO> listPolicyOrderOptions() {
+        LambdaQueryWrapper<CarOrder> query = new LambdaQueryWrapper<CarOrder>()
+            .orderByDesc(CarOrder::getId);
+        applyOrderScope(query);
+        List<CarOrder> orders = orderMapper.selectList(query);
+        if (orders == null || orders.isEmpty()) {
+            return Collections.emptyList();
+        }
+        return orders.stream().map(this::toPolicyOrderOption).collect(Collectors.toList());
+    }
 
     @Override
     @Transactional(rollbackFor = Exception.class)
@@ -281,10 +297,11 @@ public class CarInsuranceServiceImpl implements ICarInsuranceService {
             assertPurchaseWorkflowReady(order);
         }
         entity.setStatus(targetStatus);
-        entity.setPolicyNo(dto.getPolicyNo().trim()); entity.setInsurerName(dto.getInsurerName().trim()); entity.setProductName(dto.getProductName().trim());
+        entity.setInsurerName(dto.getInsurerName().trim()); entity.setProductName(dto.getProductName().trim());
         applyNewCarCalculation(dto.getNewCarCalculation(), entity);
         entity.setUpdateBy(SecurityUtils.getUsername());
         if (entity.getId() == null) {
+            entity.setPolicyNo(generatePolicyNo());
             entity.setHandlerSysUserId(SecurityUtils.getUserId());
             entity.setCreateBy(SecurityUtils.getUsername());
             policyMapper.insert(entity);
@@ -387,6 +404,35 @@ public class CarInsuranceServiceImpl implements ICarInsuranceService {
                 .orderByDesc(CarInsuranceEvent::getId)));
         }
         return vo;
+    }
+
+    private InsurancePolicyOrderOptionVO toPolicyOrderOption(CarOrder order) {
+        InsurancePolicyOrderOptionVO option = new InsurancePolicyOrderOptionVO();
+        option.setOrderId(order.getId());
+        option.setOrderNo(order.getOrderNo());
+        Long customerId = order.getCustomerUserId() == null ? order.getUserId() : order.getCustomerUserId();
+        DistUser customer = customerId == null ? null : distUserService.getById(customerId);
+        if (customer != null) {
+            option.setCustomerName(StringUtils.hasText(customer.getRealName()) ? customer.getRealName() : customer.getUsername());
+        }
+        CarOrderInfo orderInfo = orderInfoMapper.selectById(order.getId());
+        if (orderInfo != null && orderInfo.getVariantId() != null) {
+            CarVariant variant = variantMapper.selectById(orderInfo.getVariantId());
+            if (variant != null) {
+                CarModel model = variant.getModelId() == null ? null : modelMapper.selectById(variant.getModelId());
+                String modelName = model == null ? "" : model.getName();
+                option.setVariantName(StringUtils.hasText(modelName) && StringUtils.hasText(variant.getName())
+                    ? modelName + " / " + variant.getName()
+                    : (StringUtils.hasText(modelName) ? modelName : variant.getName()));
+            }
+        }
+        return option;
+    }
+
+    /** 保单号由服务端生成，避免人工重复、改号以及前端伪造历史保单号。 */
+    private String generatePolicyNo() {
+        return "BD" + POLICY_NO_TIME_FORMATTER.format(LocalDateTime.now())
+            + UUID.randomUUID().toString().replace("-", "").substring(0, 6).toUpperCase(Locale.ROOT);
     }
 
     /**
@@ -659,6 +705,21 @@ public class CarInsuranceServiceImpl implements ICarInsuranceService {
 
     private boolean isAccessibleOrder(CarOrder order) {
         return departmentTaskScopePolicy.canAccessCurrentHandler(order.getHandlerSysUserId());
+    }
+
+    private void applyOrderScope(LambdaQueryWrapper<CarOrder> query) {
+        DepartmentTaskScopePolicy.Scope scope = DepartmentTaskScopePolicy.resolveCurrent();
+        switch (scope.type()) {
+            case ALL -> { }
+            case NONE -> query.apply("1 = 0");
+            case SELF -> query.and(item -> item.eq(CarOrder::getHandlerSysUserId, scope.userId())
+                .or().isNull(CarOrder::getHandlerSysUserId));
+            case DEPARTMENT -> {
+                List<Long> handlerIds = departmentTaskScopePolicy.resolveCurrentHandlerIds();
+                if (handlerIds == null || handlerIds.isEmpty()) query.apply("1 = 0");
+                else query.in(CarOrder::getHandlerSysUserId, handlerIds);
+            }
+        }
     }
 
     private List<Long> scopedHandlerIds() {

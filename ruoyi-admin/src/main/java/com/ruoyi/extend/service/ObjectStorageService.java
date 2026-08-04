@@ -16,6 +16,31 @@ public interface ObjectStorageService {
     String createPresignedGetUrl(String bucket, String objectKey);
 
     /**
+     * 返回用于浏览器预览的短时私有读取地址。实现需覆盖对象历史元数据中的 attachment 处置方式，
+     * 使图片、PDF 等浏览器支持的文件直接打开，而不是因上传时的下载标记被强制保存。
+     */
+    String createPresignedPreviewUrl(String bucket, String objectKey);
+
+    /**
+     * 生成私有对象的短时下载地址，并以附件形式响应。
+     * 文件名由服务端作为响应头参数写入签名，避免浏览器直接展示文件或使用对象键作为下载名称。
+     * 调用方仍需在调用前完成对象归属与访问权限校验。
+     */
+    String createPresignedDownloadUrl(String bucket, String objectKey, String fileName);
+
+    /**
+     * 将私有对象下载到受控临时文件，供应用服务在完成业务权限校验后代理预览。
+     * 调用方必须在响应完成或异常时删除返回的临时文件。
+     */
+    Path downloadPrivateObjectToTemporaryFile(String bucket, String objectKey);
+
+    /**
+     * 检查受控对象是否仍存在。仅在业务已完成对象归属校验后调用；对象不存在时返回 false，
+     * 存储服务不可用或无访问权限等其他异常仍应向上抛出，不能伪装成文件丢失。
+     */
+    boolean exists(String bucket, String objectKey);
+
+    /**
      * 返回公开对象的稳定代理读取地址。业务表仍只保存 objectKey，客户端通过应用服务读取 OSS，
      * 不直接暴露本机或内网 S3 端点。
      */

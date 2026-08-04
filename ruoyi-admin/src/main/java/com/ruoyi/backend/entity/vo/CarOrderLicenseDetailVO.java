@@ -1,5 +1,6 @@
 package com.ruoyi.backend.entity.vo;
 
+import com.fasterxml.jackson.annotation.JsonFormat;
 import lombok.Data;
 import lombok.EqualsAndHashCode;
 
@@ -13,11 +14,23 @@ public class CarOrderLicenseDetailVO extends CarOrderLicensePageVO {
     private Long vehicleId;
     private String acceptanceNo;
     private String acceptanceVoucherObjectKey;
+    private String ownerHandlingMode;
+    private String registrationCity;
+    private String ownerSubmittedPlateNo;
+    private String ownerSelectionVoucherObjectKey;
+    @JsonFormat(pattern = "yyyy-MM-dd HH:mm:ss")
+    private LocalDateTime ownerSelectionSubmittedTime;
+    private String ownerSelectionReviewStatus;
+    private String ownerSelectionReviewRemark;
+    @JsonFormat(pattern = "yyyy-MM-dd HH:mm:ss")
+    private LocalDateTime ownerSelectionReviewedTime;
     private String selectionMode;
+    @JsonFormat(pattern = "yyyy-MM-dd HH:mm:ss")
     private LocalDateTime selectionTime;
     private String drivingLicenseNo;
     private String drivingLicenseObjectKey;
     private String registrationArchiveObjectKey;
+    @JsonFormat(pattern = "yyyy-MM-dd HH:mm:ss")
     private LocalDateTime archiveTime;
     private List<CarOrderLicenseMaterialVO> materials;
     private List<CarOrderLicenseEventVO> events;
