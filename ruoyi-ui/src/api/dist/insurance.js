@@ -1,6 +1,8 @@
 import request from '@/utils/request'
 export const listInsuranceProducts = params => request({ url: '/dist-insurance/product/list', method: 'get', params })
+export const listInsuranceProductOptions = () => request({ url: '/dist-insurance/product-options', method: 'get' })
 export const saveInsuranceProduct = data => request({ url: '/dist-insurance/product', method: 'post', data })
+export const updateInsuranceProductStatus = (id, status) => request({ url: `/dist-insurance/product/${id}/status`, method: 'post', data: { status } })
 export const deleteInsuranceProduct = id => request({ url: `/dist-insurance/product/${id}`, method: 'delete' })
 export const listInsurancePolicies = params => request({ url: '/dist-insurance/policy/list', method: 'get', params })
 export const getInsurancePolicy = id => request({ url: `/dist-insurance/policy/${id}`, method: 'get' })
@@ -12,6 +14,7 @@ export const listInsuranceRenewalTasks = params => request({ url: '/dist-insuran
 export const listInsuranceClaims = params => request({ url: '/dist-insurance/claim/list', method: 'get', params })
 export const addInsuranceFollowup = data => request({ url: '/dist-insurance/followup', method: 'post', data })
 export const addInsuranceClaim = data => request({ url: '/dist-insurance/claim', method: 'post', data })
+export const updateInsuranceClaim = (id, data) => request({ url: `/dist-insurance/claim/${id}`, method: 'put', data })
 export const addInsuranceMaterial = data => request({ url: '/dist-insurance/material', method: 'post', data })
 export const listInsuranceCoverageItems = params => request({ url: '/dist-insurance/coverage-item/list', method: 'get', params })
 export const saveInsuranceCoverageItem = data => request({ url: '/dist-insurance/coverage-item', method: 'post', data })

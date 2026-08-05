@@ -25,6 +25,7 @@ import software.amazon.awssdk.core.sync.ResponseTransformer;
 import software.amazon.awssdk.regions.Region;
 import software.amazon.awssdk.services.s3.S3Client;
 import software.amazon.awssdk.services.s3.S3Configuration;
+import software.amazon.awssdk.services.s3.model.CreateBucketRequest;
 import software.amazon.awssdk.services.s3.model.CopyObjectRequest;
 import software.amazon.awssdk.services.s3.model.DeleteObjectRequest;
 import software.amazon.awssdk.services.s3.model.GetObjectRequest;
@@ -445,13 +446,26 @@ public class S3ObjectStorageServiceImpl implements ObjectStorageService {
                 getS3Client().headBucket(HeadBucketRequest.builder().bucket(bucket).build());
                 readyBuckets.add(providerBucket);
                 return;
+            } catch (S3Exception exception) {
+                if (exception.statusCode() != 404) {
+                    throw storageException("检查对象存储桶失败: " + bucket, exception);
+                }
+                if (!properties.isAutoCreateBucket()) {
+                    throw storageException("对象存储桶不存在，请先创建并授权当前密钥访问: " + bucket, exception);
+                }
             } catch (SdkException exception) {
+                throw storageException("检查对象存储桶失败: " + bucket, exception);
+            }
+
+            try {
                 /*
-                 * COS 桶必须在控制台按指定地域预先创建；运行时创建不仅需要额外 CAM 权限，
-                 * 还容易因地域、命名或 Bucket Policy 不一致产生不可预期的访问行为。
-                 * 因此统一要求部署前准备好桶，并在首次访问时给出明确错误。
+                 * RustFS 等自建 S3 服务在新环境中通常没有预置桶，首次上传时按配置自动补齐。
+                 * COS 默认关闭此开关，避免后端因地域、命名规则或 CAM 权限差异误建云端桶。
                  */
-                throw storageException("对象存储桶不存在或当前密钥无访问权限: " + bucket, exception);
+                getS3Client().createBucket(CreateBucketRequest.builder().bucket(bucket).build());
+                readyBuckets.add(providerBucket);
+            } catch (SdkException exception) {
+                throw storageException("创建对象存储桶失败: " + bucket, exception);
             }
         }
     }

@@ -9,6 +9,7 @@ import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.ruoyi.backend.entity.domain.CarFinanceApprovalRecord;
 import com.ruoyi.backend.entity.domain.CarFinanceCase;
 import com.ruoyi.backend.entity.domain.CarFinanceMaterial;
+import com.ruoyi.backend.entity.domain.CarInsurancePolicy;
 import com.ruoyi.backend.entity.domain.CarOrder;
 import com.ruoyi.backend.entity.domain.CarOrderInfo;
 import com.ruoyi.backend.entity.domain.CarOrderRepaymentRecord;
@@ -19,6 +20,7 @@ import com.ruoyi.backend.entity.dto.FinanceCaseSaveDTO;
 import com.ruoyi.backend.entity.dto.FinanceCaseTransitionDTO;
 import com.ruoyi.backend.entity.dto.FinanceMaterialSaveDTO;
 import com.ruoyi.backend.entity.dto.FinanceMaterialReviewDTO;
+import com.ruoyi.backend.entity.dto.FinanceMaterialSupplementDTO;
 import com.ruoyi.backend.entity.dto.FinanceRepaymentRegisterDTO;
 import com.ruoyi.backend.entity.vo.FinanceApprovalRecordVO;
 import com.ruoyi.backend.entity.vo.FinanceCaseVO;
@@ -30,6 +32,7 @@ import com.ruoyi.backend.enums.PaymentType;
 import com.ruoyi.backend.mapper.CarFinanceApprovalRecordMapper;
 import com.ruoyi.backend.mapper.CarFinanceCaseMapper;
 import com.ruoyi.backend.mapper.CarFinanceMaterialMapper;
+import com.ruoyi.backend.mapper.CarInsurancePolicyMapper;
 import com.ruoyi.backend.mapper.CarOrderInfoMapper;
 import com.ruoyi.backend.mapper.CarOrderRepaymentRecordMapper;
 import com.ruoyi.backend.mapper.CarVariantMapper;
@@ -82,6 +85,7 @@ public class CarFinanceServiceImpl implements ICarFinanceService {
     private final CarFinanceCaseMapper financeCaseMapper;
     private final CarFinanceMaterialMapper financeMaterialMapper;
     private final CarFinanceApprovalRecordMapper approvalRecordMapper;
+    private final CarInsurancePolicyMapper insurancePolicyMapper;
     private final DistOrderMapper orderMapper;
     private final CarOrderInfoMapper orderInfoMapper;
     private final CarOrderRepaymentRecordMapper repaymentRecordMapper;
@@ -459,6 +463,42 @@ public class CarFinanceServiceImpl implements ICarFinanceService {
         }
     }
 
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void supplementMaterial(FinanceMaterialSupplementDTO supplementDTO) {
+        financeCaseMapper.lockById(supplementDTO.getFinanceCaseId());
+        CarFinanceCase financeCase = claimCaseIfNeeded(requireAccessibleCase(supplementDTO.getFinanceCaseId()));
+        if (!Arrays.asList(DRAFT, MATERIAL_REVIEW, REJECTED).contains(financeCase.getStatus())) {
+            throw new ServiceException("金融档案已进入审批或后续阶段，不能补充资料");
+        }
+
+        String materialType = supplementDTO.getMaterialType().trim();
+        CarFinanceMaterial latest = financeMaterialMapper.selectOne(new LambdaQueryWrapper<CarFinanceMaterial>()
+            .eq(CarFinanceMaterial::getFinanceCaseId, financeCase.getId())
+            .eq(CarFinanceMaterial::getMaterialType, materialType)
+            .orderByDesc(CarFinanceMaterial::getId)
+            .last("limit 1"));
+        if (latest == null || !"rejected".equals(latest.getReviewStatus())) {
+            throw new ServiceException("该资料当前不处于已驳回状态，不能重复补件");
+        }
+
+        String objectKey = supplementDTO.getObjectKey().trim();
+        boolean alreadyRegistered = financeMaterialMapper.selectCount(new LambdaQueryWrapper<CarFinanceMaterial>()
+            .eq(CarFinanceMaterial::getFinanceCaseId, financeCase.getId())
+            .eq(CarFinanceMaterial::getObjectKey, objectKey)) > 0;
+        if (alreadyRegistered) {
+            throw new ServiceException("该文件已登记到金融档案，请勿重复上传");
+        }
+
+        FinanceMaterialSaveDTO material = new FinanceMaterialSaveDTO();
+        material.setMaterialType(materialType);
+        material.setFileName(supplementDTO.getFileName().trim());
+        material.setObjectKey(objectKey);
+        // 新版本独立入库并重置为待核验，审核人员仍可追溯原驳回文件及原因。
+        appendMaterials(financeCase, Collections.singletonList(material));
+        appendRecord(financeCase.getId(), financeCase.getStatus(), financeCase.getStatus(), "补充资料：" + materialType);
+    }
+
     private void syncLoanPlan(CarFinanceCase financeCase) {
         CarOrderInfo info = requireOrderInfo(financeCase.getOrderId());
         long monthly = financeCase.getMonthlyPaymentCents();
@@ -552,14 +592,58 @@ public class CarFinanceServiceImpl implements ICarFinanceService {
         FinanceCaseVO vo = new FinanceCaseVO();
         BeanUtils.copyProperties(financeCase, vo);
         CarOrder order = orderMapper.selectById(financeCase.getOrderId());
+        CarOrderInfo info = null;
         if (order != null) {
             vo.setOrderNo(order.getOrderNo());
             vo.setPaymentType(order.getPaymentType() == null ? null : order.getPaymentType().getValue());
             DistUser customer = order.getCustomerUserId() == null ? null : distUserMapper.selectById(order.getCustomerUserId());
             vo.setCustomerName(customer == null ? null : (StringUtils.hasText(customer.getRealName()) ? customer.getRealName() : customer.getUsername()));
-            CarOrderInfo info = orderInfoMapper.selectById(order.getId());
+            info = orderInfoMapper.selectById(order.getId());
             CarVariant variant = info == null || info.getVariantId() == null ? null : carVariantMapper.selectById(info.getVariantId());
             vo.setVariantName(variant == null ? null : variant.getName());
+        }
+        // 车主端先建草稿时机构/产品允许为空。历史订单的贷款机构可能已经记录在
+        // car_order_info.repayment_bank，产品名称则用贷款期数生成可识别的兼容名称，
+        // 避免后台列表把已有贷款方案显示成“/”。真实档案字段始终优先。
+        if (!StringUtils.hasText(vo.getInstitutionName()) && info != null
+            && StringUtils.hasText(info.getRepaymentBank())) {
+            vo.setInstitutionName(info.getRepaymentBank().trim());
+        }
+        if (!StringUtils.hasText(vo.getInstitutionName())
+            && StringUtils.hasText(financeCase.getBankProviderCode())) {
+            vo.setInstitutionName("manual".equalsIgnoreCase(financeCase.getBankProviderCode().trim())
+                ? "人工贷款通道"
+                : financeCase.getBankProviderCode().trim());
+        }
+        if (!StringUtils.hasText(vo.getInstitutionName())) {
+            vo.setInstitutionName("待确认机构");
+        }
+        if (!StringUtils.hasText(vo.getProductName())) {
+            Integer totalPeriods = financeCase.getTotalPeriods();
+            if (totalPeriods == null && info != null && info.getLoanYears() != null && info.getLoanYears() > 0) {
+                totalPeriods = info.getLoanYears() * 12;
+            }
+            vo.setProductName(totalPeriods == null || totalPeriods <= 0
+                ? "贷款方案（待确认期数）"
+                : "贷款方案（" + totalPeriods + "期）");
+        }
+        List<CarInsurancePolicy> policies = insurancePolicyMapper.selectList(
+            new LambdaQueryWrapper<CarInsurancePolicy>()
+                .eq(CarInsurancePolicy::getOrderId, financeCase.getOrderId())
+                .orderByDesc(CarInsurancePolicy::getId));
+        if (policies != null && !policies.isEmpty()) {
+            vo.setInsurerName(policies.stream()
+                .map(CarInsurancePolicy::getInsurerName)
+                .filter(StringUtils::hasText)
+                .map(String::trim)
+                .distinct()
+                .collect(Collectors.joining("、")));
+            vo.setInsuranceProductName(policies.stream()
+                .map(CarInsurancePolicy::getProductName)
+                .filter(StringUtils::hasText)
+                .map(String::trim)
+                .distinct()
+                .collect(Collectors.joining("、")));
         }
         if (includeDetails) {
             vo.setMaterials(financeMaterialMapper.selectList(new LambdaQueryWrapper<CarFinanceMaterial>()

@@ -45,6 +45,12 @@
           <el-tag size="small" :type="orderStatusType(scope.row.orderStatus)">{{ formatOrderStatus(scope.row.orderStatus) }}</el-tag>
         </template>
       </el-table-column>
+      <el-table-column label="购车阶段" align="center" width="130">
+        <template slot-scope="scope">
+          <el-tag v-if="isNewPurchaseFlow(scope.row)" size="small" effect="plain">{{ formatPurchaseStage(scope.row.purchaseStage) }}</el-tag>
+          <span v-else>-</span>
+        </template>
+      </el-table-column>
       <el-table-column label="付款方式" align="center" width="100">
         <template slot-scope="scope">
           <span>{{ formatPaymentType(scope.row.paymentType) }}</span>
@@ -71,7 +77,7 @@
           <span>{{ parseTime(scope.row.createTime) }}</span>
         </template>
       </el-table-column>
-      <el-table-column label="操作" align="center" width="160" class-name="small-padding fixed-width">
+      <el-table-column label="操作" align="center" width="190" class-name="small-padding fixed-width">
         <template slot-scope="scope">
           <el-button size="mini" type="text" icon="el-icon-view" @click="handleView(scope.row)" v-hasPermi="['order:query']">详情</el-button>
           <el-button v-if="!scope.row.handlerSysUserId" size="mini" type="text" icon="el-icon-s-claim" @click="handleClaim(scope.row)" v-hasPermi="['order:edit']">领取</el-button>
@@ -89,17 +95,30 @@
       @pagination="getList"
     />
 
-    <el-dialog title="订单详情" :visible.sync="detailOpen" width="680px" append-to-body>
+    <el-dialog
+      ref="detailDialog"
+      title="订单详情"
+      :visible.sync="detailOpen"
+      width="980px"
+      append-to-body
+      @closed="handleDepartmentDialogClosed"
+    >
       <el-descriptions :column="2" border>
         <el-descriptions-item label="订单编号">{{ detail.orderNo || '-' }}</el-descriptions-item>
         <el-descriptions-item label="订单状态">{{ formatOrderStatus(detail.orderStatus) }}</el-descriptions-item>
+        <el-descriptions-item label="购车阶段">{{ isNewPurchaseFlow(detail) ? formatPurchaseStage(detail.purchaseStage) : '-' }}</el-descriptions-item>
+        <el-descriptions-item label="定金金额">{{ fenToYuan(detail.depositAmountCents) }}</el-descriptions-item>
         <el-descriptions-item label="客户姓名">{{ detail.customerName || '-' }}</el-descriptions-item>
         <el-descriptions-item label="客户手机号">{{ detail.customerPhone || '-' }}</el-descriptions-item>
         <el-descriptions-item label="付款方式">{{ formatPaymentType(detail.paymentType) }}</el-descriptions-item>
-        <el-descriptions-item label="支付流水号">{{ payment.tradeNo || '-' }}</el-descriptions-item>
-        <el-descriptions-item label="支付环境">{{ payment.paymentEnvironment || '-' }}</el-descriptions-item>
-        <el-descriptions-item label="支付状态">{{ formatPaymentStatus(payment.status) }}</el-descriptions-item>
-        <el-descriptions-item label="实际支付金额">{{ fenToYuan(payment.amountCents) }}</el-descriptions-item>
+        <el-descriptions-item v-if="!isNewPurchaseFlow(detail)" label="支付流水号">{{ payment.tradeNo || '-' }}</el-descriptions-item>
+        <el-descriptions-item v-if="!isNewPurchaseFlow(detail)" label="支付环境">{{ payment.paymentEnvironment || '-' }}</el-descriptions-item>
+        <el-descriptions-item v-if="!isNewPurchaseFlow(detail)" label="支付状态">{{ formatPaymentStatus(payment.status) }}</el-descriptions-item>
+        <el-descriptions-item v-if="!isNewPurchaseFlow(detail)" label="实际支付金额">{{ fenToYuan(payment.amountCents) }}</el-descriptions-item>
+        <el-descriptions-item v-if="isNewPurchaseFlow(detail)" label="定金支付时间">{{ parseTime(detail.depositPaidTime) || '-' }}</el-descriptions-item>
+        <el-descriptions-item v-if="isNewPurchaseFlow(detail)" label="合同生效时间">{{ parseTime(detail.contractSignedTime) || '-' }}</el-descriptions-item>
+        <el-descriptions-item v-if="isNewPurchaseFlow(detail)" label="尾款支付时间">{{ parseTime(detail.finalPaymentPaidTime) || '-' }}</el-descriptions-item>
+        <el-descriptions-item v-if="isNewPurchaseFlow(detail)" label="实车 VIN">{{ detail.vin || '-' }}</el-descriptions-item>
         <el-descriptions-item label="交付服务费">{{ fenToYuan(detail.serviceFee) }}</el-descriptions-item>
         <el-descriptions-item label="服务费状态">{{ formatServiceFeeStatus(detail.serviceFeeStatus) }}</el-descriptions-item>
         <el-descriptions-item label="订单总额">{{ fenToYuan(detail.totalAmount) }}</el-descriptions-item>
@@ -111,11 +130,51 @@
         <el-descriptions-item label="质保起止">{{ detail.warrantyStartDate || '-' }} 至 {{ detail.warrantyEndDate || '-' }}</el-descriptions-item>
         <el-descriptions-item label="质保范围" :span="2">{{ detail.warrantyScope || '-' }}</el-descriptions-item>
       </el-descriptions>
+      <template v-if="isNewPurchaseFlow(detail)">
+        <div class="detail-section-title">落地费用</div>
+        <el-table :data="feeRows" size="mini" border>
+          <el-table-column prop="label" label="费用项目" min-width="120" />
+          <el-table-column label="报价金额（元）" min-width="130">
+            <template slot-scope="scope">{{ fenToYuan(scope.row.quoted) }}</template>
+          </el-table-column>
+          <el-table-column label="核定金额（元）" min-width="130">
+            <template slot-scope="scope">{{ fenToYuan(scope.row.confirmed) }}</template>
+          </el-table-column>
+        </el-table>
+        <div class="detail-section-title">部门跟进任务</div>
+        <el-table v-loading="taskLoading" :data="departmentTasks" size="mini" border empty-text="合同生效后生成部门任务">
+          <el-table-column label="部门" min-width="100">
+            <template slot-scope="scope">{{ formatDepartment(scope.row.departmentType) }}</template>
+          </el-table-column>
+          <el-table-column label="任务" min-width="150">
+            <template slot-scope="scope">{{ formatDepartmentTask(scope.row.taskType) }}</template>
+          </el-table-column>
+          <el-table-column label="状态" width="100">
+            <template slot-scope="scope">
+              <el-tag size="small" :type="departmentTaskStatusType(scope.row.taskStatus)">{{ formatDepartmentTaskStatus(scope.row.taskStatus) }}</el-tag>
+            </template>
+          </el-table-column>
+          <el-table-column label="阻塞原因" min-width="180" :show-overflow-tooltip="true">
+            <template slot-scope="scope">{{ formatBlockingReason(scope.row.blockingReason) }}</template>
+          </el-table-column>
+          <el-table-column label="完成时间" width="160">
+            <template slot-scope="scope">{{ parseTime(scope.row.completedTime) || '-' }}</template>
+          </el-table-column>
+          <el-table-column label="操作" width="100" align="center">
+            <template slot-scope="scope">
+              <el-button v-if="canNavigateDepartmentTask(scope.row)" type="text" size="mini" icon="el-icon-right" @click="navigateDepartmentTask(scope.row)">前往处理</el-button>
+              <span v-else>-</span>
+            </template>
+          </el-table-column>
+        </el-table>
+      </template>
       <div slot="footer" class="dialog-footer">
-        <el-button v-if="!payment.id && !detail.orderPaidTime" type="primary" @click="handleCreatePayment(detail)">发起模拟支付</el-button>
-        <el-button v-if="payment.status === 'PENDING' && payment.paymentEnvironment === 'mock'" type="primary" @click="handleMockPayment(detail)">模拟支付成功</el-button>
-        <el-button v-if="payment.status === 'PAID' && !detail.deliveredTime" type="danger" @click="handleRefundPayment(detail)">退款</el-button>
-        <el-button v-if="!detail.orderPaidTime && payment.status !== 'PENDING'" type="primary" @click="handlePayment(detail)">确认收款</el-button>
+        <el-button v-if="isNewPurchaseFlow(detail) && !detail.finalPaymentPaidTime" icon="el-icon-coin" @click="handleActualFees(detail)" v-hasPermi="['order:edit']" v-hasRole="['admin']">登记实际费用</el-button>
+        <el-button v-if="canAllocateVehicle" type="primary" icon="el-icon-truck" @click="handleAllocateVehicle(detail)" v-hasPermi="['order:edit']">分配实车</el-button>
+        <el-button v-if="!isNewPurchaseFlow(detail) && !payment.id && !detail.orderPaidTime" type="primary" @click="handleCreatePayment(detail)">发起模拟支付</el-button>
+        <el-button v-if="!isNewPurchaseFlow(detail) && payment.status === 'PENDING' && payment.paymentEnvironment === 'mock'" type="primary" @click="handleMockPayment(detail)">模拟支付成功</el-button>
+        <el-button v-if="!isNewPurchaseFlow(detail) && payment.status === 'PAID' && !detail.deliveredTime" type="danger" @click="handleRefundPayment(detail)">退款</el-button>
+        <el-button v-if="!isNewPurchaseFlow(detail) && !detail.orderPaidTime && payment.status !== 'PENDING'" type="primary" @click="handlePayment(detail)">确认收款</el-button>
         <el-button v-if="detail.orderPaidTime && !detail.deliveredTime" type="primary" @click="handleDelivery(detail)">确认交付</el-button>
         <el-button @click="detailOpen = false">关闭</el-button>
       </div>
@@ -140,11 +199,45 @@
         <el-button @click="editOpen = false">取 消</el-button>
       </div>
     </el-dialog>
+
+    <el-dialog title="登记订单实际费用" :visible.sync="actualFeeOpen" width="460px" append-to-body>
+      <el-form ref="actualFeeForm" :model="actualFeeForm" label-width="130px">
+        <el-form-item label="购置税（元）">
+          <el-input-number v-model="actualFeeForm.purchaseTaxYuan" :min="0" :max="10000000" :step="0.01" :precision="2" controls-position="right" style="width: 100%" />
+        </el-form-item>
+        <el-form-item label="保险费（元）">
+          <el-input-number v-model="actualFeeForm.insuranceYuan" :min="0" :max="10000000" :step="0.01" :precision="2" controls-position="right" style="width: 100%" />
+        </el-form-item>
+        <el-form-item label="上牌服务费（元）">
+          <el-input-number v-model="actualFeeForm.licenseFeeYuan" :min="0" :max="10000000" :step="0.01" :precision="2" controls-position="right" style="width: 100%" />
+        </el-form-item>
+      </el-form>
+      <div slot="footer" class="dialog-footer">
+        <el-button type="primary" @click="submitActualFees">保 存</el-button>
+        <el-button @click="actualFeeOpen = false">取 消</el-button>
+      </div>
+    </el-dialog>
+
+    <el-dialog title="确认车辆交付" :visible.sync="deliveryOpen" width="460px" append-to-body>
+      <el-form ref="deliveryForm" :model="deliveryForm" :rules="deliveryRules" label-width="130px">
+        <el-form-item label="实际交付时间" prop="deliveredTime">
+          <el-date-picker v-model="deliveryForm.deliveredTime" type="datetime" value-format="yyyy-MM-dd HH:mm:ss" placeholder="请选择交付时间" style="width: 100%" />
+        </el-form-item>
+        <el-form-item label="交车员工 ID" prop="deliveryEmployeeUserId">
+          <el-input-number v-model="deliveryForm.deliveryEmployeeUserId" :min="1" :precision="0" controls-position="right" style="width: 100%" />
+          <div class="form-tip">订单存在交付服务费时，必须填写该门店的有效正式员工 ID。</div>
+        </el-form-item>
+      </el-form>
+      <div slot="footer" class="dialog-footer">
+        <el-button type="primary" @click="submitDelivery">确 定</el-button>
+        <el-button @click="deliveryOpen = false">取 消</el-button>
+      </div>
+    </el-dialog>
   </div>
 </template>
 
 <script>
-import { claimCarOrder, confirmCarOrderPayment, confirmCarOrderDelivery, createCarOrderPayment, confirmMockCarOrderPayment, getCarOrder, getCarOrderPayment, listCarOrder, refundCarOrderPayment, updateOrderServiceFee } from '@/api/dist/order'
+import { allocateCarOrderVehicle, claimCarOrder, confirmCarOrderPayment, confirmCarOrderDelivery, createCarOrderPayment, confirmMockCarOrderPayment, getCarOrder, getCarOrderPayment, getOrderDepartmentTasks, listCarOrder, refundCarOrderPayment, updateOrderActualFees, updateOrderServiceFee } from '@/api/dist/order'
 import { createCarOrderLicense } from '@/api/dist/carOrderLicense'
 // 引入通用整数校验，与后端 OrderServiceFeeUpdateDTO 的 @NotNull @Min(0) 注解对齐
 // 说明：serviceFee 单位为"分"（Long），用 integerRangeRule 而非 amountRule（元）
@@ -160,8 +253,13 @@ export default {
       orderList: [],
       detailOpen: false,
       editOpen: false,
+      actualFeeOpen: false,
+      deliveryOpen: false,
       detail: {},
       payment: {},
+      departmentTasks: [],
+      pendingDepartmentRoute: null,
+      taskLoading: false,
       queryParams: {
         pageNum: 1,
         pageSize: 10,
@@ -175,12 +273,28 @@ export default {
         serviceFee: 0,
         serviceFeeStatus: 'UNSETTLED'
       },
+      actualFeeForm: {
+        orderId: undefined,
+        purchaseTaxYuan: 0,
+        insuranceYuan: 0,
+        licenseFeeYuan: 0
+      },
+      deliveryForm: {
+        orderId: undefined,
+        deliveredTime: undefined,
+        deliveryEmployeeUserId: undefined
+      },
       // 表单校验：与后端 OrderServiceFeeUpdateDTO 的 @NotNull/@Min(0)/@NotBlank 注解对齐
       rules: {
         // serviceFee 单位为"分"，对应后端 @NotNull @Min(0)
         serviceFee: integerRangeRule('交付服务费', { min: 0 }),
         serviceFeeStatus: [
           { required: true, message: '请选择服务费状态', trigger: 'change' }
+        ]
+      },
+      deliveryRules: {
+        deliveredTime: [
+          { required: true, message: '请选择实际交付时间', trigger: 'change' }
         ]
       },
       orderStatusOptions: [
@@ -194,6 +308,18 @@ export default {
         { label: '未结算', value: 'UNSETTLED' },
         { label: '已结算', value: 'SETTLED' }
       ]
+    }
+  },
+  computed: {
+    feeRows() {
+      return [
+        { label: '购置税', quoted: this.detail.quotedPurchaseTaxCents, confirmed: this.detail.confirmedPurchaseTaxCents },
+        { label: '保险费', quoted: this.detail.quotedInsuranceCents, confirmed: this.detail.confirmedInsuranceCents },
+        { label: '上牌服务费', quoted: this.detail.quotedLicenseFeeCents, confirmed: this.detail.confirmedLicenseFeeCents }
+      ]
+    },
+    canAllocateVehicle() {
+      return this.isNewPurchaseFlow(this.detail) && this.detail.depositPaidTime && this.detail.contractSignedTime && !this.detail.vehicleId && !this.detail.deliveredTime
     }
   },
   created() {
@@ -237,6 +363,21 @@ export default {
       }
       return 'info'
     },
+    isNewPurchaseFlow(order) {
+      return Boolean(order && order.orderType === 'new_car' && (order.purchaseStage || order.depositAmountCents !== undefined && order.depositAmountCents !== null))
+    },
+    formatPurchaseStage(value) {
+      const map = {
+        wait_deposit: '待支付定金',
+        wait_contract: '待签署合同',
+        wait_material: '待提交贷款资料',
+        wait_final_payment: '待支付尾款',
+        wait_vehicle: '待分配实车',
+        ready_for_delivery: '待确认交付',
+        delivered: '已交付'
+      }
+      return map[value] || value || '-'
+    },
     formatPaymentType(value) {
       if (value === 'full') {
         return '全款'
@@ -268,24 +409,144 @@ export default {
     serviceFeeStatusType(value) {
       return value === 'SETTLED' || value === 'settled' ? 'success' : 'info'
     },
+    formatDepartment(value) {
+      const map = {
+        finance: '金融审核',
+        finance_payment: '银行放款',
+        insurance: '保险',
+        license: '牌证',
+        payment: '财务收款',
+        vehicle: '车辆调度',
+        delivery: '车辆交付'
+      }
+      return map[value] || value || '-'
+    },
+    formatDepartmentTask(value) {
+      const map = {
+        review_loan_materials: '审核贷款资料',
+        confirm_bank_funding: '确认银行放款',
+        issue_policy: '出具保险保单',
+        register_vehicle: '办理车辆上牌',
+        final_payment: '确认尾款到账',
+        allocate_vehicle: '分配订单实车',
+        owner_handover: '完成车主交付'
+      }
+      return map[value] || value || '-'
+    },
+    formatDepartmentTaskStatus(value) {
+      const map = {
+        pending: '待处理',
+        processing: '处理中',
+        blocked: '前置阻塞',
+        completed: '已完成',
+        canceled: '已取消',
+        skipped: '已跳过'
+      }
+      return map[value] || value || '-'
+    },
+    departmentTaskStatusType(value) {
+      const map = {
+        completed: 'success',
+        processing: 'warning',
+        blocked: 'danger',
+        pending: 'info'
+      }
+      return map[value] || 'info'
+    },
+    formatBlockingReason(value) {
+      const map = {
+        'Waiting for finance approval': '等待贷款审批通过',
+        'Waiting for final landed fees confirmation': '等待最终落地费用确认',
+        'Waiting for finance/payment, insurance, license and vehicle allocation': '等待贷款或尾款、保险、牌证和配车流程完成'
+      }
+      return map[value] || value || '-'
+    },
+    // 仅为已有且具备权限的部门办理页面提供入口。配车由当前订单页执行，尾款收款和车辆交付暂无可按订单定位的独立办理页面。
+    departmentTaskNavigation(task) {
+      const taskKey = `${task.departmentType}:${task.taskType}`
+      const orderNo = this.detail.orderNo
+      const routes = {
+        'finance:review_loan_materials': { path: '/dist-finance-case', query: { orderNo }, permission: 'dist:finance:list' },
+        'finance_payment:confirm_bank_funding': { path: '/dist-finance-case', query: { orderNo }, permission: 'dist:finance:list' },
+        'insurance:issue_policy': { path: '/dist-insurance', query: { orderNo }, permission: 'dist:insurance:list' },
+        'license:register_vehicle': { path: '/carOrderLicense/handling', query: { orderNo }, permission: 'dist:car-order-license:list' }
+      }
+      return routes[taskKey] || null
+    },
+    canNavigateDepartmentTask(task) {
+      const target = this.departmentTaskNavigation(task)
+      if (!target) {
+        return false
+      }
+      const permissions = this.$store.getters.permissions || []
+      return permissions.includes('*:*:*') || permissions.includes(target.permission)
+    },
+    navigateDepartmentTask(task) {
+      const target = this.departmentTaskNavigation(task)
+      if (!target) {
+        return
+      }
+      this.pendingDepartmentRoute = {
+        path: target.path,
+        query: target.query
+      }
+      this.detailOpen = false
+    },
+    handleDepartmentDialogClosed() {
+      if (!this.pendingDepartmentRoute) {
+        return
+      }
+      const target = this.pendingDepartmentRoute
+      this.pendingDepartmentRoute = null
+      this.$router.push({
+        path: target.path,
+        query: target.query
+      })
+    },
     fenToYuan(value) {
       if (value === undefined || value === null || value === '') {
         return '-'
       }
       return (Number(value) / 100).toFixed(2)
     },
+    // 页面按元录入以符合财务人员的使用习惯；接口和数据库继续使用整数分，避免小数金额参与后端计算。
+    centsToYuan(value) {
+      if (value === undefined || value === null || value === '') {
+        return 0
+      }
+      return Number(value) / 100
+    },
+    yuanToCents(value) {
+      if (value === undefined || value === null || value === '') {
+        return undefined
+      }
+      return Math.round(Number(value) * 100)
+    },
     handleView(row) {
       getCarOrder(row.id).then(response => {
         this.detail = response.data || {}
-        // 详情弹窗复用同一个对象；先清空上一笔流水，避免异步读取期间短暂展示错误订单的支付信息。
         this.payment = {}
+        this.departmentTasks = []
         this.detailOpen = true
-        this.loadPayment(row.id)
+        // 新购车流程由定金和尾款两笔通用支付组成，不能再读取或操作旧整单流水。
+        if (this.isNewPurchaseFlow(this.detail)) {
+          this.loadDepartmentTasks(row.id)
+        } else {
+          this.loadPayment(row.id)
+        }
       })
     },
     loadPayment(orderId) {
       getCarOrderPayment(orderId).then(response => {
         this.payment = response.data || {}
+      })
+    },
+    loadDepartmentTasks(orderId) {
+      this.taskLoading = true
+      getOrderDepartmentTasks(orderId).then(response => {
+        this.departmentTasks = response.data || []
+      }).finally(() => {
+        this.taskLoading = false
       })
     },
     handleCreatePayment(row) {
@@ -334,14 +595,60 @@ export default {
       }).catch(() => {})
     },
     handleDelivery(row) {
-      this.$prompt('请输入实际交付时间，格式：yyyy-MM-dd HH:mm:ss。质保将从该时间起算。', '确认交付', {
-        inputValue: this.currentDateTime(),
-        inputPattern: /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/,
-        inputErrorMessage: '时间格式应为 yyyy-MM-dd HH:mm:ss'
-      }).then(({ value }) => {
-        return confirmCarOrderDelivery(row.id, { deliveredTime: value })
+      this.deliveryForm = {
+        orderId: row.id,
+        deliveredTime: this.currentDateTime(),
+        deliveryEmployeeUserId: row.deliveryBeneficiaryUserId || undefined
+      }
+      this.deliveryOpen = true
+      this.$nextTick(() => this.$refs.deliveryForm && this.$refs.deliveryForm.clearValidate())
+    },
+    submitDelivery() {
+      this.$refs.deliveryForm.validate(valid => {
+        if (!valid) {
+          return
+        }
+        // 交付服务费会直接归属到实际交车人，因此有费用时不允许只登记交付时间。
+        if (Number(this.detail.serviceFee || 0) > 0 && !this.deliveryForm.deliveryEmployeeUserId) {
+          this.$modal.msgError('订单存在交付服务费，请填写实际交车员工 ID')
+          return
+        }
+        confirmCarOrderDelivery(this.deliveryForm.orderId, {
+          deliveredTime: this.deliveryForm.deliveredTime,
+          deliveryEmployeeUserId: this.deliveryForm.deliveryEmployeeUserId
+        }).then(() => {
+          this.$modal.msgSuccess('已确认交付，订单质保已启用')
+          this.deliveryOpen = false
+          this.refreshDetailAndList(this.deliveryForm.orderId)
+        })
+      })
+    },
+    handleActualFees(row) {
+      this.actualFeeForm = {
+        orderId: row.id,
+        purchaseTaxYuan: this.centsToYuan(row.confirmedPurchaseTaxCents),
+        insuranceYuan: this.centsToYuan(row.confirmedInsuranceCents),
+        licenseFeeYuan: this.centsToYuan(row.confirmedLicenseFeeCents)
+      }
+      this.actualFeeOpen = true
+    },
+    submitActualFees() {
+      updateOrderActualFees({
+        orderId: this.actualFeeForm.orderId,
+        purchaseTaxCents: this.yuanToCents(this.actualFeeForm.purchaseTaxYuan),
+        insuranceCents: this.yuanToCents(this.actualFeeForm.insuranceYuan),
+        licenseFeeCents: this.yuanToCents(this.actualFeeForm.licenseFeeYuan)
       }).then(() => {
-        this.$modal.msgSuccess('已确认交付，订单质保已启用')
+        this.$modal.msgSuccess('实际费用已保存，等待购车人确认最终落地费用')
+        this.actualFeeOpen = false
+        this.refreshDetailAndList(this.actualFeeForm.orderId)
+      })
+    },
+    handleAllocateVehicle(row) {
+      this.$modal.confirm('确认按订单车型、门店和颜色锁定一辆可用实车吗？').then(() => {
+        return allocateCarOrderVehicle(row.id)
+      }).then(() => {
+        this.$modal.msgSuccess('实车分配成功')
         this.refreshDetailAndList(row.id)
       }).catch(() => {})
     },
@@ -349,8 +656,14 @@ export default {
       this.getList()
       getCarOrder(orderId).then(response => {
         this.detail = response.data || {}
+        if (this.isNewPurchaseFlow(this.detail)) {
+          this.payment = {}
+          this.loadDepartmentTasks(orderId)
+        } else {
+          this.departmentTasks = []
+          this.loadPayment(orderId)
+        }
       })
-      this.loadPayment(orderId)
     },
     currentDateTime() {
       const date = new Date()
@@ -405,6 +718,20 @@ export default {
   color: #909399;
   font-size: 12px;
   line-height: 1.4;
+  margin-top: 4px;
+}
+
+.detail-section-title {
+  color: #303133;
+  font-size: 14px;
+  font-weight: 600;
+  margin: 18px 0 10px;
+}
+
+.form-tip {
+  color: #909399;
+  font-size: 12px;
+  line-height: 1.5;
   margin-top: 4px;
 }
 </style>

@@ -6,6 +6,7 @@ import com.ruoyi.backend.entity.dto.FinanceCaseSaveDTO;
 import com.ruoyi.backend.entity.dto.FinanceCaseTransitionDTO;
 import com.ruoyi.backend.entity.dto.FinanceRepaymentRegisterDTO;
 import com.ruoyi.backend.entity.dto.FinanceMaterialReviewDTO;
+import com.ruoyi.backend.entity.dto.FinanceMaterialSupplementDTO;
 import com.ruoyi.backend.entity.vo.FinanceCaseVO;
 import com.ruoyi.backend.entity.vo.FinanceCaseOverviewVO;
 import com.ruoyi.backend.entity.vo.FinanceLoanOrderOptionVO;
@@ -20,6 +21,7 @@ public interface ICarFinanceService {
     Long saveCase(FinanceCaseSaveDTO saveDTO);
     void transition(FinanceCaseTransitionDTO transitionDTO);
     void reviewMaterial(FinanceMaterialReviewDTO reviewDTO);
+    void supplementMaterial(FinanceMaterialSupplementDTO supplementDTO);
     void registerRepayment(FinanceRepaymentRegisterDTO registerDTO);
 
     /** 校验订单和当前人员的数据范围后，返回该订单唯一的私有资料目录。 */

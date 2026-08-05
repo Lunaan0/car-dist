@@ -9,6 +9,8 @@ object-storage:
     secret-key: ${RUSTFS_SECRET_KEY:}
     region: ${RUSTFS_REGION:us-east-1}
     path-style-access-enabled: true
+    # 自建 RustFS 新环境首次上传时自动补齐桶；如由运维统一建桶，可通过环境变量关闭。
+    auto-create-bucket: ${RUSTFS_AUTO_CREATE_BUCKET:true}
     public-bucket: ${RUSTFS_PUBLIC_BUCKET:ruoyi-files}
     private-bucket: ${RUSTFS_PRIVATE_BUCKET:ruoyi-private}
     public-url-prefix: ${RUSTFS_PUBLIC_URL_PREFIX:http://localhost:8080/app/storage/public}
@@ -26,6 +28,8 @@ object-storage:
     region: ${TENCENT_COS_REGION:}
     # Tencent COS requires virtual-hosted URLs; path-style signatures are invalid.
     path-style-access-enabled: false
+    # COS 桶应在控制台按正确地域预先创建，避免应用运行账号持有建桶权限。
+    auto-create-bucket: ${TENCENT_COS_AUTO_CREATE_BUCKET:false}
     # 当前 COS 账户仅有一个桶时允许公私访问策略共用该桶；私有对象仍由业务接口鉴权并生成短期签名 URL。
     allow-shared-bucket: ${TENCENT_COS_ALLOW_SHARED_BUCKET:true}
     public-bucket: ${TENCENT_COS_PUBLIC_BUCKET:}

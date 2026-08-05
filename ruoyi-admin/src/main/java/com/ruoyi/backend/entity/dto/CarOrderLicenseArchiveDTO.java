@@ -17,11 +17,9 @@ public class CarOrderLicenseArchiveDTO {
     @NotBlank(message = "车辆备案资料OSS对象键不能为空")
     private String registrationArchiveObjectKey;
 
-    @NotNull(message = "购置税实缴金额不能为空")
     @Min(value = 0, message = "购置税实缴金额不能小于0")
     private Long purchaseTaxCents;
 
-    @NotNull(message = "上牌服务费实收金额不能为空")
     @Min(value = 0, message = "上牌服务费实收金额不能小于0")
     private Long licenseFeeCents;
 }

@@ -21,7 +21,15 @@ public interface ICarInsuranceService {
 
     IPage<InsuranceProductVO> listProducts(Integer pageNum, Integer pageSize, String keyword, String status);
 
+    /**
+     * 供 App 购车下单页和后台新建保单选择的保险产品；只返回当前启用的方案，
+     * 保障项仍以产品保存时的原始 JSON 配置返回。
+     */
+    List<InsuranceProductVO> listEnabledProductsForApp();
+
     Long saveProduct(InsuranceProductSaveDTO dto);
+
+    void updateProductStatus(Long id, String status);
 
     void deleteProduct(Long id);
 
@@ -32,7 +40,7 @@ public interface ICarInsuranceService {
     void deleteCoverageItem(Long id);
 
     IPage<InsurancePolicyVO> listPolicies(Integer pageNum, Integer pageSize, String keyword, String status,
-                                           String expiryBefore);
+                                           String orderNo, String expiryBefore);
 
     InsurancePolicyVO getPolicy(Long id);
 
@@ -55,4 +63,11 @@ public interface ICarInsuranceService {
     void addFollowup(InsuranceFollowupSaveDTO dto);
 
     void addClaim(InsuranceClaimSaveDTO dto);
+
+    /**
+     * 更新已登记理赔案件的当前处理信息。
+     * 理赔案件归属保单在创建后不能变更，避免通过编辑将案件转移到其他保单。
+     */
+    void updateClaim(Long id, InsuranceClaimSaveDTO dto);
+
 }

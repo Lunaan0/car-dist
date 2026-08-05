@@ -1,10 +1,14 @@
 package com.ruoyi.backend.service;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.ruoyi.backend.entity.domain.CarSalePackage;
+import com.ruoyi.backend.entity.domain.CarInsuranceProduct;
 import com.ruoyi.backend.entity.domain.CarVariant;
 import com.ruoyi.backend.entity.dto.CalculatePriceDto;
 import com.ruoyi.backend.entity.vo.CalculatePriceVo;
 import com.ruoyi.backend.enums.EnergyType;
+import com.ruoyi.backend.mapper.CarInsuranceProductMapper;
 import com.ruoyi.backend.mapper.CarVariantMapper;
 import com.ruoyi.backend.utils.NewCarInsuranceCalculatorSupport;
 import com.ruoyi.common.exception.ServiceException;
@@ -15,6 +19,7 @@ import org.springframework.stereotype.Service;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.util.EnumSet;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
@@ -26,9 +31,11 @@ import java.util.stream.Collectors;
 public class PriceCalculateService {
     private static final String TAX_RULE_VERSION = "purchase_tax_20260716";
     private static final String INSURANCE_RULE_VERSION = "new_car_v1";
+    private static final ObjectMapper INSURANCE_CONFIG_MAPPER = new ObjectMapper();
 
     private final CarVariantMapper carVariantMapper;
     private final ICarSalePackageService carSalePackageService;
+    private final CarInsuranceProductMapper carInsuranceProductMapper;
 
     @Value("${car.default-loan-rate:4.9}")
     private double defaultLoanRate;
@@ -107,11 +114,79 @@ public class PriceCalculateService {
                 NewCarInsuranceCalculatorSupport.SeatCoverage.valueOf(
                     seat.toUpperCase(Locale.ROOT)),
                 additions);
-            long insuranceCents = insurance.totalPremium().movePointRight(2).longValueExact();
+            long defaultInsuranceCents = insurance.totalPremium().movePointRight(2).longValueExact();
+            long insuranceCents = resolveInsurancePremiumCents(dto, defaultInsuranceCents);
             return new ExtraQuote(purchaseTax, insuranceCents,
                 Math.max(0L, defaultLicenseServiceFeeCents), thirdParty, seat, List.copyOf(additional));
         } catch (IllegalArgumentException | ArithmeticException exception) {
             throw new ServiceException("Invalid new-car insurance selection");
+        }
+    }
+
+    /**
+     * 未选方案时沿用新车通用险种计算；选中方案后，保费必须完全取自该方案的保障项配置，
+     * 才能让前端预估、下单落库和保险方案快照使用同一份金额口径。
+     */
+    private long resolveInsurancePremiumCents(CalculatePriceDto dto, long defaultInsuranceCents) {
+        if (dto.getInsuranceProductId() == null) {
+            return defaultInsuranceCents;
+        }
+        CarInsuranceProduct product = carInsuranceProductMapper.selectById(dto.getInsuranceProductId());
+        if (product == null || !"enabled".equals(product.getStatus())) {
+            throw new ServiceException("所选保险方案不存在或已停用，请重新选择");
+        }
+        if (product.getSuggestedPremiumCents() != null && product.getSuggestedPremiumCents() < 0) {
+            throw new ServiceException("所选保险方案的建议保费不合法");
+        }
+
+        try {
+            JsonNode config = INSURANCE_CONFIG_MAPPER.readTree(product.getCoverageConfigJson());
+            if (config == null || !config.isArray() || config.isEmpty()) {
+                return product.getSuggestedPremiumCents() == null
+                    ? defaultInsuranceCents : product.getSuggestedPremiumCents();
+            }
+
+            Set<Long> requestedItemIds = new LinkedHashSet<>();
+            if (dto.getInsuranceCoverageItemIds() != null) {
+                for (Long itemId : dto.getInsuranceCoverageItemIds()) {
+                    if (itemId == null || !requestedItemIds.add(itemId)) {
+                        throw new ServiceException("保险保障项目不能为空且不能重复选择");
+                    }
+                }
+            }
+
+            Set<Long> availableItemIds = new LinkedHashSet<>();
+            long totalPremiumCents = 0L;
+            boolean includedCoverage = false;
+            for (JsonNode item : config) {
+                if (!item.isObject()) {
+                    throw new ServiceException("所选保险方案的保障项配置异常，请重新选择");
+                }
+                JsonNode itemIdNode = item.path("coverageItemId");
+                Long itemId = itemIdNode.canConvertToLong() ? itemIdNode.longValue() : null;
+                if (itemId != null) {
+                    availableItemIds.add(itemId);
+                }
+                if (!item.path("basicDefault").asBoolean(false)
+                    && (itemId == null || !requestedItemIds.contains(itemId))) {
+                    continue;
+                }
+                JsonNode premiumNode = item.path("premiumCents");
+                if (!premiumNode.canConvertToLong() || premiumNode.longValue() < 0) {
+                    throw new ServiceException("所选保险方案的保障项保费不合法");
+                }
+                totalPremiumCents = Math.addExact(totalPremiumCents, premiumNode.longValue());
+                includedCoverage = true;
+            }
+            if (!availableItemIds.containsAll(requestedItemIds)) {
+                throw new ServiceException("所选保障项目不属于当前保险方案，请重新选择");
+            }
+            return includedCoverage ? totalPremiumCents
+                : (product.getSuggestedPremiumCents() == null ? 0L : product.getSuggestedPremiumCents());
+        } catch (ServiceException exception) {
+            throw exception;
+        } catch (Exception exception) {
+            throw new ServiceException("所选保险方案的保障项配置异常，请重新选择");
         }
     }
 

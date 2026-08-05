@@ -30,6 +30,28 @@ export function updateOrderServiceFee(data) {
   })
 }
 
+export function updateOrderActualFees(data) {
+  return request({
+    url: '/order/actual-fees',
+    method: 'put',
+    data: data
+  })
+}
+
+export function getOrderDepartmentTasks(id) {
+  return request({
+    url: '/order/' + id + '/department-tasks',
+    method: 'get'
+  })
+}
+
+export function allocateCarOrderVehicle(id) {
+  return request({
+    url: '/order/' + id + '/vehicle/allocate',
+    method: 'post'
+  })
+}
+
 export function confirmCarOrderPayment(id, data) {
   return request({
     url: '/order/' + id + '/payment/confirm',

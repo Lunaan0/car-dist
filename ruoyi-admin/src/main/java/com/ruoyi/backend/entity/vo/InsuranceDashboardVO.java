@@ -30,5 +30,4 @@ public class InsuranceDashboardVO {
     private long paidPremiumCents;
 
     /** 已收保单产生的佣金，单位：分。 */
-    private long paidCommissionCents;
 }

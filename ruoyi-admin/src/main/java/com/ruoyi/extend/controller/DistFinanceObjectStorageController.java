@@ -27,7 +27,7 @@ public class DistFinanceObjectStorageController {
     private final ObjectStorageService objectStorageService;
     private final ICarFinanceService carFinanceService;
 
-    @PreAuthorize("@ss.hasPermi('dist:finance:add')")
+    @PreAuthorize("@ss.hasAnyPermi('dist:finance:add,dist:finance:edit')")
     @PostMapping(consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     @Operation(summary = "上传金融资料", description = "上传身份证明、收入证明等私有金融资料，返回可持久化的 OSS 对象键")
     public Result<ObjectStorageUploadVo> upload(@RequestParam("orderId") Long orderId,

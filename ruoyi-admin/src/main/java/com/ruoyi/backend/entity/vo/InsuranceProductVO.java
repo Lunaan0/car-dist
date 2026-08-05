@@ -15,7 +15,6 @@ public class InsuranceProductVO {
     private String coverageConfigJson;
     private String deductibleClause;
     private Long suggestedPremiumCents;
-    private Double commissionRate;
     private String status;
     private List<Long> coverageItemIds;
     private List<String> coverageItemNames;

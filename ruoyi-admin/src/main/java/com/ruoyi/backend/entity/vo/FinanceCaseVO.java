@@ -18,6 +18,8 @@ public class FinanceCaseVO {
     private String status;
     private String institutionName;
     private String productName;
+    private String insurerName;
+    private String insuranceProductName;
     private Long approvedAmountCents;
     private Double annualRate;
     private Integer totalPeriods;

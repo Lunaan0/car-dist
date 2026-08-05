@@ -19,8 +19,6 @@ public class InsurancePolicyVO {
 
     private Long premiumCents;
 
-    private Long commissionCents;
-
     /** 0 未确认收款，1 已确认收款。 */
     private String payStatus;
 

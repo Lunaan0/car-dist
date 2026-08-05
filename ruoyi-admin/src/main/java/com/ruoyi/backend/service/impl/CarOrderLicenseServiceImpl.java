@@ -201,7 +201,8 @@ public class CarOrderLicenseServiceImpl implements ICarOrderLicenseService {
         license.setLicenseStatus(MATERIAL_REVIEW);
         license.setMaterialStatus(MATERIAL_REVIEW);
         updateLicense(license, previous);
-        appendEvent(licenseId, "MATERIAL_UPLOAD", previous, MATERIAL_REVIEW, "上传资料：" + material.getMaterialType());
+        appendEvent(licenseId, "MATERIAL_UPLOAD", previous, MATERIAL_REVIEW,
+            "上传资料：" + materialTypeName(material.getMaterialType()));
         return material.getId();
     }
 
@@ -240,14 +241,14 @@ public class CarOrderLicenseServiceImpl implements ICarOrderLicenseService {
             license.setLicenseStatus(MATERIAL_REJECTED);
             license.setMaterialStatus(REVIEW_REJECTED);
             appendEvent(license.getId(), "MATERIAL_REVIEW", previous, MATERIAL_REJECTED,
-                "驳回资料：" + material.getMaterialType() + "，原因：" + remark);
+                "驳回资料：" + materialTypeName(material.getMaterialType()) + "，原因：" + remark);
         } else if (!hasPendingMaterial(license.getId()) && hasAllRequiredMaterialsApproved(license.getId())) {
             license.setMaterialStatus(REVIEW_APPROVED);
             appendEvent(license.getId(), "MATERIAL_REVIEW", previous, previous,
-                "审核通过资料：" + material.getMaterialType() + "；资料核验完成");
+                "审核通过资料：" + materialTypeName(material.getMaterialType()) + "；资料核验完成");
         } else {
             appendEvent(license.getId(), "MATERIAL_REVIEW", previous, previous,
-                "审核通过资料：" + material.getMaterialType());
+                "审核通过资料：" + materialTypeName(material.getMaterialType()));
         }
         updateLicense(license, previous);
     }
@@ -403,6 +404,20 @@ public class CarOrderLicenseServiceImpl implements ICarOrderLicenseService {
     public void archive(CarOrderLicenseArchiveDTO dto) {
         CarOrderLicense license = requireLicense(dto.getLicenseId());
         if (!SELECTED.equals(license.getLicenseStatus())) throw new ServiceException("完成选号后才能归档行驶证和车辆备案资料");
+        CarOrderInfo orderInfo = orderInfoMapper.selectById(license.getOrderId());
+        if (orderInfo == null) {
+            throw new ServiceException("购车订单缺少价格快照");
+        }
+        Long purchaseTaxCents = dto.getPurchaseTaxCents() != null
+            ? dto.getPurchaseTaxCents() : orderInfo.getConfirmedPurchaseTaxCents();
+        Long licenseFeeCents = dto.getLicenseFeeCents() != null
+            ? dto.getLicenseFeeCents() : orderInfo.getConfirmedLicenseFeeCents();
+        if (purchaseTaxCents == null) {
+            throw new ServiceException("请先登记购置税实际金额");
+        }
+        if (licenseFeeCents == null) {
+            throw new ServiceException("请先登记上牌服务费实际金额");
+        }
         license.setDrivingLicenseNo(dto.getDrivingLicenseNo().trim());
         license.setDrivingLicenseObjectKey(requireObjectKey(dto.getDrivingLicenseObjectKey(), license.getId(), "archive", "行驶证"));
         license.setRegistrationArchiveObjectKey(requireObjectKey(dto.getRegistrationArchiveObjectKey(), license.getId(), "archive", "车辆备案资料"));
@@ -412,11 +427,15 @@ public class CarOrderLicenseServiceImpl implements ICarOrderLicenseService {
         license.setArchiveTime(LocalDateTime.now());
         license.setLicenseStatus(ARCHIVED);
         updateLicense(license, SELECTED);
-        OrderActualFeeUpdateDTO feeUpdate = new OrderActualFeeUpdateDTO();
-        feeUpdate.setOrderId(license.getOrderId());
-        feeUpdate.setPurchaseTaxCents(dto.getPurchaseTaxCents());
-        feeUpdate.setLicenseFeeCents(dto.getLicenseFeeCents());
-        purchaseFeeFinalizationService.recordActualFees(feeUpdate);
+        // 后台订单页可能已经登记过实际费用。归档请求未携带费用时直接复用快照，
+        // 避免重复写入把车主已确认的费用状态重新改为“待确认”。
+        if (dto.getPurchaseTaxCents() != null || dto.getLicenseFeeCents() != null) {
+            OrderActualFeeUpdateDTO feeUpdate = new OrderActualFeeUpdateDTO();
+            feeUpdate.setOrderId(license.getOrderId());
+            feeUpdate.setPurchaseTaxCents(dto.getPurchaseTaxCents());
+            feeUpdate.setLicenseFeeCents(dto.getLicenseFeeCents());
+            purchaseFeeFinalizationService.recordActualFees(feeUpdate);
+        }
         appendEvent(license.getId(), "ARCHIVE", SELECTED, ARCHIVED, "行驶证及车辆备案资料已归档");
     }
 
@@ -514,6 +533,34 @@ public class CarOrderLicenseServiceImpl implements ICarOrderLicenseService {
         eventMapper.insert(event);
     }
 
+    /** 将资料类型枚举转换为后台时间线使用的中文名称，未知值保留原值便于兼容扩展类型。 */
+    private String materialTypeName(String materialType) {
+        if (materialType == null) {
+            return "";
+        }
+        return switch (materialType) {
+            case "IDENTITY_PROOF" -> "身份证明";
+            case "VEHICLE_CERTIFICATE" -> "车辆合格证";
+            case "PURCHASE_INVOICE" -> "购车发票";
+            case "COMPULSORY_INSURANCE" -> "交强险凭证";
+            case OWNER_SELECTION_VOUCHER -> "自主选号凭证";
+            default -> materialType;
+        };
+    }
+
+    /** 兼容历史事件记录：详情接口返回前，将事件内容中的英文资料枚举转换为中文。 */
+    private String materialTypeNameInEvent(String eventContent) {
+        if (eventContent == null) {
+            return null;
+        }
+        return eventContent
+            .replace("IDENTITY_PROOF", "身份证明")
+            .replace("VEHICLE_CERTIFICATE", "车辆合格证")
+            .replace("PURCHASE_INVOICE", "购车发票")
+            .replace("COMPULSORY_INSURANCE", "交强险凭证")
+            .replace(OWNER_SELECTION_VOUCHER, "自主选号凭证");
+    }
+
     private void appendOrderLog(Long orderId, String description, CarOrderStatus status) {
         CarOrderFlowLog log = new CarOrderFlowLog();
         log.setOrderId(orderId);
@@ -561,6 +608,7 @@ public class CarOrderLicenseServiceImpl implements ICarOrderLicenseService {
     private CarOrderLicenseEventVO toEventVo(CarOrderLicenseEvent source) {
         CarOrderLicenseEventVO target = new CarOrderLicenseEventVO();
         BeanUtils.copyProperties(source, target);
+        target.setEventContent(materialTypeNameInEvent(source.getEventContent()));
         return target;
     }
 

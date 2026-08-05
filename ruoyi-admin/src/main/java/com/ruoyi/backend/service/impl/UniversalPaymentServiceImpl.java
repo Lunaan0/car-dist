@@ -39,6 +39,8 @@ public class UniversalPaymentServiceImpl implements IUniversalPaymentService {
     private static final String PAID = "PAID";
     private static final String REFUNDING = "REFUNDING";
     private static final String REFUNDED = "REFUNDED";
+    private static final String CLOSED = "CLOSED";
+    private static final long PENDING_TTL_MILLIS = 15L * 60L * 1000L;
     private static final DateTimeFormatter NO_TIME = DateTimeFormatter.ofPattern("yyyyMMddHHmmssSSS");
 
     private final PaymentTransactionMapper transactionMapper;
@@ -63,7 +65,7 @@ public class UniversalPaymentServiceImpl implements IUniversalPaymentService {
         PaymentBizType bizType = PaymentBizType.fromCode(dto.getBizType());
         PaymentMethod method = PaymentMethod.fromCode(dto.getPaymentMethod());
         Target target = resolveTarget(payerUserId, bizType, dto.getBizId());
-        PaymentTransaction existing = latest(bizType, dto.getBizId());
+        PaymentTransaction existing = closeExpiredPending(latest(bizType, dto.getBizId()));
         if (existing != null && PENDING.equals(existing.getStatus())) return toVo(existing);
         if (existing != null && PAID.equals(existing.getStatus())) throw new ServiceException("该订单已支付");
 
@@ -76,8 +78,10 @@ public class UniversalPaymentServiceImpl implements IUniversalPaymentService {
         transaction.setPaymentMethod(method.getCode());
         transaction.setPaymentEnvironment(environmentResolver.resolve().getValue());
         transaction.setAmountCents(target.amountCents());
+        if (target.zeroAmountSettlement()) {
+            return settleZeroAmount(transaction, bizType);
+        }
         transaction.setStatus(PENDING);
-        channel(method).create(transaction);
         try {
             if (transactionMapper.insert(transaction) != 1) {
                 throw new ServiceException("创建支付交易失败");
@@ -90,6 +94,57 @@ public class UniversalPaymentServiceImpl implements IUniversalPaymentService {
             }
             return toVo(pending);
         }
+        /*
+         * 先插入 PENDING 记录，让数据库唯一键成为并发请求调用外部渠道前的裁决点。
+         * 渠道必须使用 tradeNo 作为幂等键；即使网络响应丢失，后续补偿也只能重试同一平台交易号。
+         */
+        channel(method).create(transaction);
+        if (transactionMapper.update(null, new LambdaUpdateWrapper<PaymentTransaction>()
+            .eq(PaymentTransaction::getId, transaction.getId())
+            .eq(PaymentTransaction::getStatus, PENDING)
+            .set(PaymentTransaction::getRequestPayload, transaction.getRequestPayload())
+            .set(PaymentTransaction::getResponsePayload, transaction.getResponsePayload())) != 1) {
+            throw new ServiceException("保存支付渠道结果失败");
+        }
+        return toVo(transaction);
+    }
+
+    /** 待支付流水超过有效期后以 CAS 关闭，释放同一业务单据的唯一待支付键。 */
+    private PaymentTransaction closeExpiredPending(PaymentTransaction transaction) {
+        if (transaction == null || !PENDING.equals(transaction.getStatus())
+            || transaction.getCreateTime() == null
+            || transaction.getCreateTime().getTime() + PENDING_TTL_MILLIS > System.currentTimeMillis()) {
+            return transaction;
+        }
+        // 先幂等关闭渠道订单，确保释放本地唯一键后旧交易不再可支付。
+        channel(PaymentMethod.fromCode(transaction.getPaymentMethod())).close(transaction);
+        int closed = transactionMapper.update(null, new LambdaUpdateWrapper<PaymentTransaction>()
+            .eq(PaymentTransaction::getId, transaction.getId())
+            .eq(PaymentTransaction::getStatus, PENDING)
+            .set(PaymentTransaction::getStatus, CLOSED)
+            .set(PaymentTransaction::getResponsePayload,
+                "{\"tradeState\":\"CLOSED\",\"reason\":\"LOCAL_TIMEOUT\"}"));
+        if (closed == 1) {
+            transaction.setStatus(CLOSED);
+            return transaction;
+        }
+        return latest(PaymentBizType.fromCode(transaction.getBizType()), transaction.getBizId());
+    }
+
+    /**
+     * 最终应付额已被定金完全覆盖时不调用支付渠道，但仍落一笔可审计的零金额结算流水，
+     * 并通过与普通支付相同的订单 CAS 推进尾款完成时间，避免交付状态机永久等待。
+     */
+    private PaymentTransactionVO settleZeroAmount(PaymentTransaction transaction, PaymentBizType bizType) {
+        LocalDateTime settledTime = LocalDateTime.now();
+        transaction.setStatus(PAID);
+        transaction.setPaidTime(settledTime);
+        transaction.setRequestPayload("{\"settlementMode\":\"ZERO_AMOUNT\"}");
+        transaction.setResponsePayload("{\"tradeState\":\"SUCCESS\",\"settlementMode\":\"ZERO_AMOUNT\"}");
+        if (transactionMapper.insert(transaction) != 1) {
+            throw new ServiceException("创建零金额结算流水失败");
+        }
+        markPaid(bizType, transaction.getBizId(), settledTime);
         return toVo(transaction);
     }
 
@@ -219,7 +274,9 @@ public class UniversalPaymentServiceImpl implements IUniversalPaymentService {
         CarOrderInfo info = require(carOrderInfoMapper.selectById(id), "购车订单缺少价格快照");
         long finalUpfrontCents = value(info.getDownPaymentCents());
         long remainingCents = Math.max(0L, finalUpfrontCents - value(order.getDepositAmountCents()));
-        return target(order.getOrderNo() + "-FINAL", remainingCents);
+        return remainingCents == 0L
+            ? new Target(order.getOrderNo() + "-FINAL", 0L, true)
+            : target(order.getOrderNo() + "-FINAL", remainingCents);
     }
     private Target repaymentTarget(Long userId, Long id) {
         CarOrderRepaymentRecord record = require(repaymentMapper.selectById(id), "还款记录不存在");
@@ -384,11 +441,11 @@ public class UniversalPaymentServiceImpl implements IUniversalPaymentService {
     private PaymentTransaction requireTransaction(Long userId,String no){PaymentTransaction t=transactionMapper.selectOne(new LambdaQueryWrapper<PaymentTransaction>().eq(PaymentTransaction::getTradeNo,no).eq(PaymentTransaction::getPayerUserId,userId).last("LIMIT 1"));if(t==null)throw new ServiceException("支付交易不存在");return t;}
     private PaymentTransactionVO toVo(PaymentTransaction t){PaymentTransactionVO v=new PaymentTransactionVO();v.setId(t.getId());v.setTradeNo(t.getTradeNo());v.setBizType(t.getBizType());v.setBizId(t.getBizId());v.setBizNo(t.getBizNo());v.setPaymentMethod(t.getPaymentMethod());v.setPaymentEnvironment(t.getPaymentEnvironment());v.setAmountCents(t.getAmountCents());v.setStatus(t.getStatus());v.setPaidTime(t.getPaidTime());v.setRefundedTime(t.getRefundedTime());return v;}
     private String nextNo(String p){return p+NO_TIME.format(LocalDateTime.now())+UUID.randomUUID().toString().replace("-","").substring(0,8).toUpperCase();}
-    private Target target(String no,long amount){if(amount<=0)throw new ServiceException("订单应付金额必须大于0");return new Target(no,amount);}
+    private Target target(String no,long amount){if(amount<=0)throw new ServiceException("订单应付金额必须大于0");return new Target(no,amount,false);}
     private long cents(BigDecimal amount){try{return amount==null?0:amount.movePointRight(2).longValueExact();}catch(ArithmeticException e){throw new ServiceException("订单金额精度不合法");}}
     private long value(Long value){return value==null?0:value;}
     private void assertOwner(Long actual,Long expected){if(!Objects.equals(actual,expected))throw new ServiceException("无权支付该订单");}
     private void assertCarOwner(Long user,CarOrder order){if(!Objects.equals(user,order.getUserId())&&!Objects.equals(user,order.getCustomerUserId()))throw new ServiceException("无权支付该购车订单");}
     private <T>T require(T value,String message){if(value==null)throw new ServiceException(message);return value;}
-    private record Target(String bizNo,long amountCents){}
+    private record Target(String bizNo,long amountCents,boolean zeroAmountSettlement){}
 }

@@ -4,6 +4,11 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ArrayNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.ruoyi.backend.entity.domain.CarInsuranceProduct;
 import com.ruoyi.backend.entity.domain.CarOrder;
 import com.ruoyi.backend.entity.domain.CarOrderInfo;
 import com.ruoyi.backend.entity.domain.CarVehicle;
@@ -27,6 +32,7 @@ import com.ruoyi.backend.enums.CarVehicleInventoryStatus;
 import com.ruoyi.backend.enums.PaymentType;
 import com.ruoyi.backend.enums.SettlementStatus;
 import com.ruoyi.backend.mapper.CarOrderInfoMapper;
+import com.ruoyi.backend.mapper.CarInsuranceProductMapper;
 import com.ruoyi.backend.mapper.CarVehicleMapper;
 import com.ruoyi.backend.mapper.CarVariantMapper;
 import com.ruoyi.backend.mapper.DistOrderMapper;
@@ -60,15 +66,20 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
 import java.util.Collections;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Objects;
+import java.util.Set;
 import java.util.stream.Collectors;
 
 @Service
 @RequiredArgsConstructor
 public class OrderServiceImpl implements IOrderService
 {
+    private static final ObjectMapper INTENT_JSON_MAPPER = new ObjectMapper();
     private static final String PAYMENT_TYPE_FULL = "full";
     private static final String PAYMENT_TYPE_LOAN = "loan";
     private static final long PURCHASE_DEPOSIT_CENTS = 500_000L;
@@ -78,6 +89,7 @@ public class OrderServiceImpl implements IOrderService
     private final CarOrderInfoMapper carOrderInfoMapper;
     private final CarVehicleMapper carVehicleMapper;
     private final CarVariantMapper carVariantMapper;
+    private final CarInsuranceProductMapper carInsuranceProductMapper;
     private final PriceCalculateService priceCalculateService;
     private final ICarSalePackageService carSalePackageService;
     private final IDistUserService distUserService;
@@ -116,7 +128,11 @@ public class OrderServiceImpl implements IOrderService
             assertSameCreateIntent(replayed, dto, paymentType);
             return buildOrderDetailVo(replayed);
         }
+        CarInsuranceProduct insuranceProduct = resolveEnabledInsuranceProduct(dto.getInsuranceProductId());
+        List<JsonNode> selectedInsuranceCoverageItems = resolveSelectedInsuranceCoverageItems(
+            insuranceProduct, dto.getInsuranceCoverageItemIds());
         CalculatePriceVo priceVo = buildPriceVo(dto, paymentType);
+        assertAvailableSelection(dto);
 
         CarOrder order = new CarOrder();
         order.setOrderNo(generateOrderNo());
@@ -184,7 +200,7 @@ public class OrderServiceImpl implements IOrderService
         info.setQuotedInsuranceCents(priceVo.getInsuranceCents());
         info.setQuotedLicenseFeeCents(priceVo.getLicenseServiceFeeCents());
         info.setQuoteRuleVersion(priceVo.getTaxRuleVersion() + "+" + priceVo.getInsuranceRuleVersion());
-        info.setInsurancePlanSnapshotJson(insurancePlanSnapshot(priceVo));
+        info.setInsurancePlanSnapshotJson(insurancePlanSnapshot(priceVo, insuranceProduct, selectedInsuranceCoverageItems));
         info.setFeeAdjustmentStatus("quoted");
 
         rows = carOrderInfoMapper.insert(info);
@@ -231,9 +247,82 @@ public class OrderServiceImpl implements IOrderService
             && Objects.equals(info.getVariantId(), dto.getVariantId())
             && Objects.equals(info.getPackageId(), dto.getPackageId())
             && Objects.equals(info.getVehicleColor(), dto.getVehicleColor() == null
-                ? null : dto.getVehicleColor().trim());
+                ? null : dto.getVehicleColor().trim())
+            && Objects.equals(integerValue(info.getDownPaymentRatio()), normalizedDownPaymentRatio(dto, paymentType))
+            && Objects.equals(integerValue(info.getLoanYears()), normalizedLoanYears(dto, paymentType))
+            && isSameInsuranceIntent(info.getInsurancePlanSnapshotJson(), dto);
         if (!same) {
             throw new ServiceException("下单幂等键已被另一份购车意图使用，请刷新页面后重试");
+        }
+    }
+
+    /**
+     * 幂等重放比较用户选择本身，而不重新计算当前报价。即使报价规则在首次下单后更新，
+     * 相同请求仍返回原订单；只有贷款或保险选择真实变化时才拒绝复用旧幂等键。
+     */
+    private boolean isSameInsuranceIntent(String snapshotJson, CreateOrderDTO dto) {
+        if (!StringUtils.hasText(snapshotJson)) {
+            return false;
+        }
+        try {
+            JsonNode snapshot = INTENT_JSON_MAPPER.readTree(snapshotJson);
+            Set<String> actualAdditional = new LinkedHashSet<>();
+            snapshot.path("additionalCoverages").forEach(item ->
+                actualAdditional.add(normalizeIntentText(item.asText(), "")));
+            Set<String> expectedAdditional = dto.getAdditionalCoverages() == null
+                ? Collections.emptySet()
+                : dto.getAdditionalCoverages().stream()
+                    .map(value -> normalizeIntentText(value, ""))
+                    .filter(StringUtils::hasText)
+                    .collect(Collectors.toCollection(LinkedHashSet::new));
+            Set<Long> actualCoverageItemIds = new LinkedHashSet<>();
+            snapshot.path("selectedCoverageItemIds").forEach(item -> {
+                if (item.canConvertToLong()) {
+                    actualCoverageItemIds.add(item.longValue());
+                }
+            });
+            Set<Long> expectedCoverageItemIds = dto.getInsuranceCoverageItemIds() == null
+                ? Collections.emptySet()
+                : new LinkedHashSet<>(dto.getInsuranceCoverageItemIds());
+            return Objects.equals(snapshot.path("thirdPartyCoverage").asText(),
+                    normalizeIntentText(dto.getThirdPartyCoverage(), "million_200"))
+                && Objects.equals(snapshot.path("seatCoverage").asText(),
+                    normalizeIntentText(dto.getSeatCoverage(), "per_seat_10_thousand"))
+                && Objects.equals(actualAdditional, expectedAdditional)
+                && Objects.equals(actualCoverageItemIds, expectedCoverageItemIds)
+                && Objects.equals(snapshot.path("insuranceProduct").path("id").isNumber()
+                    ? snapshot.path("insuranceProduct").path("id").longValue() : null, dto.getInsuranceProductId());
+        } catch (Exception exception) {
+            // 历史快照损坏时不能静默返回金额或保障方案不一致的旧订单。
+            return false;
+        }
+    }
+
+    private Integer normalizedDownPaymentRatio(CreateOrderDTO dto, String paymentType) {
+        return PAYMENT_TYPE_FULL.equals(paymentType) ? 0 : dto.getDownPaymentRatio();
+    }
+
+    private Integer normalizedLoanYears(CreateOrderDTO dto, String paymentType) {
+        return PAYMENT_TYPE_FULL.equals(paymentType) ? 0 : dto.getLoanYears();
+    }
+
+    private Integer integerValue(Integer value) {
+        return value == null ? 0 : value;
+    }
+
+    private String normalizeIntentText(String value, String fallback) {
+        return value == null || value.isBlank() ? fallback : value.trim().toLowerCase(Locale.ROOT);
+    }
+
+    /**
+     * 下单只验证当前选择确实来自启用门店的可售库存，不在这里锁定具体 VIN。
+     * 实车仍在合同和定金条件满足后通过 FOR UPDATE 分配，避免未付款订单长期占用库存。
+     */
+    private void assertAvailableSelection(CreateOrderDTO dto) {
+        long available = carVehicleMapper.countAvailableBySelection(
+            dto.getVariantId(), dto.getStoreId(), dto.getVehicleColor().trim());
+        if (available <= 0L) {
+            throw new ServiceException("所选门店当前没有该车型和颜色的可售车辆，请重新选择");
         }
     }
 
@@ -276,16 +365,109 @@ public class OrderServiceImpl implements IOrderService
         distReferralRecordService.save(record);
     }
 
-    private String insurancePlanSnapshot(CalculatePriceVo price) {
-        String additional = price.getAdditionalCoverages() == null ? ""
-            : price.getAdditionalCoverages().stream()
-                .map(value -> "\"" + value + "\"")
-                .collect(Collectors.joining(","));
-        return "{\"thirdPartyCoverage\":\"" + price.getThirdPartyCoverage()
-            + "\",\"seatCoverage\":\"" + price.getSeatCoverage()
-            + "\",\"additionalCoverages\":[" + additional
-            + "],\"quotedPremiumCents\":" + price.getInsuranceCents()
-            + ",\"ruleVersion\":\"" + price.getInsuranceRuleVersion() + "\"}";
+    private CarInsuranceProduct resolveEnabledInsuranceProduct(Long insuranceProductId) {
+        if (insuranceProductId == null) {
+            return null;
+        }
+        CarInsuranceProduct product = carInsuranceProductMapper.selectById(insuranceProductId);
+        if (product == null || !"enabled".equals(product.getStatus())) {
+            throw new ServiceException("所选保险方案不存在或已停用，请重新选择");
+        }
+        return product;
+    }
+
+    /**
+     * 基本险由后台产品配置强制纳入；客户端传入的 ID 只能从该产品的非基本险中增选。
+     * 这样既兼容 App 未传可选项的旧版本，也避免客户端伪造不存在或属于其他产品的保障项。
+     */
+    private List<JsonNode> resolveSelectedInsuranceCoverageItems(CarInsuranceProduct insuranceProduct,
+                                                                   List<Long> requestedCoverageItemIds) {
+        if (insuranceProduct == null) {
+            if (requestedCoverageItemIds != null && !requestedCoverageItemIds.isEmpty()) {
+                throw new ServiceException("未选择保险方案时不能提交保障项目");
+            }
+            return Collections.emptyList();
+        }
+        Set<Long> requestedIds = new LinkedHashSet<>();
+        if (requestedCoverageItemIds != null) {
+            for (Long coverageItemId : requestedCoverageItemIds) {
+                if (coverageItemId == null || !requestedIds.add(coverageItemId)) {
+                    throw new ServiceException("保险保障项目不能为空且不能重复选择");
+                }
+            }
+        }
+        try {
+            JsonNode config = INTENT_JSON_MAPPER.readTree(insuranceProduct.getCoverageConfigJson());
+            if (config == null || !config.isArray()) {
+                throw new ServiceException("所选保险方案的保障项配置异常，请重新选择");
+            }
+            Set<Long> availableIds = new LinkedHashSet<>();
+            List<JsonNode> selectedItems = new ArrayList<>();
+            for (JsonNode item : config) {
+                if (!item.isObject()) {
+                    throw new ServiceException("所选保险方案的保障项配置异常，请重新选择");
+                }
+                JsonNode idNode = item.path("coverageItemId");
+                Long coverageItemId = idNode.canConvertToLong() ? idNode.longValue() : null;
+                if (coverageItemId != null) {
+                    availableIds.add(coverageItemId);
+                }
+                // basicDefault 是产品配置的业务口径，不能由 App 请求参数覆盖或取消。
+                if (item.path("basicDefault").asBoolean(false)
+                    || (coverageItemId != null && requestedIds.contains(coverageItemId))) {
+                    selectedItems.add(item.deepCopy());
+                }
+            }
+            if (!availableIds.containsAll(requestedIds)) {
+                throw new ServiceException("所选保障项目不属于当前保险方案，请重新选择");
+            }
+            return selectedItems;
+        } catch (ServiceException exception) {
+            throw exception;
+        } catch (Exception exception) {
+            throw new ServiceException("所选保险方案的保障项配置异常，请重新选择");
+        }
+    }
+
+    /**
+     * 订单只冻结用户实际下单的保障项：基本险始终存在，未选择的非基本险不会写入快照。
+     * 这份快照独立于后台后续的产品维护，保险部门可据此复原客户下单时确认的方案。
+     */
+    private String insurancePlanSnapshot(CalculatePriceVo price, CarInsuranceProduct insuranceProduct,
+                                         List<JsonNode> selectedInsuranceCoverageItems) {
+        ObjectNode snapshot = INTENT_JSON_MAPPER.createObjectNode();
+        snapshot.put("thirdPartyCoverage", price.getThirdPartyCoverage());
+        snapshot.put("seatCoverage", price.getSeatCoverage());
+        ArrayNode additionalCoverages = snapshot.putArray("additionalCoverages");
+        if (price.getAdditionalCoverages() != null) {
+            price.getAdditionalCoverages().forEach(additionalCoverages::add);
+        }
+        snapshot.put("quotedPremiumCents", price.getInsuranceCents());
+        snapshot.put("ruleVersion", price.getInsuranceRuleVersion());
+        if (insuranceProduct != null) {
+            ObjectNode selectedProduct = snapshot.putObject("insuranceProduct");
+            selectedProduct.put("id", insuranceProduct.getId());
+            selectedProduct.put("insurerName", insuranceProduct.getInsurerName());
+            selectedProduct.put("productName", insuranceProduct.getProductName());
+            selectedProduct.put("insuranceType", insuranceProduct.getInsuranceType());
+            selectedProduct.put("coverageContent", insuranceProduct.getCoverageContent());
+            selectedProduct.put("deductibleClause", insuranceProduct.getDeductibleClause());
+            selectedProduct.put("suggestedPremiumCents", insuranceProduct.getSuggestedPremiumCents());
+            ArrayNode selectedCoverages = selectedProduct.putArray("coverageItems");
+            ArrayNode selectedCoverageItemIds = snapshot.putArray("selectedCoverageItemIds");
+            for (JsonNode item : selectedInsuranceCoverageItems) {
+                selectedCoverages.add(item);
+                JsonNode coverageItemId = item.path("coverageItemId");
+                if (coverageItemId.canConvertToLong()) {
+                    selectedCoverageItemIds.add(coverageItemId.longValue());
+                }
+            }
+        }
+        try {
+            return INTENT_JSON_MAPPER.writeValueAsString(snapshot);
+        } catch (Exception exception) {
+            throw new ServiceException("保存保险方案快照失败");
+        }
     }
 
     private CarVehicle lockAvailableVehicle(Long variantId, Long storeId, String vehicleColor, Long orderId) {
@@ -452,8 +634,9 @@ public class OrderServiceImpl implements IOrderService
         if (order.getDeliveredTime() != null) {
             throw new ServiceException("车辆已交付，不能取消订单");
         }
-        if (order.getOrderPaidTime() != null) {
-            // 已付款订单必须先走支付退款，不能用取消接口绕过客户款项的退款流水。
+        if (order.getDepositPaidTime() != null || order.getFinalPaymentPaidTime() != null
+            || order.getOrderPaidTime() != null) {
+            // 分阶段购车在付定金后仍保持 PENDING 主状态，因此必须同时检查三个付款事实，禁止绕过退款流水。
             throw new ServiceException("订单已付款，请先完成退款后再取消订单");
         }
         String normalizedReason = reason == null ? null : reason.trim();
@@ -472,6 +655,8 @@ public class OrderServiceImpl implements IOrderService
             .eq(CarOrder::getId, order.getId())
             .eq(CarOrder::getOrderStatus, order.getOrderStatus())
             .isNull(CarOrder::getDeliveredTime)
+            .isNull(CarOrder::getDepositPaidTime)
+            .isNull(CarOrder::getFinalPaymentPaidTime)
             .isNull(CarOrder::getOrderPaidTime)
             .set(CarOrder::getOrderStatus, CarOrderStatus.CANCELED)
             .set(CarOrder::getCancelledTime, LocalDateTime.now())
@@ -893,6 +1078,8 @@ public class OrderServiceImpl implements IOrderService
         priceDto.setPackageId(dto.getPackageId());
         priceDto.setDownPaymentRatio(PAYMENT_TYPE_FULL.equals(paymentType) ? 0 : dto.getDownPaymentRatio());
         priceDto.setLoanYears(PAYMENT_TYPE_FULL.equals(paymentType) ? 0 : dto.getLoanYears());
+        priceDto.setInsuranceProductId(dto.getInsuranceProductId());
+        priceDto.setInsuranceCoverageItemIds(dto.getInsuranceCoverageItemIds());
         priceDto.setThirdPartyCoverage(dto.getThirdPartyCoverage());
         priceDto.setSeatCoverage(dto.getSeatCoverage());
         priceDto.setAdditionalCoverages(dto.getAdditionalCoverages());

@@ -1,4 +1,4 @@
-import request, { download } from '@/utils/request'
+import request from '@/utils/request'
 
 export function listDistUser(data) {
   return request({
@@ -60,6 +60,14 @@ export function updateDistUser(data) {
   })
 }
 
+export function resetDistUserPassword(data) {
+  return request({
+    url: '/dist-user/password',
+    method: 'put',
+    data
+  })
+}
+
 export function updateDistUserEmployee(data) {
   return request({
     url: '/dist-user/employee',
@@ -105,8 +113,4 @@ export function deleteDistUser(ids) {
     url: '/dist-user/' + ids,
     method: 'delete'
   })
-}
-
-export function exportDistUser(query) {
-  return download('/dist-user/export', query || {}, `dist_user_${new Date().getTime()}.xlsx`)
 }

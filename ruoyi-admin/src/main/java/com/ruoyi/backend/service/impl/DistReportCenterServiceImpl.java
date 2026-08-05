@@ -387,13 +387,6 @@ public class DistReportCenterServiceImpl implements IDistReportCenterService {
                 trend.setInsuranceRecordCount(trend.getInsuranceRecordCount() + 1);
                 trend.setInsurancePremiumAmount(trend.getInsurancePremiumAmount().add(premium));
             }
-            if (context.includes(BUSINESS_COMMISSION) && policy.getCommissionCents() != null && policy.getCommissionCents() > 0) {
-                BigDecimal commission = MoneyUtils.centsToYuan(policy.getCommissionCents());
-                accumulator.commissionExpenseTotal = accumulator.commissionExpenseTotal.add(commission);
-                // 保单没有单独结算状态，成交并生效即按待结算佣金纳入，后续结算模块可更新该口径。
-                accumulator.commissionPendingAmount = accumulator.commissionPendingAmount.add(commission);
-                recordCommissionExpense(accumulator, java.sql.Date.valueOf(policy.getEffectiveDate()), commission);
-            }
         }
     }
 

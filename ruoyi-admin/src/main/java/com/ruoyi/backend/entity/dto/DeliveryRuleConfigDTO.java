@@ -73,6 +73,6 @@ public class DeliveryRuleConfigDTO {
 
     @Valid
     @NotEmpty(message = "业务分佣规则不能为空")
-    @Size(min = 5, max = 5, message = "业务分佣规则必须覆盖新车、配件、充电、保险、售后五类业务")
+    @Size(min = 4, max = 4, message = "业务分佣规则必须覆盖新车、配件、充电、售后四类业务")
     private List<CommissionBusinessRuleDTO> businessRules;
 }

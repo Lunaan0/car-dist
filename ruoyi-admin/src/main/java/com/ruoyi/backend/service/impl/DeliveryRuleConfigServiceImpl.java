@@ -48,7 +48,6 @@ public class DeliveryRuleConfigServiceImpl implements IDeliveryRuleConfigService
     private static final String ACCESSORY_RULE_KEY = "dist.commission.business.accessory.rates";
     private static final String CHARGING_RULE_KEY = "dist.commission.business.charging.rates";
     private static final String AFTER_SALE_RULE_KEY = "dist.commission.business.after_sale.rates";
-    private static final String INSURANCE_RULE_KEY = "dist.commission.business.insurance.rates";
 
     private static final String SETTLEMENT_CYCLE_MONTHLY = "monthly";
     private static final String SETTLEMENT_CYCLE_WEEKLY = "weekly";
@@ -60,13 +59,12 @@ public class DeliveryRuleConfigServiceImpl implements IDeliveryRuleConfigService
     private static final Set<String> ALLOWED_SETTLEMENT_CYCLE = Set.of(
         SETTLEMENT_CYCLE_DAILY, SETTLEMENT_CYCLE_WEEKLY, SETTLEMENT_CYCLE_MONTHLY, SETTLEMENT_CYCLE_MANUAL
     );
-    private static final List<String> BUSINESS_ORDER = List.of("new_car", "accessory", "charging", "after_sale", "insurance");
+    private static final List<String> BUSINESS_ORDER = List.of("new_car", "accessory", "charging", "after_sale");
     private static final Map<String, String> BUSINESS_NAME_MAP = Map.of(
         "new_car", "新车",
         "accessory", "配件",
         "charging", "充电",
-        "after_sale", "售后",
-        "insurance", "保险"
+        "after_sale", "售后"
     );
 
     private final ISysConfigService sysConfigService;
@@ -167,10 +165,6 @@ public class DeliveryRuleConfigServiceImpl implements IDeliveryRuleConfigService
         upsertConfig(AFTER_SALE_RULE_KEY, "售后业务全网分佣比例",
             toJson(findBusinessRule(dto.getBusinessRules(), "after_sale")),
             "售后业务六级分佣比例配置");
-        upsertConfig(INSURANCE_RULE_KEY, "保险业务全网分佣比例",
-            toJson(findBusinessRule(dto.getBusinessRules(), "insurance")),
-            "已支付且生效保单的六级分佣比例配置");
-
         upsertConfig(LEGACY_DELIVERY_INDEPENDENT_KEY, "交付费独立结算开关",
             String.valueOf(dto.getDeliveryFeeIndependentEnabled()),
             "兼容旧版交付规则配置读取");
@@ -266,7 +260,6 @@ public class DeliveryRuleConfigServiceImpl implements IDeliveryRuleConfigService
         loaded.put("accessory", parseBusinessRuleConfig(ACCESSORY_RULE_KEY, defaultBusinessRule("accessory")));
         loaded.put("charging", parseBusinessRuleConfig(CHARGING_RULE_KEY, defaultBusinessRule("charging")));
         loaded.put("after_sale", parseBusinessRuleConfig(AFTER_SALE_RULE_KEY, defaultBusinessRule("after_sale")));
-        loaded.put("insurance", parseBusinessRuleConfig(INSURANCE_RULE_KEY, defaultBusinessRule("insurance")));
         return new ArrayList<>(loaded.values());
     }
 
@@ -330,8 +323,7 @@ public class DeliveryRuleConfigServiceImpl implements IDeliveryRuleConfigService
         CommissionBusinessRuleDTO rule = new CommissionBusinessRuleDTO();
         rule.setBusinessType(businessType);
         rule.setBusinessName(BUSINESS_NAME_MAP.get(businessType));
-        // 保险需要先由财务确认分佣比例后才能参与台账同步，不能沿用其他业务的默认启用状态。
-        rule.setEnabled(!"insurance".equals(businessType));
+        rule.setEnabled(true);
         // 仅新车支持下单阶段的业务员固定奖励；默认 0 表示不开启，不再隐含固定 2000 元。
         rule.setSalesmanOrderRewardCents(0L);
         rule.setLevelRates(defaultLevelRates());

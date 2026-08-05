@@ -421,10 +421,7 @@ public class DistContractSignRecordServiceImpl extends ServiceImpl<DistContractS
         }
         assertTencentSigningReady(record);
         if (!isNotBlank(record.getProviderFlowId())) {
-            record.setProviderFlowId(electronicSignProvider.createAndStartFlow(record, participants));
-            record.setProviderStatus("signing");
-            record.setProviderCode(resolveSignProviderCode());
-            if (!updateById(record)) throw new ServiceException("保存电子签流程失败");
+            record = ensureProviderFlow(record, participants);
         }
         String signUrl = electronicSignProvider.createSignUrl(record, current);
         return ElectronicContractLaunchVO.builder()
@@ -435,6 +432,51 @@ public class DistContractSignRecordServiceImpl extends ServiceImpl<DistContractS
             .expireAt(LocalDateTime.now().plusMinutes(30))
             .contractStatus(record.getContractStatus().getCode())
             .build();
+    }
+
+    private DistContractSignRecord ensureProviderFlow(DistContractSignRecord record,
+                                                       List<DistContractParticipant> participants) {
+        String providerCode = resolveSignProviderCode();
+        int claimed = baseMapper.update(null, new LambdaUpdateWrapper<DistContractSignRecord>()
+            .eq(DistContractSignRecord::getId, record.getId())
+            .eq(DistContractSignRecord::getContractStatus, ContractStatus.PENDING_SIGN)
+            .and(wrapper -> wrapper.isNull(DistContractSignRecord::getProviderFlowId)
+                .or().eq(DistContractSignRecord::getProviderFlowId, ""))
+            .set(DistContractSignRecord::getProviderCode, providerCode)
+            .set(DistContractSignRecord::getProviderStatus, "creating"));
+        if (claimed != 1) {
+            DistContractSignRecord latest = getById(record.getId());
+            if (latest == null || latest.getContractStatus() == ContractStatus.CANCELLED) {
+                throw new ServiceException("合同已取消，不能继续签署");
+            }
+            if (!isNotBlank(latest.getProviderFlowId())) {
+                throw new ServiceException("电子签流程正在发起，请稍后重试");
+            }
+            return latest;
+        }
+
+        /*
+         * creating 状态在当前事务内持有数据库行锁，只有抢占成功的请求能产生外部流程。
+         * 供应商调用失败会回滚抢占状态；成功后再以 creating 为条件固化唯一流程 ID。
+         */
+        record.setProviderCode(providerCode);
+        record.setProviderStatus("creating");
+        String providerFlowId = electronicSignProvider.createAndStartFlow(record, participants);
+        int saved = baseMapper.update(null, new LambdaUpdateWrapper<DistContractSignRecord>()
+            .eq(DistContractSignRecord::getId, record.getId())
+            .eq(DistContractSignRecord::getContractStatus, ContractStatus.PENDING_SIGN)
+            .eq(DistContractSignRecord::getProviderStatus, "creating")
+            .and(wrapper -> wrapper.isNull(DistContractSignRecord::getProviderFlowId)
+                .or().eq(DistContractSignRecord::getProviderFlowId, ""))
+            .set(DistContractSignRecord::getProviderFlowId, providerFlowId)
+            .set(DistContractSignRecord::getProviderStatus, "signing")
+            .set(DistContractSignRecord::getProviderCode, providerCode));
+        if (saved != 1) {
+            throw new ServiceException("保存电子签流程失败，请使用原业务幂等键重试同步");
+        }
+        record.setProviderFlowId(providerFlowId);
+        record.setProviderStatus("signing");
+        return record;
     }
 
     /**
@@ -573,8 +615,8 @@ public class DistContractSignRecordServiceImpl extends ServiceImpl<DistContractS
     }
 
     @Transactional(rollbackFor = Exception.class)
-    private AppContractDetailVO confirmSignedLegacy(Long distUserId, Long recordId) {
-        DistContractSignRecord record = requireAccessibleRecord(distUserId, recordId);
+    AppContractDetailVO confirmSignedLegacy(Long distUserId, Long recordId) {
+    DistContractSignRecord record = requireAccessibleRecord(distUserId, recordId);
         if (record.getContractStatus() == ContractStatus.CANCELLED) {
             throw new ServiceException("该合同已取消，无法确认签署");
         }

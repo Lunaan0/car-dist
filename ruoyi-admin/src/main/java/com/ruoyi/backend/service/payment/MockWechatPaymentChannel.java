@@ -27,6 +27,14 @@ public class MockWechatPaymentChannel implements PaymentChannel {
     }
 
     @Override
+    public void close(PaymentTransaction transaction) {
+        if (!PaymentEnvironment.MOCK.getValue().equals(transaction.getPaymentEnvironment())) {
+            throw new ServiceException("微信生产渠道尚未完成关单接口接入");
+        }
+        // Mock 渠道没有外部订单；重复关闭保持成功，与真实渠道的幂等契约一致。
+    }
+
+    @Override
     public void refund(PaymentTransaction transaction) {
         if (!PaymentEnvironment.MOCK.getValue().equals(transaction.getPaymentEnvironment())) {
             throw new ServiceException("微信生产退款通道尚未完成商户接口接入");

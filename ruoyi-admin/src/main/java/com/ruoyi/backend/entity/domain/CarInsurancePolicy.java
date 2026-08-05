@@ -61,9 +61,6 @@ public class CarInsurancePolicy extends BaseEntity {
     /** 支付确认时间。 */
     private LocalDateTime paidTime;
 
-    /** 该保单产生的佣金，单位为分。 */
-    private Long commissionCents;
-
     /** 经办系统用户主键。 */
     private Long handlerSysUserId;
 }

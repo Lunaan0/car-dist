@@ -28,6 +28,10 @@ export function reviewFinanceMaterial(data) {
   return request({ url: '/dist-finance/case/material-review', method: 'put', data })
 }
 
+export function supplementFinanceMaterial(data) {
+  return request({ url: '/dist-finance/case/material-supplement', method: 'post', data })
+}
+
 export function registerFinanceRepayment(data) {
   return request({ url: '/dist-finance/case/repayment', method: 'put', data })
 }

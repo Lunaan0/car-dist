@@ -30,6 +30,17 @@
         ORDER BY available_count DESC, store_inventory.store_id ASC
     </select>
 
+    <select id="countAvailableBySelection" resultType="long">
+        SELECT COUNT(1)
+        FROM car_vehicle v
+        INNER JOIN dist_store s ON s.id = v.store_id
+        WHERE v.variant_id = #{variantId}
+          AND v.store_id = #{storeId}
+          AND v.vehicle_color = #{vehicleColor}
+          AND v.inventory_status = 'available'
+          AND (s.status IS NULL OR s.status = '0')
+    </select>
+
     <select id="selectFirstAvailableForUpdate" resultType="com.ruoyi.backend.entity.domain.CarVehicle">
         SELECT id,
                variant_id,

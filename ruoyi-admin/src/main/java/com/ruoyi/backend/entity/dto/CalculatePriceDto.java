@@ -38,6 +38,16 @@ public class CalculatePriceDto {
     @Schema(description = "分期年限", example = "3", requiredMode = Schema.RequiredMode.REQUIRED)
     private Integer loanYears;
 
+    /**
+     * App 试算时选中的保险方案。非空时，保险预估金额按方案中必选保障项和用户勾选的可选保障项计算。
+     */
+    private Long insuranceProductId;
+
+    /**
+     * 用户勾选的方案内可选保障项。服务端始终会补齐方案配置的必选保障项，客户端不能以此移除必选项。
+     */
+    private List<Long> insuranceCoverageItemIds;
+
     @Pattern(regexp = "million_100|million_200|million_300|million_500", message = "三者险保额选项不合法")
     private String thirdPartyCoverage;
 

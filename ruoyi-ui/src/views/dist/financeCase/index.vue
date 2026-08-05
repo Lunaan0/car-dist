@@ -37,7 +37,7 @@
       <el-table-column label="客户" prop="customerName" width="110" show-overflow-tooltip />
       <el-table-column label="付款方式" width="90" align="center"><template slot-scope="scope"><el-tag size="mini" :type="scope.row.paymentType === 'loan' ? 'warning' : 'success'">{{ scope.row.paymentType === 'loan' ? '贷款' : '全款' }}</el-tag></template></el-table-column>
       <el-table-column label="车型版本" prop="variantName" min-width="150" show-overflow-tooltip />
-      <el-table-column label="贷款机构 / 产品" min-width="190" show-overflow-tooltip><template slot-scope="scope">{{ scope.row.institutionName }} / {{ scope.row.productName }}</template></el-table-column>
+      <el-table-column label="保险公司 / 保险产品" min-width="190" show-overflow-tooltip><template slot-scope="scope">{{ scope.row.insurerName || '-' }} / {{ scope.row.insuranceProductName || '-' }}</template></el-table-column>
       <el-table-column label="审批金额" width="130" align="right"><template slot-scope="scope">{{ money(scope.row.approvedAmountCents) }}</template></el-table-column>
       <el-table-column label="月供 / 期数" width="150" align="right"><template slot-scope="scope">{{ money(scope.row.monthlyPaymentCents) }} / {{ scope.row.totalPeriods }}期</template></el-table-column>
       <el-table-column label="状态" width="140" align="center"><template slot-scope="scope"><el-tag size="small" :type="statusMeta(scope.row.status).type">{{ statusMeta(scope.row.status).label }}</el-tag></template></el-table-column>
@@ -103,12 +103,17 @@
             <el-table-column label="状态" width="90" align="center">
               <template slot-scope="scope"><el-tag size="mini" :type="materialType(scope.row.reviewStatus)">{{ materialStatus(scope.row.reviewStatus) }}</el-tag></template>
             </el-table-column>
-            <el-table-column label="操作" width="238" align="center">
+            <el-table-column label="操作" width="310" align="center">
               <template slot-scope="scope">
-                <el-button v-hasPermi="['dist:finance:query']" type="text" size="mini" icon="el-icon-view" @click="viewMaterial(scope.row)">查看</el-button>
-                <el-button v-hasPermi="['dist:finance:query']" type="text" size="mini" icon="el-icon-download" @click="downloadMaterial(scope.row)">下载</el-button>
-                <el-button v-if="scope.row.reviewStatus === 'pending'" v-hasPermi="['dist:finance:edit']" type="text" size="mini" icon="el-icon-check" @click="reviewMaterial(scope.row, 'approved')">通过</el-button>
-                <el-button v-if="scope.row.reviewStatus === 'pending'" v-hasPermi="['dist:finance:edit']" type="text" size="mini" icon="el-icon-close" @click="reviewMaterial(scope.row, 'rejected')">驳回</el-button>
+                <div class="finance-material-actions">
+                  <el-button v-hasPermi="['dist:finance:query']" type="text" size="mini" icon="el-icon-view" @click="viewMaterial(scope.row)">查看</el-button>
+                  <el-button v-hasPermi="['dist:finance:query']" type="text" size="mini" icon="el-icon-download" @click="downloadMaterial(scope.row)">下载</el-button>
+                  <el-button v-if="scope.row.reviewStatus === 'pending'" v-hasPermi="['dist:finance:edit']" type="text" size="mini" icon="el-icon-check" @click="reviewMaterial(scope.row, 'approved')">通过</el-button>
+                  <el-button v-if="scope.row.reviewStatus === 'pending'" v-hasPermi="['dist:finance:edit']" type="text" size="mini" icon="el-icon-close" @click="reviewMaterial(scope.row, 'rejected')">驳回</el-button>
+                  <el-upload v-if="scope.row.reviewStatus === 'rejected'" v-hasPermi="['dist:finance:edit']" :show-file-list="false" :http-request="option => supplementMaterial(scope.row, option)" action="#" class="finance-material-supplement">
+                    <el-button type="text" size="mini" icon="el-icon-upload2">重新上传</el-button>
+                  </el-upload>
+                </div>
               </template>
             </el-table-column>
           </el-table>
@@ -129,7 +134,7 @@
 </template>
 
 <script>
-import { getFinanceCase, getFinanceCaseOverview, getFinanceMaterialDownloadPresign, getFinanceMaterialPresign, listFinanceCases, listFinanceLoanOrderOptions, registerFinanceRepayment, reviewFinanceMaterial, saveFinanceCase, transitionFinanceCase, uploadFinanceMaterial } from '@/api/dist/financeCase'
+import { getFinanceCase, getFinanceCaseOverview, getFinanceMaterialDownloadPresign, getFinanceMaterialPresign, listFinanceCases, listFinanceLoanOrderOptions, registerFinanceRepayment, reviewFinanceMaterial, saveFinanceCase, supplementFinanceMaterial, transitionFinanceCase, uploadFinanceMaterial } from '@/api/dist/financeCase'
 import { requiredSelect, requiredString, conditionalRequiredRule, lengthRule, amountRule, futureDateRule } from '@/utils/dist-form-rules'
 
 const STATUSES = [
@@ -161,7 +166,7 @@ export default {
       caseList: [],
       total: 0,
       loanOrderOptions: [],
-      queryParams: { pageNum: 1, pageSize: 10, orderNo: undefined, institutionName: undefined, status: undefined, paymentType: 'loan' },
+      queryParams: { pageNum: 1, pageSize: 10, orderNo: this.$route.query.orderNo || undefined, institutionName: undefined, status: undefined, paymentType: 'loan' },
       form: this.emptyForm(),
       transitionForm: this.emptyTransition(),
       statusOptions: STATUSES.map(item => ({ value: item[0], label: item[1] })),
@@ -240,11 +245,24 @@ export default {
     }
   },
   created() { this.getList(); this.getOverview() },
+  activated() { this.syncOrderNoFromRoute() },
+  watch: {
+    '$route.query.orderNo'() {
+      if (this.$route.path === '/dist-finance-case') this.syncOrderNoFromRoute()
+    }
+  },
   methods: {
     emptyForm() { return { orderId: undefined, institutionName: '', productName: '', approvedAmountYuan: undefined, annualRate: 0, totalPeriods: 36, monthlyPaymentYuan: undefined, firstRepaymentDate: '', materialType: '', uploadedMaterials: [], remark: '' } },
     emptyTransition() { return { targetStatus: '', expectedFundingDate: '', fundedAmountYuan: undefined, remark: '' } },
     getList() { this.loading = true; listFinanceCases(this.queryParams).then(res => { const page = res.data || {}; this.caseList = page.records || []; this.total = page.total || 0 }).finally(() => { this.loading = false }) },
     getOverview() { getFinanceCaseOverview().then(res => { this.overview = res.data || {} }) },
+    syncOrderNoFromRoute() {
+      const orderNo = this.$route.query.orderNo || undefined
+      if (this.queryParams.orderNo === orderNo) return
+      this.queryParams.orderNo = orderNo
+      this.queryParams.pageNum = 1
+      this.getList()
+    },
     applyWorkbenchFilter(item) {
       if (item.key === 'all') this.queryParams.status = undefined
       else if (item.key === 'risk' || item.key === 'overdue') {
@@ -306,6 +324,28 @@ export default {
       })
     },
     reviewMaterial(row, status) { const reject = status === 'rejected'; const done = remark => reviewFinanceMaterial({ materialId: row.id, reviewStatus: status, reviewRemark: remark || '' }).then(() => { this.$modal.msgSuccess('资料核验已保存'); this.refreshDetail() }); if (reject) { this.$prompt('请输入驳回原因', '驳回资料', { inputPattern: /\S+/, inputErrorMessage: '驳回原因不能为空' }).then(({ value }) => done(value)).catch(() => {}) } else done('资料核验通过') },
+    supplementMaterial(row, option) {
+      if (!this.detail || !this.detail.id || !this.detail.orderId) {
+        const error = new Error('金融档案信息不完整')
+        this.$modal.msgError(error.message)
+        option.onError(error)
+        return
+      }
+      uploadFinanceMaterial(this.detail.orderId, option.file).then(response => {
+        const uploaded = response.data || {}
+        if (!uploaded.objectKey) throw new Error('未获取到上传文件标识')
+        return supplementFinanceMaterial({
+          financeCaseId: this.detail.id,
+          materialType: row.materialType,
+          fileName: uploaded.originalFilename || option.file.name,
+          objectKey: uploaded.objectKey
+        })
+      }).then(() => {
+        option.onSuccess()
+        this.$modal.msgSuccess('补件已提交，等待重新核验')
+        this.refreshDetail()
+      }).catch(error => option.onError(error))
+    },
     registerRepayment(row) { this.$prompt('请按银行回单填写本期还款后的剩余本金（元）', `登记第 ${row.periodNo} 期还款`, { inputPattern: /^\d+(\.\d{1,2})?$/, inputErrorMessage: '请输入非负金额，最多两位小数' }).then(({ value }) => registerFinanceRepayment({ repaymentRecordId: row.id, discountCents: 0, remainingPrincipalCents: Math.round(Number(value) * 100), remark: '金融部登记还款' })).then(() => { this.$modal.msgSuccess('还款已登记'); this.refreshDetail(); this.getList() }).catch(() => {}) },
     uploadMaterial(option) { if (!this.form.orderId) { this.$modal.msgError('请先选择购车订单'); option.onError(new Error('missing order')); return } if (!this.form.materialType) { this.$modal.msgError('请先填写资料类型'); option.onError(new Error('missing material type')); return } uploadFinanceMaterial(this.form.orderId, option.file).then(res => { const data = res.data || {}; this.form.uploadedMaterials.push({ materialType: this.form.materialType, fileName: data.originalFilename || option.file.name, objectKey: data.objectKey }); option.onSuccess(data) }).catch(error => option.onError(error)) },
     removeUploadedMaterial(item) { this.form.uploadedMaterials = this.form.uploadedMaterials.filter(value => value.objectKey !== item.objectKey) },
@@ -389,6 +429,9 @@ section { margin-top: 24px; }
 .action-row .el-input { flex: 1; }
 .operator { margin-left: 8px; color: #909399; }
 .upload-list { margin-top: 8px; color: #606266; line-height: 24px; }
+.finance-material-actions { display: flex; align-items: center; justify-content: center; gap: 8px; white-space: nowrap; }
+.finance-material-supplement { display: inline-flex; }
+.finance-material-actions ::v-deep .el-button { margin-left: 0; }
 .funded-amount-hint { margin-top: 6px; color: #909399; font-size: 12px; line-height: 18px; white-space: nowrap; }
 .funded-amount-hint strong { color: #303133; font-weight: 600; }
 .material-preview { display: flex; min-height: 520px; align-items: center; justify-content: center; background: #f5f7fa; }

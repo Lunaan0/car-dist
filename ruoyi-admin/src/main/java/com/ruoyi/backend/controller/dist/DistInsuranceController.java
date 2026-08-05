@@ -7,6 +7,7 @@ import com.ruoyi.backend.entity.dto.InsuranceFollowupSaveDTO;
 import com.ruoyi.backend.entity.dto.InsuranceMaterialSaveDTO;
 import com.ruoyi.backend.entity.dto.InsurancePolicySaveDTO;
 import com.ruoyi.backend.entity.dto.InsuranceProductSaveDTO;
+import com.ruoyi.backend.entity.dto.InsuranceProductStatusUpdateDTO;
 import com.ruoyi.backend.entity.vo.InsurancePolicyVO;
 import com.ruoyi.backend.entity.vo.InsuranceDashboardVO;
 import com.ruoyi.backend.entity.vo.InsuranceProductVO;
@@ -28,6 +29,7 @@ import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
@@ -51,6 +53,13 @@ public class DistInsuranceController {
     @GetMapping("/product/list")
     public Result<IPage<InsuranceProductVO>> products(Integer pageNum, Integer pageSize, String keyword, String status) {
         return Result.success(service.listProducts(pageNum, pageSize, keyword, status));
+    }
+
+    /** 新建保单使用的产品选项不分页，且只允许选择当前启用的产品。 */
+    @PreAuthorize("@ss.hasPermi('dist:insurance:add')")
+    @GetMapping("/product-options")
+    public Result<List<InsuranceProductVO>> productOptions() {
+        return Result.success(service.listEnabledProductsForApp());
     }
 
     @PreAuthorize("@ss.hasPermi('dist:insurance:list')")
@@ -81,6 +90,15 @@ public class DistInsuranceController {
         return Result.success(service.saveProduct(dto));
     }
 
+    @Log(title = "保险产品状态", businessType = BusinessType.UPDATE)
+    @PreAuthorize("@ss.hasPermi('dist:insurance:edit')")
+    @PostMapping("/product/{id}/status")
+    public Result<Void> updateProductStatus(@PathVariable Long id,
+                                            @Valid @RequestBody InsuranceProductStatusUpdateDTO dto) {
+        service.updateProductStatus(id, dto.getStatus());
+        return Result.success();
+    }
+
     @Log(title = "保险方案", businessType = BusinessType.DELETE)
     @PreAuthorize("@ss.hasPermi('dist:insurance:remove')")
     @DeleteMapping("/product/{id}")
@@ -92,8 +110,8 @@ public class DistInsuranceController {
     @PreAuthorize("@ss.hasPermi('dist:insurance:list')")
     @GetMapping("/policy/list")
     public Result<IPage<InsurancePolicyVO>> policies(Integer pageNum, Integer pageSize, String keyword,
-                                                      String status, String expiryBefore) {
-        return Result.success(service.listPolicies(pageNum, pageSize, keyword, status, expiryBefore));
+                                                       String status, String orderNo, String expiryBefore) {
+        return Result.success(service.listPolicies(pageNum, pageSize, keyword, status, orderNo, expiryBefore));
     }
 
     @PreAuthorize("@ss.hasPermi('dist:insurance:query')")
@@ -175,6 +193,17 @@ public class DistInsuranceController {
     @PostMapping("/claim")
     public Result<Void> claim(@Valid @RequestBody InsuranceClaimSaveDTO dto) {
         service.addClaim(dto);
+        return Result.success();
+    }
+
+    /**
+     * 更新理赔案件当前处理状态、金额及说明；案件所属保单由服务层固定校验，不允许跨保单调整。
+     */
+    @Log(title = "理赔案件处理", businessType = BusinessType.UPDATE)
+    @PreAuthorize("@ss.hasPermi('dist:insurance:edit')")
+    @PutMapping("/claim/{id}")
+    public Result<Void> updateClaim(@PathVariable Long id, @Valid @RequestBody InsuranceClaimSaveDTO dto) {
+        service.updateClaim(id, dto);
         return Result.success();
     }
 }

@@ -46,9 +46,6 @@ public class CarInsuranceProduct extends BaseEntity {
     /** 建议保费，单位为分。 */
     private Long suggestedPremiumCents;
 
-    /** 建议佣金比例，以小数形式存储。 */
-    private Double commissionRate;
-
     /** 产品状态，默认使用 enabled。 */
     private String status;
 

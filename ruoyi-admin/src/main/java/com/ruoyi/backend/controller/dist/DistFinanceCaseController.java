@@ -5,6 +5,7 @@ import com.ruoyi.backend.entity.dto.FinanceCaseQueryDTO;
 import com.ruoyi.backend.entity.dto.FinanceCaseSaveDTO;
 import com.ruoyi.backend.entity.dto.FinanceCaseTransitionDTO;
 import com.ruoyi.backend.entity.dto.FinanceMaterialReviewDTO;
+import com.ruoyi.backend.entity.dto.FinanceMaterialSupplementDTO;
 import com.ruoyi.backend.entity.dto.FinanceRepaymentRegisterDTO;
 import com.ruoyi.backend.entity.vo.FinanceCaseVO;
 import com.ruoyi.backend.entity.vo.FinanceCaseOverviewVO;
@@ -79,6 +80,14 @@ public class DistFinanceCaseController {
     @PutMapping("/material-review")
     public Result<Void> reviewMaterial(@Valid @RequestBody FinanceMaterialReviewDTO reviewDTO) {
         carFinanceService.reviewMaterial(reviewDTO);
+        return Result.success();
+    }
+
+    @Log(title = "金融资料补件", businessType = BusinessType.INSERT)
+    @PreAuthorize("@ss.hasPermi('dist:finance:edit')")
+    @PostMapping("/material-supplement")
+    public Result<Void> supplementMaterial(@Valid @RequestBody FinanceMaterialSupplementDTO supplementDTO) {
+        carFinanceService.supplementMaterial(supplementDTO);
         return Result.success();
     }
 

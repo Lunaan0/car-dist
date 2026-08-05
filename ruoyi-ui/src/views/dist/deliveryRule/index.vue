@@ -200,13 +200,6 @@ const buildBusinessRules = () => ([
     enabled: true,
     salesmanOrderRewardYuan: 0,
     levelRates: { headquartersRate: 0, provinceRate: 0, cityRate: 0, districtRate: 0, storeRate: 0, salesmanRate: 0 }
-  },
-  {
-    businessType: 'insurance',
-    businessName: '保险',
-    enabled: false,
-    salesmanOrderRewardYuan: 0,
-    levelRates: { headquartersRate: 0, provinceRate: 0, cityRate: 0, districtRate: 0, storeRate: 0, salesmanRate: 0 }
   }
 ])
 

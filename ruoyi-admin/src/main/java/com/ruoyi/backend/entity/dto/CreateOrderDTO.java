@@ -35,6 +35,18 @@ public class CreateOrderDTO
 
     private String vehicleColor;
 
+    /**
+     * App 下单时选择的保险产品。允许为空以兼容保险产品尚未维护完成时的既有下单流程；
+     * 非空时由服务端再次校验为启用产品，并将完整产品配置固化到订单保险快照。
+     */
+    private Long insuranceProductId;
+
+    /**
+     * 用户确认的保险保障项 ID。服务端会强制补齐产品中的基本险，且拒绝提交不属于所选产品的项目；
+     * 因而客户端只能决定非基本险是否加入订单，不能取消后台配置的基本险。
+     */
+    private List<Long> insuranceCoverageItemIds;
+
     /** 保险选项由后端报价，并与报价金额一同冻结到订单快照。 */
     private String thirdPartyCoverage;
     private String seatCoverage;

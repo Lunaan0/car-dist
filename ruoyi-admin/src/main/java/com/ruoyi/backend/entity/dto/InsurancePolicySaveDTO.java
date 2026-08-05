@@ -36,19 +36,18 @@ public class InsurancePolicySaveDTO {
     @Pattern(regexp = "draft|effective|expired|cancelled")
     private String status;
 
+    @NotNull(message = "生效日期不能为空")
     private LocalDate effectiveDate;
 
+    @NotNull(message = "到期日期不能为空")
     private LocalDate expiryDate;
 
     /**
-     * 手工录入历史保单时传入实收保费；传入 newCarCalculation 时由服务端计算结果覆盖该字段。
+     * 仅供没有订单保险报价的历史数据补录；正常购车订单由服务端使用下单报价覆盖该字段。
+     * 传入 newCarCalculation 时，也只在订单没有报价快照时由服务端计算。
      */
     @Min(0)
     private Long premiumCents;
-
-    @NotNull
-    @Min(0)
-    private Long commissionCents;
 
     @Valid
     private NewCarInsuranceCalculationDTO newCarCalculation;

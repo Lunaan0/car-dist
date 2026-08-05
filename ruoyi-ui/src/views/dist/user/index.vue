@@ -199,9 +199,6 @@
               <el-col :span="1.5">
                 <el-button type="primary" plain icon="el-icon-plus" size="mini" @click="handleAdd" v-hasPermi="['dist:user:add']">新增账号</el-button>
               </el-col>
-              <el-col :span="1.5">
-                <el-button type="warning" plain icon="el-icon-download" size="mini" @click="handleExport" v-hasPermi="['dist:user:export']">导出</el-button>
-              </el-col>
               <right-toolbar :showSearch.sync="showSearch" @queryTable="getMemberList" />
             </el-row>
 
@@ -229,9 +226,10 @@
                   <span>{{ parseTime(scope.row.createTime) }}</span>
                 </template>
               </el-table-column>
-              <el-table-column label="操作" width="180" align="center" fixed="right">
+              <el-table-column label="操作" width="250" align="center" fixed="right">
                 <template slot-scope="scope">
                   <el-button size="mini" type="text" @click="handleEdit(scope.row)" v-hasPermi="['dist:user:edit']">编辑</el-button>
+                  <el-button size="mini" type="text" icon="el-icon-key" @click="handleResetPassword(scope.row)" v-hasPermi="['dist:user:edit']">修改密码</el-button>
                   <el-button size="mini" type="text" @click="handleDelete(scope.row)" v-hasPermi="['dist:user:remove']">删除</el-button>
                 </template>
               </el-table-column>
@@ -251,16 +249,38 @@
           <el-row :gutter="16">
             <el-col :span="12"><el-form-item class="member-dialog-form__item" label="账号" prop="username"><el-input v-model="form.username" /></el-form-item></el-col>
             <el-col :span="12"><el-form-item class="member-dialog-form__item" label="姓名" prop="realName"><el-input v-model="form.realName" /></el-form-item></el-col>
-            <el-col :span="12"><el-form-item class="member-dialog-form__item" label="手机号" prop="phone"><el-input v-model="form.phone" /></el-form-item></el-col>
+            <el-col :span="12"><el-form-item class="member-dialog-form__item" label="手机号" prop="phone"><el-input v-model="form.phone" type="tel" inputmode="numeric" maxlength="11" placeholder="请输入11位手机号" @input="handlePhoneInput" /></el-form-item></el-col>
             <el-col :span="12"><el-form-item class="member-dialog-form__item" label="邮箱"><el-input v-model="form.email" /></el-form-item></el-col>
+            <el-col v-if="!form.id" :span="12"><el-form-item class="member-dialog-form__item" label="登录密码" prop="password"><el-input v-model="form.password" type="password" show-password autocomplete="new-password" maxlength="20" /></el-form-item></el-col>
+            <el-col v-if="!form.id" :span="12"><el-form-item class="member-dialog-form__item" label="确认密码" prop="confirmPassword"><el-input v-model="form.confirmPassword" type="password" show-password autocomplete="new-password" maxlength="20" /></el-form-item></el-col>
             <el-col :span="12"><el-form-item class="member-dialog-form__item" label="角色类型" prop="roleType"><el-select v-model="form.roleType" @change="handleRoleTypeChange"><el-option v-for="item in roleTypeOptions" :key="item.value" :label="item.label" :value="item.value" /></el-select></el-form-item></el-col>
             <el-col :span="12"><el-form-item class="member-dialog-form__item" label="组织层级" prop="level"><el-select v-model="form.level" @change="handleLevelChange"><el-option v-for="item in levelOptions" :key="item.value" :label="item.label" :value="item.value" /></el-select></el-form-item></el-col>
             <el-col :span="12"><el-form-item class="member-dialog-form__item" label="上级账号" prop="parentId"><el-select v-model="form.parentId" clearable placeholder="请选择上级账号"><el-option v-for="item in parentOptions" :key="item.id" :label="item.label" :value="item.id" /></el-select></el-form-item></el-col>
-            <el-col :span="12"><el-form-item class="member-dialog-form__item" label="账号状态" prop="status"><el-switch v-model="form.status" active-text="停用" inactive-text="启用" /></el-form-item></el-col>
+            <el-col :span="12"><el-form-item class="member-dialog-form__item" label="代表主体" prop="companyId"><el-select v-model="form.companyId" clearable filterable placeholder="请选择代表主体"><el-option v-for="item in companyOptionsForForm" :key="item.id" :label="item.label" :value="item.id" /></el-select></el-form-item></el-col>
+            <el-col :span="12">
+              <el-form-item class="member-dialog-form__item" label="账号状态" prop="status">
+                <el-radio-group v-model="form.status" size="small" class="account-status-control">
+                  <el-radio-button :label="false">启用</el-radio-button>
+                  <el-radio-button :label="true">停用</el-radio-button>
+                </el-radio-group>
+              </el-form-item>
+            </el-col>
             <el-col :span="24"><el-form-item label="备注"><el-input v-model="form.remark" type="textarea" :rows="3" /></el-form-item></el-col>
           </el-row>
         </el-form>
         <div slot="footer"><el-button @click="memberDialogOpen = false">取消</el-button><el-button type="primary" @click="submitMemberForm">确定</el-button></div>
+      </el-dialog>
+      <el-dialog title="修改 App 登录密码" :visible.sync="passwordDialogOpen" width="480px" append-to-body @closed="resetPasswordDialog">
+        <el-form ref="passwordForm" :model="passwordForm" :rules="passwordRules" label-width="100px">
+          <el-alert :title="`正在修改“${passwordTargetName}”的登录密码`" type="warning" :closable="false" show-icon class="mb12" />
+          <el-form-item label="新密码" prop="password">
+            <el-input v-model="passwordForm.password" type="password" show-password autocomplete="new-password" maxlength="20" />
+          </el-form-item>
+          <el-form-item label="确认密码" prop="confirmPassword">
+            <el-input v-model="passwordForm.confirmPassword" type="password" show-password autocomplete="new-password" maxlength="20" />
+          </el-form-item>
+        </el-form>
+        <div slot="footer"><el-button @click="passwordDialogOpen = false">取消</el-button><el-button type="danger" @click="submitPasswordForm">修改密码</el-button></div>
       </el-dialog>
     </div>
   </div>
@@ -269,7 +289,6 @@
 import {
   addDistUser,
   deleteDistUser,
-  exportDistUser,
   getDistUser,
   getDistUserArchive,
   getDistUserDashboard,
@@ -277,6 +296,7 @@ import {
   getDistUserTree,
   listDistUser,
   listDistUserChangeLog,
+  resetDistUserPassword,
   updateDistUser,
   updateDistUserEmployee,
   updateDistUserParent,
@@ -284,6 +304,7 @@ import {
   updateDistUserStatus
 } from '@/api/dist/user'
 import { listDistStoreAll } from '@/api/dist/store'
+import { listDistCompanyOptions } from '@/api/dist/company'
 import InsightDonutChart from './InsightDonutChart'
 import TreePanel from '@/components/TreePanel'
 import { phoneRule, lengthRule } from '@/utils/dist-form-rules'
@@ -308,8 +329,11 @@ export default {
       logTotal: 0,
       parentOptions: [],
       storeOptions: [],
+      companyOptions: [],
       memberDialogOpen: false,
       memberDialogTitle: '',
+      passwordDialogOpen: false,
+      passwordTargetName: '',
       parentDialogOpen: false,
       regionDialogOpen: false,
       statusDialogOpen: false,
@@ -336,6 +360,11 @@ export default {
         treeNodeId: undefined
       },
       form: this.getEmptyForm(),
+      passwordForm: {
+        id: undefined,
+        password: '',
+        confirmPassword: ''
+      },
       parentForm: {
         id: undefined,
         parentId: undefined,
@@ -397,6 +426,7 @@ export default {
         { label: '区域级联', value: 'REGION_CASCADE' },
         { label: '状态调整', value: 'STATUS_UPDATE' },
         { label: '正式员工', value: 'EMPLOYEE_FLAG' },
+        { label: '重置登录密码', value: 'PASSWORD_RESET' },
         { label: '删除账号', value: 'DELETE' }
       ],
       // 会员表单校验规则：
@@ -415,8 +445,31 @@ export default {
           ...lengthRule('真实姓名', 32)
         ],
         phone: phoneRule(),
+        password: [
+          {
+            validator: (rule, value, callback) => {
+              if (this.form.id) return callback()
+              if (!value) return callback(new Error('请输入登录密码'))
+              if (value.length < 6 || value.length > 20) return callback(new Error('密码长度必须在6到20位之间'))
+              callback()
+            },
+            trigger: 'blur'
+          }
+        ],
+        confirmPassword: [
+          {
+            validator: (rule, value, callback) => {
+              if (this.form.id) return callback()
+              if (!value) return callback(new Error('请再次输入登录密码'))
+              if (value !== this.form.password) return callback(new Error('两次输入的密码不一致'))
+              callback()
+            },
+            trigger: 'blur'
+          }
+        ],
         roleType: [{ required: true, message: '请选择角色类型', trigger: 'change' }],
         level: [{ required: true, message: '请选择组织层级', trigger: 'change' }],
+        companyId: [{ required: true, message: '请选择账号代表的公司主体', trigger: 'change' }],
         jobStatus: [{ required: true, message: '请选择在岗状态', trigger: 'change' }],
         parentId: [
           {
@@ -445,6 +498,22 @@ export default {
               callback()
             },
             trigger: 'change'
+          }
+        ]
+      },
+      passwordRules: {
+        password: [
+          { required: true, message: '请输入新密码', trigger: 'blur' },
+          { min: 6, max: 20, message: '密码长度必须在6到20位之间', trigger: 'blur' }
+        ],
+        confirmPassword: [
+          { required: true, message: '请再次输入新密码', trigger: 'blur' },
+          {
+            validator: (rule, value, callback) => {
+              if (value !== this.passwordForm.password) return callback(new Error('两次输入的密码不一致'))
+              callback()
+            },
+            trigger: 'blur'
           }
         ]
       }
@@ -516,7 +585,20 @@ export default {
     },
     activeRateText() {
       return `${this.activeRate}%`
-    },  },
+    },
+    companyOptionsForForm() {
+      const typeByLevel = { 1: 'store', 2: 'store', 3: 'district', 4: 'city', 5: 'province', 6: 'group' }
+      const expectedType = typeByLevel[Number(this.form.level)]
+      const parent = this.parentOptions.find(item => item.id === this.form.parentId)
+      return this.companyOptions.filter(item => {
+        if (item.companyType !== expectedType) return false
+        if (Number(this.form.level) === 6) return !item.parentId
+        if (!parent || !parent.companyId) return true
+        if (Number(this.form.level) === 1) return item.id === parent.companyId
+        return item.parentId === parent.companyId
+      })
+    }
+  },
   created() {
     this.bootstrap()
   },
@@ -525,23 +607,27 @@ export default {
       this.loadDashboard()
       this.loadTree()
       this.loadStoreOptions()
+      this.loadCompanyOptions()
       this.getMemberList()
     },
     getOrgTreePanel() {
       const treePanel = this.$refs.orgTreeRef
       return treePanel && typeof treePanel.setCurrentKey === 'function' ? treePanel : null
     },
-    getEmptyForm() {
+    getEmptyForm(withDefaultPassword = true) {
       return {
         id: undefined,
         username: undefined,
         realName: undefined,
         phone: undefined,
         email: undefined,
+        password: withDefaultPassword ? '123456' : undefined,
+        confirmPassword: withDefaultPassword ? '123456' : undefined,
         roleType: 'salesman',
         level: 1,
         parentId: undefined,
         storeId: undefined,
+        companyId: undefined,
         status: false,
         jobStatus: 'active',
         provinceName: undefined,
@@ -591,6 +677,11 @@ export default {
     loadStoreOptions() {
       listDistStoreAll().then(response => {
         this.storeOptions = response.data || []
+      })
+    },
+    loadCompanyOptions() {
+      listDistCompanyOptions().then(response => {
+        this.companyOptions = response.data || []
       })
     },
     getMemberList() {
@@ -688,10 +779,40 @@ export default {
     },
     handleEdit(row) {
       getDistUser(row.id).then(response => {
-        this.form = this.normalizeMemberRow({ ...this.getEmptyForm(), ...(response.data || {}) })
+        this.form = this.normalizeMemberRow({ ...this.getEmptyForm(false), ...(response.data || {}) })
         this.memberDialogTitle = '编辑组织档案'
         this.memberDialogOpen = true
         this.loadParentOptions(this.form.level, this.form.id)
+      })
+    },
+    handleResetPassword(row) {
+      this.passwordTargetName = row.realName || row.username
+      this.passwordForm = {
+        id: row.id,
+        password: '',
+        confirmPassword: ''
+      }
+      this.passwordDialogOpen = true
+      this.$nextTick(() => {
+        if (this.$refs.passwordForm) this.$refs.passwordForm.clearValidate()
+      })
+    },
+    resetPasswordDialog() {
+      this.passwordTargetName = ''
+      this.passwordForm = { id: undefined, password: '', confirmPassword: '' }
+      if (this.$refs.passwordForm) this.$refs.passwordForm.clearValidate()
+    },
+    submitPasswordForm() {
+      this.$refs.passwordForm.validate(valid => {
+        if (!valid) return
+        const targetName = this.passwordTargetName
+        this.$modal.confirm(`修改密码后，“${targetName}”当前 App 登录会话将立即失效，确认继续吗？`).then(() => {
+          return resetDistUserPassword(this.passwordForm)
+        }).then(() => {
+          this.$modal.msgSuccess('密码修改成功')
+          this.passwordDialogOpen = false
+          this.getChangeLogList()
+        }).catch(() => {})
       })
     },
     handleArchive(row) {
@@ -788,6 +909,11 @@ export default {
         this.form.storeId = undefined
         this.form.isStoreEmployee = false
       }
+      const typeByLevel = { 1: 'store', 2: 'store', 3: 'district', 4: 'city', 5: 'province', 6: 'group' }
+      const expectedType = typeByLevel[Number(level)]
+      if (this.form.companyId && !this.companyOptions.some(item => item.id === this.form.companyId && item.companyType === expectedType)) {
+        this.form.companyId = undefined
+      }
       if (level === 6) {
         this.form.parentId = undefined
         this.parentOptions = []
@@ -804,6 +930,11 @@ export default {
         this.parentOptions = response.data || []
       })
     },
+    handlePhoneInput(value) {
+      // maxlength 仅限制字符数量，粘贴内容仍可能包含空格、短横线或非数字字符；
+      // 这里统一清理为最多 11 位数字，使输入体验与后端手机号格式校验一致。
+      this.form.phone = String(value || '').replace(/\D/g, '').slice(0, 11)
+    },
     submitMemberForm() {
       this.$refs.memberForm.validate(valid => {
         if (!valid) {
@@ -811,6 +942,10 @@ export default {
         }
         if ((this.form.level === 1 || this.form.level === 2) && !this.form.storeId) {
           this.$modal.msgError('业务员和门店账号必须绑定所属门店')
+          return
+        }
+        if (!this.form.companyId) {
+          this.$modal.msgError('请先选择账号代表的分公司主体')
           return
         }
         const request = this.form.id ? updateDistUser(this.form) : addDistUser(this.form)
@@ -841,9 +976,6 @@ export default {
         this.statusDialogOpen = false
         this.afterMutation()
       })
-    },
-    handleExport() {
-      exportDistUser(this.queryParams)
     },
     refreshCurrentTab() {
       if (this.activeTab === 'logs') {
@@ -904,6 +1036,32 @@ export default {
   // 预留校验提示空间，姓名为空时显示错误信息也不会改变后续字段的位置。
   min-height: 62px;
   margin-bottom: 0;
+}
+
+.account-status-control {
+  display: inline-flex;
+  vertical-align: middle;
+}
+
+::v-deep .account-status-control .el-radio-button__inner {
+  min-width: 72px;
+  padding: 9px 18px;
+  border-color: #d8dee9;
+  box-shadow: none;
+}
+
+::v-deep .account-status-control .el-radio-button:first-child .el-radio-button__orig-radio:checked + .el-radio-button__inner {
+  color: #ffffff;
+  background: #169b68;
+  border-color: #169b68;
+  box-shadow: -1px 0 0 0 #169b68;
+}
+
+::v-deep .account-status-control .el-radio-button:last-child .el-radio-button__orig-radio:checked + .el-radio-button__inner {
+  color: #ffffff;
+  background: #d84a4a;
+  border-color: #d84a4a;
+  box-shadow: -1px 0 0 0 #d84a4a;
 }
 
 .org-manage-page {

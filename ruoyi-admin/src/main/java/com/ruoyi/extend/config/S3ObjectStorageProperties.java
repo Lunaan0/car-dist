@@ -103,6 +103,10 @@ public class S3ObjectStorageProperties {
         return getActiveProperties().isPathStyleAccessEnabled();
     }
 
+    public boolean isAutoCreateBucket() {
+        return getActiveProperties().isAutoCreateBucket();
+    }
+
     /**
      * Whether the public and private access policies may share one physical bucket.
      * This does not make private objects public: private reads still require the existing
@@ -160,6 +164,7 @@ public class S3ObjectStorageProperties {
         private String secretKey;
         private String region;
         private boolean pathStyleAccessEnabled;
+        private boolean autoCreateBucket;
         private boolean allowSharedBucket;
         private String publicBucket = "ruoyi-files";
         private String privateBucket;
