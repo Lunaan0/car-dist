@@ -223,9 +223,11 @@
         <el-form-item label="实际交付时间" prop="deliveredTime">
           <el-date-picker v-model="deliveryForm.deliveredTime" type="datetime" value-format="yyyy-MM-dd HH:mm:ss" placeholder="请选择交付时间" style="width: 100%" />
         </el-form-item>
-        <el-form-item label="交车员工 ID" prop="deliveryEmployeeUserId">
-          <el-input-number v-model="deliveryForm.deliveryEmployeeUserId" :min="1" :precision="0" controls-position="right" style="width: 100%" />
-          <div class="form-tip">订单存在交付服务费时，必须填写该门店的有效正式员工 ID。</div>
+        <el-form-item label="交车员工" prop="deliveryEmployeeUserId">
+          <el-select v-model="deliveryForm.deliveryEmployeeUserId" :loading="deliveryEmployeeLoading" filterable clearable placeholder="请选择交车员工" style="width: 100%">
+            <el-option v-for="employee in deliveryEmployees" :key="employee.id" :label="employee.name + '（ID：' + employee.id + '）'" :value="employee.id" />
+          </el-select>
+          <div class="form-tip">仅展示订单所属门店的有效正式员工；订单存在交付服务费时必须选择。</div>
         </el-form-item>
       </el-form>
       <div slot="footer" class="dialog-footer">
@@ -237,7 +239,7 @@
 </template>
 
 <script>
-import { allocateCarOrderVehicle, claimCarOrder, confirmCarOrderPayment, confirmCarOrderDelivery, createCarOrderPayment, confirmMockCarOrderPayment, getCarOrder, getCarOrderPayment, getOrderDepartmentTasks, listCarOrder, refundCarOrderPayment, updateOrderActualFees, updateOrderServiceFee } from '@/api/dist/order'
+import { allocateCarOrderVehicle, claimCarOrder, confirmCarOrderPayment, confirmCarOrderDelivery, createCarOrderPayment, confirmMockCarOrderPayment, getCarOrder, getCarOrderDeliveryEmployees, getCarOrderPayment, getOrderDepartmentTasks, listCarOrder, refundCarOrderPayment, updateOrderActualFees, updateOrderServiceFee } from '@/api/dist/order'
 import { createCarOrderLicense } from '@/api/dist/carOrderLicense'
 // 引入通用整数校验，与后端 OrderServiceFeeUpdateDTO 的 @NotNull @Min(0) 注解对齐
 // 说明：serviceFee 单位为"分"（Long），用 integerRangeRule 而非 amountRule（元）
@@ -260,6 +262,8 @@ export default {
       departmentTasks: [],
       pendingDepartmentRoute: null,
       taskLoading: false,
+      deliveryEmployees: [],
+      deliveryEmployeeLoading: false,
       queryParams: {
         pageNum: 1,
         pageSize: 10,
@@ -602,6 +606,17 @@ export default {
       }
       this.deliveryOpen = true
       this.$nextTick(() => this.$refs.deliveryForm && this.$refs.deliveryForm.clearValidate())
+      this.loadDeliveryEmployees(row.id)
+    },
+    loadDeliveryEmployees(orderId) {
+      this.deliveryEmployeeLoading = true
+      this.deliveryEmployees = []
+      // 员工范围由订单接口按门店和任职有效期计算，前端只显示姓名并提交对应的原始用户 ID。
+      getCarOrderDeliveryEmployees(orderId).then(response => {
+        this.deliveryEmployees = response.data || []
+      }).finally(() => {
+        this.deliveryEmployeeLoading = false
+      })
     },
     submitDelivery() {
       this.$refs.deliveryForm.validate(valid => {
@@ -610,7 +625,7 @@ export default {
         }
         // 交付服务费会直接归属到实际交车人，因此有费用时不允许只登记交付时间。
         if (Number(this.detail.serviceFee || 0) > 0 && !this.deliveryForm.deliveryEmployeeUserId) {
-          this.$modal.msgError('订单存在交付服务费，请填写实际交车员工 ID')
+          this.$modal.msgError('订单存在交付服务费，请选择实际交车员工')
           return
         }
         confirmCarOrderDelivery(this.deliveryForm.orderId, {

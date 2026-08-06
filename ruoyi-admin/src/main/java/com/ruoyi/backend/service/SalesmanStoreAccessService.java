@@ -24,14 +24,26 @@ public class SalesmanStoreAccessService {
      * 校验业务员账号及其归属门店均可用，并返回已校验的业务员实体供调用方读取基础信息。
      */
     public DistUser requireActiveSalesmanStore(Long salesmanId) {
+        DistUser salesman = findActiveSalesmanStore(salesmanId);
+        if (salesman == null) {
+            throw new ServiceException("当前账号不是已绑定有效门店的业务员");
+        }
+        return salesman;
+    }
+
+    /** 查询有效业务员；允许无归属的业务返回 null。 */
+    public DistUser findActiveSalesmanStore(Long salesmanId) {
+        if (salesmanId == null) {
+            return null;
+        }
         DistUser salesman = distUserService.getById(salesmanId);
         if (salesman == null || salesman.getStoreId() == null
             || salesman.getRoleType() != DistUserRoleType.SALESMAN || Boolean.TRUE.equals(salesman.getStatus())) {
-            throw new ServiceException("当前账号不是已绑定有效门店的业务员");
+            return null;
         }
         DistStore store = distStoreService.getById(salesman.getStoreId());
         if (store == null || !"0".equals(store.getStatus())) {
-            throw new ServiceException("业务员所属门店不存在或已停用");
+            return null;
         }
         return salesman;
     }

@@ -498,8 +498,8 @@ export default {
         shareText: [...requiredString('统一话术', 1000)],
         // 价格口径：非必填，填写时限制长度
         pricePolicy: lengthRule('价格口径', 500),
-        // 合规提示：非必填，填写时限制长度
-        complianceNotice: lengthRule('合规提示', 500),
+        // 合规提示：所有素材都必须明确合规边界，草稿也不能保存空值，避免后续审核或上架遗漏。
+        complianceNotice: [...requiredString('合规提示', 500)],
         // 默认状态必选：草稿/下架
         status: requiredSelect('默认状态'),
         // 三个权限开关：业务上必须明确设置（1=允许 / 0=禁止），避免接口默认值丢失导致权限异常
@@ -642,7 +642,12 @@ export default {
     },
     handleEdit(row) {
       getMaterial(row.id).then(response => {
-        this.form = Object.assign(this.getForm(), response.data || {})
+        const material = response.data || {}
+        this.form = Object.assign(this.getForm(), material, {
+          // 兼容已部署旧版本返回的 ISO 时间，保证回显后不改时间直接保存也符合后端入参格式。
+          publishStartTime: this.normalizeDateTimeValue(material.publishStartTime),
+          publishEndTime: this.normalizeDateTimeValue(material.publishEndTime)
+        })
         this.featureTagValues = this.parseFeatureTags(this.form.featureTags)
         this.featureTagInput = ''
         this.resolveFormMediaPreviewUrls()
@@ -764,10 +769,13 @@ export default {
     handlePublish(row) {
       this.publishForm = Object.assign(this.getPublishForm(), {
         id: row.id,
-        publishStartTime: row.publishStartTime || '',
-        publishEndTime: row.publishEndTime || ''
+        publishStartTime: this.normalizeDateTimeValue(row.publishStartTime),
+        publishEndTime: this.normalizeDateTimeValue(row.publishEndTime)
       })
       this.publishOpen = true
+    },
+    normalizeDateTimeValue(value) {
+      return typeof value === 'string' ? value.replace('T', ' ') : (value || '')
     },
     submitPublish() {
       publishMaterial(this.publishForm).then(() => {

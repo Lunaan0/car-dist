@@ -34,13 +34,13 @@ public interface ICarOrderService extends IService<CarOrder> {
     AppOrderRepaymentDetailVO getRepaymentDetail(Long distUserId, Long orderId);
 
     /**
-     * 查询当前 App 用户最新一笔可用的贷款订单还款明细。
+     * 查询当前 App 用户最后一笔已完成贷款购车订单的还款明细。
      *
      * <p>月供抵扣页默认入口不应拿“最近任意订单”查询，否则全款订单或未补齐贷款快照的订单会误报。
      * 这里在服务端筛选贷款订单，并跳过缺少贷款快照的历史异常数据。</p>
      *
      * @param distUserId 当前登录的分销用户主键
-     * @return 最新可用贷款订单的还款明细
+     * @return 最后一笔已完成贷款购车订单的还款明细
      */
     AppOrderRepaymentDetailVO getCurrentRepaymentDetail(Long distUserId);
 }

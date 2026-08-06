@@ -13,6 +13,7 @@ import com.ruoyi.backend.service.IDeliveryRuleConfigService;
 import com.ruoyi.backend.service.IDistStoreService;
 import com.ruoyi.backend.service.IDistUserService;
 import com.ruoyi.common.exception.ServiceException;
+import com.ruoyi.common.utils.DateUtils;
 import com.ruoyi.common.utils.SecurityUtils;
 import com.ruoyi.common.utils.StringUtils;
 import com.ruoyi.system.domain.SysConfig;
@@ -22,6 +23,7 @@ import org.springframework.stereotype.Service;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
+import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -127,6 +129,7 @@ public class DeliveryRuleConfigServiceImpl implements IDeliveryRuleConfigService
     @Override
     public void saveConfig(DeliveryRuleConfigDTO dto) {
         validateConfig(dto);
+        applyBusinessRuleEnabledFrom(dto.getBusinessRules(), loadBusinessRules(), LocalDateTime.now());
         upsertConfig(DELIVERY_FEE_INDEPENDENT_KEY, "车辆交付服务费独立结算总开关",
             String.valueOf(dto.getDeliveryFeeIndependentEnabled()),
             "控制车辆交付服务费是否启用独立结算逻辑");
@@ -233,17 +236,21 @@ public class DeliveryRuleConfigServiceImpl implements IDeliveryRuleConfigService
 
     /**
      * 单个业务类型的六级分佣总比例不能超过 100%。
+     *
+     * <p>总部比例和 distributorRate 均为兼容字段且不参与当前实际六级分佣。
+     * 省/市/区/门店/业务员五级比例之和若超过 100%，平台将 payout 超过订单金额，
+     * 造成直接资金损失，必须严格拦截。</p>
      */
     private void validateBusinessRate(CommissionBusinessRuleDTO rule) {
         CommissionLevelRateDTO rate = rule.getLevelRates();
-        BigDecimal total = scaleRate(rate.getHeadquartersRate())
-            .add(scaleRate(rate.getProvinceRate()))
+        BigDecimal total = scaleRate(rate.getProvinceRate())
             .add(scaleRate(rate.getCityRate()))
             .add(scaleRate(rate.getDistrictRate()))
             .add(scaleRate(rate.getStoreRate()))
-            .add(scaleRate(rate.getSalesmanRate()));
+            .add(scaleRate(rate.getSalesmanRate()))
+            ; // distributorRate 保留用于兼容旧配置 JSON，但不参与当前结算。
         if (total.compareTo(new BigDecimal("100.00")) > 0) {
-            throw new ServiceException(rule.getBusinessName() + "业务分佣总比例不能超过100%");
+            throw new ServiceException(rule.getBusinessName() + "业务分佣总比例不能超过100%，当前合计: " + total);
         }
     }
 
@@ -267,12 +274,16 @@ public class DeliveryRuleConfigServiceImpl implements IDeliveryRuleConfigService
      * 单条业务规则需要做“尽量解析、缺字段兜底”的兼容处理，防止历史 JSON 结构不完整。
      */
     private CommissionBusinessRuleDTO parseBusinessRuleConfig(String configKey, CommissionBusinessRuleDTO defaultRule) {
-        String value = sysConfigService.selectConfigByKey(configKey);
-        if (StringUtils.isEmpty(value)) {
+        SysConfig query = new SysConfig();
+        query.setConfigKey(configKey);
+        List<SysConfig> configs = sysConfigService.selectConfigList(query);
+        SysConfig storedConfig = configs.isEmpty() ? null : configs.get(0);
+        if (storedConfig == null || StringUtils.isEmpty(storedConfig.getConfigValue())) {
             return defaultRule;
         }
         try {
-            CommissionBusinessRuleDTO parsed = objectMapper.readValue(value, CommissionBusinessRuleDTO.class);
+            CommissionBusinessRuleDTO parsed = objectMapper.readValue(
+                storedConfig.getConfigValue(), CommissionBusinessRuleDTO.class);
             if (parsed.getLevelRates() == null) {
                 parsed.setLevelRates(defaultLevelRates());
             }
@@ -283,9 +294,36 @@ public class DeliveryRuleConfigServiceImpl implements IDeliveryRuleConfigService
             if (parsed.getEnabled() == null) {
                 parsed.setEnabled(defaultRule.getEnabled());
             }
+            if (parsed.getEnabledFrom() == null) {
+                // 旧版规则 JSON 没有启用时间，只能以该配置最后一次落库时间作为最接近的生效边界。
+                // 后续再次保存会把此值写入 JSON，比例调整时也不会反复重置在途订单的分佣资格。
+                parsed.setEnabledFrom(DateUtils.toLocalDateTime(storedConfig.getUpdateTime() == null
+                    ? storedConfig.getCreateTime() : storedConfig.getUpdateTime()));
+            }
             return parsed;
         } catch (JsonProcessingException ex) {
             return defaultRule;
+        }
+    }
+
+    /**
+     * 合并每类规则的启用时间，调用方传入的时间字段不能覆盖后台已经确认的业务边界。
+     */
+    void applyBusinessRuleEnabledFrom(List<CommissionBusinessRuleDTO> incomingRules,
+                                      List<CommissionBusinessRuleDTO> storedRules,
+                                      LocalDateTime now) {
+        Map<String, CommissionBusinessRuleDTO> storedByType = storedRules.stream()
+            .collect(java.util.stream.Collectors.toMap(CommissionBusinessRuleDTO::getBusinessType,
+                item -> item, (left, right) -> left));
+        for (CommissionBusinessRuleDTO incoming : incomingRules) {
+            if (!Boolean.TRUE.equals(incoming.getEnabled())) {
+                incoming.setEnabledFrom(null);
+                continue;
+            }
+            CommissionBusinessRuleDTO stored = storedByType.get(incoming.getBusinessType());
+            boolean remainsEnabled = stored != null && Boolean.TRUE.equals(stored.getEnabled())
+                && stored.getEnabledFrom() != null;
+            incoming.setEnabledFrom(remainsEnabled ? stored.getEnabledFrom() : now);
         }
     }
 

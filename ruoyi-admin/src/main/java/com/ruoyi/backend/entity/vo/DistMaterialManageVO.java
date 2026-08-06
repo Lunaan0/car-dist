@@ -1,5 +1,6 @@
 package com.ruoyi.backend.entity.vo;
 
+import com.fasterxml.jackson.annotation.JsonFormat;
 import com.ruoyi.backend.enums.CommonPowerStatus;
 import com.ruoyi.backend.enums.MaterialType;
 import lombok.Data;
@@ -39,7 +40,16 @@ public class DistMaterialManageVO {
     private String auditRemark;
     private String status;
     private Integer sortOrder;
+
+    /**
+     * 管理端日期选择器和保存接口统一使用空格分隔的日期时间格式。
+     * 返回值必须与 {@code DistMaterialAdminSaveDTO} 的接收格式一致，避免编辑已有素材且不修改时间时，
+     * 将接口返回的 ISO 时间（含 T）原样提交而触发反序列化异常。
+     */
+    @JsonFormat(pattern = "yyyy-MM-dd HH:mm:ss")
     private LocalDateTime publishStartTime;
+
+    @JsonFormat(pattern = "yyyy-MM-dd HH:mm:ss")
     private LocalDateTime publishEndTime;
     private String publishedBy;
     private LocalDateTime publishedTime;

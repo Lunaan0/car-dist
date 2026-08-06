@@ -11,6 +11,8 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
+import java.util.Collections;
+import java.util.List;
 
 /** 营销主管劳务合同与门店正式员工关系的唯一同步入口。 */
 @Service
@@ -67,5 +69,30 @@ public class StoreEmploymentService extends ServiceImpl<DistStoreEmploymentMappe
             .le(DistStoreEmployment::getEffectiveAt, LocalDateTime.now())
             .and(q -> q.isNull(DistStoreEmployment::getExpireAt)
                 .or().gt(DistStoreEmployment::getExpireAt, LocalDateTime.now()))) > 0;
+    }
+
+    /**
+     * 查询指定门店当前有效任职关系对应的员工 ID。
+     *
+     * <p>该查询与 {@link #isEffectiveEmployee(Long, Long)} 使用完全相同的生效时间和失效时间口径，
+     * 供交付员工下拉列表复用，避免列表可选范围与确认交付时的服务端资格校验不一致。</p>
+     */
+    public List<Long> listEffectiveEmployeeUserIds(Long storeId) {
+        if (storeId == null) {
+            return Collections.emptyList();
+        }
+        LocalDateTime now = LocalDateTime.now();
+        return list(new LambdaQueryWrapper<DistStoreEmployment>()
+            .select(DistStoreEmployment::getUserId)
+            .eq(DistStoreEmployment::getStoreId, storeId)
+            .eq(DistStoreEmployment::getEmploymentStatus, "effective")
+            .le(DistStoreEmployment::getEffectiveAt, now)
+            .and(q -> q.isNull(DistStoreEmployment::getExpireAt)
+                .or().gt(DistStoreEmployment::getExpireAt, now)))
+            .stream()
+            .map(DistStoreEmployment::getUserId)
+            .filter(java.util.Objects::nonNull)
+            .distinct()
+            .toList();
     }
 }

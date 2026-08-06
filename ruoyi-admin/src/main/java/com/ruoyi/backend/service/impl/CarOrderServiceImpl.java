@@ -3,6 +3,7 @@ package com.ruoyi.backend.service.impl;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
 import com.ruoyi.backend.entity.domain.CarModel;
+import com.ruoyi.backend.entity.domain.CarFinanceCase;
 import com.ruoyi.backend.entity.domain.CarOrder;
 import com.ruoyi.backend.entity.domain.CarOrderInfo;
 import com.ruoyi.backend.entity.domain.CarOrderRepaymentRecord;
@@ -10,8 +11,10 @@ import com.ruoyi.backend.entity.domain.CarVariant;
 import com.ruoyi.backend.entity.vo.AppOrderRepaymentDetailVO;
 import com.ruoyi.backend.entity.domain.CarOrderFlowLog;
 import com.ruoyi.backend.entity.vo.AppOrderFlowVO;
+import com.ruoyi.backend.enums.CarOrderStatus;
 import com.ruoyi.backend.enums.PaymentType;
 import com.ruoyi.backend.mapper.CarModelMapper;
+import com.ruoyi.backend.mapper.CarFinanceCaseMapper;
 import com.ruoyi.backend.mapper.CarOrderInfoMapper;
 import com.ruoyi.backend.mapper.CarOrderRepaymentRecordMapper;
 import com.ruoyi.backend.mapper.CarOrderFlowLogMapper;
@@ -51,6 +54,7 @@ public class CarOrderServiceImpl extends ServiceImpl<DistOrderMapper, CarOrder> 
     private static final int RECENT_RECORD_LIMIT = 12;
 
     private final CarOrderInfoMapper carOrderInfoMapper;
+    private final CarFinanceCaseMapper carFinanceCaseMapper;
     private final CarOrderRepaymentRecordMapper carOrderRepaymentRecordMapper;
     private final CarOrderFlowLogMapper carOrderFlowLogMapper;
     private final CarVariantMapper carVariantMapper;
@@ -152,38 +156,42 @@ public class CarOrderServiceImpl extends ServiceImpl<DistOrderMapper, CarOrder> 
         if (distUserId == null) {
             throw new ServiceException("\u7528\u6237\u672a\u767b\u5f55");
         }
-        List<CarOrder> loanOrders = list(new LambdaQueryWrapper<CarOrder>()
+        CarOrder order = getOne(new LambdaQueryWrapper<CarOrder>()
             .and(wrapper -> wrapper
                 .eq(CarOrder::getCustomerUserId, distUserId)
                 .or()
                 .eq(CarOrder::getUserId, distUserId))
+            .eq(CarOrder::getOrderType, "new_car")
             .eq(CarOrder::getPaymentType, PaymentType.LOAN)
+            .eq(CarOrder::getOrderStatus, CarOrderStatus.COMPLETED)
             .orderByDesc(CarOrder::getId)
-            .last("limit 20"));
-        for (CarOrder order : loanOrders) {
-            CarOrderInfo info = getOrderInfo(order.getId());
-            if (info != null) {
-                return buildRepaymentDetail(order, info);
-            }
+            .last("limit 1"), false);
+        if (order == null) {
+            throw new ServiceException("\u6682\u65e0\u5df2\u5b8c\u6210\u8d37\u6b3e\u8d2d\u8f66\u8ba2\u5355\u6708\u4f9b\u660e\u7ec6");
         }
-        throw new ServiceException("\u6682\u65e0\u8d37\u6b3e\u8ba2\u5355\u6708\u4f9b\u660e\u7ec6");
+        CarOrderInfo info = getOrderInfo(order.getId());
+        if (info == null) {
+            throw new ServiceException("\u5df2\u5b8c\u6210\u8d37\u6b3e\u8d2d\u8f66\u8ba2\u5355\u7684\u6708\u4f9b\u4fe1\u606f\u5f85\u5f55\u5165");
+        }
+        return buildRepaymentDetail(order, info);
     }
 
     private AppOrderRepaymentDetailVO buildRepaymentDetail(CarOrder order, CarOrderInfo info) {
         Long orderId = order.getId();
         List<CarOrderRepaymentRecord> records = listRepaymentRecords(orderId);
-        int totalPeriods = safeInt(info.getLoanYears()) * 12;
+        CarFinanceCase financeCase = getFinanceCase(orderId);
+        int totalPeriods = resolveTotalPeriods(info, financeCase);
         int paidPeriods = resolvePaidPeriods(info, records);
         int remainingPeriods = Math.max(totalPeriods - paidPeriods, 0);
-        long loanAmountCents = safeLong(info.getLoanAmountCents());
-        long monthlyPaymentCents = safeLong(info.getMonthlyPaymentCents());
+        long loanAmountCents = resolveLoanAmountCents(info, financeCase);
+        long monthlyPaymentCents = resolveMonthlyPaymentCents(info, financeCase);
         long remainingPrincipalCents = resolveRemainingPrincipal(info, loanAmountCents, monthlyPaymentCents, paidPeriods);
         long totalDiscountCents = records.stream().mapToLong(record -> safeLong(record.getDiscountCents())).sum();
         int discountedPeriods = (int) records.stream().filter(record -> safeLong(record.getDiscountCents()) > 0).count();
         CarVariant variant = info.getVariantId() != null ? carVariantMapper.selectById(info.getVariantId()) : null;
         CarModel model = variant != null && variant.getModelId() != null ? carModelMapper.selectById(variant.getModelId()) : null;
         String paymentType = order.getPaymentType() != null ? order.getPaymentType().getValue() : null;
-        String repaymentStatus = resolveRepaymentStatus(info, remainingPeriods);
+        String repaymentStatus = resolveRepaymentStatus(info, financeCase, remainingPeriods);
 
         return AppOrderRepaymentDetailVO.builder()
             .orderId(order.getId())
@@ -191,7 +199,8 @@ public class CarOrderServiceImpl extends ServiceImpl<DistOrderMapper, CarOrder> 
             .modelName(model != null ? model.getName() : null)
             .variantName(variant != null ? variant.getName() : null)
             .paymentType(paymentType)
-            .repaymentBank(info.getRepaymentBank())
+            .repaymentBank(financeCase != null && isNotBlank(financeCase.getInstitutionName())
+                ? financeCase.getInstitutionName() : info.getRepaymentBank())
             .loanAmountCents(loanAmountCents)
             .monthlyPaymentCents(monthlyPaymentCents)
             .totalPeriods(totalPeriods)
@@ -208,6 +217,16 @@ public class CarOrderServiceImpl extends ServiceImpl<DistOrderMapper, CarOrder> 
     private CarOrderInfo getOrderInfo(Long orderId) {
         return carOrderInfoMapper.selectOne(new LambdaQueryWrapper<CarOrderInfo>()
             .eq(CarOrderInfo::getOrderId, orderId)
+            .last("limit 1"));
+    }
+
+    /**
+     * 月供展示优先使用已审批/放款的金融档案，避免订单下单快照在金融审批后仍保留预估金额。
+     */
+    private CarFinanceCase getFinanceCase(Long orderId) {
+        return carFinanceCaseMapper.selectOne(new LambdaQueryWrapper<CarFinanceCase>()
+            .eq(CarFinanceCase::getOrderId, orderId)
+            .orderByDesc(CarFinanceCase::getId)
             .last("limit 1"));
     }
 
@@ -295,7 +314,34 @@ public class CarOrderServiceImpl extends ServiceImpl<DistOrderMapper, CarOrder> 
             .collect(Collectors.toList());
     }
 
-    private String resolveRepaymentStatus(CarOrderInfo info, int remainingPeriods) {
+    private int resolveTotalPeriods(CarOrderInfo info, CarFinanceCase financeCase) {
+        if (financeCase != null && financeCase.getTotalPeriods() != null && financeCase.getTotalPeriods() > 0) {
+            return financeCase.getTotalPeriods();
+        }
+        return safeInt(info.getLoanYears()) * 12;
+    }
+
+    private long resolveLoanAmountCents(CarOrderInfo info, CarFinanceCase financeCase) {
+        if (financeCase != null && financeCase.getFundedAmountCents() != null) {
+            return financeCase.getFundedAmountCents();
+        }
+        if (financeCase != null && financeCase.getApprovedAmountCents() != null) {
+            return financeCase.getApprovedAmountCents();
+        }
+        return safeLong(info.getLoanAmountCents());
+    }
+
+    private long resolveMonthlyPaymentCents(CarOrderInfo info, CarFinanceCase financeCase) {
+        if (financeCase != null && financeCase.getMonthlyPaymentCents() != null) {
+            return financeCase.getMonthlyPaymentCents();
+        }
+        return safeLong(info.getMonthlyPaymentCents());
+    }
+
+    private String resolveRepaymentStatus(CarOrderInfo info, CarFinanceCase financeCase, int remainingPeriods) {
+        if (financeCase != null && isNotBlank(financeCase.getStatus())) {
+            return financeCase.getStatus();
+        }
         if (isNotBlank(info.getRepaymentStatus())) {
             return info.getRepaymentStatus();
         }

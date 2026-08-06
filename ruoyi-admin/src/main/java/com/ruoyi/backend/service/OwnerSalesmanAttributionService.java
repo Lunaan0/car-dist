@@ -1,0 +1,453 @@
+package com.ruoyi.backend.service;
+
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
+import com.baomidou.mybatisplus.core.metadata.IPage;
+import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
+import com.ruoyi.backend.entity.domain.CarOrder;
+import com.ruoyi.backend.entity.domain.DistOwnerSalesmanAttribution;
+import com.ruoyi.backend.entity.domain.DistUser;
+import com.ruoyi.backend.entity.dto.OwnerSalesmanAttributionAdjustDTO;
+import com.ruoyi.backend.entity.dto.OwnerSalesmanAttributionQueryDTO;
+import com.ruoyi.backend.entity.vo.OwnerSalesmanAttributionVO;
+import com.ruoyi.backend.entity.vo.OwnerSalesmanOptionVO;
+import com.ruoyi.backend.enums.CarOrderStatus;
+import com.ruoyi.backend.enums.DistUserRoleType;
+import com.ruoyi.backend.mapper.DistOrderMapper;
+import com.ruoyi.backend.mapper.DistOwnerSalesmanAttributionMapper;
+import com.ruoyi.common.exception.ServiceException;
+import com.ruoyi.common.utils.DateUtils;
+import com.ruoyi.common.utils.PageUtils;
+import com.ruoyi.common.utils.SecurityUtils;
+import org.springframework.dao.DuplicateKeyException;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.time.LocalDateTime;
+import java.util.List;
+import java.util.Objects;
+
+/**
+ * 统一解析配件、售后和充电业务使用的车主业务员归属。
+ */
+@Service
+public class OwnerSalesmanAttributionService {
+
+    /** App 端据此识别“需先购车”场景；使用稳定错误码，避免前端依赖中文异常文案。 */
+    public static final int CAR_ORDER_REQUIRED_ERROR_CODE = 40901;
+
+    static final String SOURCE_SALESMAN_REFERRAL = "salesman_referral";
+    static final String SOURCE_LATEST_CAR_ORDER = "latest_car_order";
+    static final String SOURCE_MANUAL_ASSIGNMENT = "manual_assignment";
+
+    private final DistOwnerSalesmanAttributionMapper attributionMapper;
+    private final DistOrderMapper orderMapper;
+    private final IDistUserService distUserService;
+    private final SalesmanStoreAccessService salesmanStoreAccessService;
+
+    @Autowired
+    public OwnerSalesmanAttributionService(DistOwnerSalesmanAttributionMapper attributionMapper,
+                                           DistOrderMapper orderMapper,
+                                           IDistUserService distUserService,
+                                           SalesmanStoreAccessService salesmanStoreAccessService) {
+        this.attributionMapper = attributionMapper;
+        this.orderMapper = orderMapper;
+        this.distUserService = distUserService;
+        this.salesmanStoreAccessService = salesmanStoreAccessService;
+    }
+
+    /** 兼容旧测试/扩展模块构造方式；生产 Bean 始终使用带门店校验的构造器。 */
+    public OwnerSalesmanAttributionService(DistOwnerSalesmanAttributionMapper attributionMapper,
+                                           DistOrderMapper orderMapper,
+                                           IDistUserService distUserService) {
+        this(attributionMapper, orderMapper, distUserService, null);
+    }
+
+    /** 真实推广绑定成功后写入永久业务员归属；管理员后续修改推荐字段不会改写历史分佣事实。 */
+    @Transactional(rollbackFor = Exception.class)
+    public void bindPermanentReferral(Long ownerUserId, Long salesmanUserId) {
+        if (ownerUserId == null || salesmanUserId == null) {
+            return;
+        }
+        DistUser salesman = requireSalesman(salesmanUserId);
+        if (salesman == null) {
+            DistUser candidate = distUserService.getById(salesmanUserId);
+            if (candidate != null && DistUserRoleType.SALESMAN.equals(candidate.getRoleType())) {
+                throw new ServiceException("推荐业务员账号或所属门店已停用，无法建立永久分佣归属");
+            }
+            return;
+        }
+        DistOwnerSalesmanAttribution existing = findByOwner(ownerUserId);
+        if (existing != null) {
+            if (Boolean.TRUE.equals(existing.getPermanent())) {
+                if (!Objects.equals(existing.getSalesmanUserId(), salesmanUserId)) {
+                    throw new ServiceException("车主已存在其他永久推荐业务员归属");
+                }
+                return;
+            }
+            saveReferralAttribution(ownerUserId, salesman, existing);
+            return;
+        }
+        insertAttribution(ownerUserId, salesman, SOURCE_SALESMAN_REFERRAL, null, true, LocalDateTime.now());
+    }
+
+    /** 分页展示全部车主，包含尚未形成业务员归属的车主。 */
+    public IPage<OwnerSalesmanAttributionVO> listManagePage(OwnerSalesmanAttributionQueryDTO query) {
+        OwnerSalesmanAttributionQueryDTO condition = query == null
+            ? new OwnerSalesmanAttributionQueryDTO() : query;
+        Page<OwnerSalesmanAttributionVO> page = new Page<>(
+            PageUtils.normalizePageNum(condition.getPageNum()),
+            PageUtils.normalizePageSize(condition.getPageSize(), 10, 100));
+        return attributionMapper.selectManagePage(page,
+            normalizeText(condition.getOwnerKeyword()),
+            normalizeText(condition.getSalesmanKeyword()),
+            condition.getStoreId(), normalizeText(condition.getSourceType()),
+            condition.getPermanent(), condition.getAttributed());
+    }
+
+    /** 仅返回账号和门店均启用的业务员，后台不能把订单归属调整给不可分佣账号。 */
+    public List<OwnerSalesmanOptionVO> listActiveSalesmanOptions(String keyword) {
+        return attributionMapper.selectActiveSalesmanOptions(normalizeText(keyword));
+    }
+
+    /**
+     * 人工修正只允许作用于普通购车归属。推荐业务员形成的永久事实不可由后台覆盖；
+     * 人工修正记录当前最新购车订单作为比较基线，后续出现更晚购车订单时仍按业务规则自动切换。
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public void adjustByAdmin(OwnerSalesmanAttributionAdjustDTO dto) {
+        adjustByAdmin(dto, SecurityUtils.getUsername());
+    }
+
+    /** 包可见重载便于在不构造安全上下文的单元测试中验证归属规则。 */
+    void adjustByAdmin(OwnerSalesmanAttributionAdjustDTO dto, String operator) {
+        DistUser owner = distUserService.getById(dto.getOwnerUserId());
+        if (owner == null || !DistUserRoleType.OWNER.equals(owner.getRoleType())) {
+            throw new ServiceException("车主用户不存在");
+        }
+        CarOrder latestOrder = findLatestCarOrder(dto.getOwnerUserId());
+        if (latestOrder == null) {
+            throw new ServiceException("该车主尚无有效购车订单，不能人工建立分佣业务员归属");
+        }
+        DistOwnerSalesmanAttribution existing = findByOwner(dto.getOwnerUserId());
+        if (existing != null && Boolean.TRUE.equals(existing.getPermanent())) {
+            throw new ServiceException("推荐业务员归属为永久事实，不允许人工调整");
+        }
+        DistUser salesman = requireSalesman(dto.getSalesmanUserId());
+        if (salesman == null) {
+            throw new ServiceException("所选业务员账号或所属门店不可用");
+        }
+        LocalDateTime now = LocalDateTime.now();
+        String reason = dto.getReason().trim();
+        if (existing == null) {
+            DistOwnerSalesmanAttribution entity = buildAttribution(
+                dto.getOwnerUserId(), salesman, SOURCE_MANUAL_ASSIGNMENT, latestOrder, false, now);
+            entity.setCreateBy(operator);
+            entity.setUpdateBy(operator);
+            entity.setUpdateTime(DateUtils.getNowDate());
+            entity.setRemark(reason);
+            try {
+                attributionMapper.insert(entity);
+                return;
+            } catch (DuplicateKeyException ignored) {
+                existing = findByOwner(dto.getOwnerUserId());
+                if (existing != null && Boolean.TRUE.equals(existing.getPermanent())) {
+                    throw new ServiceException("推荐业务员归属已并发写入，不允许人工调整");
+                }
+                if (existing == null) {
+                    throw new ServiceException("归属并发写入失败，请刷新后重试");
+                }
+            }
+        }
+        int updated = attributionMapper.update(null, new LambdaUpdateWrapper<DistOwnerSalesmanAttribution>()
+            .eq(DistOwnerSalesmanAttribution::getId, existing.getId())
+            .eq(DistOwnerSalesmanAttribution::getPermanent, false)
+            .set(DistOwnerSalesmanAttribution::getSalesmanUserId, salesman.getId())
+            .set(DistOwnerSalesmanAttribution::getStoreId, salesman.getStoreId())
+            .set(DistOwnerSalesmanAttribution::getSourceType, SOURCE_MANUAL_ASSIGNMENT)
+            .set(DistOwnerSalesmanAttribution::getSourceOrderId, latestOrder.getId())
+            .set(DistOwnerSalesmanAttribution::getSourceOrderNo, latestOrder.getOrderNo())
+            .set(DistOwnerSalesmanAttribution::getSourceOrderTime,
+                DateUtils.toLocalDateTime(latestOrder.getCreateTime()))
+            .set(DistOwnerSalesmanAttribution::getBoundTime, now)
+            .set(DistOwnerSalesmanAttribution::getLastResolvedTime, now)
+            .set(DistOwnerSalesmanAttribution::getUpdateBy, operator)
+            .set(DistOwnerSalesmanAttribution::getUpdateTime, DateUtils.getNowDate())
+            .set(DistOwnerSalesmanAttribution::getRemark, reason));
+        if (updated == 0) {
+            throw new ServiceException("归属已被其他操作更新，请刷新后重试");
+        }
+    }
+
+    /** 配件和售后使用：没有购车业务员归属时直接阻断下单。 */
+    @Transactional(rollbackFor = Exception.class)
+    public ResolvedAttribution resolveRequired(Long ownerUserId) {
+        ResolvedAttribution result = resolve(ownerUserId, true);
+        if (result != null) {
+            return result;
+        }
+        throw new ServiceException(
+            "当前车主没有可用的购车业务员归属，请确认已下单购车且订单已关联业务员",
+            CAR_ORDER_REQUIRED_ERROR_CODE);
+    }
+
+    /** 仅供明确允许无归属的兼容业务使用；车主四项服务的新订单不得调用此入口绕过购车前置条件。 */
+    @Transactional(rollbackFor = Exception.class)
+    public ResolvedAttribution resolveOptional(Long ownerUserId) {
+        return resolve(ownerUserId, false);
+    }
+
+    private ResolvedAttribution resolve(Long ownerUserId, boolean requireCarOrder) {
+        if (ownerUserId == null) {
+            return null;
+        }
+        DistUser owner = distUserService.getById(ownerUserId);
+        if (owner == null) {
+            throw new ServiceException("当前车主不存在，无法解析业务员归属");
+        }
+
+        DistOwnerSalesmanAttribution existing = findByOwner(ownerUserId);
+        CarOrder latestOrder = null;
+        if (requireCarOrder) {
+            latestOrder = findLatestCarOrder(ownerUserId);
+            if (latestOrder == null) {
+                return null;
+            }
+        }
+        if (existing != null && Boolean.TRUE.equals(existing.getPermanent())) {
+            return refreshAndResolve(existing);
+        }
+
+        if (existing != null && SOURCE_MANUAL_ASSIGNMENT.equals(existing.getSourceType())
+            && !isNewerThanExisting(latestOrder, existing)) {
+            return refreshAndResolve(existing);
+        }
+
+        if (latestOrder == null) {
+            latestOrder = findLatestCarOrder(ownerUserId);
+        }
+        if (latestOrder == null) {
+            return null;
+        }
+        DistUser orderSalesman = requireSalesman(latestOrder.getReferrerUserId());
+        if (orderSalesman == null) {
+            // 只看最新购车订单，不能回退到旧订单的业务员，否则会违背“多笔购车取最新”的口径。
+            return null;
+        }
+        DistOwnerSalesmanAttribution current = saveLatestOrderAttribution(
+            ownerUserId, latestOrder, orderSalesman, existing);
+        return refreshAndResolve(current);
+    }
+
+    private DistOwnerSalesmanAttribution findByOwner(Long ownerUserId) {
+        return attributionMapper.selectOne(new LambdaQueryWrapper<DistOwnerSalesmanAttribution>()
+            .eq(DistOwnerSalesmanAttribution::getOwnerUserId, ownerUserId)
+            .last("LIMIT 1"), false);
+    }
+
+    private CarOrder findLatestCarOrder(Long ownerUserId) {
+        return orderMapper.selectOne(new LambdaQueryWrapper<CarOrder>()
+            .eq(CarOrder::getOrderType, "new_car")
+            .and(wrapper -> wrapper.ne(CarOrder::getOrderStatus, CarOrderStatus.CANCELED)
+                .or().isNull(CarOrder::getOrderStatus))
+            .and(wrapper -> wrapper.eq(CarOrder::getCustomerUserId, ownerUserId)
+                .or(nested -> nested.isNull(CarOrder::getCustomerUserId)
+                    .eq(CarOrder::getUserId, ownerUserId)))
+            .orderByDesc(CarOrder::getCreateTime)
+            .orderByDesc(CarOrder::getId)
+            .last("LIMIT 1"), false);
+    }
+
+    private DistUser requireSalesman(Long userId) {
+        if (userId == null) {
+            return null;
+        }
+        if (salesmanStoreAccessService != null) {
+            return salesmanStoreAccessService.findActiveSalesmanStore(userId);
+        }
+        DistUser user = distUserService.getById(userId);
+        return user != null && DistUserRoleType.SALESMAN.equals(user.getRoleType()) ? user : null;
+    }
+
+    private DistOwnerSalesmanAttribution saveReferralAttribution(Long ownerUserId,
+                                                                  DistUser salesman,
+                                                                  DistOwnerSalesmanAttribution existing) {
+        LocalDateTime now = LocalDateTime.now();
+        if (existing != null) {
+            attributionMapper.update(null, new LambdaUpdateWrapper<DistOwnerSalesmanAttribution>()
+                .eq(DistOwnerSalesmanAttribution::getId, existing.getId())
+                .eq(DistOwnerSalesmanAttribution::getPermanent, false)
+                .set(DistOwnerSalesmanAttribution::getSalesmanUserId, salesman.getId())
+                .set(DistOwnerSalesmanAttribution::getStoreId, salesman.getStoreId())
+                .set(DistOwnerSalesmanAttribution::getSourceType, SOURCE_SALESMAN_REFERRAL)
+                .set(DistOwnerSalesmanAttribution::getSourceOrderId, null)
+                .set(DistOwnerSalesmanAttribution::getSourceOrderNo, null)
+                .set(DistOwnerSalesmanAttribution::getSourceOrderTime, null)
+                .set(DistOwnerSalesmanAttribution::getPermanent, true)
+                .set(DistOwnerSalesmanAttribution::getBoundTime, now)
+                .set(DistOwnerSalesmanAttribution::getLastResolvedTime, now));
+            return findByOwner(ownerUserId);
+        }
+        return insertAttribution(ownerUserId, salesman, SOURCE_SALESMAN_REFERRAL, null, true, now);
+    }
+
+    private DistOwnerSalesmanAttribution saveLatestOrderAttribution(Long ownerUserId,
+                                                                     CarOrder order,
+                                                                     DistUser salesman,
+                                                                     DistOwnerSalesmanAttribution existing) {
+        LocalDateTime now = LocalDateTime.now();
+        if (existing == null) {
+            return insertAttribution(ownerUserId, salesman, SOURCE_LATEST_CAR_ORDER, order, false, now);
+        }
+        LocalDateTime orderTime = DateUtils.toLocalDateTime(order.getCreateTime());
+        if (isOlderThanExisting(existing, orderTime, order.getId())) {
+            attributionMapper.update(null, new LambdaUpdateWrapper<DistOwnerSalesmanAttribution>()
+                .eq(DistOwnerSalesmanAttribution::getId, existing.getId())
+                .set(DistOwnerSalesmanAttribution::getLastResolvedTime, now));
+            return existing;
+        }
+        if (!Objects.equals(existing.getSourceOrderId(), order.getId())
+            || !Objects.equals(existing.getSalesmanUserId(), salesman.getId())
+            || !Objects.equals(existing.getStoreId(), salesman.getStoreId())) {
+            LambdaUpdateWrapper<DistOwnerSalesmanAttribution> update =
+                new LambdaUpdateWrapper<DistOwnerSalesmanAttribution>()
+                .eq(DistOwnerSalesmanAttribution::getId, existing.getId())
+                .eq(DistOwnerSalesmanAttribution::getPermanent, false)
+                .set(DistOwnerSalesmanAttribution::getSalesmanUserId, salesman.getId())
+                .set(DistOwnerSalesmanAttribution::getStoreId, salesman.getStoreId())
+                .set(DistOwnerSalesmanAttribution::getSourceType, SOURCE_LATEST_CAR_ORDER)
+                .set(DistOwnerSalesmanAttribution::getSourceOrderId, order.getId())
+                .set(DistOwnerSalesmanAttribution::getSourceOrderNo, order.getOrderNo())
+                .set(DistOwnerSalesmanAttribution::getSourceOrderTime, orderTime)
+                .set(DistOwnerSalesmanAttribution::getBoundTime, now)
+                .set(DistOwnerSalesmanAttribution::getLastResolvedTime, now);
+            if (orderTime != null) {
+                update.and(wrapper -> wrapper.isNull(DistOwnerSalesmanAttribution::getSourceOrderTime)
+                    .or().lt(DistOwnerSalesmanAttribution::getSourceOrderTime, orderTime)
+                    .or(nested -> nested.eq(DistOwnerSalesmanAttribution::getSourceOrderTime, orderTime)
+                        .lt(DistOwnerSalesmanAttribution::getSourceOrderId, order.getId())));
+            }
+            attributionMapper.update(null, update);
+        } else {
+            attributionMapper.update(null, new LambdaUpdateWrapper<DistOwnerSalesmanAttribution>()
+                .eq(DistOwnerSalesmanAttribution::getId, existing.getId())
+                .set(DistOwnerSalesmanAttribution::getLastResolvedTime, now));
+        }
+        return findByOwner(ownerUserId);
+    }
+
+    private DistOwnerSalesmanAttribution insertAttribution(Long ownerUserId,
+                                                            DistUser salesman,
+                                                            String sourceType,
+                                                            CarOrder order,
+                                                            boolean permanent,
+                                                            LocalDateTime now) {
+        DistOwnerSalesmanAttribution entity = buildAttribution(
+            ownerUserId, salesman, sourceType, order, permanent, now);
+        entity.setCreateBy("owner-attribution");
+        try {
+            attributionMapper.insert(entity);
+            return entity;
+        } catch (DuplicateKeyException duplicate) {
+            DistOwnerSalesmanAttribution concurrent = findByOwner(ownerUserId);
+            if (concurrent != null) {
+                return Boolean.TRUE.equals(concurrent.getPermanent())
+                    ? concurrent : resolveConcurrentNonPermanent(ownerUserId, salesman, sourceType, order, concurrent);
+            }
+            throw duplicate;
+        }
+    }
+
+    private DistOwnerSalesmanAttribution buildAttribution(Long ownerUserId,
+                                                           DistUser salesman,
+                                                           String sourceType,
+                                                           CarOrder order,
+                                                           boolean permanent,
+                                                           LocalDateTime now) {
+        DistOwnerSalesmanAttribution entity = new DistOwnerSalesmanAttribution();
+        entity.setOwnerUserId(ownerUserId);
+        entity.setSalesmanUserId(salesman.getId());
+        entity.setStoreId(salesman.getStoreId());
+        entity.setSourceType(sourceType);
+        entity.setSourceOrderId(order == null ? null : order.getId());
+        entity.setSourceOrderNo(order == null ? null : order.getOrderNo());
+        entity.setSourceOrderTime(order == null ? null : DateUtils.toLocalDateTime(order.getCreateTime()));
+        entity.setPermanent(permanent);
+        entity.setBoundTime(now);
+        entity.setLastResolvedTime(now);
+        return entity;
+    }
+
+    private DistOwnerSalesmanAttribution resolveConcurrentNonPermanent(Long ownerUserId,
+                                                                        DistUser salesman,
+                                                                        String sourceType,
+                                                                        CarOrder order,
+                                                                        DistOwnerSalesmanAttribution concurrent) {
+        if (SOURCE_SALESMAN_REFERRAL.equals(sourceType)) {
+            return saveReferralAttribution(ownerUserId, salesman, concurrent);
+        }
+        return saveLatestOrderAttribution(ownerUserId, order, salesman, concurrent);
+    }
+
+    private ResolvedAttribution refreshAndResolve(DistOwnerSalesmanAttribution existing) {
+        DistUser salesman = requireSalesman(existing.getSalesmanUserId());
+        if (salesman == null) {
+            return null;
+        }
+        if (!Objects.equals(existing.getStoreId(), salesman.getStoreId())) {
+            // 归属表保存的是订单创建时快照，业务员转店不应改写历史订单的分佣门店。
+            return toResolved(existing, salesman);
+        }
+        return toResolved(existing, salesman);
+    }
+
+    private boolean isOlderThanExisting(DistOwnerSalesmanAttribution existing,
+                                        LocalDateTime candidateTime, Long candidateId) {
+        LocalDateTime currentTime = existing.getSourceOrderTime();
+        if (currentTime == null || candidateTime == null) {
+            return false;
+        }
+        return candidateTime.isBefore(currentTime)
+            || (candidateTime.equals(currentTime) && candidateId != null
+                && existing.getSourceOrderId() != null && candidateId < existing.getSourceOrderId());
+    }
+
+    private boolean isNewerThanExisting(CarOrder candidate, DistOwnerSalesmanAttribution existing) {
+        if (candidate == null) {
+            return false;
+        }
+        LocalDateTime candidateTime = DateUtils.toLocalDateTime(candidate.getCreateTime());
+        LocalDateTime currentTime = existing.getSourceOrderTime();
+        if (candidateTime == null || currentTime == null) {
+            return !Objects.equals(candidate.getId(), existing.getSourceOrderId());
+        }
+        return candidateTime.isAfter(currentTime)
+            || (candidateTime.equals(currentTime) && candidate.getId() != null
+                && existing.getSourceOrderId() != null && candidate.getId() > existing.getSourceOrderId());
+    }
+
+    private String normalizeText(String value) {
+        if (value == null) {
+            return null;
+        }
+        String normalized = value.trim();
+        return normalized.isEmpty() ? null : normalized;
+    }
+
+    private ResolvedAttribution toResolved(DistOwnerSalesmanAttribution entity, DistUser salesman) {
+        if (entity == null || salesman == null) {
+            return null;
+        }
+        return new ResolvedAttribution(entity.getId(), entity.getOwnerUserId(), salesman.getId(),
+            salesman.getStoreId(), entity.getSourceType(), Boolean.TRUE.equals(entity.getPermanent()));
+    }
+
+    public record ResolvedAttribution(Long attributionId,
+                                      Long ownerUserId,
+                                      Long salesmanUserId,
+                                      Long storeId,
+                                      String sourceType,
+                                      boolean permanent) {
+    }
+}

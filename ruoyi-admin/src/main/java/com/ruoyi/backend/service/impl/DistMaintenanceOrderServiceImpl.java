@@ -13,6 +13,7 @@ import com.ruoyi.backend.enums.ServiceTechnicianSkill;
 import com.ruoyi.backend.mapper.DistMaintenanceOrderMapper;
 import com.ruoyi.backend.mapper.DistMaintenanceOrderItemMapper;
 import com.ruoyi.backend.service.DistBusinessAttributionSnapshotService;
+import com.ruoyi.backend.service.OwnerSalesmanAttributionService;
 
 import com.ruoyi.backend.service.IDistMaintenanceOrderService;
 import com.ruoyi.backend.service.IDistMaintenanceServiceService;
@@ -59,6 +60,8 @@ public class DistMaintenanceOrderServiceImpl extends ServiceImpl<DistMaintenance
         if (distUserId == null) {
             throw new ServiceException("当前登录状态已失效，请重新登录");
         }
+        OwnerSalesmanAttributionService.ResolvedAttribution attribution =
+            attributionSnapshotService.requireOwnerSalesmanAttribution(distUserId);
         if (countCompletedUnpaidByUserId(distUserId) > 0) {
             // 服务完成后形成确定应付款，未结清前禁止再次预约，避免同一用户累积欠款。
             throw new ServiceException("存在未支付的维保订单，请先完成支付后再预约");
@@ -141,9 +144,9 @@ public class DistMaintenanceOrderServiceImpl extends ServiceImpl<DistMaintenance
         if (!items.isEmpty() && !items.stream().allMatch(item -> distMaintenanceOrderItemMapper.insert(item) == 1)) {
             throw new ServiceException("保存维保服务项明细失败");
         }
-        attributionSnapshotService.capture(
+        attributionSnapshotService.captureOwnerAttribution(
             "after_sale", "maintenance_order_commission", order.getId(), order.getOrderNo(),
-            distUserId, null, null
+            distUserId, attribution
         );
         return order;
     }

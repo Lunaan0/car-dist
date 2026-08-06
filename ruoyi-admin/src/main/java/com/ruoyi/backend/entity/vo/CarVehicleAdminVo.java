@@ -1,5 +1,6 @@
 package com.ruoyi.backend.entity.vo;
 
+import com.fasterxml.jackson.annotation.JsonFormat;
 import lombok.Data;
 
 import java.time.LocalDate;
@@ -21,6 +22,9 @@ public class CarVehicleAdminVo {
     private String inventoryStatus;
     private Long lockedOrderId;
     private LocalDate productionDate;
+
+    /** 与管理端编辑请求使用同一格式，确保回显值可直接再次保存。 */
+    @JsonFormat(pattern = "yyyy-MM-dd HH:mm:ss")
     private LocalDateTime arrivalTime;
     private LocalDateTime lockedTime;
     private LocalDateTime soldTime;

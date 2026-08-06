@@ -10,6 +10,7 @@ import com.ruoyi.backend.entity.dto.AppWechatSubscribeAuthDTO;
 import com.ruoyi.backend.entity.vo.AppMineVO;
 import com.ruoyi.backend.entity.vo.AppUserProfileVO;
 import com.ruoyi.backend.entity.vo.AppUserReminderSettingVO;
+import com.ruoyi.backend.entity.vo.AppVehicleReminderVO;
 import com.ruoyi.backend.service.AppMineService;
 import com.ruoyi.backend.service.AppUserProfileService;
 import com.ruoyi.backend.service.IAppAuthService;
@@ -154,6 +155,13 @@ public class AppUserController {
         }
         AppUserReminderSettingVO vo = distUserReminderSettingService.saveReminderSetting(user.getId(), dto);
         return AjaxResult.success(vo);
+    }
+
+    @Operation(summary = "查询当前车辆提醒数据", description = "按当前用户最后一笔已完成汽车订单返回付款方式、下期还款、保养里程和保险到期原始数据。")
+    @GetMapping("/vehicle-reminder")
+    public AjaxResult getVehicleReminder() {
+        AppVehicleReminderVO reminder = appMineService.getVehicleReminder(getRequiredDistUserId());
+        return AjaxResult.success(reminder);
     }
     @GetMapping("/wechat-subscribe/config")
     public AjaxResult getWechatSubscribeConfig() {

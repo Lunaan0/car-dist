@@ -14,6 +14,7 @@ import com.ruoyi.backend.mapper.DistRescueOrderMapper;
 import com.ruoyi.backend.mapper.DistRescueOrderProgressMapper;
 import com.ruoyi.backend.mapper.DistServiceTechnicianMapper;
 import com.ruoyi.backend.service.DistBusinessAttributionSnapshotService;
+import com.ruoyi.backend.service.OwnerSalesmanAttributionService;
 
 import com.ruoyi.backend.service.IDistRescueOrderService;
 import com.ruoyi.backend.service.IDistRescueServiceService;
@@ -61,6 +62,8 @@ public class DistRescueOrderServiceImpl extends ServiceImpl<DistRescueOrderMappe
         if (distUserId == null) {
             throw new ServiceException("当前登录状态已失效，请重新登录");
         }
+        OwnerSalesmanAttributionService.ResolvedAttribution attribution =
+            attributionSnapshotService.requireOwnerSalesmanAttribution(distUserId);
         if (serviceId == null) {
             throw new ServiceException("请选择救援服务");
         }
@@ -112,9 +115,9 @@ public class DistRescueOrderServiceImpl extends ServiceImpl<DistRescueOrderMappe
         if (distRescueOrderProgressMapper.insert(progress) != 1) {
             throw new ServiceException("保存救援进度失败");
         }
-        attributionSnapshotService.capture(
+        attributionSnapshotService.captureOwnerAttribution(
             "after_sale", "rescue_order_commission", order.getId(), order.getOrderNo(),
-            distUserId, null, null
+            distUserId, attribution
         );
         return order;
     }

@@ -22,6 +22,7 @@ import com.ruoyi.backend.mapper.DistChargingOrderMapper;
 import com.ruoyi.backend.service.IDistChargingPileService;
 import com.ruoyi.backend.service.IDistChargingOrderService;
 import com.ruoyi.backend.service.DistBusinessAttributionSnapshotService;
+import com.ruoyi.backend.service.OwnerSalesmanAttributionService;
 import com.ruoyi.backend.service.DistChargingOrderSnapshotService;
 import com.ruoyi.backend.service.IDistChargingStationService;
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
@@ -152,6 +153,10 @@ public class DistChargingOrderServiceImpl extends ServiceImpl<DistChargingOrderM
             return toCreateResult(unpaidOrder, AppChargingOrderCreateVO.ACTION_PAYMENT_REQUIRED);
         }
 
+        // 已有充电和未结清账单在上方直接返回；只有真正启动一笔新充电时才要求用户已有购车订单。
+        // 校验必须发生在占桩、落单和提交后启动设备之前，失败时不能留下被占用的桩或半成品订单。
+        OwnerSalesmanAttributionService.ResolvedAttribution attribution =
+            attributionSnapshotService.requireOwnerSalesmanAttribution(userId);
         DistChargingStation station = chargingStationService.getById(dto.getStationId());
         if (station == null || !"0".equals(station.getStatus())) {
             throw new ServiceException("充电站不存在或已停用");
@@ -199,8 +204,8 @@ public class DistChargingOrderServiceImpl extends ServiceImpl<DistChargingOrderM
             throw new ServiceException("创建充电订单失败");
         }
         // 收益归属必须随业务主单创建冻结，后续组织关系变化不得回算历史充电收益。
-        attributionSnapshotService.capture(
-            "charging", "charging_order_commission", order.getId(), order.getOrderNo(), userId, null, null);
+        attributionSnapshotService.captureOwnerAttribution(
+            "charging", "charging_order_commission", order.getId(), order.getOrderNo(), userId, attribution);
         chargingStationService.refreshPileStats(station.getId());
         // 必须等订单事务提交后再拉起模拟桩，否则桩端的 Authorize/StartTransaction 可能先于订单提交执行。
         ocppSimulatorLauncher.launchAfterOrderCommitted(order.getId(), pile);

@@ -26,6 +26,7 @@ import com.ruoyi.backend.entity.dto.OrderActualFeeUpdateDTO;
 import com.ruoyi.backend.entity.vo.CalculatePriceVo;
 import com.ruoyi.backend.entity.vo.DeliveryOwnerPreviewVO;
 import com.ruoyi.backend.entity.vo.OrderDetailVo;
+import com.ruoyi.backend.entity.vo.OrderDeliveryEmployeeOptionVO;
 import com.ruoyi.backend.entity.vo.OrderManagePageVo;
 import com.ruoyi.backend.enums.CarOrderStatus;
 import com.ruoyi.backend.enums.CarVehicleInventoryStatus;
@@ -208,6 +209,9 @@ public class OrderServiceImpl implements IOrderService
             throw new ServiceException("保存算价信息失败");
         }
 
+        // 首次购车时即写入车主长期业务员归属：业务员推荐来源永久锁定，普通购车来源可被更新购车订单刷新。
+        // 这里不替换新车自身既有的六级收益快照口径，只为后续配件、售后和充电订单准备统一归属来源。
+        attributionSnapshotService.findOwnerSalesmanAttribution(customerUserId);
         // 新订单只写通用业务归属快照。历史 dist_agent_snapshot 及其记录继续保留，但不再双写同一订单链路。
         attributionSnapshotService.capture(
             "new_car", "car_order_commission", order.getId(), order.getOrderNo(),
@@ -931,6 +935,7 @@ public class OrderServiceImpl implements IOrderService
             .set(CarOrderInfo::getWarrantyEndDate, warrantyEndDate)) != 1) {
             throw new ServiceException("写入订单质保信息失败");
         }
+        completeDeliveryDepartmentTask(order.getId(), deliveredTime);
         orderPrepaidCommissionService.releaseSalesmanPrepaidCommission(order.getId(), SecurityUtils.getUsername());
 
         outboxService.append(
@@ -938,6 +943,25 @@ public class OrderServiceImpl implements IOrderService
             java.util.Map.of("orderId", order.getId(), "orderNo", order.getOrderNo(),
                 "deliveredTime", deliveredTime.toString())
         );
+    }
+
+    /**
+     * 在交付事务提交前同步完成车辆交付任务。
+     *
+     * <p>此前仅依赖 {@code VEHICLE_DELIVERED} Outbox 事件的异步消费者更新任务，导致接口成功后的首次页面刷新
+     * 仍可能看到“待处理”。此处直接更新可保证订单、实车、质保和部门任务对管理端同时可见；事件消费者保留作为
+     * 幂等补偿，已完成的任务不会被重复覆盖。历史订单没有部门任务时更新行数为零，仍兼容原有交付流程。</p>
+     */
+    private void completeDeliveryDepartmentTask(Long orderId, LocalDateTime deliveredTime) {
+        orderDepartmentTaskMapper.update(null, new LambdaUpdateWrapper<com.ruoyi.backend.entity.domain.OrderDepartmentTask>()
+            .eq(com.ruoyi.backend.entity.domain.OrderDepartmentTask::getOrderId, orderId)
+            .eq(com.ruoyi.backend.entity.domain.OrderDepartmentTask::getDepartmentType, "delivery")
+            .eq(com.ruoyi.backend.entity.domain.OrderDepartmentTask::getTaskType, "owner_handover")
+            .eq(com.ruoyi.backend.entity.domain.OrderDepartmentTask::getTaskRound, 1)
+            .ne(com.ruoyi.backend.entity.domain.OrderDepartmentTask::getTaskStatus, "completed")
+            .set(com.ruoyi.backend.entity.domain.OrderDepartmentTask::getTaskStatus, "completed")
+            .set(com.ruoyi.backend.entity.domain.OrderDepartmentTask::getBlockingReason, null)
+            .set(com.ruoyi.backend.entity.domain.OrderDepartmentTask::getCompletedTime, deliveredTime));
     }
 
     /**
@@ -971,6 +995,38 @@ public class OrderServiceImpl implements IOrderService
         if (!unfinished.isEmpty()) {
             throw new ServiceException("部门流程尚未完成，不能交付车辆：" + String.join("、", unfinished));
         }
+    }
+
+    @Override
+    public List<OrderDeliveryEmployeeOptionVO> listDeliveryEmployeeOptions(Long id) {
+        CarOrder order = distOrderMapper.selectById(id);
+        if (order == null) {
+            throw new ServiceException("订单不存在");
+        }
+        // 员工候选项与确认交付均限定为当前经办人可操作的订单，避免借由订单 ID 查询其他门店人员。
+        assertOrderAccessible(order);
+        assertCurrentHandler(order);
+
+        Set<Long> employeeIds = new LinkedHashSet<>(storeEmploymentService.listEffectiveEmployeeUserIds(order.getStoreId()));
+        List<DistUser> legacyEmployees = distUserService.list(new LambdaQueryWrapper<DistUser>()
+            .eq(DistUser::getStoreId, order.getStoreId())
+            .eq(DistUser::getIsStoreEmployee, true)
+            .and(wrapper -> wrapper.ne(DistUser::getStatus, true).or().isNull(DistUser::getStatus))
+            .and(wrapper -> wrapper.ne(DistUser::getJobStatus, "left").or().isNull(DistUser::getJobStatus)));
+        legacyEmployees.stream().map(DistUser::getId).filter(Objects::nonNull).forEach(employeeIds::add);
+        if (employeeIds.isEmpty()) {
+            return Collections.emptyList();
+        }
+
+        // 有效任职关系是新口径，历史员工仍按旧字段兼容；两个来源的并集必须与 resolveDeliveryEmployee 的校验一致。
+        return distUserService.listByIds(employeeIds).stream()
+            .filter(Objects::nonNull)
+            .filter(employee -> employeeIds.contains(employee.getId()))
+            .map(employee -> new OrderDeliveryEmployeeOptionVO(employee.getId(),
+                StringUtils.hasText(employee.getRealName()) ? employee.getRealName() : employee.getUsername()))
+            .sorted(java.util.Comparator.comparing(OrderDeliveryEmployeeOptionVO::getName,
+                java.util.Comparator.nullsLast(String::compareTo)))
+            .toList();
     }
 
     /**
@@ -1111,6 +1167,9 @@ public class OrderServiceImpl implements IOrderService
         if (info != null) {
             BeanUtils.copyProperties(info, vo);
         }
+        // CarOrder 的订单状态是枚举，App VO 按接口约定返回 pending/processing/completed 等业务码。
+        // BeanUtils 不会把枚举自动转换为 String；不显式映射时状态字段为空，App 会按默认值显示为待处理/处理中。
+        vo.setOrderStatus(order.getOrderStatus() == null ? null : order.getOrderStatus().getCode());
         // CarOrder 使用 PaymentType 枚举，而 App 订单详情 VO 按接口约定返回 full/loan 原始字符串。
         // BeanUtils 不会跨枚举和字符串类型复制该字段，必须显式转换，否则前端会把空值误判为全款订单。
         vo.setPaymentType(order.getPaymentType() == null ? null : order.getPaymentType().getValue());

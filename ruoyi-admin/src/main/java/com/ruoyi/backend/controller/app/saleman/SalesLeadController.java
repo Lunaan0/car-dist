@@ -100,7 +100,7 @@ public class SalesLeadController {
         return AjaxResult.success(salesLeadService.createPlan(getRequiredDistUserId(), leadId, createDTO));
     }
 
-    @Operation(summary = "更新客户线索状态", description = "业务员仅能将本人负责且仍有效的线索标记为失效；成交和跟进中状态由订单或跟进计划自动流转。")
+    @Operation(summary = "更新客户线索状态", description = "支持将线索转为意向客户，或将线索、待跟进和跟进中记录置为失效；成交和跟进中状态仍由订单或跟进动作自动流转。")
     @PutMapping("/{leadId}/status")
     public AjaxResult updateStatus(@PathVariable Long leadId,
                                    @Valid @RequestBody SalesLeadStatusUpdateDTO updateDTO) {

@@ -87,10 +87,30 @@ public class AppMineVO {
     @AllArgsConstructor
     @Schema(description = "我的页面提醒信息")
     public static class AlertsVO {
+        @Schema(description = "提醒数据对应的最后一笔已完成汽车订单 ID；为空表示当前没有已完成车辆")
+        private Long vehicleOrderId;
+        @Schema(description = "最后一笔汽车订单付款方式：full 全款，loan 贷款")
+        private String paymentType;
         @Schema(description = "下次还款日期")
         private LocalDate nextPaymentDate;
+        @Schema(description = "下次应还金额，单位分")
+        private Long nextPaymentAmountCents;
+        @Schema(description = "贷款机构")
+        private String repaymentInstitutionName;
+        @Schema(description = "贷款总期数")
+        private Integer repaymentTotalPeriods;
+        @Schema(description = "金融档案状态")
+        private String financeStatus;
+        @Schema(description = "预计放款日期")
+        private LocalDate expectedFundingDate;
+        @Schema(description = "当前行驶里程，单位公里")
+        private Integer currentMileageKm;
         @Schema(description = "保养剩余公里数", example = "3000")
         private Integer maintenanceRemainingKm;
+        @Schema(description = "下次保养里程，单位公里")
+        private Integer nextMaintenanceMileageKm;
+        @Schema(description = "保险到期日期")
+        private LocalDate insuranceExpireDate;
         @Schema(description = "保险到期剩余天数", example = "30")
         private Integer insuranceExpireDays;
     }

@@ -79,6 +79,9 @@ public interface IDistUserService extends IService<DistUser> {
 
     List<DistUser> traceUpline(Long userId);
 
+    /** 沿扫码建立的推广关系向上追溯，和后台组织树 parentId 保持隔离。 */
+    List<DistUser> tracePromotionUpline(Long userId);
+
     boolean countByPromotionCode(String code);
 
     /**

@@ -61,6 +61,10 @@ public class OrderPrepaidCommissionService {
 
         DistFinanceLedger ledger = new DistFinanceLedger();
         ledger.setLedgerNo("FL" + IdUtils.fastSimpleUUID().substring(0, 20).toUpperCase());
+        // 幂等键必须显式设置：dist_finance_ledger.idempotency_key 为 NOT NULL，
+        // 缺失在 MySQL 严格模式下会抛 error 1364（不会被 DuplicateKeyException 捕获），
+        // 在非严格模式下会被置为空串，导致第二笔起所有预发提成都被唯一键冲突吞掉。
+        ledger.setIdempotencyKey(SOURCE_TYPE + ":" + order.getId() + ":" + salesman.getId());
         ledger.setLedgerType(LEDGER_TYPE_COMMISSION);
         ledger.setBusinessType(BUSINESS_TYPE_NEW_CAR);
         ledger.setSourceType(SOURCE_TYPE);
@@ -108,8 +112,10 @@ public class OrderPrepaidCommissionService {
     /**
      * 冲正订单已预发的业务员提成。
      *
-     * <p>仅允许冲正尚未进入结算或提现流程的预发台账。结算后的付款已进入人工财务流程，
-     * 此处拒绝取消而不是悄悄修改历史金额，确保客户取消不会绕过既有的资金审计边界。</p>
+     * <p>尚未进入结算或提现流程的预发台账（pending/available）直接置为 reversed。
+     * 已进入结算或提现流程（settling/settled/withdrawing/withdrawn）的台账不能自动冲正，
+     * 但也不应阻断客户取消订单：改为在 remark 中记录“待财务冲正”标记，由后台财务
+     * 根据该标记人工处理退款回收，避免订单卡在“已退款但无法取消”的中间状态。</p>
      */
     public void reverseSalesmanPrepaidCommission(Long orderId, String cancelReason, String operator) {
         List<DistFinanceLedger> ledgers = findLedgers(orderId);
@@ -117,18 +123,25 @@ public class OrderPrepaidCommissionService {
             if (STATUS_REVERSED.equals(ledger.getLedgerStatus())) {
                 continue;
             }
-            if (!STATUS_AVAILABLE.equals(ledger.getLedgerStatus()) && !STATUS_PENDING.equals(ledger.getLedgerStatus())) {
-                throw new ServiceException("订单预发提成已进入结算或提现流程，不能自动取消，请先由财务完成冲正");
-            }
-            int updated = ledgerMapper.update(null, new LambdaUpdateWrapper<DistFinanceLedger>()
-                .eq(DistFinanceLedger::getId, ledger.getId())
-                .in(DistFinanceLedger::getLedgerStatus, STATUS_PENDING, STATUS_AVAILABLE)
-                .set(DistFinanceLedger::getLedgerStatus, STATUS_REVERSED)
-                .set(DistFinanceLedger::getReversalReason, cancelReason)
-                .set(DistFinanceLedger::getReversedBy, operator)
-                .set(DistFinanceLedger::getReversedTime, LocalDateTime.now()));
-            if (updated != 1) {
-                throw new ServiceException("订单预发提成状态已变化，请刷新后重试");
+            if (STATUS_PENDING.equals(ledger.getLedgerStatus()) || STATUS_AVAILABLE.equals(ledger.getLedgerStatus())) {
+                int updated = ledgerMapper.update(null, new LambdaUpdateWrapper<DistFinanceLedger>()
+                    .eq(DistFinanceLedger::getId, ledger.getId())
+                    .in(DistFinanceLedger::getLedgerStatus, STATUS_PENDING, STATUS_AVAILABLE)
+                    .set(DistFinanceLedger::getLedgerStatus, STATUS_REVERSED)
+                    .set(DistFinanceLedger::getReversalReason, cancelReason)
+                    .set(DistFinanceLedger::getReversedBy, operator)
+                    .set(DistFinanceLedger::getReversedTime, LocalDateTime.now()));
+                if (updated != 1) {
+                    throw new ServiceException("订单预发提成状态已变化，请刷新后重试");
+                }
+            } else {
+                // 台账已进入结算/提现流程，不能自动冲正，但记录待冲正标记，不阻断订单取消。
+                // 财务需根据该标记在结算/提现审核环节人工扣回相应款项。
+                String pendingMark = "待财务冲正：订单已取消(" + cancelReason + ")，操作人:" + operator;
+                ledgerMapper.update(null, new LambdaUpdateWrapper<DistFinanceLedger>()
+                    .eq(DistFinanceLedger::getId, ledger.getId())
+                    .set(DistFinanceLedger::getRemark, pendingMark)
+                    .set(DistFinanceLedger::getUpdateBy, operator));
             }
         }
     }

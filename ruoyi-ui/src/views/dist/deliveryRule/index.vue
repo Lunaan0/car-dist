@@ -133,20 +133,6 @@
               />
             </template>
           </el-table-column>
-          <el-table-column label="下单业务员奖励" min-width="160" align="center">
-            <template slot-scope="{ row }">
-              <el-input-number
-                v-if="row.businessType === 'new_car'"
-                v-model="row.salesmanOrderRewardYuan"
-                :min="0"
-                :precision="2"
-                :step="100"
-                controls-position="right"
-                class="ratio-input"
-              />
-              <span v-else>-</span>
-            </template>
-          </el-table-column>
           <el-table-column label="合计" width="110" align="center">
             <template slot-scope="{ row }">
               <span :class="['ratio-total', { danger: calcBusinessTotal(row) > 100 }]">

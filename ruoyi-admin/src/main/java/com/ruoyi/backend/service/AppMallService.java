@@ -17,7 +17,6 @@ import com.ruoyi.backend.entity.vo.MallAccessoryPageVO;
 import com.ruoyi.backend.entity.vo.MallAccessoryVo;
 import com.ruoyi.backend.entity.vo.MallCartVO;
 import com.ruoyi.backend.enums.CategoryType;
-import com.ruoyi.backend.enums.DistUserRoleType;
 import com.ruoyi.backend.enums.OrderStatus;
 import com.ruoyi.backend.mapper.DistAccessoryMapper;
 import com.ruoyi.backend.mapper.DistAccessoryOrderItemMapper;
@@ -122,11 +121,13 @@ public class AppMallService {
             return lockedOrder;
         }
         DistUser buyer = distUserService.getById(userId);
+        OwnerSalesmanAttributionService.ResolvedAttribution attribution =
+            attributionSnapshotService.requireOwnerSalesmanAttribution(userId);
         Long storeId = resolveCheckoutStoreId(buyer, selectedStoreId);
         DistStore store = distStoreService.getById(storeId);
         String normalizedInstallationMethod = resolveInstallationMethod(installationMethod);
         String resolvedAddress = resolveInstallationAddress(normalizedInstallationMethod, serviceAddress, store);
-        Long salesmanId = resolveCheckoutSalesmanId(buyer, storeId);
+        Long salesmanId = attribution.salesmanUserId();
         List<CartItemVo> selectedItems = cartService.list(userId).stream()
                 .filter(item -> Boolean.TRUE.equals(item.getSelected()))
                 .collect(Collectors.toList());
@@ -192,9 +193,9 @@ public class AppMallService {
         // 待付款订单保留原购物车商品并锁定它们。取消时解锁、支付成功才删除，
         // 这样用户不会因误触结算而丢失商品，也不能重复创建同一笔待付款订单。
         cartService.lockForOrder(order.getId(), userId, selectedItems);
-        attributionSnapshotService.capture(
+        attributionSnapshotService.captureOwnerAttribution(
             "accessory", "accessory_order_commission", order.getId(), order.getOrderNo(),
-            userId, storeId, salesmanId
+            userId, attribution
         );
         return order;
     }
@@ -389,24 +390,6 @@ public class AppMallService {
             throw new ServiceException("下单门店不存在或已停用");
         }
         return storeId;
-    }
-
-    /**
-     * 仅当客户的推荐人是当前下单门店的有效业务员时，才将配件订单归属给该业务员。
-     *
-     * <p>不能仅凭推荐人 ID 直接赋值：推荐人可能是其他角色、已停用，或已不属于
-     * 本次下单门店。无法确认归属时保留为空，避免把订单错误暴露给无关业务员。</p>
-     */
-    private Long resolveCheckoutSalesmanId(DistUser buyer, Long storeId) {
-        if (buyer == null || buyer.getReferrerId() == null || storeId == null) {
-            return null;
-        }
-        DistUser salesman = distUserService.getById(buyer.getReferrerId());
-        if (salesman == null || salesman.getRoleType() != DistUserRoleType.SALESMAN
-            || Boolean.TRUE.equals(salesman.getStatus()) || !storeId.equals(salesman.getStoreId())) {
-            return null;
-        }
-        return salesman.getId();
     }
 
     /**

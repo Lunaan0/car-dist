@@ -43,6 +43,7 @@ public class DistMaterialAdminSaveDTO {
 
     private String pricePolicy;
 
+    @NotBlank(message = "合规提示不能为空")
     private String complianceNotice;
 
     private Integer posterWidth;

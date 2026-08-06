@@ -472,9 +472,15 @@ public class CarInsuranceServiceImpl implements ICarInsuranceService {
             entity.setHandlerSysUserId(SecurityUtils.getUserId());
             entity.setCreateBy(SecurityUtils.getUsername());
             policyMapper.insert(entity);
+            // 归属快照买方必须是真实车主（customerUserId），禁止回退到代客下单的销售员 userId，
+            // 否则会沿销售员自己的上级链解析门店/业务员/分销商，导致佣金发到错误的人头上且无法纠正。
+            Long buyerUserId = order.getCustomerUserId();
+            if (buyerUserId == null) {
+                throw new ServiceException("保单归属缺少客户主体，请先在订单中补全购车客户后再出单");
+            }
             attributionSnapshotService.capture(
                 "insurance", "insurance_policy_commission", entity.getId(), entity.getPolicyNo(),
-                order.getCustomerUserId() == null ? order.getUserId() : order.getCustomerUserId(),
+                buyerUserId,
                 order.getStoreId(), null
             );
         } else {

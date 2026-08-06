@@ -401,9 +401,12 @@ public class DistUserServiceImpl extends ServiceImpl<DistUserMapper, DistUser> i
     @Override
     public List<DistUser> traceUpline(Long userId) {
         List<DistUser> chain = new ArrayList<>();
+        // 与 tracePromotionUpline 对齐，使用 visited 集合检测 parentId 成环，
+        // 避免脏数据导致链表被重复用户污染、深度预算被环消耗后真实上级被截断。
+        Set<Long> visitedIds = new LinkedHashSet<>();
         Long currentId = userId;
         int maxDepth = 10;
-        while (currentId != null && maxDepth-- > 0) {
+        while (currentId != null && visitedIds.add(currentId) && maxDepth-- > 0) {
             DistUser user = getById(currentId);
             if (user == null) {
                 break;
@@ -412,6 +415,23 @@ public class DistUserServiceImpl extends ServiceImpl<DistUserMapper, DistUser> i
                 chain.add(0, user);
             }
             currentId = user.getParentId();
+        }
+        return chain;
+    }
+
+    @Override
+    public List<DistUser> tracePromotionUpline(Long userId) {
+        List<DistUser> chain = new ArrayList<>();
+        Set<Long> visitedIds = new LinkedHashSet<>();
+        Long currentId = userId;
+        // 推广链不应受组织树层级限制，使用访问集合终止历史脏数据造成的环路。
+        while (currentId != null && visitedIds.add(currentId)) {
+            DistUser user = getById(currentId);
+            if (user == null) {
+                break;
+            }
+            chain.add(user);
+            currentId = user.getReferrerId();
         }
         return chain;
     }

@@ -88,7 +88,7 @@ public class AppOrderController {
         return AjaxResult.success();
     }
 
-    @Operation(summary = "查询当前贷款还款详情", description = "返回当前 App 用户最新一笔可用贷款订单的还款汇总、还款进度和最近记录。")
+    @Operation(summary = "查询当前月供抵扣明细", description = "返回当前 App 用户最后一笔已完成贷款购车订单的还款汇总、还款进度和最近记录。")
     @GetMapping("/repayment-detail/current")
     public AjaxResult getCurrentRepaymentDetail() {
         Long distUserId = getRequiredDistUserId();

@@ -310,7 +310,8 @@ public class SalesLeadService {
         lead.setDesiredCarModelName(trimToNull(createDTO.getDesiredCarModelName()));
         lead.setSource(SalesLeadSource.MANUAL);
         lead.setLeadLevel(normalizeLevel(createDTO.getLeadLevel()));
-        lead.setLeadStatus(SalesLeadStatus.PENDING);
+        // 手工录入首先保留为“线索”，由业务员确认后再转为意向客户。
+        lead.setLeadStatus(SalesLeadStatus.LEAD);
         lead.setAssignedSalesmanId(salesmanId);
         lead.setAssignedAt(LocalDateTime.now());
         leadMapper.insert(lead);
@@ -530,9 +531,26 @@ public class SalesLeadService {
 
     @Transactional(rollbackFor = Exception.class)
     public void updateStatusForSalesman(Long salesmanId, Long leadId, SalesLeadStatusUpdateDTO updateDTO) {
-        DistSalesLead lead = requireActiveAssignedLead(salesmanId, leadId);
-        if (updateDTO.getLeadStatus() != SalesLeadStatus.INVALID) {
-            throw new ServiceException("业务员仅可将线索更新为失效，成交和跟进中状态由业务动作自动维护");
+        // LEAD 也属于业务员本人可操作的记录，因此这里不能使用只允许活动意向客户的校验。
+        DistSalesLead lead = requireAssignedLead(salesmanId, leadId);
+        SalesLeadStatus target = updateDTO.getLeadStatus();
+        SalesLeadStatus current = lead.getLeadStatus();
+        if (target == SalesLeadStatus.PENDING) {
+            if (current != SalesLeadStatus.LEAD) {
+                throw new ServiceException("仅线索状态的记录可以转为意向客户");
+            }
+            if (leadMapper.update(null, new LambdaUpdateWrapper<DistSalesLead>()
+                .eq(DistSalesLead::getId, leadId)
+                .eq(DistSalesLead::getStoreId, lead.getStoreId())
+                .eq(DistSalesLead::getAssignedSalesmanId, salesmanId)
+                .eq(DistSalesLead::getLeadStatus, SalesLeadStatus.LEAD)
+                .set(DistSalesLead::getLeadStatus, SalesLeadStatus.PENDING)) != 1) {
+                throw new ServiceException("线索状态已变化，请刷新后重试");
+            }
+            return;
+        }
+        if (target != SalesLeadStatus.INVALID) {
+            throw new ServiceException("仅支持转为意向客户或置为失效");
         }
         String invalidReason = trimToNull(updateDTO.getInvalidReason());
         if (invalidReason == null) {
@@ -543,7 +561,7 @@ public class SalesLeadService {
             .eq(DistSalesLead::getId, leadId)
             .eq(DistSalesLead::getStoreId, lead.getStoreId())
             .eq(DistSalesLead::getAssignedSalesmanId, salesmanId)
-            .in(DistSalesLead::getLeadStatus, SalesLeadStatus.PENDING, SalesLeadStatus.FOLLOWING)
+            .in(DistSalesLead::getLeadStatus, SalesLeadStatus.LEAD, SalesLeadStatus.PENDING, SalesLeadStatus.FOLLOWING)
             .set(DistSalesLead::getLeadStatus, SalesLeadStatus.INVALID)
             .set(DistSalesLead::getInvalidReason, invalidReason)) != 1) {
             throw new ServiceException("线索状态已变化，请刷新后重试");

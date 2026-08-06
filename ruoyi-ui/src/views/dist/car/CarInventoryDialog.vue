@@ -98,10 +98,12 @@ export default {
     },
     search() { this.query.pageNum = 1; this.load() },
     openAdd() { this.form = this.emptyForm(); this.formOpen = true },
-    openEdit(row) { getCarVehicle(row.id).then(response => { this.form = Object.assign(this.emptyForm(), response.data || {}); this.formOpen = true }) },
+    openEdit(row) { getCarVehicle(row.id).then(response => { const vehicle = response.data || {}; this.form = Object.assign(this.emptyForm(), vehicle, { arrivalTime: this.normalizeDateTimeValue(vehicle.arrivalTime) }); this.formOpen = true }) },
     save() {
       this.$refs.form.validate(valid => { if (!valid) return; const request = this.form.id ? updateCarVehicle(this.form) : addCarVehicle(this.form); request.then(() => { this.$modal.msgSuccess('保存成功'); this.formOpen = false; this.load() }) })
     },
+    // 兼容旧接口返回的 ISO 时间，确保日期控件回显后未修改时间也能按管理端格式提交。
+    normalizeDateTimeValue(value) { return typeof value === 'string' ? value.replace('T', ' ') : (value || '') },
     remove(row) { this.$modal.confirm(`确认删除实车库存${row.vin ? ' VIN：' + row.vin : ''}吗？`).then(() => removeCarVehicle(row.id)).then(() => { this.$modal.msgSuccess('删除成功'); this.load() }).catch(() => {}) },
     statusLabel(status) { const item = this.inventoryStatusOptions.find(item => item.value === status); return item ? item.label : status },
     statusType(status) { return status === 'available' ? 'success' : status === 'unavailable' ? 'info' : status === 'locked' ? 'warning' : 'danger' },

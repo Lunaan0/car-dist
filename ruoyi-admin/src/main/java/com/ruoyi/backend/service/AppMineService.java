@@ -1,26 +1,25 @@
 package com.ruoyi.backend.service;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.ruoyi.backend.entity.domain.CarFinanceCase;
+import com.ruoyi.backend.entity.domain.CarInsurancePolicy;
 import com.ruoyi.backend.entity.domain.CarModel;
 import com.ruoyi.backend.entity.domain.CarOrder;
 import com.ruoyi.backend.entity.domain.CarOrderInfo;
+import com.ruoyi.backend.entity.domain.CarOrderRepaymentRecord;
 import com.ruoyi.backend.entity.domain.CarVariant;
 import com.ruoyi.backend.entity.domain.DistReferralRecord;
 import com.ruoyi.backend.entity.domain.DistReferralReward;
 import com.ruoyi.backend.entity.domain.DistUser;
 import com.ruoyi.backend.entity.domain.DistUserRole;
 import com.ruoyi.backend.entity.vo.AppMineVO;
+import com.ruoyi.backend.entity.vo.AppVehicleReminderVO;
 import com.ruoyi.backend.entity.vo.OwnerReferralRewardRuleVO;
 import com.ruoyi.backend.enums.CarOrderStatus;
-import com.ruoyi.backend.service.ICarModelService;
-import com.ruoyi.backend.service.CarOrderInfoService;
-import com.ruoyi.backend.service.ICarOrderService;
-import com.ruoyi.backend.service.ICarVariantService;
-import com.ruoyi.backend.service.IDeliveryRuleConfigService;
-import com.ruoyi.backend.service.DistReferralRecordService;
-import com.ruoyi.backend.service.IDistReferralRewardService;
-import com.ruoyi.backend.service.DistUserRoleService;
-import com.ruoyi.backend.service.IDistUserService;
+import com.ruoyi.backend.enums.PaymentType;
+import com.ruoyi.backend.mapper.CarFinanceCaseMapper;
+import com.ruoyi.backend.mapper.CarInsurancePolicyMapper;
+import com.ruoyi.backend.mapper.CarOrderRepaymentRecordMapper;
 import com.ruoyi.common.utils.StringUtils;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
@@ -48,6 +47,7 @@ public class AppMineService {
     private static final String REFERRAL_TYPE_CAR = "car";
     private static final String REFERRAL_TYPE_STORE = "store";
     private static final String REFERRAL_STATUS_CANCELLED = "cancelled";
+    private static final String INSURANCE_POLICY_STATUS_EFFECTIVE = "effective";
 
     private final IDistUserService distUserService;
     private final ICarOrderService carOrderService;
@@ -59,6 +59,9 @@ public class AppMineService {
     private final DistUserRoleService distUserRoleService;
     private final IDeliveryRuleConfigService deliveryRuleConfigService;
     private final AppAvatarService appAvatarService;
+    private final CarOrderRepaymentRecordMapper repaymentRecordMapper;
+    private final CarFinanceCaseMapper financeCaseMapper;
+    private final CarInsurancePolicyMapper insurancePolicyMapper;
 
     /**
      * “我的”页面聚合入口：把用户信息、车辆跟踪、提醒、推荐进度和经理/合同卡片一次性组装给前端。
@@ -70,21 +73,34 @@ public class AppMineService {
         }
         appAvatarService.normalizeStoredAvatarObjectKey(user);
 
-        // 一次查询齐页面需要的事实数据，再统一组装稳定的展示模型，避免前端重复实现业务口径。
+        // 按订单追踪与车辆提醒各自的业务口径查询事实数据，再统一组装稳定的展示模型。
         DistUserRole userRole = distUserRoleService.getById(distUserId);
         DistReferralReward referralReward = distReferralRewardService.getById(distUserId);
         List<DistReferralRecord> referralRecords = listReferralRecords(distUserId);
-        VehicleContext vehicleContext = buildVehicleContext(distUserId);
+        // 订单追踪保留进行中订单；车辆提醒只使用已完成交车订单，两个业务口径不能混用。
+        VehicleContext trackingContext = buildVehicleContext(distUserId, false);
+        VehicleContext reminderContext = buildVehicleContext(distUserId, true);
         OwnerReferralRewardRuleVO ownerReferralRewardRule = deliveryRuleConfigService.getEffectiveOwnerReferralRewardRule();
 
         return AppMineVO.builder()
             .userCard(buildUserCard(user))
-            .orderTracking(buildOrderTracking(vehicleContext))
-            .alerts(buildAlerts(vehicleContext))
+            .orderTracking(buildOrderTracking(trackingContext))
+            .alerts(buildAlerts(reminderContext))
             .referralProgress(buildReferralProgress(referralReward, referralRecords, ownerReferralRewardRule))
             .marketingManagerCard(buildMarketingManagerCard(userRole, referralReward))
             .storeContractCard(buildStoreContractCard(userRole))
             .build();
+    }
+
+    /**
+     * 查询当前用户最后一笔已完成汽车订单对应的车辆提醒原始数据。
+     *
+     * <p>“最后一笔”按已完成订单的主键倒序选取。还款提醒只认这笔订单：如果最后一笔
+     * 是全款订单，即使用户更早存在贷款订单，也不会回退展示旧订单的月供。逐期还款台账优先；台账尚未生成时，
+     * 再使用订单详情的当前还款汇总和金融档案中的月供方案补齐，确保后台已录入的贷款数据能在首页展示。</p>
+     */
+    public AppVehicleReminderVO getVehicleReminder(Long distUserId) {
+        return buildVehicleReminder(buildVehicleContext(distUserId, true));
     }
 
     /**
@@ -102,16 +118,17 @@ public class AppMineService {
     }
 
     /**
-     * 当前车辆上下文只关注最近一笔未取消的新车订单，并补齐车型、配置和订单详情。
+     * 当前车辆上下文只关注最近一笔已完成的新车订单，并补齐车型、配置和订单详情。
      * 订单可能由车主本人下单，也可能由业务员代客户下单，因此归属条件必须同时覆盖下单人与购车客户。
      */
-    private VehicleContext buildVehicleContext(Long distUserId) {
+    private VehicleContext buildVehicleContext(Long distUserId, boolean completedOnly) {
         LambdaQueryWrapper<CarOrder> orderQuery = new LambdaQueryWrapper<CarOrder>()
             .and(wrapper -> wrapper.eq(CarOrder::getUserId, distUserId)
                 .or()
                 .eq(CarOrder::getCustomerUserId, distUserId))
             .eq(CarOrder::getOrderType, "new_car")
-            .ne(CarOrder::getOrderStatus, CarOrderStatus.CANCELED)
+            .eq(completedOnly, CarOrder::getOrderStatus, CarOrderStatus.COMPLETED)
+            .ne(!completedOnly, CarOrder::getOrderStatus, CarOrderStatus.CANCELED)
             .orderByDesc(CarOrder::getId)
             .last("limit 1");
         CarOrder order = carOrderService.getOne(orderQuery, false);
@@ -161,18 +178,161 @@ public class AppMineService {
     }
 
     /**
-     * 提醒卡片只从订单详情里提取月供、保养和保险三个与车生命周期相关的字段。
+     * 提醒卡片按已完成订单聚合金融档案、还款台账和车辆生命周期数据。
      */
     private AppMineVO.AlertsVO buildAlerts(VehicleContext context) {
-        CarOrderInfo orderInfo = context.getOrderInfo();
-        if (orderInfo == null) {
+        AppVehicleReminderVO reminder = buildVehicleReminder(context);
+        if (reminder.getOrderId() == null) {
             return AppMineVO.AlertsVO.builder().build();
         }
         return AppMineVO.AlertsVO.builder()
-            .nextPaymentDate(orderInfo.getNextPaymentDate())
-            .maintenanceRemainingKm(orderInfo.getMaintenanceRemainingKm())
-            .insuranceExpireDays(resolveInsuranceExpireDays(orderInfo.getInsuranceExpireDate()))
+            .vehicleOrderId(reminder.getOrderId())
+            .paymentType(reminder.getPaymentType())
+            .nextPaymentDate(reminder.getNextRepaymentDate())
+            .nextPaymentAmountCents(reminder.getNextRepaymentAmountCents())
+            .repaymentInstitutionName(reminder.getRepaymentInstitutionName())
+            .repaymentTotalPeriods(reminder.getRepaymentTotalPeriods())
+            .financeStatus(reminder.getFinanceStatus())
+            .expectedFundingDate(reminder.getExpectedFundingDate())
+            .currentMileageKm(reminder.getCurrentMileageKm())
+            .maintenanceRemainingKm(reminder.getMaintenanceRemainingKm())
+            .nextMaintenanceMileageKm(reminder.getNextMaintenanceMileageKm())
+            .insuranceExpireDate(reminder.getInsuranceExpireDate())
+            // 兼容仍读取剩余天数的旧客户端；新页面使用到期日自行生成展示文案。
+            .insuranceExpireDays(resolveInsuranceExpireDays(reminder.getInsuranceExpireDate()))
             .build();
+    }
+
+    private AppVehicleReminderVO buildVehicleReminder(VehicleContext context) {
+        CarOrder order = context.getOrder();
+        CarOrderInfo orderInfo = context.getOrderInfo();
+        if (order == null) {
+            return AppVehicleReminderVO.builder().build();
+        }
+
+        String paymentType = order.getPaymentType() != null ? order.getPaymentType().getValue() : null;
+        boolean loanOrder = PaymentType.LOAN.equals(order.getPaymentType());
+        CarOrderRepaymentRecord nextRepayment = loanOrder ? findNextRepayment(order.getId()) : null;
+        CarFinanceCase financeCase = loanOrder ? findFinanceCase(order.getId()) : null;
+        Integer currentMileageKm = orderInfo != null ? orderInfo.getMileageKm() : null;
+        Integer maintenanceRemainingKm = orderInfo != null ? orderInfo.getMaintenanceRemainingKm() : null;
+        LocalDate insuranceExpireDate = resolveInsuranceExpireDate(order.getId(), orderInfo);
+
+        return AppVehicleReminderVO.builder()
+            .orderId(order.getId())
+            .paymentType(paymentType)
+            .nextRepaymentPeriodNo(nextRepayment != null ? nextRepayment.getPeriodNo() : null)
+            .nextRepaymentDate(resolveNextRepaymentDate(order, orderInfo, nextRepayment, financeCase))
+            .nextRepaymentAmountCents(resolveNextRepaymentAmount(order, orderInfo, nextRepayment, financeCase))
+            .nextRepaymentStatus(nextRepayment != null ? nextRepayment.getStatus() : null)
+            .repaymentInstitutionName(financeCase != null ? financeCase.getInstitutionName() : null)
+            .repaymentTotalPeriods(financeCase != null ? financeCase.getTotalPeriods() : null)
+            .financeStatus(financeCase != null ? financeCase.getStatus() : null)
+            .expectedFundingDate(financeCase != null ? financeCase.getExpectedFundingDate() : null)
+            .currentMileageKm(currentMileageKm)
+            .mileageUpdateTime(orderInfo != null ? orderInfo.getMileageUpdateTime() : null)
+            .mileageSource(orderInfo != null ? orderInfo.getMileageSource() : null)
+            .maintenanceRemainingKm(maintenanceRemainingKm)
+            .nextMaintenanceMileageKm(resolveNextMaintenanceMileage(currentMileageKm, maintenanceRemainingKm))
+            .insuranceExpireDate(insuranceExpireDate)
+            .insuranceExpireDays(resolveInsuranceExpireDays(insuranceExpireDate))
+            .build();
+    }
+
+    /**
+     * 同一订单可能分别签发交强险和商业险，提醒应采用有效保单中最早的到期日，避免遗漏任一险种。
+     * 历史订单可能只有订单详情快照而没有保单台账，此时才回退快照以保持旧数据可用。
+     */
+    private LocalDate resolveInsuranceExpireDate(Long orderId, CarOrderInfo orderInfo) {
+        CarInsurancePolicy policy = insurancePolicyMapper.selectOne(new LambdaQueryWrapper<CarInsurancePolicy>()
+            .eq(CarInsurancePolicy::getOrderId, orderId)
+            .eq(CarInsurancePolicy::getStatus, INSURANCE_POLICY_STATUS_EFFECTIVE)
+            .isNotNull(CarInsurancePolicy::getExpiryDate)
+            .orderByAsc(CarInsurancePolicy::getExpiryDate)
+            .orderByDesc(CarInsurancePolicy::getId)
+            .last("limit 1"));
+        if (policy != null && policy.getExpiryDate() != null) {
+            return policy.getExpiryDate();
+        }
+        return orderInfo != null ? orderInfo.getInsuranceExpireDate() : null;
+    }
+
+    private CarOrderRepaymentRecord findNextRepayment(Long orderId) {
+        return repaymentRecordMapper.selectOne(new LambdaQueryWrapper<CarOrderRepaymentRecord>()
+            .eq(CarOrderRepaymentRecord::getOrderId, orderId)
+            .isNotNull(CarOrderRepaymentRecord::getDueDate)
+            .and(wrapper -> wrapper.ne(CarOrderRepaymentRecord::getStatus, "paid")
+                .or().isNull(CarOrderRepaymentRecord::getStatus))
+            .orderByAsc(CarOrderRepaymentRecord::getDueDate)
+            .orderByAsc(CarOrderRepaymentRecord::getPeriodNo)
+            .orderByAsc(CarOrderRepaymentRecord::getId)
+            .last("limit 1"));
+    }
+
+    private CarFinanceCase findFinanceCase(Long orderId) {
+        return financeCaseMapper.selectOne(new LambdaQueryWrapper<CarFinanceCase>()
+            .eq(CarFinanceCase::getOrderId, orderId)
+            .orderByDesc(CarFinanceCase::getId)
+            .last("limit 1"));
+    }
+
+    private LocalDate resolveNextRepaymentDate(CarOrder order, CarOrderInfo orderInfo,
+                                               CarOrderRepaymentRecord nextRepayment,
+                                               CarFinanceCase financeCase) {
+        if (!PaymentType.LOAN.equals(order.getPaymentType())) {
+            return null;
+        }
+        if (isRepaymentSettled(orderInfo, financeCase)) {
+            return null;
+        }
+        if (nextRepayment != null && nextRepayment.getDueDate() != null) {
+            return nextRepayment.getDueDate();
+        }
+        if (orderInfo != null && orderInfo.getNextPaymentDate() != null) {
+            return orderInfo.getNextPaymentDate();
+        }
+        if (financeCase != null && financeCase.getFirstRepaymentDate() != null) {
+            return financeCase.getFirstRepaymentDate();
+        }
+        if (financeCase != null && financeCase.getFundedTime() != null) {
+            return financeCase.getFundedTime().toLocalDate().plusMonths(1);
+        }
+        if (financeCase != null && financeCase.getExpectedFundingDate() != null) {
+            // 兼容仅录入放款日的历史金融档案：月供默认从放款日顺延一个月进入首期还款。
+            return financeCase.getExpectedFundingDate().plusMonths(1);
+        }
+        return null;
+    }
+
+    private Long resolveNextRepaymentAmount(CarOrder order, CarOrderInfo orderInfo,
+                                            CarOrderRepaymentRecord nextRepayment,
+                                            CarFinanceCase financeCase) {
+        if (!PaymentType.LOAN.equals(order.getPaymentType())) {
+            return null;
+        }
+        if (isRepaymentSettled(orderInfo, financeCase)) {
+            return null;
+        }
+        if (nextRepayment != null && nextRepayment.getDueAmountCents() != null) {
+            return nextRepayment.getDueAmountCents();
+        }
+        if (financeCase != null && financeCase.getMonthlyPaymentCents() != null) {
+            return financeCase.getMonthlyPaymentCents();
+        }
+        return orderInfo != null ? orderInfo.getMonthlyPaymentCents() : null;
+    }
+
+    private boolean isRepaymentSettled(CarOrderInfo orderInfo, CarFinanceCase financeCase) {
+        return financeCase != null && "settled".equals(financeCase.getStatus())
+            || orderInfo != null && "settled".equals(orderInfo.getRepaymentStatus());
+    }
+
+    private Integer resolveNextMaintenanceMileage(Integer currentMileageKm, Integer maintenanceRemainingKm) {
+        if (currentMileageKm == null || maintenanceRemainingKm == null) {
+            return null;
+        }
+        // 剩余里程可以为负数，表示车辆已经超过建议保养里程；相加后仍可还原原始建议里程。
+        return currentMileageKm + maintenanceRemainingKm;
     }
 
     /**

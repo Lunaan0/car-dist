@@ -1,0 +1,100 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.ruoyi.backend.mapper.DistOwnerSalesmanAttributionMapper">
+
+    <!--
+      从全部车主出发左连接归属表，使后台能够发现尚未形成归属的车主。
+      最新购车订单采用与业务解析完全相同的 customer_user_id 优先、user_id 兜底口径。
+    -->
+    <select id="selectManagePage" resultType="com.ruoyi.backend.entity.vo.OwnerSalesmanAttributionVO">
+        SELECT
+            attribution.id AS attribution_id,
+            owner.id AS owner_user_id,
+            owner.username AS owner_username,
+            owner.real_name AS owner_real_name,
+            owner.phone AS owner_phone,
+            owner.status AS owner_status,
+            salesman.id AS salesman_user_id,
+            salesman.username AS salesman_username,
+            salesman.real_name AS salesman_real_name,
+            salesman.phone AS salesman_phone,
+            salesman.status AS salesman_status,
+            attribution.store_id,
+            store.store_name,
+            store.status AS store_status,
+            attribution.source_type,
+            attribution.source_order_id,
+            attribution.source_order_no,
+            attribution.source_order_time,
+            attribution.permanent,
+            attribution.bound_time,
+            attribution.last_resolved_time,
+            attribution.update_by,
+            attribution.remark,
+            latest_order.id AS latest_car_order_id,
+            latest_order.order_no AS latest_car_order_no,
+            latest_order.create_time AS latest_car_order_time
+        FROM dist_user owner
+        LEFT JOIN dist_owner_salesman_attribution attribution ON attribution.owner_user_id = owner.id
+        LEFT JOIN dist_user salesman ON salesman.id = attribution.salesman_user_id
+        LEFT JOIN dist_store store ON store.id = attribution.store_id
+        LEFT JOIN (
+            SELECT ranked.id, ranked.order_no, ranked.owner_user_id, ranked.create_time
+            FROM (
+                SELECT car_order.id,
+                       car_order.order_no,
+                       COALESCE(car_order.customer_user_id, car_order.user_id) AS owner_user_id,
+                       car_order.create_time,
+                       ROW_NUMBER() OVER (
+                           PARTITION BY COALESCE(car_order.customer_user_id, car_order.user_id)
+                           ORDER BY car_order.create_time DESC, car_order.id DESC
+                       ) AS row_num
+                FROM car_order
+                WHERE car_order.order_type = 'new_car'
+                  AND (car_order.order_status &lt;&gt; 'canceled' OR car_order.order_status IS NULL)
+            ) ranked
+            WHERE ranked.row_num = 1
+        ) latest_order ON latest_order.owner_user_id = owner.id
+        <where>
+            owner.role_type = 'owner'
+            <if test="ownerKeyword != null and ownerKeyword != ''">
+                AND (owner.username LIKE CONCAT('%', #{ownerKeyword}, '%')
+                  OR owner.real_name LIKE CONCAT('%', #{ownerKeyword}, '%')
+                  OR owner.phone LIKE CONCAT('%', #{ownerKeyword}, '%'))
+            </if>
+            <if test="salesmanKeyword != null and salesmanKeyword != ''">
+                AND (salesman.username LIKE CONCAT('%', #{salesmanKeyword}, '%')
+                  OR salesman.real_name LIKE CONCAT('%', #{salesmanKeyword}, '%')
+                  OR salesman.phone LIKE CONCAT('%', #{salesmanKeyword}, '%'))
+            </if>
+            <if test="storeId != null">AND attribution.store_id = #{storeId}</if>
+            <if test="sourceType != null and sourceType != ''">AND attribution.source_type = #{sourceType}</if>
+            <if test="permanent != null">AND attribution.permanent = #{permanent}</if>
+            <if test="attributed != null and attributed">AND attribution.id IS NOT NULL</if>
+            <if test="attributed != null and attributed == false">AND attribution.id IS NULL</if>
+        </where>
+        ORDER BY attribution.id IS NULL DESC,
+                 COALESCE(attribution.update_time, attribution.bound_time) DESC,
+                 owner.id DESC
+    </select>
+
+    <select id="selectActiveSalesmanOptions" resultType="com.ruoyi.backend.entity.vo.OwnerSalesmanOptionVO">
+        SELECT salesman.id AS salesman_user_id,
+               salesman.username,
+               salesman.real_name,
+               salesman.phone,
+               salesman.store_id,
+               store.store_name
+        FROM dist_user salesman
+        INNER JOIN dist_store store ON store.id = salesman.store_id AND store.status = '0'
+        WHERE salesman.role_type = 'salesman' AND salesman.status = 0
+        <if test="keyword != null and keyword != ''">
+            AND (salesman.username LIKE CONCAT('%', #{keyword}, '%')
+              OR salesman.real_name LIKE CONCAT('%', #{keyword}, '%')
+              OR salesman.phone LIKE CONCAT('%', #{keyword}, '%')
+              OR store.store_name LIKE CONCAT('%', #{keyword}, '%'))
+        </if>
+        ORDER BY store.store_name, salesman.real_name, salesman.id
+        LIMIT 200
+    </select>
+</mapper>

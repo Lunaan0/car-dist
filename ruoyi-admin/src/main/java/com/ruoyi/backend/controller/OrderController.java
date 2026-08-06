@@ -7,6 +7,7 @@ import com.ruoyi.backend.entity.dto.OrderServiceFeeUpdateDTO;
 import com.ruoyi.backend.entity.dto.OrderActualFeeUpdateDTO;
 import com.ruoyi.backend.entity.dto.OrderDeliveryConfirmDTO;
 import com.ruoyi.backend.entity.vo.OrderDetailVo;
+import com.ruoyi.backend.entity.vo.OrderDeliveryEmployeeOptionVO;
 import com.ruoyi.backend.entity.vo.OrderManagePageVo;
 import com.ruoyi.backend.service.IOrderService;
 import com.ruoyi.backend.service.OrderDepartmentTaskService;
@@ -106,5 +107,11 @@ public class OrderController
     public Result<Void> confirmDelivery(@PathVariable Long id, @Validated @RequestBody OrderDeliveryConfirmDTO dto) {
         orderService.confirmDelivery(id, dto);
         return Result.success();
+    }
+
+    @PreAuthorize("@ss.hasPermi('order:edit')")
+    @GetMapping("/{id}/delivery-employees")
+    public Result<List<OrderDeliveryEmployeeOptionVO>> deliveryEmployees(@PathVariable Long id) {
+        return Result.success(orderService.listDeliveryEmployeeOptions(id));
     }
 }

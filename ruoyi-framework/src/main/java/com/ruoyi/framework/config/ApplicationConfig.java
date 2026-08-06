@@ -44,6 +44,8 @@ public class ApplicationConfig
     @Bean
     public Jackson2ObjectMapperBuilderCustomizer jacksonObjectMapperCustomization()
     {
-        return jacksonObjectMapperBuilder -> jacksonObjectMapperBuilder.timeZone(APP_TIME_ZONE);
+        return jacksonObjectMapperBuilder -> jacksonObjectMapperBuilder
+            .timeZone(APP_TIME_ZONE)
+            .deserializers(new FlexibleLocalDateTimeDeserializer());
     }
 }

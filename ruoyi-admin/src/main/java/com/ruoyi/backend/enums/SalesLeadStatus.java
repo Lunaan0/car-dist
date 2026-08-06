@@ -7,6 +7,8 @@ import lombok.Getter;
 /** 意向客户线索状态。 */
 @Getter
 public enum SalesLeadStatus implements BaseEnum<String> {
+    /** 尚未转为意向客户的原始线索。 */
+    LEAD("lead", "线索"),
     PENDING("pending", "待跟进"),
     FOLLOWING("following", "跟进中"),
     ORDERED("ordered", "已下单"),

@@ -15,8 +15,8 @@ import com.ruoyi.backend.mapper.DistUserMapper;
 import com.ruoyi.backend.mapper.DistOrderMapper;
 import com.ruoyi.common.core.redis.RedisCache;
 import com.ruoyi.common.exception.ServiceException;
-import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.dao.DuplicateKeyException;
 
@@ -39,7 +39,6 @@ import java.util.stream.Collectors;
  * 因此同一客户即使多次扫码，也不会改变其已锁定的推广归属。
  */
 @Service
-@RequiredArgsConstructor
 public class AppPromotionService {
 
     private static final List<String> DEFAULT_CHANNELS = Arrays.asList(
@@ -57,6 +56,38 @@ public class AppPromotionService {
     private final DistOrderMapper distOrderMapper;
     private final IDistUserService distUserService;
     private final RedisCache redisCache;
+    private final OwnerSalesmanAttributionService ownerSalesmanAttributionService;
+
+    @Autowired
+    public AppPromotionService(DistPromotionLinkMapper promotionLinkMapper,
+                               DistPromotionEventMapper promotionEventMapper,
+                               DistReferralRecordMapper referralRecordMapper,
+                               DistUserMapper distUserMapper,
+                               DistOrderMapper distOrderMapper,
+                               IDistUserService distUserService,
+                               RedisCache redisCache,
+                               OwnerSalesmanAttributionService ownerSalesmanAttributionService) {
+        this.promotionLinkMapper = promotionLinkMapper;
+        this.promotionEventMapper = promotionEventMapper;
+        this.referralRecordMapper = referralRecordMapper;
+        this.distUserMapper = distUserMapper;
+        this.distOrderMapper = distOrderMapper;
+        this.distUserService = distUserService;
+        this.redisCache = redisCache;
+        this.ownerSalesmanAttributionService = ownerSalesmanAttributionService;
+    }
+
+    /** 兼容旧调用方；未升级的扩展模块不会写归属，但不影响其原有推广绑定。 */
+    public AppPromotionService(DistPromotionLinkMapper promotionLinkMapper,
+                               DistPromotionEventMapper promotionEventMapper,
+                               DistReferralRecordMapper referralRecordMapper,
+                               DistUserMapper distUserMapper,
+                               DistOrderMapper distOrderMapper,
+                               IDistUserService distUserService,
+                               RedisCache redisCache) {
+        this(promotionLinkMapper, promotionEventMapper, referralRecordMapper, distUserMapper,
+            distOrderMapper, distUserService, redisCache, null);
+    }
 
     /**
      * 推广归属与渠道转化事件必须在同一事务内完成，避免用户已绑定但渠道事件缺失。
@@ -81,6 +112,10 @@ public class AppPromotionService {
         try {
             // 同一推广人重复扫码按幂等成功处理；绑定不同推广人仍会被拒绝。
             distUserService.bindPromoter(distUserId, resolvedPromotionCode);
+            DistUser boundOwner = distUserService.getById(distUserId);
+            if (ownerSalesmanAttributionService != null && boundOwner != null && boundOwner.getReferrerId() != null) {
+                ownerSalesmanAttributionService.bindPermanentReferral(distUserId, boundOwner.getReferrerId());
+            }
             // 只有推广关系校验通过后才记录转化，失败请求不会制造虚假渠道数据。
             recordBind(linkToken, distUserId);
         } finally {

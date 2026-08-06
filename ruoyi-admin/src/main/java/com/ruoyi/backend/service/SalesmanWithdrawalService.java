@@ -53,6 +53,14 @@ public class SalesmanWithdrawalService {
         if (bankCardService.getCurrentBankCardEntity(salesmanId) == null) {
             throw new ServiceException("请先绑定提现银行卡");
         }
+        // 并发双击提现按钮时，读-写非原子会产生孤儿提现单。此处先查是否存在处理中的提现单，
+        // 配合 financeCenterService.createWithdrawal 内部的 CAS 兜底，给出明确提示而非"台账状态已变化"。
+        long pendingCount = withdrawalMapper.selectCount(new LambdaQueryWrapper<DistFinanceWithdrawal>()
+            .eq(DistFinanceWithdrawal::getApplicantUserId, salesmanId)
+            .in(DistFinanceWithdrawal::getAuditStatus, "pending", "approved"));
+        if (pendingCount > 0) {
+            throw new ServiceException("您已有一笔提现申请正在处理中，请等待审核完成后再发起");
+        }
         List<DistFinanceLedger> ledgers = loadWithdrawableLedgers(salesmanId);
         if (ledgers.isEmpty()) {
             throw new ServiceException("当前没有可提现佣金");

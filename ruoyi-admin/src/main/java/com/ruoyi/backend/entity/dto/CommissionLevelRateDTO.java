@@ -44,7 +44,7 @@ public class CommissionLevelRateDTO {
     @DecimalMax(value = "100.00", message = "业务员分佣比例不能大于100")
     private BigDecimal salesmanRate;
 
-    @NotNull(message = "分销商分佣比例不能为空")
+    /** 分销商层级由扩展配置按需提供，旧版六级配置缺省时保持为空。 */
     @DecimalMin(value = "0.00", message = "分销商分佣比例不能小于0")
     @DecimalMax(value = "100.00", message = "分销商分佣比例不能大于100")
     private BigDecimal distributorRate;

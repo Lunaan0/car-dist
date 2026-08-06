@@ -134,7 +134,7 @@ public class DistMaterialServiceImpl extends ServiceImpl<DistMaterialMapper, Dis
         normalizeMaterial(material);
         fillDefaultFields(material);
         clearSubmittedMediaMetadata(material);
-        validateMaterial(material, false);
+        validateMaterial(material);
         checkTitleUnique(material);
         material.setCreateBy(SecurityUtils.getUsername());
         if (!save(material)) {
@@ -158,7 +158,7 @@ public class DistMaterialServiceImpl extends ServiceImpl<DistMaterialMapper, Dis
         normalizeMaterial(material);
         fillDefaultFields(material);
         clearSubmittedMediaMetadata(material);
-        validateMaterial(material, false);
+        validateMaterial(material);
         checkTitleUnique(material);
         material.setUpdateBy(SecurityUtils.getUsername());
         if (!updateById(material)) {
@@ -225,7 +225,7 @@ public class DistMaterialServiceImpl extends ServiceImpl<DistMaterialMapper, Dis
     public void publishMaterial(DistMaterialPublishDTO publishDTO) {
         DistMaterial material = requireMaterial(publishDTO.getId());
         validatePublishWindow(publishDTO.getPublishStartTime(), publishDTO.getPublishEndTime());
-        validateMaterial(material, true);
+        validateMaterial(material);
         if (isMediaMaterial(material) && !isMediaMetadataReady(material)) {
             throw new ServiceException("媒体信息仍在解析或解析失败，暂不能上架");
         }
@@ -584,7 +584,7 @@ public class DistMaterialServiceImpl extends ServiceImpl<DistMaterialMapper, Dis
     /**
      * 素材校验会同时覆盖基础字段、类型特定要求、分享要求和合规要求。
      */
-    private void validateMaterial(DistMaterial material, boolean publishScene) {
+    private void validateMaterial(DistMaterial material) {
         if (StringUtils.isEmpty(material.getTitle())) {
             throw new ServiceException("素材标题不能为空");
         }
@@ -618,8 +618,8 @@ public class DistMaterialServiceImpl extends ServiceImpl<DistMaterialMapper, Dis
         if (allowShare && StringUtils.isEmpty(material.getShareText())) {
             throw new ServiceException("允许分享时，统一推广话术不能为空");
         }
-        if ((publishScene || "0".equals(material.getStatus())) && StringUtils.isEmpty(material.getComplianceNotice())) {
-            throw new ServiceException("素材上架前必须补充合规提示");
+        if (StringUtils.isEmpty(material.getComplianceNotice())) {
+            throw new ServiceException("合规提示不能为空");
         }
         // 一旦文案里出现价格敏感词或金额表达，就必须强制补价格口径，防止外发素材口径失控。
         if (hasPriceRisk(material) && StringUtils.isEmpty(material.getPricePolicy())) {

@@ -68,6 +68,13 @@ export function confirmCarOrderDelivery(id, data) {
   })
 }
 
+export function getCarOrderDeliveryEmployees(id) {
+  return request({
+    url: '/order/' + id + '/delivery-employees',
+    method: 'get'
+  })
+}
+
 export function getCarOrderPayment(id) {
   return request({
     url: '/order/' + id + '/payment',

@@ -39,12 +39,16 @@ public class DistIncomeOutboxTask {
                 orderDepartmentTaskService.onBusinessEvent(event);
                 referralRewardOrchestrationService.onBusinessEvent(event);
                 financeCenterService.syncBusinessLedgers();
-                outboxService.markPublished(event.getId());
+                // markPublished 使用 CAS(status=PENDING) 兜底并发重复消费；检查返回值以便发现租约过期后的重复处理。
+                if (!outboxService.markPublished(event.getId())) {
+                    log.warn("收益事件已被其他实例处理或状态异常，eventId={}", event.getEventId());
+                }
             } catch (Exception exception) {
                 outboxService.markRetry(event.getId(), exception.getMessage());
                 log.error("收益事件消费失败，eventId={}", event.getEventId(), exception);
-                // 同一聚合按 sequence 消费；前序失败后本批停止，避免越级发布后续事实。
-                break;
+                // 同一聚合按 sequence 消费；前序失败后跳过本聚合后续事件，但继续处理其他聚合，
+                // 避免一个高频失败聚合"饿死"其他聚合的事件处理。同一聚合的顺序由 listPending 的 notExists 子查询保证。
+                continue;
             }
         }
     }

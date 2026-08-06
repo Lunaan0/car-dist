@@ -26,8 +26,11 @@ import com.ruoyi.backend.entity.dto.FinanceWithdrawalCreateDTO;
 import com.ruoyi.backend.entity.dto.FinanceLedgerAdjustmentDTO;
 import com.ruoyi.backend.entity.dto.DistReportQueryDTO;
 import com.ruoyi.backend.entity.dto.CommissionBusinessRuleDTO;
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.ruoyi.backend.entity.dto.CommissionLevelRateDTO;
 import com.ruoyi.backend.entity.dto.DeliveryRuleConfigDTO;
+import com.ruoyi.backend.enums.OrderStatus;
 import com.ruoyi.backend.entity.vo.FinanceOverviewVO;
 import com.ruoyi.backend.entity.vo.FinanceReconciliationVO;
 import com.ruoyi.backend.entity.vo.FinanceLedgerVO;
@@ -58,6 +61,7 @@ import com.ruoyi.common.utils.SecurityUtils;
 import com.ruoyi.common.utils.StringUtils;
 import com.ruoyi.common.utils.uuid.IdUtils;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.dao.DuplicateKeyException;
@@ -82,6 +86,7 @@ import java.util.stream.Collectors;
  * 无层级交付服务费。分佣规则本身只是一套参数，在尚未产出实际收益记录前不能虚构财务流水。</p>
  */
 @Service
+@Slf4j
 @RequiredArgsConstructor
 public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
 
@@ -110,6 +115,9 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
     private final IDistRescueOrderService rescueOrderService;
     private final CarInsurancePolicyMapper insurancePolicyMapper;
     private final DistBusinessAttributionSnapshotService attributionSnapshotService;
+    // 注入 Spring Boot 配置的 ObjectMapper（注册了 JavaTimeModule，支持 LocalDateTime 序列化），
+    // 用于规则版本哈希计算，确保与 DistBusinessAttributionSnapshotService.resolveRuleVersion 口径一致。
+    private final ObjectMapper objectMapper;
 
     @Override
     @Transactional(rollbackFor = Exception.class)
@@ -536,6 +544,10 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
             targetStatus = "rejected";
         } else if ("pay".equals(action) && "approved".equals(withdrawal.getAuditStatus())) {
             targetStatus = "paid";
+        } else if ("cancel".equals(action) && "approved".equals(withdrawal.getAuditStatus())) {
+            // 付款人拒绝付款或发现异常时，允许把已审核通过的提现单取消，释放台账回到 settled。
+            // 避免提现单永久卡在 approved，关联台账锁死在 WITHDRAWING 状态。
+            targetStatus = "cancelled";
         } else {
             throw new ServiceException("当前提现申请不支持该操作");
         }
@@ -564,7 +576,9 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
         if (withdrawalMapper.update(null, update) != 1) {
             throw new ServiceException("提现申请状态已变化，请刷新后重试");
         }
-        if ("reject".equals(action)) {
+        if ("reject".equals(action) || "cancel".equals(action)) {
+            // 驳回（pending→rejected）和取消（approved→cancelled）都需要释放台账回到 settled，
+            // 让业务员可以重新发起提现。
             releaseWithdrawalLedgers(id);
         } else if ("pay".equals(action)) {
             updateWithdrawalLedgers(id, STATUS_WITHDRAWN);
@@ -674,8 +688,9 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
             }
             case "charging_order_commission" -> {
                 DistChargingOrder order = chargingOrderService.getById(ledger.getSourceId());
-                yield order != null && order.getOrderStatus() != null && order.getPayStatus() != null
-                    && order.getOrderStatus().getCode() == 2 && order.getPayStatus().getCode() == 1;
+                // 使用枚举常量替代 getCode()==2 硬编码，避免枚举重排或 null 拆箱 NPE。
+                yield order != null && OrderStatus.COMPLETED.equals(order.getOrderStatus())
+                    && order.getPayStatus() != null && order.getPayStatus().getCode() == 1;
             }
             case "maintenance_order_commission" -> {
                 DistMaintenanceOrder order = maintenanceOrderService.getById(ledger.getSourceId());
@@ -683,7 +698,7 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
             }
             case "rescue_order_commission" -> {
                 DistRescueOrder order = rescueOrderService.getById(ledger.getSourceId());
-                yield order != null && "3".equals(order.getOrderStatus());
+                yield isRescueCommissionEligible(order);
             }
             case "insurance_policy_commission" -> {
                 CarInsurancePolicy policy = insurancePolicyMapper.selectById(ledger.getSourceId());
@@ -718,8 +733,9 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
         CommissionBusinessRuleDTO chargingRule = rules.get("charging");
         if (chargingRule != null) {
             for (DistChargingOrder order : chargingOrderService.list()) {
-                if (order.getUserId() != null && order.getTotalAmount() != null && order.getOrderStatus() != null && order.getPayStatus() != null
-                    && order.getOrderStatus().getCode() == 2 && order.getPayStatus().getCode() == 1) {
+                if (order.getUserId() != null && order.getTotalAmount() != null
+                    && OrderStatus.COMPLETED.equals(order.getOrderStatus())
+                    && order.getPayStatus() != null && order.getPayStatus().getCode() == 1) {
                     syncBusinessCommission("charging", "charging_order_commission", order.getId(), order.getOrderNo(), order.getUserId(),
             yuanToCents(order.getTotalAmount()), order.getPayTime() == null ? DateUtils.toLocalDateTime(order.getCreateTime()) : order.getPayTime(), chargingRule, commissionUserIndex);
                 }
@@ -736,7 +752,7 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
             }
             for (DistRescueOrder order : rescueOrderService.list()) {
                 if (order.getUserId() != null && order.getTotalAmount() != null && order.getTotalAmount().compareTo(BigDecimal.ZERO) > 0
-                    && "3".equals(order.getOrderStatus())) {
+                    && isRescueCommissionEligible(order)) {
                     syncBusinessCommission("after_sale", "rescue_order_commission", order.getId(), order.getOrderNo(), order.getUserId(),
             yuanToCents(order.getTotalAmount()), order.getFinishTime() == null ? DateUtils.toLocalDateTime(order.getCreateTime()) : order.getFinishTime(), afterSaleRule, commissionUserIndex);
                 }
@@ -794,6 +810,10 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
             return;
         }
         DistBusinessAttributionSnapshot snapshot = attributionSnapshotService.find(sourceType, sourceId);
+        if (!isRuleEffectiveForSnapshot(rule, snapshot)) {
+            return;
+        }
+        String appliedCommissionRuleVersion = resolveCurrentRuleVersion(rule);
         Map<String, DistBusinessAttributionSnapshotService.AttributionNode> nodeByLevel =
             attributionSnapshotService.readNodes(snapshot).stream().collect(Collectors.toMap(
                 DistBusinessAttributionSnapshotService.AttributionNode::getLevelKey,
@@ -818,16 +838,43 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
                 continue;
             }
             upsertSourceLedger(TYPE_COMMISSION, businessType, sourceType, sourceId, sourceNo, beneficiary.getId(), displayName(beneficiary),
-                beneficiary.getStoreId(), commission, ledgerStatus, occurredTime,
+                // 台账门店必须使用订单归属快照，不能因业务员后续转店改写历史分佣。
+                node.getBeneficiaryStoreId(), commission, ledgerStatus, occurredTime,
                 STATUS_AVAILABLE.equals(ledgerStatus) ? occurredTime : null,
-                commissionSnapshot(rate, levelKey, amountCents, snapshot));
+                commissionSnapshot(rate, levelKey, amountCents, snapshot, appliedCommissionRuleVersion));
         }
         if (retainedCents > 0) {
             upsertSourceLedger("platform_retained", businessType, sourceType, sourceId, sourceNo,
                 0L, "总部平台留存总账户", null, retainedCents, ledgerStatus, occurredTime,
                 STATUS_AVAILABLE.equals(ledgerStatus) ? occurredTime : null,
-                platformRetainedSnapshot(amountCents, retainedCents, snapshot));
+                platformRetainedSnapshot(amountCents, retainedCents, snapshot, appliedCommissionRuleVersion));
         }
+    }
+
+    /**
+     * 道路救援只有同时满足完工和已支付才具备分佣资格。
+     *
+     * <p>来源有效性校验和新增台账扫描必须共用同一判定，避免一边生成未支付佣金、
+     * 另一边又立即把它冲正。</p>
+     */
+    static boolean isRescueCommissionEligible(DistRescueOrder order) {
+        return order != null && "3".equals(order.getOrderStatus()) && "1".equals(order.getPayStatus());
+    }
+
+    /**
+     * 规则只作用于本轮启用后创建并冻结归属的业务订单。
+     *
+     * <p>历史兼容规则可能没有启用时间，此时维持旧行为；一旦规则保存过启用时间，缺少归属快照
+     * 或快照创建时间的历史数据都不能自动发佣，只能留给人工核查。</p>
+     */
+    static boolean isRuleEffectiveForSnapshot(CommissionBusinessRuleDTO rule,
+                                              DistBusinessAttributionSnapshot snapshot) {
+        if (rule == null || rule.getEnabledFrom() == null) {
+            return true;
+        }
+        LocalDateTime snapshotTime = snapshot == null
+            ? null : DateUtils.toLocalDateTime(snapshot.getCreateTime());
+        return snapshotTime != null && !snapshotTime.isBefore(rule.getEnabledFrom());
     }
 
     private long yuanToCents(BigDecimal amount) {
@@ -835,22 +882,36 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
     }
 
     /**
-     * 冻结佣金比例及其计算基数，营业查询不得再依赖会被改价、退款或删除的订单金额。
+     * 冻结佣金比例、计算基数和规则版本，营业查询不得再依赖会被改价、退款或删除的订单金额。
+     * 旧字段 ruleVersion 继续表示归属快照版本，避免破坏历史读取方；
+     * attributionRuleVersion 与 appliedCommissionRuleVersion 分别记录归属关系和实际金额计算所用的规则版本。
      */
-    private String commissionSnapshot(BigDecimal rate, String levelKey, long commissionBaseAmountCents,
-                                      DistBusinessAttributionSnapshot snapshot) {
+    static String commissionSnapshot(BigDecimal rate, String levelKey, long commissionBaseAmountCents,
+                                     DistBusinessAttributionSnapshot snapshot,
+                                     String appliedCommissionRuleVersion) {
+        String attributionRuleVersion = snapshot == null ? "legacy_missing_snapshot" : snapshot.getRuleVersion();
         return "{\"ratePercent\":\"" + rate + "\",\"levelKey\":\"" + levelKey
             + "\",\"commissionBaseAmountCents\":" + commissionBaseAmountCents
             + ",\"attributionSnapshotId\":" + (snapshot == null ? "null" : snapshot.getId())
-            + ",\"ruleVersion\":\"" + (snapshot == null ? "legacy_missing_snapshot" : snapshot.getRuleVersion()) + "\"}";
+            + ",\"ruleVersion\":" + nullableJsonString(attributionRuleVersion)
+            + ",\"attributionRuleVersion\":" + nullableJsonString(attributionRuleVersion)
+            + ",\"appliedCommissionRuleVersion\":" + nullableJsonString(appliedCommissionRuleVersion) + "}";
     }
 
     private String platformRetainedSnapshot(long baseAmountCents, long retainedCents,
-                                            DistBusinessAttributionSnapshot snapshot) {
+                                            DistBusinessAttributionSnapshot snapshot,
+                                            String appliedCommissionRuleVersion) {
+        String attributionRuleVersion = snapshot == null ? "legacy_missing_snapshot" : snapshot.getRuleVersion();
         return "{\"reason\":\"missing_or_ineligible_level\",\"commissionBaseAmountCents\":" + baseAmountCents
             + ",\"retainedAmountCents\":" + retainedCents
             + ",\"attributionSnapshotId\":" + (snapshot == null ? "null" : snapshot.getId())
-            + ",\"ruleVersion\":\"" + (snapshot == null ? "legacy_missing_snapshot" : snapshot.getRuleVersion()) + "\"}";
+            + ",\"ruleVersion\":" + nullableJsonString(attributionRuleVersion)
+            + ",\"attributionRuleVersion\":" + nullableJsonString(attributionRuleVersion)
+            + ",\"appliedCommissionRuleVersion\":" + nullableJsonString(appliedCommissionRuleVersion) + "}";
+    }
+
+    private static String nullableJsonString(String value) {
+        return value == null ? "null" : "\"" + value.replace("\\", "\\\\").replace("\"", "\\\"") + "\"";
     }
 
     /** 尾款事件先冻结六级佣金，交付完成后只迁移状态，不重算归属和金额。 */
@@ -862,10 +923,17 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
         if (rule == null) {
             return;
         }
+        // 记录当前规则版本，便于与归属快照中的 ruleVersion 比对，发现 capture 与首次 sync 之间规则被修改的情况。
+        String currentRuleVersion = resolveCurrentRuleVersion(rule);
         for (CarOrder order : orders) {
             if (!"new_car".equals(order.getOrderType()) || order.getFinalPaymentPaidTime() == null
                 || order.getTotalAmount() == null || order.getTotalAmount() <= 0 || order.getUserId() == null) {
                 continue;
+            }
+            DistBusinessAttributionSnapshot snapshot = attributionSnapshotService.find("car_order_commission", order.getId());
+            if (snapshot != null && currentRuleVersion != null && !currentRuleVersion.equals(snapshot.getRuleVersion())) {
+                log.warn("订单 {} 的归属快照规则版本({})与当前规则版本({})不一致，首次同步将使用当前规则计算佣金",
+                    order.getOrderNo(), snapshot.getRuleVersion(), currentRuleVersion);
             }
             String ledgerStatus = order.getDeliveredTime() == null ? STATUS_PENDING : STATUS_AVAILABLE;
             LocalDateTime occurredTime = order.getFinalPaymentPaidTime();
@@ -875,14 +943,31 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
         }
     }
 
+    /**
+     * 计算当前业务规则的版本标识，与 DistBusinessAttributionSnapshotService.resolveRuleVersion 保持一致。
+     * 用于在同步时检测归属快照冻结的规则版本与当前规则是否一致。
+     * 必须复用注入的 ObjectMapper（注册了 JavaTimeModule），否则 LocalDateTime 序列化失败会导致哈希不一致。
+     */
+    private String resolveCurrentRuleVersion(CommissionBusinessRuleDTO rule) {
+        if (rule == null) {
+            return null;
+        }
+        try {
+            String json = objectMapper.writeValueAsString(rule);
+            return "RULE-" + Integer.toUnsignedString(json.hashCode(), 16).toUpperCase();
+        } catch (JsonProcessingException exception) {
+            log.warn("规则版本哈希计算失败", exception);
+            return null;
+        }
+    }
+
     private List<String> commissionLevelKeys() {
         return List.of(
             DistBusinessAttributionSnapshotService.LEVEL_PROVINCE,
             DistBusinessAttributionSnapshotService.LEVEL_CITY,
             DistBusinessAttributionSnapshotService.LEVEL_DISTRICT,
             DistBusinessAttributionSnapshotService.LEVEL_STORE,
-            DistBusinessAttributionSnapshotService.LEVEL_SALESMAN,
-            DistBusinessAttributionSnapshotService.LEVEL_DISTRIBUTOR
+            DistBusinessAttributionSnapshotService.LEVEL_SALESMAN
         );
     }
 
@@ -896,7 +981,6 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
             case DistBusinessAttributionSnapshotService.LEVEL_DISTRICT -> rates.getDistrictRate();
             case DistBusinessAttributionSnapshotService.LEVEL_STORE -> rates.getStoreRate();
             case DistBusinessAttributionSnapshotService.LEVEL_SALESMAN -> rates.getSalesmanRate();
-            case DistBusinessAttributionSnapshotService.LEVEL_DISTRIBUTOR -> rates.getDistributorRate();
             default -> BigDecimal.ZERO;
         };
     }
@@ -930,12 +1014,15 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
         if (existing != null) {
             // 进入结算或提现流程后状态由财务动作维护，不能被来源表的旧状态回写覆盖。
             // 订单层级佣金还额外冻结了比例快照，即使尚未结算也不能因后台改规则而重算历史订单。
+            // 注意：必须用 CAS 条件更新，避免与 reverseInvalidOpenLedgers 并发时把 reversed 覆盖回 available。
             if (sourceType.endsWith("_commission")
                 && STATUS_PENDING.equals(existing.getLedgerStatus())
                 && STATUS_AVAILABLE.equals(status)) {
-                existing.setLedgerStatus(STATUS_AVAILABLE);
-                existing.setAvailableTime(availableTime);
-                ledgerMapper.updateById(existing);
+                ledgerMapper.update(null, new LambdaUpdateWrapper<DistFinanceLedger>()
+                    .eq(DistFinanceLedger::getId, existing.getId())
+                    .eq(DistFinanceLedger::getLedgerStatus, STATUS_PENDING)
+                    .set(DistFinanceLedger::getLedgerStatus, STATUS_AVAILABLE)
+                    .set(DistFinanceLedger::getAvailableTime, availableTime));
             } else if (!sourceType.endsWith("_commission")
                 && (STATUS_PENDING.equals(existing.getLedgerStatus()) || STATUS_AVAILABLE.equals(existing.getLedgerStatus()))) {
                 // 状态条件与更新必须在同一条 SQL 中执行，避免结算或提现已推进后被来源同步回写。

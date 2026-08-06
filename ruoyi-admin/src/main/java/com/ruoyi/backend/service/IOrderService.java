@@ -8,7 +8,10 @@ import com.ruoyi.backend.entity.dto.OrderServiceFeeUpdateDTO;
 import com.ruoyi.backend.entity.dto.OrderDeliveryConfirmDTO;
 import com.ruoyi.backend.entity.dto.OrderActualFeeUpdateDTO;
 import com.ruoyi.backend.entity.vo.OrderDetailVo;
+import com.ruoyi.backend.entity.vo.OrderDeliveryEmployeeOptionVO;
 import com.ruoyi.backend.entity.vo.OrderManagePageVo;
+
+import java.util.List;
 
 /**
  * 购车订单创建、查询与交付服务费维护服务。
@@ -70,4 +73,7 @@ public interface IOrderService
 
     /** 确认实车实际交付，并按订单快照启用质保。 */
     void confirmDelivery(Long id, OrderDeliveryConfirmDTO dto);
+
+    /** 查询当前订单所属门店中可作为交车人的员工选项。*/
+    List<OrderDeliveryEmployeeOptionVO> listDeliveryEmployeeOptions(Long id);
 }
