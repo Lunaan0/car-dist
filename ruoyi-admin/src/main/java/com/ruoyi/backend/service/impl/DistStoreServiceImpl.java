@@ -44,6 +44,8 @@ public class DistStoreServiceImpl extends ServiceImpl<DistStoreMapper, DistStore
         if (!checkStoreNameUnique(distStore)) {
             throw new ServiceException("新增门店失败，门店名称'" + distStore.getStoreName() + "'已存在");
         }
+        normalizeContractState(distStore, true);
+        distStore.setStatus(distStore.getStatus() == null ? "0" : distStore.getStatus());
         distStore.setCreateBy(SecurityUtils.getUsername());
         if (!save(distStore)) {
             throw new ServiceException("新增门店失败");
@@ -56,6 +58,7 @@ public class DistStoreServiceImpl extends ServiceImpl<DistStoreMapper, DistStore
         if (!checkStoreNameUnique(distStore)) {
             throw new ServiceException("修改门店失败，门店名称'" + distStore.getStoreName() + "'已存在");
         }
+        normalizeContractState(distStore, false);
         distStore.setUpdateBy(SecurityUtils.getUsername());
         if (!updateById(distStore)) {
             throw new ServiceException("修改门店失败");
@@ -121,5 +124,27 @@ public class DistStoreServiceImpl extends ServiceImpl<DistStoreMapper, DistStore
         return !exists(new LambdaQueryWrapper<DistStore>()
             .eq(DistStore::getStoreName, distStore.getStoreName())
             .ne(id != -1L, DistStore::getId, id));
+    }
+
+    /**
+     * 签约证明只表示资料已提交，不能直接把门店认定为已签约。
+     * 已签约、已取消由正式签约流程维护；普通新增或补传证明只在未上传和待审核之间流转。
+     */
+    private void normalizeContractState(DistStore distStore, boolean creating) {
+        String contractUrl = distStore.getContractUrl();
+        boolean hasProof = contractUrl != null && !contractUrl.trim().isEmpty();
+        String currentStatus = distStore.getContractStatus();
+        if (!creating && distStore.getId() != null) {
+            DistStore existing = getById(distStore.getId());
+            if (existing != null && ("signed".equalsIgnoreCase(existing.getContractStatus())
+                || "cancelled".equalsIgnoreCase(existing.getContractStatus()))) {
+                distStore.setContractStatus(existing.getContractStatus());
+                return;
+            }
+        }
+        if (currentStatus == null || currentStatus.isBlank()
+            || "unsigned".equalsIgnoreCase(currentStatus) || "pending".equalsIgnoreCase(currentStatus)) {
+            distStore.setContractStatus(hasProof ? "pending" : "unsigned");
+        }
     }
 }

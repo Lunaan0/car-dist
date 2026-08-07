@@ -44,6 +44,13 @@ export function getDistUserParentOptions(level, excludeUserId) {
   })
 }
 
+export function getDistUserStoreReferrerOptions() {
+  return request({
+    url: '/dist-user/store-referrer-options',
+    method: 'get'
+  })
+}
+
 export function addDistUser(data) {
   return request({
     url: '/dist-user',

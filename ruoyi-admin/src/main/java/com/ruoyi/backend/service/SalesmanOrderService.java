@@ -20,11 +20,14 @@ import com.ruoyi.backend.entity.dto.SalesmanOrderQueryDTO;
 import com.ruoyi.backend.entity.dto.SalesmanAccessoryOrderProgressDTO;
 import com.ruoyi.backend.entity.dto.StoreAccessoryOrderAssignDTO;
 import com.ruoyi.backend.entity.vo.SalesmanAccessoryOrderVO;
+import com.ruoyi.backend.entity.vo.SalesmanAccessoryOrderPageVO;
+import com.ruoyi.backend.entity.vo.SalesmanAccessoryOrderStatisticsVO;
+import com.ruoyi.backend.entity.vo.SalesmanAccessoryOrderCommissionVO;
 import com.ruoyi.backend.entity.vo.SalesmanCarOrderDetailVO;
 import com.ruoyi.backend.entity.vo.SalesmanCarOrderVO;
 import com.ruoyi.backend.enums.CarOrderStatus;
+import com.ruoyi.backend.enums.AccessoryOrderStatus;
 import com.ruoyi.backend.enums.DistUserRoleType;
-import com.ruoyi.backend.enums.OrderStatus;
 import com.ruoyi.backend.enums.PaymentType;
 import com.ruoyi.backend.mapper.CarFinanceCaseMapper;
 import com.ruoyi.backend.mapper.CarInsurancePolicyMapper;
@@ -55,6 +58,7 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.function.Function;
 import java.time.LocalDateTime;
+import java.time.LocalDate;
 import java.util.stream.Collectors;
 
 /**
@@ -144,105 +148,112 @@ public class SalesmanOrderService {
         return detail;
     }
 
-    public IPage<SalesmanAccessoryOrderVO> listAccessoryOrders(Long salesmanId, SalesmanOrderQueryDTO queryDTO) {
-        DistUser salesman = salesmanStoreAccessService.requireActiveSalesmanStore(salesmanId);
+    public SalesmanAccessoryOrderPageVO listAccessoryOrders(Long salesmanId, SalesmanOrderQueryDTO queryDTO) {
+        salesmanStoreAccessService.requireActiveSalesmanStore(salesmanId);
         // LambdaQueryWrapper 的参数会在调用前全部求值；先提取可空编码，避免未传筛选条件时调用枚举方法。
         Integer accessoryOrderStatusCode = queryDTO.getAccessoryOrderStatus() == null
             ? null : queryDTO.getAccessoryOrderStatus().getCode();
-        Page<DistAccessoryOrder> page = accessoryOrderMapper.selectPage(new Page<>(PageUtils.normalizePageNum(queryDTO.getPageNum()),
-            PageUtils.normalizePageSize(queryDTO.getPageSize(), 10, 50)),
-            new LambdaQueryWrapper<DistAccessoryOrder>()
-                // 配件订单在结算时锁定 salesmanId，同店业务员之间不可互相查看。
-                .eq(DistAccessoryOrder::getSalesmanId, salesmanId)
-                // 与详情和进度权限使用相同门店边界，防止调店后的历史订单出现在列表。
-                .eq(DistAccessoryOrder::getStoreId, salesman.getStoreId())
-                // DTO 使用枚举保证状态值受控，数据库查询仍按原始整数编码执行。
-                .eq(accessoryOrderStatusCode != null, DistAccessoryOrder::getOrderStatus, accessoryOrderStatusCode)
-                .and(StringUtils.hasText(queryDTO.getKeyword()), wrapper -> wrapper
-                    .like(DistAccessoryOrder::getOrderNo, queryDTO.getKeyword().trim())
-                    .or().like(DistAccessoryOrder::getReceiverName, queryDTO.getKeyword().trim())
-                    .or().like(DistAccessoryOrder::getReceiverPhone, queryDTO.getKeyword().trim()))
-                .orderByDesc(DistAccessoryOrder::getCreateTime));
+        Page<DistAccessoryOrder> pageRequest = new Page<>(PageUtils.normalizePageNum(queryDTO.getPageNum()),
+            PageUtils.normalizePageSize(queryDTO.getPageSize(), 10, 50));
+        // 产生分佣后，台账受益人就是订单在业务员端的冻结归属。这里不再用订单负责人或当前门店反推，
+        // 否则上级业务员分佣和业务员调店后的历史订单都会被错误排除。
+        IPage<DistAccessoryOrder> page = accessoryOrderMapper.selectSalesmanCommissionOrderPage(pageRequest,
+            salesmanId, accessoryOrderStatusCode,
+            StringUtils.hasText(queryDTO.getKeyword()) ? queryDTO.getKeyword().trim() : null);
         Map<Long, List<DistAccessoryOrderItem>> items = listAccessoryItems(page.getRecords());
-        return copyPage(page, order -> toAccessoryOrderVO(order, items.get(order.getId()),
-            null, null, null, null));
+        IPage<SalesmanAccessoryOrderVO> resultPage = copyPage(page,
+            order -> toAccessoryOrderVO(order, items.get(order.getId()), null, null, null, null));
+        applyCommissionAmounts(salesmanId, resultPage.getRecords());
+        LocalDate today = LocalDate.now();
+        SalesmanAccessoryOrderStatisticsVO statistics = accessoryOrderMapper.selectSalesmanCommissionOrderStatistics(
+            salesmanId, today.atStartOfDay(), today.plusDays(1).atStartOfDay(), today.withDayOfMonth(1).atStartOfDay());
+        return SalesmanAccessoryOrderPageVO.builder()
+            .records(resultPage.getRecords()).total(resultPage.getTotal()).pages(resultPage.getPages())
+            .current(resultPage.getCurrent()).size(resultPage.getSize())
+            .todayOrderCount(statistics == null ? 0L : zeroIfNull(statistics.getTodayOrderCount()))
+            .todayCommissionCents(statistics == null ? 0L : zeroIfNull(statistics.getTodayCommissionCents()))
+            .monthCommissionCents(statistics == null ? 0L : zeroIfNull(statistics.getMonthCommissionCents()))
+            .build();
     }
 
     public SalesmanAccessoryOrderVO getAccessoryOrderDetail(Long salesmanId, Long orderId) {
-        DistUser salesman = salesmanStoreAccessService.requireActiveSalesmanStore(salesmanId);
+        salesmanStoreAccessService.requireActiveSalesmanStore(salesmanId);
         DistAccessoryOrder order = accessoryOrderMapper.selectById(orderId);
-        if (order == null || !Objects.equals(order.getSalesmanId(), salesmanId)
-            || !Objects.equals(order.getStoreId(), salesman.getStoreId())) {
+        if (order == null || !accessoryOrderMapper.existsSalesmanCommissionOrder(salesmanId, orderId)) {
             throw new ServiceException("配件订单不存在或不属于当前业务员");
         }
         List<DistAccessoryOrderItem> items = accessoryOrderItemMapper.selectList(new LambdaQueryWrapper<DistAccessoryOrderItem>()
             .eq(DistAccessoryOrderItem::getOrderId, orderId).orderByAsc(DistAccessoryOrderItem::getId));
         // 补充客户信息
         DistUser customer = order.getUserId() != null ? distUserService.getById(order.getUserId()) : null;
-        return toAccessoryOrderVO(order, items, order.getDeliveryMethod(),
+        SalesmanAccessoryOrderVO result = toAccessoryOrderVO(order, items, order.getDeliveryMethod(),
             customer == null ? null : displayName(customer),
             customer == null ? null : customer.getPhone(),
             customer == null ? null : customer.getAvatar());
+        applyCommissionAmounts(salesmanId, Collections.singletonList(result));
+        return result;
     }
 
     public void recordAccessoryOrderProgress(Long salesmanId, Long orderId,
                                              SalesmanAccessoryOrderProgressDTO progressDTO) {
         DistUser salesman = salesmanStoreAccessService.requireActiveSalesmanStore(salesmanId);
         DistAccessoryOrder order = accessoryOrderMapper.selectById(orderId);
+        // 分佣受益只授予查询权；履约写操作仍由订单负责人在所属门店内执行，避免上级分佣人员误推进订单。
         if (order == null || !Objects.equals(order.getSalesmanId(), salesmanId)
             || !Objects.equals(order.getStoreId(), salesman.getStoreId())) {
             throw new ServiceException("配件订单不存在或不属于当前业务员");
         }
         LocalDateTime now = LocalDateTime.now();
         LambdaUpdateWrapper<DistAccessoryOrder> update = new LambdaUpdateWrapper<DistAccessoryOrder>()
-            // 归属业务员也写入条件更新，防止订单转派后旧负责人继续推进进度。
+            // 负责人和门店同时写入更新条件，防止权限校验后订单被转派而旧负责人继续推进。
             .eq(DistAccessoryOrder::getId, orderId)
             .eq(DistAccessoryOrder::getStoreId, salesman.getStoreId())
             .eq(DistAccessoryOrder::getSalesmanId, salesmanId);
         switch (progressDTO.getAction()) {
             case "paid" -> {
                 // 付款只能将待付款订单首次推进到处理中；已存在付款时间时禁止重复确认。
-                if (OrderStatus.fromCode(order.getOrderStatus()) != OrderStatus.WAIT_PAY || order.getPaidAt() != null) {
+                if (AccessoryOrderStatus.fromCode(order.getOrderStatus()) != AccessoryOrderStatus.WAIT_PAY || order.getPaidAt() != null) {
                     throw new ServiceException("当前配件订单不能重复确认付款");
                 }
                 // 将读取时的状态和空时间一并写入 WHERE，防止并发请求重复确认付款。
-                update.eq(DistAccessoryOrder::getOrderStatus, OrderStatus.WAIT_PAY.getCode())
+                update.eq(DistAccessoryOrder::getOrderStatus, AccessoryOrderStatus.WAIT_PAY.getCode())
                     .isNull(DistAccessoryOrder::getPaidAt)
-                    .set(DistAccessoryOrder::getOrderStatus, OrderStatus.CHARGING.getCode())
+                    .set(DistAccessoryOrder::getOrderStatus, AccessoryOrderStatus.PAID.getCode())
                     .set(DistAccessoryOrder::getPaidAt, now);
             }
             case "shipped" -> {
-                // 发货不改变订单主状态，只有已付款且未记录发货时间的处理中订单允许执行。
-                if (OrderStatus.fromCode(order.getOrderStatus()) != OrderStatus.CHARGING
+                // 发货必须将已付款订单推进为“已发货”，且只允许首次写入发货时间。
+                if (AccessoryOrderStatus.fromCode(order.getOrderStatus()) != AccessoryOrderStatus.PAID
                     || order.getPaidAt() == null || order.getShippedAt() != null || order.getTechnicianId() == null) {
                     throw new ServiceException("配件订单须付款后才能确认发货");
                 }
-                update.eq(DistAccessoryOrder::getOrderStatus, OrderStatus.CHARGING.getCode())
+                update.eq(DistAccessoryOrder::getOrderStatus, AccessoryOrderStatus.PAID.getCode())
                     .isNotNull(DistAccessoryOrder::getPaidAt)
                     .isNull(DistAccessoryOrder::getShippedAt)
+                    .set(DistAccessoryOrder::getOrderStatus, AccessoryOrderStatus.SHIPPED.getCode())
                     .set(DistAccessoryOrder::getShippedAt, now);
             }
             case "installed" -> {
                 // 安装是可选履约节点，但一旦记录不可覆盖，且必须发生在实际发货之后。
-                if (OrderStatus.fromCode(order.getOrderStatus()) != OrderStatus.CHARGING
+                if (AccessoryOrderStatus.fromCode(order.getOrderStatus()) != AccessoryOrderStatus.SHIPPED
                     || order.getShippedAt() == null || order.getInstalledAt() != null || order.getTechnicianId() == null) {
                     throw new ServiceException("配件订单须发货后才能确认安装");
                 }
-                update.eq(DistAccessoryOrder::getOrderStatus, OrderStatus.CHARGING.getCode())
+                update.eq(DistAccessoryOrder::getOrderStatus, AccessoryOrderStatus.SHIPPED.getCode())
                     .isNotNull(DistAccessoryOrder::getShippedAt)
                     .isNull(DistAccessoryOrder::getInstalledAt)
                     .set(DistAccessoryOrder::getInstalledAt, now);
             }
             case "completed" -> {
                 // 完成以发货为最低前置条件；是否安装由订单实际履约方式决定，不强制要求安装时间。
-                if (OrderStatus.fromCode(order.getOrderStatus()) != OrderStatus.CHARGING
+                if (AccessoryOrderStatus.fromCode(order.getOrderStatus()) != AccessoryOrderStatus.SHIPPED
                     || order.getShippedAt() == null || order.getCompletedAt() != null || order.getTechnicianId() == null) {
                     throw new ServiceException("配件订单须发货后才能确认完成");
                 }
-                update.eq(DistAccessoryOrder::getOrderStatus, OrderStatus.CHARGING.getCode())
+                update.eq(DistAccessoryOrder::getOrderStatus, AccessoryOrderStatus.SHIPPED.getCode())
                     .isNotNull(DistAccessoryOrder::getShippedAt)
                     .isNull(DistAccessoryOrder::getCompletedAt)
-                    .set(DistAccessoryOrder::getOrderStatus, OrderStatus.COMPLETED.getCode())
+                    .set(DistAccessoryOrder::getOrderStatus, AccessoryOrderStatus.COMPLETED.getCode())
                     .set(DistAccessoryOrder::getCompletedAt, now);
             }
             default -> throw new ServiceException("进度动作不合法");
@@ -374,8 +385,8 @@ public class SalesmanOrderService {
         int updated = accessoryOrderMapper.update(null, new LambdaUpdateWrapper<DistAccessoryOrder>()
             .eq(DistAccessoryOrder::getId, orderId)
             .eq(DistAccessoryOrder::getStoreId, storeUser.getStoreId())
-            .eq(DistAccessoryOrder::getOrderStatus, OrderStatus.WAIT_PAY.getCode())
-            .set(DistAccessoryOrder::getOrderStatus, OrderStatus.CANCELED.getCode())
+            .eq(DistAccessoryOrder::getOrderStatus, AccessoryOrderStatus.WAIT_PAY.getCode())
+            .set(DistAccessoryOrder::getOrderStatus, AccessoryOrderStatus.CANCELED.getCode())
             .set(DistAccessoryOrder::getCanceledAt, LocalDateTime.now())
             .set(DistAccessoryOrder::getCancelReason, "门店取消订单"));
         if (updated != 1) {
@@ -515,6 +526,23 @@ public class SalesmanOrderService {
             .deliveryMethod(deliveryMethod)
             .customerName(customerName).customerPhone(customerPhone).customerAvatar(customerAvatar)
             .items(items == null ? Collections.emptyList() : items).build();
+    }
+
+    /** 批量回填当前业务员在每个订单下的实际分佣，避免列表逐单查询。 */
+    private void applyCommissionAmounts(Long salesmanId, List<SalesmanAccessoryOrderVO> orders) {
+        List<Long> orderIds = orders.stream().map(SalesmanAccessoryOrderVO::getId).filter(Objects::nonNull).toList();
+        if (orderIds.isEmpty()) {
+            return;
+        }
+        Map<Long, Long> amountIndex = accessoryOrderMapper.selectSalesmanCommissionAmounts(salesmanId, orderIds)
+            .stream().collect(Collectors.toMap(
+                SalesmanAccessoryOrderCommissionVO::getOrderId,
+                SalesmanAccessoryOrderCommissionVO::getCommissionAmountCents));
+        orders.forEach(order -> order.setCommissionAmountCents(amountIndex.getOrDefault(order.getId(), 0L)));
+    }
+
+    private long zeroIfNull(Long value) {
+        return value == null ? 0L : value;
     }
 
     /**

@@ -1,0 +1,84 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper
+        PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.ruoyi.backend.mapper.DistAccessoryOrderMapper">
+
+    <!--
+      业务员端的订单归属以已经形成的实际分佣台账为准，不能使用订单 salesman_id 或当前门店反推。
+      EXISTS 同时避免同一订单存在多条历史台账时造成订单重复和分页总数膨胀。
+    -->
+    <select id="selectSalesmanCommissionOrderPage" resultType="com.ruoyi.backend.entity.domain.DistAccessoryOrder">
+        SELECT accessory_order.*
+        FROM dist_accessory_order accessory_order
+        WHERE EXISTS (
+            SELECT 1
+            FROM dist_finance_ledger ledger
+            WHERE ledger.source_type = 'accessory_order_commission'
+              AND ledger.source_id = accessory_order.id
+              AND ledger.beneficiary_user_id = #{salesmanId}
+              AND ledger.ledger_status &lt;&gt; 'reversed'
+        )
+        <if test="orderStatus != null">
+            AND accessory_order.order_status = #{orderStatus}
+        </if>
+        <if test="keyword != null and keyword != ''">
+            AND (
+                accessory_order.order_no LIKE CONCAT('%', #{keyword}, '%')
+                OR EXISTS (
+                    SELECT 1
+                    FROM dist_accessory_order_item item
+                    WHERE item.order_id = accessory_order.id
+                      AND item.accessory_name LIKE CONCAT('%', #{keyword}, '%')
+                )
+            )
+        </if>
+        ORDER BY accessory_order.create_time DESC, accessory_order.id DESC
+    </select>
+
+    <select id="selectSalesmanCommissionOrderStatistics"
+            resultType="com.ruoyi.backend.entity.vo.SalesmanAccessoryOrderStatisticsVO">
+        SELECT COUNT(DISTINCT CASE
+                   WHEN accessory_order.create_time &gt;= #{todayStart}
+                    AND accessory_order.create_time &lt; #{tomorrowStart}
+                   THEN accessory_order.id END) AS today_order_count,
+               COALESCE(SUM(CASE
+                   WHEN ledger.occurred_time &gt;= #{todayStart}
+                    AND ledger.occurred_time &lt; #{tomorrowStart}
+                   THEN ledger.amount_cents ELSE 0 END), 0) AS today_commission_cents,
+               COALESCE(SUM(CASE
+                   WHEN ledger.occurred_time &gt;= #{monthStart}
+                    AND ledger.occurred_time &lt; #{tomorrowStart}
+                   THEN ledger.amount_cents ELSE 0 END), 0) AS month_commission_cents
+        FROM dist_finance_ledger ledger
+        INNER JOIN dist_accessory_order accessory_order ON accessory_order.id = ledger.source_id
+        WHERE ledger.source_type = 'accessory_order_commission'
+          AND ledger.beneficiary_user_id = #{salesmanId}
+          AND ledger.ledger_status &lt;&gt; 'reversed'
+    </select>
+
+    <select id="existsSalesmanCommissionOrder" resultType="boolean">
+        SELECT EXISTS(
+            SELECT 1
+            FROM dist_finance_ledger
+            WHERE source_type = 'accessory_order_commission'
+              AND source_id = #{orderId}
+              AND beneficiary_user_id = #{salesmanId}
+              AND ledger_status &lt;&gt; 'reversed'
+        )
+    </select>
+
+    <select id="selectSalesmanCommissionAmounts"
+            resultType="com.ruoyi.backend.entity.vo.SalesmanAccessoryOrderCommissionVO">
+        SELECT source_id AS orderId, COALESCE(SUM(amount_cents), 0) AS commissionAmountCents
+        FROM dist_finance_ledger
+        WHERE source_type = 'accessory_order_commission'
+          AND beneficiary_user_id = #{salesmanId}
+          AND ledger_status &lt;&gt; 'reversed'
+          AND source_id IN
+          <foreach collection="orderIds" item="orderId" open="(" separator="," close=")">
+              #{orderId}
+          </foreach>
+        GROUP BY source_id
+    </select>
+</mapper>

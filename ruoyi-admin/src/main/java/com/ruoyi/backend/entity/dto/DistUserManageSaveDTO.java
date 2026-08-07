@@ -51,6 +51,21 @@ public class DistUserManageSaveDTO {
 
     private Long storeId;
 
+    /** 新增门店账号时同步创建的门店名称。 */
+    private String storeName;
+
+    /** 新增门店账号时同步写入的门店地址。 */
+    private String storeLocation;
+
+    /**
+     * 新增门店账号时可选上传的签约证明地址。
+     * 未上传时门店状态为 unsigned，上传后进入 pending，后续仍可在分销门店管理中补传或替换。
+     */
+    private String storeContractUrl;
+
+    /** 推荐新门店的业务员或已签约门店账号，与扫码推广链 referrerId 相互独立。 */
+    private Long storeReferrerUserId;
+
     /** 后台明确维护账号代表的分公司主体；门店/业务员可按门店主体自动校验。 */
     private Long companyId;
 

@@ -25,10 +25,13 @@ import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
+import java.util.Date;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ConcurrentMap;
 
 @Service
 @RequiredArgsConstructor
@@ -46,6 +49,10 @@ public class DeliveryRuleConfigServiceImpl implements IDeliveryRuleConfigService
     private static final String REFERRAL_ORDER_REWARD_KEY = "dist.referral.owner.order.reward.cents";
     private static final String REFERRAL_DELIVERY_REWARD_KEY = "dist.referral.owner.delivery.reward.cents";
     private static final String REFERRAL_STORE_REWARD_KEY = "dist.referral.owner.store.reward.cents";
+    private static final String MANAGER_REWARD_KEY = "dist.reward.manager.cents";
+    private static final String DISTRIBUTOR_STORE_REWARD_KEY = "dist.reward.store.distributor.cents";
+    private static final String STORE_STORE_REWARD_KEY = "dist.reward.store.store.cents";
+    private static final String PROVINCE_NEW_STORE_REWARD_KEY = "dist.reward.province.new.store.cents";
     private static final String NEW_CAR_RULE_KEY = "dist.commission.business.new_car.rates";
     private static final String ACCESSORY_RULE_KEY = "dist.commission.business.accessory.rates";
     private static final String CHARGING_RULE_KEY = "dist.commission.business.charging.rates";
@@ -58,6 +65,15 @@ public class DeliveryRuleConfigServiceImpl implements IDeliveryRuleConfigService
     private static final long DEFAULT_REFERRAL_ORDER_REWARD_CENTS = 200000L;
     private static final long DEFAULT_REFERRAL_DELIVERY_REWARD_CENTS = 300000L;
     private static final long DEFAULT_REFERRAL_STORE_REWARD_CENTS = 1000000L;
+    private static final long DEFAULT_MANAGER_REWARD_CENTS = 100000L;
+    private static final long DEFAULT_DISTRIBUTOR_STORE_REWARD_CENTS = 1000000L;
+    private static final long DEFAULT_STORE_STORE_REWARD_CENTS = 3000000L;
+    private static final long DEFAULT_PROVINCE_NEW_STORE_REWARD_CENTS = 300000L;
+    /**
+     * 仅缓存旧版业务规则 JSON 推导出的生效时间，不缓存规则值本身。
+     * 缓存键包含完整 JSON，因此后台修改规则后会使用新键重新推导，不会遮蔽 SysConfig 的 Redis 更新。
+     */
+    private final ConcurrentMap<String, LocalDateTime> legacyBusinessRuleEnabledFromCache = new ConcurrentHashMap<>();
     private static final Set<String> ALLOWED_SETTLEMENT_CYCLE = Set.of(
         SETTLEMENT_CYCLE_DAILY, SETTLEMENT_CYCLE_WEEKLY, SETTLEMENT_CYCLE_MONTHLY, SETTLEMENT_CYCLE_MANUAL
     );
@@ -92,6 +108,12 @@ public class DeliveryRuleConfigServiceImpl implements IDeliveryRuleConfigService
         config.setReferralOrderRewardCents(getLongConfig(REFERRAL_ORDER_REWARD_KEY, DEFAULT_REFERRAL_ORDER_REWARD_CENTS));
         config.setReferralDeliveryRewardCents(getLongConfig(REFERRAL_DELIVERY_REWARD_KEY, DEFAULT_REFERRAL_DELIVERY_REWARD_CENTS));
         config.setReferralStoreRewardCents(getLongConfig(REFERRAL_STORE_REWARD_KEY, DEFAULT_REFERRAL_STORE_REWARD_CENTS));
+        config.setManagerRewardCents(getLongConfig(MANAGER_REWARD_KEY, DEFAULT_MANAGER_REWARD_CENTS));
+        config.setDistributorStoreRewardCents(getLongConfig(
+            DISTRIBUTOR_STORE_REWARD_KEY, DEFAULT_DISTRIBUTOR_STORE_REWARD_CENTS));
+        config.setStoreStoreRewardCents(getLongConfig(STORE_STORE_REWARD_KEY, DEFAULT_STORE_STORE_REWARD_CENTS));
+        config.setProvinceNewStoreRewardCents(getLongConfig(
+            PROVINCE_NEW_STORE_REWARD_KEY, DEFAULT_PROVINCE_NEW_STORE_REWARD_CENTS));
         config.setBusinessRules(loadBusinessRules());
         return config;
     }
@@ -156,6 +178,18 @@ public class DeliveryRuleConfigServiceImpl implements IDeliveryRuleConfigService
         upsertConfig(REFERRAL_STORE_REWARD_KEY, "车主推荐门店奖励(分)",
             String.valueOf(dto.getReferralStoreRewardCents()),
             "车主成功推荐门店签约后发放的奖励");
+        upsertConfig(MANAGER_REWARD_KEY, "营销主管管理奖(分)",
+            String.valueOf(valueOrDefault(dto.getManagerRewardCents(), DEFAULT_MANAGER_REWARD_CENTS)),
+            "下级推广订单完成后，首个有效同门店营销主管的管理奖");
+        upsertConfig(DISTRIBUTOR_STORE_REWARD_KEY, "业务员推荐门店奖励(分)",
+            String.valueOf(valueOrDefault(dto.getDistributorStoreRewardCents(), DEFAULT_DISTRIBUTOR_STORE_REWARD_CENTS)),
+            "业务员推荐新门店并完成合作合同后的奖励");
+        upsertConfig(STORE_STORE_REWARD_KEY, "门店推荐门店奖励(分)",
+            String.valueOf(valueOrDefault(dto.getStoreStoreRewardCents(), DEFAULT_STORE_STORE_REWARD_CENTS)),
+            "已生效门店推荐新门店并完成合作合同后的奖励");
+        upsertConfig(PROVINCE_NEW_STORE_REWARD_KEY, "省级新增门店奖励(分)",
+            String.valueOf(valueOrDefault(dto.getProvinceNewStoreRewardCents(), DEFAULT_PROVINCE_NEW_STORE_REWARD_CENTS)),
+            "新门店合作合同生效后的省级新增门店奖励");
         upsertConfig(NEW_CAR_RULE_KEY, "新车业务全网分佣比例",
             toJson(findBusinessRule(dto.getBusinessRules(), "new_car")),
             "新车业务六级分佣比例配置");
@@ -274,16 +308,13 @@ public class DeliveryRuleConfigServiceImpl implements IDeliveryRuleConfigService
      * 单条业务规则需要做“尽量解析、缺字段兜底”的兼容处理，防止历史 JSON 结构不完整。
      */
     private CommissionBusinessRuleDTO parseBusinessRuleConfig(String configKey, CommissionBusinessRuleDTO defaultRule) {
-        SysConfig query = new SysConfig();
-        query.setConfigKey(configKey);
-        List<SysConfig> configs = sysConfigService.selectConfigList(query);
-        SysConfig storedConfig = configs.isEmpty() ? null : configs.get(0);
-        if (storedConfig == null || StringUtils.isEmpty(storedConfig.getConfigValue())) {
+        String configValue = sysConfigService.selectConfigByKey(configKey);
+        if (StringUtils.isEmpty(configValue)) {
             return defaultRule;
         }
         try {
             CommissionBusinessRuleDTO parsed = objectMapper.readValue(
-                storedConfig.getConfigValue(), CommissionBusinessRuleDTO.class);
+                configValue, CommissionBusinessRuleDTO.class);
             if (parsed.getLevelRates() == null) {
                 parsed.setLevelRates(defaultLevelRates());
             }
@@ -295,15 +326,34 @@ public class DeliveryRuleConfigServiceImpl implements IDeliveryRuleConfigService
                 parsed.setEnabled(defaultRule.getEnabled());
             }
             if (parsed.getEnabledFrom() == null) {
+                // 仅旧版 JSON 缺少生效时间时回查元数据，当前格式的规则值始终直接从 Redis 读取。
+                LocalDateTime enabledFrom = resolveLegacyBusinessRuleEnabledFrom(configKey, configValue);
                 // 旧版规则 JSON 没有启用时间，只能以该配置最后一次落库时间作为最接近的生效边界。
                 // 后续再次保存会把此值写入 JSON，比例调整时也不会反复重置在途订单的分佣资格。
-                parsed.setEnabledFrom(DateUtils.toLocalDateTime(storedConfig.getUpdateTime() == null
-                    ? storedConfig.getCreateTime() : storedConfig.getUpdateTime()));
+                if (enabledFrom == null) {
+                    return defaultRule;
+                }
+                parsed.setEnabledFrom(enabledFrom);
             }
             return parsed;
         } catch (JsonProcessingException ex) {
             return defaultRule;
         }
+    }
+
+    private LocalDateTime resolveLegacyBusinessRuleEnabledFrom(String configKey, String configValue) {
+        String cacheKey = configKey + '\u0000' + configValue;
+        LocalDateTime cachedEnabledFrom = legacyBusinessRuleEnabledFromCache.get(cacheKey);
+        if (cachedEnabledFrom != null) {
+            return cachedEnabledFrom;
+        }
+        Date configUpdateTime = sysConfigService.selectConfigUpdateTimeByKey(configKey);
+        LocalDateTime enabledFrom = DateUtils.toLocalDateTime(configUpdateTime);
+        if (enabledFrom == null) {
+            return null;
+        }
+        LocalDateTime previousEnabledFrom = legacyBusinessRuleEnabledFromCache.putIfAbsent(cacheKey, enabledFrom);
+        return previousEnabledFrom == null ? enabledFrom : previousEnabledFrom;
     }
 
     /**
@@ -345,6 +395,10 @@ public class DeliveryRuleConfigServiceImpl implements IDeliveryRuleConfigService
         dto.setReferralOrderRewardCents(DEFAULT_REFERRAL_ORDER_REWARD_CENTS);
         dto.setReferralDeliveryRewardCents(DEFAULT_REFERRAL_DELIVERY_REWARD_CENTS);
         dto.setReferralStoreRewardCents(DEFAULT_REFERRAL_STORE_REWARD_CENTS);
+        dto.setManagerRewardCents(DEFAULT_MANAGER_REWARD_CENTS);
+        dto.setDistributorStoreRewardCents(DEFAULT_DISTRIBUTOR_STORE_REWARD_CENTS);
+        dto.setStoreStoreRewardCents(DEFAULT_STORE_STORE_REWARD_CENTS);
+        dto.setProvinceNewStoreRewardCents(DEFAULT_PROVINCE_NEW_STORE_REWARD_CENTS);
         dto.setBusinessRules(loadDefaultBusinessRules());
         return dto;
     }
@@ -422,6 +476,10 @@ public class DeliveryRuleConfigServiceImpl implements IDeliveryRuleConfigService
 
     private long safeCents(Long value, long defaultValue) {
         return value != null && value >= 0 ? value : defaultValue;
+    }
+
+    private long valueOrDefault(Long value, long defaultValue) {
+        return value == null ? defaultValue : value;
     }
 
     private String getStringConfig(String key, String defaultValue) {

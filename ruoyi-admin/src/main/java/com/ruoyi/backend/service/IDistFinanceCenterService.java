@@ -1,6 +1,7 @@
 package com.ruoyi.backend.service;
 
 import com.baomidou.mybatisplus.core.metadata.IPage;
+import com.ruoyi.backend.entity.domain.BusinessOutbox;
 import com.ruoyi.backend.entity.dto.FinanceLedgerQueryDTO;
 import com.ruoyi.backend.entity.dto.FinanceLedgerReverseDTO;
 import com.ruoyi.backend.entity.dto.FinanceAuditDTO;
@@ -21,6 +22,12 @@ public interface IDistFinanceCenterService {
      * <p>同步时才读取当前分佣规则并把金额、比例快照固化到台账；已经生成的订单佣金不会被重新计算。</p>
      */
     void syncBusinessLedgers();
+
+    /**
+     * 按业务事件定点同步财务台账。
+     * <p>正常生产链路必须使用事件携带的聚合主键读取单笔业务，不能退化为全表补偿扫描。</p>
+     */
+    void onBusinessEvent(BusinessOutbox event);
 
     /** 按配置周期汇总可结算台账，生成待财务确认的结算单。 */
     int createScheduledSettlements(LocalDate runDate);

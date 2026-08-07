@@ -15,6 +15,14 @@ export function getDistStore(id) {
   })
 }
 
+export function updateDistStore(data) {
+  return request({
+    url: '/dist-store',
+    method: 'put',
+    data
+  })
+}
+
 export function listDistStoreAll() {
   return request({
     url: '/dist-store/all',

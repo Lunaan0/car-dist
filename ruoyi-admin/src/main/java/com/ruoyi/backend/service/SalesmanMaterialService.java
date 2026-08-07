@@ -186,6 +186,8 @@ public class SalesmanMaterialService {
         vo.setTopicName(material.getTopicName());
         vo.setFeatureTags(material.getFeatureTags());
         vo.setCoverUrl(material.getCoverUrl());
+        // 列表需要直接展示视频时长，继续返回数据库保存的秒数，不在服务端拼接展示格式。
+        vo.setVideoDuration(material.getVideoDuration());
         // 预览/保存/分享三项权限继续透传后台原始开关值，由前端自行控制交互入口。
         vo.setAllowPreview(material.getAllowPreview() == null ? null : material.getAllowPreview().getCode());
         vo.setAllowSave(material.getAllowSave() == null ? null : material.getAllowSave().getCode());

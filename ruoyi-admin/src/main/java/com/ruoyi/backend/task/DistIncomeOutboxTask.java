@@ -38,7 +38,8 @@ public class DistIncomeOutboxTask {
             try {
                 orderDepartmentTaskService.onBusinessEvent(event);
                 referralRewardOrchestrationService.onBusinessEvent(event);
-                financeCenterService.syncBusinessLedgers();
+                // 财务消费者必须使用当前事件的聚合主键定点记账；无参同步仅供低频兼容补偿使用。
+                financeCenterService.onBusinessEvent(event);
                 // markPublished 使用 CAS(status=PENDING) 兜底并发重复消费；检查返回值以便发现租约过期后的重复处理。
                 if (!outboxService.markPublished(event.getId())) {
                     log.warn("收益事件已被其他实例处理或状态异常，eventId={}", event.getEventId());

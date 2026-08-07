@@ -34,6 +34,9 @@ public class ServiceOrderVO {
     private Long storeId;
     private Long salesmanId;
     private Long technicianId;
+    /** 详情页展示用的技师当前档案信息；订单未派单或技师档案不存在时为空。*/
+    private String technicianName;
+    private String technicianPhone;
 
     /** 配件订单结算及履约时间线。 */
     private Integer payType;

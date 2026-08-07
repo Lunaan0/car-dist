@@ -5,6 +5,7 @@ import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.ruoyi.backend.entity.domain.CarOrder;
+import com.ruoyi.backend.entity.domain.BusinessOutbox;
 import com.ruoyi.backend.entity.domain.CarInsurancePolicy;
 import com.ruoyi.backend.entity.domain.DistEquityGrant;
 import com.ruoyi.backend.entity.domain.DistFinanceLedger;
@@ -30,6 +31,7 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.ruoyi.backend.entity.dto.CommissionLevelRateDTO;
 import com.ruoyi.backend.entity.dto.DeliveryRuleConfigDTO;
+import com.ruoyi.backend.enums.AccessoryOrderStatus;
 import com.ruoyi.backend.enums.OrderStatus;
 import com.ruoyi.backend.entity.vo.FinanceOverviewVO;
 import com.ruoyi.backend.entity.vo.FinanceReconciliationVO;
@@ -123,6 +125,40 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
     @Transactional(rollbackFor = Exception.class)
     public void syncBusinessLedgers() {
         syncSourceLedgers();
+    }
+
+    /**
+     * 收益事件的正常处理入口。每个分支只读取事件对应的订单及其归属快照，避免 Outbox 每消费一条事件
+     * 就重新扫描全部订单和全部分销用户。未列出的事件与财务台账无关，由其他消费者自行处理。
+     */
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void onBusinessEvent(BusinessOutbox event) {
+        if (event == null || StringUtils.isEmpty(event.getEventType())) {
+            return;
+        }
+        if (!List.of("CAR_DEPOSIT_PAID", "CAR_FINAL_PAYMENT_PAID", "VEHICLE_DELIVERED")
+            .contains(event.getEventType())) {
+            return;
+        }
+        if (!"car_order".equals(event.getAggregateType()) || event.getAggregateId() == null) {
+            // 财务事件必须严格绑定购车订单聚合，避免其他聚合复用事件名或脏数据造成串单记账。
+            throw new ServiceException("财务事件聚合信息不合法，eventId=" + event.getEventId());
+        }
+        switch (event.getEventType()) {
+            case "CAR_DEPOSIT_PAID" -> syncReferralIncomesForOrder(event.getAggregateId());
+            case "CAR_FINAL_PAYMENT_PAID" -> {
+                syncReferralIncomesForOrder(event.getAggregateId());
+                syncCarOrderCommissionOnFinalPayment(event.getAggregateId());
+            }
+            case "VEHICLE_DELIVERED" -> {
+                syncReferralIncomesForOrder(event.getAggregateId());
+                syncCarOrderOnDelivery(event.getAggregateId());
+            }
+            default -> {
+                // 其他事件不会改变当前财务台账事实，禁止为兼容而回退到全量扫描。
+            }
+        }
     }
 
     @Override
@@ -600,29 +636,13 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
                 income.getUserId(), user == null ? null : displayName(user), income.getStoreId(), income.getAmountCents(),
                 normalizeIncomeStatus(income.getIncomeStatus()), DateUtils.toLocalDateTime(income.getCreateTime()), income.getAvailableTime());
         }
-        // 同一次扫描既要同步交付服务费，也要覆盖服务费为零但已交付、需要参与层级佣金核算的新车订单。
-        List<CarOrder> orders = carOrderService.list(new LambdaQueryWrapper<CarOrder>()
-            .isNotNull(CarOrder::getFinalPaymentPaidTime)
-            .isNotNull(CarOrder::getContractSignedTime));
-        Map<Long, DistUser> orderUserMap = loadUsers(orders.stream()
-            .map(CarOrder::getDeliveryBeneficiaryUserId)
-            .filter(java.util.Objects::nonNull).toList());
-        for (CarOrder order : orders) {
-            if (order.getDeliveryBeneficiaryUserId() == null || order.getDeliveredTime() == null
-                || order.getServiceFee() == null || order.getServiceFee() <= 0) {
-                continue;
-            }
-            DistUser user = orderUserMap.get(order.getDeliveryBeneficiaryUserId());
-            upsertSourceLedger(TYPE_DELIVERY, "new_car", "car_order_service_fee", order.getId(), order.getOrderNo(),
-                order.getDeliveryBeneficiaryUserId(),
-                user == null ? null : displayName(user), order.getStoreId(), order.getServiceFee(),
-                "settled".equals(String.valueOf(order.getServiceFeeStatus()).toLowerCase()) ? STATUS_SETTLED : STATUS_AVAILABLE,
-                order.getDeliveredTime() == null ? DateUtils.toLocalDateTime(order.getCreateTime()) : order.getDeliveredTime(), order.getDeliveredTime());
-        }
-        // 用户索引只用于展示受益人，不参与关系推导；归属关系必须来自业务创建时的快照。
+        /*
+         * 新车尾款和交付已经在业务事务中写入 Outbox，正常与补偿任务都按订单 ID 定点处理。
+         * 这里继续保留尚未完成事件化改造的配件、充电、维保、救援和保险兼容补偿，但不能再把新车订单
+         * 混入全量列表，否则订单规模增长后会恢复本次要消除的扫描和重复规则告警。
+         */
         Map<Long, DistUser> commissionUserIndex = distUserService.list().stream()
             .collect(Collectors.toMap(DistUser::getId, Function.identity()));
-        syncDeliveredOrderCommissions(orders, commissionUserIndex);
         syncOtherBusinessCommissions(commissionUserIndex);
     }
 
@@ -683,7 +703,11 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
             }
             case "accessory_order_commission" -> {
                 DistAccessoryOrder order = accessoryOrderService.getById(ledger.getSourceId());
-                yield order != null && Integer.valueOf(2).equals(order.getOrderStatus())
+                // 配件订单支付成功后即产生分佣，发货、安装、完成属于后续履约状态。
+                yield order != null && order.getPaidAt() != null
+                    && order.getOrderStatus() != null
+                    && !AccessoryOrderStatus.WAIT_PAY.getCode().equals(order.getOrderStatus())
+                    && !AccessoryOrderStatus.CANCELED.getCode().equals(order.getOrderStatus())
                     && order.getPayAmount() != null && order.getPayAmount().compareTo(BigDecimal.ZERO) > 0;
             }
             case "charging_order_commission" -> {
@@ -723,7 +747,9 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
         if (accessoryRule != null) {
             for (DistAccessoryOrder order : accessoryOrderService.list()) {
                 if (order.getUserId() != null && order.getPayAmount() != null && order.getPayAmount().compareTo(BigDecimal.ZERO) > 0
-                    && Integer.valueOf(2).equals(order.getOrderStatus())) {
+                    && order.getPaidAt() != null && order.getOrderStatus() != null
+                    && !AccessoryOrderStatus.WAIT_PAY.getCode().equals(order.getOrderStatus())
+                    && !AccessoryOrderStatus.CANCELED.getCode().equals(order.getOrderStatus())) {
                     syncBusinessCommission("accessory", "accessory_order_commission", order.getId(), order.getOrderNo(), order.getUserId(),
                         yuanToCents(order.getPayAmount()), order.getPaidAt() == null
                 ? DateUtils.toLocalDateTime(order.getUpdateTime()) : order.getPaidAt(), accessoryRule, commissionUserIndex);
@@ -747,7 +773,8 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
                 if (order.getUserId() != null && order.getTotalAmount() != null && order.getTotalAmount().compareTo(BigDecimal.ZERO) > 0
                     && "3".equals(order.getOrderStatus()) && "1".equals(order.getPayStatus())) {
                     syncBusinessCommission("after_sale", "maintenance_order_commission", order.getId(), order.getOrderNo(), order.getUserId(),
-            yuanToCents(order.getTotalAmount()), DateUtils.toLocalDateTime(order.getUpdateTime()), afterSaleRule, commissionUserIndex);
+            yuanToCents(order.getTotalAmount()), order.getFinishTime() == null
+                ? DateUtils.toLocalDateTime(order.getUpdateTime()) : order.getFinishTime(), afterSaleRule, commissionUserIndex);
                 }
             }
             for (DistRescueOrder order : rescueOrderService.list()) {
@@ -806,11 +833,24 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
     private void syncBusinessCommission(String businessType, String sourceType, Long sourceId, String sourceNo, Long userId,
                                         long amountCents, LocalDateTime occurredTime, CommissionBusinessRuleDTO rule,
                                         Map<Long, DistUser> commissionUserIndex, String ledgerStatus) {
+        syncBusinessCommission(businessType, sourceType, sourceId, sourceNo, userId, amountCents, occurredTime, rule,
+            commissionUserIndex, ledgerStatus, false);
+    }
+
+    /**
+     * 创建佣金台账的统一入口。
+     * 尾款事件是首次冻结佣金的事实事件，即使历史归属快照早于当前规则启用时间，也必须按当前规则落账；
+     * 其他低频兼容扫描仍沿用规则启用时间校验，避免把旧数据自动套用新规则。
+     */
+    private void syncBusinessCommission(String businessType, String sourceType, Long sourceId, String sourceNo, Long userId,
+                                        long amountCents, LocalDateTime occurredTime, CommissionBusinessRuleDTO rule,
+                                        Map<Long, DistUser> commissionUserIndex, String ledgerStatus,
+                                        boolean allowHistoricalSnapshot) {
         if (amountCents <= 0) {
             return;
         }
         DistBusinessAttributionSnapshot snapshot = attributionSnapshotService.find(sourceType, sourceId);
-        if (!isRuleEffectiveForSnapshot(rule, snapshot)) {
+        if (!allowHistoricalSnapshot && !isRuleEffectiveForSnapshot(rule, snapshot)) {
             return;
         }
         String appliedCommissionRuleVersion = resolveCurrentRuleVersion(rule);
@@ -869,11 +909,14 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
      */
     static boolean isRuleEffectiveForSnapshot(CommissionBusinessRuleDTO rule,
                                               DistBusinessAttributionSnapshot snapshot) {
+        // A missing attribution snapshot must never redirect personnel commission into platform-retained income.
+        if (snapshot == null) {
+            return false;
+        }
         if (rule == null || rule.getEnabledFrom() == null) {
             return true;
         }
-        LocalDateTime snapshotTime = snapshot == null
-            ? null : DateUtils.toLocalDateTime(snapshot.getCreateTime());
+        LocalDateTime snapshotTime = DateUtils.toLocalDateTime(snapshot.getCreateTime());
         return snapshotTime != null && !snapshotTime.isBefore(rule.getEnabledFrom());
     }
 
@@ -914,33 +957,111 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
         return value == null ? "null" : "\"" + value.replace("\\", "\\\\").replace("\"", "\\\"") + "\"";
     }
 
-    /** 尾款事件先冻结六级佣金，交付完成后只迁移状态，不重算归属和金额。 */
-    private void syncDeliveredOrderCommissions(List<CarOrder> orders, Map<Long, DistUser> commissionUserIndex) {
+    /**
+     * 尾款事件首次冻结六级佣金。
+     *
+     * <p>归属关系来自下单时快照，比例沿用现有“首次计佣时读取生效规则”的业务口径。事件重放时台账唯一键
+     * 会阻止重复入账；规则版本差异只在该订单尚无任何佣金台账时记录一次，避免补偿任务重复刷告警。</p>
+     */
+    private void syncCarOrderCommissionOnFinalPayment(Long orderId) {
+        CarOrder order = carOrderService.getById(orderId);
+        if (order == null) {
+            throw new ServiceException("尾款事件对应订单不存在，orderId=" + orderId);
+        }
+        if (!"new_car".equals(order.getOrderType()) || order.getContractSignedTime() == null
+            || order.getFinalPaymentPaidTime() == null || order.getTotalAmount() == null
+            || order.getTotalAmount() <= 0 || order.getUserId() == null) {
+            throw new ServiceException("尾款事件订单事实不完整，orderNo=" + order.getOrderNo());
+        }
         DeliveryRuleConfigDTO config = deliveryRuleConfigService.getConfig();
         CommissionBusinessRuleDTO rule = config.getBusinessRules().stream()
             .filter(item -> "new_car".equals(item.getBusinessType()) && Boolean.TRUE.equals(item.getEnabled()))
             .findFirst().orElse(null);
         if (rule == null) {
+            // 尾款已支付是必须落账的财务事实；规则缺失时不能把事件标记为已发布，应进入重试和告警流程。
+            throw new ServiceException("新车佣金规则未启用，订单 " + order.getOrderNo() + " 无法冻结佣金");
+        }
+        DistBusinessAttributionSnapshot snapshot = attributionSnapshotService.find("car_order_commission", order.getId());
+        boolean hasCommissionLedger = hasSourceLedger("car_order_commission", order.getId());
+        if (hasCommissionLedger) {
+            // 任意佣金台账一旦生成，就代表该订单已经冻结过计佣口径；事件重放不得按当前规则补层级或改金额。
             return;
         }
-        // 记录当前规则版本，便于与归属快照中的 ruleVersion 比对，发现 capture 与首次 sync 之间规则被修改的情况。
+        if (snapshot == null) {
+            // 缺少归属快照时无法确认受益层级，不能静默把全部佣金记为平台留存；抛错让 Outbox 进入重试和告警流程。
+            throw new ServiceException("订单 " + order.getOrderNo() + " 缺少归属快照，无法冻结佣金");
+        }
         String currentRuleVersion = resolveCurrentRuleVersion(rule);
-        for (CarOrder order : orders) {
-            if (!"new_car".equals(order.getOrderType()) || order.getFinalPaymentPaidTime() == null
-                || order.getTotalAmount() == null || order.getTotalAmount() <= 0 || order.getUserId() == null) {
+        if (currentRuleVersion != null && !currentRuleVersion.equals(snapshot.getRuleVersion())) {
+            log.warn("订单 {} 的归属快照规则版本({})与计佣规则版本({})不一致，本次尾款事件将首次冻结佣金金额",
+                order.getOrderNo(), snapshot.getRuleVersion(), currentRuleVersion);
+        }
+        Map<Long, DistUser> commissionUsers = loadUsers(attributionSnapshotService.readNodes(snapshot).stream()
+            .map(DistBusinessAttributionSnapshotService.AttributionNode::getBeneficiaryUserId)
+            .toList());
+        syncBusinessCommission("new_car", "car_order_commission", order.getId(), order.getOrderNo(),
+            order.getUserId(), order.getTotalAmount(), order.getFinalPaymentPaidTime(), rule, commissionUsers,
+            STATUS_PENDING, true);
+    }
+
+    /**
+     * 交付事件只释放尾款阶段已经冻结的佣金，并单独写入交付服务费。
+     *
+     * <p>这里禁止再次调用分佣规则计算。否则尾款到交付期间修改比例或新增层级时，会在交付日凭空产生一笔
+     * 不属于原始尾款快照的佣金。</p>
+     */
+    private void syncCarOrderOnDelivery(Long orderId) {
+        CarOrder order = carOrderService.getById(orderId);
+        if (order == null) {
+            throw new ServiceException("交付事件对应订单不存在，orderId=" + orderId);
+        }
+        if (order.getDeliveredTime() == null) {
+            throw new ServiceException("交付事件订单尚未写入交付时间，orderNo=" + order.getOrderNo());
+        }
+        ledgerMapper.update(null, new LambdaUpdateWrapper<DistFinanceLedger>()
+            .eq(DistFinanceLedger::getSourceType, "car_order_commission")
+            .eq(DistFinanceLedger::getSourceId, order.getId())
+            .eq(DistFinanceLedger::getLedgerStatus, STATUS_PENDING)
+            .set(DistFinanceLedger::getLedgerStatus, STATUS_AVAILABLE)
+            .set(DistFinanceLedger::getAvailableTime, order.getDeliveredTime()));
+
+        if (order.getDeliveryBeneficiaryUserId() == null || order.getServiceFee() == null
+            || order.getServiceFee() <= 0) {
+            return;
+        }
+        DistUser beneficiary = loadUsers(List.of(order.getDeliveryBeneficiaryUserId()))
+            .get(order.getDeliveryBeneficiaryUserId());
+        upsertSourceLedger(TYPE_DELIVERY, "new_car", "car_order_service_fee", order.getId(), order.getOrderNo(),
+            order.getDeliveryBeneficiaryUserId(), beneficiary == null ? null : displayName(beneficiary),
+            order.getStoreId(), order.getServiceFee(),
+            "settled".equals(String.valueOf(order.getServiceFeeStatus()).toLowerCase())
+                ? STATUS_SETTLED : STATUS_AVAILABLE,
+            order.getDeliveredTime(), order.getDeliveredTime());
+    }
+
+    /** 同一购车事件产生的推荐收益按订单 ID 定点同步，避免每条 Outbox 事件扫描全部收益明细。 */
+    private void syncReferralIncomesForOrder(Long orderId) {
+        List<DistReferralIncomeDetail> incomes = referralIncomeService.list(
+            new LambdaQueryWrapper<DistReferralIncomeDetail>()
+                .eq(DistReferralIncomeDetail::getOrderId, orderId)
+                .in(DistReferralIncomeDetail::getIncomeStatus, STATUS_PENDING, STATUS_AVAILABLE, STATUS_SETTLED));
+        Map<Long, DistUser> users = loadUsers(incomes.stream().map(DistReferralIncomeDetail::getUserId).toList());
+        for (DistReferralIncomeDetail income : incomes) {
+            if (income.getUserId() == null || income.getAmountCents() == null || income.getAmountCents() == 0) {
                 continue;
             }
-            DistBusinessAttributionSnapshot snapshot = attributionSnapshotService.find("car_order_commission", order.getId());
-            if (snapshot != null && currentRuleVersion != null && !currentRuleVersion.equals(snapshot.getRuleVersion())) {
-                log.warn("订单 {} 的归属快照规则版本({})与当前规则版本({})不一致，首次同步将使用当前规则计算佣金",
-                    order.getOrderNo(), snapshot.getRuleVersion(), currentRuleVersion);
-            }
-            String ledgerStatus = order.getDeliveredTime() == null ? STATUS_PENDING : STATUS_AVAILABLE;
-            LocalDateTime occurredTime = order.getFinalPaymentPaidTime();
-            syncBusinessCommission("new_car", "car_order_commission", order.getId(), order.getOrderNo(),
-                order.getUserId(), order.getTotalAmount(), occurredTime, rule, commissionUserIndex,
-                ledgerStatus);
+            DistUser user = users.get(income.getUserId());
+            upsertSourceLedger(TYPE_COMMISSION, income.getBusinessType(), "referral_income", income.getId(),
+                income.getBusinessNo(), income.getUserId(), user == null ? null : displayName(user),
+                income.getStoreId(), income.getAmountCents(), normalizeIncomeStatus(income.getIncomeStatus()),
+                DateUtils.toLocalDateTime(income.getCreateTime()), income.getAvailableTime());
         }
+    }
+
+    private boolean hasSourceLedger(String sourceType, Long sourceId) {
+        return ledgerMapper.selectCount(new LambdaQueryWrapper<DistFinanceLedger>()
+            .eq(DistFinanceLedger::getSourceType, sourceType)
+            .eq(DistFinanceLedger::getSourceId, sourceId)) > 0;
     }
 
     /**

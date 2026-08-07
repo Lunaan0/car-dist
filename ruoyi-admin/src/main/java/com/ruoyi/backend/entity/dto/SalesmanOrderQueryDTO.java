@@ -1,7 +1,7 @@
 package com.ruoyi.backend.entity.dto;
 
 import com.ruoyi.backend.enums.CarOrderStatus;
-import com.ruoyi.backend.enums.OrderStatus;
+import com.ruoyi.backend.enums.AccessoryOrderStatus;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import lombok.Data;
@@ -24,8 +24,8 @@ public class SalesmanOrderQueryDTO {
     private CarOrderStatus carOrderStatus;
 
     /**
-     * 配件订单状态。复用公共订单状态枚举，接口参数仍按原始编码传递：
-     * 0 待付款、1 处理中、2 已完成、3 已取消。
+     * 配件订单状态，编码与车主 App 及后台订单中心保持一致：
+     * 0 待付款、1 已付款、2 已发货、3 已完成、4 已取消。
      */
-    private OrderStatus accessoryOrderStatus;
+    private AccessoryOrderStatus accessoryOrderStatus;
 }

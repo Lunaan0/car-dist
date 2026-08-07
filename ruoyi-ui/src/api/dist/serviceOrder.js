@@ -19,9 +19,9 @@ export function deleteServiceOrder(type, id) {
     method: "delete",
   });
 }
-export function completeAccessoryFulfillment(id) {
+export function advanceAccessoryOrderStatus(id) {
   return request({
-    url: `/dist-admin/service-order/accessory/${id}/complete`,
+    url: `/dist-admin/service-order/accessory/${id}/next-status`,
     method: "put",
   });
 }

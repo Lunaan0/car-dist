@@ -57,6 +57,8 @@ public interface IDistUserService extends IService<DistUser> {
 
     List<DistUserOptionVO> getParentOptions(Integer level, Long excludeUserId);
 
+    List<DistUserOptionVO> getStoreReferrerOptions();
+
     void addDistUser(DistUserManageSaveDTO dto);
 
     void editDistUser(DistUserManageSaveDTO dto);

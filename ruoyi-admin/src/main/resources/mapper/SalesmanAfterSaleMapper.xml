@@ -4,6 +4,122 @@
         "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="com.ruoyi.backend.mapper.SalesmanAfterSaleMapper">
 
+    <!--
+      售后履约工单统一查询：以车主归属快照作为唯一权限边界，再合并救援和维保。
+      两类订单状态原始编码不同，先在内层转换为 pending/service/completed/canceled，
+      外层分页和筛选才不会让前端承担两套业务状态判断。
+    -->
+    <sql id="workOrderUnion">
+        SELECT order_row.*
+        FROM (
+            SELECT maintenance.id, 'maintenance' AS order_type, maintenance.order_no,
+                   CASE maintenance.order_status WHEN '0' THEN 'pending'
+                        WHEN '1' THEN 'service' WHEN '2' THEN 'service'
+                        WHEN '3' THEN 'completed' WHEN '4' THEN 'canceled' END AS status,
+                   maintenance.order_status AS raw_status,
+                   COALESCE(service.service_name, '上门维保') AS service_name,
+                   COALESCE(owner.real_name, owner.username) AS customer_name, owner.phone AS customer_phone,
+                   (SELECT variant.name FROM car_order car
+                       INNER JOIN car_order_info info ON info.order_id = car.id
+                       INNER JOIN car_variant variant ON variant.id = info.variant_id
+                       WHERE COALESCE(car.customer_user_id, car.user_id) = maintenance.user_id
+                       ORDER BY car.create_time DESC, car.id DESC LIMIT 1) AS car_name,
+                   maintenance.create_time, NULL AS distance, maintenance.full_address AS address,
+                   (SELECT GROUP_CONCAT(item.service_name SEPARATOR '、')
+                      FROM dist_maintenance_order_item item WHERE item.order_id = maintenance.id) AS content,
+                   maintenance.appointment_date, maintenance.appointment_time,
+                   maintenance.estimated_duration, maintenance.total_amount,
+                   maintenance.pay_status, maintenance.finish_time, maintenance.completion_images
+            FROM dist_maintenance_order maintenance
+            INNER JOIN dist_owner_salesman_attribution attribution
+                ON attribution.owner_user_id = maintenance.user_id
+               AND attribution.salesman_user_id = #{salesmanId}
+            LEFT JOIN dist_user owner ON owner.id = maintenance.user_id
+            LEFT JOIN dist_maintenance_service service ON service.id = (
+                SELECT item.service_id FROM dist_maintenance_order_item item
+                WHERE item.order_id = maintenance.id ORDER BY item.id LIMIT 1)
+            WHERE maintenance.del_flag = '0'
+            UNION ALL
+            SELECT rescue.id, 'rescue' AS order_type, rescue.order_no,
+                   CASE rescue.order_status WHEN '0' THEN 'pending'
+                        WHEN '1' THEN 'service' WHEN '2' THEN 'service'
+                        WHEN '3' THEN 'completed' WHEN '4' THEN 'canceled' END AS status,
+                   rescue.order_status AS raw_status,
+                   COALESCE(rescue.service_name, '道路救援') AS service_name,
+                   COALESCE(owner.real_name, owner.username) AS customer_name, owner.phone AS customer_phone,
+                   (SELECT variant.name FROM car_order car
+                       INNER JOIN car_order_info info ON info.order_id = car.id
+                       INNER JOIN car_variant variant ON variant.id = info.variant_id
+                       WHERE COALESCE(car.customer_user_id, car.user_id) = rescue.user_id
+                       ORDER BY car.create_time DESC, car.id DESC LIMIT 1) AS car_name,
+                   rescue.create_time, rescue.distance, rescue.full_address AS address,
+                   rescue.fault_desc AS content, NULL AS appointment_date, NULL AS appointment_time,
+                   NULL AS estimated_duration, rescue.total_amount,
+                   rescue.pay_status, rescue.finish_time, rescue.completion_images
+            FROM dist_rescue_order rescue
+            INNER JOIN dist_owner_salesman_attribution attribution
+                ON attribution.owner_user_id = rescue.user_id
+               AND attribution.salesman_user_id = #{salesmanId}
+            LEFT JOIN dist_user owner ON owner.id = rescue.user_id
+            WHERE rescue.del_flag = '0'
+        ) order_row
+    </sql>
+
+    <select id="selectWorkOrderPageBySalesman"
+            resultType="com.ruoyi.backend.entity.vo.SalesmanAfterSaleWorkOrderVO">
+        SELECT order_row.*
+        FROM (
+            <include refid="workOrderUnion"/>
+        ) order_row
+        <where>
+            <if test="query != null and query.status != null and query.status != ''">
+                AND order_row.status = #{query.status}
+            </if>
+            <if test="query != null and query.keyword != null and query.keyword != ''">
+                AND (order_row.order_no LIKE CONCAT('%', #{query.keyword}, '%')
+                  OR order_row.customer_name LIKE CONCAT('%', #{query.keyword}, '%')
+                  OR order_row.customer_phone LIKE CONCAT('%', #{query.keyword}, '%'))
+            </if>
+        </where>
+        ORDER BY order_row.create_time DESC, order_row.id DESC
+    </select>
+
+    <select id="selectWorkOrderByIdForSalesman"
+            resultType="com.ruoyi.backend.entity.vo.SalesmanAfterSaleWorkOrderVO">
+        SELECT order_row.*
+        FROM (
+            <include refid="workOrderUnion"/>
+        ) order_row
+        WHERE order_row.order_type = #{orderType}
+          AND order_row.id = #{orderId}
+        LIMIT 1
+    </select>
+
+    <!--
+      工作台只展示仍需业务员关注的履约工单。归属条件与 workOrderUnion 保持一致，
+      统一按车主-业务员归属快照过滤；状态 0、1、2 分别对应待处理、服务中、服务中。
+    -->
+    <select id="countPendingWorkOrdersBySalesman" resultType="long">
+        SELECT COUNT(*)
+        FROM (
+            SELECT maintenance.id
+            FROM dist_maintenance_order maintenance
+            INNER JOIN dist_owner_salesman_attribution attribution
+                ON attribution.owner_user_id = maintenance.user_id
+               AND attribution.salesman_user_id = #{salesmanId}
+            WHERE maintenance.del_flag = '0'
+              AND maintenance.order_status IN ('0', '1', '2')
+            UNION ALL
+            SELECT rescue.id
+            FROM dist_rescue_order rescue
+            INNER JOIN dist_owner_salesman_attribution attribution
+                ON attribution.owner_user_id = rescue.user_id
+               AND attribution.salesman_user_id = #{salesmanId}
+            WHERE rescue.del_flag = '0'
+              AND rescue.order_status IN ('0', '1', '2')
+        ) pending_work_orders
+    </select>
+
     <sql id="caseSalesmanWhere">
         FROM dist_after_sale_case after_sale_case
         INNER JOIN car_order car_order ON car_order.id = after_sale_case.car_order_id

@@ -9,8 +9,8 @@ import org.springframework.stereotype.Component;
 /**
  * 收益事实补偿任务。
  *
- * <p>正常记账应由支付、交付、保单生效等业务事件驱动。本任务只扫描并补齐历史或漏消费数据，
- * 不能由任何查询接口触发，避免“打开列表就产生收益”的读写混合问题。</p>
+ * <p>新车尾款、交付与推荐收益已经由 Outbox 按订单定点处理。本任务仅兼容尚未完成事件化改造的
+ * 配件、充电、维保、救援和保险来源，不能重新加入新车订单扫描，也不能由查询接口触发。</p>
  */
 @Slf4j
 @Component
@@ -19,7 +19,7 @@ public class DistFinanceReconciliationTask {
 
     private final IDistFinanceCenterService financeCenterService;
 
-    @Scheduled(cron = "${dist.finance.reconciliation.cron:0 */5 * * * ?}")
+    @Scheduled(cron = "${dist.finance.reconciliation.cron:0 15 * * * ?}")
     public void reconcileMissingLedgers() {
         try {
             financeCenterService.syncBusinessLedgers();

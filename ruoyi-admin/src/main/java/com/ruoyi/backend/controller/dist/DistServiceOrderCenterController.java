@@ -27,6 +27,13 @@ public class DistServiceOrderCenterController {
     @GetMapping("/{orderType}/{id}") public Result<ServiceOrderVO> detail(@PathVariable String orderType, @PathVariable Long id) { return Result.success(serviceOrderCenterService.getDetail(orderType, id)); }
 
     @PreAuthorize("@ss.hasPermi('dist:service-order:edit')")
+    @PutMapping("/accessory/{id}/next-status")
+    public Result<ServiceOrderVO> advanceAccessoryOrderStatus(@PathVariable Long id) {
+        return Result.success(serviceOrderCenterService.advanceAccessoryOrderStatus(id));
+    }
+
+    /** 保留旧路径，避免已发布管理端在升级期间调用失败；语义已收敛为单步推进。 */
+    @PreAuthorize("@ss.hasPermi('dist:service-order:edit')")
     @PutMapping("/accessory/{id}/complete")
     public Result<Void> completeAccessoryFulfillment(@PathVariable Long id) {
         serviceOrderCenterService.completeAccessoryFulfillment(id);

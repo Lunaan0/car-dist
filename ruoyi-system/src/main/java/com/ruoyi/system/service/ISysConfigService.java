@@ -1,5 +1,7 @@
 package com.ruoyi.system.service;
 
+import java.util.Date;
+import java.util.Date;
 import java.util.List;
 import com.ruoyi.system.domain.SysConfig;
 
@@ -25,6 +27,16 @@ public interface ISysConfigService
      * @return 参数键值
      */
     public String selectConfigByKey(String configKey);
+
+    /**
+     * 根据键名查询参数配置最后更新时间。
+     *
+     * @param configKey 参数键名
+     * @return 最后更新时间；参数不存在或时间未知时返回 null
+     */
+    public Date selectConfigUpdateTimeByKey(String configKey);
+
+
 
     /**
      * 获取验证码开关

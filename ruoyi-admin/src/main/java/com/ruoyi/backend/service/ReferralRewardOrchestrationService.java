@@ -13,6 +13,7 @@ import com.ruoyi.backend.entity.domain.DistUserRole;
 import com.ruoyi.backend.entity.domain.DistBusinessAttributionSnapshot;
 import com.ruoyi.backend.entity.vo.OwnerReferralRewardRuleVO;
 import com.ruoyi.backend.enums.CarOrderStatus;
+import com.ruoyi.backend.enums.DistUserRoleType;
 import com.ruoyi.backend.enums.UserRoleDistributorStatus;
 import com.ruoyi.backend.mapper.DistOrderMapper;
 import com.ruoyi.common.exception.ServiceException;
@@ -34,7 +35,7 @@ public class ReferralRewardOrchestrationService {
     private static final long DEFAULT_ORDER_REWARD_CENTS = 200_000L;
     private static final long DEFAULT_DELIVERY_REWARD_CENTS = 300_000L;
     private static final long MANAGER_BONUS_CENTS = 100_000L;
-    private static final long DISTRIBUTOR_STORE_REWARD_CENTS = 1_000_000L;
+    private static final long SALESMAN_STORE_REWARD_CENTS = 1_000_000L;
     private static final long STORE_STORE_REWARD_CENTS = 3_000_000L;
 
     private final ObjectMapper objectMapper;
@@ -64,6 +65,7 @@ public class ReferralRewardOrchestrationService {
                 createOrReleaseProvinceFixedReward(event.getAggregateId(), true);
             }
             case "PAYMENT_REFUNDED" -> reverseRefundedRewards(event);
+            case "STORE_ACCOUNT_ENABLED" -> prepareStoreCooperationContract(event);
             case "CONTRACT_SIGNED" -> {
                 bindDistributorContract(event);
                 createStoreContractReward(event);
@@ -324,12 +326,24 @@ public class ReferralRewardOrchestrationService {
         if (record == null) {
             return;
         }
+        if (Integer.valueOf(1).equals(record.getBonusPaid())) {
+            return;
+        }
         DistUser referrer = userService.getById(newStore.getReferrerUserId());
-        boolean storeToStore = referrer != null && referrer.getStoreId() != null;
+        if (referrer == null || (referrer.getRoleType() != DistUserRoleType.SALESMAN
+            && referrer.getRoleType() != DistUserRoleType.STORE)) {
+            return;
+        }
+        boolean storeToStore = referrer.getRoleType() == DistUserRoleType.STORE;
+        var config = ruleConfigService.getConfig();
+        boolean useConfiguredAmounts = Boolean.TRUE.equals(config.getOwnerReferralEnabled());
         long amount = storeToStore
-            ? configured(ruleConfigService.getConfig().getStoreStoreRewardCents(), STORE_STORE_REWARD_CENTS)
-            : configured(ruleConfigService.getConfig().getDistributorStoreRewardCents(),
-                DISTRIBUTOR_STORE_REWARD_CENTS);
+            ? (useConfiguredAmounts
+                ? configured(config.getStoreStoreRewardCents(), STORE_STORE_REWARD_CENTS)
+                : STORE_STORE_REWARD_CENTS)
+            : (useConfiguredAmounts
+                ? configured(config.getDistributorStoreRewardCents(), SALESMAN_STORE_REWARD_CENTS)
+                : SALESMAN_STORE_REWARD_CENTS);
         String type = storeToStore ? "store_referral_30000" : "store_referral_10000";
         record.setStoreSigned(1);
         record.setStoreSignedTime(newStore.getSignedTime());
@@ -341,7 +355,17 @@ public class ReferralRewardOrchestrationService {
         referralRecordService.updateById(record);
         createIncome(newStore.getReferrerUserId(), record, type, "store_referral",
             record.getBusinessNo() + ":" + type, amount, "available",
-            newStore.getSignedTime(), newStore.getUserId(), storeToStore ? "store" : "distributor");
+            newStore.getSignedTime(), newStore.getUserId(), storeToStore ? "store" : "salesman");
+    }
+
+    private void prepareStoreCooperationContract(BusinessOutbox event) {
+        JsonNode payload = read(event);
+        Long storeId = payload.path("storeId").asLong(event.getAggregateId());
+        Long userId = payload.path("userId").asLong(0L);
+        if (storeId == null || storeId <= 0 || userId <= 0) {
+            return;
+        }
+        contractSignRecordService.prepareStoreCooperationContract(userId, storeId);
     }
 
     /**

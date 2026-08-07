@@ -75,6 +75,12 @@ public class DistUserController {
     }
 
     @PreAuthorize("@ss.hasPermi('dist:user:query')")
+    @GetMapping("/store-referrer-options")
+    public Result<List<DistUserOptionVO>> storeReferrerOptions() {
+        return Result.success(distUserService.getStoreReferrerOptions());
+    }
+
+    @PreAuthorize("@ss.hasPermi('dist:user:query')")
     @GetMapping("/{id}")
     public Result<DistUserManageVO> getInfo(@PathVariable Long id) {
         return Result.success(distUserService.getManageInfo(id));

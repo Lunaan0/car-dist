@@ -12,6 +12,7 @@ import com.ruoyi.backend.entity.domain.DistUser;
 import com.ruoyi.backend.entity.dto.SalesmanAfterSaleCaseQueryDTO;
 import com.ruoyi.backend.entity.dto.SalesmanAfterSaleFollowRecordCreateDTO;
 import com.ruoyi.backend.entity.dto.SalesmanAfterSaleReminderQueryDTO;
+import com.ruoyi.backend.entity.dto.SalesmanAfterSaleWorkOrderQueryDTO;
 import com.ruoyi.backend.entity.vo.AppMaintenanceVO;
 import com.ruoyi.backend.entity.vo.SalesmanAfterSaleCaseDetailRaw;
 import com.ruoyi.backend.entity.vo.SalesmanAfterSaleCaseEventVO;
@@ -19,6 +20,7 @@ import com.ruoyi.backend.entity.vo.SalesmanAfterSaleCaseVO;
 import com.ruoyi.backend.entity.vo.SalesmanAfterSaleCustomerRaw;
 import com.ruoyi.backend.entity.vo.SalesmanAfterSaleReminderRaw;
 import com.ruoyi.backend.entity.vo.SalesmanAfterSaleRescueOrderVO;
+import com.ruoyi.backend.entity.vo.SalesmanAfterSaleWorkOrderVO;
 import com.ruoyi.backend.entity.vo.SalesmanCarOrderVO;
 import com.ruoyi.backend.mapper.DistAfterSaleCaseEventMapper;
 import com.ruoyi.backend.mapper.DistMaintenanceOrderMapper;
@@ -54,6 +56,35 @@ public class SalesmanAfterSaleService {
     private final DistRescueOrderMapper rescueOrderMapper;
     private final IDistUserService distUserService;
     private final SalesmanStoreAccessService salesmanStoreAccessService;
+
+    /**
+     * 查询当前业务员归属车主的全部售后履约工单。道路救援和上门维保在 SQL 中统一为一套状态口径，
+     * 归属只使用车主业务员快照，避免因业务员调店或订单历史推广字段变化造成越权或漏单。
+     */
+    public IPage<SalesmanAfterSaleWorkOrderVO> listWorkOrders(Long salesmanId,
+                                                               SalesmanAfterSaleWorkOrderQueryDTO queryDTO) {
+        salesmanStoreAccessService.requireActiveSalesmanStore(salesmanId);
+        SalesmanAfterSaleWorkOrderQueryDTO query = queryDTO == null
+            ? new SalesmanAfterSaleWorkOrderQueryDTO() : queryDTO;
+        Page<SalesmanAfterSaleWorkOrderVO> page = new Page<>(
+            PageUtils.normalizePageNum(query.getPageNum()),
+            PageUtils.normalizePageSize(query.getPageSize(), 10, 50));
+        return salesmanAfterSaleMapper.selectWorkOrderPageBySalesman(page, salesmanId, query);
+    }
+
+    /** 查询单个工单详情，orderType 只允许 maintenance 或 rescue。 */
+    public SalesmanAfterSaleWorkOrderVO getWorkOrder(Long salesmanId, String orderType, Long orderId) {
+        salesmanStoreAccessService.requireActiveSalesmanStore(salesmanId);
+        if (!"maintenance".equals(orderType) && !"rescue".equals(orderType)) {
+            throw new ServiceException("售后工单类型不正确");
+        }
+        SalesmanAfterSaleWorkOrderVO result = salesmanAfterSaleMapper
+            .selectWorkOrderByIdForSalesman(salesmanId, orderType, orderId);
+        if (result == null) {
+            throw new ServiceException("售后工单不存在或不属于当前业务员的车主");
+        }
+        return result;
+    }
 
     /** 查询当前业务员成交客户的原始售后案件记录。 */
     public IPage<SalesmanAfterSaleCaseVO> listCases(Long salesmanId, SalesmanAfterSaleCaseQueryDTO queryDTO) {

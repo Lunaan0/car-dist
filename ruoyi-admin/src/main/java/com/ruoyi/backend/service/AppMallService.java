@@ -16,8 +16,8 @@ import com.ruoyi.backend.entity.vo.CartSummaryVO;
 import com.ruoyi.backend.entity.vo.MallAccessoryPageVO;
 import com.ruoyi.backend.entity.vo.MallAccessoryVo;
 import com.ruoyi.backend.entity.vo.MallCartVO;
+import com.ruoyi.backend.enums.AccessoryOrderStatus;
 import com.ruoyi.backend.enums.CategoryType;
-import com.ruoyi.backend.enums.OrderStatus;
 import com.ruoyi.backend.mapper.DistAccessoryMapper;
 import com.ruoyi.backend.mapper.DistAccessoryOrderItemMapper;
 import com.ruoyi.backend.mapper.DistAccessoryOrderMapper;
@@ -146,7 +146,7 @@ public class AppMallService {
         order.setInstallationMethod(normalizedInstallationMethod);
         // 订单创建时固化负责人；后续推荐关系变更不应影响已下单订单的处理归属。
         order.setSalesmanId(salesmanId);
-        order.setOrderStatus(0);
+        order.setOrderStatus(AccessoryOrderStatus.WAIT_PAY.getCode());
         order.setPayType(0);
         order.setTotalAmount(BigDecimal.ZERO);
         order.setDiscountAmount(BigDecimal.ZERO);
@@ -285,7 +285,7 @@ public class AppMallService {
     @Transactional(rollbackFor = Exception.class)
     public int expirePendingOrders() {
         List<DistAccessoryOrder> expiredOrders = accessoryOrderMapper.selectList(new LambdaQueryWrapper<DistAccessoryOrder>()
-                .eq(DistAccessoryOrder::getOrderStatus, OrderStatus.WAIT_PAY.getCode())
+                .eq(DistAccessoryOrder::getOrderStatus, AccessoryOrderStatus.WAIT_PAY.getCode())
                 .le(DistAccessoryOrder::getPaymentExpireTime, LocalDateTime.now()));
         int expired = 0;
         for (DistAccessoryOrder order : expiredOrders) {
@@ -298,8 +298,8 @@ public class AppMallService {
         int updated = accessoryOrderMapper.update(null, new LambdaUpdateWrapper<DistAccessoryOrder>()
                 .eq(DistAccessoryOrder::getId, orderId)
                 .eq(DistAccessoryOrder::getUserId, userId)
-                .eq(DistAccessoryOrder::getOrderStatus, OrderStatus.WAIT_PAY.getCode())
-                .set(DistAccessoryOrder::getOrderStatus, OrderStatus.CANCELED.getCode())
+                .eq(DistAccessoryOrder::getOrderStatus, AccessoryOrderStatus.WAIT_PAY.getCode())
+                .set(DistAccessoryOrder::getOrderStatus, AccessoryOrderStatus.CANCELED.getCode())
                 .set(DistAccessoryOrder::getCanceledAt, LocalDateTime.now())
                 .set(DistAccessoryOrder::getCancelReason, reason));
         if (updated != 1) {
@@ -332,14 +332,14 @@ public class AppMallService {
             cartService.releaseOrderItems(orderId, userId);
             return null;
         }
-        if (OrderStatus.WAIT_PAY.getCode().equals(order.getOrderStatus())) {
+        if (AccessoryOrderStatus.WAIT_PAY.getCode().equals(order.getOrderStatus())) {
             if (order.getPaymentExpireTime() == null || order.getPaymentExpireTime().isAfter(LocalDateTime.now())) {
                 return order;
             }
             cancelPendingOrder(orderId, userId, TIMEOUT_CANCEL_REASON);
             return null;
         }
-        if (OrderStatus.CANCELED.getCode().equals(order.getOrderStatus())) {
+        if (AccessoryOrderStatus.CANCELED.getCode().equals(order.getOrderStatus())) {
             cartService.releaseOrderItems(orderId, userId);
         } else {
             cartService.removeOrderItems(orderId, userId);

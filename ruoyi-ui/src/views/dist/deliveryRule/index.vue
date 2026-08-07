@@ -81,8 +81,8 @@
           </div>
           <div class="switch-item switch-item--compact">
             <div>
-              <strong>启用车主转介绍奖励</strong>
-              <p>控制车主转介绍下单、交付、推荐门店奖励是否整体生效。</p>
+              <strong>启用自定义推荐奖励金额</strong>
+              <p>关闭时使用默认金额；开启后使用下方配置的购车奖励和业务员/门店荐店奖励。</p>
             </div>
             <el-switch v-model="form.ownerReferralEnabled" />
           </div>
@@ -94,8 +94,12 @@
             <el-input-number v-model="form.referralDeliveryRewardYuan" :min="0" :precision="2" :step="100" controls-position="right" />
             <span class="form-suffix">元</span>
           </el-form-item>
-          <el-form-item label="推荐门店奖励" prop="referralStoreRewardYuan">
-            <el-input-number v-model="form.referralStoreRewardYuan" :min="0" :precision="2" :step="100" controls-position="right" />
+          <el-form-item label="业务员荐店奖励" prop="distributorStoreRewardYuan">
+            <el-input-number v-model="form.distributorStoreRewardYuan" :min="0" :precision="2" :step="100" controls-position="right" />
+            <span class="form-suffix">元</span>
+          </el-form-item>
+          <el-form-item label="门店荐店奖励" prop="storeStoreRewardYuan">
+            <el-input-number v-model="form.storeStoreRewardYuan" :min="0" :precision="2" :step="100" controls-position="right" />
             <span class="form-suffix">元</span>
           </el-form-item>
         </el-card>
@@ -198,7 +202,8 @@ const buildDefaultForm = () => ({
   ownerReferralEnabled: false,
   referralOrderRewardYuan: 2000,
   referralDeliveryRewardYuan: 3000,
-  referralStoreRewardYuan: 10000,
+  distributorStoreRewardYuan: 10000,
+  storeStoreRewardYuan: 30000,
   businessRules: buildBusinessRules()
 })
 
@@ -231,10 +236,11 @@ export default {
         ],
         // 提现门槛对应后端 withdrawThresholdCents @NotNull @Min(0)
         withdrawThresholdYuan: amountRule('提现门槛', { min: 0.01, allowZero: false }),
-        // 三类奖励对应后端 *RewardCents @NotNull @Min(0)
+        // 奖励金额统一按分提交，页面以元录入。
         referralOrderRewardYuan: amountRule('下单奖励', { min: 0.01, allowZero: false }),
         referralDeliveryRewardYuan: amountRule('交付奖励', { min: 0.01, allowZero: false }),
-        referralStoreRewardYuan: amountRule('推荐门店奖励', { min: 0.01, allowZero: false })
+        distributorStoreRewardYuan: amountRule('业务员荐店奖励', { min: 0, allowZero: true }),
+        storeStoreRewardYuan: amountRule('门店荐店奖励', { min: 0, allowZero: true })
       }
     }
   },
@@ -283,7 +289,8 @@ export default {
         ownerReferralEnabled: !!data.ownerReferralEnabled,
         referralOrderRewardYuan: this.fenToYuanNumber(data.referralOrderRewardCents, base.referralOrderRewardYuan),
         referralDeliveryRewardYuan: this.fenToYuanNumber(data.referralDeliveryRewardCents, base.referralDeliveryRewardYuan),
-        referralStoreRewardYuan: this.fenToYuanNumber(data.referralStoreRewardCents, base.referralStoreRewardYuan),
+        distributorStoreRewardYuan: this.fenToYuanNumber(data.distributorStoreRewardCents !== undefined ? data.distributorStoreRewardCents : data.referralStoreRewardCents, base.distributorStoreRewardYuan),
+        storeStoreRewardYuan: this.fenToYuanNumber(data.storeStoreRewardCents, base.storeStoreRewardYuan),
         businessRules: base.businessRules
       })
     },
@@ -319,7 +326,10 @@ export default {
         ownerReferralEnabled: this.form.ownerReferralEnabled,
         referralOrderRewardCents: this.yuanToFen(this.form.referralOrderRewardYuan),
         referralDeliveryRewardCents: this.yuanToFen(this.form.referralDeliveryRewardYuan),
-        referralStoreRewardCents: this.yuanToFen(this.form.referralStoreRewardYuan),
+        // 旧字段继续跟随业务员荐店奖励，避免旧客户端保存时覆盖新规则。
+        referralStoreRewardCents: this.yuanToFen(this.form.distributorStoreRewardYuan),
+        distributorStoreRewardCents: this.yuanToFen(this.form.distributorStoreRewardYuan),
+        storeStoreRewardCents: this.yuanToFen(this.form.storeStoreRewardYuan),
         businessRules: this.form.businessRules.map(item => ({
           businessType: item.businessType,
           businessName: item.businessName,

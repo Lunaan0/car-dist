@@ -14,6 +14,7 @@ import com.ruoyi.backend.entity.domain.DistUser;
 import com.ruoyi.backend.entity.dto.CommissionBusinessRuleDTO;
 import com.ruoyi.backend.entity.dto.CommissionLevelRateDTO;
 import com.ruoyi.backend.entity.dto.DeliveryRuleConfigDTO;
+import com.ruoyi.backend.enums.AccessoryOrderStatus;
 import com.ruoyi.backend.enums.DistUserLevel;
 import com.ruoyi.backend.mapper.CarInsurancePolicyMapper;
 import com.ruoyi.backend.mapper.DistFinanceLedgerMapper;
@@ -141,7 +142,9 @@ class FinanceCommissionSyncService {
             }
             case "accessory_order_commission" -> {
                 DistAccessoryOrder order = accessoryOrderService.getById(ledger.getSourceId());
-                yield order != null && Integer.valueOf(2).equals(order.getOrderStatus())
+                yield order != null && order.getPaidAt() != null && order.getOrderStatus() != null
+                    && !AccessoryOrderStatus.WAIT_PAY.getCode().equals(order.getOrderStatus())
+                    && !AccessoryOrderStatus.CANCELED.getCode().equals(order.getOrderStatus())
                     && order.getPayAmount() != null && order.getPayAmount().compareTo(BigDecimal.ZERO) > 0;
             }
             case "charging_order_commission" -> {
@@ -156,7 +159,8 @@ class FinanceCommissionSyncService {
             }
             case "rescue_order_commission" -> {
                 DistRescueOrder order = rescueOrderService.getById(ledger.getSourceId());
-                yield order != null && "3".equals(order.getOrderStatus());
+                yield order != null && "3".equals(order.getOrderStatus())
+                    && "1".equals(order.getPayStatus());
             }
             case "insurance_policy_commission" -> {
                 CarInsurancePolicy policy = insurancePolicyMapper.selectById(ledger.getSourceId());
@@ -201,7 +205,9 @@ class FinanceCommissionSyncService {
         for (DistAccessoryOrder order : accessoryOrderService.list()) {
             if (order.getUserId() != null && order.getPayAmount() != null
                 && order.getPayAmount().compareTo(BigDecimal.ZERO) > 0
-                && Integer.valueOf(2).equals(order.getOrderStatus())) {
+                && order.getPaidAt() != null && order.getOrderStatus() != null
+                && !AccessoryOrderStatus.WAIT_PAY.getCode().equals(order.getOrderStatus())
+                && !AccessoryOrderStatus.CANCELED.getCode().equals(order.getOrderStatus())) {
                 syncBusinessCommission("accessory", "accessory_order_commission", order.getId(),
                     order.getOrderNo(), order.getUserId(), yuanToCents(order.getPayAmount()),
                     order.getPaidAt() == null ? DateUtils.toLocalDateTime(order.getUpdateTime()) : order.getPaidAt(),
@@ -238,13 +244,14 @@ class FinanceCommissionSyncService {
                 && "3".equals(order.getOrderStatus()) && "1".equals(order.getPayStatus())) {
                 syncBusinessCommission("after_sale", "maintenance_order_commission", order.getId(),
                     order.getOrderNo(), order.getUserId(), yuanToCents(order.getTotalAmount()),
-                    DateUtils.toLocalDateTime(order.getUpdateTime()), rule, commissionUserIndex);
+                    order.getFinishTime() == null ? DateUtils.toLocalDateTime(order.getUpdateTime()) : order.getFinishTime(),
+                    rule, commissionUserIndex);
             }
         }
         for (DistRescueOrder order : rescueOrderService.list()) {
             if (order.getUserId() != null && order.getTotalAmount() != null
                 && order.getTotalAmount().compareTo(BigDecimal.ZERO) > 0
-                && "3".equals(order.getOrderStatus())) {
+                && "3".equals(order.getOrderStatus()) && "1".equals(order.getPayStatus())) {
                 syncBusinessCommission("after_sale", "rescue_order_commission", order.getId(),
                     order.getOrderNo(), order.getUserId(), yuanToCents(order.getTotalAmount()),
                     order.getFinishTime() == null ? DateUtils.toLocalDateTime(order.getCreateTime()) : order.getFinishTime(),

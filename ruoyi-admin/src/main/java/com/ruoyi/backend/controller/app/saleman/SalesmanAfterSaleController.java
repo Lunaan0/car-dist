@@ -4,7 +4,9 @@ import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.ruoyi.backend.entity.dto.SalesmanAfterSaleCaseQueryDTO;
 import com.ruoyi.backend.entity.dto.SalesmanAfterSaleFollowRecordCreateDTO;
 import com.ruoyi.backend.entity.dto.SalesmanAfterSaleReminderQueryDTO;
+import com.ruoyi.backend.entity.dto.SalesmanAfterSaleWorkOrderQueryDTO;
 import com.ruoyi.backend.entity.vo.SalesmanAfterSaleCaseVO;
+import com.ruoyi.backend.entity.vo.SalesmanAfterSaleWorkOrderVO;
 import com.ruoyi.backend.service.SalesmanAfterSaleService;
 import com.ruoyi.common.core.domain.AjaxResult;
 import io.swagger.v3.oas.annotations.Operation;
@@ -28,6 +30,21 @@ import static com.ruoyi.backend.utils.AppSecurityUtils.getRequiredDistUserId;
 public class SalesmanAfterSaleController {
 
     private final SalesmanAfterSaleService salesmanAfterSaleService;
+
+    @Operation(summary = "查询我的售后履约工单", description = "按车主业务员归属查询道路救援和上门维保工单，并统一返回待接单、服务中和已完成状态。")
+    @GetMapping("/work-orders")
+    public AjaxResult listWorkOrders(@Valid SalesmanAfterSaleWorkOrderQueryDTO queryDTO) {
+        IPage<SalesmanAfterSaleWorkOrderVO> result = salesmanAfterSaleService
+            .listWorkOrders(getRequiredDistUserId(), queryDTO);
+        return AjaxResult.success(result);
+    }
+
+    @Operation(summary = "查询售后履约工单详情", description = "仅返回当前业务员归属车主的道路救援或上门维保工单详情。")
+    @GetMapping("/work-orders/{orderType}/{orderId}")
+    public AjaxResult getWorkOrder(@PathVariable String orderType, @PathVariable Long orderId) {
+        return AjaxResult.success(salesmanAfterSaleService
+            .getWorkOrder(getRequiredDistUserId(), orderType, orderId));
+    }
 
     @Operation(summary = "查询我的客户售后案件", description = "仅返回当前业务员推广成交客户的原始售后案件记录，不返回展示文案或履约进度计算结果。")
     @GetMapping("/cases")

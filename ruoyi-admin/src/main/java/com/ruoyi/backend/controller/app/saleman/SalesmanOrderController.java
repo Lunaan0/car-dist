@@ -38,13 +38,13 @@ public class SalesmanOrderController {
         return AjaxResult.success(salesmanOrderService.getCarOrderDetail(getRequiredDistUserId(), orderId));
     }
 
-    @Operation(summary = "查询本人负责的配件订单", description = "仅返回下单时关联到当前业务员的配件订单。")
+    @Operation(summary = "查询本人分佣配件订单", description = "分页返回已经对当前业务员产生实际分佣的配件订单及今日、本月佣金统计。")
     @GetMapping("/accessories")
     public AjaxResult listAccessoryOrders(@Valid SalesmanOrderQueryDTO queryDTO) {
         return AjaxResult.success(salesmanOrderService.listAccessoryOrders(getRequiredDistUserId(), queryDTO));
     }
 
-    @Operation(summary = "查询本人负责的配件订单详情", description = "返回当前业务员负责的配件订单、商品明细和已有实际流程时间，不包含预计送货时间。")
+    @Operation(summary = "查询本人分佣配件订单详情", description = "仅允许查看已经对当前业务员产生实际分佣的配件订单、商品明细和实际流程时间。")
     @GetMapping("/accessories/{orderId}")
     public AjaxResult accessoryOrderDetail(@PathVariable Long orderId) {
         return AjaxResult.success(salesmanOrderService.getAccessoryOrderDetail(getRequiredDistUserId(), orderId));

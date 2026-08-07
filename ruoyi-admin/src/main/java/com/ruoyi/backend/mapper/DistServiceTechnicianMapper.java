@@ -25,7 +25,7 @@ public interface DistServiceTechnicianMapper extends BaseMapper<DistServiceTechn
         + "+ (SELECT COUNT(*) FROM dist_maintenance_order WHERE technician_id = #{technicianId} "
         + "AND del_flag = '0' AND order_status = '3') "
         + "+ (SELECT COUNT(*) FROM dist_accessory_order WHERE technician_id = #{technicianId} "
-        + "AND del_flag = '0' AND order_status = 2) AS service_count, "
+        + "AND del_flag = '0' AND order_status = 3) AS service_count, "
         + "COALESCE((SELECT AVG(review_score) FROM ("
         + "SELECT review_score FROM dist_rescue_order WHERE technician_id = #{technicianId} "
         + "AND del_flag = '0' AND order_status = '3' AND reviewed = '1' "

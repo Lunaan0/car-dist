@@ -12,11 +12,13 @@ import com.ruoyi.backend.service.CarPaymentEnvironmentResolver;
 import com.ruoyi.backend.service.BusinessOutboxService;
 import com.ruoyi.backend.service.ICartService;
 import com.ruoyi.backend.service.IUniversalPaymentService;
+import com.ruoyi.backend.service.IDistFinanceCenterService;
 import com.ruoyi.backend.service.PurchaseFeeFinalizationService;
 import com.ruoyi.backend.service.payment.DisabledPaymentChannel;
 import com.ruoyi.backend.service.payment.PaymentChannel;
 import com.ruoyi.common.exception.ServiceException;
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -56,8 +58,22 @@ public class UniversalPaymentServiceImpl implements IUniversalPaymentService {
     private final ICartService cartService;
     private final CarPaymentEnvironmentResolver environmentResolver;
     private final BusinessOutboxService outboxService;
+    private IDistFinanceCenterService financeCenterService;
     private final PurchaseFeeFinalizationService purchaseFeeFinalizationService;
     private final List<PaymentChannel> channelList;
+
+    private DistFinanceLedgerMapper financeLedgerMapper;
+
+    /** Keep the constructor contract stable for payment-channel extensions and focused unit tests. */
+    @Autowired
+    void setFinanceLedgerMapper(DistFinanceLedgerMapper financeLedgerMapper) {
+        this.financeLedgerMapper = financeLedgerMapper;
+    }
+
+    @Autowired
+    void setFinanceCenterService(IDistFinanceCenterService financeCenterService) {
+        this.financeCenterService = financeCenterService;
+    }
 
     @Override
     @Transactional(rollbackFor = Exception.class)
@@ -202,6 +218,7 @@ public class UniversalPaymentServiceImpl implements IUniversalPaymentService {
         refund.setAmountCents(dto.getAmountCents()); refund.setReason(dto.getReason().trim()); refund.setStatus("PROCESSING");
         if (refundMapper.insert(refund) != 1) throw new ServiceException("创建退款流水失败");
         /* Mock 渠道没有外部资金副作用；先落退款流水，确保后续模拟动作失败时整笔事务一起回滚。 */
+        prepareAfterSaleCommissionRefund(PaymentBizType.fromCode(transaction.getBizType()), transaction.getBizId());
         channel(PaymentMethod.fromCode(transaction.getPaymentMethod())).refund(transaction);
         rollbackPaid(PaymentBizType.fromCode(transaction.getBizType()), transaction.getBizId());
         refund.setStatus("SUCCESS");
@@ -359,6 +376,16 @@ public class UniversalPaymentServiceImpl implements IUniversalPaymentService {
         if (rows != 1) {
             throw new ServiceException("业务订单状态已变化，不能确认支付");
         }
+        // 配件、充电、售后及保险订单支付后立即生成分佣台账，避免业务员端只能等待整点补偿任务。
+        if (type == PaymentBizType.ACCESSORY_ORDER
+            || type == PaymentBizType.CHARGING_ORDER
+            || type == PaymentBizType.MAINTENANCE_ORDER
+            || type == PaymentBizType.RESCUE_ORDER
+            || type == PaymentBizType.INSURANCE_POLICY) {
+            if (financeCenterService != null) {
+                financeCenterService.syncBusinessLedgers();
+            }
+        }
         if (type == PaymentBizType.CAR_DEPOSIT || type == PaymentBizType.CAR_FINAL_PAYMENT) {
             String eventType = type == PaymentBizType.CAR_DEPOSIT
                 ? "CAR_DEPOSIT_PAID" : "CAR_FINAL_PAYMENT_PAID";
@@ -377,10 +404,10 @@ public class UniversalPaymentServiceImpl implements IUniversalPaymentService {
         DistAccessoryOrder order = require(accessoryOrderMapper.selectById(orderId), "配件订单不存在");
         int rows = accessoryOrderMapper.update(null, new LambdaUpdateWrapper<DistAccessoryOrder>()
             .eq(DistAccessoryOrder::getId, orderId)
-            .eq(DistAccessoryOrder::getOrderStatus, 0)
+            .eq(DistAccessoryOrder::getOrderStatus, AccessoryOrderStatus.WAIT_PAY.getCode())
             .and(w -> w.isNull(DistAccessoryOrder::getPaymentExpireTime)
                 .or().gt(DistAccessoryOrder::getPaymentExpireTime, paidTime))
-            .set(DistAccessoryOrder::getOrderStatus, 1)
+            .set(DistAccessoryOrder::getOrderStatus, AccessoryOrderStatus.PAID.getCode())
             .set(DistAccessoryOrder::getPaidAt, paidTime)
             .set(DistAccessoryOrder::getPayType, 0));
         if (rows == 1) {
@@ -409,12 +436,44 @@ public class UniversalPaymentServiceImpl implements IUniversalPaymentService {
                 .set(CarOrder::getOrderStatus, CarOrderStatus.PENDING)
                 .set(CarOrder::getPurchaseStage, "wait_final_payment"));
             case CAR_REPAYMENT -> repaymentMapper.update(null,new LambdaUpdateWrapper<CarOrderRepaymentRecord>().eq(CarOrderRepaymentRecord::getId,id).eq(CarOrderRepaymentRecord::getStatus,"paid").set(CarOrderRepaymentRecord::getStatus,"unpaid").set(CarOrderRepaymentRecord::getPaidTime,null));
-            case ACCESSORY_ORDER -> accessoryOrderMapper.update(null,new LambdaUpdateWrapper<DistAccessoryOrder>().eq(DistAccessoryOrder::getId,id).eq(DistAccessoryOrder::getOrderStatus,1).set(DistAccessoryOrder::getOrderStatus,0).set(DistAccessoryOrder::getPaidAt,null));
+            case ACCESSORY_ORDER -> accessoryOrderMapper.update(null,new LambdaUpdateWrapper<DistAccessoryOrder>().eq(DistAccessoryOrder::getId,id).eq(DistAccessoryOrder::getOrderStatus,AccessoryOrderStatus.PAID.getCode()).set(DistAccessoryOrder::getOrderStatus,AccessoryOrderStatus.WAIT_PAY.getCode()).set(DistAccessoryOrder::getPaidAt,null));
             case CHARGING_ORDER -> chargingOrderMapper.update(null,new LambdaUpdateWrapper<DistChargingOrder>().eq(DistChargingOrder::getId,id).eq(DistChargingOrder::getPayStatus,PayStatus.PAID).set(DistChargingOrder::getPayStatus,PayStatus.UNPAID).set(DistChargingOrder::getPayTime,null));
             case MAINTENANCE_ORDER -> maintenanceOrderMapper.update(null,new LambdaUpdateWrapper<DistMaintenanceOrder>().eq(DistMaintenanceOrder::getId,id).eq(DistMaintenanceOrder::getPayStatus,"1").set(DistMaintenanceOrder::getPayStatus,"0"));
             case RESCUE_ORDER -> rescueOrderMapper.update(null,new LambdaUpdateWrapper<DistRescueOrder>().eq(DistRescueOrder::getId,id).eq(DistRescueOrder::getPayStatus,"1").set(DistRescueOrder::getPayStatus,"0").set(DistRescueOrder::getPaidTime,null));
             case INSURANCE_POLICY -> insurancePolicyMapper.update(null,new LambdaUpdateWrapper<CarInsurancePolicy>().eq(CarInsurancePolicy::getId,id).eq(CarInsurancePolicy::getPayStatus,"1").set(CarInsurancePolicy::getPayStatus,"0").set(CarInsurancePolicy::getPaidTime,null));
         }; if(rows!=1) throw new ServiceException("业务订单状态已变化，不能退款");
+    }
+
+    /**
+     * Reverse open after-sale commission ledgers before invoking the refund channel. The conditional update
+     * competes with settlement assignment on the same ledger status, so a refund and a payout cannot both win.
+     */
+    private void prepareAfterSaleCommissionRefund(PaymentBizType type, Long orderId) {
+        String sourceType = afterSaleCommissionSourceType(type);
+        if (sourceType == null) {
+            return;
+        }
+        financeLedgerMapper.update(null, new LambdaUpdateWrapper<DistFinanceLedger>()
+            .eq(DistFinanceLedger::getSourceType, sourceType)
+            .eq(DistFinanceLedger::getSourceId, orderId)
+            .in(DistFinanceLedger::getLedgerStatus, "pending", "available")
+            .set(DistFinanceLedger::getLedgerStatus, "reversed"));
+        long lockedLedgerCount = financeLedgerMapper.selectCount(new LambdaQueryWrapper<DistFinanceLedger>()
+            .eq(DistFinanceLedger::getSourceType, sourceType)
+            .eq(DistFinanceLedger::getSourceId, orderId)
+            .in(DistFinanceLedger::getLedgerStatus,
+                "settling", "settled", "withdrawing", "withdrawn"));
+        if (lockedLedgerCount > 0) {
+            throw new ServiceException("该售后订单佣金已进入结算或提现流程，请先完成财务冲正后再退款");
+        }
+    }
+
+    private String afterSaleCommissionSourceType(PaymentBizType type) {
+        return switch (type) {
+            case MAINTENANCE_ORDER -> "maintenance_order_commission";
+            case RESCUE_ORDER -> "rescue_order_commission";
+            default -> null;
+        };
     }
 
     /**

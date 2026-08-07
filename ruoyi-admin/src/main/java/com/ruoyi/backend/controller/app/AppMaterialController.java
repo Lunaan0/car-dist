@@ -38,6 +38,8 @@ public class AppMaterialController {
         @RequestParam(required = false) String topicName,
         @Parameter(description = "适用车型", example = "XRS7")
         @RequestParam(required = false) String applicableModel,
+        @Parameter(description = "特质标签，按单个标签精确筛选", example = "大空间")
+        @RequestParam(required = false) String featureTag,
         @Parameter(description = "关键词，支持标题和亮点模糊检索", example = "补贴")
         @RequestParam(required = false) String keyword) {
         // 历史地址保留用于平滑升级，但身份、可见性和返回字段必须与业务员正式入口完全一致。
@@ -48,6 +50,9 @@ public class AppMaterialController {
         queryDTO.setCategoryName(categoryName);
         queryDTO.setTopicName(topicName);
         queryDTO.setApplicableModel(applicableModel);
+        // 业务员端与门店端的展览素材页都已经按 featureTag 发起筛选请求，
+        // 统一入口需要继续接住这个原始查询参数，避免前端界面已有筛选项但后端实际未生效。
+        queryDTO.setFeatureTag(featureTag);
         queryDTO.setKeyword(keyword);
         return AjaxResult.success(salesmanMaterialService.listForAppViewer(getRequiredDistUserId(), queryDTO));
     }

@@ -15,6 +15,7 @@ public class DistStoreManageVo {
     private String location;
     private String contractStatus;
     private String contractNo;
+    private String contractUrl;
     private LocalDateTime signedTime;
     private String status;
     private String remark;

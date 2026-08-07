@@ -5,9 +5,11 @@ import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
+import com.ruoyi.backend.entity.domain.DistReferralRecord;
 import com.ruoyi.backend.entity.domain.DistStore;
 import com.ruoyi.backend.entity.domain.DistCompany;
 import com.ruoyi.backend.entity.domain.DistUser;
+import com.ruoyi.backend.entity.dto.DistCompanySaveDTO;
 import com.ruoyi.backend.entity.dto.DistUserChangeLogQueryDTO;
 import com.ruoyi.backend.entity.dto.DistUserEmployeeUpdateDTO;
 import com.ruoyi.backend.entity.dto.DistUserManageQueryDTO;
@@ -28,8 +30,11 @@ import com.ruoyi.backend.mapper.DistStoreMapper;
 import com.ruoyi.backend.mapper.DistCompanyMapper;
 import com.ruoyi.backend.mapper.DistUserChangeLogMapper;
 import com.ruoyi.backend.mapper.DistUserMapper;
+import com.ruoyi.backend.service.BusinessOutboxService;
 import com.ruoyi.backend.service.DistAccessScopeService;
 import com.ruoyi.backend.service.DistOrganizationTreeService;
+import com.ruoyi.backend.service.DistReferralRecordService;
+import com.ruoyi.backend.service.IDistCompanyService;
 import com.ruoyi.backend.service.IDistUserService;
 import com.ruoyi.backend.utils.EnumUtils;
 import com.ruoyi.backend.utils.DistUserDisplayUtils;
@@ -42,6 +47,7 @@ import org.springframework.beans.BeanUtils;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
@@ -69,6 +75,9 @@ public class DistUserServiceImpl extends ServiceImpl<DistUserMapper, DistUser> i
     private final DistUserChangeLogMapper distUserChangeLogMapper;
     private final DistUserChangeLogService distUserChangeLogService;
     private final DistAccessScopeService distAccessScopeService;
+    private final IDistCompanyService distCompanyService;
+    private final DistReferralRecordService distReferralRecordService;
+    private final BusinessOutboxService businessOutboxService;
 
     /**
      * 将运行时权限范围和组织树节点筛选组合起来，确保管理列表不会越权看到其他组织成员。
@@ -179,9 +188,24 @@ public class DistUserServiceImpl extends ServiceImpl<DistUserMapper, DistUser> i
     }
 
     @Override
+    public List<DistUserOptionVO> getStoreReferrerOptions() {
+        return listManagedUsers(true).stream()
+            .filter(user -> user.getRoleType() == DistUserRoleType.SALESMAN
+                || user.getRoleType() == DistUserRoleType.STORE)
+            .filter(user -> !Boolean.TRUE.equals(user.getStatus()))
+            .filter(user -> "active".equalsIgnoreCase(user.getJobStatus()))
+            .filter(user -> user.getRoleType() != DistUserRoleType.STORE
+                || isEffectiveStoreAccount(user))
+            .sorted(buildUserComparator())
+            .map(this::toOption)
+            .collect(Collectors.toList());
+    }
+
+    @Override
     @Transactional(rollbackFor = Exception.class)
     public void addDistUser(DistUserManageSaveDTO dto) {
         distAccessScopeService.assertDirectChildCreation(dto.getParentId());
+        createStoreForNewStoreAccount(dto);
         DistUser distUser = new DistUser();
         applySaveDto(distUser, dto);
         applyAppPassword(distUser, dto.getPassword());
@@ -194,6 +218,7 @@ public class DistUserServiceImpl extends ServiceImpl<DistUserMapper, DistUser> i
             throw new ServiceException("新增账号失败");
         }
         refreshOrganizationRelations();
+        initializeStoreReferralAndContract(distUser, dto.getStoreReferrerUserId());
         distUserChangeLogService.record(distUser.getId(), "CREATE", "新增账号", null, distUser,
             "新增组织账号：" + buildOptionLabel(distUser), dto.getRemark());
     }
@@ -335,6 +360,11 @@ public class DistUserServiceImpl extends ServiceImpl<DistUserMapper, DistUser> i
         distUser.setUpdateBy(SecurityUtils.getUsername());
         if (!updateById(distUser)) {
             throw new ServiceException("更新账号状态失败");
+        }
+        if (Boolean.TRUE.equals(before.getStatus()) && !Boolean.TRUE.equals(distUser.getStatus())
+            && distUser.getRoleType() == DistUserRoleType.STORE && distUser.getStoreId() != null) {
+            DistStore store = distStoreMapper.selectById(distUser.getStoreId());
+            initializeStoreReferralAndContract(distUser, store == null ? null : store.getReferrerUserId());
         }
         distUserChangeLogService.record(distUser.getId(), "STATUS_UPDATE", "冻结启用账号", before, distUser,
             "账号状态切换为" + (Boolean.TRUE.equals(dto.getStatus()) ? "停用" : "启用") + "，在岗状态为" + dto.getJobStatus(), dto.getRemark());
@@ -540,6 +570,159 @@ public class DistUserServiceImpl extends ServiceImpl<DistUserMapper, DistUser> i
             wrapper.in(DistUser::getId, visibleIds);
         }
         return list(wrapper);
+    }
+
+    /**
+     * 新增门店账号允许直接录入门店基础资料。门店档案和门店公司主体必须在账号校验前一起创建，
+     * 后续 normalizeCompanyBinding 才能按当前项目的签章主体规则校验并绑定 companyId。
+     */
+    private void createStoreForNewStoreAccount(DistUserManageSaveDTO dto) {
+        if (!DistUserRoleType.STORE.getCode().equals(dto.getRoleType()) || dto.getStoreId() != null) {
+            return;
+        }
+        String storeName = normalizeText(dto.getStoreName());
+        String storeLocation = normalizeText(dto.getStoreLocation());
+        if (storeName == null) {
+            throw new ServiceException("新增门店账号时门店名称不能为空");
+        }
+        if (storeLocation == null) {
+            throw new ServiceException("新增门店账号时门店地址不能为空");
+        }
+        Long duplicateCount = distStoreMapper.selectCount(new LambdaQueryWrapper<DistStore>()
+            .eq(DistStore::getStoreName, storeName));
+        if (duplicateCount != null && duplicateCount > 0) {
+            throw new ServiceException("门店名称已存在");
+        }
+        DistUser parent = dto.getParentId() == null ? null : getById(dto.getParentId());
+        if (parent == null || parent.getCompanyId() == null) {
+            throw new ServiceException("请先为门店上级账号绑定区县公司主体");
+        }
+        validateStoreReferrer(dto.getStoreReferrerUserId());
+
+        String provinceName = normalizeText(dto.getProvinceName()) != null
+            ? normalizeText(dto.getProvinceName()) : parent.getProvinceName();
+        String cityName = normalizeText(dto.getCityName()) != null
+            ? normalizeText(dto.getCityName()) : parent.getCityName();
+        String districtName = normalizeText(dto.getDistrictName()) != null
+            ? normalizeText(dto.getDistrictName()) : parent.getDistrictName();
+        DistStore store = new DistStore();
+        store.setStoreName(storeName);
+        store.setLocation(storeLocation);
+        String contractUrl = normalizeText(dto.getStoreContractUrl());
+        store.setContractUrl(contractUrl);
+        store.setProvinceName(provinceName);
+        store.setCityName(cityName);
+        store.setDistrictName(districtName);
+        store.setReferrerUserId(dto.getStoreReferrerUserId());
+        store.setDistrictControlStatus("pending");
+        store.setContractStatus(contractUrl == null ? "unsigned" : "pending");
+        store.setStatus("0");
+        store.setCreateBy(SecurityUtils.getUsername());
+        store.setCreateTime(LocalDateTime.now());
+        if (distStoreMapper.insert(store) != 1) {
+            throw new ServiceException("创建门店档案失败");
+        }
+
+        DistCompanySaveDTO company = new DistCompanySaveDTO();
+        company.setParentId(parent.getCompanyId());
+        company.setCompanyType("store");
+        company.setCompanyName(storeName);
+        company.setShortName(storeName);
+        company.setRegisteredAddress(storeLocation);
+        company.setProvinceName(provinceName);
+        company.setCityName(cityName);
+        company.setDistrictName(districtName);
+        company.setLegalPersonName(normalizeText(dto.getRealName()));
+        company.setLegalPersonIdCardNo(normalizeText(dto.getIdCardNo()));
+        company.setLegalPersonPhone(normalizeText(dto.getPhone()));
+        company.setStoreId(store.getId());
+        company.setStatus("0");
+        company.setRemark("新增门店账号时自动创建，电子签约前可在公司主体管理中补充证照和签章配置");
+        Long companyId = distCompanyService.saveCompany(company);
+        dto.setStoreId(store.getId());
+        dto.setCompanyId(companyId);
+    }
+
+    /**
+     * 门店账号和档案绑定后创建一次荐店事实，并在账号启用时写入准备合作合同的幂等事件。
+     * 推荐事实不复用扫码推广链，避免门店合作奖励影响普通车主转介绍层级。
+     */
+    private void initializeStoreReferralAndContract(DistUser storeAccount, Long referrerUserId) {
+        if (storeAccount.getRoleType() != DistUserRoleType.STORE || storeAccount.getStoreId() == null) {
+            return;
+        }
+        DistStore store = distStoreMapper.selectById(storeAccount.getStoreId());
+        if (store == null) {
+            throw new ServiceException("门店档案不存在");
+        }
+        store.setUserId(storeAccount.getId());
+        store.setReferrerUserId(referrerUserId);
+        if (referrerUserId != null && store.getReferralRecordId() == null) {
+            DistUser referrer = validateStoreReferrer(referrerUserId);
+            DistReferralRecord record = new DistReferralRecord();
+            record.setBusinessNo("STORE-REFERRAL:" + store.getId());
+            record.setReferrerId(referrerUserId);
+            record.setPromotionCode(referrer.getPromotionCode());
+            record.setBindUserId(storeAccount.getId());
+            record.setBindTime(LocalDateTime.now());
+            record.setReferralType("store");
+            record.setRefereeUserId(storeAccount.getId());
+            record.setRefereeStoreId(store.getId());
+            record.setRefereeName(storeAccount.getRealName());
+            record.setRefereePhone(storeAccount.getPhone());
+            record.setStoreName(store.getStoreName());
+            record.setStoreSigned(0);
+            record.setBonusPaid(0);
+            record.setStatus("pending");
+            record.setSettleStatus("pending");
+            record.setRuleSnapshot("{\"version\":\"store_referral_v1\",\"referrerRole\":\""
+                + referrer.getRoleType().getCode() + "\"}");
+            record.setCreateBy(SecurityUtils.getUsername());
+            if (!distReferralRecordService.save(record)) {
+                throw new ServiceException("创建推荐新店记录失败");
+            }
+            store.setReferralRecordId(record.getId());
+        }
+        store.setUpdateBy(SecurityUtils.getUsername());
+        store.setUpdateTime(LocalDateTime.now());
+        if (distStoreMapper.updateById(store) != 1) {
+            throw new ServiceException("绑定门店账号失败");
+        }
+        if (!Boolean.TRUE.equals(storeAccount.getStatus())) {
+            businessOutboxService.append("DIST_STORE", store.getId(), "STORE_ACCOUNT_ENABLED",
+                "STORE-ACCOUNT-ENABLED:" + store.getId(),
+                Map.of("storeId", store.getId(), "userId", storeAccount.getId()));
+        }
+    }
+
+    private DistUser validateStoreReferrer(Long referrerUserId) {
+        if (referrerUserId == null) {
+            return null;
+        }
+        // 候选接口按管理范围过滤，保存时再次校验，避免调用方绕过页面直接提交越权账号 ID。
+        distAccessScopeService.assertUserAccessible(referrerUserId, true);
+        DistUser referrer = getById(referrerUserId);
+        if (referrer == null || Boolean.TRUE.equals(referrer.getStatus())
+            || !"active".equalsIgnoreCase(referrer.getJobStatus())) {
+            throw new ServiceException("推荐人不存在或当前不可用");
+        }
+        if (referrer.getRoleType() != DistUserRoleType.SALESMAN
+            && referrer.getRoleType() != DistUserRoleType.STORE) {
+            throw new ServiceException("推荐新店的人只能是业务员或已生效门店");
+        }
+        if (referrer.getRoleType() == DistUserRoleType.STORE && !isEffectiveStoreAccount(referrer)) {
+            throw new ServiceException("推荐新店的门店必须已签署合作合同并生效");
+        }
+        return referrer;
+    }
+
+    private boolean isEffectiveStoreAccount(DistUser user) {
+        if (user.getStoreId() == null) {
+            return false;
+        }
+        DistStore store = distStoreMapper.selectById(user.getStoreId());
+        return store != null && "signed".equalsIgnoreCase(store.getContractStatus())
+            && "0".equals(store.getStatus());
     }
 
     /**

@@ -45,17 +45,17 @@ public class DeliveryRuleConfigDTO {
     @Min(value = 0, message = "推荐门店奖励不能小于0")
     private Long referralStoreRewardCents;
 
-    /** 当前交付规则页面未维护该扩展奖励字段，缺省时由使用方按兼容默认值处理。 */
+    /** 营销主管管理奖；旧客户端未提交时由配置服务补入兼容默认值。 */
     @Min(value = 0, message = "营销主管管理奖不能小于0")
     @Max(value = 1000000000L, message = "营销主管管理奖单笔不能超过1000万元")
     private Long managerRewardCents;
 
-    /** 当前交付规则页面未维护该扩展奖励字段，缺省时由使用方按兼容默认值处理。 */
-    @Min(value = 0, message = "分销商推荐门店奖励不能小于0")
-    @Max(value = 1000000000L, message = "分销商推荐门店奖励单笔不能超过1000万元")
+    /** 业务员推荐新门店并完成合作合同后的奖励；旧客户端缺省时使用默认金额。 */
+    @Min(value = 0, message = "业务员推荐门店奖励不能小于0")
+    @Max(value = 1000000000L, message = "业务员推荐门店奖励单笔不能超过1000万元")
     private Long distributorStoreRewardCents;
 
-    /** 当前交付规则页面未维护该扩展奖励字段，缺省时由使用方按兼容默认值处理。 */
+    /** 已生效门店推荐新门店并完成合作合同后的奖励；旧客户端缺省时使用默认金额。 */
     @Min(value = 0, message = "门店推荐门店奖励不能小于0")
     @Max(value = 1000000000L, message = "门店推荐门店奖励单笔不能超过1000万元")
     private Long storeStoreRewardCents;

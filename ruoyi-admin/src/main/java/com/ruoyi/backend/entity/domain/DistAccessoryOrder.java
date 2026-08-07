@@ -92,4 +92,7 @@ public class DistAccessoryOrder extends BaseEntity {
      */
     @TableLogic(value = "0", delval = "2")
     private String delFlag;
+
+    /** 后台订单中心隐藏标志：0显示，1隐藏；不影响用户端订单和分佣。 */
+    private String adminDeleted;
 }

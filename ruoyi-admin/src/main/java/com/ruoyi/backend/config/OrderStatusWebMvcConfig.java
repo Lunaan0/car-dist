@@ -1,6 +1,7 @@
 package com.ruoyi.backend.config;
 
 import com.ruoyi.backend.enums.CarOrderStatus;
+import com.ruoyi.backend.enums.AccessoryOrderStatus;
 import com.ruoyi.backend.enums.OrderStatus;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.convert.converter.Converter;
@@ -11,9 +12,9 @@ import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
 /**
  * App 查询参数中的订单状态使用数据库原始编码，而不是 Java 枚举名称。
  *
- * <p>例如 {@code accessoryOrderStatus=1} 会绑定为
- * {@link OrderStatus#CHARGING}。这样 DTO 可以复用枚举，同时保持既有
- * GET 接口的参数契约不变。</p>
+ * <p>例如 {@code accessoryOrderStatus=2} 会绑定为
+ * {@link AccessoryOrderStatus#SHIPPED}。不同订单类型使用各自的状态枚举，
+ * 避免配件订单复用旧通用枚举后将“已发货”误解为“已完成”。</p>
  */
 @Configuration
 public class OrderStatusWebMvcConfig implements WebMvcConfigurer {
@@ -21,7 +22,25 @@ public class OrderStatusWebMvcConfig implements WebMvcConfigurer {
     @Override
     public void addFormatters(FormatterRegistry registry) {
         registry.addConverter(new OrderStatusConverter());
+        registry.addConverter(new AccessoryOrderStatusConverter());
         registry.addConverter(new CarOrderStatusConverter());
+    }
+
+    /** 将配件订单的数值状态码转换为专用枚举，保证筛选语义与订单详情一致。 */
+    private static final class AccessoryOrderStatusConverter implements Converter<String, AccessoryOrderStatus> {
+
+        @Override
+        public AccessoryOrderStatus convert(@NonNull String source) {
+            try {
+                AccessoryOrderStatus status = AccessoryOrderStatus.fromCode(Integer.valueOf(source.trim()));
+                if (status != null) {
+                    return status;
+                }
+            } catch (NumberFormatException ignored) {
+                // 继续兼容内部调用传递的枚举名称。
+            }
+            return AccessoryOrderStatus.valueOf(source.trim().toUpperCase());
+        }
     }
 
     private static final class OrderStatusConverter implements Converter<String, OrderStatus> {

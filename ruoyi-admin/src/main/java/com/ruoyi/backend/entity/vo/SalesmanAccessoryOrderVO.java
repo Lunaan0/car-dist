@@ -21,6 +21,8 @@ public class SalesmanAccessoryOrderVO {
     private BigDecimal totalAmount;
     private BigDecimal discountAmount;
     private BigDecimal payAmount;
+    /** 当前业务员从该订单实际取得的未冲正佣金合计，单位：分。 */
+    private Long commissionAmountCents;
     private String receiverName;
     private String receiverPhone;
     private String receiverAddress;

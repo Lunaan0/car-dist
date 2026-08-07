@@ -256,7 +256,7 @@
             <el-col :span="12"><el-form-item class="member-dialog-form__item" label="角色类型" prop="roleType"><el-select v-model="form.roleType" @change="handleRoleTypeChange"><el-option v-for="item in roleTypeOptions" :key="item.value" :label="item.label" :value="item.value" /></el-select></el-form-item></el-col>
             <el-col :span="12"><el-form-item class="member-dialog-form__item" label="组织层级" prop="level"><el-select v-model="form.level" @change="handleLevelChange"><el-option v-for="item in levelOptions" :key="item.value" :label="item.label" :value="item.value" /></el-select></el-form-item></el-col>
             <el-col :span="12"><el-form-item class="member-dialog-form__item" label="上级账号" prop="parentId"><el-select v-model="form.parentId" clearable placeholder="请选择上级账号"><el-option v-for="item in parentOptions" :key="item.id" :label="item.label" :value="item.id" /></el-select></el-form-item></el-col>
-            <el-col :span="12"><el-form-item class="member-dialog-form__item" label="代表主体" prop="companyId"><el-select v-model="form.companyId" clearable filterable placeholder="请选择代表主体"><el-option v-for="item in companyOptionsForForm" :key="item.id" :label="item.label" :value="item.id" /></el-select></el-form-item></el-col>
+            <el-col v-if="!(form.roleType === 'store' && !form.id)" :span="12"><el-form-item class="member-dialog-form__item" label="代表主体" prop="companyId"><el-select v-model="form.companyId" clearable filterable placeholder="请选择代表主体"><el-option v-for="item in companyOptionsForForm" :key="item.id" :label="item.label" :value="item.id" /></el-select></el-form-item></el-col>
             <el-col :span="12">
               <el-form-item class="member-dialog-form__item" label="账号状态" prop="status">
                 <el-radio-group v-model="form.status" size="small" class="account-status-control">
@@ -265,6 +265,18 @@
                 </el-radio-group>
               </el-form-item>
             </el-col>
+            <el-col v-if="form.roleType === 'salesman' || (form.roleType === 'store' && form.id)" :span="12"><el-form-item class="member-dialog-form__item" label="所属门店" prop="storeId"><el-select v-model="form.storeId" filterable placeholder="请选择门店"><el-option v-for="item in storeOptions" :key="item.id" :label="item.storeName" :value="item.id" /></el-select></el-form-item></el-col>
+            <template v-if="form.roleType === 'store' && !form.id">
+              <el-col :span="12"><el-form-item class="member-dialog-form__item" label="门店名称" prop="storeName"><el-input v-model="form.storeName" maxlength="100" /></el-form-item></el-col>
+              <el-col :span="12"><el-form-item class="member-dialog-form__item" label="门店地址" prop="storeLocation"><el-input v-model="form.storeLocation" maxlength="255" /></el-form-item></el-col>
+              <el-col :span="24">
+                <el-form-item label="签约证明">
+                  <file-upload v-model="form.storeContractUrl" :limit="1" :file-size="10" :file-type="['pdf', 'doc', 'docx', 'jpg', 'jpeg', 'png']" />
+                  <div class="form-tip">非必填。未上传时合同状态为“未上传”，上传后进入“待审核”，也可稍后在分销门店管理中补传。</div>
+                </el-form-item>
+              </el-col>
+              <el-col :span="24"><el-form-item label="推荐人"><el-select v-model="form.storeReferrerUserId" filterable clearable placeholder="可选择业务员或已签约生效门店"><el-option v-for="item in storeReferrerOptions" :key="item.id" :label="item.label" :value="item.id" /></el-select><div class="form-tip">业务员荐店默认奖励 10000 元，门店荐店默认奖励 30000 元；新门店签署合作合同后生效并释放奖励。</div></el-form-item></el-col>
+            </template>
             <el-col :span="24"><el-form-item label="备注"><el-input v-model="form.remark" type="textarea" :rows="3" /></el-form-item></el-col>
           </el-row>
         </el-form>
@@ -293,6 +305,7 @@ import {
   getDistUserArchive,
   getDistUserDashboard,
   getDistUserParentOptions,
+  getDistUserStoreReferrerOptions,
   getDistUserTree,
   listDistUser,
   listDistUserChangeLog,
@@ -330,6 +343,7 @@ export default {
       parentOptions: [],
       storeOptions: [],
       companyOptions: [],
+      storeReferrerOptions: [],
       memberDialogOpen: false,
       memberDialogTitle: '',
       passwordDialogOpen: false,
@@ -469,7 +483,10 @@ export default {
         ],
         roleType: [{ required: true, message: '请选择角色类型', trigger: 'change' }],
         level: [{ required: true, message: '请选择组织层级', trigger: 'change' }],
-        companyId: [{ required: true, message: '请选择账号代表的公司主体', trigger: 'change' }],
+        companyId: [{ validator: (rule, value, callback) => this.form.roleType === 'store' && !this.form.id ? callback() : value ? callback() : callback(new Error('请选择账号代表的公司主体')), trigger: 'change' }],
+        storeId: [{ validator: (rule, value, callback) => (this.form.roleType === 'salesman' || (this.form.roleType === 'store' && this.form.id)) && !value ? callback(new Error('请选择所属门店')) : callback(), trigger: 'change' }],
+        storeName: [{ validator: (rule, value, callback) => this.form.roleType === 'store' && !this.form.id && !value ? callback(new Error('请输入门店名称')) : callback(), trigger: 'blur' }],
+        storeLocation: [{ validator: (rule, value, callback) => this.form.roleType === 'store' && !this.form.id && !value ? callback(new Error('请输入门店地址')) : callback(), trigger: 'blur' }],
         jobStatus: [{ required: true, message: '请选择在岗状态', trigger: 'change' }],
         parentId: [
           {
@@ -601,6 +618,9 @@ export default {
   },
   created() {
     this.bootstrap()
+    if (this.$route.query.action === 'add-store') {
+      this.$nextTick(() => this.handleAdd('store'))
+    }
   },
   methods: {
     bootstrap() {
@@ -627,6 +647,10 @@ export default {
         level: 1,
         parentId: undefined,
         storeId: undefined,
+        storeName: undefined,
+        storeLocation: undefined,
+        storeContractUrl: undefined,
+        storeReferrerUserId: undefined,
         companyId: undefined,
         status: false,
         jobStatus: 'active',
@@ -677,6 +701,11 @@ export default {
     loadStoreOptions() {
       listDistStoreAll().then(response => {
         this.storeOptions = response.data || []
+      })
+    },
+    loadStoreReferrerOptions() {
+      getDistUserStoreReferrerOptions().then(response => {
+        this.storeReferrerOptions = response.data || []
       })
     },
     loadCompanyOptions() {
@@ -768,11 +797,16 @@ export default {
       }
       this.getChangeLogList()
     },
-    handleAdd() {
+    handleAdd(roleType) {
       this.form = this.getEmptyForm()
+      if (roleType === 'store') {
+        this.form.roleType = 'store'
+        this.handleRoleTypeChange('store')
+      }
       this.memberDialogTitle = '新增组织账号'
       this.memberDialogOpen = true
       this.loadParentOptions(this.form.level, this.form.id)
+      this.loadStoreReferrerOptions()
       this.$nextTick(() => {
         this.resetForm('memberForm')
       })
@@ -899,6 +933,16 @@ export default {
         this.form.level = option.level
         this.handleLevelChange(option.level)
       }
+      if (value !== 'store') {
+        this.form.storeName = undefined
+        this.form.storeLocation = undefined
+        this.form.storeContractUrl = undefined
+        this.form.storeReferrerUserId = undefined
+      } else if (!this.form.id) {
+        this.form.storeId = undefined
+        this.form.companyId = undefined
+        this.loadStoreReferrerOptions()
+      }
     },
     handleLevelChange(level) {
       const option = this.levelOptions.find(item => item.value === level)
@@ -940,11 +984,15 @@ export default {
         if (!valid) {
           return
         }
-        if ((this.form.level === 1 || this.form.level === 2) && !this.form.storeId) {
-          this.$modal.msgError('业务员和门店账号必须绑定所属门店')
+        if (this.form.roleType === 'salesman' && !this.form.storeId) {
+          this.$modal.msgError('业务员账号必须绑定所属门店')
           return
         }
-        if (!this.form.companyId) {
+        if (this.form.roleType === 'store' && this.form.id && !this.form.storeId) {
+          this.$modal.msgError('门店账号必须绑定所属门店')
+          return
+        }
+        if (!(this.form.roleType === 'store' && !this.form.id) && !this.form.companyId) {
           this.$modal.msgError('请先选择账号代表的分公司主体')
           return
         }
@@ -987,6 +1035,8 @@ export default {
     afterMutation() {
       this.loadDashboard()
       this.loadTree()
+      this.loadStoreOptions()
+      this.loadCompanyOptions()
       this.getMemberList()
       this.getChangeLogList()
     },

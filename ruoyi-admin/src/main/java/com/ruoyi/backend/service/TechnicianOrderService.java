@@ -14,8 +14,8 @@ import com.ruoyi.backend.entity.dto.TechnicianOrderCompleteDTO;
 import com.ruoyi.backend.entity.dto.TechnicianOrderQueryDTO;
 import com.ruoyi.backend.entity.vo.ServiceTechnicianCandidateVO;
 import com.ruoyi.backend.entity.vo.TechnicianOrderVO;
+import com.ruoyi.backend.enums.AccessoryOrderStatus;
 import com.ruoyi.backend.enums.MaintenanceOrderStatus;
-import com.ruoyi.backend.enums.OrderStatus;
 import com.ruoyi.backend.enums.RescueOrderStatus;
 import com.ruoyi.backend.mapper.DistAccessoryOrderMapper;
 import com.ruoyi.backend.mapper.DistMaintenanceOrderMapper;
@@ -127,8 +127,8 @@ public class TechnicianOrderService {
                 .eq(DistAccessoryOrder::getId, orderId)
                 .eq(DistAccessoryOrder::getDelFlag, "0")
                 .eq(DistAccessoryOrder::getTechnicianId, technician.getId())
-                .eq(DistAccessoryOrder::getOrderStatus, OrderStatus.CHARGING.getCode())
-                .set(DistAccessoryOrder::getOrderStatus, OrderStatus.COMPLETED.getCode())
+                .eq(DistAccessoryOrder::getOrderStatus, AccessoryOrderStatus.SHIPPED.getCode())
+                .set(DistAccessoryOrder::getOrderStatus, AccessoryOrderStatus.COMPLETED.getCode())
                 .set(DistAccessoryOrder::getCompletedAt, LocalDateTime.now())
                 .set(DistAccessoryOrder::getCompletionImages, evidence.images())
                 .set(DistAccessoryOrder::getCompletionRemark, evidence.remark())) != 1) {
@@ -164,7 +164,7 @@ public class TechnicianOrderService {
             .forEach(order -> appendIfQualified(records, technician, TechnicianOrderEligibilityService.ORDER_MAINTENANCE, order.getId(), () -> maintenanceVo(order)));
         // 配件配送和到店安装没有指定技能门槛；已审核且空闲的技师均可承接。
         accessoryOrderMapper.selectList(new LambdaQueryWrapper<DistAccessoryOrder>()
-                .eq(DistAccessoryOrder::getDelFlag, "0").eq(DistAccessoryOrder::getOrderStatus, OrderStatus.CHARGING.getCode())
+                .eq(DistAccessoryOrder::getDelFlag, "0").eq(DistAccessoryOrder::getOrderStatus, AccessoryOrderStatus.PAID.getCode())
                 .isNull(DistAccessoryOrder::getTechnicianId)
                 .isNotNull(DistAccessoryOrder::getUserId).ne(DistAccessoryOrder::getUserId, userId)
                 .orderByAsc(DistAccessoryOrder::getPaidAt))
@@ -199,9 +199,12 @@ public class TechnicianOrderService {
         } else {
             rows = accessoryOrderMapper.update(null, new LambdaUpdateWrapper<DistAccessoryOrder>()
                 .eq(DistAccessoryOrder::getId, orderId).eq(DistAccessoryOrder::getDelFlag, "0")
-                .eq(DistAccessoryOrder::getOrderStatus, OrderStatus.CHARGING.getCode()).isNull(DistAccessoryOrder::getTechnicianId)
+                .eq(DistAccessoryOrder::getOrderStatus, AccessoryOrderStatus.PAID.getCode()).isNull(DistAccessoryOrder::getTechnicianId)
                 .isNotNull(DistAccessoryOrder::getUserId).ne(DistAccessoryOrder::getUserId, userId)
-                .set(DistAccessoryOrder::getTechnicianId, technician.getId()));
+                // 技师领取配送单即表示已出库配送，必须同步进入 App 可见的“已发货”状态。
+                .set(DistAccessoryOrder::getTechnicianId, technician.getId())
+                .set(DistAccessoryOrder::getOrderStatus, AccessoryOrderStatus.SHIPPED.getCode())
+                .set(DistAccessoryOrder::getShippedAt, LocalDateTime.now()));
         }
         if (rows != 1) {
             throw new ServiceException("订单不可承接、已被其他技师承接或状态已变化，请刷新后重试");
@@ -218,7 +221,7 @@ public class TechnicianOrderService {
                 .eq(DistMaintenanceOrder::getTechnicianId, technician.getId()).eq(DistMaintenanceOrder::getOrderStatus, MaintenanceOrderStatus.COMPLETED.getCode()))
             .forEach(order -> records.add(maintenanceVo(order)));
         accessoryOrderMapper.selectList(new LambdaQueryWrapper<DistAccessoryOrder>().eq(DistAccessoryOrder::getDelFlag, "0")
-                .eq(DistAccessoryOrder::getTechnicianId, technician.getId()).eq(DistAccessoryOrder::getOrderStatus, OrderStatus.COMPLETED.getCode()))
+                .eq(DistAccessoryOrder::getTechnicianId, technician.getId()).eq(DistAccessoryOrder::getOrderStatus, AccessoryOrderStatus.COMPLETED.getCode()))
             .forEach(order -> records.add(accessoryVo(order)));
         records.sort(Comparator.comparing(TechnicianOrderVO::getCompletedAt, Comparator.nullsLast(Comparator.reverseOrder())));
         return page(records, query);
@@ -242,7 +245,7 @@ public class TechnicianOrderService {
             .forEach(order -> records.add(maintenanceVo(order)));
         accessoryOrderMapper.selectList(new LambdaQueryWrapper<DistAccessoryOrder>().eq(DistAccessoryOrder::getDelFlag, "0")
                 .eq(DistAccessoryOrder::getTechnicianId, technician.getId())
-                .eq(DistAccessoryOrder::getOrderStatus, OrderStatus.CHARGING.getCode()))
+                .in(DistAccessoryOrder::getOrderStatus, AccessoryOrderStatus.PAID.getCode(), AccessoryOrderStatus.SHIPPED.getCode()))
             .forEach(order -> records.add(accessoryVo(order)));
         records.sort(Comparator.comparing(TechnicianOrderVO::getCreateTime, Comparator.nullsLast(Comparator.naturalOrder())));
         return page(records, query);

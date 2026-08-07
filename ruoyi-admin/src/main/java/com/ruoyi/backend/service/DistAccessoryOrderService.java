@@ -3,6 +3,7 @@ package com.ruoyi.backend.service;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
 import com.ruoyi.backend.entity.domain.DistAccessoryOrder;
+import com.ruoyi.backend.enums.AccessoryOrderStatus;
 import com.ruoyi.backend.mapper.DistAccessoryOrderMapper;
 import org.springframework.stereotype.Service;
 
@@ -17,35 +18,19 @@ import org.springframework.stereotype.Service;
 @Service
 public class DistAccessoryOrderService extends ServiceImpl<DistAccessoryOrderMapper, DistAccessoryOrder> {
 
-    private static final int STATUS_COMPLETED = 2;
-    private static final int STATUS_CANCELLED = 3;
-
     public long countPendingByUserId(Long userId) {
         return count(new LambdaQueryWrapper<DistAccessoryOrder>()
             .eq(DistAccessoryOrder::getUserId, userId)
-            .notIn(DistAccessoryOrder::getOrderStatus, STATUS_COMPLETED, STATUS_CANCELLED));
+            .notIn(DistAccessoryOrder::getOrderStatus,
+                AccessoryOrderStatus.COMPLETED.getCode(), AccessoryOrderStatus.CANCELED.getCode()));
     }
 
     public boolean isCancelledStatus(Integer status) {
-        return status != null && status == STATUS_CANCELLED;
+        return AccessoryOrderStatus.CANCELED.getCode().equals(status);
     }
 
     public String resolveStatusText(Integer status) {
-        if (status == null) {
-            return "待处理";
-        }
-        if (status == 0) {
-            return "待付款";
-        }
-        if (status == 1) {
-            return "处理中";
-        }
-        if (status == STATUS_COMPLETED) {
-            return "已完成";
-        }
-        if (status == STATUS_CANCELLED) {
-            return "已取消";
-        }
-        return "处理中";
+        AccessoryOrderStatus resolved = AccessoryOrderStatus.fromCode(status);
+        return resolved == null ? "处理中" : resolved.getMessage();
     }
 }

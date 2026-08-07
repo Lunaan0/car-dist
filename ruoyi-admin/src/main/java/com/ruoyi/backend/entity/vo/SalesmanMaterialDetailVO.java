@@ -18,7 +18,6 @@ public class SalesmanMaterialDetailVO extends SalesmanMaterialListVO {
     private String contentText;
     private Integer posterWidth;
     private Integer posterHeight;
-    private Integer videoDuration;
     private Long fileSize;
     private String shareTitle;
     private String shareDesc;

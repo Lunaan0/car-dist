@@ -116,13 +116,6 @@
             @click="handleAdvanceServiceStatus(scope.row)"
             >推进状态</el-button
           ><el-button
-            v-if="canCompleteAccessoryFulfillment(scope.row)"
-            type="text"
-            size="mini"
-            v-hasPermi="['dist:service-order:edit']"
-            @click="handleCompleteAccessoryFulfillment(scope.row)"
-            >完成履约</el-button
-          ><el-button
             type="text"
             size="mini"
             v-hasPermi="['dist:service-order:remove']"
@@ -331,6 +324,12 @@
             ><el-descriptions-item label="服务技师ID">{{
               detail.technicianId || "-"
             }}</el-descriptions-item
+            ><el-descriptions-item label="服务技师姓名">{{
+              detail.technicianName || "-"
+            }}</el-descriptions-item
+            ><el-descriptions-item label="服务技师电话">{{
+              detail.technicianPhone || "-"
+            }}</el-descriptions-item
             ><el-descriptions-item label="预计时长">{{
               detail.estimatedDuration == null
                 ? "-"
@@ -339,7 +338,7 @@
             ><el-descriptions-item label="服务费用"
               >¥{{ money(detail.serviceFee) }}</el-descriptions-item
             ><el-descriptions-item :span="2" label="所需技能">{{
-              detail.requiredSkillCodes || "-"
+              skillText(detail.requiredSkillCodes)
             }}</el-descriptions-item></el-descriptions
           ></template
         >
@@ -396,7 +395,7 @@
 import {
   advanceMaintenanceOrderStatus,
   advanceRescueOrderStatus,
-  completeAccessoryFulfillment,
+  advanceAccessoryOrderStatus,
   deleteServiceOrder,
   getServiceOrder,
   listServiceOrders,
@@ -411,6 +410,21 @@ const TYPES = [
   ["charging", "充电订单"],
   ["rescue", "救援订单"],
 ];
+const SKILL_LABELS = {
+  RESCUE_JUMP_START: "道路救援-搭电",
+  RESCUE_TIRE_CHANGE: "道路救援-换备胎",
+  RESCUE_TIRE_REPAIR: "道路救援-补胎",
+  RESCUE_FUEL_DELIVERY: "道路救援-送燃油",
+  RESCUE_BASIC_DIAGNOSIS: "道路救援-简单故障排查",
+  RESCUE_TOWING: "道路救援-拖车与困境救援",
+  RESCUE_ACCIDENT_SCENE: "道路救援-事故现场处置",
+  MAINTENANCE_BASIC: "上门维保-常规保养",
+  MAINTENANCE_TIRE: "上门维保-轮胎服务",
+  MAINTENANCE_BATTERY: "上门维保-电气服务",
+  MAINTENANCE_DIAGNOSIS: "上门维保-诊断检修",
+  SPECIAL_NEW_ENERGY_HIGH_VOLTAGE: "专项能力-新能源高压与充电系统",
+  SPECIAL_TOW_EQUIPMENT: "专项能力-拖车车辆及装备操作",
+};
 export default {
   name: "DistServiceOrder",
   data() {
@@ -486,14 +500,14 @@ export default {
     },
     canAdvanceServiceStatus(row) {
       const status = String(row.orderStatus);
+      if (row.orderType === "accessory") {
+        return ["1", "2"].includes(status);
+      }
       return (
         ["maintenance", "rescue"].includes(row.orderType) &&
         Boolean(row.technicianId) &&
         ["0", "1", "2"].includes(status)
       );
-    },
-    canCompleteAccessoryFulfillment(row) {
-      return row.orderType === "accessory" && String(row.orderStatus) === "1";
     },
     openDispatch(row) {
       this.dispatchRow = row;
@@ -524,6 +538,8 @@ export default {
     handleAdvanceServiceStatus(row) {
       const advanceRequest = row.orderType === "rescue"
         ? advanceRescueOrderStatus
+        : row.orderType === "accessory"
+        ? advanceAccessoryOrderStatus
         : advanceMaintenanceOrderStatus;
       this.$modal
         .confirm(
@@ -532,16 +548,6 @@ export default {
         .then(() => advanceRequest(row.id))
         .then(() => {
           this.$modal.msgSuccess("订单状态已推进");
-          this.getList();
-        })
-        .catch(() => {});
-    },
-    handleCompleteAccessoryFulfillment(row) {
-      this.$modal
-        .confirm(`确认订单“${row.orderNo}”已完成配送或安装吗？`)
-        .then(() => completeAccessoryFulfillment(row.id))
-        .then(() => {
-          this.$modal.msgSuccess("履约已完成");
           this.getList();
         })
         .catch(() => {});
@@ -563,6 +569,17 @@ export default {
     money(v) {
       return Number(v || 0).toFixed(2);
     },
+    skillText(skillCodes) {
+      if (!skillCodes) return "-";
+      return String(skillCodes)
+        .split(",")
+        .map((code) => {
+          const normalized = code.trim();
+          return SKILL_LABELS[normalized] || normalized;
+        })
+        .filter(Boolean)
+        .join("、");
+    },
     payText(row = {}) {
       const value = String(row.payStatus || "");
       if (value === "1" || value === "PAID") return "已支付";
@@ -572,7 +589,7 @@ export default {
       if (row.orderType === "accessory") {
         return String(row.orderStatus) === "0"
           ? "待支付"
-          : String(row.orderStatus) === "3"
+          : String(row.orderStatus) === "4"
           ? "未支付"
           : "已支付";
       }
@@ -596,7 +613,7 @@ export default {
     },
     statusText(type, v) {
       const map = {
-        accessory: { 0: "待付款", 1: "处理中", 2: "已完成", 3: "已取消" },
+        accessory: { 0: "待付款", 1: "已付款", 2: "已发货", 3: "已完成", 4: "已取消" },
         charging: {
           0: "待支付",
           1: "充电中",
@@ -627,12 +644,16 @@ export default {
     statusType(type, v) {
       const status = String(v);
       const cancelled =
-        type === "accessory" || type === "charging"
+        type === "accessory"
+          ? status === "4"
+          : type === "charging"
           ? ["3", "CANCELED"].includes(status)
           : status === "4";
       if (cancelled) return "info";
       const completed =
-        type === "accessory" || type === "charging"
+        type === "accessory"
+          ? status === "3"
+          : type === "charging"
           ? ["2", "COMPLETED"].includes(status)
           : status === "3";
       return completed ? "success" : "warning";
