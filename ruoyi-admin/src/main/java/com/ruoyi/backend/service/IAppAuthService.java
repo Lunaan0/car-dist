@@ -22,6 +22,7 @@ public interface IAppAuthService {
     List<AppRegistrationStoreVO> listSalesmanRegistrationStores();
     void sendRegisterSmsCode(String phoneNumber);
     void sendUpdatePhoneSmsCode(String phoneNumber);
+    void sendSensitiveOperationSmsCode(String phoneNumber);
     void verifySensitiveOperationSmsCode(String phoneNumber, String smsCode);
     String resolvePhoneByAccessToken(String accessToken);
 

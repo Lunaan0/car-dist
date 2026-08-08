@@ -16,6 +16,7 @@ public class FinanceAuditDTO {
     @NotBlank(message = "审核操作不能为空")
     private String action;
 
+    @Size(max = 500, message = "审核备注不能超过500个字符")
     private String remark;
 
     @Size(max = 64, message = "付款凭证号不能超过64个字符")

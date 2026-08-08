@@ -42,6 +42,18 @@ public class DistUserBankCardServiceImpl extends ServiceImpl<DistUserBankCardMap
     }
 
     @Override
+    public void sendBindingSmsCode(Long userId) {
+        DistUser user = distUserService.getById(userId);
+        if (user == null) {
+            throw new ServiceException("用户不存在");
+        }
+        if (StringUtils.isEmpty(user.getPhone())) {
+            throw new ServiceException("当前账号未绑定手机号，不能发送绑卡验证码");
+        }
+        appAuthService.sendSensitiveOperationSmsCode(user.getPhone());
+    }
+
+    @Override
     @Transactional(rollbackFor = Exception.class)
     public AppUserBankCardVO bindCurrentBankCard(Long userId, AppUserBankCardBindDTO dto) {
         DistUser user = distUserService.getById(userId);

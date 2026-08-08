@@ -11,6 +11,10 @@ import java.util.List;
 /** 业务员营业数据的跨订单类型查询。 */
 public interface SalesmanBusinessDataMapper {
 
+    Long sumCommissionableOrderAmount(@Param("salesmanId") Long salesmanId,
+                                      @Param("startTime") LocalDateTime startTime,
+                                      @Param("endTimeExclusive") LocalDateTime endTimeExclusive);
+
     List<SalesmanBusinessDataVO.BusinessTypeStatisticsVO> selectStatistics(@Param("salesmanId") Long salesmanId,
                                                                              @Param("startTime") LocalDateTime startTime,
                                                                              @Param("endTimeExclusive") LocalDateTime endTimeExclusive);

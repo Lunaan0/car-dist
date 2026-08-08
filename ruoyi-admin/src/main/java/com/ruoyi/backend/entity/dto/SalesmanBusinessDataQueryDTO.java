@@ -16,11 +16,11 @@ import java.time.temporal.ChronoUnit;
 public class SalesmanBusinessDataQueryDTO {
 
     @DateTimeFormat(iso = DateTimeFormat.ISO.DATE)
-    @Schema(description = "统计开始日期，包含当天；与结束日期都不传时默认当天", example = "2026-07-01")
+    @Schema(description = "统计开始日期，包含当天；汇总接口与结束日期都不传时默认当天，明细接口都不传时默认最近一年", example = "2026-07-01")
     private LocalDate startDate;
 
     @DateTimeFormat(iso = DateTimeFormat.ISO.DATE)
-    @Schema(description = "统计结束日期，包含当天；与开始日期都不传时默认当天", example = "2026-07-31")
+    @Schema(description = "统计结束日期，包含当天；汇总接口与开始日期都不传时默认当天，明细接口都不传时默认今天", example = "2026-07-31")
     private LocalDate endDate;
 
     @Min(value = 1, message = "页码必须大于等于 1")

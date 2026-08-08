@@ -18,6 +18,9 @@ import lombok.NoArgsConstructor;
 @Schema(description = "App 个人档案资料")
 public class AppUserProfileVO {
 
+    @Schema(description = "用户ID")
+    private Long id;
+
     @Schema(description = "用户昵称")
     private String username;
 
@@ -26,6 +29,9 @@ public class AppUserProfileVO {
 
     @Schema(description = "用户角色类型编码：owner/salesman/store/district_agent/city_agent/province_agent")
     private String roleType;
+
+    @Schema(description = "是否为门店正式员工")
+    private Boolean storeEmployee;
 
     @Schema(description = "专属推广码")
     private String promotionCode;

@@ -156,4 +156,12 @@ public class DistContractSignRecord extends BaseEntity {
     private String companyTenantId;
     private String sealId;
 
+    /** 双企业合同甲乙双方快照；旧合同继续使用 companyId/companyTenantId/sealId。 */
+    private Long partyACompanyId;
+    private Long partyBCompanyId;
+    private String partyACompanyTenantId;
+    private String partyASealId;
+    private String partyBCompanyTenantId;
+    private String partyBSealId;
+
 }

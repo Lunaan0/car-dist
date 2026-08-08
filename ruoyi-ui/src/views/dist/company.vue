@@ -32,6 +32,8 @@
             <el-table-column label="版本" width="150"><template slot-scope="scope"><el-input v-model="scope.row.templateVersion" size="small" /></template></el-table-column>
             <el-table-column label="企业参与方 ID" min-width="210"><template slot-scope="scope"><el-input v-model="scope.row.organizationRecipientId" size="small" placeholder="企业 RecipientId" /></template></el-table-column>
             <el-table-column label="个人参与方 ID" min-width="210"><template slot-scope="scope"><el-input v-model="scope.row.personRecipientId" size="small" placeholder="个人 RecipientId" /></template></el-table-column>
+            <el-table-column label="乙方企业参与方 ID" min-width="220"><template slot-scope="scope"><el-input v-model="scope.row.counterpartyOrganizationRecipientId" size="small" placeholder="仅省/市/区县经营协议必填" /></template></el-table-column>
+            <el-table-column label="适用公司类型" width="150"><template slot-scope="scope"><el-select v-model="scope.row.applicableCompanyType" clearable size="small" placeholder="通用"><el-option label="省级分公司" value="province" /><el-option label="市级分公司" value="city" /><el-option label="区县分公司" value="district" /></el-select></template></el-table-column>
             <el-table-column label="状态" width="100"><template slot-scope="scope"><el-switch v-model="scope.row.enabled" active-value="1" inactive-value="0" /></template></el-table-column>
             <el-table-column label="操作" width="90"><template slot-scope="scope"><el-button type="text" size="mini" @click="saveTemplate(scope.row)">保存</el-button></template></el-table-column>
           </el-table>

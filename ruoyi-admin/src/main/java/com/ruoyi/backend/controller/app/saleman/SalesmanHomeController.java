@@ -5,7 +5,6 @@ import com.ruoyi.backend.entity.dto.SalesmanBusinessDataQueryDTO;
 import com.ruoyi.backend.entity.dto.SalesmanCommissionIncomeQueryDTO;
 import com.ruoyi.backend.entity.vo.SalesmanCommissionIncomeSummaryVO;
 import com.ruoyi.backend.entity.dto.AppUserBankCardBindDTO;
-import com.ruoyi.backend.entity.dto.SalesmanWithdrawalCreateDTO;
 import com.ruoyi.backend.service.SalesmanBusinessDataService;
 import com.ruoyi.backend.service.IDistUserBankCardService;
 import com.ruoyi.backend.service.AppWorkbenchService;
@@ -64,7 +63,7 @@ public class SalesmanHomeController {
         return AjaxResult.success(salesmanBusinessDataService.getBusinessData(getRequiredDistUserId(), queryDTO));
     }
 
-    @Operation(summary = "查询业务员营业订单明细", description = "返回本人已落账业务的原始金额、冻结佣金和结算比例快照，按台账发生时间倒序分页。")
+    @Operation(summary = "查询业务员营业订单明细", description = "返回本人已落账业务的原始金额、冻结佣金和结算比例快照，按台账发生时间倒序分页；未传日期时默认查询最近一年。")
     @GetMapping("/business-data/details")
     public AjaxResult listBusinessDetails(@Valid SalesmanBusinessDataQueryDTO queryDTO) {
         return AjaxResult.success(salesmanBusinessDataService.listBusinessDetails(getRequiredDistUserId(), queryDTO));
@@ -97,16 +96,32 @@ public class SalesmanHomeController {
         return AjaxResult.success(distUserBankCardService.bindCurrentBankCard(getRequiredDistUserId(), dto));
     }
 
+    @Operation(summary = "发送提现银行卡绑定验证码", description = "向当前业务员账号已绑定的手机号发送敏感操作验证码；手机号由服务端读取，不接受客户端指定。")
+    @PostMapping("/withdrawal/bank-card/sms-code")
+    public AjaxResult sendWithdrawalBankCardSmsCode() {
+        distUserBankCardService.sendBindingSmsCode(getRequiredDistUserId());
+        return AjaxResult.success();
+    }
+
     @Operation(summary = "查询业务员提现页面", description = "查询当前业务员本人已结算且尚未提现的佣金合计、提现门槛、绑定银行卡和在途提现状态。")
     @GetMapping("/withdrawal/overview")
     public AjaxResult getWithdrawalOverview() {
         return AjaxResult.success(salesmanWithdrawalService.getOverview(getRequiredDistUserId()));
     }
 
-    @Operation(summary = "提交业务员提现申请", description = "将当前业务员本人全部已结算且未提现的原始台账提交为一笔提现申请，不接受前端传入申请人或台账ID。")
+    @Operation(summary = "提交业务员全部提现申请", description = "按当前登录业务员的实时可提现台账汇总金额并创建申请，不接收客户端传入的金额、申请人或台账ID。")
     @PostMapping("/withdrawal")
-    public AjaxResult createWithdrawal(@Valid @RequestBody SalesmanWithdrawalCreateDTO dto) {
-        return AjaxResult.success(salesmanWithdrawalService.createWithdrawal(getRequiredDistUserId(), dto));
+    public AjaxResult createWithdrawal() {
+        return AjaxResult.success(salesmanWithdrawalService.createWithdrawal(getRequiredDistUserId()));
+    }
+
+    @Operation(summary = "分页查询业务员提现记录", description = "仅查询当前业务员本人的提现申请，返回原始金额、审核状态、到账时间、付款渠道和付款凭证；可按原始审核状态筛选。")
+    @GetMapping("/withdrawals")
+    public AjaxResult listWithdrawals(@RequestParam(defaultValue = "1") Integer pageNum,
+                                      @RequestParam(defaultValue = "20") Integer pageSize,
+                                      @RequestParam(required = false) String auditStatus) {
+        return AjaxResult.success(salesmanWithdrawalService.listWithdrawals(
+            getRequiredDistUserId(), pageNum, pageSize, auditStatus));
     }
 
     @Operation(summary = "分页查询业务员通知", description = "按当前业务员身份分页返回消息派发日志原始标题、内容、场景、时间和已读状态，可筛选全部或未读。")

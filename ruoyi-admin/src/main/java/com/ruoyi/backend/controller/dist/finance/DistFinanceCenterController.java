@@ -6,6 +6,7 @@ import com.ruoyi.backend.entity.dto.FinanceLedgerReverseDTO;
 import com.ruoyi.backend.entity.dto.FinanceAuditDTO;
 import com.ruoyi.backend.entity.dto.FinanceSettlementCreateDTO;
 import com.ruoyi.backend.entity.dto.FinanceWithdrawalCreateDTO;
+import com.ruoyi.backend.entity.dto.FinanceWithdrawalQueryDTO;
 import com.ruoyi.backend.entity.dto.FinanceLedgerAdjustmentDTO;
 import com.ruoyi.backend.entity.vo.FinanceOverviewVO;
 import com.ruoyi.backend.entity.vo.FinanceReconciliationVO;
@@ -97,9 +98,8 @@ public class DistFinanceCenterController {
 
     @PreAuthorize("@ss.hasPermi('dist:finance:withdrawal:list')")
     @GetMapping("/withdrawal/list")
-    public Result<IPage<FinanceWithdrawalVO>> listWithdrawal(@RequestParam(required = false) Integer pageNum,
-                                                                 @RequestParam(required = false) Integer pageSize) {
-        return Result.success(financeCenterService.listWithdrawal(pageNum, pageSize));
+    public Result<IPage<FinanceWithdrawalVO>> listWithdrawal(FinanceWithdrawalQueryDTO query) {
+        return Result.success(financeCenterService.listWithdrawal(query));
     }
 
     @Log(title = "财务提现申请", businessType = BusinessType.INSERT)

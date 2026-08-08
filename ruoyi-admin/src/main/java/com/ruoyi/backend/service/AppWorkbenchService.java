@@ -11,6 +11,7 @@ import com.ruoyi.backend.entity.vo.AppWorkbenchVO;
 import com.ruoyi.backend.enums.CarOrderStatus;
 import com.ruoyi.backend.enums.SalesLeadStatus;
 import com.ruoyi.backend.mapper.DistSalesLeadMapper;
+import com.ruoyi.backend.mapper.SalesmanBusinessDataMapper;
 import com.ruoyi.backend.mapper.SalesmanAfterSaleMapper;
 import com.ruoyi.backend.service.CarOrderInfoService;
 import com.ruoyi.backend.service.ICarOrderService;
@@ -57,6 +58,7 @@ public class AppWorkbenchService {
     private final IDistUserReminderSettingService distUserReminderSettingService;
     private final DistSalesLeadMapper salesLeadMapper;
     private final SalesmanAfterSaleMapper salesmanAfterSaleMapper;
+    private final SalesmanBusinessDataMapper salesmanBusinessDataMapper;
 
     /**
      * 聚合多个订单域和推荐域数据，组装出工作台首页需要的概览、提醒、快捷入口和动态流。
@@ -125,36 +127,17 @@ public class AppWorkbenchService {
     }
 
     /**
-     * 统计当前业务员在当天实际成交的购车订单金额。
+     * 汇总当前业务员关联客户在当天产生的可分佣订单金额。
      *
-     * <p>业绩按 {@code orderPaidTime} 而不是 {@code createTime} 归属。订单可能在前几日创建，
-     * 到当天才完成付款；若按创建时间统计，今天完成付款的订单会被遗漏，工作台会错误显示为 0。
-     * 已取消订单不计入业绩，即使其历史上曾产生付款时间。</p>
-     *
-     * <p>配件、维保和救援订单目前只保存下单客户 ID，没有业务员或门店归属字段，不能按当前
-     * 业务员 ID 查询，否则会把业务员自己的消费误算为销售业绩。</p>
+     * <p>受益人和分佣资格必须以财务台账为准，不能仅凭订单的推荐人或当前车主归属推断。
+     * 台账同时保存结算时的订单金额快照，能够覆盖新车、配件、充电、维修和救援订单，
+     * 并避免归属调整或规则变更后首页统计口径发生漂移。</p>
      */
     private Long calculateTodayPerformanceCents(Long distUserId, LocalDateTime dayStart,
                                                 LocalDateTime nextDayStart) {
-        long totalCents = 0L;
-
-        // 购车订单金额本身就是分，直接累加即可；orderPaidTime 非空保证不把待支付订单提前计入。
-        List<CarOrder> todayCarOrders = carOrderService.list(salesmanCarOrderScope(distUserId)
-            .ne(CarOrder::getOrderStatus, CarOrderStatus.CANCELED)
-            .isNotNull(CarOrder::getOrderPaidTime)
-            .ge(CarOrder::getOrderPaidTime, dayStart)
-            .lt(CarOrder::getOrderPaidTime, nextDayStart));
-        for (CarOrder order : safeList(todayCarOrders)) {
-            LocalDateTime paidTime = order.getOrderPaidTime();
-            // 保护内存数据和测试替身不绕过查询条件，避免把未付款或跨日订单计入今日业绩。
-            if (paidTime == null || paidTime.isBefore(dayStart) || !paidTime.isBefore(nextDayStart)
-                || CarOrderStatus.CANCELED.equals(order.getOrderStatus())) {
-                continue;
-            }
-            totalCents += order.getTotalAmount() != null ? order.getTotalAmount() : 0L;
-        }
-
-        return totalCents;
+        Long totalCents = salesmanBusinessDataMapper.sumCommissionableOrderAmount(
+            distUserId, dayStart, nextDayStart);
+        return totalCents == null ? 0L : totalCents;
     }
 
     /**

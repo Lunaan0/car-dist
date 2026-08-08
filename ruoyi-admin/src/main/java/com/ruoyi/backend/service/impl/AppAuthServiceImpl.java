@@ -36,7 +36,6 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.List;
-import java.util.Random;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 import java.util.regex.Pattern;
@@ -46,8 +45,6 @@ import java.util.regex.Pattern;
 @RequiredArgsConstructor
 public class AppAuthServiceImpl implements IAppAuthService {
 
-    private static final String CODE_PREFIX = "LC";
-    private static final int PROMOTION_CODE_LENGTH = 6;
     private static final int PASSWORD_MIN_LENGTH = 6;
     private static final int PASSWORD_MAX_LENGTH = 20;
     private static final String SCENE_REGISTER = "app_register";
@@ -440,6 +437,12 @@ public class AppAuthServiceImpl implements IAppAuthService {
     }
 
     @Override
+    public void sendSensitiveOperationSmsCode(String phoneNumber) {
+        // 现有短信供应商只配置了注册和敏感操作两套场景，绑卡复用敏感操作场景，正式环境无需新增模板。
+        sendSmsCode(SCENE_UPDATE_PHONE, phoneNumber);
+    }
+
+    @Override
     public void verifySensitiveOperationSmsCode(String phoneNumber, String smsCode) {
         verifySmsCode(SCENE_UPDATE_PHONE, phoneNumber, smsCode);
     }
@@ -624,27 +627,7 @@ public class AppAuthServiceImpl implements IAppAuthService {
      * 生成推广码，并在数据库中再次检查是否重复，确保返回前仍然唯一。
      */
     public String generatePromotionCode() {
-        String code;
-        int retryCount = 0;
-        do {
-            code = CODE_PREFIX + generateRandomCode();
-            retryCount++;
-            if (retryCount > 10) {
-                throw new ServiceException("生成推广码失败，请重试");
-            }
-        } while (distUserService.countByPromotionCode(code));
-        return code;
-    }
-
-    private String generateRandomCode() {
-        String chars = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
-        StringBuilder sb = new StringBuilder();
-        Random random = new Random();
-        for (int i = 0; i < PROMOTION_CODE_LENGTH; i++) {
-            int index = random.nextInt(chars.length());
-            sb.append(chars.charAt(index));
-        }
-        return sb.toString();
+        return distUserService.generatePromotionCode();
     }
 
     private void ensureSmsEnabled() {

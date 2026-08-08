@@ -36,9 +36,11 @@ public final class AppIdentityProfileSupport {
         boolean identityBound = isIdentityBound(user.getRealName(), user.getIdCardNo());
         String maskedName = identityBound ? maskName(user.getRealName()) : UNBOUND_MASKED_NAME;
         return AppUserProfileVO.builder()
+            .id(user.getId())
             .username(user.getUsername())
             .avatar(user.getAvatar())
             .roleType(user.getRoleType() != null ? user.getRoleType().getCode() : null)
+            .storeEmployee(user.getIsStoreEmployee())
             .promotionCode(user.getPromotionCode())
             .level(user.getLevel() != null ? user.getLevel().getCode() : null)
             .registeredAt(formatRegisteredAt(user.getCreateTime()))

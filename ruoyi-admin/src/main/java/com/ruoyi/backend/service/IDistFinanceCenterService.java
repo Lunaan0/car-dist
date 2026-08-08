@@ -7,6 +7,7 @@ import com.ruoyi.backend.entity.dto.FinanceLedgerReverseDTO;
 import com.ruoyi.backend.entity.dto.FinanceAuditDTO;
 import com.ruoyi.backend.entity.dto.FinanceSettlementCreateDTO;
 import com.ruoyi.backend.entity.dto.FinanceWithdrawalCreateDTO;
+import com.ruoyi.backend.entity.dto.FinanceWithdrawalQueryDTO;
 import com.ruoyi.backend.entity.dto.FinanceLedgerAdjustmentDTO;
 import com.ruoyi.backend.entity.vo.FinanceOverviewVO;
 import com.ruoyi.backend.entity.vo.FinanceReconciliationVO;
@@ -37,7 +38,7 @@ public interface IDistFinanceCenterService {
     IPage<FinanceLedgerVO> listLedger(FinanceLedgerQueryDTO query);
     void reverseLedger(Long id, FinanceLedgerReverseDTO dto);
     IPage<FinanceSettlementVO> listSettlement(Integer pageNum, Integer pageSize);
-    IPage<FinanceWithdrawalVO> listWithdrawal(Integer pageNum, Integer pageSize);
+    IPage<FinanceWithdrawalVO> listWithdrawal(FinanceWithdrawalQueryDTO query);
     Long createSettlement(FinanceSettlementCreateDTO dto);
     void auditSettlement(Long id, FinanceAuditDTO dto);
     Long createWithdrawal(FinanceWithdrawalCreateDTO dto);

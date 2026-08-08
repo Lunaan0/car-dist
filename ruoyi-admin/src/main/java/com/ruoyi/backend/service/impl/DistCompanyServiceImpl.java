@@ -43,7 +43,8 @@ public class DistCompanyServiceImpl extends ServiceImpl<DistCompanyMapper, DistC
 
     private static final List<String> COMPANY_TYPES = List.of("group", "province", "city", "district", "store");
     private static final List<String> REQUIRED_TENCENT_TEMPLATE_KEYS = List.of(
-        "car_purchase", "store_cooperation", "marketing_manager", "area_authorization", "region_operation");
+        "car_purchase", "store_cooperation", "marketing_manager", "area_authorization",
+        "province_operation", "city_operation", "district_operation");
     private static final Map<String, String> PARENT_TYPES = Map.of(
         "province", "group",
         "city", "province",
@@ -408,7 +409,8 @@ public class DistCompanyServiceImpl extends ServiceImpl<DistCompanyMapper, DistC
             if (!StringUtils.hasText(template.getTemplateCode())
                 || !StringUtils.hasText(template.getTemplateVersion())
                 || !StringUtils.hasText(template.getOrganizationRecipientId())
-                || !StringUtils.hasText(template.getPersonRecipientId())) {
+                || !(StringUtils.hasText(template.getPersonRecipientId())
+                    || StringUtils.hasText(template.getCounterpartyOrganizationRecipientId()))) {
                 throw new ServiceException("合同模板 ID、版本或企业/个人参与方 ID 配置不完整："
                     + template.getTemplateName());
             }

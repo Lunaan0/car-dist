@@ -8,12 +8,30 @@ import com.ruoyi.backend.entity.domain.DistReferralRecord;
 import com.ruoyi.backend.entity.domain.DistStore;
 import com.ruoyi.backend.entity.domain.DistUser;
 import com.ruoyi.backend.entity.domain.DistUserRole;
+import com.ruoyi.backend.entity.domain.DistAgentSlaRule;
+import com.ruoyi.backend.entity.domain.CarFinanceCase;
+import com.ruoyi.backend.entity.domain.CarInsurancePolicy;
+import com.ruoyi.backend.entity.domain.CarOrderLicense;
+import com.ruoyi.backend.entity.domain.DistAccessoryOrder;
+import com.ruoyi.backend.entity.domain.DistChargingOrder;
+import com.ruoyi.backend.entity.domain.DistMaintenanceOrder;
+import com.ruoyi.backend.entity.domain.DistRescueOrder;
+import com.ruoyi.backend.entity.domain.DistBusinessAttributionSnapshot;
 import com.ruoyi.backend.enums.CarOrderStatus;
 import com.ruoyi.backend.mapper.CarOrderInfoMapper;
 import com.ruoyi.backend.mapper.CarOrderRepaymentRecordMapper;
 import com.ruoyi.backend.mapper.DistOrderMapper;
 import com.ruoyi.backend.mapper.DistReferralRecordMapper;
 import com.ruoyi.backend.mapper.DistUserRoleMapper;
+import com.ruoyi.backend.mapper.DistAgentSlaRuleMapper;
+import com.ruoyi.backend.mapper.CarFinanceCaseMapper;
+import com.ruoyi.backend.mapper.CarInsurancePolicyMapper;
+import com.ruoyi.backend.mapper.CarOrderLicenseMapper;
+import com.ruoyi.backend.mapper.DistAccessoryOrderMapper;
+import com.ruoyi.backend.mapper.DistChargingOrderMapper;
+import com.ruoyi.backend.mapper.DistMaintenanceOrderMapper;
+import com.ruoyi.backend.mapper.DistRescueOrderMapper;
+import com.ruoyi.backend.mapper.DistBusinessAttributionSnapshotMapper;
 import com.ruoyi.common.utils.DateUtils;
 import com.ruoyi.common.utils.StringUtils;
 import lombok.RequiredArgsConstructor;
@@ -51,7 +69,7 @@ class OpsWarningScanner {
 
     private static final String SEVERITY_HIGH = "high";
     private static final String SEVERITY_MEDIUM = "medium";
-    private static final int STAGNANT_ORDER_DAYS = 7;
+    private static final int DEFAULT_STAGNANT_ORDER_MINUTES = 48 * 60;
     private static final int LEAD_FOLLOW_UP_DAYS = 3;
     private static final DateTimeFormatter DATE_TIME_FORMATTER = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
     private static final DateTimeFormatter DATE_FORMATTER = DateTimeFormatter.ofPattern("yyyy-MM-dd");
@@ -62,6 +80,15 @@ class OpsWarningScanner {
     private final DistReferralRecordMapper distReferralRecordMapper;
     private final DistUserRoleMapper distUserRoleMapper;
     private final OpsEntityLookup entityLookup;
+    private final DistAgentSlaRuleMapper slaRuleMapper;
+    private final CarFinanceCaseMapper financeCaseMapper;
+    private final CarInsurancePolicyMapper insurancePolicyMapper;
+    private final CarOrderLicenseMapper licenseMapper;
+    private final DistAccessoryOrderMapper accessoryOrderMapper;
+    private final DistChargingOrderMapper chargingOrderMapper;
+    private final DistMaintenanceOrderMapper maintenanceOrderMapper;
+    private final DistRescueOrderMapper rescueOrderMapper;
+    private final DistBusinessAttributionSnapshotMapper attributionMapper;
 
     /** 按固定顺序执行全部规则，使相同预警编码冲突时的覆盖行为保持稳定。 */
     Map<String, OpsWarningCandidate> scan(LocalDateTime now) {
@@ -72,11 +99,13 @@ class OpsWarningScanner {
         collectMaintenanceDue(candidates);
         collectExpiredBenefits(candidates, now);
         collectLeadFollowUpOverdue(candidates, now);
+        collectAgentBusinessSla(candidates, now);
         return candidates;
     }
 
     private void collectStagnantOrders(Map<String, OpsWarningCandidate> candidates, LocalDateTime now) {
-        Date threshold = DateUtils.toDate(now.minusDays(STAGNANT_ORDER_DAYS));
+        int thresholdMinutes = resolveThresholdMinutes("new_car", "stagnant", DEFAULT_STAGNANT_ORDER_MINUTES);
+        Date threshold = DateUtils.toDate(now.minusMinutes(thresholdMinutes));
         List<CarOrder> orders = carOrderMapper.selectList(new LambdaQueryWrapper<CarOrder>()
             .select(CarOrder::getId, CarOrder::getOrderNo, CarOrder::getUserId, CarOrder::getCustomerUserId,
                 CarOrder::getStoreId, CarOrder::getOrderStatus, CarOrder::getCreateTime)
@@ -93,7 +122,7 @@ class OpsWarningScanner {
             DistUser customer = customerMap.get(entityLookup.resolveCustomerUserId(order));
             DistStore store = storeMap.get(order.getStoreId());
             int overdueDays = daysBetween(toLocalDateTime(order.getCreateTime()).toLocalDate(), now.toLocalDate())
-                - STAGNANT_ORDER_DAYS;
+                - Math.max(1, thresholdMinutes / 1440);
             String warningCode = buildWarningCode(WARNING_STAGNANT_ORDER, "car_order", order.getId());
             candidates.put(warningCode, new OpsWarningCandidate()
                 .setWarningCode(warningCode)
@@ -105,12 +134,116 @@ class OpsWarningScanner {
                 .setBusinessNo(order.getOrderNo())
                 .setRelatedOrderId(order.getId())
                 .applySubjectStoreContext(order.getUserId(), user, order.getStoreId(), store)
-                .setWarningTitle("订单滞留超过" + STAGNANT_ORDER_DAYS + "天")
+                .setWarningTitle("订单滞留超过" + thresholdMinutes + "分钟")
                 .setWarningContent("订单" + safeValue(order.getOrderNo()) + "当前仍未完结，客户="
                     + resolveDisplayName(customer) + "，负责人=" + resolveDisplayName(user))
                 .setMetricValue("滞留" + Math.max(overdueDays, 0) + "天")
                 .setOverdueDays(Math.max(overdueDays, 0)));
         }
+    }
+
+    private int resolveThresholdMinutes(String businessType, String stageCode, int fallback) {
+        DistAgentSlaRule rule = slaRuleMapper.selectOne(new LambdaQueryWrapper<DistAgentSlaRule>()
+            .eq(DistAgentSlaRule::getBusinessType, businessType)
+            .eq(DistAgentSlaRule::getStageCode, stageCode)
+            .eq(DistAgentSlaRule::getEnabled, "1")
+            .last("LIMIT 1"));
+        return rule == null || rule.getThresholdMinutes() == null || rule.getThresholdMinutes() <= 0
+            ? fallback : rule.getThresholdMinutes();
+    }
+
+    /** 代理端七类业务统一 SLA；已完成节点不再产生当前预警。 */
+    private void collectAgentBusinessSla(Map<String, OpsWarningCandidate> candidates, LocalDateTime now) {
+        int financeThreshold = resolveThresholdMinutes("finance", "review", 48 * 60);
+        for (CarFinanceCase item : financeCaseMapper.selectList(new LambdaQueryWrapper<CarFinanceCase>()
+            .notIn(CarFinanceCase::getStatus, "approved", "funded", "rejected", "cancelled"))) {
+            CarOrder order = carOrderMapper.selectById(item.getOrderId());
+            addSlaCandidate(candidates, "finance", "金融审核", item.getId(),
+                order == null ? null : order.getOrderNo(), order, lastChanged(item), financeThreshold, now);
+        }
+
+        int insuranceThreshold = resolveThresholdMinutes("insurance", "issue", 24 * 60);
+        for (CarInsurancePolicy item : insurancePolicyMapper.selectList(new LambdaQueryWrapper<CarInsurancePolicy>()
+            .notIn(CarInsurancePolicy::getStatus, "effective", "expired", "cancelled"))) {
+            CarOrder order = carOrderMapper.selectById(item.getOrderId());
+            addSlaCandidate(candidates, "insurance", "保险出单", item.getId(),
+                item.getPolicyNo(), order, lastChanged(item), insuranceThreshold, now);
+        }
+
+        int licenseThreshold = resolveThresholdMinutes("license", "processing", 72 * 60);
+        for (CarOrderLicense item : licenseMapper.selectList(new LambdaQueryWrapper<CarOrderLicense>()
+            .ne(CarOrderLicense::getLicenseStatus, "completed"))) {
+            CarOrder order = carOrderMapper.selectById(item.getOrderId());
+            addSlaCandidate(candidates, "license", "牌证办理", item.getId(),
+                item.getAcceptanceNo(), order, lastChanged(item), licenseThreshold, now);
+        }
+
+        int accessoryThreshold = resolveThresholdMinutes("accessory", "shipment", 48 * 60);
+        for (DistAccessoryOrder item : accessoryOrderMapper.selectList(new LambdaQueryWrapper<DistAccessoryOrder>()
+            .isNotNull(DistAccessoryOrder::getPaidAt).isNull(DistAccessoryOrder::getShippedAt)
+            .isNull(DistAccessoryOrder::getCanceledAt))) {
+            addSlaCandidate(candidates, "accessory", "配件发货", item.getId(), item.getOrderNo(),
+                item.getStoreId(), item.getUserId(), null, lastChanged(item), accessoryThreshold, now);
+        }
+
+        int chargingThreshold = resolveThresholdMinutes("charging", "unfinished", 6 * 60);
+        for (DistChargingOrder item : chargingOrderMapper.selectList(new LambdaQueryWrapper<DistChargingOrder>()
+            .isNotNull(DistChargingOrder::getStartTime).isNull(DistChargingOrder::getEndTime))) {
+            DistBusinessAttributionSnapshot snapshot = attributionMapper.selectOne(
+                new LambdaQueryWrapper<DistBusinessAttributionSnapshot>()
+                    .eq(DistBusinessAttributionSnapshot::getBusinessType, "charging")
+                    .eq(DistBusinessAttributionSnapshot::getSourceId, item.getId()).last("LIMIT 1"));
+            addSlaCandidate(candidates, "charging", "充电未结束", item.getId(), item.getOrderNo(),
+                snapshot == null ? null : snapshot.getStoreId(), item.getUserId(), null,
+                item.getStartTime(), chargingThreshold, now);
+        }
+
+        int afterSaleThreshold = resolveThresholdMinutes("after_sale", "dispatch", 24 * 60);
+        for (DistMaintenanceOrder item : maintenanceOrderMapper.selectList(new LambdaQueryWrapper<DistMaintenanceOrder>()
+            .in(DistMaintenanceOrder::getOrderStatus, "0", "1"))) {
+            addSlaCandidate(candidates, "maintenance", "维保待派单", item.getId(), item.getOrderNo(),
+                item.getStoreId(), item.getUserId(), null, lastChanged(item), afterSaleThreshold, now);
+        }
+        for (DistRescueOrder item : rescueOrderMapper.selectList(new LambdaQueryWrapper<DistRescueOrder>()
+            .in(DistRescueOrder::getOrderStatus, "0", "1"))) {
+            addSlaCandidate(candidates, "rescue", "救援待接单", item.getId(), item.getOrderNo(),
+                item.getStoreId(), item.getUserId(), null, lastChanged(item), afterSaleThreshold, now);
+        }
+    }
+
+    private void addSlaCandidate(Map<String, OpsWarningCandidate> candidates, String businessType,
+                                 String stageName, Long businessId, String businessNo, CarOrder order,
+                                 LocalDateTime changedAt, int thresholdMinutes, LocalDateTime now) {
+        addSlaCandidate(candidates, businessType, stageName, businessId, businessNo,
+            order == null ? null : order.getStoreId(), order == null ? null : order.getUserId(),
+            order == null ? null : order.getId(), changedAt, thresholdMinutes, now);
+    }
+
+    private void addSlaCandidate(Map<String, OpsWarningCandidate> candidates, String businessType,
+                                 String stageName, Long businessId, String businessNo, Long storeId,
+                                 Long subjectUserId, Long relatedOrderId, LocalDateTime changedAt,
+                                 int thresholdMinutes, LocalDateTime now) {
+        if (changedAt == null || changedAt.plusMinutes(thresholdMinutes).isAfter(now)) return;
+        DistUser user = subjectUserId == null ? null
+            : entityLookup.loadUserMap(java.util.Set.of(subjectUserId)).get(subjectUserId);
+        DistStore store = storeId == null ? null
+            : entityLookup.loadStoreMap(java.util.Set.of(storeId)).get(storeId);
+        long overdueMinutes = Math.max(0, ChronoUnit.MINUTES.between(changedAt, now) - thresholdMinutes);
+        String warningCode = buildWarningCode("agent_sla_" + businessType, businessType, businessId);
+        candidates.put(warningCode, new OpsWarningCandidate()
+            .setWarningCode(warningCode).setWarningType("agent_sla_" + businessType)
+            .setWarningName(stageName + "SLA").setSeverity(overdueMinutes >= thresholdMinutes ? SEVERITY_HIGH : SEVERITY_MEDIUM)
+            .setBusinessType(businessType).setBusinessId(businessId).setBusinessNo(businessNo)
+            .setRelatedOrderId(relatedOrderId).applySubjectStoreContext(subjectUserId, user, storeId, store)
+            .setWarningTitle(stageName + "超过" + thresholdMinutes + "分钟未推进")
+            .setWarningContent("请直属负责人核实当前节点并及时推进")
+            .setMetricValue("超时" + overdueMinutes + "分钟")
+            .setOverdueDays((int) (overdueMinutes / 1440)));
+    }
+
+    private LocalDateTime lastChanged(com.ruoyi.common.core.domain.BaseEntity entity) {
+        Date value = entity.getUpdateTime() != null ? entity.getUpdateTime() : entity.getCreateTime();
+        return value == null ? null : toLocalDateTime(value);
     }
 
     private void collectOverdueRepayments(Map<String, OpsWarningCandidate> candidates, LocalDateTime now) {

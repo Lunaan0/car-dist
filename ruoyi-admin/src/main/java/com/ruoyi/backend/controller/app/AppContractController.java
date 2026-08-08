@@ -87,7 +87,7 @@ public class AppContractController {
             getRequiredDistUserId()));
     }
 
-    @Operation(summary = "生成市代或区代分公司经营协议", description = "为已绑定对应公司主体的市代或区代账号生成经营协议。")
+    @Operation(summary = "生成省、市或区县代理分公司经营协议", description = "为已绑定对应公司主体的省、市或区县代理账号生成经营协议。")
     @PostMapping("/region-operation/prepare")
     public AjaxResult prepareRegionOperationContract() {
         return AjaxResult.success(distContractSignRecordService.prepareRegionOperationContract(

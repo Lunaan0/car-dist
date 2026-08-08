@@ -17,6 +17,7 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.Collections;
 import java.util.List;
+import java.util.Locale;
 
 /**
  * 业务员营业数据查询服务。
@@ -59,8 +60,9 @@ public class SalesmanBusinessDataService {
     public IPage<SalesmanBusinessDataVO.BusinessDetailVO> listBusinessDetails(Long salesmanId,
                                                                                 SalesmanBusinessDataQueryDTO queryDTO) {
         salesmanStoreAccessService.requireActiveSalesmanStore(salesmanId);
-        // 明细查询与概览查询均为纯读取；订单完成后的入账由订单事件或财务补偿任务负责。
-        QueryWindow queryWindow = queryWindow(queryDTO);
+        // 明细页没有日期控件，未传日期时查询最近一年；显式日期仍严格使用客户端选择的区间。
+        // 该查询保持纯读取，订单完成后的入账由订单事件或财务补偿任务负责。
+        QueryWindow queryWindow = detailQueryWindow(queryDTO);
         int pageNum = PageUtils.normalizePageNum(queryDTO.getPageNum());
         int pageSize = PageUtils.normalizePageSize(queryDTO.getPageSize(), 20, 100);
         String businessType = normalizeBusinessType(queryDTO.getBusinessType());
@@ -154,9 +156,10 @@ public class SalesmanBusinessDataService {
         if (businessType == null || businessType.isBlank()) {
             return null;
         }
-        return switch (businessType) {
+        String normalizedBusinessType = businessType.trim().toLowerCase(Locale.ROOT);
+        return switch (normalizedBusinessType) {
             case BUSINESS_TYPE_CAR_SALE, BUSINESS_TYPE_ACCESSORY_SALE, BUSINESS_TYPE_CUSTOMER_REFERRAL,
-                BUSINESS_TYPE_CHARGING, BUSINESS_TYPE_AFTER_SALE -> businessType;
+                BUSINESS_TYPE_CHARGING, BUSINESS_TYPE_AFTER_SALE -> normalizedBusinessType;
             default -> throw new ServiceException("不支持的业务类型筛选条件");
         };
     }
@@ -176,6 +179,15 @@ public class SalesmanBusinessDataService {
         LocalDate startDate = queryDTO.getStartDate() == null ? today : queryDTO.getStartDate();
         LocalDate endDate = queryDTO.getEndDate() == null ? today : queryDTO.getEndDate();
         return new QueryWindow(startDate, endDate, startDate.atStartOfDay(), endDate.plusDays(1).atStartOfDay());
+    }
+
+    private QueryWindow detailQueryWindow(SalesmanBusinessDataQueryDTO queryDTO) {
+        if (queryDTO.getStartDate() != null && queryDTO.getEndDate() != null) {
+            return queryWindow(queryDTO);
+        }
+        LocalDate today = LocalDate.now();
+        LocalDate startDate = today.minusYears(1);
+        return new QueryWindow(startDate, today, startDate.atStartOfDay(), today.plusDays(1).atStartOfDay());
     }
 
     private static class QueryWindow {

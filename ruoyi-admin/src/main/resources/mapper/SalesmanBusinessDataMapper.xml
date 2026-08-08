@@ -5,7 +5,8 @@
 <mapper namespace="com.ruoyi.backend.mapper.SalesmanBusinessDataMapper">
 
     <sql id="businessDetailUnion">
-        SELECT CASE ledger.source_type
+        SELECT ledger.id AS ledger_id,
+               CASE ledger.source_type
                    WHEN 'car_order_commission' THEN 'new_car'
                    WHEN 'car_order_salesman_reward' THEN 'new_car'
                    WHEN 'accessory_order_commission' THEN 'accessory'
@@ -58,6 +59,21 @@
           AND ledger.occurred_time &lt; #{endTimeExclusive}
     </sql>
 
+    <!--
+      工作台“今日业绩”展示的是当前业务员可获得分佣的订单成交额，而不是佣金金额。
+      以已产生且未冲正的分佣台账锁定受益人和分佣资格；同一新车订单可能同时存在下单奖励与
+      交付分佣台账，因此按归一化业务类型和来源订单 ID 去重，避免重复累计订单金额。
+    -->
+    <select id="sumCommissionableOrderAmount" resultType="long">
+        SELECT COALESCE(SUM(commissionable_order.transaction_amount_cents), 0)
+        FROM (
+            SELECT business_type, business_id, MAX(transaction_amount_cents) AS transaction_amount_cents
+            FROM (<include refid="businessDetailUnion"/>) business_detail
+            WHERE business_type &lt;&gt; 'customer_referral'
+            GROUP BY business_type, business_id
+        ) commissionable_order
+    </select>
+
     <select id="selectStatistics" resultType="com.ruoyi.backend.entity.vo.SalesmanBusinessDataVO$BusinessTypeStatisticsVO">
         SELECT business_type,
                COALESCE(SUM(transaction_amount_cents), 0) AS transaction_amount_cents,
@@ -97,11 +113,11 @@
     </select>
 
     <select id="selectDetailPage" resultType="com.ruoyi.backend.entity.vo.SalesmanBusinessDataVO$BusinessDetailVO">
-        SELECT business_type, business_id, order_no, customer_user_id, transaction_amount_cents,
+        SELECT ledger_id, business_type, business_id, order_no, customer_user_id, transaction_amount_cents,
                commission_amount_cents, commission_rate_percent, order_status, transaction_time
         FROM (<include refid="businessDetailUnion"/>) business_detail
         <include refid="businessDetailFilters"/>
-        ORDER BY transaction_time DESC, business_id DESC, business_type ASC
+        ORDER BY transaction_time DESC, ledger_id DESC
         LIMIT #{offset}, #{pageSize}
     </select>
 
@@ -110,10 +126,10 @@
           AND ledger_type IN ('commission', 'delivery_service_fee')
           AND ledger_status &lt;&gt; 'reversed'
           <if test="ledgerStatus == 'pending'">
-              AND ledger_status IN ('pending', 'available', 'settling')
+              AND ledger_status IN ('pending', 'settling')
           </if>
           <if test="ledgerStatus == 'available'">
-              AND ledger_status = 'settled' AND withdrawal_id IS NULL
+              AND ledger_status = 'available' AND withdrawal_id IS NULL
           </if>
           <if test="ledgerStatus == 'settled'">
               AND ledger_status IN ('settled', 'withdrawing', 'withdrawn')
@@ -142,9 +158,9 @@
       收益中消失。
     -->
     <select id="selectCommissionIncomeSummary" resultType="com.ruoyi.backend.entity.vo.SalesmanCommissionIncomeSummaryVO">
-        SELECT COALESCE(SUM(CASE WHEN ledger_status IN ('pending', 'available', 'settling') THEN amount_cents ELSE 0 END), 0)
+        SELECT COALESCE(SUM(CASE WHEN ledger_status IN ('pending', 'settling') THEN amount_cents ELSE 0 END), 0)
                    AS pending_amount_cents,
-               COALESCE(SUM(CASE WHEN ledger_status = 'settled' AND withdrawal_id IS NULL THEN amount_cents ELSE 0 END), 0)
+               COALESCE(SUM(CASE WHEN ledger_status = 'available' AND withdrawal_id IS NULL THEN amount_cents ELSE 0 END), 0)
                    AS available_amount_cents,
                COALESCE(SUM(CASE WHEN ledger_status IN ('settled', 'withdrawing', 'withdrawn') THEN amount_cents ELSE 0 END), 0)
                    AS settled_amount_cents
@@ -157,9 +173,9 @@
     <select id="selectCommissionIncomeTypeSummaries" resultType="com.ruoyi.backend.entity.vo.SalesmanCommissionIncomeSummaryVO$IncomeTypeSummaryVO">
         SELECT ledger_type,
                COALESCE(SUM(amount_cents), 0) AS total_amount_cents,
-               COALESCE(SUM(CASE WHEN ledger_status IN ('pending', 'available', 'settling') THEN amount_cents ELSE 0 END), 0)
+               COALESCE(SUM(CASE WHEN ledger_status IN ('pending', 'settling') THEN amount_cents ELSE 0 END), 0)
                    AS pending_amount_cents,
-               COALESCE(SUM(CASE WHEN ledger_status = 'settled' AND withdrawal_id IS NULL THEN amount_cents ELSE 0 END), 0)
+               COALESCE(SUM(CASE WHEN ledger_status = 'available' AND withdrawal_id IS NULL THEN amount_cents ELSE 0 END), 0)
                    AS available_amount_cents,
                COALESCE(SUM(CASE WHEN ledger_status IN ('settled', 'withdrawing', 'withdrawn') THEN amount_cents ELSE 0 END), 0)
                    AS settled_amount_cents

@@ -222,8 +222,9 @@ public class SalesLeadService {
             .isNull(unassignedOnly, DistSalesLead::getAssignedSalesmanId)
             .eq(source != null, DistSalesLead::getSource, source)
             .eq(leadLevel != null, DistSalesLead::getLeadLevel, leadLevel)
-            // 待领取页只展示仍可领取的有效线索，终态线索不得以客户资料形式暴露给全门店业务员。
-            .in(unassignedOnly, DistSalesLead::getLeadStatus, SalesLeadStatus.PENDING, SalesLeadStatus.FOLLOWING)
+            // 未分配的成交线索也必须有业务员可以接管，但领取后仍受终态只读规则约束。
+            .in(unassignedOnly, DistSalesLead::getLeadStatus,
+                SalesLeadStatus.PENDING, SalesLeadStatus.FOLLOWING, SalesLeadStatus.ORDERED)
             .eq(leadStatus != null, DistSalesLead::getLeadStatus, leadStatus)
             .eq(query.getDesiredCarModelId() != null, DistSalesLead::getDesiredCarModelId, query.getDesiredCarModelId())
             .and(StringUtils.hasText(query.getKeyword()), wrapper -> wrapper
@@ -293,10 +294,26 @@ public class SalesLeadService {
         DistSalesLead existing = leadMapper.selectOne(new LambdaQueryWrapper<DistSalesLead>()
             .eq(DistSalesLead::getStoreId, salesman.getStoreId())
             .eq(DistSalesLead::getCustomerPhone, phone)
-            .eq(DistSalesLead::getAssignedSalesmanId, salesmanId)
             .notIn(DistSalesLead::getLeadStatus, SalesLeadStatus.ORDERED, SalesLeadStatus.INVALID)
+            .orderByDesc(DistSalesLead::getCreateTime)
             .last("limit 1"));
         if (existing != null) {
+            if (existing.getAssignedSalesmanId() == null) {
+                // 同门店已有待分配活动线索时直接认领，避免再次插入相同客户。
+                if (leadMapper.update(null, new LambdaUpdateWrapper<DistSalesLead>()
+                    .eq(DistSalesLead::getId, existing.getId())
+                    .eq(DistSalesLead::getStoreId, salesman.getStoreId())
+                    .isNull(DistSalesLead::getAssignedSalesmanId)
+                    .notIn(DistSalesLead::getLeadStatus, SalesLeadStatus.ORDERED, SalesLeadStatus.INVALID)
+                    .set(DistSalesLead::getAssignedSalesmanId, salesmanId)
+                    .set(DistSalesLead::getAssignedAt, LocalDateTime.now())) != 1) {
+                    throw new ServiceException("线索归属已变化，请刷新后重试");
+                }
+                return existing.getId();
+            }
+            if (!salesmanId.equals(existing.getAssignedSalesmanId())) {
+                throw new ServiceException("该客户在当前门店已有负责业务员，请勿重复补录");
+            }
             return existing.getId();
         }
         DistSalesLead lead = new DistSalesLead();
@@ -364,7 +381,8 @@ public class SalesLeadService {
             .eq(DistSalesLead::getId, leadId)
             .eq(DistSalesLead::getStoreId, lead.getStoreId())
             .eq(DistSalesLead::getAssignedSalesmanId, salesmanId)
-            .in(DistSalesLead::getLeadStatus, SalesLeadStatus.PENDING, SalesLeadStatus.FOLLOWING)
+            .in(DistSalesLead::getLeadStatus,
+                SalesLeadStatus.PENDING, SalesLeadStatus.FOLLOWING, SalesLeadStatus.ORDERED)
             .set(DistSalesLead::getLeadStatus, SalesLeadStatus.FOLLOWING)) != 1) {
             throw new ServiceException("线索状态已变化，请刷新后重试");
         }
@@ -452,7 +470,7 @@ public class SalesLeadService {
             .in(DistSalesLead::getLeadStatus, SalesLeadStatus.PENDING, SalesLeadStatus.FOLLOWING)
             .set(DistSalesLead::getAssignedSalesmanId, salesmanId)
             .set(DistSalesLead::getAssignedAt, LocalDateTime.now())) != 1) {
-            throw new ServiceException("线索已被领取、已成交或不属于当前门店");
+            throw new ServiceException("线索已被领取、已流失或不属于当前门店");
         }
     }
 
@@ -550,11 +568,11 @@ public class SalesLeadService {
             return;
         }
         if (target != SalesLeadStatus.INVALID) {
-            throw new ServiceException("仅支持转为意向客户或置为失效");
+            throw new ServiceException("仅支持转为意向客户或标记流失");
         }
         String invalidReason = trimToNull(updateDTO.getInvalidReason());
         if (invalidReason == null) {
-            throw new ServiceException("线索失效时必须填写失效原因");
+            throw new ServiceException("线索流失时必须填写流失原因");
         }
         // 条件更新同时校验归属、门店和当前状态，避免订单成交与人工标记失效发生并发覆盖。
         if (leadMapper.update(null, new LambdaUpdateWrapper<DistSalesLead>()
@@ -566,7 +584,7 @@ public class SalesLeadService {
             .set(DistSalesLead::getInvalidReason, invalidReason)) != 1) {
             throw new ServiceException("线索状态已变化，请刷新后重试");
         }
-        // 线索失效后，未执行计划不再允许继续执行；同步关闭避免台账保留无法执行的待办。
+        // 线索流失后，未执行计划不再允许继续执行；同步关闭避免台账保留无法执行的待办。
         planMapper.update(null, new LambdaUpdateWrapper<DistSalesLeadPlan>()
             .eq(DistSalesLeadPlan::getLeadId, leadId)
             .eq(DistSalesLeadPlan::getStoreId, lead.getStoreId())
@@ -593,24 +611,39 @@ public class SalesLeadService {
             return;
         }
         Long salesmanId = resolveOrderSalesman(order);
-        // 客户已经在该门店有开放意向时，将原线索转化为成交，不能再新增一条并行线索。
+        String customerPhone = trim(customer.getPhone());
+        // 已关联客户按用户编号匹配；手工线索通常没有 customerUserId，因此同时按门店手机号兜底。
+        // 真实订单是最终成交依据，原始 LEAD 也直接收口，避免保留一条活动线索并再新增成交记录。
         DistSalesLead openLead = leadMapper.selectOne(new LambdaQueryWrapper<DistSalesLead>()
             .eq(DistSalesLead::getStoreId, order.getStoreId())
-            .eq(DistSalesLead::getCustomerUserId, order.getCustomerUserId())
-            .in(DistSalesLead::getLeadStatus, SalesLeadStatus.PENDING, SalesLeadStatus.FOLLOWING)
+            .and(scope -> scope.eq(DistSalesLead::getCustomerUserId, order.getCustomerUserId())
+                .or(StringUtils.hasText(customerPhone), phone -> phone.eq(DistSalesLead::getCustomerPhone, customerPhone)))
+            .in(DistSalesLead::getLeadStatus,
+                SalesLeadStatus.LEAD, SalesLeadStatus.PENDING, SalesLeadStatus.FOLLOWING)
             .orderByDesc(DistSalesLead::getCreateTime)
             .last("limit 1"));
         if (openLead != null) {
             Long ownerId = openLead.getAssignedSalesmanId() != null ? openLead.getAssignedSalesmanId() : salesmanId;
             if (leadMapper.update(null, new LambdaUpdateWrapper<DistSalesLead>()
                 .eq(DistSalesLead::getId, openLead.getId())
-            .in(DistSalesLead::getLeadStatus, SalesLeadStatus.PENDING, SalesLeadStatus.FOLLOWING)
+                .in(DistSalesLead::getLeadStatus,
+                    SalesLeadStatus.LEAD, SalesLeadStatus.PENDING, SalesLeadStatus.FOLLOWING)
                 .set(DistSalesLead::getLeadStatus, SalesLeadStatus.ORDERED)
                 .set(DistSalesLead::getLeadLevel, SalesLeadLevel.A)
                 .set(DistSalesLead::getConvertedOrderId, order.getId())
                 .set(ownerId != null, DistSalesLead::getAssignedSalesmanId, ownerId)
                 .set(ownerId != null, DistSalesLead::getAssignedAt, LocalDateTime.now())) != 1) {
                 throw new ServiceException("线索状态已变化，无法同步订单转化");
+            }
+            // 成交属于终态，历史待执行计划必须同步取消，否则详情和台账仍会留下无法执行的待办。
+            if (ownerId != null) {
+                planMapper.update(null, new LambdaUpdateWrapper<DistSalesLeadPlan>()
+                    .eq(DistSalesLeadPlan::getLeadId, openLead.getId())
+                    .eq(DistSalesLeadPlan::getStoreId, order.getStoreId())
+                    .eq(DistSalesLeadPlan::getSalesmanId, ownerId)
+                    .in(DistSalesLeadPlan::getPlanStatus, SalesLeadPlanStatus.PENDING, SalesLeadPlanStatus.OVERDUE)
+                    .set(DistSalesLeadPlan::getPlanStatus, SalesLeadPlanStatus.CANCELLED)
+                    .set(DistSalesLeadPlan::getCancelledReason, "客户已成交"));
             }
             return;
         }
@@ -620,7 +653,7 @@ public class SalesLeadService {
         lead.setCustomerName(resolveCustomerName(customer));
         // 下单用户的历史资料可能尚未补齐手机号；线索同步不能因此回滚已经创建的订单，
         // 保留空字符串作为快照值，待门店补录后再更新客户资料。
-        lead.setCustomerPhone(trim(customer.getPhone()));
+        lead.setCustomerPhone(customerPhone);
         lead.setSource(SalesLeadSource.ORDER);
         lead.setLeadLevel(SalesLeadLevel.A);
         lead.setLeadStatus(SalesLeadStatus.ORDERED);
@@ -642,7 +675,7 @@ public class SalesLeadService {
     private DistSalesLead requireActiveAssignedLead(Long salesmanId, Long leadId) {
         DistSalesLead lead = requireAssignedLead(salesmanId, leadId);
         if (lead.getLeadStatus() == SalesLeadStatus.ORDERED || lead.getLeadStatus() == SalesLeadStatus.INVALID) {
-            throw new ServiceException("已成交或已失效线索不能继续跟进");
+            throw new ServiceException("已成交或已流失线索不能继续跟进");
         }
         return lead;
     }

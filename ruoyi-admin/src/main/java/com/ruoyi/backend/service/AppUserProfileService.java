@@ -6,10 +6,12 @@ import com.ruoyi.backend.entity.domain.DistUser;
 import com.ruoyi.backend.entity.domain.DistCompany;
 import com.ruoyi.backend.entity.dto.AppUserIdentityBindDTO;
 import com.ruoyi.backend.entity.dto.AppUserAvatarUpdateDTO;
+import com.ruoyi.backend.entity.dto.AppUserPasswordUpdateDTO;
 import com.ruoyi.backend.entity.vo.AppUserProfileVO;
 import com.ruoyi.backend.utils.AppIdentityProfileSupport;
 import com.ruoyi.common.exception.ServiceException;
 import com.ruoyi.common.utils.StringUtils;
+import com.ruoyi.common.utils.SecurityUtils;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -64,6 +66,28 @@ public class AppUserProfileService {
     @Transactional(rollbackFor = Exception.class)
     public String updateAvatar(Long distUserId, AppUserAvatarUpdateDTO dto) {
         return appAvatarService.updateAvatar(distUserId, dto.getObjectKey());
+    }
+
+    /**
+     * 修改当前 App 用户自己的登录密码。
+     *
+     * <p>这里不能复用后台管理员的密码重置入口：后台重置依赖管理数据权限且不校验旧密码，
+     * App 自助修改必须先验证原密码，防止仅持有短期登录令牌的人直接接管账号。</p>
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public void updatePassword(Long distUserId, AppUserPasswordUpdateDTO dto) {
+        DistUser user = getRequiredUser(distUserId);
+        if (StringUtils.isEmpty(user.getPassword())
+                || !SecurityUtils.matchesPassword(dto.getOldPassword(), user.getPassword())) {
+            throw new ServiceException("旧密码不正确");
+        }
+        if (SecurityUtils.matchesPassword(dto.getNewPassword(), user.getPassword())) {
+            throw new ServiceException("新密码不能与旧密码相同");
+        }
+        user.setPassword(SecurityUtils.encryptPassword(dto.getNewPassword()));
+        if (!distUserService.updateById(user)) {
+            throw new ServiceException("密码修改失败，请稍后重试");
+        }
     }
 
     /**

@@ -1,12 +1,14 @@
 package com.ruoyi.backend.service;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.metadata.IPage;
+import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.ruoyi.backend.entity.domain.DistFinanceLedger;
 import com.ruoyi.backend.entity.domain.DistFinanceWithdrawal;
 import com.ruoyi.backend.entity.dto.FinanceWithdrawalCreateDTO;
-import com.ruoyi.backend.entity.dto.SalesmanWithdrawalCreateDTO;
 import com.ruoyi.backend.entity.vo.SalesmanWithdrawalOverviewVO;
 import com.ruoyi.backend.entity.vo.SalesmanWithdrawalResultVO;
+import com.ruoyi.backend.entity.vo.FinanceWithdrawalVO;
 import com.ruoyi.backend.mapper.DistFinanceLedgerMapper;
 import com.ruoyi.backend.mapper.DistFinanceWithdrawalMapper;
 import com.ruoyi.common.exception.ServiceException;
@@ -14,13 +16,14 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 
 import java.util.List;
+import org.springframework.beans.BeanUtils;
 
 /** App 业务员本人提现服务。 */
 @Service
 @RequiredArgsConstructor
 public class SalesmanWithdrawalService {
 
-    private static final String STATUS_SETTLED = "settled";
+    private static final String STATUS_AVAILABLE = "available";
     private static final List<String> CASH_LEDGER_TYPES = List.of("commission", "delivery_service_fee");
     private final DistFinanceLedgerMapper ledgerMapper;
     private final DistFinanceWithdrawalMapper withdrawalMapper;
@@ -48,7 +51,7 @@ public class SalesmanWithdrawalService {
             .build();
     }
 
-    public SalesmanWithdrawalResultVO createWithdrawal(Long salesmanId, SalesmanWithdrawalCreateDTO request) {
+    public SalesmanWithdrawalResultVO createWithdrawal(Long salesmanId) {
         salesmanStoreAccessService.requireActiveSalesmanStore(salesmanId);
         if (bankCardService.getCurrentBankCardEntity(salesmanId) == null) {
             throw new ServiceException("请先绑定提现银行卡");
@@ -67,13 +70,13 @@ public class SalesmanWithdrawalService {
         }
         long availableAmount = ledgers.stream().map(DistFinanceLedger::getAmountCents)
             .mapToLong(value -> value == null ? 0L : value).sum();
-        /*
-         * 财务台账是一笔业务一条且不能拆分。App 当前只支持把全部可提现台账一次提交，
-         * 否则任意金额无法与提现单下的原始台账逐笔核对。
-         */
-        if (request.getApplyAmountCents() != availableAmount) {
-            throw new ServiceException("提现金额必须等于当前全部可提现金额");
+        Long configuredThreshold = deliveryRuleConfigService.getConfig().getWithdrawThresholdCents();
+        long threshold = configuredThreshold == null ? 0L : configuredThreshold;
+        if (availableAmount < threshold) {
+            throw new ServiceException("当前可提现金额未达到最低提现门槛");
         }
+        // 当前业务员端只支持全部提现，申请金额必须以服务端此刻查到的台账汇总为准。
+        // 客户端不参与金额和台账 ID 的选择，既避免请求体绑定失败，也防止篡改或页面余额过期。
         FinanceWithdrawalCreateDTO dto = new FinanceWithdrawalCreateDTO();
         dto.setApplicantUserId(salesmanId);
         dto.setApplyAmountCents(availableAmount);
@@ -88,11 +91,33 @@ public class SalesmanWithdrawalService {
             .build();
     }
 
+    /**
+     * 查询当前业务员本人的提现记录。接口只返回数据库原始状态和金额，状态文案、金额格式由 App 负责；
+     * paymentChannel 与 paymentVoucherNo 直接透出，后续接入正式代付渠道时无需调整客户端字段。
+     */
+    public IPage<FinanceWithdrawalVO> listWithdrawals(Long salesmanId, Integer pageNum, Integer pageSize,
+                                                       String auditStatus) {
+        salesmanStoreAccessService.requireActiveSalesmanStore(salesmanId);
+        int normalizedPageNum = pageNum == null || pageNum < 1 ? 1 : pageNum;
+        int normalizedPageSize = pageSize == null || pageSize < 1 ? 20 : Math.min(pageSize, 100);
+        LambdaQueryWrapper<DistFinanceWithdrawal> query = new LambdaQueryWrapper<DistFinanceWithdrawal>()
+            .eq(DistFinanceWithdrawal::getApplicantUserId, salesmanId)
+            .eq(auditStatus != null && !auditStatus.isBlank(), DistFinanceWithdrawal::getAuditStatus, auditStatus)
+            .orderByDesc(DistFinanceWithdrawal::getCreateTime);
+        return withdrawalMapper.selectPage(new Page<>(normalizedPageNum, normalizedPageSize), query)
+            .convert(item -> {
+                FinanceWithdrawalVO vo = new FinanceWithdrawalVO();
+                BeanUtils.copyProperties(item, vo);
+                return vo;
+            });
+    }
+
     private List<DistFinanceLedger> loadWithdrawableLedgers(Long salesmanId) {
         return ledgerMapper.selectList(new LambdaQueryWrapper<DistFinanceLedger>()
             .eq(DistFinanceLedger::getBeneficiaryUserId, salesmanId)
             .in(DistFinanceLedger::getLedgerType, CASH_LEDGER_TYPES)
-            .eq(DistFinanceLedger::getLedgerStatus, STATUS_SETTLED)
+            // available 表示佣金已经满足来源条件且尚未被结算单或提现单冻结。
+            .eq(DistFinanceLedger::getLedgerStatus, STATUS_AVAILABLE)
             .isNull(DistFinanceLedger::getWithdrawalId)
             .orderByAsc(DistFinanceLedger::getId));
     }

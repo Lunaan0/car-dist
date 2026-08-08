@@ -1,6 +1,7 @@
 package com.ruoyi.backend.service;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.ruoyi.backend.entity.domain.DistPromotionEvent;
 import com.ruoyi.backend.entity.domain.DistPromotionLink;
 import com.ruoyi.backend.entity.domain.DistReferralRecord;
@@ -130,7 +131,22 @@ public class AppPromotionService {
             throw new ServiceException("当前登录用户不是可用的业务员");
         }
         if (promoter.getPromotionCode() == null || promoter.getPromotionCode().trim().isEmpty()) {
-            throw new ServiceException("当前用户尚未生成推广码");
+            String generatedCode = distUserService.generatePromotionCode();
+            int updated = distUserMapper.update(null, new LambdaUpdateWrapper<DistUser>()
+                .eq(DistUser::getId, promoterId)
+                .and(wrapper -> wrapper.isNull(DistUser::getPromotionCode)
+                    .or().eq(DistUser::getPromotionCode, ""))
+                .set(DistUser::getPromotionCode, generatedCode));
+            if (updated == 1) {
+                promoter.setPromotionCode(generatedCode);
+            } else {
+                // 并发请求可能已经完成补码，重新读取后继续，避免返回本次未实际落库的候选值。
+                promoter = distUserMapper.selectById(promoterId);
+                if (promoter == null || promoter.getPromotionCode() == null
+                    || promoter.getPromotionCode().trim().isEmpty()) {
+                    throw new ServiceException("生成推广码失败，请重试");
+                }
+            }
         }
 
         List<DistPromotionLink> links = ensureDefaultLinks(promoterId, promoter.getPromotionCode());

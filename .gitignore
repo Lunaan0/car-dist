@@ -53,6 +53,8 @@ nbdist/
 
 AGENTS.md
 /sql/*
+!/sql/upgrade/
+!/sql/upgrade/V20260807__agent_company_ess.sql
 !/sql/20260803_dist_company_tencent_ess.sql
 !/sql/20260803_owner_finance_draft_nullable.sql
 !/sql/20260803_contract_chinese_display_fix.sql

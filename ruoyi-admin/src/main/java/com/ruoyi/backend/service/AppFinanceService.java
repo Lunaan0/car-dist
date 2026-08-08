@@ -2,12 +2,19 @@ package com.ruoyi.backend.service;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.ruoyi.backend.entity.domain.DistFinanceLedger;
+import com.ruoyi.backend.entity.domain.DistFinanceWithdrawal;
 import com.ruoyi.backend.entity.domain.DistStore;
 import com.ruoyi.backend.entity.domain.DistUser;
 import com.ruoyi.backend.entity.dto.AppFinanceDetailQueryDTO;
+import com.ruoyi.backend.entity.dto.AppFinanceTrendQueryDTO;
+import com.ruoyi.backend.entity.dto.FinanceWithdrawalCreateDTO;
+import com.ruoyi.backend.entity.dto.SalesmanWithdrawalCreateDTO;
 import com.ruoyi.backend.entity.vo.AppFinanceLedgerVO;
+import com.ruoyi.backend.entity.vo.SalesmanWithdrawalOverviewVO;
+import com.ruoyi.backend.entity.vo.SalesmanWithdrawalResultVO;
 import com.ruoyi.backend.enums.DistUserRoleType;
 import com.ruoyi.backend.mapper.DistFinanceLedgerMapper;
+import com.ruoyi.backend.mapper.DistFinanceWithdrawalMapper;
 import com.ruoyi.common.exception.ServiceException;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
@@ -53,12 +60,16 @@ public class AppFinanceService {
     private static final String DETAIL_MONTH_LAST = "last";
     private static final String DETAIL_MONTH_THREE = "3months";
 
-    private static final Set<String> PENDING_STATUSES = Set.of(STATUS_PENDING, STATUS_AVAILABLE, STATUS_SETTLING);
+    private static final Set<String> PENDING_STATUSES = Set.of(STATUS_PENDING, STATUS_SETTLING);
     private static final Set<String> SETTLED_STATUSES = Set.of(STATUS_SETTLED, STATUS_WITHDRAWING, STATUS_WITHDRAWN);
 
     private final IDistUserService distUserService;
     private final IDistStoreService distStoreService;
+    private final IDistUserBankCardService bankCardService;
+    private final IDeliveryRuleConfigService deliveryRuleConfigService;
+    private final IDistFinanceCenterService financeCenterService;
     private final DistFinanceLedgerMapper ledgerMapper;
+    private final DistFinanceWithdrawalMapper withdrawalMapper;
 
     public List<AppFinanceLedgerVO> getCore(Long managerUserId) {
         Long storeId = resolveStoreId(managerUserId);
@@ -68,14 +79,13 @@ public class AppFinanceService {
         return toAppLedgerVos(ledgerMapper.selectList(wrapper));
     }
 
-    public List<AppFinanceLedgerVO> getTrend(Long managerUserId) {
+    public List<AppFinanceLedgerVO> getTrend(Long managerUserId, AppFinanceTrendQueryDTO queryDTO) {
         Long storeId = resolveStoreId(managerUserId);
-        LocalDateTime monthStart = LocalDate.now().withDayOfMonth(1).atStartOfDay();
-        LocalDateTime monthEndExclusive = capAtNowExclusive(monthStart.plusMonths(1));
+        TrendWindow trendWindow = resolveTrendWindow(queryDTO);
 
         LambdaQueryWrapper<DistFinanceLedger> wrapper = baseStoreWrapper(storeId)
-            .ge(DistFinanceLedger::getOccurredTime, monthStart)
-            .lt(DistFinanceLedger::getOccurredTime, monthEndExclusive)
+            .ge(DistFinanceLedger::getOccurredTime, trendWindow.startTime())
+            .lt(DistFinanceLedger::getOccurredTime, trendWindow.endTimeExclusive())
             .orderByAsc(DistFinanceLedger::getOccurredTime)
             .orderByAsc(DistFinanceLedger::getId);
         return toAppLedgerVos(ledgerMapper.selectList(wrapper));
@@ -104,6 +114,58 @@ public class AppFinanceService {
      */
     public List<DistFinanceLedger> listDetailExport(Long managerUserId, AppFinanceDetailQueryDTO queryDTO) {
         return listDetailLedgers(managerUserId, queryDTO);
+    }
+
+    public SalesmanWithdrawalOverviewVO getWithdrawalOverview(Long managerUserId) {
+        DistUser manager = requireStoreManager(managerUserId);
+        List<DistFinanceLedger> ledgers = listWithdrawableLedgers(manager.getId(), manager.getStoreId());
+        long availableAmount = ledgers.stream()
+            .map(DistFinanceLedger::getAmountCents)
+            .mapToLong(value -> value == null ? 0L : value)
+            .sum();
+        long pendingCount = withdrawalMapper.selectCount(new LambdaQueryWrapper<DistFinanceWithdrawal>()
+            .eq(DistFinanceWithdrawal::getApplicantUserId, manager.getId())
+            .in(DistFinanceWithdrawal::getAuditStatus, "pending", "approved"));
+        var config = deliveryRuleConfigService.getConfig();
+        Long threshold = config == null ? 0L : config.getWithdrawThresholdCents();
+        return SalesmanWithdrawalOverviewVO.builder()
+            .availableAmountCents(availableAmount)
+            .withdrawThresholdCents(threshold == null ? 0L : threshold)
+            .bankCard(bankCardService.getCurrentBankCard(manager.getId()))
+            .hasPendingWithdrawal(pendingCount > 0)
+            .estimatedArrivalText("1-3个工作日到账")
+            .build();
+    }
+
+    public SalesmanWithdrawalResultVO createWithdrawal(Long managerUserId, SalesmanWithdrawalCreateDTO request) {
+        DistUser manager = requireStoreManager(managerUserId);
+        if (bankCardService.getCurrentBankCardEntity(manager.getId()) == null) {
+            throw new ServiceException("请先绑定提现银行卡");
+        }
+        List<DistFinanceLedger> ledgers = listWithdrawableLedgers(manager.getId(), manager.getStoreId());
+        if (ledgers.isEmpty()) {
+            throw new ServiceException("当前没有可提现收益");
+        }
+        long availableAmount = ledgers.stream()
+            .map(DistFinanceLedger::getAmountCents)
+            .mapToLong(value -> value == null ? 0L : value)
+            .sum();
+        if (request.getApplyAmountCents() == null || request.getApplyAmountCents() != availableAmount) {
+            throw new ServiceException("提现金额必须等于当前全部可提现金额");
+        }
+        FinanceWithdrawalCreateDTO dto = new FinanceWithdrawalCreateDTO();
+        dto.setApplicantUserId(manager.getId());
+        dto.setApplyAmountCents(availableAmount);
+        dto.setLedgerIds(ledgers.stream().map(DistFinanceLedger::getId).toList());
+        dto.setRemark("门店端提现申请");
+        Long withdrawalId = financeCenterService.createWithdrawal(dto);
+        DistFinanceWithdrawal withdrawal = withdrawalMapper.selectById(withdrawalId);
+        return SalesmanWithdrawalResultVO.builder()
+            .id(withdrawal.getId())
+            .withdrawalNo(withdrawal.getWithdrawalNo())
+            .applyAmountCents(withdrawal.getApplyAmountCents())
+            .auditStatus(withdrawal.getAuditStatus())
+            .build();
     }
 
     private List<DistFinanceLedger> listDetailLedgers(Long managerUserId, AppFinanceDetailQueryDTO queryDTO) {
@@ -145,6 +207,16 @@ public class AppFinanceService {
         return new LambdaQueryWrapper<DistFinanceLedger>()
             .eq(DistFinanceLedger::getStoreId, storeId)
             .ne(DistFinanceLedger::getLedgerStatus, STATUS_REVERSED);
+    }
+
+    private List<DistFinanceLedger> listWithdrawableLedgers(Long managerUserId, Long storeId) {
+        return ledgerMapper.selectList(new LambdaQueryWrapper<DistFinanceLedger>()
+            .eq(DistFinanceLedger::getStoreId, storeId)
+            .eq(DistFinanceLedger::getBeneficiaryUserId, managerUserId)
+            .in(DistFinanceLedger::getLedgerType, LEDGER_TYPE_COMMISSION, LEDGER_TYPE_DELIVERY)
+            .eq(DistFinanceLedger::getLedgerStatus, STATUS_AVAILABLE)
+            .isNull(DistFinanceLedger::getWithdrawalId)
+            .orderByAsc(DistFinanceLedger::getId));
     }
 
     private void applyDetailTabFilter(LambdaQueryWrapper<DistFinanceLedger> wrapper, String detailTab) {
@@ -241,6 +313,37 @@ public class AppFinanceService {
         return store.getId();
     }
 
+    private DistUser requireStoreManager(Long managerUserId) {
+        DistUser manager = distUserService.getById(managerUserId);
+        if (manager == null || manager.getRoleType() != DistUserRoleType.STORE || manager.getStoreId() == null) {
+            throw new ServiceException("当前账号不是已绑定门店的店长");
+        }
+        DistStore store = distStoreService.getById(manager.getStoreId());
+        if (store == null || !"0".equals(store.getStatus())) {
+            throw new ServiceException("所属门店不存在或已停用");
+        }
+        return manager;
+    }
+
+    private TrendWindow resolveTrendWindow(AppFinanceTrendQueryDTO queryDTO) {
+        LocalDate today = LocalDate.now();
+        LocalDate startDate = queryDTO == null || queryDTO.getStartDate() == null
+            ? today.withDayOfMonth(1)
+            : queryDTO.getStartDate();
+        LocalDate endDate = queryDTO == null || queryDTO.getEndDate() == null
+            ? today
+            : queryDTO.getEndDate();
+        if (startDate.isAfter(today)) {
+            throw new ServiceException("趋势开始日期不能晚于今天");
+        }
+        LocalDateTime startTime = startDate.atStartOfDay();
+        LocalDateTime endTimeExclusive = capAtNowExclusive(endDate.plusDays(1).atStartOfDay());
+        return new TrendWindow(startTime, endTimeExclusive);
+    }
+
     private record MonthWindow(LocalDateTime startTime, LocalDateTime endTimeExclusive) {
+    }
+
+    private record TrendWindow(LocalDateTime startTime, LocalDateTime endTimeExclusive) {
     }
 }

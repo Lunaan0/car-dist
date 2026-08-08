@@ -4,6 +4,7 @@ import com.ruoyi.backend.entity.domain.DistStore;
 import com.ruoyi.backend.entity.domain.DistUser;
 import com.ruoyi.backend.enums.DistUserRoleType;
 import com.ruoyi.common.exception.ServiceException;
+import com.ruoyi.common.utils.StringUtils;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 
@@ -38,7 +39,8 @@ public class SalesmanStoreAccessService {
         }
         DistUser salesman = distUserService.getById(salesmanId);
         if (salesman == null || salesman.getStoreId() == null
-            || salesman.getRoleType() != DistUserRoleType.SALESMAN || Boolean.TRUE.equals(salesman.getStatus())) {
+            || salesman.getRoleType() != DistUserRoleType.SALESMAN || Boolean.TRUE.equals(salesman.getStatus())
+            || (StringUtils.isNotEmpty(salesman.getJobStatus()) && !"active".equals(salesman.getJobStatus()))) {
             return null;
         }
         DistStore store = distStoreService.getById(salesman.getStoreId());

@@ -272,17 +272,22 @@ public class TencentEssElectronicSignProvider implements ElectronicSignProvider 
         }
         approver.put("RecipientId", recipientId);
         if ("organization".equals(participant.getParticipantType())) {
-            if (firstText(enterprise.organizationSignerName()) == null
-                || firstText(enterprise.organizationSignerMobile()) == null
-                || firstText(enterprise.defaultSealId()) == null) {
+            EnterpriseContext signingEnterprise = enterprise;
+            if (participant.getOrganizationId() != null) {
+                DistCompany participantCompany = companyMapper.selectById(participant.getOrganizationId());
+                signingEnterprise = resolveEnterprise(participantCompany);
+            }
+            if (firstText(signingEnterprise.organizationSignerName()) == null
+                || firstText(signingEnterprise.organizationSignerMobile()) == null
+                || firstText(signingEnterprise.defaultSealId()) == null) {
                 throw new ServiceException("合同主体未配置腾讯电子签企业签署人或印章，主体编号："
-                    + enterprise.code());
+                    + signingEnterprise.code());
             }
             approver.put("ApproverType", 0);
             approver.put("OrganizationName", firstText(participant.getParticipantName(),
-                enterprise.organizationName()));
-            approver.put("ApproverName", enterprise.organizationSignerName());
-            approver.put("ApproverMobile", enterprise.organizationSignerMobile());
+                signingEnterprise.organizationName()));
+            approver.put("ApproverName", signingEnterprise.organizationSignerName());
+            approver.put("ApproverMobile", signingEnterprise.organizationSignerMobile());
         } else {
             approver.put("ApproverType", 1);
             approver.put("ApproverName", firstText(participant.getParticipantName(),
@@ -351,10 +356,13 @@ public class TencentEssElectronicSignProvider implements ElectronicSignProvider 
 
     private void verifyTemplate(DistContractTemplate local, TemplateInfo remote) {
         String templateName = firstText(local.getTemplateName(), local.getTemplateKey());
+        boolean doubleEnterprise = firstText(local.getCounterpartyOrganizationRecipientId()) != null;
+        String counterpartyRecipientId = doubleEnterprise
+            ? local.getCounterpartyOrganizationRecipientId() : local.getPersonRecipientId();
         if (firstText(local.getTemplateCode()) == null
             || firstText(local.getTemplateVersion()) == null
             || firstText(local.getOrganizationRecipientId()) == null
-            || firstText(local.getPersonRecipientId()) == null) {
+            || firstText(counterpartyRecipientId) == null) {
             throw new ServiceException("后台模板 ID、版本或参与方 ID 配置不完整：" + templateName);
         }
         if (remote == null) {
@@ -372,7 +380,7 @@ public class TencentEssElectronicSignProvider implements ElectronicSignProvider 
                 && local.getOrganizationRecipientId().equals(item.getRecipientId()));
         boolean personRecipientExists = remote.getRecipients() != null
             && java.util.Arrays.stream(remote.getRecipients()).anyMatch(item -> item != null
-                && local.getPersonRecipientId().equals(item.getRecipientId()));
+                && counterpartyRecipientId.equals(item.getRecipientId()));
         if (!organizationRecipientExists || !personRecipientExists) {
             throw new ServiceException("腾讯电子签模板参与方 ID 与后台配置不一致：" + templateName);
         }
@@ -381,7 +389,7 @@ public class TencentEssElectronicSignProvider implements ElectronicSignProvider 
                 && local.getOrganizationRecipientId().equals(item.getComponentRecipientId()));
         boolean personComponentExists = remote.getSignComponents() != null
             && java.util.Arrays.stream(remote.getSignComponents()).anyMatch(item -> item != null
-                && local.getPersonRecipientId().equals(item.getComponentRecipientId()));
+                && counterpartyRecipientId.equals(item.getComponentRecipientId()));
         if (!organizationComponentExists || !personComponentExists) {
             throw new ServiceException("腾讯电子签模板未同时配置企业公章和个人签名控件：" + templateName);
         }
@@ -396,6 +404,9 @@ public class TencentEssElectronicSignProvider implements ElectronicSignProvider 
         frozen.setTemplateVersion(record.getTemplateVersion());
         frozen.setOrganizationRecipientId(record.getOrganizationRecipientId());
         frozen.setPersonRecipientId(record.getPersonRecipientId());
+        if (record.getContractType() == com.ruoyi.backend.enums.ContractType.REGION_OPERATION) {
+            frozen.setCounterpartyOrganizationRecipientId(record.getPersonRecipientId());
+        }
         verifyTemplate(frozen, loadRemoteTemplates(enterprise).get(record.getTemplateCode()));
     }
 

@@ -15,6 +15,8 @@ public class DistContractTemplateSaveDTO {
     private String templateVersion;
     private String organizationRecipientId;
     private String personRecipientId;
+    private String counterpartyOrganizationRecipientId;
+    private String applicableCompanyType;
     private String providerCode;
     private String enabled;
     private String remark;

@@ -22,6 +22,10 @@ public class DistContractTemplate extends BaseEntity {
     private String organizationRecipientId;
     /** 腾讯模板中个人签署方的 RecipientId，用于绑定个人签名控件。 */
     private String personRecipientId;
+    /** 分公司经营协议的乙方企业参与方 ID；其他合同类型可为空。 */
+    private String counterpartyOrganizationRecipientId;
+    /** province/city/district；为空表示通用模板。 */
+    private String applicableCompanyType;
     private String providerCode;
     private String enabled;
 }

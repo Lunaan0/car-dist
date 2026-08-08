@@ -42,7 +42,7 @@ public class SalesLeadController {
         return AjaxResult.success(salesLeadService.listForSalesman(getRequiredDistUserId(), queryDTO));
     }
 
-    @Operation(summary = "查询门店待领取线索", description = "仅返回当前业务员所在门店尚未分配负责人的有效线索。")
+    @Operation(summary = "查询门店待领取线索", description = "返回当前业务员所在门店尚未分配负责人的待跟进、跟进中及已成交线索；已成交线索领取后仅可查看。")
     @GetMapping("/unassigned")
     public AjaxResult listUnassigned(SalesLeadQueryDTO queryDTO) {
         return AjaxResult.success(salesLeadService.listUnassignedForSalesman(getRequiredDistUserId(), queryDTO));
@@ -60,7 +60,7 @@ public class SalesLeadController {
         return AjaxResult.success(salesLeadService.listFollowLogsForSalesman(getRequiredDistUserId(), queryDTO));
     }
 
-    @Operation(summary = "领取门店待分配线索", description = "当前业务员只能领取本人所在门店尚未分配且有效的线索。")
+    @Operation(summary = "领取门店待分配线索", description = "当前业务员只能领取本人所在门店尚未分配的待跟进、跟进中或已成交线索。")
     @PostMapping("/unassigned/{leadId}/claim")
     public AjaxResult claim(@PathVariable Long leadId) {
         salesLeadService.claimUnassignedLead(getRequiredDistUserId(), leadId);
@@ -100,7 +100,7 @@ public class SalesLeadController {
         return AjaxResult.success(salesLeadService.createPlan(getRequiredDistUserId(), leadId, createDTO));
     }
 
-    @Operation(summary = "更新客户线索状态", description = "支持将线索转为意向客户，或将线索、待跟进和跟进中记录置为失效；成交和跟进中状态仍由订单或跟进动作自动流转。")
+    @Operation(summary = "更新客户线索状态", description = "支持将线索转为意向客户，或将线索、待跟进和跟进中记录标记流失；成交和跟进中状态仍由订单或跟进动作自动流转。")
     @PutMapping("/{leadId}/status")
     public AjaxResult updateStatus(@PathVariable Long leadId,
                                    @Valid @RequestBody SalesLeadStatusUpdateDTO updateDTO) {

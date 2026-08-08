@@ -11,8 +11,8 @@ public enum SalesLeadStatus implements BaseEnum<String> {
     LEAD("lead", "线索"),
     PENDING("pending", "待跟进"),
     FOLLOWING("following", "跟进中"),
-    ORDERED("ordered", "已下单"),
-    INVALID("invalid", "已失效");
+    ORDERED("ordered", "已成交"),
+    INVALID("invalid", "已流失");
 
     @JsonValue
     @EnumValue

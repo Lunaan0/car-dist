@@ -59,6 +59,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.concurrent.ThreadLocalRandom;
 import java.util.stream.Collectors;
 
 @Service
@@ -68,6 +69,10 @@ public class DistUserServiceImpl extends ServiceImpl<DistUserMapper, DistUser> i
     private static final List<String> ALLOWED_JOB_STATUS = List.of("active", "suspended", "transferred", "left");
     private static final int APP_PASSWORD_MIN_LENGTH = 6;
     private static final int APP_PASSWORD_MAX_LENGTH = 20;
+    private static final String PROMOTION_CODE_PREFIX = "LC";
+    private static final int PROMOTION_CODE_LENGTH = 6;
+    private static final int PROMOTION_CODE_MAX_RETRIES = 10;
+    private static final String PROMOTION_CODE_CHARACTERS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
 
     private final DistOrganizationTreeService distOrganizationTreeService;
     private final DistStoreMapper distStoreMapper;
@@ -472,6 +477,22 @@ public class DistUserServiceImpl extends ServiceImpl<DistUserMapper, DistUser> i
     }
 
     @Override
+    public String generatePromotionCode() {
+        for (int retryCount = 0; retryCount < PROMOTION_CODE_MAX_RETRIES; retryCount++) {
+            StringBuilder code = new StringBuilder(PROMOTION_CODE_PREFIX);
+            for (int i = 0; i < PROMOTION_CODE_LENGTH; i++) {
+                int index = ThreadLocalRandom.current().nextInt(PROMOTION_CODE_CHARACTERS.length());
+                code.append(PROMOTION_CODE_CHARACTERS.charAt(index));
+            }
+            String candidate = code.toString();
+            if (!countByPromotionCode(candidate)) {
+                return candidate;
+            }
+        }
+        throw new ServiceException("生成推广码失败，请重试");
+    }
+
+    @Override
     @Transactional(rollbackFor = Exception.class)
     public boolean bindPromoter(Long distUserId, String promotionCode) {
         DistUser currentUser = selectUserForUpdate(distUserId);
@@ -745,7 +766,13 @@ public class DistUserServiceImpl extends ServiceImpl<DistUserMapper, DistUser> i
         distUser.setLevel(level);
         distUser.setParentId(dto.getParentId());
         distUser.setReferrerId(dto.getReferrerId());
-        distUser.setPromotionCode(normalizeText(dto.getPromotionCode()));
+        String promotionCode = normalizeText(dto.getPromotionCode());
+        if (promotionCode != null) {
+            distUser.setPromotionCode(promotionCode);
+        } else if (distUser.getId() == null) {
+            // 推广码属于服务端身份数据：新增账号时前端未传则自动生成；编辑未传时保留原值，禁止被意外清空。
+            distUser.setPromotionCode(generatePromotionCode());
+        }
         distUser.setStoreId(dto.getStoreId());
         // 所有组织账号在每次保存时都必须明确提交代表主体，不能让历史兼容逻辑长期保留无主体账号。
         distUser.setCompanyId(dto.getCompanyId());

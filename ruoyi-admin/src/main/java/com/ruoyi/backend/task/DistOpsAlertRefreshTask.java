@@ -13,7 +13,7 @@ public class DistOpsAlertRefreshTask {
 
     private final IDistOpsAlertService distOpsAlertService;
 
-    @Scheduled(cron = "0 0/30 * * * ?")
+    @Scheduled(cron = "${dist.ops-warning.cron:0 0/5 * * * ?}")
     public void refreshWarnings() {
         try {
             distOpsAlertService.refreshWarnings();

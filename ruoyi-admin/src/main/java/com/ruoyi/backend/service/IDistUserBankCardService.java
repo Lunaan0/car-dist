@@ -16,5 +16,8 @@ public interface IDistUserBankCardService extends IService<DistUserBankCard> {
      */
     DistUserBankCard getCurrentBankCardEntity(Long userId);
 
+    /** 向当前账号已绑定手机号发送绑卡验证码，不接受客户端指定手机号。 */
+    void sendBindingSmsCode(Long userId);
+
     AppUserBankCardVO bindCurrentBankCard(Long userId, AppUserBankCardBindDTO dto);
 }

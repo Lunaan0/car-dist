@@ -67,6 +67,9 @@ public class SalesmanBusinessDataVO {
     @AllArgsConstructor
     @Schema(description = "业务员营业订单明细")
     public static class BusinessDetailVO {
+        @Schema(description = "收益台账主键 ID，用于明细稳定分页和客户端列表唯一标识")
+        private Long ledgerId;
+
         @Schema(description = "业务类型：new_car、accessory、customer_referral、charging 或 after_sale")
         private String businessType;
 
@@ -88,7 +91,7 @@ public class SalesmanBusinessDataVO {
         @Schema(description = "结算时冻结的分佣比例；客户转介绍固定奖励时为空")
         private String commissionRatePercent;
 
-        @Schema(description = "原始订单状态值")
+        @Schema(description = "原始收益台账状态值")
         private Object orderStatus;
 
         @Schema(description = "台账发生时间，即佣金或固定奖励被确认并写入台账的时间")

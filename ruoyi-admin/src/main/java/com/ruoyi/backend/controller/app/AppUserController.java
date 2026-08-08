@@ -4,6 +4,7 @@ import com.ruoyi.backend.entity.domain.DistUser;
 import com.ruoyi.backend.entity.dto.AppSmsCodeSendDTO;
 import com.ruoyi.backend.entity.dto.AppUserAvatarUpdateDTO;
 import com.ruoyi.backend.entity.dto.AppUserIdentityBindDTO;
+import com.ruoyi.backend.entity.dto.AppUserPasswordUpdateDTO;
 import com.ruoyi.backend.entity.dto.AppUserPhoneUpdateDTO;
 import com.ruoyi.backend.entity.dto.AppUserReminderSettingUpdateDTO;
 import com.ruoyi.backend.entity.dto.AppWechatSubscribeAuthDTO;
@@ -98,6 +99,13 @@ public class AppUserController {
         AjaxResult result = AjaxResult.success();
         result.put("objectKey", avatar);
         return result;
+    }
+
+    @Operation(summary = "修改当前用户登录密码", description = "校验当前登录用户的旧密码后更新 App 登录密码，新密码长度为6到20位。")
+    @PutMapping("/password")
+    public AjaxResult updatePassword(@Valid @RequestBody AppUserPasswordUpdateDTO dto) {
+        appUserProfileService.updatePassword(getRequiredDistUserId(), dto);
+        return AjaxResult.success();
     }
 
     @Operation(summary = "查询当前用户分享信息", description = "根据 App-Authorization 解析当前用户，并返回分享页面所需的用户 ID、昵称和头像。")

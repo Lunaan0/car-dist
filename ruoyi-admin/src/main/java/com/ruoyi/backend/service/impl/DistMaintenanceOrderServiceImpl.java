@@ -12,6 +12,7 @@ import com.ruoyi.backend.enums.MaintenanceOrderStatus;
 import com.ruoyi.backend.enums.ServiceTechnicianSkill;
 import com.ruoyi.backend.mapper.DistMaintenanceOrderMapper;
 import com.ruoyi.backend.mapper.DistMaintenanceOrderItemMapper;
+import com.ruoyi.backend.service.BusinessOutboxService;
 import com.ruoyi.backend.service.DistBusinessAttributionSnapshotService;
 import com.ruoyi.backend.service.OwnerSalesmanAttributionService;
 
@@ -53,6 +54,7 @@ public class DistMaintenanceOrderServiceImpl extends ServiceImpl<DistMaintenance
     private final IDistMaintenanceServiceService distMaintenanceServiceService;
     private final DistMaintenanceOrderItemMapper distMaintenanceOrderItemMapper;
     private final DistBusinessAttributionSnapshotService attributionSnapshotService;
+    private final BusinessOutboxService outboxService;
 
     @Override
     @Transactional(rollbackFor = Exception.class)
@@ -218,6 +220,7 @@ public class DistMaintenanceOrderServiceImpl extends ServiceImpl<DistMaintenance
     }
 
     @Override
+    @Transactional(rollbackFor = Exception.class)
     public void completeByTechnician(Long orderId, Long technicianId, String completionImages, String completionRemark) {
         // 上门维保一旦派单即进入技师的处理中列表，可由承接技师直接提交完工信息。
         // technicianId 条件必须保留，防止未派单订单或其他技师的订单被越权推进。
@@ -234,9 +237,11 @@ public class DistMaintenanceOrderServiceImpl extends ServiceImpl<DistMaintenance
             .set(DistMaintenanceOrder::getCompletionRemark, completionRemark))) {
             throw new ServiceException("当前维保订单无法确认完成");
         }
+        appendCompletionIncomeEvent(orderId);
     }
 
     @Override
+    @Transactional(rollbackFor = Exception.class)
     public void completeFromAfterSale(Long orderId) {
         DistMaintenanceOrder order = requireOrder(orderId);
         MaintenanceOrderStatus current = MaintenanceOrderStatus.fromCode(order.getOrderStatus());
@@ -250,6 +255,21 @@ public class DistMaintenanceOrderServiceImpl extends ServiceImpl<DistMaintenance
             .set(DistMaintenanceOrder::getFinishTime, java.time.LocalDateTime.now()))) {
             throw new ServiceException("维保工单状态已变化，请刷新后重试");
         }
+        appendCompletionIncomeEvent(orderId);
+    }
+
+    /**
+     * 维修订单可能在完工前已支付。支付时因未满足“已完成”条件不会生成佣金台账，
+     * 因此完工后必须补发事件，触发针对该订单的即时核算；幂等键保证重复完工请求不重复入账。
+     */
+    private void appendCompletionIncomeEvent(Long orderId) {
+        outboxService.append(
+            "maintenance_order",
+            orderId,
+            "MAINTENANCE_ORDER_COMPLETED",
+            "MAINTENANCE_ORDER_COMPLETED:" + orderId,
+            Map.of("orderId", orderId)
+        );
     }
 
     @Override

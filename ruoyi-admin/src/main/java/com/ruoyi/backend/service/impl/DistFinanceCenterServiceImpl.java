@@ -24,6 +24,7 @@ import com.ruoyi.backend.entity.dto.FinanceLedgerReverseDTO;
 import com.ruoyi.backend.entity.dto.FinanceAuditDTO;
 import com.ruoyi.backend.entity.dto.FinanceSettlementCreateDTO;
 import com.ruoyi.backend.entity.dto.FinanceWithdrawalCreateDTO;
+import com.ruoyi.backend.entity.dto.FinanceWithdrawalQueryDTO;
 import com.ruoyi.backend.entity.dto.FinanceLedgerAdjustmentDTO;
 import com.ruoyi.backend.entity.dto.DistReportQueryDTO;
 import com.ruoyi.backend.entity.dto.CommissionBusinessRuleDTO;
@@ -56,6 +57,7 @@ import com.ruoyi.backend.service.DistReferralIncomeDetailService;
 import com.ruoyi.backend.service.IDistUserService;
 import com.ruoyi.backend.service.IDistUserBankCardService;
 import com.ruoyi.backend.service.DistBusinessAttributionSnapshotService;
+import com.ruoyi.backend.utils.AppSecurityUtils;
 import com.ruoyi.common.exception.ServiceException;
 import com.ruoyi.common.utils.DateUtils;
 import com.ruoyi.common.utils.PageUtils;
@@ -137,6 +139,13 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
         if (event == null || StringUtils.isEmpty(event.getEventType())) {
             return;
         }
+        if ("MAINTENANCE_ORDER_COMPLETED".equals(event.getEventType())) {
+            if (!"maintenance_order".equals(event.getAggregateType()) || event.getAggregateId() == null) {
+                throw new ServiceException("维修收益事件聚合信息不合法，eventId=" + event.getEventId());
+            }
+            syncMaintenanceOrderCommission(event.getAggregateId());
+            return;
+        }
         if (!List.of("CAR_DEPOSIT_PAID", "CAR_FINAL_PAYMENT_PAID", "VEHICLE_DELIVERED")
             .contains(event.getEventType())) {
             return;
@@ -159,6 +168,32 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
                 // 其他事件不会改变当前财务台账事实，禁止为兼容而回退到全量扫描。
             }
         }
+    }
+
+    /**
+     * 按维修完工事件定点核算佣金。订单在完工前已支付时，支付同步会因未完工跳过；
+     * 此处只补齐该订单，且仍要求已完成、已支付和有效归属快照，不回退为全表扫描。
+     */
+    private void syncMaintenanceOrderCommission(Long orderId) {
+        DistMaintenanceOrder order = maintenanceOrderService.getById(orderId);
+        if (!isMaintenanceCommissionEligible(order)) {
+            return;
+        }
+        CommissionBusinessRuleDTO rule = deliveryRuleConfigService.getConfig().getBusinessRules().stream()
+            .filter(item -> "after_sale".equals(item.getBusinessType()) && Boolean.TRUE.equals(item.getEnabled()))
+            .findFirst().orElse(null);
+        if (rule == null) {
+            return;
+        }
+        DistBusinessAttributionSnapshot snapshot = attributionSnapshotService.find("maintenance_order_commission", orderId);
+        Map<Long, DistUser> commissionUsers = snapshot == null ? Map.of() : loadUsers(
+            attributionSnapshotService.readNodes(snapshot).stream()
+                .map(DistBusinessAttributionSnapshotService.AttributionNode::getBeneficiaryUserId)
+                .toList());
+        syncBusinessCommission("after_sale", "maintenance_order_commission", order.getId(), order.getOrderNo(),
+            order.getUserId(), yuanToCents(order.getTotalAmount()),
+            order.getFinishTime() == null ? DateUtils.toLocalDateTime(order.getUpdateTime()) : order.getFinishTime(),
+            rule, commissionUsers);
     }
 
     @Override
@@ -412,10 +447,19 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
     }
 
     @Override
-    public IPage<FinanceWithdrawalVO> listWithdrawal(Integer pageNum, Integer pageSize) {
+    public IPage<FinanceWithdrawalVO> listWithdrawal(FinanceWithdrawalQueryDTO query) {
+        FinanceWithdrawalQueryDTO safeQuery = query == null ? new FinanceWithdrawalQueryDTO() : query;
+        LambdaQueryWrapper<DistFinanceWithdrawal> wrapper = new LambdaQueryWrapper<DistFinanceWithdrawal>()
+            .like(StringUtils.isNotEmpty(safeQuery.getWithdrawalNo()), DistFinanceWithdrawal::getWithdrawalNo,
+                safeQuery.getWithdrawalNo())
+            .like(StringUtils.isNotEmpty(safeQuery.getApplicantName()), DistFinanceWithdrawal::getApplicantName,
+                safeQuery.getApplicantName())
+            .eq(StringUtils.isNotEmpty(safeQuery.getAuditStatus()), DistFinanceWithdrawal::getAuditStatus,
+                safeQuery.getAuditStatus())
+            .orderByDesc(DistFinanceWithdrawal::getCreateTime);
         IPage<DistFinanceWithdrawal> page = withdrawalMapper.selectPage(
-            new Page<>(PageUtils.normalizePageNum(pageNum), PageUtils.normalizePageSize(pageSize, 20, 200)),
-            new LambdaQueryWrapper<DistFinanceWithdrawal>().orderByDesc(DistFinanceWithdrawal::getCreateTime));
+            new Page<>(PageUtils.normalizePageNum(safeQuery.getPageNum()),
+                PageUtils.normalizePageSize(safeQuery.getPageSize(), 20, 200)), wrapper);
         return page.convert(item -> copyTo(item, FinanceWithdrawalVO::new));
     }
 
@@ -525,7 +569,9 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     public Long createWithdrawal(FinanceWithdrawalCreateDTO dto) {
-        List<DistFinanceLedger> ledgers = loadLedgers(dto.getLedgerIds(), STATUS_SETTLED);
+        // available 台账既可进入批量结算，也可由受益人主动提现；两个入口都通过后续 CAS
+        // 抢占同一状态，保证一笔佣金不可能同时进入结算单和提现单。
+        List<DistFinanceLedger> ledgers = loadLedgers(dto.getLedgerIds(), STATUS_AVAILABLE);
         Long withdrawThresholdCents = deliveryRuleConfigService.getConfig().getWithdrawThresholdCents();
         if (withdrawThresholdCents != null && dto.getApplyAmountCents() < withdrawThresholdCents) {
             throw new ServiceException("提现金额未达到当前提现门槛");
@@ -534,7 +580,7 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
             throw new ServiceException("提现台账必须归属同一申请人");
         }
         if (sumAmount(ledgers) != dto.getApplyAmountCents()) {
-            throw new ServiceException("提现金额必须与选中已结算台账金额一致");
+            throw new ServiceException("提现金额必须与选中可提现台账金额一致");
         }
         DistFinanceWithdrawal withdrawal = new DistFinanceWithdrawal();
         withdrawal.setWithdrawalNo("FW" + IdUtils.fastSimpleUUID().substring(0, 20).toUpperCase());
@@ -555,7 +601,7 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
         withdrawal.setApplyAmountCents(dto.getApplyAmountCents());
         withdrawal.setAuditStatus("pending");
         withdrawal.setRemark(dto.getRemark());
-        withdrawal.setCreateBy(SecurityUtils.getUsername());
+        withdrawal.setCreateBy(resolveWithdrawalCreator(dto.getApplicantUserId()));
         withdrawalMapper.insert(withdrawal);
         for (DistFinanceLedger ledger : ledgers) {
             assignWithdrawal(ledger.getId(), withdrawal.getId(), STATUS_WITHDRAWING);
@@ -581,22 +627,25 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
         } else if ("pay".equals(action) && "approved".equals(withdrawal.getAuditStatus())) {
             targetStatus = "paid";
         } else if ("cancel".equals(action) && "approved".equals(withdrawal.getAuditStatus())) {
-            // 付款人拒绝付款或发现异常时，允许把已审核通过的提现单取消，释放台账回到 settled。
+            // 付款人拒绝付款或发现异常时，允许把已审核通过的提现单取消，释放台账回到 available。
             // 避免提现单永久卡在 approved，关联台账锁死在 WITHDRAWING 状态。
             targetStatus = "cancelled";
         } else {
             throw new ServiceException("当前提现申请不支持该操作");
         }
+        String auditRemark = trimToNull(dto.getRemark());
+        if ("reject".equals(action) && auditRemark == null) {
+            throw new ServiceException("驳回原因不能为空");
+        }
         if ("pay".equals(action)) {
             requirePaymentVoucher(dto);
-            assertDifferentFinanceOperator(withdrawal.getAuditBy(), operator, "提现审核人与付款登记人不能是同一账号");
         }
 
         LambdaUpdateWrapper<DistFinanceWithdrawal> update = new LambdaUpdateWrapper<DistFinanceWithdrawal>()
             .eq(DistFinanceWithdrawal::getId, id)
             .eq(DistFinanceWithdrawal::getAuditStatus, expectedStatus)
             .set(DistFinanceWithdrawal::getAuditStatus, targetStatus)
-            .set(DistFinanceWithdrawal::getAuditRemark, dto.getRemark())
+            .set(DistFinanceWithdrawal::getAuditRemark, auditRemark)
             .set(DistFinanceWithdrawal::getUpdateBy, operator);
         LocalDateTime operatedTime = LocalDateTime.now();
         if ("approve".equals(action) || "reject".equals(action)) {
@@ -613,7 +662,7 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
             throw new ServiceException("提现申请状态已变化，请刷新后重试");
         }
         if ("reject".equals(action) || "cancel".equals(action)) {
-            // 驳回（pending→rejected）和取消（approved→cancelled）都需要释放台账回到 settled，
+            // 驳回（pending→rejected）和取消（approved→cancelled）都需要释放台账回到 available，
             // 让业务员可以重新发起提现。
             releaseWithdrawalLedgers(id);
         } else if ("pay".equals(action)) {
@@ -770,8 +819,7 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
         CommissionBusinessRuleDTO afterSaleRule = rules.get("after_sale");
         if (afterSaleRule != null) {
             for (DistMaintenanceOrder order : maintenanceOrderService.list()) {
-                if (order.getUserId() != null && order.getTotalAmount() != null && order.getTotalAmount().compareTo(BigDecimal.ZERO) > 0
-                    && "3".equals(order.getOrderStatus()) && "1".equals(order.getPayStatus())) {
+                if (isMaintenanceCommissionEligible(order)) {
                     syncBusinessCommission("after_sale", "maintenance_order_commission", order.getId(), order.getOrderNo(), order.getUserId(),
             yuanToCents(order.getTotalAmount()), order.getFinishTime() == null
                 ? DateUtils.toLocalDateTime(order.getUpdateTime()) : order.getFinishTime(), afterSaleRule, commissionUserIndex);
@@ -899,6 +947,12 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
      */
     static boolean isRescueCommissionEligible(DistRescueOrder order) {
         return order != null && "3".equals(order.getOrderStatus()) && "1".equals(order.getPayStatus());
+    }
+
+    static boolean isMaintenanceCommissionEligible(DistMaintenanceOrder order) {
+        return order != null && order.getUserId() != null && order.getTotalAmount() != null
+            && order.getTotalAmount().compareTo(BigDecimal.ZERO) > 0
+            && "3".equals(order.getOrderStatus()) && "1".equals(order.getPayStatus());
     }
 
     /**
@@ -1260,7 +1314,7 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
             .eq(DistFinanceLedger::getWithdrawalId, withdrawalId)
             .eq(DistFinanceLedger::getLedgerStatus, STATUS_WITHDRAWING)
             .set(DistFinanceLedger::getWithdrawalId, null)
-            .set(DistFinanceLedger::getLedgerStatus, STATUS_SETTLED));
+            .set(DistFinanceLedger::getLedgerStatus, STATUS_AVAILABLE));
     }
 
     /** 付款是不可逆资金动作，付款前再次验证结算单内的每条来源没有被取消、退款或冲正。 */
@@ -1287,7 +1341,7 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
     private void assignWithdrawal(Long ledgerId, Long withdrawalId, String status) {
         int updated = ledgerMapper.update(null, new LambdaUpdateWrapper<DistFinanceLedger>()
             .eq(DistFinanceLedger::getId, ledgerId)
-            .eq(DistFinanceLedger::getLedgerStatus, STATUS_SETTLED)
+            .eq(DistFinanceLedger::getLedgerStatus, STATUS_AVAILABLE)
             .isNull(DistFinanceLedger::getWithdrawalId)
             .set(DistFinanceLedger::getWithdrawalId, withdrawalId)
             .set(DistFinanceLedger::getLedgerStatus, status));
@@ -1339,6 +1393,21 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
         if (previousOperator.trim().equalsIgnoreCase(currentOperator == null ? "" : currentOperator.trim())) {
             throw new ServiceException(sameOperatorMessage);
         }
+    }
+
+    /**
+     * 提现创建同时服务于后台财务端和 App 端，两端放入 SecurityContext 的 principal 类型不同。
+     * App 端必须先校验 token 用户与申请人一致，再使用稳定的用户 ID 写入审计字段；后台端仍记录管理员账号。
+     */
+    private String resolveWithdrawalCreator(Long applicantUserId) {
+        Long appUserId = AppSecurityUtils.getDistUserId();
+        if (appUserId == null) {
+            return SecurityUtils.getUsername();
+        }
+        if (!appUserId.equals(applicantUserId)) {
+            throw new ServiceException("提现申请人与当前 App 登录用户不一致");
+        }
+        return "app-user:" + appUserId;
     }
 
     private String trimToNull(String value) {

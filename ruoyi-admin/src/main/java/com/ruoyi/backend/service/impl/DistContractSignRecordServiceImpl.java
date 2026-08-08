@@ -37,6 +37,7 @@ import com.ruoyi.backend.service.BusinessOutboxService;
 import com.ruoyi.backend.service.ElectronicSignProvider;
 import com.ruoyi.backend.service.StoreEmploymentService;
 import com.ruoyi.backend.service.RegionQualificationService;
+import com.ruoyi.backend.service.AgentActivationService;
 import com.ruoyi.common.exception.ServiceException;
 import com.ruoyi.common.utils.uuid.IdUtils;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -89,6 +90,7 @@ public class DistContractSignRecordServiceImpl extends ServiceImpl<DistContractS
     private final TencentEssProperties tencentEssProperties;
     private final DistCompanyMapper distCompanyMapper;
     private final DistContractTemplateMapper distContractTemplateMapper;
+    private final AgentActivationService agentActivationService;
 
     /**
      * 签约中心首页按合同类型和签约状态排序，聚合出待签数量、已签数量和合同卡片列表。
@@ -270,25 +272,30 @@ public class DistContractSignRecordServiceImpl extends ServiceImpl<DistContractS
     @Transactional(rollbackFor = Exception.class)
     public AppContractDetailVO prepareRegionOperationContract(Long distUserId) {
         DistUser agent = requireCurrentUser(distUserId);
+        boolean provinceAgent = agent.getRoleType() == com.ruoyi.backend.enums.DistUserRoleType.PROVINCE_AGENT;
         boolean cityAgent = agent.getRoleType() == com.ruoyi.backend.enums.DistUserRoleType.CITY_AGENT;
         boolean districtAgent = agent.getRoleType() == com.ruoyi.backend.enums.DistUserRoleType.DISTRICT_AGENT;
-        if (!cityAgent && !districtAgent) {
-            throw new ServiceException("只有市代或区代账号可以生成分公司经营协议");
+        if (!provinceAgent && !cityAgent && !districtAgent) {
+            throw new ServiceException("只有省、市或区县代理账号可以生成分公司经营协议");
         }
+        agentActivationService.ensurePreparing(distUserId);
         DistContractSignRecord existing = findActiveContract(ContractType.REGION_OPERATION, distUserId);
         if (existing != null) {
-            backfillPendingUserCompanySnapshot(existing, agent);
+            agentActivationService.bindContract(distUserId, existing);
             ensureParticipants(existing);
             return toDetailVo(existing);
         }
-        String levelName = cityAgent ? "市级" : "区县级";
+        String levelName = provinceAgent ? "省级" : cityAgent ? "市级" : "区县级";
         DistContractSignRecord record = baseContract(agent, ContractType.REGION_OPERATION,
             ContractBizType.DIST_USER_ROLE, distUserId, levelName + "分公司经营协议");
+        DistCompany agentCompany = distCompanyMapper.selectById(agent.getCompanyId());
+        applyRegionOperationSnapshot(record, agentCompany);
         Map<String, Object> snapshot = new java.util.LinkedHashMap<>();
         snapshot.put("agentUserId", distUserId);
-        snapshot.put("companyId", record.getCompanyId());
-        snapshot.put("companyName", record.getPartyAName());
-        snapshot.put("organizationLevel", cityAgent ? "city" : "district");
+        snapshot.put("companyId", agentCompany.getId());
+        snapshot.put("companyName", agentCompany.getCompanyName());
+        snapshot.put("groupCompanyId", record.getPartyACompanyId());
+        snapshot.put("organizationLevel", provinceAgent ? "province" : cityAgent ? "city" : "district");
         snapshot.put("provinceName", defaultString(agent.getProvinceName()));
         snapshot.put("cityName", defaultString(agent.getCityName()));
         snapshot.put("districtName", defaultString(agent.getDistrictName()));
@@ -296,6 +303,7 @@ public class DistContractSignRecordServiceImpl extends ServiceImpl<DistContractS
         if (!save(record)) {
             throw new ServiceException("生成分公司经营协议失败");
         }
+        agentActivationService.bindContract(distUserId, record);
         ensureParticipants(record);
         return toDetailVo(record);
     }
@@ -412,16 +420,18 @@ public class DistContractSignRecordServiceImpl extends ServiceImpl<DistContractS
         List<DistContractParticipant> participants = ensureParticipants(record);
         // 模拟签署和真实电子签必须使用同一参与人校验，避免开发开关成为越权签署入口。
         DistContractParticipant current = participants.stream()
-            .filter(item -> "person".equals(item.getParticipantType()))
             .filter(item -> Objects.equals(item.getParticipantUserId(), distUserId))
             .findFirst()
-            .orElseThrow(() -> new ServiceException("当前用户不是该合同的个人签署参与人"));
+            .orElseThrow(() -> new ServiceException("当前用户不是该合同的授权经办人"));
         if (tencentEssProperties.isSimulationEnabled()) {
             return simulateSigning(record, participants);
         }
         assertTencentSigningReady(record);
         if (!isNotBlank(record.getProviderFlowId())) {
             record = ensureProviderFlow(record, participants);
+        }
+        if (record.getContractType() == ContractType.REGION_OPERATION) {
+            agentActivationService.markSigning(distUserId, record.getId());
         }
         String signUrl = electronicSignProvider.createSignUrl(record, current);
         return ElectronicContractLaunchVO.builder()
@@ -688,6 +698,13 @@ public class DistContractSignRecordServiceImpl extends ServiceImpl<DistContractS
         }
 
         List<DistContractParticipant> created = new ArrayList<>();
+        if (record.getContractType() == ContractType.REGION_OPERATION) {
+            created.add(insertOrganizationParticipant(record, record.getPartyACompanyId(),
+                "party_a_company", null, record.getPartyAName(), record.getOrganizationRecipientId(), 1));
+            created.add(insertOrganizationParticipant(record, record.getPartyBCompanyId(),
+                "party_b_company", record.getUserId(), record.getPartyBName(), record.getPersonRecipientId(), 2));
+            return created;
+        }
         if (record.getContractType() == ContractType.MARKETING_MANAGER) {
             DistUser manager = distUserService.getById(record.getUserId());
             created.add(insertCompanyParticipant(record, 1));
@@ -715,6 +732,31 @@ public class DistContractSignRecordServiceImpl extends ServiceImpl<DistContractS
         company.setCreateTime(LocalDateTime.now());
         participantMapper.insert(company);
         return company;
+    }
+
+    private DistContractParticipant insertOrganizationParticipant(DistContractSignRecord record,
+                                                                   Long companyId,
+                                                                   String role,
+                                                                   Long operatorUserId,
+                                                                   String name,
+                                                                   String recipientId,
+                                                                   int signOrder) {
+        if (companyId == null || !isNotBlank(name)) {
+            throw new ServiceException("企业签署参与方快照不完整");
+        }
+        DistContractParticipant participant = new DistContractParticipant();
+        participant.setContractRecordId(record.getId());
+        participant.setParticipantType("organization");
+        participant.setParticipantRole(role);
+        participant.setParticipantUserId(operatorUserId);
+        participant.setOrganizationId(companyId);
+        participant.setParticipantName(name);
+        participant.setProviderParticipantId(recipientId);
+        participant.setSignOrder(signOrder);
+        participant.setSignStatus("pending");
+        participant.setCreateTime(LocalDateTime.now());
+        participantMapper.insert(participant);
+        return participant;
     }
 
     /** 联系方式和证件号在发起合同流前冻结，后续个人资料修改不应改变已发起签署人。 */
@@ -750,8 +792,14 @@ public class DistContractSignRecordServiceImpl extends ServiceImpl<DistContractS
             return;
         }
         for (DistContractParticipant participant : participants) {
-            String expected = "organization".equals(participant.getParticipantType())
-                ? record.getOrganizationRecipientId() : record.getPersonRecipientId();
+            String expected;
+            if (record.getContractType() == ContractType.REGION_OPERATION
+                && "party_b_company".equals(participant.getParticipantRole())) {
+                expected = record.getPersonRecipientId();
+            } else {
+                expected = "organization".equals(participant.getParticipantType())
+                    ? record.getOrganizationRecipientId() : record.getPersonRecipientId();
+            }
             if (!isNotBlank(expected) || Objects.equals(expected, participant.getProviderParticipantId())) {
                 continue;
             }
@@ -1081,6 +1129,47 @@ public class DistContractSignRecordServiceImpl extends ServiceImpl<DistContractS
         }
     }
 
+    private void applyRegionOperationSnapshot(DistContractSignRecord record, DistCompany agentCompany) {
+        if (agentCompany == null || !isNotBlank(agentCompany.getCompanyName())) {
+            throw new ServiceException("代理账号尚未绑定有效的分公司主体");
+        }
+        DistCompany group = agentCompany;
+        int guard = 10;
+        while (group.getParentId() != null && guard-- > 0) {
+            group = distCompanyMapper.selectById(group.getParentId());
+            if (group == null) break;
+        }
+        if (group == null || !"group".equals(group.getCompanyType())) {
+            throw new ServiceException("代理分公司未归属集团签约主体");
+        }
+        String templateKey = agentCompany.getCompanyType() + "_operation";
+        DistContractTemplate template = distContractTemplateMapper.selectOne(
+            new LambdaQueryWrapper<DistContractTemplate>()
+                .eq(DistContractTemplate::getTemplateKey, templateKey)
+                .eq(DistContractTemplate::getProviderCode, "tencent_ess")
+                .eq(DistContractTemplate::getEnabled, "1")
+                .last("LIMIT 1"), false);
+        if (template == null) throw new ServiceException("当前代理级别的经营协议模板未配置");
+
+        record.setCompanyId(group.getId());
+        record.setCompanyTenantId(group.getTencentOrganizationId());
+        record.setSealId(group.getTencentSealId());
+        record.setPartyACompanyId(group.getId());
+        record.setPartyACompanyTenantId(group.getTencentOrganizationId());
+        record.setPartyASealId(group.getTencentSealId());
+        record.setPartyBCompanyId(agentCompany.getId());
+        record.setPartyBCompanyTenantId(agentCompany.getTencentOrganizationId());
+        record.setPartyBSealId(agentCompany.getTencentSealId());
+        record.setPartyAName(group.getCompanyName());
+        record.setPartyBName(agentCompany.getCompanyName());
+        record.setTemplateCode(template.getTemplateCode());
+        record.setTemplateVersion(isNotBlank(template.getTemplateVersion())
+            ? template.getTemplateVersion() : "pending-template-upload");
+        record.setOrganizationRecipientId(template.getOrganizationRecipientId());
+        record.setPersonRecipientId(isNotBlank(template.getCounterpartyOrganizationRecipientId())
+            ? template.getCounterpartyOrganizationRecipientId() : template.getPersonRecipientId());
+    }
+
     /**
      * 本地模拟允许在腾讯尚未开通时验证业务回写；正式签署则必须使用后台已审核并启用的完整主体配置。
      * 合同创建后冻结企业身份、印章和模板，后台换绑不会静默改变待签合同的法律主体。
@@ -1113,6 +1202,16 @@ public class DistContractSignRecordServiceImpl extends ServiceImpl<DistContractS
             || !isNotBlank(record.getOrganizationRecipientId())
             || !isNotBlank(record.getPersonRecipientId())) {
             throw new ServiceException("合同冻结的腾讯印章、模板或参与方 ID 不完整，请维护配置后重新生成合同");
+        }
+        if (record.getContractType() == ContractType.REGION_OPERATION) {
+            DistCompany counterparty = record.getPartyBCompanyId() == null ? null
+                : distCompanyMapper.selectById(record.getPartyBCompanyId());
+            if (counterparty == null || !"0".equals(counterparty.getStatus())
+                || !"ready".equals(counterparty.getTencentStatus())
+                || !isNotBlank(record.getPartyBCompanyTenantId())
+                || !isNotBlank(record.getPartyBSealId())) {
+                throw new ServiceException("代理分公司的腾讯企业身份或电子公章未就绪");
+            }
         }
     }
 
@@ -1248,6 +1347,10 @@ public class DistContractSignRecordServiceImpl extends ServiceImpl<DistContractS
         }
         if (record.getContractType() == ContractType.AREA_AUTHORIZATION) {
             regionQualificationService.activateByContract(record);
+            return;
+        }
+        if (record.getContractType() == ContractType.REGION_OPERATION) {
+            agentActivationService.activateByContract(record);
         }
     }
 

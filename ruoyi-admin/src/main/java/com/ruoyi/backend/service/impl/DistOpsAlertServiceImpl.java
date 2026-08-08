@@ -18,6 +18,7 @@ import com.ruoyi.common.utils.PageUtils;
 import com.ruoyi.common.utils.StringUtils;
 import lombok.RequiredArgsConstructor;
 import org.springframework.beans.BeanUtils;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 
 import java.time.LocalDateTime;
@@ -46,6 +47,7 @@ public class DistOpsAlertServiceImpl implements IDistOpsAlertService {
     private static final String WARNING_MAINTENANCE_DUE = "maintenance_due";
     private static final String WARNING_BENEFIT_EXPIRED = "benefit_expired";
     private static final String WARNING_LEAD_FOLLOW_UP_OVERDUE = "lead_follow_up_overdue";
+    private static final String WARNING_AGENT_SLA_PREFIX = "agent_sla_";
 
     private final DistOpsWarningRecordMapper distOpsWarningRecordMapper;
     private final OpsWarningScanner opsWarningScanner;
@@ -137,14 +139,19 @@ public class DistOpsAlertServiceImpl implements IDistOpsAlertService {
 
         List<DistOpsWarningRecord> existingRecords = distOpsWarningRecordMapper.selectList(
             Wrappers.<DistOpsWarningRecord>lambdaQuery()
-                .in(DistOpsWarningRecord::getWarningType, List.of(
-                    WARNING_STAGNANT_ORDER,
-                    WARNING_OVERDUE_REPAYMENT,
-                    WARNING_INSURANCE_EXPIRED,
-                    WARNING_MAINTENANCE_DUE,
-                    WARNING_BENEFIT_EXPIRED,
-                    WARNING_LEAD_FOLLOW_UP_OVERDUE
-                ))
+                // 代理 SLA 预警按业务类型动态生成 warningType，必须按前缀查询；否则下一轮扫描
+                // 无法命中已落库记录，会重复插入同一个 warningCode 并触发唯一索引冲突。
+                .and(query -> query
+                    .in(DistOpsWarningRecord::getWarningType, List.of(
+                        WARNING_STAGNANT_ORDER,
+                        WARNING_OVERDUE_REPAYMENT,
+                        WARNING_INSURANCE_EXPIRED,
+                        WARNING_MAINTENANCE_DUE,
+                        WARNING_BENEFIT_EXPIRED,
+                        WARNING_LEAD_FOLLOW_UP_OVERDUE
+                    ))
+                    .or()
+                    .likeRight(DistOpsWarningRecord::getWarningType, WARNING_AGENT_SLA_PREFIX))
         );
         Map<String, DistOpsWarningRecord> existingMap = existingRecords.stream()
             .collect(Collectors.toMap(DistOpsWarningRecord::getWarningCode, item -> item, (left, right) -> left, LinkedHashMap::new));
@@ -158,7 +165,7 @@ public class DistOpsAlertServiceImpl implements IDistOpsAlertService {
                 record.setFirstDetectedTime(now);
                 record.setCreateBy("system");
                 fillWarningRecord(record, candidate, now);
-                distOpsWarningRecordMapper.insert(record);
+                insertOrUpdateConcurrentWarning(record, candidate, now);
                 continue;
             }
             fillWarningRecord(record, candidate, now);
@@ -177,6 +184,30 @@ public class DistOpsAlertServiceImpl implements IDistOpsAlertService {
             distOpsWarningRecordMapper.updateById(staleRecord);
         }
         lastScanTime = now;
+    }
+
+    /**
+     * 同一应用实例由 {@link #refreshWarnings()} 的 synchronized 保证串行执行，但多节点部署时仍可能
+     * 在“查询不存在”和“插入记录”之间发生竞争。warning_code 是最终幂等键，遇到重复键后回查并更新
+     * 已由其他节点写入的记录，避免一次正常竞争中断整轮预警刷新。
+     */
+    private void insertOrUpdateConcurrentWarning(DistOpsWarningRecord newRecord,
+                                                 OpsWarningCandidate candidate,
+                                                 LocalDateTime now) {
+        try {
+            distOpsWarningRecordMapper.insert(newRecord);
+        } catch (DuplicateKeyException ex) {
+            DistOpsWarningRecord concurrentRecord = distOpsWarningRecordMapper.selectOne(
+                Wrappers.<DistOpsWarningRecord>lambdaQuery()
+                    .eq(DistOpsWarningRecord::getWarningCode, candidate.warningCode)
+                    .last("LIMIT 1")
+            );
+            if (concurrentRecord == null) {
+                throw ex;
+            }
+            fillWarningRecord(concurrentRecord, candidate, now);
+            distOpsWarningRecordMapper.updateById(concurrentRecord);
+        }
     }
 
     /**
