@@ -2,6 +2,7 @@ package com.ruoyi.backend.service;
 
 import com.ruoyi.backend.entity.domain.CarOrder;
 import com.ruoyi.backend.entity.vo.AppOrderRepaymentDetailVO;
+import com.ruoyi.backend.entity.vo.AppRepaymentOverviewVO;
 import com.ruoyi.backend.entity.vo.AppOrderFlowVO;
 import com.baomidou.mybatisplus.extension.service.IService;
 
@@ -43,4 +44,7 @@ public interface ICarOrderService extends IService<CarOrder> {
      * @return 最后一笔已完成贷款购车订单的还款明细
      */
     AppOrderRepaymentDetailVO getCurrentRepaymentDetail(Long distUserId);
+
+    /** 返回全部有效贷款，并以最近到期的一笔作为默认展示。 */
+    AppRepaymentOverviewVO getRepaymentOverview(Long distUserId);
 }

@@ -294,12 +294,16 @@ tencent:
   ess:
     # 这里只保留腾讯云 API 全局凭证、区域和回调安全参数；企业身份、印章和模板由后台数据库维护。
     enabled: ${TENCENT_ESS_ENABLED:false}
-    simulation-enabled: ${TENCENT_ESS_SIMULATION_ENABLED:false}
+    simulation-enabled: ${TENCENT_ESS_SIMULATION_ENABLED:true}
+    simulation-allowed: ${TENCENT_ESS_SIMULATION_ALLOWED:false}
     secret-id: ${TENCENT_ESS_SECRET_ID:}
     secret-key: ${TENCENT_ESS_SECRET_KEY:}
     region: ${TENCENT_ESS_REGION:ap-guangzhou}
     callback-verify-token: ${TENCENT_ESS_CALLBACK_VERIFY_TOKEN:}
     callback-encryption-key: ${TENCENT_ESS_CALLBACK_ENCRYPTION_KEY:}
+    callback-max-age-seconds: ${TENCENT_ESS_CALLBACK_MAX_AGE_SECONDS:604800}
+    callback-future-skew-seconds: ${TENCENT_ESS_CALLBACK_FUTURE_SKEW_SECONDS:300}
+    callback-replay-ttl-seconds: ${TENCENT_ESS_CALLBACK_REPLAY_TTL_SECONDS:604800}
     app-jump-url: ${TENCENT_ESS_APP_JUMP_URL:}
     sign-url-expire-seconds: ${TENCENT_ESS_SIGN_URL_EXPIRE_SECONDS:1800}
   amap:

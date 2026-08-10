@@ -98,6 +98,15 @@ public class DistUser extends BaseEntity {
      */
     private String jobStatus;
 
+    /**
+     * 最近一次成功签发 App token 的时间。
+     *
+     * <p>该字段用于下一次登录时计算“上次登录时间”，不能直接作为当前会话的展示值：
+     * 本次登录成功后数据库会立即更新为本次时间，而页面应展示更新前的历史值。</p>
+     */
+    @JsonIgnore
+    private Date lastLoginTime;
+
     
     /**
      * 最近权限重置时间

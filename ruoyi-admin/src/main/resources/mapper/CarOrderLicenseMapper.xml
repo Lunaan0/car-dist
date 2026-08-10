@@ -66,9 +66,13 @@
     </select>
 
     <select id="selectManageDetail" resultType="com.ruoyi.backend.entity.vo.CarOrderLicenseDetailVO">
-        SELECT <include refid="licenseColumns"/>
+        SELECT <include refid="licenseColumns"/>,
+               info.quoted_purchase_tax_cents, info.quoted_license_fee_cents,
+               info.confirmed_purchase_tax_cents, info.confirmed_license_fee_cents,
+               info.fee_adjustment_status, orders.final_payment_paid_time
         FROM car_order_license license
         INNER JOIN car_order orders ON orders.id = license.order_id
+        LEFT JOIN car_order_info info ON info.order_id = orders.id
         LEFT JOIN dist_user customer ON customer.id = COALESCE(orders.customer_user_id, orders.user_id)
         LEFT JOIN dist_store store ON store.id = orders.store_id
         LEFT JOIN sys_user handler ON handler.user_id = license.handler_sys_user_id

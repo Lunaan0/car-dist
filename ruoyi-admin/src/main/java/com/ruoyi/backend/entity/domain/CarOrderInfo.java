@@ -107,10 +107,14 @@ public class CarOrderInfo implements Serializable {
      */
     private Long carPriceCents;
 
-    /**
-     * 首付金额（分）
-     */
+    /** 兼容历史字段：购车需自付合计（分）。 */
     private Long downPaymentCents;
+
+    /** 车辆首付金额（分），仅按裸车成交价乘首付比例计算。 */
+    private Long vehicleDownPaymentCents;
+
+    /** 购车需自付合计（分）；按揭为车辆首付加落地费用，全款为落地总价。 */
+    private Long upfrontPaymentCents;
 
     /**
      * 贷款金额（分）

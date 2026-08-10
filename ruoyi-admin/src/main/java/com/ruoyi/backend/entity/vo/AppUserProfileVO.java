@@ -42,6 +42,9 @@ public class AppUserProfileVO {
     @Schema(description = "注册时间，格式 yyyy-MM-dd HH:mm:ss")
     private String registeredAt;
 
+    @Schema(description = "当前会话开始前的最近一次成功登录时间戳，单位毫秒；首次登录时为空")
+    private Long lastLoginTime;
+
     @Schema(description = "归属门店名称")
     private String storeName;
 

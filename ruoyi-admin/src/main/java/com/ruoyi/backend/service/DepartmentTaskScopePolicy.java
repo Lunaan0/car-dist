@@ -1,6 +1,8 @@
 package com.ruoyi.backend.service;
 
 import com.ruoyi.common.core.domain.entity.SysUser;
+import com.ruoyi.common.core.domain.entity.SysRole;
+import com.ruoyi.common.constant.UserConstants;
 import com.ruoyi.common.utils.SecurityUtils;
 import com.ruoyi.system.mapper.SysUserMapper;
 import lombok.RequiredArgsConstructor;
@@ -52,8 +54,15 @@ public class DepartmentTaskScopePolicy {
         return new Scope(ScopeType.NONE, userId, deptId, false, false);
     }
 
-    /** 按当前后台用户的所有角色选择最宽的数据范围，供各任务模块统一复用。 */
-    public static Scope resolveCurrent() {
+    /**
+     * 按当前业务权限解析数据范围。
+     *
+     * <p>传入权限时，只合并状态正常且真正授予该权限的角色，行为与 RuoYi 的
+     * {@code DataScopeAspect} 一致。未传权限的历史调用采用所有正常角色中的最窄范围作为
+     * 兼容兜底，避免一个与当前业务无关的“全部数据”角色放大敏感任务权限；新增敏感业务
+     * 必须传入控制器实际校验的权限标识。</p>
+     */
+    public static Scope resolveCurrent(String... requiredPermissions) {
         if (SecurityUtils.isAdmin()) {
             return resolve("1", SecurityUtils.getUserId(), SecurityUtils.getDeptId());
         }
@@ -62,10 +71,24 @@ public class DepartmentTaskScopePolicy {
             // 部分轻量登录上下文不会预加载角色；缺少角色时按无数据处理，不能抛 NPE 或放宽权限。
             return resolve(null, SecurityUtils.getUserId(), SecurityUtils.getDeptId());
         }
-        String dataScope = roles.stream()
-            .map(role -> role.getDataScope())
+        List<String> permissions = requiredPermissions == null ? Collections.emptyList()
+            : java.util.Arrays.stream(requiredPermissions)
+                .filter(Objects::nonNull)
+                .map(String::trim)
+                .filter(permission -> !permission.isEmpty())
+                .toList();
+        var eligibleRoles = roles.stream()
             .filter(Objects::nonNull)
-            .min((left, right) -> Integer.compare(scopePriority(left), scopePriority(right)))
+            .filter(role -> UserConstants.ROLE_NORMAL.equals(role.getStatus()));
+        if (!permissions.isEmpty()) {
+            eligibleRoles = eligibleRoles.filter(role -> grantsAny(role, permissions));
+        }
+        String dataScope = eligibleRoles
+            .map(SysRole::getDataScope)
+            .filter(Objects::nonNull)
+            .min((left, right) -> permissions.isEmpty()
+                ? Integer.compare(scopePriority(right), scopePriority(left))
+                : Integer.compare(scopePriority(left), scopePriority(right)))
             .orElse(null);
         return resolve(dataScope, SecurityUtils.getUserId(), SecurityUtils.getDeptId());
     }
@@ -76,8 +99,8 @@ public class DepartmentTaskScopePolicy {
      * <p>{@code null} 表示全量可见，空集合表示无数据；调用方必须保留这两个值的区别，
      * 不能把空集合当作未设置条件，否则会意外放宽数据权限。</p>
      */
-    public List<Long> resolveCurrentHandlerIds() {
-        return resolveHandlerIds(resolveCurrent());
+    public List<Long> resolveCurrentHandlerIds(String... requiredPermissions) {
+        return resolveHandlerIds(resolveCurrent(requiredPermissions));
     }
 
     List<Long> resolveHandlerIds(Scope scope) {
@@ -90,8 +113,8 @@ public class DepartmentTaskScopePolicy {
     }
 
     /** 详情、更新与列表共用该判断，未分派任务是否可见由当前范围策略统一决定。 */
-    public boolean canAccessCurrentHandler(Long handlerSysUserId) {
-        return canAccessHandler(resolveCurrent(), handlerSysUserId);
+    public boolean canAccessCurrentHandler(Long handlerSysUserId, String... requiredPermissions) {
+        return canAccessHandler(resolveCurrent(requiredPermissions), handlerSysUserId);
     }
 
     boolean canAccessHandler(Scope scope, Long handlerSysUserId) {
@@ -121,6 +144,11 @@ public class DepartmentTaskScopePolicy {
         if ("3".equals(scope)) return 3;
         if ("5".equals(scope)) return 4;
         return 100;
+    }
+
+    private static boolean grantsAny(SysRole role, List<String> requiredPermissions) {
+        return role.getPermissions() != null
+            && requiredPermissions.stream().anyMatch(role.getPermissions()::contains);
     }
 
     public enum ScopeType {

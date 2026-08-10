@@ -74,6 +74,33 @@ public class AgentCompanyScopeService {
             .orderByAsc(DistUser::getId));
     }
 
+    /**
+     * Returns stores in a company branch. Callers must first verify that the company is
+     * within their authorized scope; this helper intentionally does not grant access.
+     */
+    public Set<Long> descendantStoreIds(Long companyId) {
+        if (companyId == null) return Set.of();
+        List<DistCompany> companies = companyMapper.selectList(new LambdaQueryWrapper<DistCompany>()
+            .eq(DistCompany::getStatus, "0"));
+        Map<Long, List<DistCompany>> children = new LinkedHashMap<>();
+        Map<Long, DistCompany> index = new LinkedHashMap<>();
+        for (DistCompany item : companies) {
+            index.put(item.getId(), item);
+            children.computeIfAbsent(item.getParentId(), ignored -> new ArrayList<>()).add(item);
+        }
+        DistCompany root = index.get(companyId);
+        if (root == null) return Set.of();
+        Set<Long> stores = new LinkedHashSet<>();
+        ArrayDeque<DistCompany> queue = new ArrayDeque<>();
+        queue.add(root);
+        while (!queue.isEmpty()) {
+            DistCompany current = queue.removeFirst();
+            if (current.getStoreId() != null) stores.add(current.getStoreId());
+            queue.addAll(children.getOrDefault(current.getId(), List.of()));
+        }
+        return stores;
+    }
+
     @Getter
     public static class Scope {
         private final DistUser agent;

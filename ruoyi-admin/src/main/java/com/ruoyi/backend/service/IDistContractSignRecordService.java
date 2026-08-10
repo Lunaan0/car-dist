@@ -65,12 +65,12 @@ public interface IDistContractSignRecordService extends IService<DistContractSig
     /** 为已绑定分公司主体的市代或区代生成分公司经营协议。 */
     AppContractDetailVO prepareRegionOperationContract(Long distUserId);
 
-    /** 创建或复用电子签流程并返回短时效 App H5 签署地址。 */
+    /** 创建或复用正式电子签流程并返回短时效 App H5 签署地址；该入口不会隐式执行模拟签署。 */
     ElectronicContractLaunchVO startSigning(Long distUserId, Long recordId);
 
     /**
-     * 本地联调签署入口。仅在 tencent.ess.simulation-enabled=true 时可用，
-     * 复用正式签署完成后的业务回写，不调用腾讯电子签。
+     * 本地联调签署入口。仅在两个模拟安全开关均开启时用于代理经营协议，
+     * 复用代理开通业务回写，不调用腾讯电子签，也不允许模拟其他合同类型。
      */
     ElectronicContractLaunchVO simulateSigning(Long distUserId, Long recordId);
 

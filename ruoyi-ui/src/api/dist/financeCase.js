@@ -8,6 +8,14 @@ export function getFinanceCaseOverview() {
   return request({ url: '/dist-finance/case/overview', method: 'get' })
 }
 
+export function getFinanceContactConfig() {
+  return request({ url: '/dist-finance/case/contact-config', method: 'get' })
+}
+
+export function updateFinanceContactConfig(data) {
+  return request({ url: '/dist-finance/case/contact-config', method: 'put', data })
+}
+
 export function getFinanceCase(id) {
   return request({ url: `/dist-finance/case/${id}`, method: 'get' })
 }
@@ -34,6 +42,34 @@ export function supplementFinanceMaterial(data) {
 
 export function registerFinanceRepayment(data) {
   return request({ url: '/dist-finance/case/repayment', method: 'put', data })
+}
+
+export function listReferralPaymentWorks(params) {
+  return request({ url: '/dist-finance/case/referral-payment-work/list', method: 'get', params })
+}
+
+export function confirmReferralPayment(data) {
+  return request({ url: '/dist-finance/case/referral-payment-work/confirm', method: 'put', data })
+}
+
+export function getReferralPaymentProof(benefitId) {
+  return request({ url: `/dist-finance/case/referral-payment-work/${benefitId}/proof`, method: 'get' })
+}
+
+export function listLoanSettlementCases(params) {
+  return request({ url: '/dist-finance/case/loan-settlement/list', method: 'get', params })
+}
+
+export function saveLoanSettlementQuote(data) {
+  return request({ url: '/dist-finance/case/loan-settlement/quote', method: 'put', data })
+}
+
+export function confirmLoanSettlementPayment(data) {
+  return request({ url: '/dist-finance/case/loan-settlement/payment', method: 'put', data })
+}
+
+export function getLoanSettlementProof(settlementCaseId) {
+  return request({ url: `/dist-finance/case/loan-settlement/${settlementCaseId}/proof`, method: 'get' })
 }
 
 export function uploadFinanceMaterial(orderId, file) {

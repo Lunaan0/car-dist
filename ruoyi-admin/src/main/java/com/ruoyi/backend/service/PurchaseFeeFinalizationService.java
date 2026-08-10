@@ -82,21 +82,17 @@ public class PurchaseFeeFinalizationService {
         CarOrderInfo info = requireInfo(orderId);
         assertAllActualFeesPresent(info);
 
-        long finalTotal;
-        long finalUpfront;
+        FinalAmounts amounts;
         try {
-            finalTotal = addExact(info.getCarPriceCents(), info.getConfirmedPurchaseTaxCents(),
+            amounts = calculateFinalAmounts(order.getPaymentType(), info.getCarPriceCents(),
+                info.getLoanAmountCents(), info.getConfirmedPurchaseTaxCents(),
                 info.getConfirmedInsuranceCents(), info.getConfirmedLicenseFeeCents());
-            long cashVehicleAmount = PaymentType.LOAN.equals(order.getPaymentType())
-                ? Math.max(0L, Math.subtractExact(value(info.getCarPriceCents()), value(info.getLoanAmountCents())))
-                : value(info.getCarPriceCents());
-            finalUpfront = PaymentType.LOAN.equals(order.getPaymentType())
-                ? addExact(cashVehicleAmount, info.getConfirmedPurchaseTaxCents(),
-                    info.getConfirmedInsuranceCents(), info.getConfirmedLicenseFeeCents())
-                : finalTotal;
         } catch (ArithmeticException exception) {
             throw new ServiceException("订单最终金额超出系统可处理范围，请核对车辆价格和落地费用");
         }
+        long finalTotal = amounts.totalLandingCents();
+        long finalUpfront = amounts.upfrontPaymentCents();
+        long cashVehicleAmount = amounts.vehicleDownPaymentCents();
 
         /*
          * 车主打开确认页后，保险部或牌证部仍可能修改金额。确认时必须带上车主实际看到的
@@ -113,6 +109,9 @@ public class PurchaseFeeFinalizationService {
             .exists("SELECT 1 FROM car_order confirm_order WHERE confirm_order.id = car_order_info.order_id "
                 + "AND confirm_order.final_payment_paid_time IS NULL")
             .set(CarOrderInfo::getTotalCents, finalTotal)
+            .set(CarOrderInfo::getVehicleDownPaymentCents, cashVehicleAmount)
+            .set(CarOrderInfo::getUpfrontPaymentCents, finalUpfront)
+            // down_payment_cents 是历史兼容列，继续镜像购车需自付合计。
             .set(CarOrderInfo::getDownPaymentCents, finalUpfront)
             .set(CarOrderInfo::getFeeAdjustmentStatus, STATUS_CONFIRMED);
         if (orderInfoMapper.update(null, confirmUpdate) != 1) {
@@ -188,6 +187,28 @@ public class PurchaseFeeFinalizationService {
             total = Math.addExact(total, value(amount));
         }
         return total;
+    }
+
+    /** 统一计算车主确认后的三项金额；显式 0 元费用必须参与而不能被当成“未配置”。 */
+    public FinalAmounts calculateFinalAmounts(PaymentType paymentType, Long carPriceCents, Long loanAmountCents,
+                                               Long purchaseTaxCents, Long insuranceCents, Long licenseFeeCents) {
+        long carPrice = value(carPriceCents);
+        long loanAmount = value(loanAmountCents);
+        if (PaymentType.LOAN.equals(paymentType) && loanAmount > carPrice) {
+            throw new ArithmeticException("loan principal exceeds vehicle price");
+        }
+        long totalLanding = addExact(carPrice, purchaseTaxCents, insuranceCents, licenseFeeCents);
+        long vehicleDownPayment = PaymentType.LOAN.equals(paymentType)
+            ? Math.subtractExact(carPrice, loanAmount)
+            : carPrice;
+        long upfrontPayment = PaymentType.LOAN.equals(paymentType)
+            ? addExact(vehicleDownPayment, purchaseTaxCents, insuranceCents, licenseFeeCents)
+            : totalLanding;
+        return new FinalAmounts(totalLanding, vehicleDownPayment, upfrontPayment);
+    }
+
+    public record FinalAmounts(long totalLandingCents, long vehicleDownPaymentCents,
+                               long upfrontPaymentCents) {
     }
 
     private void assertFeeRange(Long amount, String fieldName) {

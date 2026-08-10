@@ -19,6 +19,7 @@ import com.ruoyi.common.exception.ServiceException;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.dao.DuplicateKeyException;
 
 import java.time.LocalDateTime;
 import java.time.ZoneId;
@@ -50,16 +51,12 @@ public class CarPaymentService {
             throw new ServiceException("订单已确认收款，无需重复发起支付");
         }
         Long amountCents = resolvePayAmount(order);
+        PaymentEnvironment environment = requireMockEnvironment();
         CarPayment existing = findLatest(orderId);
         if (existing != null && CarPaymentStatus.PENDING.name().equals(existing.getStatus())) {
             // 一个订单只能保留一笔待支付渠道流水，避免前端重复点击生成多笔可成功的交易。
+            assertSameEnvironment(environment, existing);
             return toVo(existing);
-        }
-
-        PaymentEnvironment environment = environmentResolver.resolve();
-        if (environment != PaymentEnvironment.MOCK) {
-            // 不能把“切到生产环境”误解为可以在未接入证书和回调验签前真实扣款。
-            throw new ServiceException("微信支付生产通道尚未完成商户凭证和回调验签配置，当前不能发起交易");
         }
 
         CarPayment payment = new CarPayment();
@@ -72,8 +69,18 @@ public class CarPaymentService {
         payment.setStatus(CarPaymentStatus.PENDING.name());
         payment.setRequestPayload("{\"mode\":\"mock\"}");
         payment.setResponsePayload("{\"tradeState\":\"NOTPAY\"}");
-        if (paymentMapper.insert(payment) != 1) {
-            throw new ServiceException("创建支付流水失败");
+        try {
+            if (paymentMapper.insert(payment) != 1) {
+                throw new ServiceException("创建支付流水失败");
+            }
+        } catch (DuplicateKeyException exception) {
+            // 数据库按订单约束唯一 PENDING 流水；并发请求失败后读取胜出的流水，不能再次调用支付渠道。
+            CarPayment concurrent = findPending(orderId);
+            if (concurrent == null) {
+                throw exception;
+            }
+            assertSameEnvironment(environment, concurrent);
+            return toVo(concurrent);
         }
         return toVo(payment);
     }
@@ -86,6 +93,7 @@ public class CarPaymentService {
 
     @Transactional(rollbackFor = Exception.class)
     public void confirmMockPayment(Long orderId) {
+        requireMockEnvironment();
         CarPayment payment = requireLatestPayment(orderId);
         if (CarPaymentStatus.PAID.name().equals(payment.getStatus())) {
             return;
@@ -112,6 +120,7 @@ public class CarPaymentService {
 
     @Transactional(rollbackFor = Exception.class)
     public void refund(Long orderId, CarPaymentRefundDTO dto) {
+        requireMockEnvironment();
         CarPayment payment = requireLatestPayment(orderId);
         if (!CarPaymentStatus.PAID.name().equals(payment.getStatus())) {
             throw new ServiceException("仅已支付订单可以退款");
@@ -179,13 +188,39 @@ public class CarPaymentService {
             .last("LIMIT 1"), false);
     }
 
+    private CarPayment findPending(Long orderId) {
+        return paymentMapper.selectOne(new LambdaQueryWrapper<CarPayment>()
+            .eq(CarPayment::getCarOrderId, orderId)
+            .eq(CarPayment::getStatus, CarPaymentStatus.PENDING.name())
+            .orderByDesc(CarPayment::getId)
+            // 唯一键冲突后必须使用当前读，避免事务早先建立的快照看不到并发胜出的已提交流水。
+            .last("LIMIT 1 FOR UPDATE"), false);
+    }
+
+    /** 旧购车支付服务只实现 Mock 渠道，生产配置下必须在读取或改变历史流水前直接拒绝。 */
+    private PaymentEnvironment requireMockEnvironment() {
+        PaymentEnvironment environment = environmentResolver.resolve();
+        if (environment != PaymentEnvironment.MOCK) {
+            throw new ServiceException("微信支付生产通道尚未完成商户凭证和回调验签配置，当前不能执行交易");
+        }
+        return environment;
+    }
+
+    private void assertSameEnvironment(PaymentEnvironment environment, CarPayment payment) {
+        if (!environment.getValue().equals(payment.getPaymentEnvironment())) {
+            throw new ServiceException("待支付交易属于其他支付环境，请先关闭旧交易后重试");
+        }
+    }
+
     private Long resolvePayAmount(CarOrder order) {
         if (PaymentType.LOAN.equals(order.getPaymentType())) {
             CarOrderInfo info = orderInfoMapper.selectById(order.getId());
-            if (info == null || info.getDownPaymentCents() == null || info.getDownPaymentCents() <= 0) {
-                throw new ServiceException("贷款订单缺少有效首付金额，不能发起支付");
+            Long upfront = info == null ? null : (info.getUpfrontPaymentCents() != null
+                ? info.getUpfrontPaymentCents() : info.getDownPaymentCents());
+            if (upfront == null || upfront <= 0) {
+                throw new ServiceException("贷款订单缺少有效购车需自付金额，不能发起支付");
             }
-            return info.getDownPaymentCents();
+            return upfront;
         }
         if (order.getTotalAmount() == null || order.getTotalAmount() <= 0) {
             throw new ServiceException("订单支付金额不合法");

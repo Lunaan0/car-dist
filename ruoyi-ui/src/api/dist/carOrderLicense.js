@@ -12,6 +12,18 @@ export function getCarOrderLicenseStatistics() {
   return request({ url: '/car-order-license/statistics', method: 'get' })
 }
 
+export function getLicenseServiceFeeConfig() {
+  return request({ url: '/car-order-license/fee-config', method: 'get' })
+}
+
+export function updateLicenseServiceFeeConfig(data) {
+  return request({ url: '/car-order-license/fee-config', method: 'put', data })
+}
+
+export function updateCarOrderLicenseActualFees(data) {
+  return request({ url: '/car-order-license/actual-fees', method: 'put', data })
+}
+
 export function createCarOrderLicense(orderId) {
   return request({ url: '/car-order-license/order/' + orderId, method: 'post' })
 }

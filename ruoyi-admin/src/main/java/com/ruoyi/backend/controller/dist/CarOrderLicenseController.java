@@ -2,17 +2,20 @@ package com.ruoyi.backend.controller.dist;
 
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.ruoyi.backend.entity.dto.CarOrderLicenseArchiveDTO;
+import com.ruoyi.backend.entity.dto.CarOrderLicenseActualFeeDTO;
 import com.ruoyi.backend.entity.dto.CarOrderLicenseMaterialReviewDTO;
 import com.ruoyi.backend.entity.dto.CarOrderLicenseMaterialSaveDTO;
 import com.ruoyi.backend.entity.dto.CarOrderLicensePageDTO;
 import com.ruoyi.backend.entity.dto.CarOrderLicenseProgressDTO;
 import com.ruoyi.backend.entity.dto.CarOrderLicenseSelectionDTO;
+import com.ruoyi.backend.entity.dto.LicenseServiceFeeConfigDTO;
 import com.ruoyi.backend.entity.dto.OwnerLicenseSelectionReviewDTO;
 import com.ruoyi.backend.entity.vo.CarOrderLicenseDetailVO;
 import com.ruoyi.backend.entity.vo.CarOrderLicenseMaterialVO;
 import com.ruoyi.backend.entity.vo.CarOrderLicensePageVO;
 import com.ruoyi.backend.entity.vo.CarOrderLicenseStatisticsVO;
 import com.ruoyi.backend.service.ICarOrderLicenseService;
+import com.ruoyi.backend.service.LicenseServiceFeeConfigService;
 import com.ruoyi.common.annotation.Log;
 import com.ruoyi.common.core.domain.Result;
 import com.ruoyi.common.enums.BusinessType;
@@ -36,6 +39,25 @@ import java.util.List;
 public class CarOrderLicenseController {
 
     private final ICarOrderLicenseService licenseService;
+    private final LicenseServiceFeeConfigService licenseServiceFeeConfigService;
+
+    @PreAuthorize("@ss.hasPermi('dist:car-order-license:list')")
+    @GetMapping("/fee-config")
+    public Result<LicenseServiceFeeConfigDTO> feeConfig() {
+        LicenseServiceFeeConfigDTO config = new LicenseServiceFeeConfigDTO();
+        Long configuredFee = licenseServiceFeeConfigService.getConfiguredLicenseServiceFeeCents();
+        config.setConfigured(configuredFee != null);
+        config.setLicenseServiceFeeCents(configuredFee);
+        return Result.success(config);
+    }
+
+    @PreAuthorize("@ss.hasPermi('dist:car-order-license:config')")
+    @Log(title = "上牌服务费配置", businessType = BusinessType.UPDATE)
+    @PutMapping("/fee-config")
+    public Result<Void> updateFeeConfig(@Valid @RequestBody LicenseServiceFeeConfigDTO config) {
+        licenseServiceFeeConfigService.updateLicenseServiceFeeCents(config.getLicenseServiceFeeCents());
+        return Result.success();
+    }
 
     @PreAuthorize("@ss.hasPermi('dist:car-order-license:list')")
     @GetMapping("/list")
@@ -98,6 +120,14 @@ public class CarOrderLicenseController {
     @PutMapping("/owner-selection-review")
     public Result<Void> reviewOwnerSelection(@Valid @RequestBody OwnerLicenseSelectionReviewDTO dto) {
         licenseService.reviewOwnerSelection(dto);
+        return Result.success();
+    }
+
+    @PreAuthorize("@ss.hasPermi('dist:car-order-license:edit')")
+    @Log(title = "订单牌证费用实额", businessType = BusinessType.UPDATE)
+    @PutMapping("/actual-fees")
+    public Result<Void> recordActualFees(@Valid @RequestBody CarOrderLicenseActualFeeDTO dto) {
+        licenseService.recordActualFees(dto);
         return Result.success();
     }
 

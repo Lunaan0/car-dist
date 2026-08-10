@@ -5,11 +5,15 @@ import com.ruoyi.backend.entity.vo.AppContractSignCenterVO;
 import com.ruoyi.backend.entity.vo.ElectronicContractLaunchVO;
 import com.ruoyi.backend.service.ElectronicSignProvider;
 import com.ruoyi.backend.service.IDistContractSignRecordService;
+import com.ruoyi.backend.service.TencentEssCallbackReplayGuard;
 import static com.ruoyi.backend.utils.AppSecurityUtils.getRequiredDistUserId;
 import com.ruoyi.common.core.domain.AjaxResult;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -22,10 +26,12 @@ import org.springframework.web.bind.annotation.RequestHeader;
 @RestController
 @RequestMapping("/app/contract")
 @RequiredArgsConstructor
+@Slf4j
 public class AppContractController {
 
     private final IDistContractSignRecordService distContractSignRecordService;
     private final ElectronicSignProvider electronicSignProvider;
+    private final TencentEssCallbackReplayGuard callbackReplayGuard;
 
     @Operation(summary = "查询签约中心", description = "返回当前用户的合同签约中心卡片列表。")
     @GetMapping("/sign-center")
@@ -94,7 +100,7 @@ public class AppContractController {
             getRequiredDistUserId()));
     }
 
-    @Operation(summary = "发起腾讯电子签并获取 App H5 签署链接")
+    @Operation(summary = "发起正式腾讯电子签并获取 App H5 签署链接", description = "该入口不会执行本地模拟；正式签署配置或双方签署方案未就绪时直接拒绝。")
     @PostMapping("/{recordId}/sign-url")
     public AjaxResult startSigning(@PathVariable Long recordId) {
         ElectronicContractLaunchVO data = distContractSignRecordService.startSigning(
@@ -102,7 +108,7 @@ public class AppContractController {
         return AjaxResult.success(data);
     }
 
-    @Operation(summary = "本地模拟完成合同签署", description = "仅在本地模拟开关开启时生效；复用正式签署的订单和部门任务回写，不调用腾讯电子签。")
+    @Operation(summary = "本地模拟完成代理经营协议签署", description = "仅允许在非生产环境模拟省、市或区县代理经营协议；不接受购车、门店、营销主管或区域授权合同。")
     @PostMapping("/{recordId}/simulate-sign")
     public AjaxResult simulateSigning(@PathVariable Long recordId) {
         ElectronicContractLaunchVO data = distContractSignRecordService.simulateSigning(
@@ -115,11 +121,34 @@ public class AppContractController {
      * 校验 Content-Signature 与原始请求体完全一致。
      */
     @PostMapping("/provider/tencent-ess/callback")
-    public AjaxResult tencentEssCallback(
+    public ResponseEntity<AjaxResult> tencentEssCallback(
             @RequestBody String rawBody,
             @RequestHeader(value = "Content-Signature", required = false) String contentSignature) {
-        var callback = electronicSignProvider.verifyAndDecodeCallback(rawBody, contentSignature);
-        distContractSignRecordService.applyProviderCallback(callback);
-        return AjaxResult.success();
+        TencentEssCallbackReplayGuard.ReplayClaim claim = null;
+        try {
+            var callback = electronicSignProvider.verifyAndDecodeCallback(rawBody, contentSignature);
+            claim = callbackReplayGuard.tryClaim(rawBody);
+            if (claim == null) {
+                return ResponseEntity.ok(AjaxResult.success());
+            }
+            distContractSignRecordService.applyProviderCallback(callback);
+            callbackReplayGuard.complete(claim);
+            return ResponseEntity.ok(AjaxResult.success());
+        } catch (RuntimeException exception) {
+            // 业务处理失败必须释放当前令牌，并返回真实非 2xx 状态，让腾讯按原报文继续重试。
+            releaseCallbackClaimQuietly(claim);
+            log.error("腾讯电子签回调处理失败：{}", exception.getMessage(), exception);
+            return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
+                .body(AjaxResult.error("腾讯电子签回调处理失败，请稍后重试"));
+        }
+    }
+
+    /** Redis 故障不能把本应返回给腾讯的 HTTP 500 再次转换成框架默认的 HTTP 200 异常响应。 */
+    private void releaseCallbackClaimQuietly(TencentEssCallbackReplayGuard.ReplayClaim claim) {
+        try {
+            callbackReplayGuard.release(claim);
+        } catch (RuntimeException releaseException) {
+            log.error("释放腾讯电子签回调处理锁失败：{}", releaseException.getMessage(), releaseException);
+        }
     }
 }

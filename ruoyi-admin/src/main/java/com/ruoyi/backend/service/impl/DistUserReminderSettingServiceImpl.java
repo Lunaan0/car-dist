@@ -7,6 +7,7 @@ import com.ruoyi.backend.entity.dto.AppUserReminderSettingUpdateDTO;
 import com.ruoyi.backend.entity.vo.AppUserReminderSettingVO;
 import com.ruoyi.backend.mapper.DistUserReminderSettingMapper;
 import com.ruoyi.backend.service.IDistUserReminderSettingService;
+import com.ruoyi.common.exception.ServiceException;
 import org.springframework.stereotype.Service;
 
 import java.time.LocalDateTime;
@@ -14,12 +15,16 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 import java.util.LinkedHashSet;
+import java.util.Set;
 import java.util.stream.Collectors;
 
 @Service
 public class DistUserReminderSettingServiceImpl extends ServiceImpl<DistUserReminderSettingMapper, DistUserReminderSetting> implements IDistUserReminderSettingService {
 
     private static final int DISABLED = 0;
+    private static final int ENABLED = 1;
+    private static final int DEFAULT_MONTHLY_PAYMENT_DAYS = 5;
+    private static final Set<Integer> MONTHLY_PAYMENT_DAY_OPTIONS = Set.of(3, 5, 10);
     private static final String ENABLED_TEXT = "已开启";
     private static final String DISABLED_TEXT = "未开启";
     private static final String SUBSCRIBED_TEXT = "已授权";
@@ -38,8 +43,14 @@ public class DistUserReminderSettingServiceImpl extends ServiceImpl<DistUserRemi
             entity = new DistUserReminderSetting();
             entity.setUserId(userId);
         }
-        entity.setMonthlyPaymentEnabled(resolveValue(dto.getMonthlyPaymentEnabled(), entity.getMonthlyPaymentEnabled()));
-        entity.setMonthlyPaymentDaysBefore(resolveValue(dto.getMonthlyPaymentDaysBefore(), entity.getMonthlyPaymentDaysBefore()));
+        if (dto.getMonthlyPaymentDaysBefore() != null
+                && !MONTHLY_PAYMENT_DAY_OPTIONS.contains(dto.getMonthlyPaymentDaysBefore())) {
+            throw new ServiceException("月供页面内提醒仅支持提前3、5或10天");
+        }
+        entity.setMonthlyPaymentEnabled(resolveValue(dto.getMonthlyPaymentEnabled(),
+            defaultMonthlyEnabled(entity.getMonthlyPaymentEnabled())));
+        entity.setMonthlyPaymentDaysBefore(resolveValue(dto.getMonthlyPaymentDaysBefore(),
+            normalizeMonthlyDays(entity.getMonthlyPaymentDaysBefore())));
         entity.setMaintenanceEnabled(resolveValue(dto.getMaintenanceEnabled(), entity.getMaintenanceEnabled()));
         entity.setMaintenanceKmBefore(resolveValue(dto.getMaintenanceKmBefore(), entity.getMaintenanceKmBefore()));
         entity.setInsuranceEnabled(resolveValue(dto.getInsuranceEnabled(), entity.getInsuranceEnabled()));
@@ -116,7 +127,7 @@ public class DistUserReminderSettingServiceImpl extends ServiceImpl<DistUserRemi
     }
 
     private AppUserReminderSettingVO toVo(DistUserReminderSetting entity) {
-        Integer monthlyPaymentEnabled = safeInteger(entity.getMonthlyPaymentEnabled());
+        Integer monthlyPaymentEnabled = defaultMonthlyEnabled(entity.getMonthlyPaymentEnabled());
         Integer maintenanceEnabled = safeInteger(entity.getMaintenanceEnabled());
         Integer insuranceEnabled = safeInteger(entity.getInsuranceEnabled());
         Integer wxSubscribeEnabled = safeInteger(entity.getWxSubscribeEnabled());
@@ -125,7 +136,7 @@ public class DistUserReminderSettingServiceImpl extends ServiceImpl<DistUserRemi
                 .userId(entity.getUserId())
                 .monthlyPaymentEnabled(monthlyPaymentEnabled)
                 .monthlyPaymentStatusText(resolveEnabledText(monthlyPaymentEnabled))
-                .monthlyPaymentDaysBefore(safeInteger(entity.getMonthlyPaymentDaysBefore()))
+                .monthlyPaymentDaysBefore(normalizeMonthlyDays(entity.getMonthlyPaymentDaysBefore()))
                 .maintenanceEnabled(maintenanceEnabled)
                 .maintenanceStatusText(resolveEnabledText(maintenanceEnabled))
                 .maintenanceKmBefore(safeInteger(entity.getMaintenanceKmBefore()))
@@ -150,9 +161,9 @@ public class DistUserReminderSettingServiceImpl extends ServiceImpl<DistUserRemi
         return AppUserReminderSettingVO.builder()
                 .id(null)
                 .userId(userId)
-                .monthlyPaymentEnabled(DISABLED)
-                .monthlyPaymentStatusText(DISABLED_TEXT)
-                .monthlyPaymentDaysBefore(DISABLED)
+                .monthlyPaymentEnabled(ENABLED)
+                .monthlyPaymentStatusText(ENABLED_TEXT)
+                .monthlyPaymentDaysBefore(DEFAULT_MONTHLY_PAYMENT_DAYS)
                 .maintenanceEnabled(DISABLED)
                 .maintenanceStatusText(DISABLED_TEXT)
                 .maintenanceKmBefore(DISABLED)
@@ -183,6 +194,14 @@ public class DistUserReminderSettingServiceImpl extends ServiceImpl<DistUserRemi
 
     private Integer defaultEnabled(Integer value) {
         return value == null ? 1 : value;
+    }
+
+    private Integer defaultMonthlyEnabled(Integer value) {
+        return value == null ? ENABLED : value;
+    }
+
+    private Integer normalizeMonthlyDays(Integer value) {
+        return MONTHLY_PAYMENT_DAY_OPTIONS.contains(value) ? value : DEFAULT_MONTHLY_PAYMENT_DAYS;
     }
 
     private String resolveEnabledText(Integer enabled) {

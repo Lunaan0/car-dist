@@ -56,6 +56,12 @@ public class CarOrderRepaymentRecord extends BaseEntity {
     private Long discountCents;
 
     /**
+     * 银行回单确认的本期实际付款金额，单位分。
+     * 该值保存到账事实，不从应还金额或抵扣金额反推。
+     */
+    private Long actualPaidCents;
+
+    /**
      * 实际完成时间
      */
     private LocalDateTime paidTime;

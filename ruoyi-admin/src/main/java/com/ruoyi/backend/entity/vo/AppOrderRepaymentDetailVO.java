@@ -57,6 +57,15 @@ public class AppOrderRepaymentDetailVO {
     @Schema(description = "Repayment status", example = "repaying")
     private String repaymentStatus;
 
+    @Schema(description = "Next unpaid repayment")
+    private NextRepaymentVO nextRepayment;
+
+    @Schema(description = "In-app repayment reminder; never represents SMS, WeChat or system push")
+    private ReminderVO reminder;
+
+    @Schema(description = "Bank repayment guidance")
+    private RepaymentGuideVO repaymentGuide;
+
     @Schema(description = "Discount summary")
     private DiscountSummaryVO discountSummary;
 
@@ -90,6 +99,10 @@ public class AppOrderRepaymentDetailVO {
         private String status;
         @Schema(description = "Whether this period has referral discount", example = "true")
         private Boolean discounted;
+        private LocalDate dueDate;
+        private Long dueAmountCents;
+        private Long companyPaymentCents;
+        private Long ownerPaymentCents;
     }
 
     @Data
@@ -98,7 +111,7 @@ public class AppOrderRepaymentDetailVO {
     @AllArgsConstructor
     @Schema(description = "Recent repayment record")
     public static class RecentRecordVO {
-        @Schema(description = "Repayment record ID, used to initiate payment", example = "1001")
+        @Schema(description = "Repayment record ID, used by finance reconciliation; the App does not initiate repayment", example = "1001")
         private Long id;
         @Schema(description = "Period number", example = "1")
         private Integer periodNo;
@@ -108,9 +121,55 @@ public class AppOrderRepaymentDetailVO {
         private Long dueAmountCents;
         @Schema(description = "Discount in cents", example = "328000")
         private Long discountCents;
+        @Schema(description = "Actual amount confirmed from the bank receipt, in cents", example = "328000")
+        private Long actualPaidCents;
         @Schema(description = "Paid time")
         private LocalDateTime paidTime;
         @Schema(description = "Record status", example = "paid")
         private String status;
+    }
+
+    @Data
+    @Builder
+    @NoArgsConstructor
+    @AllArgsConstructor
+    public static class NextRepaymentVO {
+        private Long repaymentRecordId;
+        private Integer periodNo;
+        private LocalDate dueDate;
+        private Long dueAmountCents;
+        private Long companyPaymentCents;
+        private Long ownerPaymentCents;
+        @Schema(description = "unpaid/due_soon/due_today/overdue/company_payment_processing/paid")
+        private String status;
+    }
+
+    @Data
+    @Builder
+    @NoArgsConstructor
+    @AllArgsConstructor
+    public static class ReminderVO {
+        private Boolean enabled;
+        private Integer daysBefore;
+        @Schema(description = "none/off/due_soon/due_today/overdue/company_payment_processing/settlement_processing")
+        private String code;
+        private String title;
+        private String message;
+        @Schema(description = "none/warning/danger/info/success")
+        private String tone;
+    }
+
+    @Data
+    @Builder
+    @NoArgsConstructor
+    @AllArgsConstructor
+    public static class RepaymentGuideVO {
+        @Schema(description = "Always BANK for owner loan repayments")
+        private String mode;
+        private Boolean canPayInApp;
+        private String institutionName;
+        private String financeContactName;
+        private String financeContactPhone;
+        private String description;
     }
 }

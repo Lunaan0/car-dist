@@ -1,6 +1,7 @@
 package com.ruoyi.backend.task;
 
 import com.ruoyi.backend.service.IDistFinanceCenterService;
+import com.ruoyi.backend.service.ReferralIncomeProjectionService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.scheduling.annotation.Scheduled;
@@ -18,11 +19,13 @@ import org.springframework.stereotype.Component;
 public class DistFinanceReconciliationTask {
 
     private final IDistFinanceCenterService financeCenterService;
+    private final ReferralIncomeProjectionService referralIncomeProjectionService;
 
     @Scheduled(cron = "${dist.finance.reconciliation.cron:0 15 * * * ?}")
     public void reconcileMissingLedgers() {
         try {
             financeCenterService.syncBusinessLedgers();
+            referralIncomeProjectionService.rebuildAll();
         } catch (Exception exception) {
             log.error("收益台账补偿对账失败", exception);
         }

@@ -1,6 +1,7 @@
 package com.ruoyi.backend.controller.app;
 
 import com.ruoyi.backend.entity.domain.DistUser;
+import com.ruoyi.backend.entity.dto.AppLoginUser;
 import com.ruoyi.backend.entity.dto.AppSmsCodeSendDTO;
 import com.ruoyi.backend.entity.dto.AppUserAvatarUpdateDTO;
 import com.ruoyi.backend.entity.dto.AppUserIdentityBindDTO;
@@ -18,6 +19,7 @@ import com.ruoyi.backend.service.IAppAuthService;
 import com.ruoyi.backend.service.IDistUserReminderSettingService;
 import com.ruoyi.backend.service.IDistUserService;
 import com.ruoyi.backend.service.AppPromotionService;
+import static com.ruoyi.backend.utils.AppSecurityUtils.getAppLoginUser;
 import static com.ruoyi.backend.utils.AppSecurityUtils.getRequiredDistUserId;
 import com.ruoyi.common.core.domain.AjaxResult;
 import com.ruoyi.common.exception.ServiceException;
@@ -75,6 +77,9 @@ public class AppUserController {
     public AjaxResult getInfo() {
         // 个人资料模型已统一完成字段白名单与敏感信息脱敏，App 接口不得直接序列化数据库实体。
         AppUserProfileVO profile = appUserProfileService.getProfile(getRequiredDistUserId());
+        AppLoginUser loginUser = getAppLoginUser();
+        // 上次登录时间属于当前 token 的会话语义，不能从已更新为“本次登录”的 dist_user 字段直接返回。
+        profile.setLastLoginTime(loginUser == null ? null : loginUser.getPreviousLoginTime());
         return AjaxResult.success(profile);
     }
 

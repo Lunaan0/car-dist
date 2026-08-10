@@ -10,6 +10,7 @@ import com.ruoyi.backend.entity.domain.DistContractTemplate;
 import com.ruoyi.backend.entity.dto.ElectronicContractCallbackDTO;
 import com.ruoyi.backend.mapper.DistCompanyMapper;
 import com.ruoyi.backend.service.ElectronicSignProvider;
+import com.ruoyi.backend.service.ElectronicSignFlowCreationException;
 import com.ruoyi.common.exception.ServiceException;
 import com.tencentcloudapi.common.AbstractModel;
 import com.tencentcloudapi.common.Credential;
@@ -104,6 +105,7 @@ public class TencentEssElectronicSignProvider implements ElectronicSignProvider 
         if (templateId == null) {
             throw new ServiceException("当前合同类型尚未配置腾讯电子签模板");
         }
+        String createdFlowId = null;
         try {
             verifyEnterpriseSeal(enterprise);
             verifyFrozenTemplate(record, enterprise);
@@ -119,6 +121,10 @@ public class TencentEssElectronicSignProvider implements ElectronicSignProvider 
             CreateFlowRequest createRequest = AbstractModel.fromJsonString(
                 objectMapper.writeValueAsString(createBody), CreateFlowRequest.class);
             CreateFlowResponse created = client(enterprise).CreateFlow(createRequest);
+            createdFlowId = created.getFlowId();
+            if (firstText(createdFlowId) == null) {
+                throw new ServiceException("腾讯电子签创建流程后未返回流程编号");
+            }
 
             Map<String, Object> documentBody = new LinkedHashMap<>();
             documentBody.put("Operator", operator(enterprise));
@@ -140,11 +146,13 @@ public class TencentEssElectronicSignProvider implements ElectronicSignProvider 
                     "FlowId", created.getFlowId()
                 )), StartFlowRequest.class);
             client(enterprise).StartFlow(startRequest);
-            return created.getFlowId();
+            return createdFlowId;
         } catch (TencentCloudSDKException exception) {
-            throw new ServiceException("腾讯电子签创建合同流程失败：" + exception.getMessage());
+            throw new ElectronicSignFlowCreationException(
+                "腾讯电子签创建合同流程失败：" + exception.getMessage(), createdFlowId, exception);
         } catch (Exception exception) {
-            throw new ServiceException("构造腾讯电子签合同请求失败：" + exception.getMessage());
+            throw new ElectronicSignFlowCreationException(
+                "构造腾讯电子签合同请求失败：" + exception.getMessage(), createdFlowId, exception);
         }
     }
 
@@ -180,6 +188,7 @@ public class TencentEssElectronicSignProvider implements ElectronicSignProvider 
 
     @Override
     public ElectronicContractCallbackDTO verifyAndDecodeCallback(String rawBody, String contentSignature) {
+        // TODO(真实腾讯电子签): 上线前使用腾讯官方回调样例联调验签、解密、重放和完成态字段映射，并保留原始报文审计。
         verifySignature(rawBody, contentSignature);
         try {
             JsonNode envelope = objectMapper.readTree(rawBody);
@@ -197,7 +206,15 @@ public class TencentEssElectronicSignProvider implements ElectronicSignProvider 
             callback.setParticipantStatus(firstText(text(data, "ApproverStatus"), text(data, "Status")));
             callback.setSignedFileUrl(firstText(text(data, "SignedFileUrl"), text(data, "FileUrl")));
             callback.setEvidenceUrl(firstText(text(data, "EvidenceUrl"), text(data, "EvidenceReportUrl")));
-            callback.setOccurredAt(number(data, "OperateTime", number(root, "CreateTime", Instant.now().getEpochSecond())));
+            Long occurredAt = number(data, "OperateTime");
+            if (occurredAt == null) {
+                occurredAt = number(root, "CreateTime");
+            }
+            if (occurredAt == null) {
+                throw new ServiceException("腾讯电子签回调缺少业务时间");
+            }
+            validateCallbackTime(occurredAt);
+            callback.setOccurredAt(occurredAt);
             if (firstText(callback.getFlowId()) == null) {
                 throw new ServiceException("腾讯电子签回调缺少流程编号");
             }
@@ -283,6 +300,7 @@ public class TencentEssElectronicSignProvider implements ElectronicSignProvider 
                 throw new ServiceException("合同主体未配置腾讯电子签企业签署人或印章，主体编号："
                     + signingEnterprise.code());
             }
+            // TODO(真实腾讯电子签): 根据腾讯控制台最终方案区分企业手签与静默签章，不能长期对双方统一写死为手签类型 0。
             approver.put("ApproverType", 0);
             approver.put("OrganizationName", firstText(participant.getParticipantName(),
                 signingEnterprise.organizationName()));
@@ -300,6 +318,7 @@ public class TencentEssElectronicSignProvider implements ElectronicSignProvider 
                 approver.put("ApproverIdCardNumber", idCardNo);
             }
         }
+        // TODO(真实腾讯电子签): 若甲方仍为人工签署，应配置腾讯通知或由本系统分别生成双方签署链接；NONE 不会触达甲方经办人。
         approver.put("NotifyType", "NONE");
         approver.put("CustomApproverTag", participant.getParticipantRole());
         return approver;
@@ -516,9 +535,27 @@ public class TencentEssElectronicSignProvider implements ElectronicSignProvider 
         return value.isMissingNode() || value.isNull() ? null : value.asText();
     }
 
-    private long number(JsonNode node, String field, long fallback) {
+    private Long number(JsonNode node, String field) {
         JsonNode value = node.path(field);
-        return value.isNumber() ? value.asLong() : fallback;
+        return value.isNumber() ? value.asLong() : null;
+    }
+
+    /**
+     * 回调签名只能证明报文由持有令牌的一方生成，不能阻止旧报文被再次投递。
+     * 这里限制供应商业务时间，配合控制器的报文摘要幂等键共同缩小重放窗口。
+     */
+    private void validateCallbackTime(long occurredAt) {
+        long now = Instant.now().getEpochSecond();
+        long maxAge = normalizeSeconds(properties.getCallbackMaxAgeSeconds(), 604800, 60, 2592000);
+        long futureSkew = normalizeSeconds(properties.getCallbackFutureSkewSeconds(), 300, 0, 3600);
+        if (occurredAt < now - maxAge || occurredAt > now + futureSkew) {
+            throw new ServiceException("腾讯电子签回调业务时间超出允许窗口");
+        }
+    }
+
+    private long normalizeSeconds(Integer value, int defaultValue, int min, int max) {
+        int normalized = value == null ? defaultValue : value;
+        return Math.max(min, Math.min(normalized, max));
     }
 
     private String firstText(String... values) {

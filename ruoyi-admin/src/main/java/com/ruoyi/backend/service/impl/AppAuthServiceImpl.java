@@ -18,6 +18,8 @@ import com.ruoyi.backend.service.IAppAuthService;
 import com.ruoyi.backend.service.AppAvatarService;
 import com.ruoyi.backend.service.IDistUserService;
 import com.ruoyi.backend.service.IDistStoreService;
+import com.ruoyi.backend.service.PromotionCodeService;
+import com.ruoyi.backend.service.DistributorEligibilityService;
 import com.ruoyi.common.core.redis.RedisCache;
 import com.ruoyi.common.exception.ServiceException;
 import com.ruoyi.common.utils.SecurityUtils;
@@ -35,6 +37,7 @@ import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.util.Date;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
@@ -72,6 +75,8 @@ public class AppAuthServiceImpl implements IAppAuthService {
     private final AppAuthSmsCodeProperties smsCodeProperties;
     /** 注册 IP 归属地固定使用高德实现，避免 MapService 的多个实现导致 Spring 无法选择 Bean。 */
     private final GaodeMapServiceImpl gaodeMapService;
+    private final PromotionCodeService promotionCodeService;
+    private final DistributorEligibilityService distributorEligibilityService;
 
     /**
      * App 统一登录入口。
@@ -256,13 +261,35 @@ public class AppAuthServiceImpl implements IAppAuthService {
         AppLoginUser loginUser = new AppLoginUser();
         loginUser.setDistUserId(distUser.getId());
         loginUser.setDistUser(distUser);
+        // 数据库保存的是最近一次成功登录。本次签发 token 前先把旧值放入会话快照，
+        // 后续刷新 token 只延长有效期，不会把页面所需的“上次登录”覆盖成本次时间。
+        Date previousLoginTime = distUser.getLastLoginTime();
+        loginUser.setPreviousLoginTime(previousLoginTime == null ? null : previousLoginTime.getTime());
 
         AppLoginVo vo = new AppLoginVo();
-        vo.setToken(appTokenService.createToken(loginUser));
+        String token = appTokenService.createToken(loginUser);
+        recordSuccessfulLogin(distUser.getId(), token);
+        vo.setToken(token);
         vo.setNeedRegister(false);
         vo.setPendingApproval(false);
         vo.setDistUser(distUser);
         return vo;
+    }
+
+    /**
+     * token 签发完成后持久化本次登录时间，供下一次登录读取。
+     *
+     * <p>登录时间属于账号安全数据，写入失败时不能继续返回一个看似成功的登录结果。
+     * 此时同步撤销刚签发的 token，避免客户端拿到可用 token、数据库却缺少审计时间。</p>
+     */
+    private void recordSuccessfulLogin(Long distUserId, String token) {
+        DistUser loginRecord = new DistUser();
+        loginRecord.setId(distUserId);
+        loginRecord.setLastLoginTime(new Date());
+        if (!distUserService.updateById(loginRecord)) {
+            appTokenService.removeToken(token);
+            throw new ServiceException("登录时间记录失败，请稍后重试");
+        }
     }
 
     private String normalizeRequiredText(String value, String message) {
@@ -343,6 +370,9 @@ public class AppAuthServiceImpl implements IAppAuthService {
             if (referrer == null || Boolean.TRUE.equals(referrer.getStatus())) {
                 throw new ServiceException("推荐人不存在或已停用");
             }
+            // 注册请求也可能直接携带扫码解析出的 referrerId，必须与登录后绑定推广码
+            // 使用同一资格门禁，不能绕过“车主支付5000元定金后才可推广”的规则。
+            distributorEligibilityService.assertCanPromote(referrer);
             // 推广关系只写 referrer_id；parent_id 属于组织树，不能由推荐关系顺带设置，
             // 否则车主等非组织成员会被错误挂进组织层级。
             distUser.setReferrerId(dto.getReferrerId());
@@ -438,7 +468,7 @@ public class AppAuthServiceImpl implements IAppAuthService {
 
     @Override
     public void sendSensitiveOperationSmsCode(String phoneNumber) {
-        // 现有短信供应商只配置了注册和敏感操作两套场景，绑卡复用敏感操作场景，正式环境无需新增模板。
+        // 当前短信供应商共用敏感操作模板；绑卡等操作沿用换绑手机号场景，避免新增无配置模板。
         sendSmsCode(SCENE_UPDATE_PHONE, phoneNumber);
     }
 
@@ -599,9 +629,19 @@ public class AppAuthServiceImpl implements IAppAuthService {
      * 推广码对外可见且要求唯一，因此在并发冲突时做有限次重试。
      */
     private void saveWithRetry(DistUser distUser) {
+        if (distUser.getRoleType() == DistUserRoleType.OWNER) {
+            // 车主在支付5000元购车定金前不生成自己的推广码。
+            distUser.setPromotionCode(null);
+            try {
+                if (distUserService.save(distUser)) return;
+            } catch (DuplicateKeyException duplicate) {
+                throw new ServiceException("手机号或微信账号已被注册");
+            }
+            throw new ServiceException("注册失败");
+        }
         boolean saved = false;
         for (int i = 0; i < 3; i++) {
-            distUser.setPromotionCode(generatePromotionCode());
+            distUser.setPromotionCode(promotionCodeService.generateAvailableCode());
             try {
                 saved = distUserService.save(distUser);
                 if (saved) {
@@ -627,7 +667,7 @@ public class AppAuthServiceImpl implements IAppAuthService {
      * 生成推广码，并在数据库中再次检查是否重复，确保返回前仍然唯一。
      */
     public String generatePromotionCode() {
-        return distUserService.generatePromotionCode();
+        return promotionCodeService.generateAvailableCode();
     }
 
     private void ensureSmsEnabled() {

@@ -45,6 +45,15 @@ public class DistReferralRecord extends BaseEntity {
      */
     private String promotionCode;
 
+    /** 下单时冻结的推广资格来源定金订单。 */
+    private Long qualificationOrderId;
+
+    /** CASH / LOAN_OFFSET / CASH_CONVERTED，定金到账时冻结。 */
+    private String rewardMode;
+
+    /** 奖励状态机规则版本。 */
+    private String ruleVersion;
+
     /**
      * 绑定推广关系时的新注册用户ID
      */

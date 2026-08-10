@@ -44,9 +44,16 @@ public class OrderDetailVo
     private LocalDate warrantyStartDate;
     private LocalDate warrantyEndDate;
     private Long carPriceCents;
+    /** 兼容历史字段，等同于 upfrontPaymentCents。 */
     private Long downPaymentCents;
+    private Long vehicleDownPaymentCents;
+    private Long upfrontPaymentCents;
+    private Long depositCents;
+    private Long remainingUpfrontCents;
     private Long loanAmountCents;
     private Long monthlyPaymentCents;
+    /** 落地总价（不含贷款利息），与 calculatePrice.totalLandingCents 同义。 */
+    private Long totalLandingCents;
     private Long totalCents;
     private Integer downPaymentRatio;
     private Integer loanYears;

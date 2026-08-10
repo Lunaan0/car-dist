@@ -17,6 +17,7 @@ public class CarVehicleAdminSaveDTO {
     @NotNull(message = "所属车型版本不能为空")
     private Long variantId;
     @Size(max = 32, message = "VIN码不能超过32个字符")
+    @NotBlank(message = "VIN码不能为空")
     private String vin;
     @NotBlank(message = "车辆颜色不能为空")
     @Size(max = 32, message = "车辆颜色不能超过32个字符")

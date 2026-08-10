@@ -30,6 +30,13 @@ public class CarOrderLicenseDetailVO extends CarOrderLicensePageVO {
     private String drivingLicenseNo;
     private String drivingLicenseObjectKey;
     private String registrationArchiveObjectKey;
+    private Long quotedPurchaseTaxCents;
+    private Long quotedLicenseFeeCents;
+    private Long confirmedPurchaseTaxCents;
+    private Long confirmedLicenseFeeCents;
+    private String feeAdjustmentStatus;
+    @JsonFormat(pattern = "yyyy-MM-dd HH:mm:ss")
+    private LocalDateTime finalPaymentPaidTime;
     @JsonFormat(pattern = "yyyy-MM-dd HH:mm:ss")
     private LocalDateTime archiveTime;
     private List<CarOrderLicenseMaterialVO> materials;

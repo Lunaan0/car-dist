@@ -71,6 +71,12 @@ public class DistUserRole extends BaseEntity {
     /** 与分销资格关联的综合购车/分销合同记录。 */
     private Long distributorContractRecordId;
 
+    /** V2推荐里程碑按分销资格生效时冻结，后续总部调参不追溯既有资格。 */
+    private String referralRuleVersion;
+    private Integer referralWindowMonths;
+    private Integer referralMilestoneTarget;
+    private Long referralCarPriceLimitCents;
+
     /**
      * 车主类型
      * good_credit_delivered：好征信-提车

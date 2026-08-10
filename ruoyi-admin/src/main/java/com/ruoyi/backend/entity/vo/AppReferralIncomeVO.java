@@ -13,6 +13,15 @@ import lombok.NoArgsConstructor;
 @Schema(description = "App 推广收益原始业务数据")
 public class AppReferralIncomeVO {
 
+    @Schema(description = "当前用户是否可生成和使用车主推广码")
+    private Boolean canPromote;
+
+    @Schema(description = "下一笔推荐订单预计奖励模式：CASH/LOAN_OFFSET")
+    private String rewardMode;
+
+    @Schema(description = "贷款权益与结清工单状态")
+    private LoanBenefitStatusVO loanBenefitStatus;
+
     @Schema(description = "用户收益资料卡")
     private ProfileCardVO profileCard;
 
@@ -137,5 +146,25 @@ public class AppReferralIncomeVO {
         private Long storeBonusCents;
         @Schema(description = "结算状态 pending/partial/settled/reversed/cancelled")
         private String settleStatus;
+        @Schema(description = "该推荐订单冻结的奖励模式")
+        private String rewardMode;
+        private String ruleVersion;
+        private String benefitStatus;
+    }
+
+    @Data
+    @Builder
+    @NoArgsConstructor
+    @AllArgsConstructor
+    @Schema(description = "车主贷款推荐权益状态")
+    public static class LoanBenefitStatusVO {
+        private Long activeLoanOrderId;
+        private String activeLoanInstitution;
+        private Long remainingPrincipalCents;
+        private Integer pendingDeliveryBenefits;
+        private Integer financePendingBenefits;
+        private Integer validMilestoneCount;
+        private Long settlementCaseId;
+        private String settlementStatus;
     }
 }

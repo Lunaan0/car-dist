@@ -14,6 +14,7 @@ import com.ruoyi.backend.entity.domain.DistUser;
 import com.ruoyi.backend.entity.domain.DistUserRole;
 import com.ruoyi.backend.entity.vo.AppMineVO;
 import com.ruoyi.backend.entity.vo.AppVehicleReminderVO;
+import com.ruoyi.backend.entity.vo.AppRepaymentOverviewVO;
 import com.ruoyi.backend.entity.vo.OwnerReferralRewardRuleVO;
 import com.ruoyi.backend.enums.CarOrderStatus;
 import com.ruoyi.backend.enums.PaymentType;
@@ -62,6 +63,8 @@ public class AppMineService {
     private final CarOrderRepaymentRecordMapper repaymentRecordMapper;
     private final CarFinanceCaseMapper financeCaseMapper;
     private final CarInsurancePolicyMapper insurancePolicyMapper;
+    private final DistributorEligibilityService distributorEligibilityService;
+    private final ReferralIncomeProjectionService referralIncomeProjectionService;
 
     /**
      * “我的”页面聚合入口：把用户信息、车辆跟踪、提醒、推荐进度和经理/合同卡片一次性组装给前端。
@@ -79,41 +82,42 @@ public class AppMineService {
         List<DistReferralRecord> referralRecords = listReferralRecords(distUserId);
         // 订单追踪保留进行中订单；车辆提醒只使用已完成交车订单，两个业务口径不能混用。
         VehicleContext trackingContext = buildVehicleContext(distUserId, false);
-        VehicleContext reminderContext = buildVehicleContext(distUserId, true);
+        VehicleContext reminderContext = buildReminderVehicleContext(distUserId);
         OwnerReferralRewardRuleVO ownerReferralRewardRule = deliveryRuleConfigService.getEffectiveOwnerReferralRewardRule();
+        ReferralIncomeProjectionService.Projection incomeProjection =
+            referralIncomeProjectionService.calculate(distUserId);
 
         return AppMineVO.builder()
             .userCard(buildUserCard(user))
             .orderTracking(buildOrderTracking(trackingContext))
             .alerts(buildAlerts(reminderContext))
-            .referralProgress(buildReferralProgress(referralReward, referralRecords, ownerReferralRewardRule))
+            .referralProgress(buildReferralProgress(referralReward, referralRecords,
+                ownerReferralRewardRule, incomeProjection))
             .marketingManagerCard(buildMarketingManagerCard(userRole, referralReward))
             .storeContractCard(buildStoreContractCard(userRole))
             .build();
     }
 
     /**
-     * 查询当前用户最后一笔已完成汽车订单对应的车辆提醒原始数据。
-     *
-     * <p>“最后一笔”按已完成订单的主键倒序选取。还款提醒只认这笔订单：如果最后一笔
-     * 是全款订单，即使用户更早存在贷款订单，也不会回退展示旧订单的月供。逐期还款台账优先；台账尚未生成时，
-     * 再使用订单详情的当前还款汇总和金融档案中的月供方案补齐，确保后台已录入的贷款数据能在首页展示。</p>
+     * 查询车辆提醒原始数据。存在多笔贷款时优先使用最近到期的有效贷款，避免较新的全款订单遮住月供。
      */
     public AppVehicleReminderVO getVehicleReminder(Long distUserId) {
-        return buildVehicleReminder(buildVehicleContext(distUserId, true));
+        return buildVehicleReminder(buildReminderVehicleContext(distUserId));
     }
 
     /**
      * 用户卡片只保留头像、角色和推广码等首页最关心的信息。
      */
     private AppMineVO.UserCardVO buildUserCard(DistUser user) {
+        boolean canPromote = distributorEligibilityService.canPromote(user.getId());
         return AppMineVO.UserCardVO.builder()
             .id(user.getId())
             .username(user.getUsername())
             .avatar(user.getAvatar())
             .phone(StringUtils.hide(user.getPhone(), 3, 7))
             .roleType(user.getRoleType() != null ? user.getRoleType().getCode() : "")
-            .promotionCode(user.getPromotionCode())
+            .promotionCode(canPromote ? user.getPromotionCode() : null)
+            .canPromote(canPromote)
             .build();
     }
 
@@ -144,6 +148,22 @@ public class AppMineService {
         // 订单详情只存 variantId，因此车型信息要顺着 variant 再补一层 model。
         CarVariant variant = orderInfo.getVariantId() != null ? carVariantService.getById(orderInfo.getVariantId()) : null;
         CarModel model = variant != null && variant.getModelId() != null ? carModelService.getById(variant.getModelId()) : null;
+        return VehicleContext.of(order, orderInfo, variant, model);
+    }
+
+    private VehicleContext buildReminderVehicleContext(Long distUserId) {
+        AppRepaymentOverviewVO repaymentOverview = carOrderService.getRepaymentOverview(distUserId);
+        if (repaymentOverview.getNearestDueLoan() == null) {
+            return buildVehicleContext(distUserId, true);
+        }
+        Long orderId = repaymentOverview.getNearestDueLoan().getOrderId();
+        CarOrder order = carOrderService.getById(orderId);
+        if (order == null) return buildVehicleContext(distUserId, true);
+        CarOrderInfo orderInfo = carOrderInfoService.getById(orderId);
+        CarVariant variant = orderInfo != null && orderInfo.getVariantId() != null
+            ? carVariantService.getById(orderInfo.getVariantId()) : null;
+        CarModel model = variant != null && variant.getModelId() != null
+            ? carModelService.getById(variant.getModelId()) : null;
         return VehicleContext.of(order, orderInfo, variant, model);
     }
 
@@ -261,7 +281,7 @@ public class AppMineService {
         return repaymentRecordMapper.selectOne(new LambdaQueryWrapper<CarOrderRepaymentRecord>()
             .eq(CarOrderRepaymentRecord::getOrderId, orderId)
             .isNotNull(CarOrderRepaymentRecord::getDueDate)
-            .and(wrapper -> wrapper.ne(CarOrderRepaymentRecord::getStatus, "paid")
+            .and(wrapper -> wrapper.notIn(CarOrderRepaymentRecord::getStatus, "paid", "closed")
                 .or().isNull(CarOrderRepaymentRecord::getStatus))
             .orderByAsc(CarOrderRepaymentRecord::getDueDate)
             .orderByAsc(CarOrderRepaymentRecord::getPeriodNo)
@@ -344,7 +364,8 @@ public class AppMineService {
 
     private AppMineVO.ReferralProgressVO buildReferralProgress(DistReferralReward reward,
                                                                List<DistReferralRecord> referralRecords,
-                                                               OwnerReferralRewardRuleVO ownerReferralRewardRule) {
+                                                               OwnerReferralRewardRuleVO ownerReferralRewardRule,
+                                                               ReferralIncomeProjectionService.Projection incomeProjection) {
         long orderPayCents = effectiveCents(
             ownerReferralRewardRule != null ? ownerReferralRewardRule.getReferralOrderRewardCents() : null,
             DEFAULT_ORDER_PAY_CENTS
@@ -383,8 +404,8 @@ public class AppMineService {
             DEFAULT_MILESTONE_TARGET
         );
         // 里程碑进度统一按“已交付车辆数 / 目标台数”来算，和收益中心口径保持一致。
-        long totalIncomeCents = valueOrDefault(reward != null ? reward.getTotalIncomeCents() : null, 0L);
-        long availableIncomeCents = valueOrDefault(reward != null ? reward.getAvailableIncomeCents() : null, 0L);
+        long totalIncomeCents = incomeProjection.totalIncomeCents();
+        long availableIncomeCents = incomeProjection.availableIncomeCents();
 
         return AppMineVO.ReferralProgressVO.builder()
             .carReferralCnt(carReferralCnt)

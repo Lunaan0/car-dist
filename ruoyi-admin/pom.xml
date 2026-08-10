@@ -176,4 +176,72 @@
         <finalName>${project.artifactId}</finalName>
     </build>
 
+    <!--
+        本仓库仍保留若干引用已删除业务接口的历史测试。该显式 profile 只编译和执行
+        车主购车 V2 闭环的回归集，既不掩盖全量 testCompile 的存量问题，也便于 CI 单独验收本次改造。
+    -->
+    <profiles>
+        <profile>
+            <id>owner-purchase-v2-tests</id>
+            <build>
+                <plugins>
+                    <plugin>
+                        <groupId>org.apache.maven.plugins</groupId>
+                        <artifactId>maven-compiler-plugin</artifactId>
+                        <configuration>
+                            <useIncrementalCompilation>false</useIncrementalCompilation>
+                            <testIncludes>
+                                <testInclude>**/PriceCalculateServiceTest.java</testInclude>
+                                <testInclude>**/PriceCalculateServiceInsurancePlanTest.java</testInclude>
+                                <testInclude>**/LicenseServiceFeeConfigServiceTest.java</testInclude>
+                                <testInclude>**/FinanceContactConfigServiceTest.java</testInclude>
+                                <testInclude>**/OwnerReferralV2RuleServiceTest.java</testInclude>
+                                <testInclude>**/RepaymentReminderPolicyTest.java</testInclude>
+                                <testInclude>**/DistributorEligibilityServiceTest.java</testInclude>
+                                <testInclude>**/PromotionCodeServiceTest.java</testInclude>
+                                <testInclude>**/PurchaseFeeFinalizationServiceTest.java</testInclude>
+                                <testInclude>**/LoanReferralBenefitServiceTest.java</testInclude>
+                                <testInclude>**/BusinessOutboxServiceTest.java</testInclude>
+                                <testInclude>**/CarFinanceServiceImplTest.java</testInclude>
+                                <testInclude>**/CarOrderServiceImplTest.java</testInclude>
+                                <testInclude>**/OrderServiceImplTest.java</testInclude>
+                                <testInclude>**/PaymentCoreTest.java</testInclude>
+                                <testInclude>**/ReferralRewardOrchestrationServiceTest.java</testInclude>
+                                <testInclude>**/AppPromotionServiceTest.java</testInclude>
+                                <testInclude>**/DistUserPromotionChainTest.java</testInclude>
+                            </testIncludes>
+                        </configuration>
+                    </plugin>
+                    <plugin>
+                        <groupId>org.apache.maven.plugins</groupId>
+                        <artifactId>maven-surefire-plugin</artifactId>
+                        <version>3.5.3</version>
+                        <configuration>
+                            <includes>
+                                <include>**/PriceCalculateServiceTest.java</include>
+                                <include>**/PriceCalculateServiceInsurancePlanTest.java</include>
+                                <include>**/LicenseServiceFeeConfigServiceTest.java</include>
+                                <include>**/FinanceContactConfigServiceTest.java</include>
+                                <include>**/OwnerReferralV2RuleServiceTest.java</include>
+                                <include>**/RepaymentReminderPolicyTest.java</include>
+                                <include>**/DistributorEligibilityServiceTest.java</include>
+                                <include>**/PromotionCodeServiceTest.java</include>
+                                <include>**/PurchaseFeeFinalizationServiceTest.java</include>
+                                <include>**/LoanReferralBenefitServiceTest.java</include>
+                                <include>**/BusinessOutboxServiceTest.java</include>
+                                <include>**/CarFinanceServiceImplTest.java</include>
+                                <include>**/CarOrderServiceImplTest.java</include>
+                                <include>**/OrderServiceImplTest.java</include>
+                                <include>**/PaymentCoreTest.java</include>
+                                <include>**/ReferralRewardOrchestrationServiceTest.java</include>
+                                <include>**/AppPromotionServiceTest.java</include>
+                                <include>**/DistUserPromotionChainTest.java</include>
+                            </includes>
+                        </configuration>
+                    </plugin>
+                </plugins>
+            </build>
+        </profile>
+    </profiles>
+
 </project>

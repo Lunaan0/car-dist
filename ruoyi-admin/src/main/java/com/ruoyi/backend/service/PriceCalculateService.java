@@ -29,6 +29,7 @@ import java.util.stream.Collectors;
 @Service
 @RequiredArgsConstructor
 public class PriceCalculateService {
+    private static final long PURCHASE_DEPOSIT_CENTS = 500_000L;
     private static final String TAX_RULE_VERSION = "purchase_tax_20260716";
     private static final String INSURANCE_RULE_VERSION = "new_car_v1";
     private static final ObjectMapper INSURANCE_CONFIG_MAPPER = new ObjectMapper();
@@ -36,13 +37,10 @@ public class PriceCalculateService {
     private final CarVariantMapper carVariantMapper;
     private final ICarSalePackageService carSalePackageService;
     private final CarInsuranceProductMapper carInsuranceProductMapper;
+    private final LicenseServiceFeeConfigService licenseServiceFeeConfigService;
 
     @Value("${car.default-loan-rate:4.9}")
     private double defaultLoanRate;
-
-    /** 客户未提供该费用金额，由部署配置统一控制。 */
-    @Value("${car.default-license-service-fee-cents:0}")
-    private long defaultLicenseServiceFeeCents;
 
     public CalculatePriceVo calculate(CalculatePriceDto dto) {
         CarVariant variant = getVariant(dto.getVariantId());
@@ -50,20 +48,25 @@ public class PriceCalculateService {
         long carPrice = resolveEffectivePrice(variant, salePackage);
         int downPaymentRatio = dto.getDownPaymentRatio() == null ? 0 : dto.getDownPaymentRatio();
         int loanYears = dto.getLoanYears() == null ? 0 : dto.getLoanYears();
+        boolean fullPayment = downPaymentRatio == 0 && loanYears == 0;
+        if (!fullPayment && (downPaymentRatio <= 0 || downPaymentRatio >= 100 || loanYears <= 0)) {
+            throw new ServiceException("贷款试算必须同时选择1至99%的首付比例和有效贷款年限");
+        }
         ExtraQuote extras = calculateExtras(variant, carPrice, dto);
         long totalLanding = Math.addExact(carPrice, extras.totalCents());
 
-        if (downPaymentRatio <= 0 && loanYears <= 0) {
-            return buildResponse(variant, salePackage, 0, 0, carPrice, totalLanding,
-                0L, 0L, 0L, totalLanding, extras);
+        if (fullPayment) {
+            return buildResponse(variant, salePackage, 0, 0, carPrice, 0L,
+                totalLanding, 0L, 0L, 0L, totalLanding, extras);
         }
         long vehicleDownPayment = percentOf(carPrice, downPaymentRatio);
         long financedPrincipal = carPrice - vehicleDownPayment;
         long upfrontAmount = Math.addExact(vehicleDownPayment, extras.totalCents());
         long monthlyPayment = calculateMonthlyPayment(financedPrincipal, loanYears, defaultLoanRate);
         long totalInterest = Math.max(0L, monthlyPayment * loanYears * 12L - financedPrincipal);
-        return buildResponse(variant, salePackage, downPaymentRatio, loanYears, carPrice, upfrontAmount,
-            financedPrincipal, monthlyPayment, totalInterest, totalLanding, extras);
+        return buildResponse(variant, salePackage, downPaymentRatio, loanYears, carPrice,
+            vehicleDownPayment, upfrontAmount, financedPrincipal, monthlyPayment, totalInterest,
+            totalLanding, extras);
     }
 
     public CalculatePriceVo calculateFullPayment(Long variantId) {
@@ -117,7 +120,8 @@ public class PriceCalculateService {
             long defaultInsuranceCents = insurance.totalPremium().movePointRight(2).longValueExact();
             long insuranceCents = resolveInsurancePremiumCents(dto, defaultInsuranceCents);
             return new ExtraQuote(purchaseTax, insuranceCents,
-                Math.max(0L, defaultLicenseServiceFeeCents), thirdParty, seat, List.copyOf(additional));
+                licenseServiceFeeConfigService.getLicenseServiceFeeCents(), thirdParty, seat,
+                List.copyOf(additional));
         } catch (IllegalArgumentException | ArithmeticException exception) {
             throw new ServiceException("Invalid new-car insurance selection");
         }
@@ -192,7 +196,8 @@ public class PriceCalculateService {
 
     private CalculatePriceVo buildResponse(CarVariant variant, CarSalePackage salePackage,
                                             int downPaymentRatio, int loanYears,
-                                            long carPrice, long upfrontAmount,
+                                            long carPrice, long vehicleDownPayment,
+                                            long upfrontAmount,
                                             long financedPrincipal, long monthlyPayment,
                                             long totalInterest, long totalLanding,
                                             ExtraQuote extras) {
@@ -204,7 +209,12 @@ public class PriceCalculateService {
         result.setPackageAdjustmentCents(salePackage == null ? 0L : salePackage.getPriceAdjustmentCents());
         result.setDownPaymentRatio(downPaymentRatio);
         result.setLoanYears(loanYears);
+        // 旧字段继续保持历史的“购车需自付合计”含义；新客户端必须读取两个拆分字段。
         result.setDownPaymentCents(upfrontAmount);
+        result.setVehicleDownPaymentCents(vehicleDownPayment);
+        result.setUpfrontPaymentCents(upfrontAmount);
+        result.setDepositCents(PURCHASE_DEPOSIT_CENTS);
+        result.setRemainingUpfrontCents(Math.max(0L, upfrontAmount - PURCHASE_DEPOSIT_CENTS));
         result.setFinancedPrincipalCents(financedPrincipal);
         result.setMonthlyPaymentCents(monthlyPayment);
         result.setTotalInterestCents(totalInterest);

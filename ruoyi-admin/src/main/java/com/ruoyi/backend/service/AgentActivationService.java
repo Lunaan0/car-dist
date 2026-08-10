@@ -164,20 +164,27 @@ public class AgentActivationService {
         DistAgentActivation activation = getByUserId(userId);
         boolean agentCompanyTencentReady = company != null && "ready".equals(company.getTencentStatus());
         boolean groupCompanyTencentReady = groupCompany != null && "ready".equals(groupCompany.getTencentStatus());
+        boolean simulationEnabled = tencentEssProperties.isSimulationEnabled();
+        boolean companyReady = isCompanyBindingReady(user, company, groupCompany);
+        boolean templateReady = company != null && hasTemplate(company.getCompanyType());
+        boolean tencentReady = agentCompanyTencentReady && groupCompanyTencentReady;
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("userId", userId);
         result.put("roleType", user.getRoleType().getCode());
         result.put("companyId", company == null ? null : company.getId());
         result.put("companyName", company == null ? "" : company.getCompanyName());
         result.put("companyType", company == null ? "" : company.getCompanyType());
-        result.put("companyReady", company != null && "0".equals(company.getStatus()));
+        result.put("companyReady", companyReady);
         result.put("groupCompanyId", groupCompany == null ? null : groupCompany.getId());
         result.put("groupCompanyName", groupCompany == null ? "" : groupCompany.getCompanyName());
         result.put("agentCompanyTencentReady", agentCompanyTencentReady);
         result.put("groupCompanyTencentReady", groupCompanyTencentReady);
-        result.put("tencentReady", agentCompanyTencentReady && groupCompanyTencentReady);
-        result.put("templateReady", company != null && hasTemplate(company.getCompanyType()));
-        result.put("simulationEnabled", tencentEssProperties.isSimulationEnabled());
+        result.put("tencentReady", tencentReady);
+        result.put("templateReady", templateReady);
+        result.put("simulationEnabled", simulationEnabled);
+        // 模拟模式只验证本系统的组织、账号和合同场景，不伪造腾讯企业身份、印章或 RecipientId。
+        result.put("signingReady", companyReady && templateReady && (simulationEnabled || tencentReady));
+        // TODO(切换真实腾讯电子签): 生产环境必须关闭 simulationEnabled，并继续要求集团和代理公司均通过腾讯联机校验。
         result.put("activationStatus", activation == null ? PREPARING : activation.getActivationStatus());
         result.put("contractRecordId", activation == null ? null : activation.getContractRecordId());
         result.put("activatedAt", activation == null ? null : activation.getActivatedAt());
@@ -186,101 +193,61 @@ public class AgentActivationService {
     }
 
     private DistCompany findGroupCompany(DistCompany company) {
+        String[] expectedChain = company == null ? new String[0] : switch (company.getCompanyType()) {
+            case "province" -> new String[]{"province", "group"};
+            case "city" -> new String[]{"city", "province", "group"};
+            case "district" -> new String[]{"district", "city", "province", "group"};
+            default -> new String[0];
+        };
         DistCompany current = company;
-        int depth = 8;
-        while (current != null && !"group".equals(current.getCompanyType())
-            && current.getParentId() != null && depth-- > 0) {
+        for (int index = 0; index < expectedChain.length; index++) {
+            // 经营协议只接受固定的集团、省、市、区县层级，不能以“最终能找到集团”替代逐级归属校验。
+            if (current == null || !"0".equals(current.getStatus())
+                || !expectedChain[index].equals(current.getCompanyType())) return null;
+            if (index == expectedChain.length - 1) return current;
+            if (current.getParentId() == null) return null;
             current = companyMapper.selectById(current.getParentId());
         }
-        return current != null && "group".equals(current.getCompanyType()) ? current : null;
+        return null;
+    }
+
+    private boolean isCompanyBindingReady(DistUser user, DistCompany company, DistCompany groupCompany) {
+        return company != null
+            && "0".equals(company.getStatus())
+            && Objects.equals(expectedCompanyType(user.getRoleType()), company.getCompanyType())
+            && groupCompany != null;
     }
 
     private DistCompany validateCompanyBinding(DistUser user) {
-        // 兼容历史代理账号：旧数据可能只保存了开通记录或区域信息，没有回写 company_id。
-        // 仅在已有开通记录，或按层级/上级主体/区域名称能唯一定位时自动补绑，避免多主体时误绑定。
-        if (user.getCompanyId() == null) {
-            Long recoveredCompanyId = recoverCompanyBinding(user);
-            if (recoveredCompanyId != null) {
-                user.setCompanyId(recoveredCompanyId);
-                user.setUpdateBy("agent-company-recovery");
-                userMapper.updateById(user);
-            }
-        }
-        if (user.getCompanyId() == null) throw new ServiceException("代理账号尚未绑定分公司主体，请先维护账号代表的分公司主体");
+        if (user.getCompanyId() == null) throw new ServiceException("代理账号尚未绑定分公司主体");
         DistCompany company = companyMapper.selectById(user.getCompanyId());
         if (company == null || !"0".equals(company.getStatus())) throw new ServiceException("代理绑定的分公司不存在或已停用");
-        String expected = switch (user.getRoleType()) {
+        String expected = expectedCompanyType(user.getRoleType());
+        if (!expected.equals(company.getCompanyType())) throw new ServiceException("代理账号层级与分公司类型不匹配");
+        if (findGroupCompany(company) == null) {
+            throw new ServiceException("代理分公司的组织链不完整、包含已停用主体或未归属集团主体");
+        }
+        return company;
+    }
+
+    private String expectedCompanyType(DistUserRoleType roleType) {
+        return switch (roleType) {
             case PROVINCE_AGENT -> "province";
             case CITY_AGENT -> "city";
             case DISTRICT_AGENT -> "district";
             default -> "";
         };
-        if (!expected.equals(company.getCompanyType())) throw new ServiceException("代理账号层级与分公司类型不匹配");
-        DistCompany root = company;
-        int depth = 8;
-        while (root.getParentId() != null && depth-- > 0) root = companyMapper.selectById(root.getParentId());
-        if (root == null || !"group".equals(root.getCompanyType())) throw new ServiceException("代理分公司未归属集团主体");
-        return company;
-    }
-
-    private Long recoverCompanyBinding(DistUser user) {
-        DistAgentActivation activation = getByUserId(user.getId());
-        if (activation != null && activation.getCompanyId() != null
-            && companyMapper.selectById(activation.getCompanyId()) != null) {
-            return activation.getCompanyId();
-        }
-        String companyType = switch (user.getRoleType()) {
-            case PROVINCE_AGENT -> "province";
-            case CITY_AGENT -> "city";
-            case DISTRICT_AGENT -> "district";
-            default -> null;
-        };
-        if (companyType == null) return null;
-
-        Long parentCompanyId = null;
-        if (user.getParentId() != null) {
-            DistUser parent = userMapper.selectById(user.getParentId());
-            parentCompanyId = parent == null ? null : parent.getCompanyId();
-        }
-        LambdaQueryWrapper<DistCompany> query = new LambdaQueryWrapper<DistCompany>()
-            .eq(DistCompany::getCompanyType, companyType)
-            .eq(DistCompany::getStatus, "0");
-        if (parentCompanyId != null) query.eq(DistCompany::getParentId, parentCompanyId);
-        String region = switch (companyType) {
-            case "province" -> user.getProvinceName();
-            case "city" -> user.getCityName();
-            default -> user.getDistrictName();
-        };
-        if (region != null && !region.isBlank()) {
-            switch (companyType) {
-                case "province" -> query.eq(DistCompany::getProvinceName, region.trim());
-                case "city" -> query.eq(DistCompany::getCityName, region.trim());
-                default -> query.eq(DistCompany::getDistrictName, region.trim());
-            }
-        }
-        java.util.List<DistCompany> candidates = companyMapper.selectList(query);
-        // 部分旧主体只填写了 company_name，没有填写区域快照，再尝试名称精确匹配。
-        if (candidates.isEmpty() && region != null && !region.isBlank()) {
-            query.clear();
-            query.eq(DistCompany::getCompanyType, companyType).eq(DistCompany::getStatus, "0")
-                .eq(DistCompany::getCompanyName, region.trim());
-            if (parentCompanyId != null) query.eq(DistCompany::getParentId, parentCompanyId);
-            candidates = companyMapper.selectList(query);
-        }
-        return candidates.size() == 1 ? candidates.get(0).getId() : null;
     }
 
     private void validateTemplate(String companyType) {
-        // 本地模拟签署不会调用腾讯电子签，也不需要真实模板 ID；正式环境仍必须先启用并配置对应模板。
-        if (!tencentEssProperties.isSimulationEnabled() && !hasTemplate(companyType)) {
-            throw new ServiceException("缺少已启用的" + companyType + "代理经营协议模板");
-        }
+        if (!hasTemplate(companyType)) throw new ServiceException("缺少已启用的" + companyType + "代理经营协议模板");
     }
 
     private boolean hasTemplate(String companyType) {
         String key = companyType + "_operation";
         return templateMapper.selectCount(new LambdaQueryWrapper<DistContractTemplate>()
             .eq(DistContractTemplate::getTemplateKey, key)
+            .eq(DistContractTemplate::getProviderCode, "tencent_ess")
             .eq(DistContractTemplate::getEnabled, "1")) > 0;
     }
 }

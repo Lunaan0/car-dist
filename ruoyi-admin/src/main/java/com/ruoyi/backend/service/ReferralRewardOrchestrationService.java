@@ -25,6 +25,10 @@ import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Objects;
 
+import static com.ruoyi.backend.service.LoanReferralBenefitService.MODE_CASH;
+import static com.ruoyi.backend.service.LoanReferralBenefitService.MODE_CASH_CONVERTED;
+import static com.ruoyi.backend.service.LoanReferralBenefitService.MODE_LOAN_OFFSET;
+
 /**
  * 将订单与合同事件编排为推荐现金奖、营销主管管理奖和门店推荐奖。
  */
@@ -48,9 +52,11 @@ public class ReferralRewardOrchestrationService {
     private final IDeliveryRuleConfigService ruleConfigService;
     private final IncomeCompatibilityService compatibilityService;
     private final LoanReferralBenefitService loanReferralBenefitService;
+    private final OwnerReferralV2RuleService ownerReferralV2RuleService;
     private final RegionQualificationService regionQualificationService;
     private final DistBusinessAttributionSnapshotService attributionSnapshotService;
     private final IDistContractSignRecordService contractSignRecordService;
+    private final PromotionCodeService promotionCodeService;
 
     @Transactional(rollbackFor = Exception.class)
     public void onBusinessEvent(BusinessOutbox event) {
@@ -64,6 +70,7 @@ public class ReferralRewardOrchestrationService {
                 releaseCarRewards(event.getAggregateId());
                 createOrReleaseProvinceFixedReward(event.getAggregateId(), true);
             }
+            case "CAR_ORDER_CANCELLED" -> cancelUnpaidReferral(event.getAggregateId());
             case "PAYMENT_REFUNDED" -> reverseRefundedRewards(event);
             case "STORE_ACCOUNT_ENABLED" -> prepareStoreCooperationContract(event);
             case "CONTRACT_SIGNED" -> {
@@ -102,19 +109,38 @@ public class ReferralRewardOrchestrationService {
         if (record == null || order.getDepositPaidTime() == null) {
             return;
         }
+        String frozenMode = loanReferralBenefitService.freezeRewardMode(
+            record.getReferrerId(), order, record);
+        if (MODE_LOAN_OFFSET.equals(frozenMode)) {
+            // 贷款抵扣订单不创建现金流水；交付后才绑定具体月供期次。
+            record.setOrderBonusCents(0L);
+            record.setDeliveryBonusCents(0L);
+            record.setTotalBonusCents(0L);
+            record.setOrderBonusPaid(0);
+            record.setDeliveryBonusPaid(0);
+            record.setBonusPaid(0);
+            record.setStatus("deposit_paid");
+            record.setSettleStatus("benefit_pending");
+            referralRecordService.updateById(record);
+            return;
+        }
         OwnerReferralRewardRuleVO rule = ruleConfigService.getEffectiveOwnerReferralRewardRule();
+        boolean v2Cash = MODE_CASH.equals(frozenMode);
         long orderReward = record.getOrderBonusCents() == null
-            ? cents(rule == null ? null : rule.getReferralOrderRewardCents(), DEFAULT_ORDER_REWARD_CENTS)
+            ? (v2Cash ? DEFAULT_ORDER_REWARD_CENTS
+                : cents(rule == null ? null : rule.getReferralOrderRewardCents(), DEFAULT_ORDER_REWARD_CENTS))
             : record.getOrderBonusCents();
         record.setOrderBonusCents(orderReward);
         record.setTotalBonusCents(orderReward
             + (record.getDeliveryBonusCents() == null ? 0L : record.getDeliveryBonusCents()));
         record.setStatus("deposit_paid");
-        record.setSettleStatus("pending");
+        record.setOrderBonusPaid(v2Cash ? 1 : 0);
+        record.setSettleStatus(v2Cash ? "partial" : "pending");
         referralRecordService.updateById(record);
 
         createIncome(record.getReferrerId(), record, "car_order_bonus", "referral",
-            record.getBusinessNo() + ":cash:2000", orderReward, "pending", null,
+            record.getBusinessNo() + ":cash:2000", orderReward,
+            v2Cash ? "available" : "pending", v2Cash ? order.getDepositPaidTime() : null,
             order.getCustomerUserId(), "direct_promoter");
     }
 
@@ -131,7 +157,11 @@ public class ReferralRewardOrchestrationService {
         }
         record.setOrderPaidTime(order.getFinalPaymentPaidTime());
         record.setStatus("final_payment_paid");
-        record.setSettleStatus("pending");
+        boolean v2LoanOffset = OwnerReferralV2RuleService.RULE_VERSION.equals(record.getRuleVersion())
+            && MODE_LOAN_OFFSET.equals(record.getRewardMode());
+        boolean v2Cash = OwnerReferralV2RuleService.RULE_VERSION.equals(record.getRuleVersion())
+            && MODE_CASH.equals(record.getRewardMode());
+        record.setSettleStatus(v2LoanOffset ? "benefit_pending" : (v2Cash ? "partial" : "pending"));
         referralRecordService.updateById(record);
         createOrReleaseManagerBonus(order, record, false);
     }
@@ -142,16 +172,20 @@ public class ReferralRewardOrchestrationService {
             return;
         }
         OwnerReferralRewardRuleVO rule = ruleConfigService.getEffectiveOwnerReferralRewardRule();
+        boolean v2Cash = OwnerReferralV2RuleService.RULE_VERSION.equals(record.getRuleVersion())
+            && MODE_CASH.equals(record.getRewardMode());
         long deliveryReward = record.getDeliveryBonusCents() == null
-            ? cents(rule == null ? null : rule.getReferralDeliveryRewardCents(),
-                DEFAULT_DELIVERY_REWARD_CENTS)
+            ? (v2Cash ? DEFAULT_DELIVERY_REWARD_CENTS
+                : cents(rule == null ? null : rule.getReferralDeliveryRewardCents(),
+                    DEFAULT_DELIVERY_REWARD_CENTS))
             : record.getDeliveryBonusCents();
         record.setDeliveryBonusCents(deliveryReward);
         record.setTotalBonusCents((record.getOrderBonusCents() == null ? 0L : record.getOrderBonusCents())
             + deliveryReward);
         referralRecordService.updateById(record);
         createIncome(record.getReferrerId(), record, "car_delivery_bonus", "referral",
-            record.getBusinessNo() + ":cash:3000", deliveryReward, "pending", null,
+            record.getBusinessNo() + ":cash:3000", deliveryReward,
+            v2Cash ? "available" : "pending", v2Cash ? order.getDeliveredTime() : null,
             order.getCustomerUserId(), "direct_promoter");
     }
 
@@ -163,24 +197,38 @@ public class ReferralRewardOrchestrationService {
             return;
         }
         accrueOrderRewardOnDeposit(order);
-        accrueDeliveryReward(order, record);
+        record = findCarReferral(orderId);
+        boolean v2 = OwnerReferralV2RuleService.RULE_VERSION.equals(record.getRuleVersion());
+        String deliveredMode = record.getRewardMode();
+        if (v2 && MODE_LOAN_OFFSET.equals(deliveredMode)) {
+            deliveredMode = loanReferralBenefitService.onReferralDelivered(record.getReferrerId(), orderId);
+            record = findCarReferral(orderId);
+        }
+        if (!v2 || MODE_CASH.equals(deliveredMode)) {
+            accrueDeliveryReward(order, record);
+        }
         LocalDateTime availableAt = order.getDeliveredTime();
-        makeAvailable(record.getBusinessNo() + ":cash:2000", availableAt);
-        makeAvailable(record.getBusinessNo() + ":cash:3000", availableAt);
-
-        record.setOrderBonusPaid(1);
-        record.setDeliveryBonusPaid(1);
-        record.setBonusPaid(1);
+        if (!v2) {
+            makeAvailable(record.getBusinessNo() + ":cash:2000", availableAt);
+            makeAvailable(record.getBusinessNo() + ":cash:3000", availableAt);
+        }
+        boolean cashAvailable = !v2 || MODE_CASH.equals(deliveredMode)
+            || MODE_CASH_CONVERTED.equals(deliveredMode);
+        record.setOrderBonusPaid(cashAvailable ? 1 : 0);
+        record.setDeliveryBonusPaid(cashAvailable ? 1 : 0);
+        record.setBonusPaid(cashAvailable ? 1 : 0);
         record.setDeliveryTime(availableAt);
-        record.setPaidAt(availableAt);
+        record.setPaidAt(cashAvailable ? availableAt : null);
         record.setStatus("completed");
-        record.setSettleStatus("available");
+        record.setSettleStatus(cashAvailable ? "available" : "benefit_pending");
         if (!Integer.valueOf(1).equals(record.getMilestoneCounted())) {
             record.setMilestoneCounted(1);
         }
         referralRecordService.updateById(record);
         refreshManagerQualification(record.getReferrerId());
-        loanReferralBenefitService.onSuccessfulReferral(record.getReferrerId(), orderId);
+        if (!v2) {
+            loanReferralBenefitService.onSuccessfulReferral(record.getReferrerId(), orderId);
+        }
         createOrReleaseManagerBonus(order, record, true);
     }
 
@@ -194,15 +242,26 @@ public class ReferralRewardOrchestrationService {
         Long orderId = payload.path("bizId").asLong();
         CarOrder order = orderMapper.selectById(orderId);
         DistReferralRecord record = findCarReferral(orderId);
+        if ("CAR_FINAL_PAYMENT".equals(bizType)) {
+            // 这里只是尾款/按揭首付差额退回，5000元定金仍然有效，订单也可重新支付。
+            // 因此保留定金2000元现金奖或待交付月供权益，只把推荐记录退回定金阶段；
+            // 真正的整单冲正由后续 CAR_DEPOSIT / CAR_ORDER 退款事件统一完成。
+            resetReferralAfterFinalPaymentRefund(record);
+            return;
+        }
         if (record != null) {
             List<DistReferralIncomeDetail> incomes = incomeDetailService.list(
                 new LambdaQueryWrapper<DistReferralIncomeDetail>()
                     .eq(DistReferralIncomeDetail::getOrderId, orderId)
-                    .in(DistReferralIncomeDetail::getIncomeStatus, "pending", "available"));
+                    .in(DistReferralIncomeDetail::getIncomeStatus, "pending", "available", "settled"));
             for (DistReferralIncomeDetail income : incomes) {
-                income.setIncomeStatus("reversed");
-                income.setReversedTime(LocalDateTime.now());
-                incomeDetailService.updateById(income);
+                if ("settled".equals(income.getIncomeStatus())) {
+                    createSettledIncomeRecovery(income, orderId);
+                } else {
+                    income.setIncomeStatus("reversed");
+                    income.setReversedTime(LocalDateTime.now());
+                    incomeDetailService.updateById(income);
+                }
             }
             record.setStatus("cancelled");
             record.setSettleStatus("reversed");
@@ -221,6 +280,50 @@ public class ReferralRewardOrchestrationService {
                 ? order.getUserId() : order.getCustomerUserId();
             contractSignRecordService.compensatePurchaseContractRefund(ownerUserId, orderId);
         }
+    }
+
+    private void cancelUnpaidReferral(Long orderId) {
+        DistReferralRecord record = findCarReferral(orderId);
+        if (record == null || "cancelled".equals(record.getStatus())) return;
+        record.setStatus("cancelled");
+        record.setSettleStatus("cancelled");
+        record.setCancelledTime(LocalDateTime.now());
+        referralRecordService.updateById(record);
+    }
+
+    private void resetReferralAfterFinalPaymentRefund(DistReferralRecord record) {
+        if (record == null) return;
+        boolean loanOffset = OwnerReferralV2RuleService.RULE_VERSION.equals(record.getRuleVersion())
+            && MODE_LOAN_OFFSET.equals(record.getRewardMode());
+        boolean v2Cash = OwnerReferralV2RuleService.RULE_VERSION.equals(record.getRuleVersion())
+            && MODE_CASH.equals(record.getRewardMode());
+        record.setOrderPaidTime(null);
+        record.setStatus("deposit_paid");
+        record.setSettleStatus(loanOffset ? "benefit_pending" : (v2Cash ? "partial" : "pending"));
+        record.setCancelledTime(null);
+        referralRecordService.updateById(record);
+    }
+
+    private void createSettledIncomeRecovery(DistReferralIncomeDetail settledIncome, Long refundOrderId) {
+        String businessNo = settledIncome.getBusinessNo() + ":REFUND_RECOVERY:" + refundOrderId;
+        if (incomeDetailService.count(new LambdaQueryWrapper<DistReferralIncomeDetail>()
+            .eq(DistReferralIncomeDetail::getBusinessNo, businessNo)) > 0) return;
+        DistReferralIncomeDetail recovery = new DistReferralIncomeDetail();
+        recovery.setUserId(settledIncome.getUserId());
+        recovery.setReferralRecordId(settledIncome.getReferralRecordId());
+        recovery.setOrderId(refundOrderId);
+        recovery.setIncomeType("debt_recovery");
+        recovery.setBusinessType("reverse");
+        recovery.setBusinessNo(businessNo);
+        recovery.setAmountCents(-Math.abs(settledIncome.getAmountCents() == null ? 0L : settledIncome.getAmountCents()));
+        recovery.setIncomeStatus("available");
+        recovery.setAvailableTime(LocalDateTime.now());
+        recovery.setSourceUserId(settledIncome.getSourceUserId());
+        recovery.setSourceRole("refund_recovery");
+        recovery.setRuleSnapshot("{\"version\":\"owner_referral_v2\",\"sourceIncomeId\":"
+            + settledIncome.getId() + "}");
+        recovery.setCreateBy("reward-refund-event");
+        incomeDetailService.save(recovery);
     }
 
     private void activateDistributor(Long ownerUserId, CarOrder order) {
@@ -245,10 +348,19 @@ public class ReferralRewardOrchestrationService {
             role.setDistributorSourceOrderId(order.getId());
             role.setDistributorContractRecordId(null);
             role.setUpdateBy("deposit-saga");
+            ownerReferralV2RuleService.applyQualificationSnapshot(role);
             if (insert ? !userRoleService.save(role) : !userRoleService.updateById(role)) {
                 throw new ServiceException("激活车主分销资格失败");
             }
         }
+        if (role.getReferralRuleVersion() == null) {
+            ownerReferralV2RuleService.applyQualificationSnapshot(role);
+            role.setUpdateBy("deposit-saga-rule-snapshot");
+            if (!userRoleService.updateById(role)) {
+                throw new ServiceException("冻结车主推荐规则失败");
+            }
+        }
+        promotionCodeService.assignOwnerCodeIfMissing(ownerUserId);
     }
 
     private void bindDistributorContract(BusinessOutbox event) {
@@ -280,7 +392,8 @@ public class ReferralRewardOrchestrationService {
         }
         CarOrder replacement = orderMapper.selectOne(
             new LambdaQueryWrapper<CarOrder>()
-                .eq(CarOrder::getCustomerUserId, ownerUserId)
+                .and(query -> query.eq(CarOrder::getCustomerUserId, ownerUserId)
+                    .or().eq(CarOrder::getUserId, ownerUserId))
                 .ne(CarOrder::getId, refundedOrder.getId())
                 .isNotNull(CarOrder::getDepositPaidTime)
                 .ne(CarOrder::getOrderStatus, CarOrderStatus.CANCELED)
@@ -293,11 +406,13 @@ public class ReferralRewardOrchestrationService {
             role.setDistributorEffectiveAt(replacement.getDepositPaidTime());
             role.setDistributorContractRecordId(null);
             role.setDistributorExpireAt(null);
+            promotionCodeService.assignOwnerCodeIfMissing(ownerUserId);
         } else {
             role.setIsDistributor(false);
             role.setDistributorStatus(UserRoleDistributorStatus.EXPIRED);
             role.setDistributorExpireAt(LocalDateTime.now());
             role.setDistributorContractRecordId(null);
+            promotionCodeService.revokeOwnerCode(ownerUserId);
         }
         role.setUpdateBy("deposit-refund-compensation");
         if (!userRoleService.updateById(role)) {

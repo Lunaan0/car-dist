@@ -81,7 +81,12 @@ public class UniversalPaymentServiceImpl implements IUniversalPaymentService {
         PaymentBizType bizType = PaymentBizType.fromCode(dto.getBizType());
         PaymentMethod method = PaymentMethod.fromCode(dto.getPaymentMethod());
         Target target = resolveTarget(payerUserId, bizType, dto.getBizId());
-        PaymentTransaction existing = closeExpiredPending(latest(bizType, dto.getBizId()));
+        PaymentEnvironment currentEnvironment = environmentResolver.resolve();
+        PaymentTransaction existing = latest(bizType, dto.getBizId());
+        if (existing != null && PENDING.equals(existing.getStatus())) {
+            assertSameEnvironment(currentEnvironment, existing);
+        }
+        existing = closeExpiredPending(existing);
         if (existing != null && PENDING.equals(existing.getStatus())) return toVo(existing);
         if (existing != null && PAID.equals(existing.getStatus())) throw new ServiceException("该订单已支付");
 
@@ -92,7 +97,7 @@ public class UniversalPaymentServiceImpl implements IUniversalPaymentService {
         transaction.setBizNo(target.bizNo());
         transaction.setPayerUserId(payerUserId);
         transaction.setPaymentMethod(method.getCode());
-        transaction.setPaymentEnvironment(environmentResolver.resolve().getValue());
+        transaction.setPaymentEnvironment(currentEnvironment.getValue());
         transaction.setAmountCents(target.amountCents());
         if (target.zeroAmountSettlement()) {
             return settleZeroAmount(transaction, bizType);
@@ -108,6 +113,7 @@ public class UniversalPaymentServiceImpl implements IUniversalPaymentService {
             if (pending == null) {
                 throw exception;
             }
+            assertSameEnvironment(currentEnvironment, pending);
             return toVo(pending);
         }
         /*
@@ -175,6 +181,7 @@ public class UniversalPaymentServiceImpl implements IUniversalPaymentService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void confirmMock(Long payerUserId, String tradeNo) {
+        assertMockEnvironmentEnabled();
         PaymentTransaction transaction = requireTransaction(payerUserId, tradeNo);
         if (PAID.equals(transaction.getStatus())) return;
         if (!PENDING.equals(transaction.getStatus())) throw new ServiceException("当前交易不能确认支付成功");
@@ -195,6 +202,7 @@ public class UniversalPaymentServiceImpl implements IUniversalPaymentService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void refund(Long payerUserId, String tradeNo, PaymentRefundDTO dto) {
+        assertMockEnvironmentEnabled();
         PaymentTransaction transaction = requireTransaction(payerUserId, tradeNo);
         if (!PAID.equals(transaction.getStatus())) throw new ServiceException("仅已支付交易可以退款");
         if (!PaymentEnvironment.MOCK.getValue().equals(transaction.getPaymentEnvironment())) {
@@ -241,7 +249,8 @@ public class UniversalPaymentServiceImpl implements IUniversalPaymentService {
             case CAR_ORDER -> carTarget(payerUserId, id);
             case CAR_DEPOSIT -> carDepositTarget(payerUserId, id);
             case CAR_FINAL_PAYMENT -> carFinalPaymentTarget(payerUserId, id);
-            case CAR_REPAYMENT -> repaymentTarget(payerUserId, id);
+            // 月供直接进入贷款银行账户；平台只保留历史交易回调兼容，不再创建新的月供支付单。
+            case CAR_REPAYMENT -> throw new ServiceException("月供请按贷款银行约定方式还款，APP不收取月供");
             case ACCESSORY_ORDER -> accessoryTarget(payerUserId, id);
             case CHARGING_ORDER -> chargingTarget(payerUserId, id);
             case MAINTENANCE_ORDER -> maintenanceTarget(payerUserId, id);
@@ -258,7 +267,9 @@ public class UniversalPaymentServiceImpl implements IUniversalPaymentService {
         }
         long amount = order.getTotalAmount() == null ? 0L : order.getTotalAmount();
         if (PaymentType.LOAN.equals(order.getPaymentType())) {
-            CarOrderInfo info = require(carOrderInfoMapper.selectById(id), "购车订单缺少价格快照"); amount = info.getDownPaymentCents() == null ? 0L : info.getDownPaymentCents();
+            CarOrderInfo info = require(carOrderInfoMapper.selectById(id), "购车订单缺少价格快照");
+            amount = info.getUpfrontPaymentCents() != null
+                ? info.getUpfrontPaymentCents() : value(info.getDownPaymentCents());
         }
         return target(order.getOrderNo(), amount);
     }
@@ -289,7 +300,8 @@ public class UniversalPaymentServiceImpl implements IUniversalPaymentService {
         }
         purchaseFeeFinalizationService.assertReadyForFinalPayment(id);
         CarOrderInfo info = require(carOrderInfoMapper.selectById(id), "购车订单缺少价格快照");
-        long finalUpfrontCents = value(info.getDownPaymentCents());
+        long finalUpfrontCents = info.getUpfrontPaymentCents() != null
+            ? info.getUpfrontPaymentCents() : value(info.getDownPaymentCents());
         long remainingCents = Math.max(0L, finalUpfrontCents - value(order.getDepositAmountCents()));
         return remainingCents == 0L
             ? new Target(order.getOrderNo() + "-FINAL", 0L, true)
@@ -495,8 +507,20 @@ public class UniversalPaymentServiceImpl implements IUniversalPaymentService {
     }
 
     private PaymentChannel channel(PaymentMethod method) { return channelList.stream().filter(c->c.getMethod()==method).findFirst().orElseGet(()->new DisabledPaymentChannel(method)); }
+    /** Mock 成功和退款都是可改变业务事实的联调能力，不能仅信任历史流水上固化的环境标记。 */
+    private void assertMockEnvironmentEnabled() {
+        if (environmentResolver.resolve() != PaymentEnvironment.MOCK) {
+            throw new ServiceException("当前支付环境禁止执行 Mock 支付操作");
+        }
+    }
+    /** 环境切换后禁止复用旧环境的待支付单，避免生产请求接续联调流水或反向调用旧渠道。 */
+    private void assertSameEnvironment(PaymentEnvironment currentEnvironment, PaymentTransaction transaction) {
+        if (!currentEnvironment.getValue().equals(transaction.getPaymentEnvironment())) {
+            throw new ServiceException("待支付交易属于其他支付环境，请先关闭旧交易后重试");
+        }
+    }
     private PaymentTransaction latest(PaymentBizType type,Long id){return transactionMapper.selectOne(new LambdaQueryWrapper<PaymentTransaction>().eq(PaymentTransaction::getBizType,type.getCode()).eq(PaymentTransaction::getBizId,id).orderByDesc(PaymentTransaction::getId).last("LIMIT 1"),false);}
-    private PaymentTransaction latestPending(PaymentBizType type,Long id){return transactionMapper.selectOne(new LambdaQueryWrapper<PaymentTransaction>().eq(PaymentTransaction::getBizType,type.getCode()).eq(PaymentTransaction::getBizId,id).eq(PaymentTransaction::getStatus,PENDING).orderByDesc(PaymentTransaction::getId).last("LIMIT 1"),false);}
+    private PaymentTransaction latestPending(PaymentBizType type,Long id){return transactionMapper.selectOne(new LambdaQueryWrapper<PaymentTransaction>().eq(PaymentTransaction::getBizType,type.getCode()).eq(PaymentTransaction::getBizId,id).eq(PaymentTransaction::getStatus,PENDING).orderByDesc(PaymentTransaction::getId).last("LIMIT 1 FOR UPDATE"),false);}
     private PaymentTransaction requireTransaction(Long userId,String no){PaymentTransaction t=transactionMapper.selectOne(new LambdaQueryWrapper<PaymentTransaction>().eq(PaymentTransaction::getTradeNo,no).eq(PaymentTransaction::getPayerUserId,userId).last("LIMIT 1"));if(t==null)throw new ServiceException("支付交易不存在");return t;}
     private PaymentTransactionVO toVo(PaymentTransaction t){PaymentTransactionVO v=new PaymentTransactionVO();v.setId(t.getId());v.setTradeNo(t.getTradeNo());v.setBizType(t.getBizType());v.setBizId(t.getBizId());v.setBizNo(t.getBizNo());v.setPaymentMethod(t.getPaymentMethod());v.setPaymentEnvironment(t.getPaymentEnvironment());v.setAmountCents(t.getAmountCents());v.setStatus(t.getStatus());v.setPaidTime(t.getPaidTime());v.setRefundedTime(t.getRefundedTime());return v;}
     private String nextNo(String p){return p+NO_TIME.format(LocalDateTime.now())+UUID.randomUUID().toString().replace("-","").substring(0,8).toUpperCase();}

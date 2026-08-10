@@ -12,8 +12,51 @@
         <div class="page-title">金融业务管理</div>
         <div class="page-subtitle">管理贷款档案、资料核验、审批放款和月供台账</div>
       </div>
-      <el-button v-if="queryParams.paymentType !== 'full'" v-hasPermi="['dist:finance:add']" type="primary" size="small" icon="el-icon-plus" @click="handleAdd">建立金融档案</el-button>
+      <div class="page-head-actions">
+        <el-tag size="small" :type="financeContact.configured ? 'success' : 'warning'">{{ financeContact.configured ? '还款联系人已配置' : '还款联系人待配置' }}</el-tag>
+        <el-button v-hasPermi="['dist:finance:audit']" size="small" icon="el-icon-phone" @click="openContactConfig">还款指引配置</el-button>
+        <el-button v-if="queryParams.paymentType !== 'full'" v-hasPermi="['dist:finance:add']" type="primary" size="small" icon="el-icon-plus" @click="handleAdd">建立金融档案</el-button>
+      </div>
     </div>
+
+    <el-card class="referral-finance-card" shadow="never">
+      <div slot="header" class="referral-finance-head">
+        <div><strong>转介绍代还与贷款结清</strong><span>银行付款或约定账户付款后，由金融部上传凭证并登记；APP不收取月供。</span></div>
+        <div class="referral-finance-actions">
+          <el-radio-group v-model="referralWorkView" size="mini" @change="loadReferralFinanceWork">
+            <el-radio-button label="pending">待办</el-radio-button>
+            <el-radio-button label="completed">已完成</el-radio-button>
+          </el-radio-group>
+          <el-button type="text" icon="el-icon-refresh" @click="loadReferralFinanceWork">刷新</el-button>
+        </div>
+      </div>
+      <el-tabs v-model="referralFinanceTab">
+        <el-tab-pane :label="`月供代还（${referralPaymentWorks.length}）`" name="payment">
+          <el-table v-loading="referralWorkLoading" :data="referralPaymentWorks" size="small" border>
+            <el-table-column prop="id" label="工单ID" width="80" />
+            <el-table-column prop="beneficiaryUserId" label="受益车主ID" width="105" />
+            <el-table-column prop="loanOrderId" label="贷款订单ID" width="105" />
+            <el-table-column prop="sourceReferralOrderId" label="来源推荐订单" width="120" />
+            <el-table-column prop="repaymentRecordId" label="目标期次记录" width="115" />
+            <el-table-column label="公司代还金额" width="130" align="right"><template slot-scope="scope">{{ money(scope.row.amountCents) }}</template></el-table-column>
+            <el-table-column label="状态" min-width="140"><template slot-scope="scope"><el-tag size="mini" :type="benefitStatusMeta(scope.row.benefitStatus).type">{{ benefitStatusMeta(scope.row.benefitStatus).label }}</el-tag></template></el-table-column>
+            <el-table-column label="操作" width="155" fixed="right" align="center"><template slot-scope="scope"><el-button v-if="scope.row.benefitStatus === 'finance_pending'" v-hasPermi="['dist:finance:edit']" type="text" size="mini" @click="openReferralPayment(scope.row)">登记付款</el-button><el-button v-if="scope.row.benefitStatus === 'fulfilled'" v-hasPermi="['dist:finance:query']" type="text" size="mini" icon="el-icon-view" @click="viewPaymentProof('benefit', scope.row)">查看凭证</el-button></template></el-table-column>
+          </el-table>
+        </el-tab-pane>
+        <el-tab-pane :label="`贷款结清（${loanSettlementCases.length}）`" name="settlement">
+          <el-table v-loading="referralWorkLoading" :data="loanSettlementCases" size="small" border>
+            <el-table-column prop="id" label="工单ID" width="80" />
+            <el-table-column prop="beneficiaryUserId" label="受益车主ID" width="105" />
+            <el-table-column prop="loanOrderId" label="贷款订单ID" width="105" />
+            <el-table-column label="有效订单" width="95" align="center"><template slot-scope="scope">{{ scope.row.validReferralCount }}/{{ scope.row.targetReferralCount }}</template></el-table-column>
+            <el-table-column label="银行报价" width="125" align="right"><template slot-scope="scope">{{ scope.row.bankQuoteCents == null ? '-' : money(scope.row.bankQuoteCents) }}</template></el-table-column>
+            <el-table-column prop="quoteExpiryDate" label="报价有效期" width="110" />
+            <el-table-column label="状态" min-width="135"><template slot-scope="scope"><el-tag size="mini" :type="settlementStatusMeta(scope.row.settlementStatus).type">{{ settlementStatusMeta(scope.row.settlementStatus).label }}</el-tag></template></el-table-column>
+            <el-table-column label="操作" width="225" fixed="right" align="center"><template slot-scope="scope"><el-button v-if="scope.row.settlementStatus === 'pending_quote'" v-hasPermi="['dist:finance:edit']" type="text" size="mini" @click="openSettlementQuote(scope.row)">录入报价</el-button><el-button v-if="scope.row.settlementStatus === 'quoted'" v-hasPermi="['dist:finance:audit']" type="text" size="mini" @click="openSettlementPayment(scope.row)">确认结清付款</el-button><el-button v-if="scope.row.settlementStatus === 'payment_confirmed'" v-hasPermi="['dist:finance:query']" type="text" size="mini" icon="el-icon-view" @click="viewPaymentProof('settlement', scope.row)">查看凭证</el-button></template></el-table-column>
+          </el-table>
+        </el-tab-pane>
+      </el-tabs>
+    </el-card>
 
     <el-form ref="queryForm" :model="queryParams" :inline="true" size="small" class="filter-form">
       <el-form-item label="订单号"><el-input v-model.trim="queryParams.orderNo" clearable placeholder="订单号" @keyup.enter.native="handleQuery" /></el-form-item>
@@ -119,7 +162,7 @@
           </el-table>
         </section>
 
-        <section v-if="detail.paymentType === 'loan'"><div class="section-title">月供台账</div><el-table :data="detail.repaymentRecords || []" size="small" max-height="260" border><el-table-column prop="periodNo" label="期次" width="60" /><el-table-column prop="dueDate" label="应还日" width="105" /><el-table-column label="应还金额" width="110" align="right"><template slot-scope="scope">{{ money(scope.row.dueAmountCents) }}</template></el-table-column><el-table-column label="状态" width="90"><template slot-scope="scope"><el-tag size="mini" :type="scope.row.status === 'paid' ? 'success' : 'warning'">{{ scope.row.status === 'paid' ? '已还' : '待还' }}</el-tag></template></el-table-column><el-table-column label="操作" width="90"><template slot-scope="scope"><el-button v-if="scope.row.status !== 'paid'" v-hasPermi="['dist:finance:edit']" type="text" size="mini" @click="registerRepayment(scope.row)">登记还款</el-button></template></el-table-column></el-table></section>
+        <section v-if="detail.paymentType === 'loan'"><div class="section-title">月供台账</div><el-table :data="detail.repaymentRecords || []" size="small" max-height="260" border><el-table-column prop="periodNo" label="期次" width="60" /><el-table-column prop="dueDate" label="应还日" width="105" /><el-table-column label="应还金额" width="110" align="right"><template slot-scope="scope">{{ money(scope.row.dueAmountCents) }}</template></el-table-column><el-table-column label="实付金额" width="110" align="right"><template slot-scope="scope">{{ money(scope.row.actualPaidCents) }}</template></el-table-column><el-table-column label="状态" width="90"><template slot-scope="scope"><el-tag size="mini" :type="scope.row.status === 'paid' ? 'success' : 'warning'">{{ scope.row.status === 'paid' ? '已还' : '待还' }}</el-tag></template></el-table-column><el-table-column label="操作" width="90"><template slot-scope="scope"><el-button v-if="scope.row.status !== 'paid'" v-hasPermi="['dist:finance:edit']" type="text" size="mini" @click="registerRepayment(scope.row)">登记还款</el-button></template></el-table-column></el-table></section>
 
         <section><div class="section-title">审批与放款记录</div><el-timeline><el-timeline-item v-for="item in detail.approvalRecords || []" :key="item.id" :timestamp="item.createTime">{{ statusMeta(item.fromStatus).label }} → {{ statusMeta(item.toStatus).label }}<span v-if="item.actionRemark">：{{ item.actionRemark }}</span><span class="operator">{{ item.operatorName }}</span></el-timeline-item></el-timeline></section>
       </div>
@@ -130,11 +173,60 @@
         <iframe v-else-if="materialPreview.type === 'pdf'" :src="materialPreview.url" class="material-preview__pdf" frameborder="0" />
       </div>
     </el-dialog>
+
+    <el-dialog title="登记银行还款到账" :visible.sync="normalRepaymentOpen" width="520px" append-to-body>
+      <el-form :model="normalRepaymentForm" label-width="140px" size="small">
+        <el-form-item label="期次"><strong>第 {{ normalRepaymentForm.periodNo }} 期</strong></el-form-item>
+        <el-form-item label="银行实付金额"><el-input-number v-model="normalRepaymentForm.actualPaidYuan" :min="0.01" :precision="2" controls-position="right" style="width:100%" /></el-form-item>
+        <el-form-item label="还款后剩余本金"><el-input-number v-model="normalRepaymentForm.remainingPrincipalYuan" :min="0" :precision="2" controls-position="right" style="width:100%" /></el-form-item>
+        <el-form-item label="到账时间"><el-date-picker v-model="normalRepaymentForm.paidTime" type="datetime" value-format="yyyy-MM-dd'T'HH:mm:ss" style="width:100%" /></el-form-item>
+        <el-form-item label="备注"><el-input v-model.trim="normalRepaymentForm.remark" maxlength="255" /></el-form-item>
+      </el-form>
+      <div slot="footer"><el-button type="primary" @click="submitNormalRepayment">确认银行已到账</el-button><el-button @click="normalRepaymentOpen = false">取消</el-button></div>
+    </el-dialog>
+
+    <el-dialog title="登记公司代还月供" :visible.sync="referralPaymentOpen" width="560px" append-to-body>
+      <el-form :model="referralPaymentForm" label-width="126px" size="small">
+        <el-form-item label="代还金额"><strong>{{ money(referralPaymentForm.amountCents) }}</strong></el-form-item>
+        <el-form-item label="还款后剩余本金"><el-input-number v-model="referralPaymentForm.remainingPrincipalYuan" :min="0" :precision="2" controls-position="right" style="width:100%" /></el-form-item>
+        <el-form-item label="银行付款凭证">
+          <el-upload action="#" :show-file-list="false" :http-request="option => uploadReferralProof(option, 'payment')"><el-button icon="el-icon-upload2">上传私有凭证</el-button></el-upload>
+          <div v-if="referralPaymentForm.paymentProofObjectKey" class="proof-key">凭证已上传</div>
+        </el-form-item>
+        <el-form-item label="付款时间"><el-date-picker v-model="referralPaymentForm.paidTime" type="datetime" value-format="yyyy-MM-dd'T'HH:mm:ss" style="width:100%" /></el-form-item>
+        <el-form-item label="备注"><el-input v-model.trim="referralPaymentForm.remark" maxlength="255" /></el-form-item>
+      </el-form>
+      <div slot="footer"><el-button type="primary" @click="submitReferralPayment">确认银行付款已完成</el-button><el-button @click="referralPaymentOpen = false">取消</el-button></div>
+    </el-dialog>
+
+    <el-dialog :title="settlementDialogMode === 'quote' ? '录入银行结清报价' : '确认贷款结清付款'" :visible.sync="settlementOpen" width="560px" append-to-body>
+      <el-form :model="settlementForm" label-width="126px" size="small">
+        <template v-if="settlementDialogMode === 'quote'">
+          <el-form-item label="银行结清报价"><el-input-number v-model="settlementForm.bankQuoteYuan" :min="0.01" :precision="2" controls-position="right" style="width:100%" /></el-form-item>
+          <el-form-item label="报价有效期"><el-date-picker v-model="settlementForm.quoteExpiryDate" type="date" value-format="yyyy-MM-dd" style="width:100%" /></el-form-item>
+        </template>
+        <template v-else>
+          <el-form-item label="实际结清金额"><el-input-number v-model="settlementForm.actualPayoffYuan" :min="0.01" :precision="2" controls-position="right" style="width:100%" /></el-form-item>
+          <el-form-item label="银行结清凭证"><el-upload action="#" :show-file-list="false" :http-request="option => uploadReferralProof(option, 'settlement')"><el-button icon="el-icon-upload2">上传私有凭证</el-button></el-upload><div v-if="settlementForm.paymentProofObjectKey" class="proof-key">凭证已上传</div></el-form-item>
+          <el-form-item label="付款时间"><el-date-picker v-model="settlementForm.paidTime" type="datetime" value-format="yyyy-MM-dd'T'HH:mm:ss" style="width:100%" /></el-form-item>
+        </template>
+      </el-form>
+      <div slot="footer"><el-button type="primary" @click="submitSettlement">确认提交</el-button><el-button @click="settlementOpen = false">取消</el-button></div>
+    </el-dialog>
+
+    <el-dialog title="车主银行还款指引配置" :visible.sync="contactOpen" width="520px" append-to-body>
+      <el-alert title="联系人和电话将展示在车主 APP 的贷款还款页面，请填写金融部工作联系方式。" type="info" :closable="false" show-icon class="contact-alert" />
+      <el-form ref="contactFormRef" :model="contactForm" :rules="contactRules" label-width="116px" size="small">
+        <el-form-item label="金融部联系人" prop="contactName"><el-input v-model.trim="contactForm.contactName" maxlength="50" show-word-limit /></el-form-item>
+        <el-form-item label="金融部联系电话" prop="contactPhone"><el-input v-model.trim="contactForm.contactPhone" maxlength="32" placeholder="手机号、座机或工作热线" /></el-form-item>
+      </el-form>
+      <div slot="footer"><el-button type="primary" @click="submitContactConfig">保存配置</el-button><el-button @click="contactOpen = false">取消</el-button></div>
+    </el-dialog>
   </div>
 </template>
 
 <script>
-import { getFinanceCase, getFinanceCaseOverview, getFinanceMaterialDownloadPresign, getFinanceMaterialPresign, listFinanceCases, listFinanceLoanOrderOptions, registerFinanceRepayment, reviewFinanceMaterial, saveFinanceCase, supplementFinanceMaterial, transitionFinanceCase, uploadFinanceMaterial } from '@/api/dist/financeCase'
+import { confirmLoanSettlementPayment, confirmReferralPayment, getFinanceCase, getFinanceCaseOverview, getFinanceContactConfig, getFinanceMaterialDownloadPresign, getFinanceMaterialPresign, getLoanSettlementProof, getReferralPaymentProof, listFinanceCases, listFinanceLoanOrderOptions, listLoanSettlementCases, listReferralPaymentWorks, registerFinanceRepayment, reviewFinanceMaterial, saveFinanceCase, saveLoanSettlementQuote, supplementFinanceMaterial, transitionFinanceCase, updateFinanceContactConfig, uploadFinanceMaterial } from '@/api/dist/financeCase'
 import { requiredSelect, requiredString, conditionalRequiredRule, lengthRule, amountRule, futureDateRule } from '@/utils/dist-form-rules'
 
 const STATUSES = [
@@ -158,10 +250,25 @@ export default {
   data() {
     return {
       loading: false,
+      contactOpen: false,
+      financeContact: { configured: false, contactName: '', contactPhone: '' },
+      contactForm: { contactName: '', contactPhone: '' },
       addOpen: false,
       detailOpen: false,
       detail: null,
       materialPreview: { visible: false, url: '', fileName: '', type: '' },
+      referralFinanceTab: 'payment',
+      referralWorkView: 'pending',
+      referralWorkLoading: false,
+      referralPaymentWorks: [],
+      loanSettlementCases: [],
+      normalRepaymentOpen: false,
+      normalRepaymentForm: { repaymentRecordId: undefined, periodNo: undefined, actualPaidYuan: undefined, remainingPrincipalYuan: undefined, paidTime: '', remark: '金融部登记银行还款' },
+      referralPaymentOpen: false,
+      referralPaymentForm: { benefitId: undefined, loanOrderId: undefined, amountCents: 0, remainingPrincipalYuan: undefined, paymentProofObjectKey: '', paidTime: '', remark: '' },
+      settlementOpen: false,
+      settlementDialogMode: 'quote',
+      settlementForm: { settlementCaseId: undefined, loanOrderId: undefined, bankQuoteYuan: undefined, quoteExpiryDate: '', actualPayoffYuan: undefined, paymentProofObjectKey: '', paidTime: '' },
       overview: {},
       caseList: [],
       total: 0,
@@ -198,6 +305,13 @@ export default {
         ],
         monthlyPaymentYuan: amountRule('月供', { min: 0, allowZero: true }),
         firstRepaymentDate: [{ required: true, message: '请选择首期还款日', trigger: 'change' }]
+      },
+      contactRules: {
+        contactName: requiredString('金融部联系人', 50),
+        contactPhone: [
+          ...requiredString('金融部联系电话', 32),
+          { pattern: /^[0-9+()\- ]{6,32}$/, message: '请输入有效的手机号、座机或工作热线', trigger: 'blur' }
+        ]
       },
       // 办理流转表单校验：
       // - targetStatus：必选（决定后续字段是否必填）
@@ -244,7 +358,7 @@ export default {
       ]
     }
   },
-  created() { this.getList(); this.getOverview() },
+  created() { this.getList(); this.getOverview(); this.loadFinanceContact(); this.loadReferralFinanceWork() },
   activated() { this.syncOrderNoFromRoute() },
   watch: {
     '$route.query.orderNo'() {
@@ -254,6 +368,144 @@ export default {
   methods: {
     emptyForm() { return { orderId: undefined, institutionName: '', productName: '', approvedAmountYuan: undefined, annualRate: 0, totalPeriods: 36, monthlyPaymentYuan: undefined, firstRepaymentDate: '', materialType: '', uploadedMaterials: [], remark: '' } },
     emptyTransition() { return { targetStatus: '', expectedFundingDate: '', fundedAmountYuan: undefined, remark: '' } },
+    loadFinanceContact() {
+      getFinanceContactConfig().then(res => {
+        this.financeContact = { configured: false, contactName: '', contactPhone: '', ...(res.data || {}) }
+      })
+    },
+    openContactConfig() {
+      this.contactForm = {
+        contactName: this.financeContact.contactName || '',
+        contactPhone: this.financeContact.contactPhone || ''
+      }
+      this.contactOpen = true
+      this.$nextTick(() => this.$refs.contactFormRef && this.$refs.contactFormRef.clearValidate())
+    },
+    submitContactConfig() {
+      this.$refs.contactFormRef.validate(valid => {
+        if (!valid) return
+        updateFinanceContactConfig(this.contactForm).then(() => {
+          this.$modal.msgSuccess('车主还款联系人已更新')
+          this.contactOpen = false
+          this.loadFinanceContact()
+        })
+      })
+    },
+    loadReferralFinanceWork() {
+      this.referralWorkLoading = true
+      const completed = this.referralWorkView === 'completed'
+      Promise.all([
+        listReferralPaymentWorks({ status: completed ? 'fulfilled' : 'finance_pending' }),
+        listLoanSettlementCases({ status: completed ? 'payment_confirmed' : 'active' })
+      ]).then(([paymentRes, settlementRes]) => {
+        this.referralPaymentWorks = paymentRes.data || []
+        this.loanSettlementCases = settlementRes.data || []
+      }).finally(() => { this.referralWorkLoading = false })
+    },
+    viewPaymentProof(type, row) {
+      const previewWindow = window.open('about:blank', '_blank')
+      if (!previewWindow) {
+        this.$modal.msgWarning('浏览器已拦截预览窗口，请允许弹出窗口后重试')
+        return
+      }
+      previewWindow.opener = null
+      const request = type === 'benefit'
+        ? getReferralPaymentProof(row.id)
+        : getLoanSettlementProof(row.id)
+      request.then(res => {
+        if (!res.data) throw new Error('未获取到付款凭证地址')
+        previewWindow.location.replace(res.data)
+      }).catch(error => {
+        previewWindow.close()
+        this.$modal.msgError(error.message || '付款凭证暂不可用')
+      })
+    },
+    benefitStatusMeta(status) {
+      return ({
+        pending_delivery: { label: '待客户履约', type: 'info' },
+        finance_pending: { label: '待金融部付款', type: 'warning' },
+        merged_settlement: { label: '已并入结清', type: 'primary' },
+        fulfilled: { label: '公司已代还', type: 'success' },
+        reversed: { label: '已撤销', type: 'info' },
+        debt: { label: '追偿中', type: 'danger' }
+      })[status] || { label: status || '-', type: 'info' }
+    },
+    settlementStatusMeta(status) {
+      return ({
+        pending_quote: { label: '待银行报价', type: 'warning' },
+        quoted: { label: '待结清付款', type: 'primary' },
+        payment_confirmed: { label: '已结清', type: 'success' },
+        cancelled: { label: '已撤销', type: 'info' },
+        recovery: { label: '追偿中', type: 'danger' }
+      })[status] || { label: status || '-', type: 'info' }
+    },
+    openReferralPayment(row) {
+      this.referralPaymentForm = { benefitId: row.id, loanOrderId: row.loanOrderId, amountCents: row.amountCents || 0, remainingPrincipalYuan: row.remainingPrincipalCentsAfter == null ? undefined : Number(row.remainingPrincipalCentsAfter) / 100, paymentProofObjectKey: '', paidTime: '', remark: '公司代还月供' }
+      this.referralPaymentOpen = true
+    },
+    openSettlementQuote(row) {
+      this.settlementDialogMode = 'quote'
+      this.settlementForm = { settlementCaseId: row.id, loanOrderId: row.loanOrderId, bankQuoteYuan: row.bankQuoteCents == null ? undefined : Number(row.bankQuoteCents) / 100, quoteExpiryDate: row.quoteExpiryDate || '', actualPayoffYuan: undefined, paymentProofObjectKey: '', paidTime: '' }
+      this.settlementOpen = true
+    },
+    openSettlementPayment(row) {
+      this.settlementDialogMode = 'payment'
+      this.settlementForm = { settlementCaseId: row.id, loanOrderId: row.loanOrderId, bankQuoteYuan: undefined, quoteExpiryDate: '', actualPayoffYuan: row.bankQuoteCents == null ? undefined : Number(row.bankQuoteCents) / 100, paymentProofObjectKey: '', paidTime: '' }
+      this.settlementOpen = true
+    },
+    uploadReferralProof(option, type) {
+      const form = type === 'payment' ? this.referralPaymentForm : this.settlementForm
+      if (!form.loanOrderId) { const error = new Error('贷款订单不存在'); this.$modal.msgError(error.message); option.onError(error); return }
+      uploadFinanceMaterial(form.loanOrderId, option.file).then(res => {
+        const data = res.data || {}
+        if (!data.objectKey) throw new Error('未获取到付款凭证标识')
+        form.paymentProofObjectKey = data.objectKey
+        option.onSuccess(data)
+        this.$modal.msgSuccess('付款凭证已上传')
+      }).catch(error => option.onError(error))
+    },
+    submitReferralPayment() {
+      const form = this.referralPaymentForm
+      if (form.remainingPrincipalYuan === undefined || form.remainingPrincipalYuan === null || Number(form.remainingPrincipalYuan) < 0) { this.$modal.msgError('请填写还款后的剩余本金'); return }
+      if (!form.paymentProofObjectKey) { this.$modal.msgError('请先上传银行付款凭证'); return }
+      this.$modal.confirm('确认公司款项已经实际支付到贷款银行或约定还款账户？确认后将推进该期还款状态。').then(() => confirmReferralPayment({
+        benefitId: form.benefitId,
+        remainingPrincipalCents: Math.round(Number(form.remainingPrincipalYuan) * 100),
+        paymentProofObjectKey: form.paymentProofObjectKey,
+        paidTime: form.paidTime || undefined,
+        remark: form.remark
+      })).then(() => {
+        this.$modal.msgSuccess('公司代还已登记')
+        this.referralPaymentOpen = false
+        this.loadReferralFinanceWork()
+        this.getList()
+      }).catch(() => {})
+    },
+    submitSettlement() {
+      const form = this.settlementForm
+      if (this.settlementDialogMode === 'quote') {
+        if (!(Number(form.bankQuoteYuan) > 0) || !form.quoteExpiryDate) { this.$modal.msgError('请填写有效的银行结清报价和有效期'); return }
+        saveLoanSettlementQuote({ settlementCaseId: form.settlementCaseId, bankQuoteCents: Math.round(Number(form.bankQuoteYuan) * 100), quoteExpiryDate: form.quoteExpiryDate }).then(() => {
+          this.$modal.msgSuccess('银行结清报价已保存')
+          this.settlementOpen = false
+          this.loadReferralFinanceWork()
+        })
+        return
+      }
+      if (!(Number(form.actualPayoffYuan) > 0)) { this.$modal.msgError('请填写实际结清金额'); return }
+      if (!form.paymentProofObjectKey) { this.$modal.msgError('请先上传银行结清凭证'); return }
+      this.$modal.confirm('确认结清款已实际支付？确认后将把剩余本金清零并关闭全部未还期次，此操作必须以银行凭证为准。').then(() => confirmLoanSettlementPayment({
+        settlementCaseId: form.settlementCaseId,
+        actualPayoffCents: Math.round(Number(form.actualPayoffYuan) * 100),
+        paymentProofObjectKey: form.paymentProofObjectKey,
+        paidTime: form.paidTime || undefined
+      })).then(() => {
+        this.$modal.msgSuccess('贷款结清已登记')
+        this.settlementOpen = false
+        this.loadReferralFinanceWork()
+        this.getList()
+      }).catch(() => {})
+    },
     getList() { this.loading = true; listFinanceCases(this.queryParams).then(res => { const page = res.data || {}; this.caseList = page.records || []; this.total = page.total || 0 }).finally(() => { this.loading = false }) },
     getOverview() { getFinanceCaseOverview().then(res => { this.overview = res.data || {} }) },
     syncOrderNoFromRoute() {
@@ -346,7 +598,23 @@ export default {
         this.refreshDetail()
       }).catch(error => option.onError(error))
     },
-    registerRepayment(row) { this.$prompt('请按银行回单填写本期还款后的剩余本金（元）', `登记第 ${row.periodNo} 期还款`, { inputPattern: /^\d+(\.\d{1,2})?$/, inputErrorMessage: '请输入非负金额，最多两位小数' }).then(({ value }) => registerFinanceRepayment({ repaymentRecordId: row.id, discountCents: 0, remainingPrincipalCents: Math.round(Number(value) * 100), remark: '金融部登记还款' })).then(() => { this.$modal.msgSuccess('还款已登记'); this.refreshDetail(); this.getList() }).catch(() => {}) },
+    registerRepayment(row) {
+      this.normalRepaymentForm = { repaymentRecordId: row.id, periodNo: row.periodNo, actualPaidYuan: row.dueAmountCents == null ? undefined : Number(row.dueAmountCents) / 100, remainingPrincipalYuan: undefined, paidTime: '', remark: '金融部登记银行还款' }
+      this.normalRepaymentOpen = true
+    },
+    submitNormalRepayment() {
+      const form = this.normalRepaymentForm
+      if (form.actualPaidYuan === undefined || form.actualPaidYuan === null || Number(form.actualPaidYuan) <= 0) { this.$modal.msgError('请填写银行回单实付金额'); return }
+      if (form.remainingPrincipalYuan === undefined || form.remainingPrincipalYuan === null || Number(form.remainingPrincipalYuan) < 0) { this.$modal.msgError('请填写还款后的剩余本金'); return }
+      this.$modal.confirm('确认已核对银行到账或扣款记录？').then(() => registerFinanceRepayment({
+        repaymentRecordId: form.repaymentRecordId,
+        discountCents: 0,
+        actualPaidCents: Math.round(Number(form.actualPaidYuan) * 100),
+        remainingPrincipalCents: Math.round(Number(form.remainingPrincipalYuan) * 100),
+        paidTime: form.paidTime || undefined,
+        remark: form.remark
+      })).then(() => { this.$modal.msgSuccess('银行还款已登记'); this.normalRepaymentOpen = false; this.refreshDetail(); this.getList() }).catch(() => {})
+    },
     uploadMaterial(option) { if (!this.form.orderId) { this.$modal.msgError('请先选择购车订单'); option.onError(new Error('missing order')); return } if (!this.form.materialType) { this.$modal.msgError('请先填写资料类型'); option.onError(new Error('missing material type')); return } uploadFinanceMaterial(this.form.orderId, option.file).then(res => { const data = res.data || {}; this.form.uploadedMaterials.push({ materialType: this.form.materialType, fileName: data.originalFilename || option.file.name, objectKey: data.objectKey }); option.onSuccess(data) }).catch(error => option.onError(error)) },
     removeUploadedMaterial(item) { this.form.uploadedMaterials = this.form.uploadedMaterials.filter(value => value.objectKey !== item.objectKey) },
     viewMaterial(row) {
@@ -416,8 +684,17 @@ export default {
 .workbench-card.warning strong { color: #e6a23c; }
 .workbench-card.danger strong { color: #f56c6c; }
 .page-head { display: flex; align-items: flex-start; justify-content: space-between; margin-bottom: 20px; }
+.page-head-actions { display: flex; align-items: center; gap: 10px; }
+.page-head-actions .el-button { margin-left: 0; }
 .page-title { color: #303133; font-size: 20px; font-weight: 600; }
 .page-subtitle { margin-top: 8px; color: #909399; font-size: 13px; }
+.referral-finance-card { margin-bottom: 18px; }
+.referral-finance-head { display: flex; align-items: center; justify-content: space-between; }
+.referral-finance-head strong { display: block; color: #303133; font-size: 15px; }
+.referral-finance-head span { display: block; margin-top: 5px; color: #909399; font-size: 12px; font-weight: normal; }
+.referral-finance-actions { display: flex; align-items: center; gap: 12px; flex-shrink: 0; }
+.proof-key { margin-top: 6px; color: #67c23a; font-size: 12px; }
+.contact-alert { margin-bottom: 18px; }
 .filter-form { margin-bottom: 16px; padding: 16px 16px 4px; background: #f8fafc; }
 .drawer-content { padding: 22px; }
 .drawer-head { display: flex; align-items: flex-start; justify-content: space-between; margin-bottom: 20px; }
@@ -437,5 +714,5 @@ section { margin-top: 24px; }
 .material-preview { display: flex; min-height: 520px; align-items: center; justify-content: center; background: #f5f7fa; }
 .material-preview__image { max-width: 100%; max-height: 70vh; }
 .material-preview__pdf { width: 100%; height: 70vh; border: 0; }
-@media (max-width: 768px) { .page-head { display: block; } .page-head .el-button { margin-top: 12px; } .action-row { display: block; } .action-row > * { width: 100%; margin: 0 0 8px; } }
+@media (max-width: 768px) { .page-head { display: block; } .page-head-actions { margin-top: 12px; flex-wrap: wrap; } .action-row { display: block; } .action-row > * { width: 100%; margin: 0 0 8px; } }
 </style>

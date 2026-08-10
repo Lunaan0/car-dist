@@ -51,6 +51,8 @@ public class AppMineVO {
         private String roleType;
         @Schema(description = "专属推荐码", example = "LC0008")
         private String promotionCode;
+        @Schema(description = "是否具备生成和使用推广码的有效资格")
+        private Boolean canPromote;
     }
 
     @Data

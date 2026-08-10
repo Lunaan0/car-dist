@@ -60,6 +60,9 @@ public class AppPromotionService {
     private final OwnerSalesmanAttributionService ownerSalesmanAttributionService;
 
     @Autowired
+    private DistributorEligibilityService distributorEligibilityService;
+
+    @Autowired
     public AppPromotionService(DistPromotionLinkMapper promotionLinkMapper,
                                DistPromotionEventMapper promotionEventMapper,
                                DistReferralRecordMapper referralRecordMapper,
@@ -292,6 +295,9 @@ public class AppPromotionService {
             .eq(DistPromotionLink::getLinkToken, linkToken.trim()).eq(DistPromotionLink::getStatus, 1));
         if (link == null) {
             throw new ServiceException("推广入口不存在或已停用");
+        }
+        if (distributorEligibilityService != null && !distributorEligibilityService.canPromote(link.getPromoterId())) {
+            throw new ServiceException("推广人的品牌分销资格已失效，该推广入口不可使用");
         }
         return link;
     }

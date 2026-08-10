@@ -14,6 +14,7 @@ import com.ruoyi.backend.entity.domain.CarOrderLicenseEvent;
 import com.ruoyi.backend.entity.domain.CarOrderLicenseMaterial;
 import com.ruoyi.backend.entity.domain.CarVehicle;
 import com.ruoyi.backend.entity.dto.CarOrderLicenseArchiveDTO;
+import com.ruoyi.backend.entity.dto.CarOrderLicenseActualFeeDTO;
 import com.ruoyi.backend.entity.dto.CarOrderLicenseMaterialReviewDTO;
 import com.ruoyi.backend.entity.dto.CarOrderLicenseMaterialSaveDTO;
 import com.ruoyi.backend.entity.dto.CarOrderLicensePageDTO;
@@ -397,6 +398,19 @@ public class CarOrderLicenseServiceImpl implements ICarOrderLicenseService {
         }
         appendEvent(license.getId(), "OWNER_SELECTION_REVIEW", license.getLicenseStatus(), license.getLicenseStatus(),
             REVIEW_APPROVED.equals(reviewStatus) ? "车主选号结果核验通过" : "车主选号结果被驳回：" + remark);
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void recordActualFees(CarOrderLicenseActualFeeDTO dto) {
+        CarOrderLicense license = requireLicense(dto.getLicenseId());
+        OrderActualFeeUpdateDTO feeUpdate = new OrderActualFeeUpdateDTO();
+        feeUpdate.setOrderId(license.getOrderId());
+        feeUpdate.setPurchaseTaxCents(dto.getPurchaseTaxCents());
+        feeUpdate.setLicenseFeeCents(dto.getLicenseFeeCents());
+        purchaseFeeFinalizationService.recordActualFees(feeUpdate);
+        appendEvent(license.getId(), "ACTUAL_FEES_RECORDED", license.getLicenseStatus(),
+            license.getLicenseStatus(), "购置税与上牌服务费最终实额已登记，等待车主确认");
     }
 
     @Override

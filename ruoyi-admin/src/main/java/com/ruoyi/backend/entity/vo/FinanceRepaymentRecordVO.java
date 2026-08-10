@@ -12,6 +12,7 @@ public class FinanceRepaymentRecordVO {
     private LocalDate dueDate;
     private Long dueAmountCents;
     private Long discountCents;
+    private Long actualPaidCents;
     private LocalDateTime paidTime;
     private String status;
     private String remark;

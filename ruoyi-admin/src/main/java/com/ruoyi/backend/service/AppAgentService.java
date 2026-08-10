@@ -143,6 +143,9 @@ public class AppAgentService {
         List<Long> stores = new ArrayList<>(scope.getStoreIds());
         Page<Map<String, Object>> result = new Page<>(page(current), size(size));
         if (stores.isEmpty()) return result;
+        if ("all".equals(businessType)) {
+            return allBusinessOrders(stores, result);
+        }
         if (businessType == null || businessType.isBlank() || "new_car".equals(businessType)) {
             Page<CarOrder> source = orderMapper.selectPage(new Page<>(result.getCurrent(), result.getSize()),
                 new LambdaQueryWrapper<CarOrder>()
@@ -195,6 +198,38 @@ public class AppAgentService {
         result.setTotal(source.getTotal());
         result.setRecords(source.getRecords().stream().map(this::businessCard).toList());
         return result;
+    }
+
+    /** 聚合页只返回代理可见的七类业务卡片；详情仍按 businessType 回到各自业务表校验。 */
+    private Page<Map<String, Object>> allBusinessOrders(List<Long> stores, Page<Map<String, Object>> page) {
+        List<Map<String, Object>> cards = new ArrayList<>();
+        List<CarOrder> orders = orderMapper.selectList(new LambdaQueryWrapper<CarOrder>().in(CarOrder::getStoreId, stores));
+        List<Long> orderIds = orders.stream().map(CarOrder::getId).toList();
+        cards.addAll(orders.stream().map(this::orderCard).toList());
+        if (!orderIds.isEmpty()) {
+            cards.addAll(financeCaseMapper.selectList(new LambdaQueryWrapper<CarFinanceCase>().in(CarFinanceCase::getOrderId, orderIds)).stream().map(this::financeCard).toList());
+            cards.addAll(insurancePolicyMapper.selectList(new LambdaQueryWrapper<CarInsurancePolicy>().in(CarInsurancePolicy::getOrderId, orderIds)).stream().map(this::insuranceCard).toList());
+            cards.addAll(licenseMapper.selectList(new LambdaQueryWrapper<CarOrderLicense>().in(CarOrderLicense::getOrderId, orderIds)).stream().map(this::licenseCard).toList());
+        }
+        cards.addAll(accessoryOrderMapper.selectList(new LambdaQueryWrapper<DistAccessoryOrder>().in(DistAccessoryOrder::getStoreId, stores)).stream().map(this::accessoryCard).toList());
+        cards.addAll(attributionMapper.selectList(new LambdaQueryWrapper<DistBusinessAttributionSnapshot>()
+            .in(DistBusinessAttributionSnapshot::getStoreId, stores)
+            .in(DistBusinessAttributionSnapshot::getBusinessType, List.of("charging", "after_sale")))
+            .stream().map(this::businessCard).toList());
+        cards.sort((left, right) -> Long.compare(cardCreatedAt(right), cardCreatedAt(left)));
+        long from = (page.getCurrent() - 1) * page.getSize();
+        page.setTotal(cards.size());
+        page.setRecords(from >= cards.size() ? List.of() : cards.subList((int) from, (int) Math.min(from + page.getSize(), cards.size())));
+        return page;
+    }
+
+    private long cardCreatedAt(Map<String, Object> card) {
+        Object value = card.get("createdAt");
+        if (value instanceof java.util.Date date) return date.getTime();
+        if (value instanceof LocalDateTime time) {
+            return time.atZone(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli();
+        }
+        return 0L;
     }
 
     public Map<String, Object> businessDetail(Long userId, String businessType, Long id) {
@@ -310,12 +345,17 @@ public class AppAgentService {
             "regionalCommissionCents", regional, "promotionRewardCents", promotion);
     }
 
-    public Page<DistFinanceLedger> incomeLedgers(Long userId, String status, String type, Integer current, Integer size) {
+    public Page<DistFinanceLedger> incomeLedgers(Long userId, String status, String type,
+                                                  LocalDate start, LocalDate end, Integer current, Integer size) {
         activationService.requireEffective(userId);
+        LocalDateTime from = start == null ? null : start.atStartOfDay();
+        LocalDateTime to = end == null ? null : end.plusDays(1).atStartOfDay();
         return ledgerMapper.selectPage(new Page<>(page(current), size(size)), new LambdaQueryWrapper<DistFinanceLedger>()
             .eq(DistFinanceLedger::getBeneficiaryUserId, userId)
             .eq(status != null && !status.isBlank(), DistFinanceLedger::getLedgerStatus, status)
             .eq(type != null && !type.isBlank(), DistFinanceLedger::getLedgerType, type)
+            .ge(from != null, DistFinanceLedger::getOccurredTime, from)
+            .lt(to != null, DistFinanceLedger::getOccurredTime, to)
             .orderByDesc(DistFinanceLedger::getOccurredTime));
     }
 
@@ -331,10 +371,19 @@ public class AppAgentService {
         long referred = referralMapper.selectCount(new LambdaQueryWrapper<DistReferralRecord>()
             .eq(DistReferralRecord::getReferrerId, userId).ge(DistReferralRecord::getCreateTime, from)
             .lt(DistReferralRecord::getCreateTime, to));
+        List<Map<String, Object>> trend = new ArrayList<>();
+        LocalDate trendStart = to.toLocalDate().minusDays(7);
+        for (LocalDate date = trendStart; !date.isAfter(to.toLocalDate().minusDays(1)); date = date.plusDays(1)) {
+            LocalDate day = date;
+            long count = orders.stream().filter(item -> item.getCreateTime() != null
+                && item.getCreateTime().toInstant().atZone(java.time.ZoneId.systemDefault()).toLocalDate().equals(day)).count();
+            trend.add(Map.of("date", day.toString(), "orderCount", count));
+        }
         return Map.of("startDate", from.toLocalDate(), "endDate", to.minusDays(1).toLocalDate(),
             "orderCount", orders.size(), "completedOrderCount", completed, "gmvCents", gmv,
             "referralCount", referred, "conversionRate", referred == 0 ? BigDecimal.ZERO
-                : BigDecimal.valueOf(orders.size() * 100.0 / referred).setScale(2, java.math.RoundingMode.HALF_UP));
+                : BigDecimal.valueOf(orders.size() * 100.0 / referred).setScale(2, java.math.RoundingMode.HALF_UP),
+            "dailyTrend", trend);
     }
 
     public Map<String, Object> promotion(Long userId) {
@@ -492,6 +541,7 @@ public class AppAgentService {
 
     private Map<String, Object> directCard(DistCompany company, DistUser representative) {
         Map<String, Object> result = new LinkedHashMap<>();
+        Set<Long> stores = scopeService.descendantStoreIds(company.getId());
         result.put("companyId", company.getId());
         result.put("companyName", company.getCompanyName());
         result.put("companyType", company.getCompanyType());
@@ -499,6 +549,8 @@ public class AppAgentService {
         result.put("representativeUserId", representative == null ? null : representative.getId());
         result.put("representativeName", representative == null ? "" : representative.getRealName());
         result.put("representativePhone", representative == null ? "" : representative.getPhone());
+        result.put("storeCount", stores.size());
+        result.put("orderCount", countOrders(stores, null));
         return result;
     }
 

@@ -8,7 +8,10 @@ import com.ruoyi.backend.entity.domain.CarOrder;
 import com.ruoyi.backend.entity.domain.CarOrderInfo;
 import com.ruoyi.backend.entity.domain.CarOrderRepaymentRecord;
 import com.ruoyi.backend.entity.domain.CarVariant;
+import com.ruoyi.backend.entity.domain.DistLoanSettlementCase;
 import com.ruoyi.backend.entity.vo.AppOrderRepaymentDetailVO;
+import com.ruoyi.backend.entity.vo.AppRepaymentOverviewVO;
+import com.ruoyi.backend.entity.vo.AppUserReminderSettingVO;
 import com.ruoyi.backend.entity.domain.CarOrderFlowLog;
 import com.ruoyi.backend.entity.vo.AppOrderFlowVO;
 import com.ruoyi.backend.enums.CarOrderStatus;
@@ -20,17 +23,23 @@ import com.ruoyi.backend.mapper.CarOrderRepaymentRecordMapper;
 import com.ruoyi.backend.mapper.CarOrderFlowLogMapper;
 import com.ruoyi.backend.mapper.CarVariantMapper;
 import com.ruoyi.backend.mapper.DistOrderMapper;
+import com.ruoyi.backend.mapper.DistLoanSettlementCaseMapper;
 import com.ruoyi.backend.service.ICarOrderService;
+import com.ruoyi.backend.service.IDistUserReminderSettingService;
+import com.ruoyi.backend.service.RepaymentReminderPolicy;
 import com.ruoyi.common.exception.ServiceException;
+import com.ruoyi.system.service.ISysConfigService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
+import java.time.LocalDate;
 
 import static org.apache.commons.lang3.StringUtils.isNotBlank;
 
@@ -52,6 +61,8 @@ public class CarOrderServiceImpl extends ServiceImpl<DistOrderMapper, CarOrder> 
     private static final String STATUS_UNPAID = "unpaid";
     private static final String STATUS_OVERDUE = "overdue";
     private static final int RECENT_RECORD_LIMIT = 12;
+    private static final String FINANCE_CONTACT_NAME_KEY = "car.finance.contact-name";
+    private static final String FINANCE_CONTACT_PHONE_KEY = "car.finance.contact-phone";
 
     private final CarOrderInfoMapper carOrderInfoMapper;
     private final CarFinanceCaseMapper carFinanceCaseMapper;
@@ -59,6 +70,10 @@ public class CarOrderServiceImpl extends ServiceImpl<DistOrderMapper, CarOrder> 
     private final CarOrderFlowLogMapper carOrderFlowLogMapper;
     private final CarVariantMapper carVariantMapper;
     private final CarModelMapper carModelMapper;
+    private final DistLoanSettlementCaseMapper loanSettlementCaseMapper;
+    private final IDistUserReminderSettingService reminderSettingService;
+    private final ISysConfigService sysConfigService;
+    private final RepaymentReminderPolicy repaymentReminderPolicy;
 
     @Override
     public AppOrderFlowVO getAppOrderFlow(Long distUserId, Long orderId) {
@@ -153,27 +168,44 @@ public class CarOrderServiceImpl extends ServiceImpl<DistOrderMapper, CarOrder> 
      */
     @Override
     public AppOrderRepaymentDetailVO getCurrentRepaymentDetail(Long distUserId) {
-        if (distUserId == null) {
-            throw new ServiceException("\u7528\u6237\u672a\u767b\u5f55");
+        AppOrderRepaymentDetailVO nearest = getRepaymentOverview(distUserId).getNearestDueLoan();
+        if (nearest == null) {
+            throw new ServiceException("暂无还款中的有效贷款");
         }
-        CarOrder order = getOne(new LambdaQueryWrapper<CarOrder>()
+        return nearest;
+    }
+
+    @Override
+    public AppRepaymentOverviewVO getRepaymentOverview(Long distUserId) {
+        if (distUserId == null) {
+            throw new ServiceException("用户未登录");
+        }
+        List<CarOrder> orders = list(new LambdaQueryWrapper<CarOrder>()
             .and(wrapper -> wrapper
                 .eq(CarOrder::getCustomerUserId, distUserId)
                 .or()
                 .eq(CarOrder::getUserId, distUserId))
             .eq(CarOrder::getOrderType, "new_car")
             .eq(CarOrder::getPaymentType, PaymentType.LOAN)
-            .eq(CarOrder::getOrderStatus, CarOrderStatus.COMPLETED)
-            .orderByDesc(CarOrder::getId)
-            .last("limit 1"), false);
-        if (order == null) {
-            throw new ServiceException("\u6682\u65e0\u5df2\u5b8c\u6210\u8d37\u6b3e\u8d2d\u8f66\u8ba2\u5355\u6708\u4f9b\u660e\u7ec6");
-        }
-        CarOrderInfo info = getOrderInfo(order.getId());
-        if (info == null) {
-            throw new ServiceException("\u5df2\u5b8c\u6210\u8d37\u6b3e\u8d2d\u8f66\u8ba2\u5355\u7684\u6708\u4f9b\u4fe1\u606f\u5f85\u5f55\u5165");
-        }
-        return buildRepaymentDetail(order, info);
+            .ne(CarOrder::getOrderStatus, CarOrderStatus.CANCELED)
+            .orderByDesc(CarOrder::getId));
+
+        List<AppOrderRepaymentDetailVO> loans = orders.stream()
+            .map(order -> {
+                CarOrderInfo info = getOrderInfo(order.getId());
+                return info == null ? null : buildRepaymentDetail(order, info);
+            })
+            .filter(this::isActiveRepayment)
+            .sorted(Comparator
+                .comparing(this::nextDueDate, Comparator.nullsLast(LocalDate::compareTo))
+                .thenComparing(AppOrderRepaymentDetailVO::getOrderId, Comparator.nullsLast(Long::compareTo)))
+            .collect(Collectors.toList());
+
+        return AppRepaymentOverviewVO.builder()
+            .activeLoanCount(loans.size())
+            .nearestDueLoan(loans.isEmpty() ? null : loans.get(0))
+            .loans(loans)
+            .build();
     }
 
     private AppOrderRepaymentDetailVO buildRepaymentDetail(CarOrder order, CarOrderInfo info) {
@@ -192,6 +224,9 @@ public class CarOrderServiceImpl extends ServiceImpl<DistOrderMapper, CarOrder> 
         CarModel model = variant != null && variant.getModelId() != null ? carModelMapper.selectById(variant.getModelId()) : null;
         String paymentType = order.getPaymentType() != null ? order.getPaymentType().getValue() : null;
         String repaymentStatus = resolveRepaymentStatus(info, financeCase, remainingPeriods);
+        AppUserReminderSettingVO setting = reminderSettingService.getReminderSetting(resolveOwnerUserId(order));
+        AppOrderRepaymentDetailVO.NextRepaymentVO nextRepayment = buildNextRepayment(records);
+        DistLoanSettlementCase settlementCase = getProcessingSettlementCase(orderId);
 
         return AppOrderRepaymentDetailVO.builder()
             .orderId(order.getId())
@@ -208,6 +243,9 @@ public class CarOrderServiceImpl extends ServiceImpl<DistOrderMapper, CarOrder> 
             .remainingPeriods(remainingPeriods)
             .remainingPrincipalCents(remainingPrincipalCents)
             .repaymentStatus(repaymentStatus)
+            .nextRepayment(nextRepayment)
+            .reminder(repaymentReminderPolicy.build(nextRepayment, setting, settlementCase, LocalDate.now()))
+            .repaymentGuide(buildRepaymentGuide(financeCase, info))
             .discountSummary(buildDiscountSummary(totalDiscountCents, discountedPeriods))
             .progressList(buildProgressList(totalPeriods, records))
             .recentRecords(buildRecentRecords(records))
@@ -284,12 +322,17 @@ public class CarOrderServiceImpl extends ServiceImpl<DistOrderMapper, CarOrder> 
         return IntStream.rangeClosed(1, totalPeriods)
             .mapToObj(periodNo -> {
                 CarOrderRepaymentRecord record = recordMap.get(periodNo);
-                String status = record != null && isNotBlank(record.getStatus()) ? record.getStatus() : STATUS_UNPAID;
+                String status = effectiveRecordStatus(record);
                 long discountCents = record != null ? safeLong(record.getDiscountCents()) : 0L;
+                long dueAmountCents = record != null ? safeLong(record.getDueAmountCents()) : 0L;
                 return AppOrderRepaymentDetailVO.ProgressItemVO.builder()
                     .periodNo(periodNo)
                     .status(status)
                     .discounted(discountCents > 0)
+                    .dueDate(record != null ? record.getDueDate() : null)
+                    .dueAmountCents(dueAmountCents)
+                    .companyPaymentCents(Math.min(dueAmountCents, discountCents))
+                    .ownerPaymentCents(Math.max(0L, dueAmountCents - discountCents))
                     .build();
             })
             .collect(Collectors.toList());
@@ -297,6 +340,7 @@ public class CarOrderServiceImpl extends ServiceImpl<DistOrderMapper, CarOrder> 
 
     private List<AppOrderRepaymentDetailVO.RecentRecordVO> buildRecentRecords(List<CarOrderRepaymentRecord> records) {
         return records.stream()
+            .skip(Math.max(0, records.size() - RECENT_RECORD_LIMIT))
             .limit(RECENT_RECORD_LIMIT)
             .map(record -> {
                 long dueAmountCents = safeLong(record.getDueAmountCents());
@@ -307,8 +351,9 @@ public class CarOrderServiceImpl extends ServiceImpl<DistOrderMapper, CarOrder> 
                     .dueDate(record.getDueDate())
                     .dueAmountCents(dueAmountCents)
                     .discountCents(discountCents)
+                    .actualPaidCents(record.getActualPaidCents())
                     .paidTime(record.getPaidTime())
-                    .status(record.getStatus())
+                    .status(effectiveRecordStatus(record))
                     .build();
             })
             .collect(Collectors.toList());
@@ -346,6 +391,86 @@ public class CarOrderServiceImpl extends ServiceImpl<DistOrderMapper, CarOrder> 
             return info.getRepaymentStatus();
         }
         return remainingPeriods <= 0 ? "settled" : "repaying";
+    }
+
+    /** 里程碑结清工单在金融付款确认前优先于普通月供到期提醒。 */
+    private DistLoanSettlementCase getProcessingSettlementCase(Long orderId) {
+        return loanSettlementCaseMapper.selectOne(new LambdaQueryWrapper<DistLoanSettlementCase>()
+            .eq(DistLoanSettlementCase::getLoanOrderId, orderId)
+            .in(DistLoanSettlementCase::getSettlementStatus, "pending_quote", "quoted")
+            .orderByDesc(DistLoanSettlementCase::getId)
+            .last("limit 1"), false);
+    }
+
+    private AppOrderRepaymentDetailVO.NextRepaymentVO buildNextRepayment(List<CarOrderRepaymentRecord> records) {
+        CarOrderRepaymentRecord next = records.stream()
+            .filter(record -> !STATUS_PAID.equals(record.getStatus()) && !"closed".equals(record.getStatus()))
+            .min(Comparator
+                .comparing(CarOrderRepaymentRecord::getDueDate, Comparator.nullsLast(LocalDate::compareTo))
+                .thenComparing(CarOrderRepaymentRecord::getPeriodNo, Comparator.nullsLast(Integer::compareTo)))
+            .orElse(null);
+        if (next == null) return null;
+        long dueAmount = safeLong(next.getDueAmountCents());
+        long companyPayment = Math.min(dueAmount, safeLong(next.getDiscountCents()));
+        String status = effectiveRecordStatus(next);
+        if (!STATUS_PAID.equals(status) && companyPayment >= dueAmount && dueAmount > 0L) {
+            status = "company_payment_processing";
+        }
+        return AppOrderRepaymentDetailVO.NextRepaymentVO.builder()
+            .repaymentRecordId(next.getId())
+            .periodNo(next.getPeriodNo())
+            .dueDate(next.getDueDate())
+            .dueAmountCents(dueAmount)
+            .companyPaymentCents(companyPayment)
+            .ownerPaymentCents(Math.max(0L, dueAmount - companyPayment))
+            .status(status)
+            .build();
+    }
+
+    private AppOrderRepaymentDetailVO.RepaymentGuideVO buildRepaymentGuide(CarFinanceCase financeCase,
+                                                                            CarOrderInfo info) {
+        String institution = financeCase != null && isNotBlank(financeCase.getInstitutionName())
+            ? financeCase.getInstitutionName() : info.getRepaymentBank();
+        String contactName = blankToNull(sysConfigService.selectConfigByKey(FINANCE_CONTACT_NAME_KEY));
+        String contactPhone = blankToNull(sysConfigService.selectConfigByKey(FINANCE_CONTACT_PHONE_KEY));
+        return AppOrderRepaymentDetailVO.RepaymentGuideVO.builder()
+            .mode("BANK")
+            .canPayInApp(false)
+            .institutionName(institution)
+            .financeContactName(contactName == null ? "金融部" : contactName)
+            .financeContactPhone(contactPhone)
+            .description("请通过贷款银行约定的还款账户或扣款方式还款；APP不收取月供。银行到账、公司代还和提前结清由金融部登记。")
+            .build();
+    }
+
+    private boolean isActiveRepayment(AppOrderRepaymentDetailVO detail) {
+        if (detail == null || detail.getRemainingPeriods() == null || detail.getRemainingPeriods() <= 0) {
+            return false;
+        }
+        boolean settlementProcessing = detail.getReminder() != null
+            && "settlement_processing".equals(detail.getReminder().getCode());
+        if (detail.getNextRepayment() == null && !settlementProcessing) return false;
+        return !"settled".equalsIgnoreCase(detail.getRepaymentStatus());
+    }
+
+    private LocalDate nextDueDate(AppOrderRepaymentDetailVO detail) {
+        return detail.getNextRepayment() == null ? null : detail.getNextRepayment().getDueDate();
+    }
+
+    private Long resolveOwnerUserId(CarOrder order) {
+        return order.getCustomerUserId() != null ? order.getCustomerUserId() : order.getUserId();
+    }
+
+    private String effectiveRecordStatus(CarOrderRepaymentRecord record) {
+        if (record == null) return STATUS_UNPAID;
+        if (STATUS_PAID.equals(record.getStatus())) return STATUS_PAID;
+        if ("closed".equals(record.getStatus())) return "closed";
+        if (record.getDueDate() != null && record.getDueDate().isBefore(LocalDate.now())) return STATUS_OVERDUE;
+        return isNotBlank(record.getStatus()) ? record.getStatus() : STATUS_UNPAID;
+    }
+
+    private String blankToNull(String value) {
+        return isNotBlank(value) ? value.trim() : null;
     }
 
     private long safeLong(Long value) {

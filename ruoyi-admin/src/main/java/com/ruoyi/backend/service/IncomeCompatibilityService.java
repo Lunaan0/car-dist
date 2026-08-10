@@ -14,7 +14,7 @@ import java.util.Map;
 /**
  * 收益兼容矩阵。
  *
- * <p>六级佣金、交付费和正式员工的业务员佣金允许叠加；月供权益也可与现金奖励叠加。
+ * <p>六级佣金、交付费和正式员工的业务员佣金允许叠加；同一推荐订单的现金奖励与月供权益互斥。
  * 唯一互斥项是“同一人既是订单直接推广人又是营销主管”时，保留推广现金奖励，
  * 不再给该人同单 1000 元下级管理奖。</p>
  */
@@ -22,7 +22,7 @@ import java.util.Map;
 public class IncomeCompatibilityService
     extends ServiceImpl<DistIncomeCompatibilityDecisionMapper, DistIncomeCompatibilityDecision> {
 
-    public static final String RULE_VERSION = "income_compatibility_v1";
+    public static final String RULE_VERSION = "income_compatibility_v2";
 
     public boolean decide(Long orderId, Long beneficiaryUserId, String candidateIncomeType,
                           Long directPromoterUserId) {
@@ -42,8 +42,8 @@ public class IncomeCompatibilityService
             row("six_level_commission", "delivery_service_fee", true, "分佣与实际交付费独立"),
             row("salesperson_commission", "manager_bonus", true, "正式员工可兼得"),
             row("delivery_service_fee", "manager_bonus", true, "正式员工可兼得"),
-            row("referral_cash_2000_3000", "one_month_exemption", true, "首次成功推荐可同时享受"),
-            row("referral_cash_2000_3000", "paid_installment_refund", true, "满10台返还与现金奖励兼容"),
+            row("referral_cash_2000_3000", "monthly_offset", false, "同一推荐订单在定金到账时二选一"),
+            row("referral_cash_2000_3000", "loan_settlement", false, "贷款权益模式不再叠加现金奖励"),
             row("referral_cash_2000_3000", "manager_bonus", false, "同一人是直接推广人时不再拿同单1000元管理奖"),
             row("province_new_store_reward", "six_level_commission", true, "省级新店固定奖与分代佣金共存"),
             row("province_car_reward", "six_level_commission", true, "省级每车固定奖与分代佣金共存"),

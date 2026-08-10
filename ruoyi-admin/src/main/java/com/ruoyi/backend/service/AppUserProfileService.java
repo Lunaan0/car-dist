@@ -30,6 +30,7 @@ public class AppUserProfileService {
     private final IDistStoreService distStoreService;
     private final AppAvatarService appAvatarService;
     private final IDistCompanyService distCompanyService;
+    private final DistributorEligibilityService distributorEligibilityService;
 
     public AppUserProfileVO getProfile(Long distUserId) {
         DistUser user = getRequiredUser(distUserId);
@@ -37,7 +38,7 @@ public class AppUserProfileService {
         String storeName = resolveStoreName(user.getStoreId());
         String parentName = resolveParentName(user.getParentId());
         applyCompanyToUser(user);
-        return AppIdentityProfileSupport.buildProfile(user, storeName, parentName);
+        return buildProfile(user, storeName, parentName);
     }
 
     @Transactional(rollbackFor = Exception.class)
@@ -60,7 +61,7 @@ public class AppUserProfileService {
         String storeName = resolveStoreName(user.getStoreId());
         String parentName = resolveParentName(user.getParentId());
         applyCompanyToUser(user);
-        return AppIdentityProfileSupport.buildProfile(user, storeName, parentName);
+        return buildProfile(user, storeName, parentName);
     }
 
     @Transactional(rollbackFor = Exception.class)
@@ -137,5 +138,14 @@ public class AppUserProfileService {
             user.setCompanyName(company.getCompanyName());
             user.setCompanyType(company.getCompanyType());
         }
+    }
+
+    private AppUserProfileVO buildProfile(DistUser user, String storeName, String parentName) {
+        AppUserProfileVO profile = AppIdentityProfileSupport.buildProfile(user, storeName, parentName);
+        if (user.getRoleType() == com.ruoyi.backend.enums.DistUserRoleType.OWNER
+                && !distributorEligibilityService.canPromote(user)) {
+            profile.setPromotionCode(null);
+        }
+        return profile;
     }
 }

@@ -7,10 +7,18 @@ import com.ruoyi.backend.entity.dto.FinanceCaseTransitionDTO;
 import com.ruoyi.backend.entity.dto.FinanceMaterialReviewDTO;
 import com.ruoyi.backend.entity.dto.FinanceMaterialSupplementDTO;
 import com.ruoyi.backend.entity.dto.FinanceRepaymentRegisterDTO;
+import com.ruoyi.backend.entity.dto.FinanceContactConfigDTO;
+import com.ruoyi.backend.entity.dto.LoanBenefitPaymentConfirmDTO;
+import com.ruoyi.backend.entity.dto.LoanSettlementPaymentDTO;
+import com.ruoyi.backend.entity.dto.LoanSettlementQuoteDTO;
+import com.ruoyi.backend.entity.domain.DistLoanReferralBenefit;
+import com.ruoyi.backend.entity.domain.DistLoanSettlementCase;
 import com.ruoyi.backend.entity.vo.FinanceCaseVO;
 import com.ruoyi.backend.entity.vo.FinanceCaseOverviewVO;
 import com.ruoyi.backend.entity.vo.FinanceLoanOrderOptionVO;
 import com.ruoyi.backend.service.ICarFinanceService;
+import com.ruoyi.backend.service.FinanceContactConfigService;
+import com.ruoyi.backend.service.LoanReferralBenefitService;
 import com.ruoyi.common.annotation.Log;
 import com.ruoyi.common.core.domain.Result;
 import com.ruoyi.common.enums.BusinessType;
@@ -33,6 +41,22 @@ import java.util.List;
 @RequestMapping("/dist-finance/case")
 public class DistFinanceCaseController {
     private final ICarFinanceService carFinanceService;
+    private final LoanReferralBenefitService loanReferralBenefitService;
+    private final FinanceContactConfigService financeContactConfigService;
+
+    @PreAuthorize("@ss.hasPermi('dist:finance:list')")
+    @GetMapping("/contact-config")
+    public Result<FinanceContactConfigDTO> contactConfig() {
+        return Result.success(financeContactConfigService.getConfig());
+    }
+
+    @Log(title = "金融部联系方式配置", businessType = BusinessType.UPDATE)
+    @PreAuthorize("@ss.hasPermi('dist:finance:audit')")
+    @PutMapping("/contact-config")
+    public Result<Void> updateContactConfig(@Valid @RequestBody FinanceContactConfigDTO config) {
+        financeContactConfigService.updateConfig(config);
+        return Result.success();
+    }
 
     @PreAuthorize("@ss.hasPermi('dist:finance:list')")
     @GetMapping("/list")
@@ -96,6 +120,54 @@ public class DistFinanceCaseController {
     @PutMapping("/repayment")
     public Result<Void> registerRepayment(@Valid @RequestBody FinanceRepaymentRegisterDTO registerDTO) {
         carFinanceService.registerRepayment(registerDTO);
+        return Result.success();
+    }
+
+    @PreAuthorize("@ss.hasPermi('dist:finance:list')")
+    @GetMapping("/referral-payment-work/list")
+    public Result<List<DistLoanReferralBenefit>> referralPaymentWorkList(String status) {
+        return Result.success(loanReferralBenefitService.listPaymentWorkOrders(status));
+    }
+
+    @PreAuthorize("@ss.hasPermi('dist:finance:query')")
+    @GetMapping("/referral-payment-work/{benefitId}/proof")
+    public Result<String> referralPaymentProof(@PathVariable Long benefitId) {
+        return Result.success(loanReferralBenefitService.getBenefitPaymentProofUrl(benefitId));
+    }
+
+    @Log(title = "转介绍月供公司代还", businessType = BusinessType.UPDATE)
+    @PreAuthorize("@ss.hasPermi('dist:finance:edit')")
+    @PutMapping("/referral-payment-work/confirm")
+    public Result<Void> confirmReferralPayment(@Valid @RequestBody LoanBenefitPaymentConfirmDTO dto) {
+        loanReferralBenefitService.confirmCompanyPayment(dto);
+        return Result.success();
+    }
+
+    @PreAuthorize("@ss.hasPermi('dist:finance:list')")
+    @GetMapping("/loan-settlement/list")
+    public Result<List<DistLoanSettlementCase>> loanSettlementList(String status) {
+        return Result.success(loanReferralBenefitService.listSettlementCases(status));
+    }
+
+    @PreAuthorize("@ss.hasPermi('dist:finance:query')")
+    @GetMapping("/loan-settlement/{settlementCaseId}/proof")
+    public Result<String> loanSettlementProof(@PathVariable Long settlementCaseId) {
+        return Result.success(loanReferralBenefitService.getSettlementPaymentProofUrl(settlementCaseId));
+    }
+
+    @Log(title = "贷款结清银行报价", businessType = BusinessType.UPDATE)
+    @PreAuthorize("@ss.hasPermi('dist:finance:edit')")
+    @PutMapping("/loan-settlement/quote")
+    public Result<Void> saveLoanSettlementQuote(@Valid @RequestBody LoanSettlementQuoteDTO dto) {
+        loanReferralBenefitService.saveSettlementQuote(dto);
+        return Result.success();
+    }
+
+    @Log(title = "贷款结清付款", businessType = BusinessType.UPDATE)
+    @PreAuthorize("@ss.hasPermi('dist:finance:audit')")
+    @PutMapping("/loan-settlement/payment")
+    public Result<Void> confirmLoanSettlementPayment(@Valid @RequestBody LoanSettlementPaymentDTO dto) {
+        loanReferralBenefitService.confirmSettlementPayment(dto);
         return Result.success();
     }
 }

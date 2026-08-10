@@ -3,6 +3,7 @@ package com.ruoyi.backend.controller.app;
 import com.ruoyi.backend.entity.dto.CreateOrderDTO;
 import com.ruoyi.backend.entity.dto.CarOrderCancelDTO;
 import com.ruoyi.backend.entity.vo.AppOrderRepaymentDetailVO;
+import com.ruoyi.backend.entity.vo.AppRepaymentOverviewVO;
 import com.ruoyi.backend.entity.vo.OrderDetailVo;
 import com.ruoyi.backend.service.ICarOrderService;
 import com.ruoyi.backend.service.IOrderService;
@@ -88,12 +89,19 @@ public class AppOrderController {
         return AjaxResult.success();
     }
 
-    @Operation(summary = "查询当前月供抵扣明细", description = "返回当前 App 用户最后一笔已完成贷款购车订单的还款汇总、还款进度和最近记录。")
+    @Operation(summary = "查询当前月供抵扣明细", description = "兼容入口：返回当前 App 用户还款日最近的一笔有效贷款及其还款汇总、进度和最近记录。")
     @GetMapping("/repayment-detail/current")
     public AjaxResult getCurrentRepaymentDetail() {
         Long distUserId = getRequiredDistUserId();
         AppOrderRepaymentDetailVO detail = carOrderService.getCurrentRepaymentDetail(distUserId);
         return AjaxResult.success(detail);
+    }
+
+    @Operation(summary = "查询贷款还款与抵扣概览", description = "返回全部有效贷款，默认贷款为还款日最近的一笔；月供仅提供银行还款引导，不提供平台支付动作。")
+    @GetMapping("/repayment-overview")
+    public AjaxResult getRepaymentOverview() {
+        AppRepaymentOverviewVO overview = carOrderService.getRepaymentOverview(getRequiredDistUserId());
+        return AjaxResult.success(overview);
     }
 
     @Operation(summary = "查询订单还款详情", description = "返回当前 App 用户指定购车订单的还款汇总、还款进度和最近记录。")

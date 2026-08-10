@@ -2,6 +2,7 @@ package com.ruoyi.backend.service;
 
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.ruoyi.backend.entity.dto.CarOrderLicenseArchiveDTO;
+import com.ruoyi.backend.entity.dto.CarOrderLicenseActualFeeDTO;
 import com.ruoyi.backend.entity.dto.CarOrderLicenseMaterialReviewDTO;
 import com.ruoyi.backend.entity.dto.CarOrderLicenseMaterialSaveDTO;
 import com.ruoyi.backend.entity.dto.CarOrderLicensePageDTO;
@@ -29,6 +30,7 @@ public interface ICarOrderLicenseService {
     void updateProgress(CarOrderLicenseProgressDTO dto);
     void saveSelection(CarOrderLicenseSelectionDTO dto);
     void reviewOwnerSelection(OwnerLicenseSelectionReviewDTO dto);
+    void recordActualFees(CarOrderLicenseActualFeeDTO dto);
     void archive(CarOrderLicenseArchiveDTO dto);
     void complete(Long id);
     CarOrderLicenseStatisticsVO statistics();

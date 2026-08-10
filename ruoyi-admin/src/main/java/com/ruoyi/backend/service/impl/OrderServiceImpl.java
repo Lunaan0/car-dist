@@ -51,6 +51,7 @@ import com.ruoyi.backend.service.PriceCalculateService;
 import com.ruoyi.backend.service.PurchaseFeeFinalizationService;
 import com.ruoyi.backend.service.SalesLeadService;
 import com.ruoyi.backend.service.DistReferralRecordService;
+import com.ruoyi.backend.service.DistributorEligibilityService;
 import com.ruoyi.backend.service.StoreEmploymentService;
 import com.ruoyi.backend.service.OrderPrepaidCommissionService;
 import com.ruoyi.common.exception.ServiceException;
@@ -100,6 +101,7 @@ public class OrderServiceImpl implements IOrderService
     private final BusinessOutboxService outboxService;
     private final PurchaseFeeFinalizationService purchaseFeeFinalizationService;
     private final DistReferralRecordService distReferralRecordService;
+    private final DistributorEligibilityService distributorEligibilityService;
     private final OrderDepartmentTaskMapper orderDepartmentTaskMapper;
     private final StoreEmploymentService storeEmploymentService;
     private final OrderPrepaidCommissionService orderPrepaidCommissionService;
@@ -140,7 +142,7 @@ public class OrderServiceImpl implements IOrderService
         order.setClientRequestId(clientRequestId);
         order.setUserId(distUserId);
         order.setCustomerUserId(customerUserId);
-        order.setReferrerUserId(currentUser.getReferrerId());
+        order.setReferrerUserId(resolveEligibleReferrerId(currentUser.getReferrerId()));
         order.setStoreId(dto.getStoreId());
         order.setOrderType("new_car");
         order.setPaymentType(PaymentType.fromValue(paymentType));
@@ -192,8 +194,10 @@ public class OrderServiceImpl implements IOrderService
         info.setDownPaymentRatio(priceVo.getDownPaymentRatio());
         info.setLoanYears(priceVo.getLoanYears());
         info.setCarPriceCents(priceVo.getCarPriceCents());
-        info.setDownPaymentCents(priceVo.getDownPaymentCents());
-        // 算价返回已精简，不再单独返回贷款额，订单落库时按车价减首付现算。
+        // 旧字段继续保存购车需自付合计；新字段把车辆首付和需自付合计拆开，避免客户端误用。
+        info.setDownPaymentCents(priceVo.getUpfrontPaymentCents());
+        info.setVehicleDownPaymentCents(priceVo.getVehicleDownPaymentCents());
+        info.setUpfrontPaymentCents(priceVo.getUpfrontPaymentCents());
         info.setLoanAmountCents(priceVo.getFinancedPrincipalCents());
         info.setMonthlyPaymentCents(priceVo.getMonthlyPaymentCents());
         info.setTotalCents(priceVo.getTotalLandingCents());
@@ -350,6 +354,7 @@ public class OrderServiceImpl implements IOrderService
         DistUser referrer = distUserService.getById(order.getReferrerUserId());
         // 推荐码属于推广人而不是下单车主；此处与推荐人 ID 一并冻结，避免后续换绑污染奖励归属。
         record.setPromotionCode(referrer == null ? null : referrer.getPromotionCode());
+        record.setQualificationOrderId(distributorEligibilityService.qualificationSourceOrderId(order.getReferrerUserId()));
         record.setBindUserId(order.getCustomerUserId());
         record.setBindTime(LocalDateTime.now());
         record.setReferralType("car");
@@ -367,6 +372,11 @@ public class OrderServiceImpl implements IOrderService
         record.setRuleSnapshot("{\"source\":\"order_attribution\",\"version\":\"referral_v1\"}");
         record.setCreateBy(order.getCreateBy());
         distReferralRecordService.save(record);
+    }
+
+    private Long resolveEligibleReferrerId(Long referrerUserId) {
+        return referrerUserId != null && distributorEligibilityService.canPromote(referrerUserId)
+            ? referrerUserId : null;
     }
 
     private CarInsuranceProduct resolveEnabledInsuranceProduct(Long insuranceProductId) {
@@ -671,6 +681,9 @@ public class OrderServiceImpl implements IOrderService
         }
         releaseLockedVehicle(order.getId());
         orderPrepaidCommissionService.reverseSalesmanPrepaidCommission(order.getId(), normalizedReason, "app-cancel");
+        outboxService.append("car_order", order.getId(), "CAR_ORDER_CANCELLED",
+            "CAR_ORDER_CANCELLED:" + order.getId(),
+            java.util.Map.of("orderId", order.getId(), "reason", normalizedReason));
     }
 
     /** 订单取消后仅释放仍由该订单锁定的实车，避免误改后续订单已重新锁定的库存。 */
@@ -1166,6 +1179,40 @@ public class OrderServiceImpl implements IOrderService
         BeanUtils.copyProperties(order, vo);
         if (info != null) {
             BeanUtils.copyProperties(info, vo);
+            long upfront = info.getUpfrontPaymentCents() != null
+                ? info.getUpfrontPaymentCents() : centsValue(info.getDownPaymentCents());
+            long vehicleDownPayment = info.getVehicleDownPaymentCents() != null
+                ? info.getVehicleDownPaymentCents()
+                : Math.max(0L, centsValue(info.getCarPriceCents()) - centsValue(info.getLoanAmountCents()));
+            long totalLanding = centsValue(info.getTotalCents());
+            // 三项实额全部登记后即返回同一套服务端最终金额预览，供车主确认。
+            // 确认动作只负责 CAS 冻结这组金额，不能让确认前页面继续展示旧报价总额。
+            if (info.getConfirmedPurchaseTaxCents() != null
+                    && info.getConfirmedInsuranceCents() != null
+                    && info.getConfirmedLicenseFeeCents() != null) {
+                try {
+                    PurchaseFeeFinalizationService.FinalAmounts amounts =
+                        purchaseFeeFinalizationService.calculateFinalAmounts(
+                            order.getPaymentType(), info.getCarPriceCents(), info.getLoanAmountCents(),
+                            info.getConfirmedPurchaseTaxCents(), info.getConfirmedInsuranceCents(),
+                            info.getConfirmedLicenseFeeCents());
+                    totalLanding = amounts.totalLandingCents();
+                    vehicleDownPayment = amounts.vehicleDownPaymentCents();
+                    upfront = amounts.upfrontPaymentCents();
+                } catch (ArithmeticException exception) {
+                    throw new ServiceException("订单最终金额超出系统可处理范围，请联系工作人员核对");
+                }
+            }
+            long deposit = centsValue(order.getDepositAmountCents());
+            vo.setTotalAmount(totalLanding);
+            vo.setTotalLandingCents(totalLanding);
+            vo.setTotalCents(totalLanding);
+            // 历史字段继续镜像购车需自付合计，避免旧客户端把它误当成纯车辆首付。
+            vo.setDownPaymentCents(upfront);
+            vo.setVehicleDownPaymentCents(vehicleDownPayment);
+            vo.setUpfrontPaymentCents(upfront);
+            vo.setDepositCents(deposit);
+            vo.setRemainingUpfrontCents(Math.max(0L, upfront - deposit));
         }
         // CarOrder 的订单状态是枚举，App VO 按接口约定返回 pending/processing/completed 等业务码。
         // BeanUtils 不会把枚举自动转换为 String；不显式映射时状态字段为空，App 会按默认值显示为待处理/处理中。
@@ -1186,6 +1233,10 @@ public class OrderServiceImpl implements IOrderService
             throw new ServiceException("当前下单用户信息不完整");
         }
         return distUserId;
+    }
+
+    private long centsValue(Long amount) {
+        return amount == null ? 0L : amount;
     }
 
     private String generateOrderNo()
