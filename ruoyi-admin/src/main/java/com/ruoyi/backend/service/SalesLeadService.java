@@ -10,6 +10,7 @@ import com.ruoyi.backend.entity.domain.CarOrder;
 import com.ruoyi.backend.entity.domain.DistSalesLead;
 import com.ruoyi.backend.entity.domain.DistSalesLeadFollowLog;
 import com.ruoyi.backend.entity.domain.DistSalesLeadPlan;
+import com.ruoyi.backend.entity.domain.DistSalesLeadOrder;
 import com.ruoyi.backend.entity.domain.DistStore;
 import com.ruoyi.backend.entity.domain.DistUser;
 import com.ruoyi.backend.entity.dto.SalesLeadCreateDTO;
@@ -25,9 +26,12 @@ import com.ruoyi.backend.entity.vo.SalesLeadDetailVO;
 import com.ruoyi.backend.entity.vo.SalesLeadFollowLogVO;
 import com.ruoyi.backend.entity.vo.SalesLeadLedgerVO;
 import com.ruoyi.backend.entity.vo.SalesLeadListVO;
+import com.ruoyi.backend.entity.vo.SalesLeadOrderCountVO;
+import com.ruoyi.backend.entity.vo.SalesLeadOrderVO;
 import com.ruoyi.backend.mapper.DistSalesLeadFollowLogMapper;
 import com.ruoyi.backend.mapper.DistSalesLeadMapper;
 import com.ruoyi.backend.mapper.DistSalesLeadPlanMapper;
+import com.ruoyi.backend.mapper.DistSalesLeadOrderMapper;
 import com.ruoyi.backend.enums.DistUserRoleType;
 import com.ruoyi.backend.enums.SalesLeadFollowMethod;
 import com.ruoyi.backend.enums.SalesLeadLevel;
@@ -43,10 +47,12 @@ import com.ruoyi.common.exception.ServiceException;
 import com.ruoyi.common.utils.PageUtils;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
 
 import java.time.LocalDateTime;
+import java.time.ZoneId;
 import java.util.HashMap;
 import java.util.Arrays;
 import java.util.LinkedHashSet;
@@ -61,17 +67,29 @@ import java.util.stream.Collectors;
  * 也无法读取或修改不属于本人的线索。执行记录必须关联处于待执行状态的计划。</p>
  */
 @Service
-@RequiredArgsConstructor
+@RequiredArgsConstructor(onConstructor_ = @org.springframework.beans.factory.annotation.Autowired)
 public class SalesLeadService {
 
     private static final String FOLLOW_ATTACHMENT_FOLDER = "app/salesman/leads";
+    private static final String BUSINESS_NEW_CAR = "new_car";
 
     private final DistSalesLeadMapper leadMapper;
     private final DistSalesLeadPlanMapper planMapper;
     private final DistSalesLeadFollowLogMapper followLogMapper;
     private final IDistUserService distUserService;
     private final IDistStoreService distStoreService;
+    private final DistSalesLeadOrderMapper leadOrderMapper;
     private final ObjectStorageService objectStorageService;
+
+    /** 保留旧测试及外部组装代码的构造器兼容；订单归并功能需使用 Spring 注入的新构造器。 */
+    public SalesLeadService(DistSalesLeadMapper leadMapper,
+                            DistSalesLeadPlanMapper planMapper,
+                            DistSalesLeadFollowLogMapper followLogMapper,
+                            IDistUserService distUserService,
+                            IDistStoreService distStoreService,
+                            ObjectStorageService objectStorageService) {
+        this(leadMapper, planMapper, followLogMapper, distUserService, distStoreService, null, objectStorageService);
+    }
 
     public IPage<SalesLeadListVO> listForSalesman(Long salesmanId, SalesLeadQueryDTO queryDTO) {
         return listForStore(salesmanId, queryDTO, false);
@@ -155,7 +173,7 @@ public class SalesLeadService {
      * 查询实际发生的沟通日志，而不是跟进计划。
      *
      * <p>先得到当前业务员仍负责且仍属于当前门店的线索范围，再按该范围查询日志。
-     * 这样即使线索曾经转派，前任业务员的历史沟通也不会作为当前客户台账暴露。</p>
+     * 线索转派后，历史日志保留原执行人并对新负责人完整可见，保证客户跟进连续性。</p>
      */
     public IPage<SalesLeadFollowLogVO> listFollowLogsForSalesman(Long salesmanId,
                                                                    SalesLeadFollowLogQueryDTO queryDTO) {
@@ -181,7 +199,6 @@ public class SalesLeadService {
         }
         IPage<DistSalesLeadFollowLog> logPage = followLogMapper.selectPage(new Page<>(pageNum, pageSize),
             new LambdaQueryWrapper<DistSalesLeadFollowLog>()
-                .eq(DistSalesLeadFollowLog::getSalesmanId, salesmanId)
                 .eq(DistSalesLeadFollowLog::getStoreId, salesman.getStoreId())
                 .in(DistSalesLeadFollowLog::getLeadId, leadMap.keySet())
                 .eq(followMethod != null, DistSalesLeadFollowLog::getFollowMethod, followMethod)
@@ -231,6 +248,7 @@ public class SalesLeadService {
                 .like(DistSalesLead::getCustomerName, trim(query.getKeyword()))
                 .or()
                 .like(DistSalesLead::getCustomerPhone, trim(query.getKeyword())))
+            .orderByDesc(DistSalesLead::getLatestOrderAt)
             .orderByDesc(DistSalesLead::getLatestFollowedAt)
             .orderByDesc(DistSalesLead::getCreateTime));
         return toListPage(leadPage, unassignedOnly ? null : salesmanId);
@@ -242,21 +260,27 @@ public class SalesLeadService {
      */
     private IPage<SalesLeadListVO> toListPage(IPage<DistSalesLead> leadPage, Long salesmanId) {
         Map<Long, String> latestFollowContent = new HashMap<>();
+        Map<Long, SalesLeadOrderCountVO> orderCounts = new HashMap<>();
         List<Long> leadIds = leadPage.getRecords().stream().map(DistSalesLead::getId).collect(Collectors.toList());
         if (!leadIds.isEmpty() && salesmanId != null) {
             List<DistSalesLeadFollowLog> logs = followLogMapper.selectList(new LambdaQueryWrapper<DistSalesLeadFollowLog>()
                 .in(DistSalesLeadFollowLog::getLeadId, leadIds)
-                // 线索可能在后台重新分配，列表不能把前任负责人的跟进内容暴露给现负责人。
-                .eq(DistSalesLeadFollowLog::getSalesmanId, salesmanId)
                 .orderByDesc(DistSalesLeadFollowLog::getFollowedAt)
                 .orderByDesc(DistSalesLeadFollowLog::getId));
             for (DistSalesLeadFollowLog log : logs) {
                 latestFollowContent.putIfAbsent(log.getLeadId(), log.getFollowContent());
             }
         }
+        if (!leadIds.isEmpty() && leadOrderMapper != null) {
+            for (SalesLeadOrderCountVO count : leadOrderMapper.selectCounts(leadIds)) {
+                orderCounts.put(count.getLeadId(), count);
+            }
+        }
         Page<SalesLeadListVO> result = new Page<>(leadPage.getCurrent(), leadPage.getSize(), leadPage.getTotal());
         result.setRecords(leadPage.getRecords().stream()
-            .map(lead -> SalesLeadListVO.builder()
+            .map(lead -> {
+                SalesLeadOrderCountVO orderCount = orderCounts.get(lead.getId());
+                return SalesLeadListVO.builder()
                 .id(lead.getId())
                 .customerName(lead.getCustomerName())
                 .customerPhone(lead.getCustomerPhone())
@@ -268,7 +292,11 @@ public class SalesLeadService {
                 .createTime(lead.getCreateTime())
                 .latestFollowedAt(lead.getLatestFollowedAt())
                 .latestFollowContent(latestFollowContent.get(lead.getId()))
-                .build())
+                .businessType(lead.getBusinessType())
+                .orderCount(orderCount == null ? 0 : orderCount.getOrderCount())
+                .latestOrderAt(orderCount == null ? lead.getLatestOrderAt() : orderCount.getLatestOrderAt())
+                .build();
+            })
             .collect(Collectors.toList()));
         return result;
     }
@@ -277,13 +305,12 @@ public class SalesLeadService {
         DistSalesLead lead = requireAssignedLead(salesmanId, leadId);
         List<DistSalesLeadPlan> plans = planMapper.selectList(new LambdaQueryWrapper<DistSalesLeadPlan>()
             .eq(DistSalesLeadPlan::getLeadId, leadId)
-            .eq(DistSalesLeadPlan::getSalesmanId, salesmanId)
             .orderByDesc(DistSalesLeadPlan::getPlannedAt));
         List<DistSalesLeadFollowLog> logs = followLogMapper.selectList(new LambdaQueryWrapper<DistSalesLeadFollowLog>()
             .eq(DistSalesLeadFollowLog::getLeadId, leadId)
-            .eq(DistSalesLeadFollowLog::getSalesmanId, salesmanId)
             .orderByDesc(DistSalesLeadFollowLog::getFollowedAt));
-        return SalesLeadDetailVO.builder().lead(lead).plans(plans).followLogs(logs).build();
+        List<SalesLeadOrderVO> orders = leadOrderMapper == null ? List.of() : leadOrderMapper.selectOrders(leadId);
+        return SalesLeadDetailVO.builder().lead(lead).plans(plans).followLogs(logs).orders(orders).build();
     }
 
     @Transactional(rollbackFor = Exception.class)
@@ -291,12 +318,10 @@ public class SalesLeadService {
         DistUser salesman = ensureSalesmanStore(salesmanId);
         DistUser customer = resolveManualLeadCustomer(createDTO);
         String phone = customer == null ? trim(createDTO.getCustomerPhone()) : trim(customer.getPhone());
-        DistSalesLead existing = leadMapper.selectOne(new LambdaQueryWrapper<DistSalesLead>()
-            .eq(DistSalesLead::getStoreId, salesman.getStoreId())
-            .eq(DistSalesLead::getCustomerPhone, phone)
-            .notIn(DistSalesLead::getLeadStatus, SalesLeadStatus.ORDERED, SalesLeadStatus.INVALID)
-            .orderByDesc(DistSalesLead::getCreateTime)
-            .last("limit 1"));
+        Long customerUserId = customer == null ? null : customer.getId();
+        List<DistSalesLead> matches = leadMapper.selectByIdentity(
+            salesman.getStoreId(), BUSINESS_NEW_CAR, customerUserId, phone);
+        DistSalesLead existing = matches.isEmpty() ? null : matches.get(0);
         if (existing != null) {
             if (existing.getAssignedSalesmanId() == null) {
                 // 同门店已有待分配活动线索时直接认领，避免再次插入相同客户。
@@ -318,6 +343,7 @@ public class SalesLeadService {
         }
         DistSalesLead lead = new DistSalesLead();
         lead.setStoreId(salesman.getStoreId());
+        lead.setBusinessType(BUSINESS_NEW_CAR);
         // 已关联平台注册客户时，姓名和手机号必须使用用户主数据，不能信任客户端快照，
         // 否则可伪造 customerUserId 并在订单同步时抢占他人的成交线索。
         lead.setCustomerUserId(customer == null ? null : customer.getId());
@@ -346,18 +372,16 @@ public class SalesLeadService {
             throw new ServiceException("当前客户不存在");
         }
         requireActiveStore(createDTO.getStoreId());
-        DistSalesLead existing = leadMapper.selectOne(new LambdaQueryWrapper<DistSalesLead>()
-            .eq(DistSalesLead::getStoreId, createDTO.getStoreId())
-            .eq(DistSalesLead::getCustomerUserId, customerId)
-            .eq(DistSalesLead::getDesiredCarModelId, createDTO.getDesiredCarModelId())
-            .notIn(DistSalesLead::getLeadStatus, SalesLeadStatus.ORDERED, SalesLeadStatus.INVALID)
-            .last("limit 1"));
+        List<DistSalesLead> matches = leadMapper.selectByIdentity(
+            createDTO.getStoreId(), BUSINESS_NEW_CAR, customerId, trim(customer.getPhone()));
+        DistSalesLead existing = matches.isEmpty() ? null : matches.get(0);
         if (existing != null) {
             return existing.getId();
         }
         Long salesmanId = resolveStoreSalesman(customer.getReferrerId(), createDTO.getStoreId());
         DistSalesLead lead = new DistSalesLead();
         lead.setStoreId(createDTO.getStoreId());
+        lead.setBusinessType(BUSINESS_NEW_CAR);
         lead.setCustomerUserId(customerId);
         lead.setCustomerName(resolveCustomerName(customer));
         lead.setCustomerPhone(trim(customer.getPhone()));
@@ -576,10 +600,10 @@ public class SalesLeadService {
         }
         // 条件更新同时校验归属、门店和当前状态，避免订单成交与人工标记失效发生并发覆盖。
         if (leadMapper.update(null, new LambdaUpdateWrapper<DistSalesLead>()
-            .eq(DistSalesLead::getId, leadId)
-            .eq(DistSalesLead::getStoreId, lead.getStoreId())
-            .eq(DistSalesLead::getAssignedSalesmanId, salesmanId)
-            .in(DistSalesLead::getLeadStatus, SalesLeadStatus.LEAD, SalesLeadStatus.PENDING, SalesLeadStatus.FOLLOWING)
+                .eq(DistSalesLead::getId, leadId)
+                .eq(DistSalesLead::getStoreId, lead.getStoreId())
+                .eq(DistSalesLead::getAssignedSalesmanId, salesmanId)
+                .in(DistSalesLead::getLeadStatus, SalesLeadStatus.LEAD, SalesLeadStatus.PENDING, SalesLeadStatus.FOLLOWING)
             .set(DistSalesLead::getLeadStatus, SalesLeadStatus.INVALID)
             .set(DistSalesLead::getInvalidReason, invalidReason)) != 1) {
             throw new ServiceException("线索状态已变化，请刷新后重试");
@@ -595,61 +619,42 @@ public class SalesLeadService {
     }
 
     /**
-     * 订单创建后同步线索。客户通过推广业务员进入且该业务员属于订单门店时才自动分配；
-     * 否则保留门店归属但不猜测负责人，交由门店后续分配，避免跨店数据泄露和佣金关系误判。
+     * 订单创建后同步线索。同门店、同车主、同业务类型只保留一条线索，订单通过关系表逐笔关联。
+     * 事务内锁定客户身份行，配合数据库唯一约束避免并发下单生成重复线索。
      */
     @Transactional(rollbackFor = Exception.class)
     public void syncOrderedLead(CarOrder order, DistUser customer) {
         if (order == null || order.getId() == null || order.getStoreId() == null || customer == null) {
             return;
         }
+        if (leadOrderMapper == null) {
+            throw new ServiceException("线索订单关系组件未配置");
+        }
         requireActiveStore(order.getStoreId());
-        DistSalesLead existing = leadMapper.selectOne(new LambdaQueryWrapper<DistSalesLead>()
-            .eq(DistSalesLead::getConvertedOrderId, order.getId())
-            .last("limit 1"));
-        if (existing != null) {
+        if (leadOrderMapper.selectOne(new LambdaQueryWrapper<DistSalesLeadOrder>()
+            .eq(DistSalesLeadOrder::getOrderType, order.getOrderType())
+            .eq(DistSalesLeadOrder::getOrderId, order.getId())
+            .last("limit 1")) != null) {
             return;
         }
         Long salesmanId = resolveOrderSalesman(order);
         String customerPhone = trim(customer.getPhone());
-        // 已关联客户按用户编号匹配；手工线索通常没有 customerUserId，因此同时按门店手机号兜底。
-        // 真实订单是最终成交依据，原始 LEAD 也直接收口，避免保留一条活动线索并再新增成交记录。
-        DistSalesLead openLead = leadMapper.selectOne(new LambdaQueryWrapper<DistSalesLead>()
-            .eq(DistSalesLead::getStoreId, order.getStoreId())
-            .and(scope -> scope.eq(DistSalesLead::getCustomerUserId, order.getCustomerUserId())
-                .or(StringUtils.hasText(customerPhone), phone -> phone.eq(DistSalesLead::getCustomerPhone, customerPhone)))
-            .in(DistSalesLead::getLeadStatus,
-                SalesLeadStatus.LEAD, SalesLeadStatus.PENDING, SalesLeadStatus.FOLLOWING)
-            .orderByDesc(DistSalesLead::getCreateTime)
-            .last("limit 1"));
+        Long customerUserId = order.getCustomerUserId() != null ? order.getCustomerUserId() : customer.getId();
+        String orderType = StringUtils.hasText(order.getOrderType()) ? order.getOrderType() : BUSINESS_NEW_CAR;
+        DistSalesLead openLead = leadMapper.selectForOrderUpdate(
+            order.getStoreId(), orderType, customerUserId, customerPhone);
+        LocalDateTime orderTime = order.getOrderPaidTime() != null ? order.getOrderPaidTime()
+            : order.getCreateTime() != null
+                ? LocalDateTime.ofInstant(order.getCreateTime().toInstant(), ZoneId.systemDefault())
+                : LocalDateTime.now();
         if (openLead != null) {
-            Long ownerId = openLead.getAssignedSalesmanId() != null ? openLead.getAssignedSalesmanId() : salesmanId;
-            if (leadMapper.update(null, new LambdaUpdateWrapper<DistSalesLead>()
-                .eq(DistSalesLead::getId, openLead.getId())
-                .in(DistSalesLead::getLeadStatus,
-                    SalesLeadStatus.LEAD, SalesLeadStatus.PENDING, SalesLeadStatus.FOLLOWING)
-                .set(DistSalesLead::getLeadStatus, SalesLeadStatus.ORDERED)
-                .set(DistSalesLead::getLeadLevel, SalesLeadLevel.A)
-                .set(DistSalesLead::getConvertedOrderId, order.getId())
-                .set(ownerId != null, DistSalesLead::getAssignedSalesmanId, ownerId)
-                .set(ownerId != null, DistSalesLead::getAssignedAt, LocalDateTime.now())) != 1) {
-                throw new ServiceException("线索状态已变化，无法同步订单转化");
-            }
-            // 成交属于终态，历史待执行计划必须同步取消，否则详情和台账仍会留下无法执行的待办。
-            if (ownerId != null) {
-                planMapper.update(null, new LambdaUpdateWrapper<DistSalesLeadPlan>()
-                    .eq(DistSalesLeadPlan::getLeadId, openLead.getId())
-                    .eq(DistSalesLeadPlan::getStoreId, order.getStoreId())
-                    .eq(DistSalesLeadPlan::getSalesmanId, ownerId)
-                    .in(DistSalesLeadPlan::getPlanStatus, SalesLeadPlanStatus.PENDING, SalesLeadPlanStatus.OVERDUE)
-                    .set(DistSalesLeadPlan::getPlanStatus, SalesLeadPlanStatus.CANCELLED)
-                    .set(DistSalesLeadPlan::getCancelledReason, "客户已成交"));
-            }
+            updateOrderedLead(openLead, order, customer, orderType, customerUserId, customerPhone, salesmanId, orderTime);
             return;
         }
         DistSalesLead lead = new DistSalesLead();
         lead.setStoreId(order.getStoreId());
-        lead.setCustomerUserId(order.getCustomerUserId());
+        lead.setBusinessType(orderType);
+        lead.setCustomerUserId(customerUserId);
         lead.setCustomerName(resolveCustomerName(customer));
         // 下单用户的历史资料可能尚未补齐手机号；线索同步不能因此回滚已经创建的订单，
         // 保留空字符串作为快照值，待门店补录后再更新客户资料。
@@ -659,8 +664,64 @@ public class SalesLeadService {
         lead.setLeadStatus(SalesLeadStatus.ORDERED);
         lead.setAssignedSalesmanId(salesmanId);
         lead.setAssignedAt(salesmanId == null ? null : LocalDateTime.now());
-        lead.setConvertedOrderId(order.getId());
-        leadMapper.insert(lead);
+        lead.setLatestOrderAt(orderTime);
+        try {
+            leadMapper.insert(lead);
+        } catch (DuplicateKeyException duplicateKeyException) {
+            // 两个首次下单事务都未查到线索时，由永久去重键裁决唯一主线索。冲突后重新加锁，
+            // 将当前订单追加到已提交的主线索，避免把可恢复的并发竞争暴露为下单失败。
+            DistSalesLead concurrentLead = leadMapper.selectForOrderUpdate(
+                order.getStoreId(), orderType, customerUserId, customerPhone);
+            if (concurrentLead == null) {
+                throw duplicateKeyException;
+            }
+            updateOrderedLead(concurrentLead, order, customer, orderType, customerUserId, customerPhone,
+                salesmanId, orderTime);
+            return;
+        }
+        insertOrderRelation(lead.getId(), orderType, order.getId(), orderTime);
+    }
+
+    /**
+     * 已存在的主线索在真实下单后统一更新快照和成交状态。仅真实订单允许改派负责人；
+     * 当订单业务员不是当前门店的有效业务员时，salesmanId 为 null，条件 set 会保留原负责人。
+     */
+    private void updateOrderedLead(DistSalesLead lead, CarOrder order, DistUser customer, String orderType,
+                                   Long customerUserId, String customerPhone, Long salesmanId,
+                                   LocalDateTime orderTime) {
+        if (leadMapper.update(null, new LambdaUpdateWrapper<DistSalesLead>()
+            .eq(DistSalesLead::getId, lead.getId())
+            .set(DistSalesLead::getBusinessType, orderType)
+            .set(DistSalesLead::getCustomerUserId, customerUserId)
+            .set(DistSalesLead::getCustomerName, resolveCustomerName(customer))
+            .set(DistSalesLead::getCustomerPhone, customerPhone)
+            .set(DistSalesLead::getLeadStatus, SalesLeadStatus.ORDERED)
+            .set(DistSalesLead::getLeadLevel, SalesLeadLevel.A)
+            .set(DistSalesLead::getLatestOrderAt, orderTime)
+            .set(salesmanId != null, DistSalesLead::getAssignedSalesmanId, salesmanId)
+            .set(salesmanId != null, DistSalesLead::getAssignedAt, LocalDateTime.now())) != 1) {
+            throw new ServiceException("线索状态已变化，无法同步订单转化");
+        }
+        cancelPendingPlans(lead.getId(), order.getStoreId());
+        insertOrderRelation(lead.getId(), orderType, order.getId(), orderTime);
+    }
+
+    private void insertOrderRelation(Long leadId, String orderType, Long orderId, LocalDateTime orderTime) {
+        DistSalesLeadOrder relation = new DistSalesLeadOrder();
+        relation.setLeadId(leadId);
+        relation.setOrderType(orderType);
+        relation.setOrderId(orderId);
+        relation.setCreateTime(orderTime);
+        leadOrderMapper.insertIgnore(relation);
+    }
+
+    private void cancelPendingPlans(Long leadId, Long storeId) {
+        planMapper.update(null, new LambdaUpdateWrapper<DistSalesLeadPlan>()
+            .eq(DistSalesLeadPlan::getLeadId, leadId)
+            .eq(DistSalesLeadPlan::getStoreId, storeId)
+            .in(DistSalesLeadPlan::getPlanStatus, SalesLeadPlanStatus.PENDING, SalesLeadPlanStatus.OVERDUE)
+            .set(DistSalesLeadPlan::getPlanStatus, SalesLeadPlanStatus.CANCELLED)
+            .set(DistSalesLeadPlan::getCancelledReason, "客户已下单"));
     }
 
     private DistSalesLead requireAssignedLead(Long salesmanId, Long leadId) {

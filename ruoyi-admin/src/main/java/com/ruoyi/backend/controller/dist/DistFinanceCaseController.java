@@ -31,6 +31,7 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.util.List;
@@ -121,6 +122,12 @@ public class DistFinanceCaseController {
     public Result<Void> registerRepayment(@Valid @RequestBody FinanceRepaymentRegisterDTO registerDTO) {
         carFinanceService.registerRepayment(registerDTO);
         return Result.success();
+    }
+
+    @PreAuthorize("@ss.hasPermi('dist:finance:edit')")
+    @GetMapping("/repayment/remaining-amount-preview")
+    public Result<Long> previewRemainingRepaymentAmount(@RequestParam Long repaymentRecordId) {
+        return Result.success(carFinanceService.previewRemainingRepaymentAmount(repaymentRecordId));
     }
 
     @PreAuthorize("@ss.hasPermi('dist:finance:list')")

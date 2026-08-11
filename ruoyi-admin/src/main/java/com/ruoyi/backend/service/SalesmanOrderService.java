@@ -502,6 +502,7 @@ public class SalesmanOrderService {
             .variantId(info == null ? null : info.getVariantId()).variantName(variant == null ? null : variant.getName())
             .orderStatus(order.getOrderStatus()).currentStep(info == null ? null : info.getCurrentStep())
             .totalAmount(order.getTotalAmount()).createTime(order.getCreateTime()).orderPaidTime(order.getOrderPaidTime())
+            .contractSignedTime(order.getContractSignedTime()).finalPaymentPaidTime(order.getFinalPaymentPaidTime())
             .deliveredTime(order.getDeliveredTime())
             .storeName(storeName).paymentType(paymentType)
             .followerName(followerName).followerPhone(followerPhone)

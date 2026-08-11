@@ -44,6 +44,10 @@ export function registerFinanceRepayment(data) {
   return request({ url: '/dist-finance/case/repayment', method: 'put', data })
 }
 
+export function previewFinanceRemainingRepaymentAmount(repaymentRecordId) {
+  return request({ url: '/dist-finance/case/repayment/remaining-amount-preview', method: 'get', params: { repaymentRecordId } })
+}
+
 export function listReferralPaymentWorks(params) {
   return request({ url: '/dist-finance/case/referral-payment-work/list', method: 'get', params })
 }

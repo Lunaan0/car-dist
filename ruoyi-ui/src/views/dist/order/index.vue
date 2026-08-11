@@ -51,6 +51,16 @@
           <span v-else>-</span>
         </template>
       </el-table-column>
+      <el-table-column label="尾款状态" align="center" width="165">
+        <template slot-scope="scope">
+          <template v-if="isNewPurchaseFlow(scope.row)">
+            <el-tag v-if="scope.row.finalPaymentPaidTime" size="small" type="success">已支付</el-tag>
+            <el-tag v-else size="small" type="warning">待支付</el-tag>
+            <div class="payment-time">{{ parseTime(scope.row.finalPaymentPaidTime) || '-' }}</div>
+          </template>
+          <span v-else>-</span>
+        </template>
+      </el-table-column>
       <el-table-column label="付款方式" align="center" width="100">
         <template slot-scope="scope">
           <span>{{ formatPaymentType(scope.row.paymentType) }}</span>
@@ -181,6 +191,20 @@
     </el-dialog>
 
     <el-dialog title="维护交付服务费" :visible.sync="editOpen" width="420px" append-to-body>
+      <el-alert
+        v-if="!editForm.finalPaymentPaidTime"
+        title="尾款尚未到账：可以维护服务费金额，但不能标记为已结算"
+        type="warning"
+        :closable="false"
+        class="mb12"
+      />
+      <el-alert
+        v-else
+        :title="`尾款已于 ${parseTime(editForm.finalPaymentPaidTime)} 到账，可以确认服务费结算状态`"
+        type="success"
+        :closable="false"
+        class="mb12"
+      />
       <el-form ref="editForm" :model="editForm" :rules="rules" label-width="110px">
         <el-form-item label="订单编号">
           <el-input :value="editForm.orderNo || '-'" disabled />
@@ -190,7 +214,13 @@
         </el-form-item>
         <el-form-item label="服务费状态" prop="serviceFeeStatus">
           <el-select v-model="editForm.serviceFeeStatus" placeholder="请选择状态" style="width: 100%">
-            <el-option v-for="item in serviceFeeStatusOptions" :key="item.value" :label="item.label" :value="item.value" />
+            <el-option
+              v-for="item in serviceFeeStatusOptions"
+              :key="item.value"
+              :label="item.label"
+              :value="item.value"
+              :disabled="item.value === 'SETTLED' && !editForm.finalPaymentPaidTime"
+            />
           </el-select>
         </el-form-item>
       </el-form>
@@ -275,7 +305,8 @@ export default {
         id: undefined,
         orderNo: undefined,
         serviceFee: 0,
-        serviceFeeStatus: 'UNSETTLED'
+        serviceFeeStatus: 'UNSETTLED',
+        finalPaymentPaidTime: undefined
       },
       actualFeeForm: {
         orderId: undefined,
@@ -698,6 +729,7 @@ export default {
         id: row.id,
         orderNo: row.orderNo,
         serviceFee: row.serviceFee || 0,
+        finalPaymentPaidTime: row.finalPaymentPaidTime,
         serviceFeeStatus: row.serviceFeeStatus === 'settled'
           ? 'SETTLED'
           : (row.serviceFeeStatus === 'unsettled' ? 'UNSETTLED' : (row.serviceFeeStatus || 'UNSETTLED'))
@@ -707,6 +739,11 @@ export default {
     submitServiceFee() {
       this.$refs.editForm.validate(valid => {
         if (!valid) {
+          return
+        }
+        // 尾款到账时间已由现有订单列表接口返回，前端据此避免提前误结算交付服务费。
+        if (this.editForm.serviceFeeStatus === 'SETTLED' && !this.editForm.finalPaymentPaidTime) {
+          this.$modal.msgError('尾款尚未到账，不能将交付服务费标记为已结算')
           return
         }
         updateOrderServiceFee({
@@ -730,6 +767,13 @@ export default {
 }
 
 .preview-remark {
+  color: #909399;
+  font-size: 12px;
+  line-height: 1.4;
+  margin-top: 4px;
+}
+
+.payment-time {
   color: #909399;
   font-size: 12px;
   line-height: 1.4;

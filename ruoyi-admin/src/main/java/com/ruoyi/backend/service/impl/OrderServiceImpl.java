@@ -863,6 +863,9 @@ public class OrderServiceImpl implements IOrderService
         }
         releaseLockedVehicle(orderId);
         orderPrepaidCommissionService.reverseSalesmanPrepaidCommission(orderId, normalizedReason, "payment-refund");
+        outboxService.append("car_order", orderId, "CAR_ORDER_CANCELLED",
+            "CAR_ORDER_CANCELLED:" + orderId,
+            java.util.Map.of("orderId", orderId, "reason", normalizedReason));
     }
 
     @Override

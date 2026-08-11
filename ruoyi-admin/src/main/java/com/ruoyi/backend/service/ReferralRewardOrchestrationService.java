@@ -98,7 +98,7 @@ public class ReferralRewardOrchestrationService {
         accrueOrderRewardOnDeposit(order);
         DistReferralRecord record = findCarReferral(orderId);
         if (record != null) {
-            // 三单达标以客户完成定金支付的有效购车订单计数；劳务合同签署前仅获得申请资格，
+            // 达标口径是三位不同车主完成定金支付；劳务合同签署前仅获得申请资格，
             // 不会提前成为正式门店营销主管或取得团队管理奖。
             refreshManagerQualification(record.getReferrerId());
         }
@@ -649,7 +649,7 @@ public class ReferralRewardOrchestrationService {
     }
 
     /**
-     * 以当前未撤销的有效购车推荐记录重算三单资格。
+     * 以当前未撤销的有效购车推荐记录重算三位不同车主资格。
      * 返回值表示用户仍可签署主管劳务合同；已生效员工不因历史订单退款被自动降级，
      * 其劳动关系应进入人工终止流程处理。
      */
@@ -657,29 +657,40 @@ public class ReferralRewardOrchestrationService {
         if (promoterUserId == null) {
             return false;
         }
-        long completed = referralRecordService.count(new LambdaQueryWrapper<DistReferralRecord>()
-            .eq(DistReferralRecord::getReferrerId, promoterUserId)
-            .eq(DistReferralRecord::getReferralType, "car")
-            .in(DistReferralRecord::getStatus,
-                "deposit_paid", "final_payment_paid", "delivered", "completed"));
+        DistUser promoter = userService.getById(promoterUserId);
+        if (promoter == null || (promoter.getRoleType() != DistUserRoleType.OWNER
+                && promoter.getRoleType() != DistUserRoleType.SALESMAN)) {
+            // 门店、代理和管理员即使历史数据中存在推荐记录，也不能进入营销主管资格状态机。
+            return false;
+        }
+        int completed = referralRecordService.countMarketingManagerQualifiedOrders(promoterUserId);
         DistUserRole role = userRoleService.getById(promoterUserId);
         if (role == null) {
             role = new DistUserRole();
             role.setUserId(promoterUserId);
             role.setMgrTargetCount(3);
             role.setMgrStatus(completed >= 3 ? "qualified" : "not_started");
-            role.setMgrOrderCount((int) Math.min(Integer.MAX_VALUE, completed));
+            role.setMgrOrderCount(completed);
             userRoleService.save(role);
             return completed >= 3;
         }
-        role.setMgrOrderCount((int) Math.min(Integer.MAX_VALUE, completed));
+        role.setMgrOrderCount(completed);
         int target = role.getMgrTargetCount() == null ? 3 : role.getMgrTargetCount();
         boolean effective = isEffectiveManager(role);
         boolean qualified = completed >= target;
         if (!effective) {
-            role.setMgrStatus(qualified ? "qualified" : "not_started");
+            // 达标后可能已经进入待签约或审核流程，新增第 4 单不能把流程状态退回“已达标”。
+            // 资格跌破门槛时仍统一回到未达标，退款分支随后会撤销尚未生效的合同。
+            String currentStatus = role.getMgrStatus();
+            if (!qualified) {
+                role.setMgrStatus("not_started");
+            } else if (currentStatus == null || currentStatus.isBlank()
+                    || "not_started".equals(currentStatus)) {
+                role.setMgrStatus("qualified");
+            }
         }
-        userRoleService.updateById(role);
+        userRoleService.updateManagerQualificationCache(
+            promoterUserId, completed, target, effective ? null : role.getMgrStatus());
         return effective || qualified;
     }
 

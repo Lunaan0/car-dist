@@ -41,9 +41,9 @@ public class AppReferralManagerVO {
         private Boolean isMarketingMgr;
         @Schema(description = "营销主管状态", example = "effective")
         private String mgrStatus;
-        @Schema(description = "已达标订单数", example = "3")
+        @Schema(description = "已达标的不同车主数；字段名为兼容旧前端保留", example = "3")
         private Integer mgrOrderCount;
-        @Schema(description = "目标订单数", example = "3")
+        @Schema(description = "目标车主数；字段名为兼容旧前端保留", example = "3")
         private Integer mgrTargetCount;
         @Schema(description = "是否已签约")
         private Boolean contractSigned;
@@ -97,7 +97,7 @@ public class AppReferralManagerVO {
     @AllArgsConstructor
     @Schema(description = "营销主管晋升三步状态")
     public static class PromotionProgressVO {
-        @Schema(description = "已达到三张有效购车订单门槛")
+        @Schema(description = "已达到三位不同车主支付购车定金的门槛")
         private Boolean step1Reached;
         @Schema(description = "营销主管劳务合同已经签署")
         private Boolean step2Signed;

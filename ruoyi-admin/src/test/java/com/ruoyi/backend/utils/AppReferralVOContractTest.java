@@ -72,7 +72,7 @@ class AppReferralVOContractTest {
     }
 
     @Test
-    void shouldSerializeManagerFlagsAsBooleansWithoutDerivedPageActions() {
+    void shouldSerializeManagerFlagsAndPromotionActions() {
         AppReferralManagerVO manager = AppReferralManagerVO.builder()
             .managerCard(AppReferralManagerVO.ManagerCardVO.builder()
                 .isMarketingMgr(true)
@@ -94,6 +94,15 @@ class AppReferralVOContractTest {
                 .branchRewardCents(200_000L)
                 .peerManagerStop(false)
                 .build()))
+            .promotionProgress(AppReferralManagerVO.PromotionProgressVO.builder()
+                .step1Reached(true)
+                .step2Signed(false)
+                .step3Effective(false)
+                .build())
+            .primaryAction(AppReferralManagerVO.PrimaryActionVO.builder()
+                .action("prepare_contract")
+                .text("准备签署合同")
+                .build())
             .build();
 
         JsonNode json = objectMapper.valueToTree(manager);
@@ -103,8 +112,10 @@ class AppReferralVOContractTest {
         assertTrue(json.path("managerCard").path("contractSigned").isBoolean());
         assertFalse(json.path("managerCard").path("contractSigned").asBoolean());
         assertTrue(json.path("teamMemberList").path(0).path("peerManagerStop").isBoolean());
-        assertFalse(json.has("promotionProgress"));
-        assertFalse(json.has("primaryAction"));
+        assertTrue(json.path("promotionProgress").path("step1Reached").asBoolean());
+        assertFalse(json.path("promotionProgress").path("step2Signed").asBoolean());
+        assertFalse(json.path("promotionProgress").path("step3Effective").asBoolean());
+        assertEquals("prepare_contract", json.path("primaryAction").path("action").asText());
         assertFalse(json.path("managerCard").has("statusText"));
         assertFalse(json.path("managerCard").has("managerBonusText"));
         assertFalse(json.path("teamOverview").has("monthlyManagerBonusText"));

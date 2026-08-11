@@ -7,7 +7,6 @@ import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.ruoyi.backend.entity.domain.CarOrder;
-import com.ruoyi.backend.entity.domain.CarOrderFlowLog;
 import com.ruoyi.backend.entity.domain.CarOrderInfo;
 import com.ruoyi.backend.entity.domain.CarOrderLicense;
 import com.ruoyi.backend.entity.domain.CarOrderLicenseEvent;
@@ -27,9 +26,6 @@ import com.ruoyi.backend.entity.vo.CarOrderLicenseEventVO;
 import com.ruoyi.backend.entity.vo.CarOrderLicenseMaterialVO;
 import com.ruoyi.backend.entity.vo.CarOrderLicensePageVO;
 import com.ruoyi.backend.entity.vo.CarOrderLicenseStatisticsVO;
-import com.ruoyi.backend.enums.CarOrderCurrentStep;
-import com.ruoyi.backend.enums.CarOrderStatus;
-import com.ruoyi.backend.mapper.CarOrderFlowLogMapper;
 import com.ruoyi.backend.mapper.CarOrderInfoMapper;
 import com.ruoyi.backend.mapper.CarOrderLicenseEventMapper;
 import com.ruoyi.backend.mapper.CarOrderLicenseMapper;
@@ -95,7 +91,6 @@ public class CarOrderLicenseServiceImpl implements ICarOrderLicenseService {
     private final CarOrderLicenseEventMapper eventMapper;
     private final DistOrderMapper orderMapper;
     private final CarOrderInfoMapper orderInfoMapper;
-    private final CarOrderFlowLogMapper flowLogMapper;
     private final CarVehicleMapper carVehicleMapper;
     private final ObjectStorageService objectStorageService;
     private final PurchaseFeeFinalizationService purchaseFeeFinalizationService;
@@ -146,8 +141,6 @@ public class CarOrderLicenseServiceImpl implements ICarOrderLicenseService {
             throw new ServiceException("购车订单缺少车辆和价格快照");
         }
         validateVehicleSnapshot(orderId, info);
-        info.setCurrentStep(CarOrderCurrentStep.LICENSE_AUDIT);
-        orderInfoMapper.updateById(info);
         CarOrderLicense license = new CarOrderLicense();
         license.setOrderId(orderId);
         license.setVehicleId(info.getVehicleId());
@@ -170,7 +163,10 @@ public class CarOrderLicenseServiceImpl implements ICarOrderLicenseService {
             return concurrentLicense.getId();
         }
         appendEvent(license.getId(), "CREATE", null, PENDING_MATERIAL, "创建上牌工单，等待提交资料");
-        appendOrderLog(orderId, "创建上牌工单", CarOrderStatus.PROCESSING);
+        outboxService.append(
+            "car_order", orderId, "LICENSE_PROCESSING", "LICENSE_PROCESSING:" + orderId,
+            java.util.Map.of("orderId", orderId, "licenseId", license.getId())
+        );
         return license.getId();
     }
 
@@ -469,20 +465,12 @@ public class CarOrderLicenseServiceImpl implements ICarOrderLicenseService {
         license.setLicenseStatus(COMPLETED);
         license.setCompletedTime(LocalDateTime.now());
         updateLicense(license, ARCHIVED);
-        // 上牌完成只允许从刚校验的上牌节点推进，不能用完整订单档案覆盖还款、里程等其他域字段。
-        if (orderInfoMapper.update(null, new LambdaUpdateWrapper<CarOrderInfo>()
-            .eq(CarOrderInfo::getOrderId, info.getOrderId())
-            .eq(CarOrderInfo::getCurrentStep, CarOrderCurrentStep.LICENSE_AUDIT)
-            .set(CarOrderInfo::getCurrentStep, CarOrderCurrentStep.CAR_PREP)) != 1) {
-            throw new ServiceException("订单节点已变化，不能完成上牌工单");
-        }
         appendEvent(license.getId(), "COMPLETE", ARCHIVED, COMPLETED, "上牌办理完成，订单流转至车辆整备");
-        appendOrderLog(license.getOrderId(), "上牌办理完成，订单流转至车辆整备", CarOrderStatus.COMPLETED);
         outboxService.append(
             "car_order", license.getOrderId(), "LICENSE_COMPLETED",
             "LICENSE_COMPLETED:" + license.getOrderId(),
             java.util.Map.of("orderId", license.getOrderId(), "licenseId", license.getId(),
-                "plateNo", license.getPlateNo())
+                "plateNo", license.getPlateNo(), "completedTime", license.getCompletedTime().toString())
         );
     }
 
@@ -573,19 +561,6 @@ public class CarOrderLicenseServiceImpl implements ICarOrderLicenseService {
             .replace("PURCHASE_INVOICE", "购车发票")
             .replace("COMPULSORY_INSURANCE", "交强险凭证")
             .replace(OWNER_SELECTION_VOUCHER, "自主选号凭证");
-    }
-
-    private void appendOrderLog(Long orderId, String description, CarOrderStatus status) {
-        CarOrderFlowLog log = new CarOrderFlowLog();
-        log.setOrderId(orderId);
-        log.setStepCode(CarOrderCurrentStep.LICENSE_AUDIT);
-        log.setStepDesc(description);
-        log.setStepStatus(status);
-        log.setCompletedTime(LocalDateTime.now());
-        log.setOperatorId(SecurityUtils.getUserId());
-        log.setOperatorName(SecurityUtils.getUsername());
-        log.setCreateBy(SecurityUtils.getUsername());
-        flowLogMapper.insert(log);
     }
 
     private CarOrderLicenseMaterialVO toMaterialVo(CarOrderLicenseMaterial source) {

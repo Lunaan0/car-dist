@@ -24,6 +24,9 @@ public class SalesmanCarOrderVO {
     private Long totalAmount;
     private Date createTime;
     private LocalDateTime orderPaidTime;
+    /** 合同和尾款时间均为订单原始事实，供页面兼容尚未写入流程日志的历史订单。 */
+    private LocalDateTime contractSignedTime;
+    private LocalDateTime finalPaymentPaidTime;
     private LocalDateTime deliveredTime;
 
     /** 交付门店名称，来自 dist_store.store_name，仅详情接口返回。 */

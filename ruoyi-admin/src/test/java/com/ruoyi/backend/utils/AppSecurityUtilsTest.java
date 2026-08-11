@@ -3,8 +3,11 @@ package com.ruoyi.backend.utils;
 import com.ruoyi.backend.entity.dto.AppLoginUser;
 import com.ruoyi.backend.entity.dto.AppSmsCodeSendDTO;
 import com.ruoyi.extend.controller.AppRustfsController;
+import com.ruoyi.extend.config.WeChatProperties;
 import com.ruoyi.backend.controller.app.AppUserController;
 import com.ruoyi.backend.service.AppMineService;
+import com.ruoyi.backend.service.CarModelCoverPresignService;
+import com.ruoyi.backend.service.ServiceTechnicianCertificateService;
 import com.ruoyi.backend.service.AppPromotionService;
 import com.ruoyi.backend.service.AppUserProfileService;
 import com.ruoyi.backend.service.IAppAuthService;
@@ -56,8 +59,10 @@ class AppSecurityUtilsTest {
         IAppAuthService authService = mock(IAppAuthService.class);
         IDistUserReminderSettingService reminderSettingService = mock(IDistUserReminderSettingService.class);
         AppPromotionService promotionService = mock(AppPromotionService.class);
+        WeChatProperties weChatProperties = mock(WeChatProperties.class);
         AppUserController controller = new AppUserController(
-            userService, mineService, profileService, authService, reminderSettingService, promotionService);
+            userService, mineService, profileService, authService, reminderSettingService, promotionService,
+            weChatProperties);
         AppSmsCodeSendDTO dto = new AppSmsCodeSendDTO();
         dto.setPhone("13800138000");
 
@@ -69,9 +74,12 @@ class AppSecurityUtilsTest {
     void shouldRejectAnonymousLegacyUploadBeforeAccessingStorage() {
         ObjectStorageService storageService = mock(ObjectStorageService.class);
         ObjectStorageDirectUploadService directUploadService = mock(ObjectStorageDirectUploadService.class);
-        AppRustfsController controller = new AppRustfsController(storageService, directUploadService);
+        CarModelCoverPresignService carModelCoverPresignService = mock(CarModelCoverPresignService.class);
+        ServiceTechnicianCertificateService technicianCertificateService = mock(ServiceTechnicianCertificateService.class);
+        AppRustfsController controller = new AppRustfsController(
+            storageService, directUploadService, carModelCoverPresignService, technicianCertificateService);
 
         assertThrows(ServiceException.class, () -> controller.legacyUpload(mock(MultipartFile.class)));
-        verifyNoInteractions(storageService, directUploadService);
+        verifyNoInteractions(storageService, directUploadService, carModelCoverPresignService, technicianCertificateService);
     }
 }

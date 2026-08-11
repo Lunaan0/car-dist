@@ -45,10 +45,16 @@ public class SalesmanPromotionController {
         return AjaxResult.success(salesmanPromotionLedgerService.page(getRequiredDistUserId(), queryDTO));
     }
 
-    @Operation(summary = "查询拓客成交详情", description = "返回当前业务员本人拓客成交记录、推广归因和客户跟进日志。")
+    @Operation(summary = "按订单查询拓客成交详情", description = "返回当前业务员本人订单归因、客户信息和完整跟进日志。")
+    @GetMapping("/ledger/orders/{orderId}")
+    public AjaxResult ledgerOrderDetail(@PathVariable Long orderId) {
+        return AjaxResult.success(salesmanPromotionLedgerService.detail(getRequiredDistUserId(), orderId));
+    }
+
+    @Operation(summary = "兼容按线索查询拓客成交详情", description = "旧客户端按线索编号查询时返回该线索最近一笔成交订单。")
     @GetMapping("/ledger/{leadId}")
     public AjaxResult ledgerDetail(@PathVariable Long leadId) {
-        return AjaxResult.success(salesmanPromotionLedgerService.detail(getRequiredDistUserId(), leadId));
+        return AjaxResult.success(salesmanPromotionLedgerService.detailByLeadId(getRequiredDistUserId(), leadId));
     }
 
     @Operation(summary = "记录推广入口访问")

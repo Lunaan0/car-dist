@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper
+        PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.ruoyi.backend.mapper.DistSalesLeadMapper">
+    <select id="selectForOrderUpdate" resultType="com.ruoyi.backend.entity.domain.DistSalesLead">
+        SELECT *
+        FROM dist_sales_lead
+        WHERE store_id = #{storeId}
+          AND business_type = #{businessType}
+          AND (
+              (#{customerUserId} IS NOT NULL AND customer_user_id = #{customerUserId})
+              OR (#{customerPhone} IS NOT NULL AND customer_phone = #{customerPhone}
+                  AND (#{customerUserId} IS NULL OR customer_user_id IS NULL))
+          )
+        ORDER BY id ASC
+        LIMIT 1
+        FOR UPDATE
+    </select>
+
+    <select id="selectByIdentity" resultType="com.ruoyi.backend.entity.domain.DistSalesLead">
+        SELECT *
+        FROM dist_sales_lead
+        WHERE store_id = #{storeId}
+          AND business_type = #{businessType}
+          AND (
+              (#{customerUserId} IS NOT NULL AND customer_user_id = #{customerUserId})
+              OR (#{customerPhone} IS NOT NULL AND customer_phone = #{customerPhone}
+                  AND (#{customerUserId} IS NULL OR customer_user_id IS NULL))
+          )
+        ORDER BY id ASC
+    </select>
+</mapper>

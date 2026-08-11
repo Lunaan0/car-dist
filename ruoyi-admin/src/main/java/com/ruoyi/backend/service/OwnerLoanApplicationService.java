@@ -213,6 +213,8 @@ public class OwnerLoanApplicationService {
             financeCase.setApprovedAmountCents(info.getLoanAmountCents());
             financeCase.setTotalPeriods(info.getLoanYears() == null ? null : info.getLoanYears() * 12);
             financeCase.setMonthlyPaymentCents(info.getMonthlyPaymentCents());
+            // 订单快照已有首期还款日时一并带入自动创建的金融档案，避免后续流转时丢失还款计划起点。
+            financeCase.setFirstRepaymentDate(info.getNextPaymentDate());
         }
         financeCase.setCreateBy("owner:" + resolveOrderOwnerUserId(order));
         try {

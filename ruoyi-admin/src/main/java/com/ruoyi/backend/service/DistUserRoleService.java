@@ -1,5 +1,6 @@
 package com.ruoyi.backend.service;
 
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
 import com.ruoyi.backend.entity.domain.DistUserRole;
 import com.ruoyi.backend.mapper.DistUserRoleMapper;
@@ -12,4 +13,31 @@ import org.springframework.stereotype.Service;
  */
 @Service
 public class DistUserRoleService extends ServiceImpl<DistUserRoleMapper, DistUserRole> {
+
+    private static final String MANAGER_STATUS_EFFECTIVE = "effective";
+
+    /**
+     * 同步营销主管资格缓存，但绝不覆盖已经由签约回调写入的生效状态。
+     *
+     * <p>页面查询和订单事件使用的角色对象可能早于电子签回调。这里把更新限制在数据库当前状态
+     * 仍非 effective 的记录上，并且只写资格相关字段，避免旧对象把合同签署结果或其他角色字段覆盖掉。</p>
+     *
+     * @param managerStatus 需要同步的未生效状态；为 null 时只更新订单进度
+     */
+    public boolean updateManagerQualificationCache(Long userId, int orderCount,
+                                                   int targetCount, String managerStatus) {
+        if (userId == null) {
+            return false;
+        }
+        LambdaUpdateWrapper<DistUserRole> update = new LambdaUpdateWrapper<DistUserRole>()
+            .eq(DistUserRole::getUserId, userId)
+            .set(DistUserRole::getMgrOrderCount, orderCount)
+            .set(DistUserRole::getMgrTargetCount, targetCount);
+        if (managerStatus != null) {
+            update.and(status -> status.isNull(DistUserRole::getMgrStatus)
+                .or().ne(DistUserRole::getMgrStatus, MANAGER_STATUS_EFFECTIVE))
+                .set(DistUserRole::getMgrStatus, managerStatus);
+        }
+        return update(update);
+    }
 }

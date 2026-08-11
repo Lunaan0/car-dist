@@ -18,6 +18,7 @@ import com.ruoyi.backend.entity.domain.CarInsurancePolicy;
 import com.ruoyi.backend.entity.domain.CarOrderLicense;
 import com.ruoyi.backend.entity.domain.DistAccessoryOrder;
 import com.ruoyi.backend.entity.dto.AgentReminderCreateDTO;
+import com.ruoyi.backend.entity.vo.AgentPerformanceExportVO;
 import com.ruoyi.backend.enums.ContractStatus;
 import com.ruoyi.backend.mapper.DistAgentReminderMapper;
 import com.ruoyi.backend.mapper.DistBusinessAttributionSnapshotMapper;
@@ -32,6 +33,7 @@ import com.ruoyi.backend.mapper.CarFinanceCaseMapper;
 import com.ruoyi.backend.mapper.CarInsurancePolicyMapper;
 import com.ruoyi.backend.mapper.CarOrderLicenseMapper;
 import com.ruoyi.backend.mapper.DistAccessoryOrderMapper;
+import com.ruoyi.common.exception.ServiceException;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -40,6 +42,7 @@ import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -359,31 +362,210 @@ public class AppAgentService {
             .orderByDesc(DistFinanceLedger::getOccurredTime));
     }
 
+    /**
+     * 兼容仍按自然日期范围查询的旧调用方；新页面应传 period，由后端统一计算周期边界。
+     */
     public Map<String, Object> performance(Long userId, LocalDate start, LocalDate end) {
+        return performance(userId, null, start, end);
+    }
+
+    /**
+     * 查询代理员个人业绩。
+     *
+     * <p>订单数按下单时间统计，成交数与成交金额按交付时间统计，收益按台账发生时间统计。
+     * 四类指标都使用同一个左闭右开时间区间，避免跨天边界出现重复或遗漏。</p>
+     */
+    public Map<String, Object> performance(Long userId, String period, LocalDate start, LocalDate end) {
+        PerformanceRange range = resolvePerformanceRange(period, start, end, LocalDate.now());
         AgentCompanyScopeService.Scope scope = scopeService.resolve(userId, true);
-        LocalDateTime from = (start == null ? LocalDate.now().withDayOfMonth(1) : start).atStartOfDay();
-        LocalDateTime to = (end == null ? LocalDate.now() : end).plusDays(1).atStartOfDay();
-        List<CarOrder> orders = orderMapper.selectList(new LambdaQueryWrapper<CarOrder>()
-            .in(!scope.getStoreIds().isEmpty(), CarOrder::getStoreId, scope.getStoreIds())
-            .ge(CarOrder::getCreateTime, from).lt(CarOrder::getCreateTime, to));
-        long completed = orders.stream().filter(item -> item.getDeliveredTime() != null).count();
-        long gmv = orders.stream().map(CarOrder::getTotalAmount).filter(Objects::nonNull).mapToLong(Long::longValue).sum();
+        LocalDateTime from = range.start().atStartOfDay();
+        LocalDateTime to = range.end().plusDays(1).atStartOfDay();
+
+        // 空辖区必须返回空数据，不能省略 in 条件后退化为查询全平台订单。
+        List<CarOrder> candidateOrders = scope.getStoreIds().isEmpty() ? List.of()
+            : orderMapper.selectList(new LambdaQueryWrapper<CarOrder>()
+                .in(CarOrder::getStoreId, scope.getStoreIds())
+                .and(wrapper -> wrapper.ge(CarOrder::getCreateTime, from).lt(CarOrder::getCreateTime, to)
+                    .or().ge(CarOrder::getDeliveredTime, from).lt(CarOrder::getDeliveredTime, to)));
+        List<CarOrder> createdOrders = candidateOrders.stream()
+            .filter(item -> isInRange(toLocalDateTime(item.getCreateTime()), from, to)).toList();
+        List<CarOrder> completedOrders = candidateOrders.stream()
+            .filter(item -> isInRange(item.getDeliveredTime(), from, to)).toList();
+        long gmv = completedOrders.stream().map(CarOrder::getTotalAmount).filter(Objects::nonNull)
+            .mapToLong(Long::longValue).sum();
         long referred = referralMapper.selectCount(new LambdaQueryWrapper<DistReferralRecord>()
             .eq(DistReferralRecord::getReferrerId, userId).ge(DistReferralRecord::getCreateTime, from)
             .lt(DistReferralRecord::getCreateTime, to));
-        List<Map<String, Object>> trend = new ArrayList<>();
-        LocalDate trendStart = to.toLocalDate().minusDays(7);
-        for (LocalDate date = trendStart; !date.isAfter(to.toLocalDate().minusDays(1)); date = date.plusDays(1)) {
-            LocalDate day = date;
-            long count = orders.stream().filter(item -> item.getCreateTime() != null
-                && item.getCreateTime().toInstant().atZone(java.time.ZoneId.systemDefault()).toLocalDate().equals(day)).count();
-            trend.add(Map.of("date", day.toString(), "orderCount", count));
+        List<DistFinanceLedger> ledgers = ledgerMapper.selectList(new LambdaQueryWrapper<DistFinanceLedger>()
+            .eq(DistFinanceLedger::getBeneficiaryUserId, userId)
+            .in(DistFinanceLedger::getLedgerStatus, List.of("settled", "available"))
+            .ge(DistFinanceLedger::getOccurredTime, from).lt(DistFinanceLedger::getOccurredTime, to));
+        long settledIncome = ledgers.stream().map(DistFinanceLedger::getAmountCents).filter(Objects::nonNull)
+            .mapToLong(Long::longValue).sum();
+
+        List<Map<String, Object>> trend = buildPerformanceTrend(createdOrders, range);
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("period", range.period().code);
+        result.put("startDate", range.start());
+        result.put("endDate", range.end());
+        result.put("trendGranularity", range.granularity().code);
+        result.put("orderCount", createdOrders.size());
+        result.put("completedOrderCount", completedOrders.size());
+        result.put("gmvCents", gmv);
+        result.put("settledIncomeCents", settledIncome);
+        result.put("referralCount", referred);
+        result.put("orderConversionRate", referred == 0 ? BigDecimal.ZERO
+            : BigDecimal.valueOf(createdOrders.size() * 100.0 / referred)
+                .setScale(2, java.math.RoundingMode.HALF_UP));
+        result.put("completedConversionRate", referred == 0 ? BigDecimal.ZERO
+            : BigDecimal.valueOf(completedOrders.size() * 100.0 / referred)
+                .setScale(2, java.math.RoundingMode.HALF_UP));
+        result.put("trend", trend);
+        return result;
+    }
+
+    /** 页面与导出共用 performance，确保用户下载到的就是当前选中周期的数据。 */
+    public List<AgentPerformanceExportVO> performanceExportRows(Long userId, String period,
+                                                                 LocalDate start, LocalDate end) {
+        Map<String, Object> report = performance(userId, period, start, end);
+        String periodStart = Objects.toString(report.get("startDate"), "");
+        String periodEnd = Objects.toString(report.get("endDate"), "");
+        List<AgentPerformanceExportVO> rows = new ArrayList<>();
+        rows.add(exportSummaryRow("辖区订单", report.get("orderCount"), "单", periodStart, periodEnd));
+        rows.add(exportSummaryRow("辖区成交", report.get("completedOrderCount"), "单", periodStart, periodEnd));
+        rows.add(exportSummaryRow("转介绍", report.get("referralCount"), "人", periodStart, periodEnd));
+        rows.add(exportSummaryRow("成交金额", report.get("gmvCents"), "分", periodStart, periodEnd));
+        rows.add(exportSummaryRow("我的收益", report.get("settledIncomeCents"), "分", periodStart, periodEnd));
+        rows.add(exportSummaryRow("订单转化率", report.get("orderConversionRate"), "%", periodStart, periodEnd));
+        rows.add(exportSummaryRow("成交转化率", report.get("completedConversionRate"), "%", periodStart, periodEnd));
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> trend = (List<Map<String, Object>>) report.get("trend");
+        for (Map<String, Object> point : trend) {
+            rows.add(new AgentPerformanceExportVO("趋势明细", "订单数", periodStart, periodEnd,
+                Objects.toString(point.get("bucketStart"), ""),
+                Objects.toString(point.get("bucketEndExclusive"), ""),
+                Objects.toString(point.get("orderCount"), "0"), "单"));
         }
-        return Map.of("startDate", from.toLocalDate(), "endDate", to.minusDays(1).toLocalDate(),
-            "orderCount", orders.size(), "completedOrderCount", completed, "gmvCents", gmv,
-            "referralCount", referred, "conversionRate", referred == 0 ? BigDecimal.ZERO
-                : BigDecimal.valueOf(orders.size() * 100.0 / referred).setScale(2, java.math.RoundingMode.HALF_UP),
-            "dailyTrend", trend);
+        return rows;
+    }
+
+    private AgentPerformanceExportVO exportSummaryRow(String metric, Object value, String unit,
+                                                        String periodStart, String periodEnd) {
+        return new AgentPerformanceExportVO("汇总", metric, periodStart, periodEnd,
+            "", "", Objects.toString(value, "0"), unit);
+    }
+
+    private List<Map<String, Object>> buildPerformanceTrend(List<CarOrder> orders, PerformanceRange range) {
+        List<Map<String, Object>> trend = new ArrayList<>();
+        LocalDateTime cursor = range.start().atStartOfDay();
+        LocalDateTime reportEndExclusive = range.end().plusDays(1).atStartOfDay();
+        while (cursor.isBefore(reportEndExclusive)) {
+            LocalDateTime bucketEnd = nextBucket(cursor, range.granularity());
+            if (bucketEnd.isAfter(reportEndExclusive)) {
+                bucketEnd = reportEndExclusive;
+            }
+            LocalDateTime bucketStart = cursor;
+            LocalDateTime finalBucketEnd = bucketEnd;
+            long count = orders.stream().map(item -> toLocalDateTime(item.getCreateTime()))
+                .filter(value -> isInRange(value, bucketStart, finalBucketEnd)).count();
+            Map<String, Object> point = new LinkedHashMap<>();
+            point.put("bucketStart", bucketStart);
+            point.put("bucketEndExclusive", finalBucketEnd);
+            point.put("orderCount", count);
+            trend.add(point);
+            cursor = bucketEnd;
+        }
+        return trend;
+    }
+
+    private LocalDateTime nextBucket(LocalDateTime cursor, TrendGranularity granularity) {
+        return switch (granularity) {
+            case FOUR_HOURS -> cursor.plusHours(4);
+            case WEEK -> cursor.plusDays(7);
+            case MONTH -> cursor.toLocalDate().withDayOfMonth(1).plusMonths(1).atStartOfDay();
+            case DAY -> cursor.plusDays(1);
+        };
+    }
+
+    private PerformanceRange resolvePerformanceRange(String value, LocalDate start, LocalDate end,
+                                                      LocalDate today) {
+        if (value == null || value.isBlank()) {
+            if (start != null || end != null) {
+                LocalDate resolvedStart = start == null ? today.withDayOfMonth(1) : start;
+                LocalDate resolvedEnd = end == null ? today : end;
+                validatePerformanceRange(resolvedStart, resolvedEnd);
+                long days = ChronoUnit.DAYS.between(resolvedStart, resolvedEnd) + 1;
+                TrendGranularity granularity = days <= 31 ? TrendGranularity.DAY
+                    : days <= 92 ? TrendGranularity.WEEK : TrendGranularity.MONTH;
+                return new PerformanceRange(PerformancePeriod.CUSTOM, resolvedStart, resolvedEnd, granularity);
+            }
+            value = PerformancePeriod.MONTH.code;
+        }
+        PerformancePeriod period = PerformancePeriod.from(value);
+        LocalDate resolvedStart = switch (period) {
+            case DAY -> today;
+            case MONTH -> today.withDayOfMonth(1);
+            case QUARTER -> today.withMonth(((today.getMonthValue() - 1) / 3) * 3 + 1).withDayOfMonth(1);
+            case YEAR -> today.withDayOfYear(1);
+            case CUSTOM -> throw new ServiceException("自定义周期必须提供开始或结束日期");
+        };
+        TrendGranularity granularity = switch (period) {
+            case DAY -> TrendGranularity.FOUR_HOURS;
+            case MONTH -> TrendGranularity.WEEK;
+            case QUARTER, YEAR -> TrendGranularity.MONTH;
+            case CUSTOM -> TrendGranularity.DAY;
+        };
+        return new PerformanceRange(period, resolvedStart, today, granularity);
+    }
+
+    private void validatePerformanceRange(LocalDate start, LocalDate end) {
+        if (start.isAfter(end)) {
+            throw new ServiceException("统计开始日期不能晚于结束日期");
+        }
+        if (ChronoUnit.DAYS.between(start, end) > 366) {
+            throw new ServiceException("业绩统计区间不能超过一年");
+        }
+    }
+
+    private boolean isInRange(LocalDateTime value, LocalDateTime from, LocalDateTime to) {
+        return value != null && !value.isBefore(from) && value.isBefore(to);
+    }
+
+    private LocalDateTime toLocalDateTime(java.util.Date value) {
+        return value == null ? null : value.toInstant().atZone(java.time.ZoneId.systemDefault()).toLocalDateTime();
+    }
+
+    private enum PerformancePeriod {
+        DAY("day"), MONTH("month"), QUARTER("quarter"), YEAR("year"), CUSTOM("custom");
+
+        private final String code;
+
+        PerformancePeriod(String code) {
+            this.code = code;
+        }
+
+        private static PerformancePeriod from(String value) {
+            for (PerformancePeriod period : values()) {
+                if (period.code.equalsIgnoreCase(value)) {
+                    return period;
+                }
+            }
+            throw new ServiceException("period 仅支持 day、month、quarter、year");
+        }
+    }
+
+    private enum TrendGranularity {
+        FOUR_HOURS("four_hours"), DAY("day"), WEEK("week"), MONTH("month");
+
+        private final String code;
+
+        TrendGranularity(String code) {
+            this.code = code;
+        }
+    }
+
+    private record PerformanceRange(PerformancePeriod period, LocalDate start, LocalDate end,
+                                    TrendGranularity granularity) {
     }
 
     public Map<String, Object> promotion(Long userId) {

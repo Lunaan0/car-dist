@@ -47,12 +47,28 @@ public class SalesmanPromotionLedgerService {
         return result;
     }
 
-    public SalesmanPromotionLedgerVO.Detail detail(Long salesmanId, Long leadId) {
+    public SalesmanPromotionLedgerVO.Detail detail(Long salesmanId, Long orderId) {
+        salesmanStoreAccessService.requireActiveSalesmanStore(salesmanId);
+        if (orderId == null) {
+            throw new ServiceException("成交订单 ID 不能为空");
+        }
+        SalesmanPromotionLedgerVO.Record record = ledgerMapper.selectRecordByOrderId(salesmanId, orderId);
+        if (record == null) {
+            throw new ServiceException("成交记录不存在或不属于当前业务员");
+        }
+        SalesmanPromotionLedgerVO.Detail detail = new SalesmanPromotionLedgerVO.Detail();
+        detail.setRecord(record);
+        detail.setFollowLogs(ledgerMapper.selectFollowLogs(salesmanId, record.getLeadId()));
+        return detail;
+    }
+
+    /** 兼容旧客户端按线索 ID 打开台账详情，返回该线索最近一笔订单。 */
+    public SalesmanPromotionLedgerVO.Detail detailByLeadId(Long salesmanId, Long leadId) {
         salesmanStoreAccessService.requireActiveSalesmanStore(salesmanId);
         if (leadId == null) {
             throw new ServiceException("成交线索 ID 不能为空");
         }
-        SalesmanPromotionLedgerVO.Record record = ledgerMapper.selectRecord(salesmanId, leadId);
+        SalesmanPromotionLedgerVO.Record record = ledgerMapper.selectLatestRecordByLeadId(salesmanId, leadId);
         if (record == null) {
             throw new ServiceException("成交记录不存在或不属于当前业务员");
         }

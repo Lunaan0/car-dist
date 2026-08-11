@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper
+        PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.ruoyi.backend.mapper.DistSalesLeadOrderMapper">
+
+    <insert id="insertIgnore" parameterType="com.ruoyi.backend.entity.domain.DistSalesLeadOrder">
+        INSERT INTO dist_sales_lead_order (lead_id, order_type, order_id, create_time)
+        VALUES (#{leadId}, #{orderType}, #{orderId}, COALESCE(#{createTime}, CURRENT_TIMESTAMP(3)))
+        ON DUPLICATE KEY UPDATE id = id
+    </insert>
+
+    <select id="selectCounts" resultType="com.ruoyi.backend.entity.vo.SalesLeadOrderCountVO">
+        SELECT lead_id, COUNT(*) AS order_count, MAX(create_time) AS latest_order_at
+        FROM dist_sales_lead_order
+        WHERE lead_id IN
+        <foreach collection="leadIds" item="leadId" open="(" separator="," close=")">
+            #{leadId}
+        </foreach>
+        GROUP BY lead_id
+    </select>
+
+    <select id="selectOrders" resultType="com.ruoyi.backend.entity.vo.SalesLeadOrderVO">
+        SELECT relation.order_id,
+               relation.order_type,
+               orders.order_no,
+               orders.order_status,
+               orders.total_amount AS total_amount_cents,
+               COALESCE(orders.order_paid_time, orders.create_time, relation.create_time) AS order_time
+        FROM dist_sales_lead_order relation
+        INNER JOIN car_order orders ON orders.id = relation.order_id
+        WHERE relation.lead_id = #{leadId}
+        ORDER BY order_time DESC, relation.id DESC
+    </select>
+</mapper>

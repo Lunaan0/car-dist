@@ -93,7 +93,7 @@ public class AppMineService {
             .alerts(buildAlerts(reminderContext))
             .referralProgress(buildReferralProgress(referralReward, referralRecords,
                 ownerReferralRewardRule, incomeProjection))
-            .marketingManagerCard(buildMarketingManagerCard(userRole, referralReward))
+            .marketingManagerCard(buildMarketingManagerCard(distUserId, userRole, referralReward))
             .storeContractCard(buildStoreContractCard(userRole))
             .build();
     }
@@ -425,13 +425,16 @@ public class AppMineService {
     /**
      * 经理卡片只返回资格、进度、合同和奖励事实，展示文案由 App 统一生成。
      */
-    private AppMineVO.MarketingManagerCardVO buildMarketingManagerCard(DistUserRole userRole,
+    private AppMineVO.MarketingManagerCardVO buildMarketingManagerCard(Long distUserId,
+                                                                       DistUserRole userRole,
                                                                        DistReferralReward reward) {
         boolean isMarketingMgr = userRole != null && Boolean.TRUE.equals(userRole.getIsMarketingMgr());
-        String mgrStatus = userRole != null ? defaultString(userRole.getMgrStatus()) : "not_started";
-        int mgrOrderCount = userRole != null && userRole.getMgrOrderCount() != null ? userRole.getMgrOrderCount() : 0;
+        // 卡片展示实时资格数，不能因为角色缓存尚未被异步事件刷新而错误显示 0 单。
+        int mgrOrderCount = distReferralRecordService.countMarketingManagerQualifiedOrders(distUserId);
         int mgrTargetCount = userRole != null && userRole.getMgrTargetCount() != null ? userRole.getMgrTargetCount() : 3;
         boolean contractSigned = userRole != null && Boolean.TRUE.equals(userRole.getContractSigned());
+        boolean effective = isMarketingMgr && contractSigned && "effective".equals(userRole.getMgrStatus());
+        String mgrStatus = effective ? "effective" : (mgrOrderCount >= mgrTargetCount ? "qualified" : "not_started");
         long managerBonusCents = valueOrDefault(reward != null ? reward.getManagerBonusCents() : null, DEFAULT_MANAGER_BONUS_CENTS);
 
         return AppMineVO.MarketingManagerCardVO.builder()

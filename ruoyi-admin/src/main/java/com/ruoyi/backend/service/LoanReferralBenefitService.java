@@ -213,17 +213,16 @@ public class LoanReferralBenefitService
         register.setDiscountCents(benefit.getAmountCents());
         // 公司按业务规则代还完整一期合同月供，实付金额以已冻结的工单金额为准。
         register.setActualPaidCents(benefit.getAmountCents());
-        register.setRemainingPrincipalCents(dto.getRemainingPrincipalCents());
         register.setPaidTime(paidTime);
         register.setRemark(dto.getRemark() == null ? "公司代还月供" : dto.getRemark());
-        carFinanceService.registerCompanyRepayment(register);
+        long remainingPrincipalCents = carFinanceService.registerCompanyRepayment(register);
 
         int updated = baseMapper.update(null, new LambdaUpdateWrapper<DistLoanReferralBenefit>()
             .eq(DistLoanReferralBenefit::getId, benefit.getId())
             .eq(DistLoanReferralBenefit::getBenefitStatus, STATUS_FINANCE_PENDING)
             .set(DistLoanReferralBenefit::getBenefitStatus, STATUS_FULFILLED)
             .set(DistLoanReferralBenefit::getPaymentProofObjectKey, proofObjectKey)
-            .set(DistLoanReferralBenefit::getRemainingPrincipalCentsAfter, dto.getRemainingPrincipalCents())
+            .set(DistLoanReferralBenefit::getRemainingPrincipalCentsAfter, remainingPrincipalCents)
             .set(DistLoanReferralBenefit::getHandlerSysUserId, SecurityUtils.getUserId())
             .set(DistLoanReferralBenefit::getFulfilledTime, paidTime)
             .set(DistLoanReferralBenefit::getUpdateTime, LocalDateTime.now()));

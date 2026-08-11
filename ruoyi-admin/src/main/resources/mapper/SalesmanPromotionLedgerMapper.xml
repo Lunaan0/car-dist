@@ -4,12 +4,15 @@
 
     <sql id="ledgerFrom">
         FROM dist_sales_lead sales_lead
-        INNER JOIN car_order car_order ON car_order.id = sales_lead.converted_order_id
+        INNER JOIN dist_sales_lead_order lead_order ON lead_order.lead_id = sales_lead.id
+        INNER JOIN car_order car_order
+                    ON car_order.id = lead_order.order_id
+                   AND car_order.order_type = lead_order.order_type
     </sql>
 
     <sql id="ledgerWhere">
-        WHERE sales_lead.assigned_salesman_id = #{salesmanId}
-          AND car_order.referrer_user_id = #{salesmanId}
+        WHERE car_order.referrer_user_id = #{salesmanId}
+          AND sales_lead.store_id = (SELECT store_id FROM dist_user WHERE id = #{salesmanId})
           AND sales_lead.lead_status = 'ordered'
           AND car_order.order_type = 'new_car'
           AND car_order.order_status != 'canceled'
@@ -60,8 +63,8 @@
     <select id="selectCarModelOptions" resultType="string">
         SELECT DISTINCT sales_lead.desired_car_model_name
         <include refid="ledgerFrom"/>
-        WHERE sales_lead.assigned_salesman_id = #{salesmanId}
-          AND car_order.referrer_user_id = #{salesmanId}
+        WHERE car_order.referrer_user_id = #{salesmanId}
+          AND sales_lead.store_id = (SELECT store_id FROM dist_user WHERE id = #{salesmanId})
           AND sales_lead.lead_status = 'ordered'
           AND car_order.order_type = 'new_car'
           AND car_order.order_status != 'canceled'
@@ -81,19 +84,29 @@
         LIMIT #{offset}, #{pageSize}
     </select>
 
-    <select id="selectRecord" resultType="com.ruoyi.backend.entity.vo.SalesmanPromotionLedgerVO$Record">
+    <select id="selectRecordByOrderId" resultType="com.ruoyi.backend.entity.vo.SalesmanPromotionLedgerVO$Record">
+        <include refid="recordColumns"/>
+        <include refid="ledgerFrom"/>
+        <include refid="attributionJoins"/>
+        <include refid="ledgerWhere"/>
+        AND car_order.id = #{orderId}
+        LIMIT 1
+    </select>
+
+    <select id="selectLatestRecordByLeadId" resultType="com.ruoyi.backend.entity.vo.SalesmanPromotionLedgerVO$Record">
         <include refid="recordColumns"/>
         <include refid="ledgerFrom"/>
         <include refid="attributionJoins"/>
         <include refid="ledgerWhere"/>
         AND sales_lead.id = #{leadId}
+        ORDER BY transaction_time DESC, car_order.id DESC
         LIMIT 1
     </select>
 
     <select id="selectFollowLogs" resultType="com.ruoyi.backend.entity.vo.SalesmanPromotionLedgerVO$FollowLog">
         SELECT id, lead_id, follow_method, follow_content, follow_result, followed_at
         FROM dist_sales_lead_follow_log
-        WHERE salesman_id = #{salesmanId} AND lead_id = #{leadId}
+        WHERE lead_id = #{leadId}
         ORDER BY followed_at DESC, id DESC
     </select>
 </mapper>

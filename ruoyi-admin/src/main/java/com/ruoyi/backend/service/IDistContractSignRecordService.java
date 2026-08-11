@@ -50,7 +50,7 @@ public interface IDistContractSignRecordService extends IService<DistContractSig
      */
     void compensatePurchaseContractRefund(Long distUserId, Long orderId);
 
-    /** 达到三单门槛后生成与所属门店/公司签署的营销主管劳务合同。 */
+    /** 推荐三位不同车主达标后，生成与所属门店/公司签署的营销主管劳务合同。 */
     AppContractDetailVO prepareMarketingManagerContract(Long distUserId);
 
     /** 资格订单在签约前退款时撤销尚未生效的营销主管劳务合同。 */

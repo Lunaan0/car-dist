@@ -56,6 +56,8 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
 
+import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.Arrays;
@@ -72,11 +74,6 @@ import java.util.stream.Collectors;
 @Service
 @RequiredArgsConstructor
 public class CarFinanceServiceImpl implements ICarFinanceService {
-    private static final String PERM_LIST = "dist:finance:list";
-    private static final String PERM_QUERY = "dist:finance:query";
-    private static final String PERM_ADD = "dist:finance:add";
-    private static final String PERM_EDIT = "dist:finance:edit";
-    private static final String PERM_AUDIT = "dist:finance:audit";
     public static final String DRAFT = "draft";
     public static final String MATERIAL_REVIEW = "material_review";
     public static final String APPROVAL_IN_PROGRESS = "approval_in_progress";
@@ -111,7 +108,7 @@ public class CarFinanceServiceImpl implements ICarFinanceService {
         LambdaQueryWrapper<CarFinanceCase> wrapper = new LambdaQueryWrapper<CarFinanceCase>()
             .eq(StringUtils.hasText(query.getStatus()), CarFinanceCase::getStatus, query.getStatus())
             .like(StringUtils.hasText(query.getInstitutionName()), CarFinanceCase::getInstitutionName, query.getInstitutionName());
-        applyFinanceScope(wrapper, PERM_LIST);
+        applyFinanceScope(wrapper);
         if (StringUtils.hasText(query.getOrderNo()) || StringUtils.hasText(query.getPaymentType())) {
             PaymentType paymentType = null;
             if (StringUtils.hasText(query.getPaymentType())) {
@@ -138,7 +135,7 @@ public class CarFinanceServiceImpl implements ICarFinanceService {
     @Override
     public FinanceCaseOverviewVO getOverview() {
         LambdaQueryWrapper<CarFinanceCase> caseQuery = new LambdaQueryWrapper<>();
-        applyFinanceScope(caseQuery, PERM_LIST);
+        applyFinanceScope(caseQuery);
         List<CarFinanceCase> cases = financeCaseMapper.selectList(caseQuery);
         FinanceCaseOverviewVO overview = new FinanceCaseOverviewVO();
         overview.setTotalCaseCount(cases.size());
@@ -174,15 +171,23 @@ public class CarFinanceServiceImpl implements ICarFinanceService {
     }
 
     @Override
+    @Transactional(rollbackFor = Exception.class)
     public FinanceCaseVO getCase(Long financeCaseId) {
-        return toCaseVo(requireAccessibleCase(financeCaseId, PERM_QUERY), true);
+        CarFinanceCase financeCase = requireAccessibleCase(financeCaseId);
+        if (FUNDED.equals(financeCase.getStatus()) || REPAYING.equals(financeCase.getStatus())) {
+            // 历史版本可能已进入放款/还款状态但未生成台账；打开详情时按完整方案做一次幂等补偿。
+            financeCaseMapper.lockById(financeCaseId);
+            financeCase = requireAccessibleCase(financeCaseId);
+            ensureRepaymentPlan(financeCase, false);
+        }
+        return toCaseVo(financeCase, true);
     }
 
     @Override
     public List<FinanceLoanOrderOptionVO> listLoanOrderOptions() {
         LambdaQueryWrapper<CarOrder> orderQuery = new LambdaQueryWrapper<CarOrder>()
             .eq(CarOrder::getPaymentType, PaymentType.LOAN);
-        applyLoanOrderScope(orderQuery, PERM_ADD);
+        applyLoanOrderScope(orderQuery);
         List<CarOrder> loanOrders = orderMapper.selectList(orderQuery.orderByDesc(CarOrder::getId));
         if (loanOrders == null || loanOrders.isEmpty()) {
             return Collections.emptyList();
@@ -200,7 +205,7 @@ public class CarFinanceServiceImpl implements ICarFinanceService {
         if (saveDTO.getTotalPeriods() % 12 != 0) {
             throw new ServiceException("当前 App 按贷款年限展示，贷款期数必须为12的整数倍");
         }
-        CarOrder order = requireLoanOrder(saveDTO.getOrderId(), PERM_ADD);
+        CarOrder order = requireLoanOrder(saveDTO.getOrderId());
         assertPurchaseWorkflowReady(order);
         CarOrderInfo orderInfo = requireOrderInfo(order.getId());
         if (orderInfo.getCarPriceCents() == null || orderInfo.getCarPriceCents() <= 0L) {
@@ -217,7 +222,7 @@ public class CarFinanceServiceImpl implements ICarFinanceService {
             // 补件和方案修改必须与提交审批共用父记录行锁。取得锁后重新读取，避免使用等待锁期间已经过期的状态快照。
             financeCaseMapper.lockById(financeCase.getId());
             financeCase = requireCase(financeCase.getId());
-            financeCase = claimCaseIfNeeded(financeCase, PERM_ADD);
+            financeCase = claimCaseIfNeeded(financeCase);
         }
         String previousStatus = created ? null : financeCase.getStatus();
         if (created && (saveDTO.getMaterials() == null || saveDTO.getMaterials().isEmpty())) {
@@ -275,8 +280,7 @@ public class CarFinanceServiceImpl implements ICarFinanceService {
     @Transactional(rollbackFor = Exception.class)
     public void transition(FinanceCaseTransitionDTO transitionDTO) {
         financeCaseMapper.lockById(transitionDTO.getFinanceCaseId());
-        CarFinanceCase financeCase = claimCaseIfNeeded(
-            requireAccessibleCase(transitionDTO.getFinanceCaseId(), PERM_AUDIT), PERM_AUDIT);
+        CarFinanceCase financeCase = claimCaseIfNeeded(requireAccessibleCase(transitionDTO.getFinanceCaseId()));
         assertPurchaseWorkflowReady(requireFinanceOrder(financeCase.getOrderId()));
         String target = transitionDTO.getTargetStatus().trim().toLowerCase();
         if (!canTransition(financeCase.getStatus(), target)) {
@@ -299,6 +303,10 @@ public class CarFinanceServiceImpl implements ICarFinanceService {
         }
         if (FUNDED.equals(target) && !transitionDTO.getFundedAmountCents().equals(financeCase.getApprovedAmountCents())) {
             throw new ServiceException("实际放款金额与审批金额不一致，请先重新录入审批方案并完成审批");
+        }
+        if (FUNDED.equals(target) || REPAYING.equals(target)) {
+            // 放款/还款状态必须和可追溯的期次台账同时落库，避免状态已是 repaying 但 App 无月供明细。
+            ensureRepaymentPlan(financeCase, true);
         }
         if (SETTLED.equals(target)) {
             assertRepaymentsSettled(financeCase);
@@ -345,11 +353,28 @@ public class CarFinanceServiceImpl implements ICarFinanceService {
             }
         }
         appendRecord(financeCase.getId(), previous, target, trimToNull(transitionDTO.getRemark()));
+        if (MATERIAL_REVIEW.equals(target)) {
+            outboxService.append("car_order", financeCase.getOrderId(), "LOAN_MATERIALS_SUBMITTED",
+                "LOAN_MATERIALS_SUBMITTED:" + financeCase.getId(),
+                Map.of("orderId", financeCase.getOrderId(), "financeCaseId", financeCase.getId()));
+        }
+        if (REJECTED.equals(target)) {
+            outboxService.append("car_order", financeCase.getOrderId(), "LOAN_FINANCE_REJECTED",
+                "LOAN_FINANCE_REJECTED:" + financeCase.getId() + ":" + now,
+                Map.of("orderId", financeCase.getOrderId(), "financeCaseId", financeCase.getId(),
+                    "reason", trimToNull(transitionDTO.getRemark()), "rejectedTime", now.toString()));
+        }
+        if (APPROVED.equals(target)) {
+            outboxService.append("car_order", financeCase.getOrderId(), "LOAN_FINANCE_APPROVED",
+                "LOAN_FINANCE_APPROVED:" + financeCase.getId(),
+                Map.of("orderId", financeCase.getOrderId(), "financeCaseId", financeCase.getId(),
+                    "approvedTime", now.toString()));
+        }
         if (FUNDED.equals(target)) {
             outboxService.append("car_order", financeCase.getOrderId(), "LOAN_FINANCE_FUNDED",
                 "LOAN_FINANCE_FUNDED:" + financeCase.getId(),
                 Map.of("orderId", financeCase.getOrderId(), "financeCaseId", financeCase.getId(),
-                    "fundedAmountCents", transitionDTO.getFundedAmountCents()));
+                    "fundedAmountCents", transitionDTO.getFundedAmountCents(), "fundedTime", now.toString()));
         }
         if (REPAYING.equals(target) || SETTLED.equals(target)) {
             updateOrderRepaymentStatus(financeCase, target);
@@ -367,30 +392,56 @@ public class CarFinanceServiceImpl implements ICarFinanceService {
     }
 
     @Override
+    public long previewRemainingRepaymentAmount(Long repaymentRecordId) {
+        if (repaymentRecordId == null) {
+            throw new ServiceException("还款期次不能为空");
+        }
+        CarOrderRepaymentRecord record = repaymentRecordMapper.selectById(repaymentRecordId);
+        if (record == null) {
+            throw new ServiceException("还款期次不存在");
+        }
+        CarFinanceCase financeCase = financeCaseMapper.selectOne(new LambdaQueryWrapper<CarFinanceCase>()
+                .eq(CarFinanceCase::getOrderId, record.getOrderId()).last("limit 1"));
+        if (financeCase == null || !Arrays.asList(REPAYING, FUNDED).contains(financeCase.getStatus())) {
+            throw new ServiceException("当前订单尚未进入还款阶段");
+        }
+        assertAccessibleCase(financeCase);
+        /*
+         * 此处服务于后台登记弹窗的展示，而不是本金账务计算：用户看到的“还需还款金额”
+         * 是登记本期之后尚未完成期次的合同应还金额之和。当前期即将被登记为已还，
+         * 因此即使预览时数据库状态尚未更新，也必须按 ID 排除当前期。
+         */
+        return listRepayments(record.getOrderId()).stream()
+                .filter(item -> !record.getId().equals(item.getId()))
+                .filter(item -> !"paid".equals(item.getStatus()) && !"closed".equals(item.getStatus()))
+                .mapToLong(item -> safeLong(item.getDueAmountCents()))
+                .sum();
+    }
+
+    @Override
     @Transactional(rollbackFor = Exception.class)
-    public void registerCompanyRepayment(FinanceRepaymentRegisterDTO registerDTO) {
+    public long registerCompanyRepayment(FinanceRepaymentRegisterDTO registerDTO) {
         assertRepaymentAmounts(registerDTO);
         if (safeLong(registerDTO.getDiscountCents()) <= 0L) {
             throw new ServiceException("公司代还登记必须包含有效的月供抵扣金额");
         }
-        registerRepaymentInternal(registerDTO, true);
+        return registerRepaymentInternal(registerDTO, true);
     }
-
     /**
      * 正常银行到账与公司代还最终都推进同一份还款台账；两个公开服务入口先完成各自门禁，
      * 再进入这里执行状态 CAS 和贷款汇总更新，避免两套登记逻辑产生不同账务结果。
      */
-    private void registerRepaymentInternal(FinanceRepaymentRegisterDTO registerDTO, boolean companyPayment) {
+    private long registerRepaymentInternal(FinanceRepaymentRegisterDTO registerDTO, boolean companyPayment) {
         CarOrderRepaymentRecord record = repaymentRecordMapper.selectById(registerDTO.getRepaymentRecordId());
         if (record == null) throw new ServiceException("还款期次不存在");
         if ("paid".equals(record.getStatus())) throw new ServiceException("该期月供已登记，不可重复操作");
         String previousRecordStatus = record.getStatus();
         CarFinanceCase financeCase = financeCaseMapper.selectOne(new LambdaQueryWrapper<CarFinanceCase>()
-            .eq(CarFinanceCase::getOrderId, record.getOrderId()).last("limit 1"));
+                .eq(CarFinanceCase::getOrderId, record.getOrderId()).last("limit 1"));
         if (financeCase == null || !Arrays.asList(REPAYING, FUNDED).contains(financeCase.getStatus())) {
             throw new ServiceException("当前订单尚未进入还款阶段");
         }
-        claimCaseIfNeeded(assertAccessibleCase(financeCase, PERM_EDIT), PERM_EDIT);
+        claimCaseIfNeeded(assertAccessibleCase(financeCase));
         long discountCents = registerDTO.getDiscountCents() == null ? 0L : registerDTO.getDiscountCents();
         Long reservedDiscountCents = record.getDiscountCents();
         if (discountCents > safeLong(record.getDueAmountCents())) {
@@ -398,37 +449,43 @@ public class CarFinanceServiceImpl implements ICarFinanceService {
         }
         if (companyPayment) {
             if (discountCents != safeLong(record.getDueAmountCents())
-                || registerDTO.getActualPaidCents() != safeLong(record.getDueAmountCents())) {
+                    || registerDTO.getActualPaidCents() != safeLong(record.getDueAmountCents())) {
                 throw new ServiceException("公司代还必须按银行合同完整支付本期应还金额");
             }
             if (safeLong(reservedDiscountCents) != discountCents) {
                 throw new ServiceException("该期月供未被当前公司代还工单完整预占");
             }
-        } else if (safeLong(reservedDiscountCents) != 0L) {
-            throw new ServiceException("该期月供已由公司代还工单预占，不能登记为车主正常还款");
+        } else {
+            if (safeLong(reservedDiscountCents) != 0L) {
+                throw new ServiceException("该期月供已由公司代还工单预占，不能登记为车主正常还款");
+            }
+            /*
+             * 当前台账只有未还和已还两种状态，不保存本期未还差额，也不支持将超额金额结转到后续期次。
+             * 因此普通银行还款只有在实付金额完整覆盖本期合同应还金额时才能登记为已还，
+             * 否则会导致部分还款被排除在“剩余待还金额”之外，形成少算欠款的账务漏洞。
+             */
+            if (registerDTO.getActualPaidCents() != safeLong(record.getDueAmountCents())) {
+                throw new ServiceException("普通还款必须按本期应还金额完整登记，部分还款或超额付款请先调整还款计划");
+            }
         }
         long previousRemaining = safeLong(infoRemainingPrincipal(record.getOrderId(), financeCase));
-        if (registerDTO.getRemainingPrincipalCents() > previousRemaining) {
-            throw new ServiceException("本期后剩余本金不能大于上期剩余本金");
-        }
-        if (registerDTO.getRemainingPrincipalCents() == 0L && record.getPeriodNo() < financeCase.getTotalPeriods()) {
-            throw new ServiceException("提前结清需先调整还款计划，不能直接将非末期台账登记为结清");
-        }
+        long remainingPrincipalCents = calculateRemainingPrincipal(
+                previousRemaining, financeCase.getAnnualRate(), registerDTO.getActualPaidCents());
         LocalDateTime paidTime = registerDTO.getPaidTime() == null ? LocalDateTime.now() : registerDTO.getPaidTime();
         record.setStatus("paid");
         record.setDiscountCents(discountCents);
         record.setActualPaidCents(registerDTO.getActualPaidCents());
         record.setPaidTime(paidTime);
         LambdaUpdateWrapper<CarOrderRepaymentRecord> repaymentUpdate =
-            new LambdaUpdateWrapper<CarOrderRepaymentRecord>()
-            .eq(CarOrderRepaymentRecord::getId, record.getId())
-            .eq(CarOrderRepaymentRecord::getStatus, previousRecordStatus)
-            .set(CarOrderRepaymentRecord::getStatus, "paid")
-            .set(CarOrderRepaymentRecord::getDiscountCents, discountCents)
-            .set(CarOrderRepaymentRecord::getActualPaidCents, registerDTO.getActualPaidCents())
-            .set(CarOrderRepaymentRecord::getPaidTime, paidTime)
-            .set(CarOrderRepaymentRecord::getRemark, trimToNull(registerDTO.getRemark()))
-            .set(CarOrderRepaymentRecord::getUpdateBy, SecurityUtils.getUsername());
+                new LambdaUpdateWrapper<CarOrderRepaymentRecord>()
+                        .eq(CarOrderRepaymentRecord::getId, record.getId())
+                        .eq(CarOrderRepaymentRecord::getStatus, previousRecordStatus)
+                        .set(CarOrderRepaymentRecord::getStatus, "paid")
+                        .set(CarOrderRepaymentRecord::getDiscountCents, discountCents)
+                        .set(CarOrderRepaymentRecord::getActualPaidCents, registerDTO.getActualPaidCents())
+                        .set(CarOrderRepaymentRecord::getPaidTime, paidTime)
+                        .set(CarOrderRepaymentRecord::getRemark, trimToNull(registerDTO.getRemark()))
+                        .set(CarOrderRepaymentRecord::getUpdateBy, SecurityUtils.getUsername());
         // 期次状态与预占金额共同构成并发裁决条件，避免普通到账登记覆盖刚创建的公司代还预占。
         if (reservedDiscountCents == null) {
             repaymentUpdate.isNull(CarOrderRepaymentRecord::getDiscountCents);
@@ -441,7 +498,7 @@ public class CarFinanceServiceImpl implements ICarFinanceService {
 
         List<CarOrderRepaymentRecord> records = listRepayments(record.getOrderId());
         int paidPeriods = (int) records.stream().filter(item -> "paid".equals(item.getStatus())).count();
-        if (registerDTO.getRemainingPrincipalCents() == 0L && paidPeriods < financeCase.getTotalPeriods()) {
+        if (remainingPrincipalCents == 0L && paidPeriods < financeCase.getTotalPeriods()) {
             throw new ServiceException("存在未登记期次，不能将剩余本金登记为0");
         }
         CarOrderInfo info = requireOrderInfo(record.getOrderId());
@@ -450,15 +507,15 @@ public class CarFinanceServiceImpl implements ICarFinanceService {
         int totalPeriods = financeCase.getTotalPeriods();
         LocalDate lastPaymentDate = record.getPaidTime().toLocalDate();
         LocalDate nextPaymentDate = records.stream().filter(item -> !"paid".equals(item.getStatus()))
-            .map(CarOrderRepaymentRecord::getDueDate).filter(item -> item != null).findFirst().orElse(null);
-        boolean settled = paidPeriods >= totalPeriods && registerDTO.getRemainingPrincipalCents() == 0L;
+                .map(CarOrderRepaymentRecord::getDueDate).filter(item -> item != null).findFirst().orElse(null);
+        boolean settled = paidPeriods >= totalPeriods && remainingPrincipalCents == 0L;
         LambdaUpdateWrapper<CarOrderInfo> orderInfoUpdate = new LambdaUpdateWrapper<CarOrderInfo>()
-            .eq(CarOrderInfo::getOrderId, info.getOrderId())
-            .set(CarOrderInfo::getPaidPeriods, paidPeriods)
-            .set(CarOrderInfo::getRemainingPrincipalCents, registerDTO.getRemainingPrincipalCents())
-            .set(CarOrderInfo::getLastPaymentDate, lastPaymentDate)
-            .set(CarOrderInfo::getNextPaymentDate, nextPaymentDate)
-            .set(CarOrderInfo::getRepaymentStatus, settled ? SETTLED : REPAYING);
+                .eq(CarOrderInfo::getOrderId, info.getOrderId())
+                .set(CarOrderInfo::getPaidPeriods, paidPeriods)
+                .set(CarOrderInfo::getRemainingPrincipalCents, remainingPrincipalCents)
+                .set(CarOrderInfo::getLastPaymentDate, lastPaymentDate)
+                .set(CarOrderInfo::getNextPaymentDate, nextPaymentDate)
+                .set(CarOrderInfo::getRepaymentStatus, settled ? SETTLED : REPAYING);
         if (previousPaidPeriods == null) {
             orderInfoUpdate.isNull(CarOrderInfo::getPaidPeriods);
         } else {
@@ -475,14 +532,15 @@ public class CarFinanceServiceImpl implements ICarFinanceService {
         if (settled && !SETTLED.equals(financeCase.getStatus())) {
             String previous = financeCase.getStatus();
             if (financeCaseMapper.update(null, new LambdaUpdateWrapper<CarFinanceCase>()
-                .eq(CarFinanceCase::getId, financeCase.getId())
-                .eq(CarFinanceCase::getStatus, previous)
-                .set(CarFinanceCase::getStatus, SETTLED)
-                .set(CarFinanceCase::getUpdateBy, SecurityUtils.getUsername())) != 1) {
+                    .eq(CarFinanceCase::getId, financeCase.getId())
+                    .eq(CarFinanceCase::getStatus, previous)
+                    .set(CarFinanceCase::getStatus, SETTLED)
+                    .set(CarFinanceCase::getUpdateBy, SecurityUtils.getUsername())) != 1) {
                 throw new ServiceException("金融档案状态已变化，请刷新后重试");
             }
             appendRecord(financeCase.getId(), previous, SETTLED, "月供全部登记完成");
         }
+        return remainingPrincipalCents;
     }
 
     /**
@@ -496,14 +554,26 @@ public class CarFinanceServiceImpl implements ICarFinanceService {
         if (registerDTO.getActualPaidCents() == null || registerDTO.getActualPaidCents() <= 0L) {
             throw new ServiceException("实付金额必须大于0");
         }
-        if (registerDTO.getRemainingPrincipalCents() == null
-            || registerDTO.getRemainingPrincipalCents() < 0L) {
-            throw new ServiceException("本期后剩余本金不能小于0");
-        }
         if (registerDTO.getPaidTime() != null
-            && registerDTO.getPaidTime().isAfter(LocalDateTime.now())) {
+                && registerDTO.getPaidTime().isAfter(LocalDateTime.now())) {
             throw new ServiceException("付款时间不能晚于当前时间");
         }
+    }
+
+    /**
+     * 按等额本息的单期计息顺序拆分已到账金额：先偿还本期利息，剩余部分才冲减本金。
+     * 年利率为旧档案缺失时按 0 处理，避免历史订单在迁移后无法继续登记；新建档案仍由 DTO 强制要求填写年利率。
+     * 金额全程以分保存，本期利息在分级四舍五入，和前端金额展示及数据库精度保持一致。
+     */
+    private long calculateRemainingPrincipal(long previousRemainingCents, Double annualRate, Long actualPaidCents) {
+        BigDecimal monthlyRate = BigDecimal.valueOf(annualRate == null ? 0D : annualRate)
+                .divide(BigDecimal.valueOf(1200), 12, RoundingMode.HALF_UP);
+        long interestCents = BigDecimal.valueOf(previousRemainingCents)
+                .multiply(monthlyRate)
+                .setScale(0, RoundingMode.HALF_UP)
+                .longValue();
+        long principalPaidCents = Math.max(0L, safeLong(actualPaidCents) - interestCents);
+        return Math.max(0L, previousRemainingCents - principalPaidCents);
     }
 
     @Override
@@ -515,8 +585,7 @@ public class CarFinanceServiceImpl implements ICarFinanceService {
         // 等待父记录锁期间资料或档案状态可能已经变化，必须在锁内重新读取并校验。
         material = financeMaterialMapper.selectById(reviewDTO.getMaterialId());
         if (material == null) throw new ServiceException("金融资料不存在");
-        CarFinanceCase financeCase = claimCaseIfNeeded(
-            requireAccessibleCase(material.getFinanceCaseId(), PERM_EDIT), PERM_EDIT);
+        CarFinanceCase financeCase = claimCaseIfNeeded(requireAccessibleCase(material.getFinanceCaseId()));
         if (!Arrays.asList(DRAFT, MATERIAL_REVIEW, REJECTED).contains(financeCase.getStatus())) {
             throw new ServiceException("金融档案已进入审批或后续阶段，不能继续修改资料核验结果");
         }
@@ -546,8 +615,7 @@ public class CarFinanceServiceImpl implements ICarFinanceService {
     @Transactional(rollbackFor = Exception.class)
     public void supplementMaterial(FinanceMaterialSupplementDTO supplementDTO) {
         financeCaseMapper.lockById(supplementDTO.getFinanceCaseId());
-        CarFinanceCase financeCase = claimCaseIfNeeded(
-            requireAccessibleCase(supplementDTO.getFinanceCaseId(), PERM_EDIT), PERM_EDIT);
+        CarFinanceCase financeCase = claimCaseIfNeeded(requireAccessibleCase(supplementDTO.getFinanceCaseId()));
         if (!Arrays.asList(DRAFT, MATERIAL_REVIEW, REJECTED).contains(financeCase.getStatus())) {
             throw new ServiceException("金融档案已进入审批或后续阶段，不能补充资料");
         }
@@ -579,7 +647,104 @@ public class CarFinanceServiceImpl implements ICarFinanceService {
         appendRecord(financeCase.getId(), financeCase.getStatus(), financeCase.getStatus(), "补充资料：" + materialType);
     }
 
+    /**
+     * 自动建档只负责接收车主资料，历史版本没有在放款流转处补建还款台账。
+     * 这里把订单快照中的已有贷款字段回填到金融档案，并在方案完整时幂等生成期次。
+     */
+    private void ensureRepaymentPlan(CarFinanceCase financeCase, boolean required) {
+        hydrateRepaymentPlan(financeCase);
+        if (!hasCompleteRepaymentPlan(financeCase)) {
+            if (required) validateRepaymentPlan(financeCase);
+            return;
+        }
+
+        List<CarOrderRepaymentRecord> existing = listRepayments(financeCase.getOrderId());
+        if (isCompleteRepaymentSchedule(existing, financeCase.getTotalPeriods())) return;
+        if (existing.stream().anyMatch(item -> "paid".equals(item.getStatus()))) {
+            if (required) {
+                throw new ServiceException("还款台账已有已登记期次，不能自动重建；请先核对金融方案和历史台账");
+            }
+            return;
+        }
+        syncLoanPlan(financeCase);
+        // syncLoanPlan 会把订单快照初始化为 draft；历史 repaying 案件补偿后要恢复原有业务状态。
+        if (REPAYING.equals(financeCase.getStatus())) {
+            updateOrderRepaymentStatus(financeCase, REPAYING);
+        }
+    }
+
+    /** 只补齐空字段，不覆盖金融人员已经确认的方案。 */
+    private void hydrateRepaymentPlan(CarFinanceCase financeCase) {
+        CarOrderInfo info = requireOrderInfo(financeCase.getOrderId());
+        LambdaUpdateWrapper<CarFinanceCase> update = new LambdaUpdateWrapper<CarFinanceCase>()
+            .eq(CarFinanceCase::getId, financeCase.getId());
+        boolean changed = false;
+        if (financeCase.getApprovedAmountCents() == null && info.getLoanAmountCents() != null) {
+            financeCase.setApprovedAmountCents(info.getLoanAmountCents());
+            update.set(CarFinanceCase::getApprovedAmountCents, info.getLoanAmountCents());
+            changed = true;
+        }
+        if (financeCase.getTotalPeriods() == null && info.getLoanYears() != null && info.getLoanYears() > 0) {
+            int totalPeriods = info.getLoanYears() * 12;
+            financeCase.setTotalPeriods(totalPeriods);
+            update.set(CarFinanceCase::getTotalPeriods, totalPeriods);
+            changed = true;
+        }
+        if (financeCase.getMonthlyPaymentCents() == null && info.getMonthlyPaymentCents() != null) {
+            financeCase.setMonthlyPaymentCents(info.getMonthlyPaymentCents());
+            update.set(CarFinanceCase::getMonthlyPaymentCents, info.getMonthlyPaymentCents());
+            changed = true;
+        }
+        if (financeCase.getFirstRepaymentDate() == null && info.getNextPaymentDate() != null) {
+            financeCase.setFirstRepaymentDate(info.getNextPaymentDate());
+            update.set(CarFinanceCase::getFirstRepaymentDate, info.getNextPaymentDate());
+            changed = true;
+        }
+        if (changed && financeCaseMapper.update(null, update) != 1) {
+            throw new ServiceException("金融档案贷款方案已被其他操作修改，请刷新后重试");
+        }
+    }
+
+    private boolean hasCompleteRepaymentPlan(CarFinanceCase financeCase) {
+        return financeCase.getApprovedAmountCents() != null && financeCase.getApprovedAmountCents() > 0
+            && financeCase.getTotalPeriods() != null && financeCase.getTotalPeriods() > 0
+            && financeCase.getMonthlyPaymentCents() != null && financeCase.getMonthlyPaymentCents() > 0
+            && financeCase.getFirstRepaymentDate() != null;
+    }
+
+    private void validateRepaymentPlan(CarFinanceCase financeCase) {
+        if (financeCase.getApprovedAmountCents() == null || financeCase.getApprovedAmountCents() <= 0) {
+            throw new ServiceException("贷款方案缺少有效的审批金额，不能生成还款台账");
+        }
+        if (financeCase.getTotalPeriods() == null || financeCase.getTotalPeriods() <= 0
+            || financeCase.getTotalPeriods() > 120 || financeCase.getTotalPeriods() % 12 != 0) {
+            throw new ServiceException("贷款方案缺少有效的还款期数，期数必须为12的整数倍且不超过120期");
+        }
+        if (financeCase.getMonthlyPaymentCents() == null || financeCase.getMonthlyPaymentCents() <= 0) {
+            throw new ServiceException("贷款方案缺少有效的月供金额，不能生成还款台账");
+        }
+        if (financeCase.getFirstRepaymentDate() == null) {
+            throw new ServiceException("贷款方案缺少首期还款日，请先在金融档案中补充后再办理放款");
+        }
+    }
+
+    private boolean isCompleteRepaymentSchedule(List<CarOrderRepaymentRecord> records, Integer totalPeriods) {
+        if (totalPeriods == null || records == null || records.size() != totalPeriods) return false;
+        Set<Integer> periodNumbers = records.stream()
+            .filter(item -> item.getPeriodNo() != null && item.getDueDate() != null
+                && item.getDueAmountCents() != null && item.getDueAmountCents() > 0)
+            .map(CarOrderRepaymentRecord::getPeriodNo)
+            .collect(Collectors.toSet());
+        if (periodNumbers.size() != totalPeriods) return false;
+        for (int period = 1; period <= totalPeriods; period++) {
+            if (!periodNumbers.contains(period)) return false;
+        }
+        return true;
+    }
+
     private void syncLoanPlan(CarFinanceCase financeCase) {
+        hydrateRepaymentPlan(financeCase);
+        validateRepaymentPlan(financeCase);
         CarOrderInfo info = requireOrderInfo(financeCase.getOrderId());
         long monthly = financeCase.getMonthlyPaymentCents();
         // 仅维护贷款计划字段。车辆里程、质保、上牌节点等字段由其他业务域维护，不能做全对象回写。
@@ -681,6 +846,15 @@ public class CarFinanceServiceImpl implements ICarFinanceService {
             info = orderInfoMapper.selectById(order.getId());
             CarVariant variant = info == null || info.getVariantId() == null ? null : carVariantMapper.selectById(info.getVariantId());
             vo.setVariantName(variant == null ? null : variant.getName());
+            // 兼容车主端自动建档及历史档案：订单快照已有的贷款字段用于详情预填，真实档案字段仍优先。
+            if (info != null) {
+                if (vo.getApprovedAmountCents() == null) vo.setApprovedAmountCents(info.getLoanAmountCents());
+                if (vo.getMonthlyPaymentCents() == null) vo.setMonthlyPaymentCents(info.getMonthlyPaymentCents());
+                if (vo.getTotalPeriods() == null && info.getLoanYears() != null && info.getLoanYears() > 0) {
+                    vo.setTotalPeriods(info.getLoanYears() * 12);
+                }
+                if (vo.getFirstRepaymentDate() == null) vo.setFirstRepaymentDate(info.getNextPaymentDate());
+            }
         }
         // 车主端先建草稿时机构/产品允许为空。历史订单的贷款机构可能已经记录在
         // car_order_info.repayment_bank，产品名称则用贷款期数生成可识别的兼容名称，
@@ -789,16 +963,16 @@ public class CarFinanceServiceImpl implements ICarFinanceService {
     private CarFinanceCase requireCase(Long id) { CarFinanceCase result = financeCaseMapper.selectById(id); if (result == null) throw new ServiceException("金融档案不存在"); return result; }
 
     /** 金融档案读写均按后台部门任务范围校验，避免列表已过滤但详情接口仍可越权访问。 */
-    private CarFinanceCase requireAccessibleCase(Long id, String permission) {
-        return assertAccessibleCase(requireCase(id), permission);
+    private CarFinanceCase requireAccessibleCase(Long id) {
+        return assertAccessibleCase(requireCase(id));
     }
 
-    private CarFinanceCase assertAccessibleCase(CarFinanceCase result, String permission) {
-        List<Long> handlerIds = scopedHandlerIds(permission);
+    private CarFinanceCase assertAccessibleCase(CarFinanceCase result) {
+        List<Long> handlerIds = scopedHandlerIds();
         boolean accessible = handlerIds == null
             || (!handlerIds.isEmpty() && handlerIds.contains(result.getHandlerSysUserId()))
             || (result.getHandlerSysUserId() == null
-                && departmentTaskScopePolicy.canAccessCurrentHandler(null, permission));
+                && departmentTaskScopePolicy.canAccessCurrentHandler(null));
         if (!accessible) {
             throw new ServiceException("无权访问该金融档案");
         }
@@ -806,8 +980,8 @@ public class CarFinanceServiceImpl implements ICarFinanceService {
     }
 
     /** 车主端创建的未分配档案由首次实际处理它的 SELF 范围金融专员原子领取。 */
-    private CarFinanceCase claimCaseIfNeeded(CarFinanceCase financeCase, String permission) {
-        DepartmentTaskScopePolicy.Scope scope = DepartmentTaskScopePolicy.resolveCurrent(permission);
+    private CarFinanceCase claimCaseIfNeeded(CarFinanceCase financeCase) {
+        DepartmentTaskScopePolicy.Scope scope = DepartmentTaskScopePolicy.resolveCurrent();
         if (financeCase.getHandlerSysUserId() != null
             || scope.type() != DepartmentTaskScopePolicy.ScopeType.SELF) {
             return financeCase;
@@ -827,26 +1001,26 @@ public class CarFinanceServiceImpl implements ICarFinanceService {
         return financeCase;
     }
 
-    private void applyFinanceScope(LambdaQueryWrapper<CarFinanceCase> wrapper, String permission) {
-        DepartmentTaskScopePolicy.Scope scope = DepartmentTaskScopePolicy.resolveCurrent(permission);
+    private void applyFinanceScope(LambdaQueryWrapper<CarFinanceCase> wrapper) {
+        DepartmentTaskScopePolicy.Scope scope = DepartmentTaskScopePolicy.resolveCurrent();
         switch (scope.type()) {
             case ALL -> { return; }
             case NONE -> wrapper.apply("1 = 0");
             case SELF -> wrapper.and(query -> query.eq(CarFinanceCase::getHandlerSysUserId, scope.userId())
                 .or().isNull(CarFinanceCase::getHandlerSysUserId));
             case DEPARTMENT -> {
-                List<Long> handlerIds = scopedHandlerIds(permission);
+                List<Long> handlerIds = scopedHandlerIds();
                 if (handlerIds.isEmpty()) wrapper.apply("1 = 0");
                 else wrapper.in(CarFinanceCase::getHandlerSysUserId, handlerIds);
             }
         }
     }
 
-    private List<Long> scopedHandlerIds(String permission) {
-        return departmentTaskScopePolicy.resolveCurrentHandlerIds(permission);
+    private List<Long> scopedHandlerIds() {
+        return departmentTaskScopePolicy.resolveCurrentHandlerIds();
     }
-    private void applyLoanOrderScope(LambdaQueryWrapper<CarOrder> wrapper, String permission) {
-        DepartmentTaskScopePolicy.Scope scope = DepartmentTaskScopePolicy.resolveCurrent(permission);
+    private void applyLoanOrderScope(LambdaQueryWrapper<CarOrder> wrapper) {
+        DepartmentTaskScopePolicy.Scope scope = DepartmentTaskScopePolicy.resolveCurrent();
         switch (scope.type()) {
             case ALL -> {
                 return;
@@ -855,7 +1029,7 @@ public class CarFinanceServiceImpl implements ICarFinanceService {
             case SELF -> wrapper.and(query -> query.eq(CarOrder::getHandlerSysUserId, scope.userId())
                 .or().isNull(CarOrder::getHandlerSysUserId));
             case DEPARTMENT -> {
-                List<Long> userIds = departmentTaskScopePolicy.resolveCurrentHandlerIds(permission);
+                List<Long> userIds = departmentTaskScopePolicy.resolveCurrentHandlerIds();
                 if (userIds.isEmpty()) {
                     wrapper.apply("1 = 0");
                 } else {
@@ -866,15 +1040,15 @@ public class CarFinanceServiceImpl implements ICarFinanceService {
     }
 
     /** 详情和写入接口必须使用与候选订单相同的范围，不能只依赖前端下拉框过滤。 */
-    private boolean isAccessibleLoanOrder(CarOrder order, String permission) {
-        return departmentTaskScopePolicy.canAccessCurrentHandler(order.getHandlerSysUserId(), permission);
+    private boolean isAccessibleLoanOrder(CarOrder order) {
+        return departmentTaskScopePolicy.canAccessCurrentHandler(order.getHandlerSysUserId());
     }
 
-    private CarOrder requireLoanOrder(Long id, String permission) {
+    private CarOrder requireLoanOrder(Long id) {
         CarOrder order = orderMapper.selectById(id);
         if (order == null) throw new ServiceException("订单不存在");
         if (order.getPaymentType() != PaymentType.LOAN) throw new ServiceException("只有贷款订单可以建立金融档案");
-        if (!isAccessibleLoanOrder(order, permission)) throw new ServiceException("无权为该订单建立金融档案");
+        if (!isAccessibleLoanOrder(order)) throw new ServiceException("无权为该订单建立金融档案");
         return order;
     }
 
@@ -935,7 +1109,8 @@ public class CarFinanceServiceImpl implements ICarFinanceService {
      */
     private void assertRepaymentsSettled(CarFinanceCase financeCase) {
         List<CarOrderRepaymentRecord> records = listRepayments(financeCase.getOrderId());
-        if (records.size() != financeCase.getTotalPeriods()
+        if (financeCase.getTotalPeriods() == null
+            || records.size() != financeCase.getTotalPeriods()
             || records.stream().anyMatch(item -> !"paid".equals(item.getStatus()))
             || safeLong(infoRemainingPrincipal(financeCase.getOrderId(), financeCase)) != 0L) {
             throw new ServiceException("全部月供登记完成且剩余本金为0后才能结清贷款");
@@ -966,7 +1141,7 @@ public class CarFinanceServiceImpl implements ICarFinanceService {
 
     @Override
     public String getMaterialUploadFolder(Long orderId) {
-        CarOrder order = requireLoanOrder(orderId, PERM_ADD);
+        CarOrder order = requireLoanOrder(orderId);
         assertPurchaseWorkflowReady(order);
         orderDepartmentTaskService.ensurePurchaseTasks(orderId);
         return "finance/material/order-" + orderId;
@@ -974,7 +1149,7 @@ public class CarFinanceServiceImpl implements ICarFinanceService {
 
     @Override
     public String getPresignedMaterialUrl(Long financeCaseId, String objectKey) {
-        CarFinanceCase financeCase = requireAccessibleCase(financeCaseId, PERM_QUERY);
+        CarFinanceCase financeCase = requireAccessibleCase(financeCaseId);
         String normalized = trimToNull(objectKey);
         assertFinanceMaterialObjectKey(financeCase.getOrderId(), normalized);
         boolean registered = financeMaterialMapper.selectCount(new LambdaQueryWrapper<CarFinanceMaterial>()
@@ -992,7 +1167,7 @@ public class CarFinanceServiceImpl implements ICarFinanceService {
         if (material == null) {
             throw new ServiceException("金融资料不存在");
         }
-        CarFinanceCase financeCase = requireAccessibleCase(material.getFinanceCaseId(), PERM_QUERY);
+        CarFinanceCase financeCase = requireAccessibleCase(material.getFinanceCaseId());
         String objectKey = trimToNull(material.getObjectKey());
         assertFinanceMaterialObjectKey(financeCase.getOrderId(), objectKey);
         return objectStorageService.createPresignedDownloadUrl(

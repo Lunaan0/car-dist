@@ -20,10 +20,6 @@ public class FinanceRepaymentRegisterDTO {
     @NotNull(message = "实付金额不能为空")
     @Min(value = 1, message = "实付金额必须大于0")
     private Long actualPaidCents;
-    /** 以银行回单或对账数据为准，禁止从月供金额反推本金。 */
-    @NotNull(message = "本期后剩余本金不能为空")
-    @Min(value = 0, message = "本期后剩余本金不能小于0")
-    private Long remainingPrincipalCents;
     @PastOrPresent(message = "付款时间不能晚于当前时间")
     private LocalDateTime paidTime;
     @Size(max = 255, message = "备注不能超过255个字符")

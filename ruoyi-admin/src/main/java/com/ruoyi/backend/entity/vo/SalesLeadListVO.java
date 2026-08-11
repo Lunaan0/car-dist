@@ -33,4 +33,7 @@ public class SalesLeadListVO {
     private Date createTime;
     private LocalDateTime latestFollowedAt;
     private String latestFollowContent;
+    private String businessType;
+    private Integer orderCount;
+    private LocalDateTime latestOrderAt;
 }

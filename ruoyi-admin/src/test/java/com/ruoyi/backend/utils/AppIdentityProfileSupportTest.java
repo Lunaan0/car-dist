@@ -48,11 +48,15 @@ class AppIdentityProfileSupportTest {
     @Test
     void shouldMaskEmailAndReturnRegistrationTime() {
         DistUser user = new DistUser();
+        user.setId(10086L);
+        user.setIsStoreEmployee(true);
         user.setEmail("liuwenlong@example.com");
         user.setCreateTime(new Date(0));
 
         AppUserProfileVO profile = AppIdentityProfileSupport.buildProfile(user);
 
+        assertEquals(10086L, profile.getId());
+        assertTrue(profile.getStoreEmployee());
         assertEquals("l***@example.com", profile.getMaskedEmail());
         assertEquals("1970-01-01 08:00:00", profile.getRegisteredAt());
     }

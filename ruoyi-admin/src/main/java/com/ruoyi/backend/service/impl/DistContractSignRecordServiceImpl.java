@@ -22,6 +22,7 @@ import com.ruoyi.backend.config.TencentEssProperties;
 import com.ruoyi.backend.enums.ContractBizType;
 import com.ruoyi.backend.enums.ContractStatus;
 import com.ruoyi.backend.enums.ContractType;
+import com.ruoyi.backend.enums.DistUserRoleType;
 import com.ruoyi.backend.mapper.DistContractSignRecordMapper;
 import com.ruoyi.backend.mapper.DistContractParticipantMapper;
 import com.ruoyi.backend.mapper.CarOrderInfoMapper;
@@ -233,11 +234,13 @@ public class DistContractSignRecordServiceImpl extends ServiceImpl<DistContractS
     @Transactional(rollbackFor = Exception.class)
     public AppContractDetailVO prepareMarketingManagerContract(Long distUserId) {
         DistUser user = requireCurrentUser(distUserId);
+        assertMarketingManagerApplicantRole(user);
         DistUserRole role = distUserRoleService.getById(distUserId);
-        int completedOrders = role == null || role.getMgrOrderCount() == null ? 0 : role.getMgrOrderCount();
+        // 合同申请不能信任角色表缓存，必须按当前有效推荐订单实时校验。
+        int completedOrders = distReferralRecordService.countMarketingManagerQualifiedOrders(distUserId);
         int target = role == null || role.getMgrTargetCount() == null ? 3 : role.getMgrTargetCount();
         if (completedOrders < target) {
-            throw new ServiceException("完成三张有效购车订单后才能申请营销主管");
+            throw new ServiceException("推荐三位不同车主支付购车定金后才能申请营销主管");
         }
         if (user.getStoreId() == null) {
             throw new ServiceException("申请营销主管前必须先绑定所属门店");
@@ -245,6 +248,15 @@ public class DistContractSignRecordServiceImpl extends ServiceImpl<DistContractS
         DistStore store = distStoreService.getById(user.getStoreId());
         if (store == null || !"0".equals(store.getStatus())) {
             throw new ServiceException("所属门店不存在或已停用");
+        }
+        if (role == null) {
+            // 兼容历史推荐记录已达标但角色缓存从未创建的用户，保证申请时间和后续签约状态有落点。
+            role = new DistUserRole();
+            role.setUserId(distUserId);
+            role.setMgrOrderCount(completedOrders);
+            role.setMgrTargetCount(target);
+            role.setMgrStatus("qualified");
+            distUserRoleService.save(role);
         }
         DistContractSignRecord existing = findActiveContract(
                 ContractType.MARKETING_MANAGER, distUserId);
@@ -259,7 +271,7 @@ public class DistContractSignRecordServiceImpl extends ServiceImpl<DistContractS
                 "userId", distUserId, "storeId", store.getId(), "storeName", store.getStoreName(),
                 "qualifiedOrderCount", completedOrders, "targetOrderCount", target)));
         if (!save(record)) throw new ServiceException("生成营销主管劳务合同失败");
-        if (role != null && !"effective".equals(role.getMgrStatus())) {
+        if (!"effective".equals(role.getMgrStatus())) {
             role.setMgrStatus("pending_contract");
             role.setMgrApplyTime(LocalDateTime.now());
             distUserRoleService.updateById(role);
@@ -568,7 +580,7 @@ public class DistContractSignRecordServiceImpl extends ServiceImpl<DistContractS
         if (record.getContractStatus() == ContractStatus.CANCELLED) return;
         if (record.getContractType() == ContractType.MARKETING_MANAGER
                 && !hasCurrentMarketingManagerQualification(record)) {
-            // 签约供应商的流程可能已经完成，但三单资格在此期间被退款补偿掉了。
+            // 签约供应商的流程可能已经完成，但三位不同车主资格在此期间因退款失效了。
             // 仅取消本地待签记录，保留供应商回调审计；不能将其落成正式员工关系。
             cancelPendingMarketingManagerContract(record.getUserId());
             return;
@@ -1411,13 +1423,13 @@ public class DistContractSignRecordServiceImpl extends ServiceImpl<DistContractS
         storeEmploymentService.activateManager(distUserService.getById(userId), record);
     }
 
-    /** 在生成签约链接、供应商回调和业务生效三个入口都重验三单资格。 */
+    /** 在生成签约链接、供应商回调和业务生效三个入口都重验三位不同车主资格。 */
     private void assertMarketingManagerStillQualified(DistContractSignRecord record) {
         if (record == null || record.getContractType() != ContractType.MARKETING_MANAGER) {
             return;
         }
         if (!hasCurrentMarketingManagerQualification(record)) {
-            throw new ServiceException("营销主管资格已失效，请完成三张有效购车订单后重新申请");
+            throw new ServiceException("营销主管资格已失效，请推荐三位不同车主支付购车定金后重新申请");
         }
     }
 
@@ -1425,13 +1437,28 @@ public class DistContractSignRecordServiceImpl extends ServiceImpl<DistContractS
         if (record == null || record.getContractType() != ContractType.MARKETING_MANAGER) {
             return true;
         }
+        DistUser user = distUserService.getById(record.getUserId());
+        if (!isMarketingManagerApplicantRole(user)) {
+            return false;
+        }
         DistUserRole role = distUserRoleService.getById(record.getUserId());
-        int orderCount = role == null || role.getMgrOrderCount() == null ? 0 : role.getMgrOrderCount();
+        int orderCount = distReferralRecordService.countMarketingManagerQualifiedOrders(record.getUserId());
         int target = role == null || role.getMgrTargetCount() == null ? 3 : role.getMgrTargetCount();
         boolean alreadyEffective = role != null && Boolean.TRUE.equals(role.getIsMarketingMgr())
                 && MANAGER_STATUS_EFFECTIVE.equals(role.getMgrStatus())
                 && Boolean.TRUE.equals(role.getContractSigned());
         return alreadyEffective || orderCount >= target;
+    }
+
+    private void assertMarketingManagerApplicantRole(DistUser user) {
+        if (!isMarketingManagerApplicantRole(user)) {
+            throw new ServiceException("只有车主或业务员可以申请营销主管");
+        }
+    }
+
+    private boolean isMarketingManagerApplicantRole(DistUser user) {
+        return user != null && (user.getRoleType() == DistUserRoleType.OWNER
+            || user.getRoleType() == DistUserRoleType.SALESMAN);
     }
 
     /**

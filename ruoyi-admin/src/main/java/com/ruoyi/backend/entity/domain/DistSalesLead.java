@@ -26,6 +26,8 @@ public class DistSalesLead extends BaseEntity {
     @TableId(value = "id", type = IdType.AUTO)
     private Long id;
     private Long storeId;
+    /** 线索所属业务类型，当前新车业务使用 new_car。 */
+    private String businessType;
     private Long customerUserId;
     private String customerName;
     private String customerPhone;
@@ -37,6 +39,7 @@ public class DistSalesLead extends BaseEntity {
     private Long assignedSalesmanId;
     private LocalDateTime assignedAt;
     private LocalDateTime latestFollowedAt;
-    private Long convertedOrderId;
+    /** 最近一次关联订单时间，用于合并线索后的列表排序。 */
+    private LocalDateTime latestOrderAt;
     private String invalidReason;
 }

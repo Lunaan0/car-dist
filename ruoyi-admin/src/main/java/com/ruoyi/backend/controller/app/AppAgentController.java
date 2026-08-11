@@ -1,8 +1,11 @@
 package com.ruoyi.backend.controller.app;
 
 import com.ruoyi.backend.entity.dto.AgentReminderCreateDTO;
+import com.ruoyi.backend.entity.vo.AgentPerformanceExportVO;
 import com.ruoyi.backend.service.AppAgentService;
 import com.ruoyi.common.core.domain.AjaxResult;
+import com.ruoyi.common.utils.poi.ExcelUtil;
+import jakarta.servlet.http.HttpServletResponse;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.format.annotation.DateTimeFormat;
@@ -15,6 +18,9 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.time.LocalDate;
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
+import java.util.List;
 
 import static com.ruoyi.backend.utils.AppSecurityUtils.getRequiredDistUserId;
 
@@ -52,8 +58,26 @@ public class AppAgentController {
     @GetMapping("/income/ledgers") public AjaxResult incomeLedgers(@RequestParam(required = false) String status, @RequestParam(required = false) String type, @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate startDate, @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate endDate, @RequestParam(defaultValue = "1") Integer current, @RequestParam(defaultValue = "10") Integer size) { return AjaxResult.success(agentService.incomeLedgers(getRequiredDistUserId(), status, type, startDate, endDate, current, size)); }
     @GetMapping("/income/export") public AjaxResult incomeExport(@RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate startDate, @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate endDate) { return AjaxResult.success(agentService.incomeLedgers(getRequiredDistUserId(), null, null, startDate, endDate, 1, 10000).getRecords()); }
 
-    @GetMapping("/performance") public AjaxResult performance(@RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate startDate, @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate endDate) { return AjaxResult.success(agentService.performance(getRequiredDistUserId(), startDate, endDate)); }
-    @GetMapping("/performance/export") public AjaxResult performanceExport(@RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate startDate, @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate endDate) { return AjaxResult.success(agentService.performance(getRequiredDistUserId(), startDate, endDate)); }
+    @GetMapping("/performance")
+    public AjaxResult performance(@RequestParam(required = false) String period,
+                                  @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate startDate,
+                                  @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate endDate) {
+        return AjaxResult.success(agentService.performance(getRequiredDistUserId(), period, startDate, endDate));
+    }
+
+    @GetMapping("/performance/export")
+    public void performanceExport(HttpServletResponse response,
+                                  @RequestParam(required = false) String period,
+                                  @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate startDate,
+                                  @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate endDate) {
+        List<AgentPerformanceExportVO> rows = agentService.performanceExportRows(
+            getRequiredDistUserId(), period, startDate, endDate);
+        String fileName = URLEncoder.encode("代理员业绩报表", StandardCharsets.UTF_8).replace("+", "%20");
+        response.setContentType("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
+        response.setCharacterEncoding("utf-8");
+        response.setHeader("Content-Disposition", "attachment; filename=" + fileName + ".xlsx");
+        new ExcelUtil<>(AgentPerformanceExportVO.class).exportExcel(response, rows, "个人业绩");
+    }
 
     @GetMapping("/promotion") public AjaxResult promotion() { return AjaxResult.success(agentService.promotion(getRequiredDistUserId())); }
     @GetMapping("/promotion/records") public AjaxResult promotionRecords(@RequestParam(defaultValue = "1") Integer current, @RequestParam(defaultValue = "10") Integer size) { return AjaxResult.success(agentService.promotionRecords(getRequiredDistUserId(), current, size)); }

@@ -72,7 +72,7 @@ public class AppContractController {
             getRequiredDistUserId(), orderId));
     }
 
-    @Operation(summary = "三单达标后生成营销主管劳务合同")
+    @Operation(summary = "推荐三位不同车主达标后生成营销主管劳务合同")
     @PostMapping("/marketing-manager/prepare")
     public AjaxResult prepareMarketingManagerContract() {
         return AjaxResult.success(distContractSignRecordService.prepareMarketingManagerContract(

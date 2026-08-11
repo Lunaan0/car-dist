@@ -16,6 +16,7 @@ import com.ruoyi.backend.entity.vo.AppReferralIncomeVO;
 import com.ruoyi.backend.entity.vo.AppReferralManagerVO;
 import com.ruoyi.backend.entity.vo.AppManagerTeamOrderVO;
 import com.ruoyi.backend.entity.vo.OwnerReferralRewardRuleVO;
+import com.ruoyi.backend.enums.DistUserRoleType;
 import com.ruoyi.backend.mapper.DistReferralRewardMapper;
 import com.ruoyi.backend.mapper.DistReferralTeamTreeMapper;
 import com.ruoyi.backend.mapper.DistOrderMapper;
@@ -167,6 +168,7 @@ public class DistReferralRewardServiceImpl extends ServiceImpl<DistReferralRewar
         if (currentUser == null) {
             return null;
         }
+        assertMarketingManagerApplicantRole(currentUser);
 
         DistUserRole currentRole = distUserRoleService.getById(distUserId);
         DistReferralReward reward = getById(distUserId);
@@ -174,9 +176,11 @@ public class DistReferralRewardServiceImpl extends ServiceImpl<DistReferralRewar
 
         // 经理页的达标、签约和生效状态分散在角色记录里，这里先统一折算成页面所需布尔量。
         long managerBonusCents = valueOrDefault(reward != null ? reward.getManagerBonusCents() : null, DEFAULT_MANAGER_BONUS_CENTS);
-        int mgrOrderCount = currentRole != null && currentRole.getMgrOrderCount() != null ? currentRole.getMgrOrderCount() : 0;
+        // 页面每次打开都按真实订单重算，避免历史事件漏消费时角色表缓存长期停留在 0 单。
+        int mgrOrderCount = distReferralRecordService.countMarketingManagerQualifiedOrders(distUserId);
         int mgrTargetCount = currentRole != null && currentRole.getMgrTargetCount() != null
             ? currentRole.getMgrTargetCount() : DEFAULT_MANAGER_TARGET_COUNT;
+        currentRole = syncManagerQualificationCache(distUserId, currentRole, mgrOrderCount, mgrTargetCount);
         boolean contractSigned = currentRole != null && Boolean.TRUE.equals(currentRole.getContractSigned());
         String mgrStatus = currentRole != null && isNotBlank(currentRole.getMgrStatus()) ? currentRole.getMgrStatus() : "not_started";
         boolean effective = isEffectiveManager(currentRole);
@@ -232,6 +236,48 @@ public class DistReferralRewardServiceImpl extends ServiceImpl<DistReferralRewar
             .step2Signed(contractSigned)
             .step3Effective(effectiveEmployment)
             .build();
+    }
+
+    /** 查询页顺带修复资格缓存，使“我的”页和后续合同流程看到同一进度。 */
+    private DistUserRole syncManagerQualificationCache(Long userId, DistUserRole role,
+                                                       int orderCount, int targetCount) {
+        if (role == null) {
+            role = new DistUserRole();
+            role.setUserId(userId);
+            role.setMgrOrderCount(orderCount);
+            role.setMgrTargetCount(targetCount);
+            role.setMgrStatus(orderCount >= targetCount ? "qualified" : "not_started");
+            distUserRoleService.save(role);
+            return role;
+        }
+        boolean countChanged = role.getMgrOrderCount() == null || role.getMgrOrderCount() != orderCount;
+        boolean effective = isEffectiveManager(role);
+        String currentStatus = role.getMgrStatus();
+        String expectedStatus = currentStatus;
+        if (orderCount < targetCount) {
+            expectedStatus = "not_started";
+        } else if (currentStatus == null || currentStatus.isBlank()
+                || "not_started".equals(currentStatus)) {
+            expectedStatus = "qualified";
+        }
+        boolean statusChanged = !effective && !expectedStatus.equals(role.getMgrStatus());
+        if (countChanged || statusChanged) {
+            role.setMgrOrderCount(orderCount);
+            if (!effective) {
+                role.setMgrStatus(expectedStatus);
+            }
+            distUserRoleService.updateManagerQualificationCache(
+                userId, orderCount, targetCount, effective ? null : expectedStatus);
+            role = distUserRoleService.getById(userId);
+        }
+        return role;
+    }
+
+    private void assertMarketingManagerApplicantRole(DistUser user) {
+        if (user.getRoleType() != DistUserRoleType.OWNER
+                && user.getRoleType() != DistUserRoleType.SALESMAN) {
+            throw new ServiceException("只有车主或业务员可以申请营销主管");
+        }
     }
 
     private AppReferralManagerVO.PrimaryActionVO buildPrimaryAction(

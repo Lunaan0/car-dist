@@ -30,8 +30,11 @@ public interface SalesmanPromotionLedgerMapper {
                                                        @Param("offset") long offset,
                                                        @Param("pageSize") long pageSize);
 
-    SalesmanPromotionLedgerVO.Record selectRecord(@Param("salesmanId") Long salesmanId,
-                                                   @Param("leadId") Long leadId);
+    SalesmanPromotionLedgerVO.Record selectRecordByOrderId(@Param("salesmanId") Long salesmanId,
+                                                            @Param("orderId") Long orderId);
+
+    SalesmanPromotionLedgerVO.Record selectLatestRecordByLeadId(@Param("salesmanId") Long salesmanId,
+                                                                  @Param("leadId") Long leadId);
 
     List<SalesmanPromotionLedgerVO.FollowLog> selectFollowLogs(@Param("salesmanId") Long salesmanId,
                                                                  @Param("leadId") Long leadId);

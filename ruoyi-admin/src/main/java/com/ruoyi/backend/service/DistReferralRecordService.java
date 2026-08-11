@@ -21,6 +21,20 @@ public class DistReferralRecordService extends ServiceImpl<DistReferralRecordMap
     private static final String STAGE_COMPLETED = "completed";
 
     /**
+     * 返回营销主管申请使用的实时有效订单数。
+     *
+     * <p>该统计同时适用于车主和业务员推荐人；角色只决定推广资格如何取得，不改变
+     * “三位不同车主绑定推荐人并支付购车定金”的计算口径。</p>
+     */
+    public int countMarketingManagerQualifiedOrders(Long promoterUserId) {
+        if (promoterUserId == null) {
+            return 0;
+        }
+        long count = baseMapper.countMarketingManagerQualifiedOrders(promoterUserId);
+        return count > Integer.MAX_VALUE ? Integer.MAX_VALUE : (int) count;
+    }
+
+    /**
      * 统计推荐人的指定业务阶段记录数。
      *
      * <p>业务阶段不是数据库 {@code status} 字段的简单等值判断：门店以是否签约为完成条件，

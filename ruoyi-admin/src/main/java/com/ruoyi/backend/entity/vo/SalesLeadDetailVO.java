@@ -19,4 +19,5 @@ public class SalesLeadDetailVO {
     private DistSalesLead lead;
     private List<DistSalesLeadPlan> plans;
     private List<DistSalesLeadFollowLog> followLogs;
+    private List<SalesLeadOrderVO> orders;
 }

@@ -9,6 +9,8 @@ import com.ruoyi.backend.entity.domain.BusinessOutbox;
 import com.ruoyi.backend.entity.domain.CarInsurancePolicy;
 import com.ruoyi.backend.entity.domain.CarOrder;
 import com.ruoyi.backend.entity.domain.OrderDepartmentTask;
+import com.ruoyi.backend.enums.CarOrderCurrentStep;
+import com.ruoyi.backend.enums.CarOrderStatus;
 import com.ruoyi.backend.enums.PaymentType;
 import com.ruoyi.backend.mapper.CarInsurancePolicyMapper;
 import com.ruoyi.backend.mapper.DistOrderMapper;
@@ -37,25 +39,52 @@ public class OrderDepartmentTaskService extends ServiceImpl<OrderDepartmentTaskM
     private final DistOrderMapper orderMapper;
     private final CarInsurancePolicyMapper insurancePolicyMapper;
     private final IOrderService orderService;
+    private final CarOrderFlowLogService orderFlowLogService;
 
     @Transactional(rollbackFor = Exception.class)
     public void onBusinessEvent(BusinessOutbox event) {
         String type = event.getEventType();
+        if ("CAR_ORDER_CREATED".equals(type)) {
+            recordFlow(event, event.getAggregateId(), CarOrderCurrentStep.ONLINE_ORDER,
+                CarOrderStatus.COMPLETED, "客户已提交购车订单", event.getCreateTime());
+            return;
+        }
+        if ("CAR_ORDER_CANCELLED".equals(type)) {
+            JsonNode payload = readPayload(event);
+            orderFlowLogService.recordOrderCancellation(event.getAggregateId(), event.getCreateTime(),
+                payload.path("reason").asText("购车订单已取消"));
+            return;
+        }
         if ("CONTRACT_SIGNED".equals(type)) {
             JsonNode payload = readPayload(event);
             if ("car_purchase".equals(payload.path("contractType").asText())) {
                 long orderId = payload.path("bizId").asLong();
                 createPurchaseTasks(orderId);
+                recordFlow(event, orderId, CarOrderCurrentStep.DATA_AUDIT,
+                    CarOrderStatus.COMPLETED, "购车资料及综合合同已确认", payloadTime(payload, "signedAt", event.getCreateTime()));
+                CarOrder order = orderMapper.selectById(orderId);
+                if (order != null && PaymentType.FULL.equals(order.getPaymentType())) {
+                    // 全款订单没有金融建档和银行放款环节，明确标记跳过，时间线才能继续推进到保险节点。
+                    recordFlow(event, orderId, CarOrderCurrentStep.FINANCE_HANDLE,
+                        CarOrderStatus.SKIPPED, "全款订单无需办理金融方案", event.getCreateTime());
+                    recordFlow(event, orderId, CarOrderCurrentStep.LOAN_APPROVAL,
+                        CarOrderStatus.SKIPPED, "全款订单无需等待银行放款", event.getCreateTime());
+                }
             }
             return;
         }
         if ("VEHICLE_ALLOCATED".equals(type)) {
             complete(event.getAggregateId(), "vehicle", "allocate_vehicle");
+            recordFlow(event, event.getAggregateId(), CarOrderCurrentStep.CAR_PREP,
+                CarOrderStatus.COMPLETED, "实车已分配并完成交付整备", event.getCreateTime());
             maybeUnblockDelivery(event.getAggregateId());
             return;
         }
         if ("CAR_FINAL_PAYMENT_PAID".equals(type)) {
             complete(event.getAggregateId(), "payment", "final_payment");
+            JsonNode payload = readPayload(event);
+            recordFlow(event, event.getAggregateId(), CarOrderCurrentStep.FINAL_PAYMENT,
+                CarOrderStatus.COMPLETED, "尾款或首付差额已支付", payloadTime(payload, "paidTime", event.getCreateTime()));
             maybeUnblockDelivery(event.getAggregateId());
             return;
         }
@@ -65,11 +94,35 @@ public class OrderDepartmentTaskService extends ServiceImpl<OrderDepartmentTaskM
         }
         if ("LOAN_MATERIALS_SUBMITTED".equals(type)) {
             markProcessing(event.getAggregateId(), "finance", "review_loan_materials");
+            recordFlow(event, event.getAggregateId(), CarOrderCurrentStep.FINANCE_HANDLE,
+                CarOrderStatus.PROCESSING, "贷款资料已提交金融部门审核", event.getCreateTime());
+            return;
+        }
+        if ("LOAN_FINANCE_APPROVED".equals(type)) {
+            JsonNode payload = readPayload(event);
+            recordFlow(event, event.getAggregateId(), CarOrderCurrentStep.FINANCE_HANDLE,
+                CarOrderStatus.COMPLETED, "金融方案已审批通过", payloadTime(payload, "approvedTime", event.getCreateTime()));
+            recordFlow(event, event.getAggregateId(), CarOrderCurrentStep.LOAN_APPROVAL,
+                CarOrderStatus.PROCESSING, "等待银行完成放款", event.getCreateTime());
+            return;
+        }
+        if ("LOAN_FINANCE_REJECTED".equals(type)) {
+            JsonNode payload = readPayload(event);
+            String reason = payload.path("reason").asText("").trim();
+            recordFlow(event, event.getAggregateId(), CarOrderCurrentStep.FINANCE_HANDLE,
+                CarOrderStatus.CANCELED, reason.isEmpty() ? "金融方案审批未通过" : "金融方案审批未通过：" + reason,
+                payloadTime(payload, "rejectedTime", event.getCreateTime()));
             return;
         }
         if ("LOAN_FINANCE_FUNDED".equals(type)) {
             complete(event.getAggregateId(), "finance", "review_loan_materials");
             complete(event.getAggregateId(), "finance_payment", "confirm_bank_funding");
+            JsonNode payload = readPayload(event);
+            // 兼容审批事件尚未被消费的情况：放款成立时，金融办理本身必然已经完成。
+            recordFlow(event, event.getAggregateId(), CarOrderCurrentStep.FINANCE_HANDLE,
+                CarOrderStatus.COMPLETED, "金融方案已审批通过", event.getCreateTime());
+            recordFlow(event, event.getAggregateId(), CarOrderCurrentStep.LOAN_APPROVAL,
+                CarOrderStatus.COMPLETED, "银行贷款已放款", payloadTime(payload, "fundedTime", event.getCreateTime()));
             maybeUnblockDelivery(event.getAggregateId());
             return;
         }
@@ -77,17 +130,53 @@ public class OrderDepartmentTaskService extends ServiceImpl<OrderDepartmentTaskM
             CarInsurancePolicy policy = insurancePolicyMapper.selectById(event.getAggregateId());
             if (policy != null) {
                 complete(policy.getOrderId(), "insurance", "issue_policy");
+                recordFlow(event, policy.getOrderId(), CarOrderCurrentStep.INSURANCE_ENTRY,
+                    CarOrderStatus.COMPLETED, "车辆保单已录入并生效", event.getCreateTime());
                 maybeUnblockDelivery(policy.getOrderId());
             }
             return;
         }
+        if ("LICENSE_PROCESSING".equals(type)) {
+            recordFlow(event, event.getAggregateId(), CarOrderCurrentStep.LICENSE_AUDIT,
+                CarOrderStatus.PROCESSING, "上牌工单已创建，等待资料审核", event.getCreateTime());
+            return;
+        }
         if ("LICENSE_COMPLETED".equals(type)) {
             complete(event.getAggregateId(), "license", "register_vehicle");
+            JsonNode payload = readPayload(event);
+            recordFlow(event, event.getAggregateId(), CarOrderCurrentStep.LICENSE_AUDIT,
+                CarOrderStatus.COMPLETED, "上牌办理完成", payloadTime(payload, "completedTime", event.getCreateTime()));
             maybeUnblockDelivery(event.getAggregateId());
             return;
         }
         if ("VEHICLE_DELIVERED".equals(type)) {
             complete(event.getAggregateId(), "delivery", "owner_handover");
+            JsonNode payload = readPayload(event);
+            LocalDateTime deliveredTime = payloadTime(payload, "deliveredTime", event.getCreateTime());
+            // 当前系统没有独立验车确认接口；确认交付是验车通过后的最终闸门，因此同一事实完成验车和提车归档。
+            recordFlow(event, event.getAggregateId(), CarOrderCurrentStep.CAR_INSPECTION,
+                CarOrderStatus.COMPLETED, "车辆已到店验收", deliveredTime);
+            recordFlow(event, event.getAggregateId(), CarOrderCurrentStep.CAR_DELIVERED,
+                CarOrderStatus.COMPLETED, "车辆已交付并归档", deliveredTime);
+        }
+    }
+
+    private void recordFlow(BusinessOutbox event, Long orderId, CarOrderCurrentStep step,
+                            CarOrderStatus status, String remark, LocalDateTime occurredTime) {
+        orderFlowLogService.recordStep(orderId, step, status, occurredTime,
+            null, "event-orchestrator", remark);
+    }
+
+    /** 外部事件时间格式异常时回退到 Outbox 创建时间，避免流程编排因展示时间解析失败而整体重试。 */
+    private LocalDateTime payloadTime(JsonNode payload, String fieldName, LocalDateTime fallback) {
+        String value = payload.path(fieldName).asText(null);
+        if (value == null || value.isBlank()) {
+            return fallback;
+        }
+        try {
+            return LocalDateTime.parse(value);
+        } catch (RuntimeException ignored) {
+            return fallback;
         }
     }
 
