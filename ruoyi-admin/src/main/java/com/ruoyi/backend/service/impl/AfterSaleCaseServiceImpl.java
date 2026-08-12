@@ -30,6 +30,7 @@ import com.ruoyi.backend.service.IAfterSaleCaseService;
 import com.ruoyi.backend.service.DepartmentTaskScopePolicy;
 import com.ruoyi.backend.service.IDistMaintenanceOrderService;
 import com.ruoyi.backend.service.IDistRescueOrderService;
+import com.ruoyi.backend.service.SalesmanBusinessNotificationService;
 import com.ruoyi.common.exception.ServiceException;
 import com.ruoyi.common.utils.PageUtils;
 import com.ruoyi.common.utils.SecurityUtils;
@@ -70,6 +71,7 @@ public class AfterSaleCaseServiceImpl implements IAfterSaleCaseService {
     private final CarOrderInfoMapper orderInfoMapper;
     private final DistUserMapper userMapper;
     private final DepartmentTaskScopePolicy departmentTaskScopePolicy;
+    private final SalesmanBusinessNotificationService salesmanBusinessNotificationService;
 
     @Override
     public IPage<AfterSaleCaseVO> listCases(AfterSaleCaseQueryDTO queryDTO) {
@@ -113,6 +115,10 @@ public class AfterSaleCaseServiceImpl implements IAfterSaleCaseService {
         caseEntity.setCreateBy(SecurityUtils.getUsername());
         caseMapper.insert(caseEntity);
         appendEvent(caseEntity.getId(), "create", null, PENDING, "创建售后案件：" + caseEntity.getContent());
+        // 售后案件没有直接记录业务员，只有关联购车订单时才能按下单归属准确通知业务员。
+        CarOrder order = caseEntity.getCarOrderId() == null ? null : orderMapper.selectById(caseEntity.getCarOrderId());
+        salesmanBusinessNotificationService.notifyAfterSaleCreated(caseEntity, order,
+            order == null ? null : userMapper.selectById(order.getCustomerUserId()));
         return caseEntity.getId();
     }
 

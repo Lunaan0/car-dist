@@ -8,6 +8,7 @@ import com.ruoyi.backend.entity.domain.DistReferralRecord;
 import com.ruoyi.backend.entity.domain.DistUser;
 import com.ruoyi.backend.entity.domain.CarOrder;
 import com.ruoyi.backend.entity.vo.AppPromotionOverviewVO;
+import com.ruoyi.backend.config.PromotionProperties;
 import com.ruoyi.backend.enums.DistUserRoleType;
 import com.ruoyi.backend.mapper.DistPromotionEventMapper;
 import com.ruoyi.backend.mapper.DistPromotionLinkMapper;
@@ -34,6 +35,8 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 import java.util.stream.Collectors;
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
 
 /**
  * 推广码渠道统计实现。推荐关系仍由 dist_user.referrer_id 与既有推介记录维护，渠道入口只补充来源维度，
@@ -58,6 +61,7 @@ public class AppPromotionService {
     private final IDistUserService distUserService;
     private final RedisCache redisCache;
     private final OwnerSalesmanAttributionService ownerSalesmanAttributionService;
+    private final PromotionProperties promotionProperties;
 
     @Autowired
     private DistributorEligibilityService distributorEligibilityService;
@@ -70,7 +74,8 @@ public class AppPromotionService {
                                DistOrderMapper distOrderMapper,
                                IDistUserService distUserService,
                                RedisCache redisCache,
-                               OwnerSalesmanAttributionService ownerSalesmanAttributionService) {
+                               OwnerSalesmanAttributionService ownerSalesmanAttributionService,
+                               PromotionProperties promotionProperties) {
         this.promotionLinkMapper = promotionLinkMapper;
         this.promotionEventMapper = promotionEventMapper;
         this.referralRecordMapper = referralRecordMapper;
@@ -79,6 +84,7 @@ public class AppPromotionService {
         this.distUserService = distUserService;
         this.redisCache = redisCache;
         this.ownerSalesmanAttributionService = ownerSalesmanAttributionService;
+        this.promotionProperties = promotionProperties;
     }
 
     /** 兼容旧调用方；未升级的扩展模块不会写归属，但不影响其原有推广绑定。 */
@@ -88,9 +94,22 @@ public class AppPromotionService {
                                DistUserMapper distUserMapper,
                                DistOrderMapper distOrderMapper,
                                IDistUserService distUserService,
+                               RedisCache redisCache,
+                               OwnerSalesmanAttributionService ownerSalesmanAttributionService) {
+        this(promotionLinkMapper, promotionEventMapper, referralRecordMapper, distUserMapper,
+            distOrderMapper, distUserService, redisCache, ownerSalesmanAttributionService,
+            new PromotionProperties());
+    }
+
+    public AppPromotionService(DistPromotionLinkMapper promotionLinkMapper,
+                               DistPromotionEventMapper promotionEventMapper,
+                               DistReferralRecordMapper referralRecordMapper,
+                               DistUserMapper distUserMapper,
+                               DistOrderMapper distOrderMapper,
+                               IDistUserService distUserService,
                                RedisCache redisCache) {
         this(promotionLinkMapper, promotionEventMapper, referralRecordMapper, distUserMapper,
-            distOrderMapper, distUserService, redisCache, null);
+            distOrderMapper, distUserService, redisCache, null, new PromotionProperties());
     }
 
     /**
@@ -118,7 +137,7 @@ public class AppPromotionService {
             distUserService.bindPromoter(distUserId, resolvedPromotionCode);
             DistUser boundOwner = distUserService.getById(distUserId);
             if (ownerSalesmanAttributionService != null && boundOwner != null && boundOwner.getReferrerId() != null) {
-                ownerSalesmanAttributionService.bindPermanentReferral(distUserId, boundOwner.getReferrerId());
+                ownerSalesmanAttributionService.bindFromPromoter(distUserId, boundOwner.getReferrerId());
             }
             // 只有推广关系校验通过后才记录转化，失败请求不会制造虚假渠道数据。
             recordBind(linkToken, distUserId);
@@ -164,6 +183,14 @@ public class AppPromotionService {
         List<DistReferralRecord> referralRecords = referralRecordMapper.selectList(
             new LambdaQueryWrapper<DistReferralRecord>().eq(DistReferralRecord::getReferrerId, promoterId)
         );
+        // 历史推荐关系可能没有对应的 bind 事件；统计客户和订单时必须以已落库的推荐关系为准，
+        // 否则页面虽然成功调用 overview，也会因为事件表为空而长期显示 0。
+        Set<Long> referralUserIds = referralRecords.stream()
+            .flatMap(record -> java.util.stream.Stream.of(record.getBindUserId(), record.getRefereeUserId()))
+            .filter(java.util.Objects::nonNull)
+            .collect(Collectors.toSet());
+        allBoundUserIds.addAll(referralUserIds);
+        boundCustomerCount = allBoundUserIds.size();
         // 预计佣金与成交数共用同一周期口径：只统计周期内下单、付款或交车的未取消推荐记录，
         // 避免“今日/近7日/近30日”页面混入历史累计佣金。
         List<DistReferralRecord> periodReferralRecords = referralRecords.stream()
@@ -203,10 +230,17 @@ public class AppPromotionService {
             .promotionCode(promoter.getPromotionCode())
             .links(links.stream().map(link -> AppPromotionOverviewVO.PromotionLinkVO.builder()
                 .id(link.getId()).channel(link.getChannel()).linkToken(link.getLinkToken())
-                .promotionCode(link.getPromotionCode()).build()).collect(Collectors.toList()))
+                .promotionCode(link.getPromotionCode()).shareUrl(buildShareUrl(link)).build()).collect(Collectors.toList()))
             .promotionVisits(visits).completedOrders(completedOrders)
             .boundCustomerCount(boundCustomerCount)
             .expectedCommissionCents(expectedCommissionCents).channels(channelStats).build();
+    }
+
+    private String buildShareUrl(DistPromotionLink link) {
+        String base = promotionProperties == null ? "https://aiku.car.com" : promotionProperties.normalizedH5BaseUrl();
+        return base + "/h5/promote?promotionCode="
+            + URLEncoder.encode(link.getPromotionCode(), StandardCharsets.UTF_8)
+            + "&token=" + URLEncoder.encode(link.getLinkToken(), StandardCharsets.UTF_8);
     }
 
     public void recordVisit(String linkToken, Long visitorUserId) {
@@ -331,8 +365,11 @@ public class AppPromotionService {
             .select(CarOrder::getCustomerUserId)
             .eq(CarOrder::getReferrerUserId, promoterId)
             .in(CarOrder::getCustomerUserId, customerUserIds)
-            .isNotNull(CarOrder::getDeliveredTime)
-            .ge(CarOrder::getDeliveredTime, startTime));
+            .ne(CarOrder::getOrderStatus, com.ruoyi.backend.enums.CarOrderStatus.CANCELED)
+            .and(wrapper -> wrapper
+                .ge(CarOrder::getOrderPaidTime, startTime)
+                .or()
+                .ge(CarOrder::getDeliveredTime, startTime)));
         return orders.stream()
             .map(CarOrder::getCustomerUserId)
             .filter(java.util.Objects::nonNull)

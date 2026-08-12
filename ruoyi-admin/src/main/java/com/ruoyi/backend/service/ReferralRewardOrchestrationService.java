@@ -13,6 +13,7 @@ import com.ruoyi.backend.entity.domain.DistUserRole;
 import com.ruoyi.backend.entity.domain.DistBusinessAttributionSnapshot;
 import com.ruoyi.backend.entity.vo.OwnerReferralRewardRuleVO;
 import com.ruoyi.backend.enums.CarOrderStatus;
+import com.ruoyi.backend.enums.PaymentType;
 import com.ruoyi.backend.enums.DistUserRoleType;
 import com.ruoyi.backend.enums.UserRoleDistributorStatus;
 import com.ruoyi.backend.mapper.DistOrderMapper;
@@ -84,7 +85,8 @@ public class ReferralRewardOrchestrationService {
     }
 
     /**
-     * 定金事件是购车/分销 Saga 的唯一入口：激活资格、生成综合合同并冻结第一段现金奖励。
+     * 定金事件是购车/分销 Saga 的入口：激活车主推广资格、生成综合合同；
+     * 推荐奖励仅在统一有效订单门禁通过后创建，全款订单仅支付定金不会提前产生奖励。
      * 三个动作都使用订单号或唯一业务号做幂等，安全支持 outbox 重放。
      */
     private void handleDepositPaid(Long orderId) {
@@ -95,18 +97,19 @@ public class ReferralRewardOrchestrationService {
         Long ownerUserId = order.getCustomerUserId() == null ? order.getUserId() : order.getCustomerUserId();
         activateDistributor(ownerUserId, order);
         contractSignRecordService.preparePurchaseContract(ownerUserId, orderId);
-        accrueOrderRewardOnDeposit(order);
+        accrueOrderRewardWhenEligible(order);
         DistReferralRecord record = findCarReferral(orderId);
-        if (record != null) {
-            // 达标口径是三位不同车主完成定金支付；劳务合同签署前仅获得申请资格，
+        if (record != null && isEffectiveReferralOrder(order)) {
+            // 达标口径是三位不同车主形成有效订单：全款完成，或贷款定金支付成功。
+            // 劳务合同签署前仅获得申请资格，
             // 不会提前成为正式门店营销主管或取得团队管理奖。
             refreshManagerQualification(record.getReferrerId());
         }
     }
 
-    private void accrueOrderRewardOnDeposit(CarOrder order) {
+    private void accrueOrderRewardWhenEligible(CarOrder order) {
         DistReferralRecord record = findCarReferral(order.getId());
-        if (record == null || order.getDepositPaidTime() == null) {
+        if (record == null || !isEffectiveReferralOrder(order)) {
             return;
         }
         String frozenMode = loanReferralBenefitService.freezeRewardMode(
@@ -150,7 +153,7 @@ public class ReferralRewardOrchestrationService {
             return;
         }
         // 对账补放场景下即使定金事件曾中断，也能补齐第一段冻结奖励。
-        accrueOrderRewardOnDeposit(order);
+        accrueOrderRewardWhenEligible(order);
         DistReferralRecord record = findCarReferral(orderId);
         if (record == null) {
             return;
@@ -196,7 +199,7 @@ public class ReferralRewardOrchestrationService {
             || order.getFinalPaymentPaidTime() == null || order.getContractSignedTime() == null) {
             return;
         }
-        accrueOrderRewardOnDeposit(order);
+        accrueOrderRewardWhenEligible(order);
         record = findCarReferral(orderId);
         boolean v2 = OwnerReferralV2RuleService.RULE_VERSION.equals(record.getRuleVersion());
         String deliveredMode = record.getRewardMode();
@@ -289,6 +292,21 @@ public class ReferralRewardOrchestrationService {
         record.setSettleStatus("cancelled");
         record.setCancelledTime(LocalDateTime.now());
         referralRecordService.updateById(record);
+    }
+
+    /**
+     * 推荐订单的统一生效门禁。全款订单只有业务完成后才能计数和产生奖励；
+     * 贷款订单在定金支付成功后生效。未知付款方式不猜测，按未生效处理。
+     */
+    private boolean isEffectiveReferralOrder(CarOrder order) {
+        if (order == null || CarOrderStatus.CANCELED.equals(order.getOrderStatus())
+            || CarOrderStatus.SKIPPED.equals(order.getOrderStatus())) {
+            return false;
+        }
+        if (PaymentType.FULL.equals(order.getPaymentType())) {
+            return CarOrderStatus.COMPLETED.equals(order.getOrderStatus());
+        }
+        return PaymentType.LOAN.equals(order.getPaymentType()) && order.getDepositPaidTime() != null;
     }
 
     private void resetReferralAfterFinalPaymentRefund(DistReferralRecord record) {

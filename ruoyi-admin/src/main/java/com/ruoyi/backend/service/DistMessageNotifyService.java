@@ -57,7 +57,7 @@ public class DistMessageNotifyService {
         result.setSceneCode(sceneConfig.getSceneCode());
         result.setSceneName(sceneConfig.getSceneName());
         // 三个通道彼此独立，任一通道失败都不阻断其他通道尝试。
-        applyAppPushResult(result, config, sceneConfig);
+        applyAppPushResult(result, config, sceneConfig, dto.getAppPushTemplateParams());
         applySmsResult(result, config, sceneConfig, dto, receiver);
         applyWechatResult(result, config, sceneConfig, dto, receiver);
         persistDispatchLog(dto, result, receiver);
@@ -67,9 +67,10 @@ public class DistMessageNotifyService {
     /**
      * APP 推送当前只返回配置态和占位结果，保留统一返回结构方便后续接入真实推送供应商。
      */
-    private void applyAppPushResult(DistMessageNotifyDispatchVO result, DistMessageNotifyConfigDTO config, DistMessageNotifySceneDTO sceneConfig) {
-        result.setAppPushTitle(sceneConfig.getAppPushTitleTemplate());
-        result.setAppPushContent(sceneConfig.getAppPushContentTemplate());
+    private void applyAppPushResult(DistMessageNotifyDispatchVO result, DistMessageNotifyConfigDTO config,
+                                    DistMessageNotifySceneDTO sceneConfig, Map<String, String> templateParams) {
+        result.setAppPushTitle(renderTemplate(sceneConfig.getAppPushTitleTemplate(), templateParams));
+        result.setAppPushContent(renderTemplate(sceneConfig.getAppPushContentTemplate(), templateParams));
         if (!isChannelEnabled(config.getConfigEnabled(), sceneConfig.getSceneEnabled(),
             config.getAppPushEnabled(), sceneConfig.getAppPushEnabled())) {
             result.setAppPushAttempted(false);
@@ -262,8 +263,9 @@ public class DistMessageNotifyService {
             logEntity.setWechatMessage(result.getWechatMessage());
             logEntity.setWechatDataJson(writeJson(dto.getWechatData()));
             logEntity.setDispatchStatus(resolveDispatchStatus(result));
-            logEntity.setCreateBy(SecurityUtils.getUsername());
-            logEntity.setUpdateBy(SecurityUtils.getUsername());
+            String operator = resolveOperator();
+            logEntity.setCreateBy(operator);
+            logEntity.setUpdateBy(operator);
             distMessageNotifyLogMapper.insert(logEntity);
         } catch (Exception ex) {
             log.error("保存消息推送留痕失败, sceneCode={}, outId={}", dto.getSceneCode(), dto.getOutId(), ex);
@@ -334,5 +336,31 @@ public class DistMessageNotifyService {
         } catch (Exception ex) {
             return String.valueOf(value);
         }
+    }
+
+    /** 定时任务和事务提交回调没有登录上下文，留痕统一使用 system，避免消息已发送但站内日志写入失败。 */
+    private String resolveOperator() {
+        try {
+            return SecurityUtils.getUsername();
+        } catch (Exception exception) {
+            return "system";
+        }
+    }
+
+    /**
+     * 站内模板只支持显式的 {key} 占位符替换。未提供变量时保留原占位符，
+     * 便于配置人员发现模板与业务参数不匹配，而不是悄然把关键信息替换成空字符串。
+     */
+    private String renderTemplate(String template, Map<String, String> templateParams) {
+        if (StringUtils.isEmpty(template) || templateParams == null || templateParams.isEmpty()) {
+            return template;
+        }
+        String rendered = template;
+        for (Map.Entry<String, String> entry : templateParams.entrySet()) {
+            if (StringUtils.isNotEmpty(entry.getKey()) && entry.getValue() != null) {
+                rendered = rendered.replace("{" + entry.getKey() + "}", entry.getValue());
+            }
+        }
+        return rendered;
     }
 }

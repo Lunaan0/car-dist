@@ -22,4 +22,10 @@ public interface IDistUserReminderSettingService extends IService<DistUserRemind
     AppUserReminderSettingVO recordWechatSubscribeAuthorization(Long userId, List<String> acceptedTemplateIds, String subscribeMode);
 
     void consumeWechatSubscribeAuthorization(Long userId, String templateId);
+
+    /**
+     * 判断业务员是否开启了指定类别的个人通知。没有保存过个人设置时按产品默认值开启，
+     * 以免升级后历史业务员因缺少设置记录而收不到应有提醒。
+     */
+    boolean isSalesmanNotificationEnabled(Long userId, String sceneCode);
 }

@@ -35,6 +35,14 @@ public interface ICarOrderService extends IService<CarOrder> {
     AppOrderRepaymentDetailVO getRepaymentDetail(Long distUserId, Long orderId);
 
     /**
+     * 为业务员客户生命周期页复用贷款还款聚合逻辑。
+     *
+     * <p>生命周期服务已经完成业务员与客户归属校验，这里只校验订单属于指定车主，
+     * 避免把业务员身份误传为车主身份导致权限判断错误。</p>
+     */
+    AppOrderRepaymentDetailVO getRepaymentDetailForCustomer(Long customerUserId, Long orderId);
+
+    /**
      * 查询当前 App 用户最后一笔已完成贷款购车订单的还款明细。
      *
      * <p>月供抵扣页默认入口不应拿“最近任意订单”查询，否则全款订单或未补齐贷款快照的订单会误报。

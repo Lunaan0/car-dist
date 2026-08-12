@@ -240,7 +240,7 @@ public class DistContractSignRecordServiceImpl extends ServiceImpl<DistContractS
         int completedOrders = distReferralRecordService.countMarketingManagerQualifiedOrders(distUserId);
         int target = role == null || role.getMgrTargetCount() == null ? 3 : role.getMgrTargetCount();
         if (completedOrders < target) {
-            throw new ServiceException("推荐三位不同车主支付购车定金后才能申请营销主管");
+            throw new ServiceException("推荐三位不同车主形成有效购车订单后才能申请营销主管");
         }
         if (user.getStoreId() == null) {
             throw new ServiceException("申请营销主管前必须先绑定所属门店");
@@ -1429,7 +1429,7 @@ public class DistContractSignRecordServiceImpl extends ServiceImpl<DistContractS
             return;
         }
         if (!hasCurrentMarketingManagerQualification(record)) {
-            throw new ServiceException("营销主管资格已失效，请推荐三位不同车主支付购车定金后重新申请");
+            throw new ServiceException("营销主管资格已失效，请推荐三位不同车主形成有效购车订单后重新申请");
         }
     }
 

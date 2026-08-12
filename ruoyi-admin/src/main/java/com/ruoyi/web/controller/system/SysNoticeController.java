@@ -1,7 +1,9 @@
 package com.ruoyi.web.controller.system;
 
 import java.util.List;
+import jakarta.annotation.Resource;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.core.task.TaskExecutor;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.DeleteMapping;
@@ -22,6 +24,7 @@ import com.ruoyi.common.enums.BusinessType;
 import com.ruoyi.system.domain.SysNotice;
 import com.ruoyi.system.service.ISysNoticeReadService;
 import com.ruoyi.system.service.ISysNoticeService;
+import com.ruoyi.backend.service.SalesmanBusinessNotificationService;
 
 /**
  * 公告 信息操作处理
@@ -37,6 +40,12 @@ public class SysNoticeController extends BaseController
 
     @Autowired
     private ISysNoticeReadService noticeReadService;
+
+    @Autowired
+    private SalesmanBusinessNotificationService salesmanBusinessNotificationService;
+
+    @Resource(name = "threadPoolTaskExecutor")
+    private TaskExecutor taskExecutor;
 
     /**
      * 获取通知公告列表
@@ -68,7 +77,11 @@ public class SysNoticeController extends BaseController
     public AjaxResult add(@Validated @RequestBody SysNotice notice)
     {
         notice.setCreateBy(getUsername());
-        return toAjax(noticeService.insertNotice(notice));
+        int rows = noticeService.insertNotice(notice);
+        if (rows > 0 && "0".equals(notice.getStatus())) {
+            dispatchSalesmanAnnouncement(notice);
+        }
+        return toAjax(rows);
     }
 
     /**
@@ -79,8 +92,21 @@ public class SysNoticeController extends BaseController
     @PutMapping
     public AjaxResult edit(@Validated @RequestBody SysNotice notice)
     {
+        SysNotice previous = noticeService.selectNoticeById(notice.getNoticeId());
         notice.setUpdateBy(getUsername());
-        return toAjax(noticeService.updateNotice(notice));
+        int rows = noticeService.updateNotice(notice);
+        if (rows > 0 && "0".equals(notice.getStatus())
+            && (previous == null || !"0".equals(previous.getStatus()))) {
+            dispatchSalesmanAnnouncement(notice);
+        }
+        return toAjax(rows);
+    }
+
+    /** 公告可能触达大量业务员，复用系统线程池异步派发，避免短信、微信网络等待阻塞公告保存接口。 */
+    private void dispatchSalesmanAnnouncement(SysNotice notice)
+    {
+        taskExecutor.execute(() -> salesmanBusinessNotificationService.notifySystemAnnouncement(
+            notice.getNoticeId(), notice.getNoticeTitle()));
     }
 
     /**

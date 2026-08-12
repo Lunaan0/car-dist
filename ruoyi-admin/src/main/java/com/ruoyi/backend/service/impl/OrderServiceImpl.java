@@ -54,6 +54,8 @@ import com.ruoyi.backend.service.DistReferralRecordService;
 import com.ruoyi.backend.service.DistributorEligibilityService;
 import com.ruoyi.backend.service.StoreEmploymentService;
 import com.ruoyi.backend.service.OrderPrepaidCommissionService;
+import com.ruoyi.backend.service.OwnerSalesmanAttributionService;
+import com.ruoyi.backend.service.SalesmanBusinessNotificationService;
 import com.ruoyi.common.exception.ServiceException;
 import com.ruoyi.common.utils.PageUtils;
 import com.ruoyi.common.utils.SecurityUtils;
@@ -105,6 +107,7 @@ public class OrderServiceImpl implements IOrderService
     private final OrderDepartmentTaskMapper orderDepartmentTaskMapper;
     private final StoreEmploymentService storeEmploymentService;
     private final OrderPrepaidCommissionService orderPrepaidCommissionService;
+    private final SalesmanBusinessNotificationService salesmanBusinessNotificationService;
 
 
     @Override
@@ -215,11 +218,12 @@ public class OrderServiceImpl implements IOrderService
 
         // 首次购车时即写入车主长期业务员归属：业务员推荐来源永久锁定，普通购车来源可被更新购车订单刷新。
         // 这里不替换新车自身既有的六级收益快照口径，只为后续配件、售后和充电订单准备统一归属来源。
-        attributionSnapshotService.findOwnerSalesmanAttribution(customerUserId);
+        OwnerSalesmanAttributionService.ResolvedAttribution ownerAttribution =
+            attributionSnapshotService.findOwnerSalesmanAttribution(customerUserId);
         // 新订单只写通用业务归属快照。历史 dist_agent_snapshot 及其记录继续保留，但不再双写同一订单链路。
-        attributionSnapshotService.capture(
+        attributionSnapshotService.captureOwnerAttribution(
             "new_car", "car_order_commission", order.getId(), order.getOrderNo(),
-            customerUserId, order.getStoreId(), null
+            customerUserId, ownerAttribution
         );
         outboxService.append(
             "car_order", order.getId(), "CAR_ORDER_CREATED", "CAR_ORDER_CREATED:" + order.getId(),
@@ -790,6 +794,7 @@ public class OrderServiceImpl implements IOrderService
         if (rows != 1) {
             throw new ServiceException("订单状态已变化，不能确认收款，请刷新后重试");
         }
+        salesmanBusinessNotificationService.notifyOrderPaid(order, distUserService.getById(order.getCustomerUserId()));
     }
 
     @Override
@@ -817,6 +822,7 @@ public class OrderServiceImpl implements IOrderService
         if (rows != 1) {
             throw new ServiceException("订单状态已变化，不能确认渠道收款");
         }
+        salesmanBusinessNotificationService.notifyOrderPaid(order, distUserService.getById(order.getCustomerUserId()));
     }
 
     @Override
@@ -953,6 +959,7 @@ public class OrderServiceImpl implements IOrderService
         }
         completeDeliveryDepartmentTask(order.getId(), deliveredTime);
         orderPrepaidCommissionService.releaseSalesmanPrepaidCommission(order.getId(), SecurityUtils.getUsername());
+        salesmanBusinessNotificationService.notifyOrderDelivered(order, distUserService.getById(order.getCustomerUserId()));
 
         outboxService.append(
             "car_order", order.getId(), "VEHICLE_DELIVERED", "VEHICLE_DELIVERED:" + order.getId(),

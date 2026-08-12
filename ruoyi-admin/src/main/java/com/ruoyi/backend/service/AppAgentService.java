@@ -3,6 +3,9 @@ package com.ruoyi.backend.service;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.ruoyi.backend.entity.domain.CarOrder;
+import com.ruoyi.backend.entity.domain.CarOrderInfo;
+import com.ruoyi.backend.entity.domain.CarModel;
+import com.ruoyi.backend.entity.domain.CarVariant;
 import com.ruoyi.backend.entity.domain.DistAgentActivation;
 import com.ruoyi.backend.entity.domain.DistAgentReminder;
 import com.ruoyi.backend.entity.domain.DistBusinessAttributionSnapshot;
@@ -32,6 +35,9 @@ import com.ruoyi.backend.mapper.DistUserMapper;
 import com.ruoyi.backend.mapper.CarFinanceCaseMapper;
 import com.ruoyi.backend.mapper.CarInsurancePolicyMapper;
 import com.ruoyi.backend.mapper.CarOrderLicenseMapper;
+import com.ruoyi.backend.mapper.CarOrderInfoMapper;
+import com.ruoyi.backend.mapper.CarModelMapper;
+import com.ruoyi.backend.mapper.CarVariantMapper;
 import com.ruoyi.backend.mapper.DistAccessoryOrderMapper;
 import com.ruoyi.common.exception.ServiceException;
 import lombok.RequiredArgsConstructor;
@@ -70,6 +76,9 @@ public class AppAgentService {
     private final CarInsurancePolicyMapper insurancePolicyMapper;
     private final CarOrderLicenseMapper licenseMapper;
     private final DistAccessoryOrderMapper accessoryOrderMapper;
+    private final CarOrderInfoMapper orderInfoMapper;
+    private final CarVariantMapper variantMapper;
+    private final CarModelMapper modelMapper;
 
     public Map<String, Object> context(Long userId) {
         DistUser user = activationService.requireAgent(userId);
@@ -652,6 +661,7 @@ public class AppAgentService {
         result.put("amountCents", item.getTotalAmount());
         result.put("createdAt", item.getCreateTime());
         result.put("updatedAt", item.getUpdateTime());
+        enrichOrderCustomerAndVehicle(result, item);
         return result;
     }
 
@@ -665,28 +675,45 @@ public class AppAgentService {
         result.put("storeId", item.getStoreId());
         result.put("status", "processing");
         result.put("createdAt", item.getCreateTime());
+        if (item.getBuyerUserId() != null) {
+            result.put("customerName", customerName(item.getBuyerUserId()));
+        }
         return result;
     }
 
     private Map<String, Object> financeCard(CarFinanceCase item) {
         Map<String, Object> result = baseBusinessCard(item.getId(), "finance", "FIN-" + item.getId(), item.getStatus(), item.getApprovedAmountCents(), item.getCreateTime(), item.getUpdateTime());
-        result.put("orderId", item.getOrderId()); result.put("institutionName", Objects.toString(item.getInstitutionName(), "")); return result;
+        result.put("orderId", item.getOrderId());
+        result.put("institutionName", Objects.toString(item.getInstitutionName(), ""));
+        enrichOrderCustomerAndVehicle(result, item.getOrderId());
+        return result;
     }
 
     private Map<String, Object> insuranceCard(CarInsurancePolicy item) {
         Map<String, Object> result = baseBusinessCard(item.getId(), "insurance", item.getPolicyNo(), item.getStatus(), item.getPremiumCents(), item.getCreateTime(), item.getUpdateTime());
-        result.put("orderId", item.getOrderId()); result.put("payStatus", item.getPayStatus()); return result;
+        result.put("orderId", item.getOrderId());
+        result.put("payStatus", item.getPayStatus());
+        result.put("insurerName", Objects.toString(item.getInsurerName(), ""));
+        enrichOrderCustomerAndVehicle(result, item.getOrderId());
+        return result;
     }
 
     private Map<String, Object> licenseCard(CarOrderLicense item) {
         Map<String, Object> result = baseBusinessCard(item.getId(), "license", Objects.toString(item.getAcceptanceNo(), "LICENSE-" + item.getId()), item.getLicenseStatus(), null, item.getCreateTime(), item.getUpdateTime());
-        result.put("orderId", item.getOrderId()); result.put("materialStatus", item.getMaterialStatus()); return result;
+        result.put("orderId", item.getOrderId());
+        result.put("materialStatus", item.getMaterialStatus());
+        result.put("vin", Objects.toString(item.getVin(), ""));
+        result.put("plateNo", Objects.toString(item.getPlateNo(), ""));
+        enrichOrderCustomerAndVehicle(result, item.getOrderId());
+        return result;
     }
 
     private Map<String, Object> accessoryCard(DistAccessoryOrder item) {
         Long cents = item.getPayAmount() == null ? null : item.getPayAmount().movePointRight(2).longValue();
         Map<String, Object> result = baseBusinessCard(item.getId(), "accessory", item.getOrderNo(), String.valueOf(item.getOrderStatus()), cents, item.getCreateTime(), item.getUpdateTime());
-        result.put("storeId", item.getStoreId()); return result;
+        result.put("storeId", item.getStoreId());
+        result.put("customerName", Objects.toString(item.getReceiverName(), ""));
+        return result;
     }
 
     private Map<String, Object> baseBusinessCard(Long id, String type, String no, String status, Long amount,
@@ -694,6 +721,47 @@ public class AppAgentService {
         Map<String, Object> result = new LinkedHashMap<>(); result.put("id", id); result.put("businessType", type);
         result.put("businessNo", no); result.put("status", status); result.put("amountCents", amount);
         result.put("createdAt", created); result.put("updatedAt", updated); return result;
+    }
+
+    /**
+     * 订单型业务统一补充客户与车型快照，避免金融、保险、上牌卡片各自使用不同关联口径。
+     * 订单信息可能因历史数据缺失而为空，此时仅保留原有业务字段，不影响列表查询。
+     */
+    private void enrichOrderCustomerAndVehicle(Map<String, Object> result, Long orderId) {
+        if (orderId == null) {
+            return;
+        }
+        CarOrder order = orderMapper.selectById(orderId);
+        if (order != null) {
+            enrichOrderCustomerAndVehicle(result, order);
+        }
+    }
+
+    private void enrichOrderCustomerAndVehicle(Map<String, Object> result, CarOrder order) {
+        Long customerUserId = order.getCustomerUserId() != null ? order.getCustomerUserId() : order.getUserId();
+        if (customerUserId != null) {
+            result.put("customerName", customerName(customerUserId));
+        }
+        CarOrderInfo orderInfo = orderInfoMapper.selectById(order.getId());
+        if (orderInfo == null || orderInfo.getVariantId() == null) {
+            return;
+        }
+        CarVariant variant = variantMapper.selectById(orderInfo.getVariantId());
+        if (variant == null) {
+            return;
+        }
+        CarModel model = variant.getModelId() == null ? null : modelMapper.selectById(variant.getModelId());
+        String modelName = model == null ? "" : Objects.toString(model.getName(), "");
+        String variantName = Objects.toString(variant.getName(), "");
+        result.put("carModelName", (modelName + " " + variantName).trim());
+    }
+
+    private String customerName(Long customerUserId) {
+        DistUser customer = userMapper.selectById(customerUserId);
+        if (customer == null) {
+            return "";
+        }
+        return Objects.toString(customer.getRealName(), Objects.toString(customer.getPhone(), ""));
     }
 
     private void assertScopedOrder(AgentCompanyScopeService.Scope scope, CarOrder order) {

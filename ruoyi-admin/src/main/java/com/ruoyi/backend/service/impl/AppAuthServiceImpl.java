@@ -20,6 +20,7 @@ import com.ruoyi.backend.service.IDistUserService;
 import com.ruoyi.backend.service.IDistStoreService;
 import com.ruoyi.backend.service.PromotionCodeService;
 import com.ruoyi.backend.service.DistributorEligibilityService;
+import com.ruoyi.backend.service.OwnerSalesmanAttributionService;
 import com.ruoyi.common.core.redis.RedisCache;
 import com.ruoyi.common.exception.ServiceException;
 import com.ruoyi.common.utils.SecurityUtils;
@@ -77,6 +78,7 @@ public class AppAuthServiceImpl implements IAppAuthService {
     private final GaodeMapServiceImpl gaodeMapService;
     private final PromotionCodeService promotionCodeService;
     private final DistributorEligibilityService distributorEligibilityService;
+    private final OwnerSalesmanAttributionService ownerSalesmanAttributionService;
 
     /**
      * App 统一登录入口。
@@ -379,6 +381,10 @@ public class AppAuthServiceImpl implements IAppAuthService {
         }
 
         saveWithRetry(distUser);
+        if (roleType == DistUserRoleType.OWNER && distUser.getReferrerId() != null) {
+            // 注册携带 referrerId 与登录后扫码绑定执行同一归属规则，防止注册入口漏写业务员分佣归属。
+            ownerSalesmanAttributionService.bindFromPromoter(distUser.getId(), distUser.getReferrerId());
+        }
         if (roleType == DistUserRoleType.SALESMAN) {
             AppLoginVo pending = new AppLoginVo();
             pending.setNeedRegister(false);

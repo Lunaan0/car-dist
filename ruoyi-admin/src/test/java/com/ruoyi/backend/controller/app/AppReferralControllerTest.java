@@ -4,6 +4,7 @@ import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.ruoyi.backend.entity.vo.AppReferralIncomeVO;
 import com.ruoyi.backend.service.IDeliveryRuleConfigService;
 import com.ruoyi.backend.service.IDistReferralRewardService;
+import com.ruoyi.backend.service.ReferralRelationshipService;
 import com.ruoyi.backend.utils.AppSecurityUtils;
 import com.ruoyi.common.core.domain.AjaxResult;
 import org.junit.jupiter.api.Test;
@@ -21,7 +22,8 @@ class AppReferralControllerTest {
     void shouldPageOnlyCurrentUsersReferralRecords() {
         IDistReferralRewardService rewardService = mock(IDistReferralRewardService.class);
         IDeliveryRuleConfigService ruleConfigService = mock(IDeliveryRuleConfigService.class);
-        AppReferralController controller = new AppReferralController(rewardService, ruleConfigService);
+        AppReferralController controller = new AppReferralController(
+            rewardService, ruleConfigService, null, mock(ReferralRelationshipService.class));
         Page<AppReferralIncomeVO.ReferralRecordVO> page = new Page<>(2, 20, 37);
         when(rewardService.listReferralRecords(8L, 2, 20, "completed", "客户")).thenReturn(page);
 

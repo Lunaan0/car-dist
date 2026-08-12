@@ -8,6 +8,7 @@ import com.ruoyi.backend.entity.vo.OwnerReferralRewardRuleVO;
 import com.ruoyi.backend.service.IDeliveryRuleConfigService;
 import com.ruoyi.backend.service.IDistReferralRewardService;
 import com.ruoyi.backend.service.IncomeCompatibilityService;
+import com.ruoyi.backend.service.ReferralRelationshipService;
 import static com.ruoyi.backend.utils.AppSecurityUtils.getRequiredDistUserId;
 import com.ruoyi.common.core.domain.AjaxResult;
 import io.swagger.v3.oas.annotations.Operation;
@@ -27,6 +28,7 @@ public class AppReferralController {
     private final IDistReferralRewardService distReferralRewardService;
     private final IDeliveryRuleConfigService deliveryRuleConfigService;
     private final IncomeCompatibilityService incomeCompatibilityService;
+    private final ReferralRelationshipService referralRelationshipService;
 
     @Operation(summary = "查询车主转介绍奖励金额", description = "查询 App 端展示车主转介绍奖励时使用的有效金额；后台开关关闭时返回默认金额，开启时返回后台配置金额。")
     @GetMapping("/reward-rule")
@@ -84,5 +86,12 @@ public class AppReferralController {
         IPage<AppManagerTeamOrderVO> page = distReferralRewardService.listManagerTeamOrders(
             getRequiredDistUserId(), pageNum, pageSize);
         return AjaxResult.success(page);
+    }
+
+    @Operation(summary = "查询推荐关系", description = "查询当前车主或业务员的直接推荐和延伸推荐关系；业务员可查询关系范围内指定车主的直接下级及其推广收益，用于页面内展开展示，不展示组织层级或六级分佣数据。")
+    @GetMapping("/relationships")
+    public AjaxResult getRelationships(@RequestParam(required = false) Long focusUserId) {
+        return AjaxResult.success(referralRelationshipService.getRelationship(
+            getRequiredDistUserId(), focusUserId));
     }
 }

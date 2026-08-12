@@ -120,6 +120,37 @@ public class DistUserReminderSettingServiceImpl extends ServiceImpl<DistUserRemi
         updateById(entity);
     }
 
+    @Override
+    public boolean isSalesmanNotificationEnabled(Long userId, String sceneCode) {
+        DistUserReminderSetting setting = getByUserId(userId);
+        if (setting == null) {
+            return true;
+        }
+        if ("order".equals(sceneCode)) {
+            return defaultEnabled(setting.getOrderProgressNotificationEnabled()) == ENABLED;
+        }
+        if ("lead".equals(sceneCode)) {
+            return defaultEnabled(setting.getLeadReminderEnabled()) == ENABLED;
+        }
+        if ("after_sale".equals(sceneCode)) {
+            return defaultEnabled(setting.getAfterSaleReminderEnabled()) == ENABLED;
+        }
+        if ("commission".equals(sceneCode)) {
+            return defaultEnabled(setting.getCommissionSettlementNotificationEnabled()) == ENABLED;
+        }
+        if ("performance".equals(sceneCode)) {
+            return defaultEnabled(setting.getPerformanceUpdateNotificationEnabled()) == ENABLED;
+        }
+        if ("system_announcement".equals(sceneCode)) {
+            return defaultEnabled(setting.getSystemAnnouncementEnabled()) == ENABLED;
+        }
+        // 兼容旧的 reward 场景，新权益场景统一受“权益通知”开关控制。
+        if ("benefit".equals(sceneCode) || "reward".equals(sceneCode)) {
+            return defaultEnabled(setting.getBenefitNotificationEnabled()) == ENABLED;
+        }
+        return true;
+    }
+
     private DistUserReminderSetting getByUserId(Long userId) {
         return getOne(Wrappers.<DistUserReminderSetting>lambdaQuery()
                 .eq(DistUserReminderSetting::getUserId, userId)

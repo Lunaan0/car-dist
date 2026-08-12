@@ -9,10 +9,13 @@ import java.util.List;
 @Mapper
 public interface SalesmanNotificationMapper {
 
-    long countNotifications(@Param("userId") Long userId, @Param("readStatus") String readStatus);
+    long countNotifications(@Param("userId") Long userId,
+                            @Param("readStatus") String readStatus,
+                            @Param("sceneCode") String sceneCode);
 
     List<SalesmanNotificationVO> selectNotificationPage(@Param("userId") Long userId,
                                                         @Param("readStatus") String readStatus,
+                                                        @Param("sceneCode") String sceneCode,
                                                         @Param("offset") long offset,
                                                         @Param("pageSize") int pageSize);
 

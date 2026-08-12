@@ -21,6 +21,7 @@ import com.ruoyi.backend.mapper.DistEquityGrantMapper;
 import com.ruoyi.backend.mapper.DistStoreMapper;
 import com.ruoyi.backend.mapper.DistUserMapper;
 import com.ruoyi.backend.service.IDistEquityGrantService;
+import com.ruoyi.backend.service.SalesmanBusinessNotificationService;
 import com.ruoyi.common.exception.ServiceException;
 import com.ruoyi.common.utils.PageUtils;
 import com.ruoyi.common.utils.SecurityUtils;
@@ -68,6 +69,7 @@ public class DistEquityGrantServiceImpl extends ServiceImpl<DistEquityGrantMappe
 
     private final DistUserMapper distUserMapper;
     private final DistStoreMapper distStoreMapper;
+    private final SalesmanBusinessNotificationService salesmanBusinessNotificationService;
 
     /**
      * 总部分页查询股权期权发放记录，查询前先把库中状态同步到当前自然日对应的状态。
@@ -265,6 +267,8 @@ public class DistEquityGrantServiceImpl extends ServiceImpl<DistEquityGrantMappe
         if (!saveBatch(grants)) {
             throw new ServiceException("新增股权期权发放记录失败");
         }
+        // 同一批权益可能发放给多个主体，通知服务会自动过滤非业务员和关闭权益通知的业务员。
+        grants.forEach(salesmanBusinessNotificationService::notifyBenefitGranted);
     }
 
     /**

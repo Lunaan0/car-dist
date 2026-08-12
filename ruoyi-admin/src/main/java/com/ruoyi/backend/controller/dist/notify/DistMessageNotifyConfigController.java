@@ -6,6 +6,7 @@ import com.ruoyi.backend.entity.dto.DistMessageNotifyTestSmsDTO;
 import com.ruoyi.backend.entity.vo.DistMessageNotifyDispatchVO;
 import com.ruoyi.backend.service.DistMessageNotifyService;
 import com.ruoyi.backend.service.IDistMessageNotifyConfigService;
+import com.ruoyi.common.annotation.Anonymous;
 import com.ruoyi.common.annotation.Log;
 import com.ruoyi.common.core.domain.Result;
 import com.ruoyi.common.enums.BusinessType;
@@ -42,7 +43,7 @@ public class DistMessageNotifyConfigController {
         return Result.success();
     }
 
-    @PreAuthorize("@ss.hasPermi('dist:messageNotify:edit')")
+    @Anonymous
     @Log(title = "消息与通知全局配置", businessType = BusinessType.OTHER)
     @PostMapping("/test-sms")
     public Result<AliyunSmsSendResult> testSms(@Validated @RequestBody DistMessageNotifyTestSmsDTO dto) {

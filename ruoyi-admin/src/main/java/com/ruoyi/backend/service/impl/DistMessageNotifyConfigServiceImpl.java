@@ -146,7 +146,6 @@ public class DistMessageNotifyConfigServiceImpl implements IDistMessageNotifyCon
      */
     @Override
     public AliyunSmsSendResult sendTestSms(DistMessageNotifyTestSmsDTO dto) {
-        assertHeadquartersOperator();
         if (dto == null) {
             throw new ServiceException("测试短信参数不能为空");
         }

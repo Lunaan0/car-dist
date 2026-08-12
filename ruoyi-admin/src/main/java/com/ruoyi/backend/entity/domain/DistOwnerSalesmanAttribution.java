@@ -33,7 +33,7 @@ public class DistOwnerSalesmanAttribution extends BaseEntity {
     /** 业务员当前对应门店；每笔订单创建时会重新按业务员资料校准。 */
     private Long storeId;
 
-    /** salesman_referral、latest_car_order 或 manual_assignment。 */
+    /** salesman_referral、inherited_referral、latest_car_order 或 manual_assignment。 */
     private String sourceType;
 
     /** latest_car_order 来源的购车订单 ID；推荐来源为空。 */

@@ -57,6 +57,7 @@ import com.ruoyi.backend.service.DistReferralIncomeDetailService;
 import com.ruoyi.backend.service.IDistUserService;
 import com.ruoyi.backend.service.IDistUserBankCardService;
 import com.ruoyi.backend.service.DistBusinessAttributionSnapshotService;
+import com.ruoyi.backend.service.SalesmanBusinessNotificationService;
 import com.ruoyi.backend.utils.AppSecurityUtils;
 import com.ruoyi.common.exception.ServiceException;
 import com.ruoyi.common.utils.DateUtils;
@@ -119,6 +120,7 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
     private final IDistRescueOrderService rescueOrderService;
     private final CarInsurancePolicyMapper insurancePolicyMapper;
     private final DistBusinessAttributionSnapshotService attributionSnapshotService;
+    private final SalesmanBusinessNotificationService salesmanBusinessNotificationService;
     // 注入 Spring Boot 配置的 ObjectMapper（注册了 JavaTimeModule，支持 LocalDateTime 序列化），
     // 用于规则版本哈希计算，确保与 DistBusinessAttributionSnapshotService.resolveRuleVersion 口径一致。
     private final ObjectMapper objectMapper;
@@ -561,6 +563,8 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
         }
         if ("pay".equals(action)) {
             updateSettlementLedgers(id, STATUS_SETTLED);
+            // 只有结算单实际完成付款登记才提示佣金到账；确认结算单并不代表资金已经支付。
+            salesmanBusinessNotificationService.notifyCommissionPaid(settlement);
         } else if ("cancel".equals(action)) {
             releaseSettlementLedgers(id);
         }

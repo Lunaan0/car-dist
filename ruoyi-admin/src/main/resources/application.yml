@@ -13,6 +13,10 @@ ruoyi:
   # 验证码类型 math 数字计算 char 字符验证
   captchaType: math
 
+# 推广链接配置
+promotion:
+  h5-base-url: ${PROMOTION_H5_BASE_URL:https://aiku.car.com}
+
 # 开发环境配置
 server:
   # 服务器的HTTP端口，默认为8080
@@ -133,19 +137,19 @@ wechat:
 aliyun:
   sms:
     enabled: true
-    access-key-id: ${ALIYUN_ACCESS_KEY_ID:}
-    access-key-secret: ${ALIYUN_ACCESS_KEY_SECRET:}
+    access-key-id: ${F_ALIYUN_ACCESS_KEY_ID:}
+    access-key-secret: ${F_ALIYUN_ACCESS_KEY_SECRET:}
     region-id: cn-hangzhou
     domain: dysmsapi.aliyuncs.com
-    sign-name: your-sign-name
+    sign-name: '恒创联众'
     templates:
-      order: SMS_xxxxxxxx
-      after_sale: SMS_xxxxxxxx
-      reward: SMS_xxxxxxxx
-      performance: SMS_xxxxxxxx
-      system_announcement: SMS_xxxxxxxx
-      app_register: SMS_xxxxxxxx
-      app_update_phone: SMS_xxxxxxxx
+      order: SMS_337381093
+      after_sale: SMS_337381093
+      reward: SMS_337381093
+      performance: SMS_337381093
+      system_announcement: SMS_337381093
+      app_register: SMS_337381093
+      app_update_phone: SMS_337381093
   phone-auth:
     enabled: false
     endpoint: dypnsapi.aliyuncs.com

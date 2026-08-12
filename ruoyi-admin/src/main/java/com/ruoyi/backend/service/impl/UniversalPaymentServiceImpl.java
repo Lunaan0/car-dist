@@ -14,6 +14,7 @@ import com.ruoyi.backend.service.ICartService;
 import com.ruoyi.backend.service.IUniversalPaymentService;
 import com.ruoyi.backend.service.IDistFinanceCenterService;
 import com.ruoyi.backend.service.PurchaseFeeFinalizationService;
+import com.ruoyi.backend.service.SalesmanBusinessNotificationService;
 import com.ruoyi.backend.service.payment.DisabledPaymentChannel;
 import com.ruoyi.backend.service.payment.PaymentChannel;
 import com.ruoyi.common.exception.ServiceException;
@@ -60,6 +61,7 @@ public class UniversalPaymentServiceImpl implements IUniversalPaymentService {
     private final BusinessOutboxService outboxService;
     private IDistFinanceCenterService financeCenterService;
     private final PurchaseFeeFinalizationService purchaseFeeFinalizationService;
+    private final SalesmanBusinessNotificationService salesmanBusinessNotificationService;
     private final List<PaymentChannel> channelList;
 
     private DistFinanceLedgerMapper financeLedgerMapper;
@@ -404,6 +406,10 @@ public class UniversalPaymentServiceImpl implements IUniversalPaymentService {
             outboxService.append(
                 "car_order", id, eventType, eventType + ":" + id,
                 Map.of("orderId", id, "bizType", type.getCode(), "paidTime", time.toString()));
+        }
+        // 新购车订单以尾款/首付差额支付作为“订单已付款”事实；历史整单支付同样在此处触发。
+        if (type == PaymentBizType.CAR_ORDER || type == PaymentBizType.CAR_FINAL_PAYMENT) {
+            salesmanBusinessNotificationService.notifyOrderPaid(carOrderMapper.selectById(id), null);
         }
     }
 

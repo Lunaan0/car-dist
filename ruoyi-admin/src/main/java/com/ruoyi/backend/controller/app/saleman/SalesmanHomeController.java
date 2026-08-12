@@ -124,13 +124,14 @@ public class SalesmanHomeController {
             getRequiredDistUserId(), pageNum, pageSize, auditStatus));
     }
 
-    @Operation(summary = "分页查询业务员通知", description = "按当前业务员身份分页返回消息派发日志原始标题、内容、场景、时间和已读状态，可筛选全部或未读。")
+    @Operation(summary = "分页查询业务员通知", description = "按当前业务员身份分页返回消息派发日志原始标题、内容、场景、时间和已读状态，可筛选已读状态或指定通知场景。")
     @GetMapping("/notifications")
     public AjaxResult listNotifications(@RequestParam(defaultValue = "1") Integer pageNum,
                                         @RequestParam(defaultValue = "20") Integer pageSize,
-                                        @RequestParam(required = false) String readStatus) {
+                                        @RequestParam(required = false) String readStatus,
+                                        @RequestParam(required = false) String sceneCode) {
         return AjaxResult.success(salesmanNotificationService.listNotifications(
-            getRequiredDistUserId(), pageNum, pageSize, readStatus));
+            getRequiredDistUserId(), pageNum, pageSize, readStatus, sceneCode));
     }
 
     @Operation(summary = "标记业务员通知已读", description = "仅将属于当前业务员的指定通知标记为已读。")

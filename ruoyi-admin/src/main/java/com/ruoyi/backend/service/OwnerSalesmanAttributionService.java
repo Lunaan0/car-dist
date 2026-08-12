@@ -38,6 +38,7 @@ public class OwnerSalesmanAttributionService {
     public static final int CAR_ORDER_REQUIRED_ERROR_CODE = 40901;
 
     static final String SOURCE_SALESMAN_REFERRAL = "salesman_referral";
+    static final String SOURCE_INHERITED_REFERRAL = "inherited_referral";
     static final String SOURCE_LATEST_CAR_ORDER = "latest_car_order";
     static final String SOURCE_MANUAL_ASSIGNMENT = "manual_assignment";
 
@@ -70,6 +71,7 @@ public class OwnerSalesmanAttributionService {
         if (ownerUserId == null || salesmanUserId == null) {
             return;
         }
+        requireOwner(ownerUserId);
         DistUser salesman = requireSalesman(salesmanUserId);
         if (salesman == null) {
             DistUser candidate = distUserService.getById(salesmanUserId);
@@ -78,18 +80,40 @@ public class OwnerSalesmanAttributionService {
             }
             return;
         }
-        DistOwnerSalesmanAttribution existing = findByOwner(ownerUserId);
-        if (existing != null) {
-            if (Boolean.TRUE.equals(existing.getPermanent())) {
-                if (!Objects.equals(existing.getSalesmanUserId(), salesmanUserId)) {
-                    throw new ServiceException("车主已存在其他永久推荐业务员归属");
-                }
-                return;
-            }
-            saveReferralAttribution(ownerUserId, salesman, existing);
+        savePermanentAttribution(ownerUserId, salesman, SOURCE_SALESMAN_REFERRAL);
+    }
+
+    /**
+     * 推广绑定完成后物化车主的业务员归属。业务员直接推荐时归属该业务员；车主推荐时仅复制
+     * 推荐人已经存在的有效归属，不沿 parent_id 或推荐链继续猜测，避免组织关系污染分佣。
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public void bindFromPromoter(Long ownerUserId, Long promoterUserId) {
+        if (ownerUserId == null || promoterUserId == null) {
             return;
         }
-        insertAttribution(ownerUserId, salesman, SOURCE_SALESMAN_REFERRAL, null, true, LocalDateTime.now());
+        requireOwner(ownerUserId);
+        DistUser promoter = distUserService.getById(promoterUserId);
+        if (promoter == null) {
+            return;
+        }
+        if (DistUserRoleType.SALESMAN.equals(promoter.getRoleType())) {
+            bindPermanentReferral(ownerUserId, promoterUserId);
+            return;
+        }
+        if (!DistUserRoleType.OWNER.equals(promoter.getRoleType())) {
+            return;
+        }
+
+        DistOwnerSalesmanAttribution promoterAttribution = findByOwner(promoterUserId);
+        if (promoterAttribution == null) {
+            return;
+        }
+        DistUser salesman = requireSalesman(promoterAttribution.getSalesmanUserId());
+        if (salesman == null) {
+            return;
+        }
+        savePermanentAttribution(ownerUserId, salesman, SOURCE_INHERITED_REFERRAL);
     }
 
     /** 分页展示全部车主，包含尚未形成业务员归属的车主。 */
@@ -113,7 +137,7 @@ public class OwnerSalesmanAttributionService {
 
     /**
      * 人工修正只允许作用于普通购车归属。推荐业务员形成的永久事实不可由后台覆盖；
-     * 人工修正记录当前最新购车订单作为比较基线，后续出现更晚购车订单时仍按业务规则自动切换。
+     * 人工分配在后台再次明确调整前持续有效，不能被后续订单中的直接推荐人静默改写。
      */
     @Transactional(rollbackFor = Exception.class)
     public void adjustByAdmin(OwnerSalesmanAttributionAdjustDTO dto) {
@@ -126,10 +150,6 @@ public class OwnerSalesmanAttributionService {
         if (owner == null || !DistUserRoleType.OWNER.equals(owner.getRoleType())) {
             throw new ServiceException("车主用户不存在");
         }
-        CarOrder latestOrder = findLatestCarOrder(dto.getOwnerUserId());
-        if (latestOrder == null) {
-            throw new ServiceException("该车主尚无有效购车订单，不能人工建立分佣业务员归属");
-        }
         DistOwnerSalesmanAttribution existing = findByOwner(dto.getOwnerUserId());
         if (existing != null && Boolean.TRUE.equals(existing.getPermanent())) {
             throw new ServiceException("推荐业务员归属为永久事实，不允许人工调整");
@@ -139,6 +159,7 @@ public class OwnerSalesmanAttributionService {
             throw new ServiceException("所选业务员账号或所属门店不可用");
         }
         LocalDateTime now = LocalDateTime.now();
+        CarOrder latestOrder = findLatestCarOrder(dto.getOwnerUserId());
         String reason = dto.getReason().trim();
         if (existing == null) {
             DistOwnerSalesmanAttribution entity = buildAttribution(
@@ -166,10 +187,10 @@ public class OwnerSalesmanAttributionService {
             .set(DistOwnerSalesmanAttribution::getSalesmanUserId, salesman.getId())
             .set(DistOwnerSalesmanAttribution::getStoreId, salesman.getStoreId())
             .set(DistOwnerSalesmanAttribution::getSourceType, SOURCE_MANUAL_ASSIGNMENT)
-            .set(DistOwnerSalesmanAttribution::getSourceOrderId, latestOrder.getId())
-            .set(DistOwnerSalesmanAttribution::getSourceOrderNo, latestOrder.getOrderNo())
+            .set(DistOwnerSalesmanAttribution::getSourceOrderId, latestOrder == null ? null : latestOrder.getId())
+            .set(DistOwnerSalesmanAttribution::getSourceOrderNo, latestOrder == null ? null : latestOrder.getOrderNo())
             .set(DistOwnerSalesmanAttribution::getSourceOrderTime,
-                DateUtils.toLocalDateTime(latestOrder.getCreateTime()))
+                latestOrder == null ? null : DateUtils.toLocalDateTime(latestOrder.getCreateTime()))
             .set(DistOwnerSalesmanAttribution::getBoundTime, now)
             .set(DistOwnerSalesmanAttribution::getLastResolvedTime, now)
             .set(DistOwnerSalesmanAttribution::getUpdateBy, operator)
@@ -219,8 +240,7 @@ public class OwnerSalesmanAttributionService {
             return refreshAndResolve(existing);
         }
 
-        if (existing != null && SOURCE_MANUAL_ASSIGNMENT.equals(existing.getSourceType())
-            && !isNewerThanExisting(latestOrder, existing)) {
+        if (existing != null && SOURCE_MANUAL_ASSIGNMENT.equals(existing.getSourceType())) {
             return refreshAndResolve(existing);
         }
 
@@ -270,8 +290,43 @@ public class OwnerSalesmanAttributionService {
         return user != null && DistUserRoleType.SALESMAN.equals(user.getRoleType()) ? user : null;
     }
 
+    private DistUser requireOwner(Long ownerUserId) {
+        DistUser owner = distUserService.getById(ownerUserId);
+        if (owner == null || !DistUserRoleType.OWNER.equals(owner.getRoleType())) {
+            throw new ServiceException("车主用户不存在");
+        }
+        return owner;
+    }
+
+    private void savePermanentAttribution(Long ownerUserId, DistUser salesman, String sourceType) {
+        DistOwnerSalesmanAttribution existing = findByOwner(ownerUserId);
+        if (existing != null && Boolean.TRUE.equals(existing.getPermanent())) {
+            if (!Objects.equals(existing.getSalesmanUserId(), salesman.getId())) {
+                throw new ServiceException("车主已存在其他永久推荐业务员归属");
+            }
+            return;
+        }
+        if (existing != null) {
+            DistOwnerSalesmanAttribution saved =
+                saveReferralAttribution(ownerUserId, salesman, sourceType, existing);
+            assertSamePermanentSalesman(saved, salesman.getId());
+            return;
+        }
+        DistOwnerSalesmanAttribution saved = insertAttribution(
+            ownerUserId, salesman, sourceType, null, true, LocalDateTime.now());
+        assertSamePermanentSalesman(saved, salesman.getId());
+    }
+
+    private void assertSamePermanentSalesman(DistOwnerSalesmanAttribution saved, Long salesmanUserId) {
+        if (saved == null || !Boolean.TRUE.equals(saved.getPermanent())
+            || !Objects.equals(saved.getSalesmanUserId(), salesmanUserId)) {
+            throw new ServiceException("车主已存在其他永久推荐业务员归属");
+        }
+    }
+
     private DistOwnerSalesmanAttribution saveReferralAttribution(Long ownerUserId,
                                                                   DistUser salesman,
+                                                                  String sourceType,
                                                                   DistOwnerSalesmanAttribution existing) {
         LocalDateTime now = LocalDateTime.now();
         if (existing != null) {
@@ -280,7 +335,7 @@ public class OwnerSalesmanAttributionService {
                 .eq(DistOwnerSalesmanAttribution::getPermanent, false)
                 .set(DistOwnerSalesmanAttribution::getSalesmanUserId, salesman.getId())
                 .set(DistOwnerSalesmanAttribution::getStoreId, salesman.getStoreId())
-                .set(DistOwnerSalesmanAttribution::getSourceType, SOURCE_SALESMAN_REFERRAL)
+                .set(DistOwnerSalesmanAttribution::getSourceType, sourceType)
                 .set(DistOwnerSalesmanAttribution::getSourceOrderId, null)
                 .set(DistOwnerSalesmanAttribution::getSourceOrderNo, null)
                 .set(DistOwnerSalesmanAttribution::getSourceOrderTime, null)
@@ -289,7 +344,7 @@ public class OwnerSalesmanAttributionService {
                 .set(DistOwnerSalesmanAttribution::getLastResolvedTime, now));
             return findByOwner(ownerUserId);
         }
-        return insertAttribution(ownerUserId, salesman, SOURCE_SALESMAN_REFERRAL, null, true, now);
+        return insertAttribution(ownerUserId, salesman, sourceType, null, true, now);
     }
 
     private DistOwnerSalesmanAttribution saveLatestOrderAttribution(Long ownerUserId,
@@ -384,8 +439,11 @@ public class OwnerSalesmanAttributionService {
                                                                         String sourceType,
                                                                         CarOrder order,
                                                                         DistOwnerSalesmanAttribution concurrent) {
-        if (SOURCE_SALESMAN_REFERRAL.equals(sourceType)) {
-            return saveReferralAttribution(ownerUserId, salesman, concurrent);
+        if (SOURCE_SALESMAN_REFERRAL.equals(sourceType) || SOURCE_INHERITED_REFERRAL.equals(sourceType)) {
+            if (Boolean.TRUE.equals(concurrent.getPermanent())) {
+                return concurrent;
+            }
+            return saveReferralAttribution(ownerUserId, salesman, sourceType, concurrent);
         }
         return saveLatestOrderAttribution(ownerUserId, order, salesman, concurrent);
     }
@@ -411,20 +469,6 @@ public class OwnerSalesmanAttributionService {
         return candidateTime.isBefore(currentTime)
             || (candidateTime.equals(currentTime) && candidateId != null
                 && existing.getSourceOrderId() != null && candidateId < existing.getSourceOrderId());
-    }
-
-    private boolean isNewerThanExisting(CarOrder candidate, DistOwnerSalesmanAttribution existing) {
-        if (candidate == null) {
-            return false;
-        }
-        LocalDateTime candidateTime = DateUtils.toLocalDateTime(candidate.getCreateTime());
-        LocalDateTime currentTime = existing.getSourceOrderTime();
-        if (candidateTime == null || currentTime == null) {
-            return !Objects.equals(candidate.getId(), existing.getSourceOrderId());
-        }
-        return candidateTime.isAfter(currentTime)
-            || (candidateTime.equals(currentTime) && candidate.getId() != null
-                && existing.getSourceOrderId() != null && candidate.getId() > existing.getSourceOrderId());
     }
 
     private String normalizeText(String value) {

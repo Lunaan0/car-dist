@@ -74,6 +74,7 @@ public class SalesLeadService {
     private static final String BUSINESS_NEW_CAR = "new_car";
 
     private final DistSalesLeadMapper leadMapper;
+    private final SalesmanBusinessNotificationService salesmanBusinessNotificationService;
     private final DistSalesLeadPlanMapper planMapper;
     private final DistSalesLeadFollowLogMapper followLogMapper;
     private final IDistUserService distUserService;
@@ -88,7 +89,7 @@ public class SalesLeadService {
                             IDistUserService distUserService,
                             IDistStoreService distStoreService,
                             ObjectStorageService objectStorageService) {
-        this(leadMapper, planMapper, followLogMapper, distUserService, distStoreService, null, objectStorageService);
+        this(leadMapper, null, planMapper, followLogMapper, distUserService, distStoreService, null, objectStorageService);
     }
 
     public IPage<SalesLeadListVO> listForSalesman(Long salesmanId, SalesLeadQueryDTO queryDTO) {
@@ -393,6 +394,10 @@ public class SalesLeadService {
         lead.setAssignedSalesmanId(salesmanId);
         lead.setAssignedAt(salesmanId == null ? null : LocalDateTime.now());
         leadMapper.insert(lead);
+        // 仅在线索首次创建且已确定归属业务员时通知；重复选店会直接返回历史线索，不重复打扰业务员。
+        if (salesmanBusinessNotificationService != null) {
+            salesmanBusinessNotificationService.notifyLeadAssigned(lead);
+        }
         return lead.getId();
     }
 

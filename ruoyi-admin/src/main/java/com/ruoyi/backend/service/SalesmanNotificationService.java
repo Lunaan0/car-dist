@@ -21,15 +21,17 @@ public class SalesmanNotificationService {
     private final SalesmanStoreAccessService salesmanStoreAccessService;
 
     public SalesmanNotificationPageVO listNotifications(Long userId, Integer pageNum, Integer pageSize,
-                                                         String readStatus) {
+                                                         String readStatus, String sceneCode) {
         salesmanStoreAccessService.requireActiveSalesmanStore(userId);
         int current = PageUtils.normalizePageNum(pageNum);
         int size = PageUtils.normalizePageSize(pageSize, 20, 100);
         String normalizedStatus = normalizeReadStatus(readStatus);
-        long total = mapper.countNotifications(userId, normalizedStatus);
+        String normalizedSceneCode = normalizeSceneCode(sceneCode);
+        long total = mapper.countNotifications(userId, normalizedStatus, normalizedSceneCode);
         long offset = (long) (current - 1) * size;
         List<SalesmanNotificationVO> records = offset >= total
-            ? Collections.emptyList() : mapper.selectNotificationPage(userId, normalizedStatus, offset, size);
+            ? Collections.emptyList()
+            : mapper.selectNotificationPage(userId, normalizedStatus, normalizedSceneCode, offset, size);
         return SalesmanNotificationPageVO.builder()
             .total(total)
             .pages(total == 0 ? 0 : (total + size - 1) / size)
@@ -63,6 +65,21 @@ public class SalesmanNotificationService {
             return readStatus;
         }
         throw new ServiceException("通知状态只支持 all、unread 或 read");
+    }
+
+    /**
+     * 场景编码只作为当前业务员通知范围内的精确筛选条件，不允许空白值参与查询。
+     * 长度限制与通知日志表 scene_code 字段保持一致，避免异常参数绕过页面约定形成无意义查询。
+     */
+    private String normalizeSceneCode(String sceneCode) {
+        if (sceneCode == null || sceneCode.isBlank()) {
+            return null;
+        }
+        String normalized = sceneCode.trim();
+        if (normalized.length() > 32) {
+            throw new ServiceException("通知场景编码长度不能超过32个字符");
+        }
+        return normalized;
     }
 
 }

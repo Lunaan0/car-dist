@@ -161,6 +161,30 @@ public class CarOrderServiceImpl extends ServiceImpl<DistOrderMapper, CarOrder> 
     }
 
     /**
+     * 面向已完成归属校验的业务员客户页查询贷款明细。
+     *
+     * <p>该入口不抛出订单不存在、非贷款或已取消异常，而是返回空值，便于生命周期聚合
+     * 在混合全款/贷款及历史脏数据时跳过不可展示的订单。</p>
+     */
+    @Override
+    public AppOrderRepaymentDetailVO getRepaymentDetailForCustomer(Long customerUserId, Long orderId) {
+        if (customerUserId == null || orderId == null) {
+            return null;
+        }
+        CarOrder order = getById(orderId);
+        if (order == null || !isCurrentUserOrder(order, customerUserId)
+            || CarOrderStatus.CANCELED.equals(order.getOrderStatus())) {
+            return null;
+        }
+        String paymentType = order.getPaymentType() == null ? null : order.getPaymentType().getValue();
+        if (!PAYMENT_TYPE_LOAN.equals(paymentType)) {
+            return null;
+        }
+        CarOrderInfo info = getOrderInfo(orderId);
+        return info == null ? null : buildRepaymentDetail(order, info);
+    }
+
+    /**
      * 默认月供入口只返回“可用于展示月供明细”的贷款订单。
      *
      * <p>用户最近一笔订单可能是全款订单，或者是历史测试数据导致缺少贷款快照；

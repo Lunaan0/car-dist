@@ -31,6 +31,7 @@ public class AppPromotionOverviewVO {
         private Long id;
         private String channel;
         private String linkToken;
+        private String shareUrl;
         /** App 根据运行环境将 token 组装为小程序 scene 或 H5 分享链接。 */
         private String promotionCode;
     }

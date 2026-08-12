@@ -97,7 +97,7 @@ public class AppReferralManagerVO {
     @AllArgsConstructor
     @Schema(description = "营销主管晋升三步状态")
     public static class PromotionProgressVO {
-        @Schema(description = "已达到三位不同车主支付购车定金的门槛")
+        @Schema(description = "已达到三位不同车主形成有效购车订单的门槛；全款订单须完成，贷款订单须支付定金")
         private Boolean step1Reached;
         @Schema(description = "营销主管劳务合同已经签署")
         private Boolean step2Signed;
