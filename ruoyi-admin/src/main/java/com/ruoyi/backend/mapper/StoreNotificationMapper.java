@@ -5,6 +5,7 @@ import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
 
 import java.util.List;
+import java.util.Map;
 
 /**
  * 门店端通知查询 Mapper。
@@ -17,20 +18,29 @@ public interface StoreNotificationMapper {
 
     long countNotifications(@Param("userId") Long userId,
                             @Param("category") String category,
-                            @Param("readStatus") String readStatus);
+                            @Param("readStatus") String readStatus,
+                            @Param("sceneCode") String sceneCode);
 
     List<StoreNotificationVO> selectNotificationPage(@Param("userId") Long userId,
                                                      @Param("category") String category,
                                                      @Param("readStatus") String readStatus,
+                                                     @Param("sceneCode") String sceneCode,
                                                      @Param("offset") long offset,
                                                      @Param("pageSize") int pageSize);
 
     long countUnread(@Param("userId") Long userId,
-                     @Param("category") String category);
+                     @Param("category") String category,
+                      @Param("sceneCode") String sceneCode);
+
+    List<Map<String, Object>> selectCategoryStatistics(@Param("userId") Long userId);
 
     long countOwnedNotification(@Param("userId") Long userId, @Param("notificationId") Long notificationId);
 
     int markRead(@Param("userId") Long userId, @Param("notificationId") Long notificationId);
+
+    /** 将当前店长可见的指定分类通知批量标记为已读。 */
+    int markCategoryRead(@Param("userId") Long userId, @Param("category") String category,
+                         @Param("sceneCode") String sceneCode);
 
     int markAllRead(@Param("userId") Long userId);
 }

@@ -61,6 +61,14 @@ public class AppUserController {
         return AjaxResult.success();
     }
 
+    @Operation(summary = "记录推广入口访问", description = "已登录用户从带渠道 token 的推广链接进入应用时记录一次访问；同一用户同一入口当天重复进入由服务端去重。")
+    @PostMapping("/promotion/visit")
+    public AjaxResult recordPromotionVisit(@RequestParam String token) {
+        // 推广归属始终由服务端通过入口 token 解析，客户端只上报实际进入的入口，不能伪造推广人身份。
+        appPromotionService.recordVisit(token, getRequiredDistUserId());
+        return AjaxResult.success();
+    }
+
     @Operation(summary = "查询我的页面聚合数据", description = "查询 App 我的页面所需的用户卡片、订单跟踪、提醒和推广进度。")
     @GetMapping("/mine")
     public AjaxResult getMine() {

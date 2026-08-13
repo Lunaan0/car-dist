@@ -68,16 +68,20 @@ public class DistMessageNotifyService {
      * APP 推送当前只返回配置态和占位结果，保留统一返回结构方便后续接入真实推送供应商。
      */
     private void applyAppPushResult(DistMessageNotifyDispatchVO result, DistMessageNotifyConfigDTO config,
-                                    DistMessageNotifySceneDTO sceneConfig, Map<String, String> templateParams) {
-        result.setAppPushTitle(renderTemplate(sceneConfig.getAppPushTitleTemplate(), templateParams));
-        result.setAppPushContent(renderTemplate(sceneConfig.getAppPushContentTemplate(), templateParams));
+                                     DistMessageNotifySceneDTO sceneConfig, Map<String, String> templateParams) {
         if (!isChannelEnabled(config.getConfigEnabled(), sceneConfig.getSceneEnabled(),
             config.getAppPushEnabled(), sceneConfig.getAppPushEnabled())) {
+            // 站内收件箱直接以日志中的标题和正文作为可见内容。通道关闭时不写入这两个字段，
+            // 既保留本次分发被跳过的审计记录，也不会让已关闭的场景继续生成未读消息。
+            result.setAppPushTitle(null);
+            result.setAppPushContent(null);
             result.setAppPushAttempted(false);
             result.setAppPushSuccess(false);
             result.setAppPushMessage("APP推送通道未开启");
             return;
         }
+        result.setAppPushTitle(renderTemplate(sceneConfig.getAppPushTitleTemplate(), templateParams));
+        result.setAppPushContent(renderTemplate(sceneConfig.getAppPushContentTemplate(), templateParams));
         result.setAppPushAttempted(false);
         result.setAppPushSuccess(false);
         result.setAppPushMessage("APP推送通道已预留，当前版本暂未接入具体推送供应商");

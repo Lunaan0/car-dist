@@ -24,6 +24,12 @@ import java.util.List;
 @Data
 public class StoreServiceOrderDetailRaw {
 
+    /** 当前服务订单的业务类型，例如 maintenance、rescue 或 after_sale_case。 */
+    private String orderType;
+
+    /** 订单所属门店名称，仅用于详情展示，不下发门店联系人或合同等运营信息。 */
+    private String storeName;
+
     private DistRescueOrder rescueOrder;
 
     private List<DistRescueOrderProgress> rescueOrderProgresses;

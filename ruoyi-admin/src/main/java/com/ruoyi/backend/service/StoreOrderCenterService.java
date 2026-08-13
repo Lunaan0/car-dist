@@ -7,6 +7,7 @@ import com.ruoyi.backend.entity.domain.CarOrder;
 import com.ruoyi.backend.entity.domain.CarOrderInfo;
 import com.ruoyi.backend.entity.domain.DistAfterSaleCase;
 import com.ruoyi.backend.entity.domain.DistAfterSaleCaseEvent;
+import com.ruoyi.backend.entity.domain.DistOwnerSalesmanAttribution;
 import com.ruoyi.backend.entity.domain.DistMaintenanceOrder;
 import com.ruoyi.backend.entity.domain.DistMaintenanceOrderItem;
 import com.ruoyi.backend.entity.domain.DistRescueOrder;
@@ -20,10 +21,14 @@ import com.ruoyi.backend.entity.vo.SalesmanAfterSaleCustomerRaw;
 import com.ruoyi.backend.entity.vo.ServiceOrderVO;
 import com.ruoyi.backend.entity.vo.StoreServiceOrderDetailRaw;
 import com.ruoyi.backend.entity.vo.StoreServiceTechnicianRaw;
+import com.ruoyi.backend.entity.vo.StoreMaintenanceWorkOrderExportVO;
+import com.ruoyi.backend.entity.vo.StoreRescueWorkOrderExportVO;
+import com.ruoyi.backend.entity.vo.ServiceTechnicianCandidateVO;
 import com.ruoyi.backend.enums.DistUserRoleType;
 import com.ruoyi.backend.mapper.CarOrderInfoMapper;
 import com.ruoyi.backend.mapper.DistAfterSaleCaseMapper;
 import com.ruoyi.backend.mapper.DistAfterSaleCaseEventMapper;
+import com.ruoyi.backend.mapper.DistOwnerSalesmanAttributionMapper;
 import com.ruoyi.backend.mapper.DistMaintenanceOrderItemMapper;
 import com.ruoyi.backend.mapper.DistMaintenanceOrderMapper;
 import com.ruoyi.backend.mapper.DistOrderMapper;
@@ -40,9 +45,12 @@ import org.springframework.stereotype.Service;
 
 import java.time.LocalDateTime;
 import java.time.ZoneId;
+import java.time.format.DateTimeFormatter;
+import java.math.BigDecimal;
 import java.util.Collections;
 import java.util.Date;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.function.Function;
@@ -70,13 +78,17 @@ public class StoreOrderCenterService {
     private final CarOrderInfoMapper carOrderInfoMapper;
     private final DistUserMapper userMapper;
     private final IDistStoreService storeService;
+    private final TechnicianOrderService technicianOrderService;
+    private final DistOwnerSalesmanAttributionMapper ownerSalesmanAttributionMapper;
     private final JdbcTemplate jdbcTemplate;
 
     public IPage<AfterSaleCaseVO> listAfterSaleCases(Long storeUserId, StoreServiceOrderQueryDTO queryDTO) {
         Long storeId = requireStoreId(storeUserId);
         StoreServiceOrderQueryDTO query = normalize(queryDTO);
         Set<Long> carOrderIds = carOrderIdsInStore(storeId);
-        if (carOrderIds.isEmpty()) {
+        Set<Long> maintenanceOrderIds = maintenanceOrderIdsInStore(storeId);
+        Set<Long> rescueOrderIds = rescueOrderIdsInStore(storeId);
+        if (carOrderIds.isEmpty() && maintenanceOrderIds.isEmpty() && rescueOrderIds.isEmpty()) {
             return emptyPage(query);
         }
         // 提前 trim 避免 Java 参数评估顺序导致 NPE：.eq() 的第三个参数会在条件判断前被求值。
@@ -85,7 +97,10 @@ public class StoreOrderCenterService {
         Set<Long> matchedCustomerIds = findCustomerIds(keyword);
         Set<Long> matchedCarOrderIds = matchedCarOrderIdsInStore(storeId, keyword, matchedCustomerIds);
         Page<DistAfterSaleCase> page = afterSaleCaseMapper.selectPage(page(query), new LambdaQueryWrapper<DistAfterSaleCase>()
-            .in(DistAfterSaleCase::getCarOrderId, carOrderIds)
+            // 售后收益可能来自保养、救援等履约单。历史上只按购车订单 store_id 过滤，会让
+            // 已在本店履约并已产生收益的售后案件从订单中心消失。履约单的 store_id 是派单时
+            // 固化的归属快照，因此可安全作为与购车订单并列的可见性依据，不依赖可变的人员归属。
+            .and(wrapper -> appendAfterSaleStoreScope(wrapper, carOrderIds, maintenanceOrderIds, rescueOrderIds))
             .eq(orderStatus != null, DistAfterSaleCase::getCaseStatus, orderStatus)
             .and(keyword != null, wrapper -> {
                 wrapper.like(DistAfterSaleCase::getCaseNo, keyword)
@@ -101,6 +116,40 @@ public class StoreOrderCenterService {
             .orderByDesc(DistAfterSaleCase::getUpdateTime));
         Map<Long, DistUser> users = userMap(page.getRecords().stream().map(DistAfterSaleCase::getUserId).collect(Collectors.toSet()));
         return page.convert(item -> toAfterSaleCaseVO(item, users.get(item.getUserId())));
+    }
+
+    /**
+     * 查询门店售后订单时，保养履约单本身也属于售后订单，不应以是否已创建投诉/售后案件作为前提。
+     * 订单归属以“下单用户 -> 负责业务员 -> 业务员所属门店”的长期归属关系为准。
+     * 不以收益台账、订单快照或技术人员当前归属反推，避免因结算时点、历史数据缺列或人员转店导致
+     * 门店端漏单；归属表保存了业务员所在门店的业务快照，正好符合门店订单中心的可见性口径。
+     */
+    public IPage<AfterSaleCaseVO> listAfterSaleOrders(Long storeUserId, StoreServiceOrderQueryDTO queryDTO) {
+        Long storeId = requireStoreId(storeUserId);
+        StoreServiceOrderQueryDTO query = normalize(queryDTO);
+        Set<Long> ownerUserIds = ownerUserIdsAttributedToStore(storeId);
+        if (ownerUserIds.isEmpty()) {
+            return emptyPage(query);
+        }
+        String keyword = StringUtils.hasText(query.getKeyword()) ? query.getKeyword().trim() : null;
+        String orderStatus = StringUtils.hasText(query.getOrderStatus()) ? query.getOrderStatus().trim() : null;
+        Set<Long> matchedCustomerIds = findCustomerIds(keyword);
+        Page<DistMaintenanceOrder> maintenancePage = maintenanceOrderMapper.selectPage(page(query),
+            new LambdaQueryWrapper<DistMaintenanceOrder>()
+                .in(DistMaintenanceOrder::getUserId, ownerUserIds)
+                .eq(orderStatus != null, DistMaintenanceOrder::getOrderStatus, orderStatus)
+                .and(keyword != null, wrapper -> {
+                    wrapper.like(DistMaintenanceOrder::getOrderNo, keyword)
+                        .or().like(DistMaintenanceOrder::getContactName, keyword)
+                        .or().like(DistMaintenanceOrder::getContactPhone, keyword);
+                    if (!matchedCustomerIds.isEmpty()) {
+                        wrapper.or().in(DistMaintenanceOrder::getUserId, matchedCustomerIds);
+                    }
+                })
+                .orderByDesc(DistMaintenanceOrder::getCreateTime));
+        Map<Long, DistUser> users = userMap(maintenancePage.getRecords().stream()
+            .map(DistMaintenanceOrder::getUserId).collect(Collectors.toSet()));
+        return maintenancePage.convert(item -> toMaintenanceAfterSaleVO(item, users.get(item.getUserId())));
     }
 
     public IPage<ServiceOrderVO> listRescueOrders(Long storeUserId, StoreServiceOrderQueryDTO queryDTO) {
@@ -152,6 +201,69 @@ public class StoreOrderCenterService {
     }
 
     /**
+     * Returns technicians that can receive a waiting rescue order visible to the current store.
+     * The dispatch candidate list uses the same service-type and skill rules as the final assignment.
+     */
+    public List<ServiceTechnicianCandidateVO> listRescueTechnicianCandidates(Long storeUserId, Long orderId) {
+        DistRescueOrder order = requireRescueOrderInStore(storeUserId, orderId);
+        assertRescueOrderAssignable(order);
+        return technicianOrderService.listCandidates("rescue", orderId);
+    }
+
+    /**
+     * Assigns a technician while the rescue order remains pending and unclaimed.
+     * The central dispatch service repeats the status and technician checks in its conditional update,
+     * preventing a concurrent independent claim from being overwritten.
+     */
+    public void assignRescueTechnician(Long storeUserId, Long orderId, Long technicianId) {
+        DistRescueOrder order = requireRescueOrderInStore(storeUserId, orderId);
+        assertRescueOrderAssignable(order);
+        technicianOrderService.assign("rescue", orderId, technicianId);
+    }
+
+    /** Builds the current store's one-row rescue work-order export. */
+    public List<StoreRescueWorkOrderExportVO> listRescueWorkOrderExport(Long storeUserId, Long orderId) {
+        DistRescueOrder order = requireRescueOrderInStore(storeUserId, orderId);
+        DistStore store = storeService.getById(order.getStoreId());
+        DistServiceTechnician technician = order.getTechnicianId() == null ? null : technicianMapper.selectById(order.getTechnicianId());
+        DistUser customer = order.getUserId() == null ? null : userMapper.selectById(order.getUserId());
+        String customerName = customer == null ? order.getContactName()
+            : StringUtils.hasText(customer.getRealName()) ? customer.getRealName() : customer.getUsername();
+        String contactPhone = StringUtils.hasText(order.getContactPhone()) ? order.getContactPhone()
+            : customer == null ? null : customer.getPhone();
+        return List.of(new StoreRescueWorkOrderExportVO(
+            order.getOrderNo(), rescueStatusText(order.getOrderStatus()), payStatusText(order.getPayStatus()),
+            customerName, contactPhone, store == null ? null : store.getStoreName(), order.getServiceName(),
+            order.getFaultDesc(), order.getFullAddress(), technician == null ? "待分配" : technician.getName(),
+            order.getEstimatedArrivalMin(), (order.getTotalAmount() == null ? BigDecimal.ZERO : order.getTotalAmount()).toPlainString(),
+            formatDateTime(order.getCreateTime()), formatDateTime(order.getFinishTime()), order.getCompletionRemark()));
+    }
+
+    private DistRescueOrder requireRescueOrderInStore(Long storeUserId, Long orderId) {
+        requireStoreSnapshotColumn("dist_rescue_order");
+        DistRescueOrder order = rescueOrderMapper.selectById(orderId);
+        requireServiceOrderInStore(storeUserId, order == null ? null : order.getStoreId(), "救援工单");
+        return order;
+    }
+
+    private void assertRescueOrderAssignable(DistRescueOrder order) {
+        if (!"0".equals(order.getOrderStatus()) || order.getTechnicianId() != null) {
+            throw new ServiceException("该救援工单已被接单或状态已变化，不能再指派技师");
+        }
+    }
+
+    private String rescueStatusText(String value) {
+        return switch (value == null ? "" : value) {
+            case "0" -> "待确认";
+            case "1" -> "赶来中";
+            case "2" -> "救援中";
+            case "3" -> "已完成";
+            case "4" -> "已取消";
+            default -> value;
+        };
+    }
+
+    /**
      * 查询门店归属购车订单下的售后案件及其原始关联记录。
      *
      * <p>售后案件以购车订单的 storeId 确认门店归属；关联执行单仅按案件中已经保存的类型和
@@ -162,7 +274,7 @@ public class StoreOrderCenterService {
         DistAfterSaleCase afterSaleCase = afterSaleCaseMapper.selectById(caseId);
         CarOrder carOrder = afterSaleCase == null || afterSaleCase.getCarOrderId() == null
             ? null : carOrderMapper.selectById(afterSaleCase.getCarOrderId());
-        if (afterSaleCase == null || carOrder == null || !java.util.Objects.equals(carOrder.getStoreId(), storeId)) {
+        if (afterSaleCase == null || !isAfterSaleCaseInStore(afterSaleCase, carOrder, storeId)) {
             throw new ServiceException("售后工单不存在或不属于当前门店");
         }
 
@@ -172,11 +284,141 @@ public class StoreOrderCenterService {
             .eq(DistAfterSaleCaseEvent::getCaseId, caseId)
             .orderByAsc(DistAfterSaleCaseEvent::getId)));
         result.setCarOrder(carOrder);
-        result.setCarOrderInfo(carOrderInfoMapper.selectById(carOrder.getId()));
-        Long customerId = carOrder.getCustomerUserId() == null ? carOrder.getUserId() : carOrder.getCustomerUserId();
+        if (carOrder != null) {
+            result.setCarOrderInfo(carOrderInfoMapper.selectById(carOrder.getId()));
+        }
+        // 履约来源单也允许形成售后案件。购车订单缺失时沿用案件客户，避免详情授权已通过却
+        // 因展示附属信息空指针失败；来源单客户一致性仍由 populateAfterSaleSourceOrder 校验。
+        Long customerId = carOrder == null ? afterSaleCase.getUserId()
+            : carOrder.getCustomerUserId() == null ? carOrder.getUserId() : carOrder.getCustomerUserId();
         result.setCustomer(toCustomerRaw(customerId));
         populateAfterSaleSourceOrder(result, afterSaleCase);
         return result;
+    }
+
+    /**
+     * 保养履约单未创建售后案件时，仍需能从门店售后订单中心进入详情。
+     * 校验继续只使用派单快照 store_id，杜绝因技术人员转店导致历史订单跨店可见。
+     */
+    public StoreServiceOrderDetailRaw getMaintenanceAfterSaleOrderDetail(Long storeUserId, Long orderId) {
+        Long storeId = requireStoreId(storeUserId);
+        DistMaintenanceOrder maintenanceOrder = maintenanceOrderMapper.selectById(orderId);
+        if (maintenanceOrder == null || !ownerUserIdsAttributedToStore(storeId).contains(maintenanceOrder.getUserId())) {
+            throw new ServiceException("保养售后订单不存在或不属于当前门店");
+        }
+        StoreServiceOrderDetailRaw result = new StoreServiceOrderDetailRaw();
+        result.setOrderType("maintenance");
+        result.setMaintenanceOrder(maintenanceOrder);
+        // 历史保养订单可能尚未写入 store_id 快照；详情已按用户业务员归属通过鉴权时，
+        // 使用当前归属门店作为展示门店，避免前端出现空白，同时不改变权限边界。
+        DistStore store = storeService.getById(maintenanceOrder.getStoreId() == null ? storeId : maintenanceOrder.getStoreId());
+        result.setStoreName(store == null ? null : store.getStoreName());
+        result.setMaintenanceOrderItems(maintenanceOrderItemMapper.selectList(new LambdaQueryWrapper<DistMaintenanceOrderItem>()
+            .eq(DistMaintenanceOrderItem::getOrderId, orderId)
+            .orderByAsc(DistMaintenanceOrderItem::getId)));
+        result.setCustomer(toCustomerRaw(maintenanceOrder.getUserId()));
+        result.setTechnician(toTechnicianRaw(maintenanceOrder.getTechnicianId()));
+        return result;
+    }
+
+    /**
+     * Returns the technicians eligible to receive a current store's waiting maintenance order.
+     * Candidate lookup and the final assignment both reuse the central dispatch service so audit,
+     * availability and required-skill checks cannot drift between the two operations.
+     */
+    public List<ServiceTechnicianCandidateVO> listMaintenanceTechnicianCandidates(Long storeUserId, Long orderId) {
+        Long storeId = requireStoreId(storeUserId);
+        assertMaintenanceOrderAssignable(requireMaintenanceOrderInStore(storeId, orderId));
+        return technicianOrderService.listCandidates("maintenance", orderId);
+    }
+
+    /**
+     * Assigns a technician only while the order remains waiting and unclaimed.
+     * The lower-level conditional update performs the same check again to protect this operation
+     * from concurrent technician claims after the pre-check finishes.
+     */
+    public void assignMaintenanceTechnician(Long storeUserId, Long orderId, Long technicianId) {
+        Long storeId = requireStoreId(storeUserId);
+        assertMaintenanceOrderAssignable(requireMaintenanceOrderInStore(storeId, orderId));
+        technicianOrderService.assign("maintenance", orderId, technicianId);
+    }
+
+    /**
+     * Builds a one-row work-order export after applying the same store visibility rule as detail.
+     * This prevents an otherwise authenticated store user from exporting another store's order by id.
+     */
+    public List<StoreMaintenanceWorkOrderExportVO> listMaintenanceWorkOrderExport(Long storeUserId, Long orderId) {
+        Long storeId = requireStoreId(storeUserId);
+        DistMaintenanceOrder order = requireMaintenanceOrderInStore(storeId, orderId);
+        DistStore store = storeService.getById(order.getStoreId() == null ? storeId : order.getStoreId());
+        DistServiceTechnician technician = order.getTechnicianId() == null ? null : technicianMapper.selectById(order.getTechnicianId());
+        List<DistMaintenanceOrderItem> items = maintenanceOrderItemMapper.selectList(new LambdaQueryWrapper<DistMaintenanceOrderItem>()
+            .eq(DistMaintenanceOrderItem::getOrderId, orderId)
+            .orderByAsc(DistMaintenanceOrderItem::getId));
+        String serviceItems = items.stream()
+            .map(item -> (StringUtils.hasText(item.getServiceName()) ? item.getServiceName() : "保养服务")
+                + " x" + (item.getQuantity() == null ? 1 : item.getQuantity()))
+            .collect(Collectors.joining("；"));
+        DistUser customer = order.getUserId() == null ? null : userMapper.selectById(order.getUserId());
+        String customerName = customer == null ? order.getContactName()
+            : StringUtils.hasText(customer.getRealName()) ? customer.getRealName() : customer.getUsername();
+        String contactPhone = StringUtils.hasText(order.getContactPhone()) ? order.getContactPhone()
+            : customer == null ? null : customer.getPhone();
+        return List.of(new StoreMaintenanceWorkOrderExportVO(
+            order.getOrderNo(), maintenanceStatusText(order.getOrderStatus()), payStatusText(order.getPayStatus()),
+            customerName, contactPhone, store == null ? null : store.getStoreName(), formatAppointmentTime(order),
+            order.getFullAddress(), technician == null ? "待分配" : technician.getName(), serviceItems,
+            (order.getTotalAmount() == null ? BigDecimal.ZERO : order.getTotalAmount()).toPlainString(),
+            formatDateTime(order.getCreateTime()), formatDateTime(order.getFinishTime()), order.getCompletionRemark()));
+    }
+
+    private DistMaintenanceOrder requireMaintenanceOrderInStore(Long storeId, Long orderId) {
+        DistMaintenanceOrder order = maintenanceOrderMapper.selectById(orderId);
+        if (order == null || !ownerUserIdsAttributedToStore(storeId).contains(order.getUserId())) {
+            throw new ServiceException("保养售后订单不存在或不属于当前门店");
+        }
+        return order;
+    }
+
+    private void assertMaintenanceOrderAssignable(DistMaintenanceOrder order) {
+        if (!"0".equals(order.getOrderStatus()) || order.getTechnicianId() != null) {
+            throw new ServiceException("该工单已被接单或状态已变化，不能再指派技师");
+        }
+    }
+
+    private String formatAppointmentTime(DistMaintenanceOrder order) {
+        String date = order.getAppointmentDate() == null ? "" : order.getAppointmentDate().toString();
+        String time = order.getAppointmentTime() == null ? "" : order.getAppointmentTime();
+        String value = (date + " " + time).trim();
+        return StringUtils.hasText(value) ? value : null;
+    }
+
+    /**
+     * BaseEntity 的创建时间使用 Date，而保养订单的完工时间使用 LocalDateTime；
+     * 导出时统一转换为门店可读的分钟级时间，避免将两种持久化时间类型混用。
+     */
+    private String formatDateTime(Date value) {
+        return value == null ? null : LocalDateTime.ofInstant(value.toInstant(), ZoneId.systemDefault())
+            .format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm"));
+    }
+
+    private String formatDateTime(LocalDateTime value) {
+        return value == null ? null : value.format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm"));
+    }
+
+    private String maintenanceStatusText(String value) {
+        return switch (value == null ? "" : value) {
+            case "0" -> "待接单";
+            case "1" -> "待处理";
+            case "2" -> "服务中";
+            case "3" -> "已完成";
+            case "4" -> "已取消";
+            default -> value;
+        };
+    }
+
+    private String payStatusText(String value) {
+        return "1".equals(value) ? "已支付" : "未支付";
     }
 
     private Long requireStoreId(Long storeUserId) {
@@ -322,6 +564,92 @@ public class StoreOrderCenterService {
             .stream().map(CarOrder::getId).collect(Collectors.toSet());
     }
 
+    /**
+     * 归属表是用户与业务员关系的唯一业务事实。只按 store_id 取用户集合即可覆盖该门店内全部业务员，
+     * 不需要也不能把店长本人限定为收益受益人，否则同门店业务员服务的客户订单会被错误过滤。
+     */
+    private Set<Long> ownerUserIdsAttributedToStore(Long storeId) {
+        return ownerSalesmanAttributionMapper.selectList(new LambdaQueryWrapper<DistOwnerSalesmanAttribution>()
+                .select(DistOwnerSalesmanAttribution::getOwnerUserId)
+                .eq(DistOwnerSalesmanAttribution::getStoreId, storeId)
+                .isNotNull(DistOwnerSalesmanAttribution::getSalesmanUserId))
+            .stream()
+            .map(DistOwnerSalesmanAttribution::getOwnerUserId)
+            .filter(java.util.Objects::nonNull)
+            .collect(Collectors.toSet());
+    }
+
+    /**
+     * 保养单和救援单的门店快照在派单时写入，优先于技术人员当前归属用于订单权限判断。
+     * 数据库尚未执行快照迁移时返回空集合，保持原有购车订单路径可用且不泄露历史工单。
+     */
+    private Set<Long> maintenanceOrderIdsInStore(Long storeId) {
+        if (!hasStoreSnapshotColumn("dist_maintenance_order")) {
+            return Collections.emptySet();
+        }
+        return maintenanceOrderMapper.selectList(new LambdaQueryWrapper<DistMaintenanceOrder>()
+                .select(DistMaintenanceOrder::getId)
+                .eq(DistMaintenanceOrder::getStoreId, storeId))
+            .stream().map(DistMaintenanceOrder::getId).collect(Collectors.toSet());
+    }
+
+    private Set<Long> rescueOrderIdsInStore(Long storeId) {
+        if (!hasStoreSnapshotColumn("dist_rescue_order")) {
+            return Collections.emptySet();
+        }
+        return rescueOrderMapper.selectList(new LambdaQueryWrapper<DistRescueOrder>()
+                .select(DistRescueOrder::getId)
+                .eq(DistRescueOrder::getStoreId, storeId))
+            .stream().map(DistRescueOrder::getId).collect(Collectors.toSet());
+    }
+
+    /**
+     * 列表与详情必须使用相同的门店范围，避免列表可见但详情被拒绝，或直接传 ID 越权读取。
+     */
+    private boolean isAfterSaleCaseInStore(DistAfterSaleCase afterSaleCase, CarOrder carOrder, Long storeId) {
+        if (carOrder != null && java.util.Objects.equals(carOrder.getStoreId(), storeId)) {
+            return true;
+        }
+        if (afterSaleCase.getSourceOrderId() == null || !StringUtils.hasText(afterSaleCase.getSourceOrderType())) {
+            return false;
+        }
+        String sourceType = afterSaleCase.getSourceOrderType().trim();
+        if ("maintenance".equalsIgnoreCase(sourceType) && hasStoreSnapshotColumn("dist_maintenance_order")) {
+            DistMaintenanceOrder order = maintenanceOrderMapper.selectById(afterSaleCase.getSourceOrderId());
+            return order != null && java.util.Objects.equals(order.getStoreId(), storeId);
+        }
+        if ("rescue".equalsIgnoreCase(sourceType) && hasStoreSnapshotColumn("dist_rescue_order")) {
+            DistRescueOrder order = rescueOrderMapper.selectById(afterSaleCase.getSourceOrderId());
+            return order != null && java.util.Objects.equals(order.getStoreId(), storeId);
+        }
+        return false;
+    }
+
+    /** 将三个独立来源压缩为同一个 SQL 分组，防止后续状态、关键词条件改变 OR 的结合关系。 */
+    private void appendAfterSaleStoreScope(com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<DistAfterSaleCase> wrapper,
+                                           Set<Long> carOrderIds, Set<Long> maintenanceOrderIds, Set<Long> rescueOrderIds) {
+        boolean hasScope = false;
+        if (!carOrderIds.isEmpty()) {
+            wrapper.in(DistAfterSaleCase::getCarOrderId, carOrderIds);
+            hasScope = true;
+        }
+        if (!maintenanceOrderIds.isEmpty()) {
+            if (hasScope) {
+                wrapper.or();
+            }
+            wrapper.eq(DistAfterSaleCase::getSourceOrderType, "maintenance")
+                .in(DistAfterSaleCase::getSourceOrderId, maintenanceOrderIds);
+            hasScope = true;
+        }
+        if (!rescueOrderIds.isEmpty()) {
+            if (hasScope) {
+                wrapper.or();
+            }
+            wrapper.eq(DistAfterSaleCase::getSourceOrderType, "rescue")
+                .in(DistAfterSaleCase::getSourceOrderId, rescueOrderIds);
+        }
+    }
+
 
     /**
      * 门店订单中心的搜索框会在多个服务类页签之间复用，因此这里统一把客户姓名、登录名和手机号
@@ -395,7 +723,7 @@ public class StoreOrderCenterService {
 
     private AfterSaleCaseVO toAfterSaleCaseVO(DistAfterSaleCase source, DistUser user) {
         AfterSaleCaseVO result = new AfterSaleCaseVO();
-        result.setId(source.getId()); result.setCaseNo(source.getCaseNo()); result.setCaseType(source.getCaseType());
+        result.setId(source.getId()); result.setRecordType("case"); result.setCaseNo(source.getCaseNo()); result.setCaseType(source.getCaseType());
         result.setSourceOrderType(source.getSourceOrderType()); result.setSourceOrderId(source.getSourceOrderId());
         result.setCarOrderId(source.getCarOrderId()); result.setUserId(source.getUserId()); result.setTitle(source.getTitle());
         result.setContent(source.getContent()); result.setPriority(source.getPriority()); result.setCaseStatus(source.getCaseStatus());
@@ -404,6 +732,28 @@ public class StoreOrderCenterService {
         // 售后 VO 沿用售后领域的 LocalDateTime，而 BaseEntity 的审计时间为 Date；此处只转换类型，不做展示格式化。
         result.setCreateTime(toLocalDateTime(source.getCreateTime()));
         result.setCustomerName(user == null ? null : StringUtils.hasText(user.getRealName()) ? user.getRealName() : user.getUsername());
+        return result;
+    }
+
+    /** 将保养履约单映射成订单中心共用的售后行，金额和状态仍以原订单为准。 */
+    private AfterSaleCaseVO toMaintenanceAfterSaleVO(DistMaintenanceOrder source, DistUser user) {
+        AfterSaleCaseVO result = new AfterSaleCaseVO();
+        result.setId(source.getId());
+        result.setRecordType("maintenance");
+        result.setCaseNo(source.getOrderNo());
+        result.setCaseType("maintenance");
+        result.setSourceOrderType("maintenance");
+        result.setSourceOrderId(source.getId());
+        result.setUserId(source.getUserId());
+        result.setTitle("保养服务");
+        result.setContent(source.getFullAddress());
+        result.setCaseStatus(source.getOrderStatus());
+        result.setTotalAmount(source.getTotalAmount());
+        result.setTechnicianId(source.getTechnicianId());
+        result.setStoreId(source.getStoreId());
+        result.setCreateTime(toLocalDateTime(source.getCreateTime()));
+        result.setCustomerName(user == null ? source.getContactName()
+            : StringUtils.hasText(user.getRealName()) ? user.getRealName() : user.getUsername());
         return result;
     }
 

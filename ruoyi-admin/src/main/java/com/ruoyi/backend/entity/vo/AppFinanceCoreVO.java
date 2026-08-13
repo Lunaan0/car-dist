@@ -17,15 +17,15 @@ import lombok.NoArgsConstructor;
 @AllArgsConstructor
 public class AppFinanceCoreVO {
 
-    /** 门店总收益（分），历史所有已入账且未冲正的台账累计金额 */
+    /** 门店总收益（分），支付成功后累加、退款后回冲的门店订单实收快照累计金额。 */
     private Long totalIncomeCents;
 
-    /** 本月佣金（分），本自然月内入账的台账累计金额 */
+    /** 本月佣金（分），本自然月内入账的佣金类型台账累计金额 */
     private Long monthlyCommissionCents;
 
-    /** 待结算金额（分），状态为 pending 或 available 的台账累计金额 */
+    /** 待结算金额（分），状态为 pending 或 settling 的台账累计金额 */
     private Long pendingSettlementCents;
 
-    /** 已结算金额（分），状态为 settled 的台账累计金额 */
+    /** 已结算金额（分），状态为 settled、withdrawing 或 withdrawn 的台账累计金额 */
     private Long settledCents;
 }

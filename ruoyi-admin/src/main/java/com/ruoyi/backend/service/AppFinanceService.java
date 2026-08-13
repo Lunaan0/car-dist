@@ -1,21 +1,29 @@
 package com.ruoyi.backend.service;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.ruoyi.backend.entity.domain.DistFinanceLedger;
 import com.ruoyi.backend.entity.domain.DistFinanceWithdrawal;
 import com.ruoyi.backend.entity.domain.DistStore;
+import com.ruoyi.backend.entity.domain.DistStoreRevenueSnapshot;
 import com.ruoyi.backend.entity.domain.DistUser;
 import com.ruoyi.backend.entity.dto.AppFinanceDetailQueryDTO;
 import com.ruoyi.backend.entity.dto.AppFinanceTrendQueryDTO;
 import com.ruoyi.backend.entity.dto.FinanceWithdrawalCreateDTO;
-import com.ruoyi.backend.entity.dto.SalesmanWithdrawalCreateDTO;
 import com.ruoyi.backend.entity.vo.AppFinanceLedgerVO;
+import com.ruoyi.backend.entity.vo.AppFinanceDetailPageVO;
+import com.ruoyi.backend.entity.vo.AppFinanceDetailSummaryVO;
+import com.ruoyi.backend.entity.vo.AppFinanceCoreVO;
 import com.ruoyi.backend.entity.vo.SalesmanWithdrawalOverviewVO;
 import com.ruoyi.backend.entity.vo.SalesmanWithdrawalResultVO;
+import com.ruoyi.backend.entity.vo.StoreRevenueTrendVO;
 import com.ruoyi.backend.enums.DistUserRoleType;
 import com.ruoyi.backend.mapper.DistFinanceLedgerMapper;
 import com.ruoyi.backend.mapper.DistFinanceWithdrawalMapper;
+import com.ruoyi.backend.mapper.DistStoreRevenueDailySnapshotMapper;
+import com.ruoyi.backend.mapper.DistStoreRevenueSnapshotMapper;
 import com.ruoyi.common.exception.ServiceException;
+import com.ruoyi.common.utils.PageUtils;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 
@@ -27,9 +35,9 @@ import java.util.Set;
 /**
  * 门店端财务中心原始台账查询服务。
  *
- * <p>前端页面仍然保留“核心数据 / 趋势 / 近期收益 / 收益明细”四个入口，但后端返回值统一为
- * {@code dist_finance_ledger} 表中的原始记录，只负责门店身份校验和必要的查询条件过滤，
- * 不再在服务层做聚合、展示文案映射或结构重组。</p>
+ * <p>核心数据入口返回受益人范围内的金额汇总；趋势、近期收益和收益明细入口返回
+ * {@code dist_finance_ledger} 表中的原始记录。服务层统一负责门店身份校验、受益人范围
+ * 限制和与财务状态一致的统计口径，展示文案仍由客户端处理。</p>
  */
 @Service
 @RequiredArgsConstructor
@@ -70,25 +78,49 @@ public class AppFinanceService {
     private final IDistFinanceCenterService financeCenterService;
     private final DistFinanceLedgerMapper ledgerMapper;
     private final DistFinanceWithdrawalMapper withdrawalMapper;
+    private final DistStoreRevenueSnapshotMapper revenueSnapshotMapper;
+    private final DistStoreRevenueDailySnapshotMapper revenueDailySnapshotMapper;
 
-    public List<AppFinanceLedgerVO> getCore(Long managerUserId) {
+    /**
+     * 汇总当前店长名下、未冲正的门店现金台账，作为财务中心顶部四张指标卡片的数据源。
+     *
+     * <p>"待结算"只包括尚未可提现的 {@code pending} 和进入结算单的 {@code settling}；
+     * {@code available} 已是可提现金额，由提现入口单独展示，不能重复计入待结算。</p>
+     */
+    public AppFinanceCoreVO getCore(Long managerUserId) {
         Long storeId = resolveStoreId(managerUserId);
-        LambdaQueryWrapper<DistFinanceLedger> wrapper = baseStoreWrapper(storeId)
+        LambdaQueryWrapper<DistFinanceLedger> wrapper = baseStoreWrapper(managerUserId, storeId)
             .orderByDesc(DistFinanceLedger::getOccurredTime)
             .orderByDesc(DistFinanceLedger::getId);
-        return toAppLedgerVos(ledgerMapper.selectList(wrapper));
+        List<DistFinanceLedger> ledgers = ledgerMapper.selectList(wrapper);
+        LocalDate currentMonthStart = LocalDate.now().withDayOfMonth(1);
+        LocalDateTime currentMonthStartTime = currentMonthStart.atStartOfDay();
+        LocalDateTime nextMonthStartTime = currentMonthStart.plusMonths(1).atStartOfDay();
+
+        DistStoreRevenueSnapshot revenueSnapshot = revenueSnapshotMapper.selectById(storeId);
+        return AppFinanceCoreVO.builder()
+            // 累计实收必须来自订单支付快照，而不是佣金台账：佣金是门店可分配的收入项目，
+            // 不能等同于顾客支付的所有订单款项，也不应随提现/结算状态改变。
+            .totalIncomeCents(revenueSnapshot == null || revenueSnapshot.getTotalRevenueCents() == null
+                ? 0L : revenueSnapshot.getTotalRevenueCents())
+            .monthlyCommissionCents(sumAmounts(ledgers.stream()
+                .filter(ledger -> LEDGER_TYPE_COMMISSION.equals(ledger.getLedgerType()))
+                .filter(ledger -> isWithin(ledger.getOccurredTime(), currentMonthStartTime, nextMonthStartTime))
+                .toList()))
+            .pendingSettlementCents(sumAmounts(ledgers.stream()
+                .filter(ledger -> PENDING_STATUSES.contains(ledger.getLedgerStatus()))
+                .toList()))
+            .settledCents(sumAmounts(ledgers.stream()
+                .filter(ledger -> SETTLED_STATUSES.contains(ledger.getLedgerStatus()))
+                .toList()))
+            .build();
     }
 
-    public List<AppFinanceLedgerVO> getTrend(Long managerUserId, AppFinanceTrendQueryDTO queryDTO) {
+    public List<StoreRevenueTrendVO> getTrend(Long managerUserId, AppFinanceTrendQueryDTO queryDTO) {
         Long storeId = resolveStoreId(managerUserId);
         TrendWindow trendWindow = resolveTrendWindow(queryDTO);
-
-        LambdaQueryWrapper<DistFinanceLedger> wrapper = baseStoreWrapper(storeId)
-            .ge(DistFinanceLedger::getOccurredTime, trendWindow.startTime())
-            .lt(DistFinanceLedger::getOccurredTime, trendWindow.endTimeExclusive())
-            .orderByAsc(DistFinanceLedger::getOccurredTime)
-            .orderByAsc(DistFinanceLedger::getId);
-        return toAppLedgerVos(ledgerMapper.selectList(wrapper));
+        return revenueDailySnapshotMapper.selectTrend(storeId,
+            trendWindow.startTime().toLocalDate(), trendWindow.endTimeExclusive().minusNanos(1).toLocalDate());
     }
 
     public List<AppFinanceLedgerVO> getRecentIncome(Long managerUserId) {
@@ -96,17 +128,33 @@ public class AppFinanceService {
         LocalDateTime recentStart = LocalDate.now().minusDays(6).atStartOfDay();
         LocalDateTime nowExclusive = LocalDateTime.now().plusNanos(1);
 
-        LambdaQueryWrapper<DistFinanceLedger> wrapper = baseStoreWrapper(storeId)
+        LambdaQueryWrapper<DistFinanceLedger> wrapper = baseStoreWrapper(managerUserId, storeId)
             .ge(DistFinanceLedger::getOccurredTime, recentStart)
             .lt(DistFinanceLedger::getOccurredTime, nowExclusive)
             .gt(DistFinanceLedger::getAmountCents, 0L)
             .orderByDesc(DistFinanceLedger::getOccurredTime)
-            .orderByDesc(DistFinanceLedger::getId);
+            .orderByDesc(DistFinanceLedger::getId)
+            .last("LIMIT 7");
         return toAppLedgerVos(ledgerMapper.selectList(wrapper));
     }
 
-    public List<AppFinanceLedgerVO> getDetail(Long managerUserId, AppFinanceDetailQueryDTO queryDTO) {
-        return toAppLedgerVos(listDetailLedgers(managerUserId, queryDTO));
+    public AppFinanceDetailPageVO getDetail(Long managerUserId, AppFinanceDetailQueryDTO queryDTO) {
+        DetailQueryContext context = resolveDetailQueryContext(managerUserId, queryDTO);
+        Page<DistFinanceLedger> page = new Page<>(context.pageNum(), context.pageSize());
+        Page<DistFinanceLedger> result = ledgerMapper.selectPage(page, context.wrapper());
+        AppFinanceDetailSummaryVO summary = ledgerMapper.selectAppDetailSummary(
+            context.storeId(), managerUserId, context.monthWindow().startTime(), context.monthWindow().endTimeExclusive(),
+            context.detailTab(), context.detailType());
+
+        return AppFinanceDetailPageVO.builder()
+            .total(result.getTotal())
+            .pages(result.getPages())
+            .current(result.getCurrent())
+            .size(result.getSize())
+            .totalIncomeCents(summary == null || summary.getTotalIncomeCents() == null ? 0L : summary.getTotalIncomeCents())
+            .totalExpenseCents(summary == null || summary.getTotalExpenseCents() == null ? 0L : summary.getTotalExpenseCents())
+            .records(toAppLedgerVos(result.getRecords()))
+            .build();
     }
 
     /**
@@ -137,10 +185,18 @@ public class AppFinanceService {
             .build();
     }
 
-    public SalesmanWithdrawalResultVO createWithdrawal(Long managerUserId, SalesmanWithdrawalCreateDTO request) {
+    public SalesmanWithdrawalResultVO createWithdrawal(Long managerUserId) {
         DistUser manager = requireStoreManager(managerUserId);
         if (bankCardService.getCurrentBankCardEntity(manager.getId()) == null) {
             throw new ServiceException("请先绑定提现银行卡");
+        }
+        // 提现单创建会冻结台账。先阻止同一店长重复申请，避免并发点击时产生两笔待处理申请；
+        // 财务中心仍保留台账状态的 CAS 校验，作为跨请求并发情况下的最终兜底。
+        long pendingCount = withdrawalMapper.selectCount(new LambdaQueryWrapper<DistFinanceWithdrawal>()
+            .eq(DistFinanceWithdrawal::getApplicantUserId, manager.getId())
+            .in(DistFinanceWithdrawal::getAuditStatus, "pending", "approved"));
+        if (pendingCount > 0) {
+            throw new ServiceException("您已有一笔提现申请正在处理中，请等待审核完成后再发起");
         }
         List<DistFinanceLedger> ledgers = listWithdrawableLedgers(manager.getId(), manager.getStoreId());
         if (ledgers.isEmpty()) {
@@ -150,9 +206,14 @@ public class AppFinanceService {
             .map(DistFinanceLedger::getAmountCents)
             .mapToLong(value -> value == null ? 0L : value)
             .sum();
-        if (request.getApplyAmountCents() == null || request.getApplyAmountCents() != availableAmount) {
-            throw new ServiceException("提现金额必须等于当前全部可提现金额");
+        var config = deliveryRuleConfigService.getConfig();
+        Long configuredThreshold = config == null ? 0L : config.getWithdrawThresholdCents();
+        long threshold = configuredThreshold == null ? 0L : configuredThreshold;
+        if (availableAmount < threshold) {
+            throw new ServiceException("当前可提现金额未达到最低提现门槛");
         }
+        // 门店端只支持全部提现，金额和台账范围只能以创建瞬间的服务端查询结果为准。
+        // 因此接口不接收客户端金额，避免页面余额过期或请求篡改造成申请金额与冻结台账不一致。
         FinanceWithdrawalCreateDTO dto = new FinanceWithdrawalCreateDTO();
         dto.setApplicantUserId(manager.getId());
         dto.setApplyAmountCents(availableAmount);
@@ -169,12 +230,18 @@ public class AppFinanceService {
     }
 
     private List<DistFinanceLedger> listDetailLedgers(Long managerUserId, AppFinanceDetailQueryDTO queryDTO) {
+        return ledgerMapper.selectList(resolveDetailQueryContext(managerUserId, queryDTO).wrapper());
+    }
+
+    private DetailQueryContext resolveDetailQueryContext(Long managerUserId, AppFinanceDetailQueryDTO queryDTO) {
         Long storeId = resolveStoreId(managerUserId);
         String detailTab = normalizeDetailTab(queryDTO == null ? null : queryDTO.getTab());
         String detailType = normalizeDetailType(queryDTO == null ? null : queryDTO.getType());
         MonthWindow monthWindow = resolveMonthWindow(queryDTO == null ? null : queryDTO.getMonth());
+        int pageNum = PageUtils.normalizePageNum(queryDTO == null ? null : queryDTO.getPageNum());
+        int pageSize = PageUtils.normalizePageSize(queryDTO == null ? null : queryDTO.getPageSize(), 20, 100);
 
-        LambdaQueryWrapper<DistFinanceLedger> wrapper = baseStoreWrapper(storeId)
+        LambdaQueryWrapper<DistFinanceLedger> wrapper = baseStoreWrapper(managerUserId, storeId)
             .ge(DistFinanceLedger::getOccurredTime, monthWindow.startTime())
             .lt(DistFinanceLedger::getOccurredTime, monthWindow.endTimeExclusive());
 
@@ -184,7 +251,7 @@ public class AppFinanceService {
         wrapper
             .orderByDesc(DistFinanceLedger::getOccurredTime)
             .orderByDesc(DistFinanceLedger::getId);
-        return ledgerMapper.selectList(wrapper);
+        return new DetailQueryContext(storeId, detailTab, detailType, monthWindow, pageNum, pageSize, wrapper);
     }
 
     private List<AppFinanceLedgerVO> toAppLedgerVos(List<DistFinanceLedger> ledgers) {
@@ -203,9 +270,29 @@ public class AppFinanceService {
             .build()).toList();
     }
 
-    private LambdaQueryWrapper<DistFinanceLedger> baseStoreWrapper(Long storeId) {
+    private long sumAmounts(List<DistFinanceLedger> ledgers) {
+        return ledgers.stream()
+            .map(DistFinanceLedger::getAmountCents)
+            .mapToLong(amount -> amount == null ? 0L : amount)
+            .sum();
+    }
+
+    private boolean isWithin(LocalDateTime occurredTime, LocalDateTime startInclusive, LocalDateTime endExclusive) {
+        return occurredTime != null
+            && !occurredTime.isBefore(startInclusive)
+            && occurredTime.isBefore(endExclusive);
+    }
+
+    /**
+     * 店长财务中心只能读取其本人作为受益人的门店台账。
+     *
+     * <p>业务员台账会携带相同的 {@code storeId}，仅按门店过滤会将业务员分佣错误计入
+     * 店铺收入。因此所有财务中心的展示型查询都必须同时以门店和店长受益人作为边界。</p>
+     */
+    private LambdaQueryWrapper<DistFinanceLedger> baseStoreWrapper(Long managerUserId, Long storeId) {
         return new LambdaQueryWrapper<DistFinanceLedger>()
             .eq(DistFinanceLedger::getStoreId, storeId)
+            .eq(DistFinanceLedger::getBeneficiaryUserId, managerUserId)
             .ne(DistFinanceLedger::getLedgerStatus, STATUS_REVERSED);
     }
 
@@ -345,5 +432,9 @@ public class AppFinanceService {
     }
 
     private record TrendWindow(LocalDateTime startTime, LocalDateTime endTimeExclusive) {
+    }
+
+    private record DetailQueryContext(Long storeId, String detailTab, String detailType, MonthWindow monthWindow,
+                                      int pageNum, int pageSize, LambdaQueryWrapper<DistFinanceLedger> wrapper) {
     }
 }

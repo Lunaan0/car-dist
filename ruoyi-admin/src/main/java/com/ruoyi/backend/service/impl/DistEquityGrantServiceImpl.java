@@ -330,6 +330,8 @@ public class DistEquityGrantServiceImpl extends ServiceImpl<DistEquityGrantMappe
         if (getBaseMapper().update(null, update) != 1) {
             throw new ServiceException("股权期权记录已被其他操作修改，请刷新后重试");
         }
+        // 编辑后的权益金额、有效期和状态均会影响门店端可见台账，使用独立事件键触发一次更新提醒。
+        salesmanBusinessNotificationService.notifyBenefitChanged(getById(grant.getId()), "updated");
     }
 
     @Override
@@ -354,6 +356,9 @@ public class DistEquityGrantServiceImpl extends ServiceImpl<DistEquityGrantMappe
         if (!updated) {
             throw new ServiceException("存在已作废的股权期权记录，请刷新后重试");
         }
+        // 批量作废需要按单条权益记录派发，确保每个持有人及其所属门店都能收到对应提醒。
+        ids.stream().map(this::getById).filter(Objects::nonNull)
+            .forEach(grant -> salesmanBusinessNotificationService.notifyBenefitChanged(grant, "revoked"));
     }
 
     /**
@@ -522,24 +527,40 @@ public class DistEquityGrantServiceImpl extends ServiceImpl<DistEquityGrantMappe
      */
     private void syncGrantStatuses() {
         LocalDate today = LocalDate.now();
-        // 生效日还没到的记录统一视为待生效。
-        update(new LambdaUpdateWrapper<DistEquityGrant>()
+        // 作废记录是终态，绝不能在每日同步时被重新激活。先找出实际发生状态转换的记录，
+        // 再在更新成功后发送一次状态更新通知，避免“无变化的轮询”反复打扰持有人和店长。
+        List<DistEquityGrant> pendingEffective = list(new LambdaQueryWrapper<DistEquityGrant>()
             .gt(DistEquityGrant::getEffectiveDate, today)
-            .ne(DistEquityGrant::getGrantStatus, STATUS_PENDING_EFFECTIVE)
-            .set(DistEquityGrant::getGrantStatus, STATUS_PENDING_EFFECTIVE));
-        // 已生效但尚未解锁的记录处于锁定中。
-        update(new LambdaUpdateWrapper<DistEquityGrant>()
+            .notIn(DistEquityGrant::getGrantStatus, STATUS_PENDING_EFFECTIVE, STATUS_REVOKED));
+        updateGrantStatuses(pendingEffective, STATUS_PENDING_EFFECTIVE, "pending-effective");
+
+        List<DistEquityGrant> locked = list(new LambdaQueryWrapper<DistEquityGrant>()
             .le(DistEquityGrant::getEffectiveDate, today)
             .isNotNull(DistEquityGrant::getUnlockDate)
             .gt(DistEquityGrant::getUnlockDate, today)
-            .ne(DistEquityGrant::getGrantStatus, STATUS_LOCKED)
-            .set(DistEquityGrant::getGrantStatus, STATUS_LOCKED));
-        // 未配置解锁日或解锁日已到的记录统一激活。
-        update(new LambdaUpdateWrapper<DistEquityGrant>()
+            .notIn(DistEquityGrant::getGrantStatus, STATUS_LOCKED, STATUS_REVOKED));
+        updateGrantStatuses(locked, STATUS_LOCKED, "locked");
+
+        List<DistEquityGrant> active = list(new LambdaQueryWrapper<DistEquityGrant>()
             .le(DistEquityGrant::getEffectiveDate, today)
             .and(wrapper -> wrapper.isNull(DistEquityGrant::getUnlockDate).or().le(DistEquityGrant::getUnlockDate, today))
-            .ne(DistEquityGrant::getGrantStatus, STATUS_ACTIVE)
-            .set(DistEquityGrant::getGrantStatus, STATUS_ACTIVE));
+            .notIn(DistEquityGrant::getGrantStatus, STATUS_ACTIVE, STATUS_REVOKED));
+        updateGrantStatuses(active, STATUS_ACTIVE, "active");
+    }
+
+    /**
+     * 状态同步只有实际更新成功时才派发通知。按 ID 与原状态双条件更新，避免并发编辑后把旧快照的
+     * 状态写回；派发时重新读取记录，以便事件键包含持久化后的更新时间。
+     */
+    private void updateGrantStatuses(List<DistEquityGrant> grants, String targetStatus, String eventType) {
+        for (DistEquityGrant grant : grants) {
+            if (getBaseMapper().update(null, new LambdaUpdateWrapper<DistEquityGrant>()
+                .eq(DistEquityGrant::getId, grant.getId())
+                .eq(DistEquityGrant::getGrantStatus, grant.getGrantStatus())
+                .set(DistEquityGrant::getGrantStatus, targetStatus)) == 1) {
+                salesmanBusinessNotificationService.notifyBenefitChanged(getById(grant.getId()), eventType);
+            }
+        }
     }
 
     private DistUserLevel resolveEligibleLevel(Integer code) {

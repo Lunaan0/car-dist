@@ -643,6 +643,9 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
         }
         if ("pay".equals(action)) {
             requirePaymentVoucher(dto);
+            // 提现付款会把关联台账推进为已提现，属于不可逆的资金登记动作。
+            // 必须由与审批人不同的财务账号执行，避免单个账号同时决定审核结果并完成付款确认。
+            assertDifferentFinanceOperator(withdrawal.getAuditBy(), operator, "提现审核人与付款登记人不能是同一账号");
         }
 
         LambdaUpdateWrapper<DistFinanceWithdrawal> update = new LambdaUpdateWrapper<DistFinanceWithdrawal>()

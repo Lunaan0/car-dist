@@ -4,7 +4,9 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.ruoyi.backend.entity.domain.CarOrder;
 import com.ruoyi.backend.entity.domain.DistAccessoryOrder;
 import com.ruoyi.backend.entity.domain.DistAfterSaleCase;
+import com.ruoyi.backend.entity.domain.DistFinanceLedger;
 import com.ruoyi.backend.entity.domain.DistMaintenanceOrder;
+import com.ruoyi.backend.entity.domain.DistOwnerSalesmanAttribution;
 import com.ruoyi.backend.entity.domain.DistReferralIncomeDetail;
 import com.ruoyi.backend.entity.domain.DistRescueOrder;
 import com.ruoyi.backend.entity.domain.DistServiceTechnician;
@@ -20,11 +22,15 @@ import com.ruoyi.backend.entity.vo.AppStorePerformanceRankVO;
 import com.ruoyi.backend.entity.vo.StoreNotificationPageVO;
 import com.ruoyi.backend.entity.vo.StoreNotificationVO;
 import com.ruoyi.backend.enums.CarOrderStatus;
+import com.ruoyi.backend.enums.AccessoryOrderStatus;
 import com.ruoyi.backend.enums.DistUserRoleType;
+import com.ruoyi.backend.enums.DistUserLevel;
 import com.ruoyi.backend.enums.SalesLeadPlanStatus;
 import com.ruoyi.backend.mapper.DistAccessoryOrderMapper;
 import com.ruoyi.backend.mapper.DistAfterSaleCaseMapper;
+import com.ruoyi.backend.mapper.DistFinanceLedgerMapper;
 import com.ruoyi.backend.mapper.DistMaintenanceOrderMapper;
+import com.ruoyi.backend.mapper.DistOwnerSalesmanAttributionMapper;
 import com.ruoyi.backend.mapper.DistRescueOrderMapper;
 import com.ruoyi.backend.mapper.DistSalesLeadPlanMapper;
 import com.ruoyi.backend.mapper.DistServiceTechnicianMapper;
@@ -43,10 +49,13 @@ import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.Date;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.stream.Collectors;
 
 /**
@@ -70,7 +79,9 @@ public class AppStoreDashboardService {
     private final AppTokenService appTokenService;
     private final DistAccessoryOrderMapper accessoryOrderMapper;
     private final DistAfterSaleCaseMapper afterSaleCaseMapper;
+    private final DistFinanceLedgerMapper financeLedgerMapper;
     private final DistMaintenanceOrderMapper maintenanceOrderMapper;
+    private final DistOwnerSalesmanAttributionMapper ownerSalesmanAttributionMapper;
     private final DistRescueOrderMapper rescueOrderMapper;
     private final DistServiceTechnicianMapper serviceTechnicianMapper;
     private final StoreNotificationMapper storeNotificationMapper;
@@ -90,15 +101,21 @@ public class AppStoreDashboardService {
         Date rangeStart = atStartOfDay(range.start);
         Date rangeEnd = atStartOfDay(range.end.plusDays(1));
 
-        // 趋势图固定展示近 7 天
-        List<CarOrder> trendOrders = listStoreOrders(context.storeId, atStartOfDay(today.minusDays(6)), atStartOfDay(today.plusDays(1)));
+        // 首页订单量和趋势必须使用同一业务范围：购车、配件、保养售后和救援订单。
+        List<BusinessOrder> trendOrders = listBusinessOrders(context.storeId,
+            atStartOfDay(today.minusDays(6)), atStartOfDay(today.plusDays(1)));
         List<AppStoreDashboardVO.TrendItem> trends = buildTrendItems(today, trendOrders);
 
-        // 统计周期内的订单数据
-        List<CarOrder> periodOrders = listStoreOrders(context.storeId, rangeStart, rangeEnd);
-        int dealCount = (int) periodOrders.stream().filter(order -> order.getOrderStatus() == CarOrderStatus.COMPLETED).count();
-        long commissionCents = sumIncomeCents(listIncomeDetails(context.storeId, null, rangeStart, rangeEnd));
-        int abnormalCount = (int) periodOrders.stream().filter(order -> order.getOrderStatus() == CarOrderStatus.PENDING).count();
+        List<BusinessOrder> periodOrders = listBusinessOrders(context.storeId, rangeStart, rangeEnd);
+        int dealCount = (int) periodOrders.stream()
+            .filter(order -> order.type == BusinessOrderType.CAR && order.completed).count();
+        long commissionCents = sumStoreCommissionCents(context.storeId, rangeStart, rangeEnd);
+        int abnormalCount = (int) periodOrders.stream().filter(BusinessOrder::abnormal).count();
+        int pendingCustomerCount = countPendingCustomers(context.storeId);
+        int pendingWorkOrderCount = countPendingWorkOrders(context.storeId);
+        int pendingReconciliationCount = countPendingReconciliations(context.storeId);
+        int newCustomerCount = countNewCustomers(context.storeId, periodOrders, rangeStart);
+        Set<Long> referredCustomerIds = listReferredCustomerIds(context.storeId);
 
         return AppStoreDashboardVO.builder()
             .storeId(context.storeId)
@@ -107,15 +124,106 @@ public class AppStoreDashboardService {
             .periodDate(range.dateDisplay)
             .overview(AppStoreDashboardVO.Overview.builder()
                 .orderCount(periodOrders.size()).dealCount(dealCount).commissionCents(commissionCents)
-                // 现有库没有独立的到店访客表，使用周期内产生订单的客户数作为可追溯的最小口径。
-                .visitorCount((int) periodOrders.stream().map(CarOrder::getCustomerUserId).filter(Objects::nonNull).distinct().count())
-                .referralDealCount((int) periodOrders.stream().filter(order -> order.getReferrerUserId() != null
-                    && order.getOrderStatus() == CarOrderStatus.COMPLETED).count())
-                .newCustomerCount((int) periodOrders.stream().map(CarOrder::getCustomerUserId).filter(Objects::nonNull).distinct().count()).build())
+                // 现有库没有独立访客埋点，首页按全业务订单中的去重下单客户展示。
+                .visitorCount((int) periodOrders.stream().map(BusinessOrder::customerUserId)
+                    .filter(Objects::nonNull).distinct().count())
+                .referralDealCount((int) periodOrders.stream().filter(BusinessOrder::completed)
+                    .filter(order -> order.referred || referredCustomerIds.contains(order.customerUserId)).count())
+                .newCustomerCount(newCustomerCount).build())
             .trends(trends)
             .todo(AppStoreDashboardVO.Todo.builder().abnormalOrderCount(abnormalCount)
-                .pendingCustomerCount(0).pendingWorkOrderCount(0).pendingReconciliationCount(0).build())
+                .pendingCustomerCount(pendingCustomerCount).pendingWorkOrderCount(pendingWorkOrderCount)
+                .pendingReconciliationCount(pendingReconciliationCount).build())
             .build();
+    }
+
+    /**
+     * 返回门店推广页顶部使用的累计经营指标。
+     *
+     * <p>订单数统计当前门店全部未取消购车订单，覆盖待处理、处理中和已完成订单；预计佣金直接汇总
+     * 门店已生成的收益明细，排除已取消收益。收益明细在奖励事件发生时即写入，比财务台账同步更适合
+     * “预计”展示。二者均不传入时间范围，避免推广页切换访客周期时误把门店历史经营数据清零。</p>
+     */
+    public StorePromotionTotals getPromotionTotals(Long managerUserId) {
+        StoreContext context = resolveStoreContext(managerUserId);
+        Long completedOrderCount = carOrderService.count(new LambdaQueryWrapper<CarOrder>()
+            .eq(CarOrder::getStoreId, context.storeId)
+            .ne(CarOrder::getOrderStatus, CarOrderStatus.CANCELED));
+        long commissionCents = sumIncomeCents(listIncomeDetails(context.storeId, null, null, null));
+        return new StorePromotionTotals(completedOrderCount == null ? 0L : completedOrderCount, commissionCents);
+    }
+
+    /**
+     * 统计当前门店仍需跟进的客户数。
+     *
+     * <p>首页展示的是待跟进客户，而不是待办计划条数；同一客户可能同时存在逾期计划和后续计划，
+     * 因此按 leadId 去重，避免一个客户在首页被重复计数。</p>
+     */
+    private int countPendingCustomers(Long storeId) {
+        List<DistSalesLeadPlan> plans = salesLeadPlanMapper.selectList(new LambdaQueryWrapper<DistSalesLeadPlan>()
+            .eq(DistSalesLeadPlan::getStoreId, storeId)
+            .in(DistSalesLeadPlan::getPlanStatus, SalesLeadPlanStatus.PENDING, SalesLeadPlanStatus.OVERDUE));
+        if (plans == null || plans.isEmpty()) {
+            return 0;
+        }
+        return Math.toIntExact(plans.stream().map(DistSalesLeadPlan::getLeadId)
+            .filter(Objects::nonNull).distinct().count());
+    }
+
+    /**
+     * 统计门店当前需要继续处理的上门维保和道路救援工单。
+     *
+     * <p>仅使用订单创建或派单时固化的 storeId 作为归属口径。历史上未写入门店快照的订单不在
+     * 此处猜测归属，避免把其他门店工单计入当前店长首页。</p>
+     */
+    private int countPendingWorkOrders(Long storeId) {
+        Long maintenanceCount = maintenanceOrderMapper.selectCount(new LambdaQueryWrapper<DistMaintenanceOrder>()
+            .eq(DistMaintenanceOrder::getStoreId, storeId)
+            .in(DistMaintenanceOrder::getOrderStatus, "0", "1", "2"));
+        Long rescueCount = rescueOrderMapper.selectCount(new LambdaQueryWrapper<DistRescueOrder>()
+            .eq(DistRescueOrder::getStoreId, storeId)
+            .in(DistRescueOrder::getOrderStatus, "0", "1", "2"));
+        return Math.toIntExact((maintenanceCount == null ? 0L : maintenanceCount)
+            + (rescueCount == null ? 0L : rescueCount));
+    }
+
+    /**
+     * 待核对收益以门店收益流水的 pending 状态为事实来源。
+     * 该待办是当前积压量，不随首页的今日、昨日等经营数据周期切换。
+     */
+    private int countPendingReconciliations(Long storeId) {
+        Set<Long> storeBeneficiaryIds = listStoreBeneficiaryIds(storeId);
+        if (storeBeneficiaryIds.isEmpty()) {
+            return 0;
+        }
+        Long count = financeLedgerMapper.selectCount(new LambdaQueryWrapper<DistFinanceLedger>()
+            .eq(DistFinanceLedger::getStoreId, storeId)
+            .in(DistFinanceLedger::getBeneficiaryUserId, storeBeneficiaryIds)
+            .eq(DistFinanceLedger::getLedgerType, "commission")
+            .in(DistFinanceLedger::getLedgerStatus, "pending", "settling"));
+        return Math.toIntExact(count == null ? 0L : count);
+    }
+
+    /**
+     * 统计首次在当前门店下单且首单落入所选周期的客户数。
+     *
+     * <p>先从周期订单提取候选客户，再仅查询这些客户在周期开始前是否已有本门店订单。这样“新增客户”
+     * 不会与“下单客户”永远相同，也不会因为客户曾在其他门店消费而错误排除。</p>
+     */
+    private int countNewCustomers(Long storeId, List<BusinessOrder> periodOrders, Date rangeStart) {
+        List<Long> periodCustomerIds = periodOrders.stream().map(BusinessOrder::customerUserId)
+            .filter(Objects::nonNull).distinct().collect(Collectors.toList());
+        if (periodCustomerIds.isEmpty()) {
+            return 0;
+        }
+        List<BusinessOrder> priorOrders = listBusinessOrders(storeId, null, rangeStart).stream()
+            .filter(order -> periodCustomerIds.contains(order.customerUserId)).toList();
+        if (priorOrders == null || priorOrders.isEmpty()) {
+            return periodCustomerIds.size();
+        }
+        long existingCustomerCount = priorOrders.stream().map(BusinessOrder::customerUserId)
+            .filter(Objects::nonNull).distinct().count();
+        return Math.toIntExact(periodCustomerIds.size() - existingCustomerCount);
     }
 
     /**
@@ -125,22 +233,34 @@ public class AppStoreDashboardService {
      * 可避免停用账号或停用门店继续读取工作台数据。</p>
      */
     public StoreNotificationPageVO listNotifications(Long managerUserId, Integer pageNum, Integer pageSize,
-                                                      String category, String readStatus) {
+                                                      String category, String readStatus, String sceneCode) {
         resolveStoreContext(managerUserId);
         int current = PageUtils.normalizePageNum(pageNum);
         int size = PageUtils.normalizePageSize(pageSize, 20, 100);
         String normalizedStatus = normalizeNotificationReadStatus(readStatus);
         String normalizedCategory = normalizeNotificationCategory(category);
-        long total = storeNotificationMapper.countNotifications(managerUserId, normalizedCategory, normalizedStatus);
+        String normalizedSceneCode = normalizeNotificationSceneCode(sceneCode);
+        long total = storeNotificationMapper.countNotifications(managerUserId, normalizedCategory, normalizedStatus, normalizedSceneCode);
+        Map<String, Long> categoryTotals = new HashMap<>();
+        Map<String, Long> categoryUnreadCounts = new HashMap<>();
+        for (Map<String, Object> statistic : storeNotificationMapper.selectCategoryStatistics(managerUserId)) {
+            String statisticCategory = Objects.toString(statistic.get("category"), null);
+            if (statisticCategory != null) {
+                categoryTotals.put(statisticCategory, toLong(statistic.get("total")));
+                categoryUnreadCounts.put(statisticCategory, toLong(statistic.get("unreadCount")));
+            }
+        }
         long offset = (long) (current - 1) * size;
         List<StoreNotificationVO> records = offset >= total ? Collections.emptyList()
-            : storeNotificationMapper.selectNotificationPage(managerUserId, normalizedCategory, normalizedStatus, offset, size);
+            : storeNotificationMapper.selectNotificationPage(managerUserId, normalizedCategory, normalizedStatus, normalizedSceneCode, offset, size);
         return StoreNotificationPageVO.builder()
             .total(total)
             .pages(total == 0 ? 0 : (total + size - 1) / size)
             .current(current)
             .size(size)
-            .unreadCount(storeNotificationMapper.countUnread(managerUserId, normalizedCategory))
+            .unreadCount(storeNotificationMapper.countUnread(managerUserId, normalizedCategory, normalizedSceneCode))
+            .categoryTotals(categoryTotals)
+            .categoryUnreadCounts(categoryUnreadCounts)
             .records(records)
             .build();
     }
@@ -153,6 +273,20 @@ public class AppStoreDashboardService {
             throw new ServiceException("通知不存在或无权访问");
         }
         storeNotificationMapper.markRead(managerUserId, notificationId);
+    }
+
+    /**
+     * 门店通知首页按分类汇总展示，点击分类卡片即代表店长已进入并查看该分类的消息流。
+     * 仅接受白名单分类，避免客户端利用该接口扩大已读范围。
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public void markNotificationCategoryRead(Long managerUserId, String category) {
+        resolveStoreContext(managerUserId);
+        String normalizedCategory = normalizeNotificationCategory(category);
+        if (normalizedCategory == null) {
+            throw new ServiceException("请选择需要标记已读的通知分类");
+        }
+        storeNotificationMapper.markCategoryRead(managerUserId, normalizedCategory, null);
     }
 
     /** 标记当前店长本人可见的全部通知为已读。 */
@@ -242,11 +376,12 @@ public class AppStoreDashboardService {
         };
     }
 
-    /** 构建近 7 天趋势数据，按日分组统计订单量 */
-    private List<AppStoreDashboardVO.TrendItem> buildTrendItems(LocalDate today, List<CarOrder> orders) {
+    /** 构建近 7 天全业务订单趋势，统计范围与首页订单量完全一致。 */
+    private List<AppStoreDashboardVO.TrendItem> buildTrendItems(LocalDate today, List<BusinessOrder> orders) {
         Map<LocalDate, Long> dailyOrderCounts = orders.stream()
-            .filter(order -> order.getCreateTime() != null)
-            .collect(Collectors.groupingBy(order -> order.getCreateTime().toInstant().atZone(ZONE_ID).toLocalDate(), Collectors.counting()));
+            .filter(order -> order.createTime != null)
+            .collect(Collectors.groupingBy(order -> order.createTime.toInstant().atZone(ZONE_ID).toLocalDate(),
+                Collectors.counting()));
         List<AppStoreDashboardVO.TrendItem> trends = new ArrayList<>();
         for (int offset = 6; offset >= 0; offset--) {
             LocalDate date = today.minusDays(offset);
@@ -256,11 +391,134 @@ public class AppStoreDashboardService {
         return trends;
     }
 
-    public List<AppStoreEmployeeVO> listEmployees(Long managerUserId) {
+    /**
+     * 查询门店首页统计范围内的全部业务订单。
+     *
+     * <p>购车、配件按下单时的门店快照归属；保养订单沿用订单中心的车主长期业务员归属；
+     * 救援按派单门店快照归属。售后案件是处理流程而不是新的收费订单，不重复计数。</p>
+     */
+    private List<BusinessOrder> listBusinessOrders(Long storeId, Date start, Date end) {
+        List<BusinessOrder> result = new ArrayList<>();
+
+        LambdaQueryWrapper<CarOrder> carWrapper = new LambdaQueryWrapper<CarOrder>()
+            .eq(CarOrder::getStoreId, storeId)
+            .ge(start != null, CarOrder::getCreateTime, start)
+            .lt(end != null, CarOrder::getCreateTime, end);
+        List<CarOrder> carOrders = carOrderService.list(carWrapper);
+        if (carOrders != null) {
+            carOrders.forEach(order -> result.add(new BusinessOrder(BusinessOrderType.CAR,
+                order.getCustomerUserId() == null ? order.getUserId() : order.getCustomerUserId(),
+                order.getCreateTime(), order.getOrderStatus() == CarOrderStatus.COMPLETED,
+                order.getReferrerUserId() != null, order.getOrderStatus() == CarOrderStatus.PENDING)));
+        }
+
+        List<DistAccessoryOrder> accessoryOrders = accessoryOrderMapper.selectList(
+            new LambdaQueryWrapper<DistAccessoryOrder>()
+                .eq(DistAccessoryOrder::getStoreId, storeId)
+                .ge(start != null, DistAccessoryOrder::getCreateTime, start)
+                .lt(end != null, DistAccessoryOrder::getCreateTime, end));
+        if (accessoryOrders != null) {
+            accessoryOrders.forEach(order -> result.add(new BusinessOrder(BusinessOrderType.ACCESSORY,
+                order.getUserId(), order.getCreateTime(),
+                AccessoryOrderStatus.COMPLETED.getCode().equals(order.getOrderStatus()), false,
+                AccessoryOrderStatus.WAIT_PAY.getCode().equals(order.getOrderStatus()))));
+        }
+
+        List<DistOwnerSalesmanAttribution> attributions = ownerSalesmanAttributionMapper.selectList(
+            new LambdaQueryWrapper<DistOwnerSalesmanAttribution>()
+                .select(DistOwnerSalesmanAttribution::getOwnerUserId)
+                .eq(DistOwnerSalesmanAttribution::getStoreId, storeId)
+                .isNotNull(DistOwnerSalesmanAttribution::getSalesmanUserId));
+        Set<Long> attributedCustomerIds = (attributions == null ? Collections.<DistOwnerSalesmanAttribution>emptyList() : attributions)
+            .stream().map(DistOwnerSalesmanAttribution::getOwnerUserId)
+            .filter(Objects::nonNull).collect(Collectors.toSet());
+        if (!attributedCustomerIds.isEmpty()) {
+            List<DistMaintenanceOrder> maintenanceOrders = maintenanceOrderMapper.selectList(
+                new LambdaQueryWrapper<DistMaintenanceOrder>()
+                    .in(DistMaintenanceOrder::getUserId, attributedCustomerIds)
+                    .ge(start != null, DistMaintenanceOrder::getCreateTime, start)
+                    .lt(end != null, DistMaintenanceOrder::getCreateTime, end));
+            if (maintenanceOrders != null) {
+                maintenanceOrders.forEach(order -> result.add(new BusinessOrder(BusinessOrderType.MAINTENANCE,
+                    order.getUserId(), order.getCreateTime(), "3".equals(order.getOrderStatus()), false,
+                    "0".equals(order.getOrderStatus()))));
+            }
+        }
+
+        List<DistRescueOrder> rescueOrders = rescueOrderMapper.selectList(new LambdaQueryWrapper<DistRescueOrder>()
+            .eq(DistRescueOrder::getStoreId, storeId)
+            .ge(start != null, DistRescueOrder::getCreateTime, start)
+            .lt(end != null, DistRescueOrder::getCreateTime, end));
+        if (rescueOrders != null) {
+            rescueOrders.forEach(order -> result.add(new BusinessOrder(BusinessOrderType.RESCUE,
+                order.getUserId(), order.getCreateTime(), "3".equals(order.getOrderStatus()), false,
+                "0".equals(order.getOrderStatus()))));
+        }
+        return result;
+    }
+
+    /** 首页佣金与财务中心使用同一台账、同一店长受益人和同一未冲正状态口径。 */
+    private long sumStoreCommissionCents(Long storeId, Date start, Date end) {
+        Set<Long> storeBeneficiaryIds = listStoreBeneficiaryIds(storeId);
+        if (storeBeneficiaryIds.isEmpty()) {
+            return 0L;
+        }
+        LambdaQueryWrapper<DistFinanceLedger> wrapper = new LambdaQueryWrapper<DistFinanceLedger>()
+            .eq(DistFinanceLedger::getStoreId, storeId)
+            .in(DistFinanceLedger::getBeneficiaryUserId, storeBeneficiaryIds)
+            .eq(DistFinanceLedger::getLedgerType, "commission")
+            .ne(DistFinanceLedger::getLedgerStatus, "reversed")
+            .ge(start != null, DistFinanceLedger::getOccurredTime, toLocalDateTime(start))
+            .lt(end != null, DistFinanceLedger::getOccurredTime, toLocalDateTime(end));
+        List<DistFinanceLedger> ledgers = financeLedgerMapper.selectList(wrapper);
+        return ledgers == null ? 0L : ledgers.stream().map(DistFinanceLedger::getAmountCents)
+            .filter(Objects::nonNull).mapToLong(Long::longValue).sum();
+    }
+
+    /** 只汇总门店层实际受益人的佣金，排除同门店业务员个人佣金，避免重复放大门店收益。 */
+    private Set<Long> listStoreBeneficiaryIds(Long storeId) {
+        List<DistUser> users = distUserService.list(new LambdaQueryWrapper<DistUser>()
+            .select(DistUser::getId)
+            .eq(DistUser::getStoreId, storeId)
+            .eq(DistUser::getLevel, DistUserLevel.STORE));
+        if (users == null) {
+            return Collections.emptySet();
+        }
+        return users.stream().map(DistUser::getId).filter(Objects::nonNull).collect(Collectors.toSet());
+    }
+
+    /** 推荐客户以永久推荐归属为事实；购车订单自身的 referrer 快照仍优先直接识别。 */
+    private Set<Long> listReferredCustomerIds(Long storeId) {
+        List<DistOwnerSalesmanAttribution> attributions = ownerSalesmanAttributionMapper.selectList(
+            new LambdaQueryWrapper<DistOwnerSalesmanAttribution>()
+                .eq(DistOwnerSalesmanAttribution::getStoreId, storeId)
+                .eq(DistOwnerSalesmanAttribution::getPermanent, true));
+        if (attributions == null) {
+            return Collections.emptySet();
+        }
+        return attributions.stream().map(DistOwnerSalesmanAttribution::getOwnerUserId)
+            .filter(Objects::nonNull).collect(Collectors.toSet());
+    }
+
+    private LocalDateTime toLocalDateTime(Date value) {
+        return value.toInstant().atZone(ZONE_ID).toLocalDateTime();
+    }
+
+    private enum BusinessOrderType { CAR, ACCESSORY, MAINTENANCE, RESCUE }
+
+    private record BusinessOrder(BusinessOrderType type, Long customerUserId, Date createTime,
+                                 boolean completed, boolean referred, boolean abnormal) { }
+
+    public List<AppStoreEmployeeVO> listEmployees(Long managerUserId, String keyword) {
         StoreContext context = resolveStoreContext(managerUserId);
-        List<DistUser> employees = listEmployeesInStore(context.storeId, managerUserId);
+        List<DistUser> employees = listEmployeesInStore(context.storeId, managerUserId, keyword);
         EmployeeStatistics statistics = loadEmployeeStatistics(context.storeId, employees);
         return employees.stream().map(employee -> buildEmployee(employee, statistics)).collect(Collectors.toList());
+    }
+
+    /** 保留无关键词重载，供不需要人员搜索的内部调用继续使用完整门店人员范围。 */
+    public List<AppStoreEmployeeVO> listEmployees(Long managerUserId) {
+        return listEmployees(managerUserId, null);
     }
 
     /**
@@ -399,14 +657,24 @@ public class AppStoreDashboardService {
     /**
      * 查询门店本月人员业绩排名 TOP5。
      *
-     * <p>统计口径：查询当前门店本月状态为 COMPLETED 的购车订单，按订单锁定时的推广归属
-     * {@code referrerUserId} 分组，统计每人的成交订单数和成交总金额，按成交订单数降序取前5名。
-     * 金额统一使用分返回，姓名优先取真实姓名，其次取用户名。</p>
+     * <p>排名候选范围是当前门店的在职业务员，而不是仅限本月已有成交订单的人员。这样当门店本月
+     * 成交集中在少数业务员时，零成交的在职人员仍会以 0 单、0 分出现在榜单中，页面能够展示真实的
+     * 人员 TOP5；待确认、离职或停用人员不参与排名。订单仍按锁定时的推广归属 {@code referrerUserId}
+     * 统计，避免把客户下单账号误当作业务员业绩。金额统一使用分返回，姓名优先取真实姓名，其次取用户名。</p>
      */
     public List<AppStorePerformanceRankVO> getPerformanceRank(Long managerUserId) {
         StoreContext context = resolveStoreContext(managerUserId);
         LocalDate today = LocalDate.now();
         Date monthStart = atStartOfDay(today.withDayOfMonth(1));
+
+        // 先确定可上榜人员，保证没有成交的在职业务员也能得到一条零业绩记录。
+        List<DistUser> rankingEmployees = listEmployeesInStore(context.storeId, managerUserId).stream()
+            .filter(this::isActiveEmployee)
+            .filter(employee -> employee.getId() != null)
+            .collect(Collectors.toList());
+        if (rankingEmployees.isEmpty()) {
+            return Collections.emptyList();
+        }
 
         // 查询门店本月已完成（COMPLETED）的购车订单
         List<CarOrder> completedOrders = carOrderService.list(new LambdaQueryWrapper<CarOrder>()
@@ -414,36 +682,31 @@ public class AppStoreDashboardService {
             .eq(CarOrder::getOrderStatus, CarOrderStatus.COMPLETED)
             .ge(CarOrder::getCreateTime, monthStart));
 
-        if (completedOrders.isEmpty()) {
-            return Collections.emptyList();
-        }
+        // 只汇总当前候选业务员的订单；历史归属到已离职、停用或其他门店人员的订单不应影响当前榜单。
+        Map<Long, DistUser> employeeById = rankingEmployees.stream()
+            .collect(Collectors.toMap(DistUser::getId, employee -> employee));
+        List<CarOrder> attributedOrders = (completedOrders == null ? Collections.<CarOrder>emptyList() : completedOrders).stream()
+            .filter(order -> employeeById.containsKey(order.getReferrerUserId()))
+            .collect(Collectors.toList());
 
-        // 按 referrerUserId 分组，统计每人的成交订单数和成交总金额
-        Map<Long, Long> dealCountByUser = completedOrders.stream()
-            .filter(order -> order.getReferrerUserId() != null)
+        // 按 referrerUserId 分组，统计每人的成交订单数和成交总金额；未命中订单的候选人后续按 0 补齐。
+        Map<Long, Long> dealCountByUser = attributedOrders.stream()
             .collect(Collectors.groupingBy(CarOrder::getReferrerUserId, Collectors.counting()));
-
-        Map<Long, Long> amountByUser = completedOrders.stream()
-            .filter(order -> order.getReferrerUserId() != null)
+        Map<Long, Long> amountByUser = attributedOrders.stream()
             .collect(Collectors.groupingBy(CarOrder::getReferrerUserId,
                 Collectors.summingLong(order -> order.getTotalAmount() == null ? 0L : order.getTotalAmount())));
 
-        // 批量查询涉及的业务员信息，避免在循环中逐个查询
-        List<Long> userIds = new ArrayList<>(dealCountByUser.keySet());
-        Map<Long, DistUser> userMap = distUserService.listByIds(userIds).stream()
-            .collect(Collectors.toMap(DistUser::getId, u -> u, (a, b) -> a));
-
-        // 按成交订单数降序排序，取前5名
-        return dealCountByUser.entrySet().stream()
-            .sorted(Map.Entry.<Long, Long>comparingByValue().reversed())
+        // 订单数、成交额相同则按人员 ID 固定排序，避免每次刷新时零业绩人员顺序跳动。
+        return rankingEmployees.stream()
+            .sorted(Comparator.comparingLong((DistUser employee) -> dealCountByUser.getOrDefault(employee.getId(), 0L)).reversed()
+                .thenComparing(Comparator.comparingLong((DistUser employee) -> amountByUser.getOrDefault(employee.getId(), 0L)).reversed())
+                .thenComparing(DistUser::getId))
             .limit(5)
-            .map(entry -> {
-                Long userId = entry.getKey();
-                DistUser user = userMap.get(userId);
-                String name = user != null ? resolveName(user) : "未知人员";
+            .map(employee -> {
+                Long userId = employee.getId();
                 return AppStorePerformanceRankVO.builder()
-                    .name(name)
-                    .dealCount(Math.toIntExact(entry.getValue()))
+                    .name(resolveName(employee))
+                    .dealCount(Math.toIntExact(dealCountByUser.getOrDefault(userId, 0L)))
                     .amountCents(amountByUser.getOrDefault(userId, 0L))
                     .build();
             })
@@ -496,7 +759,9 @@ public class AppStoreDashboardService {
 
     private StoreContext resolveStoreContext(Long managerUserId) {
         DistUser manager = distUserService.getById(managerUserId);
-        if (manager == null || manager.getRoleType() != DistUserRoleType.STORE || manager.getStoreId() == null) {
+        if (manager == null || manager.getRoleType() != DistUserRoleType.STORE || manager.getStoreId() == null
+            || Boolean.TRUE.equals(manager.getStatus())
+            || (StringUtils.isNotEmpty(manager.getJobStatus()) && !"active".equals(manager.getJobStatus()))) {
             throw new ServiceException("当前账号不是已绑定门店的店长");
         }
         DistStore store = distStoreService.getById(manager.getStoreId());
@@ -516,6 +781,10 @@ public class AppStoreDashboardService {
         };
     }
 
+    private long toLong(Object value) {
+        return value instanceof Number number ? number.longValue() : 0L;
+    }
+
     private String normalizeNotificationReadStatus(String readStatus) {
         if (readStatus == null || readStatus.isBlank() || "all".equals(readStatus)) {
             return null;
@@ -526,11 +795,37 @@ public class AppStoreDashboardService {
         throw new ServiceException("通知状态只支持 all、unread 或 read");
     }
 
+    private String normalizeNotificationSceneCode(String sceneCode) {
+        if (sceneCode == null || sceneCode.isBlank()) {
+            return null;
+        }
+        String normalized = sceneCode.trim();
+        if (normalized.length() > 32) {
+            throw new ServiceException("通知场景编码长度不能超过32个字符");
+        }
+        return normalized;
+    }
+
     private List<DistUser> listEmployeesInStore(Long storeId, Long managerUserId) {
-        return distUserService.list(new LambdaQueryWrapper<DistUser>().eq(DistUser::getStoreId, storeId)
+        return listEmployeesInStore(storeId, managerUserId, null);
+    }
+
+    /**
+     * 人员搜索先固定为当前店长所属门店，再在该范围内匹配姓名、登录名和手机号。
+     * 关键词不参与门店范围判定，因此无法借由手机号或用户名读取其他门店的员工资料。
+     */
+    private List<DistUser> listEmployeesInStore(Long storeId, Long managerUserId, String keyword) {
+        LambdaQueryWrapper<DistUser> wrapper = new LambdaQueryWrapper<DistUser>().eq(DistUser::getStoreId, storeId)
             .eq(DistUser::getRoleType, DistUserRoleType.SALESMAN).ne(DistUser::getId, managerUserId)
             // 旧员工数据的 jobStatus 允许为空，不能直接使用 ne，否则 SQL 的 NULL 比较会误过滤它们。
-            .and(wrapper -> wrapper.isNull(DistUser::getJobStatus).or().ne(DistUser::getJobStatus, "rejected")));
+            .and(statusWrapper -> statusWrapper.isNull(DistUser::getJobStatus).or().ne(DistUser::getJobStatus, "rejected"));
+        if (StringUtils.isNotBlank(keyword)) {
+            String normalizedKeyword = keyword.trim();
+            wrapper.and(searchWrapper -> searchWrapper.like(DistUser::getRealName, normalizedKeyword)
+                .or().like(DistUser::getUsername, normalizedKeyword)
+                .or().like(DistUser::getPhone, normalizedKeyword));
+        }
+        return distUserService.list(wrapper);
     }
 
     private List<CarOrder> listStoreOrders(Long storeId, Date start, Date end) {
@@ -584,6 +879,9 @@ public class AppStoreDashboardService {
     private String maskPhone(String phone) { return StringUtils.length(phone) == 11 ? phone.substring(0, 3) + "****" + phone.substring(7) : ""; }
 
     private record StoreContext(Long storeId, String storeName, DistStore store) { }
+
+    /** 门店推广页累计指标的原始金额与数量，金额单位为分，由调用方负责展示格式化。 */
+    public record StorePromotionTotals(long completedOrderCount, long expectedCommissionCents) { }
 
     /**
      * 按业务员维度统计本月配件订单数量。

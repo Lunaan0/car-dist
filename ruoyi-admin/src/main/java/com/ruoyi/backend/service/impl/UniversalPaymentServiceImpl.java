@@ -15,6 +15,7 @@ import com.ruoyi.backend.service.IUniversalPaymentService;
 import com.ruoyi.backend.service.IDistFinanceCenterService;
 import com.ruoyi.backend.service.PurchaseFeeFinalizationService;
 import com.ruoyi.backend.service.SalesmanBusinessNotificationService;
+import com.ruoyi.backend.service.StoreRevenueSnapshotService;
 import com.ruoyi.backend.service.payment.DisabledPaymentChannel;
 import com.ruoyi.backend.service.payment.PaymentChannel;
 import com.ruoyi.common.exception.ServiceException;
@@ -65,11 +66,21 @@ public class UniversalPaymentServiceImpl implements IUniversalPaymentService {
     private final List<PaymentChannel> channelList;
 
     private DistFinanceLedgerMapper financeLedgerMapper;
+    private StoreRevenueSnapshotService storeRevenueSnapshotService;
 
     /** Keep the constructor contract stable for payment-channel extensions and focused unit tests. */
     @Autowired
     void setFinanceLedgerMapper(DistFinanceLedgerMapper financeLedgerMapper) {
         this.financeLedgerMapper = financeLedgerMapper;
+    }
+
+    /**
+     * 门店收益快照通过方法注入，避免扩大支付主构造器的依赖面并影响既有支付渠道扩展。
+     * 仅在订单状态 CAS 成功后调用，因此同一笔支付不会被重复累计。
+     */
+    @Autowired
+    void setStoreRevenueSnapshotService(StoreRevenueSnapshotService storeRevenueSnapshotService) {
+        this.storeRevenueSnapshotService = storeRevenueSnapshotService;
     }
 
     @Autowired
@@ -168,7 +179,7 @@ public class UniversalPaymentServiceImpl implements IUniversalPaymentService {
         if (transactionMapper.insert(transaction) != 1) {
             throw new ServiceException("创建零金额结算流水失败");
         }
-        markPaid(bizType, transaction.getBizId(), settledTime);
+        markPaid(bizType, transaction.getBizId(), transaction.getAmountCents(), settledTime);
         return toVo(transaction);
     }
 
@@ -198,7 +209,8 @@ public class UniversalPaymentServiceImpl implements IUniversalPaymentService {
             .set(PaymentTransaction::getResponsePayload, "{\"tradeState\":\"SUCCESS\"}")) != 1) {
             throw new ServiceException("支付交易状态已变化，请刷新后重试");
         }
-        markPaid(PaymentBizType.fromCode(transaction.getBizType()), transaction.getBizId(), paidTime);
+        markPaid(PaymentBizType.fromCode(transaction.getBizType()), transaction.getBizId(),
+            transaction.getAmountCents(), paidTime);
     }
 
     @Override
@@ -231,6 +243,11 @@ public class UniversalPaymentServiceImpl implements IUniversalPaymentService {
         prepareAfterSaleCommissionRefund(PaymentBizType.fromCode(transaction.getBizType()), transaction.getBizId());
         channel(PaymentMethod.fromCode(transaction.getPaymentMethod())).refund(transaction);
         rollbackPaid(PaymentBizType.fromCode(transaction.getBizType()), transaction.getBizId());
+        if (storeRevenueSnapshotService != null) {
+            // 退款回冲到原支付日期，使每日趋势和累计实收始终描述同一批有效订单款项。
+            storeRevenueSnapshotService.rollbackPayment(PaymentBizType.fromCode(transaction.getBizType()),
+                transaction.getBizId(), transaction.getAmountCents(), transaction.getPaidTime());
+        }
         refund.setStatus("SUCCESS");
         if (refundMapper.updateById(refund) != 1 || transactionMapper.update(null, new LambdaUpdateWrapper<PaymentTransaction>()
             .eq(PaymentTransaction::getId, transaction.getId()).eq(PaymentTransaction::getStatus, REFUNDING)
@@ -358,7 +375,7 @@ public class UniversalPaymentServiceImpl implements IUniversalPaymentService {
     }
     private Target insuranceTarget(Long userId, Long id) { CarInsurancePolicy policy=require(insurancePolicyMapper.selectById(id),"保单不存在"); CarOrder order=require(carOrderMapper.selectById(policy.getOrderId()),"关联购车订单不存在"); assertCarOwner(userId,order); return target(policy.getPolicyNo()==null?"INS"+policy.getId():policy.getPolicyNo(),value(policy.getPremiumCents())); }
 
-    private void markPaid(PaymentBizType type, Long id, LocalDateTime time) {
+    private void markPaid(PaymentBizType type, Long id, Long amountCents, LocalDateTime time) {
         int rows = switch(type) {
             case CAR_ORDER -> carOrderMapper.update(null,new LambdaUpdateWrapper<CarOrder>().eq(CarOrder::getId,id).isNull(CarOrder::getOrderPaidTime).isNull(CarOrder::getDeliveredTime).ne(CarOrder::getOrderStatus,CarOrderStatus.CANCELED).set(CarOrder::getOrderPaidTime,time).set(CarOrder::getOrderStatus,CarOrderStatus.PROCESSING));
             case CAR_DEPOSIT -> carOrderMapper.update(null, new LambdaUpdateWrapper<CarOrder>()
@@ -389,6 +406,9 @@ public class UniversalPaymentServiceImpl implements IUniversalPaymentService {
         };
         if (rows != 1) {
             throw new ServiceException("业务订单状态已变化，不能确认支付");
+        }
+        if (storeRevenueSnapshotService != null) {
+            storeRevenueSnapshotService.recordPayment(type, id, amountCents, time);
         }
         // 配件、充电、售后及保险订单支付后立即生成分佣台账，避免业务员端只能等待整点补偿任务。
         if (type == PaymentBizType.ACCESSORY_ORDER
@@ -461,6 +481,7 @@ public class UniversalPaymentServiceImpl implements IUniversalPaymentService {
             case INSURANCE_POLICY -> insurancePolicyMapper.update(null,new LambdaUpdateWrapper<CarInsurancePolicy>().eq(CarInsurancePolicy::getId,id).eq(CarInsurancePolicy::getPayStatus,"1").set(CarInsurancePolicy::getPayStatus,"0").set(CarInsurancePolicy::getPaidTime,null));
         }; if(rows!=1) throw new ServiceException("业务订单状态已变化，不能退款");
     }
+
 
     /**
      * Reverse open after-sale commission ledgers before invoking the refund channel. The conditional update

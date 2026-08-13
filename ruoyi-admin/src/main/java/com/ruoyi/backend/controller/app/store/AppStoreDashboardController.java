@@ -2,6 +2,8 @@ package com.ruoyi.backend.controller.app.store;
 
 import com.ruoyi.backend.service.AppStoreDashboardService;
 import com.ruoyi.backend.service.AppStoreReminderService;
+import com.ruoyi.backend.service.AppPromotionService;
+import com.ruoyi.backend.entity.vo.AppPromotionOverviewVO;
 import com.ruoyi.backend.entity.dto.AppStoreDetailUpdateDTO;
 import com.ruoyi.backend.entity.dto.AppStoreMaintenanceReminderQueryDTO;
 import com.ruoyi.backend.entity.dto.AppStoreRenewalReminderQueryDTO;
@@ -32,6 +34,14 @@ public class AppStoreDashboardController {
 
     private final AppStoreDashboardService storeDashboardService;
     private final AppStoreReminderService storeReminderService;
+    private final AppPromotionService appPromotionService;
+
+    @Operation(summary = "查询门店推广码与渠道数据", description = "按当前店长所属门店返回推广码、推广链接、访客、成交订单、预估佣金和渠道统计")
+    @GetMapping("/promotion/overview")
+    public AjaxResult promotionOverview(@RequestParam(defaultValue = "1") Integer days) {
+        AppPromotionOverviewVO result = appPromotionService.getStoreOverview(getRequiredDistUserId(), days);
+        return AjaxResult.success(result);
+    }
 
     @Operation(summary = "查询门店工作台", description = "根据当前店长登录态返回其所属门店经营概览、近七日趋势和待办统计。period 支持 today/yesterday/week/month，默认 today。")
     @GetMapping("/home")
@@ -54,10 +64,11 @@ public class AppStoreDashboardController {
         return AjaxResult.success();
     }
 
-    @Operation(summary = "查询门店人员", description = "仅返回当前店长所属门店的销售人员，并对手机号进行脱敏处理。")
+    @Operation(summary = "查询门店人员", description = "仅返回当前店长所属门店的销售人员；可按人员姓名、登录名或手机号搜索，并对手机号进行脱敏处理。")
     @GetMapping("/employees")
-    public AjaxResult employees() {
-        return AjaxResult.success(storeDashboardService.listEmployees(getRequiredDistUserId()));
+    public AjaxResult employees(
+        @Parameter(description = "人员姓名、登录名或手机号关键词") @RequestParam(required = false) String keyword) {
+        return AjaxResult.success(storeDashboardService.listEmployees(getRequiredDistUserId(), keyword));
     }
 
     @Operation(summary = "查询门店人员概览", description = "返回当前门店的在职人数、当前在线人数、本月订单和本周待办任务。")
@@ -114,15 +125,23 @@ public class AppStoreDashboardController {
         @RequestParam(defaultValue = "1") Integer pageNum,
         @RequestParam(defaultValue = "20") Integer pageSize,
         @RequestParam(required = false) String category,
-        @RequestParam(required = false) String readStatus) {
+        @RequestParam(required = false) String readStatus,
+        @RequestParam(required = false) String sceneCode) {
         return AjaxResult.success(storeDashboardService.listNotifications(
-            getRequiredDistUserId(), pageNum, pageSize, category, readStatus));
+            getRequiredDistUserId(), pageNum, pageSize, category, readStatus, sceneCode));
     }
 
     @Operation(summary = "标记门店通知已读", description = "仅标记当前店长可见的指定通知。")
     @PutMapping("/notifications/{id}/read")
     public AjaxResult markNotificationRead(@PathVariable Long id) {
         storeDashboardService.markNotificationRead(getRequiredDistUserId(), id);
+        return AjaxResult.success();
+    }
+
+    @Operation(summary = "标记门店通知分类已读", description = "店长查看通知分类历史后，将本人当前可见的该分类消息标记为已读。")
+    @PutMapping("/notifications/categories/{category}/read")
+    public AjaxResult markNotificationCategoryRead(@PathVariable String category) {
+        storeDashboardService.markNotificationCategoryRead(getRequiredDistUserId(), category);
         return AjaxResult.success();
     }
 

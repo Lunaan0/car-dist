@@ -5,6 +5,8 @@ import com.ruoyi.backend.entity.vo.AppWorkbenchVO;
 import com.ruoyi.backend.service.AppWorkbenchService;
 import com.ruoyi.backend.service.IDistUserBankCardService;
 import com.ruoyi.backend.service.SalesmanBusinessDataService;
+import com.ruoyi.backend.service.SalesmanNotificationService;
+import com.ruoyi.backend.service.SalesmanWithdrawalService;
 import com.ruoyi.common.core.domain.AjaxResult;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
@@ -37,7 +39,8 @@ class SalesmanHomeControllerTest {
         when(appWorkbenchService.getWorkbench(8L)).thenReturn(workbench);
 
         AjaxResult result = new SalesmanHomeController(appWorkbenchService, mock(SalesmanBusinessDataService.class),
-            mock(IDistUserBankCardService.class)).getHome();
+            mock(IDistUserBankCardService.class), mock(SalesmanWithdrawalService.class),
+            mock(SalesmanNotificationService.class)).getHome();
 
         assertSame(workbench, result.get(AjaxResult.DATA_TAG));
         verify(appWorkbenchService).getWorkbench(8L);

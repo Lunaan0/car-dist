@@ -1,6 +1,8 @@
 package com.ruoyi.backend.entity.dto;
 
 import io.swagger.v3.oas.annotations.media.Schema;
+import jakarta.validation.constraints.Max;
+import jakarta.validation.constraints.Min;
 import lombok.Data;
 
 /**
@@ -21,4 +23,13 @@ public class AppFinanceDetailQueryDTO {
 
     @Schema(description = "月份范围：current 本月、last 上月、3months 近三个月", example = "current")
     private String month = "current";
+
+    @Schema(description = "页码，从1开始", example = "1")
+    @Min(value = 1, message = "页码不能小于1")
+    private Integer pageNum = 1;
+
+    @Schema(description = "每页条数，默认20，最大100", example = "20")
+    @Min(value = 1, message = "每页条数不能小于1")
+    @Max(value = 100, message = "每页条数不能大于100")
+    private Integer pageSize = 20;
 }

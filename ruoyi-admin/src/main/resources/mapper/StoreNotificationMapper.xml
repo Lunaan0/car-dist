@@ -4,26 +4,46 @@
         "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="com.ruoyi.backend.mapper.StoreNotificationMapper">
 
-    <!-- 分类 → sceneCode 前缀映射 -->
+    <!-- 门店端分类映射到统一通知场景。场景编码来自通知配置，不使用不存在的前缀。 -->
     <sql id="categoryFilter">
         <if test="category == 'system'">
-            AND log.scene_code LIKE 'system\_%'
+            AND log.scene_code = 'system_announcement'
         </if>
         <if test="category == 'finance'">
-            AND log.scene_code LIKE 'finance\_%'
+            AND log.scene_code IN ('commission', 'finance', 'settlement')
         </if>
         <if test="category == 'equity'">
-            AND log.scene_code LIKE 'equity\_%'
+            AND log.scene_code IN ('benefit', 'equity')
         </if>
         <if test="category == 'work'">
-            AND (log.scene_code LIKE 'work\_%' OR log.scene_code LIKE 'after\_sale\_%')
+            AND log.scene_code IN ('order', 'after_sale', 'lead', 'performance')
         </if>
+        <if test="sceneCode != null and sceneCode != ''">
+            AND log.scene_code = #{sceneCode}
+        </if>
+    </sql>
+
+    <!-- 历史日志也必须受当前全局、场景与 APP 渠道开关约束。关闭开关后立即从门店收件箱隐藏，
+         但不删除留痕，便于后台继续审计已触发的业务事件。 -->
+    <sql id="enabledAppSceneCondition">
+        AND EXISTS (
+            SELECT 1
+            FROM dist_message_notify_config config
+            INNER JOIN dist_message_notify_scene scene
+              ON scene.config_id = config.id AND scene.scene_code = log.scene_code
+            WHERE config.config_code = 'global'
+              AND config.config_enabled = 1
+              AND config.app_push_enabled = 1
+              AND scene.scene_enabled = 1
+              AND scene.app_push_enabled = 1
+        )
     </sql>
 
     <!-- 可见通知基础条件：属于当前用户且存在 App 推送内容 -->
     <sql id="visibleNotificationWhere">
         WHERE log.receiver_user_id = #{userId}
           AND (log.app_push_title IS NOT NULL OR log.app_push_content IS NOT NULL)
+        <include refid="enabledAppSceneCondition"/>
         <include refid="categoryFilter"/>
         <if test="readStatus == 'unread'">
             AND read_state.notify_log_id IS NULL
@@ -60,14 +80,45 @@
           ON read_state.notify_log_id = log.id AND read_state.user_id = #{userId}
         WHERE log.receiver_user_id = #{userId}
           AND (log.app_push_title IS NOT NULL OR log.app_push_content IS NOT NULL)
+        <include refid="enabledAppSceneCondition"/>
           AND read_state.notify_log_id IS NULL
         <include refid="categoryFilter"/>
+    </select>
+
+    <!-- 分类统计始终按所有可见消息计算，不能受当前分页和当前分类筛选影响。 -->
+    <select id="selectCategoryStatistics" resultType="java.util.HashMap">
+        SELECT CASE
+                   WHEN log.scene_code = 'system_announcement' THEN 'system'
+                   WHEN log.scene_code IN ('commission', 'finance', 'settlement') THEN 'finance'
+                   WHEN log.scene_code IN ('benefit', 'equity') THEN 'equity'
+                   WHEN log.scene_code IN ('order', 'after_sale', 'lead', 'performance') THEN 'work'
+                   ELSE NULL
+               END AS category,
+               COUNT(*) AS total,
+               SUM(CASE WHEN read_state.notify_log_id IS NULL THEN 1 ELSE 0 END) AS unreadCount
+        FROM dist_message_notify_log log
+        LEFT JOIN dist_app_notification_read read_state
+          ON read_state.notify_log_id = log.id AND read_state.user_id = #{userId}
+        WHERE log.receiver_user_id = #{userId}
+          AND (log.app_push_title IS NOT NULL OR log.app_push_content IS NOT NULL)
+        <include refid="enabledAppSceneCondition"/>
+        GROUP BY category
+        HAVING category IS NOT NULL
     </select>
 
     <select id="countOwnedNotification" resultType="long">
         SELECT COUNT(*) FROM dist_message_notify_log
         WHERE id = #{notificationId} AND receiver_user_id = #{userId}
           AND (app_push_title IS NOT NULL OR app_push_content IS NOT NULL)
+          AND EXISTS (
+              SELECT 1
+              FROM dist_message_notify_config config
+              INNER JOIN dist_message_notify_scene scene
+                ON scene.config_id = config.id AND scene.scene_code = dist_message_notify_log.scene_code
+              WHERE config.config_code = 'global'
+                AND config.config_enabled = 1 AND config.app_push_enabled = 1
+                AND scene.scene_enabled = 1 AND scene.app_push_enabled = 1
+          )
     </select>
 
     <insert id="markRead">
@@ -76,6 +127,26 @@
         FROM dist_message_notify_log
         WHERE id = #{notificationId} AND receiver_user_id = #{userId}
           AND (app_push_title IS NOT NULL OR app_push_content IS NOT NULL)
+          AND EXISTS (
+              SELECT 1
+              FROM dist_message_notify_config config
+              INNER JOIN dist_message_notify_scene scene
+                ON scene.config_id = config.id AND scene.scene_code = dist_message_notify_log.scene_code
+              WHERE config.config_code = 'global'
+                AND config.config_enabled = 1 AND config.app_push_enabled = 1
+                AND scene.scene_enabled = 1 AND scene.app_push_enabled = 1
+          )
+    </insert>
+
+    <!-- 分类汇总卡点击后视为已查看该分类。筛选条件与列表完全一致，避免把已关闭场景或非当前账号的日志写成已读。 -->
+    <insert id="markCategoryRead">
+        INSERT IGNORE INTO dist_app_notification_read (user_id, notify_log_id, read_time)
+        SELECT #{userId}, log.id, NOW()
+        FROM dist_message_notify_log log
+        WHERE log.receiver_user_id = #{userId}
+          AND (log.app_push_title IS NOT NULL OR log.app_push_content IS NOT NULL)
+        <include refid="enabledAppSceneCondition"/>
+        <include refid="categoryFilter"/>
     </insert>
 
     <insert id="markAllRead">
@@ -84,5 +155,14 @@
         FROM dist_message_notify_log log
         WHERE log.receiver_user_id = #{userId}
           AND (log.app_push_title IS NOT NULL OR log.app_push_content IS NOT NULL)
+          AND EXISTS (
+              SELECT 1
+              FROM dist_message_notify_config config
+              INNER JOIN dist_message_notify_scene scene
+                ON scene.config_id = config.id AND scene.scene_code = log.scene_code
+              WHERE config.config_code = 'global'
+                AND config.config_enabled = 1 AND config.app_push_enabled = 1
+                AND scene.scene_enabled = 1 AND scene.app_push_enabled = 1
+          )
     </insert>
 </mapper>

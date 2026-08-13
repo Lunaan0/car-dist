@@ -123,6 +123,9 @@ public class DistMaintenanceOrderServiceImpl extends ServiceImpl<DistMaintenance
         DistMaintenanceOrder order = new DistMaintenanceOrder()
             .setOrderNo(generateOrderNo())
             .setUserId(distUserId)
+            // 门店收益、门店订单中心和后续支付快照都依赖该字段；必须在下单时按车主业务员归属冻结，
+            // 不能等技师派单后再推导，否则已支付订单会因为门店为空而遗漏门店实收。
+            .setStoreId(attribution.storeId())
             .setContactName(contactName)
             .setContactPhone(contactPhone)
             .setFullAddress(dto.getFullAddress())

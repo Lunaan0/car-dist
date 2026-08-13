@@ -23,6 +23,7 @@ import com.ruoyi.backend.entity.vo.SalesmanAccessoryOrderVO;
 import com.ruoyi.backend.entity.vo.SalesmanAccessoryOrderPageVO;
 import com.ruoyi.backend.entity.vo.SalesmanAccessoryOrderStatisticsVO;
 import com.ruoyi.backend.entity.vo.SalesmanAccessoryOrderCommissionVO;
+import com.ruoyi.backend.entity.vo.StoreAccessoryOrderExportVO;
 import com.ruoyi.backend.entity.vo.SalesmanCarOrderDetailVO;
 import com.ruoyi.backend.entity.vo.SalesmanCarOrderVO;
 import com.ruoyi.backend.enums.CarOrderStatus;
@@ -59,6 +60,9 @@ import java.util.Set;
 import java.util.function.Function;
 import java.time.LocalDateTime;
 import java.time.LocalDate;
+import java.time.ZoneId;
+import java.time.format.DateTimeFormatter;
+import java.math.BigDecimal;
 import java.util.stream.Collectors;
 
 /**
@@ -356,6 +360,37 @@ public class SalesmanOrderService {
             customer == null ? null : displayName(customer),
             customer == null ? null : customer.getPhone(),
             customer == null ? null : customer.getAvatar());
+    }
+
+    /**
+     * Exports one accessory order after reusing the store detail authorization check.
+     * One spreadsheet row represents one item so quantities and subtotals remain explicit for delivery reconciliation.
+     */
+    public List<StoreAccessoryOrderExportVO> listAccessoryOrderExportForStore(Long storeUserId, Long orderId) {
+        SalesmanAccessoryOrderVO order = getAccessoryOrderDetailForStore(storeUserId, orderId);
+        String orderStatus = resolveAccessoryStatusText(order.getOrderStatus());
+        String createTime = order.getCreateTime() == null ? null : LocalDateTime.ofInstant(order.getCreateTime().toInstant(),
+            ZoneId.systemDefault()).format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm"));
+        String payAmount = moneyText(order.getPayAmount() == null ? order.getTotalAmount() : order.getPayAmount());
+        List<DistAccessoryOrderItem> items = order.getItems();
+        if (items == null || items.isEmpty()) {
+            return List.of(new StoreAccessoryOrderExportVO(order.getOrderNo(), orderStatus, createTime,
+                order.getReceiverName(), order.getReceiverPhone(), order.getReceiverAddress(), order.getDeliveryMethod(),
+                null, null, null, null, null, payAmount));
+        }
+        return items.stream().map(item -> new StoreAccessoryOrderExportVO(
+            order.getOrderNo(), orderStatus, createTime, order.getReceiverName(), order.getReceiverPhone(),
+            order.getReceiverAddress(), order.getDeliveryMethod(), item.getAccessoryName(), item.getCategoryName(),
+            moneyText(item.getPrice()), item.getQuantity(), moneyText(item.getTotalAmount()), payAmount)).toList();
+    }
+
+    private String resolveAccessoryStatusText(Integer status) {
+        AccessoryOrderStatus value = status == null ? null : AccessoryOrderStatus.fromCode(status);
+        return value == null ? "-" : value.getMessage();
+    }
+
+    private String moneyText(BigDecimal amount) {
+        return (amount == null ? BigDecimal.ZERO : amount).setScale(2).toPlainString();
     }
 
     public void assignUnassignedAccessoryOrderForStore(Long storeUserId, Long orderId,

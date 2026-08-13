@@ -7,6 +7,7 @@ import com.ruoyi.backend.entity.domain.DistEquityGrant;
 import com.ruoyi.backend.entity.domain.DistFinanceSettlement;
 import com.ruoyi.backend.entity.domain.DistMessageNotifyLog;
 import com.ruoyi.backend.entity.domain.DistSalesLead;
+import com.ruoyi.backend.entity.domain.DistStore;
 import com.ruoyi.backend.entity.domain.DistUser;
 import com.ruoyi.backend.entity.dto.DistMessageNotifyDispatchDTO;
 import com.ruoyi.backend.enums.DistUserRoleType;
@@ -47,6 +48,7 @@ public class SalesmanBusinessNotificationService {
     private final DistMessageNotifyService messageNotifyService;
     private final IDistUserReminderSettingService reminderSettingService;
     private final IDistUserService distUserService;
+    private final IDistStoreService distStoreService;
     private final SalesmanStoreAccessService salesmanStoreAccessService;
     private final DistMessageNotifyLogMapper notifyLogMapper;
 
@@ -59,6 +61,9 @@ public class SalesmanBusinessNotificationService {
             "customerName", customerName(customer),
             "orderStatus", "已完成支付"
         ));
+        notifyStoreManagers(SCENE_ORDER, order.getStoreId(), "order-paid:" + order.getId(), Map.of(
+            "orderNo", text(order.getOrderNo()), "customerName", customerName(customer), "orderStatus", "已完成支付"
+        ));
     }
 
     public void notifyOrderDelivered(CarOrder order, DistUser customer) {
@@ -69,6 +74,9 @@ public class SalesmanBusinessNotificationService {
             "orderNo", text(order.getOrderNo()),
             "customerName", customerName(customer),
             "orderStatus", "已完成交付"
+        ));
+        notifyStoreManagers(SCENE_ORDER, order.getStoreId(), "order-delivered:" + order.getId(), Map.of(
+            "orderNo", text(order.getOrderNo()), "customerName", customerName(customer), "orderStatus", "已完成交付"
         ));
     }
 
@@ -81,6 +89,10 @@ public class SalesmanBusinessNotificationService {
                 "customerName", text(lead.getCustomerName()),
                 "carModelName", text(lead.getDesiredCarModelName())
             ));
+        notifyStoreManagers(SCENE_LEAD, lead.getStoreId(), "lead-assigned:" + lead.getId(), Map.of(
+            "customerName", text(lead.getCustomerName()),
+            "carModelName", text(lead.getDesiredCarModelName())
+        ));
     }
 
     public void notifyAfterSaleCreated(DistAfterSaleCase afterSaleCase, CarOrder order, DistUser customer) {
@@ -91,6 +103,9 @@ public class SalesmanBusinessNotificationService {
             "serviceNo", text(afterSaleCase.getCaseNo()),
             "customerName", customerName(customer),
             "caseTitle", text(afterSaleCase.getTitle())
+        ));
+        notifyStoreManagers(SCENE_AFTER_SALE, order.getStoreId(), "after-sale-created:" + afterSaleCase.getId(), Map.of(
+            "serviceNo", text(afterSaleCase.getCaseNo()), "customerName", customerName(customer), "caseTitle", text(afterSaleCase.getTitle())
         ));
     }
 
@@ -103,13 +118,34 @@ public class SalesmanBusinessNotificationService {
                 "settlementNo", text(settlement.getSettlementNo()),
                 "amount", amountYuan(settlement.getTotalAmountCents())
         ));
+        DistUser beneficiary = settlement.getBeneficiaryUserId() == null
+            ? null : distUserService.getById(settlement.getBeneficiaryUserId());
+        notifyStoreManagers(SCENE_COMMISSION, beneficiary == null ? null : beneficiary.getStoreId(),
+            "commission-settlement:" + settlement.getId() + ":" + settlement.getBeneficiaryUserId(), Map.of(
+                "settlementNo", text(settlement.getSettlementNo()), "amount", amountYuan(settlement.getTotalAmountCents())
+            ));
     }
 
     public void notifyBenefitGranted(DistEquityGrant grant) {
+        notifyBenefitChanged(grant, "granted");
+    }
+
+    /**
+     * 权益台账每次对外可见的状态变化都使用独立事件键，避免首次发放的幂等记录吞掉后续更新或作废通知。
+     */
+    public void notifyBenefitChanged(DistEquityGrant grant, String eventType) {
         if (grant == null) {
             return;
         }
-        dispatchAfterCommit(SCENE_BENEFIT, grant.getTargetUserId(), "benefit-grant:" + grant.getId(), Map.of(
+        String normalizedEventType = StringUtils.isEmpty(eventType) ? "changed" : eventType;
+        // 同一条权益可被多次编辑；持久化更新时间让每次成功修改都具备独立事件键，
+        // 同一事务的重试仍会命中相同键并由唯一约束去重。
+        String eventVersion = grant.getUpdateTime() == null ? "initial" : String.valueOf(grant.getUpdateTime().getTime());
+        String outId = "benefit-" + normalizedEventType + ":" + grant.getId() + ":" + eventVersion;
+        dispatchAfterCommit(SCENE_BENEFIT, grant.getTargetUserId(), outId, Map.of(
+            "benefitName", "股权期权权益"
+        ));
+        notifyStoreManagers(SCENE_BENEFIT, grant.getStoreId(), outId, Map.of(
             "benefitName", "股权期权权益"
         ));
     }
@@ -120,6 +156,12 @@ public class SalesmanBusinessNotificationService {
             return;
         }
         dispatchAfterCommit(SCENE_PERFORMANCE, salesmanId,
+            "performance-daily:" + period + ":" + salesmanId, Map.of(
+                "period", period,
+                "amount", amountYuan(amountCents)
+            ));
+        DistUser salesman = distUserService.getById(salesmanId);
+        notifyStoreManagers(SCENE_PERFORMANCE, salesman == null ? null : salesman.getStoreId(),
             "performance-daily:" + period + ":" + salesmanId, Map.of(
                 "period", period,
                 "amount", amountYuan(amountCents)
@@ -144,6 +186,8 @@ public class SalesmanBusinessNotificationService {
             dispatchAfterCommit(SCENE_SYSTEM_ANNOUNCEMENT, salesman.getId(),
                 "system-notice:" + noticeId, Map.of("noticeTitle", noticeTitle));
         }
+        notifyAllStoreManagers(SCENE_SYSTEM_ANNOUNCEMENT, "system-notice:" + noticeId,
+            Map.of("noticeTitle", noticeTitle));
     }
 
     /**
@@ -189,6 +233,95 @@ public class SalesmanBusinessNotificationService {
             log.error("业务员个人通知派发失败，sceneCode={}, receiverUserId={}, outId={}",
                 sceneCode, receiverUserId, outId, exception);
         }
+    }
+
+    /**
+     * 门店通知与业务员通知共用同一条派发链路，但接收人按门店绑定的有效店长解析。
+     * 事务提交后执行并使用相同 outId，保证业务重试不会重复生成门店消息。
+     */
+    private void notifyStoreManagers(String sceneCode, Long storeId, String outId,
+                                     Map<String, String> templateParams) {
+        if (storeId == null) {
+            return;
+        }
+        dispatchAfterCommit(() -> {
+            List<DistUser> managers = distUserService.list(new LambdaQueryWrapper<DistUser>()
+                .eq(DistUser::getStoreId, storeId)
+                .eq(DistUser::getRoleType, DistUserRoleType.STORE)
+                .eq(DistUser::getStatus, false)
+                .and(wrapper -> wrapper.isNull(DistUser::getJobStatus)
+                    .or().eq(DistUser::getJobStatus, "")
+                    .or().eq(DistUser::getJobStatus, "active")));
+            for (DistUser manager : managers) {
+                if (manager.getId() != null) {
+                    dispatchStoreManager(sceneCode, manager, outId, templateParams);
+                }
+            }
+        });
+    }
+
+    /**
+     * 系统公告没有特定业务门店，需要广播给全部启用中的店长；每位店长仍以接收人维度幂等。
+     */
+    private void notifyAllStoreManagers(String sceneCode, String outId, Map<String, String> templateParams) {
+        dispatchAfterCommit(() -> distUserService.list(new LambdaQueryWrapper<DistUser>()
+                .eq(DistUser::getRoleType, DistUserRoleType.STORE)
+                .eq(DistUser::getStatus, false)
+                .isNotNull(DistUser::getStoreId)
+                .and(wrapper -> wrapper.isNull(DistUser::getJobStatus)
+                    .or().eq(DistUser::getJobStatus, "")
+                    .or().eq(DistUser::getJobStatus, "active")))
+            .stream()
+            // 后续 dispatchStoreManager 会再次检查门店仍可用，防止异步执行期间门店被停用。
+            .filter(manager -> manager.getId() != null)
+            .forEach(manager -> dispatchStoreManager(sceneCode, manager, outId, templateParams)));
+    }
+
+    private void dispatchStoreManager(String sceneCode, DistUser manager, String outId,
+                                       Map<String, String> templateParams) {
+        if (manager.getStoreId() == null || !isActiveStoreManager(manager)) {
+            return;
+        }
+        if (isAlreadyDispatched(sceneCode, manager.getId(), outId)) {
+            return;
+        }
+        try {
+            DistMessageNotifyDispatchDTO dto = new DistMessageNotifyDispatchDTO();
+            dto.setSceneCode(sceneCode);
+            dto.setReceiverUserId(manager.getId());
+            dto.setOutId(outId);
+            dto.setAppPushTemplateParams(templateParams);
+            dto.setSmsTemplateParams(templateParams);
+            dto.setWechatData(templateParams);
+            messageNotifyService.dispatchSceneNotification(dto);
+        } catch (Exception exception) {
+            log.error("门店通知派发失败，sceneCode={}, receiverUserId={}, outId={}",
+                sceneCode, manager.getId(), outId, exception);
+        }
+    }
+
+    /** 门店端推送与读取接口使用同一份“账号启用、在职、门店启用”资格规则。 */
+    private boolean isActiveStoreManager(DistUser manager) {
+        if (Boolean.TRUE.equals(manager.getStatus())
+            || (StringUtils.isNotEmpty(manager.getJobStatus()) && !"active".equals(manager.getJobStatus()))) {
+            return false;
+        }
+        DistStore store = distStoreService.getById(manager.getStoreId());
+        return store != null && "0".equals(store.getStatus());
+    }
+
+    private void dispatchAfterCommit(Runnable action) {
+        if (!TransactionSynchronizationManager.isSynchronizationActive()
+            || !TransactionSynchronizationManager.isActualTransactionActive()) {
+            action.run();
+            return;
+        }
+        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+            @Override
+            public void afterCommit() {
+                action.run();
+            }
+        });
     }
 
     private boolean isAlreadyDispatched(String sceneCode, Long receiverUserId, String outId) {
