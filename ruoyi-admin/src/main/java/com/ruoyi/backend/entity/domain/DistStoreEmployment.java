@@ -7,7 +7,7 @@ import lombok.Data;
 
 import java.time.LocalDateTime;
 
-/** 门店正式任职关系，只能由已归档的劳务合同激活。 */
+/** 门店正式任职关系；营销主管由已归档的门店合作协议激活。 */
 @Data
 @TableName("dist_store_employment")
 public class DistStoreEmployment {

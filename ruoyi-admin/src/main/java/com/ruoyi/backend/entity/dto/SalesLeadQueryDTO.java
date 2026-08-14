@@ -8,6 +8,8 @@ public class SalesLeadQueryDTO {
     private Integer pageNum;
     private Integer pageSize;
     private String keyword;
+    /** 仅查询待跟进和跟进中的活动意向客户。 */
+    private Boolean activeOnly;
     private String source;
     private String leadLevel;
     private String leadStatus;

@@ -152,6 +152,7 @@ public class AppWorkbenchService {
         int monthlyDaysBefore = positiveOrDefault(setting != null ? setting.getMonthlyPaymentDaysBefore() : null, DEFAULT_MONTHLY_PAYMENT_DAYS);
         int maintenanceKmBefore = positiveOrDefault(setting != null ? setting.getMaintenanceKmBefore() : null, DEFAULT_MAINTENANCE_KM);
         int insuranceDaysBefore = positiveOrDefault(setting != null ? setting.getInsuranceDaysBefore() : null, DEFAULT_INSURANCE_DAYS);
+        boolean insuranceEnabled = setting == null || !Integer.valueOf(0).equals(setting.getInsuranceEnabled());
 
         List<Long> trackedOrderIds = listTrackedCarOrderIds(distUserId);
         if (trackedOrderIds.isEmpty()) {
@@ -173,7 +174,7 @@ public class AppWorkbenchService {
             if (isMaintenanceDueSoon(orderInfo, maintenanceKmBefore)) {
                 maintenanceCount++;
             }
-            if (isInsuranceDueSoon(orderInfo, today, insuranceDaysBefore)) {
+            if (insuranceEnabled && isInsuranceDueSoon(orderInfo, today, insuranceDaysBefore)) {
                 insuranceCount++;
             }
         }
@@ -215,7 +216,7 @@ public class AppWorkbenchService {
     private boolean isInsuranceDueSoon(CarOrderInfo orderInfo, LocalDate today, int daysBefore) {
         LocalDate expiryDate = orderInfo.getInsuranceExpireDate();
         // 到期提醒按当前日期实时计算，不能依赖保单录入时写入的历史剩余天数。
-        return expiryDate != null && !expiryDate.isAfter(today.plusDays(daysBefore));
+        return expiryDate != null && !expiryDate.isBefore(today) && !expiryDate.isAfter(today.plusDays(daysBefore));
     }
 
     private List<AppWorkbenchVO.ReminderCardVO> buildReminderCards(ReminderContext context) {

@@ -6,6 +6,7 @@ import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.ruoyi.backend.entity.vo.CarModelVo;
 import com.ruoyi.backend.enums.CarStatus;
 import com.ruoyi.backend.mapper.CarModelMapper;
+import com.ruoyi.backend.service.ICarSalePackageService;
 import com.ruoyi.backend.service.ICarVariantService;
 import com.ruoyi.backend.service.PriceCalculateService;
 import org.junit.jupiter.api.Test;
@@ -34,6 +35,9 @@ class CarModelServiceImplTest {
 
     @Mock
     private ICarVariantService carVariantService;
+
+    @Mock
+    private ICarSalePackageService carSalePackageService;
 
     private final ObjectMapper objectMapper = new ObjectMapper();
 
@@ -66,6 +70,7 @@ class CarModelServiceImplTest {
         CarModelServiceImpl service = new CarModelServiceImpl(
             priceCalculateService,
             carVariantService,
+            carSalePackageService,
             objectMapper
         );
         ReflectionTestUtils.setField(service, "baseMapper", carModelMapper);

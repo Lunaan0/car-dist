@@ -57,6 +57,7 @@ public class AppRustfsController {
     private static final String PUBLIC_OBJECT_PATH = "/app/storage/public/";
     private static final String TECHNICIAN_CERTIFICATE_FOLDER = "technician-certificate";
     private static final String TECHNICIAN_COMPLETION_FOLDER = "technician-service-completion";
+    private static final String FEEDBACK_FOLDER = "feedback";
 
     private final ObjectStorageService objectStorageService;
     private final ObjectStorageDirectUploadService directUploadService;
@@ -240,6 +241,11 @@ public class AppRustfsController {
         if (TECHNICIAN_COMPLETION_FOLDER.equals(requestedFolder)
                 || requestedFolder.startsWith(TECHNICIAN_COMPLETION_FOLDER + "/")) {
             return TECHNICIAN_COMPLETION_FOLDER + "/" + userId;
+        }
+        // 反馈截图必须按当前用户隔离，提交反馈时会再次校验此前缀，防止引用他人上传内容。
+        if (FEEDBACK_FOLDER.equals(requestedFolder)
+                || requestedFolder.startsWith(FEEDBACK_FOLDER + "/")) {
+            return FEEDBACK_FOLDER + "/" + userId;
         }
         return folder;
     }

@@ -15,6 +15,8 @@ public class SalesLeadLedgerQueryDTO {
 
     private Integer pageNum;
     private Integer pageSize;
+    /** 客户姓名或手机号关键字。 */
+    private String keyword;
     /** 跟进计划状态编码：pending、completed、cancelled、overdue。 */
     private String planStatus;
     private LocalDateTime plannedStartAt;

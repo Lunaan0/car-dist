@@ -23,6 +23,8 @@ import com.ruoyi.extend.service.impl.WeChatService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.util.Arrays;
 import java.util.Collections;
@@ -41,6 +43,7 @@ public class DistMessageNotifyService {
     private final WeChatService weChatService;
     private final WeChatProperties weChatProperties;
     private final DistMessageNotifyLogMapper distMessageNotifyLogMapper;
+    private final SysBusinessNoticeBridgeService sysBusinessNoticeBridgeService;
     private final ObjectMapper objectMapper;
 
     /**
@@ -56,12 +59,151 @@ public class DistMessageNotifyService {
         DistMessageNotifyDispatchVO result = new DistMessageNotifyDispatchVO();
         result.setSceneCode(sceneConfig.getSceneCode());
         result.setSceneName(sceneConfig.getSceneName());
+        Long claimedLogId = claimDispatchLog(dto, sceneConfig, receiver);
+        if (requiresIdempotentClaim(dto) && claimedLogId == null) {
+            result.setAppPushAttempted(false);
+            result.setAppPushSuccess(false);
+            result.setAppPushMessage("相同业务通知正在发送或已发送");
+            result.setSmsAttempted(false);
+            result.setSmsSuccess(false);
+            result.setSmsMessage("相同业务通知正在发送或已发送");
+            result.setWechatAttempted(false);
+            result.setWechatSuccess(false);
+            result.setWechatMessage("相同业务通知正在发送或已发送");
+            return result;
+        }
         // 三个通道彼此独立，任一通道失败都不阻断其他通道尝试。
         applyAppPushResult(result, config, sceneConfig, dto.getAppPushTemplateParams());
         applySmsResult(result, config, sceneConfig, dto, receiver);
         applyWechatResult(result, config, sceneConfig, dto, receiver);
-        persistDispatchLog(dto, result, receiver);
+        persistDispatchLog(dto, result, receiver, claimedLogId);
+        publishBackendNotice(config, sceneConfig, dto);
         return result;
+    }
+
+    /**
+     * 发布只面向后台处理部门的业务通知。
+     *
+     * <p>提现申请这类待办不应借用业务员的 APP、短信或微信收件箱，否则会向申请人发送不匹配的
+     * 文案并产生无意义的渠道留痕。这里仍复用统一的全局及场景开关，通知正文由场景模板渲染，
+     * 接收部门和铃铛可见范围则由 {@link SysBusinessNoticeBridgeService} 统一控制。</p>
+     *
+     * <p>若调用点处于事务内，必须等业务数据真正提交后再创建后台通知；提交失败的提现申请
+     * 不能留下待处理消息。通知写入异常只记录日志，避免辅助提醒能力反向回滚已经成功的业务申请。</p>
+     */
+    public void publishBackendSceneNotification(String sceneCode, String outId, Map<String, String> templateParams) {
+        if (StringUtils.isEmpty(sceneCode) || StringUtils.isEmpty(outId)) {
+            return;
+        }
+        try {
+            DistMessageNotifyConfigDTO config = distMessageNotifyConfigService.getRuntimeConfig();
+            DistMessageNotifySceneDTO sceneConfig = resolveSceneConfig(config, sceneCode);
+            if (!Boolean.TRUE.equals(config.getConfigEnabled()) || !Boolean.TRUE.equals(sceneConfig.getSceneEnabled())) {
+                return;
+            }
+            String title = renderTemplate(sceneConfig.getAppPushTitleTemplate(), templateParams);
+            String content = renderTemplate(sceneConfig.getAppPushContentTemplate(), templateParams);
+            Runnable publishTask = () -> {
+                try {
+                    sysBusinessNoticeBridgeService.publish(sceneCode, outId, title, content);
+                } catch (Exception exception) {
+                    log.error("后台业务通知写入失败，sceneCode={}, outId={}", sceneCode, outId, exception);
+                }
+            };
+            // 只有当前确实处于事务中时才延迟到提交后执行；某些异步/测试上下文可能开启了
+            // synchronization 但没有实际事务，此时注册 afterCommit 不会被触发，通知会静默丢失。
+            if (TransactionSynchronizationManager.isSynchronizationActive()
+                && TransactionSynchronizationManager.isActualTransactionActive()) {
+                TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                    @Override
+                    public void afterCommit() {
+                        publishTask.run();
+                    }
+                });
+                return;
+            }
+            publishTask.run();
+        } catch (Exception exception) {
+            log.error("后台业务通知配置读取失败，sceneCode={}, outId={}", sceneCode, outId, exception);
+        }
+    }
+
+    /**
+     * 为指定 App 用户创建只在个人通知中心展示的站内通知。
+     *
+     * <p>该入口用于提现审核结果等“告知申请人”的消息：它复用全局、场景和 App 通道开关，
+     * 但不发送短信、微信，也不桥接后台部门铃铛。标题和正文由已经完成状态判断的业务服务传入，
+     * 避免把面向财务人员的提现待办模板错误发送给申请人。</p>
+     *
+     * <p>通知在主事务提交后写入，并通过场景、接收人和业务键的唯一约束保证同一状态只生成一次。
+     * 通知失败仅记录日志，不能反向回滚已经成功的审核或付款操作。</p>
+     */
+    public void publishPersonalInAppNotification(String sceneCode, Long receiverUserId, String outId,
+                                                  String title, String content) {
+        if (StringUtils.isEmpty(sceneCode) || receiverUserId == null || StringUtils.isEmpty(outId)
+            || (StringUtils.isEmpty(title) && StringUtils.isEmpty(content))) {
+            return;
+        }
+        Runnable publishTask = () -> doPublishPersonalInAppNotification(
+            sceneCode, receiverUserId, outId, title, content);
+        if (TransactionSynchronizationManager.isSynchronizationActive()
+            && TransactionSynchronizationManager.isActualTransactionActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    publishTask.run();
+                }
+            });
+            return;
+        }
+        publishTask.run();
+    }
+
+    private void doPublishPersonalInAppNotification(String sceneCode, Long receiverUserId, String outId,
+                                                    String title, String content) {
+        try {
+            DistMessageNotifyConfigDTO config = distMessageNotifyConfigService.getRuntimeConfig();
+            DistMessageNotifySceneDTO sceneConfig = resolveSceneConfig(config, sceneCode);
+            if (!isChannelEnabled(config.getConfigEnabled(), sceneConfig.getSceneEnabled(),
+                config.getAppPushEnabled(), sceneConfig.getAppPushEnabled())) {
+                return;
+            }
+            DistUser receiver = distUserService.getById(receiverUserId);
+            if (receiver == null) {
+                log.warn("个人站内通知接收人不存在，sceneCode={}, receiverUserId={}, outId={}",
+                    sceneCode, receiverUserId, outId);
+                return;
+            }
+            DistMessageNotifyDispatchDTO dto = new DistMessageNotifyDispatchDTO();
+            dto.setSceneCode(sceneCode);
+            dto.setReceiverUserId(receiverUserId);
+            dto.setOutId(outId);
+
+            Long claimedLogId = claimDispatchLog(dto, sceneConfig, receiver);
+            if (claimedLogId == null) {
+                return;
+            }
+            DistMessageNotifyDispatchVO result = new DistMessageNotifyDispatchVO();
+            result.setSceneCode(sceneConfig.getSceneCode());
+            result.setSceneName(sceneConfig.getSceneName());
+            // 个人通知中心以通知日志作为站内收件箱；这里的成功表示站内消息已经生成，
+            // 不代表调用了尚未接入的第三方手机推送供应商。
+            result.setAppPushAttempted(true);
+            result.setAppPushSuccess(true);
+            result.setAppPushTitle(title);
+            result.setAppPushContent(content);
+            result.setAppPushMessage("站内个人通知已生成");
+            result.setSmsAttempted(false);
+            result.setSmsSuccess(false);
+            result.setSmsMessage("本次仅生成站内个人通知");
+            result.setWechatAttempted(false);
+            result.setWechatSuccess(false);
+            result.setWechatMessage("本次仅生成站内个人通知");
+            persistDispatchLog(dto, result, receiver, claimedLogId);
+        } catch (Exception exception) {
+            log.error("个人站内通知写入失败，sceneCode={}, receiverUserId={}, outId={}",
+                sceneCode, receiverUserId, outId, exception);
+        }
     }
 
     /**
@@ -235,44 +377,77 @@ public class DistMessageNotifyService {
     }
 
     /**
-     * 分发日志只做留痕，不反向影响主流程；即便日志写入失败也不能吞掉发送结果。
+     * 先原子占用发送权，再执行外部渠道调用。处理中的记录会在超时后允许重试，失败记录可由 Outbox 再次占用。
      */
-    private void persistDispatchLog(DistMessageNotifyDispatchDTO dto, DistMessageNotifyDispatchVO result, DistUser receiver) {
-        try {
-            DistMessageNotifyLog logEntity = new DistMessageNotifyLog();
-            logEntity.setSceneCode(result.getSceneCode());
-            logEntity.setSceneName(result.getSceneName());
-            logEntity.setReceiverUserId(receiver == null ? dto.getReceiverUserId() : receiver.getId());
-            logEntity.setReceiverName(receiver == null ? null : receiver.getRealName());
-            logEntity.setReceiverPhone(resolvePhoneNumber(dto, receiver));
-            logEntity.setReceiverOpenid(resolveOpenid(dto, receiver));
-            logEntity.setOutId(dto.getOutId());
-            logEntity.setAppPushAttempted(result.getAppPushAttempted());
-            logEntity.setAppPushSuccess(result.getAppPushSuccess());
-            logEntity.setAppPushTitle(result.getAppPushTitle());
-            logEntity.setAppPushContent(result.getAppPushContent());
-            logEntity.setAppPushMessage(result.getAppPushMessage());
-            logEntity.setSmsAttempted(result.getSmsAttempted());
-            logEntity.setSmsSuccess(result.getSmsSuccess());
-            logEntity.setSmsTemplateCode(result.getSmsTemplateCode());
-            logEntity.setSmsCode(result.getSmsCode());
-            logEntity.setSmsBizId(result.getSmsBizId());
-            logEntity.setSmsMessage(result.getSmsMessage());
-            // 模板参数和微信数据都序列化落库，便于后续排查到底发了什么内容。
-            logEntity.setSmsParamsJson(writeJson(dto.getSmsTemplateParams()));
-            logEntity.setWechatAttempted(result.getWechatAttempted());
-            logEntity.setWechatSuccess(result.getWechatSuccess());
-            logEntity.setWechatTemplateId(result.getWechatTemplateId());
-            logEntity.setWechatPage(dto.getWechatPage());
-            logEntity.setWechatMessage(result.getWechatMessage());
-            logEntity.setWechatDataJson(writeJson(dto.getWechatData()));
-            logEntity.setDispatchStatus(resolveDispatchStatus(result));
-            String operator = resolveOperator();
-            logEntity.setCreateBy(operator);
-            logEntity.setUpdateBy(operator);
+    private Long claimDispatchLog(DistMessageNotifyDispatchDTO dto, DistMessageNotifySceneDTO sceneConfig, DistUser receiver) {
+        if (!requiresIdempotentClaim(dto)) {
+            return null;
+        }
+        Long receiverUserId = receiver == null ? dto.getReceiverUserId() : receiver.getId();
+        int inserted = distMessageNotifyLogMapper.claimDispatchLog(
+            sceneConfig.getSceneCode(), sceneConfig.getSceneName(), receiverUserId, dto.getOutId());
+        if (inserted != 1 && distMessageNotifyLogMapper.reclaimDispatchLog(
+            sceneConfig.getSceneCode(), receiverUserId, dto.getOutId()) != 1) {
+            return null;
+        }
+        DistMessageNotifyLog claimed = distMessageNotifyLogMapper.selectOne(Wrappers.<DistMessageNotifyLog>lambdaQuery()
+            .eq(DistMessageNotifyLog::getSceneCode, sceneConfig.getSceneCode())
+            .eq(DistMessageNotifyLog::getReceiverUserId, receiverUserId)
+            .eq(DistMessageNotifyLog::getOutId, dto.getOutId())
+            .last("LIMIT 1"), false);
+        if (claimed == null || claimed.getId() == null) {
+            throw new ServiceException("通知发送权占用后未找到留痕记录");
+        }
+        return claimed.getId();
+    }
+
+    private boolean requiresIdempotentClaim(DistMessageNotifyDispatchDTO dto) {
+        return dto.getReceiverUserId() != null && StringUtils.isNotEmpty(dto.getOutId());
+    }
+
+    /**
+     * 占用记录必须最终回写分发结果；如果回写失败则抛出异常，让 Outbox 按租约重试，而不是把 processing 误当成已发送。
+     */
+    private void persistDispatchLog(DistMessageNotifyDispatchDTO dto, DistMessageNotifyDispatchVO result, DistUser receiver,
+                                    Long claimedLogId) {
+        DistMessageNotifyLog logEntity = new DistMessageNotifyLog();
+        logEntity.setSceneCode(result.getSceneCode());
+        logEntity.setSceneName(result.getSceneName());
+        logEntity.setReceiverUserId(receiver == null ? dto.getReceiverUserId() : receiver.getId());
+        logEntity.setReceiverName(receiver == null ? null : receiver.getRealName());
+        logEntity.setReceiverPhone(resolvePhoneNumber(dto, receiver));
+        logEntity.setReceiverOpenid(resolveOpenid(dto, receiver));
+        logEntity.setOutId(dto.getOutId());
+        logEntity.setAppPushAttempted(result.getAppPushAttempted());
+        logEntity.setAppPushSuccess(result.getAppPushSuccess());
+        logEntity.setAppPushTitle(result.getAppPushTitle());
+        logEntity.setAppPushContent(result.getAppPushContent());
+        logEntity.setAppPushMessage(result.getAppPushMessage());
+        logEntity.setSmsAttempted(result.getSmsAttempted());
+        logEntity.setSmsSuccess(result.getSmsSuccess());
+        logEntity.setSmsTemplateCode(result.getSmsTemplateCode());
+        logEntity.setSmsCode(result.getSmsCode());
+        logEntity.setSmsBizId(result.getSmsBizId());
+        logEntity.setSmsMessage(result.getSmsMessage());
+        // 模板参数和微信数据都序列化落库，便于后续排查到底发了什么内容。
+        logEntity.setSmsParamsJson(writeJson(dto.getSmsTemplateParams()));
+        logEntity.setWechatAttempted(result.getWechatAttempted());
+        logEntity.setWechatSuccess(result.getWechatSuccess());
+        logEntity.setWechatTemplateId(result.getWechatTemplateId());
+        logEntity.setWechatPage(dto.getWechatPage());
+        logEntity.setWechatMessage(result.getWechatMessage());
+        logEntity.setWechatDataJson(writeJson(dto.getWechatData()));
+        logEntity.setDispatchStatus(resolveDispatchStatus(result));
+        String operator = resolveOperator();
+        logEntity.setCreateBy(operator);
+        logEntity.setUpdateBy(operator);
+        if (claimedLogId == null) {
             distMessageNotifyLogMapper.insert(logEntity);
-        } catch (Exception ex) {
-            log.error("保存消息推送留痕失败, sceneCode={}, outId={}", dto.getSceneCode(), dto.getOutId(), ex);
+        } else {
+            logEntity.setId(claimedLogId);
+            if (distMessageNotifyLogMapper.updateById(logEntity) != 1) {
+                throw new ServiceException("更新消息推送留痕失败");
+            }
         }
     }
 
@@ -340,6 +515,24 @@ public class DistMessageNotifyService {
         } catch (Exception ex) {
             return String.valueOf(value);
         }
+    }
+
+    /**
+     * 后台铃铛属于若依系统通知通道，不受 App 推送开关影响；但必须服从全局和场景总开关。
+     * 文案直接复用当前场景模板，避免后台与业务员、门店端因重复拼接模板而出现内容不一致。
+     */
+    private void publishBackendNotice(DistMessageNotifyConfigDTO config, DistMessageNotifySceneDTO sceneConfig,
+                                      DistMessageNotifyDispatchDTO dto) {
+        if (!Boolean.TRUE.equals(config.getConfigEnabled()) || !Boolean.TRUE.equals(sceneConfig.getSceneEnabled())) {
+            return;
+        }
+        // 系统公告本身已经是 sys_notice，只需要向 App 收件人分发，不能再创建一条重复的后台公告。
+        if ("system_announcement".equals(sceneConfig.getSceneCode())) {
+            return;
+        }
+        sysBusinessNoticeBridgeService.publish(sceneConfig.getSceneCode(), dto.getOutId(),
+            renderTemplate(sceneConfig.getAppPushTitleTemplate(), dto.getAppPushTemplateParams()),
+            renderTemplate(sceneConfig.getAppPushContentTemplate(), dto.getAppPushTemplateParams()));
     }
 
     /** 定时任务和事务提交回调没有登录上下文，留痕统一使用 system，避免消息已发送但站内日志写入失败。 */

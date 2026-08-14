@@ -269,7 +269,7 @@ export default {
   },
   watch: {
     '$route.query.orderNo' () {
-      if (this.$route.path === '/dist-insurance') this.syncOrderNoFromRoute()
+      this.syncOrderNoFromRoute()
     }
   },
   computed: {

@@ -10,7 +10,7 @@
             AND log.scene_code = 'system_announcement'
         </if>
         <if test="category == 'finance'">
-            AND log.scene_code IN ('commission', 'finance', 'settlement')
+            AND log.scene_code IN ('commission', 'finance', 'settlement', 'withdrawal')
         </if>
         <if test="category == 'equity'">
             AND log.scene_code IN ('benefit', 'equity')
@@ -89,7 +89,7 @@
     <select id="selectCategoryStatistics" resultType="java.util.HashMap">
         SELECT CASE
                    WHEN log.scene_code = 'system_announcement' THEN 'system'
-                   WHEN log.scene_code IN ('commission', 'finance', 'settlement') THEN 'finance'
+                   WHEN log.scene_code IN ('commission', 'finance', 'settlement', 'withdrawal') THEN 'finance'
                    WHEN log.scene_code IN ('benefit', 'equity') THEN 'equity'
                    WHEN log.scene_code IN ('order', 'after_sale', 'lead', 'performance') THEN 'work'
                    ELSE NULL

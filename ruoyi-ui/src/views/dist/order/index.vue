@@ -496,17 +496,49 @@ export default {
       }
       return map[value] || value || '-'
     },
+    // 部门菜单会按组织结构嵌套，完整 URL 不能写死；根据当前账号实际加载的动态路由解析页面路径。
+    resolveBusinessMenuPath(menuPath) {
+      const normalizedMenuPath = String(menuPath || '').replace(/^\/+|\/+$/g, '')
+      if (!normalizedMenuPath) {
+        return null
+      }
+      const findRoutePath = (routes, basePath = '/') => {
+        for (const route of routes || []) {
+          if (!route || !route.path || route.path === '*') {
+            continue
+          }
+          const fullPath = route.path.startsWith('/')
+            ? route.path.replace(/\/{2,}/g, '/')
+            : `${basePath.replace(/\/+$/g, '')}/${route.path.replace(/^\/+/, '')}`.replace(/\/{2,}/g, '/')
+          const normalizedFullPath = fullPath.replace(/^\/+|\/+$/g, '')
+          if (normalizedFullPath === normalizedMenuPath || normalizedFullPath.endsWith(`/${normalizedMenuPath}`)) {
+            return fullPath
+          }
+          const childPath = findRoutePath(route.children, fullPath)
+          if (childPath) {
+            return childPath
+          }
+        }
+        return null
+      }
+      return findRoutePath(this.$store.state.permission.routes)
+    },
     // 仅为已有且具备权限的部门办理页面提供入口。配车由当前订单页执行，尾款收款和车辆交付暂无可按订单定位的独立办理页面。
     departmentTaskNavigation(task) {
       const taskKey = `${task.departmentType}:${task.taskType}`
       const orderNo = this.detail.orderNo
       const routes = {
-        'finance:review_loan_materials': { path: '/dist-finance-case', query: { orderNo }, permission: 'dist:finance:list' },
-        'finance_payment:confirm_bank_funding': { path: '/dist-finance-case', query: { orderNo }, permission: 'dist:finance:list' },
-        'insurance:issue_policy': { path: '/dist-insurance', query: { orderNo }, permission: 'dist:insurance:list' },
-        'license:register_vehicle': { path: '/carOrderLicense/handling', query: { orderNo }, permission: 'dist:car-order-license:list' }
+        'finance:review_loan_materials': { menuPath: 'dist-finance-case', permission: 'dist:finance:list' },
+        'finance_payment:confirm_bank_funding': { menuPath: 'dist-finance-case', permission: 'dist:finance:list' },
+        'insurance:issue_policy': { menuPath: 'dist-insurance', permission: 'dist:insurance:list' },
+        'license:register_vehicle': { menuPath: 'carOrderLicense/handling', permission: 'dist:car-order-license:list' }
       }
-      return routes[taskKey] || null
+      const target = routes[taskKey]
+      if (!target) {
+        return null
+      }
+      const resolvedPath = this.resolveBusinessMenuPath(target.menuPath)
+      return resolvedPath ? { ...target, path: resolvedPath, query: { orderNo } } : null
     },
     canNavigateDepartmentTask(task) {
       const target = this.departmentTaskNavigation(task)
@@ -721,7 +753,12 @@ export default {
         return createCarOrderLicense(row.id)
       }).then(() => {
         this.$modal.msgSuccess('上牌工单已创建')
-        this.$router.push({ path: '/carOrderLicense/handling' })
+        const licensePath = this.resolveBusinessMenuPath('carOrderLicense/handling')
+        if (!licensePath) {
+          this.$modal.msgWarning('当前账号未加载牌证办理菜单，请从牌证部菜单进入')
+          return
+        }
+        this.$router.push({ path: licensePath, query: { orderNo: row.orderNo } })
       }).catch(() => {})
     },
     handleEditServiceFee(row) {

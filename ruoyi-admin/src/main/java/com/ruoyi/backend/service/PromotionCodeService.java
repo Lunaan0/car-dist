@@ -41,7 +41,7 @@ public class PromotionCodeService {
     public String assignOwnerCodeIfMissing(Long userId) {
         for (int attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
             DistUser user = userMapper.selectById(userId);
-            if (user == null || user.getRoleType() != DistUserRoleType.OWNER) {
+            if (!com.ruoyi.backend.utils.DistUserIdentitySupport.hasOwnerIdentity(user)) {
                 throw new ServiceException("仅车主可通过购车定金激活品牌分销推广码");
             }
             if (hasText(user.getPromotionCode())) return user.getPromotionCode();
@@ -65,7 +65,8 @@ public class PromotionCodeService {
     public void revokeOwnerCode(Long userId) {
         userMapper.update(null, new UpdateWrapper<DistUser>()
             .eq("id", userId)
-            .eq("role_type", DistUserRoleType.OWNER.getCode())
+            .and(wrapper -> wrapper.eq("role_type", DistUserRoleType.OWNER.getCode())
+                .or().eq("owner_wechat_enabled", 1))
             .isNotNull("promotion_code")
             .set("promotion_code", null));
     }

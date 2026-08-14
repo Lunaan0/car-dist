@@ -65,6 +65,10 @@ public class SysNoticeController extends BaseController
     @GetMapping(value = "/{noticeId}")
     public AjaxResult getInfo(@PathVariable Long noticeId)
     {
+        if (!noticeReadService.canReadNotice(noticeId, getUserId()))
+        {
+            return error("无权访问该通知");
+        }
         return success(noticeService.selectNoticeById(noticeId));
     }
 
@@ -118,9 +122,10 @@ public class SysNoticeController extends BaseController
     {
         Long userId = getUserId();
         List<SysNotice> list = noticeReadService.selectNoticeListWithReadStatus(userId, 5);
-        long unreadCount = list.stream().filter(n -> !n.getIsRead()).count();
         AjaxResult result = AjaxResult.success(list);
-        result.put("unreadCount", unreadCount);
+        // 顶部只展示最近五条，但红点必须统计当前用户有权读取的全部未读通知，
+        // 否则部门待办超过五条时会被错误显示为“全部已读”。
+        result.put("unreadCount", noticeReadService.selectUnreadCount(userId));
         return result;
     }
 

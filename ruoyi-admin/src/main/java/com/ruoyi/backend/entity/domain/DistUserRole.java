@@ -91,7 +91,8 @@ public class DistUserRole extends BaseEntity {
     private Boolean isMarketingMgr;
 
     /**
-     * 主管状态(not_started/applied/approved/effective)
+     * 主管状态(not_started/qualified/pending_store_review/rejected/
+     * approved_pending_contract/pending_contract/effective)
      */
     private String mgrStatus;
 
@@ -126,12 +127,12 @@ public class DistUserRole extends BaseEntity {
     private Integer mgrTargetCount;
 
     /**
-     * 是否已签劳务合同(0否1是)
+     * 是否已签门店合作协议(0否1是)
      */
     private Boolean contractSigned;
 
     /**
-     * 营销主管劳务合同编号
+     * 营销主管门店合作协议编号
      */
     private String mgrContractNo;
 

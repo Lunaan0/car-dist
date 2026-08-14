@@ -101,7 +101,7 @@ public class OwnerSalesmanAttributionService {
             bindPermanentReferral(ownerUserId, promoterUserId);
             return;
         }
-        if (!DistUserRoleType.OWNER.equals(promoter.getRoleType())) {
+        if (!com.ruoyi.backend.utils.DistUserIdentitySupport.hasOwnerIdentity(promoter)) {
             return;
         }
 
@@ -147,7 +147,7 @@ public class OwnerSalesmanAttributionService {
     /** 包可见重载便于在不构造安全上下文的单元测试中验证归属规则。 */
     void adjustByAdmin(OwnerSalesmanAttributionAdjustDTO dto, String operator) {
         DistUser owner = distUserService.getById(dto.getOwnerUserId());
-        if (owner == null || !DistUserRoleType.OWNER.equals(owner.getRoleType())) {
+        if (!com.ruoyi.backend.utils.DistUserIdentitySupport.hasOwnerIdentity(owner)) {
             throw new ServiceException("车主用户不存在");
         }
         DistOwnerSalesmanAttribution existing = findByOwner(dto.getOwnerUserId());
@@ -292,7 +292,7 @@ public class OwnerSalesmanAttributionService {
 
     private DistUser requireOwner(Long ownerUserId) {
         DistUser owner = distUserService.getById(ownerUserId);
-        if (owner == null || !DistUserRoleType.OWNER.equals(owner.getRoleType())) {
+        if (!com.ruoyi.backend.utils.DistUserIdentitySupport.hasOwnerIdentity(owner)) {
             throw new ServiceException("车主用户不存在");
         }
         return owner;

@@ -3,6 +3,7 @@ package com.ruoyi.backend.service;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.core.metadata.IPage;
+import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.ruoyi.backend.entity.domain.DistAccessory;
 import com.ruoyi.backend.entity.domain.DistAccessoryOrder;
 import com.ruoyi.backend.entity.domain.DistAccessoryOrderItem;
@@ -11,6 +12,7 @@ import com.ruoyi.backend.entity.domain.DistStore;
 import com.ruoyi.backend.entity.dto.CartAddDTO;
 import com.ruoyi.backend.entity.dto.DistAccessoryPageDTO;
 import com.ruoyi.backend.entity.vo.AppAccessoryOrderVO;
+import com.ruoyi.backend.entity.vo.AppAccessoryOrderPageVO;
 import com.ruoyi.backend.entity.vo.CartItemVo;
 import com.ruoyi.backend.entity.vo.CartSummaryVO;
 import com.ruoyi.backend.entity.vo.MallAccessoryPageVO;
@@ -232,32 +234,40 @@ public class AppMallService {
         return cart;
     }
 
-    public List<AppAccessoryOrderVO> listOrders(Long userId) {
-        expirePendingOrders();
-        List<DistAccessoryOrder> orders = accessoryOrderMapper.selectList(
+    public AppAccessoryOrderPageVO listOrders(Long userId, Integer orderStatus, Integer pageNum, Integer pageSize) {
+        if (orderStatus != null && AccessoryOrderStatus.fromCode(orderStatus) == null) {
+            throw new ServiceException("订单状态参数不合法");
+        }
+        int safePageNum = pageNum == null ? 1 : Math.max(1, pageNum);
+        int safePageSize = pageSize == null ? 20 : Math.min(50, Math.max(1, pageSize));
+        IPage<DistAccessoryOrder> page = accessoryOrderMapper.selectPage(new Page<>(safePageNum, safePageSize),
                 new LambdaQueryWrapper<DistAccessoryOrder>()
                         .eq(DistAccessoryOrder::getUserId, userId)
+                        .eq(orderStatus != null, DistAccessoryOrder::getOrderStatus, orderStatus)
                         .orderByDesc(DistAccessoryOrder::getCreateTime)
                         .orderByDesc(DistAccessoryOrder::getId));
-        if (orders.isEmpty()) {
-            return Collections.emptyList();
-        }
-
-        // 一次性加载全部商品快照，避免订单列表按行查询明细造成 N+1 数据库访问。
+        List<DistAccessoryOrder> orders = page.getRecords();
         List<Long> orderIds = orders.stream().map(DistAccessoryOrder::getId).collect(Collectors.toList());
-        Map<Long, List<DistAccessoryOrderItem>> itemMap = accessoryOrderItemMapper.selectList(
-                        new LambdaQueryWrapper<DistAccessoryOrderItem>()
-                                .in(DistAccessoryOrderItem::getOrderId, orderIds)
-                                .orderByAsc(DistAccessoryOrderItem::getId))
-                .stream()
-                .collect(Collectors.groupingBy(DistAccessoryOrderItem::getOrderId));
-        return orders.stream()
+        Map<Long, List<DistAccessoryOrderItem>> itemMap = orderIds.isEmpty() ? Collections.emptyMap()
+                : accessoryOrderItemMapper.selectList(
+                                new LambdaQueryWrapper<DistAccessoryOrderItem>()
+                                        .in(DistAccessoryOrderItem::getOrderId, orderIds)
+                                        .orderByAsc(DistAccessoryOrderItem::getId))
+                        .stream()
+                        .collect(Collectors.groupingBy(DistAccessoryOrderItem::getOrderId));
+
+        AppAccessoryOrderPageVO result = new AppAccessoryOrderPageVO();
+        result.setTotal(page.getTotal());
+        result.setPages(page.getPages());
+        result.setCurrent(page.getCurrent());
+        result.setSize(page.getSize());
+        result.setRecords(orders.stream()
                 .map(order -> toOrderVo(order, itemMap.getOrDefault(order.getId(), Collections.emptyList())))
-                .collect(Collectors.toList());
+                .collect(Collectors.toList()));
+        return result;
     }
 
     public AppAccessoryOrderVO getOrder(Long orderId, Long userId) {
-        expirePendingOrders();
         DistAccessoryOrder order = accessoryOrderMapper.selectOne(
                 new LambdaQueryWrapper<DistAccessoryOrder>()
                         .eq(DistAccessoryOrder::getId, orderId)

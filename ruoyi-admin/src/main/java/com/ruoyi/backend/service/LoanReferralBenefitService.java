@@ -104,7 +104,7 @@ public class LoanReferralBenefitService
             return null;
         }
         DistUser beneficiary = userMapper.selectById(beneficiaryUserId);
-        if (beneficiary == null || beneficiary.getRoleType() != DistUserRoleType.OWNER) {
+        if (!com.ruoyi.backend.utils.DistUserIdentitySupport.hasOwnerIdentity(beneficiary)) {
             // 业务员、门店和代理继续使用原有收益规则，不进入车主V2状态机。
             return null;
         }

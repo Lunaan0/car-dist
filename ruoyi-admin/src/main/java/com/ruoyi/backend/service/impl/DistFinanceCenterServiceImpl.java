@@ -57,7 +57,9 @@ import com.ruoyi.backend.service.DistReferralIncomeDetailService;
 import com.ruoyi.backend.service.IDistUserService;
 import com.ruoyi.backend.service.IDistUserBankCardService;
 import com.ruoyi.backend.service.DistBusinessAttributionSnapshotService;
+import com.ruoyi.backend.service.DistMessageNotifyService;
 import com.ruoyi.backend.service.SalesmanBusinessNotificationService;
+import com.ruoyi.backend.service.BusinessOutboxService;
 import com.ruoyi.backend.utils.AppSecurityUtils;
 import com.ruoyi.common.exception.ServiceException;
 import com.ruoyi.common.utils.DateUtils;
@@ -120,7 +122,8 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
     private final IDistRescueOrderService rescueOrderService;
     private final CarInsurancePolicyMapper insurancePolicyMapper;
     private final DistBusinessAttributionSnapshotService attributionSnapshotService;
-    private final SalesmanBusinessNotificationService salesmanBusinessNotificationService;
+    private final BusinessOutboxService businessOutboxService;
+    private final DistMessageNotifyService distMessageNotifyService;
     // 注入 Spring Boot 配置的 ObjectMapper（注册了 JavaTimeModule，支持 LocalDateTime 序列化），
     // 用于规则版本哈希计算，确保与 DistBusinessAttributionSnapshotService.resolveRuleVersion 口径一致。
     private final ObjectMapper objectMapper;
@@ -561,10 +564,13 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
         if (settlementMapper.update(null, update) != 1) {
             throw new ServiceException("结算单状态已变化，请刷新后重试");
         }
-        if ("pay".equals(action)) {
+        if ("confirm".equals(action)) {
+            appendCommissionSettlementNotification(settlement,
+                SalesmanBusinessNotificationService.EVENT_COMMISSION_SETTLEMENT_CONFIRMED);
+        } else if ("pay".equals(action)) {
             updateSettlementLedgers(id, STATUS_SETTLED);
-            // 只有结算单实际完成付款登记才提示佣金到账；确认结算单并不代表资金已经支付。
-            salesmanBusinessNotificationService.notifyCommissionPaid(settlement);
+            appendCommissionSettlementNotification(settlement,
+                SalesmanBusinessNotificationService.EVENT_COMMISSION_SETTLEMENT_PAID);
         } else if ("cancel".equals(action)) {
             releaseSettlementLedgers(id);
         }
@@ -610,6 +616,14 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
         for (DistFinanceLedger ledger : ledgers) {
             assignWithdrawal(ledger.getId(), withdrawal.getId(), STATUS_WITHDRAWING);
         }
+        // 提现单与全部关联台账均已写入当前事务后才登记后台待办；通知服务会在事务提交后再落库，
+        // 因此后续任一台账冻结失败时不会向财务部门留下无法处理的“幽灵”提现申请。
+        distMessageNotifyService.publishBackendSceneNotification("withdrawal", "withdrawal:" + withdrawal.getId(), Map.of(
+            "withdrawalNo", withdrawal.getWithdrawalNo(),
+            "applicantName", StringUtils.defaultString(withdrawal.getApplicantName(), "-"),
+            "amount", BigDecimal.valueOf(withdrawal.getApplyAmountCents()).movePointLeft(2)
+                .setScale(2, RoundingMode.HALF_UP).toPlainString()
+        ));
         return withdrawal.getId();
     }
 
@@ -643,9 +657,6 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
         }
         if ("pay".equals(action)) {
             requirePaymentVoucher(dto);
-            // 提现付款会把关联台账推进为已提现，属于不可逆的资金登记动作。
-            // 必须由与审批人不同的财务账号执行，避免单个账号同时决定审核结果并完成付款确认。
-            assertDifferentFinanceOperator(withdrawal.getAuditBy(), operator, "提现审核人与付款登记人不能是同一账号");
         }
 
         LambdaUpdateWrapper<DistFinanceWithdrawal> update = new LambdaUpdateWrapper<DistFinanceWithdrawal>()
@@ -675,6 +686,80 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
         } else if ("pay".equals(action)) {
             updateWithdrawalLedgers(id, STATUS_WITHDRAWN);
         }
+        publishWithdrawalResultNotification(withdrawal, targetStatus, auditRemark, dto);
+    }
+
+    /**
+     * 提现申请每次成功状态迁移都告知原申请人，并使用“提现单 + 目标状态”作为稳定业务键。
+     *
+     * <p>审核通过只表示进入付款环节，不能写成“已到账”；只有 paid 状态才表示财务已经完成付款登记。
+     * 驳回和取消优先展示财务填写的原因，缺少原因时使用明确兜底文案。通知服务会等当前事务提交后再落库，
+     * 因此状态更新或关联台账处理回滚时不会产生与真实状态不一致的个人消息。</p>
+     */
+    private void publishWithdrawalResultNotification(DistFinanceWithdrawal withdrawal, String targetStatus,
+                                                     String auditRemark, FinanceAuditDTO dto) {
+        if (withdrawal.getApplicantUserId() == null) {
+            return;
+        }
+        String withdrawalNo = StringUtils.defaultString(withdrawal.getWithdrawalNo(), "-");
+        String amount = BigDecimal.valueOf(withdrawal.getApplyAmountCents() == null ? 0L : withdrawal.getApplyAmountCents())
+            .movePointLeft(2).setScale(2, RoundingMode.HALF_UP).toPlainString();
+        String title;
+        String content;
+        if ("approved".equals(targetStatus)) {
+            title = "提现审核已通过";
+            content = "您的提现申请 " + withdrawalNo + " 已审核通过，金额 " + amount + " 元，财务将继续办理付款。";
+        } else if ("rejected".equals(targetStatus)) {
+            title = "提现申请已驳回";
+            content = "您的提现申请 " + withdrawalNo + " 已被驳回，金额 " + amount + " 元。原因："
+                + StringUtils.defaultIfEmpty(auditRemark, "请查看提现记录或联系财务人员") + "。";
+        } else if ("paid".equals(targetStatus)) {
+            title = "提现已完成付款";
+            String paymentChannel = withdrawalPaymentChannelLabel(trimToNull(dto.getPaymentChannel()));
+            content = "您的提现申请 " + withdrawalNo + " 已完成付款，金额 " + amount + " 元，付款渠道："
+                + paymentChannel + "，付款凭证号：" + dto.getPaymentVoucherNo().trim() + "，请注意查收。";
+        } else if ("cancelled".equals(targetStatus)) {
+            title = "提现付款已取消";
+            content = "您的提现申请 " + withdrawalNo + " 已取消付款，金额 " + amount + " 元。原因："
+                + StringUtils.defaultIfEmpty(auditRemark, "请查看提现记录或联系财务人员") + "。";
+        } else {
+            return;
+        }
+        distMessageNotifyService.publishPersonalInAppNotification(
+            "withdrawal", withdrawal.getApplicantUserId(),
+            "withdrawal-result:" + withdrawal.getId() + ":" + targetStatus, title, content);
+    }
+
+    /** 通知文案使用用户可读名称；未知的自定义渠道保持财务人员录入的原值。 */
+    private String withdrawalPaymentChannelLabel(String paymentChannel) {
+        if (paymentChannel == null) {
+            return "线下转账";
+        }
+        return switch (paymentChannel) {
+            case "bank_transfer" -> "银行转账";
+            case "wechat_pay" -> "微信支付";
+            case "alipay" -> "支付宝";
+            case "other" -> "其他";
+            default -> paymentChannel;
+        };
+    }
+
+    /**
+     * 结算状态与通知事件在同一事务中写入 Outbox。通知渠道故障或进程重启时，状态成功不会造成通知永久丢失。
+     */
+    private void appendCommissionSettlementNotification(DistFinanceSettlement settlement, String eventType) {
+        businessOutboxService.append(
+            "finance_settlement",
+            settlement.getId(),
+            eventType,
+            eventType + ":" + settlement.getId() + ":" + settlement.getBeneficiaryUserId(),
+            Map.of(
+                "settlementId", settlement.getId(),
+                "beneficiaryUserId", settlement.getBeneficiaryUserId(),
+                "settlementNo", StringUtils.isEmpty(settlement.getSettlementNo()) ? "-" : settlement.getSettlementNo(),
+                "amountCents", settlement.getTotalAmountCents() == null ? 0L : settlement.getTotalAmountCents()
+            )
+        );
     }
 
     private void syncSourceLedgers() {

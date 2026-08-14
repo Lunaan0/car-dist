@@ -17,6 +17,9 @@ public class AppLoginVo {
     @Schema(description = "是否等待门店同意加入；为 true 时不会签发登录 token", example = "false")
     private Boolean pendingApproval;
 
+    @Schema(description = "本次登录应进入的 App 端角色；同一晋升账号微信登录返回 owner，手机号密码登录返回 salesman")
+    private String appRole;
+
     @Schema(description = "微信 openid，新用户注册时使用")
     private String openid;
 

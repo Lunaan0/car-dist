@@ -15,6 +15,7 @@ import com.ruoyi.backend.entity.domain.DistLoanReferralBenefit;
 import com.ruoyi.backend.entity.vo.AppReferralIncomeVO;
 import com.ruoyi.backend.entity.vo.AppReferralManagerVO;
 import com.ruoyi.backend.entity.vo.AppManagerTeamOrderVO;
+import com.ruoyi.backend.entity.vo.AppMarketingManagerApplicationVO;
 import com.ruoyi.backend.entity.vo.OwnerReferralRewardRuleVO;
 import com.ruoyi.backend.enums.DistUserRoleType;
 import com.ruoyi.backend.mapper.DistReferralRewardMapper;
@@ -31,6 +32,7 @@ import com.ruoyi.backend.service.DistributorEligibilityService;
 import com.ruoyi.backend.service.LoanReferralBenefitService;
 import com.ruoyi.backend.service.OwnerReferralV2RuleService;
 import com.ruoyi.backend.service.ReferralIncomeProjectionService;
+import com.ruoyi.backend.service.MarketingManagerOnboardingService;
 import com.ruoyi.common.exception.ServiceException;
 import com.ruoyi.common.utils.DateUtils;
 import com.ruoyi.common.utils.PageUtils;
@@ -90,6 +92,7 @@ public class DistReferralRewardServiceImpl extends ServiceImpl<DistReferralRewar
     private final DistributorEligibilityService distributorEligibilityService;
     private final LoanReferralBenefitService loanReferralBenefitService;
     private final ReferralIncomeProjectionService referralIncomeProjectionService;
+    private final MarketingManagerOnboardingService marketingManagerOnboardingService;
 
     /**
      * 组装车主推荐收益页，只聚合身份、收益和奖励规则；推荐记录由独立分页接口提供。
@@ -184,18 +187,31 @@ public class DistReferralRewardServiceImpl extends ServiceImpl<DistReferralRewar
         boolean contractSigned = currentRole != null && Boolean.TRUE.equals(currentRole.getContractSigned());
         String mgrStatus = currentRole != null && isNotBlank(currentRole.getMgrStatus()) ? currentRole.getMgrStatus() : "not_started";
         boolean effective = isEffectiveManager(currentRole);
+        long monthlyManagerBonusCents = calculateMonthlyManagerBonus(distUserId);
+        if (!effective && mgrOrderCount < mgrTargetCount) {
+            // 页面查询也执行资格失效补偿，覆盖退款事件尚未消费或历史状态不完整的情况。
+            marketingManagerOnboardingService.rollbackForQualificationLoss(distUserId);
+            currentUser = distUserService.getById(distUserId);
+            currentRole = distUserRoleService.getById(distUserId);
+            contractSigned = currentRole != null && Boolean.TRUE.equals(currentRole.getContractSigned());
+            mgrStatus = currentRole != null && isNotBlank(currentRole.getMgrStatus())
+                ? currentRole.getMgrStatus() : "not_started";
+            effective = isEffectiveManager(currentRole);
+        }
         boolean effectiveEmployment = effective
             && storeEmploymentService.isEffectiveManager(distUserId, currentUser.getStoreId());
-        long monthlyManagerBonusCents = calculateMonthlyManagerBonus(distUserId);
         AppReferralManagerVO.PromotionProgressVO promotionProgress = buildPromotionProgress(
             mgrOrderCount, mgrTargetCount, contractSigned, effectiveEmployment);
+        AppMarketingManagerApplicationVO storeApplication =
+            marketingManagerOnboardingService.getApplication(distUserId);
 
         return AppReferralManagerVO.builder()
             .managerCard(buildManagerCard(currentRole, mgrStatus, mgrOrderCount, mgrTargetCount, contractSigned, managerBonusCents, effectiveEmployment))
             .teamOverview(buildTeamOverview(reward, monthlyManagerBonusCents, teamContext))
             .teamMemberList(buildTeamMemberList(teamContext, managerBonusCents))
             .promotionProgress(promotionProgress)
-            .primaryAction(buildPrimaryAction(promotionProgress))
+            .primaryAction(buildPrimaryAction(promotionProgress, storeApplication))
+            .storeApplication(storeApplication)
             .build();
     }
 
@@ -207,7 +223,7 @@ public class DistReferralRewardServiceImpl extends ServiceImpl<DistReferralRewar
         DistUserRole currentRole = distUserRoleService.getById(distUserId);
         if (currentUser == null || !isEffectiveManager(currentRole)
             || !storeEmploymentService.isEffectiveManager(distUserId, currentUser.getStoreId())) {
-            throw new ServiceException("仅已签署劳务合同并建立门店正式任职关系的营销主管可查看团队订单");
+            throw new ServiceException("仅已签署门店合作协议并建立门店正式任职关系的营销主管可查看团队订单");
         }
 
         int current = PageUtils.normalizePageNum(pageNum);
@@ -281,18 +297,25 @@ public class DistReferralRewardServiceImpl extends ServiceImpl<DistReferralRewar
     }
 
     private AppReferralManagerVO.PrimaryActionVO buildPrimaryAction(
-            AppReferralManagerVO.PromotionProgressVO progress) {
+            AppReferralManagerVO.PromotionProgressVO progress,
+            AppMarketingManagerApplicationVO application) {
         if (!Boolean.TRUE.equals(progress.getStep1Reached())) {
             return AppReferralManagerVO.PrimaryActionVO.builder()
                 .action("keep_promoting").text("继续推广").build();
         }
-        if (!Boolean.TRUE.equals(progress.getStep2Signed())) {
+        String status = application == null ? null : application.getStatus();
+        if (MarketingManagerOnboardingService.STATUS_PENDING_REVIEW.equals(status)) {
             return AppReferralManagerVO.PrimaryActionVO.builder()
-                .action("prepare_contract").text("准备签署合同").build();
+                .action("wait_store_review").text("查看门店审核进度").build();
+        }
+        if (MarketingManagerOnboardingService.STATUS_APPROVED_PENDING_CONTRACT.equals(status)
+            || MarketingManagerOnboardingService.STATUS_PENDING_CONTRACT.equals(status)) {
+            return AppReferralManagerVO.PrimaryActionVO.builder()
+                .action("sign_contract").text("签署门店合作协议").build();
         }
         if (!Boolean.TRUE.equals(progress.getStep3Effective())) {
             return AppReferralManagerVO.PrimaryActionVO.builder()
-                .action("wait_contract").text("等待合同生效").build();
+                .action("choose_store").text("选择门店并提交申请").build();
         }
         return AppReferralManagerVO.PrimaryActionVO.builder()
             .action("manage_team").text("管理团队").build();

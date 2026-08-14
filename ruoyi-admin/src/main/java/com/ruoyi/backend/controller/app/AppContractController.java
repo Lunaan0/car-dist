@@ -3,8 +3,10 @@ package com.ruoyi.backend.controller.app;
 import com.ruoyi.backend.entity.vo.AppContractDetailVO;
 import com.ruoyi.backend.entity.vo.AppContractSignCenterVO;
 import com.ruoyi.backend.entity.vo.ElectronicContractLaunchVO;
+import com.ruoyi.backend.entity.dto.MarketingManagerStoreApplyDTO;
 import com.ruoyi.backend.service.ElectronicSignProvider;
 import com.ruoyi.backend.service.IDistContractSignRecordService;
+import com.ruoyi.backend.service.MarketingManagerOnboardingService;
 import com.ruoyi.backend.service.TencentEssCallbackReplayGuard;
 import static com.ruoyi.backend.utils.AppSecurityUtils.getRequiredDistUserId;
 import com.ruoyi.common.core.domain.AjaxResult;
@@ -21,6 +23,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
+import jakarta.validation.Valid;
 
 @Tag(name = "AppContract", description = "App 合同接口")
 @RestController
@@ -30,6 +33,7 @@ import org.springframework.web.bind.annotation.RequestHeader;
 public class AppContractController {
 
     private final IDistContractSignRecordService distContractSignRecordService;
+    private final MarketingManagerOnboardingService marketingManagerOnboardingService;
     private final ElectronicSignProvider electronicSignProvider;
     private final TencentEssCallbackReplayGuard callbackReplayGuard;
 
@@ -57,7 +61,7 @@ public class AppContractController {
         return AjaxResult.success(data);
     }
 
-    @Operation(summary = "确认合同已签署", description = "确认当前用户已完成签署，并同步更新对应业务摘要字段。")
+    @Operation(summary = "已停用：App 手工确认合同", description = "保留旧客户端路由，但始终拒绝手工置为已签；模拟签约与腾讯电子签分别走受保护的签署入口。")
     @PostMapping("/{recordId}/confirm-signed")
     public AjaxResult confirmSigned(@PathVariable Long recordId) {
         Long distUserId = getRequiredDistUserId();
@@ -72,11 +76,32 @@ public class AppContractController {
             getRequiredDistUserId(), orderId));
     }
 
-    @Operation(summary = "推荐三位不同车主达标后生成营销主管劳务合同")
+    @Operation(summary = "审核通过后生成门店合作协议")
     @PostMapping("/marketing-manager/prepare")
     public AjaxResult prepareMarketingManagerContract() {
         return AjaxResult.success(distContractSignRecordService.prepareMarketingManagerContract(
             getRequiredDistUserId()));
+    }
+
+    @Operation(summary = "查询营销主管可申请加入的门店分公司")
+    @GetMapping("/marketing-manager/stores")
+    public AjaxResult listMarketingManagerStores() {
+        return AjaxResult.success(marketingManagerOnboardingService.listSelectableStores());
+    }
+
+    @Operation(summary = "查询营销主管门店申请、审核及签约状态")
+    @GetMapping("/marketing-manager/application")
+    public AjaxResult getMarketingManagerApplication() {
+        return AjaxResult.success(marketingManagerOnboardingService.getApplication(
+            getRequiredDistUserId()));
+    }
+
+    @Operation(summary = "选择门店分公司并提交营销主管加入申请")
+    @PostMapping("/marketing-manager/application")
+    public AjaxResult submitMarketingManagerApplication(
+            @Valid @RequestBody MarketingManagerStoreApplyDTO dto) {
+        return AjaxResult.success(marketingManagerOnboardingService.submitApplication(
+            getRequiredDistUserId(), dto));
     }
 
     @Operation(summary = "生成门店合作电子合同")
@@ -100,7 +125,7 @@ public class AppContractController {
             getRequiredDistUserId()));
     }
 
-    @Operation(summary = "发起正式腾讯电子签并获取 App H5 签署链接", description = "该入口不会执行本地模拟；正式签署配置或双方签署方案未就绪时直接拒绝。")
+    @Operation(summary = "发起电子签并获取结果", description = "本地或测试环境开启模拟签约时直接完成业务闭环；关闭模拟后发起正式腾讯电子签 App H5 流程。")
     @PostMapping("/{recordId}/sign-url")
     public AjaxResult startSigning(@PathVariable Long recordId) {
         ElectronicContractLaunchVO data = distContractSignRecordService.startSigning(
@@ -108,7 +133,7 @@ public class AppContractController {
         return AjaxResult.success(data);
     }
 
-    @Operation(summary = "本地模拟完成代理经营协议签署", description = "仅允许在非生产环境模拟省、市或区县代理经营协议；不接受购车、门店、营销主管或区域授权合同。")
+    @Operation(summary = "本地模拟完成合同签署", description = "仅在受保护的非生产模拟环境开放，并复用正式签约后的同一业务生效链路。")
     @PostMapping("/{recordId}/simulate-sign")
     public AjaxResult simulateSigning(@PathVariable Long recordId) {
         ElectronicContractLaunchVO data = distContractSignRecordService.simulateSigning(

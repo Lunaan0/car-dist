@@ -85,6 +85,7 @@ public class AppStoreDashboardService {
     private final DistRescueOrderMapper rescueOrderMapper;
     private final DistServiceTechnicianMapper serviceTechnicianMapper;
     private final StoreNotificationMapper storeNotificationMapper;
+    private final MarketingManagerOnboardingService marketingManagerOnboardingService;
 
     /**
      * 门店工作台首页数据，支持按周期（今日/昨日/本周/上月）查询。
@@ -536,49 +537,31 @@ public class AppStoreDashboardService {
     /**
      * 同意已申请加入当前门店的业务员。
      *
-     * <p>候选成员在注册时已锁定 storeId，但仍保持 pending，不能登录或参与员工统计。
-     * 店长只能同意本门店的候选成员，避免通过枚举用户 ID 把其他门店人员转入当前门店。</p>
+     * <p>普通业务员审核通过后直接开通；车主营销主管晋升申请审核通过后先进入待签约，
+     * 完成门店合作协议后才成为正式员工。</p>
      */
     public void approvePendingEmployee(Long managerUserId, Long employeeUserId) {
         StoreContext context = resolveStoreContext(managerUserId);
         DistUser employee = distUserService.getById(employeeUserId);
-        if (employee == null || employee.getRoleType() != DistUserRoleType.SALESMAN
-            || !Objects.equals(context.storeId, employee.getStoreId())) {
+        if (employee == null || !Objects.equals(context.storeId, employee.getStoreId())) {
             throw new ServiceException("待确认业务员不存在或不属于当前门店");
         }
-        if (!"pending".equals(employee.getJobStatus())) {
-            throw new ServiceException("该业务员不处于待确认状态");
-        }
-        employee.setJobStatus("active");
-        employee.setIsStoreEmployee(true);
-        employee.setStatus(false);
-        if (!distUserService.updateById(employee)) {
-            throw new ServiceException("同意业务员加入失败");
-        }
+        marketingManagerOnboardingService.approve(managerUserId, context.storeId, employee);
     }
 
     /**
      * 拒绝申请加入当前门店的业务员。
      *
-     * <p>拒绝后保留 {@code storeId}，以便保留申请门店这一业务归属；但该账号不会再作为门店人员展示，
-     * 同时停用账号，避免通过已有登录态或其他登录入口继续使用业务员功能。</p>
+     * <p>普通业务员保留原有拒绝停用逻辑；车主营销主管申请被拒后恢复为可重新选店状态，
+     * 微信车主入口不受影响。</p>
      */
     public void rejectPendingEmployee(Long managerUserId, Long employeeUserId) {
         StoreContext context = resolveStoreContext(managerUserId);
         DistUser employee = distUserService.getById(employeeUserId);
-        if (employee == null || employee.getRoleType() != DistUserRoleType.SALESMAN
-            || !Objects.equals(context.storeId, employee.getStoreId())) {
+        if (employee == null || !Objects.equals(context.storeId, employee.getStoreId())) {
             throw new ServiceException("待确认业务员不存在或不属于当前门店");
         }
-        if (!"pending".equals(employee.getJobStatus())) {
-            throw new ServiceException("该业务员不处于待确认状态");
-        }
-        employee.setJobStatus("rejected");
-        employee.setIsStoreEmployee(false);
-        employee.setStatus(true);
-        if (!distUserService.updateById(employee)) {
-            throw new ServiceException("拒绝业务员申请失败");
-        }
+        marketingManagerOnboardingService.reject(managerUserId, context.storeId, employee);
     }
 
     public AppStoreEmployeeOverviewVO getEmployeeOverview(Long managerUserId) {
@@ -816,7 +799,10 @@ public class AppStoreDashboardService {
      */
     private List<DistUser> listEmployeesInStore(Long storeId, Long managerUserId, String keyword) {
         LambdaQueryWrapper<DistUser> wrapper = new LambdaQueryWrapper<DistUser>().eq(DistUser::getStoreId, storeId)
-            .eq(DistUser::getRoleType, DistUserRoleType.SALESMAN).ne(DistUser::getId, managerUserId)
+            .and(role -> role.eq(DistUser::getRoleType, DistUserRoleType.SALESMAN)
+                .or(ownerApplication -> ownerApplication.eq(DistUser::getRoleType, DistUserRoleType.OWNER)
+                    .eq(DistUser::getJobStatus, MarketingManagerOnboardingService.JOB_PENDING_REVIEW)))
+            .ne(DistUser::getId, managerUserId)
             // 旧员工数据的 jobStatus 允许为空，不能直接使用 ne，否则 SQL 的 NULL 比较会误过滤它们。
             .and(statusWrapper -> statusWrapper.isNull(DistUser::getJobStatus).or().ne(DistUser::getJobStatus, "rejected"));
         if (StringUtils.isNotBlank(keyword)) {
@@ -870,9 +856,16 @@ public class AppStoreDashboardService {
 
     private Date atStartOfDay(LocalDate date) { return Date.from(date.atStartOfDay(ZONE_ID).toInstant()); }
     private String resolveName(DistUser user) { return StringUtils.defaultIfBlank(user.getRealName(), StringUtils.defaultIfBlank(user.getUsername(), "未命名人员")); }
-    private String resolveJobTitle(DistUser user) { return "销售顾问"; }
+    private String resolveJobTitle(DistUser user) {
+        if (user.getRoleType() == DistUserRoleType.OWNER
+            && MarketingManagerOnboardingService.JOB_PENDING_REVIEW.equals(user.getJobStatus())) {
+            return "营销主管晋升申请";
+        }
+        return Boolean.TRUE.equals(user.getOwnerWechatEnabled()) ? "营销主管" : "销售顾问";
+    }
     private String resolveJobStatus(DistUser user) {
         if ("pending".equals(user.getJobStatus())) return "待确认";
+        if (MarketingManagerOnboardingService.JOB_PENDING_CONTRACT.equals(user.getJobStatus())) return "待签合作协议";
         return Boolean.TRUE.equals(user.getStatus()) || "left".equals(user.getJobStatus()) ? "离职" : "在职";
     }
     private boolean isActiveEmployee(DistUser user) { return !Boolean.TRUE.equals(user.getStatus()) && (StringUtils.isBlank(user.getJobStatus()) || "active".equals(user.getJobStatus())); }

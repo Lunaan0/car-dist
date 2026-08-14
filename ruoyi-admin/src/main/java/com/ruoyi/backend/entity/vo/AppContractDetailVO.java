@@ -26,10 +26,10 @@ public class AppContractDetailVO {
     @Schema(description = "合同类型", example = "marketing_manager")
     private String contractType;
 
-    @Schema(description = "合同类型文案", example = "营销主管劳务合作协议")
+    @Schema(description = "合同类型文案", example = "门店合作协议")
     private String contractTypeText;
 
-    @Schema(description = "合同标题", example = "营销主管劳务合作协议")
+    @Schema(description = "合同标题", example = "门店合作协议")
     private String contractTitle;
 
     @Schema(description = "合同状态", example = "pending_sign")

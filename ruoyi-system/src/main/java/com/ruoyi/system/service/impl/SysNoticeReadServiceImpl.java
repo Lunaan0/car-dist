@@ -29,7 +29,27 @@ public class SysNoticeReadServiceImpl implements ISysNoticeReadService
         SysNoticeRead record = new SysNoticeRead();
         record.setNoticeId(noticeId);
         record.setUserId(userId);
-        noticeReadMapper.insertNoticeRead(record);
+        if (hasDepartmentScopeTable())
+        {
+            noticeReadMapper.insertNoticeRead(record);
+            return;
+        }
+        noticeReadMapper.insertNoticeReadWithoutDepartmentScope(record);
+    }
+
+    /**
+     * 详情接口的范围校验与列表、已读写入使用同一 SQL 口径，避免用户绕过顶部铃铛直接访问通知编号。
+     */
+    @Override
+    public boolean canReadNotice(Long noticeId, Long userId)
+    {
+        if (noticeId == null || userId == null)
+        {
+            return false;
+        }
+        return hasDepartmentScopeTable()
+            ? noticeReadMapper.selectVisibleNoticeCount(noticeId, userId) > 0
+            : noticeReadMapper.selectVisibleNoticeCountWithoutDepartmentScope(noticeId) > 0;
     }
 
     /**
@@ -38,7 +58,9 @@ public class SysNoticeReadServiceImpl implements ISysNoticeReadService
     @Override
     public int selectUnreadCount(Long userId)
     {
-        return noticeReadMapper.selectUnreadCount(userId);
+        return hasDepartmentScopeTable()
+            ? noticeReadMapper.selectUnreadCount(userId)
+            : noticeReadMapper.selectUnreadCountWithoutDepartmentScope(userId);
     }
 
     /**
@@ -47,7 +69,9 @@ public class SysNoticeReadServiceImpl implements ISysNoticeReadService
     @Override
     public List<SysNotice> selectNoticeListWithReadStatus(Long userId, int limit)
     {
-        return noticeReadMapper.selectNoticeListWithReadStatus(userId, limit);
+        return hasDepartmentScopeTable()
+            ? noticeReadMapper.selectNoticeListWithReadStatus(userId, limit)
+            : noticeReadMapper.selectNoticeListWithReadStatusWithoutDepartmentScope(userId, limit);
     }
 
     /**
@@ -60,7 +84,22 @@ public class SysNoticeReadServiceImpl implements ISysNoticeReadService
         {
             return;
         }
-        noticeReadMapper.insertNoticeReadBatch(userId, noticeIds);
+        if (hasDepartmentScopeTable())
+        {
+            noticeReadMapper.insertNoticeReadBatch(userId, noticeIds);
+            return;
+        }
+        noticeReadMapper.insertNoticeReadBatchWithoutDepartmentScope(userId, noticeIds);
+    }
+
+    /**
+     * 部门范围迁移可能在应用已启动后才由运维执行，因此不能在启动时缓存结果。
+     * 每次通知操作前查询元数据，使同一实例无需重启即可从若依原生全员通知
+     * 切换到按部门可见的业务通知；未迁移时也绝不引用不存在的表。
+     */
+    private boolean hasDepartmentScopeTable()
+    {
+        return noticeReadMapper.selectDepartmentScopeTableCount() > 0;
     }
 
     /**

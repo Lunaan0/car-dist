@@ -57,14 +57,24 @@ public class ReferralRelationshipService {
     private final DistChargingOrderMapper chargingOrderMapper;
 
     public AppReferralRelationshipVO getRelationship(Long rootUserId, Long focusUserId) {
+        return getRelationship(rootUserId, focusUserId, null);
+    }
+
+    public AppReferralRelationshipVO getRelationship(Long rootUserId, Long focusUserId, String appRole) {
         // 车主从自身开始查看；业务员则从其直接推荐的车主开始查看。
         // 两种场景均只依据 referrer_id，还原推荐来源，不使用 parent_id 组织关系。
         DistUser root = requireRelationshipRoot(rootUserId);
-        Set<Long> scopedOwnerIds = DistUserRoleType.SALESMAN.equals(root.getRoleType())
+        boolean ownerIdentity = com.ruoyi.backend.utils.DistUserIdentitySupport.hasOwnerIdentity(root);
+        // 晋升后的同一账号同时具备车主与业务员身份：微信（owner）会话看车主推荐链，
+        // 手机号密码（salesman）会话看门店客户范围。旧 token 没有 appRole 时优先保留车主视图。
+        boolean salesmanSession = "salesman".equalsIgnoreCase(appRole);
+        boolean ownerView = root.getRoleType() == DistUserRoleType.OWNER
+            || (ownerIdentity && !salesmanSession);
+        Set<Long> scopedOwnerIds = DistUserRoleType.SALESMAN.equals(root.getRoleType()) && !ownerView
             ? loadAttributedOwnerIds(root.getId()) : null;
         DistUser focus = focusUserId == null ? root : requireOwner(focusUserId);
         if (!root.getId().equals(focus.getId())) {
-            boolean allowed = DistUserRoleType.SALESMAN.equals(root.getRoleType())
+            boolean allowed = DistUserRoleType.SALESMAN.equals(root.getRoleType()) && !ownerView
                 ? isWithinSalesmanReferralScope(focus, scopedOwnerIds)
                 : isDescendant(root.getId(), focus);
             if (!allowed) throw new ServiceException("无权查看该推荐关系");
@@ -74,7 +84,7 @@ public class ReferralRelationshipService {
         // 不能因为新下级尚未完成归属物化而把推荐链截断。
         ReferralMembers directResult = listDirectReferrals(focus.getId(), focusUserId == null ? scopedOwnerIds : null);
         List<DistUser> direct = directResult.members();
-        if (focusUserId == null && DistUserRoleType.SALESMAN.equals(root.getRoleType())) {
+        if (focusUserId == null && DistUserRoleType.SALESMAN.equals(root.getRoleType()) && !ownerView) {
             // 根页面同时展示直接推荐和当前服务归属，避免已改派但仍产生业务分佣的车主被漏掉。
             directResult = mergeAttributedOwners(directResult, scopedOwnerIds);
             direct = directResult.members();
@@ -87,7 +97,7 @@ public class ReferralRelationshipService {
         Map<Long, DistUser> users = loadUsersForDisplay(direct, extended);
         Map<Long, Integer> directCounts = countDirectReferrals(memberIds);
         // 订单金额属于业务员服务客户数据，车主查看推荐来源时不应获取其他车主的消费金额。
-        boolean orderSummaryVisible = DistUserRoleType.SALESMAN.equals(root.getRoleType());
+        boolean orderSummaryVisible = DistUserRoleType.SALESMAN.equals(root.getRoleType()) && !ownerView;
         Map<Long, OwnerOrderSummary> orderSummaries = orderSummaryVisible
             ? loadOwnerOrderSummaries(memberIds) : Map.of();
         return AppReferralRelationshipVO.builder()
@@ -112,7 +122,7 @@ public class ReferralRelationshipService {
 
     private DistUser requireOwner(Long userId) {
         DistUser user = distUserService.getById(userId);
-        if (user == null || !DistUserRoleType.OWNER.equals(user.getRoleType())) {
+        if (!com.ruoyi.backend.utils.DistUserIdentitySupport.hasOwnerIdentity(user)) {
             throw new ServiceException("车主用户不存在");
         }
         return user;
@@ -120,7 +130,7 @@ public class ReferralRelationshipService {
 
     private DistUser requireRelationshipRoot(Long userId) {
         DistUser user = distUserService.getById(userId);
-        if (user == null || (!DistUserRoleType.OWNER.equals(user.getRoleType())
+        if (user == null || (!com.ruoyi.backend.utils.DistUserIdentitySupport.hasOwnerIdentity(user)
             && !DistUserRoleType.SALESMAN.equals(user.getRoleType()))) {
             throw new ServiceException("当前用户不支持查看推荐关系");
         }
@@ -165,7 +175,8 @@ public class ReferralRelationshipService {
     private ReferralMembers listDirectReferrals(Long referrerUserId, Set<Long> scopedOwnerIds) {
         LambdaQueryWrapper<DistUser> query = new LambdaQueryWrapper<DistUser>()
             .eq(DistUser::getReferrerId, referrerUserId)
-            .eq(DistUser::getRoleType, DistUserRoleType.OWNER)
+            .and(identity -> identity.eq(DistUser::getRoleType, DistUserRoleType.OWNER)
+                .or().eq(DistUser::getOwnerWechatEnabled, true))
             .orderByDesc(DistUser::getCreateTime)
             .orderByDesc(DistUser::getId)
             .last("LIMIT " + QUERY_LIMIT);
@@ -188,7 +199,7 @@ public class ReferralRelationshipService {
         List<Long> missingIds = scopedOwnerIds.stream().filter(id -> !existingIds.contains(id)).toList();
         if (!missingIds.isEmpty()) {
             distUserService.listByIds(missingIds).stream()
-                .filter(user -> user != null && DistUserRoleType.OWNER.equals(user.getRoleType()))
+                .filter(com.ruoyi.backend.utils.DistUserIdentitySupport::hasOwnerIdentity)
                 .sorted(java.util.Comparator.comparing(DistUser::getCreateTime,
                     java.util.Comparator.nullsLast(java.util.Comparator.reverseOrder()))
                     .thenComparing(DistUser::getId,
@@ -218,7 +229,8 @@ public class ReferralRelationshipService {
             Set<Long> referrerIds = frontier.stream().map(DistUser::getId).collect(java.util.stream.Collectors.toSet());
             List<DistUser> children = distUserService.list(new LambdaQueryWrapper<DistUser>()
                 .in(DistUser::getReferrerId, referrerIds)
-                .eq(DistUser::getRoleType, DistUserRoleType.OWNER)
+                .and(identity -> identity.eq(DistUser::getRoleType, DistUserRoleType.OWNER)
+                    .or().eq(DistUser::getOwnerWechatEnabled, true))
                 .orderByDesc(DistUser::getCreateTime)
                 .orderByDesc(DistUser::getId)
                 .last("LIMIT " + QUERY_LIMIT));
@@ -275,7 +287,8 @@ public class ReferralRelationshipService {
         List<DistUser> children = distUserService.list(new LambdaQueryWrapper<DistUser>()
             .select(DistUser::getId, DistUser::getReferrerId)
             .in(DistUser::getReferrerId, memberIds)
-            .eq(DistUser::getRoleType, DistUserRoleType.OWNER));
+            .and(identity -> identity.eq(DistUser::getRoleType, DistUserRoleType.OWNER)
+                .or().eq(DistUser::getOwnerWechatEnabled, true)));
         children.forEach(child -> counts.merge(child.getReferrerId(), 1, Integer::sum));
         return counts;
     }

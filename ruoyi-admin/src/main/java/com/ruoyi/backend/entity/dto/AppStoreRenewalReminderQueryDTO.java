@@ -26,4 +26,13 @@ public class AppStoreRenewalReminderQueryDTO {
 
     @Schema(description = "顶部筛选标签：expiring-即将到期(已过期或≤7天), within7-7天内到期, within30-30天内到期", example = "expiring")
     private String tab = "expiring";
+
+    /**
+     * 续保时间范围仅供门店端“30 天优先”列表使用。
+     * <p>不传时仍按 {@link #tab} 执行原有分组逻辑，确保已接入的旧页面不受影响。
+     * within7 为今天至 7 天内到期，within30 为今天至 30 天内到期，after30 表示 30 天之后到期。
+     * 已过期保单继续由原有 {@link #tab} 的逾期分组承接，不混入“30 天内”默认提醒。</p>
+     */
+    @Schema(description = "续保时间范围：within7-今天至7天内，within30-今天至30天内，after30-30天后", example = "within30")
+    private String timeRange;
 }

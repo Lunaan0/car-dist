@@ -14,14 +14,14 @@ import java.time.LocalDateTime;
 import java.util.Collections;
 import java.util.List;
 
-/** 营销主管劳务合同与门店正式员工关系的唯一同步入口。 */
+/** 营销主管门店合作协议与门店正式员工关系的唯一同步入口。 */
 @Service
 public class StoreEmploymentService extends ServiceImpl<DistStoreEmploymentMapper, DistStoreEmployment> {
 
     @Transactional(rollbackFor = Exception.class)
     public void activateManager(DistUser user, DistContractSignRecord contract) {
         if (user == null || user.getStoreId() == null) {
-            throw new ServiceException("营销主管必须先绑定门店，才能签署门店劳务合同");
+            throw new ServiceException("营销主管必须先绑定门店，才能签署门店合作协议");
         }
         DistStoreEmployment existing = getOne(new LambdaQueryWrapper<DistStoreEmployment>()
             .eq(DistStoreEmployment::getSourceContractRecordId, contract.getId())
@@ -40,7 +40,9 @@ public class StoreEmploymentService extends ServiceImpl<DistStoreEmploymentMappe
         employment.setApprovedAt(contract.getSignedAt());
         employment.setVersion(0);
         employment.setCreateTime(LocalDateTime.now());
-        save(employment);
+        if (!save(employment)) {
+            throw new ServiceException("建立营销主管门店任职关系失败");
+        }
     }
 
     public boolean isEffectiveManager(Long userId, Long storeId) {

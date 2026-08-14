@@ -174,7 +174,7 @@ export default { name: 'CarOrderLicense', data() { return { loading: false, lice
   }
 }, watch: {
   '$route.query.orderNo'() {
-    if (this.$route.path === '/carOrderLicense/handling') this.syncOrderNoFromRoute()
+    this.syncOrderNoFromRoute()
   }
 }, created() { this.getList(); this.getStatistics(); this.getLicenseFeeConfig() }, activated() { this.syncOrderNoFromRoute() }, methods: {
   handlingModeText(mode) { return ({ SELF: '车主自行选号', DEALER: '门店代办' })[mode] || '待车主确认' },

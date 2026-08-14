@@ -1,11 +1,15 @@
 package com.ruoyi.backend.task;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.ruoyi.backend.entity.domain.BusinessOutbox;
 import com.ruoyi.backend.service.BusinessOutboxService;
 import com.ruoyi.backend.service.IDistFinanceCenterService;
+import com.ruoyi.backend.service.InsuranceRenewalNotificationService;
 import com.ruoyi.backend.service.OrderDepartmentTaskService;
 import com.ruoyi.backend.service.ReferralRewardOrchestrationService;
 import com.ruoyi.backend.service.ReferralIncomeProjectionService;
+import com.ruoyi.backend.service.SalesmanBusinessNotificationService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.scheduling.annotation.Scheduled;
@@ -28,6 +32,9 @@ public class DistIncomeOutboxTask {
     private final OrderDepartmentTaskService orderDepartmentTaskService;
     private final ReferralRewardOrchestrationService referralRewardOrchestrationService;
     private final ReferralIncomeProjectionService referralIncomeProjectionService;
+    private final InsuranceRenewalNotificationService insuranceRenewalNotificationService;
+    private final SalesmanBusinessNotificationService salesmanBusinessNotificationService;
+    private final ObjectMapper objectMapper;
 
     @Scheduled(fixedDelayString = "${dist.finance.outbox.fixed-delay-ms:3000}")
     public void consumeIncomeEvents() {
@@ -38,10 +45,17 @@ public class DistIncomeOutboxTask {
                 continue;
             }
             try {
-                orderDepartmentTaskService.onBusinessEvent(event);
-                referralRewardOrchestrationService.onBusinessEvent(event);
-                financeCenterService.syncBusinessLedgers();
-                referralIncomeProjectionService.rebuildAffected(event);
+                if (SalesmanBusinessNotificationService.EVENT_COMMISSION_SETTLEMENT_CONFIRMED.equals(event.getEventType())
+                    || SalesmanBusinessNotificationService.EVENT_COMMISSION_SETTLEMENT_PAID.equals(event.getEventType())) {
+                    dispatchCommissionSettlementNotification(event);
+                } else if (InsuranceRenewalNotificationService.EVENT_TYPE_INSURANCE_RENEWAL_DUE.equals(event.getEventType())) {
+                    insuranceRenewalNotificationService.dispatchDueNotification(event);
+                } else {
+                    orderDepartmentTaskService.onBusinessEvent(event);
+                    referralRewardOrchestrationService.onBusinessEvent(event);
+                    financeCenterService.syncBusinessLedgers();
+                    referralIncomeProjectionService.rebuildAffected(event);
+                }
                 // markPublished 使用 CAS(status=PENDING) 兜底并发重复消费；检查返回值以便发现租约过期后的重复处理。
                 if (!outboxService.markPublished(event.getId())) {
                     log.warn("收益事件已被其他实例处理或状态异常，eventId={}", event.getEventId());
@@ -54,5 +68,21 @@ public class DistIncomeOutboxTask {
                 continue;
             }
         }
+    }
+
+    private void dispatchCommissionSettlementNotification(BusinessOutbox event) throws Exception {
+        JsonNode payload = objectMapper.readTree(event.getPayloadJson());
+        long settlementId = payload.path("settlementId").asLong(0L);
+        long beneficiaryUserId = payload.path("beneficiaryUserId").asLong(0L);
+        if (settlementId <= 0L || beneficiaryUserId <= 0L) {
+            throw new IllegalArgumentException("佣金结算通知缺少结算单或接收人");
+        }
+        salesmanBusinessNotificationService.notifyCommissionSettlementEvent(
+            event.getEventType(),
+            settlementId,
+            beneficiaryUserId,
+            payload.path("settlementNo").asText("-"),
+            payload.path("amountCents").asLong(0L)
+        );
     }
 }

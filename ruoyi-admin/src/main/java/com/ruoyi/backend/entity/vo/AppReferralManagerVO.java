@@ -31,6 +31,9 @@ public class AppReferralManagerVO {
     @Schema(description = "当前阶段允许执行的主操作")
     private PrimaryActionVO primaryAction;
 
+    @Schema(description = "所选门店、门店审核、合作协议和业务员开通状态")
+    private AppMarketingManagerApplicationVO storeApplication;
+
     @Data
     @Builder
     @NoArgsConstructor
@@ -99,7 +102,7 @@ public class AppReferralManagerVO {
     public static class PromotionProgressVO {
         @Schema(description = "已达到三位不同车主形成有效购车订单的门槛；全款订单须完成，贷款订单须支付定金")
         private Boolean step1Reached;
-        @Schema(description = "营销主管劳务合同已经签署")
+        @Schema(description = "门店合作协议已经签署")
         private Boolean step2Signed;
         @Schema(description = "已绑定门店正式员工关系并正式生效")
         private Boolean step3Effective;
@@ -111,7 +114,7 @@ public class AppReferralManagerVO {
     @AllArgsConstructor
     @Schema(description = "营销主管当前可执行主操作")
     public static class PrimaryActionVO {
-        @Schema(description = "操作编码：keep_promoting/prepare_contract/wait_contract/manage_team")
+        @Schema(description = "操作编码：keep_promoting/choose_store/wait_store_review/sign_contract/manage_team")
         private String action;
         @Schema(description = "按钮文案")
         private String text;

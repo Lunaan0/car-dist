@@ -22,94 +22,116 @@ import java.util.Map;
 class MessageNotifyConfigAssembler {
 
     private static final String CONFIG_DESCRIPTION =
-        "统一维护订单、线索、售后、佣金、业绩、系统公告和权益七类消息的触达规则、文案模板与推送时机";
+        "统一维护订单、线索、售后、续保、佣金、提现、业绩、系统公告和权益九类消息的触达规则、文案模板与推送时机";
     private static final List<String> SCENE_ORDER = List.of(
-        "order", "lead", "after_sale", "commission", "performance", "system_announcement", "benefit");
+        "order", "lead", "after_sale", "insurance_renewal", "commission", "withdrawal", "performance", "system_announcement", "benefit");
     private static final Map<String, String> BUSINESS_TYPE_CODE_MAP = Map.of(
+        "withdrawal", "finance_withdrawal",
         "order", "trade_order",
         "lead", "sales_lead",
         "after_sale", "service_after_sale",
+        "insurance_renewal", "insurance_policy",
         "commission", "finance_commission",
         "performance", "performance_report",
         "system_announcement", "system_notice",
         "benefit", "benefit_grant");
     private static final Map<String, String> SCENE_NAME_MAP = Map.of(
+        "withdrawal", "提现申请",
         "order", "订单通知",
         "lead", "线索提醒",
         "after_sale", "售后通知",
+        "insurance_renewal", "续保提醒",
         "commission", "佣金结算",
         "performance", "业绩通知",
         "system_announcement", "系统公告",
         "benefit", "权益通知");
     private static final Map<String, String> SCENE_DESCRIPTION_MAP = Map.of(
+        "withdrawal", "用于业务员提交佣金提现申请后通知财务部门及时审核与付款，后台铃铛仅向财务部门和超级管理员展示",
         "order", "用于订单提报、支付、交付等关键节点的提醒，确保客户、业务员和管理层同步掌握订单状态",
         "lead", "用于客户选店后自动分配给业务员的线索提醒，帮助业务员及时跟进购车意向",
         "after_sale", "用于售后工单提交、处理、完结等节点提醒，统一售后进度反馈和服务触达",
-        "commission", "用于结算单完成付款后的佣金到账提醒，确保业务员可及时核对结算金额",
+        "insurance_renewal", "用于门店已交付车辆的保险到期续保提醒，按店长个人开关与提前天数触达",
+        "commission", "用于结算单确认和付款完成后的佣金状态提醒，确保业务员可及时核对审核与到账进度",
         "performance", "用于业绩生成、达成播报、结算通知，保障全网业绩信息同步",
         "system_announcement", "用于总部公告、制度更新、活动通知等全局消息统一下发",
         "benefit", "用于权益授予、权益变更和权益到期提醒，统一权益口径和查看入口");
     private static final Map<String, String> SCENE_TIMING_CODE_MAP = Map.of(
+        "withdrawal", "withdrawal_submitted",
         "order", "order_paid",
         "lead", "lead_assigned",
         "after_sale", "after_sale_created",
-        "commission", "commission_paid",
+        "insurance_renewal", "insurance_expiring_daily",
+        "commission", "commission_confirmed_or_paid",
         "performance", "performance_generated",
         "system_announcement", "manual_publish",
         "benefit", "benefit_granted");
     private static final Map<String, String> SCENE_TIMING_NAME_MAP = Map.of(
+        "withdrawal", "业务员提交提现申请并成功冻结台账后立即触发",
         "order", "订单支付后立即触发",
         "lead", "线索分配给业务员后立即触发",
         "after_sale", "售后单提交后立即触发",
-        "commission", "佣金结算付款登记后立即触发",
+        "insurance_renewal", "每日扫描，进入店长设定的提前提醒窗口时触发",
+        "commission", "佣金结算确认或付款登记后立即触发",
         "performance", "业绩生成后触发",
         "system_announcement", "公告发布时手动触发",
         "benefit", "权益授予后立即触发");
     private static final Map<String, String> RECEIVER_SCOPE_MAP = Map.of(
+        "withdrawal", "财务部门及超级管理员",
         "order", "下单客户、归属业务员、直属上级",
         "lead", "线索归属业务员",
         "after_sale", "提单客户、服务顾问、门店负责人",
+        "insurance_renewal", "当前门店有效店长",
         "commission", "结算单受益业务员",
         "performance", "业绩归属人、直属上级、总部管理",
         "system_announcement", "按公告指定范围统一触达",
         "benefit", "权益获得人");
     private static final Map<String, String> APP_TITLE_TEMPLATE_MAP = Map.of(
+        "withdrawal", "新的佣金提现申请",
         "order", "订单进度通知",
         "lead", "线索提醒",
         "after_sale", "售后服务提醒",
+        "insurance_renewal", "车辆续保提醒",
         "commission", "佣金结算通知",
         "performance", "业绩播报通知",
         "system_announcement", "总部公告通知",
         "benefit", "权益通知");
     private static final Map<String, String> APP_CONTENT_TEMPLATE_MAP = Map.of(
+        "withdrawal", "业务员 {applicantName} 提交了提现申请 {withdrawalNo}，金额 {amount} 元，请及时审核处理。",
         "order", "订单 {orderNo} {orderStatus}，客户 {customerName}，请及时查看订单详情。",
         "lead", "客户 {customerName} 对 {carModelName} 感兴趣，请及时跟进。",
         "after_sale", "售后单 {serviceNo} 已创建，请及时联系客户 {customerName} 并安排服务。",
-        "commission", "结算单 {settlementNo} 已完成付款，本次佣金金额 {amount} 元，请及时查看。",
+        "insurance_renewal", "客户 {customerName} 的车辆保险将于 {expireDate} 到期，距到期 {daysUntilExpiry} 天，请及时跟进续保。",
+        "commission", "结算单 {settlementNo} {settlementStatus}，本次佣金金额 {amount} 元，请及时查看。",
         "performance", "您在 {period} 的业绩已生成，本期业绩金额 {amount} 元，请及时查收。",
         "system_announcement", "{noticeTitle} 已发布，请及时查看公告详情并按要求执行。",
         "benefit", "您的 {benefitName} 已生效，请及时查看权益详情。");
     private static final Map<String, String> APP_REDIRECT_PATH_MAP = Map.of(
+        "withdrawal", "/pages/salesman/mine/commission",
         "order", "/pages/salesman/order/index",
         "lead", "/pages/salesman/lead/index",
         "after_sale", "/pages/salesman/workorder/index",
+        "insurance_renewal", "/pages/store/reminder/insurance",
         "commission", "/pages/salesman/mine/commission",
         "performance", "/pages/salesman/mine/overview",
         "system_announcement", "/pages/salesman/mine/notifications",
         "benefit", "/pages/salesman/mine/notifications");
     private static final Map<String, String> SMS_CONTENT_EXAMPLE_MAP = Map.of(
+        "withdrawal", "【平台通知】业务员{applicantName}提交提现申请{withdrawalNo}，金额{amount}元，请及时审核处理。",
         "order", "【平台通知】订单{orderNo}已支付成功，请及时跟进客户{customerName}的交付流程。",
         "lead", "【平台通知】客户{customerName}对{carModelName}感兴趣，请及时跟进。",
         "after_sale", "【平台通知】售后单{serviceNo}已提交，请尽快安排处理并联系客户。",
-        "commission", "【平台通知】结算单{settlementNo}已付款，本次佣金{amount}元，请登录系统查看明细。",
+        "insurance_renewal", "【平台通知】客户{customerName}的车辆保险将于{expireDate}到期，请及时跟进续保。",
+        "commission", "【平台通知】结算单{settlementNo}{settlementStatus}，本次佣金{amount}元，请登录系统查看明细。",
         "performance", "【平台通知】您在{period}的业绩已生成，金额{amount}元，请及时查看。",
         "system_announcement", "【平台公告】{noticeTitle}已发布，请登录系统查看公告详情。",
         "benefit", "【平台通知】您的{benefitName}已生效，请登录系统查看详情。");
     private static final Map<String, String> WECHAT_CONTENT_EXAMPLE_MAP = Map.of(
+        "withdrawal", "关键词建议：提现申请单号、申请人、申请金额、提交时间",
         "order", "关键词建议：订单编号、客户姓名、支付状态、提醒时间",
         "lead", "关键词建议：客户姓名、意向车型、门店、分配时间",
         "after_sale", "关键词建议：售后单号、服务类型、处理进度、客服提示",
-        "commission", "关键词建议：结算单号、佣金金额、付款状态、付款时间",
+        "insurance_renewal", "关键词建议：客户姓名、订单编号、保险到期日、剩余天数",
+        "commission", "关键词建议：结算单号、佣金金额、确认或付款状态、处理时间",
         "performance", "关键词建议：统计周期、业绩金额、达成率、生成时间",
         "system_announcement", "关键词建议：公告标题、公告摘要、发布部门、发布时间",
         "benefit", "关键词建议：权益名称、权益状态、生效时间、到期时间");
@@ -121,7 +143,7 @@ class MessageNotifyConfigAssembler {
             throw new ServiceException("消息通知配置不能为空");
         }
         if (dto.getSceneConfigs() == null || dto.getSceneConfigs().size() != SCENE_ORDER.size()) {
-            throw new ServiceException("通知场景配置必须完整覆盖订单、线索、售后、佣金、业绩、系统公告、权益七类场景");
+            throw new ServiceException("通知场景配置必须完整覆盖订单、线索、售后、续保、佣金、提现、业绩、系统公告、权益九类场景");
         }
         Map<String, DistMessageNotifySceneDTO> sceneMap = new LinkedHashMap<>();
         for (DistMessageNotifySceneDTO scene : dto.getSceneConfigs()) {

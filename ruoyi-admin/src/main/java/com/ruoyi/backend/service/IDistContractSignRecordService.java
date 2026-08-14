@@ -33,13 +33,7 @@ public interface IDistContractSignRecordService extends IService<DistContractSig
      */
     AppContractDetailVO markViewed(Long distUserId, Long recordId);
 
-    /**
-     * 确认签署合同并同步经理、门店或订单等关联业务摘要。
-     *
-     * @param distUserId 当前登录 App 用户主键
-     * @param recordId 合同记录主键
-     * @return 签署后的合同详情
-     */
+    /** 兼容旧客户端的停用接口；不得通过 App 手工将合同置为已签。 */
     AppContractDetailVO confirmSigned(Long distUserId, Long recordId);
 
     /** 车主支付定金后创建或复用该订单的综合购车合同。 */
@@ -50,10 +44,10 @@ public interface IDistContractSignRecordService extends IService<DistContractSig
      */
     void compensatePurchaseContractRefund(Long distUserId, Long orderId);
 
-    /** 推荐三位不同车主达标后，生成与所属门店/公司签署的营销主管劳务合同。 */
+    /** 推荐三位不同车主达标、选店并通过审核后，生成与所选门店分公司签署的门店合作协议。 */
     AppContractDetailVO prepareMarketingManagerContract(Long distUserId);
 
-    /** 资格订单在签约前退款时撤销尚未生效的营销主管劳务合同。 */
+    /** 资格订单在签约前退款时撤销尚未生效的门店合作协议，并回退晋升申请。 */
     void cancelPendingMarketingManagerContract(Long distUserId);
 
     /** 为门店负责人生成双方签署的门店合作合同。 */

@@ -56,7 +56,7 @@
             WHERE ranked.row_num = 1
         ) latest_order ON latest_order.owner_user_id = owner.id
         <where>
-            owner.role_type = 'owner'
+            (owner.role_type = 'owner' OR owner.owner_wechat_enabled = 1)
             <if test="ownerKeyword != null and ownerKeyword != ''">
                 AND (owner.username LIKE CONCAT('%', #{ownerKeyword}, '%')
                   OR owner.real_name LIKE CONCAT('%', #{ownerKeyword}, '%')

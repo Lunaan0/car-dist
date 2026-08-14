@@ -43,7 +43,7 @@ public class DistCompanyServiceImpl extends ServiceImpl<DistCompanyMapper, DistC
 
     private static final List<String> COMPANY_TYPES = List.of("group", "province", "city", "district", "store");
     private static final List<String> REQUIRED_TENCENT_TEMPLATE_KEYS = List.of(
-        "car_purchase", "store_cooperation", "marketing_manager", "area_authorization",
+        "car_purchase", "store_cooperation", "area_authorization",
         "province_operation", "city_operation", "district_operation");
     private static final Map<String, String> PARENT_TYPES = Map.of(
         "province", "group",

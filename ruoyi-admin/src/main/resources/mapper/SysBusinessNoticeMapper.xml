@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper
+PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+"http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.ruoyi.backend.mapper.SysBusinessNoticeMapper">
+
+    <select id="selectBusinessNoticeTableCount" resultType="int">
+        select count(*)
+        from information_schema.tables
+        where table_schema = database()
+          and table_name in ('sys_notice_dept', 'sys_notice_business_event')
+    </select>
+
+    <insert id="claimBusinessEvent">
+        insert ignore into sys_notice_business_event (scene_code, out_id, notice_id)
+        values (#{sceneCode}, #{outId}, null)
+    </insert>
+
+    <update id="bindBusinessEventNotice">
+        update sys_notice_business_event
+        set notice_id = #{noticeId}
+        where scene_code = #{sceneCode}
+          and out_id = #{outId}
+          and notice_id is null
+    </update>
+
+    <insert id="insertNoticeDepartments">
+        insert ignore into sys_notice_dept (notice_id, dept_id)
+        select #{noticeId}, dept_id
+        from sys_dept
+        where del_flag = '0'
+          and dept_name in
+        <foreach collection="departmentNames" item="departmentName" open="(" separator="," close=")">
+            #{departmentName}
+        </foreach>
+    </insert>
+
+</mapper>

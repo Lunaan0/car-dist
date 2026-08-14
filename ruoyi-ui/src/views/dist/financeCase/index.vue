@@ -369,7 +369,7 @@ export default {
       }
     },
     '$route.query.orderNo'() {
-      if (this.$route.path === '/dist-finance-case') this.syncOrderNoFromRoute()
+      this.syncOrderNoFromRoute()
     }
   },
   methods: {

@@ -59,6 +59,9 @@ public class AppStoreReminderService {
     private static final String TAB_EXPIRING = "expiring";
     private static final String TAB_WITHIN_7 = "within7";
     private static final String TAB_WITHIN_30 = "within30";
+    private static final String TIME_RANGE_WITHIN_7 = "within7";
+    private static final String TIME_RANGE_WITHIN_30 = "within30";
+    private static final String TIME_RANGE_AFTER_30 = "after30";
 
     /** 保险台账的实际状态编码，需与 CarInsuranceServiceImpl 保持一致。 */
     private static final String POLICY_STATUS_EFFECTIVE = "effective";
@@ -444,8 +447,9 @@ public class AppStoreReminderService {
      * 返回门店提醒页面直接使用的展示结构。tab 取值：
      * <ul>
      *   <li>expiring：已过期或 ≤7 天到期</li>
-     *   <li>within7：≤7 天到期</li>
-     *   <li>within30：≤30 天到期</li>
+     *   <li>within7：今天至 7 天内到期</li>
+     *   <li>within30：今天至 30 天内到期</li>
+     *   <li>after30：30 天之后到期</li>
      * </ul>
      */
     public AppStoreRenewalReminderPageVO listRenewalReminders(Long managerUserId,
@@ -606,6 +610,16 @@ public class AppStoreReminderService {
 
     /** 判断候选是否匹配当前 tab */
     private boolean matchesRenewalTab(int daysUntilExpiry, RenewalNormalizedQuery query) {
+        // timeRange 用于“30 天优先”页面，tab 则继续兼容旧版三个筛选分组。
+        if (TIME_RANGE_WITHIN_7.equals(query.timeRange())) {
+            return daysUntilExpiry >= 0 && daysUntilExpiry <= 7;
+        }
+        if (TIME_RANGE_WITHIN_30.equals(query.timeRange())) {
+            return daysUntilExpiry >= 0 && daysUntilExpiry <= 30;
+        }
+        if (TIME_RANGE_AFTER_30.equals(query.timeRange())) {
+            return daysUntilExpiry > 30;
+        }
         if (TAB_WITHIN_7.equals(query.tab())) {
             return daysUntilExpiry >= 0 && daysUntilExpiry <= 7;
         }
@@ -673,10 +687,16 @@ public class AppStoreReminderService {
         if (!TAB_EXPIRING.equals(tab) && !TAB_WITHIN_7.equals(tab) && !TAB_WITHIN_30.equals(tab)) {
             tab = TAB_EXPIRING;
         }
-        return new RenewalNormalizedQuery(pageNum, pageSize, tab);
+        String timeRange = StringUtils.trimToEmpty(safeQuery.getTimeRange());
+        if (!TIME_RANGE_WITHIN_7.equals(timeRange)
+            && !TIME_RANGE_WITHIN_30.equals(timeRange)
+            && !TIME_RANGE_AFTER_30.equals(timeRange)) {
+            timeRange = "";
+        }
+        return new RenewalNormalizedQuery(pageNum, pageSize, tab, timeRange);
     }
 
-    private record RenewalNormalizedQuery(int pageNum, int pageSize, String tab) { }
+    private record RenewalNormalizedQuery(int pageNum, int pageSize, String tab, String timeRange) { }
 
     private record RenewalCandidate(Long policyId,
                                     int daysUntilExpiry,

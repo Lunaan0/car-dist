@@ -17,6 +17,7 @@ import com.ruoyi.backend.entity.vo.AppVehicleReminderVO;
 import com.ruoyi.backend.entity.vo.AppRepaymentOverviewVO;
 import com.ruoyi.backend.entity.vo.OwnerReferralRewardRuleVO;
 import com.ruoyi.backend.enums.CarOrderStatus;
+import com.ruoyi.backend.enums.DistUserRoleType;
 import com.ruoyi.backend.enums.PaymentType;
 import com.ruoyi.backend.mapper.CarFinanceCaseMapper;
 import com.ruoyi.backend.mapper.CarInsurancePolicyMapper;
@@ -115,7 +116,10 @@ public class AppMineService {
             .username(user.getUsername())
             .avatar(user.getAvatar())
             .phone(StringUtils.hide(user.getPhone(), 3, 7))
-            .roleType(user.getRoleType() != null ? user.getRoleType().getCode() : "")
+            // 晋升后的同一数据库账号仍以微信进入车主端，首页不能把底层 salesman 角色展示给车主。
+            .roleType(com.ruoyi.backend.utils.DistUserIdentitySupport.hasOwnerIdentity(user)
+                ? DistUserRoleType.OWNER.getCode()
+                : (user.getRoleType() != null ? user.getRoleType().getCode() : ""))
             .promotionCode(canPromote ? user.getPromotionCode() : null)
             .canPromote(canPromote)
             .build();
@@ -434,7 +438,10 @@ public class AppMineService {
         int mgrTargetCount = userRole != null && userRole.getMgrTargetCount() != null ? userRole.getMgrTargetCount() : 3;
         boolean contractSigned = userRole != null && Boolean.TRUE.equals(userRole.getContractSigned());
         boolean effective = isMarketingMgr && contractSigned && "effective".equals(userRole.getMgrStatus());
-        String mgrStatus = effective ? "effective" : (mgrOrderCount >= mgrTargetCount ? "qualified" : "not_started");
+        String mgrStatus = effective ? "effective"
+            : (userRole != null && StringUtils.isNotEmpty(userRole.getMgrStatus())
+                ? userRole.getMgrStatus()
+                : (mgrOrderCount >= mgrTargetCount ? "qualified" : "not_started"));
         long managerBonusCents = valueOrDefault(reward != null ? reward.getManagerBonusCents() : null, DEFAULT_MANAGER_BONUS_CENTS);
 
         return AppMineVO.MarketingManagerCardVO.builder()

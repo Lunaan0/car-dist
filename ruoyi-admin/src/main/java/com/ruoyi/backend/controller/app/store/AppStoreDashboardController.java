@@ -90,7 +90,7 @@ public class AppStoreDashboardController {
         return AjaxResult.success(storeDashboardService.listStoreMembers(getRequiredDistUserId()));
     }
 
-    @Operation(summary = "同意业务员加入门店", description = "仅店长可同意已申请加入本门店且处于待确认状态的业务员；同意后业务员才可使用手机号密码登录。")
+    @Operation(summary = "同意业务员加入门店", description = "普通业务员审核通过后可登录；车主营销主管申请审核通过后须先签署门店合作协议，签署完成才可使用手机号密码登录。")
     @PutMapping("/employees/{employeeUserId}/approve")
     public AjaxResult approveEmployee(
         @Parameter(description = "待确认业务员的分销用户 ID", required = true) @PathVariable Long employeeUserId) {
@@ -98,7 +98,7 @@ public class AppStoreDashboardController {
         return AjaxResult.success();
     }
 
-    @Operation(summary = "拒绝业务员加入门店", description = "仅店长可拒绝已申请加入本门店且处于待确认状态的业务员；拒绝后账号会被停用，不能再登录。")
+    @Operation(summary = "拒绝业务员加入门店", description = "普通业务员拒绝后停用；车主营销主管申请拒绝后仍可使用车主端并重新选择门店。")
     @PutMapping("/employees/{employeeUserId}/reject")
     public AjaxResult rejectEmployee(
         @Parameter(description = "待确认业务员的分销用户 ID", required = true) @PathVariable Long employeeUserId) {

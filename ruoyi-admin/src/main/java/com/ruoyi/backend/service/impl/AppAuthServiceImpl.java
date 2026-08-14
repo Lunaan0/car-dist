@@ -179,7 +179,7 @@ public class AppAuthServiceImpl implements IAppAuthService {
             }
             ensureDistUserEnabled(distUser);
             ensurePasswordLoginAllowed(distUser);
-            return buildLoginVo(distUser);
+            return buildLoginVo(distUser, distUser.getRoleType().getCode());
         }
     }
 
@@ -197,22 +197,33 @@ public class AppAuthServiceImpl implements IAppAuthService {
             return vo;
         }
 
-        ensureDistUserEnabled(distUser);
-        ensureWechatOwner(distUser);
+        ensureWechatLoginAllowed(distUser);
         // 微信一键登录是车主小程序的身份入口。clientType 来自请求体，不能作为
         // 组织账号登录授权依据，否则调用方只需伪造 SALESMAN 即可绕过车主端隔离。
         // 业务员和门店仍通过手机号密码登录，其权限边界由该独立登录分支保证。
         ensureWechatOwner(distUser);
-        return buildLoginVo(distUser);
+        return buildLoginVo(distUser, DistUserRoleType.OWNER.getCode());
     }
 
     /**
      * 微信登录只面向车主账号。账号角色属于服务端数据，不能由调用方传入的客户端类型决定。
      */
     private void ensureWechatOwner(DistUser distUser) {
-        if (distUser.getRoleType() != DistUserRoleType.OWNER) {
+        if (distUser.getRoleType() != DistUserRoleType.OWNER
+            && !Boolean.TRUE.equals(distUser.getOwnerWechatEnabled())) {
             throw new ServiceException("当前账号属于业务员或门店，请使用业务员端登录");
         }
+    }
+
+    /** 晋升账号的业务员任职状态不应阻断其原有车主微信入口。 */
+    private void ensureWechatLoginAllowed(DistUser distUser) {
+        if (distUser == null) {
+            throw new ServiceException("App用户不存在");
+        }
+        if (Boolean.TRUE.equals(distUser.getStatus())) {
+            throw new ServiceException("账号已被停用");
+        }
+        ensureWechatOwner(distUser);
     }
 
     private String resolvePhoneLoginAccount(AppLoginDTO dto) {
@@ -243,6 +254,9 @@ public class AppAuthServiceImpl implements IAppAuthService {
             if ("pending".equals(distUser.getJobStatus())) {
                 throw new ServiceException("业务员申请待门店同意，暂不能登录");
             }
+            if ("pending_contract".equals(distUser.getJobStatus())) {
+                throw new ServiceException("门店已通过申请，请先在车主端签署门店合作协议");
+            }
             throw new ServiceException("账号当前不在岗，无法登录");
         }
     }
@@ -260,9 +274,15 @@ public class AppAuthServiceImpl implements IAppAuthService {
     }
 
     private AppLoginVo buildLoginVo(DistUser distUser) {
+        return buildLoginVo(distUser,
+            distUser.getRoleType() == null ? null : distUser.getRoleType().getCode());
+    }
+
+    private AppLoginVo buildLoginVo(DistUser distUser, String appRole) {
         AppLoginUser loginUser = new AppLoginUser();
         loginUser.setDistUserId(distUser.getId());
         loginUser.setDistUser(distUser);
+        loginUser.setAppRole(appRole);
         // 数据库保存的是最近一次成功登录。本次签发 token 前先把旧值放入会话快照，
         // 后续刷新 token 只延长有效期，不会把页面所需的“上次登录”覆盖成本次时间。
         Date previousLoginTime = distUser.getLastLoginTime();
@@ -274,6 +294,7 @@ public class AppAuthServiceImpl implements IAppAuthService {
         vo.setToken(token);
         vo.setNeedRegister(false);
         vo.setPendingApproval(false);
+        vo.setAppRole(appRole);
         vo.setDistUser(distUser);
         return vo;
     }

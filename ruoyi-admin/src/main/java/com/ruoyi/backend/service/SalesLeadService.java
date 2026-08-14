@@ -111,9 +111,26 @@ public class SalesLeadService {
         DistUser salesman = ensureSalesmanStore(salesmanId);
         SalesLeadPlanStatus planStatus = parsePlanStatus(query.getPlanStatus());
         LocalDateTime now = LocalDateTime.now();
+        List<Long> matchedLeadIds = null;
+        if (StringUtils.hasText(query.getKeyword())) {
+            matchedLeadIds = leadMapper.selectList(new LambdaQueryWrapper<DistSalesLead>()
+                .eq(DistSalesLead::getStoreId, salesman.getStoreId())
+                .eq(DistSalesLead::getAssignedSalesmanId, salesmanId)
+                .and(wrapper -> wrapper
+                    .like(DistSalesLead::getCustomerName, trim(query.getKeyword()))
+                    .or()
+                    .like(DistSalesLead::getCustomerPhone, trim(query.getKeyword()))))
+                .stream().map(DistSalesLead::getId).collect(Collectors.toList());
+            if (matchedLeadIds.isEmpty()) {
+                return new Page<>(pageNum, pageSize, 0);
+            }
+        }
         LambdaQueryWrapper<DistSalesLeadPlan> planQuery = new LambdaQueryWrapper<DistSalesLeadPlan>()
             .eq(DistSalesLeadPlan::getSalesmanId, salesmanId)
             .eq(DistSalesLeadPlan::getStoreId, salesman.getStoreId());
+        if (matchedLeadIds != null) {
+            planQuery.in(DistSalesLeadPlan::getLeadId, matchedLeadIds);
+        }
         applyPlanStatusFilter(planQuery, planStatus, now);
         planQuery
             .ge(query.getPlannedStartAt() != null, DistSalesLeadPlan::getPlannedAt, query.getPlannedStartAt())
@@ -244,6 +261,8 @@ public class SalesLeadService {
             .in(unassignedOnly, DistSalesLead::getLeadStatus,
                 SalesLeadStatus.PENDING, SalesLeadStatus.FOLLOWING, SalesLeadStatus.ORDERED)
             .eq(leadStatus != null, DistSalesLead::getLeadStatus, leadStatus)
+            .in(Boolean.TRUE.equals(query.getActiveOnly()) && leadStatus == null,
+                DistSalesLead::getLeadStatus, SalesLeadStatus.PENDING, SalesLeadStatus.FOLLOWING)
             .eq(query.getDesiredCarModelId() != null, DistSalesLead::getDesiredCarModelId, query.getDesiredCarModelId())
             .and(StringUtils.hasText(query.getKeyword()), wrapper -> wrapper
                 .like(DistSalesLead::getCustomerName, trim(query.getKeyword()))
@@ -582,16 +601,19 @@ public class SalesLeadService {
         DistSalesLead lead = requireAssignedLead(salesmanId, leadId);
         SalesLeadStatus target = updateDTO.getLeadStatus();
         SalesLeadStatus current = lead.getLeadStatus();
-        if (target == SalesLeadStatus.PENDING) {
-            if (current != SalesLeadStatus.LEAD) {
-                throw new ServiceException("仅线索状态的记录可以转为意向客户");
+        if (target == SalesLeadStatus.PENDING || target == SalesLeadStatus.FOLLOWING) {
+            boolean convertLead = target == SalesLeadStatus.PENDING && current == SalesLeadStatus.LEAD;
+            boolean editActiveStatus = (current == SalesLeadStatus.PENDING || current == SalesLeadStatus.FOLLOWING)
+                && current != target;
+            if (!convertLead && !editActiveStatus) {
+                throw new ServiceException("当前客户状态不支持该操作");
             }
             if (leadMapper.update(null, new LambdaUpdateWrapper<DistSalesLead>()
                 .eq(DistSalesLead::getId, leadId)
                 .eq(DistSalesLead::getStoreId, lead.getStoreId())
                 .eq(DistSalesLead::getAssignedSalesmanId, salesmanId)
-                .eq(DistSalesLead::getLeadStatus, SalesLeadStatus.LEAD)
-                .set(DistSalesLead::getLeadStatus, SalesLeadStatus.PENDING)) != 1) {
+                .eq(DistSalesLead::getLeadStatus, current)
+                .set(DistSalesLead::getLeadStatus, target)) != 1) {
                 throw new ServiceException("线索状态已变化，请刷新后重试");
             }
             return;
@@ -838,7 +860,8 @@ public class SalesLeadService {
             return null;
         }
         DistUser customer = distUserService.getById(createDTO.getCustomerUserId());
-        if (customer == null || customer.getRoleType() != DistUserRoleType.OWNER || Boolean.TRUE.equals(customer.getStatus())) {
+        if (!com.ruoyi.backend.utils.DistUserIdentitySupport.hasOwnerIdentity(customer)
+            || Boolean.TRUE.equals(customer.getStatus())) {
             throw new ServiceException("关联客户不存在或不可用");
         }
         if (!trim(customer.getPhone()).equals(trim(createDTO.getCustomerPhone()))) {

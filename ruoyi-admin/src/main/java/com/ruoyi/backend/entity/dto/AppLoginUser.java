@@ -11,6 +11,8 @@ public class AppLoginUser {
     private Long distUserId;
     /** 用户信息快照 */
     private DistUser distUser;
+    /** 本次会话的入口角色，区分同一账号的车主微信会话和业务员密码会话。 */
+    private String appRole;
     /** 登录时间 */
     private Long loginTime;
     /**

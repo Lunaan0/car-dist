@@ -20,6 +20,15 @@ public interface ISysNoticeReadService
     public void markRead(Long noticeId, Long userId);
 
     /**
+     * 判断当前用户能否读取指定通知详情。
+     *
+     * @param noticeId 通知ID
+     * @param userId 用户ID
+     * @return 是否可读取
+     */
+    public boolean canReadNotice(Long noticeId, Long userId);
+
+    /**
      * 查询某用户未读公告数量
      *
      * @param userId 用户ID

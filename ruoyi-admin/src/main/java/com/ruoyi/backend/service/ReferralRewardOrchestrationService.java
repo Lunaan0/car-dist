@@ -101,7 +101,7 @@ public class ReferralRewardOrchestrationService {
         DistReferralRecord record = findCarReferral(orderId);
         if (record != null && isEffectiveReferralOrder(order)) {
             // 达标口径是三位不同车主形成有效订单：全款完成，或贷款定金支付成功。
-            // 劳务合同签署前仅获得申请资格，
+            // 门店合作协议签署前仅获得申请资格，
             // 不会提前成为正式门店营销主管或取得团队管理奖。
             refreshManagerQualification(record.getReferrerId());
         }
@@ -270,7 +270,7 @@ public class ReferralRewardOrchestrationService {
             record.setSettleStatus("reversed");
             record.setCancelledTime(LocalDateTime.now());
             referralRecordService.updateById(record);
-            // 定金退款会让“有效订单数”减少。未正式生效的主管资格和待签劳务合同
+            // 定金退款会让“有效订单数”减少。未正式生效的主管资格和待签门店合作协议
             // 必须一起补偿，不能让过期的腾讯电子签回调重新把用户升级为主管。
             if (!refreshManagerQualification(record.getReferrerId())) {
                 contractSignRecordService.cancelPendingMarketingManagerContract(record.getReferrerId());
@@ -668,7 +668,7 @@ public class ReferralRewardOrchestrationService {
 
     /**
      * 以当前未撤销的有效购车推荐记录重算三位不同车主资格。
-     * 返回值表示用户仍可签署主管劳务合同；已生效员工不因历史订单退款被自动降级，
+     * 返回值表示用户仍可签署门店合作协议；已生效员工不因历史订单退款被自动降级，
      * 其劳动关系应进入人工终止流程处理。
      */
     private boolean refreshManagerQualification(Long promoterUserId) {
@@ -700,6 +700,9 @@ public class ReferralRewardOrchestrationService {
             // 达标后可能已经进入待签约或审核流程，新增第 4 单不能把流程状态退回“已达标”。
             // 资格跌破门槛时仍统一回到未达标，退款分支随后会撤销尚未生效的合同。
             String currentStatus = role.getMgrStatus();
+            boolean onboardingInProgress = java.util.Set.of(
+                "pending_store_review", "approved_pending_contract", "pending_contract", "rejected")
+                .contains(currentStatus);
             if (!qualified) {
                 role.setMgrStatus("not_started");
             } else if (currentStatus == null || currentStatus.isBlank()

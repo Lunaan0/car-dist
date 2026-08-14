@@ -16,6 +16,7 @@ import com.ruoyi.backend.mapper.CarInsurancePolicyMapper;
 import com.ruoyi.backend.mapper.DistOrderMapper;
 import com.ruoyi.backend.mapper.OrderDepartmentTaskMapper;
 import com.ruoyi.common.exception.ServiceException;
+import com.ruoyi.common.utils.StringUtils;
 import com.ruoyi.common.utils.uuid.IdUtils;
 import lombok.RequiredArgsConstructor;
 import org.springframework.dao.DuplicateKeyException;
@@ -35,11 +36,14 @@ import java.util.Objects;
 @Service
 @RequiredArgsConstructor
 public class OrderDepartmentTaskService extends ServiceImpl<OrderDepartmentTaskMapper, OrderDepartmentTask> {
+    private static final String ORDER_TASK_SCENE = "order_department_task";
+
     private final ObjectMapper objectMapper;
     private final DistOrderMapper orderMapper;
     private final CarInsurancePolicyMapper insurancePolicyMapper;
     private final IOrderService orderService;
     private final CarOrderFlowLogService orderFlowLogService;
+    private final SysBusinessNoticeBridgeService businessNoticeBridgeService;
 
     @Transactional(rollbackFor = Exception.class)
     public void onBusinessEvent(BusinessOutbox event) {
@@ -100,6 +104,7 @@ public class OrderDepartmentTaskService extends ServiceImpl<OrderDepartmentTaskM
         }
         if ("LOAN_FINANCE_APPROVED".equals(type)) {
             JsonNode payload = readPayload(event);
+            unblock(event.getAggregateId(), "finance_payment", "confirm_bank_funding", null);
             recordFlow(event, event.getAggregateId(), CarOrderCurrentStep.FINANCE_HANDLE,
                 CarOrderStatus.COMPLETED, "金融方案已审批通过", payloadTime(payload, "approvedTime", event.getCreateTime()));
             recordFlow(event, event.getAggregateId(), CarOrderCurrentStep.LOAN_APPROVAL,
@@ -215,23 +220,31 @@ public class OrderDepartmentTaskService extends ServiceImpl<OrderDepartmentTaskM
     }
 
     public void unblock(Long orderId, String department, String taskType, String reason) {
-        update(new LambdaUpdateWrapper<OrderDepartmentTask>()
+        boolean changed = update(new LambdaUpdateWrapper<OrderDepartmentTask>()
             .eq(OrderDepartmentTask::getOrderId, orderId)
             .eq(OrderDepartmentTask::getDepartmentType, department)
             .eq(OrderDepartmentTask::getTaskType, taskType)
             .eq(OrderDepartmentTask::getTaskStatus, "blocked")
             .set(OrderDepartmentTask::getTaskStatus, "pending")
             .set(OrderDepartmentTask::getBlockingReason, reason));
+        if (changed || isTaskActionable(orderId, department, taskType, 1)) {
+            publishActionableTaskNotice(orderId, department, taskType, 1);
+        }
     }
 
     public void markProcessing(Long orderId, String department, String taskType) {
-        update(new LambdaUpdateWrapper<OrderDepartmentTask>()
+        boolean changed = update(new LambdaUpdateWrapper<OrderDepartmentTask>()
             .eq(OrderDepartmentTask::getOrderId, orderId)
             .eq(OrderDepartmentTask::getDepartmentType, department)
             .eq(OrderDepartmentTask::getTaskType, taskType)
             .in(OrderDepartmentTask::getTaskStatus, "pending", "blocked")
             .set(OrderDepartmentTask::getTaskStatus, "processing")
             .set(OrderDepartmentTask::getBlockingReason, null));
+        // 保险、牌证和贷款资料可能从业务入口直接进入办理中，此时才是对应部门第一次具备
+        // 处理条件的时刻。与 pending 共用任务级幂等键，避免先解锁后办理产生两条提醒。
+        if (changed || isTaskActionable(orderId, department, taskType, 1)) {
+            publishActionableTaskNotice(orderId, department, taskType, 1);
+        }
     }
 
     /**
@@ -310,7 +323,13 @@ public class OrderDepartmentTaskService extends ServiceImpl<OrderDepartmentTaskM
             .eq(OrderDepartmentTask::getOrderId, orderId)
             .eq(OrderDepartmentTask::getDepartmentType, department)
             .eq(OrderDepartmentTask::getTaskType, taskType)
-            .eq(OrderDepartmentTask::getTaskRound, 1)) > 0) return;
+            .eq(OrderDepartmentTask::getTaskRound, 1)) > 0) {
+            // Outbox 重放时再次尝试同一个幂等通知，可补偿“任务已存在但通知尚未落库”的短暂失败。
+            if (isTaskActionable(orderId, department, taskType, 1)) {
+                publishActionableTaskNotice(orderId, department, taskType, 1);
+            }
+            return;
+        }
         OrderDepartmentTask task = new OrderDepartmentTask();
         // 历史 dist_department_task.task_no 为必填唯一字段；继续生成独立编号以兼容旧后台审计口径。
         task.setTaskNo("DT" + IdUtils.fastSimpleUUID().substring(0, 24).toUpperCase());
@@ -325,9 +344,72 @@ public class OrderDepartmentTaskService extends ServiceImpl<OrderDepartmentTaskM
         task.setCreateBy("event-orchestrator");
         try {
             save(task);
+            if ("pending".equals(status)) {
+                publishActionableTaskNotice(orderId, department, taskType, 1);
+            }
         } catch (DuplicateKeyException ignored) {
             // 另一个 Outbox 消费者已经按相同的确定性键生成了该工单，忽略重复插入即可。
+            if ("pending".equals(status)) {
+                publishActionableTaskNotice(orderId, department, taskType, 1);
+            }
         }
+    }
+
+    /**
+     * 按任务职责发送不同的办理提醒。通知键只描述“该轮任务已经可办理”这一事实，pending 与
+     * processing 共用同一键；事件重放、同步兜底和异步消费同时发生时，后台仍只产生一条消息。
+     */
+    private void publishActionableTaskNotice(Long orderId, String department, String taskType, int taskRound) {
+        TaskNotice notice = resolveTaskNotice(department, taskType);
+        if (notice == null) {
+            return;
+        }
+        CarOrder order = orderMapper.selectById(orderId);
+        String orderNo = order == null || StringUtils.isEmpty(order.getOrderNo())
+            ? String.valueOf(orderId) : order.getOrderNo();
+        String outId = String.format("order-task:%d:%s:%s:%d:actionable",
+            orderId, department, taskType, taskRound);
+        businessNoticeBridgeService.publishToDepartments(
+            ORDER_TASK_SCENE,
+            outId,
+            List.of(notice.departmentName()),
+            notice.title(),
+            String.format("订单号：%s。%s", orderNo, notice.content())
+        );
+    }
+
+    private boolean isTaskActionable(Long orderId, String department, String taskType, int taskRound) {
+        return count(new LambdaQueryWrapper<OrderDepartmentTask>()
+            .eq(OrderDepartmentTask::getOrderId, orderId)
+            .eq(OrderDepartmentTask::getDepartmentType, department)
+            .eq(OrderDepartmentTask::getTaskType, taskType)
+            .eq(OrderDepartmentTask::getTaskRound, taskRound)
+            .in(OrderDepartmentTask::getTaskStatus, "pending", "processing")) > 0;
+    }
+
+    /** 未登记的任务不发送通知，避免新增任务类型时误投到不相关部门。 */
+    private TaskNotice resolveTaskNotice(String department, String taskType) {
+        String taskKey = department + ":" + taskType;
+        return switch (taskKey) {
+            case "finance:review_loan_materials" ->
+                new TaskNotice("金融部", "贷款资料待审核", "客户贷款资料已提交，请审核金融方案。");
+            case "finance_payment:confirm_bank_funding" ->
+                new TaskNotice("金融部", "银行放款待确认", "金融方案已审批通过，请跟进并确认银行放款。");
+            case "insurance:issue_policy" ->
+                new TaskNotice("保险部", "车辆保险待办理", "保险方案已确认，请完成投保、保单录入及生效确认。");
+            case "license:register_vehicle" ->
+                new TaskNotice("牌证部", "车辆上牌待办理", "上牌申请已提交，请审核资料并推进选号、制证和归档。");
+            case "payment:final_payment" ->
+                new TaskNotice("财务部", "购车尾款待确认", "最终落地费用已确认，请核对并跟进尾款或首付差额。");
+            case "vehicle:allocate_vehicle" ->
+                new TaskNotice("车源部", "购车订单待配车", "购车合同已生效，请分配实车并完成交付整备。");
+            case "delivery:owner_handover" ->
+                new TaskNotice("车源部", "车辆待交付", "款项、保险、牌证及配车前置流程已完成，请安排验车和交付归档。");
+            default -> null;
+        };
+    }
+
+    private record TaskNotice(String departmentName, String title, String content) {
     }
 
     private JsonNode readPayload(BusinessOutbox event) {

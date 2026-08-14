@@ -30,8 +30,8 @@ public class DistributorEligibilityService {
 
     public boolean canPromote(DistUser user) {
         if (user == null || Boolean.TRUE.equals(user.getStatus())) return false;
-        // 业务员、门店和区域代理不是“5000元定金激活车主分销商”这条规则的适用对象。
-        if (user.getRoleType() != DistUserRoleType.OWNER) return true;
+        // 由车主晋升的业务员仍保留车主微信身份，继续使用原车主分销资格，不能因角色转换绕过门槛。
+        if (!com.ruoyi.backend.utils.DistUserIdentitySupport.hasOwnerIdentity(user)) return true;
         DistUserRole role = userRoleService.getById(user.getId());
         if (role == null || !Boolean.TRUE.equals(role.getIsDistributor())
                 || role.getDistributorStatus() != UserRoleDistributorStatus.EFFECTIVE) {

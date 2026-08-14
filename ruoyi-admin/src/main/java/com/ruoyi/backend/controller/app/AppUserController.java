@@ -7,6 +7,8 @@ import com.ruoyi.backend.entity.dto.AppUserAvatarUpdateDTO;
 import com.ruoyi.backend.entity.dto.AppUserIdentityBindDTO;
 import com.ruoyi.backend.entity.dto.AppUserPasswordUpdateDTO;
 import com.ruoyi.backend.entity.dto.AppUserPhoneUpdateDTO;
+import com.ruoyi.backend.entity.dto.AppUserNicknameUpdateDTO;
+import com.ruoyi.backend.entity.dto.AppFeedbackCreateDTO;
 import com.ruoyi.backend.entity.dto.AppUserReminderSettingUpdateDTO;
 import com.ruoyi.backend.entity.dto.AppWechatSubscribeAuthDTO;
 import com.ruoyi.backend.entity.vo.AppMineVO;
@@ -19,6 +21,7 @@ import com.ruoyi.backend.service.IAppAuthService;
 import com.ruoyi.backend.service.IDistUserReminderSettingService;
 import com.ruoyi.backend.service.IDistUserService;
 import com.ruoyi.backend.service.AppPromotionService;
+import com.ruoyi.backend.service.AppOperationsService;
 import static com.ruoyi.backend.utils.AppSecurityUtils.getAppLoginUser;
 import static com.ruoyi.backend.utils.AppSecurityUtils.getRequiredDistUserId;
 import com.ruoyi.common.core.domain.AjaxResult;
@@ -51,6 +54,7 @@ public class AppUserController {
     private final IAppAuthService appAuthService;
     private final IDistUserReminderSettingService distUserReminderSettingService;
     private final AppPromotionService appPromotionService;
+    private final AppOperationsService appOperationsService;
     private final WeChatProperties weChatProperties;
 
     @Operation(summary = "扫码绑定推广人")
@@ -103,6 +107,18 @@ public class AppUserController {
     public AjaxResult bindIdentity(@Valid @RequestBody AppUserIdentityBindDTO dto) {
         AppUserProfileVO profile = appUserProfileService.bindIdentity(getRequiredDistUserId(), dto);
         return AjaxResult.success(profile);
+    }
+
+    @Operation(summary = "修改当前用户显示姓名", description = "仅修改 App 展示昵称，不修改实名资料和手机号登录账号。")
+    @PutMapping("/profile/nickname")
+    public AjaxResult updateNickname(@Valid @RequestBody AppUserNicknameUpdateDTO dto) {
+        return AjaxResult.success(appUserProfileService.updateNickname(getRequiredDistUserId(), dto));
+    }
+
+    @Operation(summary = "提交意见反馈")
+    @PostMapping("/feedback")
+    public AjaxResult createFeedback(@Valid @RequestBody AppFeedbackCreateDTO dto) {
+        return AjaxResult.success(appOperationsService.createFeedback(getRequiredDistUserId(), dto));
     }
 
     @Operation(summary = "修改当前用户头像", description = "业务员、门店及其他 App 账号均使用当前 App-Authorization 对应的用户更新头像。头像文件需先上传至公开 avatar 目录，本接口仅接收上传结果中的 objectKey，数据库不保存访问地址。")

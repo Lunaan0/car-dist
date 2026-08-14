@@ -940,7 +940,32 @@ public class CarInsuranceServiceImpl implements ICarInsuranceService {
         }
     }
     private String write(Object value) { try { return objectMapper.writeValueAsString(value); } catch (Exception e) { throw new ServiceException("保险数据序列化失败"); } }
-    private void syncExpiry(CarInsurancePolicy policy) { if (!"effective".equals(policy.getStatus())) return; var info = orderInfoMapper.selectById(policy.getOrderId()); if (info != null) { info.setInsuranceExpireDate(policy.getExpiryDate()); orderInfoMapper.updateById(info); } }
+    /**
+     * 将订单摘要中的保险到期日重算为当前有效保单里最早到期的一张。
+     *
+     * <p>订单可能同时存在交强险和商业险，且保单状态可以从有效变成到期或取消；直接用最近一次编辑的
+     * 保单覆盖摘要会留下旧日期，或掩盖更早到期的保障。工作台和运营预警仍读取摘要字段，因此每次保存
+     * 保单后都基于有效保单重算；没有有效保单时清空摘要。</p>
+     */
+    private void syncExpiry(CarInsurancePolicy policy) {
+        if (policy == null || policy.getOrderId() == null) {
+            return;
+        }
+        var info = orderInfoMapper.selectById(policy.getOrderId());
+        if (info == null) {
+            return;
+        }
+        LocalDate nearestExpiry = policyMapper.selectList(new LambdaQueryWrapper<CarInsurancePolicy>()
+                .eq(CarInsurancePolicy::getOrderId, policy.getOrderId())
+                .eq(CarInsurancePolicy::getStatus, POLICY_STATUS_EFFECTIVE)
+                .isNotNull(CarInsurancePolicy::getExpiryDate))
+            .stream()
+            .map(CarInsurancePolicy::getExpiryDate)
+            .min(LocalDate::compareTo)
+            .orElse(null);
+        info.setInsuranceExpireDate(nearestExpiry);
+        orderInfoMapper.updateById(info);
+    }
     private CarOrder requireAccessibleOrder(Long orderId) {
         CarOrder order = orderMapper.selectById(orderId);
         if (order == null) {

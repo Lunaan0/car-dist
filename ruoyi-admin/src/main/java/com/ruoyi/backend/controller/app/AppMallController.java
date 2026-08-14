@@ -123,8 +123,14 @@ public class AppMallController {
     @GetMapping("/orders")
     public AjaxResult orders(
             @Parameter(description = "联调兜底用户 ID；App 正常访问时可不传，由 App-Authorization 解析", example = "8")
-            @RequestParam(required = false) Long userId) {
-        return AjaxResult.success(appMallService.listOrders(resolveDistUserId(userId)));
+            @RequestParam(required = false) Long userId,
+            @Parameter(description = "订单状态：0待付款、1已付款、2已发货、3已完成、4已取消")
+            @RequestParam(required = false) Integer orderStatus,
+            @Parameter(description = "页码，从 1 开始", example = "1")
+            @RequestParam(defaultValue = "1") Integer pageNum,
+            @Parameter(description = "每页条数，最大 50", example = "20")
+            @RequestParam(defaultValue = "20") Integer pageSize) {
+        return AjaxResult.success(appMallService.listOrders(resolveDistUserId(userId), orderStatus, pageNum, pageSize));
     }
 
     @Operation(summary = "查询配件订单详情", description = "查询当前 App 用户的指定配件订单，禁止读取其他用户的订单。")

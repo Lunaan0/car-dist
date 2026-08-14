@@ -7,6 +7,7 @@ import com.ruoyi.backend.entity.domain.DistCompany;
 import com.ruoyi.backend.entity.dto.AppUserIdentityBindDTO;
 import com.ruoyi.backend.entity.dto.AppUserAvatarUpdateDTO;
 import com.ruoyi.backend.entity.dto.AppUserPasswordUpdateDTO;
+import com.ruoyi.backend.entity.dto.AppUserNicknameUpdateDTO;
 import com.ruoyi.backend.entity.vo.AppUserProfileVO;
 import com.ruoyi.backend.utils.AppIdentityProfileSupport;
 import com.ruoyi.common.exception.ServiceException;
@@ -67,6 +68,17 @@ public class AppUserProfileService {
     @Transactional(rollbackFor = Exception.class)
     public String updateAvatar(Long distUserId, AppUserAvatarUpdateDTO dto) {
         return appAvatarService.updateAvatar(distUserId, dto.getObjectKey());
+    }
+
+    /** 修改显示昵称，不触碰实名资料和手机号登录凭据。 */
+    @Transactional(rollbackFor = Exception.class)
+    public AppUserProfileVO updateNickname(Long distUserId, AppUserNicknameUpdateDTO dto) {
+        DistUser user = getRequiredUser(distUserId);
+        user.setUsername(dto.getNickname().trim());
+        if (!distUserService.updateById(user)) {
+            throw new ServiceException("姓名修改失败，请稍后重试");
+        }
+        return getProfile(distUserId);
     }
 
     /**
@@ -142,7 +154,7 @@ public class AppUserProfileService {
 
     private AppUserProfileVO buildProfile(DistUser user, String storeName, String parentName) {
         AppUserProfileVO profile = AppIdentityProfileSupport.buildProfile(user, storeName, parentName);
-        if (user.getRoleType() == com.ruoyi.backend.enums.DistUserRoleType.OWNER
+        if (com.ruoyi.backend.utils.DistUserIdentitySupport.hasOwnerIdentity(user)
                 && !distributorEligibilityService.canPromote(user)) {
             profile.setPromotionCode(null);
         }

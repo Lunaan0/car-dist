@@ -39,6 +39,7 @@ import com.ruoyi.backend.service.ElectronicSignProvider;
 import com.ruoyi.backend.service.StoreEmploymentService;
 import com.ruoyi.backend.service.RegionQualificationService;
 import com.ruoyi.backend.service.AgentActivationService;
+import com.ruoyi.backend.service.MarketingManagerOnboardingService;
 import com.ruoyi.common.exception.ServiceException;
 import com.ruoyi.common.utils.uuid.IdUtils;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -92,6 +93,7 @@ public class DistContractSignRecordServiceImpl extends ServiceImpl<DistContractS
     private final DistCompanyMapper distCompanyMapper;
     private final DistContractTemplateMapper distContractTemplateMapper;
     private final AgentActivationService agentActivationService;
+    private final MarketingManagerOnboardingService marketingManagerOnboardingService;
 
     /**
      * 签约中心首页按合同类型和签约状态排序，聚合出待签数量、已签数量和合同卡片列表。
@@ -145,9 +147,7 @@ public class DistContractSignRecordServiceImpl extends ServiceImpl<DistContractS
         return toDetailVo(record);
     }
 
-    /**
-     * 用户在小程序端确认签约后，除了更新合同状态，还要同步回各业务域摘要字段。
-     */
+    /** 旧客户端手工确认入口已停用，所有新流程必须经过模拟签约或腾讯回调。 */
     @Override
     public AppContractDetailVO confirmSigned(Long distUserId, Long recordId) {
         requireAccessibleRecord(distUserId, recordId);
@@ -242,9 +242,7 @@ public class DistContractSignRecordServiceImpl extends ServiceImpl<DistContractS
         if (completedOrders < target) {
             throw new ServiceException("推荐三位不同车主形成有效购车订单后才能申请营销主管");
         }
-        if (user.getStoreId() == null) {
-            throw new ServiceException("申请营销主管前必须先绑定所属门店");
-        }
+        DistCompany selectedCompany = marketingManagerOnboardingService.requireApprovedForContract(user);
         DistStore store = distStoreService.getById(user.getStoreId());
         if (store == null || !"0".equals(store.getStatus())) {
             throw new ServiceException("所属门店不存在或已停用");
@@ -261,21 +259,18 @@ public class DistContractSignRecordServiceImpl extends ServiceImpl<DistContractS
         DistContractSignRecord existing = findActiveContract(
                 ContractType.MARKETING_MANAGER, distUserId);
         if (existing != null) {
-            backfillPendingUserCompanySnapshot(existing, user);
+            refreshPendingMarketingManagerSnapshot(existing, user, store, selectedCompany,
+                completedOrders, target);
             ensureParticipants(existing);
             return toDetailVo(existing);
         }
         DistContractSignRecord record = baseContract(user, ContractType.MARKETING_MANAGER,
-                ContractBizType.DIST_USER_ROLE, distUserId, "营销主管服务合作协议");
-        record.setContentSnapshot(writeSnapshot(java.util.Map.of(
-                "userId", distUserId, "storeId", store.getId(), "storeName", store.getStoreName(),
-                "qualifiedOrderCount", completedOrders, "targetOrderCount", target)));
-        if (!save(record)) throw new ServiceException("生成营销主管劳务合同失败");
-        if (!"effective".equals(role.getMgrStatus())) {
-            role.setMgrStatus("pending_contract");
-            role.setMgrApplyTime(LocalDateTime.now());
-            distUserRoleService.updateById(role);
-        }
+                ContractBizType.DIST_USER_ROLE, distUserId, "门店合作协议");
+        applyCompanySnapshot(record, selectedCompany);
+        record.setContentSnapshot(buildMarketingManagerStoreSnapshot(
+            user, store, selectedCompany, completedOrders, target));
+        if (!save(record)) throw new ServiceException("生成门店合作协议失败");
+        marketingManagerOnboardingService.markContractPending(distUserId);
         ensureParticipants(record);
         return toDetailVo(record);
     }
@@ -331,15 +326,15 @@ public class DistContractSignRecordServiceImpl extends ServiceImpl<DistContractS
                 .eq(DistContractSignRecord::getBizId, distUserId)
                 .eq(DistContractSignRecord::getContractStatus, ContractStatus.PENDING_SIGN)
                 .last("LIMIT 1"), false);
-        if (record == null) {
-            return;
+        if (record != null) {
+            record.setContractStatus(ContractStatus.CANCELLED);
+            record.setProviderStatus("qualification_lost");
+            record.setUpdateBy("manager-qualification-compensation");
+            if (!updateById(record)) {
+                throw new ServiceException("撤销待签门店合作协议失败");
+            }
         }
-        record.setContractStatus(ContractStatus.CANCELLED);
-        record.setProviderStatus("qualification_lost");
-        record.setUpdateBy("manager-qualification-compensation");
-        if (!updateById(record)) {
-            throw new ServiceException("撤销待签营销主管劳务合同失败");
-        }
+        marketingManagerOnboardingService.rollbackForQualificationLoss(distUserId);
     }
 
     @Override
@@ -747,6 +742,7 @@ public class DistContractSignRecordServiceImpl extends ServiceImpl<DistContractS
         company.setContractRecordId(record.getId());
         company.setParticipantType("organization");
         company.setParticipantRole("company");
+        company.setOrganizationId(record.getCompanyId());
         company.setParticipantName(defaultString(record.getPartyAName(), DEFAULT_PLATFORM_PARTY_A_NAME));
         company.setProviderParticipantId(record.getOrganizationRecipientId());
         company.setSignOrder(signOrder);
@@ -1136,7 +1132,7 @@ public class DistContractSignRecordServiceImpl extends ServiceImpl<DistContractS
         record.setSealId(company.getTencentSealId());
         record.setPartyAName(company.getCompanyName());
         DistContractTemplate template = distContractTemplateMapper.selectOne(new LambdaQueryWrapper<DistContractTemplate>()
-                .eq(DistContractTemplate::getTemplateKey, record.getContractType().getValue())
+                .eq(DistContractTemplate::getTemplateKey, resolveTemplateKey(record.getContractType()))
                 .eq(DistContractTemplate::getProviderCode, "tencent_ess")
                 .eq(DistContractTemplate::getEnabled, "1")
                 .last("LIMIT 1"), false);
@@ -1149,6 +1145,58 @@ public class DistContractSignRecordServiceImpl extends ServiceImpl<DistContractS
         } else {
             record.setTemplateVersion("pending-template-upload");
         }
+    }
+
+    /** 营销主管业务记录沿用原类型做资格和回写，但法律文本必须使用门店合作协议模板。 */
+    private String resolveTemplateKey(ContractType contractType) {
+        return contractType == ContractType.MARKETING_MANAGER
+            ? ContractType.STORE_COOPERATION.getValue()
+            : contractType.getValue();
+    }
+
+    private String buildMarketingManagerStoreSnapshot(DistUser user, DistStore store,
+                                                        DistCompany company,
+                                                        int completedOrders, int target) {
+        Map<String, Object> snapshot = new java.util.LinkedHashMap<>();
+        snapshot.put("agreementType", ContractType.STORE_COOPERATION.getValue());
+        snapshot.put("applicantUserId", user.getId());
+        snapshot.put("applicantName", defaultString(user.getRealName(), user.getUsername()));
+        snapshot.put("companyId", company.getId());
+        snapshot.put("companyName", company.getCompanyName());
+        snapshot.put("unifiedSocialCreditCode", defaultString(company.getUnifiedSocialCreditCode()));
+        snapshot.put("registeredAddress", defaultString(company.getRegisteredAddress()));
+        snapshot.put("storeId", store.getId());
+        snapshot.put("storeName", store.getStoreName());
+        snapshot.put("storeLocation", defaultString(store.getLocation()));
+        snapshot.put("qualifiedOrderCount", completedOrders);
+        snapshot.put("targetOrderCount", target);
+        return writeSnapshot(snapshot);
+    }
+
+    /** 尚未发起供应商流程的历史待签合同可以安全刷新为本次审核冻结的分公司和协议模板。 */
+    private void refreshPendingMarketingManagerSnapshot(DistContractSignRecord record,
+                                                          DistUser user,
+                                                          DistStore store,
+                                                          DistCompany company,
+                                                          int completedOrders,
+                                                          int target) {
+        if (record.getContractStatus() != ContractStatus.PENDING_SIGN) return;
+        if (isNotBlank(record.getProviderFlowId())) {
+            if (!Objects.equals(record.getCompanyId(), company.getId())) {
+                throw new ServiceException("电子签流程已发起，合同主体不能再变更");
+            }
+            return;
+        }
+        record.setContractTitle("门店合作协议");
+        applyCompanySnapshot(record, company);
+        record.setContentSnapshot(buildMarketingManagerStoreSnapshot(
+            user, store, company, completedOrders, target));
+        record.setUpdateBy("manager-store-contract-refresh");
+        if (!updateById(record)) {
+            throw new ServiceException("刷新门店合作协议主体失败");
+        }
+        participantMapper.delete(new LambdaQueryWrapper<DistContractParticipant>()
+            .eq(DistContractParticipant::getContractRecordId, record.getId()));
     }
 
     private void applyRegionOperationSnapshot(DistContractSignRecord record, DistCompany agentCompany) {
@@ -1420,7 +1468,8 @@ public class DistContractSignRecordServiceImpl extends ServiceImpl<DistContractS
         } else {
             distUserRoleService.updateById(role);
         }
-        storeEmploymentService.activateManager(distUserService.getById(userId), record);
+        DistUser activatedUser = marketingManagerOnboardingService.activateAfterSigning(record);
+        storeEmploymentService.activateManager(activatedUser, record);
     }
 
     /** 在生成签约链接、供应商回调和业务生效三个入口都重验三位不同车主资格。 */
@@ -1539,10 +1588,10 @@ public class DistContractSignRecordServiceImpl extends ServiceImpl<DistContractS
             return "购车合同";
         }
         if (contractType == ContractType.MARKETING_MANAGER) {
-            return "营销主管劳务合作协议";
+            return "门店合作协议";
         }
         if (contractType == ContractType.STORE_COOPERATION) {
-            return "门店合作合同";
+            return "门店合作协议";
         }
         if (contractType == ContractType.AREA_AUTHORIZATION) {
             return "区域授权合同";

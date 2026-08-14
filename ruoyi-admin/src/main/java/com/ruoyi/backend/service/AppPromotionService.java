@@ -66,7 +66,6 @@ public class AppPromotionService {
     private final OwnerSalesmanAttributionService ownerSalesmanAttributionService;
     private final PromotionProperties promotionProperties;
     private final IDistStoreService distStoreService;
-    private final AppStoreDashboardService storeDashboardService;
 
     @Autowired
     private DistributorEligibilityService distributorEligibilityService;
@@ -80,9 +79,8 @@ public class AppPromotionService {
                                IDistUserService distUserService,
                                RedisCache redisCache,
                                OwnerSalesmanAttributionService ownerSalesmanAttributionService,
-                               PromotionProperties promotionProperties,
-                               IDistStoreService distStoreService,
-                               AppStoreDashboardService storeDashboardService) {
+                                PromotionProperties promotionProperties,
+                                IDistStoreService distStoreService) {
         this.promotionLinkMapper = promotionLinkMapper;
         this.promotionEventMapper = promotionEventMapper;
         this.referralRecordMapper = referralRecordMapper;
@@ -93,21 +91,6 @@ public class AppPromotionService {
         this.ownerSalesmanAttributionService = ownerSalesmanAttributionService;
         this.promotionProperties = promotionProperties;
         this.distStoreService = distStoreService;
-        this.storeDashboardService = storeDashboardService;
-    }
-
-    public AppPromotionService(DistPromotionLinkMapper promotionLinkMapper,
-                               DistPromotionEventMapper promotionEventMapper,
-                               DistReferralRecordMapper referralRecordMapper,
-                               DistUserMapper distUserMapper,
-                               DistOrderMapper distOrderMapper,
-                               IDistUserService distUserService,
-                               RedisCache redisCache,
-                               OwnerSalesmanAttributionService ownerSalesmanAttributionService,
-                               PromotionProperties promotionProperties,
-                               IDistStoreService distStoreService) {
-        this(promotionLinkMapper, promotionEventMapper, referralRecordMapper, distUserMapper, distOrderMapper,
-            distUserService, redisCache, ownerSalesmanAttributionService, promotionProperties, distStoreService, null);
     }
 
     /** 兼容旧调用方；未升级的扩展模块不会写归属，但不影响其原有推广绑定。 */
@@ -121,7 +104,7 @@ public class AppPromotionService {
                                OwnerSalesmanAttributionService ownerSalesmanAttributionService) {
         this(promotionLinkMapper, promotionEventMapper, referralRecordMapper, distUserMapper,
             distOrderMapper, distUserService, redisCache, ownerSalesmanAttributionService,
-            new PromotionProperties(), null, null);
+            new PromotionProperties(), null);
     }
 
     public AppPromotionService(DistPromotionLinkMapper promotionLinkMapper,
@@ -132,7 +115,7 @@ public class AppPromotionService {
                                IDistUserService distUserService,
                                RedisCache redisCache) {
         this(promotionLinkMapper, promotionEventMapper, referralRecordMapper, distUserMapper,
-            distOrderMapper, distUserService, redisCache, null, new PromotionProperties(), null, null);
+            distOrderMapper, distUserService, redisCache, null, new PromotionProperties(), null);
     }
 
     /**
@@ -182,10 +165,19 @@ public class AppPromotionService {
             .filter(record -> !"cancelled".equalsIgnoreCase(record.getStatus()))
             .collect(Collectors.toList());
         // 顶部累计指标复用门店工作台的整店订单与佣金台账口径；渠道明细仍按推广入口的客户归因统计。
-        AppStoreDashboardService.StorePromotionTotals storeTotals = storeDashboardService.getPromotionTotals(managerId);
-        Map<Long, Long> orderCounts = loadPromotionOrderCounts(managerId, manager.getStoreId(), allBoundUserIds);
-        long completedOrders = storeTotals.completedOrderCount();
-        long commission = storeTotals.expectedCommissionCents();
+        /*
+         * 推广页的时间标签必须同时约束访客、成交和预计佣金。此前顶部指标复用了门店工作台的全量统计，
+         * 导致“今日”仍显示历史订单；同时工作台的收益明细只代表已生成的实际收入，不能作为推广奖励的预计值。
+         * 这里以推广成交订单为唯一事实来源，再通过订单 ID 关联推荐记录，确保订单数和佣金来自同一时间范围。
+         */
+        LocalDateTime endTime = LocalDate.now().plusDays(1).atStartOfDay();
+        List<CarOrder> periodCompletedOrders = listPromotionCompletedOrders(
+            managerId, manager.getStoreId(), allBoundUserIds, startTime, endTime);
+        Map<Long, Long> orderCounts = countPromotionOrdersByCustomer(periodCompletedOrders);
+        Set<Long> completedOrderIds = periodCompletedOrders.stream().map(CarOrder::getId)
+            .filter(Objects::nonNull).collect(Collectors.toSet());
+        long completedOrders = periodCompletedOrders.size();
+        long commission = sumExpectedCommission(activeRecords, allBoundUserIds, completedOrderIds, startTime, endTime);
         long visits = 0L;
         List<AppPromotionOverviewVO.ChannelStatVO> channels = new ArrayList<>();
         for (DistPromotionLink link : links) {
@@ -193,7 +185,7 @@ public class AppPromotionService {
             long visitCount = linkEvents.stream().filter(event -> "visit".equals(event.getEventType())).count();
             Set<Long> boundUsers = bindUsersByLink.getOrDefault(link.getId(), Collections.emptySet());
             long orderCount = boundUsers.stream().mapToLong(id -> orderCounts.getOrDefault(id, 0L)).sum();
-            long channelCommission = sumExpectedCommission(activeRecords, boundUsers);
+            long channelCommission = sumExpectedCommission(activeRecords, boundUsers, completedOrderIds, startTime, endTime);
             visits += visitCount;
             channels.add(AppPromotionOverviewVO.ChannelStatVO.builder().channel(link.getChannel())
                 .visitCount(visitCount).completedOrderCount(orderCount)
@@ -230,11 +222,74 @@ public class AppPromotionService {
             .collect(Collectors.groupingBy(id -> id, Collectors.counting()));
     }
 
+    /**
+     * 查询推广归因下已成交的购车订单。订单确认下单时间和实际交付时间任一落入区间即计入；
+     * 两个时间字段均可能承载成交事实，因此不能只按创建时间过滤，也不能要求二者同时存在。
+     */
+    private List<CarOrder> listPromotionCompletedOrders(Long promoterId, Long storeId, Set<Long> customerIds,
+                                                         LocalDateTime startTime, LocalDateTime endTime) {
+        if (customerIds.isEmpty()) {
+            return Collections.emptyList();
+        }
+        LambdaQueryWrapper<CarOrder> query = new LambdaQueryWrapper<CarOrder>()
+            .eq(CarOrder::getReferrerUserId, promoterId)
+            .in(CarOrder::getCustomerUserId, customerIds)
+            .ne(CarOrder::getOrderStatus, com.ruoyi.backend.enums.CarOrderStatus.CANCELED)
+            .and(wrapper -> wrapper.isNotNull(CarOrder::getOrderPaidTime)
+                .or().isNotNull(CarOrder::getDeliveredTime));
+        if (storeId != null) {
+            query.eq(CarOrder::getStoreId, storeId);
+        }
+        query.and(wrapper -> wrapper.ge(CarOrder::getOrderPaidTime, startTime)
+            .lt(CarOrder::getOrderPaidTime, endTime)
+            .or(group -> group.ge(CarOrder::getDeliveredTime, startTime)
+                .lt(CarOrder::getDeliveredTime, endTime)));
+        List<CarOrder> orders = distOrderMapper.selectList(query);
+        return orders == null ? Collections.emptyList() : orders;
+    }
+
+    private Map<Long, Long> countPromotionOrdersByCustomer(List<CarOrder> orders) {
+        return orders.stream().map(CarOrder::getCustomerUserId).filter(Objects::nonNull)
+            .collect(Collectors.groupingBy(id -> id, Collectors.counting()));
+    }
+
     private long sumExpectedCommission(List<DistReferralRecord> records, Set<Long> customerIds) {
+        return sumExpectedCommission(records, customerIds, null);
+    }
+
+    /**
+     * 预计佣金以推荐记录中已冻结的奖励总额为准。传入成交订单 ID 时只汇总该周期内实际成交订单对应的记录，
+     * 避免历史推荐奖励在“今日”或“近 7 日”切换时继续累加到当前统计结果。
+     */
+    private long sumExpectedCommission(List<DistReferralRecord> records, Set<Long> customerIds, Set<Long> orderIds) {
+        return sumExpectedCommission(records, customerIds, orderIds, null, null);
+    }
+
+    /**
+     * 预计佣金以推荐记录中已冻结的奖励总额为准。购车推荐按关联成交订单过滤；推荐门店没有购车订单，
+     * 则按门店签约时间过滤。对历史缺少订单 ID 的购车记录，使用记录中冻结的付款或交付时间兼容统计。
+     */
+    private long sumExpectedCommission(List<DistReferralRecord> records, Set<Long> customerIds, Set<Long> orderIds,
+                                       LocalDateTime startTime, LocalDateTime endTime) {
         return records.stream()
             .filter(record -> (record.getBindUserId() != null && customerIds.contains(record.getBindUserId()))
                 || (record.getRefereeUserId() != null && customerIds.contains(record.getRefereeUserId())))
+            .filter(record -> isExpectedCommissionInPeriod(record, orderIds, startTime, endTime))
             .mapToLong(record -> safeLong(record.getTotalBonusCents())).sum();
+    }
+
+    private boolean isExpectedCommissionInPeriod(DistReferralRecord record, Set<Long> orderIds,
+                                                 LocalDateTime startTime, LocalDateTime endTime) {
+        if (orderIds == null) {
+            return true;
+        }
+        if (record.getOrderId() != null) {
+            return orderIds.contains(record.getOrderId());
+        }
+        LocalDateTime occurredTime = "store".equalsIgnoreCase(record.getReferralType())
+            ? record.getStoreSignedTime()
+            : (record.getOrderPaidTime() != null ? record.getOrderPaidTime() : record.getDeliveryTime());
+        return occurredTime != null && !occurredTime.isBefore(startTime) && occurredTime.isBefore(endTime);
     }
 
     private boolean isStoreReferralInScope(DistReferralRecord record, Long storeId) {

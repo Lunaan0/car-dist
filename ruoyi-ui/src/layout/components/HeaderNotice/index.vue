@@ -45,12 +45,22 @@ export default {
   },
   mounted() {
     this.loadNoticeTop()
+    // 铃铛页签长时间打开时同步未读数，避免提现提交后必须整页刷新。
+    this.noticeRefreshTimer = setInterval(() => this.loadNoticeTop(), 30000)
+  },
+  beforeDestroy() {
+    clearTimeout(this.noticeLeaveTimer)
+    clearInterval(this.noticeRefreshTimer)
   },
   methods: {
     // 鼠标移入铃铛区域
     onNoticeEnter() {
       clearTimeout(this.noticeLeaveTimer)
       this.noticeVisible = true
+      // 移入铃铛时立即刷新，提交提现后无需等待下一轮定时刷新。
+      if (!this.noticeLoading) {
+        this.loadNoticeTop()
+      }
       this.$nextTick(() => {
         const popper = this.$refs.noticePopover.$refs.popper
         if (popper && !popper._noticeBound) {

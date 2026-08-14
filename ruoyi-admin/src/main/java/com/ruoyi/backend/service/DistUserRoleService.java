@@ -15,6 +15,8 @@ import org.springframework.stereotype.Service;
 public class DistUserRoleService extends ServiceImpl<DistUserRoleMapper, DistUserRole> {
 
     private static final String MANAGER_STATUS_EFFECTIVE = "effective";
+    private static final java.util.Set<String> MANAGER_WORKFLOW_STATUSES = java.util.Set.of(
+        "pending_store_review", "approved_pending_contract", "pending_contract", "rejected");
 
     /**
      * 同步营销主管资格缓存，但绝不覆盖已经由签约回调写入的生效状态。
@@ -33,7 +35,11 @@ public class DistUserRoleService extends ServiceImpl<DistUserRoleMapper, DistUse
             .eq(DistUserRole::getUserId, userId)
             .set(DistUserRole::getMgrOrderCount, orderCount)
             .set(DistUserRole::getMgrTargetCount, targetCount);
-        if (managerStatus != null) {
+        DistUserRole current = getById(userId);
+        boolean workflowInProgress = current != null
+            && MANAGER_WORKFLOW_STATUSES.contains(current.getMgrStatus());
+        boolean qualificationLost = "not_started".equals(managerStatus);
+        if (managerStatus != null && (!workflowInProgress || qualificationLost)) {
             update.and(status -> status.isNull(DistUserRole::getMgrStatus)
                 .or().ne(DistUserRole::getMgrStatus, MANAGER_STATUS_EFFECTIVE))
                 .set(DistUserRole::getMgrStatus, managerStatus);

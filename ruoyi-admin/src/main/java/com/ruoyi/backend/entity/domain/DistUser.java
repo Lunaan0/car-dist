@@ -81,6 +81,15 @@ public class DistUser extends BaseEntity {
     private String openid;
 
     /**
+     * 车主晋升为业务员后是否仍保留车主微信入口。
+     *
+     * <p>晋升只更新当前 dist_user 记录，不复制账号。数据库角色用于业务员权限，
+     * 本字段用于识别同一账号通过微信登录时仍应进入车主端。</p>
+     */
+    @JsonIgnore
+    private Boolean ownerWechatEnabled;
+
+    /**
      * true=停用，false=启用。
      */
     private Boolean status;

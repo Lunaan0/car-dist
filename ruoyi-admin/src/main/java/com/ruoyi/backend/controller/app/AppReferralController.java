@@ -9,6 +9,7 @@ import com.ruoyi.backend.service.IDeliveryRuleConfigService;
 import com.ruoyi.backend.service.IDistReferralRewardService;
 import com.ruoyi.backend.service.IncomeCompatibilityService;
 import com.ruoyi.backend.service.ReferralRelationshipService;
+import static com.ruoyi.backend.utils.AppSecurityUtils.getAppLoginUser;
 import static com.ruoyi.backend.utils.AppSecurityUtils.getRequiredDistUserId;
 import com.ruoyi.common.core.domain.AjaxResult;
 import io.swagger.v3.oas.annotations.Operation;
@@ -78,7 +79,7 @@ public class AppReferralController {
         return AjaxResult.success(managerInfo);
     }
 
-    @Operation(summary = "分页查看营销主管团队购车订单", description = "仅已完成劳务合同并绑定门店正式员工关系的营销主管可查看其全部下级团队订单摘要。")
+    @Operation(summary = "分页查看营销主管团队购车订单", description = "仅已签署门店合作协议并绑定门店正式员工关系的营销主管可查看其全部下级团队订单摘要。")
     @GetMapping("/manager/orders")
     public AjaxResult getManagerTeamOrders(
             @RequestParam(defaultValue = "1") Integer pageNum,
@@ -91,7 +92,9 @@ public class AppReferralController {
     @Operation(summary = "查询推荐关系", description = "查询当前车主或业务员的直接推荐和延伸推荐关系；业务员可查询关系范围内指定车主的直接下级及其推广收益，用于页面内展开展示，不展示组织层级或六级分佣数据。")
     @GetMapping("/relationships")
     public AjaxResult getRelationships(@RequestParam(required = false) Long focusUserId) {
+        var loginUser = getAppLoginUser();
         return AjaxResult.success(referralRelationshipService.getRelationship(
-            getRequiredDistUserId(), focusUserId));
+            getRequiredDistUserId(), focusUserId,
+            loginUser == null ? null : loginUser.getAppRole()));
     }
 }

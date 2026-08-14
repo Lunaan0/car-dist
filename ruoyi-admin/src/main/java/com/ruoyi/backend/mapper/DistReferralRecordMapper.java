@@ -30,7 +30,7 @@ public interface DistReferralRecordMapper extends BaseMapper<DistReferralRecord>
           AND promoter.role_type IN ('owner', 'salesman')
         INNER JOIN dist_user referred_owner
           ON referred_owner.id = COALESCE(o.customer_user_id, o.user_id)
-          AND referred_owner.role_type = 'owner'
+          AND (referred_owner.role_type = 'owner' OR referred_owner.owner_wechat_enabled = 1)
         WHERE r.referrer_id = #{promoterUserId}
           AND r.referral_type = 'car'
           AND COALESCE(o.customer_user_id, o.user_id) <> #{promoterUserId}

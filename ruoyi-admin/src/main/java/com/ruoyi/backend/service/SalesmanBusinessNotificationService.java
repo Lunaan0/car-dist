@@ -2,6 +2,7 @@ package com.ruoyi.backend.service;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.ruoyi.backend.entity.domain.CarOrder;
+import com.ruoyi.backend.entity.domain.CarInsurancePolicy;
 import com.ruoyi.backend.entity.domain.DistAfterSaleCase;
 import com.ruoyi.backend.entity.domain.DistEquityGrant;
 import com.ruoyi.backend.entity.domain.DistFinanceSettlement;
@@ -13,6 +14,7 @@ import com.ruoyi.backend.entity.dto.DistMessageNotifyDispatchDTO;
 import com.ruoyi.backend.enums.DistUserRoleType;
 import com.ruoyi.backend.mapper.DistMessageNotifyLogMapper;
 import com.ruoyi.backend.service.IDistUserService;
+import com.ruoyi.common.exception.ServiceException;
 import com.ruoyi.common.utils.StringUtils;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -37,9 +39,13 @@ import java.util.Map;
 @RequiredArgsConstructor
 public class SalesmanBusinessNotificationService {
 
+    public static final String EVENT_COMMISSION_SETTLEMENT_CONFIRMED = "COMMISSION_SETTLEMENT_CONFIRMED";
+    public static final String EVENT_COMMISSION_SETTLEMENT_PAID = "COMMISSION_SETTLEMENT_PAID";
+
     private static final String SCENE_ORDER = "order";
     private static final String SCENE_LEAD = "lead";
     private static final String SCENE_AFTER_SALE = "after_sale";
+    private static final String SCENE_INSURANCE_RENEWAL = "insurance_renewal";
     private static final String SCENE_COMMISSION = "commission";
     private static final String SCENE_PERFORMANCE = "performance";
     private static final String SCENE_SYSTEM_ANNOUNCEMENT = "system_announcement";
@@ -109,20 +115,88 @@ public class SalesmanBusinessNotificationService {
         ));
     }
 
+    /**
+     * 向已通过资格校验的单个店长发送续保提醒。
+     *
+     * <p>续保扫描服务在 Outbox 消费时完成保单有效性、已交付订单、门店归属、用户开关和时间窗口校验；
+     * 此处只负责按稳定业务键派发，避免重新查询全部门店人员而导致配置变更时误发。</p>
+     */
+    public void notifyInsuranceRenewalDue(CarOrder order, CarInsurancePolicy policy,
+                                          DistUser manager, int daysUntilExpiry, int daysBefore) {
+        if (order == null || policy == null || manager == null || manager.getId() == null
+            || manager.getStoreId() == null || order.getStoreId() == null
+            || !order.getStoreId().equals(manager.getStoreId()) || policy.getExpiryDate() == null) {
+            return;
+        }
+        DistUser customer = order.getCustomerUserId() == null ? null : distUserService.getById(order.getCustomerUserId());
+        String outId = "insurance-renewal:" + policy.getId() + ":" + manager.getId() + ":"
+            + policy.getExpiryDate() + ":" + daysBefore;
+        // 续保由 Outbox 消费。这里不能沿用普通业务通知的“记录后吞异常”语义，
+        // 否则配置读取、日志/站内通知落库等暂时性故障会让 Outbox 仍被标记为已发布，
+        // 后续不再重试，形成一条永久丢失的续保提醒。
+        dispatchStoreManager(SCENE_INSURANCE_RENEWAL, manager, outId, Map.of(
+            "orderNo", text(order.getOrderNo()),
+            "customerName", customerName(customer),
+            "expireDate", policy.getExpiryDate().toString(),
+            "daysUntilExpiry", String.valueOf(daysUntilExpiry)
+        ), true);
+    }
+
     public void notifyCommissionPaid(DistFinanceSettlement settlement) {
+        notifyCommissionSettlementChanged(settlement, "paid", "已完成付款", false);
+    }
+
+    /**
+     * 结算单完成财务确认后，先向受益业务员同步“待付款”状态。
+     *
+     * <p>确认仅表示账务审核通过，不代表佣金已经到账；因此必须与付款完成通知使用不同的业务事件键和展示文案。
+     * 这样既能让业务员及时获知审核结果，也不会在财务尚未付款时产生“已到账”的误导。</p>
+     */
+    public void notifyCommissionConfirmed(DistFinanceSettlement settlement) {
+        notifyCommissionSettlementChanged(settlement, "confirmed", "已确认，待付款", false);
+    }
+
+    /**
+     * Outbox 消费入口。消费时使用事件快照而不是重新读取结算单，避免确认事件在付款事件之后消费时被错误显示为“已付款”。
+     */
+    public void notifyCommissionSettlementEvent(String eventType, Long settlementId, Long beneficiaryUserId,
+                                                 String settlementNo, Long amountCents) {
+        DistFinanceSettlement settlement = new DistFinanceSettlement();
+        settlement.setId(settlementId);
+        settlement.setBeneficiaryUserId(beneficiaryUserId);
+        settlement.setSettlementNo(settlementNo);
+        settlement.setTotalAmountCents(amountCents);
+        if (EVENT_COMMISSION_SETTLEMENT_CONFIRMED.equals(eventType)) {
+            notifyCommissionSettlementChanged(settlement, "confirmed", "已确认，待付款", true);
+        } else if (EVENT_COMMISSION_SETTLEMENT_PAID.equals(eventType)) {
+            notifyCommissionSettlementChanged(settlement, "paid", "已完成付款", true);
+        } else {
+            throw new ServiceException("未知的佣金结算通知事件: " + eventType);
+        }
+    }
+
+    /**
+     * 佣金结算的状态通知统一从这里派发。结算确认与付款登记属于同一张结算单的两个独立业务事实，
+     * 事件键必须包含状态，以便各自可达一次，同时能够抵御同一操作的重复提交或事务重试。
+     */
+    private void notifyCommissionSettlementChanged(DistFinanceSettlement settlement, String eventType,
+                                                    String settlementStatus, boolean propagateFailure) {
         if (settlement == null) {
             return;
         }
         dispatchAfterCommit(SCENE_COMMISSION, settlement.getBeneficiaryUserId(),
-            "commission-settlement:" + settlement.getId() + ":" + settlement.getBeneficiaryUserId(), Map.of(
+            "commission-settlement-" + eventType + ":" + settlement.getId() + ":" + settlement.getBeneficiaryUserId(), Map.of(
                 "settlementNo", text(settlement.getSettlementNo()),
-                "amount", amountYuan(settlement.getTotalAmountCents())
-        ));
+                "amount", amountYuan(settlement.getTotalAmountCents()),
+                "settlementStatus", settlementStatus
+        ), propagateFailure);
         DistUser beneficiary = settlement.getBeneficiaryUserId() == null
             ? null : distUserService.getById(settlement.getBeneficiaryUserId());
         notifyStoreManagers(SCENE_COMMISSION, beneficiary == null ? null : beneficiary.getStoreId(),
-            "commission-settlement:" + settlement.getId() + ":" + settlement.getBeneficiaryUserId(), Map.of(
-                "settlementNo", text(settlement.getSettlementNo()), "amount", amountYuan(settlement.getTotalAmountCents())
+            "commission-settlement-" + eventType + ":" + settlement.getId() + ":" + settlement.getBeneficiaryUserId(), Map.of(
+                "settlementNo", text(settlement.getSettlementNo()),
+                "amount", amountYuan(settlement.getTotalAmountCents()),
+                "settlementStatus", settlementStatus
             ));
     }
 
@@ -195,8 +269,13 @@ public class SalesmanBusinessNotificationService {
      * 非事务调用（定时任务、公告发布入口）直接执行，保持调用行为可预期。
      */
     private void dispatchAfterCommit(String sceneCode, Long receiverUserId, String outId,
-                                     Map<String, String> templateParams) {
-        Runnable action = () -> dispatch(sceneCode, receiverUserId, outId, templateParams);
+                                      Map<String, String> templateParams) {
+        dispatchAfterCommit(sceneCode, receiverUserId, outId, templateParams, false);
+    }
+
+    private void dispatchAfterCommit(String sceneCode, Long receiverUserId, String outId,
+                                     Map<String, String> templateParams, boolean propagateFailure) {
+        Runnable action = () -> dispatch(sceneCode, receiverUserId, outId, templateParams, propagateFailure);
         if (!TransactionSynchronizationManager.isSynchronizationActive()
             || !TransactionSynchronizationManager.isActualTransactionActive()) {
             action.run();
@@ -210,14 +289,14 @@ public class SalesmanBusinessNotificationService {
         });
     }
 
-    private void dispatch(String sceneCode, Long receiverUserId, String outId, Map<String, String> templateParams) {
+    private void dispatch(String sceneCode, Long receiverUserId, String outId, Map<String, String> templateParams,
+                          boolean propagateFailure) {
         try {
             DistUser salesman = salesmanStoreAccessService.findActiveSalesmanStore(receiverUserId);
             if (salesman == null || salesman.getRoleType() != DistUserRoleType.SALESMAN) {
                 return;
             }
-            if (!reminderSettingService.isSalesmanNotificationEnabled(salesman.getId(), sceneCode)
-                || isAlreadyDispatched(sceneCode, salesman.getId(), outId)) {
+            if (!reminderSettingService.isSalesmanNotificationEnabled(salesman.getId(), sceneCode)) {
                 return;
             }
             DistMessageNotifyDispatchDTO dto = new DistMessageNotifyDispatchDTO();
@@ -232,6 +311,10 @@ public class SalesmanBusinessNotificationService {
             // 通知失败不能破坏主业务；错误日志保留场景、收件人与业务幂等键供后续补发排查。
             log.error("业务员个人通知派发失败，sceneCode={}, receiverUserId={}, outId={}",
                 sceneCode, receiverUserId, outId, exception);
+            if (propagateFailure) {
+                throw new ServiceException("业务员通知派发失败，请稍后重试")
+                    .setDetailMessage(exception.getMessage());
+            }
         }
     }
 
@@ -279,6 +362,18 @@ public class SalesmanBusinessNotificationService {
 
     private void dispatchStoreManager(String sceneCode, DistUser manager, String outId,
                                        Map<String, String> templateParams) {
+        dispatchStoreManager(sceneCode, manager, outId, templateParams, false);
+    }
+
+    /**
+     * 向单个店长派发通知。
+     *
+     * <p>普通业务通知不能反向影响主流程，因此保持仅记录异常；由 Outbox 驱动的续保通知
+     * 则必须传播异常，交由 Outbox 的租约和退避策略重试。资格不满足、用户已关闭提醒、
+     * 或已存在相同业务键的通知均是确定性跳过，不应触发重试。</p>
+     */
+    private void dispatchStoreManager(String sceneCode, DistUser manager, String outId,
+                                      Map<String, String> templateParams, boolean propagateFailure) {
         if (manager.getStoreId() == null || !isActiveStoreManager(manager)) {
             return;
         }
@@ -297,6 +392,10 @@ public class SalesmanBusinessNotificationService {
         } catch (Exception exception) {
             log.error("门店通知派发失败，sceneCode={}, receiverUserId={}, outId={}",
                 sceneCode, manager.getId(), outId, exception);
+            if (propagateFailure) {
+                throw new ServiceException("门店续保通知派发失败，请稍后重试")
+                    .setDetailMessage(exception.getMessage());
+            }
         }
     }
 
