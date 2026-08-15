@@ -26,7 +26,12 @@ public interface StoreNotificationMapper {
                                                      @Param("readStatus") String readStatus,
                                                      @Param("sceneCode") String sceneCode,
                                                      @Param("offset") long offset,
-                                                     @Param("pageSize") int pageSize);
+                                                      @Param("pageSize") int pageSize);
+
+    StoreNotificationVO selectNotificationDetail(@Param("userId") Long userId,
+                                                  @Param("notificationId") Long notificationId,
+                                                  @Param("category") String category,
+                                                  @Param("sceneCode") String sceneCode);
 
     long countUnread(@Param("userId") Long userId,
                      @Param("category") String category,

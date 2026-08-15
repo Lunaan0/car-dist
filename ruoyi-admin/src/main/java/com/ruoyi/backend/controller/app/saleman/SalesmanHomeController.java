@@ -131,7 +131,20 @@ public class SalesmanHomeController {
                                         @RequestParam(required = false) String readStatus,
                                         @RequestParam(required = false) String sceneCode) {
         return AjaxResult.success(salesmanNotificationService.listNotifications(
-            getRequiredDistUserId(), pageNum, pageSize, readStatus, sceneCode));
+             getRequiredDistUserId(), pageNum, pageSize, readStatus, sceneCode));
+    }
+
+    @Operation(summary = "查询业务员通知详情", description = "返回当前业务员本人可见的通知详情，并将该条消息标记为已读；不会变更关联业务的处理状态。")
+    @GetMapping("/notifications/{id}")
+    public AjaxResult getNotification(@PathVariable Long id) {
+        return AjaxResult.success(salesmanNotificationService.getNotification(getRequiredDistUserId(), id));
+    }
+
+    @Operation(summary = "查询业务员未读通知数", description = "只统计当前业务员本人在当前启用消息场景下可见的未读站内通知。")
+    @GetMapping("/notifications/unread-count")
+    public AjaxResult notificationUnreadCount() {
+        return AjaxResult.success(java.util.Map.of("unreadCount",
+            salesmanNotificationService.countUnread(getRequiredDistUserId())));
     }
 
     @Operation(summary = "标记业务员通知已读", description = "仅将属于当前业务员的指定通知标记为已读。")

@@ -1561,6 +1561,11 @@ public class DistContractSignRecordServiceImpl extends ServiceImpl<DistContractS
             if (!carOrderService.updateById(order)) {
                 throw new ServiceException("回写购车合同生效状态失败");
             }
+            outboxService.append("car_order", orderId,
+                com.ruoyi.backend.service.SalesmanBusinessNotificationService.EVENT_ORDER_CONTRACT_SIGNED_NOTIFICATION,
+                com.ruoyi.backend.service.SalesmanBusinessNotificationService.EVENT_ORDER_CONTRACT_SIGNED_NOTIFICATION
+                    + ":" + orderId + ":" + record.getSignedAt(),
+                java.util.Map.of("orderId", orderId, "eventVersion", record.getSignedAt().toString()));
         }
     }
 

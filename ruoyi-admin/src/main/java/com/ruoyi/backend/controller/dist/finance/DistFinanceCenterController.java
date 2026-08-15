@@ -109,11 +109,23 @@ public class DistFinanceCenterController {
         return Result.success(financeCenterService.createWithdrawal(dto));
     }
 
+    /**
+     * 审核人与付款人分别使用不同权限入口。Controller 层先完成权限隔离，
+     * Service 层再限制可接受的动作，避免后续内部调用绕过 HTTP 权限边界。
+     */
     @Log(title = "财务提现审核", businessType = BusinessType.UPDATE)
     @PreAuthorize("@ss.hasPermi('dist:finance:withdrawal:audit')")
     @PostMapping("/withdrawal/{id}/audit")
     public Result<Void> auditWithdrawal(@PathVariable Long id, @Valid @RequestBody FinanceAuditDTO dto) {
         financeCenterService.auditWithdrawal(id, dto);
+        return Result.success();
+    }
+
+    @Log(title = "财务提现付款", businessType = BusinessType.UPDATE)
+    @PreAuthorize("@ss.hasPermi('dist:finance:withdrawal:pay')")
+    @PostMapping("/withdrawal/{id}/pay")
+    public Result<Void> payWithdrawal(@PathVariable Long id, @Valid @RequestBody FinanceAuditDTO dto) {
+        financeCenterService.payWithdrawal(id, dto);
         return Result.success();
     }
 }

@@ -123,13 +123,17 @@ public class AppMallService {
             return lockedOrder;
         }
         DistUser buyer = distUserService.getById(userId);
+        // 配件商城只要求车主存在未取消的购车订单；历史订单没有业务员时不能阻断用户购买配件。
+        attributionSnapshotService.requireOwnerCarOrder(userId);
         OwnerSalesmanAttributionService.ResolvedAttribution attribution =
-            attributionSnapshotService.requireOwnerSalesmanAttribution(userId);
+            attributionSnapshotService.findOwnerSalesmanAttribution(userId);
         Long storeId = resolveCheckoutStoreId(buyer, selectedStoreId);
         DistStore store = distStoreService.getById(storeId);
         String normalizedInstallationMethod = resolveInstallationMethod(installationMethod);
         String resolvedAddress = resolveInstallationAddress(normalizedInstallationMethod, serviceAddress, store);
-        Long salesmanId = attribution.salesmanUserId();
+        // 业务员归属是可选的订单补充信息。能解析则冻结负责人，解析不到时保持为空，
+        // 由收益快照的空归属兼容逻辑处理，不能影响配件订单主流程。
+        Long salesmanId = attribution == null ? null : attribution.salesmanUserId();
         List<CartItemVo> selectedItems = cartService.list(userId).stream()
                 .filter(item -> Boolean.TRUE.equals(item.getSelected()))
                 .collect(Collectors.toList());

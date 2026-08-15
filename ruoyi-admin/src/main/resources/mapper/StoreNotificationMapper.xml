@@ -12,11 +12,24 @@
         <if test="category == 'finance'">
             AND log.scene_code IN ('commission', 'finance', 'settlement', 'withdrawal')
         </if>
+        <if test="category == 'customer'">
+            AND log.scene_code = 'lead'
+        </if>
+        <if test="category == 'order'">
+            AND log.scene_code = 'order'
+        </if>
+        <if test="category == 'work_order'">
+            AND log.scene_code = 'after_sale'
+        </if>
+        <if test="category == 'operation'">
+            AND log.scene_code IN ('performance', 'insurance_renewal')
+        </if>
         <if test="category == 'equity'">
             AND log.scene_code IN ('benefit', 'equity')
         </if>
+        <!-- 兼容旧版门店 App 的“业务”聚合分类。 -->
         <if test="category == 'work'">
-            AND log.scene_code IN ('order', 'after_sale', 'lead', 'performance')
+            AND log.scene_code IN ('order', 'after_sale', 'lead', 'performance', 'insurance_renewal')
         </if>
         <if test="sceneCode != null and sceneCode != ''">
             AND log.scene_code = #{sceneCode}
@@ -62,7 +75,7 @@
     </select>
 
     <select id="selectNotificationPage" resultType="com.ruoyi.backend.entity.vo.StoreNotificationVO">
-        SELECT log.id, log.scene_code, log.scene_name, log.app_push_title, log.app_push_content,
+        SELECT log.id, log.scene_code, log.scene_name, log.app_push_title, log.app_push_content, log.out_id,
                log.app_push_success, log.dispatch_status, log.create_time,
                CASE WHEN read_state.notify_log_id IS NULL THEN 0 ELSE 1 END AS `read`
         FROM dist_message_notify_log log
@@ -71,6 +84,18 @@
         <include refid="visibleNotificationWhere"/>
         ORDER BY log.create_time DESC, log.id DESC
         LIMIT #{offset}, #{pageSize}
+    </select>
+
+    <select id="selectNotificationDetail" resultType="com.ruoyi.backend.entity.vo.StoreNotificationVO">
+        SELECT log.id, log.scene_code, log.scene_name, log.app_push_title, log.app_push_content, log.out_id,
+               log.app_push_success, log.dispatch_status, log.create_time,
+               CASE WHEN read_state.notify_log_id IS NULL THEN 0 ELSE 1 END AS `read`
+        FROM dist_message_notify_log log
+        LEFT JOIN dist_app_notification_read read_state
+          ON read_state.notify_log_id = log.id AND read_state.user_id = #{userId}
+        <include refid="visibleNotificationWhere"/>
+          AND log.id = #{notificationId}
+        LIMIT 1
     </select>
 
     <select id="countUnread" resultType="long">
@@ -89,9 +114,12 @@
     <select id="selectCategoryStatistics" resultType="java.util.HashMap">
         SELECT CASE
                    WHEN log.scene_code = 'system_announcement' THEN 'system'
+                   WHEN log.scene_code = 'lead' THEN 'customer'
+                   WHEN log.scene_code = 'order' THEN 'order'
+                   WHEN log.scene_code = 'after_sale' THEN 'work_order'
                    WHEN log.scene_code IN ('commission', 'finance', 'settlement', 'withdrawal') THEN 'finance'
+                   WHEN log.scene_code IN ('performance', 'insurance_renewal') THEN 'operation'
                    WHEN log.scene_code IN ('benefit', 'equity') THEN 'equity'
-                   WHEN log.scene_code IN ('order', 'after_sale', 'lead', 'performance') THEN 'work'
                    ELSE NULL
                END AS category,
                COUNT(*) AS total,

@@ -80,6 +80,7 @@ import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.util.Collection;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.LinkedHashMap;
 import java.util.function.Function;
@@ -618,24 +619,50 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
         }
         // 提现单与全部关联台账均已写入当前事务后才登记后台待办；通知服务会在事务提交后再落库，
         // 因此后续任一台账冻结失败时不会向财务部门留下无法处理的“幽灵”提现申请。
-        distMessageNotifyService.publishBackendSceneNotification("withdrawal", "withdrawal:" + withdrawal.getId(), Map.of(
+        appendWithdrawalBackendPublishEvent(withdrawal, "withdrawal:audit:" + withdrawal.getId(), Map.of(
             "withdrawalNo", withdrawal.getWithdrawalNo(),
             "applicantName", StringUtils.defaultString(withdrawal.getApplicantName(), "-"),
             "amount", BigDecimal.valueOf(withdrawal.getApplyAmountCents()).movePointLeft(2)
                 .setScale(2, RoundingMode.HALF_UP).toPlainString()
         ));
+        // 后台待办与申请人个人通知分开留痕：前者督促财务处理，后者只确认申请已成功提交。
+        appendWithdrawalPersonalNotificationEvent(withdrawal,
+            "withdrawal", withdrawal.getApplicantUserId(),
+            "withdrawal-submitted:" + withdrawal.getId(),
+            "提现申请已提交",
+            "您的提现申请 " + withdrawal.getWithdrawalNo() + " 已提交，金额 "
+                + BigDecimal.valueOf(withdrawal.getApplyAmountCents()).movePointLeft(2)
+                    .setScale(2, RoundingMode.HALF_UP).toPlainString()
+                + " 元，请等待财务审核。"
+        );
         return withdrawal.getId();
     }
 
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void auditWithdrawal(Long id, FinanceAuditDTO dto) {
+        requireWithdrawalAction(dto, "approve", "reject");
+        transitionWithdrawal(id, dto);
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void payWithdrawal(Long id, FinanceAuditDTO dto) {
+        requireWithdrawalAction(dto, "pay", "cancel");
+        transitionWithdrawal(id, dto);
+    }
+
+    /**
+     * 提现状态迁移由审核和付款两个入口共用，但动作白名单由各自的公开方法先行校验。
+     * 这里仍保留状态 CAS，防止审核或付款请求并发到达时覆盖已落库的结论。
+     */
+    private void transitionWithdrawal(Long id, FinanceAuditDTO dto) {
         DistFinanceWithdrawal withdrawal = withdrawalMapper.selectById(id);
         if (withdrawal == null) {
             throw new ServiceException("提现申请不存在");
         }
         String operator = SecurityUtils.getUsername();
-        String action = dto.getAction().trim().toLowerCase();
+        String action = normalizeWithdrawalAction(dto);
         String expectedStatus = withdrawal.getAuditStatus();
         String targetStatus;
         if ("approve".equals(action) && "pending".equals(withdrawal.getAuditStatus())) {
@@ -657,6 +684,13 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
         }
         if ("pay".equals(action)) {
             requirePaymentVoucher(dto);
+        }
+        if (("pay".equals(action) || "cancel".equals(action))
+            && StringUtils.isNotEmpty(withdrawal.getAuditBy())
+            && withdrawal.getAuditBy().equals(operator)) {
+            // 审核和付款必须由不同经办人完成；历史数据没有审核人时保留付款能力，
+            // 避免上线后把已通过的存量提现单永久卡在付款环节。
+            throw new ServiceException("提现审核人与付款人不能为同一人");
         }
 
         LambdaUpdateWrapper<DistFinanceWithdrawal> update = new LambdaUpdateWrapper<DistFinanceWithdrawal>()
@@ -687,6 +721,98 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
             updateWithdrawalLedgers(id, STATUS_WITHDRAWN);
         }
         publishWithdrawalResultNotification(withdrawal, targetStatus, auditRemark, dto);
+        syncWithdrawalBusinessNotification(withdrawal, targetStatus, auditRemark);
+    }
+
+    /**
+     * 审核入口和付款入口分别限定可处理动作，即使 Service 被其他模块直接调用，
+     * 也不能把审核权限等价为付款权限。
+     */
+    private void requireWithdrawalAction(FinanceAuditDTO dto, String... supportedActions) {
+        String action = normalizeWithdrawalAction(dto);
+        for (String supportedAction : supportedActions) {
+            if (supportedAction.equals(action)) {
+                return;
+            }
+        }
+        throw new ServiceException("当前入口不支持该提现操作");
+    }
+
+    private String normalizeWithdrawalAction(FinanceAuditDTO dto) {
+        if (dto == null || StringUtils.isEmpty(trimToNull(dto.getAction()))) {
+            throw new ServiceException("提现操作不能为空");
+        }
+        return dto.getAction().trim().toLowerCase(Locale.ROOT);
+    }
+
+    private void syncWithdrawalBusinessNotification(DistFinanceWithdrawal withdrawal, String targetStatus, String remark) {
+        if ("approved".equals(targetStatus)) {
+            // 审核通过只完成审核阶段。付款待办必须作为新的业务事件投递给付款岗，不能沿用审核岗的收件记录。
+            appendWithdrawalBackendProcessEvent(withdrawal,
+                "withdrawal:audit:" + withdrawal.getId(), "completed", "审核通过，已转付款处理");
+            // 旧版本使用 withdrawal:{id} 作为单一待办键；新旧事件并存期间同时关闭旧记录，
+            // 防止已审核的存量提现在后台持续被统计为待处理。
+            appendWithdrawalBackendProcessEvent(withdrawal,
+                "withdrawal:" + withdrawal.getId(), "completed", "审核通过，已转付款处理");
+            appendWithdrawalBackendPublishEvent(withdrawal, "withdrawal:payment:" + withdrawal.getId(), Map.of(
+                    "withdrawalNo", StringUtils.defaultString(withdrawal.getWithdrawalNo(), "-"),
+                    "applicantName", StringUtils.defaultString(withdrawal.getApplicantName(), "-"),
+                    "amount", BigDecimal.valueOf(withdrawal.getApplyAmountCents() == null ? 0L : withdrawal.getApplyAmountCents())
+                        .movePointLeft(2).setScale(2, RoundingMode.HALF_UP).toPlainString()
+                ));
+            return;
+        }
+        String processStatus;
+        String processRemark;
+        if ("approved".equals(targetStatus)) {
+            processStatus = "processing";
+            processRemark = "审核通过，待付款";
+        } else if ("paid".equals(targetStatus)) {
+            processStatus = "completed";
+            processRemark = "付款已完成";
+        } else {
+            processStatus = "closed";
+            processRemark = "rejected".equals(targetStatus) ? "审核已驳回" : "付款已取消";
+        }
+        if (StringUtils.isNotEmpty(remark)) {
+            processRemark = processRemark + "：" + remark;
+        }
+        String taskPhase = "rejected".equals(targetStatus) ? "audit" : "payment";
+        appendWithdrawalBackendProcessEvent(withdrawal, "withdrawal:" + taskPhase + ":" + withdrawal.getId(),
+            processStatus, processRemark);
+        // 兼容阶段拆分上线前的单一提现待办键；对不存在的旧事件是幂等空操作。
+        appendWithdrawalBackendProcessEvent(withdrawal, "withdrawal:" + withdrawal.getId(),
+            processStatus, processRemark);
+    }
+
+    private void appendWithdrawalBackendPublishEvent(DistFinanceWithdrawal withdrawal, String outId,
+                                                     Map<String, String> templateParams) {
+        businessOutboxService.append("finance_withdrawal", withdrawal.getId(),
+            DistMessageNotifyService.EVENT_BACKEND_SCENE_PUBLISH,
+            "withdrawal-backend-publish:" + outId,
+            Map.of("sceneCode", "withdrawal", "outId", outId, "templateParams", templateParams));
+    }
+
+    private void appendWithdrawalBackendProcessEvent(DistFinanceWithdrawal withdrawal, String outId,
+                                                     String processStatus, String remark) {
+        businessOutboxService.append("finance_withdrawal", withdrawal.getId(),
+            DistMessageNotifyService.EVENT_BACKEND_SCENE_PROCESS,
+            "withdrawal-backend-process:" + outId + ":" + processStatus,
+            Map.of("sceneCode", "withdrawal", "outId", outId,
+                "processStatus", processStatus, "remark", remark == null ? "" : remark));
+    }
+
+    private void appendWithdrawalPersonalNotificationEvent(DistFinanceWithdrawal withdrawal, String sceneCode,
+                                                            Long receiverUserId, String outId, String title,
+                                                            String content) {
+        // Personal inbox delivery is a separate side effect and must not block the finance backend
+        // workflow when an App channel is unavailable or reaches dead-letter.
+        businessOutboxService.append("finance_withdrawal_personal", withdrawal.getId(),
+            DistMessageNotifyService.EVENT_PERSONAL_SCENE_PUBLISH,
+            "withdrawal-personal:" + outId,
+            Map.of("sceneCode", sceneCode, "receiverUserId", receiverUserId,
+                "outId", outId, "title", title == null ? "" : title,
+                "content", content == null ? "" : content));
     }
 
     /**
@@ -725,7 +851,7 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
         } else {
             return;
         }
-        distMessageNotifyService.publishPersonalInAppNotification(
+        appendWithdrawalPersonalNotificationEvent(withdrawal,
             "withdrawal", withdrawal.getApplicantUserId(),
             "withdrawal-result:" + withdrawal.getId() + ":" + targetStatus, title, content);
     }

@@ -55,6 +55,7 @@ import com.ruoyi.backend.service.DistributorEligibilityService;
 import com.ruoyi.backend.service.StoreEmploymentService;
 import com.ruoyi.backend.service.OrderPrepaidCommissionService;
 import com.ruoyi.backend.service.OwnerSalesmanAttributionService;
+import com.ruoyi.backend.service.DistMessageNotifyService;
 import com.ruoyi.backend.service.SalesmanBusinessNotificationService;
 import com.ruoyi.common.exception.ServiceException;
 import com.ruoyi.common.utils.PageUtils;
@@ -108,6 +109,7 @@ public class OrderServiceImpl implements IOrderService
     private final StoreEmploymentService storeEmploymentService;
     private final OrderPrepaidCommissionService orderPrepaidCommissionService;
     private final SalesmanBusinessNotificationService salesmanBusinessNotificationService;
+    private final DistMessageNotifyService distMessageNotifyService;
 
 
     @Override
@@ -230,6 +232,8 @@ public class OrderServiceImpl implements IOrderService
             java.util.Map.of("orderId", order.getId(), "orderNo", order.getOrderNo(),
                 "buyerUserId", customerUserId, "purchaseMode", paymentType)
         );
+        appendOrderNotificationEvent(SalesmanBusinessNotificationService.EVENT_ORDER_CREATED_NOTIFICATION,
+            order.getId(), "created", null);
 //         业务员下单提成以创建订单时的代理链为准，避免后续调岗或上级关系调整改变受益人。
 //        orderPrepaidCommissionService.creditSalesmanPrepaidCommission(order, chain);
 
@@ -565,6 +569,12 @@ public class OrderServiceImpl implements IOrderService
             "car_order", order.getId(), "VEHICLE_ALLOCATED", "VEHICLE_ALLOCATED:" + order.getId(),
             java.util.Map.of("orderId", order.getId(), "orderNo", order.getOrderNo(),
                 "vehicleId", vehicleId));
+        appendOrderNotificationEvent(SalesmanBusinessNotificationService.EVENT_ORDER_VEHICLE_ALLOCATED_NOTIFICATION,
+            order.getId(), String.valueOf(vehicleId), null);
+        if (order.getFinalPaymentPaidTime() != null) {
+            appendOrderNotificationEvent(SalesmanBusinessNotificationService.EVENT_ORDER_READY_FOR_DELIVERY_NOTIFICATION,
+                order.getId(), String.valueOf(vehicleId), null);
+        }
     }
 
     @Override
@@ -688,6 +698,8 @@ public class OrderServiceImpl implements IOrderService
         outboxService.append("car_order", order.getId(), "CAR_ORDER_CANCELLED",
             "CAR_ORDER_CANCELLED:" + order.getId(),
             java.util.Map.of("orderId", order.getId(), "reason", normalizedReason));
+        appendOrderNotificationEvent(SalesmanBusinessNotificationService.EVENT_ORDER_CANCELLED_NOTIFICATION,
+            order.getId(), "cancelled", normalizedReason);
     }
 
     /** 订单取消后仅释放仍由该订单锁定的实车，避免误改后续订单已重新锁定的库存。 */
@@ -794,7 +806,8 @@ public class OrderServiceImpl implements IOrderService
         if (rows != 1) {
             throw new ServiceException("订单状态已变化，不能确认收款，请刷新后重试");
         }
-        salesmanBusinessNotificationService.notifyOrderPaid(order, distUserService.getById(order.getCustomerUserId()));
+        appendOrderNotificationEvent(SalesmanBusinessNotificationService.EVENT_ORDER_PAID_NOTIFICATION,
+            order.getId(), paidTime.toString(), null);
     }
 
     @Override
@@ -822,7 +835,8 @@ public class OrderServiceImpl implements IOrderService
         if (rows != 1) {
             throw new ServiceException("订单状态已变化，不能确认渠道收款");
         }
-        salesmanBusinessNotificationService.notifyOrderPaid(order, distUserService.getById(order.getCustomerUserId()));
+        appendOrderNotificationEvent(SalesmanBusinessNotificationService.EVENT_ORDER_PAID_NOTIFICATION,
+            order.getId(), paidTime.toString(), null);
     }
 
     @Override
@@ -840,6 +854,33 @@ public class OrderServiceImpl implements IOrderService
         if (rows != 1) {
             throw new ServiceException("订单状态已变化，不能撤销渠道收款");
         }
+        // Payment notifications are versioned by paid time. Preserve exact-key cleanup for legacy records and close
+        // every versioned paid task after the channel has rolled the payment state back.
+        appendOrderBackendProcessExact(orderId, "order-paid:" + orderId,
+            "closed", "订单收款已退款回退");
+        appendOrderBackendProcessPrefix(orderId, "order-paid:" + orderId + ":",
+            "closed", "订单收款已退款回退");
+    }
+
+    private void appendOrderBackendProcessExact(Long orderId, String outId, String processStatus, String remark) {
+        java.util.Map<String, Object> payload = new java.util.LinkedHashMap<>();
+        payload.put("sceneCode", "order");
+        payload.put("outId", outId);
+        payload.put("processStatus", processStatus);
+        payload.put("remark", remark == null ? "" : remark);
+        outboxService.append("car_order", orderId, DistMessageNotifyService.EVENT_BACKEND_SCENE_PROCESS,
+            "order-backend-process:exact:" + outId + ":" + processStatus, payload);
+    }
+
+    private void appendOrderBackendProcessPrefix(Long orderId, String outIdPrefix, String processStatus,
+                                                 String remark) {
+        java.util.Map<String, Object> payload = new java.util.LinkedHashMap<>();
+        payload.put("sceneCode", "order");
+        payload.put("outIdPrefix", outIdPrefix);
+        payload.put("processStatus", processStatus);
+        payload.put("remark", remark == null ? "" : remark);
+        outboxService.append("car_order", orderId, DistMessageNotifyService.EVENT_BACKEND_SCENE_PROCESS,
+            "order-backend-process:prefix:" + outIdPrefix + ":" + processStatus, payload);
     }
 
     @Override
@@ -872,6 +913,8 @@ public class OrderServiceImpl implements IOrderService
         outboxService.append("car_order", orderId, "CAR_ORDER_CANCELLED",
             "CAR_ORDER_CANCELLED:" + orderId,
             java.util.Map.of("orderId", orderId, "reason", normalizedReason));
+        appendOrderNotificationEvent(SalesmanBusinessNotificationService.EVENT_ORDER_CANCELLED_NOTIFICATION,
+            orderId, "cancelled", normalizedReason);
     }
 
     @Override
@@ -959,13 +1002,25 @@ public class OrderServiceImpl implements IOrderService
         }
         completeDeliveryDepartmentTask(order.getId(), deliveredTime);
         orderPrepaidCommissionService.releaseSalesmanPrepaidCommission(order.getId(), SecurityUtils.getUsername());
-        salesmanBusinessNotificationService.notifyOrderDelivered(order, distUserService.getById(order.getCustomerUserId()));
+        appendOrderNotificationEvent(SalesmanBusinessNotificationService.EVENT_ORDER_DELIVERED_NOTIFICATION,
+            order.getId(), deliveredTime.toString(), null);
 
         outboxService.append(
             "car_order", order.getId(), "VEHICLE_DELIVERED", "VEHICLE_DELIVERED:" + order.getId(),
             java.util.Map.of("orderId", order.getId(), "orderNo", order.getOrderNo(),
                 "deliveredTime", deliveredTime.toString())
         );
+    }
+
+    /** Appends a durable notification event after the order state transition is committed. */
+    private void appendOrderNotificationEvent(String eventType, Long orderId, String eventVersion, String reason) {
+        java.util.Map<String, Object> payload = new java.util.LinkedHashMap<>();
+        payload.put("orderId", orderId);
+        payload.put("eventVersion", eventVersion);
+        if (StringUtils.hasText(reason)) {
+            payload.put("reason", reason);
+        }
+        outboxService.append("car_order", orderId, eventType, eventType + ":" + orderId + ":" + eventVersion, payload);
     }
 
     /**

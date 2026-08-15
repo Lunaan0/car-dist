@@ -36,6 +36,8 @@ public class OwnerSalesmanAttributionService {
 
     /** App 端据此识别“需先购车”场景；使用稳定错误码，避免前端依赖中文异常文案。 */
     public static final int CAR_ORDER_REQUIRED_ERROR_CODE = 40901;
+    /** App 端据此识别“订单已存在但服务顾问归属不可用”场景，不能误引导车主重复购车。 */
+    public static final int CAR_ORDER_SALESMAN_UNAVAILABLE_ERROR_CODE = 40902;
 
     static final String SOURCE_SALESMAN_REFERRAL = "salesman_referral";
     static final String SOURCE_INHERITED_REFERRAL = "inherited_referral";
@@ -204,22 +206,48 @@ public class OwnerSalesmanAttributionService {
     /** 配件和售后使用：没有购车业务员归属时直接阻断下单。 */
     @Transactional(rollbackFor = Exception.class)
     public ResolvedAttribution resolveRequired(Long ownerUserId) {
-        ResolvedAttribution result = resolve(ownerUserId, true);
+        // 必须先拦截缺失车主上下文；否则 MyBatis 对空值生成的 IS NULL 条件可能误读历史订单。
+        if (ownerUserId == null) {
+            throw new ServiceException("当前车主没有有效购车订单，请先选车购车",
+                CAR_ORDER_REQUIRED_ERROR_CODE);
+        }
+        // 先固定本次校验对应的最新购车订单。这样既能准确区分“未购车”和“归属无效”，
+        // 也避免同一次下单中两次查询恰好读到不同订单而产生错误提示。
+        CarOrder latestOrder = findLatestCarOrder(ownerUserId);
+        if (latestOrder == null) {
+            throw new ServiceException("当前车主没有有效购车订单，请先选车购车",
+                CAR_ORDER_REQUIRED_ERROR_CODE);
+        }
+        ResolvedAttribution result = resolve(ownerUserId, true, latestOrder);
         if (result != null) {
             return result;
         }
-        throw new ServiceException(
-            "当前车主没有可用的购车业务员归属，请确认已下单购车且订单已关联业务员",
-            CAR_ORDER_REQUIRED_ERROR_CODE);
+        // 配件、维保、救援和充电订单需要冻结业务员收益归属，不能在缺少负责人时随机挑选门店员工。
+        // 此处保留拦截，但返回独立错误码，让 App 引导用户核对已有订单而不是再次购车。
+        throw new ServiceException("当前购车订单未关联有效业务员，请联系下单门店处理",
+            CAR_ORDER_SALESMAN_UNAVAILABLE_ERROR_CODE);
+    }
+
+    /**
+     * 仅校验车主是否存在可用购车订单。
+     *
+     * <p>配件商城的准入规则只要求车主已购车；业务员归属仅用于补充订单负责人和收益快照，
+     * 不能因为历史订单未填写业务员而阻止车主购买配件。</p>
+     */
+    public void requireCarOrder(Long ownerUserId) {
+        if (ownerUserId == null || findLatestCarOrder(ownerUserId) == null) {
+            throw new ServiceException("当前车主没有有效购车订单，请先选车购车",
+                CAR_ORDER_REQUIRED_ERROR_CODE);
+        }
     }
 
     /** 仅供明确允许无归属的兼容业务使用；车主四项服务的新订单不得调用此入口绕过购车前置条件。 */
     @Transactional(rollbackFor = Exception.class)
     public ResolvedAttribution resolveOptional(Long ownerUserId) {
-        return resolve(ownerUserId, false);
+        return resolve(ownerUserId, false, null);
     }
 
-    private ResolvedAttribution resolve(Long ownerUserId, boolean requireCarOrder) {
+    private ResolvedAttribution resolve(Long ownerUserId, boolean requireCarOrder, CarOrder latestOrder) {
         if (ownerUserId == null) {
             return null;
         }
@@ -229,12 +257,8 @@ public class OwnerSalesmanAttributionService {
         }
 
         DistOwnerSalesmanAttribution existing = findByOwner(ownerUserId);
-        CarOrder latestOrder = null;
-        if (requireCarOrder) {
-            latestOrder = findLatestCarOrder(ownerUserId);
-            if (latestOrder == null) {
-                return null;
-            }
+        if (requireCarOrder && latestOrder == null) {
+            return null;
         }
         if (existing != null && Boolean.TRUE.equals(existing.getPermanent())) {
             return refreshAndResolve(existing);
@@ -252,12 +276,33 @@ public class OwnerSalesmanAttributionService {
         }
         DistUser orderSalesman = requireSalesman(latestOrder.getReferrerUserId());
         if (orderSalesman == null) {
-            // 只看最新购车订单，不能回退到旧订单的业务员，否则会违背“多笔购车取最新”的口径。
-            return null;
+            /*
+             * 兼容早期已绑定推荐人、但当时尚未物化车主业务员归属的订单。若推荐人本身是车主，
+             * order.referrer_user_id 不是业务员账号，不能直接作为分佣人；此时只允许继承推荐人
+             * 已经冻结且当前仍有效的业务员归属。不能沿推荐链、parent_id 或门店员工继续猜测，
+             * 否则会将不属于该推广关系的业务员写入订单收益快照。
+             */
+            return inheritPromoterSalesmanAttribution(ownerUserId, latestOrder.getReferrerUserId());
         }
         DistOwnerSalesmanAttribution current = saveLatestOrderAttribution(
             ownerUserId, latestOrder, orderSalesman, existing);
         return refreshAndResolve(current);
+    }
+
+    /**
+     * 为已存在购车订单补偿推荐业务员归属。
+     *
+     * <p>该方法仅由 {@link #resolve(Long, boolean, CarOrder)} 在当前车主没有永久归属、人工归属
+     * 和直接业务员推荐归属时调用。复用绑定推广关系时的规则，确保 App 下单、历史订单补偿和
+     * 新用户扫码绑定使用完全一致的“车主推荐人 -> 推荐人业务员”口径。</p>
+     */
+    private ResolvedAttribution inheritPromoterSalesmanAttribution(Long ownerUserId, Long promoterUserId) {
+        if (promoterUserId == null) {
+            return null;
+        }
+        bindFromPromoter(ownerUserId, promoterUserId);
+        DistOwnerSalesmanAttribution inherited = findByOwner(ownerUserId);
+        return inherited == null ? null : refreshAndResolve(inherited);
     }
 
     private DistOwnerSalesmanAttribution findByOwner(Long ownerUserId) {

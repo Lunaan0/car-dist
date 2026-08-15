@@ -266,6 +266,30 @@ public class AppStoreDashboardService {
             .build();
     }
 
+    /**
+     * 门店消息详情始终先从当前店长的有效门店上下文校验，再按接收人账号读取。
+     * 即使两个店长属于同一门店，也只能查看发给自己账号的那份收件箱副本。
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public StoreNotificationVO getNotification(Long managerUserId, Long notificationId) {
+        resolveStoreContext(managerUserId);
+        if (notificationId == null || storeNotificationMapper.countOwnedNotification(managerUserId, notificationId) == 0) {
+            throw new ServiceException("通知不存在或无权访问");
+        }
+        storeNotificationMapper.markRead(managerUserId, notificationId);
+        StoreNotificationVO notification = storeNotificationMapper.selectNotificationDetail(managerUserId, notificationId,
+            null, null);
+        if (notification == null) {
+            throw new ServiceException("通知不存在或当前不可见");
+        }
+        return notification;
+    }
+
+    public long countUnreadNotifications(Long managerUserId) {
+        resolveStoreContext(managerUserId);
+        return storeNotificationMapper.countUnread(managerUserId, null, null);
+    }
+
     /** 仅允许店长标记本人接收且当前仍可见的通知。 */
     @Transactional(rollbackFor = Exception.class)
     public void markNotificationRead(Long managerUserId, Long notificationId) {
@@ -759,7 +783,7 @@ public class AppStoreDashboardService {
             return null;
         }
         return switch (category) {
-            case "system", "finance", "equity", "work" -> category;
+            case "system", "customer", "order", "work_order", "finance", "operation", "equity", "work" -> category;
             default -> throw new ServiceException("不支持的通知分类：" + category);
         };
     }

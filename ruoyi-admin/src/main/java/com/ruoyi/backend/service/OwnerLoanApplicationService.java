@@ -159,20 +159,21 @@ public class OwnerLoanApplicationService {
         if (!List.of("draft", "rejected").contains(financeCase.getStatus())) {
             return get(ownerUserId, orderId);
         }
+        LocalDateTime submittedTime = LocalDateTime.now();
         if (caseMapper.update(null, new LambdaUpdateWrapper<CarFinanceCase>()
             .eq(CarFinanceCase::getId, financeCase.getId())
             .in(CarFinanceCase::getStatus, "draft", "rejected")
             .set(CarFinanceCase::getStatus, "material_review")
-            .set(CarFinanceCase::getSubmittedTime, LocalDateTime.now())
+            .set(CarFinanceCase::getSubmittedTime, submittedTime)
             .set(CarFinanceCase::getRejectionReason, null)
             .set(CarFinanceCase::getUpdateBy, "owner:" + ownerUserId)) != 1) {
             throw new ServiceException("贷款申请状态已变化，请刷新后重试");
         }
         orderDepartmentTaskService.ensurePurchaseTasks(orderId);
         outboxService.append("car_order", orderId, "LOAN_MATERIALS_SUBMITTED",
-            "LOAN_MATERIALS_SUBMITTED:" + financeCase.getId(),
+            "LOAN_MATERIALS_SUBMITTED:" + financeCase.getId() + ":" + submittedTime,
             java.util.Map.of("orderId", orderId, "financeCaseId", financeCase.getId(),
-                "ownerUserId", ownerUserId));
+                "ownerUserId", ownerUserId, "submittedTime", submittedTime.toString()));
         return get(ownerUserId, orderId);
     }
 

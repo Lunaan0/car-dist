@@ -8,12 +8,15 @@ PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
         select count(*)
         from information_schema.tables
         where table_schema = database()
-          and table_name in ('sys_notice_dept', 'sys_notice_business_event')
+          and table_name in ('sys_notice_dept', 'sys_notice_business_event', 'sys_notice_business_recipient')
     </select>
 
     <insert id="claimBusinessEvent">
-        insert ignore into sys_notice_business_event (scene_code, out_id, notice_id)
-        values (#{sceneCode}, #{outId}, null)
+        insert ignore into sys_notice_business_event
+            (scene_code, out_id, event_code, business_type, aggregate_type, aggregate_id, business_no, store_id,
+             priority, requires_action, redirect_path, event_version, notice_id)
+        values (#{sceneCode}, #{outId}, #{eventCode}, #{businessType}, #{aggregateType}, #{aggregateId}, #{businessNo},
+                #{storeId}, #{priority}, #{requiresAction}, #{redirectPath}, #{eventVersion}, null)
     </insert>
 
     <update id="bindBusinessEventNotice">

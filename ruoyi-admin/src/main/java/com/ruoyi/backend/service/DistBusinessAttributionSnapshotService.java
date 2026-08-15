@@ -64,6 +64,14 @@ public class DistBusinessAttributionSnapshotService
         return ownerSalesmanAttributionService.resolveRequired(ownerUserId);
     }
 
+    /**
+     * 配件商城下单前仅校验已购车，不把业务员归属作为准入条件。
+     * 归属缺失时仍创建配件订单，收益快照按空业务员归属保存，后续可由后台补齐历史归属。
+     */
+    public void requireOwnerCarOrder(Long ownerUserId) {
+        ownerSalesmanAttributionService.requireCarOrder(ownerUserId);
+    }
+
     /** 仅供明确允许无归属的兼容业务使用；车主四项服务的新订单统一调用强制校验入口。 */
     public OwnerSalesmanAttributionService.ResolvedAttribution findOwnerSalesmanAttribution(Long ownerUserId) {
         return ownerSalesmanAttributionService.resolveOptional(ownerUserId);
@@ -87,8 +95,8 @@ public class DistBusinessAttributionSnapshotService
      * 使用已经统一解析的车主业务员关系生成订单级收益快照。
      *
      * <p>该入口禁止再从车主资料或组织链回退业务员、门店。调用方应先按业务规则解析归属；
-     * 允许无归属的兼容业务才可传入空归属，配件、维保、救援和新充电订单必须先通过
-     * {@link #requireOwnerSalesmanAttribution(Long)} 得到非空归属。</p>
+     * 配件商城只校验已购车，允许传入空归属以兼容未分配业务员的历史订单；维保、救援和新充电订单
+     * 仍必须先通过 {@link #requireOwnerSalesmanAttribution(Long)} 得到非空归属。</p>
      */
     @Transactional(rollbackFor = Exception.class)
     public DistBusinessAttributionSnapshot captureOwnerAttribution(

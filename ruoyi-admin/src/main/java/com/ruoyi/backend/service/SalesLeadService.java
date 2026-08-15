@@ -72,9 +72,10 @@ public class SalesLeadService {
 
     private static final String FOLLOW_ATTACHMENT_FOLDER = "app/salesman/leads";
     private static final String BUSINESS_NEW_CAR = "new_car";
+    private static final String SCENE_LEAD = "lead";
 
     private final DistSalesLeadMapper leadMapper;
-    private final SalesmanBusinessNotificationService salesmanBusinessNotificationService;
+    private final BusinessOutboxService outboxService;
     private final DistSalesLeadPlanMapper planMapper;
     private final DistSalesLeadFollowLogMapper followLogMapper;
     private final IDistUserService distUserService;
@@ -354,6 +355,9 @@ public class SalesLeadService {
                     .set(DistSalesLead::getAssignedAt, LocalDateTime.now())) != 1) {
                     throw new ServiceException("线索归属已变化，请刷新后重试");
                 }
+                existing.setAssignedSalesmanId(salesmanId);
+                existing.setAssignedAt(LocalDateTime.now());
+                notifyLeadAssigned(existing);
                 return existing.getId();
             }
             if (!salesmanId.equals(existing.getAssignedSalesmanId())) {
@@ -378,6 +382,7 @@ public class SalesLeadService {
         lead.setAssignedSalesmanId(salesmanId);
         lead.setAssignedAt(LocalDateTime.now());
         leadMapper.insert(lead);
+        notifyLeadAssigned(lead);
         return lead.getId();
     }
 
@@ -414,9 +419,7 @@ public class SalesLeadService {
         lead.setAssignedAt(salesmanId == null ? null : LocalDateTime.now());
         leadMapper.insert(lead);
         // 仅在线索首次创建且已确定归属业务员时通知；重复选店会直接返回历史线索，不重复打扰业务员。
-        if (salesmanBusinessNotificationService != null) {
-            salesmanBusinessNotificationService.notifyLeadAssigned(lead);
-        }
+        notifyLeadAssigned(lead);
         return lead.getId();
     }
 
@@ -443,6 +446,7 @@ public class SalesLeadService {
         plan.setPlanContent(trim(createDTO.getPlanContent()));
         plan.setPlanStatus(SalesLeadPlanStatus.PENDING);
         planMapper.insert(plan);
+        appendLeadPlanCreatedEvent(lead, plan);
         return plan.getId();
     }
 
@@ -504,6 +508,7 @@ public class SalesLeadService {
             nextPlan.setPlanContent(trim(createDTO.getNextPlanContent()));
             nextPlan.setPlanStatus(SalesLeadPlanStatus.PENDING);
             planMapper.insert(nextPlan);
+            appendLeadPlanCreatedEvent(lead, nextPlan);
         }
         return log.getId();
     }
@@ -519,6 +524,10 @@ public class SalesLeadService {
             .set(DistSalesLead::getAssignedSalesmanId, salesmanId)
             .set(DistSalesLead::getAssignedAt, LocalDateTime.now())) != 1) {
             throw new ServiceException("线索已被领取、已流失或不属于当前门店");
+        }
+        DistSalesLead claimedLead = leadMapper.selectById(leadId);
+        if (claimedLead != null) {
+            notifyLeadAssigned(claimedLead);
         }
     }
 
@@ -572,6 +581,7 @@ public class SalesLeadService {
         log.setAttachmentUrls(normalizeFollowAttachmentObjectKeys(salesmanId, executeDTO.getAttachmentUrls()));
         log.setFollowedAt(followedAt);
         followLogMapper.insert(log);
+        appendLeadOverdueProcessEvent(leadId, planId, "completed", "跟进计划已执行");
         if (executeDTO.getNextPlannedAt() != null || StringUtils.hasText(executeDTO.getNextPlanContent())) {
             if (executeDTO.getNextPlannedAt() == null || !StringUtils.hasText(executeDTO.getNextPlanContent())) {
                 throw new ServiceException("下次跟进时间和计划内容必须同时填写");
@@ -591,6 +601,7 @@ public class SalesLeadService {
             nextPlan.setPlanContent(trim(executeDTO.getNextPlanContent()));
             nextPlan.setPlanStatus(SalesLeadPlanStatus.PENDING);
             planMapper.insert(nextPlan);
+            appendLeadPlanCreatedEvent(lead, nextPlan);
         }
         return log.getId();
     }
@@ -616,6 +627,7 @@ public class SalesLeadService {
                 .set(DistSalesLead::getLeadStatus, target)) != 1) {
                 throw new ServiceException("线索状态已变化，请刷新后重试");
             }
+            notifyLeadStatusChanged(lead, target.getCode(), target.getMessage());
             return;
         }
         if (target != SalesLeadStatus.INVALID) {
@@ -635,14 +647,9 @@ public class SalesLeadService {
             .set(DistSalesLead::getInvalidReason, invalidReason)) != 1) {
             throw new ServiceException("线索状态已变化，请刷新后重试");
         }
-        // 线索流失后，未执行计划不再允许继续执行；同步关闭避免台账保留无法执行的待办。
-        planMapper.update(null, new LambdaUpdateWrapper<DistSalesLeadPlan>()
-            .eq(DistSalesLeadPlan::getLeadId, leadId)
-            .eq(DistSalesLeadPlan::getStoreId, lead.getStoreId())
-            .eq(DistSalesLeadPlan::getSalesmanId, salesmanId)
-            .in(DistSalesLeadPlan::getPlanStatus, SalesLeadPlanStatus.PENDING, SalesLeadPlanStatus.OVERDUE)
-            .set(DistSalesLeadPlan::getPlanStatus, SalesLeadPlanStatus.CANCELLED)
-            .set(DistSalesLeadPlan::getCancelledReason, invalidReason));
+        // 线索流失后，未执行计划不再允许继续执行；同步关闭避免台账和后台消息保留无法执行的待办。
+        cancelPendingPlans(leadId, lead.getStoreId(), invalidReason);
+        notifyLeadStatusChanged(lead, SalesLeadStatus.INVALID.getCode(), SalesLeadStatus.INVALID.getMessage());
     }
 
     /**
@@ -676,6 +683,7 @@ public class SalesLeadService {
                 : LocalDateTime.now();
         if (openLead != null) {
             updateOrderedLead(openLead, order, customer, orderType, customerUserId, customerPhone, salesmanId, orderTime);
+            notifyOrderedLead(openLead, order, customer, customerPhone, salesmanId);
             return;
         }
         DistSalesLead lead = new DistSalesLead();
@@ -704,9 +712,27 @@ public class SalesLeadService {
             }
             updateOrderedLead(concurrentLead, order, customer, orderType, customerUserId, customerPhone,
                 salesmanId, orderTime);
+            notifyOrderedLead(concurrentLead, order, customer, customerPhone, salesmanId);
             return;
         }
         insertOrderRelation(lead.getId(), orderType, order.getId(), orderTime);
+        notifyOrderedLead(lead, order, customer, customerPhone, salesmanId);
+    }
+
+    /** 订单自动建立或更新线索后，同步发送一次已成交状态，避免该路径绕过人工状态接口而没有消息。 */
+    private void notifyOrderedLead(DistSalesLead lead, CarOrder order, DistUser customer,
+                                   String customerPhone, Long salesmanId) {
+        if (lead == null) {
+            return;
+        }
+        if (lead.getAssignedSalesmanId() == null && salesmanId != null) {
+            lead.setAssignedSalesmanId(salesmanId);
+        }
+        lead.setCustomerUserId(order.getCustomerUserId() != null ? order.getCustomerUserId() : customer.getId());
+        lead.setCustomerName(resolveCustomerName(customer));
+        lead.setCustomerPhone(customerPhone);
+        lead.setLeadStatus(SalesLeadStatus.ORDERED);
+        notifyLeadStatusChanged(lead, SalesLeadStatus.ORDERED.getCode(), SalesLeadStatus.ORDERED.getMessage());
     }
 
     /**
@@ -743,12 +769,24 @@ public class SalesLeadService {
     }
 
     private void cancelPendingPlans(Long leadId, Long storeId) {
+        cancelPendingPlans(leadId, storeId, "客户已下单");
+    }
+
+    private void cancelPendingPlans(Long leadId, Long storeId, String reason) {
+        List<DistSalesLeadPlan> pendingPlans = planMapper.selectList(new LambdaQueryWrapper<DistSalesLeadPlan>()
+            .select(DistSalesLeadPlan::getId)
+            .eq(DistSalesLeadPlan::getLeadId, leadId)
+            .eq(DistSalesLeadPlan::getStoreId, storeId)
+            .in(DistSalesLeadPlan::getPlanStatus, SalesLeadPlanStatus.PENDING, SalesLeadPlanStatus.OVERDUE));
         planMapper.update(null, new LambdaUpdateWrapper<DistSalesLeadPlan>()
             .eq(DistSalesLeadPlan::getLeadId, leadId)
             .eq(DistSalesLeadPlan::getStoreId, storeId)
             .in(DistSalesLeadPlan::getPlanStatus, SalesLeadPlanStatus.PENDING, SalesLeadPlanStatus.OVERDUE)
             .set(DistSalesLeadPlan::getPlanStatus, SalesLeadPlanStatus.CANCELLED)
-            .set(DistSalesLeadPlan::getCancelledReason, "客户已下单"));
+            .set(DistSalesLeadPlan::getCancelledReason, reason));
+        for (DistSalesLeadPlan plan : pendingPlans) {
+            appendLeadOverdueProcessEvent(leadId, plan.getId(), "closed", reason);
+        }
     }
 
     private DistSalesLead requireAssignedLead(Long salesmanId, Long leadId) {
@@ -802,6 +840,58 @@ public class SalesLeadService {
     private String resolveCustomerName(DistUser customer) {
         String realName = trimToNull(customer.getRealName());
         return realName != null ? realName : trim(customer.getUsername());
+    }
+
+    /** 旧构造器不会装配通知服务，业务消息只能在运行时组件可用时作为事务提交后的附加能力发送。 */
+    private void notifyLeadAssigned(DistSalesLead lead) {
+        if (outboxService == null || lead == null || lead.getId() == null) {
+            return;
+        }
+        String eventKey = lead.getAssignedSalesmanId() == null ? "lead-created" : "lead-assigned";
+        appendLeadNotificationEvent(lead, eventKey, lead.getAssignedSalesmanId() == null ? "待分配" : "已分配给您");
+    }
+
+    private void notifyLeadStatusChanged(DistSalesLead lead, String statusCode, String statusLabel) {
+        if (outboxService == null || lead == null || lead.getId() == null || !StringUtils.hasText(statusCode)) {
+            return;
+        }
+        appendLeadNotificationEvent(lead, "lead-status:" + statusCode, statusLabel);
+    }
+
+    private void appendLeadNotificationEvent(DistSalesLead lead, String eventKey, String statusLabel) {
+        outboxService.append("sales_lead", lead.getId(), SalesmanBusinessNotificationService.EVENT_LEAD_NOTIFICATION,
+            SalesmanBusinessNotificationService.EVENT_LEAD_NOTIFICATION + ":" + lead.getId() + ":" + eventKey,
+            Map.of("leadId", lead.getId(), "eventKey", eventKey, "statusLabel", statusLabel));
+    }
+
+    private void appendLeadPlanCreatedEvent(DistSalesLead lead, DistSalesLeadPlan plan) {
+        if (outboxService == null || lead == null || plan == null || plan.getId() == null) {
+            return;
+        }
+        appendLeadNotificationEvent(lead, "lead-plan-created:" + plan.getId(), "新跟进计划");
+    }
+
+    /** 定时扫描只记录业务事实，三端派发和失败重试统一交给 Outbox 消费器。 */
+    public void appendFollowUpOverdueNotification(DistSalesLead lead, Long planId) {
+        if (outboxService == null || lead == null || lead.getId() == null
+            || lead.getAssignedSalesmanId() == null || planId == null) {
+            return;
+        }
+        appendLeadNotificationEvent(lead, "lead-followup-overdue:" + planId, "跟进已逾期");
+    }
+
+    private void appendLeadOverdueProcessEvent(Long leadId, Long planId, String processStatus, String remark) {
+        if (outboxService == null || leadId == null || planId == null) {
+            return;
+        }
+        String outId = "lead-followup-overdue:" + planId;
+        Map<String, Object> payload = new HashMap<>();
+        payload.put("sceneCode", SCENE_LEAD);
+        payload.put("outId", outId);
+        payload.put("processStatus", processStatus);
+        payload.put("remark", remark == null ? "" : remark);
+        outboxService.append("sales_lead", leadId, DistMessageNotifyService.EVENT_BACKEND_SCENE_PROCESS,
+            "lead-backend-process:" + planId + ":" + processStatus, payload);
     }
 
     private SalesLeadSource parseSource(String source) {

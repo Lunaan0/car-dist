@@ -1,0 +1,351 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper
+        PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.ruoyi.backend.mapper.SysBusinessNoticeRecipientMapper">
+
+    <insert id="insertRecipients">
+        INSERT IGNORE INTO sys_notice_business_recipient
+            (notice_id, user_id, dept_id, role_key, notice_title, notice_content, due_time, process_status, create_time)
+        <if test="roleKeys != null and roleKeys.size() > 0">
+          SELECT #{noticeId}, u.user_id, u.dept_id, r.role_key,
+               <choose><when test="roleTitles != null and !roleTitles.isEmpty()">CASE
+                   <if test="roleTitles['biz_vehicle_staff'] != null">WHEN r.role_key = 'biz_vehicle_staff' THEN #{roleTitles['biz_vehicle_staff']}</if>
+                   <if test="roleTitles['biz_vehicle_manager'] != null">WHEN r.role_key = 'biz_vehicle_manager' THEN #{roleTitles['biz_vehicle_manager']}</if>
+                    <if test="roleTitles['biz_finance_staff'] != null">WHEN r.role_key = 'biz_finance_staff' THEN #{roleTitles['biz_finance_staff']}</if>
+                    <if test="roleTitles['biz_finance_manager'] != null">WHEN r.role_key = 'biz_finance_manager' THEN #{roleTitles['biz_finance_manager']}</if>
+                    <if test="roleTitles['biz_license_staff'] != null">WHEN r.role_key = 'biz_license_staff' THEN #{roleTitles['biz_license_staff']}</if>
+                    <if test="roleTitles['biz_license_manager'] != null">WHEN r.role_key = 'biz_license_manager' THEN #{roleTitles['biz_license_manager']}</if>
+                    <if test="roleTitles['biz_after_sales_staff'] != null">WHEN r.role_key = 'biz_after_sales_staff' THEN #{roleTitles['biz_after_sales_staff']}</if>
+                   <if test="roleTitles['biz_after_sales_manager'] != null">WHEN r.role_key = 'biz_after_sales_manager' THEN #{roleTitles['biz_after_sales_manager']}</if>
+                   <if test="roleTitles['biz_insurance_staff'] != null">WHEN r.role_key = 'biz_insurance_staff' THEN #{roleTitles['biz_insurance_staff']}</if>
+                   <if test="roleTitles['biz_insurance_manager'] != null">WHEN r.role_key = 'biz_insurance_manager' THEN #{roleTitles['biz_insurance_manager']}</if>
+                   <if test="roleTitles['biz_finance_accounting_staff'] != null">WHEN r.role_key = 'biz_finance_accounting_staff' THEN #{roleTitles['biz_finance_accounting_staff']}</if>
+                   <if test="roleTitles['biz_finance_accounting_manager'] != null">WHEN r.role_key = 'biz_finance_accounting_manager' THEN #{roleTitles['biz_finance_accounting_manager']}</if>
+                   ELSE n.notice_title END</when><otherwise>n.notice_title</otherwise></choose>,
+               <choose><when test="roleContents != null and !roleContents.isEmpty()">CASE
+                   <if test="roleContents['biz_vehicle_staff'] != null">WHEN r.role_key = 'biz_vehicle_staff' THEN #{roleContents['biz_vehicle_staff']}</if>
+                   <if test="roleContents['biz_vehicle_manager'] != null">WHEN r.role_key = 'biz_vehicle_manager' THEN #{roleContents['biz_vehicle_manager']}</if>
+                    <if test="roleContents['biz_finance_staff'] != null">WHEN r.role_key = 'biz_finance_staff' THEN #{roleContents['biz_finance_staff']}</if>
+                    <if test="roleContents['biz_finance_manager'] != null">WHEN r.role_key = 'biz_finance_manager' THEN #{roleContents['biz_finance_manager']}</if>
+                    <if test="roleContents['biz_license_staff'] != null">WHEN r.role_key = 'biz_license_staff' THEN #{roleContents['biz_license_staff']}</if>
+                    <if test="roleContents['biz_license_manager'] != null">WHEN r.role_key = 'biz_license_manager' THEN #{roleContents['biz_license_manager']}</if>
+                    <if test="roleContents['biz_after_sales_staff'] != null">WHEN r.role_key = 'biz_after_sales_staff' THEN #{roleContents['biz_after_sales_staff']}</if>
+                   <if test="roleContents['biz_after_sales_manager'] != null">WHEN r.role_key = 'biz_after_sales_manager' THEN #{roleContents['biz_after_sales_manager']}</if>
+                   <if test="roleContents['biz_insurance_staff'] != null">WHEN r.role_key = 'biz_insurance_staff' THEN #{roleContents['biz_insurance_staff']}</if>
+                   <if test="roleContents['biz_insurance_manager'] != null">WHEN r.role_key = 'biz_insurance_manager' THEN #{roleContents['biz_insurance_manager']}</if>
+                   <if test="roleContents['biz_finance_accounting_staff'] != null">WHEN r.role_key = 'biz_finance_accounting_staff' THEN #{roleContents['biz_finance_accounting_staff']}</if>
+                   <if test="roleContents['biz_finance_accounting_manager'] != null">WHEN r.role_key = 'biz_finance_accounting_manager' THEN #{roleContents['biz_finance_accounting_manager']}</if>
+                   ELSE n.notice_content END</when><otherwise>n.notice_content</otherwise></choose>,
+               #{dueTime}, #{initialProcessStatus}, NOW()
+        FROM sys_user u
+        INNER JOIN sys_user_role ur ON ur.user_id = u.user_id
+        INNER JOIN sys_role r ON r.role_id = ur.role_id
+        INNER JOIN sys_notice_dept nd ON nd.dept_id = u.dept_id AND nd.notice_id = #{noticeId}
+        INNER JOIN sys_notice n ON n.notice_id = #{noticeId}
+        WHERE u.del_flag = '0' AND u.status = '0'
+            AND r.role_key IN
+          <foreach collection="roleKeys" item="roleKey" open="(" separator="," close=")">
+              #{roleKey}
+          </foreach>
+        </if>
+        <if test="includeAdmin">
+            <if test="roleKeys != null and roleKeys.size() > 0">UNION ALL</if>
+            SELECT #{noticeId}, u.user_id, u.dept_id, r.role_key, n.notice_title, n.notice_content, #{dueTime}, #{initialProcessStatus}, NOW()
+            FROM sys_user u
+            INNER JOIN sys_user_role ur ON ur.user_id = u.user_id
+            INNER JOIN sys_role r ON r.role_id = ur.role_id
+            INNER JOIN sys_notice n ON n.notice_id = #{noticeId}
+            WHERE r.role_key = 'admin' AND u.del_flag = '0' AND u.status = '0'
+        </if>
+    </insert>
+
+    <sql id="visibleWhere">
+        WHERE r.user_id = #{userId}
+          AND n.status = '0'
+                <if test="deptId != null">
+                    AND r.dept_id = #{deptId}
+                </if>
+                <if test="roleKey != null and roleKey != ''">
+                    AND r.role_key = #{roleKey}
+                </if>
+                <if test="sceneCode != null and sceneCode != ''">
+                    AND e.scene_code = #{sceneCode}
+                </if>
+                <if test="businessType != null and businessType != ''">
+                    AND e.business_type = #{businessType}
+                </if>
+                <if test="storeId != null">
+                    AND e.store_id = #{storeId}
+                </if>
+                <if test="priority != null and priority != ''">
+                    AND e.priority = #{priority}
+                </if>
+                <if test="requiresAction != null">
+                    AND e.requires_action = #{requiresAction}
+                </if>
+        <if test="readStatus == 'unread'">
+            AND r.read_time IS NULL
+        </if>
+        <if test="readStatus == 'read'">
+            AND r.read_time IS NOT NULL
+        </if>
+        <if test="processStatus != null and processStatus != ''">
+            AND r.process_status = #{processStatus}
+        </if>
+        <if test="overdue == true">
+            AND r.due_time IS NOT NULL AND r.due_time &lt; NOW()
+            AND r.process_status NOT IN ('completed', 'closed', 'expired')
+        </if>
+        <if test="startTime != null">
+            AND n.create_time &gt;= #{startTime}
+        </if>
+        <if test="endTime != null">
+            AND n.create_time &lt;= #{endTime}
+        </if>
+    </sql>
+
+    <select id="countVisible" resultType="long">
+        SELECT COUNT(*)
+        FROM sys_notice_business_recipient r
+        INNER JOIN sys_notice n ON n.notice_id = r.notice_id
+        INNER JOIN sys_notice_business_event e ON e.notice_id = n.notice_id
+        <include refid="visibleWhere"/>
+    </select>
+
+    <select id="selectPage" resultType="com.ruoyi.backend.entity.vo.SysBusinessNoticeVO">
+                SELECT r.id AS recipient_id, n.notice_id, e.scene_code, e.event_code, e.business_type,
+                       e.aggregate_type, e.aggregate_id, e.business_no, e.store_id, e.priority,
+                       e.requires_action, e.redirect_path, e.event_version,
+               COALESCE(r.notice_title, n.notice_title) AS notice_title,
+               COALESCE(r.notice_content, n.notice_content) AS notice_content,
+               n.notice_type, r.role_key, r.dept_id, d.dept_name,
+               CASE WHEN r.read_time IS NULL THEN 'unread' ELSE 'read' END AS read_status,
+               r.process_status, r.read_time, r.process_time, r.create_time, r.due_time,
+               CASE WHEN r.due_time IS NOT NULL AND r.due_time &lt; NOW()
+                          AND r.process_status NOT IN ('completed', 'closed', 'expired') THEN TRUE ELSE FALSE END AS overdue
+        FROM sys_notice_business_recipient r
+        INNER JOIN sys_notice n ON n.notice_id = r.notice_id
+        INNER JOIN sys_notice_business_event e ON e.notice_id = n.notice_id
+        LEFT JOIN sys_dept d ON d.dept_id = r.dept_id
+        <include refid="visibleWhere"/>
+        ORDER BY (r.process_status = 'pending') DESC, n.create_time DESC, r.id DESC
+        LIMIT #{offset}, #{pageSize}
+    </select>
+
+    <select id="selectDetail" resultType="com.ruoyi.backend.entity.vo.SysBusinessNoticeVO">
+                SELECT r.id AS recipient_id, n.notice_id, e.scene_code, e.event_code, e.business_type,
+                       e.aggregate_type, e.aggregate_id, e.business_no, e.store_id, e.priority,
+                       e.requires_action, e.redirect_path, e.event_version,
+               COALESCE(r.notice_title, n.notice_title) AS notice_title,
+               COALESCE(r.notice_content, n.notice_content) AS notice_content,
+               n.notice_type, r.role_key, r.dept_id, d.dept_name,
+               CASE WHEN r.read_time IS NULL THEN 'unread' ELSE 'read' END AS read_status,
+               r.process_status, r.read_time, r.process_time, r.create_time, r.due_time,
+               CASE WHEN r.due_time IS NOT NULL AND r.due_time &lt; NOW()
+                          AND r.process_status NOT IN ('completed', 'closed', 'expired') THEN TRUE ELSE FALSE END AS overdue
+        FROM sys_notice_business_recipient r
+        INNER JOIN sys_notice n ON n.notice_id = r.notice_id
+        INNER JOIN sys_notice_business_event e ON e.notice_id = n.notice_id
+        LEFT JOIN sys_dept d ON d.dept_id = r.dept_id
+        WHERE r.id = #{recipientId} AND r.user_id = #{userId} AND n.status = '0'
+        LIMIT 1
+    </select>
+
+    <select id="countUnread" resultType="long">
+        SELECT COUNT(*) FROM sys_notice_business_recipient r
+        INNER JOIN sys_notice n ON n.notice_id = r.notice_id
+        WHERE r.user_id = #{userId} AND n.status = '0' AND r.read_time IS NULL
+    </select>
+
+    <select id="countPending" resultType="long">
+        SELECT COUNT(*) FROM sys_notice_business_recipient r
+        INNER JOIN sys_notice n ON n.notice_id = r.notice_id
+        WHERE r.user_id = #{userId} AND n.status = '0' AND r.process_status IN ('pending', 'processing')
+    </select>
+
+    <select id="countOverdue" resultType="long">
+        SELECT COUNT(*) FROM sys_notice_business_recipient r
+        INNER JOIN sys_notice n ON n.notice_id = r.notice_id
+        WHERE r.user_id = #{userId} AND n.status = '0'
+          AND r.due_time IS NOT NULL AND r.due_time &lt; NOW()
+          AND r.process_status NOT IN ('completed', 'closed', 'expired')
+          AND r.process_status IN ('pending', 'processing')
+    </select>
+
+    <select id="countOwned" resultType="long">
+        SELECT COUNT(*) FROM sys_notice_business_recipient r
+        INNER JOIN sys_notice n ON n.notice_id = r.notice_id
+        WHERE r.id = #{recipientId} AND r.user_id = #{userId} AND n.status = '0'
+    </select>
+
+    <select id="selectAssignmentSource" resultType="com.ruoyi.backend.entity.vo.SysBusinessNoticeVO">
+                SELECT r.id AS recipient_id, n.notice_id, e.scene_code, e.event_code, e.business_type,
+                       e.aggregate_type, e.aggregate_id, e.business_no, e.store_id, e.priority,
+                       e.requires_action, e.redirect_path, e.event_version,
+               COALESCE(r.notice_title, n.notice_title) AS notice_title,
+               COALESCE(r.notice_content, n.notice_content) AS notice_content,
+               n.notice_type, r.role_key, r.dept_id, d.dept_name,
+               CASE WHEN r.read_time IS NULL THEN 'unread' ELSE 'read' END AS read_status,
+               r.process_status, r.read_time, r.process_time, r.create_time, r.due_time,
+               CASE WHEN r.due_time IS NOT NULL AND r.due_time &lt; NOW()
+                          AND r.process_status NOT IN ('completed', 'closed', 'expired') THEN TRUE ELSE FALSE END AS overdue
+        FROM sys_notice_business_recipient r
+        INNER JOIN sys_notice n ON n.notice_id = r.notice_id AND n.status = '0'
+        INNER JOIN sys_notice_business_event e ON e.notice_id = n.notice_id
+        INNER JOIN sys_user_role ur ON ur.user_id = r.user_id
+        INNER JOIN sys_role rr ON rr.role_id = ur.role_id AND rr.role_key = r.role_key
+        LEFT JOIN sys_dept d ON d.dept_id = r.dept_id
+        WHERE r.id = #{recipientId} AND r.user_id = #{userId}
+           AND r.role_key REGEXP '_manager$'
+        LIMIT 1
+    </select>
+
+    <select id="selectAssignees" resultType="com.ruoyi.backend.entity.vo.SysBusinessNoticeAssigneeVO">
+        SELECT DISTINCT r.user_id, u.user_name, r.role_key, r.dept_id, d.dept_name
+        FROM sys_notice_business_recipient source
+        INNER JOIN sys_notice_business_recipient r
+          ON r.notice_id = source.notice_id
+         AND r.dept_id &lt;=&gt; source.dept_id
+         AND r.role_key = source.role_key
+        INNER JOIN sys_user u ON u.user_id = r.user_id
+        LEFT JOIN sys_dept d ON d.dept_id = r.dept_id
+        WHERE source.id = #{recipientId} AND source.user_id = #{userId}
+           AND source.role_key REGEXP '_manager$'
+              AND r.user_id &lt;&gt; #{userId}
+          AND u.del_flag = '0' AND u.status = '0'
+        ORDER BY u.user_name, r.user_id
+    </select>
+
+    <select id="countAssignee" resultType="int">
+        SELECT COUNT(*)
+        FROM sys_notice_business_recipient r
+        INNER JOIN sys_user u ON u.user_id = r.user_id
+        WHERE r.notice_id = #{noticeId}
+          AND r.dept_id &lt;=&gt; #{deptId}
+          AND r.role_key = #{roleKey}
+          AND r.user_id = #{assigneeUserId}
+          AND u.del_flag = '0' AND u.status = '0'
+    </select>
+
+    <update id="closeAssignableRecipients">
+        UPDATE sys_notice_business_recipient
+        SET process_status = 'closed', process_time = NOW(), process_remark = #{remark}
+        WHERE notice_id = #{noticeId}
+          AND dept_id &lt;=&gt; #{deptId}
+          AND role_key = #{roleKey}
+          AND process_status IN ('pending', 'processing')
+    </update>
+
+    <update id="activateAssignee">
+        UPDATE sys_notice_business_recipient
+        SET process_status = 'pending', read_time = NULL, process_time = NULL,
+            process_by = NULL, process_remark = NULL, assigned_by = #{assignedBy},
+            assigned_time = NOW()
+        WHERE notice_id = #{noticeId}
+          AND dept_id &lt;=&gt; #{deptId}
+          AND role_key = #{roleKey}
+          AND user_id = #{assigneeUserId}
+          AND process_status IN ('pending', 'processing', 'closed')
+    </update>
+
+    <insert id="insertAssignmentLog">
+        INSERT INTO sys_notice_business_assignment_log
+            (notice_id, from_user_id, to_user_id, assigned_by, remark, create_time)
+        VALUES (#{noticeId}, #{fromUserId}, #{toUserId}, #{assignedBy}, #{remark}, NOW())
+    </insert>
+
+    <update id="markRead">
+        UPDATE sys_notice_business_recipient
+        SET read_time = COALESCE(read_time, NOW())
+        WHERE id = #{recipientId} AND user_id = #{userId}
+    </update>
+
+    <update id="markAllRead">
+        UPDATE sys_notice_business_recipient r
+        INNER JOIN sys_notice n ON n.notice_id = r.notice_id
+        SET r.read_time = COALESCE(r.read_time, NOW())
+        WHERE r.user_id = #{userId} AND n.status = '0' AND r.read_time IS NULL
+    </update>
+
+    <update id="process">
+        UPDATE sys_notice_business_recipient
+        SET process_status = #{processStatus}, process_time = NOW(), process_by = #{userId}, process_remark = #{remark}
+        WHERE id = #{recipientId} AND user_id = #{userId}
+          AND (
+              (#{processStatus} = 'processing' AND process_status = 'pending')
+              OR (#{processStatus} IN ('completed', 'closed', 'expired') AND process_status IN ('pending', 'processing'))
+          )
+    </update>
+
+    <update id="processByBusinessEvent">
+        UPDATE sys_notice_business_recipient r
+        INNER JOIN sys_notice_business_event e ON e.notice_id = r.notice_id
+        SET r.process_status = #{processStatus}, r.process_time = NOW(),
+            r.process_by = #{userId}, r.process_remark = #{remark}
+        WHERE e.scene_code = #{sceneCode} AND e.out_id = #{outId}
+          AND (#{userId} = 0 OR r.user_id = #{userId})
+          AND r.process_status IN ('pending', 'processing')
+    </update>
+
+    <update id="processByBusinessEventPrefix">
+        UPDATE sys_notice_business_recipient r
+        INNER JOIN sys_notice_business_event e ON e.notice_id = r.notice_id
+        SET r.process_status = #{processStatus}, r.process_time = NOW(),
+            r.process_by = #{userId}, r.process_remark = #{remark}
+        WHERE e.scene_code = #{sceneCode}
+          AND e.out_id LIKE CONCAT(#{outIdPrefix}, '%')
+          AND (#{userId} = 0 OR r.user_id = #{userId})
+          AND r.process_status IN ('pending', 'processing')
+    </update>
+
+    <update id="escalateOverdueManagerRecipients">
+        UPDATE sys_notice_business_recipient r
+        INNER JOIN sys_notice n ON n.notice_id = r.notice_id
+        INNER JOIN sys_notice_business_event e ON e.notice_id = r.notice_id
+        SET r.escalated_time = NOW(),
+            r.escalation_count = COALESCE(r.escalation_count, 0) + 1,
+            r.read_time = NULL,
+            r.notice_title = CONCAT(COALESCE(r.notice_title, n.notice_title), '（已超时，请督办）'),
+            r.notice_content = CONCAT(COALESCE(r.notice_content, n.notice_content),
+                '&lt;br/&gt;当前待办已超时，请督促相关人员尽快完成。')
+        WHERE n.status = '0'
+          AND r.due_time IS NOT NULL AND r.due_time &lt; NOW()
+          AND r.process_status IN ('pending', 'processing')
+          AND r.escalated_time IS NULL
+           AND (r.role_key REGEXP '_manager$'
+               OR (e.scene_code = 'withdrawal' AND r.role_key = 'admin'))
+    </update>
+
+    <!--
+      超级管理员不预收普通业务待办。只有可执行待办真实逾期后，才从仍未完成的职责收件行
+      幂等派生一条 admin 升级记录；这样审核岗、付款岗继续保持职责隔离，admin 只负责督办。
+    -->
+    <insert id="insertOverdueAdminEscalationRecipients">
+        INSERT IGNORE INTO sys_notice_business_recipient
+            (notice_id, user_id, dept_id, role_key, notice_title, notice_content, due_time,
+             process_status, escalated_time, escalation_count, create_time)
+        SELECT overdue.notice_id, admin_user.user_id, admin_user.dept_id, 'admin',
+               CONCAT(n.notice_title, '（部门待办已超时）'),
+               CONCAT(n.notice_content, '&lt;br/&gt;职责部门未在时限内完成，请尽快督办。'),
+               overdue.due_time, 'pending', NOW(), 1, NOW()
+        FROM (
+            SELECT r.notice_id, MIN(r.due_time) AS due_time
+            FROM sys_notice_business_recipient r
+            INNER JOIN sys_notice_business_event e ON e.notice_id = r.notice_id
+            WHERE e.requires_action = 1
+              AND e.scene_code &lt;&gt; 'exception'
+              AND r.role_key &lt;&gt; 'admin'
+              AND r.due_time IS NOT NULL AND r.due_time &lt; NOW()
+              AND r.process_status IN ('pending', 'processing')
+            GROUP BY r.notice_id
+        ) overdue
+        INNER JOIN sys_notice n ON n.notice_id = overdue.notice_id AND n.status = '0'
+        INNER JOIN sys_role admin_role
+          ON admin_role.role_key = 'admin' AND admin_role.status = '0' AND admin_role.del_flag = '0'
+        INNER JOIN sys_user_role admin_user_role ON admin_user_role.role_id = admin_role.role_id
+        INNER JOIN sys_user admin_user
+          ON admin_user.user_id = admin_user_role.user_id
+         AND admin_user.status = '0' AND admin_user.del_flag = '0'
+    </insert>
+</mapper>

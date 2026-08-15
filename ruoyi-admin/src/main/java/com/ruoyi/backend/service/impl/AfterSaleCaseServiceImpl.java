@@ -27,9 +27,11 @@ import com.ruoyi.backend.mapper.DistAfterSaleCaseMapper;
 import com.ruoyi.backend.mapper.DistOrderMapper;
 import com.ruoyi.backend.mapper.DistUserMapper;
 import com.ruoyi.backend.service.IAfterSaleCaseService;
+import com.ruoyi.backend.service.BusinessOutboxService;
 import com.ruoyi.backend.service.DepartmentTaskScopePolicy;
 import com.ruoyi.backend.service.IDistMaintenanceOrderService;
 import com.ruoyi.backend.service.IDistRescueOrderService;
+import com.ruoyi.backend.service.DistMessageNotifyService;
 import com.ruoyi.backend.service.SalesmanBusinessNotificationService;
 import com.ruoyi.common.exception.ServiceException;
 import com.ruoyi.common.utils.PageUtils;
@@ -71,7 +73,8 @@ public class AfterSaleCaseServiceImpl implements IAfterSaleCaseService {
     private final CarOrderInfoMapper orderInfoMapper;
     private final DistUserMapper userMapper;
     private final DepartmentTaskScopePolicy departmentTaskScopePolicy;
-    private final SalesmanBusinessNotificationService salesmanBusinessNotificationService;
+    private final DistMessageNotifyService distMessageNotifyService;
+    private final BusinessOutboxService outboxService;
 
     @Override
     public IPage<AfterSaleCaseVO> listCases(AfterSaleCaseQueryDTO queryDTO) {
@@ -116,9 +119,7 @@ public class AfterSaleCaseServiceImpl implements IAfterSaleCaseService {
         caseMapper.insert(caseEntity);
         appendEvent(caseEntity.getId(), "create", null, PENDING, "创建售后案件：" + caseEntity.getContent());
         // 售后案件没有直接记录业务员，只有关联购车订单时才能按下单归属准确通知业务员。
-        CarOrder order = caseEntity.getCarOrderId() == null ? null : orderMapper.selectById(caseEntity.getCarOrderId());
-        salesmanBusinessNotificationService.notifyAfterSaleCreated(caseEntity, order,
-            order == null ? null : userMapper.selectById(order.getCustomerUserId()));
+        appendAfterSaleNotification(caseEntity, "created", "已创建", false);
         return caseEntity.getId();
     }
 
@@ -153,7 +154,10 @@ public class AfterSaleCaseServiceImpl implements IAfterSaleCaseService {
         if (CANCELLED.equals(target)) {
             cancelLinkedSource(caseEntity, handleDTO.getContent().trim());
         }
+        completeEarlierAfterSaleNotifications(caseEntity, "售后案件已流转至" + afterSaleStatusLabel(target));
         appendEvent(caseEntity.getId(), "status", previous, target, handleDTO.getContent().trim());
+        appendAfterSaleNotification(caseEntity, target, afterSaleStatusLabel(target),
+            WAITING_CUSTOMER.equals(target) || CLOSED.equals(target) || CANCELLED.equals(target));
     }
 
     @Override
@@ -207,6 +211,8 @@ public class AfterSaleCaseServiceImpl implements IAfterSaleCaseService {
         }
         appendEvent(caseEntity.getId(), "maintenance_complete", previous, WAITING_CUSTOMER,
             StringUtils.hasText(completeDTO.getContent()) ? completeDTO.getContent().trim() : "维保完工，等待客户评价确认");
+        completeEarlierAfterSaleNotifications(caseEntity, "维保工单已完工，等待客户确认");
+        appendAfterSaleNotification(caseEntity, "maintenance-completed", afterSaleStatusLabel(WAITING_CUSTOMER), true);
     }
 
     @Override
@@ -230,6 +236,64 @@ public class AfterSaleCaseServiceImpl implements IAfterSaleCaseService {
         }
         appendEvent(caseEntity.getId(), "rescue_complete", previous, WAITING_CUSTOMER,
             StringUtils.hasText(completeDTO.getContent()) ? completeDTO.getContent().trim() : "道路救援完工，等待客户确认");
+        completeEarlierAfterSaleNotifications(caseEntity, "道路救援已完工，等待客户确认");
+        appendAfterSaleNotification(caseEntity, "rescue-completed", afterSaleStatusLabel(WAITING_CUSTOMER), true);
+    }
+
+    /**
+     * Only the active after-sale phase remains a backend task. Historical phase rows are completed before the next
+     * phase notification is published, so a case moving from assignment to processing does not leave two active tasks.
+     */
+    private void completeEarlierAfterSaleNotifications(DistAfterSaleCase caseEntity, String remark) {
+        appendBackendProcessEvent(caseEntity, "after-sale-created:" + caseEntity.getId(), null, "completed", remark);
+        appendBackendProcessEvent(caseEntity, null, "after-sale-status:" + caseEntity.getId() + ":",
+            "completed", remark);
+    }
+
+    private void appendBackendProcessEvent(DistAfterSaleCase caseEntity, String outId, String outIdPrefix,
+                                           String processStatus, String remark) {
+        java.util.Map<String, Object> payload = new java.util.LinkedHashMap<>();
+        payload.put("sceneCode", "after_sale");
+        if (outId != null) {
+            payload.put("outId", outId);
+        }
+        if (outIdPrefix != null) {
+            payload.put("outIdPrefix", outIdPrefix);
+        }
+        payload.put("processStatus", processStatus);
+        payload.put("remark", remark == null ? "" : remark);
+        String key = "after-sale-backend-process:" + (outId == null ? outIdPrefix : outId) + ":" + processStatus;
+        outboxService.append("after_sale_case", caseEntity.getId(),
+            DistMessageNotifyService.EVENT_BACKEND_SCENE_PROCESS, key, payload);
+    }
+
+    /**
+     * Creates the notification event in the business transaction. Terminal phases are closed only after an outbox
+     * consumer successfully publishes them, preventing an asynchronous send from recreating a completed task.
+     */
+    private void appendAfterSaleNotification(DistAfterSaleCase caseEntity, String eventCode, String statusLabel,
+                                             boolean autoComplete) {
+        Map<String, Object> payload = new java.util.LinkedHashMap<>();
+        payload.put("afterSaleCaseId", caseEntity.getId());
+        payload.put("eventCode", eventCode);
+        payload.put("statusLabel", statusLabel);
+        payload.put("autoComplete", autoComplete);
+        outboxService.append("after_sale_case", caseEntity.getId(),
+            SalesmanBusinessNotificationService.EVENT_AFTER_SALE_NOTIFICATION,
+            SalesmanBusinessNotificationService.EVENT_AFTER_SALE_NOTIFICATION + ":" + caseEntity.getId() + ":" + eventCode,
+            payload);
+    }
+
+    private String afterSaleStatusLabel(String status) {
+        return switch (status) {
+            case PENDING -> "待受理";
+            case ASSIGNED -> "已分配";
+            case PROCESSING -> "处理中";
+            case WAITING_CUSTOMER -> "待客户确认";
+            case CLOSED -> "已关闭";
+            case CANCELLED -> "已取消";
+            default -> status;
+        };
     }
 
     @Override

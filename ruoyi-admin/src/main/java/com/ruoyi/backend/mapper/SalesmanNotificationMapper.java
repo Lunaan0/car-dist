@@ -17,7 +17,10 @@ public interface SalesmanNotificationMapper {
                                                         @Param("readStatus") String readStatus,
                                                         @Param("sceneCode") String sceneCode,
                                                         @Param("offset") long offset,
-                                                        @Param("pageSize") int pageSize);
+                                                         @Param("pageSize") int pageSize);
+
+    SalesmanNotificationVO selectNotificationDetail(@Param("userId") Long userId,
+                                                     @Param("notificationId") Long notificationId);
 
     long countUnread(@Param("userId") Long userId);
 

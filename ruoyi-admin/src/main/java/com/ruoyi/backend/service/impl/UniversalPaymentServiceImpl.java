@@ -426,10 +426,27 @@ public class UniversalPaymentServiceImpl implements IUniversalPaymentService {
             outboxService.append(
                 "car_order", id, eventType, eventType + ":" + id,
                 Map.of("orderId", id, "bizType", type.getCode(), "paidTime", time.toString()));
+            if (type == PaymentBizType.CAR_DEPOSIT) {
+                outboxService.append("car_order", id,
+                    SalesmanBusinessNotificationService.EVENT_ORDER_DEPOSIT_PAID_NOTIFICATION,
+                    SalesmanBusinessNotificationService.EVENT_ORDER_DEPOSIT_PAID_NOTIFICATION + ":" + id + ":" + time,
+                    Map.of("orderId", id, "eventVersion", time.toString()));
+            }
         }
         // 新购车订单以尾款/首付差额支付作为“订单已付款”事实；历史整单支付同样在此处触发。
         if (type == PaymentBizType.CAR_ORDER || type == PaymentBizType.CAR_FINAL_PAYMENT) {
-            salesmanBusinessNotificationService.notifyOrderPaid(carOrderMapper.selectById(id), null);
+            // Payment time is the notification version: an identical callback is idempotent, while a later re-payment
+            // after a refund becomes a new event and is delivered through the retry/dead-letter pipeline.
+            outboxService.append(
+                "car_order", id, SalesmanBusinessNotificationService.EVENT_ORDER_PAID_NOTIFICATION,
+                SalesmanBusinessNotificationService.EVENT_ORDER_PAID_NOTIFICATION + ":" + id + ":" + time,
+                Map.of("orderId", id, "eventVersion", time.toString()));
+            if (type == PaymentBizType.CAR_FINAL_PAYMENT && "ready_for_delivery".equals(resolveFinalPaymentStage(id))) {
+                outboxService.append("car_order", id,
+                    SalesmanBusinessNotificationService.EVENT_ORDER_READY_FOR_DELIVERY_NOTIFICATION,
+                    SalesmanBusinessNotificationService.EVENT_ORDER_READY_FOR_DELIVERY_NOTIFICATION + ":" + id + ":" + time,
+                    Map.of("orderId", id, "eventVersion", time.toString()));
+            }
         }
     }
 

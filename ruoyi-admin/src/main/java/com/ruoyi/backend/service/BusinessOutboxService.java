@@ -2,6 +2,8 @@ package com.ruoyi.backend.service;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
+import com.baomidou.mybatisplus.core.metadata.IPage;
+import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -9,10 +11,12 @@ import com.ruoyi.backend.entity.domain.BusinessOutbox;
 import com.ruoyi.backend.mapper.BusinessOutboxMapper;
 import com.ruoyi.common.exception.ServiceException;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 
 import java.time.LocalDateTime;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -20,11 +24,15 @@ import java.util.UUID;
 /** 业务事件 Outbox 的幂等写入与发布状态维护。 */
 @Service
 @RequiredArgsConstructor
+@Slf4j
 public class BusinessOutboxService extends ServiceImpl<BusinessOutboxMapper, BusinessOutbox> {
 
     private static final String STATUS_PENDING = "pending";
     private static final String STATUS_PUBLISHED = "published";
+    public static final String STATUS_DEAD_LETTER = "dead_letter";
     private static final long CLAIM_LEASE_SECONDS = 300L;
+    private static final int MAX_RETRY_COUNT = 8;
+    private static final String DEAD_LETTER_ALERT_AGGREGATE_TYPE = "system_exception";
 
     private final ObjectMapper objectMapper;
 
@@ -36,6 +44,11 @@ public class BusinessOutboxService extends ServiceImpl<BusinessOutboxMapper, Bus
                                  String eventType,
                                  String idempotencyKey,
                                  Map<String, Object> payload) {
+        if (aggregateType == null || aggregateType.isBlank()
+            || eventType == null || eventType.isBlank()
+            || idempotencyKey == null || idempotencyKey.isBlank()) {
+            throw new ServiceException("业务事件缺少聚合类型、事件类型或幂等键");
+        }
         BusinessOutbox existing = findByIdempotencyKey(idempotencyKey);
         if (existing != null) {
             return existing;
@@ -115,12 +128,54 @@ public class BusinessOutboxService extends ServiceImpl<BusinessOutboxMapper, Bus
             return;
         }
         int retry = event.getRetryCount() == null ? 1 : event.getRetryCount() + 1;
+        if (retry >= MAX_RETRY_COUNT) {
+            // 死信不再无限占用消费线程。事件保留错误和顺序信息，等待人工核对业务事实后重试，
+            // 不允许消费者静默跳过或直接丢弃。
+            boolean movedToDeadLetter = update(new LambdaUpdateWrapper<BusinessOutbox>()
+                .eq(BusinessOutbox::getId, id)
+                .eq(BusinessOutbox::getPublishStatus, STATUS_PENDING)
+                .set(BusinessOutbox::getPublishStatus, STATUS_DEAD_LETTER)
+                .set(BusinessOutbox::getRetryCount, retry)
+                .set(BusinessOutbox::getNextRetryTime, null)
+                .set(BusinessOutbox::getLastError, abbreviate(error, 1000)));
+            if (movedToDeadLetter) {
+                appendDeadLetterAlert(event, error);
+            }
+            return;
+        }
         update(new LambdaUpdateWrapper<BusinessOutbox>()
             .eq(BusinessOutbox::getId, id)
             .eq(BusinessOutbox::getPublishStatus, STATUS_PENDING)
             .set(BusinessOutbox::getRetryCount, retry)
             .set(BusinessOutbox::getNextRetryTime, LocalDateTime.now().plusSeconds(Math.min(300, retry * 15L)))
             .set(BusinessOutbox::getLastError, abbreviate(error, 1000)));
+    }
+
+    /**
+     * 仅允许人工将死信事件重新放回待发布队列。保留原始幂等键和聚合序号，
+     * 因此人工重试不会创建第二条业务事件，也不会破坏同一聚合的处理顺序。
+     */
+    public boolean retryDeadLetter(Long id) {
+        return update(new LambdaUpdateWrapper<BusinessOutbox>()
+            .eq(BusinessOutbox::getId, id)
+            .eq(BusinessOutbox::getPublishStatus, STATUS_DEAD_LETTER)
+            .set(BusinessOutbox::getPublishStatus, STATUS_PENDING)
+            .set(BusinessOutbox::getRetryCount, 0)
+            .set(BusinessOutbox::getNextRetryTime, LocalDateTime.now())
+            .set(BusinessOutbox::getLastError, null));
+    }
+
+    /**
+     * 返回已经停止自动消费的死信事件。这里只暴露事件事实、重试次数与最后错误，
+     * 不在查询时改变状态，避免管理端浏览行为意外触发业务消息重复投递。
+     */
+    public IPage<BusinessOutbox> pageDeadLetters(Integer pageNum, Integer pageSize) {
+        int current = Math.max(1, pageNum == null ? 1 : pageNum);
+        int size = Math.max(1, Math.min(100, pageSize == null ? 20 : pageSize));
+        return page(new Page<>(current, size), new LambdaQueryWrapper<BusinessOutbox>()
+            .eq(BusinessOutbox::getPublishStatus, STATUS_DEAD_LETTER)
+            .orderByAsc(BusinessOutbox::getCreateTime)
+            .orderByAsc(BusinessOutbox::getId));
     }
 
     private long nextSequence(String aggregateType, Long aggregateId) {
@@ -151,5 +206,37 @@ public class BusinessOutboxService extends ServiceImpl<BusinessOutboxMapper, Bus
             return value;
         }
         return value.substring(0, maxLength);
+    }
+
+    /**
+     * Dead-letter alerts use a separate aggregate so a failed business event cannot block its own alert.
+     * The reserved aggregate type also prevents an alert failure from recursively creating more alerts.
+     */
+    private void appendDeadLetterAlert(BusinessOutbox event, String error) {
+        if (DEAD_LETTER_ALERT_AGGREGATE_TYPE.equals(event.getAggregateType())) {
+            return;
+        }
+        try {
+            String eventKey = event.getEventId() == null
+                ? String.valueOf(event.getId()) : event.getEventId();
+            Map<String, Object> templateParams = new LinkedHashMap<>();
+            templateParams.put("taskName", event.getEventType() == null ? "未知任务" : event.getEventType());
+            templateParams.put("failureReason", abbreviate(error == null ? "未知错误" : error, 500));
+            templateParams.put("businessNo", eventKey);
+            templateParams.put("aggregateType", event.getAggregateType());
+            if (event.getAggregateId() != null) {
+                templateParams.put("aggregateId", event.getAggregateId());
+            }
+            Map<String, Object> payload = new LinkedHashMap<>();
+            payload.put("sceneCode", "exception");
+            payload.put("outId", "outbox-dead-letter:" + eventKey);
+            payload.put("templateParams", templateParams);
+            append(DEAD_LETTER_ALERT_AGGREGATE_TYPE, event.getId(),
+                DistMessageNotifyService.EVENT_BACKEND_SCENE_PUBLISH,
+                "system-exception:outbox-dead-letter:" + eventKey, payload);
+        } catch (Exception alertException) {
+            // The original dead letter remains queryable even when the secondary alert cannot be queued.
+            log.error("死信告警事件入队失败，原事件 eventId={}", event.getEventId(), alertException);
+        }
     }
 }

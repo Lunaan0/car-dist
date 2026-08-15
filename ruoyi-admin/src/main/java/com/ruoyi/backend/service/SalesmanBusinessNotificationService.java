@@ -6,13 +6,11 @@ import com.ruoyi.backend.entity.domain.CarInsurancePolicy;
 import com.ruoyi.backend.entity.domain.DistAfterSaleCase;
 import com.ruoyi.backend.entity.domain.DistEquityGrant;
 import com.ruoyi.backend.entity.domain.DistFinanceSettlement;
-import com.ruoyi.backend.entity.domain.DistMessageNotifyLog;
 import com.ruoyi.backend.entity.domain.DistSalesLead;
 import com.ruoyi.backend.entity.domain.DistStore;
 import com.ruoyi.backend.entity.domain.DistUser;
 import com.ruoyi.backend.entity.dto.DistMessageNotifyDispatchDTO;
 import com.ruoyi.backend.enums.DistUserRoleType;
-import com.ruoyi.backend.mapper.DistMessageNotifyLogMapper;
 import com.ruoyi.backend.service.IDistUserService;
 import com.ruoyi.common.exception.ServiceException;
 import com.ruoyi.common.utils.StringUtils;
@@ -41,6 +39,21 @@ public class SalesmanBusinessNotificationService {
 
     public static final String EVENT_COMMISSION_SETTLEMENT_CONFIRMED = "COMMISSION_SETTLEMENT_CONFIRMED";
     public static final String EVENT_COMMISSION_SETTLEMENT_PAID = "COMMISSION_SETTLEMENT_PAID";
+    public static final String EVENT_ORDER_PAID_NOTIFICATION = "ORDER_PAID_NOTIFICATION";
+    public static final String EVENT_ORDER_CREATED_NOTIFICATION = "ORDER_CREATED_NOTIFICATION";
+    public static final String EVENT_ORDER_DEPOSIT_PAID_NOTIFICATION = "ORDER_DEPOSIT_PAID_NOTIFICATION";
+    public static final String EVENT_ORDER_CONTRACT_SIGNED_NOTIFICATION = "ORDER_CONTRACT_SIGNED_NOTIFICATION";
+    public static final String EVENT_ORDER_VEHICLE_ALLOCATED_NOTIFICATION = "ORDER_VEHICLE_ALLOCATED_NOTIFICATION";
+    public static final String EVENT_ORDER_READY_FOR_DELIVERY_NOTIFICATION = "ORDER_READY_FOR_DELIVERY_NOTIFICATION";
+    public static final String EVENT_ORDER_CANCELLED_NOTIFICATION = "ORDER_CANCELLED_NOTIFICATION";
+    public static final String EVENT_ORDER_DELIVERED_NOTIFICATION = "ORDER_DELIVERED_NOTIFICATION";
+    public static final String EVENT_LOAN_MATERIALS_SUBMITTED = "LOAN_MATERIALS_SUBMITTED";
+    public static final String EVENT_LOAN_FINANCE_APPROVED = "LOAN_FINANCE_APPROVED";
+    public static final String EVENT_LOAN_FINANCE_REJECTED = "LOAN_FINANCE_REJECTED";
+    public static final String EVENT_LOAN_FINANCE_FUNDED = "LOAN_FINANCE_FUNDED";
+    public static final String EVENT_PURCHASE_FEES_CONFIRMED = "PURCHASE_FEES_CONFIRMED";
+    public static final String EVENT_LEAD_NOTIFICATION = "LEAD_NOTIFICATION";
+    public static final String EVENT_AFTER_SALE_NOTIFICATION = "AFTER_SALE_NOTIFICATION";
 
     private static final String SCENE_ORDER = "order";
     private static final String SCENE_LEAD = "lead";
@@ -56,63 +69,189 @@ public class SalesmanBusinessNotificationService {
     private final IDistUserService distUserService;
     private final IDistStoreService distStoreService;
     private final SalesmanStoreAccessService salesmanStoreAccessService;
-    private final DistMessageNotifyLogMapper notifyLogMapper;
 
-    public void notifyOrderPaid(CarOrder order, DistUser customer) {
-        if (order == null) {
-            return;
+    /**
+     * Outbox consumer entry point for order notifications. It dispatches synchronously and propagates transient
+     * delivery failures so the outbox lease can retry. Transaction-side callers keep using the deferred methods above.
+     */
+    public void dispatchOrderNotificationFromOutbox(String eventType, CarOrder order, DistUser customer, String reason,
+                                                     String eventVersion) {
+        if (order == null || order.getId() == null) {
+            throw new ServiceException("订单通知缺少订单信息");
         }
-        dispatchAfterCommit(SCENE_ORDER, order.getReferrerUserId(), "order-paid:" + order.getId(), Map.of(
+        String outId;
+        String status;
+        String version = StringUtils.isEmpty(eventVersion) ? "v1" : eventVersion;
+        if (EVENT_ORDER_CREATED_NOTIFICATION.equals(eventType)) {
+            outId = "order-created:" + order.getId() + ":" + version;
+            status = "订单已创建，待支付定金";
+        } else if (EVENT_ORDER_DEPOSIT_PAID_NOTIFICATION.equals(eventType)) {
+            outId = "order-deposit-paid:" + order.getId() + ":" + version;
+            status = "定金已支付，待签署合同";
+        } else if (EVENT_ORDER_CONTRACT_SIGNED_NOTIFICATION.equals(eventType)) {
+            outId = "order-contract-signed:" + order.getId() + ":" + version;
+            status = "购车合同已生效";
+        } else if (EVENT_ORDER_VEHICLE_ALLOCATED_NOTIFICATION.equals(eventType)) {
+            outId = "order-vehicle-allocated:" + order.getId() + ":" + version;
+            status = "车辆已分配";
+        } else if (EVENT_ORDER_READY_FOR_DELIVERY_NOTIFICATION.equals(eventType)) {
+            outId = "order-ready-delivery:" + order.getId() + ":" + version;
+            status = "款项和车辆已就绪，待交付";
+        } else if (EVENT_ORDER_PAID_NOTIFICATION.equals(eventType)) {
+            outId = "order-paid:" + order.getId() + ":" + version;
+            status = "已完成支付";
+        } else if (EVENT_ORDER_CANCELLED_NOTIFICATION.equals(eventType)) {
+            outId = "order-cancelled:" + order.getId() + ":" + version;
+            status = StringUtils.isEmpty(reason) ? "已取消" : "已取消：" + reason;
+        } else if (EVENT_ORDER_DELIVERED_NOTIFICATION.equals(eventType)) {
+            outId = "order-delivered:" + order.getId() + ":" + version;
+            status = "已完成交付";
+        } else {
+            throw new ServiceException("未知的订单通知事件: " + eventType);
+        }
+        Map<String, String> params = Map.of(
             "orderNo", text(order.getOrderNo()),
             "customerName", customerName(customer),
-            "orderStatus", "已完成支付"
-        ));
-        notifyStoreManagers(SCENE_ORDER, order.getStoreId(), "order-paid:" + order.getId(), Map.of(
-            "orderNo", text(order.getOrderNo()), "customerName", customerName(customer), "orderStatus", "已完成支付"
-        ));
+            "orderStatus", status,
+            "storeId", order.getStoreId() == null ? "" : String.valueOf(order.getStoreId()),
+            "businessNo", text(order.getOrderNo())
+        );
+        // The outbox consumer owns backend delivery as well as App recipients. This explicit call
+        // is retryable; the legacy dispatch path remains idempotent if it already created the notice.
+        messageNotifyService.publishBackendSceneNotificationFromOutbox(SCENE_ORDER, outId, params);
+        dispatch(SCENE_ORDER, order.getReferrerUserId(), outId, params, true);
+        dispatchStoreManagersFromOutbox(SCENE_ORDER, order.getStoreId(), outId, params);
     }
 
-    public void notifyOrderDelivered(CarOrder order, DistUser customer) {
-        if (order == null) {
+    /**
+     * 将贷款和最终费用状态告知订单归属业务员，并只在需要门店介入或后续协同时通知店长。
+     * 金融、财务后台待办由订单部门编排服务单独生成，本入口禁止再次桥接后台通知。
+     */
+    public void dispatchOrderFinanceStatusFromOutbox(String eventType, CarOrder order, DistUser customer,
+                                                      String eventVersion, String reason) {
+        if (order == null || order.getId() == null) {
+            throw new ServiceException("订单金融通知缺少订单信息");
+        }
+        String token;
+        String status;
+        boolean notifyStore;
+        if (EVENT_LOAN_MATERIALS_SUBMITTED.equals(eventType)) {
+            token = "order-loan-materials-submitted";
+            status = "贷款资料已提交，金融部门审核中";
+            notifyStore = false;
+        } else if (EVENT_LOAN_FINANCE_APPROVED.equals(eventType)) {
+            token = "order-loan-approved";
+            status = "金融方案审批已通过，等待银行放款";
+            notifyStore = false;
+        } else if (EVENT_LOAN_FINANCE_REJECTED.equals(eventType)) {
+            token = "order-loan-rejected";
+            status = StringUtils.isEmpty(reason) ? "金融方案审批未通过，请及时补充资料"
+                : "金融方案审批未通过：" + reason;
+            notifyStore = true;
+        } else if (EVENT_LOAN_FINANCE_FUNDED.equals(eventType)) {
+            token = "order-loan-funded";
+            status = "银行贷款已放款，订单可继续办理";
+            notifyStore = true;
+        } else if (EVENT_PURCHASE_FEES_CONFIRMED.equals(eventType)) {
+            token = "order-fees-confirmed";
+            status = "最终落地费用已确认，待支付尾款";
+            notifyStore = true;
+        } else {
             return;
         }
-        dispatchAfterCommit(SCENE_ORDER, order.getReferrerUserId(), "order-delivered:" + order.getId(), Map.of(
+        String outId = token + ":" + order.getId() + ":"
+            + (StringUtils.isEmpty(eventVersion) ? "v1" : eventVersion);
+        Map<String, String> params = Map.of(
             "orderNo", text(order.getOrderNo()),
             "customerName", customerName(customer),
-            "orderStatus", "已完成交付"
-        ));
-        notifyStoreManagers(SCENE_ORDER, order.getStoreId(), "order-delivered:" + order.getId(), Map.of(
-            "orderNo", text(order.getOrderNo()), "customerName", customerName(customer), "orderStatus", "已完成交付"
-        ));
+            "orderStatus", status,
+            "storeId", order.getStoreId() == null ? "" : String.valueOf(order.getStoreId()),
+            "businessNo", text(order.getOrderNo())
+        );
+        dispatch(SCENE_ORDER, order.getReferrerUserId(), outId, params, true, false);
+        if (notifyStore) {
+            dispatchStoreManagersFromOutbox(SCENE_ORDER, order.getStoreId(), outId, params, false);
+        }
     }
 
-    public void notifyLeadAssigned(DistSalesLead lead) {
-        if (lead == null || lead.getAssignedSalesmanId() == null) {
-            return;
+    /** Dispatches a durable lead event from the outbox and propagates delivery failures for retry. */
+    public void dispatchLeadNotificationFromOutbox(DistSalesLead lead, String eventType, String statusLabel) {
+        if (lead == null || lead.getId() == null) {
+            throw new ServiceException("线索通知缺少线索信息");
         }
-        dispatchAfterCommit(SCENE_LEAD, lead.getAssignedSalesmanId(),
-            "lead-assigned:" + lead.getId() + ":" + lead.getAssignedSalesmanId(), Map.of(
-                "customerName", text(lead.getCustomerName()),
-                "carModelName", text(lead.getDesiredCarModelName())
-            ));
-        notifyStoreManagers(SCENE_LEAD, lead.getStoreId(), "lead-assigned:" + lead.getId(), Map.of(
+        String outId = eventType + ":" + lead.getId();
+        Map<String, String> params = Map.of(
             "customerName", text(lead.getCustomerName()),
-            "carModelName", text(lead.getDesiredCarModelName())
-        ));
+            "carModelName", text(lead.getDesiredCarModelName()),
+            "leadStatus", text(statusLabel),
+            "storeId", lead.getStoreId() == null ? "" : String.valueOf(lead.getStoreId()),
+            "businessNo", "LEAD-" + lead.getId()
+        );
+        boolean unassignedLead = "lead-created".equals(eventType);
+        boolean followUpOverdue = eventType.startsWith("lead-followup-overdue:");
+        boolean highValueLost = eventType.equals("lead-status:invalid")
+            && lead.getLeadLevel() == com.ruoyi.backend.enums.SalesLeadLevel.A;
+        if (unassignedLead || followUpOverdue || highValueLost) {
+            messageNotifyService.publishBackendSceneNotificationFromOutbox(SCENE_LEAD, outId, params);
+        }
+        if (!unassignedLead && lead.getAssignedSalesmanId() != null) {
+            dispatch(SCENE_LEAD, lead.getAssignedSalesmanId(), outId, params, true);
+        }
+        // 普通个人跟进不广播给整店；仅无人认领、跟进超时和高价值流失需要店长介入。
+        if (unassignedLead || followUpOverdue || highValueLost) {
+            dispatchStoreManagersFromOutbox(SCENE_LEAD, lead.getStoreId(), outId, params);
+        }
     }
 
-    public void notifyAfterSaleCreated(DistAfterSaleCase afterSaleCase, CarOrder order, DistUser customer) {
-        if (afterSaleCase == null || order == null) {
+    /** Dispatches a durable after-sale event from the outbox and propagates delivery failures for retry. */
+    public void dispatchAfterSaleNotificationFromOutbox(DistAfterSaleCase afterSaleCase, CarOrder order,
+                                                         DistUser customer, String eventCode, String statusLabel) {
+        if (afterSaleCase == null || afterSaleCase.getId() == null || StringUtils.isEmpty(eventCode)) {
+            throw new ServiceException("售后通知缺少案件或事件信息");
+        }
+        String outId = "created".equals(eventCode)
+            ? "after-sale-created:" + afterSaleCase.getId()
+            : "after-sale-status:" + afterSaleCase.getId() + ":" + eventCode;
+        Map<String, String> params = Map.of(
+            "serviceNo", text(afterSaleCase.getCaseNo()), "customerName", customerName(customer),
+            "caseTitle", text(afterSaleCase.getTitle()), "caseStatus", text(statusLabel),
+            "storeId", order == null || order.getStoreId() == null ? "" : String.valueOf(order.getStoreId()),
+            "businessNo", text(afterSaleCase.getCaseNo())
+        );
+        messageNotifyService.publishBackendSceneNotificationFromOutbox(SCENE_AFTER_SALE, outId, params);
+        if (order == null) {
             return;
         }
-        dispatchAfterCommit(SCENE_AFTER_SALE, order.getReferrerUserId(), "after-sale-created:" + afterSaleCase.getId(), Map.of(
-            "serviceNo", text(afterSaleCase.getCaseNo()),
-            "customerName", customerName(customer),
-            "caseTitle", text(afterSaleCase.getTitle())
-        ));
-        notifyStoreManagers(SCENE_AFTER_SALE, order.getStoreId(), "after-sale-created:" + afterSaleCase.getId(), Map.of(
-            "serviceNo", text(afterSaleCase.getCaseNo()), "customerName", customerName(customer), "caseTitle", text(afterSaleCase.getTitle())
-        ));
+        dispatch(SCENE_AFTER_SALE, order.getReferrerUserId(), outId, params, true);
+        dispatchStoreManagersFromOutbox(SCENE_AFTER_SALE, order.getStoreId(), outId, params);
+    }
+
+    /**
+     * 维保和救援订单复用售后场景模板，但使用独立业务键，避免与售后案件 ID 碰撞。
+     * 调用方是 Outbox 消费器，因此任一收件端失败都必须向上抛出以触发重试。
+     */
+    public void dispatchServiceOrderNotificationFromOutbox(String serviceType, Long orderId, String serviceNo,
+                                                            Long salesmanUserId, Long storeId, String customerName,
+                                                            String eventCode, String statusLabel) {
+        if (orderId == null || StringUtils.isEmpty(serviceType) || StringUtils.isEmpty(eventCode)) {
+            throw new ServiceException("服务订单通知缺少订单类型、订单或事件信息");
+        }
+        String outId = ServiceOrderNotificationService.outId(serviceType, orderId, eventCode);
+        String serviceName = ServiceOrderNotificationService.TYPE_RESCUE.equals(serviceType)
+            ? "道路救援" : "上门维保";
+        Map<String, String> params = Map.of(
+            "serviceNo", text(serviceNo),
+            "customerName", text(customerName),
+            "caseTitle", serviceName,
+            "caseStatus", text(statusLabel),
+            "storeId", storeId == null ? "" : String.valueOf(storeId),
+            "businessNo", text(serviceNo)
+        );
+        messageNotifyService.publishBackendSceneNotificationFromOutbox(SCENE_AFTER_SALE, outId, params);
+        if (salesmanUserId != null) {
+            dispatch(SCENE_AFTER_SALE, salesmanUserId, outId, params, true);
+        }
+        dispatchStoreManagersFromOutbox(SCENE_AFTER_SALE, storeId, outId, params);
     }
 
     /**
@@ -180,20 +319,24 @@ public class SalesmanBusinessNotificationService {
      * 事件键必须包含状态，以便各自可达一次，同时能够抵御同一操作的重复提交或事务重试。
      */
     private void notifyCommissionSettlementChanged(DistFinanceSettlement settlement, String eventType,
-                                                    String settlementStatus, boolean propagateFailure) {
+                                                     String settlementStatus, boolean propagateFailure) {
         if (settlement == null) {
             return;
         }
-        dispatchAfterCommit(SCENE_COMMISSION, settlement.getBeneficiaryUserId(),
-            "commission-settlement-" + eventType + ":" + settlement.getId() + ":" + settlement.getBeneficiaryUserId(), Map.of(
+        String outId = "commission-settlement-" + eventType + ":" + settlement.getId() + ":"
+            + settlement.getBeneficiaryUserId();
+        Map<String, String> params = Map.of(
                 "settlementNo", text(settlement.getSettlementNo()),
                 "amount", amountYuan(settlement.getTotalAmountCents()),
                 "settlementStatus", settlementStatus
-        ), propagateFailure);
+        );
+        if (propagateFailure) {
+            messageNotifyService.publishBackendSceneNotificationFromOutbox(SCENE_COMMISSION, outId, params);
+        }
+        dispatchAfterCommit(SCENE_COMMISSION, settlement.getBeneficiaryUserId(), outId, params, propagateFailure);
         DistUser beneficiary = settlement.getBeneficiaryUserId() == null
             ? null : distUserService.getById(settlement.getBeneficiaryUserId());
-        notifyStoreManagers(SCENE_COMMISSION, beneficiary == null ? null : beneficiary.getStoreId(),
-            "commission-settlement-" + eventType + ":" + settlement.getId() + ":" + settlement.getBeneficiaryUserId(), Map.of(
+        notifyStoreManagers(SCENE_COMMISSION, beneficiary == null ? null : beneficiary.getStoreId(), outId, Map.of(
                 "settlementNo", text(settlement.getSettlementNo()),
                 "amount", amountYuan(settlement.getTotalAmountCents()),
                 "settlementStatus", settlementStatus
@@ -290,7 +433,12 @@ public class SalesmanBusinessNotificationService {
     }
 
     private void dispatch(String sceneCode, Long receiverUserId, String outId, Map<String, String> templateParams,
-                          boolean propagateFailure) {
+                           boolean propagateFailure) {
+        dispatch(sceneCode, receiverUserId, outId, templateParams, propagateFailure, true);
+    }
+
+    private void dispatch(String sceneCode, Long receiverUserId, String outId, Map<String, String> templateParams,
+                          boolean propagateFailure, boolean publishBackend) {
         try {
             DistUser salesman = salesmanStoreAccessService.findActiveSalesmanStore(receiverUserId);
             if (salesman == null || salesman.getRoleType() != DistUserRoleType.SALESMAN) {
@@ -306,7 +454,11 @@ public class SalesmanBusinessNotificationService {
             dto.setAppPushTemplateParams(templateParams);
             dto.setSmsTemplateParams(templateParams);
             dto.setWechatData(templateParams);
-            messageNotifyService.dispatchSceneNotification(dto);
+            if (publishBackend) {
+                messageNotifyService.dispatchSceneNotification(dto);
+            } else {
+                messageNotifyService.dispatchRecipientSceneNotification(dto);
+            }
         } catch (Exception exception) {
             // 通知失败不能破坏主业务；错误日志保留场景、收件人与业务幂等键供后续补发排查。
             log.error("业务员个人通知派发失败，sceneCode={}, receiverUserId={}, outId={}",
@@ -346,6 +498,35 @@ public class SalesmanBusinessNotificationService {
     /**
      * 系统公告没有特定业务门店，需要广播给全部启用中的店长；每位店长仍以接收人维度幂等。
      */
+    /**
+     * The outbox consumer already runs after the producer transaction, so it must not register an afterCommit callback.
+     * A failed recipient throws to retain the event for retry; previously delivered recipients are protected by the
+     * dispatch-log idempotency key.
+     */
+    private void dispatchStoreManagersFromOutbox(String sceneCode, Long storeId, String outId,
+                                                  Map<String, String> templateParams) {
+        dispatchStoreManagersFromOutbox(sceneCode, storeId, outId, templateParams, true);
+    }
+
+    private void dispatchStoreManagersFromOutbox(String sceneCode, Long storeId, String outId,
+                                                  Map<String, String> templateParams, boolean publishBackend) {
+        if (storeId == null) {
+            return;
+        }
+        List<DistUser> managers = distUserService.list(new LambdaQueryWrapper<DistUser>()
+            .eq(DistUser::getStoreId, storeId)
+            .eq(DistUser::getRoleType, DistUserRoleType.STORE)
+            .eq(DistUser::getStatus, false)
+            .and(wrapper -> wrapper.isNull(DistUser::getJobStatus)
+                .or().eq(DistUser::getJobStatus, "")
+                .or().eq(DistUser::getJobStatus, "active")));
+        for (DistUser manager : managers) {
+            if (manager.getId() != null) {
+                dispatchStoreManager(sceneCode, manager, outId, templateParams, true, publishBackend);
+            }
+        }
+    }
+
     private void notifyAllStoreManagers(String sceneCode, String outId, Map<String, String> templateParams) {
         dispatchAfterCommit(() -> distUserService.list(new LambdaQueryWrapper<DistUser>()
                 .eq(DistUser::getRoleType, DistUserRoleType.STORE)
@@ -373,11 +554,14 @@ public class SalesmanBusinessNotificationService {
      * 或已存在相同业务键的通知均是确定性跳过，不应触发重试。</p>
      */
     private void dispatchStoreManager(String sceneCode, DistUser manager, String outId,
-                                      Map<String, String> templateParams, boolean propagateFailure) {
+                                       Map<String, String> templateParams, boolean propagateFailure) {
+        dispatchStoreManager(sceneCode, manager, outId, templateParams, propagateFailure, true);
+    }
+
+    private void dispatchStoreManager(String sceneCode, DistUser manager, String outId,
+                                      Map<String, String> templateParams, boolean propagateFailure,
+                                      boolean publishBackend) {
         if (manager.getStoreId() == null || !isActiveStoreManager(manager)) {
-            return;
-        }
-        if (isAlreadyDispatched(sceneCode, manager.getId(), outId)) {
             return;
         }
         try {
@@ -388,7 +572,11 @@ public class SalesmanBusinessNotificationService {
             dto.setAppPushTemplateParams(templateParams);
             dto.setSmsTemplateParams(templateParams);
             dto.setWechatData(templateParams);
-            messageNotifyService.dispatchSceneNotification(dto);
+            if (publishBackend) {
+                messageNotifyService.dispatchSceneNotification(dto);
+            } else {
+                messageNotifyService.dispatchRecipientSceneNotification(dto);
+            }
         } catch (Exception exception) {
             log.error("门店通知派发失败，sceneCode={}, receiverUserId={}, outId={}",
                 sceneCode, manager.getId(), outId, exception);
@@ -421,14 +609,6 @@ public class SalesmanBusinessNotificationService {
                 action.run();
             }
         });
-    }
-
-    private boolean isAlreadyDispatched(String sceneCode, Long receiverUserId, String outId) {
-        return notifyLogMapper.selectCount(new LambdaQueryWrapper<DistMessageNotifyLog>()
-            .eq(DistMessageNotifyLog::getSceneCode, sceneCode)
-            .eq(DistMessageNotifyLog::getReceiverUserId, receiverUserId)
-            .eq(DistMessageNotifyLog::getOutId, outId)
-            .last("LIMIT 1")) > 0;
     }
 
     private String customerName(DistUser customer) {

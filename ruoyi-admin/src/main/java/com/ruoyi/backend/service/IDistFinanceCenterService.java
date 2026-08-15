@@ -42,7 +42,17 @@ public interface IDistFinanceCenterService {
     Long createSettlement(FinanceSettlementCreateDTO dto);
     void auditSettlement(Long id, FinanceAuditDTO dto);
     Long createWithdrawal(FinanceWithdrawalCreateDTO dto);
+
+    /**
+     * 提现审核只允许做通过或驳回，付款动作必须进入独立的付款入口。
+     * 这样审核权限不能被复用为资金支付权限。
+     */
     void auditWithdrawal(Long id, FinanceAuditDTO dto);
+
+    /**
+     * 提现付款只允许做付款或付款取消，调用方必须具有独立付款权限。
+     */
+    void payWithdrawal(Long id, FinanceAuditDTO dto);
 
     /** 创建有审计来源的财务调账台账，不直接改写历史台账金额。 */
     Long createLedgerAdjustment(FinanceLedgerAdjustmentDTO dto);

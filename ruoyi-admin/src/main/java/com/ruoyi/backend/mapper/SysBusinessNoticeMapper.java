@@ -18,7 +18,12 @@ public interface SysBusinessNoticeMapper
      */
     int selectBusinessNoticeTableCount();
 
-    int claimBusinessEvent(@Param("sceneCode") String sceneCode, @Param("outId") String outId);
+    int claimBusinessEvent(@Param("sceneCode") String sceneCode, @Param("outId") String outId,
+        @Param("eventCode") String eventCode, @Param("businessType") String businessType,
+        @Param("aggregateType") String aggregateType, @Param("aggregateId") Long aggregateId,
+        @Param("businessNo") String businessNo, @Param("storeId") Long storeId,
+        @Param("priority") String priority, @Param("requiresAction") boolean requiresAction,
+        @Param("redirectPath") String redirectPath, @Param("eventVersion") String eventVersion);
 
     int bindBusinessEventNotice(@Param("sceneCode") String sceneCode, @Param("outId") String outId,
         @Param("noticeId") Long noticeId);

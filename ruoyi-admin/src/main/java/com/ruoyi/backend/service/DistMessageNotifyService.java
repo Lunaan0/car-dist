@@ -36,6 +36,11 @@ import java.util.Map;
 @RequiredArgsConstructor
 public class DistMessageNotifyService {
 
+    /** Outbox event names for backend-only publish/process operations. */
+    public static final String EVENT_BACKEND_SCENE_PUBLISH = "BACKEND_SCENE_PUBLISH";
+    public static final String EVENT_BACKEND_SCENE_PROCESS = "BACKEND_SCENE_PROCESS";
+    public static final String EVENT_PERSONAL_SCENE_PUBLISH = "PERSONAL_SCENE_PUBLISH";
+
     private final IDistMessageNotifyConfigService distMessageNotifyConfigService;
     private final IDistUserService distUserService;
     private final IDistUserReminderSettingService distUserReminderSettingService;
@@ -50,6 +55,20 @@ public class DistMessageNotifyService {
      * 统一通知分发入口：读取场景配置后，按 APP、短信、微信三个通道分别尝试发送并沉淀日志。
      */
     public DistMessageNotifyDispatchVO dispatchSceneNotification(DistMessageNotifyDispatchDTO dto) {
+        return dispatchSceneNotification(dto, true);
+    }
+
+    /**
+     * 只向已经解析出的 App 接收人分发消息，不再镜像一条后台待办。
+     * 适用于金融审批结果等场景：后台职责工单已经由订单编排服务按金融岗位创建，
+     * 这里仅告知归属业务员或门店，避免同一业务事实产生两份不同部门范围的后台任务。
+     */
+    public DistMessageNotifyDispatchVO dispatchRecipientSceneNotification(DistMessageNotifyDispatchDTO dto) {
+        return dispatchSceneNotification(dto, false);
+    }
+
+    private DistMessageNotifyDispatchVO dispatchSceneNotification(DistMessageNotifyDispatchDTO dto,
+                                                                    boolean publishBackend) {
         if (dto == null) {
             throw new ServiceException("通知分发参数不能为空");
         }
@@ -77,7 +96,9 @@ public class DistMessageNotifyService {
         applySmsResult(result, config, sceneConfig, dto, receiver);
         applyWechatResult(result, config, sceneConfig, dto, receiver);
         persistDispatchLog(dto, result, receiver, claimedLogId);
-        publishBackendNotice(config, sceneConfig, dto);
+        if (publishBackend) {
+            publishBackendNotice(config, sceneConfig, dto);
+        }
         return result;
     }
 
@@ -129,6 +150,112 @@ public class DistMessageNotifyService {
     }
 
     /**
+     * Publishes a backend-only notice from an outbox consumer. The consumer already runs after the producer
+     * transaction commits, so this method deliberately neither registers an after-commit callback nor swallows
+     * errors: an infrastructure failure must return the event to the outbox retry/dead-letter flow.
+     */
+    public void publishBackendSceneNotificationFromOutbox(String sceneCode, String outId,
+                                                           Map<String, String> templateParams) {
+        if (StringUtils.isEmpty(sceneCode) || StringUtils.isEmpty(outId)) {
+            throw new ServiceException("后台业务通知缺少场景或业务键");
+        }
+        DistMessageNotifyConfigDTO config = distMessageNotifyConfigService.getRuntimeConfig();
+        DistMessageNotifySceneDTO sceneConfig = resolveSceneConfig(config, sceneCode);
+        if (!Boolean.TRUE.equals(config.getConfigEnabled()) || !Boolean.TRUE.equals(sceneConfig.getSceneEnabled())) {
+            return;
+        }
+        Long storeId = parseLong(templateParams == null ? null : templateParams.get("storeId"));
+        String businessNo = templateParams == null ? null : templateParams.get("businessNo");
+        sysBusinessNoticeBridgeService.publish(sceneCode, outId,
+            renderTemplate(sceneConfig.getAppPushTitleTemplate(), templateParams),
+            renderTemplate(sceneConfig.getAppPushContentTemplate(), templateParams), storeId, businessNo);
+    }
+
+    /**
+     * Completes a backend task from an outbox consumer. User id {@code 0} is the explicit automated-workflow
+     * operator; the recipient mapper treats it as a deliberate all-recipient transition, never as a logged-in user.
+     */
+    public void processBackendSceneNotificationFromOutbox(String sceneCode, String outId,
+                                                           String processStatus, String remark) {
+        if (StringUtils.isEmpty(sceneCode) || StringUtils.isEmpty(outId) || StringUtils.isEmpty(processStatus)) {
+            throw new ServiceException("鍚庡彴寰呭姙澶勭悊缂哄皯鍦烘櫙銆佷笟鍔￠敭鎴栫姸鎬?");
+        }
+        sysBusinessNoticeBridgeService.processBusinessEvent(0L, sceneCode, outId, processStatus, remark);
+    }
+
+    /** Prefix variant used when an aggregate has multiple versioned phase notifications. */
+    public void processBackendSceneNotificationsByOutIdPrefixFromOutbox(String sceneCode, String outIdPrefix,
+                                                                         String processStatus, String remark) {
+        if (StringUtils.isEmpty(sceneCode) || StringUtils.isEmpty(outIdPrefix) || StringUtils.isEmpty(processStatus)) {
+            throw new ServiceException("鍚庡彴寰呭姙浜嬩欢缂哄皯鍦烘櫙銆佷笟鍔￠敭鎴栫姸鎬?");
+        }
+        sysBusinessNoticeBridgeService.processBusinessEventsByOutIdPrefix(0L, sceneCode, outIdPrefix,
+            processStatus, remark);
+    }
+
+    /**
+     * Mirrors a completed business workflow into the independent backend task inbox. This intentionally does not mark
+     * ordinary system announcements as read, because reading a notice and completing the related business operation
+     * are separate states.
+     */
+    public void processBackendSceneNotification(String sceneCode, String outId, String processStatus, String remark) {
+        if (StringUtils.isEmpty(sceneCode) || StringUtils.isEmpty(outId) || StringUtils.isEmpty(processStatus)) {
+            return;
+        }
+        Runnable task = () -> {
+            try {
+                sysBusinessNoticeBridgeService.processBusinessEvent(resolveProcessOperatorUserId(), sceneCode, outId,
+                    processStatus, remark);
+            } catch (Exception exception) {
+                log.error("Failed to update backend business notification, sceneCode={}, outId={}", sceneCode, outId,
+                    exception);
+            }
+        };
+        if (TransactionSynchronizationManager.isSynchronizationActive()
+            && TransactionSynchronizationManager.isActualTransactionActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    task.run();
+                }
+            });
+            return;
+        }
+        task.run();
+    }
+
+    /**
+     * Completes earlier phases of one backend-owned workflow before a later phase is published. The prefix is always
+     * constructed by server-side services and is never accepted from an API request.
+     */
+    public void processBackendSceneNotificationsByOutIdPrefix(String sceneCode, String outIdPrefix,
+                                                                String processStatus, String remark) {
+        if (StringUtils.isEmpty(sceneCode) || StringUtils.isEmpty(outIdPrefix) || StringUtils.isEmpty(processStatus)) {
+            return;
+        }
+        Runnable task = () -> {
+            try {
+                sysBusinessNoticeBridgeService.processBusinessEventsByOutIdPrefix(resolveProcessOperatorUserId(), sceneCode,
+                    outIdPrefix, processStatus, remark);
+            } catch (Exception exception) {
+                log.error("Failed to update backend business notifications, sceneCode={}, outIdPrefix={}", sceneCode,
+                    outIdPrefix, exception);
+            }
+        };
+        if (TransactionSynchronizationManager.isSynchronizationActive()
+            && TransactionSynchronizationManager.isActualTransactionActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    task.run();
+                }
+            });
+            return;
+        }
+        task.run();
+    }
+
+    /**
      * 为指定 App 用户创建只在个人通知中心展示的站内通知。
      *
      * <p>该入口用于提现审核结果等“告知申请人”的消息：它复用全局、场景和 App 通道开关，
@@ -159,8 +286,23 @@ public class DistMessageNotifyService {
         publishTask.run();
     }
 
+    /** Outbox variant used by transactional business services; transient persistence failures must be retried. */
+    public void publishPersonalInAppNotificationFromOutbox(String sceneCode, Long receiverUserId, String outId,
+                                                            String title, String content) {
+        if (StringUtils.isEmpty(sceneCode) || receiverUserId == null || StringUtils.isEmpty(outId)
+            || (StringUtils.isEmpty(title) && StringUtils.isEmpty(content))) {
+            throw new ServiceException("涓汉閫氱煡浜嬩欢缂哄皯鎺ユ敹浜恒€佸満鏅垨涓氬姟閿?");
+        }
+        doPublishPersonalInAppNotification(sceneCode, receiverUserId, outId, title, content, true);
+    }
+
     private void doPublishPersonalInAppNotification(String sceneCode, Long receiverUserId, String outId,
                                                     String title, String content) {
+        doPublishPersonalInAppNotification(sceneCode, receiverUserId, outId, title, content, false);
+    }
+
+    private void doPublishPersonalInAppNotification(String sceneCode, Long receiverUserId, String outId,
+                                                    String title, String content, boolean propagateFailure) {
         try {
             DistMessageNotifyConfigDTO config = distMessageNotifyConfigService.getRuntimeConfig();
             DistMessageNotifySceneDTO sceneConfig = resolveSceneConfig(config, sceneCode);
@@ -201,6 +343,9 @@ public class DistMessageNotifyService {
             result.setWechatMessage("本次仅生成站内个人通知");
             persistDispatchLog(dto, result, receiver, claimedLogId);
         } catch (Exception exception) {
+            if (propagateFailure) {
+                throw new ServiceException("涓汉绔欏唴閫氱煡鍐欏叆澶辫触: " + exception.getMessage());
+            }
             log.error("个人站内通知写入失败，sceneCode={}, receiverUserId={}, outId={}",
                 sceneCode, receiverUserId, outId, exception);
         }
@@ -536,6 +681,18 @@ public class DistMessageNotifyService {
     }
 
     /** 定时任务和事务提交回调没有登录上下文，留痕统一使用 system，避免消息已发送但站内日志写入失败。 */
+    /**
+     * Scheduled outbox consumers have no authenticated principal. User id 0 explicitly records an automated workflow
+     * and avoids attributing a system state transition to the super administrator.
+     */
+    private Long resolveProcessOperatorUserId() {
+        try {
+            return SecurityUtils.getUserId();
+        } catch (Exception exception) {
+            return 0L;
+        }
+    }
+
     private String resolveOperator() {
         try {
             return SecurityUtils.getUsername();
@@ -559,5 +716,16 @@ public class DistMessageNotifyService {
             }
         }
         return rendered;
+    }
+
+    private Long parseLong(String value) {
+        if (StringUtils.isEmpty(value)) {
+            return null;
+        }
+        try {
+            return Long.valueOf(value.trim());
+        } catch (NumberFormatException ignored) {
+            return null;
+        }
     }
 }

@@ -355,8 +355,9 @@ public class CarFinanceServiceImpl implements ICarFinanceService {
         appendRecord(financeCase.getId(), previous, target, trimToNull(transitionDTO.getRemark()));
         if (MATERIAL_REVIEW.equals(target)) {
             outboxService.append("car_order", financeCase.getOrderId(), "LOAN_MATERIALS_SUBMITTED",
-                "LOAN_MATERIALS_SUBMITTED:" + financeCase.getId(),
-                Map.of("orderId", financeCase.getOrderId(), "financeCaseId", financeCase.getId()));
+                "LOAN_MATERIALS_SUBMITTED:" + financeCase.getId() + ":" + now,
+                Map.of("orderId", financeCase.getOrderId(), "financeCaseId", financeCase.getId(),
+                    "submittedTime", now.toString()));
         }
         if (REJECTED.equals(target)) {
             outboxService.append("car_order", financeCase.getOrderId(), "LOAN_FINANCE_REJECTED",

@@ -15,6 +15,7 @@ import com.ruoyi.backend.mapper.DistRescueOrderProgressMapper;
 import com.ruoyi.backend.mapper.DistServiceTechnicianMapper;
 import com.ruoyi.backend.service.DistBusinessAttributionSnapshotService;
 import com.ruoyi.backend.service.OwnerSalesmanAttributionService;
+import com.ruoyi.backend.service.ServiceOrderNotificationService;
 
 import com.ruoyi.backend.service.IDistRescueOrderService;
 import com.ruoyi.backend.service.IDistRescueServiceService;
@@ -47,6 +48,7 @@ public class DistRescueOrderServiceImpl extends ServiceImpl<DistRescueOrderMappe
     private final DistRescueOrderProgressMapper distRescueOrderProgressMapper;
     private final DistServiceTechnicianMapper distServiceTechnicianMapper;
     private final DistBusinessAttributionSnapshotService attributionSnapshotService;
+    private final ServiceOrderNotificationService serviceOrderNotificationService;
 
 
     @Override
@@ -119,6 +121,8 @@ public class DistRescueOrderServiceImpl extends ServiceImpl<DistRescueOrderMappe
             "after_sale", "rescue_order_commission", order.getId(), order.getOrderNo(),
             distUserId, attribution
         );
+        serviceOrderNotificationService.appendRescueEvent(
+            order, "created", RescueOrderStatus.PENDING.getText(), false);
         return order;
     }
 
@@ -169,6 +173,8 @@ public class DistRescueOrderServiceImpl extends ServiceImpl<DistRescueOrderMappe
             throw new ServiceException("救援订单状态已变化，请刷新后重试");
         }
         clearPreviousLocation(technicianId);
+        serviceOrderNotificationService.appendRescueEvent(
+            requireOrder(orderId), "assigned", "已派工", false, "created");
     }
 
     @Override
@@ -189,6 +195,9 @@ public class DistRescueOrderServiceImpl extends ServiceImpl<DistRescueOrderMappe
         }
         clearPreviousLocation(technicianId);
         appendProgress(orderId, RescueOrderStatus.ON_THE_WAY, "救援技师已接单，正在赶往现场", operatorId, operatorName);
+        serviceOrderNotificationService.appendRescueEvent(
+            requireOrder(orderId), "on-the-way", RescueOrderStatus.ON_THE_WAY.getText(), false,
+            "created", "assigned");
     }
 
     @Override
@@ -222,6 +231,9 @@ public class DistRescueOrderServiceImpl extends ServiceImpl<DistRescueOrderMappe
             throw new ServiceException("当前救援订单无法完工");
         }
         appendProgress(orderId, RescueOrderStatus.COMPLETED, "道路救援已完成", operatorId, operatorName);
+        serviceOrderNotificationService.appendRescueEvent(
+            requireOrder(orderId), "completed", RescueOrderStatus.COMPLETED.getText(), true,
+            "created", "assigned", "on-the-way", "rescuing");
     }
 
     @Override
@@ -240,6 +252,9 @@ public class DistRescueOrderServiceImpl extends ServiceImpl<DistRescueOrderMappe
             throw new ServiceException("救援订单状态已变化，请刷新后重试");
         }
         appendProgress(orderId, RescueOrderStatus.COMPLETED, "道路救援已由售后确认完工", null, operatorName);
+        serviceOrderNotificationService.appendRescueEvent(
+            requireOrder(orderId), "completed", RescueOrderStatus.COMPLETED.getText(), true,
+            "created", "assigned", "on-the-way", "rescuing");
     }
 
     @Override
@@ -290,6 +305,14 @@ public class DistRescueOrderServiceImpl extends ServiceImpl<DistRescueOrderMappe
             throw new ServiceException("救援订单已被改派或状态已变化，请刷新后重试");
         }
         appendProgress(orderId, target, progressDesc, operatorId, operatorName);
+        DistRescueOrder order = requireOrder(orderId);
+        if (target == RescueOrderStatus.ON_THE_WAY) {
+            serviceOrderNotificationService.appendRescueEvent(
+                order, "on-the-way", target.getText(), false, "created", "assigned");
+        } else if (target == RescueOrderStatus.RESCUING) {
+            serviceOrderNotificationService.appendRescueEvent(
+                order, "rescuing", target.getText(), false, "created", "assigned", "on-the-way");
+        }
     }
 
     private void cancelOrder(DistRescueOrder order, String reason, boolean allowRescuing,
@@ -313,6 +336,9 @@ public class DistRescueOrderServiceImpl extends ServiceImpl<DistRescueOrderMappe
         }
         appendProgress(order.getId(), RescueOrderStatus.CANCELLED,
             "道路救援已取消：" + normalizedReason, operatorId, operatorName);
+        serviceOrderNotificationService.appendRescueEvent(
+            requireOrder(order.getId()), "cancelled", RescueOrderStatus.CANCELLED.getText(), true,
+            "created", "assigned", "on-the-way", "rescuing");
     }
 
     private void appendProgress(Long orderId, RescueOrderStatus status, String description,

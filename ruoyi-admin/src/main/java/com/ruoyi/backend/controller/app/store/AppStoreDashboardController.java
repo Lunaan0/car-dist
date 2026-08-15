@@ -131,6 +131,19 @@ public class AppStoreDashboardController {
             getRequiredDistUserId(), pageNum, pageSize, category, readStatus, sceneCode));
     }
 
+    @Operation(summary = "查询门店通知详情", description = "只返回当前店长本人可见的消息详情，并在读取成功后标记已读；不会变更工单、订单或财务业务状态。")
+    @GetMapping("/notifications/{id}")
+    public AjaxResult getNotification(@PathVariable Long id) {
+        return AjaxResult.success(storeDashboardService.getNotification(getRequiredDistUserId(), id));
+    }
+
+    @Operation(summary = "查询门店未读通知数", description = "只统计当前店长本人在当前启用消息场景下可见的未读消息。")
+    @GetMapping("/notifications/unread-count")
+    public AjaxResult notificationUnreadCount() {
+        return AjaxResult.success(java.util.Map.of("unreadCount",
+            storeDashboardService.countUnreadNotifications(getRequiredDistUserId())));
+    }
+
     @Operation(summary = "标记门店通知已读", description = "仅标记当前店长可见的指定通知。")
     @PutMapping("/notifications/{id}/read")
     public AjaxResult markNotificationRead(@PathVariable Long id) {

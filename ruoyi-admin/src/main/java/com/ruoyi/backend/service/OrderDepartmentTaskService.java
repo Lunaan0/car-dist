@@ -55,8 +55,10 @@ public class OrderDepartmentTaskService extends ServiceImpl<OrderDepartmentTaskM
         }
         if ("CAR_ORDER_CANCELLED".equals(type)) {
             JsonNode payload = readPayload(event);
+            String reason = payload.path("reason").asText("购车订单已取消");
+            cancelOutstandingTasks(event.getAggregateId(), reason);
             orderFlowLogService.recordOrderCancellation(event.getAggregateId(), event.getCreateTime(),
-                payload.path("reason").asText("购车订单已取消"));
+                reason);
             return;
         }
         if ("CONTRACT_SIGNED".equals(type)) {
@@ -97,13 +99,14 @@ public class OrderDepartmentTaskService extends ServiceImpl<OrderDepartmentTaskM
             return;
         }
         if ("LOAN_MATERIALS_SUBMITTED".equals(type)) {
-            markProcessing(event.getAggregateId(), "finance", "review_loan_materials");
+            startFinanceReviewRound(event.getAggregateId());
             recordFlow(event, event.getAggregateId(), CarOrderCurrentStep.FINANCE_HANDLE,
                 CarOrderStatus.PROCESSING, "贷款资料已提交金融部门审核", event.getCreateTime());
             return;
         }
         if ("LOAN_FINANCE_APPROVED".equals(type)) {
             JsonNode payload = readPayload(event);
+            complete(event.getAggregateId(), "finance", "review_loan_materials");
             unblock(event.getAggregateId(), "finance_payment", "confirm_bank_funding", null);
             recordFlow(event, event.getAggregateId(), CarOrderCurrentStep.FINANCE_HANDLE,
                 CarOrderStatus.COMPLETED, "金融方案已审批通过", payloadTime(payload, "approvedTime", event.getCreateTime()));
@@ -114,6 +117,7 @@ public class OrderDepartmentTaskService extends ServiceImpl<OrderDepartmentTaskM
         if ("LOAN_FINANCE_REJECTED".equals(type)) {
             JsonNode payload = readPayload(event);
             String reason = payload.path("reason").asText("").trim();
+            rejectFinanceReview(event.getAggregateId(), reason);
             recordFlow(event, event.getAggregateId(), CarOrderCurrentStep.FINANCE_HANDLE,
                 CarOrderStatus.CANCELED, reason.isEmpty() ? "金融方案审批未通过" : "金融方案审批未通过：" + reason,
                 payloadTime(payload, "rejectedTime", event.getCreateTime()));
@@ -213,10 +217,14 @@ public class OrderDepartmentTaskService extends ServiceImpl<OrderDepartmentTaskM
             .eq(OrderDepartmentTask::getOrderId, orderId)
             .eq(OrderDepartmentTask::getDepartmentType, department)
             .eq(OrderDepartmentTask::getTaskType, taskType)
-            .ne(OrderDepartmentTask::getTaskStatus, "completed")
+            .in(OrderDepartmentTask::getTaskStatus, "pending", "processing", "blocked")
             .set(OrderDepartmentTask::getTaskStatus, "completed")
             .set(OrderDepartmentTask::getBlockingReason, null)
             .set(OrderDepartmentTask::getCompletedTime, LocalDateTime.now()));
+        // 部门工单状态与后台收件箱处理状态必须同步；只更新工单表会让铃铛中的待办永久催办。
+        businessNoticeBridgeService.processBusinessEventsByOutIdPrefix(0L, ORDER_TASK_SCENE,
+            String.format("order-task:%d:%s:%s:", orderId, department, taskType),
+            "completed", "订单部门任务已完成");
     }
 
     public void unblock(Long orderId, String department, String taskType, String reason) {
@@ -233,18 +241,82 @@ public class OrderDepartmentTaskService extends ServiceImpl<OrderDepartmentTaskM
     }
 
     public void markProcessing(Long orderId, String department, String taskType) {
+        OrderDepartmentTask latestTask = findLatestTask(orderId, department, taskType);
+        int taskRound = latestTask == null || latestTask.getTaskRound() == null ? 1 : latestTask.getTaskRound();
+        markProcessing(orderId, department, taskType, taskRound);
+    }
+
+    private void markProcessing(Long orderId, String department, String taskType, int taskRound) {
         boolean changed = update(new LambdaUpdateWrapper<OrderDepartmentTask>()
             .eq(OrderDepartmentTask::getOrderId, orderId)
             .eq(OrderDepartmentTask::getDepartmentType, department)
             .eq(OrderDepartmentTask::getTaskType, taskType)
+            .eq(OrderDepartmentTask::getTaskRound, taskRound)
             .in(OrderDepartmentTask::getTaskStatus, "pending", "blocked")
             .set(OrderDepartmentTask::getTaskStatus, "processing")
             .set(OrderDepartmentTask::getBlockingReason, null));
         // 保险、牌证和贷款资料可能从业务入口直接进入办理中，此时才是对应部门第一次具备
         // 处理条件的时刻。与 pending 共用任务级幂等键，避免先解锁后办理产生两条提醒。
-        if (changed || isTaskActionable(orderId, department, taskType, 1)) {
-            publishActionableTaskNotice(orderId, department, taskType, 1);
+        if (changed || isTaskActionable(orderId, department, taskType, taskRound)) {
+            publishActionableTaskNotice(orderId, department, taskType, taskRound);
         }
+    }
+
+    /**
+     * 金融方案被驳回后，原审核工单作为一轮完整事实保留；客户重新提交时创建下一轮，
+     * 避免把旧轮次直接改回处理中而丢失驳回审计记录。Outbox 重放只会命中当前处理中轮次。
+     */
+    private void startFinanceReviewRound(Long orderId) {
+        OrderDepartmentTask latestTask = findLatestTask(orderId, "finance", "review_loan_materials");
+        if (latestTask == null) {
+            create(orderId, "finance", "review_loan_materials", 1, "processing",
+                "contract_signed && required_materials_uploaded", null);
+            return;
+        }
+        int taskRound = latestTask.getTaskRound() == null ? 1 : latestTask.getTaskRound();
+        if (List.of("rejected", "cancelled", "closed").contains(latestTask.getTaskStatus())) {
+            create(orderId, "finance", "review_loan_materials", taskRound + 1, "processing",
+                "contract_signed && required_materials_uploaded", null);
+            return;
+        }
+        markProcessing(orderId, "finance", "review_loan_materials", taskRound);
+    }
+
+    private void rejectFinanceReview(Long orderId, String reason) {
+        update(new LambdaUpdateWrapper<OrderDepartmentTask>()
+            .eq(OrderDepartmentTask::getOrderId, orderId)
+            .eq(OrderDepartmentTask::getDepartmentType, "finance")
+            .eq(OrderDepartmentTask::getTaskType, "review_loan_materials")
+            .in(OrderDepartmentTask::getTaskStatus, "pending", "processing")
+            .set(OrderDepartmentTask::getTaskStatus, "rejected")
+            .set(OrderDepartmentTask::getBlockingReason,
+                StringUtils.isEmpty(reason) ? "金融方案审批未通过" : reason)
+            .set(OrderDepartmentTask::getCompletedTime, LocalDateTime.now()));
+        businessNoticeBridgeService.processBusinessEventsByOutIdPrefix(0L, ORDER_TASK_SCENE,
+            String.format("order-task:%d:finance:review_loan_materials:", orderId),
+            "closed", "金融方案审批未通过");
+    }
+
+    private void cancelOutstandingTasks(Long orderId, String reason) {
+        update(new LambdaUpdateWrapper<OrderDepartmentTask>()
+            .eq(OrderDepartmentTask::getOrderId, orderId)
+            .in(OrderDepartmentTask::getTaskStatus, "pending", "processing", "blocked")
+            .set(OrderDepartmentTask::getTaskStatus, "cancelled")
+            .set(OrderDepartmentTask::getBlockingReason, reason)
+            .set(OrderDepartmentTask::getCompletedTime, LocalDateTime.now()));
+        businessNoticeBridgeService.processBusinessEventsByOutIdPrefix(0L, ORDER_TASK_SCENE,
+            "order-task:" + orderId + ":", "closed", reason);
+    }
+
+    private OrderDepartmentTask findLatestTask(Long orderId, String department, String taskType) {
+        List<OrderDepartmentTask> tasks = list(new LambdaQueryWrapper<OrderDepartmentTask>()
+            .eq(OrderDepartmentTask::getOrderId, orderId)
+            .eq(OrderDepartmentTask::getDepartmentType, department)
+            .eq(OrderDepartmentTask::getTaskType, taskType)
+            .orderByDesc(OrderDepartmentTask::getTaskRound)
+            .orderByDesc(OrderDepartmentTask::getId)
+            .last("LIMIT 1"));
+        return tasks.isEmpty() ? null : tasks.get(0);
     }
 
     /**
@@ -319,14 +391,19 @@ public class OrderDepartmentTaskService extends ServiceImpl<OrderDepartmentTaskM
 
     private void create(Long orderId, String department, String taskType, String status,
                         String prerequisite, String blockingReason) {
+        create(orderId, department, taskType, 1, status, prerequisite, blockingReason);
+    }
+
+    private void create(Long orderId, String department, String taskType, int taskRound, String status,
+                        String prerequisite, String blockingReason) {
         if (count(new LambdaQueryWrapper<OrderDepartmentTask>()
             .eq(OrderDepartmentTask::getOrderId, orderId)
             .eq(OrderDepartmentTask::getDepartmentType, department)
             .eq(OrderDepartmentTask::getTaskType, taskType)
-            .eq(OrderDepartmentTask::getTaskRound, 1)) > 0) {
+            .eq(OrderDepartmentTask::getTaskRound, taskRound)) > 0) {
             // Outbox 重放时再次尝试同一个幂等通知，可补偿“任务已存在但通知尚未落库”的短暂失败。
-            if (isTaskActionable(orderId, department, taskType, 1)) {
-                publishActionableTaskNotice(orderId, department, taskType, 1);
+            if (isTaskActionable(orderId, department, taskType, taskRound)) {
+                publishActionableTaskNotice(orderId, department, taskType, taskRound);
             }
             return;
         }
@@ -336,21 +413,21 @@ public class OrderDepartmentTaskService extends ServiceImpl<OrderDepartmentTaskM
         task.setOrderId(orderId);
         task.setDepartmentType(department);
         task.setTaskType(taskType);
-        task.setTaskRound(1);
+        task.setTaskRound(taskRound);
         task.setTaskStatus(status);
         task.setPrerequisiteExpression(prerequisite);
         task.setBlockingReason(blockingReason);
-        task.setDueTime(LocalDateTime.now().plusDays(3));
+        task.setDueTime(LocalDateTime.now().plusDays(1));
         task.setCreateBy("event-orchestrator");
         try {
             save(task);
-            if ("pending".equals(status)) {
-                publishActionableTaskNotice(orderId, department, taskType, 1);
+            if (List.of("pending", "processing").contains(status)) {
+                publishActionableTaskNotice(orderId, department, taskType, taskRound);
             }
         } catch (DuplicateKeyException ignored) {
             // 另一个 Outbox 消费者已经按相同的确定性键生成了该工单，忽略重复插入即可。
-            if ("pending".equals(status)) {
-                publishActionableTaskNotice(orderId, department, taskType, 1);
+            if (List.of("pending", "processing").contains(status)) {
+                publishActionableTaskNotice(orderId, department, taskType, taskRound);
             }
         }
     }

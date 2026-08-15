@@ -3,6 +3,11 @@ package com.ruoyi.backend.task;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.ruoyi.backend.entity.domain.BusinessOutbox;
+import com.ruoyi.backend.entity.domain.CarOrder;
+import com.ruoyi.backend.entity.domain.DistAfterSaleCase;
+import com.ruoyi.backend.entity.domain.DistSalesLead;
+import com.ruoyi.backend.entity.domain.DistUser;
+import com.ruoyi.backend.mapper.DistAfterSaleCaseMapper;
 import com.ruoyi.backend.service.BusinessOutboxService;
 import com.ruoyi.backend.service.IDistFinanceCenterService;
 import com.ruoyi.backend.service.InsuranceRenewalNotificationService;
@@ -10,12 +15,20 @@ import com.ruoyi.backend.service.OrderDepartmentTaskService;
 import com.ruoyi.backend.service.ReferralRewardOrchestrationService;
 import com.ruoyi.backend.service.ReferralIncomeProjectionService;
 import com.ruoyi.backend.service.SalesmanBusinessNotificationService;
+import com.ruoyi.backend.service.ServiceOrderNotificationService;
+import com.ruoyi.backend.service.DistMessageNotifyService;
+import com.ruoyi.backend.mapper.DistOrderMapper;
+import com.ruoyi.backend.mapper.DistSalesLeadMapper;
+import com.ruoyi.backend.service.IDistUserService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
 import java.util.List;
+import java.util.LinkedHashMap;
+import java.util.Map;
+import java.util.Set;
 
 /**
  * 近实时消费收益相关业务事件。
@@ -27,6 +40,34 @@ import java.util.List;
 @RequiredArgsConstructor
 public class DistIncomeOutboxTask {
 
+    /**
+     * 已接入通用业务编排链路的事件。显式注册可以区分“当前消费者无需动作”和“系统根本不认识该事件”，
+     * 防止拼写错误或遗漏消费者的事件被静默标记为已发布。
+     */
+    private static final Set<String> REGISTERED_BUSINESS_EVENT_TYPES = Set.of(
+        "CAR_ORDER_CREATED",
+        "CAR_ORDER_CANCELLED",
+        "CONTRACT_SIGNED",
+        "VEHICLE_ALLOCATED",
+        "CAR_DEPOSIT_PAID",
+        "CAR_FINAL_PAYMENT_PAID",
+        "PURCHASE_FEES_CONFIRMED",
+        "LOAN_MATERIALS_SUBMITTED",
+        "LOAN_FINANCE_APPROVED",
+        "LOAN_FINANCE_REJECTED",
+        "LOAN_FINANCE_FUNDED",
+        "INSURANCE_POLICY_EFFECTIVE",
+        "LICENSE_PROCESSING",
+        "LICENSE_COMPLETED",
+        "VEHICLE_DELIVERED",
+        "PAYMENT_REFUNDED",
+        "STORE_ACCOUNT_ENABLED",
+        "MAINTENANCE_ORDER_COMPLETED",
+        "LOAN_REFERRAL_PAYMENT_WORK_CREATED",
+        "LOAN_SETTLEMENT_WORK_CREATED",
+        "LOAN_SETTLEMENT_PAID"
+    );
+
     private final BusinessOutboxService outboxService;
     private final IDistFinanceCenterService financeCenterService;
     private final OrderDepartmentTaskService orderDepartmentTaskService;
@@ -34,6 +75,12 @@ public class DistIncomeOutboxTask {
     private final ReferralIncomeProjectionService referralIncomeProjectionService;
     private final InsuranceRenewalNotificationService insuranceRenewalNotificationService;
     private final SalesmanBusinessNotificationService salesmanBusinessNotificationService;
+    private final ServiceOrderNotificationService serviceOrderNotificationService;
+    private final DistMessageNotifyService distMessageNotifyService;
+    private final DistOrderMapper distOrderMapper;
+    private final DistSalesLeadMapper distSalesLeadMapper;
+    private final DistAfterSaleCaseMapper distAfterSaleCaseMapper;
+    private final IDistUserService distUserService;
     private final ObjectMapper objectMapper;
 
     @Scheduled(fixedDelayString = "${dist.finance.outbox.fixed-delay-ms:3000}")
@@ -45,16 +92,40 @@ public class DistIncomeOutboxTask {
                 continue;
             }
             try {
-                if (SalesmanBusinessNotificationService.EVENT_COMMISSION_SETTLEMENT_CONFIRMED.equals(event.getEventType())
+                if (SalesmanBusinessNotificationService.EVENT_ORDER_CREATED_NOTIFICATION.equals(event.getEventType())
+                    || SalesmanBusinessNotificationService.EVENT_ORDER_DEPOSIT_PAID_NOTIFICATION.equals(event.getEventType())
+                    || SalesmanBusinessNotificationService.EVENT_ORDER_CONTRACT_SIGNED_NOTIFICATION.equals(event.getEventType())
+                    || SalesmanBusinessNotificationService.EVENT_ORDER_VEHICLE_ALLOCATED_NOTIFICATION.equals(event.getEventType())
+                    || SalesmanBusinessNotificationService.EVENT_ORDER_READY_FOR_DELIVERY_NOTIFICATION.equals(event.getEventType())
+                    || SalesmanBusinessNotificationService.EVENT_ORDER_PAID_NOTIFICATION.equals(event.getEventType())
+                    || SalesmanBusinessNotificationService.EVENT_ORDER_CANCELLED_NOTIFICATION.equals(event.getEventType())
+                    || SalesmanBusinessNotificationService.EVENT_ORDER_DELIVERED_NOTIFICATION.equals(event.getEventType())) {
+                    dispatchOrderNotification(event);
+                } else if (SalesmanBusinessNotificationService.EVENT_LEAD_NOTIFICATION.equals(event.getEventType())) {
+                    dispatchLeadNotification(event);
+                } else if (SalesmanBusinessNotificationService.EVENT_AFTER_SALE_NOTIFICATION.equals(event.getEventType())) {
+                    dispatchAfterSaleNotification(event);
+                } else if (ServiceOrderNotificationService.EVENT_TYPE.equals(event.getEventType())) {
+                    serviceOrderNotificationService.dispatchFromOutbox(event);
+                } else if (SalesmanBusinessNotificationService.EVENT_COMMISSION_SETTLEMENT_CONFIRMED.equals(event.getEventType())
                     || SalesmanBusinessNotificationService.EVENT_COMMISSION_SETTLEMENT_PAID.equals(event.getEventType())) {
                     dispatchCommissionSettlementNotification(event);
                 } else if (InsuranceRenewalNotificationService.EVENT_TYPE_INSURANCE_RENEWAL_DUE.equals(event.getEventType())) {
                     insuranceRenewalNotificationService.dispatchDueNotification(event);
-                } else {
+                } else if (DistMessageNotifyService.EVENT_BACKEND_SCENE_PUBLISH.equals(event.getEventType())) {
+                    dispatchBackendScenePublish(event);
+                } else if (DistMessageNotifyService.EVENT_BACKEND_SCENE_PROCESS.equals(event.getEventType())) {
+                    dispatchBackendSceneProcess(event);
+                } else if (DistMessageNotifyService.EVENT_PERSONAL_SCENE_PUBLISH.equals(event.getEventType())) {
+                    dispatchPersonalScenePublish(event);
+                } else if (REGISTERED_BUSINESS_EVENT_TYPES.contains(event.getEventType())) {
                     orderDepartmentTaskService.onBusinessEvent(event);
+                    dispatchOrderFinanceStatus(event);
                     referralRewardOrchestrationService.onBusinessEvent(event);
-                    financeCenterService.syncBusinessLedgers();
+                    financeCenterService.onBusinessEvent(event);
                     referralIncomeProjectionService.rebuildAffected(event);
+                } else {
+                    throw new IllegalArgumentException("未注册的 Outbox 事件类型: " + event.getEventType());
                 }
                 // markPublished 使用 CAS(status=PENDING) 兜底并发重复消费；检查返回值以便发现租约过期后的重复处理。
                 if (!outboxService.markPublished(event.getId())) {
@@ -68,6 +139,53 @@ public class DistIncomeOutboxTask {
                 continue;
             }
         }
+    }
+
+    private void dispatchBackendScenePublish(BusinessOutbox event) throws Exception {
+        JsonNode payload = objectMapper.readTree(event.getPayloadJson());
+        String sceneCode = payload.path("sceneCode").asText(null);
+        String outId = payload.path("outId").asText(null);
+        if (sceneCode == null || outId == null) {
+            throw new IllegalArgumentException("后台通知事件缺少场景或业务键");
+        }
+        Map<String, String> params = new LinkedHashMap<>();
+        JsonNode paramsNode = payload.path("templateParams");
+        if (paramsNode.isObject()) {
+            paramsNode.fields().forEachRemaining(entry -> params.put(entry.getKey(), entry.getValue().asText("")));
+        }
+        distMessageNotifyService.publishBackendSceneNotificationFromOutbox(sceneCode, outId, params);
+    }
+
+    private void dispatchBackendSceneProcess(BusinessOutbox event) throws Exception {
+        JsonNode payload = objectMapper.readTree(event.getPayloadJson());
+        String sceneCode = payload.path("sceneCode").asText(null);
+        String outId = payload.path("outId").asText(null);
+        String outIdPrefix = payload.path("outIdPrefix").asText(null);
+        String processStatus = payload.path("processStatus").asText(null);
+        String remark = payload.path("remark").asText(null);
+        if (sceneCode == null || (outId == null && outIdPrefix == null) || processStatus == null) {
+            throw new IllegalArgumentException("后台待办事件缺少场景、业务键或状态");
+        }
+        if (outIdPrefix != null) {
+            distMessageNotifyService.processBackendSceneNotificationsByOutIdPrefixFromOutbox(
+                sceneCode, outIdPrefix, processStatus, remark);
+        } else {
+            distMessageNotifyService.processBackendSceneNotificationFromOutbox(sceneCode, outId, processStatus, remark);
+        }
+    }
+
+    private void dispatchPersonalScenePublish(BusinessOutbox event) throws Exception {
+        JsonNode payload = objectMapper.readTree(event.getPayloadJson());
+        String sceneCode = payload.path("sceneCode").asText(null);
+        long receiverUserId = payload.path("receiverUserId").asLong(0L);
+        String outId = payload.path("outId").asText(null);
+        String title = payload.path("title").asText(null);
+        String content = payload.path("content").asText(null);
+        if (sceneCode == null || receiverUserId <= 0L || outId == null) {
+            throw new IllegalArgumentException("个人通知事件缺少关键字段");
+        }
+        distMessageNotifyService.publishPersonalInAppNotificationFromOutbox(
+            sceneCode, receiverUserId, outId, title, content);
     }
 
     private void dispatchCommissionSettlementNotification(BusinessOutbox event) throws Exception {
@@ -84,5 +202,138 @@ public class DistIncomeOutboxTask {
             payload.path("settlementNo").asText("-"),
             payload.path("amountCents").asLong(0L)
         );
+    }
+
+    private void dispatchOrderNotification(BusinessOutbox event) throws Exception {
+        JsonNode payload = objectMapper.readTree(event.getPayloadJson());
+        long orderId = payload.path("orderId").asLong(0L);
+        if (orderId <= 0L) {
+            throw new IllegalArgumentException("订单通知缺少订单 ID");
+        }
+        com.ruoyi.backend.entity.domain.CarOrder order = distOrderMapper.selectById(orderId);
+        if (order == null) {
+            throw new IllegalArgumentException("订单通知对应订单不存在: " + orderId);
+        }
+        String reason = payload.path("reason").asText(null);
+        String eventVersion = payload.path("eventVersion").asText(null);
+        salesmanBusinessNotificationService.dispatchOrderNotificationFromOutbox(event.getEventType(), order,
+            order.getCustomerUserId() == null ? null : distUserService.getById(order.getCustomerUserId()), reason,
+            eventVersion);
+        completePreviousOrderStageTasks(event.getEventType(), orderId);
+        if (SalesmanBusinessNotificationService.EVENT_ORDER_CANCELLED_NOTIFICATION.equals(event.getEventType())) {
+            // The exact key preserves cleanup for notifications created before event-versioning was introduced.
+            distMessageNotifyService.processBackendSceneNotificationFromOutbox("order", "order-paid:" + orderId,
+                "closed", "订单已取消");
+            distMessageNotifyService.processBackendSceneNotificationsByOutIdPrefixFromOutbox("order", "order-paid:" + orderId + ":",
+                "closed", "订单已取消");
+            distMessageNotifyService.processBackendSceneNotificationFromOutbox("order", "order-cancelled:" + orderId,
+                "closed", "订单已取消");
+            distMessageNotifyService.processBackendSceneNotificationsByOutIdPrefixFromOutbox("order", "order-cancelled:" + orderId + ":",
+                "closed", "订单已取消");
+            closeOrderStageTasks(orderId, "closed", "订单已取消");
+        } else if (SalesmanBusinessNotificationService.EVENT_ORDER_DELIVERED_NOTIFICATION.equals(event.getEventType())) {
+            distMessageNotifyService.processBackendSceneNotificationFromOutbox("order", "order-paid:" + orderId,
+                "completed", "订单已完成交付");
+            distMessageNotifyService.processBackendSceneNotificationsByOutIdPrefixFromOutbox("order", "order-paid:" + orderId + ":",
+                "completed", "订单已完成交付");
+            distMessageNotifyService.processBackendSceneNotificationFromOutbox("order", "order-delivered:" + orderId,
+                "completed", "订单已完成交付");
+            distMessageNotifyService.processBackendSceneNotificationsByOutIdPrefixFromOutbox("order", "order-delivered:" + orderId + ":",
+                "completed", "订单已完成交付");
+            closeOrderStageTasks(orderId, "completed", "订单已完成交付");
+        }
+    }
+
+    private void dispatchOrderFinanceStatus(BusinessOutbox event) throws Exception {
+        if (!Set.of(SalesmanBusinessNotificationService.EVENT_LOAN_MATERIALS_SUBMITTED,
+            SalesmanBusinessNotificationService.EVENT_LOAN_FINANCE_APPROVED,
+            SalesmanBusinessNotificationService.EVENT_LOAN_FINANCE_REJECTED,
+            SalesmanBusinessNotificationService.EVENT_LOAN_FINANCE_FUNDED,
+            SalesmanBusinessNotificationService.EVENT_PURCHASE_FEES_CONFIRMED).contains(event.getEventType())) {
+            return;
+        }
+        CarOrder order = distOrderMapper.selectById(event.getAggregateId());
+        if (order == null) {
+            throw new IllegalArgumentException("订单金融通知对应订单不存在: " + event.getAggregateId());
+        }
+        JsonNode payload = objectMapper.readTree(event.getPayloadJson());
+        DistUser customer = order.getCustomerUserId() == null ? null : distUserService.getById(order.getCustomerUserId());
+        salesmanBusinessNotificationService.dispatchOrderFinanceStatusFromOutbox(
+            event.getEventType(), order, customer, event.getEventId(), payload.path("reason").asText(null));
+    }
+
+    private void closeOrderStageTasks(long orderId, String processStatus, String remark) {
+        for (String prefix : List.of("order-created:", "order-deposit-paid:", "order-contract-signed:",
+            "order-vehicle-allocated:", "order-ready-delivery:")) {
+            distMessageNotifyService.processBackendSceneNotificationsByOutIdPrefixFromOutbox(
+                "order", prefix + orderId + ":", processStatus, remark);
+        }
+    }
+
+    /**
+     * 订单进入下一阶段后，上一阶段的后台提醒已经失去处理意义，必须立即完成，不能一直累积到最终交付。
+     * 每次同时关闭所有确定已经越过的前序阶段，用于兼容历史事件补发或中间通知曾发送失败的情况。
+     */
+    private void completePreviousOrderStageTasks(String eventType, long orderId) {
+        List<String> completedPrefixes;
+        if (SalesmanBusinessNotificationService.EVENT_ORDER_DEPOSIT_PAID_NOTIFICATION.equals(eventType)) {
+            completedPrefixes = List.of("order-created:");
+        } else if (SalesmanBusinessNotificationService.EVENT_ORDER_CONTRACT_SIGNED_NOTIFICATION.equals(eventType)) {
+            completedPrefixes = List.of("order-created:", "order-deposit-paid:");
+        } else if (SalesmanBusinessNotificationService.EVENT_ORDER_VEHICLE_ALLOCATED_NOTIFICATION.equals(eventType)) {
+            completedPrefixes = List.of("order-created:", "order-deposit-paid:", "order-contract-signed:");
+        } else if (SalesmanBusinessNotificationService.EVENT_ORDER_PAID_NOTIFICATION.equals(eventType)) {
+            completedPrefixes = List.of("order-created:", "order-deposit-paid:");
+        } else if (SalesmanBusinessNotificationService.EVENT_ORDER_READY_FOR_DELIVERY_NOTIFICATION.equals(eventType)) {
+            completedPrefixes = List.of("order-created:", "order-deposit-paid:", "order-contract-signed:",
+                "order-vehicle-allocated:", "order-paid:");
+        } else {
+            return;
+        }
+        for (String prefix : completedPrefixes) {
+            distMessageNotifyService.processBackendSceneNotificationsByOutIdPrefixFromOutbox(
+                "order", prefix + orderId + ":", "completed", "订单已进入下一业务阶段");
+        }
+    }
+
+    private void dispatchLeadNotification(BusinessOutbox event) throws Exception {
+        JsonNode payload = objectMapper.readTree(event.getPayloadJson());
+        long leadId = payload.path("leadId").asLong(0L);
+        String eventKey = payload.path("eventKey").asText(null);
+        String statusLabel = payload.path("statusLabel").asText(null);
+        if (leadId <= 0L || eventKey == null || statusLabel == null) {
+            throw new IllegalArgumentException("线索通知缺少线索、事件或状态信息");
+        }
+        DistSalesLead lead = distSalesLeadMapper.selectById(leadId);
+        if (lead == null) {
+            throw new IllegalArgumentException("线索通知对应线索不存在: " + leadId);
+        }
+        salesmanBusinessNotificationService.dispatchLeadNotificationFromOutbox(lead, eventKey, statusLabel);
+    }
+
+    private void dispatchAfterSaleNotification(BusinessOutbox event) throws Exception {
+        JsonNode payload = objectMapper.readTree(event.getPayloadJson());
+        long caseId = payload.path("afterSaleCaseId").asLong(0L);
+        String eventCode = payload.path("eventCode").asText(null);
+        String statusLabel = payload.path("statusLabel").asText(null);
+        if (caseId <= 0L || eventCode == null || statusLabel == null) {
+            throw new IllegalArgumentException("售后通知缺少案件、事件或状态信息");
+        }
+        DistAfterSaleCase afterSaleCase = distAfterSaleCaseMapper.selectById(caseId);
+        if (afterSaleCase == null) {
+            throw new IllegalArgumentException("售后通知对应案件不存在: " + caseId);
+        }
+        CarOrder order = afterSaleCase.getCarOrderId() == null ? null
+            : distOrderMapper.selectById(afterSaleCase.getCarOrderId());
+        Long customerUserId = order == null ? afterSaleCase.getUserId() : order.getCustomerUserId();
+        DistUser customer = customerUserId == null ? null : distUserService.getById(customerUserId);
+        salesmanBusinessNotificationService.dispatchAfterSaleNotificationFromOutbox(afterSaleCase, order, customer,
+            eventCode, statusLabel);
+        if (payload.path("autoComplete").asBoolean(false)) {
+            String outId = "created".equals(eventCode)
+                ? "after-sale-created:" + caseId : "after-sale-status:" + caseId + ":" + eventCode;
+            distMessageNotifyService.processBackendSceneNotificationFromOutbox("after_sale", outId,
+                "completed", "售后后台处理已完成");
+        }
     }
 }

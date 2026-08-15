@@ -4,9 +4,33 @@
         "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="com.ruoyi.backend.mapper.SalesmanNotificationMapper">
 
+    <!-- A disabled global, scene, or in-app channel hides historical records without deleting audit logs. -->
+    <sql id="enabledAppSceneCondition">
+        AND EXISTS (
+            SELECT 1
+            FROM dist_message_notify_config config
+            INNER JOIN dist_message_notify_scene scene
+              ON scene.config_id = config.id AND scene.scene_code = log.scene_code
+            WHERE config.config_code = 'global'
+              AND config.config_enabled = 1
+              AND config.app_push_enabled = 1
+              AND scene.scene_enabled = 1
+              AND scene.app_push_enabled = 1
+        )
+    </sql>
+
+    <!--
+        Visibility rules are shared by list and detail queries. This fragment deliberately avoids
+        list-only parameters because the detail Mapper accepts only userId and notificationId.
+    -->
     <sql id="visibleNotificationWhere">
         WHERE log.receiver_user_id = #{userId}
           AND (log.app_push_title IS NOT NULL OR log.app_push_content IS NOT NULL)
+        <include refid="enabledAppSceneCondition"/>
+    </sql>
+
+    <!-- The list endpoint alone supplies readStatus and sceneCode. -->
+    <sql id="notificationListFilter">
         <if test="readStatus == 'unread'">
             AND read_state.notify_log_id IS NULL
         </if>
@@ -24,6 +48,7 @@
         LEFT JOIN dist_app_notification_read read_state
           ON read_state.notify_log_id = log.id AND read_state.user_id = #{userId}
         <include refid="visibleNotificationWhere"/>
+        <include refid="notificationListFilter"/>
     </select>
 
     <select id="selectNotificationPage" resultType="com.ruoyi.backend.entity.vo.SalesmanNotificationVO">
@@ -34,8 +59,21 @@
         LEFT JOIN dist_app_notification_read read_state
           ON read_state.notify_log_id = log.id AND read_state.user_id = #{userId}
         <include refid="visibleNotificationWhere"/>
+        <include refid="notificationListFilter"/>
         ORDER BY log.create_time DESC, log.id DESC
         LIMIT #{offset}, #{pageSize}
+    </select>
+
+    <select id="selectNotificationDetail" resultType="com.ruoyi.backend.entity.vo.SalesmanNotificationVO">
+        SELECT log.id, log.scene_code, log.scene_name, log.app_push_title, log.app_push_content,
+               log.out_id, log.dispatch_status, log.create_time,
+               CASE WHEN read_state.notify_log_id IS NULL THEN 0 ELSE 1 END AS `read`
+        FROM dist_message_notify_log log
+        LEFT JOIN dist_app_notification_read read_state
+          ON read_state.notify_log_id = log.id AND read_state.user_id = #{userId}
+        <include refid="visibleNotificationWhere"/>
+          AND log.id = #{notificationId}
+        LIMIT 1
     </select>
 
     <select id="countUnread" resultType="long">
@@ -45,6 +83,7 @@
           ON read_state.notify_log_id = log.id AND read_state.user_id = #{userId}
         WHERE log.receiver_user_id = #{userId}
           AND (log.app_push_title IS NOT NULL OR log.app_push_content IS NOT NULL)
+        <include refid="enabledAppSceneCondition"/>
           AND read_state.notify_log_id IS NULL
     </select>
 
@@ -52,6 +91,15 @@
         SELECT COUNT(*) FROM dist_message_notify_log
         WHERE id = #{notificationId} AND receiver_user_id = #{userId}
           AND (app_push_title IS NOT NULL OR app_push_content IS NOT NULL)
+          AND EXISTS (
+              SELECT 1
+              FROM dist_message_notify_config config
+              INNER JOIN dist_message_notify_scene scene
+                ON scene.config_id = config.id AND scene.scene_code = dist_message_notify_log.scene_code
+              WHERE config.config_code = 'global'
+                AND config.config_enabled = 1 AND config.app_push_enabled = 1
+                AND scene.scene_enabled = 1 AND scene.app_push_enabled = 1
+          )
     </select>
 
     <insert id="markRead">
@@ -60,6 +108,15 @@
         FROM dist_message_notify_log
         WHERE id = #{notificationId} AND receiver_user_id = #{userId}
           AND (app_push_title IS NOT NULL OR app_push_content IS NOT NULL)
+          AND EXISTS (
+              SELECT 1
+              FROM dist_message_notify_config config
+              INNER JOIN dist_message_notify_scene scene
+                ON scene.config_id = config.id AND scene.scene_code = dist_message_notify_log.scene_code
+              WHERE config.config_code = 'global'
+                AND config.config_enabled = 1 AND config.app_push_enabled = 1
+                AND scene.scene_enabled = 1 AND scene.app_push_enabled = 1
+          )
     </insert>
 
     <insert id="markAllRead">
@@ -68,5 +125,6 @@
         FROM dist_message_notify_log log
         WHERE log.receiver_user_id = #{userId}
           AND (log.app_push_title IS NOT NULL OR log.app_push_content IS NOT NULL)
+        <include refid="enabledAppSceneCondition"/>
     </insert>
 </mapper>
