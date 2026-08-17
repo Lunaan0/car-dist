@@ -85,7 +85,7 @@ public class AppRescueController {
             getRequiredDistUserId(), orderId, longitude, latitude));
     }
 
-    @Operation(summary = "取消救援订单", description = "当前用户取消自己尚未开始救援的订单，并记录取消原因。")
+    @Operation(summary = "取消救援订单", description = "当前用户仅可取消自己状态为 0、技师尚未确认接单的救援订单，并记录取消原因。")
     @PostMapping("/orders/{orderId}/cancel")
     public AjaxResult cancelOrder(@PathVariable Long orderId, @Valid @RequestBody ServiceOrderCancelDTO dto) {
         appRescueService.cancelOrder(getRequiredDistUserId(), orderId, dto.getReason());

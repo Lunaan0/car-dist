@@ -29,8 +29,10 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
 import java.time.ZoneId;
+import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.Date;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
@@ -57,6 +59,7 @@ public class TechnicianOrderService {
     private final DistMaintenanceOrderMapper maintenanceOrderMapper;
     private final DistAccessoryOrderMapper accessoryOrderMapper;
     private final ObjectMapper objectMapper;
+    private final TechnicianOrderPriorityPolicy priorityPolicy;
 
     /** 查询可承接指定订单类型的技师，供管理端新建派单时使用。 */
     public List<ServiceTechnicianCandidateVO> listCandidates(String orderType) {
@@ -66,16 +69,34 @@ public class TechnicianOrderService {
     /** 候选列表和最终派单使用相同的订单技能快照与技师审核口径。 */
     public List<ServiceTechnicianCandidateVO> listCandidates(String orderType, Long orderId) {
         String type = normalizeDispatchType(orderType);
+        assertDispatchable(type, orderId);
         Set<String> requiredSkills = eligibilityService.resolveRequiredSkills(type, orderId);
         return toCandidateVOs(technicianService.listAssignable(type).stream()
             .filter(technician -> technicianService.hasApprovedSkills(technician.getId(), requiredSkills))
             .toList());
     }
 
+    /**
+     * 返回按实时评分排序且满足订单技能要求的技师实体，供自动派单编排使用。
+     * excludedUserId 用于阻止技师把自己创建的服务订单自动派回自己。
+     */
+    public List<DistServiceTechnician> listAssignableTechnicians(String orderType, Long orderId, Long excludedUserId) {
+        String type = normalizeDispatchType(orderType);
+        assertDispatchable(type, orderId);
+        Set<String> requiredSkills = eligibilityService.resolveRequiredSkills(type, orderId);
+        return technicianService.listAssignable(type).stream()
+            .filter(technician -> excludedUserId == null || !excludedUserId.equals(technician.getUserId()))
+            .filter(technician -> technicianService.hasApprovedSkills(technician.getId(), requiredSkills))
+            .toList();
+    }
+
     @Transactional(rollbackFor = Exception.class)
     public void assign(String orderType, Long orderId, Long technicianId) {
         String type = normalizeDispatchType(orderType);
-        technicianService.requireAssignable(technicianId, type,
+        // 候选弹窗打开后，自动派单或其他管理员可能已经抢先处理订单。先校验当前快照可提供
+        // 清晰的业务提示，底层 assignTechnician 仍保留带状态和 technician_id 的条件更新处理并发窗口。
+        assertDispatchable(type, orderId);
+        technicianService.requireAssignableForUpdate(technicianId, type,
             eligibilityService.resolveRequiredSkills(type, orderId));
         if (TechnicianOrderEligibilityService.ORDER_MAINTENANCE.equals(type)) {
             maintenanceOrderService.assignTechnician(orderId, technicianId);
@@ -147,6 +168,7 @@ public class TechnicianOrderService {
         if (!"AVAILABLE".equals(technician.getServiceStatus())) {
             return page(List.of(), query);
         }
+        BigDecimal liveRating = liveRating(technician.getId());
         List<TechnicianOrderVO> records = new ArrayList<>();
         rescueOrderMapper.selectList(new LambdaQueryWrapper<DistRescueOrder>()
                 .eq(DistRescueOrder::getDelFlag, "0").eq(DistRescueOrder::getOrderStatus, RescueOrderStatus.PENDING.getCode())
@@ -155,13 +177,15 @@ public class TechnicianOrderService {
                 // 以免技师通过待接列表承接本人或归属不明确的订单。
                 .isNotNull(DistRescueOrder::getUserId).ne(DistRescueOrder::getUserId, userId)
                 .orderByAsc(DistRescueOrder::getCreateTime))
-            .forEach(order -> appendIfQualified(records, technician, TechnicianOrderEligibilityService.ORDER_RESCUE, order.getId(), () -> rescueVo(order)));
+            .forEach(order -> appendIfQualified(records, technician, liveRating,
+                TechnicianOrderEligibilityService.ORDER_RESCUE, order.getId(), order.getCreateTime(), () -> rescueVo(order)));
         maintenanceOrderMapper.selectList(new LambdaQueryWrapper<DistMaintenanceOrder>()
                 .eq(DistMaintenanceOrder::getDelFlag, "0").eq(DistMaintenanceOrder::getOrderStatus, MaintenanceOrderStatus.WAITING.getCode())
                 .isNull(DistMaintenanceOrder::getTechnicianId)
                 .isNotNull(DistMaintenanceOrder::getUserId).ne(DistMaintenanceOrder::getUserId, userId)
                 .orderByAsc(DistMaintenanceOrder::getAppointmentDate).orderByAsc(DistMaintenanceOrder::getAppointmentTime))
-            .forEach(order -> appendIfQualified(records, technician, TechnicianOrderEligibilityService.ORDER_MAINTENANCE, order.getId(), () -> maintenanceVo(order)));
+            .forEach(order -> appendIfQualified(records, technician, liveRating,
+                TechnicianOrderEligibilityService.ORDER_MAINTENANCE, order.getId(), order.getCreateTime(), () -> maintenanceVo(order)));
         // 配件配送和到店安装没有指定技能门槛；已审核且空闲的技师均可承接。
         accessoryOrderMapper.selectList(new LambdaQueryWrapper<DistAccessoryOrder>()
                 .eq(DistAccessoryOrder::getDelFlag, "0").eq(DistAccessoryOrder::getOrderStatus, AccessoryOrderStatus.PAID.getCode())
@@ -179,7 +203,8 @@ public class TechnicianOrderService {
         String type = eligibilityService.normalizeOrderType(orderType);
         Set<String> requiredSkills = eligibilityService.resolveRequiredSkills(type, orderId);
         if (!TechnicianOrderEligibilityService.ORDER_ACCESSORY.equals(type)) {
-            technicianService.requireAssignable(technician.getId(), type, requiredSkills);
+            assertPriorityEligible(technician, type, orderId, findOrderCreateTime(type, orderId));
+            technician = technicianService.requireAssignableForUpdate(technician.getId(), type, requiredSkills);
         }
         if (TechnicianOrderEligibilityService.ORDER_RESCUE.equals(type)) {
             // 救援自主抢单一次性完成技师归属与状态推进，防止车主取消抢在两步更新之间生效。
@@ -251,9 +276,10 @@ public class TechnicianOrderService {
         return page(records, query);
     }
 
-    private void appendIfQualified(List<TechnicianOrderVO> records, DistServiceTechnician technician, String type, Long orderId,
-                                   java.util.function.Supplier<TechnicianOrderVO> supplier) {
+    private void appendIfQualified(List<TechnicianOrderVO> records, DistServiceTechnician technician, BigDecimal liveRating,
+                                   String type, Long orderId, Date createTime, java.util.function.Supplier<TechnicianOrderVO> supplier) {
         try {
+            assertPriorityEligible(liveRating, type, orderId, createTime);
             Set<String> requiredSkills = eligibilityService.resolveRequiredSkills(type, orderId);
             // 可见列表必须使用与真正领取相同的服务域、审核状态和具体技能校验。
             technicianService.requireAssignable(technician.getId(), type, requiredSkills);
@@ -266,6 +292,64 @@ public class TechnicianOrderService {
             // silently from every technician's screen.
             log.warn("Technician order is not eligible for claiming, type={}, id={}, reason={}",
                 type, orderId, exception.getMessage());
+        }
+    }
+
+    private BigDecimal liveRating(Long technicianId) {
+        if (technicianId == null) {
+            return BigDecimal.ZERO;
+        }
+        var performance = technicianService.getLivePerformance(technicianId);
+        return priorityPolicy.normalizeRating(performance == null ? null : performance.getRating());
+    }
+
+    private void assertPriorityEligible(DistServiceTechnician technician, String type, Long orderId, Date createTime) {
+        assertPriorityEligible(liveRating(technician.getId()), type, orderId, createTime);
+    }
+
+    private void assertPriorityEligible(BigDecimal rating, String type, Long orderId, Date createTime) {
+        LocalDateTime now = LocalDateTime.now();
+        if (createTime == null) {
+            log.warn("技师订单缺少创建时间，按超时订单处理，type={}, orderId={}", type, orderId);
+        }
+        if (!priorityPolicy.canClaim(rating, createTime, now)) {
+            BigDecimal required = priorityPolicy.requiredRating(createTime, now);
+            throw new ServiceException("当前订单优先向均分 " + required.stripTrailingZeros().toPlainString()
+                + " 分及以上技师开放，请稍后再试");
+        }
+    }
+
+    private Date findOrderCreateTime(String type, Long orderId) {
+        if (TechnicianOrderEligibilityService.ORDER_RESCUE.equals(type)) {
+            DistRescueOrder order = rescueOrderMapper.selectById(orderId);
+            return order == null ? null : order.getCreateTime();
+        }
+        DistMaintenanceOrder order = maintenanceOrderMapper.selectById(orderId);
+        return order == null ? null : order.getCreateTime();
+    }
+
+    /**
+     * 校验维保、救援订单当前是否仍可执行首次派单。
+     *
+     * <p>状态 0 同时覆盖“尚未派单”和“已派单等待技师确认”两个业务阶段，必须结合
+     * {@code technician_id} 判断。后台不提供隐式改派，因此已有技师时即使状态仍为 0，
+     * 也不能再次返回候选人或覆盖原技师。</p>
+     */
+    private void assertDispatchable(String type, Long orderId) {
+        boolean dispatchable;
+        if (TechnicianOrderEligibilityService.ORDER_MAINTENANCE.equals(type)) {
+            DistMaintenanceOrder order = orderId == null ? null : maintenanceOrderMapper.selectById(orderId);
+            dispatchable = order != null && "0".equals(order.getDelFlag())
+                && MaintenanceOrderStatus.WAITING.getCode().equals(order.getOrderStatus())
+                && order.getTechnicianId() == null;
+        } else {
+            DistRescueOrder order = orderId == null ? null : rescueOrderMapper.selectById(orderId);
+            dispatchable = order != null && "0".equals(order.getDelFlag())
+                && RescueOrderStatus.PENDING.getCode().equals(order.getOrderStatus())
+                && order.getTechnicianId() == null;
+        }
+        if (!dispatchable) {
+            throw new ServiceException("订单已派给技师或状态已变化，请刷新后查看");
         }
     }
 

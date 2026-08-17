@@ -4,161 +4,291 @@ import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.ruoyi.backend.entity.domain.CarOrder;
 import com.ruoyi.backend.entity.domain.CarOrderInfo;
 import com.ruoyi.backend.entity.dto.OrderActualFeeUpdateDTO;
+import com.ruoyi.backend.entity.dto.OrderFinalFeeSaveDTO;
+import com.ruoyi.backend.enums.CarOrderStatus;
+import com.ruoyi.backend.enums.PaymentBizType;
 import com.ruoyi.backend.enums.PaymentType;
+import com.ruoyi.backend.enums.SettlementStatus;
 import com.ruoyi.backend.mapper.CarOrderInfoMapper;
 import com.ruoyi.backend.mapper.DistOrderMapper;
 import com.ruoyi.common.exception.ServiceException;
-import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.LocalDateTime;
+import java.util.Map;
 import java.util.Objects;
 
 /**
- * 汇总保险部、牌证部确认的实际费用，并控制车主尾款前的差额确认。
+ * 汇总五项客户应付费用，并控制后台确认、车主确认和尾款支付之间的状态顺序。
+ *
+ * <p>客户服务费、GPS费、购置税、保险费和上牌服务费共同进入车主应付金额；
+ * {@link CarOrder#getServiceFee()} 是员工交付收益，只在同一后台表单中维护，不参与车主金额计算。</p>
  */
 @Service
-@RequiredArgsConstructor
 public class PurchaseFeeFinalizationService {
 
     public static final String STATUS_COLLECTING = "collecting";
+    public static final String STATUS_BACKEND_CONFIRMATION_REQUIRED = "backend_confirmation_required";
     public static final String STATUS_OWNER_CONFIRMATION_REQUIRED = "owner_confirmation_required";
     public static final String STATUS_CONFIRMED = "confirmed";
 
     private final DistOrderMapper orderMapper;
     private final CarOrderInfoMapper orderInfoMapper;
     private final BusinessOutboxService outboxService;
+    private final IUniversalPaymentService universalPaymentService;
 
+    @Autowired
+    public PurchaseFeeFinalizationService(DistOrderMapper orderMapper, CarOrderInfoMapper orderInfoMapper,
+                                         BusinessOutboxService outboxService,
+                                         IUniversalPaymentService universalPaymentService) {
+        this.orderMapper = orderMapper;
+        this.orderInfoMapper = orderInfoMapper;
+        this.outboxService = outboxService;
+        this.universalPaymentService = universalPaymentService;
+    }
+
+    /** 兼容既有纯计算/阶段校验单元测试；真实业务 Bean 始终使用四参数构造器。 */
+    public PurchaseFeeFinalizationService(DistOrderMapper orderMapper, CarOrderInfoMapper orderInfoMapper,
+                                         BusinessOutboxService outboxService) {
+        this(orderMapper, orderInfoMapper, outboxService, null);
+    }
+
+    /**
+     * 保险或牌证部门分次登记实额。任一客户费用发生变化，都必须撤销后台和车主确认；
+     * 若已经创建尾款支付单，则先关闭渠道交易，避免旧金额继续可付。
+     */
     @Transactional(rollbackFor = Exception.class)
     public void recordActualFees(OrderActualFeeUpdateDTO dto) {
         CarOrder order = requireOrder(dto.getOrderId());
         if (order.getFinalPaymentPaidTime() != null) {
-            throw new ServiceException("尾款或首付差额已支付，不能再修改落地费用");
+            throw new ServiceException("尾款或首付差额已支付，不能再修改最终费用");
         }
+        assertFeeFinalizationAvailable(order);
         assertFeeRange(dto.getPurchaseTaxCents(), "购置税");
         assertFeeRange(dto.getInsuranceCents(), "保险费");
         assertFeeRange(dto.getLicenseFeeCents(), "上牌服务费");
+
         CarOrderInfo info = requireInfo(dto.getOrderId());
-        if (dto.getPurchaseTaxCents() != null) {
-            info.setConfirmedPurchaseTaxCents(dto.getPurchaseTaxCents());
+        Long purchaseTax = dto.getPurchaseTaxCents() == null
+            ? info.getConfirmedPurchaseTaxCents() : dto.getPurchaseTaxCents();
+        Long insurance = dto.getInsuranceCents() == null
+            ? info.getConfirmedInsuranceCents() : dto.getInsuranceCents();
+        Long licenseFee = dto.getLicenseFeeCents() == null
+            ? info.getConfirmedLicenseFeeCents() : dto.getLicenseFeeCents();
+        boolean changed = !Objects.equals(purchaseTax, info.getConfirmedPurchaseTaxCents())
+            || !Objects.equals(insurance, info.getConfirmedInsuranceCents())
+            || !Objects.equals(licenseFee, info.getConfirmedLicenseFeeCents());
+        if (!changed) {
+            return;
         }
-        if (dto.getInsuranceCents() != null) {
-            info.setConfirmedInsuranceCents(dto.getInsuranceCents());
-        }
-        if (dto.getLicenseFeeCents() != null) {
-            info.setConfirmedLicenseFeeCents(dto.getLicenseFeeCents());
-        }
-        String nextStatus = resolveStatus(info);
-        LambdaUpdateWrapper<CarOrderInfo> update = new LambdaUpdateWrapper<CarOrderInfo>()
-            .eq(CarOrderInfo::getOrderId, dto.getOrderId())
-            /*
-             * 费用登记和尾款回调可能并发。只有订单在数据库中仍未支付尾款时才允许更新，
-             * 防止经办人基于旧页面提交的数据覆盖付款时已经锁定的最终金额。
-             */
-            .exists("SELECT 1 FROM car_order fee_order WHERE fee_order.id = car_order_info.order_id "
-                + "AND fee_order.final_payment_paid_time IS NULL")
-            .set(dto.getPurchaseTaxCents() != null, CarOrderInfo::getConfirmedPurchaseTaxCents,
-                dto.getPurchaseTaxCents())
-            .set(dto.getInsuranceCents() != null, CarOrderInfo::getConfirmedInsuranceCents,
-                dto.getInsuranceCents())
-            .set(dto.getLicenseFeeCents() != null, CarOrderInfo::getConfirmedLicenseFeeCents,
-                dto.getLicenseFeeCents())
-            .set(CarOrderInfo::getFeeAdjustmentStatus, nextStatus);
+
+        universalPaymentService.closePendingPayment(
+            PaymentBizType.CAR_FINAL_PAYMENT, order.getId(), "FINAL_FEE_CHANGED");
+        long currentRevision = revision(info);
+        String nextStatus = resolveDraftStatus(info.getCustomerServiceFeeCents(), info.getGpsFeeCents(),
+            purchaseTax, insurance, licenseFee);
+        LambdaUpdateWrapper<CarOrderInfo> update = customerFeeUpdateGuard(order.getId(), currentRevision)
+            .set(CarOrderInfo::getConfirmedPurchaseTaxCents, purchaseTax)
+            .set(CarOrderInfo::getConfirmedInsuranceCents, insurance)
+            .set(CarOrderInfo::getConfirmedLicenseFeeCents, licenseFee)
+            .set(CarOrderInfo::getFeeAdjustmentStatus, nextStatus)
+            .set(CarOrderInfo::getBackendFeeConfirmedBy, null)
+            .set(CarOrderInfo::getBackendFeeConfirmedTime, null)
+            .set(CarOrderInfo::getFeeRevision, currentRevision + 1L);
         if (orderInfoMapper.update(null, update) != 1) {
             throw new ServiceException("订单费用已变化或尾款已支付，请刷新后重试");
         }
     }
 
+    /** 后台保存统一费用表单；confirm=true 时直接进入等待车主确认状态。 */
     @Transactional(rollbackFor = Exception.class)
-    public void confirmByOwner(Long ownerUserId, Long orderId) {
+    public void saveFinalFees(Long orderId, OrderFinalFeeSaveDTO dto, Long operatorId, boolean confirm) {
+        CarOrder order = requireOrder(orderId);
+        CarOrderInfo info = requireInfo(orderId);
+        long currentRevision = revision(info);
+        if (!Objects.equals(dto.getFeeRevision(), currentRevision)) {
+            throw new ServiceException("订单费用已被其他操作更新，请刷新后重试");
+        }
+        validateFinalFeeForm(dto);
+        SettlementStatus employeeStatus = SettlementStatus.fromCode(dto.getEmployeeDeliveryFeeStatus());
+        if (employeeStatus == null) {
+            throw new ServiceException("员工交付费结算状态不合法");
+        }
+        if (SettlementStatus.SETTLED.equals(employeeStatus) && order.getFinalPaymentPaidTime() == null) {
+            throw new ServiceException("尾款尚未到账，不能将员工交付费标记为已结算");
+        }
+
+        boolean customerFeeChanged = customerFeeChanged(info, dto);
+        if ((customerFeeChanged || confirm) && order.getFinalPaymentPaidTime() != null) {
+            throw new ServiceException("尾款或首付差额已支付，不能再修改或确认客户应付费用");
+        }
+        if (customerFeeChanged || confirm) {
+            assertFeeFinalizationAvailable(order);
+        }
+        if (customerFeeChanged) {
+            universalPaymentService.closePendingPayment(
+                PaymentBizType.CAR_FINAL_PAYMENT, orderId, "FINAL_FEE_CHANGED");
+        }
+
+        if (customerFeeChanged || confirm) {
+            String nextStatus = confirm ? STATUS_OWNER_CONFIRMATION_REQUIRED
+                : STATUS_BACKEND_CONFIRMATION_REQUIRED;
+            LambdaUpdateWrapper<CarOrderInfo> infoUpdate = customerFeeUpdateGuard(orderId, currentRevision)
+                .set(CarOrderInfo::getCustomerServiceFeeCents, dto.getCustomerServiceFeeCents())
+                .set(CarOrderInfo::getGpsFeeCents, dto.getGpsFeeCents())
+                .set(CarOrderInfo::getConfirmedPurchaseTaxCents, dto.getPurchaseTaxCents())
+                .set(CarOrderInfo::getConfirmedInsuranceCents, dto.getInsuranceCents())
+                .set(CarOrderInfo::getConfirmedLicenseFeeCents, dto.getLicenseFeeCents())
+                .set(CarOrderInfo::getFeeAdjustmentStatus, nextStatus)
+                .set(CarOrderInfo::getBackendFeeConfirmedBy, confirm ? operatorId : null)
+                .set(CarOrderInfo::getBackendFeeConfirmedTime, confirm ? LocalDateTime.now() : null)
+                .set(CarOrderInfo::getFeeRevision, currentRevision + 1L);
+            if (orderInfoMapper.update(null, infoUpdate) != 1) {
+                throw new ServiceException("订单费用已变化或尾款已支付，请刷新后重试");
+            }
+        }
+
+        updateEmployeeDeliveryFee(order, dto, employeeStatus);
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public void confirmByOwner(Long ownerUserId, Long orderId, Long expectedRevision) {
         CarOrder order = requireOrder(orderId);
         if (!Objects.equals(ownerUserId, order.getCustomerUserId())
             && !Objects.equals(ownerUserId, order.getUserId())) {
-            throw new ServiceException("只能由购车人本人确认落地费用");
+            throw new ServiceException("只能由购车人本人确认最终费用");
         }
         if (order.getFinalPaymentPaidTime() != null) {
             throw new ServiceException("尾款或首付差额已支付，无需重复确认");
         }
+        assertFeeFinalizationAvailable(order);
         CarOrderInfo info = requireInfo(orderId);
-        assertAllActualFeesPresent(info);
+        long currentRevision = revision(info);
+        if (expectedRevision == null || expectedRevision.longValue() != currentRevision) {
+            throw new ServiceException("订单费用版本已变化，请刷新后重新确认");
+        }
+        assertAllCustomerFeesPresent(info);
+        if (!STATUS_OWNER_CONFIRMATION_REQUIRED.equals(info.getFeeAdjustmentStatus())) {
+            throw new ServiceException("请等待后台确认全部最终费用后再操作");
+        }
 
         FinalAmounts amounts;
         try {
             amounts = calculateFinalAmounts(order.getPaymentType(), info.getCarPriceCents(),
                 info.getLoanAmountCents(), info.getConfirmedPurchaseTaxCents(),
-                info.getConfirmedInsuranceCents(), info.getConfirmedLicenseFeeCents());
+                info.getConfirmedInsuranceCents(), info.getConfirmedLicenseFeeCents(),
+                info.getCustomerServiceFeeCents(), info.getGpsFeeCents());
         } catch (ArithmeticException exception) {
-            throw new ServiceException("订单最终金额超出系统可处理范围，请核对车辆价格和落地费用");
+            throw new ServiceException("订单最终金额超出系统可处理范围，请核对车辆价格和最终费用");
         }
-        long finalTotal = amounts.totalLandingCents();
-        long finalUpfront = amounts.upfrontPaymentCents();
-        long cashVehicleAmount = amounts.vehicleDownPaymentCents();
 
-        /*
-         * 车主打开确认页后，保险部或牌证部仍可能修改金额。确认时必须带上车主实际看到的
-         * 三项费用和旧状态作为 CAS 条件；任一值已变化就要求刷新，不能用旧快照覆盖新费用。
-         */
-        LambdaUpdateWrapper<CarOrderInfo> confirmUpdate = new LambdaUpdateWrapper<CarOrderInfo>()
-            .eq(CarOrderInfo::getOrderId, orderId)
+        LambdaUpdateWrapper<CarOrderInfo> confirmUpdate = customerFeeUpdateGuard(orderId, currentRevision)
+            .eq(CarOrderInfo::getFeeAdjustmentStatus, STATUS_OWNER_CONFIRMATION_REQUIRED)
+            .eq(CarOrderInfo::getCustomerServiceFeeCents, info.getCustomerServiceFeeCents())
+            .eq(CarOrderInfo::getGpsFeeCents, info.getGpsFeeCents())
             .eq(CarOrderInfo::getConfirmedPurchaseTaxCents, info.getConfirmedPurchaseTaxCents())
             .eq(CarOrderInfo::getConfirmedInsuranceCents, info.getConfirmedInsuranceCents())
             .eq(CarOrderInfo::getConfirmedLicenseFeeCents, info.getConfirmedLicenseFeeCents())
-            .eq(info.getFeeAdjustmentStatus() != null, CarOrderInfo::getFeeAdjustmentStatus,
-                info.getFeeAdjustmentStatus())
-            .isNull(info.getFeeAdjustmentStatus() == null, CarOrderInfo::getFeeAdjustmentStatus)
-            .exists("SELECT 1 FROM car_order confirm_order WHERE confirm_order.id = car_order_info.order_id "
-                + "AND confirm_order.final_payment_paid_time IS NULL")
-            .set(CarOrderInfo::getTotalCents, finalTotal)
-            .set(CarOrderInfo::getVehicleDownPaymentCents, cashVehicleAmount)
-            .set(CarOrderInfo::getUpfrontPaymentCents, finalUpfront)
+            .set(CarOrderInfo::getTotalCents, amounts.totalLandingCents())
+            .set(CarOrderInfo::getVehicleDownPaymentCents, amounts.vehicleDownPaymentCents())
+            .set(CarOrderInfo::getUpfrontPaymentCents, amounts.upfrontPaymentCents())
             // down_payment_cents 是历史兼容列，继续镜像购车需自付合计。
-            .set(CarOrderInfo::getDownPaymentCents, finalUpfront)
-            .set(CarOrderInfo::getFeeAdjustmentStatus, STATUS_CONFIRMED);
+            .set(CarOrderInfo::getDownPaymentCents, amounts.upfrontPaymentCents())
+            .set(CarOrderInfo::getFeeAdjustmentStatus, STATUS_CONFIRMED)
+            .set(CarOrderInfo::getFeeRevision, currentRevision + 1L);
         if (orderInfoMapper.update(null, confirmUpdate) != 1) {
-            throw new ServiceException("订单落地费用已变化，请刷新后重新确认");
+            throw new ServiceException("订单最终费用已变化，请刷新后重新确认");
         }
         if (orderMapper.update(null, new LambdaUpdateWrapper<CarOrder>()
             .eq(CarOrder::getId, orderId)
             .isNull(CarOrder::getFinalPaymentPaidTime)
-            .set(CarOrder::getTotalAmount, finalTotal)
+            .isNotNull(CarOrder::getDepositPaidTime)
+            .isNotNull(CarOrder::getContractSignedTime)
+            .isNull(CarOrder::getDeliveredTime)
+            .ne(CarOrder::getOrderStatus, CarOrderStatus.CANCELED)
+            .set(CarOrder::getTotalAmount, amounts.totalLandingCents())
             .set(CarOrder::getPurchaseStage, "wait_final_payment")) != 1) {
             throw new ServiceException("订单状态已变化，请刷新后重试");
         }
-        outboxService.append(
-            "car_order", orderId, "PURCHASE_FEES_CONFIRMED",
-            "PURCHASE_FEES_CONFIRMED:" + orderId,
-            java.util.Map.of("orderId", orderId, "finalTotalCents", finalTotal,
-                "finalUpfrontCents", finalUpfront)
-        );
+        outboxService.append("car_order", orderId, "PURCHASE_FEES_CONFIRMED",
+            "PURCHASE_FEES_CONFIRMED:" + orderId + ":" + (currentRevision + 1L),
+            Map.of("orderId", orderId, "finalTotalCents", amounts.totalLandingCents(),
+                "finalUpfrontCents", amounts.upfrontPaymentCents(),
+                "feeRevision", currentRevision + 1L));
     }
 
-    public void assertReadyForFinalPayment(Long orderId) {
-        CarOrderInfo info = requireInfo(orderId);
-        assertAllActualFeesPresent(info);
-        if (!STATUS_CONFIRMED.equals(info.getFeeAdjustmentStatus())) {
-            throw new ServiceException("请先确认保险费、购置税和上牌服务费的最终金额");
+    private void updateEmployeeDeliveryFee(CarOrder order, OrderFinalFeeSaveDTO dto,
+                                           SettlementStatus employeeStatus) {
+        if (Objects.equals(order.getServiceFee(), dto.getEmployeeDeliveryFeeCents())
+            && Objects.equals(order.getServiceFeeStatus(), employeeStatus)) {
+            return;
+        }
+        LambdaUpdateWrapper<CarOrder> update = new LambdaUpdateWrapper<CarOrder>()
+            .eq(CarOrder::getId, order.getId())
+            .eq(order.getServiceFee() != null, CarOrder::getServiceFee, order.getServiceFee())
+            .isNull(order.getServiceFee() == null, CarOrder::getServiceFee)
+            .eq(order.getServiceFeeStatus() != null, CarOrder::getServiceFeeStatus, order.getServiceFeeStatus())
+            .isNull(order.getServiceFeeStatus() == null, CarOrder::getServiceFeeStatus)
+            .set(CarOrder::getServiceFee, dto.getEmployeeDeliveryFeeCents())
+            .set(CarOrder::getServiceFeeStatus, employeeStatus);
+        if (orderMapper.update(null, update) != 1) {
+            throw new ServiceException("员工交付费已被其他操作更新，请刷新后重试");
         }
     }
 
-    private String resolveStatus(CarOrderInfo info) {
-        if (!allActualFeesPresent(info)) {
-            return STATUS_COLLECTING;
-        }
-        // 即使实收金额恰好等于报价，也必须由购车人确认；否则“报价未变化”会绕过
-        // 车主对最终购置税、保险费和上牌服务费的知情确认。
-        return STATUS_OWNER_CONFIRMATION_REQUIRED;
+    private LambdaUpdateWrapper<CarOrderInfo> customerFeeUpdateGuard(Long orderId, long revision) {
+        return new LambdaUpdateWrapper<CarOrderInfo>()
+            .eq(CarOrderInfo::getOrderId, orderId)
+            .eq(CarOrderInfo::getFeeRevision, revision)
+            /*
+             * 最终费用写入与支付回调可能并发。除支付交易自身的状态锁外，这个数据库条件
+             * 再次保证已经到账的订单不能被旧页面覆盖。
+             */
+            .exists("SELECT 1 FROM car_order fee_order WHERE fee_order.id = car_order_info.order_id "
+                + "AND fee_order.final_payment_paid_time IS NULL "
+                + "AND fee_order.deposit_paid_time IS NOT NULL "
+                + "AND fee_order.contract_signed_time IS NOT NULL "
+                + "AND fee_order.delivered_time IS NULL "
+                + "AND fee_order.order_status <> 'canceled'");
     }
 
-    private void assertAllActualFeesPresent(CarOrderInfo info) {
-        if (!allActualFeesPresent(info)) {
-            throw new ServiceException("保险部和牌证部尚未完成全部落地费用确认");
+    private boolean customerFeeChanged(CarOrderInfo info, OrderFinalFeeSaveDTO dto) {
+        return !Objects.equals(info.getCustomerServiceFeeCents(), dto.getCustomerServiceFeeCents())
+            || !Objects.equals(info.getGpsFeeCents(), dto.getGpsFeeCents())
+            || !Objects.equals(info.getConfirmedPurchaseTaxCents(), dto.getPurchaseTaxCents())
+            || !Objects.equals(info.getConfirmedInsuranceCents(), dto.getInsuranceCents())
+            || !Objects.equals(info.getConfirmedLicenseFeeCents(), dto.getLicenseFeeCents());
+    }
+
+    private void validateFinalFeeForm(OrderFinalFeeSaveDTO dto) {
+        assertFeeRange(dto.getCustomerServiceFeeCents(), "客户服务费");
+        assertFeeRange(dto.getGpsFeeCents(), "GPS费");
+        assertFeeRange(dto.getPurchaseTaxCents(), "购置税");
+        assertFeeRange(dto.getInsuranceCents(), "保险费");
+        assertFeeRange(dto.getLicenseFeeCents(), "上牌服务费");
+        assertFeeRange(dto.getEmployeeDeliveryFeeCents(), "员工交付费");
+    }
+
+    private String resolveDraftStatus(Long customerServiceFee, Long gpsFee, Long purchaseTax,
+                                      Long insurance, Long licenseFee) {
+        return allCustomerFeesPresent(customerServiceFee, gpsFee, purchaseTax, insurance, licenseFee)
+            ? STATUS_BACKEND_CONFIRMATION_REQUIRED : STATUS_COLLECTING;
+    }
+
+    private void assertAllCustomerFeesPresent(CarOrderInfo info) {
+        if (!allCustomerFeesPresent(info.getCustomerServiceFeeCents(), info.getGpsFeeCents(),
+            info.getConfirmedPurchaseTaxCents(), info.getConfirmedInsuranceCents(),
+            info.getConfirmedLicenseFeeCents())) {
+            throw new ServiceException("五项最终费用尚未全部登记");
         }
     }
 
-    private boolean allActualFeesPresent(CarOrderInfo info) {
-        return info.getConfirmedPurchaseTaxCents() != null
-            && info.getConfirmedInsuranceCents() != null
-            && info.getConfirmedLicenseFeeCents() != null;
+    private boolean allCustomerFeesPresent(Long customerServiceFee, Long gpsFee, Long purchaseTax,
+                                           Long insurance, Long licenseFee) {
+        return customerServiceFee != null && gpsFee != null && purchaseTax != null
+            && insurance != null && licenseFee != null;
     }
 
     private CarOrder requireOrder(Long orderId) {
@@ -169,12 +299,29 @@ public class PurchaseFeeFinalizationService {
         return order;
     }
 
+    /** 最终费用属于合同后的尾款准备环节，不能借确认动作跳过定金或合同。 */
+    private void assertFeeFinalizationAvailable(CarOrder order) {
+        if (CarOrderStatus.CANCELED.equals(order.getOrderStatus()) || order.getDeliveredTime() != null) {
+            throw new ServiceException("已取消或已交付的订单不能确认最终费用");
+        }
+        if (order.getDepositPaidTime() == null) {
+            throw new ServiceException("请先完成购车定金支付");
+        }
+        if (order.getContractSignedTime() == null) {
+            throw new ServiceException("购车合同完成签署后才能确认最终费用");
+        }
+    }
+
     private CarOrderInfo requireInfo(Long orderId) {
         CarOrderInfo info = orderInfoMapper.selectById(orderId);
         if (info == null) {
             throw new ServiceException("购车订单缺少价格快照");
         }
         return info;
+    }
+
+    private long revision(CarOrderInfo info) {
+        return info.getFeeRevision() == null ? 0L : info.getFeeRevision();
     }
 
     private long value(Long amount) {
@@ -189,22 +336,34 @@ public class PurchaseFeeFinalizationService {
         return total;
     }
 
-    /** 统一计算车主确认后的三项金额；显式 0 元费用必须参与而不能被当成“未配置”。 */
+    /**
+     * 统一计算五项客户应付费用。显式 0 元必须参与完整性判断；员工交付费不在参数中，
+     * 从接口层避免误把员工收益重复计入车主账单。
+     */
     public FinalAmounts calculateFinalAmounts(PaymentType paymentType, Long carPriceCents, Long loanAmountCents,
-                                               Long purchaseTaxCents, Long insuranceCents, Long licenseFeeCents) {
+                                               Long purchaseTaxCents, Long insuranceCents, Long licenseFeeCents,
+                                               Long customerServiceFeeCents, Long gpsFeeCents) {
         long carPrice = value(carPriceCents);
         long loanAmount = value(loanAmountCents);
         if (PaymentType.LOAN.equals(paymentType) && loanAmount > carPrice) {
             throw new ArithmeticException("loan principal exceeds vehicle price");
         }
-        long totalLanding = addExact(carPrice, purchaseTaxCents, insuranceCents, licenseFeeCents);
+        long totalLanding = addExact(carPrice, purchaseTaxCents, insuranceCents, licenseFeeCents,
+            customerServiceFeeCents, gpsFeeCents);
         long vehicleDownPayment = PaymentType.LOAN.equals(paymentType)
-            ? Math.subtractExact(carPrice, loanAmount)
-            : carPrice;
+            ? Math.subtractExact(carPrice, loanAmount) : carPrice;
         long upfrontPayment = PaymentType.LOAN.equals(paymentType)
-            ? addExact(vehicleDownPayment, purchaseTaxCents, insuranceCents, licenseFeeCents)
+            ? addExact(vehicleDownPayment, purchaseTaxCents, insuranceCents, licenseFeeCents,
+                customerServiceFeeCents, gpsFeeCents)
             : totalLanding;
         return new FinalAmounts(totalLanding, vehicleDownPayment, upfrontPayment);
+    }
+
+    /** 历史调用默认没有新增两项客户费用，保留该重载避免无关旧代码被迫改造。 */
+    public FinalAmounts calculateFinalAmounts(PaymentType paymentType, Long carPriceCents, Long loanAmountCents,
+                                               Long purchaseTaxCents, Long insuranceCents, Long licenseFeeCents) {
+        return calculateFinalAmounts(paymentType, carPriceCents, loanAmountCents, purchaseTaxCents,
+            insuranceCents, licenseFeeCents, 0L, 0L);
     }
 
     public record FinalAmounts(long totalLandingCents, long vehicleDownPaymentCents,

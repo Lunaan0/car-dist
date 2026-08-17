@@ -38,6 +38,31 @@ export function updateOrderActualFees(data) {
   })
 }
 
+// 五项客户应付费用和员工交付结算共用同一表单；金额均以整数分提交。
+export function saveOrderFinalFees(id, data) {
+  return request({
+    url: '/order/' + id + '/final-fees',
+    method: 'put',
+    data: data
+  })
+}
+
+export function confirmOrderFinalFees(id, data) {
+  return request({
+    url: '/order/' + id + '/final-fees/confirm',
+    method: 'post',
+    data: data
+  })
+}
+
+export function updateOrderDepositAmount(id, data) {
+  return request({
+    url: '/order/' + id + '/deposit-amount',
+    method: 'put',
+    data: data
+  })
+}
+
 export function getOrderDepartmentTasks(id) {
   return request({
     url: '/order/' + id + '/department-tasks',

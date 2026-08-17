@@ -6,6 +6,7 @@ import com.ruoyi.backend.entity.vo.CalculatePriceVo;
 import com.ruoyi.backend.entity.vo.CarAvailableStoreVo;
 import com.ruoyi.backend.entity.vo.CarModelDetailVo;
 import com.ruoyi.backend.entity.vo.CarModelVo;
+import com.ruoyi.backend.entity.vo.CarPurchaseOptionsVo;
 import com.ruoyi.backend.service.ICarModelService;
 import com.ruoyi.backend.service.ICarVehicleService;
 import com.ruoyi.backend.service.PriceCalculateService;
@@ -66,7 +67,7 @@ public class AppCarController {
         return Result.success(vo);
     }
 
-    @Operation(summary = "查询车型可售门店", description = "根据车型和配置查询当前有可售实车的门店，供用户下单前选择提车门店。")
+    @Operation(summary = "查询车型可售门店（兼容）", description = "兼容旧客户端，返回全部正常提车门店；数量和颜色均为全国库存口径，具体 VIN 在后续配车时确定。")
     @GetMapping("/{id}/available-stores")
     public Result<List<CarAvailableStoreVo>> getAvailableStores(
             @Parameter(description = "车型 ID", required = true, example = "1")
@@ -74,5 +75,15 @@ public class AppCarController {
             @Parameter(description = "配置版本 ID，不传时使用该车型默认配置", example = "1")
             @RequestParam(required = false) Long variantId) {
         return Result.success(carVehicleService.listAvailableStores(id, variantId));
+    }
+
+    @Operation(summary = "查询购车库存与提车门店选项", description = "按车型配置返回全国可售数量、全国有现车的颜色和全部正常提车门店；车辆当前所在门店不限制用户选择。")
+    @GetMapping("/{id}/purchase-options")
+    public Result<CarPurchaseOptionsVo> getPurchaseOptions(
+            @Parameter(description = "车型 ID", required = true, example = "1")
+            @PathVariable("id") Long id,
+            @Parameter(description = "配置版本 ID，不传时使用该车型默认配置", example = "1")
+            @RequestParam(required = false) Long variantId) {
+        return Result.success(carVehicleService.getPurchaseOptions(id, variantId));
     }
 }

@@ -203,11 +203,12 @@ public class DistMaintenanceOrderServiceImpl extends ServiceImpl<DistMaintenance
     public void assignTechnician(Long orderId, Long technicianId) {
         if (!update(new LambdaUpdateWrapper<DistMaintenanceOrder>()
             .eq(DistMaintenanceOrder::getId, orderId)
+            .eq(DistMaintenanceOrder::getDelFlag, DEL_FLAG_NORMAL)
             .eq(DistMaintenanceOrder::getOrderStatus, MaintenanceOrderStatus.WAITING.getCode())
             .isNull(DistMaintenanceOrder::getTechnicianId)
             // 门店归属由订单来源预先固化；派单只变更承接人，避免技师转店或独立接单改变门店业绩。
             .set(DistMaintenanceOrder::getTechnicianId, technicianId))) {
-            throw new ServiceException("维保订单状态已变化，请刷新后重试");
+            throw new ServiceException("订单已派给技师或状态已变化，请刷新后查看");
         }
         serviceOrderNotificationService.appendMaintenanceEvent(
             requireOrder(orderId), "assigned", "已派工", false, "created");
@@ -236,15 +237,13 @@ public class DistMaintenanceOrderServiceImpl extends ServiceImpl<DistMaintenance
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void completeByTechnician(Long orderId, Long technicianId, String completionImages, String completionRemark) {
-        // 上门维保一旦派单即进入技师的处理中列表，可由承接技师直接提交完工信息。
-        // technicianId 条件必须保留，防止未派单订单或其他技师的订单被越权推进。
+        // 维保必须依次完成确认接单和开始服务，只有状态 2 才能提交完工资料。
+        // technicianId 与状态条件同时保留，防止未确认、未开工或其他技师越权完工。
         if (!update(new LambdaUpdateWrapper<DistMaintenanceOrder>()
             .eq(DistMaintenanceOrder::getId, orderId)
+            .eq(DistMaintenanceOrder::getDelFlag, DEL_FLAG_NORMAL)
             .eq(DistMaintenanceOrder::getTechnicianId, technicianId)
-            .in(DistMaintenanceOrder::getOrderStatus,
-                MaintenanceOrderStatus.WAITING.getCode(),
-                MaintenanceOrderStatus.ACCEPTED.getCode(),
-                MaintenanceOrderStatus.SERVICING.getCode())
+            .eq(DistMaintenanceOrder::getOrderStatus, MaintenanceOrderStatus.SERVICING.getCode())
             .set(DistMaintenanceOrder::getOrderStatus, MaintenanceOrderStatus.COMPLETED.getCode())
             .set(DistMaintenanceOrder::getFinishTime, LocalDateTime.now())
             .set(DistMaintenanceOrder::getCompletionImages, completionImages)
@@ -262,8 +261,8 @@ public class DistMaintenanceOrderServiceImpl extends ServiceImpl<DistMaintenance
     public void completeFromAfterSale(Long orderId) {
         DistMaintenanceOrder order = requireOrder(orderId);
         MaintenanceOrderStatus current = MaintenanceOrderStatus.fromCode(order.getOrderStatus());
-        if (current != MaintenanceOrderStatus.ACCEPTED && current != MaintenanceOrderStatus.SERVICING) {
-            throw new ServiceException("仅已接单或服务中的维保工单可以完工");
+        if (current != MaintenanceOrderStatus.SERVICING) {
+            throw new ServiceException("仅服务中的维保工单可以完工");
         }
         if (!update(new LambdaUpdateWrapper<DistMaintenanceOrder>()
             .eq(DistMaintenanceOrder::getId, orderId)
@@ -276,6 +275,30 @@ public class DistMaintenanceOrderServiceImpl extends ServiceImpl<DistMaintenance
         serviceOrderNotificationService.appendMaintenanceEvent(
             requireOrder(orderId), "completed", MaintenanceOrderStatus.COMPLETED.getText(), true,
             "created", "assigned", "accepted", "servicing");
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public DistMaintenanceOrder advanceFromAdmin(Long orderId) {
+        DistMaintenanceOrder order = requireOrder(orderId);
+        if (order.getTechnicianId() == null) {
+            throw new ServiceException("请先为维保订单指派接单技师");
+        }
+        MaintenanceOrderStatus current = MaintenanceOrderStatus.fromCode(order.getOrderStatus());
+        if (current == null) {
+            throw new ServiceException("维保订单状态无效，无法推进");
+        }
+        switch (current) {
+            case WAITING -> transitionForTechnician(orderId, order.getTechnicianId(),
+                MaintenanceOrderStatus.WAITING, MaintenanceOrderStatus.ACCEPTED,
+                "维保订单状态已变化，请刷新后重试");
+            case ACCEPTED -> transitionForTechnician(orderId, order.getTechnicianId(),
+                MaintenanceOrderStatus.ACCEPTED, MaintenanceOrderStatus.SERVICING,
+                "维保订单状态已变化，请刷新后重试");
+            case SERVICING -> completeByTechnician(orderId, order.getTechnicianId(), null, null);
+            case COMPLETED, CANCELLED -> throw new ServiceException("当前维保订单已处于终态，无法继续推进");
+        }
+        return requireOrder(orderId);
     }
 
     /**

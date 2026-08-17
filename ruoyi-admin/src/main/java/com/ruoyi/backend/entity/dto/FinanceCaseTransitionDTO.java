@@ -16,6 +16,13 @@ public class FinanceCaseTransitionDTO {
     private String targetStatus;
     private LocalDate expectedFundingDate;
     private Long fundedAmountCents;
+    /**
+     * 银行还款计划中的首个应还日。
+     *
+     * <p>仅允许在历史金融档案确认放款且原值为空时补录。该日期不是放款日，
+     * 必须由金融人员依据银行实际还款计划确认，避免将放款时间错误地作为首期扣款日。</p>
+     */
+    private LocalDate firstRepaymentDate;
     @Size(max = 500, message = "处理说明不能超过500个字符")
     private String remark;
 }

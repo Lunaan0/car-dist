@@ -4,6 +4,8 @@ import lombok.Data;
 
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.util.Collections;
+import java.util.List;
 
 @Data
 public class OrderDetailVo
@@ -34,6 +36,11 @@ public class OrderDetailVo
     private String purchaseStage;
     private LocalDateTime createTime;
 
+    /**
+     * 配套礼品公开字段，仅详情接口装载。分页场景保持空列表，避免逐单查询礼品记录。
+     */
+    private List<CarOrderGiftPublicVO> gifts = Collections.emptyList();
+
     // ===== CarOrderInfo fields =====
     private Long variantId;
     private Long vehicleId;
@@ -63,7 +70,14 @@ public class OrderDetailVo
     private Long confirmedPurchaseTaxCents;
     private Long confirmedInsuranceCents;
     private Long confirmedLicenseFeeCents;
+    /** 客户应付服务费，单位分；不等同于员工交付费 serviceFee。 */
+    private Long customerServiceFeeCents;
+    /** 客户应付 GPS 费，单位分。 */
+    private Long gpsFeeCents;
     private String quoteRuleVersion;
     private String insurancePlanSnapshotJson;
     private String feeAdjustmentStatus;
+    private Long feeRevision;
+    private Long backendFeeConfirmedBy;
+    private LocalDateTime backendFeeConfirmedTime;
 }

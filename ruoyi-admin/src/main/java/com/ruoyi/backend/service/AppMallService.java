@@ -28,6 +28,7 @@ import com.ruoyi.backend.service.IDistAccessoryService;
 import com.ruoyi.backend.service.IDistUserService;
 import com.ruoyi.backend.service.IDistStoreService;
 import com.ruoyi.common.exception.ServiceException;
+import com.ruoyi.common.core.redis.RedisCache;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -41,6 +42,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.stream.Collectors;
+import java.util.UUID;
+import java.util.concurrent.TimeUnit;
 
 /**
  * App 商城服务。
@@ -51,6 +54,8 @@ import java.util.stream.Collectors;
 public class AppMallService {
 
     private static final int PAYMENT_EXPIRE_MINUTES = 15;
+    private static final int CHECKOUT_LOCK_SECONDS = 60;
+    private static final String CHECKOUT_LOCK_KEY_PREFIX = "accessory:checkout:user:";
     private static final String TIMEOUT_CANCEL_REASON = "支付超时自动取消";
 
     private final IDistAccessoryService distAccessoryService;
@@ -61,6 +66,8 @@ public class AppMallService {
     private final IDistUserService distUserService;
     private final IDistStoreService distStoreService;
     private final DistBusinessAttributionSnapshotService attributionSnapshotService;
+    private final StoreAccessoryInventoryService storeAccessoryInventoryService;
+    private final RedisCache redisCache;
 
     public MallAccessoryPageVO list(Integer pageNum, Integer pageSize, String accessoryName, Integer categoryType) {
         DistAccessoryPageDTO pageDTO = new DistAccessoryPageDTO();
@@ -118,6 +125,20 @@ public class AppMallService {
 
     @Transactional(rollbackFor = Exception.class)
     public DistAccessoryOrder checkout(Long userId, Long selectedStoreId, String installationMethod, String serviceAddress) {
+        String lockKey = CHECKOUT_LOCK_KEY_PREFIX + userId;
+        String lockToken = UUID.randomUUID().toString();
+        if (!redisCache.setCacheObjectIfAbsent(lockKey, lockToken, CHECKOUT_LOCK_SECONDS, TimeUnit.SECONDS)) {
+            throw new ServiceException("结算请求正在处理中，请勿重复提交");
+        }
+        try {
+            return doCheckout(userId, selectedStoreId, installationMethod, serviceAddress);
+        } finally {
+            // 只删除当前请求持有的令牌，避免锁超时后被新请求占用时误删新锁。
+            redisCache.deleteObjectIfValueMatches(lockKey, lockToken);
+        }
+    }
+
+    private DistAccessoryOrder doCheckout(Long userId, Long selectedStoreId, String installationMethod, String serviceAddress) {
         DistAccessoryOrder lockedOrder = findLockedPendingOrder(userId);
         if (lockedOrder != null) {
             return lockedOrder;
@@ -188,6 +209,13 @@ public class AppMallService {
             BigDecimal itemTotalAmount = price.multiply(BigDecimal.valueOf(cartItem.getQuantity()));
             orderItem.setTotalAmount(itemTotalAmount);
             accessoryOrderItemMapper.insert(orderItem);
+            // 总部库存已在前面完成原子校验和扣减。门店库存只是本店台账，库存不足时最多扣到0，
+            // 不能反向阻断下单；实际扣减数必须写入明细，取消订单时据此精确回补。
+            int storeDeductedQuantity = storeAccessoryInventoryService.deductForOrder(storeId, orderItem);
+            orderItem.setStoreDeductedQuantity(storeDeductedQuantity);
+            if (accessoryOrderItemMapper.updateById(orderItem) != 1) {
+                throw new ServiceException("订单商品门店库存快照保存失败");
+            }
             totalAmount = totalAmount.add(itemTotalAmount);
         }
 
@@ -320,13 +348,18 @@ public class AppMallService {
             if (TIMEOUT_CANCEL_REASON.equals(reason)) return false;
             throw new ServiceException("订单不存在或当前状态不可取消");
         }
+        DistAccessoryOrder canceledOrder = accessoryOrderMapper.selectById(orderId);
+        if (canceledOrder == null) {
+            throw new ServiceException("订单不存在，无法归还库存");
+        }
         List<DistAccessoryOrderItem> items = accessoryOrderItemMapper.selectList(
-                new LambdaQueryWrapper<DistAccessoryOrderItem>().eq(DistAccessoryOrderItem::getOrderId, orderId));
+            new LambdaQueryWrapper<DistAccessoryOrderItem>().eq(DistAccessoryOrderItem::getOrderId, orderId));
         for (DistAccessoryOrderItem item : items) {
             if (item.getAccessoryId() == null || item.getQuantity() == null || item.getQuantity() < 1
                     || accessoryMapper.increaseStock(item.getAccessoryId(), item.getQuantity()) != 1) {
                 throw new ServiceException("订单商品不存在，无法归还库存");
             }
+            storeAccessoryInventoryService.restoreForCanceledOrder(canceledOrder.getStoreId(), item);
         }
         cartService.releaseOrderItems(orderId, userId);
         return true;

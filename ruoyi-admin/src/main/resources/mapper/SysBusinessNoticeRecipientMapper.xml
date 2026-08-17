@@ -114,7 +114,7 @@
     </select>
 
     <select id="selectPage" resultType="com.ruoyi.backend.entity.vo.SysBusinessNoticeVO">
-                SELECT r.id AS recipient_id, n.notice_id, e.scene_code, e.event_code, e.business_type,
+                SELECT r.id AS recipient_id, n.notice_id, e.scene_code, e.out_id AS event_out_id, e.event_code, e.business_type,
                        e.aggregate_type, e.aggregate_id, e.business_no, e.store_id, e.priority,
                        e.requires_action, e.redirect_path, e.event_version,
                COALESCE(r.notice_title, n.notice_title) AS notice_title,
@@ -134,7 +134,7 @@
     </select>
 
     <select id="selectDetail" resultType="com.ruoyi.backend.entity.vo.SysBusinessNoticeVO">
-                SELECT r.id AS recipient_id, n.notice_id, e.scene_code, e.event_code, e.business_type,
+                SELECT r.id AS recipient_id, n.notice_id, e.scene_code, e.out_id AS event_out_id, e.event_code, e.business_type,
                        e.aggregate_type, e.aggregate_id, e.business_no, e.store_id, e.priority,
                        e.requires_action, e.redirect_path, e.event_version,
                COALESCE(r.notice_title, n.notice_title) AS notice_title,
@@ -180,7 +180,7 @@
     </select>
 
     <select id="selectAssignmentSource" resultType="com.ruoyi.backend.entity.vo.SysBusinessNoticeVO">
-                SELECT r.id AS recipient_id, n.notice_id, e.scene_code, e.event_code, e.business_type,
+                SELECT r.id AS recipient_id, n.notice_id, e.scene_code, e.out_id AS event_out_id, e.event_code, e.business_type,
                        e.aggregate_type, e.aggregate_id, e.business_no, e.store_id, e.priority,
                        e.requires_action, e.redirect_path, e.event_version,
                COALESCE(r.notice_title, n.notice_title) AS notice_title,

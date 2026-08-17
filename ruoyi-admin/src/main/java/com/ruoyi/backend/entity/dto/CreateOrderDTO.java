@@ -1,5 +1,7 @@
 package com.ruoyi.backend.entity.dto;
 
+import jakarta.validation.constraints.Max;
+import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Size;
@@ -24,10 +26,14 @@ public class CreateOrderDTO
     /** 所选销售套餐；为空时按裸车版本下单。 */
     private Long packageId;
 
-    /** 贷款订单必填；全款订单必须为空或为 0，具体组合规则由订单服务统一校验。 */
+    /** 贷款订单必填且允许为 0 表示零首付；全款订单必须为空或为 0，具体组合规则由订单服务统一校验。 */
+    @Min(value = 0, message = "贷款订单首付比例不能小于0")
+    @Max(value = 99, message = "贷款订单首付比例必须小于100")
     private Integer downPaymentRatio;
 
-    /** 贷款订单必填；全款订单必须为空或为 0，避免 DTO 层的无条件校验误伤全款流程。 */
+    /** 贷款订单必填且最多7年；全款订单必须为空或为0，组合完整性仍由订单服务统一校验。 */
+    @Min(value = 0, message = "贷款年限不能小于0")
+    @Max(value = 7, message = "贷款年限不能超过7年")
     private Integer loanYears;
     private String paymentType;
 

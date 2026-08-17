@@ -200,6 +200,7 @@ public class AppUserController {
         AppVehicleReminderVO reminder = appMineService.getVehicleReminder(getRequiredDistUserId());
         return AjaxResult.success(reminder);
     }
+
     @GetMapping("/wechat-subscribe/config")
     public AjaxResult getWechatSubscribeConfig() {
         getRequiredDistUserId();

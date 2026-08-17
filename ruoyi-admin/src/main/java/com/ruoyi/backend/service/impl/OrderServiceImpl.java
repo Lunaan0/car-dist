@@ -16,6 +16,7 @@ import com.ruoyi.backend.entity.domain.CarVariant;
 import com.ruoyi.backend.entity.domain.CarSalePackage;
 import com.ruoyi.backend.entity.domain.DistUser;
 import com.ruoyi.backend.entity.domain.DistReferralRecord;
+import com.ruoyi.backend.entity.domain.DistStore;
 import com.ruoyi.backend.entity.dto.CalculatePriceDto;
 import com.ruoyi.backend.entity.dto.CreateOrderDTO;
 import com.ruoyi.backend.entity.dto.OrderPageDTO;
@@ -23,16 +24,21 @@ import com.ruoyi.backend.entity.dto.OrderPaymentConfirmDTO;
 import com.ruoyi.backend.entity.dto.OrderServiceFeeUpdateDTO;
 import com.ruoyi.backend.entity.dto.OrderDeliveryConfirmDTO;
 import com.ruoyi.backend.entity.dto.OrderActualFeeUpdateDTO;
+import com.ruoyi.backend.entity.dto.OrderDepositAmountUpdateDTO;
+import com.ruoyi.backend.entity.dto.OrderFinalFeeSaveDTO;
 import com.ruoyi.backend.entity.vo.CalculatePriceVo;
 import com.ruoyi.backend.entity.vo.DeliveryOwnerPreviewVO;
 import com.ruoyi.backend.entity.vo.OrderDetailVo;
 import com.ruoyi.backend.entity.vo.OrderDeliveryEmployeeOptionVO;
+import com.ruoyi.backend.entity.vo.CarOrderGiftPublicVO;
 import com.ruoyi.backend.entity.vo.OrderManagePageVo;
 import com.ruoyi.backend.enums.CarOrderStatus;
 import com.ruoyi.backend.enums.CarVehicleInventoryStatus;
 import com.ruoyi.backend.enums.PaymentType;
+import com.ruoyi.backend.enums.PaymentBizType;
 import com.ruoyi.backend.enums.SettlementStatus;
 import com.ruoyi.backend.mapper.CarOrderInfoMapper;
+import com.ruoyi.backend.mapper.CarOrderGiftMapper;
 import com.ruoyi.backend.mapper.CarInsuranceProductMapper;
 import com.ruoyi.backend.mapper.CarVehicleMapper;
 import com.ruoyi.backend.mapper.CarVariantMapper;
@@ -45,6 +51,7 @@ import com.ruoyi.backend.service.IDeliveryRuleConfigService;
 import com.ruoyi.backend.service.DistBusinessAttributionSnapshotService;
 import com.ruoyi.backend.service.BusinessOutboxService;
 import com.ruoyi.backend.service.IDistUserService;
+import com.ruoyi.backend.service.IDistStoreService;
 import com.ruoyi.backend.service.IOrderService;
 import com.ruoyi.backend.service.ICarSalePackageService;
 import com.ruoyi.backend.service.PriceCalculateService;
@@ -54,9 +61,12 @@ import com.ruoyi.backend.service.DistReferralRecordService;
 import com.ruoyi.backend.service.DistributorEligibilityService;
 import com.ruoyi.backend.service.StoreEmploymentService;
 import com.ruoyi.backend.service.OrderPrepaidCommissionService;
+import com.ruoyi.backend.service.OrderDepartmentTaskRoundResolver;
 import com.ruoyi.backend.service.OwnerSalesmanAttributionService;
 import com.ruoyi.backend.service.DistMessageNotifyService;
 import com.ruoyi.backend.service.SalesmanBusinessNotificationService;
+import com.ruoyi.backend.service.IUniversalPaymentService;
+import com.ruoyi.backend.service.SysBusinessNoticeBridgeService;
 import com.ruoyi.common.exception.ServiceException;
 import com.ruoyi.common.utils.PageUtils;
 import com.ruoyi.common.utils.SecurityUtils;
@@ -87,17 +97,19 @@ public class OrderServiceImpl implements IOrderService
     private static final ObjectMapper INTENT_JSON_MAPPER = new ObjectMapper();
     private static final String PAYMENT_TYPE_FULL = "full";
     private static final String PAYMENT_TYPE_LOAN = "loan";
-    private static final long PURCHASE_DEPOSIT_CENTS = 500_000L;
+    private static final int MAX_LOAN_YEARS = 7;
 
     private final DistOrderMapper distOrderMapper;
     private final SysDeptMapper sysDeptMapper;
     private final CarOrderInfoMapper carOrderInfoMapper;
+    private final CarOrderGiftMapper carOrderGiftMapper;
     private final CarVehicleMapper carVehicleMapper;
     private final CarVariantMapper carVariantMapper;
     private final CarInsuranceProductMapper carInsuranceProductMapper;
     private final PriceCalculateService priceCalculateService;
     private final ICarSalePackageService carSalePackageService;
     private final IDistUserService distUserService;
+    private final IDistStoreService distStoreService;
     private final DistBusinessAttributionSnapshotService attributionSnapshotService;
     private final IDeliveryRuleConfigService deliveryRuleConfigService;
     private final SalesLeadService salesLeadService;
@@ -110,6 +122,8 @@ public class OrderServiceImpl implements IOrderService
     private final OrderPrepaidCommissionService orderPrepaidCommissionService;
     private final SalesmanBusinessNotificationService salesmanBusinessNotificationService;
     private final DistMessageNotifyService distMessageNotifyService;
+    private final IUniversalPaymentService universalPaymentService;
+    private final SysBusinessNoticeBridgeService businessNoticeBridgeService;
 
 
     @Override
@@ -156,8 +170,9 @@ public class OrderServiceImpl implements IOrderService
         order.setServiceFee(0L);
         order.setServiceFeeStatus(SettlementStatus.UNSETTLED);
         order.setTotalAmount(priceVo.getTotalLandingCents());
-        order.setDepositAmountCents(PURCHASE_DEPOSIT_CENTS);
-        order.setPurchaseStage("wait_deposit");
+        // 定金由后台结合订单实际情况确认。车主下单后只能等待确认，不能按历史固定金额发起支付。
+        order.setDepositAmountCents(null);
+        order.setPurchaseStage("wait_deposit_confirmation");
         order.setCreateBy(resolveCreateBy(currentUser));
 
         int rows;
@@ -211,7 +226,11 @@ public class OrderServiceImpl implements IOrderService
         info.setQuotedLicenseFeeCents(priceVo.getLicenseServiceFeeCents());
         info.setQuoteRuleVersion(priceVo.getTaxRuleVersion() + "+" + priceVo.getInsuranceRuleVersion());
         info.setInsurancePlanSnapshotJson(insurancePlanSnapshot(priceVo, insuranceProduct, selectedInsuranceCoverageItems));
-        info.setFeeAdjustmentStatus("quoted");
+        // 新订单的客户服务费和 GPS 费默认均为 0 元，但五项费用仍须经后台确认后才能付款。
+        info.setCustomerServiceFeeCents(0L);
+        info.setGpsFeeCents(0L);
+        info.setFeeRevision(0L);
+        info.setFeeAdjustmentStatus(PurchaseFeeFinalizationService.STATUS_COLLECTING);
 
         rows = carOrderInfoMapper.insert(info);
         if (rows != 1) {
@@ -331,14 +350,18 @@ public class OrderServiceImpl implements IOrderService
     }
 
     /**
-     * 下单只验证当前选择确实来自启用门店的可售库存，不在这里锁定具体 VIN。
-     * 实车仍在合同和定金条件满足后通过 FOR UPDATE 分配，避免未付款订单长期占用库存。
+     * 下单门店只承担提车、订单可见性和收益归属，不再限定实车当前仓位。这里分别校验正常门店和
+     * 全国同配置同颜色库存，但不锁定具体 VIN；后续配车时库存可能已被其他订单使用，届时允许等待补货重试。
      */
     private void assertAvailableSelection(CreateOrderDTO dto) {
-        long available = carVehicleMapper.countAvailableBySelection(
-            dto.getVariantId(), dto.getStoreId(), dto.getVehicleColor().trim());
+        DistStore store = distStoreService.getById(dto.getStoreId());
+        if (store == null || !"0".equals(store.getStatus())) {
+            throw new ServiceException("所选提车门店不存在或已停用，请重新选择");
+        }
+        long available = carVehicleMapper.countGlobalAvailableByColor(
+            dto.getVariantId(), dto.getVehicleColor().trim());
         if (available <= 0L) {
-            throw new ServiceException("所选门店当前没有该车型和颜色的可售车辆，请重新选择");
+            throw new ServiceException("全国当前没有该配置和颜色的可售车辆，请重新选择颜色");
         }
     }
 
@@ -492,14 +515,14 @@ public class OrderServiceImpl implements IOrderService
         }
     }
 
-    private CarVehicle lockAvailableVehicle(Long variantId, Long storeId, String vehicleColor, Long orderId) {
+    private CarVehicle lockAvailableVehicle(Long variantId, Long preferredStoreId, String vehicleColor, Long orderId) {
         CarVehicle vehicle = carVehicleMapper.selectFirstAvailableForUpdate(
             variantId,
-            storeId,
+            preferredStoreId,
             vehicleColor == null ? null : vehicleColor.trim()
         );
         if (vehicle == null) {
-            throw new ServiceException("所选门店当前没有该颜色的可售车辆，请重新选择颜色或提车门店");
+            throw new ServiceException("全国当前没有该配置和颜色的可售车辆，请等待补货后重试");
         }
 
         vehicle.setInventoryStatus(CarVehicleInventoryStatus.LOCKED);
@@ -620,7 +643,9 @@ public class OrderServiceImpl implements IOrderService
         }
 
         assertOrderAccessible(order);
-        return buildOrderDetailVo(order);
+        OrderDetailVo detail = buildOrderDetailVo(order);
+        fillGiftRecords(detail, order.getId());
+        return detail;
     }
 
     @Override
@@ -636,7 +661,9 @@ public class OrderServiceImpl implements IOrderService
         if (!Objects.equals(order.getUserId(), distUserId) && !Objects.equals(order.getCustomerUserId(), distUserId)) {
             throw new ServiceException("无权访问当前订单数据");
         }
-        return buildOrderDetailVo(order);
+        OrderDetailVo detail = buildOrderDetailVo(order);
+        fillGiftRecords(detail, order.getId());
+        return detail;
     }
 
     @Override
@@ -646,6 +673,16 @@ public class OrderServiceImpl implements IOrderService
             throw new ServiceException("订单不存在");
         }
         assertOrderAccessible(order);
+    }
+
+    @Override
+    public void assertAdminOrderAccessible(Long id, String requiredPermission) {
+        CarOrder order = distOrderMapper.selectById(id);
+        if (order == null) {
+            throw new ServiceException("订单不存在");
+        }
+        // 子资源写操作必须只使用授予该子资源权限的角色计算数据范围，不能被无关角色放大。
+        assertOrderAccessible(order, requiredPermission);
     }
 
     @Override
@@ -762,6 +799,97 @@ public class OrderServiceImpl implements IOrderService
             .set(CarOrder::getUpdateBy, SecurityUtils.getUsername()));
         if (rows != 1) {
             throw new ServiceException("订单服务费已被其他操作更新，请刷新后重试");
+        }
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public OrderDetailVo saveFinalFees(Long id, OrderFinalFeeSaveDTO dto) {
+        CarOrder order = distOrderMapper.selectById(id);
+        if (order == null) {
+            throw new ServiceException("订单不存在");
+        }
+        assertOrderAccessible(order);
+        purchaseFeeFinalizationService.saveFinalFees(id, dto, SecurityUtils.getUserId(), false);
+        return buildOrderDetailVo(distOrderMapper.selectById(id));
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public OrderDetailVo confirmFinalFees(Long id, OrderFinalFeeSaveDTO dto) {
+        CarOrder order = distOrderMapper.selectById(id);
+        if (order == null) {
+            throw new ServiceException("订单不存在");
+        }
+        assertOrderAccessible(order);
+        purchaseFeeFinalizationService.saveFinalFees(id, dto, SecurityUtils.getUserId(), true);
+        return buildOrderDetailVo(distOrderMapper.selectById(id));
+    }
+
+    /**
+     * 确认或调整定金。支付渠道的关闭在订单条件更新之前完成，避免旧金额的待支付流水
+     * 在后台刚保存新金额后仍被支付；订单条件更新则与支付回调竞争同一组阶段和金额条件。
+     */
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void updateDepositAmount(OrderDepositAmountUpdateDTO dto) {
+        if (dto == null || dto.getId() == null || dto.getDepositAmountCents() == null
+            || dto.getDepositAmountCents() <= 0) {
+            throw new ServiceException("定金金额必须大于0");
+        }
+        CarOrder order = distOrderMapper.selectById(dto.getId());
+        if (order == null) {
+            throw new ServiceException("订单不存在");
+        }
+        assertOrderAccessible(order);
+        if (!"new_car".equals(order.getOrderType())) {
+            throw new ServiceException("仅新车订单支持确认定金");
+        }
+        if (CarOrderStatus.CANCELED.equals(order.getOrderStatus()) || order.getDeliveredTime() != null) {
+            throw new ServiceException("已取消或已交付的订单不能调整定金");
+        }
+        if (order.getDepositPaidTime() != null) {
+            throw new ServiceException("定金已支付，不能调整");
+        }
+        if (universalPaymentService.hasSuccessfulPayment(PaymentBizType.CAR_DEPOSIT, order.getId())) {
+            throw new ServiceException("定金曾经支付成功，不能调整");
+        }
+        if (!List.of("wait_deposit_confirmation", "wait_deposit").contains(order.getPurchaseStage())) {
+            throw new ServiceException("当前订单阶段不能确认定金");
+        }
+
+        CarOrderInfo info = carOrderInfoMapper.selectById(order.getId());
+        if (info == null) {
+            throw new ServiceException("购车订单缺少价格快照");
+        }
+        long upfrontPaymentCents = info.getUpfrontPaymentCents() == null
+            ? centsValue(info.getDownPaymentCents()) : info.getUpfrontPaymentCents();
+        if (upfrontPaymentCents <= 0 || dto.getDepositAmountCents() > upfrontPaymentCents) {
+            throw new ServiceException("定金金额不能超过订单当前应自付总额");
+        }
+
+        // 先关闭旧金额的渠道交易。关闭失败时直接退出，订单中的可支付金额绝不会被改写。
+        universalPaymentService.closePendingPayment(PaymentBizType.CAR_DEPOSIT, order.getId(), "DEPOSIT_AMOUNT_ADJUSTED");
+        LambdaUpdateWrapper<CarOrder> update = new LambdaUpdateWrapper<CarOrder>()
+            .eq(CarOrder::getId, order.getId())
+            .eq(CarOrder::getPurchaseStage, order.getPurchaseStage())
+            .isNull(CarOrder::getDepositPaidTime)
+            .isNull(CarOrder::getDeliveredTime)
+            .ne(CarOrder::getOrderStatus, CarOrderStatus.CANCELED)
+            .set(CarOrder::getDepositAmountCents, dto.getDepositAmountCents())
+            .set(CarOrder::getPurchaseStage, "wait_deposit")
+            .set(CarOrder::getUpdateBy, SecurityUtils.getUsername());
+        if (order.getDepositAmountCents() == null) {
+            update.isNull(CarOrder::getDepositAmountCents);
+        } else {
+            update.eq(CarOrder::getDepositAmountCents, order.getDepositAmountCents());
+        }
+        if (distOrderMapper.update(null, update) != 1) {
+            throw new ServiceException("订单定金或支付状态已变化，请刷新后重试");
+        }
+        // 只有从“待确认”首次进入可支付状态才办结待办；支付前的后续调价只保留操作日志。
+        if (order.getDepositAmountCents() == null) {
+            completeDepositConfirmationTask(order.getId());
         }
     }
 
@@ -986,6 +1114,8 @@ public class OrderServiceImpl implements IOrderService
             .eq(CarVehicle::getLockedOrderId, order.getId())
             .eq(CarVehicle::getInventoryStatus, CarVehicleInventoryStatus.LOCKED)
             .set(CarVehicle::getInventoryStatus, CarVehicleInventoryStatus.DELIVERED)
+            // 配车期间保留来源仓位供运输识别，只有实际交付完成后才把车辆正式归入订单提车门店。
+            .set(CarVehicle::getStoreId, order.getStoreId())
             .set(CarVehicle::getDeliveredTime, deliveredTime)
             .set(CarVehicle::getUpdateBy, SecurityUtils.getUsername())) != 1) {
             throw new ServiceException("实车状态已变化，不能确认交付");
@@ -1043,6 +1173,24 @@ public class OrderServiceImpl implements IOrderService
     }
 
     /**
+     * 定金确认待办由 Outbox 创建，订单人员首次设置金额后直接办结。这里不依赖
+     * OrderDepartmentTaskService，避免订单服务与任务编排服务形成循环依赖。
+     */
+    private void completeDepositConfirmationTask(Long orderId) {
+        orderDepartmentTaskMapper.update(null, new LambdaUpdateWrapper<com.ruoyi.backend.entity.domain.OrderDepartmentTask>()
+            .eq(com.ruoyi.backend.entity.domain.OrderDepartmentTask::getOrderId, orderId)
+            .eq(com.ruoyi.backend.entity.domain.OrderDepartmentTask::getDepartmentType, "payment")
+            .eq(com.ruoyi.backend.entity.domain.OrderDepartmentTask::getTaskType, "confirm_deposit_amount")
+            .eq(com.ruoyi.backend.entity.domain.OrderDepartmentTask::getTaskRound, 1)
+            .in(com.ruoyi.backend.entity.domain.OrderDepartmentTask::getTaskStatus, "pending", "processing", "blocked")
+            .set(com.ruoyi.backend.entity.domain.OrderDepartmentTask::getTaskStatus, "completed")
+            .set(com.ruoyi.backend.entity.domain.OrderDepartmentTask::getBlockingReason, null)
+            .set(com.ruoyi.backend.entity.domain.OrderDepartmentTask::getCompletedTime, LocalDateTime.now()));
+        businessNoticeBridgeService.processBusinessEventsByOutIdPrefix(0L, "order_department_task",
+            "order-task:" + orderId + ":payment:confirm_deposit_amount:", "completed", "订单定金已确认");
+    }
+
+    /**
      * 交车是跨部门流程的最终闸门。这里只读取已经物化的工单事实，不临时调用部门接口，
      * 从而保证重复确认和事件补放不会出现不同结论。
      */
@@ -1051,15 +1199,13 @@ public class OrderServiceImpl implements IOrderService
             || order.getFinalPaymentPaidTime() == null) {
             throw new ServiceException("定金、合同和尾款尚未全部完成，不能交付车辆");
         }
-        List<com.ruoyi.backend.entity.domain.OrderDepartmentTask> tasks =
-            orderDepartmentTaskMapper.selectList(
-                new LambdaQueryWrapper<com.ruoyi.backend.entity.domain.OrderDepartmentTask>()
-                    .eq(com.ruoyi.backend.entity.domain.OrderDepartmentTask::getOrderId, order.getId())
-                    .eq(com.ruoyi.backend.entity.domain.OrderDepartmentTask::getTaskRound, 1));
-        java.util.Map<String, String> statuses = tasks.stream().collect(Collectors.toMap(
-            task -> task.getDepartmentType() + ":" + task.getTaskType(),
-            com.ruoyi.backend.entity.domain.OrderDepartmentTask::getTaskStatus,
-            (left, right) -> right));
+        List<com.ruoyi.backend.entity.domain.OrderDepartmentTask> tasks = orderDepartmentTaskMapper.selectList(
+            new LambdaQueryWrapper<com.ruoyi.backend.entity.domain.OrderDepartmentTask>()
+                .eq(com.ruoyi.backend.entity.domain.OrderDepartmentTask::getOrderId, order.getId()));
+        java.util.Map<String, String> statuses = OrderDepartmentTaskRoundResolver.latestTasksByKey(tasks)
+            .entrySet().stream().collect(Collectors.toMap(
+                java.util.Map.Entry::getKey,
+                entry -> entry.getValue().getTaskStatus()));
         List<String> required = new java.util.ArrayList<>(List.of(
             "vehicle:allocate_vehicle", "insurance:issue_policy",
             "license:register_vehicle", "payment:final_payment"));
@@ -1133,9 +1279,6 @@ public class OrderServiceImpl implements IOrderService
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void updateActualFees(OrderActualFeeUpdateDTO dto) {
-        if (!SecurityUtils.isAdmin()) {
-            throw new ServiceException("通用落地费用接口仅限管理员纠错，保险费和牌证费请从对应业务模块登记");
-        }
         CarOrder order = distOrderMapper.selectById(dto.getOrderId());
         if (order == null) {
             throw new ServiceException("订单不存在");
@@ -1146,8 +1289,8 @@ public class OrderServiceImpl implements IOrderService
 
     @Override
     @Transactional(rollbackFor = Exception.class)
-    public void confirmActualFees(Long ownerUserId, Long orderId) {
-        purchaseFeeFinalizationService.confirmByOwner(ownerUserId, orderId);
+    public void confirmActualFees(Long ownerUserId, Long orderId, Long feeRevision) {
+        purchaseFeeFinalizationService.confirmByOwner(ownerUserId, orderId, feeRevision);
     }
 
     private String resolvePaymentType(CreateOrderDTO dto) {
@@ -1164,7 +1307,8 @@ public class OrderServiceImpl implements IOrderService
         if (downPaymentEmpty && loanYearsEmpty) {
             return PAYMENT_TYPE_FULL;
         }
-        if (!downPaymentEmpty && !loanYearsEmpty) {
+        // 未显式传付款方式的旧客户端以贷款年限识别贷款；首付字段必须存在，但允许值为 0。
+        if (dto.getDownPaymentRatio() != null && !loanYearsEmpty) {
             return PAYMENT_TYPE_LOAN;
         }
         throw new ServiceException("请完整选择付款方式参数");
@@ -1195,14 +1339,14 @@ public class OrderServiceImpl implements IOrderService
             return;
         }
 
-        if (downPaymentRatio == null || downPaymentRatio <= 0) {
-            throw new ServiceException("贷款订单首付比例必须大于 0");
+        if (downPaymentRatio == null || downPaymentRatio < 0) {
+            throw new ServiceException("贷款订单首付比例必须在 0 至 99 之间");
         }
-        if (loanYears == null || loanYears <= 0) {
-            throw new ServiceException("贷款订单贷款年限必须大于 0");
+        if (loanYears == null || loanYears <= 0 || loanYears > MAX_LOAN_YEARS) {
+            throw new ServiceException("贷款订单贷款年限必须在 1 至 7 年之间");
         }
         if (downPaymentRatio >= 100) {
-            throw new ServiceException("贷款订单首付比例必须小于 100");
+            throw new ServiceException("贷款订单首付比例必须在 0 至 99 之间");
         }
     }
 
@@ -1250,17 +1394,20 @@ public class OrderServiceImpl implements IOrderService
                 ? info.getVehicleDownPaymentCents()
                 : Math.max(0L, centsValue(info.getCarPriceCents()) - centsValue(info.getLoanAmountCents()));
             long totalLanding = centsValue(info.getTotalCents());
-            // 三项实额全部登记后即返回同一套服务端最终金额预览，供车主确认。
+            // 五项客户费用全部登记后即返回同一套服务端最终金额预览，供车主确认。
             // 确认动作只负责 CAS 冻结这组金额，不能让确认前页面继续展示旧报价总额。
             if (info.getConfirmedPurchaseTaxCents() != null
                     && info.getConfirmedInsuranceCents() != null
-                    && info.getConfirmedLicenseFeeCents() != null) {
+                    && info.getConfirmedLicenseFeeCents() != null
+                    && info.getCustomerServiceFeeCents() != null
+                    && info.getGpsFeeCents() != null) {
                 try {
                     PurchaseFeeFinalizationService.FinalAmounts amounts =
                         purchaseFeeFinalizationService.calculateFinalAmounts(
                             order.getPaymentType(), info.getCarPriceCents(), info.getLoanAmountCents(),
                             info.getConfirmedPurchaseTaxCents(), info.getConfirmedInsuranceCents(),
-                            info.getConfirmedLicenseFeeCents());
+                            info.getConfirmedLicenseFeeCents(), info.getCustomerServiceFeeCents(),
+                            info.getGpsFeeCents());
                     totalLanding = amounts.totalLandingCents();
                     vehicleDownPayment = amounts.vehicleDownPaymentCents();
                     upfront = amounts.upfrontPaymentCents();
@@ -1268,7 +1415,7 @@ public class OrderServiceImpl implements IOrderService
                     throw new ServiceException("订单最终金额超出系统可处理范围，请联系工作人员核对");
                 }
             }
-            long deposit = centsValue(order.getDepositAmountCents());
+            Long deposit = order.getDepositAmountCents();
             vo.setTotalAmount(totalLanding);
             vo.setTotalLandingCents(totalLanding);
             vo.setTotalCents(totalLanding);
@@ -1277,7 +1424,8 @@ public class OrderServiceImpl implements IOrderService
             vo.setVehicleDownPaymentCents(vehicleDownPayment);
             vo.setUpfrontPaymentCents(upfront);
             vo.setDepositCents(deposit);
-            vo.setRemainingUpfrontCents(Math.max(0L, upfront - deposit));
+            // 定金未确认时必须保留 null，前端才能显示“待后台确认”，不能误渲染成零元。
+            vo.setRemainingUpfrontCents(deposit == null ? null : Math.max(0L, upfront - deposit));
         }
         // CarOrder 的订单状态是枚举，App VO 按接口约定返回 pending/processing/completed 等业务码。
         // BeanUtils 不会把枚举自动转换为 String；不显式映射时状态字段为空，App 会按默认值显示为待处理/处理中。
@@ -1287,6 +1435,15 @@ public class OrderServiceImpl implements IOrderService
         vo.setPaymentType(order.getPaymentType() == null ? null : order.getPaymentType().getValue());
         fillCustomerInfo(vo, order);
         return vo;
+    }
+
+    /**
+     * 礼品仅在单笔详情中装载。订单分页会为每张订单调用基础装配方法，若在基础装配中查询礼品，
+     * 会形成明显的 N+1 查询；因此后台和 App 详情在完成订单归属校验后再显式补充公开字段。
+     */
+    private void fillGiftRecords(OrderDetailVo detail, Long orderId) {
+        List<CarOrderGiftPublicVO> gifts = carOrderGiftMapper.selectPublicByOrderId(orderId);
+        detail.setGifts(gifts == null ? Collections.emptyList() : gifts);
     }
 
     /**
@@ -1364,7 +1521,14 @@ public class OrderServiceImpl implements IOrderService
     }
 
     private void assertOrderAccessible(CarOrder order) {
-        DepartmentTaskScopePolicy.Scope departmentScope = resolveDepartmentScope();
+        assertOrderAccessible(order, resolveDepartmentScope());
+    }
+
+    private void assertOrderAccessible(CarOrder order, String requiredPermission) {
+        assertOrderAccessible(order, resolveDepartmentScope(requiredPermission));
+    }
+
+    private void assertOrderAccessible(CarOrder order, DepartmentTaskScopePolicy.Scope departmentScope) {
         if (departmentScope.type() == DepartmentTaskScopePolicy.ScopeType.ALL) {
             return;
         }
@@ -1399,6 +1563,10 @@ public class OrderServiceImpl implements IOrderService
             .min((left, right) -> Integer.compare(scopePriority(left), scopePriority(right)))
             .orElse(null);
         return DepartmentTaskScopePolicy.resolve(scope, SecurityUtils.getUserId(), SecurityUtils.getDeptId());
+    }
+
+    private DepartmentTaskScopePolicy.Scope resolveDepartmentScope(String requiredPermission) {
+        return DepartmentTaskScopePolicy.resolveCurrent(requiredPermission);
     }
 
     private int scopePriority(String scope) {

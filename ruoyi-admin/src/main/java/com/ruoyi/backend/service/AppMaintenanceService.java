@@ -119,6 +119,7 @@ public class AppMaintenanceService {
             .serviceFee(order.getServiceFee())
             .totalAmount(order.getTotalAmount())
             .orderStatus(order.getOrderStatus())
+            .technicianId(order.getTechnicianId())
             .payStatus(order.getPayStatus())
             .reviewed("1".equals(order.getReviewed()))
             .review(buildReview(order))

@@ -13,7 +13,7 @@ import com.ruoyi.backend.service.BusinessOutboxService;
 import com.ruoyi.backend.service.ICartService;
 import com.ruoyi.backend.service.IUniversalPaymentService;
 import com.ruoyi.backend.service.IDistFinanceCenterService;
-import com.ruoyi.backend.service.PurchaseFeeFinalizationService;
+import com.ruoyi.backend.service.FinalPaymentReadinessService;
 import com.ruoyi.backend.service.SalesmanBusinessNotificationService;
 import com.ruoyi.backend.service.StoreRevenueSnapshotService;
 import com.ruoyi.backend.service.payment.DisabledPaymentChannel;
@@ -24,6 +24,9 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.annotation.Propagation;
+import org.springframework.transaction.support.TransactionTemplate;
+import org.springframework.transaction.PlatformTransactionManager;
 
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
@@ -44,6 +47,7 @@ public class UniversalPaymentServiceImpl implements IUniversalPaymentService {
     private static final String REFUNDING = "REFUNDING";
     private static final String REFUNDED = "REFUNDED";
     private static final String CLOSED = "CLOSED";
+    private static final String FEE_STATUS_CONFIRMED = "confirmed";
     private static final long PENDING_TTL_MILLIS = 15L * 60L * 1000L;
     private static final DateTimeFormatter NO_TIME = DateTimeFormatter.ofPattern("yyyyMMddHHmmssSSS");
 
@@ -61,12 +65,13 @@ public class UniversalPaymentServiceImpl implements IUniversalPaymentService {
     private final CarPaymentEnvironmentResolver environmentResolver;
     private final BusinessOutboxService outboxService;
     private IDistFinanceCenterService financeCenterService;
-    private final PurchaseFeeFinalizationService purchaseFeeFinalizationService;
+    private final FinalPaymentReadinessService finalPaymentReadinessService;
     private final SalesmanBusinessNotificationService salesmanBusinessNotificationService;
     private final List<PaymentChannel> channelList;
 
     private DistFinanceLedgerMapper financeLedgerMapper;
     private StoreRevenueSnapshotService storeRevenueSnapshotService;
+    private PlatformTransactionManager transactionManager;
 
     /** Keep the constructor contract stable for payment-channel extensions and focused unit tests. */
     @Autowired
@@ -88,6 +93,11 @@ public class UniversalPaymentServiceImpl implements IUniversalPaymentService {
         this.financeCenterService = financeCenterService;
     }
 
+    @Autowired
+    void setTransactionManager(PlatformTransactionManager transactionManager) {
+        this.transactionManager = transactionManager;
+    }
+
     @Override
     @Transactional(rollbackFor = Exception.class)
     public PaymentTransactionVO create(Long payerUserId, PaymentCreateDTO dto) {
@@ -100,7 +110,14 @@ public class UniversalPaymentServiceImpl implements IUniversalPaymentService {
             assertSameEnvironment(currentEnvironment, existing);
         }
         existing = closeExpiredPending(existing);
-        if (existing != null && PENDING.equals(existing.getStatus())) return toVo(existing);
+        if (existing != null && PENDING.equals(existing.getStatus())) {
+            if ((bizType == PaymentBizType.CAR_DEPOSIT || bizType == PaymentBizType.CAR_FINAL_PAYMENT)
+                && !Objects.equals(existing.getAmountCents(), target.amountCents())) {
+                closePendingPaymentInNewTransaction(bizType, dto.getBizId(), "PAYMENT_AMOUNT_CHANGED");
+                throw new ServiceException("待支付金额已变化，请刷新后重试");
+            }
+            return toVo(existing);
+        }
         if (existing != null && PAID.equals(existing.getStatus())) throw new ServiceException("该订单已支付");
 
         PaymentTransaction transaction = new PaymentTransaction();
@@ -127,7 +144,21 @@ public class UniversalPaymentServiceImpl implements IUniversalPaymentService {
                 throw exception;
             }
             assertSameEnvironment(currentEnvironment, pending);
+            if ((bizType == PaymentBizType.CAR_DEPOSIT || bizType == PaymentBizType.CAR_FINAL_PAYMENT)
+                && !Objects.equals(pending.getAmountCents(), target.amountCents())) {
+                closePendingPaymentInNewTransaction(bizType, dto.getBizId(), "PAYMENT_AMOUNT_CHANGED");
+                throw new ServiceException("待支付金额已变化，请刷新后重试");
+            }
             return toVo(pending);
+        }
+        if (bizType == PaymentBizType.CAR_DEPOSIT) {
+            // 调整定金和支付创建必须以同一订单当前读裁决。若订单在插入流水前后发生调整，
+            // 立即关闭本地流水且不调用渠道，避免旧金额被送到支付平台。
+            assertDepositTransactionSnapshot(dto.getBizId(), transaction);
+        }
+        if (bizType == PaymentBizType.CAR_FINAL_PAYMENT) {
+            // 尾款流水入库后重新读取费用状态和金额，防止改费请求与创建支付单交错。
+            assertFinalPaymentTransactionSnapshot(dto.getBizId(), transaction);
         }
         /*
          * 先插入 PENDING 记录，让数据库唯一键成为并发请求调用外部渠道前的裁决点。
@@ -151,6 +182,16 @@ public class UniversalPaymentServiceImpl implements IUniversalPaymentService {
             || transaction.getCreateTime().getTime() + PENDING_TTL_MILLIS > System.currentTimeMillis()) {
             return transaction;
         }
+        if (transactionManager == null) {
+            return closeExpiredPendingInternal(transaction);
+        }
+        final PaymentTransaction[] result = new PaymentTransaction[1];
+        new TransactionTemplate(transactionManager).executeWithoutResult(status ->
+            result[0] = closeExpiredPendingInternal(transaction));
+        return result[0];
+    }
+
+    private PaymentTransaction closeExpiredPendingInternal(PaymentTransaction transaction) {
         // 先幂等关闭渠道订单，确保释放本地唯一键后旧交易不再可支付。
         channel(PaymentMethod.fromCode(transaction.getPaymentMethod())).close(transaction);
         int closed = transactionMapper.update(null, new LambdaUpdateWrapper<PaymentTransaction>()
@@ -189,6 +230,57 @@ public class UniversalPaymentServiceImpl implements IUniversalPaymentService {
         resolveTarget(payerUserId, type, bizId);
         PaymentTransaction transaction = latest(type, bizId);
         return transaction == null ? null : toVo(transaction);
+    }
+
+    /**
+     * 金额调整必须先关闭仍可支付的渠道交易，再释放本地待支付唯一键。渠道关闭失败或本地
+     * 状态已经被支付回调抢占时均抛出异常，调用方的订单金额更新会随事务回滚。
+     */
+    @Override
+    @Transactional(propagation = Propagation.REQUIRES_NEW, rollbackFor = Exception.class)
+    public void closePendingPayment(PaymentBizType bizType, Long bizId, String reason) {
+        closePendingPaymentInternal(bizType, bizId, reason);
+    }
+
+    /**
+     * 关闭渠道交易后必须提交本地 CLOSED 状态，即使调用方后续的订单更新因并发失败回滚。
+     * 否则渠道已不可支付而本地流水仍为 PENDING，后续请求会反复拿到失效旧流水。
+     */
+    private void closePendingPaymentInNewTransaction(PaymentBizType bizType, Long bizId, String reason) {
+        if (transactionManager == null) {
+            // 纯单元测试未启动 Spring 事务时仍执行同一业务逻辑。
+            closePendingPaymentInternal(bizType, bizId, reason);
+            return;
+        }
+        new TransactionTemplate(transactionManager).executeWithoutResult(status ->
+            closePendingPaymentInternal(bizType, bizId, reason));
+    }
+
+    private void closePendingPaymentInternal(PaymentBizType bizType, Long bizId, String reason) {
+        PaymentTransaction pending = latestPending(bizType, bizId);
+        if (pending == null) {
+            return;
+        }
+        channel(PaymentMethod.fromCode(pending.getPaymentMethod())).close(pending);
+        String normalizedReason = reason == null ? "BUSINESS_AMOUNT_CHANGED"
+            : reason.replace("\\", "\\\\").replace("\"", "\\\"").replace("\r", "").replace("\n", "");
+        int closed = transactionMapper.update(null, new LambdaUpdateWrapper<PaymentTransaction>()
+            .eq(PaymentTransaction::getId, pending.getId())
+            .eq(PaymentTransaction::getStatus, PENDING)
+            .set(PaymentTransaction::getStatus, CLOSED)
+            .set(PaymentTransaction::getResponsePayload,
+                "{\"tradeState\":\"CLOSED\",\"reason\":\"" + normalizedReason + "\"}"));
+        if (closed != 1) {
+            throw new ServiceException("待支付交易状态已变化，不能调整订单金额");
+        }
+    }
+
+    @Override
+    public boolean hasSuccessfulPayment(PaymentBizType bizType, Long bizId) {
+        return transactionMapper.selectCount(new LambdaQueryWrapper<PaymentTransaction>()
+            .eq(PaymentTransaction::getBizType, bizType.getCode())
+            .eq(PaymentTransaction::getBizId, bizId)
+            .in(PaymentTransaction::getStatus, PAID, REFUNDING, REFUNDED)) > 0;
     }
 
     @Override
@@ -281,7 +373,9 @@ public class UniversalPaymentServiceImpl implements IUniversalPaymentService {
     private Target carTarget(Long userId, Long id) {
         CarOrder order = require(carOrderMapper.selectById(id), "购车订单不存在");
         if (!Objects.equals(userId, order.getUserId()) && !Objects.equals(userId, order.getCustomerUserId())) throw new ServiceException("无权支付该购车订单");
-        if (order.getDepositAmountCents() != null) {
+        if (order.getDepositAmountCents() != null
+            || ("new_car".equals(order.getOrderType())
+                && order.getPurchaseStage() != null && !order.getPurchaseStage().isBlank())) {
             throw new ServiceException("当前购车订单须按定金和尾款流程支付");
         }
         long amount = order.getTotalAmount() == null ? 0L : order.getTotalAmount();
@@ -293,6 +387,67 @@ public class UniversalPaymentServiceImpl implements IUniversalPaymentService {
         return target(order.getOrderNo(), amount);
     }
 
+    /**
+     * 支付流水落库后再次读取订单当前版本，防止后台调整定金与支付创建跨事务交错时把旧金额送入渠道。
+     * 使用 FOR UPDATE 与订单更新的行锁形成同一锁顺序：支付流水行 -> 订单行；后台调整在关闭流水后更新订单。
+     */
+    private void assertDepositTransactionSnapshot(Long orderId, PaymentTransaction transaction) {
+        CarOrder current = carOrderMapper.selectOne(new LambdaQueryWrapper<CarOrder>()
+            .eq(CarOrder::getId, orderId)
+            .last("LIMIT 1 FOR UPDATE"), false);
+        if (current == null || !Objects.equals(current.getDepositAmountCents(), transaction.getAmountCents())
+            || !"wait_deposit".equals(current.getPurchaseStage())
+            || current.getDepositPaidTime() != null || current.getDeliveredTime() != null
+            || CarOrderStatus.CANCELED.equals(current.getOrderStatus())) {
+            int closed = transactionMapper.update(null, new LambdaUpdateWrapper<PaymentTransaction>()
+                .eq(PaymentTransaction::getId, transaction.getId())
+                .eq(PaymentTransaction::getStatus, PENDING)
+                .set(PaymentTransaction::getStatus, CLOSED)
+                .set(PaymentTransaction::getResponsePayload,
+                    "{\"tradeState\":\"CLOSED\",\"reason\":\"DEPOSIT_ORDER_CHANGED\"}"));
+            if (closed != 1) {
+                throw new ServiceException("支付订单状态已变化，请刷新后重试");
+            }
+            throw new ServiceException("定金金额或订单阶段已变化，请刷新后重试");
+        }
+    }
+
+    /**
+     * 尾款支付单创建后、调用外部渠道前的最终一致性复核。
+     *
+     * <p>交易金额来自车主确认后的费用快照。这里锁定订单行后重新读取费用快照，只有订单仍处于
+     * 可支付阶段、五项费用仍由车主确认且剩余应付额未改变时才允许继续调用渠道。失败时仅关闭
+     * 刚创建的本地流水，调用方须刷新详情后重新发起支付。</p>
+     */
+    private void assertFinalPaymentTransactionSnapshot(Long orderId, PaymentTransaction transaction) {
+        CarOrder current = carOrderMapper.selectOne(new LambdaQueryWrapper<CarOrder>()
+            .eq(CarOrder::getId, orderId).last("LIMIT 1 FOR UPDATE"), false);
+        CarOrderInfo info = carOrderInfoMapper.selectById(orderId);
+        boolean valid = current != null && info != null
+            && current.getDepositPaidTime() != null
+            && current.getContractSignedTime() != null
+            && current.getFinalPaymentPaidTime() == null
+            && current.getDeliveredTime() == null
+            && !CarOrderStatus.CANCELED.equals(current.getOrderStatus())
+            && "wait_final_payment".equals(current.getPurchaseStage())
+            && FEE_STATUS_CONFIRMED.equals(info.getFeeAdjustmentStatus());
+        long remaining = valid ? Math.max(0L,
+            value(info.getUpfrontPaymentCents() == null ? info.getDownPaymentCents() : info.getUpfrontPaymentCents())
+                - value(current.getDepositAmountCents())) : -1L;
+        if (!valid || remaining != transaction.getAmountCents()) {
+            int closed = transactionMapper.update(null, new LambdaUpdateWrapper<PaymentTransaction>()
+                .eq(PaymentTransaction::getId, transaction.getId())
+                .eq(PaymentTransaction::getStatus, PENDING)
+                .set(PaymentTransaction::getStatus, CLOSED)
+                .set(PaymentTransaction::getResponsePayload,
+                    "{\"tradeState\":\"CLOSED\",\"reason\":\"FINAL_FEE_SNAPSHOT_CHANGED\"}"));
+            if (closed != 1) {
+                throw new ServiceException("支付订单状态已变化，请刷新后重试");
+            }
+            throw new ServiceException("最终费用或支付金额已变化，请刷新后重试");
+        }
+    }
+
     private Target carDepositTarget(Long userId, Long id) {
         CarOrder order = require(carOrderMapper.selectById(id), "购车订单不存在");
         assertCarOwner(userId, order);
@@ -302,7 +457,14 @@ public class UniversalPaymentServiceImpl implements IUniversalPaymentService {
         if (order.getDepositPaidTime() != null) {
             throw new ServiceException("购车定金已经支付，请勿重复支付");
         }
-        return target(order.getOrderNo() + "-DEPOSIT", value(order.getDepositAmountCents()));
+        if (!"wait_deposit".equals(order.getPurchaseStage())) {
+            throw new ServiceException("购车定金尚待后台确认或订单阶段已变化");
+        }
+        Long depositAmountCents = order.getDepositAmountCents();
+        if (depositAmountCents == null || depositAmountCents <= 0) {
+            throw new ServiceException("购车定金尚待后台确认");
+        }
+        return target(order.getOrderNo() + "-DEPOSIT", depositAmountCents);
     }
 
     private Target carFinalPaymentTarget(Long userId, Long id) {
@@ -317,7 +479,7 @@ public class UniversalPaymentServiceImpl implements IUniversalPaymentService {
         if (order.getFinalPaymentPaidTime() != null) {
             throw new ServiceException("购车尾款或首付差额已经支付");
         }
-        purchaseFeeFinalizationService.assertReadyForFinalPayment(id);
+        finalPaymentReadinessService.assertReadyForFinalPayment(id);
         CarOrderInfo info = require(carOrderInfoMapper.selectById(id), "购车订单缺少价格快照");
         long finalUpfrontCents = info.getUpfrontPaymentCents() != null
             ? info.getUpfrontPaymentCents() : value(info.getDownPaymentCents());
@@ -383,6 +545,9 @@ public class UniversalPaymentServiceImpl implements IUniversalPaymentService {
                 .isNull(CarOrder::getDepositPaidTime)
                 .isNull(CarOrder::getDeliveredTime)
                 .ne(CarOrder::getOrderStatus, CarOrderStatus.CANCELED)
+                // 定金金额和待支付阶段共同构成支付确认的并发裁决点；后台调整后旧流水不能再推进订单。
+                .eq(CarOrder::getPurchaseStage, "wait_deposit")
+                .eq(CarOrder::getDepositAmountCents, amountCents)
                 .set(CarOrder::getDepositPaidTime, time)
                 .set(CarOrder::getPurchaseStage, "wait_contract"));
             case CAR_FINAL_PAYMENT -> carOrderMapper.update(null, new LambdaUpdateWrapper<CarOrder>()
@@ -392,6 +557,12 @@ public class UniversalPaymentServiceImpl implements IUniversalPaymentService {
                 .isNull(CarOrder::getFinalPaymentPaidTime)
                 .isNull(CarOrder::getDeliveredTime)
                 .ne(CarOrder::getOrderStatus, CarOrderStatus.CANCELED)
+                .eq(CarOrder::getPurchaseStage, "wait_final_payment")
+                // 费用改动会撤销 confirmed 状态；旧支付回调无法再推进订单。
+                .exists("SELECT 1 FROM car_order_info final_fee WHERE final_fee.order_id = car_order.id "
+                    + "AND final_fee.fee_adjustment_status = 'confirmed' "
+                    + "AND GREATEST(0, COALESCE(final_fee.upfront_payment_cents, final_fee.down_payment_cents) "
+                    + "- car_order.deposit_amount_cents) = " + value(amountCents))
                 .set(CarOrder::getFinalPaymentPaidTime, time)
                 .set(CarOrder::getOrderPaidTime, time)
                 .set(CarOrder::getOrderStatus, CarOrderStatus.PROCESSING)

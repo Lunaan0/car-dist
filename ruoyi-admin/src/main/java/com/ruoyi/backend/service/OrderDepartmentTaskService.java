@@ -1,5 +1,6 @@
 package com.ruoyi.backend.service;
 
+
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
@@ -25,6 +26,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 
 /**
@@ -35,7 +37,7 @@ import java.util.Objects;
  */
 @Service
 @RequiredArgsConstructor
-public class OrderDepartmentTaskService extends ServiceImpl<OrderDepartmentTaskMapper, OrderDepartmentTask> {
+public class OrderDepartmentTaskService extends ServiceImpl<OrderDepartmentTaskMapper, OrderDepartmentTask>  {
     private static final String ORDER_TASK_SCENE = "order_department_task";
 
     private final ObjectMapper objectMapper;
@@ -51,6 +53,7 @@ public class OrderDepartmentTaskService extends ServiceImpl<OrderDepartmentTaskM
         if ("CAR_ORDER_CREATED".equals(type)) {
             recordFlow(event, event.getAggregateId(), CarOrderCurrentStep.ONLINE_ORDER,
                 CarOrderStatus.COMPLETED, "客户已提交购车订单", event.getCreateTime());
+            createDepositConfirmationTask(event.getAggregateId());
             return;
         }
         if ("CAR_ORDER_CANCELLED".equals(type)) {
@@ -195,9 +198,7 @@ public class OrderDepartmentTaskService extends ServiceImpl<OrderDepartmentTaskM
             && !Objects.equals(order.getCustomerUserId(), ownerUserId))) {
             throw new ServiceException("No permission to view department progress for this order");
         }
-        return list(new LambdaQueryWrapper<OrderDepartmentTask>()
-            .eq(OrderDepartmentTask::getOrderId, orderId)
-            .orderByAsc(OrderDepartmentTask::getId));
+        return listCurrentOrderTasks(orderId);
     }
 
     /**
@@ -206,10 +207,17 @@ public class OrderDepartmentTaskService extends ServiceImpl<OrderDepartmentTaskM
      */
     public List<OrderDepartmentTask> listAdminOrderTasks(Long orderId) {
         orderService.assertAdminOrderAccessible(orderId);
-        return list(new LambdaQueryWrapper<OrderDepartmentTask>()
-            .eq(OrderDepartmentTask::getOrderId, orderId)
-            .orderByAsc(OrderDepartmentTask::getTaskRound)
-            .orderByAsc(OrderDepartmentTask::getId));
+        return listCurrentOrderTasks(orderId);
+    }
+
+    /**
+     * 同一部门任务在补件、重提后会产生多个轮次。订单当前进度只应暴露最新轮次，
+     * 旧轮次继续保留在工单表中供审计使用，不能覆盖当前已通过或处理中状态。
+     */
+    private List<OrderDepartmentTask> listCurrentOrderTasks(Long orderId) {
+        List<OrderDepartmentTask> tasks = list(new LambdaQueryWrapper<OrderDepartmentTask>()
+            .eq(OrderDepartmentTask::getOrderId, orderId));
+        return List.copyOf(OrderDepartmentTaskRoundResolver.latestTasksByKey(tasks).values());
     }
 
     public void complete(Long orderId, String department, String taskType) {
@@ -364,6 +372,18 @@ public class OrderDepartmentTaskService extends ServiceImpl<OrderDepartmentTaskM
     }
 
     /**
+     * 新车订单创建后，财务须先按订单确认定金。若订单人员在 Outbox 消费前已经完成确认，
+     * 仍保留一条已完成工单作为审计事实，但不再补发过期的待办通知。
+     */
+    private void createDepositConfirmationTask(Long orderId) {
+        CarOrder order = orderMapper.selectById(orderId);
+        boolean confirmed = order != null && order.getDepositAmountCents() != null
+            && order.getDepositAmountCents() > 0;
+        create(orderId, "payment", "confirm_deposit_amount", 1,
+            confirmed ? "completed" : "pending", "order_created", null);
+    }
+
+    /**
      * 前置工单全部完成后才开放交车；状态变化仍由交车接口最终 CAS，重复事件只会重复得出 pending。
      */
     private void maybeUnblockDelivery(Long orderId) {
@@ -371,12 +391,10 @@ public class OrderDepartmentTaskService extends ServiceImpl<OrderDepartmentTaskM
         if (order == null) {
             return;
         }
-        List<OrderDepartmentTask> tasks = list(new LambdaQueryWrapper<OrderDepartmentTask>()
-            .eq(OrderDepartmentTask::getOrderId, orderId)
-            .eq(OrderDepartmentTask::getTaskRound, 1));
-        java.util.Map<String, String> status = tasks.stream().collect(java.util.stream.Collectors.toMap(
-            task -> task.getDepartmentType() + ":" + task.getTaskType(),
-            OrderDepartmentTask::getTaskStatus, (left, right) -> right));
+        Map<String, String> status = listCurrentOrderTasks(orderId).stream().collect(
+            java.util.stream.Collectors.toMap(
+                task -> task.getDepartmentType() + ":" + task.getTaskType(),
+                OrderDepartmentTask::getTaskStatus));
         List<String> required = new java.util.ArrayList<>(List.of(
             "payment:final_payment", "insurance:issue_policy",
             "license:register_vehicle", "vehicle:allocate_vehicle"));
@@ -446,13 +464,15 @@ public class OrderDepartmentTaskService extends ServiceImpl<OrderDepartmentTaskM
             ? String.valueOf(orderId) : order.getOrderNo();
         String outId = String.format("order-task:%d:%s:%s:%d:actionable",
             orderId, department, taskType, taskRound);
-        businessNoticeBridgeService.publishToDepartments(
-            ORDER_TASK_SCENE,
-            outId,
-            List.of(notice.departmentName()),
-            notice.title(),
-            String.format("订单号：%s。%s", orderNo, notice.content())
-        );
+        String content = String.format("订单号：%s。%s", orderNo, notice.content());
+        if ("payment".equals(department) && "confirm_deposit_amount".equals(taskType)) {
+            // 定金确认会直接决定车主能否继续付款，管理员与财务岗位都需要可办理待办。
+            businessNoticeBridgeService.publishToDepartments(ORDER_TASK_SCENE, outId,
+                List.of(notice.departmentName()), notice.title(), content, true);
+            return;
+        }
+        businessNoticeBridgeService.publishToDepartments(ORDER_TASK_SCENE, outId,
+            List.of(notice.departmentName()), notice.title(), content);
     }
 
     private boolean isTaskActionable(Long orderId, String department, String taskType, int taskRound) {
@@ -478,6 +498,8 @@ public class OrderDepartmentTaskService extends ServiceImpl<OrderDepartmentTaskM
                 new TaskNotice("牌证部", "车辆上牌待办理", "上牌申请已提交，请审核资料并推进选号、制证和归档。");
             case "payment:final_payment" ->
                 new TaskNotice("财务部", "购车尾款待确认", "最终落地费用已确认，请核对并跟进尾款或首付差额。");
+            case "payment:confirm_deposit_amount" ->
+                new TaskNotice("财务部", "购车定金待确认", "请进入订单详情设置定金金额。");
             case "vehicle:allocate_vehicle" ->
                 new TaskNotice("车源部", "购车订单待配车", "购车合同已生效，请分配实车并完成交付整备。");
             case "delivery:owner_handover" ->

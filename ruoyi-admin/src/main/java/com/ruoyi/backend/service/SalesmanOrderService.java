@@ -43,6 +43,7 @@ import com.ruoyi.backend.mapper.DistAccessoryMapper;
 import com.ruoyi.backend.mapper.DistOrderMapper;
 import com.ruoyi.backend.service.IDistStoreService;
 import com.ruoyi.backend.service.IDistUserService;
+import com.ruoyi.backend.service.ICartService;
 import com.ruoyi.common.exception.ServiceException;
 import com.ruoyi.common.utils.PageUtils;
 import com.ruoyi.common.utils.StringUtils;
@@ -88,6 +89,8 @@ public class SalesmanOrderService {
     private final IDistUserService distUserService;
     private final IDistStoreService distStoreService;
     private final SalesmanStoreAccessService salesmanStoreAccessService;
+    private final StoreAccessoryInventoryService storeAccessoryInventoryService;
+    private final ICartService cartService;
 
     public IPage<SalesmanCarOrderVO> listCarOrders(Long salesmanId, SalesmanOrderQueryDTO queryDTO) {
         // 获取到当前的业务员
@@ -427,6 +430,10 @@ public class SalesmanOrderService {
         if (updated != 1) {
             throw new ServiceException("配件订单不存在、不属于当前门店或当前状态不可取消");
         }
+        DistAccessoryOrder canceledOrder = accessoryOrderMapper.selectById(orderId);
+        if (canceledOrder == null || canceledOrder.getUserId() == null) {
+            throw new ServiceException("订单不存在，无法释放购物车商品");
+        }
         List<DistAccessoryOrderItem> items = accessoryOrderItemMapper.selectList(
             new LambdaQueryWrapper<DistAccessoryOrderItem>().eq(DistAccessoryOrderItem::getOrderId, orderId));
         for (DistAccessoryOrderItem item : items) {
@@ -434,7 +441,10 @@ public class SalesmanOrderService {
                 || accessoryMapper.increaseStock(item.getAccessoryId(), item.getQuantity()) != 1) {
                 throw new ServiceException("订单商品不存在，无法归还库存");
             }
+            // 门店取消与车主取消使用同一份明细快照回补，不能按购买数量回补可能从未存在的门店库存。
+            storeAccessoryInventoryService.restoreForCanceledOrder(storeUser.getStoreId(), item);
         }
+        cartService.releaseOrderItems(orderId, canceledOrder.getUserId());
     }
 
     /** 门店端仅允许有效 STORE 账号查看所属门店的全量订单。 */

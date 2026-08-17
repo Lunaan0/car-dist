@@ -207,6 +207,7 @@ public class AppRescueService {
             .estimatedArrivalMin(order.getEstimatedArrivalMin())
             .totalAmount(order.getTotalAmount())
             .orderStatus(order.getOrderStatus())
+            .technicianId(order.getTechnicianId())
             .payStatus(order.getPayStatus())
             .reviewed("1".equals(order.getReviewed()))
             .review(buildReview(order))
@@ -227,8 +228,9 @@ public class AppRescueService {
             .fullAddress(order.getFullAddress())
             .contactName(order.getContactName())
             .contactPhone(order.getContactPhone())
-            // 待接单或已取消时可以保留数据库中的历史派单关系，但车主详情不能暴露技师相关信息。
-            .technicianId(showTechnician ? order.getTechnicianId() : null)
+            // technicianId 是原始派单状态，供客户端区分“待接单”和“待技师确认”；技师个人资料、
+            // 距离和 ETA 仍只在技师实际确认后返回，避免待确认阶段提前暴露信息或启动定位。
+            .technicianId(order.getTechnicianId())
             .technician(showTechnician
                 ? buildTechnician(distServiceTechnicianService.getById(order.getTechnicianId())) : null)
             .distance(showTechnician ? order.getDistance() : null)

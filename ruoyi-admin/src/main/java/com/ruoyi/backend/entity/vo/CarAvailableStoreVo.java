@@ -16,12 +16,16 @@ public class CarAvailableStoreVo {
     @Schema(description = "门店地址")
     private String location;
 
-    @Schema(description = "可售实车数量", example = "2")
+    @Schema(description = "兼容字段：该配置全国可售实车数量，不代表当前门店本地库存", example = "2")
     private Integer availableCount;
 
-    @Schema(description = "可售车辆颜色，多个颜色用顿号分隔")
+    @Schema(description = "兼容字段：全国可售颜色，多个颜色用顿号分隔")
     private String vehicleColors;
 
-    @Schema(description = "每个可售颜色对应的一台可用车辆 VIN，格式：颜色:VIN；多个用顿号分隔")
+    /**
+     * 旧客户端兼容字段。全国库存选店后不能在选店阶段暴露或绑定具体 VIN，服务端固定返回空值。
+     */
+    @Deprecated
+    @Schema(description = "废弃字段，固定为空；具体 VIN 在后续配车时确定", deprecated = true)
     private String colorVinMap;
 }

@@ -33,6 +33,7 @@ import com.ruoyi.backend.service.IDistMaintenanceOrderService;
 import com.ruoyi.backend.service.IDistRescueOrderService;
 import com.ruoyi.backend.service.DistMessageNotifyService;
 import com.ruoyi.backend.service.SalesmanBusinessNotificationService;
+import com.ruoyi.backend.service.VehicleMaintenancePlanService;
 import com.ruoyi.common.exception.ServiceException;
 import com.ruoyi.common.utils.PageUtils;
 import com.ruoyi.common.utils.SecurityUtils;
@@ -75,6 +76,7 @@ public class AfterSaleCaseServiceImpl implements IAfterSaleCaseService {
     private final DepartmentTaskScopePolicy departmentTaskScopePolicy;
     private final DistMessageNotifyService distMessageNotifyService;
     private final BusinessOutboxService outboxService;
+    private final VehicleMaintenancePlanService vehicleMaintenancePlanService;
 
     @Override
     public IPage<AfterSaleCaseVO> listCases(AfterSaleCaseQueryDTO queryDTO) {
@@ -163,8 +165,9 @@ public class AfterSaleCaseServiceImpl implements IAfterSaleCaseService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void completeMaintenance(AfterSaleMaintenanceCompleteDTO completeDTO) {
-        if (completeDTO.getNextMaintenanceMileageKm() < completeDTO.getMileageKm()) {
-            throw new ServiceException("下次建议保养里程不能小于当前里程");
+        if (completeDTO.getNextMaintenanceMileageKm() != null
+            && completeDTO.getNextMaintenanceMileageKm() <= completeDTO.getMileageKm()) {
+            throw new ServiceException("下次建议保养里程必须大于当前里程");
         }
         DistMaintenanceOrder maintenance = maintenanceOrderService.getById(completeDTO.getMaintenanceOrderId());
         if (maintenance == null || "1".equals(maintenance.getDelFlag())) throw new ServiceException("维保工单不存在");
@@ -182,8 +185,8 @@ public class AfterSaleCaseServiceImpl implements IAfterSaleCaseService {
             .set(CarOrderInfo::getMileageKm, completeDTO.getMileageKm())
             .set(CarOrderInfo::getMileageUpdateTime, LocalDateTime.now())
             .set(CarOrderInfo::getMileageSource, "maintenance")
-            .set(CarOrderInfo::getMaintenanceRemainingKm,
-                completeDTO.getNextMaintenanceMileageKm() - completeDTO.getMileageKm());
+            .set(CarOrderInfo::getMaintenanceRemainingKm, completeDTO.getNextMaintenanceMileageKm() == null
+                ? null : completeDTO.getNextMaintenanceMileageKm() - completeDTO.getMileageKm());
         if (previousMileageKm == null) {
             orderInfoUpdate.isNull(CarOrderInfo::getMileageKm);
         } else {
@@ -197,6 +200,9 @@ public class AfterSaleCaseServiceImpl implements IAfterSaleCaseService {
         if (orderInfoMapper.update(null, orderInfoUpdate) != 1) {
             throw new ServiceException("车辆里程已被其他操作更新，请刷新后重试");
         }
+        // 维保工单记录仍是本次里程的事实来源；计划服务只负责结束当前周期并生成下一周期目标。
+        vehicleMaintenancePlanService.completeMaintenance(order.getId(), completeDTO.getMileageKm(),
+            completeDTO.getNextMaintenanceMileageKm());
         maintenanceOrderService.completeFromAfterSale(maintenance.getId());
 
         DistAfterSaleCase caseEntity = findOrCreateSourceCase("maintenance", maintenance.getId(), order.getId(), maintenance.getUserId(),

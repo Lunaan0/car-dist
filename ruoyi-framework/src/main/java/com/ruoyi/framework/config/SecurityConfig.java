@@ -101,7 +101,9 @@ public class SecurityConfig
                 permitAllUrl.getUrls().forEach(url -> requests.requestMatchers(url).permitAll());
                 // 对于登录login 注册register 验证码captchaImage 允许匿名访问
                 requests.requestMatchers("/login", "/register", "/captchaImage").permitAll()
-                    .requestMatchers("/app/**").permitAll()
+                     .requestMatchers("/app/**").permitAll()
+                    // 人工客服 WebSocket 使用一次性短票据鉴权，握手请求不经过 App Token 过滤器。
+                    .requestMatchers("/ws/customer-service").permitAll()
                     // OCPP 设备使用独立握手令牌认证，不能走后台用户 JWT 鉴权链。
                     .requestMatchers("/ocpp/**").permitAll()
                     // 静态资源，可匿名访问

@@ -67,6 +67,12 @@ public interface IDistMaintenanceOrderService extends IService<DistMaintenanceOr
 
     void completeFromAfterSale(Long orderId);
 
+    /**
+     * 后台按统一状态机推进一个节点，并复用技师履约链路的通知与完工结算副作用。
+     * 后台推进状态 1 到状态 2 时不受预约时间限制，由管理员承担人工确认责任。
+     */
+    DistMaintenanceOrder advanceFromAdmin(Long orderId);
+
     void cancelAppOrder(Long distUserId, Long orderId, String reason);
 
     void cancelFromAfterSale(Long orderId, String reason);

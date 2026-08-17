@@ -1,7 +1,6 @@
 package com.ruoyi.backend.entity.vo;
 
 import com.ruoyi.backend.entity.domain.CarFinanceCase;
-import com.ruoyi.backend.entity.domain.CarFinanceMaterial;
 import lombok.Builder;
 import lombok.Data;
 
@@ -16,7 +15,7 @@ public class OwnerLoanApplicationVO {
     private String paymentType;
     private String status;
     private CarFinanceCase financeCase;
-    private List<CarFinanceMaterial> materials;
+    private List<OwnerLoanMaterialVO> materials;
     private List<String> requiredMaterialTypes;
     private List<String> missingRequiredMaterialTypes;
     private Boolean canSubmit;

@@ -22,7 +22,7 @@ public class CalculatePriceVo {
     @Schema(description = "套餐对裸车价的调整，单位分；正数加价、负数优惠")
     private Long packageAdjustmentCents;
 
-    @Schema(description = "首付比例，单位百分比", example = "20")
+    @Schema(description = "首付比例，单位百分比；贷款年限大于0时，0表示零首付贷款", example = "20")
     private Integer downPaymentRatio;
 
     @Schema(description = "分期期限，单位年", example = "3")
@@ -32,16 +32,18 @@ public class CalculatePriceVo {
     @Schema(description = "兼容字段：购车需自付合计，单位分；新客户端请使用 upfrontPaymentCents", example = "5128000")
     private Long downPaymentCents;
 
-    @Schema(description = "车辆首付金额，单位分，仅按裸车价乘首付比例计算，不含税费、保险和上牌费", example = "3796000")
+    @Schema(description = "车辆首付金额，单位分，仅按裸车价乘首付比例计算，不含税费、保险和上牌费；零首付时为0",
+        example = "3796000")
     private Long vehicleDownPaymentCents;
 
-    @Schema(description = "购车需自付合计，单位分；按揭为车辆首付加三项落地费用，全款为落地总价", example = "5128000")
+    @Schema(description = "购车需自付合计，单位分；按揭为车辆首付加三项落地费用，零首付时仅含三项费用，全款为落地总价",
+        example = "5128000")
     private Long upfrontPaymentCents;
 
-    @Schema(description = "下单后的首笔实际支付，即购车定金，单位分", example = "500000")
+    @Schema(description = "购车定金，单位分；试算及后台尚未确认定金时为空", example = "500000")
     private Long depositCents;
 
-    @Schema(description = "支付定金后的后续应付差额，单位分", example = "4628000")
+    @Schema(description = "支付定金后的后续应付差额，单位分；定金尚未确认时为空", example = "4628000")
     private Long remainingUpfrontCents;
 
     @Schema(description = "月还款，单位分", example = "457800")

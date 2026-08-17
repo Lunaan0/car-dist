@@ -10,6 +10,8 @@ public class FinanceMaterialSaveDTO {
     @NotBlank(message = "资料类型不能为空")
     @Size(max = 32, message = "资料类型不能超过32个字符")
     private String materialType;
+    @Size(max = 64, message = "资料名称不能超过64个字符")
+    private String materialName;
     @NotBlank(message = "文件名不能为空")
     @Size(max = 128, message = "文件名不能超过128个字符")
     private String fileName;

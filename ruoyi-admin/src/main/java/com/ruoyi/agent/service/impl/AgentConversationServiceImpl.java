@@ -7,6 +7,8 @@ import com.ruoyi.agent.mapper.AgentConversationMapper;
 import com.ruoyi.agent.mapper.AgentMessageMapper;
 import com.ruoyi.agent.model.AgentContextMessage;
 import com.ruoyi.agent.model.AgentUserProfile;
+import com.ruoyi.agent.model.vo.AgentMessageVo;
+import com.ruoyi.agent.model.vo.AgentTodayConversationVo;
 import com.ruoyi.agent.service.IAgentConversationService;
 import com.ruoyi.agent.service.AgentConversationSummaryService;
 import com.ruoyi.agent.service.AgentConversationLock;
@@ -20,9 +22,12 @@ import org.springframework.core.task.TaskExecutor;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.Date;
 import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
@@ -34,6 +39,7 @@ public class AgentConversationServiceImpl implements IAgentConversationService {
 
     private static final int CONTEXT_SIZE = 8;
     private static final int CONTEXT_TTL_HOURS = 24;
+    private static final ZoneId BUSINESS_ZONE = ZoneId.of("Asia/Shanghai");
     private static final Logger log = LoggerFactory.getLogger(AgentConversationServiceImpl.class);
 
     private final AgentConversationMapper conversationMapper;
@@ -73,6 +79,24 @@ public class AgentConversationServiceImpl implements IAgentConversationService {
     }
 
     @Override
+    public AgentTodayConversationVo getTodayConversation(Long userId) {
+        AgentConversation conversation = findTodayConversation(userId);
+        if (conversation == null) {
+            return null;
+        }
+        List<AgentMessageVo> messages = messageMapper.selectList(new LambdaQueryWrapper<AgentMessage>()
+                .eq(AgentMessage::getConversationId, conversation.getId())
+                .eq(AgentMessage::getUserId, userId)
+                .eq(AgentMessage::getMessageStatus, "completed")
+                .orderByAsc(AgentMessage::getId))
+            .stream()
+            .map(message -> new AgentMessageVo(message.getId(), message.getRole(), message.getContent(),
+                message.getMessageStatus(), message.getCreateTime()))
+            .toList();
+        return new AgentTodayConversationVo(conversation.getId(), messages);
+    }
+
+    @Override
     public void completeAssistant(String conversationId, Long userId, Long userMessageId, String content) {
         List<AgentContextMessage> context = loadContext(conversationId);
         updateMessageStatus(userMessageId, "completed");
@@ -97,14 +121,45 @@ public class AgentConversationServiceImpl implements IAgentConversationService {
     }
 
     private String resolveConversation(Long userId, String conversationId, String content) {
-        String id = conversationId == null || conversationId.isBlank() ? UUID.randomUUID().toString() : conversationId;
-        AgentConversation conversation = conversationMapper.selectById(id);
-        if (conversation == null) {
-            createConversation(id, userId, content);
-        } else if (!Objects.equals(conversation.getUserId(), userId)) {
+        AgentConversation requested = conversationId == null || conversationId.isBlank()
+            ? null : conversationMapper.selectById(conversationId);
+        if (requested != null && !Objects.equals(requested.getUserId(), userId)) {
             throw new ServiceException("无权访问该会话");
         }
+        if (requested != null && isCreatedToday(requested)) {
+            return requested.getId();
+        }
+
+        /*
+         * 客户端可能因缓存、页面跨午夜停留或旧版本没有恢复接口而不传 ID，或者继续携带昨天的 ID。
+         * 两种情况都以服务端北京时间为准复用当天会话，确保自然日内只有一条连续对话。
+         */
+        AgentConversation today = findTodayConversation(userId);
+        if (today != null) {
+            return today.getId();
+        }
+        String id = UUID.randomUUID().toString();
+        createConversation(id, userId, content);
         return id;
+    }
+
+    private AgentConversation findTodayConversation(Long userId) {
+        Date start = Date.from(LocalDate.now(BUSINESS_ZONE).atStartOfDay(BUSINESS_ZONE).toInstant());
+        Date end = Date.from(LocalDate.now(BUSINESS_ZONE).plusDays(1).atStartOfDay(BUSINESS_ZONE).toInstant());
+        return conversationMapper.selectOne(new LambdaQueryWrapper<AgentConversation>()
+            .eq(AgentConversation::getUserId, userId)
+            .ge(AgentConversation::getCreateTime, start)
+            .lt(AgentConversation::getCreateTime, end)
+            .orderByDesc(AgentConversation::getLastMessageAt)
+            .last("LIMIT 1"), false);
+    }
+
+    private boolean isCreatedToday(AgentConversation conversation) {
+        if (conversation.getCreateTime() == null) {
+            return false;
+        }
+        LocalDate createdDate = conversation.getCreateTime().toInstant().atZone(BUSINESS_ZONE).toLocalDate();
+        return createdDate.equals(LocalDate.now(BUSINESS_ZONE));
     }
 
     private void createConversation(String id, Long userId, String content) {

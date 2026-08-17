@@ -6,6 +6,7 @@ import com.ruoyi.agent.model.AgentUserProfile;
 import com.ruoyi.agent.model.KnowledgeFragment;
 import com.ruoyi.agent.tools.AgentCarSpecTool;
 import com.ruoyi.agent.tools.AgentStoreTool;
+import lombok.extern.slf4j.Slf4j;
 import com.ruoyi.agent.service.IAgentChatService;
 import com.ruoyi.agent.service.IAgentKnowledgeService;
 import org.springframework.ai.chat.client.ChatClient;
@@ -15,8 +16,10 @@ import org.springframework.ai.chat.messages.UserMessage;
 import org.springframework.stereotype.Service;
 import reactor.core.publisher.Flux;
 
+import java.text.Normalizer;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.Set;
 
 /**
@@ -27,12 +30,21 @@ import java.util.Set;
  * 也能在用户询问具体车型版本参数时回落到真实业务数据查询。</p>
  */
 @Service
+@Slf4j
 public class AgentChatServiceImpl implements IAgentChatService {
 
     private static final int SHORT_REPLY_MAX_LENGTH = 12;
     private static final Set<String> CONTEXT_DEPENDENT_REPLIES = Set.of(
         "是", "是的", "对", "对的", "没错", "可以", "好的", "好", "嗯", "嗯嗯",
         "不是", "不是的", "不对", "没有", "不可以", "我是", "我是啊", "我不是"
+    );
+    private static final Set<String> HUMAN_HANDOFF_PHRASES = Set.of(
+        "转人工", "转人工客服", "人工客服", "找人工", "找人工客服",
+        "我要转人工", "我要转人工客服", "我要找人工", "我要找人工客服",
+        "请转人工", "请转人工客服", "帮我转人工", "帮我转人工客服", "麻烦转人工客服"
+    );
+    private static final Set<String> HUMAN_HANDOFF_NEGATIVE_PHRASES = Set.of(
+        "不要转人工", "不要转人工客服", "不用人工", "不用人工客服", "无需转人工", "无需转人工客服"
     );
 
     private final ChatClient chatClient;
@@ -86,6 +98,42 @@ public class AgentChatServiceImpl implements IAgentChatService {
     @Override
     public Flux<String> streamChat(String message, List<AgentContextMessage> context, AgentUserProfile profile, String memorySummary) {
         return streamChatInternal(message, context, profile, memorySummary);
+    }
+
+    @Override
+    public boolean isExplicitHumanHandoff(String message) {
+        if (message == null || message.isBlank()) {
+            return false;
+        }
+        /*
+         * 首版只匹配完整、高置信度短语，避免把“人工客服有什么工作时间”等普通咨询误判为转接。
+         * NFKC 统一全半角字符，再移除空白和常见中英文标点，使“转 人 工！”也能稳定识别。
+         */
+        String normalized = Normalizer.normalize(message, Normalizer.Form.NFKC)
+            .toLowerCase(Locale.ROOT)
+            .replaceAll("[\\s\\p{Punct}，。！？、；：‘’“”【】（）《》]+", "");
+        return !HUMAN_HANDOFF_NEGATIVE_PHRASES.contains(normalized)
+            && HUMAN_HANDOFF_PHRASES.contains(normalized);
+    }
+
+    @Override
+    public boolean requiresHumanHandoff(String message, List<AgentContextMessage> context) {
+        /*
+         * 人工转接必须在模型调用前决定。仅依赖提示词要求“不得猜测”并不可靠，模型仍可能生成
+         * 看似合理但没有业务依据的答案。对于“是、不是”等承接式回复，沿用检索查询拼接规则，
+         * 防止上一轮已有知识而本轮短回答被错误转出。
+         */
+        try {
+            List<KnowledgeFragment> fragments = knowledgeService.search(buildRetrievalQuery(message, context));
+            return fragments == null || fragments.isEmpty();
+        } catch (RuntimeException exception) {
+            /*
+             * 向量库或嵌入服务不可用时，模型没有可靠事实依据，继续生成会违反客服不得猜测的口径。
+             * 按“无可用知识”处理，让控制器复用同一条人工转接链路；日志保留故障原因但不回传给车主。
+             */
+            log.warn("客服知识检索失败，转人工客服处理", exception);
+            return true;
+        }
     }
 
     private Flux<String> streamChatInternal(String message,

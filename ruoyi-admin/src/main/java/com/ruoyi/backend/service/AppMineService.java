@@ -21,6 +21,7 @@ import com.ruoyi.backend.enums.DistUserRoleType;
 import com.ruoyi.backend.enums.PaymentType;
 import com.ruoyi.backend.mapper.CarFinanceCaseMapper;
 import com.ruoyi.backend.mapper.CarInsurancePolicyMapper;
+import com.ruoyi.backend.mapper.CarOrderInfoMapper;
 import com.ruoyi.backend.mapper.CarOrderRepaymentRecordMapper;
 import com.ruoyi.common.utils.StringUtils;
 import lombok.RequiredArgsConstructor;
@@ -53,7 +54,7 @@ public class AppMineService {
 
     private final IDistUserService distUserService;
     private final ICarOrderService carOrderService;
-    private final CarOrderInfoService carOrderInfoService;
+    private final CarOrderInfoMapper carOrderInfoMapper;
     private final ICarVariantService carVariantService;
     private final ICarModelService carModelService;
     private final IDistReferralRewardService distReferralRewardService;
@@ -144,7 +145,7 @@ public class AppMineService {
             return VehicleContext.empty();
         }
 
-        CarOrderInfo orderInfo = carOrderInfoService.getById(order.getId());
+        CarOrderInfo orderInfo = carOrderInfoMapper.selectById(order.getId());
         if (orderInfo == null) {
             return VehicleContext.of(order, null, null, null);
         }
@@ -163,7 +164,7 @@ public class AppMineService {
         Long orderId = repaymentOverview.getNearestDueLoan().getOrderId();
         CarOrder order = carOrderService.getById(orderId);
         if (order == null) return buildVehicleContext(distUserId, true);
-        CarOrderInfo orderInfo = carOrderInfoService.getById(orderId);
+        CarOrderInfo orderInfo = carOrderInfoMapper.selectById(orderId);
         CarVariant variant = orderInfo != null && orderInfo.getVariantId() != null
             ? carVariantService.getById(orderInfo.getVariantId()) : null;
         CarModel model = variant != null && variant.getModelId() != null

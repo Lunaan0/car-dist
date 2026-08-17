@@ -45,6 +45,11 @@ logging:
 
 # 分销财务异步事件配置
 dist:
+  service-order:
+    # 订单满五分钟后由定时任务兜底派给评分最高的合格技师；业务时间阈值由代码固定，频率可按部署负载调整。
+    auto-dispatch:
+      cron: ${DIST_SERVICE_ORDER_AUTO_DISPATCH_CRON:0/30 * * * * ?}
+      time-zone: ${DIST_SERVICE_ORDER_AUTO_DISPATCH_TIME_ZONE:Asia/Shanghai}
   finance:
     outbox:
       # 空闲轮询间隔。30 秒兼顾事件处理时效与数据库空查询开销；紧急场景可通过部署配置覆盖。

@@ -5,8 +5,13 @@ import com.ruoyi.backend.entity.domain.DistAccessory;
 import com.ruoyi.backend.entity.vo.DistAccessoryManageVO;
 import com.ruoyi.backend.entity.dto.DistAccessoryAdminSaveDTO;
 import com.ruoyi.backend.entity.dto.DistAccessoryPageDTO;
+import com.ruoyi.backend.entity.dto.StoreAccessoryInventoryAdjustDTO;
+import com.ruoyi.backend.entity.dto.StoreAccessoryInventoryQueryDTO;
+import com.ruoyi.backend.entity.vo.StoreAccessoryInventoryFlowVO;
+import com.ruoyi.backend.entity.vo.StoreAccessoryInventoryVO;
 import com.ruoyi.backend.enums.CategoryType;
 import com.ruoyi.backend.service.IDistAccessoryService;
+import com.ruoyi.backend.service.StoreAccessoryInventoryService;
 import com.ruoyi.common.annotation.Log;
 import com.ruoyi.common.core.domain.Result;
 import com.ruoyi.common.enums.BusinessType;
@@ -35,6 +40,7 @@ import java.util.List;
 public class DistAccessoryController {
 
     private final IDistAccessoryService distAccessoryService;
+    private final StoreAccessoryInventoryService storeAccessoryInventoryService;
 
     @PreAuthorize("@ss.hasPermi('dist:accessory:list')")
     @GetMapping("/list")
@@ -80,6 +86,29 @@ public class DistAccessoryController {
     @GetMapping(value = "/{id}")
     public Result<DistAccessoryManageVO> getInfo(@PathVariable Long id) {
         return Result.success(distAccessoryService.getManageInfo(id));
+    }
+
+    @PreAuthorize("@ss.hasPermi('dist:accessory:list')")
+    @GetMapping("/store-inventory")
+    public Result<IPage<StoreAccessoryInventoryVO>> listStoreInventory(@RequestParam Long storeId,
+                                                                         @Validated StoreAccessoryInventoryQueryDTO queryDTO) {
+        return Result.success(storeAccessoryInventoryService.listInventory(storeId, queryDTO));
+    }
+
+    @PreAuthorize("@ss.hasPermi('dist:accessory:list')")
+    @GetMapping("/store-inventory/flows")
+    public Result<IPage<StoreAccessoryInventoryFlowVO>> listStoreInventoryFlows(@RequestParam Long storeId,
+                                                                                   @Validated StoreAccessoryInventoryQueryDTO queryDTO) {
+        return Result.success(storeAccessoryInventoryService.listFlows(storeId, queryDTO.getAccessoryId(), queryDTO));
+    }
+
+    @PreAuthorize("@ss.hasPermi('dist:accessory:edit')")
+    @Log(title = "门店配件库存", businessType = BusinessType.UPDATE)
+    @PutMapping("/store-inventory/{storeId}/{accessoryId}/adjust")
+    public Result<Void> adjustStoreInventory(@PathVariable Long storeId, @PathVariable Long accessoryId,
+                                              @Validated @RequestBody StoreAccessoryInventoryAdjustDTO adjustDTO) {
+        storeAccessoryInventoryService.adjustForAdmin(storeId, accessoryId, adjustDTO);
+        return Result.success();
     }
 
     @PreAuthorize("@ss.hasPermi('dist:accessory:add')")

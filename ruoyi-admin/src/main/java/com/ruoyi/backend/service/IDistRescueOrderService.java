@@ -82,6 +82,9 @@ public interface IDistRescueOrderService extends IService<DistRescueOrder> {
 
     void completeFromAfterSale(Long orderId, String operatorName);
 
+    /** 后台按统一状态机推进一个节点，并复用救援进度和订单通知链路。 */
+    DistRescueOrder advanceFromAdmin(Long orderId, Long operatorId, String operatorName);
+
     void cancelAppOrder(Long distUserId, Long orderId, String reason);
 
     void cancelFromAfterSale(Long orderId, String reason);

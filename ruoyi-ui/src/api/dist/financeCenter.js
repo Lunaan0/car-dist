@@ -8,3 +8,4 @@ export const auditFinanceSettlement = (id, data) => request({ url: `/dist-financ
 export const listFinanceWithdrawals = (params) => request({ url: '/dist-finance-center/withdrawal/list', method: 'get', params })
 export const createFinanceWithdrawal = (data) => request({ url: '/dist-finance-center/withdrawal', method: 'post', data })
 export const auditFinanceWithdrawal = (id, data) => request({ url: `/dist-finance-center/withdrawal/${id}/audit`, method: 'post', data })
+export const payFinanceWithdrawal = (id, data) => request({ url: `/dist-finance-center/withdrawal/${id}/pay`, method: 'post', data })

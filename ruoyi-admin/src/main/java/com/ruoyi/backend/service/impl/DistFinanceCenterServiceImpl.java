@@ -456,6 +456,8 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
     public IPage<FinanceWithdrawalVO> listWithdrawal(FinanceWithdrawalQueryDTO query) {
         FinanceWithdrawalQueryDTO safeQuery = query == null ? new FinanceWithdrawalQueryDTO() : query;
         LambdaQueryWrapper<DistFinanceWithdrawal> wrapper = new LambdaQueryWrapper<DistFinanceWithdrawal>()
+            // 通知深链必须按主键精确定位，不能把 ID 当作申请单号模糊匹配后误展示其他申请。
+            .eq(safeQuery.getId() != null, DistFinanceWithdrawal::getId, safeQuery.getId())
             .like(StringUtils.isNotEmpty(safeQuery.getWithdrawalNo()), DistFinanceWithdrawal::getWithdrawalNo,
                 safeQuery.getWithdrawalNo())
             .like(StringUtils.isNotEmpty(safeQuery.getApplicantName()), DistFinanceWithdrawal::getApplicantName,

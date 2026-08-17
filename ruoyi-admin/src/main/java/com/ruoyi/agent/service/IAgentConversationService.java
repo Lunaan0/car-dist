@@ -2,6 +2,7 @@ package com.ruoyi.agent.service;
 
 import com.ruoyi.agent.model.AgentContextMessage;
 import com.ruoyi.agent.model.AgentUserProfile;
+import com.ruoyi.agent.model.vo.AgentTodayConversationVo;
 
 import java.util.List;
 
@@ -10,6 +11,9 @@ public interface IAgentConversationService {
 
     /** 创建或校验会话，并保存当前用户消息。 */
     ConversationTurn openTurn(Long userId, String conversationId, String message);
+
+    /** 查询北京时间当天最后活跃的 AI 会话；当天尚未提问时返回 null，且不创建空会话。 */
+    AgentTodayConversationVo getTodayConversation(Long userId);
 
     /** 流式回答正常结束后持久化完整助手文本。 */
     void completeAssistant(String conversationId, Long userId, Long userMessageId, String content);

@@ -19,6 +19,7 @@
                o.payment_type,
                o.order_status,
                o.purchase_stage,
+               o.deposit_amount_cents,
                o.deposit_paid_time,
                o.contract_signed_time,
                o.final_payment_paid_time,

@@ -6,6 +6,8 @@ import com.ruoyi.backend.entity.dto.OrderPaymentConfirmDTO;
 import com.ruoyi.backend.entity.dto.OrderServiceFeeUpdateDTO;
 import com.ruoyi.backend.entity.dto.OrderActualFeeUpdateDTO;
 import com.ruoyi.backend.entity.dto.OrderDeliveryConfirmDTO;
+import com.ruoyi.backend.entity.dto.OrderDepositAmountUpdateDTO;
+import com.ruoyi.backend.entity.dto.OrderFinalFeeSaveDTO;
 import com.ruoyi.backend.entity.vo.OrderDetailVo;
 import com.ruoyi.backend.entity.vo.OrderDeliveryEmployeeOptionVO;
 import com.ruoyi.backend.entity.vo.OrderManagePageVo;
@@ -81,6 +83,32 @@ public class OrderController
     @PutMapping("/actual-fees")
     public Result<Void> updateActualFees(@Validated @RequestBody OrderActualFeeUpdateDTO dto) {
         orderService.updateActualFees(dto);
+        return Result.success();
+    }
+
+    @PreAuthorize("@ss.hasPermi('order:edit')")
+    @Log(title = "保存新车订单最终费用", businessType = BusinessType.UPDATE)
+    @PutMapping("/{id}/final-fees")
+    public Result<OrderDetailVo> saveFinalFees(@PathVariable Long id,
+                                               @Validated @RequestBody OrderFinalFeeSaveDTO dto) {
+        return Result.success(orderService.saveFinalFees(id, dto));
+    }
+
+    @PreAuthorize("@ss.hasPermi('order:edit')")
+    @Log(title = "确认新车订单最终费用", businessType = BusinessType.UPDATE)
+    @PostMapping("/{id}/final-fees/confirm")
+    public Result<OrderDetailVo> confirmFinalFees(@PathVariable Long id,
+                                                  @Validated @RequestBody OrderFinalFeeSaveDTO dto) {
+        return Result.success(orderService.confirmFinalFees(id, dto));
+    }
+
+    @PreAuthorize("@ss.hasPermi('order:edit')")
+    @Log(title = "新车订单定金确认", businessType = BusinessType.UPDATE)
+    @PutMapping("/{id}/deposit-amount")
+    public Result<Void> updateDepositAmount(@PathVariable Long id,
+                                            @Validated @RequestBody OrderDepositAmountUpdateDTO dto) {
+        dto.setId(id);
+        orderService.updateDepositAmount(dto);
         return Result.success();
     }
 

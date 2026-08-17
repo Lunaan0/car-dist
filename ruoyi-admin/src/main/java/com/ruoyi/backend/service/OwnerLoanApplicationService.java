@@ -7,6 +7,7 @@ import com.ruoyi.backend.entity.domain.CarFinanceMaterial;
 import com.ruoyi.backend.entity.domain.CarOrder;
 import com.ruoyi.backend.entity.domain.CarOrderInfo;
 import com.ruoyi.backend.entity.vo.OwnerLoanApplicationVO;
+import com.ruoyi.backend.entity.vo.OwnerLoanMaterialVO;
 import com.ruoyi.backend.enums.PaymentType;
 import com.ruoyi.backend.mapper.CarFinanceCaseMapper;
 import com.ruoyi.backend.mapper.CarFinanceMaterialMapper;
@@ -16,9 +17,10 @@ import com.ruoyi.common.exception.ServiceException;
 import com.ruoyi.extend.config.S3ObjectStorageProperties;
 import com.ruoyi.extend.service.ObjectStorageService;
 import lombok.RequiredArgsConstructor;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
-import org.springframework.dao.DuplicateKeyException;
+import org.springframework.web.multipart.MultipartFile;
 
 import java.time.LocalDateTime;
 import java.util.ArrayList;
@@ -28,30 +30,33 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.stream.Collectors;
 
-/**
- * 车主侧购车资料的安全上传与提交流程。
- *
- * <p>历史接口路径仍保留 loan 名称以兼容已发布 App；实际规则按订单付款方式分流：贷款订单
- * 需要完整授信资料，全款订单仅归档身份和驾驶证资料，且全款资料上传后直接视为审核通过。</p>
- */
+/** 车主侧购车资料的私有上传、版本管理与提交流程。 */
 @Service
 @RequiredArgsConstructor
 public class OwnerLoanApplicationService {
+    public static final String OTHER_TYPE = "other";
+    public static final int MAX_FILES_PER_GROUP = 10;
+    public static final int MAX_OTHER_GROUPS = 10;
+    public static final long MAX_FILE_SIZE = 20L * 1024L * 1024L;
+
     public static final Set<String> LOAN_REQUIRED_TYPES = new LinkedHashSet<>(List.of(
-        "credit_report",
-        "id_card_front",
-        "id_card_back",
-        "driver_license_front",
-        "driver_license_back",
-        "bank_card",
-        "bank_statement"
+        "credit_report", "id_card_front", "id_card_back", "driver_license_front",
+        "driver_license_back", "bank_card", "bank_statement"
     ));
     public static final Set<String> FULL_REQUIRED_TYPES = new LinkedHashSet<>(List.of(
         "id_card_front", "id_card_back", "driver_license_front", "driver_license_back"
     ));
-    public static final Set<String> OPTIONAL_TYPES = Set.of(
-        "property_certificate", "social_security_certificate"
+    public static final Set<String> SINGLE_TYPES = Set.of(
+        "credit_report", "id_card_front", "id_card_back", "driver_license_front",
+        "driver_license_back", "bank_card"
     );
+    public static final Set<String> MULTI_TYPES = Set.of(
+        "bank_statement", "property_certificate", "social_security_certificate", OTHER_TYPE
+    );
+    public static final Set<String> OPTIONAL_TYPES = Set.of(
+        "property_certificate", "social_security_certificate", OTHER_TYPE
+    );
+    private static final Set<String> ALLOWED_EXTENSIONS = Set.of("jpg", "jpeg", "png", "webp", "pdf");
 
     private final DistOrderMapper orderMapper;
     private final CarOrderInfoMapper orderInfoMapper;
@@ -62,81 +67,116 @@ public class OwnerLoanApplicationService {
     private final BusinessOutboxService outboxService;
     private final OrderDepartmentTaskService orderDepartmentTaskService;
 
+    /** 兼容旧调用；HTTP 上传入口应使用包含名称、替代目标和文件的完整校验方法。 */
     public void validateUpload(Long ownerUserId, Long orderId, String materialType) {
-        CarOrder order = requireOwnerOrder(ownerUserId, orderId);
-        if (order.getContractSignedTime() == null) {
-            throw new ServiceException("购车合同生效后才能上传贷款资料");
-        }
+        validateUpload(ownerUserId, orderId, materialType, null, null, null);
+    }
+
+    public void validateUpload(Long ownerUserId, Long orderId, String materialType, String materialName,
+                               Long replaceMaterialId, MultipartFile file) {
+        CarOrder order = requireUploadReadyOrder(ownerUserId, orderId);
         String type = normalizeType(order.getPaymentType(), materialType);
-        assertMaterialUploadAllowed(order, type);
+        String normalizedName = normalizeMaterialName(type, materialName);
+        validateFile(file);
+        CarFinanceCase financeCase = findCase(orderId);
+        if (financeCase == null) {
+            if (replaceMaterialId != null) {
+                throw new ServiceException("首次上传资料不能指定替换附件");
+            }
+            return;
+        }
+        assertUploadAllowed(order, financeCase, type, normalizedName, replaceMaterialId,
+            currentMaterials(financeCase.getId()));
+    }
+
+    /** 兼容既有内部调用，新增上传入口必须传递 materialName 和 replaceMaterialId。 */
+    @Transactional(rollbackFor = Exception.class)
+    public CarFinanceMaterial registerMaterial(Long ownerUserId, Long orderId, String materialType,
+                                               String fileName, String objectKey) {
+        return registerMaterial(ownerUserId, orderId, materialType, null, null, fileName, objectKey);
     }
 
     @Transactional(rollbackFor = Exception.class)
     public CarFinanceMaterial registerMaterial(Long ownerUserId, Long orderId, String materialType,
+                                               String materialName, Long replaceMaterialId,
                                                String fileName, String objectKey) {
-        CarOrder order = requireOwnerOrder(ownerUserId, orderId);
-        if (order.getContractSignedTime() == null) {
-            throw new ServiceException("购车合同生效后才能提交贷款资料");
-        }
+        CarOrder order = requireUploadReadyOrder(ownerUserId, orderId);
         String type = normalizeType(order.getPaymentType(), materialType);
-        if (!objectKey.startsWith("finance/material/owner-" + ownerUserId + "/order-" + orderId + "/")) {
+        String normalizedName = normalizeMaterialName(type, materialName);
+        validateStoredFileName(fileName);
+        String expectedPrefix = "finance/material/owner-" + ownerUserId + "/order-" + orderId + "/";
+        if (objectKey == null || !objectKey.startsWith(expectedPrefix)) {
             throw new ServiceException("贷款资料不属于当前购车人和订单");
         }
-        CarFinanceCase financeCase = ensureCase(order, type);
-        /*
-         * 必交资料按类型保留一份，重新上传表示替换并重新审核；选交资料用于补充证明，
-         * 每次上传都必须形成独立记录，避免后一份文件覆盖前一份可供金融人员核验的资料。
-         */
-        CarFinanceMaterial existing = isOptionalLoanMaterial(order.getPaymentType(), type) ? null
-            : materialMapper.selectOne(new LambdaQueryWrapper<CarFinanceMaterial>()
-                .eq(CarFinanceMaterial::getFinanceCaseId, financeCase.getId())
-                .eq(CarFinanceMaterial::getMaterialType, type).last("LIMIT 1"));
-        if (existing != null) {
-            /*
-             * 每种必交资料只能保留一份。再次上传不是新增附件，而是替换原资料；贷款资料
-             * 替换后必须重新审核，全款资料依业务口径继续自动通过。
-             */
-            applyMaterialContent(existing, order.getPaymentType(), fileName, objectKey, ownerUserId);
-            if (materialMapper.updateById(existing) != 1) {
-                throw new ServiceException("更新购车资料失败");
-            }
-            return existing;
+
+        CarFinanceCase financeCase = ensureCase(order);
+        caseMapper.lockById(financeCase.getId());
+        financeCase = caseMapper.selectById(financeCase.getId());
+        if (financeCase == null) {
+            throw new ServiceException("贷款档案不存在");
         }
+        List<CarFinanceMaterial> current = currentMaterials(financeCase.getId());
+        Replacement replacement = assertUploadAllowed(
+            order, financeCase, type, normalizedName, replaceMaterialId, current);
+
+        if (replacement.oldMaterial() != null) {
+            CarFinanceMaterial old = replacement.oldMaterial();
+            int updated = materialMapper.update(null, new LambdaUpdateWrapper<CarFinanceMaterial>()
+                .eq(CarFinanceMaterial::getId, old.getId())
+                .eq(CarFinanceMaterial::getFinanceCaseId, financeCase.getId())
+                .eq(CarFinanceMaterial::getIsCurrent, true)
+                .set(CarFinanceMaterial::getIsCurrent, false)
+                .set(CarFinanceMaterial::getUpdateBy, "owner:" + ownerUserId));
+            if (updated != 1) {
+                throw new ServiceException("资料版本已变化，请刷新后重试");
+            }
+        }
+
         CarFinanceMaterial material = new CarFinanceMaterial();
         material.setFinanceCaseId(financeCase.getId());
-        material.setMaterialType(type);
-        material.setFileName(fileName);
+        material.setMaterialType(replacement.materialType());
+        material.setMaterialName(replacement.materialName());
+        material.setFileName(fileName.trim());
         material.setObjectKey(objectKey);
+        material.setIsCurrent(true);
+        material.setReplacesMaterialId(replacement.oldMaterial() == null ? null : replacement.oldMaterial().getId());
         material.setCreateBy("owner:" + ownerUserId);
-        applyMaterialContent(material, order.getPaymentType(), fileName, objectKey, ownerUserId);
-        if (materialMapper.insert(material) != 1) throw new ServiceException("登记贷款资料失败");
+        applyReviewDefaults(material, order.getPaymentType(), ownerUserId);
+        try {
+            if (materialMapper.insert(material) != 1) {
+                throw new ServiceException("登记贷款资料失败");
+            }
+        } catch (DuplicateKeyException exception) {
+            throw new ServiceException("该驳回资料已完成补传，请刷新后查看");
+        }
         return material;
     }
 
     public OwnerLoanApplicationVO get(Long ownerUserId, Long orderId) {
         CarOrder order = requireOwnerOrder(ownerUserId, orderId);
-        CarFinanceCase financeCase = caseMapper.selectOne(new LambdaQueryWrapper<CarFinanceCase>()
-            .eq(CarFinanceCase::getOrderId, orderId).last("LIMIT 1"));
+        CarFinanceCase financeCase = findCase(orderId);
         List<CarFinanceMaterial> materials = financeCase == null ? List.of()
             : materialMapper.selectList(new LambdaQueryWrapper<CarFinanceMaterial>()
                 .eq(CarFinanceMaterial::getFinanceCaseId, financeCase.getId())
                 .orderByAsc(CarFinanceMaterial::getId));
+        List<CarFinanceMaterial> current = materials.stream().filter(this::isCurrent).collect(Collectors.toList());
         Set<String> requiredTypes = requiredTypes(order.getPaymentType());
         List<String> missing = "funded".equals(financeCase == null ? null : financeCase.getStatus())
-            ? missingTypesIncludingUnavailableObjects(materials, requiredTypes)
-            : missingTypes(materials, requiredTypes);
+            ? missingTypesIncludingUnavailableObjects(current, requiredTypes)
+            : missingTypes(current, requiredTypes);
+        boolean currentRejected = current.stream().anyMatch(item -> "rejected".equals(item.getReviewStatus()));
         return OwnerLoanApplicationVO.builder()
             .orderId(orderId)
             .orderNo(order.getOrderNo())
             .paymentType(order.getPaymentType().getValue())
             .status(financeCase == null ? "not_started" : financeCase.getStatus())
             .financeCase(financeCase)
-            .materials(materials)
+            .materials(materials.stream().map(this::toOwnerMaterialVo).collect(Collectors.toList()))
             .requiredMaterialTypes(new ArrayList<>(requiredTypes))
             .missingRequiredMaterialTypes(missing)
             .canSubmit(PaymentType.LOAN.equals(order.getPaymentType()) && financeCase != null
                 && List.of("draft", "rejected").contains(financeCase.getStatus())
-                && missing.isEmpty())
+                && missing.isEmpty() && !currentRejected)
             .build();
     }
 
@@ -146,18 +186,25 @@ public class OwnerLoanApplicationService {
         if (PaymentType.FULL.equals(order.getPaymentType())) {
             return get(ownerUserId, orderId);
         }
-        CarFinanceCase financeCase = caseMapper.selectOne(new LambdaQueryWrapper<CarFinanceCase>()
-            .eq(CarFinanceCase::getOrderId, orderId).last("LIMIT 1"));
-        if (financeCase == null) throw new ServiceException("请先上传贷款资料再提交申请");
-        List<CarFinanceMaterial> materials = materialMapper.selectList(
-            new LambdaQueryWrapper<CarFinanceMaterial>()
-                .eq(CarFinanceMaterial::getFinanceCaseId, financeCase.getId()));
-        List<String> missing = missingTypes(materials, requiredTypes(order.getPaymentType()));
-        if (!missing.isEmpty()) {
-            throw new ServiceException("缺少必需的贷款资料：" + String.join(",", missing));
+        CarFinanceCase financeCase = findCase(orderId);
+        if (financeCase == null) {
+            throw new ServiceException("请先上传贷款资料再提交申请");
+        }
+        caseMapper.lockById(financeCase.getId());
+        financeCase = caseMapper.selectById(financeCase.getId());
+        if (financeCase == null) {
+            throw new ServiceException("贷款档案不存在，请刷新后重试");
         }
         if (!List.of("draft", "rejected").contains(financeCase.getStatus())) {
             return get(ownerUserId, orderId);
+        }
+        List<CarFinanceMaterial> current = currentMaterials(financeCase.getId());
+        List<String> missing = missingTypes(current, LOAN_REQUIRED_TYPES);
+        if (!missing.isEmpty()) {
+            throw new ServiceException("缺少必需的贷款资料：" + String.join(",", missing));
+        }
+        if (current.stream().anyMatch(item -> "rejected".equals(item.getReviewStatus()))) {
+            throw new ServiceException("仍有被驳回资料未补传，请按驳回附件逐份重新上传");
         }
         LocalDateTime submittedTime = LocalDateTime.now();
         if (caseMapper.update(null, new LambdaUpdateWrapper<CarFinanceCase>()
@@ -187,23 +234,111 @@ public class OwnerLoanApplicationService {
         return requireOwnerMaterial(ownerUserId, orderId, materialId).getFileName();
     }
 
+    /** 上传成功也只返回车主可见字段，避免把私有对象键作为接口契约泄露给客户端。 */
+    public OwnerLoanMaterialVO toOwnerMaterialVO(CarFinanceMaterial material) {
+        if (material == null) {
+            throw new ServiceException("贷款资料不存在");
+        }
+        return toOwnerMaterialVo(material);
+    }
+
+    private Replacement assertUploadAllowed(CarOrder order, CarFinanceCase financeCase, String requestedType,
+                                            String requestedName, Long replaceMaterialId,
+                                            List<CarFinanceMaterial> current) {
+        if (PaymentType.FULL.equals(order.getPaymentType())) {
+            return resolveDraftOrFullReplacement(financeCase, requestedType, requestedName, replaceMaterialId, current);
+        }
+        if ("rejected".equals(financeCase.getStatus())) {
+            if (replaceMaterialId == null) {
+                throw new ServiceException("案件驳回后只能重新上传具体被驳回的附件");
+            }
+            CarFinanceMaterial old = requireReplacementTarget(financeCase, replaceMaterialId, current);
+            if (!"rejected".equals(old.getReviewStatus())) {
+                throw new ServiceException("只能重新上传当前已驳回的附件");
+            }
+            if (!requestedType.equals(old.getMaterialType())) {
+                throw new ServiceException("补传资料类型必须与被驳回附件一致");
+            }
+            // 补传必须继承原类型和自定义名称，不能借替换入口改变资料分组。
+            return new Replacement(old.getMaterialType(), old.getMaterialName(), old);
+        }
+        if (!"draft".equals(financeCase.getStatus())) {
+            throw new ServiceException("资料已提交审核，当前不能上传或修改附件");
+        }
+        return resolveDraftOrFullReplacement(financeCase, requestedType, requestedName, replaceMaterialId, current);
+    }
+
+    private Replacement resolveDraftOrFullReplacement(CarFinanceCase financeCase, String type, String materialName,
+                                                       Long replaceMaterialId, List<CarFinanceMaterial> current) {
+        CarFinanceMaterial old = replaceMaterialId == null ? null
+            : requireReplacementTarget(financeCase, replaceMaterialId, current);
+        if (SINGLE_TYPES.contains(type)) {
+            CarFinanceMaterial existing = current.stream()
+                .filter(item -> type.equals(item.getMaterialType())).findFirst().orElse(null);
+            if (existing != null && old == null) {
+                throw new ServiceException("重新上传单份资料时必须指定被替换附件");
+            }
+            if (old != null && (!type.equals(old.getMaterialType()) || !SINGLE_TYPES.contains(old.getMaterialType()))) {
+                throw new ServiceException("替换附件与资料类型不一致");
+            }
+            return new Replacement(type, null, old);
+        }
+        if (old != null) {
+            if (!"rejected".equals(old.getReviewStatus())) {
+                throw new ServiceException("多份资料只能追加；仅已驳回附件允许按原位置补传");
+            }
+            return new Replacement(old.getMaterialType(), old.getMaterialName(), old);
+        }
+        validateMultiLimits(type, materialName, current);
+        return new Replacement(type, materialName, null);
+    }
+
+    private void validateMultiLimits(String type, String materialName, List<CarFinanceMaterial> current) {
+        if (!MULTI_TYPES.contains(type)) {
+            throw new ServiceException("当前资料类型不支持多份上传");
+        }
+        if (OTHER_TYPE.equals(type)) {
+            Set<String> names = current.stream()
+                .filter(item -> OTHER_TYPE.equals(item.getMaterialType()))
+                .map(CarFinanceMaterial::getMaterialName).filter(Objects::nonNull).collect(Collectors.toSet());
+            if (!names.contains(materialName) && names.size() >= MAX_OTHER_GROUPS) {
+                throw new ServiceException("其他证明最多添加10个名称分组");
+            }
+            long groupCount = current.stream().filter(item -> OTHER_TYPE.equals(item.getMaterialType()))
+                .filter(item -> Objects.equals(materialName, item.getMaterialName())).count();
+            if (groupCount >= MAX_FILES_PER_GROUP) {
+                throw new ServiceException("同一其他证明最多上传10份附件");
+            }
+            return;
+        }
+        long count = current.stream().filter(item -> type.equals(item.getMaterialType())).count();
+        if (count >= MAX_FILES_PER_GROUP) {
+            throw new ServiceException("同类资料最多上传10份附件");
+        }
+    }
+
+    private CarFinanceMaterial requireReplacementTarget(CarFinanceCase financeCase, Long materialId,
+                                                        List<CarFinanceMaterial> current) {
+        return current.stream().filter(item -> Objects.equals(item.getId(), materialId)).findFirst()
+            .orElseThrow(() -> new ServiceException("被替换附件不是当前版本或不属于该订单"));
+    }
+
     private CarFinanceMaterial requireOwnerMaterial(Long ownerUserId, Long orderId, Long materialId) {
         CarOrder order = requireOwnerOrder(ownerUserId, orderId);
-        CarFinanceCase financeCase = caseMapper.selectOne(new LambdaQueryWrapper<CarFinanceCase>()
-            .eq(CarFinanceCase::getOrderId, order.getId()).last("LIMIT 1"));
+        CarFinanceCase financeCase = findCase(order.getId());
         CarFinanceMaterial material = financeCase == null ? null : materialMapper.selectOne(
             new LambdaQueryWrapper<CarFinanceMaterial>()
-            .eq(CarFinanceMaterial::getId, materialId)
-            .eq(CarFinanceMaterial::getFinanceCaseId, financeCase.getId()).last("LIMIT 1"));
-        if (material == null) throw new ServiceException("贷款资料不存在");
+                .eq(CarFinanceMaterial::getId, materialId)
+                .eq(CarFinanceMaterial::getFinanceCaseId, financeCase.getId()).last("LIMIT 1"));
+        if (material == null) {
+            throw new ServiceException("贷款资料不存在");
+        }
         return material;
     }
 
-    private CarFinanceCase ensureCase(CarOrder order, String materialType) {
-        CarFinanceCase existing = caseMapper.selectOne(new LambdaQueryWrapper<CarFinanceCase>()
-                .eq(CarFinanceCase::getOrderId, order.getId()).last("LIMIT 1"));
+    private CarFinanceCase ensureCase(CarOrder order) {
+        CarFinanceCase existing = findCase(order.getId());
         if (existing != null) {
-            assertMaterialUploadAllowed(order, existing, materialType);
             return existing;
         }
         CarOrderInfo info = orderInfoMapper.selectById(order.getId());
@@ -214,74 +349,48 @@ public class OwnerLoanApplicationService {
             financeCase.setApprovedAmountCents(info.getLoanAmountCents());
             financeCase.setTotalPeriods(info.getLoanYears() == null ? null : info.getLoanYears() * 12);
             financeCase.setMonthlyPaymentCents(info.getMonthlyPaymentCents());
-            // 订单快照已有首期还款日时一并带入自动创建的金融档案，避免后续流转时丢失还款计划起点。
             financeCase.setFirstRepaymentDate(info.getNextPaymentDate());
         }
         financeCase.setCreateBy("owner:" + resolveOrderOwnerUserId(order));
         try {
-            if (caseMapper.insert(financeCase) != 1) throw new ServiceException("创建贷款档案失败");
+            if (caseMapper.insert(financeCase) != 1) {
+                throw new ServiceException("创建贷款档案失败");
+            }
         } catch (DuplicateKeyException exception) {
-            CarFinanceCase concurrent = caseMapper.selectOne(new LambdaQueryWrapper<CarFinanceCase>()
-                .eq(CarFinanceCase::getOrderId, order.getId()).last("LIMIT 1"));
-            if (concurrent == null) throw exception;
+            CarFinanceCase concurrent = findCase(order.getId());
+            if (concurrent == null) {
+                throw exception;
+            }
             return concurrent;
         }
         return financeCase;
     }
 
-    /**
-     * 上传接口会先写入对象存储，再登记到金融资料表。必须在写入对象前复用与建档一致的
-     * 状态校验，避免已放款、还款或结清订单被前端“修改”按钮触发上传后，因资料登记被拒绝
-     * 而遗留无人引用的私有对象。
-     */
-    private void assertMaterialUploadAllowed(CarOrder order, String materialType) {
-        CarFinanceCase existing = caseMapper.selectOne(new LambdaQueryWrapper<CarFinanceCase>()
-            .eq(CarFinanceCase::getOrderId, order.getId()).last("LIMIT 1"));
-        if (existing != null) {
-            assertMaterialUploadAllowed(order, existing, materialType);
-        }
+    private CarFinanceCase findCase(Long orderId) {
+        return caseMapper.selectOne(new LambdaQueryWrapper<CarFinanceCase>()
+            .eq(CarFinanceCase::getOrderId, orderId).last("LIMIT 1"));
     }
 
-    private void assertMaterialUploadAllowed(CarOrder order, CarFinanceCase financeCase, String materialType) {
-        // 全款资料首份上传即自动审核通过；后续三份必交资料仍需继续归档，不能按贷款放款状态拦截。
-        if (PaymentType.FULL.equals(order.getPaymentType())) {
-            return;
-        }
-        if (!List.of("draft", "rejected", "material_review").contains(financeCase.getStatus())) {
-            // 历史异常档案已放款但仍需补充选交证明时，允许追加，不允许替换任一既有资料。
-            if ("funded".equals(financeCase.getStatus()) && isOptionalLoanMaterial(order.getPaymentType(), materialType)) {
-                return;
-            }
-            if ("funded".equals(financeCase.getStatus()) && isOutstandingRequiredMaterial(financeCase.getId(), materialType)) {
-                /*
-                 * 兼容历史上被错误推进到已放款、但资料不完整的档案：只允许补齐缺失或已驳回的
-                 * 必交资料。已审核通过的必交资料仍不可替换；选交资料由上方分支按追加记录处理。
-                 */
-                return;
-            }
-            throw new ServiceException("金融审核已开始，只能按审核要求补充资料");
-        }
-    }
-
-    private boolean isOptionalLoanMaterial(PaymentType paymentType, String materialType) {
-        return PaymentType.LOAN.equals(paymentType) && OPTIONAL_TYPES.contains(materialType);
-    }
-
-    private boolean isOutstandingRequiredMaterial(Long financeCaseId, String materialType) {
-        if (!LOAN_REQUIRED_TYPES.contains(materialType)) {
-            return false;
-        }
-        CarFinanceMaterial material = materialMapper.selectOne(new LambdaQueryWrapper<CarFinanceMaterial>()
+    private List<CarFinanceMaterial> currentMaterials(Long financeCaseId) {
+        return materialMapper.selectList(new LambdaQueryWrapper<CarFinanceMaterial>()
             .eq(CarFinanceMaterial::getFinanceCaseId, financeCaseId)
-            .eq(CarFinanceMaterial::getMaterialType, materialType)
-            .last("LIMIT 1"));
-        return material == null || "rejected".equals(material.getReviewStatus())
-            || !objectStorageService.exists(objectStorageProperties.getPrivateBucket(), material.getObjectKey());
+            .eq(CarFinanceMaterial::getIsCurrent, true)
+            .orderByAsc(CarFinanceMaterial::getId));
+    }
+
+    private CarOrder requireUploadReadyOrder(Long ownerUserId, Long orderId) {
+        CarOrder order = requireOwnerOrder(ownerUserId, orderId);
+        if (order.getContractSignedTime() == null) {
+            throw new ServiceException("购车合同生效后才能上传贷款资料");
+        }
+        return order;
     }
 
     private CarOrder requireOwnerOrder(Long ownerUserId, Long orderId) {
         CarOrder order = orderMapper.selectById(orderId);
-        if (order == null) throw new ServiceException("购车订单不存在");
+        if (order == null) {
+            throw new ServiceException("购车订单不存在");
+        }
         if (!Objects.equals(resolveOrderOwnerUserId(order), ownerUserId)) {
             throw new ServiceException("只能由该订单的购车人本人管理贷款资料");
         }
@@ -293,11 +402,55 @@ public class OwnerLoanApplicationService {
 
     private String normalizeType(PaymentType paymentType, String materialType) {
         String value = materialType == null ? "" : materialType.trim().toLowerCase();
-        if (!requiredTypes(paymentType).contains(value)
-            && (!PaymentType.LOAN.equals(paymentType) || !OPTIONAL_TYPES.contains(value))) {
+        Set<String> allowed = PaymentType.FULL.equals(paymentType)
+            ? FULL_REQUIRED_TYPES : union(LOAN_REQUIRED_TYPES, OPTIONAL_TYPES);
+        if (!allowed.contains(value)) {
             throw new ServiceException("当前订单不支持该资料类型");
         }
         return value;
+    }
+
+    private Set<String> union(Set<String> left, Set<String> right) {
+        Set<String> values = new LinkedHashSet<>(left);
+        values.addAll(right);
+        return values;
+    }
+
+    private String normalizeMaterialName(String type, String materialName) {
+        if (!OTHER_TYPE.equals(type)) {
+            return null;
+        }
+        String value = materialName == null ? "" : materialName.trim().replaceAll("\\s+", " ");
+        int length = value.codePointCount(0, value.length());
+        if (length < 1 || length > 30) {
+            throw new ServiceException("其他证明名称长度必须为1至30个字符");
+        }
+        return value;
+    }
+
+    private void validateFile(MultipartFile file) {
+        if (file == null) {
+            return;
+        }
+        if (file.isEmpty()) {
+            throw new ServiceException("请选择需要上传的资料文件");
+        }
+        if (file.getSize() > MAX_FILE_SIZE) {
+            throw new ServiceException("单个资料文件不能超过20MB");
+        }
+        validateStoredFileName(file.getOriginalFilename());
+    }
+
+    private void validateStoredFileName(String fileName) {
+        String value = fileName == null ? "" : fileName.trim();
+        if (value.isEmpty() || value.codePointCount(0, value.length()) > 128) {
+            throw new ServiceException("资料文件名不能为空且不能超过128个字符");
+        }
+        int dot = value.lastIndexOf('.');
+        String extension = dot < 0 ? "" : value.substring(dot + 1).toLowerCase();
+        if (!ALLOWED_EXTENSIONS.contains(extension)) {
+            throw new ServiceException("贷款资料仅支持JPG、PNG、WebP或PDF格式");
+        }
     }
 
     private Set<String> requiredTypes(PaymentType paymentType) {
@@ -305,35 +458,23 @@ public class OwnerLoanApplicationService {
     }
 
     private List<String> missingTypes(List<CarFinanceMaterial> materials, Set<String> requiredTypes) {
-        Set<String> present = materials.stream()
-            .filter(item -> !"rejected".equals(item.getReviewStatus()))
-            .map(CarFinanceMaterial::getMaterialType).collect(Collectors.toSet());
+        Set<String> present = materials.stream().map(CarFinanceMaterial::getMaterialType).collect(Collectors.toSet());
         return requiredTypes.stream().filter(type -> !present.contains(type)).collect(Collectors.toList());
     }
 
-    /**
-     * 已放款的历史档案理论上不应再缺少资料，但旧数据可能只保留了数据库记录而对象已被清理。
-     * 此时将对应必交类型视为缺失，页面才能开放补传入口；存储访问故障由 exists 方法继续抛出，
-     * 不会把权限或网络问题错误地显示为“文件已丢失”。
-     */
     private List<String> missingTypesIncludingUnavailableObjects(List<CarFinanceMaterial> materials,
-                                                                   Set<String> requiredTypes) {
+                                                                  Set<String> requiredTypes) {
         Set<String> missing = new LinkedHashSet<>(missingTypes(materials, requiredTypes));
         Set<String> unavailable = materials.stream()
             .filter(item -> requiredTypes.contains(item.getMaterialType()))
             .filter(item -> !"rejected".equals(item.getReviewStatus()))
             .filter(item -> !objectStorageService.exists(objectStorageProperties.getPrivateBucket(), item.getObjectKey()))
-            .map(CarFinanceMaterial::getMaterialType)
-            .collect(Collectors.toSet());
+            .map(CarFinanceMaterial::getMaterialType).collect(Collectors.toSet());
         return requiredTypes.stream()
-            .filter(type -> unavailable.contains(type) || missing.contains(type))
-            .collect(Collectors.toList());
+            .filter(type -> unavailable.contains(type) || missing.contains(type)).collect(Collectors.toList());
     }
 
-    private void applyMaterialContent(CarFinanceMaterial material, PaymentType paymentType, String fileName,
-                                      String objectKey, Long ownerUserId) {
-        material.setFileName(fileName);
-        material.setObjectKey(objectKey);
+    private void applyReviewDefaults(CarFinanceMaterial material, PaymentType paymentType, Long ownerUserId) {
         material.setUpdateBy("owner:" + ownerUserId);
         if (PaymentType.FULL.equals(paymentType)) {
             material.setReviewStatus("approved");
@@ -342,13 +483,26 @@ public class OwnerLoanApplicationService {
             material.setReviewedTime(LocalDateTime.now());
         } else {
             material.setReviewStatus("pending");
-            material.setReviewRemark(null);
-            material.setReviewedBy(null);
-            material.setReviewedTime(null);
         }
+    }
+
+    private OwnerLoanMaterialVO toOwnerMaterialVo(CarFinanceMaterial material) {
+        return OwnerLoanMaterialVO.builder()
+            .id(material.getId()).materialType(material.getMaterialType()).materialName(material.getMaterialName())
+            .fileName(material.getFileName()).reviewStatus(material.getReviewStatus())
+            .reviewRemark(material.getReviewRemark()).isCurrent(isCurrent(material))
+            .replacesMaterialId(material.getReplacesMaterialId()).createTime(material.getCreateTime()).build();
+    }
+
+    private boolean isCurrent(CarFinanceMaterial material) {
+        // 兼容迁移前构造的测试数据和极少数旧环境快照：空值按当前版本处理。
+        return !Boolean.FALSE.equals(material.getIsCurrent());
     }
 
     private Long resolveOrderOwnerUserId(CarOrder order) {
         return order.getCustomerUserId() != null ? order.getCustomerUserId() : order.getUserId();
+    }
+
+    private record Replacement(String materialType, String materialName, CarFinanceMaterial oldMaterial) {
     }
 }

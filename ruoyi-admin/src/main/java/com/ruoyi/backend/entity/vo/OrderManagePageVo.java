@@ -23,6 +23,8 @@ public class OrderManagePageVo {
     private String paymentType;
     private String orderStatus;
     private String purchaseStage;
+    /** 定金原始金额，单位为分；null 表示等待后台确认。 */
+    private Long depositAmountCents;
     private LocalDateTime depositPaidTime;
     private LocalDateTime contractSignedTime;
     private LocalDateTime finalPaymentPaidTime;

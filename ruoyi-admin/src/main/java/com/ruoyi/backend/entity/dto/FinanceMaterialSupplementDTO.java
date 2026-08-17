@@ -7,14 +7,16 @@ import lombok.Data;
 
 /**
  * 金融资料补件请求。
- * 仅允许针对当前最新版本已驳回的资料类型新增一个待核验版本，历史审核记录不做覆盖。
+ * 仅允许通过 replaceMaterialId 精确替换当前已驳回附件；新版本继承原类型和自定义名称。
  */
 @Data
 public class FinanceMaterialSupplementDTO {
     @NotNull(message = "金融档案不能为空")
     private Long financeCaseId;
 
-    @NotBlank(message = "资料类型不能为空")
+    @NotNull(message = "被替换资料不能为空")
+    private Long replaceMaterialId;
+
     @Size(max = 32, message = "资料类型不能超过32个字符")
     private String materialType;
 

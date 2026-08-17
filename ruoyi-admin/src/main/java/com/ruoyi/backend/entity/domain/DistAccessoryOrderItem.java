@@ -65,6 +65,14 @@ public class DistAccessoryOrderItem implements Serializable {
     private Integer quantity;
 
     /**
+     * 本次订单创建时实际扣减的门店库存数量。
+     *
+     * <p>门店库存不足不会阻断下单，因此该值可能小于购买数量。待付款订单取消时只能按该快照回补，
+     * 不能按购买数量回补，否则会把从未存在的门店库存凭空增加。</p>
+     */
+    private Integer storeDeductedQuantity;
+
+    /**
      * 小计金额
      */
     private BigDecimal totalAmount;

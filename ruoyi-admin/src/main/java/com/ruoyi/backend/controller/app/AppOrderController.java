@@ -2,6 +2,7 @@ package com.ruoyi.backend.controller.app;
 
 import com.ruoyi.backend.entity.dto.CreateOrderDTO;
 import com.ruoyi.backend.entity.dto.CarOrderCancelDTO;
+import com.ruoyi.backend.entity.dto.OrderFeeConfirmDTO;
 import com.ruoyi.backend.entity.vo.AppOrderRepaymentDetailVO;
 import com.ruoyi.backend.entity.vo.AppRepaymentOverviewVO;
 import com.ruoyi.backend.entity.vo.OrderDetailVo;
@@ -82,10 +83,11 @@ public class AppOrderController {
             getRequiredDistUserId(), orderId));
     }
 
-    @Operation(summary = "车主本人确认购置税、保险费和上牌服务费最终金额")
+    @Operation(summary = "车主本人确认最终购车费用", description = "按费用版本确认服务费、GPS费、购置税、保险费和上牌服务费，确认后才可支付尾款或首付差额。")
     @PostMapping("/{orderId}/actual-fees/confirm")
-    public AjaxResult confirmActualFees(@PathVariable Long orderId) {
-        orderService.confirmActualFees(getRequiredDistUserId(), orderId);
+    public AjaxResult confirmActualFees(@PathVariable Long orderId,
+                                        @Valid @RequestBody OrderFeeConfirmDTO dto) {
+        orderService.confirmActualFees(getRequiredDistUserId(), orderId, dto.getFeeRevision());
         return AjaxResult.success();
     }
 

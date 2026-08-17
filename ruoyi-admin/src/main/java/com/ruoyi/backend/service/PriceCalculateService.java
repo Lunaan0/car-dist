@@ -29,7 +29,7 @@ import java.util.stream.Collectors;
 @Service
 @RequiredArgsConstructor
 public class PriceCalculateService {
-    private static final long PURCHASE_DEPOSIT_CENTS = 500_000L;
+    private static final int MAX_LOAN_YEARS = 7;
     private static final String TAX_RULE_VERSION = "purchase_tax_20260716";
     private static final String INSURANCE_RULE_VERSION = "new_car_v1";
     private static final ObjectMapper INSURANCE_CONFIG_MAPPER = new ObjectMapper();
@@ -48,9 +48,11 @@ public class PriceCalculateService {
         long carPrice = resolveEffectivePrice(variant, salePackage);
         int downPaymentRatio = dto.getDownPaymentRatio() == null ? 0 : dto.getDownPaymentRatio();
         int loanYears = dto.getLoanYears() == null ? 0 : dto.getLoanYears();
+        // 0% + 0年仍代表全款；0% + 正贷款年限代表裸车价全部进入贷款本金的零首付方案。
         boolean fullPayment = downPaymentRatio == 0 && loanYears == 0;
-        if (!fullPayment && (downPaymentRatio <= 0 || downPaymentRatio >= 100 || loanYears <= 0)) {
-            throw new ServiceException("贷款试算必须同时选择1至99%的首付比例和有效贷款年限");
+        if (!fullPayment && (downPaymentRatio < 0 || downPaymentRatio >= 100
+            || loanYears <= 0 || loanYears > MAX_LOAN_YEARS)) {
+            throw new ServiceException("贷款试算必须选择0至99%的首付比例和1至7年的贷款年限");
         }
         ExtraQuote extras = calculateExtras(variant, carPrice, dto);
         long totalLanding = Math.addExact(carPrice, extras.totalCents());
@@ -213,8 +215,9 @@ public class PriceCalculateService {
         result.setDownPaymentCents(upfrontAmount);
         result.setVehicleDownPaymentCents(vehicleDownPayment);
         result.setUpfrontPaymentCents(upfrontAmount);
-        result.setDepositCents(PURCHASE_DEPOSIT_CENTS);
-        result.setRemainingUpfrontCents(Math.max(0L, upfrontAmount - PURCHASE_DEPOSIT_CENTS));
+        // 定金由订单创建后由后台确认；试算阶段不得用历史固定金额误导用户。
+        result.setDepositCents(null);
+        result.setRemainingUpfrontCents(null);
         result.setFinancedPrincipalCents(financedPrincipal);
         result.setMonthlyPaymentCents(monthlyPayment);
         result.setTotalInterestCents(totalInterest);

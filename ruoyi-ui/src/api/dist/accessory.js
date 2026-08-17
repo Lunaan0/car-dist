@@ -41,3 +41,27 @@ export function removeAccessory(ids) {
 export function exportAccessory(query) {
   return download('/dist-accessory/export', query || {}, `dist_accessory_${new Date().getTime()}.xlsx`)
 }
+
+export function listStoreAccessoryInventory(query) {
+  return request({
+    url: '/dist-accessory/store-inventory',
+    method: 'get',
+    params: query
+  })
+}
+
+export function adjustStoreAccessoryInventory(storeId, accessoryId, data) {
+  return request({
+    url: `/dist-accessory/store-inventory/${storeId}/${accessoryId}/adjust`,
+    method: 'put',
+    data
+  })
+}
+
+export function listStoreAccessoryInventoryFlows(query) {
+  return request({
+    url: '/dist-accessory/store-inventory/flows',
+    method: 'get',
+    params: query
+  })
+}

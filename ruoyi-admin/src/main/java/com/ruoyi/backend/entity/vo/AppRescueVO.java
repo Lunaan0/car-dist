@@ -105,6 +105,8 @@ public class AppRescueVO {
         private BigDecimal totalAmount;
         @Schema(description = "订单状态编码", example = "0")
         private String orderStatus;
+        @Schema(description = "已指派技师 ID；为空表示尚未派单", example = "6")
+        private Long technicianId;
         @Schema(description = "支付状态：0 未支付，1 已支付", example = "0")
         private String payStatus;
         private Boolean reviewed;

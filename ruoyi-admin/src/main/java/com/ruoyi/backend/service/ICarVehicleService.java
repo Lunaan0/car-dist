@@ -6,6 +6,7 @@ import com.ruoyi.backend.entity.domain.CarVehicle;
 import com.ruoyi.backend.entity.dto.CarVehicleAdminQueryDTO;
 import com.ruoyi.backend.entity.dto.CarVehicleAdminSaveDTO;
 import com.ruoyi.backend.entity.vo.CarAvailableStoreVo;
+import com.ruoyi.backend.entity.vo.CarPurchaseOptionsVo;
 import com.ruoyi.backend.entity.vo.CarVehicleAdminVo;
 
 import java.util.List;
@@ -13,12 +14,14 @@ import java.util.List;
 /**
  * 可售实车库存服务。
  *
- * <p>车辆库存以具体 VIN 为粒度管理。查询可售门店仅用于用户选择，真正下单必须在事务中加锁并更新车辆状态，
- * 不能依赖查询结果保证库存仍然可用。</p>
+ * <p>车辆库存以具体 VIN 为粒度管理，但 App 下单按全国同配置同颜色库存判断，不受车辆当前仓位限制。
+ * 查询结果只用于展示，下单不占库存；合同和定金条件满足后的配车事务才锁定具体车辆。</p>
  */
 public interface ICarVehicleService extends IService<CarVehicle> {
 
     List<CarAvailableStoreVo> listAvailableStores(Long modelId, Long variantId);
+
+    CarPurchaseOptionsVo getPurchaseOptions(Long modelId, Long variantId);
 
     IPage<CarVehicleAdminVo> listAdminPage(CarVehicleAdminQueryDTO queryDTO);
 

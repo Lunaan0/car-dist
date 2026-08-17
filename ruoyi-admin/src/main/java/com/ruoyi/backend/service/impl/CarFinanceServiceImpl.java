@@ -151,6 +151,7 @@ public class CarFinanceServiceImpl implements ICarFinanceService {
         Set<Long> orderIds = cases.stream().map(CarFinanceCase::getOrderId).collect(Collectors.toSet());
         Set<Long> rejectedMaterialCaseIds = financeMaterialMapper.selectList(new LambdaQueryWrapper<CarFinanceMaterial>()
                 .in(CarFinanceMaterial::getFinanceCaseId, caseIds)
+                .eq(CarFinanceMaterial::getIsCurrent, true)
                 .eq(CarFinanceMaterial::getReviewStatus, "rejected"))
             .stream().map(CarFinanceMaterial::getFinanceCaseId).collect(Collectors.toSet());
         Set<Long> overdueOrderIds = repaymentRecordMapper.selectList(new LambdaQueryWrapper<CarOrderRepaymentRecord>()
@@ -289,7 +290,13 @@ public class CarFinanceServiceImpl implements ICarFinanceService {
         if (REJECTED.equals(target) && !StringUtils.hasText(transitionDTO.getRemark())) {
             throw new ServiceException("审批驳回时必须填写原因");
         }
+        if (!FUNDED.equals(target) && transitionDTO.getFirstRepaymentDate() != null) {
+            throw new ServiceException("首期还款日只能在确认已放款时补录");
+        }
         if (APPROVAL_IN_PROGRESS.equals(target)) {
+            // 在提交银行前冻结完整还款方案。此时仍可通过“完善贷款方案”更正，
+            // 不让首期还款日为空的案件继续流转到放款环节后才失去修改入口。
+            ensureRepaymentPlan(financeCase, true);
             assertMaterialsApproved(financeCase.getId());
         }
         if (APPROVED.equals(target)) {
@@ -303,6 +310,10 @@ public class CarFinanceServiceImpl implements ICarFinanceService {
         }
         if (FUNDED.equals(target) && !transitionDTO.getFundedAmountCents().equals(financeCase.getApprovedAmountCents())) {
             throw new ServiceException("实际放款金额与审批金额不一致，请先重新录入审批方案并完成审批");
+        }
+        boolean supplementFirstRepaymentDate = false;
+        if (FUNDED.equals(target)) {
+            supplementFirstRepaymentDate = supplementFirstRepaymentDateForFunding(financeCase, transitionDTO);
         }
         if (FUNDED.equals(target) || REPAYING.equals(target)) {
             // 放款/还款状态必须和可追溯的期次台账同时落库，避免状态已是 repaying 但 App 无月供明细。
@@ -319,7 +330,8 @@ public class CarFinanceServiceImpl implements ICarFinanceService {
             bankProvider = resolveBankProvider(financeCase.getInstitutionName());
             materials = financeMaterialMapper.selectList(
                 new LambdaQueryWrapper<CarFinanceMaterial>()
-                    .eq(CarFinanceMaterial::getFinanceCaseId, financeCase.getId()));
+                    .eq(CarFinanceMaterial::getFinanceCaseId, financeCase.getId())
+                    .eq(CarFinanceMaterial::getIsCurrent, true));
         }
         LambdaUpdateWrapper<CarFinanceCase> update = new LambdaUpdateWrapper<CarFinanceCase>()
             .eq(CarFinanceCase::getId, financeCase.getId())
@@ -329,7 +341,9 @@ public class CarFinanceServiceImpl implements ICarFinanceService {
             .set(APPROVAL_IN_PROGRESS.equals(target), CarFinanceCase::getSubmittedTime, now)
             .set(APPROVED.equals(target), CarFinanceCase::getApprovedTime, now)
             .set(REJECTED.equals(target), CarFinanceCase::getRejectionReason, trimToNull(transitionDTO.getRemark()))
-            .set(FUNDING_IN_PROGRESS.equals(target), CarFinanceCase::getExpectedFundingDate, transitionDTO.getExpectedFundingDate());
+            .set(FUNDING_IN_PROGRESS.equals(target), CarFinanceCase::getExpectedFundingDate, transitionDTO.getExpectedFundingDate())
+            // 仅补齐历史空值，不允许通过放款流转覆写金融人员已经确认的还款计划。
+            .set(supplementFirstRepaymentDate, CarFinanceCase::getFirstRepaymentDate, financeCase.getFirstRepaymentDate());
         if (FUNDED.equals(target)) {
             update.set(CarFinanceCase::getFundedAmountCents, transitionDTO.getFundedAmountCents())
                 .set(CarFinanceCase::getFundedTime, now);
@@ -593,6 +607,9 @@ public class CarFinanceServiceImpl implements ICarFinanceService {
         if (!"pending".equals(material.getReviewStatus())) {
             throw new ServiceException("资料已完成核验，不能直接改判；请上传新的补充资料");
         }
+        if (Boolean.FALSE.equals(material.getIsCurrent())) {
+            throw new ServiceException("历史版本仅供查看，不能再次核验");
+        }
         String status = reviewDTO.getReviewStatus().trim().toLowerCase();
         if (!Arrays.asList("approved", "rejected").contains(status)) {
             throw new ServiceException("资料核验结果只能为approved或rejected");
@@ -600,15 +617,40 @@ public class CarFinanceServiceImpl implements ICarFinanceService {
         if ("rejected".equals(status) && !StringUtils.hasText(reviewDTO.getReviewRemark())) {
             throw new ServiceException("驳回资料时必须填写原因");
         }
+        LocalDateTime reviewedTime = LocalDateTime.now();
         if (financeMaterialMapper.update(null, new LambdaUpdateWrapper<CarFinanceMaterial>()
             .eq(CarFinanceMaterial::getId, material.getId())
             .eq(CarFinanceMaterial::getReviewStatus, "pending")
+            .eq(CarFinanceMaterial::getIsCurrent, true)
             .set(CarFinanceMaterial::getReviewStatus, status)
             .set(CarFinanceMaterial::getReviewRemark, trimToNull(reviewDTO.getReviewRemark()))
             .set(CarFinanceMaterial::getReviewedBy, SecurityUtils.getUsername())
-            .set(CarFinanceMaterial::getReviewedTime, LocalDateTime.now())
+            .set(CarFinanceMaterial::getReviewedTime, reviewedTime)
             .set(CarFinanceMaterial::getUpdateBy, SecurityUtils.getUsername())) != 1) {
             throw new ServiceException("资料已被其他操作处理，请刷新后重试");
+        }
+        if ("rejected".equals(status)) {
+            String previousCaseStatus = financeCase.getStatus();
+            String reason = trimToNull(reviewDTO.getReviewRemark());
+            int caseChanged = financeCaseMapper.update(null, new LambdaUpdateWrapper<CarFinanceCase>()
+                .eq(CarFinanceCase::getId, financeCase.getId())
+                .in(CarFinanceCase::getStatus, DRAFT, MATERIAL_REVIEW)
+                .set(CarFinanceCase::getStatus, REJECTED)
+                .set(CarFinanceCase::getRejectionReason, reason)
+                .set(CarFinanceCase::getUpdateBy, SecurityUtils.getUsername()));
+            if (!REJECTED.equals(previousCaseStatus) && caseChanged != 1) {
+                throw new ServiceException("金融档案状态已变化，资料驳回未保存，请刷新后重试");
+            }
+            // 每一份资料的驳回都写审批记录；只有首次把案件推入 rejected 的操作发送案件级通知。
+            appendRecord(financeCase.getId(), previousCaseStatus, REJECTED,
+                "资料驳回：" + material.getFileName() + "；原因：" + reason);
+            if (caseChanged == 1) {
+                outboxService.append("car_order", financeCase.getOrderId(), "LOAN_FINANCE_REJECTED",
+                    "LOAN_FINANCE_REJECTED:" + financeCase.getId() + ":" + material.getId(),
+                    Map.of("orderId", financeCase.getOrderId(), "financeCaseId", financeCase.getId(),
+                        "materialId", material.getId(), "reason", reason,
+                        "rejectedTime", reviewedTime.toString()));
+            }
         }
     }
 
@@ -621,17 +663,16 @@ public class CarFinanceServiceImpl implements ICarFinanceService {
             throw new ServiceException("金融档案已进入审批或后续阶段，不能补充资料");
         }
 
-        String materialType = supplementDTO.getMaterialType().trim();
-        CarFinanceMaterial latest = financeMaterialMapper.selectOne(new LambdaQueryWrapper<CarFinanceMaterial>()
-            .eq(CarFinanceMaterial::getFinanceCaseId, financeCase.getId())
-            .eq(CarFinanceMaterial::getMaterialType, materialType)
-            .orderByDesc(CarFinanceMaterial::getId)
-            .last("limit 1"));
-        if (latest == null || !"rejected".equals(latest.getReviewStatus())) {
-            throw new ServiceException("该资料当前不处于已驳回状态，不能重复补件");
+        CarFinanceMaterial replaced = financeMaterialMapper.selectById(supplementDTO.getReplaceMaterialId());
+        if (replaced == null || !java.util.Objects.equals(replaced.getFinanceCaseId(), financeCase.getId())
+            || Boolean.FALSE.equals(replaced.getIsCurrent())
+            || !"rejected".equals(replaced.getReviewStatus())) {
+            throw new ServiceException("被替换资料不是当前已驳回附件，不能补件");
         }
 
         String objectKey = supplementDTO.getObjectKey().trim();
+        // 兼容后台补件入口也只能登记当前订单的私有对象，不能绕过车主上传链路的归属约束。
+        assertFinanceMaterialObjectKey(financeCase.getOrderId(), objectKey);
         boolean alreadyRegistered = financeMaterialMapper.selectCount(new LambdaQueryWrapper<CarFinanceMaterial>()
             .eq(CarFinanceMaterial::getFinanceCaseId, financeCase.getId())
             .eq(CarFinanceMaterial::getObjectKey, objectKey)) > 0;
@@ -639,13 +680,33 @@ public class CarFinanceServiceImpl implements ICarFinanceService {
             throw new ServiceException("该文件已登记到金融档案，请勿重复上传");
         }
 
-        FinanceMaterialSaveDTO material = new FinanceMaterialSaveDTO();
-        material.setMaterialType(materialType);
-        material.setFileName(supplementDTO.getFileName().trim());
-        material.setObjectKey(objectKey);
-        // 新版本独立入库并重置为待核验，审核人员仍可追溯原驳回文件及原因。
-        appendMaterials(financeCase, Collections.singletonList(material));
-        appendRecord(financeCase.getId(), financeCase.getStatus(), financeCase.getStatus(), "补充资料：" + materialType);
+        if (financeMaterialMapper.update(null, new LambdaUpdateWrapper<CarFinanceMaterial>()
+            .eq(CarFinanceMaterial::getId, replaced.getId())
+            .eq(CarFinanceMaterial::getIsCurrent, true)
+            .set(CarFinanceMaterial::getIsCurrent, false)
+            .set(CarFinanceMaterial::getUpdateBy, SecurityUtils.getUsername())) != 1) {
+            throw new ServiceException("资料版本已变化，请刷新后重试");
+        }
+
+        CarFinanceMaterial replacement = new CarFinanceMaterial();
+        replacement.setFinanceCaseId(financeCase.getId());
+        replacement.setMaterialType(replaced.getMaterialType());
+        replacement.setMaterialName(replaced.getMaterialName());
+        replacement.setFileName(supplementDTO.getFileName().trim());
+        replacement.setObjectKey(objectKey);
+        replacement.setReviewStatus("pending");
+        replacement.setIsCurrent(true);
+        replacement.setReplacesMaterialId(replaced.getId());
+        replacement.setCreateBy(SecurityUtils.getUsername());
+        try {
+            if (financeMaterialMapper.insert(replacement) != 1) {
+                throw new ServiceException("补充资料登记失败");
+            }
+        } catch (DuplicateKeyException exception) {
+            throw new ServiceException("该驳回资料已完成补传，请刷新后查看");
+        }
+        appendRecord(financeCase.getId(), financeCase.getStatus(), financeCase.getStatus(),
+            "补充资料：" + replaced.getMaterialType() + "，替代附件ID：" + replaced.getId());
     }
 
     /**
@@ -729,6 +790,31 @@ public class CarFinanceServiceImpl implements ICarFinanceService {
         }
     }
 
+    /**
+     * 为历史档案在确认放款时补齐首期还款日。
+     *
+     * <p>新建或审批前的档案应在贷款方案中完整录入该日期；这里仅用于修复已进入放款阶段的旧数据。
+     * 已有日期时不允许借由放款操作改写台账起始日，否则已核对的银行计划会与订单、台账产生不一致。</p>
+     *
+     * @return 是否需要在本次状态 CAS 更新中持久化补录值
+     */
+    private boolean supplementFirstRepaymentDateForFunding(CarFinanceCase financeCase,
+                                                            FinanceCaseTransitionDTO transitionDTO) {
+        LocalDate recordedDate = financeCase.getFirstRepaymentDate();
+        LocalDate requestedDate = transitionDTO.getFirstRepaymentDate();
+        if (recordedDate != null) {
+            if (requestedDate != null && !recordedDate.equals(requestedDate)) {
+                throw new ServiceException("首期还款日已存在，不能在放款时修改，请刷新金融档案");
+            }
+            return false;
+        }
+        if (requestedDate == null) {
+            throw new ServiceException("确认已放款前必须补充首期还款日，请按银行还款计划填写");
+        }
+        financeCase.setFirstRepaymentDate(requestedDate);
+        return true;
+    }
+
     private boolean isCompleteRepaymentSchedule(List<CarOrderRepaymentRecord> records, Integer totalPeriods) {
         if (totalPeriods == null || records == null || records.size() != totalPeriods) return false;
         Set<Integer> periodNumbers = records.stream()
@@ -802,9 +888,11 @@ public class CarFinanceServiceImpl implements ICarFinanceService {
             CarFinanceMaterial entity = new CarFinanceMaterial();
             entity.setFinanceCaseId(financeCase.getId());
             entity.setMaterialType(material.getMaterialType().trim());
+            entity.setMaterialName(trimToNull(material.getMaterialName()));
             entity.setFileName(material.getFileName().trim());
             entity.setObjectKey(material.getObjectKey().trim());
             entity.setReviewStatus("pending");
+            entity.setIsCurrent(true);
             entity.setCreateBy(SecurityUtils.getUsername());
             financeMaterialMapper.insert(entity);
         }
@@ -1072,38 +1160,47 @@ public class CarFinanceServiceImpl implements ICarFinanceService {
     private Long infoRemainingPrincipal(Long orderId, CarFinanceCase financeCase) { CarOrderInfo info = requireOrderInfo(orderId); return info.getRemainingPrincipalCents() == null ? financeCase.getApprovedAmountCents() : info.getRemainingPrincipalCents(); }
     private List<CarOrderRepaymentRecord> listRepayments(Long orderId) { return repaymentRecordMapper.selectList(new LambdaQueryWrapper<CarOrderRepaymentRecord>().eq(CarOrderRepaymentRecord::getOrderId, orderId).orderByAsc(CarOrderRepaymentRecord::getPeriodNo)); }
     private void assertMaterialsApproved(Long financeCaseId) {
-        List<CarFinanceMaterial> materials = financeMaterialMapper.selectList(new LambdaQueryWrapper<CarFinanceMaterial>().eq(CarFinanceMaterial::getFinanceCaseId, financeCaseId));
-        if (materials.isEmpty()) throw new ServiceException("尚未上传按揭资料，不能提交审批");
-        // 同一类型允许驳回后补传。ID 最大的记录代表当前版本，旧的驳回件仅保留审计痕迹，不再阻塞新版本提交。
-        Map<String, CarFinanceMaterial> currentMaterials = materials.stream()
-            .filter(item -> StringUtils.hasText(item.getMaterialType()))
-            .collect(Collectors.toMap(CarFinanceMaterial::getMaterialType, item -> item,
-                (left, right) -> Comparator.nullsFirst(Long::compareTo).compare(left.getId(), right.getId()) >= 0
-                    ? left : right));
+        List<CarFinanceMaterial> currentMaterials = financeMaterialMapper.selectList(
+            new LambdaQueryWrapper<CarFinanceMaterial>()
+                .eq(CarFinanceMaterial::getFinanceCaseId, financeCaseId)
+                .eq(CarFinanceMaterial::getIsCurrent, true));
+        // 单元测试和迁移前快照可能构造 isCurrent=null；仅明确为 false 的版本按历史附件排除。
+        currentMaterials = currentMaterials.stream()
+            .filter(item -> !Boolean.FALSE.equals(item.getIsCurrent()))
+            .collect(Collectors.toList());
+        if (currentMaterials.isEmpty()) throw new ServiceException("尚未上传按揭资料，不能提交审批");
+        Set<String> currentTypes = currentMaterials.stream()
+            .map(CarFinanceMaterial::getMaterialType).filter(StringUtils::hasText).collect(Collectors.toSet());
         List<String> missingTypes = OwnerLoanApplicationService.LOAN_REQUIRED_TYPES.stream()
-            .filter(type -> !currentMaterials.containsKey(type))
+            .filter(type -> !currentTypes.contains(type))
             .collect(Collectors.toList());
         if (!missingTypes.isEmpty()) {
             throw new ServiceException("缺少必交贷款资料，不能提交审批: " + String.join(",", missingTypes));
         }
-        List<String> pendingTypes = OwnerLoanApplicationService.LOAN_REQUIRED_TYPES.stream()
-            .filter(type -> "pending".equals(currentMaterials.get(type).getReviewStatus()))
-            .collect(Collectors.toList());
-        if (!pendingTypes.isEmpty()) {
-            throw new ServiceException("以下必交贷款资料尚待核验：" + String.join("、", pendingTypes));
+        List<String> pendingMaterials = currentMaterials.stream()
+            .filter(item -> "pending".equals(item.getReviewStatus()))
+            .map(this::materialDisplayName).collect(Collectors.toList());
+        if (!pendingMaterials.isEmpty()) {
+            throw new ServiceException("以下当前资料尚待核验：" + String.join("、", pendingMaterials));
         }
-        List<String> rejectedTypes = OwnerLoanApplicationService.LOAN_REQUIRED_TYPES.stream()
-            .filter(type -> "rejected".equals(currentMaterials.get(type).getReviewStatus()))
-            .collect(Collectors.toList());
-        if (!rejectedTypes.isEmpty()) {
-            throw new ServiceException("以下必交贷款资料已驳回，请补件后重新核验：" + String.join("、", rejectedTypes));
+        List<String> rejectedMaterials = currentMaterials.stream()
+            .filter(item -> "rejected".equals(item.getReviewStatus()))
+            .map(this::materialDisplayName).collect(Collectors.toList());
+        if (!rejectedMaterials.isEmpty()) {
+            throw new ServiceException("以下当前资料已驳回，请补件后重新核验：" + String.join("、", rejectedMaterials));
         }
-        List<String> abnormalTypes = OwnerLoanApplicationService.LOAN_REQUIRED_TYPES.stream()
-            .filter(type -> !"approved".equals(currentMaterials.get(type).getReviewStatus()))
-            .collect(Collectors.toList());
-        if (!abnormalTypes.isEmpty()) {
-            throw new ServiceException("以下必交贷款资料核验状态异常：" + String.join("、", abnormalTypes));
+        List<String> abnormalMaterials = currentMaterials.stream()
+            .filter(item -> !"approved".equals(item.getReviewStatus()))
+            .map(this::materialDisplayName).collect(Collectors.toList());
+        if (!abnormalMaterials.isEmpty()) {
+            throw new ServiceException("以下当前资料核验状态异常：" + String.join("、", abnormalMaterials));
         }
+    }
+
+    private String materialDisplayName(CarFinanceMaterial material) {
+        return OwnerLoanApplicationService.OTHER_TYPE.equals(material.getMaterialType())
+            && StringUtils.hasText(material.getMaterialName())
+            ? material.getMaterialName() : material.getMaterialType();
     }
     /**
      * 结清只能由完整的还款台账驱动，防止后台状态流转绕过每一期的银行回单登记。

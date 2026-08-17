@@ -45,16 +45,20 @@ public class AppOwnerLoanController {
     @PostMapping(value = "/{orderId}/materials", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     public AjaxResult upload(@PathVariable Long orderId,
                              @RequestParam String materialType,
+                             @RequestParam(required = false) String materialName,
+                             @RequestParam(required = false) Long replaceMaterialId,
                              @RequestParam("file") MultipartFile file) {
         Long ownerUserId = AppSecurityUtils.getRequiredDistUserId();
-        // 在持久化任何私有对象之前，先校验归属权与订单模式。
-        loanApplicationService.validateUpload(ownerUserId, orderId, materialType);
+        // 格式、大小、资料归属和版本权限必须在写入私有对象前完成首轮校验，减少孤立对象。
+        loanApplicationService.validateUpload(
+            ownerUserId, orderId, materialType, materialName, replaceMaterialId, file);
         String folder = "finance/material/owner-" + ownerUserId + "/order-" + orderId
             + "/" + materialType.trim().toLowerCase();
         var uploaded = objectStorageService.upload(file, folder, ObjectStorageAccessPolicy.PRIVATE);
         try {
-            return AjaxResult.success(loanApplicationService.registerMaterial(ownerUserId, orderId,
-                materialType, uploaded.getOriginalFilename(), uploaded.getObjectKey()));
+            var material = loanApplicationService.registerMaterial(ownerUserId, orderId, materialType,
+                materialName, replaceMaterialId, uploaded.getOriginalFilename(), uploaded.getObjectKey());
+            return AjaxResult.success(loanApplicationService.toOwnerMaterialVO(material));
         } catch (RuntimeException exception) {
             /*
              * 上传前校验与登记之间仍可能发生并发状态流转。例如金融人员刚好将档案推进到放款，

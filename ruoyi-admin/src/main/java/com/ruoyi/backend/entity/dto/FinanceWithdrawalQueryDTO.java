@@ -8,6 +8,8 @@ public class FinanceWithdrawalQueryDTO {
 
     private Integer pageNum = 1;
     private Integer pageSize = 20;
+    /** 业务通知深链使用的精确申请 ID；与普通单号模糊查询可以同时存在。 */
+    private Long id;
     /** 支持按完整或部分申请单号查询，便于财务根据凭证快速定位。 */
     private String withdrawalNo;
     /** 支持按申请人姓名模糊查询。 */

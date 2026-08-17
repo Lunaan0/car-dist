@@ -85,6 +85,8 @@ public class AppMaintenanceVO {
         private BigDecimal totalAmount;
         @Schema(description = "订单状态编码", example = "0")
         private String orderStatus;
+        @Schema(description = "已指派技师 ID；为空表示尚未派单", example = "12")
+        private Long technicianId;
         @Schema(description = "支付状态编码", example = "0")
         private String payStatus;
         @Schema(description = "当前订单是否已评价", example = "false")

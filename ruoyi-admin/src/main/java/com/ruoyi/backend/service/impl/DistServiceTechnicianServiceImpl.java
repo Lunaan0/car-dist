@@ -227,7 +227,12 @@ public class DistServiceTechnicianServiceImpl extends ServiceImpl<DistServiceTec
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void audit(ServiceTechnicianAuditDTO dto) {
-        DistServiceTechnician technician = getRequired(dto.getTechnicianId());
+        // 技能审核会直接改变派单资格，必须先锁定技师主档案。正式派单和技能暂停也使用
+        // 同一行锁，确保派单锁内看到的审核、接单状态和技能集合在订单写入前不会被并发撤销。
+        DistServiceTechnician technician = baseMapper.selectForAssignmentUpdate(dto.getTechnicianId());
+        if (technician == null) {
+            throw new ServiceException("技师不存在");
+        }
         if (technician.getUserId() == null) {
             throw new ServiceException("该历史技师尚未关联 App 账号，不能审核接单资格");
         }
@@ -253,8 +258,14 @@ public class DistServiceTechnicianServiceImpl extends ServiceImpl<DistServiceTec
     }
 
     @Override
+    @Transactional(rollbackFor = Exception.class)
     public void updateSkillServiceStatus(Long technicianId, Long skillId, String serviceStatus) {
-        DistServiceTechnician technician = getRequired(technicianId);
+        // 技能暂停与正式派单共用技师主表行锁。若派单已经进入锁内资格复核，暂停操作会等待
+        // 本次派单提交；若暂停先取得锁，派单读取到的就是最新技能状态，不会把新订单派给已暂停技能。
+        DistServiceTechnician technician = baseMapper.selectForAssignmentUpdate(technicianId);
+        if (technician == null) {
+            throw new ServiceException("技师不存在");
+        }
         if (!AUDIT_APPROVED.equals(technician.getAuditStatus())) {
             throw new ServiceException("仅审核通过的技师可以调整技能接单状态");
         }
@@ -293,11 +304,23 @@ public class DistServiceTechnicianServiceImpl extends ServiceImpl<DistServiceTec
     @Override
     public List<DistServiceTechnician> listAssignable(String serviceType) {
         String type = normalizeType(serviceType);
-        return list(new LambdaQueryWrapper<DistServiceTechnician>().eq(DistServiceTechnician::getDelFlag, "0")
-            .eq(DistServiceTechnician::getAuditStatus, AUDIT_APPROVED).eq(DistServiceTechnician::getServiceStatus, STATUS_AVAILABLE)
-            .apply("FIND_IN_SET({0}, service_types)", type).orderByDesc(DistServiceTechnician::getRating)
-            .orderByAsc(DistServiceTechnician::getServiceCount).orderByAsc(DistServiceTechnician::getId)).stream()
+        List<DistServiceTechnician> candidates = baseMapper.selectAssignableWithLivePerformance(type).stream()
             .filter(technician -> hasApprovedSkillInDomain(technician.getId(), type)).collect(Collectors.toList());
+        if (!TYPE_RESCUE.equals(type) || candidates.isEmpty()) {
+            return candidates;
+        }
+        // 救援容量是候选资格的一部分。一次查询取得全部忙碌技师，避免候选弹窗和自动派单
+        // 对每名技师单独统计；正式派单仍会锁技师行再次校验，处理查询后的并发变化。
+        Set<Long> busyTechnicianIds = distRescueOrderMapper.selectList(new LambdaQueryWrapper<DistRescueOrder>()
+                .select(DistRescueOrder::getTechnicianId)
+                .eq(DistRescueOrder::getDelFlag, "0")
+                .isNotNull(DistRescueOrder::getTechnicianId)
+                .notIn(DistRescueOrder::getOrderStatus,
+                    RescueOrderStatus.COMPLETED.getCode(), RescueOrderStatus.CANCELLED.getCode()))
+            .stream().map(DistRescueOrder::getTechnicianId).collect(Collectors.toSet());
+        return candidates.stream()
+            .filter(technician -> !busyTechnicianIds.contains(technician.getId()))
+            .collect(Collectors.toList());
     }
 
     @Override
@@ -307,10 +330,24 @@ public class DistServiceTechnicianServiceImpl extends ServiceImpl<DistServiceTec
 
     @Override
     public DistServiceTechnician requireAssignable(Long technicianId, String serviceType, Collection<String> requiredSkillCodes) {
-        DistServiceTechnician technician = getRequired(technicianId);
+        return validateAssignable(getRequired(technicianId), serviceType, requiredSkillCodes);
+    }
+
+    @Override
+    public DistServiceTechnician requireAssignableForUpdate(Long technicianId, String serviceType,
+                                                            Collection<String> requiredSkillCodes) {
+        DistServiceTechnician technician = baseMapper.selectForAssignmentUpdate(technicianId);
+        if (technician == null) {
+            throw new ServiceException("技师不存在");
+        }
+        return validateAssignable(technician, serviceType, requiredSkillCodes);
+    }
+
+    private DistServiceTechnician validateAssignable(DistServiceTechnician technician, String serviceType,
+                                                      Collection<String> requiredSkillCodes) {
         if (!AUDIT_APPROVED.equals(technician.getAuditStatus()) || !STATUS_AVAILABLE.equals(technician.getServiceStatus())
             || !containsType(technician.getServiceTypes(), normalizeType(serviceType))
-            || (!requiredSkillCodes.isEmpty() && !hasApprovedSkills(technicianId, requiredSkillCodes))) {
+            || (!requiredSkillCodes.isEmpty() && !hasApprovedSkills(technician.getId(), requiredSkillCodes))) {
             throw new ServiceException("该技师当前不具备此类服务的接单资格");
         }
         return attachSkills(technician);

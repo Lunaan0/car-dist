@@ -166,11 +166,12 @@ public class DistRescueOrderServiceImpl extends ServiceImpl<DistRescueOrderMappe
         requireNoActiveRescueOrder(technicianId);
         if (!update(new LambdaUpdateWrapper<DistRescueOrder>()
             .eq(DistRescueOrder::getId, orderId)
+            .eq(DistRescueOrder::getDelFlag, DEL_FLAG_NORMAL)
             .eq(DistRescueOrder::getOrderStatus, RescueOrderStatus.PENDING.getCode())
             .isNull(DistRescueOrder::getTechnicianId)
             // 门店归属由订单来源预先固化；派单只变更承接人，避免技师转店或独立接单改变门店业绩。
             .set(DistRescueOrder::getTechnicianId, technicianId))) {
-            throw new ServiceException("救援订单状态已变化，请刷新后重试");
+            throw new ServiceException("订单已派给技师或状态已变化，请刷新后查看");
         }
         clearPreviousLocation(technicianId);
         serviceOrderNotificationService.appendRescueEvent(
@@ -241,8 +242,8 @@ public class DistRescueOrderServiceImpl extends ServiceImpl<DistRescueOrderMappe
     public void completeFromAfterSale(Long orderId, String operatorName) {
         DistRescueOrder order = requireOrder(orderId);
         RescueOrderStatus current = RescueOrderStatus.fromCode(order.getOrderStatus());
-        if (current != RescueOrderStatus.ON_THE_WAY && current != RescueOrderStatus.RESCUING) {
-            throw new ServiceException("仅赶往现场或救援中的订单可以完工");
+        if (current != RescueOrderStatus.RESCUING) {
+            throw new ServiceException("仅救援中的订单可以完工");
         }
         if (!update(new LambdaUpdateWrapper<DistRescueOrder>()
             .eq(DistRescueOrder::getId, orderId)
@@ -255,6 +256,30 @@ public class DistRescueOrderServiceImpl extends ServiceImpl<DistRescueOrderMappe
         serviceOrderNotificationService.appendRescueEvent(
             requireOrder(orderId), "completed", RescueOrderStatus.COMPLETED.getText(), true,
             "created", "assigned", "on-the-way", "rescuing");
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public DistRescueOrder advanceFromAdmin(Long orderId, Long operatorId, String operatorName) {
+        DistRescueOrder order = requireOrder(orderId);
+        if (order.getTechnicianId() == null) {
+            throw new ServiceException("请先为救援订单指派接单技师");
+        }
+        RescueOrderStatus current = RescueOrderStatus.fromCode(order.getOrderStatus());
+        if (current == null) {
+            throw new ServiceException("救援订单状态无效，无法推进");
+        }
+        switch (current) {
+            case PENDING -> transitionForTechnician(orderId, order.getTechnicianId(),
+                RescueOrderStatus.PENDING, RescueOrderStatus.ON_THE_WAY,
+                operatorId, operatorName, "后台已确认派单，救援技师正在赶往现场");
+            case ON_THE_WAY -> transitionForTechnician(orderId, order.getTechnicianId(),
+                RescueOrderStatus.ON_THE_WAY, RescueOrderStatus.RESCUING,
+                operatorId, operatorName, "救援技师已到达现场，开始实施救援");
+            case RESCUING -> completeByTechnician(orderId, order.getTechnicianId(), operatorId, operatorName, null, null);
+            case COMPLETED, CANCELLED -> throw new ServiceException("当前救援订单已处于终态，无法继续推进");
+        }
+        return requireOrder(orderId);
     }
 
     @Override

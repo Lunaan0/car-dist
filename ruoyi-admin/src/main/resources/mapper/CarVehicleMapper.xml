@@ -2,43 +2,29 @@
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="com.ruoyi.backend.mapper.CarVehicleMapper">
 
-    <select id="selectAvailableStoresByVariantId" resultType="com.ruoyi.backend.entity.vo.CarAvailableStoreVo">
-        SELECT store_inventory.store_id AS store_id,
-               s.store_name AS store_name,
-               s.location AS location,
-               SUM(store_inventory.available_count) AS available_count,
-               GROUP_CONCAT(store_inventory.vehicle_color ORDER BY store_inventory.vehicle_color SEPARATOR '、') AS vehicle_colors,
-               GROUP_CONCAT(
-                   CONCAT(store_inventory.vehicle_color, ':', IFNULL(store_inventory.vin, ''))
-                   ORDER BY store_inventory.vehicle_color
-                   SEPARATOR '、'
-               ) AS color_vin_map
-        FROM (
-            SELECT v.store_id,
-                   v.vehicle_color,
-                   MIN(v.vin) AS vin,
-                   COUNT(1) AS available_count
-            FROM car_vehicle v
-            WHERE v.variant_id = #{variantId}
-              AND v.inventory_status = 'available'
-              AND v.store_id IS NOT NULL
-            GROUP BY v.store_id, v.vehicle_color
-        ) store_inventory
-        INNER JOIN dist_store s ON s.id = store_inventory.store_id
-        WHERE (s.status IS NULL OR s.status = '0')
-        GROUP BY store_inventory.store_id, s.store_name, s.location
-        ORDER BY available_count DESC, store_inventory.store_id ASC
+    <select id="countGlobalAvailableByVariantId" resultType="long">
+        SELECT COUNT(1)
+        FROM car_vehicle
+        WHERE variant_id = #{variantId}
+          AND inventory_status = 'available'
     </select>
 
-    <select id="countAvailableBySelection" resultType="long">
+    <select id="selectGlobalAvailableColors" resultType="string">
+        SELECT DISTINCT vehicle_color
+        FROM car_vehicle
+        WHERE variant_id = #{variantId}
+          AND inventory_status = 'available'
+          AND vehicle_color IS NOT NULL
+          AND TRIM(vehicle_color) != ''
+        ORDER BY vehicle_color ASC
+    </select>
+
+    <select id="countGlobalAvailableByColor" resultType="long">
         SELECT COUNT(1)
-        FROM car_vehicle v
-        INNER JOIN dist_store s ON s.id = v.store_id
-        WHERE v.variant_id = #{variantId}
-          AND v.store_id = #{storeId}
-          AND v.vehicle_color = #{vehicleColor}
-          AND v.inventory_status = 'available'
-          AND (s.status IS NULL OR s.status = '0')
+        FROM car_vehicle
+        WHERE variant_id = #{variantId}
+          AND vehicle_color = #{vehicleColor}
+          AND inventory_status = 'available'
     </select>
 
     <select id="selectFirstAvailableForUpdate" resultType="com.ruoyi.backend.entity.domain.CarVehicle">
@@ -61,10 +47,14 @@
                remark
         FROM car_vehicle
         WHERE variant_id = #{variantId}
-          AND store_id = #{storeId}
           AND vehicle_color = #{vehicleColor}
           AND inventory_status = 'available'
-        ORDER BY id ASC
+        ORDER BY CASE
+                     WHEN store_id = #{preferredStoreId} THEN 0
+                     WHEN store_id IS NULL THEN 1
+                     ELSE 2
+                 END,
+                 id ASC
         LIMIT 1
         FOR UPDATE
     </select>

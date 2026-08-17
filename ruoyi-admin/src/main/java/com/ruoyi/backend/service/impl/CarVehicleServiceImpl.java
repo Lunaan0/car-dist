@@ -11,6 +11,8 @@ import com.ruoyi.backend.entity.domain.DistStore;
 import com.ruoyi.backend.entity.dto.CarVehicleAdminQueryDTO;
 import com.ruoyi.backend.entity.dto.CarVehicleAdminSaveDTO;
 import com.ruoyi.backend.entity.vo.CarAvailableStoreVo;
+import com.ruoyi.backend.entity.vo.CarPickupStoreVo;
+import com.ruoyi.backend.entity.vo.CarPurchaseOptionsVo;
 import com.ruoyi.backend.entity.vo.CarVehicleAdminVo;
 import com.ruoyi.backend.enums.CarVehicleInventoryStatus;
 import com.ruoyi.backend.mapper.CarVehicleMapper;
@@ -28,6 +30,7 @@ import org.springframework.util.CollectionUtils;
 import java.util.List;
 import java.util.Objects;
 import java.util.Arrays;
+import java.util.stream.Collectors;
 
 @Service
 @RequiredArgsConstructor
@@ -38,8 +41,38 @@ public class CarVehicleServiceImpl extends ServiceImpl<CarVehicleMapper, CarVehi
 
     @Override
     public List<CarAvailableStoreVo> listAvailableStores(Long modelId, Long variantId) {
+        CarPurchaseOptionsVo options = getPurchaseOptions(modelId, variantId);
+        String legacyColors = String.join("、", options.getAvailableColors());
+        int legacyCount = options.getGlobalAvailableCount() > Integer.MAX_VALUE
+            ? Integer.MAX_VALUE : options.getGlobalAvailableCount().intValue();
+        // 旧接口保留列表结构，但库存数量和颜色已经是全国口径；VIN 在后续配车时才确定。
+        return options.getStores().stream().map(store -> {
+            CarAvailableStoreVo legacy = new CarAvailableStoreVo();
+            legacy.setStoreId(store.getStoreId());
+            legacy.setStoreName(store.getStoreName());
+            legacy.setLocation(store.getLocation());
+            legacy.setAvailableCount(legacyCount);
+            legacy.setVehicleColors(legacyColors);
+            legacy.setColorVinMap(null);
+            return legacy;
+        }).collect(Collectors.toList());
+    }
+
+    @Override
+    public CarPurchaseOptionsVo getPurchaseOptions(Long modelId, Long variantId) {
         Long resolvedVariantId = resolveVariantId(modelId, variantId);
-        return baseMapper.selectAvailableStoresByVariantId(resolvedVariantId);
+        CarPurchaseOptionsVo options = new CarPurchaseOptionsVo();
+        options.setVariantId(resolvedVariantId);
+        options.setGlobalAvailableCount(baseMapper.countGlobalAvailableByVariantId(resolvedVariantId));
+        options.setAvailableColors(baseMapper.selectGlobalAvailableColors(resolvedVariantId));
+        options.setStores(distStoreService.listNationalSalesStores().stream().map(store -> {
+            CarPickupStoreVo item = new CarPickupStoreVo();
+            item.setStoreId(store.getId());
+            item.setStoreName(store.getStoreName());
+            item.setLocation(store.getLocation());
+            return item;
+        }).collect(Collectors.toList()));
+        return options;
     }
 
     @Override
@@ -168,9 +201,6 @@ public class CarVehicleServiceImpl extends ServiceImpl<CarVehicleMapper, CarVehi
             }
         }
         CarVehicleInventoryStatus status = resolveManualInventoryStatus(vehicle.getInventoryStatus());
-        if (status == CarVehicleInventoryStatus.AVAILABLE && vehicle.getStoreId() == null) {
-            throw new ServiceException("可售车辆必须分配到提车门店");
-        }
         if (vehicle.getVin() != null) {
             boolean duplicatedVin = lambdaQuery().eq(CarVehicle::getVin, vehicle.getVin())
                     .ne(editing, CarVehicle::getId, vehicle.getId()).exists();

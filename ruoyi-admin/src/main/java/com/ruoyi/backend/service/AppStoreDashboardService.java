@@ -1,5 +1,6 @@
 package com.ruoyi.backend.service;
 
+
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.ruoyi.backend.entity.domain.CarOrder;
 import com.ruoyi.backend.entity.domain.DistAccessoryOrder;
@@ -151,7 +152,8 @@ public class AppStoreDashboardService {
             .eq(CarOrder::getStoreId, context.storeId)
             .ne(CarOrder::getOrderStatus, CarOrderStatus.CANCELED));
         long commissionCents = sumIncomeCents(listIncomeDetails(context.storeId, null, null, null));
-        return new StorePromotionTotals(completedOrderCount == null ? 0L : completedOrderCount, commissionCents);
+        return new StorePromotionTotals(
+            completedOrderCount == null ? 0L : completedOrderCount, commissionCents);
     }
 
     /**
@@ -896,7 +898,6 @@ public class AppStoreDashboardService {
     private String maskPhone(String phone) { return StringUtils.length(phone) == 11 ? phone.substring(0, 3) + "****" + phone.substring(7) : ""; }
 
     private record StoreContext(Long storeId, String storeName, DistStore store) { }
-
     /** 门店推广页累计指标的原始金额与数量，金额单位为分，由调用方负责展示格式化。 */
     public record StorePromotionTotals(long completedOrderCount, long expectedCommissionCents) { }
 

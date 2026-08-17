@@ -216,14 +216,29 @@ public class CarOrderInfo implements Serializable {
     private Long confirmedInsuranceCents;
     private Long confirmedLicenseFeeCents;
 
+    /** 客户应付服务费，单位分；与 car_order.service_fee 员工交付收益完全独立。 */
+    private Long customerServiceFeeCents;
+
+    /** 客户应付 GPS 费用，单位分，不参与员工收益或分佣。 */
+    private Long gpsFeeCents;
+
     /** 报价规则版本，用于解释历史订单金额口径。 */
     private String quoteRuleVersion;
 
     /** 车主下单时选择的三者险、座位险和附加险编码 JSON。 */
     private String insurancePlanSnapshotJson;
 
-    /** 费用调整状态：pending_owner_confirm/confirmed。 */
+    /** 费用状态：collecting/backend_confirmation_required/owner_confirmation_required/confirmed。 */
     private String feeAdjustmentStatus;
+
+    /** 五项客户应付费用的乐观锁版本；员工交付费变化不会递增该版本。 */
+    private Long feeRevision;
+
+    /** 最近一次后台确认五项客户应付费用的后台用户ID。 */
+    private Long backendFeeConfirmedBy;
+
+    /** 最近一次后台确认五项客户应付费用的时间。 */
+    private LocalDateTime backendFeeConfirmedTime;
 
 
 }

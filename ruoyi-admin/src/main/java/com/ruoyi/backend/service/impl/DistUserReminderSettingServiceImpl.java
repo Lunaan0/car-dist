@@ -6,9 +6,13 @@ import com.ruoyi.backend.entity.domain.DistUserReminderSetting;
 import com.ruoyi.backend.entity.dto.AppUserReminderSettingUpdateDTO;
 import com.ruoyi.backend.entity.vo.AppUserReminderSettingVO;
 import com.ruoyi.backend.mapper.DistUserReminderSettingMapper;
+import com.ruoyi.backend.model.event.VehicleMaintenanceReminderSettingChangedEvent;
 import com.ruoyi.backend.service.IDistUserReminderSettingService;
 import com.ruoyi.common.exception.ServiceException;
+import lombok.RequiredArgsConstructor;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
 import java.util.Arrays;
@@ -19,16 +23,19 @@ import java.util.Set;
 import java.util.stream.Collectors;
 
 @Service
+@RequiredArgsConstructor
 public class DistUserReminderSettingServiceImpl extends ServiceImpl<DistUserReminderSettingMapper, DistUserReminderSetting> implements IDistUserReminderSettingService {
 
     private static final int DISABLED = 0;
     private static final int ENABLED = 1;
     private static final int DEFAULT_MONTHLY_PAYMENT_DAYS = 5;
     private static final Set<Integer> MONTHLY_PAYMENT_DAY_OPTIONS = Set.of(3, 5, 10);
+    private static final Set<Integer> MAINTENANCE_KM_OPTIONS = Set.of(300, 500, 1000);
     private static final String ENABLED_TEXT = "已开启";
     private static final String DISABLED_TEXT = "未开启";
     private static final String SUBSCRIBED_TEXT = "已授权";
     private static final String UNSUBSCRIBED_TEXT = "未授权";
+    private final ApplicationEventPublisher eventPublisher;
 
     @Override
     public AppUserReminderSettingVO getReminderSetting(Long userId) {
@@ -37,6 +44,7 @@ public class DistUserReminderSettingServiceImpl extends ServiceImpl<DistUserRemi
     }
 
     @Override
+    @Transactional(rollbackFor = Exception.class)
     public AppUserReminderSettingVO saveReminderSetting(Long userId, AppUserReminderSettingUpdateDTO dto) {
         DistUserReminderSetting entity = getByUserId(userId);
         if (entity == null) {
@@ -46,6 +54,10 @@ public class DistUserReminderSettingServiceImpl extends ServiceImpl<DistUserRemi
         if (dto.getMonthlyPaymentDaysBefore() != null
                 && !MONTHLY_PAYMENT_DAY_OPTIONS.contains(dto.getMonthlyPaymentDaysBefore())) {
             throw new ServiceException("月供页面内提醒仅支持提前3、5或10天");
+        }
+        if (dto.getMaintenanceKmBefore() != null
+                && !MAINTENANCE_KM_OPTIONS.contains(dto.getMaintenanceKmBefore())) {
+            throw new ServiceException("车辆保养提醒仅支持提前300、500或1000公里");
         }
         entity.setMonthlyPaymentEnabled(resolveValue(dto.getMonthlyPaymentEnabled(),
             defaultMonthlyEnabled(entity.getMonthlyPaymentEnabled())));
@@ -78,6 +90,10 @@ public class DistUserReminderSettingServiceImpl extends ServiceImpl<DistUserRemi
         } else {
             updateById(entity);
         }
+        // 阈值扩大或从关闭改为开启时，车辆可能已经处于提醒区间，因此保存设置后发布领域事件补评估。
+        // 事件监听器在事务提交前同步执行：既保证设置和补评估共同提交或回滚，也避免提醒设置服务
+        // 直接反向依赖保养计划服务，进而与统一消息服务形成 Bean 循环依赖。
+        eventPublisher.publishEvent(new VehicleMaintenanceReminderSettingChangedEvent(userId));
         return toVo(entity);
     }
 

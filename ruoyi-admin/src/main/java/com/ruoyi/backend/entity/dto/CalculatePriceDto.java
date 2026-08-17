@@ -29,13 +29,15 @@ public class CalculatePriceDto {
     @NotNull
     @Min(0)
     @Max(100)
-    @Schema(description = "首付比例，单位百分比", example = "20", requiredMode = Schema.RequiredMode.REQUIRED)
+    @Schema(description = "首付比例，单位百分比；贷款年限大于0时允许传0表示零首付，0与0年组合表示全款",
+        example = "20", requiredMode = Schema.RequiredMode.REQUIRED)
     private Integer downPaymentRatio;
 
     @NotNull
     @Min(0)
     @Max(7)
-    @Schema(description = "分期年限", example = "3", requiredMode = Schema.RequiredMode.REQUIRED)
+    @Schema(description = "分期年限；大于0表示贷款，0仅与0首付组合表示全款",
+        example = "3", requiredMode = Schema.RequiredMode.REQUIRED)
     private Integer loanYears;
 
     /**

@@ -7,6 +7,8 @@ import com.ruoyi.backend.entity.dto.OrderPaymentConfirmDTO;
 import com.ruoyi.backend.entity.dto.OrderServiceFeeUpdateDTO;
 import com.ruoyi.backend.entity.dto.OrderDeliveryConfirmDTO;
 import com.ruoyi.backend.entity.dto.OrderActualFeeUpdateDTO;
+import com.ruoyi.backend.entity.dto.OrderDepositAmountUpdateDTO;
+import com.ruoyi.backend.entity.dto.OrderFinalFeeSaveDTO;
 import com.ruoyi.backend.entity.vo.OrderDetailVo;
 import com.ruoyi.backend.entity.vo.OrderDeliveryEmployeeOptionVO;
 import com.ruoyi.backend.entity.vo.OrderManagePageVo;
@@ -16,8 +18,8 @@ import java.util.List;
 /**
  * 购车订单创建、查询与交付服务费维护服务。
  *
- * <p>订单创建需在同一事务内完成价格快照、实车锁定和代理链路快照；订单详情按后台数据范围或 App 用户归属隔离。
- * 历史订单中的金额与归属信息均为下单时事实，不能由当前车型、库存或组织关系直接重算覆盖。</p>
+ * <p>订单创建需在同一事务内完成价格与业务归属快照，但不提前占用具体实车；合同和定金条件满足后再从
+ * 全国同配置同颜色库存中配车。订单详情按后台数据范围或 App 用户归属隔离，历史金额与归属不能重算覆盖。</p>
  */
 public interface IOrderService
 {
@@ -34,6 +36,12 @@ public interface IOrderService
     /** 供跨部门子资源复用订单数据范围校验，防止仅凭子资源 ID 绕过订单权限。 */
     void assertAdminOrderAccessible(Long id);
 
+    /**
+     * 按当前子资源实际权限校验订单数据范围。
+     * 礼品等跨部门子资源不能使用账号所有角色的最宽订单范围，避免无关的“全部数据”角色放大权限。
+     */
+    void assertAdminOrderAccessible(Long id, String requiredPermission);
+
     /** 客户取消自己尚未交付的购车订单，并冲正该订单已预发的业务员提成。 */
     void cancelAppOrder(Long distUserId, Long id, String reason);
 
@@ -47,8 +55,17 @@ public interface IOrderService
     /** 后台按部门登记购置税、保险和上牌服务费实额。 */
     void updateActualFees(OrderActualFeeUpdateDTO dto);
 
+    /** 后台保存五项客户费用及独立的员工交付费，金额单位均为分。 */
+    OrderDetailVo saveFinalFees(Long id, OrderFinalFeeSaveDTO dto);
+
+    /** 后台原子保存并确认五项客户应付费用，确认后等待车主本人确认。 */
+    OrderDetailVo confirmFinalFees(Long id, OrderFinalFeeSaveDTO dto);
+
+    /** 后台确认或调整未支付的新车订单定金，金额单位为分。 */
+    void updateDepositAmount(OrderDepositAmountUpdateDTO dto);
+
     /** 由购车人本人确认最终落地费用和应补差额。 */
-    void confirmActualFees(Long ownerUserId, Long orderId);
+    void confirmActualFees(Long ownerUserId, Long orderId, Long feeRevision);
 
     /** 确认购车款到账，并将订单推进为可交付状态。 */
     void confirmPayment(OrderPaymentConfirmDTO dto);

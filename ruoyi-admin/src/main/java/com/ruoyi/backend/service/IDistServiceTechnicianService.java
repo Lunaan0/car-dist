@@ -25,6 +25,9 @@ public interface IDistServiceTechnicianService extends IService<DistServiceTechn
     List<DistServiceTechnician> listAssignable(String serviceType);
     DistServiceTechnician requireAssignable(Long technicianId, String serviceType);
     DistServiceTechnician requireAssignable(Long technicianId, String serviceType, Collection<String> requiredSkillCodes);
+    /** 在当前事务内锁定技师档案后重新校验派单资格，避免资格变更与派单并发穿透。 */
+    DistServiceTechnician requireAssignableForUpdate(Long technicianId, String serviceType,
+                                                     Collection<String> requiredSkillCodes);
     boolean isOrderTypeAssignable(Long technicianId, String orderType);
     void requireOrderTypeAssignable(Long technicianId, String orderType);
     boolean hasApprovedSkills(Long technicianId, Collection<String> requiredSkillCodes);

@@ -16,6 +16,7 @@ import com.ruoyi.backend.service.ReferralRewardOrchestrationService;
 import com.ruoyi.backend.service.ReferralIncomeProjectionService;
 import com.ruoyi.backend.service.SalesmanBusinessNotificationService;
 import com.ruoyi.backend.service.ServiceOrderNotificationService;
+import com.ruoyi.backend.service.VehicleMaintenancePlanService;
 import com.ruoyi.backend.service.DistMessageNotifyService;
 import com.ruoyi.backend.mapper.DistOrderMapper;
 import com.ruoyi.backend.mapper.DistSalesLeadMapper;
@@ -82,6 +83,7 @@ public class DistIncomeOutboxTask {
     private final DistAfterSaleCaseMapper distAfterSaleCaseMapper;
     private final IDistUserService distUserService;
     private final ObjectMapper objectMapper;
+    private final VehicleMaintenancePlanService vehicleMaintenancePlanService;
 
     @Scheduled(fixedDelayString = "${dist.finance.outbox.fixed-delay-ms:3000}")
     public void consumeIncomeEvents() {
@@ -118,12 +120,18 @@ public class DistIncomeOutboxTask {
                     dispatchBackendSceneProcess(event);
                 } else if (DistMessageNotifyService.EVENT_PERSONAL_SCENE_PUBLISH.equals(event.getEventType())) {
                     dispatchPersonalScenePublish(event);
+                } else if (VehicleMaintenancePlanService.EVENT_NOTIFICATION.equals(event.getEventType())) {
+                    vehicleMaintenancePlanService.dispatchNotificationFromOutbox(event);
                 } else if (REGISTERED_BUSINESS_EVENT_TYPES.contains(event.getEventType())) {
                     orderDepartmentTaskService.onBusinessEvent(event);
                     dispatchOrderFinanceStatus(event);
                     referralRewardOrchestrationService.onBusinessEvent(event);
                     financeCenterService.onBusinessEvent(event);
                     referralIncomeProjectionService.rebuildAffected(event);
+                    if ("VEHICLE_DELIVERED".equals(event.getEventType())) {
+                        // 计划创建依赖已交付订单和实车绑定，放在交付事件消费阶段可兼容所有交付入口。
+                        vehicleMaintenancePlanService.ensurePlanForDeliveredOrder(event.getAggregateId());
+                    }
                 } else {
                     throw new IllegalArgumentException("未注册的 Outbox 事件类型: " + event.getEventType());
                 }

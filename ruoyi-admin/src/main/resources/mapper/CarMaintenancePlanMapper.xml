@@ -1,0 +1,92 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.ruoyi.backend.mapper.CarMaintenancePlanMapper">
+    <sql id="planColumns">
+        plan.id, plan.order_id, orders.order_no, plan.vehicle_id, plan.user_id,
+        COALESCE(customer.real_name, customer.username) AS customer_name,
+        customer.phone AS customer_phone,
+        model.name AS model_name, variant.name AS variant_name,
+        COALESCE(vehicle.vin, info.vin) AS vin, license.plate_no,
+        info.mileage_km AS current_mileage_km, info.mileage_update_time, info.mileage_source,
+        plan.cycle_no, plan.target_mileage_km, plan.custom_target_mileage_km,
+        CASE WHEN info.mileage_km IS NULL OR plan.target_mileage_km IS NULL THEN NULL
+             ELSE plan.target_mileage_km - info.mileage_km END AS remaining_mileage_km,
+        plan.plan_status,
+        COALESCE(setting.maintenance_enabled, 0) AS maintenance_enabled,
+        COALESCE(setting.maintenance_km_before, 500) AS maintenance_km_before,
+        plan.auto_reminded_cycle, plan.last_auto_reminder_time, plan.last_manual_reminder_time,
+        plan.version, plan.rule_id, plan.rule_version,
+        plan.first_maintenance_mileage_km, plan.regular_interval_km, plan.remark
+    </sql>
+
+    <sql id="planJoins">
+        FROM car_maintenance_plan plan
+        INNER JOIN car_order orders ON orders.id = plan.order_id AND orders.delivered_time IS NOT NULL
+        INNER JOIN car_order_info info ON info.order_id = plan.order_id AND info.vehicle_id = plan.vehicle_id
+        INNER JOIN car_vehicle vehicle ON vehicle.id = plan.vehicle_id
+        INNER JOIN car_variant variant ON variant.id = info.variant_id
+        INNER JOIN car_model model ON model.id = variant.model_id
+        INNER JOIN dist_user customer ON customer.id = plan.user_id
+        LEFT JOIN car_order_license license ON license.order_id = plan.order_id
+        LEFT JOIN dist_user_reminder_setting setting ON setting.user_id = plan.user_id
+    </sql>
+
+    <select id="selectManagePage" resultType="com.ruoyi.backend.entity.vo.CarMaintenancePlanVO">
+        SELECT <include refid="planColumns"/>
+        <include refid="planJoins"/>
+        <where>
+            <if test="query.planStatus != null and query.planStatus != ''">AND plan.plan_status = #{query.planStatus}</if>
+            <if test="query.modelId != null">AND model.id = #{query.modelId}</if>
+            <if test="query.variantId != null">AND variant.id = #{query.variantId}</if>
+            <if test="query.keyword != null and query.keyword != ''">
+                AND (orders.order_no LIKE CONCAT('%', #{query.keyword}, '%')
+                    OR customer.real_name LIKE CONCAT('%', #{query.keyword}, '%')
+                    OR customer.username LIKE CONCAT('%', #{query.keyword}, '%')
+                    OR customer.phone LIKE CONCAT('%', #{query.keyword}, '%')
+                    OR vehicle.vin LIKE CONCAT('%', #{query.keyword}, '%')
+                    OR license.plate_no LIKE CONCAT('%', #{query.keyword}, '%'))
+            </if>
+        </where>
+        ORDER BY CASE plan.plan_status WHEN 'active' THEN 0 WHEN 'pending_confirmation' THEN 1 ELSE 2 END,
+                 remaining_mileage_km ASC, plan.id DESC
+    </select>
+
+    <select id="selectManageDetail" resultType="com.ruoyi.backend.entity.vo.CarMaintenancePlanVO">
+        SELECT <include refid="planColumns"/>
+        <include refid="planJoins"/>
+        WHERE plan.id = #{id}
+    </select>
+
+    <select id="selectOwnerPlans" resultType="com.ruoyi.backend.entity.vo.AppVehicleMaintenancePlanVO">
+        SELECT plan.id AS plan_id, plan.order_id, plan.vehicle_id,
+               model.name AS model_name, variant.name AS variant_name,
+               COALESCE(vehicle.vin, info.vin) AS vin, license.plate_no,
+               info.mileage_km AS current_mileage_km, info.mileage_update_time, info.mileage_source,
+               plan.cycle_no, plan.target_mileage_km,
+               CASE WHEN info.mileage_km IS NULL OR plan.target_mileage_km IS NULL THEN NULL
+                    ELSE plan.target_mileage_km - info.mileage_km END AS remaining_mileage_km,
+               plan.plan_status,
+               COALESCE(setting.maintenance_enabled, 0) AS reminder_enabled,
+               COALESCE(setting.maintenance_km_before, 500) AS reminder_threshold_km,
+               CASE WHEN plan.last_manual_reminder_time IS NULL THEN plan.last_auto_reminder_time
+                    WHEN plan.last_auto_reminder_time IS NULL THEN plan.last_manual_reminder_time
+                    ELSE GREATEST(plan.last_auto_reminder_time, plan.last_manual_reminder_time) END AS last_reminder_time
+        <include refid="planJoins"/>
+        WHERE plan.user_id = #{userId} AND plan.plan_status IN ('active', 'suspended')
+        ORDER BY remaining_mileage_km ASC, plan.id DESC
+    </select>
+
+    <select id="selectAutoReminderCandidates" resultType="com.ruoyi.backend.entity.vo.CarMaintenancePlanVO">
+        SELECT <include refid="planColumns"/>
+        <include refid="planJoins"/>
+        WHERE plan.plan_status = 'active'
+          AND plan.target_mileage_km IS NOT NULL
+          AND info.mileage_km IS NOT NULL
+          AND COALESCE(setting.maintenance_enabled, 0) = 1
+          AND plan.target_mileage_km - info.mileage_km &lt;= COALESCE(setting.maintenance_km_before, 500)
+          AND (plan.auto_reminded_cycle IS NULL OR plan.auto_reminded_cycle &lt;&gt; plan.cycle_no)
+          <if test="userId != null">AND plan.user_id = #{userId}</if>
+        ORDER BY remaining_mileage_km ASC, plan.id ASC
+        LIMIT #{limit}
+    </select>
+</mapper>

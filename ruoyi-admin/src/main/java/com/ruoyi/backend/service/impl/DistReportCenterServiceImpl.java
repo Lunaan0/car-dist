@@ -27,8 +27,8 @@ import com.ruoyi.backend.enums.PayStatus;
 import com.ruoyi.backend.enums.PaymentType;
 import com.ruoyi.backend.enums.SettlementStatus;
 import com.ruoyi.backend.mapper.DistAccessoryOrderItemMapper;
+import com.ruoyi.backend.mapper.CarOrderInfoMapper;
 import com.ruoyi.backend.service.DistAccessScopeService;
-import com.ruoyi.backend.service.CarOrderInfoService;
 import com.ruoyi.backend.service.ICarOrderService;
 import com.ruoyi.backend.service.DistAccessoryOrderService;
 import com.ruoyi.backend.service.IDistChargingOrderService;
@@ -109,7 +109,7 @@ public class DistReportCenterServiceImpl implements IDistReportCenterService {
 
     private final DistAccessScopeService distAccessScopeService;
     private final ICarOrderService carOrderService;
-    private final CarOrderInfoService carOrderInfoService;
+    private final CarOrderInfoMapper carOrderInfoMapper;
     private final DistAccessoryOrderService distAccessoryOrderService;
     private final DistAccessoryOrderItemMapper distAccessoryOrderItemMapper;
     private final IDistChargingOrderService distChargingOrderService;
@@ -627,7 +627,7 @@ public class DistReportCenterServiceImpl implements IDistReportCenterService {
         if (orderIds.isEmpty()) {
             return Collections.emptyMap();
         }
-        return carOrderInfoService.list(new LambdaQueryWrapper<CarOrderInfo>()
+        return carOrderInfoMapper.selectList(new LambdaQueryWrapper<CarOrderInfo>()
                 .select(CarOrderInfo::getOrderId, CarOrderInfo::getLoanAmountCents,
                     CarOrderInfo::getInsuranceExpireDate, CarOrderInfo::getCurrentStep)
                 .in(CarOrderInfo::getOrderId, orderIds))

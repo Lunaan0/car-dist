@@ -1,5 +1,6 @@
 package com.ruoyi.backend.service;
 
+
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.ruoyi.backend.entity.domain.CarOrder;
@@ -16,6 +17,7 @@ import com.ruoyi.backend.mapper.CarPaymentMapper;
 import com.ruoyi.backend.mapper.CarPaymentRefundMapper;
 import com.ruoyi.backend.mapper.DistOrderMapper;
 import com.ruoyi.common.exception.ServiceException;
+import com.ruoyi.common.utils.StringUtils;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -44,7 +46,10 @@ public class CarPaymentService {
     @Transactional(rollbackFor = Exception.class)
     public CarPaymentVO createOrGetPendingPayment(Long orderId) {
         CarOrder order = requireOrder(orderId);
-        if (order.getDepositAmountCents() != null) {
+        // 新车订单只要已经进入分阶段流程，就不能从这个历史整单支付入口绕过定金确认。
+        // 旧数据中 orderType/stage 为空的订单仍保留兼容能力。
+        if (order.getDepositAmountCents() != null
+            || ("new_car".equals(order.getOrderType()) && StringUtils.hasText(order.getPurchaseStage()))) {
             throw new ServiceException("当前购车订单须通过定金和尾款分阶段支付，不能发起历史整单支付");
         }
         if (order.getOrderPaidTime() != null) {

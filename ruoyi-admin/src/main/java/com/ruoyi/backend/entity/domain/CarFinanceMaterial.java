@@ -18,9 +18,15 @@ public class CarFinanceMaterial extends BaseEntity {
     private Long id;
     private Long financeCaseId;
     private String materialType;
+    /** 仅用于 other 类型，保存车主填写并归一化后的证明名称。 */
+    private String materialName;
     private String fileName;
     private String objectKey;
     private String reviewStatus;
+    /** 当前附件参与完整性和审批判断；历史附件只用于追溯。 */
+    private Boolean isCurrent;
+    /** 指向本版本直接替代的旧附件，数据库唯一约束用于阻止并发重复补传。 */
+    private Long replacesMaterialId;
     private String reviewRemark;
     private String reviewedBy;
     private LocalDateTime reviewedTime;

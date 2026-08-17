@@ -1,5 +1,6 @@
 package com.ruoyi.backend.service;
 
+
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.ruoyi.backend.entity.domain.CarOrder;
 import com.ruoyi.backend.entity.domain.CarOrderInfo;
@@ -11,13 +12,9 @@ import com.ruoyi.backend.entity.vo.AppWorkbenchVO;
 import com.ruoyi.backend.enums.CarOrderStatus;
 import com.ruoyi.backend.enums.SalesLeadStatus;
 import com.ruoyi.backend.mapper.DistSalesLeadMapper;
+import com.ruoyi.backend.mapper.CarOrderInfoMapper;
 import com.ruoyi.backend.mapper.SalesmanBusinessDataMapper;
 import com.ruoyi.backend.mapper.SalesmanAfterSaleMapper;
-import com.ruoyi.backend.service.CarOrderInfoService;
-import com.ruoyi.backend.service.ICarOrderService;
-import com.ruoyi.backend.service.DistReferralRecordService;
-import com.ruoyi.backend.service.IDistUserReminderSettingService;
-import com.ruoyi.backend.service.IDistUserService;
 import com.ruoyi.common.utils.DateUtils;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
@@ -53,7 +50,7 @@ public class AppWorkbenchService {
 
     private final IDistUserService distUserService;
     private final ICarOrderService carOrderService;
-    private final CarOrderInfoService carOrderInfoService;
+    private final CarOrderInfoMapper carOrderInfoMapper;
     private final DistReferralRecordService distReferralRecordService;
     private final IDistUserReminderSettingService distUserReminderSettingService;
     private final DistSalesLeadMapper salesLeadMapper;
@@ -159,7 +156,7 @@ public class AppWorkbenchService {
             return new ReminderContext(monthlyDaysBefore, maintenanceKmBefore, insuranceDaysBefore, 0, 0, 0);
         }
 
-        List<CarOrderInfo> orderInfos = carOrderInfoService.list(new LambdaQueryWrapper<CarOrderInfo>()
+        List<CarOrderInfo> orderInfos = carOrderInfoMapper.selectList(new LambdaQueryWrapper<CarOrderInfo>()
             .in(CarOrderInfo::getOrderId, trackedOrderIds));
 
         LocalDate today = LocalDate.now();

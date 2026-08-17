@@ -76,7 +76,19 @@ public class SysBusinessNoticeBridgeService
     public void publishToDepartments(String sceneCode, String outId, List<String> departmentNames,
                                      String title, String content)
     {
-        publishToDepartments(sceneCode, outId, departmentNames, title, content, deriveMetadata(sceneCode, outId));
+        publishToDepartments(sceneCode, outId, departmentNames, title, content, deriveMetadata(sceneCode, outId), false);
+    }
+
+    /**
+     * 对少数需要系统管理员共同跟进的部门待办显式增加管理员收件人。
+     * 该开关由具体业务场景调用，不能改变普通订单任务的既有收件人范围。
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public void publishToDepartments(String sceneCode, String outId, List<String> departmentNames,
+                                     String title, String content, boolean includeSuperAdmin)
+    {
+        publishToDepartments(sceneCode, outId, departmentNames, title, content,
+            deriveMetadata(sceneCode, outId), includeSuperAdmin);
     }
 
     /** Publishes with producer-supplied business metadata when the aggregate has already been loaded. */
@@ -89,11 +101,11 @@ public class SysBusinessNoticeBridgeService
             derived.aggregateId(), businessNo == null ? derived.businessNo() : businessNo,
             storeId == null ? derived.storeId() : storeId, derived.priority(), derived.requiresAction(),
             derived.redirectPath(), derived.eventVersion());
-        publishToDepartments(sceneCode, outId, departmentNames, title, content, metadata);
+        publishToDepartments(sceneCode, outId, departmentNames, title, content, metadata, false);
     }
 
     private void publishToDepartments(String sceneCode, String outId, List<String> departmentNames,
-                                      String title, String content, EventMetadata metadata)
+                                      String title, String content, EventMetadata metadata, boolean includeSuperAdmin)
     {
         // 迁移脚本可以独立于应用发布执行。表未就绪时只禁用后台镜像，不能阻断 App
         // 已有的短信、微信或站内消息分发；下一次调用会重新检测，迁移后无需重启即可启用。
@@ -151,7 +163,7 @@ public class SysBusinessNoticeBridgeService
         if (recipientService != null) {
             int recipientCount = recipientService.createRecipients(notice.getNoticeId(),
                 resolveRoleKeys(sceneCode, outId, normalizedDepartmentNames),
-                shouldIncludeSuperAdmin(sceneCode),
+                includeSuperAdmin || shouldIncludeSuperAdmin(sceneCode),
                 resolveDueTime(sceneCode),
                 resolveRoleTitles(sceneCode, outId, title, normalizedDepartmentNames),
                 resolveRoleContents(sceneCode, outId, content, normalizedDepartmentNames),

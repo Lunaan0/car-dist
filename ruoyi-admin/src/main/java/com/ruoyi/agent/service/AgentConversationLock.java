@@ -37,6 +37,14 @@ public class AgentConversationLock {
     }
 
     /**
+     * 同一用户每天只允许一条 AI 会话链路。以用户维度加锁可以同时保护“查找今日会话”和“首次创建”两个步骤，
+     * 避免多设备并发首问时各自创建一条当天会话。
+     */
+    public LockHandle acquireUserConversation(Long userId) {
+        return acquire("agent:user-conversation-lock:" + userId, "当前会话正在回复，请等待本次回复结束后再发送消息");
+    }
+
+    /**
      * 尝试获取摘要任务锁。摘要可由下一轮补偿，因此遇到并发任务时直接跳过即可。
      */
     public LockHandle tryAcquireSummary(String conversationId) {

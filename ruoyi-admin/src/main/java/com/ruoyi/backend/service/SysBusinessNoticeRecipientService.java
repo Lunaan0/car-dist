@@ -1,13 +1,24 @@
 package com.ruoyi.backend.service;
 
+import com.baomidou.mybatisplus.core.mapper.BaseMapper;
 import com.ruoyi.backend.entity.dto.SysBusinessNoticeQueryDTO;
 import com.ruoyi.backend.entity.vo.SysBusinessNoticePageVO;
 import com.ruoyi.backend.entity.vo.SysBusinessNoticeAssigneeVO;
+import com.ruoyi.backend.entity.vo.SysBusinessNoticeNavigationTargetVO;
 import com.ruoyi.backend.entity.vo.SysBusinessNoticeVO;
+import com.ruoyi.backend.entity.domain.CarOrder;
+import com.ruoyi.backend.entity.vo.SalesLeadOrderVO;
+import com.ruoyi.backend.mapper.DistAfterSaleCaseMapper;
+import com.ruoyi.backend.mapper.DistFinanceWithdrawalMapper;
+import com.ruoyi.backend.mapper.DistMaintenanceOrderMapper;
+import com.ruoyi.backend.mapper.DistOrderMapper;
+import com.ruoyi.backend.mapper.DistRescueOrderMapper;
+import com.ruoyi.backend.mapper.DistSalesLeadOrderMapper;
 import com.ruoyi.backend.mapper.SysBusinessNoticeRecipientMapper;
 import com.ruoyi.common.exception.ServiceException;
 import com.ruoyi.common.utils.PageUtils;
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -21,6 +32,28 @@ import java.util.Map;
 @RequiredArgsConstructor
 public class SysBusinessNoticeRecipientService {
     private final SysBusinessNoticeRecipientMapper mapper;
+
+    /**
+     * 这些业务查询依赖均用于验证通知关联实体是否仍存在。保留可选注入可使只部署基础通知迁移表的旧环境
+     * 继续展示通知详情，只是不为无法验证的目标生成跳转入口。
+     */
+    @Autowired(required = false)
+    private DistOrderMapper orderMapper;
+
+    @Autowired(required = false)
+    private DistSalesLeadOrderMapper salesLeadOrderMapper;
+
+    @Autowired(required = false)
+    private DistFinanceWithdrawalMapper withdrawalMapper;
+
+    @Autowired(required = false)
+    private DistAfterSaleCaseMapper afterSaleCaseMapper;
+
+    @Autowired(required = false)
+    private DistMaintenanceOrderMapper maintenanceOrderMapper;
+
+    @Autowired(required = false)
+    private DistRescueOrderMapper rescueOrderMapper;
 
     public int createRecipients(Long noticeId, List<String> roleKeys, boolean includeAdmin, LocalDateTime dueTime) {
         return createRecipients(noticeId, roleKeys, includeAdmin, dueTime, null, null, "pending");
@@ -93,7 +126,178 @@ public class SysBusinessNoticeRecipientService {
         if (notice == null) {
             throw new ServiceException("业务通知不存在或当前不可见");
         }
+        // 目标在读取时计算而非写死到事件表。这样历史记录即使保存了已失效的菜单路径，
+        // 新版后台也只会给出当前可验证的业务实体，不会把用户带到 404。
+        notice.setNavigationTarget(resolveNavigationTarget(notice));
         return notice;
+    }
+
+    private SysBusinessNoticeNavigationTargetVO resolveNavigationTarget(SysBusinessNoticeVO notice) {
+        String sceneCode = trim(notice.getSceneCode());
+        if (sceneCode == null) {
+            return null;
+        }
+        if ("exception".equals(sceneCode)) {
+            return target("business_outbox", null, null, null);
+        }
+        if ("lead".equals(sceneCode)) {
+            return resolveLeadOrderTarget(notice);
+        }
+        if ("withdrawal".equals(sceneCode) && exists(withdrawalMapper, notice.getAggregateId())) {
+            return target("finance_withdrawal", notice.getAggregateId(), null, null);
+        }
+        if ("after_sale".equals(sceneCode)) {
+            if ("maintenance_order".equals(notice.getAggregateType())
+                && exists(maintenanceOrderMapper, notice.getAggregateId())) {
+                return target("service_order", notice.getAggregateId(), "maintenance", null);
+            }
+            if ("rescue_order".equals(notice.getAggregateType())
+                && exists(rescueOrderMapper, notice.getAggregateId())) {
+                return target("service_order", notice.getAggregateId(), "rescue", null);
+            }
+            if ("after_sale_case".equals(notice.getAggregateType())
+                && exists(afterSaleCaseMapper, notice.getAggregateId())) {
+                return target("after_sale_case", notice.getAggregateId(), null, null);
+            }
+            return null;
+        }
+        if ("order_department_task".equals(sceneCode)) {
+            return resolveOrderDepartmentTaskTarget(notice);
+        }
+        if ("order".equals(sceneCode) && findOrder(notice.getAggregateId()) != null) {
+            return target("car_order", notice.getAggregateId(), null, null);
+        }
+        return null;
+    }
+
+    /**
+     * 部门待办的收件人没有统一订单页权限，因此不能把所有任务都指向订单详情。
+     * 事件键中的部门和任务类型是服务端生成的稳定业务事实，按它们选择岗位实际办理的页面。
+     */
+    private SysBusinessNoticeNavigationTargetVO resolveOrderDepartmentTaskTarget(SysBusinessNoticeVO notice) {
+        Long orderId = firstPositiveNumber(notice.getEventOutId());
+        if (!validId(orderId)) {
+            return null;
+        }
+        CarOrder order = findOrder(orderId);
+        if (order == null) {
+            return null;
+        }
+        String orderNo = resolveOrderNo(order, notice.getBusinessNo());
+        String eventOutId = trim(notice.getEventOutId());
+        if (eventOutId == null) {
+            return null;
+        }
+        if (eventOutId.contains(":finance:") || eventOutId.contains(":finance_payment:")) {
+            return orderNo == null ? null : target("finance_case", null, null, orderNo);
+        }
+        if (eventOutId.contains(":insurance:")) {
+            return orderNo == null ? null : target("insurance_order", null, null, orderNo);
+        }
+        if (eventOutId.contains(":license:")) {
+            return orderNo == null ? null : target("license_order", null, null, orderNo);
+        }
+        return target("car_order", order.getId(), null, null);
+    }
+
+    /**
+     * 线索逾期事件的第一个数字是跟进计划 ID，最后一个数字才是线索 ID；优先使用
+     * businessNo 中的 LEAD-编号，避免历史事件格式变化时把计划误判为线索。
+     */
+    private SysBusinessNoticeNavigationTargetVO resolveLeadOrderTarget(SysBusinessNoticeVO notice) {
+        if (salesLeadOrderMapper == null) {
+            return null;
+        }
+        Long leadId = parseLeadId(notice.getBusinessNo());
+        if (!validId(leadId)) {
+            leadId = lastPositiveNumber(notice.getEventOutId());
+        }
+        if (!validId(leadId)) {
+            return null;
+        }
+        List<SalesLeadOrderVO> orders = salesLeadOrderMapper.selectOrders(leadId);
+        if (orders == null || orders.isEmpty() || !validId(orders.get(0).getOrderId())) {
+            return null;
+        }
+        CarOrder order = findOrder(orders.get(0).getOrderId());
+        return order == null ? null : target("car_order", order.getId(), null, null);
+    }
+
+    private SysBusinessNoticeNavigationTargetVO target(String type, Long id, String subtype, String businessNo) {
+        SysBusinessNoticeNavigationTargetVO target = new SysBusinessNoticeNavigationTargetVO();
+        target.setType(type);
+        target.setId(id);
+        target.setSubtype(subtype);
+        target.setBusinessNo(businessNo);
+        return target;
+    }
+
+    private String resolveOrderNo(CarOrder order, String fallback) {
+        String orderNo = order == null ? null : trim(order.getOrderNo());
+        if (orderNo != null) {
+            return orderNo;
+        }
+        String normalizedFallback = trim(fallback);
+        if (normalizedFallback != null && !normalizedFallback.matches("\\d+")) {
+            return normalizedFallback;
+        }
+        return null;
+    }
+
+    /**
+     * 通知中心只负责判断实体是否仍存在，不在这里绕过业务页面的数据范围校验。
+     * 目标页面在加载详情或列表时仍按当前账号的权限和数据范围执行最终校验。
+     */
+    private boolean exists(BaseMapper<?> mapper, Long id) {
+        return validId(id) && mapper != null && mapper.selectById(id) != null;
+    }
+
+    private CarOrder findOrder(Long orderId) {
+        return validId(orderId) && orderMapper != null ? orderMapper.selectById(orderId) : null;
+    }
+
+    private Long parseLeadId(String businessNo) {
+        String normalized = trim(businessNo);
+        if (normalized == null || !normalized.startsWith("LEAD-")) {
+            return null;
+        }
+        try {
+            return Long.valueOf(normalized.substring("LEAD-".length()));
+        } catch (NumberFormatException ignored) {
+            return null;
+        }
+    }
+
+    private Long firstPositiveNumber(String value) {
+        return numberAt(value, true);
+    }
+
+    private Long lastPositiveNumber(String value) {
+        return numberAt(value, false);
+    }
+
+    private Long numberAt(String value, boolean first) {
+        String normalized = trim(value);
+        if (normalized == null) {
+            return null;
+        }
+        java.util.regex.Matcher matcher = java.util.regex.Pattern.compile("(?:^|:)(\\d+)(?:$|:)").matcher(normalized);
+        Long result = null;
+        while (matcher.find()) {
+            try {
+                result = Long.valueOf(matcher.group(1));
+                if (first) {
+                    return result;
+                }
+            } catch (NumberFormatException ignored) {
+                // 超出 Long 范围的异常事件键不能用于导航，保持无目标比猜测地址更安全。
+            }
+        }
+        return result;
+    }
+
+    private boolean validId(Long value) {
+        return value != null && value > 0;
     }
 
     @Transactional(rollbackFor = Exception.class)
