@@ -7,6 +7,7 @@ import com.ruoyi.backend.entity.domain.CarMaintenancePlan;
 import com.ruoyi.backend.entity.dto.CarMaintenancePlanQueryDTO;
 import com.ruoyi.backend.entity.vo.AppVehicleMaintenancePlanVO;
 import com.ruoyi.backend.entity.vo.CarMaintenancePlanVO;
+import com.ruoyi.backend.entity.vo.CarMaintenanceReminderRecordVO;
 import org.apache.ibatis.annotations.Param;
 import org.apache.ibatis.annotations.Select;
 
@@ -19,6 +20,8 @@ public interface CarMaintenancePlanMapper extends BaseMapper<CarMaintenancePlan>
     CarMaintenancePlanVO selectManageDetail(@Param("id") Long id);
 
     List<AppVehicleMaintenancePlanVO> selectOwnerPlans(@Param("userId") Long userId);
+
+    IPage<CarMaintenanceReminderRecordVO> selectReminderRecordPage(Page<CarMaintenanceReminderRecordVO> page);
 
     List<CarMaintenancePlanVO> selectAutoReminderCandidates(@Param("userId") Long userId,
                                                              @Param("limit") Integer limit);

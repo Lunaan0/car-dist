@@ -56,7 +56,7 @@
             size="mini"
             :type="statusType(scope.row.orderType, scope.row.orderStatus)"
             >{{
-              statusText(scope.row.orderType, scope.row.orderStatus)
+              statusText(scope.row.orderType, scope.row.orderStatus, scope.row.technicianId)
             }}</el-tag
           ></template
         ></el-table-column
@@ -181,7 +181,7 @@
             detail.userId || "-"
           }}</el-descriptions-item
           ><el-descriptions-item label="订单状态">{{
-            statusText(detail.orderType, detail.orderStatus)
+            statusText(detail.orderType, detail.orderStatus, detail.technicianId)
           }}</el-descriptions-item>
           <el-descriptions-item label="支付状态">{{
             payText(detail)
@@ -340,6 +340,43 @@
             ><el-descriptions-item :span="2" label="所需技能">{{
               skillText(detail.requiredSkillCodes)
             }}</el-descriptions-item></el-descriptions
+          ><el-divider content-position="left">维保服务明细</el-divider
+          ><el-table :data="detail.maintenanceItems || []" border size="mini" empty-text="暂无服务明细"
+            ><el-table-column prop="serviceName" label="服务项目" min-width="150" show-overflow-tooltip
+            /><el-table-column prop="serviceDesc" label="服务说明" min-width="190" show-overflow-tooltip
+            /><el-table-column label="价格" width="100"
+              ><template slot-scope="scope">¥{{ money(scope.row.price) }}</template></el-table-column
+            ><el-table-column prop="estimatedDuration" label="工时(分钟)" width="110"
+          /></el-table
+          ><el-divider content-position="left">预约改期</el-divider
+          ><el-alert
+            v-if="detail.pendingAppointmentChange"
+            :title="'待确认：' + roleText(detail.pendingAppointmentChange.proposerRole) + '发起'"
+            type="warning"
+            :closable="false"
+            show-icon
+            class="detail-alert"
+          >
+            <div>
+              {{ detail.pendingAppointmentChange.originalAppointmentDate }}
+              {{ detail.pendingAppointmentChange.originalAppointmentTime }} →
+              {{ detail.pendingAppointmentChange.proposedAppointmentDate }}
+              {{ detail.pendingAppointmentChange.proposedAppointmentTime }}，原因：{{
+                detail.pendingAppointmentChange.reason || "-"
+              }}
+            </div>
+          </el-alert
+          ><el-table :data="detail.appointmentChanges || []" border size="mini" empty-text="暂无改期记录"
+            ><el-table-column label="发起方" width="90"
+              ><template slot-scope="scope">{{ roleText(scope.row.proposerRole) }}</template></el-table-column
+            ><el-table-column label="原预约" min-width="145"
+              ><template slot-scope="scope">{{ scope.row.originalAppointmentDate }} {{ scope.row.originalAppointmentTime }}</template></el-table-column
+            ><el-table-column label="拟改预约" min-width="145"
+              ><template slot-scope="scope">{{ scope.row.proposedAppointmentDate }} {{ scope.row.proposedAppointmentTime }}</template></el-table-column
+            ><el-table-column prop="reason" label="原因" min-width="150" show-overflow-tooltip
+            /><el-table-column label="状态" width="90"
+              ><template slot-scope="scope">{{ changeStatusText(scope.row.status) }}</template></el-table-column
+          /></el-table
           ></template
         >
         <template v-else-if="detail.orderType === 'rescue'"
@@ -356,6 +393,12 @@
             }}</el-descriptions-item
             ><el-descriptions-item label="服务技师ID">{{
               detail.technicianId || "-"
+            }}</el-descriptions-item
+            ><el-descriptions-item label="服务技师姓名">{{
+              detail.technicianName || "-"
+            }}</el-descriptions-item
+            ><el-descriptions-item label="服务技师电话">{{
+              detail.technicianPhone || "-"
             }}</el-descriptions-item
             ><el-descriptions-item label="预计到达">{{
               detail.estimatedArrivalMin == null
@@ -453,9 +496,36 @@ export default {
     };
   },
   created() {
+    const routeType = this.$route.query.orderType;
+    const routeOrderId = Number(this.$route.query.orderId);
+    if (TYPES.some((item) => item[0] === routeType)) {
+      this.queryParams.orderType = routeType;
+    }
     this.getList();
+    if (Number.isSafeInteger(routeOrderId) && routeOrderId > 0) {
+      this.openRouteOrder(this.queryParams.orderType, routeOrderId);
+    }
   },
   methods: {
+    roleText(role) {
+      return role === "TECHNICIAN" ? "技师" : "车主";
+    },
+    changeStatusText(status) {
+      return ({
+        PENDING: "待确认",
+        APPLIED: "已直接修改",
+        APPROVED: "已同意",
+        REJECTED: "已拒绝",
+        WITHDRAWN: "已撤回",
+        EXPIRED: "已失效",
+      })[status] || status || "-";
+    },
+    openRouteOrder(orderType, orderId) {
+      getServiceOrder(orderType, orderId).then((res) => {
+        this.detail = res.data || {};
+        this.detailOpen = true;
+      });
+    },
     getList() {
       this.loading = true;
       listServiceOrders(this.queryParams)
@@ -495,7 +565,8 @@ export default {
     canDispatch(row) {
       return (
         ["maintenance", "rescue"].includes(row.orderType) &&
-        String(row.orderStatus) === "0"
+        String(row.orderStatus) === "0" &&
+        row.technicianId == null
       );
     },
     canAdvanceServiceStatus(row) {
@@ -516,6 +587,10 @@ export default {
       listDispatchCandidates(row.orderType, row.id).then((res) => {
         this.dispatchCandidates = res.data || [];
         this.dispatchOpen = true;
+      }).catch(() => {
+        // 自动派单可能在列表加载后抢先完成，候选查询失败时立即刷新旧快照。
+        this.dispatchOpen = false;
+        this.getList();
       });
     },
     submitDispatch() {
@@ -528,6 +603,11 @@ export default {
       )
         .then(() => {
           this.$modal.msgSuccess("派单成功");
+          this.dispatchOpen = false;
+          this.getList();
+        })
+        .catch(() => {
+          // 正式提交仍可能与自动派单并发；失败后关闭失效弹窗并展示数据库最新结果。
           this.dispatchOpen = false;
           this.getList();
         })
@@ -611,7 +691,10 @@ export default {
         ? "支付宝"
         : "-";
     },
-    statusText(type, v) {
+    statusText(type, v, technicianId) {
+      if (["maintenance", "rescue"].includes(type) && String(v) === "0") {
+        return technicianId == null ? "待接单" : "待技师确认";
+      }
       const map = {
         accessory: { 0: "待付款", 1: "已付款", 2: "已发货", 3: "已完成", 4: "已取消" },
         charging: {
@@ -632,7 +715,7 @@ export default {
           4: "已取消",
         },
         rescue: {
-          0: "已确认",
+          0: "待接单",
           1: "赶来中",
           2: "救援中",
           3: "已完成",

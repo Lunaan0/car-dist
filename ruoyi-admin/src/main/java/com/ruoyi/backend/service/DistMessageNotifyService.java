@@ -78,8 +78,14 @@ public class DistMessageNotifyService {
         DistMessageNotifyDispatchVO result = new DistMessageNotifyDispatchVO();
         result.setSceneCode(sceneConfig.getSceneCode());
         result.setSceneName(sceneConfig.getSceneName());
-        Long claimedLogId = claimDispatchLog(dto, sceneConfig, receiver);
-        if (requiresIdempotentClaim(dto) && claimedLogId == null) {
+        DistMessageNotifyLog claimedLog = claimDispatchLog(dto, sceneConfig, receiver);
+        if (requiresIdempotentClaim(dto) && claimedLog == null) {
+            DistMessageNotifyLog existingLog = findDispatchLog(dto, sceneConfig, receiver);
+            if (existingLog != null && "processing".equals(existingLog.getDispatchStatus())) {
+                // Outbox 与消息发送租约均为五分钟。租约尚未到期表示另一个消费者仍持有发送权，
+                // 此时必须保持 Outbox 待处理，不能把“处理中”误当成“已经发送”。
+                throw new ServiceException("相同业务通知仍在处理中，请稍后重试");
+            }
             result.setAppPushAttempted(false);
             result.setAppPushSuccess(false);
             result.setAppPushMessage("相同业务通知正在发送或已发送");
@@ -92,10 +98,16 @@ public class DistMessageNotifyService {
             return result;
         }
         // 三个通道彼此独立，任一通道失败都不阻断其他通道尝试。
-        applyAppPushResult(result, config, sceneConfig, dto.getAppPushTemplateParams());
-        applySmsResult(result, config, sceneConfig, dto, receiver);
-        applyWechatResult(result, config, sceneConfig, dto, receiver);
-        persistDispatchLog(dto, result, receiver, claimedLogId);
+        if (!restoreInAppResult(result, claimedLog)) {
+            applyAppPushResult(result, config, sceneConfig, dto.getAppPushTemplateParams());
+        }
+        if (!restoreSuccessfulSmsResult(result, claimedLog)) {
+            applySmsResult(result, config, sceneConfig, dto, receiver);
+        }
+        if (!restoreSuccessfulWechatResult(result, claimedLog)) {
+            applyWechatResult(result, config, sceneConfig, dto, receiver);
+        }
+        persistDispatchLog(dto, result, receiver, claimedLog == null ? null : claimedLog.getId());
         if (publishBackend) {
             publishBackendNotice(config, sceneConfig, dto);
         }
@@ -321,8 +333,8 @@ public class DistMessageNotifyService {
             dto.setReceiverUserId(receiverUserId);
             dto.setOutId(outId);
 
-            Long claimedLogId = claimDispatchLog(dto, sceneConfig, receiver);
-            if (claimedLogId == null) {
+            DistMessageNotifyLog claimedLog = claimDispatchLog(dto, sceneConfig, receiver);
+            if (claimedLog == null) {
                 return;
             }
             DistMessageNotifyDispatchVO result = new DistMessageNotifyDispatchVO();
@@ -341,13 +353,83 @@ public class DistMessageNotifyService {
             result.setWechatAttempted(false);
             result.setWechatSuccess(false);
             result.setWechatMessage("本次仅生成站内个人通知");
-            persistDispatchLog(dto, result, receiver, claimedLogId);
+            persistDispatchLog(dto, result, receiver, claimedLog.getId());
         } catch (Exception exception) {
             if (propagateFailure) {
-                throw new ServiceException("涓汉绔欏唴閫氱煡鍐欏叆澶辫触: " + exception.getMessage());
+                throw new ServiceException("个人站内通知写入失败: " + exception.getMessage());
             }
             log.error("个人站内通知写入失败，sceneCode={}, receiverUserId={}, outId={}",
                 sceneCode, receiverUserId, outId, exception);
+        }
+    }
+
+    /**
+     * 维保改期专用 Outbox 分发入口。站内消息是双方协商凭证，不受普通 App 推送开关影响；
+     * 短信仍完整遵守通知总开关、短信总开关、场景短信开关和供应商配置。短信异常会被
+     * {@link #applySmsResult} 转成投递日志，不会让已经提交的改期业务回滚。
+     */
+    public void dispatchMandatoryInAppAndOptionalSmsFromOutbox(
+        String sceneCode, Long receiverUserId, String outId, String businessTargetType,
+        Long businessOrderId, Long appointmentChangeId, String receiverRole,
+        Map<String, String> templateParams
+    ) {
+        DistMessageNotifyConfigDTO config = distMessageNotifyConfigService.getRuntimeConfig();
+        DistMessageNotifySceneDTO sceneConfig = resolveSceneConfig(config, sceneCode);
+        validateMaintenanceAppointmentChangeTemplates(sceneCode, sceneConfig);
+        DistUser receiver = distUserService.getById(receiverUserId);
+        if (receiver == null) {
+            throw new ServiceException("维保改期通知接收用户不存在");
+        }
+        DistMessageNotifyDispatchDTO dto = new DistMessageNotifyDispatchDTO();
+        dto.setSceneCode(sceneCode);
+        dto.setReceiverUserId(receiverUserId);
+        dto.setOutId(outId);
+        dto.setBusinessTargetType(businessTargetType);
+        dto.setBusinessOrderId(businessOrderId);
+        dto.setAppointmentChangeId(appointmentChangeId);
+        dto.setReceiverRole(receiverRole);
+        dto.setAppPushTemplateParams(templateParams);
+        dto.setSmsTemplateParams(templateParams);
+
+        DistMessageNotifyLog claimedLog = claimDispatchLog(dto, sceneConfig, receiver);
+        if (claimedLog == null) {
+            return;
+        }
+        DistMessageNotifyDispatchVO result = new DistMessageNotifyDispatchVO();
+        result.setSceneCode(sceneConfig.getSceneCode());
+        result.setSceneName(sceneConfig.getSceneName());
+        if (!restoreInAppResult(result, claimedLog)) {
+            result.setAppPushAttempted(true);
+            result.setAppPushSuccess(true);
+            result.setAppPushTitle(renderTemplate(sceneConfig.getAppPushTitleTemplate(), templateParams));
+            result.setAppPushContent(renderTemplate(sceneConfig.getAppPushContentTemplate(), templateParams));
+            result.setAppPushMessage("站内个人通知已生成");
+        }
+        if (!restoreSuccessfulSmsResult(result, claimedLog)) {
+            // dto 未设置手机号，发送逻辑只会读取服务端用户档案中的已绑定手机号。
+            applySmsResult(result, config, sceneConfig, dto, receiver);
+        }
+        result.setWechatAttempted(false);
+        result.setWechatSuccess(false);
+        result.setWechatMessage("维保改期场景不发送微信订阅消息");
+        persistDispatchLog(dto, result, receiver, claimedLog.getId());
+    }
+
+    /**
+     * 改期通知必须写入个人站内收件箱，不能像普通可选通知一样静默跳过。模板若在迁移时被错误
+     * 字符集转换，应让 Outbox 保持可重试状态，等待配置修复后再投递，避免继续沉淀乱码消息。
+     */
+    private void validateMaintenanceAppointmentChangeTemplates(String sceneCode,
+                                                                 DistMessageNotifySceneDTO sceneConfig) {
+        if (!MaintenanceAppointmentChangeService.SCENE_CODE.equals(sceneCode)) {
+            return;
+        }
+        String title = sceneConfig.getAppPushTitleTemplate();
+        String content = sceneConfig.getAppPushContentTemplate();
+        if (StringUtils.isEmpty(title) || !title.contains("维保")
+            || StringUtils.isEmpty(content) || !content.contains("维保")) {
+            log.error("维保改期通知模板编码异常，sceneCode={}", sceneCode);
+            throw new ServiceException("维保改期通知模板编码异常，请检查通知配置");
         }
     }
 
@@ -524,7 +606,8 @@ public class DistMessageNotifyService {
     /**
      * 先原子占用发送权，再执行外部渠道调用。处理中的记录会在超时后允许重试，失败记录可由 Outbox 再次占用。
      */
-    private Long claimDispatchLog(DistMessageNotifyDispatchDTO dto, DistMessageNotifySceneDTO sceneConfig, DistUser receiver) {
+    private DistMessageNotifyLog claimDispatchLog(DistMessageNotifyDispatchDTO dto, DistMessageNotifySceneDTO sceneConfig,
+                                                  DistUser receiver) {
         if (!requiresIdempotentClaim(dto)) {
             return null;
         }
@@ -543,7 +626,65 @@ public class DistMessageNotifyService {
         if (claimed == null || claimed.getId() == null) {
             throw new ServiceException("通知发送权占用后未找到留痕记录");
         }
-        return claimed.getId();
+        return claimed;
+    }
+
+    private DistMessageNotifyLog findDispatchLog(DistMessageNotifyDispatchDTO dto,
+                                                  DistMessageNotifySceneDTO sceneConfig,
+                                                  DistUser receiver) {
+        Long receiverUserId = receiver == null ? dto.getReceiverUserId() : receiver.getId();
+        return distMessageNotifyLogMapper.selectOne(Wrappers.<DistMessageNotifyLog>lambdaQuery()
+            .eq(DistMessageNotifyLog::getSceneCode, sceneConfig.getSceneCode())
+            .eq(DistMessageNotifyLog::getReceiverUserId, receiverUserId)
+            .eq(DistMessageNotifyLog::getOutId, dto.getOutId())
+            .last("LIMIT 1"), false);
+    }
+
+    /**
+     * 外部渠道重试不能重新生成、清空或改写已经进入个人收件箱的消息。
+     * 首次占位行没有 APP 结果；旧行只要已有结果，就复用首次分发决定的完整快照。
+     */
+    private boolean restoreInAppResult(DistMessageNotifyDispatchVO result, DistMessageNotifyLog claimedLog) {
+        if (claimedLog == null || claimedLog.getAppPushMessage() == null) {
+            return false;
+        }
+        result.setAppPushAttempted(claimedLog.getAppPushAttempted());
+        result.setAppPushSuccess(claimedLog.getAppPushSuccess());
+        result.setAppPushTitle(claimedLog.getAppPushTitle());
+        result.setAppPushContent(claimedLog.getAppPushContent());
+        result.setAppPushMessage(claimedLog.getAppPushMessage());
+        return true;
+    }
+
+    /**
+     * Outbox 对部分成功记录重试时，已经成功的短信不能再次调用供应商。
+     * 这里把旧日志中的原始结果带入本次结果，最终仍会形成一条完整的最新渠道状态。
+     */
+    private boolean restoreSuccessfulSmsResult(DistMessageNotifyDispatchVO result, DistMessageNotifyLog claimedLog) {
+        if (claimedLog == null || !Boolean.TRUE.equals(claimedLog.getSmsAttempted())
+            || !Boolean.TRUE.equals(claimedLog.getSmsSuccess())) {
+            return false;
+        }
+        result.setSmsAttempted(true);
+        result.setSmsSuccess(true);
+        result.setSmsMessage(claimedLog.getSmsMessage());
+        result.setSmsTemplateCode(claimedLog.getSmsTemplateCode());
+        result.setSmsCode(claimedLog.getSmsCode());
+        result.setSmsBizId(claimedLog.getSmsBizId());
+        return true;
+    }
+
+    /** 微信订阅消息成功后可能已经消耗一次性授权，重试其他渠道时必须复用成功结果而不是再次发送。 */
+    private boolean restoreSuccessfulWechatResult(DistMessageNotifyDispatchVO result, DistMessageNotifyLog claimedLog) {
+        if (claimedLog == null || !Boolean.TRUE.equals(claimedLog.getWechatAttempted())
+            || !Boolean.TRUE.equals(claimedLog.getWechatSuccess())) {
+            return false;
+        }
+        result.setWechatAttempted(true);
+        result.setWechatSuccess(true);
+        result.setWechatMessage(claimedLog.getWechatMessage());
+        result.setWechatTemplateId(claimedLog.getWechatTemplateId());
+        return true;
     }
 
     private boolean requiresIdempotentClaim(DistMessageNotifyDispatchDTO dto) {
@@ -563,6 +704,10 @@ public class DistMessageNotifyService {
         logEntity.setReceiverPhone(resolvePhoneNumber(dto, receiver));
         logEntity.setReceiverOpenid(resolveOpenid(dto, receiver));
         logEntity.setOutId(dto.getOutId());
+        logEntity.setBusinessTargetType(dto.getBusinessTargetType());
+        logEntity.setBusinessOrderId(dto.getBusinessOrderId());
+        logEntity.setAppointmentChangeId(dto.getAppointmentChangeId());
+        logEntity.setReceiverRole(dto.getReceiverRole());
         logEntity.setAppPushAttempted(result.getAppPushAttempted());
         logEntity.setAppPushSuccess(result.getAppPushSuccess());
         logEntity.setAppPushTitle(result.getAppPushTitle());

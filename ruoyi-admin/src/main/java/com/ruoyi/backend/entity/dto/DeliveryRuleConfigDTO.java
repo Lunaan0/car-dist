@@ -9,6 +9,7 @@ import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
 import lombok.Data;
 
+import java.time.LocalDateTime;
 import java.util.List;
 
 @Data
@@ -70,6 +71,39 @@ public class DeliveryRuleConfigDTO {
     @Min(value = 0, message = "省级每台新车固定奖不能小于0")
     @Max(value = 1000000000L, message = "省级每台新车固定奖单笔不能超过1000万元")
     private Long provinceCarRewardCents;
+
+    /** 新车固定金额分佣总开关；旧客户端缺省时按开启处理。 */
+    private Boolean fixedNewCarCommissionEnabled;
+
+    /** 固定金额规则首次启用时间，由服务端维护，客户端传值不作为业务依据。 */
+    private LocalDateTime fixedNewCarCommissionEnabledFrom;
+
+    @Min(value = 0, message = "业务员直推奖励不能小于0")
+    private Long salesmanDirectRewardCents;
+
+    @Min(value = 0, message = "门店自营奖励不能小于0")
+    private Long storeDirectRewardCents;
+
+    @Min(value = 0, message = "门店协作奖励不能小于0")
+    private Long storeAssistRewardCents;
+
+    @Min(value = 0, message = "省代单车分红不能小于0")
+    private Long provinceCarDividendCents;
+
+    @Min(value = 0, message = "市代单车分红不能小于0")
+    private Long cityCarDividendCents;
+
+    @Min(value = 0, message = "区县代单车分红不能小于0")
+    private Long districtCarDividendCents;
+
+    @Min(value = 1, message = "营销主管晋升订单数不能小于1")
+    private Integer managerTargetOrderCount;
+
+    @Min(value = 1, message = "门店里程碑订单数不能小于1")
+    private Integer storeMilestoneOrderCount;
+
+    @Min(value = 0, message = "门店里程碑奖励不能小于0")
+    private Long storeMilestoneRewardCents;
 
     @Valid
     @NotEmpty(message = "业务分佣规则不能为空")

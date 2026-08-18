@@ -25,6 +25,12 @@ public class DistMessageNotifyDispatchDTO {
 
     private String outId;
 
+    /** 原始业务跳转目标，由服务端通知编排写入，客户端不得指定。 */
+    private String businessTargetType;
+    private Long businessOrderId;
+    private Long appointmentChangeId;
+    private String receiverRole;
+
     /**
      * App 站内通知使用的模板变量。短信、微信各自存在渠道模板，不能复用其参数
      * 作为站内文案的唯一来源，否则站内通知会保留 {orderNo} 这类未渲染占位符。

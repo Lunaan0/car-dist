@@ -66,7 +66,7 @@
           <span>{{ formatPaymentType(scope.row.paymentType) }}</span>
         </template>
       </el-table-column>
-      <el-table-column label="交付服务费" align="center" width="120">
+      <el-table-column label="员工交付费（元）" align="center" width="130">
         <template slot-scope="scope">
           <span>{{ fenToYuan(scope.row.serviceFee) }}</span>
         </template>
@@ -87,12 +87,13 @@
           <span>{{ parseTime(scope.row.createTime) }}</span>
         </template>
       </el-table-column>
-      <el-table-column label="操作" align="center" width="190" class-name="small-padding fixed-width">
+      <el-table-column label="操作" align="center" width="260" class-name="small-padding fixed-width">
         <template slot-scope="scope">
           <el-button size="mini" type="text" icon="el-icon-view" @click="handleView(scope.row)" v-hasPermi="['order:query']">详情</el-button>
           <el-button v-if="!scope.row.handlerSysUserId" size="mini" type="text" icon="el-icon-s-claim" @click="handleClaim(scope.row)" v-hasPermi="['order:edit']">领取</el-button>
-          <el-button size="mini" type="text" icon="el-icon-edit" @click="handleEditServiceFee(scope.row)" v-hasPermi="['order:edit']">交付费</el-button>
+          <el-button size="mini" type="text" icon="el-icon-coin" @click="handleFeeConfirmation(scope.row)" v-hasPermi="['order:edit']">费用确认</el-button>
           <el-button size="mini" type="text" icon="el-icon-document" @click="handleLicense(scope.row)" v-hasPermi="['dist:car-order-license:add']">牌证</el-button>
+          <el-button v-if="scope.row.orderType === 'new_car'" size="mini" type="text" icon="el-icon-present" @click="handleGifts(scope.row)" v-hasPermi="['dist:car-gift:list']">配套礼品</el-button>
         </template>
       </el-table-column>
     </el-table>
@@ -117,7 +118,7 @@
         <el-descriptions-item label="订单编号">{{ detail.orderNo || '-' }}</el-descriptions-item>
         <el-descriptions-item label="订单状态">{{ formatOrderStatus(detail.orderStatus) }}</el-descriptions-item>
         <el-descriptions-item label="购车阶段">{{ isNewPurchaseFlow(detail) ? formatPurchaseStage(detail.purchaseStage) : '-' }}</el-descriptions-item>
-        <el-descriptions-item label="定金金额">{{ fenToYuan(detail.depositAmountCents) }}</el-descriptions-item>
+        <el-descriptions-item label="定金金额">{{ displayDepositAmount(detail.depositAmountCents) }}</el-descriptions-item>
         <el-descriptions-item label="客户姓名">{{ detail.customerName || '-' }}</el-descriptions-item>
         <el-descriptions-item label="客户手机号">{{ detail.customerPhone || '-' }}</el-descriptions-item>
         <el-descriptions-item label="付款方式">{{ formatPaymentType(detail.paymentType) }}</el-descriptions-item>
@@ -129,7 +130,7 @@
         <el-descriptions-item v-if="isNewPurchaseFlow(detail)" label="合同生效时间">{{ parseTime(detail.contractSignedTime) || '-' }}</el-descriptions-item>
         <el-descriptions-item v-if="isNewPurchaseFlow(detail)" label="尾款支付时间">{{ parseTime(detail.finalPaymentPaidTime) || '-' }}</el-descriptions-item>
         <el-descriptions-item v-if="isNewPurchaseFlow(detail)" label="实车 VIN">{{ detail.vin || '-' }}</el-descriptions-item>
-        <el-descriptions-item label="交付服务费">{{ fenToYuan(detail.serviceFee) }}</el-descriptions-item>
+        <el-descriptions-item label="员工交付费（元）">{{ fenToYuan(detail.serviceFee) }}</el-descriptions-item>
         <el-descriptions-item label="服务费状态">{{ formatServiceFeeStatus(detail.serviceFeeStatus) }}</el-descriptions-item>
         <el-descriptions-item label="订单总额">{{ fenToYuan(detail.totalAmount) }}</el-descriptions-item>
         <el-descriptions-item label="首付金额">{{ fenToYuan(detail.downPaymentCents) }}</el-descriptions-item>
@@ -140,6 +141,14 @@
         <el-descriptions-item label="质保起止">{{ detail.warrantyStartDate || '-' }} 至 {{ detail.warrantyEndDate || '-' }}</el-descriptions-item>
         <el-descriptions-item label="质保范围" :span="2">{{ detail.warrantyScope || '-' }}</el-descriptions-item>
       </el-descriptions>
+      <div class="detail-section-title">配套礼品</div>
+      <el-table :data="detail.gifts || []" size="mini" border empty-text="暂未配置配套礼品">
+        <el-table-column label="礼品名称" prop="giftName" min-width="160" />
+        <el-table-column label="规格" prop="specification" min-width="160"><template slot-scope="scope">{{ scope.row.specification || '-' }}</template></el-table-column>
+        <el-table-column label="数量" width="100" align="center"><template slot-scope="scope">{{ scope.row.quantity }} {{ scope.row.unit }}</template></el-table-column>
+        <el-table-column label="发放状态" width="100" align="center"><template slot-scope="scope"><el-tag size="small" :type="scope.row.issueStatus === 'issued' ? 'success' : 'warning'">{{ scope.row.issueStatus === 'issued' ? '已发放' : '待发放' }}</el-tag></template></el-table-column>
+        <el-table-column label="发放时间" width="160"><template slot-scope="scope">{{ parseTime(scope.row.issuedTime) || '-' }}</template></el-table-column>
+      </el-table>
       <template v-if="isNewPurchaseFlow(detail)">
         <div class="detail-section-title">落地费用</div>
         <el-table :data="feeRows" size="mini" border>
@@ -179,7 +188,8 @@
         </el-table>
       </template>
       <div slot="footer" class="dialog-footer">
-        <el-button v-if="isNewPurchaseFlow(detail) && !detail.finalPaymentPaidTime" icon="el-icon-coin" @click="handleActualFees(detail)" v-hasPermi="['order:edit']" v-hasRole="['admin']">登记实际费用</el-button>
+        <el-button v-if="canUpdateDeposit" type="primary" icon="el-icon-coin" @click="handleDepositAmount(detail)" v-hasPermi="['order:edit']">{{ detail.depositAmountCents == null ? '设置定金' : '调整定金' }}</el-button>
+        <el-button v-if="isNewPurchaseFlow(detail)" icon="el-icon-coin" @click="handleFeeConfirmation(detail)" v-hasPermi="['order:edit']">费用确认</el-button>
         <el-button v-if="canAllocateVehicle" type="primary" icon="el-icon-truck" @click="handleAllocateVehicle(detail)" v-hasPermi="['order:edit']">分配实车</el-button>
         <el-button v-if="!isNewPurchaseFlow(detail) && !payment.id && !detail.orderPaidTime" type="primary" @click="handleCreatePayment(detail)">发起模拟支付</el-button>
         <el-button v-if="!isNewPurchaseFlow(detail) && payment.status === 'PENDING' && payment.paymentEnvironment === 'mock'" type="primary" @click="handleMockPayment(detail)">模拟支付成功</el-button>
@@ -190,61 +200,70 @@
       </div>
     </el-dialog>
 
-    <el-dialog title="维护交付服务费" :visible.sync="editOpen" width="420px" append-to-body>
+    <el-dialog :title="depositForm.originalAmountCents == null ? '设置订单定金' : '调整订单定金'" :visible.sync="depositOpen" width="430px" append-to-body>
+      <el-form ref="depositForm" :model="depositForm" :rules="depositRules" label-width="110px">
+        <el-form-item label="订单编号">
+          <el-input :value="depositForm.orderNo || '-'" disabled />
+        </el-form-item>
+        <el-form-item label="定金（元）" prop="depositAmountYuan">
+          <el-input-number v-model="depositForm.depositAmountYuan" :min="0.01" :max="depositMaxYuan" :step="0.01" :precision="2" controls-position="right" style="width: 100%" />
+          <div class="form-tip">定金不能超过订单当前应自付总额 {{ fenToYuan(detail.upfrontPaymentCents || detail.downPaymentCents) }} 元。</div>
+        </el-form-item>
+      </el-form>
+      <div slot="footer" class="dialog-footer">
+        <el-button type="primary" @click="submitDepositAmount">确 定</el-button>
+        <el-button @click="depositOpen = false">取 消</el-button>
+      </div>
+    </el-dialog>
+
+    <el-dialog title="订单费用确认" :visible.sync="feeConfirmOpen" width="560px" append-to-body>
       <el-alert
-        v-if="!editForm.finalPaymentPaidTime"
-        title="尾款尚未到账：可以维护服务费金额，但不能标记为已结算"
+        :title="feeStatusHint"
         type="warning"
         :closable="false"
         class="mb12"
       />
-      <el-alert
-        v-else
-        :title="`尾款已于 ${parseTime(editForm.finalPaymentPaidTime)} 到账，可以确认服务费结算状态`"
-        type="success"
-        :closable="false"
-        class="mb12"
-      />
-      <el-form ref="editForm" :model="editForm" :rules="rules" label-width="110px">
+      <el-form ref="feeConfirmForm" :model="feeConfirmForm" label-width="130px">
         <el-form-item label="订单编号">
-          <el-input :value="editForm.orderNo || '-'" disabled />
+          <el-input :value="feeConfirmForm.orderNo || '-'" disabled />
         </el-form-item>
-        <el-form-item label="交付服务费(分)" prop="serviceFee">
-          <el-input-number v-model="editForm.serviceFee" :min="0" :precision="0" controls-position="right" style="width: 100%" />
+        <div class="fee-form-section">用户应付费用</div>
+        <el-form-item label="客户服务费（元）">
+          <el-input-number v-model="feeConfirmForm.customerServiceFeeYuan" :disabled="Boolean(feeConfirmForm.finalPaymentPaidTime)" :min="0" :max="10000000" :step="0.01" :precision="2" controls-position="right" style="width: 100%" />
         </el-form-item>
-        <el-form-item label="服务费状态" prop="serviceFeeStatus">
-          <el-select v-model="editForm.serviceFeeStatus" placeholder="请选择状态" style="width: 100%">
+        <el-form-item label="GPS费（元）">
+          <el-input-number v-model="feeConfirmForm.gpsFeeYuan" :disabled="Boolean(feeConfirmForm.finalPaymentPaidTime)" :min="0" :max="10000000" :step="0.01" :precision="2" controls-position="right" style="width: 100%" />
+        </el-form-item>
+        <el-form-item label="购置税（元）">
+          <el-input-number v-model="feeConfirmForm.purchaseTaxYuan" :disabled="Boolean(feeConfirmForm.finalPaymentPaidTime)" :min="0" :max="10000000" :step="0.01" :precision="2" controls-position="right" style="width: 100%" />
+        </el-form-item>
+        <el-form-item label="保险费（元）">
+          <el-input-number v-model="feeConfirmForm.insuranceYuan" :disabled="Boolean(feeConfirmForm.finalPaymentPaidTime)" :min="0" :max="10000000" :step="0.01" :precision="2" controls-position="right" style="width: 100%" />
+        </el-form-item>
+        <el-form-item label="上牌服务费（元）">
+          <el-input-number v-model="feeConfirmForm.licenseFeeYuan" :disabled="Boolean(feeConfirmForm.finalPaymentPaidTime)" :min="0" :max="10000000" :step="0.01" :precision="2" controls-position="right" style="width: 100%" />
+        </el-form-item>
+        <div class="fee-form-section">员工交付结算</div>
+        <div class="form-tip">员工交付费不计入用户付款。</div>
+        <el-form-item label="员工交付费（元）">
+          <el-input-number v-model="feeConfirmForm.employeeDeliveryFeeYuan" :min="0" :max="10000000" :step="0.01" :precision="2" controls-position="right" style="width: 100%" />
+        </el-form-item>
+        <el-form-item label="结算状态">
+          <el-select v-model="feeConfirmForm.employeeDeliveryFeeStatus" placeholder="请选择状态" style="width: 100%">
             <el-option
               v-for="item in serviceFeeStatusOptions"
               :key="item.value"
               :label="item.label"
               :value="item.value"
-              :disabled="item.value === 'SETTLED' && !editForm.finalPaymentPaidTime"
+              :disabled="item.value === 'SETTLED' && !feeConfirmForm.finalPaymentPaidTime"
             />
           </el-select>
         </el-form-item>
       </el-form>
       <div slot="footer" class="dialog-footer">
-        <el-button type="primary" @click="submitServiceFee">确 定</el-button>
-        <el-button @click="editOpen = false">取 消</el-button>
-      </div>
-    </el-dialog>
-
-    <el-dialog title="登记订单实际费用" :visible.sync="actualFeeOpen" width="460px" append-to-body>
-      <el-form ref="actualFeeForm" :model="actualFeeForm" label-width="130px">
-        <el-form-item label="购置税（元）">
-          <el-input-number v-model="actualFeeForm.purchaseTaxYuan" :min="0" :max="10000000" :step="0.01" :precision="2" controls-position="right" style="width: 100%" />
-        </el-form-item>
-        <el-form-item label="保险费（元）">
-          <el-input-number v-model="actualFeeForm.insuranceYuan" :min="0" :max="10000000" :step="0.01" :precision="2" controls-position="right" style="width: 100%" />
-        </el-form-item>
-        <el-form-item label="上牌服务费（元）">
-          <el-input-number v-model="actualFeeForm.licenseFeeYuan" :min="0" :max="10000000" :step="0.01" :precision="2" controls-position="right" style="width: 100%" />
-        </el-form-item>
-      </el-form>
-      <div slot="footer" class="dialog-footer">
-        <el-button type="primary" @click="submitActualFees">保 存</el-button>
-        <el-button @click="actualFeeOpen = false">取 消</el-button>
+        <el-button type="primary" @click="saveFeeConfirmation">保存修改</el-button>
+        <el-button type="success" :disabled="Boolean(feeConfirmForm.finalPaymentPaidTime)" @click="confirmFeeConfirmation">确认费用</el-button>
+        <el-button @click="feeConfirmOpen = false">取 消</el-button>
       </div>
     </el-dialog>
 
@@ -269,11 +288,8 @@
 </template>
 
 <script>
-import { allocateCarOrderVehicle, claimCarOrder, confirmCarOrderPayment, confirmCarOrderDelivery, createCarOrderPayment, confirmMockCarOrderPayment, getCarOrder, getCarOrderDeliveryEmployees, getCarOrderPayment, getOrderDepartmentTasks, listCarOrder, refundCarOrderPayment, updateOrderActualFees, updateOrderServiceFee } from '@/api/dist/order'
+import { allocateCarOrderVehicle, claimCarOrder, confirmCarOrderPayment, confirmCarOrderDelivery, confirmOrderFinalFees, createCarOrderPayment, confirmMockCarOrderPayment, getCarOrder, getCarOrderDeliveryEmployees, getCarOrderPayment, getOrderDepartmentTasks, listCarOrder, refundCarOrderPayment, saveOrderFinalFees, updateOrderDepositAmount } from '@/api/dist/order'
 import { createCarOrderLicense } from '@/api/dist/carOrderLicense'
-// 引入通用整数校验，与后端 OrderServiceFeeUpdateDTO 的 @NotNull @Min(0) 注解对齐
-// 说明：serviceFee 单位为"分"（Long），用 integerRangeRule 而非 amountRule（元）
-import { integerRangeRule } from '@/utils/dist-form-rules'
 
 export default {
   name: 'CarOrderAdmin',
@@ -284,8 +300,8 @@ export default {
       total: 0,
       orderList: [],
       detailOpen: false,
-      editOpen: false,
-      actualFeeOpen: false,
+      feeConfirmOpen: false,
+      depositOpen: false,
       deliveryOpen: false,
       detail: {},
       payment: {},
@@ -301,35 +317,39 @@ export default {
         customerName: undefined,
         customerPhone: undefined
       },
-      editForm: {
-        id: undefined,
-        orderNo: undefined,
-        serviceFee: 0,
-        serviceFeeStatus: 'UNSETTLED',
-        finalPaymentPaidTime: undefined
-      },
-      actualFeeForm: {
+      feeConfirmForm: {
         orderId: undefined,
+        orderNo: undefined,
+        feeRevision: 0,
+        customerServiceFeeYuan: 0,
+        gpsFeeYuan: 0,
         purchaseTaxYuan: 0,
         insuranceYuan: 0,
-        licenseFeeYuan: 0
+        licenseFeeYuan: 0,
+        employeeDeliveryFeeYuan: 0,
+        employeeDeliveryFeeStatus: 'UNSETTLED',
+        finalPaymentPaidTime: undefined
+      },
+      depositForm: {
+        id: undefined,
+        orderNo: undefined,
+        depositAmountYuan: undefined,
+        originalAmountCents: undefined
       },
       deliveryForm: {
         orderId: undefined,
         deliveredTime: undefined,
         deliveryEmployeeUserId: undefined
       },
-      // 表单校验：与后端 OrderServiceFeeUpdateDTO 的 @NotNull/@Min(0)/@NotBlank 注解对齐
-      rules: {
-        // serviceFee 单位为"分"，对应后端 @NotNull @Min(0)
-        serviceFee: integerRangeRule('交付服务费', { min: 0 }),
-        serviceFeeStatus: [
-          { required: true, message: '请选择服务费状态', trigger: 'change' }
-        ]
-      },
       deliveryRules: {
         deliveredTime: [
           { required: true, message: '请选择实际交付时间', trigger: 'change' }
+        ]
+      },
+      depositRules: {
+        depositAmountYuan: [
+          { required: true, message: '请输入定金金额', trigger: 'change' },
+          { type: 'number', min: 0.01, message: '定金金额必须大于0', trigger: 'change' }
         ]
       },
       orderStatusOptions: [
@@ -348,6 +368,8 @@ export default {
   computed: {
     feeRows() {
       return [
+        { label: '客户服务费', quoted: null, confirmed: this.detail.customerServiceFeeCents },
+        { label: 'GPS费', quoted: null, confirmed: this.detail.gpsFeeCents },
         { label: '购置税', quoted: this.detail.quotedPurchaseTaxCents, confirmed: this.detail.confirmedPurchaseTaxCents },
         { label: '保险费', quoted: this.detail.quotedInsuranceCents, confirmed: this.detail.confirmedInsuranceCents },
         { label: '上牌服务费', quoted: this.detail.quotedLicenseFeeCents, confirmed: this.detail.confirmedLicenseFeeCents }
@@ -355,12 +377,52 @@ export default {
     },
     canAllocateVehicle() {
       return this.isNewPurchaseFlow(this.detail) && this.detail.depositPaidTime && this.detail.contractSignedTime && !this.detail.vehicleId && !this.detail.deliveredTime
+    },
+    canUpdateDeposit() {
+      return this.isNewPurchaseFlow(this.detail)
+        && !this.detail.depositPaidTime
+        && !this.detail.deliveredTime
+        && this.detail.orderStatus !== 'canceled'
+        && ['wait_deposit_confirmation', 'wait_deposit'].includes(this.detail.purchaseStage)
+    },
+    depositMaxYuan() {
+      const maximumCents = this.detail.upfrontPaymentCents == null
+        ? this.detail.downPaymentCents : this.detail.upfrontPaymentCents
+      return maximumCents == null ? undefined : Number(maximumCents) / 100
+    },
+    feeStatusHint() {
+      const status = this.detail.feeAdjustmentStatus
+      if (this.feeConfirmForm.finalPaymentPaidTime) {
+        return '尾款已支付，五项用户应付费用已锁定；员工交付结算仍可按现有规则维护。'
+      }
+      const map = {
+        collecting: '待录入：请完整维护五项用户应付费用后保存。',
+        backend_confirmation_required: '待后台确认：保存后请复核并确认费用。',
+        owner_confirmation_required: '待用户确认：修改任一用户费用会撤销本次后台确认。',
+        confirmed: '已确认：用户已确认最终费用，可以支付尾款或首付差额。'
+      }
+      return map[status] || '请核对五项用户应付费用和员工交付结算。'
     }
   },
   created() {
     this.getList()
+    this.openOrderFromRoute(this.$route.query.id)
+  },
+  watch: {
+    '$route.query.id'(orderId) {
+      this.openOrderFromRoute(orderId)
+    }
   },
   methods: {
+    openOrderFromRoute(id) {
+      const orderId = Number(id)
+      if (Number.isInteger(orderId) && orderId > 0) {
+        this.handleView({ id: orderId })
+      }
+    },
+    handleGifts(row) {
+      this.$router.push({ name: 'CarGiftAdmin', query: { orderId: row.id, orderNo: row.orderNo } })
+    },
     getList() {
       this.loading = true
       listCarOrder(this.queryParams).then(response => {
@@ -403,6 +465,7 @@ export default {
     },
     formatPurchaseStage(value) {
       const map = {
+        wait_deposit_confirmation: '等待确认定金',
         wait_deposit: '待支付定金',
         wait_contract: '待签署合同',
         wait_material: '待提交贷款资料',
@@ -458,6 +521,7 @@ export default {
     },
     formatDepartmentTask(value) {
       const map = {
+        confirm_deposit_amount: '确认订单定金',
         review_loan_materials: '审核贷款资料',
         confirm_bank_funding: '确认银行放款',
         issue_policy: '出具保险保单',
@@ -474,16 +538,20 @@ export default {
         processing: '处理中',
         blocked: '前置阻塞',
         completed: '已完成',
+        rejected: '已驳回',
         canceled: '已取消',
+        cancelled: '已取消',
+        closed: '已关闭',
         skipped: '已跳过'
       }
-      return map[value] || value || '-'
+      return value ? (map[value] || '未知状态') : '-'
     },
     departmentTaskStatusType(value) {
       const map = {
         completed: 'success',
         processing: 'warning',
         blocked: 'danger',
+        rejected: 'danger',
         pending: 'info'
       }
       return map[value] || 'info'
@@ -576,12 +644,21 @@ export default {
       }
       return (Number(value) / 100).toFixed(2)
     },
+    displayDepositAmount(value) {
+      return value === undefined || value === null || value === '' ? '待确认' : this.fenToYuan(value)
+    },
     // 页面按元录入以符合财务人员的使用习惯；接口和数据库继续使用整数分，避免小数金额参与后端计算。
     centsToYuan(value) {
       if (value === undefined || value === null || value === '') {
         return 0
       }
       return Number(value) / 100
+    },
+    // 最终核定金额一旦存在（包括明确核定为 0 元），必须优先展示；只有尚未核定时才以创建订单时的报价快照作为录入建议。
+    feeCentsToYuan(confirmedCents, quotedCents) {
+      const cents = confirmedCents === undefined || confirmedCents === null || confirmedCents === ''
+        ? quotedCents : confirmedCents
+      return this.centsToYuan(cents)
     },
     yuanToCents(value) {
       if (value === undefined || value === null || value === '') {
@@ -701,25 +778,92 @@ export default {
         })
       })
     },
-    handleActualFees(row) {
-      this.actualFeeForm = {
-        orderId: row.id,
-        purchaseTaxYuan: this.centsToYuan(row.confirmedPurchaseTaxCents),
-        insuranceYuan: this.centsToYuan(row.confirmedInsuranceCents),
-        licenseFeeYuan: this.centsToYuan(row.confirmedLicenseFeeCents)
-      }
-      this.actualFeeOpen = true
+    handleFeeConfirmation(row) {
+      // 列表返回的是管理摘要，打开确认弹窗前必须读取完整快照和费用版本。
+      getCarOrder(row.id).then(response => {
+        const order = response.data || {}
+        this.detail = order
+        this.feeConfirmForm = {
+          orderId: order.id,
+          orderNo: order.orderNo,
+          feeRevision: Number(order.feeRevision || 0),
+          customerServiceFeeYuan: this.centsToYuan(order.customerServiceFeeCents),
+          gpsFeeYuan: this.centsToYuan(order.gpsFeeCents),
+          purchaseTaxYuan: this.feeCentsToYuan(order.confirmedPurchaseTaxCents, order.quotedPurchaseTaxCents),
+          insuranceYuan: this.feeCentsToYuan(order.confirmedInsuranceCents, order.quotedInsuranceCents),
+          licenseFeeYuan: this.feeCentsToYuan(order.confirmedLicenseFeeCents, order.quotedLicenseFeeCents),
+          employeeDeliveryFeeYuan: this.centsToYuan(order.serviceFee),
+          employeeDeliveryFeeStatus: order.serviceFeeStatus === 'settled'
+            ? 'SETTLED' : (order.serviceFeeStatus === 'unsettled' ? 'UNSETTLED' : (order.serviceFeeStatus || 'UNSETTLED')),
+          finalPaymentPaidTime: order.finalPaymentPaidTime
+        }
+        this.feeConfirmOpen = true
+      })
     },
-    submitActualFees() {
-      updateOrderActualFees({
-        orderId: this.actualFeeForm.orderId,
-        purchaseTaxCents: this.yuanToCents(this.actualFeeForm.purchaseTaxYuan),
-        insuranceCents: this.yuanToCents(this.actualFeeForm.insuranceYuan),
-        licenseFeeCents: this.yuanToCents(this.actualFeeForm.licenseFeeYuan)
-      }).then(() => {
-        this.$modal.msgSuccess('实际费用已保存，等待购车人确认最终落地费用')
-        this.actualFeeOpen = false
-        this.refreshDetailAndList(this.actualFeeForm.orderId)
+    finalFeePayload() {
+      return {
+        feeRevision: this.feeConfirmForm.feeRevision,
+        customerServiceFeeCents: this.yuanToCents(this.feeConfirmForm.customerServiceFeeYuan),
+        gpsFeeCents: this.yuanToCents(this.feeConfirmForm.gpsFeeYuan),
+        purchaseTaxCents: this.yuanToCents(this.feeConfirmForm.purchaseTaxYuan),
+        insuranceCents: this.yuanToCents(this.feeConfirmForm.insuranceYuan),
+        licenseFeeCents: this.yuanToCents(this.feeConfirmForm.licenseFeeYuan),
+        employeeDeliveryFeeCents: this.yuanToCents(this.feeConfirmForm.employeeDeliveryFeeYuan),
+        employeeDeliveryFeeStatus: this.feeConfirmForm.employeeDeliveryFeeStatus
+      }
+    },
+    applySavedFees(response, message) {
+      this.detail = response.data || this.detail
+      this.feeConfirmForm.feeRevision = Number(this.detail.feeRevision || this.feeConfirmForm.feeRevision)
+      this.feeConfirmForm.finalPaymentPaidTime = this.detail.finalPaymentPaidTime
+      this.$modal.msgSuccess(message)
+      this.getList()
+    },
+    saveFeeConfirmation() {
+      saveOrderFinalFees(this.feeConfirmForm.orderId, this.finalFeePayload()).then(response => {
+        this.applySavedFees(response, '费用已保存，等待后台确认')
+      })
+    },
+    confirmFeeConfirmation() {
+      this.$modal.confirm('确认后将把当前五项用户费用提交给购车人确认，是否继续？').then(() => {
+        return confirmOrderFinalFees(this.feeConfirmForm.orderId, this.finalFeePayload())
+      }).then(response => {
+        this.applySavedFees(response, '费用已确认，等待购车人确认最终金额')
+      }).catch(() => {})
+    },
+    handleDepositAmount(row) {
+      this.depositForm = {
+        id: row.id,
+        orderNo: row.orderNo,
+        depositAmountYuan: row.depositAmountCents == null ? undefined : this.centsToYuan(row.depositAmountCents),
+        originalAmountCents: row.depositAmountCents
+      }
+      this.depositOpen = true
+      this.$nextTick(() => this.$refs.depositForm && this.$refs.depositForm.clearValidate())
+    },
+    submitDepositAmount() {
+      this.$refs.depositForm.validate(valid => {
+        if (!valid) {
+          return
+        }
+        const depositAmountCents = this.yuanToCents(this.depositForm.depositAmountYuan)
+        const maximumCents = this.detail.upfrontPaymentCents == null
+          ? this.detail.downPaymentCents : this.detail.upfrontPaymentCents
+        if (!Number.isInteger(depositAmountCents) || depositAmountCents <= 0) {
+          this.$modal.msgError('定金金额必须大于0')
+          return
+        }
+        if (maximumCents != null && depositAmountCents > Number(maximumCents)) {
+          this.$modal.msgError('定金金额不能超过订单当前应自付总额')
+          return
+        }
+        this.$modal.confirm(`确认将订单定金设置为 ${this.fenToYuan(depositAmountCents)} 元吗？`).then(() => {
+          return updateOrderDepositAmount(this.depositForm.id, { depositAmountCents })
+        }).then(() => {
+          this.$modal.msgSuccess(this.depositForm.originalAmountCents == null ? '定金已确认，车主现在可以支付' : '定金已调整，原待支付流水已关闭')
+          this.depositOpen = false
+          this.refreshDetailAndList(this.depositForm.id)
+        }).catch(() => {})
       })
     },
     handleAllocateVehicle(row) {
@@ -761,39 +905,6 @@ export default {
         this.$router.push({ path: licensePath, query: { orderNo: row.orderNo } })
       }).catch(() => {})
     },
-    handleEditServiceFee(row) {
-      this.editForm = {
-        id: row.id,
-        orderNo: row.orderNo,
-        serviceFee: row.serviceFee || 0,
-        finalPaymentPaidTime: row.finalPaymentPaidTime,
-        serviceFeeStatus: row.serviceFeeStatus === 'settled'
-          ? 'SETTLED'
-          : (row.serviceFeeStatus === 'unsettled' ? 'UNSETTLED' : (row.serviceFeeStatus || 'UNSETTLED'))
-      }
-      this.editOpen = true
-    },
-    submitServiceFee() {
-      this.$refs.editForm.validate(valid => {
-        if (!valid) {
-          return
-        }
-        // 尾款到账时间已由现有订单列表接口返回，前端据此避免提前误结算交付服务费。
-        if (this.editForm.serviceFeeStatus === 'SETTLED' && !this.editForm.finalPaymentPaidTime) {
-          this.$modal.msgError('尾款尚未到账，不能将交付服务费标记为已结算')
-          return
-        }
-        updateOrderServiceFee({
-          id: this.editForm.id,
-          serviceFee: this.editForm.serviceFee,
-          serviceFeeStatus: this.editForm.serviceFeeStatus
-        }).then(() => {
-          this.$modal.msgSuccess('更新成功')
-          this.editOpen = false
-          this.getList()
-        })
-      })
-    }
   }
 }
 </script>
@@ -829,5 +940,12 @@ export default {
   font-size: 12px;
   line-height: 1.5;
   margin-top: 4px;
+}
+
+.fee-form-section {
+  color: #303133;
+  font-size: 14px;
+  font-weight: 600;
+  margin: 18px 0 12px;
 }
 </style>

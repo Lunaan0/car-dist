@@ -181,6 +181,101 @@
         车主购车 V2 闭环的回归集，既不掩盖全量 testCompile 的存量问题，也便于 CI 单独验收本次改造。
     -->
     <profiles>
+        <!-- 维保多服务与预约改期专项测试，隔离仓库中尚未随构造器变化更新的历史测试。 -->
+        <profile>
+            <id>maintenance-appointment-tests</id>
+            <build>
+                <plugins>
+                    <plugin>
+                        <groupId>org.apache.maven.plugins</groupId>
+                        <artifactId>maven-compiler-plugin</artifactId>
+                        <configuration>
+                            <useIncrementalCompilation>false</useIncrementalCompilation>
+                            <testIncludes>
+                                <testInclude>**/MaintenanceAppointmentPolicyTest.java</testInclude>
+                                <testInclude>**/MaintenanceAppointmentChangeServiceTest.java</testInclude>
+                                <testInclude>**/DistMaintenanceOrderServiceImplTest.java</testInclude>
+                                <testInclude>**/DistMessageNotifyServiceTest.java</testInclude>
+                                <testInclude>**/DistMessageNotifyConfigServiceImplTest.java</testInclude>
+                            </testIncludes>
+                        </configuration>
+                    </plugin>
+                    <plugin>
+                        <groupId>org.apache.maven.plugins</groupId>
+                        <artifactId>maven-surefire-plugin</artifactId>
+                        <version>3.5.3</version>
+                        <configuration>
+                            <includes>
+                                <include>**/MaintenanceAppointmentPolicyTest.java</include>
+                                <include>**/MaintenanceAppointmentChangeServiceTest.java</include>
+                                <include>**/DistMaintenanceOrderServiceImplTest.java</include>
+                                <include>**/DistMessageNotifyServiceTest.java</include>
+                                <include>**/DistMessageNotifyConfigServiceImplTest.java</include>
+                            </includes>
+                        </configuration>
+                    </plugin>
+                </plugins>
+            </build>
+        </profile>
+        <!-- 代理工作计划专项测试，隔离仓库中尚未随构造器变化更新的历史测试。 -->
+        <profile>
+            <id>agent-work-plan-tests</id>
+            <build>
+                <plugins>
+                    <plugin>
+                        <groupId>org.apache.maven.plugins</groupId>
+                        <artifactId>maven-compiler-plugin</artifactId>
+                        <configuration>
+                            <useIncrementalCompilation>false</useIncrementalCompilation>
+                            <testIncludes>
+                                <testInclude>**/AgentWorkPlanServiceTest.java</testInclude>
+                                <testInclude>**/AgentWorkPlanControllerContractTest.java</testInclude>
+                            </testIncludes>
+                        </configuration>
+                    </plugin>
+                    <plugin>
+                        <groupId>org.apache.maven.plugins</groupId>
+                        <artifactId>maven-surefire-plugin</artifactId>
+                        <version>3.5.3</version>
+                        <configuration>
+                            <includes>
+                                <include>**/AgentWorkPlanServiceTest.java</include>
+                                <include>**/AgentWorkPlanControllerContractTest.java</include>
+                            </includes>
+                        </configuration>
+                    </plugin>
+                </plugins>
+            </build>
+        </profile>
+        <!-- 人工客服改造的最小回归集。默认 testCompile 仍包含历史构造器签名不一致的测试，
+             因此将本模块测试独立出来，供 CI 和本地按功能域稳定执行。 -->
+        <profile>
+            <id>customer-service-tests</id>
+            <build>
+                <plugins>
+                    <plugin>
+                        <groupId>org.apache.maven.plugins</groupId>
+                        <artifactId>maven-compiler-plugin</artifactId>
+                        <configuration>
+                            <useIncrementalCompilation>false</useIncrementalCompilation>
+                            <testIncludes>
+                                <testInclude>**/AgentChatServiceImplTest.java</testInclude>
+                            </testIncludes>
+                        </configuration>
+                    </plugin>
+                    <plugin>
+                        <groupId>org.apache.maven.plugins</groupId>
+                        <artifactId>maven-surefire-plugin</artifactId>
+                        <version>3.5.3</version>
+                        <configuration>
+                            <includes>
+                                <include>**/AgentChatServiceImplTest.java</include>
+                            </includes>
+                        </configuration>
+                    </plugin>
+                </plugins>
+            </build>
+        </profile>
         <profile>
             <id>owner-purchase-v2-tests</id>
             <build>
@@ -205,7 +300,12 @@
                                 <testInclude>**/CarFinanceServiceImplTest.java</testInclude>
                                 <testInclude>**/CarOrderServiceImplTest.java</testInclude>
                                 <testInclude>**/OrderServiceImplTest.java</testInclude>
+                                <testInclude>**/CarVehicleServiceImplTest.java</testInclude>
+                                <testInclude>**/CarVehicleMapperContractTest.java</testInclude>
                                 <testInclude>**/PaymentCoreTest.java</testInclude>
+                                <testInclude>**/CarPaymentServiceTest.java</testInclude>
+                                <testInclude>**/OrderDepartmentTaskServiceTest.java</testInclude>
+                                <testInclude>**/SysBusinessNoticeBridgeServiceTest.java</testInclude>
                                 <testInclude>**/ReferralRewardOrchestrationServiceTest.java</testInclude>
                                 <testInclude>**/AppPromotionServiceTest.java</testInclude>
                                 <testInclude>**/DistUserPromotionChainTest.java</testInclude>
@@ -232,10 +332,112 @@
                                 <include>**/CarFinanceServiceImplTest.java</include>
                                 <include>**/CarOrderServiceImplTest.java</include>
                                 <include>**/OrderServiceImplTest.java</include>
+                                <include>**/CarVehicleServiceImplTest.java</include>
+                                <include>**/CarVehicleMapperContractTest.java</include>
                                 <include>**/PaymentCoreTest.java</include>
+                                <include>**/CarPaymentServiceTest.java</include>
+                                <include>**/OrderDepartmentTaskServiceTest.java</include>
+                                <include>**/SysBusinessNoticeBridgeServiceTest.java</include>
                                 <include>**/ReferralRewardOrchestrationServiceTest.java</include>
                                 <include>**/AppPromotionServiceTest.java</include>
                                 <include>**/DistUserPromotionChainTest.java</include>
+                            </includes>
+                        </configuration>
+                    </plugin>
+                </plugins>
+            </build>
+        </profile>
+        <!-- 贷款资料版本化最小回归集。默认 testCompile 仍会编译与本功能无关的历史测试，
+             此 profile 仅验证车主上传、金融逐份审核和迁移结构约束。 -->
+        <profile>
+            <id>owner-loan-material-tests</id>
+            <build>
+                <plugins>
+                    <plugin>
+                        <groupId>org.apache.maven.plugins</groupId>
+                        <artifactId>maven-compiler-plugin</artifactId>
+                        <configuration>
+                            <useIncrementalCompilation>false</useIncrementalCompilation>
+                            <testIncludes>
+                                <testInclude>**/OwnerLoanApplicationServiceTest.java</testInclude>
+                                <testInclude>**/CarFinanceServiceImplTest.java</testInclude>
+                                <testInclude>**/OwnerLoanMaterialMigrationSqlTest.java</testInclude>
+                                <testInclude>**/Utf8ServletEncodingConfigurationTest.java</testInclude>
+                            </testIncludes>
+                        </configuration>
+                    </plugin>
+                    <plugin>
+                        <groupId>org.apache.maven.plugins</groupId>
+                        <artifactId>maven-surefire-plugin</artifactId>
+                        <version>3.5.3</version>
+                        <configuration>
+                            <includes>
+                                <include>**/OwnerLoanApplicationServiceTest.java</include>
+                                <include>**/CarFinanceServiceImplTest.java</include>
+                                <include>**/OwnerLoanMaterialMigrationSqlTest.java</include>
+                                <include>**/Utf8ServletEncodingConfigurationTest.java</include>
+                            </includes>
+                        </configuration>
+                    </plugin>
+                </plugins>
+            </build>
+        </profile>
+        <!-- 汽车配套礼品的最小回归集，隔离仓库中尚未修复的历史测试编译问题。 -->
+        <profile>
+            <id>car-gift-tests</id>
+            <build>
+                <plugins>
+                    <plugin>
+                        <groupId>org.apache.maven.plugins</groupId>
+                        <artifactId>maven-compiler-plugin</artifactId>
+                        <configuration>
+                            <useIncrementalCompilation>false</useIncrementalCompilation>
+                            <testIncludes>
+                                <testInclude>**/CarGiftServiceTest.java</testInclude>
+                                <testInclude>**/CarOrderGiftServiceTest.java</testInclude>
+                                <testInclude>**/DepartmentTaskScopePolicyTest.java</testInclude>
+                            </testIncludes>
+                        </configuration>
+                    </plugin>
+                    <plugin>
+                        <groupId>org.apache.maven.plugins</groupId>
+                        <artifactId>maven-surefire-plugin</artifactId>
+                        <version>3.5.3</version>
+                        <configuration>
+                            <includes>
+                                <include>**/CarGiftServiceTest.java</include>
+                                <include>**/CarOrderGiftServiceTest.java</include>
+                                <include>**/DepartmentTaskScopePolicyTest.java</include>
+                            </includes>
+                        </configuration>
+                    </plugin>
+                </plugins>
+            </build>
+        </profile>
+        <!-- 利润、固定分佣、月度分红与核税专项测试；隔离尚未更新构造器的历史测试。 -->
+        <profile>
+            <id>finance-compliance-tests</id>
+            <build>
+                <plugins>
+                    <plugin>
+                        <groupId>org.apache.maven.plugins</groupId>
+                        <artifactId>maven-compiler-plugin</artifactId>
+                        <configuration>
+                            <useIncrementalCompilation>false</useIncrementalCompilation>
+                            <testIncludes>
+                                <testInclude>**/FinanceComplianceServiceTest.java</testInclude>
+                                <testInclude>**/Utf8ServletEncodingConfigurationTest.java</testInclude>
+                            </testIncludes>
+                        </configuration>
+                    </plugin>
+                    <plugin>
+                        <groupId>org.apache.maven.plugins</groupId>
+                        <artifactId>maven-surefire-plugin</artifactId>
+                        <version>3.5.3</version>
+                        <configuration>
+                            <includes>
+                                <include>**/FinanceComplianceServiceTest.java</include>
+                                <include>**/Utf8ServletEncodingConfigurationTest.java</include>
                             </includes>
                         </configuration>
                     </plugin>

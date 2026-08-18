@@ -19,6 +19,7 @@ import com.ruoyi.backend.enums.UserRoleDistributorStatus;
 import com.ruoyi.backend.mapper.DistOrderMapper;
 import com.ruoyi.common.exception.ServiceException;
 import lombok.RequiredArgsConstructor;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -42,7 +43,6 @@ public class ReferralRewardOrchestrationService {
     private static final long MANAGER_BONUS_CENTS = 100_000L;
     private static final long SALESMAN_STORE_REWARD_CENTS = 1_000_000L;
     private static final long STORE_STORE_REWARD_CENTS = 3_000_000L;
-
     private final ObjectMapper objectMapper;
     private final DistOrderMapper orderMapper;
     private final DistReferralRecordService referralRecordService;
@@ -74,6 +74,8 @@ public class ReferralRewardOrchestrationService {
             case "CAR_ORDER_CANCELLED" -> cancelUnpaidReferral(event.getAggregateId());
             case "PAYMENT_REFUNDED" -> reverseRefundedRewards(event);
             case "STORE_ACCOUNT_ENABLED" -> prepareStoreCooperationContract(event);
+            case StoreReferralService.EVENT_STORE_REFERRAL_RECONCILE_REQUESTED ->
+                reconcileStoreReferral(event);
             case "CONTRACT_SIGNED" -> {
                 bindDistributorContract(event);
                 createStoreContractReward(event);
@@ -443,7 +445,11 @@ public class ReferralRewardOrchestrationService {
         if (!"store_cooperation".equals(payload.path("contractType").asText())) {
             return;
         }
-        Long storeId = payload.path("bizId").asLong();
+        createStoreContractReward(payload.path("bizId").asLong());
+    }
+
+    /** 门店签约事件和历史补偿事件共用同一奖励入口，收益业务号继续承担最终幂等约束。 */
+    private void createStoreContractReward(Long storeId) {
         DistStore newStore = storeService.getById(storeId);
         if (newStore == null || !"signed".equalsIgnoreCase(newStore.getContractStatus())) {
             return;
@@ -457,27 +463,34 @@ public class ReferralRewardOrchestrationService {
         DistReferralRecord record = newStore.getReferralRecordId() == null
             ? null : referralRecordService.getById(newStore.getReferralRecordId());
         if (record == null) {
-            return;
+            throw new ServiceException("已签约门店缺少荐店记录，请先完成数据核查");
+        }
+        String expectedBusinessNo = "STORE-REFERRAL:" + newStore.getId();
+        if (!"store".equals(record.getReferralType())
+            || !Objects.equals(newStore.getId(), record.getRefereeStoreId())
+            || !Objects.equals(newStore.getUserId(), record.getRefereeUserId())
+            || !Objects.equals(newStore.getReferrerUserId(), record.getReferrerId())
+            || !expectedBusinessNo.equals(record.getBusinessNo())) {
+            // 不一致通常意味着历史脏数据或系统字段被篡改。抛错可保留 Outbox 重试/死信线索，禁止错误发奖。
+            throw new ServiceException("荐店记录与已签约门店的推荐关系不一致，请人工核查");
         }
         if (Integer.valueOf(1).equals(record.getBonusPaid())) {
             return;
         }
         DistUser referrer = userService.getById(newStore.getReferrerUserId());
-        if (referrer == null || (referrer.getRoleType() != DistUserRoleType.SALESMAN
-            && referrer.getRoleType() != DistUserRoleType.STORE)) {
-            return;
+        DistUserRoleType referralRole = resolveStoreReferrerRole(record);
+        if (referrer == null || referrer.getRoleType() != referralRole) {
+            // 奖励档位必须以推荐发生时冻结的角色为准；角色被修改后禁止按当前角色重新定价。
+            throw new ServiceException("荐店推荐人的当前角色与规则快照不一致，请人工核查");
         }
-        boolean storeToStore = referrer.getRoleType() == DistUserRoleType.STORE;
+        boolean storeToStore = referralRole == DistUserRoleType.STORE;
         var config = ruleConfigService.getConfig();
-        boolean useConfiguredAmounts = Boolean.TRUE.equals(config.getOwnerReferralEnabled());
         long amount = storeToStore
-            ? (useConfiguredAmounts
-                ? configured(config.getStoreStoreRewardCents(), STORE_STORE_REWARD_CENTS)
-                : STORE_STORE_REWARD_CENTS)
-            : (useConfiguredAmounts
-                ? configured(config.getDistributorStoreRewardCents(), SALESMAN_STORE_REWARD_CENTS)
-                : SALESMAN_STORE_REWARD_CENTS);
+            ? configured(config.getStoreStoreRewardCents(), STORE_STORE_REWARD_CENTS)
+            : configured(config.getDistributorStoreRewardCents(), SALESMAN_STORE_REWARD_CENTS);
         String type = storeToStore ? "store_referral_30000" : "store_referral_10000";
+        String sourceRole = referralRole.getCode();
+        String configSource = storeToStore ? "storeStoreRewardCents" : "distributorStoreRewardCents";
         record.setStoreSigned(1);
         record.setStoreSignedTime(newStore.getSignedTime());
         record.setTotalBonusCents(amount);
@@ -485,10 +498,33 @@ public class ReferralRewardOrchestrationService {
         record.setPaidAt(newStore.getSignedTime());
         record.setStatus("completed");
         record.setSettleStatus("available");
-        referralRecordService.updateById(record);
         createIncome(newStore.getReferrerUserId(), record, type, "store_referral",
             record.getBusinessNo() + ":" + type, amount, "available",
-            newStore.getSignedTime(), newStore.getUserId(), storeToStore ? "store" : "salesman");
+            newStore.getSignedTime(), newStore.getUserId(), sourceRole,
+            "{\"version\":\"store_referral_reward_v2\",\"amountCents\":" + amount
+                + ",\"configSource\":\"" + configSource + "\",\"referrerRole\":\""
+                + sourceRole + "\"}");
+        // createIncome 会把最新流水主键回写到记录对象，必须在其后更新荐店记录才能持久化该关联。
+        if (!referralRecordService.updateById(record)) {
+            throw new ServiceException("更新荐店奖励状态失败");
+        }
+    }
+
+    private DistUserRoleType resolveStoreReferrerRole(DistReferralRecord record) {
+        try {
+            JsonNode snapshot = objectMapper.readTree(record.getRuleSnapshot());
+            String roleCode = snapshot.path("referrerRole").asText();
+            return switch (roleCode) {
+                case "owner" -> DistUserRoleType.OWNER;
+                case "salesman" -> DistUserRoleType.SALESMAN;
+                case "store" -> DistUserRoleType.STORE;
+                default -> throw new ServiceException("荐店规则快照缺少有效的推荐人角色，请人工核查");
+            };
+        } catch (ServiceException exception) {
+            throw exception;
+        } catch (Exception exception) {
+            throw new ServiceException("荐店规则快照无法解析，请人工核查");
+        }
     }
 
     private void prepareStoreCooperationContract(BusinessOutbox event) {
@@ -499,6 +535,26 @@ public class ReferralRewardOrchestrationService {
             return;
         }
         contractSignRecordService.prepareStoreCooperationContract(userId, storeId);
+    }
+
+    /**
+     * 历史缺失记录补齐后，以当前门店事实决定后续动作：已签约门店补奖，未签约门店仅补合同准备流程。
+     * 两条路径都复用正式事件的幂等业务号，不会因定时任务重复执行而重复发放。
+     */
+    private void reconcileStoreReferral(BusinessOutbox event) {
+        JsonNode payload = read(event);
+        Long storeId = payload.path("storeId").asLong(event.getAggregateId());
+        DistStore store = storeId == null ? null : storeService.getById(storeId);
+        if (store == null) {
+            return;
+        }
+        if ("signed".equalsIgnoreCase(store.getContractStatus())) {
+            createStoreContractReward(storeId);
+            return;
+        }
+        if (store.getUserId() != null) {
+            contractSignRecordService.prepareStoreCooperationContract(store.getUserId(), storeId);
+        }
     }
 
     /**
@@ -600,11 +656,21 @@ public class ReferralRewardOrchestrationService {
                               String businessType, String businessNo, long amount,
                               String status, LocalDateTime availableTime,
                               Long sourceUserId, String sourceRole) {
+        createIncome(userId, record, incomeType, businessType, businessNo, amount,
+            status, availableTime, sourceUserId, sourceRole,
+            "{\"version\":\"reward_event_v1\"}");
+    }
+
+    private void createIncome(Long userId, DistReferralRecord record, String incomeType,
+                              String businessType, String businessNo, long amount,
+                              String status, LocalDateTime availableTime,
+                              Long sourceUserId, String sourceRole, String ruleSnapshot) {
         DistReferralIncomeDetail existing = incomeDetailService.getOne(
             new LambdaQueryWrapper<DistReferralIncomeDetail>()
                 .eq(DistReferralIncomeDetail::getBusinessNo, businessNo)
                 .last("LIMIT 1"), false);
         if (existing != null) {
+            record.setLastIncomeDetailId(existing.getId());
             return;
         }
         DistReferralIncomeDetail income = new DistReferralIncomeDetail();
@@ -620,10 +686,24 @@ public class ReferralRewardOrchestrationService {
         income.setAvailableTime(availableTime);
         income.setSourceUserId(sourceUserId);
         income.setSourceRole(sourceRole);
-        income.setRuleSnapshot("{\"version\":\"reward_event_v1\"}");
+        income.setRuleSnapshot(ruleSnapshot);
         income.setCreateBy("reward-event");
-        incomeDetailService.save(income);
-        record.setLastIncomeDetailId(income.getId());
+        try {
+            if (!incomeDetailService.save(income)) {
+                throw new ServiceException("创建推荐收益流水失败");
+            }
+            record.setLastIncomeDetailId(income.getId());
+        } catch (DuplicateKeyException duplicate) {
+            // 并发消费最终由收益业务号唯一索引裁决；命中唯一键后重新读取，并回写真实流水主键。
+            DistReferralIncomeDetail concurrent = incomeDetailService.getOne(
+                new LambdaQueryWrapper<DistReferralIncomeDetail>()
+                    .eq(DistReferralIncomeDetail::getBusinessNo, businessNo)
+                    .last("LIMIT 1"), false);
+            if (concurrent == null) {
+                throw duplicate;
+            }
+            record.setLastIncomeDetailId(concurrent.getId());
+        }
     }
 
     private void makeAvailable(String businessNo, LocalDateTime availableAt) {

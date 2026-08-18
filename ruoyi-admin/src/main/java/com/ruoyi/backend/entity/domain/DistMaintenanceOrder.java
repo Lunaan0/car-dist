@@ -45,6 +45,17 @@ public class DistMaintenanceOrder extends BaseEntity {
     private Long userId;
 
     /**
+     * 预约创建时冻结的已交付购车订单 ID。后续完工必须使用该值，不能由操作人员改绑到车主名下的其他车辆。
+     * 历史数据可能为空；迁移仅对能够唯一确定车辆的订单回填，无法确定时要求人工处理后再完工。
+     */
+    private Long carOrderId;
+
+    /**
+     * 预约创建时从购车订单档案冻结的实车 ID。与 carOrderId 一起校验，防止订单档案被错误替换后回写其他车辆里程。
+     */
+    private Long vehicleId;
+
+    /**
      * 联系人
      */
     private String contactName;

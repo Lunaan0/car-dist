@@ -3,6 +3,9 @@ package com.ruoyi.backend.controller.app;
 import com.ruoyi.backend.service.TechnicianOrderService;
 import com.ruoyi.backend.entity.dto.TechnicianOrderCompleteDTO;
 import com.ruoyi.backend.entity.dto.TechnicianOrderQueryDTO;
+import com.ruoyi.backend.entity.dto.MaintenanceAppointmentChangeCreateDTO;
+import com.ruoyi.backend.entity.dto.MaintenanceAppointmentChangeDecisionDTO;
+import com.ruoyi.backend.service.MaintenanceAppointmentChangeService;
 import static com.ruoyi.backend.utils.AppSecurityUtils.getRequiredDistUserId;
 import com.ruoyi.common.core.domain.AjaxResult;
 import io.swagger.v3.oas.annotations.Operation;
@@ -23,6 +26,7 @@ import jakarta.validation.Valid;
 @RequiredArgsConstructor
 public class AppTechnicianOrderController {
     private final TechnicianOrderService technicianOrderService;
+    private final MaintenanceAppointmentChangeService appointmentChangeService;
 
     @Operation(summary = "查询可接订单", description = "返回当前已审核、已开启接单且具备服务所需技能的其他用户未承接订单；维保和救援订单会按等待时长逐步放开评分门槛，未达到当前门槛的技师不会看到订单。本人下单或下单账号缺失的订单不会开放自主接单。已认证但暂停接单时正常返回空分页，不报错；配件配送和到店安装不受评分阶梯限制。")
     @GetMapping("/available")
@@ -69,5 +73,40 @@ public class AppTechnicianOrderController {
                                @Valid @RequestBody(required = false) TechnicianOrderCompleteDTO completion) {
         technicianOrderService.complete(getRequiredDistUserId(), orderType, orderId, completion);
         return AjaxResult.success();
+    }
+
+    @Operation(summary = "技师发起维保改期", description = "当前承接技师为已接单且未开始服务的维保订单发起改期申请。")
+    @PostMapping("/maintenance/{orderId}/appointment-changes")
+    public AjaxResult createMaintenanceAppointmentChange(
+        @PathVariable Long orderId, @Valid @RequestBody MaintenanceAppointmentChangeCreateDTO dto
+    ) {
+        return AjaxResult.success(appointmentChangeService.createByTechnician(
+            getRequiredDistUserId(), orderId, dto));
+    }
+
+    @Operation(summary = "查询技师维保改期历史", description = "返回当前技师承接订单的全部改期原始记录。")
+    @GetMapping("/maintenance/{orderId}/appointment-changes")
+    public AjaxResult listMaintenanceAppointmentChanges(@PathVariable Long orderId) {
+        return AjaxResult.success(appointmentChangeService.listByTechnician(
+            getRequiredDistUserId(), orderId));
+    }
+
+    @Operation(summary = "技师处理车主改期申请", description = "当前承接技师对车主发起的待确认申请执行同意或拒绝。")
+    @PostMapping("/maintenance/{orderId}/appointment-changes/{changeId}/decision")
+    public AjaxResult decideMaintenanceAppointmentChange(
+        @PathVariable Long orderId, @PathVariable Long changeId,
+        @Valid @RequestBody MaintenanceAppointmentChangeDecisionDTO dto
+    ) {
+        return AjaxResult.success(appointmentChangeService.decideByTechnician(
+            getRequiredDistUserId(), orderId, changeId, dto));
+    }
+
+    @Operation(summary = "撤回技师维保改期申请", description = "仅改期发起技师可在申请待确认且未到期时撤回。")
+    @PostMapping("/maintenance/{orderId}/appointment-changes/{changeId}/withdraw")
+    public AjaxResult withdrawMaintenanceAppointmentChange(
+        @PathVariable Long orderId, @PathVariable Long changeId
+    ) {
+        return AjaxResult.success(appointmentChangeService.withdrawByTechnician(
+            getRequiredDistUserId(), orderId, changeId));
     }
 }

@@ -3,6 +3,7 @@ package com.ruoyi.backend.entity.dto;
 import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotEmpty;
+import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
 import lombok.Data;
 
@@ -16,6 +17,10 @@ import java.util.List;
 @Data
 @Schema(description = "上门维保下单参数")
 public class MaintenanceOrderDTO {
+    @NotNull(message = "服务车辆不能为空")
+    @Schema(description = "本次服务车辆对应的已交付购车订单 ID；服务端会校验车主归属和实车绑定", example = "1001")
+    private Long carOrderId;
+
     @NotEmpty(message = "至少选择一个服务项")
     @Schema(description = "选择的服务项 ID 列表", example = "[1,2]")
     private List<Long> serviceIds;

@@ -6,6 +6,8 @@ import com.baomidou.mybatisplus.extension.service.IService;
 import com.ruoyi.backend.entity.dto.MaintenanceOrderDTO;
 
 import java.util.List;
+import java.util.Collection;
+import java.util.Map;
 
 /**
  * 上门维保预约订单服务。
@@ -41,6 +43,9 @@ public interface IDistMaintenanceOrderService extends IService<DistMaintenanceOr
     DistMaintenanceOrder getAppOrderDetail(Long distUserId, Long orderId);
 
     List<DistMaintenanceOrderItem> listOrderItems(Long orderId);
+
+    /** 批量查询并按订单 ID 分组，供 App、技师和后台列表装配时避免 N+1。 */
+    Map<Long, List<DistMaintenanceOrderItem>> listOrderItems(Collection<Long> orderIds);
 
     /**
      * 指派技师但不改变订单已有的门店归属快照。

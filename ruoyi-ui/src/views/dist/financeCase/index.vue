@@ -81,10 +81,11 @@
       <el-table-column label="付款方式" width="90" align="center"><template slot-scope="scope"><el-tag size="mini" :type="scope.row.paymentType === 'loan' ? 'warning' : 'success'">{{ scope.row.paymentType === 'loan' ? '贷款' : '全款' }}</el-tag></template></el-table-column>
       <el-table-column label="车型版本" prop="variantName" min-width="150" show-overflow-tooltip />
       <el-table-column label="保险公司 / 保险产品" min-width="190" show-overflow-tooltip><template slot-scope="scope">{{ scope.row.insurerName || '-' }} / {{ scope.row.insuranceProductName || '-' }}</template></el-table-column>
+      <el-table-column label="申请金额" width="130" align="right"><template slot-scope="scope">{{ money(scope.row.applicationAmountCents) }}</template></el-table-column>
       <el-table-column label="审批金额" width="130" align="right"><template slot-scope="scope">{{ money(scope.row.approvedAmountCents) }}</template></el-table-column>
-      <el-table-column label="月供 / 期数" width="150" align="right"><template slot-scope="scope">{{ money(scope.row.monthlyPaymentCents) }} / {{ scope.row.totalPeriods }}期</template></el-table-column>
+      <el-table-column label="实际放款" width="130" align="right"><template slot-scope="scope">{{ scope.row.fundedAmountCents == null ? '-' : money(scope.row.fundedAmountCents) }}</template></el-table-column>
       <el-table-column label="状态" width="140" align="center"><template slot-scope="scope"><el-tag size="small" :type="statusMeta(scope.row.status).type">{{ statusMeta(scope.row.status).label }}</el-tag></template></el-table-column>
-      <el-table-column label="预计放款日" prop="expectedFundingDate" width="120" />
+      <el-table-column label="预计 / 实际放款日" min-width="160"><template slot-scope="scope">{{ scope.row.expectedFundingDate || '-' }} / {{ scope.row.actualFundingDate || '-' }}</template></el-table-column>
       <el-table-column label="操作" width="90" fixed="right" align="center"><template slot-scope="scope"><el-button v-hasPermi="['dist:finance:query']" type="text" size="mini" @click="openDetail(scope.row)">办理</el-button></template></el-table-column>
     </el-table>
     <pagination v-show="total > 0" :total="total" :page.sync="queryParams.pageNum" :limit.sync="queryParams.pageSize" @pagination="getList" />
@@ -97,8 +98,9 @@
           </el-select>
         </el-form-item>
         <el-row :gutter="16"><el-col :span="12"><el-form-item label="贷款机构" prop="institutionName"><el-input v-model.trim="form.institutionName" /></el-form-item></el-col><el-col :span="12"><el-form-item label="金融产品" prop="productName"><el-input v-model.trim="form.productName" /></el-form-item></el-col></el-row>
-        <el-row :gutter="16"><el-col :span="12"><el-form-item label="审批金额(元)" prop="approvedAmountYuan"><el-input-number v-model="form.approvedAmountYuan" :min="0.01" :precision="2" controls-position="right" style="width:100%" /></el-form-item></el-col><el-col :span="12"><el-form-item label="年利率(%)" prop="annualRate"><el-input-number v-model="form.annualRate" :min="0" :max="100" :precision="4" controls-position="right" style="width:100%" /></el-form-item></el-col></el-row>
-        <el-row :gutter="16"><el-col :span="8"><el-form-item label="还款期数" prop="totalPeriods"><el-input-number v-model="form.totalPeriods" :min="12" :max="120" :step="12" :precision="0" controls-position="right" style="width:100%" /></el-form-item></el-col><el-col :span="8"><el-form-item label="月供(元)" prop="monthlyPaymentYuan"><el-input-number v-model="form.monthlyPaymentYuan" :min="0.01" :precision="2" controls-position="right" style="width:100%" /></el-form-item></el-col><el-col :span="8"><el-form-item label="首期还款日" prop="firstRepaymentDate"><el-date-picker v-model="form.firstRepaymentDate" type="date" value-format="yyyy-MM-dd" style="width:100%" /></el-form-item></el-col></el-row>
+        <el-row :gutter="16"><el-col :span="8"><el-form-item label="申请金额(元)"><el-input-number v-model="form.applicationAmountYuan" :precision="2" disabled style="width:100%" /></el-form-item></el-col><el-col :span="8"><el-form-item label="审批金额(元)" prop="approvedAmountYuan"><el-input-number v-model="form.approvedAmountYuan" :min="0.01" :precision="2" controls-position="right" style="width:100%" /></el-form-item></el-col><el-col :span="8"><el-form-item label="年利率(%)" prop="annualRate"><el-input-number v-model="form.annualRate" :min="0" :max="100" :precision="4" controls-position="right" style="width:100%" /></el-form-item></el-col></el-row>
+        <el-form-item v-if="needsReductionReason" label="降额原因" prop="reductionReason"><el-input v-model.trim="form.reductionReason" maxlength="500" show-word-limit /></el-form-item>
+        <el-row :gutter="16"><el-col :span="8"><el-form-item label="还款期数" prop="totalPeriods"><el-input-number v-model="form.totalPeriods" :min="12" :max="120" :step="12" :precision="0" controls-position="right" style="width:100%" /></el-form-item></el-col><el-col :span="8"><el-form-item label="月供(元)" prop="monthlyPaymentYuan"><el-input-number v-model="form.monthlyPaymentYuan" :min="0.01" :precision="2" controls-position="right" style="width:100%" /></el-form-item></el-col><el-col :span="8"><el-form-item label="首期还款日" prop="firstRepaymentDate"><el-date-picker v-model="form.firstRepaymentDate" type="date" value-format="yyyy-MM-dd" placeholder="请选择银行首个应还日" style="width:100%" /><div class="first-repayment-date-hint">以银行还款计划为准，不是放款日</div></el-form-item></el-col></el-row>
         <el-form-item label="资料类型"><el-input v-model.trim="form.materialType" maxlength="32" placeholder="如：身份证明、收入证明、征信授权书" /></el-form-item>
         <el-form-item label="按揭资料"><el-upload :show-file-list="false" :http-request="uploadMaterial" action="#"><el-button size="small" icon="el-icon-upload2">上传私有资料</el-button></el-upload><div v-if="form.uploadedMaterials.length" class="upload-list"><div v-for="item in form.uploadedMaterials" :key="item.objectKey"><i class="el-icon-document" /> {{ item.fileName }} <el-button type="text" size="mini" @click="removeUploadedMaterial(item)">移除</el-button></div></div></el-form-item>
         <el-form-item label="备注"><el-input v-model.trim="form.remark" maxlength="255" /></el-form-item>
@@ -109,10 +111,16 @@
     <el-drawer :visible.sync="detailOpen" size="760px" :with-header="false" append-to-body>
       <div v-if="detail" class="drawer-content">
         <div class="drawer-head"><div><div class="drawer-title">{{ detail.orderNo }}</div><div class="drawer-subtitle">{{ detail.customerName || '-' }} · {{ detail.variantName || '-' }}</div></div><div class="drawer-head-actions"><el-button v-if="canEditPlan(detail)" v-hasPermi="['dist:finance:add']" type="primary" plain size="mini" @click="openPlanEdit">完善贷款方案</el-button><el-tag :type="statusMeta(detail.status).type">{{ statusMeta(detail.status).label }}</el-tag></div></div>
-        <el-descriptions :column="2" border size="small"><el-descriptions-item label="贷款机构">{{ detail.institutionName }}</el-descriptions-item><el-descriptions-item label="金融产品">{{ detail.productName }}</el-descriptions-item><el-descriptions-item label="审批金额">{{ money(detail.approvedAmountCents) }}</el-descriptions-item><el-descriptions-item label="月供">{{ money(detail.monthlyPaymentCents) }} / {{ detail.totalPeriods }}期</el-descriptions-item><el-descriptions-item label="首期还款日">{{ detail.firstRepaymentDate }}</el-descriptions-item><el-descriptions-item label="预计放款日">{{ detail.expectedFundingDate || '-' }}</el-descriptions-item></el-descriptions>
+        <el-descriptions :column="2" border size="small"><el-descriptions-item label="贷款机构">{{ detail.institutionName }}</el-descriptions-item><el-descriptions-item label="金融产品">{{ detail.productName }}</el-descriptions-item><el-descriptions-item label="申请金额">{{ money(detail.applicationAmountCents) }}</el-descriptions-item><el-descriptions-item label="审批金额">{{ money(detail.approvedAmountCents) }}</el-descriptions-item><el-descriptions-item label="审批计划">{{ money(detail.monthlyPaymentCents) }} / {{ detail.totalPeriods }}期</el-descriptions-item><el-descriptions-item label="审批首期还款日">{{ detail.firstRepaymentDate || '-' }}</el-descriptions-item><el-descriptions-item label="降额原因" :span="2">{{ detail.reductionReason || '-' }}</el-descriptions-item><el-descriptions-item label="预计 / 实际放款日">{{ detail.expectedFundingDate || '-' }} / {{ detail.actualFundingDate || '-' }}</el-descriptions-item><el-descriptions-item label="实际放款金额">{{ detail.fundedAmountCents == null ? '-' : money(detail.fundedAmountCents) }}</el-descriptions-item><el-descriptions-item label="实际还款计划">{{ detail.actualMonthlyPaymentCents == null ? '-' : `${money(detail.actualMonthlyPaymentCents)} / ${detail.actualTotalPeriods}期` }}</el-descriptions-item><el-descriptions-item label="实际首期还款日">{{ detail.actualFirstRepaymentDate || '-' }}</el-descriptions-item></el-descriptions>
+
+        <section v-if="detail.application">
+          <div class="section-title">贷款申请信息</div>
+          <el-descriptions :column="2" border size="small"><el-descriptions-item label="本人姓名">{{ detail.application.applicantName }}</el-descriptions-item><el-descriptions-item label="联系电话">{{ detail.application.applicantPhone }}</el-descriptions-item><el-descriptions-item label="身份证号码">{{ detail.application.applicantIdCardNo }}</el-descriptions-item><el-descriptions-item label="婚姻状态">{{ detail.application.maritalStatus === 'married' ? '已婚' : '未婚' }}</el-descriptions-item><el-descriptions-item label="工作单位">{{ detail.application.employerName }}</el-descriptions-item><el-descriptions-item label="职位">{{ detail.application.jobTitle }}</el-descriptions-item><el-descriptions-item label="单位地址" :span="2">{{ detail.application.employerAddress }}</el-descriptions-item><el-descriptions-item label="单位电话">{{ detail.application.employerPhone }}</el-descriptions-item><el-descriptions-item label="住宅地址">{{ detail.application.residentialAddress }}</el-descriptions-item><el-descriptions-item v-if="detail.application.maritalStatus === 'married'" label="配偶">{{ detail.application.spouseName }} / {{ detail.application.spousePhone }}</el-descriptions-item><el-descriptions-item label="紧急联系人">{{ detail.application.emergencyContactName }}（{{ detail.application.emergencyContactRelation }}）/ {{ detail.application.emergencyContactPhone }}</el-descriptions-item><el-descriptions-item label="其他信息" :span="2">{{ detail.application.otherInfo || '-' }}</el-descriptions-item></el-descriptions>
+        </section>
 
         <section v-if="detail.paymentType === 'loan'">
           <div class="section-title">办理流转</div>
+          <el-alert v-if="!detail.firstRepaymentDate" title="审批还款计划尚未填写首期还款日，请先完善贷款方案。" type="warning" :closable="false" show-icon class="first-repayment-date-alert" />
           <el-form ref="transitionFormRef" :model="transitionForm" :rules="transitionRules" inline size="small" class="transition-form">
             <el-form-item label="下一状态" prop="targetStatus">
               <el-select v-model="transitionForm.targetStatus" placeholder="请选择" style="width:180px" @change="handleTransitionStatusChange">
@@ -123,38 +131,51 @@
               <el-date-picker v-model="transitionForm.expectedFundingDate" type="date" value-format="yyyy-MM-dd" placeholder="请选择" style="width:160px" />
             </el-form-item>
             <el-form-item v-if="transitionForm.targetStatus === 'funded'" label="实际放款金额" prop="fundedAmountYuan">
-              <el-input-number v-model="transitionForm.fundedAmountYuan" :min="0.01" :precision="2" controls-position="right" style="width:160px" />
-              <div class="funded-amount-hint">审批金额：<strong>{{ money(detail.approvedAmountCents) }}</strong>，实际放款金额须与审批金额一致</div>
+              <el-input-number v-model="transitionForm.fundedAmountYuan" :min="0.01" :max="Number(detail.approvedAmountCents || 0) / 100" :precision="2" controls-position="right" style="width:160px" />
+              <div class="funded-amount-hint">低于审批金额时须填写差异说明和实际还款计划</div>
             </el-form-item>
+            <el-form-item v-if="transitionForm.targetStatus === 'funded'" label="实际放款日" prop="actualFundingDate"><el-date-picker v-model="transitionForm.actualFundingDate" type="date" value-format="yyyy-MM-dd" :picker-options="actualFundingDatePickerOptions" style="width:160px" /></el-form-item>
+            <el-form-item v-if="transitionForm.targetStatus === 'funded'" label="实际月供(元)" prop="actualMonthlyPaymentYuan"><el-input-number v-model="transitionForm.actualMonthlyPaymentYuan" :min="0.01" :precision="2" controls-position="right" style="width:160px" /></el-form-item>
+            <el-form-item v-if="transitionForm.targetStatus === 'funded'" label="实际期数" prop="actualTotalPeriods"><el-input-number v-model="transitionForm.actualTotalPeriods" :min="12" :max="120" :step="12" :precision="0" controls-position="right" style="width:140px" /></el-form-item>
+            <el-form-item v-if="transitionForm.targetStatus === 'funded'" label="实际首期还款日" prop="actualFirstRepaymentDate"><el-date-picker v-model="transitionForm.actualFirstRepaymentDate" type="date" value-format="yyyy-MM-dd" style="width:160px" /></el-form-item>
             <el-form-item label="处理说明" prop="remark">
               <el-input v-model.trim="transitionForm.remark" placeholder="处理说明或驳回原因" maxlength="500" show-word-limit style="width:260px" />
             </el-form-item>
             <el-form-item>
-<el-button v-hasPermi="['dist:finance:audit']" type="primary" @click="submitTransition">提交</el-button>
+              <el-button v-hasPermi="['dist:finance:audit']" type="primary" :loading="transitionSubmitting" @click="submitTransition">提交</el-button>
             </el-form-item>
           </el-form>
         </section>
 
         <section>
           <div class="section-title">资料核验</div>
-          <el-table :data="detail.materials || []" size="small" border class="finance-material-table">
+          <el-table :data="materialRows" size="small" border class="finance-material-table" :row-class-name="materialRowClass">
             <el-table-column type="index" label="序号" width="56" align="center" />
             <el-table-column label="资料类型" min-width="150">
-              <template slot-scope="scope">{{ materialTypeLabel(scope.row.materialType) }}</template>
+              <template slot-scope="scope">{{ materialDisplayName(scope.row) }}</template>
+            </el-table-column>
+            <el-table-column prop="materialName" label="自定义名称" min-width="140" show-overflow-tooltip>
+              <template slot-scope="scope">{{ scope.row.materialName || '-' }}</template>
             </el-table-column>
             <el-table-column prop="fileName" label="文件名称" min-width="220" show-overflow-tooltip />
+            <el-table-column label="版本" width="90" align="center">
+              <template slot-scope="scope"><el-tag size="mini" :type="scope.row.isCurrent === false ? 'info' : 'primary'">{{ scope.row.isCurrent === false ? '历史' : '当前' }}</el-tag></template>
+            </el-table-column>
+            <el-table-column label="替代关系" width="130" align="center">
+              <template slot-scope="scope"><span class="finance-material-relation">{{ scope.row.materialRelationText }}</span></template>
+            </el-table-column>
             <el-table-column label="状态" width="90" align="center">
               <template slot-scope="scope"><el-tag size="mini" :type="materialType(scope.row.reviewStatus)">{{ materialStatus(scope.row.reviewStatus) }}</el-tag></template>
             </el-table-column>
-            <el-table-column label="操作" width="310" align="center">
+            <el-table-column label="操作" width="230" align="center">
               <template slot-scope="scope">
                 <div class="finance-material-actions">
                   <el-button v-hasPermi="['dist:finance:query']" type="text" size="mini" icon="el-icon-view" @click="viewMaterial(scope.row)">查看</el-button>
                   <el-button v-hasPermi="['dist:finance:query']" type="text" size="mini" icon="el-icon-download" @click="downloadMaterial(scope.row)">下载</el-button>
-                  <el-button v-if="scope.row.reviewStatus === 'pending'" v-hasPermi="['dist:finance:edit']" type="text" size="mini" icon="el-icon-check" @click="reviewMaterial(scope.row, 'approved')">通过</el-button>
-                  <el-button v-if="scope.row.reviewStatus === 'pending'" v-hasPermi="['dist:finance:edit']" type="text" size="mini" icon="el-icon-close" @click="reviewMaterial(scope.row, 'rejected')">驳回</el-button>
-                  <el-upload v-if="scope.row.reviewStatus === 'rejected'" v-hasPermi="['dist:finance:edit']" :show-file-list="false" :http-request="option => supplementMaterial(scope.row, option)" action="#" class="finance-material-supplement">
-                    <el-button type="text" size="mini" icon="el-icon-upload2">重新上传</el-button>
+                  <el-button v-if="scope.row.isCurrent !== false && scope.row.reviewStatus === 'pending'" v-hasPermi="['dist:finance:edit']" type="text" size="mini" icon="el-icon-check" @click="reviewMaterial(scope.row, 'approved')">通过</el-button>
+                  <el-button v-if="scope.row.isCurrent !== false && scope.row.reviewStatus === 'pending'" v-hasPermi="['dist:finance:edit']" type="text" size="mini" icon="el-icon-close" @click="reviewMaterial(scope.row, 'rejected')">驳回</el-button>
+                  <el-upload v-if="scope.row.isCurrent !== false && scope.row.reviewStatus === 'rejected'" v-hasPermi="['dist:finance:edit']" action="#" :show-file-list="false" :http-request="option => supplementMaterial(scope.row, option)" class="finance-material-supplement">
+                    <el-button type="text" size="mini" icon="el-icon-upload2" :loading="supplementingMaterialId === scope.row.id">补传</el-button>
                   </el-upload>
                 </div>
               </template>
@@ -241,7 +262,8 @@ const MATERIAL_TYPE_LABELS = {
   bank_card: '本人银行卡',
   bank_statement: '银行卡流水',
   property_certificate: '房产证/不动产权证',
-  social_security_certificate: '社保缴纳凭证'
+  social_security_certificate: '社保缴纳凭证',
+  other: '其他证明'
 }
 
 export default {
@@ -255,6 +277,8 @@ export default {
       addOpen: false,
       editingPlan: false,
       savingForm: false,
+      transitionSubmitting: false,
+      supplementingMaterialId: undefined,
       detailOpen: false,
       detail: null,
       materialPreview: { visible: false, url: '', fileName: '', type: '' },
@@ -277,6 +301,9 @@ export default {
       queryParams: { pageNum: 1, pageSize: 10, orderNo: this.$route.query.orderNo || undefined, institutionName: undefined, status: undefined, paymentType: 'loan' },
       form: this.emptyForm(),
       transitionForm: this.emptyTransition(),
+      actualFundingDatePickerOptions: {
+        disabledDate: time => time.getTime() > Date.now()
+      },
       statusOptions: STATUSES.map(item => ({ value: item[0], label: item[1] })),
       // 主表单校验：建档必填字段
       // - orderId/institutionName/productName：必填 + 长度上限
@@ -318,6 +345,7 @@ export default {
       // - targetStatus：必选（决定后续字段是否必填）
       // - expectedFundingDate：仅当 targetStatus === 'funding_in_progress' 时必填，且必须晚于当前
       // - fundedAmountYuan：仅当 targetStatus === 'funded' 时必填，金额 > 0
+      // - firstRepaymentDate：历史档案原值为空且确认已放款时必填，必须填写银行首个应还日
       // - remark：条件必填（驳回时必填，参考 transitionFinanceCase 后端语义），最长 500
       transitionRules: {
         targetStatus: requiredSelect('下一状态'),
@@ -338,16 +366,37 @@ export default {
           ...conditionalRequiredRule('实际放款金额', () => this.transitionForm.targetStatus === 'funded'),
           ...amountRule('实际放款金额', { required: false, min: 0.01, allowZero: false })
         ],
+        actualFundingDate: [
+          ...conditionalRequiredRule('实际放款日', () => this.transitionForm.targetStatus === 'funded'),
+          { validator: (rule, value, callback) => value && new Date(`${value}T00:00:00`).getTime() > Date.now() ? callback(new Error('实际放款日不能晚于当前日期')) : callback(), trigger: 'change' }
+        ],
+        actualMonthlyPaymentYuan: [
+          ...conditionalRequiredRule('实际月供', () => this.isActualFundingReduced()),
+          ...amountRule('实际月供', { required: false, min: 0.01, allowZero: false })
+        ],
+        actualTotalPeriods: [
+          ...conditionalRequiredRule('实际期数', () => this.isActualFundingReduced()),
+          { validator: (rule, value, callback) => value != null && (!Number.isInteger(Number(value)) || Number(value) < 12 || Number(value) > 120 || Number(value) % 12 !== 0) ? callback(new Error('实际期数必须为12的整数倍且不超过120期')) : callback(), trigger: 'change' }
+        ],
+        actualFirstRepaymentDate: conditionalRequiredRule('实际首期还款日', () => this.isActualFundingReduced()),
         remark: [
           ...conditionalRequiredRule('处理说明', () => this.transitionForm.targetStatus === 'rejected'
             || (this.transitionForm.targetStatus === 'approved'
-              && (!this.detail || !this.detail.bankProviderCode || this.detail.bankProviderCode === 'manual'))),
+              && (!this.detail || !this.detail.bankProviderCode || this.detail.bankProviderCode === 'manual'))
+            || this.isActualFundingReduced()),
           ...lengthRule('处理说明', 500)
         ]
       }
     }
   },
   computed: {
+    needsReductionReason() {
+      return Number(this.form.applicationAmountYuan || 0) > 0
+        && Number(this.form.approvedAmountYuan || 0) < Number(this.form.applicationAmountYuan || 0)
+    },
+    materialRows() {
+      return this.buildMaterialVersionRows(this.detail && this.detail.materials)
+    },
     workbenchCards() {
       return [
         { key: 'all', label: '我的金融案件', value: this.overview.totalCaseCount || 0, level: 'normal' },
@@ -373,8 +422,8 @@ export default {
     }
   },
   methods: {
-    emptyForm() { return { orderId: undefined, institutionName: '', productName: '', approvedAmountYuan: undefined, annualRate: 0, totalPeriods: 36, monthlyPaymentYuan: undefined, firstRepaymentDate: '', materialType: '', uploadedMaterials: [], remark: '' } },
-    emptyTransition() { return { targetStatus: '', expectedFundingDate: '', fundedAmountYuan: undefined, remark: '' } },
+    emptyForm() { return { orderId: undefined, institutionName: '', productName: '', applicationAmountYuan: undefined, approvedAmountYuan: undefined, reductionReason: '', annualRate: 0, totalPeriods: 36, monthlyPaymentYuan: undefined, firstRepaymentDate: '', materialType: '', uploadedMaterials: [], remark: '' } },
+    emptyTransition() { return { targetStatus: '', expectedFundingDate: '', fundedAmountYuan: undefined, actualFundingDate: '', actualMonthlyPaymentYuan: undefined, actualTotalPeriods: undefined, actualFirstRepaymentDate: '', remark: '' } },
     formDraftKey(orderId, editing) { return `dist-finance-case:draft:${editing ? 'edit' : 'create'}:${orderId}` },
     readFormDraft(orderId, editing) {
       if (!orderId) return null
@@ -582,11 +631,12 @@ export default {
       }
       const order = this.loanOrderOptions.find(item => item.orderId === orderId)
       if (order) {
+        this.form.applicationAmountYuan = Number((Number(order.loanAmountCents || 0) / 100).toFixed(2))
         this.form.approvedAmountYuan = Number((Number(order.loanAmountCents || 0) / 100).toFixed(2))
         this.form.monthlyPaymentYuan = Number((Number(order.monthlyPaymentCents || 0) / 100).toFixed(2))
       }
     },
-    canEditPlan(detail) { return !!detail && detail.paymentType === 'loan' && ['draft', 'material_review', 'rejected'].includes(detail.status) },
+    canEditPlan(detail) { return !!detail && detail.paymentType === 'loan' && ['draft', 'material_review', 'rejected', 'approval_in_progress'].includes(detail.status) },
     openPlanEdit() {
       if (!this.detail) return
       this.editingPlan = true
@@ -594,7 +644,9 @@ export default {
         orderId: this.detail.orderId,
         institutionName: this.detail.institutionName === '待确认机构' ? '' : (this.detail.institutionName || ''),
         productName: this.detail.productName && this.detail.productName.indexOf('贷款方案') === 0 ? '' : (this.detail.productName || ''),
+        applicationAmountYuan: this.detail.applicationAmountCents == null ? undefined : Number((Number(this.detail.applicationAmountCents) / 100).toFixed(2)),
         approvedAmountYuan: this.detail.approvedAmountCents == null ? undefined : Number((Number(this.detail.approvedAmountCents) / 100).toFixed(2)),
+        reductionReason: this.detail.reductionReason || '',
         annualRate: this.detail.annualRate == null ? 0 : this.detail.annualRate,
         totalPeriods: this.detail.totalPeriods || 36,
         monthlyPaymentYuan: this.detail.monthlyPaymentCents == null ? undefined : Number((Number(this.detail.monthlyPaymentCents) / 100).toFixed(2)),
@@ -608,7 +660,7 @@ export default {
       this.addOpen = true
       this.$nextTick(() => this.$refs.formRef && this.$refs.formRef.clearValidate())
     },
-    submitForm() { this.$refs.formRef.validate(valid => { if (!valid) return; if (!this.editingPlan && !this.form.uploadedMaterials.length) { this.$modal.msgError('请至少上传一份按揭资料'); return } const editing = this.editingPlan; const orderId = this.form.orderId; const data = { orderId, institutionName: this.form.institutionName, productName: this.form.productName, approvedAmountCents: Math.round(Number(this.form.approvedAmountYuan) * 100), annualRate: this.form.annualRate, totalPeriods: this.form.totalPeriods, monthlyPaymentCents: Math.round(Number(this.form.monthlyPaymentYuan) * 100), firstRepaymentDate: this.form.firstRepaymentDate, materials: this.form.uploadedMaterials, remark: this.form.remark }; this.savingForm = true; saveFinanceCase(data).then(() => { this.removeFormDraft(orderId, editing); this.$modal.msgSuccess(editing ? '贷款方案已保存并生成还款台账' : '金融档案已建立，下一步请进行资料核验'); this.addOpen = false; this.editingPlan = false; this.getList(); if (editing) this.refreshDetail() }).finally(() => { this.savingForm = false }) }) },
+    submitForm() { this.$refs.formRef.validate(valid => { if (!valid) return; if (!this.editingPlan && !this.form.uploadedMaterials.length) { this.$modal.msgError('请至少上传一份按揭资料'); return } if (Number(this.form.approvedAmountYuan) > Number(this.form.applicationAmountYuan)) { this.$modal.msgError('审批金额不能高于申请金额'); return } if (this.needsReductionReason && !this.form.reductionReason) { this.$modal.msgError('审批降额时必须填写降额原因'); return } const editing = this.editingPlan; const orderId = this.form.orderId; const data = { orderId, institutionName: this.form.institutionName, productName: this.form.productName, approvedAmountCents: Math.round(Number(this.form.approvedAmountYuan) * 100), reductionReason: this.form.reductionReason || undefined, annualRate: this.form.annualRate, totalPeriods: this.form.totalPeriods, monthlyPaymentCents: Math.round(Number(this.form.monthlyPaymentYuan) * 100), firstRepaymentDate: this.form.firstRepaymentDate, materials: this.form.uploadedMaterials, remark: this.form.remark }; this.savingForm = true; saveFinanceCase(data).then(() => { this.removeFormDraft(orderId, editing); this.$modal.msgSuccess(editing ? '审批贷款方案已保存；实际放款后才会重算订单金额和台账' : '金融档案已建立，下一步请进行资料核验'); this.addOpen = false; this.editingPlan = false; this.getList(); if (editing) this.refreshDetail() }).finally(() => { this.savingForm = false }) }) },
     openDetail(row) {
       getFinanceCase(row.id).then(res => {
         this.detail = res.data
@@ -628,23 +680,55 @@ export default {
           return
         }
       }
-      if (targetStatus !== 'funded' || !this.detail) return
+      if (targetStatus !== 'funded') {
+        this.transitionForm.fundedAmountYuan = undefined
+        this.transitionForm.actualFundingDate = ''
+        this.transitionForm.actualMonthlyPaymentYuan = undefined
+        this.transitionForm.actualTotalPeriods = undefined
+        this.transitionForm.actualFirstRepaymentDate = ''
+        return
+      }
+      if (!this.detail) return
       const approvedAmountCents = Number(this.detail.approvedAmountCents || 0)
       this.transitionForm.fundedAmountYuan = approvedAmountCents > 0
         ? Number((approvedAmountCents / 100).toFixed(2))
         : undefined
+      this.transitionForm.actualFundingDate = this.localDateString(new Date())
+      this.transitionForm.actualMonthlyPaymentYuan = this.detail.monthlyPaymentCents == null ? undefined : Number((Number(this.detail.monthlyPaymentCents) / 100).toFixed(2))
+      this.transitionForm.actualTotalPeriods = this.detail.totalPeriods || undefined
+      this.transitionForm.actualFirstRepaymentDate = this.detail.firstRepaymentDate || ''
+    },
+    localDateString(date) {
+      const year = date.getFullYear()
+      const month = String(date.getMonth() + 1).padStart(2, '0')
+      const day = String(date.getDate()).padStart(2, '0')
+      return `${year}-${month}-${day}`
+    },
+    isActualFundingReduced() {
+      if (!this.detail || this.transitionForm.targetStatus !== 'funded') return false
+      const fundedCents = Math.round(Number(this.transitionForm.fundedAmountYuan || 0) * 100)
+      return fundedCents > 0 && fundedCents < Number(this.detail.approvedAmountCents || 0)
     },
     refreshDetail() { if (this.detail) this.openDetail(this.detail) },
     submitTransition() {
       this.$refs.transitionFormRef.validate(valid => {
         if (!valid) return
+        if (this.isActualFundingReduced() && !String(this.transitionForm.remark || '').trim()) {
+          this.$modal.msgError('实际放款低于审批金额时必须填写差异说明')
+          return
+        }
         const data = {
           financeCaseId: this.detail.id,
           targetStatus: this.transitionForm.targetStatus,
           expectedFundingDate: this.transitionForm.expectedFundingDate || undefined,
           fundedAmountCents: this.transitionForm.fundedAmountYuan === undefined ? undefined : Math.round(Number(this.transitionForm.fundedAmountYuan) * 100),
+          actualFundingDate: this.transitionForm.actualFundingDate || undefined,
+          actualMonthlyPaymentCents: this.transitionForm.actualMonthlyPaymentYuan === undefined ? undefined : Math.round(Number(this.transitionForm.actualMonthlyPaymentYuan) * 100),
+          actualTotalPeriods: this.transitionForm.actualTotalPeriods || undefined,
+          actualFirstRepaymentDate: this.transitionForm.actualFirstRepaymentDate || undefined,
           remark: this.transitionForm.remark
         }
+        this.transitionSubmitting = true
         transitionFinanceCase(data).then(() => {
           this.$modal.msgSuccess('状态已更新')
           this.transitionForm = this.emptyTransition()
@@ -653,32 +737,35 @@ export default {
           })
           this.refreshDetail()
           this.getList()
-        })
+        }).finally(() => { this.transitionSubmitting = false })
       })
     },
-    reviewMaterial(row, status) { const reject = status === 'rejected'; const done = remark => reviewFinanceMaterial({ materialId: row.id, reviewStatus: status, reviewRemark: remark || '' }).then(() => { this.$modal.msgSuccess('资料核验已保存'); this.refreshDetail() }); if (reject) { this.$prompt('请输入驳回原因', '驳回资料', { inputPattern: /\S+/, inputErrorMessage: '驳回原因不能为空' }).then(({ value }) => done(value)).catch(() => {}) } else done('资料核验通过') },
     supplementMaterial(row, option) {
-      if (!this.detail || !this.detail.id || !this.detail.orderId) {
-        const error = new Error('金融档案信息不完整')
-        this.$modal.msgError(error.message)
-        option.onError(error)
+      if (!this.detail || !row || !row.id) {
+        option.onError(new Error('金融资料不存在'))
         return
       }
-      uploadFinanceMaterial(this.detail.orderId, option.file).then(response => {
-        const uploaded = response.data || {}
-        if (!uploaded.objectKey) throw new Error('未获取到上传文件标识')
+      this.supplementingMaterialId = row.id
+      uploadFinanceMaterial(this.detail.orderId, option.file).then(res => {
+        const uploaded = res.data || {}
+        if (!uploaded.objectKey) throw new Error('未获取到补传文件标识')
         return supplementFinanceMaterial({
           financeCaseId: this.detail.id,
+          replaceMaterialId: row.id,
           materialType: row.materialType,
           fileName: uploaded.originalFilename || option.file.name,
           objectKey: uploaded.objectKey
         })
       }).then(() => {
         option.onSuccess()
-        this.$modal.msgSuccess('补件已提交，等待重新核验')
+        this.$modal.msgSuccess('补传资料已登记，原附件已保留为历史版本')
         this.refreshDetail()
-      }).catch(error => option.onError(error))
+        this.getList()
+      }).catch(error => option.onError(error)).finally(() => {
+        this.supplementingMaterialId = undefined
+      })
     },
+    reviewMaterial(row, status) { const reject = status === 'rejected'; const done = remark => reviewFinanceMaterial({ materialId: row.id, reviewStatus: status, reviewRemark: remark || '' }).then(() => { this.$modal.msgSuccess(reject ? '资料已驳回，案件已通知车主补件' : '资料核验已保存'); this.refreshDetail(); this.getList() }); if (reject) { this.$prompt('请输入驳回原因。确认后案件将自动驳回并通知车主。', '驳回资料并通知车主', { inputPattern: /\S+/, inputErrorMessage: '驳回原因不能为空', confirmButtonText: '确认驳回', cancelButtonText: '取消' }).then(({ value }) => done(value)).catch(() => {}) } else done('资料核验通过') },
     registerRepayment(row) {
       this.normalRepaymentForm = { repaymentRecordId: row.id, periodNo: row.periodNo, dueAmountCents: row.dueAmountCents, actualPaidYuan: row.dueAmountCents == null ? undefined : Number(row.dueAmountCents) / 100, remainingRepaymentAmountCents: undefined, paidTime: '', remark: '金融部登记银行还款' }
       this.normalRepaymentOpen = true
@@ -741,26 +828,79 @@ export default {
       return /\.pdf$/.test(source) ? 'pdf' : ''
     },
     materialTypeLabel(type) { return MATERIAL_TYPE_LABELS[type] || type || '其他资料' },
+    materialDisplayName(row) { return row && row.materialType === 'other' ? (row.materialName || '其他证明') : this.materialTypeLabel(row && row.materialType) },
+    materialRowClass({ row }) { return row && row.isCurrent === false ? 'finance-material-row--history' : '' },
+    materialId(value) {
+      const id = Number(value)
+      return Number.isSafeInteger(id) && id > 0 ? id : null
+    },
+    buildMaterialVersionRows(materials) {
+      const rows = Array.isArray(materials) ? materials.filter(Boolean) : []
+      const rowById = new Map()
+      rows.forEach(row => {
+        const id = this.materialId(row.id)
+        if (id !== null && !rowById.has(id)) rowById.set(id, row)
+      })
+
+      // replacesMaterialId 指向被替代的旧附件；同一旧附件最多只能由一个新版本替代。
+      const replacementByOldId = new Map()
+      rows.forEach(row => {
+        const oldId = this.materialId(row.replacesMaterialId)
+        if (oldId !== null && rowById.has(oldId) && !replacementByOldId.has(oldId)) {
+          replacementByOldId.set(oldId, row)
+        }
+      })
+
+      const replacedIds = new Set(replacementByOldId.keys())
+      const visited = new Set()
+      const orderedRows = []
+      const relationText = row => {
+        const id = this.materialId(row.id)
+        const replacement = id === null ? null : replacementByOldId.get(id)
+        if (replacement) return replacement.isCurrent !== false ? '已被当前版替代' : '已被后续版替代'
+        const oldId = this.materialId(row.replacesMaterialId)
+        if (oldId !== null) return rowById.has(oldId) ? '补传自上一版' : '补传版本'
+        return '-'
+      }
+      const appendChain = start => {
+        const chainIds = new Set()
+        let row = start
+        while (row && !visited.has(row)) {
+          visited.add(row)
+          orderedRows.push(Object.assign({}, row, { materialRelationText: relationText(row) }))
+          const oldId = this.materialId(row.replacesMaterialId)
+          // 数据异常时停止回溯，随后由兜底遍历补齐未展示的附件，避免循环或缺失导致页面异常。
+          if (oldId === null || chainIds.has(oldId)) break
+          chainIds.add(oldId)
+          row = rowById.get(oldId)
+        }
+      }
+
+      // 未被后续版本指向的附件是版本链最新端，按接口原有顺序作为每条链的起点。
+      rows.forEach(row => {
+        const id = this.materialId(row.id)
+        if (id === null || !replacedIds.has(id)) appendChain(row)
+      })
+      rows.forEach(appendChain)
+      return orderedRows
+    },
     resetMaterialPreview() { this.materialPreview = { visible: false, url: '', fileName: '', type: '' } },
     orderOptionLabel(item) { return `${item.orderNo} · ${item.customerName || '-'} · ${item.variantName || '-'}` },
     money(cents) { return `${(Number(cents || 0) / 100).toFixed(2)} 元` },
     statusMeta(status) { const item = STATUSES.find(value => value[0] === status); return item ? { label: item[1], type: item[2] } : { label: status || '-', type: 'info' } },
-    nextStatuses(status) { const map = { draft: ['material_review'], material_review: ['approval_in_progress', 'rejected'], approval_in_progress: ['approved', 'rejected'], approved: ['funding_in_progress'], funding_in_progress: ['funded'], funded: ['repaying'], repaying: ['settled'] }; return (map[status] || []).map(value => ({ value, label: this.statusMeta(value).label })) },
+    nextStatuses(status) { const map = { draft: ['material_review'], material_review: ['approval_in_progress', 'rejected'], rejected: ['material_review'], approval_in_progress: ['approved', 'rejected'], approved: ['funding_in_progress'], funding_in_progress: ['funded'], funded: ['repaying'], repaying: ['settled'] }; return (map[status] || []).map(value => ({ value, label: this.statusMeta(value).label })) },
     approvalMaterialIssue() {
       if (!this.detail || !Array.isArray(this.detail.materials)) return '资料明细尚未加载完成，请刷新后重试'
       const required = ['credit_report', 'id_card_front', 'id_card_back', 'driver_license_front', 'driver_license_back', 'bank_card', 'bank_statement']
-      const current = {}
-      this.detail.materials.forEach(item => {
-        if (!item.materialType) return
-        if (!current[item.materialType] || Number(item.id || 0) > Number(current[item.materialType].id || 0)) current[item.materialType] = item
-      })
-      const missing = required.filter(type => !current[type])
+      const current = this.detail.materials.filter(item => item && item.isCurrent !== false)
+      const currentTypes = new Set(current.map(item => item.materialType))
+      const missing = required.filter(type => !currentTypes.has(type))
       if (missing.length) return `缺少必交资料：${missing.map(type => this.materialTypeLabel(type)).join('、')}`
-      const pending = required.filter(type => current[type].reviewStatus === 'pending')
-      if (pending.length) return `以下资料尚待核验：${pending.map(type => this.materialTypeLabel(type)).join('、')}`
-      const rejected = required.filter(type => current[type].reviewStatus === 'rejected')
-      if (rejected.length) return `以下资料已驳回，请补件后重新核验：${rejected.map(type => this.materialTypeLabel(type)).join('、')}`
-      return required.some(type => current[type].reviewStatus !== 'approved') ? '必交资料核验状态异常，请刷新后重试' : ''
+      const pending = current.filter(item => item.reviewStatus === 'pending')
+      if (pending.length) return `以下当前资料尚待核验：${pending.map(item => this.materialDisplayName(item)).join('、')}`
+      const rejected = current.filter(item => item.reviewStatus === 'rejected')
+      if (rejected.length) return `以下当前资料已驳回，请车主补件后重新核验：${rejected.map(item => this.materialDisplayName(item)).join('、')}`
+      return current.some(item => item.reviewStatus !== 'approved') ? '当前资料核验状态异常，请刷新后重试' : ''
     },
     materialStatus(status) { return { pending: '待核验', approved: '已通过', rejected: '已驳回' }[status] || status },
     materialType(status) { return { pending: 'warning', approved: 'success', rejected: 'danger' }[status] || 'info' }
@@ -800,10 +940,13 @@ section { margin-top: 24px; }
 .operator { margin-left: 8px; color: #909399; }
 .upload-list { margin-top: 8px; color: #606266; line-height: 24px; }
 .finance-material-actions { display: flex; align-items: center; justify-content: center; gap: 8px; white-space: nowrap; }
-.finance-material-supplement { display: inline-flex; }
 .finance-material-actions ::v-deep .el-button { margin-left: 0; }
+.finance-material-relation { display: inline-block; max-width: 100%; line-height: 18px; word-break: break-all; }
+.finance-material-table ::v-deep .finance-material-row--history { color: #909399; background: #fafafa; }
 .funded-amount-hint { margin-top: 6px; color: #909399; font-size: 12px; line-height: 18px; white-space: nowrap; }
 .funded-amount-hint strong { color: #303133; font-weight: 600; }
+.first-repayment-date-hint { margin-top: 6px; color: #909399; font-size: 12px; line-height: 18px; }
+.first-repayment-date-alert { margin-bottom: 12px; }
 .repayment-plan-alert { margin-bottom: 12px; }
 .material-preview { display: flex; min-height: 520px; align-items: center; justify-content: center; background: #f5f7fa; }
 .material-preview__image { max-width: 100%; max-height: 70vh; }

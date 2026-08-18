@@ -24,6 +24,14 @@ public class DistFinanceSettlement extends BaseEntity {
     private String beneficiaryName;
     private String ledgerType;
     private Long totalAmountCents;
+    /** 结算确认时固化的税前收益，历史 totalAmountCents 保留作为兼容字段。 */
+    private Long grossAmountCents;
+    private Long computedTaxCents;
+    private Long taxAdjustmentCents;
+    private Long finalTaxCents;
+    private Long netAmountCents;
+    /** 命中的税务规则完整快照，后续调整规则不会改写历史结算。 */
+    private String taxRuleSnapshotJson;
     private Integer ledgerCount;
     private String settlementStatus;
     private LocalDate periodStart;

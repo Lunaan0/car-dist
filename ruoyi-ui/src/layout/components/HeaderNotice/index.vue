@@ -5,6 +5,12 @@
         <span class="notice-title">通知公告</span>
         <span class="notice-mark-all" @click="markAllRead">全部已读</span>
       </div>
+      <div v-if="businessUnreadCount > 0" class="business-task-entry" @click="openBusinessNotifications">
+        <i class="el-icon-message-solid"></i>
+        <span>业务待办</span>
+        <b>{{ businessUnreadCount }} 条未读</b>
+        <i class="el-icon-arrow-right"></i>
+      </div>
       <div v-if="noticeLoading" class="notice-loading"><i class="el-icon-loading"></i> 加载中...</div>
       <div v-else-if="noticeList.length === 0" class="notice-empty"><i class="el-icon-inbox"></i><br>暂无公告</div>
       <div v-else>
@@ -20,7 +26,7 @@
 
     <div v-popover:noticePopover class="right-menu-item hover-effect notice-trigger" @mouseenter="onNoticeEnter" @mouseleave="onNoticeLeave">
       <svg-icon icon-class="bell" />
-      <span v-if="unreadCount > 0" class="notice-badge">{{ unreadCount }}</span>
+      <span v-if="totalUnreadCount > 0" class="notice-badge">{{ totalUnreadCount }}</span>
     </div>
 
     <notice-detail-view ref="noticeViewRef" />
@@ -30,22 +36,30 @@
 <script>
 import NoticeDetailView from './DetailView'
 import { listNoticeTop, markNoticeRead, markNoticeReadAll } from '@/api/system/notice'
+import { getBusinessNotificationSummary } from '@/api/system/businessNotification'
+import { navigateToAuthorizedRoute } from '@/utils/businessNotificationNavigation'
 
 export default {
   name: 'HeaderNotice',
   components: { NoticeDetailView },
   data() {
     return {
-      noticeList: [], // 通知列表
-      unreadCount: 0, // 未读数量
-      noticeLoading: false, // 加载状态
-      noticeVisible: false, // 弹出层显示状态
-      noticeLeaveTimer: null // 鼠标离开计时器
+      noticeList: [],
+      unreadCount: 0,
+      businessUnreadCount: 0,
+      noticeLoading: false,
+      noticeVisible: false,
+      noticeLeaveTimer: null,
+      noticeRefreshTimer: null
+    }
+  },
+  computed: {
+    totalUnreadCount() {
+      return this.unreadCount + this.businessUnreadCount
     }
   },
   mounted() {
     this.loadNoticeTop()
-    // 铃铛页签长时间打开时同步未读数，避免提现提交后必须整页刷新。
     this.noticeRefreshTimer = setInterval(() => this.loadNoticeTop(), 30000)
   },
   beforeDestroy() {
@@ -53,14 +67,10 @@ export default {
     clearInterval(this.noticeRefreshTimer)
   },
   methods: {
-    // 鼠标移入铃铛区域
     onNoticeEnter() {
       clearTimeout(this.noticeLeaveTimer)
       this.noticeVisible = true
-      // 移入铃铛时立即刷新，提交提现后无需等待下一轮定时刷新。
-      if (!this.noticeLoading) {
-        this.loadNoticeTop()
-      }
+      if (!this.noticeLoading) this.loadNoticeTop()
       this.$nextTick(() => {
         const popper = this.$refs.noticePopover.$refs.popper
         if (popper && !popper._noticeBound) {
@@ -72,38 +82,47 @@ export default {
         }
       })
     },
-    // 鼠标离开铃铛区域
     onNoticeLeave() {
       this.noticeLeaveTimer = setTimeout(() => { this.noticeVisible = false }, 150)
     },
-    // 加载顶部公告列表
     loadNoticeTop() {
       this.noticeLoading = true
       listNoticeTop().then(res => {
         this.noticeList = res.data || []
-        this.unreadCount = res.unreadCount !== undefined ? res.unreadCount : this.noticeList.filter(n => !n.isRead).length
-      }).finally(() => {
+        this.unreadCount = res.unreadCount !== undefined ? res.unreadCount : this.noticeList.filter(item => !item.isRead).length
+      }).catch(() => {}).finally(() => {
         this.noticeLoading = false
       })
+      getBusinessNotificationSummary().then(res => {
+        this.businessUnreadCount = Number((res.data || {}).unreadCount) || 0
+      }).catch(() => {
+        // Accounts without this role permission continue to receive only general notices.
+        this.businessUnreadCount = 0
+      })
     },
-    // 预览公告详情
     previewNotice(item) {
       if (!item.isRead) {
         markNoticeRead(item.noticeId).catch(() => {})
-        item.isRead = true
-        const idx = this.noticeList.indexOf(item)
-        if (idx !== -1) this.$set(this.noticeList, idx, { ...item, isRead: true })
+        const index = this.noticeList.indexOf(item)
+        if (index !== -1) this.$set(this.noticeList, index, { ...item, isRead: true })
         this.unreadCount = Math.max(0, this.unreadCount - 1)
       }
       this.$refs.noticeViewRef.open(item.noticeId)
     },
-    // 全部已读
     markAllRead() {
-      const ids = this.noticeList.map(n => n.noticeId).join(',')
+      const ids = this.noticeList.map(item => item.noticeId).join(',')
       if (!ids) return
       markNoticeReadAll(ids).catch(() => {})
-      this.noticeList = this.noticeList.map(n => ({ ...n, isRead: true }))
+      this.noticeList = this.noticeList.map(item => ({ ...item, isRead: true }))
       this.unreadCount = 0
+    },
+    openBusinessNotifications() {
+      this.noticeVisible = false
+      if (!navigateToAuthorizedRoute(this.$router, this.$store.state.permission.routes, {
+        name: 'BusinessNotificationCenter'
+      })) {
+        this.$modal.msgWarning('当前账号未配置业务通知中心菜单权限')
+      }
     }
   }
 }
@@ -118,74 +137,25 @@ export default {
     position: absolute;
     top: 7px;
     right: -3px;
-    background: #f56c6c;
+    min-width: 16px;
+    height: 16px;
+    padding: 0 4px;
+    line-height: 16px;
+    text-align: center;
     color: #fff;
+    background: #f56c6c;
     border-radius: 10px;
     font-size: 10px;
-    height: 16px;
-    line-height: 16px;
-    padding: 0 4px;
-    min-width: 16px;
-    text-align: center;
-    white-space: nowrap;
-    pointer-events: none;
   }
 }
-.notice-popover {
-  padding: 0 !important;
-}
-.notice-popover .notice-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 10px 14px;
-  background: #f7f9fb;
-  border-bottom: 1px solid #eee;
-  font-size: 13px;
-  font-weight: 600;
-  color: #333;
-}
-.notice-popover .notice-mark-all {
-  font-size: 12px;
-  color: #409EFF;
-  font-weight: normal;
-  cursor: pointer;
-}
-.notice-popover .notice-mark-all:hover { color: #2b7cc1; }
-.notice-popover .notice-loading,
-.notice-popover .notice-empty {
-  padding: 24px;
-  text-align: center;
-  color: #bbb;
-  font-size: 12px;
-  line-height: 1.8;
-}
-.notice-popover .notice-item {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 10px 14px;
-  border-bottom: 1px solid #f5f5f5;
-  cursor: pointer;
-  transition: background 0.15s;
-}
-.notice-popover .notice-item:last-child { border-bottom: none; }
+.notice-popover .notice-header { display: flex; justify-content: space-between; padding: 10px 12px; border-bottom: 1px solid #eee; }
+.notice-popover .notice-mark-all { color: #2b7cc1; cursor: pointer; }
+.notice-popover .business-task-entry { display: flex; align-items: center; gap: 8px; padding: 10px 12px; color: #b85c00; background: #fff7e8; border-bottom: 1px solid #f1e2ca; cursor: pointer; }
+.notice-popover .business-task-entry b { margin-left: auto; font-size: 12px; font-weight: 500; }
+.notice-popover .notice-loading, .notice-popover .notice-empty { padding: 24px; text-align: center; color: #909399; }
+.notice-popover .notice-item { display: flex; align-items: center; gap: 8px; padding: 10px 12px; cursor: pointer; border-bottom: 1px solid #f3f3f3; }
 .notice-popover .notice-item:hover { background: #f7f9fb; }
-.notice-popover .notice-item.is-read .notice-tag,
-.notice-popover .notice-item.is-read .notice-item-title,
-.notice-popover .notice-item.is-read .notice-item-date { opacity: 0.45; filter: grayscale(1); color: #999; }
-.notice-popover .notice-tag { flex-shrink: 0; }
-.notice-popover .notice-item-title {
-  flex: 1;
-  font-size: 12px;
-  color: #333;
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-}
-.notice-popover .notice-item-date {
-  flex-shrink: 0;
-  font-size: 11px;
-  color: #bbb;
-}
+.notice-popover .notice-item-title { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.notice-popover .notice-item-date { color: #999; font-size: 12px; }
+.notice-popover .notice-item.is-read { opacity: 0.55; }
 </style>

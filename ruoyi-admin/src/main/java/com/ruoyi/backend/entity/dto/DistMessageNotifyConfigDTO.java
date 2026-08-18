@@ -25,7 +25,7 @@ public class DistMessageNotifyConfigDTO {
 
     @Valid
     @NotEmpty(message = "通知场景配置不能为空")
-    @Size(min = 5, max = 5, message = "通知场景配置必须覆盖订单、售后、奖励、业绩、系统公告五类场景")
+    @Size(min = 11, max = 11, message = "通知场景配置必须完整覆盖 11 类标准通知场景")
     private List<DistMessageNotifySceneDTO> sceneConfigs;
 
     private String configDescription;

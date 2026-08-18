@@ -16,6 +16,12 @@ public class FinanceSettlementVO {
     private String beneficiaryName;
     private String ledgerType;
     private Long totalAmountCents;
+    private Long grossAmountCents;
+    private Long computedTaxCents;
+    private Long taxAdjustmentCents;
+    private Long finalTaxCents;
+    private Long netAmountCents;
+    private String taxRuleSnapshotJson;
     private Integer ledgerCount;
     private String settlementStatus;
     private LocalDate periodStart;

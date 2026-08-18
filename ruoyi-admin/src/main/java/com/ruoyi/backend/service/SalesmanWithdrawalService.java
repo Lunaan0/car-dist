@@ -23,7 +23,7 @@ import org.springframework.beans.BeanUtils;
 @RequiredArgsConstructor
 public class SalesmanWithdrawalService {
 
-    private static final String STATUS_AVAILABLE = "available";
+    private static final String STATUS_SETTLED = "settled";
     private static final List<String> CASH_LEDGER_TYPES = List.of("commission", "delivery_service_fee");
     private final DistFinanceLedgerMapper ledgerMapper;
     private final DistFinanceWithdrawalMapper withdrawalMapper;
@@ -116,8 +116,8 @@ public class SalesmanWithdrawalService {
         return ledgerMapper.selectList(new LambdaQueryWrapper<DistFinanceLedger>()
             .eq(DistFinanceLedger::getBeneficiaryUserId, salesmanId)
             .in(DistFinanceLedger::getLedgerType, CASH_LEDGER_TYPES)
-            // available 表示佣金已经满足来源条件且尚未被结算单或提现单冻结。
-            .eq(DistFinanceLedger::getLedgerStatus, STATUS_AVAILABLE)
+            // 仅财务已核税并完成入账的 settled 台账可提现。
+            .eq(DistFinanceLedger::getLedgerStatus, STATUS_SETTLED)
             .isNull(DistFinanceLedger::getWithdrawalId)
             .orderByAsc(DistFinanceLedger::getId));
     }

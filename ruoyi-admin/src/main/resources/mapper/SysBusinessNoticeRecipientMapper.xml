@@ -63,9 +63,15 @@
     <sql id="visibleWhere">
         WHERE r.user_id = #{userId}
           AND n.status = '0'
-                <if test="deptId != null">
-                    AND r.dept_id = #{deptId}
-                </if>
+                <!-- 未归属部门必须有独立条件；null 仍表示不限制部门，不能混用。 -->
+                <choose>
+                    <when test="unassignedDept == true">
+                        AND r.dept_id IS NULL
+                    </when>
+                    <when test="deptId != null">
+                        AND r.dept_id = #{deptId}
+                    </when>
+                </choose>
                 <if test="roleKey != null and roleKey != ''">
                     AND r.role_key = #{roleKey}
                 </if>
@@ -131,6 +137,20 @@
         <include refid="visibleWhere"/>
         ORDER BY (r.process_status = 'pending') DESC, n.create_time DESC, r.id DESC
         LIMIT #{offset}, #{pageSize}
+    </select>
+
+    <select id="selectEnabledRoleOptions" resultType="com.ruoyi.backend.entity.vo.SysBusinessNoticeRoleOptionVO">
+        SELECT role_key, role_name
+        FROM sys_role
+        WHERE status = '0' AND del_flag = '0'
+        ORDER BY role_sort, role_id
+    </select>
+
+    <select id="selectEnabledDeptOptions" resultType="com.ruoyi.backend.entity.vo.SysBusinessNoticeDeptOptionVO">
+        SELECT dept_id, dept_name
+        FROM sys_dept
+        WHERE status = '0' AND del_flag = '0'
+        ORDER BY parent_id, order_num, dept_id
     </select>
 
     <select id="selectDetail" resultType="com.ruoyi.backend.entity.vo.SysBusinessNoticeVO">

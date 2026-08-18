@@ -22,11 +22,11 @@ import java.util.Map;
 class MessageNotifyConfigAssembler {
 
     private static final String CONFIG_DESCRIPTION =
-        "统一维护订单、线索、售后、续保、佣金、提现、业绩、系统公告和权益九类消息的触达规则、文案模板与推送时机";
+        "统一维护订单、线索、售后、续保、佣金、提现、业绩、系统公告、权益、异常任务、维保改期和车辆保养十二类消息的触达规则、文案模板与推送时机";
     private static final List<String> SCENE_ORDER = List.of(
         "order", "lead", "after_sale", "insurance_renewal", "commission", "withdrawal", "performance",
-        "system_announcement", "benefit", "exception");
-    private static final Map<String, String> BUSINESS_TYPE_CODE_MAP = Map.of(
+        "system_announcement", "benefit", "exception", "maintenance_appointment_change", "vehicle_maintenance_due");
+    private static final Map<String, String> BUSINESS_TYPE_CODE_MAP = withMaintenanceScenes(Map.of(
         "withdrawal", "finance_withdrawal",
         "order", "trade_order",
         "lead", "sales_lead",
@@ -36,8 +36,8 @@ class MessageNotifyConfigAssembler {
         "performance", "performance_report",
         "system_announcement", "system_notice",
         "benefit", "benefit_grant",
-        "exception", "system_exception");
-    private static final Map<String, String> SCENE_NAME_MAP = Map.of(
+        "exception", "system_exception"), "maintenance_appointment", "after_sale");
+    private static final Map<String, String> SCENE_NAME_MAP = withMaintenanceScenes(Map.of(
         "withdrawal", "提现申请",
         "order", "订单通知",
         "lead", "线索提醒",
@@ -47,8 +47,8 @@ class MessageNotifyConfigAssembler {
         "performance", "业绩通知",
         "system_announcement", "系统公告",
         "benefit", "权益通知",
-        "exception", "异常任务");
-    private static final Map<String, String> SCENE_DESCRIPTION_MAP = Map.of(
+        "exception", "异常任务"), "维保预约改期", "车辆保养提醒");
+    private static final Map<String, String> SCENE_DESCRIPTION_MAP = withMaintenanceScenes(Map.of(
         "withdrawal", "用于业务员提交佣金提现申请后通知财务部门及时审核与付款，后台铃铛仅向财务部门和超级管理员展示",
         "order", "用于订单提报、支付、交付等关键节点的提醒，确保客户、业务员和管理层同步掌握订单状态",
         "lead", "用于客户选店后自动分配给业务员的线索提醒，帮助业务员及时跟进购车意向",
@@ -58,8 +58,10 @@ class MessageNotifyConfigAssembler {
         "performance", "用于业绩生成、达成播报、结算通知，保障全网业绩信息同步",
         "system_announcement", "用于总部公告、制度更新、活动通知等全局消息统一下发",
         "benefit", "用于权益授予、权益变更和权益到期提醒，统一权益口径和查看入口",
-        "exception", "用于系统任务失败、通知投递失败和死信升级，仅生成后台超级管理员告警");
-    private static final Map<String, String> SCENE_TIMING_CODE_MAP = Map.of(
+        "exception", "用于系统任务失败、通知投递失败和死信升级，仅生成后台超级管理员告警"),
+        "车主或技师发起、确认、拒绝、撤回及系统失效维保预约改期时通知相关双方",
+        "车辆进入车主设置的保养里程提醒区间，或售后人工发起提醒");
+    private static final Map<String, String> SCENE_TIMING_CODE_MAP = withMaintenanceScenes(Map.of(
         "withdrawal", "withdrawal_submitted",
         "order", "order_paid",
         "lead", "lead_assigned",
@@ -69,8 +71,8 @@ class MessageNotifyConfigAssembler {
         "performance", "performance_generated",
         "system_announcement", "manual_publish",
         "benefit", "benefit_granted",
-        "exception", "system_task_failed");
-    private static final Map<String, String> SCENE_TIMING_NAME_MAP = Map.of(
+        "exception", "system_task_failed"), "appointment_change_status", "mileage_threshold");
+    private static final Map<String, String> SCENE_TIMING_NAME_MAP = withMaintenanceScenes(Map.of(
         "withdrawal", "业务员提交提现申请并成功冻结台账后立即触发",
         "order", "订单支付后立即触发",
         "lead", "线索分配给业务员后立即触发",
@@ -80,8 +82,9 @@ class MessageNotifyConfigAssembler {
         "performance", "业绩生成后触发",
         "system_announcement", "公告发布时手动触发",
         "benefit", "权益授予后立即触发",
-        "exception", "系统任务或通知投递达到失败阈值后立即触发");
-    private static final Map<String, String> RECEIVER_SCOPE_MAP = Map.of(
+        "exception", "系统任务或通知投递达到失败阈值后立即触发"),
+        "改期状态发生变化后立即触发", "进入保养里程阈值");
+    private static final Map<String, String> RECEIVER_SCOPE_MAP = withMaintenanceScenes(Map.of(
         "withdrawal", "财务部门及超级管理员",
         "order", "下单客户、归属业务员、直属上级",
         "lead", "线索归属业务员",
@@ -91,8 +94,8 @@ class MessageNotifyConfigAssembler {
         "performance", "业绩归属人、直属上级、总部管理",
         "system_announcement", "按公告指定范围统一触达",
         "benefit", "权益获得人",
-        "exception", "仅超级管理员");
-    private static final Map<String, String> APP_TITLE_TEMPLATE_MAP = Map.of(
+        "exception", "仅超级管理员"), "维保订单车主及承接技师", "购车客户");
+    private static final Map<String, String> APP_TITLE_TEMPLATE_MAP = withMaintenanceScenes(Map.of(
         "withdrawal", "新的佣金提现申请",
         "order", "订单进度通知",
         "lead", "线索提醒",
@@ -102,8 +105,8 @@ class MessageNotifyConfigAssembler {
         "performance", "业绩播报通知",
         "system_announcement", "总部公告通知",
         "benefit", "权益通知",
-        "exception", "系统异常待处理");
-    private static final Map<String, String> APP_CONTENT_TEMPLATE_MAP = Map.of(
+        "exception", "系统异常待处理"), "维保预约时间变更", "您的{vehicleName}需要保养");
+    private static final Map<String, String> APP_CONTENT_TEMPLATE_MAP = withMaintenanceScenes(Map.of(
         "withdrawal", "业务员 {applicantName} 提交了提现申请 {withdrawalNo}，金额 {amount} 元，请及时审核处理。",
         "order", "订单 {orderNo} {orderStatus}，客户 {customerName}，请及时查看订单详情。",
         "lead", "客户 {customerName} 对 {carModelName} 感兴趣，请及时跟进。",
@@ -113,8 +116,10 @@ class MessageNotifyConfigAssembler {
         "performance", "您在 {period} 的业绩已生成，本期业绩金额 {amount} 元，请及时查收。",
         "system_announcement", "{noticeTitle} 已发布，请及时查看公告详情并按要求执行。",
         "benefit", "您的 {benefitName} 已生效，请及时查看权益详情。",
-        "exception", "系统任务 {taskName} 执行失败：{failureReason}，请及时核查处理。");
-    private static final Map<String, String> APP_REDIRECT_PATH_MAP = Map.of(
+        "exception", "系统任务 {taskName} 执行失败：{failureReason}，请及时核查处理。"),
+        "维保订单 {orderNo} 的预约改期状态为 {changeStatus}，请及时查看。",
+        "当前里程{currentMileage}km，建议在{targetMileage}km保养，剩余{remainingMileage}km。");
+    private static final Map<String, String> APP_REDIRECT_PATH_MAP = withMaintenanceScenes(Map.of(
         "withdrawal", "/pages/salesman/mine/commission",
         "order", "/pages/salesman/order/index",
         "lead", "/pages/salesman/lead/index",
@@ -124,8 +129,8 @@ class MessageNotifyConfigAssembler {
         "performance", "/pages/salesman/mine/overview",
         "system_announcement", "/pages/salesman/mine/notifications",
         "benefit", "/pages/salesman/mine/notifications",
-        "exception", "/business-outbox");
-    private static final Map<String, String> SMS_CONTENT_EXAMPLE_MAP = Map.of(
+        "exception", "/business-outbox"), "/pages/owner/maintenance-order-detail", "/pages/owner/reminder-settings");
+    private static final Map<String, String> SMS_CONTENT_EXAMPLE_MAP = withMaintenanceScenes(Map.of(
         "withdrawal", "【平台通知】业务员{applicantName}提交提现申请{withdrawalNo}，金额{amount}元，请及时审核处理。",
         "order", "【平台通知】订单{orderNo}已支付成功，请及时跟进客户{customerName}的交付流程。",
         "lead", "【平台通知】客户{customerName}对{carModelName}感兴趣，请及时跟进。",
@@ -135,8 +140,10 @@ class MessageNotifyConfigAssembler {
         "performance", "【平台通知】您在{period}的业绩已生成，金额{amount}元，请及时查看。",
         "system_announcement", "【平台公告】{noticeTitle}已发布，请登录系统查看公告详情。",
         "benefit", "【平台通知】您的{benefitName}已生效，请登录系统查看详情。",
-        "exception", "【系统告警】任务{taskName}执行失败，请管理员登录后台核查。");
-    private static final Map<String, String> WECHAT_CONTENT_EXAMPLE_MAP = Map.of(
+        "exception", "【系统告警】任务{taskName}执行失败，请管理员登录后台核查。"),
+        "【平台通知】维保订单{orderNo}预约改期状态为{changeStatus}，请登录 App 查看。",
+        "您的{vehicleName}当前里程{currentMileage}km，建议在{targetMileage}km保养。");
+    private static final Map<String, String> WECHAT_CONTENT_EXAMPLE_MAP = withMaintenanceScenes(Map.of(
         "withdrawal", "关键词建议：提现申请单号、申请人、申请金额、提交时间",
         "order", "关键词建议：订单编号、客户姓名、支付状态、提醒时间",
         "lead", "关键词建议：客户姓名、意向车型、门店、分配时间",
@@ -146,7 +153,18 @@ class MessageNotifyConfigAssembler {
         "performance", "关键词建议：统计周期、业绩金额、达成率、生成时间",
         "system_announcement", "关键词建议：公告标题、公告摘要、发布部门、发布时间",
         "benefit", "关键词建议：权益名称、权益状态、生效时间、到期时间",
-        "exception", "关键词建议：任务名称、失败原因、失败时间、业务事件编号");
+        "exception", "关键词建议：任务名称、失败原因、失败时间、业务事件编号"),
+        "关键词建议：订单编号、原时间、拟改时间、改期状态",
+        "车辆：{vehicleName}；当前里程：{currentMileage}km；建议保养：{targetMileage}km");
+
+    private static Map<String, String> withMaintenanceScenes(Map<String, String> source,
+                                                              String appointmentValue,
+                                                              String maintenanceDueValue) {
+        Map<String, String> result = new LinkedHashMap<>(source);
+        result.put("maintenance_appointment_change", appointmentValue);
+        result.put("vehicle_maintenance_due", maintenanceDueValue);
+        return Map.copyOf(result);
+    }
 
     private final WeChatProperties weChatProperties;
 
@@ -155,7 +173,7 @@ class MessageNotifyConfigAssembler {
             throw new ServiceException("消息通知配置不能为空");
         }
         if (dto.getSceneConfigs() == null || dto.getSceneConfigs().size() != SCENE_ORDER.size()) {
-            throw new ServiceException("通知场景配置必须完整覆盖订单、线索、售后、续保、佣金、提现、业绩、系统公告、权益、异常任务十类场景");
+            throw new ServiceException("通知场景配置必须完整覆盖 12 类标准通知场景");
         }
         Map<String, DistMessageNotifySceneDTO> sceneMap = new LinkedHashMap<>();
         for (DistMessageNotifySceneDTO scene : dto.getSceneConfigs()) {
@@ -216,10 +234,18 @@ class MessageNotifyConfigAssembler {
         }
         List<DistMessageNotifySceneDTO> scenes = new ArrayList<>();
         for (String sceneCode : SCENE_ORDER) {
-            boolean externalChannelEnabled = !"exception".equals(sceneCode);
-            DistMessageNotifySceneDTO target = buildScene(sceneCode, externalChannelEnabled,
+            boolean appEnabled = !"exception".equals(sceneCode);
+            boolean externalChannelEnabled = !"exception".equals(sceneCode)
+                && !"maintenance_appointment_change".equals(sceneCode)
+                && !"vehicle_maintenance_due".equals(sceneCode);
+            DistMessageNotifySceneDTO target = buildScene(sceneCode, appEnabled,
                 externalChannelEnabled, externalChannelEnabled);
             mergeScene(target, parsedMap.get(sceneCode));
+            if ("maintenance_appointment_change".equals(sceneCode)) {
+                target.setSceneEnabled(true);
+                target.setAppPushEnabled(true);
+                target.setWechatEnabled(false);
+            }
             scenes.add(target);
         }
         config.setSceneConfigs(scenes);
@@ -246,6 +272,12 @@ class MessageNotifyConfigAssembler {
                 source.getAppPushEnabled(), source.getSmsEnabled(), source.getWechatEnabled());
             mergeScene(target, source);
             target.setSceneEnabled(source.getSceneEnabled());
+            if ("maintenance_appointment_change".equals(sceneCode)) {
+                // 改期站内消息属于业务审计的一部分，配置页不得关闭；外部短信仍保留独立开关。
+                target.setSceneEnabled(true);
+                target.setAppPushEnabled(true);
+                target.setWechatEnabled(false);
+            }
             target.setSortOrder(source.getSortOrder());
             scenes.add(target);
         }
@@ -293,9 +325,11 @@ class MessageNotifyConfigAssembler {
     private List<DistMessageNotifySceneDTO> buildDefaultScenes() {
         List<DistMessageNotifySceneDTO> scenes = new ArrayList<>();
         for (String sceneCode : SCENE_ORDER) {
-            boolean externalChannelEnabled = !"exception".equals(sceneCode);
-            scenes.add(buildScene(sceneCode, externalChannelEnabled,
-                externalChannelEnabled, externalChannelEnabled));
+            boolean appEnabled = !"exception".equals(sceneCode);
+            boolean externalChannelEnabled = !"exception".equals(sceneCode)
+                && !"maintenance_appointment_change".equals(sceneCode)
+                && !"vehicle_maintenance_due".equals(sceneCode);
+            scenes.add(buildScene(sceneCode, appEnabled, externalChannelEnabled, externalChannelEnabled));
         }
         return scenes;
     }

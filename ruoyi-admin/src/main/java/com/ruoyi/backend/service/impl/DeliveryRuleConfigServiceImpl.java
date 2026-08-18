@@ -53,6 +53,17 @@ public class DeliveryRuleConfigServiceImpl implements IDeliveryRuleConfigService
     private static final String DISTRIBUTOR_STORE_REWARD_KEY = "dist.reward.store.distributor.cents";
     private static final String STORE_STORE_REWARD_KEY = "dist.reward.store.store.cents";
     private static final String PROVINCE_NEW_STORE_REWARD_KEY = "dist.reward.province.new.store.cents";
+    private static final String FIXED_NEW_CAR_ENABLED_KEY = "dist.commission.new_car.fixed.enabled";
+    private static final String FIXED_NEW_CAR_ENABLED_FROM_KEY = "dist.commission.new_car.fixed.enabled.from";
+    private static final String SALESMAN_DIRECT_REWARD_KEY = "dist.commission.new_car.salesman.direct.cents";
+    private static final String STORE_DIRECT_REWARD_KEY = "dist.commission.new_car.store.direct.cents";
+    private static final String STORE_ASSIST_REWARD_KEY = "dist.commission.new_car.store.assist.cents";
+    private static final String PROVINCE_CAR_DIVIDEND_KEY = "dist.dividend.new_car.province.cents";
+    private static final String CITY_CAR_DIVIDEND_KEY = "dist.dividend.new_car.city.cents";
+    private static final String DISTRICT_CAR_DIVIDEND_KEY = "dist.dividend.new_car.district.cents";
+    private static final String MANAGER_TARGET_ORDER_COUNT_KEY = "dist.manager.target.order.count";
+    private static final String STORE_MILESTONE_ORDER_COUNT_KEY = "dist.reward.store.milestone.order.count";
+    private static final String STORE_MILESTONE_REWARD_KEY = "dist.reward.store.milestone.cents";
     private static final String NEW_CAR_RULE_KEY = "dist.commission.business.new_car.rates";
     private static final String ACCESSORY_RULE_KEY = "dist.commission.business.accessory.rates";
     private static final String CHARGING_RULE_KEY = "dist.commission.business.charging.rates";
@@ -69,6 +80,13 @@ public class DeliveryRuleConfigServiceImpl implements IDeliveryRuleConfigService
     private static final long DEFAULT_DISTRIBUTOR_STORE_REWARD_CENTS = 1000000L;
     private static final long DEFAULT_STORE_STORE_REWARD_CENTS = 3000000L;
     private static final long DEFAULT_PROVINCE_NEW_STORE_REWARD_CENTS = 300000L;
+    private static final long DEFAULT_SALESMAN_DIRECT_REWARD_CENTS = 500000L;
+    private static final long DEFAULT_STORE_DIRECT_REWARD_CENTS = 500000L;
+    private static final long DEFAULT_STORE_ASSIST_REWARD_CENTS = 100000L;
+    private static final long DEFAULT_REGION_CAR_DIVIDEND_CENTS = 50000L;
+    private static final int DEFAULT_MANAGER_TARGET_ORDER_COUNT = 3;
+    private static final int DEFAULT_STORE_MILESTONE_ORDER_COUNT = 10;
+    private static final long DEFAULT_STORE_MILESTONE_REWARD_CENTS = 11000000L;
     /**
      * 仅缓存旧版业务规则 JSON 推导出的生效时间，不缓存规则值本身。
      * 缓存键包含完整 JSON，因此后台修改规则后会使用新键重新推导，不会遮蔽 SysConfig 的 Redis 更新。
@@ -114,6 +132,17 @@ public class DeliveryRuleConfigServiceImpl implements IDeliveryRuleConfigService
         config.setStoreStoreRewardCents(getLongConfig(STORE_STORE_REWARD_KEY, DEFAULT_STORE_STORE_REWARD_CENTS));
         config.setProvinceNewStoreRewardCents(getLongConfig(
             PROVINCE_NEW_STORE_REWARD_KEY, DEFAULT_PROVINCE_NEW_STORE_REWARD_CENTS));
+        config.setFixedNewCarCommissionEnabled(getBooleanConfig(FIXED_NEW_CAR_ENABLED_KEY, true));
+        config.setFixedNewCarCommissionEnabledFrom(getDateTimeConfig(FIXED_NEW_CAR_ENABLED_FROM_KEY));
+        config.setSalesmanDirectRewardCents(getLongConfig(SALESMAN_DIRECT_REWARD_KEY, DEFAULT_SALESMAN_DIRECT_REWARD_CENTS));
+        config.setStoreDirectRewardCents(getLongConfig(STORE_DIRECT_REWARD_KEY, DEFAULT_STORE_DIRECT_REWARD_CENTS));
+        config.setStoreAssistRewardCents(getLongConfig(STORE_ASSIST_REWARD_KEY, DEFAULT_STORE_ASSIST_REWARD_CENTS));
+        config.setProvinceCarDividendCents(getLongConfig(PROVINCE_CAR_DIVIDEND_KEY, DEFAULT_REGION_CAR_DIVIDEND_CENTS));
+        config.setCityCarDividendCents(getLongConfig(CITY_CAR_DIVIDEND_KEY, DEFAULT_REGION_CAR_DIVIDEND_CENTS));
+        config.setDistrictCarDividendCents(getLongConfig(DISTRICT_CAR_DIVIDEND_KEY, DEFAULT_REGION_CAR_DIVIDEND_CENTS));
+        config.setManagerTargetOrderCount(getIntegerConfig(MANAGER_TARGET_ORDER_COUNT_KEY, DEFAULT_MANAGER_TARGET_ORDER_COUNT));
+        config.setStoreMilestoneOrderCount(getIntegerConfig(STORE_MILESTONE_ORDER_COUNT_KEY, DEFAULT_STORE_MILESTONE_ORDER_COUNT));
+        config.setStoreMilestoneRewardCents(getLongConfig(STORE_MILESTONE_REWARD_KEY, DEFAULT_STORE_MILESTONE_REWARD_CENTS));
         config.setBusinessRules(loadBusinessRules());
         return config;
     }
@@ -190,6 +219,33 @@ public class DeliveryRuleConfigServiceImpl implements IDeliveryRuleConfigService
         upsertConfig(PROVINCE_NEW_STORE_REWARD_KEY, "省级新增门店奖励(分)",
             String.valueOf(valueOrDefault(dto.getProvinceNewStoreRewardCents(), DEFAULT_PROVINCE_NEW_STORE_REWARD_CENTS)),
             "新门店合作合同生效后的省级新增门店奖励");
+        boolean fixedEnabled = dto.getFixedNewCarCommissionEnabled() == null
+            || Boolean.TRUE.equals(dto.getFixedNewCarCommissionEnabled());
+        LocalDateTime storedEnabledFrom = getDateTimeConfig(FIXED_NEW_CAR_ENABLED_FROM_KEY);
+        LocalDateTime enabledFrom = fixedEnabled
+            ? (storedEnabledFrom == null ? LocalDateTime.now() : storedEnabledFrom) : null;
+        upsertConfig(FIXED_NEW_CAR_ENABLED_KEY, "新车固定金额分佣开关", String.valueOf(fixedEnabled),
+            "开启后新车不再使用百分比层级分佣，改为固定金额收益归属");
+        upsertConfig(FIXED_NEW_CAR_ENABLED_FROM_KEY, "新车固定金额分佣生效时间",
+            enabledFrom == null ? "" : enabledFrom.toString(), "规则首次启用时间，历史订单不按新金额追溯重算");
+        upsertConfig(SALESMAN_DIRECT_REWARD_KEY, "业务员直推新车奖励(分)",
+            String.valueOf(valueOrDefault(dto.getSalesmanDirectRewardCents(), DEFAULT_SALESMAN_DIRECT_REWARD_CENTS)), "业务员完成新车订单的默认收益");
+        upsertConfig(STORE_DIRECT_REWARD_KEY, "门店自营新车奖励(分)",
+            String.valueOf(valueOrDefault(dto.getStoreDirectRewardCents(), DEFAULT_STORE_DIRECT_REWARD_CENTS)), "无业务员归属时门店获得的默认收益");
+        upsertConfig(STORE_ASSIST_REWARD_KEY, "门店协作新车奖励(分)",
+            String.valueOf(valueOrDefault(dto.getStoreAssistRewardCents(), DEFAULT_STORE_ASSIST_REWARD_CENTS)), "业务员完成订单时门店获得的协作收益");
+        upsertConfig(PROVINCE_CAR_DIVIDEND_KEY, "省代单车月度分红(分)",
+            String.valueOf(valueOrDefault(dto.getProvinceCarDividendCents(), DEFAULT_REGION_CAR_DIVIDEND_CENTS)), "省代订单级底表的默认月度分红金额");
+        upsertConfig(CITY_CAR_DIVIDEND_KEY, "市代单车月度分红(分)",
+            String.valueOf(valueOrDefault(dto.getCityCarDividendCents(), DEFAULT_REGION_CAR_DIVIDEND_CENTS)), "市代订单级底表的默认月度分红金额");
+        upsertConfig(DISTRICT_CAR_DIVIDEND_KEY, "区县代单车月度分红(分)",
+            String.valueOf(valueOrDefault(dto.getDistrictCarDividendCents(), DEFAULT_REGION_CAR_DIVIDEND_CENTS)), "区县代订单级底表的默认月度分红金额");
+        upsertConfig(MANAGER_TARGET_ORDER_COUNT_KEY, "营销主管晋升订单数",
+            String.valueOf(integerOrDefault(dto.getManagerTargetOrderCount(), DEFAULT_MANAGER_TARGET_ORDER_COUNT)), "达到目标后方可进入现有营销主管签约流程");
+        upsertConfig(STORE_MILESTONE_ORDER_COUNT_KEY, "门店一次性奖励订单数",
+            String.valueOf(integerOrDefault(dto.getStoreMilestoneOrderCount(), DEFAULT_STORE_MILESTONE_ORDER_COUNT)), "门店生命周期内首次达标的已付款已提车订单数");
+        upsertConfig(STORE_MILESTONE_REWARD_KEY, "门店一次性里程碑奖励(分)",
+            String.valueOf(valueOrDefault(dto.getStoreMilestoneRewardCents(), DEFAULT_STORE_MILESTONE_REWARD_CENTS)), "门店生命周期内只生成一次");
         upsertConfig(NEW_CAR_RULE_KEY, "新车业务全网分佣比例",
             toJson(findBusinessRule(dto.getBusinessRules(), "new_car")),
             "新车业务六级分佣比例配置");
@@ -399,6 +455,16 @@ public class DeliveryRuleConfigServiceImpl implements IDeliveryRuleConfigService
         dto.setDistributorStoreRewardCents(DEFAULT_DISTRIBUTOR_STORE_REWARD_CENTS);
         dto.setStoreStoreRewardCents(DEFAULT_STORE_STORE_REWARD_CENTS);
         dto.setProvinceNewStoreRewardCents(DEFAULT_PROVINCE_NEW_STORE_REWARD_CENTS);
+        dto.setFixedNewCarCommissionEnabled(true);
+        dto.setSalesmanDirectRewardCents(DEFAULT_SALESMAN_DIRECT_REWARD_CENTS);
+        dto.setStoreDirectRewardCents(DEFAULT_STORE_DIRECT_REWARD_CENTS);
+        dto.setStoreAssistRewardCents(DEFAULT_STORE_ASSIST_REWARD_CENTS);
+        dto.setProvinceCarDividendCents(DEFAULT_REGION_CAR_DIVIDEND_CENTS);
+        dto.setCityCarDividendCents(DEFAULT_REGION_CAR_DIVIDEND_CENTS);
+        dto.setDistrictCarDividendCents(DEFAULT_REGION_CAR_DIVIDEND_CENTS);
+        dto.setManagerTargetOrderCount(DEFAULT_MANAGER_TARGET_ORDER_COUNT);
+        dto.setStoreMilestoneOrderCount(DEFAULT_STORE_MILESTONE_ORDER_COUNT);
+        dto.setStoreMilestoneRewardCents(DEFAULT_STORE_MILESTONE_REWARD_CENTS);
         dto.setBusinessRules(loadDefaultBusinessRules());
         return dto;
     }
@@ -476,6 +542,27 @@ public class DeliveryRuleConfigServiceImpl implements IDeliveryRuleConfigService
 
     private long safeCents(Long value, long defaultValue) {
         return value != null && value >= 0 ? value : defaultValue;
+    }
+
+    private Integer getIntegerConfig(String key, int defaultValue) {
+        Long value = getLongConfig(key, defaultValue);
+        return value == null || value > Integer.MAX_VALUE ? defaultValue : value.intValue();
+    }
+
+    private LocalDateTime getDateTimeConfig(String key) {
+        String value = sysConfigService.selectConfigByKey(key);
+        if (StringUtils.isEmpty(value)) {
+            return null;
+        }
+        try {
+            return LocalDateTime.parse(value.trim());
+        } catch (Exception ignored) {
+            return null;
+        }
+    }
+
+    private int integerOrDefault(Integer value, int defaultValue) {
+        return value == null ? defaultValue : value;
     }
 
     private long valueOrDefault(Long value, long defaultValue) {

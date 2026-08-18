@@ -19,4 +19,5 @@ public class OwnerLoanApplicationVO {
     private List<String> requiredMaterialTypes;
     private List<String> missingRequiredMaterialTypes;
     private Boolean canSubmit;
+    private Boolean applicationCompleted;
 }

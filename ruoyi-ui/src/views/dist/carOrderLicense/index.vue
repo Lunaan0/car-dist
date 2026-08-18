@@ -36,16 +36,28 @@
             <el-descriptions-item label="费用确认状态">{{ feeStatusText(detail.feeAdjustmentStatus) }}</el-descriptions-item>
             <el-descriptions-item label="尾款状态">{{ detail.finalPaymentPaidTime ? '已支付，禁止修改' : '未支付' }}</el-descriptions-item>
           </el-descriptions>
-          <el-form :model="actualFeeForm" label-width="130px" size="small" class="mt16">
-            <el-form-item label="购置税最终实额">
-              <el-input-number v-model="actualFeeForm.purchaseTaxYuan" :min="0" :max="10000000" :precision="2" :step="100" controls-position="right" :disabled="Boolean(detail.finalPaymentPaidTime)" />
-              <span class="fee-unit">元</span>
-            </el-form-item>
-            <el-form-item label="上牌服务费最终实额">
-              <el-input-number v-model="actualFeeForm.licenseFeeYuan" :min="0" :max="10000000" :precision="2" :step="100" controls-position="right" :disabled="Boolean(detail.finalPaymentPaidTime)" />
-              <span class="fee-unit">元（0元表示本订单明确免收）</span>
-            </el-form-item>
-            <el-button v-hasPermi="['dist:car-order-license:edit']" type="primary" :loading="actualFeeSaving" :disabled="Boolean(detail.finalPaymentPaidTime)" @click="submitActualFees">保存订单实额</el-button>
+          <el-form :model="actualFeeForm" size="small" class="actual-fee-form">
+            <div class="actual-fee-form__grid">
+              <div class="actual-fee-field">
+                <div class="actual-fee-field__label">购置税最终实额</div>
+                <div class="actual-fee-field__control">
+                  <el-input-number v-model="actualFeeForm.purchaseTaxYuan" :min="0" :max="10000000" :precision="2" :step="100" controls-position="right" :disabled="Boolean(detail.finalPaymentPaidTime)" />
+                  <span class="fee-unit">元</span>
+                </div>
+              </div>
+              <div class="actual-fee-field">
+                <div class="actual-fee-field__label">上牌服务费最终实额</div>
+                <div class="actual-fee-field__control">
+                  <el-input-number v-model="actualFeeForm.licenseFeeYuan" :min="0" :max="10000000" :precision="2" :step="100" controls-position="right" :disabled="Boolean(detail.finalPaymentPaidTime)" />
+                  <span class="fee-unit">元</span>
+                  <span class="fee-field-note">填 0 表示本订单明确免收</span>
+                </div>
+              </div>
+            </div>
+            <div class="actual-fee-form__action">
+              <el-button v-hasPermi="['dist:car-order-license:edit']" type="primary" :loading="actualFeeSaving" :disabled="Boolean(detail.finalPaymentPaidTime)" @click="submitActualFees">保存订单实额</el-button>
+              <span v-if="detail.finalPaymentPaidTime" class="actual-fee-form__locked">尾款已支付，金额不可修改</span>
+            </div>
           </el-form>
         </el-tab-pane>
         <el-tab-pane label="资料审核" name="materials"><el-form :model="materialForm" inline size="small"><el-form-item label="资料类型"><el-select v-model="materialForm.materialType" placeholder="请选择"><el-option label="身份证明" value="IDENTITY_PROOF" /><el-option label="车辆合格证" value="VEHICLE_CERTIFICATE" /><el-option label="购车发票" value="PURCHASE_INVOICE" /><el-option label="交强险凭证" value="COMPULSORY_INSURANCE" /></el-select></el-form-item><el-form-item><el-upload action="" :show-file-list="false" :http-request="uploadMaterial"><el-button type="primary" icon="el-icon-upload">上传资料</el-button></el-upload></el-form-item></el-form><el-table :data="detail.materials || []" size="small" border><el-table-column label="类型" width="115"><template slot-scope="scope">{{ materialTypeText(scope.row.materialType) }}</template></el-table-column><el-table-column label="来源" width="85" align="center"><template slot-scope="scope"><el-tag size="mini" :type="scope.row.materialSource === 'CUSTOMER' ? 'success' : 'info'">{{ materialSourceText(scope.row.materialSource) }}</el-tag></template></el-table-column><el-table-column label="文件名" prop="fileName" min-width="135" show-overflow-tooltip /><el-table-column label="审核" width="80"><template slot-scope="scope"><el-tag size="mini" :type="reviewType(scope.row.reviewStatus)">{{ reviewText(scope.row.reviewStatus) }}</el-tag></template></el-table-column><el-table-column label="说明" prop="reviewRemark" min-width="105" show-overflow-tooltip /><el-table-column label="操作" width="195"><template slot-scope="scope"><el-button type="text" size="mini" @click="previewObject(scope.row.objectKey)">查看</el-button><el-button type="text" size="mini" icon="el-icon-download" @click="downloadObject(scope.row.objectKey)">下载</el-button><el-button v-if="scope.row.reviewStatus === 'PENDING'" type="text" size="mini" @click="reviewDisplayedMaterial(scope.row, 'APPROVED')">通过</el-button><el-button v-if="scope.row.reviewStatus === 'PENDING'" type="text" size="mini" @click="reviewDisplayedMaterial(scope.row, 'REJECTED')">驳回</el-button></template></el-table-column></el-table></el-tab-pane>
@@ -196,6 +208,6 @@ export default { name: 'CarOrderLicense', data() { return { loading: false, lice
 <style scoped>
 .summary-row { margin-bottom: 16px; }.summary-card { height: 78px; padding: 14px 16px; border-left: 4px solid #409eff; background: #f5f7fa; display:flex; flex-direction:column; justify-content:space-between; }.summary-card strong { font-size:24px; line-height:1; }.summary-card.orange { border-color:#e6a23c; }.summary-card.cyan { border-color:#36cfc9; }.summary-card.green { border-color:#67c23a; }.summary-card.red { border-color:#f56c6c; }.drawer-content { padding:0 20px 28px; }.mt16 { margin-top:16px; } small, .file-key { color:#909399; margin-left:8px; }
 .license-fee-card { margin-bottom:16px; }.license-fee-card /deep/ .el-card__body { display:flex; align-items:center; justify-content:space-between; gap:20px; }.license-fee-card__copy { display:flex; flex-direction:column; align-items:flex-start; gap:6px; }.license-fee-card__copy strong { color:#303133; font-size:16px; }.license-fee-card__copy span { color:#909399; font-size:13px; }.license-fee-card__copy .el-alert { padding:6px 10px; }.license-fee-card__action { display:flex; align-items:center; gap:10px; flex-shrink:0; }
-.actual-fee-hint { margin-bottom:16px; }.actual-fee-snapshot { margin-bottom:12px; }.fee-unit { margin-left:8px; color:#909399; }
+.actual-fee-hint { margin-bottom:16px; }.actual-fee-snapshot { margin-bottom:12px; }.actual-fee-form { margin-top:16px; }.actual-fee-form__grid { display:grid; grid-template-columns:repeat(2, minmax(0, 1fr)); gap:12px; }.actual-fee-field { min-width:0; padding:14px 16px; border:1px solid #dfe4ec; border-radius:4px; background:#fafbfd; }.actual-fee-field__label { margin-bottom:10px; color:#303133; font-weight:600; line-height:20px; }.actual-fee-field__control { display:flex; align-items:center; flex-wrap:wrap; gap:8px; min-height:32px; }.actual-fee-field__control /deep/ .el-input-number { width:146px; flex:0 0 146px; }.fee-unit { color:#606266; white-space:nowrap; }.fee-field-note { flex-basis:100%; color:#909399; font-size:12px; line-height:18px; }.actual-fee-form__action { display:flex; align-items:center; flex-wrap:wrap; gap:10px; margin-top:16px; }.actual-fee-form__locked { color:#909399; font-size:13px; } @media (max-width: 640px) { .actual-fee-form__grid { grid-template-columns:1fr; }.actual-fee-field { padding:12px; } }
 .owner-selection-alert, .selection-guidance { margin-bottom:16px; }
 </style>

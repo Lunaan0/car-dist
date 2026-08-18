@@ -2,6 +2,8 @@ package com.ruoyi.backend.mapper;
 
 import com.ruoyi.backend.entity.vo.SysBusinessNoticeVO;
 import com.ruoyi.backend.entity.vo.SysBusinessNoticeAssigneeVO;
+import com.ruoyi.backend.entity.vo.SysBusinessNoticeDeptOptionVO;
+import com.ruoyi.backend.entity.vo.SysBusinessNoticeRoleOptionVO;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
 
@@ -18,6 +20,7 @@ public interface SysBusinessNoticeRecipientMapper {
 
     long countVisible(@Param("userId") Long userId, @Param("sceneCode") String sceneCode,
                       @Param("businessType") String businessType, @Param("deptId") Long deptId,
+                      @Param("unassignedDept") Boolean unassignedDept,
                       @Param("roleKey") String roleKey, @Param("storeId") Long storeId,
                       @Param("priority") String priority, @Param("requiresAction") Boolean requiresAction,
                       @Param("readStatus") String readStatus, @Param("processStatus") String processStatus,
@@ -26,12 +29,17 @@ public interface SysBusinessNoticeRecipientMapper {
 
     List<SysBusinessNoticeVO> selectPage(@Param("userId") Long userId, @Param("sceneCode") String sceneCode,
                                          @Param("businessType") String businessType, @Param("deptId") Long deptId,
+                                         @Param("unassignedDept") Boolean unassignedDept,
                                          @Param("roleKey") String roleKey, @Param("storeId") Long storeId,
                                          @Param("priority") String priority, @Param("requiresAction") Boolean requiresAction,
                                          @Param("readStatus") String readStatus, @Param("processStatus") String processStatus,
                                          @Param("overdue") Boolean overdue, @Param("startTime") java.time.LocalDateTime startTime,
                                          @Param("endTime") java.time.LocalDateTime endTime,
                                           @Param("offset") long offset, @Param("pageSize") int pageSize);
+
+    List<SysBusinessNoticeRoleOptionVO> selectEnabledRoleOptions();
+
+    List<SysBusinessNoticeDeptOptionVO> selectEnabledDeptOptions();
 
     SysBusinessNoticeVO selectDetail(@Param("userId") Long userId, @Param("recipientId") Long recipientId);
 
@@ -51,7 +59,7 @@ public interface SysBusinessNoticeRecipientMapper {
     int escalateOverdueManagerRecipients();
 
     int insertOverdueAdminEscalationRecipients();
-    int countOwned(@Param("userId") Long userId, @Param("recipientId") Long recipientId);
+    long countOwned(@Param("userId") Long userId, @Param("recipientId") Long recipientId);
 
     SysBusinessNoticeVO selectAssignmentSource(@Param("userId") Long userId, @Param("recipientId") Long recipientId);
 

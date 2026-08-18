@@ -3,6 +3,7 @@ package com.ruoyi.backend.service;
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
 import com.ruoyi.backend.entity.dto.SysBusinessNoticeQueryDTO;
 import com.ruoyi.backend.entity.vo.SysBusinessNoticePageVO;
+import com.ruoyi.backend.entity.vo.SysBusinessNoticeFilterOptionsVO;
 import com.ruoyi.backend.entity.vo.SysBusinessNoticeAssigneeVO;
 import com.ruoyi.backend.entity.vo.SysBusinessNoticeNavigationTargetVO;
 import com.ruoyi.backend.entity.vo.SysBusinessNoticeVO;
@@ -87,15 +88,18 @@ public class SysBusinessNoticeRecipientService {
         int size = PageUtils.normalizePageSize(source.getPageSize(), 20, 100);
         String readStatus = normalize(source.getReadStatus(), "readStatus", "all", "read", "unread");
         String processStatus = normalize(source.getProcessStatus(), "processStatus", "", "pending", "processing", "completed", "closed", "expired");
+        boolean unassignedDept = Boolean.TRUE.equals(source.getUnassignedDept());
+        // “未归属部门”与具体部门不能同时生效。标志位为 true 时忽略 deptId，避免产生永远不可能命中的条件。
+        Long deptId = unassignedDept ? null : source.getDeptId();
         long total = mapper.countVisible(userId, trim(source.getSceneCode()), trim(source.getBusinessType()),
-            source.getDeptId(), trim(source.getRoleKey()), source.getStoreId(), trim(source.getPriority()),
+            deptId, unassignedDept, trim(source.getRoleKey()), source.getStoreId(), trim(source.getPriority()),
             source.getRequiresAction(), readStatus, emptyToNull(processStatus),
             source.getOverdue(), source.getStartTime(), source.getEndTime());
         long offset = (long) (current - 1) * size;
         List<com.ruoyi.backend.entity.vo.SysBusinessNoticeVO> records = offset >= total
             ? Collections.emptyList()
-            : mapper.selectPage(userId, trim(source.getSceneCode()), trim(source.getBusinessType()), source.getDeptId(),
-                trim(source.getRoleKey()), source.getStoreId(), trim(source.getPriority()), source.getRequiresAction(),
+            : mapper.selectPage(userId, trim(source.getSceneCode()), trim(source.getBusinessType()), deptId,
+                unassignedDept, trim(source.getRoleKey()), source.getStoreId(), trim(source.getPriority()), source.getRequiresAction(),
                 readStatus, emptyToNull(processStatus),
                 source.getOverdue(), source.getStartTime(), source.getEndTime(), offset, size);
         return SysBusinessNoticePageVO.builder()
@@ -103,6 +107,13 @@ public class SysBusinessNoticeRecipientService {
             .current(current).size(size).unreadCount(mapper.countUnread(userId))
             .pendingCount(mapper.countPending(userId)).overdueCount(mapper.countOverdue(userId))
             .records(records).build();
+    }
+
+    public SysBusinessNoticeFilterOptionsVO filterOptions() {
+        return SysBusinessNoticeFilterOptionsVO.builder()
+            .roles(mapper.selectEnabledRoleOptions())
+            .departments(mapper.selectEnabledDeptOptions())
+            .build();
     }
 
     public java.util.Map<String, Long> countSummary(Long userId) {
@@ -307,8 +318,11 @@ public class SysBusinessNoticeRecipientService {
     }
 
     @Transactional(rollbackFor = Exception.class)
-    public void markAllRead(Long userId) {
-        mapper.markAllRead(userId);
+    public int markAllRead(Long userId) {
+        if (userId == null) {
+            throw new ServiceException("后台登录用户不存在");
+        }
+        return mapper.markAllRead(userId);
     }
 
     @Transactional(rollbackFor = Exception.class)

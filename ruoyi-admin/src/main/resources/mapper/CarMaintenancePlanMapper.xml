@@ -72,8 +72,46 @@
                     WHEN plan.last_auto_reminder_time IS NULL THEN plan.last_manual_reminder_time
                     ELSE GREATEST(plan.last_auto_reminder_time, plan.last_manual_reminder_time) END AS last_reminder_time
         <include refid="planJoins"/>
-        WHERE plan.user_id = #{userId} AND plan.plan_status IN ('active', 'suspended')
-        ORDER BY remaining_mileage_km ASC, plan.id DESC
+        WHERE plan.user_id = #{userId} AND plan.plan_status IN ('active', 'suspended', 'pending_confirmation')
+        ORDER BY CASE WHEN info.mileage_km IS NULL OR plan.target_mileage_km IS NULL THEN 1 ELSE 0 END,
+                 remaining_mileage_km ASC, plan.id DESC
+    </select>
+
+    <select id="selectReminderRecordPage" resultType="com.ruoyi.backend.entity.vo.CarMaintenanceReminderRecordVO">
+        SELECT event.id AS event_id, event.plan_id, plan.order_id, plan.vehicle_id,
+               event.cycle_no, event.event_type, event.request_id,
+               event.after_mileage_km AS current_mileage_km,
+               event.after_target_mileage_km AS target_mileage_km,
+               event.reason, event.operator_name, event.create_time AS event_time,
+               COALESCE(customer.real_name, customer.username) AS customer_name,
+               customer.phone AS customer_phone,
+               model.name AS model_name, variant.name AS variant_name,
+               COALESCE(vehicle.vin, info.vin) AS vin, license.plate_no,
+               notify.out_id, notify.dispatch_status,
+               notify.app_push_attempted, notify.app_push_success, notify.app_push_title, notify.app_push_message,
+               notify.sms_attempted, notify.sms_success, notify.sms_message,
+               notify.wechat_attempted, notify.wechat_success, notify.wechat_message,
+               notify.create_time AS dispatch_create_time, notify.update_time AS dispatch_update_time
+        FROM car_maintenance_plan_event event
+        INNER JOIN car_maintenance_plan plan ON plan.id = event.plan_id
+        INNER JOIN car_order_info info ON info.order_id = plan.order_id AND info.vehicle_id = plan.vehicle_id
+        INNER JOIN car_vehicle vehicle ON vehicle.id = plan.vehicle_id
+        INNER JOIN car_variant variant ON variant.id = info.variant_id
+        INNER JOIN car_model model ON model.id = variant.model_id
+        INNER JOIN dist_user customer ON customer.id = plan.user_id
+        LEFT JOIN car_order_license license ON license.order_id = plan.order_id
+        LEFT JOIN dist_message_notify_log notify
+          ON notify.scene_code = 'vehicle_maintenance_due'
+         AND notify.receiver_user_id = plan.user_id
+         AND notify.out_id = CASE
+             WHEN event.event_type = 'auto_reminder'
+                 THEN CONCAT('vehicle-maintenance:auto:', event.plan_id, ':', event.cycle_no)
+             WHEN event.event_type = 'manual_reminder'
+                 THEN CONCAT('vehicle-maintenance:manual:', event.request_id)
+             ELSE NULL
+         END
+        WHERE event.event_type IN ('auto_reminder', 'manual_reminder')
+        ORDER BY event.create_time DESC, event.id DESC
     </select>
 
     <select id="selectAutoReminderCandidates" resultType="com.ruoyi.backend.entity.vo.CarMaintenancePlanVO">

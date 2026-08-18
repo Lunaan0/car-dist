@@ -7,15 +7,21 @@ import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
 import com.ruoyi.backend.entity.domain.DistMaintenanceOrderItem;
 import com.ruoyi.backend.entity.domain.DistMaintenanceService;
 import com.ruoyi.backend.entity.domain.DistMaintenanceOrder;
+import com.ruoyi.backend.entity.domain.CarOrder;
+import com.ruoyi.backend.entity.domain.CarOrderInfo;
 import com.ruoyi.backend.entity.dto.MaintenanceOrderDTO;
 import com.ruoyi.backend.enums.MaintenanceOrderStatus;
 import com.ruoyi.backend.enums.ServiceTechnicianSkill;
 import com.ruoyi.backend.mapper.DistMaintenanceOrderMapper;
 import com.ruoyi.backend.mapper.DistMaintenanceOrderItemMapper;
+import com.ruoyi.backend.mapper.DistOrderMapper;
+import com.ruoyi.backend.mapper.CarOrderInfoMapper;
 import com.ruoyi.backend.service.BusinessOutboxService;
 import com.ruoyi.backend.service.DistBusinessAttributionSnapshotService;
 import com.ruoyi.backend.service.OwnerSalesmanAttributionService;
 import com.ruoyi.backend.service.ServiceOrderNotificationService;
+import com.ruoyi.backend.service.MaintenanceAppointmentChangeService;
+import com.ruoyi.backend.service.MaintenanceAppointmentPolicy;
 
 import com.ruoyi.backend.service.IDistMaintenanceOrderService;
 import com.ruoyi.backend.service.IDistMaintenanceServiceService;
@@ -34,7 +40,10 @@ import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Collection;
+import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.Objects;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 
@@ -57,6 +66,10 @@ public class DistMaintenanceOrderServiceImpl extends ServiceImpl<DistMaintenance
     private final DistBusinessAttributionSnapshotService attributionSnapshotService;
     private final BusinessOutboxService outboxService;
     private final ServiceOrderNotificationService serviceOrderNotificationService;
+    private final DistOrderMapper distOrderMapper;
+    private final CarOrderInfoMapper carOrderInfoMapper;
+    private final MaintenanceAppointmentChangeService appointmentChangeService;
+    private final MaintenanceAppointmentPolicy appointmentPolicy;
 
     @Override
     @Transactional(rollbackFor = Exception.class)
@@ -73,12 +86,16 @@ public class DistMaintenanceOrderServiceImpl extends ServiceImpl<DistMaintenance
         if (dto == null || dto.getServiceIds() == null || dto.getServiceIds().isEmpty()) {
             throw new ServiceException("请至少选择一个维保服务项");
         }
+        if (dto.getCarOrderId() == null) {
+            throw new ServiceException("服务车辆不能为空");
+        }
         if (dto.getAppointmentDate() == null) {
             throw new ServiceException("预约日期不能为空");
         }
         if (StringUtils.isBlank(dto.getAppointmentTime())) {
             throw new ServiceException("预约时段不能为空");
         }
+        appointmentPolicy.validateInitialBooking(dto.getAppointmentDate(), dto.getAppointmentTime());
         if (StringUtils.isBlank(dto.getFullAddress())) {
             throw new ServiceException("上门地址不能为空");
         }
@@ -87,6 +104,21 @@ public class DistMaintenanceOrderServiceImpl extends ServiceImpl<DistMaintenance
         }
         if (StringUtils.isBlank(contactPhone)) {
             throw new ServiceException("联系人手机号不能为空");
+        }
+
+        // 服务车辆必须从当前车主的已交付购车订单解析，不能信任 App 直接提供实车 ID。
+        // 两个 ID 会冻结在维保工单上，后续售后完工只允许回写这台车，避免多车用户串车更新里程。
+        CarOrder carOrder = distOrderMapper.selectById(dto.getCarOrderId());
+        if (carOrder == null || carOrder.getDeliveredTime() == null) {
+            throw new ServiceException("服务车辆不存在或尚未交付");
+        }
+        if (!Objects.equals(carOrder.getCustomerUserId(), distUserId)
+            && !Objects.equals(carOrder.getUserId(), distUserId)) {
+            throw new ServiceException("服务车辆不属于当前用户");
+        }
+        CarOrderInfo carOrderInfo = carOrderInfoMapper.selectById(carOrder.getId());
+        if (carOrderInfo == null || carOrderInfo.getVehicleId() == null) {
+            throw new ServiceException("服务车辆尚未绑定实车，请联系售后处理");
         }
 
         List<Long> distinctServiceIds = new ArrayList<>(new LinkedHashSet<>(dto.getServiceIds()));
@@ -125,6 +157,8 @@ public class DistMaintenanceOrderServiceImpl extends ServiceImpl<DistMaintenance
         DistMaintenanceOrder order = new DistMaintenanceOrder()
             .setOrderNo(generateOrderNo())
             .setUserId(distUserId)
+            .setCarOrderId(carOrder.getId())
+            .setVehicleId(carOrderInfo.getVehicleId())
             // 门店收益、门店订单中心和后续支付快照都依赖该字段；必须在下单时按车主业务员归属冻结，
             // 不能等技师派单后再推导，否则已支付订单会因为门店为空而遗漏门店实收。
             .setStoreId(attribution.storeId())
@@ -199,6 +233,20 @@ public class DistMaintenanceOrderServiceImpl extends ServiceImpl<DistMaintenance
     }
 
     @Override
+    public Map<Long, List<DistMaintenanceOrderItem>> listOrderItems(Collection<Long> orderIds) {
+        if (orderIds == null || orderIds.isEmpty()) {
+            return Map.of();
+        }
+        Map<Long, List<DistMaintenanceOrderItem>> result = new LinkedHashMap<>();
+        distMaintenanceOrderItemMapper.selectList(new LambdaQueryWrapper<DistMaintenanceOrderItem>()
+                .in(DistMaintenanceOrderItem::getOrderId, new LinkedHashSet<>(orderIds))
+                .orderByAsc(DistMaintenanceOrderItem::getOrderId)
+                .orderByAsc(DistMaintenanceOrderItem::getId))
+            .forEach(item -> result.computeIfAbsent(item.getOrderId(), key -> new ArrayList<>()).add(item));
+        return result;
+    }
+
+    @Override
     @Transactional(rollbackFor = Exception.class)
     public void assignTechnician(Long orderId, Long technicianId) {
         if (!update(new LambdaUpdateWrapper<DistMaintenanceOrder>()
@@ -224,7 +272,8 @@ public class DistMaintenanceOrderServiceImpl extends ServiceImpl<DistMaintenance
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void startByTechnician(Long orderId, Long technicianId) {
-        DistMaintenanceOrder order = requireOrder(orderId);
+        DistMaintenanceOrder order = appointmentChangeService.lockOrderForChangeCoordination(orderId);
+        appointmentChangeService.assertNoPending(orderId);
         LocalDateTime appointmentStart = parseAppointmentStart(order);
         if (appointmentStart != null && appointmentStart.isAfter(LocalDateTime.now())) {
             // “服务中”以预约开始时间为下限，避免技师接单后提前把尚未到时的预约推进。
@@ -280,13 +329,16 @@ public class DistMaintenanceOrderServiceImpl extends ServiceImpl<DistMaintenance
     @Override
     @Transactional(rollbackFor = Exception.class)
     public DistMaintenanceOrder advanceFromAdmin(Long orderId) {
-        DistMaintenanceOrder order = requireOrder(orderId);
+        DistMaintenanceOrder order = appointmentChangeService.lockOrderForChangeCoordination(orderId);
         if (order.getTechnicianId() == null) {
             throw new ServiceException("请先为维保订单指派接单技师");
         }
         MaintenanceOrderStatus current = MaintenanceOrderStatus.fromCode(order.getOrderStatus());
         if (current == null) {
             throw new ServiceException("维保订单状态无效，无法推进");
+        }
+        if (current == MaintenanceOrderStatus.ACCEPTED) {
+            appointmentChangeService.assertNoPending(orderId);
         }
         switch (current) {
             case WAITING -> transitionForTechnician(orderId, order.getTechnicianId(),
@@ -330,13 +382,22 @@ public class DistMaintenanceOrderServiceImpl extends ServiceImpl<DistMaintenance
     @Scheduled(fixedDelay = 60000)
     @Transactional(rollbackFor = Exception.class)
     public void refreshDueOrderStatuses() {
+        // 旧预约时间到达前先终结已过期申请；仍待确认的申请不能被自动推进成服务中。
+        appointmentChangeService.expireDueChanges();
         LocalDateTime now = LocalDateTime.now();
         List<DistMaintenanceOrder> acceptedOrders = list(new LambdaQueryWrapper<DistMaintenanceOrder>()
             .eq(DistMaintenanceOrder::getOrderStatus, MaintenanceOrderStatus.ACCEPTED.getCode())
             .eq(DistMaintenanceOrder::getDelFlag, DEL_FLAG_NORMAL)
             .le(DistMaintenanceOrder::getAppointmentDate, now.toLocalDate()));
         for (DistMaintenanceOrder order : acceptedOrders) {
-            LocalDateTime appointmentStart = parseAppointmentStart(order);
+            DistMaintenanceOrder lockedOrder = appointmentChangeService.lockOrderForChangeCoordination(order.getId());
+            if (!MaintenanceOrderStatus.ACCEPTED.getCode().equals(lockedOrder.getOrderStatus())) {
+                continue;
+            }
+            if (appointmentChangeService.hasPending(order.getId())) {
+                continue;
+            }
+            LocalDateTime appointmentStart = parseAppointmentStart(lockedOrder);
             if (appointmentStart != null && !appointmentStart.isAfter(now)) {
                 // 条件更新确保技师手动开工与定时推进并发时不会重复改变状态。
                 boolean changed = update(new LambdaUpdateWrapper<DistMaintenanceOrder>()
@@ -344,9 +405,9 @@ public class DistMaintenanceOrderServiceImpl extends ServiceImpl<DistMaintenance
                     .eq(DistMaintenanceOrder::getOrderStatus, MaintenanceOrderStatus.ACCEPTED.getCode())
                     .set(DistMaintenanceOrder::getOrderStatus, MaintenanceOrderStatus.SERVICING.getCode()));
                 if (changed) {
-                    order.setOrderStatus(MaintenanceOrderStatus.SERVICING.getCode());
+                    lockedOrder.setOrderStatus(MaintenanceOrderStatus.SERVICING.getCode());
                     serviceOrderNotificationService.appendMaintenanceEvent(
-                        order, "servicing", MaintenanceOrderStatus.SERVICING.getText(), false,
+                        lockedOrder, "servicing", MaintenanceOrderStatus.SERVICING.getText(), false,
                         "created", "assigned", "accepted");
                 }
             }
@@ -433,6 +494,7 @@ public class DistMaintenanceOrderServiceImpl extends ServiceImpl<DistMaintenance
         serviceOrderNotificationService.appendMaintenanceEvent(
             requireOrder(order.getId()), "cancelled", MaintenanceOrderStatus.CANCELLED.getText(), true,
             "created", "assigned", "accepted", "servicing");
+        appointmentChangeService.expireForCancelledOrder(order.getId());
     }
 
     private DistMaintenanceOrder requireOrder(Long orderId) {

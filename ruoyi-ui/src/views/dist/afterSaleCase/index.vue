@@ -43,7 +43,7 @@
         <el-form-item label="维保工单ID" prop="maintenanceOrderId"><el-input-number v-model="maintenanceForm.maintenanceOrderId" :min="1" controls-position="right" style="width:100%" /></el-form-item>
         <el-form-item label="购车订单ID" prop="carOrderId"><el-input-number v-model="maintenanceForm.carOrderId" :min="1" controls-position="right" style="width:100%" /></el-form-item>
         <el-form-item label="当前里程(km)" prop="mileageKm"><el-input-number v-model="maintenanceForm.mileageKm" :min="0" controls-position="right" style="width:100%" /></el-form-item>
-        <el-form-item label="下次保养里程(km)" prop="nextMaintenanceMileageKm"><el-input-number v-model="maintenanceForm.nextMaintenanceMileageKm" :min="0" controls-position="right" style="width:100%" /></el-form-item>
+        <el-form-item label="下次保养里程(km)" prop="nextMaintenanceMileageKm"><el-input-number v-model="maintenanceForm.nextMaintenanceMileageKm" :min="0" controls-position="right" placeholder="留空则按厂家规则" style="width:100%" /></el-form-item>
         <el-form-item label="完工说明"><el-input v-model.trim="maintenanceForm.content" type="textarea" :rows="3" maxlength="500" /></el-form-item>
       </el-form>
       <div slot="footer"><el-button type="primary" @click="submitMaintenanceComplete">确认完工</el-button><el-button @click="maintenanceOpen = false">取消</el-button></div>
@@ -141,7 +141,7 @@ export default {
         maintenanceOrderId: [{ required: true, message: '请输入维保工单ID', trigger: 'change' }],
         carOrderId: [{ required: true, message: '请输入购车订单ID', trigger: 'change' }],
         mileageKm: [{ required: true, message: '请输入当前里程', trigger: 'change' }],
-        nextMaintenanceMileageKm: [{ required: true, message: '请输入下次保养里程', trigger: 'change' }]
+        nextMaintenanceMileageKm: [{ validator: (rule, value, done) => value != null && this.maintenanceForm.mileageKm != null && value <= this.maintenanceForm.mileageKm ? done(new Error('下次保养里程必须大于当前里程')) : done(), trigger: 'change' }]
       },
       rescueRules: {
         rescueOrderId: [{ required: true, message: '请输入救援工单ID', trigger: 'change' }],
@@ -158,8 +158,16 @@ export default {
       }
     }
   },
-  created() { this.getCases(); this.getWorkbench() },
+  created() { this.getCases(); this.getWorkbench(); this.openCaseFromRoute(this.$route.query.id) },
+  watch: {
+    '$route.query.id'(caseId) { this.openCaseFromRoute(caseId) }
+  },
   methods: {
+    // 通知深链只接受正整数案件 ID，避免将任意查询参数传入详情接口。
+    openCaseFromRoute(caseId) {
+      const id = Number(caseId)
+      if (Number.isSafeInteger(id) && id > 0) this.openDetail({ id })
+    },
     emptyCreate() { return { caseType: 'complaint', userId: undefined, carOrderId: undefined, priority: 'normal', title: '', content: '' } },
     emptyMaintenance() { return { maintenanceOrderId: undefined, carOrderId: undefined, mileageKm: undefined, nextMaintenanceMileageKm: undefined, content: '' } },
     emptyRescue() { return { rescueOrderId: undefined, content: '' } },

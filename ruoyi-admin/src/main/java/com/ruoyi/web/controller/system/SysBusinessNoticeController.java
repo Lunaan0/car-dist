@@ -15,6 +15,8 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
+import java.util.Map;
+
 /** 与普通系统公告分离的后台业务通知和待办接口。 */
 @RestController
 @RequestMapping("/system/business-notifications")
@@ -26,6 +28,12 @@ public class SysBusinessNoticeController {
     @PreAuthorize("@ss.hasPermi('system:businessNotice:list')")
     public AjaxResult page(SysBusinessNoticeQueryDTO query) {
         return AjaxResult.success(service.page(SecurityUtils.getUserId(), query));
+    }
+
+    @GetMapping("/filter-options")
+    @PreAuthorize("@ss.hasPermi('system:businessNotice:list')")
+    public AjaxResult filterOptions() {
+        return AjaxResult.success(service.filterOptions());
     }
 
     @GetMapping("/unread-count")
@@ -50,8 +58,8 @@ public class SysBusinessNoticeController {
     @PutMapping("/read-all")
     @PreAuthorize("@ss.hasPermi('system:businessNotice:list')")
     public AjaxResult markAllRead() {
-        service.markAllRead(SecurityUtils.getUserId());
-        return AjaxResult.success();
+        int affectedCount = service.markAllRead(SecurityUtils.getUserId());
+        return AjaxResult.success(Map.of("affectedCount", affectedCount));
     }
 
     @PutMapping("/{id}/process")

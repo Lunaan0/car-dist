@@ -16,6 +16,10 @@ public class FinanceCaseTransitionDTO {
     private String targetStatus;
     private LocalDate expectedFundingDate;
     private Long fundedAmountCents;
+    private LocalDate actualFundingDate;
+    private Long actualMonthlyPaymentCents;
+    private Integer actualTotalPeriods;
+    private LocalDate actualFirstRepaymentDate;
     /**
      * 银行还款计划中的首个应还日。
      *

@@ -10,6 +10,8 @@ public class SysBusinessNoticeQueryDTO {
     private String sceneCode;
     private String businessType;
     private Long deptId;
+    /** 为 true 时只查询未绑定部门的通知；与 deptId 互斥，由服务层统一归一化。 */
+    private Boolean unassignedDept;
     private String roleKey;
     private Long storeId;
     private String priority;

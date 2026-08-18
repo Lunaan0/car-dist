@@ -6,7 +6,9 @@ spring:
         druid:
             # 主库数据源
             master:
-                url: jdbc:mysql://localhost:3306/car_dist?useUnicode=true&characterEncoding=utf8&zeroDateTimeBehavior=convertToNull&transformedBitIsBoolean=true&allowPublicKeyRetrieval=true&useSSL=false&serverTimezone=Asia/Shanghai
+                # serverTimezone 只告诉 JDBC 如何解释时间值，并不会改变 MySQL 会话中的 NOW()。
+                # 强制连接会话同步为上海时区，避免数据库容器运行在 UTC 时，SQL 直接生成的通知时间少 8 小时。
+                url: jdbc:mysql://localhost:3306/car_dist?useUnicode=true&characterEncoding=utf8&zeroDateTimeBehavior=convertToNull&transformedBitIsBoolean=true&allowPublicKeyRetrieval=true&useSSL=false&serverTimezone=Asia/Shanghai&forceConnectionTimeZoneToSession=true
                 username: ${DB_MASTER_USERNAME:}
                 password: ${DB_MASTER_PASSWORD:}
             # 从库数据源

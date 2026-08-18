@@ -3,6 +3,7 @@ package com.ruoyi.backend.service;
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.baomidou.mybatisplus.extension.service.IService;
 import com.ruoyi.backend.entity.domain.DistStore;
+import com.ruoyi.backend.entity.dto.DistStoreContractProofUpdateDTO;
 import com.ruoyi.backend.entity.vo.DistStoreManageVo;
 import com.ruoyi.backend.entity.vo.DistStoreDetailVO;
 import com.ruoyi.backend.entity.vo.DistStoreOptionVO;
@@ -20,11 +21,10 @@ public interface IDistStoreService extends IService<DistStore> {
     /** @return 按名称、状态和签约状态筛选的管理端门店分页数据 */
     IPage<DistStoreManageVo> listPage(Integer pageNum, Integer pageSize, String storeName, String status, String contractStatus);
 
-    /** @param distStore 待新增门店 */
-    void addDistStore(DistStore distStore);
-
-    /** @param distStore 含主键的待修改门店 */
-    void editDistStore(DistStore distStore);
+    /**
+     * 补传或替换合作合同证明。推荐关系、账号绑定、正式签约状态等系统字段不通过门店管理接口修改。
+     */
+    void updateContractProof(DistStoreContractProofUpdateDTO dto);
 
     /** @param ids 待删除门店主键数组；有关联业务数据时拒绝删除 */
     void removeDistStore(Long[] ids);

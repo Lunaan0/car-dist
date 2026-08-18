@@ -3,6 +3,7 @@ package com.ruoyi.backend.controller;
 import java.util.List;
 
 import com.ruoyi.backend.entity.domain.DistStore;
+import com.ruoyi.backend.entity.dto.DistStoreContractProofUpdateDTO;
 import com.ruoyi.backend.entity.vo.DistStoreManageVo;
 import com.ruoyi.backend.entity.vo.DistStoreDetailVO;
 import com.ruoyi.backend.entity.vo.DistStoreOptionVO;
@@ -13,7 +14,6 @@ import com.ruoyi.common.core.domain.Result;
 import com.ruoyi.common.enums.BusinessType;
 import com.ruoyi.common.utils.poi.ExcelUtil;
 import com.ruoyi.backend.service.IDistStoreService;
-import com.ruoyi.backend.service.RegionQualificationService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.validation.annotation.Validated;
@@ -33,7 +33,6 @@ import org.springframework.web.bind.annotation.RestController;
 public class DistStoreController {
 
     private final IDistStoreService distStoreService;
-    private final RegionQualificationService regionQualificationService;
 
     @PreAuthorize("@ss.hasPermi('dist:store:list')")
     @PostMapping("/list")
@@ -61,21 +60,11 @@ public class DistStoreController {
         return Result.success(distStoreService.getManageInfo(id));
     }
 
-    @PreAuthorize("@ss.hasPermi('dist:store:add')")
-    @Log(title = "分销门店管理", businessType = BusinessType.INSERT)
-    @PostMapping
-    public Result<Void> add(@Validated @RequestBody DistStore distStore) {
-        distStoreService.addDistStore(distStore);
-        return Result.success();
-    }
-
     @PreAuthorize("@ss.hasPermi('dist:store:edit')")
     @Log(title = "分销门店管理", businessType = BusinessType.UPDATE)
     @PutMapping
-    public Result<Void> edit(@Validated @RequestBody DistStore distStore) {
-        distStoreService.editDistStore(distStore);
-        // 区县控制状态或结构化地址变化后立即重算，达标后只升级不降级。
-        regionQualificationService.evaluateProvinceByStore(distStore.getId());
+    public Result<Void> edit(@Validated @RequestBody DistStoreContractProofUpdateDTO dto) {
+        distStoreService.updateContractProof(dto);
         return Result.success();
     }
 

@@ -49,6 +49,7 @@ import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.Collections;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.List;
 import java.util.UUID;
@@ -171,14 +172,29 @@ public class AfterSaleCaseServiceImpl implements IAfterSaleCaseService {
         }
         DistMaintenanceOrder maintenance = maintenanceOrderService.getById(completeDTO.getMaintenanceOrderId());
         if (maintenance == null || "1".equals(maintenance.getDelFlag())) throw new ServiceException("维保工单不存在");
-        if (!Set.of("1", "2").contains(maintenance.getOrderStatus())) {
-            throw new ServiceException("仅已接单或服务中的维保工单可以完工");
+        if (!"2".equals(maintenance.getOrderStatus())) {
+            // 与维保订单状态机保持一致：已接单但尚未开始服务的工单不能直接形成完工里程事实。
+            throw new ServiceException("仅服务中的维保工单可以完工");
         }
-        CarOrder order = orderMapper.selectById(completeDTO.getCarOrderId());
+        // 维保预约创建时已经冻结服务车辆。历史上无法唯一回填车辆的工单保持为空，必须先人工确认，
+        // 不能再接受完工请求临时传入任意同车主订单，否则多车用户会发生串车回写。
+        if (maintenance.getCarOrderId() == null || maintenance.getVehicleId() == null) {
+            throw new ServiceException("维保工单未绑定服务车辆，请先联系售后确认车辆");
+        }
+        if (!Objects.equals(maintenance.getCarOrderId(), completeDTO.getCarOrderId())) {
+            throw new ServiceException("完工车辆与预约车辆不一致");
+        }
+        CarOrder order = orderMapper.selectById(maintenance.getCarOrderId());
         if (order == null || !sameOwner(maintenance.getUserId(), order)) throw new ServiceException("维保工单与购车订单不属于同一车主");
         CarOrderInfo info = orderInfoMapper.selectById(order.getId());
         if (info == null) throw new ServiceException("购车订单车辆档案不存在");
+        if (!Objects.equals(maintenance.getVehicleId(), info.getVehicleId())) {
+            throw new ServiceException("预约车辆与当前车辆档案不一致，请先核对车辆绑定");
+        }
         Integer previousMileageKm = info.getMileageKm();
+        if (previousMileageKm != null && completeDTO.getMileageKm() < previousMileageKm) {
+            throw new ServiceException("维保完工里程不能小于车辆当前登记里程，如需纠错请先走里程纠正流程");
+        }
         Integer previousMaintenanceRemainingKm = info.getMaintenanceRemainingKm();
         LambdaUpdateWrapper<CarOrderInfo> orderInfoUpdate = new LambdaUpdateWrapper<CarOrderInfo>()
             .eq(CarOrderInfo::getOrderId, info.getOrderId())

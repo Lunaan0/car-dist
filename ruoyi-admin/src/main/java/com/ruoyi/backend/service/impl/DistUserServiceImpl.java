@@ -33,6 +33,7 @@ import com.ruoyi.backend.service.DistOrganizationTreeService;
 import com.ruoyi.backend.service.DistributorEligibilityService;
 import com.ruoyi.backend.service.IDistUserService;
 import com.ruoyi.backend.service.PromotionCodeService;
+import com.ruoyi.backend.service.StoreReferralService;
 import com.ruoyi.backend.utils.EnumUtils;
 import com.ruoyi.backend.utils.DistUserDisplayUtils;
 import com.ruoyi.common.exception.ServiceException;
@@ -73,6 +74,7 @@ public class DistUserServiceImpl extends ServiceImpl<DistUserMapper, DistUser> i
     private final DistUserChangeLogService distUserChangeLogService;
     private final DistAccessScopeService distAccessScopeService;
     private final PromotionCodeService promotionCodeService;
+    private final StoreReferralService storeReferralService;
 
     @Autowired
     private DistributorEligibilityService distributorEligibilityService;
@@ -187,13 +189,20 @@ public class DistUserServiceImpl extends ServiceImpl<DistUserMapper, DistUser> i
 
     @Override
     public List<DistUserOptionVO> getStoreReferrerOptions() {
-        return listManagedUsers(true).stream()
-            .filter(user -> user.getRoleType() == DistUserRoleType.SALESMAN
-                || user.getRoleType() == DistUserRoleType.STORE)
-            .filter(user -> !Boolean.TRUE.equals(user.getStatus()))
-            .filter(user -> "active".equalsIgnoreCase(user.getJobStatus()))
-            .filter(user -> user.getRoleType() != DistUserRoleType.STORE
-                || isEffectiveStoreAccount(user))
+        LambdaQueryWrapper<DistUser> wrapper = new LambdaQueryWrapper<DistUser>()
+            .in(DistUser::getRoleType,
+                DistUserRoleType.OWNER, DistUserRoleType.SALESMAN, DistUserRoleType.STORE);
+        List<Long> visibleIds = resolveVisibleUserIds(true);
+        if (visibleIds != null) {
+            if (visibleIds.isEmpty()) {
+                return Collections.emptyList();
+            }
+            // 车主不属于后台组织树。非总部账号仍只能选择其组织数据范围内的账号，
+            // 因而不会借助候选接口越权枚举全量客户；总部账号可按有效分销资格选择客户。
+            wrapper.in(DistUser::getId, visibleIds);
+        }
+        return list(wrapper).stream()
+            .filter(storeReferralService::isEligibleReferrer)
             .sorted(buildUserComparator())
             .map(this::toOption)
             .collect(Collectors.toList());
@@ -203,6 +212,7 @@ public class DistUserServiceImpl extends ServiceImpl<DistUserMapper, DistUser> i
     @Transactional(rollbackFor = Exception.class)
     public void addDistUser(DistUserManageSaveDTO dto) {
         distAccessScopeService.assertDirectChildCreation(dto.getParentId());
+        storeReferralService.prepareStoreForNewAccount(dto);
         DistUser distUser = new DistUser();
         applySaveDto(distUser, dto);
         applyAppPassword(distUser, dto.getPassword());
@@ -215,6 +225,7 @@ public class DistUserServiceImpl extends ServiceImpl<DistUserMapper, DistUser> i
             throw new ServiceException("新增账号失败");
         }
         refreshOrganizationRelations();
+        storeReferralService.initializeStoreReferral(distUser, dto.getStoreReferrerUserId());
         distUserChangeLogService.record(distUser.getId(), "CREATE", "新增账号", null, distUser,
             "新增组织账号：" + buildOptionLabel(distUser), dto.getRemark());
     }
@@ -356,6 +367,12 @@ public class DistUserServiceImpl extends ServiceImpl<DistUserMapper, DistUser> i
         distUser.setUpdateBy(SecurityUtils.getUsername());
         if (!updateById(distUser)) {
             throw new ServiceException("更新账号状态失败");
+        }
+        if (Boolean.TRUE.equals(before.getStatus()) && !Boolean.TRUE.equals(distUser.getStatus())
+            && distUser.getRoleType() == DistUserRoleType.STORE && distUser.getStoreId() != null) {
+            DistStore store = distStoreMapper.selectById(distUser.getStoreId());
+            storeReferralService.initializeStoreReferral(
+                distUser, store == null ? null : store.getReferrerUserId());
         }
         distUserChangeLogService.record(distUser.getId(), "STATUS_UPDATE", "冻结启用账号", before, distUser,
             "账号状态切换为" + (Boolean.TRUE.equals(dto.getStatus()) ? "停用" : "启用") + "，在岗状态为" + dto.getJobStatus(), dto.getRemark());
@@ -570,17 +587,6 @@ public class DistUserServiceImpl extends ServiceImpl<DistUserMapper, DistUser> i
             wrapper.in(DistUser::getId, visibleIds);
         }
         return list(wrapper);
-    }
-
-    /**
-     */
-    private boolean isEffectiveStoreAccount(DistUser user) {
-        if (user.getStoreId() == null) {
-            return false;
-        }
-        DistStore store = distStoreMapper.selectById(user.getStoreId());
-        return store != null && "signed".equalsIgnoreCase(store.getContractStatus())
-            && "0".equals(store.getStatus());
     }
 
     private void applySaveDto(DistUser distUser, DistUserManageSaveDTO dto) {

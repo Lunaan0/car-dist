@@ -13,10 +13,12 @@ import com.ruoyi.backend.service.IDistFinanceCenterService;
 import com.ruoyi.backend.service.InsuranceRenewalNotificationService;
 import com.ruoyi.backend.service.OrderDepartmentTaskService;
 import com.ruoyi.backend.service.ReferralRewardOrchestrationService;
+import com.ruoyi.backend.service.StoreReferralService;
 import com.ruoyi.backend.service.ReferralIncomeProjectionService;
 import com.ruoyi.backend.service.SalesmanBusinessNotificationService;
 import com.ruoyi.backend.service.ServiceOrderNotificationService;
 import com.ruoyi.backend.service.VehicleMaintenancePlanService;
+import com.ruoyi.backend.service.MaintenanceAppointmentChangeService;
 import com.ruoyi.backend.service.DistMessageNotifyService;
 import com.ruoyi.backend.mapper.DistOrderMapper;
 import com.ruoyi.backend.mapper.DistSalesLeadMapper;
@@ -63,6 +65,7 @@ public class DistIncomeOutboxTask {
         "VEHICLE_DELIVERED",
         "PAYMENT_REFUNDED",
         "STORE_ACCOUNT_ENABLED",
+        StoreReferralService.EVENT_STORE_REFERRAL_RECONCILE_REQUESTED,
         "MAINTENANCE_ORDER_COMPLETED",
         "LOAN_REFERRAL_PAYMENT_WORK_CREATED",
         "LOAN_SETTLEMENT_WORK_CREATED",
@@ -84,6 +87,7 @@ public class DistIncomeOutboxTask {
     private final IDistUserService distUserService;
     private final ObjectMapper objectMapper;
     private final VehicleMaintenancePlanService vehicleMaintenancePlanService;
+    private final MaintenanceAppointmentChangeService maintenanceAppointmentChangeService;
 
     @Scheduled(fixedDelayString = "${dist.finance.outbox.fixed-delay-ms:3000}")
     public void consumeIncomeEvents() {
@@ -122,6 +126,8 @@ public class DistIncomeOutboxTask {
                     dispatchPersonalScenePublish(event);
                 } else if (VehicleMaintenancePlanService.EVENT_NOTIFICATION.equals(event.getEventType())) {
                     vehicleMaintenancePlanService.dispatchNotificationFromOutbox(event);
+                } else if (MaintenanceAppointmentChangeService.EVENT_NOTIFICATION.equals(event.getEventType())) {
+                    maintenanceAppointmentChangeService.dispatchNotificationFromOutbox(event);
                 } else if (REGISTERED_BUSINESS_EVENT_TYPES.contains(event.getEventType())) {
                     orderDepartmentTaskService.onBusinessEvent(event);
                     dispatchOrderFinanceStatus(event);

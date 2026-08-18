@@ -1,6 +1,7 @@
 package com.ruoyi.backend.controller.app;
 
 import com.ruoyi.backend.service.OwnerLoanApplicationService;
+import com.ruoyi.backend.entity.dto.OwnerLoanApplicationSaveDTO;
 import com.ruoyi.backend.utils.AppSecurityUtils;
 import com.ruoyi.common.core.domain.AjaxResult;
 import com.ruoyi.extend.enums.ObjectStorageAccessPolicy;
@@ -13,13 +14,17 @@ import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
+import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.multipart.MultipartFile;
 import org.springframework.web.servlet.mvc.method.annotation.StreamingResponseBody;
+import jakarta.validation.Valid;
 
 import java.io.InputStream;
 import java.net.URI;
@@ -41,6 +46,21 @@ public class AppOwnerLoanController {
             AppSecurityUtils.getRequiredDistUserId(), orderId));
     }
 
+    @Operation(summary = "查询车主贷款申请表", description = "返回订单只读快照、申请金额、可编辑状态和车主已保存的申请信息")
+    @GetMapping("/{orderId}/application")
+    public AjaxResult application(@PathVariable Long orderId) {
+        return AjaxResult.success(loanApplicationService.getApplication(
+            AppSecurityUtils.getRequiredDistUserId(), orderId));
+    }
+
+    @Operation(summary = "保存车主贷款申请表", description = "校验并保存车主申请信息，订单、车型、车价和申请金额始终以服务端快照为准")
+    @PutMapping("/{orderId}/application")
+    public AjaxResult saveApplication(@PathVariable Long orderId,
+                                      @Valid @RequestBody OwnerLoanApplicationSaveDTO saveDTO) {
+        return AjaxResult.success(loanApplicationService.saveApplication(
+            AppSecurityUtils.getRequiredDistUserId(), orderId, saveDTO));
+    }
+
     @Operation(summary = "上传并关联一份私有按揭资料")
     @PostMapping(value = "/{orderId}/materials", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     public AjaxResult upload(@PathVariable Long orderId,
@@ -57,7 +77,7 @@ public class AppOwnerLoanController {
         var uploaded = objectStorageService.upload(file, folder, ObjectStorageAccessPolicy.PRIVATE);
         try {
             var material = loanApplicationService.registerMaterial(ownerUserId, orderId, materialType,
-                materialName, replaceMaterialId, uploaded.getOriginalFilename(), uploaded.getObjectKey());
+                materialName, replaceMaterialId, uploaded.getOriginalFilename(), uploaded.getObjectKey(), file.getSize());
             return AjaxResult.success(loanApplicationService.toOwnerMaterialVO(material));
         } catch (RuntimeException exception) {
             /*
@@ -72,6 +92,14 @@ public class AppOwnerLoanController {
             }
             throw exception;
         }
+    }
+
+    @Operation(summary = "删除本人未提交的贷款资料",
+        description = "仅允许删除贷款草稿中当前版本且尚未审核的资料，并同步清理私有存储文件")
+    @DeleteMapping("/{orderId}/materials/{materialId}")
+    public AjaxResult deleteMaterial(@PathVariable Long orderId, @PathVariable Long materialId) {
+        return AjaxResult.success(loanApplicationService.deleteMaterial(
+            AppSecurityUtils.getRequiredDistUserId(), orderId, materialId));
     }
 
     @Operation(summary = "提交完整资料给金融部审核")
@@ -115,11 +143,14 @@ public class AppOwnerLoanController {
         };
         String contentType = connection.getContentType();
         MediaType mediaType = contentType == null ? MediaType.APPLICATION_OCTET_STREAM : MediaType.parseMediaType(contentType);
-        return ResponseEntity.ok()
+        var response = ResponseEntity.ok()
             .header(HttpHeaders.CONTENT_DISPOSITION,
                 ContentDisposition.inline().filename(fileName, StandardCharsets.UTF_8).build().toString())
-            .contentType(mediaType)
-            .contentLength(connection.getContentLengthLong())
-            .body(body);
+            .contentType(mediaType);
+        long contentLength = connection.getContentLengthLong();
+        if (contentLength >= 0) {
+            response.contentLength(contentLength);
+        }
+        return response.body(body);
     }
 }

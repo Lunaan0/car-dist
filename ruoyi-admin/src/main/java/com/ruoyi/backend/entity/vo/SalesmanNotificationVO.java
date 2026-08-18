@@ -15,6 +15,10 @@ public class SalesmanNotificationVO {
     private String appPushTitle;
     private String appPushContent;
     private String outId;
+    private String businessTargetType;
+    private Long businessOrderId;
+    private Long appointmentChangeId;
+    private String receiverRole;
     private String dispatchStatus;
     private LocalDateTime createTime;
     private Boolean read;

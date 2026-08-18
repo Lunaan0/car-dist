@@ -8,6 +8,7 @@ import com.ruoyi.backend.entity.dto.CarMaintenancePlanQueryDTO;
 import com.ruoyi.backend.entity.dto.CarMaintenancePlanUpdateDTO;
 import com.ruoyi.backend.entity.dto.CarMaintenanceRuleSaveDTO;
 import com.ruoyi.backend.entity.vo.CarMaintenancePlanVO;
+import com.ruoyi.backend.entity.vo.CarMaintenanceReminderRecordVO;
 import com.ruoyi.backend.entity.vo.CarMaintenanceRuleVO;
 import com.ruoyi.backend.service.VehicleMaintenancePlanService;
 import com.ruoyi.common.annotation.Log;
@@ -55,7 +56,7 @@ public class VehicleMaintenancePlanController {
 
     @PreAuthorize("@ss.hasPermi('dist:vehicleMaintenance:history')")
     @GetMapping("/events")
-    public Result<IPage<CarMaintenancePlanEvent>> listReminderEvents(
+    public Result<IPage<CarMaintenanceReminderRecordVO>> listReminderEvents(
         @RequestParam(defaultValue = "1") Integer pageNum,
         @RequestParam(defaultValue = "20") Integer pageSize) {
         return Result.success(service.listReminderEvents(pageNum, pageSize));

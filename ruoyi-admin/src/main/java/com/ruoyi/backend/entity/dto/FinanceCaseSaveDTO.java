@@ -27,6 +27,8 @@ public class FinanceCaseSaveDTO {
     @NotNull(message = "审批金额不能为空")
     @Min(value = 1, message = "审批金额必须大于0")
     private Long approvedAmountCents;
+    @Size(max = 500, message = "降额原因不能超过500个字符")
+    private String reductionReason;
     @NotNull(message = "年利率不能为空")
     @DecimalMin(value = "0.0", message = "年利率不能小于0")
     @DecimalMax(value = "100.0", message = "年利率不能大于100")

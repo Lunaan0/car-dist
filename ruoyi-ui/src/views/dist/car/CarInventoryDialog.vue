@@ -21,7 +21,7 @@
       <el-table-column label="版本" prop="variantName" min-width="150" />
       <el-table-column label="VIN" prop="vin" min-width="160"><template slot-scope="scope">{{ scope.row.vin || '-' }}</template></el-table-column>
       <el-table-column label="颜色" prop="vehicleColor" width="110" />
-      <el-table-column label="提车门店" prop="storeName" min-width="170"><template slot-scope="scope">{{ scope.row.storeName || '未分配' }}</template></el-table-column>
+      <el-table-column label="当前仓位/来源门店" prop="storeName" min-width="180"><template slot-scope="scope">{{ scope.row.storeName || '未分配' }}</template></el-table-column>
       <el-table-column label="库存状态" width="110"><template slot-scope="scope"><el-tag size="small" :type="statusType(scope.row.inventoryStatus)">{{ statusLabel(scope.row.inventoryStatus) }}</el-tag></template></el-table-column>
       <el-table-column label="到店时间" prop="arrivalTime" width="165"><template slot-scope="scope">{{ parseTime(scope.row.arrivalTime) || '-' }}</template></el-table-column>
       <el-table-column label="锁定订单" prop="lockedOrderId" width="110"><template slot-scope="scope">{{ scope.row.lockedOrderId || '-' }}</template></el-table-column>
@@ -39,7 +39,7 @@
           <el-col :span="12"><el-form-item label="库存状态" prop="inventoryStatus"><el-select v-model="form.inventoryStatus" style="width:100%"><el-option v-for="item in manualStatusOptions" :key="item.value" :label="item.label" :value="item.value" /></el-select></el-form-item></el-col>
           <el-col :span="12"><el-form-item label="VIN码" prop="vin"><el-input v-model.trim="form.vin" maxlength="17" show-word-limit placeholder="请输入 17 位 VIN 码" /></el-form-item></el-col>
           <el-col :span="12"><el-form-item label="车辆颜色" prop="vehicleColor"><el-input v-model.trim="form.vehicleColor" maxlength="32" /></el-form-item></el-col>
-          <el-col :span="12"><el-form-item label="提车门店"><el-select v-model="form.storeId" clearable style="width:100%" placeholder="不可售可不选"><el-option v-for="item in stores" :key="item.id" :label="item.storeName" :value="item.id" /></el-select></el-form-item></el-col>
+          <el-col :span="12"><el-form-item label="当前仓位"><el-select v-model="form.storeId" clearable style="width:100%" placeholder="可选，未分配也可售"><el-option v-for="item in stores" :key="item.id" :label="item.storeName" :value="item.id" /></el-select></el-form-item></el-col>
           <el-col :span="12"><el-form-item label="生产日期"><el-date-picker v-model="form.productionDate" type="date" value-format="yyyy-MM-dd" style="width:100%" /></el-form-item></el-col>
           <el-col :span="12"><el-form-item label="到店时间"><el-date-picker v-model="form.arrivalTime" type="datetime" value-format="yyyy-MM-dd HH:mm:ss" style="width:100%" /></el-form-item></el-col>
           <el-col :span="24"><el-form-item label="备注"><el-input v-model.trim="form.remark" type="textarea" maxlength="255" show-word-limit /></el-form-item></el-col>

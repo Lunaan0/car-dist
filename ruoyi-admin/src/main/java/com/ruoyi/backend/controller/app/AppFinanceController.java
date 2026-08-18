@@ -10,6 +10,7 @@ import com.ruoyi.backend.entity.vo.AppFinanceCoreVO;
 import com.ruoyi.backend.entity.vo.StoreRevenueTrendVO;
 import com.ruoyi.backend.service.AppFinanceService;
 import com.ruoyi.backend.service.IDistUserBankCardService;
+import com.ruoyi.backend.service.FinanceComplianceService;
 import com.ruoyi.common.annotation.Log;
 import com.ruoyi.common.core.domain.AjaxResult;
 import com.ruoyi.common.enums.BusinessType;
@@ -25,6 +26,7 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.util.List;
@@ -46,6 +48,23 @@ public class AppFinanceController {
 
     private final AppFinanceService appFinanceService;
     private final IDistUserBankCardService distUserBankCardService;
+    private final FinanceComplianceService financeComplianceService;
+
+    @Operation(summary = "查询区域代理月度分红", description = "仅省、市、区县代理可查看本人已入账的月度税后分红汇总，不返回订单号、订单金额或逐单分红明细。")
+    @GetMapping("/monthly-dividends")
+    public AjaxResult monthlyDividends(@RequestParam(required = false) Integer pageNum,
+                                       @RequestParam(required = false) Integer pageSize) {
+        return AjaxResult.success(financeComplianceService.listMyMonthlyDividends(
+            getRequiredDistUserId(), pageNum, pageSize));
+    }
+
+    @Operation(summary = "查询本人逐单收益归属", description = "业务员和门店查询本人逐单收益及结算状态；区域代理不得通过本接口获取订单级分红。")
+    @GetMapping("/income-allocations")
+    public AjaxResult incomeAllocations(@RequestParam(required = false) Integer pageNum,
+                                        @RequestParam(required = false) Integer pageSize) {
+        return AjaxResult.success(financeComplianceService.listMyOrderAllocations(
+            getRequiredDistUserId(), pageNum, pageSize));
+    }
 
     @Operation(summary = "查询财务中心核心数据", description = "返回当前店长作为受益人的门店总收益、本月佣金、待结算金额和已结算金额，金额单位为分。")
     @GetMapping("/core")

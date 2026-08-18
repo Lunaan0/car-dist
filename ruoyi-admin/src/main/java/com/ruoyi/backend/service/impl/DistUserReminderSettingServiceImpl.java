@@ -29,6 +29,7 @@ public class DistUserReminderSettingServiceImpl extends ServiceImpl<DistUserRemi
     private static final int DISABLED = 0;
     private static final int ENABLED = 1;
     private static final int DEFAULT_MONTHLY_PAYMENT_DAYS = 5;
+    private static final int DEFAULT_MAINTENANCE_KM = 500;
     private static final Set<Integer> MONTHLY_PAYMENT_DAY_OPTIONS = Set.of(3, 5, 10);
     private static final Set<Integer> MAINTENANCE_KM_OPTIONS = Set.of(300, 500, 1000);
     private static final String ENABLED_TEXT = "已开启";
@@ -64,7 +65,8 @@ public class DistUserReminderSettingServiceImpl extends ServiceImpl<DistUserRemi
         entity.setMonthlyPaymentDaysBefore(resolveValue(dto.getMonthlyPaymentDaysBefore(),
             normalizeMonthlyDays(entity.getMonthlyPaymentDaysBefore())));
         entity.setMaintenanceEnabled(resolveValue(dto.getMaintenanceEnabled(), entity.getMaintenanceEnabled()));
-        entity.setMaintenanceKmBefore(resolveValue(dto.getMaintenanceKmBefore(), entity.getMaintenanceKmBefore()));
+        entity.setMaintenanceKmBefore(resolveValue(dto.getMaintenanceKmBefore(),
+            normalizeMaintenanceKm(entity.getMaintenanceKmBefore())));
         entity.setInsuranceEnabled(resolveValue(dto.getInsuranceEnabled(), entity.getInsuranceEnabled()));
         entity.setInsuranceDaysBefore(resolveValue(dto.getInsuranceDaysBefore(), entity.getInsuranceDaysBefore()));
         entity.setOrderProgressNotificationEnabled(resolveValue(dto.getOrderProgressNotificationEnabled(),
@@ -186,7 +188,7 @@ public class DistUserReminderSettingServiceImpl extends ServiceImpl<DistUserRemi
                 .monthlyPaymentDaysBefore(normalizeMonthlyDays(entity.getMonthlyPaymentDaysBefore()))
                 .maintenanceEnabled(maintenanceEnabled)
                 .maintenanceStatusText(resolveEnabledText(maintenanceEnabled))
-                .maintenanceKmBefore(safeInteger(entity.getMaintenanceKmBefore()))
+                .maintenanceKmBefore(normalizeMaintenanceKm(entity.getMaintenanceKmBefore()))
                 .insuranceEnabled(insuranceEnabled)
                 .insuranceStatusText(resolveEnabledText(insuranceEnabled))
                 .insuranceDaysBefore(safeInteger(entity.getInsuranceDaysBefore()))
@@ -213,7 +215,7 @@ public class DistUserReminderSettingServiceImpl extends ServiceImpl<DistUserRemi
                 .monthlyPaymentDaysBefore(DEFAULT_MONTHLY_PAYMENT_DAYS)
                 .maintenanceEnabled(DISABLED)
                 .maintenanceStatusText(DISABLED_TEXT)
-                .maintenanceKmBefore(DISABLED)
+                .maintenanceKmBefore(DEFAULT_MAINTENANCE_KM)
                 .insuranceEnabled(DISABLED)
                 .insuranceStatusText(DISABLED_TEXT)
                 .insuranceDaysBefore(DISABLED)
@@ -237,6 +239,10 @@ public class DistUserReminderSettingServiceImpl extends ServiceImpl<DistUserRemi
 
     private Integer safeInteger(Integer value) {
         return value == null ? DISABLED : value;
+    }
+
+    private Integer normalizeMaintenanceKm(Integer value) {
+        return value == null || !MAINTENANCE_KM_OPTIONS.contains(value) ? DEFAULT_MAINTENANCE_KM : value;
     }
 
     private Integer defaultEnabled(Integer value) {

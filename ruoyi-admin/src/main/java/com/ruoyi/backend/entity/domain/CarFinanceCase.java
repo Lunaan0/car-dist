@@ -26,7 +26,10 @@ public class CarFinanceCase extends BaseEntity {
     private String status;
     private String institutionName;
     private String productName;
+    /** 车主首次提交贷款申请时冻结的申请金额。 */
+    private Long applicationAmountCents;
     private Long approvedAmountCents;
+    private String reductionReason;
     private Double annualRate;
     private Integer totalPeriods;
     private Long monthlyPaymentCents;
@@ -35,8 +38,12 @@ public class CarFinanceCase extends BaseEntity {
     private LocalDateTime approvedTime;
     private String rejectionReason;
     private LocalDate expectedFundingDate;
+    private LocalDate actualFundingDate;
     private LocalDateTime fundedTime;
     private Long fundedAmountCents;
+    private Long actualMonthlyPaymentCents;
+    private Integer actualTotalPeriods;
+    private LocalDate actualFirstRepaymentDate;
     private Long handlerSysUserId;
 
     /** 冻结实际承接申请的银行通道及外部申请号，供回调、轮询和对账使用。 */

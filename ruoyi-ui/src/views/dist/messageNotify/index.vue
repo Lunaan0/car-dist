@@ -144,7 +144,7 @@
             <div class="scene-overview__status">
               <div class="scene-status">
                 <span>启动开关</span>
-                <el-switch v-model="activeScene.sceneEnabled" />
+                <el-switch v-model="activeScene.sceneEnabled" :disabled="isMandatoryInAppScene" />
               </div>
             </div>
           </div>
@@ -193,8 +193,8 @@
                 <em>站内消息与跳转配置</em>
               </div>
               <div class="channel-toggle">
-                <strong>启用 APP 推送</strong>
-                <el-switch v-model="activeScene.appPushEnabled" />
+                <strong>{{ isMandatoryInAppScene ? '站内消息固定开启' : '启用 APP 推送' }}</strong>
+                <el-switch v-model="activeScene.appPushEnabled" :disabled="isMandatoryInAppScene" />
               </div>
               <el-form-item label="标题模板">
                 <el-input v-model="activeScene.appPushTitleTemplate" maxlength="60" />
@@ -460,6 +460,31 @@ const buildDefaultScenes = () => ([
     wechatContentExample: '关键词建议：公告标题、公告摘要、发布部门、发布时间',
     sortOrder: 5,
     remark: ''
+  },
+  {
+    sceneCode: 'maintenance_appointment_change',
+    sceneName: '维保预约改期',
+    businessTypeCode: 'maintenance_appointment',
+    businessTypeName: '维保预约',
+    sceneDescription: '车主或技师发起、确认、拒绝、撤回及系统失效维保预约改期时通知相关双方。',
+    triggerTimingCode: 'appointment_change_status',
+    triggerTimingName: '改期状态发生变化后立即触发',
+    receiverScope: '维保订单车主及承接技师',
+    sceneEnabled: true,
+    appPushEnabled: true,
+    appPushTitleTemplate: '维保预约时间变更',
+    appPushContentTemplate: '维保订单 {orderNo} 的预约改期状态为 {changeStatus}，请及时查看。',
+    appPushRedirectPath: '/pages/owner/maintenance-order-detail',
+    smsEnabled: false,
+    smsSignName: '',
+    smsTemplateCode: '',
+    smsContentExample: '【平台通知】维保订单{orderNo}预约改期状态为{changeStatus}，请登录 App 查看。',
+    wechatEnabled: false,
+    wechatTemplateId: '',
+    wechatPagePath: '',
+    wechatContentExample: '',
+    sortOrder: 11,
+    remark: '站内消息固定生成，仅短信开关和模板允许调整'
   }
 ])
 
@@ -469,7 +494,7 @@ const buildDefaultForm = () => ({
   smsEnabled: true,
   wechatEnabled: true,
   noticeBarText: '',
-  configDescription: '统一维护订单、售后、奖励、业绩、系统公告五类消息的触达规则、文案模板与推送时机',
+  configDescription: '统一维护 11 类标准消息场景的触达规则、文案模板与推送时机',
   aliyunConfigured: false,
   aliyunTemplateScenes: [],
   wechatConfigured: false,
@@ -514,6 +539,9 @@ export default {
     enabledSceneCount() {
       return this.form.sceneConfigs.filter(item => item.sceneEnabled).length
     },
+    isMandatoryInAppScene() {
+      return this.activeScene && this.activeScene.sceneCode === 'maintenance_appointment_change'
+    },
     hasFormChanged() {
       return this.configLoaded && this.serializePayload(this.buildPayload()) !== this.originalPayloadSnapshot
     },
@@ -540,8 +568,22 @@ export default {
       ;(data.sceneConfigs || []).forEach(item => {
         incomingMap[item.sceneCode] = item
       })
-      const sceneConfigs = base.sceneConfigs.map(item => {
-        return Object.assign({}, item, incomingMap[item.sceneCode] || {})
+      const baseMap = {}
+      base.sceneConfigs.forEach(item => {
+        baseMap[item.sceneCode] = item
+      })
+      const sceneCodes = [
+        ...base.sceneConfigs.map(item => item.sceneCode),
+        ...Object.keys(incomingMap).filter(sceneCode => !baseMap[sceneCode])
+      ]
+      const sceneConfigs = sceneCodes.map(sceneCode => {
+        const scene = Object.assign({}, baseMap[sceneCode] || {}, incomingMap[sceneCode] || {})
+        if (sceneCode === 'maintenance_appointment_change') {
+          scene.sceneEnabled = true
+          scene.appPushEnabled = true
+          scene.wechatEnabled = false
+        }
+        return scene
       })
       return Object.assign({}, base, data, {
         configEnabled: data.configEnabled !== undefined ? !!data.configEnabled : base.configEnabled,

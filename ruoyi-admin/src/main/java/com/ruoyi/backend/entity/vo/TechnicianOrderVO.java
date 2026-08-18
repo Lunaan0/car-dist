@@ -16,6 +16,8 @@ public class TechnicianOrderVO {
     private String orderStatus;
     private String serviceName;
     private List<String> requiredSkillCodes;
+    private List<AppMaintenanceVO.OrderItemVO> maintenanceItems;
+    private MaintenanceAppointmentChangeVO pendingAppointmentChange;
     private String contactName;
     private String contactPhone;
     private String fullAddress;

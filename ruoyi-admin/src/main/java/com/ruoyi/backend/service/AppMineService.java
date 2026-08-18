@@ -14,6 +14,7 @@ import com.ruoyi.backend.entity.domain.DistUser;
 import com.ruoyi.backend.entity.domain.DistUserRole;
 import com.ruoyi.backend.entity.vo.AppMineVO;
 import com.ruoyi.backend.entity.vo.AppVehicleReminderVO;
+import com.ruoyi.backend.entity.vo.AppVehicleMaintenancePlanVO;
 import com.ruoyi.backend.entity.vo.AppRepaymentOverviewVO;
 import com.ruoyi.backend.entity.vo.OwnerReferralRewardRuleVO;
 import com.ruoyi.backend.enums.CarOrderStatus;
@@ -21,6 +22,7 @@ import com.ruoyi.backend.enums.DistUserRoleType;
 import com.ruoyi.backend.enums.PaymentType;
 import com.ruoyi.backend.mapper.CarFinanceCaseMapper;
 import com.ruoyi.backend.mapper.CarInsurancePolicyMapper;
+import com.ruoyi.backend.mapper.CarMaintenancePlanMapper;
 import com.ruoyi.backend.mapper.CarOrderInfoMapper;
 import com.ruoyi.backend.mapper.CarOrderRepaymentRecordMapper;
 import com.ruoyi.common.utils.StringUtils;
@@ -65,6 +67,7 @@ public class AppMineService {
     private final CarOrderRepaymentRecordMapper repaymentRecordMapper;
     private final CarFinanceCaseMapper financeCaseMapper;
     private final CarInsurancePolicyMapper insurancePolicyMapper;
+    private final CarMaintenancePlanMapper maintenancePlanMapper;
     private final DistributorEligibilityService distributorEligibilityService;
     private final ReferralIncomeProjectionService referralIncomeProjectionService;
 
@@ -101,10 +104,15 @@ public class AppMineService {
     }
 
     /**
-     * 查询车辆提醒原始数据。存在多笔贷款时优先使用最近到期的有效贷款，避免较新的全款订单遮住月供。
+     * 查询旧版单车辆提醒原始数据。多车辆场景以剩余保养里程最小的有效计划为准，
+     * 金融、保险和保养字段均取自同一订单，避免返回一个由多台车辆拼接而成的提醒对象。
      */
     public AppVehicleReminderVO getVehicleReminder(Long distUserId) {
-        return buildVehicleReminder(buildReminderVehicleContext(distUserId));
+        AppVehicleMaintenancePlanVO maintenancePlan = findClosestMaintenancePlan(distUserId);
+        VehicleContext context = maintenancePlan == null
+            ? buildReminderVehicleContext(distUserId)
+            : buildVehicleContextByOrderId(maintenancePlan.getOrderId(), distUserId);
+        return buildVehicleReminder(context, maintenancePlan);
     }
 
     /**
@@ -172,6 +180,33 @@ public class AppMineService {
         return VehicleContext.of(order, orderInfo, variant, model);
     }
 
+    private AppVehicleMaintenancePlanVO findClosestMaintenancePlan(Long distUserId) {
+        List<AppVehicleMaintenancePlanVO> plans = maintenancePlanMapper.selectOwnerPlans(distUserId);
+        return plans.isEmpty() ? null : plans.get(0);
+    }
+
+    /** 通过计划关联订单构建上下文时再次校验车主归属，防止脏关联把其他客户订单带入旧接口。 */
+    private VehicleContext buildVehicleContextByOrderId(Long orderId, Long distUserId) {
+        if (orderId == null) {
+            return VehicleContext.empty();
+        }
+        CarOrder order = carOrderService.getOne(new LambdaQueryWrapper<CarOrder>()
+            .eq(CarOrder::getId, orderId)
+            .and(wrapper -> wrapper.eq(CarOrder::getUserId, distUserId)
+                .or()
+                .eq(CarOrder::getCustomerUserId, distUserId))
+            .last("LIMIT 1"), false);
+        if (order == null) {
+            return VehicleContext.empty();
+        }
+        CarOrderInfo orderInfo = carOrderInfoMapper.selectById(orderId);
+        CarVariant variant = orderInfo != null && orderInfo.getVariantId() != null
+            ? carVariantService.getById(orderInfo.getVariantId()) : null;
+        CarModel model = variant != null && variant.getModelId() != null
+            ? carModelService.getById(variant.getModelId()) : null;
+        return VehicleContext.of(order, orderInfo, variant, model);
+    }
+
     /**
      * 订单跟踪卡片依赖车辆上下文，有订单才展示跟踪信息，否则返回空卡片。
      */
@@ -229,6 +264,11 @@ public class AppMineService {
     }
 
     private AppVehicleReminderVO buildVehicleReminder(VehicleContext context) {
+        return buildVehicleReminder(context, null);
+    }
+
+    private AppVehicleReminderVO buildVehicleReminder(VehicleContext context,
+                                                       AppVehicleMaintenancePlanVO maintenancePlan) {
         CarOrder order = context.getOrder();
         CarOrderInfo orderInfo = context.getOrderInfo();
         if (order == null) {
@@ -239,8 +279,10 @@ public class AppMineService {
         boolean loanOrder = PaymentType.LOAN.equals(order.getPaymentType());
         CarOrderRepaymentRecord nextRepayment = loanOrder ? findNextRepayment(order.getId()) : null;
         CarFinanceCase financeCase = loanOrder ? findFinanceCase(order.getId()) : null;
-        Integer currentMileageKm = orderInfo != null ? orderInfo.getMileageKm() : null;
-        Integer maintenanceRemainingKm = orderInfo != null ? orderInfo.getMaintenanceRemainingKm() : null;
+        Integer currentMileageKm = maintenancePlan != null
+            ? maintenancePlan.getCurrentMileageKm() : (orderInfo != null ? orderInfo.getMileageKm() : null);
+        Integer maintenanceRemainingKm = maintenancePlan != null
+            ? maintenancePlan.getRemainingMileageKm() : (orderInfo != null ? orderInfo.getMaintenanceRemainingKm() : null);
         LocalDate insuranceExpireDate = resolveInsuranceExpireDate(order.getId(), orderInfo);
 
         return AppVehicleReminderVO.builder()
@@ -255,10 +297,14 @@ public class AppMineService {
             .financeStatus(financeCase != null ? financeCase.getStatus() : null)
             .expectedFundingDate(financeCase != null ? financeCase.getExpectedFundingDate() : null)
             .currentMileageKm(currentMileageKm)
-            .mileageUpdateTime(orderInfo != null ? orderInfo.getMileageUpdateTime() : null)
-            .mileageSource(orderInfo != null ? orderInfo.getMileageSource() : null)
+            .mileageUpdateTime(maintenancePlan != null
+                ? maintenancePlan.getMileageUpdateTime() : (orderInfo != null ? orderInfo.getMileageUpdateTime() : null))
+            .mileageSource(maintenancePlan != null
+                ? maintenancePlan.getMileageSource() : (orderInfo != null ? orderInfo.getMileageSource() : null))
             .maintenanceRemainingKm(maintenanceRemainingKm)
-            .nextMaintenanceMileageKm(resolveNextMaintenanceMileage(currentMileageKm, maintenanceRemainingKm))
+            .nextMaintenanceMileageKm(maintenancePlan != null
+                ? maintenancePlan.getTargetMileageKm()
+                : resolveNextMaintenanceMileage(currentMileageKm, maintenanceRemainingKm))
             .insuranceExpireDate(insuranceExpireDate)
             .insuranceExpireDays(resolveInsuranceExpireDays(insuranceExpireDate))
             .build();

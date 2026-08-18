@@ -301,7 +301,7 @@ public class AppFinanceService {
             .eq(DistFinanceLedger::getStoreId, storeId)
             .eq(DistFinanceLedger::getBeneficiaryUserId, managerUserId)
             .in(DistFinanceLedger::getLedgerType, LEDGER_TYPE_COMMISSION, LEDGER_TYPE_DELIVERY)
-            .eq(DistFinanceLedger::getLedgerStatus, STATUS_AVAILABLE)
+            .eq(DistFinanceLedger::getLedgerStatus, STATUS_SETTLED)
             .isNull(DistFinanceLedger::getWithdrawalId)
             .orderByAsc(DistFinanceLedger::getId));
     }

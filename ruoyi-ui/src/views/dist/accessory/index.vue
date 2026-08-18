@@ -3,10 +3,11 @@
     <div class="page-head">
       <div>
         <div class="page-title">配件商城管理</div>
-        <div class="page-subtitle">维护商城商品、分类、价格、库存、规格与质保说明，支撑前端商城交易链路。</div>
+        <div class="page-subtitle">维护商城商品与总部库存，并按门店盘点、出入库和订单履约管理门店配件库存。</div>
       </div>
       <div class="page-actions">
         <el-button type="primary" icon="el-icon-plus" size="small" @click="handleAdd" v-hasPermi="['dist:accessory:add']">新增商品</el-button>
+        <el-button icon="el-icon-box" size="small" @click="openStoreInventory" v-hasPermi="['dist:accessory:list']">门店库存</el-button>
         <el-button icon="el-icon-download" size="small" @click="handleExport" v-hasPermi="['dist:accessory:export']">导出</el-button>
       </div>
     </div>
@@ -51,7 +52,7 @@
       <el-table-column label="市场价" width="100">
         <template slot-scope="scope">{{ money(scope.row.marketPrice) }}</template>
       </el-table-column>
-      <el-table-column label="库存" prop="stock" width="80" />
+      <el-table-column label="总部库存" prop="stock" width="90" />
       <el-table-column label="规格说明" prop="specification" min-width="180" show-overflow-tooltip />
       <el-table-column label="质保说明" prop="warrantyDesc" min-width="180" show-overflow-tooltip />
       <el-table-column label="状态" width="100">
@@ -101,7 +102,7 @@
             </el-form-item>
           </el-col>
           <el-col :span="12">
-            <el-form-item label="库存">
+            <el-form-item label="总部库存">
               <el-input-number v-model="form.stock" :min="0" controls-position="right" style="width: 100%" />
             </el-form-item>
           </el-col>
@@ -186,18 +187,105 @@
         <el-button @click="open = false">取消</el-button>
       </div>
     </el-dialog>
+
+    <el-dialog title="门店配件库存" :visible.sync="storeInventoryOpen" width="1120px" append-to-body @open="loadStoreOptions">
+      <el-form :model="storeInventoryQuery" size="small" :inline="true" label-width="76px" class="inventory-filter">
+        <el-form-item label="门店">
+          <el-select v-model="storeInventoryQuery.storeId" filterable placeholder="请选择门店" style="width: 230px" @change="handleStoreInventoryQuery">
+            <el-option v-for="store in storeOptions" :key="store.id" :label="store.storeName" :value="store.id" />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="商品名称">
+          <el-input v-model="storeInventoryQuery.accessoryName" placeholder="请输入商品名称" clearable @keyup.enter.native="handleStoreInventoryQuery" />
+        </el-form-item>
+        <el-form-item label="分类">
+          <el-select v-model="storeInventoryQuery.categoryType" placeholder="全部" clearable>
+            <el-option v-for="item in categoryOptions" :key="item.value" :label="item.label" :value="item.value" />
+          </el-select>
+        </el-form-item>
+        <el-form-item>
+          <el-button type="primary" icon="el-icon-search" @click="handleStoreInventoryQuery">搜索</el-button>
+          <el-button icon="el-icon-refresh" @click="resetStoreInventoryQuery">重置</el-button>
+        </el-form-item>
+      </el-form>
+
+      <el-alert v-if="!storeInventoryQuery.storeId" title="请先选择需要维护库存的门店" type="info" :closable="false" show-icon />
+      <template v-else>
+        <el-table v-loading="storeInventoryLoading" :data="storeInventoryList" border>
+          <el-table-column label="商品名称" prop="accessoryName" min-width="180" show-overflow-tooltip />
+          <el-table-column label="分类" width="110">
+            <template slot-scope="scope">{{ formatCategory(scope.row.categoryType) }}</template>
+          </el-table-column>
+          <el-table-column label="单位" prop="unit" width="90" />
+          <el-table-column label="门店库存" prop="stock" width="110" />
+          <el-table-column label="最后调整人" prop="updateBy" width="120" show-overflow-tooltip />
+          <el-table-column label="最后调整时间" prop="updateTime" width="170" />
+          <el-table-column label="商品状态" width="100">
+            <template slot-scope="scope"><el-tag size="small" :type="scope.row.status === '0' ? 'success' : 'info'">{{ scope.row.status === '0' ? '上架' : '停用' }}</el-tag></template>
+          </el-table-column>
+          <el-table-column label="操作" width="150" fixed="right">
+            <template slot-scope="scope">
+              <el-button type="text" size="mini" @click="openInventoryAdjust(scope.row)" v-hasPermi="['dist:accessory:edit']">调整</el-button>
+              <el-button type="text" size="mini" @click="openInventoryFlows(scope.row)">流水</el-button>
+            </template>
+          </el-table-column>
+        </el-table>
+        <pagination v-show="storeInventoryTotal > 0" :total="storeInventoryTotal" :page.sync="storeInventoryQuery.pageNum" :limit.sync="storeInventoryQuery.pageSize" @pagination="getStoreInventory" />
+      </template>
+    </el-dialog>
+
+    <el-dialog title="调整门店配件库存" :visible.sync="inventoryAdjustOpen" width="480px" append-to-body>
+      <el-form ref="inventoryAdjustForm" :model="inventoryAdjustForm" label-width="96px">
+        <el-form-item label="门店"><span>{{ selectedStoreName }}</span></el-form-item>
+        <el-form-item label="配件"><span>{{ inventoryAdjustTarget.accessoryName || '-' }}</span></el-form-item>
+        <el-form-item label="调整方式" required>
+          <el-radio-group v-model="inventoryAdjustForm.operationType">
+            <el-radio label="INBOUND">入库</el-radio>
+            <el-radio label="OUTBOUND">出库</el-radio>
+            <el-radio label="STOCKTAKE">盘点</el-radio>
+          </el-radio-group>
+        </el-form-item>
+        <el-form-item :label="inventoryAdjustForm.operationType === 'STOCKTAKE' ? '实盘库存' : '调整数量'" required>
+          <el-input-number v-model="inventoryAdjustForm.quantity" :min="0" :precision="0" controls-position="right" style="width: 100%" />
+        </el-form-item>
+        <el-form-item label="调整原因" required>
+          <el-input v-model.trim="inventoryAdjustForm.reason" type="textarea" :rows="3" maxlength="200" show-word-limit placeholder="请输入调整原因" />
+        </el-form-item>
+      </el-form>
+      <div slot="footer">
+        <el-button type="primary" :loading="inventoryAdjusting" @click="submitInventoryAdjust">确定</el-button>
+        <el-button @click="inventoryAdjustOpen = false">取消</el-button>
+      </div>
+    </el-dialog>
+
+    <el-dialog :title="`${inventoryFlowTarget.accessoryName || '配件'}库存流水`" :visible.sync="inventoryFlowOpen" width="860px" append-to-body>
+      <el-table v-loading="inventoryFlowLoading" :data="inventoryFlowList" border>
+        <el-table-column label="流水类型" width="130"><template slot-scope="scope">{{ formatInventoryFlowType(scope.row.flowType) }}</template></el-table-column>
+        <el-table-column label="变动数量" width="100"><template slot-scope="scope">{{ formatInventoryChange(scope.row.changeQuantity) }}</template></el-table-column>
+        <el-table-column label="变动前库存" prop="beforeStock" width="120" />
+        <el-table-column label="变动后库存" prop="afterStock" width="120" />
+        <el-table-column label="原因" prop="reason" min-width="180" show-overflow-tooltip />
+        <el-table-column label="操作人" prop="operatorName" width="120" show-overflow-tooltip />
+        <el-table-column label="时间" prop="createTime" width="170" />
+      </el-table>
+      <pagination v-show="inventoryFlowTotal > 0" :total="inventoryFlowTotal" :page.sync="inventoryFlowQuery.pageNum" :limit.sync="inventoryFlowQuery.pageSize" @pagination="getInventoryFlows" />
+    </el-dialog>
   </div>
 </template>
 
 <script>
 import {
   addAccessory,
+  adjustStoreAccessoryInventory,
   exportAccessory,
   getAccessory,
   listAccessory,
+  listStoreAccessoryInventory,
+  listStoreAccessoryInventoryFlows,
   removeAccessory,
   updateAccessory
 } from '@/api/dist/accessory'
+import { listDistStoreAll } from '@/api/dist/store'
 import { amountRule, lengthRule, requiredString, requiredSelect, requiredUpload } from '@/utils/dist-form-rules'
 
 export default {
@@ -207,6 +295,28 @@ export default {
       loading: false,
       total: 0,
       open: false,
+      storeInventoryOpen: false,
+      storeInventoryLoading: false,
+      storeInventoryTotal: 0,
+      storeInventoryList: [],
+      storeOptions: [],
+      storeInventoryQuery: {
+        storeId: undefined,
+        pageNum: 1,
+        pageSize: 10,
+        accessoryName: undefined,
+        categoryType: undefined
+      },
+      inventoryAdjustOpen: false,
+      inventoryAdjusting: false,
+      inventoryAdjustTarget: {},
+      inventoryAdjustForm: { operationType: 'INBOUND', quantity: 0, reason: '' },
+      inventoryFlowOpen: false,
+      inventoryFlowLoading: false,
+      inventoryFlowTotal: 0,
+      inventoryFlowList: [],
+      inventoryFlowTarget: {},
+      inventoryFlowQuery: { pageNum: 1, pageSize: 10, accessoryId: undefined },
       accessoryList: [],
       tagValues: [],
       tagInput: '',
@@ -397,6 +507,99 @@ export default {
     handleExport() {
       exportAccessory(this.queryParams)
     },
+    openStoreInventory() {
+      this.storeInventoryOpen = true
+    },
+    loadStoreOptions() {
+      if (this.storeOptions.length) {
+        return
+      }
+      listDistStoreAll().then(response => {
+        this.storeOptions = response.data || []
+        if (!this.storeInventoryQuery.storeId && this.storeOptions.length) {
+          this.storeInventoryQuery.storeId = this.storeOptions[0].id
+          this.getStoreInventory()
+        }
+      })
+    },
+    handleStoreInventoryQuery() {
+      if (!this.storeInventoryQuery.storeId) {
+        this.$modal.msgWarning('请先选择门店')
+        return
+      }
+      this.storeInventoryQuery.pageNum = 1
+      this.getStoreInventory()
+    },
+    resetStoreInventoryQuery() {
+      const storeId = this.storeInventoryQuery.storeId
+      this.storeInventoryQuery = { storeId, pageNum: 1, pageSize: 10, accessoryName: undefined, categoryType: undefined }
+      if (storeId) {
+        this.getStoreInventory()
+      }
+    },
+    getStoreInventory() {
+      if (!this.storeInventoryQuery.storeId) {
+        return
+      }
+      this.storeInventoryLoading = true
+      listStoreAccessoryInventory(this.storeInventoryQuery).then(response => {
+        const page = response.data || {}
+        this.storeInventoryList = page.records || []
+        this.storeInventoryTotal = page.total || 0
+      }).finally(() => {
+        this.storeInventoryLoading = false
+      })
+    },
+    openInventoryAdjust(row) {
+      this.inventoryAdjustTarget = row
+      this.inventoryAdjustForm = { operationType: 'INBOUND', quantity: 0, reason: '' }
+      this.inventoryAdjustOpen = true
+    },
+    submitInventoryAdjust() {
+      const form = this.inventoryAdjustForm
+      if (!Number.isInteger(form.quantity) || form.quantity < 0 || (form.operationType !== 'STOCKTAKE' && form.quantity === 0)) {
+        this.$modal.msgWarning(form.operationType === 'STOCKTAKE' ? '盘点库存不能小于 0' : '调整数量必须大于 0')
+        return
+      }
+      if (!form.reason) {
+        this.$modal.msgWarning('请输入调整原因')
+        return
+      }
+      this.inventoryAdjusting = true
+      adjustStoreAccessoryInventory(this.storeInventoryQuery.storeId, this.inventoryAdjustTarget.accessoryId, form).then(() => {
+        this.$modal.msgSuccess('门店库存已调整')
+        this.inventoryAdjustOpen = false
+        this.getStoreInventory()
+      }).finally(() => {
+        this.inventoryAdjusting = false
+      })
+    },
+    openInventoryFlows(row) {
+      this.inventoryFlowTarget = row
+      this.inventoryFlowQuery = { pageNum: 1, pageSize: 10, accessoryId: row.accessoryId }
+      this.inventoryFlowOpen = true
+      this.getInventoryFlows()
+    },
+    getInventoryFlows() {
+      if (!this.storeInventoryQuery.storeId) {
+        return
+      }
+      this.inventoryFlowLoading = true
+      listStoreAccessoryInventoryFlows({ storeId: this.storeInventoryQuery.storeId, ...this.inventoryFlowQuery }).then(response => {
+        const page = response.data || {}
+        this.inventoryFlowList = page.records || []
+        this.inventoryFlowTotal = page.total || 0
+      }).finally(() => {
+        this.inventoryFlowLoading = false
+      })
+    },
+    formatInventoryFlowType(value) {
+      return { INBOUND: '手工入库', OUTBOUND: '手工出库', STOCKTAKE: '盘点', ORDER_DEDUCT: '订单扣减', ORDER_CANCEL_RESTORE: '取消回补' }[value] || value || '-'
+    },
+    formatInventoryChange(value) {
+      const amount = Number(value || 0)
+      return `${amount > 0 ? '+' : ''}${amount}`
+    },
     formatCategory(value) {
       const item = this.categoryOptions.find(option => option.value === value)
       return item ? item.label : value
@@ -406,6 +609,12 @@ export default {
         return '-'
       }
       return `${Number(value).toFixed(2)} 元`
+    },
+  },
+  computed: {
+    selectedStoreName() {
+      const current = this.storeOptions.find(item => item.id === this.storeInventoryQuery.storeId)
+      return current ? current.storeName : '-'
     }
   }
 }

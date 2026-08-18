@@ -12,6 +12,7 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 
 import java.util.List;
+import java.util.Map;
 import java.util.stream.Collectors;
 
 import static com.ruoyi.backend.utils.AppIdentityProfileSupport.resolveContactName;
@@ -31,6 +32,7 @@ public class AppMaintenanceService {
     private final IDistMaintenanceServiceService distMaintenanceServiceService;
     private final IDistMaintenanceOrderService distMaintenanceOrderService;
     private final IDistServiceTechnicianService distServiceTechnicianService;
+    private final MaintenanceAppointmentChangeService appointmentChangeService;
 
     public List<AppMaintenanceVO.ServiceItemVO> listServices() {
         return distMaintenanceServiceService.listEnabledServices().stream()
@@ -51,8 +53,14 @@ public class AppMaintenanceService {
 
     public List<AppMaintenanceVO.OrderListItemVO> listOrders(Long distUserId) {
         distUserService.getRequiredAppUser(distUserId);
-        return distMaintenanceOrderService.listAppOrders(distUserId).stream()
-            .map(this::buildOrderListItem)
+        List<DistMaintenanceOrder> orders = distMaintenanceOrderService.listAppOrders(distUserId);
+        List<Long> orderIds = orders.stream().map(DistMaintenanceOrder::getId).toList();
+        Map<Long, List<DistMaintenanceOrderItem>> itemMap = distMaintenanceOrderService.listOrderItems(orderIds);
+        Map<Long, com.ruoyi.backend.entity.vo.MaintenanceAppointmentChangeVO> pendingMap =
+            appointmentChangeService.mapPending(orderIds);
+        return orders.stream()
+            .map(order -> buildOrderListItem(order, itemMap.getOrDefault(order.getId(), List.of()),
+                pendingMap.get(order.getId())))
             .collect(Collectors.toList());
     }
 
@@ -109,7 +117,10 @@ public class AppMaintenanceService {
             .build();
     }
 
-    private AppMaintenanceVO.OrderListItemVO buildOrderListItem(DistMaintenanceOrder order) {
+    private AppMaintenanceVO.OrderListItemVO buildOrderListItem(
+        DistMaintenanceOrder order, List<DistMaintenanceOrderItem> items,
+        com.ruoyi.backend.entity.vo.MaintenanceAppointmentChangeVO pending
+    ) {
         return AppMaintenanceVO.OrderListItemVO.builder()
             .id(order.getId())
             .orderNo(order.getOrderNo())
@@ -123,6 +134,8 @@ public class AppMaintenanceService {
             .payStatus(order.getPayStatus())
             .reviewed("1".equals(order.getReviewed()))
             .review(buildReview(order))
+            .items(items.stream().map(this::buildOrderItem).collect(Collectors.toList()))
+            .pendingAppointmentChange(pending)
             .build();
     }
 
@@ -147,6 +160,8 @@ public class AppMaintenanceService {
             .items(items.stream().map(this::buildOrderItem).collect(Collectors.toList()))
             .reviewed("1".equals(order.getReviewed()))
             .review(buildReview(order))
+            .pendingAppointmentChange(appointmentChangeService.getPending(order.getId()))
+            .appointmentChanges(appointmentChangeService.listForAdmin(order.getId()))
             .build();
     }
 

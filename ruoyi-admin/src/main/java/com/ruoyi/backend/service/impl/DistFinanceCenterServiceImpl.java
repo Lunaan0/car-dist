@@ -60,6 +60,8 @@ import com.ruoyi.backend.service.DistBusinessAttributionSnapshotService;
 import com.ruoyi.backend.service.DistMessageNotifyService;
 import com.ruoyi.backend.service.SalesmanBusinessNotificationService;
 import com.ruoyi.backend.service.BusinessOutboxService;
+import com.ruoyi.backend.service.FinanceComplianceService;
+import com.ruoyi.backend.service.FinanceSensitiveAccessPolicy;
 import com.ruoyi.backend.utils.AppSecurityUtils;
 import com.ruoyi.common.exception.ServiceException;
 import com.ruoyi.common.utils.DateUtils;
@@ -125,6 +127,8 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
     private final DistBusinessAttributionSnapshotService attributionSnapshotService;
     private final BusinessOutboxService businessOutboxService;
     private final DistMessageNotifyService distMessageNotifyService;
+    private final FinanceComplianceService financeComplianceService;
+    private final FinanceSensitiveAccessPolicy financeSensitiveAccessPolicy;
     // 注入 Spring Boot 配置的 ObjectMapper（注册了 JavaTimeModule，支持 LocalDateTime 序列化），
     // 用于规则版本哈希计算，确保与 DistBusinessAttributionSnapshotService.resolveRuleVersion 口径一致。
     private final ObjectMapper objectMapper;
@@ -152,7 +156,7 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
             syncMaintenanceOrderCommission(event.getAggregateId());
             return;
         }
-        if (!List.of("CAR_DEPOSIT_PAID", "CAR_FINAL_PAYMENT_PAID", "VEHICLE_DELIVERED")
+        if (!List.of("CAR_DEPOSIT_PAID", "CAR_FINAL_PAYMENT_PAID", "VEHICLE_DELIVERED", "CAR_ORDER_CANCELLED")
             .contains(event.getEventType())) {
             return;
         }
@@ -161,15 +165,24 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
             throw new ServiceException("财务事件聚合信息不合法，eventId=" + event.getEventId());
         }
         switch (event.getEventType()) {
-            case "CAR_DEPOSIT_PAID" -> syncReferralIncomesForOrder(event.getAggregateId());
+            case "CAR_DEPOSIT_PAID" -> {
+                syncReferralIncomesForOrder(event.getAggregateId());
+                financeComplianceService.syncCarOrder(event.getAggregateId());
+            }
             case "CAR_FINAL_PAYMENT_PAID" -> {
                 syncReferralIncomesForOrder(event.getAggregateId());
-                syncCarOrderCommissionOnFinalPayment(event.getAggregateId());
+                financeComplianceService.syncCarOrder(event.getAggregateId());
+                if (!isFixedNewCarCommissionEnabled(event.getAggregateId())) {
+                    syncCarOrderCommissionOnFinalPayment(event.getAggregateId());
+                }
             }
             case "VEHICLE_DELIVERED" -> {
                 syncReferralIncomesForOrder(event.getAggregateId());
+                financeComplianceService.syncCarOrder(event.getAggregateId());
+                // 该方法除旧百分比佣金释放外还负责独立的交付服务费，固定分佣启用后仍必须执行。
                 syncCarOrderOnDelivery(event.getAggregateId());
             }
+            case "CAR_ORDER_CANCELLED" -> financeComplianceService.syncCarOrder(event.getAggregateId());
             default -> {
                 // 其他事件不会改变当前财务台账事实，禁止为兼容而回退到全量扫描。
             }
@@ -502,6 +515,11 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
         settlement.setBeneficiaryName(first.getBeneficiaryName());
         settlement.setLedgerType(first.getLedgerType());
         settlement.setTotalAmountCents(amount);
+        settlement.setGrossAmountCents(amount);
+        settlement.setComputedTaxCents(0L);
+        settlement.setTaxAdjustmentCents(0L);
+        settlement.setFinalTaxCents(0L);
+        settlement.setNetAmountCents(amount);
         settlement.setLedgerCount(ledgers.size());
         settlement.setSettlementStatus("draft");
         settlement.setPeriodStart(dto.getPeriodStart());
@@ -544,6 +562,23 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
             assertDifferentFinanceOperator(settlement.getConfirmedBy(), operator, "结算确认人与付款登记人不能是同一账号");
         }
 
+        List<DistFinanceLedger> settlementLedgers = ledgerMapper.selectList(new LambdaQueryWrapper<DistFinanceLedger>()
+            .eq(DistFinanceLedger::getSettlementId, id)
+            .ne(DistFinanceLedger::getSourceType, "settlement_tax")
+            .orderByAsc(DistFinanceLedger::getId));
+        FinanceComplianceService.TaxResult taxResult = null;
+        if ("confirm".equals(action)) {
+            Long taxAdjustment = dto.getTaxAdjustmentCents() == null ? 0L : dto.getTaxAdjustmentCents();
+            if (taxAdjustment != 0L) {
+                financeSensitiveAccessPolicy.assertTaxAdjustmentAccess();
+                if (StringUtils.isEmpty(trimToNull(dto.getTaxAdjustmentReason()))) {
+                    throw new ServiceException("人工调整税额必须填写原因");
+                }
+            }
+            taxResult = financeComplianceService.calculateSettlementTax(settlement, settlementLedgers,
+                taxAdjustment, trimToNull(dto.getTaxAdjustmentReason()));
+        }
+
         LambdaUpdateWrapper<DistFinanceSettlement> update = new LambdaUpdateWrapper<DistFinanceSettlement>()
             .eq(DistFinanceSettlement::getId, id)
             .eq(DistFinanceSettlement::getSettlementStatus, expectedStatus)
@@ -553,7 +588,14 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
         LocalDateTime operatedTime = LocalDateTime.now();
         if ("confirm".equals(action)) {
             update.set(DistFinanceSettlement::getConfirmedBy, operator)
-                .set(DistFinanceSettlement::getConfirmedTime, operatedTime);
+                .set(DistFinanceSettlement::getConfirmedTime, operatedTime)
+                .set(DistFinanceSettlement::getGrossAmountCents, settlement.getTotalAmountCents())
+                .set(DistFinanceSettlement::getComputedTaxCents, taxResult.computedTaxCents())
+                .set(DistFinanceSettlement::getTaxAdjustmentCents,
+                    dto.getTaxAdjustmentCents() == null ? 0L : dto.getTaxAdjustmentCents())
+                .set(DistFinanceSettlement::getFinalTaxCents, taxResult.finalTaxCents())
+                .set(DistFinanceSettlement::getNetAmountCents, taxResult.netAmountCents())
+                .set(DistFinanceSettlement::getTaxRuleSnapshotJson, taxResult.snapshotJson());
         } else if ("pay".equals(action)) {
             update.set(DistFinanceSettlement::getPaidBy, operator)
                 .set(DistFinanceSettlement::getPaidTime, operatedTime)
@@ -572,19 +614,21 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
                 SalesmanBusinessNotificationService.EVENT_COMMISSION_SETTLEMENT_CONFIRMED);
         } else if ("pay".equals(action)) {
             updateSettlementLedgers(id, STATUS_SETTLED);
+            financeComplianceService.markSettlementPaid(settlement, settlementLedgers);
             appendCommissionSettlementNotification(settlement,
                 SalesmanBusinessNotificationService.EVENT_COMMISSION_SETTLEMENT_PAID);
         } else if ("cancel".equals(action)) {
             releaseSettlementLedgers(id);
+            financeComplianceService.cancelSettlementTax(id);
         }
     }
 
     @Override
     @Transactional(rollbackFor = Exception.class)
     public Long createWithdrawal(FinanceWithdrawalCreateDTO dto) {
-        // available 台账既可进入批量结算，也可由受益人主动提现；两个入口都通过后续 CAS
-        // 抢占同一状态，保证一笔佣金不可能同时进入结算单和提现单。
-        List<DistFinanceLedger> ledgers = loadLedgers(dto.getLedgerIds(), STATUS_AVAILABLE);
+        // 提现只能消费财务已经核税并入账的税后台账，pending/available 只能进入结算流程。
+        List<DistFinanceLedger> ledgers = loadLedgers(dto.getLedgerIds(), STATUS_SETTLED);
+        assertCompleteSettlementCreditsSelected(ledgers);
         Long withdrawThresholdCents = deliveryRuleConfigService.getConfig().getWithdrawThresholdCents();
         if (withdrawThresholdCents != null && dto.getApplyAmountCents() < withdrawThresholdCents) {
             throw new ServiceException("提现金额未达到当前提现门槛");
@@ -716,7 +760,7 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
             throw new ServiceException("提现申请状态已变化，请刷新后重试");
         }
         if ("reject".equals(action) || "cancel".equals(action)) {
-            // 驳回（pending→rejected）和取消（approved→cancelled）都需要释放台账回到 available，
+            // 驳回（pending→rejected）和取消（approved→cancelled）都需要释放台账回到 settled，
             // 让业务员可以重新发起提现。
             releaseWithdrawalLedgers(id);
         } else if ("pay".equals(action)) {
@@ -897,6 +941,10 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
             .in(DistReferralIncomeDetail::getIncomeStatus, STATUS_PENDING, STATUS_AVAILABLE, STATUS_SETTLED));
         Map<Long, DistUser> userMap = loadUsers(incomes.stream().map(DistReferralIncomeDetail::getUserId).toList());
         for (DistReferralIncomeDetail income : incomes) {
+            if ("new_car".equals(income.getBusinessType()) && income.getOrderId() != null
+                && isFixedNewCarCommissionEnabled(income.getOrderId())) {
+                continue;
+            }
             if (income.getUserId() == null || income.getAmountCents() == null || income.getAmountCents() == 0) {
                 continue;
             }
@@ -913,6 +961,7 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
         Map<Long, DistUser> commissionUserIndex = distUserService.list().stream()
             .collect(Collectors.toMap(DistUser::getId, Function.identity()));
         syncOtherBusinessCommissions(commissionUserIndex);
+        financeComplianceService.syncIndependentProfitDrafts();
     }
 
     private void synchronizeManualAdjustments() {
@@ -970,6 +1019,8 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
                     && order.getContractSignedTime() != null && order.getFinalPaymentPaidTime() != null
                     && order.getTotalAmount() != null && order.getTotalAmount() > 0;
             }
+            case "income_allocation", "income_allocation_recovery" ->
+                financeComplianceService.isAllocationSourceEligible(ledger.getSourceId());
             case "accessory_order_commission" -> {
                 DistAccessoryOrder order = accessoryOrderService.getById(ledger.getSourceId());
                 // 配件订单支付成功后即产生分佣，发货、安装、完成属于后续履约状态。
@@ -1321,6 +1372,9 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
                 .in(DistReferralIncomeDetail::getIncomeStatus, STATUS_PENDING, STATUS_AVAILABLE, STATUS_SETTLED));
         Map<Long, DistUser> users = loadUsers(incomes.stream().map(DistReferralIncomeDetail::getUserId).toList());
         for (DistReferralIncomeDetail income : incomes) {
+            if ("new_car".equals(income.getBusinessType()) && isFixedNewCarCommissionEnabled(orderId)) {
+                continue;
+            }
             if (income.getUserId() == null || income.getAmountCents() == null || income.getAmountCents() == 0) {
                 continue;
             }
@@ -1534,7 +1588,7 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
             .eq(DistFinanceLedger::getWithdrawalId, withdrawalId)
             .eq(DistFinanceLedger::getLedgerStatus, STATUS_WITHDRAWING)
             .set(DistFinanceLedger::getWithdrawalId, null)
-            .set(DistFinanceLedger::getLedgerStatus, STATUS_AVAILABLE));
+            .set(DistFinanceLedger::getLedgerStatus, STATUS_SETTLED));
     }
 
     /** 付款是不可逆资金动作，付款前再次验证结算单内的每条来源没有被取消、退款或冲正。 */
@@ -1561,13 +1615,45 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
     private void assignWithdrawal(Long ledgerId, Long withdrawalId, String status) {
         int updated = ledgerMapper.update(null, new LambdaUpdateWrapper<DistFinanceLedger>()
             .eq(DistFinanceLedger::getId, ledgerId)
-            .eq(DistFinanceLedger::getLedgerStatus, STATUS_AVAILABLE)
+            .eq(DistFinanceLedger::getLedgerStatus, STATUS_SETTLED)
             .isNull(DistFinanceLedger::getWithdrawalId)
             .set(DistFinanceLedger::getWithdrawalId, withdrawalId)
             .set(DistFinanceLedger::getLedgerStatus, status));
         if (updated != 1) {
             throw new ServiceException("台账状态已变化，请重新选择后提现");
         }
+    }
+
+    /**
+     * 普通结算单的税前台账与负向代扣税台账共同构成税后余额。只选择其中一部分会绕过核税，
+     * 因此同一 settlementId 下仍可提现的记录必须整组进入同一笔提现申请。
+     */
+    private void assertCompleteSettlementCreditsSelected(List<DistFinanceLedger> selected) {
+        Map<Long, Long> selectedCounts = selected.stream()
+            .filter(item -> item.getSettlementId() != null)
+            .collect(Collectors.groupingBy(DistFinanceLedger::getSettlementId, Collectors.counting()));
+        for (Map.Entry<Long, Long> entry : selectedCounts.entrySet()) {
+            long withdrawableCount = ledgerMapper.selectCount(new LambdaQueryWrapper<DistFinanceLedger>()
+                .eq(DistFinanceLedger::getSettlementId, entry.getKey())
+                .eq(DistFinanceLedger::getLedgerStatus, STATUS_SETTLED)
+                .isNull(DistFinanceLedger::getWithdrawalId));
+            if (withdrawableCount != entry.getValue()) {
+                throw new ServiceException("同一结算单的税前收益与代扣税记录必须一起提现");
+            }
+        }
+    }
+
+    private boolean isFixedNewCarCommissionEnabled(Long orderId) {
+        DeliveryRuleConfigDTO config = deliveryRuleConfigService.getConfig();
+        if (!Boolean.TRUE.equals(config.getFixedNewCarCommissionEnabled())) {
+            return false;
+        }
+        CarOrder order = carOrderService.getById(orderId);
+        if (order == null || config.getFixedNewCarCommissionEnabledFrom() == null || order.getCreateTime() == null) {
+            return true;
+        }
+        LocalDateTime createdTime = LocalDateTime.ofInstant(order.getCreateTime().toInstant(), java.time.ZoneId.systemDefault());
+        return !createdTime.isBefore(config.getFixedNewCarCommissionEnabledFrom());
     }
 
     private Map<Long, DistUser> loadUsers(List<Long> ids) {

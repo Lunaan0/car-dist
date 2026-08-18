@@ -63,7 +63,7 @@ public class DistUserManageSaveDTO {
      */
     private String storeContractUrl;
 
-    /** 推荐新门店的业务员或已签约门店账号，与扫码推广链 referrerId 相互独立。 */
+    /** 推荐新门店的有效分销客户、在岗业务员或已签约门店账号，与扫码推广链 referrerId 相互独立。 */
     private Long storeReferrerUserId;
 
     /** 后台明确维护账号代表的分公司主体；门店/业务员可按门店主体自动校验。 */

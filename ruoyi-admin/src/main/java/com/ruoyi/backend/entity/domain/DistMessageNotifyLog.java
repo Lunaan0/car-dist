@@ -31,6 +31,11 @@ public class DistMessageNotifyLog extends BaseEntity {
 
     private String outId;
 
+    private String businessTargetType;
+    private Long businessOrderId;
+    private Long appointmentChangeId;
+    private String receiverRole;
+
     private Boolean appPushAttempted;
 
     private Boolean appPushSuccess;

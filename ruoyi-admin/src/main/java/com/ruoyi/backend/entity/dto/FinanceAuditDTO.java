@@ -24,4 +24,10 @@ public class FinanceAuditDTO {
 
     @Size(max = 32, message = "付款渠道不能超过32个字符")
     private String paymentChannel;
+
+    /** 税额人工修正值，单位分；正数补扣、负数减扣，仅在确认结算时生效。 */
+    private Long taxAdjustmentCents;
+
+    @Size(max = 500, message = "税额调整原因不能超过500个字符")
+    private String taxAdjustmentReason;
 }

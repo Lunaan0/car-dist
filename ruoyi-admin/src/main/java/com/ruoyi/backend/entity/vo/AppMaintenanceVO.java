@@ -93,6 +93,10 @@ public class AppMaintenanceVO {
         private Boolean reviewed;
         @Schema(description = "订单评价原始数据，未评价时返回 null")
         private ServiceOrderReviewVO review;
+        @Schema(description = "服务项原始明细")
+        private List<OrderItemVO> items;
+        @Schema(description = "当前待确认改期；不存在时返回 null")
+        private MaintenanceAppointmentChangeVO pendingAppointmentChange;
     }
 
     @Data
@@ -135,6 +139,10 @@ public class AppMaintenanceVO {
         private Boolean reviewed;
         @Schema(description = "订单评价原始数据，未评价时返回 null")
         private ServiceOrderReviewVO review;
+        @Schema(description = "当前待确认改期；不存在时返回 null")
+        private MaintenanceAppointmentChangeVO pendingAppointmentChange;
+        @Schema(description = "改期历史，按创建顺序倒序")
+        private List<MaintenanceAppointmentChangeVO> appointmentChanges;
     }
 
     @Data

@@ -83,7 +83,11 @@ public class ServiceOrderVO {
     private BigDecimal distance;
     private Integer estimatedArrivalMin;
     private LocalDateTime paidTime;
-
+    /** 维保订单详情的冻结服务项；列表接口保持为空。 */
+    private List<AppMaintenanceVO.OrderItemVO> maintenanceItems;
+    /** 当前待确认改期及完整历史；仅维保详情接口填充。 */
+    private MaintenanceAppointmentChangeVO pendingAppointmentChange;
+    private List<MaintenanceAppointmentChangeVO> appointmentChanges;
     /** 服务完成后的用户评价原始内容；为空表示尚未评价。 */
     private String reviewed;
     private Integer reviewScore;

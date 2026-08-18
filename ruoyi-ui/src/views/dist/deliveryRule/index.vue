@@ -76,6 +76,29 @@
 
         <el-card shadow="never" class="config-card">
           <div slot="header" class="config-card__header">
+            <span>新车固定分佣与奖励</span>
+            <em>{{ form.fixedNewCarCommissionEnabledFrom ? `自 ${form.fixedNewCarCommissionEnabledFrom} 生效` : '首次开启时由服务端记录生效时间' }}</em>
+          </div>
+          <div class="switch-item switch-item--compact">
+            <div><strong>启用新车固定金额规则</strong><p>新车不再使用下方百分比分佣；配件、充电和售后规则保持不变。</p></div>
+            <el-switch v-model="form.fixedNewCarCommissionEnabled" />
+          </div>
+          <el-row :gutter="12">
+            <el-col :span="12"><el-form-item label="业务员直推" prop="salesmanDirectRewardYuan"><el-input-number v-model="form.salesmanDirectRewardYuan" :min="0" :precision="2" :step="100" controls-position="right" /><span class="form-suffix">元/单</span></el-form-item></el-col>
+            <el-col :span="12"><el-form-item label="门店自营" prop="storeDirectRewardYuan"><el-input-number v-model="form.storeDirectRewardYuan" :min="0" :precision="2" :step="100" controls-position="right" /><span class="form-suffix">元/单</span></el-form-item></el-col>
+            <el-col :span="12"><el-form-item label="门店协作" prop="storeAssistRewardYuan"><el-input-number v-model="form.storeAssistRewardYuan" :min="0" :precision="2" :step="100" controls-position="right" /><span class="form-suffix">元/单</span></el-form-item></el-col>
+            <el-col :span="12"><el-form-item label="主管管理奖" prop="managerRewardYuan"><el-input-number v-model="form.managerRewardYuan" :min="0" :precision="2" :step="100" controls-position="right" /><span class="form-suffix">元/单</span></el-form-item></el-col>
+            <el-col :span="12"><el-form-item label="省代分红" prop="provinceCarDividendYuan"><el-input-number v-model="form.provinceCarDividendYuan" :min="0" :precision="2" :step="100" controls-position="right" /><span class="form-suffix">元/单</span></el-form-item></el-col>
+            <el-col :span="12"><el-form-item label="市代分红" prop="cityCarDividendYuan"><el-input-number v-model="form.cityCarDividendYuan" :min="0" :precision="2" :step="100" controls-position="right" /><span class="form-suffix">元/单</span></el-form-item></el-col>
+            <el-col :span="12"><el-form-item label="区县代分红" prop="districtCarDividendYuan"><el-input-number v-model="form.districtCarDividendYuan" :min="0" :precision="2" :step="100" controls-position="right" /><span class="form-suffix">元/单</span></el-form-item></el-col>
+            <el-col :span="12"><el-form-item label="主管目标单数" prop="managerTargetOrderCount"><el-input-number v-model="form.managerTargetOrderCount" :min="1" :precision="0" controls-position="right" /><span class="form-suffix">单</span></el-form-item></el-col>
+            <el-col :span="12"><el-form-item label="门店奖励门槛" prop="storeMilestoneOrderCount"><el-input-number v-model="form.storeMilestoneOrderCount" :min="1" :precision="0" controls-position="right" /><span class="form-suffix">单</span></el-form-item></el-col>
+            <el-col :span="12"><el-form-item label="门店奖励" prop="storeMilestoneRewardYuan"><el-input-number v-model="form.storeMilestoneRewardYuan" :min="0" :precision="2" :step="1000" controls-position="right" /><span class="form-suffix">元</span></el-form-item></el-col>
+          </el-row>
+        </el-card>
+
+        <el-card shadow="never" class="config-card">
+          <div slot="header" class="config-card__header">
             <span>车主转介绍奖励</span>
             <em>奖励金额按元录入</em>
           </div>
@@ -204,6 +227,18 @@ const buildDefaultForm = () => ({
   referralDeliveryRewardYuan: 3000,
   distributorStoreRewardYuan: 10000,
   storeStoreRewardYuan: 30000,
+  fixedNewCarCommissionEnabled: true,
+  fixedNewCarCommissionEnabledFrom: '',
+  salesmanDirectRewardYuan: 5000,
+  storeDirectRewardYuan: 5000,
+  storeAssistRewardYuan: 1000,
+  managerRewardYuan: 1000,
+  provinceCarDividendYuan: 500,
+  cityCarDividendYuan: 500,
+  districtCarDividendYuan: 500,
+  managerTargetOrderCount: 3,
+  storeMilestoneOrderCount: 10,
+  storeMilestoneRewardYuan: 110000,
   businessRules: buildBusinessRules()
 })
 
@@ -240,7 +275,17 @@ export default {
         referralOrderRewardYuan: amountRule('下单奖励', { min: 0.01, allowZero: false }),
         referralDeliveryRewardYuan: amountRule('交付奖励', { min: 0.01, allowZero: false }),
         distributorStoreRewardYuan: amountRule('业务员荐店奖励', { min: 0, allowZero: true }),
-        storeStoreRewardYuan: amountRule('门店荐店奖励', { min: 0, allowZero: true })
+        storeStoreRewardYuan: amountRule('门店荐店奖励', { min: 0, allowZero: true }),
+        salesmanDirectRewardYuan: amountRule('业务员直推奖励', { min: 0, allowZero: true }),
+        storeDirectRewardYuan: amountRule('门店自营奖励', { min: 0, allowZero: true }),
+        storeAssistRewardYuan: amountRule('门店协作奖励', { min: 0, allowZero: true }),
+        managerRewardYuan: amountRule('主管管理奖', { min: 0, allowZero: true }),
+        provinceCarDividendYuan: amountRule('省代分红', { min: 0, allowZero: true }),
+        cityCarDividendYuan: amountRule('市代分红', { min: 0, allowZero: true }),
+        districtCarDividendYuan: amountRule('区县代分红', { min: 0, allowZero: true }),
+        managerTargetOrderCount: [{ required: true, type: 'number', min: 1, message: '主管目标单数不能小于1', trigger: 'change' }],
+        storeMilestoneOrderCount: [{ required: true, type: 'number', min: 1, message: '门店奖励门槛不能小于1', trigger: 'change' }],
+        storeMilestoneRewardYuan: amountRule('门店里程碑奖励', { min: 0, allowZero: true })
       }
     }
   },
@@ -291,6 +336,18 @@ export default {
         referralDeliveryRewardYuan: this.fenToYuanNumber(data.referralDeliveryRewardCents, base.referralDeliveryRewardYuan),
         distributorStoreRewardYuan: this.fenToYuanNumber(data.distributorStoreRewardCents !== undefined ? data.distributorStoreRewardCents : data.referralStoreRewardCents, base.distributorStoreRewardYuan),
         storeStoreRewardYuan: this.fenToYuanNumber(data.storeStoreRewardCents, base.storeStoreRewardYuan),
+        fixedNewCarCommissionEnabled: data.fixedNewCarCommissionEnabled !== false,
+        fixedNewCarCommissionEnabledFrom: data.fixedNewCarCommissionEnabledFrom || '',
+        salesmanDirectRewardYuan: this.fenToYuanNumber(data.salesmanDirectRewardCents, base.salesmanDirectRewardYuan),
+        storeDirectRewardYuan: this.fenToYuanNumber(data.storeDirectRewardCents, base.storeDirectRewardYuan),
+        storeAssistRewardYuan: this.fenToYuanNumber(data.storeAssistRewardCents, base.storeAssistRewardYuan),
+        managerRewardYuan: this.fenToYuanNumber(data.managerRewardCents, base.managerRewardYuan),
+        provinceCarDividendYuan: this.fenToYuanNumber(data.provinceCarDividendCents, base.provinceCarDividendYuan),
+        cityCarDividendYuan: this.fenToYuanNumber(data.cityCarDividendCents, base.cityCarDividendYuan),
+        districtCarDividendYuan: this.fenToYuanNumber(data.districtCarDividendCents, base.districtCarDividendYuan),
+        managerTargetOrderCount: Number(data.managerTargetOrderCount || base.managerTargetOrderCount),
+        storeMilestoneOrderCount: Number(data.storeMilestoneOrderCount || base.storeMilestoneOrderCount),
+        storeMilestoneRewardYuan: this.fenToYuanNumber(data.storeMilestoneRewardCents, base.storeMilestoneRewardYuan),
         businessRules: base.businessRules
       })
     },
@@ -330,6 +387,18 @@ export default {
         referralStoreRewardCents: this.yuanToFen(this.form.distributorStoreRewardYuan),
         distributorStoreRewardCents: this.yuanToFen(this.form.distributorStoreRewardYuan),
         storeStoreRewardCents: this.yuanToFen(this.form.storeStoreRewardYuan),
+        fixedNewCarCommissionEnabled: this.form.fixedNewCarCommissionEnabled,
+        fixedNewCarCommissionEnabledFrom: this.form.fixedNewCarCommissionEnabledFrom || undefined,
+        salesmanDirectRewardCents: this.yuanToFen(this.form.salesmanDirectRewardYuan),
+        storeDirectRewardCents: this.yuanToFen(this.form.storeDirectRewardYuan),
+        storeAssistRewardCents: this.yuanToFen(this.form.storeAssistRewardYuan),
+        managerRewardCents: this.yuanToFen(this.form.managerRewardYuan),
+        provinceCarDividendCents: this.yuanToFen(this.form.provinceCarDividendYuan),
+        cityCarDividendCents: this.yuanToFen(this.form.cityCarDividendYuan),
+        districtCarDividendCents: this.yuanToFen(this.form.districtCarDividendYuan),
+        managerTargetOrderCount: this.form.managerTargetOrderCount,
+        storeMilestoneOrderCount: this.form.storeMilestoneOrderCount,
+        storeMilestoneRewardCents: this.yuanToFen(this.form.storeMilestoneRewardYuan),
         businessRules: this.form.businessRules.map(item => ({
           businessType: item.businessType,
           businessName: item.businessName,

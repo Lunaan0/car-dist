@@ -18,6 +18,7 @@ public class FinanceCaseVO {
     private String status;
     private String institutionName;
     private String productName;
+    private Long applicationAmountCents;
     private String insurerName;
     private String insuranceProductName;
     private Long approvedAmountCents;
@@ -28,6 +29,12 @@ public class FinanceCaseVO {
     private LocalDate expectedFundingDate;
     private LocalDateTime fundedTime;
     private Long fundedAmountCents;
+    private String reductionReason;
+    private LocalDate actualFundingDate;
+    private Long actualMonthlyPaymentCents;
+    private Integer actualTotalPeriods;
+    private LocalDate actualFirstRepaymentDate;
+    private com.ruoyi.backend.entity.domain.CarFinanceApplication application;
     private String rejectionReason;
     private String remark;
     private LocalDateTime createTime;

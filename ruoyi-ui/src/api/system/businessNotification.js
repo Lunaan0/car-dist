@@ -4,6 +4,10 @@ export function listBusinessNotifications(query) {
   return request({ url: '/system/business-notifications', method: 'get', params: query })
 }
 
+export function getBusinessNotificationFilterOptions() {
+  return request({ url: '/system/business-notifications/filter-options', method: 'get' })
+}
+
 export function getBusinessNotificationSummary() {
   return request({ url: '/system/business-notifications/unread-count', method: 'get' })
 }

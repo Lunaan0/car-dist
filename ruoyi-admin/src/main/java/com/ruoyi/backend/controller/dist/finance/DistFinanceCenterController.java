@@ -8,12 +8,27 @@ import com.ruoyi.backend.entity.dto.FinanceSettlementCreateDTO;
 import com.ruoyi.backend.entity.dto.FinanceWithdrawalCreateDTO;
 import com.ruoyi.backend.entity.dto.FinanceWithdrawalQueryDTO;
 import com.ruoyi.backend.entity.dto.FinanceLedgerAdjustmentDTO;
+import com.ruoyi.backend.entity.dto.DividendBatchCreateDTO;
+import com.ruoyi.backend.entity.dto.DividendBatchSettleDTO;
+import com.ruoyi.backend.entity.dto.DividendBatchItemTaxAdjustDTO;
+import com.ruoyi.backend.entity.dto.FinanceReasonDTO;
+import com.ruoyi.backend.entity.dto.IncomeAllocationAdjustDTO;
+import com.ruoyi.backend.entity.dto.IncomeAllocationQueryDTO;
+import com.ruoyi.backend.entity.dto.ProfitItemQueryDTO;
+import com.ruoyi.backend.entity.dto.ProfitItemSaveDTO;
+import com.ruoyi.backend.entity.dto.TaxRuleSaveDTO;
 import com.ruoyi.backend.entity.vo.FinanceOverviewVO;
 import com.ruoyi.backend.entity.vo.FinanceReconciliationVO;
 import com.ruoyi.backend.entity.vo.FinanceLedgerVO;
 import com.ruoyi.backend.entity.vo.FinanceSettlementVO;
 import com.ruoyi.backend.entity.vo.FinanceWithdrawalVO;
+import com.ruoyi.backend.entity.vo.DividendBatchVO;
+import com.ruoyi.backend.entity.vo.IncomeAllocationVO;
+import com.ruoyi.backend.entity.vo.ProfitItemVO;
+import com.ruoyi.backend.entity.vo.VehicleProfitVO;
+import com.ruoyi.backend.entity.domain.DistTaxRule;
 import com.ruoyi.backend.service.IDistFinanceCenterService;
+import com.ruoyi.backend.service.FinanceComplianceService;
 import com.ruoyi.common.annotation.Log;
 import com.ruoyi.common.core.domain.Result;
 import com.ruoyi.common.enums.BusinessType;
@@ -30,6 +45,7 @@ import org.springframework.web.bind.annotation.RestController;
 import org.springframework.format.annotation.DateTimeFormat;
 
 import java.time.LocalDate;
+import java.util.List;
 
 /** 财务部后台：现金台账、结算单、提现审核与权益台账入口。 */
 @RestController
@@ -38,6 +54,122 @@ import java.time.LocalDate;
 public class DistFinanceCenterController {
 
     private final IDistFinanceCenterService financeCenterService;
+    private final FinanceComplianceService financeComplianceService;
+
+    @PreAuthorize("@ss.hasPermi('dist:finance:profit:list')")
+    @PostMapping("/profit/list")
+    public Result<IPage<ProfitItemVO>> listProfit(@RequestBody(required = false) ProfitItemQueryDTO query) {
+        return Result.success(financeComplianceService.listProfitItems(query));
+    }
+
+    @PreAuthorize("@ss.hasPermi('dist:finance:profit:list')")
+    @GetMapping("/profit/vehicle/{orderId}")
+    public Result<VehicleProfitVO> vehicleProfit(@PathVariable Long orderId) {
+        return Result.success(financeComplianceService.getVehicleProfit(orderId));
+    }
+
+    @Log(title = "利润明细录入", businessType = BusinessType.INSERT)
+    @PreAuthorize("@ss.hasPermi('dist:finance:profit:edit')")
+    @PostMapping("/profit/item")
+    public Result<Long> saveProfitItem(@Valid @RequestBody ProfitItemSaveDTO dto) {
+        return Result.success(financeComplianceService.saveProfitItem(dto));
+    }
+
+    @Log(title = "利润明细确认", businessType = BusinessType.UPDATE)
+    @PreAuthorize("@ss.hasPermi('dist:finance:profit:edit')")
+    @PostMapping("/profit/item/{id}/confirm")
+    public Result<Void> confirmProfitItem(@PathVariable Long id, @Valid @RequestBody FinanceReasonDTO dto) {
+        financeComplianceService.confirmProfitItem(id, dto.getReason());
+        return Result.success();
+    }
+
+    @Log(title = "利润明细冲正", businessType = BusinessType.UPDATE)
+    @PreAuthorize("@ss.hasPermi('dist:finance:profit:reverse')")
+    @PostMapping("/profit/item/{id}/reverse")
+    public Result<Void> reverseProfitItem(@PathVariable Long id, @Valid @RequestBody FinanceReasonDTO dto) {
+        financeComplianceService.reverseProfitItem(id, dto.getReason());
+        return Result.success();
+    }
+
+    @PreAuthorize("@ss.hasPermi('dist:finance:allocation:list')")
+    @PostMapping("/income-allocation/list")
+    public Result<IPage<IncomeAllocationVO>> listAllocation(@RequestBody(required = false) IncomeAllocationQueryDTO query) {
+        return Result.success(financeComplianceService.listAllocations(query));
+    }
+
+    @Log(title = "收益归属金额调整", businessType = BusinessType.UPDATE)
+    @PreAuthorize("@ss.hasPermi('dist:finance:allocation:adjust')")
+    @PostMapping("/income-allocation/{id}/adjust")
+    public Result<Void> adjustAllocation(@PathVariable Long id, @Valid @RequestBody IncomeAllocationAdjustDTO dto) {
+        financeComplianceService.adjustAllocation(id, dto);
+        return Result.success();
+    }
+
+    @PreAuthorize("@ss.hasPermi('dist:finance:dividend:manage')")
+    @GetMapping("/dividend-batch/preview")
+    public Result<DividendBatchVO> previewDividend(
+            @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate periodMonth) {
+        return Result.success(financeComplianceService.previewDividendBatch(periodMonth));
+    }
+
+    @Log(title = "创建月度分红批次", businessType = BusinessType.INSERT)
+    @PreAuthorize("@ss.hasPermi('dist:finance:dividend:manage')")
+    @PostMapping("/dividend-batch/create")
+    public Result<Long> createDividend(@Valid @RequestBody DividendBatchCreateDTO dto) {
+        return Result.success(financeComplianceService.createDividendBatch(dto));
+    }
+
+    @PreAuthorize("@ss.hasPermi('dist:finance:dividend:manage')")
+    @GetMapping("/dividend-batch/list")
+    public Result<IPage<DividendBatchVO>> listDividend(@RequestParam(required = false) Integer pageNum,
+                                                        @RequestParam(required = false) Integer pageSize) {
+        return Result.success(financeComplianceService.listDividendBatches(pageNum, pageSize));
+    }
+
+    @PreAuthorize("@ss.hasPermi('dist:finance:dividend:manage')")
+    @GetMapping("/dividend-batch/{id}")
+    public Result<DividendBatchVO> dividendDetail(@PathVariable Long id) {
+        return Result.success(financeComplianceService.getDividendBatch(id));
+    }
+
+    @Log(title = "月度分红税额修正", businessType = BusinessType.UPDATE)
+    @PreAuthorize("@ss.hasPermi('dist:finance:tax:adjust')")
+    @PostMapping("/dividend-batch/item/{itemId}/tax-adjust")
+    public Result<Void> adjustDividendItemTax(@PathVariable Long itemId,
+                                               @Valid @RequestBody DividendBatchItemTaxAdjustDTO dto) {
+        financeComplianceService.adjustDividendBatchItemTax(itemId, dto);
+        return Result.success();
+    }
+
+    @Log(title = "月度分红异常归属排除", businessType = BusinessType.UPDATE)
+    @PreAuthorize("@ss.hasPermi('dist:finance:dividend:manage')")
+    @PostMapping("/dividend-batch/allocation/{allocationId}/exclude")
+    public Result<Void> excludeDividendAllocation(@PathVariable Long allocationId,
+                                                   @Valid @RequestBody FinanceReasonDTO dto) {
+        financeComplianceService.excludeDividendAllocation(allocationId, dto.getReason());
+        return Result.success();
+    }
+
+    @Log(title = "月度分红封账入账", businessType = BusinessType.UPDATE)
+    @PreAuthorize("@ss.hasPermi('dist:finance:dividend:manage')")
+    @PostMapping("/dividend-batch/{id}/settle")
+    public Result<Void> settleDividend(@PathVariable Long id, @Valid @RequestBody DividendBatchSettleDTO dto) {
+        financeComplianceService.settleDividendBatch(id, dto.getRemark());
+        return Result.success();
+    }
+
+    @PreAuthorize("@ss.hasPermi('dist:finance:tax:list')")
+    @GetMapping("/tax-rule")
+    public Result<List<DistTaxRule>> listTaxRules() {
+        return Result.success(financeComplianceService.listTaxRules());
+    }
+
+    @Log(title = "核税规则维护", businessType = BusinessType.UPDATE)
+    @PreAuthorize("@ss.hasPermi('dist:finance:tax:edit')")
+    @PostMapping("/tax-rule")
+    public Result<Long> saveTaxRule(@Valid @RequestBody TaxRuleSaveDTO dto) {
+        return Result.success(financeComplianceService.saveTaxRule(dto));
+    }
 
     @PreAuthorize("@ss.hasPermi('dist:finance:overview')")
     @GetMapping("/overview")

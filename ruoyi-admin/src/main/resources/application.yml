@@ -24,6 +24,11 @@ server:
   servlet:
     # 应用的访问路径
     context-path: /
+    encoding:
+      # 上传接口同时包含 multipart 文本字段、中文文件名和 JSON 异常响应；请求与响应统一按 UTF-8 处理。
+      charset: UTF-8
+      enabled: true
+      force: true
   tomcat:
     # tomcat的URI编码
     uri-encoding: UTF-8

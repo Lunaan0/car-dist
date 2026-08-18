@@ -14,6 +14,7 @@ import com.ruoyi.backend.entity.domain.DistServiceTechnician;
 import com.ruoyi.backend.entity.dto.ServiceOrderPageDTO;
 import com.ruoyi.backend.entity.vo.ServiceOrderVO;
 import com.ruoyi.backend.entity.vo.ServiceOrderItemVO;
+import com.ruoyi.backend.entity.vo.AppMaintenanceVO;
 import com.ruoyi.backend.enums.AccessoryOrderStatus;
 import com.ruoyi.backend.enums.MaintenanceOrderStatus;
 import com.ruoyi.backend.enums.RescueOrderStatus;
@@ -46,6 +47,7 @@ public class ServiceOrderCenterService {
     private final DistServiceTechnicianMapper serviceTechnicianMapper;
     private final IDistMaintenanceOrderService maintenanceOrderService;
     private final IDistRescueOrderService rescueOrderService;
+    private final MaintenanceAppointmentChangeService appointmentChangeService;
 
     public IPage<ServiceOrderVO> list(ServiceOrderPageDTO query) {
         query = query == null ? new ServiceOrderPageDTO() : query;
@@ -113,6 +115,14 @@ public class ServiceOrderCenterService {
             assertAdminVisible(order == null ? null : order.getAdminDeleted());
             result = maintenanceVo(order);
             fillTechnicianInfo(result);
+            result.setMaintenanceItems(maintenanceOrderService.listOrderItems(id).stream()
+                .map(item -> AppMaintenanceVO.OrderItemVO.builder()
+                    .serviceId(item.getServiceId()).serviceName(item.getServiceName())
+                    .serviceDesc(item.getServiceDesc()).price(item.getPrice()).quantity(item.getQuantity())
+                    .estimatedDuration(item.getEstimatedDuration()).subtotal(item.getSubtotal()).build())
+                .toList());
+            result.setPendingAppointmentChange(appointmentChangeService.getPending(id));
+            result.setAppointmentChanges(appointmentChangeService.listForAdmin(id));
         }
         else {
             DistRescueOrder order = rescueOrderMapper.selectById(id);

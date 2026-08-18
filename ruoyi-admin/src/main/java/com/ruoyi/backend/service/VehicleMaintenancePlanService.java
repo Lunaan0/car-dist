@@ -19,7 +19,9 @@ import com.ruoyi.backend.entity.dto.CarMaintenanceRuleSaveDTO;
 import com.ruoyi.backend.entity.dto.DistMessageNotifyDispatchDTO;
 import com.ruoyi.backend.entity.vo.AppVehicleMaintenancePlanVO;
 import com.ruoyi.backend.entity.vo.CarMaintenancePlanVO;
+import com.ruoyi.backend.entity.vo.CarMaintenanceReminderRecordVO;
 import com.ruoyi.backend.entity.vo.CarMaintenanceRuleVO;
+import com.ruoyi.backend.entity.vo.DistMessageNotifyDispatchVO;
 import com.ruoyi.backend.mapper.CarMaintenancePlanEventMapper;
 import com.ruoyi.backend.mapper.CarMaintenancePlanMapper;
 import com.ruoyi.backend.mapper.CarMaintenanceRuleMapper;
@@ -92,13 +94,10 @@ public class VehicleMaintenancePlanService {
             .orderByDesc(CarMaintenancePlanEvent::getId));
     }
 
-    public IPage<CarMaintenancePlanEvent> listReminderEvents(Integer pageNum, Integer pageSize) {
+    public IPage<CarMaintenanceReminderRecordVO> listReminderEvents(Integer pageNum, Integer pageSize) {
         int current = PageUtils.normalizePageNum(pageNum);
         int size = PageUtils.normalizePageSize(pageSize, 20, 100);
-        return eventMapper.selectPage(new Page<>(current, size), new LambdaQueryWrapper<CarMaintenancePlanEvent>()
-            .in(CarMaintenancePlanEvent::getEventType, "auto_reminder", "manual_reminder")
-            .orderByDesc(CarMaintenancePlanEvent::getCreateTime)
-            .orderByDesc(CarMaintenancePlanEvent::getId));
+        return planMapper.selectReminderRecordPage(new Page<>(current, size));
     }
 
     public IPage<CarMaintenanceRuleVO> listRules(Integer pageNum, Integer pageSize, String keyword, Boolean enabled) {
@@ -347,7 +346,16 @@ public class VehicleMaintenancePlanService {
         dto.setAppPushTemplateParams(params);
         dto.setSmsTemplateParams(params);
         dto.setWechatData(params);
-        messageNotifyService.dispatchRecipientSceneNotification(dto);
+        DistMessageNotifyDispatchVO result = messageNotifyService.dispatchRecipientSceneNotification(dto);
+        boolean smsFailed = Boolean.TRUE.equals(result.getSmsAttempted())
+            && !Boolean.TRUE.equals(result.getSmsSuccess());
+        boolean wechatFailed = Boolean.TRUE.equals(result.getWechatAttempted())
+            && !Boolean.TRUE.equals(result.getWechatSuccess());
+        if (smsFailed || wechatFailed) {
+            // 未开启、缺少手机号/OpenID、未订阅等情况没有真正调用外部渠道，不应形成无效重试。
+            // 只有供应商已经被调用且返回失败时才交给 Outbox 重试；消息服务会跳过此前已成功的渠道。
+            throw new ServiceException("车辆保养提醒外部渠道发送失败");
+        }
     }
 
     private boolean enqueueAutomaticIfDue(CarMaintenancePlan plan, String reason) {
@@ -404,13 +412,13 @@ public class VehicleMaintenancePlanService {
         plan.setFirstMaintenanceMileageKm(rule.getFirstMaintenanceMileageKm());
         plan.setRegularIntervalKm(rule.getRegularIntervalKm());
         int current = info.getMileageKm() == null ? -1 : info.getMileageKm();
-        int target = rule.getFirstMaintenanceMileageKm();
-        int cycle = 1;
-        while (target <= current) {
-            target += rule.getRegularIntervalKm();
-            cycle++;
+        int target = calculateNextTarget(rule.getFirstMaintenanceMileageKm(), rule.getRegularIntervalKm(), current);
+        long cycle = current < rule.getFirstMaintenanceMileageKm() ? 1L
+            : ((long) current - rule.getFirstMaintenanceMileageKm()) / rule.getRegularIntervalKm() + 2L;
+        if (cycle > Integer.MAX_VALUE) {
+            throw new ServiceException("厂家保养规则计算出的周期号超出系统范围");
         }
-        plan.setCycleNo(cycle);
+        plan.setCycleNo((int) cycle);
         plan.setTargetMileageKm(target);
     }
 

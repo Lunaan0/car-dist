@@ -14,6 +14,7 @@ import com.ruoyi.backend.entity.dto.TechnicianOrderCompleteDTO;
 import com.ruoyi.backend.entity.dto.TechnicianOrderQueryDTO;
 import com.ruoyi.backend.entity.vo.ServiceTechnicianCandidateVO;
 import com.ruoyi.backend.entity.vo.TechnicianOrderVO;
+import com.ruoyi.backend.entity.vo.AppMaintenanceVO;
 import com.ruoyi.backend.enums.AccessoryOrderStatus;
 import com.ruoyi.backend.enums.MaintenanceOrderStatus;
 import com.ruoyi.backend.enums.RescueOrderStatus;
@@ -36,6 +37,7 @@ import java.util.Date;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 
 /**
@@ -50,6 +52,7 @@ import java.util.Set;
 public class TechnicianOrderService {
     private static final int MAX_COMPLETION_IMAGES = 3;
     private static final String COMPLETION_IMAGE_FOLDER = "technician-service-completion";
+    private static final String ASSIGNMENT_NOTIFICATION_SCENE = "technician_order_assignment";
 
     private final IDistServiceTechnicianService technicianService;
     private final TechnicianOrderEligibilityService eligibilityService;
@@ -60,6 +63,8 @@ public class TechnicianOrderService {
     private final DistAccessoryOrderMapper accessoryOrderMapper;
     private final ObjectMapper objectMapper;
     private final TechnicianOrderPriorityPolicy priorityPolicy;
+    private final MaintenanceAppointmentChangeService appointmentChangeService;
+    private final DistMessageNotifyService messageNotifyService;
 
     /** 查询可承接指定订单类型的技师，供管理端新建派单时使用。 */
     public List<ServiceTechnicianCandidateVO> listCandidates(String orderType) {
@@ -95,14 +100,36 @@ public class TechnicianOrderService {
         String type = normalizeDispatchType(orderType);
         // 候选弹窗打开后，自动派单或其他管理员可能已经抢先处理订单。先校验当前快照可提供
         // 清晰的业务提示，底层 assignTechnician 仍保留带状态和 technician_id 的条件更新处理并发窗口。
-        assertDispatchable(type, orderId);
-        technicianService.requireAssignableForUpdate(technicianId, type,
+        String orderNo = assertDispatchable(type, orderId);
+        DistServiceTechnician technician = technicianService.requireAssignableForUpdate(technicianId, type,
             eligibilityService.resolveRequiredSkills(type, orderId));
         if (TechnicianOrderEligibilityService.ORDER_MAINTENANCE.equals(type)) {
             maintenanceOrderService.assignTechnician(orderId, technicianId);
         } else {
             rescueOrderService.assignTechnician(orderId, technicianId);
         }
+        publishAssignmentNotification(type, orderId, orderNo, technician);
+    }
+
+    /**
+     * 人工派单与自动派单都经过 assign；自主抢单不经过这里，因此不会重复生成“收到派单”消息。
+     * 个人通知服务在当前事务提交后落库，派单回滚时不会留下误导技师的未读通知。
+     */
+    private void publishAssignmentNotification(String orderType, Long orderId, String orderNo,
+                                               DistServiceTechnician technician) {
+        if (technician.getUserId() == null) {
+            return;
+        }
+        String orderName;
+        if (TechnicianOrderEligibilityService.ORDER_MAINTENANCE.equals(orderType)) {
+            orderName = "上门维保";
+        } else {
+            orderName = "道路救援";
+        }
+        String displayOrderNo = orderNo == null ? String.valueOf(orderId) : orderNo;
+        String outId = "technician-order-assignment:" + orderType + ":" + orderId + ":" + technician.getUserId();
+        messageNotifyService.publishPersonalInAppNotification(ASSIGNMENT_NOTIFICATION_SCENE, technician.getUserId(),
+            outId, "收到新的服务派单", "您收到一笔" + orderName + "派单，订单号：" + displayOrderNo + "，请及时确认。");
     }
 
     @Transactional(rollbackFor = Exception.class)
@@ -193,6 +220,7 @@ public class TechnicianOrderService {
                 .isNotNull(DistAccessoryOrder::getUserId).ne(DistAccessoryOrder::getUserId, userId)
                 .orderByAsc(DistAccessoryOrder::getPaidAt))
             .forEach(order -> records.add(accessoryVo(order)));
+        decorateMaintenanceRecords(records);
         records.sort(Comparator.comparing(TechnicianOrderVO::getCreateTime, Comparator.nullsLast(Comparator.naturalOrder())));
         return page(records, query);
     }
@@ -248,6 +276,7 @@ public class TechnicianOrderService {
         accessoryOrderMapper.selectList(new LambdaQueryWrapper<DistAccessoryOrder>().eq(DistAccessoryOrder::getDelFlag, "0")
                 .eq(DistAccessoryOrder::getTechnicianId, technician.getId()).eq(DistAccessoryOrder::getOrderStatus, AccessoryOrderStatus.COMPLETED.getCode()))
             .forEach(order -> records.add(accessoryVo(order)));
+        decorateMaintenanceRecords(records);
         records.sort(Comparator.comparing(TechnicianOrderVO::getCompletedAt, Comparator.nullsLast(Comparator.reverseOrder())));
         return page(records, query);
     }
@@ -272,6 +301,7 @@ public class TechnicianOrderService {
                 .eq(DistAccessoryOrder::getTechnicianId, technician.getId())
                 .in(DistAccessoryOrder::getOrderStatus, AccessoryOrderStatus.PAID.getCode(), AccessoryOrderStatus.SHIPPED.getCode()))
             .forEach(order -> records.add(accessoryVo(order)));
+        decorateMaintenanceRecords(records);
         records.sort(Comparator.comparing(TechnicianOrderVO::getCreateTime, Comparator.nullsLast(Comparator.naturalOrder())));
         return page(records, query);
     }
@@ -335,22 +365,26 @@ public class TechnicianOrderService {
      * {@code technician_id} 判断。后台不提供隐式改派，因此已有技师时即使状态仍为 0，
      * 也不能再次返回候选人或覆盖原技师。</p>
      */
-    private void assertDispatchable(String type, Long orderId) {
+    private String assertDispatchable(String type, Long orderId) {
         boolean dispatchable;
+        String orderNo;
         if (TechnicianOrderEligibilityService.ORDER_MAINTENANCE.equals(type)) {
             DistMaintenanceOrder order = orderId == null ? null : maintenanceOrderMapper.selectById(orderId);
             dispatchable = order != null && "0".equals(order.getDelFlag())
                 && MaintenanceOrderStatus.WAITING.getCode().equals(order.getOrderStatus())
                 && order.getTechnicianId() == null;
+            orderNo = order == null ? null : order.getOrderNo();
         } else {
             DistRescueOrder order = orderId == null ? null : rescueOrderMapper.selectById(orderId);
             dispatchable = order != null && "0".equals(order.getDelFlag())
                 && RescueOrderStatus.PENDING.getCode().equals(order.getOrderStatus())
                 && order.getTechnicianId() == null;
+            orderNo = order == null ? null : order.getOrderNo();
         }
         if (!dispatchable) {
             throw new ServiceException("订单已派给技师或状态已变化，请刷新后查看");
         }
+        return orderNo;
     }
 
     private List<ServiceTechnicianCandidateVO> toCandidateVOs(List<DistServiceTechnician> technicians) {
@@ -457,6 +491,36 @@ public class TechnicianOrderService {
         value.setAppointmentTime(order.getAppointmentTime());
         value.setCompletedAt(order.getFinishTime());
         return value;
+    }
+
+    /**
+     * 技师工作台一次会混合展示维保、救援和配件订单。这里只提取维保订单 ID 后批量读取冻结明细和
+     * 当前申请，避免每张维保卡片分别触发两次查询。无历史明细或无待确认申请时分别返回空数组和 null。
+     */
+    private void decorateMaintenanceRecords(List<TechnicianOrderVO> records) {
+        List<Long> maintenanceOrderIds = records.stream()
+            .filter(item -> TechnicianOrderEligibilityService.ORDER_MAINTENANCE.equals(item.getOrderType()))
+            .map(TechnicianOrderVO::getId)
+            .toList();
+        if (maintenanceOrderIds.isEmpty()) {
+            return;
+        }
+        Map<Long, List<com.ruoyi.backend.entity.domain.DistMaintenanceOrderItem>> itemMap =
+            maintenanceOrderService.listOrderItems(maintenanceOrderIds);
+        Map<Long, com.ruoyi.backend.entity.vo.MaintenanceAppointmentChangeVO> pendingMap =
+            appointmentChangeService.mapPending(maintenanceOrderIds);
+        records.stream()
+            .filter(item -> TechnicianOrderEligibilityService.ORDER_MAINTENANCE.equals(item.getOrderType()))
+            .forEach(item -> {
+                item.setMaintenanceItems(itemMap.getOrDefault(item.getId(), List.of()).stream()
+                    .map(orderItem -> AppMaintenanceVO.OrderItemVO.builder()
+                        .serviceId(orderItem.getServiceId()).serviceName(orderItem.getServiceName())
+                        .serviceDesc(orderItem.getServiceDesc()).price(orderItem.getPrice())
+                        .quantity(orderItem.getQuantity()).estimatedDuration(orderItem.getEstimatedDuration())
+                        .subtotal(orderItem.getSubtotal()).build())
+                    .toList());
+                item.setPendingAppointmentChange(pendingMap.get(item.getId()));
+            });
     }
 
     private TechnicianOrderVO accessoryVo(DistAccessoryOrder order) {

@@ -3,10 +3,12 @@ package com.ruoyi.backend.service.impl;
 import java.util.Arrays;
 import java.util.List;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
 import com.ruoyi.backend.entity.domain.DistStore;
+import com.ruoyi.backend.entity.dto.DistStoreContractProofUpdateDTO;
 import com.ruoyi.backend.service.DistAccessScopeService;
 import com.ruoyi.backend.mapper.DistStoreMapper;
 import com.ruoyi.backend.service.IDistStoreService;
@@ -40,28 +42,34 @@ public class DistStoreServiceImpl extends ServiceImpl<DistStoreMapper, DistStore
     }
 
     @Override
-    public void addDistStore(DistStore distStore) {
-        if (!checkStoreNameUnique(distStore)) {
-            throw new ServiceException("新增门店失败，门店名称'" + distStore.getStoreName() + "'已存在");
+    public void updateContractProof(DistStoreContractProofUpdateDTO dto) {
+        distAccessScopeService.assertStoreAccessible(dto.getId(), true);
+        DistStore existing = getById(dto.getId());
+        if (existing == null) {
+            throw new ServiceException("门店不存在");
         }
-        normalizeContractState(distStore, true);
-        distStore.setStatus(distStore.getStatus() == null ? "0" : distStore.getStatus());
-        distStore.setCreateBy(SecurityUtils.getUsername());
-        if (!save(distStore)) {
-            throw new ServiceException("新增门店失败");
+        String contractUrl = dto.getContractUrl().trim();
+        String oldContractStatus = existing.getContractStatus();
+        String contractStatus = "signed".equalsIgnoreCase(oldContractStatus)
+            || "cancelled".equalsIgnoreCase(oldContractStatus)
+            ? oldContractStatus : "pending";
+        // 只更新证明地址和待签约状态。客户端即使额外提交推荐人、签约时间等字段，也不会进入 DTO，
+        // 更不会通过全实体 updateById 覆盖门店的系统事实。
+        LambdaUpdateWrapper<DistStore> update = new LambdaUpdateWrapper<DistStore>()
+            .eq(DistStore::getId, dto.getId());
+        if (oldContractStatus == null) {
+            update.isNull(DistStore::getContractStatus);
+        } else {
+            update.eq(DistStore::getContractStatus, oldContractStatus);
         }
-    }
-
-    @Override
-    public void editDistStore(DistStore distStore) {
-        distAccessScopeService.assertStoreAccessible(distStore.getId(), true);
-        if (!checkStoreNameUnique(distStore)) {
-            throw new ServiceException("修改门店失败，门店名称'" + distStore.getStoreName() + "'已存在");
-        }
-        normalizeContractState(distStore, false);
-        distStore.setUpdateBy(SecurityUtils.getUsername());
-        if (!updateById(distStore)) {
-            throw new ServiceException("修改门店失败");
+        // 旧状态也参与更新条件，避免证明上传与签约回调并发时把刚生效的 signed 状态覆盖为 pending。
+        boolean updated = update(update
+            .set(DistStore::getContractUrl, contractUrl)
+            .set(DistStore::getContractStatus, contractStatus)
+            .set(DistStore::getUpdateBy, SecurityUtils.getUsername())
+            .set(DistStore::getUpdateTime, java.time.LocalDateTime.now()));
+        if (!updated) {
+            throw new ServiceException("保存门店签约证明失败");
         }
     }
 
@@ -119,32 +127,4 @@ public class DistStoreServiceImpl extends ServiceImpl<DistStoreMapper, DistStore
         return detail;
     }
 
-    private boolean checkStoreNameUnique(DistStore distStore) {
-        Long id = distStore.getId() != null ? distStore.getId() : -1L;
-        return !exists(new LambdaQueryWrapper<DistStore>()
-            .eq(DistStore::getStoreName, distStore.getStoreName())
-            .ne(id != -1L, DistStore::getId, id));
-    }
-
-    /**
-     * 签约证明只表示资料已提交，不能直接把门店认定为已签约。
-     * 已签约、已取消由正式签约流程维护；普通新增或补传证明只在未上传和待审核之间流转。
-     */
-    private void normalizeContractState(DistStore distStore, boolean creating) {
-        String contractUrl = distStore.getContractUrl();
-        boolean hasProof = contractUrl != null && !contractUrl.trim().isEmpty();
-        String currentStatus = distStore.getContractStatus();
-        if (!creating && distStore.getId() != null) {
-            DistStore existing = getById(distStore.getId());
-            if (existing != null && ("signed".equalsIgnoreCase(existing.getContractStatus())
-                || "cancelled".equalsIgnoreCase(existing.getContractStatus()))) {
-                distStore.setContractStatus(existing.getContractStatus());
-                return;
-            }
-        }
-        if (currentStatus == null || currentStatus.isBlank()
-            || "unsigned".equalsIgnoreCase(currentStatus) || "pending".equalsIgnoreCase(currentStatus)) {
-            distStore.setContractStatus(hasProof ? "pending" : "unsigned");
-        }
-    }
 }
