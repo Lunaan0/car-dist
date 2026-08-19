@@ -7,6 +7,7 @@ import com.ruoyi.backend.entity.domain.DistContractSignRecord;
 import com.ruoyi.backend.entity.domain.DistStore;
 import com.ruoyi.backend.entity.domain.DistUser;
 import com.ruoyi.backend.entity.domain.DistUserRole;
+import com.ruoyi.backend.entity.dto.DeliveryRuleConfigDTO;
 import com.ruoyi.backend.entity.dto.MarketingManagerStoreApplyDTO;
 import com.ruoyi.backend.entity.vo.AppMarketingManagerApplicationVO;
 import com.ruoyi.backend.entity.vo.AppMarketingManagerStoreVO;
@@ -34,10 +35,10 @@ import java.util.function.Function;
 import java.util.stream.Collectors;
 
 /**
- * 车主营销主管晋升的门店选择、门店审核和账号转换服务。
+ * 车主或业务员营销主管晋升的门店选择、门店审核和账号转换服务。
  *
- * <p>申请阶段仍保留 owner 角色；门店审核通过后在同一条 dist_user 上改为 salesman，
- * 但在合同完成前保持 pending_contract，手机号密码入口不会提前放行。合同完成后再建立正式任职。</p>
+ * <p>车主申请阶段保留 owner 角色，审核通过后转为 salesman；既有业务员只能申请当前所属门店，
+ * 审核期间保留原有组织归属。两类申请在合同完成后才建立正式营销主管任职。</p>
  */
 @Service
 @RequiredArgsConstructor
@@ -61,6 +62,7 @@ public class MarketingManagerOnboardingService {
     private final DistCompanyMapper distCompanyMapper;
     private final DistContractSignRecordMapper contractMapper;
     private final DistContractParticipantMapper participantMapper;
+    private final IDeliveryRuleConfigService deliveryRuleConfigService;
 
     /** 只展示已启用、已关联真实门店且已有可审核店长账号的门店分公司。 */
     public List<AppMarketingManagerStoreVO> listSelectableStores() {
@@ -141,14 +143,15 @@ public class MarketingManagerOnboardingService {
     public AppMarketingManagerApplicationVO submitApplication(Long userId,
                                                                MarketingManagerStoreApplyDTO dto) {
         DistUser user = requireUser(userId);
-        if (user.getRoleType() != DistUserRoleType.OWNER) {
-            throw new ServiceException("只有车主账号可以提交营销主管门店申请");
+        boolean salesmanApplicant = user.getRoleType() == DistUserRoleType.SALESMAN;
+        if (user.getRoleType() != DistUserRoleType.OWNER && !salesmanApplicant) {
+            throw new ServiceException("只有车主或业务员账号可以提交营销主管门店申请");
         }
         DistUserRole role = distUserRoleService.getById(userId);
         int qualifiedCount = distReferralRecordService.countMarketingManagerQualifiedOrders(userId);
         int target = resolveTarget(role);
         if (qualifiedCount < target) {
-            throw new ServiceException("完成三位不同车主的有效购车推荐后才能选择门店");
+            throw new ServiceException("完成" + target + "张有效购车推荐订单后才能选择门店");
         }
         if (JOB_PENDING_REVIEW.equals(user.getJobStatus())) {
             throw new ServiceException("门店正在审核当前申请，请勿重复提交");
@@ -159,18 +162,23 @@ public class MarketingManagerOnboardingService {
 
         DistCompany company = requireSelectableCompany(dto.getCompanyId());
         DistStore store = requireReviewableStore(company.getStoreId());
-        String password = dto.getPassword() == null ? "" : dto.getPassword().trim();
-        if (password.length() < 6 || password.length() > 20) {
-            throw new ServiceException("业务员端登录密码长度必须在6到20位之间");
+        if (salesmanApplicant && !Objects.equals(user.getStoreId(), store.getId())) {
+            throw new ServiceException("业务员只能申请当前所属门店的营销主管职位");
         }
         cancelReplaceablePendingContract(userId);
 
-        user.setStoreId(store.getId());
-        user.setCompanyId(company.getId());
-        user.setPassword(SecurityUtils.encryptPassword(password));
+        if (!salesmanApplicant) {
+            String password = dto.getPassword() == null ? "" : dto.getPassword().trim();
+            if (password.length() < 6 || password.length() > 20) {
+                throw new ServiceException("业务员端登录密码长度必须在6到20位之间");
+            }
+            user.setStoreId(store.getId());
+            user.setCompanyId(company.getId());
+            user.setPassword(SecurityUtils.encryptPassword(password));
+            user.setIsStoreEmployee(false);
+            user.setOwnerWechatEnabled(false);
+        }
         user.setJobStatus(JOB_PENDING_REVIEW);
-        user.setIsStoreEmployee(false);
-        user.setOwnerWechatEnabled(false);
         user.setStatus(false);
         user.setUpdateBy("manager-store-application");
         if (!distUserService.updateById(user)) {
@@ -244,7 +252,7 @@ public class MarketingManagerOnboardingService {
         return true;
     }
 
-    /** 门店拒绝后，车主可重新选择其他门店；普通业务员维持原有拒绝停用语义。 */
+    /** 门店拒绝后，车主恢复车主身份；既有业务员保留原门店、账号和业务员身份。 */
     @Transactional(rollbackFor = Exception.class)
     public boolean reject(Long managerUserId, Long storeId, DistUser applicant) {
         assertPendingApplicant(storeId, applicant);
@@ -261,15 +269,19 @@ public class MarketingManagerOnboardingService {
         DistUserRole role = requirePendingManagerRole(applicant.getId());
         LambdaUpdateWrapper<DistUser> reset = new LambdaUpdateWrapper<DistUser>()
             .eq(DistUser::getId, applicant.getId())
-            .set(DistUser::getRoleType, DistUserRoleType.OWNER)
-            .set(DistUser::getLevel, DistUserLevel.OWNER)
-            .set(DistUser::getStoreId, null)
-            .set(DistUser::getCompanyId, null)
             .set(DistUser::getJobStatus, null)
-            .set(DistUser::getIsStoreEmployee, false)
-            .set(DistUser::getOwnerWechatEnabled, false)
             .set(DistUser::getStatus, false)
             .set(DistUser::getUpdateBy, "store-review-reject:" + managerUserId);
+        if (applicant.getRoleType() == DistUserRoleType.OWNER) {
+            reset.set(DistUser::getLevel, DistUserLevel.OWNER)
+                .set(DistUser::getStoreId, null)
+                .set(DistUser::getCompanyId, null)
+                .set(DistUser::getIsStoreEmployee, false)
+                .set(DistUser::getOwnerWechatEnabled, false);
+        } else {
+            reset.set(DistUser::getLevel, DistUserLevel.SALESMAN)
+                .set(DistUser::getIsStoreEmployee, true);
+        }
         if (!distUserService.update(reset)) {
             throw new ServiceException("拒绝营销主管加入申请失败");
         }
@@ -325,8 +337,8 @@ public class MarketingManagerOnboardingService {
         if (user == null || (role != null && STATUS_EFFECTIVE.equals(role.getMgrStatus()))) {
             return;
         }
-        boolean pendingReview = user.getRoleType() == DistUserRoleType.OWNER
-            && JOB_PENDING_REVIEW.equals(user.getJobStatus());
+        boolean pendingReview = JOB_PENDING_REVIEW.equals(user.getJobStatus())
+            && (user.getRoleType() == DistUserRoleType.OWNER || user.getRoleType() == DistUserRoleType.SALESMAN);
         boolean pendingContract = user.getRoleType() == DistUserRoleType.SALESMAN
             && Boolean.TRUE.equals(user.getOwnerWechatEnabled())
             && JOB_PENDING_CONTRACT.equals(user.getJobStatus());
@@ -336,15 +348,22 @@ public class MarketingManagerOnboardingService {
 
         LambdaUpdateWrapper<DistUser> reset = new LambdaUpdateWrapper<DistUser>()
             .eq(DistUser::getId, userId)
-            .set(DistUser::getRoleType, DistUserRoleType.OWNER)
-            .set(DistUser::getLevel, DistUserLevel.OWNER)
-            .set(DistUser::getStoreId, null)
-            .set(DistUser::getCompanyId, null)
             .set(DistUser::getJobStatus, null)
-            .set(DistUser::getIsStoreEmployee, false)
-            .set(DistUser::getOwnerWechatEnabled, false)
             .set(DistUser::getStatus, false)
             .set(DistUser::getUpdateBy, "manager-qualification-compensation");
+        // 申请审核前仍为 salesman 的用户是既有业务员，不得因资格失效被回退成车主。
+        if (user.getRoleType() == DistUserRoleType.SALESMAN && pendingReview) {
+            reset.set(DistUser::getLevel, DistUserLevel.SALESMAN)
+                .set(DistUser::getJobStatus, JOB_ACTIVE)
+                .set(DistUser::getIsStoreEmployee, true);
+        } else {
+            reset.set(DistUser::getRoleType, DistUserRoleType.OWNER)
+                .set(DistUser::getLevel, DistUserLevel.OWNER)
+                .set(DistUser::getStoreId, null)
+                .set(DistUser::getCompanyId, null)
+                .set(DistUser::getIsStoreEmployee, false)
+                .set(DistUser::getOwnerWechatEnabled, false);
+        }
         if (!distUserService.update(reset)) {
             throw new ServiceException("营销主管资格失效后的账号状态恢复失败");
         }
@@ -384,8 +403,11 @@ public class MarketingManagerOnboardingService {
     public boolean isManagerPromotionApplicant(DistUser user) {
         if (user == null) return false;
         if (user.getRoleType() == DistUserRoleType.OWNER) return true;
-        return user.getRoleType() == DistUserRoleType.SALESMAN
-            && Boolean.TRUE.equals(user.getOwnerWechatEnabled());
+        if (user.getRoleType() != DistUserRoleType.SALESMAN) return false;
+        // 既有业务员没有车主标记。以已冻结的主管申请状态区分晋升申请与普通业务员入职，
+        // 避免为了识别流程而篡改其车主身份字段。
+        DistUserRole role = distUserRoleService.getById(user.getId());
+        return role != null && STATUS_PENDING_REVIEW.equals(role.getMgrStatus());
     }
 
     private void assertPendingApplicant(Long storeId, DistUser applicant) {
@@ -514,8 +536,15 @@ public class MarketingManagerOnboardingService {
     }
 
     private int resolveTarget(DistUserRole role) {
-        return role == null || role.getMgrTargetCount() == null
-            ? DEFAULT_TARGET : role.getMgrTargetCount();
+        if (role != null && role.getMgrTargetCount() != null && role.getMgrTargetCount() > 0) {
+            // 申请写入角色表的目标值是资格快照。后续调整后台规则不能让已进入选店、审核或签约流程的
+            // 申请人突然改变门槛，否则其合同和审核记录将无法按申请当时的业务口径审计。
+            return role.getMgrTargetCount();
+        }
+        DeliveryRuleConfigDTO config = deliveryRuleConfigService.getConfig();
+        Integer configuredTarget = config == null ? null : config.getManagerTargetOrderCount();
+        // 新申请尚无角色快照，必须读取当前生效配置；配置缺失或异常时才回退到历史三单默认值。
+        return configuredTarget != null && configuredTarget > 0 ? configuredTarget : DEFAULT_TARGET;
     }
 
     private DistUser requireUser(Long userId) {

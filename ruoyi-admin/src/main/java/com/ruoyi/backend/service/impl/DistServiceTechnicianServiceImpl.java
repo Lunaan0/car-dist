@@ -13,6 +13,8 @@ import com.ruoyi.backend.entity.domain.DistUser;
 import com.ruoyi.backend.entity.dto.ServiceTechnicianApplyDTO;
 import com.ruoyi.backend.entity.dto.ServiceTechnicianAuditDTO;
 import com.ruoyi.backend.entity.dto.TechnicianLocationUpdateDTO;
+import com.ruoyi.backend.entity.dto.ServiceTechnicianOrderPageDTO;
+import com.ruoyi.backend.entity.dto.ServiceTechnicianRatingUpdateDTO;
 import com.ruoyi.backend.entity.dto.ServiceTechnicianSkillApplyDTO;
 import com.ruoyi.backend.entity.vo.ServiceTechnicianSkillOptionVO;
 import com.ruoyi.backend.entity.vo.DistServiceTechnicianManageVO;
@@ -20,11 +22,15 @@ import com.ruoyi.backend.entity.vo.DistServiceTechnicianSkillVO;
 import com.ruoyi.backend.entity.vo.DistServiceTechnicianSkillSummaryVO;
 import com.ruoyi.backend.entity.vo.DistServiceTechnicianDetailVO;
 import com.ruoyi.backend.entity.vo.ServiceTechnicianPerformanceVO;
+import com.ruoyi.backend.entity.vo.DistServiceTechnicianRatingLogVO;
+import com.ruoyi.backend.entity.vo.ServiceTechnicianOrderVO;
+import com.ruoyi.backend.entity.vo.ServiceTechnicianRatingVO;
 import com.ruoyi.backend.enums.ServiceTechnicianSkill;
 import com.ruoyi.backend.mapper.DistServiceTechnicianMapper;
 import com.ruoyi.backend.mapper.DistServiceTechnicianSkillMapper;
 import com.ruoyi.backend.mapper.DistRescueOrderMapper;
 import com.ruoyi.backend.service.IDistServiceTechnicianService;
+import com.ruoyi.backend.service.ServiceTechnicianRatingService;
 import com.ruoyi.backend.enums.RescueOrderStatus;
 import com.ruoyi.backend.entity.domain.DistRescueOrder;
 import com.ruoyi.backend.service.IDistUserService;
@@ -63,6 +69,7 @@ public class DistServiceTechnicianServiceImpl extends ServiceImpl<DistServiceTec
     private final IDistUserService distUserService;
     private final DistServiceTechnicianSkillMapper technicianSkillMapper;
     private final DistRescueOrderMapper distRescueOrderMapper;
+    private final ServiceTechnicianRatingService technicianRatingService;
 
     @Override
     public IPage<DistServiceTechnicianManageVO> listManagePage(Integer pageNum, Integer pageSize,
@@ -88,6 +95,13 @@ public class DistServiceTechnicianServiceImpl extends ServiceImpl<DistServiceTec
         DistServiceTechnician technician = attachSkills(getRequired(id));
         DistServiceTechnicianDetailVO vo = new DistServiceTechnicianDetailVO();
         BeanUtils.copyProperties(technician, vo, "skills");
+        ServiceTechnicianPerformanceVO performance = baseMapper.selectLivePerformance(technician.getId());
+        if (performance != null) {
+            vo.setServiceCount(performance.getServiceCount());
+            vo.setRating(performance.getRating());
+        }
+        vo.setReviewCount(performance == null ? 0 : Math.max(performance.getReviewCount() == null ? 0 : performance.getReviewCount(), 0));
+        vo.setLatestRatingAdjustment(technicianRatingService.getLatestRatingLog(technician.getId()));
         vo.setSkills(technician.getSkills().stream().map(skill -> {
             DistServiceTechnicianSkillVO skillVO = new DistServiceTechnicianSkillVO();
             BeanUtils.copyProperties(skill, skillVO);
@@ -96,9 +110,49 @@ public class DistServiceTechnicianServiceImpl extends ServiceImpl<DistServiceTec
         return vo;
     }
 
+    @Override
+    public IPage<ServiceTechnicianOrderVO> listManageOrders(Long technicianId, ServiceTechnicianOrderPageDTO query) {
+        getRequired(technicianId);
+        ServiceTechnicianOrderPageDTO effectiveQuery = query == null ? new ServiceTechnicianOrderPageDTO() : query;
+        String orderType = trimToNull(effectiveQuery.getOrderType());
+        if (orderType != null && !TYPE_MAINTENANCE.equals(orderType) && !TYPE_RESCUE.equals(orderType)) {
+            throw new ServiceException("订单类型仅支持 MAINTENANCE 或 RESCUE");
+        }
+        String reviewStatus = trimToNull(effectiveQuery.getReviewStatus());
+        if (reviewStatus != null && !"ALL".equals(reviewStatus) && !"REVIEWED".equals(reviewStatus)
+            && !"UNREVIEWED".equals(reviewStatus)) {
+            throw new ServiceException("评价状态不合法");
+        }
+        return baseMapper.selectTechnicianOrderPage(
+            new Page<>(PageUtils.normalizePageNum(effectiveQuery.getPageNum()),
+                PageUtils.normalizePageSize(effectiveQuery.getPageSize(), 10, 100)),
+            technicianId, orderType, trimToNull(effectiveQuery.getOrderStatus()),
+            "ALL".equals(reviewStatus) ? null : reviewStatus, effectiveQuery.getScore());
+    }
+
+    @Override
+    public IPage<DistServiceTechnicianRatingLogVO> listRatingLogs(Long technicianId, Integer pageNum, Integer pageSize) {
+        getRequired(technicianId);
+        return technicianRatingService.listRatingLogs(technicianId, pageNum, pageSize);
+    }
+
+    @Override
+    public ServiceTechnicianRatingVO adjustRating(Long technicianId, ServiceTechnicianRatingUpdateDTO dto) {
+        if (dto == null) {
+            throw new ServiceException("评分调整参数不能为空");
+        }
+        return technicianRatingService.adjustRating(technicianId, dto.getRating(), dto.getReason());
+    }
+
     private DistServiceTechnicianManageVO toManageVO(DistServiceTechnician technician) {
         DistServiceTechnicianManageVO vo = new DistServiceTechnicianManageVO();
         BeanUtils.copyProperties(technician, vo, "skills");
+        ServiceTechnicianPerformanceVO performance = baseMapper.selectLivePerformance(technician.getId());
+        if (performance != null) {
+            vo.setServiceCount(performance.getServiceCount());
+            vo.setRating(performance.getRating());
+        }
+        vo.setReviewCount(performance == null ? 0 : Math.max(performance.getReviewCount() == null ? 0 : performance.getReviewCount(), 0));
         if (technician.getSkills() != null) {
             vo.setSkills(technician.getSkills().stream().map(skill -> {
                 DistServiceTechnicianSkillSummaryVO skillVO = new DistServiceTechnicianSkillSummaryVO();

@@ -14,6 +14,7 @@ import com.ruoyi.backend.entity.domain.CarInsurancePolicy;
 import com.ruoyi.backend.entity.domain.CarOrder;
 import com.ruoyi.backend.entity.domain.CarOrderInfo;
 import com.ruoyi.backend.entity.domain.CarOrderRepaymentRecord;
+import com.ruoyi.backend.entity.domain.CarModel;
 import com.ruoyi.backend.entity.domain.CarVariant;
 import com.ruoyi.backend.entity.domain.DistUser;
 import com.ruoyi.backend.entity.dto.FinanceCaseQueryDTO;
@@ -30,11 +31,13 @@ import com.ruoyi.backend.entity.vo.FinanceLoanOrderOptionVO;
 import com.ruoyi.backend.entity.vo.FinanceMaterialVO;
 import com.ruoyi.backend.entity.vo.FinanceRepaymentRecordVO;
 import com.ruoyi.backend.enums.PaymentType;
+import com.ruoyi.backend.enums.CarStatus;
 import com.ruoyi.backend.mapper.CarFinanceApprovalRecordMapper;
 import com.ruoyi.backend.mapper.CarFinanceApplicationMapper;
 import com.ruoyi.backend.mapper.CarFinanceCaseMapper;
 import com.ruoyi.backend.mapper.CarFinanceMaterialMapper;
 import com.ruoyi.backend.mapper.CarInsurancePolicyMapper;
+import com.ruoyi.backend.mapper.CarModelMapper;
 import com.ruoyi.backend.mapper.CarOrderInfoMapper;
 import com.ruoyi.backend.mapper.CarOrderRepaymentRecordMapper;
 import com.ruoyi.backend.mapper.CarVariantMapper;
@@ -97,6 +100,7 @@ public class CarFinanceServiceImpl implements ICarFinanceService {
     private final CarOrderInfoMapper orderInfoMapper;
     private final CarOrderRepaymentRecordMapper repaymentRecordMapper;
     private final CarVariantMapper carVariantMapper;
+    private final CarModelMapper carModelMapper;
     private final DistUserMapper distUserMapper;
     private final ObjectStorageService objectStorageService;
     private final S3ObjectStorageProperties objectStorageProperties;
@@ -160,11 +164,14 @@ public class CarFinanceServiceImpl implements ICarFinanceService {
                 .eq(CarFinanceMaterial::getIsCurrent, true)
                 .eq(CarFinanceMaterial::getReviewStatus, "rejected"))
             .stream().map(CarFinanceMaterial::getFinanceCaseId).collect(Collectors.toSet());
-        Set<Long> overdueOrderIds = repaymentRecordMapper.selectList(new LambdaQueryWrapper<CarOrderRepaymentRecord>()
-                .in(CarOrderRepaymentRecord::getOrderId, orderIds)
-                .lt(CarOrderRepaymentRecord::getDueDate, LocalDate.now())
-                .ne(CarOrderRepaymentRecord::getStatus, "paid"))
-            .stream().map(CarOrderRepaymentRecord::getOrderId).collect(Collectors.toSet());
+        Set<Long> companyOrderIds = cases.stream()
+            .filter(item -> "company".equals(item.getRepaymentRecipientType()))
+            .map(CarFinanceCase::getOrderId).collect(Collectors.toSet());
+        Set<Long> overdueOrderIds = companyOrderIds.isEmpty() ? Collections.emptySet()
+            : repaymentRecordMapper.selectList(new LambdaQueryWrapper<CarOrderRepaymentRecord>()
+                .in(CarOrderRepaymentRecord::getOrderId, companyOrderIds)
+                .eq(CarOrderRepaymentRecord::getStatus, "overdue"))
+                .stream().map(CarOrderRepaymentRecord::getOrderId).collect(Collectors.toSet());
         Set<Long> overdueCaseIds = cases.stream()
             .filter(item -> overdueOrderIds.contains(item.getOrderId()))
             .map(CarFinanceCase::getId).collect(Collectors.toSet());
@@ -257,6 +264,7 @@ public class CarFinanceServiceImpl implements ICarFinanceService {
             financeCase.setOrderId(order.getId());
             financeCase.setStatus(DRAFT);
             financeCase.setApplicationAmountCents(applicationAmountCents);
+            financeCase.setRepaymentRecipientType(resolveDefaultRepaymentRecipient(orderInfo));
             // 档案建立即视为领取金融任务，后续专员本人和主管部门的查询范围均以此经办人字段为准。
             financeCase.setHandlerSysUserId(SecurityUtils.getUserId());
             financeCase.setCreateBy(SecurityUtils.getUsername());
@@ -534,8 +542,15 @@ public class CarFinanceServiceImpl implements ICarFinanceService {
                         .set(CarOrderRepaymentRecord::getDiscountCents, discountCents)
                         .set(CarOrderRepaymentRecord::getActualPaidCents, registerDTO.getActualPaidCents())
                         .set(CarOrderRepaymentRecord::getPaidTime, paidTime)
+                        .set(CarOrderRepaymentRecord::getOverdueReason, null)
+                        .set(CarOrderRepaymentRecord::getOverdueMarkedBy, null)
+                        .set(CarOrderRepaymentRecord::getOverdueMarkedTime, null)
                         .set(CarOrderRepaymentRecord::getRemark, trimToNull(registerDTO.getRemark()))
                         .set(CarOrderRepaymentRecord::getUpdateBy, SecurityUtils.getUsername());
+        if (record.getVersion() != null) {
+            repaymentUpdate.eq(CarOrderRepaymentRecord::getVersion, record.getVersion())
+                .set(CarOrderRepaymentRecord::getVersion, record.getVersion() + 1);
+        }
         // 期次状态与预占金额共同构成并发裁决条件，避免普通到账登记覆盖刚创建的公司代还预占。
         if (reservedDiscountCents == null) {
             repaymentUpdate.isNull(CarOrderRepaymentRecord::getDiscountCents);
@@ -900,6 +915,22 @@ public class CarFinanceServiceImpl implements ICarFinanceService {
         }
     }
 
+    /**
+     * 收款方只在档案首次建立时按订单车型冻结。关联数据缺失或无法识别时按银行处理，
+     * 以免历史脏数据被误报为公司逾期；后续车型主数据变化不会覆盖该快照。
+     */
+    private String resolveDefaultRepaymentRecipient(CarOrderInfo orderInfo) {
+        if (orderInfo == null || orderInfo.getVariantId() == null) {
+            return "bank";
+        }
+        CarVariant variant = carVariantMapper.selectById(orderInfo.getVariantId());
+        if (variant == null || variant.getModelId() == null) {
+            return "bank";
+        }
+        CarModel model = carModelMapper.selectById(variant.getModelId());
+        return model != null && CarStatus.RENT.equals(model.getStatus()) ? "company" : "bank";
+    }
+
     /** 审批金额始终受申请金额快照约束，降额需要留下银行审核原因。 */
     private void assertApprovalPlan(CarFinanceCase financeCase) {
         long applicationAmount = financeCase.getApplicationAmountCents() != null
@@ -1164,6 +1195,10 @@ public class CarFinanceServiceImpl implements ICarFinanceService {
             // 订单快照只承担申请金额回退。审批金额和审批还款计划不能再把申请金额伪装成审批结果。
             if (info != null) {
                 if (vo.getApplicationAmountCents() == null) vo.setApplicationAmountCents(info.getLoanAmountCents());
+                // 返回订单申请方案原值供前端预填，但不写回审批字段；金融人员保存后才形成正式审批方案。
+                vo.setOrderLoanYears(info.getLoanYears());
+                vo.setOrderMonthlyPaymentCents(info.getMonthlyPaymentCents());
+                vo.setOrderNextPaymentDate(info.getNextPaymentDate());
             }
         }
         // 车主端先建草稿时机构/产品允许为空。历史订单的贷款机构可能已经记录在

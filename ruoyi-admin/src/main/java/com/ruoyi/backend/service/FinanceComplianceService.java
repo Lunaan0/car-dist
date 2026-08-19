@@ -7,6 +7,7 @@ import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.ruoyi.backend.entity.domain.CarOrder;
+import com.ruoyi.backend.entity.domain.CarOrderInfo;
 import com.ruoyi.backend.entity.domain.CarVehicle;
 import com.ruoyi.backend.entity.domain.DistAccessoryOrder;
 import com.ruoyi.backend.entity.domain.DistChargingOrder;
@@ -18,11 +19,13 @@ import com.ruoyi.backend.entity.domain.DistDividendBatchItem;
 import com.ruoyi.backend.entity.domain.DistFinanceLedger;
 import com.ruoyi.backend.entity.domain.DistFinanceSettlement;
 import com.ruoyi.backend.entity.domain.DistIncomeAllocation;
+import com.ruoyi.backend.entity.domain.DistIncomeAllocationAdjustment;
 import com.ruoyi.backend.entity.domain.DistProfitItem;
 import com.ruoyi.backend.entity.domain.DistTaxAssessment;
 import com.ruoyi.backend.entity.domain.DistTaxRule;
 import com.ruoyi.backend.entity.domain.DistUser;
 import com.ruoyi.backend.entity.dto.DeliveryRuleConfigDTO;
+import com.ruoyi.backend.entity.dto.FixedNewCarCommissionRuleDTO;
 import com.ruoyi.backend.entity.dto.DividendBatchCreateDTO;
 import com.ruoyi.backend.entity.dto.DividendBatchItemTaxAdjustDTO;
 import com.ruoyi.backend.entity.dto.IncomeAllocationAdjustDTO;
@@ -39,13 +42,14 @@ import com.ruoyi.backend.entity.vo.VehicleProfitVO;
 import com.ruoyi.backend.enums.CarOrderStatus;
 import com.ruoyi.backend.enums.AccessoryOrderStatus;
 import com.ruoyi.backend.enums.OrderStatus;
-import com.ruoyi.backend.enums.DistUserLevel;
 import com.ruoyi.backend.enums.DistUserRoleType;
+import com.ruoyi.backend.mapper.CarOrderInfoMapper;
 import com.ruoyi.backend.mapper.CarVehicleMapper;
 import com.ruoyi.backend.mapper.DistDividendBatchItemMapper;
 import com.ruoyi.backend.mapper.DistDividendBatchMapper;
 import com.ruoyi.backend.mapper.DistFinanceLedgerMapper;
 import com.ruoyi.backend.mapper.DistIncomeAllocationMapper;
+import com.ruoyi.backend.mapper.DistIncomeAllocationAdjustmentMapper;
 import com.ruoyi.backend.mapper.DistProfitItemMapper;
 import com.ruoyi.backend.mapper.DistTaxAssessmentMapper;
 import com.ruoyi.backend.mapper.DistTaxRuleMapper;
@@ -65,9 +69,9 @@ import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
-import java.time.YearMonth;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -85,7 +89,6 @@ public class FinanceComplianceService {
         "vehicle_margin", "insurance_rebate", "finance_rebate", "license", "decoration",
         "maintenance_product", "onsite_maintenance", "road_rescue", "charging", "accessory",
         "manual_adjustment");
-    private static final Set<String> REGION_LEVELS = Set.of("province", "city", "district");
     private static final String STATUS_PENDING = "pending";
     private static final String STATUS_ELIGIBLE = "eligible";
     private static final String STATUS_BATCHED = "batched";
@@ -95,12 +98,14 @@ public class FinanceComplianceService {
     private final FinanceSensitiveAccessPolicy accessPolicy;
     private final DistProfitItemMapper profitItemMapper;
     private final DistIncomeAllocationMapper allocationMapper;
+    private final DistIncomeAllocationAdjustmentMapper allocationAdjustmentMapper;
     private final DistDividendBatchMapper dividendBatchMapper;
     private final DistDividendBatchItemMapper dividendBatchItemMapper;
     private final DistTaxRuleMapper taxRuleMapper;
     private final DistTaxAssessmentMapper taxAssessmentMapper;
     private final DistFinanceLedgerMapper ledgerMapper;
     private final DistUserMapper distUserMapper;
+    private final CarOrderInfoMapper carOrderInfoMapper;
     private final CarVehicleMapper carVehicleMapper;
     private final ICarOrderService carOrderService;
     private final DistAccessoryOrderService accessoryOrderService;
@@ -229,45 +234,46 @@ public class FinanceComplianceService {
             return;
         }
         upsertVehicleRevenueDraft(order);
-        DeliveryRuleConfigDTO config = deliveryRuleConfigService.getConfig();
-        LocalDateTime orderCreatedTime = order.getCreateTime() == null ? order.getFinalPaymentPaidTime()
-            : LocalDateTime.ofInstant(order.getCreateTime().toInstant(), java.time.ZoneId.systemDefault());
-        if (!Boolean.TRUE.equals(config.getFixedNewCarCommissionEnabled())
-            || (config.getFixedNewCarCommissionEnabledFrom() != null && orderCreatedTime != null
-                && orderCreatedTime.isBefore(config.getFixedNewCarCommissionEnabledFrom()))) {
-            return;
-        }
         DistBusinessAttributionSnapshot snapshot = attributionSnapshotService.find("car_order_commission", orderId);
         if (snapshot == null) {
             return;
         }
+        // 新订单必须读取创建时冻结的金额与开关。只有字段上线前的存量订单会在首次同步时补齐一次，
+        // 之后同样不再读取当前配置，从而保证规则变更只影响新订单。
+        FixedNewCarCommissionRuleDTO fixedRule = attributionSnapshotService.ensureFixedCommissionRule(snapshot);
+        if (!Boolean.TRUE.equals(fixedRule.getFixedNewCarCommissionEnabled())) {
+            return;
+        }
+        DeliveryRuleConfigDTO config = deliveryRuleConfigService.getConfig();
         Map<String, DistBusinessAttributionSnapshotService.AttributionNode> nodes = attributionSnapshotService
             .readNodes(snapshot).stream().collect(Collectors.toMap(
                 DistBusinessAttributionSnapshotService.AttributionNode::getLevelKey, Function.identity(), (left, right) -> left));
         boolean eligible = isCarOrderEligible(order);
-        String ruleVersion = fixedRuleVersion(config);
+        String ruleVersion = fixedRule.getRuleVersion();
         DistBusinessAttributionSnapshotService.AttributionNode salesman = nodes.get(DistBusinessAttributionSnapshotService.LEVEL_SALESMAN);
         DistBusinessAttributionSnapshotService.AttributionNode store = nodes.get(DistBusinessAttributionSnapshotService.LEVEL_STORE);
         boolean hasSalesman = isEligibleNode(salesman);
         if (hasSalesman) {
             upsertAllocation(order, salesman, "salesman", "salesman_direct",
-                valueOrDefault(config.getSalesmanDirectRewardCents(), 500000L), "beneficiary_order", "order", eligible, ruleVersion, snapshot);
+                fixedRule.getSalesmanDirectRewardCents(), "beneficiary_order", "order", eligible, ruleVersion, snapshot);
             upsertAllocation(order, store, "store", "store_assist",
-                valueOrDefault(config.getStoreAssistRewardCents(), 100000L), "beneficiary_order", "order", eligible, ruleVersion, snapshot);
+                fixedRule.getStoreAssistRewardCents(), "beneficiary_order", "order", eligible, ruleVersion, snapshot);
         } else {
             upsertAllocation(order, store, "store", "store_direct",
-                valueOrDefault(config.getStoreDirectRewardCents(), 500000L), "beneficiary_order", "order", eligible, ruleVersion, snapshot);
+                fixedRule.getStoreDirectRewardCents(), "beneficiary_order", "order", eligible, ruleVersion, snapshot);
         }
         upsertAllocation(order, nodes.get(DistBusinessAttributionSnapshotService.LEVEL_PROVINCE), "province",
-            "region_dividend", valueOrDefault(config.getProvinceCarDividendCents(), 50000L), "finance_only", "monthly", eligible, ruleVersion, snapshot);
+            "region_dividend", fixedRule.getProvinceCarDividendCents(), "finance_only", "monthly", eligible, ruleVersion, snapshot);
         upsertAllocation(order, nodes.get(DistBusinessAttributionSnapshotService.LEVEL_CITY), "city",
-            "region_dividend", valueOrDefault(config.getCityCarDividendCents(), 50000L), "finance_only", "monthly", eligible, ruleVersion, snapshot);
+            "region_dividend", fixedRule.getCityCarDividendCents(), "finance_only", "monthly", eligible, ruleVersion, snapshot);
         upsertAllocation(order, nodes.get(DistBusinessAttributionSnapshotService.LEVEL_DISTRICT), "district",
-            "region_dividend", valueOrDefault(config.getDistrictCarDividendCents(), 50000L), "finance_only", "monthly", eligible, ruleVersion, snapshot);
+            "region_dividend", fixedRule.getDistrictCarDividendCents(), "finance_only", "monthly", eligible, ruleVersion, snapshot);
 
         DistBusinessAttributionSnapshotService.AttributionNode manager = nodes.get(DistBusinessAttributionSnapshotService.LEVEL_MANAGER_SCOPE);
-        if (isEligibleNode(manager) && (!hasSalesman || !Objects.equals(manager.getBeneficiaryUserId(), salesman.getBeneficiaryUserId()))) {
-            upsertAllocation(order, manager, "manager", "manager", valueOrDefault(config.getManagerRewardCents(), 100000L),
+        // 门店自营订单没有业务员，不产生主管管理奖；主管本人以业务员身份成交时也只保留业务员直推奖。
+        if (hasSalesman && isEligibleNode(manager)
+            && !Objects.equals(manager.getBeneficiaryUserId(), salesman.getBeneficiaryUserId())) {
+            upsertAllocation(order, manager, "manager", "manager", fixedRule.getManagerRewardCents(),
                 "beneficiary_order", "order", eligible, ruleVersion, snapshot);
         }
         if (eligible && isEligibleNode(store)) {
@@ -369,18 +375,36 @@ public class FinanceComplianceService {
         if (STATUS_BATCHED.equals(allocation.getAllocationStatus())) {
             requireDraftDividendBatch(allocation.getBatchId());
         }
-        allocation.setAdjustedAmountCents(dto.getAdjustedAmountCents());
-        allocation.setAdjustmentReason(dto.getReason().trim());
-        allocation.setAdjustedBy(SecurityUtils.getUsername());
-        allocation.setAdjustedTime(LocalDateTime.now());
-        allocation.setUpdateBy(SecurityUtils.getUsername());
+        long previousAmount = safeLong(allocation.getAdjustedAmountCents());
+        long adjustedAmount = safeLong(dto.getAdjustedAmountCents());
+        if (previousAmount == adjustedAmount) {
+            throw new ServiceException("调整金额未发生变化，无需重复提交");
+        }
+        String operator = SecurityUtils.getUsername();
+        LocalDateTime adjustedTime = LocalDateTime.now();
+        String reason = dto.getReason().trim();
+        DistIncomeAllocationAdjustment adjustment = new DistIncomeAllocationAdjustment();
+        adjustment.setAllocationId(allocation.getId());
+        adjustment.setPreviousAmountCents(previousAmount);
+        adjustment.setAdjustedAmountCents(adjustedAmount);
+        adjustment.setAdjustmentReason(reason);
+        adjustment.setAdjustedBy(operator);
+        adjustment.setAdjustedTime(adjustedTime);
+        adjustment.setCreateBy(operator);
+        allocationAdjustmentMapper.insert(adjustment);
+
+        allocation.setAdjustedAmountCents(adjustedAmount);
+        allocation.setAdjustmentReason(reason);
+        allocation.setAdjustedBy(operator);
+        allocation.setAdjustedTime(adjustedTime);
+        allocation.setUpdateBy(operator);
         allocationMapper.updateById(allocation);
         if (allocation.getLedgerId() != null) {
             ledgerMapper.update(null, new LambdaUpdateWrapper<DistFinanceLedger>()
                 .eq(DistFinanceLedger::getId, allocation.getLedgerId())
                 .eq(DistFinanceLedger::getLedgerStatus, "available")
-                .set(DistFinanceLedger::getAmountCents, dto.getAdjustedAmountCents())
-                .set(DistFinanceLedger::getRemark, dto.getReason().trim()));
+                .set(DistFinanceLedger::getAmountCents, adjustedAmount)
+                .set(DistFinanceLedger::getRemark, reason));
         }
         if (STATUS_BATCHED.equals(allocation.getAllocationStatus())) {
             refreshDividendDraftTotals(allocation.getBatchId());
@@ -603,6 +627,7 @@ public class FinanceComplianceService {
             throw new ServiceException("税务规则不存在");
         }
         BeanUtils.copyProperties(dto, rule);
+        assertNoOverlappingEnabledTaxRule(rule);
         rule.setTaxRate(dto.getTaxRate().setScale(4, RoundingMode.HALF_UP));
         rule.setRuleVersion("TAX-" + IdUtils.fastSimpleUUID().substring(0, 20).toUpperCase());
         if (rule.getId() == null) {
@@ -725,18 +750,24 @@ public class FinanceComplianceService {
         List<DistIncomeAllocation> allocations = allocationMapper.selectList(new LambdaQueryWrapper<DistIncomeAllocation>()
             .eq(DistIncomeAllocation::getOrderId, order.getId())
             .ne(DistIncomeAllocation::getAllocationStatus, STATUS_REVERSED));
+        Set<Long> affectedDraftBatchIds = new HashSet<>();
         for (DistIncomeAllocation allocation : allocations) {
             if (Set.of(STATUS_PENDING, STATUS_ELIGIBLE, STATUS_BATCHED).contains(allocation.getAllocationStatus())) {
-                allocationMapper.update(null, new LambdaUpdateWrapper<DistIncomeAllocation>()
+                int reversed = allocationMapper.update(null, new LambdaUpdateWrapper<DistIncomeAllocation>()
                     .eq(DistIncomeAllocation::getId, allocation.getId())
                     .eq(DistIncomeAllocation::getAllocationStatus, allocation.getAllocationStatus())
                     .set(DistIncomeAllocation::getAllocationStatus, STATUS_REVERSED)
                     .set(DistIncomeAllocation::getRemark, "订单取消，结算前归属失效")
                     .set(DistIncomeAllocation::getUpdateBy, "finance-event"));
+                if (reversed > 0 && STATUS_BATCHED.equals(allocation.getAllocationStatus()) && allocation.getBatchId() != null) {
+                    affectedDraftBatchIds.add(allocation.getBatchId());
+                }
                 if (allocation.getLedgerId() != null) {
                     ledgerMapper.update(null, new LambdaUpdateWrapper<DistFinanceLedger>()
                         .eq(DistFinanceLedger::getId, allocation.getLedgerId())
-                        .in(DistFinanceLedger::getLedgerStatus, "pending", "available")
+                        // 结算草稿中的台账同样必须失效；否则取消结算单时会被释放为 available，
+                        // 形成一个来源已取消却可反复编制结算单的资金陷阱。
+                        .in(DistFinanceLedger::getLedgerStatus, "pending", "available", "settling")
                         .set(DistFinanceLedger::getLedgerStatus, STATUS_REVERSED)
                         .set(DistFinanceLedger::getReversalReason, "订单取消")
                         .set(DistFinanceLedger::getReversedBy, "finance-event")
@@ -746,6 +777,7 @@ public class FinanceComplianceService {
                 createRecoveryAllocation(order, allocation);
             }
         }
+        affectedDraftBatchIds.forEach(batchId -> refreshDividendDraftTotals(batchId, "finance-event"));
     }
 
     private void createRecoveryAllocation(CarOrder order, DistIncomeAllocation original) {
@@ -847,33 +879,57 @@ public class FinanceComplianceService {
         if (order.getTotalAmount() == null || order.getTotalAmount() <= 0 || order.getFinalPaymentPaidTime() == null) {
             return;
         }
-        String key = "auto:car_order:vehicle_margin:" + order.getId();
+        CarOrderInfo orderInfo = carOrderInfoMapper.selectById(order.getId());
+        Long vehicleId = orderInfo == null ? null : orderInfo.getVehicleId();
+        if (vehicleId == null) {
+            CarVehicle vehicle = carVehicleMapper.selectOne(new LambdaQueryWrapper<CarVehicle>()
+                .eq(CarVehicle::getLockedOrderId, order.getId()).last("LIMIT 1"));
+            vehicleId = vehicle == null ? null : vehicle.getId();
+        }
+
+        // 落地总价只作为客户实收分母出现一次；裸车价才是车辆差价项的收入。
+        long vehicleRevenue = orderInfo == null ? 0L : safeLong(orderInfo.getCarPriceCents());
+        String vehicleRemark = vehicleRevenue > 0
+            ? "已按裸车成交价导入车辆收入，采购成本需财务补录后确认"
+            : "已导入客户实收分母，车辆成交价和采购成本资料不完整，需财务补录后确认";
+        insertCarOrderProfitDraft(order, vehicleId, "vehicle_margin", vehicleRevenue,
+            order.getTotalAmount(), vehicleRemark);
+
+        // 上牌费有明确业务字段时单列收入；其金额已包含在落地实收中，不能再次增加利润率分母。
+        long licenseRevenue = orderInfo == null ? 0L : safeLong(orderInfo.getConfirmedLicenseFeeCents());
+        if (licenseRevenue > 0) {
+            insertCarOrderProfitDraft(order, vehicleId, "license", licenseRevenue, 0L,
+                "已按确认上牌费导入收入，上牌直接成本需财务补录后确认");
+        }
+    }
+
+    private void insertCarOrderProfitDraft(CarOrder order, Long vehicleId, String category,
+                                           long revenueCents, long marginBaseCents, String remark) {
+        String key = "auto:car_order:" + category + ":" + order.getId();
         if (profitItemMapper.selectCount(new LambdaQueryWrapper<DistProfitItem>()
             .eq(DistProfitItem::getIdempotencyKey, key)) > 0) {
             return;
         }
-        CarVehicle vehicle = carVehicleMapper.selectOne(new LambdaQueryWrapper<CarVehicle>()
-            .eq(CarVehicle::getLockedOrderId, order.getId()).last("LIMIT 1"));
         DistProfitItem item = new DistProfitItem();
         item.setIdempotencyKey(key);
         item.setCarOrderId(order.getId());
-        item.setVehicleId(vehicle == null ? null : vehicle.getId());
-        item.setCategory("vehicle_margin");
+        item.setVehicleId(vehicleId);
+        item.setCategory(category);
         item.setSourceType("car_order");
         item.setSourceId(order.getId());
         item.setSourceNo(order.getOrderNo());
-        item.setRevenueCents(order.getTotalAmount());
+        item.setRevenueCents(revenueCents);
         item.setCostCents(0L);
-        item.setMarginBaseCents(order.getTotalAmount());
+        item.setMarginBaseCents(marginBaseCents);
         item.setEntryMode("auto");
         item.setItemStatus("draft");
         item.setOccurredTime(order.getFinalPaymentPaidTime());
-        item.setRemark("已导入车辆成交收入，采购成本需财务补录后确认");
+        item.setRemark(remark);
         item.setCreateBy("finance-event");
         try {
             profitItemMapper.insert(item);
         } catch (DuplicateKeyException ignored) {
-            // 同一尾款事件并发消费时唯一键保证只生成一条草稿。
+            // 同一订单事件并发消费时由幂等键保证同类利润草稿只生成一次。
         }
     }
 
@@ -943,6 +999,19 @@ public class FinanceComplianceService {
         if (achieved < target) {
             return;
         }
+        List<DistIncomeAllocation> qualifyingRows = allocationMapper.selectList(
+            new LambdaQueryWrapper<DistIncomeAllocation>()
+                .eq(DistIncomeAllocation::getStoreId, store.getBeneficiaryStoreId())
+                .in(DistIncomeAllocation::getBenefitType, "store_direct", "store_assist")
+                .in(DistIncomeAllocation::getAllocationStatus, STATUS_ELIGIBLE, STATUS_BATCHED, STATUS_SETTLED)
+                .orderByAsc(DistIncomeAllocation::getEligibleTime)
+                .orderByAsc(DistIncomeAllocation::getOrderId)
+                .orderByAsc(DistIncomeAllocation::getId)
+                .last("LIMIT " + target));
+        if (qualifyingRows.size() < target) {
+            return;
+        }
+        DistIncomeAllocation qualification = qualifyingRows.get(target - 1);
         String key = "milestone:store:" + store.getBeneficiaryStoreId() + ":" + target;
         if (allocationMapper.selectCount(new LambdaQueryWrapper<DistIncomeAllocation>()
             .eq(DistIncomeAllocation::getIdempotencyKey, key)) > 0) {
@@ -951,8 +1020,8 @@ public class FinanceComplianceService {
         DistUser beneficiary = distUserMapper.selectById(store.getBeneficiaryUserId());
         DistIncomeAllocation milestone = new DistIncomeAllocation();
         milestone.setIdempotencyKey(key);
-        milestone.setOrderId(order.getId());
-        milestone.setOrderNo(order.getOrderNo());
+        milestone.setOrderId(qualification.getOrderId());
+        milestone.setOrderNo(qualification.getOrderNo());
         milestone.setBeneficiaryUserId(store.getBeneficiaryUserId());
         milestone.setBeneficiaryName(displayName(beneficiary));
         milestone.setStoreId(store.getBeneficiaryStoreId());
@@ -964,16 +1033,16 @@ public class FinanceComplianceService {
         milestone.setAllocationStatus(STATUS_ELIGIBLE);
         milestone.setVisibilityScope("beneficiary_order");
         milestone.setSettlementMode("order");
-        milestone.setEligibleTime(order.getDeliveredTime());
+        milestone.setEligibleTime(qualification.getEligibleTime());
         milestone.setRuleVersion(ruleVersion);
         milestone.setAttributionSnapshotJson(writeJson(Map.of("snapshotId", snapshot.getId(),
-            "milestoneTarget", target, "qualificationOrderId", order.getId())));
+            "milestoneTarget", target, "qualificationOrderId", qualification.getOrderId())));
         milestone.setCreateBy("finance-event");
         try {
             allocationMapper.insert(milestone);
             DistFinanceLedger ledger = createNetLedger("commission", "new_car", "income_allocation", milestone.getId(),
-                order.getOrderNo(), milestone.getBeneficiaryUserId(), milestone.getBeneficiaryName(), milestone.getStoreId(),
-                reward, order.getDeliveredTime(), milestone.getAttributionSnapshotJson(), "available");
+                qualification.getOrderNo(), milestone.getBeneficiaryUserId(), milestone.getBeneficiaryName(), milestone.getStoreId(),
+                reward, qualification.getEligibleTime(), milestone.getAttributionSnapshotJson(), "available");
             milestone.setLedgerId(ledger.getId());
             allocationMapper.updateById(milestone);
         } catch (DuplicateKeyException ignored) {
@@ -995,6 +1064,11 @@ public class FinanceComplianceService {
 
     /** 草稿批次底层金额变化后同步受益人汇总和批次合计，避免页面与封账口径不一致。 */
     private void refreshDividendDraftTotals(Long batchId) {
+        refreshDividendDraftTotals(batchId, SecurityUtils.getUsername());
+    }
+
+    /** 订单事件也会触发草稿重算，因此操作者由调用方明确传入，不能依赖当前 HTTP 登录上下文。 */
+    private void refreshDividendDraftTotals(Long batchId, String operator) {
         DistDividendBatch batch = requireDraftDividendBatch(batchId);
         List<DistIncomeAllocation> active = allocationMapper.selectList(new LambdaQueryWrapper<DistIncomeAllocation>()
             .eq(DistIncomeAllocation::getBatchId, batchId)
@@ -1014,7 +1088,7 @@ public class FinanceComplianceService {
             item.setFinalTaxCents(0L);
             item.setNetAmountCents(gross);
             item.setItemStatus(rows.isEmpty() ? "cancelled" : "draft");
-            item.setUpdateBy(SecurityUtils.getUsername());
+            item.setUpdateBy(operator);
             dividendBatchItemMapper.updateById(item);
             if (!rows.isEmpty()) {
                 batchGross += gross;
@@ -1026,7 +1100,7 @@ public class FinanceComplianceService {
         batch.setGrossAmountCents(batchGross);
         batch.setTaxAmountCents(0L);
         batch.setNetAmountCents(batchGross);
-        batch.setUpdateBy(SecurityUtils.getUsername());
+        batch.setUpdateBy(operator);
         dividendBatchMapper.updateById(batch);
     }
 
@@ -1121,9 +1195,41 @@ public class FinanceComplianceService {
             .le(DistTaxRule::getEffectiveFrom, at)
             .and(q -> q.isNull(DistTaxRule::getEffectiveTo).or().gt(DistTaxRule::getEffectiveTo, at))
             .orderByDesc(DistTaxRule::getEffectiveFrom));
-        return rules.stream().sorted(Comparator.comparingInt((DistTaxRule rule) ->
-            (roleLevel.equals(rule.getRoleLevel()) ? 2 : 0) + (incomeType.equals(rule.getIncomeType()) ? 1 : 0)).reversed())
-            .findFirst().orElse(null);
+        return rules.stream().max(Comparator
+            .comparingInt((DistTaxRule rule) -> (roleLevel.equals(rule.getRoleLevel()) ? 2 : 0)
+                + (incomeType.equals(rule.getIncomeType()) ? 1 : 0))
+            .thenComparing(DistTaxRule::getEffectiveFrom)
+            .thenComparing(DistTaxRule::getId, Comparator.nullsLast(Comparator.naturalOrder())))
+            .orElse(null);
+    }
+
+    /**
+     * 相同角色层级和收益类型的启用规则必须是互不重叠的半开区间 [effectiveFrom, effectiveTo)。
+     * "all" 是独立的回退范围，不与具体角色或具体收益类型互斥，由查询时的特异性排序决定优先级。
+     */
+    private void assertNoOverlappingEnabledTaxRule(DistTaxRule candidate) {
+        if (!Boolean.TRUE.equals(candidate.getEnabled())) {
+            return;
+        }
+        List<DistTaxRule> sameScopeRules = taxRuleMapper.selectList(new LambdaQueryWrapper<DistTaxRule>()
+            .eq(DistTaxRule::getRoleLevel, candidate.getRoleLevel())
+            .eq(DistTaxRule::getIncomeType, candidate.getIncomeType())
+            .eq(DistTaxRule::getEnabled, true)
+            .ne(candidate.getId() != null, DistTaxRule::getId, candidate.getId())
+            // 依赖 idx_tax_rule_match 锁定同一逻辑范围，防止并发保存跨过应用层区间校验。
+            .last("FOR UPDATE"));
+        boolean overlaps = sameScopeRules.stream().anyMatch(existing -> overlaps(
+            candidate.getEffectiveFrom(), candidate.getEffectiveTo(),
+            existing.getEffectiveFrom(), existing.getEffectiveTo()));
+        if (overlaps) {
+            throw new ServiceException("同一角色层级和收益类型的启用税务规则生效区间不能重叠");
+        }
+    }
+
+    private boolean overlaps(LocalDateTime leftFrom, LocalDateTime leftTo,
+                             LocalDateTime rightFrom, LocalDateTime rightTo) {
+        return (leftTo == null || rightFrom.isBefore(leftTo))
+            && (rightTo == null || leftFrom.isBefore(rightTo));
     }
 
     private String resolveRoleLevel(Long beneficiaryId, DistFinanceLedger ledger) {

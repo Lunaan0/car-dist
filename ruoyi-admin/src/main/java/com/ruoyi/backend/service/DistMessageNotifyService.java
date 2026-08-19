@@ -102,7 +102,7 @@ public class DistMessageNotifyService {
             applyAppPushResult(result, config, sceneConfig, dto.getAppPushTemplateParams());
         }
         if (!restoreSuccessfulSmsResult(result, claimedLog)) {
-            applySmsResult(result, config, sceneConfig, dto, receiver);
+            applySmsResult(result, config, sceneConfig, dto, receiver, claimedLog);
         }
         if (!restoreSuccessfulWechatResult(result, claimedLog)) {
             applyWechatResult(result, config, sceneConfig, dto, receiver);
@@ -368,7 +368,7 @@ public class DistMessageNotifyService {
      * 短信仍完整遵守通知总开关、短信总开关、场景短信开关和供应商配置。短信异常会被
      * {@link #applySmsResult} 转成投递日志，不会让已经提交的改期业务回滚。
      */
-    public void dispatchMandatoryInAppAndOptionalSmsFromOutbox(
+    public DistMessageNotifyDispatchVO dispatchMandatoryInAppAndOptionalSmsFromOutbox(
         String sceneCode, Long receiverUserId, String outId, String businessTargetType,
         Long businessOrderId, Long appointmentChangeId, String receiverRole,
         Map<String, String> templateParams
@@ -378,7 +378,7 @@ public class DistMessageNotifyService {
         validateMaintenanceAppointmentChangeTemplates(sceneCode, sceneConfig);
         DistUser receiver = distUserService.getById(receiverUserId);
         if (receiver == null) {
-            throw new ServiceException("维保改期通知接收用户不存在");
+            throw new ServiceException("通知接收用户不存在");
         }
         DistMessageNotifyDispatchDTO dto = new DistMessageNotifyDispatchDTO();
         dto.setSceneCode(sceneCode);
@@ -393,7 +393,22 @@ public class DistMessageNotifyService {
 
         DistMessageNotifyLog claimedLog = claimDispatchLog(dto, sceneConfig, receiver);
         if (claimedLog == null) {
-            return;
+            DistMessageNotifyLog existingLog = findDispatchLog(dto, sceneConfig, receiver);
+            if (existingLog != null && "processing".equals(existingLog.getDispatchStatus())) {
+                // 另一个消费者仍持有发送权，或上次进程在外部调用后异常退出。
+                // 必须让 Outbox 保持待处理，租约到期后才能判断是否允许重试，不能误记为已发送。
+                throw new ServiceException("相同业务通知仍在处理中，请稍后重试");
+            }
+            DistMessageNotifyDispatchVO duplicate = new DistMessageNotifyDispatchVO();
+            duplicate.setSceneCode(sceneConfig.getSceneCode());
+            duplicate.setSceneName(sceneConfig.getSceneName());
+            duplicate.setAppPushAttempted(false);
+            duplicate.setAppPushSuccess(false);
+            duplicate.setAppPushMessage("相同业务通知正在发送或已发送");
+            duplicate.setSmsAttempted(false);
+            duplicate.setSmsSuccess(false);
+            duplicate.setSmsMessage("相同业务通知正在发送或已发送");
+            return duplicate;
         }
         DistMessageNotifyDispatchVO result = new DistMessageNotifyDispatchVO();
         result.setSceneCode(sceneConfig.getSceneCode());
@@ -407,12 +422,13 @@ public class DistMessageNotifyService {
         }
         if (!restoreSuccessfulSmsResult(result, claimedLog)) {
             // dto 未设置手机号，发送逻辑只会读取服务端用户档案中的已绑定手机号。
-            applySmsResult(result, config, sceneConfig, dto, receiver);
+            applySmsResult(result, config, sceneConfig, dto, receiver, claimedLog);
         }
         result.setWechatAttempted(false);
         result.setWechatSuccess(false);
-        result.setWechatMessage("维保改期场景不发送微信订阅消息");
+        result.setWechatMessage("当前强制站内通知不发送微信订阅消息");
         persistDispatchLog(dto, result, receiver, claimedLog.getId());
+        return result;
     }
 
     /**
@@ -460,7 +476,8 @@ public class DistMessageNotifyService {
      * 短信发送优先使用显式模板编码，未传时回退到场景默认模板。
      */
     private void applySmsResult(DistMessageNotifyDispatchVO result, DistMessageNotifyConfigDTO config, DistMessageNotifySceneDTO sceneConfig,
-                                DistMessageNotifyDispatchDTO dto, DistUser receiver) {
+                                DistMessageNotifyDispatchDTO dto, DistUser receiver,
+                                DistMessageNotifyLog claimedLog) {
         String templateCode = StringUtils.isNotEmpty(dto.getSmsTemplateCode()) ? dto.getSmsTemplateCode() : sceneConfig.getSmsTemplateCode();
         result.setSmsTemplateCode(templateCode);
         if (!isChannelEnabled(config.getConfigEnabled(), sceneConfig.getSceneEnabled(),
@@ -476,6 +493,16 @@ public class DistMessageNotifyService {
             result.setSmsSuccess(false);
             result.setSmsMessage("缺少短信接收手机号");
             return;
+        }
+        if (claimedLog != null && distMessageNotifyLogMapper.markSmsAttemptStarted(
+            claimedLog.getId(), templateCode) != 1) {
+            /*
+             * sms_attempted=1 且 sms_success=NULL 表示供应商可能已经受理，但本地进程未能保存最终结果。
+             * 这种不确定状态不能自动重发，否则会给客户发送重复短信；抛出异常让 Outbox 保留并最终进入
+             * 死信后台，由运营核对供应商记录后决定是否人工重试。已明确失败的记录 sms_success=0，
+             * Mapper 允许重新取得发送权，仍会正常走自动重试。
+             */
+            throw new ServiceException("短信上次发送结果待人工核对，已阻止重复发送");
         }
         try {
             AliyunSmsSendResult sendResult;

@@ -23,6 +23,8 @@ public class DistServiceTechnicianDetailVO {
     private String auditRemark;
     private String serviceStatus;
     private BigDecimal rating;
+    private Integer reviewCount;
+    private DistServiceTechnicianRatingLogVO latestRatingAdjustment;
     private Integer serviceCount;
     private Integer rescueCount;
     private Integer maintenanceCount;

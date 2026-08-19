@@ -19,6 +19,12 @@ public class FinanceCaseVO {
     private String institutionName;
     private String productName;
     private Long applicationAmountCents;
+    /** 订单申请贷款年限原值，用于后台在审批方案为空时提供录入默认值。 */
+    private Integer orderLoanYears;
+    /** 订单申请月供原值，用于后台录入建议；不代表银行最终审批月供。 */
+    private Long orderMonthlyPaymentCents;
+    /** 订单记录的下一还款日原值；为空时必须以银行还款计划为准。 */
+    private LocalDate orderNextPaymentDate;
     private String insurerName;
     private String insuranceProductName;
     private Long approvedAmountCents;

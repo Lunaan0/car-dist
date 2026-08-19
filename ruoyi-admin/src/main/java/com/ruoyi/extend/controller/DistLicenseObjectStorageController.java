@@ -36,7 +36,7 @@ public class DistLicenseObjectStorageController {
 
     @PreAuthorize("@ss.hasPermi('dist:car-order-license:edit')")
     @PostMapping(consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
-    @Operation(summary = "上传牌证私有资料", description = "按资料、受理凭证或归档类型上传私有文件，并返回可持久化的 OSS 对象键")
+    @Operation(summary = "上传牌证私有资料", description = "按上牌资料、临牌凭证、受理凭证或归档类型上传私有文件，并返回可持久化的 OSS 对象键")
     public Result<ObjectStorageUploadVo> upload(@RequestParam("file") MultipartFile file,
                                                 @RequestParam("licenseId") Long licenseId,
                                                 @RequestParam("category") String category) {
@@ -86,8 +86,9 @@ public class DistLicenseObjectStorageController {
     private String resolveFolder(Long licenseId, String category) {
         if (licenseId == null || licenseId <= 0) throw new ServiceException("牌证工单ID不合法");
         if ("material".equals(category)) return "license/" + licenseId + "/material";
+        if ("temp-plate".equals(category)) return "license/" + licenseId + "/temp-plate";
         if ("voucher".equals(category)) return "license/" + licenseId + "/voucher";
         if ("archive".equals(category)) return "license/" + licenseId + "/archive";
-        throw new ServiceException("牌证资料分类只能为material、voucher或archive");
+        throw new ServiceException("牌证资料分类只能为material、temp-plate、voucher或archive");
     }
 }

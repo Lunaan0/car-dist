@@ -38,6 +38,7 @@ import com.ruoyi.backend.enums.PaymentType;
 import com.ruoyi.backend.enums.PaymentBizType;
 import com.ruoyi.backend.enums.SettlementStatus;
 import com.ruoyi.backend.mapper.CarOrderInfoMapper;
+import com.ruoyi.backend.mapper.CarOrderLicenseMapper;
 import com.ruoyi.backend.mapper.CarOrderGiftMapper;
 import com.ruoyi.backend.mapper.CarInsuranceProductMapper;
 import com.ruoyi.backend.mapper.CarVehicleMapper;
@@ -102,6 +103,7 @@ public class OrderServiceImpl implements IOrderService
     private final DistOrderMapper distOrderMapper;
     private final SysDeptMapper sysDeptMapper;
     private final CarOrderInfoMapper carOrderInfoMapper;
+    private final CarOrderLicenseMapper carOrderLicenseMapper;
     private final CarOrderGiftMapper carOrderGiftMapper;
     private final CarVehicleMapper carVehicleMapper;
     private final CarVariantMapper carVariantMapper;
@@ -1054,6 +1056,14 @@ public class OrderServiceImpl implements IOrderService
         }
         assertOrderAccessible(order);
         assertCurrentHandler(order);
+        // 正式交车前必须先取得临牌；历史订单没有牌证工单时保持兼容，已创建工单则严格校验。
+        com.ruoyi.backend.entity.domain.CarOrderLicense license = carOrderLicenseMapper.selectOne(
+            new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<com.ruoyi.backend.entity.domain.CarOrderLicense>()
+                .eq(com.ruoyi.backend.entity.domain.CarOrderLicense::getOrderId, id).last("limit 1"));
+        if (license != null && !"APPROVED".equals(license.getTempPlateReviewStatus())
+            && (license.getForcedDeliveryReason() == null || license.getForcedDeliveryReason().trim().isEmpty())) {
+            throw new ServiceException("正式交车前必须完成临牌办理；如需强制放行请先登记审计原因");
+        }
         if (order.getDeliveredTime() != null) {
             throw new ServiceException("订单已确认交付，不能重复操作");
         }

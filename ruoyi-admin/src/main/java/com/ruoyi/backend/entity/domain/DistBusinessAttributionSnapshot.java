@@ -24,5 +24,7 @@ public class DistBusinessAttributionSnapshot extends BaseEntity {
     private Long buyerUserId;
     private Long storeId;
     private String ruleVersion;
+    /** 新车固定分佣金额快照；非新车业务为 null。 */
+    private String fixedCommissionRuleJson;
     private String attributionJson;
 }

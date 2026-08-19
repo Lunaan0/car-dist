@@ -34,6 +34,9 @@ public class AppVehicleReminderVO {
     @Schema(description = "下期还款记录状态：unpaid 未还，overdue 逾期")
     private String nextRepaymentStatus;
 
+    @Schema(description = "月供收款方：bank 银行，company 公司")
+    private String repaymentRecipientType;
+
     @Schema(description = "贷款机构，来源于订单关联金融档案")
     private String repaymentInstitutionName;
 

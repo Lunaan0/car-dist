@@ -13,6 +13,7 @@ import com.ruoyi.backend.service.IDistFinanceCenterService;
 import com.ruoyi.backend.service.InsuranceRenewalNotificationService;
 import com.ruoyi.backend.service.OrderDepartmentTaskService;
 import com.ruoyi.backend.service.ReferralRewardOrchestrationService;
+import com.ruoyi.backend.service.RepaymentReminderService;
 import com.ruoyi.backend.service.StoreReferralService;
 import com.ruoyi.backend.service.ReferralIncomeProjectionService;
 import com.ruoyi.backend.service.SalesmanBusinessNotificationService;
@@ -88,6 +89,7 @@ public class DistIncomeOutboxTask {
     private final ObjectMapper objectMapper;
     private final VehicleMaintenancePlanService vehicleMaintenancePlanService;
     private final MaintenanceAppointmentChangeService maintenanceAppointmentChangeService;
+    private final RepaymentReminderService repaymentReminderService;
 
     @Scheduled(fixedDelayString = "${dist.finance.outbox.fixed-delay-ms:3000}")
     public void consumeIncomeEvents() {
@@ -128,6 +130,9 @@ public class DistIncomeOutboxTask {
                     vehicleMaintenancePlanService.dispatchNotificationFromOutbox(event);
                 } else if (MaintenanceAppointmentChangeService.EVENT_NOTIFICATION.equals(event.getEventType())) {
                     maintenanceAppointmentChangeService.dispatchNotificationFromOutbox(event);
+                } else if (RepaymentReminderService.EVENT_NOTIFICATION.equals(event.getEventType())
+                    || RepaymentReminderService.EVENT_DUE_NOTIFICATION.equals(event.getEventType())) {
+                    repaymentReminderService.dispatchNotificationFromOutbox(event);
                 } else if (REGISTERED_BUSINESS_EVENT_TYPES.contains(event.getEventType())) {
                     orderDepartmentTaskService.onBusinessEvent(event);
                     dispatchOrderFinanceStatus(event);

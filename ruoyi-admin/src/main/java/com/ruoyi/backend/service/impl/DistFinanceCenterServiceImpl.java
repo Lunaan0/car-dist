@@ -496,6 +496,11 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
         List<DistFinanceLedger> ledgers = loadLedgers(dto.getLedgerIds(), STATUS_AVAILABLE);
         DistFinanceLedger first = ledgers.get(0);
         ensureSameBeneficiaryAndType(ledgers, first);
+        // 创建草稿前即验证来源，避免取消订单的可用台账被再次编入一个后续无法付款的结算单。
+        // 付款前仍会再次验证，以覆盖创建草稿到登记付款之间发生的退款、取消或冲正。
+        if (ledgers.stream().anyMatch(ledger -> !isSourceEligible(ledger))) {
+            throw new ServiceException("结算台账存在已失效来源，不能创建结算单");
+        }
         List<DistFinanceLedger> outstandingDebts = ledgerMapper.selectList(
             new LambdaQueryWrapper<DistFinanceLedger>()
                 .eq(DistFinanceLedger::getBeneficiaryUserId, first.getBeneficiaryUserId())

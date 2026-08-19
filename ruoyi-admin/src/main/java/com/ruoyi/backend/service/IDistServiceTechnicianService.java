@@ -6,10 +6,15 @@ import com.ruoyi.backend.entity.domain.DistServiceTechnician;
 import com.ruoyi.backend.entity.dto.ServiceTechnicianApplyDTO;
 import com.ruoyi.backend.entity.dto.ServiceTechnicianAuditDTO;
 import com.ruoyi.backend.entity.dto.TechnicianLocationUpdateDTO;
+import com.ruoyi.backend.entity.dto.ServiceTechnicianOrderPageDTO;
+import com.ruoyi.backend.entity.dto.ServiceTechnicianRatingUpdateDTO;
 import com.ruoyi.backend.entity.vo.ServiceTechnicianSkillOptionVO;
 import com.ruoyi.backend.entity.vo.ServiceTechnicianPerformanceVO;
 import com.ruoyi.backend.entity.vo.DistServiceTechnicianManageVO;
 import com.ruoyi.backend.entity.vo.DistServiceTechnicianDetailVO;
+import com.ruoyi.backend.entity.vo.DistServiceTechnicianRatingLogVO;
+import com.ruoyi.backend.entity.vo.ServiceTechnicianOrderVO;
+import com.ruoyi.backend.entity.vo.ServiceTechnicianRatingVO;
 
 import java.util.Collection;
 import java.util.List;
@@ -17,6 +22,9 @@ import java.util.List;
 public interface IDistServiceTechnicianService extends IService<DistServiceTechnician> {
     IPage<DistServiceTechnicianManageVO> listManagePage(Integer pageNum, Integer pageSize, String auditStatus, String keyword);
     DistServiceTechnicianDetailVO getManageDetail(Long id);
+    IPage<ServiceTechnicianOrderVO> listManageOrders(Long technicianId, ServiceTechnicianOrderPageDTO query);
+    IPage<DistServiceTechnicianRatingLogVO> listRatingLogs(Long technicianId, Integer pageNum, Integer pageSize);
+    ServiceTechnicianRatingVO adjustRating(Long technicianId, ServiceTechnicianRatingUpdateDTO dto);
     DistServiceTechnician apply(Long userId, ServiceTechnicianApplyDTO dto);
     DistServiceTechnician getMyProfile(Long userId);
     void audit(ServiceTechnicianAuditDTO dto);

@@ -1,0 +1,146 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.ruoyi.backend.mapper.CarOrderGiftMapper">
+
+    <select id="selectByIdForUpdate" resultType="com.ruoyi.backend.entity.domain.CarOrderGift">
+        SELECT *
+        FROM car_order_gift
+        WHERE id = #{id}
+        FOR UPDATE
+    </select>
+
+    <select id="selectByOrderAndGiftForUpdate" resultType="com.ruoyi.backend.entity.domain.CarOrderGift">
+        SELECT *
+        FROM car_order_gift
+        WHERE order_id = #{orderId}
+          AND gift_id = #{giftId}
+        FOR UPDATE
+    </select>
+
+    <sql id="orderDepartmentScope">
+        <choose>
+            <when test="departmentScope != null and departmentScope.type.name() == 'NONE'">
+                AND 1 = 0
+            </when>
+            <when test="departmentScope != null and departmentScope.type.name() == 'SELF'">
+                AND (orders.handler_sys_user_id = #{departmentScope.userId}
+                    <if test="departmentScope.includeUnassigned">OR orders.handler_sys_user_id IS NULL</if>)
+            </when>
+            <when test="departmentScope != null and departmentScope.type.name() == 'DEPARTMENT'">
+                <choose>
+                    <when test="departmentScope.includeDescendants">
+                        AND orders.handler_dept_id IN (
+                            SELECT dept_id FROM sys_dept
+                            WHERE dept_id = #{departmentScope.deptId}
+                               OR FIND_IN_SET(#{departmentScope.deptId}, ancestors)
+                        )
+                    </when>
+                    <otherwise>
+                        AND orders.handler_dept_id = #{departmentScope.deptId}
+                    </otherwise>
+                </choose>
+            </when>
+        </choose>
+    </sql>
+
+    <select id="selectManagePage" resultType="com.ruoyi.backend.entity.vo.CarOrderGiftManageVO">
+        SELECT gift_record.id,
+               gift_record.order_id,
+               orders.order_no,
+               orders.order_status,
+               COALESCE(customer.real_name, customer.username, creator.real_name, creator.username) AS customer_name,
+               COALESCE(customer.phone, creator.phone) AS customer_phone,
+               orders.store_id,
+               store.store_name,
+               gift_record.gift_id,
+               gift_record.gift_name_snapshot AS gift_name,
+               gift_record.gift_image_snapshot AS gift_image,
+               gift_record.specification_snapshot AS specification,
+               gift_record.unit_snapshot AS unit,
+               gift_record.reference_price_cents_snapshot AS reference_price_cents,
+               gift_record.quantity,
+               gift_record.issue_status,
+               gift_record.issued_time,
+               gift_record.issued_by_sys_user_id,
+               gift_record.issued_by_name,
+               gift_record.remark,
+               gift_record.create_by,
+               gift_record.create_time,
+               gift_record.update_by,
+               gift_record.update_time
+        FROM car_order_gift gift_record
+        INNER JOIN car_order orders ON orders.id = gift_record.order_id
+        LEFT JOIN dist_user customer ON customer.id = orders.customer_user_id
+        LEFT JOIN dist_user creator ON creator.id = orders.user_id AND orders.customer_user_id IS NULL
+        LEFT JOIN dist_store store ON store.id = orders.store_id
+        <where>
+            <include refid="orderDepartmentScope" />
+            <if test="dto.orderId != null">AND gift_record.order_id = #{dto.orderId}</if>
+            <if test="dto.orderNo != null and dto.orderNo != ''">
+                AND orders.order_no LIKE CONCAT('%', #{dto.orderNo}, '%')
+            </if>
+            <if test="dto.customerKeyword != null and dto.customerKeyword != ''">
+                AND (customer.real_name LIKE CONCAT('%', #{dto.customerKeyword}, '%')
+                    OR customer.username LIKE CONCAT('%', #{dto.customerKeyword}, '%')
+                    OR customer.phone LIKE CONCAT('%', #{dto.customerKeyword}, '%')
+                    OR creator.real_name LIKE CONCAT('%', #{dto.customerKeyword}, '%')
+                    OR creator.username LIKE CONCAT('%', #{dto.customerKeyword}, '%')
+                    OR creator.phone LIKE CONCAT('%', #{dto.customerKeyword}, '%'))
+            </if>
+            <if test="dto.giftName != null and dto.giftName != ''">
+                AND gift_record.gift_name_snapshot LIKE CONCAT('%', #{dto.giftName}, '%')
+            </if>
+            <if test="dto.issueStatus != null and dto.issueStatus != ''">
+                AND gift_record.issue_status = #{dto.issueStatus}
+            </if>
+        </where>
+        ORDER BY gift_record.create_time DESC, gift_record.id DESC
+    </select>
+
+    <select id="selectPublicByOrderId" resultType="com.ruoyi.backend.entity.vo.CarOrderGiftPublicVO">
+        SELECT id,
+               gift_name_snapshot AS gift_name,
+               gift_image_snapshot AS gift_image,
+               specification_snapshot AS specification,
+               quantity,
+               unit_snapshot AS unit,
+               issue_status,
+               issued_time
+        FROM car_order_gift
+        WHERE order_id = #{orderId}
+        ORDER BY CASE issue_status WHEN 'pending' THEN 0 ELSE 1 END,
+                 create_time ASC,
+                 id ASC
+    </select>
+
+    <select id="selectOrderOptions" resultType="com.ruoyi.backend.entity.vo.CarOrderGiftOrderOptionVO">
+        SELECT orders.id,
+               orders.order_no,
+               COALESCE(customer.real_name, customer.username, creator.real_name, creator.username) AS customer_name,
+               COALESCE(customer.phone, creator.phone) AS customer_phone,
+               orders.order_status,
+               orders.store_id,
+               store.store_name
+        FROM car_order orders
+        LEFT JOIN dist_user customer ON customer.id = orders.customer_user_id
+        LEFT JOIN dist_user creator ON creator.id = orders.user_id AND orders.customer_user_id IS NULL
+        LEFT JOIN dist_store store ON store.id = orders.store_id
+        <where>
+            <include refid="orderDepartmentScope" />
+            AND orders.order_status &lt;&gt; 'canceled'
+            AND orders.order_type = 'new_car'
+            <if test="keyword != null and keyword != ''">
+                AND (orders.order_no LIKE CONCAT('%', #{keyword}, '%')
+                    OR customer.real_name LIKE CONCAT('%', #{keyword}, '%')
+                    OR customer.username LIKE CONCAT('%', #{keyword}, '%')
+                    OR customer.phone LIKE CONCAT('%', #{keyword}, '%')
+                    OR creator.real_name LIKE CONCAT('%', #{keyword}, '%')
+                    OR creator.username LIKE CONCAT('%', #{keyword}, '%')
+                    OR creator.phone LIKE CONCAT('%', #{keyword}, '%'))
+            </if>
+        </where>
+        ORDER BY orders.create_time DESC, orders.id DESC
+        LIMIT #{limit}
+    </select>
+
+</mapper>

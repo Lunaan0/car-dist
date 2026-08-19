@@ -240,7 +240,7 @@ public class DistContractSignRecordServiceImpl extends ServiceImpl<DistContractS
         int completedOrders = distReferralRecordService.countMarketingManagerQualifiedOrders(distUserId);
         int target = role == null || role.getMgrTargetCount() == null ? 3 : role.getMgrTargetCount();
         if (completedOrders < target) {
-            throw new ServiceException("推荐三位不同车主形成有效购车订单后才能申请营销主管");
+            throw new ServiceException("完成" + target + "张有效购车推荐订单后才能申请营销主管");
         }
         DistCompany selectedCompany = marketingManagerOnboardingService.requireApprovedForContract(user);
         DistStore store = distStoreService.getById(user.getStoreId());

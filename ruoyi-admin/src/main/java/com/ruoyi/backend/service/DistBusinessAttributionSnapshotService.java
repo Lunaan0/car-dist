@@ -6,10 +6,12 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.ruoyi.backend.entity.domain.DistBusinessAttributionSnapshot;
+import com.ruoyi.backend.entity.domain.DistAgentActivation;
 import com.ruoyi.backend.entity.domain.DistStore;
 import com.ruoyi.backend.entity.domain.DistUser;
 import com.ruoyi.backend.entity.domain.DistUserRole;
 import com.ruoyi.backend.entity.dto.CommissionBusinessRuleDTO;
+import com.ruoyi.backend.entity.dto.FixedNewCarCommissionRuleDTO;
 import com.ruoyi.backend.enums.DistUserRoleType;
 import com.ruoyi.backend.enums.UserRoleDistributorStatus;
 import com.ruoyi.backend.mapper.DistBusinessAttributionSnapshotMapper;
@@ -56,6 +58,9 @@ public class DistBusinessAttributionSnapshotService
     private final DistUserRoleService distUserRoleService;
     private final StoreEmploymentService storeEmploymentService;
     private final IDeliveryRuleConfigService deliveryRuleConfigService;
+    private final FixedNewCarCommissionRuleService fixedNewCarCommissionRuleService;
+    private final StoreOrganizationService storeOrganizationService;
+    private final AgentActivationService agentActivationService;
     private final OwnerSalesmanAttributionService ownerSalesmanAttributionService;
     private final ObjectMapper objectMapper;
 
@@ -138,12 +143,19 @@ public class DistBusinessAttributionSnapshotService
             ? resolveUplineByRole(buyerUserId) : Map.of();
 
         List<AttributionNode> nodes = new ArrayList<>();
-        nodes.add(node(LEVEL_PROVINCE, firstNonNull(
-            store == null ? null : store.getProvinceAgentId(), userId(uplineByRole.get("province_agent"))), null));
-        nodes.add(node(LEVEL_CITY, firstNonNull(
-            store == null ? null : store.getCityAgentId(), userId(uplineByRole.get("city_agent"))), null));
-        nodes.add(node(LEVEL_DISTRICT, firstNonNull(
-            store == null ? null : store.getDistrictAgentId(), userId(uplineByRole.get("district_agent"))), null));
+        // 区域分红必须在订单创建时已具备有效代理经营协议；后续补签不追溯历史订单。
+        AttributionNode provinceNode = node(LEVEL_PROVINCE, firstNonNull(
+            store == null ? null : store.getProvinceAgentId(), userId(uplineByRole.get("province_agent"))), null);
+        markRegionalAgentEligibility(provinceNode, DistUserRoleType.PROVINCE_AGENT);
+        nodes.add(provinceNode);
+        AttributionNode cityNode = node(LEVEL_CITY, firstNonNull(
+            store == null ? null : store.getCityAgentId(), userId(uplineByRole.get("city_agent"))), null);
+        markRegionalAgentEligibility(cityNode, DistUserRoleType.CITY_AGENT);
+        nodes.add(cityNode);
+        AttributionNode districtNode = node(LEVEL_DISTRICT, firstNonNull(
+            store == null ? null : store.getDistrictAgentId(), userId(uplineByRole.get("district_agent"))), null);
+        markRegionalAgentEligibility(districtNode, DistUserRoleType.DISTRICT_AGENT);
+        nodes.add(districtNode);
 
         AttributionNode storeNode = node(LEVEL_STORE,
             store == null ? userId(uplineByRole.get("store")) : store.getUserId(), resolvedStoreId);
@@ -170,8 +182,9 @@ public class DistBusinessAttributionSnapshotService
         }
         nodes.add(distributorNode);
 
-        // 管理奖的平级截流点与六级归属在同一时刻冻结。后续晋升、转店或换绑不追溯历史订单。
-        Long managerUserId = resolveManagerScope(buyerUserId, resolvedStoreId);
+        // 主管奖按门店当前主主管冻结，不依赖业务员与主管之间的推广链。签约只是任职资格，
+        // 只有后台任命为主主管后才覆盖本店所有业务员订单。
+        Long managerUserId = storeOrganizationService.findCurrentPrimaryManagerId(resolvedStoreId);
         nodes.add(node(LEVEL_MANAGER_SCOPE, managerUserId, resolvedStoreId));
 
         DistBusinessAttributionSnapshot snapshot = new DistBusinessAttributionSnapshot();
@@ -182,6 +195,10 @@ public class DistBusinessAttributionSnapshotService
         snapshot.setBuyerUserId(buyerUserId);
         snapshot.setStoreId(resolvedStoreId);
         snapshot.setRuleVersion(resolveRuleVersion(businessType));
+        if ("new_car".equals(businessType)) {
+            FixedNewCarCommissionRuleDTO fixedRule = fixedNewCarCommissionRuleService.currentRuleForSnapshot();
+            snapshot.setFixedCommissionRuleJson(writeFixedCommissionRule(fixedRule));
+        }
         snapshot.setAttributionJson(writeNodes(nodes));
         snapshot.setCreateBy("business-create");
         try {
@@ -298,6 +315,36 @@ public class DistBusinessAttributionSnapshotService
         }
     }
 
+    /**
+     * 读取订单创建时冻结的新车固定分佣金额。
+     *
+     * <p>老订单在此字段上线前已经创建，返回 null 交由财务同步服务做一次性补齐；新订单不得
+     * 回退到当前配置，否则配置变更会改写已创建订单的实际收益。</p>
+     */
+    public FixedNewCarCommissionRuleDTO readFixedCommissionRule(DistBusinessAttributionSnapshot snapshot) {
+        if (snapshot == null || StringUtils.isEmpty(snapshot.getFixedCommissionRuleJson())) {
+            return null;
+        }
+        try {
+            return objectMapper.readValue(snapshot.getFixedCommissionRuleJson(), FixedNewCarCommissionRuleDTO.class);
+        } catch (JsonProcessingException exception) {
+            throw new ServiceException("新车固定分佣快照格式损坏");
+        }
+    }
+
+    /** 为存量未完成订单补齐一次性固定规则快照，不覆盖已经冻结过的历史金额。 */
+    @Transactional(rollbackFor = Exception.class)
+    public FixedNewCarCommissionRuleDTO ensureFixedCommissionRule(DistBusinessAttributionSnapshot snapshot) {
+        FixedNewCarCommissionRuleDTO existing = readFixedCommissionRule(snapshot);
+        if (existing != null) {
+            return existing;
+        }
+        FixedNewCarCommissionRuleDTO current = fixedNewCarCommissionRuleService.currentRuleForSnapshot();
+        snapshot.setFixedCommissionRuleJson(writeFixedCommissionRule(current));
+        updateById(snapshot);
+        return current;
+    }
+
     private Map<String, DistUser> resolveUplineByRole(Long buyerUserId) {
         Map<String, DistUser> result = new LinkedHashMap<>();
         for (DistUser user : distUserService.traceUpline(buyerUserId)) {
@@ -307,28 +354,6 @@ public class DistBusinessAttributionSnapshotService
             }
         }
         return result;
-    }
-
-    private Long resolveManagerScope(Long buyerUserId, Long orderStoreId) {
-        // 推广归因只能沿 referrer_id 回溯，不能混用组织树 parent_id；从直属推广人开始寻找最近有效主管。
-        List<DistUser> promotionChain = distUserService.tracePromotionUpline(buyerUserId);
-        for (int index = 1; index < promotionChain.size(); index++) {
-            DistUser user = promotionChain.get(index);
-            if (user == null || user.getId() == null) {
-                continue;
-            }
-            DistUserRole role = distUserRoleService.getById(user.getId());
-            boolean effectiveManager = role != null
-                && Boolean.TRUE.equals(role.getIsMarketingMgr())
-                && "effective".equals(role.getMgrStatus())
-                && Boolean.TRUE.equals(role.getContractSigned());
-            if (effectiveManager
-                && java.util.Objects.equals(orderStoreId, user.getStoreId())
-                && storeEmploymentService.isEffectiveManager(user.getId(), orderStoreId)) {
-                return user.getId();
-            }
-        }
-        return null;
     }
 
     private AttributionNode node(String levelKey, Long userId, Long storeId) {
@@ -347,11 +372,23 @@ public class DistBusinessAttributionSnapshotService
             node.setEligible(false);
             node.setIneligibleReason("beneficiary_inactive");
         }
-        // 注意：省/市/区代理、业务员层当前只校验账号是否停用，不校验代理合同/资质状态。
-        // 门店层在 capture 主流程中额外校验 store.contractStatus，分销商层校验 distributorStatus，
-        // 主管层校验 mgrStatus+contractSigned。代理合同字段明确后，可通过 refreshEligibility
-        // 扩展 checkContractEligible 方法补充代理层合同校验，保持六级口径一致。
         return node;
+    }
+
+    /** 区域层状态属于下单时事实，不纳入后续 refreshEligibility，避免补签后追溯分红。 */
+    private void markRegionalAgentEligibility(AttributionNode node, DistUserRoleType expectedRoleType) {
+        if (node == null || node.getBeneficiaryUserId() == null || !Boolean.TRUE.equals(node.getEligible())) {
+            return;
+        }
+        DistUser agent = distUserService.getById(node.getBeneficiaryUserId());
+        DistAgentActivation activation = agent == null ? null : agentActivationService.getByUserId(agent.getId());
+        boolean effective = agent != null && !Boolean.TRUE.equals(agent.getStatus())
+            && expectedRoleType == agent.getRoleType() && activation != null
+            && AgentActivationService.EFFECTIVE.equals(activation.getActivationStatus());
+        if (!effective) {
+            node.setEligible(false);
+            node.setIneligibleReason("region_agent_not_effective");
+        }
     }
 
     private String resolveRuleVersion(String businessType) {
@@ -371,6 +408,14 @@ public class DistBusinessAttributionSnapshotService
             return objectMapper.writeValueAsString(nodes);
         } catch (JsonProcessingException exception) {
             throw new ServiceException("收益归属快照序列化失败");
+        }
+    }
+
+    private String writeFixedCommissionRule(FixedNewCarCommissionRuleDTO rule) {
+        try {
+            return objectMapper.writeValueAsString(rule);
+        } catch (JsonProcessingException exception) {
+            throw new ServiceException("新车固定分佣快照序列化失败");
         }
     }
 

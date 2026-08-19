@@ -30,6 +30,6 @@ public interface DistMessageNotifyLogMapper extends BaseMapper<DistMessageNotify
      */
     @Update("UPDATE dist_message_notify_log SET sms_attempted = 1, sms_success = NULL, "
         + "sms_template_code = #{templateCode}, sms_message = '短信发送处理中', update_time = NOW() "
-        + "WHERE id = #{id} AND (sms_attempted IS NULL OR sms_attempted = 0)")
+        + "WHERE id = #{id} AND (sms_attempted IS NULL OR sms_attempted = 0 OR sms_success = 0)")
     int markSmsAttemptStarted(@Param("id") Long id, @Param("templateCode") String templateCode);
 }

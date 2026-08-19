@@ -426,6 +426,9 @@
                             <useIncrementalCompilation>false</useIncrementalCompilation>
                             <testIncludes>
                                 <testInclude>**/FinanceComplianceServiceTest.java</testInclude>
+                                <testInclude>**/FinanceComplianceMigrationSqlTest.java</testInclude>
+                                <testInclude>**/AgentMonthlyDividendWithdrawalServiceTest.java</testInclude>
+                                <testInclude>**/MarketingManagerOnboardingServiceTest.java</testInclude>
                                 <testInclude>**/Utf8ServletEncodingConfigurationTest.java</testInclude>
                             </testIncludes>
                         </configuration>
@@ -437,7 +440,38 @@
                         <configuration>
                             <includes>
                                 <include>**/FinanceComplianceServiceTest.java</include>
+                                <include>**/FinanceComplianceMigrationSqlTest.java</include>
+                                <include>**/AgentMonthlyDividendWithdrawalServiceTest.java</include>
+                                <include>**/MarketingManagerOnboardingServiceTest.java</include>
                                 <include>**/Utf8ServletEncodingConfigurationTest.java</include>
+                            </includes>
+                        </configuration>
+                    </plugin>
+                </plugins>
+            </build>
+        </profile>
+        <!-- 服务技师评分专项回归集，避免仓库中无关的历史测试构造器失配阻断评分规则验证。 -->
+        <profile>
+            <id>service-technician-rating-tests</id>
+            <build>
+                <plugins>
+                    <plugin>
+                        <groupId>org.apache.maven.plugins</groupId>
+                        <artifactId>maven-compiler-plugin</artifactId>
+                        <configuration>
+                            <useIncrementalCompilation>false</useIncrementalCompilation>
+                            <testIncludes>
+                                <testInclude>**/ServiceTechnicianRatingServiceTest.java</testInclude>
+                            </testIncludes>
+                        </configuration>
+                    </plugin>
+                    <plugin>
+                        <groupId>org.apache.maven.plugins</groupId>
+                        <artifactId>maven-surefire-plugin</artifactId>
+                        <version>3.5.3</version>
+                        <configuration>
+                            <includes>
+                                <include>**/ServiceTechnicianRatingServiceTest.java</include>
                             </includes>
                         </configuration>
                     </plugin>

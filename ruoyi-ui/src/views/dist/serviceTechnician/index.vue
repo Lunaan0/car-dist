@@ -17,11 +17,15 @@
       <el-table-column label="申请服务" min-width="160"><template slot-scope="{ row }"><el-tag v-for="type in types(row.serviceTypes)" :key="type" size="mini" class="type-tag">{{ typeText(type) }}</el-tag></template></el-table-column>
       <el-table-column label="服务区域" prop="serviceArea" min-width="180" show-overflow-tooltip />
       <el-table-column label="从业年限" width="110" align="center"><template slot-scope="{ row }">{{ row.workYears || 0 }} 年</template></el-table-column>
+      <el-table-column label="服务评分" width="135" align="center"><template slot-scope="{ row }"><span v-if="hasRating(row)" class="rating-value"><i class="el-icon-star-on" /> {{ formatRating(row.rating) }} <small>{{ row.reviewCount ? `(${row.reviewCount} 条)` : '(人工/历史基准)' }}</small></span><span v-else class="muted-text">暂无评分</span></template></el-table-column>
+      <el-table-column label="累计服务" width="100" align="center"><template slot-scope="{ row }">{{ row.serviceCount || 0 }} 单</template></el-table-column>
       <el-table-column label="审核状态" width="105" align="center"><template slot-scope="{ row }"><el-tag :type="auditTag(row.auditStatus)" size="mini">{{ auditText(row.auditStatus) }}</el-tag></template></el-table-column>
       <el-table-column label="接单状态" width="105" align="center"><template slot-scope="{ row }"><el-tag :type="statusTag(row.serviceStatus)" size="mini">{{ statusText(row.serviceStatus) }}</el-tag></template></el-table-column>
       <el-table-column label="申请时间" width="170" align="center"><template slot-scope="{ row }">{{ parseTime(row.createTime) }}</template></el-table-column>
-      <el-table-column label="操作" width="250" fixed="right" align="center"><template slot-scope="{ row }">
+      <el-table-column label="操作" width="350" fixed="right" align="center"><template slot-scope="{ row }">
         <el-button type="text" size="mini" @click="showDetail(row)">详情</el-button>
+        <el-button type="text" size="mini" @click="openOrders(row)">订单记录</el-button>
+        <el-button v-hasPermi="['dist:service-technician:rating-edit']" type="text" size="mini" @click="openRatingEdit(row)">调整评分</el-button>
         <el-button v-hasPermi="['dist:service-technician:edit']" type="text" size="mini" @click="openProfileEdit(row)">编辑资料</el-button>
         <el-button v-if="row.userId && hasPendingSkills(row)" v-hasPermi="['dist:service-technician:audit']" type="text" size="mini" @click="showSkillAudit(row)">审核技能</el-button>
       </template></el-table-column>
@@ -110,11 +114,19 @@
           </div>
           <div class="profile-stats">
             <div><strong>{{ detail.serviceCount || 0 }}</strong><span>累计服务</span></div>
-            <div><strong>{{ detail.rating || '0.0' }}</strong><span>服务评分</span></div>
+            <div><strong>{{ hasRating(detail) ? formatRating(detail.rating) : '暂无' }}</strong><span>服务评分 · {{ detail.reviewCount || 0 }} 条评价</span></div>
           </div>
         </section>
 
-        <section v-if="drawerMode === 'detail'" class="detail-section">
+        <div v-if="drawerMode === 'detail'" class="detail-tabs">
+          <el-tabs v-model="detailTab" @tab-click="handleDetailTabChange">
+            <el-tab-pane label="技师档案" name="profile" />
+            <el-tab-pane label="服务订单" name="orders" />
+            <el-tab-pane label="评分记录" name="ratings" />
+          </el-tabs>
+        </div>
+
+        <section v-if="drawerMode === 'detail' && detailTab === 'profile'" class="detail-section">
           <div class="section-heading"><span>基础档案</span><small>审核通过后新增技能不会修改技能说明</small></div>
           <div class="detail-grid">
             <div class="detail-field"><span>服务域</span><strong>{{ types(detail.serviceTypes).map(typeText).join('、') || '-' }}</strong></div>
@@ -125,7 +137,7 @@
           </div>
         </section>
 
-        <section class="detail-section skill-section" :class="{ 'skill-section--audit': drawerMode === 'audit' }">
+        <section v-if="drawerMode === 'audit' || detailTab === 'profile'" class="detail-section skill-section" :class="{ 'skill-section--audit': drawerMode === 'audit' }">
           <div class="section-heading"><span>{{ drawerMode === 'audit' ? '待审核技能' : '技能申请' }}</span><small>{{ displaySkills.length }} 项</small></div>
           <div v-if="displaySkills.length" class="skill-list">
             <article v-for="skill in displaySkills" :key="skill.id || skill.skillCode" class="skill-card" :class="{ 'skill-card--pending': drawerMode === 'audit' }">
@@ -151,7 +163,7 @@
           <el-empty v-else :image-size="56" :description="drawerMode === 'audit' ? '暂无待审核技能' : '暂未提交技能申请'" />
         </section>
 
-        <section v-if="drawerMode === 'detail' && certificates.length" class="detail-section legacy-material-section">
+        <section v-if="drawerMode === 'detail' && detailTab === 'profile' && certificates.length" class="detail-section legacy-material-section">
           <div class="section-heading"><span>历史档案材料</span><small>仅供核验</small></div>
           <div class="material-list">
             <div v-for="material in certificates" :key="material.objectKey" class="material-row">
@@ -162,13 +174,54 @@
             </div>
           </div>
         </section>
+
+        <section v-if="drawerMode === 'detail' && detailTab === 'orders'" class="detail-section history-section">
+          <div class="history-filter">
+            <el-select v-model="orderQuery.orderType" size="mini" clearable placeholder="订单类型" @change="searchOrders"><el-option label="上门维保" value="MAINTENANCE" /><el-option label="道路救援" value="RESCUE" /></el-select>
+            <el-input v-model="orderQuery.orderStatus" size="mini" clearable placeholder="状态编码" class="status-filter" @keyup.enter.native="searchOrders" />
+            <el-select v-model="orderQuery.reviewStatus" size="mini" placeholder="评价状态" @change="searchOrders"><el-option label="全部评价" value="ALL" /><el-option label="已评价" value="REVIEWED" /><el-option label="未评价" value="UNREVIEWED" /></el-select>
+            <el-select v-model="orderQuery.score" size="mini" clearable placeholder="评分"><el-option v-for="score in [1, 2, 3, 4, 5]" :key="score" :label="`${score} 分`" :value="score" /></el-select>
+            <el-button size="mini" type="primary" icon="el-icon-search" @click="searchOrders">查询</el-button>
+          </div>
+          <el-table v-loading="ordersLoading" :data="orders" border size="mini" class="history-table">
+            <el-table-column label="订单" min-width="145"><template slot-scope="{ row }"><div>{{ row.orderNo || '-' }}</div><small>{{ orderTypeText(row.orderType) }} · {{ parseTime(row.finishTime || row.createTime) }}</small></template></el-table-column>
+            <el-table-column prop="serviceSummary" label="服务项目" min-width="130" show-overflow-tooltip />
+            <el-table-column label="状态" width="90" align="center"><template slot-scope="{ row }"><el-tag size="mini" :type="orderStatusTag(row.orderType, row.orderStatus)">{{ orderStatusText(row.orderType, row.orderStatus) }}</el-tag></template></el-table-column>
+            <el-table-column label="评价" min-width="180"><template slot-scope="{ row }"><div v-if="isReviewed(row)" class="review-cell"><span class="rating-value"><i class="el-icon-star-on" /> {{ row.reviewScore }} 分</span><span v-if="row.reviewContent" class="review-content" :title="row.reviewContent">{{ row.reviewContent }}</span></div><span v-else class="muted-text">未评价</span></template></el-table-column>
+          </el-table>
+          <pagination v-show="ordersTotal > 0" :total="ordersTotal" :page.sync="orderQuery.pageNum" :limit.sync="orderQuery.pageSize" @pagination="getOrders" />
+          <el-empty v-if="!ordersLoading && !orders.length" :image-size="56" description="暂无符合条件的服务订单" />
+        </section>
+
+        <section v-if="drawerMode === 'detail' && detailTab === 'ratings'" class="detail-section history-section">
+          <div class="section-heading"><span>人工调整记录</span><el-button v-hasPermi="['dist:service-technician:rating-edit']" type="primary" plain size="mini" icon="el-icon-edit" @click="openRatingEdit(detail)">调整评分</el-button></div>
+          <el-table v-loading="ratingLogsLoading" :data="ratingLogs" border size="mini" class="history-table">
+            <el-table-column label="调整时间" prop="createTime" width="150" />
+            <el-table-column label="评分变化" width="120" align="center"><template slot-scope="{ row }">{{ formatRating(row.beforeRating) }} → {{ formatRating(row.afterRating) }}</template></el-table-column>
+            <el-table-column label="权重" width="90" align="center"><template slot-scope="{ row }">{{ row.beforeWeightCount || 0 }} → {{ row.afterWeightCount || 0 }}</template></el-table-column>
+            <el-table-column prop="reason" label="调整原因" min-width="180" show-overflow-tooltip />
+            <el-table-column prop="operatorName" label="操作人" width="100" />
+          </el-table>
+          <pagination v-show="ratingLogsTotal > 0" :total="ratingLogsTotal" :page.sync="ratingLogsQuery.pageNum" :limit.sync="ratingLogsQuery.pageSize" @pagination="getRatingLogs" />
+          <el-empty v-if="!ratingLogsLoading && !ratingLogs.length" :image-size="56" description="暂无人工评分调整记录" />
+        </section>
       </div>
     </el-drawer>
+
+    <el-dialog title="调整技师评分" :visible.sync="ratingEditOpen" width="500px" append-to-body @closed="resetRatingForm">
+      <el-form ref="ratingFormRef" :model="ratingForm" :rules="ratingRules" label-width="92px">
+        <el-form-item label="技师姓名"><span class="readonly-text">{{ ratingForm.technicianName || '-' }}</span></el-form-item>
+        <el-form-item label="当前评分"><span class="rating-value"><i class="el-icon-star-on" /> {{ hasRating(ratingForm) ? formatRating(ratingForm.rating) : '暂无评分' }}</span><span class="field-hint inline-hint">{{ ratingForm.reviewCount || 0 }} 条有效评价</span></el-form-item>
+        <el-form-item label="新评分" prop="rating"><el-input-number v-model="ratingForm.rating" :min="0" :max="5" :step="0.1" :precision="1" controls-position="right" /><span class="form-suffix">分（0 表示重置为暂无评分）</span></el-form-item>
+        <el-form-item label="调整原因" prop="reason"><el-input v-model="ratingForm.reason" type="textarea" :rows="4" maxlength="500" show-word-limit placeholder="请填写评分调整依据，便于后续审计" /></el-form-item>
+      </el-form>
+      <div slot="footer"><el-button type="primary" :loading="ratingEditLoading" @click="submitRatingEdit">确认调整</el-button><el-button @click="ratingEditOpen = false">取消</el-button></div>
+    </el-dialog>
   </div>
 </template>
 
 <script>
-import { auditServiceTechnician, getServiceTechnician, listServiceTechnician, updateServiceTechnicianProfile, updateServiceTechnicianSkillStatus } from '@/api/dist/serviceTechnician'
+import { auditServiceTechnician, getServiceTechnician, listServiceTechnician, updateServiceTechnicianProfile, updateServiceTechnicianSkillStatus, listServiceTechnicianOrders, listServiceTechnicianRatingLogs, updateServiceTechnicianRating } from '@/api/dist/serviceTechnician'
 import { requiredSelect, conditionalRequiredRule, lengthRule } from '@/utils/dist-form-rules'
 
 export default {
@@ -186,7 +239,19 @@ export default {
       skillStatusLoading: {},
       detailOpen: false,
       drawerMode: 'detail',
+      detailTab: 'profile',
       detail: null,
+      ordersLoading: false,
+      orders: [],
+      ordersTotal: 0,
+      orderQuery: { pageNum: 1, pageSize: 10, orderType: undefined, orderStatus: undefined, reviewStatus: 'ALL', score: undefined },
+      ratingLogsLoading: false,
+      ratingLogs: [],
+      ratingLogsTotal: 0,
+      ratingLogsQuery: { pageNum: 1, pageSize: 10 },
+      ratingEditOpen: false,
+      ratingEditLoading: false,
+      ratingForm: { technicianId: undefined, technicianName: '', rating: 0, reviewCount: 0, reason: '' },
       query: { pageNum: 1, pageSize: 10, keyword: undefined, auditStatus: undefined },
       auditForm: {},
       profileEditForm: { technicianId: undefined, serviceArea: '', workYears: undefined },
@@ -210,6 +275,16 @@ export default {
         workYears: [
           { required: true, message: '从业年限不能为空', trigger: 'change' },
           { type: 'number', min: 0, max: 80, message: '从业年限须为0到80之间的整数', trigger: 'change' }
+        ]
+      },
+      ratingRules: {
+        rating: [
+          { required: true, message: '评分不能为空', trigger: 'change' },
+          { type: 'number', min: 0, max: 5, message: '评分范围为 0.0 到 5.0', trigger: 'change' }
+        ],
+        reason: [
+          { required: true, message: '调整原因不能为空', trigger: 'blur' },
+          { max: 500, message: '调整原因不能超过500个字符', trigger: 'blur' }
         ]
       }
     }
@@ -240,13 +315,16 @@ export default {
     getList() { this.loading = true; listServiceTechnician(this.query).then(res => { const page = res.data || {}; this.records = page.records || []; this.total = page.total || 0 }).finally(() => { this.loading = false }) },
     search() { this.query.pageNum = 1; this.getList() },
     reset() { this.query = { pageNum: 1, pageSize: 10, keyword: undefined, auditStatus: undefined }; this.getList() },
-    showDetail(row) { this.openDrawer(row, 'detail') },
+    showDetail(row) { this.detailTab = 'profile'; this.openDrawer(row, 'detail') },
+    openOrders(row) { this.detailTab = 'orders'; this.openDrawer(row, 'detail') },
     showSkillAudit(row) { this.openDrawer(row, 'audit') },
     openDrawer(row, mode) {
       getServiceTechnician(row.id).then(res => {
         this.detail = res.data
         this.drawerMode = mode
         this.detailOpen = true
+        if (mode === 'detail' && this.detailTab === 'orders') this.getOrders()
+        if (mode === 'detail' && this.detailTab === 'ratings') this.getRatingLogs()
       })
     },
     refreshDrawer() {
@@ -255,6 +333,68 @@ export default {
     resetDrawer() {
       this.detail = null
       this.drawerMode = 'detail'
+      this.detailTab = 'profile'
+      this.orders = []
+      this.ordersTotal = 0
+      this.ratingLogs = []
+      this.ratingLogsTotal = 0
+    },
+    handleDetailTabChange() {
+      if (!this.detail) return
+      if (this.detailTab === 'orders') this.getOrders()
+      if (this.detailTab === 'ratings') this.getRatingLogs()
+    },
+    getOrders() {
+      if (!this.detail) return
+      this.ordersLoading = true
+      listServiceTechnicianOrders(this.detail.id, this.orderQuery).then(res => {
+        const page = res.data || {}
+        this.orders = page.records || []
+        this.ordersTotal = page.total || 0
+      }).finally(() => { this.ordersLoading = false })
+    },
+    searchOrders() {
+      this.orderQuery.pageNum = 1
+      this.getOrders()
+    },
+    getRatingLogs() {
+      if (!this.detail) return
+      this.ratingLogsLoading = true
+      listServiceTechnicianRatingLogs(this.detail.id, this.ratingLogsQuery).then(res => {
+        const page = res.data || {}
+        this.ratingLogs = page.records || []
+        this.ratingLogsTotal = page.total || 0
+      }).finally(() => { this.ratingLogsLoading = false })
+    },
+    openRatingEdit(row) {
+      const source = row || {}
+      this.ratingForm = {
+        technicianId: source.id,
+        technicianName: source.name || '',
+        rating: source.rating == null ? 0 : Number(source.rating),
+        reviewCount: source.reviewCount || 0,
+        reason: ''
+      }
+      this.ratingEditOpen = true
+      this.$nextTick(() => { if (this.$refs.ratingFormRef) this.$refs.ratingFormRef.clearValidate() })
+    },
+    resetRatingForm() {
+      if (this.$refs.ratingFormRef) this.$refs.ratingFormRef.resetFields()
+      this.ratingForm = { technicianId: undefined, technicianName: '', rating: 0, reviewCount: 0, reason: '' }
+    },
+    submitRatingEdit() {
+      this.$refs.ratingFormRef.validate(valid => {
+        if (!valid) return
+        this.$modal.confirm('确认调整该技师评分吗？后续用户新评价仍会继续参与自动计算。').then(() => {
+          this.ratingEditLoading = true
+          return updateServiceTechnicianRating(this.ratingForm.technicianId, { rating: this.ratingForm.rating, reason: this.ratingForm.reason.trim() })
+        }).then(() => {
+          this.$modal.msgSuccess('技师评分已调整')
+          this.ratingEditOpen = false
+          this.getList()
+          if (this.detail && this.detail.id === this.ratingForm.technicianId) this.refreshDrawer()
+        }).catch(() => {}).finally(() => { this.ratingEditLoading = false })
+      })
     },
     openProfileEdit(row) {
       this.profileEditOpen = true
@@ -408,6 +548,18 @@ export default {
       })
     },
     types(value) { return value ? value.split(',') : [] },
+    hasRating(row) { return row && Number(row.rating) > 0 },
+    formatRating(value) { return value == null || Number(value) <= 0 ? '0.0' : Number(value).toFixed(1) },
+    isReviewed(row) { return row && String(row.reviewed) === '1' && row.reviewScore != null },
+    orderTypeText(value) { return value === 'MAINTENANCE' ? '上门维保' : value === 'RESCUE' ? '道路救援' : value || '-' },
+    orderStatusText(type, value) {
+      const maps = {
+        MAINTENANCE: { 0: '待接单', 1: '已接单', 2: '服务中', 3: '已完成', 4: '已取消' },
+        RESCUE: { 0: '待确认', 1: '赶来中', 2: '救援中', 3: '已完成', 4: '已取消' }
+      }
+      return (maps[type] || {})[String(value)] || value || '-'
+    },
+    orderStatusTag(type, value) { return String(value) === '3' ? 'success' : String(value) === '4' ? 'info' : 'warning' },
     typeText(value) { return value === 'MAINTENANCE' ? '上门维保' : value === 'RESCUE' ? '道路救援' : value },
     auditText(value) { return { PENDING: '待审核', APPROVED: '已通过', REJECTED: '已驳回' }[value] || value },
     statusText(value) { return { AVAILABLE: '可接单', RESTING: '暂停接单', DISABLED: '已停用' }[value] || value },
@@ -426,6 +578,18 @@ export default {
 .query-form { padding: 14px 16px 2px; margin-bottom: 16px; background: #f8fafc; border: 1px solid #ebeef5; }
 .type-tag + .type-tag { margin-left: 6px; }
 small { color: #909399; }
+.rating-value { color: #e6a23c; font-weight: 600; white-space: nowrap; }
+.rating-value small { color: #909399; font-weight: 400; }
+.muted-text { color: #a0a6ad; }
+.detail-tabs { margin: 0 -24px; padding: 0 24px; border-bottom: 1px solid #ebeef5; }
+.detail-tabs >>> .el-tabs__header { margin: 0; }
+.history-filter { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
+.history-filter .el-select, .history-filter .el-input { width: 120px; }
+.history-filter .status-filter { width: 100px; }
+.history-table { margin-bottom: 12px; }
+.review-cell { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.review-content { overflow: hidden; color: #606266; font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
+.inline-hint { margin-left: 10px; }
 .detail { padding: 0 24px 28px; color: #303133; }
 pre { margin: 0; white-space: pre-wrap; word-break: break-all; font-family: inherit; }
 
@@ -488,5 +652,7 @@ pre { margin: 0; white-space: pre-wrap; word-break: break-all; font-family: inhe
   .detail-grid { grid-template-columns: 1fr; }
   .detail-field--wide { grid-column: auto; }
   .detail-field { grid-template-columns: 82px minmax(0, 1fr); }
+  .detail-tabs { margin: 0 -16px; padding: 0 16px; }
+  .history-filter .el-select, .history-filter .el-input { width: calc(50% - 4px); }
 }
 </style>

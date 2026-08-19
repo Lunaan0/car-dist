@@ -1,0 +1,217 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.ruoyi.backend.mapper.RepaymentReminderMapper">
+    <sql id="baseSelect">
+        SELECT repayment.id AS repayment_record_id,
+               finance.id AS finance_case_id,
+               orders.id AS order_id,
+               orders.order_no,
+               COALESCE(orders.customer_user_id, orders.user_id) AS customer_user_id,
+               COALESCE(NULLIF(customer.real_name, ''), customer.username) AS customer_name,
+               model.name AS model_name,
+               variant.name AS variant_name,
+               model.status AS car_status_code,
+               finance.repayment_recipient_type,
+               finance.status AS finance_case_status,
+               repayment.period_no,
+               repayment.due_date,
+               repayment.due_amount_cents,
+               repayment.actual_paid_cents,
+               repayment.status,
+               repayment.overdue_reason,
+               repayment.overdue_marked_by,
+               repayment.overdue_marked_time,
+               repayment.reminder_count,
+               repayment.last_reminder_time,
+               repayment.version,
+               latest_log.dispatch_status AS last_dispatch_status,
+               latest_log.sms_attempted AS last_sms_attempted,
+               latest_log.sms_success AS last_sms_success,
+               DATEDIFF(repayment.due_date, CURRENT_DATE) AS days_until_due,
+               CASE latest_action.action_type
+                   WHEN 'remind_before_due' THEN 'repayment_due_reminder'
+                   WHEN 'mark_overdue' THEN 'repayment_overdue'
+                   WHEN 'remind_again' THEN 'repayment_overdue'
+                   ELSE NULL
+               END AS last_reminder_scene_code,
+               CASE
+                   WHEN repayment.status = 'overdue' THEN 'overdue'
+                   WHEN repayment.status = 'unpaid' AND repayment.due_date <![CDATA[<]]> CURRENT_DATE THEN 'pending_overdue'
+                   WHEN repayment.status = 'unpaid' AND repayment.due_date = CURRENT_DATE THEN 'due_today'
+                   WHEN repayment.status = 'unpaid' THEN 'upcoming'
+                   WHEN repayment.status = 'paid' THEN 'paid'
+                   WHEN repayment.status = 'closed' THEN 'closed'
+                   ELSE repayment.status
+               END AS attention_type,
+               COALESCE(summary.overdue_period_count, 0) AS overdue_period_count,
+               COALESCE(summary.pending_overdue_period_count, 0) AS pending_overdue_period_count,
+               COALESCE(summary.remaining_unpaid_period_count, 0) AS remaining_unpaid_period_count,
+               COALESCE(summary.past_due_outstanding_amount_cents, 0) AS past_due_outstanding_amount_cents
+        FROM ${repaymentTable} repayment
+        INNER JOIN car_order orders ON orders.id = repayment.order_id
+        INNER JOIN car_finance_case finance ON finance.order_id = orders.id
+        LEFT JOIN car_order_info info ON info.order_id = orders.id
+        LEFT JOIN car_variant variant ON variant.id = info.variant_id
+        LEFT JOIN car_model model ON model.id = variant.model_id
+        LEFT JOIN dist_user customer ON customer.id = COALESCE(orders.customer_user_id, orders.user_id)
+        LEFT JOIN car_order_repayment_manual_action latest_action ON latest_action.id = (
+            SELECT manual_action.id
+            FROM car_order_repayment_manual_action manual_action
+            WHERE manual_action.repayment_record_id = repayment.id
+              AND manual_action.action_type IN ('mark_overdue', 'remind_again', 'remind_before_due')
+            ORDER BY manual_action.create_time DESC, manual_action.id DESC
+            LIMIT 1
+        )
+        LEFT JOIN (
+            SELECT summary_record.order_id,
+                   SUM(CASE WHEN summary_record.status = 'overdue' THEN 1 ELSE 0 END) AS overdue_period_count,
+                   SUM(CASE WHEN summary_record.status = 'unpaid'
+                                  AND summary_record.due_date <![CDATA[<]]> CURRENT_DATE THEN 1 ELSE 0 END) AS pending_overdue_period_count,
+                   SUM(CASE WHEN summary_record.status IN ('unpaid', 'overdue') THEN 1 ELSE 0 END) AS remaining_unpaid_period_count,
+                   SUM(CASE WHEN summary_record.status IN ('unpaid', 'overdue')
+                                  AND summary_record.due_date <![CDATA[<]]> CURRENT_DATE
+                            THEN summary_record.due_amount_cents - COALESCE(summary_record.actual_paid_cents, 0)
+                            ELSE 0 END) AS past_due_outstanding_amount_cents
+            FROM car_order_repayment_record summary_record
+            GROUP BY summary_record.order_id
+        ) summary ON summary.order_id = repayment.order_id
+        LEFT JOIN dist_message_notify_log latest_log ON latest_log.id = (
+            SELECT notify_log.id
+            FROM dist_message_notify_log notify_log
+            WHERE (notify_log.scene_code = 'repayment_overdue'
+                   AND notify_log.out_id LIKE CONCAT('repayment-overdue:', repayment.id, ':%'))
+               OR (notify_log.scene_code = 'repayment_due_reminder'
+                   AND notify_log.out_id LIKE CONCAT('repayment-due:', repayment.id, ':%'))
+            ORDER BY notify_log.id DESC LIMIT 1
+        )
+    </sql>
+
+    <sql id="scopeFilter">
+        <choose>
+            <when test="scopeType == 'ALL'"/>
+            <when test="scopeType == 'SELF'">
+                AND (finance.handler_sys_user_id = #{scopeUserId} OR finance.handler_sys_user_id IS NULL)
+            </when>
+            <when test="scopeType == 'DEPARTMENT' and handlerIds != null and handlerIds.size() > 0">
+                AND finance.handler_sys_user_id IN
+                <foreach collection="handlerIds" item="handlerId" open="(" separator="," close=")">#{handlerId}</foreach>
+            </when>
+            <otherwise>AND 1 = 0</otherwise>
+        </choose>
+    </sql>
+
+    <select id="selectPage" resultType="com.ruoyi.backend.entity.vo.RepaymentReminderVO">
+        WITH ranked_repayment AS (
+            SELECT repayment.*,
+                   ROW_NUMBER() OVER (
+                       PARTITION BY repayment.order_id
+                       ORDER BY
+                       <choose>
+                           <when test="query.status == 'paid' or query.status == 'closed'">
+                               repayment.due_date DESC, repayment.id DESC
+                           </when>
+                           <otherwise>
+                               CASE
+                                   WHEN repayment.status = 'overdue' THEN 0
+                                   WHEN repayment.status = 'unpaid' AND repayment.due_date <![CDATA[<]]> CURRENT_DATE THEN 1
+                                   WHEN repayment.status = 'unpaid' AND repayment.due_date = CURRENT_DATE THEN 2
+                                   WHEN repayment.status = 'unpaid' THEN 3
+                                   WHEN repayment.status = 'paid' THEN 4
+                                   WHEN repayment.status = 'closed' THEN 5
+                                   ELSE 6
+                               END,
+                               repayment.due_date ASC, repayment.id ASC
+                           </otherwise>
+                       </choose>
+                   ) AS record_rank
+            FROM car_order_repayment_record repayment
+            <where>
+                <choose>
+                    <when test="query.status == 'active'">repayment.status IN ('unpaid', 'overdue')</when>
+                    <when test="query.status != null and query.status != ''">repayment.status = #{query.status}</when>
+                </choose>
+            </where>
+        )
+        <include refid="baseSelect">
+            <property name="repaymentTable" value="ranked_repayment"/>
+        </include>
+        <where>
+            repayment.record_rank = 1
+            <include refid="scopeFilter"/>
+            <if test="query.orderNo != null and query.orderNo != ''">AND orders.order_no LIKE CONCAT('%', #{query.orderNo}, '%')</if>
+            <if test="query.customerName != null and query.customerName != ''">
+                AND (customer.real_name LIKE CONCAT('%', #{query.customerName}, '%')
+                  OR customer.username LIKE CONCAT('%', #{query.customerName}, '%'))
+            </if>
+            <if test="query.repaymentRecipientType != null and query.repaymentRecipientType != ''">
+                AND finance.repayment_recipient_type = #{query.repaymentRecipientType}
+            </if>
+            <if test="query.dueDateStart != null">AND repayment.due_date <![CDATA[>=]]> #{query.dueDateStart}</if>
+            <if test="query.dueDateEnd != null">AND repayment.due_date <![CDATA[<=]]> #{query.dueDateEnd}</if>
+        </where>
+        ORDER BY CASE
+                     WHEN repayment.status = 'overdue' THEN 0
+                     WHEN repayment.status = 'unpaid' AND repayment.due_date <![CDATA[<]]> CURRENT_DATE THEN 1
+                     WHEN repayment.status = 'unpaid' AND repayment.due_date = CURRENT_DATE THEN 2
+                     WHEN repayment.status = 'unpaid' THEN 3
+                     ELSE 4
+                 END,
+                 repayment.due_date ASC, repayment.id ASC
+    </select>
+
+    <select id="selectByRecordId" resultType="com.ruoyi.backend.entity.vo.RepaymentReminderVO">
+        <include refid="baseSelect">
+            <property name="repaymentTable" value="car_order_repayment_record"/>
+        </include>
+        WHERE repayment.id = #{recordId}
+        <include refid="scopeFilter"/>
+        LIMIT 1
+    </select>
+
+    <select id="selectOrderPeriods" resultType="com.ruoyi.backend.entity.vo.RepaymentReminderVO">
+        <include refid="baseSelect">
+            <property name="repaymentTable" value="car_order_repayment_record"/>
+        </include>
+        WHERE finance.id = #{financeCaseId}
+        <include refid="scopeFilter"/>
+        ORDER BY CASE
+                     WHEN repayment.status = 'overdue' THEN 0
+                     WHEN repayment.status = 'unpaid' AND repayment.due_date <![CDATA[<]]> CURRENT_DATE THEN 1
+                     WHEN repayment.status = 'unpaid' AND repayment.due_date = CURRENT_DATE THEN 2
+                     WHEN repayment.status = 'unpaid' THEN 3
+                     WHEN repayment.status = 'paid' THEN 4
+                     WHEN repayment.status = 'closed' THEN 5
+                     ELSE 6
+                 END,
+                 repayment.due_date ASC, repayment.id ASC
+    </select>
+
+    <select id="selectNotificationLogs" resultType="com.ruoyi.backend.entity.vo.RepaymentNotificationLogVO">
+        SELECT id, scene_code, scene_name, out_id, app_push_title, app_push_content, app_push_success,
+               sms_attempted, sms_success, sms_message, dispatch_status, create_time
+        FROM dist_message_notify_log
+        WHERE (scene_code = 'repayment_overdue'
+               AND out_id LIKE CONCAT('repayment-overdue:', #{recordId}, ':%'))
+           OR (scene_code = 'repayment_due_reminder'
+               AND out_id LIKE CONCAT('repayment-due:', #{recordId}, ':%'))
+        ORDER BY id DESC
+    </select>
+
+    <select id="selectManualActionType" resultType="java.lang.String">
+        SELECT action_type
+        FROM car_order_repayment_manual_action
+        WHERE repayment_record_id = #{recordId}
+          AND request_id = #{requestId}
+        LIMIT 1
+    </select>
+
+    <insert id="insertManualAction">
+        INSERT INTO car_order_repayment_manual_action (
+            repayment_record_id, request_id, action_type, reason,
+            operator_sys_user_id, result_status, create_time
+        ) VALUES (
+            #{recordId}, #{requestId}, #{actionType}, #{reason},
+            #{operatorUserId}, #{resultStatus}, #{createTime}
+        )
+    </insert>
+</mapper>

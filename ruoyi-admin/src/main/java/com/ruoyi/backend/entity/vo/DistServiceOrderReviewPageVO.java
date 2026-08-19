@@ -21,6 +21,10 @@ public class DistServiceOrderReviewPageVO {
     private String technicianPhone;
     private Integer score;
     private String content;
+    /** 评价是否已经累计进入技师评分，用于后台下架时精确撤销。 */
+    private String ratingApplied;
+    /** 评价累计时的评分代次。 */
+    private Integer ratingApplyEpoch;
 
     private String fullAddress;
 

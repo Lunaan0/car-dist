@@ -48,6 +48,7 @@ import java.util.Date;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.stream.Collectors;
 
 /**
@@ -248,13 +249,20 @@ class OpsWarningScanner {
 
     private void collectOverdueRepayments(Map<String, OpsWarningCandidate> candidates, LocalDateTime now) {
         LocalDate today = now.toLocalDate();
+        Set<Long> companyOrderIds = financeCaseMapper.selectList(new LambdaQueryWrapper<CarFinanceCase>()
+                .select(CarFinanceCase::getOrderId)
+                .eq(CarFinanceCase::getRepaymentRecipientType, "company"))
+            .stream().map(CarFinanceCase::getOrderId).collect(Collectors.toSet());
+        if (companyOrderIds.isEmpty()) {
+            return;
+        }
         List<CarOrderRepaymentRecord> repayments = carOrderRepaymentRecordMapper.selectList(
             new LambdaQueryWrapper<CarOrderRepaymentRecord>()
                 .select(CarOrderRepaymentRecord::getId, CarOrderRepaymentRecord::getOrderId,
                     CarOrderRepaymentRecord::getPeriodNo, CarOrderRepaymentRecord::getDueDate,
                     CarOrderRepaymentRecord::getDueAmountCents, CarOrderRepaymentRecord::getStatus)
-                .lt(CarOrderRepaymentRecord::getDueDate, today)
-                .ne(CarOrderRepaymentRecord::getStatus, "paid"));
+                .in(CarOrderRepaymentRecord::getOrderId, companyOrderIds)
+                .eq(CarOrderRepaymentRecord::getStatus, "overdue"));
         if (repayments.isEmpty()) {
             return;
         }

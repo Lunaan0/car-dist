@@ -1,0 +1,69 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper
+    PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+    "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.ruoyi.agent.mapper.HumanCustomerSessionReadMapper">
+    <select id="countUnreadOwnerMessagesForSalesman" resultType="java.lang.Long">
+        SELECT COUNT(*)
+        FROM agent_human_message human_message
+        INNER JOIN agent_human_session human_session
+            ON human_session.id = human_message.session_id
+        LEFT JOIN agent_human_session_read read_cursor
+            ON read_cursor.session_id = human_session.id
+            AND read_cursor.salesman_user_id = #{salesmanUserId}
+        WHERE human_message.sender_type = 'owner'
+          AND human_message.id > COALESCE(read_cursor.last_read_message_id, 0)
+          AND (
+              (human_session.salesman_user_id IS NULL AND human_session.status = 'waiting')
+              OR (
+                  human_session.salesman_user_id = #{salesmanUserId}
+                  AND human_session.status IN ('assigned', 'chatting')
+              )
+              OR (
+                  human_session.status = 'assigned'
+                  AND (
+                      (human_session.assigned_at IS NOT NULL
+                       AND human_session.assigned_at &lt;= COALESCE(#{timeoutAt}, DATE_SUB(NOW(), INTERVAL 3 MINUTE)))
+                      OR (human_session.assigned_at IS NULL
+                          AND human_session.create_time &lt;= COALESCE(#{timeoutAt}, DATE_SUB(NOW(), INTERVAL 3 MINUTE)))
+                  )
+              )
+          )
+    </select>
+
+    <select id="countPendingCustomersForSalesman" resultType="java.lang.Long">
+        SELECT COUNT(*)
+        FROM agent_human_session human_session
+        WHERE (human_session.salesman_user_id IS NULL AND human_session.status = 'waiting')
+           OR (
+               human_session.salesman_user_id = #{salesmanUserId}
+               AND human_session.status = 'assigned'
+           )
+           OR (
+               human_session.status = 'assigned'
+               AND (
+                   (human_session.assigned_at IS NOT NULL
+                    AND human_session.assigned_at &lt;= COALESCE(#{timeoutAt}, DATE_SUB(NOW(), INTERVAL 3 MINUTE)))
+                   OR (human_session.assigned_at IS NULL
+                       AND human_session.create_time &lt;= COALESCE(#{timeoutAt}, DATE_SUB(NOW(), INTERVAL 3 MINUTE)))
+               )
+           )
+    </select>
+
+    <select id="selectLastReadMessageId" resultType="java.lang.Long">
+        SELECT last_read_message_id
+        FROM agent_human_session_read
+        WHERE session_id = #{sessionId}
+          AND salesman_user_id = #{salesmanUserId}
+    </select>
+
+    <insert id="upsertReadCursor">
+        INSERT INTO agent_human_session_read
+            (session_id, salesman_user_id, last_read_message_id, read_time)
+        VALUES
+            (#{sessionId}, #{salesmanUserId}, #{lastReadMessageId}, CURRENT_TIMESTAMP)
+        ON DUPLICATE KEY UPDATE
+            last_read_message_id = GREATEST(last_read_message_id, VALUES(last_read_message_id)),
+            read_time = CURRENT_TIMESTAMP
+    </insert>
+</mapper>

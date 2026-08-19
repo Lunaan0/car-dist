@@ -105,4 +105,23 @@ public class CarOrderLicense extends BaseEntity {
 
     /** 行驶证及车辆备案资料完成归档的时间。 */
     private LocalDateTime archiveTime;
+
+    /** 临牌办理方式：SELF 车主自办，DEALER 门店协助。 */
+    private String tempPlateMode;
+    /** 临牌照片或凭证对象键。 */
+    private String tempPlateObjectKey;
+    /** 临牌审核状态：PENDING、APPROVED、REJECTED。 */
+    private String tempPlateReviewStatus;
+    private String tempPlateReviewRemark;
+    private String tempPlateReviewedBy;
+    private LocalDateTime tempPlateReviewedTime;
+    /** 未取得临牌时允许交车的审计原因。 */
+    private String forcedDeliveryReason;
+    /** 机动车登记证书（绿本）对象键。 */
+    private String formalRegistrationCertificateObjectKey;
+    /** 抵押状态：PENDING、PROCESSING、COMPLETED。 */
+    private String mortgageStatus;
+    private LocalDateTime mortgageCompletedTime;
+    private String mortgageCertificateObjectKey;
+    private Boolean greenBookSubmittedToBank;
 }

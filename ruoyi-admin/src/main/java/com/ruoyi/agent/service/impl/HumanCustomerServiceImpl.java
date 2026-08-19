@@ -32,6 +32,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
+import java.time.ZoneId;
 import java.util.Collections;
 import java.util.Date;
 import java.util.List;
@@ -51,6 +52,7 @@ public class HumanCustomerServiceImpl implements IHumanCustomerService {
     private static final int MAX_MESSAGE_LENGTH = 2000;
     private static final int WS_TICKET_EXPIRE_SECONDS = 300;
     private static final int IDLE_SESSION_TIMEOUT_HOURS = 24;
+    private static final int ASSIGNED_WAIT_TIMEOUT_MINUTES = 3;
     private static final String WS_TICKET_PREFIX = "agent:human:ws-ticket:";
     private static final List<String> OPEN_STATUSES = List.of("waiting", "assigned", "chatting");
     private static final Set<String> VALID_SESSION_FILTER_STATUSES =
@@ -120,6 +122,7 @@ public class HumanCustomerServiceImpl implements IHumanCustomerService {
         OwnerSalesmanAttributionService.ResolvedAttribution attribution = attributionService.resolveOptional(ownerUserId);
         if (attribution != null) {
             session.setSalesmanUserId(attribution.salesmanUserId());
+            session.setOriginalSalesmanUserId(attribution.salesmanUserId());
             session.setStoreId(attribution.storeId());
             session.setStatus("assigned");
             session.setAssignedAt(LocalDateTime.now());
@@ -163,10 +166,9 @@ public class HumanCustomerServiceImpl implements IHumanCustomerService {
     @Override
     public List<HumanCustomerSessionVo> listForSalesman(Long salesmanUserId, String status) {
         requireSalesman(salesmanUserId);
+        LocalDateTime now = LocalDateTime.now();
         LambdaQueryWrapper<HumanCustomerSession> query = new LambdaQueryWrapper<HumanCustomerSession>()
-            .and(wrapper -> wrapper.eq(HumanCustomerSession::getSalesmanUserId, salesmanUserId)
-                .or(nested -> nested.isNull(HumanCustomerSession::getSalesmanUserId)
-                    .eq(HumanCustomerSession::getStatus, "waiting")))
+            .and(wrapper -> addSalesmanVisibilityCondition(wrapper, salesmanUserId, now))
             .orderByDesc(HumanCustomerSession::getLastMessageAt);
         String normalizedStatus = status == null ? "" : status.trim();
         // 兼容旧版 uni-app 将空参数序列化成字符串的情况，避免“全部”被错误过滤为空列表。
@@ -195,8 +197,9 @@ public class HumanCustomerServiceImpl implements IHumanCustomerService {
     @Override
     public HumanCustomerUnreadCountVo unreadCountForSalesman(Long salesmanUserId) {
         requireSalesman(salesmanUserId);
-        Long unreadCount = sessionReadMapper.countUnreadOwnerMessagesForSalesman(salesmanUserId);
-        Long pendingCustomerCount = sessionReadMapper.countPendingCustomersForSalesman(salesmanUserId);
+        LocalDateTime timeoutAt = LocalDateTime.now().minusMinutes(ASSIGNED_WAIT_TIMEOUT_MINUTES);
+        Long unreadCount = sessionReadMapper.countUnreadOwnerMessagesForSalesman(salesmanUserId, timeoutAt);
+        Long pendingCustomerCount = sessionReadMapper.countPendingCustomersForSalesman(salesmanUserId, timeoutAt);
         return new HumanCustomerUnreadCountVo(unreadCount == null ? 0L : unreadCount,
             pendingCustomerCount == null ? 0L : pendingCustomerCount);
     }
@@ -279,7 +282,8 @@ public class HumanCustomerServiceImpl implements IHumanCustomerService {
         if (!OPEN_STATUSES.contains(session.getStatus())) {
             throw new ServiceException("该人工客服会话已结束");
         }
-        if (session.getSalesmanUserId() != null && !salesmanUserId.equals(session.getSalesmanUserId())) {
+        if (session.getSalesmanUserId() != null && !salesmanUserId.equals(session.getSalesmanUserId())
+            && !isAssignedTimeout(session, LocalDateTime.now())) {
             throw new ServiceException("该会话已分配给其他业务员");
         }
         if ("chatting".equals(session.getStatus())) {
@@ -310,11 +314,21 @@ public class HumanCustomerServiceImpl implements IHumanCustomerService {
             accepted = true;
             publicPoolChanged = true;
         } else if ("assigned".equals(session.getStatus())) {
-            int updated = sessionMapper.update(null, new LambdaUpdateWrapper<HumanCustomerSession>()
+            Long originallyAssignedSalesmanId = session.getSalesmanUserId();
+            LambdaUpdateWrapper<HumanCustomerSession> update = new LambdaUpdateWrapper<HumanCustomerSession>()
                 .eq(HumanCustomerSession::getId, sessionId)
-                .eq(HumanCustomerSession::getSalesmanUserId, salesmanUserId)
                 .eq(HumanCustomerSession::getStatus, "assigned")
-                .set(HumanCustomerSession::getStatus, "chatting"));
+                .and(wrapper -> {
+                    if (salesmanUserId.equals(originallyAssignedSalesmanId)) {
+                        wrapper.eq(HumanCustomerSession::getSalesmanUserId, salesmanUserId);
+                    } else {
+                        addAssignedTimeoutCondition(wrapper, LocalDateTime.now());
+                    }
+                })
+                .set(HumanCustomerSession::getSalesmanUserId, salesmanUserId)
+                .set(HumanCustomerSession::getStoreId, requireSalesman(salesmanUserId).getStoreId())
+                .set(HumanCustomerSession::getStatus, "chatting");
+            int updated = sessionMapper.update(null, update);
             if (updated == 0) {
                 HumanCustomerSession latest = requireSession(sessionId);
                 if (salesmanUserId.equals(latest.getSalesmanUserId()) && "chatting".equals(latest.getStatus())) {
@@ -434,6 +448,27 @@ public class HumanCustomerServiceImpl implements IHumanCustomerService {
             .lt(HumanCustomerSession::getLastMessageAt, now.minusHours(IDLE_SESSION_TIMEOUT_HOURS))
             .set(HumanCustomerSession::getStatus, "closed")
             .set(HumanCustomerSession::getClosedAt, now));
+    }
+
+    @Override
+    public void notifyExpiredAssignedSessions() {
+        LocalDateTime now = LocalDateTime.now();
+        LocalDateTime lowerBound = now.minusMinutes(ASSIGNED_WAIT_TIMEOUT_MINUTES + 1L);
+        LocalDateTime upperBound = now.minusMinutes(ASSIGNED_WAIT_TIMEOUT_MINUTES);
+        LambdaQueryWrapper<HumanCustomerSession> query = new LambdaQueryWrapper<HumanCustomerSession>()
+            .eq(HumanCustomerSession::getStatus, "assigned")
+            .isNotNull(HumanCustomerSession::getSalesmanUserId)
+            .and(wrapper -> {
+                wrapper.and(nested -> nested.isNotNull(HumanCustomerSession::getAssignedAt)
+                    .ge(HumanCustomerSession::getAssignedAt, lowerBound)
+                    .lt(HumanCustomerSession::getAssignedAt, upperBound));
+                wrapper.or(nested -> nested.isNull(HumanCustomerSession::getAssignedAt)
+                    .ge(HumanCustomerSession::getCreateTime, java.sql.Timestamp.valueOf(lowerBound))
+                    .lt(HumanCustomerSession::getCreateTime, java.sql.Timestamp.valueOf(upperBound)));
+            });
+        sessionMapper.selectList(query).forEach(session ->
+            publish(HumanCustomerSessionEvent.Type.POOL_CHANGED,
+                toVo(session, unreadForSalesman(session.getSalesmanUserId(), session)), null));
     }
 
     private HumanCustomerSessionVo close(HumanCustomerSession session, String systemContent) {
@@ -557,12 +592,59 @@ public class HumanCustomerServiceImpl implements IHumanCustomerService {
 
     private void requireSalesmanSessionAccess(Long salesmanUserId, HumanCustomerSession session) {
         requireSalesman(salesmanUserId);
-        if (session.getSalesmanUserId() != null && !salesmanUserId.equals(session.getSalesmanUserId())) {
-            throw new ServiceException("无权访问该人工客服会话");
+        if ("chatting".equals(session.getStatus())) {
+            if (!salesmanUserId.equals(session.getSalesmanUserId())) {
+                throw new ServiceException("无权访问该人工客服会话");
+            }
+            return;
         }
-        if (session.getSalesmanUserId() == null && !"waiting".equals(session.getStatus())) {
+        if ("waiting".equals(session.getStatus()) && session.getSalesmanUserId() == null) {
+            return;
+        }
+        if ("assigned".equals(session.getStatus())
+            && (salesmanUserId.equals(session.getSalesmanUserId())
+                || isAssignedTimeout(session, LocalDateTime.now()))) {
+            return;
+        }
+        if (session.getSalesmanUserId() == null || !salesmanUserId.equals(session.getSalesmanUserId())) {
             throw new ServiceException("该人工客服会话暂不可接入");
         }
+    }
+
+    private void addSalesmanVisibilityCondition(LambdaQueryWrapper<HumanCustomerSession> query,
+                                                 Long salesmanUserId, LocalDateTime now) {
+        query.eq(HumanCustomerSession::getSalesmanUserId, salesmanUserId)
+            .or(nested -> nested.isNull(HumanCustomerSession::getSalesmanUserId)
+                .eq(HumanCustomerSession::getStatus, "waiting"))
+            .or(nested -> nested.eq(HumanCustomerSession::getStatus, "assigned")
+                .and(timeout -> addAssignedTimeoutCondition(timeout, now)));
+    }
+
+    private void addAssignedTimeoutCondition(LambdaQueryWrapper<HumanCustomerSession> query, LocalDateTime now) {
+        LocalDateTime threshold = now.minusMinutes(ASSIGNED_WAIT_TIMEOUT_MINUTES);
+        query.and(wrapper -> wrapper.and(nested -> nested.isNotNull(HumanCustomerSession::getAssignedAt)
+                .le(HumanCustomerSession::getAssignedAt, threshold))
+            .or(nested -> nested.isNull(HumanCustomerSession::getAssignedAt)
+                .le(HumanCustomerSession::getCreateTime, java.sql.Timestamp.valueOf(threshold))));
+    }
+
+    private void addAssignedTimeoutCondition(LambdaUpdateWrapper<HumanCustomerSession> query, LocalDateTime now) {
+        LocalDateTime threshold = now.minusMinutes(ASSIGNED_WAIT_TIMEOUT_MINUTES);
+        query.and(wrapper -> wrapper.and(nested -> nested.isNotNull(HumanCustomerSession::getAssignedAt)
+                .le(HumanCustomerSession::getAssignedAt, threshold))
+            .or(nested -> nested.isNull(HumanCustomerSession::getAssignedAt)
+                .le(HumanCustomerSession::getCreateTime, java.sql.Timestamp.valueOf(threshold))));
+    }
+
+    private boolean isAssignedTimeout(HumanCustomerSession session, LocalDateTime now) {
+        if (!"assigned".equals(session.getStatus())) {
+            return false;
+        }
+        LocalDateTime assignedAt = session.getAssignedAt();
+        if (assignedAt == null && session.getCreateTime() != null) {
+            assignedAt = session.getCreateTime().toInstant().atZone(ZoneId.systemDefault()).toLocalDateTime();
+        }
+        return assignedAt != null && !assignedAt.isAfter(now.minusMinutes(ASSIGNED_WAIT_TIMEOUT_MINUTES));
     }
 
     private DistUser requireOwner(Long ownerUserId) {
@@ -607,7 +689,8 @@ public class HumanCustomerServiceImpl implements IHumanCustomerService {
         return new HumanCustomerSessionVo(session.getId(), session.getAiConversationId(), session.getOwnerUserId(),
             displayName(owner), owner == null ? null : owner.getPhone(), session.getSalesmanUserId(), displayName(salesman),
             session.getStoreId(), session.getStatus(), latest == null ? null : latest.getContent(), unreadCount,
-            session.getLastMessageAt(), session.getAssignedAt(), session.getClosedAt(), session.getCreateTime());
+            session.getLastMessageAt(), session.getAssignedAt(), session.getClosedAt(), session.getCreateTime(),
+            isAssignedTimeout(session, LocalDateTime.now()));
     }
 
     private HumanCustomerMessageVo toMessageVo(HumanCustomerMessage message) {

@@ -82,7 +82,7 @@
       <el-table-column label="车型版本" prop="variantName" min-width="150" show-overflow-tooltip />
       <el-table-column label="保险公司 / 保险产品" min-width="190" show-overflow-tooltip><template slot-scope="scope">{{ scope.row.insurerName || '-' }} / {{ scope.row.insuranceProductName || '-' }}</template></el-table-column>
       <el-table-column label="申请金额" width="130" align="right"><template slot-scope="scope">{{ money(scope.row.applicationAmountCents) }}</template></el-table-column>
-      <el-table-column label="审批金额" width="130" align="right"><template slot-scope="scope">{{ money(scope.row.approvedAmountCents) }}</template></el-table-column>
+      <el-table-column label="审批金额" width="130" align="right"><template slot-scope="scope">{{ scope.row.approvedAmountCents == null ? '-' : money(scope.row.approvedAmountCents) }}</template></el-table-column>
       <el-table-column label="实际放款" width="130" align="right"><template slot-scope="scope">{{ scope.row.fundedAmountCents == null ? '-' : money(scope.row.fundedAmountCents) }}</template></el-table-column>
       <el-table-column label="状态" width="140" align="center"><template slot-scope="scope"><el-tag size="small" :type="statusMeta(scope.row.status).type">{{ statusMeta(scope.row.status).label }}</el-tag></template></el-table-column>
       <el-table-column label="预计 / 实际放款日" min-width="160"><template slot-scope="scope">{{ scope.row.expectedFundingDate || '-' }} / {{ scope.row.actualFundingDate || '-' }}</template></el-table-column>
@@ -91,6 +91,7 @@
     <pagination v-show="total > 0" :total="total" :page.sync="queryParams.pageNum" :limit.sync="queryParams.pageSize" @pagination="getList" />
 
     <el-dialog :title="editingPlan ? '完善贷款方案' : '建立金融档案'" :visible.sync="addOpen" width="760px" append-to-body>
+      <el-alert v-if="editingPlan" title="已从购车申请带出可用数据，请按银行审批结果核对并补齐空项。" type="info" :closable="false" show-icon class="approval-plan-source-alert" />
       <el-form ref="formRef" :model="form" :rules="rules" label-width="112px">
         <el-form-item label="贷款订单" prop="orderId">
           <el-select v-model="form.orderId" filterable :disabled="editingPlan" placeholder="选择尚未建档的贷款订单" style="width: 100%" @change="fillOrderDefaults">
@@ -105,13 +106,13 @@
         <el-form-item label="按揭资料"><el-upload :show-file-list="false" :http-request="uploadMaterial" action="#"><el-button size="small" icon="el-icon-upload2">上传私有资料</el-button></el-upload><div v-if="form.uploadedMaterials.length" class="upload-list"><div v-for="item in form.uploadedMaterials" :key="item.objectKey"><i class="el-icon-document" /> {{ item.fileName }} <el-button type="text" size="mini" @click="removeUploadedMaterial(item)">移除</el-button></div></div></el-form-item>
         <el-form-item label="备注"><el-input v-model.trim="form.remark" maxlength="255" /></el-form-item>
       </el-form>
-      <div slot="footer"><el-button type="primary" @click="submitForm">{{ editingPlan ? '保存贷款方案' : '保存档案' }}</el-button><el-button @click="cancelAddForm">取消</el-button></div>
+      <div slot="footer"><el-button type="primary" :loading="savingForm" @click="submitForm">{{ editingPlan ? '保存贷款方案' : '保存档案' }}</el-button><el-button @click="cancelAddForm">取消</el-button></div>
     </el-dialog>
 
     <el-drawer :visible.sync="detailOpen" size="760px" :with-header="false" append-to-body>
       <div v-if="detail" class="drawer-content">
         <div class="drawer-head"><div><div class="drawer-title">{{ detail.orderNo }}</div><div class="drawer-subtitle">{{ detail.customerName || '-' }} · {{ detail.variantName || '-' }}</div></div><div class="drawer-head-actions"><el-button v-if="canEditPlan(detail)" v-hasPermi="['dist:finance:add']" type="primary" plain size="mini" @click="openPlanEdit">完善贷款方案</el-button><el-tag :type="statusMeta(detail.status).type">{{ statusMeta(detail.status).label }}</el-tag></div></div>
-        <el-descriptions :column="2" border size="small"><el-descriptions-item label="贷款机构">{{ detail.institutionName }}</el-descriptions-item><el-descriptions-item label="金融产品">{{ detail.productName }}</el-descriptions-item><el-descriptions-item label="申请金额">{{ money(detail.applicationAmountCents) }}</el-descriptions-item><el-descriptions-item label="审批金额">{{ money(detail.approvedAmountCents) }}</el-descriptions-item><el-descriptions-item label="审批计划">{{ money(detail.monthlyPaymentCents) }} / {{ detail.totalPeriods }}期</el-descriptions-item><el-descriptions-item label="审批首期还款日">{{ detail.firstRepaymentDate || '-' }}</el-descriptions-item><el-descriptions-item label="降额原因" :span="2">{{ detail.reductionReason || '-' }}</el-descriptions-item><el-descriptions-item label="预计 / 实际放款日">{{ detail.expectedFundingDate || '-' }} / {{ detail.actualFundingDate || '-' }}</el-descriptions-item><el-descriptions-item label="实际放款金额">{{ detail.fundedAmountCents == null ? '-' : money(detail.fundedAmountCents) }}</el-descriptions-item><el-descriptions-item label="实际还款计划">{{ detail.actualMonthlyPaymentCents == null ? '-' : `${money(detail.actualMonthlyPaymentCents)} / ${detail.actualTotalPeriods}期` }}</el-descriptions-item><el-descriptions-item label="实际首期还款日">{{ detail.actualFirstRepaymentDate || '-' }}</el-descriptions-item></el-descriptions>
+        <el-descriptions :column="2" border size="small"><el-descriptions-item label="贷款机构">{{ detail.institutionName }}</el-descriptions-item><el-descriptions-item label="金融产品">{{ detail.productName }}</el-descriptions-item><el-descriptions-item label="申请金额">{{ money(detail.applicationAmountCents) }}</el-descriptions-item><el-descriptions-item label="审批金额">{{ detail.approvedAmountCents == null ? '-' : money(detail.approvedAmountCents) }}</el-descriptions-item><el-descriptions-item label="审批计划">{{ detail.monthlyPaymentCents == null || detail.totalPeriods == null ? '-' : `${money(detail.monthlyPaymentCents)} / ${detail.totalPeriods}期` }}</el-descriptions-item><el-descriptions-item label="审批首期还款日">{{ detail.firstRepaymentDate || '-' }}</el-descriptions-item><el-descriptions-item label="降额原因" :span="2">{{ detail.reductionReason || '-' }}</el-descriptions-item><el-descriptions-item label="预计 / 实际放款日">{{ detail.expectedFundingDate || '-' }} / {{ detail.actualFundingDate || '-' }}</el-descriptions-item><el-descriptions-item label="实际放款金额">{{ detail.fundedAmountCents == null ? '-' : money(detail.fundedAmountCents) }}</el-descriptions-item><el-descriptions-item label="实际还款计划">{{ detail.actualMonthlyPaymentCents == null ? '-' : `${money(detail.actualMonthlyPaymentCents)} / ${detail.actualTotalPeriods}期` }}</el-descriptions-item><el-descriptions-item label="实际首期还款日">{{ detail.actualFirstRepaymentDate || '-' }}</el-descriptions-item></el-descriptions>
 
         <section v-if="detail.application">
           <div class="section-title">贷款申请信息</div>
@@ -120,7 +121,15 @@
 
         <section v-if="detail.paymentType === 'loan'">
           <div class="section-title">办理流转</div>
-          <el-alert v-if="!detail.firstRepaymentDate" title="审批还款计划尚未填写首期还款日，请先完善贷款方案。" type="warning" :closable="false" show-icon class="first-repayment-date-alert" />
+          <div v-if="approvalPlanMissingFields(detail).length" class="approval-plan-warning" role="alert">
+            <i class="el-icon-warning" aria-hidden="true" />
+            <div class="approval-plan-warning__content">
+              <strong>贷款方案尚未完整</strong>
+              <span>缺少：{{ approvalPlanMissingFields(detail).join('、') }}。补齐后才能提交审批。</span>
+            </div>
+            <el-button v-if="$auth.hasPermi('dist:finance:add') && canEditPlan(detail)" type="warning" plain size="mini" icon="el-icon-edit" @click="openPlanEdit">立即完善</el-button>
+            <span v-else class="approval-plan-warning__permission">请联系有金融档案维护权限的人员补录</span>
+          </div>
           <el-form ref="transitionFormRef" :model="transitionForm" :rules="transitionRules" inline size="small" class="transition-form">
             <el-form-item label="下一状态" prop="targetStatus">
               <el-select v-model="transitionForm.targetStatus" placeholder="请选择" style="width:180px" @change="handleTransitionStatusChange">
@@ -248,6 +257,7 @@
 <script>
 import { confirmLoanSettlementPayment, confirmReferralPayment, getFinanceCase, getFinanceCaseOverview, getFinanceContactConfig, getFinanceMaterialDownloadPresign, getFinanceMaterialPresign, getLoanSettlementProof, getReferralPaymentProof, listFinanceCases, listFinanceLoanOrderOptions, listLoanSettlementCases, listReferralPaymentWorks, previewFinanceRemainingRepaymentAmount, registerFinanceRepayment, reviewFinanceMaterial, saveFinanceCase, saveLoanSettlementQuote, supplementFinanceMaterial, transitionFinanceCase, updateFinanceContactConfig, uploadFinanceMaterial } from '@/api/dist/financeCase'
 import { requiredSelect, requiredString, conditionalRequiredRule, lengthRule, amountRule, futureDateRule } from '@/utils/dist-form-rules'
+import { applyOrderPlanDefaults, approvalPlanMissingFields, requiresApprovalPlanCompletion } from './approvalPlan'
 
 const STATUSES = [
   ['draft', '待建档', 'info'], ['material_review', '资料核验', 'warning'], ['approval_in_progress', '审批中', 'warning'], ['approved', '审批通过', 'success'], ['rejected', '审批驳回', 'danger'], ['funding_in_progress', '放款处理中', 'warning'], ['funded', '已放款', 'success'], ['repaying', '还款中', 'primary'], ['settled', '已结清', 'success']
@@ -637,6 +647,21 @@ export default {
       }
     },
     canEditPlan(detail) { return !!detail && detail.paymentType === 'loan' && ['draft', 'material_review', 'rejected', 'approval_in_progress'].includes(detail.status) },
+    approvalPlanMissingFields,
+    guideToCompleteApprovalPlan(targetStatus) {
+      if (!requiresApprovalPlanCompletion(this.detail, targetStatus)) return false
+      this.transitionForm.targetStatus = ''
+      if (this.$auth.hasPermi('dist:finance:add') && this.canEditPlan(this.detail)) {
+        this.openPlanEdit()
+      } else {
+        this.$alert(
+          `当前贷款方案缺少：${approvalPlanMissingFields(this.detail).join('、')}。请联系有金融档案维护权限的人员补录后再提交审批。`,
+          '贷款方案尚未完整',
+          { confirmButtonText: '我知道了', type: 'warning' }
+        )
+      }
+      return true
+    },
     openPlanEdit() {
       if (!this.detail) return
       this.editingPlan = true
@@ -657,6 +682,7 @@ export default {
       }
       const draft = this.readFormDraft(this.detail.orderId, true)
       if (draft) this.form = { ...this.form, ...draft, uploadedMaterials: draft.uploadedMaterials || [] }
+      this.form = applyOrderPlanDefaults(this.form, this.detail)
       this.addOpen = true
       this.$nextTick(() => this.$refs.formRef && this.$refs.formRef.clearValidate())
     },
@@ -672,6 +698,7 @@ export default {
       })
     },
     handleTransitionStatusChange(targetStatus) {
+      if (this.guideToCompleteApprovalPlan(targetStatus)) return
       if (targetStatus === 'approval_in_progress') {
         const issue = this.approvalMaterialIssue()
         if (issue) {
@@ -711,6 +738,7 @@ export default {
     },
     refreshDetail() { if (this.detail) this.openDetail(this.detail) },
     submitTransition() {
+      if (this.guideToCompleteApprovalPlan(this.transitionForm.targetStatus)) return
       this.$refs.transitionFormRef.validate(valid => {
         if (!valid) return
         if (this.isActualFundingReduced() && !String(this.transitionForm.remark || '').trim()) {
@@ -946,10 +974,16 @@ section { margin-top: 24px; }
 .funded-amount-hint { margin-top: 6px; color: #909399; font-size: 12px; line-height: 18px; white-space: nowrap; }
 .funded-amount-hint strong { color: #303133; font-weight: 600; }
 .first-repayment-date-hint { margin-top: 6px; color: #909399; font-size: 12px; line-height: 18px; }
-.first-repayment-date-alert { margin-bottom: 12px; }
+.approval-plan-source-alert { margin-bottom: 16px; }
+.approval-plan-warning { display: flex; align-items: center; gap: 12px; margin-bottom: 12px; padding: 10px 14px; border: 1px solid #f3d19e; border-radius: 4px; color: #e6a23c; background: #fdf6ec; }
+.approval-plan-warning > .el-icon-warning { flex: 0 0 auto; font-size: 16px; }
+.approval-plan-warning__content { display: flex; min-width: 0; flex: 1; flex-direction: column; gap: 3px; color: #7d5b24; line-height: 20px; }
+.approval-plan-warning__content strong { color: #6f4e18; font-size: 14px; }
+.approval-plan-warning__content span { overflow-wrap: anywhere; font-size: 13px; }
+.approval-plan-warning__permission { color: #7d5b24; font-size: 12px; line-height: 18px; text-align: right; }
 .repayment-plan-alert { margin-bottom: 12px; }
 .material-preview { display: flex; min-height: 520px; align-items: center; justify-content: center; background: #f5f7fa; }
 .material-preview__image { max-width: 100%; max-height: 70vh; }
 .material-preview__pdf { width: 100%; height: 70vh; border: 0; }
-@media (max-width: 768px) { .page-head { display: block; } .page-head-actions { margin-top: 12px; flex-wrap: wrap; } .action-row { display: block; } .action-row > * { width: 100%; margin: 0 0 8px; } }
+@media (max-width: 768px) { .page-head { display: block; } .page-head-actions { margin-top: 12px; flex-wrap: wrap; } .action-row { display: block; } .action-row > * { width: 100%; margin: 0 0 8px; } .approval-plan-warning { align-items: stretch; flex-direction: column; } .approval-plan-warning__permission { text-align: left; } }
 </style>

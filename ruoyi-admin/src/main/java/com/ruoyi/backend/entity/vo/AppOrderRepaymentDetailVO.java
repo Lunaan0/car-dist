@@ -33,6 +33,9 @@ public class AppOrderRepaymentDetailVO {
     @Schema(description = "Payment type code", example = "loan")
     private String paymentType;
 
+    @Schema(description = "Raw repayment recipient type: bank/company", example = "company")
+    private String repaymentRecipientType;
+
     @Schema(description = "Repayment bank or financial institution", example = "Suzhou Bank")
     private String repaymentBank;
 
@@ -151,6 +154,10 @@ public class AppOrderRepaymentDetailVO {
     public static class ReminderVO {
         private Boolean enabled;
         private Integer daysBefore;
+        @Schema(description = "Signed days from today to the next due date")
+        private Long daysUntilDue;
+        @Schema(description = "Whether overdue was explicitly confirmed by finance staff")
+        private Boolean manuallyMarkedOverdue;
         @Schema(description = "none/off/due_soon/due_today/overdue/company_payment_processing/settlement_processing")
         private String code;
         private String title;
@@ -164,7 +171,7 @@ public class AppOrderRepaymentDetailVO {
     @NoArgsConstructor
     @AllArgsConstructor
     public static class RepaymentGuideVO {
-        @Schema(description = "Always BANK for owner loan repayments")
+        @Schema(description = "Raw repayment recipient mode: BANK/COMPANY")
         private String mode;
         private Boolean canPayInApp;
         private String institutionName;

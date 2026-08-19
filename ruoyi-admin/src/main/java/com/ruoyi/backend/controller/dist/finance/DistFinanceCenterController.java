@@ -17,6 +17,9 @@ import com.ruoyi.backend.entity.dto.IncomeAllocationQueryDTO;
 import com.ruoyi.backend.entity.dto.ProfitItemQueryDTO;
 import com.ruoyi.backend.entity.dto.ProfitItemSaveDTO;
 import com.ruoyi.backend.entity.dto.TaxRuleSaveDTO;
+import com.ruoyi.backend.entity.dto.FixedNewCarCommissionRuleDTO;
+import com.ruoyi.backend.entity.dto.StorePrimaryManagerAssignDTO;
+import com.ruoyi.backend.entity.dto.StoreSalesmanStoreUpdateDTO;
 import com.ruoyi.backend.entity.vo.FinanceOverviewVO;
 import com.ruoyi.backend.entity.vo.FinanceReconciliationVO;
 import com.ruoyi.backend.entity.vo.FinanceLedgerVO;
@@ -26,9 +29,13 @@ import com.ruoyi.backend.entity.vo.DividendBatchVO;
 import com.ruoyi.backend.entity.vo.IncomeAllocationVO;
 import com.ruoyi.backend.entity.vo.ProfitItemVO;
 import com.ruoyi.backend.entity.vo.VehicleProfitVO;
+import com.ruoyi.backend.entity.vo.StoreOrganizationVO;
+import com.ruoyi.backend.entity.vo.StorePrimaryManagerAssignmentVO;
 import com.ruoyi.backend.entity.domain.DistTaxRule;
 import com.ruoyi.backend.service.IDistFinanceCenterService;
 import com.ruoyi.backend.service.FinanceComplianceService;
+import com.ruoyi.backend.service.FixedNewCarCommissionRuleService;
+import com.ruoyi.backend.service.StoreOrganizationService;
 import com.ruoyi.common.annotation.Log;
 import com.ruoyi.common.core.domain.Result;
 import com.ruoyi.common.enums.BusinessType;
@@ -38,6 +45,7 @@ import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
@@ -55,6 +63,52 @@ public class DistFinanceCenterController {
 
     private final IDistFinanceCenterService financeCenterService;
     private final FinanceComplianceService financeComplianceService;
+    private final FixedNewCarCommissionRuleService fixedNewCarCommissionRuleService;
+    private final StoreOrganizationService storeOrganizationService;
+
+    @PreAuthorize("@ss.hasPermi('dist:finance:commission-rule:query')")
+    @GetMapping("/fixed-commission-rule")
+    public Result<FixedNewCarCommissionRuleDTO> getFixedCommissionRule() {
+        return Result.success(fixedNewCarCommissionRuleService.getRule());
+    }
+
+    @Log(title = "新车固定分佣规则", businessType = BusinessType.UPDATE)
+    @PreAuthorize("@ss.hasPermi('dist:finance:commission-rule:edit')")
+    @PutMapping("/fixed-commission-rule")
+    public Result<Void> saveFixedCommissionRule(@Valid @RequestBody FixedNewCarCommissionRuleDTO dto) {
+        fixedNewCarCommissionRuleService.saveRule(dto);
+        return Result.success();
+    }
+
+    @PreAuthorize("@ss.hasPermi('dist:finance:store-org:list')")
+    @PostMapping("/store-organization/list")
+    public Result<List<StoreOrganizationVO>> listStoreOrganization() {
+        return Result.success(storeOrganizationService.listOrganizations());
+    }
+
+    @Log(title = "门店主主管任命", businessType = BusinessType.UPDATE)
+    @PreAuthorize("@ss.hasPermi('dist:finance:store-org:edit')")
+    @PostMapping("/store-organization/{storeId}/primary-manager")
+    public Result<Void> assignStorePrimaryManager(@PathVariable Long storeId,
+                                                   @Valid @RequestBody StorePrimaryManagerAssignDTO dto) {
+        storeOrganizationService.assignPrimaryManager(storeId, dto);
+        return Result.success();
+    }
+
+    @Log(title = "业务员门店归属调整", businessType = BusinessType.UPDATE)
+    @PreAuthorize("@ss.hasPermi('dist:finance:store-org:edit')")
+    @PutMapping("/store-organization/salesman/{userId}/store")
+    public Result<Void> moveSalesmanStore(@PathVariable Long userId,
+                                          @Valid @RequestBody StoreSalesmanStoreUpdateDTO dto) {
+        storeOrganizationService.moveSalesman(userId, dto);
+        return Result.success();
+    }
+
+    @PreAuthorize("@ss.hasPermi('dist:finance:store-org:list')")
+    @GetMapping("/store-organization/{storeId}/history")
+    public Result<List<StorePrimaryManagerAssignmentVO>> listStorePrimaryManagerHistory(@PathVariable Long storeId) {
+        return Result.success(storeOrganizationService.listAssignmentHistory(storeId));
+    }
 
     @PreAuthorize("@ss.hasPermi('dist:finance:profit:list')")
     @PostMapping("/profit/list")

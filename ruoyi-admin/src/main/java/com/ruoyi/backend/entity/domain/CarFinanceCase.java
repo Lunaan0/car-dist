@@ -46,6 +46,13 @@ public class CarFinanceCase extends BaseEntity {
     private LocalDate actualFirstRepaymentDate;
     private Long handlerSysUserId;
 
+    /**
+     * 月供实际收款方：bank-客户直接还银行，company-客户向公司还款。
+     *
+     * <p>该字段在金融档案建立时按车型冻结，避免车型主数据后续调整改变历史订单的提醒口径。</p>
+     */
+    private String repaymentRecipientType;
+
     /** 冻结实际承接申请的银行通道及外部申请号，供回调、轮询和对账使用。 */
     private String bankProviderCode;
     private String bankApplicationNo;

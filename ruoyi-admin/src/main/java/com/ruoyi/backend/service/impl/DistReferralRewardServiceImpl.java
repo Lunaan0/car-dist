@@ -182,7 +182,7 @@ public class DistReferralRewardServiceImpl extends ServiceImpl<DistReferralRewar
         // 页面每次打开都按真实订单重算，避免历史事件漏消费时角色表缓存长期停留在 0 单。
         int mgrOrderCount = distReferralRecordService.countMarketingManagerQualifiedOrders(distUserId);
         int mgrTargetCount = currentRole != null && currentRole.getMgrTargetCount() != null
-            ? currentRole.getMgrTargetCount() : DEFAULT_MANAGER_TARGET_COUNT;
+            ? currentRole.getMgrTargetCount() : configuredManagerTarget();
         currentRole = syncManagerQualificationCache(distUserId, currentRole, mgrOrderCount, mgrTargetCount);
         boolean contractSigned = currentRole != null && Boolean.TRUE.equals(currentRole.getContractSigned());
         String mgrStatus = currentRole != null && isNotBlank(currentRole.getMgrStatus()) ? currentRole.getMgrStatus() : "not_started";
@@ -287,6 +287,11 @@ public class DistReferralRewardServiceImpl extends ServiceImpl<DistReferralRewar
             role = distUserRoleService.getById(userId);
         }
         return role;
+    }
+
+    private int configuredManagerTarget() {
+        Integer target = deliveryRuleConfigService.getConfig().getManagerTargetOrderCount();
+        return target == null || target <= 0 ? DEFAULT_MANAGER_TARGET_COUNT : target;
     }
 
     private void assertMarketingManagerApplicantRole(DistUser user) {

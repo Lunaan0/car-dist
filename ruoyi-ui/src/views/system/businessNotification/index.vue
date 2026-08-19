@@ -74,8 +74,8 @@
       <el-table-column label="优先级" width="90">
         <template slot-scope="scope">{{ priorityLabel(scope.row.priority) }}</template>
       </el-table-column>
-      <el-table-column label="标题" prop="noticeTitle" min-width="180" show-overflow-tooltip />
-      <el-table-column label="内容" prop="noticeContent" min-width="260" show-overflow-tooltip />
+      <el-table-column label="标题" prop="displayNoticeTitle" min-width="180" show-overflow-tooltip />
+      <el-table-column label="内容" prop="displayNoticeContent" min-width="260" show-overflow-tooltip />
       <el-table-column label="状态" width="190">
         <template slot-scope="scope">
           <el-tag v-if="scope.row.overdue" type="danger" size="mini">已超时</el-tag>
@@ -104,6 +104,41 @@
       </template>
     </el-table>
     <pagination v-show="total > 0" :total="total" :page.sync="queryParams.pageNum" :limit.sync="queryParams.pageSize" @pagination="getList" />
+
+    <el-dialog
+      :title="detailDialogTitle"
+      :visible.sync="detailDialogVisible"
+      width="560px"
+      top="10vh"
+      custom-class="business-notification-detail"
+      @closed="resetDetailDialog"
+    >
+      <div v-loading="detailLoading" class="business-notification-detail-content">
+        <div class="business-notification-detail-message">
+          {{ detailData && detailData.displayNoticeContent ? detailData.displayNoticeContent : '暂无通知内容' }}
+        </div>
+        <el-collapse
+          v-if="technicalDetailItems.length > 0"
+          v-model="detailTechnicalPanels"
+          class="business-notification-technical"
+        >
+          <el-collapse-item title="技术详情" name="technical">
+            <dl class="business-notification-technical-list">
+              <div v-for="item in technicalDetailItems" :key="item.label" class="business-notification-technical-row">
+                <dt>{{ item.label }}</dt>
+                <dd>{{ item.value }}</dd>
+              </div>
+            </dl>
+          </el-collapse-item>
+        </el-collapse>
+      </div>
+      <span slot="footer">
+        <el-button @click="detailDialogVisible = false">关闭</el-button>
+        <el-button v-if="detailLocation" type="primary" icon="el-icon-position" @click="navigateFromDetail">
+          进入业务详情
+        </el-button>
+      </span>
+    </el-dialog>
 
     <el-dialog title="转派业务待办" :visible.sync="assignDialogVisible" width="460px">
       <el-form :model="assignForm" label-width="90px">
@@ -145,7 +180,10 @@ import {
   BUSINESS_NOTIFICATION_PRIORITY_OPTIONS,
   BUSINESS_NOTIFICATION_READ_STATUS_OPTIONS,
   BUSINESS_NOTIFICATION_PROCESS_STATUS_OPTIONS,
-  resolveBusinessNotificationLabel
+  buildBusinessNotificationTechnicalDetails,
+  toBusinessNotificationDisplayRow,
+  resolveBusinessNotificationLabel,
+  resolveBusinessNotificationTypeLabel
 } from '@/utils/businessNotificationDisplay'
 
 const UNASSIGNED_DEPT_VALUE = '__unassigned__'
@@ -177,6 +215,11 @@ export default {
       list: [],
       total: 0,
       summary: { unreadCount: 0, pendingCount: 0, overdueCount: 0 },
+      detailDialogVisible: false,
+      detailLoading: false,
+      detailData: null,
+      detailLocation: null,
+      detailTechnicalPanels: [],
       assignDialogVisible: false,
       assigning: false,
       assignees: [],
@@ -190,6 +233,16 @@ export default {
       unassignedDeptValue: UNASSIGNED_DEPT_VALUE,
       assignForm: { recipientId: null, assigneeUserId: null, remark: '' },
       queryParams: defaultQueryParams()
+    }
+  },
+  computed: {
+    detailDialogTitle() {
+      return this.detailData && this.detailData.displayNoticeTitle
+        ? this.detailData.displayNoticeTitle
+        : '业务通知'
+    },
+    technicalDetailItems() {
+      return buildBusinessNotificationTechnicalDetails(this.detailData)
     }
   },
   created() {
@@ -222,7 +275,7 @@ export default {
       this.loading = true
       listBusinessNotifications(this.buildQueryParams()).then(response => {
         const data = response.data || {}
-        this.list = data.records || []
+        this.list = (data.records || []).map(toBusinessNotificationDisplayRow)
         this.total = Number(data.total) || 0
         this.summary.unreadCount = Number(data.unreadCount) || 0
         this.summary.pendingCount = Number(data.pendingCount) || 0
@@ -239,7 +292,7 @@ export default {
       return matched ? matched.roleName : resolveBusinessNotificationLabel([], roleKey)
     },
     businessTypeLabel(businessType) {
-      return resolveBusinessNotificationLabel(this.businessTypeOptions, businessType)
+      return resolveBusinessNotificationTypeLabel(businessType)
     },
     priorityLabel(priority) {
       return resolveBusinessNotificationLabel(this.priorityOptions, priority)
@@ -251,24 +304,41 @@ export default {
       markBusinessNotificationRead(row.recipientId).then(() => this.getList())
     },
     viewDetail(row) {
+      this.detailData = toBusinessNotificationDisplayRow(row)
+      this.detailLocation = null
+      this.detailTechnicalPanels = []
+      this.detailDialogVisible = true
+      this.detailLoading = true
       getBusinessNotificationDetail(row.recipientId).then(response => {
         const data = response.data || {}
         const location = resolveBusinessNotificationNavigation(this.$store.state.permission.routes, data.navigationTarget)
+        this.detailData = toBusinessNotificationDisplayRow(data)
+        this.detailLocation = location
         if (data.navigationTarget && !location) {
           this.$modal.msgWarning('当前岗位暂无该业务页面权限，请联系管理员配置')
         } else if (!data.navigationTarget && data.requiresAction) {
           this.$modal.msgWarning('关联业务已不存在或暂不可查看')
         }
-        this.$alert(data.noticeContent || '', data.noticeTitle || '\u4E1A\u52A1\u901A\u77E5', {
-          confirmButtonText: location ? '\u8FDB\u5165\u4E1A\u52A1\u8BE6\u60C5' : '\u786E\u5B9A',
-          dangerouslyUseHTMLString: false
-        }).then(() => {
-          if (location && !navigateToAuthorizedRoute(this.$router, this.$store.state.permission.routes, location)) {
-            this.$modal.msgWarning('当前岗位暂无该业务页面权限，请联系管理员配置')
-          }
-        }).catch(() => {})
+      }).catch(() => {
+        this.detailDialogVisible = false
+      }).finally(() => {
+        this.detailLoading = false
         this.getList()
       })
+    },
+    resetDetailDialog() {
+      this.detailData = null
+      this.detailLocation = null
+      this.detailTechnicalPanels = []
+      this.detailLoading = false
+    },
+    navigateFromDetail() {
+      if (!this.detailLocation) return
+      if (!navigateToAuthorizedRoute(this.$router, this.$store.state.permission.routes, this.detailLocation)) {
+        this.$modal.msgWarning('当前岗位暂无该业务页面权限，请联系管理员配置')
+        return
+      }
+      this.detailDialogVisible = false
     },
     markAllRead() {
       if (this.summary.unreadCount === 0 || this.markAllReadLoading) return
@@ -343,4 +413,37 @@ export default {
 .filter-select { width: 190px; }
 .summary-row { display: flex; align-items: center; gap: 12px; padding: 14px 0; }
 .notification-empty { display: flex; align-items: center; justify-content: center; gap: 8px; }
+.business-notification-detail-content { min-height: 96px; }
+.business-notification-detail-message {
+  color: #303133;
+  font-size: 14px;
+  line-height: 1.8;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.business-notification-technical { margin-top: 20px; }
+.business-notification-technical-list { margin: 0; }
+.business-notification-technical-row {
+  display: grid;
+  grid-template-columns: 104px minmax(0, 1fr);
+  gap: 12px;
+  padding: 8px 0;
+  border-bottom: 1px solid #ebeef5;
+}
+.business-notification-technical-row:last-child { border-bottom: 0; }
+.business-notification-technical-row dt { color: #606266; font-weight: 500; }
+.business-notification-technical-row dd {
+  min-width: 0;
+  margin: 0;
+  color: #303133;
+  font-family: Consolas, Monaco, monospace;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 640px) {
+  .business-notification-page >>> .business-notification-detail {
+    width: calc(100% - 24px) !important;
+    margin-top: 6vh !important;
+  }
+  .business-notification-technical-row { grid-template-columns: 1fr; gap: 4px; }
+}
 </style>

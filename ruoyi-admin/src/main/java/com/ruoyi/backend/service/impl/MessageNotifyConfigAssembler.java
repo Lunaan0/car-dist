@@ -22,10 +22,28 @@ import java.util.Map;
 class MessageNotifyConfigAssembler {
 
     private static final String CONFIG_DESCRIPTION =
-        "统一维护订单、线索、售后、续保、佣金、提现、业绩、系统公告、权益、异常任务、维保改期和车辆保养十二类消息的触达规则、文案模板与推送时机";
+        "统一维护订单、线索、售后、续保、佣金、提现、业绩、系统公告、权益、异常任务、维保改期、车辆保养、月供逾期和月供到期十四类消息的触达规则、文案模板与推送时机";
     private static final List<String> SCENE_ORDER = List.of(
         "order", "lead", "after_sale", "insurance_renewal", "commission", "withdrawal", "performance",
-        "system_announcement", "benefit", "exception", "maintenance_appointment_change", "vehicle_maintenance_due");
+        "system_announcement", "benefit", "exception", "maintenance_appointment_change", "vehicle_maintenance_due",
+        "repayment_overdue", "repayment_due_reminder");
+    /**
+     * 月供场景由金融模块人工触发，但仍必须纳入统一通知配置的完整目录。
+     * 否则即使迁移已写入场景表，配置装配时也会将其过滤，Outbox 消费端就无法找到场景并持续重试。
+     */
+    private static final Map<String, RepaymentSceneDefinition> REPAYMENT_SCENES = Map.of(
+        "repayment_overdue", new RepaymentSceneDefinition(
+            "月供逾期提醒", "repayment", "月供还款",
+            "金融部人工确认以租代购月供逾期或再次催还时通知购车客户",
+            "manual_overdue", "金融部人工确认后", "购车客户",
+            "月供逾期提醒", "您的{vehicleName}第{periodNo}期月供已逾期，应还日期为{dueDate}，请尽快联系金融部处理。",
+            "您的{vehicleName}第{periodNo}期月供已逾期，请登录 App 查看并及时处理。"),
+        "repayment_due_reminder", new RepaymentSceneDefinition(
+            "月供到期提醒", "repayment", "月供还款",
+            "金融部人工提醒以租代购客户提前安排月供还款",
+            "manual_before_due", "金融部人工提交后", "购车客户",
+            "月供到期提醒", "您的{vehicleName}第{periodNo}期月供应还日期为{dueDate}，请提前安排还款。",
+            "您的{vehicleName}第{periodNo}期月供应还日期为{dueDate}，请登录 App 查看并提前安排还款。"));
     private static final Map<String, String> BUSINESS_TYPE_CODE_MAP = withMaintenanceScenes(Map.of(
         "withdrawal", "finance_withdrawal",
         "order", "trade_order",
@@ -177,7 +195,7 @@ class MessageNotifyConfigAssembler {
         }
         Map<String, DistMessageNotifySceneDTO> sceneMap = new LinkedHashMap<>();
         for (DistMessageNotifySceneDTO scene : dto.getSceneConfigs()) {
-            if (scene == null || !SCENE_NAME_MAP.containsKey(scene.getSceneCode())) {
+            if (scene == null || !SCENE_ORDER.contains(scene.getSceneCode())) {
                 throw new ServiceException("存在不支持的通知场景: "
                     + (scene == null ? null : scene.getSceneCode()));
             }
@@ -187,7 +205,7 @@ class MessageNotifyConfigAssembler {
         }
         for (String sceneCode : SCENE_ORDER) {
             if (!sceneMap.containsKey(sceneCode)) {
-                throw new ServiceException("缺少通知场景配置: " + SCENE_NAME_MAP.get(sceneCode));
+                throw new ServiceException("缺少通知场景配置: " + sceneName(sceneCode));
             }
         }
     }
@@ -235,9 +253,7 @@ class MessageNotifyConfigAssembler {
         List<DistMessageNotifySceneDTO> scenes = new ArrayList<>();
         for (String sceneCode : SCENE_ORDER) {
             boolean appEnabled = !"exception".equals(sceneCode);
-            boolean externalChannelEnabled = !"exception".equals(sceneCode)
-                && !"maintenance_appointment_change".equals(sceneCode)
-                && !"vehicle_maintenance_due".equals(sceneCode);
+            boolean externalChannelEnabled = isExternalChannelEnabled(sceneCode);
             DistMessageNotifySceneDTO target = buildScene(sceneCode, appEnabled,
                 externalChannelEnabled, externalChannelEnabled);
             mergeScene(target, parsedMap.get(sceneCode));
@@ -267,7 +283,7 @@ class MessageNotifyConfigAssembler {
                 .filter(item -> sceneCode.equals(item.getSceneCode()))
                 .findFirst()
                 .orElseThrow(() -> new ServiceException(
-                    "缺少通知场景配置: " + SCENE_NAME_MAP.get(sceneCode)));
+                    "缺少通知场景配置: " + sceneName(sceneCode)));
             DistMessageNotifySceneDTO target = buildScene(sceneCode,
                 source.getAppPushEnabled(), source.getSmsEnabled(), source.getWechatEnabled());
             mergeScene(target, source);
@@ -326,9 +342,7 @@ class MessageNotifyConfigAssembler {
         List<DistMessageNotifySceneDTO> scenes = new ArrayList<>();
         for (String sceneCode : SCENE_ORDER) {
             boolean appEnabled = !"exception".equals(sceneCode);
-            boolean externalChannelEnabled = !"exception".equals(sceneCode)
-                && !"maintenance_appointment_change".equals(sceneCode)
-                && !"vehicle_maintenance_due".equals(sceneCode);
+            boolean externalChannelEnabled = isExternalChannelEnabled(sceneCode);
             scenes.add(buildScene(sceneCode, appEnabled, externalChannelEnabled, externalChannelEnabled));
         }
         return scenes;
@@ -336,6 +350,10 @@ class MessageNotifyConfigAssembler {
 
     private DistMessageNotifySceneDTO buildScene(String sceneCode, Boolean appPushEnabled,
                                                   Boolean smsEnabled, Boolean wechatEnabled) {
+        RepaymentSceneDefinition repaymentScene = REPAYMENT_SCENES.get(sceneCode);
+        if (repaymentScene != null) {
+            return buildRepaymentScene(sceneCode, repaymentScene);
+        }
         DistMessageNotifySceneDTO scene = new DistMessageNotifySceneDTO();
         scene.setSceneCode(sceneCode);
         scene.setSceneName(SCENE_NAME_MAP.get(sceneCode));
@@ -360,6 +378,62 @@ class MessageNotifyConfigAssembler {
         scene.setSortOrder(SCENE_ORDER.indexOf(sceneCode) + 1);
         scene.setRemark("支持总部统一调整触达规则与文案模板");
         return scene;
+    }
+
+    /**
+     * 两类月供提醒的站内消息必须固定开启，短信和微信均默认关闭；短信模板审核并启用后，
+     * 才由模板表覆盖短信开关和模板编码，不能沿用普通场景默认开启外部渠道的策略。
+     */
+    private DistMessageNotifySceneDTO buildRepaymentScene(String sceneCode, RepaymentSceneDefinition definition) {
+        DistMessageNotifySceneDTO scene = new DistMessageNotifySceneDTO();
+        scene.setSceneCode(sceneCode);
+        scene.setSceneName(definition.sceneName());
+        scene.setBusinessTypeCode(definition.businessTypeCode());
+        scene.setBusinessTypeName(definition.businessTypeName());
+        scene.setSceneDescription(definition.sceneDescription());
+        scene.setTriggerTimingCode(definition.triggerTimingCode());
+        scene.setTriggerTimingName(definition.triggerTimingName());
+        scene.setReceiverScope(definition.receiverScope());
+        scene.setSceneEnabled(true);
+        scene.setAppPushEnabled(true);
+        scene.setAppPushTitleTemplate(definition.appPushTitleTemplate());
+        scene.setAppPushContentTemplate(definition.appPushContentTemplate());
+        scene.setAppPushRedirectPath("/pages/owner/monthly-deduction");
+        scene.setSmsEnabled(false);
+        scene.setSmsContentExample(definition.smsContentExample());
+        scene.setWechatEnabled(false);
+        scene.setWechatTemplateId(null);
+        scene.setWechatPagePath("/pages/owner/monthly-deduction");
+        scene.setWechatContentExample("本场景不发送微信订阅消息");
+        scene.setSortOrder(SCENE_ORDER.indexOf(sceneCode) + 1);
+        scene.setRemark("站内通知固定生成；短信配置模板后可按需开启；不发送微信");
+        return scene;
+    }
+
+    private boolean isExternalChannelEnabled(String sceneCode) {
+        return !"exception".equals(sceneCode)
+            && !"maintenance_appointment_change".equals(sceneCode)
+            && !"vehicle_maintenance_due".equals(sceneCode)
+            && !REPAYMENT_SCENES.containsKey(sceneCode);
+    }
+
+    private String sceneName(String sceneCode) {
+        RepaymentSceneDefinition repaymentScene = REPAYMENT_SCENES.get(sceneCode);
+        return repaymentScene == null ? SCENE_NAME_MAP.get(sceneCode) : repaymentScene.sceneName();
+    }
+
+    private record RepaymentSceneDefinition(
+        String sceneName,
+        String businessTypeCode,
+        String businessTypeName,
+        String sceneDescription,
+        String triggerTimingCode,
+        String triggerTimingName,
+        String receiverScope,
+        String appPushTitleTemplate,
+        String appPushContentTemplate,
+        String smsContentExample
+    ) {
     }
 
     private void mergeScene(DistMessageNotifySceneDTO target, DistMessageNotifySceneDTO source) {

@@ -97,6 +97,8 @@ public class AppMineVO {
         private LocalDate nextPaymentDate;
         @Schema(description = "下次应还金额，单位分")
         private Long nextPaymentAmountCents;
+        @Schema(description = "月供收款方：bank 银行，company 公司")
+        private String repaymentRecipientType;
         @Schema(description = "贷款机构")
         private String repaymentInstitutionName;
         @Schema(description = "贷款总期数")

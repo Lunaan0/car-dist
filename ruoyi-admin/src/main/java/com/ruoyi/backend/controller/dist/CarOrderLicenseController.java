@@ -4,6 +4,10 @@ import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.ruoyi.backend.entity.dto.CarOrderLicenseArchiveDTO;
 import com.ruoyi.backend.entity.dto.CarOrderLicenseActualFeeDTO;
 import com.ruoyi.backend.entity.dto.CarOrderLicenseMaterialReviewDTO;
+import com.ruoyi.backend.entity.dto.CarOrderLicenseTempPlateReviewDTO;
+import com.ruoyi.backend.entity.dto.CarOrderLicenseMortgageDTO;
+import com.ruoyi.backend.entity.dto.CarOrderLicenseTempPlateSaveDTO;
+import com.ruoyi.backend.entity.dto.CarOrderLicenseForceDeliveryDTO;
 import com.ruoyi.backend.entity.dto.CarOrderLicenseMaterialSaveDTO;
 import com.ruoyi.backend.entity.dto.CarOrderLicensePageDTO;
 import com.ruoyi.backend.entity.dto.CarOrderLicenseProgressDTO;
@@ -96,6 +100,38 @@ public class CarOrderLicenseController {
     @PutMapping("/material-review")
     public Result<Void> reviewMaterial(@Valid @RequestBody CarOrderLicenseMaterialReviewDTO dto) {
         licenseService.reviewMaterial(dto);
+        return Result.success();
+    }
+
+    @PreAuthorize("@ss.hasPermi('dist:car-order-license:edit')")
+    @Log(title = "临牌资料审核", businessType = BusinessType.UPDATE)
+    @PutMapping("/temp-plate-review")
+    public Result<Void> reviewTempPlate(@Valid @RequestBody CarOrderLicenseTempPlateReviewDTO dto) {
+        licenseService.reviewTempPlate(dto);
+        return Result.success();
+    }
+
+    @PreAuthorize("@ss.hasPermi('dist:car-order-license:edit')")
+    @Log(title = "临牌资料登记", businessType = BusinessType.INSERT)
+    @PostMapping("/temp-plate")
+    public Result<Void> saveTempPlate(@Valid @RequestBody CarOrderLicenseTempPlateSaveDTO dto) {
+        licenseService.saveTempPlate(dto);
+        return Result.success();
+    }
+
+    @PreAuthorize("@ss.hasPermi('dist:car-order-license:edit')")
+    @Log(title = "临牌强制交车放行", businessType = BusinessType.UPDATE)
+    @PutMapping("/force-delivery")
+    public Result<Void> forceDelivery(@Valid @RequestBody CarOrderLicenseForceDeliveryDTO dto) {
+        licenseService.forceDelivery(dto);
+        return Result.success();
+    }
+
+    @PreAuthorize("@ss.hasPermi('dist:car-order-license:edit')")
+    @Log(title = "抵押办理", businessType = BusinessType.UPDATE)
+    @PutMapping("/mortgage")
+    public Result<Void> updateMortgage(@Valid @RequestBody CarOrderLicenseMortgageDTO dto) {
+        licenseService.updateMortgage(dto);
         return Result.success();
     }
 

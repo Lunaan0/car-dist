@@ -164,6 +164,12 @@ public class DistRescueOrder extends BaseEntity {
      */
     private String reviewDeleted;
 
+    /** 评价已写入技师评分聚合：0否，1是。未关联技师的历史评价保持为 0。 */
+    private String ratingApplied;
+
+    /** 评价实际累计评分时的技师评分代次；下架时仅撤销同一代次的贡献。 */
+    private Integer ratingApplyEpoch;
+
     /**
      * 逻辑删除标记：0 表示正常，2 表示已删除。订单记录保留用于对账，不执行物理删除。
      */

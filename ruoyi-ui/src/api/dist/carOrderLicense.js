@@ -36,6 +36,22 @@ export function reviewCarOrderLicenseMaterial(data) {
   return request({ url: '/car-order-license/material-review', method: 'put', data })
 }
 
+export function saveCarOrderLicenseTempPlate(data) {
+  return request({ url: '/car-order-license/temp-plate', method: 'post', data })
+}
+
+export function reviewCarOrderLicenseTempPlate(data) {
+  return request({ url: '/car-order-license/temp-plate-review', method: 'put', data })
+}
+
+export function updateCarOrderLicenseMortgage(data) {
+  return request({ url: '/car-order-license/mortgage', method: 'put', data })
+}
+
+export function forceCarOrderLicenseDelivery(data) {
+  return request({ url: '/car-order-license/force-delivery', method: 'put', data })
+}
+
 export function uploadCarOrderLicenseFile(licenseId, file, category) {
   const data = new FormData()
   data.append('file', file)

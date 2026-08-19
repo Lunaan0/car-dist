@@ -248,6 +248,8 @@ public class CarOrderServiceImpl extends ServiceImpl<DistOrderMapper, CarOrder> 
         CarModel model = variant != null && variant.getModelId() != null ? carModelMapper.selectById(variant.getModelId()) : null;
         String paymentType = order.getPaymentType() != null ? order.getPaymentType().getValue() : null;
         String repaymentStatus = resolveRepaymentStatus(info, financeCase, remainingPeriods);
+        String repaymentRecipientType = financeCase == null || !isNotBlank(financeCase.getRepaymentRecipientType())
+            ? "bank" : financeCase.getRepaymentRecipientType();
         AppUserReminderSettingVO setting = reminderSettingService.getReminderSetting(resolveOwnerUserId(order));
         AppOrderRepaymentDetailVO.NextRepaymentVO nextRepayment = buildNextRepayment(records);
         DistLoanSettlementCase settlementCase = getProcessingSettlementCase(orderId);
@@ -258,6 +260,7 @@ public class CarOrderServiceImpl extends ServiceImpl<DistOrderMapper, CarOrder> 
             .modelName(model != null ? model.getName() : null)
             .variantName(variant != null ? variant.getName() : null)
             .paymentType(paymentType)
+            .repaymentRecipientType(repaymentRecipientType)
             .repaymentBank(financeCase != null && isNotBlank(financeCase.getInstitutionName())
                 ? financeCase.getInstitutionName() : info.getRepaymentBank())
             .loanAmountCents(loanAmountCents)
@@ -268,7 +271,8 @@ public class CarOrderServiceImpl extends ServiceImpl<DistOrderMapper, CarOrder> 
             .remainingPrincipalCents(remainingPrincipalCents)
             .repaymentStatus(repaymentStatus)
             .nextRepayment(nextRepayment)
-            .reminder(repaymentReminderPolicy.build(nextRepayment, setting, settlementCase, LocalDate.now()))
+            .reminder(repaymentReminderPolicy.build(nextRepayment, setting, settlementCase,
+                LocalDate.now(), repaymentRecipientType))
             .repaymentGuide(buildRepaymentGuide(financeCase, info))
             .discountSummary(buildDiscountSummary(totalDiscountCents, discountedPeriods))
             .progressList(buildProgressList(totalPeriods, records))
@@ -458,12 +462,14 @@ public class CarOrderServiceImpl extends ServiceImpl<DistOrderMapper, CarOrder> 
         String contactName = blankToNull(sysConfigService.selectConfigByKey(FINANCE_CONTACT_NAME_KEY));
         String contactPhone = blankToNull(sysConfigService.selectConfigByKey(FINANCE_CONTACT_PHONE_KEY));
         return AppOrderRepaymentDetailVO.RepaymentGuideVO.builder()
-            .mode("BANK")
+            .mode(financeCase != null && "company".equals(financeCase.getRepaymentRecipientType()) ? "COMPANY" : "BANK")
             .canPayInApp(false)
             .institutionName(institution)
             .financeContactName(contactName == null ? "金融部" : contactName)
             .financeContactPhone(contactPhone)
-            .description("请通过贷款银行约定的还款账户或扣款方式还款；APP不收取月供。银行到账、公司代还和提前结清由金融部登记。")
+            .description(financeCase != null && "company".equals(financeCase.getRepaymentRecipientType())
+                ? "请按公司约定方式完成月供；APP不收取月供，到账结果由金融部登记。"
+                : "请通过贷款银行约定的还款账户或扣款方式还款；APP不收取月供。")
             .build();
     }
 
@@ -489,7 +495,6 @@ public class CarOrderServiceImpl extends ServiceImpl<DistOrderMapper, CarOrder> 
         if (record == null) return STATUS_UNPAID;
         if (STATUS_PAID.equals(record.getStatus())) return STATUS_PAID;
         if ("closed".equals(record.getStatus())) return "closed";
-        if (record.getDueDate() != null && record.getDueDate().isBefore(LocalDate.now())) return STATUS_OVERDUE;
         return isNotBlank(record.getStatus()) ? record.getStatus() : STATUS_UNPAID;
     }
 

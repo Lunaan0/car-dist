@@ -37,8 +37,22 @@ public class CarOrderLicenseDetailVO extends CarOrderLicensePageVO {
     private String feeAdjustmentStatus;
     @JsonFormat(pattern = "yyyy-MM-dd HH:mm:ss")
     private LocalDateTime finalPaymentPaidTime;
+    /** 正式交付是登记车管所受理的独立前置条件，详情页需明确展示而不能合并成笼统错误。 */
+    @JsonFormat(pattern = "yyyy-MM-dd HH:mm:ss")
+    private LocalDateTime deliveredTime;
     @JsonFormat(pattern = "yyyy-MM-dd HH:mm:ss")
     private LocalDateTime archiveTime;
+    private String tempPlateMode;
+    private String tempPlateObjectKey;
+    private String tempPlateReviewStatus;
+    private String tempPlateReviewRemark;
+    private String forcedDeliveryReason;
+    private String formalRegistrationCertificateObjectKey;
+    private String mortgageStatus;
+    @JsonFormat(pattern = "yyyy-MM-dd HH:mm:ss")
+    private LocalDateTime mortgageCompletedTime;
+    private String mortgageCertificateObjectKey;
+    private Boolean greenBookSubmittedToBank;
     private List<CarOrderLicenseMaterialVO> materials;
     private List<CarOrderLicenseEventVO> events;
 }

@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper
+    PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+    "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.ruoyi.agent.mapper.HumanCustomerOwnerReadMapper">
+    <select id="countUnreadSalesmanMessagesForOwner" resultType="java.lang.Long">
+        SELECT COUNT(*)
+        FROM agent_human_message human_message
+        INNER JOIN agent_human_session human_session
+            ON human_session.id = human_message.session_id
+        LEFT JOIN agent_human_session_owner_read read_cursor
+            ON read_cursor.session_id = human_session.id
+            AND read_cursor.owner_user_id = #{ownerUserId}
+        WHERE human_session.owner_user_id = #{ownerUserId}
+          AND human_session.status IN ('waiting', 'assigned', 'chatting')
+          AND human_message.sender_type = 'salesman'
+          AND human_message.id &gt; COALESCE(read_cursor.last_read_message_id, 0)
+    </select>
+
+    <insert id="upsertReadCursor">
+        INSERT INTO agent_human_session_owner_read
+            (session_id, owner_user_id, last_read_message_id, read_time)
+        VALUES
+            (#{sessionId}, #{ownerUserId}, #{lastReadMessageId}, CURRENT_TIMESTAMP)
+        ON DUPLICATE KEY UPDATE
+            last_read_message_id = GREATEST(last_read_message_id, VALUES(last_read_message_id)),
+            read_time = CURRENT_TIMESTAMP
+    </insert>
+</mapper>

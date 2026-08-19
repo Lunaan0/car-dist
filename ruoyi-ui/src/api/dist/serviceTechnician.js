@@ -29,6 +29,18 @@ export function updateServiceTechnicianSkillStatus(data) {
   return request({ url: '/dist/service-technician/skill-status', method: 'put', data: data })
 }
 
+export function listServiceTechnicianOrders(technicianId, query) {
+  return request({ url: `/dist/service-technician/${technicianId}/orders`, method: 'get', params: query })
+}
+
+export function listServiceTechnicianRatingLogs(technicianId, query) {
+  return request({ url: `/dist/service-technician/${technicianId}/rating-logs`, method: 'get', params: query })
+}
+
+export function updateServiceTechnicianRating(technicianId, data) {
+  return request({ url: `/dist/service-technician/${technicianId}/rating`, method: 'put', data })
+}
+
 /** 仅返回满足当前订单技能要求且可接单的技师，派单前由服务端再次校验。 */
 export function listDispatchCandidates(orderType, orderId) {
   return request({ url: '/dist/service-technician/candidates', method: 'get', params: { orderType, orderId } })

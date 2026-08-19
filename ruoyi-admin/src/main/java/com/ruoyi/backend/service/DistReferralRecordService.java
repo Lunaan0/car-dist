@@ -24,7 +24,7 @@ public class DistReferralRecordService extends ServiceImpl<DistReferralRecordMap
      * 返回营销主管申请使用的实时有效订单数。
      *
      * <p>该统计同时适用于车主和业务员推荐人；角色只决定推广资格如何取得，不改变
-     * “三位不同车主形成有效购车订单”的计算口径：全款订单完成，或贷款订单支付定金。</p>
+     * “三张完成交付的有效购车订单”的计算口径：合同已签、尾款已付、车辆已交付且订单完成。</p>
      */
     public int countMarketingManagerQualifiedOrders(Long promoterUserId) {
         if (promoterUserId == null) {

@@ -15,6 +15,10 @@ import com.ruoyi.backend.entity.domain.CarVehicle;
 import com.ruoyi.backend.entity.dto.CarOrderLicenseArchiveDTO;
 import com.ruoyi.backend.entity.dto.CarOrderLicenseActualFeeDTO;
 import com.ruoyi.backend.entity.dto.CarOrderLicenseMaterialReviewDTO;
+import com.ruoyi.backend.entity.dto.CarOrderLicenseTempPlateReviewDTO;
+import com.ruoyi.backend.entity.dto.CarOrderLicenseMortgageDTO;
+import com.ruoyi.backend.entity.dto.CarOrderLicenseTempPlateSaveDTO;
+import com.ruoyi.backend.entity.dto.CarOrderLicenseForceDeliveryDTO;
 import com.ruoyi.backend.entity.dto.CarOrderLicenseMaterialSaveDTO;
 import com.ruoyi.backend.entity.dto.CarOrderLicensePageDTO;
 import com.ruoyi.backend.entity.dto.CarOrderLicenseProgressDTO;
@@ -26,6 +30,7 @@ import com.ruoyi.backend.entity.vo.CarOrderLicenseEventVO;
 import com.ruoyi.backend.entity.vo.CarOrderLicenseMaterialVO;
 import com.ruoyi.backend.entity.vo.CarOrderLicensePageVO;
 import com.ruoyi.backend.entity.vo.CarOrderLicenseStatisticsVO;
+import com.ruoyi.backend.enums.PaymentType;
 import com.ruoyi.backend.mapper.CarOrderInfoMapper;
 import com.ruoyi.backend.mapper.CarOrderLicenseEventMapper;
 import com.ruoyi.backend.mapper.CarOrderLicenseMapper;
@@ -84,7 +89,12 @@ public class CarOrderLicenseServiceImpl implements ICarOrderLicenseService {
     private static final String REVIEW_TARGET_MATERIAL = "MATERIAL";
     private static final String REVIEW_TARGET_OWNER_SELECTION = "OWNER_SELECTION";
     private static final Set<String> REQUIRED_MATERIAL_TYPES = Set.of(
-        "IDENTITY_PROOF", "VEHICLE_CERTIFICATE", "PURCHASE_INVOICE", "COMPULSORY_INSURANCE");
+        "IDENTITY_PROOF", "VEHICLE_CERTIFICATE", "PURCHASE_INVOICE", "ENVIRONMENTAL_LIST",
+        "COMPULSORY_INSURANCE", "COMMERCIAL_INSURANCE", "PERSONAL_ACCIDENT_INSURANCE");
+    private static final Set<String> ALLOWED_MATERIAL_TYPES = Set.of(
+        "IDENTITY_PROOF", "VEHICLE_CERTIFICATE", "PURCHASE_INVOICE", "ENVIRONMENTAL_LIST",
+        "COMPULSORY_INSURANCE", "COMMERCIAL_INSURANCE", "PERSONAL_ACCIDENT_INSURANCE",
+        "IMPORT_CUSTOMS_DECLARATION");
 
     private final CarOrderLicenseMapper licenseMapper;
     private final CarOrderLicenseMaterialMapper materialMapper;
@@ -178,8 +188,8 @@ public class CarOrderLicenseServiceImpl implements ICarOrderLicenseService {
             throw new ServiceException("当前上牌状态不能新增资料");
         }
         String materialType = dto.getMaterialType().trim().toUpperCase();
-        if (!REQUIRED_MATERIAL_TYPES.contains(materialType)) {
-            throw new ServiceException("资料类型不合法，必须为身份证明、车辆合格证、购车发票或交强险凭证");
+        if (!ALLOWED_MATERIAL_TYPES.contains(materialType)) {
+            throw new ServiceException("资料类型不属于车辆上牌资料清单");
         }
         String objectKey = requireObjectKey(dto.getObjectKey(), licenseId, "material", "上牌资料");
         boolean duplicated = materialMapper.selectCount(new LambdaQueryWrapper<CarOrderLicenseMaterial>()
@@ -251,6 +261,129 @@ public class CarOrderLicenseServiceImpl implements ICarOrderLicenseService {
     }
 
     @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void reviewTempPlate(CarOrderLicenseTempPlateReviewDTO dto) {
+        CarOrderLicense license = requireLicense(dto.getLicenseId());
+        String previousStatus = license.getLicenseStatus();
+        if (!Set.of("SELF", "DEALER").contains(trimToNull(license.getTempPlateMode()))) {
+            throw new ServiceException("请先登记临牌办理方式");
+        }
+        if (!"PENDING".equals(license.getTempPlateReviewStatus())) {
+            throw new ServiceException("当前临牌资料不在待审核状态");
+        }
+        String result = dto.getReviewStatus().trim().toUpperCase();
+        if (!Set.of("APPROVED", "REJECTED").contains(result)) {
+            throw new ServiceException("临牌审核结果只能为APPROVED或REJECTED");
+        }
+        String remark = trimToNull(dto.getReviewRemark());
+        if ("REJECTED".equals(result) && remark == null) {
+            throw new ServiceException("驳回临牌资料时必须填写原因");
+        }
+        if (StringUtils.isBlank(license.getTempPlateObjectKey())) {
+            throw new ServiceException("请先上传临牌凭证");
+        }
+        license.setTempPlateReviewStatus(result);
+        license.setTempPlateReviewRemark(remark);
+        license.setTempPlateReviewedBy(SecurityUtils.getUsername());
+        license.setTempPlateReviewedTime(LocalDateTime.now());
+        if ("APPROVED".equals(result)) {
+            license.setLicenseStatus("TEMP_PLATE_COMPLETED");
+        } else {
+            // 驳回后退回待补传，主状态变化同时充当并发审核的乐观锁，旧凭证不能被再次改判。
+            license.setLicenseStatus("TEMP_PLATE_PENDING");
+        }
+        updateLicense(license, previousStatus);
+        appendEvent(license.getId(), "TEMP_PLATE_REVIEW", previousStatus, license.getLicenseStatus(),
+            "临牌资料" + ("APPROVED".equals(result) ? "审核通过" : "审核驳回：" + remark));
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void saveTempPlate(CarOrderLicenseTempPlateSaveDTO dto) {
+        CarOrderLicense license = requireLicense(dto.getLicenseId());
+        String mode = dto.getTempPlateMode().trim().toUpperCase();
+        if (!Set.of("SELF", "DEALER").contains(mode)) {
+            throw new ServiceException("临牌办理方式只能为SELF或DEALER");
+        }
+        String objectKey = requireObjectKey(dto.getObjectKey(), license.getId(), "temp-plate", "临牌凭证");
+        String previous = license.getLicenseStatus();
+        if (!Set.of("MATERIAL_REVIEW", "TEMP_PLATE_PENDING", "TEMP_PLATE_REVIEW").contains(previous)) {
+            throw new ServiceException("当前牌证状态不能登记临牌");
+        }
+        if (!REVIEW_APPROVED.equals(license.getMaterialStatus()) || hasPendingMaterial(license.getId())
+            || !hasAllRequiredMaterialsApproved(license.getId())) {
+            throw new ServiceException("上牌资料全部审核通过后才能登记临牌");
+        }
+        license.setTempPlateMode(mode);
+        license.setTempPlateObjectKey(objectKey);
+        license.setTempPlateReviewStatus("PENDING");
+        license.setTempPlateReviewRemark(null);
+        license.setLicenseStatus("TEMP_PLATE_REVIEW");
+        updateLicense(license, previous);
+        appendEvent(license.getId(), "TEMP_PLATE_UPLOAD", previous, "TEMP_PLATE_REVIEW",
+            "登记临牌凭证：" + dto.getFileName().trim());
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void forceDelivery(CarOrderLicenseForceDeliveryDTO dto) {
+        CarOrderLicense license = requireLicense(dto.getLicenseId());
+        String previousStatus = license.getLicenseStatus();
+        if (!Set.of("TEMP_PLATE_PENDING", "TEMP_PLATE_REVIEW").contains(previousStatus)) {
+            throw new ServiceException("仅临牌待办理或待审核状态允许强制交车放行");
+        }
+        String reason = trimToNull(dto.getReason());
+        if (reason == null || reason.length() > 500) throw new ServiceException("强制放行原因不能为空且不能超过500字");
+        license.setForcedDeliveryReason(reason);
+        license.setLicenseStatus("READY_FOR_DELIVERY");
+        updateLicense(license, previousStatus);
+        appendEvent(license.getId(), "FORCE_DELIVERY", previousStatus, "READY_FOR_DELIVERY", "临牌未完成，强制放行：" + reason);
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void updateMortgage(CarOrderLicenseMortgageDTO dto) {
+        CarOrderLicense license = requireLicense(dto.getLicenseId());
+        String previousStatus = license.getLicenseStatus();
+        CarOrder order = orderMapper.selectById(license.getOrderId());
+        if (order == null || !PaymentType.LOAN.equals(order.getPaymentType())) {
+            throw new ServiceException("仅贷款订单需要办理抵押");
+        }
+        if (!"ARCHIVED".equals(license.getLicenseStatus()) && !"MORTGAGE_PENDING".equals(license.getLicenseStatus())
+            && !"MORTGAGE_PROCESSING".equals(license.getLicenseStatus())) {
+            throw new ServiceException("行驶证和绿本归档后才能办理抵押");
+        }
+        String status = trimToNull(dto.getMortgageStatus());
+        status = status == null ? null : status.toUpperCase();
+        if (!Set.of("PENDING", "PROCESSING", "COMPLETED").contains(status)) {
+            throw new ServiceException("抵押状态不合法");
+        }
+        if ("MORTGAGE_PENDING".equals(previousStatus) && !Set.of("PENDING", "PROCESSING").contains(status)) {
+            throw new ServiceException("待抵押任务必须先进入办理中，不能直接完成");
+        }
+        if ("MORTGAGE_PROCESSING".equals(previousStatus) && !Set.of("PROCESSING", "COMPLETED").contains(status)) {
+            throw new ServiceException("抵押办理状态不能回退");
+        }
+        String certificateKey = trimToNull(dto.getMortgageCertificateObjectKey());
+        if ("COMPLETED".equals(status)
+            && (certificateKey == null || !Boolean.TRUE.equals(dto.getGreenBookSubmittedToBank()))) {
+            throw new ServiceException("抵押完成必须上传抵押凭证并确认绿本已交银行");
+        }
+        if (certificateKey != null) {
+            certificateKey = requireObjectKey(certificateKey, license.getId(), "mortgage", "抵押凭证");
+        }
+        license.setMortgageStatus(status);
+        license.setMortgageCertificateObjectKey(certificateKey == null
+            ? license.getMortgageCertificateObjectKey() : certificateKey);
+        license.setGreenBookSubmittedToBank(Boolean.TRUE.equals(dto.getGreenBookSubmittedToBank()));
+        license.setMortgageCompletedTime("COMPLETED".equals(status) ? LocalDateTime.now() : null);
+        license.setLicenseStatus("COMPLETED".equals(status) ? "MORTGAGE_COMPLETED" : "MORTGAGE_PROCESSING");
+        updateLicense(license, previousStatus);
+        appendEvent(license.getId(), "MORTGAGE_UPDATE", previousStatus, license.getLicenseStatus(),
+            "抵押状态更新为：" + status);
+    }
+
+    @Override
     public List<CarOrderLicenseMaterialVO> listMaterials(Long licenseId) {
         CarOrderLicense license = requireLicense(licenseId);
         List<CarOrderLicenseMaterialVO> materials = materialMapper.selectList(new LambdaQueryWrapper<CarOrderLicenseMaterial>()
@@ -299,7 +432,10 @@ public class CarOrderLicenseServiceImpl implements ICarOrderLicenseService {
         boolean isSnapshotFile = key.equals(license.getAcceptanceVoucherObjectKey())
             || key.equals(license.getOwnerSelectionVoucherObjectKey())
             || key.equals(license.getDrivingLicenseObjectKey())
-            || key.equals(license.getRegistrationArchiveObjectKey());
+            || key.equals(license.getRegistrationArchiveObjectKey())
+            || key.equals(license.getFormalRegistrationCertificateObjectKey())
+            || key.equals(license.getTempPlateObjectKey())
+            || key.equals(license.getMortgageCertificateObjectKey());
         CarOrderLicenseMaterial material = materialMapper.selectOne(new LambdaQueryWrapper<CarOrderLicenseMaterial>()
             .eq(CarOrderLicenseMaterial::getLicenseId, licenseId)
             .eq(CarOrderLicenseMaterial::getObjectKey, key)
@@ -313,17 +449,27 @@ public class CarOrderLicenseServiceImpl implements ICarOrderLicenseService {
     public void updateProgress(CarOrderLicenseProgressDTO dto) {
         CarOrderLicense license = requireLicense(dto.getLicenseId());
         String target = dto.getLicenseStatus().trim().toUpperCase();
-        if (!PROCESSING.equals(target) || !MATERIAL_REVIEW.equals(license.getLicenseStatus())
-            || !REVIEW_APPROVED.equals(license.getMaterialStatus()) || hasPendingMaterial(license.getId())
+        String previousStatus = license.getLicenseStatus();
+        if (!PROCESSING.equals(target)) {
+            throw new ServiceException("正式上牌受理只能登记为办理中状态");
+        }
+        if (!REVIEW_APPROVED.equals(license.getMaterialStatus()) || hasPendingMaterial(license.getId())
             || !hasAllRequiredMaterialsApproved(license.getId())) {
-            throw new ServiceException("全部资料审核通过后，才能登记受理并进入办理中");
+            throw new ServiceException("全部必需上牌资料审核通过后，才能登记正式上牌受理");
+        }
+        if (!Set.of("TEMP_PLATE_COMPLETED", "READY_FOR_DELIVERY").contains(previousStatus)) {
+            throw new ServiceException("临牌审核放行后，才能登记正式上牌受理");
+        }
+        CarOrder order = orderMapper.selectById(license.getOrderId());
+        if (order == null || order.getDeliveredTime() == null) {
+            throw new ServiceException("车辆正式交付后才能登记正式上牌受理");
         }
         license.setAcceptanceNo(dto.getAcceptanceNo().trim());
         license.setAcceptanceVoucherObjectKey(requireObjectKey(dto.getAcceptanceVoucherObjectKey(), license.getId(), "voucher", "受理凭证"));
         license.setExpectedFinishTime(dto.getExpectedFinishTime());
         license.setLicenseStatus(PROCESSING);
-        updateLicense(license, MATERIAL_REVIEW);
-        appendEvent(license.getId(), "ACCEPTANCE", MATERIAL_REVIEW, PROCESSING,
+        updateLicense(license, previousStatus);
+        appendEvent(license.getId(), "ACCEPTANCE", previousStatus, PROCESSING,
             "已登记车管所受理号：" + license.getAcceptanceNo() + appendRemark(dto.getRemark()));
     }
 
@@ -414,6 +560,10 @@ public class CarOrderLicenseServiceImpl implements ICarOrderLicenseService {
     public void archive(CarOrderLicenseArchiveDTO dto) {
         CarOrderLicense license = requireLicense(dto.getLicenseId());
         if (!SELECTED.equals(license.getLicenseStatus())) throw new ServiceException("完成选号后才能归档行驶证和车辆备案资料");
+        CarOrder order = orderMapper.selectById(license.getOrderId());
+        if (order == null || order.getDeliveredTime() == null) {
+            throw new ServiceException("车辆正式交付后才能归档行驶证和机动车登记证书（绿本）");
+        }
         CarOrderInfo orderInfo = orderInfoMapper.selectById(license.getOrderId());
         if (orderInfo == null) {
             throw new ServiceException("购车订单缺少价格快照");
@@ -431,11 +581,14 @@ public class CarOrderLicenseServiceImpl implements ICarOrderLicenseService {
         license.setDrivingLicenseNo(dto.getDrivingLicenseNo().trim());
         license.setDrivingLicenseObjectKey(requireObjectKey(dto.getDrivingLicenseObjectKey(), license.getId(), "archive", "行驶证"));
         license.setRegistrationArchiveObjectKey(requireObjectKey(dto.getRegistrationArchiveObjectKey(), license.getId(), "archive", "车辆备案资料"));
+        license.setFormalRegistrationCertificateObjectKey(license.getRegistrationArchiveObjectKey());
         if (Objects.equals(license.getDrivingLicenseObjectKey(), license.getRegistrationArchiveObjectKey())) {
             throw new ServiceException("行驶证与车辆备案资料不能使用同一份文件");
         }
         license.setArchiveTime(LocalDateTime.now());
-        license.setLicenseStatus(ARCHIVED);
+        boolean loanOrder = PaymentType.LOAN.equals(order.getPaymentType());
+        license.setMortgageStatus(loanOrder ? "PENDING" : null);
+        license.setLicenseStatus(loanOrder ? "MORTGAGE_PENDING" : ARCHIVED);
         updateLicense(license, SELECTED);
         // 后台订单页可能已经登记过实际费用。归档请求未携带费用时直接复用快照，
         // 避免重复写入把车主已确认的费用状态重新改为“待确认”。
@@ -446,26 +599,38 @@ public class CarOrderLicenseServiceImpl implements ICarOrderLicenseService {
             feeUpdate.setLicenseFeeCents(dto.getLicenseFeeCents());
             purchaseFeeFinalizationService.recordActualFees(feeUpdate);
         }
-        appendEvent(license.getId(), "ARCHIVE", SELECTED, ARCHIVED, "行驶证及车辆备案资料已归档");
+        appendEvent(license.getId(), "ARCHIVE", SELECTED, license.getLicenseStatus(),
+            loanOrder ? "行驶证及绿本已归档，自动进入待抵押" : "行驶证及绿本已归档");
     }
 
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void complete(Long id) {
         CarOrderLicense license = requireLicense(id);
-        if (!ARCHIVED.equals(license.getLicenseStatus()) || StringUtils.isEmpty(license.getPlateNo())
+        String previousStatus = license.getLicenseStatus();
+        if (!(ARCHIVED.equals(license.getLicenseStatus()) || "FORMAL_DOC_COMPLETED".equals(license.getLicenseStatus())
+            || "MORTGAGE_COMPLETED".equals(license.getLicenseStatus())) || StringUtils.isEmpty(license.getPlateNo())
             || StringUtils.isEmpty(license.getDrivingLicenseObjectKey())
-            || StringUtils.isEmpty(license.getRegistrationArchiveObjectKey())) {
+            || StringUtils.isEmpty(license.getRegistrationArchiveObjectKey())
+            || StringUtils.isEmpty(license.getFormalRegistrationCertificateObjectKey())) {
             throw new ServiceException("请完成选号、行驶证归档和车辆备案后再完成上牌");
         }
         CarOrderInfo info = orderInfoMapper.selectById(license.getOrderId());
         if (info == null) {
             throw new ServiceException("购车订单缺少流程快照");
         }
+        CarOrder order = orderMapper.selectById(license.getOrderId());
+        if (order == null || order.getDeliveredTime() == null) {
+            throw new ServiceException("车辆尚未完成正式交付，不能最终归档");
+        }
+        if (PaymentType.LOAN.equals(order.getPaymentType())
+            && !("COMPLETED".equals(license.getMortgageStatus()) && Boolean.TRUE.equals(license.getGreenBookSubmittedToBank()))) {
+            throw new ServiceException("贷款订单必须完成抵押并确认绿本已交银行后才能归档");
+        }
         license.setLicenseStatus(COMPLETED);
         license.setCompletedTime(LocalDateTime.now());
-        updateLicense(license, ARCHIVED);
-        appendEvent(license.getId(), "COMPLETE", ARCHIVED, COMPLETED, "上牌办理完成，订单流转至车辆整备");
+        updateLicense(license, previousStatus);
+        appendEvent(license.getId(), "COMPLETE", previousStatus, COMPLETED, "车辆牌证及抵押流程完成，订单最终归档");
         outboxService.append(
             "car_order", license.getOrderId(), "LICENSE_COMPLETED",
             "LICENSE_COMPLETED:" + license.getOrderId(),
@@ -544,7 +709,11 @@ public class CarOrderLicenseServiceImpl implements ICarOrderLicenseService {
             case "IDENTITY_PROOF" -> "身份证明";
             case "VEHICLE_CERTIFICATE" -> "车辆合格证";
             case "PURCHASE_INVOICE" -> "购车发票";
+            case "ENVIRONMENTAL_LIST" -> "环保清单";
             case "COMPULSORY_INSURANCE" -> "交强险凭证";
+            case "COMMERCIAL_INSURANCE" -> "商业险凭证";
+            case "PERSONAL_ACCIDENT_INSURANCE" -> "人身意外险凭证";
+            case "IMPORT_CUSTOMS_DECLARATION" -> "进口报关单";
             case OWNER_SELECTION_VOUCHER -> "自主选号凭证";
             default -> materialType;
         };
@@ -559,7 +728,11 @@ public class CarOrderLicenseServiceImpl implements ICarOrderLicenseService {
             .replace("IDENTITY_PROOF", "身份证明")
             .replace("VEHICLE_CERTIFICATE", "车辆合格证")
             .replace("PURCHASE_INVOICE", "购车发票")
+            .replace("ENVIRONMENTAL_LIST", "环保清单")
             .replace("COMPULSORY_INSURANCE", "交强险凭证")
+            .replace("COMMERCIAL_INSURANCE", "商业险凭证")
+            .replace("PERSONAL_ACCIDENT_INSURANCE", "人身意外险凭证")
+            .replace("IMPORT_CUSTOMS_DECLARATION", "进口报关单")
             .replace(OWNER_SELECTION_VOUCHER, "自主选号凭证");
     }
 

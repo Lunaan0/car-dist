@@ -19,4 +19,7 @@ public class ServiceTechnicianPerformanceVO {
 
     /** Average score of active reviews; zero when there are no reviews. */
     private BigDecimal rating;
+
+    /** 有效用户评价数量；与人工评分的计算权重分离，不能被人工基准伪造。 */
+    private Integer reviewCount;
 }

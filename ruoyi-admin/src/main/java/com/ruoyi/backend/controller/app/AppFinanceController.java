@@ -9,6 +9,7 @@ import com.ruoyi.backend.entity.vo.AppFinanceDetailPageVO;
 import com.ruoyi.backend.entity.vo.AppFinanceCoreVO;
 import com.ruoyi.backend.entity.vo.StoreRevenueTrendVO;
 import com.ruoyi.backend.service.AppFinanceService;
+import com.ruoyi.backend.service.AgentMonthlyDividendWithdrawalService;
 import com.ruoyi.backend.service.IDistUserBankCardService;
 import com.ruoyi.backend.service.FinanceComplianceService;
 import com.ruoyi.common.annotation.Log;
@@ -47,6 +48,7 @@ import static com.ruoyi.backend.utils.AppSecurityUtils.getRequiredDistUserId;
 public class AppFinanceController {
 
     private final AppFinanceService appFinanceService;
+    private final AgentMonthlyDividendWithdrawalService agentMonthlyDividendWithdrawalService;
     private final IDistUserBankCardService distUserBankCardService;
     private final FinanceComplianceService financeComplianceService;
 
@@ -56,6 +58,18 @@ public class AppFinanceController {
                                        @RequestParam(required = false) Integer pageSize) {
         return AjaxResult.success(financeComplianceService.listMyMonthlyDividends(
             getRequiredDistUserId(), pageNum, pageSize));
+    }
+
+    @Operation(summary = "查询区域代理月度分红提现页面", description = "仅省、市、区县代理可查询本人已入账且未提现的月度税后分红汇总，不返回订单级台账。")
+    @GetMapping("/monthly-dividend-withdrawal/overview")
+    public AjaxResult monthlyDividendWithdrawalOverview() {
+        return AjaxResult.success(agentMonthlyDividendWithdrawalService.getOverview(getRequiredDistUserId()));
+    }
+
+    @Operation(summary = "提交区域代理月度分红提现申请", description = "仅按服务端实时筛选的本人月度税后分红台账创建全部提现申请，不接收客户端金额或台账ID。")
+    @PostMapping("/monthly-dividend-withdrawal")
+    public AjaxResult createMonthlyDividendWithdrawal() {
+        return AjaxResult.success(agentMonthlyDividendWithdrawalService.createWithdrawal(getRequiredDistUserId()));
     }
 
     @Operation(summary = "查询本人逐单收益归属", description = "业务员和门店查询本人逐单收益及结算状态；区域代理不得通过本接口获取订单级分红。")

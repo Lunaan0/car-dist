@@ -355,7 +355,7 @@ public class ReferralRewardOrchestrationService {
         if (insert) {
             role = new DistUserRole();
             role.setUserId(ownerUserId);
-            role.setMgrTargetCount(3);
+            role.setMgrTargetCount(configuredManagerTarget());
         }
         if (role.getDistributorStatus() != UserRoleDistributorStatus.EFFECTIVE
             || !Boolean.TRUE.equals(role.getIsDistributor())) {
@@ -766,14 +766,15 @@ public class ReferralRewardOrchestrationService {
         if (role == null) {
             role = new DistUserRole();
             role.setUserId(promoterUserId);
-            role.setMgrTargetCount(3);
-            role.setMgrStatus(completed >= 3 ? "qualified" : "not_started");
+            int target = configuredManagerTarget();
+            role.setMgrTargetCount(target);
+            role.setMgrStatus(completed >= target ? "qualified" : "not_started");
             role.setMgrOrderCount(completed);
             userRoleService.save(role);
-            return completed >= 3;
+            return completed >= target;
         }
         role.setMgrOrderCount(completed);
-        int target = role.getMgrTargetCount() == null ? 3 : role.getMgrTargetCount();
+        int target = role.getMgrTargetCount() == null ? configuredManagerTarget() : role.getMgrTargetCount();
         boolean effective = isEffectiveManager(role);
         boolean qualified = completed >= target;
         if (!effective) {
@@ -793,6 +794,11 @@ public class ReferralRewardOrchestrationService {
         userRoleService.updateManagerQualificationCache(
             promoterUserId, completed, target, effective ? null : role.getMgrStatus());
         return effective || qualified;
+    }
+
+    private int configuredManagerTarget() {
+        Integer target = ruleConfigService.getConfig().getManagerTargetOrderCount();
+        return target == null || target <= 0 ? 3 : target;
     }
 
     private boolean isEffectiveManager(DistUserRole role) {

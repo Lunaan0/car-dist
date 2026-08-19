@@ -12,4 +12,8 @@ public interface CarFinanceCaseMapper extends BaseMapper<CarFinanceCase> {
      */
     @Select("SELECT id FROM car_finance_case WHERE id = #{id} FOR UPDATE")
     Long lockById(@Param("id") Long id);
+
+    /** 人工还款操作在锁定具体期次后再锁金融档案，收款方修改会在该父记录上与其串行。 */
+    @Select("SELECT id FROM car_finance_case WHERE order_id = #{orderId} FOR UPDATE")
+    Long lockByOrderId(@Param("orderId") Long orderId);
 }

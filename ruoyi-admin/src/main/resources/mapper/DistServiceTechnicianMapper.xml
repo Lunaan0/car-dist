@@ -1,0 +1,88 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.ruoyi.backend.mapper.DistServiceTechnicianMapper">
+
+    <!--
+        订单仍以各业务表为唯一事实来源。此处只在技师档案详情中统一读取维保、救援订单，
+        不创建冗余的技师订单关联表，也不纳入没有服务技师的充电订单。
+    -->
+    <select id="selectTechnicianOrderPage" resultType="com.ruoyi.backend.entity.vo.ServiceTechnicianOrderVO">
+        SELECT
+            history.id,
+            history.order_type,
+            history.order_no,
+            history.service_summary,
+            history.order_status,
+            history.total_amount,
+            history.create_time,
+            history.finish_time,
+            history.reviewed,
+            CASE WHEN history.review_deleted = '1' THEN NULL ELSE history.review_score END AS review_score,
+            CASE WHEN history.review_deleted = '1' THEN NULL ELSE history.review_content END AS review_content,
+            CASE WHEN history.review_deleted = '1' THEN NULL ELSE history.review_time END AS review_time
+        FROM (
+            SELECT
+                mo.id,
+                'MAINTENANCE' AS order_type,
+                mo.order_no,
+                COALESCE(items.service_summary, '上门维保') AS service_summary,
+                mo.order_status,
+                mo.total_amount,
+                mo.create_time,
+                mo.finish_time,
+                mo.reviewed,
+                mo.review_score,
+                mo.review_content,
+                mo.review_time,
+                COALESCE(mo.review_deleted, '0') AS review_deleted
+            FROM dist_maintenance_order mo
+            LEFT JOIN (
+                SELECT order_id, GROUP_CONCAT(service_name ORDER BY id SEPARATOR '、') AS service_summary
+                FROM dist_maintenance_order_item
+                GROUP BY order_id
+            ) items ON items.order_id = mo.id
+            WHERE mo.technician_id = #{technicianId}
+              AND mo.del_flag = '0'
+              AND COALESCE(mo.admin_deleted, '0') = '0'
+
+            UNION ALL
+
+            SELECT
+                ro.id,
+                'RESCUE' AS order_type,
+                ro.order_no,
+                COALESCE(ro.service_name, '道路救援') AS service_summary,
+                ro.order_status,
+                ro.total_amount,
+                ro.create_time,
+                ro.finish_time,
+                ro.reviewed,
+                ro.review_score,
+                ro.review_content,
+                ro.review_time,
+                COALESCE(ro.review_deleted, '0') AS review_deleted
+            FROM dist_rescue_order ro
+            WHERE ro.technician_id = #{technicianId}
+              AND ro.del_flag = '0'
+              AND COALESCE(ro.admin_deleted, '0') = '0'
+        ) history
+        WHERE 1 = 1
+        <if test="orderType != null and orderType != ''">
+            AND history.order_type = #{orderType}
+        </if>
+        <if test="orderStatus != null and orderStatus != ''">
+            AND history.order_status = #{orderStatus}
+        </if>
+        <if test="reviewStatus == 'REVIEWED'">
+            AND history.reviewed = '1' AND history.review_deleted = '0' AND history.review_score BETWEEN 1 AND 5
+        </if>
+        <if test="reviewStatus == 'UNREVIEWED'">
+            AND (history.reviewed IS NULL OR history.reviewed != '1' OR history.review_deleted = '1'
+                OR history.review_score IS NULL)
+        </if>
+        <if test="score != null">
+            AND history.reviewed = '1' AND history.review_deleted = '0' AND history.review_score = #{score}
+        </if>
+        ORDER BY COALESCE(history.finish_time, history.create_time) DESC, history.id DESC
+    </select>
+</mapper>

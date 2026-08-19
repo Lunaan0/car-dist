@@ -22,6 +22,8 @@
             technician.phone AS technician_phone,
             mo.review_score AS score,
             mo.review_content AS content,
+            mo.rating_applied,
+            mo.rating_apply_epoch,
             mo.full_address,
             CASE
                 WHEN mo.appointment_date IS NULL THEN NULL
@@ -61,6 +63,8 @@
             technician.phone AS technician_phone,
             ro.review_score AS score,
             ro.review_content AS content,
+            ro.rating_applied,
+            ro.rating_apply_epoch,
             ro.full_address,
             NULL AS appointment_time,
             ro.service_name AS service_summary,
@@ -90,6 +94,8 @@
             NULL AS technician_phone,
             co.review_score AS score,
             co.review_content AS content,
+            '0' AS rating_applied,
+            NULL AS rating_apply_epoch,
             CONCAT(IFNULL(st.province, ''), IFNULL(st.city, ''), IFNULL(st.district, ''), IFNULL(st.address, '')) AS full_address,
             DATE_FORMAT(co.start_time, '%Y-%m-%d %H:%i:%s') AS appointment_time,
             CONCAT(IFNULL(st.station_name, '充电站'), ' / ', IFNULL(p.pile_name, p.pile_no)) AS service_summary,

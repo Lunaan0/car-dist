@@ -25,6 +25,9 @@ public class HumanCustomerSession {
     /** 未分配时为空；业务员接入公共队列后才写入。 */
     private Long salesmanUserId;
 
+    /** 首次解析出的专属业务员快照；超时被其他业务员接入后仍保留用于审计。 */
+    private Long originalSalesmanUserId;
+
     private Long storeId;
 
     /** waiting、assigned、chatting、closed 或 timeout。 */

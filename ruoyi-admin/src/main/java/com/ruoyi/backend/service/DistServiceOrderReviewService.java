@@ -32,6 +32,7 @@ public class DistServiceOrderReviewService {
     private final DistMaintenanceOrderMapper maintenanceOrderMapper;
     private final DistRescueOrderMapper rescueOrderMapper;
     private final DistChargingOrderMapper chargingOrderMapper;
+    private final ServiceTechnicianRatingService technicianRatingService;
 
     public IPage<DistServiceOrderReviewPageVO> listManagePage(ServiceOrderReviewPageDTO query) {
         ServiceOrderReviewPageDTO effectiveQuery = query == null ? new ServiceOrderReviewPageDTO() : query;
@@ -94,6 +95,12 @@ public class DistServiceOrderReviewService {
         }
         if (updated == 0) {
             throw new ServiceException("评价不存在或已删除");
+        }
+        // 评价下架与技师评分聚合处于同一事务。仅撤销明确标记为已计分的订单，
+        // 并按评分代次判断，避免人工调整与评价并发时因时间精度丢失而误扣或漏扣。
+        if ("1".equals(accessible.getRatingApplied())) {
+            technicianRatingService.removeReview(accessible.getTechnicianId(), accessible.getScore(),
+                accessible.getRatingApplyEpoch());
         }
     }
 

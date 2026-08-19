@@ -55,6 +55,9 @@ public interface IHumanCustomerService {
     /** 定期关闭已接入后长期无消息的会话，待接入会话必须保留到人工明确处理。 */
     void expireIdleSessions();
 
+    /** 通知刚刚超过专属业务员等待时限的会话，使在线业务员刷新公共接入列表。 */
+    void notifyExpiredAssignedSessions();
+
     record WsPrincipal(Long userId, String participantType) {
     }
 }

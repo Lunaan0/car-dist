@@ -46,6 +46,14 @@ public class DistServiceTechnician extends BaseEntity {
     /** AVAILABLE、RESTING、DISABLED。仅审核通过的 AVAILABLE 技师可被派单。 */
     private String serviceStatus;
     private BigDecimal rating;
+    /** 评分聚合总分；人工调整后以调整分数乘以当前权重作为新的累计基准。 */
+    private BigDecimal ratingScoreTotal;
+    /** 评分聚合权重。为零代表暂无评分；人工调整非零评分时至少保留一个基准权重。 */
+    private Integer ratingWeightCount;
+    /** 最近一次人工评分调整时间；用于保证下架历史评价不会反向破坏人工基准。 */
+    private LocalDateTime ratingBaselineTime;
+    /** 人工调整时递增的评分代次；订单评价按代次标记，避免使用秒级时间判断评分贡献。 */
+    private Integer ratingEpoch;
     private Integer serviceCount;
     private Integer rescueCount;
     private Integer maintenanceCount;
