@@ -301,22 +301,8 @@ public class DistRescueOrderServiceImpl extends ServiceImpl<DistRescueOrderMappe
     }
 
     @Override
-    public long countPendingByUserId(Long userId) {
-        return count(new LambdaQueryWrapper<DistRescueOrder>()
-            .eq(DistRescueOrder::getUserId, userId)
-            .notIn(DistRescueOrder::getOrderStatus,
-                RescueOrderStatus.COMPLETED.getCode(), RescueOrderStatus.CANCELLED.getCode()));
-    }
-
-    @Override
     public boolean isCancelledStatus(String status) {
         return RescueOrderStatus.CANCELLED.getCode().equals(status);
-    }
-
-    @Override
-    public String resolveStatusText(String status) {
-        RescueOrderStatus orderStatus = RescueOrderStatus.fromCode(status);
-        return orderStatus == null ? "处理中" : orderStatus.getText();
     }
 
     private void transitionForTechnician(Long orderId, Long technicianId, RescueOrderStatus expected,

@@ -95,6 +95,18 @@ public class CarOrderLicenseController {
         return Result.success(licenseService.listMaterials(id));
     }
 
+    @PreAuthorize("@ss.hasPermi('dist:car-order-license:query')")
+    @GetMapping("/{id}/delivery-materials/{materialId}/preview")
+    public Result<String> previewDeliveryMaterial(@PathVariable Long id, @PathVariable Long materialId) {
+        return Result.success(licenseService.getDeliveryMaterialPreviewUrl(id, materialId));
+    }
+
+    @PreAuthorize("@ss.hasPermi('dist:car-order-license:query')")
+    @GetMapping("/{id}/delivery-materials/{materialId}/download")
+    public Result<String> downloadDeliveryMaterial(@PathVariable Long id, @PathVariable Long materialId) {
+        return Result.success(licenseService.getDeliveryMaterialDownloadUrl(id, materialId));
+    }
+
     @PreAuthorize("@ss.hasPermi('dist:car-order-license:edit')")
     @Log(title = "上牌资料审核", businessType = BusinessType.UPDATE)
     @PutMapping("/material-review")

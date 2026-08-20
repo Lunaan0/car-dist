@@ -34,6 +34,8 @@ public interface ICarOrderLicenseService {
     java.util.List<CarOrderLicenseMaterialVO> listMaterials(Long licenseId);
     String getPresignedObjectUrl(Long licenseId, String objectKey);
     String getPresignedDownloadUrl(Long licenseId, String objectKey);
+    String getDeliveryMaterialPreviewUrl(Long licenseId, Long materialId);
+    String getDeliveryMaterialDownloadUrl(Long licenseId, Long materialId);
     Path getObjectPreviewFile(Long licenseId, String objectKey);
     void updateProgress(CarOrderLicenseProgressDTO dto);
     void saveSelection(CarOrderLicenseSelectionDTO dto);

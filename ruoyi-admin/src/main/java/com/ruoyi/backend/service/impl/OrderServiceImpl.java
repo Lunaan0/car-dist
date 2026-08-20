@@ -1050,24 +1050,55 @@ public class OrderServiceImpl implements IOrderService
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void confirmDelivery(Long id, OrderDeliveryConfirmDTO dto) {
+        throw new ServiceException("请先登记交车资料并等待客户确认提车，不能直接确认正式交付");
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void completeDeliveryAfterOwnerConfirmation(Long id, LocalDateTime deliveredTime,
+                                                       Long deliveryEmployeeUserId) {
+        OrderDeliveryConfirmDTO dto = new OrderDeliveryConfirmDTO();
+        dto.setDeliveredTime(deliveredTime);
+        dto.setDeliveryEmployeeUserId(deliveryEmployeeUserId);
+        completeDelivery(id, dto, false);
+    }
+
+    /**
+     * 正式交付的统一收口。
+     *
+     * <p>旧后台入口仍保留接口签名以避免历史调用静默成功，但已明确拒绝直接交付。
+     * 只有客户确认交车资料后才能走此方法，随后同步订单、实车、质保、部门任务和收益事实。</p>
+     */
+    private void completeDelivery(Long id, OrderDeliveryConfirmDTO dto, boolean requireAdminHandler) {
+        String operationUsername = resolveDeliveryOperationUsername();
         CarOrder order = distOrderMapper.selectById(id);
         if (order == null) {
             throw new ServiceException("订单不存在");
         }
-        assertOrderAccessible(order);
-        assertCurrentHandler(order);
-        // 正式交车前必须先取得临牌；历史订单没有牌证工单时保持兼容，已创建工单则严格校验。
+        if (requireAdminHandler) {
+            assertOrderAccessible(order);
+            assertCurrentHandler(order);
+        }
+        boolean stagedPurchaseOrder = isStagedPurchaseOrder(order);
+        // 分阶段购车流程必须先完成临牌放行；历史整单支付订单没有牌证工单时继续兼容旧交付口径。
+        // 正式上牌受理属于客户确认提车后的后置流程，不能再通过 license:register_vehicle 反向阻塞交付。
         com.ruoyi.backend.entity.domain.CarOrderLicense license = carOrderLicenseMapper.selectOne(
             new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<com.ruoyi.backend.entity.domain.CarOrderLicense>()
                 .eq(com.ruoyi.backend.entity.domain.CarOrderLicense::getOrderId, id).last("limit 1"));
-        if (license != null && !"APPROVED".equals(license.getTempPlateReviewStatus())
-            && (license.getForcedDeliveryReason() == null || license.getForcedDeliveryReason().trim().isEmpty())) {
+        boolean normalRelease = license != null
+            && "APPROVED".equals(license.getTempPlateReviewStatus())
+            && "TEMP_PLATE_COMPLETED".equals(license.getLicenseStatus());
+        boolean forcedRelease = license != null
+            && "READY_FOR_DELIVERY".equals(license.getLicenseStatus())
+            && license.getForcedDeliveryReason() != null
+            && !license.getForcedDeliveryReason().trim().isEmpty();
+        if ((stagedPurchaseOrder && !normalRelease && !forcedRelease)
+            || (!stagedPurchaseOrder && license != null && !normalRelease && !forcedRelease)) {
             throw new ServiceException("正式交车前必须完成临牌办理；如需强制放行请先登记审计原因");
         }
         if (order.getDeliveredTime() != null) {
             throw new ServiceException("订单已确认交付，不能重复操作");
         }
-        boolean stagedPurchaseOrder = isStagedPurchaseOrder(order);
         LocalDateTime effectivePaidTime = stagedPurchaseOrder
             ? order.getFinalPaymentPaidTime() : order.getOrderPaidTime();
         if (effectivePaidTime == null || !CarOrderStatus.PROCESSING.equals(order.getOrderStatus())) {
@@ -1108,7 +1139,7 @@ public class OrderServiceImpl implements IOrderService
             .set(stagedPurchaseOrder, CarOrder::getPurchaseStage, "delivered")
             .set(CarOrder::getDeliveryBeneficiaryUserId, deliveryEmployeeId)
             .set(CarOrder::getOrderStatus, CarOrderStatus.COMPLETED)
-            .set(CarOrder::getUpdateBy, SecurityUtils.getUsername());
+            .set(CarOrder::getUpdateBy, operationUsername);
         if (stagedPurchaseOrder) {
             deliveryUpdate.eq(CarOrder::getFinalPaymentPaidTime, effectivePaidTime);
         } else {
@@ -1127,7 +1158,7 @@ public class OrderServiceImpl implements IOrderService
             // 配车期间保留来源仓位供运输识别，只有实际交付完成后才把车辆正式归入订单提车门店。
             .set(CarVehicle::getStoreId, order.getStoreId())
             .set(CarVehicle::getDeliveredTime, deliveredTime)
-            .set(CarVehicle::getUpdateBy, SecurityUtils.getUsername())) != 1) {
+            .set(CarVehicle::getUpdateBy, operationUsername)) != 1) {
             throw new ServiceException("实车状态已变化，不能确认交付");
         }
 
@@ -1141,7 +1172,7 @@ public class OrderServiceImpl implements IOrderService
             throw new ServiceException("写入订单质保信息失败");
         }
         completeDeliveryDepartmentTask(order.getId(), deliveredTime);
-        orderPrepaidCommissionService.releaseSalesmanPrepaidCommission(order.getId(), SecurityUtils.getUsername());
+        orderPrepaidCommissionService.releaseSalesmanPrepaidCommission(order.getId(), operationUsername);
         appendOrderNotificationEvent(SalesmanBusinessNotificationService.EVENT_ORDER_DELIVERED_NOTIFICATION,
             order.getId(), deliveredTime.toString(), null);
 
@@ -1183,6 +1214,19 @@ public class OrderServiceImpl implements IOrderService
     }
 
     /**
+     * 客户 App 确认会进入同一交付事务，但它没有后台 LoginUser 上下文。
+     * 审计字段在后台请求中保留真实用户名，App 请求则记录固定业务来源，避免把 App 身份错误解析为后台账号。
+     */
+    private String resolveDeliveryOperationUsername() {
+        try {
+            String username = SecurityUtils.getUsername();
+            return StringUtils.hasText(username) ? username : "owner-confirmed";
+        } catch (Exception ignored) {
+            return "owner-confirmed";
+        }
+    }
+
+    /**
      * 定金确认待办由 Outbox 创建，订单人员首次设置金额后直接办结。这里不依赖
      * OrderDepartmentTaskService，避免订单服务与任务编排服务形成循环依赖。
      */
@@ -1201,8 +1245,9 @@ public class OrderServiceImpl implements IOrderService
     }
 
     /**
-     * 交车是跨部门流程的最终闸门。这里只读取已经物化的工单事实，不临时调用部门接口，
+     * 客户确认提车是交车前部门流程的最终闸门。这里只读取已经物化的工单事实，不临时调用部门接口，
      * 从而保证重复确认和事件补放不会出现不同结论。
+     * 正式上牌受理必须在交付后办理，因此 license:register_vehicle 不属于这里的前置任务。
      */
     private void assertDepartmentFlowReady(CarOrder order) {
         if (order.getDepositPaidTime() == null || order.getContractSignedTime() == null
@@ -1218,7 +1263,7 @@ public class OrderServiceImpl implements IOrderService
                 entry -> entry.getValue().getTaskStatus()));
         List<String> required = new java.util.ArrayList<>(List.of(
             "vehicle:allocate_vehicle", "insurance:issue_policy",
-            "license:register_vehicle", "payment:final_payment"));
+            "payment:final_payment"));
         if (PaymentType.LOAN.equals(order.getPaymentType())) {
             required.add("finance:review_loan_materials");
             required.add("finance_payment:confirm_bank_funding");
@@ -1295,12 +1340,6 @@ public class OrderServiceImpl implements IOrderService
         }
         assertOrderAccessible(order);
         purchaseFeeFinalizationService.recordActualFees(dto);
-    }
-
-    @Override
-    @Transactional(rollbackFor = Exception.class)
-    public void confirmActualFees(Long ownerUserId, Long orderId, Long feeRevision) {
-        purchaseFeeFinalizationService.confirmByOwner(ownerUserId, orderId, feeRevision);
     }
 
     private String resolvePaymentType(CreateOrderDTO dto) {

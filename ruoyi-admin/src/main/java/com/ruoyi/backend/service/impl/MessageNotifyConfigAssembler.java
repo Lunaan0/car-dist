@@ -26,7 +26,7 @@ class MessageNotifyConfigAssembler {
     private static final List<String> SCENE_ORDER = List.of(
         "order", "lead", "after_sale", "insurance_renewal", "commission", "withdrawal", "performance",
         "system_announcement", "benefit", "exception", "maintenance_appointment_change", "vehicle_maintenance_due",
-        "repayment_overdue", "repayment_due_reminder");
+        "repayment_overdue", "repayment_due_reminder", "store_staff_application");
     /**
      * 月供场景由金融模块人工触发，但仍必须纳入统一通知配置的完整目录。
      * 否则即使迁移已写入场景表，配置装配时也会将其过滤，Outbox 消费端就无法找到场景并持续重试。
@@ -191,7 +191,7 @@ class MessageNotifyConfigAssembler {
             throw new ServiceException("消息通知配置不能为空");
         }
         if (dto.getSceneConfigs() == null || dto.getSceneConfigs().size() != SCENE_ORDER.size()) {
-            throw new ServiceException("通知场景配置必须完整覆盖 12 类标准通知场景");
+            throw new ServiceException("通知场景配置必须完整覆盖全部标准通知场景");
         }
         Map<String, DistMessageNotifySceneDTO> sceneMap = new LinkedHashMap<>();
         for (DistMessageNotifySceneDTO scene : dto.getSceneConfigs()) {
@@ -350,6 +350,9 @@ class MessageNotifyConfigAssembler {
 
     private DistMessageNotifySceneDTO buildScene(String sceneCode, Boolean appPushEnabled,
                                                   Boolean smsEnabled, Boolean wechatEnabled) {
+        if ("store_staff_application".equals(sceneCode)) {
+            return buildStoreStaffApplicationScene();
+        }
         RepaymentSceneDefinition repaymentScene = REPAYMENT_SCENES.get(sceneCode);
         if (repaymentScene != null) {
             return buildRepaymentScene(sceneCode, repaymentScene);
@@ -410,15 +413,43 @@ class MessageNotifyConfigAssembler {
         return scene;
     }
 
+    /** 新人申请只在店长 App 内展示，默认不触发短信、微信或后台铃铛。 */
+    private DistMessageNotifySceneDTO buildStoreStaffApplicationScene() {
+        DistMessageNotifySceneDTO scene = new DistMessageNotifySceneDTO();
+        scene.setSceneCode("store_staff_application");
+        scene.setSceneName("门店新人申请");
+        scene.setBusinessTypeCode("store_staff");
+        scene.setBusinessTypeName("门店人员");
+        scene.setSceneDescription("业务员或销售主管提交门店申请后，提醒对应门店当前店长审核");
+        scene.setTriggerTimingCode("staff_application_submitted");
+        scene.setTriggerTimingName("新人申请提交后");
+        scene.setReceiverScope("申请门店当前启用店长");
+        scene.setSceneEnabled(true);
+        scene.setAppPushEnabled(true);
+        scene.setAppPushTitleTemplate("新的门店新人申请");
+        scene.setAppPushContentTemplate("有新的门店人员申请，请进入人员列表审核。");
+        scene.setAppPushRedirectPath("/pages/store/manage/staff-list");
+        scene.setSmsEnabled(false);
+        scene.setSmsContentExample("本场景不发送短信");
+        scene.setWechatEnabled(false);
+        scene.setWechatPagePath("/pages/store/manage/staff-list");
+        scene.setWechatContentExample("本场景不发送微信订阅消息");
+        scene.setSortOrder(SCENE_ORDER.indexOf("store_staff_application") + 1);
+        scene.setRemark("App 站内新人申请提醒，进入人员列表后按接收人维度标记已读");
+        return scene;
+    }
+
     private boolean isExternalChannelEnabled(String sceneCode) {
         return !"exception".equals(sceneCode)
             && !"maintenance_appointment_change".equals(sceneCode)
             && !"vehicle_maintenance_due".equals(sceneCode)
+            && !"store_staff_application".equals(sceneCode)
             && !REPAYMENT_SCENES.containsKey(sceneCode);
     }
 
     private String sceneName(String sceneCode) {
         RepaymentSceneDefinition repaymentScene = REPAYMENT_SCENES.get(sceneCode);
+        if ("store_staff_application".equals(sceneCode)) return "门店新人申请";
         return repaymentScene == null ? SCENE_NAME_MAP.get(sceneCode) : repaymentScene.sceneName();
     }
 

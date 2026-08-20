@@ -32,7 +32,7 @@
             <el-col :xs="24" :sm="12" :md="8"><el-form-item label="业务员直推" prop="salesmanDirectRewardYuan"><el-input-number v-model="fixedCommissionForm.salesmanDirectRewardYuan" :min="0" :precision="2" controls-position="right" /><span class="form-suffix">元/台</span></el-form-item></el-col>
             <el-col :xs="24" :sm="12" :md="8"><el-form-item label="门店协作" prop="storeAssistRewardYuan"><el-input-number v-model="fixedCommissionForm.storeAssistRewardYuan" :min="0" :precision="2" controls-position="right" /><span class="form-suffix">元/台</span></el-form-item></el-col>
             <el-col :xs="24" :sm="12" :md="8"><el-form-item label="门店自营" prop="storeDirectRewardYuan"><el-input-number v-model="fixedCommissionForm.storeDirectRewardYuan" :min="0" :precision="2" controls-position="right" /><span class="form-suffix">元/台</span></el-form-item></el-col>
-            <el-col :xs="24" :sm="12" :md="8"><el-form-item label="主主管管理奖" prop="managerRewardYuan"><el-input-number v-model="fixedCommissionForm.managerRewardYuan" :min="0" :precision="2" controls-position="right" /><span class="form-suffix">元/台</span></el-form-item></el-col>
+            <el-col :xs="24" :sm="12" :md="8"><el-form-item label="营销主管团队管理奖" prop="managerRewardYuan"><el-input-number v-model="fixedCommissionForm.managerRewardYuan" :min="0" :precision="2" controls-position="right" /><span class="form-suffix">元/有效订单</span></el-form-item></el-col>
             <el-col :xs="24" :sm="12" :md="8"><el-form-item label="省代分红" prop="provinceCarDividendYuan"><el-input-number v-model="fixedCommissionForm.provinceCarDividendYuan" :min="0" :precision="2" controls-position="right" /><span class="form-suffix">元/台</span></el-form-item></el-col>
             <el-col :xs="24" :sm="12" :md="8"><el-form-item label="市代分红" prop="cityCarDividendYuan"><el-input-number v-model="fixedCommissionForm.cityCarDividendYuan" :min="0" :precision="2" controls-position="right" /><span class="form-suffix">元/台</span></el-form-item></el-col>
             <el-col :xs="24" :sm="12" :md="8"><el-form-item label="区县代分红" prop="districtCarDividendYuan"><el-input-number v-model="fixedCommissionForm.districtCarDividendYuan" :min="0" :precision="2" controls-position="right" /><span class="form-suffix">元/台</span></el-form-item></el-col>
@@ -42,14 +42,12 @@
         </el-form>
       </el-tab-pane>
       <el-tab-pane label="门店组织" name="storeOrganization">
-        <el-alert title="主主管覆盖本店全部业务员订单；任命和转店只影响之后创建的订单。" type="info" :closable="false" show-icon class="mb16" />
+        <el-alert title="营销主管按推广团队关系计奖；本页用于查看门店人员和调整业务员归属。" type="info" :closable="false" show-icon class="mb16" />
         <el-table v-loading="storeOrganizationLoading" :data="storeOrganizations" border stripe empty-text="暂无门店组织数据">
           <el-table-column label="门店" prop="storeName" min-width="160" />
           <el-table-column label="店长" prop="storeManagerName" min-width="110" />
-          <el-table-column label="当前主主管" min-width="160"><template slot-scope="scope"><div>{{ scope.row.primaryManagerName || '-' }}</div><span class="table-subtext">{{ scope.row.primaryManagerEffectiveAt || '' }}</span></template></el-table-column>
           <el-table-column label="已签约主管" min-width="220"><template slot-scope="scope"><el-tag v-for="item in scope.row.marketingManagers || []" :key="item.userId" size="mini" class="member-tag">{{ item.realName || item.username }}</el-tag><span v-if="!(scope.row.marketingManagers || []).length" class="table-subtext">暂无</span></template></el-table-column>
           <el-table-column label="业务员" min-width="240"><template slot-scope="scope"><el-tag v-for="item in scope.row.salesmen || []" :key="item.userId" size="mini" class="member-tag member-tag--salesman" @click.native="openMoveSalesman(scope.row, item)">{{ item.realName || item.username }}</el-tag><span v-if="!(scope.row.salesmen || []).length" class="table-subtext">暂无</span></template></el-table-column>
-          <el-table-column label="操作" width="180" fixed="right"><template slot-scope="scope"><el-button v-hasPermi="['dist:finance:store-org:edit']" type="text" @click="openPrimaryManager(scope.row)">指定主主管</el-button><el-button v-hasPermi="['dist:finance:store-org:list']" type="text" @click="openPrimaryHistory(scope.row)">任命历史</el-button></template></el-table-column>
         </el-table>
       </el-tab-pane>
       <el-tab-pane label="月度分红" name="dividend">
@@ -143,14 +141,6 @@
         </el-table-column>
       </el-table>
     </el-dialog>
-    <el-dialog title="指定门店主主管" :visible.sync="primaryManagerDialogVisible" width="520px" append-to-body>
-      <el-form ref="primaryManagerForm" :model="primaryManagerForm" :rules="primaryManagerRules" label-width="100px">
-        <el-form-item label="门店"><el-input :value="primaryManagerForm.storeName" disabled /></el-form-item>
-        <el-form-item label="签约主管" prop="managerUserId"><el-select v-model="primaryManagerForm.managerUserId" filterable placeholder="请选择已签约主管" style="width:100%"><el-option v-for="item in primaryManagerCandidates" :key="item.userId" :label="item.realName || item.username" :value="item.userId" /></el-select></el-form-item>
-        <el-form-item label="任命原因" prop="reason"><el-input v-model.trim="primaryManagerForm.reason" type="textarea" maxlength="500" show-word-limit /></el-form-item>
-      </el-form>
-      <div slot="footer"><el-button @click="primaryManagerDialogVisible=false">取消</el-button><el-button type="primary" :loading="primaryManagerSaving" @click="savePrimaryManager">确认任命</el-button></div>
-    </el-dialog>
     <el-dialog title="调整业务员门店" :visible.sync="moveSalesmanDialogVisible" width="520px" append-to-body>
       <el-form ref="moveSalesmanForm" :model="moveSalesmanForm" :rules="moveSalesmanRules" label-width="100px">
         <el-form-item label="业务员"><el-input :value="moveSalesmanForm.salesmanName" disabled /></el-form-item>
@@ -158,9 +148,6 @@
         <el-form-item label="调整原因" prop="reason"><el-input v-model.trim="moveSalesmanForm.reason" type="textarea" maxlength="500" show-word-limit /></el-form-item>
       </el-form>
       <div slot="footer"><el-button @click="moveSalesmanDialogVisible=false">取消</el-button><el-button type="primary" :loading="moveSalesmanSaving" @click="saveMoveSalesman">确认调整</el-button></div>
-    </el-dialog>
-    <el-dialog :title="`${primaryHistoryStoreName || '门店'}主主管任命历史`" :visible.sync="primaryHistoryDialogVisible" width="min(920px, 94vw)" append-to-body>
-      <el-table v-loading="primaryHistoryLoading" :data="primaryHistory" border stripe empty-text="暂无任命历史"><el-table-column label="主管" prop="managerName" min-width="120" /><el-table-column label="状态" width="90"><template slot-scope="scope">{{ scope.row.assignmentStatus === 'active' ? '当前' : '已结束' }}</template></el-table-column><el-table-column label="开始时间" prop="effectiveAt" width="165" /><el-table-column label="结束时间" prop="endedAt" width="165"><template slot-scope="scope">{{ scope.row.endedAt || '-' }}</template></el-table-column><el-table-column label="任命原因" prop="assignmentReason" min-width="160" show-overflow-tooltip /><el-table-column label="结束原因" prop="endedReason" min-width="160" show-overflow-tooltip /></el-table>
     </el-dialog>
     <el-dialog title="登记提现付款" :visible.sync="paymentDialogVisible" width="480px" append-to-body @closed="resetPaymentForm">
       <el-alert :title="`申请单号：${paymentForm.withdrawalNo || '-'}`" type="info" :closable="false" show-icon class="mb16" />
@@ -174,7 +161,7 @@
 </template>
 
 <script>
-import { adjustDividendBatchItemTax, adjustIncomeAllocation, assignStorePrimaryManager, auditFinanceSettlement, auditFinanceWithdrawal, confirmProfitItem, createDividendBatch, createFinanceSettlement, createFinanceWithdrawal, excludeDividendAllocation, getDividendBatch, getFinanceOverview, getFixedCommissionRule, getVehicleProfit, listDividendBatches, listFinanceLedgers, listFinanceSettlements, listFinanceWithdrawals, listIncomeAllocations, listProfitItems, listStoreOrganizations, listStorePrimaryManagerHistory, listTaxRules, moveStoreSalesman, payFinanceWithdrawal, previewDividendBatch, reverseProfitItem, saveProfitItem, saveTaxRule, settleDividendBatch, updateFixedCommissionRule } from '@/api/dist/financeCenter'
+import { adjustDividendBatchItemTax, adjustIncomeAllocation, auditFinanceSettlement, auditFinanceWithdrawal, confirmProfitItem, createDividendBatch, createFinanceSettlement, createFinanceWithdrawal, excludeDividendAllocation, getDividendBatch, getFinanceOverview, getFixedCommissionRule, getVehicleProfit, listDividendBatches, listFinanceLedgers, listFinanceSettlements, listFinanceWithdrawals, listIncomeAllocations, listProfitItems, listStoreOrganizations, listTaxRules, moveStoreSalesman, payFinanceWithdrawal, previewDividendBatch, reverseProfitItem, saveProfitItem, saveTaxRule, settleDividendBatch, updateFixedCommissionRule } from '@/api/dist/financeCenter'
 export default {
   name: 'DistFinanceCenter',
   data() {
@@ -200,13 +187,10 @@ export default {
       allocationStatuses: [{ label: '待生效', value: 'pending' }, { label: '可结算', value: 'eligible' }, { label: '已入批次', value: 'batched' }, { label: '已入账', value: 'settled' }, { label: '已冲正', value: 'reversed' }],
       fixedCommissionLoading: false, fixedCommissionSaving: false,
       fixedCommissionForm: { fixedNewCarCommissionEnabled: true, salesmanDirectRewardYuan: 5000, storeDirectRewardYuan: 5000, storeAssistRewardYuan: 1000, managerRewardYuan: 1000, provinceCarDividendYuan: 500, cityCarDividendYuan: 500, districtCarDividendYuan: 500, managerTargetOrderCount: 3 },
-      fixedCommissionRules: { salesmanDirectRewardYuan: [{ required: true, message: '请输入业务员直推金额', trigger: 'change' }], storeDirectRewardYuan: [{ required: true, message: '请输入门店自营金额', trigger: 'change' }], storeAssistRewardYuan: [{ required: true, message: '请输入门店协作金额', trigger: 'change' }], managerRewardYuan: [{ required: true, message: '请输入主主管管理奖', trigger: 'change' }], provinceCarDividendYuan: [{ required: true, message: '请输入省代分红', trigger: 'change' }], cityCarDividendYuan: [{ required: true, message: '请输入市代分红', trigger: 'change' }], districtCarDividendYuan: [{ required: true, message: '请输入区县代分红', trigger: 'change' }], managerTargetOrderCount: [{ required: true, message: '请输入主管资格订单数', trigger: 'change' }] },
+      fixedCommissionRules: { salesmanDirectRewardYuan: [{ required: true, message: '请输入业务员直推金额', trigger: 'change' }], storeDirectRewardYuan: [{ required: true, message: '请输入门店自营金额', trigger: 'change' }], storeAssistRewardYuan: [{ required: true, message: '请输入门店协作金额', trigger: 'change' }], managerRewardYuan: [{ required: true, message: '请输入营销主管团队管理奖', trigger: 'change' }], provinceCarDividendYuan: [{ required: true, message: '请输入省代分红', trigger: 'change' }], cityCarDividendYuan: [{ required: true, message: '请输入市代分红', trigger: 'change' }], districtCarDividendYuan: [{ required: true, message: '请输入区县代分红', trigger: 'change' }], managerTargetOrderCount: [{ required: true, message: '请输入主管资格订单数', trigger: 'change' }] },
       storeOrganizationLoading: false, storeOrganizations: [],
-      primaryManagerDialogVisible: false, primaryManagerSaving: false, primaryManagerCandidates: [], primaryManagerForm: { storeId: undefined, storeName: '', managerUserId: undefined, reason: '' },
-      primaryManagerRules: { managerUserId: [{ required: true, message: '请选择已签约主管', trigger: 'change' }], reason: [{ required: true, message: '请输入任命原因', trigger: 'blur' }] },
       moveSalesmanDialogVisible: false, moveSalesmanSaving: false, moveSalesmanForm: { userId: undefined, salesmanName: '', storeId: undefined, reason: '' },
       moveSalesmanRules: { storeId: [{ required: true, message: '请选择目标门店', trigger: 'change' }], reason: [{ required: true, message: '请输入调整原因', trigger: 'blur' }] },
-      primaryHistoryDialogVisible: false, primaryHistoryLoading: false, primaryHistoryStoreName: '', primaryHistory: [],
       dividendMonth: '', dividendPreview: null, dividendPreviewLoading: false, dividendLoading: false, dividendBatches: [], dividendDetailVisible: false, dividendDetail: {},
       closedMonthOptions: { disabledDate: date => date >= new Date(new Date().getFullYear(), new Date().getMonth(), 1) },
       settlementConfirmVisible: false, settlementConfirmSubmitting: false, settlementConfirmForm: { id: null, grossAmountCents: 0, taxAdjustmentYuan: 0, taxAdjustmentReason: '' },
@@ -254,11 +238,8 @@ export default {
     loadFixedCommission() { this.fixedCommissionLoading = true; getFixedCommissionRule().then(res => { const rule = res.data || {}; this.fixedCommissionForm = { ...this.fixedCommissionForm, ...rule, fixedNewCarCommissionEnabled: rule.fixedNewCarCommissionEnabled !== false, salesmanDirectRewardYuan: Number(rule.salesmanDirectRewardCents || 0) / 100, storeDirectRewardYuan: Number(rule.storeDirectRewardCents || 0) / 100, storeAssistRewardYuan: Number(rule.storeAssistRewardCents || 0) / 100, managerRewardYuan: Number(rule.managerRewardCents || 0) / 100, provinceCarDividendYuan: Number(rule.provinceCarDividendCents || 0) / 100, cityCarDividendYuan: Number(rule.cityCarDividendCents || 0) / 100, districtCarDividendYuan: Number(rule.districtCarDividendCents || 0) / 100 } }).finally(() => { this.fixedCommissionLoading = false }) },
     saveFixedCommission() { this.$refs.fixedCommissionForm.validate(valid => { if (!valid || this.fixedCommissionSaving) return; this.fixedCommissionSaving = true; const form = this.fixedCommissionForm; const data = { fixedNewCarCommissionEnabled: true, salesmanDirectRewardCents: this.yuanToCents(form.salesmanDirectRewardYuan), storeDirectRewardCents: this.yuanToCents(form.storeDirectRewardYuan), storeAssistRewardCents: this.yuanToCents(form.storeAssistRewardYuan), managerRewardCents: this.yuanToCents(form.managerRewardYuan), provinceCarDividendCents: this.yuanToCents(form.provinceCarDividendYuan), cityCarDividendCents: this.yuanToCents(form.cityCarDividendYuan), districtCarDividendCents: this.yuanToCents(form.districtCarDividendYuan), managerTargetOrderCount: Number(form.managerTargetOrderCount) }; updateFixedCommissionRule(data).then(() => { this.$modal.msgSuccess('固定分佣已保存，仅影响新订单'); this.loadFixedCommission() }).finally(() => { this.fixedCommissionSaving = false }) }) },
     loadStoreOrganizations() { this.storeOrganizationLoading = true; listStoreOrganizations().then(res => { this.storeOrganizations = res.data || [] }).finally(() => { this.storeOrganizationLoading = false }) },
-    openPrimaryManager(store) { this.primaryManagerCandidates = store.marketingManagers || []; this.primaryManagerForm = { storeId: store.storeId, storeName: store.storeName, managerUserId: store.primaryManagerUserId, reason: '' }; this.primaryManagerDialogVisible = true; this.$nextTick(() => this.$refs.primaryManagerForm && this.$refs.primaryManagerForm.clearValidate()) },
-    savePrimaryManager() { this.$refs.primaryManagerForm.validate(valid => { if (!valid || this.primaryManagerSaving) return; this.primaryManagerSaving = true; const form = this.primaryManagerForm; assignStorePrimaryManager(form.storeId, { managerUserId: form.managerUserId, reason: form.reason }).then(() => { this.$modal.msgSuccess('门店主主管已更新，仅影响新订单'); this.primaryManagerDialogVisible = false; this.loadStoreOrganizations() }).finally(() => { this.primaryManagerSaving = false }) }) },
     openMoveSalesman(store, salesman) { this.moveSalesmanForm = { userId: salesman.userId, salesmanName: salesman.realName || salesman.username, storeId: store.storeId, reason: '' }; this.moveSalesmanDialogVisible = true; this.$nextTick(() => this.$refs.moveSalesmanForm && this.$refs.moveSalesmanForm.clearValidate()) },
     saveMoveSalesman() { this.$refs.moveSalesmanForm.validate(valid => { if (!valid || this.moveSalesmanSaving) return; this.moveSalesmanSaving = true; const form = this.moveSalesmanForm; moveStoreSalesman(form.userId, { storeId: form.storeId, reason: form.reason }).then(() => { this.$modal.msgSuccess('业务员门店归属已更新，仅影响新订单'); this.moveSalesmanDialogVisible = false; this.loadStoreOrganizations() }).finally(() => { this.moveSalesmanSaving = false }) }) },
-    openPrimaryHistory(store) { this.primaryHistoryStoreName = store.storeName; this.primaryHistory = []; this.primaryHistoryDialogVisible = true; this.primaryHistoryLoading = true; listStorePrimaryManagerHistory(store.storeId).then(res => { this.primaryHistory = res.data || [] }).finally(() => { this.primaryHistoryLoading = false }) },
     openProfitDialog(row) {
       this.profitForm = row ? { ...row, revenueYuan: Number(row.revenueCents || 0) / 100, costYuan: Number(row.costCents || 0) / 100, marginBaseYuan: Number(row.marginBaseCents || 0) / 100 } : { category: 'manual_adjustment', sourceType: 'manual', revenueYuan: 0, costYuan: 0, marginBaseYuan: 0, occurredTime: this.parseTime(new Date(), '{y}-{m}-{d} {h}:{i}:{s}'), remark: '' }
       this.profitDialogVisible = true

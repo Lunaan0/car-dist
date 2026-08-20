@@ -3,6 +3,7 @@ package com.ruoyi.backend.service;
 import com.ruoyi.backend.entity.vo.AppReferralIncomeVO;
 import com.ruoyi.backend.entity.vo.AppReferralManagerVO;
 import com.ruoyi.backend.entity.vo.AppManagerTeamOrderVO;
+import com.ruoyi.backend.entity.vo.AppManagerTeamMemberVO;
 import com.ruoyi.backend.entity.domain.DistReferralReward;
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.baomidou.mybatisplus.extension.service.IService;
@@ -64,4 +65,12 @@ public interface IDistReferralRewardService extends IService<DistReferralReward>
     IPage<AppManagerTeamOrderVO> listManagerTeamOrders(Long distUserId,
                                                         Integer pageNum,
                                                         Integer pageSize);
+
+    /** 按平级截流规则分页查询当前有效营销主管可管理的成员。 */
+    IPage<AppManagerTeamMemberVO> listManagerTeamMembers(Long distUserId,
+                                                         Integer pageNum,
+                                                         Integer pageSize,
+                                                         String keyword,
+                                                         String roleType,
+                                                         String depthScope);
 }

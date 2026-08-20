@@ -11,4 +11,6 @@ public class AppAttentionSummaryVO {
     private long ownerPendingAppointmentChangeCount;
     private long technicianPendingOrderConfirmationCount;
     private long technicianPendingAppointmentChangeCount;
+    /** 当前店长收到、且尚未进入人员列表查看的新人申请消息数量。 */
+    private long storePersonnelApplicationUnreadCount;
 }

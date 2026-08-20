@@ -2,6 +2,8 @@ package com.ruoyi.backend.service;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
+import com.baomidou.mybatisplus.core.metadata.IPage;
+import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.ruoyi.backend.entity.domain.DistCompany;
 import com.ruoyi.backend.entity.domain.DistContractSignRecord;
 import com.ruoyi.backend.entity.domain.DistStore;
@@ -9,8 +11,10 @@ import com.ruoyi.backend.entity.domain.DistUser;
 import com.ruoyi.backend.entity.domain.DistUserRole;
 import com.ruoyi.backend.entity.dto.DeliveryRuleConfigDTO;
 import com.ruoyi.backend.entity.dto.MarketingManagerStoreApplyDTO;
+import com.ruoyi.backend.entity.dto.MarketingManagerAdminQueryDTO;
 import com.ruoyi.backend.entity.vo.AppMarketingManagerApplicationVO;
 import com.ruoyi.backend.entity.vo.AppMarketingManagerStoreVO;
+import com.ruoyi.backend.entity.vo.MarketingManagerAdminVO;
 import com.ruoyi.backend.enums.ContractStatus;
 import com.ruoyi.backend.enums.ContractType;
 import com.ruoyi.backend.enums.DistUserLevel;
@@ -18,8 +22,9 @@ import com.ruoyi.backend.enums.DistUserRoleType;
 import com.ruoyi.backend.mapper.DistContractParticipantMapper;
 import com.ruoyi.backend.mapper.DistCompanyMapper;
 import com.ruoyi.backend.mapper.DistContractSignRecordMapper;
+import com.ruoyi.backend.mapper.DistUserMapper;
 import com.ruoyi.common.exception.ServiceException;
-import com.ruoyi.common.utils.SecurityUtils;
+import com.ruoyi.common.utils.PageUtils;
 import lombok.RequiredArgsConstructor;
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.stereotype.Service;
@@ -35,10 +40,10 @@ import java.util.function.Function;
 import java.util.stream.Collectors;
 
 /**
- * 车主或业务员营销主管晋升的门店选择、门店审核和账号转换服务。
+ * 车主或业务员营销主管晋升的门店选择、门店审核和资格生效服务。
  *
- * <p>车主申请阶段保留 owner 角色，审核通过后转为 salesman；既有业务员只能申请当前所属门店，
- * 审核期间保留原有组织归属。两类申请在合同完成后才建立正式营销主管任职。</p>
+ * <p>营销主管是叠加在基础账号上的业务资格：车主始终保留 owner，业务员始终保留 salesman。
+ * 门店审核通过后立即建立正式任职，不再生成营销主管合同。</p>
  */
 @Service
 @RequiredArgsConstructor
@@ -62,7 +67,45 @@ public class MarketingManagerOnboardingService {
     private final DistCompanyMapper distCompanyMapper;
     private final DistContractSignRecordMapper contractMapper;
     private final DistContractParticipantMapper participantMapper;
+    private final DistUserMapper distUserMapper;
     private final IDeliveryRuleConfigService deliveryRuleConfigService;
+    private final StoreEmploymentService storeEmploymentService;
+    private final StorePersonnelApplicationNotificationService personnelApplicationNotificationService;
+
+    /**
+     * 后台审核列表直接按主管角色状态在数据库分页，避免先分页用户再在内存过滤造成总数和页内容不一致。
+     * 接口只开放现行流程的三个可审计状态；未传状态时默认展示最需要处理的待审核申请。
+     */
+    public IPage<MarketingManagerAdminVO> listAdminApplications(MarketingManagerAdminQueryDTO query) {
+        MarketingManagerAdminQueryDTO safeQuery = query == null
+            ? new MarketingManagerAdminQueryDTO() : query;
+        String status = StringUtils.trimToNull(safeQuery.getStatus());
+        if (status == null) status = STATUS_PENDING_REVIEW;
+        if (!Set.of(STATUS_PENDING_REVIEW, STATUS_REJECTED, STATUS_EFFECTIVE).contains(status)) {
+            throw new ServiceException("不支持的营销主管申请状态");
+        }
+        Page<MarketingManagerAdminVO> page = new Page<>(
+            PageUtils.normalizePageNum(safeQuery.getPageNum()),
+            PageUtils.normalizePageSize(safeQuery.getPageSize(), 10, 100));
+        IPage<MarketingManagerAdminVO> result = distUserMapper.selectMarketingManagerApplicationPage(
+            page, StringUtils.trimToNull(safeQuery.getKeyword()), safeQuery.getStoreId(), status);
+        result.getRecords().forEach(row -> row.setPhone(maskPhone(row.getPhone())));
+        return result;
+    }
+
+    /** 系统后台审核入口，仍复用门店审核事务，确保生效条件和任职记录只有一套实现。 */
+    @Transactional(rollbackFor = Exception.class)
+    public void approveFromAdmin(Long operatorId, Long applicantUserId) {
+        DistUser applicant = requireUser(applicantUserId);
+        approve(operatorId, applicant.getStoreId(), applicant);
+    }
+
+    /** 系统后台驳回入口，审核原因会原样保存到申请记录并在 App 状态页展示。 */
+    @Transactional(rollbackFor = Exception.class)
+    public void rejectFromAdmin(Long operatorId, Long applicantUserId, String reason) {
+        DistUser applicant = requireUser(applicantUserId);
+        reject(operatorId, applicant.getStoreId(), applicant, reason);
+    }
 
     /** 只展示已启用、已关联真实门店且已有可审核店长账号的门店分公司。 */
     public List<AppMarketingManagerStoreVO> listSelectableStores() {
@@ -100,6 +143,21 @@ public class MarketingManagerOnboardingService {
             .toList();
     }
 
+    /** 业务员只能看到当前所属门店；车主可以在全部可审核门店中选择。 */
+    public List<AppMarketingManagerStoreVO> listSelectableStores(Long userId) {
+        DistUser user = requireUser(userId);
+        List<AppMarketingManagerStoreVO> stores = listSelectableStores();
+        if (user.getRoleType() == DistUserRoleType.OWNER) {
+            return stores;
+        }
+        if (user.getRoleType() != DistUserRoleType.SALESMAN) {
+            throw new ServiceException("只有车主或业务员账号可以申请营销主管");
+        }
+        return stores.stream()
+            .filter(store -> Objects.equals(store.getStoreId(), user.getStoreId()))
+            .toList();
+    }
+
     @Transactional(rollbackFor = Exception.class)
     public AppMarketingManagerApplicationVO getApplication(Long userId) {
         DistUser user = requireUser(userId);
@@ -117,15 +175,16 @@ public class MarketingManagerOnboardingService {
 
         String status = resolveApplicationStatus(user, role, contract, qualifiedCount, target);
         boolean selectable = STATUS_QUALIFIED.equals(status) || STATUS_REJECTED.equals(status);
-        boolean signable = (STATUS_APPROVED_PENDING_CONTRACT.equals(status)
-            || STATUS_PENDING_CONTRACT.equals(status)) && qualifiedCount >= target;
+        boolean effective = STATUS_EFFECTIVE.equals(status)
+            && storeEmploymentService.isEffectiveManager(userId, user.getStoreId());
         return AppMarketingManagerApplicationVO.builder()
             .status(status)
             .statusText(statusText(status))
             .qualifiedOrderCount(qualifiedCount)
             .targetOrderCount(target)
             .canSelectStore(selectable)
-            .canSignContract(signable)
+            .canViewTeam(effective)
+            .canSignContract(false)
             .companyId(company == null ? null : company.getId())
             .companyName(company == null ? null : company.getCompanyName())
             .storeId(store == null ? null : store.getId())
@@ -165,18 +224,13 @@ public class MarketingManagerOnboardingService {
         if (salesmanApplicant && !Objects.equals(user.getStoreId(), store.getId())) {
             throw new ServiceException("业务员只能申请当前所属门店的营销主管职位");
         }
+        // 旧流程可能遗留尚未发起签署的合同。重新申请前将其取消，但不触碰已签历史合同。
         cancelReplaceablePendingContract(userId);
 
         if (!salesmanApplicant) {
-            String password = dto.getPassword() == null ? "" : dto.getPassword().trim();
-            if (password.length() < 6 || password.length() > 20) {
-                throw new ServiceException("业务员端登录密码长度必须在6到20位之间");
-            }
             user.setStoreId(store.getId());
             user.setCompanyId(company.getId());
-            user.setPassword(SecurityUtils.encryptPassword(password));
             user.setIsStoreEmployee(false);
-            user.setOwnerWechatEnabled(false);
         }
         user.setJobStatus(JOB_PENDING_REVIEW);
         user.setStatus(false);
@@ -193,7 +247,8 @@ public class MarketingManagerOnboardingService {
         role.setMgrOrderCount(qualifiedCount);
         role.setMgrTargetCount(target);
         role.setMgrStatus(STATUS_PENDING_REVIEW);
-        role.setMgrApplyTime(LocalDateTime.now());
+        LocalDateTime appliedAt = LocalDateTime.now();
+        role.setMgrApplyTime(appliedAt);
         role.setMgrApprovedAt(null);
         role.setMgrApproverId(null);
         role.setMgrRejectReason(null);
@@ -203,6 +258,8 @@ public class MarketingManagerOnboardingService {
         if (!roleSaved) {
             throw new ServiceException("保存营销主管门店申请状态失败");
         }
+        // 统一消息服务会延后到当前申请事务提交后发送；失败不能回滚已经提交的申请。
+        personnelApplicationNotificationService.notifyPendingApplication(user, true, appliedAt);
         return getApplication(userId);
     }
 
@@ -231,30 +288,40 @@ public class MarketingManagerOnboardingService {
             throw new ServiceException("申请选择的分公司主体与当前门店不一致");
         }
 
-        applicant.setRoleType(DistUserRoleType.SALESMAN);
-        applicant.setLevel(DistUserLevel.SALESMAN);
-        applicant.setOwnerWechatEnabled(true);
-        applicant.setJobStatus(JOB_PENDING_CONTRACT);
-        applicant.setIsStoreEmployee(false);
+        LocalDateTime approvedAt = LocalDateTime.now();
+        // 审批只叠加主管资格，不转换基础账号。车主继续走车主入口，原生业务员继续走业务员入口。
+        applicant.setLevel(applicant.getRoleType() == DistUserRoleType.OWNER
+            ? DistUserLevel.OWNER : DistUserLevel.SALESMAN);
+        applicant.setJobStatus(JOB_ACTIVE);
+        applicant.setIsStoreEmployee(applicant.getRoleType() == DistUserRoleType.SALESMAN);
         applicant.setStatus(false);
         applicant.setUpdateBy("store-review:" + managerUserId);
         if (!distUserService.updateById(applicant)) {
             throw new ServiceException("通过营销主管加入申请失败");
         }
-        role.setMgrStatus(STATUS_APPROVED_PENDING_CONTRACT);
-        role.setMgrApprovedAt(LocalDateTime.now());
+        role.setIsMarketingMgr(true);
+        role.setMgrStatus(STATUS_EFFECTIVE);
+        role.setMgrApprovedAt(approvedAt);
         role.setMgrApproverId(managerUserId);
+        role.setMgrEffectiveAt(approvedAt);
+        role.setContractSigned(false);
         role.setMgrRejectReason(null);
         role.setMgrOrderCount(qualifiedCount);
         if (!distUserRoleService.updateById(role)) {
             throw new ServiceException("保存营销主管门店审核结果失败");
         }
+        storeEmploymentService.activateManagerFromApproval(applicant, managerUserId, approvedAt);
         return true;
     }
 
     /** 门店拒绝后，车主恢复车主身份；既有业务员保留原门店、账号和业务员身份。 */
     @Transactional(rollbackFor = Exception.class)
     public boolean reject(Long managerUserId, Long storeId, DistUser applicant) {
+        return reject(managerUserId, storeId, applicant, null);
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public boolean reject(Long managerUserId, Long storeId, DistUser applicant, String reason) {
         assertPendingApplicant(storeId, applicant);
         if (!isManagerPromotionApplicant(applicant)) {
             applicant.setJobStatus(STATUS_REJECTED);
@@ -276,8 +343,7 @@ public class MarketingManagerOnboardingService {
             reset.set(DistUser::getLevel, DistUserLevel.OWNER)
                 .set(DistUser::getStoreId, null)
                 .set(DistUser::getCompanyId, null)
-                .set(DistUser::getIsStoreEmployee, false)
-                .set(DistUser::getOwnerWechatEnabled, false);
+                .set(DistUser::getIsStoreEmployee, false);
         } else {
             reset.set(DistUser::getLevel, DistUserLevel.SALESMAN)
                 .set(DistUser::getIsStoreEmployee, true);
@@ -288,30 +354,19 @@ public class MarketingManagerOnboardingService {
         role.setMgrStatus(STATUS_REJECTED);
         role.setMgrApproverId(managerUserId);
         role.setMgrApprovedAt(null);
-        role.setMgrRejectReason("门店未通过本次加入申请，可重新选择其他门店");
+        role.setMgrRejectReason(StringUtils.defaultIfBlank(StringUtils.trim(reason),
+            "门店未通过本次加入申请，可重新选择其他门店"));
         if (!distUserRoleService.updateById(role)) {
             throw new ServiceException("保存营销主管门店拒绝结果失败");
         }
         return true;
     }
 
-    /** 合同生成前必须已经过所选门店审核。 */
+    /**
+     * 旧合同服务保留的兼容校验入口。新流程审核通过即生效，因此不再允许创建营销主管合同。
+     */
     public DistCompany requireApprovedForContract(DistUser user) {
-        if (user == null || user.getRoleType() != DistUserRoleType.SALESMAN
-            || !Boolean.TRUE.equals(user.getOwnerWechatEnabled())
-            || !JOB_PENDING_CONTRACT.equals(user.getJobStatus())) {
-            throw new ServiceException("请先选择门店并等待门店审核通过，再签署门店合作协议");
-        }
-        DistUserRole role = distUserRoleService.getById(user.getId());
-        if (role == null || (!STATUS_APPROVED_PENDING_CONTRACT.equals(role.getMgrStatus())
-            && !STATUS_PENDING_CONTRACT.equals(role.getMgrStatus()))) {
-            throw new ServiceException("门店审核状态不正确，请刷新后重试");
-        }
-        DistCompany company = requireEnabledStoreCompany(user.getCompanyId());
-        if (!Objects.equals(company.getStoreId(), user.getStoreId())) {
-            throw new ServiceException("所选门店分公司与账号归属不一致");
-        }
-        return company;
+        throw new ServiceException("营销主管申请审核通过后直接生效，无需签署合作协议");
     }
 
     public void markContractPending(Long userId) {
@@ -370,7 +425,7 @@ public class MarketingManagerOnboardingService {
         if (role != null) {
             role.setIsMarketingMgr(false);
             role.setContractSigned(false);
-            role.setMgrStatus("not_started");
+            role.setMgrStatus("not_qualified");
             role.setMgrApprovedAt(null);
             role.setMgrApproverId(null);
             role.setMgrRejectReason("有效推荐订单不足，请重新达到晋升条件后选择门店");
@@ -511,14 +566,18 @@ public class MarketingManagerOnboardingService {
                                             DistContractSignRecord contract,
                                             int count, int target) {
         if (role != null && STATUS_EFFECTIVE.equals(role.getMgrStatus())
-            && Boolean.TRUE.equals(role.getContractSigned())) return STATUS_EFFECTIVE;
+            && Boolean.TRUE.equals(role.getIsMarketingMgr())
+            && storeEmploymentService.isEffectiveManager(user.getId(), user.getStoreId())) {
+            return STATUS_EFFECTIVE;
+        }
         // 已申请但后续有效推荐单回退时，不应继续暴露“重新申请”入口。
         // 已生效的业务员不受此限制（上方已优先返回 effective）。
         if (count < target) return "not_qualified";
         if (JOB_PENDING_REVIEW.equals(user.getJobStatus())) return STATUS_PENDING_REVIEW;
-        if (JOB_PENDING_CONTRACT.equals(user.getJobStatus())) {
-            return contract == null ? STATUS_APPROVED_PENDING_CONTRACT : STATUS_PENDING_CONTRACT;
-        }
+        // 历史待签状态由迁移统一转为 effective；迁移执行前访问时按已审核生效展示，避免再次引导签约。
+        if (JOB_PENDING_CONTRACT.equals(user.getJobStatus()) || (role != null
+            && (STATUS_APPROVED_PENDING_CONTRACT.equals(role.getMgrStatus())
+                || STATUS_PENDING_CONTRACT.equals(role.getMgrStatus())))) return STATUS_EFFECTIVE;
         if (role != null && STATUS_REJECTED.equals(role.getMgrStatus())) return STATUS_REJECTED;
         return STATUS_QUALIFIED;
     }
@@ -528,9 +587,7 @@ public class MarketingManagerOnboardingService {
             case STATUS_QUALIFIED -> "已达标，请选择门店";
             case STATUS_PENDING_REVIEW -> "门店审核中";
             case STATUS_REJECTED -> "门店未通过，可重新申请";
-            case STATUS_APPROVED_PENDING_CONTRACT -> "审核通过，待签门店合作协议";
-            case STATUS_PENDING_CONTRACT -> "门店合作协议待签署";
-            case STATUS_EFFECTIVE -> "已签约，业务员账号已开通";
+            case STATUS_APPROVED_PENDING_CONTRACT, STATUS_PENDING_CONTRACT, STATUS_EFFECTIVE -> "门店审核已通过，营销主管已生效";
             default -> "继续完成有效推荐";
         };
     }
@@ -561,5 +618,10 @@ public class MarketingManagerOnboardingService {
             .companyId(company.getId()).companyName(company.getCompanyName())
             .storeId(store.getId()).storeName(store.getStoreName()).location(store.getLocation())
             .provinceName(province).cityName(city).districtName(district).build();
+    }
+
+    private String maskPhone(String phone) {
+        if (StringUtils.isBlank(phone) || phone.length() < 7) return phone;
+        return phone.substring(0, 3) + "****" + phone.substring(phone.length() - 4);
     }
 }

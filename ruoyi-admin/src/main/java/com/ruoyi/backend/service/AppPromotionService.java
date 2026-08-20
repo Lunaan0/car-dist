@@ -62,6 +62,7 @@ public class AppPromotionService {
     private final DistUserMapper distUserMapper;
     private final DistOrderMapper distOrderMapper;
     private final IDistUserService distUserService;
+    private final PromotionCodeService promotionCodeService;
     private final RedisCache redisCache;
     private final OwnerSalesmanAttributionService ownerSalesmanAttributionService;
     private final PromotionProperties promotionProperties;
@@ -77,6 +78,7 @@ public class AppPromotionService {
                                DistUserMapper distUserMapper,
                                DistOrderMapper distOrderMapper,
                                IDistUserService distUserService,
+                               PromotionCodeService promotionCodeService,
                                RedisCache redisCache,
                                OwnerSalesmanAttributionService ownerSalesmanAttributionService,
                                 PromotionProperties promotionProperties,
@@ -87,35 +89,11 @@ public class AppPromotionService {
         this.distUserMapper = distUserMapper;
         this.distOrderMapper = distOrderMapper;
         this.distUserService = distUserService;
+        this.promotionCodeService = promotionCodeService;
         this.redisCache = redisCache;
         this.ownerSalesmanAttributionService = ownerSalesmanAttributionService;
         this.promotionProperties = promotionProperties;
         this.distStoreService = distStoreService;
-    }
-
-    /** 兼容旧调用方；未升级的扩展模块不会写归属，但不影响其原有推广绑定。 */
-    public AppPromotionService(DistPromotionLinkMapper promotionLinkMapper,
-                               DistPromotionEventMapper promotionEventMapper,
-                               DistReferralRecordMapper referralRecordMapper,
-                               DistUserMapper distUserMapper,
-                               DistOrderMapper distOrderMapper,
-                               IDistUserService distUserService,
-                               RedisCache redisCache,
-                               OwnerSalesmanAttributionService ownerSalesmanAttributionService) {
-        this(promotionLinkMapper, promotionEventMapper, referralRecordMapper, distUserMapper,
-            distOrderMapper, distUserService, redisCache, ownerSalesmanAttributionService,
-            new PromotionProperties(), null);
-    }
-
-    public AppPromotionService(DistPromotionLinkMapper promotionLinkMapper,
-                               DistPromotionEventMapper promotionEventMapper,
-                               DistReferralRecordMapper referralRecordMapper,
-                               DistUserMapper distUserMapper,
-                               DistOrderMapper distOrderMapper,
-                               IDistUserService distUserService,
-                               RedisCache redisCache) {
-        this(promotionLinkMapper, promotionEventMapper, referralRecordMapper, distUserMapper,
-            distOrderMapper, distUserService, redisCache, null, new PromotionProperties(), null);
     }
 
     /**
@@ -135,7 +113,7 @@ public class AppPromotionService {
         }
         String promotionCode = manager.getPromotionCode();
         if (promotionCode == null || promotionCode.trim().isEmpty()) {
-            promotionCode = distUserService.generatePromotionCode();
+            promotionCode = promotionCodeService.generateAvailableCode();
             int updated = distUserMapper.update(null, new LambdaUpdateWrapper<DistUser>()
                 .eq(DistUser::getId, managerId)
                 .and(wrapper -> wrapper.isNull(DistUser::getPromotionCode).or().eq(DistUser::getPromotionCode, ""))
@@ -340,7 +318,7 @@ public class AppPromotionService {
             throw new ServiceException("当前登录用户不是可用的业务员");
         }
         if (promoter.getPromotionCode() == null || promoter.getPromotionCode().trim().isEmpty()) {
-            String generatedCode = distUserService.generatePromotionCode();
+            String generatedCode = promotionCodeService.generateAvailableCode();
             int updated = distUserMapper.update(null, new LambdaUpdateWrapper<DistUser>()
                 .eq(DistUser::getId, promoterId)
                 .and(wrapper -> wrapper.isNull(DistUser::getPromotionCode)

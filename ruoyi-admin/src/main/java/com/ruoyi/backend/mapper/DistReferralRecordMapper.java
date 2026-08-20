@@ -16,9 +16,9 @@ import org.apache.ibatis.annotations.Select;
 public interface DistReferralRecordMapper extends BaseMapper<DistReferralRecord> {
 
     /**
-     * 统计当前用户推荐的有效购车客户数。
+     * 统计当前用户推荐的有效新车订单数。
      *
-     * <p>资格口径是“3 张完成交付的有效订单”。同一车主的多张独立订单可以累计，
+     * <p>资格口径是“3 张已支付订金的有效新车订单”。同一车主的多张独立订单可以累计，
      * 但每张订单只能计一次；推荐人仅限车主或业务员，整单取消、退款和已冲正推荐记录均不计入。</p>
      */
     @Select("""
@@ -33,10 +33,9 @@ public interface DistReferralRecordMapper extends BaseMapper<DistReferralRecord>
         WHERE r.referrer_id = #{promoterUserId}
           AND r.referral_type = 'car'
           AND COALESCE(o.customer_user_id, o.user_id) <> #{promoterUserId}
-          AND o.order_status = 'completed'
-          AND o.contract_signed_time IS NOT NULL
-          AND o.final_payment_paid_time IS NOT NULL
-          AND o.delivered_time IS NOT NULL
+          AND o.order_type = 'new_car'
+          AND o.deposit_paid_time IS NOT NULL
+          AND o.order_status NOT IN ('canceled', 'skipped')
           AND o.cancelled_time IS NULL
           AND (r.status IS NULL OR r.status NOT IN ('cancelled', 'refunded'))
           AND (r.settle_status IS NULL OR r.settle_status <> 'reversed')

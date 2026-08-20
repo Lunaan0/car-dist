@@ -3,6 +3,7 @@ package com.ruoyi.backend.controller.app;
 import com.ruoyi.backend.entity.dto.AgentReminderCreateDTO;
 import com.ruoyi.backend.entity.vo.AgentPerformanceExportVO;
 import com.ruoyi.backend.service.AppAgentService;
+import com.ruoyi.backend.service.AgentActivationService;
 import com.ruoyi.common.core.domain.AjaxResult;
 import com.ruoyi.common.utils.poi.ExcelUtil;
 import jakarta.servlet.http.HttpServletResponse;
@@ -29,9 +30,10 @@ import static com.ruoyi.backend.utils.AppSecurityUtils.getRequiredDistUserId;
 @RequiredArgsConstructor
 public class AppAgentController {
     private final AppAgentService agentService;
+    private final AgentActivationService activationService;
 
     @GetMapping("/context") public AjaxResult context() { return AjaxResult.success(agentService.context(getRequiredDistUserId())); }
-    @GetMapping("/onboarding") public AjaxResult onboarding() { return AjaxResult.success(agentService.onboarding(getRequiredDistUserId())); }
+    @GetMapping("/onboarding") public AjaxResult onboarding() { return AjaxResult.success(activationService.buildOnboarding(getRequiredDistUserId())); }
     @PostMapping("/onboarding/contract/prepare") public AjaxResult prepareContract() { return AjaxResult.success(agentService.prepareContract(getRequiredDistUserId())); }
     @GetMapping("/dashboard") public AjaxResult dashboard() { return AjaxResult.success(agentService.dashboard(getRequiredDistUserId())); }
 

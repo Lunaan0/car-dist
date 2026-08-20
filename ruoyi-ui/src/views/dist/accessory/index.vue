@@ -248,8 +248,8 @@
         <el-form-item :label="inventoryAdjustForm.operationType === 'STOCKTAKE' ? '实盘库存' : '调整数量'" required>
           <el-input-number v-model="inventoryAdjustForm.quantity" :min="0" :precision="0" controls-position="right" style="width: 100%" />
         </el-form-item>
-        <el-form-item label="调整原因" required>
-          <el-input v-model.trim="inventoryAdjustForm.reason" type="textarea" :rows="3" maxlength="200" show-word-limit placeholder="请输入调整原因" />
+        <el-form-item label="调整原因">
+          <el-input v-model.trim="inventoryAdjustForm.reason" type="textarea" :rows="3" maxlength="200" show-word-limit placeholder="请输入调整原因（选填）" />
         </el-form-item>
       </el-form>
       <div slot="footer">
@@ -559,10 +559,6 @@ export default {
       const form = this.inventoryAdjustForm
       if (!Number.isInteger(form.quantity) || form.quantity < 0 || (form.operationType !== 'STOCKTAKE' && form.quantity === 0)) {
         this.$modal.msgWarning(form.operationType === 'STOCKTAKE' ? '盘点库存不能小于 0' : '调整数量必须大于 0')
-        return
-      }
-      if (!form.reason) {
-        this.$modal.msgWarning('请输入调整原因')
         return
       }
       this.inventoryAdjusting = true

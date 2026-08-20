@@ -1,0 +1,621 @@
+package com.ruoyi.backend.service;
+
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
+import com.ruoyi.backend.entity.domain.CarOrder;
+import com.ruoyi.backend.entity.domain.CarOrderDelivery;
+import com.ruoyi.backend.entity.domain.CarOrderDeliveryMaterial;
+import com.ruoyi.backend.entity.domain.CarOrderInfo;
+import com.ruoyi.backend.entity.domain.CarOrderLicense;
+import com.ruoyi.backend.entity.domain.DistUser;
+import com.ruoyi.backend.entity.dto.OrderDeliveryDraftDTO;
+import com.ruoyi.backend.entity.vo.OrderDeliveryMaterialVO;
+import com.ruoyi.backend.entity.vo.OrderDeliveryEmployeeOptionVO;
+import com.ruoyi.backend.entity.vo.OrderDeliveryVO;
+import com.ruoyi.backend.enums.CarOrderCurrentStep;
+import com.ruoyi.backend.enums.CarOrderStatus;
+import com.ruoyi.backend.mapper.CarOrderDeliveryMapper;
+import com.ruoyi.backend.mapper.CarOrderDeliveryMaterialMapper;
+import com.ruoyi.backend.mapper.CarOrderInfoMapper;
+import com.ruoyi.backend.mapper.CarOrderLicenseMapper;
+import com.ruoyi.backend.mapper.DistOrderMapper;
+import com.ruoyi.common.exception.ServiceException;
+import com.ruoyi.common.utils.SecurityUtils;
+import com.ruoyi.extend.entity.vo.ObjectStorageUploadVo;
+import com.ruoyi.extend.enums.ObjectStorageAccessPolicy;
+import com.ruoyi.extend.service.ObjectStorageService;
+import lombok.RequiredArgsConstructor;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.multipart.MultipartFile;
+
+import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Objects;
+import java.util.Set;
+
+/**
+ * 车辆交付资料与客户确认的统一业务入口。
+ *
+ * <p>后台和门店 App 只负责提交交车事实，客户确认后才委托订单服务执行正式交付收口。
+ * 所有资料均存入私有对象存储，读取和删除必须先经过订单归属校验，不能把对象键当成授权凭据。</p>
+ */
+@Service
+@RequiredArgsConstructor
+public class OrderDeliveryService {
+
+    public static final String DRAFT = "DRAFT";
+    public static final String PENDING_OWNER_CONFIRMATION = "PENDING_OWNER_CONFIRMATION";
+    public static final String OWNER_REJECTED = "OWNER_REJECTED";
+    public static final String OWNER_CONFIRMED = "OWNER_CONFIRMED";
+    private static final Set<String> MATERIAL_TYPES = Set.of("PHOTO", "VIDEO", "CONFIRMATION", "CUSTOM");
+
+    private final CarOrderDeliveryMapper deliveryMapper;
+    private final CarOrderDeliveryMaterialMapper materialMapper;
+    private final DistOrderMapper orderMapper;
+    private final CarOrderInfoMapper orderInfoMapper;
+    private final CarOrderLicenseMapper licenseMapper;
+    private final IDistUserService distUserService;
+    private final StoreEmploymentService storeEmploymentService;
+    private final IOrderService orderService;
+    private final OrderDepartmentTaskService departmentTaskService;
+    private final CarOrderFlowLogService flowLogService;
+    private final BusinessOutboxService outboxService;
+    private final ObjectStorageService objectStorageService;
+
+    public OrderDeliveryVO getForAdmin(Long orderId) {
+        orderService.assertAdminOrderAccessible(orderId, "order:query");
+        // 当前草稿的可编辑事实必须由服务端给出，前端不能仅凭状态自行推断权限。
+        return toView(loadLatest(orderId), true, true, false);
+    }
+
+    /** 牌证工单只读投影，权限和数据范围使用牌证查询权限计算，不能继承订单编辑能力。 */
+    public OrderDeliveryVO getForLicenseDepartment(Long orderId) {
+        orderService.assertAdminOrderAccessible(orderId, "dist:car-order-license:query");
+        return toView(loadLatest(orderId), false, false, false);
+    }
+
+    public OrderDeliveryVO getForStore(Long storeUserId, Long orderId) {
+        assertStoreOrder(storeUserId, orderId);
+        return toView(loadLatest(orderId), true, true, false);
+    }
+
+    /**
+     * 返回本订单门店当前有效正式员工。该列表与保存草稿时的任职关系校验使用同一数据源，
+     * 以免门店端能选择到最终无法提交的人员。
+     */
+    public List<OrderDeliveryEmployeeOptionVO> listDeliveryEmployeeOptionsForStore(Long storeUserId, Long orderId) {
+        CarOrder order = orderMapper.selectById(orderId);
+        if (order == null) {
+            throw new ServiceException("订单不存在");
+        }
+        assertStoreOrder(storeUserId, orderId);
+        LinkedHashSet<Long> employeeIds = new LinkedHashSet<>(
+            storeEmploymentService.listEffectiveEmployeeUserIds(order.getStoreId()));
+        if (employeeIds.isEmpty()) {
+            return List.of();
+        }
+        return distUserService.listByIds(employeeIds).stream()
+            .filter(Objects::nonNull)
+            .map(employee -> new OrderDeliveryEmployeeOptionVO(employee.getId(),
+                hasText(employee.getRealName()) ? employee.getRealName() : employee.getUsername()))
+            .sorted(Comparator.comparing(OrderDeliveryEmployeeOptionVO::getName,
+                Comparator.nullsLast(String::compareTo)))
+            .toList();
+    }
+
+    public OrderDeliveryVO getForOwner(Long ownerUserId, Long orderId) {
+        assertOwnerOrder(ownerUserId, orderId);
+        CarOrderDelivery delivery = loadLatest(orderId);
+        return toView(delivery, false, false,
+            delivery != null && PENDING_OWNER_CONFIRMATION.equals(delivery.getStatus()));
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public OrderDeliveryVO saveAdminDraft(Long orderId, OrderDeliveryDraftDTO dto) {
+        orderService.assertAdminOrderAccessible(orderId, "order:edit");
+        return saveDraft(orderId, dto, "ADMIN", SecurityUtils.getUserId(), SecurityUtils.getUsername());
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public OrderDeliveryVO saveStoreDraft(Long storeUserId, Long orderId, OrderDeliveryDraftDTO dto) {
+        DistUser storeUser = assertStoreOrder(storeUserId, orderId);
+        return saveDraft(orderId, dto, "STORE", storeUser.getId(), storeUser.getUsername());
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public OrderDeliveryVO createAdminRectificationDraft(Long orderId) {
+        orderService.assertAdminOrderAccessible(orderId, "order:edit");
+        return createRectificationDraft(orderId, SecurityUtils.getUserId(), SecurityUtils.getUsername());
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public OrderDeliveryVO createStoreRectificationDraft(Long storeUserId, Long orderId) {
+        DistUser storeUser = assertStoreOrder(storeUserId, orderId);
+        return createRectificationDraft(orderId, storeUser.getId(), storeUser.getUsername());
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public OrderDeliveryMaterialVO uploadAdminMaterial(Long orderId, String materialType, String materialName,
+                                                        MultipartFile file) {
+        orderService.assertAdminOrderAccessible(orderId, "order:edit");
+        return uploadMaterial(orderId, materialType, materialName, file, SecurityUtils.getUsername());
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public OrderDeliveryMaterialVO uploadStoreMaterial(Long storeUserId, Long orderId, String materialType,
+                                                        String materialName, MultipartFile file) {
+        DistUser storeUser = assertStoreOrder(storeUserId, orderId);
+        return uploadMaterial(orderId, materialType, materialName, file, storeUser.getUsername());
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public void deleteAdminMaterial(Long orderId, Long materialId) {
+        orderService.assertAdminOrderAccessible(orderId, "order:edit");
+        deleteMaterial(orderId, materialId);
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public void deleteStoreMaterial(Long storeUserId, Long orderId, Long materialId) {
+        assertStoreOrder(storeUserId, orderId);
+        deleteMaterial(orderId, materialId);
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public void submitAdmin(Long orderId) {
+        orderService.assertAdminOrderAccessible(orderId, "order:edit");
+        submit(orderId, "ADMIN", SecurityUtils.getUserId(), SecurityUtils.getUsername());
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public void submitStore(Long storeUserId, Long orderId) {
+        DistUser storeUser = assertStoreOrder(storeUserId, orderId);
+        submit(orderId, "STORE", storeUser.getId(), storeUser.getUsername());
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public void confirmByOwner(Long ownerUserId, Long orderId) {
+        CarOrder order = assertOwnerOrder(ownerUserId, orderId);
+        CarOrderDelivery delivery = lockLatest(orderId);
+        if (delivery == null || !PENDING_OWNER_CONFIRMATION.equals(delivery.getStatus())) {
+            throw new ServiceException("当前没有待确认的交车资料");
+        }
+        LocalDateTime confirmedTime = LocalDateTime.now();
+        if (deliveryMapper.update(null, new LambdaUpdateWrapper<CarOrderDelivery>()
+            .eq(CarOrderDelivery::getId, delivery.getId())
+            .eq(CarOrderDelivery::getStatus, PENDING_OWNER_CONFIRMATION)
+            .set(CarOrderDelivery::getStatus, OWNER_CONFIRMED)
+            .set(CarOrderDelivery::getCustomerConfirmed, true)
+            .set(CarOrderDelivery::getCustomerConfirmedTime, confirmedTime)) != 1) {
+            throw new ServiceException("交车确认状态已变化，请刷新后重试");
+        }
+        // 正式交付收口严格在客户确认之后执行，提交时间不能替代客户确认事实。
+        orderService.completeDeliveryAfterOwnerConfirmation(order.getId(), delivery.getDeliveredTime(),
+            delivery.getDeliveryEmployeeUserId());
+        // 正式交付已在同一事务中落库，立即开放牌照部受理；VEHICLE_DELIVERED 事件仍会幂等补偿。
+        departmentTaskService.openLicenseAfterOwnerConfirmation(orderId);
+        flowLogService.recordStep(orderId, CarOrderCurrentStep.CAR_DELIVERED, CarOrderStatus.COMPLETED,
+            delivery.getDeliveredTime(), ownerUserId, ownerName(ownerUserId), "客户确认已顺利提车");
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public void rejectByOwner(Long ownerUserId, Long orderId, String reason) {
+        assertOwnerOrder(ownerUserId, orderId);
+        String normalized = normalizeRequired(reason, "交车问题说明", 500);
+        CarOrderDelivery delivery = lockLatest(orderId);
+        if (delivery == null || !PENDING_OWNER_CONFIRMATION.equals(delivery.getStatus())) {
+            throw new ServiceException("当前没有待确认的交车资料");
+        }
+        if (deliveryMapper.update(null, new LambdaUpdateWrapper<CarOrderDelivery>()
+            .eq(CarOrderDelivery::getId, delivery.getId())
+            .eq(CarOrderDelivery::getStatus, PENDING_OWNER_CONFIRMATION)
+            .set(CarOrderDelivery::getStatus, OWNER_REJECTED)
+            .set(CarOrderDelivery::getRejectedReason, normalized)
+            .set(CarOrderDelivery::getRejectedTime, LocalDateTime.now())) != 1) {
+            throw new ServiceException("交车确认状态已变化，请刷新后重试");
+        }
+        // 退回只改变交车资料工作流，订单仍处于处理中；阶段退回待交车，正式交付事实保持为空。
+        orderMapper.update(null, new LambdaUpdateWrapper<CarOrder>()
+            .eq(CarOrder::getId, orderId)
+            .eq(CarOrder::getOrderStatus, CarOrderStatus.PROCESSING)
+            .isNull(CarOrder::getDeliveredTime)
+            .set(CarOrder::getPurchaseStage, "ready_for_delivery"));
+        departmentTaskService.reopenDeliveryAfterOwnerRejected(orderId, delivery.getRevisionNo());
+        flowLogService.recordStep(orderId, CarOrderCurrentStep.CAR_DELIVERED, CarOrderStatus.PROCESSING,
+            LocalDateTime.now(), ownerUserId, ownerName(ownerUserId), "客户退回交车资料：" + normalized);
+        outboxService.append("car_order", orderId, "DELIVERY_REJECTED_BY_OWNER",
+            "DELIVERY_REJECTED_BY_OWNER:" + orderId + ":" + delivery.getRevisionNo(),
+            java.util.Map.of("orderId", orderId, "revisionNo", delivery.getRevisionNo(), "ownerUserId", ownerUserId));
+    }
+
+    public String previewForAdmin(Long orderId, Long materialId) {
+        orderService.assertAdminOrderAccessible(orderId, "order:query");
+        return preview(orderId, materialId);
+    }
+
+    public String previewForLicenseDepartment(Long orderId, Long materialId) {
+        orderService.assertAdminOrderAccessible(orderId, "dist:car-order-license:query");
+        return preview(orderId, materialId);
+    }
+
+    public String downloadForLicenseDepartment(Long orderId, Long materialId) {
+        orderService.assertAdminOrderAccessible(orderId, "dist:car-order-license:query");
+        CarOrderDeliveryMaterial material = requireMaterial(orderId, materialId);
+        return objectStorageService.createPresignedDownloadUrl(null, material.getObjectKey(), material.getFileName());
+    }
+
+    public String previewForStore(Long storeUserId, Long orderId, Long materialId) {
+        assertStoreOrder(storeUserId, orderId);
+        return preview(orderId, materialId);
+    }
+
+    public String previewForOwner(Long ownerUserId, Long orderId, Long materialId) {
+        assertOwnerOrder(ownerUserId, orderId);
+        return preview(orderId, materialId);
+    }
+
+    private OrderDeliveryVO saveDraft(Long orderId, OrderDeliveryDraftDTO dto, String actorType, Long actorId,
+                                      String actorName) {
+        CarOrder order = lockOrder(orderId);
+        validateOrderCanPrepare(order);
+        validateDraft(dto, order);
+        CarOrderDelivery current = lockLatest(orderId);
+        CarOrderDelivery draft;
+        if (current == null) {
+            draft = newDelivery(order, 1, actorName);
+            insertDelivery(draft);
+        } else if (OWNER_REJECTED.equals(current.getStatus())) {
+            // 整改不能覆盖被客户退回的证据。新轮次复制资料，随后只编辑新草稿。
+            draft = newDelivery(order, current.getRevisionNo() + 1, actorName);
+            insertDelivery(draft);
+            copyMaterials(current.getId(), draft.getId(), actorName);
+        } else if (DRAFT.equals(current.getStatus())) {
+            draft = current;
+        } else {
+            throw new ServiceException("交车资料已提交客户确认，暂不能修改");
+        }
+        draft.setDeliveredTime(dto.getDeliveredTime());
+        draft.setDeliveryEmployeeUserId(dto.getDeliveryEmployeeUserId());
+        draft.setSubmittedActorType(actorType);
+        draft.setSubmittedActorId(actorId);
+        draft.setUpdateBy(actorName);
+        if (deliveryMapper.updateById(draft) != 1) {
+            throw new ServiceException("保存交车资料失败");
+        }
+        departmentTaskService.markDeliveryDraft(orderId);
+        return toView(draft, true, true, false);
+    }
+
+    /**
+     * 将客户退回的证据版本复制为新的可编辑草稿。显式创建能让三端在进入编辑页之前就看到一致的
+     * revisionNo、权限事实和资料列表，也避免把“保存基础信息”同时当成隐式换版本操作。
+     */
+    private OrderDeliveryVO createRectificationDraft(Long orderId, Long actorId, String actorName) {
+        CarOrder order = lockOrder(orderId);
+        validateOrderCanPrepare(order);
+        CarOrderDelivery current = lockLatest(orderId);
+        if (current == null) {
+            throw new ServiceException("当前没有被客户退回的交车资料");
+        }
+        // 同一按钮因网络重试被再次调用时，直接返回已经创建的整改草稿，不重复增加轮次。
+        if (DRAFT.equals(current.getStatus()) && current.getRevisionNo() != null && current.getRevisionNo() > 1) {
+            departmentTaskService.markDeliveryDraft(orderId);
+            return toView(current, true, true, false);
+        }
+        if (!OWNER_REJECTED.equals(current.getStatus())) {
+            throw new ServiceException("当前交车资料不需要创建整改版本");
+        }
+        CarOrderDelivery draft = newDelivery(order, current.getRevisionNo() + 1, actorName);
+        draft.setDeliveredTime(current.getDeliveredTime());
+        draft.setDeliveryEmployeeUserId(current.getDeliveryEmployeeUserId());
+        insertDelivery(draft);
+        copyMaterials(current.getId(), draft.getId(), actorName);
+        departmentTaskService.markDeliveryDraft(orderId);
+        flowLogService.recordStep(orderId, CarOrderCurrentStep.CAR_DELIVERED, CarOrderStatus.PROCESSING,
+            LocalDateTime.now(), actorId, actorName,
+            "已创建第" + draft.getRevisionNo() + "轮交车整改草稿，等待补充后重新提交");
+        return toView(draft, true, true, false);
+    }
+
+    private OrderDeliveryMaterialVO uploadMaterial(Long orderId, String materialType, String materialName,
+                                                    MultipartFile file, String actorName) {
+        CarOrderDelivery delivery = lockLatest(orderId);
+        if (delivery == null || !DRAFT.equals(delivery.getStatus())) {
+            throw new ServiceException("请先保存交车工作人员和实际交车时间，再上传资料");
+        }
+        String type = normalizeMaterialType(materialType);
+        validateFile(type, materialName, file);
+        long count = materialMapper.selectCount(new LambdaQueryWrapper<CarOrderDeliveryMaterial>()
+            .eq(CarOrderDeliveryMaterial::getDeliveryId, delivery.getId())
+            .eq(CarOrderDeliveryMaterial::getMaterialType, type));
+        int limit = materialLimit(type);
+        if (count >= limit) {
+            throw new ServiceException(materialLabel(type) + "最多上传" + limit + "份");
+        }
+        ObjectStorageUploadVo uploaded = objectStorageService.upload(file,
+            "order-delivery/" + orderId + "/revision-" + delivery.getRevisionNo() + "/" + type.toLowerCase(Locale.ROOT),
+            ObjectStorageAccessPolicy.PRIVATE);
+        CarOrderDeliveryMaterial material = new CarOrderDeliveryMaterial();
+        material.setDeliveryId(delivery.getId());
+        material.setMaterialType(type);
+        material.setMaterialName("CUSTOM".equals(type) ? normalizeRequired(materialName, "自定义资料名称", 50) : materialLabel(type));
+        material.setFileName(uploaded.getOriginalFilename());
+        material.setObjectKey(uploaded.getObjectKey());
+        material.setContentType(uploaded.getContentType());
+        material.setFileSize(uploaded.getSize());
+        material.setSortOrder((int) count + 1);
+        material.setVisibleToCustomer(true);
+        material.setCreateBy(actorName);
+        if (materialMapper.insert(material) != 1) {
+            throw new ServiceException("保存交车资料失败");
+        }
+        return toMaterialView(material);
+    }
+
+    private void deleteMaterial(Long orderId, Long materialId) {
+        CarOrderDeliveryMaterial material = materialMapper.selectById(materialId);
+        if (material == null) throw new ServiceException("交车资料不存在");
+        CarOrderDelivery delivery = deliveryMapper.selectById(material.getDeliveryId());
+        if (delivery == null || !Objects.equals(delivery.getOrderId(), orderId) || !DRAFT.equals(delivery.getStatus())) {
+            throw new ServiceException("当前交车资料不可删除");
+        }
+        if (materialMapper.deleteById(materialId) != 1) throw new ServiceException("删除交车资料失败");
+        // 历史版本可复用同一私有文件，只有完全没有引用时才删除对象，避免破坏审计快照。
+        if (materialMapper.selectCount(new LambdaQueryWrapper<CarOrderDeliveryMaterial>()
+            .eq(CarOrderDeliveryMaterial::getObjectKey, material.getObjectKey())) == 0) {
+            objectStorageService.delete(null, material.getObjectKey());
+        }
+    }
+
+    private void submit(Long orderId, String actorType, Long actorId, String actorName) {
+        CarOrder order = lockOrder(orderId);
+        validateOrderCanPrepare(order);
+        CarOrderDelivery draft = lockLatest(orderId);
+        if (draft == null || !DRAFT.equals(draft.getStatus())) {
+            throw new ServiceException("当前没有可提交的交车资料");
+        }
+        if (draft.getDeliveryEmployeeUserId() == null || draft.getDeliveredTime() == null) {
+            throw new ServiceException("请先填写交车工作人员和实际交车时间");
+        }
+        LocalDateTime submittedTime = LocalDateTime.now();
+        if (deliveryMapper.update(null, new LambdaUpdateWrapper<CarOrderDelivery>()
+            .eq(CarOrderDelivery::getId, draft.getId())
+            .eq(CarOrderDelivery::getStatus, DRAFT)
+            .set(CarOrderDelivery::getStatus, PENDING_OWNER_CONFIRMATION)
+            .set(CarOrderDelivery::getSubmittedTime, submittedTime)
+            .set(CarOrderDelivery::getSubmittedActorType, actorType)
+            .set(CarOrderDelivery::getSubmittedActorId, actorId)
+            .set(CarOrderDelivery::getUpdateBy, actorName)) != 1) {
+            throw new ServiceException("交车资料已被其他操作处理，请刷新后重试");
+        }
+        orderMapper.update(null, new LambdaUpdateWrapper<CarOrder>()
+            .eq(CarOrder::getId, orderId)
+            .eq(CarOrder::getOrderStatus, CarOrderStatus.PROCESSING)
+            .isNull(CarOrder::getDeliveredTime)
+            .set(CarOrder::getPurchaseStage, "awaiting_owner_delivery_confirmation"));
+        departmentTaskService.waitForOwnerConfirmation(orderId, draft.getRevisionNo());
+        flowLogService.recordStep(orderId, CarOrderCurrentStep.CAR_DELIVERED, CarOrderStatus.PROCESSING,
+            submittedTime, actorId, actorName, "门店已提交交车资料，等待客户确认提车（第" + draft.getRevisionNo() + "轮）");
+        outboxService.append("car_order", orderId, "DELIVERY_SUBMITTED_FOR_OWNER_CONFIRMATION",
+            "DELIVERY_SUBMITTED_FOR_OWNER_CONFIRMATION:" + orderId + ":" + draft.getRevisionNo(),
+            java.util.Map.of("orderId", orderId, "revisionNo", draft.getRevisionNo()));
+    }
+
+    private void validateOrderCanPrepare(CarOrder order) {
+        if (order == null) throw new ServiceException("订单不存在");
+        if (order.getDeliveredTime() != null) throw new ServiceException("订单已正式交付，不能修改交车资料");
+        if (order.getOrderStatus() != CarOrderStatus.PROCESSING) throw new ServiceException("订单当前状态不能登记交车资料");
+        CarOrderInfo info = orderInfoMapper.selectById(order.getId());
+        if (info == null || info.getVehicleId() == null) throw new ServiceException("订单尚未关联实车，不能登记交车资料");
+        CarOrderLicense license = licenseMapper.selectOne(new LambdaQueryWrapper<CarOrderLicense>()
+            .eq(CarOrderLicense::getOrderId, order.getId()).last("limit 1"));
+        boolean normalRelease = license != null
+            && "APPROVED".equals(license.getTempPlateReviewStatus())
+            && "TEMP_PLATE_COMPLETED".equals(license.getLicenseStatus());
+        boolean forcedRelease = license != null
+            && "READY_FOR_DELIVERY".equals(license.getLicenseStatus())
+            && hasText(license.getForcedDeliveryReason());
+        if (!normalRelease && !forcedRelease) {
+            throw new ServiceException("临牌审核放行后才能提交交车资料");
+        }
+    }
+
+    private void validateDraft(OrderDeliveryDraftDTO dto, CarOrder order) {
+        if (dto == null || dto.getDeliveredTime() == null || dto.getDeliveryEmployeeUserId() == null) {
+            throw new ServiceException("实际交车时间和交车工作人员不能为空");
+        }
+        LocalDateTime paidTime = order.getFinalPaymentPaidTime() == null ? order.getOrderPaidTime() : order.getFinalPaymentPaidTime();
+        if (paidTime == null || dto.getDeliveredTime().isBefore(paidTime) || dto.getDeliveredTime().isAfter(LocalDateTime.now())) {
+            throw new ServiceException("实际交车时间必须在有效付款时间之后且不能晚于当前时间");
+        }
+        if (!storeEmploymentService.isEffectiveEmployee(dto.getDeliveryEmployeeUserId(), order.getStoreId())) {
+            throw new ServiceException("交车工作人员不是该门店的有效正式员工");
+        }
+    }
+
+    private CarOrderDelivery newDelivery(CarOrder order, int revisionNo, String actorName) {
+        CarOrderInfo info = orderInfoMapper.selectById(order.getId());
+        CarOrderDelivery delivery = new CarOrderDelivery();
+        delivery.setOrderId(order.getId());
+        delivery.setVehicleId(info == null ? null : info.getVehicleId());
+        delivery.setRevisionNo(revisionNo);
+        delivery.setStatus(DRAFT);
+        delivery.setCustomerConfirmed(false);
+        delivery.setCreateBy(actorName);
+        return delivery;
+    }
+
+    private void insertDelivery(CarOrderDelivery delivery) {
+        if (deliveryMapper.insert(delivery) != 1) throw new ServiceException("创建交车资料草稿失败");
+    }
+
+    private void copyMaterials(Long fromDeliveryId, Long toDeliveryId, String actorName) {
+        List<CarOrderDeliveryMaterial> previous = materialMapper.selectList(new LambdaQueryWrapper<CarOrderDeliveryMaterial>()
+            .eq(CarOrderDeliveryMaterial::getDeliveryId, fromDeliveryId).orderByAsc(CarOrderDeliveryMaterial::getSortOrder));
+        for (CarOrderDeliveryMaterial source : previous) {
+            CarOrderDeliveryMaterial copy = new CarOrderDeliveryMaterial();
+            copy.setDeliveryId(toDeliveryId);
+            copy.setMaterialType(source.getMaterialType());
+            copy.setMaterialName(source.getMaterialName());
+            copy.setFileName(source.getFileName());
+            copy.setObjectKey(source.getObjectKey());
+            copy.setContentType(source.getContentType());
+            copy.setFileSize(source.getFileSize());
+            copy.setSortOrder(source.getSortOrder());
+            copy.setVisibleToCustomer(source.getVisibleToCustomer());
+            copy.setCreateBy(actorName);
+            materialMapper.insert(copy);
+        }
+    }
+
+    private CarOrderDelivery lockLatest(Long orderId) {
+        return deliveryMapper.selectOne(new LambdaQueryWrapper<CarOrderDelivery>()
+            .eq(CarOrderDelivery::getOrderId, orderId).orderByDesc(CarOrderDelivery::getRevisionNo).last("limit 1 for update"));
+    }
+
+    private CarOrderDelivery loadLatest(Long orderId) {
+        return deliveryMapper.selectOne(new LambdaQueryWrapper<CarOrderDelivery>()
+            .eq(CarOrderDelivery::getOrderId, orderId).orderByDesc(CarOrderDelivery::getRevisionNo).last("limit 1"));
+    }
+
+    private CarOrder lockOrder(Long orderId) {
+        CarOrder order = orderMapper.selectByIdForUpdate(orderId);
+        if (order == null) throw new ServiceException("订单不存在");
+        return order;
+    }
+
+    private DistUser assertStoreOrder(Long storeUserId, Long orderId) {
+        DistUser user = distUserService.getById(storeUserId);
+        CarOrder order = orderMapper.selectById(orderId);
+        if (user == null || user.getStoreId() == null || Boolean.TRUE.equals(user.getStatus())
+            || order == null || !Objects.equals(user.getStoreId(), order.getStoreId())) {
+            throw new ServiceException("无权操作当前门店订单");
+        }
+        return user;
+    }
+
+    private CarOrder assertOwnerOrder(Long ownerUserId, Long orderId) {
+        CarOrder order = orderMapper.selectById(orderId);
+        Long customerId = order == null ? null : (order.getCustomerUserId() == null ? order.getUserId() : order.getCustomerUserId());
+        if (order == null || !Objects.equals(customerId, ownerUserId)) throw new ServiceException("无权操作当前订单交车确认");
+        return order;
+    }
+
+    private String preview(Long orderId, Long materialId) {
+        CarOrderDeliveryMaterial material = requireMaterial(orderId, materialId);
+        return objectStorageService.createPresignedPreviewUrl(null, material.getObjectKey());
+    }
+
+    /** 资料 ID 必须落在当前订单任一交付轮次内，历史轮次也允许只读查看。 */
+    private CarOrderDeliveryMaterial requireMaterial(Long orderId, Long materialId) {
+        CarOrderDeliveryMaterial material = materialMapper.selectById(materialId);
+        if (material == null) throw new ServiceException("交车资料不存在");
+        CarOrderDelivery delivery = deliveryMapper.selectById(material.getDeliveryId());
+        if (delivery == null || !Objects.equals(orderId, delivery.getOrderId())) {
+            throw new ServiceException("无权访问交车资料");
+        }
+        return material;
+    }
+
+    private OrderDeliveryVO toView(CarOrderDelivery delivery, boolean canEdit, boolean canSubmit, boolean canOwnerConfirm) {
+        return toView(delivery, canEdit, canSubmit, canOwnerConfirm, true);
+    }
+
+    /** 历史版本只返回证据事实，不能继承当前访问者的编辑、提交或客户确认权限。 */
+    private OrderDeliveryVO toView(CarOrderDelivery delivery, boolean canEdit, boolean canSubmit,
+                                   boolean canOwnerConfirm, boolean includeHistory) {
+        if (delivery == null) return null;
+        OrderDeliveryVO view = new OrderDeliveryVO();
+        view.setId(delivery.getId());
+        view.setRevisionNo(delivery.getRevisionNo());
+        view.setStatus(delivery.getStatus());
+        view.setActualDeliveryTime(delivery.getDeliveredTime());
+        view.setDeliveryEmployeeUserId(delivery.getDeliveryEmployeeUserId());
+        view.setDeliveryEmployeeName(ownerName(delivery.getDeliveryEmployeeUserId()));
+        view.setSubmittedTime(delivery.getSubmittedTime());
+        view.setCustomerConfirmedTime(delivery.getCustomerConfirmedTime());
+        view.setRejectedTime(delivery.getRejectedTime());
+        view.setRejectedReason(delivery.getRejectedReason());
+        view.setCanEdit(canEdit && DRAFT.equals(delivery.getStatus()));
+        view.setCanSubmit(canSubmit && DRAFT.equals(delivery.getStatus()));
+        view.setCanCreateRectification((canEdit || canSubmit) && OWNER_REJECTED.equals(delivery.getStatus()));
+        view.setCanOwnerConfirm(canOwnerConfirm);
+        List<OrderDeliveryMaterialVO> materials = materialMapper.selectList(new LambdaQueryWrapper<CarOrderDeliveryMaterial>()
+            .eq(CarOrderDeliveryMaterial::getDeliveryId, delivery.getId()).orderByAsc(CarOrderDeliveryMaterial::getSortOrder))
+            .stream().map(this::toMaterialView).toList();
+        view.setMaterials(materials);
+        if (includeHistory) {
+            List<OrderDeliveryVO> history = deliveryMapper.selectList(new LambdaQueryWrapper<CarOrderDelivery>()
+                .eq(CarOrderDelivery::getOrderId, delivery.getOrderId())
+                .lt(CarOrderDelivery::getRevisionNo, delivery.getRevisionNo())
+                .orderByDesc(CarOrderDelivery::getRevisionNo))
+                .stream().map(item -> toView(item, false, false, false, false)).toList();
+            view.setHistory(history);
+        }
+        return view;
+    }
+
+    private OrderDeliveryMaterialVO toMaterialView(CarOrderDeliveryMaterial source) {
+        OrderDeliveryMaterialVO target = new OrderDeliveryMaterialVO();
+        target.setId(source.getId());
+        target.setMaterialType(source.getMaterialType());
+        target.setMaterialName(source.getMaterialName());
+        target.setFileName(source.getFileName());
+        target.setContentType(source.getContentType());
+        target.setFileSize(source.getFileSize());
+        target.setSortOrder(source.getSortOrder());
+        return target;
+    }
+
+    private String normalizeMaterialType(String type) {
+        String normalized = type == null ? "" : type.trim().toUpperCase(Locale.ROOT);
+        if (!MATERIAL_TYPES.contains(normalized)) throw new ServiceException("交车资料类型不正确");
+        return normalized;
+    }
+
+    private void validateFile(String type, String materialName, MultipartFile file) {
+        if (file == null || file.isEmpty()) throw new ServiceException("请选择要上传的交车资料");
+        String contentType = file.getContentType() == null ? "" : file.getContentType().toLowerCase(Locale.ROOT);
+        long maxSize = "VIDEO".equals(type) ? 100L * 1024 * 1024 : 20L * 1024 * 1024;
+        if (file.getSize() > maxSize) throw new ServiceException(materialLabel(type) + "文件大小超过限制");
+        boolean image = Set.of("image/jpeg", "image/png", "image/webp").contains(contentType);
+        boolean document = Set.of("application/pdf", "application/msword",
+            "application/vnd.openxmlformats-officedocument.wordprocessingml.document").contains(contentType);
+        boolean valid = switch (type) {
+            case "PHOTO" -> image;
+            case "VIDEO" -> "video/mp4".equals(contentType);
+            case "CONFIRMATION" -> image || document;
+            case "CUSTOM" -> image || document || "video/mp4".equals(contentType);
+            default -> false;
+        };
+        if (!valid) throw new ServiceException(materialLabel(type) + "文件类型不支持");
+        if ("CUSTOM".equals(type)) normalizeRequired(materialName, "自定义资料名称", 50);
+    }
+
+    private int materialLimit(String type) {
+        return switch (type) { case "PHOTO" -> 9; case "VIDEO" -> 3; case "CONFIRMATION" -> 1; default -> 10; };
+    }
+
+    private String materialLabel(String type) {
+        return switch (type) { case "PHOTO" -> "提车照片"; case "VIDEO" -> "提车视频"; case "CONFIRMATION" -> "交车确认书"; default -> "自定义资料"; };
+    }
+
+    private String normalizeRequired(String value, String label, int maxLength) {
+        String normalized = value == null ? null : value.trim();
+        if (!hasText(normalized)) throw new ServiceException(label + "不能为空");
+        if (normalized.length() > maxLength) throw new ServiceException(label + "不能超过" + maxLength + "字");
+        return normalized;
+    }
+
+    private boolean hasText(String value) { return value != null && !value.trim().isEmpty(); }
+
+    private String ownerName(Long userId) {
+        if (userId == null) return null;
+        DistUser user = distUserService.getById(userId);
+        return user == null ? null : (hasText(user.getRealName()) ? user.getRealName() : user.getUsername());
+    }
+}

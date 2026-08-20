@@ -6,6 +6,9 @@ import com.ruoyi.backend.entity.dto.OrderPaymentConfirmDTO;
 import com.ruoyi.backend.entity.dto.OrderServiceFeeUpdateDTO;
 import com.ruoyi.backend.entity.dto.OrderActualFeeUpdateDTO;
 import com.ruoyi.backend.entity.dto.OrderDeliveryConfirmDTO;
+import com.ruoyi.backend.entity.dto.OrderDeliveryDraftDTO;
+import com.ruoyi.backend.entity.vo.OrderDeliveryMaterialVO;
+import com.ruoyi.backend.entity.vo.OrderDeliveryVO;
 import com.ruoyi.backend.entity.dto.OrderDepositAmountUpdateDTO;
 import com.ruoyi.backend.entity.dto.OrderFinalFeeSaveDTO;
 import com.ruoyi.backend.entity.vo.OrderDetailVo;
@@ -13,6 +16,7 @@ import com.ruoyi.backend.entity.vo.OrderDeliveryEmployeeOptionVO;
 import com.ruoyi.backend.entity.vo.OrderManagePageVo;
 import com.ruoyi.backend.service.IOrderService;
 import com.ruoyi.backend.service.OrderDepartmentTaskService;
+import com.ruoyi.backend.service.OrderDeliveryService;
 import com.ruoyi.backend.entity.domain.OrderDepartmentTask;
 import com.ruoyi.common.annotation.Log;
 import com.ruoyi.common.core.domain.Result;
@@ -27,6 +31,10 @@ import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.bind.annotation.DeleteMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RequestPart;
+import org.springframework.web.multipart.MultipartFile;
 
 import java.util.List;
 
@@ -37,6 +45,7 @@ public class OrderController
 {
     private final IOrderService orderService;
     private final OrderDepartmentTaskService orderDepartmentTaskService;
+    private final OrderDeliveryService orderDeliveryService;
 
     @PreAuthorize("@ss.hasPermi('order:list')")
     @PostMapping("/list")
@@ -130,11 +139,53 @@ public class OrderController
     }
 
     @PreAuthorize("@ss.hasPermi('order:edit')")
-    @Log(title = "新车订单确认交付", businessType = BusinessType.UPDATE)
+    @Log(title = "提交新车交付确认", businessType = BusinessType.UPDATE)
     @PostMapping("/{id}/delivery")
-    public Result<Void> confirmDelivery(@PathVariable Long id, @Validated @RequestBody OrderDeliveryConfirmDTO dto) {
-        orderService.confirmDelivery(id, dto);
+    public Result<Void> submitDelivery(@PathVariable Long id) {
+        orderDeliveryService.submitAdmin(id);
         return Result.success();
+    }
+
+    @PreAuthorize("@ss.hasPermi('order:query')")
+    @GetMapping("/{id}/delivery-record")
+    public Result<OrderDeliveryVO> deliveryRecord(@PathVariable Long id) {
+        return Result.success(orderDeliveryService.getForAdmin(id));
+    }
+
+    @PreAuthorize("@ss.hasPermi('order:edit')")
+    @PutMapping("/{id}/delivery/draft")
+    public Result<OrderDeliveryVO> saveDeliveryDraft(@PathVariable Long id,
+                                                       @Validated @RequestBody OrderDeliveryDraftDTO dto) {
+        return Result.success(orderDeliveryService.saveAdminDraft(id, dto));
+    }
+
+    @PreAuthorize("@ss.hasPermi('order:edit')")
+    @Log(title = "创建新车交付整改版本", businessType = BusinessType.UPDATE)
+    @PostMapping("/{id}/delivery/rectification-draft")
+    public Result<OrderDeliveryVO> createDeliveryRectificationDraft(@PathVariable Long id) {
+        return Result.success(orderDeliveryService.createAdminRectificationDraft(id));
+    }
+
+    @PreAuthorize("@ss.hasPermi('order:edit')")
+    @PostMapping(value = "/{id}/delivery/materials", consumes = "multipart/form-data")
+    public Result<OrderDeliveryMaterialVO> uploadDeliveryMaterial(@PathVariable Long id,
+                                                                    @RequestParam String materialType,
+                                                                    @RequestParam(required = false) String materialName,
+                                                                    @RequestPart("file") MultipartFile file) {
+        return Result.success(orderDeliveryService.uploadAdminMaterial(id, materialType, materialName, file));
+    }
+
+    @PreAuthorize("@ss.hasPermi('order:edit')")
+    @DeleteMapping("/{id}/delivery/materials/{materialId}")
+    public Result<Void> deleteDeliveryMaterial(@PathVariable Long id, @PathVariable Long materialId) {
+        orderDeliveryService.deleteAdminMaterial(id, materialId);
+        return Result.success();
+    }
+
+    @PreAuthorize("@ss.hasPermi('order:query')")
+    @GetMapping("/{id}/delivery/materials/{materialId}/preview")
+    public Result<String> previewDeliveryMaterial(@PathVariable Long id, @PathVariable Long materialId) {
+        return Result.success(orderDeliveryService.previewForAdmin(id, materialId));
     }
 
     @PreAuthorize("@ss.hasPermi('order:edit')")

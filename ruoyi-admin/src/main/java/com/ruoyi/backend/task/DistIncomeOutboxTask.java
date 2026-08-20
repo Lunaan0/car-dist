@@ -7,6 +7,7 @@ import com.ruoyi.backend.entity.domain.CarOrder;
 import com.ruoyi.backend.entity.domain.DistAfterSaleCase;
 import com.ruoyi.backend.entity.domain.DistSalesLead;
 import com.ruoyi.backend.entity.domain.DistUser;
+import com.ruoyi.backend.enums.DistUserRoleType;
 import com.ruoyi.backend.mapper.DistAfterSaleCaseMapper;
 import com.ruoyi.backend.service.BusinessOutboxService;
 import com.ruoyi.backend.service.IDistFinanceCenterService;
@@ -62,6 +63,7 @@ public class DistIncomeOutboxTask {
         "LOAN_FINANCE_FUNDED",
         "INSURANCE_POLICY_EFFECTIVE",
         "LICENSE_PROCESSING",
+        "TEMP_PLATE_RELEASED_FOR_DELIVERY",
         "LICENSE_COMPLETED",
         "VEHICLE_DELIVERED",
         "PAYMENT_REFUNDED",
@@ -133,6 +135,9 @@ public class DistIncomeOutboxTask {
                 } else if (RepaymentReminderService.EVENT_NOTIFICATION.equals(event.getEventType())
                     || RepaymentReminderService.EVENT_DUE_NOTIFICATION.equals(event.getEventType())) {
                     repaymentReminderService.dispatchNotificationFromOutbox(event);
+                } else if ("DELIVERY_SUBMITTED_FOR_OWNER_CONFIRMATION".equals(event.getEventType())
+                    || "DELIVERY_REJECTED_BY_OWNER".equals(event.getEventType())) {
+                    dispatchDeliveryConfirmationNotification(event);
                 } else if (REGISTERED_BUSINESS_EVENT_TYPES.contains(event.getEventType())) {
                     orderDepartmentTaskService.onBusinessEvent(event);
                     dispatchOrderFinanceStatus(event);
@@ -260,6 +265,49 @@ public class DistIncomeOutboxTask {
             distMessageNotifyService.processBackendSceneNotificationsByOutIdPrefixFromOutbox("order", "order-delivered:" + orderId + ":",
                 "completed", "订单已完成交付");
             closeOrderStageTasks(orderId, "completed", "订单已完成交付");
+        }
+    }
+
+    /**
+     * 门店提交后的提醒只能发送给购车客户；客户退回后只提醒当前订单经办业务员和本门店店长。
+     * 两类事件均不触碰订单、实车或佣金状态，避免消息失败干扰交付事实本身。
+     */
+    private void dispatchDeliveryConfirmationNotification(BusinessOutbox event) throws Exception {
+        JsonNode payload = objectMapper.readTree(event.getPayloadJson());
+        long orderId = payload.path("orderId").asLong(event.getAggregateId() == null ? 0L : event.getAggregateId());
+        int revisionNo = payload.path("revisionNo").asInt(0);
+        if (orderId <= 0L) {
+            throw new IllegalArgumentException("交车确认通知缺少订单 ID");
+        }
+        CarOrder order = distOrderMapper.selectById(orderId);
+        if (order == null) {
+            throw new IllegalArgumentException("交车确认通知对应订单不存在: " + orderId);
+        }
+        String version = revisionNo > 0 ? String.valueOf(revisionNo) : "v1";
+        if ("DELIVERY_SUBMITTED_FOR_OWNER_CONFIRMATION".equals(event.getEventType())) {
+            if (order.getCustomerUserId() != null) {
+                distMessageNotifyService.publishPersonalInAppNotificationFromOutbox("order", order.getCustomerUserId(),
+                    "delivery-owner-confirm:" + orderId + ":" + version, "请确认车辆交付",
+                    "门店已提交交车资料，请进入购车订单确认是否已顺利提车。");
+            }
+            return;
+        }
+        String title = "客户退回交车资料";
+        String content = "客户已退回第" + version + "轮交车资料，请查看原因并完成整改后重新提交。";
+        if (order.getReferrerUserId() != null) {
+            distMessageNotifyService.publishPersonalInAppNotificationFromOutbox("order", order.getReferrerUserId(),
+                "delivery-owner-rejected:salesman:" + orderId + ":" + version, title, content);
+        }
+        if (order.getStoreId() != null) {
+            for (DistUser manager : distUserService.list(new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<DistUser>()
+                .eq(DistUser::getStoreId, order.getStoreId())
+                .eq(DistUser::getRoleType, DistUserRoleType.STORE)
+                .eq(DistUser::getStatus, false))) {
+                if (manager.getId() != null) {
+                    distMessageNotifyService.publishPersonalInAppNotificationFromOutbox("order", manager.getId(),
+                        "delivery-owner-rejected:store:" + orderId + ":" + version, title, content);
+                }
+            }
         }
     }
 

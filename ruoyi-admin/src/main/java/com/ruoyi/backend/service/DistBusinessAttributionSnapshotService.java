@@ -7,6 +7,7 @@ import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.ruoyi.backend.entity.domain.DistBusinessAttributionSnapshot;
 import com.ruoyi.backend.entity.domain.DistAgentActivation;
+import com.ruoyi.backend.entity.domain.DistOpsWarningRecord;
 import com.ruoyi.backend.entity.domain.DistStore;
 import com.ruoyi.backend.entity.domain.DistUser;
 import com.ruoyi.backend.entity.domain.DistUserRole;
@@ -15,6 +16,7 @@ import com.ruoyi.backend.entity.dto.FixedNewCarCommissionRuleDTO;
 import com.ruoyi.backend.enums.DistUserRoleType;
 import com.ruoyi.backend.enums.UserRoleDistributorStatus;
 import com.ruoyi.backend.mapper.DistBusinessAttributionSnapshotMapper;
+import com.ruoyi.backend.mapper.DistOpsWarningRecordMapper;
 import com.ruoyi.common.exception.ServiceException;
 import com.ruoyi.common.utils.StringUtils;
 import lombok.Data;
@@ -59,9 +61,10 @@ public class DistBusinessAttributionSnapshotService
     private final StoreEmploymentService storeEmploymentService;
     private final IDeliveryRuleConfigService deliveryRuleConfigService;
     private final FixedNewCarCommissionRuleService fixedNewCarCommissionRuleService;
-    private final StoreOrganizationService storeOrganizationService;
+    private final MarketingManagerTeamRuleService marketingManagerTeamRuleService;
     private final AgentActivationService agentActivationService;
     private final OwnerSalesmanAttributionService ownerSalesmanAttributionService;
+    private final DistOpsWarningRecordMapper opsWarningRecordMapper;
     private final ObjectMapper objectMapper;
 
     /** 配件和售后下单前调用；没有购车业务员归属时抛出业务异常。 */
@@ -139,21 +142,26 @@ public class DistBusinessAttributionSnapshotService
         }
         Long resolvedStoreId = storeId != null ? storeId : (allowBuyerFallback ? buyer.getStoreId() : null);
         DistStore store = resolvedStoreId == null ? null : distStoreService.getById(resolvedStoreId);
+        if (resolvedStoreId == null || store == null || !"0".equals(store.getStatus())) {
+            recordMissingSourceStoreWarning(businessType, sourceType, sourceId, sourceNo, buyerUserId);
+            resolvedStoreId = null;
+            store = null;
+        }
         Map<String, DistUser> uplineByRole = allowBuyerFallback
             ? resolveUplineByRole(buyerUserId) : Map.of();
 
         List<AttributionNode> nodes = new ArrayList<>();
         // 区域分红必须在订单创建时已具备有效代理经营协议；后续补签不追溯历史订单。
         AttributionNode provinceNode = node(LEVEL_PROVINCE, firstNonNull(
-            store == null ? null : store.getProvinceAgentId(), userId(uplineByRole.get("province_agent"))), null);
+            store == null ? null : store.getProvinceAgentId(), userId(uplineByRole.get("province_agent"))), resolvedStoreId);
         markRegionalAgentEligibility(provinceNode, DistUserRoleType.PROVINCE_AGENT);
         nodes.add(provinceNode);
         AttributionNode cityNode = node(LEVEL_CITY, firstNonNull(
-            store == null ? null : store.getCityAgentId(), userId(uplineByRole.get("city_agent"))), null);
+            store == null ? null : store.getCityAgentId(), userId(uplineByRole.get("city_agent"))), resolvedStoreId);
         markRegionalAgentEligibility(cityNode, DistUserRoleType.CITY_AGENT);
         nodes.add(cityNode);
         AttributionNode districtNode = node(LEVEL_DISTRICT, firstNonNull(
-            store == null ? null : store.getDistrictAgentId(), userId(uplineByRole.get("district_agent"))), null);
+            store == null ? null : store.getDistrictAgentId(), userId(uplineByRole.get("district_agent"))), resolvedStoreId);
         markRegionalAgentEligibility(districtNode, DistUserRoleType.DISTRICT_AGENT);
         nodes.add(districtNode);
 
@@ -182,10 +190,19 @@ public class DistBusinessAttributionSnapshotService
         }
         nodes.add(distributorNode);
 
-        // 主管奖按门店当前主主管冻结，不依赖业务员与主管之间的推广链。签约只是任职资格，
-        // 只有后台任命为主主管后才覆盖本店所有业务员订单。
-        Long managerUserId = storeOrganizationService.findCurrentPrimaryManagerId(resolvedStoreId);
+        // 管理奖只沿买方的推广关系冻结最近生效营销主管。命中主管后即停止向上，
+        // 因而下级主管可以承接自己的团队订单，同时不会让同一订单继续穿透给上级主管。
+        Long managerUserId = marketingManagerTeamRuleService.resolveNearestEffectiveManager(distributorId);
         nodes.add(node(LEVEL_MANAGER_SCOPE, managerUserId, resolvedStoreId));
+
+        if (resolvedStoreId == null) {
+            for (AttributionNode attributionNode : nodes) {
+                if (Boolean.TRUE.equals(attributionNode.getEligible())) {
+                    attributionNode.setEligible(false);
+                    attributionNode.setIneligibleReason("source_store_missing");
+                }
+            }
+        }
 
         DistBusinessAttributionSnapshot snapshot = new DistBusinessAttributionSnapshot();
         snapshot.setBusinessType(businessType);
@@ -221,6 +238,39 @@ public class DistBusinessAttributionSnapshotService
             .eq(DistBusinessAttributionSnapshot::getSourceType, sourceType)
             .eq(DistBusinessAttributionSnapshot::getSourceId, sourceId)
             .last("LIMIT 1"), false);
+    }
+
+    /**
+     * 缺少来源门店时生成财务核查预警。预警与业务来源一一对应，重复消费同一事件不会重复建单。
+     */
+    private void recordMissingSourceStoreWarning(String businessType, String sourceType, Long sourceId,
+                                                 String sourceNo, Long buyerUserId) {
+        String warningCode = "FINANCE-SOURCE-STORE:" + sourceType + ":" + sourceId;
+        if (opsWarningRecordMapper.selectCount(new LambdaQueryWrapper<DistOpsWarningRecord>()
+            .eq(DistOpsWarningRecord::getWarningCode, warningCode)) > 0) {
+            return;
+        }
+        LocalDateTime now = LocalDateTime.now();
+        DistOpsWarningRecord warning = new DistOpsWarningRecord();
+        warning.setWarningCode(warningCode);
+        warning.setWarningType("finance_source_store_missing");
+        warning.setWarningName("收益来源门店缺失");
+        warning.setSeverity("high");
+        warning.setWarningStatus("active");
+        warning.setBusinessType(businessType);
+        warning.setBusinessId(sourceId);
+        warning.setBusinessNo(sourceNo);
+        warning.setSubjectUserId(buyerUserId);
+        warning.setWarningTitle("订单收益来源门店待核查");
+        warning.setWarningContent("订单未能解析出有效来源门店，区域收益已停止自动生成，请财务核查归属后处理。");
+        warning.setFirstDetectedTime(now);
+        warning.setLastDetectedTime(now);
+        warning.setCreateBy("business-create");
+        try {
+            opsWarningRecordMapper.insert(warning);
+        } catch (DuplicateKeyException ignored) {
+            // 同一业务并发创建快照时，由 warning_code 唯一索引保证只保留一条核查事项。
+        }
     }
 
     /**
@@ -296,10 +346,9 @@ public class DistBusinessAttributionSnapshotService
                 && UserRoleDistributorStatus.EFFECTIVE.equals(role.getDistributorStatus());
         }
         if (LEVEL_MANAGER_SCOPE.equals(levelKey)) {
+            DistUser manager = distUserService.getById(beneficiaryUserId);
             DistUserRole role = distUserRoleService.getById(beneficiaryUserId);
-            return role != null && Boolean.TRUE.equals(role.getIsMarketingMgr())
-                && "effective".equals(role.getMgrStatus())
-                && Boolean.TRUE.equals(role.getContractSigned());
+            return marketingManagerTeamRuleService.isEffectiveManager(manager, role);
         }
         return true;
     }
@@ -378,6 +427,19 @@ public class DistBusinessAttributionSnapshotService
     /** 区域层状态属于下单时事实，不纳入后续 refreshEligibility，避免补签后追溯分红。 */
     private void markRegionalAgentEligibility(AttributionNode node, DistUserRoleType expectedRoleType) {
         if (node == null || node.getBeneficiaryUserId() == null || !Boolean.TRUE.equals(node.getEligible())) {
+            return;
+        }
+        // 区域收益必须能够回溯到订单来源门店；缺失来源时只保留快照事实，不自动生成可结算节点。
+        if (node.getBeneficiaryStoreId() == null) {
+            node.setEligible(false);
+            node.setIneligibleReason("source_store_missing");
+            return;
+        }
+        DistStore sourceStore = distStoreService.getById(node.getBeneficiaryStoreId());
+        if (sourceStore == null || !"0".equals(sourceStore.getStatus())
+            || !"signed".equalsIgnoreCase(sourceStore.getContractStatus())) {
+            node.setEligible(false);
+            node.setIneligibleReason("source_store_contract_not_effective");
             return;
         }
         DistUser agent = distUserService.getById(node.getBeneficiaryUserId());

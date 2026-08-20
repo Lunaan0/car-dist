@@ -40,6 +40,14 @@ public class CarOrderLicenseDetailVO extends CarOrderLicensePageVO {
     /** 正式交付是登记车管所受理的独立前置条件，详情页需明确展示而不能合并成笼统错误。 */
     @JsonFormat(pattern = "yyyy-MM-dd HH:mm:ss")
     private LocalDateTime deliveredTime;
+    /** 最新一轮交车资料状态；它描述确认过程，不能替代 deliveredTime 所代表的正式交付事实。 */
+    private String deliveryStatus;
+    private Integer deliveryRevisionNo;
+    @JsonFormat(pattern = "yyyy-MM-dd HH:mm:ss")
+    private LocalDateTime deliverySubmittedTime;
+    @JsonFormat(pattern = "yyyy-MM-dd HH:mm:ss")
+    private LocalDateTime deliveryRejectedTime;
+    private String deliveryRejectedReason;
     @JsonFormat(pattern = "yyyy-MM-dd HH:mm:ss")
     private LocalDateTime archiveTime;
     private String tempPlateMode;
@@ -53,6 +61,8 @@ public class CarOrderLicenseDetailVO extends CarOrderLicensePageVO {
     private LocalDateTime mortgageCompletedTime;
     private String mortgageCertificateObjectKey;
     private Boolean greenBookSubmittedToBank;
+    /** 牌证人员只读查看的交车证据，包含当前轮次和不可修改的历史轮次。 */
+    private OrderDeliveryVO deliveryRecord;
     private List<CarOrderLicenseMaterialVO> materials;
     private List<CarOrderLicenseEventVO> events;
 }

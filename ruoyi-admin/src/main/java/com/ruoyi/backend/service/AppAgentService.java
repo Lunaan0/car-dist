@@ -101,10 +101,6 @@ public class AppAgentService {
         return result;
     }
 
-    public Map<String, Object> onboarding(Long userId) {
-        return activationService.buildOnboarding(userId);
-    }
-
     @Transactional(rollbackFor = Exception.class)
     public Object prepareContract(Long userId) {
         activationService.ensurePreparing(userId);

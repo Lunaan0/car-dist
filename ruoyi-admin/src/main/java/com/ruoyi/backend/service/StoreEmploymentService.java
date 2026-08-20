@@ -14,7 +14,7 @@ import java.time.LocalDateTime;
 import java.util.Collections;
 import java.util.List;
 
-/** 营销主管门店合作协议与门店正式员工关系的唯一同步入口。 */
+/** 门店正式任职关系的统一维护入口。 */
 @Service
 public class StoreEmploymentService extends ServiceImpl<DistStoreEmploymentMapper, DistStoreEmployment> {
 
@@ -38,6 +38,40 @@ public class StoreEmploymentService extends ServiceImpl<DistStoreEmploymentMappe
         employment.setContractNo(contract.getContractNo());
         employment.setEffectiveAt(contract.getSignedAt());
         employment.setApprovedAt(contract.getSignedAt());
+        employment.setVersion(0);
+        employment.setCreateTime(LocalDateTime.now());
+        if (!save(employment)) {
+            throw new ServiceException("建立营销主管门店任职关系失败");
+        }
+    }
+
+    /**
+     * 门店审核通过后直接建立营销主管任职，不再要求先生成合同。
+     * 幂等条件使用“用户 + 门店 + 任职类型”，避免重复审核或接口重放产生多条有效任职。
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public void activateManagerFromApproval(DistUser user, Long approvedBy, LocalDateTime approvedAt) {
+        if (user == null || user.getId() == null || user.getStoreId() == null) {
+            throw new ServiceException("营销主管必须先绑定门店，才能建立任职关系");
+        }
+        DistStoreEmployment existing = getOne(new LambdaQueryWrapper<DistStoreEmployment>()
+            .eq(DistStoreEmployment::getUserId, user.getId())
+            .eq(DistStoreEmployment::getStoreId, user.getStoreId())
+            .eq(DistStoreEmployment::getEmploymentType, "marketing_manager")
+            .eq(DistStoreEmployment::getEmploymentStatus, "effective")
+            .last("LIMIT 1"), false);
+        if (existing != null) {
+            return;
+        }
+        LocalDateTime effectiveAt = approvedAt == null ? LocalDateTime.now() : approvedAt;
+        DistStoreEmployment employment = new DistStoreEmployment();
+        employment.setUserId(user.getId());
+        employment.setStoreId(user.getStoreId());
+        employment.setEmploymentType("marketing_manager");
+        employment.setEmploymentStatus("effective");
+        employment.setEffectiveAt(effectiveAt);
+        employment.setApprovedBy(approvedBy);
+        employment.setApprovedAt(effectiveAt);
         employment.setVersion(0);
         employment.setCreateTime(LocalDateTime.now());
         if (!save(employment)) {
@@ -96,5 +130,23 @@ public class StoreEmploymentService extends ServiceImpl<DistStoreEmploymentMappe
             .filter(java.util.Objects::nonNull)
             .distinct()
             .toList();
+    }
+
+    /** 批量返回当前门店所有有效营销主管，供人员列表一次性完成身份分组。 */
+    public List<Long> listEffectiveManagerUserIds(Long storeId) {
+        if (storeId == null) {
+            return Collections.emptyList();
+        }
+        LocalDateTime now = LocalDateTime.now();
+        return list(new LambdaQueryWrapper<DistStoreEmployment>()
+            .select(DistStoreEmployment::getUserId)
+            .eq(DistStoreEmployment::getStoreId, storeId)
+            .eq(DistStoreEmployment::getEmploymentType, "marketing_manager")
+            .eq(DistStoreEmployment::getEmploymentStatus, "effective")
+            .le(DistStoreEmployment::getEffectiveAt, now)
+            .and(q -> q.isNull(DistStoreEmployment::getExpireAt)
+                .or().gt(DistStoreEmployment::getExpireAt, now)))
+            .stream().map(DistStoreEmployment::getUserId).filter(java.util.Objects::nonNull)
+            .distinct().toList();
     }
 }

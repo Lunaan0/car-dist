@@ -273,7 +273,7 @@ public class AppRescueService {
 
     private ServiceOrderReviewVO buildReview(DistRescueOrder order) {
         return ServiceOrderReviewVO.fromOrder(
-            AppServiceOrderReviewService.RESCUE,
+            IServiceOrderReviewService.ORDER_TYPE_RESCUE,
             order.getId(),
             order.getReviewed(),
             order.getReviewDeleted(),

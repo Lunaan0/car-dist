@@ -25,6 +25,9 @@ public class DistAgentActivation extends BaseEntity {
     private LocalDateTime activatedAt;
     private LocalDateTime suspendedAt;
     private String failureReason;
+    /** 代理资格来源：人工登记或门店推荐兑换。 */
+    private String qualificationSourceType;
+    private Long qualificationSourceId;
     @Version
     private Integer version;
 }

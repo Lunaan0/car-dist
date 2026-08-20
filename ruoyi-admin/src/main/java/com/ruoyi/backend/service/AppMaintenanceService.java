@@ -194,7 +194,7 @@ public class AppMaintenanceService {
 
     private ServiceOrderReviewVO buildReview(DistMaintenanceOrder order) {
         return ServiceOrderReviewVO.fromOrder(
-            AppServiceOrderReviewService.MAINTENANCE,
+            IServiceOrderReviewService.ORDER_TYPE_MAINTENANCE,
             order.getId(),
             order.getReviewed(),
             order.getReviewDeleted(),

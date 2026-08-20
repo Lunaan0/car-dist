@@ -21,6 +21,7 @@ import com.ruoyi.backend.service.IDistStoreService;
 import com.ruoyi.backend.service.PromotionCodeService;
 import com.ruoyi.backend.service.DistributorEligibilityService;
 import com.ruoyi.backend.service.OwnerSalesmanAttributionService;
+import com.ruoyi.backend.service.StorePersonnelApplicationNotificationService;
 import com.ruoyi.common.core.redis.RedisCache;
 import com.ruoyi.common.exception.ServiceException;
 import com.ruoyi.common.utils.SecurityUtils;
@@ -28,12 +29,12 @@ import com.ruoyi.common.utils.StringUtils;
 import com.ruoyi.extend.service.impl.AliyunPhoneAuthService;
 import com.ruoyi.extend.service.impl.AliyunSmsAuthService;
 import com.ruoyi.extend.service.impl.WeChatService;
-import com.ruoyi.extend.service.impl.GaodeMapServiceImpl;
+import com.ruoyi.extend.service.MapService;
 import com.ruoyi.extend.entity.vo.GaodeIpLocationVo;
 import com.ruoyi.common.utils.ip.IpUtils;
 import jakarta.servlet.http.HttpServletRequest;
-import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -46,7 +47,6 @@ import java.util.regex.Pattern;
 
 @Slf4j
 @Service
-@RequiredArgsConstructor
 public class AppAuthServiceImpl implements IAppAuthService {
 
     private static final int PASSWORD_MIN_LENGTH = 6;
@@ -74,11 +74,42 @@ public class AppAuthServiceImpl implements IAppAuthService {
     private final AliyunPhoneAuthService aliyunPhoneAuthService;
     private final AliyunSmsAuthService aliyunSmsAuthService;
     private final AppAuthSmsCodeProperties smsCodeProperties;
-    /** 注册 IP 归属地固定使用高德实现，避免 MapService 的多个实现导致 Spring 无法选择 Bean。 */
-    private final GaodeMapServiceImpl gaodeMapService;
+    /** 注册 IP 归属地固定使用高德 Bean，但业务代码只依赖地图服务接口。 */
+    private final MapService gaodeMapService;
     private final PromotionCodeService promotionCodeService;
     private final DistributorEligibilityService distributorEligibilityService;
     private final OwnerSalesmanAttributionService ownerSalesmanAttributionService;
+    private final StorePersonnelApplicationNotificationService personnelApplicationNotificationService;
+
+    public AppAuthServiceImpl(WeChatService weChatService,
+                              IDistUserService distUserService,
+                              IDistStoreService distStoreService,
+                              AppAvatarService appAvatarService,
+                              AppTokenService appTokenService,
+                              RedisCache redisCache,
+                              AliyunPhoneAuthService aliyunPhoneAuthService,
+                              AliyunSmsAuthService aliyunSmsAuthService,
+                              AppAuthSmsCodeProperties smsCodeProperties,
+                              @Qualifier("gaodeMapService") MapService gaodeMapService,
+                              PromotionCodeService promotionCodeService,
+                              DistributorEligibilityService distributorEligibilityService,
+                              OwnerSalesmanAttributionService ownerSalesmanAttributionService,
+                              StorePersonnelApplicationNotificationService personnelApplicationNotificationService) {
+        this.weChatService = weChatService;
+        this.distUserService = distUserService;
+        this.distStoreService = distStoreService;
+        this.appAvatarService = appAvatarService;
+        this.appTokenService = appTokenService;
+        this.redisCache = redisCache;
+        this.aliyunPhoneAuthService = aliyunPhoneAuthService;
+        this.aliyunSmsAuthService = aliyunSmsAuthService;
+        this.smsCodeProperties = smsCodeProperties;
+        this.gaodeMapService = gaodeMapService;
+        this.promotionCodeService = promotionCodeService;
+        this.distributorEligibilityService = distributorEligibilityService;
+        this.ownerSalesmanAttributionService = ownerSalesmanAttributionService;
+        this.personnelApplicationNotificationService = personnelApplicationNotificationService;
+    }
 
     /**
      * App 统一登录入口。
@@ -402,6 +433,12 @@ public class AppAuthServiceImpl implements IAppAuthService {
         }
 
         saveWithRetry(distUser);
+        if (roleType == DistUserRoleType.SALESMAN) {
+            // 注册持久化成功后才注册事务后通知，保证待审核消息与真实申请一一对应。
+            java.time.LocalDateTime appliedAt = distUser.getCreateTime() == null ? java.time.LocalDateTime.now()
+                : distUser.getCreateTime().toInstant().atZone(java.time.ZoneId.systemDefault()).toLocalDateTime();
+            personnelApplicationNotificationService.notifyPendingApplication(distUser, false, appliedAt);
+        }
         if (roleType == DistUserRoleType.OWNER && distUser.getReferrerId() != null) {
             // 注册携带 referrerId 与登录后扫码绑定执行同一归属规则，防止注册入口漏写业务员分佣归属。
             ownerSalesmanAttributionService.bindFromPromoter(distUser.getId(), distUser.getReferrerId());
@@ -688,13 +725,6 @@ public class AppAuthServiceImpl implements IAppAuthService {
         if (!saved) {
             throw new ServiceException("注册失败");
         }
-    }
-
-    /**
-     * 生成推广码，并在数据库中再次检查是否重复，确保返回前仍然唯一。
-     */
-    public String generatePromotionCode() {
-        return promotionCodeService.generateAvailableCode();
     }
 
     private void ensureSmsEnabled() {

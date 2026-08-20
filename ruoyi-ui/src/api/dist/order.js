@@ -93,6 +93,34 @@ export function confirmCarOrderDelivery(id, data) {
   })
 }
 
+export function getCarOrderDeliveryRecord(id) {
+  return request({ url: '/order/' + id + '/delivery-record', method: 'get' })
+}
+
+export function saveCarOrderDeliveryDraft(id, data) {
+  return request({ url: '/order/' + id + '/delivery/draft', method: 'put', data })
+}
+
+export function createCarOrderDeliveryRectificationDraft(id) {
+  return request({ url: '/order/' + id + '/delivery/rectification-draft', method: 'post' })
+}
+
+export function uploadCarOrderDeliveryMaterial(id, materialType, materialName, file) {
+  const data = new FormData()
+  data.append('materialType', materialType)
+  if (materialName) data.append('materialName', materialName)
+  data.append('file', file)
+  return request({ url: '/order/' + id + '/delivery/materials', method: 'post', data, headers: { 'Content-Type': 'multipart/form-data' }, timeout: 10 * 60 * 1000 })
+}
+
+export function deleteCarOrderDeliveryMaterial(id, materialId) {
+  return request({ url: '/order/' + id + '/delivery/materials/' + materialId, method: 'delete' })
+}
+
+export function previewCarOrderDeliveryMaterial(id, materialId) {
+  return request({ url: '/order/' + id + '/delivery/materials/' + materialId + '/preview', method: 'get' })
+}
+
 export function getCarOrderDeliveryEmployees(id) {
   return request({
     url: '/order/' + id + '/delivery-employees',

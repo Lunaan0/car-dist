@@ -438,22 +438,8 @@ public class DistMaintenanceOrderServiceImpl extends ServiceImpl<DistMaintenance
     }
 
     @Override
-    public long countPendingByUserId(Long userId) {
-        return count(new LambdaQueryWrapper<DistMaintenanceOrder>()
-            .eq(DistMaintenanceOrder::getUserId, userId)
-            .notIn(DistMaintenanceOrder::getOrderStatus,
-                MaintenanceOrderStatus.COMPLETED.getCode(), MaintenanceOrderStatus.CANCELLED.getCode()));
-    }
-
-    @Override
     public boolean isCancelledStatus(String status) {
         return MaintenanceOrderStatus.CANCELLED.getCode().equals(status);
-    }
-
-    @Override
-    public String resolveStatusText(String status) {
-        MaintenanceOrderStatus orderStatus = MaintenanceOrderStatus.fromCode(status);
-        return orderStatus == null ? "处理中" : orderStatus.getText();
     }
 
     private void transitionForTechnician(Long orderId, Long technicianId, MaintenanceOrderStatus expected,

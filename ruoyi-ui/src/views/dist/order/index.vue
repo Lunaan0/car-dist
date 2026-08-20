@@ -195,7 +195,7 @@
         <el-button v-if="!isNewPurchaseFlow(detail) && payment.status === 'PENDING' && payment.paymentEnvironment === 'mock'" type="primary" @click="handleMockPayment(detail)">模拟支付成功</el-button>
         <el-button v-if="!isNewPurchaseFlow(detail) && payment.status === 'PAID' && !detail.deliveredTime" type="danger" @click="handleRefundPayment(detail)">退款</el-button>
         <el-button v-if="!isNewPurchaseFlow(detail) && !detail.orderPaidTime && payment.status !== 'PENDING'" type="primary" @click="handlePayment(detail)">确认收款</el-button>
-        <el-button v-if="detail.orderPaidTime && !detail.deliveredTime" type="primary" @click="handleDelivery(detail)">确认交付</el-button>
+        <el-button v-if="canRegisterDelivery" type="primary" @click="handleDelivery(detail)">登记交车资料</el-button>
         <el-button @click="detailOpen = false">关闭</el-button>
       </div>
     </el-dialog>
@@ -267,20 +267,71 @@
       </div>
     </el-dialog>
 
-    <el-dialog title="确认车辆交付" :visible.sync="deliveryOpen" width="460px" append-to-body>
+    <el-dialog title="登记交车资料" :visible.sync="deliveryOpen" width="680px" append-to-body>
       <el-form ref="deliveryForm" :model="deliveryForm" :rules="deliveryRules" label-width="130px">
         <el-form-item label="实际交付时间" prop="deliveredTime">
-          <el-date-picker v-model="deliveryForm.deliveredTime" type="datetime" value-format="yyyy-MM-dd HH:mm:ss" placeholder="请选择交付时间" style="width: 100%" />
+          <el-date-picker v-model="deliveryForm.deliveredTime" :disabled="deliveryRecord && !deliveryRecord.canEdit" type="datetime" value-format="yyyy-MM-dd HH:mm:ss" placeholder="请选择交付时间" style="width: 100%" />
         </el-form-item>
         <el-form-item label="交车员工" prop="deliveryEmployeeUserId">
-          <el-select v-model="deliveryForm.deliveryEmployeeUserId" :loading="deliveryEmployeeLoading" filterable clearable placeholder="请选择交车员工" style="width: 100%">
+          <el-select v-model="deliveryForm.deliveryEmployeeUserId" :disabled="deliveryRecord && !deliveryRecord.canEdit" :loading="deliveryEmployeeLoading" filterable clearable placeholder="请选择交车员工" style="width: 100%">
             <el-option v-for="employee in deliveryEmployees" :key="employee.id" :label="employee.name + '（ID：' + employee.id + '）'" :value="employee.id" />
           </el-select>
-          <div class="form-tip">仅展示订单所属门店的有效正式员工；订单存在交付服务费时必须选择。</div>
+          <div class="form-tip">仅展示订单所属门店的有效正式员工。</div>
         </el-form-item>
+        <template v-if="deliveryRecord && deliveryRecord.status === 'OWNER_REJECTED'">
+          <el-alert type="warning" :closable="false" :title="'客户已退回：' + (deliveryRecord.rejectedReason || '请完善交车资料')" class="mb12" />
+          <div class="form-tip mb12">先创建新的整改版本，再补充、删除或替换本轮交车信息和资料；被退回的历史版本保持只读。</div>
+        </template>
+        <template v-if="deliveryRecord && deliveryRecord.status === 'PENDING_OWNER_CONFIRMATION'">
+          <el-alert type="info" :closable="false" title="本轮交车资料已提交，等待客户在 App 确认已顺利提车。" class="mb12" />
+        </template>
+        <template v-if="deliveryRecord && deliveryRecord.status === 'OWNER_CONFIRMED'">
+          <el-alert type="success" :closable="false" :title="'客户已确认提车：' + (deliveryRecord.customerConfirmedTime || '-')" class="mb12" />
+        </template>
+        <div v-if="!deliveryRecord || deliveryRecord.canEdit" class="delivery-materials">
+          <div class="delivery-materials__title">交车资料（全部选填）</div>
+          <div v-for="item in deliveryMaterialGroups" :key="item.type" class="delivery-material-row">
+            <span>{{ item.label }}</span>
+            <el-upload action="#" :show-file-list="false" :accept="item.accept" :http-request="request => uploadDeliveryMaterial(request, item.type)">
+              <el-button size="mini" icon="el-icon-upload2">上传</el-button>
+            </el-upload>
+            <span v-for="material in materialsOf(item.type)" :key="material.id" class="delivery-material-file">
+              <el-button type="text" size="mini" @click="previewDeliveryMaterial(material)">{{ material.fileName }}</el-button>
+              <el-button type="text" size="mini" class="delivery-material-file__delete" icon="el-icon-delete" @click="deleteDeliveryMaterial(material)" />
+            </span>
+          </div>
+          <div v-for="material in materialsOf('CUSTOM')" :key="'custom-' + material.id" class="delivery-material-row delivery-material-row--custom-record">
+            <span :title="material.materialName">{{ material.materialName }}</span>
+            <span class="delivery-material-file">
+              <el-button type="text" size="mini" :title="material.fileName" @click="previewDeliveryMaterial(material)">{{ material.fileName }}</el-button>
+              <el-button type="text" size="mini" class="delivery-material-file__delete" icon="el-icon-delete" title="删除资料" aria-label="删除资料" @click="deleteDeliveryMaterial(material)" />
+            </span>
+          </div>
+          <div class="delivery-material-row delivery-material-row--custom">
+            <el-input v-model="customMaterialName" size="mini" maxlength="50" show-word-limit placeholder="自定义资料名称" />
+            <el-upload action="#" :show-file-list="false" accept="image/jpeg,image/png,image/webp,video/mp4,application/pdf,.doc,.docx" :http-request="request => uploadDeliveryMaterial(request, 'CUSTOM')">
+              <el-button size="mini" icon="el-icon-upload2">上传自定义资料</el-button>
+            </el-upload>
+          </div>
+        </div>
+        <div v-if="deliveryRecord && deliveryRecord.materials && !deliveryRecord.canEdit" class="delivery-material-list">
+          <span v-for="material in deliveryRecord.materials" :key="material.id" class="delivery-material-list__item" @click="previewDeliveryMaterial(material)">{{ material.materialName || material.fileName }}</span>
+        </div>
+        <el-collapse v-if="deliveryRecord && deliveryRecord.history && deliveryRecord.history.length" class="delivery-history">
+          <el-collapse-item title="历史交车资料" name="history">
+            <div v-for="history in deliveryRecord.history" :key="history.id" class="delivery-history__item">
+              <span>第 {{ history.revisionNo }} 轮 · {{ deliveryStatusText(history.status) }}</span>
+              <span v-if="history.rejectedReason" class="delivery-history__reason">退回原因：{{ history.rejectedReason }}</span>
+              <div v-if="history.materials && history.materials.length" class="delivery-material-list">
+                <span v-for="material in history.materials" :key="material.id" class="delivery-material-list__item" @click="previewDeliveryMaterial(material)">{{ material.materialName || material.fileName }}</span>
+              </div>
+            </div>
+          </el-collapse-item>
+        </el-collapse>
       </el-form>
       <div slot="footer" class="dialog-footer">
-        <el-button type="primary" @click="submitDelivery">确 定</el-button>
+        <el-button v-if="deliveryRecord && deliveryRecord.canCreateRectification" type="warning" @click="createDeliveryRectification">整改并补充资料</el-button>
+        <el-button v-else-if="!deliveryRecord || deliveryRecord.canSubmit" type="primary" @click="submitDelivery">提交客户确认</el-button>
         <el-button @click="deliveryOpen = false">取 消</el-button>
       </div>
     </el-dialog>
@@ -288,7 +339,7 @@
 </template>
 
 <script>
-import { allocateCarOrderVehicle, claimCarOrder, confirmCarOrderPayment, confirmCarOrderDelivery, confirmOrderFinalFees, createCarOrderPayment, confirmMockCarOrderPayment, getCarOrder, getCarOrderDeliveryEmployees, getCarOrderPayment, getOrderDepartmentTasks, listCarOrder, refundCarOrderPayment, saveOrderFinalFees, updateOrderDepositAmount } from '@/api/dist/order'
+import { allocateCarOrderVehicle, claimCarOrder, confirmCarOrderPayment, confirmCarOrderDelivery, confirmOrderFinalFees, createCarOrderDeliveryRectificationDraft, createCarOrderPayment, confirmMockCarOrderPayment, deleteCarOrderDeliveryMaterial, getCarOrder, getCarOrderDeliveryEmployees, getCarOrderDeliveryRecord, getCarOrderPayment, getOrderDepartmentTasks, listCarOrder, previewCarOrderDeliveryMaterial, refundCarOrderPayment, saveCarOrderDeliveryDraft, saveOrderFinalFees, updateOrderDepositAmount, uploadCarOrderDeliveryMaterial } from '@/api/dist/order'
 import { createCarOrderLicense } from '@/api/dist/carOrderLicense'
 
 export default {
@@ -310,6 +361,14 @@ export default {
       taskLoading: false,
       deliveryEmployees: [],
       deliveryEmployeeLoading: false,
+      deliveryRecord: null,
+      customMaterialName: '',
+      openDeliveryFromRoute: false,
+      deliveryMaterialGroups: [
+        { type: 'PHOTO', label: '提车照片', accept: 'image/jpeg,image/png,image/webp' },
+        { type: 'VIDEO', label: '提车视频', accept: 'video/mp4' },
+        { type: 'CONFIRMATION', label: '交车确认书', accept: 'image/jpeg,image/png,image/webp,application/pdf,.doc,.docx' }
+      ],
       queryParams: {
         pageNum: 1,
         pageSize: 10,
@@ -344,6 +403,9 @@ export default {
       deliveryRules: {
         deliveredTime: [
           { required: true, message: '请选择实际交付时间', trigger: 'change' }
+        ],
+        deliveryEmployeeUserId: [
+          { required: true, message: '请选择交车工作人员', trigger: 'change' }
         ]
       },
       depositRules: {
@@ -385,6 +447,16 @@ export default {
         && this.detail.orderStatus !== 'canceled'
         && ['wait_deposit_confirmation', 'wait_deposit'].includes(this.detail.purchaseStage)
     },
+    // 新购车订单的尾款到账时间保存在 finalPaymentPaidTime；旧订单继续沿用 orderPaidTime。
+    // 不能以旧字段判断新车订单，否则从牌证页跳转后详情中没有可继续登记交车资料的入口。
+    canRegisterDelivery() {
+      if (!this.detail || this.detail.deliveredTime || this.detail.orderStatus === 'canceled') {
+        return false
+      }
+      return this.isNewPurchaseFlow(this.detail)
+        ? Boolean(this.detail.finalPaymentPaidTime)
+        : Boolean(this.detail.orderPaidTime)
+    },
     depositMaxYuan() {
       const maximumCents = this.detail.upfrontPaymentCents == null
         ? this.detail.downPaymentCents : this.detail.upfrontPaymentCents
@@ -406,17 +478,18 @@ export default {
   },
   created() {
     this.getList()
-    this.openOrderFromRoute(this.$route.query.id)
+    this.openOrderFromRoute()
   },
   watch: {
-    '$route.query.id'(orderId) {
-      this.openOrderFromRoute(orderId)
+    $route() {
+      this.openOrderFromRoute()
     }
   },
   methods: {
-    openOrderFromRoute(id) {
-      const orderId = Number(id)
+    openOrderFromRoute() {
+      const orderId = Number(this.$route.query.id)
       if (Number.isInteger(orderId) && orderId > 0) {
+        this.openDeliveryFromRoute = this.$route.query.action === 'delivery'
         this.handleView({ id: orderId })
       }
     },
@@ -472,6 +545,7 @@ export default {
         wait_final_payment: '待支付尾款',
         wait_vehicle: '待分配实车',
         ready_for_delivery: '待确认交付',
+        awaiting_owner_delivery_confirmation: '待客户确认提车',
         delivered: '已交付'
       }
       return map[value] || value || '-'
@@ -672,6 +746,10 @@ export default {
         this.payment = {}
         this.departmentTasks = []
         this.detailOpen = true
+        if (this.openDeliveryFromRoute) {
+          this.openDeliveryFromRoute = false
+          this.$nextTick(() => this.handleDelivery(this.detail))
+        }
         // 新购车流程由定金和尾款两笔通用支付组成，不能再读取或操作旧整单流水。
         if (this.isNewPurchaseFlow(this.detail)) {
           this.loadDepartmentTasks(row.id)
@@ -745,8 +823,62 @@ export default {
         deliveryEmployeeUserId: row.deliveryBeneficiaryUserId || undefined
       }
       this.deliveryOpen = true
+      this.deliveryRecord = null
+      this.customMaterialName = ''
       this.$nextTick(() => this.$refs.deliveryForm && this.$refs.deliveryForm.clearValidate())
       this.loadDeliveryEmployees(row.id)
+      getCarOrderDeliveryRecord(row.id).then(response => {
+        this.deliveryRecord = response.data || null
+        if (this.deliveryRecord && this.deliveryRecord.actualDeliveryTime) {
+          this.deliveryForm.deliveredTime = this.deliveryRecord.actualDeliveryTime
+          this.deliveryForm.deliveryEmployeeUserId = this.deliveryRecord.deliveryEmployeeUserId
+        }
+      })
+    },
+    materialsOf(type) { return (this.deliveryRecord && this.deliveryRecord.materials || []).filter(item => item.materialType === type) },
+    deliveryStatusText(status) {
+      return { DRAFT: '草稿', PENDING_OWNER_CONFIRMATION: '待客户确认', OWNER_REJECTED: '客户退回', OWNER_CONFIRMED: '客户已确认' }[status] || status
+    },
+    createDeliveryRectification() {
+      this.$modal.confirm('将复制上一轮交车信息和资料创建新的整改版本，历史版本不会被修改。是否继续？').then(() => {
+        return createCarOrderDeliveryRectificationDraft(this.deliveryForm.orderId)
+      }).then(response => {
+        this.deliveryRecord = response.data || null
+        if (this.deliveryRecord) {
+          this.deliveryForm.deliveredTime = this.deliveryRecord.actualDeliveryTime
+          this.deliveryForm.deliveryEmployeeUserId = this.deliveryRecord.deliveryEmployeeUserId
+        }
+        this.$modal.msgSuccess('整改版本已创建，请补充后重新提交')
+      }).catch(() => {})
+    },
+    uploadDeliveryMaterial(request, materialType) {
+      const materialName = materialType === 'CUSTOM' ? this.customMaterialName.trim() : ''
+      if (materialType === 'CUSTOM' && !materialName) { this.$modal.msgWarning('请先填写自定义资料名称'); return }
+      this.$refs.deliveryForm.validate(valid => {
+        if (!valid) return
+        saveCarOrderDeliveryDraft(this.deliveryForm.orderId, this.deliveryForm).then(() => {
+          return uploadCarOrderDeliveryMaterial(this.deliveryForm.orderId, materialType, materialName, request.file)
+        }).then(() => {
+          this.customMaterialName = ''
+          this.$modal.msgSuccess('资料已上传')
+          return getCarOrderDeliveryRecord(this.deliveryForm.orderId)
+        }).then(response => { this.deliveryRecord = response.data || null }).catch(() => {})
+      })
+    },
+    previewDeliveryMaterial(material) {
+      previewCarOrderDeliveryMaterial(this.deliveryForm.orderId, material.id).then(response => {
+        window.open(response.data, '_blank', 'noopener')
+      })
+    },
+    deleteDeliveryMaterial(material) {
+      this.$modal.confirm('确认删除当前草稿中的“' + (material.fileName || material.materialName) + '”吗？').then(() => {
+        return deleteCarOrderDeliveryMaterial(this.deliveryForm.orderId, material.id)
+      }).then(() => {
+        this.$modal.msgSuccess('资料已删除')
+        return getCarOrderDeliveryRecord(this.deliveryForm.orderId)
+      }).then(response => {
+        this.deliveryRecord = response.data || null
+      }).catch(() => {})
     },
     loadDeliveryEmployees(orderId) {
       this.deliveryEmployeeLoading = true
@@ -763,16 +895,10 @@ export default {
         if (!valid) {
           return
         }
-        // 交付服务费会直接归属到实际交车人，因此有费用时不允许只登记交付时间。
-        if (Number(this.detail.serviceFee || 0) > 0 && !this.deliveryForm.deliveryEmployeeUserId) {
-          this.$modal.msgError('订单存在交付服务费，请选择实际交车员工')
-          return
-        }
-        confirmCarOrderDelivery(this.deliveryForm.orderId, {
-          deliveredTime: this.deliveryForm.deliveredTime,
-          deliveryEmployeeUserId: this.deliveryForm.deliveryEmployeeUserId
+        saveCarOrderDeliveryDraft(this.deliveryForm.orderId, this.deliveryForm).then(() => {
+          return confirmCarOrderDelivery(this.deliveryForm.orderId)
         }).then(() => {
-          this.$modal.msgSuccess('已确认交付，订单质保已启用')
+          this.$modal.msgSuccess('交车资料已提交，等待客户确认提车')
           this.deliveryOpen = false
           this.refreshDetailAndList(this.deliveryForm.orderId)
         })
@@ -947,5 +1073,101 @@ export default {
   font-size: 14px;
   font-weight: 600;
   margin: 18px 0 12px;
+}
+
+.delivery-materials {
+  margin-top: 18px;
+  padding-top: 14px;
+  border-top: 1px solid #ebeef5;
+}
+
+.delivery-materials__title {
+  margin-bottom: 10px;
+  color: #303133;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.delivery-material-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-height: 34px;
+  margin-bottom: 8px;
+}
+
+.delivery-material-row > span:first-child {
+  width: 78px;
+  color: #606266;
+  font-size: 13px;
+}
+
+.delivery-material-row--custom .el-input {
+  width: 250px;
+}
+
+.delivery-material-row--custom-record > span:first-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.delivery-material-file {
+  display: inline-flex;
+  align-items: center;
+  max-width: 230px;
+  border: 1px solid #dcdfe6;
+  border-radius: 3px;
+  padding: 0 4px 0 8px;
+}
+
+.delivery-material-file .el-button--text {
+  max-width: 180px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.delivery-material-file__delete {
+  margin-left: 2px;
+  color: #f56c6c;
+}
+
+.delivery-material-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 14px;
+}
+
+.delivery-material-list__item {
+  max-width: 230px;
+  overflow: hidden;
+  padding: 5px 8px;
+  border-radius: 3px;
+  color: #409eff;
+  background: #ecf5ff;
+  cursor: pointer;
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.delivery-history {
+  margin-top: 16px;
+}
+
+.delivery-history__item + .delivery-history__item {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid #ebeef5;
+}
+
+.delivery-history__reason {
+  display: block;
+  margin-top: 6px;
+  color: #e6a23c;
+  font-size: 12px;
 }
 </style>

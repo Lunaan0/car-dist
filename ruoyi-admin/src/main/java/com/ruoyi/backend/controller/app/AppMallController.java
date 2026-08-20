@@ -6,6 +6,7 @@ import com.ruoyi.backend.entity.dto.AccessoryOrderCancelDTO;
 import com.ruoyi.backend.entity.vo.MallCartVO;
 import com.ruoyi.backend.service.AppMallService;
 import com.ruoyi.backend.service.ICartService;
+import com.ruoyi.backend.service.IDistStoreService;
 import static com.ruoyi.backend.utils.AppSecurityUtils.resolveDistUserId;
 import com.ruoyi.common.core.domain.AjaxResult;
 import io.swagger.v3.oas.annotations.Operation;
@@ -31,6 +32,7 @@ public class AppMallController {
 
     private final AppMallService appMallService;
     private final ICartService cartService;
+    private final IDistStoreService distStoreService;
 
     @Operation(summary = "查询商城配件列表", description = "分页查询已上架配件商品，可按商品名称和分类过滤。")
     @GetMapping("/list")
@@ -65,7 +67,7 @@ public class AppMallController {
     @Operation(summary = "查询配件下单门店", description = "返回状态正常的门店原始信息，小程序端根据实时定位计算距离并排序展示。")
     @GetMapping("/checkout-stores")
     public AjaxResult checkoutStores() {
-        return AjaxResult.success(appMallService.listCheckoutStores());
+        return AjaxResult.success(distStoreService.listNationalSalesStores());
     }
 
     @Operation(summary = "加入商城购物车", description = "将已上架且库存充足的配件商品加入当前 App 用户购物车。")

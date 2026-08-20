@@ -89,6 +89,7 @@ public class DistLicenseObjectStorageController {
         if ("temp-plate".equals(category)) return "license/" + licenseId + "/temp-plate";
         if ("voucher".equals(category)) return "license/" + licenseId + "/voucher";
         if ("archive".equals(category)) return "license/" + licenseId + "/archive";
-        throw new ServiceException("牌证资料分类只能为material、temp-plate、voucher或archive");
+        if ("mortgage".equals(category)) return "license/" + licenseId + "/mortgage";
+        throw new ServiceException("牌证资料分类只能为material、temp-plate、voucher、archive或mortgage");
     }
 }

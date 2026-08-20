@@ -68,6 +68,14 @@ export function downloadCarOrderLicenseFile(licenseId, objectKey) {
   return request({ url: '/oss/storage/license-material/download', method: 'get', params: { licenseId, objectKey } })
 }
 
+export function previewCarOrderDeliveryMaterial(licenseId, materialId) {
+  return request({ url: `/car-order-license/${licenseId}/delivery-materials/${materialId}/preview`, method: 'get' })
+}
+
+export function downloadCarOrderDeliveryMaterial(licenseId, materialId) {
+  return request({ url: `/car-order-license/${licenseId}/delivery-materials/${materialId}/download`, method: 'get' })
+}
+
 export function updateCarOrderLicenseProgress(data) {
   return request({ url: '/car-order-license/progress', method: 'put', data })
 }

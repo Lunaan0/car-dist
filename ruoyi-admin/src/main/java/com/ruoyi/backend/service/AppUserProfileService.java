@@ -5,7 +5,6 @@ import com.ruoyi.backend.entity.domain.DistStore;
 import com.ruoyi.backend.entity.domain.DistUser;
 import com.ruoyi.backend.entity.domain.DistCompany;
 import com.ruoyi.backend.entity.dto.AppUserIdentityBindDTO;
-import com.ruoyi.backend.entity.dto.AppUserAvatarUpdateDTO;
 import com.ruoyi.backend.entity.dto.AppUserPasswordUpdateDTO;
 import com.ruoyi.backend.entity.dto.AppUserNicknameUpdateDTO;
 import com.ruoyi.backend.entity.vo.AppUserProfileVO;
@@ -35,7 +34,7 @@ public class AppUserProfileService {
 
     public AppUserProfileVO getProfile(Long distUserId) {
         DistUser user = getRequiredUser(distUserId);
-        normalizeStoredAvatarObjectKey(user);
+        appAvatarService.normalizeStoredAvatarObjectKey(user);
         String storeName = resolveStoreName(user.getStoreId());
         String parentName = resolveParentName(user.getParentId());
         applyCompanyToUser(user);
@@ -63,11 +62,6 @@ public class AppUserProfileService {
         String parentName = resolveParentName(user.getParentId());
         applyCompanyToUser(user);
         return buildProfile(user, storeName, parentName);
-    }
-
-    @Transactional(rollbackFor = Exception.class)
-    public String updateAvatar(Long distUserId, AppUserAvatarUpdateDTO dto) {
-        return appAvatarService.updateAvatar(distUserId, dto.getObjectKey());
     }
 
     /** 修改显示昵称，不触碰实名资料和手机号登录凭据。 */
@@ -101,13 +95,6 @@ public class AppUserProfileService {
         if (!distUserService.updateById(user)) {
             throw new ServiceException("密码修改失败，请稍后重试");
         }
-    }
-
-    /**
-     * 供同一用户域的轻量信息接口复用，确保旧公开 URL 读取后会被归一为 objectKey。
-     */
-    public String normalizeStoredAvatarObjectKey(DistUser user) {
-        return appAvatarService.normalizeStoredAvatarObjectKey(user);
     }
 
     private DistUser getRequiredUser(Long distUserId) {

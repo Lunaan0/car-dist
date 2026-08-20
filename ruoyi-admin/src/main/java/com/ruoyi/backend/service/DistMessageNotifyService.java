@@ -52,6 +52,23 @@ public class DistMessageNotifyService {
     private final ObjectMapper objectMapper;
 
     /**
+     * 标准化通知场景编码查询条件。
+     *
+     * <p>门店端、业务员端及后续通知消费者都使用通知日志表的同一 scene_code 字段，因此空值口径、
+     * 前后空格处理和字段长度限制必须保持一致。空白值返回 null，表示不按场景筛选。</p>
+     */
+    public String normalizeSceneCode(String sceneCode) {
+        if (sceneCode == null || sceneCode.isBlank()) {
+            return null;
+        }
+        String normalized = sceneCode.trim();
+        if (normalized.length() > 32) {
+            throw new ServiceException("通知场景编码长度不能超过32个字符");
+        }
+        return normalized;
+    }
+
+    /**
      * 统一通知分发入口：读取场景配置后，按 APP、短信、微信三个通道分别尝试发送并沉淀日志。
      */
     public DistMessageNotifyDispatchVO dispatchSceneNotification(DistMessageNotifyDispatchDTO dto) {

@@ -6,7 +6,7 @@
         license.id, license.order_id, orders.order_no,
         COALESCE(customer.real_name, customer.username) AS customer_name,
         customer.phone AS customer_phone, store.store_name,
-        license.vehicle_id, license.vin, license.license_status, license.material_status,
+        license.vehicle_id, license.vin, orders.payment_type, license.license_status, license.material_status,
         license.material_remark, license.handler_sys_user_id,
         handler.nick_name AS handler_name, license.expected_finish_time, license.completed_time,
         license.acceptance_no, license.acceptance_voucher_object_key,
@@ -74,13 +74,25 @@
         SELECT <include refid="licenseColumns"/>,
                info.quoted_purchase_tax_cents, info.quoted_license_fee_cents,
                info.confirmed_purchase_tax_cents, info.confirmed_license_fee_cents,
-               info.fee_adjustment_status, orders.final_payment_paid_time, orders.delivered_time
+               info.fee_adjustment_status, orders.final_payment_paid_time, orders.delivered_time,
+               latest_delivery.status AS delivery_status,
+               latest_delivery.revision_no AS delivery_revision_no,
+               latest_delivery.submitted_time AS delivery_submitted_time,
+               latest_delivery.rejected_time AS delivery_rejected_time,
+               latest_delivery.rejected_reason AS delivery_rejected_reason
         FROM car_order_license license
         INNER JOIN car_order orders ON orders.id = license.order_id
         LEFT JOIN car_order_info info ON info.order_id = orders.id
         LEFT JOIN dist_user customer ON customer.id = COALESCE(orders.customer_user_id, orders.user_id)
         LEFT JOIN dist_store store ON store.id = orders.store_id
         LEFT JOIN sys_user handler ON handler.user_id = license.handler_sys_user_id
+        LEFT JOIN car_order_delivery latest_delivery ON latest_delivery.id = (
+            SELECT delivery_lookup.id
+            FROM car_order_delivery delivery_lookup
+            WHERE delivery_lookup.order_id = orders.id
+            ORDER BY delivery_lookup.revision_no DESC, delivery_lookup.id DESC
+            LIMIT 1
+        )
         WHERE license.id = #{id}
         <include refid="departmentScopeFilter"/>
     </select>

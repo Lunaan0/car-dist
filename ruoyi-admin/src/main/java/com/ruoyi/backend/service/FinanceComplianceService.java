@@ -662,7 +662,6 @@ public class FinanceComplianceService {
             vo.setId(item.getId());
             vo.setPeriodMonth(batch == null ? null : batch.getPeriodMonth());
             vo.setRoleLevel(item.getRoleLevel());
-            vo.setAllocationCount(item.getAllocationCount());
             vo.setGrossAmountCents(item.getGrossAmountCents());
             vo.setFinalTaxCents(item.getFinalTaxCents());
             vo.setNetAmountCents(item.getNetAmountCents());

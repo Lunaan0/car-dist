@@ -2,6 +2,7 @@ package com.ruoyi.backend.service;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
+import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.ruoyi.backend.config.TencentEssProperties;
 import com.ruoyi.backend.entity.domain.DistAgentActivation;
 import com.ruoyi.backend.entity.domain.DistCompany;
@@ -13,6 +14,7 @@ import com.ruoyi.backend.enums.DistUserRoleType;
 import com.ruoyi.backend.mapper.DistAgentActivationMapper;
 import com.ruoyi.backend.mapper.DistCompanyMapper;
 import com.ruoyi.backend.mapper.DistContractTemplateMapper;
+import com.ruoyi.backend.mapper.DistContractSignRecordMapper;
 import com.ruoyi.backend.mapper.DistUserMapper;
 import com.ruoyi.common.exception.ServiceException;
 import lombok.RequiredArgsConstructor;
@@ -21,6 +23,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 
@@ -39,6 +42,7 @@ public class AgentActivationService {
     private final DistUserMapper userMapper;
     private final DistCompanyMapper companyMapper;
     private final DistContractTemplateMapper templateMapper;
+    private final DistContractSignRecordMapper contractMapper;
     private final TencentEssProperties tencentEssProperties;
 
     public boolean isAgent(DistUser user) {
@@ -209,6 +213,77 @@ public class AgentActivationService {
             current = companyMapper.selectById(current.getParentId());
         }
         return null;
+    }
+
+    /**
+     * 查询后台代理开通向导。
+     *
+     * <p>向导以代理用户为主表，而不是以开通记录为主表。这样尚未生成开通记录的新代理也能出现在列表中，
+     * 管理员可以直接发起签约，不需要先手工调用开通接口。关联公司、合同及状态的聚合属于代理开通业务，
+     * 统一放在服务层，避免控制器跨层访问多个 Mapper。</p>
+     */
+    public Page<Map<String, Object>> listActivationPage(Integer pageNum, Integer pageSize,
+                                                         String status, String agentLevel) {
+        long current = pageNum == null ? 1 : Math.max(pageNum, 1);
+        long size = pageSize == null ? 10 : Math.max(1, Math.min(pageSize, 100));
+        List<DistUserRoleType> roles = resolveAgentRoles(agentLevel);
+        List<Map<String, Object>> rows = userMapper.selectList(new LambdaQueryWrapper<DistUser>()
+                .in(DistUser::getRoleType, roles)
+                .orderByDesc(DistUser::getId)).stream()
+            .map(user -> toActivationRow(user, getByUserId(user.getId())))
+            .filter(row -> status == null || status.isBlank()
+                || status.equals(Objects.toString(row.get("activationStatus"), "")))
+            .toList();
+        long offset = (current - 1) * size;
+        List<Map<String, Object>> records = offset >= rows.size() ? List.of()
+            : rows.subList((int) offset, (int) Math.min(offset + size, rows.size()));
+        Page<Map<String, Object>> result = new Page<>(current, size, rows.size());
+        result.setRecords(records);
+        return result;
+    }
+
+    private List<DistUserRoleType> resolveAgentRoles(String agentLevel) {
+        return switch (Objects.toString(agentLevel, "")) {
+            case "province" -> List.of(DistUserRoleType.PROVINCE_AGENT);
+            case "city" -> List.of(DistUserRoleType.CITY_AGENT);
+            case "district" -> List.of(DistUserRoleType.DISTRICT_AGENT);
+            default -> List.of(DistUserRoleType.PROVINCE_AGENT, DistUserRoleType.CITY_AGENT,
+                DistUserRoleType.DISTRICT_AGENT);
+        };
+    }
+
+    private Map<String, Object> toActivationRow(DistUser user, DistAgentActivation activation) {
+        Long companyId = activation == null ? user.getCompanyId() : activation.getCompanyId();
+        DistCompany company = companyId == null ? null : companyMapper.selectById(companyId);
+        Long contractRecordId = activation == null ? null : activation.getContractRecordId();
+        DistContractSignRecord contract = contractRecordId == null ? null : contractMapper.selectById(contractRecordId);
+        Map<String, Object> row = new LinkedHashMap<>();
+        row.put("id", activation == null ? null : activation.getId());
+        row.put("userId", user.getId());
+        row.put("userName", Objects.toString(user.getRealName(), user.getUsername()));
+        row.put("phone", Objects.toString(user.getPhone(), ""));
+        row.put("companyId", companyId);
+        row.put("companyName", company == null ? "" : company.getCompanyName());
+        row.put("agentLevel", activation == null ? roleLevel(user) : activation.getAgentLevel());
+        row.put("activationStatus", activation == null ? PREPARING : activation.getActivationStatus());
+        row.put("companyTencentStatus", company == null ? "" : company.getTencentStatus());
+        row.put("contractRecordId", contractRecordId);
+        row.put("contractNo", contract == null ? "" : contract.getContractNo());
+        row.put("contractStatus", contract == null || contract.getContractStatus() == null
+            ? "" : contract.getContractStatus().getCode());
+        row.put("activatedAt", activation == null ? null : activation.getActivatedAt());
+        row.put("failureReason", activation == null ? null : activation.getFailureReason());
+        return row;
+    }
+
+    private String roleLevel(DistUser user) {
+        if (user.getRoleType() == null) return "";
+        return switch (user.getRoleType()) {
+            case PROVINCE_AGENT -> "province";
+            case CITY_AGENT -> "city";
+            case DISTRICT_AGENT -> "district";
+            default -> "";
+        };
     }
 
     private boolean isCompanyBindingReady(DistUser user, DistCompany company, DistCompany groupCompany) {

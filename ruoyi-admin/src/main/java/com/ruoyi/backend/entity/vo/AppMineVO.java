@@ -145,7 +145,7 @@ public class AppMineVO {
         private Long deliverySupplement;
         @Schema(description = "门店推荐奖励，单位分", example = "200000")
         private Long storeReferralBonus;
-        @Schema(description = "经理奖励，单位分", example = "50000")
+        @Schema(description = "当前后台配置的营销主管管理奖，单位分", example = "50000")
         private Long managerBonusCents;
     }
 
@@ -165,7 +165,7 @@ public class AppMineVO {
         private Integer mgrTargetCount;
         @Schema(description = "合同是否已签署", example = "true")
         private Boolean contractSigned;
-        @Schema(description = "经理奖励，单位分", example = "50000")
+        @Schema(description = "当前后台配置的营销主管管理奖，单位分", example = "50000")
         private Long managerBonusCents;
     }
 

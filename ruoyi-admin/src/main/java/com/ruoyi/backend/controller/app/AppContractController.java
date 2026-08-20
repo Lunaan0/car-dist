@@ -10,6 +10,7 @@ import com.ruoyi.backend.service.MarketingManagerOnboardingService;
 import com.ruoyi.backend.service.TencentEssCallbackReplayGuard;
 import static com.ruoyi.backend.utils.AppSecurityUtils.getRequiredDistUserId;
 import com.ruoyi.common.core.domain.AjaxResult;
+import com.ruoyi.common.exception.ServiceException;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import lombok.RequiredArgsConstructor;
@@ -76,17 +77,17 @@ public class AppContractController {
             getRequiredDistUserId(), orderId));
     }
 
-    @Operation(summary = "审核通过后生成门店合作协议")
+    @Operation(summary = "兼容旧版营销主管签约入口", description = "新流程审核通过即生效，不再生成门店合作协议。")
     @PostMapping("/marketing-manager/prepare")
     public AjaxResult prepareMarketingManagerContract() {
-        return AjaxResult.success(distContractSignRecordService.prepareMarketingManagerContract(
-            getRequiredDistUserId()));
+        throw new ServiceException("营销主管申请审核通过后直接生效，无需签署合作协议");
     }
 
     @Operation(summary = "查询营销主管可申请加入的门店分公司")
     @GetMapping("/marketing-manager/stores")
     public AjaxResult listMarketingManagerStores() {
-        return AjaxResult.success(marketingManagerOnboardingService.listSelectableStores());
+        return AjaxResult.success(marketingManagerOnboardingService.listSelectableStores(
+            getRequiredDistUserId()));
     }
 
     @Operation(summary = "查询营销主管门店申请、审核及签约状态")

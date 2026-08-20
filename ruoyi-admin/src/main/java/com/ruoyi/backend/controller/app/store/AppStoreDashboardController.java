@@ -64,7 +64,7 @@ public class AppStoreDashboardController {
         return AjaxResult.success();
     }
 
-    @Operation(summary = "查询门店人员", description = "仅返回当前店长所属门店的销售人员；可按人员姓名、登录名或手机号搜索，并对手机号进行脱敏处理。")
+    @Operation(summary = "查询门店人员", description = "返回当前门店待审核新人、销售主管和业务员；可按姓名、登录名或手机号搜索，并对手机号进行脱敏处理。")
     @GetMapping("/employees")
     public AjaxResult employees(
         @Parameter(description = "人员姓名、登录名或手机号关键词") @RequestParam(required = false) String keyword) {
@@ -90,7 +90,7 @@ public class AppStoreDashboardController {
         return AjaxResult.success(storeDashboardService.listStoreMembers(getRequiredDistUserId()));
     }
 
-    @Operation(summary = "同意业务员加入门店", description = "普通业务员审核通过后可登录；车主营销主管申请审核通过后须先签署门店合作协议，签署完成才可使用手机号密码登录。")
+    @Operation(summary = "审核通过门店新人申请", description = "普通业务员审核通过后可登录；销售主管申请审核通过后立即生效，无需签署合同。")
     @PutMapping("/employees/{employeeUserId}/approve")
     public AjaxResult approveEmployee(
         @Parameter(description = "待确认业务员的分销用户 ID", required = true) @PathVariable Long employeeUserId) {
@@ -103,6 +103,13 @@ public class AppStoreDashboardController {
     public AjaxResult rejectEmployee(
         @Parameter(description = "待确认业务员的分销用户 ID", required = true) @PathVariable Long employeeUserId) {
         storeDashboardService.rejectPendingEmployee(getRequiredDistUserId(), employeeUserId);
+        return AjaxResult.success();
+    }
+
+    @Operation(summary = "标记新人申请消息已读", description = "人员列表成功加载后，仅将当前店长收到的新业务员和销售主管申请消息标记为已读。")
+    @PutMapping("/employees/applications/read")
+    public AjaxResult markEmployeeApplicationsRead() {
+        storeDashboardService.markPersonnelApplicationNotificationsRead(getRequiredDistUserId());
         return AjaxResult.success();
     }
 

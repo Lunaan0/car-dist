@@ -1,37 +1,44 @@
 package com.ruoyi.backend.entity.vo;
 
 import io.swagger.v3.oas.annotations.media.Schema;
-import lombok.Builder;
 import lombok.Data;
 
 @Data
-@Builder
 @Schema(description = "门店端保养提醒列表项")
 public class AppStoreMaintenanceReminderVO {
 
-    @Schema(description = "订单ID，作为列表主键", example = "1001")
-    private Long id;
+    @Schema(description = "保养计划ID，作为列表主键", example = "1001")
+    private Long planId;
+
+    @Schema(description = "订单ID", example = "2001")
+    private Long orderId;
+
+    @Schema(description = "车主用户ID", example = "3001")
+    private Long customerId;
 
     @Schema(description = "客户姓名", example = "李先生")
     private String customerName;
 
-    @Schema(description = "车牌前缀或标签文案，没有则返回空字符串", example = "浙A")
-    private String customerTag;
+    @Schema(description = "车牌号，未上牌时为空", example = "浙A12345")
+    private String plateNo;
 
-    @Schema(description = "车牌后半段；若暂无车牌则回退为客户ID文本", example = "12345")
-    private String customerId;
+    @Schema(description = "车型名称", example = "星润 M5")
+    private String modelName;
 
-    @Schema(description = "车型展示文案，按品牌+车型+版本拼接", example = "宝马 5系 智驾Pro版")
-    private String carModel;
+    @Schema(description = "车型版本名称", example = "尊享版")
+    private String variantName;
 
-    @Schema(description = "保养提醒主文案。当前无到期日期字段，因此展示剩余里程或超出里程说明", example = "剩余320km")
-    private String expireDate;
+    @Schema(description = "当前登记里程，单位公里", example = "9800")
+    private Integer currentMileageKm;
 
-    @Schema(description = "右侧徽章文案", example = "优先跟进")
-    private String expireLabel;
+    @Schema(description = "下一次计划保养里程，单位公里", example = "10000")
+    private Integer targetMileageKm;
 
-    @Schema(description = "右侧徽章样式：badge-urgent/badge-warning/badge-normal", example = "badge-warning")
-    private String expireClass;
+    @Schema(description = "距离下一次保养的剩余里程，负数表示超期，单位公里", example = "200")
+    private Integer remainingMileageKm;
+
+    @Schema(description = "当前里程最后登记时间")
+    private java.time.LocalDateTime mileageUpdateTime;
 
     @Schema(description = "客户头像地址", example = "https://example.com/avatar.png")
     private String avatar;

@@ -15,6 +15,7 @@ import com.ruoyi.backend.entity.domain.DistLoanReferralBenefit;
 import com.ruoyi.backend.entity.vo.AppReferralIncomeVO;
 import com.ruoyi.backend.entity.vo.AppReferralManagerVO;
 import com.ruoyi.backend.entity.vo.AppManagerTeamOrderVO;
+import com.ruoyi.backend.entity.vo.AppManagerTeamMemberVO;
 import com.ruoyi.backend.entity.vo.AppMarketingManagerApplicationVO;
 import com.ruoyi.backend.entity.vo.OwnerReferralRewardRuleVO;
 import com.ruoyi.backend.enums.DistUserRoleType;
@@ -27,12 +28,12 @@ import com.ruoyi.backend.service.DistReferralRecordService;
 import com.ruoyi.backend.service.IDistReferralRewardService;
 import com.ruoyi.backend.service.DistUserRoleService;
 import com.ruoyi.backend.service.IDistUserService;
-import com.ruoyi.backend.service.StoreEmploymentService;
 import com.ruoyi.backend.service.DistributorEligibilityService;
 import com.ruoyi.backend.service.LoanReferralBenefitService;
 import com.ruoyi.backend.service.OwnerReferralV2RuleService;
 import com.ruoyi.backend.service.ReferralIncomeProjectionService;
 import com.ruoyi.backend.service.MarketingManagerOnboardingService;
+import com.ruoyi.backend.service.MarketingManagerTeamRuleService;
 import com.ruoyi.common.exception.ServiceException;
 import com.ruoyi.common.utils.DateUtils;
 import com.ruoyi.common.utils.PageUtils;
@@ -88,11 +89,11 @@ public class DistReferralRewardServiceImpl extends ServiceImpl<DistReferralRewar
     private final DistReferralTeamTreeMapper distReferralTeamTreeMapper;
     private final DistOrderMapper distOrderMapper;
     private final IDeliveryRuleConfigService deliveryRuleConfigService;
-    private final StoreEmploymentService storeEmploymentService;
     private final DistributorEligibilityService distributorEligibilityService;
     private final LoanReferralBenefitService loanReferralBenefitService;
     private final ReferralIncomeProjectionService referralIncomeProjectionService;
     private final MarketingManagerOnboardingService marketingManagerOnboardingService;
+    private final MarketingManagerTeamRuleService marketingManagerTeamRuleService;
 
     /**
      * 组装车主推荐收益页，只聚合身份、收益和奖励规则；推荐记录由独立分页接口提供。
@@ -185,9 +186,9 @@ public class DistReferralRewardServiceImpl extends ServiceImpl<DistReferralRewar
             ? currentRole.getMgrTargetCount() : configuredManagerTarget();
         currentRole = syncManagerQualificationCache(distUserId, currentRole, mgrOrderCount, mgrTargetCount);
         boolean contractSigned = currentRole != null && Boolean.TRUE.equals(currentRole.getContractSigned());
-        String mgrStatus = currentRole != null && isNotBlank(currentRole.getMgrStatus()) ? currentRole.getMgrStatus() : "not_started";
-        boolean effective = isEffectiveManager(currentRole);
-        long monthlyManagerBonusCents = calculateMonthlyManagerBonus(distUserId);
+        String mgrStatus = currentRole != null && isNotBlank(currentRole.getMgrStatus()) ? currentRole.getMgrStatus() : "not_qualified";
+        boolean effective = marketingManagerTeamRuleService.isEffectiveManager(currentUser, currentRole);
+        MonthlyManagerBonusContext monthlyBonusContext = buildMonthlyManagerBonusContext(distUserId, teamContext);
         if (!effective && mgrOrderCount < mgrTargetCount) {
             // 页面查询也执行资格失效补偿，覆盖退款事件尚未消费或历史状态不完整的情况。
             marketingManagerOnboardingService.rollbackForQualificationLoss(distUserId);
@@ -195,20 +196,21 @@ public class DistReferralRewardServiceImpl extends ServiceImpl<DistReferralRewar
             currentRole = distUserRoleService.getById(distUserId);
             contractSigned = currentRole != null && Boolean.TRUE.equals(currentRole.getContractSigned());
             mgrStatus = currentRole != null && isNotBlank(currentRole.getMgrStatus())
-                ? currentRole.getMgrStatus() : "not_started";
-            effective = isEffectiveManager(currentRole);
+                ? currentRole.getMgrStatus() : "not_qualified";
+            effective = marketingManagerTeamRuleService.isEffectiveManager(currentUser, currentRole);
         }
-        boolean effectiveEmployment = effective
-            && storeEmploymentService.isEffectiveManager(distUserId, currentUser.getStoreId());
-        AppReferralManagerVO.PromotionProgressVO promotionProgress = buildPromotionProgress(
-            mgrOrderCount, mgrTargetCount, contractSigned, effectiveEmployment);
+        boolean effectiveEmployment = effective;
         AppMarketingManagerApplicationVO storeApplication =
             marketingManagerOnboardingService.getApplication(distUserId);
+        boolean storeApproved = storeApplication != null
+            && MarketingManagerOnboardingService.STATUS_EFFECTIVE.equals(storeApplication.getStatus());
+        AppReferralManagerVO.PromotionProgressVO promotionProgress = buildPromotionProgress(
+            mgrOrderCount, mgrTargetCount, storeApproved, effectiveEmployment);
 
         return AppReferralManagerVO.builder()
             .managerCard(buildManagerCard(currentRole, mgrStatus, mgrOrderCount, mgrTargetCount, contractSigned, managerBonusCents, effectiveEmployment))
-            .teamOverview(buildTeamOverview(reward, monthlyManagerBonusCents, teamContext))
-            .teamMemberList(buildTeamMemberList(teamContext, managerBonusCents))
+            .teamOverview(buildTeamOverview(distUserId, reward, monthlyBonusContext.totalCents, teamContext))
+            .teamMemberList(buildTeamMemberList(teamContext, monthlyBonusContext.branchCents))
             .promotionProgress(promotionProgress)
             .primaryAction(buildPrimaryAction(promotionProgress, storeApplication))
             .storeApplication(storeApplication)
@@ -221,9 +223,8 @@ public class DistReferralRewardServiceImpl extends ServiceImpl<DistReferralRewar
                                                               Integer pageSize) {
         DistUser currentUser = distUserService.getById(distUserId);
         DistUserRole currentRole = distUserRoleService.getById(distUserId);
-        if (currentUser == null || !isEffectiveManager(currentRole)
-            || !storeEmploymentService.isEffectiveManager(distUserId, currentUser.getStoreId())) {
-            throw new ServiceException("仅已签署门店合作协议并建立门店正式任职关系的营销主管可查看团队订单");
+        if (!marketingManagerTeamRuleService.isEffectiveManager(currentUser, currentRole)) {
+            throw new ServiceException("仅已通过门店审核且任职有效的营销主管可查看团队订单");
         }
 
         int current = PageUtils.normalizePageNum(pageNum);
@@ -243,13 +244,118 @@ public class DistReferralRewardServiceImpl extends ServiceImpl<DistReferralRewar
         return orderPage.convert(order -> buildManagerTeamOrder(order, teamContext.userMap));
     }
 
+    @Override
+    public IPage<AppManagerTeamMemberVO> listManagerTeamMembers(Long distUserId,
+                                                                Integer pageNum,
+                                                                Integer pageSize,
+                                                                String keyword,
+                                                                String roleType,
+                                                                String depthScope) {
+        DistUser currentUser = distUserService.getById(distUserId);
+        DistUserRole currentRole = distUserRoleService.getById(distUserId);
+        if (!marketingManagerTeamRuleService.isEffectiveManager(currentUser, currentRole)) {
+            throw new ServiceException("仅已通过门店审核且任职有效的营销主管可查看团队成员");
+        }
+        String normalizedRole = roleType == null ? "" : roleType.trim().toLowerCase();
+        if (!normalizedRole.isEmpty() && !"owner".equals(normalizedRole) && !"salesman".equals(normalizedRole)) {
+            throw new ServiceException("角色筛选值不正确");
+        }
+        String normalizedDepth = depthScope == null ? "" : depthScope.trim().toLowerCase();
+        if (!normalizedDepth.isEmpty() && !List.of("all", "direct", "second", "deep").contains(normalizedDepth)) {
+            throw new ServiceException("层级筛选值不正确");
+        }
+
+        int current = PageUtils.normalizePageNum(pageNum);
+        int size = PageUtils.normalizePageSize(pageSize, DEFAULT_REFERRAL_PAGE_SIZE, MAX_REFERRAL_PAGE_SIZE);
+        TeamContext context = buildTeamContext(distUserId);
+        List<ManagedMemberNode> managedMembers = collectManagedMembers(distUserId, context);
+        String normalizedKeyword = keyword == null ? "" : keyword.trim().toLowerCase();
+        List<ManagedMemberNode> filtered = managedMembers.stream()
+            .filter(node -> normalizedRole.isEmpty()
+                || normalizedRole.equals(node.user.getRoleType().getCode()))
+            .filter(node -> matchesDepth(node.depth, normalizedDepth))
+            .filter(node -> normalizedKeyword.isEmpty()
+                || defaultDisplay(node.user.getUsername()).toLowerCase().contains(normalizedKeyword))
+            .sorted(Comparator.comparingInt((ManagedMemberNode node) -> node.depth)
+                .thenComparing(node -> node.directBranchUserId, Comparator.nullsLast(Long::compareTo))
+                .thenComparing(node -> node.user.getId(), Comparator.nullsLast(Long::compareTo)))
+            .toList();
+
+        long from = Math.min((long) (current - 1) * size, filtered.size());
+        long to = Math.min(from + size, filtered.size());
+        List<AppManagerTeamMemberVO> records = filtered.subList((int) from, (int) to).stream()
+            .map(node -> AppManagerTeamMemberVO.builder()
+                .userId(node.user.getId())
+                .username(defaultDisplay(node.user.getUsername()))
+                .avatar(node.user.getAvatar())
+                .roleType(node.user.getRoleType().getCode())
+                .depth(node.depth)
+                .directBranchUserId(node.directBranchUserId)
+                .directBranchName(defaultDisplay(context.userMap.get(node.directBranchUserId).getUsername()))
+                .qualifiedOrderCount(distReferralRecordService.countMarketingManagerQualifiedOrders(node.user.getId()))
+                .directChildCount((int) context.childrenMap.getOrDefault(node.user.getId(), List.of()).stream()
+                    .filter(this::isVisibleTeamRole).count())
+                .peerManagerStop(node.peerManagerStop)
+                .build())
+            .toList();
+        Page<AppManagerTeamMemberVO> result = new Page<>(current, size, filtered.size());
+        result.setRecords(records);
+        return result;
+    }
+
+    /**
+     * 从主管直属成员开始广度遍历。遇到另一名有效营销主管时保留该成员，但不再把其后代加入结果，
+     * 从数据源层落实“平级本人可见、下级截止”，避免前端筛选后意外越过截流点。
+     */
+    private List<ManagedMemberNode> collectManagedMembers(Long managerUserId, TeamContext context) {
+        ArrayDeque<ManagedMemberNode> queue = new ArrayDeque<>();
+        for (DistUser direct : context.childrenMap.getOrDefault(managerUserId, List.of())) {
+            queue.add(new ManagedMemberNode(direct, 1, direct.getId(), false));
+        }
+        Set<Long> visited = new HashSet<>();
+        List<ManagedMemberNode> result = new ArrayList<>();
+        while (!queue.isEmpty()) {
+            ManagedMemberNode node = queue.poll();
+            DistUser user = node.user;
+            if (user == null || user.getId() == null || node.depth > 256 || !visited.add(user.getId())) {
+                continue;
+            }
+            boolean peerStop = marketingManagerTeamRuleService.isEffectiveManager(
+                user, context.roleMap.get(user.getId()));
+            if (isVisibleTeamRole(user)) {
+                result.add(new ManagedMemberNode(user, node.depth, node.directBranchUserId, peerStop));
+            }
+            if (peerStop) {
+                continue;
+            }
+            for (DistUser child : context.childrenMap.getOrDefault(user.getId(), List.of())) {
+                queue.add(new ManagedMemberNode(child, node.depth + 1, node.directBranchUserId, false));
+            }
+        }
+        return result;
+    }
+
+    private boolean isVisibleTeamRole(DistUser user) {
+        return user != null && (user.getRoleType() == DistUserRoleType.OWNER
+            || user.getRoleType() == DistUserRoleType.SALESMAN);
+    }
+
+    private boolean matchesDepth(int depth, String scope) {
+        return scope == null || scope.isEmpty() || "all".equals(scope)
+            || ("direct".equals(scope) && depth == 1)
+            || ("second".equals(scope) && depth == 2)
+            || ("deep".equals(scope) && depth >= 3);
+    }
+
     private AppReferralManagerVO.PromotionProgressVO buildPromotionProgress(int orderCount,
                                                                              int targetCount,
-                                                                             boolean contractSigned,
+                                                                             boolean storeApproved,
                                                                              boolean effectiveEmployment) {
         return AppReferralManagerVO.PromotionProgressVO.builder()
             .step1Reached(orderCount >= targetCount)
-            .step2Signed(contractSigned)
+            // step2Signed 只为旧客户端兼容，值已改为“门店审核通过”，不再表示合同状态。
+            .step2Signed(storeApproved)
+            .step2StoreApproved(storeApproved)
             .step3Effective(effectiveEmployment)
             .build();
     }
@@ -262,7 +368,7 @@ public class DistReferralRewardServiceImpl extends ServiceImpl<DistReferralRewar
             role.setUserId(userId);
             role.setMgrOrderCount(orderCount);
             role.setMgrTargetCount(targetCount);
-            role.setMgrStatus(orderCount >= targetCount ? "qualified" : "not_started");
+            role.setMgrStatus(orderCount >= targetCount ? "qualified" : "not_qualified");
             distUserRoleService.save(role);
             return role;
         }
@@ -271,9 +377,9 @@ public class DistReferralRewardServiceImpl extends ServiceImpl<DistReferralRewar
         String currentStatus = role.getMgrStatus();
         String expectedStatus = currentStatus;
         if (orderCount < targetCount) {
-            expectedStatus = "not_started";
+            expectedStatus = "not_qualified";
         } else if (currentStatus == null || currentStatus.isBlank()
-                || "not_started".equals(currentStatus)) {
+                || "not_started".equals(currentStatus) || "not_qualified".equals(currentStatus)) {
             expectedStatus = "qualified";
         }
         boolean statusChanged = !effective && !expectedStatus.equals(role.getMgrStatus());
@@ -312,11 +418,6 @@ public class DistReferralRewardServiceImpl extends ServiceImpl<DistReferralRewar
         if (MarketingManagerOnboardingService.STATUS_PENDING_REVIEW.equals(status)) {
             return AppReferralManagerVO.PrimaryActionVO.builder()
                 .action("wait_store_review").text("查看门店审核进度").build();
-        }
-        if (MarketingManagerOnboardingService.STATUS_APPROVED_PENDING_CONTRACT.equals(status)
-            || MarketingManagerOnboardingService.STATUS_PENDING_CONTRACT.equals(status)) {
-            return AppReferralManagerVO.PrimaryActionVO.builder()
-                .action("sign_contract").text("签署门店合作协议").build();
         }
         if (!Boolean.TRUE.equals(progress.getStep3Effective())) {
             return AppReferralManagerVO.PrimaryActionVO.builder()
@@ -543,35 +644,35 @@ public class DistReferralRewardServiceImpl extends ServiceImpl<DistReferralRewar
             .build();
     }
 
-    private AppReferralManagerVO.TeamOverviewVO buildTeamOverview(DistReferralReward reward,
+    private AppReferralManagerVO.TeamOverviewVO buildTeamOverview(Long distUserId,
+                                                                  DistReferralReward reward,
                                                                   long monthlyManagerBonusCents,
                                                                   TeamContext teamContext) {
         return AppReferralManagerVO.TeamOverviewVO.builder()
             .monthlyManagerBonusCents(monthlyManagerBonusCents)
             .teamTotalCount(resolveTeamTotalCount(reward, teamContext))
             .directTeamCount(resolveDirectTeamCount(reward, teamContext.directMembers))
+            .rewardEligibleCount(marketingManagerTeamRuleService.countRewardEligibleMembers(
+                distUserId, teamContext.userMap, teamContext.childrenMap, teamContext.roleMap))
             .build();
     }
 
     /**
-     * 计算直属成员的分支奖励预估，同时遵守“平级经理截流”规则，遇到已生效经理分支就停止累计。
+     * 按直属分支返回本月真实管理奖，同时标记平级主管截流点。
      */
-    private List<AppReferralManagerVO.TeamMemberVO> buildTeamMemberList(TeamContext teamContext, long managerBonusCents) {
+    private List<AppReferralManagerVO.TeamMemberVO> buildTeamMemberList(TeamContext teamContext,
+                                                                        Map<Long, Long> monthlyBranchCents) {
         if (teamContext.directMembers.isEmpty()) {
             return Collections.emptyList();
         }
 
         Map<Long, Integer> descendantCountCache = new HashMap<>();
-        Map<Long, Integer> branchRewardCountCache = new HashMap<>();
         List<AppReferralManagerVO.TeamMemberVO> list = new ArrayList<>();
         for (DistUser member : teamContext.directMembers) {
             DistUserRole memberRole = teamContext.roleMap.get(member.getId());
-            boolean selfPeerManagerStop = isEffectiveManager(memberRole);
-            // 直属成员自己一旦已经是生效经理，这条分支就不能继续给上级累计团队奖励。
+            boolean selfPeerManagerStop = marketingManagerTeamRuleService.isEffectiveManager(member, memberRole);
             int subTeamCount = countDescendants(member.getId(), teamContext.childrenMap, descendantCountCache);
-            int branchRewardCount = selfPeerManagerStop ? 0
-                : countEligibleBranchMembers(member.getId(), teamContext.childrenMap, teamContext.roleMap, branchRewardCountCache);
-            long branchRewardCents = branchRewardCount * managerBonusCents;
+            long branchRewardCents = monthlyBranchCents.getOrDefault(member.getId(), 0L);
 
             list.add(AppReferralManagerVO.TeamMemberVO.builder()
                 .userId(member.getId())
@@ -581,6 +682,7 @@ public class DistReferralRewardServiceImpl extends ServiceImpl<DistReferralRewar
                 .mgrOrderCount(memberRole != null && memberRole.getMgrOrderCount() != null ? memberRole.getMgrOrderCount() : 0)
                 .subTeamCount(subTeamCount)
                 .branchRewardCents(branchRewardCents)
+                .branchMonthlyManagerBonusCents(branchRewardCents)
                 .peerManagerStop(selfPeerManagerStop)
                 .build());
         }
@@ -677,7 +779,7 @@ public class DistReferralRewardServiceImpl extends ServiceImpl<DistReferralRewar
     /**
      * 汇总本月经理奖励收入，并按“可用时间 / 结算时间 / 创建时间”的不同口径判断是否归属本月。
      */
-    private long calculateMonthlyManagerBonus(Long distUserId) {
+    private MonthlyManagerBonusContext buildMonthlyManagerBonusContext(Long distUserId, TeamContext teamContext) {
         List<DistReferralIncomeDetail> details = distReferralIncomeDetailService.list(
             new LambdaQueryWrapper<DistReferralIncomeDetail>()
                 .eq(DistReferralIncomeDetail::getUserId, distUserId)
@@ -685,19 +787,29 @@ public class DistReferralRewardServiceImpl extends ServiceImpl<DistReferralRewar
                 .in(DistReferralIncomeDetail::getIncomeStatus, INCOME_STATUS_AVAILABLE, INCOME_STATUS_SETTLED)
         );
         if (details == null || details.isEmpty()) {
-            return 0L;
+            return new MonthlyManagerBonusContext(0L, Collections.emptyMap());
         }
 
         LocalDateTime monthStart = LocalDate.now().withDayOfMonth(1).atStartOfDay();
         LocalDateTime nextMonthStart = monthStart.plusMonths(1);
         long total = 0L;
+        Map<Long, Long> branchCents = new HashMap<>();
         for (DistReferralIncomeDetail detail : details) {
             // 同一类奖励在不同状态下生效时间不同，所以要交给统一方法按状态挑时间字段。
             if (isInCurrentMonth(detail, monthStart, nextMonthStart)) {
-                total += valueOrDefault(detail.getAmountCents(), 0L);
+                long amountCents = valueOrDefault(detail.getAmountCents(), 0L);
+                Long directBranchUserId = marketingManagerTeamRuleService.resolveDirectBranchUserId(
+                    detail.getSourceUserId(), distUserId, teamContext.userMap);
+                if (directBranchUserId != null) {
+                    // 旧门店主主管机制可能留下无法归入当前推广团队的历史流水。
+                    // 流水本身继续保留在收益账本，但主管团队页只统计能够归属直属分支的金额，
+                    // 从而保证页面总额与各分支合计严格一致，也不把旧收益错误摊给现有成员。
+                    total += amountCents;
+                    branchCents.merge(directBranchUserId, amountCents, Long::sum);
+                }
             }
         }
-        return total;
+        return new MonthlyManagerBonusContext(total, branchCents);
     }
 
     private boolean isInCurrentMonth(DistReferralIncomeDetail detail, LocalDateTime monthStart, LocalDateTime nextMonthStart) {
@@ -730,38 +842,12 @@ public class DistReferralRewardServiceImpl extends ServiceImpl<DistReferralRewar
     }
 
     /**
-     * 递归统计某条分支内还能贡献团队奖励的人数，一旦遇到生效经理就立即截断该分支。
-     */
-    private int countEligibleBranchMembers(Long userId,
-                                           Map<Long, List<DistUser>> childrenMap,
-                                           Map<Long, DistUserRole> roleMap,
-                                           Map<Long, Integer> cache) {
-        Integer cached = cache.get(userId);
-        if (cached != null) {
-            return cached;
-        }
-        // 命中平级经理截流点后，这个节点及其后代都不再归当前上级计奖。
-        if (isEffectiveManager(roleMap.get(userId))) {
-            cache.put(userId, 0);
-            return 0;
-        }
-
-        int count = 1;
-        for (DistUser child : childrenMap.getOrDefault(userId, Collections.emptyList())) {
-            count += countEligibleBranchMembers(child.getId(), childrenMap, roleMap, cache);
-        }
-        cache.put(userId, count);
-        return count;
-    }
-
-    /**
-     * 兼容多种历史字段，只要任一标记表明经理已生效，就视为当前成员已经完成经理生效。
+     * 资格缓存只认主管标记和 effective 状态，合同字段不再代表营销主管已生效。
      */
     private boolean isEffectiveManager(DistUserRole role) {
         return role != null
-            && ((Boolean.TRUE.equals(role.getIsMarketingMgr()) && MANAGER_STATUS_EFFECTIVE.equals(role.getMgrStatus()))
-            || Boolean.TRUE.equals(role.getContractSigned())
-            || role.getMgrEffectiveAt() != null);
+            && Boolean.TRUE.equals(role.getIsMarketingMgr())
+            && MANAGER_STATUS_EFFECTIVE.equals(role.getMgrStatus());
     }
 
     private long valueOrDefault(Long value, long defaultValue) {
@@ -857,6 +943,30 @@ public class DistReferralRewardServiceImpl extends ServiceImpl<DistReferralRewar
             this.directMembers = directMembers;
             this.roleMap = roleMap;
             this.teamTreeList = teamTreeList;
+        }
+    }
+
+    private static class ManagedMemberNode {
+        private final DistUser user;
+        private final int depth;
+        private final Long directBranchUserId;
+        private final boolean peerManagerStop;
+
+        private ManagedMemberNode(DistUser user, int depth, Long directBranchUserId, boolean peerManagerStop) {
+            this.user = user;
+            this.depth = depth;
+            this.directBranchUserId = directBranchUserId;
+            this.peerManagerStop = peerManagerStop;
+        }
+    }
+
+    private static class MonthlyManagerBonusContext {
+        private final long totalCents;
+        private final Map<Long, Long> branchCents;
+
+        private MonthlyManagerBonusContext(long totalCents, Map<Long, Long> branchCents) {
+            this.totalCents = totalCents;
+            this.branchCents = branchCents;
         }
     }
 }

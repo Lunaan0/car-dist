@@ -91,8 +91,8 @@ public class DistUserRole extends BaseEntity {
     private Boolean isMarketingMgr;
 
     /**
-     * 主管状态(not_started/qualified/pending_store_review/rejected/
-     * approved_pending_contract/pending_contract/effective)
+     * 主管状态(not_qualified/qualified/pending_store_review/rejected/effective)。
+     * approved_pending_contract/pending_contract 仅可能存在于迁移前的历史数据。
      */
     private String mgrStatus;
 

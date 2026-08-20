@@ -12,6 +12,7 @@ import com.ruoyi.backend.entity.domain.DistReferralRecord;
 import com.ruoyi.backend.entity.domain.DistReferralReward;
 import com.ruoyi.backend.entity.domain.DistUser;
 import com.ruoyi.backend.entity.domain.DistUserRole;
+import com.ruoyi.backend.entity.dto.DeliveryRuleConfigDTO;
 import com.ruoyi.backend.entity.vo.AppMineVO;
 import com.ruoyi.backend.entity.vo.AppVehicleReminderVO;
 import com.ruoyi.backend.entity.vo.AppVehicleMaintenancePlanVO;
@@ -70,6 +71,7 @@ public class AppMineService {
     private final CarMaintenancePlanMapper maintenancePlanMapper;
     private final DistributorEligibilityService distributorEligibilityService;
     private final ReferralIncomeProjectionService referralIncomeProjectionService;
+    private final MarketingManagerTeamRuleService marketingManagerTeamRuleService;
 
     /**
      * “我的”页面聚合入口：把用户信息、车辆跟踪、提醒、推荐进度和经理/合同卡片一次性组装给前端。
@@ -88,7 +90,12 @@ public class AppMineService {
         // 订单追踪保留进行中订单；车辆提醒只使用已完成交车订单，两个业务口径不能混用。
         VehicleContext trackingContext = buildVehicleContext(distUserId, false);
         VehicleContext reminderContext = buildReminderVehicleContext(distUserId);
+        DeliveryRuleConfigDTO deliveryRuleConfig = deliveryRuleConfigService.getConfig();
         OwnerReferralRewardRuleVO ownerReferralRewardRule = deliveryRuleConfigService.getEffectiveOwnerReferralRewardRule();
+        long managerRewardCents = effectiveCents(
+            deliveryRuleConfig != null ? deliveryRuleConfig.getManagerRewardCents() : null,
+            DEFAULT_MANAGER_BONUS_CENTS
+        );
         ReferralIncomeProjectionService.Projection incomeProjection =
             referralIncomeProjectionService.calculate(distUserId);
 
@@ -97,8 +104,8 @@ public class AppMineService {
             .orderTracking(buildOrderTracking(trackingContext))
             .alerts(buildAlerts(reminderContext))
             .referralProgress(buildReferralProgress(referralReward, referralRecords,
-                ownerReferralRewardRule, incomeProjection))
-            .marketingManagerCard(buildMarketingManagerCard(distUserId, userRole, referralReward))
+                ownerReferralRewardRule, incomeProjection, managerRewardCents))
+            .marketingManagerCard(buildMarketingManagerCard(user, userRole, managerRewardCents))
             .storeContractCard(buildStoreContractCard(userRole))
             .build();
     }
@@ -419,7 +426,8 @@ public class AppMineService {
     private AppMineVO.ReferralProgressVO buildReferralProgress(DistReferralReward reward,
                                                                List<DistReferralRecord> referralRecords,
                                                                OwnerReferralRewardRuleVO ownerReferralRewardRule,
-                                                               ReferralIncomeProjectionService.Projection incomeProjection) {
+                                                               ReferralIncomeProjectionService.Projection incomeProjection,
+                                                               long managerRewardCents) {
         long orderPayCents = effectiveCents(
             ownerReferralRewardRule != null ? ownerReferralRewardRule.getReferralOrderRewardCents() : null,
             DEFAULT_ORDER_PAY_CENTS
@@ -436,8 +444,6 @@ public class AppMineService {
             ownerReferralRewardRule != null ? ownerReferralRewardRule.getReferralStoreRewardCents() : null,
             DEFAULT_STORE_REFERRAL_BONUS_CENTS
         );
-        long managerBonusCents = valueOrDefault(reward != null ? reward.getManagerBonusCents() : null, DEFAULT_MANAGER_BONUS_CENTS);
-
         int carReferralCnt = firstNonNull(
             reward != null ? reward.getCarReferralCnt() : null,
             countCarReferrals(referralRecords),
@@ -472,35 +478,35 @@ public class AppMineService {
             .orderPayCents(orderPayCents)
             .deliverySupplement(deliverySupplement)
             .storeReferralBonus(storeReferralBonus)
-            .managerBonusCents(managerBonusCents)
+            .managerBonusCents(managerRewardCents)
             .build();
     }
 
     /**
      * 经理卡片只返回资格、进度、合同和奖励事实，展示文案由 App 统一生成。
      */
-    private AppMineVO.MarketingManagerCardVO buildMarketingManagerCard(Long distUserId,
+    private AppMineVO.MarketingManagerCardVO buildMarketingManagerCard(DistUser user,
                                                                        DistUserRole userRole,
-                                                                       DistReferralReward reward) {
+                                                                       long managerRewardCents) {
+        Long distUserId = user.getId();
         boolean isMarketingMgr = userRole != null && Boolean.TRUE.equals(userRole.getIsMarketingMgr());
         // 卡片展示实时资格数，不能因为角色缓存尚未被异步事件刷新而错误显示 0 单。
         int mgrOrderCount = distReferralRecordService.countMarketingManagerQualifiedOrders(distUserId);
         int mgrTargetCount = userRole != null && userRole.getMgrTargetCount() != null ? userRole.getMgrTargetCount() : 3;
         boolean contractSigned = userRole != null && Boolean.TRUE.equals(userRole.getContractSigned());
-        boolean effective = isMarketingMgr && contractSigned && "effective".equals(userRole.getMgrStatus());
+        boolean effective = marketingManagerTeamRuleService.isEffectiveManager(user, userRole);
         String mgrStatus = effective ? "effective"
             : (userRole != null && StringUtils.isNotEmpty(userRole.getMgrStatus())
                 ? userRole.getMgrStatus()
-                : (mgrOrderCount >= mgrTargetCount ? "qualified" : "not_started"));
-        long managerBonusCents = valueOrDefault(reward != null ? reward.getManagerBonusCents() : null, DEFAULT_MANAGER_BONUS_CENTS);
-
+                : (mgrOrderCount >= mgrTargetCount ? "qualified" : "not_qualified"));
         return AppMineVO.MarketingManagerCardVO.builder()
             .isMarketingMgr(isMarketingMgr)
             .mgrStatus(mgrStatus)
             .mgrOrderCount(mgrOrderCount)
             .mgrTargetCount(mgrTargetCount)
             .contractSigned(contractSigned)
-            .managerBonusCents(managerBonusCents)
+            // 卡片展示当前后台规则；历史已结算金额仍以奖励台账快照为准。
+            .managerBonusCents(managerRewardCents)
             .build();
     }
 

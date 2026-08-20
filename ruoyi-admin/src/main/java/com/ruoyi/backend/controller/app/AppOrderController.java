@@ -3,12 +3,16 @@ package com.ruoyi.backend.controller.app;
 import com.ruoyi.backend.entity.dto.CreateOrderDTO;
 import com.ruoyi.backend.entity.dto.CarOrderCancelDTO;
 import com.ruoyi.backend.entity.dto.OrderFeeConfirmDTO;
+import com.ruoyi.backend.entity.dto.OrderDeliveryRejectDTO;
+import com.ruoyi.backend.entity.vo.OrderDeliveryVO;
 import com.ruoyi.backend.entity.vo.AppOrderRepaymentDetailVO;
 import com.ruoyi.backend.entity.vo.AppRepaymentOverviewVO;
 import com.ruoyi.backend.entity.vo.OrderDetailVo;
 import com.ruoyi.backend.service.ICarOrderService;
 import com.ruoyi.backend.service.IOrderService;
 import com.ruoyi.backend.service.OrderDepartmentTaskService;
+import com.ruoyi.backend.service.PurchaseFeeFinalizationService;
+import com.ruoyi.backend.service.OrderDeliveryService;
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import static com.ruoyi.backend.utils.AppSecurityUtils.getRequiredDistUserId;
 import com.ruoyi.common.core.domain.AjaxResult;
@@ -34,6 +38,8 @@ public class AppOrderController {
     private final ICarOrderService carOrderService;
     private final IOrderService orderService;
     private final OrderDepartmentTaskService orderDepartmentTaskService;
+    private final PurchaseFeeFinalizationService purchaseFeeFinalizationService;
+    private final OrderDeliveryService orderDeliveryService;
 
     @Operation(summary = "车主本人创建购车订单", description = "买方固定为当前登录车主；保存车型、颜色、门店、全款/按揭和收益归属快照，暂不锁定具体实车。")
     @PostMapping("/create")
@@ -87,8 +93,34 @@ public class AppOrderController {
     @PostMapping("/{orderId}/actual-fees/confirm")
     public AjaxResult confirmActualFees(@PathVariable Long orderId,
                                         @Valid @RequestBody OrderFeeConfirmDTO dto) {
-        orderService.confirmActualFees(getRequiredDistUserId(), orderId, dto.getFeeRevision());
+        purchaseFeeFinalizationService.confirmByOwner(getRequiredDistUserId(), orderId, dto.getFeeRevision());
         return AjaxResult.success();
+    }
+
+    @Operation(summary = "查询交车确认资料", description = "车主仅能查看本人订单的当前交车资料和客户确认状态。")
+    @GetMapping("/{orderId}/delivery")
+    public AjaxResult delivery(@PathVariable Long orderId) {
+        return AjaxResult.success(orderDeliveryService.getForOwner(getRequiredDistUserId(), orderId));
+    }
+
+    @Operation(summary = "确认已顺利提车", description = "客户确认后才正式完成订单交付并开放正式上牌办理。")
+    @PostMapping("/{orderId}/delivery/confirm")
+    public AjaxResult confirmDelivery(@PathVariable Long orderId) {
+        orderDeliveryService.confirmByOwner(getRequiredDistUserId(), orderId);
+        return AjaxResult.success();
+    }
+
+    @Operation(summary = "退回交车资料整改", description = "客户填写交车问题后退回门店整改，不会完成订单交付。")
+    @PostMapping("/{orderId}/delivery/reject")
+    public AjaxResult rejectDelivery(@PathVariable Long orderId, @Valid @RequestBody OrderDeliveryRejectDTO dto) {
+        orderDeliveryService.rejectByOwner(getRequiredDistUserId(), orderId, dto.getReason());
+        return AjaxResult.success();
+    }
+
+    @Operation(summary = "预览交车资料", description = "仅订单客户可获取交车资料的短时预览地址。")
+    @GetMapping("/{orderId}/delivery/materials/{materialId}/preview")
+    public AjaxResult previewDeliveryMaterial(@PathVariable Long orderId, @PathVariable Long materialId) {
+        return AjaxResult.success(orderDeliveryService.previewForOwner(getRequiredDistUserId(), orderId, materialId));
     }
 
     @Operation(summary = "查询当前月供抵扣明细", description = "兼容入口：返回当前 App 用户还款日最近的一笔有效贷款及其还款汇总、进度和最近记录。")

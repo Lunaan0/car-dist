@@ -7,6 +7,24 @@ export function canRegisterAcceptance(detail = {}) {
     && Boolean(detail.deliveredTime)
 }
 
+function pendingDeliveryGuidance(detail = {}) {
+  const status = detail.deliveryStatus
+  if (status === 'PENDING_OWNER_CONFIRMATION') {
+    return { type: 'info', message: `第 ${detail.deliveryRevisionNo || 1} 轮交车资料已提交，等待车主确认提车。确认后将开放正式上牌受理登记。` }
+  }
+  if (status === 'OWNER_REJECTED') {
+    return { type: 'warning', message: `用户已退回第 ${detail.deliveryRevisionNo || 1} 轮交车资料，请门店整改后重新提交。`, targetRoute: 'order', actionText: '去整改交车资料' }
+  }
+  if (status === 'DRAFT') {
+    return { type: 'warning', message: `第 ${detail.deliveryRevisionNo || 1} 轮交车资料尚未提交用户确认。`, targetRoute: 'order', actionText: '继续登记交车资料' }
+  }
+  if (status === 'OWNER_CONFIRMED') {
+    // OWNER_CONFIRMED 与订单正式交付在同一事务内完成；若短暂读到该组合，仅提示刷新，不能重新开放登记入口。
+    return { type: 'info', message: '用户已确认提车，系统正在完成正式交付，请刷新查看最新状态。' }
+  }
+  return { type: 'warning', message: '临牌已放行，门店尚未登记交车资料。', targetRoute: 'order', actionText: '去登记交车资料' }
+}
+
 export function acceptanceGuidance(detail = {}) {
   if (ACCEPTANCE_COMPLETED_STATUSES.includes(detail.licenseStatus)) {
     return { type: 'success', message: `车管所受理已登记${detail.acceptanceNo ? `：${detail.acceptanceNo}` : ''}` }
@@ -18,7 +36,7 @@ export function acceptanceGuidance(detail = {}) {
     return { type: 'warning', message: '临牌尚未审核放行，不能登记正式上牌受理。', targetTab: 'tempPlate', actionText: '去办理临牌' }
   }
   if (!detail.deliveredTime) {
-    return { type: 'warning', message: '临牌已放行，但车辆尚未正式交付。', targetRoute: 'order', actionText: '去确认交付' }
+    return pendingDeliveryGuidance(detail)
   }
   return { type: 'success', message: '资料、临牌和正式交付均已完成，可以登记车管所受理。' }
 }
@@ -30,12 +48,12 @@ export function tempPlateGuidance(detail = {}) {
   if (detail.tempPlateReviewStatus === 'APPROVED') {
     return detail.deliveredTime
       ? { type: 'success', message: '临牌已审核放行，车辆已正式交付。', targetTab: 'progress', actionText: '去登记受理' }
-      : { type: 'success', message: '临牌已审核放行，下一步需要在购车订单中确认正式交付。', targetRoute: 'order', actionText: '去确认交付' }
+      : pendingDeliveryGuidance(detail)
   }
   if (detail.forcedDeliveryReason) {
     return detail.deliveredTime
       ? { type: 'warning', message: '该订单已记录临牌强制放行，车辆已正式交付。', targetTab: 'progress', actionText: '去登记受理' }
-      : { type: 'warning', message: '该订单已记录临牌强制放行，等待确认正式交付。', targetRoute: 'order', actionText: '去确认交付' }
+      : pendingDeliveryGuidance(detail)
   }
   if (detail.tempPlateReviewStatus === 'PENDING') {
     return { type: 'warning', message: '临牌凭证已登记，等待牌证人员审核。' }

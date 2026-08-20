@@ -32,7 +32,6 @@ import com.ruoyi.backend.service.DistAccessScopeService;
 import com.ruoyi.backend.service.DistOrganizationTreeService;
 import com.ruoyi.backend.service.DistributorEligibilityService;
 import com.ruoyi.backend.service.IDistUserService;
-import com.ruoyi.backend.service.PromotionCodeService;
 import com.ruoyi.backend.service.StoreReferralService;
 import com.ruoyi.backend.utils.EnumUtils;
 import com.ruoyi.backend.utils.DistUserDisplayUtils;
@@ -73,7 +72,6 @@ public class DistUserServiceImpl extends ServiceImpl<DistUserMapper, DistUser> i
     private final DistUserChangeLogMapper distUserChangeLogMapper;
     private final DistUserChangeLogService distUserChangeLogService;
     private final DistAccessScopeService distAccessScopeService;
-    private final PromotionCodeService promotionCodeService;
     private final StoreReferralService storeReferralService;
 
     @Autowired
@@ -477,12 +475,6 @@ public class DistUserServiceImpl extends ServiceImpl<DistUserMapper, DistUser> i
     @Override
     public boolean countByPromotionCode(String code) {
         return count(new LambdaQueryWrapper<DistUser>().eq(DistUser::getPromotionCode, code)) > 0;
-    }
-
-    @Override
-    public String generatePromotionCode() {
-        // 推广码生成规则由独立服务统一维护，并由数据库唯一约束兜底并发冲突。
-        return promotionCodeService.generateAvailableCode();
     }
 
     @Override

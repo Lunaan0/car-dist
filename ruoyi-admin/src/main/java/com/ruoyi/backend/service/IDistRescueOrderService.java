@@ -91,12 +91,6 @@ public interface IDistRescueOrderService extends IService<DistRescueOrder> {
 
     boolean isCompletedStatus(String status);
 
-    /** @param userId 用户主键 @return 当前未完成救援订单数量 */
-    long countPendingByUserId(Long userId);
-
     /** @param status 订单状态编码 @return 是否属于已取消的终态 */
     boolean isCancelledStatus(String status);
-
-    /** @param status 原始订单状态编码 @return 对应状态文本；仅供历史调用方兼容 */
-    String resolveStatusText(String status);
 }

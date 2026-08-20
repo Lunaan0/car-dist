@@ -88,7 +88,7 @@ public class ReferralRewardOrchestrationService {
 
     /**
      * 定金事件是购车/分销 Saga 的入口：激活车主推广资格、生成综合合同；
-     * 推荐奖励仅在统一有效订单门禁通过后创建，全款订单仅支付定金不会提前产生奖励。
+     * 推荐订单在全款或贷款订金到账后通过统一门禁，主管资格和管理奖均立即生效。
      * 三个动作都使用订单号或唯一业务号做幂等，安全支持 outbox 重放。
      */
     private void handleDepositPaid(Long orderId) {
@@ -102,10 +102,11 @@ public class ReferralRewardOrchestrationService {
         accrueOrderRewardWhenEligible(order);
         DistReferralRecord record = findCarReferral(orderId);
         if (record != null && isEffectiveReferralOrder(order)) {
-            // 达标口径是三位不同车主形成有效订单：全款完成，或贷款定金支付成功。
+            // 达标和管理奖使用同一门禁：新车订单支付订金后即生效，不等待尾款或交付。
             // 门店合作协议签署前仅获得申请资格，
             // 不会提前成为正式门店营销主管或取得团队管理奖。
             refreshManagerQualification(record.getReferrerId());
+            createManagerBonusOnDeposit(order, record);
         }
     }
 
@@ -168,7 +169,6 @@ public class ReferralRewardOrchestrationService {
             && MODE_CASH.equals(record.getRewardMode());
         record.setSettleStatus(v2LoanOffset ? "benefit_pending" : (v2Cash ? "partial" : "pending"));
         referralRecordService.updateById(record);
-        createOrReleaseManagerBonus(order, record, false);
     }
 
     private void accrueDeliveryReward(CarOrder order, DistReferralRecord record) {
@@ -234,7 +234,6 @@ public class ReferralRewardOrchestrationService {
         if (!v2) {
             loanReferralBenefitService.onSuccessfulReferral(record.getReferrerId(), orderId);
         }
-        createOrReleaseManagerBonus(order, record, true);
     }
 
     private void reverseRefundedRewards(BusinessOutbox event) {
@@ -297,18 +296,15 @@ public class ReferralRewardOrchestrationService {
     }
 
     /**
-     * 推荐订单的统一生效门禁。全款订单只有业务完成后才能计数和产生奖励；
-     * 贷款订单在定金支付成功后生效。未知付款方式不猜测，按未生效处理。
+     * 推荐订单的统一生效门禁。全款和贷款订单均在订金支付成功后计入主管资格并产生管理奖，
+     * 不再把合同、尾款或交付作为管理奖的前置条件。
      */
     private boolean isEffectiveReferralOrder(CarOrder order) {
         if (order == null || CarOrderStatus.CANCELED.equals(order.getOrderStatus())
             || CarOrderStatus.SKIPPED.equals(order.getOrderStatus())) {
             return false;
         }
-        if (PaymentType.FULL.equals(order.getPaymentType())) {
-            return CarOrderStatus.COMPLETED.equals(order.getOrderStatus());
-        }
-        return PaymentType.LOAN.equals(order.getPaymentType()) && order.getDepositPaidTime() != null;
+        return order.getDepositPaidTime() != null;
     }
 
     private void resetReferralAfterFinalPaymentRefund(DistReferralRecord record) {
@@ -719,8 +715,8 @@ public class ReferralRewardOrchestrationService {
         incomeDetailService.updateById(income);
     }
 
-    private void createOrReleaseManagerBonus(CarOrder order, DistReferralRecord record,
-                                             boolean release) {
+    /** 订金到账后按订单创建一笔可结算管理奖，后续尾款和交付事件不得重复释放。 */
+    private void createManagerBonusOnDeposit(CarOrder order, DistReferralRecord record) {
         DistBusinessAttributionSnapshot snapshot =
             attributionSnapshotService.find("car_order_commission", order.getId());
         DistBusinessAttributionSnapshotService.AttributionNode manager =
@@ -740,10 +736,8 @@ public class ReferralRewardOrchestrationService {
         String businessNo = record.getBusinessNo() + ":manager:1000";
         createIncome(managerUserId, record, "manager_bonus", "manager", businessNo,
             configured(ruleConfigService.getConfig().getManagerRewardCents(), MANAGER_BONUS_CENTS),
-            "pending", null, record.getReferrerId(), "subordinate_promoter");
-        if (release && order.getDeliveredTime() != null) {
-            makeAvailable(businessNo, order.getDeliveredTime());
-        }
+            "available", order.getDepositPaidTime(), record.getReferrerId(), "subordinate_promoter",
+            "{\"version\":\"marketing_manager_team_v1\",\"trigger\":\"deposit_paid\"}");
     }
 
     /**
@@ -781,9 +775,6 @@ public class ReferralRewardOrchestrationService {
             // 达标后可能已经进入待签约或审核流程，新增第 4 单不能把流程状态退回“已达标”。
             // 资格跌破门槛时仍统一回到未达标，退款分支随后会撤销尚未生效的合同。
             String currentStatus = role.getMgrStatus();
-            boolean onboardingInProgress = java.util.Set.of(
-                "pending_store_review", "approved_pending_contract", "pending_contract", "rejected")
-                .contains(currentStatus);
             if (!qualified) {
                 role.setMgrStatus("not_started");
             } else if (currentStatus == null || currentStatus.isBlank()

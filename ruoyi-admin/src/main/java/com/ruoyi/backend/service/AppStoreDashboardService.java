@@ -13,6 +13,7 @@ import com.ruoyi.backend.entity.domain.DistRescueOrder;
 import com.ruoyi.backend.entity.domain.DistServiceTechnician;
 import com.ruoyi.backend.entity.domain.DistStore;
 import com.ruoyi.backend.entity.domain.DistUser;
+import com.ruoyi.backend.entity.domain.DistUserRole;
 import com.ruoyi.backend.entity.domain.DistSalesLeadPlan;
 import com.ruoyi.backend.entity.dto.AppStoreDetailUpdateDTO;
 import com.ruoyi.backend.entity.vo.AppStoreDashboardVO;
@@ -87,6 +88,9 @@ public class AppStoreDashboardService {
     private final DistServiceTechnicianMapper serviceTechnicianMapper;
     private final StoreNotificationMapper storeNotificationMapper;
     private final MarketingManagerOnboardingService marketingManagerOnboardingService;
+    private final DistMessageNotifyService messageNotifyService;
+    private final DistUserRoleService distUserRoleService;
+    private final StoreEmploymentService storeEmploymentService;
 
     /**
      * 门店工作台首页数据，支持按周期（今日/昨日/本周/上月）查询。
@@ -242,7 +246,7 @@ public class AppStoreDashboardService {
         int size = PageUtils.normalizePageSize(pageSize, 20, 100);
         String normalizedStatus = normalizeNotificationReadStatus(readStatus);
         String normalizedCategory = normalizeNotificationCategory(category);
-        String normalizedSceneCode = normalizeNotificationSceneCode(sceneCode);
+        String normalizedSceneCode = messageNotifyService.normalizeSceneCode(sceneCode);
         long total = storeNotificationMapper.countNotifications(managerUserId, normalizedCategory, normalizedStatus, normalizedSceneCode);
         Map<String, Long> categoryTotals = new HashMap<>();
         Map<String, Long> categoryUnreadCounts = new HashMap<>();
@@ -321,6 +325,14 @@ public class AppStoreDashboardService {
     public void markAllNotificationsRead(Long managerUserId) {
         resolveStoreContext(managerUserId);
         storeNotificationMapper.markAllRead(managerUserId);
+    }
+
+    /** 人员页成功打开后仅清除新人申请消息，绝不影响订单、财务和公告等其它提醒。 */
+    @Transactional(rollbackFor = Exception.class)
+    public void markPersonnelApplicationNotificationsRead(Long managerUserId) {
+        resolveStoreContext(managerUserId);
+        storeNotificationMapper.markCategoryRead(managerUserId, null,
+            StorePersonnelApplicationNotificationService.SCENE_CODE);
     }
 
     /**
@@ -540,7 +552,9 @@ public class AppStoreDashboardService {
         StoreContext context = resolveStoreContext(managerUserId);
         List<DistUser> employees = listEmployeesInStore(context.storeId, managerUserId, keyword);
         EmployeeStatistics statistics = loadEmployeeStatistics(context.storeId, employees);
-        return employees.stream().map(employee -> buildEmployee(employee, statistics)).collect(Collectors.toList());
+        EmployeeRoles roles = loadEmployeeRoles(context.storeId, employees);
+        return employees.stream().map(employee -> buildEmployee(employee, statistics, roles))
+            .collect(Collectors.toList());
     }
 
     /** 保留无关键词重载，供不需要人员搜索的内部调用继续使用完整门店人员范围。 */
@@ -555,8 +569,10 @@ public class AppStoreDashboardService {
      */
     public List<AppStoreEmployeeVO> listStoreMembers(Long managerUserId) {
         StoreContext context = resolveStoreContext(managerUserId);
-        return listEmployeesInStore(context.storeId, managerUserId).stream()
-            .map(this::toMemberVo)
+        List<DistUser> employees = listEmployeesInStore(context.storeId, managerUserId);
+        EmployeeRoles roles = loadEmployeeRoles(context.storeId, employees);
+        return employees.stream()
+            .map(member -> toMemberVo(member, roles))
             .collect(Collectors.toList());
     }
 
@@ -626,10 +642,12 @@ public class AppStoreDashboardService {
         StoreContext context = resolveStoreContext(managerUserId);
         DistUser employee = distUserService.getById(employeeUserId);
         if (employee == null || !Objects.equals(context.storeId, employee.getStoreId())
-            || employee.getRoleType() != DistUserRoleType.SALESMAN) {
+            || (employee.getRoleType() != DistUserRoleType.SALESMAN
+                && employee.getRoleType() != DistUserRoleType.OWNER)) {
             throw new ServiceException("人员不存在或不属于当前门店");
         }
-        return buildEmployee(employee, loadEmployeeStatistics(context.storeId, Collections.singletonList(employee)));
+        EmployeeRoles roles = loadEmployeeRoles(context.storeId, Collections.singletonList(employee));
+        return buildEmployee(employee, loadEmployeeStatistics(context.storeId, Collections.singletonList(employee)), roles);
     }
 
     /**
@@ -642,24 +660,31 @@ public class AppStoreDashboardService {
         StoreContext context = resolveStoreContext(managerUserId);
         DistUser member = distUserService.getById(memberUserId);
         if (member == null || !Objects.equals(context.storeId, member.getStoreId())
-            || member.getRoleType() != DistUserRoleType.SALESMAN) {
+            || (member.getRoleType() != DistUserRoleType.SALESMAN
+                && member.getRoleType() != DistUserRoleType.OWNER)) {
             throw new ServiceException("人员不存在或不属于当前门店");
         }
-        return toMemberVo(member);
+        return toMemberVo(member, loadEmployeeRoles(context.storeId, Collections.singletonList(member)));
     }
 
     /**
      * 成员管理只需要基础身份资料，不应向 App 下发用户实体中的组织链、账号和敏感字段。
      */
-    private AppStoreEmployeeVO toMemberVo(DistUser member) {
+    private AppStoreEmployeeVO toMemberVo(DistUser member, EmployeeRoles roles) {
+        boolean managerApplication = isManagerPromotionApplicant(member, roles.roleMap());
+        boolean supervisor = isEffectiveMarketingManager(member, roles);
         return AppStoreEmployeeVO.builder()
             .userId(member.getId())
             .name(resolveName(member))
             .phone(maskPhone(member.getPhone()))
             .avatar(member.getAvatar())
-            .jobTitle(resolveJobTitle(member))
+            .jobTitle(resolveJobTitle(member, supervisor, managerApplication))
             .jobStatus(resolveJobStatus(member))
             .pendingApproval("pending".equals(member.getJobStatus()))
+            .marketingManagerApplication(managerApplication)
+            .staffRole(supervisor ? "sales_supervisor" : "salesman")
+            .applicationType("pending".equals(member.getJobStatus())
+                ? (managerApplication ? "sales_supervisor" : "salesman") : null)
             .build();
     }
 
@@ -746,7 +771,7 @@ public class AppStoreDashboardService {
             accessoryCountByUser, afterSaleCountByUser, maintenanceCountByUser, rescueCountByUser);
     }
 
-    private AppStoreEmployeeVO buildEmployee(DistUser employee, EmployeeStatistics statistics) {
+    private AppStoreEmployeeVO buildEmployee(DistUser employee, EmployeeStatistics statistics, EmployeeRoles roles) {
         List<CarOrder> orders = statistics.ordersByUser.getOrDefault(employee.getId(), Collections.emptyList());
         int dealCount = (int) orders.stream().filter(order -> order.getOrderStatus() == CarOrderStatus.COMPLETED).count();
         long salesAmountCents = orders.stream().filter(order -> order.getOrderStatus() != CarOrderStatus.CANCELED)
@@ -757,9 +782,15 @@ public class AppStoreDashboardService {
         int afterSaleCount = statistics.afterSaleCountByUser.getOrDefault(employee.getId(), 0);
         int maintenanceCount = statistics.maintenanceCountByUser.getOrDefault(employee.getId(), 0);
         int rescueCount = statistics.rescueCountByUser.getOrDefault(employee.getId(), 0);
+        boolean managerApplication = isManagerPromotionApplicant(employee, roles.roleMap());
+        boolean supervisor = isEffectiveMarketingManager(employee, roles);
         return AppStoreEmployeeVO.builder().userId(employee.getId()).name(resolveName(employee))
-            .phone(maskPhone(employee.getPhone())).avatar(employee.getAvatar()).jobTitle(resolveJobTitle(employee))
+            .phone(maskPhone(employee.getPhone())).avatar(employee.getAvatar()).jobTitle(resolveJobTitle(employee, supervisor, managerApplication))
             .jobStatus(resolveJobStatus(employee)).pendingApproval("pending".equals(employee.getJobStatus()))
+            .marketingManagerApplication(managerApplication)
+            .staffRole(supervisor ? "sales_supervisor" : "salesman")
+            .applicationType("pending".equals(employee.getJobStatus())
+                ? (managerApplication ? "sales_supervisor" : "salesman") : null)
             .orderCount(orders.size()).dealCount(dealCount)
             .salesAmountCents(salesAmountCents).commissionCents(commissionCents)
             .accessoryOrderCount(accessoryCount).afterSaleOrderCount(afterSaleCount)
@@ -804,17 +835,6 @@ public class AppStoreDashboardService {
         throw new ServiceException("通知状态只支持 all、unread 或 read");
     }
 
-    private String normalizeNotificationSceneCode(String sceneCode) {
-        if (sceneCode == null || sceneCode.isBlank()) {
-            return null;
-        }
-        String normalized = sceneCode.trim();
-        if (normalized.length() > 32) {
-            throw new ServiceException("通知场景编码长度不能超过32个字符");
-        }
-        return normalized;
-    }
-
     private List<DistUser> listEmployeesInStore(Long storeId, Long managerUserId) {
         return listEmployeesInStore(storeId, managerUserId, null);
     }
@@ -825,9 +845,8 @@ public class AppStoreDashboardService {
      */
     private List<DistUser> listEmployeesInStore(Long storeId, Long managerUserId, String keyword) {
         LambdaQueryWrapper<DistUser> wrapper = new LambdaQueryWrapper<DistUser>().eq(DistUser::getStoreId, storeId)
-            .and(role -> role.eq(DistUser::getRoleType, DistUserRoleType.SALESMAN)
-                .or(ownerApplication -> ownerApplication.eq(DistUser::getRoleType, DistUserRoleType.OWNER)
-                    .eq(DistUser::getJobStatus, MarketingManagerOnboardingService.JOB_PENDING_REVIEW)))
+            // 车主基础身份的有效主管同样绑定 storeId，不能再因 roleType=owner 被排除。
+            .in(DistUser::getRoleType, DistUserRoleType.SALESMAN, DistUserRoleType.OWNER)
             .ne(DistUser::getId, managerUserId)
             // 旧员工数据的 jobStatus 允许为空，不能直接使用 ne，否则 SQL 的 NULL 比较会误过滤它们。
             .and(statusWrapper -> statusWrapper.isNull(DistUser::getJobStatus).or().ne(DistUser::getJobStatus, "rejected"));
@@ -882,12 +901,36 @@ public class AppStoreDashboardService {
 
     private Date atStartOfDay(LocalDate date) { return Date.from(date.atStartOfDay(ZONE_ID).toInstant()); }
     private String resolveName(DistUser user) { return StringUtils.defaultIfBlank(user.getRealName(), StringUtils.defaultIfBlank(user.getUsername(), "未命名人员")); }
-    private String resolveJobTitle(DistUser user) {
-        if (user.getRoleType() == DistUserRoleType.OWNER
-            && MarketingManagerOnboardingService.JOB_PENDING_REVIEW.equals(user.getJobStatus())) {
-            return "营销主管晋升申请";
+    private EmployeeRoles loadEmployeeRoles(Long storeId, List<DistUser> employees) {
+        List<Long> userIds = employees.stream().map(DistUser::getId).filter(Objects::nonNull).toList();
+        if (userIds.isEmpty()) {
+            return new EmployeeRoles(Collections.emptyMap(), Collections.emptySet());
         }
-        return Boolean.TRUE.equals(user.getOwnerWechatEnabled()) ? "营销主管" : "销售顾问";
+        Map<Long, DistUserRole> roleMap = distUserRoleService.listByIds(userIds).stream()
+            .filter(role -> role.getUserId() != null)
+            .collect(Collectors.toMap(DistUserRole::getUserId, role -> role, (left, right) -> left));
+        return new EmployeeRoles(roleMap,
+            new java.util.HashSet<>(storeEmploymentService.listEffectiveManagerUserIds(storeId)));
+    }
+
+    private boolean isManagerPromotionApplicant(DistUser user, Map<Long, DistUserRole> roleMap) {
+        DistUserRole role = user == null ? null : roleMap.get(user.getId());
+        return role != null && MarketingManagerOnboardingService.STATUS_PENDING_REVIEW.equals(role.getMgrStatus());
+    }
+
+    private boolean isEffectiveMarketingManager(DistUser user, EmployeeRoles roles) {
+        DistUserRole role = user == null ? null : roles.roleMap().get(user.getId());
+        return user != null && roles.effectiveManagerIds().contains(user.getId())
+            && role != null && Boolean.TRUE.equals(role.getIsMarketingMgr())
+            && MarketingManagerOnboardingService.STATUS_EFFECTIVE.equals(role.getMgrStatus())
+            && !Boolean.TRUE.equals(user.getStatus());
+    }
+
+    private String resolveJobTitle(DistUser user, boolean supervisor, boolean managerApplication) {
+        if (managerApplication && MarketingManagerOnboardingService.JOB_PENDING_REVIEW.equals(user.getJobStatus())) {
+            return "销售主管申请";
+        }
+        return supervisor ? "销售主管" : "业务员";
     }
     private String resolveJobStatus(DistUser user) {
         if ("pending".equals(user.getJobStatus())) return "待确认";
@@ -898,6 +941,7 @@ public class AppStoreDashboardService {
     private String maskPhone(String phone) { return StringUtils.length(phone) == 11 ? phone.substring(0, 3) + "****" + phone.substring(7) : ""; }
 
     private record StoreContext(Long storeId, String storeName, DistStore store) { }
+    private record EmployeeRoles(Map<Long, DistUserRole> roleMap, Set<Long> effectiveManagerIds) { }
     /** 门店推广页累计指标的原始金额与数量，金额单位为分，由调用方负责展示格式化。 */
     public record StorePromotionTotals(long completedOrderCount, long expectedCommissionCents) { }
 

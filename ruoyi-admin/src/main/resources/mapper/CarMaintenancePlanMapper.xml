@@ -127,4 +127,62 @@
         ORDER BY remaining_mileage_km ASC, plan.id ASC
         LIMIT #{limit}
     </select>
+
+    <!--
+        门店提醒以保养计划的目标里程和车辆当前登记里程为唯一口径。这里刻意不关联
+        dist_user_reminder_setting 的 maintenance_enabled：该开关仅控制给车主的通知，
+        不应让门店遗漏需要主动跟进的已交付车辆。
+    -->
+    <sql id="storeMaintenanceReminderColumns">
+        plan.id AS plan_id, plan.order_id, plan.user_id AS customer_id,
+        COALESCE(customer.real_name, customer.username) AS customer_name,
+        customer.avatar, license.plate_no,
+        model.name AS model_name, variant.name AS variant_name,
+        info.mileage_km AS current_mileage_km, plan.target_mileage_km,
+        plan.target_mileage_km - info.mileage_km AS remaining_mileage_km,
+        info.mileage_update_time
+    </sql>
+
+    <sql id="storeMaintenanceReminderJoins">
+        FROM car_maintenance_plan plan
+        INNER JOIN car_order orders ON orders.id = plan.order_id
+            AND orders.store_id = #{storeId}
+            AND orders.delivered_time IS NOT NULL
+        INNER JOIN car_order_info info ON info.order_id = plan.order_id AND info.vehicle_id = plan.vehicle_id
+        INNER JOIN car_variant variant ON variant.id = info.variant_id
+        INNER JOIN car_model model ON model.id = variant.model_id
+        INNER JOIN dist_user customer ON customer.id = plan.user_id
+        LEFT JOIN car_order_license license ON license.order_id = plan.order_id
+        WHERE plan.plan_status = 'active'
+          AND plan.target_mileage_km IS NOT NULL
+          AND info.mileage_km IS NOT NULL
+          AND plan.target_mileage_km - info.mileage_km &lt;= 1000
+    </sql>
+
+    <select id="selectStoreMaintenanceReminderSummary"
+            resultType="com.ruoyi.backend.entity.vo.AppStoreMaintenanceReminderSummaryVO">
+        SELECT
+            COALESCE(SUM(CASE WHEN plan.target_mileage_km - info.mileage_km &lt;= 300 THEN 1 ELSE 0 END), 0) AS within_300_total,
+            COALESCE(SUM(CASE WHEN plan.target_mileage_km - info.mileage_km BETWEEN 301 AND 500 THEN 1 ELSE 0 END), 0) AS from_301_to_500_total,
+            COALESCE(SUM(CASE WHEN plan.target_mileage_km - info.mileage_km BETWEEN 501 AND 1000 THEN 1 ELSE 0 END), 0) AS from_501_to_1000_total
+        <include refid="storeMaintenanceReminderJoins"/>
+    </select>
+
+    <select id="selectStoreMaintenanceReminderPage"
+            resultType="com.ruoyi.backend.entity.vo.AppStoreMaintenanceReminderVO">
+        SELECT <include refid="storeMaintenanceReminderColumns"/>
+        <include refid="storeMaintenanceReminderJoins"/>
+        <choose>
+            <when test="mileageRange == 'within300'">
+                AND plan.target_mileage_km - info.mileage_km &lt;= 300
+            </when>
+            <when test="mileageRange == 'from301To500'">
+                AND plan.target_mileage_km - info.mileage_km BETWEEN 301 AND 500
+            </when>
+            <otherwise>
+                AND plan.target_mileage_km - info.mileage_km BETWEEN 501 AND 1000
+            </otherwise>
+        </choose>
+        ORDER BY plan.target_mileage_km - info.mileage_km ASC, plan.id ASC
+    </select>
 </mapper>

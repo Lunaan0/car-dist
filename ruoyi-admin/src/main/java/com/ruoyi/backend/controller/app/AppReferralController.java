@@ -4,6 +4,8 @@ import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.ruoyi.backend.entity.vo.AppReferralIncomeVO;
 import com.ruoyi.backend.entity.vo.AppReferralManagerVO;
 import com.ruoyi.backend.entity.vo.AppManagerTeamOrderVO;
+import com.ruoyi.backend.entity.dto.MarketingManagerStoreApplyDTO;
+import com.ruoyi.backend.service.MarketingManagerOnboardingService;
 import com.ruoyi.backend.entity.vo.OwnerReferralRewardRuleVO;
 import com.ruoyi.backend.service.IDeliveryRuleConfigService;
 import com.ruoyi.backend.service.IDistReferralRewardService;
@@ -16,9 +18,12 @@ import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+import jakarta.validation.Valid;
 
 @Tag(name = "AppReferral", description = "App 推广收益接口")
 @RestController
@@ -30,6 +35,7 @@ public class AppReferralController {
     private final IDeliveryRuleConfigService deliveryRuleConfigService;
     private final IncomeCompatibilityService incomeCompatibilityService;
     private final ReferralRelationshipService referralRelationshipService;
+    private final MarketingManagerOnboardingService marketingManagerOnboardingService;
 
     @Operation(summary = "查询车主转介绍奖励金额", description = "查询 App 端展示车主转介绍奖励时使用的有效金额；后台开关关闭时返回默认金额，开启时返回后台配置金额。")
     @GetMapping("/reward-rule")
@@ -79,7 +85,40 @@ public class AppReferralController {
         return AjaxResult.success(managerInfo);
     }
 
-    @Operation(summary = "分页查看营销主管团队购车订单", description = "仅已签署门店合作协议并绑定门店正式员工关系的营销主管可查看其全部下级团队订单摘要。")
+    @Operation(summary = "查询营销主管可申请门店", description = "车主返回全部启用且可审核门店，业务员只返回当前所属门店。")
+    @GetMapping("/manager/stores")
+    public AjaxResult listManagerStores() {
+        return AjaxResult.success(marketingManagerOnboardingService.listSelectableStores(
+            getRequiredDistUserId()));
+    }
+
+    @Operation(summary = "查询营销主管申请状态", description = "查询资格、所选门店、审核结果和是否可查看团队。")
+    @GetMapping("/manager/application")
+    public AjaxResult getManagerApplication() {
+        return AjaxResult.success(marketingManagerOnboardingService.getApplication(
+            getRequiredDistUserId()));
+    }
+
+    @Operation(summary = "提交营销主管申请", description = "选择门店公司后提交审核；审核通过即生效，不创建合同或切换基础账号。")
+    @PostMapping("/manager/application")
+    public AjaxResult submitManagerApplication(@Valid @RequestBody MarketingManagerStoreApplyDTO dto) {
+        return AjaxResult.success(marketingManagerOnboardingService.submitApplication(
+            getRequiredDistUserId(), dto));
+    }
+
+    @Operation(summary = "分页查询营销主管团队成员", description = "按推广链和平级截流规则返回车主与业务员，支持姓名、角色和层级筛选。")
+    @GetMapping("/manager/members")
+    public AjaxResult getManagerTeamMembers(
+            @RequestParam(defaultValue = "1") Integer pageNum,
+            @RequestParam(defaultValue = "20") Integer pageSize,
+            @RequestParam(required = false) String keyword,
+            @RequestParam(required = false) String roleType,
+            @RequestParam(required = false) String depthScope) {
+        return AjaxResult.success(distReferralRewardService.listManagerTeamMembers(
+            getRequiredDistUserId(), pageNum, pageSize, keyword, roleType, depthScope));
+    }
+
+    @Operation(summary = "分页查看营销主管团队购车订单", description = "仅已通过门店审核且任职有效的营销主管可查看其全部下级团队订单摘要。")
     @GetMapping("/manager/orders")
     public AjaxResult getManagerTeamOrders(
             @RequestParam(defaultValue = "1") Integer pageNum,

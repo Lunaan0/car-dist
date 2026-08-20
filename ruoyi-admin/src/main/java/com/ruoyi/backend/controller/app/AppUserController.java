@@ -16,6 +16,7 @@ import com.ruoyi.backend.entity.vo.AppUserProfileVO;
 import com.ruoyi.backend.entity.vo.AppUserReminderSettingVO;
 import com.ruoyi.backend.entity.vo.AppVehicleReminderVO;
 import com.ruoyi.backend.service.AppMineService;
+import com.ruoyi.backend.service.AppAvatarService;
 import com.ruoyi.backend.service.AppUserProfileService;
 import com.ruoyi.backend.service.IAppAuthService;
 import com.ruoyi.backend.service.IDistUserReminderSettingService;
@@ -51,6 +52,7 @@ public class AppUserController {
     private final IDistUserService distUserService;
     private final AppMineService appMineService;
     private final AppUserProfileService appUserProfileService;
+    private final AppAvatarService appAvatarService;
     private final IAppAuthService appAuthService;
     private final IDistUserReminderSettingService distUserReminderSettingService;
     private final AppPromotionService appPromotionService;
@@ -124,7 +126,7 @@ public class AppUserController {
     @Operation(summary = "修改当前用户头像", description = "业务员、门店及其他 App 账号均使用当前 App-Authorization 对应的用户更新头像。头像文件需先上传至公开 avatar 目录，本接口仅接收上传结果中的 objectKey，数据库不保存访问地址。")
     @PutMapping("/avatar")
     public AjaxResult updateAvatar(@Valid @RequestBody AppUserAvatarUpdateDTO dto) {
-        String avatar = appUserProfileService.updateAvatar(getRequiredDistUserId(), dto);
+        String avatar = appAvatarService.updateAvatar(getRequiredDistUserId(), dto.getObjectKey());
         AjaxResult result = AjaxResult.success();
         result.put("objectKey", avatar);
         return result;
@@ -144,7 +146,7 @@ public class AppUserController {
         if (user == null) {
             return AjaxResult.error("用户不存在");
         }
-        appUserProfileService.normalizeStoredAvatarObjectKey(user);
+        appAvatarService.normalizeStoredAvatarObjectKey(user);
         AjaxResult result = AjaxResult.success();
         result.put("userId", user.getId());
         result.put("username", user.getUsername());

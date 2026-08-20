@@ -9,11 +9,13 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.ruoyi.backend.entity.domain.BusinessOutbox;
 import com.ruoyi.backend.entity.domain.CarInsurancePolicy;
 import com.ruoyi.backend.entity.domain.CarOrder;
+import com.ruoyi.backend.entity.domain.CarOrderLicense;
 import com.ruoyi.backend.entity.domain.OrderDepartmentTask;
 import com.ruoyi.backend.enums.CarOrderCurrentStep;
 import com.ruoyi.backend.enums.CarOrderStatus;
 import com.ruoyi.backend.enums.PaymentType;
 import com.ruoyi.backend.mapper.CarInsurancePolicyMapper;
+import com.ruoyi.backend.mapper.CarOrderLicenseMapper;
 import com.ruoyi.backend.mapper.DistOrderMapper;
 import com.ruoyi.backend.mapper.OrderDepartmentTaskMapper;
 import com.ruoyi.common.exception.ServiceException;
@@ -39,9 +41,11 @@ import java.util.Objects;
 @RequiredArgsConstructor
 public class OrderDepartmentTaskService extends ServiceImpl<OrderDepartmentTaskMapper, OrderDepartmentTask>  {
     private static final String ORDER_TASK_SCENE = "order_department_task";
+    private static final String LICENSE_WAITING_FOR_HANDOVER = "临牌已放行，等待门店完成交车并由客户确认";
 
     private final ObjectMapper objectMapper;
     private final DistOrderMapper orderMapper;
+    private final CarOrderLicenseMapper orderLicenseMapper;
     private final CarInsurancePolicyMapper insurancePolicyMapper;
     private final IOrderService orderService;
     private final CarOrderFlowLogService orderFlowLogService;
@@ -153,6 +157,11 @@ public class OrderDepartmentTaskService extends ServiceImpl<OrderDepartmentTaskM
                 CarOrderStatus.PROCESSING, "上牌工单已创建，等待资料审核", event.getCreateTime());
             return;
         }
+        if ("TEMP_PLATE_RELEASED_FOR_DELIVERY".equals(type)) {
+            waitLicenseForOwnerConfirmation(event.getAggregateId(), LICENSE_WAITING_FOR_HANDOVER);
+            maybeUnblockDelivery(event.getAggregateId());
+            return;
+        }
         if ("LICENSE_COMPLETED".equals(type)) {
             complete(event.getAggregateId(), "license", "register_vehicle");
             JsonNode payload = readPayload(event);
@@ -163,6 +172,7 @@ public class OrderDepartmentTaskService extends ServiceImpl<OrderDepartmentTaskM
         }
         if ("VEHICLE_DELIVERED".equals(type)) {
             complete(event.getAggregateId(), "delivery", "owner_handover");
+            openLicenseAfterOwnerConfirmation(event.getAggregateId());
             JsonNode payload = readPayload(event);
             LocalDateTime deliveredTime = payloadTime(payload, "deliveredTime", event.getCreateTime());
             // 当前系统没有独立验车确认接口；确认交付是验车通过后的最终闸门，因此同一事实完成验车和提车归档。
@@ -252,6 +262,39 @@ public class OrderDepartmentTaskService extends ServiceImpl<OrderDepartmentTaskM
         OrderDepartmentTask latestTask = findLatestTask(orderId, department, taskType);
         int taskRound = latestTask == null || latestTask.getTaskRound() == null ? 1 : latestTask.getTaskRound();
         markProcessing(orderId, department, taskType, taskRound);
+    }
+
+    /**
+     * 门店开始填写交车资料后，交车任务进入处理中。牌照任务此时仍处于等待状态，
+     * 因为正式上牌受理必须以客户确认提车和订单 deliveredTime 为准。
+     */
+    public void markDeliveryDraft(Long orderId) {
+        markProcessing(orderId, "delivery", "owner_handover");
+        waitLicenseForOwnerConfirmation(orderId, LICENSE_WAITING_FOR_HANDOVER);
+    }
+
+    /** 门店提交后，两项任务都等待客户本人操作，后台和牌照部都不能代确认。 */
+    public void waitForOwnerConfirmation(Long orderId, int revisionNo) {
+        String reason = "第 " + revisionNo + " 轮交车资料已提交，等待客户确认提车";
+        blockTask(orderId, "delivery", "owner_handover", reason);
+        waitLicenseForOwnerConfirmation(orderId, reason);
+    }
+
+    /** 客户退回只重新开放门店整改，正式上牌仍继续等待。 */
+    public void reopenDeliveryAfterOwnerRejected(Long orderId, int revisionNo) {
+        String reason = "客户已退回第 " + revisionNo + " 轮交车资料，等待门店整改";
+        setTaskPending(orderId, "delivery", "owner_handover", reason,
+            "rectification-" + revisionNo);
+        waitLicenseForOwnerConfirmation(orderId, reason);
+    }
+
+    /**
+     * 正式交付事实写入后开放车管所受理。使用独立通知阶段键，避免首次牌证办理通知已关闭后
+     * 因幂等键相同而无法再次提醒牌照部。
+     */
+    public void openLicenseAfterOwnerConfirmation(Long orderId) {
+        setTaskPending(orderId, "license", "register_vehicle",
+            "客户已确认提车，可以登记正式上牌受理", "post-delivery-actionable");
     }
 
     private void markProcessing(Long orderId, String department, String taskType, int taskRound) {
@@ -366,9 +409,9 @@ public class OrderDepartmentTaskService extends ServiceImpl<OrderDepartmentTaskM
             "deposit_paid && contract_signed", null);
         create(orderId, "delivery", "owner_handover", "blocked",
             PaymentType.LOAN.equals(order.getPaymentType())
-                ? "finance_funded && final_payment_paid && insurance_effective && license_completed && vehicle_allocated"
-                : "final_payment_paid && insurance_effective && license_completed && vehicle_allocated",
-            "等待贷款或尾款、保险、牌证和配车流程完成");
+                ? "finance_funded && final_payment_paid && insurance_effective && temp_plate_released && vehicle_allocated"
+                : "final_payment_paid && insurance_effective && temp_plate_released && vehicle_allocated",
+            "等待贷款或尾款、保险、临牌放行和配车流程完成");
     }
 
     /**
@@ -384,27 +427,93 @@ public class OrderDepartmentTaskService extends ServiceImpl<OrderDepartmentTaskM
     }
 
     /**
-     * 前置工单全部完成后才开放交车；状态变化仍由交车接口最终 CAS，重复事件只会重复得出 pending。
+     * 交车前任务完成且临牌已经放行后才开放门店登记交车资料。license:register_vehicle 在此时
+     * 必须是等待态而不是完成态，因为正式上牌受理属于客户确认提车后的后置流程。
      */
     private void maybeUnblockDelivery(Long orderId) {
         CarOrder order = orderMapper.selectById(orderId);
         if (order == null) {
             return;
         }
-        Map<String, String> status = listCurrentOrderTasks(orderId).stream().collect(
+        Map<String, OrderDepartmentTask> tasks = listCurrentOrderTasks(orderId).stream().collect(
             java.util.stream.Collectors.toMap(
                 task -> task.getDepartmentType() + ":" + task.getTaskType(),
-                OrderDepartmentTask::getTaskStatus));
+                task -> task));
+        OrderDepartmentTask deliveryTask = tasks.get("delivery:owner_handover");
+        // 门店已经提交后，后续部门事件不得把“等待客户确认”错误恢复为可办理。
+        if (deliveryTask != null && "blocked".equals(deliveryTask.getTaskStatus())
+            && StringUtils.isNotEmpty(deliveryTask.getBlockingReason())
+            && deliveryTask.getBlockingReason().contains("等待客户确认提车")) {
+            return;
+        }
+        boolean tempPlateReleased = isTemporaryPlateReleased(orderId);
         List<String> required = new java.util.ArrayList<>(List.of(
             "payment:final_payment", "insurance:issue_policy",
-            "license:register_vehicle", "vehicle:allocate_vehicle"));
+            "vehicle:allocate_vehicle"));
         if (PaymentType.LOAN.equals(order.getPaymentType())) {
             required.add("finance:review_loan_materials");
             required.add("finance_payment:confirm_bank_funding");
         }
-        if (required.stream().allMatch(key -> "completed".equals(status.get(key)))) {
+        if (tempPlateReleased && required.stream().allMatch(key -> {
+            OrderDepartmentTask task = tasks.get(key);
+            return task != null && "completed".equals(task.getTaskStatus());
+        })) {
             unblock(orderId, "delivery", "owner_handover", null);
         }
+    }
+
+    /**
+     * 临牌放行必须以牌证工单的审核事实为准，不能根据部门任务的阻塞文案推断。
+     * 后者也可能表示资料未齐或其他前置条件未完成，若据此开放交车会重新引入流程越权。
+     */
+    private boolean isTemporaryPlateReleased(Long orderId) {
+        CarOrderLicense license = orderLicenseMapper.selectOne(new LambdaQueryWrapper<CarOrderLicense>()
+            .eq(CarOrderLicense::getOrderId, orderId)
+            .last("limit 1"));
+        if (license == null) {
+            return false;
+        }
+        boolean normalRelease = "APPROVED".equals(license.getTempPlateReviewStatus())
+            && "TEMP_PLATE_COMPLETED".equals(license.getLicenseStatus());
+        boolean forcedRelease = "READY_FOR_DELIVERY".equals(license.getLicenseStatus())
+            && StringUtils.isNotEmpty(StringUtils.trim(license.getForcedDeliveryReason()));
+        return normalRelease || forcedRelease;
+    }
+
+    private void waitLicenseForOwnerConfirmation(Long orderId, String reason) {
+        blockTask(orderId, "license", "register_vehicle", reason);
+    }
+
+    /** 阻塞任务时同步关闭旧的部门待办，避免牌照部在等待客户期间继续收到催办。 */
+    private void blockTask(Long orderId, String department, String taskType, String reason) {
+        OrderDepartmentTask task = findLatestTask(orderId, department, taskType);
+        if (task == null || List.of("completed", "cancelled", "closed").contains(task.getTaskStatus())) {
+            return;
+        }
+        update(new LambdaUpdateWrapper<OrderDepartmentTask>()
+            .eq(OrderDepartmentTask::getId, task.getId())
+            .in(OrderDepartmentTask::getTaskStatus, "pending", "processing", "blocked")
+            .set(OrderDepartmentTask::getTaskStatus, "blocked")
+            .set(OrderDepartmentTask::getBlockingReason, reason)
+            .set(OrderDepartmentTask::getCompletedTime, null));
+        businessNoticeBridgeService.processBusinessEventsByOutIdPrefix(0L, ORDER_TASK_SCENE,
+            String.format("order-task:%d:%s:%s:", orderId, department, taskType),
+            "closed", reason);
+    }
+
+    private void setTaskPending(Long orderId, String department, String taskType, String reason, String noticePhase) {
+        OrderDepartmentTask task = findLatestTask(orderId, department, taskType);
+        if (task == null || List.of("completed", "cancelled", "closed").contains(task.getTaskStatus())) {
+            return;
+        }
+        update(new LambdaUpdateWrapper<OrderDepartmentTask>()
+            .eq(OrderDepartmentTask::getId, task.getId())
+            .in(OrderDepartmentTask::getTaskStatus, "pending", "processing", "blocked")
+            .set(OrderDepartmentTask::getTaskStatus, "pending")
+            .set(OrderDepartmentTask::getBlockingReason, reason)
+            .set(OrderDepartmentTask::getCompletedTime, null));
+        publishActionableTaskNotice(orderId, department, taskType,
+            task.getTaskRound() == null ? 1 : task.getTaskRound(), noticePhase);
     }
 
     private void create(Long orderId, String department, String taskType, String status,
@@ -455,6 +564,11 @@ public class OrderDepartmentTaskService extends ServiceImpl<OrderDepartmentTaskM
      * processing 共用同一键；事件重放、同步兜底和异步消费同时发生时，后台仍只产生一条消息。
      */
     private void publishActionableTaskNotice(Long orderId, String department, String taskType, int taskRound) {
+        publishActionableTaskNotice(orderId, department, taskType, taskRound, "actionable");
+    }
+
+    private void publishActionableTaskNotice(Long orderId, String department, String taskType, int taskRound,
+                                             String noticePhase) {
         TaskNotice notice = resolveTaskNotice(department, taskType);
         if (notice == null) {
             return;
@@ -462,8 +576,8 @@ public class OrderDepartmentTaskService extends ServiceImpl<OrderDepartmentTaskM
         CarOrder order = orderMapper.selectById(orderId);
         String orderNo = order == null || StringUtils.isEmpty(order.getOrderNo())
             ? String.valueOf(orderId) : order.getOrderNo();
-        String outId = String.format("order-task:%d:%s:%s:%d:actionable",
-            orderId, department, taskType, taskRound);
+        String outId = String.format("order-task:%d:%s:%s:%d:%s",
+            orderId, department, taskType, taskRound, noticePhase);
         String content = String.format("订单号：%s。%s", orderNo, notice.content());
         if ("payment".equals(department) && "confirm_deposit_amount".equals(taskType)) {
             // 定金确认会直接决定车主能否继续付款，管理员与财务岗位都需要可办理待办。

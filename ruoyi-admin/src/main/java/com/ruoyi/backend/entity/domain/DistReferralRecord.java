@@ -41,6 +41,17 @@ public class DistReferralRecord extends BaseEntity {
     private Long referrerId;
 
     /**
+     * 推荐发生时冻结的来源门店。区域公司资格只认门店直推关系，不能在结算时根据当前账号反推。
+     */
+    private Long referrerStoreId;
+
+    /** 区域公司资格申请预占的申请 ID；仅用于并发防重，不代表已经兑换。 */
+    private Long promotionReservedApplicationId;
+
+    /** 区域公司资格已经消费该推荐门店的申请 ID；消费后不因门店状态变化回滚。 */
+    private Long promotionConsumedApplicationId;
+
+    /**
      * 触发本次推介的推广码
      */
     private String promotionCode;

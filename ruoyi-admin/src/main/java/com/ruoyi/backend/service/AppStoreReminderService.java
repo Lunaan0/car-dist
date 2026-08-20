@@ -1,6 +1,8 @@
 package com.ruoyi.backend.service;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.metadata.IPage;
+import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.ruoyi.backend.entity.domain.CarInsurancePolicy;
 import com.ruoyi.backend.entity.domain.CarModel;
 import com.ruoyi.backend.entity.domain.CarOrder;
@@ -9,10 +11,10 @@ import com.ruoyi.backend.entity.domain.CarOrderLicense;
 import com.ruoyi.backend.entity.domain.CarVariant;
 import com.ruoyi.backend.entity.domain.DistStore;
 import com.ruoyi.backend.entity.domain.DistUser;
-import com.ruoyi.backend.entity.domain.DistUserReminderSetting;
 import com.ruoyi.backend.entity.dto.AppStoreMaintenanceReminderQueryDTO;
 import com.ruoyi.backend.entity.dto.AppStoreRenewalReminderQueryDTO;
 import com.ruoyi.backend.entity.vo.AppStoreMaintenanceReminderPageVO;
+import com.ruoyi.backend.entity.vo.AppStoreMaintenanceReminderSummaryVO;
 import com.ruoyi.backend.entity.vo.AppStoreMaintenanceReminderVO;
 import com.ruoyi.backend.entity.vo.AppStoreRenewalReminderPageVO;
 import com.ruoyi.backend.entity.vo.AppStoreRenewalReminderVO;
@@ -21,6 +23,7 @@ import com.ruoyi.backend.mapper.CarOrderInfoMapper;
 import com.ruoyi.backend.mapper.CarOrderLicenseMapper;
 import com.ruoyi.backend.mapper.CarInsurancePolicyMapper;
 import com.ruoyi.backend.mapper.CarModelMapper;
+import com.ruoyi.backend.mapper.CarMaintenancePlanMapper;
 import com.ruoyi.backend.mapper.CarVariantMapper;
 import com.ruoyi.common.exception.ServiceException;
 import com.ruoyi.common.utils.PageUtils;
@@ -43,14 +46,11 @@ import java.util.Set;
 import java.util.stream.Collectors;
 
 /**
- * 门店端保养提醒聚合服务。
+ * 门店端提醒聚合服务。
  *
- * <p>当前库里用于保养预警的核心字段是 {@link CarOrderInfo#getMaintenanceRemainingKm()}，
- * 表示距离下一次建议保养还剩多少公里；并没有独立的“保养到期日期”字段。因此本服务不会伪造日期，
- * 而是把页面需要的到期文案折算为“剩余/超出多少公里”，让门店端先拿到可信的可跟进列表。</p>
- *
- * <p>前端沿用 expiring / within7 / within30 三个标签。为了不改动现有页面入参，这里将它们映射为：
- * expiring = 已超提醒里程；within7 = 店长提醒阈值内；within30 = 阈值外但处于四倍阈值内的扩展关注范围。</p>
+ * <p>保养提醒直接以生效保养计划的目标里程减当前登记里程作为数据事实来源，服务只负责
+ * 门店数据范围和固定公里数区间的编排。展示文案、单位格式和徽章状态由 App 端处理，
+ * 避免后端把页面表现层规则固化到接口中。</p>
  */
 @Service
 @RequiredArgsConstructor
@@ -59,6 +59,9 @@ public class AppStoreReminderService {
     private static final String TAB_EXPIRING = "expiring";
     private static final String TAB_WITHIN_7 = "within7";
     private static final String TAB_WITHIN_30 = "within30";
+    private static final String MILEAGE_RANGE_WITHIN_300 = "within300";
+    private static final String MILEAGE_RANGE_301_TO_500 = "from301To500";
+    private static final String MILEAGE_RANGE_501_TO_1000 = "from501To1000";
     private static final String TIME_RANGE_WITHIN_7 = "within7";
     private static final String TIME_RANGE_WITHIN_30 = "within30";
     private static final String TIME_RANGE_AFTER_30 = "after30";
@@ -73,77 +76,34 @@ public class AppStoreReminderService {
 
     private static final int DEFAULT_PAGE_SIZE = 10;
     private static final int MAX_PAGE_SIZE = 100;
-    private static final int DEFAULT_MAINTENANCE_THRESHOLD_KM = 500;
-    private static final int EXTENDED_WINDOW_MULTIPLIER = 4;
 
     private final IDistUserService distUserService;
     private final IDistStoreService distStoreService;
-    private final IDistUserReminderSettingService reminderSettingService;
     private final ICarOrderService carOrderService;
     private final CarOrderInfoMapper carOrderInfoMapper;
     private final CarOrderLicenseMapper carOrderLicenseMapper;
     private final CarVariantMapper carVariantMapper;
     private final CarModelMapper carModelMapper;
+    private final CarMaintenancePlanMapper carMaintenancePlanMapper;
     private final CarInsurancePolicyMapper carInsurancePolicyMapper;
 
     public AppStoreMaintenanceReminderPageVO listMaintenanceReminders(Long managerUserId,
-                                                                      AppStoreMaintenanceReminderQueryDTO queryDTO) {
+                                                                       AppStoreMaintenanceReminderQueryDTO queryDTO) {
         Long storeId = resolveStoreId(managerUserId);
-        NormalizedQuery query = normalizeQuery(queryDTO, resolveMaintenanceThresholdKm(managerUserId));
-
-        List<CarOrder> deliveredOrders = listDeliveredStoreOrders(storeId);
-        if (deliveredOrders.isEmpty()) {
-            return emptyPage(query.pageNum(), query.pageSize());
-        }
-
-        Map<Long, CarOrder> orderMap = deliveredOrders.stream()
-            .filter(order -> order.getId() != null)
-            .collect(Collectors.toMap(CarOrder::getId, order -> order, (left, right) -> left, LinkedHashMap::new));
-        List<CarOrderInfo> orderInfos = listMaintenanceInfos(orderMap.keySet());
-        if (orderInfos.isEmpty()) {
-            return emptyPage(query.pageNum(), query.pageSize());
-        }
-
-        Map<Long, DistUser> customerMap = loadCustomerMap(orderMap.values());
-        Map<Long, CarOrderLicense> licenseMap = loadLicenseMap(orderMap.keySet());
-        Map<Long, CarVariant> variantMap = loadVariantMap(orderInfos);
-        Map<Long, CarModel> modelMap = loadModelMap(variantMap.values());
-
-        List<ReminderCandidate> allCandidates = buildCandidates(orderInfos, orderMap, customerMap, licenseMap, variantMap, modelMap, query.thresholdKm());
-        if (allCandidates.isEmpty()) {
-            return emptyPage(query.pageNum(), query.pageSize());
-        }
-
-        List<ReminderCandidate> filteredCandidates = allCandidates.stream()
-            .filter(candidate -> matchesTab(candidate.remainingKm(), query))
-            .sorted(Comparator
-                .comparingInt(ReminderCandidate::severityRank)
-                .thenComparingInt(ReminderCandidate::remainingKm)
-                .thenComparing(ReminderCandidate::mileageUpdateTime, Comparator.nullsLast(Comparator.reverseOrder()))
-                .thenComparing(ReminderCandidate::orderId, Comparator.nullsLast(Long::compareTo)))
-            .collect(Collectors.toList());
-
-        if (filteredCandidates.isEmpty()) {
-            return emptyPage(query.pageNum(), query.pageSize());
-        }
-
-        long total = filteredCandidates.size();
-        long offset = ((long) query.pageNum() - 1L) * query.pageSize();
-        int fromIndex = offset >= filteredCandidates.size() ? filteredCandidates.size() : (int) offset;
-        int toIndex = Math.min(fromIndex + query.pageSize(), filteredCandidates.size());
-        List<AppStoreMaintenanceReminderVO> records = fromIndex >= filteredCandidates.size()
-            ? Collections.emptyList()
-            : filteredCandidates.subList(fromIndex, toIndex).stream()
-            .map(this::toReminderVO)
-            .collect(Collectors.toList());
-
-        long pages = total == 0 ? 0L : (total + query.pageSize() - 1L) / query.pageSize();
+        MaintenanceNormalizedQuery query = normalizeMaintenanceQuery(queryDTO);
+        AppStoreMaintenanceReminderSummaryVO summary = carMaintenancePlanMapper
+            .selectStoreMaintenanceReminderSummary(storeId);
+        IPage<AppStoreMaintenanceReminderVO> page = carMaintenancePlanMapper.selectStoreMaintenanceReminderPage(
+            new Page<>(query.pageNum(), query.pageSize()), storeId, query.mileageRange());
         return AppStoreMaintenanceReminderPageVO.builder()
-            .total(total)
-            .pages(pages)
-            .current(query.pageNum())
-            .size(query.pageSize())
-            .records(records)
+            .total(page.getTotal())
+            .pages(page.getPages())
+            .current(Math.toIntExact(page.getCurrent()))
+            .size(Math.toIntExact(page.getSize()))
+            .within300Total(summary == null || summary.getWithin300Total() == null ? 0L : summary.getWithin300Total())
+            .from301To500Total(summary == null || summary.getFrom301To500Total() == null ? 0L : summary.getFrom301To500Total())
+            .from501To1000Total(summary == null || summary.getFrom501To1000Total() == null ? 0L : summary.getFrom501To1000Total())
+            .records(page.getRecords() == null ? Collections.emptyList() : page.getRecords())
             .build();
     }
 
@@ -160,26 +120,17 @@ public class AppStoreReminderService {
         return store.getId();
     }
 
-    private int resolveMaintenanceThresholdKm(Long managerUserId) {
-        DistUserReminderSetting setting = reminderSettingService.getOne(new LambdaQueryWrapper<DistUserReminderSetting>()
-            .eq(DistUserReminderSetting::getUserId, managerUserId)
-            .last("limit 1"));
-        Integer configuredValue = setting == null ? null : setting.getMaintenanceKmBefore();
-        return configuredValue == null || configuredValue <= 0 ? DEFAULT_MAINTENANCE_THRESHOLD_KM : configuredValue;
-    }
-
-    private NormalizedQuery normalizeQuery(AppStoreMaintenanceReminderQueryDTO queryDTO, int thresholdKm) {
+    private MaintenanceNormalizedQuery normalizeMaintenanceQuery(AppStoreMaintenanceReminderQueryDTO queryDTO) {
         AppStoreMaintenanceReminderQueryDTO safeQuery = queryDTO == null ? new AppStoreMaintenanceReminderQueryDTO() : queryDTO;
         int pageNum = PageUtils.normalizePageNum(safeQuery.getPageNum());
         int pageSize = PageUtils.normalizePageSize(safeQuery.getPageSize(), DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE);
-        String tab = StringUtils.trimToEmpty(safeQuery.getTab());
-        if (!TAB_EXPIRING.equals(tab) && !TAB_WITHIN_7.equals(tab) && !TAB_WITHIN_30.equals(tab)) {
-            tab = TAB_EXPIRING;
+        String mileageRange = StringUtils.defaultIfBlank(safeQuery.getMileageRange(), MILEAGE_RANGE_WITHIN_300);
+        if (!MILEAGE_RANGE_WITHIN_300.equals(mileageRange)
+            && !MILEAGE_RANGE_301_TO_500.equals(mileageRange)
+            && !MILEAGE_RANGE_501_TO_1000.equals(mileageRange)) {
+            throw new ServiceException("保养提醒里程区间不合法");
         }
-        long extendedThreshold = Math.max((long) thresholdKm + 1L,
-            (long) thresholdKm * EXTENDED_WINDOW_MULTIPLIER);
-        int extendedThresholdKm = (int) Math.min(extendedThreshold, Integer.MAX_VALUE);
-        return new NormalizedQuery(pageNum, pageSize, tab, thresholdKm, extendedThresholdKm);
+        return new MaintenanceNormalizedQuery(pageNum, pageSize, mileageRange);
     }
 
     private List<CarOrder> listDeliveredStoreOrders(Long storeId) {
@@ -187,16 +138,6 @@ public class AppStoreReminderService {
             .eq(CarOrder::getStoreId, storeId)
             .isNotNull(CarOrder::getDeliveredTime));
         return orders == null ? Collections.emptyList() : orders;
-    }
-
-    private List<CarOrderInfo> listMaintenanceInfos(Set<Long> orderIds) {
-        if (orderIds == null || orderIds.isEmpty()) {
-            return Collections.emptyList();
-        }
-        List<CarOrderInfo> orderInfos = carOrderInfoMapper.selectList(new LambdaQueryWrapper<CarOrderInfo>()
-            .in(CarOrderInfo::getOrderId, orderIds)
-            .isNotNull(CarOrderInfo::getMaintenanceRemainingKm));
-        return orderInfos == null ? Collections.emptyList() : orderInfos;
     }
 
     private Map<Long, DistUser> loadCustomerMap(Iterable<CarOrder> orders) {
@@ -229,19 +170,6 @@ public class AppStoreReminderService {
             .collect(Collectors.toMap(CarOrderLicense::getOrderId, item -> item, (left, right) -> left, LinkedHashMap::new));
     }
 
-    private Map<Long, CarVariant> loadVariantMap(List<CarOrderInfo> orderInfos) {
-        Set<Long> variantIds = orderInfos.stream()
-            .map(CarOrderInfo::getVariantId)
-            .filter(Objects::nonNull)
-            .collect(Collectors.toSet());
-        if (variantIds.isEmpty()) {
-            return Collections.emptyMap();
-        }
-        return carVariantMapper.selectBatchIds(variantIds).stream()
-            .filter(Objects::nonNull)
-            .collect(Collectors.toMap(CarVariant::getId, variant -> variant, (left, right) -> left, LinkedHashMap::new));
-    }
-
     private Map<Long, CarModel> loadModelMap(Iterable<CarVariant> variants) {
         Set<Long> modelIds = new java.util.LinkedHashSet<>();
         for (CarVariant variant : variants) {
@@ -257,96 +185,11 @@ public class AppStoreReminderService {
             .collect(Collectors.toMap(CarModel::getId, model -> model, (left, right) -> left, LinkedHashMap::new));
     }
 
-    private List<ReminderCandidate> buildCandidates(List<CarOrderInfo> orderInfos,
-                                                    Map<Long, CarOrder> orderMap,
-                                                    Map<Long, DistUser> customerMap,
-                                                    Map<Long, CarOrderLicense> licenseMap,
-                                                    Map<Long, CarVariant> variantMap,
-                                                    Map<Long, CarModel> modelMap,
-                                                    int thresholdKm) {
-        List<ReminderCandidate> candidates = new ArrayList<>();
-        for (CarOrderInfo orderInfo : orderInfos) {
-            CarOrder order = orderMap.get(orderInfo.getOrderId());
-            if (order == null) {
-                continue;
-            }
-            Integer remainingKm = orderInfo.getMaintenanceRemainingKm();
-            if (remainingKm == null) {
-                continue;
-            }
-            DistUser customer = customerMap.get(resolveCustomerUserId(order));
-            CarOrderLicense license = licenseMap.get(order.getId());
-            CarVariant variant = orderInfo.getVariantId() == null ? null : variantMap.get(orderInfo.getVariantId());
-            CarModel model = variant == null || variant.getModelId() == null ? null : modelMap.get(variant.getModelId());
-            PlateParts plateParts = splitPlateNo(license == null ? null : license.getPlateNo());
-
-            candidates.add(new ReminderCandidate(
-                order.getId(),
-                remainingKm,
-                resolveSeverityRank(remainingKm, thresholdKm),
-                orderInfo.getMileageUpdateTime(),
-                buildDisplayName(customer),
-                plateParts.tag(),
-                resolveDisplayIdentifier(plateParts, customer),
-                buildCarModelText(model, variant),
-                buildExpireDateText(remainingKm),
-                buildExpireLabel(remainingKm, thresholdKm),
-                buildExpireClass(remainingKm, thresholdKm),
-                customer == null ? null : customer.getAvatar()
-            ));
-        }
-        return candidates;
-    }
-
-    private boolean matchesTab(int remainingKm, NormalizedQuery query) {
-        if (TAB_WITHIN_7.equals(query.tab())) {
-            return remainingKm > 0 && remainingKm <= query.thresholdKm();
-        }
-        if (TAB_WITHIN_30.equals(query.tab())) {
-            return remainingKm > query.thresholdKm() && remainingKm <= query.extendedThresholdKm();
-        }
-        return remainingKm <= 0;
-    }
-
-    private AppStoreMaintenanceReminderVO toReminderVO(ReminderCandidate candidate) {
-        return AppStoreMaintenanceReminderVO.builder()
-            .id(candidate.orderId())
-            .customerName(candidate.customerName())
-            .customerTag(candidate.customerTag())
-            .customerId(candidate.customerId())
-            .carModel(candidate.carModel())
-            .expireDate(candidate.expireDate())
-            .expireLabel(candidate.expireLabel())
-            .expireClass(candidate.expireClass())
-            .avatar(candidate.avatar())
-            .build();
-    }
-
-    private AppStoreMaintenanceReminderPageVO emptyPage(int pageNum, int pageSize) {
-        return AppStoreMaintenanceReminderPageVO.builder()
-            .total(0L)
-            .pages(0L)
-            .current(pageNum)
-            .size(pageSize)
-            .records(Collections.emptyList())
-            .build();
-    }
-
     private Long resolveCustomerUserId(CarOrder order) {
         if (order == null) {
             return null;
         }
         return order.getCustomerUserId() != null ? order.getCustomerUserId() : order.getUserId();
-    }
-
-    private int resolveSeverityRank(int remainingKm, int thresholdKm) {
-        if (remainingKm <= 0) {
-            return 0;
-        }
-        if (remainingKm <= thresholdKm) {
-            return 1;
-        }
-        return 2;
     }
 
     private String buildDisplayName(DistUser customer) {
@@ -383,33 +226,6 @@ public class AppStoreReminderService {
         return parts.isEmpty() ? "-" : String.join(" ", parts);
     }
 
-    private String buildExpireDateText(int remainingKm) {
-        if (remainingKm <= 0) {
-            return "已超出" + Math.abs((long) remainingKm) + "km";
-        }
-        return "剩余" + remainingKm + "km";
-    }
-
-    private String buildExpireLabel(int remainingKm, int thresholdKm) {
-        if (remainingKm <= 0) {
-            return "已到期";
-        }
-        if (remainingKm <= thresholdKm) {
-            return "优先跟进";
-        }
-        return "持续关注";
-    }
-
-    private String buildExpireClass(int remainingKm, int thresholdKm) {
-        if (remainingKm <= 0) {
-            return BADGE_URGENT;
-        }
-        if (remainingKm <= thresholdKm) {
-            return BADGE_WARNING;
-        }
-        return BADGE_NORMAL;
-    }
-
     private PlateParts splitPlateNo(String plateNo) {
         if (StringUtils.isBlank(plateNo)) {
             return new PlateParts("", "");
@@ -421,22 +237,9 @@ public class AppStoreReminderService {
         return new PlateParts(normalizedPlate.substring(0, 2), normalizedPlate.substring(2));
     }
 
-    private record NormalizedQuery(int pageNum, int pageSize, String tab, int thresholdKm, int extendedThresholdKm) { }
+    private record MaintenanceNormalizedQuery(int pageNum, int pageSize, String mileageRange) { }
 
     private record PlateParts(String tag, String number) { }
-
-    private record ReminderCandidate(Long orderId,
-                                     int remainingKm,
-                                     int severityRank,
-                                     LocalDateTime mileageUpdateTime,
-                                     String customerName,
-                                     String customerTag,
-                                     String customerId,
-                                     String carModel,
-                                     String expireDate,
-                                     String expireLabel,
-                                     String expireClass,
-                                     String avatar) { }
 
     // ==================== 续保提醒 ====================
 

@@ -3,9 +3,14 @@ package com.ruoyi.backend.controller.app.store;
 import com.ruoyi.backend.entity.dto.SalesmanOrderQueryDTO;
 import com.ruoyi.backend.entity.dto.StoreAccessoryOrderAssignDTO;
 import com.ruoyi.backend.entity.dto.ServiceTechnicianAssignDTO;
+import com.ruoyi.backend.entity.dto.OrderDeliveryDraftDTO;
+import com.ruoyi.backend.entity.vo.OrderDeliveryMaterialVO;
+import com.ruoyi.backend.entity.vo.OrderDeliveryEmployeeOptionVO;
+import com.ruoyi.backend.entity.vo.OrderDeliveryVO;
 import com.ruoyi.backend.service.SalesmanOrderService;
 import com.ruoyi.backend.entity.dto.StoreServiceOrderQueryDTO;
 import com.ruoyi.backend.service.StoreOrderCenterService;
+import com.ruoyi.backend.service.OrderDeliveryService;
 import com.ruoyi.common.core.domain.AjaxResult;
 import com.ruoyi.common.annotation.Log;
 import com.ruoyi.common.enums.BusinessType;
@@ -21,6 +26,10 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.bind.annotation.PutMapping;
+import org.springframework.web.bind.annotation.DeleteMapping;
+import org.springframework.web.bind.annotation.RequestPart;
+import org.springframework.web.multipart.MultipartFile;
 import jakarta.servlet.http.HttpServletResponse;
 
 import static com.ruoyi.backend.utils.AppSecurityUtils.getRequiredDistUserId;
@@ -34,6 +43,7 @@ public class StoreOrderController {
 
     private final SalesmanOrderService salesmanOrderService;
     private final StoreOrderCenterService storeOrderCenterService;
+    private final OrderDeliveryService orderDeliveryService;
 
     @Operation(summary = "查询本门店购车订单", description = "仅门店账号可查询当前绑定门店的全部购车订单。")
     @GetMapping("/cars")
@@ -57,6 +67,63 @@ public class StoreOrderController {
     @GetMapping("/accessories/{orderId}")
     public AjaxResult accessoryOrderDetail(@PathVariable Long orderId) {
         return AjaxResult.success(salesmanOrderService.getAccessoryOrderDetailForStore(getRequiredDistUserId(), orderId));
+    }
+
+    @Operation(summary = "查询交车资料", description = "门店仅能查看本门店订单的当前交车资料状态。")
+    @GetMapping("/cars/{orderId}/delivery")
+    public AjaxResult delivery(@PathVariable Long orderId) {
+        return AjaxResult.success(orderDeliveryService.getForStore(getRequiredDistUserId(), orderId));
+    }
+
+    @Operation(summary = "查询交车工作人员", description = "仅返回当前订单门店中具有有效正式任职关系的员工。")
+    @GetMapping("/cars/{orderId}/delivery-employees")
+    public AjaxResult deliveryEmployees(@PathVariable Long orderId) {
+        java.util.List<OrderDeliveryEmployeeOptionVO> employees = orderDeliveryService
+            .listDeliveryEmployeeOptionsForStore(getRequiredDistUserId(), orderId);
+        return AjaxResult.success(employees);
+    }
+
+    @Operation(summary = "保存交车资料草稿", description = "登记实际交车时间和交车工作人员；资料可在草稿状态继续上传。")
+    @PutMapping("/cars/{orderId}/delivery/draft")
+    public AjaxResult saveDeliveryDraft(@PathVariable Long orderId, @Valid @RequestBody OrderDeliveryDraftDTO dto) {
+        return AjaxResult.success(orderDeliveryService.saveStoreDraft(getRequiredDistUserId(), orderId, dto));
+    }
+
+    @Operation(summary = "创建交车整改草稿", description = "客户退回后复制上一轮交车信息和资料，创建新的可编辑整改版本；重复请求返回已创建的草稿。")
+    @PostMapping("/cars/{orderId}/delivery/rectification-draft")
+    public AjaxResult createDeliveryRectificationDraft(@PathVariable Long orderId) {
+        return AjaxResult.success(orderDeliveryService.createStoreRectificationDraft(
+            getRequiredDistUserId(), orderId));
+    }
+
+    @Operation(summary = "上传交车资料", description = "支持提车照片、视频、交车确认书和自定义资料，文件写入订单私有目录。")
+    @PostMapping(value = "/cars/{orderId}/delivery/materials", consumes = "multipart/form-data")
+    public AjaxResult uploadDeliveryMaterial(@PathVariable Long orderId, @RequestParam String materialType,
+                                             @RequestParam(required = false) String materialName,
+                                             @RequestPart("file") MultipartFile file) {
+        OrderDeliveryMaterialVO material = orderDeliveryService.uploadStoreMaterial(getRequiredDistUserId(), orderId,
+            materialType, materialName, file);
+        return AjaxResult.success(material);
+    }
+
+    @Operation(summary = "删除交车资料", description = "仅当前草稿可删除资料；历史提交版本不会被修改。")
+    @DeleteMapping("/cars/{orderId}/delivery/materials/{materialId}")
+    public AjaxResult deleteDeliveryMaterial(@PathVariable Long orderId, @PathVariable Long materialId) {
+        orderDeliveryService.deleteStoreMaterial(getRequiredDistUserId(), orderId, materialId);
+        return AjaxResult.success();
+    }
+
+    @Operation(summary = "提交客户确认", description = "提交后资料冻结，等待订单客户在 App 确认提车。")
+    @PostMapping("/cars/{orderId}/delivery/submit")
+    public AjaxResult submitDelivery(@PathVariable Long orderId) {
+        orderDeliveryService.submitStore(getRequiredDistUserId(), orderId);
+        return AjaxResult.success();
+    }
+
+    @Operation(summary = "预览交车资料", description = "门店仅可获取本门店订单资料的短时预览地址。")
+    @GetMapping("/cars/{orderId}/delivery/materials/{materialId}/preview")
+    public AjaxResult previewDeliveryMaterial(@PathVariable Long orderId, @PathVariable Long materialId) {
+        return AjaxResult.success(orderDeliveryService.previewForStore(getRequiredDistUserId(), orderId, materialId));
     }
 
     @Log(title = "门店配件订单", businessType = BusinessType.EXPORT)

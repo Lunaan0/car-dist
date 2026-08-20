@@ -87,11 +87,6 @@ public interface IDistUserService extends IService<DistUser> {
     boolean countByPromotionCode(String code);
 
     /**
-     * 生成数据库中尚未使用的推广码。推广码由服务端统一维护，调用方不得依赖前端传值。
-     */
-    String generatePromotionCode();
-
-    /**
      * 绑定当前用户的推广人，推荐关系一经绑定不可变更。
      *
      * @return true 表示本次完成新绑定；false 表示已绑定同一推广人（幂等命中）

@@ -102,17 +102,6 @@ public class AppMallService {
         return toVo(accessory);
     }
 
-    /**
-     * 返回可用于配件下单的门店原始数据。
-     *
-     * <p>门店距离依赖小程序端的实时定位，不能在此处按服务端位置排序；前端拿到地址后调用地图服务测距并决定展示顺序。</p>
-     *
-     * @return 状态正常的下单门店
-     */
-    public List<DistStore> listCheckoutStores() {
-        return distStoreService.listNationalSalesStores();
-    }
-
     @Transactional(rollbackFor = Exception.class)
     public DistAccessoryOrder checkout(Long userId) {
         return checkout(userId, null, "STORE_INSTALL", null);

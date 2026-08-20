@@ -87,7 +87,7 @@
             <el-col :span="12"><el-form-item label="业务员直推" prop="salesmanDirectRewardYuan"><el-input-number v-model="form.salesmanDirectRewardYuan" :min="0" :precision="2" :step="100" controls-position="right" /><span class="form-suffix">元/单</span></el-form-item></el-col>
             <el-col :span="12"><el-form-item label="门店自营" prop="storeDirectRewardYuan"><el-input-number v-model="form.storeDirectRewardYuan" :min="0" :precision="2" :step="100" controls-position="right" /><span class="form-suffix">元/单</span></el-form-item></el-col>
             <el-col :span="12"><el-form-item label="门店协作" prop="storeAssistRewardYuan"><el-input-number v-model="form.storeAssistRewardYuan" :min="0" :precision="2" :step="100" controls-position="right" /><span class="form-suffix">元/单</span></el-form-item></el-col>
-            <el-col :span="12"><el-form-item label="主管管理奖" prop="managerRewardYuan"><el-input-number v-model="form.managerRewardYuan" :min="0" :precision="2" :step="100" controls-position="right" /><span class="form-suffix">元/单</span></el-form-item></el-col>
+            <el-col :span="12"><el-form-item label="营销主管团队管理奖" prop="managerRewardYuan"><el-input-number v-model="form.managerRewardYuan" :min="0" :precision="2" :step="100" controls-position="right" /><span class="form-suffix">元/有效订单</span></el-form-item></el-col>
             <el-col :span="12"><el-form-item label="省代分红" prop="provinceCarDividendYuan"><el-input-number v-model="form.provinceCarDividendYuan" :min="0" :precision="2" :step="100" controls-position="right" /><span class="form-suffix">元/单</span></el-form-item></el-col>
             <el-col :span="12"><el-form-item label="市代分红" prop="cityCarDividendYuan"><el-input-number v-model="form.cityCarDividendYuan" :min="0" :precision="2" :step="100" controls-position="right" /><span class="form-suffix">元/单</span></el-form-item></el-col>
             <el-col :span="12"><el-form-item label="区县代分红" prop="districtCarDividendYuan"><el-input-number v-model="form.districtCarDividendYuan" :min="0" :precision="2" :step="100" controls-position="right" /><span class="form-suffix">元/单</span></el-form-item></el-col>
@@ -279,7 +279,7 @@ export default {
         salesmanDirectRewardYuan: amountRule('业务员直推奖励', { min: 0, allowZero: true }),
         storeDirectRewardYuan: amountRule('门店自营奖励', { min: 0, allowZero: true }),
         storeAssistRewardYuan: amountRule('门店协作奖励', { min: 0, allowZero: true }),
-        managerRewardYuan: amountRule('主管管理奖', { min: 0, allowZero: true }),
+        managerRewardYuan: amountRule('营销主管团队管理奖', { min: 0, allowZero: true }),
         provinceCarDividendYuan: amountRule('省代分红', { min: 0, allowZero: true }),
         cityCarDividendYuan: amountRule('市代分红', { min: 0, allowZero: true }),
         districtCarDividendYuan: amountRule('区县代分红', { min: 0, allowZero: true }),

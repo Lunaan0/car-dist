@@ -15,6 +15,8 @@ public class CarOrderLicensePageVO {
     private String customerPhone;
     private String storeName;
     private String vin;
+    /** 原始支付方式，用于控制全款归档和贷款抵押后的办结入口。 */
+    private String paymentType;
     private String licenseStatus;
     private String materialStatus;
     private Long handlerSysUserId;

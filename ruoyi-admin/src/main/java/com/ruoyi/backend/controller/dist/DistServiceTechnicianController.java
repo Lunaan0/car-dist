@@ -16,6 +16,7 @@ import com.ruoyi.backend.entity.vo.ServiceTechnicianRatingVO;
 import com.ruoyi.backend.service.IDistServiceTechnicianService;
 import com.ruoyi.backend.service.TechnicianOrderService;
 import com.ruoyi.backend.service.ServiceTechnicianCertificateService;
+import com.ruoyi.backend.service.ServiceTechnicianRatingService;
 import com.ruoyi.common.annotation.Log;
 import com.ruoyi.common.core.domain.Result;
 import com.ruoyi.common.enums.BusinessType;
@@ -38,6 +39,7 @@ public class DistServiceTechnicianController {
     private final IDistServiceTechnicianService technicianService;
     private final TechnicianOrderService technicianOrderService;
     private final ServiceTechnicianCertificateService technicianCertificateService;
+    private final ServiceTechnicianRatingService technicianRatingService;
 
     @PreAuthorize("@ss.hasPermi('dist:service-technician:list')")
     @GetMapping("/list")
@@ -66,7 +68,7 @@ public class DistServiceTechnicianController {
     public Result<IPage<DistServiceTechnicianRatingLogVO>> ratingLogs(@PathVariable Long id,
                                                                        @RequestParam(defaultValue = "1") Integer pageNum,
                                                                        @RequestParam(defaultValue = "10") Integer pageSize) {
-        return Result.success(technicianService.listRatingLogs(id, pageNum, pageSize));
+        return Result.success(technicianRatingService.listRatingLogs(id, pageNum, pageSize));
     }
 
     @PreAuthorize("@ss.hasPermi('dist:service-technician:rating-edit')")
@@ -74,7 +76,7 @@ public class DistServiceTechnicianController {
     @PutMapping("/{id}/rating")
     public Result<ServiceTechnicianRatingVO> adjustRating(@PathVariable Long id,
                                                            @Valid @RequestBody ServiceTechnicianRatingUpdateDTO dto) {
-        return Result.success(technicianService.adjustRating(id, dto));
+        return Result.success(technicianRatingService.adjustRating(id, dto.getRating(), dto.getReason()));
     }
 
     @PreAuthorize("@ss.hasPermi('dist:service-technician:list')")

@@ -14,7 +14,6 @@ import com.ruoyi.backend.entity.dto.ServiceTechnicianApplyDTO;
 import com.ruoyi.backend.entity.dto.ServiceTechnicianAuditDTO;
 import com.ruoyi.backend.entity.dto.TechnicianLocationUpdateDTO;
 import com.ruoyi.backend.entity.dto.ServiceTechnicianOrderPageDTO;
-import com.ruoyi.backend.entity.dto.ServiceTechnicianRatingUpdateDTO;
 import com.ruoyi.backend.entity.dto.ServiceTechnicianSkillApplyDTO;
 import com.ruoyi.backend.entity.vo.ServiceTechnicianSkillOptionVO;
 import com.ruoyi.backend.entity.vo.DistServiceTechnicianManageVO;
@@ -22,9 +21,7 @@ import com.ruoyi.backend.entity.vo.DistServiceTechnicianSkillVO;
 import com.ruoyi.backend.entity.vo.DistServiceTechnicianSkillSummaryVO;
 import com.ruoyi.backend.entity.vo.DistServiceTechnicianDetailVO;
 import com.ruoyi.backend.entity.vo.ServiceTechnicianPerformanceVO;
-import com.ruoyi.backend.entity.vo.DistServiceTechnicianRatingLogVO;
 import com.ruoyi.backend.entity.vo.ServiceTechnicianOrderVO;
-import com.ruoyi.backend.entity.vo.ServiceTechnicianRatingVO;
 import com.ruoyi.backend.enums.ServiceTechnicianSkill;
 import com.ruoyi.backend.mapper.DistServiceTechnicianMapper;
 import com.ruoyi.backend.mapper.DistServiceTechnicianSkillMapper;
@@ -128,20 +125,6 @@ public class DistServiceTechnicianServiceImpl extends ServiceImpl<DistServiceTec
                 PageUtils.normalizePageSize(effectiveQuery.getPageSize(), 10, 100)),
             technicianId, orderType, trimToNull(effectiveQuery.getOrderStatus()),
             "ALL".equals(reviewStatus) ? null : reviewStatus, effectiveQuery.getScore());
-    }
-
-    @Override
-    public IPage<DistServiceTechnicianRatingLogVO> listRatingLogs(Long technicianId, Integer pageNum, Integer pageSize) {
-        getRequired(technicianId);
-        return technicianRatingService.listRatingLogs(technicianId, pageNum, pageSize);
-    }
-
-    @Override
-    public ServiceTechnicianRatingVO adjustRating(Long technicianId, ServiceTechnicianRatingUpdateDTO dto) {
-        if (dto == null) {
-            throw new ServiceException("评分调整参数不能为空");
-        }
-        return technicianRatingService.adjustRating(technicianId, dto.getRating(), dto.getReason());
     }
 
     private DistServiceTechnicianManageVO toManageVO(DistServiceTechnician technician) {

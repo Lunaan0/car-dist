@@ -64,9 +64,6 @@ public interface IOrderService
     /** 后台确认或调整未支付的新车订单定金，金额单位为分。 */
     void updateDepositAmount(OrderDepositAmountUpdateDTO dto);
 
-    /** 由购车人本人确认最终落地费用和应补差额。 */
-    void confirmActualFees(Long ownerUserId, Long orderId, Long feeRevision);
-
     /** 确认购车款到账，并将订单推进为可交付状态。 */
     void confirmPayment(OrderPaymentConfirmDTO dto);
 
@@ -90,6 +87,15 @@ public interface IOrderService
 
     /** 确认实车实际交付，并按订单快照启用质保。 */
     void confirmDelivery(Long id, OrderDeliveryConfirmDTO dto);
+
+    /**
+     * 客户确认已顺利提车后完成订单交付收口。
+     *
+     * <p>该方法不暴露给后台控制器。调用方必须先完成客户身份和交付档案状态校验，
+     * 防止门店单方登记交车资料后直接写入正式交付事实。</p>
+     */
+    void completeDeliveryAfterOwnerConfirmation(Long id, java.time.LocalDateTime deliveredTime,
+                                                Long deliveryEmployeeUserId);
 
     /** 查询当前订单所属门店中可作为交车人的员工选项。*/
     List<OrderDeliveryEmployeeOptionVO> listDeliveryEmployeeOptions(Long id);

@@ -38,6 +38,7 @@ import com.ruoyi.backend.mapper.CarOrderLicenseMaterialMapper;
 import com.ruoyi.backend.mapper.CarVehicleMapper;
 import com.ruoyi.backend.mapper.DistOrderMapper;
 import com.ruoyi.backend.service.ICarOrderLicenseService;
+import com.ruoyi.backend.service.OrderDeliveryService;
 import com.ruoyi.backend.service.DepartmentTaskScopePolicy;
 import com.ruoyi.backend.service.BusinessOutboxService;
 import com.ruoyi.backend.service.PurchaseFeeFinalizationService;
@@ -105,6 +106,7 @@ public class CarOrderLicenseServiceImpl implements ICarOrderLicenseService {
     private final ObjectStorageService objectStorageService;
     private final PurchaseFeeFinalizationService purchaseFeeFinalizationService;
     private final BusinessOutboxService outboxService;
+    private final OrderDeliveryService orderDeliveryService;
 
     @Override
     public IPage<CarOrderLicensePageVO> listPage(CarOrderLicensePageDTO query) {
@@ -122,6 +124,7 @@ public class CarOrderLicenseServiceImpl implements ICarOrderLicenseService {
         CarOrderLicenseDetailVO detail = licenseMapper.selectManageDetail(id, DepartmentTaskScopePolicy.resolveCurrent());
         if (detail == null) throw new ServiceException("上牌工单不存在");
         detail.setMaterials(listMaterials(id));
+        detail.setDeliveryRecord(orderDeliveryService.getForLicenseDepartment(detail.getOrderId()));
         Set<String> displayedOwnerPreferences = new HashSet<>();
         detail.setEvents(eventMapper.selectList(new LambdaQueryWrapper<CarOrderLicenseEvent>()
                 .eq(CarOrderLicenseEvent::getLicenseId, id).orderByDesc(CarOrderLicenseEvent::getId))
@@ -295,6 +298,9 @@ public class CarOrderLicenseServiceImpl implements ICarOrderLicenseService {
         updateLicense(license, previousStatus);
         appendEvent(license.getId(), "TEMP_PLATE_REVIEW", previousStatus, license.getLicenseStatus(),
             "临牌资料" + ("APPROVED".equals(result) ? "审核通过" : "审核驳回：" + remark));
+        if ("APPROVED".equals(result)) {
+            appendTempPlateReleasedEvent(license, "APPROVED");
+        }
     }
 
     @Override
@@ -338,6 +344,7 @@ public class CarOrderLicenseServiceImpl implements ICarOrderLicenseService {
         license.setLicenseStatus("READY_FOR_DELIVERY");
         updateLicense(license, previousStatus);
         appendEvent(license.getId(), "FORCE_DELIVERY", previousStatus, "READY_FOR_DELIVERY", "临牌未完成，强制放行：" + reason);
+        appendTempPlateReleasedEvent(license, "FORCED");
     }
 
     @Override
@@ -358,11 +365,12 @@ public class CarOrderLicenseServiceImpl implements ICarOrderLicenseService {
         if (!Set.of("PENDING", "PROCESSING", "COMPLETED").contains(status)) {
             throw new ServiceException("抵押状态不合法");
         }
-        if ("MORTGAGE_PENDING".equals(previousStatus) && !Set.of("PENDING", "PROCESSING").contains(status)) {
+        if (("ARCHIVED".equals(previousStatus) || "MORTGAGE_PENDING".equals(previousStatus))
+            && !"PROCESSING".equals(status)) {
             throw new ServiceException("待抵押任务必须先进入办理中，不能直接完成");
         }
-        if ("MORTGAGE_PROCESSING".equals(previousStatus) && !Set.of("PROCESSING", "COMPLETED").contains(status)) {
-            throw new ServiceException("抵押办理状态不能回退");
+        if ("MORTGAGE_PROCESSING".equals(previousStatus) && !"COMPLETED".equals(status)) {
+            throw new ServiceException("抵押办理中只能确认完成，不能回退或重复开始");
         }
         String certificateKey = trimToNull(dto.getMortgageCertificateObjectKey());
         if ("COMPLETED".equals(status)
@@ -379,8 +387,9 @@ public class CarOrderLicenseServiceImpl implements ICarOrderLicenseService {
         license.setMortgageCompletedTime("COMPLETED".equals(status) ? LocalDateTime.now() : null);
         license.setLicenseStatus("COMPLETED".equals(status) ? "MORTGAGE_COMPLETED" : "MORTGAGE_PROCESSING");
         updateLicense(license, previousStatus);
+        String eventContent = "COMPLETED".equals(status) ? "抵押办理已完成，绿本已提交银行" : "开始办理车辆抵押";
         appendEvent(license.getId(), "MORTGAGE_UPDATE", previousStatus, license.getLicenseStatus(),
-            "抵押状态更新为：" + status);
+            eventContent + appendRemark(dto.getRemark()));
     }
 
     @Override
@@ -413,6 +422,18 @@ public class CarOrderLicenseServiceImpl implements ICarOrderLicenseService {
         CarOrderLicenseMaterial material = requireRegisteredObject(licenseId, key);
         String fileName = material == null ? key.substring(key.lastIndexOf('/') + 1) : material.getFileName();
         return objectStorageService.createPresignedDownloadUrl(null, key, fileName);
+    }
+
+    @Override
+    public String getDeliveryMaterialPreviewUrl(Long licenseId, Long materialId) {
+        CarOrderLicense license = requireLicense(licenseId);
+        return orderDeliveryService.previewForLicenseDepartment(license.getOrderId(), materialId);
+    }
+
+    @Override
+    public String getDeliveryMaterialDownloadUrl(Long licenseId, Long materialId) {
+        CarOrderLicense license = requireLicense(licenseId);
+        return orderDeliveryService.downloadForLicenseDepartment(license.getOrderId(), materialId);
     }
 
     @Override
@@ -698,6 +719,19 @@ public class CarOrderLicenseServiceImpl implements ICarOrderLicenseService {
         event.setOperatorName(SecurityUtils.getUsername());
         event.setCreateBy(SecurityUtils.getUsername());
         eventMapper.insert(event);
+    }
+
+    /**
+     * 临牌审核通过和强制放行最终表达的是同一个交付前置事实。统一事件按订单聚合，确保它与后续
+     * VEHICLE_DELIVERED 事件严格有序，并使用放行状态组成幂等键防止重复审核或请求重放生成重复任务。
+     */
+    private void appendTempPlateReleasedEvent(CarOrderLicense license, String releaseType) {
+        outboxService.append(
+            "car_order", license.getOrderId(), "TEMP_PLATE_RELEASED_FOR_DELIVERY",
+            "TEMP_PLATE_RELEASED_FOR_DELIVERY:" + license.getOrderId() + ":" + license.getLicenseStatus(),
+            java.util.Map.of("orderId", license.getOrderId(), "licenseId", license.getId(),
+                "releaseType", releaseType)
+        );
     }
 
     /** 将资料类型枚举转换为后台时间线使用的中文名称，未知值保留原值便于兼容扩展类型。 */

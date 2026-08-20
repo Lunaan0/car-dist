@@ -118,4 +118,46 @@
         LIMIT 1
     </select>
 
+    <select id="selectMarketingManagerApplicationPage"
+            resultType="com.ruoyi.backend.entity.vo.MarketingManagerAdminVO">
+        SELECT
+            u.id AS user_id,
+            u.real_name,
+            u.username,
+            u.phone,
+            u.role_type AS base_role,
+            r.mgr_order_count AS qualified_order_count,
+            r.mgr_target_count AS target_order_count,
+            u.company_id,
+            c.company_name,
+            u.store_id,
+            s.store_name,
+            r.mgr_apply_time AS apply_time,
+            r.mgr_status AS status,
+            r.mgr_approved_at AS approved_at,
+            r.mgr_approver_id AS approver_id,
+            r.mgr_reject_reason AS reject_reason
+        FROM dist_user_role r
+        INNER JOIN dist_user u ON u.id = r.user_id
+        LEFT JOIN dist_store s ON s.id = u.store_id
+        LEFT JOIN dist_company c ON c.id = u.company_id
+        <where>
+            r.mgr_status = #{status}
+            <if test="keyword != null and keyword != ''">
+                AND (
+                    u.real_name LIKE CONCAT('%', #{keyword}, '%')
+                    OR u.username LIKE CONCAT('%', #{keyword}, '%')
+                    OR u.phone LIKE CONCAT('%', #{keyword}, '%')
+                )
+            </if>
+            <if test="storeId != null">
+                AND u.store_id = #{storeId}
+            </if>
+        </where>
+        ORDER BY
+            CASE WHEN r.mgr_status = 'pending_store_review' THEN 0 ELSE 1 END,
+            r.mgr_apply_time DESC,
+            u.id DESC
+    </select>
+
 </mapper>
