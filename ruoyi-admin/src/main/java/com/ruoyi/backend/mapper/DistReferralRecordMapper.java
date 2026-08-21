@@ -16,6 +16,22 @@ import org.apache.ibatis.annotations.Select;
 public interface DistReferralRecordMapper extends BaseMapper<DistReferralRecord> {
 
     /**
+     * 统计有效车辆推荐数量。订单推荐按订单去重，没有订单的历史绑定记录按记录 ID 去重。
+     */
+    @Select("""
+        SELECT COUNT(DISTINCT CASE
+            WHEN r.order_id IS NULL THEN CONCAT('record:', r.id)
+            ELSE CONCAT('order:', r.order_id)
+        END)
+        FROM dist_referral_record r
+        WHERE r.referrer_id = #{referrerId}
+          AND r.referral_type = 'car'
+          AND (r.status IS NULL OR r.status NOT IN ('cancelled', 'refunded'))
+          AND (r.settle_status IS NULL OR r.settle_status <> 'reversed')
+        """)
+    long countValidVehicleReferrals(@Param("referrerId") Long referrerId);
+
+    /**
      * 统计当前用户推荐的有效新车订单数。
      *
      * <p>资格口径是“3 张已支付订金的有效新车订单”。同一车主的多张独立订单可以累计，

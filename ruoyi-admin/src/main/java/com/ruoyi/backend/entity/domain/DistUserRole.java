@@ -91,8 +91,8 @@ public class DistUserRole extends BaseEntity {
     private Boolean isMarketingMgr;
 
     /**
-     * 主管状态(not_qualified/qualified/pending_store_review/rejected/effective)。
-     * approved_pending_contract/pending_contract 仅可能存在于迁移前的历史数据。
+     * 主管状态(not_qualified/qualified/pending_store_review/rejected/pending_contract/effective)。
+     * 该字段是营销主管资格流程的唯一状态机，不能再使用基础账号的 job_status 承载待审核或待签合同状态。
      */
     private String mgrStatus;
 

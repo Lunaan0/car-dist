@@ -32,6 +32,10 @@ public class DistLoanReferralBenefit {
     private Long handlerSysUserId;
     private LocalDateTime depositPaidTime;
     private LocalDateTime appliedTime;
+    private LocalDateTime submittedTime;
+    private Long reviewedBy;
+    private LocalDateTime reviewedTime;
+    private String rejectReason;
     private LocalDateTime fulfilledTime;
     private LocalDateTime reversedTime;
     private LocalDateTime createTime;

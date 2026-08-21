@@ -105,6 +105,12 @@ public class OrderDepartmentTaskService extends ServiceImpl<OrderDepartmentTaskM
             unblock(event.getAggregateId(), "payment", "final_payment", null);
             return;
         }
+        if ("PURCHASE_FEE_STATUS_CHANGED".equals(type)) {
+            JsonNode payload = readPayload(event);
+            syncFinalFeeTask(event.getAggregateId(), payload.path("feeStatus").asText(),
+                payload.path("missingItems"));
+            return;
+        }
         if ("LOAN_MATERIALS_SUBMITTED".equals(type)) {
             startFinanceReviewRound(event.getAggregateId());
             recordFlow(event, event.getAggregateId(), CarOrderCurrentStep.FINANCE_HANDLE,
@@ -256,6 +262,30 @@ public class OrderDepartmentTaskService extends ServiceImpl<OrderDepartmentTaskM
         if (changed || isTaskActionable(orderId, department, taskType, 1)) {
             publishActionableTaskNotice(orderId, department, taskType, 1);
         }
+    }
+
+    /** 费用收集、后台确认、车主确认和尾款支付是单向阶段，尾款任务只在车主确认费用后开放。 */
+    private void syncFinalFeeTask(Long orderId, String feeStatus, JsonNode missingItems) {
+        if (PurchaseFeeFinalizationService.STATUS_CONFIRMED.equals(feeStatus)) {
+            unblock(orderId, "payment", "final_payment", "最终费用已确认，等待车主支付尾款或首付差额");
+            return;
+        }
+        String reason;
+        if (PurchaseFeeFinalizationService.STATUS_OWNER_CONFIRMATION_REQUIRED.equals(feeStatus)) {
+            reason = "等待车主确认最终落地费用";
+        } else if (PurchaseFeeFinalizationService.STATUS_BACKEND_CONFIRMATION_REQUIRED.equals(feeStatus)) {
+            reason = "五项最终费用已齐，等待订单经办人复核并提交车主确认";
+        } else {
+            List<String> missing = new java.util.ArrayList<>();
+            if (missingItems != null && missingItems.isArray()) {
+                missingItems.forEach(item -> {
+                    if (!item.asText().isBlank()) missing.add(item.asText());
+                });
+            }
+            reason = missing.isEmpty() ? "等待各部门登记最终费用实额"
+                : "等待登记最终费用：" + String.join("、", missing);
+        }
+        blockTask(orderId, "payment", "final_payment", reason);
     }
 
     public void markProcessing(Long orderId, String department, String taskType) {

@@ -28,6 +28,9 @@ public class AppReferralIncomeVO {
     @Schema(description = "全部推荐记录数量", example = "28")
     private Integer referralRecordCount;
 
+    @Schema(description = "车辆推广进度（已建立推荐关系，与成功交付里程碑分开统计）")
+    private PromotionProgressVO promotionProgress;
+
     @Schema(description = "累计推广收益，单位分", example = "1580000")
     private Long totalIncomeCents;
 
@@ -39,6 +42,24 @@ public class AppReferralIncomeVO {
 
     @Schema(description = "门店推荐奖励规则")
     private StoreRewardRuleVO storeRewardRule;
+
+    @Data
+    @Builder
+    @NoArgsConstructor
+    @AllArgsConstructor
+    @Schema(description = "车辆推广进度")
+    public static class PromotionProgressVO {
+        @Schema(description = "已建立的车辆推荐数量", example = "1")
+        private Integer referralCount;
+        @Schema(description = "里程碑兼容数量，现与有效车辆推荐数量一致；交付数量请读取权益状态", example = "1")
+        private Integer deliveredCount;
+        @Schema(description = "里程碑目标数量", example = "10")
+        private Integer targetCount;
+        @Schema(description = "已建立推荐关系进度百分比", example = "10")
+        private Integer referralProgressPercent;
+        @Schema(description = "里程碑进度百分比（与有效车辆推荐数量一致）", example = "10")
+        private Integer milestoneProgressPercent;
+    }
 
     @Data
     @Builder
@@ -64,7 +85,7 @@ public class AppReferralIncomeVO {
     @AllArgsConstructor
     @Schema(description = "推广里程碑原始进度")
     public static class MilestoneProgressVO {
-        @Schema(description = "当前数量", example = "5")
+        @Schema(description = "有效车辆推荐数量（不要求交付，已取消/退款不计）", example = "5")
         private Integer currentCount;
         @Schema(description = "目标数量", example = "10")
         private Integer targetCount;
@@ -76,6 +97,8 @@ public class AppReferralIncomeVO {
         private Long carPriceLimitCents;
         @Schema(description = "是否仅有一次里程碑机会")
         private Boolean usedOnce;
+        @Schema(description = "当前是否可以提交整车贷款结清申请")
+        private Boolean canApplySettlement;
         @Schema(description = "达成后的奖励模式 cash_only/continue")
         private String postMilestoneMode;
     }
@@ -150,6 +173,10 @@ public class AppReferralIncomeVO {
         private String rewardMode;
         private String ruleVersion;
         private String benefitStatus;
+        @Schema(description = "当前是否可以提交一期月供抵扣申请")
+        private Boolean canApplyMonthlyOffset;
+        @Schema(description = "最近一次金融审核驳回原因")
+        private String benefitRejectReason;
     }
 
     @Data
@@ -162,9 +189,12 @@ public class AppReferralIncomeVO {
         private String activeLoanInstitution;
         private Long remainingPrincipalCents;
         private Integer pendingDeliveryBenefits;
+        private Integer claimableBenefits;
+        private Integer reviewPendingBenefits;
         private Integer financePendingBenefits;
         private Integer validMilestoneCount;
         private Long settlementCaseId;
         private String settlementStatus;
+        private Boolean settlementLifetimeUsed;
     }
 }

@@ -152,6 +152,19 @@ public class DistContractSignRecord extends BaseEntity {
     private String evidenceUrl;
     private LocalDateTime archivedAt;
 
+    /** 私有对象存储中的稳定归档位置；接口只动态返回短时预签名地址。 */
+    private String archiveBucket;
+    private String archiveObjectKey;
+    private String archiveFileName;
+    private String archiveFileSha256;
+    /** waiting_signature/pending/processing/ready/failed/not_required。 */
+    private String archiveStatus;
+    /** 本地模拟合同 PDF 模板版本；腾讯归档文件不依赖本字段。 */
+    private String archiveRenderVersion;
+    private Integer archiveRetryCount;
+    private LocalDateTime archiveNextRetryAt;
+    private String archiveError;
+
     /** 本合同快照选定的腾讯电子签企业主体和印章。 */
     private String companyTenantId;
     private String sealId;

@@ -3,8 +3,17 @@ package com.ruoyi.backend.controller.dist;
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.ruoyi.backend.entity.dto.MarketingManagerAdminQueryDTO;
 import com.ruoyi.backend.entity.dto.MarketingManagerAdminReviewDTO;
+import com.ruoyi.backend.entity.dto.MarketingManagerApplicationQueryDTO;
 import com.ruoyi.backend.entity.vo.MarketingManagerAdminVO;
 import com.ruoyi.backend.entity.vo.AppMarketingManagerStoreVO;
+import com.ruoyi.backend.entity.vo.MarketingManagerApplicationDetailVO;
+import com.ruoyi.backend.entity.vo.MarketingManagerApplicationVO;
+import com.ruoyi.backend.entity.vo.MarketingManagerDetailVO;
+import com.ruoyi.backend.entity.vo.MarketingManagerRosterVO;
+import com.ruoyi.backend.entity.vo.MarketingManagerSummaryVO;
+import com.ruoyi.backend.entity.vo.MarketingManagerTeamMemberManageVO;
+import com.ruoyi.backend.entity.vo.MarketingManagerTeamOrderManageVO;
+import com.ruoyi.backend.service.MarketingManagerManagementService;
 import com.ruoyi.backend.service.MarketingManagerOnboardingService;
 import com.ruoyi.common.annotation.Log;
 import com.ruoyi.common.core.domain.Result;
@@ -29,11 +38,60 @@ import java.util.List;
 public class MarketingManagerController {
 
     private final MarketingManagerOnboardingService onboardingService;
+    private final MarketingManagerManagementService managementService;
+
+    @PreAuthorize("@ss.hasPermi('dist:marketingManager:list')")
+    @GetMapping("/summary")
+    public Result<MarketingManagerSummaryVO> summary() {
+        return Result.success(managementService.getSummary());
+    }
 
     @PreAuthorize("@ss.hasPermi('dist:marketingManager:list')")
     @GetMapping("/list")
     public Result<IPage<MarketingManagerAdminVO>> list(MarketingManagerAdminQueryDTO query) {
         return Result.success(onboardingService.listAdminApplications(query));
+    }
+
+    @PreAuthorize("@ss.hasPermi('dist:marketingManager:list')")
+    @GetMapping("/applications")
+    public Result<IPage<MarketingManagerApplicationVO>> applications(MarketingManagerApplicationQueryDTO query) {
+        return Result.success(managementService.listApplications(query));
+    }
+
+    @PreAuthorize("@ss.hasPermi('dist:marketingManager:query')")
+    @GetMapping("/applications/{id}")
+    public Result<MarketingManagerApplicationDetailVO> applicationDetail(@PathVariable Long id) {
+        return Result.success(managementService.getApplicationDetail(id));
+    }
+
+    @PreAuthorize("@ss.hasPermi('dist:marketingManager:list')")
+    @GetMapping("/managers")
+    public Result<IPage<MarketingManagerRosterVO>> managers(Integer pageNum, Integer pageSize,
+                                                              String keyword, Long storeId, Long companyId) {
+        return Result.success(managementService.listManagers(pageNum, pageSize, keyword, storeId, companyId));
+    }
+
+    @PreAuthorize("@ss.hasPermi('dist:marketingManager:query')")
+    @GetMapping("/managers/{userId}")
+    public Result<MarketingManagerDetailVO> managerDetail(@PathVariable Long userId) {
+        return Result.success(managementService.getManagerDetail(userId));
+    }
+
+    @PreAuthorize("@ss.hasPermi('dist:marketingManager:query')")
+    @GetMapping("/managers/{userId}/members")
+    public Result<IPage<MarketingManagerTeamMemberManageVO>> managerMembers(@PathVariable Long userId,
+                                                                               Integer pageNum, Integer pageSize,
+                                                                               String keyword, String roleType,
+                                                                               String depthScope) {
+        return Result.success(managementService.listManagerMembers(userId, pageNum, pageSize,
+            keyword, roleType, depthScope));
+    }
+
+    @PreAuthorize("@ss.hasPermi('dist:marketingManager:query')")
+    @GetMapping("/managers/{userId}/orders")
+    public Result<IPage<MarketingManagerTeamOrderManageVO>> managerOrders(@PathVariable Long userId,
+                                                                            Integer pageNum, Integer pageSize) {
+        return Result.success(managementService.listManagerOrders(userId, pageNum, pageSize));
     }
 
     @PreAuthorize("@ss.hasPermi('dist:marketingManager:list')")

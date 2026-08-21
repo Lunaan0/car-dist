@@ -56,6 +56,10 @@ export function confirmReferralPayment(data) {
   return request({ url: '/dist-finance/case/referral-payment-work/confirm', method: 'put', data })
 }
 
+export function reviewReferralPayment(benefitId, data) {
+  return request({ url: `/dist-finance/case/referral-payment-work/${benefitId}/review`, method: 'put', data })
+}
+
 export function getReferralPaymentProof(benefitId) {
   return request({ url: `/dist-finance/case/referral-payment-work/${benefitId}/proof`, method: 'get' })
 }
@@ -70,6 +74,10 @@ export function saveLoanSettlementQuote(data) {
 
 export function confirmLoanSettlementPayment(data) {
   return request({ url: '/dist-finance/case/loan-settlement/payment', method: 'put', data })
+}
+
+export function reviewLoanSettlement(settlementCaseId, data) {
+  return request({ url: `/dist-finance/case/loan-settlement/${settlementCaseId}/review`, method: 'put', data })
 }
 
 export function getLoanSettlementProof(settlementCaseId) {

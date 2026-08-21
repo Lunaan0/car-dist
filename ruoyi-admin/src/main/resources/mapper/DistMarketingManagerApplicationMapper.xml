@@ -1,0 +1,137 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.ruoyi.backend.mapper.DistMarketingManagerApplicationMapper">
+
+    <select id="selectApplicationPage" resultType="com.ruoyi.backend.entity.vo.MarketingManagerApplicationVO">
+        SELECT
+            a.id, a.user_id, a.applicant_name, a.username, a.phone, a.base_role,
+            a.company_id, a.company_name, a.store_id, a.store_name,
+            a.qualified_order_count, a.target_order_count, a.application_status,
+            a.approver_id, a.approver_name, a.applied_at, a.reviewed_at, a.reject_reason,
+            a.contract_record_id, a.contract_no, a.contract_status, a.contract_signed_at,
+            a.effective_at, a.source_type
+        FROM dist_marketing_manager_application a
+        <where>
+            <if test="query.keyword != null and query.keyword != ''">
+                AND (a.applicant_name LIKE CONCAT('%', #{query.keyword}, '%')
+                    OR a.username LIKE CONCAT('%', #{query.keyword}, '%')
+                    OR a.phone LIKE CONCAT('%', #{query.keyword}, '%')
+                    OR a.contract_no LIKE CONCAT('%', #{query.keyword}, '%'))
+            </if>
+            <if test="query.companyId != null">AND a.company_id = #{query.companyId}</if>
+            <if test="query.storeId != null">AND a.store_id = #{query.storeId}</if>
+            <if test="query.status != null and query.status != ''">
+                AND (a.application_status = #{query.status}
+                    <if test="query.status == 'pending_contract'">OR a.application_status = 'approved_pending_contract'</if>)
+            </if>
+            <if test="query.approverId != null">AND a.approver_id = #{query.approverId}</if>
+            <if test="query.approverKeyword != null and query.approverKeyword != ''">
+                AND EXISTS (
+                    SELECT 1 FROM sys_user reviewer
+                    WHERE reviewer.user_id = a.approver_id
+                      AND (reviewer.nick_name LIKE CONCAT('%', #{query.approverKeyword}, '%')
+                        OR reviewer.user_name LIKE CONCAT('%', #{query.approverKeyword}, '%'))
+                )
+            </if>
+            <if test="query.sourceType != null and query.sourceType != ''">AND a.source_type = #{query.sourceType}</if>
+            <if test="query.appliedBegin != null and query.appliedBegin != ''">AND a.applied_at <![CDATA[ >= ]]> #{query.appliedBegin}</if>
+            <if test="query.appliedEnd != null and query.appliedEnd != ''">AND a.applied_at <![CDATA[ <= ]]> #{query.appliedEnd}</if>
+            <if test="query.reviewedBegin != null and query.reviewedBegin != ''">AND a.reviewed_at <![CDATA[ >= ]]> #{query.reviewedBegin}</if>
+            <if test="query.reviewedEnd != null and query.reviewedEnd != ''">AND a.reviewed_at <![CDATA[ <= ]]> #{query.reviewedEnd}</if>
+        </where>
+        ORDER BY a.applied_at DESC, a.id DESC
+    </select>
+
+    <select id="selectApplicationDetail" resultType="com.ruoyi.backend.entity.vo.MarketingManagerApplicationVO">
+        SELECT
+            a.id, a.user_id, a.applicant_name, a.username, a.phone, a.base_role,
+            a.company_id, a.company_name, a.store_id, a.store_name,
+            a.qualified_order_count, a.target_order_count, a.application_status,
+            a.approver_id, a.approver_name, a.applied_at, a.reviewed_at, a.reject_reason,
+            a.contract_record_id, a.contract_no, a.contract_status, a.contract_signed_at,
+            a.effective_at, a.source_type
+        FROM dist_marketing_manager_application a
+        WHERE a.id = #{id}
+        LIMIT 1
+    </select>
+
+    <select id="selectRosterPage" resultType="com.ruoyi.backend.entity.vo.MarketingManagerRosterVO">
+        SELECT
+            u.id AS user_id, u.real_name, u.username, u.phone, u.role_type AS base_role,
+            u.company_id, c.company_name, u.store_id, s.store_name,
+            r.mgr_effective_at AS effective_at,
+            e.approved_at AS employment_approved_at,
+            contract.id AS contract_record_id, contract.contract_no, contract.contract_status,
+            contract.signed_at AS contract_signed_at,
+            reward.direct_team_cnt AS direct_team_count,
+            reward.all_team_cnt AS team_total_count,
+            reward.manager_bonus_total_cents
+        FROM dist_user_role r
+        INNER JOIN dist_user u ON u.id = r.user_id
+        INNER JOIN dist_store_employment e ON e.id = (
+            SELECT latest_e.id FROM dist_store_employment latest_e
+            WHERE latest_e.user_id = u.id
+              AND latest_e.store_id = u.store_id
+              AND latest_e.employment_type = 'marketing_manager'
+              AND latest_e.employment_status = 'effective'
+            ORDER BY latest_e.effective_at DESC, latest_e.id DESC LIMIT 1
+        )
+        LEFT JOIN dist_company c ON c.id = u.company_id
+        LEFT JOIN dist_store s ON s.id = u.store_id
+        LEFT JOIN dist_referral_reward reward ON reward.user_id = u.id
+        LEFT JOIN dist_contract_sign_record contract ON contract.id = (
+            SELECT latest_c.id FROM dist_contract_sign_record latest_c
+            WHERE latest_c.user_id = u.id
+              AND latest_c.contract_type = 'marketing_manager'
+              AND latest_c.contract_status = 'signed'
+            ORDER BY latest_c.signed_at DESC, latest_c.id DESC LIMIT 1
+        )
+        <where>
+            r.is_marketing_mgr = 1 AND r.mgr_status = 'effective'
+            <if test="keyword != null and keyword != ''">
+                AND (u.real_name LIKE CONCAT('%', #{keyword}, '%')
+                    OR u.username LIKE CONCAT('%', #{keyword}, '%')
+                    OR u.phone LIKE CONCAT('%', #{keyword}, '%')
+                    OR contract.contract_no LIKE CONCAT('%', #{keyword}, '%'))
+            </if>
+            <if test="storeId != null">AND u.store_id = #{storeId}</if>
+            <if test="companyId != null">AND u.company_id = #{companyId}</if>
+        </where>
+        ORDER BY COALESCE(r.mgr_effective_at, e.effective_at) DESC, u.id DESC
+    </select>
+
+    <select id="selectRosterByUserId" resultType="com.ruoyi.backend.entity.vo.MarketingManagerRosterVO">
+        SELECT
+            u.id AS user_id, u.real_name, u.username, u.phone, u.role_type AS base_role,
+            u.company_id, c.company_name, u.store_id, s.store_name,
+            r.mgr_effective_at AS effective_at,
+            e.approved_at AS employment_approved_at,
+            contract.id AS contract_record_id, contract.contract_no, contract.contract_status,
+            contract.signed_at AS contract_signed_at,
+            reward.direct_team_cnt AS direct_team_count,
+            reward.all_team_cnt AS team_total_count,
+            reward.manager_bonus_total_cents
+        FROM dist_user_role r
+        INNER JOIN dist_user u ON u.id = r.user_id
+        INNER JOIN dist_store_employment e ON e.id = (
+            SELECT latest_e.id FROM dist_store_employment latest_e
+            WHERE latest_e.user_id = u.id
+              AND latest_e.store_id = u.store_id
+              AND latest_e.employment_type = 'marketing_manager'
+              AND latest_e.employment_status = 'effective'
+            ORDER BY latest_e.effective_at DESC, latest_e.id DESC LIMIT 1
+        )
+        LEFT JOIN dist_company c ON c.id = u.company_id
+        LEFT JOIN dist_store s ON s.id = u.store_id
+        LEFT JOIN dist_referral_reward reward ON reward.user_id = u.id
+        LEFT JOIN dist_contract_sign_record contract ON contract.id = (
+            SELECT latest_c.id FROM dist_contract_sign_record latest_c
+            WHERE latest_c.user_id = u.id
+              AND latest_c.contract_type = 'marketing_manager'
+              AND latest_c.contract_status = 'signed'
+            ORDER BY latest_c.signed_at DESC, latest_c.id DESC LIMIT 1
+        )
+        WHERE r.is_marketing_mgr = 1 AND r.mgr_status = 'effective' AND u.id = #{userId}
+        LIMIT 1
+    </select>
+</mapper>

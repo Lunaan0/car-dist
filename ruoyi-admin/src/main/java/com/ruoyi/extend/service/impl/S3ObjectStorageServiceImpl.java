@@ -136,6 +136,30 @@ public class S3ObjectStorageServiceImpl implements ObjectStorageService {
     }
 
     @Override
+    public ObjectStorageUploadVo putBytes(byte[] content, String objectKey, String contentType,
+                                          ObjectStorageAccessPolicy accessPolicy) {
+        ensureServiceEnabled();
+        if (content == null || content.length == 0 || content.length > properties.getMaxFileSizeBytes()) {
+            throw new ServiceException("归档文件大小不符合对象存储限制");
+        }
+        String normalizedObjectKey = normalizeObjectKey(objectKey);
+        ensureObjectKeyNotBlank(normalizedObjectKey);
+        String trustedContentType = validateFileMetadata(normalizedObjectKey, contentType, content.length);
+        ObjectStorageAccessPolicy resolvedPolicy = normalizeAccessPolicy(accessPolicy);
+        String bucket = resolveBucket(resolvedPolicy);
+        ensureBucketExistsIfNecessary(bucket);
+        try {
+            PutObjectResponse response = getS3Client().putObject(PutObjectRequest.builder()
+                    .bucket(bucket).key(normalizedObjectKey).contentType(trustedContentType).build(),
+                RequestBody.fromBytes(content));
+            return buildUploadResult(bucket, normalizedObjectKey, FilenameUtils.getName(normalizedObjectKey), trustedContentType, content.length,
+                response.eTag());
+        } catch (SdkException exception) {
+            throw storageException("归档文件上传失败", exception);
+        }
+    }
+
+    @Override
     public String createPresignedPreviewUrl(String bucket, String objectKey) {
         return createPresignedGetUrl(bucket, objectKey, "inline", resolvePreviewContentType(objectKey));
     }

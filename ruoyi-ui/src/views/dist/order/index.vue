@@ -141,6 +141,30 @@
         <el-descriptions-item label="质保起止">{{ detail.warrantyStartDate || '-' }} 至 {{ detail.warrantyEndDate || '-' }}</el-descriptions-item>
         <el-descriptions-item label="质保范围" :span="2">{{ detail.warrantyScope || '-' }}</el-descriptions-item>
       </el-descriptions>
+      <el-alert
+        v-if="isNewPurchaseFlow(detail) && detail.flowBlockingReason"
+        :title="detail.flowBlockingReason"
+        :type="detail.flowNextAction === 'DELIVERY_PREPARATION' ? 'success' : 'warning'"
+        :closable="false"
+        show-icon
+        class="flow-guidance"
+      >
+        <template slot>
+          <div v-if="flowResponsiblePartyText" class="flow-guidance__owner">
+            当前责任方：{{ flowResponsiblePartyText }}
+          </div>
+          <div v-if="detail.missingFinalFeeItems && detail.missingFinalFeeItems.length" class="flow-guidance__missing">
+            缺失项目：{{ detail.missingFinalFeeItems.join('、') }}
+          </div>
+          <el-button
+            v-if="canHandleFlowNextAction"
+            type="text"
+            size="mini"
+            icon="el-icon-right"
+            @click="handleFlowNextAction"
+          >{{ flowNextActionText }}</el-button>
+        </template>
+      </el-alert>
       <div class="detail-section-title">配套礼品</div>
       <el-table :data="detail.gifts || []" size="mini" border empty-text="暂未配置配套礼品">
         <el-table-column label="礼品名称" prop="giftName" min-width="160" />
@@ -364,6 +388,7 @@ export default {
       deliveryRecord: null,
       customMaterialName: '',
       openDeliveryFromRoute: false,
+      openFeesFromRoute: false,
       deliveryMaterialGroups: [
         { type: 'PHOTO', label: '提车照片', accept: 'image/jpeg,image/png,image/webp' },
         { type: 'VIDEO', label: '提车视频', accept: 'video/mp4' },
@@ -450,12 +475,43 @@ export default {
     // 新购车订单的尾款到账时间保存在 finalPaymentPaidTime；旧订单继续沿用 orderPaidTime。
     // 不能以旧字段判断新车订单，否则从牌证页跳转后详情中没有可继续登记交车资料的入口。
     canRegisterDelivery() {
-      if (!this.detail || this.detail.deliveredTime || this.detail.orderStatus === 'canceled') {
-        return false
-      }
-      return this.isNewPurchaseFlow(this.detail)
-        ? Boolean(this.detail.finalPaymentPaidTime)
-        : Boolean(this.detail.orderPaidTime)
+      return !this.deliveryBlockingReason
+    },
+    deliveryBlockingReason() {
+      if (!this.detail || !this.detail.id) return '订单详情尚未加载完成'
+      if (this.detail.deliveredTime) return '订单已经完成正式交付'
+      if (this.detail.orderStatus === 'canceled') return '订单已经取消，不能登记交车资料'
+      if (this.detail.orderStatus === 'completed') return '订单已经完成，不能重复登记交车资料'
+      const paidTime = this.isNewPurchaseFlow(this.detail)
+        ? this.detail.finalPaymentPaidTime
+        : this.detail.orderPaidTime
+      if (!paidTime) return this.isNewPurchaseFlow(this.detail)
+        ? (this.detail.flowBlockingReason || '订单尾款尚未支付，暂不能登记交车资料')
+        : '订单尚未完成付款，暂不能登记交车资料'
+      if (this.detail.orderStatus !== 'processing') return '订单尚未进入办理中状态，请刷新订单进度后重试'
+      return ''
+    },
+    canHandleFlowNextAction() {
+      return ['FINANCE_PROCESSING', 'LICENSE_ACTUAL_FEES', 'INSURANCE_ACTUAL_FEE', 'BACKEND_FINAL_FEES']
+        .includes(this.detail.flowNextAction)
+    },
+    flowNextActionText() {
+      return ({
+        FINANCE_PROCESSING: '去金融工单查看办理进度',
+        LICENSE_ACTUAL_FEES: '去牌证工单登记订单实额',
+        INSURANCE_ACTUAL_FEE: '去保险工单登记保费实额',
+        BACKEND_FINAL_FEES: '打开最终费用确认'
+      })[this.detail.flowNextAction] || '查看下一步'
+    },
+    flowResponsiblePartyText() {
+      return ({
+        FINANCE: '金融部',
+        LICENSE: '牌证部',
+        INSURANCE: '保险部',
+        ORDER_OPERATOR: '订单经办人',
+        OWNER: '车主',
+        STORE: '门店'
+      })[this.detail.flowResponsibleParty] || ''
     },
     depositMaxYuan() {
       const maximumCents = this.detail.upfrontPaymentCents == null
@@ -490,6 +546,7 @@ export default {
       const orderId = Number(this.$route.query.id)
       if (Number.isInteger(orderId) && orderId > 0) {
         this.openDeliveryFromRoute = this.$route.query.action === 'delivery'
+        this.openFeesFromRoute = this.$route.query.action === 'fees'
         this.handleView({ id: orderId })
       }
     },
@@ -542,6 +599,10 @@ export default {
         wait_deposit: '待支付定金',
         wait_contract: '待签署合同',
         wait_material: '待提交贷款资料',
+        wait_finance: '贷款审核及放款中',
+        wait_actual_fees: '待登记最终费用',
+        wait_backend_fee_confirmation: '待后台确认最终费用',
+        wait_owner_fee_confirmation: '待车主确认最终费用',
         wait_final_payment: '待支付尾款',
         wait_vehicle: '待分配实车',
         ready_for_delivery: '待确认交付',
@@ -746,9 +807,19 @@ export default {
         this.payment = {}
         this.departmentTasks = []
         this.detailOpen = true
+        if (this.openFeesFromRoute) {
+          this.openFeesFromRoute = false
+          this.$nextTick(() => this.handleFeeConfirmation(this.detail))
+        }
         if (this.openDeliveryFromRoute) {
           this.openDeliveryFromRoute = false
-          this.$nextTick(() => this.handleDelivery(this.detail))
+          this.$nextTick(() => {
+            if (this.canRegisterDelivery) {
+              this.handleDelivery(this.detail)
+            } else {
+              this.$modal.msgWarning(this.deliveryBlockingReason)
+            }
+          })
         }
         // 新购车流程由定金和尾款两笔通用支付组成，不能再读取或操作旧整单流水。
         if (this.isNewPurchaseFlow(this.detail)) {
@@ -817,6 +888,10 @@ export default {
       }).catch(() => {})
     },
     handleDelivery(row) {
+      if (!this.canRegisterDelivery) {
+        this.$modal.msgWarning(this.deliveryBlockingReason)
+        return
+      }
       this.deliveryForm = {
         orderId: row.id,
         deliveredTime: this.currentDateTime(),
@@ -891,6 +966,12 @@ export default {
       })
     },
     submitDelivery() {
+      if (!this.canRegisterDelivery) {
+        this.$modal.msgWarning(this.deliveryBlockingReason)
+        this.deliveryOpen = false
+        this.refreshDetailAndList(this.deliveryForm.orderId)
+        return
+      }
       this.$refs.deliveryForm.validate(valid => {
         if (!valid) {
           return
@@ -925,6 +1006,35 @@ export default {
         }
         this.feeConfirmOpen = true
       })
+    },
+    handleFlowNextAction() {
+      if (this.detail.flowNextAction === 'BACKEND_FINAL_FEES') {
+        this.handleFeeConfirmation(this.detail)
+        return
+      }
+      if (this.detail.flowNextAction === 'LICENSE_ACTUAL_FEES') {
+        const licensePath = this.resolveBusinessMenuPath('carOrderLicense/handling')
+        if (!licensePath) {
+          this.$modal.msgWarning('当前账号未加载牌证办理菜单，请联系牌证部登记购置税和上牌服务费')
+          return
+        }
+        this.detailOpen = false
+        this.$router.push({ path: licensePath, query: { orderNo: this.detail.orderNo, action: 'fees' } })
+        return
+      }
+      const routeByAction = {
+        FINANCE_PROCESSING: { menuPath: 'dist-finance-case', label: '金融办理' },
+        INSURANCE_ACTUAL_FEE: { menuPath: 'dist-insurance', label: '保险办理' }
+      }
+      const target = routeByAction[this.detail.flowNextAction]
+      if (!target) return
+      const path = this.resolveBusinessMenuPath(target.menuPath)
+      if (!path) {
+        this.$modal.msgWarning(`当前账号未加载${target.label}菜单，请联系对应部门处理`)
+        return
+      }
+      this.detailOpen = false
+      this.$router.push({ path, query: { orderNo: this.detail.orderNo } })
     },
     finalFeePayload() {
       return {
@@ -1038,6 +1148,22 @@ export default {
 <style scoped>
 .mb12 {
   margin-bottom: 12px;
+}
+
+.flow-guidance {
+  margin-top: 14px;
+}
+
+.flow-guidance__missing {
+  margin-top: 6px;
+  color: #606266;
+  line-height: 20px;
+  overflow-wrap: anywhere;
+}
+
+.flow-guidance__owner {
+  color: #303133;
+  line-height: 20px;
 }
 
 .preview-remark {

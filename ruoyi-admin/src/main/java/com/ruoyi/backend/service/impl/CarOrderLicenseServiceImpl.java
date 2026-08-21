@@ -42,6 +42,7 @@ import com.ruoyi.backend.service.OrderDeliveryService;
 import com.ruoyi.backend.service.DepartmentTaskScopePolicy;
 import com.ruoyi.backend.service.BusinessOutboxService;
 import com.ruoyi.backend.service.PurchaseFeeFinalizationService;
+import com.ruoyi.backend.service.PurchaseOrderFlowGuidanceService;
 import com.ruoyi.common.exception.ServiceException;
 import com.ruoyi.common.utils.PageUtils;
 import com.ruoyi.common.utils.SecurityUtils;
@@ -105,6 +106,7 @@ public class CarOrderLicenseServiceImpl implements ICarOrderLicenseService {
     private final CarVehicleMapper carVehicleMapper;
     private final ObjectStorageService objectStorageService;
     private final PurchaseFeeFinalizationService purchaseFeeFinalizationService;
+    private final PurchaseOrderFlowGuidanceService purchaseOrderFlowGuidanceService;
     private final BusinessOutboxService outboxService;
     private final OrderDeliveryService orderDeliveryService;
 
@@ -125,6 +127,15 @@ public class CarOrderLicenseServiceImpl implements ICarOrderLicenseService {
         if (detail == null) throw new ServiceException("上牌工单不存在");
         detail.setMaterials(listMaterials(id));
         detail.setDeliveryRecord(orderDeliveryService.getForLicenseDepartment(detail.getOrderId()));
+        CarOrder order = orderMapper.selectById(detail.getOrderId());
+        CarOrderInfo info = orderInfoMapper.selectById(detail.getOrderId());
+        PurchaseOrderFlowGuidanceService.Guidance guidance = purchaseOrderFlowGuidanceService.resolve(order, info);
+        detail.setFlowNextAction(guidance.nextAction());
+        detail.setFlowBlockingReason(guidance.blockingReason());
+        detail.setFlowResponsibleParty(guidance.responsibleParty());
+        detail.setFlowTargetRoute(guidance.targetRoute());
+        detail.setFlowTargetTab(guidance.targetTab());
+        detail.setMissingFinalFeeItems(guidance.missingFinalFeeItems());
         Set<String> displayedOwnerPreferences = new HashSet<>();
         detail.setEvents(eventMapper.selectList(new LambdaQueryWrapper<CarOrderLicenseEvent>()
                 .eq(CarOrderLicenseEvent::getLicenseId, id).orderByDesc(CarOrderLicenseEvent::getId))

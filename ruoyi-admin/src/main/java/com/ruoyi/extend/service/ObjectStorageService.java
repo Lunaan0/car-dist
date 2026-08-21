@@ -13,6 +13,13 @@ public interface ObjectStorageService {
 
     ObjectStorageUploadVo upload(MultipartFile file, String folder, ObjectStorageAccessPolicy accessPolicy);
 
+    /**
+     * 服务端生成的合同、报表等二进制文件不能绕行成 MultipartFile。
+     * 调用方必须提供可信的文件名和内容类型，并按照业务归属选择访问策略。
+     */
+    ObjectStorageUploadVo putBytes(byte[] content, String objectKey, String contentType,
+                                   ObjectStorageAccessPolicy accessPolicy);
+
     String createPresignedGetUrl(String bucket, String objectKey);
 
     /**

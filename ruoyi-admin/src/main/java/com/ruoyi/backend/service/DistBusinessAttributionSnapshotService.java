@@ -197,7 +197,10 @@ public class DistBusinessAttributionSnapshotService
 
         if (resolvedStoreId == null) {
             for (AttributionNode attributionNode : nodes) {
-                if (Boolean.TRUE.equals(attributionNode.getEligible())) {
+                // 管理奖只依据冻结的推广链和最近有效主管，和购车客户是否已绑定来源门店无关。
+                // 其他分佣层级仍须保留来源门店门禁，避免无归属订单自动进入区域/门店分佣。
+                if (!LEVEL_MANAGER_SCOPE.equals(attributionNode.getLevelKey())
+                    && Boolean.TRUE.equals(attributionNode.getEligible())) {
                     attributionNode.setEligible(false);
                     attributionNode.setIneligibleReason("source_store_missing");
                 }

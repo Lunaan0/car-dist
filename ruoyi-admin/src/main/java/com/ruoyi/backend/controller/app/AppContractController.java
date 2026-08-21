@@ -4,7 +4,7 @@ import com.ruoyi.backend.entity.vo.AppContractDetailVO;
 import com.ruoyi.backend.entity.vo.AppContractSignCenterVO;
 import com.ruoyi.backend.entity.vo.ElectronicContractLaunchVO;
 import com.ruoyi.backend.entity.dto.MarketingManagerStoreApplyDTO;
-import com.ruoyi.backend.service.ElectronicSignProvider;
+import com.ruoyi.backend.service.ElectronicSignProviderRegistry;
 import com.ruoyi.backend.service.IDistContractSignRecordService;
 import com.ruoyi.backend.service.MarketingManagerOnboardingService;
 import com.ruoyi.backend.service.TencentEssCallbackReplayGuard;
@@ -35,7 +35,7 @@ public class AppContractController {
 
     private final IDistContractSignRecordService distContractSignRecordService;
     private final MarketingManagerOnboardingService marketingManagerOnboardingService;
-    private final ElectronicSignProvider electronicSignProvider;
+    private final ElectronicSignProviderRegistry electronicSignProviderRegistry;
     private final TencentEssCallbackReplayGuard callbackReplayGuard;
 
     @Operation(summary = "查询签约中心", description = "返回当前用户的合同签约中心卡片列表。")
@@ -77,10 +77,11 @@ public class AppContractController {
             getRequiredDistUserId(), orderId));
     }
 
-    @Operation(summary = "兼容旧版营销主管签约入口", description = "新流程审核通过即生效，不再生成门店合作协议。")
+    @Operation(summary = "获取营销主管劳务合作协议", description = "仅门店审核通过后的待签申请可获取合同；签署成功后主管资格才正式生效。")
     @PostMapping("/marketing-manager/prepare")
     public AjaxResult prepareMarketingManagerContract() {
-        throw new ServiceException("营销主管申请审核通过后直接生效，无需签署合作协议");
+        return AjaxResult.success(distContractSignRecordService.prepareMarketingManagerContract(
+            getRequiredDistUserId()));
     }
 
     @Operation(summary = "查询营销主管可申请加入的门店分公司")
@@ -152,7 +153,9 @@ public class AppContractController {
             @RequestHeader(value = "Content-Signature", required = false) String contentSignature) {
         TencentEssCallbackReplayGuard.ReplayClaim claim = null;
         try {
-            var callback = electronicSignProvider.verifyAndDecodeCallback(rawBody, contentSignature);
+            // 回调来源由 URL 固定为腾讯，不能因默认 Provider 切换而错误交给本地模拟实现。
+            var callback = electronicSignProviderRegistry.require("tencent_ess")
+                .verifyAndDecodeCallback(rawBody, contentSignature);
             claim = callbackReplayGuard.tryClaim(rawBody);
             if (claim == null) {
                 return ResponseEntity.ok(AjaxResult.success());

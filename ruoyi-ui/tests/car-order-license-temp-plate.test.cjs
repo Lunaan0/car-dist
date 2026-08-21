@@ -29,7 +29,7 @@ test('临牌已放行但尚未交付时引导到购车订单', () => {
   }
   assert.equal(canRegisterAcceptance(detail), false)
   assert.equal(acceptanceGuidance(detail).targetRoute, 'order')
-  assert.match(tempPlateGuidance(detail).message, /确认正式交付/)
+  assert.match(tempPlateGuidance(detail).message, /登记交车资料/)
 })
 
 test('资料、临牌和正式交付全部完成后允许登记受理', () => {

@@ -11,6 +11,7 @@ import com.ruoyi.backend.entity.dto.FinanceContactConfigDTO;
 import com.ruoyi.backend.entity.dto.LoanBenefitPaymentConfirmDTO;
 import com.ruoyi.backend.entity.dto.LoanSettlementPaymentDTO;
 import com.ruoyi.backend.entity.dto.LoanSettlementQuoteDTO;
+import com.ruoyi.backend.entity.dto.ReferralBenefitReviewDTO;
 import com.ruoyi.backend.entity.domain.DistLoanReferralBenefit;
 import com.ruoyi.backend.entity.domain.DistLoanSettlementCase;
 import com.ruoyi.backend.entity.vo.FinanceCaseVO;
@@ -136,6 +137,15 @@ public class DistFinanceCaseController {
         return Result.success(loanReferralBenefitService.listPaymentWorkOrders(status));
     }
 
+    @Log(title = "转介绍月供抵扣审核", businessType = BusinessType.UPDATE)
+    @PreAuthorize("@ss.hasPermi('dist:finance:audit')")
+    @PutMapping("/referral-payment-work/{benefitId}/review")
+    public Result<Void> reviewReferralPayment(@PathVariable Long benefitId,
+                                               @Valid @RequestBody ReferralBenefitReviewDTO dto) {
+        loanReferralBenefitService.reviewMonthlyApplication(benefitId, dto);
+        return Result.success();
+    }
+
     @PreAuthorize("@ss.hasPermi('dist:finance:query')")
     @GetMapping("/referral-payment-work/{benefitId}/proof")
     public Result<String> referralPaymentProof(@PathVariable Long benefitId) {
@@ -154,6 +164,15 @@ public class DistFinanceCaseController {
     @GetMapping("/loan-settlement/list")
     public Result<List<DistLoanSettlementCase>> loanSettlementList(String status) {
         return Result.success(loanReferralBenefitService.listSettlementCases(status));
+    }
+
+    @Log(title = "整车贷款结清申请审核", businessType = BusinessType.UPDATE)
+    @PreAuthorize("@ss.hasPermi('dist:finance:audit')")
+    @PutMapping("/loan-settlement/{settlementCaseId}/review")
+    public Result<Void> reviewLoanSettlement(@PathVariable Long settlementCaseId,
+                                              @Valid @RequestBody ReferralBenefitReviewDTO dto) {
+        loanReferralBenefitService.reviewSettlementApplication(settlementCaseId, dto);
+        return Result.success();
     }
 
     @PreAuthorize("@ss.hasPermi('dist:finance:query')")

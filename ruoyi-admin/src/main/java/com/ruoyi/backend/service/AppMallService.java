@@ -68,6 +68,7 @@ public class AppMallService {
     private final DistBusinessAttributionSnapshotService attributionSnapshotService;
     private final StoreAccessoryInventoryService storeAccessoryInventoryService;
     private final RedisCache redisCache;
+    private final AccessoryImageStorageService accessoryImageStorageService;
 
     public MallAccessoryPageVO list(Integer pageNum, Integer pageSize, String accessoryName, Integer categoryType) {
         DistAccessoryPageDTO pageDTO = new DistAccessoryPageDTO();
@@ -190,7 +191,7 @@ public class AppMallService {
             orderItem.setOrderId(order.getId());
             orderItem.setAccessoryId(accessory.getId());
             orderItem.setAccessoryName(accessory.getAccessoryName());
-            orderItem.setAccessoryImage(accessory.getAccessoryImage());
+            orderItem.setAccessoryImage(accessoryImageStorageService.normalizeForStorage(accessory.getAccessoryImage()));
             // 保存分类名称快照，前端配件订单详情页直接展示，无需再关联查询配件主表
             orderItem.setCategoryName(accessory.getCategoryType() != null ? accessory.getCategoryType().getName() : null);
             orderItem.setPrice(price);
@@ -475,7 +476,7 @@ public class AppMallService {
         vo.setCategoryType(entity.getCategoryType() != null ? entity.getCategoryType().getCode() : null);
         vo.setCategoryTypeName(entity.getCategoryType() != null ? entity.getCategoryType().getName() : null);
         vo.setAccessoryName(entity.getAccessoryName());
-        vo.setAccessoryImage(entity.getAccessoryImage());
+        vo.setAccessoryImage(accessoryImageStorageService.resolveDisplayUrl(entity.getAccessoryImage()));
         vo.setApplicableModel(entity.getApplicableModel());
         vo.setSpecification(entity.getSpecification());
         vo.setWarrantyDesc(entity.getWarrantyDesc());

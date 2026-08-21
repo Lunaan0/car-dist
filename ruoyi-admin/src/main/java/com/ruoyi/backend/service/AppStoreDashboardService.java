@@ -671,7 +671,8 @@ public class AppStoreDashboardService {
      * 成员管理只需要基础身份资料，不应向 App 下发用户实体中的组织链、账号和敏感字段。
      */
     private AppStoreEmployeeVO toMemberVo(DistUser member, EmployeeRoles roles) {
-        boolean managerApplication = isManagerPromotionApplicant(member, roles.roleMap());
+        boolean managerApplication = isManagerPromotionInProgress(member, roles.roleMap());
+        boolean pendingApproval = "pending".equals(member.getJobStatus()) || managerApplication;
         boolean supervisor = isEffectiveMarketingManager(member, roles);
         return AppStoreEmployeeVO.builder()
             .userId(member.getId())
@@ -680,10 +681,10 @@ public class AppStoreDashboardService {
             .avatar(member.getAvatar())
             .jobTitle(resolveJobTitle(member, supervisor, managerApplication))
             .jobStatus(resolveJobStatus(member))
-            .pendingApproval("pending".equals(member.getJobStatus()))
+            .pendingApproval(pendingApproval)
             .marketingManagerApplication(managerApplication)
             .staffRole(supervisor ? "sales_supervisor" : "salesman")
-            .applicationType("pending".equals(member.getJobStatus())
+            .applicationType(pendingApproval
                 ? (managerApplication ? "sales_supervisor" : "salesman") : null)
             .build();
     }
@@ -782,14 +783,15 @@ public class AppStoreDashboardService {
         int afterSaleCount = statistics.afterSaleCountByUser.getOrDefault(employee.getId(), 0);
         int maintenanceCount = statistics.maintenanceCountByUser.getOrDefault(employee.getId(), 0);
         int rescueCount = statistics.rescueCountByUser.getOrDefault(employee.getId(), 0);
-        boolean managerApplication = isManagerPromotionApplicant(employee, roles.roleMap());
+        boolean managerApplication = isManagerPromotionInProgress(employee, roles.roleMap());
+        boolean pendingApproval = "pending".equals(employee.getJobStatus()) || managerApplication;
         boolean supervisor = isEffectiveMarketingManager(employee, roles);
         return AppStoreEmployeeVO.builder().userId(employee.getId()).name(resolveName(employee))
             .phone(maskPhone(employee.getPhone())).avatar(employee.getAvatar()).jobTitle(resolveJobTitle(employee, supervisor, managerApplication))
-            .jobStatus(resolveJobStatus(employee)).pendingApproval("pending".equals(employee.getJobStatus()))
+            .jobStatus(resolveJobStatus(employee)).pendingApproval(pendingApproval)
             .marketingManagerApplication(managerApplication)
             .staffRole(supervisor ? "sales_supervisor" : "salesman")
-            .applicationType("pending".equals(employee.getJobStatus())
+            .applicationType(pendingApproval
                 ? (managerApplication ? "sales_supervisor" : "salesman") : null)
             .orderCount(orders.size()).dealCount(dealCount)
             .salesAmountCents(salesAmountCents).commissionCents(commissionCents)
@@ -918,6 +920,16 @@ public class AppStoreDashboardService {
         return role != null && MarketingManagerOnboardingService.STATUS_PENDING_REVIEW.equals(role.getMgrStatus());
     }
 
+    /**
+     * 主管申请的审核、待签状态保存在角色表，不能依赖或改写基础账号 job_status。
+     * 门店人员页据此继续展示待处理申请，且不会把 pending_contract 误作为账号状态返回。
+     */
+    private boolean isManagerPromotionInProgress(DistUser user, Map<Long, DistUserRole> roleMap) {
+        DistUserRole role = user == null ? null : roleMap.get(user.getId());
+        return role != null && (MarketingManagerOnboardingService.STATUS_PENDING_REVIEW.equals(role.getMgrStatus())
+            || MarketingManagerOnboardingService.STATUS_PENDING_CONTRACT.equals(role.getMgrStatus()));
+    }
+
     private boolean isEffectiveMarketingManager(DistUser user, EmployeeRoles roles) {
         DistUserRole role = user == null ? null : roles.roleMap().get(user.getId());
         return user != null && roles.effectiveManagerIds().contains(user.getId())
@@ -927,7 +939,7 @@ public class AppStoreDashboardService {
     }
 
     private String resolveJobTitle(DistUser user, boolean supervisor, boolean managerApplication) {
-        if (managerApplication && MarketingManagerOnboardingService.JOB_PENDING_REVIEW.equals(user.getJobStatus())) {
+        if (managerApplication) {
             return "销售主管申请";
         }
         return supervisor ? "销售主管" : "业务员";

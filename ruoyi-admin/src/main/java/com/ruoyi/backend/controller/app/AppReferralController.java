@@ -5,11 +5,13 @@ import com.ruoyi.backend.entity.vo.AppReferralIncomeVO;
 import com.ruoyi.backend.entity.vo.AppReferralManagerVO;
 import com.ruoyi.backend.entity.vo.AppManagerTeamOrderVO;
 import com.ruoyi.backend.entity.dto.MarketingManagerStoreApplyDTO;
+import com.ruoyi.backend.entity.dto.ReferralLoanApplicationDTO;
 import com.ruoyi.backend.service.MarketingManagerOnboardingService;
 import com.ruoyi.backend.entity.vo.OwnerReferralRewardRuleVO;
 import com.ruoyi.backend.service.IDeliveryRuleConfigService;
 import com.ruoyi.backend.service.IDistReferralRewardService;
 import com.ruoyi.backend.service.IncomeCompatibilityService;
+import com.ruoyi.backend.service.LoanReferralBenefitService;
 import com.ruoyi.backend.service.ReferralRelationshipService;
 import static com.ruoyi.backend.utils.AppSecurityUtils.getAppLoginUser;
 import static com.ruoyi.backend.utils.AppSecurityUtils.getRequiredDistUserId;
@@ -19,6 +21,7 @@ import io.swagger.v3.oas.annotations.tags.Tag;
 import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
@@ -36,6 +39,7 @@ public class AppReferralController {
     private final IncomeCompatibilityService incomeCompatibilityService;
     private final ReferralRelationshipService referralRelationshipService;
     private final MarketingManagerOnboardingService marketingManagerOnboardingService;
+    private final LoanReferralBenefitService loanReferralBenefitService;
 
     @Operation(summary = "查询车主转介绍奖励金额", description = "查询 App 端展示车主转介绍奖励时使用的有效金额；后台开关关闭时返回默认金额，开启时返回后台配置金额。")
     @GetMapping("/reward-rule")
@@ -59,6 +63,30 @@ public class AppReferralController {
             return AjaxResult.error("用户不存在");
         }
         return AjaxResult.success(incomeInfo);
+    }
+
+    @Operation(summary = "查询推荐权益可选贷款车辆", description = "按一期月供抵扣或整车贷款结清类型，查询当前车主仍可办理的贷款车辆原始数据。")
+    @GetMapping("/loan-options")
+    public AjaxResult getLoanOptions(@RequestParam String redemptionType) {
+        return AjaxResult.success(loanReferralBenefitService.listEligibleLoanOptions(
+            getRequiredDistUserId(), redemptionType));
+    }
+
+    @Operation(summary = "申请抵扣一期月供", description = "为当前用户指定的已交付推荐记录选择贷款车辆，并提交一期月供抵扣金融审核。")
+    @PostMapping("/records/{recordId}/monthly-offset-applications")
+    public AjaxResult submitMonthlyOffset(@PathVariable Long recordId,
+                                           @Valid @RequestBody ReferralLoanApplicationDTO dto) {
+        loanReferralBenefitService.submitMonthlyOffset(
+            getRequiredDistUserId(), recordId, dto.getLoanOrderId());
+        return AjaxResult.success();
+    }
+
+    @Operation(summary = "申请结清整车贷款", description = "达到十单里程碑后选择当前用户的一台有效贷款车辆，并提交终身一次的整车贷款结清审核。")
+    @PostMapping("/milestone/settlement-applications")
+    public AjaxResult submitSettlement(@Valid @RequestBody ReferralLoanApplicationDTO dto) {
+        loanReferralBenefitService.submitSettlementApplication(
+            getRequiredDistUserId(), dto.getLoanOrderId());
+        return AjaxResult.success();
     }
 
     @Operation(summary = "分页查询推荐记录", description = "分页查询当前 App 用户自己的推荐购车和推荐门店记录，支持按待转化、已成交阶段及关键词筛选。")

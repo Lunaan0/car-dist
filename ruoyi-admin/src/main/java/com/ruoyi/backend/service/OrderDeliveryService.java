@@ -30,7 +30,6 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.multipart.MultipartFile;
 
 import java.time.LocalDateTime;
-import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -408,7 +407,20 @@ public class OrderDeliveryService {
     private void validateOrderCanPrepare(CarOrder order) {
         if (order == null) throw new ServiceException("订单不存在");
         if (order.getDeliveredTime() != null) throw new ServiceException("订单已正式交付，不能修改交车资料");
-        if (order.getOrderStatus() != CarOrderStatus.PROCESSING) throw new ServiceException("订单当前状态不能登记交车资料");
+        boolean stagedPurchaseOrder = isStagedPurchaseOrder(order);
+        LocalDateTime paidTime = stagedPurchaseOrder
+            ? order.getFinalPaymentPaidTime() : order.getOrderPaidTime();
+        if (paidTime == null) {
+            throw new ServiceException(stagedPurchaseOrder
+                ? "订单尾款或首付差额尚未支付，不能登记交车资料"
+                : "订单尚未完成付款，不能登记交车资料");
+        }
+        if (order.getOrderStatus() == CarOrderStatus.CANCELED) {
+            throw new ServiceException("订单已取消，不能登记交车资料");
+        }
+        if (order.getOrderStatus() != CarOrderStatus.PROCESSING) {
+            throw new ServiceException("订单尚未进入办理中状态，不能登记交车资料");
+        }
         CarOrderInfo info = orderInfoMapper.selectById(order.getId());
         if (info == null || info.getVehicleId() == null) throw new ServiceException("订单尚未关联实车，不能登记交车资料");
         CarOrderLicense license = licenseMapper.selectOne(new LambdaQueryWrapper<CarOrderLicense>()
@@ -428,13 +440,23 @@ public class OrderDeliveryService {
         if (dto == null || dto.getDeliveredTime() == null || dto.getDeliveryEmployeeUserId() == null) {
             throw new ServiceException("实际交车时间和交车工作人员不能为空");
         }
-        LocalDateTime paidTime = order.getFinalPaymentPaidTime() == null ? order.getOrderPaidTime() : order.getFinalPaymentPaidTime();
+        LocalDateTime paidTime = isStagedPurchaseOrder(order)
+            ? order.getFinalPaymentPaidTime() : order.getOrderPaidTime();
         if (paidTime == null || dto.getDeliveredTime().isBefore(paidTime) || dto.getDeliveredTime().isAfter(LocalDateTime.now())) {
             throw new ServiceException("实际交车时间必须在有效付款时间之后且不能晚于当前时间");
         }
         if (!storeEmploymentService.isEffectiveEmployee(dto.getDeliveryEmployeeUserId(), order.getStoreId())) {
             throw new ServiceException("交车工作人员不是该门店的有效正式员工");
         }
+    }
+
+    /**
+     * 分阶段购车订单必须以尾款或首付差额到账时间作为交车付款事实；orderPaidTime 只兼容历史整单支付订单。
+     */
+    private boolean isStagedPurchaseOrder(CarOrder order) {
+        return order != null
+            && "new_car".equals(order.getOrderType())
+            && (order.getDepositAmountCents() != null || hasText(order.getPurchaseStage()));
     }
 
     private CarOrderDelivery newDelivery(CarOrder order, int revisionNo, String actorName) {

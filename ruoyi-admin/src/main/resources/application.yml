@@ -50,6 +50,13 @@ logging:
 
 # 分销财务异步事件配置
 dist:
+  contract:
+    sign:
+      # 新建合同时冻结 Provider；运行中调整配置不会篡改既有待签或已签合同。
+      default-provider: ${CONTRACT_SIGN_DEFAULT_PROVIDER:local_simulation}
+    archive:
+      # 历史模拟合同归档任务的小批量轮询间隔，失败记录按照数据库中的下一次重试时间退避。
+      fixed-delay-ms: ${CONTRACT_ARCHIVE_FIXED_DELAY_MS:60000}
   service-order:
     # 订单满五分钟后由定时任务兜底派给评分最高的合格技师；业务时间阈值由代码固定，频率可按部署负载调整。
     auto-dispatch:

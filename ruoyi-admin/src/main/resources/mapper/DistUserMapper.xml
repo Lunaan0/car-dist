@@ -136,11 +136,24 @@
             r.mgr_status AS status,
             r.mgr_approved_at AS approved_at,
             r.mgr_approver_id AS approver_id,
-            r.mgr_reject_reason AS reject_reason
+            approver.nick_name AS approver_name,
+            r.mgr_reject_reason AS reject_reason,
+            contract.id AS contract_record_id,
+            contract.contract_no,
+            contract.contract_status,
+            contract.signed_at AS contract_signed_at
         FROM dist_user_role r
         INNER JOIN dist_user u ON u.id = r.user_id
         LEFT JOIN dist_store s ON s.id = u.store_id
         LEFT JOIN dist_company c ON c.id = u.company_id
+        LEFT JOIN sys_user approver ON approver.user_id = r.mgr_approver_id
+        LEFT JOIN dist_contract_sign_record contract ON contract.id = (
+            SELECT latest_contract.id FROM dist_contract_sign_record latest_contract
+            WHERE latest_contract.user_id = u.id
+              AND latest_contract.contract_type = 'marketing_manager'
+              AND latest_contract.contract_status != 'cancelled'
+            ORDER BY latest_contract.id DESC LIMIT 1
+        )
         <where>
             r.mgr_status = #{status}
             <if test="keyword != null and keyword != ''">

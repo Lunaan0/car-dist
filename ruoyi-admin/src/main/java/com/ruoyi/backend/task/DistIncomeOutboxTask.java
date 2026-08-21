@@ -57,6 +57,7 @@ public class DistIncomeOutboxTask {
         "CAR_DEPOSIT_PAID",
         "CAR_FINAL_PAYMENT_PAID",
         "PURCHASE_FEES_CONFIRMED",
+        "PURCHASE_FEE_STATUS_CHANGED",
         "LOAN_MATERIALS_SUBMITTED",
         "LOAN_FINANCE_APPROVED",
         "LOAN_FINANCE_REJECTED",

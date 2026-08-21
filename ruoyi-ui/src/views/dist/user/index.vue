@@ -228,6 +228,14 @@
               </el-table-column>
               <el-table-column label="操作" width="250" align="center" fixed="right">
                 <template slot-scope="scope">
+                  <el-button
+                    v-if="scope.row.roleType === 'salesman' && scope.row.jobStatus === 'pending'"
+                    size="mini"
+                    type="text"
+                    icon="el-icon-circle-check"
+                    @click="handleJobAudit(scope.row)"
+                    v-hasPermi="['dist:user:edit']"
+                  >审核</el-button>
                   <el-button size="mini" type="text" @click="handleEdit(scope.row)" v-hasPermi="['dist:user:edit']">编辑</el-button>
                   <el-button size="mini" type="text" icon="el-icon-key" @click="handleResetPassword(scope.row)" v-hasPermi="['dist:user:edit']">修改密码</el-button>
                   <el-button size="mini" type="text" @click="handleDelete(scope.row)" v-hasPermi="['dist:user:remove']">删除</el-button>
@@ -294,6 +302,37 @@
         </el-form>
         <div slot="footer"><el-button @click="passwordDialogOpen = false">取消</el-button><el-button type="danger" @click="submitPasswordForm">修改密码</el-button></div>
       </el-dialog>
+      <el-dialog title="审核业务员" :visible.sync="jobAuditDialogOpen" width="500px" append-to-body @closed="resetJobAuditDialog">
+        <el-alert
+          :title="`正在审核“${jobAuditTargetName}”的业务员在岗资格`"
+          type="info"
+          :closable="false"
+          show-icon
+          class="mb12"
+        />
+        <el-form ref="jobAuditForm" :model="jobAuditForm" :rules="jobAuditRules" label-width="84px">
+          <el-form-item label="审核结论" prop="decision">
+            <el-radio-group v-model="jobAuditForm.decision">
+              <el-radio label="approved">审核通过</el-radio>
+              <el-radio label="rejected">审核驳回</el-radio>
+            </el-radio-group>
+          </el-form-item>
+          <el-form-item label="审核说明" prop="remark">
+            <el-input
+              v-model="jobAuditForm.remark"
+              type="textarea"
+              :rows="3"
+              maxlength="500"
+              show-word-limit
+              :placeholder="jobAuditForm.decision === 'rejected' ? '请填写驳回原因' : '可填写审核备注'"
+            />
+          </el-form-item>
+        </el-form>
+        <div slot="footer">
+          <el-button :disabled="jobAuditSubmitting" @click="jobAuditDialogOpen = false">取消</el-button>
+          <el-button type="primary" :loading="jobAuditSubmitting" @click="submitJobAudit">确认审核</el-button>
+        </div>
+      </el-dialog>
     </div>
   </div>
 </template>
@@ -348,6 +387,9 @@ export default {
       memberDialogTitle: '',
       passwordDialogOpen: false,
       passwordTargetName: '',
+      jobAuditDialogOpen: false,
+      jobAuditSubmitting: false,
+      jobAuditTargetName: '',
       parentDialogOpen: false,
       regionDialogOpen: false,
       statusDialogOpen: false,
@@ -378,6 +420,12 @@ export default {
         id: undefined,
         password: '',
         confirmPassword: ''
+      },
+      jobAuditForm: {
+        id: undefined,
+        status: false,
+        decision: 'approved',
+        remark: undefined
       },
       parentForm: {
         id: undefined,
@@ -533,6 +581,18 @@ export default {
             trigger: 'blur'
           }
         ]
+      },
+      jobAuditRules: {
+        decision: [{ required: true, message: '请选择审核结论', trigger: 'change' }],
+        remark: [{
+          validator: (rule, value, callback) => {
+            if (this.jobAuditForm.decision === 'rejected' && !String(value || '').trim()) {
+              return callback(new Error('请填写驳回原因'))
+            }
+            callback()
+          },
+          trigger: 'blur'
+        }]
       }
     }
   },
@@ -835,6 +895,44 @@ export default {
       this.passwordTargetName = ''
       this.passwordForm = { id: undefined, password: '', confirmPassword: '' }
       if (this.$refs.passwordForm) this.$refs.passwordForm.clearValidate()
+    },
+    handleJobAudit(row) {
+      this.jobAuditTargetName = row.realName || row.username
+      this.jobAuditForm = {
+        id: row.id,
+        // 审核只变更在岗资格，沿用当前账号启停状态，避免审核动作意外恢复已停用账号。
+        status: row.status,
+        decision: 'approved',
+        remark: undefined
+      }
+      this.jobAuditDialogOpen = true
+      this.$nextTick(() => {
+        if (this.$refs.jobAuditForm) this.$refs.jobAuditForm.clearValidate()
+      })
+    },
+    resetJobAuditDialog() {
+      this.jobAuditTargetName = ''
+      this.jobAuditSubmitting = false
+      this.jobAuditForm = { id: undefined, status: false, decision: 'approved', remark: undefined }
+      if (this.$refs.jobAuditForm) this.$refs.jobAuditForm.clearValidate()
+    },
+    submitJobAudit() {
+      this.$refs.jobAuditForm.validate(valid => {
+        if (!valid || this.jobAuditSubmitting) return
+        this.jobAuditSubmitting = true
+        updateDistUserStatus({
+          id: this.jobAuditForm.id,
+          status: this.jobAuditForm.status,
+          jobStatus: this.jobAuditForm.decision === 'approved' ? 'active' : 'rejected',
+          remark: this.jobAuditForm.remark
+        }).then(() => {
+          this.$modal.msgSuccess(this.jobAuditForm.decision === 'approved' ? '审核通过，业务员已恢复在岗' : '已驳回该业务员申请')
+          this.jobAuditDialogOpen = false
+          this.afterMutation()
+        }).finally(() => {
+          this.jobAuditSubmitting = false
+        })
+      })
     },
     submitPasswordForm() {
       this.$refs.passwordForm.validate(valid => {

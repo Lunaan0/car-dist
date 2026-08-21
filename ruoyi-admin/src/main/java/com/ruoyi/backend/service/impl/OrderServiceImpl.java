@@ -57,6 +57,7 @@ import com.ruoyi.backend.service.IOrderService;
 import com.ruoyi.backend.service.ICarSalePackageService;
 import com.ruoyi.backend.service.PriceCalculateService;
 import com.ruoyi.backend.service.PurchaseFeeFinalizationService;
+import com.ruoyi.backend.service.PurchaseOrderFlowGuidanceService;
 import com.ruoyi.backend.service.SalesLeadService;
 import com.ruoyi.backend.service.DistReferralRecordService;
 import com.ruoyi.backend.service.DistributorEligibilityService;
@@ -117,6 +118,7 @@ public class OrderServiceImpl implements IOrderService
     private final SalesLeadService salesLeadService;
     private final BusinessOutboxService outboxService;
     private final PurchaseFeeFinalizationService purchaseFeeFinalizationService;
+    private final PurchaseOrderFlowGuidanceService purchaseOrderFlowGuidanceService;
     private final DistReferralRecordService distReferralRecordService;
     private final DistributorEligibilityService distributorEligibilityService;
     private final OrderDepartmentTaskMapper orderDepartmentTaskMapper;
@@ -1482,6 +1484,15 @@ public class OrderServiceImpl implements IOrderService
         // CarOrder 使用 PaymentType 枚举，而 App 订单详情 VO 按接口约定返回 full/loan 原始字符串。
         // BeanUtils 不会跨枚举和字符串类型复制该字段，必须显式转换，否则前端会把空值误判为全款订单。
         vo.setPaymentType(order.getPaymentType() == null ? null : order.getPaymentType().getValue());
+        if (info != null) {
+            PurchaseOrderFlowGuidanceService.Guidance guidance = purchaseOrderFlowGuidanceService.resolve(order, info);
+            vo.setFlowNextAction(guidance.nextAction());
+            vo.setFlowBlockingReason(guidance.blockingReason());
+            vo.setFlowResponsibleParty(guidance.responsibleParty());
+            vo.setFlowTargetRoute(guidance.targetRoute());
+            vo.setFlowTargetTab(guidance.targetTab());
+            vo.setMissingFinalFeeItems(guidance.missingFinalFeeItems());
+        }
         fillCustomerInfo(vo, order);
         return vo;
     }

@@ -110,6 +110,13 @@
             <version>3.1.1446</version>
         </dependency>
 
+        <!-- 模拟合同使用 HTML 渲染为 PDF；正式腾讯合同仍以腾讯归档文件为准。 -->
+        <dependency>
+            <groupId>com.openhtmltopdf</groupId>
+            <artifactId>openhtmltopdf-pdfbox</artifactId>
+            <version>1.0.10</version>
+        </dependency>
+
 
         <dependency>
             <groupId>com.aliyun</groupId>
@@ -504,6 +511,38 @@
                                 <include>**/AppStoreReminderServiceTest.java</include>
                                 <include>**/CarMaintenancePlanMapperContractTest.java</include>
                                 <include>**/Utf8ServletEncodingConfigurationTest.java</include>
+                            </includes>
+                        </configuration>
+                    </plugin>
+                </plugins>
+            </build>
+        </profile>
+        <!-- 合同中心专项回归集，隔离当前工作区中与合同无关的历史测试构造器失配。 -->
+        <profile>
+            <id>contract-management-tests</id>
+            <build>
+                <plugins>
+                    <plugin>
+                        <groupId>org.apache.maven.plugins</groupId>
+                        <artifactId>maven-compiler-plugin</artifactId>
+                        <configuration>
+                            <useIncrementalCompilation>false</useIncrementalCompilation>
+                            <testIncludes>
+                                <testInclude>**/ContractPdfRendererTest.java</testInclude>
+                                <testInclude>**/ContractSnapshotPresentationServiceTest.java</testInclude>
+                                <testInclude>**/AppContractControllerTest.java</testInclude>
+                            </testIncludes>
+                        </configuration>
+                    </plugin>
+                    <plugin>
+                        <groupId>org.apache.maven.plugins</groupId>
+                        <artifactId>maven-surefire-plugin</artifactId>
+                        <version>3.5.3</version>
+                        <configuration>
+                            <includes>
+                                <include>**/ContractPdfRendererTest.java</include>
+                                <include>**/ContractSnapshotPresentationServiceTest.java</include>
+                                <include>**/AppContractControllerTest.java</include>
                             </includes>
                         </configuration>
                     </plugin>

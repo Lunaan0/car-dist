@@ -17,6 +17,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 
@@ -100,6 +101,10 @@ public class PurchaseFeeFinalizationService {
         if (orderInfoMapper.update(null, update) != 1) {
             throw new ServiceException("订单费用已变化或尾款已支付，请刷新后重试");
         }
+        long nextRevision = currentRevision + 1L;
+        syncFeeStageAndPublish(order, info, nextStatus, nextRevision,
+            missingFeeItems(info.getCustomerServiceFeeCents(), info.getGpsFeeCents(),
+                purchaseTax, insurance, licenseFee));
     }
 
     /** 后台保存统一费用表单；confirm=true 时直接进入等待车主确认状态。 */
@@ -148,6 +153,10 @@ public class PurchaseFeeFinalizationService {
             if (orderInfoMapper.update(null, infoUpdate) != 1) {
                 throw new ServiceException("订单费用已变化或尾款已支付，请刷新后重试");
             }
+            long nextRevision = currentRevision + 1L;
+            syncFeeStageAndPublish(order, info, nextStatus, nextRevision,
+                missingFeeItems(dto.getCustomerServiceFeeCents(), dto.getGpsFeeCents(),
+                    dto.getPurchaseTaxCents(), dto.getInsuranceCents(), dto.getLicenseFeeCents()));
         }
 
         updateEmployeeDeliveryFee(order, dto, employeeStatus);
@@ -277,6 +286,30 @@ public class PurchaseFeeFinalizationService {
             ? STATUS_BACKEND_CONFIRMATION_REQUIRED : STATUS_COLLECTING;
     }
 
+    /**
+     * 实际放款会改变订单自付金额，因此必须撤销车主已经确认的旧金额；但各部门已登记的
+     * 五项费用仍然有效，不应因为放款动作被降级成“重新采集”。
+     */
+    public String resolveStatusAfterFunding(CarOrderInfo info) {
+        if (!allCustomerFeesPresent(info.getCustomerServiceFeeCents(), info.getGpsFeeCents(),
+            info.getConfirmedPurchaseTaxCents(), info.getConfirmedInsuranceCents(),
+            info.getConfirmedLicenseFeeCents())) {
+            return STATUS_COLLECTING;
+        }
+        if (STATUS_OWNER_CONFIRMATION_REQUIRED.equals(info.getFeeAdjustmentStatus())
+            || STATUS_CONFIRMED.equals(info.getFeeAdjustmentStatus())) {
+            return STATUS_OWNER_CONFIRMATION_REQUIRED;
+        }
+        return STATUS_BACKEND_CONFIRMATION_REQUIRED;
+    }
+
+    /** 返回原始缺失费用名称，供任务事件和页面下一动作共同使用；明确登记为 0 元不算缺失。 */
+    public List<String> missingFinalFeeItems(CarOrderInfo info) {
+        return missingFeeItems(info.getCustomerServiceFeeCents(), info.getGpsFeeCents(),
+            info.getConfirmedPurchaseTaxCents(), info.getConfirmedInsuranceCents(),
+            info.getConfirmedLicenseFeeCents());
+    }
+
     private void assertAllCustomerFeesPresent(CarOrderInfo info) {
         if (!allCustomerFeesPresent(info.getCustomerServiceFeeCents(), info.getGpsFeeCents(),
             info.getConfirmedPurchaseTaxCents(), info.getConfirmedInsuranceCents(),
@@ -289,6 +322,47 @@ public class PurchaseFeeFinalizationService {
                                            Long insurance, Long licenseFee) {
         return customerServiceFee != null && gpsFee != null && purchaseTax != null
             && insurance != null && licenseFee != null;
+    }
+
+    /**
+     * 费用状态和订单阶段必须在同一事务中同步，避免贷款已经放款后订单仍停留在待资料阶段。
+     * 部门任务及通知通过 Outbox 异步重算，事件重放由费用版本组成的幂等键吸收。
+     */
+    private void syncFeeStageAndPublish(CarOrder order, CarOrderInfo info, String feeStatus,
+                                        long revision, List<String> missingItems) {
+        String purchaseStage = switch (feeStatus) {
+            case STATUS_COLLECTING -> "wait_actual_fees";
+            case STATUS_BACKEND_CONFIRMATION_REQUIRED -> "wait_backend_fee_confirmation";
+            case STATUS_OWNER_CONFIRMATION_REQUIRED -> "wait_owner_fee_confirmation";
+            case STATUS_CONFIRMED -> "wait_final_payment";
+            default -> throw new ServiceException("最终费用状态不合法");
+        };
+        boolean financeReady = !PaymentType.LOAN.equals(order.getPaymentType())
+            || List.of("funded", "repaying", "settled").contains(info.getRepaymentStatus());
+        // 贷款审批和费用实额允许并行。尚未放款时保留金融阶段，放款动作会按最新费用状态继续推进。
+        if (financeReady && orderMapper.update(null, new LambdaUpdateWrapper<CarOrder>()
+                .eq(CarOrder::getId, order.getId())
+                .isNull(CarOrder::getFinalPaymentPaidTime)
+                .isNull(CarOrder::getDeliveredTime)
+                .ne(CarOrder::getOrderStatus, CarOrderStatus.CANCELED)
+                .set(CarOrder::getPurchaseStage, purchaseStage)) != 1) {
+            throw new ServiceException("订单状态已变化，请刷新后重试");
+        }
+        outboxService.append("car_order", order.getId(), "PURCHASE_FEE_STATUS_CHANGED",
+            "PURCHASE_FEE_STATUS_CHANGED:" + order.getId() + ":" + revision + ":" + feeStatus,
+            Map.of("orderId", order.getId(), "feeStatus", feeStatus,
+                "feeRevision", revision, "missingItems", missingItems));
+    }
+
+    private List<String> missingFeeItems(Long customerServiceFee, Long gpsFee, Long purchaseTax,
+                                         Long insurance, Long licenseFee) {
+        java.util.ArrayList<String> missing = new java.util.ArrayList<>();
+        if (customerServiceFee == null) missing.add("客户服务费");
+        if (gpsFee == null) missing.add("GPS费");
+        if (purchaseTax == null) missing.add("购置税");
+        if (insurance == null) missing.add("保险费");
+        if (licenseFee == null) missing.add("上牌服务费");
+        return List.copyOf(missing);
     }
 
     private CarOrder requireOrder(Long orderId) {

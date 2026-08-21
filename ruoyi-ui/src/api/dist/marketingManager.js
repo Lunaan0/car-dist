@@ -8,6 +8,34 @@ export function listMarketingManagerApplications(query) {
   })
 }
 
+export function getMarketingManagerSummary() {
+  return request({ url: '/dist-marketing-manager/summary', method: 'get' })
+}
+
+export function listMarketingManagerHistory(query) {
+  return request({ url: '/dist-marketing-manager/applications', method: 'get', params: query })
+}
+
+export function getMarketingManagerApplication(id) {
+  return request({ url: `/dist-marketing-manager/applications/${id}`, method: 'get' })
+}
+
+export function listMarketingManagers(query) {
+  return request({ url: '/dist-marketing-manager/managers', method: 'get', params: query })
+}
+
+export function getMarketingManager(id) {
+  return request({ url: `/dist-marketing-manager/managers/${id}`, method: 'get' })
+}
+
+export function listMarketingManagerMembers(id, query) {
+  return request({ url: `/dist-marketing-manager/managers/${id}/members`, method: 'get', params: query })
+}
+
+export function listMarketingManagerOrders(id, query) {
+  return request({ url: `/dist-marketing-manager/managers/${id}/orders`, method: 'get', params: query })
+}
+
 export function listMarketingManagerStores() {
   return request({
     url: '/dist-marketing-manager/stores',

@@ -35,6 +35,16 @@ public class DistReferralRecordService extends ServiceImpl<DistReferralRecordMap
     }
 
     /**
+     * 统计车主里程碑使用的有效车辆推荐数。该口径不要求交付，但会排除取消、退款和结算冲正，
+     * 且同一订单只计一次；门店推荐天然不会进入查询结果。
+     */
+    public int countValidVehicleReferrals(Long referrerId) {
+        if (referrerId == null) return 0;
+        long count = baseMapper.countValidVehicleReferrals(referrerId);
+        return count > Integer.MAX_VALUE ? Integer.MAX_VALUE : (int) Math.max(count, 0L);
+    }
+
+    /**
      * 统计推荐人的指定业务阶段记录数。
      *
      * <p>业务阶段不是数据库 {@code status} 字段的简单等值判断：门店以是否签约为完成条件，

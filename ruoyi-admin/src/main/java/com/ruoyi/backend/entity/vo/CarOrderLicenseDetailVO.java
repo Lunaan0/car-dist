@@ -61,6 +61,14 @@ public class CarOrderLicenseDetailVO extends CarOrderLicensePageVO {
     private LocalDateTime mortgageCompletedTime;
     private String mortgageCertificateObjectKey;
     private Boolean greenBookSubmittedToBank;
+    /** 当前订单跨部门流程的下一可办理动作及明确阻塞原因。 */
+    private String flowNextAction;
+    private String flowBlockingReason;
+    /** 当前下一动作的责任方编码，由前端转换为对应角色文案。 */
+    private String flowResponsibleParty;
+    private String flowTargetRoute;
+    private String flowTargetTab;
+    private List<String> missingFinalFeeItems;
     /** 牌证人员只读查看的交车证据，包含当前轮次和不可修改的历史轮次。 */
     private OrderDeliveryVO deliveryRecord;
     private List<CarOrderLicenseMaterialVO> materials;

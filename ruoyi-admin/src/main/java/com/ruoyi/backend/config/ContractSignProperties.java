@@ -1,0 +1,32 @@
+package com.ruoyi.backend.config;
+
+import lombok.Data;
+import org.springframework.boot.context.properties.ConfigurationProperties;
+import org.springframework.context.EnvironmentAware;
+import org.springframework.core.env.Environment;
+import org.springframework.stereotype.Component;
+
+/**
+ * 合同创建时使用的默认电子签提供方。
+ *
+ * <p>该值只在创建合同记录时读取并冻结到 providerCode，切换配置不会重写任何历史合同，
+ * 因而可安全地由本地模拟逐步切换到腾讯电子签。</p>
+ */
+@Data
+@Component
+@ConfigurationProperties(prefix = "contract.sign")
+public class ContractSignProperties implements EnvironmentAware {
+    private String defaultProvider = "local_simulation";
+    /** 生产环境绝不允许新建本地模拟合同，避免测试文件被误作为正式合同。 */
+    private boolean productionProfile;
+
+    @Override
+    public void setEnvironment(Environment environment) {
+        for (String profile : environment.getActiveProfiles()) {
+            if ("prod".equalsIgnoreCase(profile) || "production".equalsIgnoreCase(profile)) {
+                productionProfile = true;
+                return;
+            }
+        }
+    }
+}

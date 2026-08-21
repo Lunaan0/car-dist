@@ -110,6 +110,8 @@ public class AppReferralManagerVO {
         private Boolean step2Signed;
         @Schema(description = "所选门店已经审核通过；旧 step2Signed 字段同步返回该值")
         private Boolean step2StoreApproved;
+        @Schema(description = "营销主管劳务合作协议已经签署")
+        private Boolean step3ContractSigned;
         @Schema(description = "已绑定门店正式员工关系并正式生效")
         private Boolean step3Effective;
     }
@@ -120,7 +122,7 @@ public class AppReferralManagerVO {
     @AllArgsConstructor
     @Schema(description = "营销主管当前可执行主操作")
     public static class PrimaryActionVO {
-        @Schema(description = "操作编码：keep_promoting/choose_store/wait_store_review/manage_team")
+        @Schema(description = "操作编码：keep_promoting/choose_store/wait_store_review/sign_contract/manage_team")
         private String action;
         @Schema(description = "按钮文案")
         private String text;

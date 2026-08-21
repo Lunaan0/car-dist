@@ -15,13 +15,18 @@ import com.ruoyi.backend.entity.dto.DistAccessoryAdminSaveDTO;
 import com.ruoyi.backend.entity.dto.DistAccessoryPageDTO;
 import com.ruoyi.backend.entity.vo.DistAccessoryManageVO;
 import com.ruoyi.backend.enums.CategoryType;
+import com.ruoyi.backend.service.AccessoryImageStorageService;
 import com.ruoyi.backend.mapper.DistAccessoryMapper;
 import com.ruoyi.backend.service.IDistAccessoryService;
+import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.beans.BeanUtils;
 
 @Service
+@RequiredArgsConstructor
 public class DistAccessoryServiceImpl extends ServiceImpl<DistAccessoryMapper, DistAccessory> implements IDistAccessoryService {
+
+    private final AccessoryImageStorageService accessoryImageStorageService;
 
     @Override
     public void addDistAccessory(DistAccessoryAdminSaveDTO saveDTO) {
@@ -36,6 +41,7 @@ public class DistAccessoryServiceImpl extends ServiceImpl<DistAccessoryMapper, D
     private DistAccessory toEntity(DistAccessoryAdminSaveDTO saveDTO) {
         DistAccessory accessory = new DistAccessory();
         BeanUtils.copyProperties(saveDTO, accessory);
+        accessory.setAccessoryImage(accessoryImageStorageService.normalizeForStorage(saveDTO.getAccessoryImage()));
         if (saveDTO.getCategoryType() != null) {
             CategoryType categoryType = CategoryType.getByCode(saveDTO.getCategoryType());
             if (categoryType == null) {
@@ -72,6 +78,7 @@ public class DistAccessoryServiceImpl extends ServiceImpl<DistAccessoryMapper, D
     private DistAccessoryManageVO toManageVO(DistAccessory accessory) {
         DistAccessoryManageVO vo = new DistAccessoryManageVO();
         BeanUtils.copyProperties(accessory, vo);
+        vo.setAccessoryImage(accessoryImageStorageService.resolveDisplayUrl(accessory.getAccessoryImage()));
         return vo;
     }
 

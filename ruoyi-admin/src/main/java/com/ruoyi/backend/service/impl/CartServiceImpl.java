@@ -8,6 +8,7 @@ import com.ruoyi.backend.entity.dto.CartUpdateDTO;
 import com.ruoyi.backend.entity.vo.CartItemVo;
 import com.ruoyi.backend.entity.vo.CartSummaryVO;
 import com.ruoyi.backend.service.CartSummaryCalculator;
+import com.ruoyi.backend.service.AccessoryImageStorageService;
 import com.ruoyi.backend.mapper.DistAccessoryMapper;
 import com.ruoyi.backend.service.ICartService;
 import com.ruoyi.common.core.redis.RedisCache;
@@ -39,6 +40,7 @@ public class CartServiceImpl implements ICartService {
     private final RedisCache redisCache;
     private final DistAccessoryMapper accessoryMapper;
     private final ObjectMapper objectMapper;
+    private final AccessoryImageStorageService accessoryImageStorageService;
 
     @Override
     public void add(CartAddDTO dto, Long userId) {
@@ -106,7 +108,7 @@ public class CartServiceImpl implements ICartService {
             CartItemVo vo = new CartItemVo();
             vo.setProductId(item.getProductId());
             vo.setAccessoryName(accessory.getAccessoryName());
-            vo.setAccessoryImage(accessory.getAccessoryImage());
+            vo.setAccessoryImage(accessoryImageStorageService.resolveDisplayUrl(accessory.getAccessoryImage()));
             vo.setPrice(price);
             vo.setMarketPrice(accessory.getMarketPrice());
             vo.setStock(stock);

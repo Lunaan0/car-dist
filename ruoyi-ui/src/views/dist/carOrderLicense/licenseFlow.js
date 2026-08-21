@@ -8,6 +8,21 @@ export function canRegisterAcceptance(detail = {}) {
 }
 
 function pendingDeliveryGuidance(detail = {}) {
+  if (detail.flowNextAction === 'FINANCE_PROCESSING') {
+    return { type: 'info', message: detail.flowBlockingReason || '等待金融部完成贷款审核及银行放款。', targetRoute: 'finance', actionText: '去金融工单' }
+  }
+  if (detail.flowNextAction === 'LICENSE_ACTUAL_FEES') {
+    return { type: 'warning', message: detail.flowBlockingReason || '请先登记购置税和上牌服务费实额。', targetTab: 'fees', actionText: '去登记订单实额' }
+  }
+  if (detail.flowNextAction === 'BACKEND_FINAL_FEES') {
+    return { type: 'warning', message: detail.flowBlockingReason || '五项最终费用已齐，等待订单经办人确认。', targetRoute: 'orderFees', actionText: '去确认最终费用' }
+  }
+  if (detail.flowNextAction === 'INSURANCE_ACTUAL_FEE') {
+    return { type: 'warning', message: detail.flowBlockingReason || '等待保险部登记保险费实额。', targetRoute: 'insurance', actionText: '去保险工单' }
+  }
+  if (['OWNER_CONFIRM_FINAL_FEES', 'OWNER_PAY_FINAL'].includes(detail.flowNextAction)) {
+    return { type: 'info', message: detail.flowBlockingReason || '等待车主完成费用确认及尾款支付。' }
+  }
   const status = detail.deliveryStatus
   if (status === 'PENDING_OWNER_CONFIRMATION') {
     return { type: 'info', message: `第 ${detail.deliveryRevisionNo || 1} 轮交车资料已提交，等待车主确认提车。确认后将开放正式上牌受理登记。` }

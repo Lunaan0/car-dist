@@ -1,0 +1,177 @@
+<template>
+  <div class="app-container contract-center">
+    <div class="summary-strip" aria-label="合同状态统计">
+      <button class="summary-item" :class="{ active: !query.contractStatus }" type="button" @click="switchStatus()">
+        <span>全部</span><strong>{{ summary.total || 0 }}</strong>
+      </button>
+      <button v-for="item in statusOptions" :key="item.value" class="summary-item" :class="{ active: query.contractStatus === item.value }" type="button" @click="switchStatus(item.value)">
+        <span>{{ item.label }}</span><strong>{{ countStatus(item.value) }}</strong>
+      </button>
+      <button class="summary-item summary-item--warning" :class="{ active: query.archiveStatus === 'failed' }" type="button" @click="switchArchiveFailed">
+        <span>归档异常</span><strong>{{ countArchive('failed') }}</strong>
+      </button>
+    </div>
+
+    <el-tabs v-model="activeType" class="contract-tabs" @tab-click="changeType">
+      <el-tab-pane label="全部类型" name="" />
+      <el-tab-pane v-for="item in typeOptions" :key="item.value" :label="item.label" :name="item.value" />
+    </el-tabs>
+
+    <el-form ref="queryForm" :inline="true" :model="query" class="query-form" size="small">
+      <el-form-item label="关键词" prop="keyword">
+        <el-input v-model="query.keyword" clearable placeholder="编号、标题、签署人或业务编号" @keyup.enter.native="handleQuery" />
+      </el-form-item>
+      <el-form-item label="状态" prop="contractStatus">
+        <el-select v-model="query.contractStatus" clearable placeholder="全部状态">
+          <el-option v-for="item in statusOptions" :key="item.value" :label="item.label" :value="item.value" />
+        </el-select>
+      </el-form-item>
+      <el-form-item label="归档" prop="archiveStatus">
+        <el-select v-model="query.archiveStatus" clearable placeholder="全部归档状态">
+          <el-option v-for="item in archiveOptions" :key="item.value" :label="item.label" :value="item.value" />
+        </el-select>
+      </el-form-item>
+      <el-form-item label="签署服务" prop="providerCode">
+        <el-select v-model="query.providerCode" clearable placeholder="全部签署服务">
+          <el-option label="本地模拟签署" value="local_simulation" />
+          <el-option label="腾讯电子签" value="tencent_ess" />
+        </el-select>
+      </el-form-item>
+      <el-form-item label="签署来源" prop="confirmSource">
+        <el-select v-model="query.confirmSource" clearable placeholder="全部签署来源">
+          <el-option label="本地模拟签署" value="local_simulation" />
+          <el-option label="腾讯电子签回调" value="tencent_ess_callback" />
+          <el-option label="历史人工确认" value="app_manual_confirm" />
+        </el-select>
+      </el-form-item>
+      <el-form-item label="签约主体" prop="companyId">
+        <el-select v-model="query.companyId" clearable filterable placeholder="全部主体">
+          <el-option v-for="item in companies" :key="item.id" :label="item.companyName" :value="item.id" />
+        </el-select>
+      </el-form-item>
+      <el-form-item label="签署时间" prop="signedRange">
+        <el-date-picker v-model="signedRange" type="datetimerange" value-format="yyyy-MM-dd HH:mm:ss" range-separator="至" start-placeholder="开始时间" end-placeholder="结束时间" />
+      </el-form-item>
+      <el-form-item>
+        <el-button type="primary" icon="el-icon-search" @click="handleQuery">查询</el-button>
+        <el-button icon="el-icon-refresh" @click="resetQuery">重置</el-button>
+        <el-button icon="el-icon-download" v-hasPermi="['dist:contract:export']" @click="handleExport">导出台账</el-button>
+      </el-form-item>
+    </el-form>
+
+    <div class="readiness" :class="{ 'readiness--blocked': readiness && !readiness.ready }">
+      <span>当前默认签署服务：{{ providerLabel(readiness && readiness.defaultProvider) }}</span>
+      <span v-if="readiness && readiness.ready" class="readiness-state">配置可用</span>
+      <span v-else-if="readiness && readiness.blockers && readiness.blockers.length">{{ readiness.blockers.join('；') }}</span>
+    </div>
+
+    <el-table v-loading="loading" :data="rows" border class="contract-table">
+      <el-table-column label="合同编号" min-width="178" show-overflow-tooltip>
+        <template slot-scope="scope"><div>{{ scope.row.contractNo }}</div><small>{{ scope.row.contractTitle || '-' }}</small></template>
+      </el-table-column>
+      <el-table-column label="类型" width="118"><template slot-scope="scope"><el-tag size="mini">{{ typeLabel(scope.row.contractType) }}</el-tag></template></el-table-column>
+      <el-table-column label="甲乙方" min-width="190" show-overflow-tooltip><template slot-scope="scope"><div>{{ scope.row.partyAName || '-' }}</div><small>{{ scope.row.partyBName || '-' }}</small></template></el-table-column>
+      <el-table-column label="签署人" min-width="118"><template slot-scope="scope"><div>{{ scope.row.signerName || '-' }}</div><small>{{ scope.row.signerPhoneMasked || '-' }}</small></template></el-table-column>
+      <el-table-column label="业务关联" min-width="118"><template slot-scope="scope"><div>{{ bizLabel(scope.row.bizType) }}</div><small v-if="scope.row.bizId">#{{ scope.row.bizId }}</small></template></el-table-column>
+      <el-table-column label="签署服务" width="122"><template slot-scope="scope"><el-tag size="mini" effect="plain">{{ providerLabel(scope.row.providerCode) }}</el-tag></template></el-table-column>
+      <el-table-column label="签署时间" width="166"><template slot-scope="scope">{{ parseTime(scope.row.signedAt) || '-' }}</template></el-table-column>
+      <el-table-column label="归档" width="98"><template slot-scope="scope"><el-tag size="mini" :type="archiveType(scope.row.archiveStatus)">{{ archiveLabel(scope.row.archiveStatus) }}</el-tag></template></el-table-column>
+      <el-table-column label="操作" fixed="right" width="202">
+        <template slot-scope="scope">
+          <el-button type="text" size="mini" v-hasPermi="['dist:contract:query']" @click="openDetail(scope.row)">详情</el-button>
+          <el-button v-if="scope.row.archiveStatus === 'ready'" type="text" size="mini" v-hasPermi="['dist:contract:preview']" @click="preview(scope.row)">预览</el-button>
+          <el-button v-if="scope.row.archiveStatus === 'ready'" type="text" size="mini" v-hasPermi="['dist:contract:download']" @click="downloadContract(scope.row)">下载</el-button>
+          <el-button v-if="scope.row.archiveStatus === 'failed'" type="text" size="mini" class="danger" v-hasPermi="['dist:contract:archive']" @click="retryArchive(scope.row)">重试归档</el-button>
+        </template>
+      </el-table-column>
+    </el-table>
+    <pagination v-show="total > 0" :total="total" :page.sync="query.pageNum" :limit.sync="query.pageSize" @pagination="getList" />
+
+    <el-drawer title="合同详情" :visible.sync="detailVisible" size="650px" append-to-body>
+      <div v-if="detail" class="detail-body">
+        <el-descriptions :column="1" border size="small">
+          <el-descriptions-item label="合同编号">{{ detail.contractNo }}</el-descriptions-item>
+          <el-descriptions-item label="合同类型">{{ typeLabel(detail.contractType) }}</el-descriptions-item>
+          <el-descriptions-item label="合同状态">{{ statusLabel(detail.contractStatus) }}</el-descriptions-item>
+          <el-descriptions-item label="签约主体">{{ detail.partyAName || '-' }}</el-descriptions-item>
+          <el-descriptions-item label="签约相对方">{{ detail.partyBName || '-' }}</el-descriptions-item>
+          <el-descriptions-item label="签署人">{{ detail.signerName || '-' }} {{ detail.signerPhoneMasked || '' }}</el-descriptions-item>
+          <el-descriptions-item label="业务关联">{{ bizLabel(detail.bizType) }} {{ detail.bizId ? '#' + detail.bizId : '' }}</el-descriptions-item>
+          <el-descriptions-item label="模板版本">{{ detail.templateCode || '-' }} {{ detail.templateVersion || '' }}</el-descriptions-item>
+          <el-descriptions-item label="签署服务">{{ providerLabel(detail.providerCode) }}</el-descriptions-item>
+          <el-descriptions-item label="流程状态">{{ providerStatusLabel(detail.providerStatus) }}</el-descriptions-item>
+          <el-descriptions-item label="签署流程号">{{ detail.providerFlowId || '-' }}</el-descriptions-item>
+          <el-descriptions-item label="签署时间">{{ parseTime(detail.signedAt) || '-' }}</el-descriptions-item>
+          <el-descriptions-item label="归档">{{ archiveLabel(detail.archiveStatus) }} {{ detail.archivedAt ? ' / ' + parseTime(detail.archivedAt) : '' }}</el-descriptions-item>
+          <el-descriptions-item label="归档重试">{{ detail.archiveRetryCount || 0 }} 次{{ detail.archiveNextRetryAt ? ' / 下次 ' + parseTime(detail.archiveNextRetryAt) : '' }}</el-descriptions-item>
+          <el-descriptions-item label="文件摘要"><span class="hash">{{ detail.archiveFileSha256 || '-' }}</span></el-descriptions-item>
+          <el-descriptions-item v-if="detail.archiveError" label="归档异常">{{ detail.archiveError }}</el-descriptions-item>
+        </el-descriptions>
+        <section class="detail-section"><h3>参与方</h3><el-table :data="detail.participants || []" size="mini" border><el-table-column label="名称" prop="participantName" min-width="120" /><el-table-column label="参与方类型" width="98"><template slot-scope="scope">{{ participantTypeLabel(scope.row.participantType) }}</template></el-table-column><el-table-column label="角色" width="108"><template slot-scope="scope">{{ participantRoleLabel(scope.row.participantRole) }}</template></el-table-column><el-table-column label="签署状态" width="96"><template slot-scope="scope">{{ participantStatusLabel(scope.row.signStatus) }}</template></el-table-column><el-table-column label="签署时间" width="150"><template slot-scope="scope">{{ parseTime(scope.row.signedAt) || '-' }}</template></el-table-column></el-table></section>
+        <section class="detail-section"><h3>冻结业务快照</h3><div v-if="detail.snapshot && detail.snapshot.parseStatus === 'normal'" class="snapshot-groups"><section v-for="(section, index) in detail.snapshot.sections" :key="index" class="snapshot-section"><h4>{{ section.title }}</h4><el-descriptions v-if="section.layout === 'descriptions'" :column="1" border size="small"><el-descriptions-item v-for="(field, fieldIndex) in section.fields" :key="fieldIndex" :label="field.label">{{ field.value || '-' }}</el-descriptions-item></el-descriptions><div v-else class="snapshot-table-wrap"><table class="snapshot-table"><thead><tr><th v-for="(header, headerIndex) in section.tableHeaders" :key="headerIndex">{{ header }}</th></tr></thead><tbody><tr v-for="(row, rowIndex) in section.tableRows" :key="rowIndex"><td v-for="(cell, cellIndex) in row" :key="cellIndex">{{ cell || '-' }}</td></tr></tbody></table></div></section></div><el-alert v-else :title="detail.snapshot && detail.snapshot.message ? detail.snapshot.message : '该合同未保存可展示的冻结业务快照。'" type="info" :closable="false" show-icon /></section>
+      </div>
+    </el-drawer>
+  </div>
+</template>
+
+<script>
+import { getContractSummary, listContract, getContract, getContractPreviewUrl, getContractDownloadUrl, retryContractArchive, getContractProviderReadiness } from '@/api/dist/contract'
+import { listDistCompanyOptions } from '@/api/dist/company'
+
+const defaultQuery = () => ({ pageNum: 1, pageSize: 20, keyword: undefined, contractType: undefined, contractStatus: 'signed', providerCode: undefined, confirmSource: undefined, archiveStatus: undefined, companyId: undefined, signedBegin: undefined, signedEnd: undefined })
+
+export default {
+  name: 'DistContract',
+  data() {
+    return {
+      loading: false, rows: [], total: 0, query: defaultQuery(), signedRange: [], activeType: '', companies: [], detail: null, detailVisible: false, readiness: null,
+      summary: { total: 0, contractStatusCounts: {}, archiveStatusCounts: {} },
+      statusOptions: [{ label: '待签', value: 'pending_sign' }, { label: '已签', value: 'signed' }, { label: '已取消', value: 'cancelled' }],
+      typeOptions: [{ label: '购车合同', value: 'car_purchase' }, { label: '营销经理协议', value: 'marketing_manager' }, { label: '门店合作协议', value: 'store_cooperation' }, { label: '区域授权书', value: 'area_authorization' }, { label: '区域运营协议', value: 'region_operation' }],
+      archiveOptions: [{ label: '等待签署', value: 'waiting_signature' }, { label: '待归档', value: 'pending' }, { label: '处理中', value: 'processing' }, { label: '已归档', value: 'ready' }, { label: '归档失败', value: 'failed' }, { label: '无需归档', value: 'not_required' }]
+    }
+  },
+  created() { this.getList(); this.getSummary(); this.getCompanies(); this.getReadiness() },
+  methods: {
+    currentQuery(includePage = true) { const query = { ...this.query }; const range = this.signedRange || []; query.signedBegin = range[0]; query.signedEnd = range[1]; if (!includePage) { delete query.pageNum; delete query.pageSize } return query },
+    getList() { this.loading = true; listContract(this.currentQuery()).then(res => { const page = res.data || {}; this.rows = page.records || []; this.total = Number(page.total || 0) }).finally(() => { this.loading = false }) },
+    getSummary() { getContractSummary(this.currentQuery(false)).then(res => { this.summary = res.data || { total: 0, contractStatusCounts: {}, archiveStatusCounts: {} } }) },
+    getCompanies() { listDistCompanyOptions().then(res => { this.companies = res.data || [] }) },
+    getReadiness() { getContractProviderReadiness().then(res => { this.readiness = res.data || null }) },
+    handleQuery() { this.query.pageNum = 1; this.getList(); this.getSummary() },
+    resetQuery() { this.query = defaultQuery(); this.signedRange = []; this.activeType = ''; this.handleQuery() },
+    changeType() { this.query.contractType = this.activeType || undefined; this.handleQuery() },
+    switchStatus(status) { this.query.contractStatus = status || undefined; this.query.archiveStatus = undefined; this.handleQuery() },
+    switchArchiveFailed() { this.query.archiveStatus = this.query.archiveStatus === 'failed' ? undefined : 'failed'; this.handleQuery() },
+    countStatus(value) { return Number((this.summary.contractStatusCounts || {})[value] || 0) },
+    countArchive(value) { return Number((this.summary.archiveStatusCounts || {})[value] || 0) },
+    typeLabel(value) { const item = this.typeOptions.find(x => x.value === value); return item ? item.label : (value || '-') },
+    statusLabel(value) { const item = this.statusOptions.find(x => x.value === value); return item ? item.label : (value || '-') },
+    providerLabel(value) { return { local_simulation: '本地模拟签署', tencent_ess: '腾讯电子签' }[value] || (value ? '未知签署服务' : '-') },
+    providerStatusLabel(value) { return { not_started: '未发起', creating: '创建中', signing: '签署中', completed: '已完成', deposit_refunded: '定金已退回', qualification_lost: '资格失效', manager_qualification_lost: '营销经理资格失效', store_application_replaced: '门店申请已替换', termination_required: '需人工终止' }[value] || (value ? '未知流程状态' : '-') },
+    participantTypeLabel(value) { return { organization: '企业', person: '个人' }[value] || (value ? '未知参与方类型' : '-') },
+    participantRoleLabel(value) { return { company: '签约主体', buyer: '购车人', applicant: '申请人', marketing_manager: '营销经理', party_a_company: '甲方企业', party_b_company: '乙方企业' }[value] || (value ? '未知参与方角色' : '-') },
+    participantStatusLabel(value) { return { pending: '待签署', signing: '签署中', signed: '已签署', rejected: '已拒签', failed: '签署失败', cancelled: '已取消' }[value] || (value ? '未知签署状态' : '-') },
+    archiveLabel(value) { const item = this.archiveOptions.find(x => x.value === value); return item ? item.label : (value || '-') },
+    archiveType(value) { return { ready: 'success', failed: 'danger', processing: 'warning', pending: 'warning', waiting_signature: 'info', not_required: 'info' }[value] || 'info' },
+    bizLabel(value) { return { car_order: '购车订单', marketing_manager: '营销经理', store: '门店', area: '区域' }[value] || (value || '-') },
+    openDetail(row) { getContract(row.id).then(res => { this.detail = res.data || null; this.detailVisible = true }) },
+    preview(row) { const previewWindow = window.open('about:blank', '_blank'); if (!previewWindow) { this.$modal.msgWarning('浏览器已拦截预览窗口，请允许弹出窗口后重试'); return } previewWindow.opener = null; getContractPreviewUrl(row.id).then(res => { previewWindow.location.replace(res.data) }).catch(() => previewWindow.close()) },
+    downloadContract(row) { getContractDownloadUrl(row.id).then(res => { const link = document.createElement('a'); link.href = res.data; link.style.display = 'none'; document.body.appendChild(link); link.click(); document.body.removeChild(link) }) },
+    retryArchive(row) { this.$modal.confirm(`确认重新归档合同 ${row.contractNo}？`).then(() => retryContractArchive(row.id)).then(() => { this.$modal.msgSuccess('已加入归档队列'); this.getList(); this.getSummary() }).catch(() => {}) },
+    handleExport() { this.download('/dist-contract/export', this.currentQuery(false), '合同台账.xlsx') }
+  }
+}
+</script>
+
+<style scoped>
+.contract-center { min-width: 0; }
+.summary-strip { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); margin-bottom: 14px; border: 1px solid #e4e7ed; background: #fff; }
+.summary-item { display: flex; min-width: 0; align-items: center; justify-content: space-between; min-height: 58px; padding: 10px 14px; border: 0; border-right: 1px solid #ebeef5; background: #fff; color: #606266; cursor: pointer; text-align: left; transition: background-color .18s ease, color .18s ease; }
+.summary-item:last-child { border-right: 0; }.summary-item:hover,.summary-item.active { background: #ecf5ff; color: #409eff; }.summary-item strong { color: #303133; font-size: 22px; font-variant-numeric: tabular-nums; }.summary-item--warning strong { color: #e6a23c; }
+.contract-tabs { margin-bottom: 10px; }.query-form { margin-bottom: 12px; padding: 12px 12px 0; border: 1px solid #ebeef5; background: #fafbfc; }.query-form .el-input,.query-form .el-select { width: 178px; }.query-form .el-date-editor { width: 322px; }
+.readiness { display: flex; gap: 10px; align-items: center; min-height: 32px; margin-bottom: 10px; padding: 0 10px; border: 1px solid #e1f3d8; background: #f0f9eb; color: #529b2e; font-size: 12px; }.readiness--blocked { border-color: #fde2e2; background: #fef0f0; color: #f56c6c; }.readiness-state { font-weight: 600; }
+.contract-table small { display: block; overflow: hidden; color: #909399; font-size: 12px; line-height: 18px; text-overflow: ellipsis; white-space: nowrap; }.danger { color: #f56c6c; }.detail-body { padding: 0 20px 24px; }.detail-section { margin-top: 20px; }.detail-section h3 { margin: 0 0 10px; color: #303133; font-size: 14px; }.hash { word-break: break-all; }.snapshot-groups { display: grid; gap: 16px; }.snapshot-section { min-width: 0; }.snapshot-section h4 { margin: 0 0 8px; color: #606266; font-size: 13px; font-weight: 600; }.snapshot-table-wrap { max-height: 300px; overflow: auto; border: 1px solid #ebeef5; }.snapshot-table { width: 100%; min-width: 460px; border-collapse: collapse; color: #606266; font-size: 12px; line-height: 1.55; }.snapshot-table th,.snapshot-table td { padding: 8px 10px; border-right: 1px solid #ebeef5; border-bottom: 1px solid #ebeef5; text-align: left; vertical-align: top; word-break: break-word; }.snapshot-table th { position: sticky; top: 0; background: #f5f7fa; color: #303133; font-weight: 600; }.snapshot-table th:last-child,.snapshot-table td:last-child { border-right: 0; }.snapshot-table tr:last-child td { border-bottom: 0; }
+@media (max-width: 992px) { .summary-strip { grid-template-columns: repeat(3, minmax(0, 1fr)); }.summary-item:nth-child(3) { border-right: 0; }.query-form .el-input,.query-form .el-select,.query-form .el-date-editor { width: 100%; } }
+@media (max-width: 768px) { .summary-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }.summary-item { border-bottom: 1px solid #ebeef5; }.summary-item:nth-child(2n) { border-right: 0; }.contract-table { width: max-content; min-width: 100%; }.detail-body { padding: 0 12px 20px; } }
+</style>

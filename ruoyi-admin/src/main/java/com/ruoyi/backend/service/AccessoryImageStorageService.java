@@ -1,0 +1,53 @@
+package com.ruoyi.backend.service;
+
+import com.ruoyi.common.utils.StringUtils;
+import com.ruoyi.extend.service.ObjectStorageService;
+import lombok.RequiredArgsConstructor;
+import org.springframework.stereotype.Service;
+
+/**
+ * 配件商品图片的对象存储地址转换。
+ *
+ * <p>旧数据曾将本地静态资源路径 {@code /profile/accessory/...} 直接写入配件表，
+ * 因此客户端会向应用服务器请求不存在的文件。现在图片对象保存在 RustFS 公共桶中，
+ * 配件表保存对象键，接口输出时再统一转换为应用代理的公开访问地址。</p>
+ */
+@Service
+@RequiredArgsConstructor
+public class AccessoryImageStorageService {
+
+    private static final String LEGACY_PROFILE_PREFIX = "/profile/";
+
+    private final ObjectStorageService objectStorageService;
+
+    /**
+     * 将数据库中的配件图片值转换为可供客户端访问的 RustFS 公共地址。
+     * 已经是 URL 的新数据保持原样，以兼容通用上传组件当前保存的稳定代理地址。
+     */
+    public String resolveDisplayUrl(String accessoryImage) {
+        if (StringUtils.isBlank(accessoryImage)) {
+            return null;
+        }
+        String normalized = normalizeForStorage(accessoryImage);
+        if (normalized.startsWith("http://") || normalized.startsWith("https://")
+                || normalized.startsWith("/app/storage/public/")) {
+            return normalized;
+        }
+        return objectStorageService.getPublicObjectUrl(normalized);
+    }
+
+    /**
+     * 将历史本地静态资源路径收敛为 RustFS 公共桶对象键。
+     * 不在此处迁移或复制文件，调用方保存的键必须已经对应 RustFS 中的公开对象。
+     */
+    public String normalizeForStorage(String accessoryImage) {
+        if (StringUtils.isBlank(accessoryImage)) {
+            return null;
+        }
+        String normalized = accessoryImage.trim();
+        if (normalized.startsWith(LEGACY_PROFILE_PREFIX)) {
+            return normalized.substring(LEGACY_PROFILE_PREFIX.length());
+        }
+        return normalized;
+    }
+}

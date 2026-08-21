@@ -23,7 +23,7 @@ public class DistLoanSettlementCase {
     private Integer targetReferralCount;
     private Integer windowMonths;
     private Long carPriceLimitCents;
-    /** pending_quote/quoted/payment_confirmed/cancelled/recovery */
+    /** review_pending/rejected/pending_quote/quoted/payment_confirmed/cancelled/recovery */
     private String settlementStatus;
     private Long bankQuoteCents;
     private LocalDate quoteExpiryDate;
@@ -31,6 +31,10 @@ public class DistLoanSettlementCase {
     private String paymentProofObjectKey;
     private Long handlerSysUserId;
     private LocalDateTime reachedTime;
+    private LocalDateTime submittedTime;
+    private Long reviewedBy;
+    private LocalDateTime reviewedTime;
+    private String rejectReason;
     private LocalDateTime quotedTime;
     private LocalDateTime paidTime;
     private LocalDateTime cancelledTime;

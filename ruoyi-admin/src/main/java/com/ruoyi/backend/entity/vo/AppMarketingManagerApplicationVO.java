@@ -6,14 +6,14 @@ import lombok.Builder;
 import lombok.Data;
 import lombok.NoArgsConstructor;
 
-/** 营销主管门店申请、审核和生效状态；合同字段仅用于旧客户端只读兼容。 */
+/** 营销主管门店申请、审核、待签和生效状态。 */
 @Data
 @Builder
 @NoArgsConstructor
 @AllArgsConstructor
 @Schema(description = "营销主管加入门店与审核生效状态")
 public class AppMarketingManagerApplicationVO {
-    @Schema(description = "not_qualified/qualified/pending_store_review/rejected/effective")
+    @Schema(description = "not_qualified/qualified/pending_store_review/rejected/pending_contract/effective")
     private String status;
     private String statusText;
     private Integer qualifiedOrderCount;
@@ -21,7 +21,7 @@ public class AppMarketingManagerApplicationVO {
     private Boolean canSelectStore;
     /** 审核通过且主管任职有效时为 true，前端据此开放团队管理入口。 */
     private Boolean canViewTeam;
-    /** 旧客户端兼容字段，新流程固定为 false。 */
+    /** 门店审核通过且尚未签署营销主管合同时为 true。 */
     private Boolean canSignContract;
     private Long companyId;
     private String companyName;

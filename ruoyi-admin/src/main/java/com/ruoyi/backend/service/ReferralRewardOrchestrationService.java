@@ -87,6 +87,25 @@ public class ReferralRewardOrchestrationService {
     }
 
     /**
+     * 针对历史已支付定金订单补齐遗漏的管理奖。
+     *
+     * <p>只使用订单创建时的归属快照，绝不根据当前推广树重新寻找主管；因此后续换绑、升降级或
+     * 平级主管变化不会改变历史订单受益人。收益业务号按订单固定，重复执行仅复用已有流水。</p>
+     *
+     * @param orderId 需要对账的新车订单 ID
+     * @return 本次订单是否仍满足管理奖的基础订单门禁
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public boolean reconcileManagerBonusForOrder(Long orderId) {
+        CarOrder order = orderId == null ? null : orderMapper.selectById(orderId);
+        if (!isEffectiveReferralOrder(order)) {
+            return false;
+        }
+        createManagerBonusOnDeposit(order, findCarReferral(orderId));
+        return true;
+    }
+
+    /**
      * 定金事件是购车/分销 Saga 的入口：激活车主推广资格、生成综合合同；
      * 推荐订单在全款或贷款订金到账后通过统一门禁，主管资格和管理奖均立即生效。
      * 三个动作都使用订单号或唯一业务号做幂等，安全支持 outbox 重放。
@@ -101,11 +120,12 @@ public class ReferralRewardOrchestrationService {
         contractSignRecordService.preparePurchaseContract(ownerUserId, orderId);
         accrueOrderRewardWhenEligible(order);
         DistReferralRecord record = findCarReferral(orderId);
-        if (record != null && isEffectiveReferralOrder(order)) {
-            // 达标和管理奖使用同一门禁：新车订单支付订金后即生效，不等待尾款或交付。
-            // 门店合作协议签署前仅获得申请资格，
-            // 不会提前成为正式门店营销主管或取得团队管理奖。
-            refreshManagerQualification(record.getReferrerId());
+        if (isEffectiveReferralOrder(order)) {
+            // 推荐有效订单仍只由推荐记录参与资格和推荐现金奖统计；管理奖则按订单创建时
+            // 固化的团队归属快照结算，因此本人购车没有推荐记录时也不能跳过上级管理奖。
+            if (record != null) {
+                refreshManagerQualification(record.getReferrerId());
+            }
             createManagerBonusOnDeposit(order, record);
         }
     }
@@ -253,20 +273,20 @@ public class ReferralRewardOrchestrationService {
             resetReferralAfterFinalPaymentRefund(record);
             return;
         }
-        if (record != null) {
-            List<DistReferralIncomeDetail> incomes = incomeDetailService.list(
-                new LambdaQueryWrapper<DistReferralIncomeDetail>()
-                    .eq(DistReferralIncomeDetail::getOrderId, orderId)
-                    .in(DistReferralIncomeDetail::getIncomeStatus, "pending", "available", "settled"));
-            for (DistReferralIncomeDetail income : incomes) {
-                if ("settled".equals(income.getIncomeStatus())) {
-                    createSettledIncomeRecovery(income, orderId);
-                } else {
-                    income.setIncomeStatus("reversed");
-                    income.setReversedTime(LocalDateTime.now());
-                    incomeDetailService.updateById(income);
-                }
+        List<DistReferralIncomeDetail> incomes = incomeDetailService.list(
+            new LambdaQueryWrapper<DistReferralIncomeDetail>()
+                .eq(DistReferralIncomeDetail::getOrderId, orderId)
+                .in(DistReferralIncomeDetail::getIncomeStatus, "pending", "available", "settled"));
+        for (DistReferralIncomeDetail income : incomes) {
+            if ("settled".equals(income.getIncomeStatus())) {
+                createSettledIncomeRecovery(income, orderId);
+            } else {
+                income.setIncomeStatus("reversed");
+                income.setReversedTime(LocalDateTime.now());
+                incomeDetailService.updateById(income);
             }
+        }
+        if (record != null) {
             record.setStatus("cancelled");
             record.setSettleStatus("reversed");
             record.setCancelledTime(LocalDateTime.now());
@@ -661,19 +681,30 @@ public class ReferralRewardOrchestrationService {
                               String businessType, String businessNo, long amount,
                               String status, LocalDateTime availableTime,
                               Long sourceUserId, String sourceRole, String ruleSnapshot) {
+        createIncome(userId, record, record == null ? null : record.getOrderId(),
+            record == null ? null : record.getRefereeStoreId(), incomeType, businessType,
+            businessNo, amount, status, availableTime, sourceUserId, sourceRole, ruleSnapshot);
+    }
+
+    private void createIncome(Long userId, DistReferralRecord record, Long orderId, Long storeId,
+                              String incomeType, String businessType, String businessNo, long amount,
+                              String status, LocalDateTime availableTime,
+                              Long sourceUserId, String sourceRole, String ruleSnapshot) {
         DistReferralIncomeDetail existing = incomeDetailService.getOne(
             new LambdaQueryWrapper<DistReferralIncomeDetail>()
                 .eq(DistReferralIncomeDetail::getBusinessNo, businessNo)
                 .last("LIMIT 1"), false);
         if (existing != null) {
-            record.setLastIncomeDetailId(existing.getId());
+            if (record != null) {
+                record.setLastIncomeDetailId(existing.getId());
+            }
             return;
         }
         DistReferralIncomeDetail income = new DistReferralIncomeDetail();
         income.setUserId(userId);
-        income.setReferralRecordId(record.getId());
-        income.setOrderId(record.getOrderId());
-        income.setStoreId(record.getRefereeStoreId());
+        income.setReferralRecordId(record == null ? null : record.getId());
+        income.setOrderId(orderId);
+        income.setStoreId(storeId);
         income.setIncomeType(incomeType);
         income.setBusinessType(businessType);
         income.setBusinessNo(businessNo);
@@ -688,7 +719,9 @@ public class ReferralRewardOrchestrationService {
             if (!incomeDetailService.save(income)) {
                 throw new ServiceException("创建推荐收益流水失败");
             }
-            record.setLastIncomeDetailId(income.getId());
+            if (record != null) {
+                record.setLastIncomeDetailId(income.getId());
+            }
         } catch (DuplicateKeyException duplicate) {
             // 并发消费最终由收益业务号唯一索引裁决；命中唯一键后重新读取，并回写真实流水主键。
             DistReferralIncomeDetail concurrent = incomeDetailService.getOne(
@@ -698,7 +731,9 @@ public class ReferralRewardOrchestrationService {
             if (concurrent == null) {
                 throw duplicate;
             }
-            record.setLastIncomeDetailId(concurrent.getId());
+            if (record != null) {
+                record.setLastIncomeDetailId(concurrent.getId());
+            }
         }
     }
 
@@ -724,20 +759,34 @@ public class ReferralRewardOrchestrationService {
                 .filter(node -> DistBusinessAttributionSnapshotService.LEVEL_MANAGER_SCOPE
                     .equals(node.getLevelKey()))
                 .findFirst().orElse(null);
-        if (manager == null || !Boolean.TRUE.equals(manager.getEligible())
-            || manager.getBeneficiaryUserId() == null) {
+        if (!isManagerBonusEligible(manager)) {
             return;
         }
         Long managerUserId = manager.getBeneficiaryUserId();
-        if (!compatibilityService.decide(
-            order.getId(), managerUserId, "manager_bonus", record.getReferrerId())) {
+        Long subordinateUserId = record != null ? record.getReferrerId()
+            : (order.getCustomerUserId() != null ? order.getCustomerUserId() : order.getUserId());
+        if (!compatibilityService.decide(order.getId(), managerUserId, "manager_bonus", subordinateUserId)) {
             return;
         }
-        String businessNo = record.getBusinessNo() + ":manager:1000";
-        createIncome(managerUserId, record, "manager_bonus", "manager", businessNo,
+        String businessNo = record != null && record.getBusinessNo() != null
+            ? record.getBusinessNo() + ":manager:1000"
+            : "CAR-ORDER-" + order.getId() + ":manager:1000";
+        createIncome(managerUserId, record, order.getId(), order.getStoreId(),
+            "manager_bonus", "manager", businessNo,
             configured(ruleConfigService.getConfig().getManagerRewardCents(), MANAGER_BONUS_CENTS),
-            "available", order.getDepositPaidTime(), record.getReferrerId(), "subordinate_promoter",
+            "available", order.getDepositPaidTime(), subordinateUserId, "subordinate_promoter",
             "{\"version\":\"marketing_manager_team_v1\",\"trigger\":\"deposit_paid\"}");
+    }
+
+    /**
+     * 兼容历史快照：旧版本会在购车客户没有来源门店时一并冻结 manager_scope 为不可计奖。
+     * 该原因不影响推广链中的主管归属；除 source_store_missing 外仍严格服从快照的不可计奖结论。
+     */
+    private boolean isManagerBonusEligible(DistBusinessAttributionSnapshotService.AttributionNode manager) {
+        return manager != null
+            && manager.getBeneficiaryUserId() != null
+            && (Boolean.TRUE.equals(manager.getEligible())
+                || "source_store_missing".equals(manager.getIneligibleReason()));
     }
 
     /**

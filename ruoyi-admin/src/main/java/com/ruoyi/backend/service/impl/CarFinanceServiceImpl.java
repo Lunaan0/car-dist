@@ -339,7 +339,7 @@ public class CarFinanceServiceImpl implements ICarFinanceService {
         }
         if (APPROVED.equals(target)) {
             assertApprovalPlan(financeCase);
-            assertBankApproval(financeCase, transitionDTO.getRemark());
+            assertBankApproval(financeCase);
         }
         if (FUNDING_IN_PROGRESS.equals(target) && transitionDTO.getExpectedFundingDate() == null) {
             throw new ServiceException("进入放款处理中时必须填写预计放款日");
@@ -1013,10 +1013,15 @@ public class CarFinanceServiceImpl implements ICarFinanceService {
     private void syncActualFundingPlan(CarFinanceCase financeCase, CarOrder order) {
         validateRepaymentPlan(financeCase);
         CarOrderInfo info = requireOrderInfo(financeCase.getOrderId());
-        boolean actualFeesConfirmed = hasConfirmedFeePlan(info);
-        Long purchaseTax = actualFeesConfirmed ? info.getConfirmedPurchaseTaxCents() : info.getQuotedPurchaseTaxCents();
-        Long insurance = actualFeesConfirmed ? info.getConfirmedInsuranceCents() : info.getQuotedInsuranceCents();
-        Long licenseFee = actualFeesConfirmed ? info.getConfirmedLicenseFeeCents() : info.getQuotedLicenseFeeCents();
+        String feeStatus = purchaseFeeFinalizationService.resolveStatusAfterFunding(info);
+        boolean allActualFeesPresent = !PurchaseFeeFinalizationService.STATUS_COLLECTING.equals(feeStatus);
+        // 尚未齐全时只对缺失项使用报价快照，已经登记的部门实额仍应进入放款后的暂算金额。
+        Long purchaseTax = info.getConfirmedPurchaseTaxCents() == null
+            ? info.getQuotedPurchaseTaxCents() : info.getConfirmedPurchaseTaxCents();
+        Long insurance = info.getConfirmedInsuranceCents() == null
+            ? info.getQuotedInsuranceCents() : info.getConfirmedInsuranceCents();
+        Long licenseFee = info.getConfirmedLicenseFeeCents() == null
+            ? info.getQuotedLicenseFeeCents() : info.getConfirmedLicenseFeeCents();
         PurchaseFeeFinalizationService.FinalAmounts amounts;
         try {
             amounts = purchaseFeeFinalizationService.calculateFinalAmounts(PaymentType.LOAN,
@@ -1025,9 +1030,6 @@ public class CarFinanceServiceImpl implements ICarFinanceService {
         } catch (ArithmeticException exception) {
             throw new ServiceException("实际放款后订单金额超出系统可处理范围，请核对车辆价格和落地费用");
         }
-        String feeStatus = actualFeesConfirmed
-            ? PurchaseFeeFinalizationService.STATUS_OWNER_CONFIRMATION_REQUIRED
-            : PurchaseFeeFinalizationService.STATUS_COLLECTING;
         long currentFeeRevision = info.getFeeRevision() == null ? 0L : info.getFeeRevision();
         LambdaUpdateWrapper<CarOrderInfo> orderInfoUpdate = new LambdaUpdateWrapper<CarOrderInfo>()
             .eq(CarOrderInfo::getOrderId, info.getOrderId())
@@ -1050,7 +1052,7 @@ public class CarFinanceServiceImpl implements ICarFinanceService {
             .set(CarOrderInfo::getFeeAdjustmentStatus, feeStatus)
             // 放款金额参与最终自付额，变更后必须产生新版本，阻止车主确认旧页面金额。
             .set(CarOrderInfo::getFeeRevision, currentFeeRevision + 1L);
-        if (!actualFeesConfirmed) {
+        if (!PurchaseFeeFinalizationService.STATUS_OWNER_CONFIRMATION_REQUIRED.equals(feeStatus)) {
             orderInfoUpdate.set(CarOrderInfo::getBackendFeeConfirmedBy, null)
                 .set(CarOrderInfo::getBackendFeeConfirmedTime, null);
         }
@@ -1059,7 +1061,7 @@ public class CarFinanceServiceImpl implements ICarFinanceService {
         addNullableCas(orderInfoUpdate, CarOrderInfo::getCustomerServiceFeeCents, info.getCustomerServiceFeeCents());
         addNullableCas(orderInfoUpdate, CarOrderInfo::getGpsFeeCents, info.getGpsFeeCents());
         addNullableCas(orderInfoUpdate, CarOrderInfo::getFeeAdjustmentStatus, info.getFeeAdjustmentStatus());
-        if (actualFeesConfirmed) {
+        if (allActualFeesPresent) {
             addNullableCas(orderInfoUpdate, CarOrderInfo::getConfirmedPurchaseTaxCents, purchaseTax);
             addNullableCas(orderInfoUpdate, CarOrderInfo::getConfirmedInsuranceCents, insurance);
             addNullableCas(orderInfoUpdate, CarOrderInfo::getConfirmedLicenseFeeCents, licenseFee);
@@ -1084,7 +1086,15 @@ public class CarFinanceServiceImpl implements ICarFinanceService {
         LambdaUpdateWrapper<CarOrder> orderUpdate = new LambdaUpdateWrapper<CarOrder>()
             .eq(CarOrder::getId, order.getId())
             .isNull(CarOrder::getFinalPaymentPaidTime)
-            .set(CarOrder::getTotalAmount, amounts.totalLandingCents());
+            .set(CarOrder::getTotalAmount, amounts.totalLandingCents())
+            // 放款已经完成，订单不能继续停留在待贷款资料；后续由最终费用状态决定唯一下一阶段。
+            .set(CarOrder::getPurchaseStage, switch (feeStatus) {
+                case PurchaseFeeFinalizationService.STATUS_OWNER_CONFIRMATION_REQUIRED ->
+                    "wait_owner_fee_confirmation";
+                case PurchaseFeeFinalizationService.STATUS_BACKEND_CONFIRMATION_REQUIRED ->
+                    "wait_backend_fee_confirmation";
+                default -> "wait_actual_fees";
+            });
         if (order.getTotalAmount() == null) {
             orderUpdate.isNull(CarOrder::getTotalAmount);
         } else {
@@ -1093,15 +1103,13 @@ public class CarFinanceServiceImpl implements ICarFinanceService {
         if (orderMapper.update(null, orderUpdate) != 1) {
             throw new ServiceException("订单已支付尾款，不能变更实际放款");
         }
+        long nextFeeRevision = currentFeeRevision + 1L;
+        outboxService.append("car_order", order.getId(), "PURCHASE_FEE_STATUS_CHANGED",
+            "PURCHASE_FEE_STATUS_CHANGED:" + order.getId() + ":" + nextFeeRevision + ":" + feeStatus,
+            Map.of("orderId", order.getId(), "feeStatus", feeStatus,
+                "feeRevision", nextFeeRevision,
+                "missingItems", purchaseFeeFinalizationService.missingFinalFeeItems(info)));
         generateRepaymentRecords(financeCase);
-    }
-
-    private boolean hasConfirmedFeePlan(CarOrderInfo info) {
-        boolean allFiveFeesPresent = info.getCustomerServiceFeeCents() != null && info.getGpsFeeCents() != null
-            && info.getConfirmedPurchaseTaxCents() != null && info.getConfirmedInsuranceCents() != null
-            && info.getConfirmedLicenseFeeCents() != null;
-        return allFiveFeesPresent && List.of(PurchaseFeeFinalizationService.STATUS_OWNER_CONFIRMATION_REQUIRED,
-            PurchaseFeeFinalizationService.STATUS_CONFIRMED).contains(info.getFeeAdjustmentStatus());
     }
 
     private <T> void addNullableCas(LambdaUpdateWrapper<CarOrderInfo> update,
@@ -1291,16 +1299,13 @@ public class CarFinanceServiceImpl implements ICarFinanceService {
             .orElseThrow(() -> new ServiceException("当前贷款机构尚未配置银行接口或人工通道"));
     }
 
-    private void assertBankApproval(CarFinanceCase financeCase, String remark) {
+    private void assertBankApproval(CarFinanceCase financeCase) {
         BankLoanProvider provider = bankLoanProviders.stream()
             .filter(item -> item.providerCode().equals(financeCase.getBankProviderCode()))
             .findFirst()
             .orElse(null);
-        // 兼容接入渠道字段前已经提交的历史档案：只能按人工审批处理，并强制保留可追溯的审批依据。
+        // 人工通道和接入渠道字段缺失的历史档案由金融人员直接确认，审批通过时处理说明可选填。
         if (provider == null || provider.allowsManualApproval()) {
-            if (!StringUtils.hasText(remark)) {
-                throw new ServiceException("人工确认审批通过时必须填写银行审批依据或回执编号");
-            }
             return;
         }
         if (!provider.isApprovalGranted(financeCase.getBankProviderStatus())) {

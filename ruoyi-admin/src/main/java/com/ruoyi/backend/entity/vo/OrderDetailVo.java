@@ -80,4 +80,13 @@ public class OrderDetailVo
     private Long feeRevision;
     private Long backendFeeConfirmedBy;
     private LocalDateTime backendFeeConfirmedTime;
+
+    /** 服务端计算的下一业务动作，前端不得再从多个状态字段自行猜测入口。 */
+    private String flowNextAction;
+    private String flowBlockingReason;
+    /** 当前下一动作的责任方编码，由前端转换为对应角色文案。 */
+    private String flowResponsibleParty;
+    private String flowTargetRoute;
+    private String flowTargetTab;
+    private List<String> missingFinalFeeItems = Collections.emptyList();
 }

@@ -23,5 +23,10 @@ public class MarketingManagerAdminVO {
     private String status;
     private LocalDateTime approvedAt;
     private Long approverId;
+    private String approverName;
     private String rejectReason;
+    private Long contractRecordId;
+    private String contractNo;
+    private String contractStatus;
+    private LocalDateTime contractSignedAt;
 }

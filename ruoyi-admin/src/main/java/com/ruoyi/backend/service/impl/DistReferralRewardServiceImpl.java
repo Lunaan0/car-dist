@@ -121,8 +121,10 @@ public class DistReferralRewardServiceImpl extends ServiceImpl<DistReferralRewar
             .loanBenefitStatus(buildLoanBenefitStatus(benefitOverview))
             .profileCard(buildProfileCard(user, userRole, canPromote))
             .referralRecordCount(countReferralRecords(distUserId))
+            .promotionProgress(buildPromotionProgress(distUserId, userRole, rule, benefitOverview))
             .totalIncomeCents(incomeProjection.totalIncomeCents())
-            .milestoneProgress(buildMilestoneProgress(distUserId, reward, rule, userRole, benefitOverview))
+            .milestoneProgress(buildMilestoneProgress(distUserId, reward, rule, userRole, benefitOverview,
+                countValidVehicleReferrals(distUserId)))
             .carRewardRule(buildCarRewardRule(rule))
             .storeRewardRule(buildStoreRewardRule(distUserId, reward, rule))
             .build();
@@ -203,7 +205,8 @@ public class DistReferralRewardServiceImpl extends ServiceImpl<DistReferralRewar
         AppMarketingManagerApplicationVO storeApplication =
             marketingManagerOnboardingService.getApplication(distUserId);
         boolean storeApproved = storeApplication != null
-            && MarketingManagerOnboardingService.STATUS_EFFECTIVE.equals(storeApplication.getStatus());
+            && (MarketingManagerOnboardingService.STATUS_PENDING_CONTRACT.equals(storeApplication.getStatus())
+                || MarketingManagerOnboardingService.STATUS_EFFECTIVE.equals(storeApplication.getStatus()));
         AppReferralManagerVO.PromotionProgressVO promotionProgress = buildPromotionProgress(
             mgrOrderCount, mgrTargetCount, storeApproved, effectiveEmployment);
 
@@ -354,8 +357,9 @@ public class DistReferralRewardServiceImpl extends ServiceImpl<DistReferralRewar
         return AppReferralManagerVO.PromotionProgressVO.builder()
             .step1Reached(orderCount >= targetCount)
             // step2Signed 只为旧客户端兼容，值已改为“门店审核通过”，不再表示合同状态。
-            .step2Signed(storeApproved)
+            .step2Signed(effectiveEmployment)
             .step2StoreApproved(storeApproved)
+            .step3ContractSigned(effectiveEmployment)
             .step3Effective(effectiveEmployment)
             .build();
     }
@@ -419,6 +423,10 @@ public class DistReferralRewardServiceImpl extends ServiceImpl<DistReferralRewar
             return AppReferralManagerVO.PrimaryActionVO.builder()
                 .action("wait_store_review").text("查看门店审核进度").build();
         }
+        if (MarketingManagerOnboardingService.STATUS_PENDING_CONTRACT.equals(status)) {
+            return AppReferralManagerVO.PrimaryActionVO.builder()
+                .action("sign_contract").text("签署营销主管合同").build();
+        }
         if (!Boolean.TRUE.equals(progress.getStep3Effective())) {
             return AppReferralManagerVO.PrimaryActionVO.builder()
                 .action("choose_store").text("选择门店并提交申请").build();
@@ -469,7 +477,8 @@ public class DistReferralRewardServiceImpl extends ServiceImpl<DistReferralRewar
                                                                            DistReferralReward reward,
                                                                            RewardRule rule,
                                                                            DistUserRole userRole,
-                                                                           LoanReferralBenefitService.BenefitOverview benefitOverview) {
+                                                                           LoanReferralBenefitService.BenefitOverview benefitOverview,
+                                                                           int validReferralCount) {
         boolean v2 = userRole != null && OwnerReferralV2RuleService.RULE_VERSION.equals(
             userRole.getReferralRuleVersion());
         if (v2) {
@@ -480,7 +489,7 @@ public class DistReferralRewardServiceImpl extends ServiceImpl<DistReferralRewar
                 && Integer.valueOf(1).equals(reward.getMilestoneClaimed());
             String claimStatus = legacyClaimed ? "claimed"
                 : settlementStatus == null
-                    ? (benefitOverview.validMilestoneCount() >= target ? "processing" : "pending")
+                    ? (validReferralCount >= target ? "processing" : "pending")
                     : switch (settlementStatus) {
                         case "payment_confirmed" -> "claimed";
                         case "recovery" -> "recovery";
@@ -488,21 +497,21 @@ public class DistReferralRewardServiceImpl extends ServiceImpl<DistReferralRewar
                         default -> "processing";
                     };
             return AppReferralIncomeVO.MilestoneProgressVO.builder()
-                .currentCount(benefitOverview.validMilestoneCount())
+                .currentCount(validReferralCount)
                 .targetCount(target)
                 .claimStatus(claimStatus)
                 .milestoneType("clear_loan")
                 .carPriceLimitCents(userRole.getReferralCarPriceLimitCents())
                 .usedOnce(legacyClaimed || "payment_confirmed".equals(settlementStatus)
                     || "recovery".equals(settlementStatus))
-                .postMilestoneMode(legacyClaimed
-                    || (settlementStatus != null && !"cancelled".equals(settlementStatus))
-                    ? "cash_only" : "continue")
+                .canApplySettlement(validReferralCount >= target
+                    && !Boolean.TRUE.equals(benefitOverview.settlementLifetimeUsed())
+                    && (settlementStatus == null || List.of("rejected", "cancelled").contains(settlementStatus)))
+                .postMilestoneMode("continue")
                 .build();
         }
         // 汇总值缺失时直接查询全部事实记录，不能使用页面最近 20 条列表推导累计进度。
-        int currentCount = firstNonNull(reward != null ? reward.getCarDeliveredCnt() : null,
-            countDeliveredCars(distUserId));
+        int currentCount = validReferralCount;
         int targetCount = rule.milestoneTarget;
         boolean reached = currentCount >= targetCount;
         Integer milestoneClaimed = reward != null ? reward.getMilestoneClaimed() : null;
@@ -518,6 +527,36 @@ public class DistReferralRewardServiceImpl extends ServiceImpl<DistReferralRewar
             .build();
     }
 
+    /**
+     * 推广卡和 10 台里程碑统一按有效车辆推荐关系统计。
+     * 交付数量仍由奖励事实单独维护，仅用于交付奖励和月供抵扣资格，不能参与这里的进度计算。
+     */
+    private AppReferralIncomeVO.PromotionProgressVO buildPromotionProgress(
+            Long distUserId,
+            DistUserRole userRole,
+            RewardRule rule,
+            LoanReferralBenefitService.BenefitOverview benefitOverview) {
+        int referralCount = countValidVehicleReferrals(distUserId);
+        int target = userRole != null && userRole.getReferralMilestoneTarget() != null
+            ? userRole.getReferralMilestoneTarget()
+            : rule.milestoneTarget;
+        if (target <= 0) target = DEFAULT_MILESTONE_TARGET;
+        return AppReferralIncomeVO.PromotionProgressVO.builder()
+            .referralCount(referralCount)
+            // 兼容旧客户端字段：当前里程碑口径已统一为有效车辆推荐数。
+            .deliveredCount(referralCount)
+            .targetCount(target)
+            .referralProgressPercent(progressPercent(referralCount, target))
+            .milestoneProgressPercent(progressPercent(referralCount, target))
+            .build();
+    }
+
+    private int progressPercent(int current, int target) {
+        if (target <= 0) return 0;
+        long percent = Math.round((double) Math.max(current, 0) * 100D / target);
+        return (int) Math.min(100L, Math.max(0L, percent));
+    }
+
     private AppReferralIncomeVO.LoanBenefitStatusVO buildLoanBenefitStatus(
             LoanReferralBenefitService.BenefitOverview overview) {
         return AppReferralIncomeVO.LoanBenefitStatusVO.builder()
@@ -525,22 +564,24 @@ public class DistReferralRewardServiceImpl extends ServiceImpl<DistReferralRewar
             .activeLoanInstitution(overview.activeLoanInstitution())
             .remainingPrincipalCents(overview.remainingPrincipalCents())
             .pendingDeliveryBenefits(overview.pendingDeliveryBenefits())
+            .claimableBenefits(overview.claimableBenefits())
+            .reviewPendingBenefits(overview.reviewPendingBenefits())
             .financePendingBenefits(overview.financePendingBenefits())
             .validMilestoneCount(overview.validMilestoneCount())
             .settlementCaseId(overview.settlementCaseId())
             .settlementStatus(overview.settlementStatus())
+            .settlementLifetimeUsed(overview.settlementLifetimeUsed())
             .build();
     }
 
     private AppReferralIncomeVO.CarRewardRuleVO buildCarRewardRule(RewardRule rule) {
-        // 收益页描述的是“下一笔”推荐订单。V2切换后现金模式固定为定金2000元、
-        // 合同+尾款+交付完成3000元，不能继续展示旧配置中的延迟或其他金额。
+        // 奖励规则由统一配置服务解析，配置缺失时 RewardRule 已回退到 2000 + 3000 元默认值。
         return AppReferralIncomeVO.CarRewardRuleVO.builder()
-            .singleTotalCents(DEFAULT_ORDER_PAY_CENTS + DEFAULT_DELIVERY_SUPPLEMENT_CENTS)
-            .orderPayCents(DEFAULT_ORDER_PAY_CENTS)
-            .deliverySupplementCents(DEFAULT_DELIVERY_SUPPLEMENT_CENTS)
-            .orderPayDelayHours(0)
-            .deliveryDelayDays(0)
+            .singleTotalCents(rule.singleTotalCents)
+            .orderPayCents(rule.orderPayCents)
+            .deliverySupplementCents(rule.deliverySupplement)
+            .orderPayDelayHours(rule.orderPayDelayHrs)
+            .deliveryDelayDays(rule.deliveryDelayDays)
             .build();
     }
 
@@ -587,12 +628,23 @@ public class DistReferralRewardServiceImpl extends ServiceImpl<DistReferralRewar
             .rewardMode(record.getRewardMode())
             .ruleVersion(record.getRuleVersion())
             .benefitStatus(benefit == null ? null : benefit.getBenefitStatus())
+            .canApplyMonthlyOffset(benefit != null
+                && LoanReferralBenefitService.STATUS_CLAIMABLE.equals(benefit.getBenefitStatus()))
+            .benefitRejectReason(benefit == null ? null : benefit.getRejectReason())
             .build();
     }
 
     private int countReferralRecords(Long distUserId) {
         return safeCount(distReferralRecordService.count(new LambdaQueryWrapper<DistReferralRecord>()
             .eq(DistReferralRecord::getReferrerId, distUserId)));
+    }
+
+    private int countCarReferralRecords(Long distUserId) {
+        return distReferralRecordService.countValidVehicleReferrals(distUserId);
+    }
+
+    private int countValidVehicleReferrals(Long distUserId) {
+        return distReferralRecordService.countValidVehicleReferrals(distUserId);
     }
 
     private int countDeliveredCars(Long distUserId) {
@@ -714,7 +766,8 @@ public class DistReferralRewardServiceImpl extends ServiceImpl<DistReferralRewar
                 .collect(Collectors.toMap(DistUserRole::getUserId, role -> role, (left, right) -> left));
         }
 
-        // 团队树表是额外的统计来源，存在时优先复用，避免重新推导总人数等指标。
+        // 闭包表仍保留在上下文中供兼容查询使用；人数展示统一以本次实时推荐树为准，
+        // 避免闭包表或旧汇总字段和页面分支列表出现不一致。
         List<DistReferralTeamTree> teamTreeList = distReferralTeamTreeMapper.selectList(
             new LambdaQueryWrapper<DistReferralTeamTree>()
                 .eq(DistReferralTeamTree::getAncestorUserId, distUserId)
@@ -760,13 +813,16 @@ public class DistReferralRewardServiceImpl extends ServiceImpl<DistReferralRewar
     }
 
     private int resolveTeamTotalCount(DistReferralReward reward, TeamContext teamContext) {
+        // 团队概览和直属分支列表都来自本次请求构建的实时推荐树；历史汇总字段可能因旧事件
+        // 未消费而停留在 0，不能用它覆盖已经查出的成员，避免出现“有分支但团队人数为 0”。
+        if (!teamContext.userMap.isEmpty()) {
+            return teamContext.userMap.size();
+        }
+        // 只有实时树确实没有任何记录时才保留旧字段兜底，兼容尚未回填闭包表的历史账号。
         if (reward != null && reward.getAllTeamCnt() != null) {
             return reward.getAllTeamCnt();
         }
-        if (!teamContext.teamTreeList.isEmpty()) {
-            return teamContext.teamTreeList.size();
-        }
-        return teamContext.userMap.size();
+        return 0;
     }
 
     private int resolveDirectTeamCount(DistReferralReward reward, List<DistUser> directMembers) {

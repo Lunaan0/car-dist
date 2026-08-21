@@ -40,7 +40,7 @@
             <el-table-column prop="repaymentRecordId" label="目标期次记录" width="115" />
             <el-table-column label="公司代还金额" width="130" align="right"><template slot-scope="scope">{{ money(scope.row.amountCents) }}</template></el-table-column>
             <el-table-column label="状态" min-width="140"><template slot-scope="scope"><el-tag size="mini" :type="benefitStatusMeta(scope.row.benefitStatus).type">{{ benefitStatusMeta(scope.row.benefitStatus).label }}</el-tag></template></el-table-column>
-            <el-table-column label="操作" width="155" fixed="right" align="center"><template slot-scope="scope"><el-button v-if="scope.row.benefitStatus === 'finance_pending'" v-hasPermi="['dist:finance:edit']" type="text" size="mini" @click="openReferralPayment(scope.row)">登记付款</el-button><el-button v-if="scope.row.benefitStatus === 'fulfilled'" v-hasPermi="['dist:finance:query']" type="text" size="mini" icon="el-icon-view" @click="viewPaymentProof('benefit', scope.row)">查看凭证</el-button></template></el-table-column>
+            <el-table-column label="操作" width="220" fixed="right" align="center"><template slot-scope="scope"><template v-if="scope.row.benefitStatus === 'review_pending'"><el-button v-hasPermi="['dist:finance:audit']" type="text" size="mini" @click="reviewReferralWork(scope.row, true)">通过</el-button><el-button v-hasPermi="['dist:finance:audit']" type="text" size="mini" class="danger-text" @click="reviewReferralWork(scope.row, false)">驳回</el-button></template><el-button v-if="scope.row.benefitStatus === 'finance_pending'" v-hasPermi="['dist:finance:edit']" type="text" size="mini" @click="openReferralPayment(scope.row)">登记付款</el-button><el-button v-if="scope.row.benefitStatus === 'fulfilled'" v-hasPermi="['dist:finance:query']" type="text" size="mini" icon="el-icon-view" @click="viewPaymentProof('benefit', scope.row)">查看凭证</el-button></template></el-table-column>
           </el-table>
         </el-tab-pane>
         <el-tab-pane :label="`贷款结清（${loanSettlementCases.length}）`" name="settlement">
@@ -52,7 +52,7 @@
             <el-table-column label="银行报价" width="125" align="right"><template slot-scope="scope">{{ scope.row.bankQuoteCents == null ? '-' : money(scope.row.bankQuoteCents) }}</template></el-table-column>
             <el-table-column prop="quoteExpiryDate" label="报价有效期" width="110" />
             <el-table-column label="状态" min-width="135"><template slot-scope="scope"><el-tag size="mini" :type="settlementStatusMeta(scope.row.settlementStatus).type">{{ settlementStatusMeta(scope.row.settlementStatus).label }}</el-tag></template></el-table-column>
-            <el-table-column label="操作" width="225" fixed="right" align="center"><template slot-scope="scope"><el-button v-if="scope.row.settlementStatus === 'pending_quote'" v-hasPermi="['dist:finance:edit']" type="text" size="mini" @click="openSettlementQuote(scope.row)">录入报价</el-button><el-button v-if="scope.row.settlementStatus === 'quoted'" v-hasPermi="['dist:finance:audit']" type="text" size="mini" @click="openSettlementPayment(scope.row)">确认结清付款</el-button><el-button v-if="scope.row.settlementStatus === 'payment_confirmed'" v-hasPermi="['dist:finance:query']" type="text" size="mini" icon="el-icon-view" @click="viewPaymentProof('settlement', scope.row)">查看凭证</el-button></template></el-table-column>
+            <el-table-column label="操作" width="245" fixed="right" align="center"><template slot-scope="scope"><template v-if="scope.row.settlementStatus === 'review_pending'"><el-button v-hasPermi="['dist:finance:audit']" type="text" size="mini" @click="reviewSettlementWork(scope.row, true)">通过</el-button><el-button v-hasPermi="['dist:finance:audit']" type="text" size="mini" class="danger-text" @click="reviewSettlementWork(scope.row, false)">驳回</el-button></template><el-button v-if="scope.row.settlementStatus === 'pending_quote'" v-hasPermi="['dist:finance:edit']" type="text" size="mini" @click="openSettlementQuote(scope.row)">录入报价</el-button><el-button v-if="scope.row.settlementStatus === 'quoted'" v-hasPermi="['dist:finance:audit']" type="text" size="mini" @click="openSettlementPayment(scope.row)">确认结清付款</el-button><el-button v-if="scope.row.settlementStatus === 'payment_confirmed'" v-hasPermi="['dist:finance:query']" type="text" size="mini" icon="el-icon-view" @click="viewPaymentProof('settlement', scope.row)">查看凭证</el-button></template></el-table-column>
           </el-table>
         </el-tab-pane>
       </el-tabs>
@@ -255,7 +255,7 @@
 </template>
 
 <script>
-import { confirmLoanSettlementPayment, confirmReferralPayment, getFinanceCase, getFinanceCaseOverview, getFinanceContactConfig, getFinanceMaterialDownloadPresign, getFinanceMaterialPresign, getLoanSettlementProof, getReferralPaymentProof, listFinanceCases, listFinanceLoanOrderOptions, listLoanSettlementCases, listReferralPaymentWorks, previewFinanceRemainingRepaymentAmount, registerFinanceRepayment, reviewFinanceMaterial, saveFinanceCase, saveLoanSettlementQuote, supplementFinanceMaterial, transitionFinanceCase, updateFinanceContactConfig, uploadFinanceMaterial } from '@/api/dist/financeCase'
+import { confirmLoanSettlementPayment, confirmReferralPayment, getFinanceCase, getFinanceCaseOverview, getFinanceContactConfig, getFinanceMaterialDownloadPresign, getFinanceMaterialPresign, getLoanSettlementProof, getReferralPaymentProof, listFinanceCases, listFinanceLoanOrderOptions, listLoanSettlementCases, listReferralPaymentWorks, previewFinanceRemainingRepaymentAmount, registerFinanceRepayment, reviewFinanceMaterial, reviewLoanSettlement, reviewReferralPayment, saveFinanceCase, saveLoanSettlementQuote, supplementFinanceMaterial, transitionFinanceCase, updateFinanceContactConfig, uploadFinanceMaterial } from '@/api/dist/financeCase'
 import { requiredSelect, requiredString, conditionalRequiredRule, lengthRule, amountRule, futureDateRule } from '@/utils/dist-form-rules'
 import { applyOrderPlanDefaults, approvalPlanMissingFields, requiresApprovalPlanCompletion } from './approvalPlan'
 
@@ -391,8 +391,6 @@ export default {
         actualFirstRepaymentDate: conditionalRequiredRule('实际首期还款日', () => this.isActualFundingReduced()),
         remark: [
           ...conditionalRequiredRule('处理说明', () => this.transitionForm.targetStatus === 'rejected'
-            || (this.transitionForm.targetStatus === 'approved'
-              && (!this.detail || !this.detail.bankProviderCode || this.detail.bankProviderCode === 'manual'))
             || this.isActualFundingReduced()),
           ...lengthRule('处理说明', 500)
         ]
@@ -491,7 +489,7 @@ export default {
       this.referralWorkLoading = true
       const completed = this.referralWorkView === 'completed'
       Promise.all([
-        listReferralPaymentWorks({ status: completed ? 'fulfilled' : 'finance_pending' }),
+        listReferralPaymentWorks({ status: completed ? 'fulfilled' : 'active' }),
         listLoanSettlementCases({ status: completed ? 'payment_confirmed' : 'active' })
       ]).then(([paymentRes, settlementRes]) => {
         this.referralPaymentWorks = paymentRes.data || []
@@ -519,6 +517,7 @@ export default {
     benefitStatusMeta(status) {
       return ({
         pending_delivery: { label: '待客户履约', type: 'info' },
+        review_pending: { label: '待金融部审核', type: 'warning' },
         finance_pending: { label: '待金融部付款', type: 'warning' },
         merged_settlement: { label: '已并入结清', type: 'primary' },
         fulfilled: { label: '公司已代还', type: 'success' },
@@ -528,6 +527,8 @@ export default {
     },
     settlementStatusMeta(status) {
       return ({
+        review_pending: { label: '待金融部审核', type: 'warning' },
+        rejected: { label: '审核已驳回', type: 'danger' },
         pending_quote: { label: '待银行报价', type: 'warning' },
         quoted: { label: '待结清付款', type: 'primary' },
         payment_confirmed: { label: '已结清', type: 'success' },
@@ -632,6 +633,29 @@ export default {
         this.addOpen = true
         this.$nextTick(() => this.$refs.formRef && this.$refs.formRef.clearValidate())
       })
+    },
+    reviewReferralWork(row, approved) {
+      this.submitReferralReview(row.id, approved, reviewReferralPayment, '月供抵扣')
+    },
+    reviewSettlementWork(row, approved) {
+      this.submitReferralReview(row.id, approved, reviewLoanSettlement, '整车贷款结清')
+    },
+    submitReferralReview(id, approved, request, label) {
+      const submit = rejectReason => request(id, { approved, rejectReason })
+      if (approved) {
+        this.$modal.confirm(`确认通过该${label}申请？通过后将进入金融办理队列。`).then(() => submit(undefined)).then(() => {
+          this.$modal.msgSuccess('审核已通过')
+          this.loadReferralFinanceWork()
+        }).catch(() => {})
+        return
+      }
+      this.$prompt(`请输入${label}申请的驳回原因`, '驳回申请', {
+        confirmButtonText: '确认驳回', cancelButtonText: '取消', inputType: 'textarea',
+        inputValidator: value => Boolean(value && value.trim()) || '驳回原因不能为空'
+      }).then(({ value }) => submit(value.trim())).then(() => {
+        this.$modal.msgSuccess('申请已驳回，车主可重新提交')
+        this.loadReferralFinanceWork()
+      }).catch(() => {})
     },
     fillOrderDefaults(orderId) {
       const draft = this.readFormDraft(orderId, this.editingPlan)
@@ -953,6 +977,7 @@ export default {
 .referral-finance-head strong { display: block; color: #303133; font-size: 15px; }
 .referral-finance-head span { display: block; margin-top: 5px; color: #909399; font-size: 12px; font-weight: normal; }
 .referral-finance-actions { display: flex; align-items: center; gap: 12px; flex-shrink: 0; }
+.danger-text { color: #f56c6c !important; }
 .proof-key { margin-top: 6px; color: #67c23a; font-size: 12px; }
 .contact-alert { margin-bottom: 18px; }
 .filter-form { margin-bottom: 16px; padding: 16px 16px 4px; background: #f8fafc; }
