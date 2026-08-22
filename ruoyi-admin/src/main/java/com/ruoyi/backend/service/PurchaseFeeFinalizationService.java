@@ -337,8 +337,11 @@ public class PurchaseFeeFinalizationService {
             case STATUS_CONFIRMED -> "wait_final_payment";
             default -> throw new ServiceException("最终费用状态不合法");
         };
+        String repaymentStatus = info.getRepaymentStatus();
         boolean financeReady = !PaymentType.LOAN.equals(order.getPaymentType())
-            || List.of("funded", "repaying", "settled").contains(info.getRepaymentStatus());
+            || "funded".equals(repaymentStatus)
+            || "repaying".equals(repaymentStatus)
+            || "settled".equals(repaymentStatus);
         // 贷款审批和费用实额允许并行。尚未放款时保留金融阶段，放款动作会按最新费用状态继续推进。
         if (financeReady && orderMapper.update(null, new LambdaUpdateWrapper<CarOrder>()
                 .eq(CarOrder::getId, order.getId())

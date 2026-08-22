@@ -26,4 +26,13 @@ public class OwnerReferralRewardRuleVO {
 
     @Schema(description = "推荐门店奖励，单位分")
     private Long referralStoreRewardCents;
+
+    /** 免费车达标台数。 */
+    private Integer freeCarTargetCount;
+
+    /** 免费车补贴上限，单位分。 */
+    private Long freeCarPriceLimitCents;
+
+    /** 最低提现金额，单位分。 */
+    private Long withdrawThresholdCents;
 }

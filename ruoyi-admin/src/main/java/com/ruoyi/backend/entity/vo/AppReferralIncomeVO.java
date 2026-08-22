@@ -6,6 +6,9 @@ import lombok.Builder;
 import lombok.Data;
 import lombok.NoArgsConstructor;
 
+import java.time.LocalDateTime;
+import java.util.List;
+
 @Data
 @Builder
 @NoArgsConstructor
@@ -42,6 +45,67 @@ public class AppReferralIncomeVO {
 
     @Schema(description = "门店推荐奖励规则")
     private StoreRewardRuleVO storeRewardRule;
+
+    /** V3 收益方案；旧规则用户为空，避免破坏现有 V2 字段。 */
+    private ProgramVO program;
+
+    /** V3 推广现金钱包。 */
+    private WalletVO wallet;
+
+    /** V3 免费车兑换状态。 */
+    private RedemptionVO redemption;
+
+    /** 当前账号可见页签，例如 personal、team。 */
+    private List<String> tabs;
+
+    @Data
+    @Builder
+    @NoArgsConstructor
+    @AllArgsConstructor
+    public static class ProgramVO {
+        private Boolean eligible;
+        private Long qualificationOrderId;
+        private String rewardMode;
+        private List<String> availableModes;
+        private Boolean modeLocked;
+        private Boolean canConvertFreeCarToCash;
+        private String lockReason;
+        private Integer revision;
+        private String ruleVersion;
+    }
+
+    @Data
+    @Builder
+    @NoArgsConstructor
+    @AllArgsConstructor
+    public static class WalletVO {
+        private Long frozenAmountCents;
+        private Long availableAmountCents;
+        private Long withdrawingAmountCents;
+        private Long withdrawnAmountCents;
+        private Long totalAmountCents;
+        private Long withdrawThresholdCents;
+        private AppUserBankCardVO bankCard;
+        private Boolean hasPendingWithdrawal;
+    }
+
+    @Data
+    @Builder
+    @NoArgsConstructor
+    @AllArgsConstructor
+    public static class RedemptionVO {
+        private Long id;
+        private String applicationNo;
+        private String status;
+        private String statusText;
+        private Long storeId;
+        private String storeName;
+        private String approvedVehicleModel;
+        private String rejectReason;
+        private LocalDateTime codeExpireTime;
+        private Boolean canApply;
+        private Boolean canShowCode;
+    }
 
     @Data
     @Builder
@@ -89,6 +153,8 @@ public class AppReferralIncomeVO {
         private Integer currentCount;
         @Schema(description = "目标数量", example = "10")
         private Integer targetCount;
+        @Schema(description = "已付定金但尚未交车的待生效数量")
+        private Integer pendingCount;
         @Schema(description = "领取状态", example = "pending")
         private String claimStatus;
         @Schema(description = "里程碑类型 clear_loan/free_car/cash_only")

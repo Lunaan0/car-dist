@@ -11,6 +11,7 @@ import com.ruoyi.backend.entity.domain.DistEquityGrant;
 import com.ruoyi.backend.entity.domain.DistFinanceLedger;
 import com.ruoyi.backend.entity.domain.DistFinanceSettlement;
 import com.ruoyi.backend.entity.domain.DistFinanceWithdrawal;
+import com.ruoyi.backend.entity.domain.DistFinanceWithdrawalItem;
 import com.ruoyi.backend.entity.domain.DistUserBankCard;
 import com.ruoyi.backend.entity.domain.DistReferralIncomeDetail;
 import com.ruoyi.backend.entity.domain.DistUser;
@@ -43,6 +44,7 @@ import com.ruoyi.backend.entity.vo.DistReportOverviewVO;
 import com.ruoyi.backend.mapper.DistFinanceLedgerMapper;
 import com.ruoyi.backend.mapper.DistFinanceSettlementMapper;
 import com.ruoyi.backend.mapper.DistFinanceWithdrawalMapper;
+import com.ruoyi.backend.mapper.DistFinanceWithdrawalItemMapper;
 import com.ruoyi.backend.mapper.CarInsurancePolicyMapper;
 import com.ruoyi.backend.service.ICarOrderService;
 import com.ruoyi.backend.service.DistAccessoryOrderService;
@@ -72,6 +74,7 @@ import com.ruoyi.common.utils.uuid.IdUtils;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.beans.BeanUtils;
@@ -112,6 +115,9 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
     private final DistFinanceLedgerMapper ledgerMapper;
     private final DistFinanceSettlementMapper settlementMapper;
     private final DistFinanceWithdrawalMapper withdrawalMapper;
+    /** V3 App 提现按流水部分分配；旧提现仍通过 ledger.withdrawal_id 兼容。 */
+    @Autowired
+    private DistFinanceWithdrawalItemMapper withdrawalItemMapper;
     private final DistReferralIncomeDetailService referralIncomeService;
     private final ICarOrderService carOrderService;
     private final IDistUserService distUserService;
@@ -667,6 +673,15 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
         withdrawalMapper.insert(withdrawal);
         for (DistFinanceLedger ledger : ledgers) {
             assignWithdrawal(ledger.getId(), withdrawal.getId(), STATUS_WITHDRAWING);
+            if (withdrawalItemMapper != null) {
+                DistFinanceWithdrawalItem item = new DistFinanceWithdrawalItem();
+                item.setWithdrawalId(withdrawal.getId());
+                item.setLedgerId(ledger.getId());
+                item.setAllocatedAmountCents(ledger.getAmountCents());
+                item.setAllocationStatus("reserved");
+                item.setCreateBy(withdrawal.getCreateBy());
+                withdrawalItemMapper.insert(item);
+            }
         }
         // 提现单与全部关联台账均已写入当前事务后才登记后台待办；通知服务会在事务提交后再落库，
         // 因此后续任一台账冻结失败时不会向财务部门留下无法处理的“幽灵”提现申请。
@@ -735,6 +750,9 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
         }
         if ("pay".equals(action)) {
             requirePaymentVoucher(dto);
+            // 退款可能发生在审核通过之后。资金实际出款前必须逐项复核申请锁定的来源，
+            // 不能仅依赖提现单的 approved 状态。
+            assertWithdrawalSourcesEligible(id);
         }
         if (("pay".equals(action) || "cancel".equals(action))
             && StringUtils.isNotEmpty(withdrawal.getAuditBy())
@@ -768,8 +786,10 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
             // 驳回（pending→rejected）和取消（approved→cancelled）都需要释放台账回到 settled，
             // 让业务员可以重新发起提现。
             releaseWithdrawalLedgers(id);
+            releaseWithdrawalItems(id);
         } else if ("pay".equals(action)) {
             updateWithdrawalLedgers(id, STATUS_WITHDRAWN);
+            markWithdrawalItemsPaid(id);
         }
         publishWithdrawalResultNotification(withdrawal, targetStatus, auditRemark, dto);
         syncWithdrawalBusinessNotification(withdrawal, targetStatus, auditRemark);
@@ -1010,19 +1030,31 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
         return switch (ledger.getSourceType()) {
             case "referral_income" -> {
                 DistReferralIncomeDetail income = referralIncomeService.getById(ledger.getSourceId());
-                yield income != null && (STATUS_PENDING.equals(income.getIncomeStatus())
-                    || STATUS_AVAILABLE.equals(income.getIncomeStatus()) || STATUS_SETTLED.equals(income.getIncomeStatus()));
+                if (income == null || !(STATUS_PENDING.equals(income.getIncomeStatus())
+                    || STATUS_AVAILABLE.equals(income.getIncomeStatus()) || STATUS_SETTLED.equals(income.getIncomeStatus()))) {
+                    yield false;
+                }
+                // 已结算的推荐收益退款时保留原流水并另建负向追偿。原流水状态仍是 settled，
+                // 因此必须显式识别追偿记录，否则已审核提现会绕过退款拦截直接付款。
+                boolean recovered = referralIncomeService.count(new LambdaQueryWrapper<DistReferralIncomeDetail>()
+                    .likeRight(DistReferralIncomeDetail::getBusinessNo, income.getBusinessNo() + ":REFUND_RECOVERY:")
+                    .eq(DistReferralIncomeDetail::getSourceRole, "refund_recovery")) > 0;
+                CarOrder sourceOrder = income.getOrderId() == null ? null : carOrderService.getById(income.getOrderId());
+                yield !recovered && (sourceOrder == null || (sourceOrder.getCancelledTime() == null
+                    && !Boolean.FALSE.equals(sourceOrder.getCommissionEligible())));
             }
             case "car_order_service_fee" -> {
                 CarOrder order = carOrderService.getById(ledger.getSourceId());
                 yield order != null && order.getServiceFee() != null && order.getServiceFee() > 0
-                    && order.getDeliveryBeneficiaryUserId() != null && order.getDeliveredTime() != null;
+                    && order.getDeliveryBeneficiaryUserId() != null && order.getDeliveredTime() != null
+                    && !Boolean.FALSE.equals(order.getCommissionEligible());
             }
             case "car_order_commission" -> {
                 CarOrder order = carOrderService.getById(ledger.getSourceId());
                 yield order != null && "new_car".equals(order.getOrderType())
                     && order.getContractSignedTime() != null && order.getFinalPaymentPaidTime() != null
-                    && order.getTotalAmount() != null && order.getTotalAmount() > 0;
+                    && order.getTotalAmount() != null && order.getTotalAmount() > 0
+                    && !Boolean.FALSE.equals(order.getCommissionEligible());
             }
             case "income_allocation", "income_allocation_recovery" ->
                 financeComplianceService.isAllocationSourceEligible(ledger.getSourceId());
@@ -1298,6 +1330,10 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
         if (order == null) {
             throw new ServiceException("尾款事件对应订单不存在，orderId=" + orderId);
         }
+        if (Boolean.FALSE.equals(order.getCommissionEligible())) {
+            // 免费赠车等特殊订单仍允许正常推进交付，但不得创建任何新车分佣台账。
+            return;
+        }
         if (!"new_car".equals(order.getOrderType()) || order.getContractSignedTime() == null
             || order.getFinalPaymentPaidTime() == null || order.getTotalAmount() == null
             || order.getTotalAmount() <= 0 || order.getUserId() == null) {
@@ -1347,6 +1383,9 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
         }
         if (order.getDeliveredTime() == null) {
             throw new ServiceException("交付事件订单尚未写入交付时间，orderNo=" + order.getOrderNo());
+        }
+        if (Boolean.FALSE.equals(order.getCommissionEligible())) {
+            return;
         }
         ledgerMapper.update(null, new LambdaUpdateWrapper<DistFinanceLedger>()
             .eq(DistFinanceLedger::getSourceType, "car_order_commission")
@@ -1603,6 +1642,48 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
         if (ledgers.isEmpty() || ledgers.stream().anyMatch(item -> !isSourceEligible(item))) {
             throw new ServiceException("结算单存在已失效来源，不能登记付款，请取消结算单后重新核算");
         }
+    }
+
+    /**
+     * V3 提现允许同一台账拆分到多个提现申请，不能只检查 withdrawal_id；必须以分配明细为准。
+     * 对兼容旧提现单保留 withdrawal_id 回退，避免上线后历史单据无法付款或取消。
+     */
+    private void assertWithdrawalSourcesEligible(Long withdrawalId) {
+        List<DistFinanceWithdrawalItem> items = withdrawalItemMapper == null ? List.of() : withdrawalItemMapper.selectList(
+            new LambdaQueryWrapper<DistFinanceWithdrawalItem>()
+                .eq(DistFinanceWithdrawalItem::getWithdrawalId, withdrawalId)
+                .eq(DistFinanceWithdrawalItem::getAllocationStatus, "reserved"));
+        List<DistFinanceLedger> ledgers;
+        if (items.isEmpty()) {
+            ledgers = ledgerMapper.selectList(new LambdaQueryWrapper<DistFinanceLedger>()
+                .eq(DistFinanceLedger::getWithdrawalId, withdrawalId));
+        } else {
+            ledgers = ledgerMapper.selectBatchIds(items.stream().map(DistFinanceWithdrawalItem::getLedgerId).toList());
+            if (ledgers.size() != items.stream().map(DistFinanceWithdrawalItem::getLedgerId).distinct().count()) {
+                throw new ServiceException("提现分配台账缺失，不能登记付款");
+            }
+        }
+        if (ledgers.isEmpty() || ledgers.stream().anyMatch(item -> !isSourceEligible(item))) {
+            throw new ServiceException("提现来源已退款、取消或被排除分佣，不能登记付款");
+        }
+    }
+
+    /** 释放 V3 部分分配明细；不把同一台账的其他提现占用一起释放。 */
+    private void releaseWithdrawalItems(Long withdrawalId) {
+        if (withdrawalItemMapper == null) return;
+        withdrawalItemMapper.update(null, new LambdaUpdateWrapper<DistFinanceWithdrawalItem>()
+            .eq(DistFinanceWithdrawalItem::getWithdrawalId, withdrawalId)
+            .eq(DistFinanceWithdrawalItem::getAllocationStatus, "reserved")
+            .set(DistFinanceWithdrawalItem::getAllocationStatus, "released"));
+    }
+
+    /** 付款后保留明细占用，钱包计算会继续扣除已付款部分。 */
+    private void markWithdrawalItemsPaid(Long withdrawalId) {
+        if (withdrawalItemMapper == null) return;
+        withdrawalItemMapper.update(null, new LambdaUpdateWrapper<DistFinanceWithdrawalItem>()
+            .eq(DistFinanceWithdrawalItem::getWithdrawalId, withdrawalId)
+            .eq(DistFinanceWithdrawalItem::getAllocationStatus, "reserved")
+            .set(DistFinanceWithdrawalItem::getAllocationStatus, "paid"));
     }
 
     private void assignSettlement(Long ledgerId, Long settlementId, String status) {

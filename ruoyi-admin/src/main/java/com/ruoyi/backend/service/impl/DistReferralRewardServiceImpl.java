@@ -31,6 +31,7 @@ import com.ruoyi.backend.service.IDistUserService;
 import com.ruoyi.backend.service.DistributorEligibilityService;
 import com.ruoyi.backend.service.LoanReferralBenefitService;
 import com.ruoyi.backend.service.OwnerReferralV2RuleService;
+import com.ruoyi.backend.service.OwnerReferralProgramService;
 import com.ruoyi.backend.service.ReferralIncomeProjectionService;
 import com.ruoyi.backend.service.MarketingManagerOnboardingService;
 import com.ruoyi.backend.service.MarketingManagerTeamRuleService;
@@ -38,6 +39,7 @@ import com.ruoyi.common.exception.ServiceException;
 import com.ruoyi.common.utils.DateUtils;
 import com.ruoyi.common.utils.PageUtils;
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 import java.time.LocalDate;
@@ -94,6 +96,8 @@ public class DistReferralRewardServiceImpl extends ServiceImpl<DistReferralRewar
     private final ReferralIncomeProjectionService referralIncomeProjectionService;
     private final MarketingManagerOnboardingService marketingManagerOnboardingService;
     private final MarketingManagerTeamRuleService marketingManagerTeamRuleService;
+    @Autowired
+    private OwnerReferralProgramService ownerReferralProgramService;
 
     /**
      * 组装车主推荐收益页，只聚合身份、收益和奖励规则；推荐记录由独立分页接口提供。
@@ -115,7 +119,7 @@ public class DistReferralRewardServiceImpl extends ServiceImpl<DistReferralRewar
         boolean canPromote = distributorEligibilityService.canPromote(user);
 
         RewardRule rule = RewardRule.from(reward, deliveryRuleConfigService.getEffectiveOwnerReferralRewardRule());
-        return AppReferralIncomeVO.builder()
+        AppReferralIncomeVO result = AppReferralIncomeVO.builder()
             .canPromote(canPromote)
             .rewardMode(benefitOverview.nextRewardMode())
             .loanBenefitStatus(buildLoanBenefitStatus(benefitOverview))
@@ -128,6 +132,11 @@ public class DistReferralRewardServiceImpl extends ServiceImpl<DistReferralRewar
             .carRewardRule(buildCarRewardRule(rule))
             .storeRewardRule(buildStoreRewardRule(distUserId, reward, rule))
             .build();
+        // 兼容历史单元测试手工构造服务时未提供 V3 依赖；Spring 正式运行一定会注入该服务。
+        if (ownerReferralProgramService != null) {
+            ownerReferralProgramService.enrichIncome(distUserId, result);
+        }
+        return result;
     }
 
     /**

@@ -243,6 +243,21 @@ public class DistBusinessAttributionSnapshotService
             .last("LIMIT 1"), false);
     }
 
+    /** 免费赠车保留原归属快照用于审计，但把所有节点统一标记为不可计奖。 */
+    @Transactional(rollbackFor = Exception.class)
+    public void excludeAll(String sourceType, Long sourceId, String reason) {
+        DistBusinessAttributionSnapshot snapshot = find(sourceType, sourceId);
+        if (snapshot == null) return;
+        List<AttributionNode> nodes = new ArrayList<>(readNodes(snapshot));
+        nodes.forEach(node -> {
+            node.setEligible(false);
+            node.setIneligibleReason(reason);
+        });
+        snapshot.setAttributionJson(writeNodes(nodes));
+        snapshot.setUpdateBy("free-car-redemption");
+        updateById(snapshot);
+    }
+
     /**
      * 缺少来源门店时生成财务核查预警。预警与业务来源一一对应，重复消费同一事件不会重复建单。
      */

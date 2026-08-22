@@ -131,12 +131,14 @@ class FinanceCommissionSyncService {
             }
             case "car_order_service_fee" -> {
                 CarOrder order = carOrderService.getById(ledger.getSourceId());
-                yield order != null && order.getServiceFee() != null && order.getServiceFee() > 0
+                yield order != null && !Boolean.FALSE.equals(order.getCommissionEligible())
+                    && order.getServiceFee() != null && order.getServiceFee() > 0
                     && order.getDeliveredTime() != null;
             }
             case "car_order_commission" -> {
                 CarOrder order = carOrderService.getById(ledger.getSourceId());
-                yield order != null && "new_car".equals(order.getOrderType())
+                yield order != null && !Boolean.FALSE.equals(order.getCommissionEligible())
+                    && "new_car".equals(order.getOrderType())
                     && order.getDeliveredTime() != null && order.getTotalAmount() != null
                     && order.getTotalAmount() > 0;
             }
@@ -323,7 +325,8 @@ class FinanceCommissionSyncService {
         }
         CommissionLevelRateDTO rates = rule.getLevelRates();
         for (CarOrder order : orders) {
-            if (!"new_car".equals(order.getOrderType()) || order.getDeliveredTime() == null
+            if (Boolean.FALSE.equals(order.getCommissionEligible())
+                || !"new_car".equals(order.getOrderType()) || order.getDeliveredTime() == null
                 || order.getTotalAmount() == null || order.getTotalAmount() <= 0 || order.getUserId() == null) {
                 continue;
             }

@@ -6,12 +6,21 @@ import com.ruoyi.backend.entity.vo.AppReferralManagerVO;
 import com.ruoyi.backend.entity.vo.AppManagerTeamOrderVO;
 import com.ruoyi.backend.entity.dto.MarketingManagerStoreApplyDTO;
 import com.ruoyi.backend.entity.dto.ReferralLoanApplicationDTO;
+import com.ruoyi.backend.entity.dto.AppReferralRewardModeDTO;
+import com.ruoyi.backend.entity.dto.AppReferralWithdrawalCreateDTO;
+import com.ruoyi.backend.entity.dto.AppFreeCarApplyDTO;
+import com.ruoyi.backend.entity.dto.AppFreeCarVerifyDTO;
+import com.ruoyi.backend.entity.dto.AppFreeCarDeliverDTO;
+import com.ruoyi.backend.entity.dto.AppUserBankCardBindDTO;
 import com.ruoyi.backend.service.MarketingManagerOnboardingService;
 import com.ruoyi.backend.entity.vo.OwnerReferralRewardRuleVO;
 import com.ruoyi.backend.service.IDeliveryRuleConfigService;
 import com.ruoyi.backend.service.IDistReferralRewardService;
 import com.ruoyi.backend.service.IncomeCompatibilityService;
 import com.ruoyi.backend.service.LoanReferralBenefitService;
+import com.ruoyi.backend.service.OwnerReferralProgramService;
+import com.ruoyi.backend.service.OwnerReferralWithdrawalService;
+import com.ruoyi.backend.service.IDistUserBankCardService;
 import com.ruoyi.backend.service.ReferralRelationshipService;
 import static com.ruoyi.backend.utils.AppSecurityUtils.getAppLoginUser;
 import static com.ruoyi.backend.utils.AppSecurityUtils.getRequiredDistUserId;
@@ -21,12 +30,14 @@ import io.swagger.v3.oas.annotations.tags.Tag;
 import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import jakarta.validation.Valid;
+import org.springframework.beans.factory.annotation.Autowired;
 
 @Tag(name = "AppReferral", description = "App 推广收益接口")
 @RestController
@@ -40,6 +51,12 @@ public class AppReferralController {
     private final ReferralRelationshipService referralRelationshipService;
     private final MarketingManagerOnboardingService marketingManagerOnboardingService;
     private final LoanReferralBenefitService loanReferralBenefitService;
+    @Autowired
+    private OwnerReferralProgramService ownerReferralProgramService;
+    @Autowired
+    private OwnerReferralWithdrawalService ownerReferralWithdrawalService;
+    @Autowired
+    private IDistUserBankCardService bankCardService;
 
     @Operation(summary = "查询车主转介绍奖励金额", description = "查询 App 端展示车主转介绍奖励时使用的有效金额；后台开关关闭时返回默认金额，开启时返回后台配置金额。")
     @GetMapping("/reward-rule")
@@ -63,6 +80,83 @@ public class AppReferralController {
             return AjaxResult.error("用户不存在");
         }
         return AjaxResult.success(incomeInfo);
+    }
+
+    @Operation(summary = "选择或转换车主收益模式")
+    @PutMapping("/reward-mode")
+    public AjaxResult updateRewardMode(@Valid @RequestBody AppReferralRewardModeDTO dto) {
+        return AjaxResult.success(ownerReferralProgramService.selectMode(getRequiredDistUserId(), dto));
+    }
+
+    @Operation(summary = "查询推广收益提现银行卡")
+    @GetMapping("/withdrawals/bank-card")
+    public AjaxResult getWithdrawalBankCard() {
+        return AjaxResult.success(bankCardService.getCurrentBankCard(getRequiredDistUserId()));
+    }
+
+    @Operation(summary = "绑定或更换推广收益提现银行卡")
+    @PutMapping("/withdrawals/bank-card")
+    public AjaxResult bindWithdrawalBankCard(@Valid @RequestBody AppUserBankCardBindDTO dto) {
+        return AjaxResult.success(bankCardService.bindCurrentBankCard(getRequiredDistUserId(), dto));
+    }
+
+    @Operation(summary = "发送提现银行卡验证码")
+    @PostMapping("/withdrawals/bank-card/sms-code")
+    public AjaxResult sendWithdrawalBankCardSmsCode() {
+        bankCardService.sendBindingSmsCode(getRequiredDistUserId());
+        return AjaxResult.success();
+    }
+
+    @Operation(summary = "按用户输入金额提交推广收益提现")
+    @PostMapping("/withdrawals")
+    public AjaxResult createWithdrawal(@Valid @RequestBody AppReferralWithdrawalCreateDTO dto) {
+        try {
+            return AjaxResult.success(ownerReferralWithdrawalService.create(getRequiredDistUserId(), dto));
+        } catch (OwnerReferralWithdrawalService.BalanceChangedException changed) {
+            return AjaxResult.error(changed.getMessage(),
+                java.util.Map.of("availableCents", changed.getAvailableCents()));
+        }
+    }
+
+    @Operation(summary = "分页查询推广收益提现记录")
+    @GetMapping("/withdrawals")
+    public AjaxResult withdrawalHistory(@RequestParam(defaultValue = "1") Integer pageNum,
+                                        @RequestParam(defaultValue = "20") Integer pageSize) {
+        return AjaxResult.success(ownerReferralWithdrawalService.history(
+            getRequiredDistUserId(), pageNum, pageSize));
+    }
+
+    @Operation(summary = "查询免费车可交付门店")
+    @GetMapping("/free-car/stores")
+    public AjaxResult listFreeCarStores() {
+        return AjaxResult.success(ownerReferralProgramService.listSelectableStores());
+    }
+
+    @Operation(summary = "提交免费全款车兑换申请")
+    @PostMapping("/free-car/redemptions")
+    public AjaxResult applyFreeCar(@Valid @RequestBody AppFreeCarApplyDTO dto) {
+        return AjaxResult.success(ownerReferralProgramService.applyRedemption(getRequiredDistUserId(), dto));
+    }
+
+    @Operation(summary = "生成五分钟有效的免费车核销码")
+    @PostMapping("/free-car/redemptions/code")
+    public AjaxResult issueFreeCarCode() {
+        return AjaxResult.success(ownerReferralProgramService.issueCode(getRequiredDistUserId()));
+    }
+
+    @Operation(summary = "选定门店核验免费车核销码")
+    @PostMapping("/free-car/redemptions/verify")
+    public AjaxResult verifyFreeCarCode(@Valid @RequestBody AppFreeCarVerifyDTO dto) {
+        return AjaxResult.success(ownerReferralProgramService.verifyForStore(
+            getRequiredDistUserId(), dto.getCode()));
+    }
+
+    @Operation(summary = "选定门店登记免费车交付")
+    @PostMapping("/free-car/redemptions/{id}/deliver")
+    public AjaxResult deliverFreeCar(@PathVariable Long id,
+                                     @Valid @RequestBody AppFreeCarDeliverDTO dto) {
+        dto.setRedemptionId(id);
+        return AjaxResult.success(ownerReferralProgramService.deliver(getRequiredDistUserId(), dto));
     }
 
     @Operation(summary = "查询推荐权益可选贷款车辆", description = "按一期月供抵扣或整车贷款结清类型，查询当前车主仍可办理的贷款车辆原始数据。")

@@ -131,6 +131,12 @@ public class CarOrder extends BaseEntity {
      */
     private SettlementStatus commissionStatus;
 
+    /** 免费赠车等特殊订单必须在所有收益入口统一跳过。 */
+    private Boolean commissionEligible;
+
+    /** 分佣排除原因，当前免费车兑换使用 FREE_CAR_REDEMPTION。 */
+    private String commissionExclusionReason;
+
     /**
      * 车辆交付服务费（单位：分，独立于六级分润）
      */

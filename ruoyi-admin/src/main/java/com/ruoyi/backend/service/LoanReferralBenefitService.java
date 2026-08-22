@@ -759,6 +759,11 @@ public class LoanReferralBenefitService
             .thenComparing(candidate -> candidate.order().getId())).map(LoanCandidate::order).orElse(null);
     }
 
+    /** V3 方案只按已交车、已放款且仍有未覆盖还款期次的真实贷款判断。 */
+    public boolean hasActiveLoanForRewards(Long userId) {
+        return userId != null && findLoanWithUncoveredCapacity(userId) != null;
+    }
+
     private boolean isActiveLoan(CarOrder order) {
         if (order == null || !PaymentType.LOAN.equals(order.getPaymentType()) || order.getDeliveredTime() == null) return false;
         CarOrderInfo info = orderInfoMapper.selectById(order.getId());

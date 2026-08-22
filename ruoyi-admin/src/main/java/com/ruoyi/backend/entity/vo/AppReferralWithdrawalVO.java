@@ -1,0 +1,21 @@
+package com.ruoyi.backend.entity.vo;
+
+import lombok.Builder;
+import lombok.Data;
+
+import java.time.LocalDateTime;
+
+@Data
+@Builder
+public class AppReferralWithdrawalVO {
+    private Long id;
+    private String withdrawalNo;
+    private Long amountCents;
+    private String status;
+    private String statusText;
+    private String bankName;
+    private String cardHolder;
+    private LocalDateTime createTime;
+    private LocalDateTime paidTime;
+    private String auditRemark;
+}

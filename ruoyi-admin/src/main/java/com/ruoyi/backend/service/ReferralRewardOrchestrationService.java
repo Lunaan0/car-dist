@@ -20,6 +20,7 @@ import com.ruoyi.backend.mapper.DistOrderMapper;
 import com.ruoyi.common.exception.ServiceException;
 import lombok.RequiredArgsConstructor;
 import org.springframework.dao.DuplicateKeyException;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -53,6 +54,8 @@ public class ReferralRewardOrchestrationService {
     private final IDeliveryRuleConfigService ruleConfigService;
     private final IncomeCompatibilityService compatibilityService;
     private final LoanReferralBenefitService loanReferralBenefitService;
+    @Autowired
+    private OwnerReferralProgramService ownerReferralProgramService;
     private final OwnerReferralV2RuleService ownerReferralV2RuleService;
     private final RegionQualificationService regionQualificationService;
     private final DistBusinessAttributionSnapshotService attributionSnapshotService;
@@ -135,8 +138,21 @@ public class ReferralRewardOrchestrationService {
         if (record == null || !isEffectiveReferralOrder(order)) {
             return;
         }
+        String v3Mode = ownerReferralProgramService == null ? null
+            : ownerReferralProgramService.onReferralDeposit(order, record);
+        if (v3Mode != null && !MODE_LOAN_OFFSET.equals(v3Mode)) {
+            // V3 的现金冻结、待选模式和免费车权益均由统一方案服务落库，避免 V2 编排重复记账。
+            return;
+        }
         String frozenMode = loanReferralBenefitService.freezeRewardMode(
             record.getReferrerId(), order, record);
+        if (v3Mode != null && MODE_LOAN_OFFSET.equals(v3Mode)) {
+            record = findCarReferral(order.getId());
+            record.setRuleVersion(OwnerReferralProgramService.RULE_VERSION);
+            record.setRewardMode(MODE_LOAN_OFFSET);
+            record.setRuleSnapshot("{\"version\":\"owner_referral_v3\",\"mode\":\"LOAN_OFFSET\"}");
+            referralRecordService.updateById(record);
+        }
         if (MODE_LOAN_OFFSET.equals(frozenMode)) {
             // 贷款抵扣订单不创建现金流水；交付后才绑定具体月供期次。
             record.setOrderBonusCents(0L);
@@ -223,6 +239,21 @@ public class ReferralRewardOrchestrationService {
         }
         accrueOrderRewardWhenEligible(order);
         record = findCarReferral(orderId);
+        String v3Mode = ownerReferralProgramService == null ? null
+            : ownerReferralProgramService.onReferralDelivered(order, record);
+        if (v3Mode != null) {
+            if (MODE_LOAN_OFFSET.equals(v3Mode)) {
+                loanReferralBenefitService.onReferralDelivered(record.getReferrerId(), orderId);
+                record = findCarReferral(orderId);
+                record.setStatus("completed");
+                record.setDeliveryTime(order.getDeliveredTime());
+                record.setSettleStatus("benefit_pending");
+                record.setMilestoneCounted(1);
+                referralRecordService.updateById(record);
+            }
+            refreshManagerQualification(record.getReferrerId());
+            return;
+        }
         boolean v2 = OwnerReferralV2RuleService.RULE_VERSION.equals(record.getRuleVersion());
         String deliveredMode = record.getRewardMode();
         if (v2 && MODE_LOAN_OFFSET.equals(deliveredMode)) {
@@ -298,6 +329,7 @@ public class ReferralRewardOrchestrationService {
             }
         }
         loanReferralBenefitService.onReferralOrderRefund(orderId);
+        if (ownerReferralProgramService != null) ownerReferralProgramService.onReferralInvalidated(orderId);
         if ("CAR_DEPOSIT".equals(bizType) && order != null) {
             compensateDistributorQualification(order);
             Long ownerUserId = order.getCustomerUserId() == null
@@ -313,6 +345,7 @@ public class ReferralRewardOrchestrationService {
         record.setSettleStatus("cancelled");
         record.setCancelledTime(LocalDateTime.now());
         referralRecordService.updateById(record);
+        if (ownerReferralProgramService != null) ownerReferralProgramService.onReferralInvalidated(orderId);
     }
 
     /**
@@ -324,7 +357,8 @@ public class ReferralRewardOrchestrationService {
             || CarOrderStatus.SKIPPED.equals(order.getOrderStatus())) {
             return false;
         }
-        return order.getDepositPaidTime() != null;
+        return order.getDepositPaidTime() != null
+            && !Boolean.FALSE.equals(order.getCommissionEligible());
     }
 
     private void resetReferralAfterFinalPaymentRefund(DistReferralRecord record) {

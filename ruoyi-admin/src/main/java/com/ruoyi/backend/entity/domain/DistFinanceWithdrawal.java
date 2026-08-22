@@ -21,6 +21,9 @@ public class DistFinanceWithdrawal extends BaseEntity {
     private Long id;
 
     private String withdrawalNo;
+
+    /** APP 提现幂等键；与申请人组成唯一约束，防止重复点击创建多张提现单。 */
+    private String clientRequestId;
     private Long applicantUserId;
     private String applicantName;
     /** 提现申请提交时冻结的银行卡绑定记录 ID，后续换卡不会影响正在审核的申请。 */

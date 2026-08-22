@@ -49,6 +49,8 @@ public class DeliveryRuleConfigServiceImpl implements IDeliveryRuleConfigService
     private static final String REFERRAL_ORDER_REWARD_KEY = "dist.referral.owner.order.reward.cents";
     private static final String REFERRAL_DELIVERY_REWARD_KEY = "dist.referral.owner.delivery.reward.cents";
     private static final String REFERRAL_STORE_REWARD_KEY = "dist.referral.owner.store.reward.cents";
+    private static final String FREE_CAR_TARGET_KEY = "dist.referral.owner.free-car.target-count";
+    private static final String FREE_CAR_PRICE_LIMIT_KEY = "dist.referral.owner.free-car.price-limit-cents";
     private static final String MANAGER_REWARD_KEY = "dist.reward.manager.cents";
     private static final String DISTRIBUTOR_STORE_REWARD_KEY = "dist.reward.store.distributor.cents";
     private static final String STORE_STORE_REWARD_KEY = "dist.reward.store.store.cents";
@@ -76,6 +78,8 @@ public class DeliveryRuleConfigServiceImpl implements IDeliveryRuleConfigService
     private static final long DEFAULT_REFERRAL_ORDER_REWARD_CENTS = 200000L;
     private static final long DEFAULT_REFERRAL_DELIVERY_REWARD_CENTS = 300000L;
     private static final long DEFAULT_REFERRAL_STORE_REWARD_CENTS = 1000000L;
+    private static final int DEFAULT_FREE_CAR_TARGET_COUNT = 10;
+    private static final long DEFAULT_FREE_CAR_PRICE_LIMIT_CENTS = 20000000L;
     private static final long DEFAULT_MANAGER_REWARD_CENTS = 100000L;
     private static final long DEFAULT_DISTRIBUTOR_STORE_REWARD_CENTS = 1000000L;
     private static final long DEFAULT_STORE_STORE_REWARD_CENTS = 3000000L;
@@ -126,6 +130,8 @@ public class DeliveryRuleConfigServiceImpl implements IDeliveryRuleConfigService
         config.setReferralOrderRewardCents(getLongConfig(REFERRAL_ORDER_REWARD_KEY, DEFAULT_REFERRAL_ORDER_REWARD_CENTS));
         config.setReferralDeliveryRewardCents(getLongConfig(REFERRAL_DELIVERY_REWARD_KEY, DEFAULT_REFERRAL_DELIVERY_REWARD_CENTS));
         config.setReferralStoreRewardCents(getLongConfig(REFERRAL_STORE_REWARD_KEY, DEFAULT_REFERRAL_STORE_REWARD_CENTS));
+        config.setFreeCarTargetCount(getIntegerConfig(FREE_CAR_TARGET_KEY, DEFAULT_FREE_CAR_TARGET_COUNT));
+        config.setFreeCarPriceLimitCents(getLongConfig(FREE_CAR_PRICE_LIMIT_KEY, DEFAULT_FREE_CAR_PRICE_LIMIT_CENTS));
         config.setManagerRewardCents(getLongConfig(MANAGER_REWARD_KEY, DEFAULT_MANAGER_REWARD_CENTS));
         config.setDistributorStoreRewardCents(getLongConfig(
             DISTRIBUTOR_STORE_REWARD_KEY, DEFAULT_DISTRIBUTOR_STORE_REWARD_CENTS));
@@ -171,6 +177,9 @@ public class DeliveryRuleConfigServiceImpl implements IDeliveryRuleConfigService
             .referralDeliveryRewardCents(deliveryRewardCents)
             .referralSingleTotalRewardCents(orderRewardCents + deliveryRewardCents)
             .referralStoreRewardCents(storeRewardCents)
+            .freeCarTargetCount(config.getFreeCarTargetCount())
+            .freeCarPriceLimitCents(config.getFreeCarPriceLimitCents())
+            .withdrawThresholdCents(config.getWithdrawThresholdCents())
             .build();
     }
 
@@ -207,6 +216,12 @@ public class DeliveryRuleConfigServiceImpl implements IDeliveryRuleConfigService
         upsertConfig(REFERRAL_STORE_REWARD_KEY, "车主推荐门店奖励(分)",
             String.valueOf(dto.getReferralStoreRewardCents()),
             "车主成功推荐门店签约后发放的奖励");
+        upsertConfig(FREE_CAR_TARGET_KEY, "免费车目标台数",
+            String.valueOf(integerOrDefault(dto.getFreeCarTargetCount(), DEFAULT_FREE_CAR_TARGET_COUNT)),
+            "按完成合同、尾款和交付的有效转介绍计数");
+        upsertConfig(FREE_CAR_PRICE_LIMIT_KEY, "免费车补贴上限(分)",
+            String.valueOf(valueOrDefault(dto.getFreeCarPriceLimitCents(), DEFAULT_FREE_CAR_PRICE_LIMIT_CENTS)),
+            "超出补贴上限和车辆落地费用由用户承担");
         upsertConfig(MANAGER_REWARD_KEY, "营销主管管理奖(分)",
             String.valueOf(valueOrDefault(dto.getManagerRewardCents(), DEFAULT_MANAGER_REWARD_CENTS)),
             "下级推广订单完成后，首个有效同门店营销主管的管理奖");
@@ -451,6 +466,8 @@ public class DeliveryRuleConfigServiceImpl implements IDeliveryRuleConfigService
         dto.setReferralOrderRewardCents(DEFAULT_REFERRAL_ORDER_REWARD_CENTS);
         dto.setReferralDeliveryRewardCents(DEFAULT_REFERRAL_DELIVERY_REWARD_CENTS);
         dto.setReferralStoreRewardCents(DEFAULT_REFERRAL_STORE_REWARD_CENTS);
+        dto.setFreeCarTargetCount(DEFAULT_FREE_CAR_TARGET_COUNT);
+        dto.setFreeCarPriceLimitCents(DEFAULT_FREE_CAR_PRICE_LIMIT_CENTS);
         dto.setManagerRewardCents(DEFAULT_MANAGER_REWARD_CENTS);
         dto.setDistributorStoreRewardCents(DEFAULT_DISTRIBUTOR_STORE_REWARD_CENTS);
         dto.setStoreStoreRewardCents(DEFAULT_STORE_STORE_REWARD_CENTS);

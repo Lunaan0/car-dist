@@ -46,6 +46,12 @@ public class DeliveryRuleConfigDTO {
     @Min(value = 0, message = "推荐门店奖励不能小于0")
     private Long referralStoreRewardCents;
 
+    @Min(value = 1, message = "免费车目标台数不能小于1")
+    private Integer freeCarTargetCount;
+
+    @Min(value = 1, message = "免费车补贴上限必须大于0")
+    private Long freeCarPriceLimitCents;
+
     /** 营销主管管理奖；旧客户端未提交时由配置服务补入兼容默认值。 */
     @Min(value = 0, message = "营销主管管理奖不能小于0")
     @Max(value = 1000000000L, message = "营销主管管理奖单笔不能超过1000万元")

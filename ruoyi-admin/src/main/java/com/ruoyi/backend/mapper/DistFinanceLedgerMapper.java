@@ -7,8 +7,23 @@ import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
 import org.apache.ibatis.annotations.Select;
 
+import java.util.List;
+
 @Mapper
 public interface DistFinanceLedgerMapper extends BaseMapper<DistFinanceLedger> {
+
+    /** 提现创建事务内锁定本人推荐收益台账，余额由分配明细再次扣减。 */
+    @Select("""
+        SELECT * FROM dist_finance_ledger
+        WHERE beneficiary_user_id = #{beneficiaryUserId}
+          AND source_type = 'referral_income'
+          AND ledger_status IN ('settled', 'withdrawing')
+          AND amount_cents > 0
+        ORDER BY available_time ASC, id ASC
+        FOR UPDATE
+        """)
+    List<DistFinanceLedger> selectReferralWithdrawableForUpdate(
+        @Param("beneficiaryUserId") Long beneficiaryUserId);
 
     /**
      * 在数据库内计算门店收益明细的完整筛选结果汇总，避免客户端只能统计已加载的分页记录。
