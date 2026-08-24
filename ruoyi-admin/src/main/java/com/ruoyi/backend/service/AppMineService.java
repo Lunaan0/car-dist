@@ -492,9 +492,9 @@ public class AppMineService {
         boolean isMarketingMgr = userRole != null && Boolean.TRUE.equals(userRole.getIsMarketingMgr());
         // 卡片展示实时资格数，不能因为角色缓存尚未被异步事件刷新而错误显示 0 单。
         int mgrOrderCount = distReferralRecordService.countMarketingManagerQualifiedOrders(distUserId);
-        int mgrTargetCount = userRole != null && userRole.getMgrTargetCount() != null ? userRole.getMgrTargetCount() : 3;
         boolean contractSigned = userRole != null && Boolean.TRUE.equals(userRole.getContractSigned());
         boolean effective = marketingManagerTeamRuleService.isEffectiveManager(user, userRole);
+        int mgrTargetCount = effective && userRole.getMgrTargetCount() != null ? userRole.getMgrTargetCount() : 3;
         String mgrStatus = effective ? "effective"
             : (userRole != null && StringUtils.isNotEmpty(userRole.getMgrStatus())
                 ? userRole.getMgrStatus()

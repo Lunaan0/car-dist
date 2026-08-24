@@ -22,6 +22,7 @@ import java.time.format.DateTimeFormatter;
 @RequiredArgsConstructor
 public class ContractPdfRenderer {
     public static final String RENDER_VERSION = "simulation-v2";
+    private static final String FONT_RESOURCE = "fonts/NotoSansSC-Regular.ttf";
     private static final DateTimeFormatter DATE_TIME = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
 
     private final ContractSnapshotPresentationService contractSnapshotPresentationService;
@@ -53,7 +54,11 @@ public class ContractPdfRenderer {
 
     private Path copyBundledFont() throws Exception {
         // OpenHTMLtoPDF/PDFBox 仅可靠嵌入 TrueType 轮廓；不能使用 CFF OpenType 字体文件。
-        ClassPathResource resource = new ClassPathResource("fonts/NotoSansSC-Regular.ttf");
+        ClassPathResource resource = new ClassPathResource(FONT_RESOURCE);
+        if (!resource.exists()) {
+            // 字体必须随应用发布，不能依赖服务器操作系统字体，否则 Docker/Linux 环境会在签署时才暴露问题。
+            throw new IllegalStateException("合同 PDF 中文字体资源缺失：" + FONT_RESOURCE);
+        }
         Path target = Files.createTempFile("ruoyi-contract-font-", ".ttf");
         try (InputStream input = resource.getInputStream()) {
             Files.copy(input, target, java.nio.file.StandardCopyOption.REPLACE_EXISTING);

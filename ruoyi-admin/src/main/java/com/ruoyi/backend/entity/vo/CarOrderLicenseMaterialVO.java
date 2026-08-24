@@ -15,6 +15,8 @@ public class CarOrderLicenseMaterialVO {
     private String reviewTarget;
     private String fileName;
     private String objectKey;
+    private String contentType;
+    private Long fileSize;
     private String reviewStatus;
     private String reviewRemark;
     private String reviewedBy;

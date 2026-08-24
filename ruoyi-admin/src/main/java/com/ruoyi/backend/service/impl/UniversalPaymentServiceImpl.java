@@ -481,6 +481,13 @@ public class UniversalPaymentServiceImpl implements IUniversalPaymentService {
         }
         finalPaymentReadinessService.assertReadyForFinalPayment(id);
         CarOrderInfo info = require(carOrderInfoMapper.selectById(id), "购车订单缺少价格快照");
+        if (PaymentType.LOAN.equals(order.getPaymentType())) {
+            String financeStatus = info.getRepaymentStatus();
+            if (financeStatus == null || !List.of("approved", "funding_in_progress", "funded", "repaying", "settled")
+                .contains(financeStatus)) {
+                throw new ServiceException("贷款尚未审批通过，不能支付首付差额");
+            }
+        }
         long finalUpfrontCents = info.getUpfrontPaymentCents() != null
             ? info.getUpfrontPaymentCents() : value(info.getDownPaymentCents());
         long remainingCents = Math.max(0L, finalUpfrontCents - value(order.getDepositAmountCents()));
@@ -622,8 +629,16 @@ public class UniversalPaymentServiceImpl implements IUniversalPaymentService {
     }
 
     private String resolveFinalPaymentStage(Long orderId) {
+        CarOrder order = carOrderMapper.selectById(orderId);
         CarOrderInfo info = carOrderInfoMapper.selectById(orderId);
-        return info != null && info.getVehicleId() != null ? "ready_for_delivery" : "wait_vehicle";
+        if (order != null && PaymentType.LOAN.equals(order.getPaymentType())) {
+            String financeStatus = info == null ? null : info.getRepaymentStatus();
+            if (financeStatus == null || !List.of("funded", "repaying", "settled").contains(financeStatus)) {
+                return "wait_bank_funding";
+            }
+        }
+        // 全款付清或贷款放款后都必须先归档购车发票，之后才能办理临牌。
+        return "wait_invoice";
     }
 
     private int markAccessoryPaid(Long orderId, LocalDateTime paidTime) {

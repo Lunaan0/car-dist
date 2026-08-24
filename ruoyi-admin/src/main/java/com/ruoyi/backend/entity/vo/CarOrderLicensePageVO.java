@@ -25,6 +25,8 @@ public class CarOrderLicensePageVO {
     private String ownerHandlingMode;
     private String ownerSubmittedPlateNo;
     private String ownerSelectionReviewStatus;
+    private String tempPlateNo;
+    private String tempPlateReviewStatus;
     @JsonFormat(pattern = "yyyy-MM-dd HH:mm:ss")
     private LocalDateTime expectedFinishTime;
     @JsonFormat(pattern = "yyyy-MM-dd HH:mm:ss")

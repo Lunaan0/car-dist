@@ -229,7 +229,8 @@ public class FinanceComplianceService {
         if (order == null || !"new_car".equals(order.getOrderType())) {
             return;
         }
-        if (order.getCancelledTime() != null || CarOrderStatus.CANCELED.equals(order.getOrderStatus())) {
+        if (order.getCancelledTime() != null || CarOrderStatus.CANCELED.equals(order.getOrderStatus())
+            || Boolean.FALSE.equals(order.getCommissionEligible())) {
             invalidateCarOrderAllocations(order);
             return;
         }
@@ -740,7 +741,9 @@ public class FinanceComplianceService {
     /** 结算付款前由现金中心再次核对固定收益归属是否仍有效。 */
     public boolean isAllocationSourceEligible(Long allocationId) {
         DistIncomeAllocation allocation = allocationMapper.selectById(allocationId);
-        return allocation != null && !STATUS_REVERSED.equals(allocation.getAllocationStatus());
+        if (allocation == null || STATUS_REVERSED.equals(allocation.getAllocationStatus())) return false;
+        CarOrder order = allocation.getOrderId() == null ? null : carOrderService.getById(allocation.getOrderId());
+        return order == null || !Boolean.FALSE.equals(order.getCommissionEligible());
     }
 
     /** 订单取消后保留原已入账事实；未结算归属直接失效，已结算归属生成下一期负向追偿。 */
@@ -1277,6 +1280,7 @@ public class FinanceComplianceService {
     private boolean isCarOrderEligible(CarOrder order) {
         return order.getFinalPaymentPaidTime() != null && order.getDeliveredTime() != null
             && order.getContractSignedTime() != null && order.getCancelledTime() == null
+            && !Boolean.FALSE.equals(order.getCommissionEligible())
             && CarOrderStatus.COMPLETED.equals(order.getOrderStatus());
     }
 

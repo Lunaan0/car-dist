@@ -53,6 +53,7 @@ public interface DistReferralRecordMapper extends BaseMapper<DistReferralRecord>
           AND o.deposit_paid_time IS NOT NULL
           AND o.order_status NOT IN ('canceled', 'skipped')
           AND o.cancelled_time IS NULL
+          AND COALESCE(o.commission_eligible, 1) = 1
           AND (r.status IS NULL OR r.status NOT IN ('cancelled', 'refunded'))
           AND (r.settle_status IS NULL OR r.settle_status <> 'reversed')
         """)

@@ -108,6 +108,8 @@ public class CarOrderLicense extends BaseEntity {
 
     /** 临牌办理方式：SELF 车主自办，DEALER 门店协助。 */
     private String tempPlateMode;
+    /** 临时号牌号码；车主自办或后台代办上传时登记。 */
+    private String tempPlateNo;
     /** 临牌照片或凭证对象键。 */
     private String tempPlateObjectKey;
     /** 临牌审核状态：PENDING、APPROVED、REJECTED。 */

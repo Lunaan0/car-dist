@@ -41,19 +41,31 @@ public class AppOwnerLicenseController {
             AppSecurityUtils.getRequiredDistUserId(), orderId, dto));
     }
 
-    @Operation(summary = "上传并提交交管平台自主选号结果")
+    @Operation(summary = "上传车主自办临牌资料（旧客户端兼容入口）")
     @PostMapping(value = "/{orderId}/selection", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     public AjaxResult selection(@PathVariable Long orderId,
                                 @RequestParam String plateNo,
                                 @RequestParam("file") MultipartFile file) {
+        return uploadTempPlate(orderId, plateNo, file);
+    }
+
+    @Operation(summary = "上传车主自办临牌号码和凭证")
+    @PostMapping(value = "/{orderId}/temp-plate", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    public AjaxResult tempPlate(@PathVariable Long orderId,
+                                @RequestParam(required = false) String tempPlateNo,
+                                @RequestParam("file") MultipartFile file) {
+        return uploadTempPlate(orderId, tempPlateNo, file);
+    }
+
+    private AjaxResult uploadTempPlate(Long orderId, String tempPlateNo, MultipartFile file) {
         Long ownerUserId = AppSecurityUtils.getRequiredDistUserId();
-        var license = licenseApplicationService.validateSelectionUpload(ownerUserId, orderId, plateNo);
-        String previousObjectKey = license.getOwnerSelectionVoucherObjectKey();
+        var license = licenseApplicationService.validateTempPlateUpload(ownerUserId, orderId, tempPlateNo);
+        String previousObjectKey = license.getTempPlateObjectKey();
         var uploaded = objectStorageService.upload(file,
-            "license/" + license.getId() + "/owner-selection", ObjectStorageAccessPolicy.PRIVATE);
+            "license/" + license.getId() + "/temp-plate", ObjectStorageAccessPolicy.PRIVATE);
         try {
-            var result = licenseApplicationService.registerSelection(
-                ownerUserId, orderId, plateNo, uploaded.getObjectKey());
+            var result = licenseApplicationService.registerTempPlate(
+                ownerUserId, orderId, tempPlateNo, uploaded.getObjectKey());
             if (previousObjectKey != null && !previousObjectKey.equals(uploaded.getObjectKey())) {
                 // 新记录已提交成功，旧驳回凭证的清理失败不能反向删除当前有效凭证。
                 try {
@@ -73,11 +85,12 @@ public class AppOwnerLicenseController {
         }
     }
 
-    @Operation(summary = "上传本人订单的行驶证或车辆备案资料", description = "仅允许在完成选号后逐项上传，资料由牌证部核对并归档")
+    @Operation(summary = "上传本人订单的行驶证或机动车登记证书", description = "客户确认交车后逐项上传，资料由牌证部核对并归档")
     @PostMapping(value = "/{orderId}/archive-material", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     public AjaxResult archiveMaterial(@PathVariable Long orderId,
                                       @RequestParam String materialType,
                                       @RequestParam(required = false) String drivingLicenseNo,
+                                      @RequestParam(required = false) String formalPlateNo,
                                       @RequestParam("file") MultipartFile file) {
         Long ownerUserId = AppSecurityUtils.getRequiredDistUserId();
         var license = licenseApplicationService.validateArchiveMaterialUpload(
@@ -90,7 +103,7 @@ public class AppOwnerLicenseController {
             "license/" + license.getId() + "/archive", ObjectStorageAccessPolicy.PRIVATE);
         try {
             var result = licenseApplicationService.registerArchiveMaterial(
-                ownerUserId, orderId, materialType, drivingLicenseNo, uploaded.getObjectKey());
+                ownerUserId, orderId, materialType, drivingLicenseNo, formalPlateNo, uploaded.getObjectKey());
             if (previousObjectKey != null && !previousObjectKey.equals(uploaded.getObjectKey())) {
                 try {
                     objectStorageService.delete(null, previousObjectKey);

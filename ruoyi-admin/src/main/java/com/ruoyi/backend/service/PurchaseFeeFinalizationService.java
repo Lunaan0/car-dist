@@ -339,10 +339,10 @@ public class PurchaseFeeFinalizationService {
         };
         String repaymentStatus = info.getRepaymentStatus();
         boolean financeReady = !PaymentType.LOAN.equals(order.getPaymentType())
-            || "funded".equals(repaymentStatus)
-            || "repaying".equals(repaymentStatus)
-            || "settled".equals(repaymentStatus);
-        // 贷款审批和费用实额允许并行。尚未放款时保留金融阶段，放款动作会按最新费用状态继续推进。
+            || (repaymentStatus != null
+                && List.of("approved", "funding_in_progress", "funded", "repaying", "settled")
+                    .contains(repaymentStatus));
+        // 贷款审批通过后即可完成费用确认并支付首付；放款必须等待首付支付完成。
         if (financeReady && orderMapper.update(null, new LambdaUpdateWrapper<CarOrder>()
                 .eq(CarOrder::getId, order.getId())
                 .isNull(CarOrder::getFinalPaymentPaidTime)

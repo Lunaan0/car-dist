@@ -16,4 +16,7 @@ public class CarOrderLicenseMaterialSaveDTO {
     @NotBlank(message = "OSS对象键不能为空")
     @Size(max = 512, message = "OSS对象键不能超过512个字符")
     private String objectKey;
+    @Size(max = 128, message = "文件类型不能超过128个字符")
+    private String contentType;
+    private Long fileSize;
 }

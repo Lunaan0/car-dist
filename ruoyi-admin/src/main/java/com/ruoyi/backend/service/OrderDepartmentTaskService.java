@@ -319,12 +319,12 @@ public class OrderDepartmentTaskService extends ServiceImpl<OrderDepartmentTaskM
     }
 
     /**
-     * 正式交付事实写入后开放车管所受理。使用独立通知阶段键，避免首次牌证办理通知已关闭后
+     * 正式交付事实写入后等待客户上传正式双证。使用独立通知阶段键，避免首次牌证办理通知已关闭后
      * 因幂等键相同而无法再次提醒牌照部。
      */
     public void openLicenseAfterOwnerConfirmation(Long orderId) {
         setTaskPending(orderId, "license", "register_vehicle",
-            "客户已确认提车，可以登记正式上牌受理", "post-delivery-actionable");
+            "客户已确认提车，等待客户自行办理正式车牌并上传行驶证和绿本", "post-delivery-formal-docs");
     }
 
     private void markProcessing(Long orderId, String department, String taskType, int taskRound) {

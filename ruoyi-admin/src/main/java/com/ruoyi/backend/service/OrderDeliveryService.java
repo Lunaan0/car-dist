@@ -7,6 +7,7 @@ import com.ruoyi.backend.entity.domain.CarOrderDelivery;
 import com.ruoyi.backend.entity.domain.CarOrderDeliveryMaterial;
 import com.ruoyi.backend.entity.domain.CarOrderInfo;
 import com.ruoyi.backend.entity.domain.CarOrderLicense;
+import com.ruoyi.backend.entity.domain.CarOrderLicenseEvent;
 import com.ruoyi.backend.entity.domain.DistUser;
 import com.ruoyi.backend.entity.dto.OrderDeliveryDraftDTO;
 import com.ruoyi.backend.entity.vo.OrderDeliveryMaterialVO;
@@ -18,6 +19,7 @@ import com.ruoyi.backend.mapper.CarOrderDeliveryMapper;
 import com.ruoyi.backend.mapper.CarOrderDeliveryMaterialMapper;
 import com.ruoyi.backend.mapper.CarOrderInfoMapper;
 import com.ruoyi.backend.mapper.CarOrderLicenseMapper;
+import com.ruoyi.backend.mapper.CarOrderLicenseEventMapper;
 import com.ruoyi.backend.mapper.DistOrderMapper;
 import com.ruoyi.common.exception.ServiceException;
 import com.ruoyi.common.utils.SecurityUtils;
@@ -58,6 +60,7 @@ public class OrderDeliveryService {
     private final DistOrderMapper orderMapper;
     private final CarOrderInfoMapper orderInfoMapper;
     private final CarOrderLicenseMapper licenseMapper;
+    private final CarOrderLicenseEventMapper licenseEventMapper;
     private final IDistUserService distUserService;
     private final StoreEmploymentService storeEmploymentService;
     private final IOrderService orderService;
@@ -195,10 +198,41 @@ public class OrderDeliveryService {
         // 正式交付收口严格在客户确认之后执行，提交时间不能替代客户确认事实。
         orderService.completeDeliveryAfterOwnerConfirmation(order.getId(), delivery.getDeliveredTime(),
             delivery.getDeliveryEmployeeUserId());
-        // 正式交付已在同一事务中落库，立即开放牌照部受理；VEHICLE_DELIVERED 事件仍会幂等补偿。
+        // 客户确认后不再创建后台受理/选号节点，直接等待车主自行办理并上传正式双证。
+        openFormalDocumentsAfterOwnerConfirmation(orderId, confirmedTime);
         departmentTaskService.openLicenseAfterOwnerConfirmation(orderId);
         flowLogService.recordStep(orderId, CarOrderCurrentStep.CAR_DELIVERED, CarOrderStatus.COMPLETED,
             delivery.getDeliveredTime(), ownerUserId, ownerName(ownerUserId), "客户确认已顺利提车");
+    }
+
+    private void openFormalDocumentsAfterOwnerConfirmation(Long orderId, LocalDateTime confirmedTime) {
+        CarOrderLicense license = licenseMapper.selectOne(new LambdaQueryWrapper<CarOrderLicense>()
+            .eq(CarOrderLicense::getOrderId, orderId).last("limit 1"));
+        if (license == null || Set.of("FORMAL_DOC_PENDING", "FORMAL_DOC_REVIEW", "FORMAL_DOC_COMPLETED",
+            "MORTGAGE_PENDING", "MORTGAGE_PROCESSING", "MORTGAGE_COMPLETED", "COMPLETED")
+            .contains(license.getLicenseStatus())) {
+            return;
+        }
+        String previous = license.getLicenseStatus();
+        if (!Set.of("TEMP_PLATE_COMPLETED", "READY_FOR_DELIVERY", "PROCESSING", "SELECTED", "ARCHIVED")
+            .contains(previous)) {
+            throw new ServiceException("临牌尚未审核放行，不能进入正式双证上传阶段");
+        }
+        if (licenseMapper.update(null, new LambdaUpdateWrapper<CarOrderLicense>()
+            .eq(CarOrderLicense::getId, license.getId())
+            .eq(CarOrderLicense::getLicenseStatus, previous)
+            .set(CarOrderLicense::getLicenseStatus, "FORMAL_DOC_PENDING")) != 1) {
+            throw new ServiceException("牌证工单状态已变化，请刷新后重试");
+        }
+        CarOrderLicenseEvent event = new CarOrderLicenseEvent();
+        event.setLicenseId(license.getId());
+        event.setEventType("FORMAL_DOCUMENTS_REQUESTED");
+        event.setFromStatus(previous);
+        event.setToStatus("FORMAL_DOC_PENDING");
+        event.setEventContent("客户已确认交车，请自行办理正式车牌并上传行驶证和机动车登记证书");
+        event.setOperatorName("系统");
+        event.setCreateBy("system");
+        licenseEventMapper.insert(event);
     }
 
     @Transactional(rollbackFor = Exception.class)

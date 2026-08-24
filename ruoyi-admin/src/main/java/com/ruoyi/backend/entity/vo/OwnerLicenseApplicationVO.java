@@ -13,6 +13,11 @@ public class OwnerLicenseApplicationVO {
     private String materialStatus;
     private String ownerHandlingMode;
     private String registrationCity;
+    private String tempPlateMode;
+    private String tempPlateNo;
+    private Boolean tempPlateUploaded;
+    private String tempPlateReviewStatus;
+    private String tempPlateReviewRemark;
     private String ownerSubmittedPlateNo;
     private LocalDateTime ownerSelectionSubmittedTime;
     private String ownerSelectionReviewStatus;
@@ -21,5 +26,6 @@ public class OwnerLicenseApplicationVO {
     private String drivingLicenseNo;
     private Boolean drivingLicenseUploaded;
     private Boolean registrationArchiveUploaded;
+    private Boolean registrationCertificateUploaded;
     private String materialRemark;
 }

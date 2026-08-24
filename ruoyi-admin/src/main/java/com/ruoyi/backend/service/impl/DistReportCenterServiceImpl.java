@@ -344,7 +344,8 @@ public class DistReportCenterServiceImpl implements IDistReportCenterService {
                 }
             }
 
-            if (context.includes(BUSINESS_COMMISSION) && order.getServiceFee() != null && order.getServiceFee() > 0) {
+            if (context.includes(BUSINESS_COMMISSION) && !Boolean.FALSE.equals(order.getCommissionEligible())
+                && order.getServiceFee() != null && order.getServiceFee() > 0) {
                 // 服务费按已结算/待结算拆分，供佣金支出卡片直接展示。
                 BigDecimal serviceFee = MoneyUtils.centsToYuan(order.getServiceFee());
                 accumulator.commissionExpenseTotal = accumulator.commissionExpenseTotal.add(serviceFee);

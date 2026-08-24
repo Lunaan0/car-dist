@@ -621,15 +621,12 @@ public class MarketingManagerOnboardingService {
     }
 
     private int resolveTarget(DistUserRole role) {
-        if (role != null && role.getMgrTargetCount() != null && role.getMgrTargetCount() > 0) {
-            // 申请写入角色表的目标值是资格快照。后续调整后台规则不能让已进入选店、审核或签约流程的
-            // 申请人突然改变门槛，否则其合同和审核记录将无法按申请当时的业务口径审计。
+        if (role != null && STATUS_EFFECTIVE.equals(role.getMgrStatus())
+            && role.getMgrTargetCount() != null && role.getMgrTargetCount() > 0) {
+            // 已生效主管保留其生效时审计快照；所有尚未生效申请统一执行三台有效直推门槛。
             return role.getMgrTargetCount();
         }
-        DeliveryRuleConfigDTO config = deliveryRuleConfigService.getConfig();
-        Integer configuredTarget = config == null ? null : config.getManagerTargetOrderCount();
-        // 新申请尚无角色快照，必须读取当前生效配置；配置缺失或异常时才回退到历史三单默认值。
-        return configuredTarget != null && configuredTarget > 0 ? configuredTarget : DEFAULT_TARGET;
+        return DEFAULT_TARGET;
     }
 
     private DistUser requireUser(Long userId) {

@@ -229,6 +229,12 @@ public class AppReferralIncomeVO {
         private Boolean deliveryBonusPaid;
         @Schema(description = "总奖励，单位分", example = "100000")
         private Long totalBonusCents;
+        @Schema(description = "待交车解冻奖励，单位分")
+        private Long pendingRewardCents;
+        @Schema(description = "当前可提现奖励，单位分")
+        private Long withdrawableRewardCents;
+        @Schema(description = "已结算奖励，单位分")
+        private Long settledRewardCents;
         @Schema(description = "全部奖励是否已发放")
         private Boolean bonusPaid;
         @Schema(description = "门店奖励，单位分", example = "200000")

@@ -31,6 +31,7 @@ public interface StoreNotificationMapper {
     StoreNotificationVO selectNotificationDetail(@Param("userId") Long userId,
                                                   @Param("notificationId") Long notificationId,
                                                   @Param("category") String category,
+                                                  @Param("readStatus") String readStatus,
                                                   @Param("sceneCode") String sceneCode);
 
     long countUnread(@Param("userId") Long userId,

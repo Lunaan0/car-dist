@@ -59,6 +59,12 @@
             <if test="dto.orderStatus != null and dto.orderStatus != ''">
                 AND o.order_status = #{dto.orderStatus}
             </if>
+            <if test="dto.orderNo != null and dto.orderNo != ''">
+                AND o.order_no LIKE CONCAT('%', #{dto.orderNo}, '%')
+            </if>
+            <if test="dto.orderType != null and dto.orderType != ''">
+                AND o.order_type = #{dto.orderType}
+            </if>
             <if test="dto.customerName != null and dto.customerName != ''">
                 AND (customer.real_name LIKE CONCAT('%', #{dto.customerName}, '%')
                     OR customer.username LIKE CONCAT('%', #{dto.customerName}, '%')

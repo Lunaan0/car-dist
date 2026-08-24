@@ -52,7 +52,6 @@ public class CarOrderLicenseDetailVO extends CarOrderLicensePageVO {
     private LocalDateTime archiveTime;
     private String tempPlateMode;
     private String tempPlateObjectKey;
-    private String tempPlateReviewStatus;
     private String tempPlateReviewRemark;
     private String forcedDeliveryReason;
     private String formalRegistrationCertificateObjectKey;

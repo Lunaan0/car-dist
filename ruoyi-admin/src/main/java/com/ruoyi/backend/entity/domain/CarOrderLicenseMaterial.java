@@ -25,6 +25,10 @@ public class CarOrderLicenseMaterial extends BaseEntity {
     private String materialType;
     private String fileName;
     private String objectKey;
+    /** 新上传资料的 MIME 类型；历史记录允许为空。 */
+    private String contentType;
+    /** 新上传资料的字节数；历史记录允许为空。 */
+    private Long fileSize;
     private String reviewStatus;
     private String reviewRemark;
     private String reviewedBy;

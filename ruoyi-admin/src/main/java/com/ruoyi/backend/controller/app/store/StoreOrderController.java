@@ -11,6 +11,7 @@ import com.ruoyi.backend.service.SalesmanOrderService;
 import com.ruoyi.backend.entity.dto.StoreServiceOrderQueryDTO;
 import com.ruoyi.backend.service.StoreOrderCenterService;
 import com.ruoyi.backend.service.OrderDeliveryService;
+import com.ruoyi.backend.service.VehicleArchiveService;
 import com.ruoyi.common.core.domain.AjaxResult;
 import com.ruoyi.common.annotation.Log;
 import com.ruoyi.common.enums.BusinessType;
@@ -44,6 +45,7 @@ public class StoreOrderController {
     private final SalesmanOrderService salesmanOrderService;
     private final StoreOrderCenterService storeOrderCenterService;
     private final OrderDeliveryService orderDeliveryService;
+    private final VehicleArchiveService vehicleArchiveService;
 
     @Operation(summary = "查询本门店购车订单", description = "仅门店账号可查询当前绑定门店的全部购车订单。")
     @GetMapping("/cars")
@@ -55,6 +57,18 @@ public class StoreOrderController {
     @GetMapping("/cars/{orderId}")
     public AjaxResult carOrderDetail(@PathVariable Long orderId) {
         return AjaxResult.success(salesmanOrderService.getCarOrderDetailForStore(getRequiredDistUserId(), orderId));
+    }
+
+    @Operation(summary = "查询本门店订单车辆档案", description = "仅返回合同、发票、保险、牌证和交车等业务资料，不下发金融、审批和抵押资料。")
+    @GetMapping("/cars/{orderId}/vehicle-archive")
+    public AjaxResult vehicleArchive(@PathVariable Long orderId) {
+        return AjaxResult.success(vehicleArchiveService.getStoreDetail(getRequiredDistUserId(), orderId));
+    }
+
+    @Operation(summary = "预览本门店订单车辆档案附件", description = "返回经过订单、门店和资料来源校验的短时签名地址。")
+    @GetMapping("/cars/{orderId}/vehicle-archive/files/preview")
+    public AjaxResult previewVehicleArchive(@PathVariable Long orderId, @RequestParam String sourceKey) {
+        return AjaxResult.success(vehicleArchiveService.previewStore(getRequiredDistUserId(), orderId, sourceKey));
     }
 
     @Operation(summary = "查询本门店配件订单", description = "仅门店账号可查询当前绑定门店的全部配件订单。")

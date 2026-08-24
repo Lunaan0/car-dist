@@ -17,6 +17,9 @@ public class CarOrderLicenseArchiveDTO {
     @NotBlank(message = "车辆备案资料OSS对象键不能为空")
     private String registrationArchiveObjectKey;
 
+    /** 正式车牌号为可选资料，不再形成独立选号流程。 */
+    private String formalPlateNo;
+
     @Min(value = 0, message = "购置税实缴金额不能小于0")
     private Long purchaseTaxCents;
 

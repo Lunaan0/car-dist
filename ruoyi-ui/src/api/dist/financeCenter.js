@@ -29,3 +29,5 @@ export const excludeDividendAllocation = (id, data) => request({ url: `/dist-fin
 export const settleDividendBatch = (id, data) => request({ url: `/dist-finance-center/dividend-batch/${id}/settle`, method: 'post', data })
 export const listTaxRules = () => request({ url: '/dist-finance-center/tax-rule', method: 'get' })
 export const saveTaxRule = (data) => request({ url: '/dist-finance-center/tax-rule', method: 'post', data })
+export const listFreeCarRedemptions = (params) => request({ url: '/dist-free-car-redemption/list', method: 'get', params })
+export const auditFreeCarRedemption = (id, data) => request({ url: `/dist-free-car-redemption/${id}/audit`, method: 'post', data })

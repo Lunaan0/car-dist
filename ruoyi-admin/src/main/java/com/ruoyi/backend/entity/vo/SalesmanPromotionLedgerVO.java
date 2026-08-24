@@ -12,6 +12,10 @@ public class SalesmanPromotionLedgerVO {
     private Long transactionOrderCount;
     private Long transactionCustomerCount;
     private Long transactionAmountCents;
+    private Long directRewardCents;
+    private Long pendingRewardCents;
+    private Long withdrawableRewardCents;
+    private Long settledRewardCents;
     private long total;
     private long pages;
     private long current;
@@ -28,6 +32,11 @@ public class SalesmanPromotionLedgerVO {
         private String carModelName;
         private String orderNo;
         private Long transactionAmountCents;
+        private Long directRewardCents;
+        private Long pendingRewardCents;
+        private Long withdrawableRewardCents;
+        private Long settledRewardCents;
+        private String rewardSettleStatus;
         private LocalDateTime transactionTime;
         private Long attributionSalesmanId;
         private String attributionSalesmanName;

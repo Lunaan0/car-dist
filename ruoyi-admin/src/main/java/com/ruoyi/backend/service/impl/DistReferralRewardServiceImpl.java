@@ -193,7 +193,9 @@ public class DistReferralRewardServiceImpl extends ServiceImpl<DistReferralRewar
         long managerBonusCents = valueOrDefault(reward != null ? reward.getManagerBonusCents() : null, DEFAULT_MANAGER_BONUS_CENTS);
         // 页面每次打开都按真实订单重算，避免历史事件漏消费时角色表缓存长期停留在 0 单。
         int mgrOrderCount = distReferralRecordService.countMarketingManagerQualifiedOrders(distUserId);
-        int mgrTargetCount = currentRole != null && currentRole.getMgrTargetCount() != null
+        int mgrTargetCount = currentRole != null
+            && marketingManagerTeamRuleService.isEffectiveManager(currentUser, currentRole)
+            && currentRole.getMgrTargetCount() != null
             ? currentRole.getMgrTargetCount() : configuredManagerTarget();
         currentRole = syncManagerQualificationCache(distUserId, currentRole, mgrOrderCount, mgrTargetCount);
         boolean contractSigned = currentRole != null && Boolean.TRUE.equals(currentRole.getContractSigned());
@@ -409,8 +411,7 @@ public class DistReferralRewardServiceImpl extends ServiceImpl<DistReferralRewar
     }
 
     private int configuredManagerTarget() {
-        Integer target = deliveryRuleConfigService.getConfig().getManagerTargetOrderCount();
-        return target == null || target <= 0 ? DEFAULT_MANAGER_TARGET_COUNT : target;
+        return 3;
     }
 
     private void assertMarketingManagerApplicantRole(DistUser user) {
@@ -617,6 +618,7 @@ public class DistReferralRewardServiceImpl extends ServiceImpl<DistReferralRewar
         String targetName = storeRecord ? record.getStoreName() : record.getCarModelName();
         DistLoanReferralBenefit benefit = !storeRecord && record.getOrderId() != null
             ? loanReferralBenefitService.findV2Benefit(record.getOrderId()) : null;
+        Map<String, Long> rewardByStatus = directRewardByStatus(record);
         // 门店与购车奖励字段不同，非当前类型的金额保持 null，避免客户端把门店记录误当购车奖励展示。
         return AppReferralIncomeVO.ReferralRecordVO.builder()
             .id(record.getId())
@@ -631,6 +633,9 @@ public class DistReferralRewardServiceImpl extends ServiceImpl<DistReferralRewar
             .deliveryBonusCents(storeRecord ? null : deliveryBonus)
             .deliveryBonusPaid(storeRecord ? null : Integer.valueOf(1).equals(record.getDeliveryBonusPaid()))
             .totalBonusCents(storeRecord ? storeBonus : valueOrDefault(record.getTotalBonusCents(), orderBonus + deliveryBonus))
+            .pendingRewardCents(storeRecord ? null : rewardByStatus.getOrDefault("pending", 0L))
+            .withdrawableRewardCents(storeRecord ? null : rewardByStatus.getOrDefault("available", 0L))
+            .settledRewardCents(storeRecord ? null : rewardByStatus.getOrDefault("settled", 0L))
             .bonusPaid(Integer.valueOf(1).equals(record.getBonusPaid()))
             .storeBonusCents(storeRecord ? storeBonus : null)
             .settleStatus(defaultString(record.getSettleStatus()))
@@ -641,6 +646,19 @@ public class DistReferralRewardServiceImpl extends ServiceImpl<DistReferralRewar
                 && LoanReferralBenefitService.STATUS_CLAIMABLE.equals(benefit.getBenefitStatus()))
             .benefitRejectReason(benefit == null ? null : benefit.getRejectReason())
             .build();
+    }
+
+    private Map<String, Long> directRewardByStatus(DistReferralRecord record) {
+        if (record == null || record.getId() == null || REFERRAL_TYPE_STORE.equals(record.getReferralType())) {
+            return Map.of();
+        }
+        return distReferralIncomeDetailService.list(new LambdaQueryWrapper<DistReferralIncomeDetail>()
+                .eq(DistReferralIncomeDetail::getReferralRecordId, record.getId())
+                .in(DistReferralIncomeDetail::getIncomeType,
+                    "car_order_bonus", "car_delivery_bonus", "debt_recovery")
+                .in(DistReferralIncomeDetail::getIncomeStatus, "pending", "available", "settled"))
+            .stream().collect(Collectors.groupingBy(DistReferralIncomeDetail::getIncomeStatus,
+                Collectors.summingLong(item -> item.getAmountCents() == null ? 0L : item.getAmountCents())));
     }
 
     private int countReferralRecords(Long distUserId) {

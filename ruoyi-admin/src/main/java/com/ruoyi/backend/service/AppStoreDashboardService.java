@@ -284,7 +284,7 @@ public class AppStoreDashboardService {
         }
         storeNotificationMapper.markRead(managerUserId, notificationId);
         StoreNotificationVO notification = storeNotificationMapper.selectNotificationDetail(managerUserId, notificationId,
-            null, null);
+            null, null, null);
         if (notification == null) {
             throw new ServiceException("通知不存在或当前不可见");
         }

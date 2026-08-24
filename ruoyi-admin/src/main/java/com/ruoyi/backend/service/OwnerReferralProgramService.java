@@ -22,6 +22,7 @@ import com.ruoyi.backend.entity.vo.AppFreeCarCodeVO;
 import com.ruoyi.backend.entity.vo.AppFreeCarStoreVO;
 import com.ruoyi.backend.entity.vo.AppReferralIncomeVO;
 import com.ruoyi.backend.entity.vo.OwnerReferralRewardRuleVO;
+import com.ruoyi.backend.entity.vo.StoreFreeCarRedemptionVO;
 import com.ruoyi.backend.enums.CarOrderStatus;
 import com.ruoyi.backend.enums.DistUserRoleType;
 import com.ruoyi.backend.enums.PaymentType;
@@ -50,6 +51,7 @@ import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.security.SecureRandom;
 import java.time.LocalDateTime;
+import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Date;
@@ -193,6 +195,9 @@ public class OwnerReferralProgramService {
             throw new ServiceException("奖励金方案不能改为免费全款车");
         }
         if (MODE_FREE_CAR.equals(current) && MODE_CASH.equals(requested)) {
+            if (freeCarProgress(program.getId()) >= program.getTargetCount()) {
+                throw new ServiceException("已达到10台免费车目标，不能再改为奖励金");
+            }
             if (redemptionMapper.selectCount(new LambdaQueryWrapper<DistFreeCarRedemption>()
                 .eq(DistFreeCarRedemption::getProgramId, program.getId())) > 0) {
                 throw new ServiceException("已提交免费车兑换申请，不能再转为奖励金");
@@ -271,6 +276,61 @@ public class OwnerReferralProgramService {
                     .phone(manager == null ? null : manager.getPhone())
                     .available(true).build();
             }).toList();
+    }
+
+    /** 门店端仅查询当前门店的免费车兑换申请，避免把其他门店的车主资料下发。 */
+    @Transactional(readOnly = true)
+    public Page<StoreFreeCarRedemptionVO> listForStore(Long storeUserId, Integer pageNum,
+                                                       Integer pageSize, String status) {
+        DistUser storeUser = userService.getById(storeUserId);
+        if (storeUser == null || storeUser.getRoleType() != DistUserRoleType.STORE
+            || storeUser.getStoreId() == null) {
+            throw new ServiceException("当前账号不是门店管理员");
+        }
+        Page<DistFreeCarRedemption> source = redemptionMapper.selectPage(
+            new Page<>(pageNum == null || pageNum < 1 ? 1 : pageNum,
+                pageSize == null || pageSize < 1 ? 20 : Math.min(pageSize, 100)),
+            new LambdaQueryWrapper<DistFreeCarRedemption>()
+                .eq(DistFreeCarRedemption::getSelectedStoreId, storeUser.getStoreId())
+                .eq(status != null && !status.isBlank(), DistFreeCarRedemption::getRedemptionStatus,
+                    status == null ? null : status.trim())
+                .orderByDesc(DistFreeCarRedemption::getCreateTime));
+        Page<StoreFreeCarRedemptionVO> result = new Page<>(source.getCurrent(), source.getSize(), source.getTotal());
+        result.setRecords(source.getRecords().stream().map(item -> {
+            DistUser applicant = item.getApplicantUserId() == null ? null : userService.getById(item.getApplicantUserId());
+            String itemStatus = item.getRedemptionStatus();
+            StoreFreeCarRedemptionVO vo = StoreFreeCarRedemptionVO.builder()
+                .id(item.getId()).applicationNo(item.getApplicationNo())
+                .applicantName(applicant == null ? null : applicant.getRealName())
+                .applicantPhone(maskPhone(applicant == null ? null : applicant.getPhone()))
+                .status(itemStatus).statusText(redemptionStatusText(itemStatus))
+                .approvedVehicleModel(item.getApprovedVehicleModel()).createTime(toLocalDateTime(item.getCreateTime()))
+                .auditTime(item.getAuditTime()).verifiedTime(item.getVerifiedTime()).deliveredTime(item.getDeliveredTime())
+                .canVerify("code_issued".equals(itemStatus)).canDeliver("verified".equals(itemStatus)).build();
+            return vo;
+        }).toList());
+        return result;
+    }
+
+    private String maskPhone(String phone) {
+        if (phone == null || phone.length() < 7) return phone;
+        return phone.substring(0, 3) + "****" + phone.substring(phone.length() - 4);
+    }
+
+    private LocalDateTime toLocalDateTime(Date value) {
+        return value == null ? null : value.toInstant().atZone(ZoneId.systemDefault()).toLocalDateTime();
+    }
+
+    private String redemptionStatusText(String status) {
+        return switch (String.valueOf(status)) {
+            case "pending_review" -> "审核中";
+            case "approved" -> "审核通过";
+            case "code_issued" -> "待门店核销";
+            case "verified" -> "已核验";
+            case "delivered" -> "已交车";
+            case "rejected" -> "已退回";
+            default -> "待申请";
+        };
     }
 
     @Transactional(rollbackFor = Exception.class)
@@ -686,6 +746,8 @@ public class OwnerReferralProgramService {
         income.setUserId(entitlement.getBeneficiaryUserId());
         income.setReferralRecordId(record.getId());
         income.setOrderId(order.getId());
+        // 历史免费车权益转现金也固定到推广发生时的来源门店，店长变更后不转移历史收益。
+        income.setStoreId(record.getReferrerStoreId());
         income.setIncomeType(type);
         income.setBusinessType("referral");
         income.setBusinessNo(businessNo);
@@ -830,13 +892,15 @@ public class OwnerReferralProgramService {
         boolean redemptionSubmitted = redemptionMapper.selectCount(
             new LambdaQueryWrapper<DistFreeCarRedemption>()
                 .eq(DistFreeCarRedemption::getProgramId, program.getId())) > 0;
+        int progress = freeCarProgress(program.getId());
+        boolean reachedTarget = progress >= program.getTargetCount();
         List<String> modes;
         if (activeLoan) {
             modes = List.of(MODE_LOAN_OFFSET);
         } else if (MODE_UNSELECTED.equals(currentMode)) {
             modes = List.of(MODE_CASH, MODE_FREE_CAR);
         } else if (MODE_FREE_CAR.equals(currentMode)) {
-            modes = redemptionSubmitted ? List.of(MODE_FREE_CAR) : List.of(MODE_FREE_CAR, MODE_CASH);
+            modes = redemptionSubmitted || reachedTarget ? List.of(MODE_FREE_CAR) : List.of(MODE_FREE_CAR, MODE_CASH);
         } else {
             modes = List.of(MODE_CASH);
         }
@@ -846,10 +910,13 @@ public class OwnerReferralProgramService {
             .qualificationOrderId(program.getQualificationOrderId()).rewardMode(effectiveMode)
             .availableModes(eligible ? modes : List.of()).modeLocked(
                 !MODE_UNSELECTED.equals(currentMode) || count > 0)
-            .canConvertFreeCarToCash(eligible && MODE_FREE_CAR.equals(currentMode) && !redemptionSubmitted)
+            .canConvertFreeCarToCash(eligible && MODE_FREE_CAR.equals(currentMode)
+                && !redemptionSubmitted && !reachedTarget)
             .lockReason(!eligible ? "推广资格定金已退款或资格已冻结"
                 : activeLoan ? "存在有效贷款，收益优先抵扣月供"
                 : MODE_CASH.equals(currentMode) ? "奖励金方案不能改回免费全款车"
+                : reachedTarget ? "已达到10台免费车目标，不能再改为奖励金"
+                : redemptionSubmitted ? "已提交免费车兑换申请，不能再改为奖励金"
                 : count > 0 ? "已有有效转介绍，当前方案按订单快照执行" : null)
             .revision(program.getRevision()).ruleVersion(program.getRuleVersion()).build();
     }

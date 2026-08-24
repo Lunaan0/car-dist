@@ -33,6 +33,9 @@ public class FinanceCaseVO {
     private Long monthlyPaymentCents;
     private LocalDate firstRepaymentDate;
     private LocalDate expectedFundingDate;
+    private LocalDateTime finalPaymentPaidTime;
+    private Boolean canStartFunding;
+    private String fundingBlockingReason;
     private LocalDateTime fundedTime;
     private Long fundedAmountCents;
     private String reductionReason;

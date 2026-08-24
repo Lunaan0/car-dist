@@ -16,7 +16,7 @@
         license.owner_selection_reviewed_time, license.selection_mode,
         license.selection_time, license.plate_no, license.driving_license_no,
         license.driving_license_object_key, license.registration_archive_object_key, license.archive_time,
-        license.temp_plate_mode, license.temp_plate_object_key, license.temp_plate_review_status,
+        license.temp_plate_mode, license.temp_plate_no, license.temp_plate_object_key, license.temp_plate_review_status,
         license.temp_plate_review_remark, license.forced_delivery_reason,
         license.formal_registration_certificate_object_key, license.mortgage_status,
         license.mortgage_completed_time, license.mortgage_certificate_object_key,
@@ -102,7 +102,9 @@
                SUM(CASE WHEN license_status IN ('PENDING_MATERIAL', 'MATERIAL_REJECTED') THEN 1 ELSE 0 END) AS pending_material_count,
                SUM(CASE WHEN license_status IN ('MATERIAL_REVIEW', 'TEMP_PLATE_PENDING', 'TEMP_PLATE_REVIEW',
                                                 'TEMP_PLATE_COMPLETED', 'READY_FOR_DELIVERY', 'PROCESSING',
-                                                'SELECTED', 'ARCHIVED', 'MORTGAGE_PENDING', 'MORTGAGE_PROCESSING')
+                                                'SELECTED', 'ARCHIVED', 'FORMAL_DOC_PENDING', 'FORMAL_DOC_REVIEW',
+                                                'FORMAL_DOC_REJECTED', 'FORMAL_DOC_COMPLETED',
+                                                'MORTGAGE_PENDING', 'MORTGAGE_PROCESSING')
                         THEN 1 ELSE 0 END) AS processing_count,
                SUM(CASE WHEN license_status = 'COMPLETED' THEN 1 ELSE 0 END) AS completed_count,
                SUM(CASE WHEN completed_time IS NULL AND expected_finish_time IS NOT NULL AND expected_finish_time &lt; NOW() THEN 1 ELSE 0 END) AS overdue_count

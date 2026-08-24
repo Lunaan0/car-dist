@@ -92,6 +92,10 @@ export function archiveCarOrderLicense(data) {
   return request({ url: '/car-order-license/archive', method: 'put', data })
 }
 
+export function rejectCarOrderLicenseFormalDocuments(data) {
+  return request({ url: '/car-order-license/formal-doc-reject', method: 'put', data })
+}
+
 export function completeCarOrderLicense(id) {
   return request({ url: '/car-order-license/' + id + '/complete', method: 'put' })
 }

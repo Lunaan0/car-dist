@@ -87,9 +87,10 @@
           <span>{{ parseTime(scope.row.createTime) }}</span>
         </template>
       </el-table-column>
-      <el-table-column label="操作" align="center" width="260" class-name="small-padding fixed-width">
+      <el-table-column label="操作" align="center" width="330" class-name="small-padding fixed-width">
         <template slot-scope="scope">
           <el-button size="mini" type="text" icon="el-icon-view" @click="handleView(scope.row)" v-hasPermi="['order:query']">详情</el-button>
+          <el-button size="mini" type="text" icon="el-icon-folder-opened" @click="handleVehicleArchive(scope.row)" v-hasPermi="['dist:vehicle-archive:query']">车辆档案</el-button>
           <el-button v-if="!scope.row.handlerSysUserId" size="mini" type="text" icon="el-icon-s-claim" @click="handleClaim(scope.row)" v-hasPermi="['order:edit']">领取</el-button>
           <el-button size="mini" type="text" icon="el-icon-coin" @click="handleFeeConfirmation(scope.row)" v-hasPermi="['order:edit']">费用确认</el-button>
           <el-button size="mini" type="text" icon="el-icon-document" @click="handleLicense(scope.row)" v-hasPermi="['dist:car-order-license:add']">牌证</el-button>
@@ -1140,6 +1141,14 @@ export default {
         }
         this.$router.push({ path: licensePath, query: { orderNo: row.orderNo } })
       }).catch(() => {})
+    },
+    handleVehicleArchive(row) {
+      const archivePath = this.resolveBusinessMenuPath('vehicleArchive')
+      if (!archivePath) {
+        this.$modal.msgWarning('当前账号未加载车辆档案菜单，请联系管理员分配档案查询权限')
+        return
+      }
+      this.$router.push({ path: archivePath, query: { orderId: row.id, orderNo: row.orderNo } })
     },
   }
 }

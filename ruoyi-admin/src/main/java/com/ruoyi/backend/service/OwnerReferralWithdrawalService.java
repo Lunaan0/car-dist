@@ -46,7 +46,8 @@ public class OwnerReferralWithdrawalService {
             new LambdaQueryWrapper<DistReferralIncomeDetail>()
                 .eq(DistReferralIncomeDetail::getUserId, userId));
         long frozen = sumIncome(incomes, "pending");
-        long earned = sumIncome(incomes, "settled");
+        // 新编排使用 available 表示交车后已解冻，V3 历史链路使用 settled；两者都属于可提现本金。
+        long earned = sumIncome(incomes, "available") + sumIncome(incomes, "settled");
         List<DistFinanceWithdrawal> withdrawals = withdrawalMapper.selectList(
             new LambdaQueryWrapper<DistFinanceWithdrawal>()
                 .eq(DistFinanceWithdrawal::getApplicantUserId, userId));
@@ -143,7 +144,7 @@ public class OwnerReferralWithdrawalService {
             if (allocated == residual) {
                 ledgerMapper.update(null, new LambdaUpdateWrapper<DistFinanceLedger>()
                     .eq(DistFinanceLedger::getId, ledger.getId())
-                    .eq(DistFinanceLedger::getLedgerStatus, "settled")
+                    .in(DistFinanceLedger::getLedgerStatus, "available", "settled")
                     .isNull(DistFinanceLedger::getWithdrawalId)
                     .set(DistFinanceLedger::getWithdrawalId, withdrawal.getId())
                     .set(DistFinanceLedger::getLedgerStatus, "withdrawing"));

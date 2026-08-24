@@ -716,8 +716,14 @@ public class ReferralRewardOrchestrationService {
                               String status, LocalDateTime availableTime,
                               Long sourceUserId, String sourceRole, String ruleSnapshot) {
         createIncome(userId, record, record == null ? null : record.getOrderId(),
-            record == null ? null : record.getRefereeStoreId(), incomeType, businessType,
+            referralStoreSnapshot(record), incomeType, businessType,
             businessNo, amount, status, availableTime, sourceUserId, sourceRole, ruleSnapshot);
+    }
+
+    /** 直推奖励使用推广发生时的门店快照；refereeStoreId 仅作为历史数据兼容回退。 */
+    private Long referralStoreSnapshot(DistReferralRecord record) {
+        if (record == null) return null;
+        return record.getReferrerStoreId() != null ? record.getReferrerStoreId() : record.getRefereeStoreId();
     }
 
     private void createIncome(Long userId, DistReferralRecord record, Long orderId, Long storeId,
@@ -851,8 +857,10 @@ public class ReferralRewardOrchestrationService {
             return completed >= target;
         }
         role.setMgrOrderCount(completed);
-        int target = role.getMgrTargetCount() == null ? configuredManagerTarget() : role.getMgrTargetCount();
         boolean effective = isEffectiveManager(role);
+        int target = effective && role.getMgrTargetCount() != null
+            ? role.getMgrTargetCount() : configuredManagerTarget();
+        if (!effective) role.setMgrTargetCount(target);
         boolean qualified = completed >= target;
         if (!effective) {
             // 达标后可能已经进入待签约或审核流程，新增第 4 单不能把流程状态退回“已达标”。
@@ -871,8 +879,7 @@ public class ReferralRewardOrchestrationService {
     }
 
     private int configuredManagerTarget() {
-        Integer target = ruleConfigService.getConfig().getManagerTargetOrderCount();
-        return target == null || target <= 0 ? 3 : target;
+        return 3;
     }
 
     private boolean isEffectiveManager(DistUserRole role) {

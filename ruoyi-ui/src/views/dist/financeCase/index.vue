@@ -121,6 +121,7 @@
 
         <section v-if="detail.paymentType === 'loan'">
           <div class="section-title">办理流转</div>
+          <el-alert v-if="detail.status === 'approved' && detail.canStartFunding === false" :title="detail.fundingBlockingReason || '客户首付尚未支付，暂不能开始银行放款'" type="warning" :closable="false" show-icon class="funding-order-alert" />
           <div v-if="approvalPlanMissingFields(detail).length" class="approval-plan-warning" role="alert">
             <i class="el-icon-warning" aria-hidden="true" />
             <div class="approval-plan-warning__content">
@@ -140,8 +141,8 @@
               <el-date-picker v-model="transitionForm.expectedFundingDate" type="date" value-format="yyyy-MM-dd" placeholder="请选择" style="width:160px" />
             </el-form-item>
             <el-form-item v-if="transitionForm.targetStatus === 'funded'" label="实际放款金额" prop="fundedAmountYuan">
-              <el-input-number v-model="transitionForm.fundedAmountYuan" :min="0.01" :max="Number(detail.approvedAmountCents || 0) / 100" :precision="2" controls-position="right" style="width:160px" />
-              <div class="funded-amount-hint">低于审批金额时须填写差异说明和实际还款计划</div>
+              <el-input-number v-model="transitionForm.fundedAmountYuan" :min="Number(detail.approvedAmountCents || 0) / 100" :max="Number(detail.approvedAmountCents || 0) / 100" :precision="2" controls-position="right" style="width:160px" />
+              <div class="funded-amount-hint">首付已按审批方案支付，实际放款本金必须与审批金额一致</div>
             </el-form-item>
             <el-form-item v-if="transitionForm.targetStatus === 'funded'" label="实际放款日" prop="actualFundingDate"><el-date-picker v-model="transitionForm.actualFundingDate" type="date" value-format="yyyy-MM-dd" :picker-options="actualFundingDatePickerOptions" style="width:160px" /></el-form-item>
             <el-form-item v-if="transitionForm.targetStatus === 'funded'" label="实际月供(元)" prop="actualMonthlyPaymentYuan"><el-input-number v-model="transitionForm.actualMonthlyPaymentYuan" :min="0.01" :precision="2" controls-position="right" style="width:160px" /></el-form-item>
@@ -940,7 +941,7 @@ export default {
     orderOptionLabel(item) { return `${item.orderNo} · ${item.customerName || '-'} · ${item.variantName || '-'}` },
     money(cents) { return `${(Number(cents || 0) / 100).toFixed(2)} 元` },
     statusMeta(status) { const item = STATUSES.find(value => value[0] === status); return item ? { label: item[1], type: item[2] } : { label: status || '-', type: 'info' } },
-    nextStatuses(status) { const map = { draft: ['material_review'], material_review: ['approval_in_progress', 'rejected'], rejected: ['material_review'], approval_in_progress: ['approved', 'rejected'], approved: ['funding_in_progress'], funding_in_progress: ['funded'], funded: ['repaying'], repaying: ['settled'] }; return (map[status] || []).map(value => ({ value, label: this.statusMeta(value).label })) },
+    nextStatuses(status) { const map = { draft: ['material_review'], material_review: ['approval_in_progress', 'rejected'], rejected: ['material_review'], approval_in_progress: ['approved', 'rejected'], approved: ['funding_in_progress'], funding_in_progress: ['funded'], funded: ['repaying'], repaying: ['settled'] }; const values = status === 'approved' && this.detail && this.detail.canStartFunding === false ? [] : (map[status] || []); return values.map(value => ({ value, label: this.statusMeta(value).label })) },
     approvalMaterialIssue() {
       if (!this.detail || !Array.isArray(this.detail.materials)) return '资料明细尚未加载完成，请刷新后重试'
       const required = ['credit_report', 'id_card_front', 'id_card_back', 'driver_license_front', 'driver_license_back', 'bank_card', 'bank_statement']

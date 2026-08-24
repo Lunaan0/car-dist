@@ -32,6 +32,7 @@ import com.ruoyi.backend.entity.vo.FinanceMaterialVO;
 import com.ruoyi.backend.entity.vo.FinanceRepaymentRecordVO;
 import com.ruoyi.backend.enums.PaymentType;
 import com.ruoyi.backend.enums.CarStatus;
+import com.ruoyi.backend.enums.CarOrderStatus;
 import com.ruoyi.backend.mapper.CarFinanceApprovalRecordMapper;
 import com.ruoyi.backend.mapper.CarFinanceApplicationMapper;
 import com.ruoyi.backend.mapper.CarFinanceCaseMapper;
@@ -341,12 +342,17 @@ public class CarFinanceServiceImpl implements ICarFinanceService {
             assertApprovalPlan(financeCase);
             assertBankApproval(financeCase);
         }
-        if (FUNDING_IN_PROGRESS.equals(target) && transitionDTO.getExpectedFundingDate() == null) {
-            throw new ServiceException("进入放款处理中时必须填写预计放款日");
+        if (FUNDING_IN_PROGRESS.equals(target)) {
+            if (transitionDTO.getExpectedFundingDate() == null) {
+                throw new ServiceException("进入放款处理中时必须填写预计放款日");
+            }
+            if (order.getFinalPaymentPaidTime() == null) {
+                throw new ServiceException("客户首付尚未支付，不能开始银行放款");
+            }
         }
         if (FUNDED.equals(target)) {
-            if (order.getFinalPaymentPaidTime() != null) {
-                throw new ServiceException("尾款或首付差额已支付，不能再变更实际放款金额");
+            if (order.getFinalPaymentPaidTime() == null) {
+                throw new ServiceException("客户首付尚未支付，不能确认银行放款");
             }
             applyActualFunding(financeCase, transitionDTO);
         }
@@ -389,8 +395,14 @@ public class CarFinanceServiceImpl implements ICarFinanceService {
         if (financeCaseMapper.update(null, update) != 1) {
             throw new ServiceException("金融档案状态已变化，请刷新后重试");
         }
+        if (APPROVED.equals(target)) {
+            syncApprovedFundingPlan(financeCase, order);
+        }
+        if (FUNDING_IN_PROGRESS.equals(target)) {
+            updateOrderFinanceStatus(financeCase.getOrderId(), FUNDING_IN_PROGRESS);
+        }
         if (FUNDED.equals(target)) {
-            // 实际到账金额是最终结算依据：在同一事务中重算订单首付并重建未还期次。
+            // 首付已按审批金额支付；放款只确认银行到账并生成还款计划，不能再改客户应付金额。
             syncActualFundingPlan(financeCase, order);
         }
         if (bankProvider != null) {
@@ -967,22 +979,14 @@ public class CarFinanceServiceImpl implements ICarFinanceService {
         if (financeCase.getApprovedAmountCents() == null || financeCase.getApprovedAmountCents() <= 0) {
             throw new ServiceException("审批贷款金额缺失，不能登记实际放款");
         }
-        if (fundedAmount > financeCase.getApprovedAmountCents()) {
-            throw new ServiceException("实际放款金额不能高于审批贷款金额");
+        if (!fundedAmount.equals(financeCase.getApprovedAmountCents())) {
+            throw new ServiceException("首付已按审批金额支付，实际放款金额必须与审批金额一致");
         }
         if (transitionDTO.getActualFundingDate() == null) {
             throw new ServiceException("登记放款时必须填写实际放款日期");
         }
         if (transitionDTO.getActualFundingDate().isAfter(LocalDate.now())) {
             throw new ServiceException("实际放款日期不能晚于当前日期");
-        }
-        boolean reducedAgain = fundedAmount < financeCase.getApprovedAmountCents();
-        if (reducedAgain && !StringUtils.hasText(transitionDTO.getRemark())) {
-            throw new ServiceException("实际放款低于审批金额时必须填写差异说明");
-        }
-        if (reducedAgain && (transitionDTO.getActualMonthlyPaymentCents() == null
-            || transitionDTO.getActualTotalPeriods() == null || transitionDTO.getActualFirstRepaymentDate() == null)) {
-            throw new ServiceException("实际放款低于审批金额时必须录入实际月供、期数和首期还款日");
         }
         Long actualMonthly = transitionDTO.getActualMonthlyPaymentCents() == null
             ? financeCase.getMonthlyPaymentCents() : transitionDTO.getActualMonthlyPaymentCents();
@@ -1007,12 +1011,119 @@ public class CarFinanceServiceImpl implements ICarFinanceService {
     }
 
     /**
+     * 审批金额是客户支付首付的定价基准。审批通过时即冻结贷款本金和自付金额，
+     * 放款阶段不得再修改本金，从而保证“审批→首付→放款”的金额闭环。
+     */
+    private void syncApprovedFundingPlan(CarFinanceCase financeCase, CarOrder order) {
+        if (order.getFinalPaymentPaidTime() != null) {
+            throw new ServiceException("客户已支付首付，不能重新冻结审批金额");
+        }
+        CarOrderInfo info = requireOrderInfo(financeCase.getOrderId());
+        Long approvedAmount = financeCase.getApprovedAmountCents();
+        String feeStatus = purchaseFeeFinalizationService.resolveStatusAfterFunding(info);
+        Long purchaseTax = info.getConfirmedPurchaseTaxCents() == null
+            ? info.getQuotedPurchaseTaxCents() : info.getConfirmedPurchaseTaxCents();
+        Long insurance = info.getConfirmedInsuranceCents() == null
+            ? info.getQuotedInsuranceCents() : info.getConfirmedInsuranceCents();
+        Long licenseFee = info.getConfirmedLicenseFeeCents() == null
+            ? info.getQuotedLicenseFeeCents() : info.getConfirmedLicenseFeeCents();
+        PurchaseFeeFinalizationService.FinalAmounts amounts;
+        try {
+            amounts = purchaseFeeFinalizationService.calculateFinalAmounts(PaymentType.LOAN,
+                info.getCarPriceCents(), approvedAmount, purchaseTax, insurance, licenseFee,
+                info.getCustomerServiceFeeCents(), info.getGpsFeeCents());
+        } catch (ArithmeticException exception) {
+            throw new ServiceException("审批贷款金额与车辆价格不匹配，请核对审批方案");
+        }
+        long currentRevision = info.getFeeRevision() == null ? 0L : info.getFeeRevision();
+        LambdaUpdateWrapper<CarOrderInfo> infoUpdate = new LambdaUpdateWrapper<CarOrderInfo>()
+            .eq(CarOrderInfo::getOrderId, info.getOrderId())
+            .exists("SELECT 1 FROM car_order approval_order WHERE approval_order.id = car_order_info.order_id "
+                + "AND approval_order.final_payment_paid_time IS NULL")
+            .set(CarOrderInfo::getLoanAmountCents, approvedAmount)
+            .set(CarOrderInfo::getMonthlyPaymentCents, financeCase.getMonthlyPaymentCents())
+            .set(CarOrderInfo::getLoanYears, financeCase.getTotalPeriods() / 12)
+            .set(CarOrderInfo::getNextPaymentDate, financeCase.getFirstRepaymentDate())
+            .set(CarOrderInfo::getRepaymentBank, financeCase.getInstitutionName())
+            .set(CarOrderInfo::getRepaymentStatus, APPROVED)
+            .set(CarOrderInfo::getTotalCents, amounts.totalLandingCents())
+            .set(CarOrderInfo::getVehicleDownPaymentCents, amounts.vehicleDownPaymentCents())
+            .set(CarOrderInfo::getUpfrontPaymentCents, amounts.upfrontPaymentCents())
+            .set(CarOrderInfo::getDownPaymentCents, amounts.upfrontPaymentCents())
+            .set(CarOrderInfo::getFeeAdjustmentStatus, feeStatus)
+            .set(CarOrderInfo::getFeeRevision, currentRevision + 1L);
+        addNullableCas(infoUpdate, CarOrderInfo::getFeeRevision, info.getFeeRevision());
+        addNullableCas(infoUpdate, CarOrderInfo::getLoanAmountCents, info.getLoanAmountCents());
+        if (!PurchaseFeeFinalizationService.STATUS_OWNER_CONFIRMATION_REQUIRED.equals(feeStatus)) {
+            infoUpdate.set(CarOrderInfo::getBackendFeeConfirmedBy, null)
+                .set(CarOrderInfo::getBackendFeeConfirmedTime, null);
+        }
+        if (orderInfoMapper.update(null, infoUpdate) != 1) {
+            throw new ServiceException("订单费用或支付状态已变化，不能冻结审批方案");
+        }
+        String nextStage = switch (feeStatus) {
+            case PurchaseFeeFinalizationService.STATUS_OWNER_CONFIRMATION_REQUIRED ->
+                "wait_owner_fee_confirmation";
+            case PurchaseFeeFinalizationService.STATUS_BACKEND_CONFIRMATION_REQUIRED ->
+                "wait_backend_fee_confirmation";
+            default -> "wait_actual_fees";
+        };
+        if (orderMapper.update(null, new LambdaUpdateWrapper<CarOrder>()
+            .eq(CarOrder::getId, order.getId())
+            .isNull(CarOrder::getFinalPaymentPaidTime)
+            .ne(CarOrder::getOrderStatus, CarOrderStatus.CANCELED)
+            .set(CarOrder::getTotalAmount, amounts.totalLandingCents())
+            .set(CarOrder::getPurchaseStage, nextStage)) != 1) {
+            throw new ServiceException("订单状态已变化，不能进入首付流程");
+        }
+        long nextRevision = currentRevision + 1L;
+        outboxService.append("car_order", order.getId(), "PURCHASE_FEE_STATUS_CHANGED",
+            "PURCHASE_FEE_STATUS_CHANGED:" + order.getId() + ":" + nextRevision + ":" + feeStatus,
+            Map.of("orderId", order.getId(), "feeStatus", feeStatus, "feeRevision", nextRevision,
+                "missingItems", purchaseFeeFinalizationService.missingFinalFeeItems(info)));
+    }
+
+    private void updateOrderFinanceStatus(Long orderId, String financeStatus) {
+        if (orderInfoMapper.update(null, new LambdaUpdateWrapper<CarOrderInfo>()
+            .eq(CarOrderInfo::getOrderId, orderId)
+            .set(CarOrderInfo::getRepaymentStatus, financeStatus)) != 1) {
+            throw new ServiceException("订单贷款状态同步失败，请刷新后重试");
+        }
+    }
+
+    /**
      * 实际放款是唯一触发订单重新结算的节点。贷款本金、车辆首付、购车自付金额、
      * 还款台账及费用确认状态在同一事务内更新，失败时状态流转一并回滚。
      */
     private void syncActualFundingPlan(CarFinanceCase financeCase, CarOrder order) {
         validateRepaymentPlan(financeCase);
         CarOrderInfo info = requireOrderInfo(financeCase.getOrderId());
+        if (order.getFinalPaymentPaidTime() != null) {
+            if (!Objects.equals(info.getLoanAmountCents(), financeCase.getFundedAmountCents())) {
+                throw new ServiceException("实际放款金额与客户已支付首付时的审批本金不一致");
+            }
+            if (orderInfoMapper.update(null, new LambdaUpdateWrapper<CarOrderInfo>()
+                .eq(CarOrderInfo::getOrderId, info.getOrderId())
+                .set(CarOrderInfo::getMonthlyPaymentCents, repaymentMonthlyPayment(financeCase))
+                .set(CarOrderInfo::getLoanYears, repaymentTotalPeriods(financeCase) / 12)
+                .set(CarOrderInfo::getNextPaymentDate, repaymentFirstDate(financeCase))
+                .set(CarOrderInfo::getRepaymentBank, financeCase.getInstitutionName())
+                .set(CarOrderInfo::getPaidPeriods, 0)
+                .set(CarOrderInfo::getRemainingPrincipalCents, financeCase.getFundedAmountCents())
+                .set(CarOrderInfo::getRepaymentStatus, FUNDED)) != 1) {
+                throw new ServiceException("订单贷款计划同步失败，请刷新后重试");
+            }
+            if (orderMapper.update(null, new LambdaUpdateWrapper<CarOrder>()
+                .eq(CarOrder::getId, order.getId())
+                .isNotNull(CarOrder::getFinalPaymentPaidTime)
+                .isNull(CarOrder::getDeliveredTime)
+                .ne(CarOrder::getOrderStatus, CarOrderStatus.CANCELED)
+                .set(CarOrder::getPurchaseStage, "wait_invoice")) != 1) {
+                throw new ServiceException("订单状态已变化，不能确认银行放款");
+            }
+            generateRepaymentRecords(financeCase);
+            return;
+        }
         String feeStatus = purchaseFeeFinalizationService.resolveStatusAfterFunding(info);
         boolean allActualFeesPresent = !PurchaseFeeFinalizationService.STATUS_COLLECTING.equals(feeStatus);
         // 尚未齐全时只对缺失项使用报价快照，已经登记的部门实额仍应进入放款后的暂算金额。
@@ -1195,6 +1306,12 @@ public class CarFinanceServiceImpl implements ICarFinanceService {
         if (order != null) {
             vo.setOrderNo(order.getOrderNo());
             vo.setPaymentType(order.getPaymentType() == null ? null : order.getPaymentType().getValue());
+            vo.setFinalPaymentPaidTime(order.getFinalPaymentPaidTime());
+            boolean canStartFunding = order.getFinalPaymentPaidTime() != null
+                && APPROVED.equals(financeCase.getStatus());
+            vo.setCanStartFunding(canStartFunding);
+            vo.setFundingBlockingReason(canStartFunding || !APPROVED.equals(financeCase.getStatus())
+                ? null : "客户首付尚未支付，付款完成后才能开始银行放款");
             DistUser customer = order.getCustomerUserId() == null ? null : distUserMapper.selectById(order.getCustomerUserId());
             vo.setCustomerName(customer == null ? null : (StringUtils.hasText(customer.getRealName()) ? customer.getRealName() : customer.getUsername()));
             info = orderInfoMapper.selectById(order.getId());

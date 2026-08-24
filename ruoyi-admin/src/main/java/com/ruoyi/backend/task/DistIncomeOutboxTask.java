@@ -148,6 +148,7 @@ public class DistIncomeOutboxTask {
                     if ("VEHICLE_DELIVERED".equals(event.getEventType())) {
                         // 计划创建依赖已交付订单和实车绑定，放在交付事件消费阶段可兼容所有交付入口。
                         vehicleMaintenancePlanService.ensurePlanForDeliveredOrder(event.getAggregateId());
+                        dispatchFormalDocumentsNotification(event);
                     }
                 } else {
                     throw new IllegalArgumentException("未注册的 Outbox 事件类型: " + event.getEventType());
@@ -309,6 +310,26 @@ public class DistIncomeOutboxTask {
                         "delivery-owner-rejected:store:" + orderId + ":" + version, title, content);
                 }
             }
+        }
+    }
+
+    /**
+     * 客户确认交车后，统一通过已存在的交付事件提醒其自行办理正式车牌并上传双证。
+     * 通知业务键按订单固定，Outbox 重放不会产生重复消息。
+     */
+    private void dispatchFormalDocumentsNotification(BusinessOutbox event) {
+        Long orderId = event.getAggregateId();
+        if (orderId == null || orderId <= 0L) {
+            throw new IllegalArgumentException("正式双证提醒缺少订单 ID");
+        }
+        CarOrder order = distOrderMapper.selectById(orderId);
+        if (order == null) {
+            throw new IllegalArgumentException("正式双证提醒对应订单不存在: " + orderId);
+        }
+        if (order.getCustomerUserId() != null) {
+            distMessageNotifyService.publishPersonalInAppNotificationFromOutbox("order", order.getCustomerUserId(),
+                "formal-documents-requested:" + orderId, "请上传车辆正式双证",
+                "请自行办理正式车牌，并在购车订单中上传行驶证和机动车登记证书（绿本）。");
         }
     }
 

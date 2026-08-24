@@ -286,14 +286,26 @@ public class AppPromotionService {
         if (distUserId == null) {
             throw new ServiceException("推广人不存在");
         }
-        String resolvedPromotionCode = linkToken == null || linkToken.trim().isEmpty()
-            ? promotionCode : resolvePromotionCode(linkToken);
+        String submittedPromotionCode = promotionCode == null ? null : promotionCode.trim();
+        String resolvedPromotionCode = submittedPromotionCode;
+        if (linkToken != null && !linkToken.trim().isEmpty()) {
+            DistPromotionLink link = getEnabledLink(linkToken);
+            resolvedPromotionCode = link.getPromotionCode();
+            // 二维码里同时存在 code 与 token 时，确认页展示的是 code；禁止篡改 code 后借有效 token 绑定到另一人。
+            if (submittedPromotionCode != null && !submittedPromotionCode.isEmpty()
+                && (resolvedPromotionCode == null
+                    || !resolvedPromotionCode.equalsIgnoreCase(submittedPromotionCode))) {
+                throw new ServiceException("推广码与推广入口不一致，请重新扫码");
+            }
+        }
         if (resolvedPromotionCode == null || resolvedPromotionCode.trim().isEmpty()) {
             throw new ServiceException("推广码不能为空");
         }
+        // 必须串行化整张推荐关系图；只锁当前用户会允许 A、B 并发互绑并绕过环路校验。
+        String bindLockKey = PROMOTION_BIND_LOCK_KEY;
         String lockValue = UUID.randomUUID().toString();
         boolean locked = redisCache.setCacheObjectIfAbsent(
-            PROMOTION_BIND_LOCK_KEY, lockValue, PROMOTION_BIND_LOCK_TIMEOUT_SECONDS, TimeUnit.SECONDS);
+            bindLockKey, lockValue, PROMOTION_BIND_LOCK_TIMEOUT_SECONDS, TimeUnit.SECONDS);
         if (!locked) {
             throw new ServiceException("推广绑定操作繁忙，请稍后重试");
         }
@@ -307,7 +319,7 @@ public class AppPromotionService {
             // 只有推广关系校验通过后才记录转化，失败请求不会制造虚假渠道数据。
             recordBind(linkToken, distUserId);
         } finally {
-            redisCache.deleteObjectIfValueMatches(PROMOTION_BIND_LOCK_KEY, lockValue);
+            redisCache.deleteObjectIfValueMatches(bindLockKey, lockValue);
         }
     }
     @Transactional(rollbackFor = Exception.class)

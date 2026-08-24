@@ -17,7 +17,7 @@ public interface DistFinanceLedgerMapper extends BaseMapper<DistFinanceLedger> {
         SELECT * FROM dist_finance_ledger
         WHERE beneficiary_user_id = #{beneficiaryUserId}
           AND source_type = 'referral_income'
-          AND ledger_status IN ('settled', 'withdrawing')
+          AND ledger_status IN ('available', 'settled', 'withdrawing')
           AND amount_cents > 0
         ORDER BY available_time ASC, id ASC
         FOR UPDATE

@@ -389,6 +389,8 @@ public class OrderServiceImpl implements IOrderService
         DistUser referrer = distUserService.getById(order.getReferrerUserId());
         // 推荐码属于推广人而不是下单车主；此处与推荐人 ID 一并冻结，避免后续换绑污染奖励归属。
         record.setPromotionCode(referrer == null ? null : referrer.getPromotionCode());
+        // 直推收益归属推广发生时的来源门店，不能使用客户最终购车门店。
+        record.setReferrerStoreId(referrer == null ? null : referrer.getStoreId());
         record.setQualificationOrderId(distributorEligibilityService.qualificationSourceOrderId(order.getReferrerUserId()));
         record.setBindUserId(order.getCustomerUserId());
         record.setBindTime(LocalDateTime.now());

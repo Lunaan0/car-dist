@@ -117,6 +117,15 @@
             <el-input-number v-model="form.referralDeliveryRewardYuan" :min="0" :precision="2" :step="100" controls-position="right" />
             <span class="form-suffix">元</span>
           </el-form-item>
+          <el-form-item label="免费车达标台数" prop="freeCarTargetCount">
+            <el-input-number v-model="form.freeCarTargetCount" :min="1" :precision="0" controls-position="right" />
+            <span class="form-suffix">台</span>
+          </el-form-item>
+          <el-form-item label="免费车补贴上限" prop="freeCarPriceLimitYuan">
+            <el-input-number v-model="form.freeCarPriceLimitYuan" :min="0.01" :precision="2" :step="1000" controls-position="right" />
+            <span class="form-suffix">元</span>
+            <div class="form-help">赠车订单原价不变，超出上限及保险、税费等由用户承担。</div>
+          </el-form-item>
           <el-form-item label="业务员荐店奖励" prop="distributorStoreRewardYuan">
             <el-input-number v-model="form.distributorStoreRewardYuan" :min="0" :precision="2" :step="100" controls-position="right" />
             <span class="form-suffix">元</span>
@@ -225,6 +234,8 @@ const buildDefaultForm = () => ({
   ownerReferralEnabled: false,
   referralOrderRewardYuan: 2000,
   referralDeliveryRewardYuan: 3000,
+  freeCarTargetCount: 10,
+  freeCarPriceLimitYuan: 110000,
   distributorStoreRewardYuan: 10000,
   storeStoreRewardYuan: 30000,
   fixedNewCarCommissionEnabled: true,
@@ -274,6 +285,8 @@ export default {
         // 奖励金额统一按分提交，页面以元录入。
         referralOrderRewardYuan: amountRule('下单奖励', { min: 0.01, allowZero: false }),
         referralDeliveryRewardYuan: amountRule('交付奖励', { min: 0.01, allowZero: false }),
+        freeCarTargetCount: [{ required: true, type: 'number', min: 1, message: '免费车达标台数不能小于1', trigger: 'change' }],
+        freeCarPriceLimitYuan: amountRule('免费车补贴上限', { min: 0.01, allowZero: false }),
         distributorStoreRewardYuan: amountRule('业务员荐店奖励', { min: 0, allowZero: true }),
         storeStoreRewardYuan: amountRule('门店荐店奖励', { min: 0, allowZero: true }),
         salesmanDirectRewardYuan: amountRule('业务员直推奖励', { min: 0, allowZero: true }),
@@ -334,6 +347,8 @@ export default {
         ownerReferralEnabled: !!data.ownerReferralEnabled,
         referralOrderRewardYuan: this.fenToYuanNumber(data.referralOrderRewardCents, base.referralOrderRewardYuan),
         referralDeliveryRewardYuan: this.fenToYuanNumber(data.referralDeliveryRewardCents, base.referralDeliveryRewardYuan),
+        freeCarTargetCount: Number(data.freeCarTargetCount || base.freeCarTargetCount),
+        freeCarPriceLimitYuan: this.fenToYuanNumber(data.freeCarPriceLimitCents, base.freeCarPriceLimitYuan),
         distributorStoreRewardYuan: this.fenToYuanNumber(data.distributorStoreRewardCents !== undefined ? data.distributorStoreRewardCents : data.referralStoreRewardCents, base.distributorStoreRewardYuan),
         storeStoreRewardYuan: this.fenToYuanNumber(data.storeStoreRewardCents, base.storeStoreRewardYuan),
         fixedNewCarCommissionEnabled: data.fixedNewCarCommissionEnabled !== false,
@@ -383,6 +398,8 @@ export default {
         ownerReferralEnabled: this.form.ownerReferralEnabled,
         referralOrderRewardCents: this.yuanToFen(this.form.referralOrderRewardYuan),
         referralDeliveryRewardCents: this.yuanToFen(this.form.referralDeliveryRewardYuan),
+        freeCarTargetCount: this.form.freeCarTargetCount,
+        freeCarPriceLimitCents: this.yuanToFen(this.form.freeCarPriceLimitYuan),
         // 旧字段继续跟随业务员荐店奖励，避免旧客户端保存时覆盖新规则。
         referralStoreRewardCents: this.yuanToFen(this.form.distributorStoreRewardYuan),
         distributorStoreRewardCents: this.yuanToFen(this.form.distributorStoreRewardYuan),

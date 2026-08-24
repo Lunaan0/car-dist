@@ -3,17 +3,15 @@
 <mapper namespace="com.ruoyi.backend.mapper.SalesmanPromotionLedgerMapper">
 
     <sql id="ledgerFrom">
-        FROM dist_sales_lead sales_lead
-        INNER JOIN dist_sales_lead_order lead_order ON lead_order.lead_id = sales_lead.id
-        INNER JOIN car_order car_order
-                    ON car_order.id = lead_order.order_id
-                   AND car_order.order_type = lead_order.order_type
+        FROM car_order car_order
+        LEFT JOIN dist_sales_lead_order lead_order
+               ON lead_order.order_id = car_order.id
+              AND lead_order.order_type = car_order.order_type
+        LEFT JOIN dist_sales_lead sales_lead ON sales_lead.id = lead_order.lead_id
     </sql>
 
     <sql id="ledgerWhere">
         WHERE car_order.referrer_user_id = #{salesmanId}
-          AND sales_lead.store_id = (SELECT store_id FROM dist_user WHERE id = #{salesmanId})
-          AND sales_lead.lead_status = 'ordered'
           AND car_order.order_type = 'new_car'
           AND car_order.order_status != 'canceled'
           <if test="startTime != null">AND COALESCE(car_order.order_paid_time, car_order.create_time) &gt;= #{startTime}</if>
@@ -22,9 +20,17 @@
     </sql>
 
     <sql id="recordColumns">
-        SELECT sales_lead.id AS lead_id, car_order.id AS order_id, sales_lead.customer_name, sales_lead.customer_phone,
-               sales_lead.desired_car_model_name AS car_model_name, car_order.order_no,
+        SELECT sales_lead.id AS lead_id, car_order.id AS order_id,
+               COALESCE(sales_lead.customer_name, referred_customer.real_name, referred_customer.username) AS customer_name,
+               COALESCE(sales_lead.customer_phone, referred_customer.phone) AS customer_phone,
+               COALESCE(referral_record.car_model_name, sales_lead.desired_car_model_name) AS car_model_name,
+               car_order.order_no,
                car_order.total_amount AS transaction_amount_cents,
+               COALESCE(reward.direct_reward_cents, 0) AS direct_reward_cents,
+               COALESCE(reward.pending_reward_cents, 0) AS pending_reward_cents,
+               COALESCE(reward.withdrawable_reward_cents, 0) AS withdrawable_reward_cents,
+               COALESCE(reward.settled_reward_cents, 0) AS settled_reward_cents,
+               referral_record.settle_status AS reward_settle_status,
                COALESCE(car_order.order_paid_time, car_order.create_time) AS transaction_time,
                attributed_salesman.id AS attribution_salesman_id,
                attributed_salesman.real_name AS attribution_salesman_name,
@@ -32,7 +38,25 @@
     </sql>
 
     <sql id="attributionJoins">
+        LEFT JOIN dist_referral_record referral_record
+               ON referral_record.order_id = car_order.id
+              AND referral_record.referrer_id = #{salesmanId}
+              AND referral_record.referral_type = 'car'
+        LEFT JOIN (
+            SELECT order_id, user_id,
+                   SUM(amount_cents) AS direct_reward_cents,
+                   SUM(CASE WHEN income_status = 'pending' THEN amount_cents ELSE 0 END) AS pending_reward_cents,
+                   SUM(CASE WHEN income_status = 'available' THEN amount_cents ELSE 0 END) AS withdrawable_reward_cents,
+                   SUM(CASE WHEN income_status = 'settled' THEN amount_cents ELSE 0 END) AS settled_reward_cents
+            FROM dist_referral_income_detail
+            WHERE business_type = 'referral'
+              AND income_type IN ('car_order_bonus', 'car_delivery_bonus', 'debt_recovery')
+              AND income_status IN ('pending', 'available', 'settled')
+            GROUP BY order_id, user_id
+        ) reward ON reward.order_id = car_order.id AND reward.user_id = #{salesmanId}
         LEFT JOIN dist_user attributed_salesman ON attributed_salesman.id = #{salesmanId}
+        LEFT JOIN dist_user referred_customer
+               ON referred_customer.id = COALESCE(car_order.customer_user_id, car_order.user_id)
         LEFT JOIN (
             SELECT event_item.visitor_user_id, MAX(event_item.id) AS event_id
             FROM dist_saleman_promotion_event event_item
@@ -41,16 +65,22 @@
                    AND link_item.promoter_id = #{salesmanId}
             WHERE event_item.event_type = 'bind'
             GROUP BY event_item.visitor_user_id
-        ) latest_attribution ON latest_attribution.visitor_user_id = sales_lead.customer_user_id
+        ) latest_attribution
+          ON latest_attribution.visitor_user_id = COALESCE(car_order.customer_user_id, sales_lead.customer_user_id)
         LEFT JOIN dist_saleman_promotion_event promotion_event ON promotion_event.id = latest_attribution.event_id
         LEFT JOIN dist_saleman_promotion_link promotion_link ON promotion_link.id = promotion_event.promotion_link_id
     </sql>
 
     <select id="selectSummary" resultType="com.ruoyi.backend.entity.vo.SalesmanPromotionLedgerVO">
         SELECT COUNT(*) AS transaction_order_count,
-               COUNT(DISTINCT COALESCE(sales_lead.customer_user_id, -sales_lead.id)) AS transaction_customer_count,
-               COALESCE(SUM(car_order.total_amount), 0) AS transaction_amount_cents
+               COUNT(DISTINCT COALESCE(car_order.customer_user_id, car_order.user_id, -car_order.id)) AS transaction_customer_count,
+               COALESCE(SUM(car_order.total_amount), 0) AS transaction_amount_cents,
+               COALESCE(SUM(reward.direct_reward_cents), 0) AS direct_reward_cents,
+               COALESCE(SUM(reward.pending_reward_cents), 0) AS pending_reward_cents,
+               COALESCE(SUM(reward.withdrawable_reward_cents), 0) AS withdrawable_reward_cents,
+               COALESCE(SUM(reward.settled_reward_cents), 0) AS settled_reward_cents
         <include refid="ledgerFrom"/>
+        <include refid="attributionJoins"/>
         <include refid="ledgerWhere"/>
     </select>
 
@@ -64,8 +94,6 @@
         SELECT DISTINCT sales_lead.desired_car_model_name
         <include refid="ledgerFrom"/>
         WHERE car_order.referrer_user_id = #{salesmanId}
-          AND sales_lead.store_id = (SELECT store_id FROM dist_user WHERE id = #{salesmanId})
-          AND sales_lead.lead_status = 'ordered'
           AND car_order.order_type = 'new_car'
           AND car_order.order_status != 'canceled'
           AND sales_lead.desired_car_model_name IS NOT NULL

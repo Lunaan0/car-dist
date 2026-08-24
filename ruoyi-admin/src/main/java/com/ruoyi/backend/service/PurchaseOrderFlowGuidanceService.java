@@ -33,16 +33,15 @@ public class PurchaseOrderFlowGuidanceService {
         }
         List<String> missing = missingFinalFeeItems(info);
 
-        /*
-         * 贷款审批和费用采集在后台可以并行，但面向订单当前进度只能有一个主责任方。
-         * 放款会改变贷款本金和车主自付金额，因此在放款事实成立前，不能引导车主进入费用确认或付款。
-         */
         String repaymentStatus = info.getRepaymentStatus();
-        // 历史订单的还款状态可能尚未回填。空值不能传入 List.of 生成的不可变列表做 contains 判断，
-        // 否则会抛出空指针异常；同时按未放款处理，避免在贷款资金未明确到账时错误放行后续费用流程。
-        if (PaymentType.LOAN.equals(order.getPaymentType())
-            && (repaymentStatus == null || !List.of("funded", "repaying", "settled").contains(repaymentStatus))) {
-            return new Guidance(ACTION_FINANCE_PROCESSING, "等待金融部完成贷款审核及银行放款",
+        boolean loanOrder = PaymentType.LOAN.equals(order.getPaymentType());
+        boolean financeApproved = repaymentStatus != null
+            && List.of("approved", "funding_in_progress", "funded", "repaying", "settled")
+                .contains(repaymentStatus);
+        boolean financeFunded = repaymentStatus != null
+            && List.of("funded", "repaying", "settled").contains(repaymentStatus);
+        if (loanOrder && !financeApproved) {
+            return new Guidance(ACTION_FINANCE_PROCESSING, "等待金融部完成贷款审批",
                 "FINANCE", "DistFinanceCase", null, missing);
         }
         if (!missing.isEmpty()) {
@@ -78,6 +77,10 @@ public class PurchaseOrderFlowGuidanceService {
             return new Guidance(ACTION_OWNER_PAY_FINAL,
                 "最终费用已确认，等待车主支付尾款或首付差额",
                 "OWNER", null, null, List.of());
+        }
+        if (loanOrder && order.getFinalPaymentPaidTime() != null && !financeFunded) {
+            return new Guidance(ACTION_FINANCE_PROCESSING, "首付已到账，等待金融部完成银行放款",
+                "FINANCE", "DistFinanceCase", null, List.of());
         }
         return new Guidance(ACTION_DELIVERY_PREPARATION, "尾款已到账，等待交车前手续完成",
             "STORE", "CarOrderAdmin", "delivery", List.of());
