@@ -25,7 +25,7 @@ function pendingDeliveryGuidance(detail = {}) {
   }
   const status = detail.deliveryStatus
   if (status === 'PENDING_OWNER_CONFIRMATION') {
-    return { type: 'info', message: `第 ${detail.deliveryRevisionNo || 1} 轮交车资料已提交，等待车主确认提车。确认后将开放正式上牌受理登记。` }
+    return { type: 'info', message: `第 ${detail.deliveryRevisionNo || 1} 轮交车资料已提交，等待车主确认提车。确认后将提醒客户自行办理正式牌证并上传双证。` }
   }
   if (status === 'OWNER_REJECTED') {
     return { type: 'warning', message: `用户已退回第 ${detail.deliveryRevisionNo || 1} 轮交车资料，请门店整改后重新提交。`, targetRoute: 'order', actionText: '去整改交车资料' }
@@ -62,12 +62,12 @@ export function tempPlateGuidance(detail = {}) {
   }
   if (detail.tempPlateReviewStatus === 'APPROVED') {
     return detail.deliveredTime
-      ? { type: 'success', message: '临牌已审核放行，车辆已正式交付。', targetTab: 'progress', actionText: '去登记受理' }
+      ? { type: 'success', message: '临牌已审核放行，车辆已正式交付，等待客户上传行驶证和机动车登记证书。' }
       : pendingDeliveryGuidance(detail)
   }
   if (detail.forcedDeliveryReason) {
     return detail.deliveredTime
-      ? { type: 'warning', message: '该订单已记录临牌强制放行，车辆已正式交付。', targetTab: 'progress', actionText: '去登记受理' }
+      ? { type: 'warning', message: '该订单已记录临牌强制放行，车辆已正式交付，等待客户上传行驶证和机动车登记证书。' }
       : pendingDeliveryGuidance(detail)
   }
   if (detail.tempPlateReviewStatus === 'PENDING') {

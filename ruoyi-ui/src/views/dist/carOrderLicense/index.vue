@@ -22,13 +22,13 @@
     <el-table v-loading="loading" :data="rows" border>
       <el-table-column label="购车订单" prop="orderNo" min-width="160" /><el-table-column label="客户" min-width="145"><template slot-scope="scope"><div>{{ scope.row.customerName || '-' }}</div><small>{{ scope.row.customerPhone || '-' }}</small></template></el-table-column><el-table-column label="VIN" prop="vin" min-width="145" show-overflow-tooltip />
       <el-table-column label="上牌状态" width="135" align="center"><template slot-scope="scope"><el-tag size="small" :type="statusType(scope.row.licenseStatus)">{{ statusText(scope.row.licenseStatus) }}</el-tag></template></el-table-column><el-table-column label="资料状态" width="105"><template slot-scope="scope">{{ materialText(scope.row.materialStatus) }}</template></el-table-column><el-table-column label="临牌审核" width="110" align="center"><template slot-scope="scope"><el-tag v-if="scope.row.tempPlateReviewStatus" size="mini" :type="ownerSelectionTagType(scope.row.tempPlateReviewStatus)">{{ ownerSelectionReviewText(scope.row.tempPlateReviewStatus) }}</el-tag><span v-else>-</span></template></el-table-column><el-table-column label="临牌/正式牌" width="140"><template slot-scope="scope">{{ scope.row.tempPlateNo || scope.row.plateNo || '-' }}</template></el-table-column><el-table-column label="经办人" prop="handlerName" width="110" />
-      <el-table-column label="操作" width="135" fixed="right"><template slot-scope="scope"><el-button type="text" size="mini" @click="openDetail(scope.row)">办理</el-button><el-button v-if="(['ARCHIVED', 'FORMAL_DOC_COMPLETED'].includes(scope.row.licenseStatus) && scope.row.paymentType !== 'loan') || scope.row.licenseStatus === 'MORTGAGE_COMPLETED'" type="text" size="mini" @click="handleComplete(scope.row)">完成</el-button></template></el-table-column>
+      <el-table-column label="操作" width="135" fixed="right"><template slot-scope="scope"><el-button type="text" size="mini" @click="openDetail(scope.row)">办理</el-button><el-button v-if="((['ARCHIVED', 'FORMAL_DOC_COMPLETED'].includes(scope.row.licenseStatus) && scope.row.paymentType !== 'loan') || scope.row.licenseStatus === 'MORTGAGE_COMPLETED')" type="text" size="mini" @click="handleComplete(scope.row)">完成</el-button></template></el-table-column>
     </el-table>
     <pagination v-show="total > 0" :total="total" :page.sync="queryParams.pageNum" :limit.sync="queryParams.pageSize" @pagination="getList" />
     <el-drawer title="牌证办理详情" :visible.sync="detailOpen" size="760px" append-to-body @closed="stopDeliveryPolling"><div class="drawer-content">
       <el-descriptions :column="2" border size="small"><el-descriptions-item label="购车订单">{{ detail.orderNo || '-' }}</el-descriptions-item><el-descriptions-item label="客户">{{ contactText(detail.customerName, detail.customerPhone) }}</el-descriptions-item><el-descriptions-item label="VIN">{{ detail.vin || '-' }}</el-descriptions-item><el-descriptions-item label="当前状态">{{ statusText(detail.licenseStatus) }}</el-descriptions-item><el-descriptions-item label="客户选择临牌方式">{{ handlingModeText(detail.ownerHandlingMode) }}</el-descriptions-item><el-descriptions-item label="登记城市">{{ detail.registrationCity || '-' }}</el-descriptions-item><el-descriptions-item label="临牌号码">{{ detail.tempPlateNo || '-' }}</el-descriptions-item><el-descriptions-item label="正式车牌（选填）">{{ detail.plateNo || '-' }}</el-descriptions-item></el-descriptions>
       <el-tabs v-model="activeTab" class="mt16">
-        <el-tab-pane label="订单实额" name="fees">
+        <el-tab-pane v-if="!isFreeCarOrder(detail)" label="订单实额" name="fees">
           <el-alert title="这里登记的是当前订单最终实额，不会修改全局报价，也不会追溯其他订单。五项最终费用齐全并经后台复核、车主确认后，系统才允许支付尾款。" type="info" :closable="false" show-icon class="actual-fee-hint" />
           <el-descriptions :column="2" border size="small" class="actual-fee-snapshot">
             <el-descriptions-item label="购置税报价">{{ moneyYuan(detail.quotedPurchaseTaxCents) }}</el-descriptions-item>
@@ -58,7 +58,7 @@
             </div>
           </el-form>
         </el-tab-pane>
-        <el-tab-pane label="资料中心" name="materials">
+        <el-tab-pane v-if="!isFreeCarOrder(detail)" label="资料中心" name="materials">
           <section class="material-section">
             <h3>上牌资料审核</h3>
             <el-alert title="购车发票由金融部在“车辆档案”中按付款/放款流程上传；本页负责查看、审核及补充其他上牌资料。" type="info" :closable="false" class="material-upload-hint" />
@@ -82,7 +82,7 @@
             <el-empty v-else :image-size="72" description="暂无交车资料记录" />
           </section>
         </el-tab-pane>
-        <el-tab-pane label="临牌与交付" name="tempPlate">
+        <el-tab-pane v-if="!isFreeCarOrder(detail)" label="临牌与交付" name="tempPlate">
           <el-alert :type="tempPlateStep.type" :closable="false" show-icon class="workflow-guidance">
             <template slot="title">
               <span>{{ tempPlateStep.message }}</span>
@@ -154,7 +154,7 @@
           </el-form>
         </el-tab-pane>
         <el-tab-pane label="正式双证归档" name="archive">
-          <el-alert title="客户确认交车后自行办理正式牌证，并在 App 上传行驶证和机动车登记证书（绿本）；正式车牌号为可选资料。" type="info" :closable="false" show-icon class="selection-guidance" />
+          <el-alert :title="isFreeCarOrder(detail) ? '免费车已完成交付，车主上传行驶证和机动车登记证书（绿本）后，由牌证部审核归档。' : '客户确认交车后自行办理正式牌证，并在 App 上传行驶证和机动车登记证书（绿本）；正式车牌号为可选资料。'" type="info" :closable="false" show-icon class="selection-guidance" />
           <el-alert v-if="false && detail.ownerHandlingMode === 'SELF'" :type="ownerSelectionAlertType(detail.ownerSelectionReviewStatus)" :closable="false" class="owner-selection-alert"><template slot="title"><span>历史车主选号资料</span></template></el-alert>
           <el-alert v-if="false && selectionGuidance" :type="selectionGuidance.type" :closable="false" show-icon class="selection-guidance">
             <template slot="title">
@@ -309,11 +309,11 @@ import DeliveryRevisionSummary from './DeliveryRevisionSummary.vue'
   },
   mortgageGuidance() {
     const status = this.detail.licenseStatus
-    if (status === 'MORTGAGE_PENDING') return '选号和资料归档已完成，可以开始办理车辆抵押。'
+    if (status === 'MORTGAGE_PENDING') return '正式双证已归档，可以开始办理车辆抵押。'
     if (status === 'MORTGAGE_PROCESSING') return '请上传抵押凭证并确认绿本已提交银行，再确认抵押完成。'
     if (status === 'MORTGAGE_COMPLETED') return '抵押已完成，请核对凭证后完成牌证工单。'
     if (status === 'COMPLETED') return '牌证及抵押办理已完成，当前内容仅供查阅。'
-    return '完成选号、行驶证和备案资料归档后才能办理抵押。'
+    return '完成行驶证和机动车登记证书归档后才能办理抵押。'
   },
   mortgageGuidanceType() {
     if (['MORTGAGE_COMPLETED', 'COMPLETED'].includes(this.detail.licenseStatus)) return 'success'
@@ -339,10 +339,14 @@ import DeliveryRevisionSummary from './DeliveryRevisionSummary.vue'
     return { type: 'info', message: '当前状态不能登记最终车牌，请刷新详情后查看最新进度。' }
   }
 }, watch: {
+  detail(value) {
+    if (this.isFreeCarOrder(value)) this.activeTab = 'archive'
+  },
   $route() {
     this.syncOrderNoFromRoute()
   }
 }, created() { this.statusOptions = this.statusOptions.filter(item => !['PROCESSING', 'SELECTED', 'ARCHIVED'].includes(item.value)).concat([{ label: '待客户上传双证', value: 'FORMAL_DOC_PENDING' }, { label: '双证待审核', value: 'FORMAL_DOC_REVIEW' }, { label: '双证已驳回', value: 'FORMAL_DOC_REJECTED' }, { label: '双证已归档', value: 'FORMAL_DOC_COMPLETED' }]); this.getList(); this.getStatistics(); this.getLicenseFeeConfig() }, activated() { this.routeActionHandled = ''; this.syncOrderNoFromRoute() }, beforeDestroy() { this.stopDeliveryPolling() }, methods: {
+  isFreeCarOrder(order) { return Boolean(order && (order.paymentType === 'free_car' || order.paymentType === 'FREE_CAR')) },
   handlingModeText(mode) { return ({ SELF: '车主自行办理临牌', DEALER: '门店代办临牌' })[mode] || '待车主确认' },
   tempPlateModeText(mode) { return ({ SELF: '车主自办', DEALER: '门店协助' })[mode] || '待登记' },
   tempPlateReviewText(status) { return ({ PENDING: '待审核', APPROVED: '已放行', REJECTED: '已驳回' })[status] || '待提交' },

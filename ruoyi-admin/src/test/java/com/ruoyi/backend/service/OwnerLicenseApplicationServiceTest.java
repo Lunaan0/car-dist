@@ -49,24 +49,25 @@ class OwnerLicenseApplicationServiceTest {
         CarOrder order = new CarOrder();
         order.setId(100L);
         order.setCustomerUserId(7L);
+        order.setOrderType("new_car");
         when(orderMapper.selectById(100L)).thenReturn(order);
 
         license = new CarOrderLicense();
         license.setId(20L);
         license.setOrderId(100L);
-        license.setLicenseStatus("SELECTED");
+        license.setLicenseStatus("FORMAL_DOC_PENDING");
         when(licenseMapper.selectOne(any(Wrapper.class))).thenReturn(license);
     }
 
     @Test
-    void shouldOnlyAllowArchiveMaterialUploadAfterSelection() {
-        license.setLicenseStatus("PROCESSING");
+    void shouldOnlyAllowArchiveMaterialUploadAfterOwnerDeliveryConfirmation() {
+        license.setLicenseStatus("TEMP_PLATE_COMPLETED");
 
         ServiceException exception = assertThrows(ServiceException.class, () ->
             service.validateArchiveMaterialUpload(7L, 100L,
                 OwnerLicenseApplicationService.ARCHIVE_MATERIAL_REGISTRATION_ARCHIVE, null));
 
-        assertTrue(exception.getMessage().contains("完成选号后"));
+        assertTrue(exception.getMessage().contains("确认交车后"));
     }
 
     @Test
@@ -99,6 +100,20 @@ class OwnerLicenseApplicationServiceTest {
         assertEquals("DL-2026-001", result.getDrivingLicenseNo());
         assertEquals(Boolean.TRUE, result.getDrivingLicenseUploaded());
         assertEquals(Boolean.FALSE, result.getRegistrationArchiveUploaded());
-        assertEquals("SELECTED", result.getLicenseStatus());
+        assertEquals("FORMAL_DOC_PENDING", result.getLicenseStatus());
+    }
+
+    @Test
+    void shouldRejectLicenseAccessForNonNewCarOrder() {
+        CarOrder accessoryOrder = new CarOrder();
+        accessoryOrder.setId(101L);
+        accessoryOrder.setCustomerUserId(7L);
+        accessoryOrder.setOrderType("accessory");
+        when(orderMapper.selectById(101L)).thenReturn(accessoryOrder);
+
+        ServiceException exception = assertThrows(ServiceException.class,
+            () -> service.get(7L, 101L));
+
+        assertEquals("当前订单不是新车购车订单，不能办理牌证", exception.getMessage());
     }
 }

@@ -9,6 +9,7 @@ import java.time.LocalDateTime;
 public class OwnerLicenseApplicationVO {
     private Long licenseId;
     private Long orderId;
+    private String paymentType;
     private String licenseStatus;
     private String materialStatus;
     private String ownerHandlingMode;

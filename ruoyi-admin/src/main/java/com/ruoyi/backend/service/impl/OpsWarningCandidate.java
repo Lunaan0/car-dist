@@ -2,6 +2,7 @@ package com.ruoyi.backend.service.impl;
 
 import com.ruoyi.backend.entity.domain.DistStore;
 import com.ruoyi.backend.entity.domain.DistUser;
+import com.ruoyi.backend.utils.DistUserDisplayUtils;
 import com.ruoyi.common.utils.StringUtils;
 import lombok.Setter;
 import lombok.experimental.Accessors;
@@ -44,24 +45,12 @@ final class OpsWarningCandidate {
     OpsWarningCandidate applySubjectStoreContext(Long subjectUserId, DistUser user,
                                                  Long storeId, DistStore store) {
         return setSubjectUserId(subjectUserId)
-            .setSubjectName(resolveDisplayName(user))
+            .setSubjectName(DistUserDisplayUtils.displayNameOrDefault(
+                user, user == null ? "-" : "ID:" + user.getId()))
             .setSubjectPhone(user == null ? null : user.getPhone())
             .setStoreId(storeId)
             .setStoreName(store == null ? "-" : safeValue(store.getStoreName()))
             .setRegionText(buildRegionText(user));
-    }
-
-    private String resolveDisplayName(DistUser user) {
-        if (user == null) {
-            return "-";
-        }
-        if (StringUtils.isNotEmpty(user.getRealName())) {
-            return user.getRealName().trim();
-        }
-        if (StringUtils.isNotEmpty(user.getUsername())) {
-            return user.getUsername().trim();
-        }
-        return "ID:" + user.getId();
     }
 
     private String buildRegionText(DistUser user) {

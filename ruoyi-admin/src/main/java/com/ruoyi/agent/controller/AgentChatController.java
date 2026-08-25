@@ -234,6 +234,17 @@ public class AgentChatController {
         return Result.success(conversationService.getTodayConversation(getRequiredDistUserId()));
     }
 
+    @Operation(summary = "按会话 ID 查询 AI 历史", description = "校验会话归属后返回该车主会话中的已完成 AI 消息，支持跨天恢复")
+    @GetMapping("/conversations/{conversationId}")
+    public Result<AgentTodayConversationVo> conversation(@org.springframework.web.bind.annotation.PathVariable String conversationId) {
+        try {
+            UUID.fromString(conversationId);
+        } catch (IllegalArgumentException exception) {
+            throw new com.ruoyi.common.exception.ServiceException("会话标识格式不正确");
+        }
+        return Result.success(conversationService.getConversation(getRequiredDistUserId(), conversationId));
+    }
+
     /**
      * 仅将模型调用链路的可恢复传输错误降级到人工客服，不能把参数校验、数据库等本地业务错误误判为模型故障。
      */

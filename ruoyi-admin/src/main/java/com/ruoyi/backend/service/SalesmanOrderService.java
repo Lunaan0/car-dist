@@ -291,7 +291,8 @@ public class SalesmanOrderService {
                         wrapper.or().in(CarOrder::getId, matchedVinOrderIds);
                     }
                 })
-                .orderByDesc(CarOrder::getCreateTime));
+                .orderByDesc(CarOrder::getCreateTime)
+                .orderByDesc(CarOrder::getId));
         Map<Long, CarOrderInfo> infoMap = listOrderInfos(page.getRecords());
         Map<Long, CarVariant> variantMap = listVariants(infoMap.values());
         Map<Long, DistUser> customerMap = listCustomers(page.getRecords());
@@ -343,7 +344,8 @@ public class SalesmanOrderService {
                     .like(DistAccessoryOrder::getOrderNo, queryDTO.getKeyword().trim())
                     .or().like(DistAccessoryOrder::getReceiverName, queryDTO.getKeyword().trim())
                     .or().like(DistAccessoryOrder::getReceiverPhone, queryDTO.getKeyword().trim()))
-                .orderByDesc(DistAccessoryOrder::getCreateTime));
+                .orderByDesc(DistAccessoryOrder::getCreateTime)
+                .orderByDesc(DistAccessoryOrder::getId));
         Map<Long, List<DistAccessoryOrderItem>> items = listAccessoryItems(page.getRecords());
         return copyPage(page, order -> toAccessoryOrderVO(order, items.get(order.getId()),
             null, null, null, null));

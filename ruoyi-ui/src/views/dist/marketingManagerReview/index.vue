@@ -150,7 +150,7 @@ export default {
     statusLabel(status) { return ({ pending_store_review: '待审核', pending_contract: '待签合同', approved_pending_contract: '待签合同', rejected: '已驳回', effective: '已生效', not_qualified: '资格失效' })[status] || '未知状态' },
     statusType(status) { return ({ effective: 'success', rejected: 'danger', not_qualified: 'info', pending_contract: 'primary', approved_pending_contract: 'primary' })[status] || 'warning' },
     contractLabel(status) { return ({ pending_sign: '待签署', signed: '已签署', cancelled: '已取消', processing: '处理中', failed: '签署失败' })[status] || (status ? '未知状态' : '-') },
-    paymentLabel(type) { return ({ full_payment: '全款', loan: '贷款', finance: '贷款', installment: '分期', deposit: '定金' })[type] || (type ? '未知方式' : '-') },
+    paymentLabel(type) { return ({ full_payment: '全款', full: '全款', loan: '贷款', finance: '贷款', installment: '分期', deposit: '定金', free_car: '免费车', FREE_CAR: '免费车' })[type] || (type ? '未知方式' : '-') },
     orderStatusLabel(status) { return ({ pending: '待处理', created: '已创建', deposit_pending: '待付定金', deposit_paid: '定金已付', paid: '已支付', processing: '处理中', completed: '已完成', delivered: '已交付', cancelled: '已取消', closed: '已关闭', refunded: '已退款' })[status] || (status ? '未知状态' : '-') },
     sourceLabel(type) { return type === 'legacy_initialization' ? '历史状态初始化' : '正常申请' },
     eventLabel(type) { return ({ submitted: '提交申请', approved: '审核通过', rejected: '审核驳回', contract_created: '创建合同', contract_signed: '合同签署并生效', qualification_lost: '资格失效', contract_cancelled: '合同已取消', legacy_initialized: '历史状态初始化' })[type] || '状态更新' },

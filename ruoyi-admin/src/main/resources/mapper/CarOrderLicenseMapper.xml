@@ -24,24 +24,33 @@
         license.create_time
     </sql>
 
+    <!-- 付款方式迁移前的历史赠车订单可能仍为 full，需用排佣标记或免费车阶段补足识别。 -->
+    <sql id="freeCarOrderCondition">
+        orders.payment_type = 'free_car'
+        OR orders.commission_exclusion_reason = 'FREE_CAR_REDEMPTION'
+        OR orders.purchase_stage LIKE 'free_car_%'
+    </sql>
+
     <sql id="departmentScopeFilter">
         <choose>
             <when test="departmentScope != null and departmentScope.type.name() == 'NONE'">AND 1 = 0</when>
             <when test="departmentScope != null and departmentScope.type.name() == 'SELF'">
-                AND (license.handler_sys_user_id = #{departmentScope.userId}
-                    <if test="departmentScope.includeUnassigned">OR license.handler_sys_user_id IS NULL</if>)
+                AND (<include refid="freeCarOrderCondition"/>
+                    OR (license.handler_sys_user_id = #{departmentScope.userId}
+                        <if test="departmentScope.includeUnassigned">OR license.handler_sys_user_id IS NULL</if>))
             </when>
             <when test="departmentScope != null and departmentScope.type.name() == 'DEPARTMENT'">
-                <choose>
-                    <when test="departmentScope.includeDescendants">
-                        AND orders.handler_dept_id IN (
-                            SELECT dept_id FROM sys_dept
-                            WHERE dept_id = #{departmentScope.deptId}
-                               OR FIND_IN_SET(#{departmentScope.deptId}, ancestors)
-                        )
-                    </when>
-                    <otherwise>AND orders.handler_dept_id = #{departmentScope.deptId}</otherwise>
-                </choose>
+                AND (<include refid="freeCarOrderCondition"/> OR
+                    <choose>
+                        <when test="departmentScope.includeDescendants">
+                            orders.handler_dept_id IN (
+                                SELECT dept_id FROM sys_dept
+                                WHERE dept_id = #{departmentScope.deptId}
+                                   OR FIND_IN_SET(#{departmentScope.deptId}, ancestors)
+                            )
+                        </when>
+                        <otherwise>orders.handler_dept_id = #{departmentScope.deptId}</otherwise>
+                    </choose>)
             </when>
         </choose>
     </sql>

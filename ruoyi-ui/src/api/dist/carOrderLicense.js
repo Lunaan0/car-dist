@@ -28,6 +28,10 @@ export function createCarOrderLicense(orderId) {
   return request({ url: '/car-order-license/order/' + orderId, method: 'post' })
 }
 
+export function ensureFreeCarOrderLicense(orderId) {
+  return request({ url: '/car-order-license/free-car/' + orderId, method: 'post' })
+}
+
 export function addCarOrderLicenseMaterial(licenseId, data) {
   return request({ url: '/car-order-license/' + licenseId + '/materials', method: 'post', data })
 }

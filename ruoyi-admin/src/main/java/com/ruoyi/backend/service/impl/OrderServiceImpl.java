@@ -11,9 +11,11 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.ruoyi.backend.entity.domain.CarInsuranceProduct;
 import com.ruoyi.backend.entity.domain.CarOrder;
 import com.ruoyi.backend.entity.domain.CarOrderInfo;
+import com.ruoyi.backend.entity.domain.CarOrderLicense;
 import com.ruoyi.backend.entity.domain.CarVehicle;
 import com.ruoyi.backend.entity.domain.CarVariant;
 import com.ruoyi.backend.entity.domain.CarSalePackage;
+import com.ruoyi.backend.entity.domain.DistFreeCarRedemption;
 import com.ruoyi.backend.entity.domain.DistUser;
 import com.ruoyi.backend.entity.domain.DistReferralRecord;
 import com.ruoyi.backend.entity.domain.DistStore;
@@ -44,6 +46,7 @@ import com.ruoyi.backend.mapper.CarInsuranceProductMapper;
 import com.ruoyi.backend.mapper.CarVehicleMapper;
 import com.ruoyi.backend.mapper.CarVariantMapper;
 import com.ruoyi.backend.mapper.DistOrderMapper;
+import com.ruoyi.backend.mapper.DistFreeCarRedemptionMapper;
 import com.ruoyi.backend.mapper.OrderDepartmentTaskMapper;
 import com.ruoyi.system.mapper.SysDeptMapper;
 import com.ruoyi.common.core.domain.entity.SysDept;
@@ -105,6 +108,7 @@ public class OrderServiceImpl implements IOrderService
     private final SysDeptMapper sysDeptMapper;
     private final CarOrderInfoMapper carOrderInfoMapper;
     private final CarOrderLicenseMapper carOrderLicenseMapper;
+    private final DistFreeCarRedemptionMapper freeCarRedemptionMapper;
     private final CarOrderGiftMapper carOrderGiftMapper;
     private final CarVehicleMapper carVehicleMapper;
     private final CarVariantMapper carVariantMapper;
@@ -816,6 +820,7 @@ public class OrderServiceImpl implements IOrderService
             throw new ServiceException("订单不存在");
         }
         assertOrderAccessible(order);
+        assertNotFreeCarOrder(order, "免费车订单无需确认最终费用");
         purchaseFeeFinalizationService.saveFinalFees(id, dto, SecurityUtils.getUserId(), false);
         return buildOrderDetailVo(distOrderMapper.selectById(id));
     }
@@ -828,6 +833,7 @@ public class OrderServiceImpl implements IOrderService
             throw new ServiceException("订单不存在");
         }
         assertOrderAccessible(order);
+        assertNotFreeCarOrder(order, "免费车订单无需确认最终费用");
         purchaseFeeFinalizationService.saveFinalFees(id, dto, SecurityUtils.getUserId(), true);
         return buildOrderDetailVo(distOrderMapper.selectById(id));
     }
@@ -848,6 +854,7 @@ public class OrderServiceImpl implements IOrderService
             throw new ServiceException("订单不存在");
         }
         assertOrderAccessible(order);
+        assertNotFreeCarOrder(order, "免费车订单没有定金支付流程");
         if (!"new_car".equals(order.getOrderType())) {
             throw new ServiceException("仅新车订单支持确认定金");
         }
@@ -914,6 +921,7 @@ public class OrderServiceImpl implements IOrderService
         }
         assertOrderAccessible(order);
         assertCurrentHandler(order);
+        assertNotFreeCarOrder(order, "免费车订单无需确认收款");
         if (isStagedPurchaseOrder(order)) {
             throw new ServiceException("购车订单必须通过定金、综合合同和尾款/首付差额支付流水推进，后台不能直接确认整单收款");
         }
@@ -953,6 +961,9 @@ public class OrderServiceImpl implements IOrderService
         }
         if (paidTime == null || paidTime.isAfter(LocalDateTime.now())) {
             throw new ServiceException("支付成功时间不合法");
+        }
+        if (PaymentType.FREE_CAR.equals(order.getPaymentType())) {
+            throw new ServiceException("免费车订单无需确认渠道收款");
         }
         if (isStagedPurchaseOrder(order)) {
             throw new ServiceException("购车订单必须由 CAR_DEPOSIT 和 CAR_FINAL_PAYMENT 支付流水推进，不能使用历史整单渠道回执");
@@ -1483,9 +1494,10 @@ public class OrderServiceImpl implements IOrderService
         // CarOrder 的订单状态是枚举，App VO 按接口约定返回 pending/processing/completed 等业务码。
         // BeanUtils 不会把枚举自动转换为 String；不显式映射时状态字段为空，App 会按默认值显示为待处理/处理中。
         vo.setOrderStatus(order.getOrderStatus() == null ? null : order.getOrderStatus().getCode());
-        // CarOrder 使用 PaymentType 枚举，而 App 订单详情 VO 按接口约定返回 full/loan 原始字符串。
+        // CarOrder 使用 PaymentType 枚举，而 App 订单详情 VO 按接口约定返回付款方式原始字符串（包括 free_car）。
         // BeanUtils 不会跨枚举和字符串类型复制该字段，必须显式转换，否则前端会把空值误判为全款订单。
         vo.setPaymentType(order.getPaymentType() == null ? null : order.getPaymentType().getValue());
+        fillFreeCarProgress(vo, order);
         if (info != null) {
             PurchaseOrderFlowGuidanceService.Guidance guidance = purchaseOrderFlowGuidanceService.resolve(order, info);
             vo.setFlowNextAction(guidance.nextAction());
@@ -1497,6 +1509,67 @@ public class OrderServiceImpl implements IOrderService
         }
         fillCustomerInfo(vo, order);
         return vo;
+    }
+
+    /**
+     * 免费车的兑换与双证工单分别属于推广、牌证两个业务域。车主订单页只需要当前阶段与已发生的
+     * 核验/交付时间，因此这里按订单汇总成只读摘要，避免 App 为展示进度读取 VIN 或交付凭证。
+     */
+    private void fillFreeCarProgress(OrderDetailVo vo, CarOrder order) {
+        if (!PaymentType.FREE_CAR.equals(order.getPaymentType())) {
+            return;
+        }
+
+        DistFreeCarRedemption redemption = freeCarRedemptionMapper.selectOne(
+            new LambdaQueryWrapper<DistFreeCarRedemption>()
+                .eq(DistFreeCarRedemption::getGiftOrderId, order.getId())
+                .last("LIMIT 1"));
+        if (redemption != null) {
+            String redemptionStatus = redemption.getRedemptionStatus();
+            vo.setFreeCarRedemptionStatus(redemptionStatus);
+            vo.setFreeCarRedemptionStatusText(freeCarRedemptionStatusText(redemptionStatus));
+            vo.setFreeCarVerifiedTime(redemption.getVerifiedTime());
+            vo.setFreeCarDeliveredTime(redemption.getDeliveredTime());
+        }
+
+        CarOrderLicense license = carOrderLicenseMapper.selectOne(
+            new LambdaQueryWrapper<CarOrderLicense>()
+                .eq(CarOrderLicense::getOrderId, order.getId())
+                .last("LIMIT 1"));
+        if (license != null) {
+            String licenseStatus = license.getLicenseStatus();
+            vo.setFreeCarLicenseStatus(licenseStatus);
+            vo.setFreeCarLicenseStatusText(freeCarLicenseStatusText(licenseStatus));
+        }
+    }
+
+    private String freeCarRedemptionStatusText(String status) {
+        if (status == null) {
+            return "免费车兑换处理中";
+        }
+        return switch (status) {
+            case "pending_review" -> "兑换申请审核中";
+            case "approved", "code_issued" -> "待到店核销";
+            case "verified" -> "门店已核验，待交付";
+            case "delivered" -> "已完成门店交付";
+            case "license_completed" -> "牌证已完成";
+            case "rejected" -> "兑换申请已退回";
+            default -> "免费车兑换处理中";
+        };
+    }
+
+    private String freeCarLicenseStatusText(String status) {
+        if (status == null) {
+            return null;
+        }
+        return switch (status) {
+            case "FORMAL_DOC_PENDING" -> "待上传行驶证和登记证书";
+            case "FORMAL_DOC_REVIEW" -> "牌证资料审核中";
+            case "FORMAL_DOC_REJECTED" -> "牌证资料已退回补充";
+            case "FORMAL_DOC_COMPLETED" -> "双证已归档";
+            case "COMPLETED" -> "牌证已完成";
+            default -> "牌证办理中";
+        };
     }
 
     /**
@@ -1568,6 +1641,13 @@ public class OrderServiceImpl implements IOrderService
         return order != null
             && "new_car".equals(order.getOrderType())
             && (order.getDepositAmountCents() != null || StringUtils.hasText(order.getPurchaseStage()));
+    }
+
+    /** 免费车是零金额赠车交付事实，不能被后台普通购车收款接口重新解释为全款订单。 */
+    private void assertNotFreeCarOrder(CarOrder order, String message) {
+        if (order != null && PaymentType.FREE_CAR.equals(order.getPaymentType())) {
+            throw new ServiceException(message);
+        }
     }
 
     /**

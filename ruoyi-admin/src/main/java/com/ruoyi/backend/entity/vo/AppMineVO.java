@@ -91,7 +91,7 @@ public class AppMineVO {
     public static class AlertsVO {
         @Schema(description = "提醒数据对应的最后一笔已完成汽车订单 ID；为空表示当前没有已完成车辆")
         private Long vehicleOrderId;
-        @Schema(description = "最后一笔汽车订单付款方式：full 全款，loan 贷款")
+        @Schema(description = "最后一笔汽车订单付款方式：full 全款，loan 贷款，free_car 免费车（仅赠车订单）")
         private String paymentType;
         @Schema(description = "下次还款日期")
         private LocalDate nextPaymentDate;

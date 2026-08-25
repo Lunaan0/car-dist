@@ -422,7 +422,7 @@ export default {
       return row.vehicleModelName || row.vehicleName || row.seriesName || row.productName || '车辆信息待完善'
     },
     paymentTypeText(value) {
-      return { FULL: '全款', full: '全款', LOAN: '贷款', loan: '贷款' }[value] || value || '-'
+      return { FULL: '全款', full: '全款', LOAN: '贷款', loan: '贷款', FREE_CAR: '免费车', free_car: '免费车' }[value] || value || '-'
     },
     reviewStatusText(value) {
       return { APPROVED: '已通过', PENDING: '待审核', REJECTED: '已驳回', READY: '已归档', AVAILABLE: '已归档' }[value] || (value ? value : '已归档')

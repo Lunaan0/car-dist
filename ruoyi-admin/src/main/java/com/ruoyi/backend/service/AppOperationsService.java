@@ -36,6 +36,8 @@ import org.springframework.web.multipart.MultipartFile;
 
 import java.security.MessageDigest;
 import java.time.LocalDateTime;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.Collections;
 import java.util.List;
 import java.util.Set;
@@ -98,6 +100,10 @@ public class AppOperationsService {
         if (version == null) return AppVersionCheckVO.builder().updateAvailable(false).platform(normalizedPlatform).build();
         String downloadUrl = "android".equals(normalizedPlatform)
             ? resolvePublicUrl(version.getPackageObjectKey()) : version.getStoreUrl();
+        // 原生端会直接下载并安装该地址；即使对象桶被误配为 HTTP，也不能把不安全地址下发到客户端。
+        if (StringUtils.isEmpty(downloadUrl) || !downloadUrl.startsWith("https://")) {
+            throw new ServiceException("已发布版本未配置 HTTPS 下载地址");
+        }
         return AppVersionCheckVO.builder().updateAvailable(true).platform(normalizedPlatform)
             .versionName(version.getVersionName()).versionCode(version.getVersionCode())
             .releaseNotes(version.getReleaseNotes()).downloadUrl(downloadUrl)
@@ -125,11 +131,16 @@ public class AppOperationsService {
             throw new ServiceException("Android 版本必须上传本模块 APK 安装包");
         }
         if ("ios".equals(platform) && StringUtils.isEmpty(storeUrl)) throw new ServiceException("iOS 版本必须配置 App Store 地址");
+        PackageFingerprint packageFingerprint = "android".equals(platform) ? readAndroidPackageFingerprint(packageKey) : null;
         DistAppVersion entity = dto.getId() == null ? new DistAppVersion() : requireVersion(dto.getId());
         BeanUtils.copyProperties(dto, entity);
         entity.setPlatform(platform); entity.setStatus(status); entity.setVersionName(dto.getVersionName().trim());
         entity.setReleaseNotes(trim(dto.getReleaseNotes())); entity.setPackageObjectKey("android".equals(platform) ? packageKey : null);
         entity.setStoreUrl("ios".equals(platform) ? storeUrl : null); entity.setForceUpdate(Boolean.TRUE.equals(dto.getForceUpdate()));
+        // 不信任管理端提交的包大小和摘要。发布时重新从对象存储读取 APK，确保下发给客户端的
+        // SHA-256 始终对应实际安装包，便于审计并阻止伪造元数据掩盖错误包。
+        entity.setPackageSize(packageFingerprint == null ? null : packageFingerprint.size());
+        entity.setSha256(packageFingerprint == null ? null : packageFingerprint.sha256());
         try {
             if (entity.getId() == null) versionMapper.insert(entity); else versionMapper.updateById(entity);
         } catch (DuplicateKeyException e) { throw new ServiceException("同一平台的版本号不能重复"); }
@@ -215,6 +226,20 @@ public class AppOperationsService {
             return java.util.HexFormat.of().formatHex(digest.digest());
         } catch (Exception e) { throw new ServiceException("安装包校验值计算失败"); }
     }
+    private PackageFingerprint readAndroidPackageFingerprint(String packageKey) {
+        Path temporaryFile = objectStorageService.downloadPublicObjectToTemporaryFileByKey(packageKey);
+        try (java.io.InputStream input = Files.newInputStream(temporaryFile)) {
+            MessageDigest digest = MessageDigest.getInstance("SHA-256");
+            byte[] buffer = new byte[8192]; int length;
+            while ((length = input.read(buffer)) >= 0) digest.update(buffer, 0, length);
+            return new PackageFingerprint(Files.size(temporaryFile), java.util.HexFormat.of().formatHex(digest.digest()));
+        } catch (Exception e) {
+            throw new ServiceException("安装包完整性校验失败");
+        } finally {
+            try { Files.deleteIfExists(temporaryFile); } catch (Exception ignored) { }
+        }
+    }
+    private record PackageFingerprint(long size, String sha256) { }
     private int safePage(Integer v) { return Math.max(v == null ? 1 : v, 1); }
     private int safeSize(Integer v) { return Math.min(Math.max(v == null ? 20 : v, 1), 100); }
     private String trim(String value) { return value == null ? null : value.trim(); }

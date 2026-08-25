@@ -11,6 +11,7 @@ import com.ruoyi.backend.entity.domain.CarOrderInfo;
 import com.ruoyi.backend.entity.domain.CarOrderLicense;
 import com.ruoyi.backend.entity.domain.CarOrderLicenseEvent;
 import com.ruoyi.backend.entity.domain.CarOrderLicenseMaterial;
+import com.ruoyi.backend.entity.domain.DistFreeCarRedemption;
 import com.ruoyi.backend.entity.domain.CarVehicle;
 import com.ruoyi.backend.entity.dto.CarOrderLicenseArchiveDTO;
 import com.ruoyi.backend.entity.dto.CarOrderLicenseActualFeeDTO;
@@ -18,7 +19,6 @@ import com.ruoyi.backend.entity.dto.CarOrderLicenseMaterialReviewDTO;
 import com.ruoyi.backend.entity.dto.CarOrderLicenseTempPlateReviewDTO;
 import com.ruoyi.backend.entity.dto.CarOrderLicenseMortgageDTO;
 import com.ruoyi.backend.entity.dto.CarOrderLicenseTempPlateSaveDTO;
-import com.ruoyi.backend.entity.dto.CarOrderLicenseForceDeliveryDTO;
 import com.ruoyi.backend.entity.dto.CarOrderLicenseFormalDocRejectDTO;
 import com.ruoyi.backend.entity.dto.CarOrderLicenseMaterialSaveDTO;
 import com.ruoyi.backend.entity.dto.CarOrderLicensePageDTO;
@@ -31,11 +31,13 @@ import com.ruoyi.backend.entity.vo.CarOrderLicenseEventVO;
 import com.ruoyi.backend.entity.vo.CarOrderLicenseMaterialVO;
 import com.ruoyi.backend.entity.vo.CarOrderLicensePageVO;
 import com.ruoyi.backend.entity.vo.CarOrderLicenseStatisticsVO;
+import com.ruoyi.backend.enums.CarOrderStatus;
 import com.ruoyi.backend.enums.PaymentType;
 import com.ruoyi.backend.mapper.CarOrderInfoMapper;
 import com.ruoyi.backend.mapper.CarOrderLicenseEventMapper;
 import com.ruoyi.backend.mapper.CarOrderLicenseMapper;
 import com.ruoyi.backend.mapper.CarOrderLicenseMaterialMapper;
+import com.ruoyi.backend.mapper.DistFreeCarRedemptionMapper;
 import com.ruoyi.backend.mapper.CarVehicleMapper;
 import com.ruoyi.backend.mapper.DistOrderMapper;
 import com.ruoyi.backend.service.ICarOrderLicenseService;
@@ -77,6 +79,7 @@ import java.util.stream.Collectors;
 @RequiredArgsConstructor
 public class CarOrderLicenseServiceImpl implements ICarOrderLicenseService {
     public static final String PURCHASE_INVOICE_UPLOAD_PERMISSION = "dist:vehicle-archive:invoice-upload";
+    private static final String FREE_CAR_EXCLUSION_REASON = "FREE_CAR_REDEMPTION";
     private static final String PENDING_MATERIAL = "PENDING_MATERIAL";
     private static final String MATERIAL_REVIEW = "MATERIAL_REVIEW";
     private static final String MATERIAL_REJECTED = "MATERIAL_REJECTED";
@@ -115,6 +118,7 @@ public class CarOrderLicenseServiceImpl implements ICarOrderLicenseService {
     private final OrderDeliveryService orderDeliveryService;
     private final IOrderService orderService;
     private final PurchaseInvoiceEligibilityService purchaseInvoiceEligibilityService;
+    private final DistFreeCarRedemptionMapper freeCarRedemptionMapper;
 
     @Override
     public IPage<CarOrderLicensePageVO> listPage(CarOrderLicensePageDTO query) {
@@ -157,12 +161,15 @@ public class CarOrderLicenseServiceImpl implements ICarOrderLicenseService {
     @Transactional(rollbackFor = Exception.class)
     public Long createForOrder(Long orderId) {
         if (orderId == null) throw new ServiceException("购车订单ID不能为空");
-        CarOrderLicense existing = licenseMapper.selectOne(new LambdaQueryWrapper<CarOrderLicense>()
-            .eq(CarOrderLicense::getOrderId, orderId));
-        if (existing != null) return existing.getId();
         CarOrder order = orderMapper.selectById(orderId);
         if (order == null) throw new ServiceException("购车订单不存在");
         assertOrderAccessible(order);
+        if (isFreeCarOrder(order)) {
+            throw new ServiceException("免费车订单无需办理普通牌证工单");
+        }
+        CarOrderLicense existing = licenseMapper.selectOne(new LambdaQueryWrapper<CarOrderLicense>()
+            .eq(CarOrderLicense::getOrderId, orderId));
+        if (existing != null) return existing.getId();
         CarOrderInfo info = orderInfoMapper.selectById(orderId);
         if (order.getDepositPaidTime() == null || order.getContractSignedTime() == null) {
             throw new ServiceException("定金支付且综合购车合同生效后才能创建牌证工单");
@@ -198,6 +205,90 @@ public class CarOrderLicenseServiceImpl implements ICarOrderLicenseService {
             java.util.Map.of("orderId", orderId, "licenseId", license.getId())
         );
         return license.getId();
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public Long createFreeCarForOrder(Long orderId, String vin) {
+        if (orderId == null) throw new ServiceException("赠车订单ID不能为空");
+        CarOrder order = orderMapper.selectById(orderId);
+        if (order == null) throw new ServiceException("赠车订单不存在");
+        // 兼容付款方式/阶段尚未迁移的历史赠车订单；兑换记录与赠车订单的唯一关联是最终业务依据。
+        DistFreeCarRedemption redemption = findFreeCarRedemption(orderId);
+        if (!"new_car".equals(order.getOrderType()) || (!isFreeCarOrder(order) && redemption == null)) {
+            throw new ServiceException("当前订单不是免费车赠车订单");
+        }
+        String normalizedVin = trimToNull(vin);
+        if (normalizedVin == null || !normalizedVin.matches("[A-HJ-NPR-Z0-9]{17}")) {
+            throw new ServiceException("免费车交付必须提供有效VIN");
+        }
+        CarOrderLicense existing = licenseMapper.selectOne(new LambdaQueryWrapper<CarOrderLicense>()
+            .eq(CarOrderLicense::getOrderId, orderId).last("limit 1"));
+        if (existing != null) return existing.getId();
+        CarOrderLicense license = new CarOrderLicense();
+        license.setOrderId(orderId);
+        license.setVin(normalizedVin);
+        // 免费车已经完成交车，不需要临牌、定金、合同和费用确认，直接进入车主上传正式双证节点。
+        license.setLicenseStatus("FORMAL_DOC_PENDING");
+        license.setMaterialStatus(REVIEW_APPROVED);
+        license.setCreateBy("free-car-delivery");
+        try {
+            if (licenseMapper.insert(license) != 1) throw new ServiceException("创建免费车上牌工单失败");
+        } catch (DuplicateKeyException exception) {
+            CarOrderLicense concurrentLicense = licenseMapper.selectOne(new LambdaQueryWrapper<CarOrderLicense>()
+                .eq(CarOrderLicense::getOrderId, orderId).last("limit 1"));
+            if (concurrentLicense == null) throw exception;
+            return concurrentLicense.getId();
+        }
+        CarOrderLicenseEvent event = new CarOrderLicenseEvent();
+        event.setLicenseId(license.getId());
+        event.setEventType("CREATE");
+        event.setFromStatus(null);
+        event.setToStatus("FORMAL_DOC_PENDING");
+        event.setEventContent("免费车已交付，等待车主上传行驶证和机动车登记证书");
+        event.setOperatorName("免费车交付");
+        event.setCreateBy("free-car-delivery");
+        eventMapper.insert(event);
+        return license.getId();
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public Long ensureFreeCarForOrder(Long orderId) {
+        if (orderId == null) throw new ServiceException("赠车订单ID不能为空");
+        CarOrder order = orderMapper.selectById(orderId);
+        if (order == null) throw new ServiceException("赠车订单不存在");
+        // 免费车订单不走普通“领取”动作，使用牌证新增权限对应的数据范围校验，允许牌证部门处理未分派的交付订单。
+        orderService.assertAdminOrderAccessible(orderId, "dist:car-order-license:add");
+        DistFreeCarRedemption redemption = findFreeCarRedemption(orderId);
+        if (!"new_car".equals(order.getOrderType()) || (!isFreeCarOrder(order) && redemption == null)) {
+            throw new ServiceException("当前订单不是免费车赠车订单");
+        }
+
+        // 先查工单再查兑换记录，兼容已迁移的历史工单，也保证重复点击不会要求重新提供 VIN。
+        CarOrderLicense existing = licenseMapper.selectOne(new LambdaQueryWrapper<CarOrderLicense>()
+            .eq(CarOrderLicense::getOrderId, orderId).last("limit 1"));
+        if (existing != null) return existing.getId();
+
+        if (redemption == null) {
+            throw new ServiceException("免费车兑换记录不存在，不能办理牌证");
+        }
+        if (!"delivered".equals(redemption.getRedemptionStatus()) || redemption.getDeliveredTime() == null) {
+            throw new ServiceException("免费车完成交付后才能办理牌证");
+        }
+        String vin = trimToNull(redemption.getVin());
+        if (vin == null || !vin.matches("[A-HJ-NPR-Z0-9]{17}")) {
+            throw new ServiceException("免费车兑换记录缺少有效VIN，不能办理牌证");
+        }
+        // 兼容历史订单只保留兑换关联、未迁移付款方式或阶段的情况，补建工单时同步修正后续流程依据。
+        if (!isFreeCarOrder(order)) {
+            order.setPaymentType(PaymentType.FREE_CAR);
+            order.setPurchaseStage("free_car_license_pending");
+            order.setUpdateBy("free-car-license");
+            orderMapper.updateById(order);
+        }
+        // 具体建单仍复用交车时使用的免费车工单逻辑，保留状态初始化、审计事件和唯一约束兜底。
+        return createFreeCarForOrder(orderId, vin);
     }
 
     @Override
@@ -365,23 +456,6 @@ public class CarOrderLicenseServiceImpl implements ICarOrderLicenseService {
         updateLicense(license, previous);
         appendEvent(license.getId(), "TEMP_PLATE_UPLOAD", previous, "TEMP_PLATE_REVIEW",
             "登记临牌凭证：" + dto.getFileName().trim());
-    }
-
-    @Override
-    @Transactional(rollbackFor = Exception.class)
-    public void forceDelivery(CarOrderLicenseForceDeliveryDTO dto) {
-        CarOrderLicense license = requireLicense(dto.getLicenseId());
-        String previousStatus = license.getLicenseStatus();
-        if (!Set.of("TEMP_PLATE_PENDING", "TEMP_PLATE_REVIEW").contains(previousStatus)) {
-            throw new ServiceException("仅临牌待办理或待审核状态允许强制交车放行");
-        }
-        String reason = trimToNull(dto.getReason());
-        if (reason == null || reason.length() > 500) throw new ServiceException("强制放行原因不能为空且不能超过500字");
-        license.setForcedDeliveryReason(reason);
-        license.setLicenseStatus("READY_FOR_DELIVERY");
-        updateLicense(license, previousStatus);
-        appendEvent(license.getId(), "FORCE_DELIVERY", previousStatus, "READY_FOR_DELIVERY", "临牌未完成，强制放行：" + reason);
-        appendTempPlateReleasedEvent(license, "FORCED");
     }
 
     @Override
@@ -629,27 +703,22 @@ public class CarOrderLicenseServiceImpl implements ICarOrderLicenseService {
     public void archive(CarOrderLicenseArchiveDTO dto) {
         CarOrderLicense license = requireLicense(dto.getLicenseId());
         String previousStatus = license.getLicenseStatus();
-        if (!Set.of("FORMAL_DOC_REVIEW", SELECTED).contains(previousStatus)) {
+        if (!"FORMAL_DOC_REVIEW".equals(previousStatus)) {
             throw new ServiceException("客户上传行驶证和机动车登记证书后才能审核归档");
         }
         CarOrder order = orderMapper.selectById(license.getOrderId());
         if (order == null || order.getDeliveredTime() == null) {
             throw new ServiceException("车辆正式交付后才能归档行驶证和机动车登记证书（绿本）");
         }
-        CarOrderInfo orderInfo = orderInfoMapper.selectById(license.getOrderId());
-        if (orderInfo == null) {
-            throw new ServiceException("购车订单缺少价格快照");
-        }
-        Long purchaseTaxCents = dto.getPurchaseTaxCents() != null
-            ? dto.getPurchaseTaxCents() : orderInfo.getConfirmedPurchaseTaxCents();
-        Long licenseFeeCents = dto.getLicenseFeeCents() != null
-            ? dto.getLicenseFeeCents() : orderInfo.getConfirmedLicenseFeeCents();
-        if (purchaseTaxCents == null) {
-            throw new ServiceException("请先登记购置税实际金额");
-        }
-        if (licenseFeeCents == null) {
-            throw new ServiceException("请先登记上牌服务费实际金额");
-        }
+        boolean freeCar = isFreeCarOrder(order);
+        CarOrderInfo orderInfo = freeCar ? null : orderInfoMapper.selectById(license.getOrderId());
+        if (!freeCar && orderInfo == null) throw new ServiceException("购车订单缺少价格快照");
+        Long purchaseTaxCents = freeCar ? 0L : (dto.getPurchaseTaxCents() != null
+            ? dto.getPurchaseTaxCents() : orderInfo.getConfirmedPurchaseTaxCents());
+        Long licenseFeeCents = freeCar ? 0L : (dto.getLicenseFeeCents() != null
+            ? dto.getLicenseFeeCents() : orderInfo.getConfirmedLicenseFeeCents());
+        if (!freeCar && purchaseTaxCents == null) throw new ServiceException("请先登记购置税实际金额");
+        if (!freeCar && licenseFeeCents == null) throw new ServiceException("请先登记上牌服务费实际金额");
         license.setDrivingLicenseNo(dto.getDrivingLicenseNo().trim());
         license.setDrivingLicenseObjectKey(requireObjectKey(dto.getDrivingLicenseObjectKey(), license.getId(), "archive", "行驶证"));
         license.setRegistrationArchiveObjectKey(requireObjectKey(dto.getRegistrationArchiveObjectKey(), license.getId(), "archive", "车辆备案资料"));
@@ -666,7 +735,7 @@ public class CarOrderLicenseServiceImpl implements ICarOrderLicenseService {
         updateLicense(license, previousStatus);
         // 后台订单页可能已经登记过实际费用。归档请求未携带费用时直接复用快照，
         // 避免重复写入把车主已确认的费用状态重新改为“待确认”。
-        if (dto.getPurchaseTaxCents() != null || dto.getLicenseFeeCents() != null) {
+        if (!freeCar && (dto.getPurchaseTaxCents() != null || dto.getLicenseFeeCents() != null)) {
             OrderActualFeeUpdateDTO feeUpdate = new OrderActualFeeUpdateDTO();
             feeUpdate.setOrderId(license.getOrderId());
             feeUpdate.setPurchaseTaxCents(dto.getPurchaseTaxCents());
@@ -687,15 +756,15 @@ public class CarOrderLicenseServiceImpl implements ICarOrderLicenseService {
             || StringUtils.isEmpty(license.getDrivingLicenseObjectKey())
             || StringUtils.isEmpty(license.getRegistrationArchiveObjectKey())
             || StringUtils.isEmpty(license.getFormalRegistrationCertificateObjectKey())) {
-            throw new ServiceException("请完成选号、行驶证归档和车辆备案后再完成上牌");
-        }
-        CarOrderInfo info = orderInfoMapper.selectById(license.getOrderId());
-        if (info == null) {
-            throw new ServiceException("购车订单缺少流程快照");
+            throw new ServiceException("请完成行驶证和机动车登记证书归档后再完成牌证");
         }
         CarOrder order = orderMapper.selectById(license.getOrderId());
         if (order == null || order.getDeliveredTime() == null) {
             throw new ServiceException("车辆尚未完成正式交付，不能最终归档");
+        }
+        boolean freeCar = isFreeCarOrder(order);
+        if (!freeCar && orderInfoMapper.selectById(license.getOrderId()) == null) {
+            throw new ServiceException("购车订单缺少流程快照");
         }
         if (PaymentType.LOAN.equals(order.getPaymentType())
             && !("COMPLETED".equals(license.getMortgageStatus()) && Boolean.TRUE.equals(license.getGreenBookSubmittedToBank()))) {
@@ -704,6 +773,19 @@ public class CarOrderLicenseServiceImpl implements ICarOrderLicenseService {
         license.setLicenseStatus(COMPLETED);
         license.setCompletedTime(LocalDateTime.now());
         updateLicense(license, previousStatus);
+        if (freeCar) {
+            order.setOrderStatus(CarOrderStatus.COMPLETED);
+            order.setPurchaseStage("free_car_license_completed");
+            order.setUpdateBy("free-car-license");
+            orderMapper.updateById(order);
+            DistFreeCarRedemption redemption = freeCarRedemptionMapper.selectOne(new LambdaQueryWrapper<DistFreeCarRedemption>()
+                .eq(DistFreeCarRedemption::getGiftOrderId, order.getId()).last("limit 1"));
+            if (redemption != null && "delivered".equals(redemption.getRedemptionStatus())) {
+                redemption.setRedemptionStatus("license_completed");
+                redemption.setUpdateBy("free-car-license");
+                freeCarRedemptionMapper.updateById(redemption);
+            }
+        }
         appendEvent(license.getId(), "COMPLETE", previousStatus, COMPLETED, "车辆牌证及抵押流程完成，订单最终归档");
         java.util.Map<String, Object> payload = new java.util.HashMap<>();
         payload.put("orderId", license.getOrderId());
@@ -733,9 +815,15 @@ public class CarOrderLicenseServiceImpl implements ICarOrderLicenseService {
         if (id == null) throw new ServiceException("上牌工单ID不能为空");
         CarOrderLicense license = licenseMapper.selectById(id);
         if (license == null) throw new ServiceException("上牌工单不存在");
-        if (!SecurityUtils.isAdmin() && !Objects.equals(license.getHandlerSysUserId(), SecurityUtils.getUserId())) {
+        CarOrder order = orderMapper.selectById(license.getOrderId());
+        boolean freeCarStaffAccess = isFreeCarOrder(order)
+            && SecurityUtils.getLoginUser() != null
+            && SecurityUtils.hasPermi("dist:car-order-license:query");
+        if (!SecurityUtils.isAdmin() && !Objects.equals(license.getHandlerSysUserId(), SecurityUtils.getUserId())
+            && !freeCarStaffAccess) {
             throw new ServiceException("无权访问非本人经办的牌证工单");
         }
+        assertNewCarOrder(license.getOrderId());
         return license;
     }
 
@@ -761,7 +849,34 @@ public class CarOrderLicenseServiceImpl implements ICarOrderLicenseService {
         CarOrderLicense license = licenseMapper.selectById(id);
         if (license == null) throw new ServiceException("上牌工单不存在");
         orderService.assertAdminOrderAccessible(license.getOrderId(), PURCHASE_INVOICE_UPLOAD_PERMISSION);
+        assertNewCarOrder(license.getOrderId());
         return license;
+    }
+
+    /** 历史上可能存在误建工单，所有后续牌证动作仍必须收敛到新车订单。 */
+    private void assertNewCarOrder(Long orderId) {
+        CarOrder order = orderMapper.selectById(orderId);
+        if (order == null || !"new_car".equals(order.getOrderType())) {
+            throw new ServiceException("当前订单不是新车购车订单，不能办理牌证");
+        }
+    }
+
+    /**
+     * 统一识别免费车订单，兼容付款方式迁移前仍保存为全款的历史赠车订单。
+     * 新数据使用 free_car，旧数据还可通过免费车排佣标记或 free_car_ 阶段准确识别。
+     */
+    private boolean isFreeCarOrder(CarOrder order) {
+        if (order == null) return false;
+        String purchaseStage = order.getPurchaseStage();
+        return PaymentType.FREE_CAR.equals(order.getPaymentType())
+            || FREE_CAR_EXCLUSION_REASON.equals(order.getCommissionExclusionReason())
+            || (purchaseStage != null && purchaseStage.startsWith("free_car_"));
+    }
+
+    private DistFreeCarRedemption findFreeCarRedemption(Long orderId) {
+        return freeCarRedemptionMapper.selectOne(new LambdaQueryWrapper<DistFreeCarRedemption>()
+            .eq(DistFreeCarRedemption::getGiftOrderId, orderId)
+            .last("limit 1"));
     }
 
     private void assertPurchaseInvoiceUploadPermission() {
@@ -922,6 +1037,9 @@ public class CarOrderLicenseServiceImpl implements ICarOrderLicenseService {
     private void assertOrderAccessible(CarOrder order) {
         if (!SecurityUtils.isAdmin() && !Objects.equals(order.getHandlerSysUserId(), SecurityUtils.getUserId())) {
             throw new ServiceException("无权从当前订单创建牌证工单");
+        }
+        if (!"new_car".equals(order.getOrderType())) {
+            throw new ServiceException("当前订单不是新车购车订单，不能创建牌证工单");
         }
     }
 

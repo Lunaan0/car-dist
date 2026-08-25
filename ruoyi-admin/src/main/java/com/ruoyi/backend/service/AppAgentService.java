@@ -21,6 +21,12 @@ import com.ruoyi.backend.entity.domain.CarFinanceCase;
 import com.ruoyi.backend.entity.domain.CarInsurancePolicy;
 import com.ruoyi.backend.entity.domain.CarOrderLicense;
 import com.ruoyi.backend.entity.domain.DistAccessoryOrder;
+import com.ruoyi.backend.entity.domain.DistChargingOrder;
+import com.ruoyi.backend.entity.domain.DistChargingPile;
+import com.ruoyi.backend.entity.domain.DistChargingStation;
+import com.ruoyi.backend.entity.domain.DistMaintenanceOrder;
+import com.ruoyi.backend.entity.domain.DistMaintenanceOrderItem;
+import com.ruoyi.backend.entity.domain.DistStore;
 import com.ruoyi.backend.entity.dto.AgentReminderCreateDTO;
 import com.ruoyi.backend.entity.vo.AgentPerformanceExportVO;
 import com.ruoyi.backend.enums.ContractStatus;
@@ -40,8 +46,16 @@ import com.ruoyi.backend.mapper.CarOrderInfoMapper;
 import com.ruoyi.backend.mapper.CarModelMapper;
 import com.ruoyi.backend.mapper.CarVariantMapper;
 import com.ruoyi.backend.mapper.DistAccessoryOrderMapper;
+import com.ruoyi.backend.mapper.DistChargingOrderMapper;
+import com.ruoyi.backend.mapper.DistChargingPileMapper;
+import com.ruoyi.backend.mapper.DistChargingStationMapper;
+import com.ruoyi.backend.mapper.DistMaintenanceOrderItemMapper;
+import com.ruoyi.backend.mapper.DistMaintenanceOrderMapper;
+import com.ruoyi.backend.mapper.DistStoreMapper;
 import com.ruoyi.common.exception.ServiceException;
 import lombok.RequiredArgsConstructor;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -56,11 +70,15 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.function.Function;
+import java.util.stream.Collectors;
 
 /** 代理 APP 专用查询门面；所有经营数据先通过分公司树确定辖区边界。 */
 @Service
 @RequiredArgsConstructor
 public class AppAgentService {
+    private static final Logger log = LoggerFactory.getLogger(AppAgentService.class);
+
     private final AgentActivationService activationService;
     private final AgentCompanyScopeService scopeService;
     private final IDistContractSignRecordService contractService;
@@ -77,6 +95,12 @@ public class AppAgentService {
     private final CarInsurancePolicyMapper insurancePolicyMapper;
     private final CarOrderLicenseMapper licenseMapper;
     private final DistAccessoryOrderMapper accessoryOrderMapper;
+    private final DistChargingOrderMapper chargingOrderMapper;
+    private final DistChargingStationMapper chargingStationMapper;
+    private final DistChargingPileMapper chargingPileMapper;
+    private final DistMaintenanceOrderMapper maintenanceOrderMapper;
+    private final DistMaintenanceOrderItemMapper maintenanceOrderItemMapper;
+    private final DistStoreMapper storeMapper;
     private final CarOrderInfoMapper orderInfoMapper;
     private final CarVariantMapper variantMapper;
     private final CarModelMapper modelMapper;
@@ -152,6 +176,11 @@ public class AppAgentService {
         List<Long> stores = new ArrayList<>(scope.getStoreIds());
         Page<Map<String, Object>> result = new Page<>(page(current), size(size));
         if (stores.isEmpty()) return result;
+        if (businessType != null && !businessType.isBlank()
+            && !Set.of("all", "new_car", "finance", "insurance", "license", "accessory", "charging", "after_sale")
+                .contains(businessType)) {
+            throw new ServiceException("不支持的代理业务类型");
+        }
         if ("all".equals(businessType)) {
             return allBusinessOrders(stores, result);
         }
@@ -163,7 +192,7 @@ public class AppAgentService {
                     .orderByDesc(CarOrder::getCreateTime));
             result.setTotal(source.getTotal());
             result.setRecords(source.getRecords().stream().map(this::orderCard).toList());
-            return result;
+            return attachStoreNames(result);
         }
         List<Long> orderIds = orderMapper.selectList(new LambdaQueryWrapper<CarOrder>()
             .select(CarOrder::getId).in(CarOrder::getStoreId, stores)).stream().map(CarOrder::getId).toList();
@@ -173,7 +202,7 @@ public class AppAgentService {
                 new LambdaQueryWrapper<CarFinanceCase>().in(CarFinanceCase::getOrderId, orderIds)
                     .eq(status != null && !status.isBlank(), CarFinanceCase::getStatus, status)
                     .orderByDesc(CarFinanceCase::getUpdateTime));
-            result.setTotal(source.getTotal()); result.setRecords(source.getRecords().stream().map(this::financeCard).toList()); return result;
+            result.setTotal(source.getTotal()); result.setRecords(source.getRecords().stream().map(this::financeCard).toList()); return attachStoreNames(result);
         }
         if ("insurance".equals(businessType)) {
             if (orderIds.isEmpty()) return result;
@@ -181,7 +210,7 @@ public class AppAgentService {
                 new LambdaQueryWrapper<CarInsurancePolicy>().in(CarInsurancePolicy::getOrderId, orderIds)
                     .eq(status != null && !status.isBlank(), CarInsurancePolicy::getStatus, status)
                     .orderByDesc(CarInsurancePolicy::getUpdateTime));
-            result.setTotal(source.getTotal()); result.setRecords(source.getRecords().stream().map(this::insuranceCard).toList()); return result;
+            result.setTotal(source.getTotal()); result.setRecords(source.getRecords().stream().map(this::insuranceCard).toList()); return attachStoreNames(result);
         }
         if ("license".equals(businessType)) {
             if (orderIds.isEmpty()) return result;
@@ -189,24 +218,29 @@ public class AppAgentService {
                 new LambdaQueryWrapper<CarOrderLicense>().in(CarOrderLicense::getOrderId, orderIds)
                     .eq(status != null && !status.isBlank(), CarOrderLicense::getLicenseStatus, status)
                     .orderByDesc(CarOrderLicense::getUpdateTime));
-            result.setTotal(source.getTotal()); result.setRecords(source.getRecords().stream().map(this::licenseCard).toList()); return result;
+            result.setTotal(source.getTotal()); result.setRecords(source.getRecords().stream().map(this::licenseCard).toList()); return attachStoreNames(result);
         }
         if ("accessory".equals(businessType)) {
             Page<DistAccessoryOrder> source = accessoryOrderMapper.selectPage(new Page<>(result.getCurrent(), result.getSize()),
                 new LambdaQueryWrapper<DistAccessoryOrder>().in(DistAccessoryOrder::getStoreId, stores)
                     .eq(status != null && !status.isBlank(), DistAccessoryOrder::getOrderStatus, status)
                     .orderByDesc(DistAccessoryOrder::getUpdateTime));
-            result.setTotal(source.getTotal()); result.setRecords(source.getRecords().stream().map(this::accessoryCard).toList()); return result;
+            result.setTotal(source.getTotal());
+            result.setRecords(source.getRecords().stream().map(this::accessoryCard).toList());
+            attachSnapshotMetadata(result.getRecords(), "accessory", "accessory_order_commission");
+            return attachStoreNames(result);
         }
         Page<DistBusinessAttributionSnapshot> source = attributionMapper.selectPage(
             new Page<>(result.getCurrent(), result.getSize()),
             new LambdaQueryWrapper<DistBusinessAttributionSnapshot>()
                 .eq(DistBusinessAttributionSnapshot::getBusinessType, businessType)
+                .eq(DistBusinessAttributionSnapshot::getSourceType, sourceTypeFor(businessType))
                 .in(DistBusinessAttributionSnapshot::getStoreId, stores)
                 .orderByDesc(DistBusinessAttributionSnapshot::getCreateTime));
-        result.setTotal(source.getTotal());
-        result.setRecords(source.getRecords().stream().map(this::businessCard).toList());
-        return result;
+        ServiceCardsResult serviceCards = serviceBusinessCards(source.getRecords());
+        result.setTotal(Math.max(0L, source.getTotal() - serviceCards.skippedCount()));
+        result.setRecords(serviceCards.cards());
+        return attachStoreNames(result);
     }
 
     /** 聚合页只返回代理可见的七类业务卡片；详情仍按 businessType 回到各自业务表校验。 */
@@ -220,16 +254,22 @@ public class AppAgentService {
             cards.addAll(insurancePolicyMapper.selectList(new LambdaQueryWrapper<CarInsurancePolicy>().in(CarInsurancePolicy::getOrderId, orderIds)).stream().map(this::insuranceCard).toList());
             cards.addAll(licenseMapper.selectList(new LambdaQueryWrapper<CarOrderLicense>().in(CarOrderLicense::getOrderId, orderIds)).stream().map(this::licenseCard).toList());
         }
-        cards.addAll(accessoryOrderMapper.selectList(new LambdaQueryWrapper<DistAccessoryOrder>().in(DistAccessoryOrder::getStoreId, stores)).stream().map(this::accessoryCard).toList());
-        cards.addAll(attributionMapper.selectList(new LambdaQueryWrapper<DistBusinessAttributionSnapshot>()
+        List<Map<String, Object>> accessoryCards = accessoryOrderMapper.selectList(
+            new LambdaQueryWrapper<DistAccessoryOrder>().in(DistAccessoryOrder::getStoreId, stores))
+            .stream().map(this::accessoryCard).toList();
+        attachSnapshotMetadata(accessoryCards, "accessory", "accessory_order_commission");
+        cards.addAll(accessoryCards);
+        List<DistBusinessAttributionSnapshot> serviceSnapshots = attributionMapper.selectList(new LambdaQueryWrapper<DistBusinessAttributionSnapshot>()
             .in(DistBusinessAttributionSnapshot::getStoreId, stores)
-            .in(DistBusinessAttributionSnapshot::getBusinessType, List.of("charging", "after_sale")))
-            .stream().map(this::businessCard).toList());
+            .in(DistBusinessAttributionSnapshot::getBusinessType, List.of("charging", "after_sale")));
+        cards.addAll(serviceBusinessCards(serviceSnapshots.stream()
+            .filter(snapshot -> sourceTypeFor(snapshot.getBusinessType()).equals(snapshot.getSourceType()))
+            .toList()).cards());
         cards.sort((left, right) -> Long.compare(cardCreatedAt(right), cardCreatedAt(left)));
         long from = (page.getCurrent() - 1) * page.getSize();
         page.setTotal(cards.size());
         page.setRecords(from >= cards.size() ? List.of() : cards.subList((int) from, (int) Math.min(from + page.getSize(), cards.size())));
-        return page;
+        return attachStoreNames(page);
     }
 
     private long cardCreatedAt(Map<String, Object> card) {
@@ -281,16 +321,65 @@ public class AppAgentService {
             DistAccessoryOrder item = accessoryOrderMapper.selectById(id);
             if (item == null || item.getStoreId() == null || !scope.getStoreIds().contains(item.getStoreId())) throw new com.ruoyi.common.exception.ServiceException("该业务不在当前代理辖区内");
             Map<String, Object> result = accessoryCard(item);
-            result.put("timeline", timeline(item.getPaidAt(), "配件已支付", item.getShippedAt(), "配件已发货", item.getCompletedAt(), "配件订单已完成")); return result;
+            result.put("sourceType", "accessory_order_commission");
+            result.put("totalAmountCents", toCents(item.getTotalAmount()));
+            result.put("discountAmountCents", toCents(item.getDiscountAmount()));
+            result.put("payAmountCents", toCents(item.getPayAmount()));
+            result.put("installationMethod", item.getInstallationMethod());
+            result.put("deliveryMethod", item.getDeliveryMethod());
+            result.put("paidAt", item.getPaidAt());
+            result.put("shippedAt", item.getShippedAt());
+            result.put("installedAt", item.getInstalledAt());
+            result.put("completedAt", item.getCompletedAt());
+            result.put("timeline", timeline(item.getPaidAt(), "配件已支付", item.getShippedAt(), "配件已发货", item.getCompletedAt(), "配件订单已完成"));
+            attachSnapshotMetadata(List.of(result), "accessory", "accessory_order_commission");
+            attachStoreNames(List.of(result));
+            return result;
         }
-        DistBusinessAttributionSnapshot snapshot = attributionMapper.selectById(id);
-        if (snapshot == null || snapshot.getStoreId() == null || !scope.getStoreIds().contains(snapshot.getStoreId())) {
-            throw new com.ruoyi.common.exception.ServiceException("该业务不在当前代理辖区内");
+        if ("charging".equals(businessType)) {
+            DistBusinessAttributionSnapshot snapshot = resolveServiceSnapshot(
+                "charging", "charging_order_commission", id);
+            assertScopedSnapshot(scope, snapshot);
+            DistChargingOrder order = chargingOrderMapper.selectById(snapshot.getSourceId());
+            if (order == null) {
+                throw new ServiceException("充电订单不存在或已删除");
+            }
+            Map<String, Object> result = chargingCard(snapshot, order);
+            result.put("startTime", order.getStartTime());
+            result.put("endTime", order.getEndTime());
+            result.put("durationMin", order.getDurationMin());
+            result.put("electricityKwh", order.getElectricityKwh());
+            result.put("serviceFeeCents", toCents(order.getServiceFee()));
+            result.put("electricityFeeCents", toCents(order.getElectricityFee()));
+            result.put("parkingFeeCents", toCents(order.getParkingFee()));
+            result.put("payStatus", order.getPayStatus());
+            result.put("payWay", order.getPayWay());
+            result.put("payTime", order.getPayTime());
+            enrichChargingEquipment(result, order);
+            attachStoreNames(List.of(result));
+            return result;
         }
-        Map<String, Object> result = businessCard(snapshot);
-        result.put("timeline", List.of(Map.of("name", "业务已创建", "time", snapshot.getCreateTime())));
-        result.put("sensitiveMaterialVisible", false);
-        return result;
+        if ("after_sale".equals(businessType)) {
+            DistBusinessAttributionSnapshot snapshot = resolveServiceSnapshot(
+                "after_sale", "maintenance_order_commission", id);
+            assertScopedSnapshot(scope, snapshot);
+            DistMaintenanceOrder order = maintenanceOrderMapper.selectById(snapshot.getSourceId());
+            if (order == null) {
+                throw new ServiceException("售后订单不存在或已删除");
+            }
+            Map<String, Object> result = maintenanceCard(snapshot, order);
+            result.put("appointmentDate", order.getAppointmentDate());
+            result.put("appointmentTime", order.getAppointmentTime());
+            result.put("estimatedDuration", order.getEstimatedDuration());
+            result.put("serviceFeeCents", toCents(order.getServiceFee()));
+            result.put("payStatus", order.getPayStatus());
+            result.put("finishTime", order.getFinishTime());
+            result.put("completionRemark", order.getCompletionRemark());
+            result.put("items", maintenanceItems(order.getId()));
+            attachStoreNames(List.of(result));
+            return result;
+        }
+        throw new ServiceException("不支持的代理业务类型");
     }
 
     public Map<String, Object> teamSummary(Long userId) {
@@ -664,7 +753,8 @@ public class AppAgentService {
 
     private Map<String, Object> businessCard(DistBusinessAttributionSnapshot item) {
         Map<String, Object> result = new LinkedHashMap<>();
-        result.put("id", item.getId());
+        result.put("id", item.getSourceId());
+        result.put("snapshotId", item.getId());
         result.put("businessType", item.getBusinessType());
         result.put("businessNo", item.getSourceNo());
         result.put("sourceId", item.getSourceId());
@@ -675,6 +765,98 @@ public class AppAgentService {
         if (item.getBuyerUserId() != null) {
             result.put("customerName", customerName(item.getBuyerUserId()));
         }
+        return result;
+    }
+
+    /**
+     * 充电、售后列表的分页依据是冻结归属快照，但页面必须展示真实业务主单。
+     * 这里按业务类型批量读取主单，既保留快照确定的辖区门店，也避免逐卡查询造成 N+1。
+     */
+    private ServiceCardsResult serviceBusinessCards(List<DistBusinessAttributionSnapshot> snapshots) {
+        if (snapshots == null || snapshots.isEmpty()) {
+            return new ServiceCardsResult(List.of(), 0);
+        }
+        List<Long> chargingIds = sourceIds(snapshots, "charging");
+        List<Long> maintenanceIds = sourceIds(snapshots, "after_sale");
+        Map<Long, DistChargingOrder> chargingById = chargingIds.isEmpty() ? Map.of()
+            : chargingOrderMapper.selectBatchIds(chargingIds).stream()
+                .collect(Collectors.toMap(DistChargingOrder::getId, Function.identity()));
+        Map<Long, DistMaintenanceOrder> maintenanceById = maintenanceIds.isEmpty() ? Map.of()
+            : maintenanceOrderMapper.selectBatchIds(maintenanceIds).stream()
+                .collect(Collectors.toMap(DistMaintenanceOrder::getId, Function.identity()));
+
+        List<Map<String, Object>> cards = new ArrayList<>();
+        int skippedCount = 0;
+        for (DistBusinessAttributionSnapshot snapshot : snapshots) {
+            if ("charging".equals(snapshot.getBusinessType())) {
+                DistChargingOrder order = chargingById.get(snapshot.getSourceId());
+                if (order == null) {
+                    skippedCount++;
+                    log.warn("代理业务列表跳过失效充电归属快照: snapshotId={}, sourceId={}",
+                        snapshot.getId(), snapshot.getSourceId());
+                    continue;
+                }
+                cards.add(chargingCard(snapshot, order));
+                continue;
+            }
+            if ("after_sale".equals(snapshot.getBusinessType())) {
+                DistMaintenanceOrder order = maintenanceById.get(snapshot.getSourceId());
+                if (order == null) {
+                    skippedCount++;
+                    log.warn("代理业务列表跳过失效售后归属快照: snapshotId={}, sourceId={}",
+                        snapshot.getId(), snapshot.getSourceId());
+                    continue;
+                }
+                cards.add(maintenanceCard(snapshot, order));
+                continue;
+            }
+            throw new ServiceException("不支持的代理业务来源");
+        }
+        return new ServiceCardsResult(cards, skippedCount);
+    }
+
+    private record ServiceCardsResult(List<Map<String, Object>> cards, int skippedCount) {
+    }
+
+    private String sourceTypeFor(String businessType) {
+        return switch (businessType) {
+            case "charging" -> "charging_order_commission";
+            case "after_sale" -> "maintenance_order_commission";
+            default -> throw new ServiceException("不支持的代理业务类型");
+        };
+    }
+
+    private List<Long> sourceIds(List<DistBusinessAttributionSnapshot> snapshots, String businessType) {
+        return snapshots.stream()
+            .filter(item -> businessType.equals(item.getBusinessType()) && item.getSourceId() != null)
+            .map(DistBusinessAttributionSnapshot::getSourceId)
+            .distinct()
+            .toList();
+    }
+
+    private Map<String, Object> chargingCard(DistBusinessAttributionSnapshot snapshot, DistChargingOrder order) {
+        Map<String, Object> result = businessCard(snapshot);
+        result.put("businessNo", order.getOrderNo());
+        result.put("status", order.getOrderStatus());
+        result.put("orderStatus", order.getOrderStatus());
+        result.put("payStatus", order.getPayStatus());
+        result.put("amountCents", toCents(order.getTotalAmount()));
+        result.put("createdAt", order.getCreateTime());
+        result.put("updatedAt", order.getUpdateTime());
+        result.put("customerName", customerName(order.getUserId()));
+        return result;
+    }
+
+    private Map<String, Object> maintenanceCard(DistBusinessAttributionSnapshot snapshot, DistMaintenanceOrder order) {
+        Map<String, Object> result = businessCard(snapshot);
+        result.put("businessNo", order.getOrderNo());
+        result.put("status", order.getOrderStatus());
+        result.put("orderStatus", order.getOrderStatus());
+        result.put("payStatus", order.getPayStatus());
+        result.put("amountCents", toCents(order.getTotalAmount()));
+        result.put("createdAt", order.getCreateTime());
+        result.put("updatedAt", order.getUpdateTime());
+        result.put("customerName", Objects.toString(order.getContactName(), customerName(order.getUserId())));
         return result;
     }
 
@@ -707,10 +889,57 @@ public class AppAgentService {
 
     private Map<String, Object> accessoryCard(DistAccessoryOrder item) {
         Long cents = item.getPayAmount() == null ? null : item.getPayAmount().movePointRight(2).longValue();
-        Map<String, Object> result = baseBusinessCard(item.getId(), "accessory", item.getOrderNo(), String.valueOf(item.getOrderStatus()), cents, item.getCreateTime(), item.getUpdateTime());
+        String status = item.getOrderStatus() == null ? null : String.valueOf(item.getOrderStatus());
+        Map<String, Object> result = baseBusinessCard(item.getId(), "accessory", item.getOrderNo(), status, cents, item.getCreateTime(), item.getUpdateTime());
+        result.put("sourceType", "accessory_order_commission");
+        result.put("orderStatus", item.getOrderStatus());
         result.put("storeId", item.getStoreId());
         result.put("customerName", Objects.toString(item.getReceiverName(), ""));
         return result;
+    }
+
+    private void attachSnapshotMetadata(List<Map<String, Object>> cards, String businessType, String sourceType) {
+        if (cards == null || cards.isEmpty()) {
+            return;
+        }
+        List<Long> sourceIds = cards.stream().map(card -> card.get("id"))
+            .filter(Long.class::isInstance).map(Long.class::cast).distinct().toList();
+        if (sourceIds.isEmpty()) {
+            return;
+        }
+        Map<Long, DistBusinessAttributionSnapshot> snapshots = attributionMapper.selectList(
+            new LambdaQueryWrapper<DistBusinessAttributionSnapshot>()
+                .eq(DistBusinessAttributionSnapshot::getBusinessType, businessType)
+                .eq(DistBusinessAttributionSnapshot::getSourceType, sourceType)
+                .in(DistBusinessAttributionSnapshot::getSourceId, sourceIds))
+            .stream().collect(Collectors.toMap(DistBusinessAttributionSnapshot::getSourceId,
+                Function.identity(), (left, right) -> left));
+        cards.forEach(card -> {
+            DistBusinessAttributionSnapshot snapshot = snapshots.get(card.get("id"));
+            if (snapshot != null) {
+                card.put("snapshotId", snapshot.getId());
+            }
+        });
+    }
+
+    private Page<Map<String, Object>> attachStoreNames(Page<Map<String, Object>> page) {
+        attachStoreNames(page.getRecords());
+        return page;
+    }
+
+    private void attachStoreNames(List<Map<String, Object>> cards) {
+        if (cards == null || cards.isEmpty()) {
+            return;
+        }
+        List<Long> storeIds = cards.stream().map(card -> card.get("storeId"))
+            .filter(Long.class::isInstance).map(Long.class::cast).distinct().toList();
+        Map<Long, String> storeNames = storeIds.isEmpty() ? Map.of()
+            : storeMapper.selectBatchIds(storeIds).stream().collect(Collectors.toMap(
+                DistStore::getId, store -> Objects.toString(store.getStoreName(), "")));
+        cards.forEach(card -> {
+            Object storeId = card.get("storeId");
+            card.put("storeName", storeId instanceof Long ? storeNames.get(storeId) : null);
+        });
     }
 
     private Map<String, Object> baseBusinessCard(Long id, String type, String no, String status, Long amount,
@@ -735,6 +964,7 @@ public class AppAgentService {
     }
 
     private void enrichOrderCustomerAndVehicle(Map<String, Object> result, CarOrder order) {
+        result.put("storeId", order.getStoreId());
         Long customerUserId = order.getCustomerUserId() != null ? order.getCustomerUserId() : order.getUserId();
         if (customerUserId != null) {
             result.put("customerName", customerName(customerUserId));
@@ -765,6 +995,70 @@ public class AppAgentService {
         if (order == null || order.getStoreId() == null || !scope.getStoreIds().contains(order.getStoreId())) {
             throw new com.ruoyi.common.exception.ServiceException("该业务不在当前代理辖区内");
         }
+    }
+
+    /**
+     * 新版详情路由传业务主单 ID；旧版本曾传归属快照 ID。先按来源主键查找，
+     * 未命中时才回退快照主键，并严格校验业务类型，避免同号记录串单。
+     */
+    private DistBusinessAttributionSnapshot resolveServiceSnapshot(String businessType, String sourceType, Long id) {
+        DistBusinessAttributionSnapshot snapshot = attributionMapper.selectOne(
+            new LambdaQueryWrapper<DistBusinessAttributionSnapshot>()
+                .eq(DistBusinessAttributionSnapshot::getBusinessType, businessType)
+                .eq(DistBusinessAttributionSnapshot::getSourceType, sourceType)
+                .eq(DistBusinessAttributionSnapshot::getSourceId, id)
+                .last("LIMIT 1"));
+        if (snapshot != null) {
+            return snapshot;
+        }
+        DistBusinessAttributionSnapshot legacy = attributionMapper.selectById(id);
+        if (legacy == null) {
+            throw new ServiceException("业务归属记录不存在");
+        }
+        if (!businessType.equals(legacy.getBusinessType()) || !sourceType.equals(legacy.getSourceType())) {
+            throw new ServiceException("业务来源类型不匹配");
+        }
+        if (legacy.getSourceId() == null) {
+            throw new ServiceException("业务归属记录缺少主单标识");
+        }
+        return legacy;
+    }
+
+    private void assertScopedSnapshot(AgentCompanyScopeService.Scope scope,
+                                      DistBusinessAttributionSnapshot snapshot) {
+        if (snapshot.getStoreId() == null || !scope.getStoreIds().contains(snapshot.getStoreId())) {
+            throw new ServiceException("该业务不在当前代理辖区内");
+        }
+    }
+
+    private void enrichChargingEquipment(Map<String, Object> result, DistChargingOrder order) {
+        DistChargingStation station = order.getStationId() == null
+            ? null : chargingStationMapper.selectById(order.getStationId());
+        DistChargingPile pile = order.getPileId() == null
+            ? null : chargingPileMapper.selectById(order.getPileId());
+        result.put("stationName", station == null ? null : station.getStationName());
+        result.put("pileName", pile == null ? null : pile.getPileName());
+        result.put("pileNo", pile == null ? null : pile.getPileNo());
+    }
+
+    private List<Map<String, Object>> maintenanceItems(Long orderId) {
+        return maintenanceOrderItemMapper.selectList(new LambdaQueryWrapper<DistMaintenanceOrderItem>()
+                .eq(DistMaintenanceOrderItem::getOrderId, orderId)
+                .orderByAsc(DistMaintenanceOrderItem::getId))
+            .stream().map(item -> {
+                Map<String, Object> row = new LinkedHashMap<>();
+                row.put("serviceId", item.getServiceId());
+                row.put("serviceName", item.getServiceName());
+                row.put("quantity", item.getQuantity());
+                row.put("estimatedDuration", item.getEstimatedDuration());
+                row.put("priceCents", toCents(item.getPrice()));
+                row.put("subtotalCents", toCents(item.getSubtotal()));
+                return row;
+            }).toList();
+    }
+
+    private Long toCents(BigDecimal amount) {
+        return amount == null ? null : amount.movePointRight(2).longValue();
     }
 
     private List<Map<String, Object>> timeline(LocalDateTime first, String firstName,

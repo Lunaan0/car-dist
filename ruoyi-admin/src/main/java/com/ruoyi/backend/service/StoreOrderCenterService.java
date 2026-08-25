@@ -147,7 +147,8 @@ public class StoreOrderCenterService {
                         wrapper.or().in(DistMaintenanceOrder::getUserId, matchedCustomerIds);
                     }
                 })
-                .orderByDesc(DistMaintenanceOrder::getCreateTime));
+                .orderByDesc(DistMaintenanceOrder::getCreateTime)
+                .orderByDesc(DistMaintenanceOrder::getId));
         Map<Long, DistUser> users = userMap(maintenancePage.getRecords().stream()
             .map(DistMaintenanceOrder::getUserId).collect(Collectors.toSet()));
         return maintenancePage.convert(item -> toMaintenanceAfterSaleVO(item, users.get(item.getUserId())));
@@ -177,7 +178,8 @@ public class StoreOrderCenterService {
                     wrapper.or().in(DistRescueOrder::getUserId, matchedCustomerIds);
                 }
             })
-            .orderByDesc(DistRescueOrder::getCreateTime)).convert(this::toRescueVO);
+            .orderByDesc(DistRescueOrder::getCreateTime)
+            .orderByDesc(DistRescueOrder::getId)).convert(this::toRescueVO);
     }
 
     /**

@@ -84,6 +84,25 @@ public class AgentConversationServiceImpl implements IAgentConversationService {
         if (conversation == null) {
             return null;
         }
+        return toConversationVo(userId, conversation);
+    }
+
+    @Override
+    public AgentTodayConversationVo getConversation(Long userId, String conversationId) {
+        if (conversationId == null || conversationId.isBlank()) {
+            throw new ServiceException("会话标识不能为空");
+        }
+        AgentConversation conversation = conversationMapper.selectById(conversationId);
+        if (conversation == null) {
+            throw new ServiceException("AI 会话不存在");
+        }
+        if (!Objects.equals(conversation.getUserId(), userId)) {
+            throw new ServiceException("无权访问该 AI 会话");
+        }
+        return toConversationVo(userId, conversation);
+    }
+
+    private AgentTodayConversationVo toConversationVo(Long userId, AgentConversation conversation) {
         List<AgentMessageVo> messages = messageMapper.selectList(new LambdaQueryWrapper<AgentMessage>()
                 .eq(AgentMessage::getConversationId, conversation.getId())
                 .eq(AgentMessage::getUserId, userId)
@@ -123,10 +142,14 @@ public class AgentConversationServiceImpl implements IAgentConversationService {
     private String resolveConversation(Long userId, String conversationId, String content) {
         AgentConversation requested = conversationId == null || conversationId.isBlank()
             ? null : conversationMapper.selectById(conversationId);
+        if (conversationId != null && !conversationId.isBlank() && requested == null) {
+            throw new ServiceException("AI 会话不存在");
+        }
         if (requested != null && !Objects.equals(requested.getUserId(), userId)) {
             throw new ServiceException("无权访问该会话");
         }
-        if (requested != null && isCreatedToday(requested)) {
+        // 客户端明确携带的会话 ID 代表用户要继续原会话，不能因为跨天而切换到另一条会话。
+        if (requested != null) {
             return requested.getId();
         }
 
@@ -152,14 +175,6 @@ public class AgentConversationServiceImpl implements IAgentConversationService {
             .lt(AgentConversation::getCreateTime, end)
             .orderByDesc(AgentConversation::getLastMessageAt)
             .last("LIMIT 1"), false);
-    }
-
-    private boolean isCreatedToday(AgentConversation conversation) {
-        if (conversation.getCreateTime() == null) {
-            return false;
-        }
-        LocalDate createdDate = conversation.getCreateTime().toInstant().atZone(BUSINESS_ZONE).toLocalDate();
-        return createdDate.equals(LocalDate.now(BUSINESS_ZONE));
     }
 
     private void createConversation(String id, Long userId, String content) {

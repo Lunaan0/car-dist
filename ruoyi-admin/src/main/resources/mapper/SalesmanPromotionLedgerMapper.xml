@@ -10,12 +10,24 @@
         LEFT JOIN dist_sales_lead sales_lead ON sales_lead.id = lead_order.lead_id
     </sql>
 
-    <sql id="ledgerWhere">
+    <!--
+        台账详情只传入业务员和订单（或线索）编号，不能复用列表的时间、车型筛选条件。
+        将数据归属范围独立出来，既保证详情仍受当前业务员约束，也避免 MyBatis 在解析详情 SQL 时读取不存在的列表参数。
+    -->
+    <sql id="ledgerScope">
         WHERE car_order.referrer_user_id = #{salesmanId}
           AND car_order.order_type = 'new_car'
           AND car_order.order_status != 'canceled'
+    </sql>
+
+    <sql id="ledgerDateRange">
           <if test="startTime != null">AND COALESCE(car_order.order_paid_time, car_order.create_time) &gt;= #{startTime}</if>
           <if test="endTimeExclusive != null">AND COALESCE(car_order.order_paid_time, car_order.create_time) &lt; #{endTimeExclusive}</if>
+    </sql>
+
+    <sql id="ledgerWhere">
+        <include refid="ledgerScope"/>
+        <include refid="ledgerDateRange"/>
           <if test="carModelName != null and carModelName != ''">AND sales_lead.desired_car_model_name = #{carModelName}</if>
     </sql>
 
@@ -116,7 +128,7 @@
         <include refid="recordColumns"/>
         <include refid="ledgerFrom"/>
         <include refid="attributionJoins"/>
-        <include refid="ledgerWhere"/>
+        <include refid="ledgerScope"/>
         AND car_order.id = #{orderId}
         LIMIT 1
     </select>
@@ -125,7 +137,7 @@
         <include refid="recordColumns"/>
         <include refid="ledgerFrom"/>
         <include refid="attributionJoins"/>
-        <include refid="ledgerWhere"/>
+        <include refid="ledgerScope"/>
         AND sales_lead.id = #{leadId}
         ORDER BY transaction_time DESC, car_order.id DESC
         LIMIT 1

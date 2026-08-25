@@ -58,6 +58,8 @@ public class HumanCustomerWebSocketHandler extends TextWebSocketHandler {
             HumanCustomerMessageVo saved = "owner".equals(principal.participantType())
                 ? humanCustomerService.sendOwnerMessage(principal.userId(), sessionId, content, clientMessageId)
                 : humanCustomerService.sendSalesmanMessage(principal.userId(), sessionId, content, clientMessageId);
+            // 只有真实人工消息成功落库才属于业务活动；非法帧和校验失败不能无限延长连接生命周期。
+            sessionRegistry.markBusinessActivity(session);
             sendToConnection(session, event("message_ack", saved));
         } catch (Exception exception) {
             log.debug("处理人工客服 WebSocket 消息失败，sessionId={}", session.getId(), exception);

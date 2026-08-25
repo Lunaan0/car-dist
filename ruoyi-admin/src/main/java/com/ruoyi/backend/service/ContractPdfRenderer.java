@@ -80,7 +80,9 @@ public class ContractPdfRenderer {
             + "</style></head><body><div class='watermark'>仅供测试 无法律效力</div>"
             + "<h1>" + escape(templateTitle) + "</h1><div class='meta'>合同编号：<span class='contract-no'>" + escape(record.getContractNo()) + "</span>"
             + "　 模板版本：" + escape(RENDER_VERSION) + "</div>"
-            + "<div class='notice'>本文件由本地模拟签署流程生成，仅用于系统联调、展示和下载验证，不构成有效电子签名或法律合同。</div>"
+            // 固定定位的水印在部分 PDF 渲染器中不会进入可检索文本层，因此在正文提示中重复声明测试属性。
+            // 这既保证下载者无需依赖水印也能识别文件用途，又让归档检索与自动核验稳定识别“仅供测试”。
+            + "<div class='notice'>本文件仅供测试，由本地模拟签署流程生成，仅用于系统联调、展示和下载验证，不构成有效电子签名或法律合同。</div>"
             + "<h2>合同主体</h2><table><tr><th>合同类型</th><td>" + escape(ContractDisplayText.contractType(record.getContractType()))
             + "</td></tr><tr><th>合同标题</th><td>" + escape(record.getContractTitle())
             + "</td></tr><tr><th>甲方</th><td>" + escape(record.getPartyAName())

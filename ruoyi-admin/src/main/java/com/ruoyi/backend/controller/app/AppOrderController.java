@@ -60,7 +60,7 @@ public class AppOrderController {
         return AjaxResult.success(page);
     }
 
-    @Operation(summary = "查询购车订单详情", description = "返回当前 App 用户自己的订单、定金、合同、尾款和价格快照；VIN 仅在后续实车分配后出现。")
+    @Operation(summary = "查询购车订单详情", description = "返回当前 App 用户自己的订单与价格快照；免费车订单同时返回兑换、核销、交付和牌证进度摘要，不返回 VIN 或交付凭证。")
     @GetMapping("/{orderId}")
     public AjaxResult detail(@PathVariable Long orderId) {
         Long distUserId = getRequiredDistUserId();

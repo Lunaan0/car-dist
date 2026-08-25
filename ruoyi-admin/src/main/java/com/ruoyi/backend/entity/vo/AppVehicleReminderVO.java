@@ -19,7 +19,7 @@ public class AppVehicleReminderVO {
     @Schema(description = "当前用户最后一笔已完成汽车订单 ID")
     private Long orderId;
 
-    @Schema(description = "付款方式：full 全款，loan 贷款")
+    @Schema(description = "付款方式：full 全款，loan 贷款，free_car 免费车（仅赠车订单）")
     private String paymentType;
 
     @Schema(description = "下期还款期数")

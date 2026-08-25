@@ -54,16 +54,17 @@
       <el-table-column label="尾款状态" align="center" width="165">
         <template slot-scope="scope">
           <template v-if="isNewPurchaseFlow(scope.row)">
-            <el-tag v-if="scope.row.finalPaymentPaidTime" size="small" type="success">已支付</el-tag>
+            <el-tag v-if="isFreeCarOrder(scope.row)" size="small" type="success">无需支付</el-tag>
+            <el-tag v-else-if="scope.row.finalPaymentPaidTime" size="small" type="success">已支付</el-tag>
             <el-tag v-else size="small" type="warning">待支付</el-tag>
-            <div class="payment-time">{{ parseTime(scope.row.finalPaymentPaidTime) || '-' }}</div>
+            <div v-if="!isFreeCarOrder(scope.row)" class="payment-time">{{ parseTime(scope.row.finalPaymentPaidTime) || '-' }}</div>
           </template>
           <span v-else>-</span>
         </template>
       </el-table-column>
       <el-table-column label="付款方式" align="center" width="100">
         <template slot-scope="scope">
-          <span>{{ formatPaymentType(scope.row.paymentType) }}</span>
+          <span>{{ formatPaymentType(scope.row.paymentType, scope.row) }}</span>
         </template>
       </el-table-column>
       <el-table-column label="员工交付费（元）" align="center" width="130">
@@ -91,10 +92,10 @@
         <template slot-scope="scope">
           <el-button size="mini" type="text" icon="el-icon-view" @click="handleView(scope.row)" v-hasPermi="['order:query']">详情</el-button>
           <el-button size="mini" type="text" icon="el-icon-folder-opened" @click="handleVehicleArchive(scope.row)" v-hasPermi="['dist:vehicle-archive:query']">车辆档案</el-button>
-          <el-button v-if="!scope.row.handlerSysUserId" size="mini" type="text" icon="el-icon-s-claim" @click="handleClaim(scope.row)" v-hasPermi="['order:edit']">领取</el-button>
-          <el-button size="mini" type="text" icon="el-icon-coin" @click="handleFeeConfirmation(scope.row)" v-hasPermi="['order:edit']">费用确认</el-button>
+          <el-button v-if="!scope.row.handlerSysUserId && !isFreeCarOrder(scope.row)" size="mini" type="text" icon="el-icon-s-claim" @click="handleClaim(scope.row)" v-hasPermi="['order:edit']">领取</el-button>
+          <el-button v-if="!isFreeCarOrder(scope.row)" size="mini" type="text" icon="el-icon-coin" @click="handleFeeConfirmation(scope.row)" v-hasPermi="['order:edit']">费用确认</el-button>
           <el-button size="mini" type="text" icon="el-icon-document" @click="handleLicense(scope.row)" v-hasPermi="['dist:car-order-license:add']">牌证</el-button>
-          <el-button v-if="scope.row.orderType === 'new_car'" size="mini" type="text" icon="el-icon-present" @click="handleGifts(scope.row)" v-hasPermi="['dist:car-gift:list']">配套礼品</el-button>
+          <el-button v-if="scope.row.orderType === 'new_car' && !isFreeCarOrder(scope.row)" size="mini" type="text" icon="el-icon-present" @click="handleGifts(scope.row)" v-hasPermi="['dist:car-gift:list']">配套礼品</el-button>
         </template>
       </el-table-column>
     </el-table>
@@ -122,14 +123,14 @@
         <el-descriptions-item label="定金金额">{{ displayDepositAmount(detail.depositAmountCents) }}</el-descriptions-item>
         <el-descriptions-item label="客户姓名">{{ detail.customerName || '-' }}</el-descriptions-item>
         <el-descriptions-item label="客户手机号">{{ detail.customerPhone || '-' }}</el-descriptions-item>
-        <el-descriptions-item label="付款方式">{{ formatPaymentType(detail.paymentType) }}</el-descriptions-item>
+        <el-descriptions-item label="付款方式">{{ formatPaymentType(detail.paymentType, detail) }}</el-descriptions-item>
         <el-descriptions-item v-if="!isNewPurchaseFlow(detail)" label="支付流水号">{{ payment.tradeNo || '-' }}</el-descriptions-item>
         <el-descriptions-item v-if="!isNewPurchaseFlow(detail)" label="支付环境">{{ payment.paymentEnvironment || '-' }}</el-descriptions-item>
         <el-descriptions-item v-if="!isNewPurchaseFlow(detail)" label="支付状态">{{ formatPaymentStatus(payment.status) }}</el-descriptions-item>
         <el-descriptions-item v-if="!isNewPurchaseFlow(detail)" label="实际支付金额">{{ fenToYuan(payment.amountCents) }}</el-descriptions-item>
-        <el-descriptions-item v-if="isNewPurchaseFlow(detail)" label="定金支付时间">{{ parseTime(detail.depositPaidTime) || '-' }}</el-descriptions-item>
-        <el-descriptions-item v-if="isNewPurchaseFlow(detail)" label="合同生效时间">{{ parseTime(detail.contractSignedTime) || '-' }}</el-descriptions-item>
-        <el-descriptions-item v-if="isNewPurchaseFlow(detail)" label="尾款支付时间">{{ parseTime(detail.finalPaymentPaidTime) || '-' }}</el-descriptions-item>
+        <el-descriptions-item v-if="isNewPurchaseFlow(detail) && !isFreeCarOrder(detail)" label="定金支付时间">{{ parseTime(detail.depositPaidTime) || '-' }}</el-descriptions-item>
+        <el-descriptions-item v-if="isNewPurchaseFlow(detail) && !isFreeCarOrder(detail)" label="合同生效时间">{{ parseTime(detail.contractSignedTime) || '-' }}</el-descriptions-item>
+        <el-descriptions-item v-if="isNewPurchaseFlow(detail) && !isFreeCarOrder(detail)" label="尾款支付时间">{{ parseTime(detail.finalPaymentPaidTime) || '-' }}</el-descriptions-item>
         <el-descriptions-item v-if="isNewPurchaseFlow(detail)" label="实车 VIN">{{ detail.vin || '-' }}</el-descriptions-item>
         <el-descriptions-item label="员工交付费（元）">{{ fenToYuan(detail.serviceFee) }}</el-descriptions-item>
         <el-descriptions-item label="服务费状态">{{ formatServiceFeeStatus(detail.serviceFeeStatus) }}</el-descriptions-item>
@@ -143,7 +144,7 @@
         <el-descriptions-item label="质保范围" :span="2">{{ detail.warrantyScope || '-' }}</el-descriptions-item>
       </el-descriptions>
       <el-alert
-        v-if="isNewPurchaseFlow(detail) && detail.flowBlockingReason"
+        v-if="isNewPurchaseFlow(detail) && !isFreeCarOrder(detail) && detail.flowBlockingReason"
         :title="detail.flowBlockingReason"
         :type="detail.flowNextAction === 'DELIVERY_PREPARATION' ? 'success' : 'warning'"
         :closable="false"
@@ -174,7 +175,7 @@
         <el-table-column label="发放状态" width="100" align="center"><template slot-scope="scope"><el-tag size="small" :type="scope.row.issueStatus === 'issued' ? 'success' : 'warning'">{{ scope.row.issueStatus === 'issued' ? '已发放' : '待发放' }}</el-tag></template></el-table-column>
         <el-table-column label="发放时间" width="160"><template slot-scope="scope">{{ parseTime(scope.row.issuedTime) || '-' }}</template></el-table-column>
       </el-table>
-      <template v-if="isNewPurchaseFlow(detail)">
+      <template v-if="isNewPurchaseFlow(detail) && !isFreeCarOrder(detail)">
         <div class="detail-section-title">落地费用</div>
         <el-table :data="feeRows" size="mini" border>
           <el-table-column prop="label" label="费用项目" min-width="120" />
@@ -214,7 +215,7 @@
       </template>
       <div slot="footer" class="dialog-footer">
         <el-button v-if="canUpdateDeposit" type="primary" icon="el-icon-coin" @click="handleDepositAmount(detail)" v-hasPermi="['order:edit']">{{ detail.depositAmountCents == null ? '设置定金' : '调整定金' }}</el-button>
-        <el-button v-if="isNewPurchaseFlow(detail)" icon="el-icon-coin" @click="handleFeeConfirmation(detail)" v-hasPermi="['order:edit']">费用确认</el-button>
+        <el-button v-if="isNewPurchaseFlow(detail) && !isFreeCarOrder(detail)" icon="el-icon-coin" @click="handleFeeConfirmation(detail)" v-hasPermi="['order:edit']">费用确认</el-button>
         <el-button v-if="canAllocateVehicle" type="primary" icon="el-icon-truck" @click="handleAllocateVehicle(detail)" v-hasPermi="['order:edit']">分配实车</el-button>
         <el-button v-if="!isNewPurchaseFlow(detail) && !payment.id && !detail.orderPaidTime" type="primary" @click="handleCreatePayment(detail)">发起模拟支付</el-button>
         <el-button v-if="!isNewPurchaseFlow(detail) && payment.status === 'PENDING' && payment.paymentEnvironment === 'mock'" type="primary" @click="handleMockPayment(detail)">模拟支付成功</el-button>
@@ -365,7 +366,7 @@
 
 <script>
 import { allocateCarOrderVehicle, claimCarOrder, confirmCarOrderPayment, confirmCarOrderDelivery, confirmOrderFinalFees, createCarOrderDeliveryRectificationDraft, createCarOrderPayment, confirmMockCarOrderPayment, deleteCarOrderDeliveryMaterial, getCarOrder, getCarOrderDeliveryEmployees, getCarOrderDeliveryRecord, getCarOrderPayment, getOrderDepartmentTasks, listCarOrder, previewCarOrderDeliveryMaterial, refundCarOrderPayment, saveCarOrderDeliveryDraft, saveOrderFinalFees, updateOrderDepositAmount, uploadCarOrderDeliveryMaterial } from '@/api/dist/order'
-import { createCarOrderLicense } from '@/api/dist/carOrderLicense'
+import { createCarOrderLicense, ensureFreeCarOrderLicense } from '@/api/dist/carOrderLicense'
 
 export default {
   name: 'CarOrderAdmin',
@@ -594,6 +595,11 @@ export default {
     isNewPurchaseFlow(order) {
       return Boolean(order && order.orderType === 'new_car' && (order.purchaseStage || order.depositAmountCents !== undefined && order.depositAmountCents !== null))
     },
+    isFreeCarOrder(order) {
+      const purchaseStage = order && order.purchaseStage ? String(order.purchaseStage).toLowerCase() : ''
+      return Boolean(order && (order.paymentType === 'free_car' || order.paymentType === 'FREE_CAR'
+        || purchaseStage.indexOf('free_car_') === 0))
+    },
     formatPurchaseStage(value) {
       const map = {
         wait_deposit_confirmation: '等待确认定金',
@@ -608,16 +614,27 @@ export default {
         wait_vehicle: '待分配实车',
         ready_for_delivery: '待确认交付',
         awaiting_owner_delivery_confirmation: '待客户确认提车',
-        delivered: '已交付'
+        delivered: '已交付',
+        free_car_redemption_delivery: '免费车交付',
+        free_car_delivered: '免费车已交付',
+        free_car_license_pending: '免费车待办理牌证',
+        free_car_license_completed: '免费车牌证已完成'
       }
       return map[value] || value || '-'
     },
-    formatPaymentType(value) {
+    formatPaymentType(value, order) {
+      // 历史免费车可能仍保存为全款，优先按订单业务阶段展示免费车，避免把内部付款枚举暴露给后台用户。
+      if (this.isFreeCarOrder(order)) {
+        return '免费车'
+      }
       if (value === 'full') {
         return '全款'
       }
       if (value === 'loan') {
         return '贷款'
+      }
+      if (value === 'free_car' || value === 'FREE_CAR') {
+        return '免费车'
       }
       return value || '-'
     },
@@ -1131,9 +1148,12 @@ export default {
     },
     handleLicense(row) {
       this.$modal.confirm('确认将订单“' + row.orderNo + '”转入牌证办理？').then(() => {
-        return createCarOrderLicense(row.id)
+        // 免费车的 VIN 只可信任兑换记录，后台会在专用接口中读取并按订单幂等建单；普通订单继续使用原接口。
+        return this.isFreeCarOrder(row)
+          ? ensureFreeCarOrderLicense(row.id)
+          : createCarOrderLicense(row.id)
       }).then(() => {
-        this.$modal.msgSuccess('上牌工单已创建')
+        this.$modal.msgSuccess('已进入牌证办理')
         const licensePath = this.resolveBusinessMenuPath('carOrderLicense/handling')
         if (!licensePath) {
           this.$modal.msgWarning('当前账号未加载牌证办理菜单，请从牌证部菜单进入')

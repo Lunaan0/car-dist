@@ -37,6 +37,17 @@ public class OrderDetailVo
     private LocalDateTime createTime;
 
     /**
+     * 免费车兑换进度摘要。仅在免费车赠车订单返回，用于车主端展示兑换、核销、交付和牌证步骤；
+     * 不返回 VIN、交付凭证对象键等交付敏感资料。
+     */
+    private String freeCarRedemptionStatus;
+    private String freeCarRedemptionStatusText;
+    private LocalDateTime freeCarVerifiedTime;
+    private LocalDateTime freeCarDeliveredTime;
+    private String freeCarLicenseStatus;
+    private String freeCarLicenseStatusText;
+
+    /**
      * 配套礼品公开字段，仅详情接口装载。分页场景保持空列表，避免逐单查询礼品记录。
      */
     private List<CarOrderGiftPublicVO> gifts = Collections.emptyList();

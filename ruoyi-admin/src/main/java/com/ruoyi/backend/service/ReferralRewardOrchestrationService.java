@@ -388,6 +388,8 @@ public class ReferralRewardOrchestrationService {
         recovery.setAmountCents(-Math.abs(settledIncome.getAmountCents() == null ? 0L : settledIncome.getAmountCents()));
         recovery.setIncomeStatus("available");
         recovery.setAvailableTime(LocalDateTime.now());
+        // 退款追偿必须沿用原收益的来源门店，保证门店维度的正负流水可以一一对账。
+        recovery.setStoreId(settledIncome.getStoreId());
         recovery.setSourceUserId(settledIncome.getSourceUserId());
         recovery.setSourceRole("refund_recovery");
         recovery.setRuleSnapshot("{\"version\":\"owner_referral_v2\",\"sourceIncomeId\":"
@@ -720,10 +722,10 @@ public class ReferralRewardOrchestrationService {
             businessNo, amount, status, availableTime, sourceUserId, sourceRole, ruleSnapshot);
     }
 
-    /** 直推奖励使用推广发生时的门店快照；refereeStoreId 仅作为历史数据兼容回退。 */
+    /** 直推奖励只能使用推广发生时的来源门店，绝不能回退到客户购车门店。 */
     private Long referralStoreSnapshot(DistReferralRecord record) {
         if (record == null) return null;
-        return record.getReferrerStoreId() != null ? record.getReferrerStoreId() : record.getRefereeStoreId();
+        return record.getReferrerStoreId();
     }
 
     private void createIncome(Long userId, DistReferralRecord record, Long orderId, Long storeId,

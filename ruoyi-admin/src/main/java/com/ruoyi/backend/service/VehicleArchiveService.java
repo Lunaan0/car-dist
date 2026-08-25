@@ -237,6 +237,9 @@ public class VehicleArchiveService {
             || order == null || !Objects.equals(user.getStoreId(), order.getStoreId())) {
             throw new ServiceException("无权查看当前门店订单的车辆档案");
         }
+        if (!"new_car".equals(order.getOrderType())) {
+            throw new ServiceException("当前订单没有车辆档案");
+        }
         return order;
     }
 
@@ -505,6 +508,9 @@ public class VehicleArchiveService {
             : (order.getCustomerUserId() == null ? order.getUserId() : order.getCustomerUserId());
         if (order == null || !Objects.equals(ownerId, distUserId)) {
             throw new ServiceException("订单不存在或无权访问车辆档案");
+        }
+        if (!"new_car".equals(order.getOrderType())) {
+            throw new ServiceException("当前订单没有车辆档案");
         }
         return order;
     }

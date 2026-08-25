@@ -80,7 +80,7 @@ public class CarOrder extends BaseEntity {
     private String orderType;
 
     /**
-     * 付款方式：full-全款, loan-贷款
+     * 付款方式：full-全款, loan-贷款, free_car-免费车（仅赠车兑换订单使用）
      */
     private PaymentType paymentType;
 

@@ -2,6 +2,8 @@ package com.ruoyi.agent.websocket;
 
 import jakarta.annotation.PreDestroy;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.web.socket.CloseStatus;
 import org.springframework.web.socket.TextMessage;
@@ -21,6 +23,10 @@ import java.util.concurrent.atomic.AtomicBoolean;
 public class HumanCustomerSessionRegistry {
 
     private final Map<String, Map<String, WebSocketSession>> sessions = new ConcurrentHashMap<>();
+    private final Map<String, ConnectionActivity> activities = new ConcurrentHashMap<>();
+
+    @Value("${customer-service.websocket-idle-timeout-seconds:1800}")
+    private long idleTimeoutSeconds = 1800;
     /**
      * Spring DevTools 重启会先销毁旧容器、再异步触发底层连接关闭回调。
      * 停止标记用于阻断这段窗口内的新登记和消息发送，避免旧会话再次进入关闭流程。
@@ -33,8 +39,9 @@ public class HumanCustomerSessionRegistry {
             return;
         }
         String key = key(participantType, userId);
-        sessions.computeIfAbsent(key, ignored -> new ConcurrentHashMap<>())
-            .put(session.getId(), new ConcurrentWebSocketSessionDecorator(session, 10000, 128 * 1024));
+        WebSocketSession decorated = new ConcurrentWebSocketSessionDecorator(session, 10000, 128 * 1024);
+        sessions.computeIfAbsent(key, ignored -> new ConcurrentHashMap<>()).put(session.getId(), decorated);
+        activities.put(session.getId(), new ConnectionActivity(key, decorated, System.currentTimeMillis()));
     }
 
     public void unregister(String participantType, Long userId, String sessionId) {
@@ -44,6 +51,7 @@ public class HumanCustomerSessionRegistry {
             return;
         }
         userSessions.remove(sessionId);
+        activities.remove(sessionId);
         if (userSessions.isEmpty()) {
             sessions.remove(key, userSessions);
         }
@@ -61,6 +69,7 @@ public class HumanCustomerSessionRegistry {
         userSessions.values().forEach(session -> {
             try {
                 if (session.isOpen()) {
+                    touch(session);
                     session.sendMessage(new TextMessage(payload));
                 }
             } catch (IOException exception) {
@@ -83,6 +92,7 @@ public class HumanCustomerSessionRegistry {
             userSessions.values().forEach(session -> {
                 try {
                     if (session.isOpen()) {
+                        touch(session);
                         session.sendMessage(new TextMessage(payload));
                     }
                 } catch (IOException exception) {
@@ -107,7 +117,38 @@ public class HumanCustomerSessionRegistry {
         List<WebSocketSession> snapshot = new ArrayList<>();
         sessions.values().forEach(group -> snapshot.addAll(group.values()));
         sessions.clear();
+        activities.clear();
         snapshot.forEach(this::closeQuietly);
+    }
+
+    /**
+     * 仅按业务活动计时，心跳和连接本身不会刷新时间。超时只释放传输连接，绝不修改人工会话状态。
+     */
+    @Scheduled(fixedDelayString = "${customer-service.websocket-idle-check-interval-ms:60000}")
+    public void closeIdleConnections() {
+        if (stopping.get() || idleTimeoutSeconds <= 0) return;
+        long threshold = System.currentTimeMillis() - idleTimeoutSeconds * 1000L;
+        activities.forEach((sessionId, activity) -> {
+            if (activity.lastBusinessActivityAt() >= threshold || !activity.session().isOpen()) return;
+            try {
+                if (activity.session().isOpen()) {
+                    activity.session().sendMessage(new TextMessage(
+                        "{\"type\":\"transport_idle_closed\",\"data\":{\"reason\":\"idle_timeout\"}}"));
+                    activity.session().close(new CloseStatus(4001, "idle_timeout"));
+                }
+            } catch (IOException exception) {
+                log.debug("关闭人工客服空闲连接失败，sessionId={}", sessionId, exception);
+            } finally {
+                activities.remove(sessionId, activity);
+            }
+        });
+    }
+
+    /** WebSocket 收到业务消息时刷新业务活动时间。 */
+    public void markBusinessActivity(WebSocketSession session) {
+        if (session == null) return;
+        activities.computeIfPresent(session.getId(), (ignored, activity) ->
+            new ConnectionActivity(activity.key(), activity.session(), System.currentTimeMillis()));
     }
 
     public boolean isStopping() {
@@ -122,6 +163,13 @@ public class HumanCustomerSessionRegistry {
         } catch (IOException | RuntimeException ignored) {
             // 容器停止时底层通道可能已被 Tomcat 释放，继续关闭只会制造无意义的异常日志。
         }
+    }
+
+    private void touch(WebSocketSession session) {
+        markBusinessActivity(session);
+    }
+
+    private record ConnectionActivity(String key, WebSocketSession session, long lastBusinessActivityAt) {
     }
 
     private String key(String participantType, Long userId) {

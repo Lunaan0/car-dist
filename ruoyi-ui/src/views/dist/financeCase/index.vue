@@ -78,7 +78,7 @@
     <el-table v-loading="loading" :data="caseList" border>
       <el-table-column label="订单号" prop="orderNo" width="170" show-overflow-tooltip />
       <el-table-column label="客户" prop="customerName" width="110" show-overflow-tooltip />
-      <el-table-column label="付款方式" width="90" align="center"><template slot-scope="scope"><el-tag size="mini" :type="scope.row.paymentType === 'loan' ? 'warning' : 'success'">{{ scope.row.paymentType === 'loan' ? '贷款' : '全款' }}</el-tag></template></el-table-column>
+      <el-table-column label="付款方式" width="90" align="center"><template slot-scope="scope"><el-tag size="mini" :type="scope.row.paymentType === 'loan' ? 'warning' : (scope.row.paymentType === 'free_car' ? 'info' : 'success')">{{ paymentTypeText(scope.row.paymentType) }}</el-tag></template></el-table-column>
       <el-table-column label="车型版本" prop="variantName" min-width="150" show-overflow-tooltip />
       <el-table-column label="保险公司 / 保险产品" min-width="190" show-overflow-tooltip><template slot-scope="scope">{{ scope.row.insurerName || '-' }} / {{ scope.row.insuranceProductName || '-' }}</template></el-table-column>
       <el-table-column label="申请金额" width="130" align="right"><template slot-scope="scope">{{ money(scope.row.applicationAmountCents) }}</template></el-table-column>
@@ -671,6 +671,7 @@ export default {
         this.form.monthlyPaymentYuan = Number((Number(order.monthlyPaymentCents || 0) / 100).toFixed(2))
       }
     },
+    paymentTypeText(value) { return ({ loan: '贷款', LOAN: '贷款', full: '全款', FULL: '全款', free_car: '免费车', FREE_CAR: '免费车' })[value] || value || '-' },
     canEditPlan(detail) { return !!detail && detail.paymentType === 'loan' && ['draft', 'material_review', 'rejected', 'approval_in_progress'].includes(detail.status) },
     approvalPlanMissingFields,
     guideToCompleteApprovalPlan(targetStatus) {

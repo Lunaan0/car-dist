@@ -95,6 +95,7 @@
           <el-table-column label="补贴上限" prop="priceLimitCents" :formatter="formatCents" align="right" width="120" />
           <el-table-column label="车型/VIN" min-width="160" show-overflow-tooltip><template slot-scope="scope"><div>{{ scope.row.approvedVehicleModel || '待审核车型' }}</div><span class="table-subtext">{{ scope.row.vin || '尚未交付' }}</span></template></el-table-column>
           <el-table-column label="状态" width="105"><template slot-scope="scope"><el-tag size="small" :type="freeCarStatusMeta(scope.row.redemptionStatus).type">{{ freeCarStatusMeta(scope.row.redemptionStatus).label }}</el-tag></template></el-table-column>
+          <el-table-column label="核销信息" min-width="190"><template slot-scope="scope"><div>{{ freeCarCodeMeta(scope.row).label }}</div><span class="table-subtext">{{ freeCarCodeMeta(scope.row).detail }}</span></template></el-table-column>
           <el-table-column label="申请时间" prop="createTime" width="165"><template slot-scope="scope">{{ parseTime(scope.row.createTime) || '-' }}</template></el-table-column>
           <el-table-column label="操作" width="150" fixed="right"><template slot-scope="scope"><el-button v-if="scope.row.redemptionStatus === 'pending_review'" v-hasPermi="['dist:finance:withdrawal:audit']" type="text" @click="auditFreeCar(scope.row, 'approve')">通过</el-button><el-button v-if="scope.row.redemptionStatus === 'pending_review'" v-hasPermi="['dist:finance:withdrawal:audit']" type="text" class="danger" @click="auditFreeCar(scope.row, 'reject')">退回</el-button><span v-if="scope.row.redemptionStatus !== 'pending_review'" class="table-subtext">{{ scope.row.auditRemark || '已处理' }}</span></template></el-table-column>
         </el-table>
@@ -197,7 +198,7 @@ export default {
       statuses: [{ label: '待生效', value: 'pending' }, { label: '待结算', value: 'available' }, { label: '待入账', value: 'settling' }, { label: '可提现', value: 'settled' }, { label: '提现中', value: 'withdrawing' }, { label: '已提现', value: 'withdrawn' }, { label: '已冲正', value: 'reversed' }],
       withdrawalStatuses: [{ label: '待审核', value: 'pending', type: 'warning' }, { label: '已通过', value: 'approved', type: 'primary' }, { label: '已驳回', value: 'rejected', type: 'danger' }, { label: '已付款', value: 'paid', type: 'success' }, { label: '已取消', value: 'cancelled', type: 'info' }],
       freeCarLoading: false, freeCarRedemptions: [], freeCarTotal: 0, freeCarQuery: { pageNum: 1, pageSize: 20, status: undefined },
-      freeCarStatuses: [{ label: '待审核', value: 'pending_review', type: 'warning' }, { label: '已通过', value: 'approved', type: 'primary' }, { label: '待核销', value: 'code_issued', type: 'primary' }, { label: '已交付', value: 'delivered', type: 'success' }, { label: '已退回', value: 'rejected', type: 'danger' }],
+      freeCarStatuses: [{ label: '待审核', value: 'pending_review', type: 'warning' }, { label: '审核通过', value: 'approved', type: 'primary' }, { label: '待门店核验', value: 'code_issued', type: 'primary' }, { label: '已核验', value: 'verified', type: 'success' }, { label: '已交付', value: 'delivered', type: 'success' }, { label: '已退回', value: 'rejected', type: 'danger' }],
       profitLoading: false, profits: [], profitTotal: 0, profitQuery: { pageNum: 1, pageSize: 20 },
       profitDialogVisible: false, profitSubmitting: false,
       vehicleProfitVisible: false, vehicleProfitLoading: false, vehicleProfit: {},
@@ -241,7 +242,17 @@ export default {
     formatBenefitType(row, col, value) { const labels = { salesman_direct: '业务员直推', store_direct: '门店自营', store_assist: '门店协作', manager: '主管管理奖', region_dividend: '区域分红', store_milestone: '门店里程碑', region_dividend_recovery: '区域分红追偿' }; return labels[value] || value },
     settlementStatusLabel(value) { return { draft: '待复核', confirmed: '待入账', paid: '已入账', cancelled: '已取消' }[value] || value },
     withdrawalStatusMeta(value) { return this.withdrawalStatuses.find(item => item.value === value) || { label: value || '未知', type: 'info' } },
-    freeCarStatusMeta(value) { return this.freeCarStatuses.find(item => item.value === value) || { label: value || '未知', type: 'info' } },
+    freeCarStatusMeta(value) { return this.freeCarStatuses.find(item => item.value === value) || { label: '状态异常', type: 'info' } },
+    freeCarCodeMeta(row) {
+      const status = row && row.redemptionStatus
+      if (status === 'approved') return { label: '待用户生成核销码', detail: '审核已通过，可生成动态核销码' }
+      if (status === 'code_issued') return { label: '核销码已生成', detail: row.codeExpireTime ? `有效至 ${this.parseTime(row.codeExpireTime)}` : '等待门店核验' }
+      if (status === 'verified') return { label: '核销已通过', detail: row.verifiedTime ? `核验时间 ${this.parseTime(row.verifiedTime)}` : '等待登记交付' }
+      if (status === 'delivered') return { label: '核销已完成', detail: row.vin ? `VIN ${row.vin}` : '已完成交付' }
+      if (status === 'pending_review') return { label: '尚未进入核销', detail: '等待后台审核' }
+      if (status === 'rejected') return { label: '暂不可核销', detail: '用户可重新选择门店申请' }
+      return { label: '暂无核销信息', detail: '-' }
+    },
     paymentChannelLabel(value) { const item = this.paymentChannels.find(channel => channel.value === value); return item ? item.label : value || '-' },
     loadOverview() { getFinanceOverview().then(res => { this.overview = res.data || {} }) },
     loadLedgers() { this.loading = true; listFinanceLedgers(this.query).then(res => { const page = res.data || {}; this.ledgers = page.records || []; this.total = Number(page.total || 0) }).finally(() => { this.loading = false }) },

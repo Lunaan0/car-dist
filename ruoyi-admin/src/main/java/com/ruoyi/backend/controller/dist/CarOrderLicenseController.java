@@ -7,7 +7,6 @@ import com.ruoyi.backend.entity.dto.CarOrderLicenseMaterialReviewDTO;
 import com.ruoyi.backend.entity.dto.CarOrderLicenseTempPlateReviewDTO;
 import com.ruoyi.backend.entity.dto.CarOrderLicenseMortgageDTO;
 import com.ruoyi.backend.entity.dto.CarOrderLicenseTempPlateSaveDTO;
-import com.ruoyi.backend.entity.dto.CarOrderLicenseForceDeliveryDTO;
 import com.ruoyi.backend.entity.dto.CarOrderLicenseFormalDocRejectDTO;
 import com.ruoyi.backend.entity.dto.CarOrderLicenseMaterialSaveDTO;
 import com.ruoyi.backend.entity.dto.CarOrderLicensePageDTO;
@@ -83,6 +82,13 @@ public class CarOrderLicenseController {
         return Result.success(licenseService.createForOrder(orderId));
     }
 
+    @PreAuthorize("@ss.hasPermi('dist:car-order-license:add')")
+    @Log(title = "免费车牌证工单", businessType = BusinessType.INSERT)
+    @PostMapping("/free-car/{orderId}")
+    public Result<Long> ensureFreeCarForOrder(@PathVariable Long orderId) {
+        return Result.success(licenseService.ensureFreeCarForOrder(orderId));
+    }
+
     @PreAuthorize("@ss.hasPermi('dist:car-order-license:edit')")
     @Log(title = "上牌资料", businessType = BusinessType.INSERT)
     @PostMapping("/{id}/materials")
@@ -129,14 +135,6 @@ public class CarOrderLicenseController {
     @PostMapping("/temp-plate")
     public Result<Void> saveTempPlate(@Valid @RequestBody CarOrderLicenseTempPlateSaveDTO dto) {
         licenseService.saveTempPlate(dto);
-        return Result.success();
-    }
-
-    @PreAuthorize("@ss.hasPermi('dist:car-order-license:edit')")
-    @Log(title = "临牌强制交车放行", businessType = BusinessType.UPDATE)
-    @PutMapping("/force-delivery")
-    public Result<Void> forceDelivery(@Valid @RequestBody CarOrderLicenseForceDeliveryDTO dto) {
-        licenseService.forceDelivery(dto);
         return Result.success();
     }
 

@@ -28,6 +28,7 @@ import com.ruoyi.common.core.redis.RedisCache;
 import com.ruoyi.common.exception.ServiceException;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.context.ApplicationEventPublisher;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -51,8 +52,6 @@ public class HumanCustomerServiceImpl implements IHumanCustomerService {
 
     private static final int MAX_MESSAGE_LENGTH = 2000;
     private static final int WS_TICKET_EXPIRE_SECONDS = 300;
-    private static final int IDLE_SESSION_TIMEOUT_HOURS = 24;
-    private static final int ASSIGNED_WAIT_TIMEOUT_MINUTES = 3;
     private static final String WS_TICKET_PREFIX = "agent:human:ws-ticket:";
     private static final List<String> OPEN_STATUSES = List.of("waiting", "assigned", "chatting");
     private static final Set<String> VALID_SESSION_FILTER_STATUSES =
@@ -68,6 +67,12 @@ public class HumanCustomerServiceImpl implements IHumanCustomerService {
     private final IDistUserService distUserService;
     private final RedisCache redisCache;
     private final ApplicationEventPublisher eventPublisher;
+
+    @Value("${customer-service.session-idle-timeout-hours:24}")
+    private int idleSessionTimeoutHours = 24;
+
+    @Value("${customer-service.assigned-wait-timeout-minutes:3}")
+    private int assignedWaitTimeoutMinutes = 3;
 
     public HumanCustomerServiceImpl(HumanCustomerSessionMapper sessionMapper,
                                     HumanCustomerMessageMapper messageMapper,
@@ -197,7 +202,7 @@ public class HumanCustomerServiceImpl implements IHumanCustomerService {
     @Override
     public HumanCustomerUnreadCountVo unreadCountForSalesman(Long salesmanUserId) {
         requireSalesman(salesmanUserId);
-        LocalDateTime timeoutAt = LocalDateTime.now().minusMinutes(ASSIGNED_WAIT_TIMEOUT_MINUTES);
+        LocalDateTime timeoutAt = LocalDateTime.now().minusMinutes(assignedWaitTimeoutMinutes);
         Long unreadCount = sessionReadMapper.countUnreadOwnerMessagesForSalesman(salesmanUserId, timeoutAt);
         Long pendingCustomerCount = sessionReadMapper.countPendingCustomersForSalesman(salesmanUserId, timeoutAt);
         return new HumanCustomerUnreadCountVo(unreadCount == null ? 0L : unreadCount,
@@ -382,6 +387,7 @@ public class HumanCustomerServiceImpl implements IHumanCustomerService {
             throw new ServiceException("无权向该人工客服会话发送消息");
         }
         requireOpen(session);
+        reserveOpenSessionForMessage(sessionId);
         HumanCustomerMessageVo result = toMessageVo(saveMessage(session, "owner", ownerUserId,
             requireContent(content), "text", clientMessageId));
         publish(HumanCustomerSessionEvent.Type.MESSAGE_CREATED, toVo(requireSession(sessionId), 0L), result);
@@ -399,6 +405,7 @@ public class HumanCustomerServiceImpl implements IHumanCustomerService {
             accept(salesmanUserId, sessionId);
             session = requireSession(sessionId);
         }
+        reserveOpenSessionForMessage(sessionId);
         HumanCustomerMessageVo result = toMessageVo(saveMessage(session, "salesman", salesmanUserId,
             requireContent(content), "text", clientMessageId));
         HumanCustomerSession latest = requireSession(sessionId);
@@ -437,24 +444,27 @@ public class HumanCustomerServiceImpl implements IHumanCustomerService {
     }
 
     @Override
+    @Transactional(rollbackFor = Exception.class)
     public void expireIdleSessions() {
+        if (idleSessionTimeoutHours <= 0) {
+            return;
+        }
         LocalDateTime now = LocalDateTime.now();
         /*
          * waiting/assigned 是业务员尚未接入的待办，必须持续保留到接入或明确关闭，不能因
          * 临时离线而从所有业务员的待处理列表消失。只有已经接入的 chatting 会话才按空闲期关闭。
          */
-        sessionMapper.update(null, new LambdaUpdateWrapper<HumanCustomerSession>()
+        List<HumanCustomerSession> idleSessions = sessionMapper.selectList(new LambdaQueryWrapper<HumanCustomerSession>()
             .eq(HumanCustomerSession::getStatus, "chatting")
-            .lt(HumanCustomerSession::getLastMessageAt, now.minusHours(IDLE_SESSION_TIMEOUT_HOURS))
-            .set(HumanCustomerSession::getStatus, "closed")
-            .set(HumanCustomerSession::getClosedAt, now));
+            .lt(HumanCustomerSession::getLastMessageAt, now.minusHours(idleSessionTimeoutHours)));
+        idleSessions.forEach(session -> closeIdleChattingSession(session, now.minusHours(idleSessionTimeoutHours)));
     }
 
     @Override
     public void notifyExpiredAssignedSessions() {
         LocalDateTime now = LocalDateTime.now();
-        LocalDateTime lowerBound = now.minusMinutes(ASSIGNED_WAIT_TIMEOUT_MINUTES + 1L);
-        LocalDateTime upperBound = now.minusMinutes(ASSIGNED_WAIT_TIMEOUT_MINUTES);
+        LocalDateTime lowerBound = now.minusMinutes(assignedWaitTimeoutMinutes + 1L);
+        LocalDateTime upperBound = now.minusMinutes(assignedWaitTimeoutMinutes);
         LambdaQueryWrapper<HumanCustomerSession> query = new LambdaQueryWrapper<HumanCustomerSession>()
             .eq(HumanCustomerSession::getStatus, "assigned")
             .isNotNull(HumanCustomerSession::getSalesmanUserId)
@@ -476,10 +486,20 @@ public class HumanCustomerServiceImpl implements IHumanCustomerService {
             return toVo(session, 0L);
         }
         boolean publicWaitingSession = session.getSalesmanUserId() == null && "waiting".equals(session.getStatus());
+        LocalDateTime closedAt = LocalDateTime.now();
+        int updated = sessionMapper.update(null, new LambdaUpdateWrapper<HumanCustomerSession>()
+            .eq(HumanCustomerSession::getId, session.getId())
+            .in(HumanCustomerSession::getStatus, OPEN_STATUSES)
+            .set(HumanCustomerSession::getStatus, "closed")
+            .set(HumanCustomerSession::getClosedAt, closedAt)
+            .set(HumanCustomerSession::getLastMessageAt, closedAt));
+        if (updated == 0) {
+            // 并发关闭时以已提交的最终状态为准，不能重复写系统消息或重复广播关闭事件。
+            return toVo(requireSession(session.getId()), 0L);
+        }
         session.setStatus("closed");
-        session.setClosedAt(LocalDateTime.now());
-        session.setLastMessageAt(LocalDateTime.now());
-        sessionMapper.updateById(session);
+        session.setClosedAt(closedAt);
+        session.setLastMessageAt(closedAt);
         HumanCustomerMessage systemMessage = saveSystemMessage(session, systemContent);
         HumanCustomerSessionVo result = toVo(requireSession(session.getId()), 0L);
         publish(HumanCustomerSessionEvent.Type.CLOSED, result, toMessageVo(systemMessage));
@@ -488,6 +508,30 @@ public class HumanCustomerServiceImpl implements IHumanCustomerService {
             publish(HumanCustomerSessionEvent.Type.POOL_CHANGED, result, null);
         }
         return result;
+    }
+
+    private void closeIdleChattingSession(HumanCustomerSession session, LocalDateTime threshold) {
+        if (!"chatting".equals(session.getStatus())) {
+            return;
+        }
+        LocalDateTime closedAt = LocalDateTime.now();
+        int updated = sessionMapper.update(null, new LambdaUpdateWrapper<HumanCustomerSession>()
+            .eq(HumanCustomerSession::getId, session.getId())
+            .eq(HumanCustomerSession::getStatus, "chatting")
+            .lt(HumanCustomerSession::getLastMessageAt, threshold)
+            .set(HumanCustomerSession::getStatus, "closed")
+            .set(HumanCustomerSession::getClosedAt, closedAt)
+            .set(HumanCustomerSession::getLastMessageAt, closedAt));
+        if (updated == 0) {
+            // 条件更新失败表示发送事务已刷新活动时间或会话已被人工关闭，不能再补写关闭消息。
+            return;
+        }
+        session.setStatus("closed");
+        session.setClosedAt(closedAt);
+        session.setLastMessageAt(closedAt);
+        HumanCustomerMessage systemMessage = saveSystemMessage(session, "人工客服会话因长时间无消息已自动结束");
+        HumanCustomerSessionVo result = toVo(session, 0L);
+        publish(HumanCustomerSessionEvent.Type.CLOSED, result, toMessageVo(systemMessage));
     }
 
     private HumanCustomerSession findOpenSessionByOwner(Long ownerUserId) {
@@ -575,9 +619,22 @@ public class HumanCustomerServiceImpl implements IHumanCustomerService {
             }
             throw exception;
         }
-        session.setLastMessageAt(LocalDateTime.now());
-        sessionMapper.updateById(session);
+        // 只更新活动时间，不能把发送前读取到的旧 status 写回数据库覆盖并发关闭结果。
+        sessionMapper.update(null, new LambdaUpdateWrapper<HumanCustomerSession>()
+            .eq(HumanCustomerSession::getId, session.getId())
+            .set(HumanCustomerSession::getLastMessageAt, LocalDateTime.now()));
         return message;
+    }
+
+    private void reserveOpenSessionForMessage(String sessionId) {
+        int updated = sessionMapper.update(null, new LambdaUpdateWrapper<HumanCustomerSession>()
+            .eq(HumanCustomerSession::getId, sessionId)
+            .in(HumanCustomerSession::getStatus, OPEN_STATUSES)
+            .set(HumanCustomerSession::getLastMessageAt, LocalDateTime.now()));
+        if (updated == 0) {
+            // 该条件更新会持有行锁直到当前发送事务结束，使自动关闭只能在消息提交前或提交后发生。
+            throw new ServiceException("人工客服会话已结束，无法继续发送消息");
+        }
     }
 
     private HumanCustomerMessage saveSystemMessage(HumanCustomerSession session, String content) {
@@ -621,7 +678,7 @@ public class HumanCustomerServiceImpl implements IHumanCustomerService {
     }
 
     private void addAssignedTimeoutCondition(LambdaQueryWrapper<HumanCustomerSession> query, LocalDateTime now) {
-        LocalDateTime threshold = now.minusMinutes(ASSIGNED_WAIT_TIMEOUT_MINUTES);
+        LocalDateTime threshold = now.minusMinutes(assignedWaitTimeoutMinutes);
         query.and(wrapper -> wrapper.and(nested -> nested.isNotNull(HumanCustomerSession::getAssignedAt)
                 .le(HumanCustomerSession::getAssignedAt, threshold))
             .or(nested -> nested.isNull(HumanCustomerSession::getAssignedAt)
@@ -629,7 +686,7 @@ public class HumanCustomerServiceImpl implements IHumanCustomerService {
     }
 
     private void addAssignedTimeoutCondition(LambdaUpdateWrapper<HumanCustomerSession> query, LocalDateTime now) {
-        LocalDateTime threshold = now.minusMinutes(ASSIGNED_WAIT_TIMEOUT_MINUTES);
+        LocalDateTime threshold = now.minusMinutes(assignedWaitTimeoutMinutes);
         query.and(wrapper -> wrapper.and(nested -> nested.isNotNull(HumanCustomerSession::getAssignedAt)
                 .le(HumanCustomerSession::getAssignedAt, threshold))
             .or(nested -> nested.isNull(HumanCustomerSession::getAssignedAt)
@@ -644,7 +701,7 @@ public class HumanCustomerServiceImpl implements IHumanCustomerService {
         if (assignedAt == null && session.getCreateTime() != null) {
             assignedAt = session.getCreateTime().toInstant().atZone(ZoneId.systemDefault()).toLocalDateTime();
         }
-        return assignedAt != null && !assignedAt.isAfter(now.minusMinutes(ASSIGNED_WAIT_TIMEOUT_MINUTES));
+        return assignedAt != null && !assignedAt.isAfter(now.minusMinutes(assignedWaitTimeoutMinutes));
     }
 
     private DistUser requireOwner(Long ownerUserId) {

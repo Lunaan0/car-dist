@@ -15,6 +15,9 @@ public interface IAgentConversationService {
     /** 查询北京时间当天最后活跃的 AI 会话；当天尚未提问时返回 null，且不创建空会话。 */
     AgentTodayConversationVo getTodayConversation(Long userId);
 
+    /** 按会话 ID 查询当前车主有权访问的已完成 AI 消息，支持跨天恢复。 */
+    AgentTodayConversationVo getConversation(Long userId, String conversationId);
+
     /** 流式回答正常结束后持久化完整助手文本。 */
     void completeAssistant(String conversationId, Long userId, Long userMessageId, String content);
 

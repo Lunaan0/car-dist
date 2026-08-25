@@ -69,6 +69,12 @@ public class AppReferralIncomeVO {
         private List<String> availableModes;
         private Boolean modeLocked;
         private Boolean canConvertFreeCarToCash;
+        @Schema(description = "免费全款车模式下已完成有效交车的推荐数量", example = "6")
+        private Integer freeCarProgress;
+        @Schema(description = "免费全款车目标剩余有效交车数量，达到目标后为0", example = "4")
+        private Integer freeCarRemainingCount;
+        @Schema(description = "不能将免费全款车转换为奖励金时的具体原因")
+        private String conversionRejectReason;
         private String lockReason;
         private Integer revision;
         private String ruleVersion;
@@ -98,11 +104,15 @@ public class AppReferralIncomeVO {
         private String applicationNo;
         private String status;
         private String statusText;
+        /** 审核通过后创建的赠车订单，供车主进入免费车上牌流程。 */
+        private Long giftOrderId;
         private Long storeId;
         private String storeName;
         private String approvedVehicleModel;
         private String rejectReason;
         private LocalDateTime codeExpireTime;
+        /** 门店核验动态码的时间；明文动态码只在生成接口中返回，不进入收益汇总。 */
+        private LocalDateTime verifiedTime;
         private Boolean canApply;
         private Boolean canShowCode;
     }

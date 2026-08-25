@@ -17,6 +17,13 @@ ruoyi:
 promotion:
   h5-base-url: ${PROMOTION_H5_BASE_URL:https://aiku.car.com}
 
+# 人工客服业务会话与实时通道分层配置；实时连接超时不会改变人工会话状态。
+customer-service:
+  websocket-idle-timeout-seconds: ${CUSTOMER_SERVICE_WEBSOCKET_IDLE_TIMEOUT_SECONDS:1800}
+  websocket-idle-check-interval-ms: ${CUSTOMER_SERVICE_WEBSOCKET_IDLE_CHECK_INTERVAL_MS:60000}
+  session-idle-timeout-hours: ${CUSTOMER_SERVICE_SESSION_IDLE_TIMEOUT_HOURS:24}
+  assigned-wait-timeout-minutes: ${CUSTOMER_SERVICE_ASSIGNED_WAIT_TIMEOUT_MINUTES:3}
+
 # 开发环境配置
 server:
   # 服务器的HTTP端口，默认为8080

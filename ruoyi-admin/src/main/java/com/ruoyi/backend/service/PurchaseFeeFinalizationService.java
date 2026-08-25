@@ -378,6 +378,9 @@ public class PurchaseFeeFinalizationService {
 
     /** 最终费用属于合同后的尾款准备环节，不能借确认动作跳过定金或合同。 */
     private void assertFeeFinalizationAvailable(CarOrder order) {
+        if (PaymentType.FREE_CAR.equals(order.getPaymentType())) {
+            throw new ServiceException("免费车订单无需确认最终费用");
+        }
         if (CarOrderStatus.CANCELED.equals(order.getOrderStatus()) || order.getDeliveredTime() != null) {
             throw new ServiceException("已取消或已交付的订单不能确认最终费用");
         }

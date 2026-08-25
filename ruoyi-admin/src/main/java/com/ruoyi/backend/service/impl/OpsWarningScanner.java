@@ -32,6 +32,7 @@ import com.ruoyi.backend.mapper.DistChargingOrderMapper;
 import com.ruoyi.backend.mapper.DistMaintenanceOrderMapper;
 import com.ruoyi.backend.mapper.DistRescueOrderMapper;
 import com.ruoyi.backend.mapper.DistBusinessAttributionSnapshotMapper;
+import com.ruoyi.backend.utils.DistUserDisplayUtils;
 import com.ruoyi.common.utils.DateUtils;
 import com.ruoyi.common.utils.StringUtils;
 import lombok.RequiredArgsConstructor;
@@ -137,7 +138,7 @@ class OpsWarningScanner {
                 .applySubjectStoreContext(order.getUserId(), user, order.getStoreId(), store)
                 .setWarningTitle("订单滞留超过" + thresholdMinutes + "分钟")
                 .setWarningContent("订单" + safeValue(order.getOrderNo()) + "当前仍未完结，客户="
-                    + resolveDisplayName(customer) + "，负责人=" + resolveDisplayName(user))
+                    + displayName(customer) + "，负责人=" + displayName(user))
                 .setMetricValue("滞留" + Math.max(overdueDays, 0) + "天")
                 .setOverdueDays(Math.max(overdueDays, 0)));
         }
@@ -293,7 +294,7 @@ class OpsWarningScanner {
                 .applySubjectStoreContext(order.getUserId(), user, order.getStoreId(), store)
                 .setWarningTitle("月供已逾期")
                 .setWarningContent("订单" + safeValue(order.getOrderNo()) + "第" + safeValue(repayment.getPeriodNo())
-                    + "期月供未按时支付，客户=" + resolveDisplayName(customer))
+                    + "期月供未按时支付，客户=" + displayName(customer))
                 .setMetricValue(centsToYuanText(repayment.getDueAmountCents()))
                 .setOverdueDays(overdueDays));
         }
@@ -332,7 +333,7 @@ class OpsWarningScanner {
                 .setRelatedOrderId(order.getId())
                 .applySubjectStoreContext(order.getUserId(), user, order.getStoreId(), store)
                 .setWarningTitle("保险已到期未续保")
-                .setWarningContent("客户" + resolveDisplayName(customer) + "的车险已到期，订单="
+                .setWarningContent("客户" + displayName(customer) + "的车险已到期，订单="
                     + safeValue(order.getOrderNo()) + "，联系电话="
                     + safeValue(customer == null ? null : customer.getPhone()))
                 .setMetricValue(info.getInsuranceExpireDate().format(DATE_FORMATTER))
@@ -373,7 +374,7 @@ class OpsWarningScanner {
                 .setRelatedOrderId(order.getId())
                 .applySubjectStoreContext(order.getUserId(), user, order.getStoreId(), store)
                 .setWarningTitle("客户保养已超提醒里程")
-                .setWarningContent("客户" + resolveDisplayName(customer) + "尚未完成保养跟进，订单="
+                .setWarningContent("客户" + displayName(customer) + "尚未完成保养跟进，订单="
                     + safeValue(order.getOrderNo()) + "，联系电话="
                     + safeValue(customer == null ? null : customer.getPhone()))
                 .setMetricValue("超出" + exceededKm + "km")
@@ -411,7 +412,7 @@ class OpsWarningScanner {
                 .setBusinessNo(user.getUsername())
                 .applySubjectStoreContext(user.getId(), user, user.getStoreId(), store)
                 .setWarningTitle("分销权益已过期")
-                .setWarningContent("合作主体" + resolveDisplayName(user) + "的分销权益已过期，账号="
+                .setWarningContent("合作主体" + displayName(user) + "的分销权益已过期，账号="
                     + safeValue(user.getUsername()))
                 .setMetricValue(userRole.getDistributorExpireAt().format(DATE_TIME_FORMATTER))
                 .setOverdueDays(overdueDays));
@@ -461,17 +462,9 @@ class OpsWarningScanner {
         return warningType + ":" + businessType + ":" + businessId;
     }
 
-    private String resolveDisplayName(DistUser user) {
-        if (user == null) {
-            return "-";
-        }
-        if (StringUtils.isNotEmpty(user.getRealName())) {
-            return user.getRealName().trim();
-        }
-        if (StringUtils.isNotEmpty(user.getUsername())) {
-            return user.getUsername().trim();
-        }
-        return "ID:" + user.getId();
+    private String displayName(DistUser user) {
+        return DistUserDisplayUtils.displayNameOrDefault(
+            user, user == null ? "-" : "ID:" + user.getId());
     }
 
     private String centsToYuanText(Long cents) {

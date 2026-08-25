@@ -70,14 +70,14 @@ public class OrderDeliveryService {
     private final ObjectStorageService objectStorageService;
 
     public OrderDeliveryVO getForAdmin(Long orderId) {
-        orderService.assertAdminOrderAccessible(orderId, "order:query");
+        assertAdminNewCarOrderAccessible(orderId, "order:query");
         // 当前草稿的可编辑事实必须由服务端给出，前端不能仅凭状态自行推断权限。
         return toView(loadLatest(orderId), true, true, false);
     }
 
     /** 牌证工单只读投影，权限和数据范围使用牌证查询权限计算，不能继承订单编辑能力。 */
     public OrderDeliveryVO getForLicenseDepartment(Long orderId) {
-        orderService.assertAdminOrderAccessible(orderId, "dist:car-order-license:query");
+        assertAdminNewCarOrderAccessible(orderId, "dist:car-order-license:query");
         return toView(loadLatest(orderId), false, false, false);
     }
 
@@ -119,7 +119,7 @@ public class OrderDeliveryService {
 
     @Transactional(rollbackFor = Exception.class)
     public OrderDeliveryVO saveAdminDraft(Long orderId, OrderDeliveryDraftDTO dto) {
-        orderService.assertAdminOrderAccessible(orderId, "order:edit");
+        assertAdminNewCarOrderAccessible(orderId, "order:edit");
         return saveDraft(orderId, dto, "ADMIN", SecurityUtils.getUserId(), SecurityUtils.getUsername());
     }
 
@@ -131,7 +131,7 @@ public class OrderDeliveryService {
 
     @Transactional(rollbackFor = Exception.class)
     public OrderDeliveryVO createAdminRectificationDraft(Long orderId) {
-        orderService.assertAdminOrderAccessible(orderId, "order:edit");
+        assertAdminNewCarOrderAccessible(orderId, "order:edit");
         return createRectificationDraft(orderId, SecurityUtils.getUserId(), SecurityUtils.getUsername());
     }
 
@@ -144,7 +144,7 @@ public class OrderDeliveryService {
     @Transactional(rollbackFor = Exception.class)
     public OrderDeliveryMaterialVO uploadAdminMaterial(Long orderId, String materialType, String materialName,
                                                         MultipartFile file) {
-        orderService.assertAdminOrderAccessible(orderId, "order:edit");
+        assertAdminNewCarOrderAccessible(orderId, "order:edit");
         return uploadMaterial(orderId, materialType, materialName, file, SecurityUtils.getUsername());
     }
 
@@ -157,7 +157,7 @@ public class OrderDeliveryService {
 
     @Transactional(rollbackFor = Exception.class)
     public void deleteAdminMaterial(Long orderId, Long materialId) {
-        orderService.assertAdminOrderAccessible(orderId, "order:edit");
+        assertAdminNewCarOrderAccessible(orderId, "order:edit");
         deleteMaterial(orderId, materialId);
     }
 
@@ -169,7 +169,7 @@ public class OrderDeliveryService {
 
     @Transactional(rollbackFor = Exception.class)
     public void submitAdmin(Long orderId) {
-        orderService.assertAdminOrderAccessible(orderId, "order:edit");
+        assertAdminNewCarOrderAccessible(orderId, "order:edit");
         submit(orderId, "ADMIN", SecurityUtils.getUserId(), SecurityUtils.getUsername());
     }
 
@@ -266,17 +266,17 @@ public class OrderDeliveryService {
     }
 
     public String previewForAdmin(Long orderId, Long materialId) {
-        orderService.assertAdminOrderAccessible(orderId, "order:query");
+        assertAdminNewCarOrderAccessible(orderId, "order:query");
         return preview(orderId, materialId);
     }
 
     public String previewForLicenseDepartment(Long orderId, Long materialId) {
-        orderService.assertAdminOrderAccessible(orderId, "dist:car-order-license:query");
+        assertAdminNewCarOrderAccessible(orderId, "dist:car-order-license:query");
         return preview(orderId, materialId);
     }
 
     public String downloadForLicenseDepartment(Long orderId, Long materialId) {
-        orderService.assertAdminOrderAccessible(orderId, "dist:car-order-license:query");
+        assertAdminNewCarOrderAccessible(orderId, "dist:car-order-license:query");
         CarOrderDeliveryMaterial material = requireMaterial(orderId, materialId);
         return objectStorageService.createPresignedDownloadUrl(null, material.getObjectKey(), material.getFileName());
     }
@@ -462,10 +462,7 @@ public class OrderDeliveryService {
         boolean normalRelease = license != null
             && "APPROVED".equals(license.getTempPlateReviewStatus())
             && "TEMP_PLATE_COMPLETED".equals(license.getLicenseStatus());
-        boolean forcedRelease = license != null
-            && "READY_FOR_DELIVERY".equals(license.getLicenseStatus())
-            && hasText(license.getForcedDeliveryReason());
-        if (!normalRelease && !forcedRelease) {
+        if (!normalRelease) {
             throw new ServiceException("临牌审核放行后才能提交交车资料");
         }
     }
@@ -551,6 +548,9 @@ public class OrderDeliveryService {
             || order == null || !Objects.equals(user.getStoreId(), order.getStoreId())) {
             throw new ServiceException("无权操作当前门店订单");
         }
+        if (!"new_car".equals(order.getOrderType())) {
+            throw new ServiceException("当前订单不是新车购车订单，不能办理交车");
+        }
         return user;
     }
 
@@ -558,7 +558,22 @@ public class OrderDeliveryService {
         CarOrder order = orderMapper.selectById(orderId);
         Long customerId = order == null ? null : (order.getCustomerUserId() == null ? order.getUserId() : order.getCustomerUserId());
         if (order == null || !Objects.equals(customerId, ownerUserId)) throw new ServiceException("无权操作当前订单交车确认");
+        if (!"new_car".equals(order.getOrderType())) {
+            throw new ServiceException("当前订单不是新车购车订单，不能办理交车");
+        }
         return order;
+    }
+
+    /** 后台访问保留既有数据权限校验，并将交车资料限定为新车购车订单。 */
+    private void assertAdminNewCarOrderAccessible(Long orderId, String permission) {
+        orderService.assertAdminOrderAccessible(orderId, permission);
+        CarOrder order = orderMapper.selectById(orderId);
+        if (order == null) {
+            throw new ServiceException("订单不存在");
+        }
+        if (!"new_car".equals(order.getOrderType())) {
+            throw new ServiceException("当前订单不是新车购车订单，不能办理交车");
+        }
     }
 
     private String preview(Long orderId, Long materialId) {

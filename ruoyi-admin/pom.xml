@@ -566,6 +566,14 @@
                             <testIncludes combine.self="override">
                                 <testInclude>**/PurchaseInvoiceEligibilityServiceTest.java</testInclude>
                                 <testInclude>**/OwnerReferralProgramServiceModeTest.java</testInclude>
+                                <testInclude>**/VehicleArchiveServiceAccessTest.java</testInclude>
+                                <testInclude>**/OwnerFreeCarEntitlementRepairSqlTest.java</testInclude>
+                                <testInclude>**/ReferralRewardStoreSnapshotTest.java</testInclude>
+                                <testInclude>**/OwnerLicenseApplicationServiceTest.java</testInclude>
+                                <testInclude>**/OrderDeliveryServiceAccessTest.java</testInclude>
+                                <testInclude>**/CarOrderLicenseServiceAccessTest.java</testInclude>
+                                <testInclude>**/CarOrderLicenseFormalDocumentServiceTest.java</testInclude>
+                                <testInclude>**/ReferralRewardOrchestrationServiceTest.java</testInclude>
                             </testIncludes>
                         </configuration>
                     </plugin>
@@ -577,6 +585,42 @@
                             <includes combine.self="override">
                                 <include>**/PurchaseInvoiceEligibilityServiceTest.java</include>
                                 <include>**/OwnerReferralProgramServiceModeTest.java</include>
+                                <include>**/VehicleArchiveServiceAccessTest.java</include>
+                                <include>**/OwnerFreeCarEntitlementRepairSqlTest.java</include>
+                                <include>**/ReferralRewardStoreSnapshotTest.java</include>
+                                <include>**/OwnerLicenseApplicationServiceTest.java</include>
+                                <include>**/OrderDeliveryServiceAccessTest.java</include>
+                                <include>**/CarOrderLicenseServiceAccessTest.java</include>
+                                <include>**/CarOrderLicenseFormalDocumentServiceTest.java</include>
+                                <include>**/ReferralRewardOrchestrationServiceTest.java</include>
+                            </includes>
+                        </configuration>
+                    </plugin>
+                </plugins>
+            </build>
+        </profile>
+        <!-- 代理后市场订单链路专项回归集；隔离仓库中尚未更新构造器的历史测试。 -->
+        <profile>
+            <id>agent-order-tests</id>
+            <build>
+                <plugins>
+                    <plugin>
+                        <groupId>org.apache.maven.plugins</groupId>
+                        <artifactId>maven-compiler-plugin</artifactId>
+                        <configuration>
+                            <useIncrementalCompilation>false</useIncrementalCompilation>
+                            <testIncludes combine.self="override">
+                                <testInclude>**/AppAgentServiceCommitIntegrationTest.java</testInclude>
+                            </testIncludes>
+                        </configuration>
+                    </plugin>
+                    <plugin>
+                        <groupId>org.apache.maven.plugins</groupId>
+                        <artifactId>maven-surefire-plugin</artifactId>
+                        <version>3.5.3</version>
+                        <configuration>
+                            <includes combine.self="override">
+                                <include>**/AppAgentServiceCommitIntegrationTest.java</include>
                             </includes>
                         </configuration>
                     </plugin>

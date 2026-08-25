@@ -451,6 +451,9 @@ public class UniversalPaymentServiceImpl implements IUniversalPaymentService {
     private Target carDepositTarget(Long userId, Long id) {
         CarOrder order = require(carOrderMapper.selectById(id), "购车订单不存在");
         assertCarOwner(userId, order);
+        if (PaymentType.FREE_CAR.equals(order.getPaymentType())) {
+            throw new ServiceException("免费车订单无需支付定金");
+        }
         if (CarOrderStatus.CANCELED.equals(order.getOrderStatus()) || order.getDeliveredTime() != null) {
             throw new ServiceException("当前购车订单不可支付定金");
         }
@@ -470,6 +473,9 @@ public class UniversalPaymentServiceImpl implements IUniversalPaymentService {
     private Target carFinalPaymentTarget(Long userId, Long id) {
         CarOrder order = require(carOrderMapper.selectById(id), "购车订单不存在");
         assertCarOwner(userId, order);
+        if (PaymentType.FREE_CAR.equals(order.getPaymentType())) {
+            throw new ServiceException("免费车订单无需支付尾款");
+        }
         if (order.getDepositPaidTime() == null) {
             throw new ServiceException("请先完成购车定金支付");
         }
