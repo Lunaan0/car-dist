@@ -15,10 +15,8 @@ import com.ruoyi.backend.entity.domain.DistStore;
 import com.ruoyi.backend.entity.domain.DistUser;
 import com.ruoyi.backend.entity.domain.DistUserRole;
 import com.ruoyi.backend.entity.dto.AppFreeCarApplyDTO;
-import com.ruoyi.backend.entity.dto.AppFreeCarDeliverDTO;
-import com.ruoyi.backend.entity.dto.AppFreeCarResumeDeliverDTO;
 import com.ruoyi.backend.entity.dto.AppReferralRewardModeDTO;
-import com.ruoyi.backend.entity.dto.FreeCarRedemptionAuditDTO;
+import com.ruoyi.backend.entity.dto.StoreFreeCarReviewDTO;
 import com.ruoyi.backend.entity.vo.AppFreeCarCodeVO;
 import com.ruoyi.backend.entity.vo.AppFreeCarStoreVO;
 import com.ruoyi.backend.entity.vo.AppReferralIncomeVO;
@@ -45,6 +43,7 @@ import com.ruoyi.common.utils.uuid.IdUtils;
 import com.ruoyi.system.service.ISysConfigService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.dao.DuplicateKeyException;
+import org.springframework.context.annotation.Lazy;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -64,6 +63,7 @@ import java.util.Objects;
 
 /** 车主转介绍 V3 方案、逐单权益和免费车兑换状态机。 */
 @Service
+@Lazy
 @RequiredArgsConstructor
 public class OwnerReferralProgramService {
     public static final String RULE_VERSION = "owner_referral_v3";
@@ -72,6 +72,13 @@ public class OwnerReferralProgramService {
     public static final String MODE_FREE_CAR = "FREE_CAR";
     public static final String MODE_LOAN_OFFSET = "LOAN_OFFSET";
     public static final String FREE_CAR_EXCLUSION = "FREE_CAR_REDEMPTION";
+    public static final String REDEMPTION_PENDING_STORE_REVIEW = "pending_store_review";
+    public static final String REDEMPTION_STORE_APPROVED = "store_approved";
+    public static final String REDEMPTION_STORE_REJECTED = "store_rejected";
+    public static final String REDEMPTION_CODE_ISSUED = "code_issued";
+    public static final String REDEMPTION_QUALIFIED = "qualified";
+    public static final String REDEMPTION_ORDER_LOCKED = "order_locked";
+    public static final String REDEMPTION_CONSUMED = "consumed";
     private static final String CUTOVER_KEY = "dist.referral.owner.v3.cutover";
     private static final LocalDateTime DEFAULT_CUTOVER = LocalDateTime.of(2026, 8, 21, 0, 0);
     private static final SecureRandom RANDOM = new SecureRandom();
@@ -95,6 +102,7 @@ public class OwnerReferralProgramService {
     private final FinanceComplianceService financeComplianceService;
     private final ISysConfigService sysConfigService;
     private final ICarOrderLicenseService carOrderLicenseService;
+    private final DistMessageNotifyService messageNotifyService;
 
     public boolean isV3(CarOrder order) {
         return order != null && order.getDepositPaidTime() != null
@@ -331,23 +339,19 @@ public class OwnerReferralProgramService {
         return result;
     }
 
-    /** 门店侧只下发办理所需的脱敏申请信息，不暴露动态码、VIN 与交付凭证对象键。 */
+    /** 申请人主动填写的联系电话用于门店电话回访；动态码仍不会进入列表接口。 */
     private StoreFreeCarRedemptionVO toStoreRedemptionVO(DistFreeCarRedemption item) {
-        DistUser applicant = item.getApplicantUserId() == null ? null : userService.getById(item.getApplicantUserId());
         String itemStatus = item.getRedemptionStatus();
         return StoreFreeCarRedemptionVO.builder()
             .id(item.getId()).applicationNo(item.getApplicationNo())
-            .applicantName(applicant == null ? null : applicant.getRealName())
-            .applicantPhone(maskPhone(applicant == null ? null : applicant.getPhone()))
+            .applicantName(item.getApplicantName()).applicantPhone(item.getApplicantPhone())
             .status(itemStatus).statusText(redemptionStatusText(itemStatus))
-            .approvedVehicleModel(item.getApprovedVehicleModel()).createTime(toLocalDateTime(item.getCreateTime()))
-            .auditTime(item.getAuditTime()).verifiedTime(item.getVerifiedTime()).deliveredTime(item.getDeliveredTime())
-            .canVerify("code_issued".equals(itemStatus)).canDeliver("verified".equals(itemStatus)).build();
-    }
-
-    private String maskPhone(String phone) {
-        if (phone == null || phone.length() < 7) return phone;
-        return phone.substring(0, 3) + "****" + phone.substring(phone.length() - 4);
+            .reviewRemark(item.getStoreReviewRemark()).subsidyCapCents(item.getPriceLimitCents())
+            .orderId(item.getGiftOrderId()).createTime(toLocalDateTime(item.getCreateTime()))
+            .auditTime(item.getStoreReviewTime()).verifiedTime(item.getVerifiedTime())
+            .qualifiedTime(item.getQualifiedTime()).deliveredTime(item.getDeliveredTime())
+            .canReview(REDEMPTION_PENDING_STORE_REVIEW.equals(itemStatus))
+            .canVerify(REDEMPTION_CODE_ISSUED.equals(itemStatus)).build();
     }
 
     private LocalDateTime toLocalDateTime(Date value) {
@@ -356,13 +360,13 @@ public class OwnerReferralProgramService {
 
     private String redemptionStatusText(String status) {
         return switch (String.valueOf(status)) {
-            case "pending_review" -> "审核中";
-            case "approved" -> "审核通过";
-            case "code_issued" -> "待门店核验";
-            case "verified" -> "已核验";
-            case "delivered" -> "已交车，待上牌";
-            case "license_completed" -> "上牌已完成";
-            case "rejected" -> "已退回";
+            case REDEMPTION_PENDING_STORE_REVIEW -> "待门店审核";
+            case REDEMPTION_STORE_APPROVED -> "门店审核通过";
+            case REDEMPTION_STORE_REJECTED -> "门店已退回";
+            case REDEMPTION_CODE_ISSUED -> "待门店核销";
+            case REDEMPTION_QUALIFIED -> "购车资格已生效";
+            case REDEMPTION_ORDER_LOCKED -> "已下单，待签合同";
+            case REDEMPTION_CONSUMED -> "资格已使用";
             default -> "状态异常";
         };
     }
@@ -380,46 +384,65 @@ public class OwnerReferralProgramService {
         if (Integer.valueOf(1).equals(program.getFreeCarUsed())) throw new ServiceException("免费车机会已使用");
         int targetCount = program.getTargetCount() == null ? 10 : Math.max(program.getTargetCount(), 1);
         if (freeCarProgress(program.getId()) < targetCount) throw new ServiceException("尚未达到免费车兑换进度");
-        if (redemptionMapper.selectCount(new LambdaQueryWrapper<DistFreeCarRedemption>()
-            .eq(DistFreeCarRedemption::getProgramId, program.getId())
-            .in(DistFreeCarRedemption::getRedemptionStatus,
-                "pending_review", "approved", "code_issued", "verified")) > 0) {
-            throw new ServiceException("已有兑换申请正在处理中");
-        }
         DistStore store = storeService.getById(dto.getStoreId());
         if (store == null || !"0".equals(store.getStatus()) || !"signed".equals(store.getContractStatus())) {
             throw new ServiceException("所选门店当前不可交付，请重新选择");
         }
-        // 兑换申请本身不是一张购车订单，不能把车主用于取得推广资格的已付款订单
-        // 误标成赠车订单。真正赠送车辆的订单由后台/门店交付流程创建后，再按
-        // FREE_CAR_REDEMPTION 标记 commissionEligible=false。
-        DistFreeCarRedemption redemption = new DistFreeCarRedemption();
-        redemption.setApplicationNo("FCR" + IdUtils.fastSimpleUUID().substring(0, 18).toUpperCase());
-        redemption.setProgramId(program.getId());
-        redemption.setApplicantUserId(userId);
-        redemption.setQualificationOrderId(program.getQualificationOrderId());
+        String applicantName = normalizeApplicantName(dto.getApplicantName());
+        String applicantPhone = normalizeApplicantPhone(dto.getApplicantPhone());
+        DistFreeCarRedemption redemption = redemptionMapper.selectOne(
+            new LambdaQueryWrapper<DistFreeCarRedemption>()
+                .eq(DistFreeCarRedemption::getProgramId, program.getId()).last("FOR UPDATE"), false);
+        String beforeStatus = redemption == null ? null : redemption.getRedemptionStatus();
+        if (redemption != null && !REDEMPTION_STORE_REJECTED.equals(beforeStatus)) {
+            throw new ServiceException("已有免费车申请正在处理中或资格已经生效");
+        }
+        if (redemption == null) {
+            redemption = new DistFreeCarRedemption();
+            redemption.setApplicationNo("FCR" + IdUtils.fastSimpleUUID().substring(0, 18).toUpperCase());
+            redemption.setProgramId(program.getId());
+            redemption.setApplicantUserId(userId);
+            redemption.setQualificationOrderId(program.getQualificationOrderId());
+            redemption.setRevision(0);
+            redemption.setCreateBy("owner-referral-app");
+        }
         redemption.setSelectedStoreId(store.getId());
         redemption.setSelectedStoreName(store.getStoreName());
         redemption.setTargetCountSnapshot(targetCount);
-        redemption.setPriceLimitCents(program.getFreeCarPriceLimitCents());
-        redemption.setRedemptionStatus("pending_review");
-        redemption.setCreateBy("owner-referral-app");
-        redemptionMapper.insert(redemption);
-        appendRedemptionLog(redemption.getId(), "APPLY", null, "pending_review", userId,
-            "owner-app", "用户选择门店 " + store.getStoreName());
+        // 补贴额度必须在门店核销成功的瞬间冻结，申请阶段不提前快照。
+        redemption.setPriceLimitCents(null);
+        redemption.setApplicantName(applicantName);
+        redemption.setApplicantPhone(applicantPhone);
+        redemption.setStoreReviewByUserId(null);
+        redemption.setStoreReviewTime(null);
+        redemption.setStoreReviewRemark(null);
+        redemption.setAuditRemark(null);
+        redemption.setCodeHash(null);
+        redemption.setCodeExpireTime(null);
+        redemption.setRedemptionStatus(REDEMPTION_PENDING_STORE_REVIEW);
+        int redemptionRevision = redemption.getRevision() == null ? 0 : redemption.getRevision();
+        redemption.setRevision(redemptionRevision == Integer.MAX_VALUE ? Integer.MAX_VALUE : redemptionRevision + 1);
+        if (redemption.getId() == null) redemptionMapper.insert(redemption);
+        else redemptionMapper.updateById(redemption);
+        appendRedemptionLog(redemption.getId(), "APPLY", beforeStatus, REDEMPTION_PENDING_STORE_REVIEW, userId,
+            "owner-app", "用户选择门店 " + store.getStoreName() + "，申请人 " + applicantName);
         program.setRevision(program.getRevision() + 1);
         programMapper.updateById(program);
         return toRedemptionVO(redemption, false);
     }
 
     @Transactional(rollbackFor = Exception.class)
-    public AppFreeCarCodeVO issueCode(Long userId) {
+    public AppFreeCarCodeVO issueCode(Long userId, Long redemptionId) {
         DistOwnerReferralProgram program = findProgram(userId, false);
         if (program == null || !MODE_FREE_CAR.equals(program.getRewardMode())) {
             throw new ServiceException("当前没有可用的免费车兑换方案");
         }
-        DistFreeCarRedemption redemption = latestRedemption(userId, program.getId());
-        if (redemption == null || !List.of("approved", "code_issued").contains(redemption.getRedemptionStatus())) {
+        DistFreeCarRedemption redemption = redemptionMapper.selectOne(new LambdaQueryWrapper<DistFreeCarRedemption>()
+            .eq(DistFreeCarRedemption::getId, redemptionId)
+            .eq(DistFreeCarRedemption::getProgramId, program.getId())
+            .eq(DistFreeCarRedemption::getApplicantUserId, userId).last("FOR UPDATE"), false);
+        if (redemption == null || !List.of(REDEMPTION_STORE_APPROVED, REDEMPTION_CODE_ISSUED)
+            .contains(redemption.getRedemptionStatus())) {
             throw new ServiceException("兑换申请尚未审核通过");
         }
         String beforeStatus = redemption.getRedemptionStatus();
@@ -427,9 +450,10 @@ public class OwnerReferralProgramService {
         LocalDateTime expire = LocalDateTime.now().plusMinutes(5);
         redemption.setCodeHash(hash(redemption.getId() + ":" + code));
         redemption.setCodeExpireTime(expire);
-        redemption.setRedemptionStatus("code_issued");
+        redemption.setRedemptionStatus(REDEMPTION_CODE_ISSUED);
+        redemption.setRevision(redemption.getRevision() == null ? 1 : redemption.getRevision() + 1);
         redemptionMapper.updateById(redemption);
-        appendRedemptionLog(redemption.getId(), "ISSUE_CODE", beforeStatus, "code_issued", userId,
+        appendRedemptionLog(redemption.getId(), "ISSUE_CODE", beforeStatus, REDEMPTION_CODE_ISSUED, userId,
             "owner-app", "动态码有效至 " + expire);
         return AppFreeCarCodeVO.builder().redemptionId(redemption.getId())
             .applicationNo(redemption.getApplicationNo()).code(code).expireTime(expire)
@@ -437,122 +461,70 @@ public class OwnerReferralProgramService {
     }
 
     @Transactional(rollbackFor = Exception.class)
-    public AppReferralIncomeVO.RedemptionVO verifyForStore(Long storeUserId, String code) {
-        DistFreeCarRedemption redemption = requireValidCodeForStore(storeUserId, code, null, false);
+    public AppReferralIncomeVO.RedemptionVO verifyForStore(Long storeUserId, Long redemptionId, String code) {
+        DistFreeCarRedemption redemption = requireValidCodeForStore(storeUserId, code, redemptionId);
+        assertRedemptionStillEligible(redemption);
         String beforeStatus = redemption.getRedemptionStatus();
-        redemption.setRedemptionStatus("verified");
+        Long subsidyCap = ruleConfigService.getConfig().getFreeCarPriceLimitCents();
+        if (subsidyCap == null || subsidyCap <= 0L) throw new ServiceException("免费车补贴上限配置无效");
+        LocalDateTime now = LocalDateTime.now();
+        redemption.setRedemptionStatus(REDEMPTION_QUALIFIED);
         redemption.setVerifiedByUserId(storeUserId);
-        redemption.setVerifiedTime(LocalDateTime.now());
+        redemption.setVerifiedTime(now);
+        redemption.setQualifiedTime(now);
+        redemption.setPriceLimitCents(subsidyCap);
+        redemption.setCodeHash(null);
+        redemption.setCodeExpireTime(null);
+        redemption.setRevision(redemption.getRevision() == null ? 1 : redemption.getRevision() + 1);
         redemptionMapper.updateById(redemption);
         appendRedemptionLog(redemption.getId(), "VERIFY_CODE", beforeStatus,
-            "verified", storeUserId, "store-app", "选定门店核验通过");
+            REDEMPTION_QUALIFIED, storeUserId, "store-app", "门店核销通过，补贴上限=" + subsidyCap + "分");
+        String capText = String.format(Locale.CHINA, "%,.2f", subsidyCap / 100.0D);
+        messageNotifyService.publishPersonalInAppNotification("free_car_qualified",
+            redemption.getApplicantUserId(), "FREE_CAR_QUALIFIED:" + redemption.getId(),
+            "免费车购车资格已生效", "您已获得免费全款车资格，本次最高补贴 ¥" + capText
+                + "。超额差价、套餐、保险、购置税、上牌服务费等由您承担，请前往选车下单。");
         return toRedemptionVO(redemption, true);
     }
 
+    /** 门店先电话确认申请信息，再决定是否允许用户生成现场动态码。 */
     @Transactional(rollbackFor = Exception.class)
-    public AppReferralIncomeVO.RedemptionVO deliver(Long storeUserId, AppFreeCarDeliverDTO dto) {
-        DistFreeCarRedemption redemption = requireValidCodeForStore(storeUserId, dto.getCode(), dto.getRedemptionId(), true);
-        return completeDelivery(storeUserId, redemption, dto.getVin(), dto.getDeliveryProofObjectKey(),
-            "动态码核验后登记交付");
-    }
-
-    /**
-     * 门店从历史已核验记录继续登记交付。动态码只负责现场核验，不能成为中断后恢复交付的前置条件；
-     * 这里通过当前门店身份、兑换记录所属门店和 verified 状态共同限定可操作范围。
-     */
-    @Transactional(rollbackFor = Exception.class)
-    public AppReferralIncomeVO.RedemptionVO deliverVerifiedForStore(Long storeUserId, Long redemptionId,
-                                                                      AppFreeCarResumeDeliverDTO dto) {
-        DistFreeCarRedemption redemption = requireVerifiedRedemptionForStore(storeUserId, redemptionId);
-        return completeDelivery(storeUserId, redemption, dto.getVin(), dto.getDeliveryProofObjectKey(),
-            "历史已核验记录继续交付");
-    }
-
-    private AppReferralIncomeVO.RedemptionVO completeDelivery(Long storeUserId, DistFreeCarRedemption redemption,
-                                                               String vin, String deliveryProofObjectKey,
-                                                               String deliverySource) {
-        if (redemption.getDeliveredTime() != null) throw new ServiceException("该免费车已完成交付");
-        if (redemption.getGiftOrderId() == null) {
-            throw new ServiceException("赠车订单缺失，不能完成交付");
-        }
-        CarOrder giftOrder = orderMapper.selectByIdForUpdate(redemption.getGiftOrderId());
-        if (giftOrder == null || !Boolean.FALSE.equals(giftOrder.getCommissionEligible())
-            || !FREE_CAR_EXCLUSION.equals(giftOrder.getCommissionExclusionReason())) {
-            throw new ServiceException("赠车订单分佣状态异常，不能完成交付");
-        }
-        if (!Objects.equals(giftOrder.getStoreId(), redemption.getSelectedStoreId())) {
-            throw new ServiceException("赠车订单与兑换门店不一致，不能完成交付");
-        }
-        String normalizedVin = normalizeDeliveryVin(vin);
-        String normalizedProof = normalizeDeliveryProof(deliveryProofObjectKey);
-        redemption.setVerifiedByUserId(storeUserId);
-        redemption.setVerifiedTime(redemption.getVerifiedTime() == null ? LocalDateTime.now() : redemption.getVerifiedTime());
-        redemption.setVin(normalizedVin);
-        redemption.setDeliveryProofObjectKey(normalizedProof);
-        redemption.setDeliveredTime(LocalDateTime.now());
-        redemption.setRedemptionStatus("delivered");
-        redemption.setCodeHash(null);
-        redemption.setCodeExpireTime(null);
-        redemptionMapper.updateById(redemption);
-        // 免费车交车后仍需完成正式上牌，赠车订单保持处理中，避免在牌证尚未归档时被当作完整闭环。
-        giftOrder.setOrderStatus(CarOrderStatus.PROCESSING);
-        giftOrder.setDeliveredTime(redemption.getDeliveredTime());
-        giftOrder.setPurchaseStage("free_car_license_pending");
-        giftOrder.setUpdateBy("free-car-delivery");
-        orderMapper.updateById(giftOrder);
-        carOrderLicenseService.createFreeCarForOrder(giftOrder.getId(), redemption.getVin());
-        appendRedemptionLog(redemption.getId(), "DELIVER", "verified", "delivered", storeUserId,
-            "store-app", deliverySource + ", VIN=" + redemption.getVin() + ", proof=" + redemption.getDeliveryProofObjectKey());
-        DistOwnerReferralProgram program = programMapper.selectById(redemption.getProgramId());
-        program.setFreeCarUsed(1);
-        program.setRewardMode(MODE_CASH);
-        program.setRevision(program.getRevision() + 1);
-        program.setUpdateBy("free-car-delivery");
-        programMapper.updateById(program);
-        return toRedemptionVO(redemption, false);
-    }
-
-    public Page<DistFreeCarRedemption> listRedemptions(Integer pageNum, Integer pageSize, String status) {
-        int current = pageNum == null || pageNum < 1 ? 1 : pageNum;
-        int size = pageSize == null ? 20 : Math.min(Math.max(pageSize, 1), 100);
-        return redemptionMapper.selectPage(new Page<>(current, size),
-            new LambdaQueryWrapper<DistFreeCarRedemption>()
-                .eq(status != null && !status.isBlank(), DistFreeCarRedemption::getRedemptionStatus, status)
-                .orderByDesc(DistFreeCarRedemption::getId));
-    }
-
-    @Transactional(rollbackFor = Exception.class)
-    public void auditRedemption(Long id, FreeCarRedemptionAuditDTO dto) {
+    public AppReferralIncomeVO.RedemptionVO reviewForStore(Long storeUserId, Long redemptionId,
+                                                            StoreFreeCarReviewDTO dto) {
+        DistUser storeUser = requireStoreUser(storeUserId);
         DistFreeCarRedemption redemption = redemptionMapper.selectOne(
-            new LambdaQueryWrapper<DistFreeCarRedemption>().eq(DistFreeCarRedemption::getId, id).last("FOR UPDATE"), false);
-        if (redemption == null || !"pending_review".equals(redemption.getRedemptionStatus())) {
-            throw new ServiceException("兑换申请不存在或已处理");
+            new LambdaQueryWrapper<DistFreeCarRedemption>()
+                .eq(DistFreeCarRedemption::getId, redemptionId)
+                .eq(DistFreeCarRedemption::getSelectedStoreId, storeUser.getStoreId())
+                .last("FOR UPDATE"), false);
+        if (redemption == null || !REDEMPTION_PENDING_STORE_REVIEW.equals(redemption.getRedemptionStatus())) {
+            throw new ServiceException("兑换申请不存在、不属于当前门店或已处理");
         }
         String action = dto.getAction().trim().toLowerCase(Locale.ROOT);
+        String remark = dto.getRemark() == null ? null : dto.getRemark().trim();
+        String targetStatus;
         if ("approve".equals(action)) {
             assertRedemptionStillEligible(redemption);
-            if (dto.getApprovedVehicleModel() == null || dto.getApprovedVehicleModel().isBlank()) {
-                throw new ServiceException("审核通过时必须填写核准车型");
-            }
-            redemption.setApprovedVehicleModel(dto.getApprovedVehicleModel().trim());
-            if (dto.getPriceLimitCents() != null && dto.getPriceLimitCents() > 0L) {
-                redemption.setPriceLimitCents(Math.min(dto.getPriceLimitCents(), redemption.getPriceLimitCents()));
-            }
-            redemption.setRedemptionStatus("approved");
-            redemption.setGiftOrderId(createGiftOrder(redemption).getId());
+            targetStatus = REDEMPTION_STORE_APPROVED;
         } else if ("reject".equals(action)) {
-            if (dto.getRemark() == null || dto.getRemark().isBlank()) throw new ServiceException("退回原因不能为空");
-            redemption.setRedemptionStatus("rejected");
+            if (remark == null || remark.isBlank()) throw new ServiceException("退回原因不能为空");
+            targetStatus = REDEMPTION_STORE_REJECTED;
         } else {
-            throw new ServiceException("不支持的审核动作");
+            throw new ServiceException("审核动作只支持 approve 或 reject");
         }
-        redemption.setAuditBy(SecurityUtils.getUsername());
-        redemption.setAuditTime(LocalDateTime.now());
-        redemption.setAuditRemark(dto.getRemark());
+        redemption.setRedemptionStatus(targetStatus);
+        redemption.setStoreReviewByUserId(storeUserId);
+        redemption.setStoreReviewTime(LocalDateTime.now());
+        redemption.setStoreReviewRemark(remark);
+        // 兼容现有查询字段，但审核权威事实以 storeReview* 字段为准。
+        redemption.setAuditBy(String.valueOf(storeUserId));
+        redemption.setAuditTime(redemption.getStoreReviewTime());
+        redemption.setAuditRemark(remark);
+        redemption.setRevision(redemption.getRevision() == null ? 1 : redemption.getRevision() + 1);
         redemptionMapper.updateById(redemption);
-        appendRedemptionLog(redemption.getId(), "approve".equals(action) ? "APPROVE" : "REJECT",
-            "pending_review", redemption.getRedemptionStatus(), null, SecurityUtils.getUsername(),
-            dto.getRemark() == null ? dto.getApprovedVehicleModel() : dto.getRemark());
+        appendRedemptionLog(redemption.getId(), "approve".equals(action) ? "STORE_APPROVE" : "STORE_REJECT",
+            REDEMPTION_PENDING_STORE_REVIEW, targetStatus, storeUserId, "store-app", remark);
+        return toRedemptionVO(redemption, false);
     }
 
     /**
@@ -591,43 +563,123 @@ public class OwnerReferralProgramService {
         return program;
     }
 
-    /**
-     * 免费车使用独立的零金额订单留存交付事实；它不进入付款、资格、推荐或分佣事件链。
-     * 当前订单域没有车型外键，核准车型继续以兑换申请快照保存，VIN 和交付凭证在门店交付时写入。
-     */
-    private CarOrder createGiftOrder(DistFreeCarRedemption redemption) {
-        if (redemption.getGiftOrderId() != null) {
-            CarOrder existing = orderMapper.selectByIdForUpdate(redemption.getGiftOrderId());
-            if (existing == null) throw new ServiceException("赠车订单不存在");
-            // 兼容迁移脚本执行前已创建的历史赠车订单；复用订单时顺手纠正付款方式，避免后台继续显示为全款。
-            if (!PaymentType.FREE_CAR.equals(existing.getPaymentType())) {
-                existing.setPaymentType(PaymentType.FREE_CAR);
-                orderMapper.updateById(existing);
-            }
-            return existing;
+    /** 锁定一份已核销资格，订单服务必须在同一事务内完成订单插入和资格绑定。 */
+    @Transactional(rollbackFor = Exception.class)
+    public DistFreeCarRedemption lockQualifiedForOrder(Long userId, Long redemptionId, Long storeId) {
+        if (redemptionId == null) throw new ServiceException("免费车资格不能为空");
+        DistFreeCarRedemption redemption = redemptionMapper.selectOne(
+            new LambdaQueryWrapper<DistFreeCarRedemption>()
+                .eq(DistFreeCarRedemption::getId, redemptionId)
+                .eq(DistFreeCarRedemption::getApplicantUserId, userId)
+                .last("FOR UPDATE"), false);
+        if (redemption == null || !REDEMPTION_QUALIFIED.equals(redemption.getRedemptionStatus())) {
+            throw new ServiceException("免费车资格不存在、已被占用或尚未核销");
         }
-        CarOrder order = new CarOrder();
-        order.setOrderNo("FCR" + IdUtils.fastSimpleUUID().substring(0, 20).toUpperCase(Locale.ROOT));
-        order.setUserId(redemption.getApplicantUserId());
-        order.setCustomerUserId(redemption.getApplicantUserId());
-        order.setStoreId(redemption.getSelectedStoreId());
-        order.setOrderType("new_car");
-        // 赠车订单没有车主付款事实，使用独立付款方式避免被后台误归类为普通全款订单。
-        order.setPaymentType(PaymentType.FREE_CAR);
-        order.setOrderStatus(CarOrderStatus.PROCESSING);
-        order.setCommissionStatus(SettlementStatus.UNSETTLED);
-        order.setCommissionEligible(false);
-        order.setCommissionExclusionReason(FREE_CAR_EXCLUSION);
-        order.setServiceFee(0L);
-        order.setServiceFeeStatus(SettlementStatus.UNSETTLED);
-        order.setTotalAmount(0L);
-        order.setPurchaseStage("free_car_redemption_delivery");
-        order.setCreateBy("free-car-redemption:" + redemption.getId());
-        if (orderMapper.insert(order) != 1) throw new ServiceException("创建赠车订单失败");
-        // 订单先持久化再统一执行排佣审计和历史台账清理，确保未来任何补偿扫描都读到排除标记。
-        excludeGiftOrder(order);
-        return order;
+        if (!Objects.equals(redemption.getSelectedStoreId(), storeId)) {
+            throw new ServiceException("免费车订单必须使用资格核销门店");
+        }
+        if (redemption.getPriceLimitCents() == null || redemption.getPriceLimitCents() <= 0L) {
+            throw new ServiceException("免费车补贴额度快照缺失");
+        }
+        assertRedemptionStillEligible(redemption);
+        return redemption;
     }
+
+    /** 一份资格只能绑定一张订单，状态条件更新是并发下单的最终裁决点。 */
+    @Transactional(rollbackFor = Exception.class)
+    public void bindOrder(Long redemptionId, Long orderId) {
+        if (redemptionMapper.update(null, new LambdaUpdateWrapper<DistFreeCarRedemption>()
+            .eq(DistFreeCarRedemption::getId, redemptionId)
+            .eq(DistFreeCarRedemption::getRedemptionStatus, REDEMPTION_QUALIFIED)
+            .isNull(DistFreeCarRedemption::getGiftOrderId)
+            .set(DistFreeCarRedemption::getGiftOrderId, orderId)
+            .set(DistFreeCarRedemption::getRedemptionStatus, REDEMPTION_ORDER_LOCKED)
+            .setSql("revision = COALESCE(revision, 0) + 1")) != 1) {
+            throw new ServiceException("免费车资格已被其他订单占用，请刷新后重试");
+        }
+        appendRedemptionLog(redemptionId, "BIND_ORDER", REDEMPTION_QUALIFIED,
+            REDEMPTION_ORDER_LOCKED, null, "order-service", "绑定免费车订单 " + orderId);
+    }
+
+    /** 腾讯购车合同签署后资格正式使用，之后即使订单取消也不自动返还。 */
+    @Transactional(rollbackFor = Exception.class)
+    public void consumeForSignedOrder(Long orderId) {
+        DistFreeCarRedemption redemption = redemptionMapper.selectOne(
+            new LambdaQueryWrapper<DistFreeCarRedemption>()
+                .eq(DistFreeCarRedemption::getGiftOrderId, orderId).last("FOR UPDATE"), false);
+        if (redemption == null) throw new ServiceException("免费车订单未绑定购车资格");
+        if (REDEMPTION_CONSUMED.equals(redemption.getRedemptionStatus())) return;
+        if (!REDEMPTION_ORDER_LOCKED.equals(redemption.getRedemptionStatus())) {
+            throw new ServiceException("免费车资格状态异常，不能完成合同签署");
+        }
+        LocalDateTime now = LocalDateTime.now();
+        redemption.setRedemptionStatus(REDEMPTION_CONSUMED);
+        redemption.setConsumedTime(now);
+        redemption.setRevision(redemption.getRevision() == null ? 1 : redemption.getRevision() + 1);
+        redemptionMapper.updateById(redemption);
+        DistOwnerReferralProgram program = programMapper.selectOne(
+            new LambdaQueryWrapper<DistOwnerReferralProgram>()
+                .eq(DistOwnerReferralProgram::getId, redemption.getProgramId()).last("FOR UPDATE"), false);
+        if (program == null) throw new ServiceException("免费车推广方案不存在");
+        program.setFreeCarUsed(1);
+        program.setRewardMode(MODE_CASH);
+        program.setRevision(program.getRevision() + 1);
+        program.setUpdateBy("free-car-contract");
+        programMapper.updateById(program);
+        appendRedemptionLog(redemption.getId(), "CONTRACT_CONSUME", REDEMPTION_ORDER_LOCKED,
+            REDEMPTION_CONSUMED, null, "contract-service", "腾讯购车合同已签署，资格正式使用");
+    }
+
+    /** 合同签署前取消订单时返还资格，已签合同的 consumed 状态不会被此方法释放。 */
+    @Transactional(rollbackFor = Exception.class)
+    public void releaseBeforeContract(Long orderId) {
+        DistFreeCarRedemption redemption = redemptionMapper.selectOne(
+            new LambdaQueryWrapper<DistFreeCarRedemption>()
+                .eq(DistFreeCarRedemption::getGiftOrderId, orderId).last("FOR UPDATE"), false);
+        if (redemption == null || !REDEMPTION_ORDER_LOCKED.equals(redemption.getRedemptionStatus())) return;
+        if (redemptionMapper.update(null, new LambdaUpdateWrapper<DistFreeCarRedemption>()
+            .eq(DistFreeCarRedemption::getId, redemption.getId())
+            .eq(DistFreeCarRedemption::getRedemptionStatus, REDEMPTION_ORDER_LOCKED)
+            .eq(DistFreeCarRedemption::getGiftOrderId, orderId)
+            .set(DistFreeCarRedemption::getGiftOrderId, null)
+            .set(DistFreeCarRedemption::getRedemptionStatus, REDEMPTION_QUALIFIED)
+            .setSql("revision = COALESCE(revision, 0) + 1")) != 1) {
+            throw new ServiceException("免费车资格状态已变化，不能自动返还");
+        }
+        appendRedemptionLog(redemption.getId(), "RELEASE_ORDER", REDEMPTION_ORDER_LOCKED,
+            REDEMPTION_QUALIFIED, null, "order-service", "合同签署前取消订单 " + orderId + "，资格已返还");
+    }
+
+    public boolean hasBoundQualification(Long orderId) {
+        return orderId != null && redemptionMapper.selectCount(new LambdaQueryWrapper<DistFreeCarRedemption>()
+            .eq(DistFreeCarRedemption::getGiftOrderId, orderId)
+            .in(DistFreeCarRedemption::getRedemptionStatus,
+                REDEMPTION_ORDER_LOCKED, REDEMPTION_CONSUMED)) == 1;
+    }
+
+    public DistFreeCarRedemption findByOrderId(Long orderId) {
+        if (orderId == null) return null;
+        return redemptionMapper.selectOne(new LambdaQueryWrapper<DistFreeCarRedemption>()
+            .eq(DistFreeCarRedemption::getGiftOrderId, orderId).last("LIMIT 1"), false);
+    }
+
+    private String normalizeApplicantName(String value) {
+        String normalized = value == null ? "" : value.trim();
+        if (normalized.length() < 2 || normalized.length() > 50) {
+            throw new ServiceException("申请人姓名长度必须为2至50字");
+        }
+        return normalized;
+    }
+
+    private String normalizeApplicantPhone(String value) {
+        String normalized = value == null ? "" : value.trim();
+        if (normalized.length() < 6 || normalized.length() > 20 || !normalized.matches("^[0-9+\\- ]+$")
+            || normalized.replaceAll("\\D", "").length() < 6) {
+            throw new ServiceException("联系电话格式不正确");
+        }
+        return normalized;
+    }
+
 
     private void appendRedemptionLog(Long redemptionId, String action, String beforeStatus,
                                      String afterStatus, Long operatorUserId, String operatorName, String detail) {
@@ -1031,70 +1083,36 @@ public class OwnerReferralProgramService {
     }
 
     private AppReferralIncomeVO.RedemptionVO toRedemptionVO(DistFreeCarRedemption item, boolean verified) {
-        String text = switch (String.valueOf(item.getRedemptionStatus())) {
-            case "pending_review" -> "审核中"; case "approved" -> "审核通过";
-            case "code_issued" -> "待门店核验"; case "verified" -> "已核验";
-            case "delivered" -> "已交车，待上牌"; case "license_completed" -> "上牌已完成";
-            case "rejected" -> "已退回"; default -> "状态异常";
-        };
+        String status = item.getRedemptionStatus();
         return AppReferralIncomeVO.RedemptionVO.builder().id(item.getId())
-            .applicationNo(item.getApplicationNo()).status(item.getRedemptionStatus()).statusText(text)
+            .applicationNo(item.getApplicationNo()).status(status).statusText(redemptionStatusText(status))
             .giftOrderId(item.getGiftOrderId())
             .storeId(item.getSelectedStoreId()).storeName(item.getSelectedStoreName())
-            .approvedVehicleModel(item.getApprovedVehicleModel()).rejectReason(item.getAuditRemark())
+            .applicantName(item.getApplicantName()).applicantPhone(item.getApplicantPhone())
+            .subsidyCapCents(item.getPriceLimitCents()).qualifiedTime(item.getQualifiedTime())
+            .rejectReason(item.getStoreReviewRemark())
             .codeExpireTime(item.getCodeExpireTime()).verifiedTime(item.getVerifiedTime())
-            .canApply("rejected".equals(item.getRedemptionStatus()))
-            .canShowCode(List.of("approved", "code_issued").contains(item.getRedemptionStatus()) && !verified)
+            .canApply(REDEMPTION_STORE_REJECTED.equals(status))
+            .canShowCode(List.of(REDEMPTION_STORE_APPROVED, REDEMPTION_CODE_ISSUED).contains(status))
+            .canPurchase(REDEMPTION_QUALIFIED.equals(status))
             .build();
     }
 
-    private DistFreeCarRedemption requireValidCodeForStore(Long storeUserId, String code, Long expectedId,
-                                                             boolean delivery) {
-        DistUser storeUser = userService.getById(storeUserId);
-        if (storeUser == null || storeUser.getRoleType() != DistUserRoleType.STORE || storeUser.getStoreId() == null) {
-            throw new ServiceException("当前账号不是门店管理员");
-        }
+    private DistFreeCarRedemption requireValidCodeForStore(Long storeUserId, String code, Long expectedId) {
+        DistUser storeUser = requireStoreUser(storeUserId);
+        if (expectedId == null) throw new ServiceException("兑换申请不能为空");
         List<DistFreeCarRedemption> candidates = redemptionMapper.selectList(
             new LambdaQueryWrapper<DistFreeCarRedemption>()
                 .eq(DistFreeCarRedemption::getSelectedStoreId, storeUser.getStoreId())
-                .eq(expectedId != null, DistFreeCarRedemption::getId, expectedId)
-                .in(DistFreeCarRedemption::getRedemptionStatus, delivery ? List.of("verified") : List.of("code_issued"))
+                .eq(DistFreeCarRedemption::getId, expectedId)
+                .eq(DistFreeCarRedemption::getRedemptionStatus, REDEMPTION_CODE_ISSUED)
                 .gt(DistFreeCarRedemption::getCodeExpireTime, LocalDateTime.now())
-                // 核验和交车并发时必须串行读取同一兑换记录，避免两次 VIN 写入都返回成功。
+                // 同一动态码并发核销时串行锁定兑换记录，确保只有一个请求推进资格状态。
                 .last("FOR UPDATE"));
         for (DistFreeCarRedemption item : candidates) {
             if (Objects.equals(item.getCodeHash(), hash(item.getId() + ":" + code.trim()))) return item;
         }
         throw new ServiceException("核销码无效、已过期或不属于当前门店");
-    }
-
-    /** 当前门店从历史记录恢复交付时，必须重新从数据库加锁读取权威状态。 */
-    private DistFreeCarRedemption requireVerifiedRedemptionForStore(Long storeUserId, Long redemptionId) {
-        DistUser storeUser = requireStoreUser(storeUserId);
-        if (redemptionId == null) throw new ServiceException("兑换申请不能为空");
-        DistFreeCarRedemption redemption = redemptionMapper.selectOne(
-            new LambdaQueryWrapper<DistFreeCarRedemption>()
-                .eq(DistFreeCarRedemption::getId, redemptionId)
-                .eq(DistFreeCarRedemption::getSelectedStoreId, storeUser.getStoreId())
-                // 与动态码交付相同，行锁保证重复点击或并发提交只允许一个请求推进状态。
-                .last("FOR UPDATE"), false);
-        if (redemption == null) throw new ServiceException("核销记录不存在或不属于当前门店");
-        if (!"verified".equals(redemption.getRedemptionStatus()) || redemption.getDeliveredTime() != null) {
-            throw new ServiceException("该免费车已完成交付或状态已变化");
-        }
-        return redemption;
-    }
-
-    private String normalizeDeliveryVin(String vin) {
-        String normalized = vin == null ? "" : vin.trim().toUpperCase(Locale.ROOT);
-        if (!normalized.matches("^[A-HJ-NPR-Z0-9]{17}$")) throw new ServiceException("VIN格式不正确");
-        return normalized;
-    }
-
-    private String normalizeDeliveryProof(String deliveryProofObjectKey) {
-        String normalized = deliveryProofObjectKey == null ? "" : deliveryProofObjectKey.trim();
-        if (normalized.isEmpty()) throw new ServiceException("交付凭证不能为空");
-        return normalized;
     }
 
     private DistOwnerReferralProgram findProgram(Long userId, boolean lock) {

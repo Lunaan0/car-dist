@@ -7,6 +7,9 @@ import com.ruoyi.backend.entity.vo.ContractSnapshotSectionVO;
 import com.ruoyi.backend.entity.vo.ContractSnapshotViewVO;
 import com.ruoyi.common.exception.ServiceException;
 import lombok.RequiredArgsConstructor;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.stereotype.Component;
 
@@ -14,6 +17,8 @@ import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 
@@ -21,30 +26,41 @@ import java.time.format.DateTimeFormatter;
 @Component
 @RequiredArgsConstructor
 public class ContractPdfRenderer {
+    private static final Logger log = LoggerFactory.getLogger(ContractPdfRenderer.class);
     public static final String RENDER_VERSION = "simulation-v2";
     private static final String FONT_RESOURCE = "fonts/NotoSansSC-Regular.ttf";
+    private static final String FONT_FAMILY = "Noto Sans CJK SC";
     private static final DateTimeFormatter DATE_TIME = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
 
     private final ContractSnapshotPresentationService contractSnapshotPresentationService;
 
+    /**
+     * 部署环境可通过 dist.contract.pdf.font-path 指定一个可读的 TrueType 中文字体。
+     * 应用内资源优先，配置路径和常见系统路径仅作为缺少内置资源时的兼容兜底。
+     */
+    @Value("${dist.contract.pdf.font-path:}")
+    private String configuredFontPath;
+
     public byte[] renderSimulation(DistContractSignRecord record, LocalDateTime signedAt) {
-        Path fontFile = null;
+        FontFile fontFile = null;
         try (ByteArrayOutputStream rendered = new ByteArrayOutputStream()) {
             fontFile = copyBundledFont();
             PdfRendererBuilder builder = new PdfRendererBuilder();
             // 禁止子集化：PDFBox 需要完整 ToUnicode 映射，后台检索和归档核验才能正确提取中文与合同编号。
             builder.useFastMode();
-            builder.useFont(fontFile.toFile(), "Noto Sans CJK SC", 400, FontStyle.NORMAL, false);
+            builder.useFont(fontFile.path().toFile(), FONT_FAMILY, 400, FontStyle.NORMAL, false);
             builder.withHtmlContent(buildHtml(record, signedAt), null);
             builder.toStream(rendered);
             builder.run();
             return rendered.toByteArray();
         } catch (Exception exception) {
-            throw new ServiceException("生成模拟合同 PDF 失败").setDetailMessage(exception.getMessage());
+            log.error("生成模拟合同 PDF 失败，合同记录 id={}，合同编号={}",
+                record == null ? null : record.getId(), record == null ? null : record.getContractNo(), exception);
+            throw new ServiceException("生成模拟合同 PDF 失败").setDetailMessage(rootCauseMessage(exception));
         } finally {
-            if (fontFile != null) {
+            if (fontFile != null && fontFile.temporary()) {
                 try {
-                    Files.deleteIfExists(fontFile);
+                    Files.deleteIfExists(fontFile.path());
                 } catch (Exception ignored) {
                     // 临时字体文件无法删除不影响已生成的归档；系统临时目录会负责后续清理。
                 }
@@ -52,18 +68,56 @@ public class ContractPdfRenderer {
         }
     }
 
-    private Path copyBundledFont() throws Exception {
+    private FontFile copyBundledFont() throws Exception {
         // OpenHTMLtoPDF/PDFBox 仅可靠嵌入 TrueType 轮廓；不能使用 CFF OpenType 字体文件。
         ClassPathResource resource = new ClassPathResource(FONT_RESOURCE);
-        if (!resource.exists()) {
-            // 字体必须随应用发布，不能依赖服务器操作系统字体，否则 Docker/Linux 环境会在签署时才暴露问题。
-            throw new IllegalStateException("合同 PDF 中文字体资源缺失：" + FONT_RESOURCE);
+        if (resource.exists()) {
+            Path target = Files.createTempFile("ruoyi-contract-font-", ".ttf");
+            try (InputStream input = resource.getInputStream()) {
+                Files.copy(input, target, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+            }
+            return new FontFile(target, true);
         }
-        Path target = Files.createTempFile("ruoyi-contract-font-", ".ttf");
-        try (InputStream input = resource.getInputStream()) {
-            Files.copy(input, target, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+
+        for (Path candidate : fallbackFontCandidates()) {
+            if (Files.isRegularFile(candidate) && Files.isReadable(candidate) && Files.size(candidate) > 0) {
+                return new FontFile(candidate, false);
+            }
         }
-        return target;
+        throw new IllegalStateException("合同 PDF 中文字体资源缺失：" + FONT_RESOURCE
+            + "；请配置 dist.contract.pdf.font-path 指向可读的 TrueType(.ttf) 字体文件");
+    }
+
+    private List<Path> fallbackFontCandidates() {
+        List<Path> candidates = new ArrayList<>();
+        if (configuredFontPath != null && !configuredFontPath.isBlank()) {
+            candidates.add(Path.of(configuredFontPath.trim()));
+        }
+        String systemFontPath = System.getProperty("dist.contract.pdf.font-path", "");
+        if (!systemFontPath.isBlank()) {
+            candidates.add(Path.of(systemFontPath.trim()));
+        }
+        String windowsDir = System.getenv("WINDIR");
+        if (windowsDir != null && !windowsDir.isBlank()) {
+            candidates.add(Path.of(windowsDir, "Fonts", "simhei.ttf"));
+            candidates.add(Path.of(windowsDir, "Fonts", "NotoSansSC-VF.ttf"));
+        }
+        candidates.add(Path.of("/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttf"));
+        candidates.add(Path.of("/usr/share/fonts/truetype/noto/NotoSansCJK-Regular.ttf"));
+        candidates.add(Path.of(System.getProperty("java.home"), "lib", "fonts", "NotoSansCJK-Regular.ttf"));
+        return candidates;
+    }
+
+    private String rootCauseMessage(Exception exception) {
+        Throwable root = exception;
+        while (root.getCause() != null) {
+            root = root.getCause();
+        }
+        String message = root.getMessage();
+        return message == null || message.isBlank() ? root.getClass().getSimpleName() : message;
+    }
+
+    private record FontFile(Path path, boolean temporary) {
     }
 
     private String buildHtml(DistContractSignRecord record, LocalDateTime signedAt) {

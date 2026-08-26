@@ -22,6 +22,10 @@ public interface CarVehicleMapper extends BaseMapper<CarVehicle> {
     long countGlobalAvailableByColor(@Param("variantId") Long variantId,
                                      @Param("vehicleColor") String vehicleColor);
 
+    long countStoreAvailableByColor(@Param("variantId") Long variantId,
+                                    @Param("storeId") Long storeId,
+                                    @Param("vehicleColor") String vehicleColor);
+
     CarVehicle selectFirstAvailableForUpdate(@Param("variantId") Long variantId,
                                               @Param("preferredStoreId") Long preferredStoreId,
                                               @Param("vehicleColor") String vehicleColor);

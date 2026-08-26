@@ -41,7 +41,16 @@ public class AppSecurityUtils {
      */
     public static Long getDistUserId() {
         AppLoginUser loginUser = getAppLoginUser();
-        return loginUser == null ? null : loginUser.getDistUserId();
+        if (loginUser == null) {
+            return null;
+        }
+        // 兼容早期/缓存反序列化时只保留用户快照的会话；快照来自同一枚 App token，
+        // 不接受请求参数或后台 SecurityUtils 提供的用户 ID，避免身份边界被绕过。
+        if (loginUser.getDistUserId() != null) {
+            return loginUser.getDistUserId();
+        }
+        DistUser snapshot = loginUser.getDistUser();
+        return snapshot == null ? null : snapshot.getId();
     }
 
     /**

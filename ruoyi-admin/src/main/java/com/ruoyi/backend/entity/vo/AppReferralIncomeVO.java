@@ -104,17 +104,21 @@ public class AppReferralIncomeVO {
         private String applicationNo;
         private String status;
         private String statusText;
-        /** 审核通过后创建的赠车订单，供车主进入免费车上牌流程。 */
+        /** 用户取得资格后自主创建的免费全款车订单。 */
         private Long giftOrderId;
         private Long storeId;
         private String storeName;
-        private String approvedVehicleModel;
+        private String applicantName;
+        private String applicantPhone;
+        private Long subsidyCapCents;
+        private LocalDateTime qualifiedTime;
         private String rejectReason;
         private LocalDateTime codeExpireTime;
         /** 门店核验动态码的时间；明文动态码只在生成接口中返回，不进入收益汇总。 */
         private LocalDateTime verifiedTime;
         private Boolean canApply;
         private Boolean canShowCode;
+        private Boolean canPurchase;
     }
 
     @Data

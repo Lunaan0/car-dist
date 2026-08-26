@@ -4,6 +4,7 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.ruoyi.backend.entity.domain.DistFinanceLedger;
 import com.ruoyi.backend.entity.domain.DistFinanceWithdrawal;
+import com.ruoyi.backend.entity.domain.DistIncomeAllocation;
 import com.ruoyi.backend.entity.domain.DistStore;
 import com.ruoyi.backend.entity.domain.DistStoreRevenueSnapshot;
 import com.ruoyi.backend.entity.domain.DistUser;
@@ -20,6 +21,7 @@ import com.ruoyi.backend.entity.vo.StoreRevenueTrendVO;
 import com.ruoyi.backend.enums.DistUserRoleType;
 import com.ruoyi.backend.mapper.DistFinanceLedgerMapper;
 import com.ruoyi.backend.mapper.DistFinanceWithdrawalMapper;
+import com.ruoyi.backend.mapper.DistIncomeAllocationMapper;
 import com.ruoyi.backend.mapper.DistStoreRevenueDailySnapshotMapper;
 import com.ruoyi.backend.mapper.DistStoreRevenueSnapshotMapper;
 import com.ruoyi.common.exception.ServiceException;
@@ -29,15 +31,18 @@ import org.springframework.stereotype.Service;
 
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.time.ZoneId;
+import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Set;
 
 /**
  * 门店端财务中心原始台账查询服务。
  *
- * <p>核心数据入口返回受益人范围内的金额汇总；趋势、近期收益和收益明细入口返回
- * {@code dist_finance_ledger} 表中的原始记录。服务层统一负责门店身份校验、受益人范围
- * 限制和与财务状态一致的统计口径，展示文案仍由客户端处理。</p>
+ * <p>核心数据入口返回受益人范围内的金额汇总；趋势和收益明细入口返回
+ * {@code dist_finance_ledger} 表中的原始记录，近期收益还会合并尚未生成台账的订单收益归属。
+ * 服务层统一负责门店身份校验、受益人范围限制和与财务状态一致的统计口径，展示文案仍由客户端处理。</p>
  */
 @Service
 @RequiredArgsConstructor
@@ -45,6 +50,7 @@ public class AppFinanceService {
 
     private static final String STATUS_REVERSED = "reversed";
     private static final String STATUS_PENDING = "pending";
+    private static final String STATUS_ELIGIBLE = "eligible";
     private static final String STATUS_AVAILABLE = "available";
     private static final String STATUS_SETTLING = "settling";
     private static final String STATUS_SETTLED = "settled";
@@ -78,6 +84,7 @@ public class AppFinanceService {
     private final IDistFinanceCenterService financeCenterService;
     private final DistFinanceLedgerMapper ledgerMapper;
     private final DistFinanceWithdrawalMapper withdrawalMapper;
+    private final DistIncomeAllocationMapper incomeAllocationMapper;
     private final DistStoreRevenueSnapshotMapper revenueSnapshotMapper;
     private final DistStoreRevenueDailySnapshotMapper revenueDailySnapshotMapper;
 
@@ -135,7 +142,57 @@ public class AppFinanceService {
             .orderByDesc(DistFinanceLedger::getOccurredTime)
             .orderByDesc(DistFinanceLedger::getId)
             .last("LIMIT 7");
-        return toAppLedgerVos(ledgerMapper.selectList(wrapper));
+        List<AppFinanceLedgerVO> recent = new ArrayList<>(toAppLedgerVos(ledgerMapper.selectList(wrapper)));
+
+        // 订单收益归属在财务台账生成前已经是门店可见的最新收益事实；首页不能只查台账，
+        // 否则详情页显示的 pending/eligible 记录会在上级财务中心列表中丢失。
+        List<DistIncomeAllocation> allocations = incomeAllocationMapper.selectList(
+            new LambdaQueryWrapper<DistIncomeAllocation>()
+                .eq(DistIncomeAllocation::getStoreId, storeId)
+                .eq(DistIncomeAllocation::getBeneficiaryUserId, managerUserId)
+                .eq(DistIncomeAllocation::getSettlementMode, "order")
+                .eq(DistIncomeAllocation::getVisibilityScope, "beneficiary_order")
+                .in(DistIncomeAllocation::getRoleLevel, "salesman", "store", "manager")
+                .in(DistIncomeAllocation::getAllocationStatus, STATUS_PENDING, STATUS_ELIGIBLE)
+                .isNull(DistIncomeAllocation::getLedgerId)
+                .gt(DistIncomeAllocation::getAdjustedAmountCents, 0L));
+        allocations.stream()
+            .map(allocation -> toRecentAllocation(allocation, recentStart, nowExclusive))
+            .filter(java.util.Objects::nonNull)
+            .forEach(recent::add);
+
+        return recent.stream()
+            .sorted(Comparator.comparing(AppFinanceLedgerVO::getOccurredTime,
+                Comparator.nullsLast(Comparator.reverseOrder()))
+                .thenComparing(AppFinanceLedgerVO::getId,
+                    Comparator.nullsLast(Comparator.reverseOrder())))
+            .limit(7)
+            .toList();
+    }
+
+    private AppFinanceLedgerVO toRecentAllocation(DistIncomeAllocation allocation,
+                                                   LocalDateTime recentStart,
+                                                   LocalDateTime nowExclusive) {
+        LocalDateTime occurredTime = allocation.getEligibleTime();
+        if (occurredTime == null && allocation.getCreateTime() != null) {
+            occurredTime = allocation.getCreateTime().toInstant().atZone(ZoneId.systemDefault()).toLocalDateTime();
+        }
+        if (occurredTime == null || occurredTime.isBefore(recentStart) || !occurredTime.isBefore(nowExclusive)) {
+            return null;
+        }
+        return AppFinanceLedgerVO.builder()
+            // 归属表和台账表各自自增，使用负数避免两张表主键相同造成前端 key 冲突。
+            .id(allocation.getId() == null ? null : -allocation.getId())
+            .ledgerType(LEDGER_TYPE_COMMISSION)
+            .businessType("new_car")
+            .sourceType("car_order_commission")
+            .sourceNo(allocation.getOrderNo())
+            .beneficiaryName(allocation.getBeneficiaryName())
+            .amountCents(allocation.getAdjustedAmountCents())
+            .ledgerStatus(allocation.getAllocationStatus())
+            .occurredTime(occurredTime)
+            .availableTime(null)
+            .build();
     }
 
     public AppFinanceDetailPageVO getDetail(Long managerUserId, AppFinanceDetailQueryDTO queryDTO) {

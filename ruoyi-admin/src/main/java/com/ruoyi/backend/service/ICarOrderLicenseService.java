@@ -25,10 +25,6 @@ public interface ICarOrderLicenseService {
     IPage<CarOrderLicensePageVO> listPage(CarOrderLicensePageDTO query);
     CarOrderLicenseDetailVO getDetail(Long id);
     Long createForOrder(Long orderId);
-    /** 为已交付的免费车创建简化上牌工单，不依赖普通订单的定金、合同和算价快照。 */
-    Long createFreeCarForOrder(Long orderId, String vin);
-    /** 从免费车兑换记录读取已核验 VIN，按订单幂等获取牌证工单。 */
-    Long ensureFreeCarForOrder(Long orderId);
     Long addMaterial(Long licenseId, CarOrderLicenseMaterialSaveDTO dto);
     void reviewMaterial(CarOrderLicenseMaterialReviewDTO dto);
     void reviewTempPlate(CarOrderLicenseTempPlateReviewDTO dto);

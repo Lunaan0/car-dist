@@ -22,8 +22,8 @@ public interface ICarInsuranceService {
     IPage<InsuranceProductVO> listProducts(Integer pageNum, Integer pageSize, String keyword, String status);
 
     /**
-     * 供 App 购车下单页和后台新建保单选择的保险产品；只返回当前启用的方案，
-     * 保障项仍以产品保存时的原始 JSON 配置返回。
+     * 供 App 购车下单页和后台新建保单选择的保险产品；只返回当前启用的方案。
+     * 产品快照中的保障项会清理已删除或停用的主数据，无法确认归属的历史配置保持原样。
      */
     List<InsuranceProductVO> listEnabledProductsForApp();
 

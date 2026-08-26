@@ -152,7 +152,6 @@
                         icon="el-icon-upload2"
                         :loading="invoiceUploading"
                         :disabled="!canUploadInvoice"
-                        @click.stop
                       >上传购车发票</el-button>
                     </el-tooltip>
                   </el-upload>

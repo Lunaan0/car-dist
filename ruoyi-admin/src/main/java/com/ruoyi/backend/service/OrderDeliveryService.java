@@ -414,6 +414,15 @@ public class OrderDeliveryService {
         if (draft.getDeliveryEmployeeUserId() == null || draft.getDeliveredTime() == null) {
             throw new ServiceException("请先填写交车工作人员和实际交车时间");
         }
+        long photoCount = materialMapper.selectCount(new LambdaQueryWrapper<CarOrderDeliveryMaterial>()
+            .eq(CarOrderDeliveryMaterial::getDeliveryId, draft.getId())
+            .eq(CarOrderDeliveryMaterial::getMaterialType, "PHOTO"));
+        long confirmationCount = materialMapper.selectCount(new LambdaQueryWrapper<CarOrderDeliveryMaterial>()
+            .eq(CarOrderDeliveryMaterial::getDeliveryId, draft.getId())
+            .eq(CarOrderDeliveryMaterial::getMaterialType, "CONFIRMATION"));
+        if (photoCount < 1L || confirmationCount < 1L) {
+            throw new ServiceException("提交交车确认至少需要1张提车照片和1份交车确认书");
+        }
         LocalDateTime submittedTime = LocalDateTime.now();
         if (deliveryMapper.update(null, new LambdaUpdateWrapper<CarOrderDelivery>()
             .eq(CarOrderDelivery::getId, draft.getId())
@@ -486,7 +495,7 @@ public class OrderDeliveryService {
      */
     private boolean isStagedPurchaseOrder(CarOrder order) {
         return order != null
-            && "new_car".equals(order.getOrderType())
+            && List.of("new_car", "used_car").contains(order.getOrderType())
             && (order.getDepositAmountCents() != null || hasText(order.getPurchaseStage()));
     }
 
@@ -548,8 +557,8 @@ public class OrderDeliveryService {
             || order == null || !Objects.equals(user.getStoreId(), order.getStoreId())) {
             throw new ServiceException("无权操作当前门店订单");
         }
-        if (!"new_car".equals(order.getOrderType())) {
-            throw new ServiceException("当前订单不是新车购车订单，不能办理交车");
+        if (!List.of("new_car", "used_car").contains(order.getOrderType())) {
+            throw new ServiceException("当前订单不是车辆购车订单，不能办理交车");
         }
         return user;
     }
@@ -558,8 +567,8 @@ public class OrderDeliveryService {
         CarOrder order = orderMapper.selectById(orderId);
         Long customerId = order == null ? null : (order.getCustomerUserId() == null ? order.getUserId() : order.getCustomerUserId());
         if (order == null || !Objects.equals(customerId, ownerUserId)) throw new ServiceException("无权操作当前订单交车确认");
-        if (!"new_car".equals(order.getOrderType())) {
-            throw new ServiceException("当前订单不是新车购车订单，不能办理交车");
+        if (!List.of("new_car", "used_car").contains(order.getOrderType())) {
+            throw new ServiceException("当前订单不是车辆购车订单，不能办理交车");
         }
         return order;
     }
@@ -571,8 +580,8 @@ public class OrderDeliveryService {
         if (order == null) {
             throw new ServiceException("订单不存在");
         }
-        if (!"new_car".equals(order.getOrderType())) {
-            throw new ServiceException("当前订单不是新车购车订单，不能办理交车");
+        if (!List.of("new_car", "used_car").contains(order.getOrderType())) {
+            throw new ServiceException("当前订单不是车辆购车订单，不能办理交车");
         }
     }
 

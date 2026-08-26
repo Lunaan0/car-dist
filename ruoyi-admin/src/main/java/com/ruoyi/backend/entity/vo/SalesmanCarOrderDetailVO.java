@@ -31,4 +31,6 @@ public class SalesmanCarOrderDetailVO {
     /** 上牌节点原始记录；预计办结时间等字段直接来自该实体。 */
     private CarOrderLicense orderLicense;
     private List<CarOrderFlowLog> flowLogs = Collections.emptyList();
+    /** 订单礼品快照；门店和车主端仅展示名称、数量和发放状态。 */
+    private List<CarOrderGiftPublicVO> gifts = Collections.emptyList();
 }

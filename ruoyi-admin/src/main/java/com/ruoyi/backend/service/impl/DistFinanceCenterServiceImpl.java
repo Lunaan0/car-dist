@@ -754,14 +754,6 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
             // 不能仅依赖提现单的 approved 状态。
             assertWithdrawalSourcesEligible(id);
         }
-        if (("pay".equals(action) || "cancel".equals(action))
-            && StringUtils.isNotEmpty(withdrawal.getAuditBy())
-            && withdrawal.getAuditBy().equals(operator)) {
-            // 审核和付款必须由不同经办人完成；历史数据没有审核人时保留付款能力，
-            // 避免上线后把已通过的存量提现单永久卡在付款环节。
-            throw new ServiceException("提现审核人与付款人不能为同一人");
-        }
-
         LambdaUpdateWrapper<DistFinanceWithdrawal> update = new LambdaUpdateWrapper<DistFinanceWithdrawal>()
             .eq(DistFinanceWithdrawal::getId, id)
             .eq(DistFinanceWithdrawal::getAuditStatus, expectedStatus)

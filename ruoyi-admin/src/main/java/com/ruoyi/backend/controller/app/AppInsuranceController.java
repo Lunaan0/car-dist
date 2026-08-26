@@ -23,7 +23,7 @@ public class AppInsuranceController {
 
     private final ICarInsuranceService carInsuranceService;
 
-    @Operation(summary = "查询可选择的保险产品", description = "仅返回启用的保险产品及产品维护时关联的全部保障项原始配置")
+    @Operation(summary = "查询可选择的保险产品", description = "仅返回启用的保险产品及当前仍有效的保障项配置")
     @GetMapping("/products")
     public AjaxResult products() {
         // 即使保险产品并不按用户差异化配置，也要求登录后查询，避免匿名调用被用作后台产品目录探测。

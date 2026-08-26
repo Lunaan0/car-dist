@@ -19,6 +19,7 @@ public class OrderDetailVo
     private String customerPhone;
     private Long referrerUserId;
     private Long storeId;
+    private Long freeCarRedemptionId;
     private String orderType;
     private String paymentType;
     private String orderStatus;
@@ -62,6 +63,11 @@ public class OrderDetailVo
     private LocalDate warrantyStartDate;
     private LocalDate warrantyEndDate;
     private Long carPriceCents;
+    private Long packageAdjustmentCents;
+    private Long baseVehiclePriceCents;
+    private Long freeCarSubsidyCapCents;
+    private Long freeCarSubsidyAppliedCents;
+    private Long freeCarVehicleSelfPayCents;
     /** 兼容历史字段，等同于 upfrontPaymentCents。 */
     private Long downPaymentCents;
     private Long vehicleDownPaymentCents;

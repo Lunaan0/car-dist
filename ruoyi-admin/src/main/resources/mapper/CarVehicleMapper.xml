@@ -27,6 +27,15 @@
           AND inventory_status = 'available'
     </select>
 
+    <select id="countStoreAvailableByColor" resultType="long">
+        SELECT COUNT(1)
+        FROM car_vehicle
+        WHERE variant_id = #{variantId}
+          AND store_id = #{storeId}
+          AND vehicle_color = #{vehicleColor}
+          AND inventory_status = 'available'
+    </select>
+
     <select id="selectFirstAvailableForUpdate" resultType="com.ruoyi.backend.entity.domain.CarVehicle">
         SELECT id,
                variant_id,

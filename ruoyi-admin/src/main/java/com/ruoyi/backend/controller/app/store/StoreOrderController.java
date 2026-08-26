@@ -4,6 +4,7 @@ import com.ruoyi.backend.entity.dto.SalesmanOrderQueryDTO;
 import com.ruoyi.backend.entity.dto.StoreAccessoryOrderAssignDTO;
 import com.ruoyi.backend.entity.dto.ServiceTechnicianAssignDTO;
 import com.ruoyi.backend.entity.dto.OrderDeliveryDraftDTO;
+import com.ruoyi.backend.entity.dto.OrderDepositAmountUpdateDTO;
 import com.ruoyi.backend.entity.vo.OrderDeliveryMaterialVO;
 import com.ruoyi.backend.entity.vo.OrderDeliveryEmployeeOptionVO;
 import com.ruoyi.backend.entity.vo.OrderDeliveryVO;
@@ -12,6 +13,8 @@ import com.ruoyi.backend.entity.dto.StoreServiceOrderQueryDTO;
 import com.ruoyi.backend.service.StoreOrderCenterService;
 import com.ruoyi.backend.service.OrderDeliveryService;
 import com.ruoyi.backend.service.VehicleArchiveService;
+import com.ruoyi.backend.service.IOrderService;
+import com.ruoyi.backend.service.CarOrderGiftService;
 import com.ruoyi.common.core.domain.AjaxResult;
 import com.ruoyi.common.annotation.Log;
 import com.ruoyi.common.enums.BusinessType;
@@ -46,6 +49,8 @@ public class StoreOrderController {
     private final StoreOrderCenterService storeOrderCenterService;
     private final OrderDeliveryService orderDeliveryService;
     private final VehicleArchiveService vehicleArchiveService;
+    private final IOrderService orderService;
+    private final CarOrderGiftService carOrderGiftService;
 
     @Operation(summary = "查询本门店购车订单", description = "仅门店账号可查询当前绑定门店的全部购车订单。")
     @GetMapping("/cars")
@@ -57,6 +62,23 @@ public class StoreOrderController {
     @GetMapping("/cars/{orderId}")
     public AjaxResult carOrderDetail(@PathVariable Long orderId) {
         return AjaxResult.success(salesmanOrderService.getCarOrderDetailForStore(getRequiredDistUserId(), orderId));
+    }
+
+    @Operation(summary = "确认门店购车订单定金", description = "仅允许当前门店在后台待确认阶段设置购车定金金额，成功后订单进入待支付定金阶段。")
+    @Log(title = "门店购车订单定金确认", businessType = BusinessType.UPDATE)
+    @PutMapping("/cars/{orderId}/deposit-amount")
+    public AjaxResult updateDepositAmount(@PathVariable Long orderId,
+                                          @Valid @RequestBody OrderDepositAmountUpdateDTO dto) {
+        dto.setId(orderId);
+        orderService.updateDepositAmountForStore(getRequiredDistUserId(), dto);
+        return AjaxResult.success();
+    }
+
+    @Operation(summary = "查询订单配套礼品", description = "返回当前门店购车订单已登记的礼品快照和发放状态。")
+    @GetMapping("/cars/{orderId}/gifts")
+    public AjaxResult gifts(@PathVariable Long orderId) {
+        salesmanOrderService.assertStoreOrder(getRequiredDistUserId(), orderId);
+        return AjaxResult.success(carOrderGiftService.listPublicByOrderId(orderId));
     }
 
     @Operation(summary = "查询本门店订单车辆档案", description = "仅返回合同、发票、保险、牌证和交车等业务资料，不下发金融、审批和抵押资料。")

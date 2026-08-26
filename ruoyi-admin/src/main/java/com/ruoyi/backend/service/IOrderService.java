@@ -64,6 +64,9 @@ public interface IOrderService
     /** 后台确认或调整未支付的新车订单定金，金额单位为分。 */
     void updateDepositAmount(OrderDepositAmountUpdateDTO dto);
 
+    /** 门店 App 确认订单定金；身份和门店范围由调用方传入并在服务内复核。 */
+    void updateDepositAmountForStore(Long storeUserId, OrderDepositAmountUpdateDTO dto);
+
     /** 确认购车款到账，并将订单推进为可交付状态。 */
     void confirmPayment(OrderPaymentConfirmDTO dto);
 

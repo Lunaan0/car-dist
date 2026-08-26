@@ -7,6 +7,8 @@ import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.ruoyi.backend.entity.domain.CarGift;
 import com.ruoyi.backend.entity.domain.CarOrder;
 import com.ruoyi.backend.entity.domain.CarOrderGift;
+import com.ruoyi.backend.entity.domain.DistStore;
+import com.ruoyi.backend.entity.domain.DistUser;
 import com.ruoyi.backend.entity.dto.CarOrderGiftBatchIssueDTO;
 import com.ruoyi.backend.entity.dto.CarOrderGiftOrderOptionQueryDTO;
 import com.ruoyi.backend.entity.dto.CarOrderGiftQueryDTO;
@@ -15,6 +17,7 @@ import com.ruoyi.backend.entity.vo.CarOrderGiftManageVO;
 import com.ruoyi.backend.entity.vo.CarOrderGiftOrderOptionVO;
 import com.ruoyi.backend.entity.vo.CarOrderGiftPublicVO;
 import com.ruoyi.backend.enums.CarOrderStatus;
+import com.ruoyi.backend.enums.DistUserRoleType;
 import com.ruoyi.backend.mapper.CarGiftMapper;
 import com.ruoyi.backend.mapper.CarOrderGiftMapper;
 import com.ruoyi.backend.mapper.DistOrderMapper;
@@ -50,6 +53,8 @@ public class CarOrderGiftService {
     private final CarGiftMapper carGiftMapper;
     private final DistOrderMapper distOrderMapper;
     private final IOrderService orderService;
+    private final IDistUserService distUserService;
+    private final IDistStoreService distStoreService;
 
     public IPage<CarOrderGiftManageVO> listPage(CarOrderGiftQueryDTO queryDTO) {
         CarOrderGiftQueryDTO query = queryDTO == null ? new CarOrderGiftQueryDTO() : queryDTO;
@@ -76,6 +81,38 @@ public class CarOrderGiftService {
             return List.of();
         }
         return carOrderGiftMapper.selectPublicByOrderId(orderId);
+    }
+
+    /** 门店确认单笔待发放礼品；按订单、门店和 pending 状态条件更新，重复请求天然幂等。 */
+    @Transactional(rollbackFor = Exception.class)
+    public void issueForStore(Long storeUserId, Long giftId) {
+        DistUser storeUser = distUserService.getById(storeUserId);
+        if (storeUser == null || storeUser.getStoreId() == null
+            || storeUser.getRoleType() != DistUserRoleType.STORE || Boolean.TRUE.equals(storeUser.getStatus())) {
+            throw new ServiceException("当前账号不是有效门店账号");
+        }
+        DistStore store = distStoreService.getById(storeUser.getStoreId());
+        if (store == null || !"0".equals(store.getStatus())) {
+            throw new ServiceException("门店不存在或已停用");
+        }
+        CarOrderGift record = giftId == null ? null : carOrderGiftMapper.selectByIdForUpdate(giftId);
+        if (record == null) throw new ServiceException("订单礼品记录不存在");
+        CarOrder order = distOrderMapper.selectByIdForUpdate(record.getOrderId());
+        if (order == null || !Objects.equals(order.getStoreId(), storeUser.getStoreId())) {
+            throw new ServiceException("订单礼品不存在或不属于当前门店");
+        }
+        if (!"new_car".equals(order.getOrderType())) throw new ServiceException("仅新车订单支持配套礼品");
+        if (CarOrderStatus.CANCELED.equals(order.getOrderStatus())) throw new ServiceException("订单已取消，不能发放礼品");
+        if (!STATUS_PENDING.equals(record.getIssueStatus())) throw new ServiceException("礼品已发放，不能重复发放");
+        int rows = carOrderGiftMapper.update(null, new LambdaUpdateWrapper<CarOrderGift>()
+            .eq(CarOrderGift::getId, giftId).eq(CarOrderGift::getOrderId, order.getId())
+            .eq(CarOrderGift::getIssueStatus, STATUS_PENDING)
+            .set(CarOrderGift::getIssueStatus, STATUS_ISSUED)
+            .set(CarOrderGift::getIssuedTime, LocalDateTime.now())
+            .set(CarOrderGift::getIssuedBySysUserId, storeUser.getSysUserId())
+            .set(CarOrderGift::getIssuedByName, storeUser.getUsername())
+            .set(CarOrderGift::getUpdateBy, storeUser.getUsername()));
+        if (rows != 1) throw new ServiceException("礼品已由其他操作发放，请刷新后重试");
     }
 
     @Transactional(rollbackFor = Exception.class)

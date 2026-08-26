@@ -186,7 +186,8 @@ public class PurchaseFeeFinalizationService {
         FinalAmounts amounts;
         try {
             amounts = calculateFinalAmounts(order.getPaymentType(), info.getCarPriceCents(),
-                info.getLoanAmountCents(), info.getConfirmedPurchaseTaxCents(),
+                info.getLoanAmountCents(), info.getFreeCarSubsidyAppliedCents(),
+                info.getConfirmedPurchaseTaxCents(),
                 info.getConfirmedInsuranceCents(), info.getConfirmedLicenseFeeCents(),
                 info.getCustomerServiceFeeCents(), info.getGpsFeeCents());
         } catch (ArithmeticException exception) {
@@ -213,7 +214,8 @@ public class PurchaseFeeFinalizationService {
         if (orderMapper.update(null, new LambdaUpdateWrapper<CarOrder>()
             .eq(CarOrder::getId, orderId)
             .isNull(CarOrder::getFinalPaymentPaidTime)
-            .isNotNull(CarOrder::getDepositPaidTime)
+            .and(wrapper -> wrapper.isNotNull(CarOrder::getDepositPaidTime)
+                .or().eq(CarOrder::getPaymentType, PaymentType.FREE_CAR))
             .isNotNull(CarOrder::getContractSignedTime)
             .isNull(CarOrder::getDeliveredTime)
             .ne(CarOrder::getOrderStatus, CarOrderStatus.CANCELED)
@@ -257,7 +259,7 @@ public class PurchaseFeeFinalizationService {
              */
             .exists("SELECT 1 FROM car_order fee_order WHERE fee_order.id = car_order_info.order_id "
                 + "AND fee_order.final_payment_paid_time IS NULL "
-                + "AND fee_order.deposit_paid_time IS NOT NULL "
+                + "AND (fee_order.deposit_paid_time IS NOT NULL OR fee_order.payment_type = 'free_car') "
                 + "AND fee_order.contract_signed_time IS NOT NULL "
                 + "AND fee_order.delivered_time IS NULL "
                 + "AND fee_order.order_status <> 'canceled'");
@@ -376,15 +378,12 @@ public class PurchaseFeeFinalizationService {
         return order;
     }
 
-    /** 最终费用属于合同后的尾款准备环节，不能借确认动作跳过定金或合同。 */
+    /** 最终费用属于合同后的尾款准备环节；免费车免定金，但仍必须完成购车合同。 */
     private void assertFeeFinalizationAvailable(CarOrder order) {
-        if (PaymentType.FREE_CAR.equals(order.getPaymentType())) {
-            throw new ServiceException("免费车订单无需确认最终费用");
-        }
         if (CarOrderStatus.CANCELED.equals(order.getOrderStatus()) || order.getDeliveredTime() != null) {
             throw new ServiceException("已取消或已交付的订单不能确认最终费用");
         }
-        if (order.getDepositPaidTime() == null) {
+        if (!PaymentType.FREE_CAR.equals(order.getPaymentType()) && order.getDepositPaidTime() == null) {
             throw new ServiceException("请先完成购车定金支付");
         }
         if (order.getContractSignedTime() == null) {
@@ -421,22 +420,40 @@ public class PurchaseFeeFinalizationService {
      * 从接口层避免误把员工收益重复计入车主账单。
      */
     public FinalAmounts calculateFinalAmounts(PaymentType paymentType, Long carPriceCents, Long loanAmountCents,
+                                               Long freeCarSubsidyAppliedCents,
                                                Long purchaseTaxCents, Long insuranceCents, Long licenseFeeCents,
                                                Long customerServiceFeeCents, Long gpsFeeCents) {
         long carPrice = value(carPriceCents);
         long loanAmount = value(loanAmountCents);
+        long subsidy = PaymentType.FREE_CAR.equals(paymentType)
+            ? value(freeCarSubsidyAppliedCents) : 0L;
         if (PaymentType.LOAN.equals(paymentType) && loanAmount > carPrice) {
             throw new ArithmeticException("loan principal exceeds vehicle price");
+        }
+        if (subsidy > Math.max(0L, carPrice)) {
+            throw new ArithmeticException("free-car subsidy exceeds vehicle price");
         }
         long totalLanding = addExact(carPrice, purchaseTaxCents, insuranceCents, licenseFeeCents,
             customerServiceFeeCents, gpsFeeCents);
         long vehicleDownPayment = PaymentType.LOAN.equals(paymentType)
-            ? Math.subtractExact(carPrice, loanAmount) : carPrice;
+            ? Math.subtractExact(carPrice, loanAmount)
+            : PaymentType.FREE_CAR.equals(paymentType)
+                ? Math.max(0L, Math.subtractExact(carPrice, subsidy)) : carPrice;
         long upfrontPayment = PaymentType.LOAN.equals(paymentType)
             ? addExact(vehicleDownPayment, purchaseTaxCents, insuranceCents, licenseFeeCents,
                 customerServiceFeeCents, gpsFeeCents)
-            : totalLanding;
+            : PaymentType.FREE_CAR.equals(paymentType)
+                ? addExact(vehicleDownPayment, purchaseTaxCents, insuranceCents, licenseFeeCents,
+                    customerServiceFeeCents, gpsFeeCents)
+                : totalLanding;
         return new FinalAmounts(totalLanding, vehicleDownPayment, upfrontPayment);
+    }
+
+    public FinalAmounts calculateFinalAmounts(PaymentType paymentType, Long carPriceCents, Long loanAmountCents,
+                                               Long purchaseTaxCents, Long insuranceCents, Long licenseFeeCents,
+                                               Long customerServiceFeeCents, Long gpsFeeCents) {
+        return calculateFinalAmounts(paymentType, carPriceCents, loanAmountCents, 0L,
+            purchaseTaxCents, insuranceCents, licenseFeeCents, customerServiceFeeCents, gpsFeeCents);
     }
 
     /** 历史调用默认没有新增两项客户费用，保留该重载避免无关旧代码被迫改造。 */

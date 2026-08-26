@@ -94,7 +94,7 @@ public class AppFinanceController {
         return AjaxResult.success(trend);
     }
 
-    @Operation(summary = "查询近七天收益", description = "返回当前店长作为受益人的门店最近七天正向收益台账，最多七条，按发生时间倒序排列。")
+    @Operation(summary = "查询近七天收益", description = "返回当前店长最近七天正向收益台账及尚未入账的订单收益归属，最多七条，按发生时间倒序排列。")
     @GetMapping("/recent-income")
     public AjaxResult recentIncome() {
         List<AppFinanceLedgerVO> ledgers = appFinanceService.getRecentIncome(getRequiredDistUserId());

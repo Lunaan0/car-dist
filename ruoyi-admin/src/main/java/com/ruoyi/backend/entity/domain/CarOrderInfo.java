@@ -47,6 +47,18 @@ public class CarOrderInfo implements Serializable {
     /** 套餐金额调整快照，单位分。 */
     private Long packageAdjustmentCents;
 
+    /** 裸车配置成交价快照（不含套餐调整），单位分。 */
+    private Long baseVehiclePriceCents;
+
+    /** 核销时冻结的免费车补贴上限，单位分。 */
+    private Long freeCarSubsidyCapCents;
+
+    /** 本订单实际使用的补贴金额，单位分；它是抵扣事实而不是用户付款。 */
+    private Long freeCarSubsidyAppliedCents;
+
+    /** 车辆及套餐在补贴抵扣后的用户自付金额，单位分。 */
+    private Long freeCarVehicleSelfPayCents;
+
     /** 套餐内容快照，JSON 字符串数组。 */
     private String packageContent;
 

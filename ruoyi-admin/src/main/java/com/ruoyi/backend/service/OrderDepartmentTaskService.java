@@ -57,7 +57,10 @@ public class OrderDepartmentTaskService extends ServiceImpl<OrderDepartmentTaskM
         if ("CAR_ORDER_CREATED".equals(type)) {
             recordFlow(event, event.getAggregateId(), CarOrderCurrentStep.ONLINE_ORDER,
                 CarOrderStatus.COMPLETED, "客户已提交购车订单", event.getCreateTime());
-            createDepositConfirmationTask(event.getAggregateId());
+            CarOrder order = orderMapper.selectById(event.getAggregateId());
+            if (order != null && !PaymentType.FREE_CAR.equals(order.getPaymentType())) {
+                createDepositConfirmationTask(event.getAggregateId());
+            }
             return;
         }
         if ("CAR_ORDER_CANCELLED".equals(type)) {
@@ -76,8 +79,9 @@ public class OrderDepartmentTaskService extends ServiceImpl<OrderDepartmentTaskM
                 recordFlow(event, orderId, CarOrderCurrentStep.DATA_AUDIT,
                     CarOrderStatus.COMPLETED, "购车资料及综合合同已确认", payloadTime(payload, "signedAt", event.getCreateTime()));
                 CarOrder order = orderMapper.selectById(orderId);
-                if (order != null && PaymentType.FULL.equals(order.getPaymentType())) {
-                    // 全款订单没有金融建档和银行放款环节，明确标记跳过，时间线才能继续推进到保险节点。
+                if (order != null && (PaymentType.FULL.equals(order.getPaymentType())
+                    || PaymentType.FREE_CAR.equals(order.getPaymentType()))) {
+                    // 全款和免费车都没有贷款环节，明确标记跳过后继续推进保险与牌证。
                     recordFlow(event, orderId, CarOrderCurrentStep.FINANCE_HANDLE,
                         CarOrderStatus.SKIPPED, "全款订单无需办理金融方案", event.getCreateTime());
                     recordFlow(event, orderId, CarOrderCurrentStep.LOAN_APPROVAL,
@@ -436,7 +440,9 @@ public class OrderDepartmentTaskService extends ServiceImpl<OrderDepartmentTaskM
             "等待最终落地费用确认");
         // 配车必须由有订单权限的后台经办人手动完成，定时 Outbox 消费者只负责生成该待办。
         create(orderId, "vehicle", "allocate_vehicle", "pending",
-            "deposit_paid && contract_signed", null);
+            PaymentType.FREE_CAR.equals(order.getPaymentType())
+                ? "free_car_qualification_bound && contract_signed"
+                : "deposit_paid && contract_signed", null);
         create(orderId, "delivery", "owner_handover", "blocked",
             PaymentType.LOAN.equals(order.getPaymentType())
                 ? "finance_funded && final_payment_paid && insurance_effective && temp_plate_released && vehicle_allocated"

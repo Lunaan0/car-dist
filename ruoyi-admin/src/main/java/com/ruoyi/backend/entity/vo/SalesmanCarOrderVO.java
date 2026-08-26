@@ -22,6 +22,10 @@ public class SalesmanCarOrderVO {
     private CarOrderStatus orderStatus;
     private CarOrderCurrentStep currentStep;
     private Long totalAmount;
+    private String purchaseStage;
+    private Long depositAmountCents;
+    private Long upfrontPaymentCents;
+    private LocalDateTime depositPaidTime;
     private Date createTime;
     private LocalDateTime orderPaidTime;
     /** 合同和尾款时间均为订单原始事实，供页面兼容尚未写入流程日志的历史订单。 */

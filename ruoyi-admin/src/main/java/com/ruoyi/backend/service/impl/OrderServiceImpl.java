@@ -9,6 +9,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.ruoyi.backend.entity.domain.CarInsuranceProduct;
+import com.ruoyi.backend.entity.domain.CarModel;
 import com.ruoyi.backend.entity.domain.CarOrder;
 import com.ruoyi.backend.entity.domain.CarOrderInfo;
 import com.ruoyi.backend.entity.domain.CarOrderLicense;
@@ -35,7 +36,9 @@ import com.ruoyi.backend.entity.vo.OrderDeliveryEmployeeOptionVO;
 import com.ruoyi.backend.entity.vo.CarOrderGiftPublicVO;
 import com.ruoyi.backend.entity.vo.OrderManagePageVo;
 import com.ruoyi.backend.enums.CarOrderStatus;
+import com.ruoyi.backend.enums.CarOrderCurrentStep;
 import com.ruoyi.backend.enums.CarVehicleInventoryStatus;
+import com.ruoyi.backend.enums.CarStatus;
 import com.ruoyi.backend.enums.PaymentType;
 import com.ruoyi.backend.enums.PaymentBizType;
 import com.ruoyi.backend.enums.SettlementStatus;
@@ -43,6 +46,7 @@ import com.ruoyi.backend.mapper.CarOrderInfoMapper;
 import com.ruoyi.backend.mapper.CarOrderLicenseMapper;
 import com.ruoyi.backend.mapper.CarOrderGiftMapper;
 import com.ruoyi.backend.mapper.CarInsuranceProductMapper;
+import com.ruoyi.backend.mapper.CarModelMapper;
 import com.ruoyi.backend.mapper.CarVehicleMapper;
 import com.ruoyi.backend.mapper.CarVariantMapper;
 import com.ruoyi.backend.mapper.DistOrderMapper;
@@ -61,6 +65,7 @@ import com.ruoyi.backend.service.ICarSalePackageService;
 import com.ruoyi.backend.service.PriceCalculateService;
 import com.ruoyi.backend.service.PurchaseFeeFinalizationService;
 import com.ruoyi.backend.service.PurchaseOrderFlowGuidanceService;
+import com.ruoyi.backend.service.CarOrderFlowLogService;
 import com.ruoyi.backend.service.SalesLeadService;
 import com.ruoyi.backend.service.DistReferralRecordService;
 import com.ruoyi.backend.service.DistributorEligibilityService;
@@ -68,6 +73,7 @@ import com.ruoyi.backend.service.StoreEmploymentService;
 import com.ruoyi.backend.service.OrderPrepaidCommissionService;
 import com.ruoyi.backend.service.OrderDepartmentTaskRoundResolver;
 import com.ruoyi.backend.service.OwnerSalesmanAttributionService;
+import com.ruoyi.backend.service.OwnerReferralProgramService;
 import com.ruoyi.backend.service.DistMessageNotifyService;
 import com.ruoyi.backend.service.SalesmanBusinessNotificationService;
 import com.ruoyi.backend.service.IUniversalPaymentService;
@@ -102,6 +108,7 @@ public class OrderServiceImpl implements IOrderService
     private static final ObjectMapper INTENT_JSON_MAPPER = new ObjectMapper();
     private static final String PAYMENT_TYPE_FULL = "full";
     private static final String PAYMENT_TYPE_LOAN = "loan";
+    private static final String PAYMENT_TYPE_FREE_CAR = "free_car";
     private static final int MAX_LOAN_YEARS = 7;
 
     private final DistOrderMapper distOrderMapper;
@@ -112,6 +119,7 @@ public class OrderServiceImpl implements IOrderService
     private final CarOrderGiftMapper carOrderGiftMapper;
     private final CarVehicleMapper carVehicleMapper;
     private final CarVariantMapper carVariantMapper;
+    private final CarModelMapper carModelMapper;
     private final CarInsuranceProductMapper carInsuranceProductMapper;
     private final PriceCalculateService priceCalculateService;
     private final ICarSalePackageService carSalePackageService;
@@ -123,6 +131,7 @@ public class OrderServiceImpl implements IOrderService
     private final BusinessOutboxService outboxService;
     private final PurchaseFeeFinalizationService purchaseFeeFinalizationService;
     private final PurchaseOrderFlowGuidanceService purchaseOrderFlowGuidanceService;
+    private final CarOrderFlowLogService carOrderFlowLogService;
     private final DistReferralRecordService distReferralRecordService;
     private final DistributorEligibilityService distributorEligibilityService;
     private final OrderDepartmentTaskMapper orderDepartmentTaskMapper;
@@ -132,6 +141,7 @@ public class OrderServiceImpl implements IOrderService
     private final DistMessageNotifyService distMessageNotifyService;
     private final IUniversalPaymentService universalPaymentService;
     private final SysBusinessNoticeBridgeService businessNoticeBridgeService;
+    private final OwnerReferralProgramService ownerReferralProgramService;
 
 
     @Override
@@ -161,26 +171,50 @@ public class OrderServiceImpl implements IOrderService
         CarInsuranceProduct insuranceProduct = resolveEnabledInsuranceProduct(dto.getInsuranceProductId());
         List<JsonNode> selectedInsuranceCoverageItems = resolveSelectedInsuranceCoverageItems(
             insuranceProduct, dto.getInsuranceCoverageItemIds());
+        CarVariant selectedVariant = carVariantMapper.selectById(dto.getVariantId());
+        if (selectedVariant == null) {
+            throw new ServiceException("所选车型配置不存在");
+        }
+        CarModel selectedModel = carModelMapper.selectById(selectedVariant.getModelId());
+        boolean freeCarOrder = PAYMENT_TYPE_FREE_CAR.equals(paymentType);
+        if (selectedModel == null || !Boolean.TRUE.equals(selectedModel.getIsActive())) {
+            throw new ServiceException("所选车型不存在或已下架");
+        }
+        if (freeCarOrder && !List.of(CarStatus.NEW, CarStatus.USED).contains(selectedModel.getStatus())) {
+            throw new ServiceException("免费车资格只支持购买新车或二手车，不支持以租代购");
+        }
+        DistFreeCarRedemption freeCarQualification = freeCarOrder
+            ? ownerReferralProgramService.lockQualifiedForOrder(
+                distUserId, dto.getFreeCarRedemptionId(), dto.getStoreId())
+            : null;
         CalculatePriceVo priceVo = buildPriceVo(dto, paymentType);
-        assertAvailableSelection(dto);
+        assertAvailableSelection(dto, freeCarOrder);
+        CarSalePackage selectedPackage = dto.getPackageId() == null ? null
+            : carSalePackageService.getAvailablePackage(dto.getPackageId(), dto.getVariantId());
+        FreeCarAmounts freeCarAmounts = calculateFreeCarAmounts(
+            freeCarQualification, selectedVariant, priceVo);
 
         CarOrder order = new CarOrder();
         order.setOrderNo(generateOrderNo());
         order.setClientRequestId(clientRequestId);
         order.setUserId(distUserId);
         order.setCustomerUserId(customerUserId);
-        order.setReferrerUserId(resolveEligibleReferrerId(currentUser.getReferrerId()));
+        order.setReferrerUserId(freeCarOrder ? null : resolveEligibleReferrerId(currentUser.getReferrerId()));
         order.setStoreId(dto.getStoreId());
-        order.setOrderType("new_car");
+        order.setFreeCarRedemptionId(freeCarQualification == null ? null : freeCarQualification.getId());
+        order.setOrderType(CarStatus.USED.equals(selectedModel.getStatus()) ? "used_car" : "new_car");
         order.setPaymentType(PaymentType.fromValue(paymentType));
         order.setOrderStatus(CarOrderStatus.PENDING);
         order.setCommissionStatus(SettlementStatus.UNSETTLED);
+        order.setCommissionEligible(!freeCarOrder);
+        order.setCommissionExclusionReason(freeCarOrder
+            ? OwnerReferralProgramService.FREE_CAR_EXCLUSION : null);
         order.setServiceFee(0L);
         order.setServiceFeeStatus(SettlementStatus.UNSETTLED);
-        order.setTotalAmount(priceVo.getTotalLandingCents());
+        order.setTotalAmount(freeCarAmounts.landingTotalCents());
         // 定金由后台结合订单实际情况确认。车主下单后只能等待确认，不能按历史固定金额发起支付。
         order.setDepositAmountCents(null);
-        order.setPurchaseStage("wait_deposit_confirmation");
+        order.setPurchaseStage(freeCarOrder ? "wait_contract_signing" : "wait_deposit_confirmation");
         order.setCreateBy(resolveCreateBy(currentUser));
 
         int rows;
@@ -197,13 +231,9 @@ public class OrderServiceImpl implements IOrderService
         if (rows != 1) {
             throw new ServiceException("创建订单失败");
         }
-
-        CarVariant selectedVariant = carVariantMapper.selectById(dto.getVariantId());
-        if (selectedVariant == null) {
-            throw new ServiceException("所选车型配置不存在");
+        if (freeCarQualification != null) {
+            ownerReferralProgramService.bindOrder(freeCarQualification.getId(), order.getId());
         }
-        CarSalePackage selectedPackage = dto.getPackageId() == null ? null
-            : carSalePackageService.getAvailablePackage(dto.getPackageId(), dto.getVariantId());
 
         CarOrderInfo info = new CarOrderInfo();
         info.setOrderId(order.getId());
@@ -211,6 +241,10 @@ public class OrderServiceImpl implements IOrderService
         info.setPackageId(selectedPackage == null ? null : selectedPackage.getId());
         info.setPackageName(selectedPackage == null ? null : selectedPackage.getPackageName());
         info.setPackageAdjustmentCents(selectedPackage == null ? 0L : selectedPackage.getPriceAdjustmentCents());
+        info.setBaseVehiclePriceCents(centsValue(selectedVariant.getPriceCents()));
+        info.setFreeCarSubsidyCapCents(freeCarAmounts.subsidyCapCents());
+        info.setFreeCarSubsidyAppliedCents(freeCarAmounts.subsidyAppliedCents());
+        info.setFreeCarVehicleSelfPayCents(freeCarAmounts.vehicleSelfPayCents());
         info.setPackageContent(selectedPackage == null ? null : selectedPackage.getPackageContent());
         // 下单仅冻结车型、颜色和门店意向；实车在合同、款项和部门前置条件满足后再分配。
         info.setVehicleId(null);
@@ -223,12 +257,13 @@ public class OrderServiceImpl implements IOrderService
         info.setLoanYears(priceVo.getLoanYears());
         info.setCarPriceCents(priceVo.getCarPriceCents());
         // 旧字段继续保存购车需自付合计；新字段把车辆首付和需自付合计拆开，避免客户端误用。
-        info.setDownPaymentCents(priceVo.getUpfrontPaymentCents());
-        info.setVehicleDownPaymentCents(priceVo.getVehicleDownPaymentCents());
-        info.setUpfrontPaymentCents(priceVo.getUpfrontPaymentCents());
-        info.setLoanAmountCents(priceVo.getFinancedPrincipalCents());
-        info.setMonthlyPaymentCents(priceVo.getMonthlyPaymentCents());
-        info.setTotalCents(priceVo.getTotalLandingCents());
+        info.setDownPaymentCents(freeCarAmounts.customerPayableCents());
+        info.setVehicleDownPaymentCents(freeCarOrder
+            ? freeCarAmounts.vehicleSelfPayCents() : priceVo.getVehicleDownPaymentCents());
+        info.setUpfrontPaymentCents(freeCarAmounts.customerPayableCents());
+        info.setLoanAmountCents(freeCarOrder ? 0L : priceVo.getFinancedPrincipalCents());
+        info.setMonthlyPaymentCents(freeCarOrder ? 0L : priceVo.getMonthlyPaymentCents());
+        info.setTotalCents(freeCarAmounts.landingTotalCents());
         info.setQuotedPurchaseTaxCents(priceVo.getPurchaseTaxCents());
         info.setQuotedInsuranceCents(priceVo.getInsuranceCents());
         info.setQuotedLicenseFeeCents(priceVo.getLicenseServiceFeeCents());
@@ -247,26 +282,32 @@ public class OrderServiceImpl implements IOrderService
 
         // 首次购车时即写入车主长期业务员归属：业务员推荐来源永久锁定，普通购车来源可被更新购车订单刷新。
         // 这里不替换新车自身既有的六级收益快照口径，只为后续配件、售后和充电订单准备统一归属来源。
-        OwnerSalesmanAttributionService.ResolvedAttribution ownerAttribution =
-            attributionSnapshotService.findOwnerSalesmanAttribution(customerUserId);
-        // 新订单只写通用业务归属快照。历史 dist_agent_snapshot 及其记录继续保留，但不再双写同一订单链路。
-        attributionSnapshotService.captureOwnerAttribution(
-            "new_car", "car_order_commission", order.getId(), order.getOrderNo(),
-            customerUserId, ownerAttribution
-        );
+        if (!freeCarOrder) {
+            OwnerSalesmanAttributionService.ResolvedAttribution ownerAttribution =
+                attributionSnapshotService.findOwnerSalesmanAttribution(customerUserId);
+            // 免费车不得进入推荐、分佣或预付提成链路；普通订单仍冻结原有业务归属。
+            attributionSnapshotService.captureOwnerAttribution(
+                order.getOrderType(), "car_order_commission", order.getId(), order.getOrderNo(),
+                customerUserId, ownerAttribution
+            );
+        }
         outboxService.append(
             "car_order", order.getId(), "CAR_ORDER_CREATED", "CAR_ORDER_CREATED:" + order.getId(),
             java.util.Map.of("orderId", order.getId(), "orderNo", order.getOrderNo(),
                 "buyerUserId", customerUserId, "purchaseMode", paymentType)
         );
-        appendOrderNotificationEvent(SalesmanBusinessNotificationService.EVENT_ORDER_CREATED_NOTIFICATION,
-            order.getId(), "created", null);
+        if (!freeCarOrder) {
+            appendOrderNotificationEvent(SalesmanBusinessNotificationService.EVENT_ORDER_CREATED_NOTIFICATION,
+                order.getId(), "created", null);
+        }
 //         业务员下单提成以创建订单时的代理链为准，避免后续调岗或上级关系调整改变受益人。
 //        orderPrepaidCommissionService.creditSalesmanPrepaidCommission(order, chain);
 
         // 订单和线索在同一事务中同步，确保业务员看到已下单客户时必然能追溯到真实订单。
         salesLeadService.syncOrderedLead(order, currentUser);
-        ensureReferralRecord(order, currentUser);
+        if (!freeCarOrder) {
+            ensureReferralRecord(order, currentUser);
+        }
 
         // 订单和订单快照均在当前事务内刚完成持久化，直接组装白名单响应，避免控制器再次回查实体后再转换。
         return buildOrderDetailVo(order, info);
@@ -287,6 +328,7 @@ public class OrderServiceImpl implements IOrderService
         boolean same = info != null
             && Objects.equals(existing.getStoreId(), dto.getStoreId())
             && Objects.equals(existing.getPaymentType(), PaymentType.fromValue(paymentType))
+            && Objects.equals(existing.getFreeCarRedemptionId(), dto.getFreeCarRedemptionId())
             && Objects.equals(info.getVariantId(), dto.getVariantId())
             && Objects.equals(info.getPackageId(), dto.getPackageId())
             && Objects.equals(info.getVehicleColor(), dto.getVehicleColor() == null
@@ -361,15 +403,20 @@ public class OrderServiceImpl implements IOrderService
      * 下单门店只承担提车、订单可见性和收益归属，不再限定实车当前仓位。这里分别校验正常门店和
      * 全国同配置同颜色库存，但不锁定具体 VIN；后续配车时库存可能已被其他订单使用，届时允许等待补货重试。
      */
-    private void assertAvailableSelection(CreateOrderDTO dto) {
+    private void assertAvailableSelection(CreateOrderDTO dto, boolean freeCarOrder) {
         DistStore store = distStoreService.getById(dto.getStoreId());
         if (store == null || !"0".equals(store.getStatus())) {
             throw new ServiceException("所选提车门店不存在或已停用，请重新选择");
         }
-        long available = carVehicleMapper.countGlobalAvailableByColor(
-            dto.getVariantId(), dto.getVehicleColor().trim());
+        long available = freeCarOrder
+            ? carVehicleMapper.countStoreAvailableByColor(
+                dto.getVariantId(), dto.getStoreId(), dto.getVehicleColor().trim())
+            : carVehicleMapper.countGlobalAvailableByColor(
+                dto.getVariantId(), dto.getVehicleColor().trim());
         if (available <= 0L) {
-            throw new ServiceException("全国当前没有该配置和颜色的可售车辆，请重新选择颜色");
+            throw new ServiceException(freeCarOrder
+                ? "核销门店当前无法承接该配置和颜色，请重新选择"
+                : "全国当前没有该配置和颜色的可售车辆，请重新选择颜色");
         }
     }
 
@@ -525,7 +572,8 @@ public class OrderServiceImpl implements IOrderService
         }
     }
 
-    private CarVehicle lockAvailableVehicle(Long variantId, Long preferredStoreId, String vehicleColor, Long orderId) {
+    private CarVehicle lockAvailableVehicle(Long variantId, Long preferredStoreId, String vehicleColor,
+                                            Long orderId, boolean requireSelectedStore) {
         CarVehicle vehicle = carVehicleMapper.selectFirstAvailableForUpdate(
             variantId,
             preferredStoreId,
@@ -533,6 +581,9 @@ public class OrderServiceImpl implements IOrderService
         );
         if (vehicle == null) {
             throw new ServiceException("全国当前没有该配置和颜色的可售车辆，请等待补货后重试");
+        }
+        if (requireSelectedStore && !Objects.equals(vehicle.getStoreId(), preferredStoreId)) {
+            throw new ServiceException("免费车核销门店当前没有该配置和颜色的可售车辆，请等待补货后重试");
         }
 
         vehicle.setInventoryStatus(CarVehicleInventoryStatus.LOCKED);
@@ -554,8 +605,9 @@ public class OrderServiceImpl implements IOrderService
         }
         assertOrderAccessible(order);
         assertCurrentHandler(order);
-        if (order.getContractSignedTime() == null || order.getDepositPaidTime() == null) {
-            throw new ServiceException("综合合同生效且定金支付后才能分配实车");
+        if (order.getContractSignedTime() == null
+            || (!PaymentType.FREE_CAR.equals(order.getPaymentType()) && order.getDepositPaidTime() == null)) {
+            throw new ServiceException("综合合同生效且订单付款前置条件满足后才能分配实车");
         }
         CarOrderInfo info = carOrderInfoMapper.selectById(id);
         if (info == null) {
@@ -565,7 +617,8 @@ public class OrderServiceImpl implements IOrderService
             appendVehicleAllocatedEvent(order, info.getVehicleId());
             return;
         }
-        CarVehicle vehicle = lockAvailableVehicle(info.getVariantId(), order.getStoreId(), info.getVehicleColor(), order.getId());
+        CarVehicle vehicle = lockAvailableVehicle(info.getVariantId(), order.getStoreId(), info.getVehicleColor(),
+            order.getId(), PaymentType.FREE_CAR.equals(order.getPaymentType()));
         /*
          * 两个经办请求可能在读取快照时都看到 vehicle_id 为空，并分别锁到不同实车。
          * 订单快照必须以 vehicle_id 仍为空作为最终裁决；后到事务失败后会整体回滚，
@@ -714,6 +767,9 @@ public class OrderServiceImpl implements IOrderService
             // 分阶段购车在付定金后仍保持 PENDING 主状态，因此必须同时检查三个付款事实，禁止绕过退款流水。
             throw new ServiceException("订单已付款，请先完成退款后再取消订单");
         }
+        if (PaymentType.FREE_CAR.equals(order.getPaymentType()) && order.getContractSignedTime() != null) {
+            throw new ServiceException("免费车合同已签署，取消订单须由后台完成退款和资格处理");
+        }
         String normalizedReason = reason == null ? null : reason.trim();
         if (!StringUtils.hasText(normalizedReason)) {
             throw new ServiceException("取消原因不能为空");
@@ -741,6 +797,9 @@ public class OrderServiceImpl implements IOrderService
             throw new ServiceException("订单状态已变化，不能取消");
         }
         releaseLockedVehicle(order.getId());
+        if (PaymentType.FREE_CAR.equals(order.getPaymentType())) {
+            ownerReferralProgramService.releaseBeforeContract(order.getId());
+        }
         orderPrepaidCommissionService.reverseSalesmanPrepaidCommission(order.getId(), normalizedReason, "app-cancel");
         outboxService.append("car_order", order.getId(), "CAR_ORDER_CANCELLED",
             "CAR_ORDER_CANCELLED:" + order.getId(),
@@ -820,7 +879,6 @@ public class OrderServiceImpl implements IOrderService
             throw new ServiceException("订单不存在");
         }
         assertOrderAccessible(order);
-        assertNotFreeCarOrder(order, "免费车订单无需确认最终费用");
         purchaseFeeFinalizationService.saveFinalFees(id, dto, SecurityUtils.getUserId(), false);
         return buildOrderDetailVo(distOrderMapper.selectById(id));
     }
@@ -833,7 +891,6 @@ public class OrderServiceImpl implements IOrderService
             throw new ServiceException("订单不存在");
         }
         assertOrderAccessible(order);
-        assertNotFreeCarOrder(order, "免费车订单无需确认最终费用");
         purchaseFeeFinalizationService.saveFinalFees(id, dto, SecurityUtils.getUserId(), true);
         return buildOrderDetailVo(distOrderMapper.selectById(id));
     }
@@ -845,6 +902,10 @@ public class OrderServiceImpl implements IOrderService
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void updateDepositAmount(OrderDepositAmountUpdateDTO dto) {
+        updateDepositAmountCore(null, dto);
+    }
+
+    private void updateDepositAmountCore(Long storeId, OrderDepositAmountUpdateDTO dto) {
         if (dto == null || dto.getId() == null || dto.getDepositAmountCents() == null
             || dto.getDepositAmountCents() <= 0) {
             throw new ServiceException("定金金额必须大于0");
@@ -853,10 +914,14 @@ public class OrderServiceImpl implements IOrderService
         if (order == null) {
             throw new ServiceException("订单不存在");
         }
-        assertOrderAccessible(order);
+        if (storeId == null) {
+            assertOrderAccessible(order);
+        } else if (!Objects.equals(order.getStoreId(), storeId)) {
+            throw new ServiceException("订单不存在或不属于当前门店");
+        }
         assertNotFreeCarOrder(order, "免费车订单没有定金支付流程");
-        if (!"new_car".equals(order.getOrderType())) {
-            throw new ServiceException("仅新车订单支持确认定金");
+        if (!List.of("new_car", "used_car").contains(order.getOrderType())) {
+            throw new ServiceException("仅车辆购车订单支持确认定金");
         }
         if (CarOrderStatus.CANCELED.equals(order.getOrderStatus()) || order.getDeliveredTime() != null) {
             throw new ServiceException("已取消或已交付的订单不能调整定金");
@@ -903,6 +968,40 @@ public class OrderServiceImpl implements IOrderService
         // 只有从“待确认”首次进入可支付状态才办结待办；支付前的后续调价只保留操作日志。
         if (order.getDepositAmountCents() == null) {
             completeDepositConfirmationTask(order.getId());
+        }
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void updateDepositAmountForStore(Long storeUserId, OrderDepositAmountUpdateDTO dto) {
+        DistUser storeUser = distUserService.getById(storeUserId);
+        if (storeUser == null || storeUser.getStoreId() == null
+            || storeUser.getRoleType() != com.ruoyi.backend.enums.DistUserRoleType.STORE
+            || Boolean.TRUE.equals(storeUser.getStatus())) throw new ServiceException("当前账号不是有效门店账号");
+        DistStore store = distStoreService.getById(storeUser.getStoreId());
+        if (store == null || !"0".equals(store.getStatus())) throw new ServiceException("门店不存在或已停用");
+        if (dto == null || dto.getId() == null || dto.getDepositAmountCents() == null || dto.getDepositAmountCents() <= 0)
+            throw new ServiceException("定金金额必须大于0");
+        CarOrder order = distOrderMapper.selectById(dto.getId());
+        if (order == null || !Objects.equals(order.getStoreId(), store.getId())) throw new ServiceException("购车订单不存在或不属于当前门店");
+        if (!"new_car".equals(order.getOrderType())) throw new ServiceException("仅新车订单支持确认定金");
+        if (CarOrderStatus.CANCELED.equals(order.getOrderStatus()) || order.getDeliveredTime() != null || order.getDepositPaidTime() != null)
+            throw new ServiceException("已取消、已支付或已交付的订单不能调整定金");
+        if (!List.of("wait_deposit_confirmation", "wait_deposit").contains(order.getPurchaseStage())) throw new ServiceException("当前订单阶段不能确认定金");
+        CarOrderInfo info = carOrderInfoMapper.selectById(order.getId());
+        long max = info == null ? 0 : (info.getUpfrontPaymentCents() == null ? centsValue(info.getDownPaymentCents()) : info.getUpfrontPaymentCents());
+        if (max <= 0 || dto.getDepositAmountCents() > max) throw new ServiceException("定金金额不能超过订单当前应自付总额");
+        LambdaUpdateWrapper<CarOrder> update = new LambdaUpdateWrapper<CarOrder>().eq(CarOrder::getId, order.getId())
+            .eq(CarOrder::getPurchaseStage, order.getPurchaseStage()).isNull(CarOrder::getDepositPaidTime).isNull(CarOrder::getDeliveredTime)
+            .ne(CarOrder::getOrderStatus, CarOrderStatus.CANCELED).set(CarOrder::getDepositAmountCents, dto.getDepositAmountCents())
+            .set(CarOrder::getPurchaseStage, "wait_deposit").set(CarOrder::getUpdateBy, storeUser.getUsername());
+        if (order.getDepositAmountCents() == null) update.isNull(CarOrder::getDepositAmountCents); else update.eq(CarOrder::getDepositAmountCents, order.getDepositAmountCents());
+        if (distOrderMapper.update(null, update) != 1) throw new ServiceException("订单定金或支付状态已变化，请刷新后重试");
+        if (order.getDepositAmountCents() == null) {
+            completeDepositConfirmationTask(order.getId());
+            carOrderFlowLogService.recordStep(order.getId(), CarOrderCurrentStep.DATA_AUDIT,
+                CarOrderStatus.PROCESSING, LocalDateTime.now(), storeUserId, storeUser.getUsername(),
+                "门店已确认定金金额，等待后续资料审核");
         }
     }
 
@@ -1265,9 +1364,10 @@ public class OrderServiceImpl implements IOrderService
      * 正式上牌受理必须在交付后办理，因此 license:register_vehicle 不属于这里的前置任务。
      */
     private void assertDepartmentFlowReady(CarOrder order) {
-        if (order.getDepositPaidTime() == null || order.getContractSignedTime() == null
+        if ((!PaymentType.FREE_CAR.equals(order.getPaymentType()) && order.getDepositPaidTime() == null)
+            || order.getContractSignedTime() == null
             || order.getFinalPaymentPaidTime() == null) {
-            throw new ServiceException("定金、合同和尾款尚未全部完成，不能交付车辆");
+            throw new ServiceException("合同和尾款等付款前置条件尚未全部完成，不能交付车辆");
         }
         List<com.ruoyi.backend.entity.domain.OrderDepartmentTask> tasks = orderDepartmentTaskMapper.selectList(
             new LambdaQueryWrapper<com.ruoyi.backend.entity.domain.OrderDepartmentTask>()
@@ -1360,10 +1460,11 @@ public class OrderServiceImpl implements IOrderService
     private String resolvePaymentType(CreateOrderDTO dto) {
         if (StringUtils.hasText(dto.getPaymentType())) {
             String paymentType = dto.getPaymentType().trim().toLowerCase();
-            if (PAYMENT_TYPE_FULL.equals(paymentType) || PAYMENT_TYPE_LOAN.equals(paymentType)) {
+            if (PAYMENT_TYPE_FULL.equals(paymentType) || PAYMENT_TYPE_LOAN.equals(paymentType)
+                || PAYMENT_TYPE_FREE_CAR.equals(paymentType)) {
                 return paymentType;
             }
-            throw new ServiceException("付款方式仅支持 full 或 loan");
+            throw new ServiceException("付款方式仅支持 full、loan 或 free_car");
         }
 
         boolean downPaymentEmpty = dto.getDownPaymentRatio() == null || dto.getDownPaymentRatio() == 0;
@@ -1394,13 +1495,23 @@ public class OrderServiceImpl implements IOrderService
         Integer downPaymentRatio = dto.getDownPaymentRatio();
         Integer loanYears = dto.getLoanYears();
 
-        if (PAYMENT_TYPE_FULL.equals(paymentType)) {
+        if (PAYMENT_TYPE_FULL.equals(paymentType) || PAYMENT_TYPE_FREE_CAR.equals(paymentType)) {
             boolean mixedInput = (downPaymentRatio != null && downPaymentRatio != 0)
                 || (loanYears != null && loanYears != 0);
             if (mixedInput) {
-                throw new ServiceException("全款订单不允许传入贷款参数");
+                throw new ServiceException("全款和免费车订单不允许传入贷款参数");
+            }
+            if (PAYMENT_TYPE_FREE_CAR.equals(paymentType) && dto.getFreeCarRedemptionId() == null) {
+                throw new ServiceException("免费车订单必须选择已核销的购车资格");
+            }
+            if (PAYMENT_TYPE_FULL.equals(paymentType) && dto.getFreeCarRedemptionId() != null) {
+                throw new ServiceException("普通全款订单不能绑定免费车资格");
             }
             return;
+        }
+
+        if (dto.getFreeCarRedemptionId() != null) {
+            throw new ServiceException("贷款订单不能绑定免费车资格");
         }
 
         if (downPaymentRatio == null || downPaymentRatio < 0) {
@@ -1418,14 +1529,43 @@ public class OrderServiceImpl implements IOrderService
         CalculatePriceDto priceDto = new CalculatePriceDto();
         priceDto.setVariantId(dto.getVariantId());
         priceDto.setPackageId(dto.getPackageId());
-        priceDto.setDownPaymentRatio(PAYMENT_TYPE_FULL.equals(paymentType) ? 0 : dto.getDownPaymentRatio());
-        priceDto.setLoanYears(PAYMENT_TYPE_FULL.equals(paymentType) ? 0 : dto.getLoanYears());
+        boolean noLoan = PAYMENT_TYPE_FULL.equals(paymentType) || PAYMENT_TYPE_FREE_CAR.equals(paymentType);
+        priceDto.setDownPaymentRatio(noLoan ? 0 : dto.getDownPaymentRatio());
+        priceDto.setLoanYears(noLoan ? 0 : dto.getLoanYears());
         priceDto.setInsuranceProductId(dto.getInsuranceProductId());
         priceDto.setInsuranceCoverageItemIds(dto.getInsuranceCoverageItemIds());
         priceDto.setThirdPartyCoverage(dto.getThirdPartyCoverage());
         priceDto.setSeatCoverage(dto.getSeatCoverage());
         priceDto.setAdditionalCoverages(dto.getAdditionalCoverages());
         return priceCalculateService.calculate(priceDto);
+    }
+
+    /**
+     * 免费车只抵扣裸车配置价，套餐调整和所有落地费用均保留为客户真实应付。
+     * 普通订单也通过同一结果对象返回原有报价，避免创建逻辑出现两套字段赋值口径。
+     */
+    private FreeCarAmounts calculateFreeCarAmounts(DistFreeCarRedemption qualification,
+                                                   CarVariant variant, CalculatePriceVo price) {
+        if (qualification == null) {
+            return new FreeCarAmounts(null, null, centsValue(price.getVehicleDownPaymentCents()),
+                centsValue(price.getUpfrontPaymentCents()), centsValue(price.getTotalLandingCents()));
+        }
+        long cap = centsValue(qualification.getPriceLimitCents());
+        long baseVehiclePrice = centsValue(variant.getPriceCents());
+        long effectiveVehiclePrice = centsValue(price.getCarPriceCents());
+        long subsidy = Math.min(Math.min(cap, baseVehiclePrice), Math.max(0L, effectiveVehiclePrice));
+        long vehicleSelfPay = Math.max(0L, Math.subtractExact(effectiveVehiclePrice, subsidy));
+        long customerPayable = Math.addExact(vehicleSelfPay,
+            Math.addExact(centsValue(price.getPurchaseTaxCents()),
+                Math.addExact(centsValue(price.getInsuranceCents()),
+                    centsValue(price.getLicenseServiceFeeCents()))));
+        long landingTotal = Math.addExact(subsidy, customerPayable);
+        return new FreeCarAmounts(cap, subsidy, vehicleSelfPay, customerPayable, landingTotal);
+    }
+
+    private record FreeCarAmounts(Long subsidyCapCents, Long subsidyAppliedCents,
+                                  long vehicleSelfPayCents, long customerPayableCents,
+                                  long landingTotalCents) {
     }
 
     private String resolveCreateBy(DistUser currentUser) {
@@ -1469,6 +1609,7 @@ public class OrderServiceImpl implements IOrderService
                     PurchaseFeeFinalizationService.FinalAmounts amounts =
                         purchaseFeeFinalizationService.calculateFinalAmounts(
                             order.getPaymentType(), info.getCarPriceCents(), info.getLoanAmountCents(),
+                            info.getFreeCarSubsidyAppliedCents(),
                             info.getConfirmedPurchaseTaxCents(), info.getConfirmedInsuranceCents(),
                             info.getConfirmedLicenseFeeCents(), info.getCustomerServiceFeeCents(),
                             info.getGpsFeeCents());
@@ -1639,7 +1780,7 @@ public class OrderServiceImpl implements IOrderService
      */
     private boolean isStagedPurchaseOrder(CarOrder order) {
         return order != null
-            && "new_car".equals(order.getOrderType())
+            && List.of("new_car", "used_car").contains(order.getOrderType())
             && (order.getDepositAmountCents() != null || StringUtils.hasText(order.getPurchaseStage()));
     }
 

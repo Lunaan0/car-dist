@@ -64,6 +64,9 @@ public class CarOrder extends BaseEntity {
      */
     private Long storeId;
 
+    /** 免费车资格兑换记录；数据库唯一约束保证一份资格只能绑定一张订单。 */
+    private Long freeCarRedemptionId;
+
     /**
      * 后台经办账号，关联 sys_user.user_id；APP 下单后为空，后台领取或分派后写入。
      */

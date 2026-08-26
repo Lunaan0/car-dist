@@ -9,8 +9,6 @@ import com.ruoyi.backend.entity.dto.ReferralLoanApplicationDTO;
 import com.ruoyi.backend.entity.dto.AppReferralRewardModeDTO;
 import com.ruoyi.backend.entity.dto.AppReferralWithdrawalCreateDTO;
 import com.ruoyi.backend.entity.dto.AppFreeCarApplyDTO;
-import com.ruoyi.backend.entity.dto.AppFreeCarVerifyDTO;
-import com.ruoyi.backend.entity.dto.AppFreeCarDeliverDTO;
 import com.ruoyi.backend.entity.dto.AppUserBankCardBindDTO;
 import com.ruoyi.backend.service.MarketingManagerOnboardingService;
 import com.ruoyi.backend.entity.vo.OwnerReferralRewardRuleVO;
@@ -139,24 +137,9 @@ public class AppReferralController {
     }
 
     @Operation(summary = "生成五分钟有效的免费车核销码")
-    @PostMapping("/free-car/redemptions/code")
-    public AjaxResult issueFreeCarCode() {
-        return AjaxResult.success(ownerReferralProgramService.issueCode(getRequiredDistUserId()));
-    }
-
-    @Operation(summary = "选定门店核验免费车核销码")
-    @PostMapping("/free-car/redemptions/verify")
-    public AjaxResult verifyFreeCarCode(@Valid @RequestBody AppFreeCarVerifyDTO dto) {
-        return AjaxResult.success(ownerReferralProgramService.verifyForStore(
-            getRequiredDistUserId(), dto.getCode()));
-    }
-
-    @Operation(summary = "选定门店登记免费车交付")
-    @PostMapping("/free-car/redemptions/{id}/deliver")
-    public AjaxResult deliverFreeCar(@PathVariable Long id,
-                                     @Valid @RequestBody AppFreeCarDeliverDTO dto) {
-        dto.setRedemptionId(id);
-        return AjaxResult.success(ownerReferralProgramService.deliver(getRequiredDistUserId(), dto));
+    @PostMapping("/free-car/redemptions/{id}/code")
+    public AjaxResult issueFreeCarCode(@PathVariable Long id) {
+        return AjaxResult.success(ownerReferralProgramService.issueCode(getRequiredDistUserId(), id));
     }
 
     @Operation(summary = "查询推荐权益可选贷款车辆", description = "按一期月供抵扣或整车贷款结清类型，查询当前车主仍可办理的贷款车辆原始数据。")

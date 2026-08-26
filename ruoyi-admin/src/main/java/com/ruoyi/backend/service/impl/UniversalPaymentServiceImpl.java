@@ -217,9 +217,7 @@ public class UniversalPaymentServiceImpl implements IUniversalPaymentService {
         transaction.setPaidTime(settledTime);
         transaction.setRequestPayload("{\"settlementMode\":\"ZERO_AMOUNT\"}");
         transaction.setResponsePayload("{\"tradeState\":\"SUCCESS\",\"settlementMode\":\"ZERO_AMOUNT\"}");
-        if (transactionMapper.insert(transaction) != 1) {
-            throw new ServiceException("创建零金额结算流水失败");
-        }
+        // 零金额结算只记录订单状态和 Outbox 审计事实，不写入伪造的渠道支付流水。
         markPaid(bizType, transaction.getBizId(), transaction.getAmountCents(), settledTime);
         return toVo(transaction);
     }
@@ -424,7 +422,8 @@ public class UniversalPaymentServiceImpl implements IUniversalPaymentService {
             .eq(CarOrder::getId, orderId).last("LIMIT 1 FOR UPDATE"), false);
         CarOrderInfo info = carOrderInfoMapper.selectById(orderId);
         boolean valid = current != null && info != null
-            && current.getDepositPaidTime() != null
+            && (current.getDepositPaidTime() != null
+                || PaymentType.FREE_CAR.equals(current.getPaymentType()))
             && current.getContractSignedTime() != null
             && current.getFinalPaymentPaidTime() == null
             && current.getDeliveredTime() == null
@@ -433,7 +432,8 @@ public class UniversalPaymentServiceImpl implements IUniversalPaymentService {
             && FEE_STATUS_CONFIRMED.equals(info.getFeeAdjustmentStatus());
         long remaining = valid ? Math.max(0L,
             value(info.getUpfrontPaymentCents() == null ? info.getDownPaymentCents() : info.getUpfrontPaymentCents())
-                - value(current.getDepositAmountCents())) : -1L;
+                - (PaymentType.FREE_CAR.equals(current.getPaymentType())
+                    ? 0L : value(current.getDepositAmountCents()))) : -1L;
         if (!valid || remaining != transaction.getAmountCents()) {
             int closed = transactionMapper.update(null, new LambdaUpdateWrapper<PaymentTransaction>()
                 .eq(PaymentTransaction::getId, transaction.getId())
@@ -473,10 +473,7 @@ public class UniversalPaymentServiceImpl implements IUniversalPaymentService {
     private Target carFinalPaymentTarget(Long userId, Long id) {
         CarOrder order = require(carOrderMapper.selectById(id), "购车订单不存在");
         assertCarOwner(userId, order);
-        if (PaymentType.FREE_CAR.equals(order.getPaymentType())) {
-            throw new ServiceException("免费车订单无需支付尾款");
-        }
-        if (order.getDepositPaidTime() == null) {
+        if (!PaymentType.FREE_CAR.equals(order.getPaymentType()) && order.getDepositPaidTime() == null) {
             throw new ServiceException("请先完成购车定金支付");
         }
         if (order.getContractSignedTime() == null) {
@@ -496,7 +493,9 @@ public class UniversalPaymentServiceImpl implements IUniversalPaymentService {
         }
         long finalUpfrontCents = info.getUpfrontPaymentCents() != null
             ? info.getUpfrontPaymentCents() : value(info.getDownPaymentCents());
-        long remainingCents = Math.max(0L, finalUpfrontCents - value(order.getDepositAmountCents()));
+        long paidDeposit = PaymentType.FREE_CAR.equals(order.getPaymentType())
+            ? 0L : value(order.getDepositAmountCents());
+        long remainingCents = Math.max(0L, finalUpfrontCents - paidDeposit);
         return remainingCents == 0L
             ? new Target(order.getOrderNo() + "-FINAL", 0L, true)
             : target(order.getOrderNo() + "-FINAL", remainingCents);
@@ -565,7 +564,8 @@ public class UniversalPaymentServiceImpl implements IUniversalPaymentService {
                 .set(CarOrder::getPurchaseStage, "wait_contract"));
             case CAR_FINAL_PAYMENT -> carOrderMapper.update(null, new LambdaUpdateWrapper<CarOrder>()
                 .eq(CarOrder::getId, id)
-                .isNotNull(CarOrder::getDepositPaidTime)
+                .and(wrapper -> wrapper.isNotNull(CarOrder::getDepositPaidTime)
+                    .or().eq(CarOrder::getPaymentType, PaymentType.FREE_CAR))
                 .isNotNull(CarOrder::getContractSignedTime)
                 .isNull(CarOrder::getFinalPaymentPaidTime)
                 .isNull(CarOrder::getDeliveredTime)
@@ -575,7 +575,8 @@ public class UniversalPaymentServiceImpl implements IUniversalPaymentService {
                 .exists("SELECT 1 FROM car_order_info final_fee WHERE final_fee.order_id = car_order.id "
                     + "AND final_fee.fee_adjustment_status = 'confirmed' "
                     + "AND GREATEST(0, COALESCE(final_fee.upfront_payment_cents, final_fee.down_payment_cents) "
-                    + "- car_order.deposit_amount_cents) = " + value(amountCents))
+                    + "- CASE WHEN car_order.payment_type = 'free_car' THEN 0 "
+                    + "ELSE COALESCE(car_order.deposit_amount_cents, 0) END) = " + value(amountCents))
                 .set(CarOrder::getFinalPaymentPaidTime, time)
                 .set(CarOrder::getOrderPaidTime, time)
                 .set(CarOrder::getOrderStatus, CarOrderStatus.PROCESSING)

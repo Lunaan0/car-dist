@@ -1,7 +1,8 @@
 package com.ruoyi.backend.controller.app.store;
 
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
-import com.ruoyi.backend.entity.dto.AppFreeCarResumeDeliverDTO;
+import com.ruoyi.backend.entity.dto.AppFreeCarVerifyDTO;
+import com.ruoyi.backend.entity.dto.StoreFreeCarReviewDTO;
 import com.ruoyi.backend.entity.vo.StoreFreeCarRedemptionVO;
 import com.ruoyi.backend.service.OwnerReferralProgramService;
 import com.ruoyi.common.core.domain.AjaxResult;
@@ -37,7 +38,7 @@ public class StoreFreeCarController {
         return AjaxResult.success(page);
     }
 
-    @Operation(summary = "分页查询当前门店历史免费车核销记录", description = "仅返回已完成门店核验的免费车兑换单，后续交付或上牌不会使历史记录消失。")
+    @Operation(summary = "分页查询当前门店历史免费车核销记录")
     @GetMapping("/redemptions/verification-records")
     public AjaxResult listVerificationRecords(@RequestParam(defaultValue = "1") Integer pageNum,
                                               @RequestParam(defaultValue = "20") Integer pageSize) {
@@ -46,11 +47,22 @@ public class StoreFreeCarController {
         return AjaxResult.success(page);
     }
 
-    @Operation(summary = "继续登记免费车交付", description = "当前门店可从已完成核验但尚未交付的历史记录继续填写 VIN 和交付凭证。")
-    @PostMapping("/redemptions/{redemptionId}/deliver")
-    public AjaxResult deliverVerifiedRedemption(@PathVariable Long redemptionId,
-                                                @Valid @RequestBody AppFreeCarResumeDeliverDTO dto) {
-        return AjaxResult.success(ownerReferralProgramService.deliverVerifiedForStore(
+    @Operation(summary = "门店电话审核免费车领取申请")
+    @PostMapping("/redemptions/{redemptionId}/review")
+    public AjaxResult review(@PathVariable Long redemptionId,
+                             @Valid @RequestBody StoreFreeCarReviewDTO dto) {
+        return AjaxResult.success(ownerReferralProgramService.reviewForStore(
             getRequiredDistUserId(), redemptionId, dto));
+    }
+
+    @Operation(summary = "门店核销五分钟动态码并发放购车资格")
+    @PostMapping("/redemptions/{redemptionId}/verify")
+    public AjaxResult verify(@PathVariable Long redemptionId,
+                             @Valid @RequestBody AppFreeCarVerifyDTO dto) {
+        if (!redemptionId.equals(dto.getRedemptionId())) {
+            return AjaxResult.error("路径兑换申请与请求参数不一致");
+        }
+        return AjaxResult.success(ownerReferralProgramService.verifyForStore(
+            getRequiredDistUserId(), redemptionId, dto.getCode()));
     }
 }

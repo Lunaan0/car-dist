@@ -24,6 +24,7 @@ import com.ruoyi.backend.enums.ContractBizType;
 import com.ruoyi.backend.enums.ContractStatus;
 import com.ruoyi.backend.enums.ContractType;
 import com.ruoyi.backend.enums.DistUserRoleType;
+import com.ruoyi.backend.enums.PaymentType;
 import com.ruoyi.backend.mapper.DistContractSignRecordMapper;
 import com.ruoyi.backend.mapper.DistContractParticipantMapper;
 import com.ruoyi.backend.mapper.CarOrderInfoMapper;
@@ -45,6 +46,7 @@ import com.ruoyi.backend.service.StoreEmploymentService;
 import com.ruoyi.backend.service.RegionQualificationService;
 import com.ruoyi.backend.service.AgentActivationService;
 import com.ruoyi.backend.service.MarketingManagerOnboardingService;
+import com.ruoyi.backend.service.OwnerReferralProgramService;
 import com.ruoyi.common.exception.ServiceException;
 import com.ruoyi.common.utils.uuid.IdUtils;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -104,6 +106,7 @@ public class DistContractSignRecordServiceImpl extends ServiceImpl<DistContractS
     private final DistContractTemplateMapper distContractTemplateMapper;
     private final AgentActivationService agentActivationService;
     private final MarketingManagerOnboardingService marketingManagerOnboardingService;
+    private final OwnerReferralProgramService ownerReferralProgramService;
 
     /**
      * 签约中心首页按合同类型和签约状态排序，聚合出待签数量、已签数量和合同卡片列表。
@@ -173,7 +176,7 @@ public class DistContractSignRecordServiceImpl extends ServiceImpl<DistContractS
         if (!Objects.equals(resolveOrderOwnerUserId(order), distUserId)) {
             throw new ServiceException("只能由该订单的购车人本人生成购车合同");
         }
-        if (order.getDepositPaidTime() == null) {
+        if (!canSignPurchaseContract(order)) {
             throw new ServiceException("请先支付购车定金，再生成购车合同");
         }
         DistContractSignRecord existing = getOne(new LambdaQueryWrapper<DistContractSignRecord>()
@@ -261,7 +264,8 @@ public class DistContractSignRecordServiceImpl extends ServiceImpl<DistContractS
         }
         // 合同申请不能信任角色表缓存，必须按当前有效推荐订单实时校验。
         int completedOrders = distReferralRecordService.countMarketingManagerQualifiedOrders(distUserId);
-        int target = role == null || role.getMgrTargetCount() == null ? 3 : role.getMgrTargetCount();
+        int target = role != null && MANAGER_STATUS_EFFECTIVE.equals(role.getMgrStatus())
+            && role.getMgrTargetCount() != null ? role.getMgrTargetCount() : 3;
         if (completedOrders < target) {
             throw new ServiceException("完成" + target + "张有效购车推荐订单后才能申请营销主管");
         }
@@ -446,7 +450,7 @@ public class DistContractSignRecordServiceImpl extends ServiceImpl<DistContractS
         boolean simulatedRegionOperation = isRegionOperationSimulation(record);
         if (record.getContractType() == ContractType.CAR_PURCHASE) {
             CarOrder order = carOrderService.getById(record.getBizId());
-            if (order == null || order.getDepositPaidTime() == null) {
+            if (order == null || !canSignPurchaseContract(order)) {
                 throw new ServiceException("购车定金支付成功后才能签署合同");
             }
             backfillPendingPurchaseCompanySnapshot(record, order);
@@ -1531,8 +1535,10 @@ public class DistContractSignRecordServiceImpl extends ServiceImpl<DistContractS
         fields.put("buyerUserId", owner.getId());
         fields.put("buyerName", isNotBlank(owner.getRealName()) ? owner.getRealName() : owner.getUsername());
         fields.put("purchaseMode", order.getPaymentType() == null ? "" : order.getPaymentType().getValue());
-        fields.put("fullPaymentSelected", order.getPaymentType() == com.ruoyi.backend.enums.PaymentType.FULL);
-        fields.put("loanSelected", order.getPaymentType() == com.ruoyi.backend.enums.PaymentType.LOAN);
+        fields.put("fullPaymentSelected", order.getPaymentType() == PaymentType.FULL
+            || order.getPaymentType() == PaymentType.FREE_CAR);
+        fields.put("loanSelected", order.getPaymentType() == PaymentType.LOAN);
+        fields.put("freeCarSelected", order.getPaymentType() == PaymentType.FREE_CAR);
         fields.put("totalAmountCents", order.getTotalAmount());
         fields.put("depositAmountCents", order.getDepositAmountCents());
         fields.put("distributionQualificationSelected", true);
@@ -1540,6 +1546,11 @@ public class DistContractSignRecordServiceImpl extends ServiceImpl<DistContractS
         fields.put("distributorStatusAfterDeposit", "EFFECTIVE");
         if (info != null) {
             fields.put("vehiclePriceCents", info.getCarPriceCents());
+            fields.put("baseVehiclePriceCents", info.getBaseVehiclePriceCents());
+            fields.put("packageAdjustmentCents", info.getPackageAdjustmentCents());
+            fields.put("freeCarSubsidyCapCents", info.getFreeCarSubsidyCapCents());
+            fields.put("freeCarSubsidyAppliedCents", info.getFreeCarSubsidyAppliedCents());
+            fields.put("freeCarVehicleSelfPayCents", info.getFreeCarVehicleSelfPayCents());
             fields.put("purchaseTaxCents", info.getQuotedPurchaseTaxCents());
             fields.put("insuranceCents", info.getQuotedInsuranceCents());
             fields.put("insurancePlanSnapshot", defaultString(info.getInsurancePlanSnapshotJson()));
@@ -1557,6 +1568,15 @@ public class DistContractSignRecordServiceImpl extends ServiceImpl<DistContractS
     /** 历史代下单记录可能没有 customerUserId，此时回退到订单创建用户作为购车人。 */
     private Long resolveOrderOwnerUserId(CarOrder order) {
         return order.getCustomerUserId() != null ? order.getCustomerUserId() : order.getUserId();
+    }
+
+    /** 免费车以已绑定核销资格替代定金到账事实，其余订单仍要求真实定金。 */
+    private boolean canSignPurchaseContract(CarOrder order) {
+        if (order == null) return false;
+        if (PaymentType.FREE_CAR.equals(order.getPaymentType())) {
+            return ownerReferralProgramService.hasBoundQualification(order.getId());
+        }
+        return order.getDepositPaidTime() != null;
     }
 
     private String writeSnapshot(Object value) {
@@ -1648,7 +1668,8 @@ public class DistContractSignRecordServiceImpl extends ServiceImpl<DistContractS
         }
         DistUserRole role = distUserRoleService.getById(record.getUserId());
         int orderCount = distReferralRecordService.countMarketingManagerQualifiedOrders(record.getUserId());
-        int target = role == null || role.getMgrTargetCount() == null ? 3 : role.getMgrTargetCount();
+        int target = role != null && MANAGER_STATUS_EFFECTIVE.equals(role.getMgrStatus())
+            && role.getMgrTargetCount() != null ? role.getMgrTargetCount() : 3;
         boolean alreadyEffective = role != null && Boolean.TRUE.equals(role.getIsMarketingMgr())
                 && MANAGER_STATUS_EFFECTIVE.equals(role.getMgrStatus())
                 && Boolean.TRUE.equals(role.getContractSigned());
@@ -1706,16 +1727,19 @@ public class DistContractSignRecordServiceImpl extends ServiceImpl<DistContractS
         if (order == null) {
             throw new ServiceException("车辆订单不存在");
         }
-        if (order.getDepositPaidTime() == null) {
+        if (!canSignPurchaseContract(order)) {
             throw new ServiceException("购车定金尚未支付，合同不能生效");
         }
         if (order.getContractSignedTime() == null) {
             order.setContractSignedTime(record.getSignedAt());
-            order.setPurchaseStage(order.getPaymentType() == com.ruoyi.backend.enums.PaymentType.LOAN
-                    ? "wait_material" : "wait_final_payment");
+            order.setPurchaseStage(order.getPaymentType() == PaymentType.LOAN
+                    ? "wait_material" : "wait_actual_fees");
             order.setUpdateBy("contract-sign");
             if (!carOrderService.updateById(order)) {
                 throw new ServiceException("回写购车合同生效状态失败");
+            }
+            if (PaymentType.FREE_CAR.equals(order.getPaymentType())) {
+                ownerReferralProgramService.consumeForSignedOrder(orderId);
             }
             outboxService.append("car_order", orderId,
                 com.ruoyi.backend.service.SalesmanBusinessNotificationService.EVENT_ORDER_CONTRACT_SIGNED_NOTIFICATION,

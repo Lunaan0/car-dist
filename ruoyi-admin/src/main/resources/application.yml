@@ -64,6 +64,9 @@ dist:
     archive:
       # 历史模拟合同归档任务的小批量轮询间隔，失败记录按照数据库中的下一次重试时间退避。
       fixed-delay-ms: ${CONTRACT_ARCHIVE_FIXED_DELAY_MS:60000}
+    pdf:
+      # 内置字体缺失时使用的 TrueType 中文字体路径；容器部署建议通过环境变量显式挂载字体。
+      font-path: ${CONTRACT_PDF_FONT_PATH:}
   service-order:
     # 订单满五分钟后由定时任务兜底派给评分最高的合格技师；业务时间阈值由代码固定，频率可按部署负载调整。
     auto-dispatch:

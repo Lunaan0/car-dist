@@ -37,6 +37,9 @@ public class CreateOrderDTO
     private Integer loanYears;
     private String paymentType;
 
+    /** paymentType=free_car 时必填，必须是当前用户已在所选门店完成核销的资格。 */
+    private Long freeCarRedemptionId;
+
     private Long storeId;
 
     private String vehicleColor;

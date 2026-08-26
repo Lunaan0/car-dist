@@ -22,7 +22,6 @@ import com.ruoyi.backend.entity.dto.InsuranceMaterialSaveDTO;
 import com.ruoyi.backend.entity.dto.InsurancePolicySaveDTO;
 import com.ruoyi.backend.entity.dto.InsuranceProductSaveDTO;
 import com.ruoyi.backend.entity.dto.NewCarInsuranceCalculationDTO;
-import com.ruoyi.backend.entity.dto.OrderActualFeeUpdateDTO;
 import com.ruoyi.backend.entity.vo.InsurancePolicyVO;
 import com.ruoyi.backend.entity.vo.InsuranceDashboardVO;
 import com.ruoyi.backend.entity.vo.InsuranceMaterialVO;
@@ -42,7 +41,6 @@ import com.ruoyi.backend.service.ICarInsuranceService;
 import com.ruoyi.backend.service.DepartmentTaskScopePolicy;
 import com.ruoyi.backend.service.DistBusinessAttributionSnapshotService;
 import com.ruoyi.backend.service.BusinessOutboxService;
-import com.ruoyi.backend.service.PurchaseFeeFinalizationService;
 import com.ruoyi.backend.service.IDistUserService;
 import com.ruoyi.backend.service.OrderDepartmentTaskService;
 import com.ruoyi.common.exception.ServiceException;
@@ -96,7 +94,6 @@ public class CarInsuranceServiceImpl implements ICarInsuranceService {
     private final DepartmentTaskScopePolicy departmentTaskScopePolicy;
     private final DistBusinessAttributionSnapshotService attributionSnapshotService;
     private final BusinessOutboxService outboxService;
-    private final PurchaseFeeFinalizationService purchaseFeeFinalizationService;
     private final IDistUserService distUserService;
     private final CarVariantMapper variantMapper;
     private final CarModelMapper modelMapper;
@@ -491,10 +488,6 @@ public class CarInsuranceServiceImpl implements ICarInsuranceService {
         orderDepartmentTaskService.ensurePurchaseTasks(entity.getOrderId());
         orderDepartmentTaskService.markProcessing(entity.getOrderId(), "insurance", "issue_policy");
         if (POLICY_STATUS_EFFECTIVE.equals(entity.getStatus())) {
-            OrderActualFeeUpdateDTO feeUpdate = new OrderActualFeeUpdateDTO();
-            feeUpdate.setOrderId(entity.getOrderId());
-            feeUpdate.setInsuranceCents(sumEffectivePolicyPremiums(entity.getOrderId()));
-            purchaseFeeFinalizationService.recordActualFees(feeUpdate);
             outboxService.append(
                 "insurance_policy", entity.getId(), "INSURANCE_POLICY_EFFECTIVE",
                 "INSURANCE_POLICY_EFFECTIVE:" + entity.getId(),
@@ -917,7 +910,8 @@ public class CarInsuranceServiceImpl implements ICarInsuranceService {
     }
 
     private void assertPurchaseWorkflowReady(CarOrder order) {
-        if (order.getDepositPaidTime() == null) {
+        if (!com.ruoyi.backend.enums.PaymentType.FREE_CAR.equals(order.getPaymentType())
+            && order.getDepositPaidTime() == null) {
             throw new ServiceException("购车定金支付成功后才能使新车保单生效");
         }
         if (order.getContractSignedTime() == null) {
@@ -925,20 +919,6 @@ public class CarInsuranceServiceImpl implements ICarInsuranceService {
         }
     }
 
-    /** 同一订单可拆分交强险和商业险，最终保险费按所有已生效保单汇总，不能被后一张覆盖。 */
-    private long sumEffectivePolicyPremiums(Long orderId) {
-        try {
-            long total = 0L;
-            for (CarInsurancePolicy policy : policyMapper.selectList(new LambdaQueryWrapper<CarInsurancePolicy>()
-                .eq(CarInsurancePolicy::getOrderId, orderId)
-                .eq(CarInsurancePolicy::getStatus, POLICY_STATUS_EFFECTIVE))) {
-                total = Math.addExact(total, policy.getPremiumCents() == null ? 0L : policy.getPremiumCents());
-            }
-            return total;
-        } catch (ArithmeticException exception) {
-            throw new ServiceException("订单保险费汇总金额超出系统可处理范围，请核对保单金额");
-        }
-    }
     private String write(Object value) { try { return objectMapper.writeValueAsString(value); } catch (Exception e) { throw new ServiceException("保险数据序列化失败"); } }
     /**
      * 将订单摘要中的保险到期日重算为当前有效保单里最早到期的一张。

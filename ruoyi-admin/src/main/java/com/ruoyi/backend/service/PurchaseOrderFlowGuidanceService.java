@@ -23,9 +23,8 @@ public class PurchaseOrderFlowGuidanceService {
     public static final String ACTION_BACKEND_FINAL_FEES = "BACKEND_FINAL_FEES";
     public static final String ACTION_OWNER_CONFIRM_FINAL_FEES = "OWNER_CONFIRM_FINAL_FEES";
     public static final String ACTION_OWNER_PAY_FINAL = "OWNER_PAY_FINAL";
+    public static final String ACTION_OWNER_SIGN_CONTRACT = "OWNER_SIGN_CONTRACT";
     public static final String ACTION_DELIVERY_PREPARATION = "DELIVERY_PREPARATION";
-    /** 免费车不参与定金、费用确认、尾款和普通交车前置步骤。 */
-    public static final String ACTION_FREE_CAR_PROGRESS = "FREE_CAR_PROGRESS";
     public static final String ACTION_NONE = "NONE";
 
     public Guidance resolve(CarOrder order, CarOrderInfo info) {
@@ -33,14 +32,15 @@ public class PurchaseOrderFlowGuidanceService {
             return new Guidance(ACTION_NONE, order == null ? "订单信息不完整" : "订单已完成交付",
                 "NONE", null, null, List.of());
         }
-        if (PaymentType.FREE_CAR.equals(order.getPaymentType())) {
-            return new Guidance(ACTION_FREE_CAR_PROGRESS, "免费车订单按兑换、门店核销、交付和牌证流程推进",
-                "NONE", null, null, List.of());
-        }
         if (order.getDeliveredTime() != null) {
             return new Guidance(ACTION_NONE, "订单已完成交付", "NONE", null, null, List.of());
         }
         List<String> missing = missingFinalFeeItems(info);
+
+        if (PaymentType.FREE_CAR.equals(order.getPaymentType()) && order.getContractSignedTime() == null) {
+            return new Guidance(ACTION_OWNER_SIGN_CONTRACT, "免费车免定金，请先完成腾讯购车合同签署",
+                "OWNER", null, null, missing);
+        }
 
         String repaymentStatus = info.getRepaymentStatus();
         boolean loanOrder = PaymentType.LOAN.equals(order.getPaymentType());

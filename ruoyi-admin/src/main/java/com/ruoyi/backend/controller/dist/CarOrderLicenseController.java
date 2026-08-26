@@ -82,13 +82,6 @@ public class CarOrderLicenseController {
         return Result.success(licenseService.createForOrder(orderId));
     }
 
-    @PreAuthorize("@ss.hasPermi('dist:car-order-license:add')")
-    @Log(title = "免费车牌证工单", businessType = BusinessType.INSERT)
-    @PostMapping("/free-car/{orderId}")
-    public Result<Long> ensureFreeCarForOrder(@PathVariable Long orderId) {
-        return Result.success(licenseService.ensureFreeCarForOrder(orderId));
-    }
-
     @PreAuthorize("@ss.hasPermi('dist:car-order-license:edit')")
     @Log(title = "上牌资料", businessType = BusinessType.INSERT)
     @PostMapping("/{id}/materials")

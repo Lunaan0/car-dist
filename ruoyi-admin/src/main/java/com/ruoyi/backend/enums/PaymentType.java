@@ -9,7 +9,7 @@ import com.baomidou.mybatisplus.annotation.EnumValue;
 public enum PaymentType {
     FULL("full"),
     LOAN("loan"),
-    /** 免费车兑换订单的独立付款方式，仅由赠车业务内部创建。 */
+    /** 免费车资格抵扣后的全款购车方式，不产生定金但允许产生真实尾款。 */
     FREE_CAR("free_car");
     @EnumValue
     private String value;
@@ -37,7 +37,7 @@ public enum PaymentType {
         return FREE_CAR.getValue().equals(value);
     }
     public static boolean isValidPaymentType(String value) {
-        return isFullPayment(value) || isLoanPayment(value);
+        return isFullPayment(value) || isLoanPayment(value) || isFreeCarPayment(value);
     }
     public static String getPaymentTypeName(String value) {
         PaymentType type = fromValue(value);

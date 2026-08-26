@@ -332,6 +332,15 @@ public class SalesmanOrderService {
         return detail;
     }
 
+    /** 校验门店账号可以操作指定购车订单，供门店写接口复用同一数据边界。 */
+    public void assertStoreOrder(Long storeUserId, Long orderId) {
+        DistUser storeUser = requireStoreUser(storeUserId);
+        CarOrder order = orderId == null ? null : carOrderMapper.selectById(orderId);
+        if (order == null || !Objects.equals(order.getStoreId(), storeUser.getStoreId())) {
+            throw new ServiceException("购车订单不存在或不属于当前门店");
+        }
+    }
+
     public IPage<SalesmanAccessoryOrderVO> listAccessoryOrdersForStore(Long storeUserId, SalesmanOrderQueryDTO queryDTO) {
         DistUser storeUser = requireStoreUser(storeUserId);
         Integer statusCode = queryDTO.getAccessoryOrderStatus() == null ? null : queryDTO.getAccessoryOrderStatus().getCode();
@@ -549,6 +558,9 @@ public class SalesmanOrderService {
             .variantId(info == null ? null : info.getVariantId()).variantName(variant == null ? null : variant.getName())
             .orderStatus(order.getOrderStatus()).currentStep(info == null ? null : info.getCurrentStep())
             .totalAmount(order.getTotalAmount()).createTime(order.getCreateTime()).orderPaidTime(order.getOrderPaidTime())
+            .purchaseStage(order.getPurchaseStage()).depositAmountCents(order.getDepositAmountCents())
+            .upfrontPaymentCents(info == null ? null : info.getUpfrontPaymentCents())
+            .depositPaidTime(order.getDepositPaidTime())
             .contractSignedTime(order.getContractSignedTime()).finalPaymentPaidTime(order.getFinalPaymentPaidTime())
             .deliveredTime(order.getDeliveredTime())
             .storeName(storeName).paymentType(paymentType)
