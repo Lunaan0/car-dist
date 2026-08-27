@@ -320,6 +320,71 @@ public class FinanceComplianceService {
         }
     }
 
+    /**
+     * 事件消费者的定点入口。正常支付链路不得为了生成一笔利润草稿而扫描全部业务订单；
+     * 扫描方法仅保留给历史数据补偿任务。
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public void syncIndependentProfitDraft(String sourceType, Long sourceId) {
+        if (sourceType == null || sourceId == null) {
+            return;
+        }
+        switch (sourceType) {
+            case "accessory_order" -> {
+                DistAccessoryOrder order = accessoryOrderService.getById(sourceId);
+                if (order != null && order.getPaidAt() != null && order.getPayAmount() != null
+                    && order.getPayAmount().compareTo(BigDecimal.ZERO) > 0
+                    && !AccessoryOrderStatus.CANCELED.getCode().equals(order.getOrderStatus())) {
+                    upsertRevenueDraft("accessory", sourceType, order.getId(), order.getOrderNo(), null, null,
+                        yuanToCents(order.getPayAmount()), order.getPaidAt());
+                }
+            }
+            case "charging_order" -> {
+                DistChargingOrder order = chargingOrderService.getById(sourceId);
+                if (order != null && OrderStatus.COMPLETED.equals(order.getOrderStatus()) && order.getPayStatus() != null
+                    && order.getPayStatus().getCode() == 1 && order.getTotalAmount() != null
+                    && order.getTotalAmount().compareTo(BigDecimal.ZERO) > 0) {
+                    upsertRevenueDraft("charging", sourceType, order.getId(), order.getOrderNo(), null, null,
+                        yuanToCents(order.getTotalAmount()), order.getPayTime());
+                }
+            }
+            case "maintenance_order" -> {
+                DistMaintenanceOrder order = maintenanceOrderService.getById(sourceId);
+                if (order != null && "3".equals(order.getOrderStatus()) && "1".equals(order.getPayStatus())
+                    && order.getTotalAmount() != null && order.getTotalAmount().compareTo(BigDecimal.ZERO) > 0) {
+                    upsertRevenueDraft("onsite_maintenance", sourceType, order.getId(), order.getOrderNo(),
+                        order.getCarOrderId(), order.getVehicleId(), yuanToCents(order.getTotalAmount()), order.getFinishTime());
+                }
+            }
+            case "rescue_order" -> {
+                DistRescueOrder order = rescueOrderService.getById(sourceId);
+                if (order != null && "3".equals(order.getOrderStatus()) && "1".equals(order.getPayStatus())
+                    && order.getTotalAmount() != null && order.getTotalAmount().compareTo(BigDecimal.ZERO) > 0) {
+                    upsertRevenueDraft("road_rescue", sourceType, order.getId(), order.getOrderNo(), null, null,
+                        yuanToCents(order.getTotalAmount()), order.getFinishTime());
+                }
+            }
+            default -> throw new ServiceException("不支持的独立利润来源: " + sourceType);
+        }
+    }
+
+    /** 退款事件仅自动撤销仍处于草稿的自动利润项，已确认利润必须走财务人工冲正并保留审计。 */
+    @Transactional(rollbackFor = Exception.class)
+    public void reverseIndependentProfitDraft(String sourceType, Long sourceId) {
+        if (sourceType == null || sourceId == null) {
+            return;
+        }
+        profitItemMapper.update(null, new LambdaUpdateWrapper<DistProfitItem>()
+            .eq(DistProfitItem::getSourceType, sourceType)
+            .eq(DistProfitItem::getSourceId, sourceId)
+            .eq(DistProfitItem::getEntryMode, "auto")
+            .eq(DistProfitItem::getItemStatus, "draft")
+            .set(DistProfitItem::getItemStatus, STATUS_REVERSED)
+            .set(DistProfitItem::getReversalReason, "支付退款")
+            .set(DistProfitItem::getReversedBy, "finance-event")
+            .set(DistProfitItem::getReversedTime, LocalDateTime.now()));
+    }
+
     private void upsertRevenueDraft(String category, String sourceType, Long sourceId, String sourceNo,
                                     Long carOrderId, Long vehicleId, long revenueCents, LocalDateTime occurredTime) {
         String key = "auto:" + sourceType + ":" + sourceId + ":revenue";

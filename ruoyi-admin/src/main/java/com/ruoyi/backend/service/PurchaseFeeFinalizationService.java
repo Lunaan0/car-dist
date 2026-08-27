@@ -433,7 +433,9 @@ public class PurchaseFeeFinalizationService {
         if (subsidy > Math.max(0L, carPrice)) {
             throw new ArithmeticException("free-car subsidy exceeds vehicle price");
         }
-        long totalLanding = addExact(carPrice, purchaseTaxCents, insuranceCents, licenseFeeCents,
+        long billableVehiclePrice = PaymentType.FREE_CAR.equals(paymentType)
+            ? Math.max(0L, carPrice) : carPrice;
+        long totalLanding = addExact(billableVehiclePrice, purchaseTaxCents, insuranceCents, licenseFeeCents,
             customerServiceFeeCents, gpsFeeCents);
         long vehicleDownPayment = PaymentType.LOAN.equals(paymentType)
             ? Math.subtractExact(carPrice, loanAmount)

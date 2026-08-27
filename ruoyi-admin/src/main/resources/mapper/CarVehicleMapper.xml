@@ -36,6 +36,25 @@
           AND inventory_status = 'available'
     </select>
 
+    <select id="countStoreAvailableByVariantId" resultType="long">
+        SELECT COUNT(1)
+        FROM car_vehicle
+        WHERE variant_id = #{variantId}
+          AND store_id = #{storeId}
+          AND inventory_status = 'available'
+    </select>
+
+    <select id="selectStoreAvailableColors" resultType="string">
+        SELECT DISTINCT vehicle_color
+        FROM car_vehicle
+        WHERE variant_id = #{variantId}
+          AND store_id = #{storeId}
+          AND inventory_status = 'available'
+          AND vehicle_color IS NOT NULL
+          AND TRIM(vehicle_color) != ''
+        ORDER BY vehicle_color ASC
+    </select>
+
     <select id="selectFirstAvailableForUpdate" resultType="com.ruoyi.backend.entity.domain.CarVehicle">
         SELECT id,
                variant_id,

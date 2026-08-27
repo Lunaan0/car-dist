@@ -2,6 +2,7 @@ package com.ruoyi.backend.service;
 
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.ruoyi.backend.entity.domain.CarOrder;
 import com.ruoyi.backend.entity.domain.DistAccessoryOrder;
 import com.ruoyi.backend.entity.domain.DistAfterSaleCase;
@@ -107,15 +108,17 @@ public class AppStoreDashboardService {
         Date rangeStart = atStartOfDay(range.start);
         Date rangeEnd = atStartOfDay(range.end.plusDays(1));
 
-        // 首页订单量和趋势必须使用同一业务范围：购车、配件、保养售后和救援订单。
+        // 趋势和首页订单量使用同一业务范围；横轴随页签的统计窗口变化，不能固定复用近七天。
+        TrendRange trendRange = resolveTrendRange(today, period);
         List<BusinessOrder> trendOrders = listBusinessOrders(context.storeId,
-            atStartOfDay(today.minusDays(6)), atStartOfDay(today.plusDays(1)));
-        List<AppStoreDashboardVO.TrendItem> trends = buildTrendItems(today, trendOrders);
+            Date.from(trendRange.start().atZone(ZONE_ID).toInstant()),
+            Date.from(trendRange.endExclusive().atZone(ZONE_ID).toInstant()));
+        List<AppStoreDashboardVO.TrendItem> trends = buildTrendItems(trendRange, trendOrders);
 
         List<BusinessOrder> periodOrders = listBusinessOrders(context.storeId, rangeStart, rangeEnd);
         int dealCount = (int) periodOrders.stream()
             .filter(order -> order.type == BusinessOrderType.CAR && order.completed).count();
-        long commissionCents = sumStoreCommissionCents(context.storeId, rangeStart, rangeEnd);
+        long commissionCents = sumStoreCommissionCents(context.storeId, managerUserId, rangeStart, rangeEnd);
         int abnormalCount = (int) periodOrders.stream().filter(BusinessOrder::abnormal).count();
         int pendingCustomerCount = countPendingCustomers(context.storeId);
         int pendingWorkOrderCount = countPendingWorkOrders(context.storeId);
@@ -128,6 +131,8 @@ public class AppStoreDashboardService {
             .storeName(context.storeName)
             .periodLabel(range.label)
             .periodDate(range.dateDisplay)
+            .trendTitle(trendRange.title())
+            .trendGranularity(trendRange.granularity())
             .overview(AppStoreDashboardVO.Overview.builder()
                 .orderCount(periodOrders.size()).dealCount(dealCount).commissionCents(commissionCents)
                 // 现有库没有独立访客埋点，首页按全业务订单中的去重下单客户展示。
@@ -385,6 +390,9 @@ public class AppStoreDashboardService {
     /** 周期区间：起止日期、标题和日期显示文本 */
     private record PeriodRange(LocalDate start, LocalDate end, String label, String dateDisplay) { }
 
+    /** 工作台趋势的实际时间窗口和客户端展示元数据。 */
+    private record TrendRange(LocalDateTime start, LocalDateTime endExclusive, String granularity, String title) { }
+
     private static final DateTimeFormatter MONTH_FORMATTER = DateTimeFormatter.ofPattern("yyyy-MM");
 
     /**
@@ -415,19 +423,52 @@ public class AppStoreDashboardService {
         };
     }
 
-    /** 构建近 7 天全业务订单趋势，统计范围与首页订单量完全一致。 */
-    private List<AppStoreDashboardVO.TrendItem> buildTrendItems(LocalDate today, List<BusinessOrder> orders) {
-        Map<LocalDate, Long> dailyOrderCounts = orders.stream()
+    /**
+     * 构建当前页签的全业务订单趋势，并补齐没有订单的时间桶。
+     *
+     * <p>今日仅展示已开始的小时，昨日固定 24 个小时；本周和上月按自然日展示。
+     * 订单按创建时间归桶，和工作台“订单量”而非财务页“订单实收”保持同一事实口径。</p>
+     */
+    private List<AppStoreDashboardVO.TrendItem> buildTrendItems(TrendRange range, List<BusinessOrder> orders) {
+        Map<String, Long> counts = orders.stream()
             .filter(order -> order.createTime != null)
-            .collect(Collectors.groupingBy(order -> order.createTime.toInstant().atZone(ZONE_ID).toLocalDate(),
-                Collectors.counting()));
+            .collect(Collectors.groupingBy(order -> formatTrendBucket(
+                order.createTime.toInstant().atZone(ZONE_ID).toLocalDateTime(), range.granularity()), Collectors.counting()));
         List<AppStoreDashboardVO.TrendItem> trends = new ArrayList<>();
-        for (int offset = 6; offset >= 0; offset--) {
-            LocalDate date = today.minusDays(offset);
-            int count = Math.toIntExact(dailyOrderCounts.getOrDefault(date, 0L));
-            trends.add(AppStoreDashboardVO.TrendItem.builder().date(date.format(DATE_FORMATTER)).orderCount(count).build());
+        LocalDateTime cursor = range.start();
+        while (cursor.isBefore(range.endExclusive())) {
+            String bucket = formatTrendBucket(cursor, range.granularity());
+            trends.add(AppStoreDashboardVO.TrendItem.builder()
+                .date(bucket)
+                .orderCount(Math.toIntExact(counts.getOrDefault(bucket, 0L)))
+                .build());
+            cursor = "hour".equals(range.granularity()) ? cursor.plusHours(1) : cursor.plusDays(1);
         }
         return trends;
+    }
+
+    private String formatTrendBucket(LocalDateTime time, String granularity) {
+        return "hour".equals(granularity)
+            ? String.format("%02d:00", time.getHour())
+            : time.toLocalDate().format(DATE_FORMATTER);
+    }
+
+    /** 根据工作台页签计算趋势时间窗口。 */
+    private TrendRange resolveTrendRange(LocalDate today, String period) {
+        String normalized = period == null ? "today" : period.trim().toLowerCase();
+        LocalDateTime now = LocalDateTime.now(ZONE_ID);
+        return switch (normalized) {
+            case "yesterday" -> new TrendRange(today.minusDays(1).atStartOfDay(), today.atStartOfDay(), "hour", "昨日订单趋势");
+            case "week" -> new TrendRange(today.with(DayOfWeek.MONDAY).atStartOfDay(),
+                today.plusDays(1).atStartOfDay(), "day", "本周订单趋势");
+            case "month" -> {
+                LocalDate lastMonth = today.minusMonths(1);
+                yield new TrendRange(lastMonth.withDayOfMonth(1).atStartOfDay(),
+                    today.withDayOfMonth(1).atStartOfDay(), "day", "上月订单趋势");
+            }
+            default -> new TrendRange(today.atStartOfDay(), now.withMinute(0).withSecond(0).withNano(0).plusHours(1),
+                "hour", "今日订单趋势");
+        };
     }
 
     /**
@@ -464,10 +505,10 @@ public class AppStoreDashboardService {
         }
 
         List<DistOwnerSalesmanAttribution> attributions = ownerSalesmanAttributionMapper.selectList(
-            new LambdaQueryWrapper<DistOwnerSalesmanAttribution>()
-                .select(DistOwnerSalesmanAttribution::getOwnerUserId)
-                .eq(DistOwnerSalesmanAttribution::getStoreId, storeId)
-                .isNotNull(DistOwnerSalesmanAttribution::getSalesmanUserId));
+            new QueryWrapper<DistOwnerSalesmanAttribution>()
+                .select("owner_user_id")
+                .eq("store_id", storeId)
+                .isNotNull("salesman_user_id"));
         Set<Long> attributedCustomerIds = (attributions == null ? Collections.<DistOwnerSalesmanAttribution>emptyList() : attributions)
             .stream().map(DistOwnerSalesmanAttribution::getOwnerUserId)
             .filter(Objects::nonNull).collect(Collectors.toSet());
@@ -496,15 +537,11 @@ public class AppStoreDashboardService {
         return result;
     }
 
-    /** 首页佣金与财务中心使用同一台账、同一店长受益人和同一未冲正状态口径。 */
-    private long sumStoreCommissionCents(Long storeId, Date start, Date end) {
-        Set<Long> storeBeneficiaryIds = listStoreBeneficiaryIds(storeId);
-        if (storeBeneficiaryIds.isEmpty()) {
-            return 0L;
-        }
+    /** 首页佣金严格限定为当前登录门店账号，和财务中心、详情及提现入口保持一致。 */
+    private long sumStoreCommissionCents(Long storeId, Long managerUserId, Date start, Date end) {
         LambdaQueryWrapper<DistFinanceLedger> wrapper = new LambdaQueryWrapper<DistFinanceLedger>()
             .eq(DistFinanceLedger::getStoreId, storeId)
-            .in(DistFinanceLedger::getBeneficiaryUserId, storeBeneficiaryIds)
+            .eq(DistFinanceLedger::getBeneficiaryUserId, managerUserId)
             .eq(DistFinanceLedger::getLedgerType, "commission")
             .ne(DistFinanceLedger::getLedgerStatus, "reversed")
             .ge(start != null, DistFinanceLedger::getOccurredTime, toLocalDateTime(start))
@@ -514,12 +551,13 @@ public class AppStoreDashboardService {
             .filter(Objects::nonNull).mapToLong(Long::longValue).sum();
     }
 
+
     /** 只汇总门店层实际受益人的佣金，排除同门店业务员个人佣金，避免重复放大门店收益。 */
     private Set<Long> listStoreBeneficiaryIds(Long storeId) {
-        List<DistUser> users = distUserService.list(new LambdaQueryWrapper<DistUser>()
-            .select(DistUser::getId)
-            .eq(DistUser::getStoreId, storeId)
-            .eq(DistUser::getLevel, DistUserLevel.STORE));
+        List<DistUser> users = distUserService.list(new QueryWrapper<DistUser>()
+            .select("id")
+            .eq("store_id", storeId)
+            .eq("level", DistUserLevel.STORE));
         if (users == null) {
             return Collections.emptySet();
         }
@@ -529,9 +567,9 @@ public class AppStoreDashboardService {
     /** 推荐客户以永久推荐归属为事实；购车订单自身的 referrer 快照仍优先直接识别。 */
     private Set<Long> listReferredCustomerIds(Long storeId) {
         List<DistOwnerSalesmanAttribution> attributions = ownerSalesmanAttributionMapper.selectList(
-            new LambdaQueryWrapper<DistOwnerSalesmanAttribution>()
-                .eq(DistOwnerSalesmanAttribution::getStoreId, storeId)
-                .eq(DistOwnerSalesmanAttribution::getPermanent, true));
+            new QueryWrapper<DistOwnerSalesmanAttribution>()
+                .eq("store_id", storeId)
+                .eq("permanent", true));
         if (attributions == null) {
             return Collections.emptySet();
         }

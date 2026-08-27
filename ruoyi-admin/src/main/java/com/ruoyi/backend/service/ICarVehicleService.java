@@ -23,6 +23,9 @@ public interface ICarVehicleService extends IService<CarVehicle> {
 
     CarPurchaseOptionsVo getPurchaseOptions(Long modelId, Long variantId);
 
+    /** 查询指定门店可承接的配置、颜色和库存；免费车选车使用。 */
+    CarPurchaseOptionsVo getPurchaseOptions(Long modelId, Long variantId, Long storeId);
+
     IPage<CarVehicleAdminVo> listAdminPage(CarVehicleAdminQueryDTO queryDTO);
 
     CarVehicleAdminVo getAdminInfoById(Long id);

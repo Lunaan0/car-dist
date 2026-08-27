@@ -2,6 +2,7 @@ package com.ruoyi.backend.service;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
+import com.ruoyi.backend.entity.domain.CarInsurancePolicy;
 import com.ruoyi.backend.entity.domain.CarOrder;
 import com.ruoyi.backend.entity.domain.CarOrderDelivery;
 import com.ruoyi.backend.entity.domain.CarOrderDeliveryMaterial;
@@ -15,6 +16,7 @@ import com.ruoyi.backend.entity.vo.OrderDeliveryEmployeeOptionVO;
 import com.ruoyi.backend.entity.vo.OrderDeliveryVO;
 import com.ruoyi.backend.enums.CarOrderCurrentStep;
 import com.ruoyi.backend.enums.CarOrderStatus;
+import com.ruoyi.backend.mapper.CarInsurancePolicyMapper;
 import com.ruoyi.backend.mapper.CarOrderDeliveryMapper;
 import com.ruoyi.backend.mapper.CarOrderDeliveryMaterialMapper;
 import com.ruoyi.backend.mapper.CarOrderInfoMapper;
@@ -31,6 +33,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.multipart.MultipartFile;
 
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.Comparator;
 import java.util.LinkedHashSet;
@@ -61,6 +64,7 @@ public class OrderDeliveryService {
     private final CarOrderInfoMapper orderInfoMapper;
     private final CarOrderLicenseMapper licenseMapper;
     private final CarOrderLicenseEventMapper licenseEventMapper;
+    private final CarInsurancePolicyMapper insurancePolicyMapper;
     private final IDistUserService distUserService;
     private final StoreEmploymentService storeEmploymentService;
     private final IOrderService orderService;
@@ -450,6 +454,9 @@ public class OrderDeliveryService {
     private void validateOrderCanPrepare(CarOrder order) {
         if (order == null) throw new ServiceException("订单不存在");
         if (order.getDeliveredTime() != null) throw new ServiceException("订单已正式交付，不能修改交车资料");
+        if (order.getContractSignedTime() == null) {
+            throw new ServiceException("购车合同尚未签署，不能登记交车资料");
+        }
         boolean stagedPurchaseOrder = isStagedPurchaseOrder(order);
         LocalDateTime paidTime = stagedPurchaseOrder
             ? order.getFinalPaymentPaidTime() : order.getOrderPaidTime();
@@ -466,6 +473,19 @@ public class OrderDeliveryService {
         }
         CarOrderInfo info = orderInfoMapper.selectById(order.getId());
         if (info == null || info.getVehicleId() == null) throw new ServiceException("订单尚未关联实车，不能登记交车资料");
+        if (!PurchaseFeeFinalizationService.STATUS_CONFIRMED.equals(info.getFeeAdjustmentStatus())) {
+            throw new ServiceException("最终费用尚未由车主确认，不能登记交车资料");
+        }
+        LocalDate today = LocalDate.now();
+        long effectivePolicyCount = insurancePolicyMapper.selectCount(
+            new LambdaQueryWrapper<CarInsurancePolicy>()
+                .eq(CarInsurancePolicy::getOrderId, order.getId())
+                .eq(CarInsurancePolicy::getStatus, "effective")
+                .le(CarInsurancePolicy::getEffectiveDate, today)
+                .ge(CarInsurancePolicy::getExpiryDate, today));
+        if (effectivePolicyCount < 1L) {
+            throw new ServiceException("车辆保险尚未生效，不能登记交车资料");
+        }
         CarOrderLicense license = licenseMapper.selectOne(new LambdaQueryWrapper<CarOrderLicense>()
             .eq(CarOrderLicense::getOrderId, order.getId()).last("limit 1"));
         boolean normalRelease = license != null

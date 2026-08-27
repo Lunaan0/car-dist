@@ -77,6 +77,15 @@
             <if test="statusCode != null">
                 AND m.status = #{statusCode}
             </if>
+            <if test="storeId != null">
+                AND EXISTS (
+                    SELECT 1
+                    FROM car_vehicle vehicle
+                    WHERE vehicle.variant_id = v.id
+                      AND vehicle.store_id = #{storeId}
+                      AND vehicle.inventory_status = 'available'
+                )
+            </if>
         </where>
         ORDER BY m.sort_order, v.is_default DESC, v.price_cents ASC, v.id ASC
     </select>

@@ -480,6 +480,7 @@ public class OwnerReferralProgramService {
         appendRedemptionLog(redemption.getId(), "VERIFY_CODE", beforeStatus,
             REDEMPTION_QUALIFIED, storeUserId, "store-app", "门店核销通过，补贴上限=" + subsidyCap + "分");
         String capText = String.format(Locale.CHINA, "%,.2f", subsidyCap / 100.0D);
+        // 通知服务会在当前事务提交后再落站内信，并以场景、接收人、业务键保证幂等。
         messageNotifyService.publishPersonalInAppNotification("free_car_qualified",
             redemption.getApplicantUserId(), "FREE_CAR_QUALIFIED:" + redemption.getId(),
             "免费车购车资格已生效", "您已获得免费全款车资格，本次最高补贴 ¥" + capText
@@ -661,6 +662,29 @@ public class OwnerReferralProgramService {
         if (orderId == null) return null;
         return redemptionMapper.selectOne(new LambdaQueryWrapper<DistFreeCarRedemption>()
             .eq(DistFreeCarRedemption::getGiftOrderId, orderId).last("LIMIT 1"), false);
+    }
+
+    /**
+     * 免费车选车页读取已核销资格。这里只提供浏览上下文，真正下单仍必须通过
+     * {@link #lockQualifiedForOrder(Long, Long, Long)} 在事务中再次锁定和校验。
+     */
+    @Transactional(readOnly = true)
+    public DistFreeCarRedemption requireQualifiedForSelection(Long userId, Long redemptionId) {
+        if (redemptionId == null) throw new ServiceException("免费车资格不能为空");
+        DistFreeCarRedemption redemption = redemptionMapper.selectOne(
+            new LambdaQueryWrapper<DistFreeCarRedemption>()
+                .eq(DistFreeCarRedemption::getId, redemptionId)
+                .eq(DistFreeCarRedemption::getApplicantUserId, userId)
+                .last("LIMIT 1"), false);
+        if (redemption == null || !REDEMPTION_QUALIFIED.equals(redemption.getRedemptionStatus())
+            || redemption.getGiftOrderId() != null) {
+            throw new ServiceException("免费车资格不存在、已被占用或尚未核销");
+        }
+        if (redemption.getSelectedStoreId() == null
+            || redemption.getPriceLimitCents() == null || redemption.getPriceLimitCents() <= 0L) {
+            throw new ServiceException("免费车资格门店或补贴额度快照缺失");
+        }
+        return redemption;
     }
 
     private String normalizeApplicantName(String value) {

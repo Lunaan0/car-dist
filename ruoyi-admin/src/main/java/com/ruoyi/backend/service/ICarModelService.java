@@ -36,6 +36,9 @@ public interface ICarModelService extends IService<CarModel> {
      */
     IPage<CarModelVo> getList(Integer statusCode, Integer pageNum, Integer pageSize);
 
+    /** 按指定门店的可售实车库存过滤 App 车型列表。 */
+    IPage<CarModelVo> getList(Integer statusCode, Integer pageNum, Integer pageSize, Long storeId);
+
     /**
      * 分页查询管理端车型主数据。
      *

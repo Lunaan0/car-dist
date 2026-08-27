@@ -322,7 +322,7 @@ public class OwnerLoanApplicationService {
     @Transactional(rollbackFor = Exception.class)
     public OwnerLoanApplicationVO submit(Long ownerUserId, Long orderId) {
         CarOrder order = requireOwnerOrder(ownerUserId, orderId);
-        if (PaymentType.FULL.equals(order.getPaymentType())) {
+        if (isNonLoanPurchase(order.getPaymentType())) {
             return get(ownerUserId, orderId);
         }
         assertApplicationCompleted(orderId);
@@ -385,7 +385,7 @@ public class OwnerLoanApplicationService {
     private Replacement assertUploadAllowed(CarOrder order, CarFinanceCase financeCase, String requestedType,
                                             String requestedName, Long replaceMaterialId,
                                             List<CarFinanceMaterial> current) {
-        if (PaymentType.FULL.equals(order.getPaymentType())) {
+        if (isNonLoanPurchase(order.getPaymentType())) {
             return resolveDraftOrFullReplacement(financeCase, requestedType, requestedName,
                 replaceMaterialId, current);
         }
@@ -516,8 +516,8 @@ public class OwnerLoanApplicationService {
             ? findApplication(order.getId()) : null;
         CarFinanceCase financeCase = new CarFinanceCase();
         financeCase.setOrderId(order.getId());
-        financeCase.setStatus(PaymentType.FULL.equals(order.getPaymentType()) ? "approved" : "draft");
-        if (info != null && PaymentType.FULL.equals(order.getPaymentType())) {
+        financeCase.setStatus(isNonLoanPurchase(order.getPaymentType()) ? "approved" : "draft");
+        if (info != null && isNonLoanPurchase(order.getPaymentType())) {
             financeCase.setApprovedAmountCents(info.getLoanAmountCents());
             financeCase.setTotalPeriods(info.getLoanYears() == null ? null : info.getLoanYears() * 12);
             financeCase.setMonthlyPaymentCents(info.getMonthlyPaymentCents());
@@ -602,7 +602,7 @@ public class OwnerLoanApplicationService {
 
     private String normalizeType(PaymentType paymentType, String materialType) {
         String value = materialType == null ? "" : materialType.trim().toLowerCase();
-        Set<String> allowed = PaymentType.FULL.equals(paymentType)
+        Set<String> allowed = isNonLoanPurchase(paymentType)
             ? FULL_REQUIRED_TYPES : union(LOAN_REQUIRED_TYPES, OPTIONAL_TYPES);
         if (!allowed.contains(value)) {
             throw new ServiceException("当前订单不支持该资料类型");
@@ -697,7 +697,7 @@ public class OwnerLoanApplicationService {
     }
 
     private Set<String> requiredTypes(PaymentType paymentType) {
-        return PaymentType.FULL.equals(paymentType) ? FULL_REQUIRED_TYPES : LOAN_REQUIRED_TYPES;
+        return isNonLoanPurchase(paymentType) ? FULL_REQUIRED_TYPES : LOAN_REQUIRED_TYPES;
     }
 
     private List<String> missingTypes(List<CarFinanceMaterial> materials, Set<String> requiredTypes) {
@@ -719,7 +719,7 @@ public class OwnerLoanApplicationService {
 
     private void applyReviewDefaults(CarFinanceMaterial material, PaymentType paymentType, Long ownerUserId) {
         material.setUpdateBy("owner:" + ownerUserId);
-        if (PaymentType.FULL.equals(paymentType)) {
+        if (isNonLoanPurchase(paymentType)) {
             material.setReviewStatus("approved");
             material.setReviewRemark("全款订单必交资料上传即自动通过");
             material.setReviewedBy("system:full-payment");
@@ -735,6 +735,11 @@ public class OwnerLoanApplicationService {
             .fileName(material.getFileName()).reviewStatus(material.getReviewStatus())
             .reviewRemark(material.getReviewRemark()).isCurrent(isCurrent(material))
             .replacesMaterialId(material.getReplacesMaterialId()).createTime(material.getCreateTime()).build();
+    }
+
+    /** 免费车与普通全款车共用非贷款购车资料清单和上传即通过规则。 */
+    private boolean isNonLoanPurchase(PaymentType paymentType) {
+        return PaymentType.FULL.equals(paymentType) || PaymentType.FREE_CAR.equals(paymentType);
     }
 
     private boolean isCurrent(CarFinanceMaterial material) {

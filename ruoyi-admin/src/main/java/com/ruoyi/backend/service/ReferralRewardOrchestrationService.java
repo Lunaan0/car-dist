@@ -61,6 +61,7 @@ public class ReferralRewardOrchestrationService {
     private final DistBusinessAttributionSnapshotService attributionSnapshotService;
     private final IDistContractSignRecordService contractSignRecordService;
     private final PromotionCodeService promotionCodeService;
+    private final BusinessOutboxService outboxService;
 
     @Transactional(rollbackFor = Exception.class)
     public void onBusinessEvent(BusinessOutbox event) {
@@ -497,20 +498,34 @@ public class ReferralRewardOrchestrationService {
         if (!"store_cooperation".equals(payload.path("contractType").asText())) {
             return;
         }
-        createStoreContractReward(payload.path("bizId").asLong());
+        long storeId = payload.path("bizId").asLong(0L);
+        long contractRecordId = payload.path("contractRecordId").asLong(
+            event.getAggregateId() == null ? 0L : event.getAggregateId());
+        if (storeId <= 0L || contractRecordId <= 0L) {
+            throw new ServiceException("门店合作合同签署事件缺少门店或合同记录");
+        }
+        if (!createStoreContractReward(storeId)) {
+            return;
+        }
+        // CONTRACT_SIGNED 的 aggregateId 是合同记录 ID，不能让投影消费者按该 ID 查门店收益。
+        // 奖励与此事件在同一事务提交后，再用门店聚合的稳定幂等事件刷新受益人汇总。
+        outboxService.append("store", storeId, "INCOME_PROJECTION_REFRESH_REQUESTED",
+            "INCOME_PROJECTION_REFRESH:store:" + storeId + ":CONTRACT_SIGNED:" + contractRecordId,
+            java.util.Map.of("storeId", storeId, "sourceContractRecordId", contractRecordId,
+                "sourceEventType", "CONTRACT_SIGNED"));
     }
 
     /** 门店签约事件和历史补偿事件共用同一奖励入口，收益业务号继续承担最终幂等约束。 */
-    private void createStoreContractReward(Long storeId) {
+    private boolean createStoreContractReward(Long storeId) {
         DistStore newStore = storeService.getById(storeId);
         if (newStore == null || !"signed".equalsIgnoreCase(newStore.getContractStatus())) {
-            return;
+            return false;
         }
         // 区域晋升与“是否存在推荐人”无关；所有已签门店都必须进入地址/区县控制口径。
         regionQualificationService.evaluateProvinceByStore(storeId);
         createProvinceNewStoreReward(newStore);
         if (newStore.getReferrerUserId() == null) {
-            return;
+            return true;
         }
         DistReferralRecord record = newStore.getReferralRecordId() == null
             ? null : referralRecordService.getById(newStore.getReferralRecordId());
@@ -527,7 +542,7 @@ public class ReferralRewardOrchestrationService {
             throw new ServiceException("荐店记录与已签约门店的推荐关系不一致，请人工核查");
         }
         if (Integer.valueOf(1).equals(record.getBonusPaid())) {
-            return;
+            return true;
         }
         DistUser referrer = userService.getById(newStore.getReferrerUserId());
         DistUserRoleType referralRole = resolveStoreReferrerRole(record);
@@ -560,6 +575,7 @@ public class ReferralRewardOrchestrationService {
         if (!referralRecordService.updateById(record)) {
             throw new ServiceException("更新荐店奖励状态失败");
         }
+        return true;
     }
 
     private DistUserRoleType resolveStoreReferrerRole(DistReferralRecord record) {

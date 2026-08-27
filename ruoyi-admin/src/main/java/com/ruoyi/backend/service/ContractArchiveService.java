@@ -12,10 +12,13 @@ import com.ruoyi.extend.enums.ObjectStorageAccessPolicy;
 import com.ruoyi.extend.service.ObjectStorageService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.io.InputStream;
+import java.net.HttpURLConnection;
+import java.net.InetAddress;
 import java.net.URI;
-import java.net.URLConnection;
 import java.security.MessageDigest;
 import java.time.LocalDateTime;
 import java.util.HexFormat;
@@ -32,10 +35,11 @@ public class ContractArchiveService {
     private final DistContractSignRecordMapper contractMapper;
     private final ObjectStorageService objectStorageService;
     private final ContractPdfRenderer contractPdfRenderer;
+    private final ContractArchiveStateService archiveStateService;
 
     public ContractArchiveResult archiveSimulation(DistContractSignRecord record, LocalDateTime signedAt) {
         byte[] pdf = contractPdfRenderer.renderSimulation(record, signedAt);
-        return upload(record, pdf, ContractPdfRenderer.RENDER_VERSION);
+        return upload(record, pdf, ContractPdfRenderer.RENDER_VERSION, null);
     }
 
     public ContractArchiveResult archiveTencent(DistContractSignRecord record, String completedContractUrl) {
@@ -43,20 +47,7 @@ public class ContractArchiveService {
             throw new ServiceException("腾讯已签合同归档地址为空");
         }
         try {
-            URI uri = URI.create(completedContractUrl);
-            if (!"https".equalsIgnoreCase(uri.getScheme()) && !"http".equalsIgnoreCase(uri.getScheme())) {
-                throw new ServiceException("腾讯已签合同归档地址协议非法");
-            }
-            URLConnection connection = uri.toURL().openConnection();
-            connection.setConnectTimeout(10_000);
-            connection.setReadTimeout(30_000);
-            try (InputStream input = connection.getInputStream()) {
-                byte[] pdf = input.readNBytes(MAX_REMOTE_PDF_BYTES + 1);
-                if (pdf.length == 0 || pdf.length > MAX_REMOTE_PDF_BYTES || !isPdf(pdf)) {
-                    throw new ServiceException("腾讯已签合同文件不是有效 PDF 或超过大小限制");
-                }
-                return upload(record, pdf, "tencent-ess");
-            }
+            return upload(record, downloadTencentCompletedPdf(completedContractUrl), "tencent-ess", null);
         } catch (ServiceException exception) {
             throw exception;
         } catch (Exception exception) {
@@ -75,6 +66,49 @@ public class ContractArchiveService {
             record.getArchiveFileName());
     }
 
+    /**
+     * 消费 CONTRACT_ARCHIVE_REQUESTED 事件并执行一次归档。
+     *
+     * <p>签署状态已经在业务事务中落库，此处只负责文件下载、渲染、校验、上传和归档状态维护。
+     * 失败时先独立记录 failed 状态后继续抛出异常，由 MQ 按既定退避策略重试；因此归档失败
+     * 不会回滚合法签署事实，也不会被消费者误判为处理成功。</p>
+     *
+     * @return {@code false} 表示另一实例仍在有效租约内处理，调用方应延后当前消息而不是 ACK
+     */
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
+    public boolean processArchiveRequest(Long recordId) {
+        ContractArchiveStateService.ArchiveClaim claim = archiveStateService.tryClaim(recordId);
+        if (claim.status() == ContractArchiveStateService.ClaimStatus.READY) {
+            return true;
+        }
+        if (claim.status() == ContractArchiveStateService.ClaimStatus.DEFERRED) {
+            return false;
+        }
+
+        DistContractSignRecord record = claim.record();
+        ContractArchiveResult result = null;
+        try {
+            if (LocalSimulationElectronicSignProvider.CODE.equals(record.getProviderCode())) {
+                LocalDateTime signedAt = record.getSignedAt() == null ? LocalDateTime.now() : record.getSignedAt();
+                result = archiveSimulationForClaim(record, signedAt, claim.claimToken());
+            } else if ("tencent_ess".equals(record.getProviderCode())) {
+                result = archiveTencentForClaim(record, record.getContractUrl(), claim.claimToken());
+            } else {
+                throw new ServiceException("当前电子签约提供方不支持合同归档：" + record.getProviderCode());
+            }
+            // 成功结果与消费者成功台账在同一外层事务提交，ACK 前异常重投也不会重复产生业务副作用。
+            saveArchive(record.getId(), claim.claimToken(), result);
+            return true;
+        } catch (RuntimeException exception) {
+            archiveStateService.markFailed(record.getId(), claim.claimToken(), record.getArchiveRetryCount(), exception);
+            // 每个 claim 使用不可变对象键，旧实例 CAS 失效时只能删除自己的孤儿对象，不会影响接管实例。
+            if (result != null) {
+                deleteOrphanQuietly(result);
+            }
+            throw exception;
+        }
+    }
+
     public void retry(Long recordId) {
         DistContractSignRecord record = requireRecord(recordId);
         boolean initialArchiveRetry = "failed".equals(record.getArchiveStatus()) || "pending".equals(record.getArchiveStatus());
@@ -91,10 +125,16 @@ public class ContractArchiveService {
             // 手工重试代表管理员已完成问题排查，需要重新进入小批量任务的退避周期。
             .set(DistContractSignRecord::getArchiveRetryCount, 0)
             .set(DistContractSignRecord::getArchiveNextRetryAt, LocalDateTime.now())
+            .set(DistContractSignRecord::getArchiveClaimToken, null)
+            .set(DistContractSignRecord::getArchiveClaimUntil, null)
             .set(DistContractSignRecord::getArchiveError, null));
     }
 
-    /** 每轮只处理固定小批量，避免历史文件补档长时间占用调度线程。 */
+    /**
+     * 旧的定时补偿扫描只处理本地模拟合同，避免历史数据没有 Outbox 时永远无法归档。
+     * 新签署合同由 MQ 的 contract-integration 消费者逐条处理；这里保留为兼容和灾备兜底，
+     * 不参与正常业务编排。
+     */
     public int processPendingSimulationArchives(int limit) {
         LocalDateTime now = LocalDateTime.now();
         List<DistContractSignRecord> candidates = contractMapper.selectList(new LambdaQueryWrapper<DistContractSignRecord>()
@@ -104,31 +144,29 @@ public class ContractArchiveService {
             .lt(DistContractSignRecord::getArchiveRetryCount, MAX_RETRY_COUNT)
             .and(wrapper -> wrapper.isNull(DistContractSignRecord::getArchiveNextRetryAt)
                 .or().le(DistContractSignRecord::getArchiveNextRetryAt, now))
+            // 新合同由 CONTRACT_ARCHIVE_REQUESTED 的 MQ 消费者负责。此处显式排除已写入
+            // 该命令事件的记录，避免历史补偿任务在 MQ 消费者持有租约或等待重试时参与竞争。
+            // 相关查询只以业务事实表和 Outbox 为边界，不依赖 MQ 是否在线。
+            .notExists("SELECT 1 FROM business_outbox bo"
+                + " WHERE bo.aggregate_type = 'contract'"
+                + " AND bo.aggregate_id = dist_contract_sign_record.id"
+                + " AND bo.event_type = 'CONTRACT_ARCHIVE_REQUESTED'")
             .orderByAsc(DistContractSignRecord::getSignedAt)
             .last("LIMIT " + Math.max(1, Math.min(limit, 20))));
         int processed = 0;
         for (DistContractSignRecord candidate : candidates) {
-            if (claim(candidate.getId()) != 1) {
-                continue;
-            }
-            processed++;
             try {
-                ContractArchiveResult result = archiveSimulation(candidate,
-                    candidate.getSignedAt() == null ? now : candidate.getSignedAt());
-                saveArchive(candidate.getId(), result);
-            } catch (RuntimeException exception) {
-                markFailed(candidate.getId(), candidate.getArchiveRetryCount(), exception);
+                if (processArchiveRequest(candidate.getId())) {
+                    processed++;
+                }
+            } catch (RuntimeException ignored) {
+                // 失败信息已由独立事务写入合同归档状态；这里继续扫描其他历史合同，
+                // 避免单条旧数据阻塞整个补偿批次。MQ 主链路不会吞掉此异常。
             }
         }
         return processed;
     }
 
-    /**
-     * 为已归档的历史本地模拟合同补充新的可读 PDF 版本。
-     *
-     * <p>旧对象不会删除或覆盖；只有新文件、摘要和版本清单全部上传成功后，当前下载指针才会
-     * 原子切换。升级失败时继续提供旧文件下载，并复用现有重试计数和退避字段。</p>
-     */
     public int processSimulationPresentationUpgrades(int limit) {
         LocalDateTime now = LocalDateTime.now();
         List<DistContractSignRecord> candidates = contractMapper.selectList(new LambdaQueryWrapper<DistContractSignRecord>()
@@ -140,34 +178,56 @@ public class ContractArchiveService {
             .lt(DistContractSignRecord::getArchiveRetryCount, MAX_RETRY_COUNT)
             .and(wrapper -> wrapper.isNull(DistContractSignRecord::getArchiveNextRetryAt)
                 .or().le(DistContractSignRecord::getArchiveNextRetryAt, now))
+            // 正常 MQ 签约记录不由旧定时任务触发模板升级，避免绕过消息链路替换其归档文件。
+            .notExists("SELECT 1 FROM business_outbox bo"
+                + " WHERE bo.aggregate_type = 'contract'"
+                + " AND bo.aggregate_id = dist_contract_sign_record.id"
+                + " AND bo.event_type = 'CONTRACT_ARCHIVE_REQUESTED'")
             .orderByAsc(DistContractSignRecord::getSignedAt)
             .last("LIMIT " + Math.max(1, Math.min(limit, 20))));
         int processed = 0;
         for (DistContractSignRecord candidate : candidates) {
-            processed++;
+            ContractArchiveStateService.ArchiveClaim claim = archiveStateService.tryClaimPresentationUpgrade(
+                candidate.getId(), ContractPdfRenderer.RENDER_VERSION);
+            if (claim.status() != ContractArchiveStateService.ClaimStatus.CLAIMED) {
+                continue;
+            }
+            DistContractSignRecord source = claim.record();
+            ContractArchiveResult replacement = null;
             try {
-                ContractArchiveResult replacement = archiveSimulation(candidate,
-                    candidate.getSignedAt() == null ? now : candidate.getSignedAt());
-                writeVersionManifest(candidate, replacement);
-                savePresentationUpgrade(candidate, replacement);
+                replacement = archiveSimulationForClaim(source,
+                    source.getSignedAt() == null ? now : source.getSignedAt(), claim.claimToken());
+                if (!archiveStateService.markPresentationUpgradeReady(source, claim.claimToken(), replacement)) {
+                    deleteOrphanQuietly(replacement);
+                    continue;
+                }
+                processed++;
+                try {
+                    writeVersionManifest(source, replacement);
+                } catch (RuntimeException manifestException) {
+                    // 归档对象已安全替换，历史清单只是审计附属物，失败不应撤销可下载的新版本。
+                    org.slf4j.LoggerFactory.getLogger(ContractArchiveService.class)
+                        .warn("合同可读版本历史清单写入失败，recordId={}", source.getId(), manifestException);
+                }
             } catch (RuntimeException exception) {
-                markPresentationUpgradeFailed(candidate, exception);
+                archiveStateService.markPresentationUpgradeFailed(source, claim.claimToken(), exception);
+                if (replacement != null) {
+                    deleteOrphanQuietly(replacement);
+                }
             }
         }
         return processed;
     }
 
-    private int claim(Long recordId) {
-        return contractMapper.update(null, new LambdaUpdateWrapper<DistContractSignRecord>()
-            .eq(DistContractSignRecord::getId, recordId)
-            .in(DistContractSignRecord::getArchiveStatus, List.of("pending", "failed"))
-            .set(DistContractSignRecord::getArchiveStatus, "processing"));
-    }
-
-    private void saveArchive(Long recordId, ContractArchiveResult result) {
+    /**
+     * 只有持有 processing 状态的归档处理方可以写入最终文件信息。
+     * 该更新随外层消费者事务一起提交，从而保证消费日志标记成功时归档文件也已经可用。
+     */
+    private void saveArchive(Long recordId, String claimToken, ContractArchiveResult result) {
         int updated = contractMapper.update(null, new LambdaUpdateWrapper<DistContractSignRecord>()
             .eq(DistContractSignRecord::getId, recordId)
             .eq(DistContractSignRecord::getArchiveStatus, "processing")
+            .eq(DistContractSignRecord::getArchiveClaimToken, claimToken)
             .set(DistContractSignRecord::getArchiveBucket, result.bucket())
             .set(DistContractSignRecord::getArchiveObjectKey, result.objectKey())
             .set(DistContractSignRecord::getArchiveFileName, result.fileName())
@@ -175,54 +235,14 @@ public class ContractArchiveService {
             .set(DistContractSignRecord::getArchiveRenderVersion, result.renderVersion())
             .set(DistContractSignRecord::getArchiveStatus, "ready")
             .set(DistContractSignRecord::getArchivedAt, LocalDateTime.now())
-            .set(DistContractSignRecord::getArchiveError, null)
-            .set(DistContractSignRecord::getArchiveNextRetryAt, null));
+            .set(DistContractSignRecord::getArchiveRetryCount, 0)
+            .set(DistContractSignRecord::getArchiveNextRetryAt, null)
+            .set(DistContractSignRecord::getArchiveClaimToken, null)
+            .set(DistContractSignRecord::getArchiveClaimUntil, null)
+            .set(DistContractSignRecord::getArchiveError, null));
         if (updated != 1) {
             throw new ServiceException("保存合同归档结果失败");
         }
-    }
-
-    private void markFailed(Long recordId, Integer currentRetryCount, RuntimeException exception) {
-        int nextRetryCount = (currentRetryCount == null ? 0 : currentRetryCount) + 1;
-        long delayMinutes = Math.min(60L, 1L << Math.min(nextRetryCount, 6));
-        contractMapper.update(null, new LambdaUpdateWrapper<DistContractSignRecord>()
-            .eq(DistContractSignRecord::getId, recordId)
-            .eq(DistContractSignRecord::getArchiveStatus, "processing")
-            .set(DistContractSignRecord::getArchiveStatus, "failed")
-            .set(DistContractSignRecord::getArchiveRetryCount, nextRetryCount)
-            .set(DistContractSignRecord::getArchiveNextRetryAt, LocalDateTime.now().plusMinutes(delayMinutes))
-            .set(DistContractSignRecord::getArchiveError, truncate(exception.getMessage(), 450)));
-    }
-
-    private void savePresentationUpgrade(DistContractSignRecord source, ContractArchiveResult replacement) {
-        int updated = contractMapper.update(null, new LambdaUpdateWrapper<DistContractSignRecord>()
-            .eq(DistContractSignRecord::getId, source.getId())
-            .eq(DistContractSignRecord::getArchiveStatus, "ready")
-            .eq(DistContractSignRecord::getArchiveRenderVersion, source.getArchiveRenderVersion())
-            .set(DistContractSignRecord::getArchiveBucket, replacement.bucket())
-            .set(DistContractSignRecord::getArchiveObjectKey, replacement.objectKey())
-            .set(DistContractSignRecord::getArchiveFileName, replacement.fileName())
-            .set(DistContractSignRecord::getArchiveFileSha256, replacement.sha256())
-            .set(DistContractSignRecord::getArchiveRenderVersion, replacement.renderVersion())
-            .set(DistContractSignRecord::getArchivedAt, LocalDateTime.now())
-            .set(DistContractSignRecord::getArchiveRetryCount, 0)
-            .set(DistContractSignRecord::getArchiveNextRetryAt, null)
-            .set(DistContractSignRecord::getArchiveError, null));
-        if (updated != 1) {
-            throw new ServiceException("更新合同可读版本失败");
-        }
-    }
-
-    private void markPresentationUpgradeFailed(DistContractSignRecord source, RuntimeException exception) {
-        int nextRetryCount = (source.getArchiveRetryCount() == null ? 0 : source.getArchiveRetryCount()) + 1;
-        long delayMinutes = Math.min(60L, 1L << Math.min(nextRetryCount, 6));
-        // 保持 ready 和旧对象键不变，管理员仍可下载已归档的历史文件。
-        contractMapper.update(null, new LambdaUpdateWrapper<DistContractSignRecord>()
-            .eq(DistContractSignRecord::getId, source.getId())
-            .eq(DistContractSignRecord::getArchiveStatus, "ready")
-            .set(DistContractSignRecord::getArchiveRetryCount, nextRetryCount)
-            .set(DistContractSignRecord::getArchiveNextRetryAt, LocalDateTime.now().plusMinutes(delayMinutes))
-            .set(DistContractSignRecord::getArchiveError, "可读版本生成失败：" + truncate(exception.getMessage(), 420)));
     }
 
     private void writeVersionManifest(DistContractSignRecord source, ContractArchiveResult replacement) {
@@ -243,15 +263,116 @@ public class ContractArchiveService {
         }
     }
 
-    private ContractArchiveResult upload(DistContractSignRecord record, byte[] pdf, String renderVersion) {
+    private ContractArchiveResult archiveSimulationForClaim(DistContractSignRecord record, LocalDateTime signedAt,
+                                                            String claimToken) {
+        byte[] pdf = contractPdfRenderer.renderSimulation(record, signedAt);
+        return upload(record, pdf, ContractPdfRenderer.RENDER_VERSION, claimToken);
+    }
+
+    private ContractArchiveResult archiveTencentForClaim(DistContractSignRecord record, String completedContractUrl,
+                                                         String claimToken) {
+        if (completedContractUrl == null || completedContractUrl.isBlank()) {
+            throw new ServiceException("腾讯已签合同归档地址为空");
+        }
+        return upload(record, downloadTencentCompletedPdf(completedContractUrl), "tencent-ess", claimToken);
+    }
+
+    /**
+     * 供应商回调中的下载地址虽已验签，仍必须按不可信 URL 处理。禁止内网/环回地址、用户信息、
+     * 隐式重定向和超大响应，避免归档消费者成为 SSRF 跳板。下载只允许一次实际请求；若供应商
+     * 改为重定向地址，应由其回调重新给出最终 URL，而不是由应用继续跟随。
+     */
+    private byte[] downloadTencentCompletedPdf(String completedContractUrl) {
+        try {
+            URI uri = URI.create(completedContractUrl);
+            validateRemoteArchiveUri(uri);
+            HttpURLConnection connection = (HttpURLConnection) uri.toURL().openConnection();
+            connection.setInstanceFollowRedirects(false);
+            connection.setConnectTimeout(10_000);
+            connection.setReadTimeout(30_000);
+            connection.setRequestMethod("GET");
+            int status = connection.getResponseCode();
+            if (status >= 300 && status < 400) {
+                throw new ServiceException("腾讯已签合同归档地址不允许重定向");
+            }
+            if (status < 200 || status >= 300) {
+                throw new ServiceException("下载腾讯已签合同失败，HTTP 状态=" + status);
+            }
+            long contentLength = connection.getContentLengthLong();
+            if (contentLength > MAX_REMOTE_PDF_BYTES) {
+                throw new ServiceException("腾讯已签合同文件超过大小限制");
+            }
+            try (InputStream input = connection.getInputStream()) {
+                byte[] pdf = input.readNBytes(MAX_REMOTE_PDF_BYTES + 1);
+                if (pdf.length == 0 || pdf.length > MAX_REMOTE_PDF_BYTES || !isPdf(pdf)) {
+                    throw new ServiceException("腾讯已签合同文件不是有效 PDF 或超过大小限制");
+                }
+                return pdf;
+            } finally {
+                connection.disconnect();
+            }
+        } catch (ServiceException exception) {
+            throw exception;
+        } catch (Exception exception) {
+            throw new ServiceException("下载腾讯已签合同失败").setDetailMessage(exception.getMessage());
+        }
+    }
+
+    private void validateRemoteArchiveUri(URI uri) throws Exception {
+        if (uri == null || (!"https".equalsIgnoreCase(uri.getScheme()) && !"http".equalsIgnoreCase(uri.getScheme()))
+            || uri.getHost() == null || uri.getHost().isBlank() || uri.getUserInfo() != null) {
+            throw new ServiceException("腾讯已签合同归档地址非法");
+        }
+        if (uri.getPort() > 65535) {
+            throw new ServiceException("腾讯已签合同归档地址端口非法");
+        }
+        for (InetAddress address : InetAddress.getAllByName(uri.getHost())) {
+            if (isPrivateOrLocalAddress(address)) {
+                throw new ServiceException("腾讯已签合同归档地址禁止访问内网");
+            }
+        }
+    }
+
+    private boolean isPrivateOrLocalAddress(InetAddress address) {
+        if (address.isAnyLocalAddress() || address.isLoopbackAddress() || address.isLinkLocalAddress()
+            || address.isSiteLocalAddress() || address.isMulticastAddress()) {
+            return true;
+        }
+        byte[] bytes = address.getAddress();
+        if (bytes.length == 4) {
+            int first = Byte.toUnsignedInt(bytes[0]);
+            int second = Byte.toUnsignedInt(bytes[1]);
+            return first == 0 || (first == 10) || (first == 100 && second >= 64 && second <= 127)
+                || (first == 127) || (first == 169 && second == 254)
+                || (first == 172 && second >= 16 && second <= 31) || (first == 192 && second == 168);
+        }
+        // IPv6 fc00::/7 是 ULA；除此之外，JDK 的 local/link-local 检查已覆盖 ::1、fe80::/10。
+        return bytes.length == 16 && (Byte.toUnsignedInt(bytes[0]) & 0xfe) == 0xfc;
+    }
+
+    private ContractArchiveResult upload(DistContractSignRecord record, byte[] pdf, String renderVersion,
+                                         String archiveAttemptId) {
         LocalDateTime signedAt = record.getSignedAt() == null ? LocalDateTime.now() : record.getSignedAt();
         String fileName = record.getContractNo() + ".pdf";
         String provider = record.getProviderCode() == null ? "unknown" : record.getProviderCode();
+        String attemptSegment = archiveAttemptId == null || archiveAttemptId.isBlank() ? "presentation" : archiveAttemptId;
         String objectKey = "contracts/" + signedAt.getYear() + "/" + record.getId() + "/" + provider
-            + "/" + renderVersion + "/" + fileName;
+            + "/" + renderVersion + "/" + attemptSegment + "/" + fileName;
         ObjectStorageUploadVo upload = objectStorageService.putBytes(pdf, objectKey, "application/pdf",
             ObjectStorageAccessPolicy.PRIVATE);
         return new ContractArchiveResult(upload.getBucket(), upload.getObjectKey(), fileName, sha256(pdf), renderVersion);
+    }
+
+    private void deleteOrphanQuietly(ContractArchiveResult result) {
+        try {
+            objectStorageService.delete(result.bucket(), result.objectKey());
+        } catch (Exception cleanupException) {
+            // 对象键中包含 claim token，后续可按 contracts/{year}/{record}/{provider}/{version}/{claimToken}/ 扫描补偿。
+            // 清理失败不影响签署事实和消费死信可见性，保留日志供对象存储生命周期规则或人工扫描处理。
+            org.slf4j.LoggerFactory.getLogger(ContractArchiveService.class)
+                .warn("合同归档 CAS 失败后的孤儿对象清理失败，bucket={}, objectKey={}",
+                    result.bucket(), result.objectKey(), cleanupException);
+        }
     }
 
     private DistContractSignRecord requireRecord(Long recordId) {
@@ -262,11 +383,25 @@ public class ContractArchiveService {
         return record;
     }
 
+    /**
+     * 下载接口不能伪造尚未完成归档的地址。签署已完成但归档仍在队列中时明确返回“处理中”，
+     * 归档终态失败则提示用户联系运营人员，以便从消费者死信台账中进行人工重试。
+     */
     private void requireReadyArchive(DistContractSignRecord record) {
-        if (record == null || !"ready".equals(record.getArchiveStatus())
-                || record.getArchiveObjectKey() == null || record.getArchiveObjectKey().isBlank()) {
-            throw new ServiceException("合同归档文件尚未就绪");
+        if (record == null) {
+            throw new ServiceException("合同记录不存在");
         }
+        if ("ready".equals(record.getArchiveStatus())
+                && record.getArchiveObjectKey() != null && !record.getArchiveObjectKey().isBlank()) {
+            return;
+        }
+        if ("pending".equals(record.getArchiveStatus()) || "processing".equals(record.getArchiveStatus())) {
+            throw new ServiceException("合同归档处理中，请稍后重试");
+        }
+        if ("failed".equals(record.getArchiveStatus())) {
+            throw new ServiceException("合同归档失败，请联系运营人员处理");
+        }
+        throw new ServiceException("合同归档文件尚未就绪");
     }
 
     private boolean isPdf(byte[] content) {

@@ -112,6 +112,10 @@ public class ReferralIncomeProjectionService {
     @Transactional(rollbackFor = Exception.class)
     public void rebuildAffected(BusinessOutbox event) {
         if (event == null || event.getAggregateId() == null) return;
+        if ("INCOME_PROJECTION_REFRESH_REQUESTED".equals(event.getEventType())) {
+            rebuildStoreAffected(event.getAggregateId());
+            return;
+        }
         Long businessId = event.getAggregateId();
         Set<Long> userIds = new HashSet<>();
         incomeDetailService.list(new LambdaQueryWrapper<DistReferralIncomeDetail>()
@@ -122,6 +126,25 @@ public class ReferralIncomeProjectionService {
         referralRecordService.list(new LambdaQueryWrapper<DistReferralRecord>()
             .and(query -> query.eq(DistReferralRecord::getOrderId, businessId)
                 .or().eq(DistReferralRecord::getRefereeStoreId, businessId)))
+            .stream().map(DistReferralRecord::getReferrerId).filter(java.util.Objects::nonNull)
+            .forEach(userIds::add);
+        userIds.forEach(this::rebuildUser);
+    }
+
+    /**
+     * 门店合作合同的签署事件以合同记录为聚合，不能复用订单/门店混合查询。派生刷新事件改为
+     * 门店聚合后，仅查询该门店关联的收益和荐店记录，避免合同记录 ID 被误当作门店 ID。
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public void rebuildStoreAffected(Long storeId) {
+        if (storeId == null) return;
+        Set<Long> userIds = new HashSet<>();
+        incomeDetailService.list(new LambdaQueryWrapper<DistReferralIncomeDetail>()
+                .eq(DistReferralIncomeDetail::getStoreId, storeId))
+            .stream().map(DistReferralIncomeDetail::getUserId).filter(java.util.Objects::nonNull)
+            .forEach(userIds::add);
+        referralRecordService.list(new LambdaQueryWrapper<DistReferralRecord>()
+                .eq(DistReferralRecord::getRefereeStoreId, storeId))
             .stream().map(DistReferralRecord::getReferrerId).filter(java.util.Objects::nonNull)
             .forEach(userIds::add);
         userIds.forEach(this::rebuildUser);

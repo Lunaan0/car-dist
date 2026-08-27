@@ -52,11 +52,13 @@ public class PurchaseInvoiceEligibilityService {
         if (order.getContractSignedTime() == null) {
             return new PurchaseInvoiceEligibilityVO(false, "购车合同尚未完成签署归档", flowType(order));
         }
-        if (PaymentType.FULL.equals(order.getPaymentType())) {
+        if (PaymentType.FULL.equals(order.getPaymentType()) || PaymentType.FREE_CAR.equals(order.getPaymentType())) {
             if (order.getFinalPaymentPaidTime() == null) {
-                return new PurchaseInvoiceEligibilityVO(false, "全款尚未付清", "FULL");
+                return new PurchaseInvoiceEligibilityVO(false,
+                    PaymentType.FREE_CAR.equals(order.getPaymentType()) ? "免费车尾款尚未结算" : "全款尚未付清",
+                    flowType(order));
             }
-            return new PurchaseInvoiceEligibilityVO(true, "已完成合同签署和全款支付，可以开票", "FULL");
+            return new PurchaseInvoiceEligibilityVO(true, "已完成合同签署和尾款结算，可以开票", flowType(order));
         }
         if (!PaymentType.LOAN.equals(order.getPaymentType())) {
             return new PurchaseInvoiceEligibilityVO(false, "订单付款方式不支持开具购车发票", flowType(order));
@@ -88,6 +90,7 @@ public class PurchaseInvoiceEligibilityService {
 
     private String flowType(CarOrder order) {
         if (PaymentType.FULL.equals(order.getPaymentType())) return "FULL";
+        if (PaymentType.FREE_CAR.equals(order.getPaymentType())) return "FREE_CAR";
         if (PaymentType.LOAN.equals(order.getPaymentType())) return "LOAN";
         return null;
     }

@@ -1,7 +1,6 @@
 package com.ruoyi.backend.service;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
-import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.ruoyi.backend.entity.domain.DistFinanceLedger;
 import com.ruoyi.backend.entity.domain.DistFinanceWithdrawal;
 import com.ruoyi.backend.entity.domain.DistIncomeAllocation;
@@ -13,8 +12,8 @@ import com.ruoyi.backend.entity.dto.AppFinanceTrendQueryDTO;
 import com.ruoyi.backend.entity.dto.FinanceWithdrawalCreateDTO;
 import com.ruoyi.backend.entity.vo.AppFinanceLedgerVO;
 import com.ruoyi.backend.entity.vo.AppFinanceDetailPageVO;
-import com.ruoyi.backend.entity.vo.AppFinanceDetailSummaryVO;
 import com.ruoyi.backend.entity.vo.AppFinanceCoreVO;
+import com.ruoyi.backend.entity.vo.AppFinanceDetailExportVO;
 import com.ruoyi.backend.entity.vo.SalesmanWithdrawalOverviewVO;
 import com.ruoyi.backend.entity.vo.SalesmanWithdrawalResultVO;
 import com.ruoyi.backend.entity.vo.StoreRevenueTrendVO;
@@ -34,6 +33,7 @@ import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.Date;
 import java.util.List;
 import java.util.Set;
 
@@ -75,7 +75,8 @@ public class AppFinanceService {
     private static final String DETAIL_MONTH_THREE = "3months";
 
     private static final Set<String> PENDING_STATUSES = Set.of(STATUS_PENDING, STATUS_SETTLING);
-    private static final Set<String> SETTLED_STATUSES = Set.of(STATUS_SETTLED, STATUS_WITHDRAWING, STATUS_WITHDRAWN);
+    private static final Set<String> SETTLED_STATUSES = Set.of(STATUS_AVAILABLE, STATUS_SETTLED, STATUS_WITHDRAWING, STATUS_WITHDRAWN);
+    private static final Set<String> WITHDRAWABLE_STATUSES = Set.of(STATUS_AVAILABLE, STATUS_SETTLED);
 
     private final IDistUserService distUserService;
     private final IDistStoreService distStoreService;
@@ -115,11 +116,13 @@ public class AppFinanceService {
                 .filter(ledger -> isWithin(ledger.getOccurredTime(), currentMonthStartTime, nextMonthStartTime))
                 .toList()))
             .pendingSettlementCents(sumAmounts(ledgers.stream()
-                .filter(ledger -> PENDING_STATUSES.contains(ledger.getLedgerStatus()))
+                .filter(ledger -> LEDGER_TYPE_COMMISSION.equals(ledger.getLedgerType()))
+                .filter(ledger -> hasLedgerStatus(PENDING_STATUSES, ledger.getLedgerStatus()))
                 .toList()))
             .settledCents(sumAmounts(ledgers.stream()
-                .filter(ledger -> SETTLED_STATUSES.contains(ledger.getLedgerStatus()))
+                .filter(ledger -> hasLedgerStatus(SETTLED_STATUSES, ledger.getLedgerStatus()))
                 .toList()))
+            .pendingActivationCents(sumPendingActivationCents(storeId, managerUserId))
             .build();
     }
 
@@ -181,8 +184,11 @@ public class AppFinanceService {
             return null;
         }
         return AppFinanceLedgerVO.builder()
-            // 归属表和台账表各自自增，使用负数避免两张表主键相同造成前端 key 冲突。
-            .id(allocation.getId() == null ? null : -allocation.getId())
+            // 前端以 recordSource + id 作为稳定键，无需篡改真实主键，详情接口可直接回查。
+            .id(allocation.getId())
+            .recordSource("allocation")
+            .estimated(true)
+            .displayStatus(allocationDisplayStatus(allocation.getAllocationStatus()))
             .ledgerType(LEDGER_TYPE_COMMISSION)
             .businessType("new_car")
             .sourceType("car_order_commission")
@@ -197,28 +203,53 @@ public class AppFinanceService {
 
     public AppFinanceDetailPageVO getDetail(Long managerUserId, AppFinanceDetailQueryDTO queryDTO) {
         DetailQueryContext context = resolveDetailQueryContext(managerUserId, queryDTO);
-        Page<DistFinanceLedger> page = new Page<>(context.pageNum(), context.pageSize());
-        Page<DistFinanceLedger> result = ledgerMapper.selectPage(page, context.wrapper());
-        AppFinanceDetailSummaryVO summary = ledgerMapper.selectAppDetailSummary(
-            context.storeId(), managerUserId, context.monthWindow().startTime(), context.monthWindow().endTimeExclusive(),
-            context.detailTab(), context.detailType());
+        List<AppFinanceLedgerVO> records = listUnifiedDetailRecords(managerUserId, context);
+        long totalIncomeCents = records.stream().map(AppFinanceLedgerVO::getAmountCents)
+            .filter(amount -> amount != null && amount > 0).mapToLong(Long::longValue).sum();
+        long totalExpenseCents = records.stream().map(AppFinanceLedgerVO::getAmountCents)
+            .filter(amount -> amount != null && amount < 0).mapToLong(amount -> -amount).sum();
+        int fromIndex = Math.min((context.pageNum() - 1) * context.pageSize(), records.size());
+        int toIndex = Math.min(fromIndex + context.pageSize(), records.size());
+        long total = records.size();
 
         return AppFinanceDetailPageVO.builder()
-            .total(result.getTotal())
-            .pages(result.getPages())
-            .current(result.getCurrent())
-            .size(result.getSize())
-            .totalIncomeCents(summary == null || summary.getTotalIncomeCents() == null ? 0L : summary.getTotalIncomeCents())
-            .totalExpenseCents(summary == null || summary.getTotalExpenseCents() == null ? 0L : summary.getTotalExpenseCents())
-            .records(toAppLedgerVos(result.getRecords()))
+            .total(total)
+            .pages(total == 0 ? 0L : (total + context.pageSize() - 1) / context.pageSize())
+            .current((long) context.pageNum())
+            .size((long) context.pageSize())
+            .totalIncomeCents(totalIncomeCents)
+            .totalExpenseCents(totalExpenseCents)
+            .records(records.subList(fromIndex, toIndex))
             .build();
     }
 
-    /**
-     * 导出在服务端生成，仍可使用持久化实体中的 Excel 注解；JSON 接口则必须走白名单 VO。
-     */
-    public List<DistFinanceLedger> listDetailExport(Long managerUserId, AppFinanceDetailQueryDTO queryDTO) {
-        return listDetailLedgers(managerUserId, queryDTO);
+    /** 导出复用页面的统一记录投影，避免报表遗漏待生效佣金或与列表金额不一致。 */
+    public List<AppFinanceDetailExportVO> listDetailExport(Long managerUserId, AppFinanceDetailQueryDTO queryDTO) {
+        DetailQueryContext context = resolveDetailQueryContext(managerUserId, queryDTO);
+        return listUnifiedDetailRecords(managerUserId, context).stream()
+            .map(this::toDetailExportVO)
+            .toList();
+    }
+
+    /** 根据记录来源和主键读取详情，服务端再次验证店长、门店及收益归属，支持页面刷新和深链。 */
+    public AppFinanceLedgerVO getDetailRecord(Long managerUserId, String recordSource, Long id) {
+        Long storeId = resolveStoreId(managerUserId);
+        if (id == null || id <= 0) {
+            throw new ServiceException("收益记录不存在");
+        }
+        if ("ledger".equals(recordSource)) {
+            DistFinanceLedger ledger = ledgerMapper.selectOne(baseStoreWrapper(managerUserId, storeId)
+                .eq(DistFinanceLedger::getId, id));
+            if (ledger == null) throw new ServiceException("收益记录不存在或无权查看");
+            return toAppLedgerVos(List.of(ledger)).get(0);
+        }
+        if ("allocation".equals(recordSource)) {
+            DistIncomeAllocation allocation = incomeAllocationMapper.selectOne(baseAllocationWrapper(managerUserId, storeId)
+                .eq(DistIncomeAllocation::getId, id));
+            if (allocation == null) throw new ServiceException("收益记录不存在或无权查看");
+            return toAllocationVO(allocation);
+        }
+        throw new ServiceException("不支持的收益记录来源");
     }
 
     public SalesmanWithdrawalOverviewVO getWithdrawalOverview(Long managerUserId) {
@@ -286,10 +317,6 @@ public class AppFinanceService {
             .build();
     }
 
-    private List<DistFinanceLedger> listDetailLedgers(Long managerUserId, AppFinanceDetailQueryDTO queryDTO) {
-        return ledgerMapper.selectList(resolveDetailQueryContext(managerUserId, queryDTO).wrapper());
-    }
-
     private DetailQueryContext resolveDetailQueryContext(Long managerUserId, AppFinanceDetailQueryDTO queryDTO) {
         Long storeId = resolveStoreId(managerUserId);
         String detailTab = normalizeDetailTab(queryDTO == null ? null : queryDTO.getTab());
@@ -314,6 +341,9 @@ public class AppFinanceService {
     private List<AppFinanceLedgerVO> toAppLedgerVos(List<DistFinanceLedger> ledgers) {
         return ledgers.stream().map(ledger -> AppFinanceLedgerVO.builder()
             .id(ledger.getId())
+            .recordSource("ledger")
+            .estimated(false)
+            .displayStatus(ledgerDisplayStatus(ledger.getLedgerStatus()))
             .ledgerNo(ledger.getLedgerNo())
             .ledgerType(ledger.getLedgerType())
             .businessType(ledger.getBusinessType())
@@ -327,11 +357,113 @@ public class AppFinanceService {
             .build()).toList();
     }
 
+    /**
+     * 将台账和仍未入账的正向佣金归属投影为一个列表。合并在服务端完成，前端不可再自行补记录，
+     * 从而保证页码、合计、筛选和导出看到的是同一组业务事实。
+     */
+    private List<AppFinanceLedgerVO> listUnifiedDetailRecords(Long managerUserId, DetailQueryContext context) {
+        List<AppFinanceLedgerVO> records = new ArrayList<>(toAppLedgerVos(ledgerMapper.selectList(context.wrapper())));
+        if (shouldIncludePendingAllocations(context.detailTab(), context.detailType())) {
+            incomeAllocationMapper.selectList(baseAllocationWrapper(managerUserId, context.storeId())).stream()
+                .filter(allocation -> isWithin(allocationOccurredTime(allocation), context.monthWindow().startTime(),
+                    context.monthWindow().endTimeExclusive()))
+                .map(this::toAllocationVO)
+                .forEach(records::add);
+        }
+        return records.stream()
+            .sorted(Comparator.comparing(AppFinanceLedgerVO::getOccurredTime, Comparator.nullsLast(Comparator.reverseOrder()))
+                .thenComparing(AppFinanceLedgerVO::getRecordSource)
+                .thenComparing(AppFinanceLedgerVO::getId, Comparator.nullsLast(Comparator.reverseOrder())))
+            .toList();
+    }
+
+    private boolean shouldIncludePendingAllocations(String detailTab, String detailType) {
+        return (DETAIL_TAB_INCOME.equals(detailTab) || DETAIL_TAB_PENDING.equals(detailTab))
+            && (DETAIL_TYPE_ALL.equals(detailType) || DETAIL_TYPE_COMMISSION.equals(detailType));
+    }
+
+    private LambdaQueryWrapper<DistIncomeAllocation> baseAllocationWrapper(Long managerUserId, Long storeId) {
+        return new LambdaQueryWrapper<DistIncomeAllocation>()
+            .eq(DistIncomeAllocation::getStoreId, storeId)
+            .eq(DistIncomeAllocation::getBeneficiaryUserId, managerUserId)
+            .eq(DistIncomeAllocation::getSettlementMode, "order")
+            .eq(DistIncomeAllocation::getVisibilityScope, "beneficiary_order")
+            .in(DistIncomeAllocation::getRoleLevel, "salesman", "store", "manager")
+            .in(DistIncomeAllocation::getAllocationStatus, STATUS_PENDING, STATUS_ELIGIBLE)
+            .isNull(DistIncomeAllocation::getLedgerId)
+            .gt(DistIncomeAllocation::getAdjustedAmountCents, 0L);
+    }
+
+    private AppFinanceLedgerVO toAllocationVO(DistIncomeAllocation allocation) {
+        return AppFinanceLedgerVO.builder()
+            .id(allocation.getId())
+            .recordSource("allocation")
+            .estimated(true)
+            .displayStatus(allocationDisplayStatus(allocation.getAllocationStatus()))
+            .ledgerType(LEDGER_TYPE_COMMISSION)
+            .businessType("new_car")
+            .sourceType("car_order_commission")
+            .sourceNo(allocation.getOrderNo())
+            .beneficiaryName(allocation.getBeneficiaryName())
+            .amountCents(allocation.getAdjustedAmountCents())
+            .ledgerStatus(allocation.getAllocationStatus())
+            .occurredTime(allocationOccurredTime(allocation))
+            .build();
+    }
+
+    private LocalDateTime allocationOccurredTime(DistIncomeAllocation allocation) {
+        if (allocation.getEligibleTime() != null) return allocation.getEligibleTime();
+        Date createTime = allocation.getCreateTime();
+        return createTime == null ? null : createTime.toInstant().atZone(ZoneId.systemDefault()).toLocalDateTime();
+    }
+
+    private String allocationDisplayStatus(String status) {
+        return STATUS_PENDING.equals(status) ? "待生效" : "待结算";
+    }
+
+    private String ledgerDisplayStatus(String status) {
+        return switch (status == null ? "" : status) {
+            case STATUS_PENDING -> "待结算";
+            case STATUS_SETTLING -> "结算中";
+            case STATUS_AVAILABLE -> "可提现";
+            case STATUS_SETTLED -> "已结算";
+            case STATUS_WITHDRAWING -> "提现中";
+            case STATUS_WITHDRAWN -> "已提现";
+            default -> "已冲正";
+        };
+    }
+
+    private long sumPendingActivationCents(Long storeId, Long managerUserId) {
+        return incomeAllocationMapper.selectList(baseAllocationWrapper(managerUserId, storeId)).stream()
+            .map(DistIncomeAllocation::getAdjustedAmountCents)
+            .mapToLong(amount -> amount == null ? 0L : amount)
+            .sum();
+    }
+
+    private AppFinanceDetailExportVO toDetailExportVO(AppFinanceLedgerVO record) {
+        AppFinanceDetailExportVO export = new AppFinanceDetailExportVO();
+        export.setOccurredTime(record.getOccurredTime());
+        export.setLedgerTypeName(LEDGER_TYPE_COMMISSION.equals(record.getLedgerType()) ? "佣金收入" : record.getLedgerType());
+        export.setSourceNo(record.getSourceNo());
+        export.setLedgerNo(record.getLedgerNo());
+        export.setRecordSourceName(Boolean.TRUE.equals(record.getEstimated()) ? "待生效预估" : "已入账台账");
+        export.setAmount(java.math.BigDecimal.valueOf(record.getAmountCents() == null ? 0L : record.getAmountCents(), 2));
+        export.setLedgerStatusName(record.getDisplayStatus());
+        return export;
+    }
+
     private long sumAmounts(List<DistFinanceLedger> ledgers) {
         return ledgers.stream()
             .map(DistFinanceLedger::getAmountCents)
             .mapToLong(amount -> amount == null ? 0L : amount)
             .sum();
+    }
+
+    /**
+     * 历史台账可能缺失状态。此类记录不属于任一展示状态分组，但不能因此中断财务首页。
+     */
+    private boolean hasLedgerStatus(Set<String> statuses, String ledgerStatus) {
+        return ledgerStatus != null && statuses.contains(ledgerStatus);
     }
 
     private boolean isWithin(LocalDateTime occurredTime, LocalDateTime startInclusive, LocalDateTime endExclusive) {
@@ -358,7 +490,7 @@ public class AppFinanceService {
             .eq(DistFinanceLedger::getStoreId, storeId)
             .eq(DistFinanceLedger::getBeneficiaryUserId, managerUserId)
             .in(DistFinanceLedger::getLedgerType, LEDGER_TYPE_COMMISSION, LEDGER_TYPE_DELIVERY)
-            .eq(DistFinanceLedger::getLedgerStatus, STATUS_SETTLED)
+            .in(DistFinanceLedger::getLedgerStatus, WITHDRAWABLE_STATUSES)
             .isNull(DistFinanceLedger::getWithdrawalId)
             .orderByAsc(DistFinanceLedger::getId));
     }

@@ -48,6 +48,7 @@ public class DistMessageNotifyService {
     private final WeChatService weChatService;
     private final WeChatProperties weChatProperties;
     private final DistMessageNotifyLogMapper distMessageNotifyLogMapper;
+    private final DistMessageNotifyChannelStateService channelStateService;
     private final SysBusinessNoticeBridgeService sysBusinessNoticeBridgeService;
     private final ObjectMapper objectMapper;
 
@@ -122,7 +123,7 @@ public class DistMessageNotifyService {
             applySmsResult(result, config, sceneConfig, dto, receiver, claimedLog);
         }
         if (!restoreSuccessfulWechatResult(result, claimedLog)) {
-            applyWechatResult(result, config, sceneConfig, dto, receiver);
+            applyWechatResult(result, config, sceneConfig, dto, receiver, claimedLog);
         }
         persistDispatchLog(dto, result, receiver, claimedLog == null ? null : claimedLog.getId());
         if (publishBackend) {
@@ -207,7 +208,7 @@ public class DistMessageNotifyService {
     public void processBackendSceneNotificationFromOutbox(String sceneCode, String outId,
                                                            String processStatus, String remark) {
         if (StringUtils.isEmpty(sceneCode) || StringUtils.isEmpty(outId) || StringUtils.isEmpty(processStatus)) {
-            throw new ServiceException("鍚庡彴寰呭姙澶勭悊缂哄皯鍦烘櫙銆佷笟鍔￠敭鎴栫姸鎬?");
+            throw new ServiceException("后台待办处理缺少场景、业务键或状态");
         }
         sysBusinessNoticeBridgeService.processBusinessEvent(0L, sceneCode, outId, processStatus, remark);
     }
@@ -216,7 +217,7 @@ public class DistMessageNotifyService {
     public void processBackendSceneNotificationsByOutIdPrefixFromOutbox(String sceneCode, String outIdPrefix,
                                                                          String processStatus, String remark) {
         if (StringUtils.isEmpty(sceneCode) || StringUtils.isEmpty(outIdPrefix) || StringUtils.isEmpty(processStatus)) {
-            throw new ServiceException("鍚庡彴寰呭姙浜嬩欢缂哄皯鍦烘櫙銆佷笟鍔￠敭鎴栫姸鎬?");
+            throw new ServiceException("后台待办事件缺少场景、业务键或状态");
         }
         sysBusinessNoticeBridgeService.processBusinessEventsByOutIdPrefix(0L, sceneCode, outIdPrefix,
             processStatus, remark);
@@ -320,7 +321,7 @@ public class DistMessageNotifyService {
                                                             String title, String content) {
         if (StringUtils.isEmpty(sceneCode) || receiverUserId == null || StringUtils.isEmpty(outId)
             || (StringUtils.isEmpty(title) && StringUtils.isEmpty(content))) {
-            throw new ServiceException("涓汉閫氱煡浜嬩欢缂哄皯鎺ユ敹浜恒€佸満鏅垨涓氬姟閿?");
+            throw new ServiceException("个人通知事件缺少接收人、场景或业务键");
         }
         doPublishPersonalInAppNotification(sceneCode, receiverUserId, outId, title, content, true);
     }
@@ -511,15 +512,20 @@ public class DistMessageNotifyService {
             result.setSmsMessage("缺少短信接收手机号");
             return;
         }
-        if (claimedLog != null && distMessageNotifyLogMapper.markSmsAttemptStarted(
-            claimedLog.getId(), templateCode) != 1) {
-            /*
-             * sms_attempted=1 且 sms_success=NULL 表示供应商可能已经受理，但本地进程未能保存最终结果。
-             * 这种不确定状态不能自动重发，否则会给客户发送重复短信；抛出异常让 Outbox 保留并最终进入
-             * 死信后台，由运营核对供应商记录后决定是否人工重试。已明确失败的记录 sms_success=0，
-             * Mapper 允许重新取得发送权，仍会正常走自动重试。
-             */
-            throw new ServiceException("短信上次发送结果待人工核对，已阻止重复发送");
+        String claimToken = null;
+        if (claimedLog != null) {
+            claimToken = channelStateService.tryClaimSms(claimedLog.getId(), templateCode);
+            if (claimToken == null) {
+                DistMessageNotifyLog latest = distMessageNotifyLogMapper.selectById(claimedLog.getId());
+                if (latest != null && DistMessageNotifyChannelStateService.STATUS_SUCCEEDED.equals(latest.getSmsStatus())) {
+                    restoreSuccessfulSmsResult(result, latest);
+                    return;
+                }
+                if (latest != null && DistMessageNotifyChannelStateService.STATUS_UNKNOWN.equals(latest.getSmsStatus())) {
+                    throw new ServiceException("短信发送结果待人工核对，已阻止自动重发");
+                }
+                throw new ServiceException("短信通道正在由其他实例发送，请稍后重试");
+            }
         }
         try {
             AliyunSmsSendResult sendResult;
@@ -534,7 +540,15 @@ public class DistMessageNotifyService {
             result.setSmsMessage(sendResult.getMessage());
             result.setSmsCode(sendResult.getCode());
             result.setSmsBizId(sendResult.getBizId());
+            if (claimedLog != null && !channelStateService.completeSms(claimedLog.getId(), claimToken,
+                Boolean.TRUE.equals(sendResult.getSuccess()), sendResult.getCode(), sendResult.getBizId(), sendResult.getMessage())) {
+                throw new ServiceException("短信发送结果保存失败，请核对供应商回执");
+            }
         } catch (Exception e) {
+            if (claimedLog != null && claimToken != null) {
+                // 网络异常无法判断供应商是否已受理，必须永久停止自动重发。
+                channelStateService.markSmsUnknown(claimedLog.getId(), claimToken, e.getMessage());
+            }
             result.setSmsAttempted(true);
             result.setSmsSuccess(false);
             result.setSmsMessage(e.getMessage());
@@ -545,7 +559,7 @@ public class DistMessageNotifyService {
      * 微信订阅消息发送前会逐层校验通道开关、openid、模板配置以及用户订阅授权。
      */
     private void applyWechatResult(DistMessageNotifyDispatchVO result, DistMessageNotifyConfigDTO config, DistMessageNotifySceneDTO sceneConfig,
-                                   DistMessageNotifyDispatchDTO dto, DistUser receiver) {
+                                   DistMessageNotifyDispatchDTO dto, DistUser receiver, DistMessageNotifyLog claimedLog) {
         String templateId = resolveWechatTemplateId(dto, sceneConfig);
         String page = resolveWechatPage(dto, sceneConfig);
         if (weChatProperties.isMockSubscribeMode() && StringUtils.isEmpty(templateId)) {
@@ -583,6 +597,21 @@ public class DistMessageNotifyService {
             result.setWechatMessage("用户未授权当前微信订阅模板或未开启微信订阅提醒");
             return;
         }
+        String claimToken = null;
+        if (claimedLog != null) {
+            claimToken = channelStateService.tryClaimWechat(claimedLog.getId(), templateId);
+            if (claimToken == null) {
+                DistMessageNotifyLog latest = distMessageNotifyLogMapper.selectById(claimedLog.getId());
+                if (latest != null && DistMessageNotifyChannelStateService.STATUS_SUCCEEDED.equals(latest.getWechatStatus())) {
+                    restoreSuccessfulWechatResult(result, latest);
+                    return;
+                }
+                if (latest != null && DistMessageNotifyChannelStateService.STATUS_UNKNOWN.equals(latest.getWechatStatus())) {
+                    throw new ServiceException("微信订阅消息发送结果待人工核对，已阻止自动重发");
+                }
+                throw new ServiceException("微信订阅消息正在由其他实例发送，请稍后重试");
+            }
+        }
         Map<String, String> data = dto.getWechatData() == null ? Collections.emptyMap() : dto.getWechatData();
         try {
             boolean success = weChatService.sendSubscribeMessage(openid, templateId, page, data);
@@ -593,8 +622,15 @@ public class DistMessageNotifyService {
                 distUserReminderSettingService.consumeWechatSubscribeAuthorization(receiver.getId(), templateId);
             }
             result.setWechatMessage(success ? "微信订阅消息发送成功" : "微信订阅消息发送失败");
+            if (claimedLog != null && !channelStateService.completeWechat(claimedLog.getId(), claimToken, success,
+                result.getWechatMessage())) {
+                throw new ServiceException("微信订阅消息发送结果保存失败，请核对供应商回执");
+            }
         } catch (Exception e) {
             log.error("微信消息发送异常, sceneCode={}, openid={}", sceneConfig.getSceneCode(), openid, e);
+            if (claimedLog != null && claimToken != null) {
+                channelStateService.markWechatUnknown(claimedLog.getId(), claimToken, e.getMessage());
+            }
             result.setWechatAttempted(true);
             result.setWechatSuccess(false);
             result.setWechatMessage(e.getMessage());

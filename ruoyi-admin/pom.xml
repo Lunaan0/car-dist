@@ -65,9 +65,25 @@
             <artifactId>ruoyi-generator</artifactId>
         </dependency>
 
+        <!-- RabbitMQ 仅承接已经提交的 Outbox 事件，避免业务事务直接依赖消息代理可用性。 -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-amqp</artifactId>
+        </dependency>
         <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-test</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <!-- RabbitMQ Testcontainers 仅用于 mq-reliability-tests profile 的真实 Broker 验证。 -->
+        <dependency>
+            <groupId>org.testcontainers</groupId>
+            <artifactId>rabbitmq</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.testcontainers</groupId>
+            <artifactId>junit-jupiter</artifactId>
             <scope>test</scope>
         </dependency>
 
@@ -621,6 +637,58 @@
                         <configuration>
                             <includes combine.self="override">
                                 <include>**/AppAgentServiceCommitIntegrationTest.java</include>
+                            </includes>
+                        </configuration>
+                    </plugin>
+                </plugins>
+            </build>
+        </profile>
+        <!-- RabbitMQ 可靠性专项：独立编译 MQ 测试，避免工作区中无关历史测试的构造器失配阻断真实 Broker 验证。 -->
+        <profile>
+            <id>mq-reliability-tests</id>
+            <build>
+                <plugins>
+                    <plugin>
+                        <groupId>org.apache.maven.plugins</groupId>
+                        <artifactId>maven-compiler-plugin</artifactId>
+                        <configuration>
+                            <useIncrementalCompilation>false</useIncrementalCompilation>
+                            <testIncludes combine.self="override">
+                                <testInclude>**/BusinessEventRoutingTest.java</testInclude>
+                                <testInclude>**/BusinessEventHandlerRegistryTest.java</testInclude>
+                                <testInclude>**/BusinessEventProjectionDependencyTest.java</testInclude>
+                                <testInclude>**/ReferralRewardOrchestrationServiceTest.java</testInclude>
+                                <testInclude>**/ReferralIncomeProjectionServiceTest.java</testInclude>
+                                <testInclude>**/BusinessOutboxRelayTest.java</testInclude>
+                                <testInclude>**/BusinessEventMalformedMessageServiceTest.java</testInclude>
+                                <testInclude>**/NotificationBusinessEventHandlerTest.java</testInclude>
+                                <testInclude>**/BusinessEventConsumeClaimServiceTest.java</testInclude>
+                                <testInclude>**/RabbitPublicationReturnTrackerTest.java</testInclude>
+                                  <testInclude>**/RabbitBusinessEventPublisherIntegrationTest.java</testInclude>
+                                  <testInclude>**/RabbitMqReliabilityBoundaryTest.java</testInclude>
+                                  <testInclude>**/InsurancePaymentOutboxBoundaryTest.java</testInclude>
+                            </testIncludes>
+                        </configuration>
+                    </plugin>
+                    <plugin>
+                        <groupId>org.apache.maven.plugins</groupId>
+                        <artifactId>maven-surefire-plugin</artifactId>
+                        <version>3.5.3</version>
+                        <configuration>
+                            <includes combine.self="override">
+                                <include>**/BusinessEventRoutingTest.java</include>
+                                <include>**/BusinessEventHandlerRegistryTest.java</include>
+                                <include>**/BusinessEventProjectionDependencyTest.java</include>
+                                <include>**/ReferralRewardOrchestrationServiceTest.java</include>
+                                <include>**/ReferralIncomeProjectionServiceTest.java</include>
+                                <include>**/BusinessOutboxRelayTest.java</include>
+                                <include>**/BusinessEventMalformedMessageServiceTest.java</include>
+                                <include>**/NotificationBusinessEventHandlerTest.java</include>
+                                <include>**/BusinessEventConsumeClaimServiceTest.java</include>
+                                <include>**/RabbitPublicationReturnTrackerTest.java</include>
+                                  <include>**/RabbitBusinessEventPublisherIntegrationTest.java</include>
+                                  <include>**/RabbitMqReliabilityBoundaryTest.java</include>
+                                  <include>**/InsurancePaymentOutboxBoundaryTest.java</include>
                             </includes>
                         </configuration>
                     </plugin>
