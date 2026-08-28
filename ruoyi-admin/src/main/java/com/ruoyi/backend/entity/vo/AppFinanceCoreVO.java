@@ -28,4 +28,7 @@ public class AppFinanceCoreVO {
 
     /** 已结算金额（分），状态为 settled、withdrawing 或 withdrawn 的台账累计金额 */
     private Long settledCents;
+
+    /** 待生效预估佣金（分），尚未生成财务台账的订单收益归属。 */
+    private Long pendingActivationCents;
 }

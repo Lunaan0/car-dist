@@ -20,7 +20,9 @@ public interface CarModelMapper extends BaseMapper<CarModel> {
 
     CarModelDetailVo getInfoById(@Param("id") Long id);
 
-    IPage<CarModelVo> getList(Page<CarModelVo> page, @Param("statusCode") Integer statusCode);
+    IPage<CarModelVo> getList(Page<CarModelVo> page,
+                              @Param("statusCode") Integer statusCode,
+                              @Param("storeId") Long storeId);
 
     IPage<String> selectDistinctBrands(Page<String> page, @Param("keyword") String keyword);
 }

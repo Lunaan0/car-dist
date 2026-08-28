@@ -10,9 +10,12 @@ import com.ruoyi.backend.entity.domain.CarOrderGift;
 import com.ruoyi.backend.entity.domain.DistStore;
 import com.ruoyi.backend.entity.domain.DistUser;
 import com.ruoyi.backend.entity.dto.CarOrderGiftBatchIssueDTO;
+import com.ruoyi.backend.entity.dto.StoreCarOrderGiftBatchSaveDTO;
+import com.ruoyi.backend.entity.dto.StoreCarGiftOptionQueryDTO;
 import com.ruoyi.backend.entity.dto.CarOrderGiftOrderOptionQueryDTO;
 import com.ruoyi.backend.entity.dto.CarOrderGiftQueryDTO;
 import com.ruoyi.backend.entity.dto.CarOrderGiftSaveDTO;
+import com.ruoyi.backend.entity.vo.CarGiftOptionVO;
 import com.ruoyi.backend.entity.vo.CarOrderGiftManageVO;
 import com.ruoyi.backend.entity.vo.CarOrderGiftOrderOptionVO;
 import com.ruoyi.backend.entity.vo.CarOrderGiftPublicVO;
@@ -24,7 +27,7 @@ import com.ruoyi.backend.mapper.DistOrderMapper;
 import com.ruoyi.common.exception.ServiceException;
 import com.ruoyi.common.utils.PageUtils;
 import com.ruoyi.common.utils.SecurityUtils;
-import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
@@ -37,7 +40,6 @@ import java.util.Objects;
 
 /** 购车订单礼品登记与发放服务。 */
 @Service
-@RequiredArgsConstructor
 public class CarOrderGiftService {
 
     public static final String STATUS_PENDING = "pending";
@@ -55,6 +57,24 @@ public class CarOrderGiftService {
     private final IOrderService orderService;
     private final IDistUserService distUserService;
     private final IDistStoreService distStoreService;
+
+    @Autowired
+    public CarOrderGiftService(CarOrderGiftMapper carOrderGiftMapper, CarGiftMapper carGiftMapper,
+                               DistOrderMapper distOrderMapper, IOrderService orderService,
+                               IDistUserService distUserService, IDistStoreService distStoreService) {
+        this.carOrderGiftMapper = carOrderGiftMapper;
+        this.carGiftMapper = carGiftMapper;
+        this.distOrderMapper = distOrderMapper;
+        this.orderService = orderService;
+        this.distUserService = distUserService;
+        this.distStoreService = distStoreService;
+    }
+
+    /** 兼容仅覆盖后台订单礼品规则的旧单元测试；门店接口由六参数构造器注入门店依赖。 */
+    public CarOrderGiftService(CarOrderGiftMapper carOrderGiftMapper, CarGiftMapper carGiftMapper,
+                               DistOrderMapper distOrderMapper, IOrderService orderService) {
+        this(carOrderGiftMapper, carGiftMapper, distOrderMapper, orderService, null, null);
+    }
 
     public IPage<CarOrderGiftManageVO> listPage(CarOrderGiftQueryDTO queryDTO) {
         CarOrderGiftQueryDTO query = queryDTO == null ? new CarOrderGiftQueryDTO() : queryDTO;
@@ -76,12 +96,69 @@ public class CarOrderGiftService {
         return carOrderGiftMapper.selectOrderOptions(trimToNull(query.getKeyword()), limit, scope);
     }
 
+    public List<CarGiftOptionVO> listStoreGiftOptions(Long storeUserId, Long orderId,
+                                                        StoreCarGiftOptionQueryDTO queryDTO) {
+        requireStoreOrder(storeUserId, orderId, false);
+        StoreCarGiftOptionQueryDTO query = queryDTO == null ? new StoreCarGiftOptionQueryDTO() : queryDTO;
+        String keyword = trimToNull(query.getKeyword());
+        if (keyword != null && keyword.length() > 100) throw new ServiceException("搜索关键词不能超过100个字符");
+        int pageNum = query.getPageNum() == null ? 1 : Math.max(1, query.getPageNum());
+        int pageSize = query.getPageSize() == null ? 20 : Math.min(50, Math.max(1, query.getPageSize()));
+        return carGiftMapper.selectStoreOptions(keyword, (pageNum - 1) * pageSize, pageSize);
+    }
+
     public List<CarOrderGiftPublicVO> listPublicByOrderId(Long orderId) {
-        if (orderId == null) {
-            return List.of();
-        }
+        if (orderId == null) return List.of();
         return carOrderGiftMapper.selectPublicByOrderId(orderId);
     }
+
+    @Transactional(rollbackFor = Exception.class)
+    public List<CarOrderGiftPublicVO> syncForStore(Long storeUserId, Long orderId,
+                                                    StoreCarOrderGiftBatchSaveDTO dto) {
+        requireStoreOrder(storeUserId, orderId, true);
+        if (dto == null || dto.getItems() == null) throw new ServiceException("礼品清单不能为空");
+        LinkedHashSet<Long> ids = new LinkedHashSet<>();
+        for (StoreCarOrderGiftBatchSaveDTO.Item item : dto.getItems()) {
+            if (item == null || item.getGiftId() == null || !ids.add(item.getGiftId())) throw new ServiceException("礼品不能重复选择");
+            requireQuantity(item.getQuantity());
+        }
+        CarOrder order = distOrderMapper.selectByIdForUpdate(orderId);
+        List<CarOrderGift> existing = carOrderGiftMapper.selectByOrderForUpdate(orderId);
+        for (CarOrderGift record : existing) {
+            if (STATUS_ISSUED.equals(record.getIssueStatus())) continue;
+            StoreCarOrderGiftBatchSaveDTO.Item item = dto.getItems().stream().filter(x -> Objects.equals(x.getGiftId(), record.getGiftId())).findFirst().orElse(null);
+            if (item == null) carOrderGiftMapper.deleteById(record.getId());
+            else {
+                if (item.getQuantity() > record.getQuantity()) requireEnabledGift(record.getGiftId());
+                carOrderGiftMapper.update(null, new LambdaUpdateWrapper<CarOrderGift>().eq(CarOrderGift::getId, record.getId()).eq(CarOrderGift::getIssueStatus, STATUS_PENDING).set(CarOrderGift::getQuantity, item.getQuantity()).set(CarOrderGift::getUpdateBy, storeUserId.toString()));
+            }
+        }
+        for (StoreCarOrderGiftBatchSaveDTO.Item item : dto.getItems()) {
+            CarOrderGift record = carOrderGiftMapper.selectByOrderAndGiftForUpdate(orderId, item.getGiftId());
+            if (record != null) continue;
+            CarGift gift = requireEnabledGift(item.getGiftId());
+            record = new CarOrderGift(); record.setOrderId(orderId); record.setGiftId(gift.getId()); copyGiftSnapshot(record, gift);
+            record.setQuantity(item.getQuantity()); record.setIssueStatus(STATUS_PENDING);
+            // BaseEntity 的 update_by 在建表时为非空字段，门店同步新增时必须显式写入操作人，不能依赖数据库默认值。
+            record.setCreateBy(storeUserId.toString());
+            record.setUpdateBy(storeUserId.toString());
+            carOrderGiftMapper.insert(record);
+        }
+        return listPublicByOrderId(order.getId());
+    }
+
+    private CarOrder requireStoreOrder(Long storeUserId, Long orderId, boolean mutable) {
+        DistUser user = distUserService.getById(storeUserId);
+        if (user == null || user.getStoreId() == null || user.getRoleType() != DistUserRoleType.STORE || Boolean.TRUE.equals(user.getStatus())) throw new ServiceException("当前账号不是有效门店账号");
+        DistStore store = distStoreService.getById(user.getStoreId());
+        if (store == null || !"0".equals(store.getStatus())) throw new ServiceException("门店不存在或已停用");
+        CarOrder order = distOrderMapper.selectByIdForUpdate(orderId);
+        if (order == null || !Objects.equals(order.getStoreId(), user.getStoreId())) throw new ServiceException("订单不存在或不属于当前门店");
+        if (!"new_car".equals(order.getOrderType())) throw new ServiceException("仅新车订单支持配套礼品");
+        if (mutable && CarOrderStatus.CANCELED.equals(order.getOrderStatus())) throw new ServiceException("订单已取消，不能设置礼品");
+        return order;
+    }
+
 
     /** 门店确认单笔待发放礼品；按订单、门店和 pending 状态条件更新，重复请求天然幂等。 */
     @Transactional(rollbackFor = Exception.class)

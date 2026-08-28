@@ -22,12 +22,15 @@ import com.ruoyi.backend.service.ServiceOrderNotificationService;
 import com.ruoyi.backend.service.VehicleMaintenancePlanService;
 import com.ruoyi.backend.service.MaintenanceAppointmentChangeService;
 import com.ruoyi.backend.service.DistMessageNotifyService;
+import com.ruoyi.backend.mq.DistMqProperties;
+import com.ruoyi.backend.mq.BusinessEventRouting;
 import com.ruoyi.backend.mapper.DistOrderMapper;
 import com.ruoyi.backend.mapper.DistSalesLeadMapper;
 import com.ruoyi.backend.service.IDistUserService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.scheduling.annotation.Scheduled;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
 import java.util.List;
@@ -67,13 +70,17 @@ public class DistIncomeOutboxTask {
         "TEMP_PLATE_RELEASED_FOR_DELIVERY",
         "LICENSE_COMPLETED",
         "VEHICLE_DELIVERED",
+        "PAYMENT_COMPLETED",
         "PAYMENT_REFUNDED",
         "STORE_ACCOUNT_ENABLED",
         StoreReferralService.EVENT_STORE_REFERRAL_RECONCILE_REQUESTED,
         "MAINTENANCE_ORDER_COMPLETED",
+        "CHARGING_ORDER_COMPLETED",
+        "RESCUE_ORDER_COMPLETED",
         "LOAN_REFERRAL_PAYMENT_WORK_CREATED",
         "LOAN_SETTLEMENT_WORK_CREATED",
-        "LOAN_SETTLEMENT_PAID"
+        "LOAN_SETTLEMENT_PAID",
+        "INCOME_PROJECTION_REFRESH_REQUESTED"
     );
 
     private final BusinessOutboxService outboxService;
@@ -94,12 +101,21 @@ public class DistIncomeOutboxTask {
     private final MaintenanceAppointmentChangeService maintenanceAppointmentChangeService;
     private final RepaymentReminderService repaymentReminderService;
 
+    @Value("${dist.mq.legacy-outbox-consumer-enabled:true}")
+    private boolean legacyOutboxConsumerEnabled;
+
+    private final DistMqProperties mqProperties;
+
     @Scheduled(fixedDelayString = "${dist.finance.outbox.fixed-delay-ms:3000}")
     public void consumeIncomeEvents() {
-        List<BusinessOutbox> events = outboxService.listPending(100);
+        if (!legacyOutboxConsumerEnabled) {
+            return;
+        }
+        List<BusinessOutbox> events = outboxService.listLegacyPending(100, mqProperties.getMigratedEventTypes());
         for (BusinessOutbox event : events) {
             // 多实例可能读取到同一批候选事件；只有取得租约的实例可以执行后续业务副作用。
-            if (!outboxService.tryClaim(event.getId())) {
+            String claimToken = outboxService.tryClaimForLegacy(event.getId());
+            if (claimToken == null) {
                 continue;
             }
             try {
@@ -140,12 +156,29 @@ public class DistIncomeOutboxTask {
                     || "DELIVERY_REJECTED_BY_OWNER".equals(event.getEventType())) {
                     dispatchDeliveryConfirmationNotification(event);
                 } else if (REGISTERED_BUSINESS_EVENT_TYPES.contains(event.getEventType())) {
-                    orderDepartmentTaskService.onBusinessEvent(event);
-                    dispatchOrderFinanceStatus(event);
-                    referralRewardOrchestrationService.onBusinessEvent(event);
-                    financeCenterService.onBusinessEvent(event);
-                    referralIncomeProjectionService.rebuildAffected(event);
-                    if ("VEHICLE_DELIVERED".equals(event.getEventType())) {
+                    String eventType = event.getEventType();
+                    if (BusinessEventRouting.legacyOnlyEventTypes().contains(eventType)) {
+                        // 贷款权益/结清工单的核心状态和后续人工处理均已在同步事务中完成；
+                        // 此事件目前只保留审计轨迹。显式 no-op 防止它被误配置为 MQ 空消费者。
+                        log.debug("已知 legacy-only Outbox 事件无需异步副作用，eventId={}, eventType={}",
+                            event.getEventId(), eventType);
+                    }
+                    if (BusinessEventRouting.eventTypes(BusinessEventRouting.ORDER_WORKFLOW).contains(eventType)) {
+                        orderDepartmentTaskService.onBusinessEvent(event);
+                    }
+                    if (BusinessEventRouting.eventTypes(BusinessEventRouting.NOTIFICATION).contains(eventType)) {
+                        dispatchOrderFinanceStatus(event);
+                    }
+                    if (BusinessEventRouting.eventTypes(BusinessEventRouting.REFERRAL_REWARD).contains(eventType)) {
+                        referralRewardOrchestrationService.onBusinessEvent(event);
+                    }
+                    if (BusinessEventRouting.eventTypes(BusinessEventRouting.FINANCE_LEDGER).contains(eventType)) {
+                        financeCenterService.onBusinessEvent(event);
+                    }
+                    if (BusinessEventRouting.eventTypes(BusinessEventRouting.INCOME_PROJECTION).contains(eventType)) {
+                        referralIncomeProjectionService.rebuildAffected(event);
+                    }
+                    if (BusinessEventRouting.eventTypes(BusinessEventRouting.AFTERSALE_MAINTENANCE).contains(eventType)) {
                         // 计划创建依赖已交付订单和实车绑定，放在交付事件消费阶段可兼容所有交付入口。
                         vehicleMaintenancePlanService.ensurePlanForDeliveredOrder(event.getAggregateId());
                         dispatchFormalDocumentsNotification(event);
@@ -153,12 +186,11 @@ public class DistIncomeOutboxTask {
                 } else {
                     throw new IllegalArgumentException("未注册的 Outbox 事件类型: " + event.getEventType());
                 }
-                // markPublished 使用 CAS(status=PENDING) 兜底并发重复消费；检查返回值以便发现租约过期后的重复处理。
-                if (!outboxService.markPublished(event.getId())) {
+                if (!outboxService.markLegacySucceeded(event.getId(), claimToken)) {
                     log.warn("收益事件已被其他实例处理或状态异常，eventId={}", event.getEventId());
                 }
             } catch (Exception exception) {
-                outboxService.markRetry(event.getId(), exception.getMessage());
+                outboxService.markLegacyRetry(event.getId(), claimToken, exception.getMessage());
                 log.error("收益事件消费失败，eventId={}", event.getEventId(), exception);
                 // 同一聚合按 sequence 消费；前序失败后跳过本聚合后续事件，但继续处理其他聚合，
                 // 避免一个高频失败聚合"饿死"其他聚合的事件处理。同一聚合的顺序由 listPending 的 notExists 子查询保证。

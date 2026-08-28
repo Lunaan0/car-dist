@@ -84,6 +84,7 @@ import com.ruoyi.common.utils.SecurityUtils;
 import lombok.RequiredArgsConstructor;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.beans.BeanUtils;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
@@ -141,7 +142,12 @@ public class OrderServiceImpl implements IOrderService
     private final DistMessageNotifyService distMessageNotifyService;
     private final IUniversalPaymentService universalPaymentService;
     private final SysBusinessNoticeBridgeService businessNoticeBridgeService;
-    private final OwnerReferralProgramService ownerReferralProgramService;
+    /**
+     * 免费车资格仅在创建或取消免费车订单时才需要访问。通过提供者在实际执行业务动作时再获取服务，
+     * 避免订单服务 -> 转介绍服务 -> 金融服务 -> 部门任务服务 -> 订单服务的 Bean 构造闭环；
+     * 延迟获取不改变资格锁定、绑定和释放的业务时机，也不会绕过原有事务边界。
+     */
+    private final ObjectProvider<OwnerReferralProgramService> ownerReferralProgramServiceProvider;
 
 
     @Override
@@ -184,7 +190,7 @@ public class OrderServiceImpl implements IOrderService
             throw new ServiceException("免费车资格只支持购买新车或二手车，不支持以租代购");
         }
         DistFreeCarRedemption freeCarQualification = freeCarOrder
-            ? ownerReferralProgramService.lockQualifiedForOrder(
+            ? ownerReferralProgramServiceProvider.getObject().lockQualifiedForOrder(
                 distUserId, dto.getFreeCarRedemptionId(), dto.getStoreId())
             : null;
         CalculatePriceVo priceVo = buildPriceVo(dto, paymentType);
@@ -232,7 +238,7 @@ public class OrderServiceImpl implements IOrderService
             throw new ServiceException("创建订单失败");
         }
         if (freeCarQualification != null) {
-            ownerReferralProgramService.bindOrder(freeCarQualification.getId(), order.getId());
+            ownerReferralProgramServiceProvider.getObject().bindOrder(freeCarQualification.getId(), order.getId());
         }
 
         CarOrderInfo info = new CarOrderInfo();
@@ -384,11 +390,15 @@ public class OrderServiceImpl implements IOrderService
     }
 
     private Integer normalizedDownPaymentRatio(CreateOrderDTO dto, String paymentType) {
-        return PAYMENT_TYPE_FULL.equals(paymentType) ? 0 : dto.getDownPaymentRatio();
+        return isNonLoanPayment(paymentType) ? 0 : dto.getDownPaymentRatio();
     }
 
     private Integer normalizedLoanYears(CreateOrderDTO dto, String paymentType) {
-        return PAYMENT_TYPE_FULL.equals(paymentType) ? 0 : dto.getLoanYears();
+        return isNonLoanPayment(paymentType) ? 0 : dto.getLoanYears();
+    }
+
+    private boolean isNonLoanPayment(String paymentType) {
+        return PAYMENT_TYPE_FULL.equals(paymentType) || PAYMENT_TYPE_FREE_CAR.equals(paymentType);
     }
 
     private Integer integerValue(Integer value) {
@@ -798,7 +808,7 @@ public class OrderServiceImpl implements IOrderService
         }
         releaseLockedVehicle(order.getId());
         if (PaymentType.FREE_CAR.equals(order.getPaymentType())) {
-            ownerReferralProgramService.releaseBeforeContract(order.getId());
+            ownerReferralProgramServiceProvider.getObject().releaseBeforeContract(order.getId());
         }
         orderPrepaidCommissionService.reverseSalesmanPrepaidCommission(order.getId(), normalizedReason, "app-cancel");
         outboxService.append("car_order", order.getId(), "CAR_ORDER_CANCELLED",
@@ -1620,7 +1630,8 @@ public class OrderServiceImpl implements IOrderService
                     throw new ServiceException("订单最终金额超出系统可处理范围，请联系工作人员核对");
                 }
             }
-            Long deposit = order.getDepositAmountCents();
+            boolean freeCarOrder = PaymentType.FREE_CAR.equals(order.getPaymentType());
+            Long deposit = freeCarOrder ? 0L : order.getDepositAmountCents();
             vo.setTotalAmount(totalLanding);
             vo.setTotalLandingCents(totalLanding);
             vo.setTotalCents(totalLanding);
@@ -1629,8 +1640,9 @@ public class OrderServiceImpl implements IOrderService
             vo.setVehicleDownPaymentCents(vehicleDownPayment);
             vo.setUpfrontPaymentCents(upfront);
             vo.setDepositCents(deposit);
-            // 定金未确认时必须保留 null，前端才能显示“待后台确认”，不能误渲染成零元。
-            vo.setRemainingUpfrontCents(deposit == null ? null : Math.max(0L, upfront - deposit));
+            // 免费车没有定金，尾款就是全部用户应付；普通订单在定金未确认时仍保留 null。
+            vo.setRemainingUpfrontCents(freeCarOrder ? upfront
+                : (deposit == null ? null : Math.max(0L, upfront - deposit)));
         }
         // CarOrder 的订单状态是枚举，App VO 按接口约定返回 pending/processing/completed 等业务码。
         // BeanUtils 不会把枚举自动转换为 String；不显式映射时状态字段为空，App 会按默认值显示为待处理/处理中。
@@ -1689,13 +1701,13 @@ public class OrderServiceImpl implements IOrderService
             return "免费车兑换处理中";
         }
         return switch (status) {
-            case "pending_review" -> "兑换申请审核中";
-            case "approved", "code_issued" -> "待到店核销";
-            case "verified" -> "门店已核验，待交付";
-            case "delivered" -> "已完成门店交付";
-            case "license_completed" -> "牌证已完成";
-            case "rejected" -> "兑换申请已退回";
-            default -> "免费车兑换处理中";
+            case "pending_store_review" -> "门店审核中";
+            case "store_approved", "code_issued" -> "待到店核销";
+            case "store_rejected" -> "门店已退回";
+            case "qualified" -> "购车资格已生效";
+            case "order_locked" -> "已下单，待签合同";
+            case "consumed" -> "资格已使用";
+            default -> "免费车资格处理中";
         };
     }
 

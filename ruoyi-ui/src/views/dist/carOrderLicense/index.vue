@@ -28,7 +28,7 @@
     <el-drawer title="牌证办理详情" :visible.sync="detailOpen" size="760px" append-to-body @closed="stopDeliveryPolling"><div class="drawer-content">
       <el-descriptions :column="2" border size="small"><el-descriptions-item label="购车订单">{{ detail.orderNo || '-' }}</el-descriptions-item><el-descriptions-item label="客户">{{ contactText(detail.customerName, detail.customerPhone) }}</el-descriptions-item><el-descriptions-item label="VIN">{{ detail.vin || '-' }}</el-descriptions-item><el-descriptions-item label="当前状态">{{ statusText(detail.licenseStatus) }}</el-descriptions-item><el-descriptions-item label="客户选择临牌方式">{{ handlingModeText(detail.ownerHandlingMode) }}</el-descriptions-item><el-descriptions-item label="登记城市">{{ detail.registrationCity || '-' }}</el-descriptions-item><el-descriptions-item label="临牌号码">{{ detail.tempPlateNo || '-' }}</el-descriptions-item><el-descriptions-item label="正式车牌（选填）">{{ detail.plateNo || '-' }}</el-descriptions-item></el-descriptions>
       <el-tabs v-model="activeTab" class="mt16">
-        <el-tab-pane v-if="!isFreeCarOrder(detail)" label="订单实额" name="fees">
+        <el-tab-pane label="订单实额" name="fees">
           <el-alert title="这里登记的是当前订单最终实额，不会修改全局报价，也不会追溯其他订单。五项最终费用齐全并经后台复核、车主确认后，系统才允许支付尾款。" type="info" :closable="false" show-icon class="actual-fee-hint" />
           <el-descriptions :column="2" border size="small" class="actual-fee-snapshot">
             <el-descriptions-item label="购置税报价">{{ moneyYuan(detail.quotedPurchaseTaxCents) }}</el-descriptions-item>
@@ -58,7 +58,7 @@
             </div>
           </el-form>
         </el-tab-pane>
-        <el-tab-pane v-if="!isFreeCarOrder(detail)" label="资料中心" name="materials">
+        <el-tab-pane label="资料中心" name="materials">
           <section class="material-section">
             <h3>上牌资料审核</h3>
             <el-alert title="购车发票由金融部在“车辆档案”中按付款/放款流程上传；本页负责查看、审核及补充其他上牌资料。" type="info" :closable="false" class="material-upload-hint" />
@@ -82,7 +82,7 @@
             <el-empty v-else :image-size="72" description="暂无交车资料记录" />
           </section>
         </el-tab-pane>
-        <el-tab-pane v-if="!isFreeCarOrder(detail)" label="临牌与交付" name="tempPlate">
+        <el-tab-pane label="临牌与交付" name="tempPlate">
           <el-alert :type="tempPlateStep.type" :closable="false" show-icon class="workflow-guidance">
             <template slot="title">
               <span>{{ tempPlateStep.message }}</span>
@@ -154,7 +154,7 @@
           </el-form>
         </el-tab-pane>
         <el-tab-pane label="正式双证归档" name="archive">
-          <el-alert :title="isFreeCarOrder(detail) ? '免费车已完成交付，车主上传行驶证和机动车登记证书（绿本）后，由牌证部审核归档。' : '客户确认交车后自行办理正式牌证，并在 App 上传行驶证和机动车登记证书（绿本）；正式车牌号为可选资料。'" type="info" :closable="false" show-icon class="selection-guidance" />
+          <el-alert title="客户确认交车后，在 App 上传行驶证和机动车登记证书（绿本）；两份资料齐全并审核通过后才能完成归档，正式车牌号为可选资料。" type="info" :closable="false" show-icon class="selection-guidance" />
           <el-alert v-if="false && detail.ownerHandlingMode === 'SELF'" :type="ownerSelectionAlertType(detail.ownerSelectionReviewStatus)" :closable="false" class="owner-selection-alert"><template slot="title"><span>历史车主选号资料</span></template></el-alert>
           <el-alert v-if="false && selectionGuidance" :type="selectionGuidance.type" :closable="false" show-icon class="selection-guidance">
             <template slot="title">
@@ -339,9 +339,6 @@ import DeliveryRevisionSummary from './DeliveryRevisionSummary.vue'
     return { type: 'info', message: '当前状态不能登记最终车牌，请刷新详情后查看最新进度。' }
   }
 }, watch: {
-  detail(value) {
-    if (this.isFreeCarOrder(value)) this.activeTab = 'archive'
-  },
   $route() {
     this.syncOrderNoFromRoute()
   }

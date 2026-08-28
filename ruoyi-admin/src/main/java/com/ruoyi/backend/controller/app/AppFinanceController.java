@@ -1,11 +1,11 @@
 package com.ruoyi.backend.controller.app;
 
-import com.ruoyi.backend.entity.domain.DistFinanceLedger;
 import com.ruoyi.backend.entity.dto.AppFinanceDetailQueryDTO;
 import com.ruoyi.backend.entity.dto.AppFinanceTrendQueryDTO;
 import com.ruoyi.backend.entity.dto.AppUserBankCardBindDTO;
 import com.ruoyi.backend.entity.vo.AppFinanceLedgerVO;
 import com.ruoyi.backend.entity.vo.AppFinanceDetailPageVO;
+import com.ruoyi.backend.entity.vo.AppFinanceDetailExportVO;
 import com.ruoyi.backend.entity.vo.AppFinanceCoreVO;
 import com.ruoyi.backend.entity.vo.StoreRevenueTrendVO;
 import com.ruoyi.backend.service.AppFinanceService;
@@ -101,19 +101,25 @@ public class AppFinanceController {
         return AjaxResult.success(ledgers);
     }
 
-    @Operation(summary = "分页查询收益明细", description = "按前端筛选条件分页返回原始财务台账，并返回完整筛选结果的收入、支出汇总，支持触底加载更多。")
+    @Operation(summary = "分页查询收益明细", description = "按前端筛选条件分页返回已入账台账和待生效佣金归属，并返回同口径的收入、支出汇总。")
     @GetMapping("/detail")
     public AjaxResult detail(@Valid AppFinanceDetailQueryDTO queryDTO) {
         AppFinanceDetailPageVO page = appFinanceService.getDetail(getRequiredDistUserId(), queryDTO);
         return AjaxResult.success(page);
     }
 
+    @Operation(summary = "查询收益记录详情", description = "按记录来源和主键返回当前门店账号可见的收益记录，用于收益详情页刷新和深链访问。")
+    @GetMapping("/detail/item")
+    public AjaxResult detailItem(@RequestParam String source, @RequestParam Long id) {
+        return AjaxResult.success(appFinanceService.getDetailRecord(getRequiredDistUserId(), source, id));
+    }
+
     @Log(title = "门店收益明细", businessType = BusinessType.EXPORT)
     @Operation(summary = "导出收益明细报表", description = "按当前门店、页签、类型和月份筛选条件导出收益明细 Excel，导出范围与页面列表一致。")
     @GetMapping("/detail/export")
     public void exportDetail(@Valid AppFinanceDetailQueryDTO queryDTO, HttpServletResponse response) {
-        List<DistFinanceLedger> exportRows = appFinanceService.listDetailExport(getRequiredDistUserId(), queryDTO);
-        ExcelUtil<DistFinanceLedger> util = new ExcelUtil<>(DistFinanceLedger.class);
+        List<AppFinanceDetailExportVO> exportRows = appFinanceService.listDetailExport(getRequiredDistUserId(), queryDTO);
+        ExcelUtil<AppFinanceDetailExportVO> util = new ExcelUtil<>(AppFinanceDetailExportVO.class);
         util.exportExcel(response, exportRows, "门店收益明细");
     }
 
@@ -136,7 +142,7 @@ public class AppFinanceController {
         return AjaxResult.success();
     }
 
-    @Operation(summary = "查询门店提现页面", description = "查询当前门店账号本人已结算且尚未提现的收益合计、提现门槛、绑定银行卡和在途提现状态。")
+    @Operation(summary = "查询门店提现页面", description = "查询当前门店账号本人已结算可提现金额、待财务结算金额、提现门槛、绑定银行卡、在途状态和最近申请单号。")
     @GetMapping("/withdrawal/overview")
     public AjaxResult getWithdrawalOverview() {
         return AjaxResult.success(appFinanceService.getWithdrawalOverview(getRequiredDistUserId()));

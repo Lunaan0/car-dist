@@ -5,6 +5,8 @@ import com.ruoyi.backend.entity.dto.StoreAccessoryOrderAssignDTO;
 import com.ruoyi.backend.entity.dto.ServiceTechnicianAssignDTO;
 import com.ruoyi.backend.entity.dto.OrderDeliveryDraftDTO;
 import com.ruoyi.backend.entity.dto.OrderDepositAmountUpdateDTO;
+import com.ruoyi.backend.entity.dto.StoreCarGiftOptionQueryDTO;
+import com.ruoyi.backend.entity.dto.StoreCarOrderGiftBatchSaveDTO;
 import com.ruoyi.backend.entity.vo.OrderDeliveryMaterialVO;
 import com.ruoyi.backend.entity.vo.OrderDeliveryEmployeeOptionVO;
 import com.ruoyi.backend.entity.vo.OrderDeliveryVO;
@@ -79,6 +81,19 @@ public class StoreOrderController {
     public AjaxResult gifts(@PathVariable Long orderId) {
         salesmanOrderService.assertStoreOrder(getRequiredDistUserId(), orderId);
         return AjaxResult.success(carOrderGiftService.listPublicByOrderId(orderId));
+    }
+
+    @Operation(summary = "查询门店可选汽车配套礼品", description = "仅返回当前门店订单可配置的启用礼品目录。")
+    @GetMapping("/cars/{orderId}/gift-options")
+    public AjaxResult giftOptions(@PathVariable Long orderId, @Valid StoreCarGiftOptionQueryDTO queryDTO) {
+        return AjaxResult.success(carOrderGiftService.listStoreGiftOptions(getRequiredDistUserId(), orderId, queryDTO));
+    }
+
+    @Operation(summary = "设置订单汽车配套礼品", description = "同步当前订单待发放礼品清单，已发放礼品不会被修改或删除。")
+    @PutMapping("/cars/{orderId}/gifts")
+    public AjaxResult syncGifts(@PathVariable Long orderId,
+                                @Valid @RequestBody StoreCarOrderGiftBatchSaveDTO dto) {
+        return AjaxResult.success(carOrderGiftService.syncForStore(getRequiredDistUserId(), orderId, dto));
     }
 
     @Operation(summary = "查询本门店订单车辆档案", description = "仅返回合同、发票、保险、牌证和交车等业务资料，不下发金融、审批和抵押资料。")

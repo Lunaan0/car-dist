@@ -494,7 +494,27 @@ public class OrderDepartmentTaskService extends ServiceImpl<OrderDepartmentTaskM
             OrderDepartmentTask task = tasks.get(key);
             return task != null && "completed".equals(task.getTaskStatus());
         })) {
+            promoteOrderToReadyForDelivery(order);
             unblock(orderId, "delivery", "owner_handover", null);
+        }
+    }
+
+    /**
+     * 临牌放行只是交车前置条件之一。贷款订单在实际放款时会回写为 wait_invoice，
+     * 因此不能依赖配车时的旧阶段快照；只有全部交车前工单完成后，才统一推进到
+     * ready_for_delivery，供门店端展示登记交车资料入口。
+     */
+    private void promoteOrderToReadyForDelivery(CarOrder order) {
+        if ("ready_for_delivery".equals(order.getPurchaseStage())) {
+            return;
+        }
+        int updated = orderMapper.update(null, new LambdaUpdateWrapper<CarOrder>()
+            .eq(CarOrder::getId, order.getId())
+            .isNull(CarOrder::getDeliveredTime)
+            .ne(CarOrder::getOrderStatus, CarOrderStatus.CANCELED)
+            .set(CarOrder::getPurchaseStage, "ready_for_delivery"));
+        if (updated == 1) {
+            order.setPurchaseStage("ready_for_delivery");
         }
     }
 

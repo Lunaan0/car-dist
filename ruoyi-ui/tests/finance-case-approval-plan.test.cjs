@@ -5,6 +5,7 @@ const assert = require('node:assert/strict')
 const vm = require('node:vm')
 
 const helperPath = path.join(__dirname, '../src/views/dist/financeCase/approvalPlan.js')
+const financeServicePath = path.join(__dirname, '../../ruoyi-admin/src/main/java/com/ruoyi/backend/service/impl/CarFinanceServiceImpl.java')
 const helperSource = fs.readFileSync(helperPath, 'utf8')
   .replace(/\bexport\s+/g, '')
   + '\n;globalThis.__approvalPlan = { applyOrderPlanDefaults, approvalPlanMissingFields, requiresApprovalPlanCompletion };'
@@ -60,4 +61,18 @@ test('金融办理抽屉提供补录入口并在提交前执行方案检查', ()
   assert.match(page, />立即完善</)
   assert.match(page, /guideToCompleteApprovalPlan\(targetStatus\)/)
   assert.match(page, /guideToCompleteApprovalPlan\(this\.transitionForm\.targetStatus\)/)
+})
+
+test('审批通过后不以首付状态隐藏银行放款下一步', () => {
+  const page = fs.readFileSync(path.join(__dirname, '../src/views/dist/financeCase/index.vue'), 'utf8')
+  assert.match(page, /approved: \['funding_in_progress'\]/)
+  assert.doesNotMatch(page, /detail\.canStartFunding === false/)
+  assert.doesNotMatch(page, /客户首付尚未支付，暂不能开始银行放款/)
+})
+
+test('银行放款状态流转不以客户首付支付作为服务端门禁', () => {
+  const service = fs.readFileSync(financeServicePath, 'utf8')
+  assert.match(service, /if \(FUNDING_IN_PROGRESS\.equals\(target\)\) \{\s*if \(transitionDTO\.getExpectedFundingDate\(\) == null\)/)
+  assert.doesNotMatch(service, /客户首付尚未支付，不能开始银行放款/)
+  assert.doesNotMatch(service, /客户首付尚未支付，不能确认银行放款/)
 })

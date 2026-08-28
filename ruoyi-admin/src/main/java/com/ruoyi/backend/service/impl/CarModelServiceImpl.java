@@ -90,6 +90,11 @@ public class CarModelServiceImpl extends ServiceImpl<CarModelMapper, CarModel> i
 
     @Override
     public IPage<CarModelVo> getList(Integer statusCode, Integer pageNum, Integer pageSize) {
+        return getList(statusCode, pageNum, pageSize, null);
+    }
+
+    @Override
+    public IPage<CarModelVo> getList(Integer statusCode, Integer pageNum, Integer pageSize, Long storeId) {
         CarStatus carStatus = null;
         if (statusCode!= null) {
             carStatus = EnumUtils.getByCode(CarStatus.class, statusCode);
@@ -97,7 +102,7 @@ public class CarModelServiceImpl extends ServiceImpl<CarModelMapper, CarModel> i
         int resolvedPageNum = PageUtils.normalizePageNum(pageNum);
         int resolvedPageSize = PageUtils.normalizePageSize(pageSize, 5, 100);
         IPage<CarModelVo> result = baseMapper.getList(
-            new Page<>(resolvedPageNum, resolvedPageSize), carStatus == null ? null : carStatus.getCode());
+            new Page<>(resolvedPageNum, resolvedPageSize), carStatus == null ? null : carStatus.getCode(), storeId);
 
         // Keep presentation enrichment after database pagination so this endpoint never
         // loads the full model catalogue merely to render a single App page.

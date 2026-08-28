@@ -208,8 +208,8 @@ public class UniversalPaymentServiceImpl implements IUniversalPaymentService {
     }
 
     /**
-     * 最终应付额已被定金完全覆盖时不调用支付渠道，但仍落一笔可审计的零金额结算流水，
-     * 并通过与普通支付相同的订单 CAS 推进尾款完成时间，避免交付状态机永久等待。
+     * 最终应付额为零时不调用支付渠道，也不创建伪支付流水；通过订单 CAS 与 Outbox 事件
+     * 留下可审计的零金额结算事实，避免交付状态机永久等待。
      */
     private PaymentTransactionVO settleZeroAmount(PaymentTransaction transaction, PaymentBizType bizType) {
         LocalDateTime settledTime = LocalDateTime.now();
@@ -595,15 +595,18 @@ public class UniversalPaymentServiceImpl implements IUniversalPaymentService {
         if (storeRevenueSnapshotService != null) {
             storeRevenueSnapshotService.recordPayment(type, id, amountCents, time);
         }
-        // 配件、充电、售后及保险订单支付后立即生成分佣台账，避免业务员端只能等待整点补偿任务。
-        if (type == PaymentBizType.ACCESSORY_ORDER
-            || type == PaymentBizType.CHARGING_ORDER
-            || type == PaymentBizType.MAINTENANCE_ORDER
-            || type == PaymentBizType.RESCUE_ORDER
-            || type == PaymentBizType.INSURANCE_POLICY) {
-            if (financeCenterService != null) {
-                financeCenterService.syncBusinessLedgers();
-            }
+        /*
+         * 支付事实已经由上面的状态 CAS 在当前事务内落库；分佣、利润草稿等派生动作不能在支付
+         * 回调线程扫描全表。以支付类型、业务主键和支付时刻组成稳定事件键，重复回调会在 CAS 前返回，
+         * 重放则由 Outbox 幂等键收敛。保险消费者仍会等待保单生效事件才产生佣金。
+         */
+        if (isFinanceDerivedPayment(type)) {
+            outboxService.append(
+                "payment", id, "PAYMENT_COMPLETED",
+                "PAYMENT_COMPLETED:" + type.getCode() + ":" + id + ":" + time,
+                Map.of("bizType", type.getCode(), "bizId", id, "amountCents", amountCents,
+                    "paidTime", time.toString())
+            );
         }
         if (type == PaymentBizType.CAR_DEPOSIT || type == PaymentBizType.CAR_FINAL_PAYMENT) {
             String eventType = type == PaymentBizType.CAR_DEPOSIT
@@ -646,6 +649,14 @@ public class UniversalPaymentServiceImpl implements IUniversalPaymentService {
         }
         // 全款付清或贷款放款后都必须先归档购车发票，之后才能办理临牌。
         return "wait_invoice";
+    }
+
+    private boolean isFinanceDerivedPayment(PaymentBizType type) {
+        return type == PaymentBizType.ACCESSORY_ORDER
+            || type == PaymentBizType.CHARGING_ORDER
+            || type == PaymentBizType.MAINTENANCE_ORDER
+            || type == PaymentBizType.RESCUE_ORDER
+            || type == PaymentBizType.INSURANCE_POLICY;
     }
 
     private int markAccessoryPaid(Long orderId, LocalDateTime paidTime) {

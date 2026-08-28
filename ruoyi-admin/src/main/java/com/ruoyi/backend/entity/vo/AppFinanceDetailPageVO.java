@@ -35,6 +35,6 @@ public class AppFinanceDetailPageVO {
     @Schema(description = "完整筛选结果的负向支出绝对值合计，单位分", example = "0")
     private Long totalExpenseCents;
 
-    @Schema(description = "当前页收益台账记录")
+    @Schema(description = "当前页收益记录，包含已入账台账和未入账预估佣金")
     private List<AppFinanceLedgerVO> records;
 }

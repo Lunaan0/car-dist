@@ -24,6 +24,7 @@ import com.ruoyi.backend.service.IDistChargingOrderService;
 import com.ruoyi.backend.service.DistBusinessAttributionSnapshotService;
 import com.ruoyi.backend.service.OwnerSalesmanAttributionService;
 import com.ruoyi.backend.service.DistChargingOrderSnapshotService;
+import com.ruoyi.backend.service.BusinessOutboxService;
 import com.ruoyi.backend.service.IDistChargingStationService;
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
 import com.ruoyi.common.exception.ServiceException;
@@ -33,6 +34,7 @@ import com.ruoyi.extend.ocpp.service.OcppSimulatorLauncher;
 import com.ruoyi.extend.ocpp.service.OcppCommandService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
@@ -60,6 +62,13 @@ public class DistChargingOrderServiceImpl extends ServiceImpl<DistChargingOrderM
     private final OcppMeterBaselineRegistry meterBaselineRegistry;
     private final OcppCommandService ocppCommandService;
     private final DistBusinessAttributionSnapshotService attributionSnapshotService;
+    /** 充电终态是财务和收益的业务事实；通过方法注入保持历史测试构造器兼容。 */
+    private BusinessOutboxService outboxService;
+
+    @Autowired
+    void setOutboxService(BusinessOutboxService outboxService) {
+        this.outboxService = outboxService;
+    }
 
     @Override
     public IPage<AppChargingOrderHistoryVO> listAppHistory(Long userId, Integer pageNum, Integer pageSize) {
@@ -354,6 +363,11 @@ public class DistChargingOrderServiceImpl extends ServiceImpl<DistChargingOrderM
             .set(DistChargingOrder::getOrderStatus, OrderStatus.COMPLETED));
         if (!finished) {
             throw new ServiceException("订单状态已变化，请勿重复结束充电");
+        }
+        if (outboxService != null) {
+            outboxService.append("charging_order", orderId, "CHARGING_ORDER_COMPLETED",
+                "CHARGING_ORDER_COMPLETED:" + orderId,
+                java.util.Map.of("orderId", orderId, "completedTime", endTime.toString()));
         }
 
         // 仅将仍处于占用中的桩释放；故障、维修等人工状态不能被订单结束动作覆盖。

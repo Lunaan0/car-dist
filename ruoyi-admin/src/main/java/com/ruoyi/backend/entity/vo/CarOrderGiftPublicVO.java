@@ -13,6 +13,7 @@ import java.time.LocalDateTime;
 @Data
 public class CarOrderGiftPublicVO {
     private Long id;
+    private Long giftId;
     private String giftName;
     private String giftImage;
     private String specification;

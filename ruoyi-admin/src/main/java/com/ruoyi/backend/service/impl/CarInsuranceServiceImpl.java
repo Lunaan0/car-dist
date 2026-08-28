@@ -1,6 +1,7 @@
 package com.ruoyi.backend.service.impl;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper;
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.fasterxml.jackson.core.type.TypeReference;
@@ -355,10 +356,29 @@ public class CarInsuranceServiceImpl implements ICarInsuranceService {
             return;
         }
         // 收款确认只标记真实到账，不改变保单状态；保单有效与资金到账是两个独立业务事实。
-        policy.setPayStatus("1");
-        policy.setPaidTime(LocalDateTime.now());
-        policy.setUpdateBy(SecurityUtils.getUsername());
-        policyMapper.updateById(policy);
+        // 使用支付状态 CAS，避免两个后台请求都认为自己完成了收款并各自写入一条支付事件。
+        LocalDateTime paidTime = LocalDateTime.now();
+        int changed = policyMapper.update(null, new UpdateWrapper<CarInsurancePolicy>()
+            .eq("id", policyId)
+            .eq("status", POLICY_STATUS_EFFECTIVE)
+            .eq("pay_status", "0")
+            .set("pay_status", "1")
+            .set("paid_time", paidTime)
+            .set("update_by", SecurityUtils.getUsername()));
+        if (changed == 0) {
+            // CAS 失败后必须重新读取事实。另一请求已成功时属于幂等重放；其他状态变化则拒绝伪造支付事件。
+            CarInsurancePolicy current = policyMapper.selectById(policyId);
+            if (current != null && POLICY_STATUS_EFFECTIVE.equals(current.getStatus())
+                && "1".equals(current.getPayStatus())) {
+                return;
+            }
+            throw new ServiceException("保单收款状态已变化，请刷新后重试");
+        }
+        outboxService.append("payment", policyId, "PAYMENT_COMPLETED",
+            "PAYMENT_COMPLETED:INSURANCE_POLICY:" + policyId + ":" + paidTime,
+            Map.of("bizType", "INSURANCE_POLICY", "bizId", policyId,
+                "amountCents", policy.getPremiumCents() == null ? 0L : policy.getPremiumCents(),
+                "paidTime", paidTime.toString()));
     }
 
     @Override

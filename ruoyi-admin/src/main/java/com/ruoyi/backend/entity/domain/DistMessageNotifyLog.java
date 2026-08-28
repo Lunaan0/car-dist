@@ -60,6 +60,13 @@ public class DistMessageNotifyLog extends BaseEntity {
 
     private String smsParamsJson;
 
+    /** pending/sending/succeeded/failed/unknown；unknown 不能自动重发。 */
+    private String smsStatus;
+    private String smsClaimToken;
+    private java.time.LocalDateTime smsClaimUntil;
+    private java.time.LocalDateTime smsSendingTime;
+    private String smsLastError;
+
     private Boolean wechatAttempted;
 
     private Boolean wechatSuccess;
@@ -71,6 +78,13 @@ public class DistMessageNotifyLog extends BaseEntity {
     private String wechatMessage;
 
     private String wechatDataJson;
+
+    /** 微信订阅消息独立于短信维护发送租约，避免一个渠道覆盖另一个渠道的结果。 */
+    private String wechatStatus;
+    private String wechatClaimToken;
+    private java.time.LocalDateTime wechatClaimUntil;
+    private java.time.LocalDateTime wechatSendingTime;
+    private String wechatLastError;
 
     private String dispatchStatus;
 }

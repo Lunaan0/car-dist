@@ -80,27 +80,6 @@
         </el-table>
         <pagination v-show="withdrawalTotal > 0" :total="withdrawalTotal" :page.sync="withdrawalQuery.pageNum" :limit.sync="withdrawalQuery.pageSize" @pagination="loadWithdrawals" />
       </el-tab-pane>
-      <el-tab-pane label="赠车兑换" name="freeCar">
-        <el-form :inline="true" :model="freeCarQuery" size="small" class="query-form">
-          <el-form-item label="状态"><el-select v-model="freeCarQuery.status" clearable placeholder="全部状态"><el-option v-for="item in freeCarStatuses" :key="item.value" :label="item.label" :value="item.value" /></el-select></el-form-item>
-          <el-form-item><el-button type="primary" icon="el-icon-search" @click="loadFreeCarRedemptions">查询</el-button></el-form-item>
-        </el-form>
-        <el-alert title="门店由用户选择且后台不可代改；无法交付时请退回并说明原因，由用户重新选择。" type="info" :closable="false" show-icon class="mb16" />
-        <el-table v-loading="freeCarLoading" :data="freeCarRedemptions" border stripe empty-text="暂无赠车兑换申请">
-          <el-table-column label="申请单号" prop="applicationNo" min-width="190" show-overflow-tooltip />
-          <el-table-column label="用户ID" prop="applicantUserId" width="100" />
-          <el-table-column label="资格订单" prop="qualificationOrderId" width="110" />
-          <el-table-column label="用户选择门店" prop="selectedStoreName" min-width="150" show-overflow-tooltip />
-          <el-table-column label="进度" width="90"><template slot-scope="scope">{{ scope.row.targetCountSnapshot || '-' }} 台达标</template></el-table-column>
-          <el-table-column label="补贴上限" prop="priceLimitCents" :formatter="formatCents" align="right" width="120" />
-          <el-table-column label="车型/VIN" min-width="160" show-overflow-tooltip><template slot-scope="scope"><div>{{ scope.row.approvedVehicleModel || '待审核车型' }}</div><span class="table-subtext">{{ scope.row.vin || '尚未交付' }}</span></template></el-table-column>
-          <el-table-column label="状态" width="105"><template slot-scope="scope"><el-tag size="small" :type="freeCarStatusMeta(scope.row.redemptionStatus).type">{{ freeCarStatusMeta(scope.row.redemptionStatus).label }}</el-tag></template></el-table-column>
-          <el-table-column label="核销信息" min-width="190"><template slot-scope="scope"><div>{{ freeCarCodeMeta(scope.row).label }}</div><span class="table-subtext">{{ freeCarCodeMeta(scope.row).detail }}</span></template></el-table-column>
-          <el-table-column label="申请时间" prop="createTime" width="165"><template slot-scope="scope">{{ parseTime(scope.row.createTime) || '-' }}</template></el-table-column>
-          <el-table-column label="操作" width="150" fixed="right"><template slot-scope="scope"><el-button v-if="scope.row.redemptionStatus === 'pending_review'" v-hasPermi="['dist:finance:withdrawal:audit']" type="text" @click="auditFreeCar(scope.row, 'approve')">通过</el-button><el-button v-if="scope.row.redemptionStatus === 'pending_review'" v-hasPermi="['dist:finance:withdrawal:audit']" type="text" class="danger" @click="auditFreeCar(scope.row, 'reject')">退回</el-button><span v-if="scope.row.redemptionStatus !== 'pending_review'" class="table-subtext">{{ scope.row.auditRemark || '已处理' }}</span></template></el-table-column>
-        </el-table>
-        <pagination v-show="freeCarTotal > 0" :total="freeCarTotal" :page.sync="freeCarQuery.pageNum" :limit.sync="freeCarQuery.pageSize" @pagination="loadFreeCarRedemptions" />
-      </el-tab-pane>
     </el-tabs>
     <el-dialog :title="`单车全链路利润 · 订单 ${vehicleProfit.carOrderId || '-'}`" :visible.sync="vehicleProfitVisible" width="min(1080px, 94vw)" append-to-body>
       <div v-loading="vehicleProfitLoading" class="vehicle-profit-detail">
@@ -182,7 +161,7 @@
 </template>
 
 <script>
-import { adjustDividendBatchItemTax, adjustIncomeAllocation, auditFinanceSettlement, auditFinanceWithdrawal, auditFreeCarRedemption, confirmProfitItem, createDividendBatch, createFinanceSettlement, createFinanceWithdrawal, excludeDividendAllocation, getDividendBatch, getFinanceOverview, getFixedCommissionRule, getVehicleProfit, listDividendBatches, listFinanceLedgers, listFinanceSettlements, listFinanceWithdrawals, listFreeCarRedemptions, listIncomeAllocations, listProfitItems, listStoreOrganizations, listTaxRules, moveStoreSalesman, payFinanceWithdrawal, previewDividendBatch, reverseProfitItem, saveProfitItem, saveTaxRule, settleDividendBatch, updateFixedCommissionRule } from '@/api/dist/financeCenter'
+import { adjustDividendBatchItemTax, adjustIncomeAllocation, auditFinanceSettlement, auditFinanceWithdrawal, confirmProfitItem, createDividendBatch, createFinanceSettlement, createFinanceWithdrawal, excludeDividendAllocation, getDividendBatch, getFinanceOverview, getFixedCommissionRule, getVehicleProfit, listDividendBatches, listFinanceLedgers, listFinanceSettlements, listFinanceWithdrawals, listIncomeAllocations, listProfitItems, listStoreOrganizations, listTaxRules, moveStoreSalesman, payFinanceWithdrawal, previewDividendBatch, reverseProfitItem, saveProfitItem, saveTaxRule, settleDividendBatch, updateFixedCommissionRule } from '@/api/dist/financeCenter'
 export default {
   name: 'DistFinanceCenter',
   data() {
@@ -197,8 +176,6 @@ export default {
       paymentChannels: [{ label: '银行转账', value: 'bank_transfer' }, { label: '微信支付', value: 'wechat_pay' }, { label: '支付宝', value: 'alipay' }, { label: '其他', value: 'other' }],
       statuses: [{ label: '待生效', value: 'pending' }, { label: '待结算', value: 'available' }, { label: '待入账', value: 'settling' }, { label: '可提现', value: 'settled' }, { label: '提现中', value: 'withdrawing' }, { label: '已提现', value: 'withdrawn' }, { label: '已冲正', value: 'reversed' }],
       withdrawalStatuses: [{ label: '待审核', value: 'pending', type: 'warning' }, { label: '已通过', value: 'approved', type: 'primary' }, { label: '已驳回', value: 'rejected', type: 'danger' }, { label: '已付款', value: 'paid', type: 'success' }, { label: '已取消', value: 'cancelled', type: 'info' }],
-      freeCarLoading: false, freeCarRedemptions: [], freeCarTotal: 0, freeCarQuery: { pageNum: 1, pageSize: 20, status: undefined },
-      freeCarStatuses: [{ label: '待审核', value: 'pending_review', type: 'warning' }, { label: '审核通过', value: 'approved', type: 'primary' }, { label: '待门店核验', value: 'code_issued', type: 'primary' }, { label: '已核验', value: 'verified', type: 'success' }, { label: '已交付', value: 'delivered', type: 'success' }, { label: '已退回', value: 'rejected', type: 'danger' }],
       profitLoading: false, profits: [], profitTotal: 0, profitQuery: { pageNum: 1, pageSize: 20 },
       profitDialogVisible: false, profitSubmitting: false,
       vehicleProfitVisible: false, vehicleProfitLoading: false, vehicleProfit: {},
@@ -242,17 +219,6 @@ export default {
     formatBenefitType(row, col, value) { const labels = { salesman_direct: '业务员直推', store_direct: '门店自营', store_assist: '门店协作', manager: '主管管理奖', region_dividend: '区域分红', store_milestone: '门店里程碑', region_dividend_recovery: '区域分红追偿' }; return labels[value] || value },
     settlementStatusLabel(value) { return { draft: '待复核', confirmed: '待入账', paid: '已入账', cancelled: '已取消' }[value] || value },
     withdrawalStatusMeta(value) { return this.withdrawalStatuses.find(item => item.value === value) || { label: value || '未知', type: 'info' } },
-    freeCarStatusMeta(value) { return this.freeCarStatuses.find(item => item.value === value) || { label: '状态异常', type: 'info' } },
-    freeCarCodeMeta(row) {
-      const status = row && row.redemptionStatus
-      if (status === 'approved') return { label: '待用户生成核销码', detail: '审核已通过，可生成动态核销码' }
-      if (status === 'code_issued') return { label: '核销码已生成', detail: row.codeExpireTime ? `有效至 ${this.parseTime(row.codeExpireTime)}` : '等待门店核验' }
-      if (status === 'verified') return { label: '核销已通过', detail: row.verifiedTime ? `核验时间 ${this.parseTime(row.verifiedTime)}` : '等待登记交付' }
-      if (status === 'delivered') return { label: '核销已完成', detail: row.vin ? `VIN ${row.vin}` : '已完成交付' }
-      if (status === 'pending_review') return { label: '尚未进入核销', detail: '等待后台审核' }
-      if (status === 'rejected') return { label: '暂不可核销', detail: '用户可重新选择门店申请' }
-      return { label: '暂无核销信息', detail: '-' }
-    },
     paymentChannelLabel(value) { const item = this.paymentChannels.find(channel => channel.value === value); return item ? item.label : value || '-' },
     loadOverview() { getFinanceOverview().then(res => { this.overview = res.data || {} }) },
     loadLedgers() { this.loading = true; listFinanceLedgers(this.query).then(res => { const page = res.data || {}; this.ledgers = page.records || []; this.total = Number(page.total || 0) }).finally(() => { this.loading = false }) },
@@ -297,16 +263,6 @@ export default {
     openSettlementConfirm(row) { this.settlementConfirmForm = { id: row.id, grossAmountCents: row.totalAmountCents, taxAdjustmentYuan: 0, taxAdjustmentReason: '' }; this.settlementConfirmVisible = true },
     submitSettlementConfirm() { const form = this.settlementConfirmForm; if (Number(form.taxAdjustmentYuan) !== 0 && !form.taxAdjustmentReason) return this.$modal.msgError('人工修正税额必须填写原因'); this.settlementConfirmSubmitting = true; auditFinanceSettlement(form.id, { action: 'confirm', taxAdjustmentCents: this.yuanToCents(form.taxAdjustmentYuan), taxAdjustmentReason: form.taxAdjustmentReason || undefined }).then(() => { this.$modal.msgSuccess('核税复核完成'); this.settlementConfirmVisible = false; this.refresh(); this.loadSettlements() }).finally(() => { this.settlementConfirmSubmitting = false }) },
     loadWithdrawals() { this.withdrawalLoading = true; listFinanceWithdrawals(this.withdrawalQuery).then(res => { const page = res.data || {}; this.withdrawals = page.records || []; this.withdrawalTotal = Number(page.total || 0) }).finally(() => { this.withdrawalLoading = false }) },
-    loadFreeCarRedemptions() { this.freeCarLoading = true; listFreeCarRedemptions(this.freeCarQuery).then(res => { const page = res.data || {}; this.freeCarRedemptions = page.records || []; this.freeCarTotal = Number(page.total || 0) }).finally(() => { this.freeCarLoading = false }) },
-    auditFreeCar(row, action) {
-      const approve = action === 'approve'
-      const title = approve ? '通过赠车申请' : '退回赠车申请'
-      const message = approve ? '请输入核准车型（必填）' : '请输入退回原因（必填）'
-      this.$prompt(message, title, { confirmButtonText: '确认', cancelButtonText: '取消', closeOnClickModal: false, inputValidator: value => (value || '').trim() ? true : '不能为空' })
-        .then(({ value }) => auditFreeCarRedemption(row.id, approve ? { action, approvedVehicleModel: value.trim(), remark: '资格、门店及补贴上限已复核' } : { action, remark: value.trim() }))
-        .then(() => { this.$modal.msgSuccess(approve ? '已通过，用户可生成动态核销码' : '已退回，用户可重新选择门店'); this.loadFreeCarRedemptions() })
-        .catch(() => {})
-    },
     handleWithdrawalQuery() { this.withdrawalQuery.pageNum = 1; this.loadWithdrawals() },
     resetWithdrawalQuery() { this.$refs.withdrawalQueryForm && this.$refs.withdrawalQueryForm.resetFields(); this.withdrawalQuery = { pageNum: 1, pageSize: 20, id: undefined, withdrawalNo: undefined, applicantName: undefined, auditStatus: undefined }; this.loadWithdrawals() },
     // 从通知中心进入时固定切换到提现页，并只请求该申请，避免列表分页导致目标记录不可见。
@@ -318,7 +274,7 @@ export default {
       this.withdrawalQuery = { pageNum: 1, pageSize: 20, id: withdrawalId, withdrawalNo: undefined, applicantName: undefined, auditStatus: undefined }
       this.loadWithdrawals()
     },
-    loadCurrentTab() { const loaders = { settlement: this.loadSettlements, withdrawal: this.loadWithdrawals, freeCar: this.loadFreeCarRedemptions, profit: this.loadProfits, allocation: this.loadAllocations, fixedCommission: this.loadFixedCommission, storeOrganization: this.loadStoreOrganizations, dividend: this.loadDividendBatches, tax: this.loadTaxRules }; const loader = loaders[this.activeTab]; if (loader) loader.call(this) },
+    loadCurrentTab() { const loaders = { settlement: this.loadSettlements, withdrawal: this.loadWithdrawals, profit: this.loadProfits, allocation: this.loadAllocations, fixedCommission: this.loadFixedCommission, storeOrganization: this.loadStoreOrganizations, dividend: this.loadDividendBatches, tax: this.loadTaxRules }; const loader = loaders[this.activeTab]; if (loader) loader.call(this) },
     reset() { this.query = { pageNum: 1, pageSize: 20 }; this.loadLedgers() },
     createSettlement() { if (this.selected.some(item => item.ledgerStatus !== 'available')) return this.$modal.msgError('结算单只能选择可结算台账'); createFinanceSettlement({ ledgerIds: this.selected.map(item => item.id) }).then(() => { this.$modal.msgSuccess('结算单已创建'); this.refresh(); this.activeTab = 'settlement'; this.loadSettlements() }) },
     createWithdrawal() { const rows = this.selected; if (rows.some(item => item.ledgerStatus !== 'settled') || new Set(rows.map(item => item.beneficiaryUserId)).size !== 1) return this.$modal.msgError('提现只能选择同一申请人的已入账可提现台账'); createFinanceWithdrawal({ applicantUserId: rows[0].beneficiaryUserId, applyAmountCents: rows.reduce((sum, item) => sum + Number(item.amountCents || 0), 0), ledgerIds: rows.map(item => item.id) }).then(() => { this.$modal.msgSuccess('提现申请已创建'); this.refresh(); this.activeTab = 'withdrawal'; this.loadWithdrawals() }) },

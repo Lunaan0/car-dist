@@ -27,6 +27,9 @@ public class AppFinanceDetailExportVO {
     @Excel(name = "台账编号", width = 24)
     private String ledgerNo;
 
+    @Excel(name = "记录来源", width = 14)
+    private String recordSourceName;
+
     @Excel(name = "金额（元）", width = 16)
     private BigDecimal amount;
 

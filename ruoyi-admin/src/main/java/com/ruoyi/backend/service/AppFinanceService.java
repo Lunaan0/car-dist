@@ -35,6 +35,7 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.Date;
 import java.util.List;
+import java.util.Objects;
 import java.util.Set;
 
 /**
@@ -76,7 +77,16 @@ public class AppFinanceService {
 
     private static final Set<String> PENDING_STATUSES = Set.of(STATUS_PENDING, STATUS_SETTLING);
     private static final Set<String> SETTLED_STATUSES = Set.of(STATUS_AVAILABLE, STATUS_SETTLED, STATUS_WITHDRAWING, STATUS_WITHDRAWN);
-    private static final Set<String> WITHDRAWABLE_STATUSES = Set.of(STATUS_AVAILABLE, STATUS_SETTLED);
+    /**
+     * 门店端提现与财务中心的冻结校验必须使用同一状态口径。
+     * available 表示收益已可进入结算流程，只有 settled 表示结算完成并允许创建提现申请。
+     */
+    private static final Set<String> WITHDRAWABLE_STATUSES = Set.of(STATUS_SETTLED);
+    /** 工作台周期佣金只接受明确的现金台账生命周期状态，历史脏状态不能混入统计金额。 */
+    private static final Set<String> COMMISSION_STATUSES = Set.of(
+        STATUS_PENDING, STATUS_SETTLING, STATUS_AVAILABLE, STATUS_SETTLED, STATUS_WITHDRAWING, STATUS_WITHDRAWN);
+    private static final Set<String> ORDER_ALLOCATION_ROLE_LEVELS = Set.of("salesman", "store", "manager");
+    private static final Set<String> UNLEDGERED_ALLOCATION_STATUSES = Set.of(STATUS_PENDING, STATUS_ELIGIBLE);
 
     private final IDistUserService distUserService;
     private final IDistStoreService distStoreService;
@@ -124,6 +134,48 @@ public class AppFinanceService {
                 .toList()))
             .pendingActivationCents(sumPendingActivationCents(storeId, managerUserId))
             .build();
+    }
+
+    /**
+     * 汇总当前店长在当前门店指定时间周期内的佣金收益。
+     *
+     * <p>工作台佣金指标必须和顶部的订单统计周期保持一致，而不是查询店长历史全部佣金。
+     * 已生成台账的收益按台账发生时间过滤；已生效但尚未生成台账的订单收益归属按
+     * {@code eligibleTime} 过滤，缺失时回退到记录创建时间。收益归属仅统计尚未关联台账的记录，
+     * 已入账记录由现金台账提供，避免财务补偿任务执行前后发生重复计算。</p>
+     *
+     * @param managerUserId 当前店长用户 ID
+     * @param startInclusive 周期开始时间，包含该时刻
+     * @param endExclusive 周期结束时间，不包含该时刻
+     */
+    public long getCommissionCents(Long managerUserId, LocalDateTime startInclusive, LocalDateTime endExclusive) {
+        if (startInclusive == null || endExclusive == null || !startInclusive.isBefore(endExclusive)) {
+            return 0L;
+        }
+        Long storeId = resolveStoreId(managerUserId);
+        List<DistFinanceLedger> ledgers = ledgerMapper.selectList(baseStoreWrapper(managerUserId, storeId)
+            .eq(DistFinanceLedger::getLedgerType, LEDGER_TYPE_COMMISSION)
+            .in(DistFinanceLedger::getLedgerStatus, COMMISSION_STATUSES)
+            .ge(DistFinanceLedger::getOccurredTime, startInclusive)
+            .lt(DistFinanceLedger::getOccurredTime, endExclusive));
+        long ledgerAmount = (ledgers == null ? List.<DistFinanceLedger>of() : ledgers).stream()
+            .filter(ledger -> Objects.equals(storeId, ledger.getStoreId()))
+            .filter(ledger -> Objects.equals(managerUserId, ledger.getBeneficiaryUserId()))
+            .filter(ledger -> LEDGER_TYPE_COMMISSION.equals(ledger.getLedgerType()))
+            .filter(ledger -> COMMISSION_STATUSES.contains(ledger.getLedgerStatus()))
+            .filter(ledger -> isWithin(ledger.getOccurredTime(), startInclusive, endExclusive))
+            .map(DistFinanceLedger::getAmountCents)
+            .mapToLong(amount -> amount == null ? 0L : amount)
+            .sum();
+
+        List<DistIncomeAllocation> allocations = incomeAllocationMapper.selectList(baseAllocationWrapper(managerUserId, storeId));
+        long unledgeredAmount = (allocations == null ? List.<DistIncomeAllocation>of() : allocations).stream()
+            .filter(allocation -> isUnledgeredCommissionAllocation(allocation, storeId, managerUserId))
+            .filter(allocation -> isWithin(allocationOccurredTime(allocation), startInclusive, endExclusive))
+            .map(DistIncomeAllocation::getAdjustedAmountCents)
+            .mapToLong(Long::longValue)
+            .sum();
+        return ledgerAmount + unledgeredAmount;
     }
 
     public List<StoreRevenueTrendVO> getTrend(Long managerUserId, AppFinanceTrendQueryDTO queryDTO) {
@@ -259,16 +311,28 @@ public class AppFinanceService {
             .map(DistFinanceLedger::getAmountCents)
             .mapToLong(value -> value == null ? 0L : value)
             .sum();
+        long pendingSettlementAmount = listPendingSettlementLedgers(manager.getId(), manager.getStoreId()).stream()
+            .map(DistFinanceLedger::getAmountCents)
+            .mapToLong(value -> value == null ? 0L : value)
+            .sum();
         long pendingCount = withdrawalMapper.selectCount(new LambdaQueryWrapper<DistFinanceWithdrawal>()
             .eq(DistFinanceWithdrawal::getApplicantUserId, manager.getId())
             .in(DistFinanceWithdrawal::getAuditStatus, "pending", "approved"));
+        DistFinanceWithdrawal latestWithdrawal = withdrawalMapper.selectOne(new LambdaQueryWrapper<DistFinanceWithdrawal>()
+            .eq(DistFinanceWithdrawal::getApplicantUserId, manager.getId())
+            .orderByDesc(DistFinanceWithdrawal::getCreateTime)
+            .orderByDesc(DistFinanceWithdrawal::getId)
+            .last("LIMIT 1"));
         var config = deliveryRuleConfigService.getConfig();
         Long threshold = config == null ? 0L : config.getWithdrawThresholdCents();
         return SalesmanWithdrawalOverviewVO.builder()
             .availableAmountCents(availableAmount)
+            .pendingSettlementAmountCents(pendingSettlementAmount)
             .withdrawThresholdCents(threshold == null ? 0L : threshold)
             .bankCard(bankCardService.getCurrentBankCard(manager.getId()))
             .hasPendingWithdrawal(pendingCount > 0)
+            .latestWithdrawalNo(latestWithdrawal == null ? null : latestWithdrawal.getWithdrawalNo())
+            .latestWithdrawalStatus(latestWithdrawal == null ? null : latestWithdrawal.getAuditStatus())
             .estimatedArrivalText("1-3个工作日到账")
             .build();
     }
@@ -411,6 +475,24 @@ public class AppFinanceService {
             .build();
     }
 
+    /**
+     * 校验尚未生成台账的订单收益归属，避免测试替身或历史数据绕过查询条件后被重复统计。
+     * 生产查询已通过同等条件下推数据库，这里的再次校验用于保证服务层的业务边界完整。
+     */
+    private boolean isUnledgeredCommissionAllocation(DistIncomeAllocation allocation, Long storeId,
+                                                       Long managerUserId) {
+        if (allocation == null || !Objects.equals(storeId, allocation.getStoreId())
+            || !Objects.equals(managerUserId, allocation.getBeneficiaryUserId())
+            || !"order".equals(allocation.getSettlementMode())
+            || !"beneficiary_order".equals(allocation.getVisibilityScope())
+            || !ORDER_ALLOCATION_ROLE_LEVELS.contains(allocation.getRoleLevel())
+            || !UNLEDGERED_ALLOCATION_STATUSES.contains(allocation.getAllocationStatus())
+            || allocation.getLedgerId() != null) {
+            return false;
+        }
+        Long amountCents = allocation.getAdjustedAmountCents();
+        return amountCents != null && amountCents > 0L;
+    }
     private LocalDateTime allocationOccurredTime(DistIncomeAllocation allocation) {
         if (allocation.getEligibleTime() != null) return allocation.getEligibleTime();
         Date createTime = allocation.getCreateTime();
@@ -491,6 +573,20 @@ public class AppFinanceService {
             .eq(DistFinanceLedger::getBeneficiaryUserId, managerUserId)
             .in(DistFinanceLedger::getLedgerType, LEDGER_TYPE_COMMISSION, LEDGER_TYPE_DELIVERY)
             .in(DistFinanceLedger::getLedgerStatus, WITHDRAWABLE_STATUSES)
+            .isNull(DistFinanceLedger::getWithdrawalId)
+            .orderByAsc(DistFinanceLedger::getId));
+    }
+
+    /**
+     * available 台账已形成收益，但仍需财务完成核税和结算后才会变为 settled。
+     * 单独返回该金额，避免门店把“待结算”误认为提交提现后后台漏记了审核单。
+     */
+    private List<DistFinanceLedger> listPendingSettlementLedgers(Long managerUserId, Long storeId) {
+        return ledgerMapper.selectList(new LambdaQueryWrapper<DistFinanceLedger>()
+            .eq(DistFinanceLedger::getStoreId, storeId)
+            .eq(DistFinanceLedger::getBeneficiaryUserId, managerUserId)
+            .in(DistFinanceLedger::getLedgerType, LEDGER_TYPE_COMMISSION, LEDGER_TYPE_DELIVERY)
+            .eq(DistFinanceLedger::getLedgerStatus, STATUS_AVAILABLE)
             .isNull(DistFinanceLedger::getWithdrawalId)
             .orderByAsc(DistFinanceLedger::getId));
     }

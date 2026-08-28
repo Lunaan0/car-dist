@@ -33,7 +33,12 @@ public class AccessoryImageStorageService {
                 || normalized.startsWith("/app/storage/public/")) {
             return normalized;
         }
-        return objectStorageService.getPublicObjectUrl(normalized);
+        try {
+            return objectStorageService.getPublicObjectUrl(normalized);
+        } catch (Exception ignored) {
+            // 图片对象可能已被清理或迁移；展示字段降级为空，不能阻断商城列表及购物车接口。
+            return null;
+        }
     }
 
     /**

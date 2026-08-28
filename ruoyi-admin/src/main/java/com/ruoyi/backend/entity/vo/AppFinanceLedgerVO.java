@@ -20,6 +20,12 @@ import java.time.LocalDateTime;
 public class AppFinanceLedgerVO {
 
     private Long id;
+    /** 记录来源：ledger-已生成财务台账，allocation-尚未入账的订单收益归属。 */
+    private String recordSource;
+    /** 是否为尚未入账、仅供展示的预估收益。 */
+    private Boolean estimated;
+    /** 客户端直接展示的状态文案，避免各页面自行猜测归属状态。 */
+    private String displayStatus;
     private String ledgerNo;
     private String ledgerType;
     private String businessType;

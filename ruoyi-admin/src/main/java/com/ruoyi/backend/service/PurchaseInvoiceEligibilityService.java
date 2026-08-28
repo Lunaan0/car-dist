@@ -75,9 +75,6 @@ public class PurchaseInvoiceEligibilityService {
         if (!FUNDED_STATUSES.contains(financeCase.getStatus()) || financeCase.getFundedTime() == null) {
             return new PurchaseInvoiceEligibilityVO(false, "银行尚未完成放款", "LOAN");
         }
-        if (order.getFinalPaymentPaidTime().isAfter(financeCase.getFundedTime())) {
-            return new PurchaseInvoiceEligibilityVO(false, "首付时间晚于放款时间，请先核对金融流水", "LOAN");
-        }
         return new PurchaseInvoiceEligibilityVO(true, "贷款已审批，首付及银行放款均已完成，可以开票", "LOAN");
     }
 

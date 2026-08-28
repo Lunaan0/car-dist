@@ -16,6 +16,7 @@ import com.ruoyi.backend.mapper.DistServiceTechnicianMapper;
 import com.ruoyi.backend.service.DistBusinessAttributionSnapshotService;
 import com.ruoyi.backend.service.OwnerSalesmanAttributionService;
 import com.ruoyi.backend.service.ServiceOrderNotificationService;
+import com.ruoyi.backend.service.BusinessOutboxService;
 
 import com.ruoyi.backend.service.IDistRescueOrderService;
 import com.ruoyi.backend.service.IDistRescueServiceService;
@@ -24,6 +25,7 @@ import com.ruoyi.common.utils.StringUtils;
 import com.ruoyi.common.utils.SecurityUtils;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
@@ -49,6 +51,13 @@ public class DistRescueOrderServiceImpl extends ServiceImpl<DistRescueOrderMappe
     private final DistServiceTechnicianMapper distServiceTechnicianMapper;
     private final DistBusinessAttributionSnapshotService attributionSnapshotService;
     private final ServiceOrderNotificationService serviceOrderNotificationService;
+    /** 救援完工事实与支付事实可能先后发生，交给财务消费者按订单定点收敛。 */
+    private BusinessOutboxService outboxService;
+
+    @Autowired
+    void setOutboxService(BusinessOutboxService outboxService) {
+        this.outboxService = outboxService;
+    }
 
 
     @Override
@@ -231,6 +240,7 @@ public class DistRescueOrderServiceImpl extends ServiceImpl<DistRescueOrderMappe
             .set(DistRescueOrder::getCompletionRemark, completionRemark))) {
             throw new ServiceException("当前救援订单无法完工");
         }
+        appendCompletionIncomeEvent(orderId);
         appendProgress(orderId, RescueOrderStatus.COMPLETED, "道路救援已完成", operatorId, operatorName);
         serviceOrderNotificationService.appendRescueEvent(
             requireOrder(orderId), "completed", RescueOrderStatus.COMPLETED.getText(), true,
@@ -252,6 +262,7 @@ public class DistRescueOrderServiceImpl extends ServiceImpl<DistRescueOrderMappe
             .set(DistRescueOrder::getFinishTime, LocalDateTime.now()))) {
             throw new ServiceException("救援订单状态已变化，请刷新后重试");
         }
+        appendCompletionIncomeEvent(orderId);
         appendProgress(orderId, RescueOrderStatus.COMPLETED, "道路救援已由售后确认完工", null, operatorName);
         serviceOrderNotificationService.appendRescueEvent(
             requireOrder(orderId), "completed", RescueOrderStatus.COMPLETED.getText(), true,
@@ -303,6 +314,14 @@ public class DistRescueOrderServiceImpl extends ServiceImpl<DistRescueOrderMappe
     @Override
     public boolean isCancelledStatus(String status) {
         return RescueOrderStatus.CANCELLED.getCode().equals(status);
+    }
+
+    private void appendCompletionIncomeEvent(Long orderId) {
+        if (outboxService != null) {
+            outboxService.append("rescue_order", orderId, "RESCUE_ORDER_COMPLETED",
+                "RESCUE_ORDER_COMPLETED:" + orderId,
+                java.util.Map.of("orderId", orderId));
+        }
     }
 
     private void transitionForTechnician(Long orderId, Long technicianId, RescueOrderStatus expected,

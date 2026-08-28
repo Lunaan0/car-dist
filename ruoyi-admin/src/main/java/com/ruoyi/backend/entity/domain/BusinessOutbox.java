@@ -20,10 +20,24 @@ public class BusinessOutbox {
     private String eventType;
     private String idempotencyKey;
     private String payloadJson;
+    /** 兼容历史旧轮询的数据字段；新的 MQ 与旧编排状态分别由下方字段维护。 */
     private String publishStatus;
     private Integer retryCount;
     private LocalDateTime nextRetryTime;
     private LocalDateTime publishedTime;
     private String lastError;
+    private String mqPublishStatus;
+    private LocalDateTime mqPublishedTime;
+    private Integer mqRetryCount;
+    private LocalDateTime mqNextRetryTime;
+    private String mqLastError;
+    private String mqClaimToken;
+    private LocalDateTime mqClaimUntil;
+    private String legacyConsumeStatus;
+    private LocalDateTime legacyConsumedTime;
+    private Integer legacyRetryCount;
+    private String legacyLastError;
+    private String legacyClaimToken;
+    private LocalDateTime legacyClaimUntil;
     private LocalDateTime createTime;
 }

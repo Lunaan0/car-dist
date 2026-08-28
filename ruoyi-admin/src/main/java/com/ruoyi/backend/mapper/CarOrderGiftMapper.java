@@ -21,6 +21,9 @@ public interface CarOrderGiftMapper extends BaseMapper<CarOrderGift> {
     CarOrderGift selectByOrderAndGiftForUpdate(@Param("orderId") Long orderId,
                                                @Param("giftId") Long giftId);
 
+    @org.apache.ibatis.annotations.Select("SELECT * FROM car_order_gift WHERE order_id = #{orderId} FOR UPDATE")
+    List<CarOrderGift> selectByOrderForUpdate(@Param("orderId") Long orderId);
+
     IPage<CarOrderGiftManageVO> selectManagePage(Page<CarOrderGiftManageVO> page,
                                                  @Param("dto") CarOrderGiftQueryDTO queryDTO,
                                                  @Param("departmentScope") DepartmentTaskScopePolicy.Scope departmentScope);

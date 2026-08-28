@@ -346,14 +346,8 @@ public class CarFinanceServiceImpl implements ICarFinanceService {
             if (transitionDTO.getExpectedFundingDate() == null) {
                 throw new ServiceException("进入放款处理中时必须填写预计放款日");
             }
-            if (order.getFinalPaymentPaidTime() == null) {
-                throw new ServiceException("客户首付尚未支付，不能开始银行放款");
-            }
         }
         if (FUNDED.equals(target)) {
-            if (order.getFinalPaymentPaidTime() == null) {
-                throw new ServiceException("客户首付尚未支付，不能确认银行放款");
-            }
             applyActualFunding(financeCase, transitionDTO);
         }
         if (REPAYING.equals(target)) {
@@ -1011,8 +1005,8 @@ public class CarFinanceServiceImpl implements ICarFinanceService {
     }
 
     /**
-     * 审批金额是客户支付首付的定价基准。审批通过时即冻结贷款本金和自付金额，
-     * 放款阶段不得再修改本金，从而保证“审批→首付→放款”的金额闭环。
+     * 审批金额用于预估订单自付金额。它可以在客户支付首付前继续推进银行审批、放款，
+     * 因此只在首付已经支付时禁止重算，防止覆盖已成交的支付金额。
      */
     private void syncApprovedFundingPlan(CarFinanceCase financeCase, CarOrder order) {
         if (order.getFinalPaymentPaidTime() != null) {
@@ -1307,11 +1301,9 @@ public class CarFinanceServiceImpl implements ICarFinanceService {
             vo.setOrderNo(order.getOrderNo());
             vo.setPaymentType(order.getPaymentType() == null ? null : order.getPaymentType().getValue());
             vo.setFinalPaymentPaidTime(order.getFinalPaymentPaidTime());
-            boolean canStartFunding = order.getFinalPaymentPaidTime() != null
-                && APPROVED.equals(financeCase.getStatus());
-            vo.setCanStartFunding(canStartFunding);
-            vo.setFundingBlockingReason(canStartFunding || !APPROVED.equals(financeCase.getStatus())
-                ? null : "客户首付尚未支付，付款完成后才能开始银行放款");
+            // 银行审批及放款由金融部独立推进；首付只约束订单支付和交付，不阻断银行状态流转。
+            vo.setCanStartFunding(APPROVED.equals(financeCase.getStatus()));
+            vo.setFundingBlockingReason(null);
             DistUser customer = order.getCustomerUserId() == null ? null : distUserMapper.selectById(order.getCustomerUserId());
             vo.setCustomerName(customer == null ? null : (StringUtils.hasText(customer.getRealName()) ? customer.getRealName() : customer.getUsername()));
             info = orderInfoMapper.selectById(order.getId());

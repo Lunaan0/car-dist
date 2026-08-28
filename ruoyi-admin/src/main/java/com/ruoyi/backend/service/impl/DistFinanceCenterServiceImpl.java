@@ -30,6 +30,7 @@ import com.ruoyi.backend.entity.dto.FinanceLedgerAdjustmentDTO;
 import com.ruoyi.backend.entity.dto.DistReportQueryDTO;
 import com.ruoyi.backend.entity.dto.CommissionBusinessRuleDTO;
 import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.ruoyi.backend.entity.dto.CommissionLevelRateDTO;
 import com.ruoyi.backend.entity.dto.DeliveryRuleConfigDTO;
@@ -160,6 +161,36 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
                 throw new ServiceException("维修收益事件聚合信息不合法，eventId=" + event.getEventId());
             }
             syncMaintenanceOrderCommission(event.getAggregateId());
+            financeComplianceService.syncIndependentProfitDraft("maintenance_order", event.getAggregateId());
+            return;
+        }
+        if ("CHARGING_ORDER_COMPLETED".equals(event.getEventType())) {
+            if (!"charging_order".equals(event.getAggregateType()) || event.getAggregateId() == null) {
+                throw new ServiceException("充电财务事件聚合信息不合法，eventId=" + event.getEventId());
+            }
+            syncChargingOrder(event.getAggregateId());
+            return;
+        }
+        if ("RESCUE_ORDER_COMPLETED".equals(event.getEventType())) {
+            if (!"rescue_order".equals(event.getAggregateType()) || event.getAggregateId() == null) {
+                throw new ServiceException("救援财务事件聚合信息不合法，eventId=" + event.getEventId());
+            }
+            syncRescueOrder(event.getAggregateId());
+            return;
+        }
+        if ("PAYMENT_COMPLETED".equals(event.getEventType())) {
+            syncCompletedPayment(event);
+            return;
+        }
+        if ("PAYMENT_REFUNDED".equals(event.getEventType())) {
+            reverseRefundedPayment(event);
+            return;
+        }
+        if ("INSURANCE_POLICY_EFFECTIVE".equals(event.getEventType())) {
+            if (!"insurance_policy".equals(event.getAggregateType()) || event.getAggregateId() == null) {
+                throw new ServiceException("保险财务事件聚合信息不合法，eventId=" + event.getEventId());
+            }
+            syncInsurancePolicyCommission(event.getAggregateId());
             return;
         }
         if (!List.of("CAR_DEPOSIT_PAID", "CAR_FINAL_PAYMENT_PAID", "VEHICLE_DELIVERED", "CAR_ORDER_CANCELLED")
@@ -219,6 +250,157 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
             order.getUserId(), yuanToCents(order.getTotalAmount()),
             order.getFinishTime() == null ? DateUtils.toLocalDateTime(order.getUpdateTime()) : order.getFinishTime(),
             rule, commissionUsers);
+    }
+
+    /**
+     * 非购车支付的财务派生只读取对应业务单。付款事件到达时，充电、维保和救援已满足其支付入口
+     * 的完工条件；保险则由保单生效事件单独触发，避免“已付款未生效”提前计佣。
+     */
+    private void syncCompletedPayment(BusinessOutbox event) {
+        PaymentEvent payment = readPaymentEvent(event);
+        switch (payment.bizType()) {
+            case "ACCESSORY_ORDER" -> {
+                DistAccessoryOrder order = accessoryOrderService.getById(payment.bizId());
+                if (order == null || order.getUserId() == null || order.getPayAmount() == null
+                    || order.getPayAmount().compareTo(BigDecimal.ZERO) <= 0 || order.getPaidAt() == null
+                    || AccessoryOrderStatus.WAIT_PAY.getCode().equals(order.getOrderStatus())
+                    || AccessoryOrderStatus.CANCELED.getCode().equals(order.getOrderStatus())) {
+                    return;
+                }
+                syncPointCommission("accessory", "accessory_order_commission", order.getId(), order.getOrderNo(),
+                    order.getUserId(), yuanToCents(order.getPayAmount()), order.getPaidAt());
+                financeComplianceService.syncIndependentProfitDraft("accessory_order", order.getId());
+            }
+            case "CHARGING_ORDER" -> {
+                DistChargingOrder order = chargingOrderService.getById(payment.bizId());
+                syncChargingOrder(order);
+            }
+            case "MAINTENANCE_ORDER" -> {
+                syncMaintenanceOrderCommission(payment.bizId());
+                financeComplianceService.syncIndependentProfitDraft("maintenance_order", payment.bizId());
+            }
+            case "RESCUE_ORDER" -> {
+                DistRescueOrder order = rescueOrderService.getById(payment.bizId());
+                syncRescueOrder(order);
+            }
+            case "INSURANCE_POLICY" -> {
+                // 支付与生效没有固定先后顺序，两类事实都可触发同一个定点检查；台账唯一键保证不会重复入账。
+                syncInsurancePolicyCommission(payment.bizId());
+            }
+            default -> throw new ServiceException("支付财务事件业务类型不支持，eventId=" + event.getEventId());
+        }
+    }
+
+    /** 退款完成后只冲销尚未锁定的派生台账；已结算或提现资金必须经过现有人工冲正流程。 */
+    private void reverseRefundedPayment(BusinessOutbox event) {
+        PaymentEvent payment = readPaymentEvent(event);
+        String sourceType = switch (payment.bizType()) {
+            case "ACCESSORY_ORDER" -> "accessory_order_commission";
+            case "CHARGING_ORDER" -> "charging_order_commission";
+            case "MAINTENANCE_ORDER" -> "maintenance_order_commission";
+            case "RESCUE_ORDER" -> "rescue_order_commission";
+            case "INSURANCE_POLICY" -> "insurance_policy_commission";
+            default -> null;
+        };
+        if (sourceType == null) {
+            return;
+        }
+        ledgerMapper.update(null, new LambdaUpdateWrapper<DistFinanceLedger>()
+            .eq(DistFinanceLedger::getSourceType, sourceType)
+            .eq(DistFinanceLedger::getSourceId, payment.bizId())
+            .in(DistFinanceLedger::getLedgerStatus, STATUS_PENDING, STATUS_AVAILABLE)
+            .set(DistFinanceLedger::getLedgerStatus, "reversed"));
+        String profitSourceType = switch (payment.bizType()) {
+            case "ACCESSORY_ORDER" -> "accessory_order";
+            case "CHARGING_ORDER" -> "charging_order";
+            case "MAINTENANCE_ORDER" -> "maintenance_order";
+            case "RESCUE_ORDER" -> "rescue_order";
+            default -> null;
+        };
+        if (profitSourceType != null) {
+            financeComplianceService.reverseIndependentProfitDraft(profitSourceType, payment.bizId());
+        }
+    }
+
+    private void syncInsurancePolicyCommission(Long policyId) {
+        CarInsurancePolicy policy = insurancePolicyMapper.selectById(policyId);
+        if (policy == null || !"effective".equals(policy.getStatus()) || !"1".equals(policy.getPayStatus())
+            || policy.getPremiumCents() == null || policy.getPremiumCents() <= 0 || policy.getOrderId() == null) {
+            return;
+        }
+        CarOrder order = carOrderService.getById(policy.getOrderId());
+        if (order == null || order.getUserId() == null) {
+            return;
+        }
+        syncPointCommission("insurance", "insurance_policy_commission", policy.getId(), policy.getPolicyNo(),
+            order.getUserId(), policy.getPremiumCents(), policy.getPaidTime());
+    }
+
+    private void syncChargingOrder(Long orderId) {
+        syncChargingOrder(chargingOrderService.getById(orderId));
+    }
+
+    private void syncChargingOrder(DistChargingOrder order) {
+        if (order == null || order.getUserId() == null || order.getTotalAmount() == null
+            || order.getTotalAmount().compareTo(BigDecimal.ZERO) <= 0 || !OrderStatus.COMPLETED.equals(order.getOrderStatus())
+            || order.getPayStatus() == null || order.getPayStatus().getCode() != 1) {
+            return;
+        }
+        syncPointCommission("charging", "charging_order_commission", order.getId(), order.getOrderNo(),
+            order.getUserId(), yuanToCents(order.getTotalAmount()),
+            order.getPayTime() == null ? DateUtils.toLocalDateTime(order.getCreateTime()) : order.getPayTime());
+        financeComplianceService.syncIndependentProfitDraft("charging_order", order.getId());
+    }
+
+    private void syncRescueOrder(Long orderId) {
+        syncRescueOrder(rescueOrderService.getById(orderId));
+    }
+
+    private void syncRescueOrder(DistRescueOrder order) {
+        if (!isRescueCommissionEligible(order)) {
+            return;
+        }
+        syncPointCommission("after_sale", "rescue_order_commission", order.getId(), order.getOrderNo(),
+            order.getUserId(), yuanToCents(order.getTotalAmount()),
+            order.getFinishTime() == null ? DateUtils.toLocalDateTime(order.getCreateTime()) : order.getFinishTime());
+        financeComplianceService.syncIndependentProfitDraft("rescue_order", order.getId());
+    }
+
+    private void syncPointCommission(String businessType, String sourceType, Long sourceId, String sourceNo,
+                                     Long userId, long amountCents, LocalDateTime occurredTime) {
+        CommissionBusinessRuleDTO rule = deliveryRuleConfigService.getConfig().getBusinessRules().stream()
+            .filter(item -> businessType.equals(item.getBusinessType()) && Boolean.TRUE.equals(item.getEnabled()))
+            .findFirst().orElse(null);
+        if (rule == null || amountCents <= 0 || userId == null) {
+            return;
+        }
+        DistBusinessAttributionSnapshot snapshot = attributionSnapshotService.find(sourceType, sourceId);
+        if (snapshot == null) {
+            throw new ServiceException("业务订单缺少归属快照，无法生成财务台账，sourceType=" + sourceType + ", sourceId=" + sourceId);
+        }
+        Map<Long, DistUser> users = loadUsers(attributionSnapshotService.readNodes(snapshot).stream()
+            .map(DistBusinessAttributionSnapshotService.AttributionNode::getBeneficiaryUserId).toList());
+        syncBusinessCommission(businessType, sourceType, sourceId, sourceNo, userId, amountCents, occurredTime, rule, users);
+    }
+
+    private PaymentEvent readPaymentEvent(BusinessOutbox event) {
+        if (!"payment".equals(event.getAggregateType()) || event.getAggregateId() == null) {
+            throw new ServiceException("支付财务事件聚合信息不合法，eventId=" + event.getEventId());
+        }
+        try {
+            JsonNode payload = objectMapper.readTree(event.getPayloadJson());
+            String bizType = payload.path("bizType").asText();
+            long bizId = payload.path("bizId").asLong(0L);
+            if (bizType.isBlank() || bizId <= 0 || !Long.valueOf(bizId).equals(event.getAggregateId())) {
+                throw new ServiceException("支付财务事件正文不合法，eventId=" + event.getEventId());
+            }
+            return new PaymentEvent(bizType, bizId);
+        } catch (JsonProcessingException exception) {
+            throw new ServiceException("支付财务事件正文无法解析，eventId=" + event.getEventId());
+        }
+    }
+
+    private record PaymentEvent(String bizType, Long bizId) {
     }
 
     @Override
@@ -969,6 +1151,10 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
             upsertSourceLedger(TYPE_COMMISSION, income.getBusinessType(), "referral_income", income.getId(), income.getBusinessNo(),
                 income.getUserId(), user == null ? null : displayName(user), income.getStoreId(), income.getAmountCents(),
                 normalizeIncomeStatus(income.getIncomeStatus()), DateUtils.toLocalDateTime(income.getCreateTime()), income.getAvailableTime());
+        }
+        int repairedAllocations = financeComplianceService.reconcileUnledgeredOrderAllocations();
+        if (repairedAllocations > 0) {
+            log.info("已补偿订单收益归属现金台账，count={}", repairedAllocations);
         }
         /*
          * 新车尾款和交付已经在业务事务中写入 Outbox，正常与补偿任务都按订单 ID 定点处理。

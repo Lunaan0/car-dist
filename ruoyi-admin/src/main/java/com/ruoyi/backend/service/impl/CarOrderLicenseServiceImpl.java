@@ -79,7 +79,6 @@ import java.util.stream.Collectors;
 @RequiredArgsConstructor
 public class CarOrderLicenseServiceImpl implements ICarOrderLicenseService {
     public static final String PURCHASE_INVOICE_UPLOAD_PERMISSION = "dist:vehicle-archive:invoice-upload";
-    private static final String FREE_CAR_EXCLUSION_REASON = "FREE_CAR_REDEMPTION";
     private static final String PENDING_MATERIAL = "PENDING_MATERIAL";
     private static final String MATERIAL_REVIEW = "MATERIAL_REVIEW";
     private static final String MATERIAL_REJECTED = "MATERIAL_REJECTED";

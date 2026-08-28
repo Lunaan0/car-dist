@@ -77,6 +77,7 @@ public class AppStoreDashboardService {
     private final IDistUserService distUserService;
     private final IDistStoreService distStoreService;
     private final ICarOrderService carOrderService;
+    private final AppFinanceService appFinanceService;
     private final DistReferralIncomeDetailService incomeDetailService;
     private final DistSalesLeadPlanMapper salesLeadPlanMapper;
     private final AppTokenService appTokenService;
@@ -97,7 +98,7 @@ public class AppStoreDashboardService {
      * 门店工作台首页数据，支持按周期（今日/昨日/本周/上月）查询。
      *
      * <p>period 取值：today（今日，默认）、yesterday（昨日）、week（本周，周一到今天）、month（上月）。
-     * 概览数据按所选周期统计，趋势图始终展示近 7 天的每日订单量。</p>
+     * 订单、成交、访客、新增客户和佣金收益均按所选周期统计；趋势图按所选周期展示订单量。</p>
      */
     public AppStoreDashboardVO getHome(Long managerUserId, String period) {
         StoreContext context = resolveStoreContext(managerUserId);
@@ -118,7 +119,10 @@ public class AppStoreDashboardService {
         List<BusinessOrder> periodOrders = listBusinessOrders(context.storeId, rangeStart, rangeEnd);
         int dealCount = (int) periodOrders.stream()
             .filter(order -> order.type == BusinessOrderType.CAR && order.completed).count();
-        long commissionCents = sumStoreCommissionCents(context.storeId, managerUserId, rangeStart, rangeEnd);
+        // 佣金收益和订单指标使用同一个左闭右开周期；财务服务负责合并已落账台账与未落账收益归属。
+        LocalDateTime commissionStart = range.start().atStartOfDay();
+        LocalDateTime commissionEnd = range.end().plusDays(1).atStartOfDay();
+        long commissionCents = appFinanceService.getCommissionCents(managerUserId, commissionStart, commissionEnd);
         int abnormalCount = (int) periodOrders.stream().filter(BusinessOrder::abnormal).count();
         int pendingCustomerCount = countPendingCustomers(context.storeId);
         int pendingWorkOrderCount = countPendingWorkOrders(context.storeId);
@@ -537,21 +541,6 @@ public class AppStoreDashboardService {
         return result;
     }
 
-    /** 首页佣金严格限定为当前登录门店账号，和财务中心、详情及提现入口保持一致。 */
-    private long sumStoreCommissionCents(Long storeId, Long managerUserId, Date start, Date end) {
-        LambdaQueryWrapper<DistFinanceLedger> wrapper = new LambdaQueryWrapper<DistFinanceLedger>()
-            .eq(DistFinanceLedger::getStoreId, storeId)
-            .eq(DistFinanceLedger::getBeneficiaryUserId, managerUserId)
-            .eq(DistFinanceLedger::getLedgerType, "commission")
-            .ne(DistFinanceLedger::getLedgerStatus, "reversed")
-            .ge(start != null, DistFinanceLedger::getOccurredTime, toLocalDateTime(start))
-            .lt(end != null, DistFinanceLedger::getOccurredTime, toLocalDateTime(end));
-        List<DistFinanceLedger> ledgers = financeLedgerMapper.selectList(wrapper);
-        return ledgers == null ? 0L : ledgers.stream().map(DistFinanceLedger::getAmountCents)
-            .filter(Objects::nonNull).mapToLong(Long::longValue).sum();
-    }
-
-
     /** 只汇总门店层实际受益人的佣金，排除同门店业务员个人佣金，避免重复放大门店收益。 */
     private Set<Long> listStoreBeneficiaryIds(Long storeId) {
         List<DistUser> users = distUserService.list(new QueryWrapper<DistUser>()
@@ -577,9 +566,8 @@ public class AppStoreDashboardService {
             .filter(Objects::nonNull).collect(Collectors.toSet());
     }
 
-    private LocalDateTime toLocalDateTime(Date value) {
-        return value.toInstant().atZone(ZONE_ID).toLocalDateTime();
-    }
+
+
 
     private enum BusinessOrderType { CAR, ACCESSORY, MAINTENANCE, RESCUE }
 

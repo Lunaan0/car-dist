@@ -163,6 +163,9 @@ public class DistContractSignRecord extends BaseEntity {
     private String archiveRenderVersion;
     private Integer archiveRetryCount;
     private LocalDateTime archiveNextRetryAt;
+    /** 归档处理权令牌，避免过期实例覆盖后来接管实例的归档结果。 */
+    private String archiveClaimToken;
+    private LocalDateTime archiveClaimUntil;
     private String archiveError;
 
     /** 本合同快照选定的腾讯电子签企业主体和印章。 */

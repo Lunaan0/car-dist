@@ -60,18 +60,32 @@ public class CarVehicleServiceImpl extends ServiceImpl<CarVehicleMapper, CarVehi
 
     @Override
     public CarPurchaseOptionsVo getPurchaseOptions(Long modelId, Long variantId) {
+        return getPurchaseOptions(modelId, variantId, null);
+    }
+
+    @Override
+    public CarPurchaseOptionsVo getPurchaseOptions(Long modelId, Long variantId, Long storeId) {
         Long resolvedVariantId = resolveVariantId(modelId, variantId);
         CarPurchaseOptionsVo options = new CarPurchaseOptionsVo();
         options.setVariantId(resolvedVariantId);
-        options.setGlobalAvailableCount(baseMapper.countGlobalAvailableByVariantId(resolvedVariantId));
-        options.setAvailableColors(baseMapper.selectGlobalAvailableColors(resolvedVariantId));
-        options.setStores(distStoreService.listNationalSalesStores().stream().map(store -> {
+        options.setGlobalAvailableCount(storeId == null
+            ? baseMapper.countGlobalAvailableByVariantId(resolvedVariantId)
+            : baseMapper.countStoreAvailableByVariantId(resolvedVariantId, storeId));
+        options.setAvailableColors(storeId == null
+            ? baseMapper.selectGlobalAvailableColors(resolvedVariantId)
+            : baseMapper.selectStoreAvailableColors(resolvedVariantId, storeId));
+        options.setStores(distStoreService.listNationalSalesStores().stream()
+            .filter(store -> storeId == null || Objects.equals(store.getId(), storeId))
+            .map(store -> {
             CarPickupStoreVo item = new CarPickupStoreVo();
             item.setStoreId(store.getId());
             item.setStoreName(store.getStoreName());
             item.setLocation(store.getLocation());
             return item;
         }).collect(Collectors.toList()));
+        if (storeId != null && options.getStores().isEmpty()) {
+            throw new ServiceException("免费车核销门店当前不可承接购车订单");
+        }
         return options;
     }
 

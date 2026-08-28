@@ -99,6 +99,7 @@
 
     <select id="selectPublicByOrderId" resultType="com.ruoyi.backend.entity.vo.CarOrderGiftPublicVO">
         SELECT id,
+               gift_id,
                gift_name_snapshot AS gift_name,
                gift_image_snapshot AS gift_image,
                specification_snapshot AS specification,

@@ -87,7 +87,22 @@ public class OrderDeliveryService {
 
     public OrderDeliveryVO getForStore(Long storeUserId, Long orderId) {
         assertStoreOrder(storeUserId, orderId);
-        return toView(loadLatest(orderId), true, true, false);
+        CarOrder order = orderMapper.selectById(orderId);
+        boolean stageReady = !isStagedPurchaseOrder(order) || "ready_for_delivery".equals(order.getPurchaseStage());
+        CarOrderDelivery latest = loadLatest(orderId);
+        if (latest == null) {
+            // 首次登记尚未产生草稿时也返回服务端权限事实，避免门店端因另一个订单详情请求失败
+            // 把“待交车可登记”误判成只读，从而隐藏工作人员选择和上传入口。
+            OrderDeliveryVO empty = new OrderDeliveryVO();
+            empty.setCanEdit(stageReady);
+            empty.setCanSubmit(stageReady);
+            empty.setCanCreateRectification(false);
+            empty.setCanOwnerConfirm(false);
+            empty.setMaterials(List.of());
+            empty.setHistory(List.of());
+            return empty;
+        }
+        return toView(latest, stageReady, stageReady, false);
     }
 
     /**
@@ -100,13 +115,13 @@ public class OrderDeliveryService {
             throw new ServiceException("订单不存在");
         }
         assertStoreOrder(storeUserId, orderId);
-        LinkedHashSet<Long> employeeIds = new LinkedHashSet<>(
-            storeEmploymentService.listEffectiveEmployeeUserIds(order.getStoreId()));
+        LinkedHashSet<Long> employeeIds = effectiveStoreEmployeeIds(order.getStoreId());
         if (employeeIds.isEmpty()) {
             return List.of();
         }
         return distUserService.listByIds(employeeIds).stream()
             .filter(Objects::nonNull)
+            .filter(employee -> isEnabledStoreAccount(employee, order.getStoreId()))
             .map(employee -> new OrderDeliveryEmployeeOptionVO(employee.getId(),
                 hasText(employee.getRealName()) ? employee.getRealName() : employee.getUsername()))
             .sorted(Comparator.comparing(OrderDeliveryEmployeeOptionVO::getName,
@@ -360,6 +375,8 @@ public class OrderDeliveryService {
 
     private OrderDeliveryMaterialVO uploadMaterial(Long orderId, String materialType, String materialName,
                                                     MultipartFile file, String actorName) {
+        // 上传也必须重复执行交车前置条件校验，避免通过绕过“保存草稿”的调用顺序在未到待交车阶段写入资料。
+        validateOrderCanPrepare(lockOrder(orderId));
         CarOrderDelivery delivery = lockLatest(orderId);
         if (delivery == null || !DRAFT.equals(delivery.getStatus())) {
             throw new ServiceException("请先保存交车工作人员和实际交车时间，再上传资料");
@@ -471,6 +488,11 @@ public class OrderDeliveryService {
         if (order.getOrderStatus() != CarOrderStatus.PROCESSING) {
             throw new ServiceException("订单尚未进入办理中状态，不能登记交车资料");
         }
+        // 分阶段订单只有在尾款/首付差额、后台前置流程和临牌放行全部完成后才进入该阶段。
+        // 旧版整单支付订单没有可靠的 purchaseStage，继续沿用下方事实校验保持兼容。
+        if (isStagedPurchaseOrder(order) && !"ready_for_delivery".equals(order.getPurchaseStage())) {
+            throw new ServiceException("订单尚未进入待交车阶段，不能登记交车资料");
+        }
         CarOrderInfo info = orderInfoMapper.selectById(order.getId());
         if (info == null || info.getVehicleId() == null) throw new ServiceException("订单尚未关联实车，不能登记交车资料");
         if (!PurchaseFeeFinalizationService.STATUS_CONFIRMED.equals(info.getFeeAdjustmentStatus())) {
@@ -505,9 +527,51 @@ public class OrderDeliveryService {
         if (paidTime == null || dto.getDeliveredTime().isBefore(paidTime) || dto.getDeliveredTime().isAfter(LocalDateTime.now())) {
             throw new ServiceException("实际交车时间必须在有效付款时间之后且不能晚于当前时间");
         }
-        if (!storeEmploymentService.isEffectiveEmployee(dto.getDeliveryEmployeeUserId(), order.getStoreId())) {
+        if (!isEffectiveStoreDeliveryEmployee(dto.getDeliveryEmployeeUserId(), order.getStoreId())) {
             throw new ServiceException("交车工作人员不是该门店的有效正式员工");
         }
+    }
+
+    /**
+     * 员工下拉和保存校验共用同一数据口径。新数据使用正式任职关系，历史数据继续
+     * 兼容 dist_user 上的门店员工标记，避免历史门店因尚未回填任职关系而无法登记交车。
+     */
+    private LinkedHashSet<Long> effectiveStoreEmployeeIds(Long storeId) {
+        LinkedHashSet<Long> employeeIds = new LinkedHashSet<>(
+            storeEmploymentService.listEffectiveEmployeeUserIds(storeId));
+        if (storeId == null) {
+            return employeeIds;
+        }
+        distUserService.list(new LambdaQueryWrapper<DistUser>()
+            .eq(DistUser::getStoreId, storeId)
+            .eq(DistUser::getIsStoreEmployee, true)
+            .and(wrapper -> wrapper.ne(DistUser::getStatus, true).or().isNull(DistUser::getStatus))
+            .and(wrapper -> wrapper.ne(DistUser::getJobStatus, "left").or().isNull(DistUser::getJobStatus)))
+            .stream()
+            .map(DistUser::getId)
+            .filter(Objects::nonNull)
+            .forEach(employeeIds::add);
+        return employeeIds;
+    }
+
+    private boolean isEffectiveStoreDeliveryEmployee(Long userId, Long storeId) {
+        if (userId == null || storeId == null) {
+            return false;
+        }
+        DistUser employee = distUserService.getById(userId);
+        if (!isEnabledStoreAccount(employee, storeId)) {
+            return false;
+        }
+        return storeEmploymentService.isEffectiveEmployee(userId, storeId)
+            || Boolean.TRUE.equals(employee.getIsStoreEmployee());
+    }
+
+    /** 任职关系与账号状态必须同时有效，避免下拉和保存放行停用或已离职账号。 */
+    private boolean isEnabledStoreAccount(DistUser employee, Long storeId) {
+        return employee != null
+            && Objects.equals(employee.getStoreId(), storeId)
+            && !Boolean.TRUE.equals(employee.getStatus())
+            && !"left".equalsIgnoreCase(employee.getJobStatus());
     }
 
     /**

@@ -60,6 +60,7 @@ import com.ruoyi.common.utils.SecurityUtils;
 import com.ruoyi.common.utils.StringUtils;
 import com.ruoyi.common.utils.uuid.IdUtils;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.BeanUtils;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
@@ -83,6 +84,7 @@ import java.util.stream.Collectors;
 /** 利润、固定分佣、区域月度分红和核税的统一业务服务。 */
 @Service
 @RequiredArgsConstructor
+@Slf4j
 public class FinanceComplianceService {
 
     private static final Set<String> PROFIT_CATEGORIES = Set.of(
@@ -280,6 +282,81 @@ public class FinanceComplianceService {
         if (eligible && isEligibleNode(store)) {
             ensureStoreMilestone(order, store, config, ruleVersion, snapshot);
         }
+    }
+
+    /**
+     * 补偿已生效但尚未关联现金台账的逐单收益归属。
+     *
+     * <p>正常流程由订单事件调用 {@link #syncCarOrder(Long)} 完成。本方法只处理已经存在的
+     * {@code eligible} 归属，直接使用归属表中冻结的金额和快照创建台账，不重新读取当前分佣规则，
+     * 以修复历史事件丢失或消费延迟造成的“有收益归属、无现金台账”数据缺口。</p>
+     *
+     * @return 本次成功关联台账的收益归属条数
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public int reconcileUnledgeredOrderAllocations() {
+        List<DistIncomeAllocation> candidates = allocationMapper.selectList(
+            new LambdaQueryWrapper<DistIncomeAllocation>()
+                .eq(DistIncomeAllocation::getSettlementMode, "order")
+                .eq(DistIncomeAllocation::getVisibilityScope, "beneficiary_order")
+                .in(DistIncomeAllocation::getRoleLevel, "salesman", "store", "manager")
+                .eq(DistIncomeAllocation::getAllocationStatus, STATUS_ELIGIBLE)
+                .isNull(DistIncomeAllocation::getLedgerId)
+                .gt(DistIncomeAllocation::getAdjustedAmountCents, 0L)
+                .last("LIMIT 200"));
+        if (candidates == null || candidates.isEmpty()) {
+            return 0;
+        }
+
+        int repaired = 0;
+        for (DistIncomeAllocation allocation : candidates) {
+            // 查询条件负责缩小扫描范围，这里的再次校验用于应对并发更新或历史脏数据，
+            // 避免已关联、已冲正、非正向金额被补偿为新的现金台账。
+            if (!STATUS_ELIGIBLE.equals(allocation.getAllocationStatus())
+                || allocation.getLedgerId() != null
+                || allocation.getAdjustedAmountCents() == null
+                || allocation.getAdjustedAmountCents() <= 0L) {
+                log.warn("跳过状态或金额不符合条件的收益归属补偿，allocationId={}, status={}, ledgerId={}, amount={}",
+                    allocation.getId(), allocation.getAllocationStatus(), allocation.getLedgerId(),
+                    allocation.getAdjustedAmountCents());
+                continue;
+            }
+            CarOrder order = allocation.getOrderId() == null ? null : carOrderService.getById(allocation.getOrderId());
+            if (order == null) {
+                log.warn("跳过缺少来源订单的收益归属补偿，allocationId={}, orderId={}",
+                    allocation.getId(), allocation.getOrderId());
+                continue;
+            }
+            if (!isCarOrderEligible(order)) {
+                log.warn("跳过订单状态未满足生效条件的收益归属补偿，allocationId={}, orderId={}, orderStatus={}",
+                    allocation.getId(), allocation.getOrderId(), order.getOrderStatus());
+                continue;
+            }
+            if (StringUtils.isEmpty(allocation.getAttributionSnapshotJson())) {
+                log.warn("跳过缺少归属快照的收益归属补偿，allocationId={}, orderId={}",
+                    allocation.getId(), allocation.getOrderId());
+                continue;
+            }
+
+            DistFinanceLedger ledger = createNetLedger("commission", "new_car", "income_allocation",
+                allocation.getId(), allocation.getOrderNo(), allocation.getBeneficiaryUserId(),
+                allocation.getBeneficiaryName(), allocation.getStoreId(), allocation.getAdjustedAmountCents(),
+                allocation.getEligibleTime() == null ? order.getDeliveredTime() : allocation.getEligibleTime(),
+                allocation.getAttributionSnapshotJson(), "available");
+            if (ledger.getId() == null || STATUS_REVERSED.equals(ledger.getLedgerStatus())) {
+                log.warn("跳过已冲正或无主键的收益台账关联，allocationId={}, ledgerId={}",
+                    allocation.getId(), ledger.getId());
+                continue;
+            }
+            int updated = allocationMapper.update(null, new LambdaUpdateWrapper<DistIncomeAllocation>()
+                .eq(DistIncomeAllocation::getId, allocation.getId())
+                .eq(DistIncomeAllocation::getAllocationStatus, STATUS_ELIGIBLE)
+                .isNull(DistIncomeAllocation::getLedgerId)
+                .set(DistIncomeAllocation::getLedgerId, ledger.getId())
+                .set(DistIncomeAllocation::getUpdateBy, "finance-reconcile"));
+            repaired += updated;
+        }
+        return repaired;
     }
 
     /**

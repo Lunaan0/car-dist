@@ -121,7 +121,6 @@
 
         <section v-if="detail.paymentType === 'loan'">
           <div class="section-title">办理流转</div>
-          <el-alert v-if="detail.status === 'approved' && detail.canStartFunding === false" :title="detail.fundingBlockingReason || '客户首付尚未支付，暂不能开始银行放款'" type="warning" :closable="false" show-icon class="funding-order-alert" />
           <div v-if="approvalPlanMissingFields(detail).length" class="approval-plan-warning" role="alert">
             <i class="el-icon-warning" aria-hidden="true" />
             <div class="approval-plan-warning__content">
@@ -942,7 +941,7 @@ export default {
     orderOptionLabel(item) { return `${item.orderNo} · ${item.customerName || '-'} · ${item.variantName || '-'}` },
     money(cents) { return `${(Number(cents || 0) / 100).toFixed(2)} 元` },
     statusMeta(status) { const item = STATUSES.find(value => value[0] === status); return item ? { label: item[1], type: item[2] } : { label: status || '-', type: 'info' } },
-    nextStatuses(status) { const map = { draft: ['material_review'], material_review: ['approval_in_progress', 'rejected'], rejected: ['material_review'], approval_in_progress: ['approved', 'rejected'], approved: ['funding_in_progress'], funding_in_progress: ['funded'], funded: ['repaying'], repaying: ['settled'] }; const values = status === 'approved' && this.detail && this.detail.canStartFunding === false ? [] : (map[status] || []); return values.map(value => ({ value, label: this.statusMeta(value).label })) },
+    nextStatuses(status) { const map = { draft: ['material_review'], material_review: ['approval_in_progress', 'rejected'], rejected: ['material_review'], approval_in_progress: ['approved', 'rejected'], approved: ['funding_in_progress'], funding_in_progress: ['funded'], funded: ['repaying'], repaying: ['settled'] }; return (map[status] || []).map(value => ({ value, label: this.statusMeta(value).label })) },
     approvalMaterialIssue() {
       if (!this.detail || !Array.isArray(this.detail.materials)) return '资料明细尚未加载完成，请刷新后重试'
       const required = ['credit_report', 'id_card_front', 'id_card_back', 'driver_license_front', 'driver_license_back', 'bank_card', 'bank_statement']

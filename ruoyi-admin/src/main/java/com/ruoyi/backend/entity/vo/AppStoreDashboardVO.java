@@ -24,6 +24,10 @@ public class AppStoreDashboardVO {
     private String periodLabel;
     /** 当前周期日期显示，如"2026-06-12"、"2026-06" */
     private String periodDate;
+    /** 趋势区域标题，如"今日订单趋势"。 */
+    private String trendTitle;
+    /** 趋势桶粒度：hour 或 day。 */
+    private String trendGranularity;
     private Overview overview;
     private List<TrendItem> trends;
     private Todo todo;
