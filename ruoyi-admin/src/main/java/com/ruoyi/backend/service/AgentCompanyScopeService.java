@@ -13,6 +13,7 @@ import org.springframework.stereotype.Service;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -40,6 +41,9 @@ public class AgentCompanyScopeService {
             index.put(item.getId(), item);
             children.computeIfAbsent(item.getParentId(), ignored -> new ArrayList<>()).add(item);
         }
+        children.values().forEach(items -> items.sort(Comparator
+            .comparing(DistCompany::getCompanyName, Comparator.nullsLast(String::compareTo))
+            .thenComparing(DistCompany::getId, Comparator.nullsLast(Long::compareTo))));
         DistCompany current = index.get(agent.getCompanyId());
         if (current == null) throw new ServiceException("代理绑定的分公司不存在或已停用");
         Set<Long> companyIds = new LinkedHashSet<>();
@@ -52,7 +56,8 @@ public class AgentCompanyScopeService {
             if (item.getStoreId() != null) storeIds.add(item.getStoreId());
             queue.addAll(children.getOrDefault(item.getId(), List.of()));
         }
-        return new Scope(agent, current, children.getOrDefault(current.getId(), List.of()), companyIds, storeIds);
+        List<DistCompany> scoped = companies.stream().filter(item -> companyIds.contains(item.getId())).toList();
+        return new Scope(agent, current, children.getOrDefault(current.getId(), List.of()), companyIds, storeIds, scoped);
     }
 
     public DistUser requireDirectRepresentative(Long agentUserId, Long targetUserId) {
@@ -71,6 +76,20 @@ public class AgentCompanyScopeService {
         return userMapper.selectList(new LambdaQueryWrapper<DistUser>()
             .in(DistUser::getCompanyId, ids)
             .ne(DistUser::getRoleType, com.ruoyi.backend.enums.DistUserRoleType.OWNER)
+            .orderByAsc(DistUser::getId));
+    }
+
+    /** 查询辖区内代理、门店负责人，过滤停用账号。 */
+    public List<DistUser> listCompanyRepresentatives(Scope scope) {
+        if (scope.getCompanyIds().isEmpty()) return List.of();
+        return userMapper.selectList(new LambdaQueryWrapper<DistUser>()
+            .in(DistUser::getCompanyId, scope.getCompanyIds())
+            .in(DistUser::getRoleType, List.of(
+                com.ruoyi.backend.enums.DistUserRoleType.PROVINCE_AGENT,
+                com.ruoyi.backend.enums.DistUserRoleType.CITY_AGENT,
+                com.ruoyi.backend.enums.DistUserRoleType.DISTRICT_AGENT,
+                com.ruoyi.backend.enums.DistUserRoleType.STORE))
+            .and(status -> status.isNull(DistUser::getStatus).or().eq(DistUser::getStatus, false))
             .orderByAsc(DistUser::getId));
     }
 
@@ -108,14 +127,21 @@ public class AgentCompanyScopeService {
         private final List<DistCompany> directCompanies;
         private final Set<Long> companyIds;
         private final Set<Long> storeIds;
+        private final List<DistCompany> companies;
 
         Scope(DistUser agent, DistCompany company, Collection<DistCompany> directCompanies,
-              Set<Long> companyIds, Set<Long> storeIds) {
+              Set<Long> companyIds, Set<Long> storeIds, List<DistCompany> companies) {
             this.agent = agent;
             this.company = company;
             this.directCompanies = List.copyOf(directCompanies);
             this.companyIds = Set.copyOf(companyIds);
             this.storeIds = Set.copyOf(storeIds);
+            this.companies = List.copyOf(companies);
+        }
+
+        Scope(DistUser agent, DistCompany company, Collection<DistCompany> directCompanies,
+              Set<Long> companyIds, Set<Long> storeIds) {
+            this(agent, company, directCompanies, companyIds, storeIds, List.of(company));
         }
     }
 }

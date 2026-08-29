@@ -5,6 +5,7 @@ import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
 import com.ruoyi.backend.entity.domain.DistReferralRecord;
 import com.ruoyi.backend.mapper.DistReferralRecordMapper;
 import org.springframework.stereotype.Service;
+import java.time.LocalDateTime;
 
 /**
  * 车主转介绍业务事件 CRUD 服务。
@@ -42,6 +43,15 @@ public class DistReferralRecordService extends ServiceImpl<DistReferralRecordMap
         if (referrerId == null) return 0;
         long count = baseMapper.countValidVehicleReferrals(referrerId);
         return count > Integer.MAX_VALUE ? Integer.MAX_VALUE : (int) Math.max(count, 0L);
+    }
+
+    /** 返回指定生效周期内可用于贷款结清资格的有效推荐成交数。 */
+    public long countLoanSettlementQualifiedOrders(Long referrerId, LocalDateTime windowStart,
+                                                    LocalDateTime windowEnd) {
+        if (referrerId == null || windowStart == null || windowEnd == null || windowEnd.isBefore(windowStart)) {
+            return 0L;
+        }
+        return Math.max(0L, baseMapper.countLoanSettlementQualifiedOrders(referrerId, windowStart, windowEnd));
     }
 
     /**

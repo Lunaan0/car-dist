@@ -3,7 +3,6 @@ package com.ruoyi.backend.entity.dto;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotEmpty;
 import jakarta.validation.constraints.NotNull;
-import jakarta.validation.constraints.Size;
 import lombok.Data;
 
 import java.util.List;
@@ -25,7 +24,7 @@ public class DistMessageNotifyConfigDTO {
 
     @Valid
     @NotEmpty(message = "通知场景配置不能为空")
-    @Size(min = 14, max = 14, message = "通知场景配置必须完整覆盖 14 类标准通知场景")
+    // 场景目录由服务端统一维护；不能使用固定数量校验，否则新增场景时会阻断配置保存。
     private List<DistMessageNotifySceneDTO> sceneConfigs;
 
     private String configDescription;

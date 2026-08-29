@@ -25,8 +25,10 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Objects;
+import java.util.Set;
 
 /**
  * 统一解析配件、售后和充电业务使用的车主业务员归属。
@@ -86,8 +88,8 @@ public class OwnerSalesmanAttributionService {
     }
 
     /**
-     * 推广绑定完成后物化车主的业务员归属。业务员直接推荐时归属该业务员；车主推荐时仅复制
-     * 推荐人已经存在的有效归属，不沿 parent_id 或推荐链继续猜测，避免组织关系污染分佣。
+     * 推广绑定完成后物化车主的业务员归属。直接推荐人及其上级推荐链中第一个有效业务员
+     * 都可成为车主的永久归属；链路解析结果立即固化，避免后续售后下单依赖临时链路查询。
      */
     @Transactional(rollbackFor = Exception.class)
     public void bindFromPromoter(Long ownerUserId, Long promoterUserId) {
@@ -95,27 +97,13 @@ public class OwnerSalesmanAttributionService {
             return;
         }
         requireOwner(ownerUserId);
-        DistUser promoter = distUserService.getById(promoterUserId);
-        if (promoter == null) {
-            return;
-        }
-        if (DistUserRoleType.SALESMAN.equals(promoter.getRoleType())) {
-            bindPermanentReferral(ownerUserId, promoterUserId);
-            return;
-        }
-        if (!com.ruoyi.backend.utils.DistUserIdentitySupport.hasOwnerIdentity(promoter)) {
-            return;
-        }
-
-        DistOwnerSalesmanAttribution promoterAttribution = findByOwner(promoterUserId);
-        if (promoterAttribution == null) {
-            return;
-        }
-        DistUser salesman = requireSalesman(promoterAttribution.getSalesmanUserId());
+        DistUser salesman = findReferralChainSalesman(promoterUserId);
         if (salesman == null) {
             return;
         }
-        savePermanentAttribution(ownerUserId, salesman, SOURCE_INHERITED_REFERRAL);
+        String sourceType = Objects.equals(salesman.getId(), promoterUserId)
+            ? SOURCE_SALESMAN_REFERRAL : SOURCE_INHERITED_REFERRAL;
+        savePermanentAttribution(ownerUserId, salesman, sourceType);
     }
 
     /** 分页展示全部车主，包含尚未形成业务员归属的车主。 */
@@ -268,20 +256,20 @@ public class OwnerSalesmanAttributionService {
             return refreshAndResolve(existing);
         }
 
-        if (latestOrder == null) {
-            latestOrder = findLatestCarOrder(ownerUserId);
+        if (latestOrder == null) latestOrder = findLatestCarOrder(ownerUserId);
+        if (requireCarOrder && latestOrder == null) return null;
+
+        // 链路中的有效业务员优先于订单推荐人。中间车主尚未生成归属快照时继续向上查找，
+        // 找到后立即为当前车主固化永久归属，避免维保、救援等后续订单再次被链路缺口拦截。
+        DistUser referralSalesman = findReferralChainSalesman(owner.getReferrerId());
+        if (referralSalesman != null) {
+            DistOwnerSalesmanAttribution inherited = savePermanentAttribution(
+                ownerUserId, referralSalesman, SOURCE_INHERITED_REFERRAL);
+            return refreshAndResolve(inherited);
         }
-        if (latestOrder == null) {
-            return null;
-        }
+        if (latestOrder == null) return null;
         DistUser orderSalesman = requireSalesman(latestOrder.getReferrerUserId());
         if (orderSalesman == null) {
-            /*
-             * 兼容早期已绑定推荐人、但当时尚未物化车主业务员归属的订单。若推荐人本身是车主，
-             * order.referrer_user_id 不是业务员账号，不能直接作为分佣人；此时只允许继承推荐人
-             * 已经冻结且当前仍有效的业务员归属。不能沿推荐链、parent_id 或门店员工继续猜测，
-             * 否则会将不属于该推广关系的业务员写入订单收益快照。
-             */
             return inheritPromoterSalesmanAttribution(ownerUserId, latestOrder.getReferrerUserId());
         }
         DistOwnerSalesmanAttribution current = saveLatestOrderAttribution(
@@ -303,6 +291,30 @@ public class OwnerSalesmanAttributionService {
         bindFromPromoter(ownerUserId, promoterUserId);
         DistOwnerSalesmanAttribution inherited = findByOwner(ownerUserId);
         return inherited == null ? null : refreshAndResolve(inherited);
+    }
+
+    /**
+     * 从直接推荐人开始向上寻找第一个可用业务员。先复用链路节点已固化的归属，避免重复
+     * 推导；没有归属时继续读取该节点的推荐人。循环链或异常数据最多遍历 100 层后终止。
+     */
+    private DistUser findReferralChainSalesman(Long promoterUserId) {
+        Long currentUserId = promoterUserId;
+        Set<Long> visited = new HashSet<>();
+        while (currentUserId != null && visited.add(currentUserId) && visited.size() <= 100) {
+            DistUser current = distUserService.getById(currentUserId);
+            if (current == null) return null;
+
+            DistUser directSalesman = requireSalesman(currentUserId);
+            if (directSalesman != null) return directSalesman;
+
+            DistOwnerSalesmanAttribution attribution = findByOwner(currentUserId);
+            if (attribution != null) {
+                DistUser attributedSalesman = requireSalesman(attribution.getSalesmanUserId());
+                if (attributedSalesman != null) return attributedSalesman;
+            }
+            currentUserId = current.getReferrerId();
+        }
+        return null;
     }
 
     private DistOwnerSalesmanAttribution findByOwner(Long ownerUserId) {
@@ -343,23 +355,26 @@ public class OwnerSalesmanAttributionService {
         return owner;
     }
 
-    private void savePermanentAttribution(Long ownerUserId, DistUser salesman, String sourceType) {
+    private DistOwnerSalesmanAttribution savePermanentAttribution(Long ownerUserId,
+                                                                   DistUser salesman,
+                                                                   String sourceType) {
         DistOwnerSalesmanAttribution existing = findByOwner(ownerUserId);
         if (existing != null && Boolean.TRUE.equals(existing.getPermanent())) {
             if (!Objects.equals(existing.getSalesmanUserId(), salesman.getId())) {
                 throw new ServiceException("车主已存在其他永久推荐业务员归属");
             }
-            return;
+            return existing;
         }
         if (existing != null) {
             DistOwnerSalesmanAttribution saved =
                 saveReferralAttribution(ownerUserId, salesman, sourceType, existing);
             assertSamePermanentSalesman(saved, salesman.getId());
-            return;
+            return saved;
         }
         DistOwnerSalesmanAttribution saved = insertAttribution(
             ownerUserId, salesman, sourceType, null, true, LocalDateTime.now());
         assertSamePermanentSalesman(saved, salesman.getId());
+        return saved;
     }
 
     private void assertSamePermanentSalesman(DistOwnerSalesmanAttribution saved, Long salesmanUserId) {

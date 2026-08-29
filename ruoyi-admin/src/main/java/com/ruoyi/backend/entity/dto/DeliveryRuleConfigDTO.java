@@ -51,6 +51,17 @@ public class DeliveryRuleConfigDTO {
 
     @Min(value = 1, message = "免费车补贴上限必须大于0")
     private Long freeCarPriceLimitCents;
+    /** 贷款结清资格独立规则，与免费车补贴规则完全分离。 */
+    @NotNull(message = "贷款结清累计成交台数不能为空")
+    @Min(value = 1, message = "贷款结清累计成交台数不能小于1")
+    private Integer loanSettlementTargetCount;
+    @NotNull(message = "贷款结清累计周期不能为空")
+    @Min(value = 1, message = "贷款结清累计周期不能小于1个月")
+    @Max(value = 120, message = "贷款结清累计周期不能超过120个月")
+    private Integer loanSettlementWindowMonths;
+    @NotNull(message = "贷款结清车型价格上限不能为空")
+    @Min(value = 1, message = "贷款结清车型价格上限必须大于0")
+    private Long loanSettlementCarPriceLimitCents;
 
     /** 营销主管管理奖；旧客户端未提交时由配置服务补入兼容默认值。 */
     @Min(value = 0, message = "营销主管管理奖不能小于0")

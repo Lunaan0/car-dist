@@ -8,6 +8,7 @@ import com.ruoyi.backend.entity.dto.CarOrderLicenseTempPlateReviewDTO;
 import com.ruoyi.backend.entity.dto.CarOrderLicenseMortgageDTO;
 import com.ruoyi.backend.entity.dto.CarOrderLicenseTempPlateSaveDTO;
 import com.ruoyi.backend.entity.dto.CarOrderLicenseFormalDocRejectDTO;
+import com.ruoyi.backend.entity.dto.CarOrderLicenseFormalDocReviewDTO;
 import com.ruoyi.backend.entity.dto.CarOrderLicenseMaterialSaveDTO;
 import com.ruoyi.backend.entity.dto.CarOrderLicensePageDTO;
 import com.ruoyi.backend.entity.dto.CarOrderLicenseProgressDTO;
@@ -42,6 +43,7 @@ public interface ICarOrderLicenseService {
     void recordActualFees(CarOrderLicenseActualFeeDTO dto);
     void archive(CarOrderLicenseArchiveDTO dto);
     void rejectFormalDocuments(CarOrderLicenseFormalDocRejectDTO dto);
+    void reviewFormalDocument(CarOrderLicenseFormalDocReviewDTO dto);
     void complete(Long id);
     CarOrderLicenseStatisticsVO statistics();
 }

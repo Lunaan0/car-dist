@@ -5,6 +5,8 @@ import com.baomidou.mybatisplus.core.mapper.BaseMapper;
 import org.apache.ibatis.annotations.Param;
 import org.apache.ibatis.annotations.Select;
 
+import java.time.LocalDateTime;
+
 /**
  * <p>
  * 统一推介记录表（推车+推门店） Mapper 接口
@@ -30,6 +32,29 @@ public interface DistReferralRecordMapper extends BaseMapper<DistReferralRecord>
           AND (r.settle_status IS NULL OR r.settle_status <> 'reversed')
         """)
     long countValidVehicleReferrals(@Param("referrerId") Long referrerId);
+
+    /** 统计贷款结清里程碑周期内完成合同、尾款和交付的有效推荐订单。 */
+    @Select("""
+        SELECT COUNT(DISTINCT o.id)
+        FROM dist_referral_record r
+        INNER JOIN car_order o ON o.id = r.order_id
+        WHERE r.referrer_id = #{referrerId}
+          AND r.referral_type = 'car'
+          AND o.order_type = 'new_car'
+          AND o.contract_signed_time IS NOT NULL
+          AND o.final_payment_paid_time IS NOT NULL
+          AND o.delivered_time IS NOT NULL
+          AND o.delivered_time >= #{windowStart}
+          AND o.delivered_time <= #{windowEnd}
+          AND o.order_status NOT IN ('canceled', 'skipped')
+          AND o.cancelled_time IS NULL
+          AND COALESCE(o.commission_eligible, 1) = 1
+          AND (r.status IS NULL OR r.status NOT IN ('cancelled', 'refunded'))
+          AND (r.settle_status IS NULL OR r.settle_status <> 'reversed')
+        """)
+    long countLoanSettlementQualifiedOrders(@Param("referrerId") Long referrerId,
+                                            @Param("windowStart") LocalDateTime windowStart,
+                                            @Param("windowEnd") LocalDateTime windowEnd);
 
     /**
      * 统计当前用户推荐的有效新车订单数。

@@ -255,8 +255,13 @@ public class FinanceComplianceService {
         String ruleVersion = fixedRule.getRuleVersion();
         DistBusinessAttributionSnapshotService.AttributionNode salesman = nodes.get(DistBusinessAttributionSnapshotService.LEVEL_SALESMAN);
         DistBusinessAttributionSnapshotService.AttributionNode store = nodes.get(DistBusinessAttributionSnapshotService.LEVEL_STORE);
+        boolean agentDirect = DistBusinessAttributionSnapshotService.MODE_AGENT_DIRECT.equals(snapshot.getAttributionMode());
         boolean hasSalesman = isEligibleNode(salesman);
-        if (hasSalesman) {
+        if (agentDirect) {
+            // 代理直推订单使用冻结的代理个人奖；履约门店只取得履约收益，不计入门店直推。
+            upsertAllocation(order, store, "store", "store_fulfillment",
+                fixedRule.getStoreAssistRewardCents(), "beneficiary_order", "order", eligible, ruleVersion, snapshot);
+        } else if (hasSalesman) {
             upsertAllocation(order, salesman, "salesman", "salesman_direct",
                 fixedRule.getSalesmanDirectRewardCents(), "beneficiary_order", "order", eligible, ruleVersion, snapshot);
             upsertAllocation(order, store, "store", "store_assist",
@@ -274,7 +279,7 @@ public class FinanceComplianceService {
 
         DistBusinessAttributionSnapshotService.AttributionNode manager = nodes.get(DistBusinessAttributionSnapshotService.LEVEL_MANAGER_SCOPE);
         // 门店自营订单没有业务员，不产生主管管理奖；主管本人以业务员身份成交时也只保留业务员直推奖。
-        if (hasSalesman && isEligibleNode(manager)
+        if (!agentDirect && hasSalesman && isEligibleNode(manager)
             && !Objects.equals(manager.getBeneficiaryUserId(), salesman.getBeneficiaryUserId())) {
             upsertAllocation(order, manager, "manager", "manager", fixedRule.getManagerRewardCents(),
                 "beneficiary_order", "order", eligible, ruleVersion, snapshot);

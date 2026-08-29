@@ -50,6 +50,11 @@ public class DistBusinessAttributionSnapshotService
     public static final String LEVEL_DISTRIBUTOR = "distributor";
     /** 非六级分佣层级；用于冻结“最近有效主管/平级截流”管理奖归属。 */
     public static final String LEVEL_MANAGER_SCOPE = "manager_scope";
+    public static final String MODE_ORDINARY = "ordinary";
+    public static final String MODE_OWNER_DIRECT = "owner_direct";
+    public static final String MODE_SALESMAN_DIRECT = "salesman_direct";
+    public static final String MODE_STORE_DIRECT = "store_direct";
+    public static final String MODE_AGENT_DIRECT = "agent_direct";
 
     private static final List<String> LEVEL_ORDER = List.of(
         LEVEL_PROVINCE, LEVEL_CITY, LEVEL_DISTRICT, LEVEL_STORE, LEVEL_SALESMAN, LEVEL_DISTRIBUTOR
@@ -117,6 +122,51 @@ public class DistBusinessAttributionSnapshotService
         return capture(businessType, sourceType, sourceId, sourceNo, buyerUserId,
             attribution == null ? null : attribution.storeId(),
             attribution == null ? null : attribution.salesmanUserId(), false);
+    }
+
+    /**
+     * 代理、门店自主拓客必须以履约门店冻结区域和门店收益归属；个人推广奖则单独记录。
+     * 业务员、主管和原推广代理组织节点被明确排除，防止跨区订单混入历史团队业绩。
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public DistBusinessAttributionSnapshot captureIndependentDirectAttribution(
+        String businessType, String sourceType, Long sourceId, String sourceNo, Long buyerUserId,
+        Long fulfillmentStoreId, Long promoterUserId, String promoterRole, String attributionMode) {
+        if (!MODE_AGENT_DIRECT.equals(attributionMode) && !MODE_STORE_DIRECT.equals(attributionMode)) {
+            throw new ServiceException("独立直推订单归因模式不正确");
+        }
+        DistBusinessAttributionSnapshot snapshot = capture(businessType, sourceType, sourceId, sourceNo,
+            buyerUserId, fulfillmentStoreId, null, false);
+        List<AttributionNode> nodes = new ArrayList<>(readNodes(snapshot));
+        for (AttributionNode node : nodes) {
+            if (LEVEL_SALESMAN.equals(node.getLevelKey()) || LEVEL_MANAGER_SCOPE.equals(node.getLevelKey())
+                || LEVEL_DISTRIBUTOR.equals(node.getLevelKey())) {
+                node.setEligible(false);
+                node.setIneligibleReason(attributionMode + "_excluded");
+            }
+        }
+        snapshot.setAttributionMode(attributionMode);
+        snapshot.setDirectPromoterUserId(promoterUserId);
+        snapshot.setDirectPromoterRoleSnapshot(promoterRole);
+        snapshot.setAttributionJson(writeNodes(nodes));
+        snapshot.setUpdateBy("direct-promotion-order");
+        updateById(snapshot);
+        return snapshot;
+    }
+
+    /** 普通车主或业务员直推只补充个人推广人，不改变原有六级岗位归属。 */
+    @Transactional(rollbackFor = Exception.class)
+    public DistBusinessAttributionSnapshot tagDirectPromoter(String sourceType, Long sourceId,
+                                                              Long promoterUserId, String promoterRole,
+                                                              String attributionMode) {
+        DistBusinessAttributionSnapshot snapshot = find(sourceType, sourceId);
+        if (snapshot == null) return null;
+        snapshot.setAttributionMode(StringUtils.isEmpty(attributionMode) ? MODE_ORDINARY : attributionMode);
+        snapshot.setDirectPromoterUserId(promoterUserId);
+        snapshot.setDirectPromoterRoleSnapshot(promoterRole);
+        snapshot.setUpdateBy("direct-promotion-order");
+        updateById(snapshot);
+        return snapshot;
     }
 
     private DistBusinessAttributionSnapshot capture(String businessType,
@@ -214,6 +264,7 @@ public class DistBusinessAttributionSnapshotService
         snapshot.setSourceNo(sourceNo);
         snapshot.setBuyerUserId(buyerUserId);
         snapshot.setStoreId(resolvedStoreId);
+        snapshot.setAttributionMode(MODE_ORDINARY);
         snapshot.setRuleVersion(resolveRuleVersion(businessType));
         if ("new_car".equals(businessType)) {
             FixedNewCarCommissionRuleDTO fixedRule = fixedNewCarCommissionRuleService.currentRuleForSnapshot();

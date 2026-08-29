@@ -302,7 +302,7 @@ public class DistMessageNotifyService {
             return;
         }
         Runnable publishTask = () -> doPublishPersonalInAppNotification(
-            sceneCode, receiverUserId, outId, title, content);
+            sceneCode, receiverUserId, outId, title, content, null, null);
         if (TransactionSynchronizationManager.isSynchronizationActive()
             && TransactionSynchronizationManager.isActualTransactionActive()) {
             TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
@@ -319,20 +319,31 @@ public class DistMessageNotifyService {
     /** Outbox variant used by transactional business services; transient persistence failures must be retried. */
     public void publishPersonalInAppNotificationFromOutbox(String sceneCode, Long receiverUserId, String outId,
                                                             String title, String content) {
+        publishPersonalInAppNotificationFromOutbox(sceneCode, receiverUserId, outId, title, content, null, null);
+    }
+
+    /** Outbox variant that preserves a business target for App notification detail navigation. */
+    public void publishPersonalInAppNotificationFromOutbox(String sceneCode, Long receiverUserId, String outId,
+                                                            String title, String content, String businessTargetType,
+                                                            Long businessOrderId) {
         if (StringUtils.isEmpty(sceneCode) || receiverUserId == null || StringUtils.isEmpty(outId)
             || (StringUtils.isEmpty(title) && StringUtils.isEmpty(content))) {
             throw new ServiceException("个人通知事件缺少接收人、场景或业务键");
         }
-        doPublishPersonalInAppNotification(sceneCode, receiverUserId, outId, title, content, true);
+        doPublishPersonalInAppNotification(sceneCode, receiverUserId, outId, title, content,
+            businessTargetType, businessOrderId, true);
     }
 
     private void doPublishPersonalInAppNotification(String sceneCode, Long receiverUserId, String outId,
-                                                    String title, String content) {
-        doPublishPersonalInAppNotification(sceneCode, receiverUserId, outId, title, content, false);
+                                                    String title, String content, String businessTargetType,
+                                                    Long businessOrderId) {
+        doPublishPersonalInAppNotification(sceneCode, receiverUserId, outId, title, content,
+            businessTargetType, businessOrderId, false);
     }
 
     private void doPublishPersonalInAppNotification(String sceneCode, Long receiverUserId, String outId,
-                                                    String title, String content, boolean propagateFailure) {
+                                                    String title, String content, String businessTargetType,
+                                                    Long businessOrderId, boolean propagateFailure) {
         try {
             DistMessageNotifyConfigDTO config = distMessageNotifyConfigService.getRuntimeConfig();
             DistMessageNotifySceneDTO sceneConfig = resolveSceneConfig(config, sceneCode);
@@ -350,6 +361,8 @@ public class DistMessageNotifyService {
             dto.setSceneCode(sceneCode);
             dto.setReceiverUserId(receiverUserId);
             dto.setOutId(outId);
+            dto.setBusinessTargetType(businessTargetType);
+            dto.setBusinessOrderId(businessOrderId);
 
             DistMessageNotifyLog claimedLog = claimDispatchLog(dto, sceneConfig, receiver);
             if (claimedLog == null) {

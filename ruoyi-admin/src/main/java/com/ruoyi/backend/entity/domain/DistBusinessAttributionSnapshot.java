@@ -23,6 +23,12 @@ public class DistBusinessAttributionSnapshot extends BaseEntity {
     private String sourceNo;
     private Long buyerUserId;
     private Long storeId;
+    /** 订单归因模式。代理直推使用履约门店的区域链路，但不计入推广代理原辖区团队业绩。 */
+    private String attributionMode;
+    /** 个人直推奖励受益人，与省市区门店组织归属独立冻结。 */
+    private Long directPromoterUserId;
+    /** 下单时冻结的个人推广人角色。 */
+    private String directPromoterRoleSnapshot;
     private String ruleVersion;
     /** 新车固定分佣金额快照；非新车业务为 null。 */
     private String fixedCommissionRuleJson;

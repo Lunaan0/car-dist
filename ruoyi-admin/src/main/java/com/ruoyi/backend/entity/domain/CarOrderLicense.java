@@ -98,6 +98,10 @@ public class CarOrderLicense extends BaseEntity {
     /** 已归档行驶证的私有 OSS 对象键。 */
     @TableField("driving_license_object_key")
     private String drivingLicenseObjectKey;
+    private String drivingLicenseReviewStatus;
+    private String drivingLicenseReviewRemark;
+    private String drivingLicenseReviewedBy;
+    private LocalDateTime drivingLicenseReviewedTime;
 
     /** 已归档车辆备案资料的私有 OSS 对象键。 */
     @TableField("registration_archive_object_key")
@@ -121,6 +125,11 @@ public class CarOrderLicense extends BaseEntity {
     private String forcedDeliveryReason;
     /** 机动车登记证书（绿本）对象键。 */
     private String formalRegistrationCertificateObjectKey;
+    private String registrationCertificateReviewStatus;
+    private String registrationCertificateReviewRemark;
+    private String registrationCertificateReviewedBy;
+    private LocalDateTime registrationCertificateReviewedTime;
+    private Integer formalDocumentReviewRound;
     /** 抵押状态：PENDING、PROCESSING、COMPLETED。 */
     private String mortgageStatus;
     private LocalDateTime mortgageCompletedTime;

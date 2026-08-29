@@ -45,6 +45,15 @@ public class DistReferralRecord extends BaseEntity {
      */
     private Long referrerStoreId;
 
+    /** 下单时冻结的推荐人角色，后续调岗、停用均不改变本订单奖励口径。 */
+    private String referrerRoleSnapshot;
+
+    /** 下单时冻结的推广渠道：owner_direct/salesman_direct/store_direct/agent_direct。 */
+    private String referralChannel;
+
+    /** 下单时的推广资格快照，后续资格变化不倒灌已创建订单。 */
+    private Boolean rewardEligibleAtOrder;
+
     /** 区域公司资格申请预占的申请 ID；仅用于并发防重，不代表已经兑换。 */
     private Long promotionReservedApplicationId;
 

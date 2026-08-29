@@ -21,18 +21,14 @@ public class OwnerReferralV2RuleService {
     public static final String PRICE_LIMIT_KEY = "dist.referral.owner.v2.car-price-limit-cents";
 
     private static final LocalDateTime DEFAULT_CUTOVER = LocalDateTime.of(2026, 8, 9, 0, 0);
-    private static final int DEFAULT_WINDOW_MONTHS = 36;
-    private static final int DEFAULT_TARGET = 10;
-    private static final long DEFAULT_PRICE_LIMIT_CENTS = 20_000_000L;
-
     private final ISysConfigService configService;
 
     public RuleSnapshot currentRule() {
         return new RuleSnapshot(
             RULE_VERSION,
-            intConfig(WINDOW_MONTHS_KEY, DEFAULT_WINDOW_MONTHS, 1, 120),
-            intConfig(TARGET_KEY, DEFAULT_TARGET, 1, 100),
-            longConfig(PRICE_LIMIT_KEY, DEFAULT_PRICE_LIMIT_CENTS, 1L, 1_000_000_000L));
+            requiredIntConfig(WINDOW_MONTHS_KEY, 1, 120),
+            requiredIntConfig(TARGET_KEY, 1, 100),
+            requiredLongConfig(PRICE_LIMIT_KEY, 1L, 1_000_000_000L));
     }
 
     public boolean isV2(LocalDateTime depositPaidTime) {
@@ -68,14 +64,16 @@ public class OwnerReferralV2RuleService {
         }
     }
 
-    private int intConfig(String key, int fallback, int min, int max) {
-        long value = longConfig(key, fallback, min, max);
+    private int requiredIntConfig(String key, int min, int max) {
+        long value = requiredLongConfig(key, min, max);
         return (int) value;
     }
 
-    private long longConfig(String key, long fallback, long min, long max) {
+    private long requiredLongConfig(String key, long min, long max) {
         String configured = configService.selectConfigByKey(key);
-        if (configured == null || configured.isBlank()) return fallback;
+        if (configured == null || configured.isBlank()) {
+            throw new ServiceException("缺少车主贷款结清规则配置：" + key);
+        }
         try {
             long value = Long.parseLong(configured.trim());
             if (value < min || value > max) throw new NumberFormatException();

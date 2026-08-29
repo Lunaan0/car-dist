@@ -239,11 +239,13 @@ public class DistIncomeOutboxTask {
         String outId = payload.path("outId").asText(null);
         String title = payload.path("title").asText(null);
         String content = payload.path("content").asText(null);
+        String businessTargetType = payload.path("businessTargetType").asText(null);
+        Long businessOrderId = payload.hasNonNull("businessOrderId") ? payload.path("businessOrderId").asLong() : null;
         if (sceneCode == null || receiverUserId <= 0L || outId == null) {
             throw new IllegalArgumentException("个人通知事件缺少关键字段");
         }
         distMessageNotifyService.publishPersonalInAppNotificationFromOutbox(
-            sceneCode, receiverUserId, outId, title, content);
+            sceneCode, receiverUserId, outId, title, content, businessTargetType, businessOrderId);
     }
 
     private void dispatchCommissionSettlementNotification(BusinessOutbox event) throws Exception {

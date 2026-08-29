@@ -38,6 +38,12 @@ public class OrderDetailVo
     private LocalDateTime createTime;
 
     /**
+     * 所有新车购车订单的当前牌证工单状态。车主购车进度中的临牌放行节点据此判断，
+     * 不能复用仅免费车订单返回的 freeCarLicenseStatus。
+     */
+    private String licenseStatus;
+
+    /**
      * 免费车兑换进度摘要。仅在免费车赠车订单返回，用于车主端展示兑换、核销、交付和牌证步骤；
      * 不返回 VIN、交付凭证对象键等交付敏感资料。
      */

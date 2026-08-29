@@ -26,7 +26,12 @@ public class OwnerLicenseApplicationVO {
     private String finalPlateNo;
     private String drivingLicenseNo;
     private Boolean drivingLicenseUploaded;
+    private String drivingLicenseReviewStatus;
+    private String drivingLicenseReviewRemark;
     private Boolean registrationArchiveUploaded;
     private Boolean registrationCertificateUploaded;
+    private String registrationCertificateReviewStatus;
+    private String registrationCertificateReviewRemark;
+    private Integer formalDocumentReviewRound;
     private String materialRemark;
 }

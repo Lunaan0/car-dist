@@ -65,8 +65,11 @@ import java.time.LocalDateTime;
 import java.time.LocalTime;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
@@ -462,6 +465,31 @@ public class AppAgentService {
      */
     public Map<String, Object> performance(Long userId, LocalDate start, LocalDate end) {
         return performance(userId, null, start, end);
+    }
+
+    /** 查询当前代理公司及辖区内代理、门店分公司目录。 */
+    public Map<String, Object> companyTeam(Long userId, String keyword) {
+        AgentCompanyScopeService.Scope scope = scopeService.resolve(userId, true);
+        List<DistCompany> scopedCompanies = scope.getCompanies();
+        Map<Long, DistCompany> companyIndex = scopedCompanies.stream().collect(Collectors.toMap(DistCompany::getId, Function.identity(), (a,b)->a, LinkedHashMap::new));
+        Map<Long,List<DistCompany>> children = new LinkedHashMap<>();
+        for (DistCompany c : scopedCompanies) children.computeIfAbsent(c.getParentId(), k -> new ArrayList<>()).add(c);
+        Map<Long,DistUser> reps = new LinkedHashMap<>();
+        for (DistUser u : scopeService.listCompanyRepresentatives(scope)) if (companyIndex.containsKey(u.getCompanyId())) reps.putIfAbsent(u.getCompanyId(), u);
+        Map<Long,Set<Long>> branchStores = new LinkedHashMap<>();
+        for (int i=scopedCompanies.size()-1;i>=0;i--) { DistCompany c=scopedCompanies.get(i); Set<Long> ids=new LinkedHashSet<>(); if(c.getStoreId()!=null) ids.add(c.getStoreId()); for(DistCompany ch:children.getOrDefault(c.getId(),List.of())) ids.addAll(branchStores.getOrDefault(ch.getId(),Set.of())); branchStores.put(c.getId(),ids); }
+        Map<Long,Long> orderCounts = scope.getStoreIds().isEmpty()?Map.of():orderMapper.selectList(new LambdaQueryWrapper<CarOrder>().select(CarOrder::getStoreId).in(CarOrder::getStoreId, scope.getStoreIds())).stream().filter(o->o.getStoreId()!=null).collect(Collectors.groupingBy(CarOrder::getStoreId, LinkedHashMap::new, Collectors.counting()));
+        DistCompany companyCurrent = scope.getCompany();
+        List<Map<String,Object>> allRows = scopedCompanies.stream().filter(c->!Objects.equals(c.getId(),companyCurrent.getId())).sorted(Comparator.comparingInt((DistCompany c)->companyTypeOrder(c.getCompanyType())).thenComparing(DistCompany::getCompanyName, Comparator.nullsLast(String::compareTo)).thenComparing(DistCompany::getId, Comparator.nullsLast(Long::compareTo))).map(c->companyCard(c, companyIndex.get(c.getParentId()), reps.get(c.getId()), branchStores.getOrDefault(c.getId(),Set.of()), orderCounts, companyCurrent.getId())).toList();
+        List<Map<String,Object>> rows = allRows.stream().filter(r->companyMatches(r,keyword)).toList();
+        Map<String, Object> current = new LinkedHashMap<>();
+        current.put("companyId", scope.getCompany().getId()); current.put("companyName", scope.getCompany().getCompanyName()); current.put("companyType", scope.getCompany().getCompanyType()); current.put("companyTypeName", companyTypeName(scope.getCompany().getCompanyType())); current.put("regionText", regionText(scope.getCompany()));
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("currentCompany", current);
+        result.put("companies", rows);
+        result.put("total", allRows.size());
+        result.put("matchedCount", rows.size());
+        return result;
     }
 
     /**
@@ -1094,6 +1122,13 @@ public class AppAgentService {
         result.put("orderCount", countOrders(stores, null));
         return result;
     }
+
+    private Map<String,Object> companyCard(DistCompany company, DistCompany parent, DistUser rep, Set<Long> stores, Map<Long,Long> orderCounts, Long currentId) {
+        Map<String,Object> r = new LinkedHashMap<>(); r.put("companyId",company.getId()); r.put("parentCompanyId",company.getParentId()); r.put("parentCompanyName",parent==null?"":parent.getCompanyName()); r.put("companyName",company.getCompanyName()); r.put("shortName",Objects.toString(company.getShortName(),"")); r.put("companyType",company.getCompanyType()); r.put("companyTypeName",companyTypeName(company.getCompanyType())); r.put("regionText",regionText(company)); r.put("representativeUserId",rep==null?null:rep.getId()); r.put("representativeName",rep==null?"":Objects.toString(rep.getRealName(),Objects.toString(rep.getUsername(),""))); r.put("representativePhone",rep==null?"":rep.getPhone()); r.put("storeCount",stores.size()); r.put("orderCount",stores.stream().mapToLong(id->orderCounts.getOrDefault(id,0L)).sum()); boolean direct=Objects.equals(company.getParentId(),currentId); r.put("direct",direct); r.put("canOpenDirectDetail",direct&&rep!=null&&!"store".equals(company.getCompanyType())); return r;
+    }
+    private boolean companyMatches(Map<String,Object> c,String keyword){ if(keyword==null||keyword.isBlank()) return true; String k=keyword.trim().toLowerCase(Locale.ROOT); return List.of("companyName","shortName","representativeName","representativePhone").stream().map(x->Objects.toString(c.get(x),"").toLowerCase(Locale.ROOT)).anyMatch((String v)->v.contains(k)); }
+    private String companyTypeName(String t){ return switch(Objects.toString(t,"")){case "group"->"集团公司";case "province"->"省级分公司";case "city"->"市级分公司";case "district"->"区县分公司";case "store"->"门店分公司";default->"分公司";}; }
+    private int companyTypeOrder(String t){ return switch(Objects.toString(t,"")){case "province"->1;case "city"->2;case "district"->3;case "store"->4;default->5;}; }
 
     private String regionText(DistCompany company) {
         return String.join(" ", List.of(Objects.toString(company.getProvinceName(), ""),

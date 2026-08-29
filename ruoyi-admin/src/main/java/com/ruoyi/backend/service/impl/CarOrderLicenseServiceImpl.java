@@ -20,6 +20,7 @@ import com.ruoyi.backend.entity.dto.CarOrderLicenseTempPlateReviewDTO;
 import com.ruoyi.backend.entity.dto.CarOrderLicenseMortgageDTO;
 import com.ruoyi.backend.entity.dto.CarOrderLicenseTempPlateSaveDTO;
 import com.ruoyi.backend.entity.dto.CarOrderLicenseFormalDocRejectDTO;
+import com.ruoyi.backend.entity.dto.CarOrderLicenseFormalDocReviewDTO;
 import com.ruoyi.backend.entity.dto.CarOrderLicenseMaterialSaveDTO;
 import com.ruoyi.backend.entity.dto.CarOrderLicensePageDTO;
 import com.ruoyi.backend.entity.dto.CarOrderLicenseProgressDTO;
@@ -48,6 +49,7 @@ import com.ruoyi.backend.service.BusinessOutboxService;
 import com.ruoyi.backend.service.PurchaseFeeFinalizationService;
 import com.ruoyi.backend.service.PurchaseOrderFlowGuidanceService;
 import com.ruoyi.backend.service.PurchaseInvoiceEligibilityService;
+import com.ruoyi.backend.service.DistMessageNotifyService;
 import com.ruoyi.common.exception.ServiceException;
 import com.ruoyi.common.utils.PageUtils;
 import com.ruoyi.common.utils.SecurityUtils;
@@ -118,6 +120,7 @@ public class CarOrderLicenseServiceImpl implements ICarOrderLicenseService {
     private final IOrderService orderService;
     private final PurchaseInvoiceEligibilityService purchaseInvoiceEligibilityService;
     private final DistFreeCarRedemptionMapper freeCarRedemptionMapper;
+    private final DistMessageNotifyService messageNotifyService;
 
     @Override
     public IPage<CarOrderLicensePageVO> listPage(CarOrderLicensePageDTO query) {
@@ -619,6 +622,10 @@ public class CarOrderLicenseServiceImpl implements ICarOrderLicenseService {
         if (!"FORMAL_DOC_REVIEW".equals(previousStatus)) {
             throw new ServiceException("客户上传行驶证和机动车登记证书后才能审核归档");
         }
+        if (!REVIEW_APPROVED.equals(license.getDrivingLicenseReviewStatus())
+            || !REVIEW_APPROVED.equals(license.getRegistrationCertificateReviewStatus())) {
+            throw new ServiceException("请先分别审核通过行驶证和机动车登记证书（绿本）");
+        }
         CarOrder order = orderMapper.selectById(license.getOrderId());
         if (order == null || order.getDeliveredTime() == null) {
             throw new ServiceException("车辆正式交付后才能归档行驶证和机动车登记证书（绿本）");
@@ -718,17 +725,100 @@ public class CarOrderLicenseServiceImpl implements ICarOrderLicenseService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void rejectFormalDocuments(CarOrderLicenseFormalDocRejectDTO dto) {
+        CarOrderLicenseFormalDocReviewDTO review = new CarOrderLicenseFormalDocReviewDTO();
+        review.setLicenseId(dto.getLicenseId());
+        review.setDocumentType(dto.getDocumentType());
+        review.setReviewStatus(REVIEW_REJECTED);
+        review.setReviewRemark(dto.getReviewRemark());
+        reviewFormalDocument(review);
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void reviewFormalDocument(CarOrderLicenseFormalDocReviewDTO dto) {
         CarOrderLicense license = requireLicense(dto.getLicenseId());
         String previousStatus = license.getLicenseStatus();
-        if (!"FORMAL_DOC_REVIEW".equals(previousStatus)) {
-            throw new ServiceException("仅待审核的正式双证可以驳回");
+        if (!Set.of("FORMAL_DOC_REVIEW", "FORMAL_DOC_REJECTED").contains(previousStatus)) {
+            throw new ServiceException("当前状态不能审核正式双证");
         }
-        String remark = dto.getReviewRemark().trim();
-        license.setLicenseStatus("FORMAL_DOC_REJECTED");
-        license.setMaterialRemark(remark);
-        updateLicense(license, previousStatus);
-        appendEvent(license.getId(), "FORMAL_DOC_REVIEW", previousStatus, "FORMAL_DOC_REJECTED",
-            "行驶证或机动车登记证书审核驳回：" + remark);
+        String documentType = dto.getDocumentType() == null ? "" : dto.getDocumentType().trim().toUpperCase();
+        boolean driving = "DRIVING_LICENSE".equals(documentType);
+        boolean registration = "REGISTRATION_CERTIFICATE".equals(documentType)
+            || "REGISTRATION_ARCHIVE".equals(documentType);
+        if (!driving && !registration) throw new ServiceException("正式资料类型只能为行驶证或机动车登记证书");
+        String reviewStatus = dto.getReviewStatus() == null ? "" : dto.getReviewStatus().trim().toUpperCase();
+        if (!Set.of(REVIEW_APPROVED, REVIEW_REJECTED).contains(reviewStatus)) {
+            throw new ServiceException("审核结果只能为通过或驳回");
+        }
+        String objectKey = driving ? license.getDrivingLicenseObjectKey()
+            : (license.getFormalRegistrationCertificateObjectKey() != null
+                ? license.getFormalRegistrationCertificateObjectKey() : license.getRegistrationArchiveObjectKey());
+        if (StringUtils.isEmpty(objectKey)) throw new ServiceException("该正式资料尚未上传");
+        String currentReviewStatus = driving ? license.getDrivingLicenseReviewStatus()
+            : license.getRegistrationCertificateReviewStatus();
+        if (!REVIEW_PENDING.equals(currentReviewStatus)) {
+            throw new ServiceException("该资料已完成审核，重新上传后才能再次审核");
+        }
+        String remark = dto.getReviewRemark() == null ? "" : dto.getReviewRemark().trim();
+        if (REVIEW_REJECTED.equals(reviewStatus) && remark.isEmpty()) {
+            throw new ServiceException("驳回资料时必须填写原因");
+        }
+        LocalDateTime reviewedTime = LocalDateTime.now();
+        String reviewer = SecurityUtils.getUsername();
+        LambdaUpdateWrapper<CarOrderLicense> update = new LambdaUpdateWrapper<CarOrderLicense>()
+            .eq(CarOrderLicense::getId, license.getId())
+            .eq(CarOrderLicense::getLicenseStatus, previousStatus);
+        if (driving) {
+            update.eq(CarOrderLicense::getDrivingLicenseReviewStatus, REVIEW_PENDING)
+                .set(CarOrderLicense::getDrivingLicenseReviewStatus, reviewStatus)
+                .set(CarOrderLicense::getDrivingLicenseReviewRemark, REVIEW_REJECTED.equals(reviewStatus) ? remark : null)
+                .set(CarOrderLicense::getDrivingLicenseReviewedBy, reviewer)
+                .set(CarOrderLicense::getDrivingLicenseReviewedTime, reviewedTime);
+            license.setDrivingLicenseReviewStatus(reviewStatus);
+            license.setDrivingLicenseReviewRemark(REVIEW_REJECTED.equals(reviewStatus) ? remark : null);
+            license.setDrivingLicenseReviewedBy(reviewer);
+            license.setDrivingLicenseReviewedTime(reviewedTime);
+        } else {
+            update.eq(CarOrderLicense::getRegistrationCertificateReviewStatus, REVIEW_PENDING)
+                .set(CarOrderLicense::getRegistrationCertificateReviewStatus, reviewStatus)
+                .set(CarOrderLicense::getRegistrationCertificateReviewRemark, REVIEW_REJECTED.equals(reviewStatus) ? remark : null)
+                .set(CarOrderLicense::getRegistrationCertificateReviewedBy, reviewer)
+                .set(CarOrderLicense::getRegistrationCertificateReviewedTime, reviewedTime);
+            license.setRegistrationCertificateReviewStatus(reviewStatus);
+            license.setRegistrationCertificateReviewRemark(REVIEW_REJECTED.equals(reviewStatus) ? remark : null);
+            license.setRegistrationCertificateReviewedBy(reviewer);
+            license.setRegistrationCertificateReviewedTime(reviewedTime);
+        }
+        if (REVIEW_REJECTED.equals(reviewStatus)) {
+            update.set(CarOrderLicense::getLicenseStatus, "FORMAL_DOC_REJECTED")
+                .set(CarOrderLicense::getMaterialRemark, remark);
+            license.setLicenseStatus("FORMAL_DOC_REJECTED");
+            license.setMaterialRemark(remark);
+        }
+        if (licenseMapper.update(null, update) != 1) {
+            throw new ServiceException("资料审核状态已变化，请刷新后重试");
+        }
+        String documentName = driving ? "行驶证" : "机动车登记证书（绿本）";
+        appendEvent(license.getId(), "FORMAL_DOC_REVIEW", previousStatus, license.getLicenseStatus(),
+            documentName + (REVIEW_APPROVED.equals(reviewStatus) ? "审核通过" : "审核驳回：" + remark));
+        if (REVIEW_REJECTED.equals(reviewStatus)) {
+            CarOrder order = orderMapper.selectById(license.getOrderId());
+            Long ownerUserId = order == null ? null : (order.getCustomerUserId() == null ? order.getUserId() : order.getCustomerUserId());
+            if (ownerUserId != null) {
+                Integer reviewRound = license.getFormalDocumentReviewRound() == null ? 0 : license.getFormalDocumentReviewRound();
+                String outId = "LICENSE_FORMAL_DOC_REJECTED:" + license.getId() + ":" + documentType + ":" + reviewRound;
+                Map<String, Object> payload = new java.util.LinkedHashMap<>();
+                payload.put("sceneCode", "owner_license_formal_doc_rejected");
+                payload.put("receiverUserId", ownerUserId);
+                payload.put("outId", outId);
+                payload.put("title", "正式上牌资料需重新上传");
+                payload.put("content", "您的" + documentName + "未通过审核，原因：" + remark + "。请进入牌证办理页面重新上传。" );
+                payload.put("businessTargetType", "LICENSE_ORDER");
+                payload.put("businessOrderId", license.getOrderId());
+                outboxService.append("car_order_license", license.getId(), DistMessageNotifyService.EVENT_PERSONAL_SCENE_PUBLISH,
+                    outId, payload);
+            }
+        }
     }
 
     /** 发票由金融部跨部门归档，按专属权限的数据范围校验，不继承牌证经办人权限。 */

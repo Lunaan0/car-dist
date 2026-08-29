@@ -42,6 +42,7 @@ import com.ruoyi.backend.enums.CarStatus;
 import com.ruoyi.backend.enums.PaymentType;
 import com.ruoyi.backend.enums.PaymentBizType;
 import com.ruoyi.backend.enums.SettlementStatus;
+import com.ruoyi.backend.enums.DistUserRoleType;
 import com.ruoyi.backend.mapper.CarOrderInfoMapper;
 import com.ruoyi.backend.mapper.CarOrderLicenseMapper;
 import com.ruoyi.backend.mapper.CarOrderGiftMapper;
@@ -289,13 +290,23 @@ public class OrderServiceImpl implements IOrderService
         // 首次购车时即写入车主长期业务员归属：业务员推荐来源永久锁定，普通购车来源可被更新购车订单刷新。
         // 这里不替换新车自身既有的六级收益快照口径，只为后续配件、售后和充电订单准备统一归属来源。
         if (!freeCarOrder) {
-            OwnerSalesmanAttributionService.ResolvedAttribution ownerAttribution =
-                attributionSnapshotService.findOwnerSalesmanAttribution(customerUserId);
-            // 免费车不得进入推荐、分佣或预付提成链路；普通订单仍冻结原有业务归属。
-            attributionSnapshotService.captureOwnerAttribution(
-                order.getOrderType(), "car_order_commission", order.getId(), order.getOrderNo(),
-                customerUserId, ownerAttribution
-            );
+            DistUser directPromoter = order.getReferrerUserId() == null ? null
+                : distUserService.getById(order.getReferrerUserId());
+            String channel = referralChannel(directPromoter);
+            // 代理和门店自主拓客以订单选择的履约门店为唯一区域归属，不能从推广人原辖区回推。
+            if (DistBusinessAttributionSnapshotService.MODE_AGENT_DIRECT.equals(channel)
+                || DistBusinessAttributionSnapshotService.MODE_STORE_DIRECT.equals(channel)) {
+                attributionSnapshotService.captureIndependentDirectAttribution(order.getOrderType(),
+                    "car_order_commission", order.getId(), order.getOrderNo(), customerUserId,
+                    order.getStoreId(), directPromoter.getId(), roleCode(directPromoter), channel);
+            } else {
+                OwnerSalesmanAttributionService.ResolvedAttribution ownerAttribution =
+                    attributionSnapshotService.findOwnerSalesmanAttribution(customerUserId);
+                attributionSnapshotService.captureOwnerAttribution(order.getOrderType(),
+                    "car_order_commission", order.getId(), order.getOrderNo(), customerUserId, ownerAttribution);
+                attributionSnapshotService.tagDirectPromoter("car_order_commission", order.getId(),
+                    directPromoter == null ? null : directPromoter.getId(), roleCode(directPromoter), channel);
+            }
         }
         outboxService.append(
             "car_order", order.getId(), "CAR_ORDER_CREATED", "CAR_ORDER_CREATED:" + order.getId(),
@@ -452,6 +463,9 @@ public class OrderServiceImpl implements IOrderService
         record.setPromotionCode(referrer == null ? null : referrer.getPromotionCode());
         // 直推收益归属推广发生时的来源门店，不能使用客户最终购车门店。
         record.setReferrerStoreId(referrer == null ? null : referrer.getStoreId());
+        record.setReferrerRoleSnapshot(roleCode(referrer));
+        record.setReferralChannel(referralChannel(referrer));
+        record.setRewardEligibleAtOrder(distributorEligibilityService.canPromote(order.getReferrerUserId()));
         record.setQualificationOrderId(distributorEligibilityService.qualificationSourceOrderId(order.getReferrerUserId()));
         record.setBindUserId(order.getCustomerUserId());
         record.setBindTime(LocalDateTime.now());
@@ -475,6 +489,25 @@ public class OrderServiceImpl implements IOrderService
     private Long resolveEligibleReferrerId(Long referrerUserId) {
         return referrerUserId != null && distributorEligibilityService.canPromote(referrerUserId)
             ? referrerUserId : null;
+    }
+
+    private String referralChannel(DistUser referrer) {
+        if (referrer == null || referrer.getRoleType() == null) {
+            return DistBusinessAttributionSnapshotService.MODE_ORDINARY;
+        }
+        return switch (referrer.getRoleType()) {
+            case SALESMAN -> DistBusinessAttributionSnapshotService.MODE_SALESMAN_DIRECT;
+            case STORE -> DistBusinessAttributionSnapshotService.MODE_STORE_DIRECT;
+            case PROVINCE_AGENT, CITY_AGENT, DISTRICT_AGENT ->
+                DistBusinessAttributionSnapshotService.MODE_AGENT_DIRECT;
+            case OWNER -> DistBusinessAttributionSnapshotService.MODE_OWNER_DIRECT;
+            default -> DistBusinessAttributionSnapshotService.MODE_ORDINARY;
+        };
+    }
+
+    private String roleCode(DistUser user) {
+        DistUserRoleType role = user == null ? null : user.getRoleType();
+        return role == null ? null : role.getCode();
     }
 
     private CarInsuranceProduct resolveEnabledInsuranceProduct(Long insuranceProductId) {
@@ -1650,7 +1683,8 @@ public class OrderServiceImpl implements IOrderService
         // CarOrder 使用 PaymentType 枚举，而 App 订单详情 VO 按接口约定返回付款方式原始字符串（包括 free_car）。
         // BeanUtils 不会跨枚举和字符串类型复制该字段，必须显式转换，否则前端会把空值误判为全款订单。
         vo.setPaymentType(order.getPaymentType() == null ? null : order.getPaymentType().getValue());
-        fillFreeCarProgress(vo, order);
+        CarOrderLicense license = fillLicenseProgress(vo, order);
+        fillFreeCarProgress(vo, order, license);
         if (info != null) {
             PurchaseOrderFlowGuidanceService.Guidance guidance = purchaseOrderFlowGuidanceService.resolve(order, info);
             vo.setFlowNextAction(guidance.nextAction());
@@ -1668,7 +1702,19 @@ public class OrderServiceImpl implements IOrderService
      * 免费车的兑换与双证工单分别属于推广、牌证两个业务域。车主订单页只需要当前阶段与已发生的
      * 核验/交付时间，因此这里按订单汇总成只读摘要，避免 App 为展示进度读取 VIN 或交付凭证。
      */
-    private void fillFreeCarProgress(OrderDetailVo vo, CarOrder order) {
+    /** 为所有购车订单返回牌证状态；不存在牌证工单时保持空值，避免将未创建误报为办理中。 */
+    private CarOrderLicense fillLicenseProgress(OrderDetailVo vo, CarOrder order) {
+        CarOrderLicense license = carOrderLicenseMapper.selectOne(
+            new LambdaQueryWrapper<CarOrderLicense>()
+                .eq(CarOrderLicense::getOrderId, order.getId())
+                .last("LIMIT 1"));
+        if (license != null) {
+            vo.setLicenseStatus(license.getLicenseStatus());
+        }
+        return license;
+    }
+
+    private void fillFreeCarProgress(OrderDetailVo vo, CarOrder order, CarOrderLicense license) {
         if (!PaymentType.FREE_CAR.equals(order.getPaymentType())) {
             return;
         }
@@ -1685,10 +1731,6 @@ public class OrderServiceImpl implements IOrderService
             vo.setFreeCarDeliveredTime(redemption.getDeliveredTime());
         }
 
-        CarOrderLicense license = carOrderLicenseMapper.selectOne(
-            new LambdaQueryWrapper<CarOrderLicense>()
-                .eq(CarOrderLicense::getOrderId, order.getId())
-                .last("LIMIT 1"));
         if (license != null) {
             String licenseStatus = license.getLicenseStatus();
             vo.setFreeCarLicenseStatus(licenseStatus);

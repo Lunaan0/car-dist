@@ -205,10 +205,14 @@ public class LoanReferralBenefitService
         boolean monthly = "MONTHLY".equalsIgnoreCase(redemptionType);
         boolean settlement = "FULL_SETTLEMENT".equalsIgnoreCase(redemptionType);
         if (!monthly && !settlement) throw new ServiceException("兑换类型不支持");
+        DistUserRole settlementRole = settlement ? userRoleService.getById(userId) : null;
+        OwnerReferralV2RuleService.RuleSnapshot settlementRule = settlement
+            ? ruleService.snapshotFor(settlementRole) : null;
         List<CarOrder> orders = ownerLoanOrders(userId);
         List<AppReferralLoanOptionVO> result = new ArrayList<>();
         for (CarOrder order : orders) {
             if (!isActiveLoan(order)) continue;
+            if (settlement && !isSettlementVehicleWithinLimit(order.getId(), settlementRule.carPriceLimitCents())) continue;
             CarOrderRepaymentRecord next = findEarliestUnoccupiedRepayment(order.getId(), null);
             if (monthly && next == null) continue;
             CarOrderInfo info = orderInfoMapper.selectById(order.getId());
@@ -232,6 +236,7 @@ public class LoanReferralBenefitService
     @Transactional(rollbackFor = Exception.class)
     public void submitMonthlyOffset(Long userId, Long referralRecordId, Long loanOrderId) {
         lockOwnerRole(userId);
+        OwnerReferralV2RuleService.RuleSnapshot rule = ruleService.snapshotFor(userRoleService.getById(userId));
         DistLoanReferralBenefit benefit = getOne(new LambdaQueryWrapper<DistLoanReferralBenefit>()
             .eq(DistLoanReferralBenefit::getReferralRecordId, referralRecordId)
             .eq(DistLoanReferralBenefit::getBeneficiaryUserId, userId)
@@ -246,6 +251,7 @@ public class LoanReferralBenefitService
             throw new ServiceException("推荐订单尚未完成交付");
         }
         CarOrder loan = requireOwnerActiveLoan(userId, loanOrderId);
+        assertSettlementVehicleWithinLimit(loan.getId(), rule.carPriceLimitCents());
         CarOrderRepaymentRecord repayment = findEarliestUnoccupiedRepayment(loan.getId(), benefit.getId());
         if (repayment == null) throw new ServiceException("所选贷款当前没有可抵扣期次");
         long amount = value(repayment.getDueAmountCents());
@@ -483,7 +489,7 @@ public class LoanReferralBenefitService
         settlement.setReviewedBy(SecurityUtils.getUserId());
         settlement.setReviewedTime(now);
         if (Boolean.TRUE.equals(dto.getApproved())) {
-            requireOwnerActiveLoan(settlement.getBeneficiaryUserId(), settlement.getLoanOrderId());
+            assertSettlementEligibility(settlement);
             settlement.setSettlementStatus("pending_quote");
             settlement.setRejectReason(null);
             outboxService.append("loan_settlement", settlement.getId(), "LOAN_SETTLEMENT_WORK_CREATED",
@@ -528,6 +534,7 @@ public class LoanReferralBenefitService
         if (!"quoted".equals(settlement.getSettlementStatus())) {
             throw new ServiceException("请先登记有效的银行结清报价");
         }
+        assertSettlementEligibility(settlement);
         if (settlement.getQuoteExpiryDate() == null || settlement.getQuoteExpiryDate().isBefore(LocalDate.now())) {
             throw new ServiceException("银行结清报价已过期，请重新登记");
         }
@@ -867,8 +874,52 @@ public class LoanReferralBenefitService
     }
 
     private long validMilestoneCount(Long userId) {
-        // 新口径按有效车辆推荐关系计数；交付权益状态仍由 DistLoanReferralBenefit 独立维护。
-        return referralRecordService.countValidVehicleReferrals(userId);
+        DistUserRole role = userRoleService.getById(userId);
+        OwnerReferralV2RuleService.RuleSnapshot rule = ruleService.snapshotFor(role);
+        if (role == null || role.getDistributorEffectiveAt() == null) return 0L;
+        return referralRecordService.countLoanSettlementQualifiedOrders(userId,
+            role.getDistributorEffectiveAt(), role.getDistributorEffectiveAt().plusMonths(rule.windowMonths()));
+    }
+
+    /** 审核、报价及付款均重新核验，避免审批期间退款或配置修改绕过资格。 */
+    private void assertSettlementEligibility(DistLoanSettlementCase settlement) {
+        DistUserRole role = userRoleService.getById(settlement.getBeneficiaryUserId());
+        OwnerReferralV2RuleService.RuleSnapshot current = ruleService.snapshotFor(role);
+        int target = settlement.getTargetReferralCount() != null && settlement.getTargetReferralCount() > 0
+            ? settlement.getTargetReferralCount() : current.milestoneTarget();
+        int months = settlement.getWindowMonths() != null && settlement.getWindowMonths() > 0
+            ? settlement.getWindowMonths() : current.windowMonths();
+        long limit = settlement.getCarPriceLimitCents() != null && settlement.getCarPriceLimitCents() > 0
+            ? settlement.getCarPriceLimitCents() : current.carPriceLimitCents();
+        if (role == null || role.getDistributorEffectiveAt() == null
+            || referralRecordService.countLoanSettlementQualifiedOrders(settlement.getBeneficiaryUserId(),
+                role.getDistributorEffectiveAt(), role.getDistributorEffectiveAt().plusMonths(months)) < target) {
+            throw new ServiceException("有效推荐成交订单已不足贷款结清要求，请重新核验");
+        }
+        requireOwnerActiveLoan(settlement.getBeneficiaryUserId(), settlement.getLoanOrderId());
+        assertSettlementVehicleWithinLimit(settlement.getLoanOrderId(), limit);
+    }
+
+    private boolean isSettlementVehicleWithinLimit(Long orderId, long limit) {
+        try { return limit > 0 && settlementVehiclePriceCents(orderId) <= limit; }
+        catch (ServiceException ex) { return false; }
+    }
+
+    private void assertSettlementVehicleWithinLimit(Long orderId, long limit) {
+        if (limit <= 0 || settlementVehiclePriceCents(orderId) > limit) {
+            throw new ServiceException("所选贷款车辆裸车成交价超过贷款结清车型价格上限");
+        }
+    }
+
+    /** 优先读取订单冻结裸车成交价，兼容历史 carPriceCents 与车型版本价格。 */
+    private long settlementVehiclePriceCents(Long orderId) {
+        CarOrderInfo info = orderInfoMapper.selectById(orderId);
+        if (info == null) throw new ServiceException("所选贷款车辆缺少订单算价信息");
+        if (info.getBaseVehiclePriceCents() != null && info.getBaseVehiclePriceCents() > 0) return info.getBaseVehiclePriceCents();
+        if (info.getCarPriceCents() != null && info.getCarPriceCents() > 0) return info.getCarPriceCents();
+        CarVariant variant = info.getVariantId() == null ? null : carVariantMapper.selectById(info.getVariantId());
+        if (variant != null && variant.getPriceCents() != null && variant.getPriceCents() > 0) return variant.getPriceCents();
+        throw new ServiceException("所选贷款车辆缺少可核验的裸车成交价");
     }
 
     private List<CarOrder> ownerLoanOrders(Long userId) {

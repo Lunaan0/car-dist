@@ -29,7 +29,18 @@ public class CarOrderLicenseDetailVO extends CarOrderLicensePageVO {
     private LocalDateTime selectionTime;
     private String drivingLicenseNo;
     private String drivingLicenseObjectKey;
+    private String drivingLicenseReviewStatus;
+    private String drivingLicenseReviewRemark;
+    private String drivingLicenseReviewedBy;
+    @JsonFormat(pattern = "yyyy-MM-dd HH:mm:ss")
+    private LocalDateTime drivingLicenseReviewedTime;
     private String registrationArchiveObjectKey;
+    private String registrationCertificateReviewStatus;
+    private String registrationCertificateReviewRemark;
+    private String registrationCertificateReviewedBy;
+    @JsonFormat(pattern = "yyyy-MM-dd HH:mm:ss")
+    private LocalDateTime registrationCertificateReviewedTime;
+    private Integer formalDocumentReviewRound;
     private Long quotedPurchaseTaxCents;
     private Long quotedLicenseFeeCents;
     private Long confirmedPurchaseTaxCents;

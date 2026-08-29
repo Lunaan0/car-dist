@@ -51,6 +51,9 @@ public class DeliveryRuleConfigServiceImpl implements IDeliveryRuleConfigService
     private static final String REFERRAL_STORE_REWARD_KEY = "dist.referral.owner.store.reward.cents";
     private static final String FREE_CAR_TARGET_KEY = "dist.referral.owner.free-car.target-count";
     private static final String FREE_CAR_PRICE_LIMIT_KEY = "dist.referral.owner.free-car.price-limit-cents";
+    private static final String LOAN_SETTLEMENT_TARGET_KEY = "dist.referral.owner.v2.milestone-target";
+    private static final String LOAN_SETTLEMENT_WINDOW_KEY = "dist.referral.owner.v2.window-months";
+    private static final String LOAN_SETTLEMENT_PRICE_LIMIT_KEY = "dist.referral.owner.v2.car-price-limit-cents";
     private static final String MANAGER_REWARD_KEY = "dist.reward.manager.cents";
     private static final String DISTRIBUTOR_STORE_REWARD_KEY = "dist.reward.store.distributor.cents";
     private static final String STORE_STORE_REWARD_KEY = "dist.reward.store.store.cents";
@@ -132,6 +135,9 @@ public class DeliveryRuleConfigServiceImpl implements IDeliveryRuleConfigService
         config.setReferralStoreRewardCents(getLongConfig(REFERRAL_STORE_REWARD_KEY, DEFAULT_REFERRAL_STORE_REWARD_CENTS));
         config.setFreeCarTargetCount(getIntegerConfig(FREE_CAR_TARGET_KEY, DEFAULT_FREE_CAR_TARGET_COUNT));
         config.setFreeCarPriceLimitCents(getLongConfig(FREE_CAR_PRICE_LIMIT_KEY, DEFAULT_FREE_CAR_PRICE_LIMIT_CENTS));
+        config.setLoanSettlementTargetCount(getIntegerConfig(LOAN_SETTLEMENT_TARGET_KEY, 10));
+        config.setLoanSettlementWindowMonths(getIntegerConfig(LOAN_SETTLEMENT_WINDOW_KEY, 36));
+        config.setLoanSettlementCarPriceLimitCents(getLongConfig(LOAN_SETTLEMENT_PRICE_LIMIT_KEY, 20000000L));
         config.setManagerRewardCents(getLongConfig(MANAGER_REWARD_KEY, DEFAULT_MANAGER_REWARD_CENTS));
         config.setDistributorStoreRewardCents(getLongConfig(
             DISTRIBUTOR_STORE_REWARD_KEY, DEFAULT_DISTRIBUTOR_STORE_REWARD_CENTS));
@@ -222,6 +228,15 @@ public class DeliveryRuleConfigServiceImpl implements IDeliveryRuleConfigService
         upsertConfig(FREE_CAR_PRICE_LIMIT_KEY, "免费车补贴上限(分)",
             String.valueOf(valueOrDefault(dto.getFreeCarPriceLimitCents(), DEFAULT_FREE_CAR_PRICE_LIMIT_CENTS)),
             "超出补贴上限和车辆落地费用由用户承担");
+        upsertConfig(LOAN_SETTLEMENT_TARGET_KEY, "贷款结清累计成交台数",
+            String.valueOf(integerOrDefault(dto.getLoanSettlementTargetCount(), 10)),
+            "贷款结清资格周期内完成合同、尾款和交付的有效推荐成交台数");
+        upsertConfig(LOAN_SETTLEMENT_WINDOW_KEY, "贷款结清累计周期(月)",
+            String.valueOf(integerOrDefault(dto.getLoanSettlementWindowMonths(), 36)),
+            "从分销资格生效时间起计算的贷款结清资格周期");
+        upsertConfig(LOAN_SETTLEMENT_PRICE_LIMIT_KEY, "贷款结清车型价格上限(分)",
+            String.valueOf(valueOrDefault(dto.getLoanSettlementCarPriceLimitCents(), 20000000L)),
+            "仅限制申请结清的本人贷款车辆裸车成交价");
         upsertConfig(MANAGER_REWARD_KEY, "营销主管管理奖(分)",
             String.valueOf(valueOrDefault(dto.getManagerRewardCents(), DEFAULT_MANAGER_REWARD_CENTS)),
             "下级推广订单完成后，首个有效同门店营销主管的管理奖");
@@ -468,6 +483,9 @@ public class DeliveryRuleConfigServiceImpl implements IDeliveryRuleConfigService
         dto.setReferralStoreRewardCents(DEFAULT_REFERRAL_STORE_REWARD_CENTS);
         dto.setFreeCarTargetCount(DEFAULT_FREE_CAR_TARGET_COUNT);
         dto.setFreeCarPriceLimitCents(DEFAULT_FREE_CAR_PRICE_LIMIT_CENTS);
+        dto.setLoanSettlementTargetCount(10);
+        dto.setLoanSettlementWindowMonths(36);
+        dto.setLoanSettlementCarPriceLimitCents(20000000L);
         dto.setManagerRewardCents(DEFAULT_MANAGER_REWARD_CENTS);
         dto.setDistributorStoreRewardCents(DEFAULT_DISTRIBUTOR_STORE_REWARD_CENTS);
         dto.setStoreStoreRewardCents(DEFAULT_STORE_STORE_REWARD_CENTS);

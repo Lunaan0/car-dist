@@ -172,6 +172,14 @@ public class OwnerLicenseApplicationService {
             throw new ServiceException("确认交车后才能上传行驶证和机动车登记证书");
         }
         String normalizedType = normalizeArchiveMaterialType(materialType);
+        String reviewStatus = ARCHIVE_MATERIAL_DRIVING_LICENSE.equals(normalizedType)
+            ? license.getDrivingLicenseReviewStatus() : license.getRegistrationCertificateReviewStatus();
+        if ("APPROVED".equals(reviewStatus)) {
+            throw new ServiceException("已审核通过的正式资料不能替换");
+        }
+        if ("PENDING".equals(reviewStatus)) {
+            throw new ServiceException("该正式资料正在审核中，请勿重复上传");
+        }
         if (ARCHIVE_MATERIAL_DRIVING_LICENSE.equals(normalizedType)) {
             normalizeDrivingLicenseNo(drivingLicenseNo);
         }
@@ -204,17 +212,37 @@ public class OwnerLicenseApplicationService {
             .in(CarOrderLicense::getLicenseStatus, FORMAL_DOCUMENT_STATUSES);
         String eventContent;
         if (ARCHIVE_MATERIAL_DRIVING_LICENSE.equals(normalizedType)) {
+            update.and(wrapper -> wrapper.isNull(CarOrderLicense::getDrivingLicenseReviewStatus)
+                .or().eq(CarOrderLicense::getDrivingLicenseReviewStatus, "REJECTED"));
             String normalizedNo = normalizeDrivingLicenseNo(drivingLicenseNo);
             update.set(CarOrderLicense::getDrivingLicenseNo, normalizedNo)
-                .set(CarOrderLicense::getDrivingLicenseObjectKey, objectKey);
+                .set(CarOrderLicense::getDrivingLicenseObjectKey, objectKey)
+                .set(CarOrderLicense::getDrivingLicenseReviewStatus, "PENDING")
+                .set(CarOrderLicense::getDrivingLicenseReviewRemark, null)
+                .set(CarOrderLicense::getDrivingLicenseReviewedBy, null)
+                .set(CarOrderLicense::getDrivingLicenseReviewedTime, null);
             license.setDrivingLicenseNo(normalizedNo);
             license.setDrivingLicenseObjectKey(objectKey);
+            license.setDrivingLicenseReviewStatus("PENDING");
+            license.setDrivingLicenseReviewRemark(null);
+            license.setDrivingLicenseReviewedBy(null);
+            license.setDrivingLicenseReviewedTime(null);
             eventContent = "车主上传行驶证，等待牌证部归档";
         } else {
+            update.and(wrapper -> wrapper.isNull(CarOrderLicense::getRegistrationCertificateReviewStatus)
+                .or().eq(CarOrderLicense::getRegistrationCertificateReviewStatus, "REJECTED"));
             update.set(CarOrderLicense::getRegistrationArchiveObjectKey, objectKey)
-                .set(CarOrderLicense::getFormalRegistrationCertificateObjectKey, objectKey);
+                .set(CarOrderLicense::getFormalRegistrationCertificateObjectKey, objectKey)
+                .set(CarOrderLicense::getRegistrationCertificateReviewStatus, "PENDING")
+                .set(CarOrderLicense::getRegistrationCertificateReviewRemark, null)
+                .set(CarOrderLicense::getRegistrationCertificateReviewedBy, null)
+                .set(CarOrderLicense::getRegistrationCertificateReviewedTime, null);
             license.setRegistrationArchiveObjectKey(objectKey);
             license.setFormalRegistrationCertificateObjectKey(objectKey);
+            license.setRegistrationCertificateReviewStatus("PENDING");
+            license.setRegistrationCertificateReviewRemark(null);
+            license.setRegistrationCertificateReviewedBy(null);
+            license.setRegistrationCertificateReviewedTime(null);
             eventContent = "车主上传机动车登记证书（绿本），等待牌证部归档";
         }
         String normalizedFormalPlateNo = normalizeOptionalPlateNo(formalPlateNo);
@@ -224,12 +252,19 @@ public class OwnerLicenseApplicationService {
         }
         boolean bothUploaded = license.getDrivingLicenseObjectKey() != null
             && license.getFormalRegistrationCertificateObjectKey() != null;
-        if (bothUploaded) {
+        boolean hasRejectedDocument = "REJECTED".equals(license.getDrivingLicenseReviewStatus())
+            || "REJECTED".equals(license.getRegistrationCertificateReviewStatus());
+        if (bothUploaded && !hasRejectedDocument) {
             update.set(CarOrderLicense::getLicenseStatus, "FORMAL_DOC_REVIEW");
             update.set(CarOrderLicense::getMaterialRemark, null);
             license.setLicenseStatus("FORMAL_DOC_REVIEW");
             license.setMaterialRemark(null);
+        } else if ("FORMAL_DOC_REJECTED".equals(license.getLicenseStatus())) {
+            update.set(CarOrderLicense::getLicenseStatus, "FORMAL_DOC_REJECTED");
         }
+        int round = license.getFormalDocumentReviewRound() == null ? 0 : license.getFormalDocumentReviewRound();
+        update.set(CarOrderLicense::getFormalDocumentReviewRound, round + 1);
+        license.setFormalDocumentReviewRound(round + 1);
         if (licenseMapper.update(null, update) != 1) {
             throw new ServiceException("牌证工单状态已变化，请刷新后重试");
         }
@@ -329,9 +364,14 @@ public class OwnerLicenseApplicationService {
         result.setFinalPlateNo(license.getPlateNo());
         result.setDrivingLicenseNo(license.getDrivingLicenseNo());
         result.setDrivingLicenseUploaded(license.getDrivingLicenseObjectKey() != null);
+        result.setDrivingLicenseReviewStatus(license.getDrivingLicenseReviewStatus());
+        result.setDrivingLicenseReviewRemark(license.getDrivingLicenseReviewRemark());
         result.setRegistrationArchiveUploaded(license.getRegistrationArchiveObjectKey() != null);
         result.setRegistrationCertificateUploaded(license.getFormalRegistrationCertificateObjectKey() != null
             || license.getRegistrationArchiveObjectKey() != null);
+        result.setRegistrationCertificateReviewStatus(license.getRegistrationCertificateReviewStatus());
+        result.setRegistrationCertificateReviewRemark(license.getRegistrationCertificateReviewRemark());
+        result.setFormalDocumentReviewRound(license.getFormalDocumentReviewRound());
         result.setMaterialRemark(license.getMaterialRemark());
         return result;
     }

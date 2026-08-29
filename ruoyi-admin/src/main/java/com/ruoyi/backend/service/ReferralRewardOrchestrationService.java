@@ -139,14 +139,15 @@ public class ReferralRewardOrchestrationService {
         if (record == null || !isEffectiveReferralOrder(order)) {
             return;
         }
-        String v3Mode = ownerReferralProgramService == null ? null
+        boolean ownerProgram = usesOwnerReferralProgram(record);
+        String v3Mode = !ownerProgram || ownerReferralProgramService == null ? null
             : ownerReferralProgramService.onReferralDeposit(order, record);
         if (v3Mode != null && !MODE_LOAN_OFFSET.equals(v3Mode)) {
             // V3 的现金冻结、待选模式和免费车权益均由统一方案服务落库，避免 V2 编排重复记账。
             return;
         }
-        String frozenMode = loanReferralBenefitService.freezeRewardMode(
-            record.getReferrerId(), order, record);
+        String frozenMode = ownerProgram
+            ? loanReferralBenefitService.freezeRewardMode(record.getReferrerId(), order, record) : null;
         if (v3Mode != null && MODE_LOAN_OFFSET.equals(v3Mode)) {
             record = findCarReferral(order.getId());
             record.setRuleVersion(OwnerReferralProgramService.RULE_VERSION);
@@ -178,13 +179,13 @@ public class ReferralRewardOrchestrationService {
             + (record.getDeliveryBonusCents() == null ? 0L : record.getDeliveryBonusCents()));
         record.setStatus("deposit_paid");
         record.setOrderBonusPaid(v2Cash ? 1 : 0);
-        record.setSettleStatus(v2Cash ? "partial" : "pending");
+        record.setSettleStatus(v2Cash ? "partial" : "frozen");
         referralRecordService.updateById(record);
 
         createIncome(record.getReferrerId(), record, "car_order_bonus", "referral",
             record.getBusinessNo() + ":cash:2000", orderReward,
             v2Cash ? "available" : "pending", v2Cash ? order.getDepositPaidTime() : null,
-            order.getCustomerUserId(), "direct_promoter");
+            order.getCustomerUserId(), directPromoterRole(record));
     }
 
     private void markFinalPaymentReached(Long orderId) {
@@ -204,7 +205,7 @@ public class ReferralRewardOrchestrationService {
             && MODE_LOAN_OFFSET.equals(record.getRewardMode());
         boolean v2Cash = OwnerReferralV2RuleService.RULE_VERSION.equals(record.getRuleVersion())
             && MODE_CASH.equals(record.getRewardMode());
-        record.setSettleStatus(v2LoanOffset ? "benefit_pending" : (v2Cash ? "partial" : "pending"));
+        record.setSettleStatus(v2LoanOffset ? "benefit_pending" : (v2Cash ? "partial" : "frozen"));
         referralRecordService.updateById(record);
     }
 
@@ -228,7 +229,7 @@ public class ReferralRewardOrchestrationService {
         createIncome(record.getReferrerId(), record, "car_delivery_bonus", "referral",
             record.getBusinessNo() + ":cash:3000", deliveryReward,
             v2Cash ? "available" : "pending", v2Cash ? order.getDeliveredTime() : null,
-            order.getCustomerUserId(), "direct_promoter");
+            order.getCustomerUserId(), directPromoterRole(record));
     }
 
     private void releaseCarRewards(Long orderId) {
@@ -240,7 +241,7 @@ public class ReferralRewardOrchestrationService {
         }
         accrueOrderRewardWhenEligible(order);
         record = findCarReferral(orderId);
-        String v3Mode = ownerReferralProgramService == null ? null
+        String v3Mode = !usesOwnerReferralProgram(record) || ownerReferralProgramService == null ? null
             : ownerReferralProgramService.onReferralDelivered(order, record);
         if (v3Mode != null) {
             if (MODE_LOAN_OFFSET.equals(v3Mode)) {
@@ -370,7 +371,7 @@ public class ReferralRewardOrchestrationService {
             && MODE_CASH.equals(record.getRewardMode());
         record.setOrderPaidTime(null);
         record.setStatus("deposit_paid");
-        record.setSettleStatus(loanOffset ? "benefit_pending" : (v2Cash ? "partial" : "pending"));
+        record.setSettleStatus(loanOffset ? "benefit_pending" : (v2Cash ? "partial" : "frozen"));
         record.setCancelledTime(null);
         referralRecordService.updateById(record);
     }
@@ -812,6 +813,12 @@ public class ReferralRewardOrchestrationService {
     private void createManagerBonusOnDeposit(CarOrder order, DistReferralRecord record) {
         DistBusinessAttributionSnapshot snapshot =
             attributionSnapshotService.find("car_order_commission", order.getId());
+        if (snapshot != null && (DistBusinessAttributionSnapshotService.MODE_AGENT_DIRECT
+                .equals(snapshot.getAttributionMode())
+            || DistBusinessAttributionSnapshotService.MODE_STORE_DIRECT
+                .equals(snapshot.getAttributionMode()))) {
+            return;
+        }
         DistBusinessAttributionSnapshotService.AttributionNode manager =
             attributionSnapshotService.readNodes(snapshot).stream()
                 .filter(node -> DistBusinessAttributionSnapshotService.LEVEL_MANAGER_SCOPE
@@ -834,6 +841,17 @@ public class ReferralRewardOrchestrationService {
             configured(ruleConfigService.getConfig().getManagerRewardCents(), MANAGER_BONUS_CENTS),
             "available", order.getDepositPaidTime(), subordinateUserId, "subordinate_promoter",
             "{\"version\":\"marketing_manager_team_v1\",\"trigger\":\"deposit_paid\"}");
+    }
+
+    private String directPromoterRole(DistReferralRecord record) {
+        return record == null || record.getReferrerRoleSnapshot() == null
+            ? "direct_promoter" : record.getReferrerRoleSnapshot();
+    }
+
+    /** 历史记录没有角色快照时保持原车主转介绍流程；新角色直推走统一现金双阶段奖励。 */
+    private boolean usesOwnerReferralProgram(DistReferralRecord record) {
+        return record == null || record.getReferrerRoleSnapshot() == null
+            || DistUserRoleType.OWNER.getCode().equals(record.getReferrerRoleSnapshot());
     }
 
     /**

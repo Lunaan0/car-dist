@@ -22,11 +22,12 @@ import java.util.Map;
 class MessageNotifyConfigAssembler {
 
     private static final String CONFIG_DESCRIPTION =
-        "统一维护订单、线索、售后、续保、佣金、提现、业绩、系统公告、权益、异常任务、维保改期、车辆保养、月供逾期和月供到期十四类消息的触达规则、文案模板与推送时机";
+        "统一维护订单、线索、售后、续保、佣金、提现、业绩、系统公告、权益、异常任务、维保改期、技师派单、车辆保养、月供逾期、月供到期、门店新人申请和正式双证驳回十七类消息的触达规则、文案模板与推送时机";
     private static final List<String> SCENE_ORDER = List.of(
         "order", "lead", "after_sale", "insurance_renewal", "commission", "withdrawal", "performance",
-        "system_announcement", "benefit", "exception", "maintenance_appointment_change", "vehicle_maintenance_due",
-        "repayment_overdue", "repayment_due_reminder", "store_staff_application");
+        "system_announcement", "benefit", "exception", "maintenance_appointment_change", "technician_order_assignment",
+        "vehicle_maintenance_due",
+        "repayment_overdue", "repayment_due_reminder", "store_staff_application", "owner_license_formal_doc_rejected");
     /**
      * 月供场景由金融模块人工触发，但仍必须纳入统一通知配置的完整目录。
      * 否则即使迁移已写入场景表，配置装配时也会将其过滤，Outbox 消费端就无法找到场景并持续重试。
@@ -262,6 +263,13 @@ class MessageNotifyConfigAssembler {
                 target.setAppPushEnabled(true);
                 target.setWechatEnabled(false);
             }
+            if ("technician_order_assignment".equals(sceneCode)) {
+                // 派单成功即需在技师收件箱留痕，不能受历史配置或旧版配置页遗漏该场景的影响。
+                target.setSceneEnabled(true);
+                target.setAppPushEnabled(true);
+                target.setSmsEnabled(false);
+                target.setWechatEnabled(false);
+            }
             scenes.add(target);
         }
         config.setSceneConfigs(scenes);
@@ -292,6 +300,13 @@ class MessageNotifyConfigAssembler {
                 // 改期站内消息属于业务审计的一部分，配置页不得关闭；外部短信仍保留独立开关。
                 target.setSceneEnabled(true);
                 target.setAppPushEnabled(true);
+                target.setWechatEnabled(false);
+            }
+            if ("technician_order_assignment".equals(sceneCode)) {
+                // 技师派单只生成个人站内消息，避免管理端误开外部渠道后重复触达或消耗第三方额度。
+                target.setSceneEnabled(true);
+                target.setAppPushEnabled(true);
+                target.setSmsEnabled(false);
                 target.setWechatEnabled(false);
             }
             target.setSortOrder(source.getSortOrder());
@@ -353,6 +368,12 @@ class MessageNotifyConfigAssembler {
         if ("store_staff_application".equals(sceneCode)) {
             return buildStoreStaffApplicationScene();
         }
+        if ("owner_license_formal_doc_rejected".equals(sceneCode)) {
+            return buildFormalDocumentRejectedScene();
+        }
+        if ("technician_order_assignment".equals(sceneCode)) {
+            return buildTechnicianOrderAssignmentScene();
+        }
         RepaymentSceneDefinition repaymentScene = REPAYMENT_SCENES.get(sceneCode);
         if (repaymentScene != null) {
             return buildRepaymentScene(sceneCode, repaymentScene);
@@ -380,6 +401,54 @@ class MessageNotifyConfigAssembler {
         scene.setWechatContentExample(WECHAT_CONTENT_EXAMPLE_MAP.get(sceneCode));
         scene.setSortOrder(SCENE_ORDER.indexOf(sceneCode) + 1);
         scene.setRemark("支持总部统一调整触达规则与文案模板");
+        return scene;
+    }
+
+    private DistMessageNotifySceneDTO buildFormalDocumentRejectedScene() {
+        DistMessageNotifySceneDTO scene = new DistMessageNotifySceneDTO();
+        scene.setSceneCode("owner_license_formal_doc_rejected");
+        scene.setSceneName("正式双证驳回");
+        scene.setBusinessTypeCode("car_order_license");
+        scene.setBusinessTypeName("车辆牌证");
+        scene.setSceneDescription("牌证部驳回车主正式双证后，提醒车主重新上传对应资料");
+        scene.setTriggerTimingCode("formal_document_rejected");
+        scene.setTriggerTimingName("正式双证逐项审核驳回后立即触发");
+        scene.setReceiverScope("购车客户");
+        scene.setSceneEnabled(true);
+        scene.setAppPushEnabled(true);
+        scene.setAppPushTitleTemplate("正式上牌资料需重新上传");
+        scene.setAppPushContentTemplate("您的{documentName}未通过审核，原因：{reviewRemark}。请进入牌证办理页面重新上传。");
+        scene.setAppPushRedirectPath("/pages/owner/license-application");
+        scene.setSmsEnabled(false);
+        scene.setWechatEnabled(false);
+        scene.setSortOrder(SCENE_ORDER.indexOf("owner_license_formal_doc_rejected") + 1);
+        scene.setRemark("仅生成车主 App 站内信，不发送短信和微信");
+        return scene;
+    }
+
+    /** 技师派单仅需写入被指派技师的个人通知中心，不应进入外部消息渠道。 */
+    private DistMessageNotifySceneDTO buildTechnicianOrderAssignmentScene() {
+        DistMessageNotifySceneDTO scene = new DistMessageNotifySceneDTO();
+        scene.setSceneCode("technician_order_assignment");
+        scene.setSceneName("技师服务派单");
+        scene.setBusinessTypeCode("technician_order");
+        scene.setBusinessTypeName("技师服务订单");
+        scene.setSceneDescription("后台人工派单或系统自动派单成功后，向被指派技师生成个人站内消息");
+        scene.setTriggerTimingCode("order_assigned");
+        scene.setTriggerTimingName("服务订单指派成功后");
+        scene.setReceiverScope("被指派技师");
+        scene.setSceneEnabled(true);
+        scene.setAppPushEnabled(true);
+        scene.setAppPushTitleTemplate("收到新的服务派单");
+        scene.setAppPushContentTemplate("您收到一笔{orderType}派单，订单号：{orderNo}，请及时确认。");
+        scene.setAppPushRedirectPath("/pages/owner/technician-service");
+        scene.setSmsEnabled(false);
+        scene.setSmsContentExample("您收到新的服务派单，请登录 App 查看。");
+        scene.setWechatEnabled(false);
+        scene.setWechatPagePath("/pages/owner/technician-service");
+        scene.setWechatContentExample("本场景不发送微信订阅消息");
+        scene.setSortOrder(SCENE_ORDER.indexOf("technician_order_assignment") + 1);
+        scene.setRemark("仅生成 App 个人站内消息，不生成后台待办，短信和微信固定关闭");
         return scene;
     }
 
@@ -442,6 +511,7 @@ class MessageNotifyConfigAssembler {
     private boolean isExternalChannelEnabled(String sceneCode) {
         return !"exception".equals(sceneCode)
             && !"maintenance_appointment_change".equals(sceneCode)
+            && !"technician_order_assignment".equals(sceneCode)
             && !"vehicle_maintenance_due".equals(sceneCode)
             && !"store_staff_application".equals(sceneCode)
             && !REPAYMENT_SCENES.containsKey(sceneCode);
@@ -450,6 +520,7 @@ class MessageNotifyConfigAssembler {
     private String sceneName(String sceneCode) {
         RepaymentSceneDefinition repaymentScene = REPAYMENT_SCENES.get(sceneCode);
         if ("store_staff_application".equals(sceneCode)) return "门店新人申请";
+        if ("technician_order_assignment".equals(sceneCode)) return "技师服务派单";
         return repaymentScene == null ? SCENE_NAME_MAP.get(sceneCode) : repaymentScene.sceneName();
     }
 

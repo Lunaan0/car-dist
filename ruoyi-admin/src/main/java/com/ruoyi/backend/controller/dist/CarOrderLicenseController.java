@@ -8,6 +8,7 @@ import com.ruoyi.backend.entity.dto.CarOrderLicenseTempPlateReviewDTO;
 import com.ruoyi.backend.entity.dto.CarOrderLicenseMortgageDTO;
 import com.ruoyi.backend.entity.dto.CarOrderLicenseTempPlateSaveDTO;
 import com.ruoyi.backend.entity.dto.CarOrderLicenseFormalDocRejectDTO;
+import com.ruoyi.backend.entity.dto.CarOrderLicenseFormalDocReviewDTO;
 import com.ruoyi.backend.entity.dto.CarOrderLicenseMaterialSaveDTO;
 import com.ruoyi.backend.entity.dto.CarOrderLicensePageDTO;
 import com.ruoyi.backend.entity.dto.CarOrderLicenseProgressDTO;
@@ -184,6 +185,14 @@ public class CarOrderLicenseController {
     @PutMapping("/formal-doc-reject")
     public Result<Void> rejectFormalDocuments(@Valid @RequestBody CarOrderLicenseFormalDocRejectDTO dto) {
         licenseService.rejectFormalDocuments(dto);
+        return Result.success();
+    }
+
+    @PreAuthorize("@ss.hasPermi('dist:car-order-license:edit')")
+    @Log(title = "正式双证逐项审核", businessType = BusinessType.UPDATE)
+    @PutMapping("/formal-doc-review")
+    public Result<Void> reviewFormalDocument(@Valid @RequestBody CarOrderLicenseFormalDocReviewDTO dto) {
+        licenseService.reviewFormalDocument(dto);
         return Result.success();
     }
 

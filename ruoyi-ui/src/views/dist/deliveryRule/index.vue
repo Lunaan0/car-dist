@@ -126,6 +126,18 @@
             <span class="form-suffix">元</span>
             <div class="form-help">赠车订单原价不变，超出上限及保险、税费等由用户承担。</div>
           </el-form-item>
+          <el-form-item label="贷款结清累计成交台数" prop="loanSettlementTargetCount">
+            <el-input-number v-model="form.loanSettlementTargetCount" :min="1" :precision="0" controls-position="right" />
+            <span class="form-suffix">台</span>
+          </el-form-item>
+          <el-form-item label="贷款结清累计周期" prop="loanSettlementWindowMonths">
+            <el-input-number v-model="form.loanSettlementWindowMonths" :min="1" :precision="0" controls-position="right" />
+            <span class="form-suffix">月</span>
+          </el-form-item>
+          <el-form-item label="贷款结清车型价格上限" prop="loanSettlementCarPriceLimitYuan">
+            <el-input-number v-model="form.loanSettlementCarPriceLimitYuan" :min="0.01" :precision="2" :step="1000" controls-position="right" />
+            <span class="form-suffix">元</span>
+          </el-form-item>
           <el-form-item label="业务员荐店奖励" prop="distributorStoreRewardYuan">
             <el-input-number v-model="form.distributorStoreRewardYuan" :min="0" :precision="2" :step="100" controls-position="right" />
             <span class="form-suffix">元</span>
@@ -236,6 +248,9 @@ const buildDefaultForm = () => ({
   referralDeliveryRewardYuan: 3000,
   freeCarTargetCount: 10,
   freeCarPriceLimitYuan: 110000,
+  loanSettlementTargetCount: 10,
+  loanSettlementWindowMonths: 36,
+  loanSettlementCarPriceLimitYuan: 200000,
   distributorStoreRewardYuan: 10000,
   storeStoreRewardYuan: 30000,
   fixedNewCarCommissionEnabled: true,
@@ -349,6 +364,9 @@ export default {
         referralDeliveryRewardYuan: this.fenToYuanNumber(data.referralDeliveryRewardCents, base.referralDeliveryRewardYuan),
         freeCarTargetCount: Number(data.freeCarTargetCount || base.freeCarTargetCount),
         freeCarPriceLimitYuan: this.fenToYuanNumber(data.freeCarPriceLimitCents, base.freeCarPriceLimitYuan),
+        loanSettlementTargetCount: Number(data.loanSettlementTargetCount || base.loanSettlementTargetCount),
+        loanSettlementWindowMonths: Number(data.loanSettlementWindowMonths || base.loanSettlementWindowMonths),
+        loanSettlementCarPriceLimitYuan: this.fenToYuanNumber(data.loanSettlementCarPriceLimitCents, base.loanSettlementCarPriceLimitYuan),
         distributorStoreRewardYuan: this.fenToYuanNumber(data.distributorStoreRewardCents !== undefined ? data.distributorStoreRewardCents : data.referralStoreRewardCents, base.distributorStoreRewardYuan),
         storeStoreRewardYuan: this.fenToYuanNumber(data.storeStoreRewardCents, base.storeStoreRewardYuan),
         fixedNewCarCommissionEnabled: data.fixedNewCarCommissionEnabled !== false,
@@ -400,6 +418,9 @@ export default {
         referralDeliveryRewardCents: this.yuanToFen(this.form.referralDeliveryRewardYuan),
         freeCarTargetCount: this.form.freeCarTargetCount,
         freeCarPriceLimitCents: this.yuanToFen(this.form.freeCarPriceLimitYuan),
+        loanSettlementTargetCount: this.form.loanSettlementTargetCount,
+        loanSettlementWindowMonths: this.form.loanSettlementWindowMonths,
+        loanSettlementCarPriceLimitCents: this.yuanToFen(this.form.loanSettlementCarPriceLimitYuan),
         // 旧字段继续跟随业务员荐店奖励，避免旧客户端保存时覆盖新规则。
         referralStoreRewardCents: this.yuanToFen(this.form.distributorStoreRewardYuan),
         distributorStoreRewardCents: this.yuanToFen(this.form.distributorStoreRewardYuan),
