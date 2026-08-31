@@ -5,6 +5,9 @@ import com.ruoyi.common.exception.ServiceException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.core.env.Environment;
+import org.springframework.core.env.StandardEnvironment;
 import org.springframework.stereotype.Service;
 
 import javax.crypto.Cipher;
@@ -44,8 +47,13 @@ public class BankCardCryptoServiceImpl implements BankCardCryptoService {
      * @param keyBase64 配置项 {@code app.finance.bank-card-encryption-key}，允许为空（开发环境常见），
      *                  但实际加解密调用前必须配置好有效密钥。
      */
+    @Autowired
     public BankCardCryptoServiceImpl(@Value("${app.finance.bank-card-encryption-key:}") String keyBase64,
-                                     @Value("${app.finance.bank-card-encryption-mock-enabled:false}") boolean mockEnabled) {
+                                     @Value("${app.finance.bank-card-encryption-mock-enabled:false}") boolean mockEnabled,
+                                     Environment environment) {
+        if (mockEnabled && isProductionProfile(environment)) {
+            throw new ServiceException("生产环境禁止启用银行卡加密模拟模式");
+        }
         if (keyBase64 == null || keyBase64.isBlank()) {
             if (mockEnabled) {
                 log.warn("未配置银行卡加密密钥，当前仅按模拟提现流程使用内置演示密钥；生产环境必须关闭模拟模式并配置独立密钥");
@@ -67,6 +75,25 @@ public class BankCardCryptoServiceImpl implements BankCardCryptoService {
                 "银行卡加密密钥必须是 " + AES_256_KEY_BYTES + " 字节 Base64 值，当前长度=" + decoded.length);
         }
         key = decoded;
+    }
+
+    /** 保留测试和少量内部调用使用的双参数构造器，默认按非生产环境处理。 */
+    public BankCardCryptoServiceImpl(String keyBase64, boolean mockEnabled) {
+        this(keyBase64, mockEnabled, new StandardEnvironment());
+    }
+
+    private boolean isProductionProfile(Environment environment) {
+        if (environment == null) return false;
+        for (String profile : environment.getActiveProfiles()) {
+            String normalized = profile == null ? "" : profile.trim().toLowerCase(java.util.Locale.ROOT);
+            if ("prod".equals(normalized) || "production".equals(normalized)
+                || normalized.startsWith("prod-") || normalized.startsWith("prod_")
+                || normalized.startsWith("prod.") || normalized.startsWith("production-")
+                || normalized.startsWith("production_") || normalized.startsWith("production.")) {
+                return true;
+            }
+        }
+        return false;
     }
 
     @Override

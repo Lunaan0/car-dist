@@ -119,6 +119,16 @@ public class CarOrderInfo implements Serializable {
      */
     private Long carPriceCents;
 
+    /** 下单时由车型版本冻结的直接成本；财务调整记录在利润项中，不回写模板。 */
+    private Long vehicleCostCents;
+    private Long licenseCostCents;
+    private Long gpsCostCents;
+    private Long customerServiceCostCents;
+    private Long insuranceCostCents;
+
+    /** 企业实际承担的订单税费；购置税作为代收代缴项目单列，暂不写入这里。 */
+    private Long orderTaxCents;
+
     /** 兼容历史字段：购车需自付合计（分）。 */
     private Long downPaymentCents;
 

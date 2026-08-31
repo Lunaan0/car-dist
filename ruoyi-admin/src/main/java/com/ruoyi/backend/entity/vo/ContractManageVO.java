@@ -12,6 +12,8 @@ public class ContractManageVO {
     private String contractType;
     private String contractTitle;
     private String contractStatus;
+    /** 合同状态中文文案；contractStatus 保留稳定编码供筛选使用。 */
+    private String contractStatusText;
     private String partyAName;
     private String partyBName;
     private String signerName;

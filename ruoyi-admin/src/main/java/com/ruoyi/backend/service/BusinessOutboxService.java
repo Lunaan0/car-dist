@@ -8,7 +8,9 @@ import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.ruoyi.backend.entity.domain.BusinessOutbox;
+import com.ruoyi.backend.enums.PaymentBizType;
 import com.ruoyi.backend.mapper.BusinessOutboxMapper;
+import com.ruoyi.backend.mq.BusinessEventTypes;
 import com.ruoyi.common.exception.ServiceException;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -39,6 +41,101 @@ public class BusinessOutboxService extends ServiceImpl<BusinessOutboxMapper, Bus
 
     private final ObjectMapper objectMapper;
 
+    /** 由配置覆盖默认租约；字段保持可选以兼容离线单测和历史工具构造。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ruoyi.backend.mq.DistMqProperties mqProperties;
+
+    /**
+     * 写入统一支付完成事实。支付交易号作为幂等键的一部分，避免同一业务重新支付或回调重放
+     * 把两笔独立交易错误折叠成同一事件。
+     */
+    public BusinessOutbox appendPaymentCompleted(PaymentBizType bizType, Long bizId, Long transactionId,
+                                                  String tradeNo, Long amountCents, LocalDateTime occurredAt) {
+        if (bizType == null || bizId == null || amountCents == null || occurredAt == null) {
+            throw new ServiceException("支付完成事件缺少业务类型、业务编号、金额或发生时间");
+        }
+        String transactionKey = transactionId == null ? (tradeNo == null ? occurredAt.toString() : tradeNo)
+            : String.valueOf(transactionId);
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("bizType", bizType.getCode());
+        payload.put("bizId", bizId);
+        payload.put("transactionId", transactionId);
+        payload.put("tradeNo", tradeNo);
+        payload.put("amountCents", amountCents);
+        payload.put("paidTime", occurredAt.toString());
+        payload.put("occurredAt", occurredAt.toString());
+        return append("payment", bizId, BusinessEventTypes.PAYMENT_COMPLETED,
+            "PAYMENT_COMPLETED:" + bizType.getCode() + ":" + bizId + ":" + transactionKey, payload);
+    }
+
+    /** 写入统一支付退款事实，正文和幂等键均由退款流水号固定。 */
+    public BusinessOutbox appendPaymentRefunded(PaymentBizType bizType, Long bizId, Long transactionId,
+                                                String tradeNo, String refundNo, Long amountCents,
+                                                LocalDateTime occurredAt, LocalDateTime originalPaidAt) {
+        if (bizType == null || bizId == null || amountCents == null || occurredAt == null) {
+            throw new ServiceException("支付退款事件缺少业务类型、业务编号、金额或发生时间");
+        }
+        String refundKey = refundNo == null || refundNo.isBlank() ? String.valueOf(transactionId) : refundNo;
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("bizType", bizType.getCode());
+        payload.put("bizId", bizId);
+        payload.put("transactionId", transactionId);
+        payload.put("tradeNo", tradeNo);
+        payload.put("refundNo", refundNo);
+        payload.put("amountCents", amountCents);
+        payload.put("paidTime", originalPaidAt == null ? null : originalPaidAt.toString());
+        payload.put("refundedTime", occurredAt.toString());
+        payload.put("occurredAt", occurredAt.toString());
+        return append("payment", bizId, BusinessEventTypes.PAYMENT_REFUNDED,
+            "PAYMENT_REFUNDED:" + bizType.getCode() + ":" + bizId + ":" + refundKey, payload);
+    }
+
+    /** 写入通知责任域的个人场景事件，通知正文和业务跳转目标随原始事实冻结。 */
+    public BusinessOutbox appendPersonalScenePublish(String aggregateType, Long aggregateId, String sceneCode,
+                                                     Long receiverUserId, String outId, String title, String content,
+                                                     String businessTargetType, Long businessOrderId) {
+        if (aggregateType == null || aggregateId == null || sceneCode == null || receiverUserId == null
+            || outId == null || outId.isBlank()) {
+            throw new ServiceException("个人通知事件缺少聚合、场景、接收人或业务键");
+        }
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("sceneCode", sceneCode);
+        payload.put("receiverUserId", receiverUserId);
+        payload.put("outId", outId);
+        payload.put("title", title == null ? "" : title);
+        payload.put("content", content == null ? "" : content);
+        payload.put("businessTargetType", businessTargetType);
+        payload.put("businessOrderId", businessOrderId);
+        return append(aggregateType, aggregateId, DistMessageNotifyService.EVENT_PERSONAL_SCENE_PUBLISH,
+            "personal-scene:" + sceneCode + ":" + receiverUserId + ":" + outId, payload);
+    }
+
+    /**
+     * 写入基于当前场景模板的个人站内通知事件。
+     *
+     * <p>与携带冻结 title/content 的历史入口并存：新事件仅保存结构化参数，消费者在投递时读取
+     * 当前场景模板并渲染；旧事件继续保留原文，避免升级或模板调整改变已经入队的通知事实。</p>
+     */
+    public BusinessOutbox appendPersonalSceneTemplatePublish(String aggregateType, Long aggregateId, String sceneCode,
+                                                             Long receiverUserId, String outId,
+                                                             Map<String, String> templateParams,
+                                                             String businessTargetType, Long businessOrderId) {
+        if (aggregateType == null || aggregateId == null || sceneCode == null || receiverUserId == null
+            || outId == null || outId.isBlank()) {
+            throw new ServiceException("个人模板通知事件缺少聚合、场景、接收人或业务键");
+        }
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("sceneCode", sceneCode);
+        payload.put("receiverUserId", receiverUserId);
+        payload.put("outId", outId);
+        // 参数副本在 Outbox 中冻结，重试不会重新读取已发生变化的业务实体。
+        payload.put("templateParams", templateParams == null ? Map.of() : new LinkedHashMap<>(templateParams));
+        payload.put("businessTargetType", businessTargetType);
+        payload.put("businessOrderId", businessOrderId);
+        return append(aggregateType, aggregateId, DistMessageNotifyService.EVENT_PERSONAL_SCENE_PUBLISH,
+            "personal-scene:" + sceneCode + ":" + receiverUserId + ":" + outId, payload);
+    }
+
     /**
      * 由调用方业务事务直接调用；同一 idempotencyKey 重复到达只返回已有事件。
      */
@@ -64,7 +161,13 @@ public class BusinessOutboxService extends ServiceImpl<BusinessOutboxMapper, Bus
             event.setAggregateSequence(nextSequence(aggregateType, aggregateId));
             event.setEventType(eventType);
             event.setIdempotencyKey(idempotencyKey);
-            event.setPayloadJson(writePayload(payload));
+            // 链路标识随不可变正文冻结；重试和人工重放不会重新生成新的 traceId。
+            Map<String, Object> immutablePayload = new LinkedHashMap<>();
+            if (payload != null) {
+                immutablePayload.putAll(payload);
+            }
+            immutablePayload.putIfAbsent("traceId", UUID.randomUUID().toString());
+            event.setPayloadJson(writePayload(immutablePayload));
             // publish_status 是历史兼容字段。MQ Relay 和旧编排从这里开始各自维护独立状态，
             // 避免灰度期间一方把另一方的完成状态误判为“已处理”。
             event.setPublishStatus(STATUS_PENDING);
@@ -104,7 +207,7 @@ public class BusinessOutboxService extends ServiceImpl<BusinessOutboxMapper, Bus
                 + "AND previous_event.aggregate_sequence < business_outbox.aggregate_sequence "
                 // 按事件类型灰度时，未迁移事件仍由旧链路负责，不能阻塞 MQ 已迁移事件。
                 + "AND previous_event.event_type IN (" + sqlEventTypeList(migratedEventTypes) + ") "
-                + "AND previous_event.mq_publish_status <> 'published'")
+                + "AND (previous_event.mq_publish_status IS NULL OR previous_event.mq_publish_status <> 'published')")
             .orderByAsc(BusinessOutbox::getAggregateType)
             .orderByAsc(BusinessOutbox::getAggregateId)
             .orderByAsc(BusinessOutbox::getAggregateSequence)
@@ -130,7 +233,7 @@ public class BusinessOutboxService extends ServiceImpl<BusinessOutboxMapper, Bus
                 + "AND previous_event.aggregate_sequence < business_outbox.aggregate_sequence "
                 // 已迁移事件由 MQ 责任域处理，不能反向阻塞仍由旧链路负责的事件。
                 + "AND previous_event.event_type NOT IN (" + sqlEventTypeList(excludedFromLegacy) + ") "
-                + "AND previous_event.legacy_consume_status <> 'succeeded'")
+                + "AND (previous_event.legacy_consume_status IS NULL OR previous_event.legacy_consume_status <> 'succeeded')")
             .orderByAsc(BusinessOutbox::getAggregateType)
             .orderByAsc(BusinessOutbox::getAggregateId)
             .orderByAsc(BusinessOutbox::getAggregateSequence)
@@ -153,7 +256,7 @@ public class BusinessOutboxService extends ServiceImpl<BusinessOutboxMapper, Bus
             .and(wrapper -> wrapper.isNull(BusinessOutbox::getMqClaimUntil)
                 .or().le(BusinessOutbox::getMqClaimUntil, now))
             .set(BusinessOutbox::getMqClaimToken, token)
-            .set(BusinessOutbox::getMqClaimUntil, now.plusSeconds(CLAIM_LEASE_SECONDS)));
+            .set(BusinessOutbox::getMqClaimUntil, now.plusSeconds(claimLeaseSeconds())));
         return claimed ? token : null;
     }
 
@@ -205,6 +308,28 @@ public class BusinessOutboxService extends ServiceImpl<BusinessOutboxMapper, Bus
             .set(BusinessOutbox::getMqClaimUntil, null));
     }
 
+    /** 不可路由或契约非法的事件不能反复占用 Relay，应立即进入可见发布死信。 */
+    public boolean markMqDeadLetter(Long id, String claimToken, String error) {
+        BusinessOutbox event = getById(id);
+        if (event == null || !STATUS_PENDING.equals(event.getMqPublishStatus())
+            || claimToken == null || !claimToken.equals(event.getMqClaimToken())) {
+            return false;
+        }
+        boolean moved = update(new LambdaUpdateWrapper<BusinessOutbox>()
+            .eq(BusinessOutbox::getId, id)
+            .eq(BusinessOutbox::getMqPublishStatus, STATUS_PENDING)
+            .eq(BusinessOutbox::getMqClaimToken, claimToken)
+            .set(BusinessOutbox::getMqPublishStatus, STATUS_DEAD_LETTER)
+            .set(BusinessOutbox::getMqNextRetryTime, null)
+            .set(BusinessOutbox::getMqLastError, abbreviate(error, 1000))
+            .set(BusinessOutbox::getMqClaimToken, null)
+            .set(BusinessOutbox::getMqClaimUntil, null));
+        if (moved) {
+            appendDeadLetterAlert(event, error);
+        }
+        return moved;
+    }
+
     public String tryClaimForLegacy(Long id) {
         LocalDateTime now = LocalDateTime.now();
         String token = UUID.randomUUID().toString();
@@ -212,7 +337,7 @@ public class BusinessOutboxService extends ServiceImpl<BusinessOutboxMapper, Bus
             .eq(BusinessOutbox::getId, id).eq(BusinessOutbox::getLegacyConsumeStatus, STATUS_PENDING)
             .and(wrapper -> wrapper.isNull(BusinessOutbox::getLegacyClaimUntil).or().le(BusinessOutbox::getLegacyClaimUntil, now))
             .set(BusinessOutbox::getLegacyClaimToken, token)
-            .set(BusinessOutbox::getLegacyClaimUntil, now.plusSeconds(CLAIM_LEASE_SECONDS)));
+            .set(BusinessOutbox::getLegacyClaimUntil, now.plusSeconds(claimLeaseSeconds())));
         return claimed ? token : null;
     }
 
@@ -434,5 +559,12 @@ public class BusinessOutboxService extends ServiceImpl<BusinessOutboxMapper, Bus
             // The original dead letter remains queryable even when the secondary alert cannot be queued.
             log.error("死信告警事件入队失败，原事件 eventId={}", event.getEventId(), alertException);
         }
+    }
+
+    private long claimLeaseSeconds() {
+        if (mqProperties == null || mqProperties.getConsumerClaimLeaseMs() <= 0) {
+            return CLAIM_LEASE_SECONDS;
+        }
+        return Math.max(1L, (mqProperties.getConsumerClaimLeaseMs() + 999L) / 1000L);
     }
 }

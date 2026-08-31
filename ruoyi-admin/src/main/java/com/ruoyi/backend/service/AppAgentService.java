@@ -16,6 +16,7 @@ import com.ruoyi.backend.entity.domain.DistEquityValuation;
 import com.ruoyi.backend.entity.domain.DistFinanceLedger;
 import com.ruoyi.backend.entity.domain.DistOpsWarningRecord;
 import com.ruoyi.backend.entity.domain.DistReferralRecord;
+import com.ruoyi.backend.entity.domain.DistReferralIncomeDetail;
 import com.ruoyi.backend.entity.domain.DistUser;
 import com.ruoyi.backend.entity.domain.CarFinanceCase;
 import com.ruoyi.backend.entity.domain.CarInsurancePolicy;
@@ -30,6 +31,7 @@ import com.ruoyi.backend.entity.domain.DistStore;
 import com.ruoyi.backend.entity.dto.AgentReminderCreateDTO;
 import com.ruoyi.backend.entity.vo.AgentPerformanceExportVO;
 import com.ruoyi.backend.enums.ContractStatus;
+import com.ruoyi.backend.enums.DistUserRoleType;
 import com.ruoyi.backend.mapper.DistAgentReminderMapper;
 import com.ruoyi.backend.mapper.DistBusinessAttributionSnapshotMapper;
 import com.ruoyi.backend.mapper.DistEquityGrantMapper;
@@ -66,8 +68,8 @@ import java.time.LocalTime;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Comparator;
-import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -89,6 +91,8 @@ public class AppAgentService {
     private final DistBusinessAttributionSnapshotMapper attributionMapper;
     private final DistFinanceLedgerMapper ledgerMapper;
     private final DistReferralRecordMapper referralMapper;
+    private final DistReferralIncomeDetailService referralIncomeService;
+    private final OwnerReferralWithdrawalService referralWithdrawalService;
     private final DistEquityGrantMapper equityMapper;
     private final DistEquityValuationMapper valuationMapper;
     private final DistOpsWarningRecordMapper warningMapper;
@@ -405,6 +409,77 @@ public class AppAgentService {
             .map(item -> directCard(item, byCompany.get(item.getId()))).toList();
     }
 
+    /**
+     * 返回当前公司与整个辖区的公司目录。目录数据与负责人账号解耦，未配置负责人时公司仍会展示。
+     */
+    public Map<String, Object> companyTeam(Long userId, String keyword) {
+        AgentCompanyScopeService.Scope scope = scopeService.resolve(userId, true);
+        List<DistCompany> scopedCompanies = scope.getCompanies();
+        Map<Long, DistCompany> companyIndex = scopedCompanies.stream()
+            .collect(Collectors.toMap(DistCompany::getId, Function.identity(), (left, right) -> left,
+                LinkedHashMap::new));
+
+        Map<Long, List<DistCompany>> children = new LinkedHashMap<>();
+        for (DistCompany company : scopedCompanies) {
+            children.computeIfAbsent(company.getParentId(), ignored -> new ArrayList<>()).add(company);
+        }
+
+        Map<Long, DistUser> representatives = new LinkedHashMap<>();
+        for (DistUser user : scopeService.listCompanyRepresentatives(scope)) {
+            DistCompany company = companyIndex.get(user.getCompanyId());
+            if (company != null && isCompanyRepresentative(company, user)) {
+                representatives.putIfAbsent(company.getId(), user);
+            }
+        }
+
+        // 从门店向上汇总各公司分支覆盖的门店，只构建一次组织树，避免逐公司重复查询。
+        Map<Long, Set<Long>> branchStores = new LinkedHashMap<>();
+        for (int index = scopedCompanies.size() - 1; index >= 0; index--) {
+            DistCompany company = scopedCompanies.get(index);
+            Set<Long> storeIds = new LinkedHashSet<>();
+            if (company.getStoreId() != null) storeIds.add(company.getStoreId());
+            for (DistCompany child : children.getOrDefault(company.getId(), List.of())) {
+                storeIds.addAll(branchStores.getOrDefault(child.getId(), Set.of()));
+            }
+            branchStores.put(company.getId(), storeIds);
+        }
+
+        Map<Long, Long> orderCountByStore = scope.getStoreIds().isEmpty() ? Map.of()
+            : orderMapper.selectList(new LambdaQueryWrapper<CarOrder>()
+                .select(CarOrder::getStoreId)
+                .in(CarOrder::getStoreId, scope.getStoreIds()))
+                .stream().filter(order -> order.getStoreId() != null)
+                .collect(Collectors.groupingBy(CarOrder::getStoreId, LinkedHashMap::new, Collectors.counting()));
+
+        DistCompany current = scope.getCompany();
+        List<Map<String, Object>> allCompanies = scopedCompanies.stream()
+            .filter(company -> !Objects.equals(company.getId(), current.getId()))
+            .sorted(Comparator.comparingInt((DistCompany company) -> companyTypeOrder(company.getCompanyType()))
+                .thenComparing(DistCompany::getCompanyName, Comparator.nullsLast(String::compareTo))
+                .thenComparing(DistCompany::getId, Comparator.nullsLast(Long::compareTo)))
+            .map(company -> companyCard(company, companyIndex.get(company.getParentId()),
+                representatives.get(company.getId()), branchStores.getOrDefault(company.getId(), Set.of()),
+                orderCountByStore, current.getId()))
+            .toList();
+        List<Map<String, Object>> matchedCompanies = allCompanies.stream()
+            .filter(company -> companyMatches(company, keyword))
+            .toList();
+
+        Map<String, Object> currentCompany = new LinkedHashMap<>();
+        currentCompany.put("companyId", current.getId());
+        currentCompany.put("companyName", current.getCompanyName());
+        currentCompany.put("companyType", current.getCompanyType());
+        currentCompany.put("companyTypeName", companyTypeName(current.getCompanyType()));
+        currentCompany.put("regionText", regionText(current));
+
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("currentCompany", currentCompany);
+        result.put("companies", matchedCompanies);
+        result.put("total", allCompanies.size());
+        result.put("matchedCount", matchedCompanies.size());
+        return result;
+    }
+
     public Map<String, Object> directDetail(Long userId, Long targetUserId) {
         DistUser target = scopeService.requireDirectRepresentative(userId, targetUserId);
         DistCompany company = scopeService.resolve(userId, true).getDirectCompanies().stream()
@@ -432,18 +507,62 @@ public class AppAgentService {
 
     public Map<String, Object> incomeSummary(Long userId) {
         activationService.requireEffective(userId);
-        List<DistFinanceLedger> records = ledgerMapper.selectList(new LambdaQueryWrapper<DistFinanceLedger>()
-            .eq(DistFinanceLedger::getBeneficiaryUserId, userId));
-        long pending = records.stream().filter(item -> "pending".equals(item.getLedgerStatus()))
-            .map(DistFinanceLedger::getAmountCents).filter(Objects::nonNull).mapToLong(Long::longValue).sum();
-        long settled = records.stream().filter(item -> "settled".equals(item.getLedgerStatus()) || "available".equals(item.getLedgerStatus()))
-            .map(DistFinanceLedger::getAmountCents).filter(Objects::nonNull).mapToLong(Long::longValue).sum();
-        long regional = records.stream().filter(item -> item.getLedgerType() != null && item.getLedgerType().contains("commission"))
-            .map(DistFinanceLedger::getAmountCents).filter(Objects::nonNull).mapToLong(Long::longValue).sum();
-        long promotion = records.stream().filter(item -> item.getLedgerType() != null && item.getLedgerType().contains("referral"))
-            .map(DistFinanceLedger::getAmountCents).filter(Objects::nonNull).mapToLong(Long::longValue).sum();
-        return Map.of("pendingCents", pending, "settledCents", settled,
-            "regionalCommissionCents", regional, "promotionRewardCents", promotion);
+        // 代理直推页复用个人推广钱包的账本汇总，避免 source income 看不到 settling，
+        // 或把 available 错当作可提现的两套口径。
+        var personalWallet = referralWithdrawalService.wallet(userId);
+        long frozen = value(personalWallet.getFrozenAmountCents());
+        long pendingSettlement = value(personalWallet.getPendingFinanceAmountCents());
+        long settling = value(personalWallet.getSettlingAmountCents());
+        long available = value(personalWallet.getWithdrawableAmountCents());
+        long withdrawing = value(personalWallet.getWithdrawingAmountCents());
+        long withdrawn = personalWallet.getWithdrawnAmountCents() == null ? 0L : personalWallet.getWithdrawnAmountCents();
+
+        List<DistFinanceLedger> regionalRows = ledgerMapper.selectList(new LambdaQueryWrapper<DistFinanceLedger>()
+            .eq(DistFinanceLedger::getBeneficiaryUserId, userId)
+            .eq(DistFinanceLedger::getLedgerType, "monthly_dividend"));
+        long regionalPending = sumLedger(regionalRows, "pending");
+        long regionalAvailable = sumLedger(regionalRows, "available");
+        long regionalSettled = sumLedger(regionalRows, "settled");
+        long regionalWithdrawing = sumLedger(regionalRows, "withdrawing");
+        long regionalWithdrawn = sumLedger(regionalRows, "withdrawn");
+
+        Map<String, Object> personal = new LinkedHashMap<>();
+        personal.put("frozenCents", frozen);
+        personal.put("pendingSettlementCents", pendingSettlement);
+        personal.put("settlingCents", settling);
+        personal.put("withdrawableCents", available);
+        personal.put("availableCents", available);
+        personal.put("withdrawingCents", withdrawing);
+        personal.put("withdrawnCents", withdrawn);
+        personal.put("totalCents", value(personalWallet.getTotalAmountCents()));
+        Map<String, Object> regional = new LinkedHashMap<>();
+        regional.put("pendingCents", regionalPending);
+        regional.put("availableCents", regionalAvailable);
+        regional.put("settledCents", regionalSettled);
+        regional.put("withdrawingCents", regionalWithdrawing);
+        regional.put("withdrawnCents", regionalWithdrawn);
+        regional.put("totalCents", regionalPending + regionalAvailable + regionalSettled
+            + regionalWithdrawing + regionalWithdrawn);
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("personalPromotion", personal);
+        result.put("regionalDividend", regional);
+        return result;
+    }
+
+    private long sumReferralIncome(List<DistReferralIncomeDetail> rows, String status) {
+        return rows.stream().filter(item -> status.equals(item.getIncomeStatus()))
+            .map(DistReferralIncomeDetail::getAmountCents).filter(Objects::nonNull)
+            .mapToLong(Long::longValue).sum();
+    }
+
+    private long value(Long amount) {
+        return amount == null ? 0L : amount;
+    }
+
+    private long sumLedger(List<DistFinanceLedger> rows, String status) {
+        return rows.stream().filter(item -> status.equals(item.getLedgerStatus()))
+            .map(DistFinanceLedger::getAmountCents).filter(Objects::nonNull)
+            .mapToLong(Long::longValue).sum();
     }
 
     public Page<DistFinanceLedger> incomeLedgers(Long userId, String status, String type,
@@ -465,31 +584,6 @@ public class AppAgentService {
      */
     public Map<String, Object> performance(Long userId, LocalDate start, LocalDate end) {
         return performance(userId, null, start, end);
-    }
-
-    /** 查询当前代理公司及辖区内代理、门店分公司目录。 */
-    public Map<String, Object> companyTeam(Long userId, String keyword) {
-        AgentCompanyScopeService.Scope scope = scopeService.resolve(userId, true);
-        List<DistCompany> scopedCompanies = scope.getCompanies();
-        Map<Long, DistCompany> companyIndex = scopedCompanies.stream().collect(Collectors.toMap(DistCompany::getId, Function.identity(), (a,b)->a, LinkedHashMap::new));
-        Map<Long,List<DistCompany>> children = new LinkedHashMap<>();
-        for (DistCompany c : scopedCompanies) children.computeIfAbsent(c.getParentId(), k -> new ArrayList<>()).add(c);
-        Map<Long,DistUser> reps = new LinkedHashMap<>();
-        for (DistUser u : scopeService.listCompanyRepresentatives(scope)) if (companyIndex.containsKey(u.getCompanyId())) reps.putIfAbsent(u.getCompanyId(), u);
-        Map<Long,Set<Long>> branchStores = new LinkedHashMap<>();
-        for (int i=scopedCompanies.size()-1;i>=0;i--) { DistCompany c=scopedCompanies.get(i); Set<Long> ids=new LinkedHashSet<>(); if(c.getStoreId()!=null) ids.add(c.getStoreId()); for(DistCompany ch:children.getOrDefault(c.getId(),List.of())) ids.addAll(branchStores.getOrDefault(ch.getId(),Set.of())); branchStores.put(c.getId(),ids); }
-        Map<Long,Long> orderCounts = scope.getStoreIds().isEmpty()?Map.of():orderMapper.selectList(new LambdaQueryWrapper<CarOrder>().select(CarOrder::getStoreId).in(CarOrder::getStoreId, scope.getStoreIds())).stream().filter(o->o.getStoreId()!=null).collect(Collectors.groupingBy(CarOrder::getStoreId, LinkedHashMap::new, Collectors.counting()));
-        DistCompany companyCurrent = scope.getCompany();
-        List<Map<String,Object>> allRows = scopedCompanies.stream().filter(c->!Objects.equals(c.getId(),companyCurrent.getId())).sorted(Comparator.comparingInt((DistCompany c)->companyTypeOrder(c.getCompanyType())).thenComparing(DistCompany::getCompanyName, Comparator.nullsLast(String::compareTo)).thenComparing(DistCompany::getId, Comparator.nullsLast(Long::compareTo))).map(c->companyCard(c, companyIndex.get(c.getParentId()), reps.get(c.getId()), branchStores.getOrDefault(c.getId(),Set.of()), orderCounts, companyCurrent.getId())).toList();
-        List<Map<String,Object>> rows = allRows.stream().filter(r->companyMatches(r,keyword)).toList();
-        Map<String, Object> current = new LinkedHashMap<>();
-        current.put("companyId", scope.getCompany().getId()); current.put("companyName", scope.getCompany().getCompanyName()); current.put("companyType", scope.getCompany().getCompanyType()); current.put("companyTypeName", companyTypeName(scope.getCompany().getCompanyType())); current.put("regionText", regionText(scope.getCompany()));
-        Map<String, Object> result = new LinkedHashMap<>();
-        result.put("currentCompany", current);
-        result.put("companies", rows);
-        result.put("total", allRows.size());
-        result.put("matchedCount", rows.size());
-        return result;
     }
 
     /**
@@ -1123,12 +1217,70 @@ public class AppAgentService {
         return result;
     }
 
-    private Map<String,Object> companyCard(DistCompany company, DistCompany parent, DistUser rep, Set<Long> stores, Map<Long,Long> orderCounts, Long currentId) {
-        Map<String,Object> r = new LinkedHashMap<>(); r.put("companyId",company.getId()); r.put("parentCompanyId",company.getParentId()); r.put("parentCompanyName",parent==null?"":parent.getCompanyName()); r.put("companyName",company.getCompanyName()); r.put("shortName",Objects.toString(company.getShortName(),"")); r.put("companyType",company.getCompanyType()); r.put("companyTypeName",companyTypeName(company.getCompanyType())); r.put("regionText",regionText(company)); r.put("representativeUserId",rep==null?null:rep.getId()); r.put("representativeName",rep==null?"":Objects.toString(rep.getRealName(),Objects.toString(rep.getUsername(),""))); r.put("representativePhone",rep==null?"":rep.getPhone()); r.put("storeCount",stores.size()); r.put("orderCount",stores.stream().mapToLong(id->orderCounts.getOrDefault(id,0L)).sum()); boolean direct=Objects.equals(company.getParentId(),currentId); r.put("direct",direct); r.put("canOpenDirectDetail",direct&&rep!=null&&!"store".equals(company.getCompanyType())); return r;
+    private Map<String, Object> companyCard(DistCompany company, DistCompany parent,
+                                             DistUser representative, Set<Long> storeIds,
+                                             Map<Long, Long> orderCountByStore, Long currentCompanyId) {
+        Map<String, Object> result = new LinkedHashMap<>();
+        boolean direct = Objects.equals(company.getParentId(), currentCompanyId);
+        long orderCount = storeIds.stream().mapToLong(id -> orderCountByStore.getOrDefault(id, 0L)).sum();
+        result.put("companyId", company.getId());
+        result.put("parentCompanyId", company.getParentId());
+        result.put("parentCompanyName", parent == null ? "" : parent.getCompanyName());
+        result.put("companyName", company.getCompanyName());
+        result.put("shortName", Objects.toString(company.getShortName(), ""));
+        result.put("companyType", company.getCompanyType());
+        result.put("companyTypeName", companyTypeName(company.getCompanyType()));
+        result.put("regionText", regionText(company));
+        result.put("representativeUserId", representative == null ? null : representative.getId());
+        result.put("representativeName", representative == null ? "" :
+            Objects.toString(representative.getRealName(), Objects.toString(representative.getUsername(), "")));
+        result.put("representativePhone", representative == null ? "" : representative.getPhone());
+        result.put("storeCount", storeIds.size());
+        result.put("orderCount", orderCount);
+        result.put("direct", direct);
+        result.put("canOpenDirectDetail", direct && representative != null && !"store".equals(company.getCompanyType()));
+        return result;
     }
-    private boolean companyMatches(Map<String,Object> c,String keyword){ if(keyword==null||keyword.isBlank()) return true; String k=keyword.trim().toLowerCase(Locale.ROOT); return List.of("companyName","shortName","representativeName","representativePhone").stream().map(x->Objects.toString(c.get(x),"").toLowerCase(Locale.ROOT)).anyMatch((String v)->v.contains(k)); }
-    private String companyTypeName(String t){ return switch(Objects.toString(t,"")){case "group"->"集团公司";case "province"->"省级分公司";case "city"->"市级分公司";case "district"->"区县分公司";case "store"->"门店分公司";default->"分公司";}; }
-    private int companyTypeOrder(String t){ return switch(Objects.toString(t,"")){case "province"->1;case "city"->2;case "district"->3;case "store"->4;default->5;}; }
+
+    private boolean companyMatches(Map<String, Object> company, String keyword) {
+        if (keyword == null || keyword.isBlank()) return true;
+        String normalized = keyword.trim().toLowerCase(Locale.ROOT);
+        return List.of("companyName", "shortName", "representativeName", "representativePhone")
+            .stream().map(key -> Objects.toString(company.get(key), "").toLowerCase(Locale.ROOT))
+            .anyMatch(value -> value.contains(normalized));
+    }
+
+    private boolean isCompanyRepresentative(DistCompany company, DistUser user) {
+        if (user.getRoleType() == null) return false;
+        return switch (company.getCompanyType()) {
+            case "province" -> user.getRoleType() == DistUserRoleType.PROVINCE_AGENT;
+            case "city" -> user.getRoleType() == DistUserRoleType.CITY_AGENT;
+            case "district" -> user.getRoleType() == DistUserRoleType.DISTRICT_AGENT;
+            case "store" -> user.getRoleType() == DistUserRoleType.STORE;
+            default -> false;
+        };
+    }
+
+    private String companyTypeName(String type) {
+        return switch (Objects.toString(type, "")) {
+            case "group" -> "集团公司";
+            case "province" -> "省级分公司";
+            case "city" -> "市级分公司";
+            case "district" -> "区县分公司";
+            case "store" -> "门店分公司";
+            default -> "分公司";
+        };
+    }
+
+    private int companyTypeOrder(String type) {
+        return switch (Objects.toString(type, "")) {
+            case "province" -> 1;
+            case "city" -> 2;
+            case "district" -> 3;
+            case "store" -> 4;
+            default -> 5;
+        };
+    }
 
     private String regionText(DistCompany company) {
         return String.join(" ", List.of(Objects.toString(company.getProvinceName(), ""),

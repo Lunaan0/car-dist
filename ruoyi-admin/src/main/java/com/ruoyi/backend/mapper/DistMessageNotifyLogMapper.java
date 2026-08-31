@@ -5,8 +5,17 @@ import com.ruoyi.backend.entity.domain.DistMessageNotifyLog;
 import org.apache.ibatis.annotations.Insert;
 import org.apache.ibatis.annotations.Param;
 import org.apache.ibatis.annotations.Update;
+import org.apache.ibatis.annotations.Select;
 
 public interface DistMessageNotifyLogMapper extends BaseMapper<DistMessageNotifyLog> {
+
+    /** 查询指定业务提醒在频控窗口内是否已经生成，依赖 scene/receiver/out_id 前缀索引。 */
+    @Select("SELECT COUNT(1) FROM dist_message_notify_log WHERE scene_code = #{sceneCode} "
+        + "AND receiver_user_id = #{receiverUserId} AND out_id LIKE CONCAT(#{outIdPrefix}, '%') "
+        + "AND create_time >= DATE_SUB(NOW(), INTERVAL 5 MINUTE)")
+    int countRecentByOutIdPrefix(@Param("sceneCode") String sceneCode,
+                                 @Param("receiverUserId") Long receiverUserId,
+                                 @Param("outIdPrefix") String outIdPrefix);
 
     @Insert("INSERT IGNORE INTO dist_message_notify_log "
         + "(scene_code, scene_name, receiver_user_id, out_id, dispatch_status, create_by, update_by, create_time, update_time) "

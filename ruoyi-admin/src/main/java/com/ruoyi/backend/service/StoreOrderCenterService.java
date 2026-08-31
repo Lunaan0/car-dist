@@ -8,6 +8,7 @@ import com.ruoyi.backend.entity.domain.CarOrder;
 import com.ruoyi.backend.entity.domain.CarOrderInfo;
 import com.ruoyi.backend.entity.domain.DistAfterSaleCase;
 import com.ruoyi.backend.entity.domain.DistAfterSaleCaseEvent;
+import com.ruoyi.backend.entity.domain.DistAccessoryOrder;
 import com.ruoyi.backend.entity.domain.DistOwnerSalesmanAttribution;
 import com.ruoyi.backend.entity.domain.DistMaintenanceOrder;
 import com.ruoyi.backend.entity.domain.DistMaintenanceOrderItem;
@@ -22,6 +23,7 @@ import com.ruoyi.backend.entity.vo.SalesmanAfterSaleCustomerRaw;
 import com.ruoyi.backend.entity.vo.ServiceOrderVO;
 import com.ruoyi.backend.entity.vo.StoreServiceOrderDetailRaw;
 import com.ruoyi.backend.entity.vo.StoreServiceTechnicianRaw;
+import com.ruoyi.backend.entity.vo.ServiceTechnicianPerformanceVO;
 import com.ruoyi.backend.entity.vo.StoreMaintenanceWorkOrderExportVO;
 import com.ruoyi.backend.entity.vo.StoreRescueWorkOrderExportVO;
 import com.ruoyi.backend.entity.vo.ServiceTechnicianCandidateVO;
@@ -29,6 +31,7 @@ import com.ruoyi.backend.enums.DistUserRoleType;
 import com.ruoyi.backend.mapper.CarOrderInfoMapper;
 import com.ruoyi.backend.mapper.DistAfterSaleCaseMapper;
 import com.ruoyi.backend.mapper.DistAfterSaleCaseEventMapper;
+import com.ruoyi.backend.mapper.DistAccessoryOrderMapper;
 import com.ruoyi.backend.mapper.DistOwnerSalesmanAttributionMapper;
 import com.ruoyi.backend.mapper.DistMaintenanceOrderItemMapper;
 import com.ruoyi.backend.mapper.DistMaintenanceOrderMapper;
@@ -37,12 +40,17 @@ import com.ruoyi.backend.mapper.DistRescueOrderMapper;
 import com.ruoyi.backend.mapper.DistRescueOrderProgressMapper;
 import com.ruoyi.backend.mapper.DistServiceTechnicianMapper;
 import com.ruoyi.backend.mapper.DistUserMapper;
+import com.ruoyi.backend.mapper.DistMessageNotifyLogMapper;
 import com.ruoyi.common.exception.ServiceException;
 import com.ruoyi.common.utils.PageUtils;
 import com.ruoyi.common.utils.StringUtils;
 import lombok.RequiredArgsConstructor;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
 import java.time.ZoneId;
@@ -54,6 +62,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.UUID;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 
@@ -68,6 +77,8 @@ import java.util.stream.Collectors;
 @RequiredArgsConstructor
 public class StoreOrderCenterService {
 
+    private static final Logger log = LoggerFactory.getLogger(StoreOrderCenterService.class);
+
     private final DistAfterSaleCaseMapper afterSaleCaseMapper;
     private final DistAfterSaleCaseEventMapper afterSaleCaseEventMapper;
     private final DistMaintenanceOrderMapper maintenanceOrderMapper;
@@ -79,9 +90,20 @@ public class StoreOrderCenterService {
     private final CarOrderInfoMapper carOrderInfoMapper;
     private final DistUserMapper userMapper;
     private final IDistStoreService storeService;
+    private final IDistMaintenanceOrderService maintenanceOrderService;
+    private final IDistRescueOrderService rescueOrderService;
     private final TechnicianOrderService technicianOrderService;
+    /** 保留历史构造器兼容；通知写入由 Outbox 负责。 */
+    private final DistMessageNotifyService messageNotifyService;
+    private final DistMessageNotifyLogMapper messageNotifyLogMapper;
     private final DistOwnerSalesmanAttributionMapper ownerSalesmanAttributionMapper;
     private final JdbcTemplate jdbcTemplate;
+
+    @Autowired(required = false)
+    private DistAccessoryOrderMapper accessoryOrderMapper;
+
+    @Autowired(required = false)
+    private BusinessOutboxService outboxService;
 
     public IPage<AfterSaleCaseVO> listAfterSaleCases(Long storeUserId, StoreServiceOrderQueryDTO queryDTO) {
         Long storeId = requireStoreId(storeUserId);
@@ -195,6 +217,9 @@ public class StoreOrderCenterService {
 
         StoreServiceOrderDetailRaw result = new StoreServiceOrderDetailRaw();
         result.setRescueOrder(order);
+        if ("4".equals(order.getOrderStatus())) {
+            result.setCancelReason(order.getCancelReason());
+        }
         result.setRescueOrderProgresses(rescueOrderProgressMapper.selectList(new LambdaQueryWrapper<DistRescueOrderProgress>()
             .eq(DistRescueOrderProgress::getOrderId, orderId)
             .orderByAsc(DistRescueOrderProgress::getId)));
@@ -222,6 +247,51 @@ public class StoreOrderCenterService {
         DistRescueOrder order = requireRescueOrderInStore(storeUserId, orderId);
         assertRescueOrderAssignable(order);
         technicianOrderService.assign("rescue", orderId, technicianId);
+    }
+
+    /** 门店按后台同一状态机推进救援工单，仅推进一个节点。 */
+    public void advanceRescueOrder(Long storeUserId, Long orderId, String expectedStatus) {
+        DistRescueOrder order = requireRescueOrderInStore(storeUserId, orderId);
+        if (!StringUtils.hasText(expectedStatus) || !expectedStatus.equals(order.getOrderStatus())) {
+            throw new ServiceException("救援订单状态已变化，请刷新后重试");
+        }
+        if ("0".equals(order.getOrderStatus())) {
+            throw new ServiceException(order.getTechnicianId() == null
+                ? "请先为救援订单指派接单技师" : "请等待技师确认接单");
+        }
+        String targetStatus = "1".equals(order.getOrderStatus()) ? "2" : "2".equals(order.getOrderStatus()) ? "3" : "unknown";
+        String operationId = UUID.randomUUID().toString();
+        try {
+            log.info("门店救援工单状态推进请求 operationId={} orderId={} orderNo={} operatorId={} fromStatus={} targetStatus={} endpoint=store-next-status",
+                operationId, orderId, order.getOrderNo(), storeUserId, order.getOrderStatus(), targetStatus);
+            rescueOrderService.advanceFromStore(orderId, order.getOrderStatus(), storeUserId, "门店操作");
+            log.info("门店救援工单状态推进成功 operationId={} orderId={} fromStatus={} targetStatus={}",
+                operationId, orderId, order.getOrderStatus(), targetStatus);
+        } catch (RuntimeException error) {
+            log.warn("门店救援工单状态推进失败 operationId={} orderId={} fromStatus={} targetStatus={} reason={}",
+                operationId, orderId, order.getOrderStatus(), targetStatus, error.getMessage());
+            throw error;
+        }
+    }
+
+    /** 门店提醒已指派但尚未确认接单的救援技师；提醒本身不改变订单状态。 */
+    @Transactional(rollbackFor = Exception.class)
+    public void remindRescueTechnician(Long storeUserId, Long orderId) {
+        DistRescueOrder order = requireRescueOrderInStore(storeUserId, orderId);
+        remindTechnician(order.getOrderStatus(), order.getTechnicianId(), order.getOrderNo(),
+            orderId, order.getStoreId(), "rescue", "道路救援");
+    }
+
+    /** 门店取消救援工单时必须仍为待确认且没有技师，具体原子校验由订单服务完成。 */
+    public void cancelRescueOrder(Long storeUserId, Long orderId, String reason) {
+        if (!StringUtils.hasText(reason)) {
+            throw new ServiceException("取消原因不能为空");
+        }
+        DistRescueOrder order = requireRescueOrderInStore(storeUserId, orderId);
+        if (!"0".equals(order.getOrderStatus()) || order.getTechnicianId() != null) {
+            throw new ServiceException("技师接单后不能取消救援工单");
+        }
+        rescueOrderService.cancelFromStore(orderId, reason.trim());
     }
 
     /** Builds the current store's one-row rescue work-order export. */
@@ -312,6 +382,10 @@ public class StoreOrderCenterService {
         StoreServiceOrderDetailRaw result = new StoreServiceOrderDetailRaw();
         result.setOrderType("maintenance");
         result.setMaintenanceOrder(maintenanceOrder);
+        if ("4".equals(maintenanceOrder.getOrderStatus())) {
+            // 维保表沿用 BaseEntity.remark 保存取消原因，统一映射为详情契约字段。
+            result.setCancelReason(maintenanceOrder.getRemark());
+        }
         // 历史保养订单可能尚未写入 store_id 快照；详情已按用户业务员归属通过鉴权时，
         // 使用当前归属门店作为展示门店，避免前端出现空白，同时不改变权限边界。
         DistStore store = storeService.getById(maintenanceOrder.getStoreId() == null ? storeId : maintenanceOrder.getStoreId());
@@ -344,6 +418,103 @@ public class StoreOrderCenterService {
         Long storeId = requireStoreId(storeUserId);
         assertMaintenanceOrderAssignable(requireMaintenanceOrderInStore(storeId, orderId));
         technicianOrderService.assign("maintenance", orderId, technicianId);
+    }
+
+    /** 门店按后台同一状态机推进保养工单，仅推进一个节点。 */
+    public void advanceMaintenanceOrder(Long storeUserId, Long orderId, String expectedStatus) {
+        Long storeId = requireStoreId(storeUserId);
+        DistMaintenanceOrder order = requireMaintenanceOrderInStore(storeId, orderId);
+        if (!StringUtils.hasText(expectedStatus) || !expectedStatus.equals(order.getOrderStatus())) {
+            throw new ServiceException("维保订单状态已变化，请刷新后重试");
+        }
+        if ("0".equals(order.getOrderStatus())) {
+            throw new ServiceException(order.getTechnicianId() == null
+                ? "请先为维保订单指派接单技师" : "请等待技师确认接单");
+        }
+        String targetStatus = "1".equals(order.getOrderStatus()) ? "2" : "2".equals(order.getOrderStatus()) ? "3" : "unknown";
+        String operationId = UUID.randomUUID().toString();
+        try {
+            log.info("门店保养工单状态推进请求 operationId={} orderId={} orderNo={} operatorId={} fromStatus={} targetStatus={} endpoint=store-next-status",
+                operationId, orderId, order.getOrderNo(), storeUserId, order.getOrderStatus(), targetStatus);
+            maintenanceOrderService.advanceFromStore(orderId, order.getOrderStatus());
+            log.info("门店保养工单状态推进成功 operationId={} orderId={} fromStatus={} targetStatus={}",
+                operationId, orderId, order.getOrderStatus(), targetStatus);
+        } catch (RuntimeException error) {
+            log.warn("门店保养工单状态推进失败 operationId={} orderId={} fromStatus={} targetStatus={} reason={}",
+                operationId, orderId, order.getOrderStatus(), targetStatus, error.getMessage());
+            throw error;
+        }
+    }
+
+    /** 门店提醒已指派但尚未确认接单的保养技师；提醒本身不改变订单状态。 */
+    @Transactional(rollbackFor = Exception.class)
+    public void remindMaintenanceTechnician(Long storeUserId, Long orderId) {
+        Long storeId = requireStoreId(storeUserId);
+        DistMaintenanceOrder order = requireMaintenanceOrderInStore(storeId, orderId);
+        remindTechnician(order.getOrderStatus(), order.getTechnicianId(), order.getOrderNo(),
+            orderId, order.getStoreId() == null ? storeId : order.getStoreId(), "maintenance", "上门维保");
+    }
+
+    /** 门店提醒已指派但尚未确认接单的配件技师；配件状态 1 代表已付款待发货。 */
+    @Transactional(rollbackFor = Exception.class)
+    public void remindAccessoryTechnician(Long storeUserId, Long orderId) {
+        if (accessoryOrderMapper == null) {
+            throw new ServiceException("配件订单服务暂不可用");
+        }
+        Long storeId = requireStoreId(storeUserId);
+        DistAccessoryOrder order = accessoryOrderMapper.selectById(orderId);
+        if (order == null || !java.util.Objects.equals(order.getStoreId(), storeId)) {
+            throw new ServiceException("配件订单不存在或不属于当前门店");
+        }
+        remindTechnician(String.valueOf(order.getOrderStatus()), order.getTechnicianId(), order.getOrderNo(),
+            orderId, storeId, "accessory", "配件配送");
+    }
+
+    /**
+     * 统一执行门店催办的归属、状态、技师账号和五分钟频控校验。
+     * outId 使用五分钟时间桶，配合通知表唯一键吸收并发重复请求。
+     */
+    private void remindTechnician(String orderStatus, Long technicianId, String orderNo,
+                                  Long orderId, Long storeId, String orderType, String orderName) {
+        if (!"0".equals(orderStatus) && !("accessory".equals(orderType) && "1".equals(orderStatus))) {
+            throw new ServiceException("技师已确认接单或订单状态已变化，请刷新后重试");
+        }
+        if (technicianId == null) {
+            throw new ServiceException("请先为订单指派接单技师");
+        }
+        DistServiceTechnician technician = technicianMapper.selectById(technicianId);
+        if (technician == null || !"0".equals(technician.getDelFlag()) || technician.getUserId() == null) {
+            throw new ServiceException("已指派技师账号不可用，请重新刷新订单");
+        }
+        String prefix = "technician-order-reminder:" + orderType + ":" + orderId + ":" + technician.getUserId() + ":";
+        if (messageNotifyLogMapper.countRecentByOutIdPrefix("technician_order_reminder",
+            technician.getUserId(), prefix) > 0) {
+            throw new ServiceException("提醒已发送，请 5 分钟后再试");
+        }
+        DistStore store = storeService.getById(storeId);
+        String displayOrderNo = StringUtils.hasText(orderNo) ? orderNo : String.valueOf(orderId);
+        String outId = prefix + (System.currentTimeMillis() / 300000L);
+        if (outboxService == null) {
+            // 催办接口返回成功必须意味着提醒事件已入 Outbox；否则门店会误以为技师已收到提醒。
+            throw new ServiceException("提醒通知服务暂不可用，请稍后重试");
+        }
+        outboxService.appendPersonalSceneTemplatePublish("service_order", orderId, "technician_order_reminder",
+            technician.getUserId(), outId, Map.of(
+                "storeName", store == null || !StringUtils.hasText(store.getStoreName()) ? "当前门店" : store.getStoreName(),
+                "orderType", orderName,
+                "orderNo", displayOrderNo), "service_order", orderId);
+    }
+
+    /** 门店取消保养工单时必须仍为待接单且没有技师，具体原子校验由订单服务完成。 */
+    public void cancelMaintenanceOrder(Long storeUserId, Long orderId, String reason) {
+        if (!StringUtils.hasText(reason)) {
+            throw new ServiceException("取消原因不能为空");
+        }
+        DistMaintenanceOrder order = requireMaintenanceOrderInStore(requireStoreId(storeUserId), orderId);
+        if (!"0".equals(order.getOrderStatus()) || order.getTechnicianId() != null) {
+            throw new ServiceException("技师接单后不能取消保养工单");
+        }
+        maintenanceOrderService.cancelFromStore(orderId, reason.trim());
     }
 
     /**
@@ -488,6 +659,9 @@ public class StoreOrderCenterService {
             DistMaintenanceOrder maintenanceOrder = maintenanceOrderMapper.selectById(afterSaleCase.getSourceOrderId());
             result.setMaintenanceOrder(maintenanceOrder);
             if (maintenanceOrder != null) {
+                if ("4".equals(maintenanceOrder.getOrderStatus())) {
+                    result.setCancelReason(maintenanceOrder.getRemark());
+                }
                 result.setMaintenanceOrderItems(maintenanceOrderItemMapper.selectList(new LambdaQueryWrapper<DistMaintenanceOrderItem>()
                     .eq(DistMaintenanceOrderItem::getOrderId, maintenanceOrder.getId())
                     .orderByAsc(DistMaintenanceOrderItem::getId)));
@@ -505,6 +679,9 @@ public class StoreOrderCenterService {
             DistRescueOrder rescueOrder = rescueOrderMapper.selectById(afterSaleCase.getSourceOrderId());
             result.setRescueOrder(rescueOrder);
             if (rescueOrder != null) {
+                if ("4".equals(rescueOrder.getOrderStatus())) {
+                    result.setCancelReason(rescueOrder.getCancelReason());
+                }
                 result.setRescueOrderProgresses(rescueOrderProgressMapper.selectList(new LambdaQueryWrapper<DistRescueOrderProgress>()
                     .eq(DistRescueOrderProgress::getOrderId, rescueOrder.getId())
                     .orderByAsc(DistRescueOrderProgress::getId)));
@@ -554,10 +731,11 @@ public class StoreOrderCenterService {
         result.setServiceTypes(source.getServiceTypes());
         result.setServiceArea(source.getServiceArea());
         result.setSkillSummary(source.getSkillSummary());
-        result.setRating(source.getRating());
-        result.setServiceCount(source.getServiceCount());
-        result.setRescueCount(source.getRescueCount());
-        result.setMaintenanceCount(source.getMaintenanceCount());
+        ServiceTechnicianPerformanceVO performance = technicianMapper.selectLivePerformance(technicianId);
+        result.setRating(performance == null ? source.getRating() : performance.getRating());
+        result.setServiceCount(performance == null ? source.getServiceCount() : performance.getServiceCount());
+        result.setRescueCount(performance == null ? source.getRescueCount() : performance.getRescueCount());
+        result.setMaintenanceCount(performance == null ? source.getMaintenanceCount() : performance.getMaintenanceCount());
         return result;
     }
 

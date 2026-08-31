@@ -320,6 +320,7 @@ public class MarketingManagerOnboardingService {
         marketingManagerApplicationAuditService.recordReview(applicant, role, managerUserId, true, approvedAt, null);
         // 合同由审核事务创建，避免出现审核已通过但 App 没有待签合同的断裂状态。
         contractSignRecordServiceProvider.getObject().prepareMarketingManagerContract(applicant.getId());
+        personnelApplicationNotificationService.notifyMarketingManagerDecision(applicant, true, null);
         return true;
     }
 
@@ -368,6 +369,7 @@ public class MarketingManagerOnboardingService {
         }
         marketingManagerApplicationAuditService.recordReview(applicant, role, managerUserId, false,
             LocalDateTime.now(), role.getMgrRejectReason());
+        personnelApplicationNotificationService.notifyMarketingManagerDecision(applicant, false, role.getMgrRejectReason());
         return true;
     }
 
@@ -623,8 +625,13 @@ public class MarketingManagerOnboardingService {
     private int resolveTarget(DistUserRole role) {
         if (role != null && STATUS_EFFECTIVE.equals(role.getMgrStatus())
             && role.getMgrTargetCount() != null && role.getMgrTargetCount() > 0) {
-            // 已生效主管保留其生效时审计快照；所有尚未生效申请统一执行三台有效直推门槛。
+            // 已生效主管保留其生效时审计快照，避免后台规则变更追溯影响既有资格。
             return role.getMgrTargetCount();
+        }
+        DeliveryRuleConfigDTO config = deliveryRuleConfigService.getConfig();
+        if (config != null && config.getManagerTargetOrderCount() != null
+            && config.getManagerTargetOrderCount() > 0) {
+            return config.getManagerTargetOrderCount();
         }
         return DEFAULT_TARGET;
     }

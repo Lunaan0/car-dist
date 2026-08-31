@@ -9,8 +9,17 @@ import lombok.Data;
 @Builder
 @Schema(description = "区域代理月度分红提现页面数据")
 public class MonthlyDividendWithdrawalOverviewVO {
+    @Schema(description = "累计已封账的月度税后分红，单位分；不受提现状态影响")
+    private Long totalSettledAmountCents;
+
     @Schema(description = "当前可提现的月度税后分红，单位分")
     private Long availableAmountCents;
+
+    @Schema(description = "正在审核或待付款的区域分红金额，单位分")
+    private Long withdrawingAmountCents;
+
+    @Schema(description = "财务已登记付款的区域分红金额，单位分")
+    private Long withdrawnAmountCents;
 
     @Schema(description = "最低提现金额，单位分")
     private Long withdrawThresholdCents;

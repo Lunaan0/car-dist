@@ -43,6 +43,8 @@ public class RabbitMqBusinessEventConfiguration {
     public static final String NOTIFICATION_QUEUE = "car.notification.v1";
     public static final String AFTERSALE_MAINTENANCE_QUEUE = "car.aftersale.maintenance.v1";
     public static final String CONTRACT_INTEGRATION_QUEUE = "car.contract.integration.v1";
+    public static final String TECHNICIAN_PERFORMANCE_QUEUE = "car.technician.performance.v1";
+    public static final String OBJECT_STORAGE_MAINTENANCE_QUEUE = "car.object.storage.maintenance.v1";
 
     /**
      * 统一声明交换机、主队列、重试队列、死信队列及绑定。
@@ -127,6 +129,8 @@ public class RabbitMqBusinessEventConfiguration {
             case BusinessEventRouting.NOTIFICATION -> NOTIFICATION_QUEUE;
             case BusinessEventRouting.AFTERSALE_MAINTENANCE -> AFTERSALE_MAINTENANCE_QUEUE;
             case BusinessEventRouting.CONTRACT_INTEGRATION -> CONTRACT_INTEGRATION_QUEUE;
+            case BusinessEventRouting.TECHNICIAN_PERFORMANCE -> TECHNICIAN_PERFORMANCE_QUEUE;
+            case BusinessEventRouting.OBJECT_STORAGE_MAINTENANCE -> OBJECT_STORAGE_MAINTENANCE_QUEUE;
             default -> throw new IllegalArgumentException("未知业务事件消费者: " + consumerName);
         };
     }

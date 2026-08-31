@@ -72,6 +72,10 @@ public class NotificationBusinessEventHandler implements BusinessEventHandler {
             dispatchCommissionSettlementNotification(event);
         } else if (InsuranceRenewalNotificationService.EVENT_TYPE_INSURANCE_RENEWAL_DUE.equals(type)) {
             insuranceRenewalNotificationService.dispatchDueNotification(event);
+        } else if ("SALESMAN_PERFORMANCE_NOTIFICATION".equals(type)) {
+            dispatchSalesmanPerformanceNotification(event);
+        } else if ("SALESMAN_SCENE_NOTIFICATION".equals(type)) {
+            dispatchSalesmanSceneNotification(event);
         } else if (DistMessageNotifyService.EVENT_BACKEND_SCENE_PUBLISH.equals(type)) {
             dispatchBackendScenePublish(event);
         } else if (DistMessageNotifyService.EVENT_BACKEND_SCENE_PROCESS.equals(type)) {
@@ -116,6 +120,14 @@ public class NotificationBusinessEventHandler implements BusinessEventHandler {
     private void dispatchBackendScenePublish(BusinessOutbox event) throws Exception {
         JsonNode payload = payload(event); String sceneCode = payload.path("sceneCode").asText(null); String outId = payload.path("outId").asText(null);
         if (sceneCode == null || outId == null) throw new IllegalArgumentException("后台通知事件缺少场景或业务键");
+        if (payload.has("title") && payload.has("content") && payload.path("departmentNames").isArray()) {
+            List<String> departments = new java.util.ArrayList<>();
+            payload.path("departmentNames").forEach(item -> departments.add(item.asText()));
+            distMessageNotifyService.publishBackendSceneNotificationFromOutbox(sceneCode, outId, departments,
+                payload.path("title").asText(), payload.path("content").asText(),
+                payload.path("includeSuperAdmin").asBoolean(false));
+            return;
+        }
         Map<String, String> params = new LinkedHashMap<>(); JsonNode paramsNode = payload.path("templateParams");
         if (paramsNode.isObject()) paramsNode.fields().forEachRemaining(entry -> params.put(entry.getKey(), entry.getValue().asText("")));
         distMessageNotifyService.publishBackendSceneNotificationFromOutbox(sceneCode, outId, params);
@@ -135,6 +147,18 @@ public class NotificationBusinessEventHandler implements BusinessEventHandler {
         String businessTargetType = payload.path("businessTargetType").asText(null);
         Long businessOrderId = payload.hasNonNull("businessOrderId") ? payload.path("businessOrderId").asLong() : null;
         if (sceneCode == null || receiverUserId <= 0L || outId == null) throw new IllegalArgumentException("个人通知事件缺少关键字段");
+        if (payload.has("templateParams")) {
+            JsonNode paramsNode = payload.path("templateParams");
+            if (!paramsNode.isObject()) {
+                throw new IllegalArgumentException("个人模板通知事件的模板参数格式错误");
+            }
+            Map<String, String> templateParams = new LinkedHashMap<>();
+            paramsNode.fields().forEachRemaining(entry -> templateParams.put(entry.getKey(), entry.getValue().asText("")));
+            distMessageNotifyService.publishPersonalInAppNotificationTemplateFromOutbox(sceneCode, receiverUserId,
+                outId, templateParams, businessTargetType, businessOrderId);
+            return;
+        }
+        // 未携带 templateParams 的历史事件保留其冻结正文，避免升级后改写已入队通知。
         distMessageNotifyService.publishPersonalInAppNotificationFromOutbox(sceneCode, receiverUserId, outId, title, content,
             businessTargetType, businessOrderId);
     }
@@ -144,6 +168,35 @@ public class NotificationBusinessEventHandler implements BusinessEventHandler {
         if (settlementId <= 0L || beneficiaryUserId <= 0L) throw new IllegalArgumentException("佣金结算通知缺少结算单或接收人");
         salesmanBusinessNotificationService.notifyCommissionSettlementEvent(event.getEventType(), settlementId, beneficiaryUserId,
             payload.path("settlementNo").asText("-"), payload.path("amountCents").asLong(0L));
+    }
+
+    /** 每日业绩事件由定时扫描器写入 Outbox；此处在消费者事务中执行渠道派发并保留失败重试。 */
+    private void dispatchSalesmanPerformanceNotification(BusinessOutbox event) throws Exception {
+        JsonNode payload = payload(event);
+        long salesmanId = payload.path("salesmanId").asLong(0L);
+        String period = payload.path("period").asText(null);
+        long amountCents = payload.path("amountCents").asLong(0L);
+        if (salesmanId <= 0L || period == null || period.isBlank()) {
+            throw new IllegalArgumentException("业务员业绩通知缺少接收人或统计周期");
+        }
+        salesmanBusinessNotificationService.dispatchPerformanceFromOutbox(salesmanId, period, amountCents);
+    }
+
+    /** 业务员单接收人通知的可靠入口，保留原有场景模板、渠道开关和通知日志幂等。 */
+    private void dispatchSalesmanSceneNotification(BusinessOutbox event) throws Exception {
+        JsonNode payload = payload(event);
+        String sceneCode = payload.path("sceneCode").asText(null);
+        long receiverUserId = payload.path("receiverUserId").asLong(0L);
+        String outId = payload.path("outId").asText(null);
+        if (sceneCode == null || sceneCode.isBlank() || receiverUserId <= 0L || outId == null || outId.isBlank()) {
+            throw new IllegalArgumentException("业务员场景通知缺少场景、接收人或业务键");
+        }
+        Map<String, String> params = new LinkedHashMap<>();
+        JsonNode paramsNode = payload.path("templateParams");
+        if (paramsNode.isObject()) {
+            paramsNode.fields().forEachRemaining(entry -> params.put(entry.getKey(), entry.getValue().asText("")));
+        }
+        salesmanBusinessNotificationService.dispatchSceneFromOutbox(sceneCode, receiverUserId, outId, params);
     }
 
     private void dispatchOrderNotification(BusinessOutbox event) throws Exception {
@@ -173,16 +226,17 @@ public class NotificationBusinessEventHandler implements BusinessEventHandler {
         String version = revisionNo > 0 ? String.valueOf(revisionNo) : "v1";
         if ("DELIVERY_SUBMITTED_FOR_OWNER_CONFIRMATION".equals(event.getEventType())) {
             if (order.getCustomerUserId() != null) {
-                distMessageNotifyService.publishPersonalInAppNotificationFromOutbox("order", order.getCustomerUserId(),
-                    "delivery-owner-confirm:" + orderId + ":" + version, "请确认车辆交付", "门店已提交交车资料，请进入购车订单确认是否已顺利提车。");
+                distMessageNotifyService.publishPersonalInAppNotificationTemplateFromOutbox("order", order.getCustomerUserId(),
+                    "delivery-owner-confirm:" + orderId + ":" + version,
+                    orderTemplateParams(order, "待确认车辆交付", "门店已提交交车资料，请进入购车订单确认是否已顺利提车。"), null, null);
             }
             return;
         }
-        String title = "客户退回交车资料";
-        String content = "客户已退回第" + version + "轮交车资料，请查看原因并完成整改后重新提交。";
+        Map<String, String> templateParams = orderTemplateParams(order, "客户退回交车资料",
+            "客户已退回第" + version + "轮交车资料，请查看原因并完成整改后重新提交。");
         if (order.getReferrerUserId() != null) {
-            distMessageNotifyService.publishPersonalInAppNotificationFromOutbox("order", order.getReferrerUserId(),
-                "delivery-owner-rejected:salesman:" + orderId + ":" + version, title, content);
+            distMessageNotifyService.publishPersonalInAppNotificationTemplateFromOutbox("order", order.getReferrerUserId(),
+                "delivery-owner-rejected:salesman:" + orderId + ":" + version, templateParams, null, null);
         }
         if (order.getStoreId() != null) {
             for (DistUser manager : distUserService.list(new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<DistUser>()
@@ -190,8 +244,8 @@ public class NotificationBusinessEventHandler implements BusinessEventHandler {
                 .eq(DistUser::getRoleType, DistUserRoleType.STORE)
                 .eq(DistUser::getStatus, false))) {
                 if (manager.getId() != null) {
-                    distMessageNotifyService.publishPersonalInAppNotificationFromOutbox("order", manager.getId(),
-                        "delivery-owner-rejected:store:" + orderId + ":" + version, title, content);
+                    distMessageNotifyService.publishPersonalInAppNotificationTemplateFromOutbox("order", manager.getId(),
+                        "delivery-owner-rejected:store:" + orderId + ":" + version, templateParams, null, null);
                 }
             }
         }
@@ -204,9 +258,19 @@ public class NotificationBusinessEventHandler implements BusinessEventHandler {
         CarOrder order = distOrderMapper.selectById(orderId);
         if (order == null) throw new IllegalArgumentException("正式双证提醒对应订单不存在: " + orderId);
         if (order.getCustomerUserId() != null) {
-            distMessageNotifyService.publishPersonalInAppNotificationFromOutbox("order", order.getCustomerUserId(),
-                "formal-documents-requested:" + orderId, "请上传车辆正式双证", "请自行办理正式车牌，并在购车订单中上传行驶证和机动车登记证书（绿本）。");
+            distMessageNotifyService.publishPersonalInAppNotificationTemplateFromOutbox("order", order.getCustomerUserId(),
+                "formal-documents-requested:" + orderId,
+                orderTemplateParams(order, "请上传车辆正式双证", "请自行办理正式车牌，并在购车订单中上传行驶证和机动车登记证书（绿本）。"), null, null);
         }
+    }
+
+    /** 订单派生事件共用订单场景，通过状态和补充说明区分业务事实，不再为每个状态另建固定文案场景。 */
+    private Map<String, String> orderTemplateParams(CarOrder order, String status, String remark) {
+        return Map.of(
+            "orderNo", order.getOrderNo() == null || order.getOrderNo().isBlank() ? String.valueOf(order.getId()) : order.getOrderNo(),
+            "customerName", "购车客户",
+            "orderStatus", status,
+            "orderRemark", remark);
     }
 
     private boolean isOrderFinanceStatus(String eventType) {

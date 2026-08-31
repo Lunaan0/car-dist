@@ -6,7 +6,6 @@ import com.ruoyi.backend.entity.dto.DistMessageNotifyTestSmsDTO;
 import com.ruoyi.backend.entity.vo.DistMessageNotifyDispatchVO;
 import com.ruoyi.backend.service.DistMessageNotifyService;
 import com.ruoyi.backend.service.IDistMessageNotifyConfigService;
-import com.ruoyi.common.annotation.Anonymous;
 import com.ruoyi.common.annotation.Log;
 import com.ruoyi.common.core.domain.Result;
 import com.ruoyi.common.enums.BusinessType;
@@ -43,7 +42,11 @@ public class DistMessageNotifyConfigController {
         return Result.success();
     }
 
-    @Anonymous
+    /**
+     * 短信测试会实际调用供应商并产生费用，必须与配置保存共用总部编辑权限。
+     * 不能作为匿名接口暴露，否则任意请求都可以借助已配置的短信账户向外发送消息。
+     */
+    @PreAuthorize("@ss.hasPermi('dist:messageNotify:edit')")
     @Log(title = "消息与通知全局配置", businessType = BusinessType.OTHER)
     @PostMapping("/test-sms")
     public Result<AliyunSmsSendResult> testSms(@Validated @RequestBody DistMessageNotifyTestSmsDTO dto) {

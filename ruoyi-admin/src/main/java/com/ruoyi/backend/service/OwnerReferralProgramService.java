@@ -27,7 +27,6 @@ import com.ruoyi.backend.enums.DistUserRoleType;
 import com.ruoyi.backend.enums.PaymentType;
 import com.ruoyi.backend.enums.SettlementStatus;
 import com.ruoyi.backend.enums.UserRoleDistributorStatus;
-import com.ruoyi.backend.service.ICarOrderLicenseService;
 import com.ruoyi.backend.mapper.DistFreeCarRedemptionMapper;
 import com.ruoyi.backend.mapper.DistFreeCarRedemptionLogMapper;
 import com.ruoyi.backend.mapper.DistFinanceLedgerMapper;
@@ -101,7 +100,6 @@ public class OwnerReferralProgramService {
     private final OwnerReferralWithdrawalService withdrawalService;
     private final FinanceComplianceService financeComplianceService;
     private final ISysConfigService sysConfigService;
-    private final ICarOrderLicenseService carOrderLicenseService;
     private final DistMessageNotifyService messageNotifyService;
 
     public boolean isV3(CarOrder order) {
@@ -165,7 +163,7 @@ public class OwnerReferralProgramService {
             entitlement.setEntitlementStatus("waiting_mode_delivered");
         } else if (MODE_CASH.equals(entitlement.getRewardMode())) {
             settleCashEntitlement(entitlement, record, order);
-            entitlement.setEntitlementStatus("cash_available");
+            entitlement.setEntitlementStatus("cash_pending_finance");
         } else if (MODE_FREE_CAR.equals(entitlement.getRewardMode())) {
             entitlement.setEntitlementStatus("free_car_counted");
             entitlement.setMilestoneCounted(1);
@@ -812,7 +810,7 @@ public class OwnerReferralProgramService {
                 if (item.getDeliveredTime() != null || order.getDeliveredTime() != null) {
                     item.setDeliveredTime(order.getDeliveredTime());
                     settleCashEntitlement(item, record, order);
-                    item.setEntitlementStatus("cash_available");
+                    item.setEntitlementStatus("cash_pending_finance");
                 } else item.setEntitlementStatus("cash_pending_delivery");
             } else {
                 boolean delivered = item.getDeliveredTime() != null || order.getDeliveredTime() != null;
@@ -852,7 +850,7 @@ public class OwnerReferralProgramService {
             if (delivered) {
                 item.setDeliveredTime(order.getDeliveredTime() == null ? item.getDeliveredTime() : order.getDeliveredTime());
                 settleCashEntitlement(item, record, order);
-                item.setEntitlementStatus("cash_available");
+                item.setEntitlementStatus("cash_pending_finance");
             } else {
                 item.setEntitlementStatus("cash_pending_delivery");
             }
@@ -871,14 +869,15 @@ public class OwnerReferralProgramService {
         DistReferralIncomeDetail deposit = incomeService.getOne(new LambdaQueryWrapper<DistReferralIncomeDetail>()
             .eq(DistReferralIncomeDetail::getBusinessNo, record.getBusinessNo() + ":v3:deposit").last("LIMIT 1"), false);
         if (deposit != null && "pending".equals(deposit.getIncomeStatus())) {
-            deposit.setIncomeStatus("settled");
+            // 两笔直推奖励在交付时一起满足业务条件；此时仍等待财务核税和付款，不能直接可提现。
+            deposit.setIncomeStatus("available");
             deposit.setAvailableTime(order.getDeliveredTime());
-            deposit.setSettledTime(order.getDeliveredTime());
+            deposit.setSettledTime(null);
             incomeService.updateById(deposit);
         }
         createIncome(entitlement, record, order, "car_delivery_bonus",
             record.getBusinessNo() + ":v3:delivery", entitlement.getDeliveryRewardCents(),
-            "settled", order.getDeliveredTime());
+            "available", order.getDeliveredTime());
         syncCompletedRecord(record, true);
     }
 
@@ -928,8 +927,10 @@ public class OwnerReferralProgramService {
         record.setOrderBonusPaid(cash ? 1 : 0);
         record.setDeliveryBonusPaid(cash ? 1 : 0);
         record.setBonusPaid(cash ? 1 : 0);
-        record.setPaidAt(cash ? LocalDateTime.now() : null);
-        record.setSettleStatus(cash ? "settled" : "benefit_pending");
+        // paidAt 只在财务实际付款时写入；交付只表示两笔奖励进入 available。
+        record.setPaidAt(null);
+        // cash=true 过去表示“交付即已付款”；现在现金奖励统一先进入待财务处理。
+        record.setSettleStatus(cash ? "available" : "benefit_pending");
         record.setMilestoneCounted(cash ? 0 : 1);
         referralRecordService.updateById(record);
     }

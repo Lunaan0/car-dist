@@ -16,5 +16,7 @@ public class FinanceWithdrawalCreateDTO {
     private Long applyAmountCents;
     @NotEmpty(message = "提现台账不能为空")
     private List<Long> ledgerIds;
+    /** App 发起时用于保证网络重试只创建一笔提现单。 */
+    private String clientRequestId;
     private String remark;
 }

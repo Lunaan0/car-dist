@@ -14,7 +14,11 @@ public class DistStoreContractProofUpdateDTO {
     private Long id;
 
     @NotBlank(message = "请先上传签约证明")
-    @Size(max = 255, message = "签约证明地址不能超过255个字符")
+    /**
+     * 一个或多个上传文件地址，使用英文逗号分隔。保留字符串格式可以兼容历史单文件数据，
+     * 同时允许后台补传证明时一次选择多个文件或分多次追加文件。
+     */
+    @Size(max = 2000, message = "签约证明地址不能超过2000个字符")
     @Pattern(regexp = "(?i)^(?:https?://|/(?!/))[^\\r\\n]+$",
         message = "签约证明地址必须是HTTP、HTTPS或站内文件地址")
     private String contractUrl;

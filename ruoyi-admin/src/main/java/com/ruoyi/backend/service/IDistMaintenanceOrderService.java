@@ -78,12 +78,25 @@ public interface IDistMaintenanceOrderService extends IService<DistMaintenanceOr
      */
     DistMaintenanceOrder advanceFromAdmin(Long orderId);
 
+    /**
+     * 门店按页面读取到的旧状态推进一个节点。服务层必须再次使用该旧状态做条件更新，
+     * 防止技师或后台在读取与提交之间推进订单后，门店请求误将下一节点直接推进为完成。
+     */
+    DistMaintenanceOrder advanceFromStore(Long orderId, String expectedStatus);
+
     void cancelAppOrder(Long distUserId, Long orderId, String reason);
 
     void cancelFromAfterSale(Long orderId, String reason);
 
+    /** 门店专用取消入口：仅允许待接单且尚未指派技师的订单。 */
+    void cancelFromStore(Long orderId, String reason);
+
     /**
      * 将已接单且已到预约开始时间的订单推进至服务中。
+     */
+    /**
+     * 仅清理已过期的预约改期申请，不再根据预约时间自动修改履约订单状态。
+     * 保留方法签名以兼容历史内部调用。
      */
     void refreshDueOrderStatuses();
 

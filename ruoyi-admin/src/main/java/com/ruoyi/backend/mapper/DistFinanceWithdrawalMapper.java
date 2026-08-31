@@ -1,6 +1,8 @@
 package com.ruoyi.backend.mapper;
 
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
+import com.baomidou.mybatisplus.core.metadata.IPage;
+import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.ruoyi.backend.entity.domain.DistFinanceWithdrawal;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
@@ -13,4 +15,205 @@ public interface DistFinanceWithdrawalMapper extends BaseMapper<DistFinanceWithd
         + "AND client_request_id = #{requestId} LIMIT 1 FOR UPDATE")
     DistFinanceWithdrawal selectByUserAndRequestForUpdate(@Param("userId") Long userId,
                                                            @Param("requestId") String requestId);
+
+    /**
+     * 只返回来源完全是本人 monthly_dividend 台账的提现单。提现主表没有收益分类字段，
+     * 所以必须从分配明细（历史单据再回退 withdrawal_id）反查，不能按申请人简单混查。
+     */
+    @Select("""
+        <script>
+        SELECT w.*
+        FROM dist_finance_withdrawal w
+        WHERE w.applicant_user_id = #{agentId}
+          AND (
+            (
+              EXISTS (
+                SELECT 1 FROM dist_finance_withdrawal_item wi
+                INNER JOIN dist_finance_ledger l ON l.id = wi.ledger_id
+                WHERE wi.withdrawal_id = w.id
+                  AND l.ledger_type = 'monthly_dividend'
+                  AND l.beneficiary_user_id = #{agentId}
+              )
+              AND NOT EXISTS (
+                SELECT 1 FROM dist_finance_withdrawal_item wi
+                INNER JOIN dist_finance_ledger l ON l.id = wi.ledger_id
+                WHERE wi.withdrawal_id = w.id
+                  AND (l.ledger_type IS NULL OR l.ledger_type &lt;&gt; 'monthly_dividend'
+                       OR l.beneficiary_user_id IS NULL OR l.beneficiary_user_id &lt;&gt; #{agentId})
+              )
+            )
+            OR (
+              NOT EXISTS (SELECT 1 FROM dist_finance_withdrawal_item wi WHERE wi.withdrawal_id = w.id)
+              AND EXISTS (
+                SELECT 1 FROM dist_finance_ledger l
+                WHERE l.withdrawal_id = w.id
+                  AND l.ledger_type = 'monthly_dividend'
+                  AND l.beneficiary_user_id = #{agentId}
+              )
+              AND NOT EXISTS (
+                SELECT 1 FROM dist_finance_ledger l
+                WHERE l.withdrawal_id = w.id
+                  AND (l.ledger_type IS NULL OR l.ledger_type &lt;&gt; 'monthly_dividend'
+                       OR l.beneficiary_user_id IS NULL OR l.beneficiary_user_id &lt;&gt; #{agentId})
+              )
+            )
+          )
+          <choose>
+            <when test="statusGroup == 'processing'">AND w.audit_status IN ('pending', 'approved')</when>
+            <when test="statusGroup == 'paid'">AND w.audit_status = 'paid'</when>
+            <when test="statusGroup == 'failed'">AND w.audit_status IN ('rejected', 'cancelled')</when>
+          </choose>
+        ORDER BY w.id DESC
+        </script>
+        """)
+    IPage<DistFinanceWithdrawal> selectMonthlyDividendWithdrawalPage(
+        Page<DistFinanceWithdrawal> page, @Param("agentId") Long agentId,
+        @Param("statusGroup") String statusGroup);
+
+    /**
+     * 创建提现时使用当前读复查在途申请。候选台账锁释放后再检查，才能阻止两个并发部分提现
+     * 在同一账号上同时通过“仅一笔在途”的业务约束。
+     */
+    @Select("""
+        SELECT w.*
+        FROM dist_finance_withdrawal w
+        WHERE w.applicant_user_id = #{agentId}
+          AND w.audit_status IN ('pending', 'approved')
+          AND (
+            (
+              EXISTS (
+                SELECT 1 FROM dist_finance_withdrawal_item wi
+                INNER JOIN dist_finance_ledger l ON l.id = wi.ledger_id
+                WHERE wi.withdrawal_id = w.id
+                  AND l.ledger_type = 'monthly_dividend'
+                  AND l.beneficiary_user_id = #{agentId}
+              )
+              AND NOT EXISTS (
+                SELECT 1 FROM dist_finance_withdrawal_item wi
+                INNER JOIN dist_finance_ledger l ON l.id = wi.ledger_id
+                WHERE wi.withdrawal_id = w.id
+                  AND (l.ledger_type IS NULL OR l.ledger_type &lt;&gt; 'monthly_dividend'
+                       OR l.beneficiary_user_id IS NULL OR l.beneficiary_user_id &lt;&gt; #{agentId})
+              )
+            )
+            OR (
+              NOT EXISTS (SELECT 1 FROM dist_finance_withdrawal_item wi WHERE wi.withdrawal_id = w.id)
+              AND EXISTS (
+                SELECT 1 FROM dist_finance_ledger l
+                WHERE l.withdrawal_id = w.id
+                  AND l.ledger_type = 'monthly_dividend'
+                  AND l.beneficiary_user_id = #{agentId}
+              )
+              AND NOT EXISTS (
+                SELECT 1 FROM dist_finance_ledger l
+                WHERE l.withdrawal_id = w.id
+                  AND (l.ledger_type IS NULL OR l.ledger_type &lt;&gt; 'monthly_dividend'
+                       OR l.beneficiary_user_id IS NULL OR l.beneficiary_user_id &lt;&gt; #{agentId})
+              )
+            )
+          )
+        ORDER BY w.id DESC
+        LIMIT 1
+        FOR UPDATE
+        """)
+    DistFinanceWithdrawal selectPendingMonthlyDividendWithdrawalForUpdate(@Param("agentId") Long agentId);
+
+    /**
+     * 个人推广奖励与区域分红共用银行卡，但申请、余额和记录必须按 referral_income 来源隔离。
+     * 历史全额提现未生成 item 时，仍通过 ledger.withdrawal_id 兼容识别来源。
+     */
+    @Select("""
+        <script>
+        SELECT w.*
+        FROM dist_finance_withdrawal w
+        WHERE w.applicant_user_id = #{userId}
+          AND (
+            (
+              EXISTS (
+                SELECT 1 FROM dist_finance_withdrawal_item wi
+                INNER JOIN dist_finance_ledger l ON l.id = wi.ledger_id
+                WHERE wi.withdrawal_id = w.id
+                  AND l.source_type = 'referral_income'
+                  AND l.beneficiary_user_id = #{userId}
+              )
+              AND NOT EXISTS (
+                SELECT 1 FROM dist_finance_withdrawal_item wi
+                INNER JOIN dist_finance_ledger l ON l.id = wi.ledger_id
+                WHERE wi.withdrawal_id = w.id
+                  AND (l.source_type IS NULL OR (l.source_type &lt;&gt; 'referral_income' AND l.source_type &lt;&gt; 'settlement_tax')
+                       OR l.beneficiary_user_id IS NULL OR l.beneficiary_user_id &lt;&gt; #{userId})
+              )
+            )
+            OR (
+              NOT EXISTS (SELECT 1 FROM dist_finance_withdrawal_item wi WHERE wi.withdrawal_id = w.id)
+              AND EXISTS (
+                SELECT 1 FROM dist_finance_ledger l
+                WHERE l.withdrawal_id = w.id
+                  AND l.source_type = 'referral_income'
+                  AND l.beneficiary_user_id = #{userId}
+              )
+              AND NOT EXISTS (
+                SELECT 1 FROM dist_finance_ledger l
+                WHERE l.withdrawal_id = w.id
+                  AND (l.source_type IS NULL OR (l.source_type &lt;&gt; 'referral_income' AND l.source_type &lt;&gt; 'settlement_tax')
+                       OR l.beneficiary_user_id IS NULL OR l.beneficiary_user_id &lt;&gt; #{userId})
+              )
+            )
+          )
+          <choose>
+            <when test="statusGroup == 'processing'">AND w.audit_status IN ('pending', 'approved')</when>
+            <when test="statusGroup == 'paid'">AND w.audit_status = 'paid'</when>
+            <when test="statusGroup == 'failed'">AND w.audit_status IN ('rejected', 'cancelled')</when>
+          </choose>
+        ORDER BY w.id DESC
+        </script>
+        """)
+    IPage<DistFinanceWithdrawal> selectReferralIncomeWithdrawalPage(
+        Page<DistFinanceWithdrawal> page, @Param("userId") Long userId,
+        @Param("statusGroup") String statusGroup);
+
+    /** 创建个人推广奖励提现时只锁定同来源在途单，区域分红在途申请不应阻止本钱包。 */
+    @Select("""
+        SELECT w.*
+        FROM dist_finance_withdrawal w
+        WHERE w.applicant_user_id = #{userId}
+          AND w.audit_status IN ('pending', 'approved')
+          AND (
+            (
+              EXISTS (
+                SELECT 1 FROM dist_finance_withdrawal_item wi
+                INNER JOIN dist_finance_ledger l ON l.id = wi.ledger_id
+                WHERE wi.withdrawal_id = w.id
+                  AND l.source_type = 'referral_income'
+                  AND l.beneficiary_user_id = #{userId}
+              )
+              AND NOT EXISTS (
+                SELECT 1 FROM dist_finance_withdrawal_item wi
+                INNER JOIN dist_finance_ledger l ON l.id = wi.ledger_id
+                WHERE wi.withdrawal_id = w.id
+                  AND (l.source_type IS NULL OR (l.source_type &lt;&gt; 'referral_income' AND l.source_type &lt;&gt; 'settlement_tax')
+                       OR l.beneficiary_user_id IS NULL OR l.beneficiary_user_id &lt;&gt; #{userId})
+              )
+            )
+            OR (
+              NOT EXISTS (SELECT 1 FROM dist_finance_withdrawal_item wi WHERE wi.withdrawal_id = w.id)
+              AND EXISTS (
+                SELECT 1 FROM dist_finance_ledger l
+                WHERE l.withdrawal_id = w.id
+                  AND l.source_type = 'referral_income'
+                  AND l.beneficiary_user_id = #{userId}
+              )
+              AND NOT EXISTS (
+                SELECT 1 FROM dist_finance_ledger l
+                WHERE l.withdrawal_id = w.id
+                  AND (l.source_type IS NULL OR (l.source_type &lt;&gt; 'referral_income' AND l.source_type &lt;&gt; 'settlement_tax')
+                       OR l.beneficiary_user_id IS NULL OR l.beneficiary_user_id &lt;&gt; #{userId})
+              )
+            )
+          )
+        ORDER BY w.id DESC
+        LIMIT 1
+        FOR UPDATE
+        """)
+    DistFinanceWithdrawal selectPendingReferralIncomeWithdrawalForUpdate(@Param("userId") Long userId);
 }

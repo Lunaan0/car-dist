@@ -42,6 +42,13 @@ public class CarVariant extends BaseEntity {
      */
     private Long priceCents;
 
+    /** 以下成本用于新订单快照，调整不会追溯已下单订单。 */
+    private Long vehicleCostCents;
+    private Long licenseCostCents;
+    private Long gpsCostCents;
+    private Long customerServiceCostCents;
+    private Long insuranceCostCents;
+
     /**
      * 续航（km）
      */

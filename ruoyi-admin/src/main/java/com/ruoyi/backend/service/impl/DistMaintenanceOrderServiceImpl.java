@@ -17,6 +17,7 @@ import com.ruoyi.backend.mapper.DistMaintenanceOrderItemMapper;
 import com.ruoyi.backend.mapper.DistOrderMapper;
 import com.ruoyi.backend.mapper.CarOrderInfoMapper;
 import com.ruoyi.backend.service.BusinessOutboxService;
+import com.ruoyi.backend.mq.BusinessEventRouting;
 import com.ruoyi.backend.service.DistBusinessAttributionSnapshotService;
 import com.ruoyi.backend.service.OwnerSalesmanAttributionService;
 import com.ruoyi.backend.service.ServiceOrderNotificationService;
@@ -29,7 +30,6 @@ import com.ruoyi.common.exception.ServiceException;
 import com.ruoyi.common.utils.StringUtils;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
-import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
@@ -200,7 +200,6 @@ public class DistMaintenanceOrderServiceImpl extends ServiceImpl<DistMaintenance
         if (distUserId == null) {
             throw new ServiceException("当前登录状态已失效，请重新登录");
         }
-        refreshDueOrderStatuses();
         return list(new LambdaQueryWrapper<DistMaintenanceOrder>()
             .eq(DistMaintenanceOrder::getUserId, distUserId)
             .eq(DistMaintenanceOrder::getDelFlag, DEL_FLAG_NORMAL)
@@ -213,7 +212,6 @@ public class DistMaintenanceOrderServiceImpl extends ServiceImpl<DistMaintenance
         if (distUserId == null) {
             throw new ServiceException("当前登录状态已失效，请重新登录");
         }
-        refreshDueOrderStatuses();
         DistMaintenanceOrder order = getOne(new LambdaQueryWrapper<DistMaintenanceOrder>()
             .eq(DistMaintenanceOrder::getId, orderId)
             .eq(DistMaintenanceOrder::getUserId, distUserId)
@@ -353,17 +351,58 @@ public class DistMaintenanceOrderServiceImpl extends ServiceImpl<DistMaintenance
         return requireOrder(orderId);
     }
 
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public DistMaintenanceOrder advanceFromStore(Long orderId, String expectedStatus) {
+        if (StringUtils.isBlank(expectedStatus)) {
+            throw new ServiceException("订单状态不能为空，请刷新后重试");
+        }
+        DistMaintenanceOrder snapshot = requireOrder(orderId);
+        if (!expectedStatus.equals(snapshot.getOrderStatus())) {
+            throw new ServiceException("维保订单状态已变化，请刷新后重试");
+        }
+        MaintenanceOrderStatus current = MaintenanceOrderStatus.fromCode(expectedStatus);
+        if (current == null || current == MaintenanceOrderStatus.WAITING) {
+            throw new ServiceException(current == MaintenanceOrderStatus.WAITING
+                ? "请等待技师确认接单" : "维保订单状态无效，无法推进");
+        }
+        if (snapshot.getTechnicianId() == null) {
+            throw new ServiceException("维保订单缺少接单技师，无法推进");
+        }
+        if (current == MaintenanceOrderStatus.ACCEPTED) {
+            appointmentChangeService.assertNoPending(orderId);
+            transitionForTechnician(orderId, snapshot.getTechnicianId(), current,
+                MaintenanceOrderStatus.SERVICING, "维保订单状态已变化，请刷新后重试");
+        } else if (current == MaintenanceOrderStatus.SERVICING) {
+            completeByTechnician(orderId, snapshot.getTechnicianId(), null, null);
+        } else {
+            throw new ServiceException("当前维保订单已处于终态，无法继续推进");
+        }
+        return requireOrder(orderId);
+    }
+
     /**
      * 维修订单可能在完工前已支付。支付时因未满足“已完成”条件不会生成佣金台账，
      * 因此完工后必须补发事件，触发针对该订单的即时核算；幂等键保证重复完工请求不重复入账。
      */
     private void appendCompletionIncomeEvent(Long orderId) {
+        DistMaintenanceOrder completed = getById(orderId);
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("orderId", orderId);
+        if (completed != null) {
+            if (completed.getTechnicianId() != null) {
+                payload.put("technicianId", completed.getTechnicianId());
+            }
+            if (completed.getFinishTime() != null) {
+                payload.put("completedAt", completed.getFinishTime());
+            }
+        }
         outboxService.append(
             "maintenance_order",
             orderId,
-            "MAINTENANCE_ORDER_COMPLETED",
-            "MAINTENANCE_ORDER_COMPLETED:" + orderId,
-            Map.of("orderId", orderId)
+            BusinessEventRouting.MAINTENANCE_ORDER_COMPLETED,
+            BusinessEventRouting.MAINTENANCE_ORDER_COMPLETED + ":" + orderId,
+            payload
         );
     }
 
@@ -375,43 +414,14 @@ public class DistMaintenanceOrderServiceImpl extends ServiceImpl<DistMaintenance
             throw new ServiceException("取消原因不能为空");
         }
         DistMaintenanceOrder order = getAppOrderDetail(distUserId, orderId);
-        cancelOrder(order, reason.trim(), false);
+        cancelOrder(order, reason.trim(), false, false);
     }
 
     @Override
-    @Scheduled(fixedDelay = 60000)
     @Transactional(rollbackFor = Exception.class)
     public void refreshDueOrderStatuses() {
-        // 旧预约时间到达前先终结已过期申请；仍待确认的申请不能被自动推进成服务中。
+        // 预约时间不能代替技师“开始服务”或门店明确跟进，避免读取/定时任务隐式改变履约状态。
         appointmentChangeService.expireDueChanges();
-        LocalDateTime now = LocalDateTime.now();
-        List<DistMaintenanceOrder> acceptedOrders = list(new LambdaQueryWrapper<DistMaintenanceOrder>()
-            .eq(DistMaintenanceOrder::getOrderStatus, MaintenanceOrderStatus.ACCEPTED.getCode())
-            .eq(DistMaintenanceOrder::getDelFlag, DEL_FLAG_NORMAL)
-            .le(DistMaintenanceOrder::getAppointmentDate, now.toLocalDate()));
-        for (DistMaintenanceOrder order : acceptedOrders) {
-            DistMaintenanceOrder lockedOrder = appointmentChangeService.lockOrderForChangeCoordination(order.getId());
-            if (!MaintenanceOrderStatus.ACCEPTED.getCode().equals(lockedOrder.getOrderStatus())) {
-                continue;
-            }
-            if (appointmentChangeService.hasPending(order.getId())) {
-                continue;
-            }
-            LocalDateTime appointmentStart = parseAppointmentStart(lockedOrder);
-            if (appointmentStart != null && !appointmentStart.isAfter(now)) {
-                // 条件更新确保技师手动开工与定时推进并发时不会重复改变状态。
-                boolean changed = update(new LambdaUpdateWrapper<DistMaintenanceOrder>()
-                    .eq(DistMaintenanceOrder::getId, order.getId())
-                    .eq(DistMaintenanceOrder::getOrderStatus, MaintenanceOrderStatus.ACCEPTED.getCode())
-                    .set(DistMaintenanceOrder::getOrderStatus, MaintenanceOrderStatus.SERVICING.getCode()));
-                if (changed) {
-                    lockedOrder.setOrderStatus(MaintenanceOrderStatus.SERVICING.getCode());
-                    serviceOrderNotificationService.appendMaintenanceEvent(
-                        lockedOrder, "servicing", MaintenanceOrderStatus.SERVICING.getText(), false,
-                        "created", "assigned", "accepted");
-                }
-            }
-        }
     }
 
     @Override
@@ -429,7 +439,16 @@ public class DistMaintenanceOrderServiceImpl extends ServiceImpl<DistMaintenance
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void cancelFromAfterSale(Long orderId, String reason) {
-        cancelOrder(requireOrder(orderId), reason, true);
+        cancelOrder(requireOrder(orderId), reason, true, false);
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void cancelFromStore(Long orderId, String reason) {
+        if (StringUtils.isBlank(reason)) {
+            throw new ServiceException("取消原因不能为空");
+        }
+        cancelOrder(requireOrder(orderId), reason.trim(), false, true);
     }
 
     @Override
@@ -461,7 +480,8 @@ public class DistMaintenanceOrderServiceImpl extends ServiceImpl<DistMaintenance
         }
     }
 
-    private void cancelOrder(DistMaintenanceOrder order, String reason, boolean allowServicing) {
+    private void cancelOrder(DistMaintenanceOrder order, String reason, boolean allowServicing,
+                             boolean requireUnassigned) {
         MaintenanceOrderStatus current = MaintenanceOrderStatus.fromCode(order.getOrderStatus());
         boolean cancellable = allowServicing
             ? current == MaintenanceOrderStatus.WAITING || current == MaintenanceOrderStatus.ACCEPTED
@@ -473,6 +493,7 @@ public class DistMaintenanceOrderServiceImpl extends ServiceImpl<DistMaintenance
         if (!update(new LambdaUpdateWrapper<DistMaintenanceOrder>()
             .eq(DistMaintenanceOrder::getId, order.getId())
             .eq(DistMaintenanceOrder::getOrderStatus, current.getCode())
+            .isNull(requireUnassigned, DistMaintenanceOrder::getTechnicianId)
             .set(DistMaintenanceOrder::getOrderStatus, MaintenanceOrderStatus.CANCELLED.getCode())
             .set(DistMaintenanceOrder::getRemark, reason == null ? null : reason.trim()))) {
             throw new ServiceException("维保订单状态已变化，请刷新后重试");

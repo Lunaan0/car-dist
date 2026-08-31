@@ -202,6 +202,27 @@ public class DistMessageNotifyService {
     }
 
     /**
+     * Outbox 事件携带已解析的部门和正文时，按事件正文原样投递。
+     * 订单工作流使用该入口，避免消费者重新读取变化中的任务快照后把通知发给错误部门。
+     */
+    public void publishBackendSceneNotificationFromOutbox(String sceneCode, String outId,
+                                                           List<String> departmentNames, String title,
+                                                           String content, boolean includeSuperAdmin) {
+        if (StringUtils.isEmpty(sceneCode) || StringUtils.isEmpty(outId)
+            || departmentNames == null || departmentNames.isEmpty()
+            || StringUtils.isEmpty(title) || StringUtils.isEmpty(content)) {
+            throw new ServiceException("后台业务通知事件缺少部门、场景或正文");
+        }
+        DistMessageNotifyConfigDTO config = distMessageNotifyConfigService.getRuntimeConfig();
+        DistMessageNotifySceneDTO sceneConfig = resolveSceneConfig(config, sceneCode);
+        if (!Boolean.TRUE.equals(config.getConfigEnabled()) || !Boolean.TRUE.equals(sceneConfig.getSceneEnabled())) {
+            return;
+        }
+        sysBusinessNoticeBridgeService.publishToDepartments(sceneCode, outId, departmentNames, title, content,
+            includeSuperAdmin);
+    }
+
+    /**
      * Completes a backend task from an outbox consumer. User id {@code 0} is the explicit automated-workflow
      * operator; the recipient mapper treats it as a deliberate all-recipient transition, never as a logged-in user.
      */
@@ -297,12 +318,22 @@ public class DistMessageNotifyService {
      */
     public void publishPersonalInAppNotification(String sceneCode, Long receiverUserId, String outId,
                                                   String title, String content) {
+        publishPersonalInAppNotification(sceneCode, receiverUserId, outId, title, content, null, null);
+    }
+
+    /**
+     * 为指定 App 用户创建站内通知，并保留业务详情跳转目标。
+     * 与无目标重载保持相同的事务提交后写入和异常吞吐语义。
+     */
+    public void publishPersonalInAppNotification(String sceneCode, Long receiverUserId, String outId,
+                                                  String title, String content, String businessTargetType,
+                                                  Long businessOrderId) {
         if (StringUtils.isEmpty(sceneCode) || receiverUserId == null || StringUtils.isEmpty(outId)
             || (StringUtils.isEmpty(title) && StringUtils.isEmpty(content))) {
             return;
         }
         Runnable publishTask = () -> doPublishPersonalInAppNotification(
-            sceneCode, receiverUserId, outId, title, content, null, null);
+            sceneCode, receiverUserId, outId, title, content, businessTargetType, businessOrderId);
         if (TransactionSynchronizationManager.isSynchronizationActive()
             && TransactionSynchronizationManager.isActualTransactionActive()) {
             TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
@@ -331,6 +362,26 @@ public class DistMessageNotifyService {
             throw new ServiceException("个人通知事件缺少接收人、场景或业务键");
         }
         doPublishPersonalInAppNotification(sceneCode, receiverUserId, outId, title, content,
+            businessTargetType, businessOrderId, true);
+    }
+
+    /**
+     * 新版 Outbox 个人通知入口：事件只冻结模板参数，标题和正文在消费时按当前场景配置渲染。
+     * 未提供运行时参数的占位符由 {@link #renderTemplate(String, Map)} 保留，便于暴露业务契约错误。
+     */
+    public void publishPersonalInAppNotificationTemplateFromOutbox(String sceneCode, Long receiverUserId,
+                                                                    String outId,
+                                                                    Map<String, String> templateParams,
+                                                                    String businessTargetType,
+                                                                    Long businessOrderId) {
+        if (StringUtils.isEmpty(sceneCode) || receiverUserId == null || StringUtils.isEmpty(outId)) {
+            throw new ServiceException("个人模板通知事件缺少接收人、场景或业务键");
+        }
+        DistMessageNotifyConfigDTO config = distMessageNotifyConfigService.getRuntimeConfig();
+        DistMessageNotifySceneDTO sceneConfig = resolveSceneConfig(config, sceneCode);
+        doPublishPersonalInAppNotification(sceneCode, receiverUserId, outId,
+            renderTemplate(sceneConfig.getAppPushTitleTemplate(), templateParams),
+            renderTemplate(sceneConfig.getAppPushContentTemplate(), templateParams),
             businessTargetType, businessOrderId, true);
     }
 

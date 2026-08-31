@@ -15,9 +15,9 @@ import com.ruoyi.backend.service.IUniversalPaymentService;
 import com.ruoyi.backend.service.IDistFinanceCenterService;
 import com.ruoyi.backend.service.FinalPaymentReadinessService;
 import com.ruoyi.backend.service.SalesmanBusinessNotificationService;
-import com.ruoyi.backend.service.StoreRevenueSnapshotService;
 import com.ruoyi.backend.service.payment.DisabledPaymentChannel;
 import com.ruoyi.backend.service.payment.PaymentChannel;
+import com.ruoyi.backend.mq.BusinessEventTypes;
 import com.ruoyi.common.exception.ServiceException;
 import lombok.RequiredArgsConstructor;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -70,22 +70,12 @@ public class UniversalPaymentServiceImpl implements IUniversalPaymentService {
     private final List<PaymentChannel> channelList;
 
     private DistFinanceLedgerMapper financeLedgerMapper;
-    private StoreRevenueSnapshotService storeRevenueSnapshotService;
     private PlatformTransactionManager transactionManager;
 
     /** Keep the constructor contract stable for payment-channel extensions and focused unit tests. */
     @Autowired
     void setFinanceLedgerMapper(DistFinanceLedgerMapper financeLedgerMapper) {
         this.financeLedgerMapper = financeLedgerMapper;
-    }
-
-    /**
-     * 门店收益快照通过方法注入，避免扩大支付主构造器的依赖面并影响既有支付渠道扩展。
-     * 仅在订单状态 CAS 成功后调用，因此同一笔支付不会被重复累计。
-     */
-    @Autowired
-    void setStoreRevenueSnapshotService(StoreRevenueSnapshotService storeRevenueSnapshotService) {
-        this.storeRevenueSnapshotService = storeRevenueSnapshotService;
     }
 
     @Autowired
@@ -218,7 +208,7 @@ public class UniversalPaymentServiceImpl implements IUniversalPaymentService {
         transaction.setRequestPayload("{\"settlementMode\":\"ZERO_AMOUNT\"}");
         transaction.setResponsePayload("{\"tradeState\":\"SUCCESS\",\"settlementMode\":\"ZERO_AMOUNT\"}");
         // 零金额结算只记录订单状态和 Outbox 审计事实，不写入伪造的渠道支付流水。
-        markPaid(bizType, transaction.getBizId(), transaction.getAmountCents(), settledTime);
+        markPaid(transaction, bizType, transaction.getBizId(), transaction.getAmountCents(), settledTime);
         return toVo(transaction);
     }
 
@@ -299,7 +289,7 @@ public class UniversalPaymentServiceImpl implements IUniversalPaymentService {
             .set(PaymentTransaction::getResponsePayload, "{\"tradeState\":\"SUCCESS\"}")) != 1) {
             throw new ServiceException("支付交易状态已变化，请刷新后重试");
         }
-        markPaid(PaymentBizType.fromCode(transaction.getBizType()), transaction.getBizId(),
+        markPaid(transaction, PaymentBizType.fromCode(transaction.getBizType()), transaction.getBizId(),
             transaction.getAmountCents(), paidTime);
     }
 
@@ -333,23 +323,17 @@ public class UniversalPaymentServiceImpl implements IUniversalPaymentService {
         prepareAfterSaleCommissionRefund(PaymentBizType.fromCode(transaction.getBizType()), transaction.getBizId());
         channel(PaymentMethod.fromCode(transaction.getPaymentMethod())).refund(transaction);
         rollbackPaid(PaymentBizType.fromCode(transaction.getBizType()), transaction.getBizId());
-        if (storeRevenueSnapshotService != null) {
-            // 退款回冲到原支付日期，使每日趋势和累计实收始终描述同一批有效订单款项。
-            storeRevenueSnapshotService.rollbackPayment(PaymentBizType.fromCode(transaction.getBizType()),
-                transaction.getBizId(), transaction.getAmountCents(), transaction.getPaidTime());
-        }
+        LocalDateTime refundedTime = LocalDateTime.now();
         refund.setStatus("SUCCESS");
         if (refundMapper.updateById(refund) != 1 || transactionMapper.update(null, new LambdaUpdateWrapper<PaymentTransaction>()
             .eq(PaymentTransaction::getId, transaction.getId()).eq(PaymentTransaction::getStatus, REFUNDING)
-            .set(PaymentTransaction::getStatus, REFUNDED).set(PaymentTransaction::getRefundedTime, LocalDateTime.now())) != 1) {
+            .set(PaymentTransaction::getStatus, REFUNDED).set(PaymentTransaction::getRefundedTime, refundedTime)) != 1) {
             throw new ServiceException("更新退款结果失败");
         }
         PaymentBizType refundedType = PaymentBizType.fromCode(transaction.getBizType());
-        outboxService.append(
-            "payment", transaction.getBizId(), "PAYMENT_REFUNDED",
-            "PAYMENT_REFUNDED:" + transaction.getId(),
-            Map.of("bizType", refundedType.getCode(), "bizId", transaction.getBizId(),
-                "tradeNo", transaction.getTradeNo(), "amountCents", transaction.getAmountCents()));
+        outboxService.appendPaymentRefunded(refundedType, transaction.getBizId(), transaction.getId(),
+            transaction.getTradeNo(), refund.getRefundNo(), transaction.getAmountCents(), refundedTime,
+            transaction.getPaidTime());
     }
 
     private Target resolveTarget(Long payerUserId, PaymentBizType type, Long id) {
@@ -549,7 +533,8 @@ public class UniversalPaymentServiceImpl implements IUniversalPaymentService {
     }
     private Target insuranceTarget(Long userId, Long id) { CarInsurancePolicy policy=require(insurancePolicyMapper.selectById(id),"保单不存在"); CarOrder order=require(carOrderMapper.selectById(policy.getOrderId()),"关联购车订单不存在"); assertCarOwner(userId,order); return target(policy.getPolicyNo()==null?"INS"+policy.getId():policy.getPolicyNo(),value(policy.getPremiumCents())); }
 
-    private void markPaid(PaymentBizType type, Long id, Long amountCents, LocalDateTime time) {
+    private void markPaid(PaymentTransaction transaction, PaymentBizType type, Long id, Long amountCents,
+                          LocalDateTime time) {
         int rows = switch(type) {
             case CAR_ORDER -> carOrderMapper.update(null,new LambdaUpdateWrapper<CarOrder>().eq(CarOrder::getId,id).isNull(CarOrder::getOrderPaidTime).isNull(CarOrder::getDeliveredTime).ne(CarOrder::getOrderStatus,CarOrderStatus.CANCELED).set(CarOrder::getOrderPaidTime,time).set(CarOrder::getOrderStatus,CarOrderStatus.PROCESSING));
             case CAR_DEPOSIT -> carOrderMapper.update(null, new LambdaUpdateWrapper<CarOrder>()
@@ -592,25 +577,19 @@ public class UniversalPaymentServiceImpl implements IUniversalPaymentService {
         if (rows != 1) {
             throw new ServiceException("业务订单状态已变化，不能确认支付");
         }
-        if (storeRevenueSnapshotService != null) {
-            storeRevenueSnapshotService.recordPayment(type, id, amountCents, time);
-        }
         /*
          * 支付事实已经由上面的状态 CAS 在当前事务内落库；分佣、利润草稿等派生动作不能在支付
          * 回调线程扫描全表。以支付类型、业务主键和支付时刻组成稳定事件键，重复回调会在 CAS 前返回，
          * 重放则由 Outbox 幂等键收敛。保险消费者仍会等待保单生效事件才产生佣金。
          */
-        if (isFinanceDerivedPayment(type)) {
-            outboxService.append(
-                "payment", id, "PAYMENT_COMPLETED",
-                "PAYMENT_COMPLETED:" + type.getCode() + ":" + id + ":" + time,
-                Map.of("bizType", type.getCode(), "bizId", id, "amountCents", amountCents,
-                    "paidTime", time.toString())
-            );
-        }
+        // 所有支付类型统一发布 PAYMENT_COMPLETED。购车阶段事件仍保留给订单责任域，
+        // 财务消费者对购车 PAYMENT_COMPLETED 只更新实收快照，不重复生成购车台账。
+        outboxService.appendPaymentCompleted(type, id,
+            transaction == null ? null : transaction.getId(),
+            transaction == null ? null : transaction.getTradeNo(), amountCents, time);
         if (type == PaymentBizType.CAR_DEPOSIT || type == PaymentBizType.CAR_FINAL_PAYMENT) {
             String eventType = type == PaymentBizType.CAR_DEPOSIT
-                ? "CAR_DEPOSIT_PAID" : "CAR_FINAL_PAYMENT_PAID";
+                ? BusinessEventTypes.CAR_DEPOSIT_PAID : BusinessEventTypes.CAR_FINAL_PAYMENT_PAID;
             outboxService.append(
                 "car_order", id, eventType, eventType + ":" + id,
                 Map.of("orderId", id, "bizType", type.getCode(), "paidTime", time.toString()));
@@ -649,14 +628,6 @@ public class UniversalPaymentServiceImpl implements IUniversalPaymentService {
         }
         // 全款付清或贷款放款后都必须先归档购车发票，之后才能办理临牌。
         return "wait_invoice";
-    }
-
-    private boolean isFinanceDerivedPayment(PaymentBizType type) {
-        return type == PaymentBizType.ACCESSORY_ORDER
-            || type == PaymentBizType.CHARGING_ORDER
-            || type == PaymentBizType.MAINTENANCE_ORDER
-            || type == PaymentBizType.RESCUE_ORDER
-            || type == PaymentBizType.INSURANCE_POLICY;
     }
 
     private int markAccessoryPaid(Long orderId, LocalDateTime paidTime) {

@@ -26,6 +26,16 @@ public class BusinessEventEnvelope {
     private String idempotencyKey;
     private JsonNode payload;
 
+    /** Jackson 反序列化后立即复制正文，避免调用方持有并修改消息树。 */
+    public void setPayload(JsonNode payload) {
+        this.payload = payload == null ? null : payload.deepCopy();
+    }
+
+    /** 消费者拿到独立副本，不能通过 payload 引用修改原始事件正文。 */
+    public JsonNode getPayload() {
+        return payload == null ? null : payload.deepCopy();
+    }
+
     public static BusinessEventEnvelope fromOutbox(BusinessOutbox outbox, ObjectMapper objectMapper) {
         try {
             BusinessEventEnvelope event = new BusinessEventEnvelope();

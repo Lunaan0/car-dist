@@ -9,7 +9,7 @@ import lombok.NoArgsConstructor;
  * 门店端财务中心核心数据。
  *
  * <p>对应财务中心页面顶部的四个指标卡片：门店总收益（累计）、本月佣金（本月累计）、
- * 待结算金额、已结算金额。金额统一使用分返回，客户端负责格式化展示。</p>
+ * 冻结金额、待财务处理金额、可提现/历史结算金额。金额统一使用分返回，客户端负责格式化展示。</p>
  */
 @Data
 @Builder
@@ -23,8 +23,11 @@ public class AppFinanceCoreVO {
     /** 本月佣金（分），本自然月内入账的佣金类型台账累计金额 */
     private Long monthlyCommissionCents;
 
-    /** 待结算金额（分），状态为 pending 或 settling 的台账累计金额 */
+    /** 待财务处理金额（分），状态为 available 或 settling 的台账累计金额 */
     private Long pendingSettlementCents;
+
+    /** 冻结金额（分），业务条件尚未完成的 pending 台账累计金额。 */
+    private Long frozenAmountCents;
 
     /** 已结算金额（分），状态为 settled、withdrawing 或 withdrawn 的台账累计金额 */
     private Long settledCents;

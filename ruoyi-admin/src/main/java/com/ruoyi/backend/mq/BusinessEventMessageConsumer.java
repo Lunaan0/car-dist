@@ -74,6 +74,18 @@ public class BusinessEventMessageConsumer {
         consume(message, channel, BusinessEventRouting.CONTRACT_INTEGRATION);
     }
 
+    @RabbitListener(queues = RabbitMqBusinessEventConfiguration.TECHNICIAN_PERFORMANCE_QUEUE,
+        containerFactory = "businessEventRabbitListenerContainerFactory")
+    public void consumeTechnicianPerformance(Message message, Channel channel) throws Exception {
+        consume(message, channel, BusinessEventRouting.TECHNICIAN_PERFORMANCE);
+    }
+
+    @RabbitListener(queues = RabbitMqBusinessEventConfiguration.OBJECT_STORAGE_MAINTENANCE_QUEUE,
+        containerFactory = "businessEventRabbitListenerContainerFactory")
+    public void consumeObjectStorageMaintenance(Message message, Channel channel) throws Exception {
+        consume(message, channel, BusinessEventRouting.OBJECT_STORAGE_MAINTENANCE);
+    }
+
     private void consume(Message message, Channel channel, String consumerName) throws Exception {
         long deliveryTag = message.getMessageProperties().getDeliveryTag();
         String messageId = message.getMessageProperties().getMessageId();

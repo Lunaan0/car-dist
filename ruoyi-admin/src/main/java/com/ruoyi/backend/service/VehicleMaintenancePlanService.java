@@ -34,6 +34,7 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.stereotype.Service;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.dao.DuplicateKeyException;
 
@@ -66,6 +67,10 @@ public class VehicleMaintenancePlanService {
     private final BusinessOutboxService outboxService;
     private final DistMessageNotifyService messageNotifyService;
     private final ObjectMapper objectMapper;
+
+    /** 代理端收件箱为可选旁路能力，缺少该 Bean 时不影响车主提醒主链路。 */
+    @Autowired(required = false)
+    private AgentNotificationService agentNotificationService;
 
     public IPage<CarMaintenancePlanVO> listPlans(CarMaintenancePlanQueryDTO queryDTO) {
         CarMaintenancePlanQueryDTO query = queryDTO == null ? new CarMaintenancePlanQueryDTO() : queryDTO;
@@ -347,6 +352,11 @@ public class VehicleMaintenancePlanService {
         dto.setSmsTemplateParams(params);
         dto.setWechatData(params);
         DistMessageNotifyDispatchVO result = messageNotifyService.dispatchRecipientSceneNotification(dto);
+        if (agentNotificationService != null) {
+            Map<String, String> agentParams = new LinkedHashMap<>(params);
+            agentNotificationService.dispatchForOrderFromOutbox(SCENE_CODE, payload.path("orderId").asLong(0L),
+                outId, agentParams, "ORDER");
+        }
         boolean smsFailed = Boolean.TRUE.equals(result.getSmsAttempted())
             && !Boolean.TRUE.equals(result.getSmsSuccess());
         boolean wechatFailed = Boolean.TRUE.equals(result.getWechatAttempted())
@@ -392,6 +402,7 @@ public class VehicleMaintenancePlanService {
         params.put("remainingMileage", remaining);
         Map<String, Object> payload = new LinkedHashMap<>();
         payload.put("planId", plan.getId());
+        payload.put("orderId", plan.getOrderId());
         payload.put("receiverUserId", plan.getUserId());
         payload.put("outId", outId);
         payload.put("triggerType", triggerType);

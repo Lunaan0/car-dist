@@ -17,6 +17,12 @@ public class ServiceTechnicianPerformanceVO {
     /** Total number of completed services. */
     private Integer serviceCount;
 
+    /** Completed rescue orders included in serviceCount. */
+    private Integer rescueCount;
+
+    /** Completed maintenance orders included in serviceCount. */
+    private Integer maintenanceCount;
+
     /** Average score of active reviews; zero when there are no reviews. */
     private BigDecimal rating;
 

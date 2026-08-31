@@ -47,6 +47,11 @@ public class BusinessOutboxRelay {
             if (!BusinessEventRouting.allKnownEventTypes().contains(event.getEventType())
                 || BusinessEventRouting.legacyOnlyEventTypes().contains(event.getEventType())) {
                 log.error("拒绝发布未注册业务事件，eventId={}, eventType={}", event.getEventId(), event.getEventType());
+                String claimToken = outboxService.tryClaimForMq(event.getId());
+                if (claimToken != null) {
+                    outboxService.markMqDeadLetter(event.getId(), claimToken,
+                        "事件未注册或仍属于 legacy-only 责任域: " + event.getEventType());
+                }
                 continue;
             }
             String claimToken = outboxService.tryClaimForMq(event.getId());

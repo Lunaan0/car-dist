@@ -11,7 +11,7 @@ import org.springframework.stereotype.Service;
 /**
  * 门店端个人中心服务。
  *
- * <p>从 dist_user 和 dist_store 表读取原始字段，不做展示文案拼接或格式加工。</p>
+ * <p>保留状态编码供客户端判断，同时提供中文状态文案供直接展示。</p>
  */
 @Service
 @RequiredArgsConstructor
@@ -52,6 +52,7 @@ public class AppStoreMineService {
             .storeName(store.getStoreName())
             .storeLocation(store.getLocation())
             .storeContractStatus(store.getContractStatus())
+            .storeContractStatusText(ContractDisplayText.contractStatus(store.getContractStatus()))
             .storeStatus(store.getStatus())
             .build();
     }

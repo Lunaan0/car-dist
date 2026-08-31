@@ -4,7 +4,10 @@ import com.ruoyi.backend.entity.dto.AgentReminderCreateDTO;
 import com.ruoyi.backend.entity.vo.AgentPerformanceExportVO;
 import com.ruoyi.backend.service.AppAgentService;
 import com.ruoyi.backend.service.AgentActivationService;
+import com.ruoyi.backend.service.AgentNotificationService;
 import com.ruoyi.backend.service.IDistReferralRewardService;
+import com.ruoyi.backend.entity.vo.SalesmanNotificationPageVO;
+import com.ruoyi.backend.entity.vo.SalesmanNotificationVO;
 import com.ruoyi.common.core.domain.AjaxResult;
 import com.ruoyi.common.exception.ServiceException;
 import com.ruoyi.common.utils.poi.ExcelUtil;
@@ -15,10 +18,14 @@ import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.security.access.prepost.PreAuthorize;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.tags.Tag;
 
 import java.time.LocalDate;
 import java.net.URLEncoder;
@@ -29,32 +36,77 @@ import static com.ruoyi.backend.utils.AppSecurityUtils.getRequiredDistUserId;
 
 @RestController
 @RequestMapping("/app/agent")
+@Tag(name = "代理端工作台", description = "代理端经营数据、消息中心与业务详情接口")
+@PreAuthorize("isAuthenticated()")
 public class AppAgentController {
     private final AppAgentService agentService;
     private final AgentActivationService activationService;
     private final IDistReferralRewardService referralRewardService;
+    private final AgentNotificationService notificationService;
 
     @Autowired
     public AppAgentController(AppAgentService agentService,
                               AgentActivationService activationService,
-                              IDistReferralRewardService referralRewardService) {
+                              IDistReferralRewardService referralRewardService,
+                              AgentNotificationService notificationService) {
         this.agentService = agentService;
         this.activationService = activationService;
         this.referralRewardService = referralRewardService;
+        this.notificationService = notificationService;
     }
 
     /**
      * 保留旧版测试和扩展调用方使用的构造器；个人直推收益接口在该兼容实例中不可调用，
-     * 生产环境始终由 Spring 使用三参数构造器注入完整依赖。
+     * 生产环境始终由 Spring 使用完整构造器注入全部依赖。
      */
     public AppAgentController(AppAgentService agentService, AgentActivationService activationService) {
-        this(agentService, activationService, null);
+        this(agentService, activationService, null, null);
     }
 
     @GetMapping("/context") public AjaxResult context() { return AjaxResult.success(agentService.context(getRequiredDistUserId())); }
     @GetMapping("/onboarding") public AjaxResult onboarding() { return AjaxResult.success(activationService.buildOnboarding(getRequiredDistUserId())); }
     @PostMapping("/onboarding/contract/prepare") public AjaxResult prepareContract() { return AjaxResult.success(agentService.prepareContract(getRequiredDistUserId())); }
     @GetMapping("/dashboard") public AjaxResult dashboard() { return AjaxResult.success(agentService.dashboard(getRequiredDistUserId())); }
+
+    @GetMapping("/notifications")
+    @Operation(summary = "查询代理消息列表", description = "按当前登录代理账号分页查询个人消息，支持已读状态和通知场景筛选")
+    public AjaxResult listNotifications(@RequestParam(defaultValue = "1") Integer pageNum,
+                                        @RequestParam(defaultValue = "20") Integer pageSize,
+                                        @RequestParam(required = false) String readStatus,
+                                        @RequestParam(required = false) String sceneCode) {
+        SalesmanNotificationPageVO page = notificationService.listNotifications(
+            getRequiredDistUserId(), pageNum, pageSize, readStatus, sceneCode);
+        return AjaxResult.success(page);
+    }
+
+    @GetMapping("/notifications/{id}")
+    @Operation(summary = "查询代理消息详情", description = "查询当前登录代理账号可见的消息详情，并在打开时自动标记已读")
+    public AjaxResult getNotification(@PathVariable Long id) {
+        SalesmanNotificationVO notification = notificationService.getNotification(
+            getRequiredDistUserId(), id);
+        return AjaxResult.success(notification);
+    }
+
+    @GetMapping("/notifications/unread-count")
+    @Operation(summary = "查询代理未读消息数", description = "返回当前登录代理账号的个人未读消息数量")
+    public AjaxResult notificationUnreadCount() {
+        return AjaxResult.success(java.util.Map.of("unreadCount",
+            notificationService.countUnread(getRequiredDistUserId())));
+    }
+
+    @PutMapping("/notifications/{id}/read")
+    @Operation(summary = "标记代理消息已读", description = "仅将当前登录代理账号拥有的指定消息标记为已读")
+    public AjaxResult markNotificationRead(@PathVariable Long id) {
+        notificationService.markRead(getRequiredDistUserId(), id);
+        return AjaxResult.success();
+    }
+
+    @PutMapping("/notifications/read-all")
+    @Operation(summary = "标记代理消息全部已读", description = "将当前登录代理账号的全部个人消息幂等标记为已读")
+    public AjaxResult markAllNotificationsRead() {
+        notificationService.markAllRead(getRequiredDistUserId());
+        return AjaxResult.success();
+    }
 
     @GetMapping("/business/orders")
     public AjaxResult businessOrders(@RequestParam(required = false) String businessType,

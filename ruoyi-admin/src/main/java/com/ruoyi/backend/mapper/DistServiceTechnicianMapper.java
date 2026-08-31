@@ -8,6 +8,7 @@ import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import org.apache.ibatis.annotations.Param;
 import org.apache.ibatis.annotations.Select;
+import org.apache.ibatis.annotations.Update;
 
 import java.util.List;
 
@@ -47,13 +48,32 @@ public interface DistServiceTechnicianMapper extends BaseMapper<DistServiceTechn
         + "(SELECT COUNT(*) FROM dist_rescue_order WHERE technician_id = #{technicianId} "
         + "AND del_flag = '0' AND order_status = '3') "
         + "+ (SELECT COUNT(*) FROM dist_maintenance_order WHERE technician_id = #{technicianId} "
-        + "AND del_flag = '0' AND order_status = '3') AS service_count, "
+        + "AND del_flag = '0' AND order_status = '3') "
+        + "+ (SELECT COUNT(*) FROM dist_accessory_order WHERE technician_id = #{technicianId} "
+        + "AND del_flag = '0' AND order_status = 3) AS service_count, "
         + "(SELECT COUNT(*) FROM dist_rescue_order WHERE technician_id = #{technicianId} AND del_flag = '0' "
-        + "AND reviewed = '1' AND COALESCE(review_deleted, '0') = '0' AND review_score BETWEEN 1 AND 5) "
+        + "AND order_status = '3') AS rescue_count, "
+        + "(SELECT COUNT(*) FROM dist_maintenance_order WHERE technician_id = #{technicianId} AND del_flag = '0' "
+        + "AND order_status = '3') AS maintenance_count, "
+        + "(SELECT COUNT(*) FROM dist_rescue_order WHERE technician_id = #{technicianId} AND del_flag = '0' "
+        + "AND order_status = '3' AND reviewed = '1' AND COALESCE(review_deleted, '0') = '0' "
+        + "AND review_score BETWEEN 1 AND 5) "
         + "+ (SELECT COUNT(*) FROM dist_maintenance_order WHERE technician_id = #{technicianId} AND del_flag = '0' "
-        + "AND reviewed = '1' AND COALESCE(review_deleted, '0') = '0' AND review_score BETWEEN 1 AND 5) AS review_count, "
+        + "AND order_status = '3' AND reviewed = '1' AND COALESCE(review_deleted, '0') = '0' "
+        + "AND review_score BETWEEN 1 AND 5) AS review_count, "
         + "COALESCE((SELECT rating FROM dist_service_technician WHERE id = #{technicianId} AND del_flag = '0'), 0) AS rating")
     ServiceTechnicianPerformanceVO selectLivePerformance(@Param("technicianId") Long technicianId);
+
+    /** 按三类订单事实重算档案计数；重复执行不会重复累加。 */
+    @Update("UPDATE dist_service_technician t SET "
+        + "service_count = "
+        + "(SELECT COUNT(*) FROM dist_rescue_order WHERE technician_id = #{technicianId} AND del_flag = '0' AND order_status = '3') "
+        + "+ (SELECT COUNT(*) FROM dist_maintenance_order WHERE technician_id = #{technicianId} AND del_flag = '0' AND order_status = '3') "
+        + "+ (SELECT COUNT(*) FROM dist_accessory_order WHERE technician_id = #{technicianId} AND del_flag = '0' AND order_status = 3), "
+        + "rescue_count = (SELECT COUNT(*) FROM dist_rescue_order WHERE technician_id = #{technicianId} AND del_flag = '0' AND order_status = '3'), "
+        + "maintenance_count = (SELECT COUNT(*) FROM dist_maintenance_order WHERE technician_id = #{technicianId} AND del_flag = '0' AND order_status = '3') "
+        + "WHERE t.id = #{technicianId} AND t.del_flag = '0'")
+    int refreshServiceCounts(@Param("technicianId") Long technicianId);
 
     /**
      * 读取可派单技师并按当前评分聚合值、已完成服务数排序。
@@ -64,10 +84,11 @@ public interface DistServiceTechnicianMapper extends BaseMapper<DistServiceTechn
         + "SELECT technician_id, COUNT(*) AS service_count FROM ("
         + "SELECT technician_id FROM dist_rescue_order WHERE del_flag = '0' AND order_status = '3' "
         + "UNION ALL SELECT technician_id FROM dist_maintenance_order WHERE del_flag = '0' AND order_status = '3' "
+        + "UNION ALL SELECT technician_id FROM dist_accessory_order WHERE del_flag = '0' AND order_status = 3 "
         + ") completed_services GROUP BY technician_id"
         + ") c ON c.technician_id = t.id "
-        + "WHERE t.del_flag = '0' AND t.audit_status = 'APPROVED' AND t.service_status = 'AVAILABLE' "
-        + "AND FIND_IN_SET(#{serviceType}, t.service_types) "
+        + "WHERE t.del_flag = '0' AND t.user_id IS NOT NULL AND t.audit_status = 'APPROVED' AND t.service_status = 'AVAILABLE' "
+        + "AND (#{serviceType} = 'ACCESSORY' OR FIND_IN_SET(#{serviceType}, t.service_types)) "
         + "ORDER BY COALESCE(t.rating, 0) DESC, COALESCE(c.service_count, 0) ASC, t.id ASC")
     List<DistServiceTechnician> selectAssignableWithLivePerformance(@Param("serviceType") String serviceType);
 }

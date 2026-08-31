@@ -86,6 +86,14 @@ public class AppReferralIncomeVO {
     @AllArgsConstructor
     public static class WalletVO {
         private Long frozenAmountCents;
+        /** 已满足业务条件、等待财务创建或完成结算单的金额。 */
+        private Long awaitingSettlementAmountCents;
+        private Long settlingAmountCents;
+        private Long pendingFinanceAmountCents;
+        /** 财务付款后的可提现金额。 */
+        private Long withdrawableAmountCents;
+        private Long settledTotalAmountCents;
+        /** @deprecated 兼容旧客户端，等同于 withdrawableAmountCents。 */
         private Long availableAmountCents;
         private Long withdrawingAmountCents;
         private Long withdrawnAmountCents;

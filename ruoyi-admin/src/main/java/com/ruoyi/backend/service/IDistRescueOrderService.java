@@ -85,9 +85,15 @@ public interface IDistRescueOrderService extends IService<DistRescueOrder> {
     /** 后台按统一状态机推进一个节点，并复用救援进度和订单通知链路。 */
     DistRescueOrder advanceFromAdmin(Long orderId, Long operatorId, String operatorName);
 
+    /** 门店按读取到的旧状态严格推进一个节点，避免并发操作造成状态越级。 */
+    DistRescueOrder advanceFromStore(Long orderId, String expectedStatus, Long operatorId, String operatorName);
+
     void cancelAppOrder(Long distUserId, Long orderId, String reason);
 
     void cancelFromAfterSale(Long orderId, String reason);
+
+    /** 门店专用取消入口：仅允许待确认且尚未指派技师的订单。 */
+    void cancelFromStore(Long orderId, String reason);
 
     boolean isCompletedStatus(String status);
 

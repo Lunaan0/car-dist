@@ -21,10 +21,12 @@ import com.ruoyi.backend.enums.RescueOrderStatus;
 import com.ruoyi.backend.mapper.DistAccessoryOrderMapper;
 import com.ruoyi.backend.mapper.DistMaintenanceOrderMapper;
 import com.ruoyi.backend.mapper.DistRescueOrderMapper;
+import com.ruoyi.backend.mq.BusinessEventRouting;
 import com.ruoyi.common.exception.ServiceException;
 import com.ruoyi.common.utils.PageUtils;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -64,7 +66,11 @@ public class TechnicianOrderService {
     private final ObjectMapper objectMapper;
     private final TechnicianOrderPriorityPolicy priorityPolicy;
     private final MaintenanceAppointmentChangeService appointmentChangeService;
+    /** 保留构造器兼容；通知发送已迁移到 Outbox，生产代码不直接调用该服务。 */
     private final DistMessageNotifyService messageNotifyService;
+    /** 旧版单测和无 Outbox 的离线工具可不提供该旁路依赖；正式应用由 Spring 注入。 */
+    @Autowired(required = false)
+    private BusinessOutboxService outboxService;
 
     /** 查询可承接指定订单类型的技师，供管理端新建派单时使用。 */
     public List<ServiceTechnicianCandidateVO> listCandidates(String orderType) {
@@ -105,8 +111,18 @@ public class TechnicianOrderService {
             eligibilityService.resolveRequiredSkills(type, orderId));
         if (TechnicianOrderEligibilityService.ORDER_MAINTENANCE.equals(type)) {
             maintenanceOrderService.assignTechnician(orderId, technicianId);
-        } else {
+        } else if (TechnicianOrderEligibilityService.ORDER_RESCUE.equals(type)) {
             rescueOrderService.assignTechnician(orderId, technicianId);
+        } else {
+            int rows = accessoryOrderMapper.update(null, new LambdaUpdateWrapper<DistAccessoryOrder>()
+                .eq(DistAccessoryOrder::getId, orderId)
+                .eq(DistAccessoryOrder::getDelFlag, "0")
+                .eq(DistAccessoryOrder::getOrderStatus, AccessoryOrderStatus.PAID.getCode())
+                .isNull(DistAccessoryOrder::getTechnicianId)
+                .set(DistAccessoryOrder::getTechnicianId, technicianId));
+            if (rows != 1) {
+                throw new ServiceException("配件订单已被其他技师承接或状态已变化，请刷新后重试");
+            }
         }
         publishAssignmentNotification(type, orderId, orderNo, technician);
     }
@@ -118,18 +134,25 @@ public class TechnicianOrderService {
     private void publishAssignmentNotification(String orderType, Long orderId, String orderNo,
                                                DistServiceTechnician technician) {
         if (technician.getUserId() == null) {
-            return;
+            throw new ServiceException("该技师未绑定 App 账号，不能发送派单通知");
+        }
+        if (outboxService == null) {
+            // 指派与通知必须在同一事务内完成；通知基础设施不可用时回滚订单归属，避免门店看到假成功。
+            throw new ServiceException("派单通知服务暂不可用，请稍后重试");
         }
         String orderName;
         if (TechnicianOrderEligibilityService.ORDER_MAINTENANCE.equals(orderType)) {
             orderName = "上门维保";
-        } else {
+        } else if (TechnicianOrderEligibilityService.ORDER_RESCUE.equals(orderType)) {
             orderName = "道路救援";
+        } else {
+            orderName = "配件配送";
         }
         String displayOrderNo = orderNo == null ? String.valueOf(orderId) : orderNo;
         String outId = "technician-order-assignment:" + orderType + ":" + orderId + ":" + technician.getUserId();
-        messageNotifyService.publishPersonalInAppNotification(ASSIGNMENT_NOTIFICATION_SCENE, technician.getUserId(),
-            outId, "收到新的服务派单", "您收到一笔" + orderName + "派单，订单号：" + displayOrderNo + "，请及时确认。");
+        outboxService.appendPersonalSceneTemplatePublish("service_order", orderId, ASSIGNMENT_NOTIFICATION_SCENE,
+            technician.getUserId(), outId, Map.of("orderType", orderName, "orderNo", displayOrderNo),
+            "service_order", orderId);
     }
 
     @Transactional(rollbackFor = Exception.class)
@@ -138,8 +161,20 @@ public class TechnicianOrderService {
         DistServiceTechnician technician = technicianService.requireApprovedByUserId(userId);
         if (TechnicianOrderEligibilityService.ORDER_MAINTENANCE.equals(type)) {
             maintenanceOrderService.acceptByTechnician(orderId, technician.getId());
-        } else {
+        } else if (TechnicianOrderEligibilityService.ORDER_RESCUE.equals(type)) {
             rescueOrderService.acceptByTechnician(orderId, technician.getId(), userId, technician.getName());
+        } else {
+            int rows = accessoryOrderMapper.update(null, new LambdaUpdateWrapper<DistAccessoryOrder>()
+                .eq(DistAccessoryOrder::getId, orderId)
+                .eq(DistAccessoryOrder::getDelFlag, "0")
+                .eq(DistAccessoryOrder::getTechnicianId, technician.getId())
+                .eq(DistAccessoryOrder::getOrderStatus, AccessoryOrderStatus.PAID.getCode())
+                .isNull(DistAccessoryOrder::getShippedAt)
+                .set(DistAccessoryOrder::getOrderStatus, AccessoryOrderStatus.SHIPPED.getCode())
+                .set(DistAccessoryOrder::getShippedAt, LocalDateTime.now()));
+            if (rows != 1) {
+                throw new ServiceException("配件订单不可确认接单或状态已变化，请刷新后重试");
+            }
         }
     }
 
@@ -171,16 +206,26 @@ public class TechnicianOrderService {
         }
         if (TechnicianOrderEligibilityService.ORDER_ACCESSORY.equals(type)) {
             // 归属、当前状态与完工写入放在同一条条件更新中，防止重复提交或其他技师越权完工。
+            LocalDateTime completedAt = LocalDateTime.now();
             if (accessoryOrderMapper.update(null, new LambdaUpdateWrapper<DistAccessoryOrder>()
                 .eq(DistAccessoryOrder::getId, orderId)
                 .eq(DistAccessoryOrder::getDelFlag, "0")
                 .eq(DistAccessoryOrder::getTechnicianId, technician.getId())
                 .eq(DistAccessoryOrder::getOrderStatus, AccessoryOrderStatus.SHIPPED.getCode())
                 .set(DistAccessoryOrder::getOrderStatus, AccessoryOrderStatus.COMPLETED.getCode())
-                .set(DistAccessoryOrder::getCompletedAt, LocalDateTime.now())
+                .set(DistAccessoryOrder::getCompletedAt, completedAt)
                 .set(DistAccessoryOrder::getCompletionImages, evidence.images())
                 .set(DistAccessoryOrder::getCompletionRemark, evidence.remark())) != 1) {
                 throw new ServiceException("配件订单不可完成、已被处理或不属于当前技师，请刷新后重试");
+            }
+            if (outboxService != null) {
+                outboxService.append(
+                    "accessory_order",
+                    orderId,
+                    BusinessEventRouting.ACCESSORY_ORDER_COMPLETED,
+                    BusinessEventRouting.ACCESSORY_ORDER_COMPLETED + ":" + orderId,
+                    Map.of("orderId", orderId, "technicianId", technician.getId(), "completedAt", completedAt)
+                );
             }
             return;
         }
@@ -359,11 +404,11 @@ public class TechnicianOrderService {
     }
 
     /**
-     * 校验维保、救援订单当前是否仍可执行首次派单。
+     * 校验维保、救援和配件订单当前是否仍可执行首次派单。
      *
      * <p>状态 0 同时覆盖“尚未派单”和“已派单等待技师确认”两个业务阶段，必须结合
-     * {@code technician_id} 判断。后台不提供隐式改派，因此已有技师时即使状态仍为 0，
-     * 也不能再次返回候选人或覆盖原技师。</p>
+     * {@code technician_id} 判断。配件订单则以状态 1（已付款）和空 {@code technician_id}
+     * 表示待分配。后台不提供隐式改派，因此已有技师时不能再次返回候选人或覆盖原技师。</p>
      */
     private String assertDispatchable(String type, Long orderId) {
         boolean dispatchable;
@@ -374,10 +419,16 @@ public class TechnicianOrderService {
                 && MaintenanceOrderStatus.WAITING.getCode().equals(order.getOrderStatus())
                 && order.getTechnicianId() == null;
             orderNo = order == null ? null : order.getOrderNo();
-        } else {
+        } else if (TechnicianOrderEligibilityService.ORDER_RESCUE.equals(type)) {
             DistRescueOrder order = orderId == null ? null : rescueOrderMapper.selectById(orderId);
             dispatchable = order != null && "0".equals(order.getDelFlag())
                 && RescueOrderStatus.PENDING.getCode().equals(order.getOrderStatus())
+                && order.getTechnicianId() == null;
+            orderNo = order == null ? null : order.getOrderNo();
+        } else {
+            DistAccessoryOrder order = orderId == null ? null : accessoryOrderMapper.selectById(orderId);
+            dispatchable = order != null && "0".equals(order.getDelFlag())
+                && AccessoryOrderStatus.PAID.getCode().equals(order.getOrderStatus())
                 && order.getTechnicianId() == null;
             orderNo = order == null ? null : order.getOrderNo();
         }
@@ -442,8 +493,9 @@ public class TechnicianOrderService {
     private String normalizeDispatchType(String type) {
         String value = type == null ? null : type.trim().toUpperCase(Locale.ROOT);
         if (!TechnicianOrderEligibilityService.ORDER_MAINTENANCE.equals(value)
-            && !TechnicianOrderEligibilityService.ORDER_RESCUE.equals(value)) {
-            throw new ServiceException("订单类型仅支持 MAINTENANCE 或 RESCUE");
+            && !TechnicianOrderEligibilityService.ORDER_RESCUE.equals(value)
+            && !TechnicianOrderEligibilityService.ORDER_ACCESSORY.equals(value)) {
+            throw new ServiceException("订单类型仅支持 MAINTENANCE、RESCUE 或 ACCESSORY");
         }
         return value;
     }

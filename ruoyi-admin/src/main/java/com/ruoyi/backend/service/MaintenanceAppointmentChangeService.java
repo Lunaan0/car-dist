@@ -19,6 +19,7 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
@@ -58,6 +59,10 @@ public class MaintenanceAppointmentChangeService {
     private final BusinessOutboxService outboxService;
     private final DistMessageNotifyService messageNotifyService;
     private final ObjectMapper objectMapper;
+
+    /** 代理消息是旁路能力，不应影响车主、技师改期通知的既有投递链路。 */
+    @Autowired(required = false)
+    private AgentNotificationService agentNotificationService;
 
     @Transactional(rollbackFor = Exception.class)
     public MaintenanceAppointmentChangeVO createByOwner(Long userId, Long orderId,
@@ -225,6 +230,11 @@ public class MaintenanceAppointmentChangeService {
         }
         messageNotifyService.dispatchMandatoryInAppAndOptionalSmsFromOutbox(
             SCENE_CODE, receiverUserId, outId, "MAINTENANCE_ORDER", orderId, changeId, receiverRole, params);
+        if (agentNotificationService != null) {
+            DistMaintenanceOrder order = orderMapper.selectById(orderId);
+            agentNotificationService.dispatchForStoreFromOutbox(SCENE_CODE,
+                order == null ? null : order.getStoreId(), outId, params, "MAINTENANCE_ORDER", orderId);
+        }
     }
 
     private MaintenanceAppointmentChangeVO applyDirectOwnerChange(

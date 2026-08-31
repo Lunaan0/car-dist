@@ -17,6 +17,7 @@ import com.ruoyi.backend.service.DistBusinessAttributionSnapshotService;
 import com.ruoyi.backend.service.OwnerSalesmanAttributionService;
 import com.ruoyi.backend.service.ServiceOrderNotificationService;
 import com.ruoyi.backend.service.BusinessOutboxService;
+import com.ruoyi.backend.mq.BusinessEventRouting;
 
 import com.ruoyi.backend.service.IDistRescueOrderService;
 import com.ruoyi.backend.service.IDistRescueServiceService;
@@ -30,7 +31,9 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 
 /**
  * <p>
@@ -295,15 +298,55 @@ public class DistRescueOrderServiceImpl extends ServiceImpl<DistRescueOrderMappe
 
     @Override
     @Transactional(rollbackFor = Exception.class)
+    public DistRescueOrder advanceFromStore(Long orderId, String expectedStatus,
+                                             Long operatorId, String operatorName) {
+        if (StringUtils.isBlank(expectedStatus)) {
+            throw new ServiceException("订单状态不能为空，请刷新后重试");
+        }
+        DistRescueOrder snapshot = requireOrder(orderId);
+        if (!expectedStatus.equals(snapshot.getOrderStatus())) {
+            throw new ServiceException("救援订单状态已变化，请刷新后重试");
+        }
+        RescueOrderStatus current = RescueOrderStatus.fromCode(expectedStatus);
+        if (current == null || current == RescueOrderStatus.PENDING) {
+            throw new ServiceException(current == RescueOrderStatus.PENDING
+                ? "请等待技师确认接单" : "救援订单状态无效，无法推进");
+        }
+        if (snapshot.getTechnicianId() == null) {
+            throw new ServiceException("救援订单缺少接单技师，无法推进");
+        }
+        if (current == RescueOrderStatus.ON_THE_WAY) {
+            transitionForTechnician(orderId, snapshot.getTechnicianId(), current,
+                RescueOrderStatus.RESCUING, operatorId, operatorName,
+                "救援技师已到达现场，开始实施救援");
+        } else if (current == RescueOrderStatus.RESCUING) {
+            completeByTechnician(orderId, snapshot.getTechnicianId(), operatorId, operatorName, null, null);
+        } else {
+            throw new ServiceException("当前救援订单已处于终态，无法继续推进");
+        }
+        return requireOrder(orderId);
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
     public void cancelAppOrder(Long distUserId, Long orderId, String reason) {
         DistRescueOrder order = getAppOrderDetail(distUserId, orderId);
-        cancelOrder(order, reason, false, distUserId, order.getContactName());
+        cancelOrder(order, reason, false, distUserId, order.getContactName(), false);
     }
 
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void cancelFromAfterSale(Long orderId, String reason) {
-        cancelOrder(requireOrder(orderId), reason, true, null, SecurityUtils.getUsername());
+        cancelOrder(requireOrder(orderId), reason, true, null, SecurityUtils.getUsername(), false);
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void cancelFromStore(Long orderId, String reason) {
+        if (StringUtils.isBlank(reason)) {
+            throw new ServiceException("取消原因不能为空");
+        }
+        cancelOrder(requireOrder(orderId), reason.trim(), false, null, SecurityUtils.getUsername(), true);
     }
 
     @Override
@@ -318,9 +361,20 @@ public class DistRescueOrderServiceImpl extends ServiceImpl<DistRescueOrderMappe
 
     private void appendCompletionIncomeEvent(Long orderId) {
         if (outboxService != null) {
-            outboxService.append("rescue_order", orderId, "RESCUE_ORDER_COMPLETED",
-                "RESCUE_ORDER_COMPLETED:" + orderId,
-                java.util.Map.of("orderId", orderId));
+            DistRescueOrder completed = getById(orderId);
+            Map<String, Object> payload = new LinkedHashMap<>();
+            payload.put("orderId", orderId);
+            if (completed != null) {
+                if (completed.getTechnicianId() != null) {
+                    payload.put("technicianId", completed.getTechnicianId());
+                }
+                if (completed.getFinishTime() != null) {
+                    payload.put("completedAt", completed.getFinishTime());
+                }
+            }
+            outboxService.append("rescue_order", orderId, BusinessEventRouting.RESCUE_ORDER_COMPLETED,
+                BusinessEventRouting.RESCUE_ORDER_COMPLETED + ":" + orderId,
+                payload);
         }
     }
 
@@ -346,7 +400,7 @@ public class DistRescueOrderServiceImpl extends ServiceImpl<DistRescueOrderMappe
     }
 
     private void cancelOrder(DistRescueOrder order, String reason, boolean allowRescuing,
-                             Long operatorId, String operatorName) {
+                             Long operatorId, String operatorName, boolean requireUnassigned) {
         RescueOrderStatus current = RescueOrderStatus.fromCode(order.getOrderStatus());
         // 车主只能在技师尚未接单的“待接单”阶段撤销。技师接单会以同一状态条件
         // 原子推进到“赶来中”，因此取消与接单并发时只有一个操作能够成功。
@@ -360,6 +414,7 @@ public class DistRescueOrderServiceImpl extends ServiceImpl<DistRescueOrderMappe
         if (!update(new LambdaUpdateWrapper<DistRescueOrder>()
             .eq(DistRescueOrder::getId, order.getId())
             .eq(DistRescueOrder::getOrderStatus, current.getCode())
+            .isNull(requireUnassigned, DistRescueOrder::getTechnicianId)
             .set(DistRescueOrder::getOrderStatus, RescueOrderStatus.CANCELLED.getCode())
             .set(DistRescueOrder::getCancelReason, normalizedReason))) {
             throw new ServiceException("救援订单状态已变化，请刷新后重试");

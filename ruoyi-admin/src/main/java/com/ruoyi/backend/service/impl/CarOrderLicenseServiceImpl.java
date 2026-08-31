@@ -807,16 +807,13 @@ public class CarOrderLicenseServiceImpl implements ICarOrderLicenseService {
             if (ownerUserId != null) {
                 Integer reviewRound = license.getFormalDocumentReviewRound() == null ? 0 : license.getFormalDocumentReviewRound();
                 String outId = "LICENSE_FORMAL_DOC_REJECTED:" + license.getId() + ":" + documentType + ":" + reviewRound;
-                Map<String, Object> payload = new java.util.LinkedHashMap<>();
-                payload.put("sceneCode", "owner_license_formal_doc_rejected");
-                payload.put("receiverUserId", ownerUserId);
-                payload.put("outId", outId);
-                payload.put("title", "正式上牌资料需重新上传");
-                payload.put("content", "您的" + documentName + "未通过审核，原因：" + remark + "。请进入牌证办理页面重新上传。" );
-                payload.put("businessTargetType", "LICENSE_ORDER");
-                payload.put("businessOrderId", license.getOrderId());
-                outboxService.append("car_order_license", license.getId(), DistMessageNotifyService.EVENT_PERSONAL_SCENE_PUBLISH,
-                    outId, payload);
+                // 只冻结驳回事实参数，投递时按当前“正式双证驳回”场景模板渲染。
+                // outId 仍由资料、类型和审核轮次组成，同一轮审核重试不会重复生成站内信。
+                outboxService.appendPersonalSceneTemplatePublish("car_order_license", license.getId(),
+                    "owner_license_formal_doc_rejected", ownerUserId, outId,
+                    Map.of("documentName", documentName,
+                        "reviewRemark", StringUtils.defaultIfBlank(remark, "请联系牌证专员了解详情")),
+                    "LICENSE_ORDER", license.getOrderId());
             }
         }
     }

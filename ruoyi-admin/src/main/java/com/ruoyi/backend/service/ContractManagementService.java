@@ -196,6 +196,7 @@ public class ContractManagementService {
         result.setContractType(record.getContractType() == null ? null : record.getContractType().getValue());
         result.setContractTitle(record.getContractTitle());
         result.setContractStatus(record.getContractStatus() == null ? null : record.getContractStatus().getCode());
+        result.setContractStatusText(ContractDisplayText.contractStatus(record.getContractStatus()));
         result.setPartyAName(record.getPartyAName());
         result.setPartyBName(record.getPartyBName());
         result.setSignerName(record.getSignerName());
@@ -215,6 +216,7 @@ public class ContractManagementService {
     private void copyManageFields(ContractManageVO source, ContractManageDetailVO target) {
         target.setId(source.getId()); target.setContractNo(source.getContractNo()); target.setContractType(source.getContractType());
         target.setContractTitle(source.getContractTitle()); target.setContractStatus(source.getContractStatus());
+        target.setContractStatusText(source.getContractStatusText());
         target.setPartyAName(source.getPartyAName()); target.setPartyBName(source.getPartyBName());
         target.setSignerName(source.getSignerName()); target.setSignerPhoneMasked(source.getSignerPhoneMasked());
         target.setBizType(source.getBizType()); target.setBizId(source.getBizId()); target.setCompanyId(source.getCompanyId());

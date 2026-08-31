@@ -90,13 +90,22 @@
                 AND business_type = #{businessType}
             </if>
             <if test="ledgerStatus == 'pending'">
-                AND order_status IN ('pending', 'settling')
+                AND order_status = 'pending'
             </if>
             <if test="ledgerStatus == 'available'">
-                AND order_status = 'available'
+                AND order_status IN ('available', 'settling')
             </if>
             <if test="ledgerStatus == 'settled'">
-                AND order_status IN ('settled', 'withdrawing', 'withdrawn')
+                AND order_status = 'settled'
+            </if>
+            <if test="ledgerStatus == 'settling'">
+                AND order_status = 'settling'
+            </if>
+            <if test="ledgerStatus == 'withdrawing'">
+                AND order_status = 'withdrawing'
+            </if>
+            <if test="ledgerStatus == 'withdrawn'">
+                AND order_status = 'withdrawn'
             </if>
         </where>
     </sql>
@@ -126,13 +135,22 @@
           AND ledger_type IN ('commission', 'delivery_service_fee')
           AND ledger_status &lt;&gt; 'reversed'
           <if test="ledgerStatus == 'pending'">
-              AND ledger_status IN ('pending', 'settling')
+              AND ledger_status = 'pending'
           </if>
           <if test="ledgerStatus == 'available'">
-              AND ledger_status = 'available' AND withdrawal_id IS NULL
+              AND ledger_status = 'available'
+          </if>
+          <if test="ledgerStatus == 'settling'">
+              AND ledger_status = 'settling'
           </if>
           <if test="ledgerStatus == 'settled'">
-              AND ledger_status IN ('settled', 'withdrawing', 'withdrawn')
+              AND ledger_status = 'settled' AND withdrawal_id IS NULL
+          </if>
+          <if test="ledgerStatus == 'withdrawing'">
+              AND ledger_status = 'withdrawing'
+          </if>
+          <if test="ledgerStatus == 'withdrawn'">
+              AND ledger_status = 'withdrawn'
           </if>
     </sql>
 
@@ -158,10 +176,16 @@
       收益中消失。
     -->
     <select id="selectCommissionIncomeSummary" resultType="com.ruoyi.backend.entity.vo.SalesmanCommissionIncomeSummaryVO">
-        SELECT COALESCE(SUM(CASE WHEN ledger_status IN ('pending', 'settling') THEN amount_cents ELSE 0 END), 0)
+        SELECT COALESCE(SUM(CASE WHEN ledger_status = 'pending' THEN amount_cents ELSE 0 END), 0)
                    AS pending_amount_cents,
-               COALESCE(SUM(CASE WHEN ledger_status = 'available' AND withdrawal_id IS NULL THEN amount_cents ELSE 0 END), 0)
+               COALESCE(SUM(CASE WHEN ledger_status IN ('available', 'settling') THEN amount_cents ELSE 0 END), 0)
+                   AS pending_finance_amount_cents,
+               COALESCE(SUM(CASE WHEN ledger_status = 'settled' AND withdrawal_id IS NULL THEN amount_cents ELSE 0 END), 0)
                    AS available_amount_cents,
+               COALESCE(SUM(CASE WHEN ledger_status = 'withdrawing' THEN amount_cents ELSE 0 END), 0)
+                   AS withdrawing_amount_cents,
+               COALESCE(SUM(CASE WHEN ledger_status = 'withdrawn' THEN amount_cents ELSE 0 END), 0)
+                   AS withdrawn_amount_cents,
                COALESCE(SUM(CASE WHEN ledger_status IN ('settled', 'withdrawing', 'withdrawn') THEN amount_cents ELSE 0 END), 0)
                    AS settled_amount_cents
         FROM dist_finance_ledger
@@ -173,9 +197,9 @@
     <select id="selectCommissionIncomeTypeSummaries" resultType="com.ruoyi.backend.entity.vo.SalesmanCommissionIncomeSummaryVO$IncomeTypeSummaryVO">
         SELECT ledger_type,
                COALESCE(SUM(amount_cents), 0) AS total_amount_cents,
-               COALESCE(SUM(CASE WHEN ledger_status IN ('pending', 'settling') THEN amount_cents ELSE 0 END), 0)
+               COALESCE(SUM(CASE WHEN ledger_status = 'pending' THEN amount_cents ELSE 0 END), 0)
                    AS pending_amount_cents,
-               COALESCE(SUM(CASE WHEN ledger_status = 'available' AND withdrawal_id IS NULL THEN amount_cents ELSE 0 END), 0)
+               COALESCE(SUM(CASE WHEN ledger_status = 'settled' AND withdrawal_id IS NULL THEN amount_cents ELSE 0 END), 0)
                    AS available_amount_cents,
                COALESCE(SUM(CASE WHEN ledger_status IN ('settled', 'withdrawing', 'withdrawn') THEN amount_cents ELSE 0 END), 0)
                    AS settled_amount_cents

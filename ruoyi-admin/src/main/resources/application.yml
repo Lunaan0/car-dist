@@ -241,6 +241,14 @@ app:
     bank-card-encryption-key: ${APP_FINANCE_BANK_CARD_ENCRYPTION_KEY:}
     # 当前项目只模拟提现流程；接入真实支付或清结算前，必须设为 false 并配置独立密钥。
     bank-card-encryption-mock-enabled: ${APP_FINANCE_BANK_CARD_ENCRYPTION_MOCK_ENABLED:false}
+    # 仅独立测试库的指定区域代理可预置合成银行卡。默认关闭且没有账号、卡号；
+    # 生产环境不得开启，仍必须走实名与短信绑定流程。
+    test-withdrawal-card:
+      enabled: ${APP_FINANCE_TEST_WITHDRAWAL_CARD_ENABLED:false}
+      isolated-test-database: ${APP_FINANCE_TEST_WITHDRAWAL_CARD_ISOLATED_TEST_DATABASE:false}
+      target-username: ${APP_FINANCE_TEST_WITHDRAWAL_CARD_TARGET_USERNAME:}
+      bank-name: ${APP_FINANCE_TEST_WITHDRAWAL_CARD_BANK_NAME:}
+      card-number: ${APP_FINANCE_TEST_WITHDRAWAL_CARD_NUMBER:}
   token:
     expire-time: 43200
   auth:

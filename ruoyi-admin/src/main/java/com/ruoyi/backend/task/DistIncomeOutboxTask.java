@@ -15,6 +15,7 @@ import com.ruoyi.backend.service.InsuranceRenewalNotificationService;
 import com.ruoyi.backend.service.OrderDepartmentTaskService;
 import com.ruoyi.backend.service.ReferralRewardOrchestrationService;
 import com.ruoyi.backend.service.RepaymentReminderService;
+import com.ruoyi.backend.service.AgentNotificationService;
 import com.ruoyi.backend.service.StoreReferralService;
 import com.ruoyi.backend.service.ReferralIncomeProjectionService;
 import com.ruoyi.backend.service.SalesmanBusinessNotificationService;
@@ -22,8 +23,12 @@ import com.ruoyi.backend.service.ServiceOrderNotificationService;
 import com.ruoyi.backend.service.VehicleMaintenancePlanService;
 import com.ruoyi.backend.service.MaintenanceAppointmentChangeService;
 import com.ruoyi.backend.service.DistMessageNotifyService;
+import com.ruoyi.backend.service.ServiceTechnicianPerformanceService;
+import com.ruoyi.backend.service.StoreRevenueSnapshotService;
 import com.ruoyi.backend.mq.DistMqProperties;
 import com.ruoyi.backend.mq.BusinessEventRouting;
+import com.ruoyi.backend.mq.BusinessEventTypes;
+import com.ruoyi.backend.enums.PaymentBizType;
 import com.ruoyi.backend.mapper.DistOrderMapper;
 import com.ruoyi.backend.mapper.DistSalesLeadMapper;
 import com.ruoyi.backend.service.IDistUserService;
@@ -74,9 +79,10 @@ public class DistIncomeOutboxTask {
         "PAYMENT_REFUNDED",
         "STORE_ACCOUNT_ENABLED",
         StoreReferralService.EVENT_STORE_REFERRAL_RECONCILE_REQUESTED,
-        "MAINTENANCE_ORDER_COMPLETED",
+        BusinessEventRouting.MAINTENANCE_ORDER_COMPLETED,
         "CHARGING_ORDER_COMPLETED",
-        "RESCUE_ORDER_COMPLETED",
+        BusinessEventRouting.RESCUE_ORDER_COMPLETED,
+        BusinessEventRouting.ACCESSORY_ORDER_COMPLETED,
         "LOAN_REFERRAL_PAYMENT_WORK_CREATED",
         "LOAN_SETTLEMENT_WORK_CREATED",
         "LOAN_SETTLEMENT_PAID",
@@ -100,6 +106,17 @@ public class DistIncomeOutboxTask {
     private final VehicleMaintenancePlanService vehicleMaintenancePlanService;
     private final MaintenanceAppointmentChangeService maintenanceAppointmentChangeService;
     private final RepaymentReminderService repaymentReminderService;
+    /** 技师绩效是旁路投影；旧版离线任务构造时可不提供，正式应用由 Spring 注入。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private ServiceTechnicianPerformanceService technicianPerformanceService;
+
+    /** 代理收件箱是提现等个人通知的旁路能力，Bean 缺失时不影响原有 Outbox 消费。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private AgentNotificationService agentNotificationService;
+
+    /** 迁移灰度前由旧 Outbox 任务兼容维护门店实收快照；迁移后由财务 MQ 消费者接管。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private StoreRevenueSnapshotService storeRevenueSnapshotService;
 
     @Value("${dist.mq.legacy-outbox-consumer-enabled:true}")
     private boolean legacyOutboxConsumerEnabled;
@@ -111,7 +128,11 @@ public class DistIncomeOutboxTask {
         if (!legacyOutboxConsumerEnabled) {
             return;
         }
-        List<BusinessOutbox> events = outboxService.listLegacyPending(100, mqProperties.getMigratedEventTypes());
+        // MQ 总开关关闭时必须由本地 Outbox 接管全部事件；即使部署环境残留了迁移名单，
+        // 也不能让技师完成事件停留在无人消费的 RabbitMQ 分支。
+        Set<String> migratedEventTypes = mqProperties.isEnabled()
+            ? mqProperties.getMigratedEventTypes() : Set.of();
+        List<BusinessOutbox> events = outboxService.listLegacyPending(100, migratedEventTypes);
         for (BusinessOutbox event : events) {
             // 多实例可能读取到同一批候选事件；只有取得租约的实例可以执行后续业务副作用。
             String claimToken = outboxService.tryClaimForLegacy(event.getId());
@@ -152,6 +173,9 @@ public class DistIncomeOutboxTask {
                 } else if (RepaymentReminderService.EVENT_NOTIFICATION.equals(event.getEventType())
                     || RepaymentReminderService.EVENT_DUE_NOTIFICATION.equals(event.getEventType())) {
                     repaymentReminderService.dispatchNotificationFromOutbox(event);
+                } else if (BusinessEventTypes.PAYMENT_COMPLETED.equals(event.getEventType())
+                    || BusinessEventTypes.PAYMENT_REFUNDED.equals(event.getEventType())) {
+                    dispatchPaymentSnapshot(event);
                 } else if ("DELIVERY_SUBMITTED_FOR_OWNER_CONFIRMATION".equals(event.getEventType())
                     || "DELIVERY_REJECTED_BY_OWNER".equals(event.getEventType())) {
                     dispatchDeliveryConfirmationNotification(event);
@@ -183,6 +207,11 @@ public class DistIncomeOutboxTask {
                         vehicleMaintenancePlanService.ensurePlanForDeliveredOrder(event.getAggregateId());
                         dispatchFormalDocumentsNotification(event);
                     }
+                    if (BusinessEventRouting.technicianPerformanceEventTypes().contains(eventType)
+                        && technicianPerformanceService != null) {
+                        // MQ 未启用或该事件尚未迁移时，旧 Outbox 也必须维护技师累计服务量。
+                        technicianPerformanceService.refreshFromCompletionOutbox(event);
+                    }
                 } else {
                     throw new IllegalArgumentException("未注册的 Outbox 事件类型: " + event.getEventType());
                 }
@@ -199,12 +228,42 @@ public class DistIncomeOutboxTask {
         }
     }
 
+    private void dispatchPaymentSnapshot(BusinessOutbox event) throws Exception {
+        if (storeRevenueSnapshotService == null) {
+            return;
+        }
+        JsonNode payload = objectMapper.readTree(event.getPayloadJson());
+        PaymentBizType bizType = PaymentBizType.fromCode(payload.path("bizType").asText(null));
+        Long bizId = payload.path("bizId").isMissingNode() ? event.getAggregateId() : payload.path("bizId").asLong();
+        Long amount = payload.path("amountCents").asLong(0L);
+        String timeText = payload.path("paidTime").asText(null);
+        if (timeText == null || timeText.isBlank()) {
+            timeText = payload.path("occurredAt").asText(null);
+        }
+        java.time.LocalDateTime occurredAt = timeText == null || timeText.isBlank()
+            ? event.getCreateTime() : java.time.LocalDateTime.parse(timeText);
+        if (BusinessEventTypes.PAYMENT_COMPLETED.equals(event.getEventType())) {
+            storeRevenueSnapshotService.recordPayment(bizType, bizId, amount, occurredAt);
+        } else {
+            storeRevenueSnapshotService.rollbackPayment(bizType, bizId, amount, occurredAt);
+        }
+    }
+
     private void dispatchBackendScenePublish(BusinessOutbox event) throws Exception {
         JsonNode payload = objectMapper.readTree(event.getPayloadJson());
         String sceneCode = payload.path("sceneCode").asText(null);
         String outId = payload.path("outId").asText(null);
         if (sceneCode == null || outId == null) {
             throw new IllegalArgumentException("后台通知事件缺少场景或业务键");
+        }
+        if (payload.has("title") && payload.has("content") && payload.path("departmentNames").isArray()) {
+            List<String> departments = new java.util.ArrayList<>();
+            payload.path("departmentNames").forEach(item -> departments.add(item.asText()));
+            // 仅作为 MQ 未迁移时的兼容消费；迁移后该事件只由 Notification 消费者处理。
+            distMessageNotifyService.publishBackendSceneNotificationFromOutbox(sceneCode, outId, departments,
+                payload.path("title").asText(), payload.path("content").asText(),
+                payload.path("includeSuperAdmin").asBoolean(false));
+            return;
         }
         Map<String, String> params = new LinkedHashMap<>();
         JsonNode paramsNode = payload.path("templateParams");
@@ -244,8 +303,25 @@ public class DistIncomeOutboxTask {
         if (sceneCode == null || receiverUserId <= 0L || outId == null) {
             throw new IllegalArgumentException("个人通知事件缺少关键字段");
         }
+        if (payload.has("templateParams")) {
+            JsonNode paramsNode = payload.path("templateParams");
+            if (!paramsNode.isObject()) {
+                throw new IllegalArgumentException("个人模板通知事件的模板参数格式错误");
+            }
+            Map<String, String> templateParams = new LinkedHashMap<>();
+            paramsNode.fields().forEachRemaining(entry -> templateParams.put(entry.getKey(), entry.getValue().asText("")));
+            distMessageNotifyService.publishPersonalInAppNotificationTemplateFromOutbox(
+                sceneCode, receiverUserId, outId, templateParams, businessTargetType, businessOrderId);
+            return;
+        }
         distMessageNotifyService.publishPersonalInAppNotificationFromOutbox(
             sceneCode, receiverUserId, outId, title, content, businessTargetType, businessOrderId);
+        if (agentNotificationService != null && "withdrawal".equals(sceneCode)) {
+            DistUser receiver = distUserService.getById(receiverUserId);
+            agentNotificationService.dispatchRenderedForStoreFromOutbox(sceneCode,
+                receiver == null ? null : receiver.getStoreId(), outId, title, content,
+                "WITHDRAWAL", businessOrderId);
+        }
     }
 
     private void dispatchCommissionSettlementNotification(BusinessOutbox event) throws Exception {
@@ -322,17 +398,17 @@ public class DistIncomeOutboxTask {
         String version = revisionNo > 0 ? String.valueOf(revisionNo) : "v1";
         if ("DELIVERY_SUBMITTED_FOR_OWNER_CONFIRMATION".equals(event.getEventType())) {
             if (order.getCustomerUserId() != null) {
-                distMessageNotifyService.publishPersonalInAppNotificationFromOutbox("order", order.getCustomerUserId(),
-                    "delivery-owner-confirm:" + orderId + ":" + version, "请确认车辆交付",
-                    "门店已提交交车资料，请进入购车订单确认是否已顺利提车。");
+                distMessageNotifyService.publishPersonalInAppNotificationTemplateFromOutbox("order", order.getCustomerUserId(),
+                    "delivery-owner-confirm:" + orderId + ":" + version,
+                    orderTemplateParams(order, "待确认车辆交付", "门店已提交交车资料，请进入购车订单确认是否已顺利提车。"), null, null);
             }
             return;
         }
-        String title = "客户退回交车资料";
-        String content = "客户已退回第" + version + "轮交车资料，请查看原因并完成整改后重新提交。";
+        Map<String, String> templateParams = orderTemplateParams(order, "客户退回交车资料",
+            "客户已退回第" + version + "轮交车资料，请查看原因并完成整改后重新提交。");
         if (order.getReferrerUserId() != null) {
-            distMessageNotifyService.publishPersonalInAppNotificationFromOutbox("order", order.getReferrerUserId(),
-                "delivery-owner-rejected:salesman:" + orderId + ":" + version, title, content);
+            distMessageNotifyService.publishPersonalInAppNotificationTemplateFromOutbox("order", order.getReferrerUserId(),
+                "delivery-owner-rejected:salesman:" + orderId + ":" + version, templateParams, null, null);
         }
         if (order.getStoreId() != null) {
             for (DistUser manager : distUserService.list(new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<DistUser>()
@@ -340,8 +416,8 @@ public class DistIncomeOutboxTask {
                 .eq(DistUser::getRoleType, DistUserRoleType.STORE)
                 .eq(DistUser::getStatus, false))) {
                 if (manager.getId() != null) {
-                    distMessageNotifyService.publishPersonalInAppNotificationFromOutbox("order", manager.getId(),
-                        "delivery-owner-rejected:store:" + orderId + ":" + version, title, content);
+                    distMessageNotifyService.publishPersonalInAppNotificationTemplateFromOutbox("order", manager.getId(),
+                        "delivery-owner-rejected:store:" + orderId + ":" + version, templateParams, null, null);
                 }
             }
         }
@@ -361,10 +437,19 @@ public class DistIncomeOutboxTask {
             throw new IllegalArgumentException("正式双证提醒对应订单不存在: " + orderId);
         }
         if (order.getCustomerUserId() != null) {
-            distMessageNotifyService.publishPersonalInAppNotificationFromOutbox("order", order.getCustomerUserId(),
-                "formal-documents-requested:" + orderId, "请上传车辆正式双证",
-                "请自行办理正式车牌，并在购车订单中上传行驶证和机动车登记证书（绿本）。");
+            distMessageNotifyService.publishPersonalInAppNotificationTemplateFromOutbox("order", order.getCustomerUserId(),
+                "formal-documents-requested:" + orderId,
+                orderTemplateParams(order, "请上传车辆正式双证", "请自行办理正式车牌，并在购车订单中上传行驶证和机动车登记证书（绿本）。"), null, null);
         }
+    }
+
+    /** 旧消费任务与 MQ 消费者使用同一订单变量契约，保证降级链路也尊重当前场景模板。 */
+    private Map<String, String> orderTemplateParams(CarOrder order, String status, String remark) {
+        return Map.of(
+            "orderNo", order.getOrderNo() == null || order.getOrderNo().isBlank() ? String.valueOf(order.getId()) : order.getOrderNo(),
+            "customerName", "购车客户",
+            "orderStatus", status,
+            "orderRemark", remark);
     }
 
     private void dispatchOrderFinanceStatus(BusinessOutbox event) throws Exception {

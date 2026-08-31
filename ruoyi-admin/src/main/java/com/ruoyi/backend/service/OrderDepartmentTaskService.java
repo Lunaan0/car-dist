@@ -11,6 +11,7 @@ import com.ruoyi.backend.entity.domain.CarInsurancePolicy;
 import com.ruoyi.backend.entity.domain.CarOrder;
 import com.ruoyi.backend.entity.domain.CarOrderLicense;
 import com.ruoyi.backend.entity.domain.OrderDepartmentTask;
+import com.ruoyi.backend.service.BusinessOutboxService;
 import com.ruoyi.backend.enums.CarOrderCurrentStep;
 import com.ruoyi.backend.enums.CarOrderStatus;
 import com.ruoyi.backend.enums.PaymentType;
@@ -21,9 +22,10 @@ import com.ruoyi.backend.mapper.OrderDepartmentTaskMapper;
 import com.ruoyi.common.exception.ServiceException;
 import com.ruoyi.common.utils.StringUtils;
 import com.ruoyi.common.utils.uuid.IdUtils;
-import lombok.RequiredArgsConstructor;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.annotation.Lazy;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
@@ -38,7 +40,6 @@ import java.util.Objects;
  * 各部门只更新属于自己的工单，不会改写购车订单的快照数据。</p>
  */
 @Service
-@RequiredArgsConstructor
 public class OrderDepartmentTaskService extends ServiceImpl<OrderDepartmentTaskMapper, OrderDepartmentTask>  {
     private static final String ORDER_TASK_SCENE = "order_department_task";
     private static final String LICENSE_WAITING_FOR_HANDOVER = "临牌已放行，等待门店完成交车并由客户确认";
@@ -50,6 +51,31 @@ public class OrderDepartmentTaskService extends ServiceImpl<OrderDepartmentTaskM
     private final IOrderService orderService;
     private final CarOrderFlowLogService orderFlowLogService;
     private final SysBusinessNoticeBridgeService businessNoticeBridgeService;
+
+    /**
+     * 订单服务会通过推广收益链路间接依赖本服务。仅延迟订单服务这一项，
+     * 使 Spring 可以先完成任务编排 Bean 的创建，同时保留其它依赖的启动期校验。
+     */
+    @Autowired
+    public OrderDepartmentTaskService(ObjectMapper objectMapper,
+                                      DistOrderMapper orderMapper,
+                                      CarOrderLicenseMapper orderLicenseMapper,
+                                      CarInsurancePolicyMapper insurancePolicyMapper,
+                                      @Lazy IOrderService orderService,
+                                      CarOrderFlowLogService orderFlowLogService,
+                                      SysBusinessNoticeBridgeService businessNoticeBridgeService) {
+        this.objectMapper = objectMapper;
+        this.orderMapper = orderMapper;
+        this.orderLicenseMapper = orderLicenseMapper;
+        this.insurancePolicyMapper = insurancePolicyMapper;
+        this.orderService = orderService;
+        this.orderFlowLogService = orderFlowLogService;
+        this.businessNoticeBridgeService = businessNoticeBridgeService;
+    }
+
+    /** 任务状态与通知事件必须在同一事务写入；测试或离线工具未装配时不发送旁路通知。 */
+    @Autowired(required = false)
+    private BusinessOutboxService outboxService;
 
     @Transactional(rollbackFor = Exception.class)
     public void onBusinessEvent(BusinessOutbox event) {
@@ -635,14 +661,18 @@ public class OrderDepartmentTaskService extends ServiceImpl<OrderDepartmentTaskM
         String outId = String.format("order-task:%d:%s:%s:%d:%s",
             orderId, department, taskType, taskRound, noticePhase);
         String content = String.format("订单号：%s。%s", orderNo, notice.content());
-        if ("payment".equals(department) && "confirm_deposit_amount".equals(taskType)) {
-            // 定金确认会直接决定车主能否继续付款，管理员与财务岗位都需要可办理待办。
-            businessNoticeBridgeService.publishToDepartments(ORDER_TASK_SCENE, outId,
-                List.of(notice.departmentName()), notice.title(), content, true);
+        boolean includeSuperAdmin = "payment".equals(department) && "confirm_deposit_amount".equals(taskType);
+        if (outboxService == null) {
+            // 生产环境始终由 Spring 注入 Outbox；该分支只保留旧单测/离线工具的可运行性。
+            // 正式运行不会走到这里，因此业务通知不会绕过 MQ；离线工具没有通知投递能力时安全跳过。
             return;
         }
-        businessNoticeBridgeService.publishToDepartments(ORDER_TASK_SCENE, outId,
-            List.of(notice.departmentName()), notice.title(), content);
+        outboxService.append("order_department_task", orderId,
+            DistMessageNotifyService.EVENT_BACKEND_SCENE_PUBLISH,
+            "order-task-notice:" + outId,
+            Map.of("sceneCode", ORDER_TASK_SCENE, "outId", outId,
+                "departmentNames", List.of(notice.departmentName()), "title", notice.title(),
+                "content", content, "includeSuperAdmin", includeSuperAdmin));
     }
 
     private boolean isTaskActionable(Long orderId, String department, String taskType, int taskRound) {

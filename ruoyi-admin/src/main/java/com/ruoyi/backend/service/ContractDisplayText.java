@@ -21,8 +21,13 @@ public final class ContractDisplayText {
         "area_authorization", "区域授权书",
         "region_operation", "区域运营协议"
     );
-    private static final Map<String, String> CONTRACT_STATUSES = Map.of(
-        "pending_sign", "待签署", "signed", "已签署", "cancelled", "已取消"
+    private static final Map<String, String> CONTRACT_STATUSES = Map.ofEntries(
+        Map.entry("unsigned", "未签约"), Map.entry("pending", "待审核"),
+        Map.entry("pending_sign", "待签署"), Map.entry("waiting_sign", "待签署"),
+        Map.entry("signing", "签署中"), Map.entry("signed", "已签署"),
+        Map.entry("completed", "已完成"), Map.entry("rejected", "已拒签"),
+        Map.entry("expired", "已过期"), Map.entry("processing", "处理中"),
+        Map.entry("cancelled", "已取消")
     );
     private static final Map<String, String> PROVIDERS = Map.of(
         "local_simulation", "本地模拟签署", "tencent_ess", "腾讯电子签"

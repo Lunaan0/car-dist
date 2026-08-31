@@ -35,14 +35,15 @@ import com.ruoyi.backend.entity.vo.OrderDetailVo;
 import com.ruoyi.backend.entity.vo.OrderDeliveryEmployeeOptionVO;
 import com.ruoyi.backend.entity.vo.CarOrderGiftPublicVO;
 import com.ruoyi.backend.entity.vo.OrderManagePageVo;
+import com.ruoyi.backend.entity.vo.OwnerReferralRewardRuleVO;
 import com.ruoyi.backend.enums.CarOrderStatus;
 import com.ruoyi.backend.enums.CarOrderCurrentStep;
 import com.ruoyi.backend.enums.CarVehicleInventoryStatus;
 import com.ruoyi.backend.enums.CarStatus;
+import com.ruoyi.backend.enums.DistUserRoleType;
 import com.ruoyi.backend.enums.PaymentType;
 import com.ruoyi.backend.enums.PaymentBizType;
 import com.ruoyi.backend.enums.SettlementStatus;
-import com.ruoyi.backend.enums.DistUserRoleType;
 import com.ruoyi.backend.mapper.CarOrderInfoMapper;
 import com.ruoyi.backend.mapper.CarOrderLicenseMapper;
 import com.ruoyi.backend.mapper.CarOrderGiftMapper;
@@ -56,6 +57,7 @@ import com.ruoyi.backend.mapper.OrderDepartmentTaskMapper;
 import com.ruoyi.system.mapper.SysDeptMapper;
 import com.ruoyi.common.core.domain.entity.SysDept;
 import com.ruoyi.backend.service.DepartmentTaskScopePolicy;
+import com.ruoyi.backend.service.CarOrderFlowLogService;
 import com.ruoyi.backend.service.IDeliveryRuleConfigService;
 import com.ruoyi.backend.service.DistBusinessAttributionSnapshotService;
 import com.ruoyi.backend.service.BusinessOutboxService;
@@ -66,7 +68,6 @@ import com.ruoyi.backend.service.ICarSalePackageService;
 import com.ruoyi.backend.service.PriceCalculateService;
 import com.ruoyi.backend.service.PurchaseFeeFinalizationService;
 import com.ruoyi.backend.service.PurchaseOrderFlowGuidanceService;
-import com.ruoyi.backend.service.CarOrderFlowLogService;
 import com.ruoyi.backend.service.SalesLeadService;
 import com.ruoyi.backend.service.DistReferralRecordService;
 import com.ruoyi.backend.service.DistributorEligibilityService;
@@ -85,7 +86,6 @@ import com.ruoyi.common.utils.SecurityUtils;
 import lombok.RequiredArgsConstructor;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.beans.BeanUtils;
-import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
@@ -133,7 +133,6 @@ public class OrderServiceImpl implements IOrderService
     private final BusinessOutboxService outboxService;
     private final PurchaseFeeFinalizationService purchaseFeeFinalizationService;
     private final PurchaseOrderFlowGuidanceService purchaseOrderFlowGuidanceService;
-    private final CarOrderFlowLogService carOrderFlowLogService;
     private final DistReferralRecordService distReferralRecordService;
     private final DistributorEligibilityService distributorEligibilityService;
     private final OrderDepartmentTaskMapper orderDepartmentTaskMapper;
@@ -143,12 +142,8 @@ public class OrderServiceImpl implements IOrderService
     private final DistMessageNotifyService distMessageNotifyService;
     private final IUniversalPaymentService universalPaymentService;
     private final SysBusinessNoticeBridgeService businessNoticeBridgeService;
-    /**
-     * 免费车资格仅在创建或取消免费车订单时才需要访问。通过提供者在实际执行业务动作时再获取服务，
-     * 避免订单服务 -> 转介绍服务 -> 金融服务 -> 部门任务服务 -> 订单服务的 Bean 构造闭环；
-     * 延迟获取不改变资格锁定、绑定和释放的业务时机，也不会绕过原有事务边界。
-     */
-    private final ObjectProvider<OwnerReferralProgramService> ownerReferralProgramServiceProvider;
+    private final OwnerReferralProgramService ownerReferralProgramService;
+    private final CarOrderFlowLogService carOrderFlowLogService;
 
 
     @Override
@@ -191,7 +186,7 @@ public class OrderServiceImpl implements IOrderService
             throw new ServiceException("免费车资格只支持购买新车或二手车，不支持以租代购");
         }
         DistFreeCarRedemption freeCarQualification = freeCarOrder
-            ? ownerReferralProgramServiceProvider.getObject().lockQualifiedForOrder(
+            ? ownerReferralProgramService.lockQualifiedForOrder(
                 distUserId, dto.getFreeCarRedemptionId(), dto.getStoreId())
             : null;
         CalculatePriceVo priceVo = buildPriceVo(dto, paymentType);
@@ -239,7 +234,7 @@ public class OrderServiceImpl implements IOrderService
             throw new ServiceException("创建订单失败");
         }
         if (freeCarQualification != null) {
-            ownerReferralProgramServiceProvider.getObject().bindOrder(freeCarQualification.getId(), order.getId());
+            ownerReferralProgramService.bindOrder(freeCarQualification.getId(), order.getId());
         }
 
         CarOrderInfo info = new CarOrderInfo();
@@ -263,6 +258,13 @@ public class OrderServiceImpl implements IOrderService
         info.setDownPaymentRatio(priceVo.getDownPaymentRatio());
         info.setLoanYears(priceVo.getLoanYears());
         info.setCarPriceCents(priceVo.getCarPriceCents());
+        // 成本随订单冻结，后续修改车型成本只影响新订单；财务修正留在订单利润台账中。
+        info.setVehicleCostCents(centsValue(selectedVariant.getVehicleCostCents()));
+        info.setLicenseCostCents(centsValue(selectedVariant.getLicenseCostCents()));
+        info.setGpsCostCents(centsValue(selectedVariant.getGpsCostCents()));
+        info.setCustomerServiceCostCents(centsValue(selectedVariant.getCustomerServiceCostCents()));
+        info.setInsuranceCostCents(centsValue(selectedVariant.getInsuranceCostCents()));
+        info.setOrderTaxCents(0L);
         // 旧字段继续保存购车需自付合计；新字段把车辆首付和需自付合计拆开，避免客户端误用。
         info.setDownPaymentCents(freeCarAmounts.customerPayableCents());
         info.setVehicleDownPaymentCents(freeCarOrder
@@ -290,23 +292,7 @@ public class OrderServiceImpl implements IOrderService
         // 首次购车时即写入车主长期业务员归属：业务员推荐来源永久锁定，普通购车来源可被更新购车订单刷新。
         // 这里不替换新车自身既有的六级收益快照口径，只为后续配件、售后和充电订单准备统一归属来源。
         if (!freeCarOrder) {
-            DistUser directPromoter = order.getReferrerUserId() == null ? null
-                : distUserService.getById(order.getReferrerUserId());
-            String channel = referralChannel(directPromoter);
-            // 代理和门店自主拓客以订单选择的履约门店为唯一区域归属，不能从推广人原辖区回推。
-            if (DistBusinessAttributionSnapshotService.MODE_AGENT_DIRECT.equals(channel)
-                || DistBusinessAttributionSnapshotService.MODE_STORE_DIRECT.equals(channel)) {
-                attributionSnapshotService.captureIndependentDirectAttribution(order.getOrderType(),
-                    "car_order_commission", order.getId(), order.getOrderNo(), customerUserId,
-                    order.getStoreId(), directPromoter.getId(), roleCode(directPromoter), channel);
-            } else {
-                OwnerSalesmanAttributionService.ResolvedAttribution ownerAttribution =
-                    attributionSnapshotService.findOwnerSalesmanAttribution(customerUserId);
-                attributionSnapshotService.captureOwnerAttribution(order.getOrderType(),
-                    "car_order_commission", order.getId(), order.getOrderNo(), customerUserId, ownerAttribution);
-                attributionSnapshotService.tagDirectPromoter("car_order_commission", order.getId(),
-                    directPromoter == null ? null : directPromoter.getId(), roleCode(directPromoter), channel);
-            }
+            captureCarOrderAttribution(order, customerUserId);
         }
         outboxService.append(
             "car_order", order.getId(), "CAR_ORDER_CREATED", "CAR_ORDER_CREATED:" + order.getId(),
@@ -459,14 +445,21 @@ public class OrderServiceImpl implements IOrderService
         record.setBusinessNo("REF-CAR-" + order.getOrderNo());
         record.setReferrerId(order.getReferrerUserId());
         DistUser referrer = distUserService.getById(order.getReferrerUserId());
+        String referrerRole = referralRoleCode(referrer);
+        // 推荐奖励和订单归属都必须冻结推荐人当时的角色，不能在交付或结算时回读当前角色。
+        record.setReferrerRoleSnapshot(referrerRole);
+        record.setReferralChannel(referralChannel(referrerRole));
         // 推荐码属于推广人而不是下单车主；此处与推荐人 ID 一并冻结，避免后续换绑污染奖励归属。
         record.setPromotionCode(referrer == null ? null : referrer.getPromotionCode());
         // 直推收益归属推广发生时的来源门店，不能使用客户最终购车门店。
         record.setReferrerStoreId(referrer == null ? null : referrer.getStoreId());
-        record.setReferrerRoleSnapshot(roleCode(referrer));
-        record.setReferralChannel(referralChannel(referrer));
-        record.setRewardEligibleAtOrder(distributorEligibilityService.canPromote(order.getReferrerUserId()));
         record.setQualificationOrderId(distributorEligibilityService.qualificationSourceOrderId(order.getReferrerUserId()));
+        // referrerUserId 已在创建订单时通过 canPromote 校验；此处把资格和金额一起冻结，避免数据库
+        // 的历史 DEFAULT 0 被事件消费者误认为“管理员明确配置为 0”，也避免后续调价倒灌历史订单。
+        OwnerReferralRewardRuleVO rewardRule = deliveryRuleConfigService.getEffectiveOwnerReferralRewardRule();
+        long orderRewardCents = rewardRule.getReferralOrderRewardCents();
+        long deliveryRewardCents = rewardRule.getReferralDeliveryRewardCents();
+        record.setRewardEligibleAtOrder(true);
         record.setBindUserId(order.getCustomerUserId());
         record.setBindTime(LocalDateTime.now());
         record.setReferralType("car");
@@ -481,33 +474,66 @@ public class OrderServiceImpl implements IOrderService
         record.setDeliveryBonusPaid(0);
         record.setBonusPaid(0);
         record.setMilestoneCounted(0);
-        record.setRuleSnapshot("{\"source\":\"order_attribution\",\"version\":\"referral_v1\"}");
+        ObjectNode ruleSnapshot = INTENT_JSON_MAPPER.createObjectNode();
+        ruleSnapshot.put("source", "order_attribution");
+        ruleSnapshot.put("version", "referral_v1");
+        ruleSnapshot.put("rewardEligibleAtOrder", true);
+        ruleSnapshot.put("orderRewardCents", orderRewardCents);
+        ruleSnapshot.put("deliveryRewardCents", deliveryRewardCents);
+        record.setRuleSnapshot(ruleSnapshot.toString());
         record.setCreateBy(order.getCreateBy());
         distReferralRecordService.save(record);
+    }
+
+    /**
+     * 代理/门店自主拓客订单必须写入独立归属快照：推广人拿个人直推奖，履约门店和区域仍按
+     * 订单门店结算，且不再把该订单伪装为业务员成交单。
+     */
+    private void captureCarOrderAttribution(CarOrder order, Long customerUserId) {
+        DistUser referrer = order.getReferrerUserId() == null ? null : distUserService.getById(order.getReferrerUserId());
+        String referrerRole = referralRoleCode(referrer);
+        String channel = referralChannel(referrerRole);
+        if (DistBusinessAttributionSnapshotService.MODE_AGENT_DIRECT.equals(channel)
+            || DistBusinessAttributionSnapshotService.MODE_STORE_DIRECT.equals(channel)) {
+            attributionSnapshotService.captureIndependentDirectAttribution(
+                order.getOrderType(), "car_order_commission", order.getId(), order.getOrderNo(),
+                customerUserId, order.getStoreId(), order.getReferrerUserId(), referrerRole, channel);
+            return;
+        }
+        OwnerSalesmanAttributionService.ResolvedAttribution ownerAttribution =
+            attributionSnapshotService.findOwnerSalesmanAttribution(customerUserId);
+        attributionSnapshotService.captureOwnerAttribution(
+            order.getOrderType(), "car_order_commission", order.getId(), order.getOrderNo(),
+            customerUserId, ownerAttribution);
+        if (order.getReferrerUserId() != null) {
+            attributionSnapshotService.tagDirectPromoter("car_order_commission", order.getId(),
+                order.getReferrerUserId(), referrerRole, channel);
+        }
+    }
+
+    private String referralRoleCode(DistUser referrer) {
+        return referrer == null || referrer.getRoleType() == null
+            ? DistUserRoleType.OWNER.getCode() : referrer.getRoleType().getCode();
+    }
+
+    private String referralChannel(String roleCode) {
+        if (DistUserRoleType.STORE.getCode().equals(roleCode)) {
+            return DistBusinessAttributionSnapshotService.MODE_STORE_DIRECT;
+        }
+        if (DistUserRoleType.DISTRICT_AGENT.getCode().equals(roleCode)
+            || DistUserRoleType.CITY_AGENT.getCode().equals(roleCode)
+            || DistUserRoleType.PROVINCE_AGENT.getCode().equals(roleCode)) {
+            return DistBusinessAttributionSnapshotService.MODE_AGENT_DIRECT;
+        }
+        if (DistUserRoleType.SALESMAN.getCode().equals(roleCode)) {
+            return DistBusinessAttributionSnapshotService.MODE_SALESMAN_DIRECT;
+        }
+        return DistBusinessAttributionSnapshotService.MODE_OWNER_DIRECT;
     }
 
     private Long resolveEligibleReferrerId(Long referrerUserId) {
         return referrerUserId != null && distributorEligibilityService.canPromote(referrerUserId)
             ? referrerUserId : null;
-    }
-
-    private String referralChannel(DistUser referrer) {
-        if (referrer == null || referrer.getRoleType() == null) {
-            return DistBusinessAttributionSnapshotService.MODE_ORDINARY;
-        }
-        return switch (referrer.getRoleType()) {
-            case SALESMAN -> DistBusinessAttributionSnapshotService.MODE_SALESMAN_DIRECT;
-            case STORE -> DistBusinessAttributionSnapshotService.MODE_STORE_DIRECT;
-            case PROVINCE_AGENT, CITY_AGENT, DISTRICT_AGENT ->
-                DistBusinessAttributionSnapshotService.MODE_AGENT_DIRECT;
-            case OWNER -> DistBusinessAttributionSnapshotService.MODE_OWNER_DIRECT;
-            default -> DistBusinessAttributionSnapshotService.MODE_ORDINARY;
-        };
-    }
-
-    private String roleCode(DistUser user) {
-        DistUserRoleType role = user == null ? null : user.getRoleType();
-        return role == null ? null : role.getCode();
     }
 
     private CarInsuranceProduct resolveEnabledInsuranceProduct(Long insuranceProductId) {
@@ -841,7 +867,7 @@ public class OrderServiceImpl implements IOrderService
         }
         releaseLockedVehicle(order.getId());
         if (PaymentType.FREE_CAR.equals(order.getPaymentType())) {
-            ownerReferralProgramServiceProvider.getObject().releaseBeforeContract(order.getId());
+            ownerReferralProgramService.releaseBeforeContract(order.getId());
         }
         orderPrepaidCommissionService.reverseSalesmanPrepaidCommission(order.getId(), normalizedReason, "app-cancel");
         outboxService.append("car_order", order.getId(), "CAR_ORDER_CANCELLED",
@@ -945,10 +971,6 @@ public class OrderServiceImpl implements IOrderService
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void updateDepositAmount(OrderDepositAmountUpdateDTO dto) {
-        updateDepositAmountCore(null, dto);
-    }
-
-    private void updateDepositAmountCore(Long storeId, OrderDepositAmountUpdateDTO dto) {
         if (dto == null || dto.getId() == null || dto.getDepositAmountCents() == null
             || dto.getDepositAmountCents() <= 0) {
             throw new ServiceException("定金金额必须大于0");
@@ -957,11 +979,7 @@ public class OrderServiceImpl implements IOrderService
         if (order == null) {
             throw new ServiceException("订单不存在");
         }
-        if (storeId == null) {
-            assertOrderAccessible(order);
-        } else if (!Objects.equals(order.getStoreId(), storeId)) {
-            throw new ServiceException("订单不存在或不属于当前门店");
-        }
+        assertOrderAccessible(order);
         assertNotFreeCarOrder(order, "免费车订单没有定金支付流程");
         if (!List.of("new_car", "used_car").contains(order.getOrderType())) {
             throw new ServiceException("仅车辆购车订单支持确认定金");
@@ -1014,32 +1032,61 @@ public class OrderServiceImpl implements IOrderService
         }
     }
 
+    /** 门店 App 确认本门店新车订单定金，复用后台定金校验但独立校验门店范围。 */
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void updateDepositAmountForStore(Long storeUserId, OrderDepositAmountUpdateDTO dto) {
         DistUser storeUser = distUserService.getById(storeUserId);
         if (storeUser == null || storeUser.getStoreId() == null
-            || storeUser.getRoleType() != com.ruoyi.backend.enums.DistUserRoleType.STORE
-            || Boolean.TRUE.equals(storeUser.getStatus())) throw new ServiceException("当前账号不是有效门店账号");
+            || storeUser.getRoleType() != DistUserRoleType.STORE
+            || Boolean.TRUE.equals(storeUser.getStatus())) {
+            throw new ServiceException("当前账号不是有效门店账号");
+        }
         DistStore store = distStoreService.getById(storeUser.getStoreId());
-        if (store == null || !"0".equals(store.getStatus())) throw new ServiceException("门店不存在或已停用");
-        if (dto == null || dto.getId() == null || dto.getDepositAmountCents() == null || dto.getDepositAmountCents() <= 0)
+        if (store == null || !"0".equals(store.getStatus())) {
+            throw new ServiceException("门店不存在或已停用");
+        }
+        if (dto == null || dto.getId() == null || dto.getDepositAmountCents() == null
+            || dto.getDepositAmountCents() <= 0) {
             throw new ServiceException("定金金额必须大于0");
+        }
         CarOrder order = distOrderMapper.selectById(dto.getId());
-        if (order == null || !Objects.equals(order.getStoreId(), store.getId())) throw new ServiceException("购车订单不存在或不属于当前门店");
-        if (!"new_car".equals(order.getOrderType())) throw new ServiceException("仅新车订单支持确认定金");
-        if (CarOrderStatus.CANCELED.equals(order.getOrderStatus()) || order.getDeliveredTime() != null || order.getDepositPaidTime() != null)
+        if (order == null || !Objects.equals(order.getStoreId(), store.getId())) {
+            throw new ServiceException("购车订单不存在或不属于当前门店");
+        }
+        if (!"new_car".equals(order.getOrderType())) {
+            throw new ServiceException("仅新车订单支持确认定金");
+        }
+        if (CarOrderStatus.CANCELED.equals(order.getOrderStatus()) || order.getDeliveredTime() != null
+            || order.getDepositPaidTime() != null) {
             throw new ServiceException("已取消、已支付或已交付的订单不能调整定金");
-        if (!List.of("wait_deposit_confirmation", "wait_deposit").contains(order.getPurchaseStage())) throw new ServiceException("当前订单阶段不能确认定金");
+        }
+        if (!List.of("wait_deposit_confirmation", "wait_deposit").contains(order.getPurchaseStage())) {
+            throw new ServiceException("当前订单阶段不能确认定金");
+        }
         CarOrderInfo info = carOrderInfoMapper.selectById(order.getId());
-        long max = info == null ? 0 : (info.getUpfrontPaymentCents() == null ? centsValue(info.getDownPaymentCents()) : info.getUpfrontPaymentCents());
-        if (max <= 0 || dto.getDepositAmountCents() > max) throw new ServiceException("定金金额不能超过订单当前应自付总额");
-        LambdaUpdateWrapper<CarOrder> update = new LambdaUpdateWrapper<CarOrder>().eq(CarOrder::getId, order.getId())
-            .eq(CarOrder::getPurchaseStage, order.getPurchaseStage()).isNull(CarOrder::getDepositPaidTime).isNull(CarOrder::getDeliveredTime)
-            .ne(CarOrder::getOrderStatus, CarOrderStatus.CANCELED).set(CarOrder::getDepositAmountCents, dto.getDepositAmountCents())
-            .set(CarOrder::getPurchaseStage, "wait_deposit").set(CarOrder::getUpdateBy, storeUser.getUsername());
-        if (order.getDepositAmountCents() == null) update.isNull(CarOrder::getDepositAmountCents); else update.eq(CarOrder::getDepositAmountCents, order.getDepositAmountCents());
-        if (distOrderMapper.update(null, update) != 1) throw new ServiceException("订单定金或支付状态已变化，请刷新后重试");
+        long max = info == null ? 0 : (info.getUpfrontPaymentCents() == null
+            ? centsValue(info.getDownPaymentCents()) : info.getUpfrontPaymentCents());
+        if (max <= 0 || dto.getDepositAmountCents() > max) {
+            throw new ServiceException("定金金额不能超过订单当前应自付总额");
+        }
+        LambdaUpdateWrapper<CarOrder> update = new LambdaUpdateWrapper<CarOrder>()
+            .eq(CarOrder::getId, order.getId())
+            .eq(CarOrder::getPurchaseStage, order.getPurchaseStage())
+            .isNull(CarOrder::getDepositPaidTime)
+            .isNull(CarOrder::getDeliveredTime)
+            .ne(CarOrder::getOrderStatus, CarOrderStatus.CANCELED)
+            .set(CarOrder::getDepositAmountCents, dto.getDepositAmountCents())
+            .set(CarOrder::getPurchaseStage, "wait_deposit")
+            .set(CarOrder::getUpdateBy, storeUser.getUsername());
+        if (order.getDepositAmountCents() == null) {
+            update.isNull(CarOrder::getDepositAmountCents);
+        } else {
+            update.eq(CarOrder::getDepositAmountCents, order.getDepositAmountCents());
+        }
+        if (distOrderMapper.update(null, update) != 1) {
+            throw new ServiceException("订单定金或支付状态已变化，请刷新后重试");
+        }
         if (order.getDepositAmountCents() == null) {
             completeDepositConfirmationTask(order.getId());
             carOrderFlowLogService.recordStep(order.getId(), CarOrderCurrentStep.DATA_AUDIT,
@@ -1664,7 +1711,8 @@ public class OrderServiceImpl implements IOrderService
                 }
             }
             boolean freeCarOrder = PaymentType.FREE_CAR.equals(order.getPaymentType());
-            Long deposit = freeCarOrder ? 0L : order.getDepositAmountCents();
+            // 两个分支都保持 Long，避免 0L 触发对未确认定金 null 值的自动拆箱。
+            Long deposit = freeCarOrder ? Long.valueOf(0L) : order.getDepositAmountCents();
             vo.setTotalAmount(totalLanding);
             vo.setTotalLandingCents(totalLanding);
             vo.setTotalCents(totalLanding);
@@ -1674,8 +1722,10 @@ public class OrderServiceImpl implements IOrderService
             vo.setUpfrontPaymentCents(upfront);
             vo.setDepositCents(deposit);
             // 免费车没有定金，尾款就是全部用户应付；普通订单在定金未确认时仍保留 null。
-            vo.setRemainingUpfrontCents(freeCarOrder ? upfront
-                : (deposit == null ? null : Math.max(0L, upfront - deposit)));
+            // 三元表达式两侧必须保持 Long：如果直接返回 Math.max 的 long，Java 会将 null 分支
+            // 自动拆箱，导致未确认定金的历史订单在组装响应时触发 Long.longValue() 空指针。
+            vo.setRemainingUpfrontCents(freeCarOrder ? Long.valueOf(upfront)
+                : (deposit == null ? null : Long.valueOf(Math.max(0L, upfront - deposit))));
         }
         // CarOrder 的订单状态是枚举，App VO 按接口约定返回 pending/processing/completed 等业务码。
         // BeanUtils 不会把枚举自动转换为 String；不显式映射时状态字段为空，App 会按默认值显示为待处理/处理中。
@@ -1683,6 +1733,8 @@ public class OrderServiceImpl implements IOrderService
         // CarOrder 使用 PaymentType 枚举，而 App 订单详情 VO 按接口约定返回付款方式原始字符串（包括 free_car）。
         // BeanUtils 不会跨枚举和字符串类型复制该字段，必须显式转换，否则前端会把空值误判为全款订单。
         vo.setPaymentType(order.getPaymentType() == null ? null : order.getPaymentType().getValue());
+        // 普通购车订单和免费车订单都共用牌证工单。先填充通用字段，确保 App 的临牌进度不会因
+        // 订单类型不同而出现空值；免费车再额外镜像到 freeCarLicenseStatus 供其专用页面使用。
         CarOrderLicense license = fillLicenseProgress(vo, order);
         fillFreeCarProgress(vo, order, license);
         if (info != null) {
@@ -1698,11 +1750,7 @@ public class OrderServiceImpl implements IOrderService
         return vo;
     }
 
-    /**
-     * 免费车的兑换与双证工单分别属于推广、牌证两个业务域。车主订单页只需要当前阶段与已发生的
-     * 核验/交付时间，因此这里按订单汇总成只读摘要，避免 App 为展示进度读取 VIN 或交付凭证。
-     */
-    /** 为所有购车订单返回牌证状态；不存在牌证工单时保持空值，避免将未创建误报为办理中。 */
+    /** 为所有购车订单返回牌证工单原始状态；不存在工单时保持空值，避免将未创建误报为办理中。 */
     private CarOrderLicense fillLicenseProgress(OrderDetailVo vo, CarOrder order) {
         CarOrderLicense license = carOrderLicenseMapper.selectOne(
             new LambdaQueryWrapper<CarOrderLicense>()
@@ -1714,6 +1762,7 @@ public class OrderServiceImpl implements IOrderService
         return license;
     }
 
+    /** 免费车资格与牌证工单分别属于推广、牌证业务域，这里仅汇总只读状态。 */
     private void fillFreeCarProgress(OrderDetailVo vo, CarOrder order, CarOrderLicense license) {
         if (!PaymentType.FREE_CAR.equals(order.getPaymentType())) {
             return;
@@ -1838,7 +1887,7 @@ public class OrderServiceImpl implements IOrderService
             && (order.getDepositAmountCents() != null || StringUtils.hasText(order.getPurchaseStage()));
     }
 
-    /** 免费车是零金额赠车交付事实，不能被后台普通购车收款接口重新解释为全款订单。 */
+    /** 免费车使用独立补贴与尾款事实，不能被历史整单收款接口重新解释为普通全款订单。 */
     private void assertNotFreeCarOrder(CarOrder order, String message) {
         if (order != null && PaymentType.FREE_CAR.equals(order.getPaymentType())) {
             throw new ServiceException(message);

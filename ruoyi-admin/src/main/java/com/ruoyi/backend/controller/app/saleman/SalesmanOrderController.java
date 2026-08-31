@@ -50,7 +50,7 @@ public class SalesmanOrderController {
         return AjaxResult.success(salesmanOrderService.getAccessoryOrderDetail(getRequiredDistUserId(), orderId));
     }
 
-    @Operation(summary = "记录配件订单实际进度", description = "仅可记录付款、发货、安装、完成等已发生节点，不接收预计送货时间。")
+    @Operation(summary = "记录配件订单实际进度", description = "仅可记录付款、安装、完成等已发生节点；发货由已指派技师确认接单后推进。")
     @PostMapping("/accessories/{orderId}/progress")
     public AjaxResult recordAccessoryOrderProgress(@PathVariable Long orderId,
                                                     @Valid @RequestBody SalesmanAccessoryOrderProgressDTO progressDTO) {

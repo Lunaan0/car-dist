@@ -2,6 +2,7 @@ package com.ruoyi.backend.controller.app;
 
 import com.ruoyi.backend.entity.dto.AppFinanceDetailQueryDTO;
 import com.ruoyi.backend.entity.dto.AppFinanceTrendQueryDTO;
+import com.ruoyi.backend.entity.dto.AppMonthlyDividendWithdrawalCreateDTO;
 import com.ruoyi.backend.entity.dto.AppUserBankCardBindDTO;
 import com.ruoyi.backend.entity.vo.AppFinanceLedgerVO;
 import com.ruoyi.backend.entity.vo.AppFinanceDetailPageVO;
@@ -60,7 +61,7 @@ public class AppFinanceController {
             getRequiredDistUserId(), pageNum, pageSize));
     }
 
-    @Operation(summary = "查询区域代理月度分红提现页面", description = "仅省、市、区县代理可查询本人已入账且未提现的月度税后分红汇总，不返回订单级台账。")
+    @Operation(summary = "查询区域代理月度分红提现页面", description = "仅省、市、区县代理可查询月度税后分红的累计、可提现、在途、已提现金额及银行卡，不返回订单级台账。")
     @GetMapping("/monthly-dividend-withdrawal/overview")
     public AjaxResult monthlyDividendWithdrawalOverview() {
         return AjaxResult.success(agentMonthlyDividendWithdrawalService.getOverview(getRequiredDistUserId()));
@@ -70,6 +71,28 @@ public class AppFinanceController {
     @PostMapping("/monthly-dividend-withdrawal")
     public AjaxResult createMonthlyDividendWithdrawal() {
         return AjaxResult.success(agentMonthlyDividendWithdrawalService.createWithdrawal(getRequiredDistUserId()));
+    }
+
+    @Operation(summary = "按金额提交区域代理月度分红提现", description = "仅省、市、区县代理可按输入金额申请提现；服务端按最早封账的 monthly_dividend 台账部分冻结，并限制一笔区域分红在途申请。")
+    @PostMapping("/monthly-dividend-withdrawal/request")
+    public AjaxResult createPartialMonthlyDividendWithdrawal(
+        @Valid @RequestBody AppMonthlyDividendWithdrawalCreateDTO dto) {
+        try {
+            return AjaxResult.success(agentMonthlyDividendWithdrawalService.createPartialWithdrawal(
+                getRequiredDistUserId(), dto));
+        } catch (AgentMonthlyDividendWithdrawalService.BalanceChangedException changed) {
+            return AjaxResult.error(changed.getMessage(),
+                java.util.Map.of("availableCents", changed.getAvailableCents()));
+        }
+    }
+
+    @Operation(summary = "分页查询区域分红提现记录", description = "按 all、processing、paid、failed 筛选；仅返回来源完全为本人 monthly_dividend 的提现单。")
+    @GetMapping("/monthly-dividend-withdrawal/records")
+    public AjaxResult monthlyDividendWithdrawalRecords(@RequestParam(defaultValue = "all") String status,
+                                                        @RequestParam(defaultValue = "1") Integer pageNum,
+                                                        @RequestParam(defaultValue = "20") Integer pageSize) {
+        return AjaxResult.success(agentMonthlyDividendWithdrawalService.listWithdrawalHistory(
+            getRequiredDistUserId(), status, pageNum, pageSize));
     }
 
     @Operation(summary = "查询本人逐单收益归属", description = "业务员和门店查询本人逐单收益及结算状态；区域代理不得通过本接口获取订单级分红。")

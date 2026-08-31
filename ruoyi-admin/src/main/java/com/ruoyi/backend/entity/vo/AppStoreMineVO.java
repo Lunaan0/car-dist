@@ -9,8 +9,7 @@ import lombok.NoArgsConstructor;
 /**
  * 门店端个人中心数据。
  *
- * <p>聚合店长个人信息和所属门店信息，字段直接来自 dist_user 和 dist_store 表，
- * 不做展示文案拼接或格式加工。</p>
+ * <p>聚合店长个人信息和门店信息；状态字段同时提供稳定编码和中文展示文案。</p>
  */
 @Data
 @Builder
@@ -54,6 +53,9 @@ public class AppStoreMineVO {
 
     @Schema(description = "门店合同状态", example = "signed")
     private String storeContractStatus;
+
+    @Schema(description = "门店合同状态中文文案", example = "已签署")
+    private String storeContractStatusText;
 
     @Schema(description = "门店状态", example = "0")
     private String storeStatus;

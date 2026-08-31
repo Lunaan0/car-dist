@@ -7,7 +7,7 @@ import com.ruoyi.backend.entity.vo.SalesmanBusinessDataVO;
 import com.ruoyi.backend.enums.DistUserRoleType;
 import com.ruoyi.backend.service.IDistUserService;
 import com.ruoyi.backend.service.SalesmanBusinessDataService;
-import com.ruoyi.backend.service.SalesmanBusinessNotificationService;
+import com.ruoyi.backend.service.BusinessOutboxService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.scheduling.annotation.Scheduled;
@@ -27,7 +27,7 @@ public class SalesmanPerformanceNotificationTask {
 
     private final IDistUserService distUserService;
     private final SalesmanBusinessDataService salesmanBusinessDataService;
-    private final SalesmanBusinessNotificationService notificationService;
+    private final BusinessOutboxService outboxService;
 
     @Scheduled(cron = "${dist.notification.performance.cron:0 5 8 * * ?}")
     public void sendPreviousDayPerformance() {
@@ -49,8 +49,11 @@ public class SalesmanPerformanceNotificationTask {
                 if (orderCount <= 0) {
                     continue;
                 }
-                notificationService.notifyPerformanceGenerated(
-                    salesman.getId(), statisticDate.format(PERIOD_FORMATTER), data.getTransactionAmountCents());
+                String period = statisticDate.format(PERIOD_FORMATTER);
+                outboxService.append("salesman_performance", salesman.getId(), "SALESMAN_PERFORMANCE_NOTIFICATION",
+                    "SALESMAN_PERFORMANCE_NOTIFICATION:" + statisticDate + ":" + salesman.getId(),
+                    java.util.Map.of("salesmanId", salesman.getId(), "period", period,
+                        "amountCents", data.getTransactionAmountCents() == null ? 0L : data.getTransactionAmountCents()));
             } catch (Exception exception) {
                 // 单个账号数据异常不能阻断其他业务员的每日业绩通知。
                 log.error("发送业务员每日业绩通知失败，salesmanId={}, statisticDate={}",

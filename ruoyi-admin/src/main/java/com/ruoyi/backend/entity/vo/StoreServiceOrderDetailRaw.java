@@ -30,6 +30,9 @@ public class StoreServiceOrderDetailRaw {
     /** 订单所属门店名称，仅用于详情展示，不下发门店联系人或合同等运营信息。 */
     private String storeName;
 
+    /** 订单取消时保存的业务原因；未取消订单为空。 */
+    private String cancelReason;
+
     private DistRescueOrder rescueOrder;
 
     private List<DistRescueOrderProgress> rescueOrderProgresses;

@@ -53,7 +53,7 @@ public class AppTechnicianOrderController {
         return AjaxResult.success(technicianOrderService.listCompleted(getRequiredDistUserId(), query));
     }
 
-    @Operation(summary = "确认接单", description = "仅审核通过且被明确指派的技师可确认对应维保或道路救援订单。")
+    @Operation(summary = "确认接单", description = "仅审核通过且被明确指派的技师可确认对应维保、道路救援或配件配送订单。")
     @PostMapping("/{orderType}/{orderId}/accept")
     public AjaxResult accept(@PathVariable String orderType, @PathVariable Long orderId) {
         technicianOrderService.accept(getRequiredDistUserId(), orderType, orderId);

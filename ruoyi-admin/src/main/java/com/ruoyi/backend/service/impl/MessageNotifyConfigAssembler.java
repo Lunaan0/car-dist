@@ -5,6 +5,7 @@ import com.ruoyi.backend.entity.domain.DistMessageNotifyScene;
 import com.ruoyi.backend.entity.domain.DistMessageNotifyTemplate;
 import com.ruoyi.backend.entity.dto.DistMessageNotifyConfigDTO;
 import com.ruoyi.backend.entity.dto.DistMessageNotifySceneDTO;
+import com.ruoyi.backend.entity.dto.DistMessageNotifyTemplateVariableDTO;
 import com.ruoyi.common.exception.ServiceException;
 import com.ruoyi.common.utils.StringUtils;
 import com.ruoyi.extend.config.WeChatProperties;
@@ -12,9 +13,11 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /** 通知配置默认目录、兼容合并和持久化 DTO 清洗组件。 */
 @Component
@@ -22,12 +25,41 @@ import java.util.Map;
 class MessageNotifyConfigAssembler {
 
     private static final String CONFIG_DESCRIPTION =
-        "统一维护订单、线索、售后、续保、佣金、提现、业绩、系统公告、权益、异常任务、维保改期、技师派单、车辆保养、月供逾期、月供到期、门店新人申请和正式双证驳回十七类消息的触达规则、文案模板与推送时机";
+        "统一维护订单、订单部门待办、线索、售后、续保、佣金、提现、业绩、系统公告、权益、异常任务、维保改期、技师派单、技师接单提醒、车辆保养、月供逾期、月供到期、门店新人申请、营销主管审批结果和正式双证驳回二十类消息的触达规则、文案模板与推送时机";
     private static final List<String> SCENE_ORDER = List.of(
         "order", "lead", "after_sale", "insurance_renewal", "commission", "withdrawal", "performance",
-        "system_announcement", "benefit", "exception", "maintenance_appointment_change", "technician_order_assignment",
+        "system_announcement", "benefit", "exception", "order_department_task", "maintenance_appointment_change", "technician_order_assignment",
+        "technician_order_reminder",
         "vehicle_maintenance_due",
-        "repayment_overdue", "repayment_due_reminder", "store_staff_application", "owner_license_formal_doc_rejected");
+        "repayment_overdue", "repayment_due_reminder", "store_staff_application",
+        "marketing_manager_application_result", "owner_license_formal_doc_rejected");
+
+    /**
+     * 标准场景的唯一变量目录。运行时生产者、模板保存校验和配置页选择器均以这里的 key 为契约，
+     * 不能把 storeId 等仅用于权限或路由的内部参数暴露给运营人员。
+     */
+    private static final Map<String, List<TemplateVariableDefinition>> TEMPLATE_VARIABLE_CATALOG = Map.ofEntries(
+        Map.entry("order", variables("orderNo", "订单编号", "customerName", "客户姓名", "orderStatus", "订单状态", "orderRemark", "补充说明")),
+        Map.entry("lead", variables("customerName", "客户姓名", "carModelName", "意向车型", "leadStatus", "线索状态")),
+        Map.entry("after_sale", variables("serviceNo", "服务单号", "customerName", "客户姓名", "caseTitle", "服务事项", "caseStatus", "处理状态")),
+        Map.entry("insurance_renewal", variables("orderNo", "订单编号", "customerName", "客户姓名", "expireDate", "保险到期日", "daysUntilExpiry", "剩余天数")),
+        Map.entry("commission", variables("settlementNo", "结算单号", "amount", "金额", "settlementStatus", "结算状态")),
+        Map.entry("withdrawal", variables("withdrawalNo", "提现单号", "applicantName", "申请人", "amount", "金额", "withdrawalStatus", "提现状态")),
+        Map.entry("performance", variables("period", "统计周期", "amount", "业绩金额")),
+        Map.entry("system_announcement", variables("noticeTitle", "公告标题")),
+        Map.entry("benefit", variables("benefitName", "权益名称")),
+        Map.entry("exception", variables("taskName", "任务名称", "failureReason", "失败原因", "businessNo", "业务编号")),
+        Map.entry("order_department_task", variables("orderNo", "订单编号", "departmentName", "处理部门", "taskName", "待办事项")),
+        Map.entry("maintenance_appointment_change", variables("orderNo", "订单编号", "changeStatus", "改期状态", "originalDate", "原日期", "originalTime", "原时间", "proposedDate", "拟改日期", "proposedTime", "拟改时间")),
+        Map.entry("technician_order_assignment", variables("orderType", "订单类型", "orderNo", "订单编号")),
+        Map.entry("technician_order_reminder", variables("storeName", "门店名称", "orderType", "订单类型", "orderNo", "订单编号")),
+        Map.entry("vehicle_maintenance_due", variables("vehicleName", "车辆名称", "currentMileage", "当前里程", "targetMileage", "目标里程", "remainingMileage", "剩余里程")),
+        Map.entry("repayment_overdue", variables("vehicleName", "车辆名称", "periodNo", "期数", "dueDate", "应还日期")),
+        Map.entry("repayment_due_reminder", variables("vehicleName", "车辆名称", "periodNo", "期数", "dueDate", "应还日期")),
+        Map.entry("store_staff_application", variables("applicantName", "申请人", "applicationRole", "申请角色", "storeName", "申请门店")),
+        Map.entry("marketing_manager_application_result", variables("reviewResult", "审核结果", "reviewRemark", "审核说明")),
+        Map.entry("owner_license_formal_doc_rejected", variables("documentName", "资料名称", "reviewRemark", "驳回原因"))
+    );
     /**
      * 月供场景由金融模块人工触发，但仍必须纳入统一通知配置的完整目录。
      * 否则即使迁移已写入场景表，配置装配时也会将其过滤，Outbox 消费端就无法找到场景并持续重试。
@@ -209,6 +241,12 @@ class MessageNotifyConfigAssembler {
                 throw new ServiceException("缺少通知场景配置: " + sceneName(sceneCode));
             }
         }
+        for (DistMessageNotifySceneDTO scene : sceneMap.values()) {
+            validateTemplateField(scene, "APP 标题模板", scene.getAppPushTitleTemplate());
+            validateTemplateField(scene, "APP 内容模板", scene.getAppPushContentTemplate());
+            // 短信示例仅用于核对阿里云模板参数，但其中的变量键仍必须能由业务代码稳定提供。
+            validateTemplateField(scene, "短信示例文案", scene.getSmsContentExample());
+        }
     }
 
     DistMessageNotifyConfigDTO defaultConfig(String noticeBarText) {
@@ -270,6 +308,18 @@ class MessageNotifyConfigAssembler {
                 target.setSmsEnabled(false);
                 target.setWechatEnabled(false);
             }
+            if ("technician_order_reminder".equals(sceneCode)) {
+                target.setSceneEnabled(true);
+                target.setAppPushEnabled(true);
+                target.setSmsEnabled(false);
+                target.setWechatEnabled(false);
+            }
+            if ("marketing_manager_application_result".equals(sceneCode)) {
+                target.setSceneEnabled(true);
+                target.setAppPushEnabled(true);
+                target.setSmsEnabled(false);
+                target.setWechatEnabled(false);
+            }
             scenes.add(target);
         }
         config.setSceneConfigs(scenes);
@@ -304,6 +354,19 @@ class MessageNotifyConfigAssembler {
             }
             if ("technician_order_assignment".equals(sceneCode)) {
                 // 技师派单只生成个人站内消息，避免管理端误开外部渠道后重复触达或消耗第三方额度。
+                target.setSceneEnabled(true);
+                target.setAppPushEnabled(true);
+                target.setSmsEnabled(false);
+                target.setWechatEnabled(false);
+            }
+            if ("technician_order_reminder".equals(sceneCode)) {
+                target.setSceneEnabled(true);
+                target.setAppPushEnabled(true);
+                target.setSmsEnabled(false);
+                target.setWechatEnabled(false);
+            }
+            if ("marketing_manager_application_result".equals(sceneCode)) {
+                // 审批结果属于申请人个人站内信，不允许误开外部渠道造成重复触达。
                 target.setSceneEnabled(true);
                 target.setAppPushEnabled(true);
                 target.setSmsEnabled(false);
@@ -365,18 +428,27 @@ class MessageNotifyConfigAssembler {
 
     private DistMessageNotifySceneDTO buildScene(String sceneCode, Boolean appPushEnabled,
                                                   Boolean smsEnabled, Boolean wechatEnabled) {
+        if ("order_department_task".equals(sceneCode)) {
+            return withTemplateVariables(buildOrderDepartmentTaskScene());
+        }
         if ("store_staff_application".equals(sceneCode)) {
-            return buildStoreStaffApplicationScene();
+            return withTemplateVariables(buildStoreStaffApplicationScene());
+        }
+        if ("marketing_manager_application_result".equals(sceneCode)) {
+            return withTemplateVariables(buildMarketingManagerApplicationResultScene());
         }
         if ("owner_license_formal_doc_rejected".equals(sceneCode)) {
-            return buildFormalDocumentRejectedScene();
+            return withTemplateVariables(buildFormalDocumentRejectedScene());
         }
         if ("technician_order_assignment".equals(sceneCode)) {
-            return buildTechnicianOrderAssignmentScene();
+            return withTemplateVariables(buildTechnicianOrderAssignmentScene());
+        }
+        if ("technician_order_reminder".equals(sceneCode)) {
+            return withTemplateVariables(buildTechnicianOrderReminderScene());
         }
         RepaymentSceneDefinition repaymentScene = REPAYMENT_SCENES.get(sceneCode);
         if (repaymentScene != null) {
-            return buildRepaymentScene(sceneCode, repaymentScene);
+            return withTemplateVariables(buildRepaymentScene(sceneCode, repaymentScene));
         }
         DistMessageNotifySceneDTO scene = new DistMessageNotifySceneDTO();
         scene.setSceneCode(sceneCode);
@@ -401,6 +473,32 @@ class MessageNotifyConfigAssembler {
         scene.setWechatContentExample(WECHAT_CONTENT_EXAMPLE_MAP.get(sceneCode));
         scene.setSortOrder(SCENE_ORDER.indexOf(sceneCode) + 1);
         scene.setRemark("支持总部统一调整触达规则与文案模板");
+        return withTemplateVariables(scene);
+    }
+
+    /** 订单部门待办只生成后台部门收件箱消息，避免被普通订单场景的客户/业务员收件规则误投递。 */
+    private DistMessageNotifySceneDTO buildOrderDepartmentTaskScene() {
+        DistMessageNotifySceneDTO scene = new DistMessageNotifySceneDTO();
+        scene.setSceneCode("order_department_task");
+        scene.setSceneName("订单部门待办");
+        scene.setBusinessTypeCode("car_order");
+        scene.setBusinessTypeName("订单部门协同");
+        scene.setSceneDescription("订单进入部门处理节点后，向对应部门生成后台待办通知");
+        scene.setTriggerTimingCode("order_department_task_created");
+        scene.setTriggerTimingName("订单部门待办生成后");
+        scene.setReceiverScope("对应处理部门和超级管理员");
+        scene.setSceneEnabled(true);
+        scene.setAppPushEnabled(true);
+        scene.setAppPushTitleTemplate("订单部门待办");
+        scene.setAppPushContentTemplate("订单{orderNo}有新的{taskName}待办，请及时处理。");
+        scene.setAppPushRedirectPath("/dist/order/detail");
+        scene.setSmsEnabled(false);
+        scene.setSmsContentExample("本场景不发送短信");
+        scene.setWechatEnabled(false);
+        scene.setWechatPagePath("/dist/order/detail");
+        scene.setWechatContentExample("本场景不发送微信订阅消息");
+        scene.setSortOrder(SCENE_ORDER.indexOf("order_department_task") + 1);
+        scene.setRemark("仅生成后台部门待办；短信和微信固定关闭");
         return scene;
     }
 
@@ -452,6 +550,32 @@ class MessageNotifyConfigAssembler {
         return scene;
     }
 
+    /** 技师接单提醒只生成个人站内消息，短信和微信固定关闭。 */
+    private DistMessageNotifySceneDTO buildTechnicianOrderReminderScene() {
+        DistMessageNotifySceneDTO scene = new DistMessageNotifySceneDTO();
+        scene.setSceneCode("technician_order_reminder");
+        scene.setSceneName("技师接单提醒");
+        scene.setBusinessTypeCode("technician_order");
+        scene.setBusinessTypeName("技师服务订单");
+        scene.setSceneDescription("门店催办已指派但尚未确认接单的技师");
+        scene.setTriggerTimingCode("store_manual_reminder");
+        scene.setTriggerTimingName("门店手动提醒时");
+        scene.setReceiverScope("被指派技师");
+        scene.setSceneEnabled(true);
+        scene.setAppPushEnabled(true);
+        scene.setAppPushTitleTemplate("请及时确认服务接单");
+        scene.setAppPushContentTemplate("门店提醒您确认{orderType}订单，订单号：{orderNo}，请及时确认接单。");
+        scene.setAppPushRedirectPath("/pages/owner/technician-service");
+        scene.setSmsEnabled(false);
+        scene.setSmsContentExample("本场景不发送短信");
+        scene.setWechatEnabled(false);
+        scene.setWechatPagePath("/pages/owner/technician-service");
+        scene.setWechatContentExample("本场景不发送微信订阅消息");
+        scene.setSortOrder(SCENE_ORDER.indexOf("technician_order_reminder") + 1);
+        scene.setRemark("仅生成 App 个人站内消息，五分钟频控，不发送短信和微信");
+        return scene;
+    }
+
     /**
      * 两类月供提醒的站内消息必须固定开启，短信和微信均默认关闭；短信模板审核并启用后，
      * 才由模板表覆盖短信开关和模板编码，不能沿用普通场景默认开启外部渠道的策略。
@@ -496,7 +620,7 @@ class MessageNotifyConfigAssembler {
         scene.setSceneEnabled(true);
         scene.setAppPushEnabled(true);
         scene.setAppPushTitleTemplate("新的门店新人申请");
-        scene.setAppPushContentTemplate("有新的门店人员申请，请进入人员列表审核。");
+        scene.setAppPushContentTemplate("{applicantName}申请成为{applicationRole}，加入{storeName}，请进入人员列表审核。");
         scene.setAppPushRedirectPath("/pages/store/manage/staff-list");
         scene.setSmsEnabled(false);
         scene.setSmsContentExample("本场景不发送短信");
@@ -508,20 +632,109 @@ class MessageNotifyConfigAssembler {
         return scene;
     }
 
+    /** 营销主管审批结果只发给申请本人，避免与门店店长的新人待审核提醒混用同一场景。 */
+    private DistMessageNotifySceneDTO buildMarketingManagerApplicationResultScene() {
+        DistMessageNotifySceneDTO scene = new DistMessageNotifySceneDTO();
+        scene.setSceneCode("marketing_manager_application_result");
+        scene.setSceneName("营销主管审批结果");
+        scene.setBusinessTypeCode("marketing_manager_application");
+        scene.setBusinessTypeName("营销主管申请");
+        scene.setSceneDescription("门店完成营销主管申请审核后，将审核结果和说明通知申请人");
+        scene.setTriggerTimingCode("marketing_manager_application_reviewed");
+        scene.setTriggerTimingName("营销主管申请审核完成后");
+        scene.setReceiverScope("营销主管申请人");
+        scene.setSceneEnabled(true);
+        scene.setAppPushEnabled(true);
+        scene.setAppPushTitleTemplate("营销主管申请审核结果");
+        scene.setAppPushContentTemplate("您的营销主管申请审核结果：{reviewResult}。{reviewRemark}");
+        scene.setAppPushRedirectPath("/pages/owner/manager-store-application");
+        scene.setSmsEnabled(false);
+        scene.setSmsContentExample("本场景不发送短信");
+        scene.setWechatEnabled(false);
+        scene.setWechatPagePath("/pages/owner/manager-store-application");
+        scene.setWechatContentExample("本场景不发送微信订阅消息");
+        scene.setSortOrder(SCENE_ORDER.indexOf("marketing_manager_application_result") + 1);
+        scene.setRemark("仅生成营销主管申请人的 App 站内消息，不发送短信和微信");
+        return scene;
+    }
+
     private boolean isExternalChannelEnabled(String sceneCode) {
         return !"exception".equals(sceneCode)
             && !"maintenance_appointment_change".equals(sceneCode)
             && !"technician_order_assignment".equals(sceneCode)
+            && !"technician_order_reminder".equals(sceneCode)
             && !"vehicle_maintenance_due".equals(sceneCode)
             && !"store_staff_application".equals(sceneCode)
+            && !"marketing_manager_application_result".equals(sceneCode)
             && !REPAYMENT_SCENES.containsKey(sceneCode);
     }
 
     private String sceneName(String sceneCode) {
         RepaymentSceneDefinition repaymentScene = REPAYMENT_SCENES.get(sceneCode);
         if ("store_staff_application".equals(sceneCode)) return "门店新人申请";
+        if ("marketing_manager_application_result".equals(sceneCode)) return "营销主管审批结果";
         if ("technician_order_assignment".equals(sceneCode)) return "技师服务派单";
+        if ("technician_order_reminder".equals(sceneCode)) return "技师接单提醒";
         return repaymentScene == null ? SCENE_NAME_MAP.get(sceneCode) : repaymentScene.sceneName();
+    }
+
+    private DistMessageNotifySceneDTO withTemplateVariables(DistMessageNotifySceneDTO scene) {
+        List<DistMessageNotifyTemplateVariableDTO> variables = new ArrayList<>();
+        for (TemplateVariableDefinition variable : TEMPLATE_VARIABLE_CATALOG
+            .getOrDefault(scene.getSceneCode(), List.of())) {
+            variables.add(new DistMessageNotifyTemplateVariableDTO(variable.key(), variable.label()));
+        }
+        scene.setTemplateVariables(variables);
+        return scene;
+    }
+
+    private void validateTemplateField(DistMessageNotifySceneDTO scene, String fieldName, String template) {
+        if (StringUtils.isEmpty(template)) {
+            return;
+        }
+        Set<String> allowedKeys = new HashSet<>();
+        for (TemplateVariableDefinition variable : TEMPLATE_VARIABLE_CATALOG
+            .getOrDefault(scene.getSceneCode(), List.of())) {
+            allowedKeys.add(variable.key());
+        }
+        for (int index = 0; index < template.length(); index++) {
+            char current = template.charAt(index);
+            if (current == '}') {
+                throw templateFormatException(scene, fieldName);
+            }
+            if (current != '{') {
+                continue;
+            }
+            int closingIndex = template.indexOf('}', index + 1);
+            if (closingIndex < 0) {
+                throw templateFormatException(scene, fieldName);
+            }
+            String key = template.substring(index + 1, closingIndex);
+            if (key.isEmpty() || key.indexOf('{') >= 0 || key.indexOf('}') >= 0) {
+                throw templateFormatException(scene, fieldName);
+            }
+            if (!allowedKeys.contains(key)) {
+                throw new ServiceException("场景「" + scene.getSceneName() + "」的" + fieldName
+                    + "包含不支持的变量 {" + key + "}");
+            }
+            index = closingIndex;
+        }
+    }
+
+    private ServiceException templateFormatException(DistMessageNotifySceneDTO scene, String fieldName) {
+        return new ServiceException("场景「" + scene.getSceneName() + "」的" + fieldName
+            + "占位符格式错误，不允许空变量、未闭合括号、嵌套括号或孤立右括号");
+    }
+
+    private static List<TemplateVariableDefinition> variables(String... values) {
+        if (values.length % 2 != 0) {
+            throw new IllegalArgumentException("模板变量目录必须以键值对定义");
+        }
+        List<TemplateVariableDefinition> result = new ArrayList<>();
+        for (int index = 0; index < values.length; index += 2) {
+            result.add(new TemplateVariableDefinition(values[index], values[index + 1]));
+        }
+        return List.copyOf(result);
     }
 
     private record RepaymentSceneDefinition(
@@ -536,6 +749,9 @@ class MessageNotifyConfigAssembler {
         String appPushContentTemplate,
         String smsContentExample
     ) {
+    }
+
+    private record TemplateVariableDefinition(String key, String label) {
     }
 
     private void mergeScene(DistMessageNotifySceneDTO target, DistMessageNotifySceneDTO source) {

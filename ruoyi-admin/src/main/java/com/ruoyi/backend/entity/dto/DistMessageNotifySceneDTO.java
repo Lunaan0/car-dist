@@ -4,6 +4,8 @@ import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import lombok.Data;
 
+import java.util.List;
+
 @Data
 public class DistMessageNotifySceneDTO {
 
@@ -59,4 +61,10 @@ public class DistMessageNotifySceneDTO {
     private Integer sortOrder;
 
     private String remark;
+
+    /**
+     * 当前场景可插入的模板变量，由服务端目录生成并只读返回。
+     * 客户端即使回传该字段，持久化清洗过程也不会使用它。
+     */
+    private List<DistMessageNotifyTemplateVariableDTO> templateVariables;
 }

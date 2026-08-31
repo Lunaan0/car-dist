@@ -37,7 +37,7 @@ public class DistStore implements Serializable {
     private String storeName;
 
     /**
-     * 对应dist_user.id（门店管理员账号）
+     * 对应dist_user.id（门店管理员账号）。后台创建门店账号时门店档案先落库，账号生成后再回填，期间允许为空。
      */
     private Long userId;
 
@@ -90,7 +90,7 @@ public class DistStore implements Serializable {
     private String contractNo;
 
     /**
-     * 门店合作合同地址
+     * 门店合作合同证明地址，多个文件使用英文逗号分隔；兼容历史单文件地址。
      */
     private String contractUrl;
 

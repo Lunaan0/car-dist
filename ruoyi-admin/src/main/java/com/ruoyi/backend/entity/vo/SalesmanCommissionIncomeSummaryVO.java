@@ -21,14 +21,23 @@ import java.util.List;
 @Schema(description = "业务员佣金收益汇总")
 public class SalesmanCommissionIncomeSummaryVO {
 
-    @Schema(description = "待结算金额，包含 pending 和 settling 状态，单位分")
+    @Schema(description = "冻结金额，状态为 pending，单位分")
     private Long pendingAmountCents;
 
-    @Schema(description = "可提现金额，即 available 且尚未绑定提现单的金额，单位分")
+    @Schema(description = "可提现金额，即 settled 且尚未绑定提现单的金额，单位分")
     private Long availableAmountCents;
 
     @Schema(description = "已结算金额，包含 settled、withdrawing 和 withdrawn 状态，单位分")
     private Long settledAmountCents;
+
+    @Schema(description = "已满足业务条件、待财务处理金额，包含 available 和 settling，单位分")
+    private Long pendingFinanceAmountCents;
+
+    @Schema(description = "提现中金额，单位分")
+    private Long withdrawingAmountCents;
+
+    @Schema(description = "已提现金额，单位分")
+    private Long withdrawnAmountCents;
 
     @Schema(description = "按收益类型汇总的原始金额")
     private List<IncomeTypeSummaryVO> incomeTypes;

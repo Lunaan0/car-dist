@@ -347,8 +347,8 @@ public class AppStoreDashboardService {
     /**
      * 返回当前店长绑定门店的可见资料。
      *
-     * <p>门店设置页面仍获得未格式化的业务原始值，但通过专用 VO 排除推荐链、代理链、
-     * 管理账号和审计字段，避免 App 接口直接暴露持久化实体。</p>
+     * <p>通过专用 VO 排除推荐链、代理链、管理账号和审计字段；状态编码用于判断，
+     * 同时返回中文文案供门店端直接展示。</p>
      */
     public AppStoreDetailVO getStoreDetail(Long managerUserId) {
         DistStore store = resolveStoreContext(managerUserId).store;
@@ -356,6 +356,7 @@ public class AppStoreDashboardService {
             .storeName(store.getStoreName())
             .location(store.getLocation())
             .contractStatus(store.getContractStatus())
+            .contractStatusText(ContractDisplayText.contractStatus(store.getContractStatus()))
             .contractNo(store.getContractNo())
             .contractUrl(store.getContractUrl())
             .signedTime(store.getSignedTime())

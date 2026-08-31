@@ -25,6 +25,7 @@ import com.ruoyi.backend.mapper.DistMaintenanceOrderMapper;
 import com.ruoyi.backend.mapper.DistRescueOrderMapper;
 import com.ruoyi.backend.mapper.DistRescueOrderProgressMapper;
 import com.ruoyi.backend.mapper.DistServiceTechnicianMapper;
+import com.ruoyi.backend.mq.BusinessEventRouting;
 import com.ruoyi.common.exception.ServiceException;
 import com.ruoyi.common.utils.PageUtils;
 import lombok.RequiredArgsConstructor;
@@ -32,6 +33,8 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
+import java.util.LinkedHashMap;
+import java.util.Map;
 import java.util.Date;
 import java.util.stream.Collectors;
 
@@ -48,6 +51,9 @@ public class ServiceOrderCenterService {
     private final IDistMaintenanceOrderService maintenanceOrderService;
     private final IDistRescueOrderService rescueOrderService;
     private final MaintenanceAppointmentChangeService appointmentChangeService;
+    /** 后台配件完工也需要发布技师绩效事件；保留可选注入兼容离线/单测构造。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private BusinessOutboxService outboxService;
 
     public IPage<ServiceOrderVO> list(ServiceOrderPageDTO query) {
         query = query == null ? new ServiceOrderPageDTO() : query;
@@ -200,6 +206,20 @@ public class ServiceOrderCenterService {
         }
         if (accessoryOrderMapper.update(null, update) != 1) {
             throw new ServiceException("配件订单状态已变化，请刷新后重试");
+        }
+        if (next == AccessoryOrderStatus.COMPLETED && outboxService != null) {
+            Map<String, Object> payload = new LinkedHashMap<>();
+            payload.put("orderId", id);
+            if (order.getTechnicianId() != null) {
+                payload.put("technicianId", order.getTechnicianId());
+            }
+            payload.put("completedAt", now);
+            outboxService.append(
+                "accessory_order",
+                id,
+                BusinessEventRouting.ACCESSORY_ORDER_COMPLETED,
+                BusinessEventRouting.ACCESSORY_ORDER_COMPLETED + ":" + id,
+                payload);
         }
         order.setOrderStatus(next.getCode());
         return accessoryVo(order);

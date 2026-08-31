@@ -105,7 +105,7 @@ public class AppReferralController {
         return AjaxResult.success();
     }
 
-    @Operation(summary = "按用户输入金额提交推广收益提现")
+    @Operation(summary = "按用户输入金额提交个人推广收益提现", description = "仅冻结 referral_income 来源台账；区域分红钱包的申请与余额不参与本接口。")
     @PostMapping("/withdrawals")
     public AjaxResult createWithdrawal(@Valid @RequestBody AppReferralWithdrawalCreateDTO dto) {
         try {
@@ -116,7 +116,7 @@ public class AppReferralController {
         }
     }
 
-    @Operation(summary = "分页查询推广收益提现记录")
+    @Operation(summary = "分页查询个人推广收益提现记录", description = "仅返回 referral_income 来源的提现单，不混入区域分红、门店或业务员提现记录。")
     @GetMapping("/withdrawals")
     public AjaxResult withdrawalHistory(@RequestParam(defaultValue = "1") Integer pageNum,
                                         @RequestParam(defaultValue = "20") Integer pageSize) {

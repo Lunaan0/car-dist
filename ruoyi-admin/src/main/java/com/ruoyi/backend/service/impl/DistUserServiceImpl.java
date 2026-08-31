@@ -697,8 +697,11 @@ public class DistUserServiceImpl extends ServiceImpl<DistUserMapper, DistUser> i
             }
             return;
         }
-        // 除总部外，其余组织账号都必须挂到紧邻上一层的父节点上。
+        // 新增门店允许暂时没有区域代理，先作为未分配门店创建；其他层级仍必须挂到紧邻上一层。
         if (distUser.getParentId() == null) {
+            if (distUser.getLevel() == DistUserLevel.STORE) {
+                return;
+            }
             throw new ServiceException("当前层级必须绑定上级");
         }
         if (Objects.equals(distUser.getId(), distUser.getParentId())) {
@@ -765,6 +768,10 @@ public class DistUserServiceImpl extends ServiceImpl<DistUserMapper, DistUser> i
             return;
         }
         DistUser parent = distUser.getParentId() == null ? null : getById(distUser.getParentId());
+        if (distUser.getLevel() == DistUserLevel.STORE && parent == null) {
+            // 无代理门店的公司主体由 StoreReferralService 挂到集团根主体，账号本身保持无上级状态。
+            return;
+        }
         if (parent == null || parent.getCompanyId() == null) {
             throw new ServiceException("请先为上级账号绑定其代表的公司主体");
         }
@@ -877,6 +884,7 @@ public class DistUserServiceImpl extends ServiceImpl<DistUserMapper, DistUser> i
         option.setRealName(user.getRealName());
         option.setPhone(user.getPhone());
         option.setLevel(user.getLevel() != null ? user.getLevel().getCode() : null);
+        option.setRoleType(user.getRoleType() != null ? user.getRoleType().getCode() : null);
         option.setCompanyId(user.getCompanyId());
         option.setStatus(user.getStatus());
         option.setLabel(buildOptionLabel(user));

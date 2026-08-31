@@ -18,7 +18,7 @@ public class AppFinanceDetailQueryDTO {
     @Schema(description = "顶部 Tab：income 收入明细、expense 支出明细、settled 已结算、pending 待结算", example = "income")
     private String tab = "income";
 
-    @Schema(description = "收益类型：all 全部、order 订单收入、commission 佣金收入、other 其他收入", example = "all")
+    @Schema(description = "收益类型：all 全部、order 订单收入、commission 佣金收入、referral 直推奖励、other 其他收入", example = "all")
     private String type = "all";
 
     @Schema(description = "月份范围：current 本月、last 上月、3months 近三个月", example = "current")

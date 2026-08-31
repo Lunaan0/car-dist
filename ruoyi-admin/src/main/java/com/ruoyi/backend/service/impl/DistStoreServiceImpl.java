@@ -1,7 +1,9 @@
 package com.ruoyi.backend.service.impl;
 
 import java.util.Arrays;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Set;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.core.metadata.IPage;
@@ -10,6 +12,7 @@ import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
 import com.ruoyi.backend.entity.domain.DistStore;
 import com.ruoyi.backend.entity.dto.DistStoreContractProofUpdateDTO;
 import com.ruoyi.backend.service.DistAccessScopeService;
+import com.ruoyi.backend.service.ContractDisplayText;
 import com.ruoyi.backend.mapper.DistStoreMapper;
 import com.ruoyi.backend.service.IDistStoreService;
 import com.ruoyi.backend.entity.vo.DistStoreManageVo;
@@ -26,6 +29,8 @@ import org.springframework.beans.BeanUtils;
 @RequiredArgsConstructor
 public class DistStoreServiceImpl extends ServiceImpl<DistStoreMapper, DistStore> implements IDistStoreService {
 
+    private static final int MAX_CONTRACT_PROOF_FILES = 10;
+
     private final DistAccessScopeService distAccessScopeService;
 
     @Override
@@ -38,7 +43,10 @@ public class DistStoreServiceImpl extends ServiceImpl<DistStoreMapper, DistStore
             page.setTotal(0);
             return page;
         }
-        return baseMapper.selectManagePage(page, storeName, status, contractStatus, storeIds);
+        IPage<DistStoreManageVo> result = baseMapper.selectManagePage(page, storeName, status, contractStatus, storeIds);
+        result.getRecords().forEach(item -> item.setContractStatusText(
+            ContractDisplayText.contractStatus(item.getContractStatus())));
+        return result;
     }
 
     @Override
@@ -48,7 +56,10 @@ public class DistStoreServiceImpl extends ServiceImpl<DistStoreMapper, DistStore
         if (existing == null) {
             throw new ServiceException("门店不存在");
         }
-        String contractUrl = dto.getContractUrl().trim();
+        String contractUrl = normalizeContractProofUrls(dto.getContractUrl());
+        if (contractUrl.isEmpty()) {
+            throw new ServiceException("请先上传签约证明");
+        }
         String oldContractStatus = existing.getContractStatus();
         String contractStatus = "signed".equalsIgnoreCase(oldContractStatus)
             || "cancelled".equalsIgnoreCase(oldContractStatus)
@@ -71,6 +82,29 @@ public class DistStoreServiceImpl extends ServiceImpl<DistStoreMapper, DistStore
         if (!updated) {
             throw new ServiceException("保存门店签约证明失败");
         }
+    }
+
+    /**
+     * 统一处理前端上传组件提交的逗号分隔地址：去除空白、过滤空项并保持首次出现顺序，
+     * 避免用户重复选择同一文件后把无效数据写入门店记录。数量限制在服务端再次校验，
+     * 防止绕过前端直接调用接口写入超出页面约定的附件数量。
+     */
+    private String normalizeContractProofUrls(String value) {
+        if (value == null || value.isBlank()) {
+            return "";
+        }
+        String[] parts = value.split(",", -1);
+        Set<String> urls = new LinkedHashSet<>();
+        for (String part : parts) {
+            String url = part == null ? "" : part.trim();
+            if (!url.isEmpty()) {
+                urls.add(url);
+            }
+        }
+        if (urls.size() > MAX_CONTRACT_PROOF_FILES) {
+            throw new ServiceException("签约证明最多上传" + MAX_CONTRACT_PROOF_FILES + "个文件");
+        }
+        return String.join(",", urls);
     }
 
     @Override
@@ -124,6 +158,7 @@ public class DistStoreServiceImpl extends ServiceImpl<DistStoreMapper, DistStore
         }
         DistStoreDetailVO detail = new DistStoreDetailVO();
         BeanUtils.copyProperties(store, detail);
+        detail.setContractStatusText(ContractDisplayText.contractStatus(store.getContractStatus()));
         return detail;
     }
 

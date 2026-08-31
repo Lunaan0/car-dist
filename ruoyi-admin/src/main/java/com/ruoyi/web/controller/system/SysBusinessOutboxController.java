@@ -18,6 +18,8 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.util.List;
+import java.util.LinkedHashMap;
+import java.util.Map;
 
 /**
  * 业务事件死信的人工处置入口。
@@ -76,6 +78,28 @@ public class SysBusinessOutboxController {
                                             @RequestParam(defaultValue = "1") Integer pageNum,
                                             @RequestParam(defaultValue = "20") Integer pageSize) {
         return AjaxResult.success(consumeLogService.pageByEventId(eventId, pageNum, pageSize));
+    }
+
+    /**
+     * 聚合展示一条不可变业务事件的发布、责任域消费和顺序阻塞状态。
+     * 查询只读取台账，不会触发重试或改变原始事件正文。
+     */
+    @GetMapping("/events/{eventId}/status")
+    @PreAuthorize("@ss.hasPermi('system:businessOutbox:consumeList')")
+    public AjaxResult eventStatus(@PathVariable String eventId) {
+        BusinessOutbox outbox = businessOutboxService.getByEventId(eventId);
+        if (outbox == null) {
+            return AjaxResult.error("原始业务事件不存在");
+        }
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("outbox", outbox);
+        result.put("consumers", consumeLogService.pageByEventId(eventId, 1, 100).getRecords());
+        Map<String, Boolean> blocked = new LinkedHashMap<>();
+        for (String consumerName : com.ruoyi.backend.mq.BusinessEventRouting.consumerNames()) {
+            blocked.put(consumerName, consumeLogService.hasUnresolvedAggregatePredecessor(outbox, consumerName));
+        }
+        result.put("aggregateBlocked", blocked);
+        return AjaxResult.success(result);
     }
 
     /**

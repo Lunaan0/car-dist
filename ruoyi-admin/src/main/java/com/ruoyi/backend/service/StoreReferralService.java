@@ -8,6 +8,7 @@ import com.ruoyi.backend.entity.domain.DistStore;
 import com.ruoyi.backend.entity.domain.DistUser;
 import com.ruoyi.backend.entity.dto.DistCompanySaveDTO;
 import com.ruoyi.backend.entity.dto.DistUserManageSaveDTO;
+import com.ruoyi.backend.entity.vo.DistCompanyOptionVO;
 import com.ruoyi.backend.enums.DistUserRoleType;
 import com.ruoyi.backend.mapper.DistStoreMapper;
 import com.ruoyi.backend.mapper.DistUserMapper;
@@ -83,14 +84,12 @@ public class StoreReferralService {
             throw new ServiceException("门店名称已存在");
         }
         DistUser parent = dto.getParentId() == null ? null : userMapper.selectById(dto.getParentId());
-        if (parent == null || parent.getCompanyId() == null) {
-            throw new ServiceException("请先为门店上级账号绑定区县公司主体");
-        }
+        Long companyParentId = resolveStoreCompanyParentId(parent);
         requireEligibleReferrer(dto.getStoreReferrerUserId(), true);
 
-        String provinceName = firstText(dto.getProvinceName(), parent.getProvinceName());
-        String cityName = firstText(dto.getCityName(), parent.getCityName());
-        String districtName = firstText(dto.getDistrictName(), parent.getDistrictName());
+        String provinceName = firstText(dto.getProvinceName(), parent == null ? null : parent.getProvinceName());
+        String cityName = firstText(dto.getCityName(), parent == null ? null : parent.getCityName());
+        String districtName = firstText(dto.getDistrictName(), parent == null ? null : parent.getDistrictName());
         String contractUrl = normalize(dto.getStoreContractUrl());
         DistStore store = new DistStore();
         store.setStoreName(storeName);
@@ -115,7 +114,7 @@ public class StoreReferralService {
         }
 
         DistCompanySaveDTO company = new DistCompanySaveDTO();
-        company.setParentId(parent.getCompanyId());
+        company.setParentId(companyParentId);
         company.setCompanyType("store");
         company.setCompanyName(storeName);
         company.setShortName(storeName);
@@ -131,6 +130,25 @@ public class StoreReferralService {
         company.setRemark("新增门店账号时自动创建，电子签约前可在公司主体管理中补充证照和签章配置");
         dto.setStoreId(store.getId());
         dto.setCompanyId(companyService.saveCompany(company));
+    }
+
+    /**
+     * 门店有区域代理时沿用代理账号代表的区县主体；尚无代理时挂到集团根主体，
+     * 使门店账号可以先创建并等待后续区域代理配置，同时保留合同所需的门店主体。
+     */
+    private Long resolveStoreCompanyParentId(DistUser parent) {
+        if (parent != null) {
+            if (parent.getCompanyId() == null) {
+                throw new ServiceException("请先为门店上级账号绑定区县公司主体");
+            }
+            return parent.getCompanyId();
+        }
+        List<DistCompanyOptionVO> groups = companyService.listOptions("group");
+        return groups.stream()
+            .filter(item -> item.getParentId() == null)
+            .map(DistCompanyOptionVO::getId)
+            .findFirst()
+            .orElseThrow(() -> new ServiceException("请先维护集团根主体，再创建无上级门店账号"));
     }
 
     /**

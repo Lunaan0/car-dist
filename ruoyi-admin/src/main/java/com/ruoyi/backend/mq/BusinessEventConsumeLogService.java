@@ -219,6 +219,30 @@ public class BusinessEventConsumeLogService extends ServiceImpl<BusinessEventCon
         if (BusinessEventRouting.INCOME_PROJECTION.equals(consumerName)) {
             return checkProjectionUpstream(event);
         }
+        if (BusinessEventRouting.FINANCE_LEDGER.equals(consumerName)) {
+            return checkFinanceLedgerUpstream(event);
+        }
+        return AggregateSequenceState.ready();
+    }
+
+    /**
+     * 定金、尾款和交付事件会同时创建直推收益与财务台账。两个消费者位于不同队列，
+     * 因此财务消费者必须等待本事件的奖励消费者完成，否则首次同步查不到刚创建的收益，
+     * 页面只能等后续补偿任务才看到冻结或待结算金额。
+     */
+    private AggregateSequenceState checkFinanceLedgerUpstream(BusinessEventEnvelope event) {
+        if (event == null || !BusinessEventRouting.eventTypes(BusinessEventRouting.FINANCE_LEDGER)
+            .contains(event.getEventType())
+            || !BusinessEventRouting.eventTypes(BusinessEventRouting.REFERRAL_REWARD).contains(event.getEventType())) {
+            return AggregateSequenceState.ready();
+        }
+        BusinessEventConsumeLog consumeLog = find(event.getEventId(), BusinessEventRouting.REFERRAL_REWARD);
+        if (consumeLog == null || !STATUS_SUCCEEDED.equals(consumeLog.getConsumeStatus())) {
+            if (consumeLog != null && STATUS_DEAD_LETTER.equals(consumeLog.getConsumeStatus())) {
+                return AggregateSequenceState.blockedByDeadLetter(event.getEventId());
+            }
+            return AggregateSequenceState.waiting(event.getEventId());
+        }
         return AggregateSequenceState.ready();
     }
 

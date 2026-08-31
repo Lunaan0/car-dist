@@ -58,6 +58,7 @@ public class DistServiceTechnicianServiceImpl extends ServiceImpl<DistServiceTec
     implements IDistServiceTechnicianService {
     public static final String TYPE_MAINTENANCE = "MAINTENANCE";
     public static final String TYPE_RESCUE = "RESCUE";
+    public static final String TYPE_ACCESSORY = "ACCESSORY";
     private static final String AUDIT_PENDING = "PENDING";
     private static final String AUDIT_APPROVED = "APPROVED";
     private static final String AUDIT_REJECTED = "REJECTED";
@@ -96,6 +97,8 @@ public class DistServiceTechnicianServiceImpl extends ServiceImpl<DistServiceTec
         if (performance != null) {
             vo.setServiceCount(performance.getServiceCount());
             vo.setRating(performance.getRating());
+            vo.setRescueCount(performance.getRescueCount());
+            vo.setMaintenanceCount(performance.getMaintenanceCount());
         }
         vo.setReviewCount(performance == null ? 0 : Math.max(performance.getReviewCount() == null ? 0 : performance.getReviewCount(), 0));
         vo.setLatestRatingAdjustment(technicianRatingService.getLatestRatingLog(technician.getId()));
@@ -112,8 +115,9 @@ public class DistServiceTechnicianServiceImpl extends ServiceImpl<DistServiceTec
         getRequired(technicianId);
         ServiceTechnicianOrderPageDTO effectiveQuery = query == null ? new ServiceTechnicianOrderPageDTO() : query;
         String orderType = trimToNull(effectiveQuery.getOrderType());
-        if (orderType != null && !TYPE_MAINTENANCE.equals(orderType) && !TYPE_RESCUE.equals(orderType)) {
-            throw new ServiceException("订单类型仅支持 MAINTENANCE 或 RESCUE");
+        if (orderType != null && !TYPE_MAINTENANCE.equals(orderType) && !TYPE_RESCUE.equals(orderType)
+            && !TYPE_ACCESSORY.equals(orderType)) {
+            throw new ServiceException("订单类型仅支持 MAINTENANCE、RESCUE 或 ACCESSORY");
         }
         String reviewStatus = trimToNull(effectiveQuery.getReviewStatus());
         if (reviewStatus != null && !"ALL".equals(reviewStatus) && !"REVIEWED".equals(reviewStatus)
@@ -134,6 +138,8 @@ public class DistServiceTechnicianServiceImpl extends ServiceImpl<DistServiceTec
         if (performance != null) {
             vo.setServiceCount(performance.getServiceCount());
             vo.setRating(performance.getRating());
+            vo.setRescueCount(performance.getRescueCount());
+            vo.setMaintenanceCount(performance.getMaintenanceCount());
         }
         vo.setReviewCount(performance == null ? 0 : Math.max(performance.getReviewCount() == null ? 0 : performance.getReviewCount(), 0));
         if (technician.getSkills() != null) {
@@ -258,7 +264,20 @@ public class DistServiceTechnicianServiceImpl extends ServiceImpl<DistServiceTec
         }
         DistServiceTechnician technician = getOne(new LambdaQueryWrapper<DistServiceTechnician>()
             .eq(DistServiceTechnician::getUserId, userId).eq(DistServiceTechnician::getDelFlag, "0").last("limit 1"));
-        return technician == null ? null : attachSkills(technician);
+        if (technician == null) {
+            return null;
+        }
+        technician = attachSkills(technician);
+        // 档案计数由 Outbox/MQ 异步维护，但个人首页必须立即反映已完成订单事实，
+        // 因此这里覆盖为与订单详情相同的实时聚合值。
+        ServiceTechnicianPerformanceVO performance = baseMapper.selectLivePerformance(technician.getId());
+        if (performance != null) {
+            technician.setServiceCount(performance.getServiceCount())
+                .setRescueCount(performance.getRescueCount())
+                .setMaintenanceCount(performance.getMaintenanceCount())
+                .setRating(performance.getRating());
+        }
+        return technician;
     }
 
     @Override
@@ -342,7 +361,8 @@ public class DistServiceTechnicianServiceImpl extends ServiceImpl<DistServiceTec
     public List<DistServiceTechnician> listAssignable(String serviceType) {
         String type = normalizeType(serviceType);
         List<DistServiceTechnician> candidates = baseMapper.selectAssignableWithLivePerformance(type).stream()
-            .filter(technician -> hasApprovedSkillInDomain(technician.getId(), type)).collect(Collectors.toList());
+            .filter(technician -> TYPE_ACCESSORY.equals(type) || hasApprovedSkillInDomain(technician.getId(), type))
+            .collect(Collectors.toList());
         if (!TYPE_RESCUE.equals(type) || candidates.isEmpty()) {
             return candidates;
         }
@@ -382,8 +402,10 @@ public class DistServiceTechnicianServiceImpl extends ServiceImpl<DistServiceTec
 
     private DistServiceTechnician validateAssignable(DistServiceTechnician technician, String serviceType,
                                                       Collection<String> requiredSkillCodes) {
-        if (!AUDIT_APPROVED.equals(technician.getAuditStatus()) || !STATUS_AVAILABLE.equals(technician.getServiceStatus())
-            || !containsType(technician.getServiceTypes(), normalizeType(serviceType))
+        String type = normalizeType(serviceType);
+        if (technician.getUserId() == null || !AUDIT_APPROVED.equals(technician.getAuditStatus())
+            || !STATUS_AVAILABLE.equals(technician.getServiceStatus())
+            || (!TYPE_ACCESSORY.equals(type) && !containsType(technician.getServiceTypes(), type))
             || (!requiredSkillCodes.isEmpty() && !hasApprovedSkills(technician.getId(), requiredSkillCodes))) {
             throw new ServiceException("该技师当前不具备此类服务的接单资格");
         }
@@ -400,8 +422,8 @@ public class DistServiceTechnicianServiceImpl extends ServiceImpl<DistServiceTec
         return technician != null && "0".equals(technician.getDelFlag())
             && AUDIT_APPROVED.equals(technician.getAuditStatus())
             && STATUS_AVAILABLE.equals(technician.getServiceStatus())
-            && containsType(technician.getServiceTypes(), type)
-            && hasApprovedSkillInDomain(technician.getId(), type);
+            && (TYPE_ACCESSORY.equals(type) || containsType(technician.getServiceTypes(), type))
+            && (TYPE_ACCESSORY.equals(type) || hasApprovedSkillInDomain(technician.getId(), type));
     }
 
     @Override
@@ -515,7 +537,7 @@ public class DistServiceTechnicianServiceImpl extends ServiceImpl<DistServiceTec
     }
     private DistUser requireUser(Long userId) { DistUser user = distUserService.getById(userId); if (user == null || Boolean.TRUE.equals(user.getStatus())) throw new ServiceException("当前登录账号不可用"); return user; }
     private String resolveName(DistUser user) { return StringUtils.isNotEmpty(user.getRealName()) ? user.getRealName() : user.getUsername(); }
-    private String normalizeType(String value) { String type = normalizeCode(value); if (!TYPE_MAINTENANCE.equals(type) && !TYPE_RESCUE.equals(type)) throw new ServiceException("服务类型仅支持 MAINTENANCE 或 RESCUE"); return type; }
+    private String normalizeType(String value) { String type = normalizeCode(value); if (!TYPE_MAINTENANCE.equals(type) && !TYPE_RESCUE.equals(type) && !TYPE_ACCESSORY.equals(type)) throw new ServiceException("服务类型仅支持 MAINTENANCE、RESCUE 或 ACCESSORY"); return type; }
     private String normalizeAuditStatus(String value) { String status = normalizeCode(value); if (!AUDIT_APPROVED.equals(status) && !AUDIT_REJECTED.equals(status)) throw new ServiceException("审核结果仅支持 APPROVED 或 REJECTED"); return status; }
     private boolean containsType(String types, String expected) { return types != null && java.util.Arrays.asList(types.split(",")).contains(expected); }
     private String normalizeCode(String value) { String normalized = trimToNull(value); return normalized == null ? null : normalized.toUpperCase(java.util.Locale.ROOT); }

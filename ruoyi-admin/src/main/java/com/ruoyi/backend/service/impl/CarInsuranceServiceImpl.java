@@ -25,6 +25,7 @@ import com.ruoyi.backend.entity.dto.InsuranceProductSaveDTO;
 import com.ruoyi.backend.entity.dto.NewCarInsuranceCalculationDTO;
 import com.ruoyi.backend.entity.vo.InsurancePolicyVO;
 import com.ruoyi.backend.entity.vo.InsuranceDashboardVO;
+import com.ruoyi.backend.enums.PaymentBizType;
 import com.ruoyi.backend.entity.vo.InsuranceMaterialVO;
 import com.ruoyi.backend.entity.vo.InsuranceProductVO;
 import com.ruoyi.backend.entity.vo.InsuranceCoverageItemVO;
@@ -374,11 +375,8 @@ public class CarInsuranceServiceImpl implements ICarInsuranceService {
             }
             throw new ServiceException("保单收款状态已变化，请刷新后重试");
         }
-        outboxService.append("payment", policyId, "PAYMENT_COMPLETED",
-            "PAYMENT_COMPLETED:INSURANCE_POLICY:" + policyId + ":" + paidTime,
-            Map.of("bizType", "INSURANCE_POLICY", "bizId", policyId,
-                "amountCents", policy.getPremiumCents() == null ? 0L : policy.getPremiumCents(),
-                "paidTime", paidTime.toString()));
+        outboxService.appendPaymentCompleted(PaymentBizType.INSURANCE_POLICY, policyId, null, null,
+            policy.getPremiumCents() == null ? 0L : policy.getPremiumCents(), paidTime);
     }
 
     @Override

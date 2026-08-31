@@ -290,7 +290,8 @@ public class DistCompanyServiceImpl extends ServiceImpl<DistCompanyMapper, DistC
         }
         if (!"group".equals(type)) {
             DistCompany parent = getRequired(dto.getParentId());
-            if (!PARENT_TYPES.get(type).equals(parent.getCompanyType())) {
+            boolean storeUnderGroup = "store".equals(type) && "group".equals(parent.getCompanyType());
+            if (!storeUnderGroup && !PARENT_TYPES.get(type).equals(parent.getCompanyType())) {
                 throw new ServiceException("上级主体层级不匹配");
             }
             if (!"0".equals(parent.getStatus())) {

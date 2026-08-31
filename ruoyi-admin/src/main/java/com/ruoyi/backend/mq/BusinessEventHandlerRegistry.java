@@ -58,6 +58,15 @@ public class BusinessEventHandlerRegistry {
         if (!properties.isEnabled() || !properties.isPublisherEnabled()) {
             throw new IllegalStateException("配置了 dist.mq.migrated-event-types，但 RabbitMQ 发布器未启用");
         }
+        // 技师服务量属于需要及时落库的档案投影。publisher-only 模式虽然会保留 RabbitMQ 消息，
+        // 但在消费者长期关闭期间会让 service_count 等快照停留在旧值，违背订单完成后的维护口径。
+        // 因此这三类完成事件一旦迁移，必须同时启动其消费者；其他事件仍可保留发布链路验证能力。
+        boolean technicianPerformanceMigrated = migrated.stream()
+            .anyMatch(BusinessEventRouting.technicianPerformanceEventTypes()::contains);
+        if (technicianPerformanceMigrated && !properties.isConsumerEnabled()) {
+            throw new IllegalStateException("迁移技师服务完成事件时必须启用 dist.mq.consumer-enabled，"
+                + "避免技师累计服务量投影长期滞后");
+        }
         for (String eventType : migrated) {
             if (BusinessEventRouting.legacyOnlyEventTypes().contains(eventType)) {
                 throw new IllegalStateException("事件暂未具备 RabbitMQ 责任域，只能由旧链路处理: " + eventType);

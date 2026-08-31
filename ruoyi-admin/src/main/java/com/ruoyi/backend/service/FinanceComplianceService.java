@@ -243,11 +243,11 @@ public class FinanceComplianceService {
         }
         // 新订单必须读取创建时冻结的金额与开关。只有字段上线前的存量订单会在首次同步时补齐一次，
         // 之后同样不再读取当前配置，从而保证规则变更只影响新订单。
+        DeliveryRuleConfigDTO config = deliveryRuleConfigService.getConfig();
         FixedNewCarCommissionRuleDTO fixedRule = attributionSnapshotService.ensureFixedCommissionRule(snapshot);
         if (!Boolean.TRUE.equals(fixedRule.getFixedNewCarCommissionEnabled())) {
             return;
         }
-        DeliveryRuleConfigDTO config = deliveryRuleConfigService.getConfig();
         Map<String, DistBusinessAttributionSnapshotService.AttributionNode> nodes = attributionSnapshotService
             .readNodes(snapshot).stream().collect(Collectors.toMap(
                 DistBusinessAttributionSnapshotService.AttributionNode::getLevelKey, Function.identity(), (left, right) -> left));
