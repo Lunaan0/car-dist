@@ -4,6 +4,7 @@ import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.baomidou.mybatisplus.extension.service.IService;
 import com.ruoyi.backend.entity.domain.DistStore;
 import com.ruoyi.backend.entity.dto.DistStoreContractProofUpdateDTO;
+import com.ruoyi.backend.entity.dto.DistStoreRegionUpdateDTO;
 import com.ruoyi.backend.entity.vo.DistStoreManageVo;
 import com.ruoyi.backend.entity.vo.DistStoreDetailVO;
 import com.ruoyi.backend.entity.vo.DistStoreOptionVO;
@@ -25,6 +26,9 @@ public interface IDistStoreService extends IService<DistStore> {
      * 补传或替换合作合同证明。推荐关系、账号绑定、正式签约状态等系统字段不通过门店管理接口修改。
      */
     void updateContractProof(DistStoreContractProofUpdateDTO dto);
+
+    /** 补录门店结构化行政区域，保存后资格聚合实时生效。 */
+    void updateRegion(Long id, DistStoreRegionUpdateDTO dto);
 
     /** @param ids 待删除门店主键数组；有关联业务数据时拒绝删除 */
     void removeDistStore(Long[] ids);

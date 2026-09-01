@@ -24,7 +24,7 @@ import com.ruoyi.common.utils.SecurityUtils;
 import com.ruoyi.common.utils.StringUtils;
 import com.ruoyi.extend.entity.vo.ObjectStorageUploadVo;
 import lombok.RequiredArgsConstructor;
-import org.springframework.beans.BeanUtils;
+import com.ruoyi.common.utils.bean.BeanUtils;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -436,7 +436,7 @@ public class DistCompanyServiceImpl extends ServiceImpl<DistCompanyMapper, DistC
 
     private DistCompanyManageVO toManageVo(DistCompany company, Map<Long, String> parentNames) {
         DistCompanyManageVO vo = new DistCompanyManageVO();
-        BeanUtils.copyProperties(company, vo);
+        BeanUtils.copyTo(company, vo);
         vo.setMaskedLegalPersonIdCardNo(maskIdCard(company.getLegalPersonIdCardNo()));
         vo.setParentName(parentNames.getOrDefault(company.getParentId(), ""));
         return vo;
@@ -444,7 +444,7 @@ public class DistCompanyServiceImpl extends ServiceImpl<DistCompanyMapper, DistC
 
     private DistCompanyOptionVO toOptionVo(DistCompany company) {
         DistCompanyOptionVO vo = new DistCompanyOptionVO();
-        BeanUtils.copyProperties(company, vo);
+        BeanUtils.copyTo(company, vo);
         vo.setLabel(company.getCompanyName() + "（" + companyTypeLabel(company.getCompanyType()) + "）");
         return vo;
     }

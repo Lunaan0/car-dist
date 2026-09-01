@@ -1,6 +1,8 @@
 package com.ruoyi.backend.service;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.metadata.IPage;
+import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.ruoyi.backend.entity.domain.DistFinanceLedger;
 import com.ruoyi.backend.entity.domain.DistFinanceWithdrawal;
 import com.ruoyi.backend.entity.domain.DistIncomeAllocation;
@@ -14,6 +16,9 @@ import com.ruoyi.backend.entity.vo.AppFinanceLedgerVO;
 import com.ruoyi.backend.entity.vo.AppFinanceDetailPageVO;
 import com.ruoyi.backend.entity.vo.AppFinanceCoreVO;
 import com.ruoyi.backend.entity.vo.AppFinanceDetailExportVO;
+import com.ruoyi.backend.entity.vo.AppFinanceWithdrawalHistoryPageVO;
+import com.ruoyi.backend.entity.vo.AppFinanceWithdrawalHistorySummaryVO;
+import com.ruoyi.backend.entity.vo.FinanceWithdrawalVO;
 import com.ruoyi.backend.entity.vo.SalesmanWithdrawalOverviewVO;
 import com.ruoyi.backend.entity.vo.SalesmanWithdrawalResultVO;
 import com.ruoyi.backend.entity.vo.StoreRevenueTrendVO;
@@ -21,12 +26,14 @@ import com.ruoyi.backend.enums.DistUserRoleType;
 import com.ruoyi.backend.mapper.DistFinanceLedgerMapper;
 import com.ruoyi.backend.mapper.DistFinanceWithdrawalMapper;
 import com.ruoyi.backend.mapper.DistIncomeAllocationMapper;
+import com.ruoyi.backend.mapper.DistReferralIncomeDetailMapper;
 import com.ruoyi.backend.mapper.DistStoreRevenueDailySnapshotMapper;
 import com.ruoyi.backend.mapper.DistStoreRevenueSnapshotMapper;
 import com.ruoyi.common.exception.ServiceException;
 import com.ruoyi.common.utils.PageUtils;
-import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
+import org.springframework.beans.BeanUtils;
+import org.springframework.beans.factory.annotation.Autowired;
 
 import java.time.LocalDate;
 import java.time.LocalDateTime;
@@ -46,7 +53,6 @@ import java.util.Set;
  * 服务层统一负责门店身份校验、受益人范围限制和与财务状态一致的统计口径，展示文案仍由客户端处理。</p>
  */
 @Service
-@RequiredArgsConstructor
 public class AppFinanceService {
 
     private static final String STATUS_REVERSED = "reversed";
@@ -60,6 +66,11 @@ public class AppFinanceService {
 
     private static final String LEDGER_TYPE_COMMISSION = "commission";
     private static final String LEDGER_TYPE_DELIVERY = "delivery_service_fee";
+    /**
+     * 结算付款时生成的负向代扣税台账属于费用，不是佣金收入。
+     * 它仍保留在财务明细和提现净额计算中，但不能降低工作台的佣金收益指标。
+     */
+    private static final String SOURCE_SETTLEMENT_TAX = "settlement_tax";
 
     private static final String DETAIL_TAB_INCOME = "income";
     private static final String DETAIL_TAB_EXPENSE = "expense";
@@ -69,14 +80,17 @@ public class AppFinanceService {
     private static final String DETAIL_TYPE_ALL = "all";
     private static final String DETAIL_TYPE_ORDER = "order";
     private static final String DETAIL_TYPE_COMMISSION = "commission";
+    private static final String DETAIL_TYPE_REFERRAL = "referral";
     private static final String DETAIL_TYPE_OTHER = "other";
 
     private static final String DETAIL_MONTH_CURRENT = "current";
     private static final String DETAIL_MONTH_LAST = "last";
     private static final String DETAIL_MONTH_THREE = "3months";
 
-    private static final Set<String> PENDING_STATUSES = Set.of(STATUS_PENDING, STATUS_SETTLING);
-    private static final Set<String> SETTLED_STATUSES = Set.of(STATUS_AVAILABLE, STATUS_SETTLED, STATUS_WITHDRAWING, STATUS_WITHDRAWN);
+    private static final Set<String> FROZEN_STATUSES = Set.of(STATUS_PENDING);
+    private static final Set<String> PENDING_FINANCE_STATUSES = Set.of(STATUS_AVAILABLE, STATUS_SETTLING);
+    private static final Set<String> PENDING_DETAIL_STATUSES = Set.of(STATUS_PENDING, STATUS_AVAILABLE, STATUS_SETTLING);
+    private static final Set<String> SETTLED_STATUSES = Set.of(STATUS_SETTLED, STATUS_WITHDRAWING, STATUS_WITHDRAWN);
     /**
      * 门店端提现与财务中心的冻结校验必须使用同一状态口径。
      * available 表示收益已可进入结算流程，只有 settled 表示结算完成并允许创建提现申请。
@@ -99,11 +113,57 @@ public class AppFinanceService {
     private final DistStoreRevenueSnapshotMapper revenueSnapshotMapper;
     private final DistStoreRevenueDailySnapshotMapper revenueDailySnapshotMapper;
 
+    @Autowired
+    public AppFinanceService(IDistUserService distUserService,
+                             IDistStoreService distStoreService,
+                             IDistUserBankCardService bankCardService,
+                             IDeliveryRuleConfigService deliveryRuleConfigService,
+                             IDistFinanceCenterService financeCenterService,
+                             DistFinanceLedgerMapper ledgerMapper,
+                             DistFinanceWithdrawalMapper withdrawalMapper,
+                             DistIncomeAllocationMapper incomeAllocationMapper,
+                             DistStoreRevenueSnapshotMapper revenueSnapshotMapper,
+                             DistStoreRevenueDailySnapshotMapper revenueDailySnapshotMapper) {
+        this.distUserService = distUserService;
+        this.distStoreService = distStoreService;
+        this.bankCardService = bankCardService;
+        this.deliveryRuleConfigService = deliveryRuleConfigService;
+        this.financeCenterService = financeCenterService;
+        this.ledgerMapper = ledgerMapper;
+        this.withdrawalMapper = withdrawalMapper;
+        this.incomeAllocationMapper = incomeAllocationMapper;
+        this.revenueSnapshotMapper = revenueSnapshotMapper;
+        this.revenueDailySnapshotMapper = revenueDailySnapshotMapper;
+    }
+
+    /**
+     * 兼容旧版扩展点和历史单测使用的构造器。
+     *
+     * <p>推广奖励已从门店统一钱包移除，两个旧依赖仅为保持调用方源码兼容而保留，
+     * 不写入成员变量，也不会参与任何门店财务统计或提现校验。</p>
+     */
+    public AppFinanceService(IDistUserService distUserService,
+                             IDistStoreService distStoreService,
+                             IDistUserBankCardService bankCardService,
+                             IDeliveryRuleConfigService deliveryRuleConfigService,
+                             IDistFinanceCenterService financeCenterService,
+                             DistFinanceLedgerMapper ledgerMapper,
+                             DistFinanceWithdrawalMapper withdrawalMapper,
+                             DistIncomeAllocationMapper incomeAllocationMapper,
+                             DistReferralIncomeDetailMapper ignoredReferralIncomeDetailMapper,
+                             DistReferralRecordService ignoredReferralRecordService,
+                             DistStoreRevenueSnapshotMapper revenueSnapshotMapper,
+                             DistStoreRevenueDailySnapshotMapper revenueDailySnapshotMapper) {
+        this(distUserService, distStoreService, bankCardService, deliveryRuleConfigService,
+            financeCenterService, ledgerMapper, withdrawalMapper, incomeAllocationMapper,
+            revenueSnapshotMapper, revenueDailySnapshotMapper);
+    }
+
     /**
      * 汇总当前店长名下、未冲正的门店现金台账，作为财务中心顶部四张指标卡片的数据源。
      *
-     * <p>"待结算"只包括尚未可提现的 {@code pending} 和进入结算单的 {@code settling}；
-     * {@code available} 已是可提现金额，由提现入口单独展示，不能重复计入待结算。</p>
+     * <p>定金奖励的 {@code pending} 单独作为冻结展示；{@code available}/{@code settling}
+     * 均是等待财务处理的现金，只有 {@code settled} 后才能进入提现余额。</p>
      */
     public AppFinanceCoreVO getCore(Long managerUserId) {
         Long storeId = resolveStoreId(managerUserId);
@@ -123,13 +183,22 @@ public class AppFinanceService {
                 ? 0L : revenueSnapshot.getTotalRevenueCents())
             .monthlyCommissionCents(sumAmounts(ledgers.stream()
                 .filter(ledger -> LEDGER_TYPE_COMMISSION.equals(ledger.getLedgerType()))
+                .filter(ledger -> !isSettlementTaxLedger(ledger))
                 .filter(ledger -> isWithin(ledger.getOccurredTime(), currentMonthStartTime, nextMonthStartTime))
                 .toList()))
             .pendingSettlementCents(sumAmounts(ledgers.stream()
-                .filter(ledger -> LEDGER_TYPE_COMMISSION.equals(ledger.getLedgerType()))
-                .filter(ledger -> hasLedgerStatus(PENDING_STATUSES, ledger.getLedgerStatus()))
+                .filter(ledger -> LEDGER_TYPE_COMMISSION.equals(ledger.getLedgerType()) || LEDGER_TYPE_DELIVERY.equals(ledger.getLedgerType()))
+                // 推广收益使用独立指标展示，不能同时混入门店经营佣金的待处理金额。
+                .filter(this::isStoreCashLedger)
+                .filter(ledger -> hasLedgerStatus(PENDING_FINANCE_STATUSES, ledger.getLedgerStatus()))
+                .toList()))
+            .frozenAmountCents(sumAmounts(ledgers.stream()
+                .filter(ledger -> LEDGER_TYPE_COMMISSION.equals(ledger.getLedgerType()) || LEDGER_TYPE_DELIVERY.equals(ledger.getLedgerType()))
+                .filter(this::isStoreCashLedger)
+                .filter(ledger -> hasLedgerStatus(FROZEN_STATUSES, ledger.getLedgerStatus()))
                 .toList()))
             .settledCents(sumAmounts(ledgers.stream()
+                .filter(this::isStoreCashLedger)
                 .filter(ledger -> hasLedgerStatus(SETTLED_STATUSES, ledger.getLedgerStatus()))
                 .toList()))
             .pendingActivationCents(sumPendingActivationCents(storeId, managerUserId))
@@ -162,6 +231,8 @@ public class AppFinanceService {
             .filter(ledger -> Objects.equals(storeId, ledger.getStoreId()))
             .filter(ledger -> Objects.equals(managerUserId, ledger.getBeneficiaryUserId()))
             .filter(ledger -> LEDGER_TYPE_COMMISSION.equals(ledger.getLedgerType()))
+            .filter(ledger -> !isSettlementTaxLedger(ledger))
+            // 荐店奖励单独展示，不能混入门店经营佣金周期指标。
             .filter(ledger -> COMMISSION_STATUSES.contains(ledger.getLedgerStatus()))
             .filter(ledger -> isWithin(ledger.getOccurredTime(), startInclusive, endExclusive))
             .map(DistFinanceLedger::getAmountCents)
@@ -315,14 +386,8 @@ public class AppFinanceService {
             .map(DistFinanceLedger::getAmountCents)
             .mapToLong(value -> value == null ? 0L : value)
             .sum();
-        long pendingCount = withdrawalMapper.selectCount(new LambdaQueryWrapper<DistFinanceWithdrawal>()
-            .eq(DistFinanceWithdrawal::getApplicantUserId, manager.getId())
-            .in(DistFinanceWithdrawal::getAuditStatus, "pending", "approved"));
-        DistFinanceWithdrawal latestWithdrawal = withdrawalMapper.selectOne(new LambdaQueryWrapper<DistFinanceWithdrawal>()
-            .eq(DistFinanceWithdrawal::getApplicantUserId, manager.getId())
-            .orderByDesc(DistFinanceWithdrawal::getCreateTime)
-            .orderByDesc(DistFinanceWithdrawal::getId)
-            .last("LIMIT 1"));
+        boolean hasPendingWithdrawal = hasPendingStoreWithdrawal(manager.getStoreId(), manager.getId());
+        DistFinanceWithdrawal latestWithdrawal = loadLatestStoreWithdrawal(manager.getStoreId(), manager.getId());
         var config = deliveryRuleConfigService.getConfig();
         Long threshold = config == null ? 0L : config.getWithdrawThresholdCents();
         return SalesmanWithdrawalOverviewVO.builder()
@@ -330,7 +395,7 @@ public class AppFinanceService {
             .pendingSettlementAmountCents(pendingSettlementAmount)
             .withdrawThresholdCents(threshold == null ? 0L : threshold)
             .bankCard(bankCardService.getCurrentBankCard(manager.getId()))
-            .hasPendingWithdrawal(pendingCount > 0)
+            .hasPendingWithdrawal(hasPendingWithdrawal)
             .latestWithdrawalNo(latestWithdrawal == null ? null : latestWithdrawal.getWithdrawalNo())
             .latestWithdrawalStatus(latestWithdrawal == null ? null : latestWithdrawal.getAuditStatus())
             .estimatedArrivalText("1-3个工作日到账")
@@ -344,10 +409,7 @@ public class AppFinanceService {
         }
         // 提现单创建会冻结台账。先阻止同一店长重复申请，避免并发点击时产生两笔待处理申请；
         // 财务中心仍保留台账状态的 CAS 校验，作为跨请求并发情况下的最终兜底。
-        long pendingCount = withdrawalMapper.selectCount(new LambdaQueryWrapper<DistFinanceWithdrawal>()
-            .eq(DistFinanceWithdrawal::getApplicantUserId, manager.getId())
-            .in(DistFinanceWithdrawal::getAuditStatus, "pending", "approved"));
-        if (pendingCount > 0) {
+        if (hasPendingStoreWithdrawal(manager.getStoreId(), manager.getId())) {
             throw new ServiceException("您已有一笔提现申请正在处理中，请等待审核完成后再发起");
         }
         List<DistFinanceLedger> ledgers = listWithdrawableLedgers(manager.getId(), manager.getStoreId());
@@ -378,6 +440,26 @@ public class AppFinanceService {
             .withdrawalNo(withdrawal.getWithdrawalNo())
             .applyAmountCents(withdrawal.getApplyAmountCents())
             .auditStatus(withdrawal.getAuditStatus())
+            .build();
+    }
+
+    /** 查询当前门店店长统一佣金钱包的提现记录及全量摘要。 */
+    public AppFinanceWithdrawalHistoryPageVO listWithdrawalHistory(Long managerUserId, String status,
+                                                                    Integer pageNum, Integer pageSize) {
+        DistUser manager = requireStoreManager(managerUserId);
+        String statusGroup = normalizeWithdrawalStatusGroup(status);
+        int normalizedPageNum = PageUtils.normalizePageNum(pageNum);
+        int normalizedPageSize = PageUtils.normalizePageSize(pageSize, 20, 100);
+        IPage<DistFinanceWithdrawal> page = withdrawalMapper.selectStoreWithdrawalPage(
+            new Page<>(normalizedPageNum, normalizedPageSize), manager.getStoreId(), manager.getId(), statusGroup);
+        AppFinanceWithdrawalHistorySummaryVO summary = withdrawalMapper.selectStoreWithdrawalSummary(
+            manager.getStoreId(), manager.getId());
+        return AppFinanceWithdrawalHistoryPageVO.builder()
+            .total(page.getTotal()).pages(page.getPages()).current(page.getCurrent()).size(page.getSize())
+            .records(page.getRecords().stream().map(this::toFinanceWithdrawalVO).toList())
+            .paidAmountCents(summary == null || summary.getPaidAmountCents() == null ? 0L : summary.getPaidAmountCents())
+            .applicationCount(summary == null || summary.getApplicationCount() == null ? 0L : summary.getApplicationCount())
+            .processingAmountCents(summary == null || summary.getProcessingAmountCents() == null ? 0L : summary.getProcessingAmountCents())
             .build();
     }
 
@@ -505,10 +587,9 @@ public class AppFinanceService {
 
     private String ledgerDisplayStatus(String status) {
         return switch (status == null ? "" : status) {
-            case STATUS_PENDING -> "待结算";
-            case STATUS_SETTLING -> "结算中";
-            case STATUS_AVAILABLE -> "可提现";
-            case STATUS_SETTLED -> "已结算";
+            case STATUS_PENDING -> "冻结中";
+            case STATUS_SETTLING, STATUS_AVAILABLE -> "待财务处理";
+            case STATUS_SETTLED -> "可提现";
             case STATUS_WITHDRAWING -> "提现中";
             case STATUS_WITHDRAWN -> "已提现";
             default -> "已冲正";
@@ -532,6 +613,39 @@ public class AppFinanceService {
         export.setAmount(java.math.BigDecimal.valueOf(record.getAmountCents() == null ? 0L : record.getAmountCents(), 2));
         export.setLedgerStatusName(record.getDisplayStatus());
         return export;
+    }
+
+    private FinanceWithdrawalVO toFinanceWithdrawalVO(DistFinanceWithdrawal withdrawal) {
+        FinanceWithdrawalVO vo = new FinanceWithdrawalVO();
+        BeanUtils.copyProperties(withdrawal, vo);
+        return vo;
+    }
+
+    private boolean isStoreCashLedger(DistFinanceLedger ledger) {
+        return ledger != null && (LEDGER_TYPE_COMMISSION.equals(ledger.getLedgerType())
+            || LEDGER_TYPE_DELIVERY.equals(ledger.getLedgerType()));
+    }
+
+    private boolean isSettlementTaxLedger(DistFinanceLedger ledger) {
+        return ledger != null && SOURCE_SETTLEMENT_TAX.equals(ledger.getSourceType());
+    }
+
+    private String normalizeWithdrawalStatusGroup(String statusGroup) {
+        if (statusGroup == null || statusGroup.isBlank()) return "all";
+        return switch (statusGroup) {
+            case "all", "processing", "paid", "failed" -> statusGroup;
+            default -> throw new ServiceException("不支持的提现记录状态筛选条件");
+        };
+    }
+
+    private boolean hasPendingStoreWithdrawal(Long storeId, Long managerUserId) {
+        return !withdrawalMapper.selectStoreWithdrawalPage(new Page<>(1, 1, false), storeId,
+            managerUserId, "processing").getRecords().isEmpty();
+    }
+
+    private DistFinanceWithdrawal loadLatestStoreWithdrawal(Long storeId, Long managerUserId) {
+        return withdrawalMapper.selectStoreWithdrawalPage(new Page<>(1, 1, false), storeId,
+            managerUserId, "all").getRecords().stream().findFirst().orElse(null);
     }
 
     private long sumAmounts(List<DistFinanceLedger> ledgers) {
@@ -578,15 +692,14 @@ public class AppFinanceService {
     }
 
     /**
-     * available 台账已形成收益，但仍需财务完成核税和结算后才会变为 settled。
-     * 单独返回该金额，避免门店把“待结算”误认为提交提现后后台漏记了审核单。
+     * available/settling 台账已形成收益，但仍需财务完成核税和付款后才会变为 settled。
      */
     private List<DistFinanceLedger> listPendingSettlementLedgers(Long managerUserId, Long storeId) {
         return ledgerMapper.selectList(new LambdaQueryWrapper<DistFinanceLedger>()
             .eq(DistFinanceLedger::getStoreId, storeId)
             .eq(DistFinanceLedger::getBeneficiaryUserId, managerUserId)
             .in(DistFinanceLedger::getLedgerType, LEDGER_TYPE_COMMISSION, LEDGER_TYPE_DELIVERY)
-            .eq(DistFinanceLedger::getLedgerStatus, STATUS_AVAILABLE)
+            .in(DistFinanceLedger::getLedgerStatus, PENDING_FINANCE_STATUSES)
             .isNull(DistFinanceLedger::getWithdrawalId)
             .orderByAsc(DistFinanceLedger::getId));
     }
@@ -596,7 +709,7 @@ public class AppFinanceService {
             case DETAIL_TAB_INCOME -> wrapper.gt(DistFinanceLedger::getAmountCents, 0L);
             case DETAIL_TAB_EXPENSE -> wrapper.lt(DistFinanceLedger::getAmountCents, 0L);
             case DETAIL_TAB_SETTLED -> wrapper.in(DistFinanceLedger::getLedgerStatus, SETTLED_STATUSES);
-            case DETAIL_TAB_PENDING -> wrapper.in(DistFinanceLedger::getLedgerStatus, PENDING_STATUSES);
+            case DETAIL_TAB_PENDING -> wrapper.in(DistFinanceLedger::getLedgerStatus, PENDING_DETAIL_STATUSES);
             default -> {
             }
         }
@@ -606,6 +719,7 @@ public class AppFinanceService {
         switch (detailType) {
             case DETAIL_TYPE_ORDER -> wrapper.eq(DistFinanceLedger::getLedgerType, LEDGER_TYPE_DELIVERY);
             case DETAIL_TYPE_COMMISSION -> wrapper.eq(DistFinanceLedger::getLedgerType, LEDGER_TYPE_COMMISSION);
+            case DETAIL_TYPE_REFERRAL -> wrapper.eq(DistFinanceLedger::getSourceType, "referral_income");
             case DETAIL_TYPE_OTHER -> wrapper.and(item -> item
                 .notIn(DistFinanceLedger::getLedgerType, LEDGER_TYPE_COMMISSION, LEDGER_TYPE_DELIVERY)
                 .or()
@@ -631,7 +745,7 @@ public class AppFinanceService {
             return DETAIL_TYPE_ALL;
         }
         return switch (detailType) {
-            case DETAIL_TYPE_ALL, DETAIL_TYPE_ORDER, DETAIL_TYPE_COMMISSION, DETAIL_TYPE_OTHER -> detailType;
+            case DETAIL_TYPE_ALL, DETAIL_TYPE_ORDER, DETAIL_TYPE_COMMISSION, DETAIL_TYPE_REFERRAL, DETAIL_TYPE_OTHER -> detailType;
             default -> throw new ServiceException("不支持的收益类型筛选条件");
         };
     }

@@ -8,6 +8,7 @@ import com.ruoyi.backend.entity.vo.AppFinanceLedgerVO;
 import com.ruoyi.backend.entity.vo.AppFinanceDetailPageVO;
 import com.ruoyi.backend.entity.vo.AppFinanceDetailExportVO;
 import com.ruoyi.backend.entity.vo.AppFinanceCoreVO;
+import com.ruoyi.backend.entity.vo.AppFinanceWithdrawalHistoryPageVO;
 import com.ruoyi.backend.entity.vo.StoreRevenueTrendVO;
 import com.ruoyi.backend.service.AppFinanceService;
 import com.ruoyi.backend.service.AgentMonthlyDividendWithdrawalService;
@@ -175,5 +176,15 @@ public class AppFinanceController {
     @PostMapping("/withdrawal")
     public AjaxResult createWithdrawal() {
         return AjaxResult.success(appFinanceService.createWithdrawal(getRequiredDistUserId()));
+    }
+
+    @Operation(summary = "分页查询门店提现记录", description = "仅返回当前店长在当前门店统一佣金钱包的提现申请；支持全部、处理中、已到账和失败/取消状态筛选。")
+    @GetMapping("/withdrawal/records")
+    public AjaxResult withdrawalRecords(@RequestParam(defaultValue = "all") String status,
+                                        @RequestParam(defaultValue = "1") Integer pageNum,
+                                        @RequestParam(defaultValue = "20") Integer pageSize) {
+        AppFinanceWithdrawalHistoryPageVO page = appFinanceService.listWithdrawalHistory(
+            getRequiredDistUserId(), status, pageNum, pageSize);
+        return AjaxResult.success(page);
     }
 }

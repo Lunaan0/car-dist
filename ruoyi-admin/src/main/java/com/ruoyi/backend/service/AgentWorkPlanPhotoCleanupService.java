@@ -12,7 +12,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.util.List;
 
-/** 在计划状态事务提交后，以独立事务清理未引用的现场照片及其登记记录。 */
+/** 由对象存储 MQ 消费者在独立事务中清理未引用的现场照片及其登记记录。 */
 @Service
 @RequiredArgsConstructor
 public class AgentWorkPlanPhotoCleanupService {
@@ -25,10 +25,14 @@ public class AgentWorkPlanPhotoCleanupService {
         photoMapper.selectList(new LambdaQueryWrapper<AgentWorkPlanPhoto>().eq(AgentWorkPlanPhoto::getPlanId, planId))
             .stream().filter(photo -> !retainedKeys.contains(photo.getObjectKey())).forEach(photo -> {
                 try {
-                    objectStorageService.delete(storageProperties.getPrivateBucket(), photo.getObjectKey());
+                    // 已不存在的对象等价于删除成功；登记记录仍需清除，保证重试可以收敛。
+                    if (objectStorageService.exists(storageProperties.getPrivateBucket(), photo.getObjectKey())) {
+                        objectStorageService.delete(storageProperties.getPrivateBucket(), photo.getObjectKey());
+                    }
                     photoMapper.deleteById(photo.getId());
-                } catch (Exception ignored) {
-                    // 保留失败对象的登记记录，后续运维可以按记录重试，不能影响已经提交的计划状态。
+                } catch (Exception exception) {
+                    // 交给业务事件消费者标记失败并定向重试，不能把对象存储故障伪装成清理成功。
+                    throw new IllegalStateException("清理工作计划现场照片失败，photoId=" + photo.getId(), exception);
                 }
             });
     }

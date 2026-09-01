@@ -22,6 +22,7 @@ import com.ruoyi.backend.entity.dto.StoreSalesmanStoreUpdateDTO;
 import com.ruoyi.backend.entity.vo.FinanceOverviewVO;
 import com.ruoyi.backend.entity.vo.FinanceReconciliationVO;
 import com.ruoyi.backend.entity.vo.FinanceLedgerVO;
+import com.ruoyi.backend.entity.vo.FinanceLedgerSourceDetailVO;
 import com.ruoyi.backend.entity.vo.FinanceSettlementVO;
 import com.ruoyi.backend.entity.vo.FinanceWithdrawalVO;
 import com.ruoyi.backend.entity.vo.DividendBatchVO;
@@ -226,6 +227,12 @@ public class DistFinanceCenterController {
     @PostMapping("/ledger/list")
     public Result<IPage<FinanceLedgerVO>> listLedger(@RequestBody(required = false) FinanceLedgerQueryDTO query) {
         return Result.success(financeCenterService.listLedger(query));
+    }
+
+    @PreAuthorize("@ss.hasPermi('dist:finance:ledger:list')")
+    @GetMapping("/ledger/{id}/source-detail")
+    public Result<FinanceLedgerSourceDetailVO> ledgerSourceDetail(@PathVariable Long id) {
+        return Result.success(financeCenterService.getLedgerSourceDetail(id));
     }
 
     @Log(title = "财务台账冲正", businessType = BusinessType.UPDATE)

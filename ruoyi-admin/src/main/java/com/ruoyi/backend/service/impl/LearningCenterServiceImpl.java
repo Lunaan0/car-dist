@@ -24,7 +24,7 @@ import com.ruoyi.extend.enums.ObjectStorageAccessPolicy;
 import com.ruoyi.extend.service.ObjectStorageService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.beans.BeanUtils;
+import com.ruoyi.common.utils.bean.BeanUtils;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.multipart.MultipartFile;
@@ -442,7 +442,7 @@ public class LearningCenterServiceImpl implements ILearningCenterService {
 
     private LearningCategoryVO toCategoryView(DistLearningCategory category, Long userId) {
         LearningCategoryVO view = new LearningCategoryVO();
-        BeanUtils.copyProperties(category, view);
+        BeanUtils.copyTo(category, view);
         view.setCoverUrl(resolvePublicUrl(category.getCoverObjectKey()));
         List<DistLearningContent> contents = contentMapper.selectList(appContentQuery(category, false)
             .orderByAsc(DistLearningContent::getSortOrder)
@@ -479,7 +479,7 @@ public class LearningCenterServiceImpl implements ILearningCenterService {
 
     private LearningContentVO toContentView(DistLearningContent content, Long userId, boolean admin) {
         LearningContentVO view = new LearningContentVO();
-        BeanUtils.copyProperties(content, view);
+        BeanUtils.copyTo(content, view);
         DistLearningCategory category = requireCategory(content.getCategoryId());
         view.setCategoryCode(category.getCategoryCode());
         view.setCategoryName(category.getCategoryName());

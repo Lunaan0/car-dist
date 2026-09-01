@@ -61,7 +61,7 @@ import com.ruoyi.common.utils.StringUtils;
 import com.ruoyi.common.utils.uuid.IdUtils;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.beans.BeanUtils;
+import com.ruoyi.common.utils.bean.BeanUtils;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -1472,26 +1472,26 @@ public class FinanceComplianceService {
 
     private ProfitItemVO toProfitItemVO(DistProfitItem item) {
         ProfitItemVO vo = new ProfitItemVO();
-        BeanUtils.copyProperties(item, vo);
+        BeanUtils.copyTo(item, vo);
         vo.setProfitCents(safeLong(item.getRevenueCents()) - safeLong(item.getCostCents()));
         return vo;
     }
 
     private IncomeAllocationVO toAllocationVO(DistIncomeAllocation item) {
         IncomeAllocationVO vo = new IncomeAllocationVO();
-        BeanUtils.copyProperties(item, vo);
+        BeanUtils.copyTo(item, vo);
         return vo;
     }
 
     private DividendBatchVO toDividendBatchVO(DistDividendBatch item) {
         DividendBatchVO vo = new DividendBatchVO();
-        BeanUtils.copyProperties(item, vo);
+        BeanUtils.copyTo(item, vo);
         return vo;
     }
 
     private DividendBatchItemVO toDividendItemVO(DistDividendBatchItem item) {
         DividendBatchItemVO vo = new DividendBatchItemVO();
-        BeanUtils.copyProperties(item, vo);
+        BeanUtils.copyTo(item, vo);
         return vo;
     }
 

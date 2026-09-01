@@ -172,7 +172,8 @@ public class ReferralRewardOrchestrationService {
         boolean v2Cash = MODE_CASH.equals(frozenMode);
         long orderReward = record.getOrderBonusCents() == null
             ? (v2Cash ? DEFAULT_ORDER_REWARD_CENTS
-                : cents(rule == null ? null : rule.getReferralOrderRewardCents(), DEFAULT_ORDER_REWARD_CENTS))
+                : referralRewardCents(record, "orderRewardCents",
+                    rule == null ? null : rule.getReferralOrderRewardCents(), DEFAULT_ORDER_REWARD_CENTS))
             : record.getOrderBonusCents();
         record.setOrderBonusCents(orderReward);
         record.setTotalBonusCents(orderReward
@@ -219,8 +220,8 @@ public class ReferralRewardOrchestrationService {
             && MODE_CASH.equals(record.getRewardMode());
         long deliveryReward = record.getDeliveryBonusCents() == null
             ? (v2Cash ? DEFAULT_DELIVERY_REWARD_CENTS
-                : cents(rule == null ? null : rule.getReferralDeliveryRewardCents(),
-                    DEFAULT_DELIVERY_REWARD_CENTS))
+                : referralRewardCents(record, "deliveryRewardCents",
+                    rule == null ? null : rule.getReferralDeliveryRewardCents(), DEFAULT_DELIVERY_REWARD_CENTS))
             : record.getDeliveryBonusCents();
         record.setDeliveryBonusCents(deliveryReward);
         record.setTotalBonusCents((record.getOrderBonusCents() == null ? 0L : record.getOrderBonusCents())
@@ -542,7 +543,11 @@ public class ReferralRewardOrchestrationService {
             // 不一致通常意味着历史脏数据或系统字段被篡改。抛错可保留 Outbox 重试/死信线索，禁止错误发奖。
             throw new ServiceException("荐店记录与已签约门店的推荐关系不一致，请人工核查");
         }
-        if (Integer.valueOf(1).equals(record.getBonusPaid())) {
+        // 正常重复事件无需重新解析历史规则快照；只有“已标记发奖但收益明细缺失”时才进入补偿分支。
+        if (Integer.valueOf(1).equals(record.getBonusPaid())
+            && incomeDetailService.count(new LambdaQueryWrapper<DistReferralIncomeDetail>()
+                .eq(DistReferralIncomeDetail::getReferralRecordId, record.getId())
+                .eq(DistReferralIncomeDetail::getBusinessType, "store_referral")) > 0) {
             return true;
         }
         DistUser referrer = userService.getById(newStore.getReferrerUserId());
@@ -557,15 +562,21 @@ public class ReferralRewardOrchestrationService {
             ? configured(config.getStoreStoreRewardCents(), STORE_STORE_REWARD_CENTS)
             : configured(config.getDistributorStoreRewardCents(), SALESMAN_STORE_REWARD_CENTS);
         String type = storeToStore ? "store_referral_30000" : "store_referral_10000";
+        // 补偿时优先使用推荐记录已冻结的金额，避免规则配置变化后重算历史奖励。
+        if (record.getTotalBonusCents() != null && record.getTotalBonusCents() > 0L) {
+            amount = record.getTotalBonusCents();
+        }
         String sourceRole = referralRole.getCode();
         String configSource = storeToStore ? "storeStoreRewardCents" : "distributorStoreRewardCents";
-        record.setStoreSigned(1);
-        record.setStoreSignedTime(newStore.getSignedTime());
-        record.setTotalBonusCents(amount);
-        record.setBonusPaid(1);
-        record.setPaidAt(newStore.getSignedTime());
-        record.setStatus("completed");
-        record.setSettleStatus("available");
+        if (!Integer.valueOf(1).equals(record.getBonusPaid())) {
+            record.setStoreSigned(1);
+            record.setStoreSignedTime(newStore.getSignedTime());
+            record.setTotalBonusCents(amount);
+            record.setBonusPaid(1);
+            record.setPaidAt(newStore.getSignedTime());
+            record.setStatus("completed");
+            record.setSettleStatus("available");
+        }
         createIncome(newStore.getReferrerUserId(), record, type, "store_referral",
             record.getBusinessNo() + ":" + type, amount, "available",
             newStore.getSignedTime(), newStore.getUserId(), sourceRole,
@@ -941,6 +952,28 @@ public class ReferralRewardOrchestrationService {
 
     private long cents(Long configured, long defaultValue) {
         return configured == null || configured < 0 ? defaultValue : configured;
+    }
+
+    /**
+     * 新订单优先使用下单时冻结的金额；历史记录没有金额快照时才回退到当前配置。
+     * 显式配置为 0 是合法业务口径，不能再用“金额大于 0”判断快照是否存在。
+     */
+    private long referralRewardCents(DistReferralRecord record, String field,
+                                     Long configured, long defaultValue) {
+        if (record != null && record.getRuleSnapshot() != null) {
+            try {
+                JsonNode amount = objectMapper.readTree(record.getRuleSnapshot()).get(field);
+                if (amount != null && amount.canConvertToLong()) {
+                    long snapshotCents = amount.longValue();
+                    if (snapshotCents >= 0L && snapshotCents <= 1_000_000_000L) {
+                        return snapshotCents;
+                    }
+                }
+            } catch (Exception ignored) {
+                // 兼容历史非 JSON 快照；金额仍按统一配置和默认值解析。
+            }
+        }
+        return cents(configured, defaultValue);
     }
 
     private long configured(Long value, long defaultValue) {

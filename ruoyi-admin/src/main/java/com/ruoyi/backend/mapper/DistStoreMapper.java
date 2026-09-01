@@ -26,4 +26,7 @@ public interface DistStoreMapper extends BaseMapper<DistStore> {
                                               @Param("storeIds") List<Long> storeIds);
 
     DistStoreManageVo selectManageById(@Param("id") Long id);
+
+    /** 审核与证明上传共用该行锁，避免附件更新后仍按旧版本生效。 */
+    DistStore selectByIdForUpdate(@Param("id") Long id);
 }

@@ -81,6 +81,16 @@ public class DistUserManageSaveDTO {
 
     private String districtName;
 
+    /**
+     * 新增门店地址对应的行政区划编码，用于服务端校验省、市、区县的父子归属关系。
+     * 三项均为空时兼容仅提交完整 storeLocation 的旧客户端。
+     */
+    private String provinceCode;
+
+    private String cityCode;
+
+    private String districtCode;
+
     @NotBlank(message = "在岗状态不能为空")
     private String jobStatus;
 

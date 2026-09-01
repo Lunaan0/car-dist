@@ -50,7 +50,7 @@ import com.ruoyi.common.utils.PageUtils;
 import com.ruoyi.common.utils.SecurityUtils;
 import com.ruoyi.backend.utils.NewCarInsuranceCalculatorSupport;
 import lombok.RequiredArgsConstructor;
-import org.springframework.beans.BeanUtils;
+import com.ruoyi.common.utils.bean.BeanUtils;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -107,7 +107,7 @@ public class CarInsuranceServiceImpl implements ICarInsuranceService {
             .eq(StringUtils.hasText(status), CarInsuranceProduct::getStatus, status)
             .and(StringUtils.hasText(keyword), w -> w.like(CarInsuranceProduct::getInsurerName, keyword).or().like(CarInsuranceProduct::getProductName, keyword))
             .orderByDesc(CarInsuranceProduct::getUpdateTime));
-        return page.convert(item -> copyTo(item, new InsuranceProductVO()));
+        return page.convert(item -> BeanUtils.copyTo(item, new InsuranceProductVO()));
     }
 
     @Override
@@ -124,7 +124,7 @@ public class CarInsuranceServiceImpl implements ICarInsuranceService {
             new LambdaQueryWrapper<CarInsuranceCoverageItem>());
         if (coverageItems == null || coverageItems.isEmpty()) {
             return products.stream()
-                .map(item -> copyTo(item, new InsuranceProductVO()))
+                .map(item -> BeanUtils.copyTo(item, new InsuranceProductVO()))
                 .collect(Collectors.toList());
         }
 
@@ -148,7 +148,7 @@ public class CarInsuranceServiceImpl implements ICarInsuranceService {
                     product.setCoverageConfigJson(normalizedConfig);
                     productMapper.updateById(product);
                 }
-                return copyTo(product, new InsuranceProductVO());
+                return BeanUtils.copyTo(product, new InsuranceProductVO());
             })
             .collect(Collectors.toList());
     }
@@ -285,7 +285,7 @@ public class CarInsuranceServiceImpl implements ICarInsuranceService {
             .eq(StringUtils.hasText(status), CarInsuranceCoverageItem::getStatus, status)
             .and(StringUtils.hasText(keyword), q -> q.like(CarInsuranceCoverageItem::getItemName, keyword).or().like(CarInsuranceCoverageItem::getItemCode, keyword))
             .orderByAsc(CarInsuranceCoverageItem::getSortOrder));
-        return page.convert(item -> copyTo(item, new InsuranceCoverageItemVO()));
+        return page.convert(item -> BeanUtils.copyTo(item, new InsuranceCoverageItemVO()));
     }
     @Override public Long saveCoverageItem(InsuranceCoverageItemSaveDTO dto) {
         boolean creating = dto.getId() == null;
@@ -443,12 +443,7 @@ public class CarInsuranceServiceImpl implements ICarInsuranceService {
             .in(CarInsuranceEvent::getPolicyId, policyIds)
             .orderByDesc(CarInsuranceEvent::getEventDate)
             .orderByDesc(CarInsuranceEvent::getId))
-            .convert(item -> copyTo(item, new InsuranceClaimVO()));
-    }
-
-    private <T> T copyTo(Object source, T target) {
-        BeanUtils.copyProperties(source, target);
-        return target;
+            .convert(item -> BeanUtils.copyTo(item, new InsuranceClaimVO()));
     }
 
     @Override

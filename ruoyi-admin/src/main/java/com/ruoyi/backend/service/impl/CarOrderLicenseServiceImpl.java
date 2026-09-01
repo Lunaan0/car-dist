@@ -57,7 +57,7 @@ import com.ruoyi.common.utils.StringUtils;
 import com.ruoyi.extend.service.ObjectStorageService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.dao.DuplicateKeyException;
-import org.springframework.beans.BeanUtils;
+import com.ruoyi.common.utils.bean.BeanUtils;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -932,7 +932,7 @@ public class CarOrderLicenseServiceImpl implements ICarOrderLicenseService {
 
     private CarOrderLicenseMaterialVO toMaterialVo(CarOrderLicenseMaterial source) {
         CarOrderLicenseMaterialVO target = new CarOrderLicenseMaterialVO();
-        BeanUtils.copyProperties(source, target);
+        BeanUtils.copyTo(source, target);
         target.setMaterialSource(MATERIAL_SOURCE_STAFF);
         target.setReviewTarget(REVIEW_TARGET_MATERIAL);
         return target;
@@ -963,7 +963,7 @@ public class CarOrderLicenseServiceImpl implements ICarOrderLicenseService {
 
     private CarOrderLicenseEventVO toEventVo(CarOrderLicenseEvent source) {
         CarOrderLicenseEventVO target = new CarOrderLicenseEventVO();
-        BeanUtils.copyProperties(source, target);
+        BeanUtils.copyTo(source, target);
         target.setEventContent(materialTypeNameInEvent(source.getEventContent()));
         return target;
     }

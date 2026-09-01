@@ -10,9 +10,10 @@
           <el-form-item label="账目"><el-select v-model="query.ledgerType" clearable placeholder="全部"><el-option label="常规佣金" value="commission" /><el-option label="交付服务费" value="delivery_service_fee" /></el-select></el-form-item>
           <el-form-item label="状态"><el-select v-model="query.ledgerStatus" clearable placeholder="全部"><el-option v-for="s in statuses" :key="s.value" :label="s.label" :value="s.value" /></el-select></el-form-item>
           <el-form-item><el-button type="primary" icon="el-icon-search" @click="loadLedgers">查询</el-button><el-button icon="el-icon-refresh" @click="reset">重置</el-button></el-form-item>
-          <el-form-item><el-button v-hasPermi="['dist:finance:settlement:add']" type="success" :disabled="!selected.length" @click="createSettlement">创建结算单</el-button><el-button v-hasPermi="['dist:finance:withdrawal:add']" type="warning" :disabled="!selected.length" @click="createWithdrawal">创建提现申请</el-button></el-form-item>
+          <el-form-item><el-button v-hasPermi="['dist:finance:settlement:add']" type="success" :disabled="!selectedLedgerCount" @click="createSettlement">创建结算单</el-button><el-button v-hasPermi="['dist:finance:withdrawal:add']" type="warning" :disabled="!selected.length" @click="createWithdrawal">创建提现申请</el-button></el-form-item>
         </el-form>
-        <el-table v-loading="loading" :data="ledgers" @selection-change="selected = $event"><el-table-column type="selection" width="50" /><el-table-column label="台账编号" prop="ledgerNo" min-width="180" /><el-table-column label="账目" prop="ledgerType" :formatter="formatType" width="120" /><el-table-column label="归属人" prop="beneficiaryName" /><el-table-column label="来源单号" prop="sourceNo" min-width="140" /><el-table-column label="金额" prop="amountCents" :formatter="formatCents" align="right" /><el-table-column label="状态" prop="ledgerStatus" :formatter="formatStatus" /><el-table-column label="发生时间" prop="occurredTime" width="170" /></el-table>
+        <el-alert v-if="selectedLedgerCount" :title="selectedLedgerSummary" type="info" :closable="false" show-icon class="mb16" />
+        <el-table ref="ledgerTable" v-loading="loading" :data="ledgers" row-key="id" @select="handleLedgerSelect" @selection-change="handleLedgerSelectionChange"><el-table-column type="selection" width="50" :selectable="ledgerSelectable" /><el-table-column label="台账编号" prop="ledgerNo" min-width="180" /><el-table-column label="账目" prop="ledgerType" :formatter="formatType" width="120" /><el-table-column label="归属人" prop="beneficiaryName" /><el-table-column label="来源信息" min-width="220"><template slot-scope="scope"><div class="source-cell"><div class="source-cell__title"><el-tag size="mini" type="info">{{ sourceTypeLabel(scope.row) }}</el-tag><el-tooltip :content="sourceSummary(scope.row)" placement="top"><span class="source-cell__summary">{{ sourceSummary(scope.row) }}</span></el-tooltip></div><el-button type="text" icon="el-icon-view" class="source-cell__action" @click="openLedgerSourceDetail(scope.row)">查看</el-button></div></template></el-table-column><el-table-column label="推荐奖励组" min-width="260"><template slot-scope="scope"><div v-if="scope.row.referralSettlementGroupKey" class="referral-group"><el-tag size="mini" :type="scope.row.referralSettlementGroupComplete ? 'success' : 'warning'">{{ scope.row.referralRewardType === 'car_order_bonus' ? '下单奖励' : '交付奖励' }}</el-tag><el-tooltip :content="scope.row.referralSettlementGroupComplete ? '同订单奖励已具备成组结算条件' : (scope.row.referralSettlementGroupBlockReason || '需等待同订单下单奖励与交付奖励同时可结算')" placement="top"><span class="group-status">{{ scope.row.referralSettlementGroupComplete ? '可成组结算' : (scope.row.referralSettlementGroupBlockReason || '需等待同订单另一笔奖励') }}</span></el-tooltip></div><span v-else>-</span></template></el-table-column><el-table-column label="金额" prop="amountCents" :formatter="formatCents" align="right" /><el-table-column label="状态" prop="ledgerStatus" :formatter="formatStatus" /><el-table-column label="发生时间" prop="occurredTime" width="170" /></el-table>
         <pagination v-show="total > 0" :total="total" :page.sync="query.pageNum" :limit.sync="query.pageSize" @pagination="loadLedgers" />
       </el-tab-pane>
       <el-tab-pane label="利润明细" name="profit">
@@ -141,6 +142,18 @@
         </el-table-column>
       </el-table>
     </el-dialog>
+    <el-dialog title="来源详情" :visible.sync="sourceDetailVisible" width="min(680px, 94vw)" append-to-body @closed="sourceTechnicalTraceActive = []">
+      <div v-loading="sourceDetailLoading" class="source-detail">
+        <el-alert v-if="!sourceDetailLoading && sourceDetail && sourceDetail.sourceExists === false" title="来源记录已不存在或暂不可用，以下审计信息仍可用于追溯。" type="warning" :closable="false" show-icon class="mb16" />
+        <el-empty v-if="!sourceDetailLoading && !sourceDetail.ledgerId" description="暂无来源详情" />
+        <template v-else>
+          <div class="source-detail__section"><div class="source-detail__heading">来源概览</div><el-descriptions :column="2" border size="small"><el-descriptions-item label="来源类型">{{ sourceDetail.sourceTypeLabel || '其他来源' }}</el-descriptions-item><el-descriptions-item label="业务类型">{{ sourceDetail.businessTypeLabel || '其他业务' }}</el-descriptions-item><el-descriptions-item label="来源摘要" :span="2">{{ sourceDetail.sourceSummary || '暂无来源信息' }}</el-descriptions-item><el-descriptions-item label="来源状态">{{ sourceDetail.sourceStatusLabel || '状态暂不可用' }}</el-descriptions-item><el-descriptions-item label="发生时间">{{ sourceDetail.occurredTime || '-' }}</el-descriptions-item></el-descriptions></div>
+          <div class="source-detail__section"><div class="source-detail__heading">业务摘要</div><el-descriptions :column="2" border size="small"><el-descriptions-item label="门店">{{ sourceDetail.storeName || '暂无门店信息' }}</el-descriptions-item><el-descriptions-item label="受益人">{{ sourceDetail.beneficiaryName || '暂无受益人信息' }}</el-descriptions-item><el-descriptions-item label="金额">{{ money(sourceDetail.amountCents) }}</el-descriptions-item><el-descriptions-item label="台账状态">{{ formatStatus(null, null, sourceDetail.ledgerStatus) }}</el-descriptions-item></el-descriptions></div>
+          <div class="source-detail__section source-detail__audit"><div class="source-detail__heading">审计信息</div><el-descriptions :column="1" border size="small"><el-descriptions-item label="来源类型">{{ sourceDetail.sourceTypeLabel || '其他来源' }}</el-descriptions-item><el-descriptions-item label="业务类型">{{ sourceDetail.businessTypeLabel || '其他业务' }}</el-descriptions-item><el-descriptions-item :label="sourceDetail.displayBusinessNoLabel || '业务编号'"><el-tooltip v-if="sourceDetail.displayBusinessNo" :content="sourceDetail.displayBusinessNo" placement="top"><span class="source-detail__business-no">{{ sourceDetail.displayBusinessNo }}</span></el-tooltip><span v-else>暂无可读业务编号</span></el-descriptions-item></el-descriptions></div>
+          <el-collapse v-model="sourceTechnicalTraceActive" class="source-detail__trace"><el-collapse-item title="技术追溯信息" name="technical"><el-descriptions :column="1" border size="small"><el-descriptions-item label="原始来源类型">{{ sourceDetail.audit && sourceDetail.audit.sourceType || '-' }}</el-descriptions-item><el-descriptions-item label="原始来源记录ID">{{ sourceDetail.audit && sourceDetail.audit.sourceId || '-' }}</el-descriptions-item><el-descriptions-item label="原始来源单号">{{ sourceDetail.audit && sourceDetail.audit.sourceNo || '-' }}</el-descriptions-item><el-descriptions-item v-if="sourceDetail.audit && sourceDetail.audit.referralRecordId" label="推荐记录ID">{{ sourceDetail.audit.referralRecordId }}</el-descriptions-item><el-descriptions-item v-if="sourceDetail.audit && sourceDetail.audit.carOrderId" label="关联购车订单ID">{{ sourceDetail.audit.carOrderId }}</el-descriptions-item></el-descriptions></el-collapse-item></el-collapse>
+        </template>
+      </div>
+    </el-dialog>
     <el-dialog title="调整业务员门店" :visible.sync="moveSalesmanDialogVisible" width="520px" append-to-body>
       <el-form ref="moveSalesmanForm" :model="moveSalesmanForm" :rules="moveSalesmanRules" label-width="100px">
         <el-form-item label="业务员"><el-input :value="moveSalesmanForm.salesmanName" disabled /></el-form-item>
@@ -161,12 +174,12 @@
 </template>
 
 <script>
-import { adjustDividendBatchItemTax, adjustIncomeAllocation, auditFinanceSettlement, auditFinanceWithdrawal, confirmProfitItem, createDividendBatch, createFinanceSettlement, createFinanceWithdrawal, excludeDividendAllocation, getDividendBatch, getFinanceOverview, getFixedCommissionRule, getVehicleProfit, listDividendBatches, listFinanceLedgers, listFinanceSettlements, listFinanceWithdrawals, listIncomeAllocations, listProfitItems, listStoreOrganizations, listTaxRules, moveStoreSalesman, payFinanceWithdrawal, previewDividendBatch, reverseProfitItem, saveProfitItem, saveTaxRule, settleDividendBatch, updateFixedCommissionRule } from '@/api/dist/financeCenter'
+import { adjustDividendBatchItemTax, adjustIncomeAllocation, auditFinanceSettlement, auditFinanceWithdrawal, confirmProfitItem, createDividendBatch, createFinanceSettlement, createFinanceWithdrawal, excludeDividendAllocation, getDividendBatch, getFinanceLedgerSourceDetail, getFinanceOverview, getFixedCommissionRule, getVehicleProfit, listDividendBatches, listFinanceLedgers, listFinanceSettlements, listFinanceWithdrawals, listIncomeAllocations, listProfitItems, listStoreOrganizations, listTaxRules, moveStoreSalesman, payFinanceWithdrawal, previewDividendBatch, reverseProfitItem, saveProfitItem, saveTaxRule, settleDividendBatch, updateFixedCommissionRule } from '@/api/dist/financeCenter'
 export default {
   name: 'DistFinanceCenter',
   data() {
     return {
-      activeTab: 'ledger', overview: {}, ledgers: [], settlements: [], withdrawals: [], selected: [],
+      activeTab: 'ledger', overview: {}, ledgers: [], settlements: [], withdrawals: [], selected: [], selectedLedgerMap: {}, sourceDetailVisible: false, sourceDetailLoading: false, sourceDetail: {}, sourceDetailCache: {}, sourceTechnicalTraceActive: [],
       loading: false, settlementLoading: false, withdrawalLoading: false, total: 0, withdrawalTotal: 0,
       query: { pageNum: 1, pageSize: 20 },
       withdrawalQuery: { pageNum: 1, pageSize: 20, id: undefined, withdrawalNo: undefined, applicantName: undefined, auditStatus: undefined },
@@ -198,7 +211,7 @@ export default {
       taxRulesForm: { roleLevel: [{ required: true, message: '请选择角色层级', trigger: 'change' }], incomeType: [{ required: true, message: '请输入收益类型', trigger: 'blur' }], taxRate: [{ required: true, message: '请输入税率', trigger: 'change' }], exemptionYuan: [{ required: true, message: '请输入免征额', trigger: 'change' }], effectiveFrom: [{ required: true, message: '请选择生效时间', trigger: 'change' }] }
     }
   },
-  computed: { cards() { return [{ label: '全网营收', value: this.yuan(this.overview.totalRevenueYuan) }, { label: '现金支出', value: this.yuan(this.overview.cashExpenseYuan) }, { label: '现金净营收', value: this.yuan(this.overview.cashNetRevenueYuan) }, { label: '可结算', value: this.money(this.overview.availableAmountCents) }, { label: '结算中', value: this.money(this.overview.settlingAmountCents) }, { label: '待审核提现', value: this.overview.pendingWithdrawalCount || 0 }] } },
+  computed: { cards() { return [{ label: '全网营收', value: this.yuan(this.overview.totalRevenueYuan) }, { label: '现金支出', value: this.yuan(this.overview.cashExpenseYuan) }, { label: '现金净营收', value: this.yuan(this.overview.cashNetRevenueYuan) }, { label: '可结算', value: this.money(this.overview.availableAmountCents) }, { label: '结算中', value: this.money(this.overview.settlingAmountCents) }, { label: '待审核提现', value: this.overview.pendingWithdrawalCount || 0 }] }, selectedLedgerCount() { return Object.keys(this.selectedLedgerMap).length }, selectedLedgerSummary() { const total = Object.values(this.selectedLedgerMap).reduce((sum, item) => sum + Number(item.amountCents || 0), 0); return `已选择 ${this.selectedLedgerCount} 笔台账${this.selectedLedgerCount > 1 ? '（推荐奖励已自动成组）' : ''}，合计 ${this.money(total)}` } },
   created() { this.loadOverview(); this.loadLedgers(); this.syncWithdrawalFromRoute() },
   watch: {
     '$route.query.withdrawalId'() { this.syncWithdrawalFromRoute() },
@@ -210,8 +223,10 @@ export default {
     yuanToCents(value) { return Math.round(Number(value || 0) * 100) },
     percent(value) { return `${Number(value || 0).toFixed(2)}%` },
     formatCents(row, col, value) { return this.money(value) },
-    formatType(row, col, value) { return value === 'commission' ? '常规佣金' : value === 'delivery_service_fee' ? '交付服务费' : value },
-    formatStatus(row, col, value) { const item = this.statuses.find(s => s.value === value); return item ? item.label : value },
+    formatType(row, col, value) { const labels = { commission: '常规佣金', delivery_service_fee: '交付服务费', monthly_dividend: '月度分红', platform_retained: '平台留存' }; return labels[value] || (value ? '其他账目' : '账目暂不可用') },
+    formatStatus(row, col, value) { const item = this.statuses.find(s => s.value === value); return item ? item.label : '状态暂不可用' },
+    sourceTypeLabel(row) { const labels = { referral_income: '荐店奖励', car_order_commission: '购车订单佣金', car_order_service_fee: '购车交付服务费', accessory_order_commission: '配件订单佣金', charging_order_commission: '充电订单佣金', maintenance_order_commission: '维保订单佣金', rescue_order_commission: '道路救援佣金', insurance_policy_commission: '保险保单佣金', manual_adjustment: '人工调账', manual_recovery: '人工追偿' }; return row && (row.sourceTypeLabel || labels[row.sourceType]) || '其他来源' },
+    sourceSummary(row) { return row && (row.sourceSummary || row.displayBusinessNo || row.sourceNo) || '暂无来源信息' },
     formatProfitCategory(row, col, value) { const item = this.profitCategories.find(s => s.value === value); return item ? item.label : value },
     profitStatusLabel(value) { return value === 'confirmed' ? '已确认' : value === 'reversed' ? '已冲正' : '资料不完整' },
     formatRoleLevel(row, col, value) { const item = this.roleLevels.find(s => s.value === value); return value === 'all' ? '全部角色' : item ? item.label : value },
@@ -221,7 +236,8 @@ export default {
     withdrawalStatusMeta(value) { return this.withdrawalStatuses.find(item => item.value === value) || { label: value || '未知', type: 'info' } },
     paymentChannelLabel(value) { const item = this.paymentChannels.find(channel => channel.value === value); return item ? item.label : value || '-' },
     loadOverview() { getFinanceOverview().then(res => { this.overview = res.data || {} }) },
-    loadLedgers() { this.loading = true; listFinanceLedgers(this.query).then(res => { const page = res.data || {}; this.ledgers = page.records || []; this.total = Number(page.total || 0) }).finally(() => { this.loading = false }) },
+    loadLedgers() { this.clearLedgerSelection(); this.sourceDetailCache = {}; this.sourceDetail = {}; this.sourceTechnicalTraceActive = []; this.sourceDetailVisible = false; this.loading = true; listFinanceLedgers(this.query).then(res => { const page = res.data || {}; this.ledgers = page.records || []; this.total = Number(page.total || 0) }).finally(() => { this.loading = false }) },
+    openLedgerSourceDetail(row) { if (!row || !row.id) return; this.sourceTechnicalTraceActive = []; const cached = this.sourceDetailCache[row.id]; if (cached) { this.sourceDetail = cached; this.sourceDetailVisible = true; return } this.sourceDetail = {}; this.sourceDetailVisible = true; this.sourceDetailLoading = true; getFinanceLedgerSourceDetail(row.id).then(res => { const detail = res.data || {}; this.$set(this.sourceDetailCache, row.id, detail); this.sourceDetail = detail }).catch(() => { this.sourceDetailVisible = false; this.$modal.msgError('来源详情加载失败，请稍后重试') }).finally(() => { this.sourceDetailLoading = false }) },
     loadSettlements() { this.settlementLoading = true; listFinanceSettlements({ pageNum: 1, pageSize: 100 }).then(res => { this.settlements = (res.data || {}).records || [] }).finally(() => { this.settlementLoading = false }) },
     loadProfits() { this.profitLoading = true; listProfitItems(this.profitQuery).then(res => { const page = res.data || {}; this.profits = page.records || []; this.profitTotal = Number(page.total || 0) }).finally(() => { this.profitLoading = false }) },
     showVehicleProfit() {
@@ -276,7 +292,34 @@ export default {
     },
     loadCurrentTab() { const loaders = { settlement: this.loadSettlements, withdrawal: this.loadWithdrawals, profit: this.loadProfits, allocation: this.loadAllocations, fixedCommission: this.loadFixedCommission, storeOrganization: this.loadStoreOrganizations, dividend: this.loadDividendBatches, tax: this.loadTaxRules }; const loader = loaders[this.activeTab]; if (loader) loader.call(this) },
     reset() { this.query = { pageNum: 1, pageSize: 20 }; this.loadLedgers() },
-    createSettlement() { if (this.selected.some(item => item.ledgerStatus !== 'available')) return this.$modal.msgError('结算单只能选择可结算台账'); createFinanceSettlement({ ledgerIds: this.selected.map(item => item.id) }).then(() => { this.$modal.msgSuccess('结算单已创建'); this.refresh(); this.activeTab = 'settlement'; this.loadSettlements() }) },
+    ledgerSelectable(row) { return !(row.referralSettlementGroupKey && row.ledgerStatus === 'available' && row.referralSettlementGroupComplete === false) },
+    handleLedgerSelectionChange(selection) {
+      const visibleIds = new Set(this.ledgers.map(row => row.id))
+      visibleIds.forEach(id => { this.$delete(this.selectedLedgerMap, id) })
+      selection.forEach(row => { this.$set(this.selectedLedgerMap, row.id, row) })
+      this.selected = this.ledgers.filter(row => this.selectedLedgerMap[row.id])
+    },
+    handleLedgerSelect(selection, row) {
+      if (!row.referralSettlementGroupKey || row.ledgerStatus !== 'available') return
+      const checked = selection.some(item => item.id === row.id)
+      if (!row.referralSettlementGroupComplete) {
+        if (checked) {
+          this.$nextTick(() => this.$refs.ledgerTable.toggleRowSelection(row, false))
+          this.$modal.msgError(row.referralSettlementGroupBlockReason || '需等待同订单下单奖励与交付奖励同时可结算')
+        }
+        return
+      }
+      const paired = row.pairedLedgerId && this.ledgers.find(item => item.id === row.pairedLedgerId)
+      if (paired) this.$nextTick(() => this.$refs.ledgerTable.toggleRowSelection(paired, checked))
+      if (row.pairedLedgerId) {
+        if (checked) this.$set(this.selectedLedgerMap, row.pairedLedgerId, paired || { id: row.pairedLedgerId, amountCents: row.pairedLedgerAmountCents, ledgerStatus: 'available' })
+        else this.$delete(this.selectedLedgerMap, row.pairedLedgerId)
+      }
+      if (!checked) this.$delete(this.selectedLedgerMap, row.id)
+      this.selected = this.ledgers.filter(item => this.selectedLedgerMap[item.id])
+    },
+    clearLedgerSelection() { this.selected = []; this.selectedLedgerMap = {}; if (this.$refs.ledgerTable) this.$refs.ledgerTable.clearSelection() },
+    createSettlement() { const rows = Object.values(this.selectedLedgerMap); if (rows.some(item => item.ledgerStatus && item.ledgerStatus !== 'available')) return this.$modal.msgError('结算单只能选择可结算台账'); createFinanceSettlement({ ledgerIds: rows.map(item => item.id) }).then(() => { this.$modal.msgSuccess('结算单已创建'); this.refresh(); this.activeTab = 'settlement'; this.loadSettlements() }) },
     createWithdrawal() { const rows = this.selected; if (rows.some(item => item.ledgerStatus !== 'settled') || new Set(rows.map(item => item.beneficiaryUserId)).size !== 1) return this.$modal.msgError('提现只能选择同一申请人的已入账可提现台账'); createFinanceWithdrawal({ applicantUserId: rows[0].beneficiaryUserId, applyAmountCents: rows.reduce((sum, item) => sum + Number(item.amountCents || 0), 0), ledgerIds: rows.map(item => item.id) }).then(() => { this.$modal.msgSuccess('提现申请已创建'); this.refresh(); this.activeTab = 'withdrawal'; this.loadWithdrawals() }) },
     auditSettlement(row, action) {
       if (action === 'pay') {
@@ -311,6 +354,6 @@ export default {
 }
 </script>
 <style scoped>
-.summary-row{margin-bottom:16px}.summary-card{min-height:76px;padding:14px;border:1px solid #dcdfe6;border-radius:4px;background:#fff}.summary-card strong{display:block;margin-top:10px;font-size:21px;font-variant-numeric:tabular-nums}.mb16{margin-bottom:16px}.query-form{padding:14px 14px 0;margin-bottom:14px;background:#f8f9fb;border:1px solid #ebeef5}.query-form .el-input{width:210px}.query-form .el-select{width:160px}.table-subtext{color:#606266;font-size:12px;line-height:20px}.danger{color:#f56c6c}.toolbar-row{display:flex;align-items:center;gap:10px;margin-bottom:14px}.vehicle-profit-summary{margin-bottom:16px}.vehicle-profit-detail{min-height:180px}.commission-config-form{max-width:980px}.commission-config-form .el-input-number{width:150px}.form-suffix{margin-left:8px;color:#606266;font-size:12px}.member-tag{margin:0 6px 6px 0}.member-tag--salesman{cursor:pointer}.member-tag--salesman:hover{border-color:#409eff;color:#409eff}.el-table{font-variant-numeric:tabular-nums}
-@media (max-width:768px){.summary-card{margin-bottom:10px}.query-form{padding:12px 12px 0}.query-form .el-input,.query-form .el-select{width:100%}.toolbar-row{align-items:stretch;flex-direction:column}.toolbar-row .el-date-editor,.toolbar-row .el-button{width:100%;margin-left:0}}
+.summary-row{margin-bottom:16px}.summary-card{min-height:76px;padding:14px;border:1px solid #dcdfe6;border-radius:4px;background:#fff}.summary-card strong{display:block;margin-top:10px;font-size:21px;font-variant-numeric:tabular-nums}.mb16{margin-bottom:16px}.query-form{padding:14px 14px 0;margin-bottom:14px;background:#f8f9fb;border:1px solid #ebeef5}.query-form .el-input{width:210px}.query-form .el-select{width:160px}.table-subtext{color:#606266;font-size:12px;line-height:20px}.referral-group{display:flex;align-items:center;min-width:0;min-height:28px;white-space:nowrap}.referral-group .el-tag{flex:0 0 auto}.group-status{display:block;overflow:hidden;min-width:0;margin-left:8px;color:#606266;font-size:12px;text-overflow:ellipsis;white-space:nowrap}.danger{color:#f56c6c}.toolbar-row{display:flex;align-items:center;gap:10px;margin-bottom:14px}.vehicle-profit-summary{margin-bottom:16px}.vehicle-profit-detail{min-height:180px}.commission-config-form{max-width:980px}.commission-config-form .el-input-number{width:150px}.form-suffix{margin-left:8px;color:#606266;font-size:12px}.member-tag{margin:0 6px 6px 0}.member-tag--salesman{cursor:pointer}.member-tag--salesman:hover{border-color:#409eff;color:#409eff}.source-cell{display:flex;align-items:center;min-width:0;gap:8px}.source-cell__title{display:flex;align-items:center;min-width:0;flex:1;gap:6px}.source-cell__summary{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#303133;min-width:0}.source-cell__action{flex:0 0 auto;padding:0}.source-detail__section{margin-bottom:18px}.source-detail__heading{margin-bottom:8px;font-size:14px;font-weight:600;color:#303133}.source-detail .el-descriptions__body{word-break:break-all}.source-detail__audit{margin-bottom:8px}.source-detail__business-no{display:block;overflow:hidden;max-width:100%;text-overflow:ellipsis;white-space:nowrap}.source-detail__trace{border-bottom:0}.source-detail__trace ::v-deep .el-collapse-item__header{height:42px;color:#606266;font-size:13px}.source-detail__trace ::v-deep .el-collapse-item__wrap{border-bottom:0}.source-detail__trace ::v-deep .el-collapse-item__content{padding-bottom:0}.el-table{font-variant-numeric:tabular-nums}
+@media (max-width:768px){.summary-card{margin-bottom:10px}.query-form{padding:12px 12px 0}.query-form .el-input,.query-form .el-select{width:100%}.toolbar-row{align-items:stretch;flex-direction:column}.toolbar-row .el-date-editor,.toolbar-row .el-button{width:100%;margin-left:0}.source-cell{gap:4px}.source-cell__title{display:flex;flex:1;min-width:0}.source-cell__title .el-tag{margin-right:4px}.source-cell__summary{display:block;min-width:0;white-space:nowrap;word-break:normal}.source-detail .el-descriptions{width:100%}.source-detail .el-descriptions-item__label{width:88px}}
 </style>

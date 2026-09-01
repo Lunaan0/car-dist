@@ -11,12 +11,16 @@ import com.ruoyi.backend.entity.dto.DistUserParentBindDTO;
 import com.ruoyi.backend.entity.dto.DistUserPasswordResetDTO;
 import com.ruoyi.backend.entity.dto.DistUserRegionUpdateDTO;
 import com.ruoyi.backend.entity.dto.DistUserStatusUpdateDTO;
+import com.ruoyi.backend.entity.dto.OwnerUserManageQueryDTO;
+import com.ruoyi.backend.entity.dto.OwnerUserManageSaveDTO;
+import com.ruoyi.backend.entity.dto.OwnerUserStatusUpdateDTO;
 import com.ruoyi.backend.entity.vo.DistUserArchiveVO;
 import com.ruoyi.backend.entity.vo.DistUserChangeLogVO;
 import com.ruoyi.backend.entity.vo.DistUserDashboardVO;
 import com.ruoyi.backend.entity.vo.DistUserManageVO;
 import com.ruoyi.backend.entity.vo.DistUserOptionVO;
 import com.ruoyi.backend.entity.vo.DistUserTreeNodeVO;
+import com.ruoyi.backend.entity.vo.OwnerUserManageVO;
 import com.ruoyi.common.exception.ServiceException;
 
 import java.util.List;
@@ -92,4 +96,12 @@ public interface IDistUserService extends IService<DistUser> {
      * @return true 表示本次完成新绑定；false 表示已绑定同一推广人（幂等命中）
      */
     boolean bindPromoter(Long distUserId, String promotionCode);
+
+    IPage<OwnerUserManageVO> listOwnerManagePage(OwnerUserManageQueryDTO query);
+
+    OwnerUserManageVO getOwnerManageInfo(Long id);
+
+    void editOwnerUser(OwnerUserManageSaveDTO dto);
+
+    void updateOwnerUserStatus(OwnerUserStatusUpdateDTO dto);
 }

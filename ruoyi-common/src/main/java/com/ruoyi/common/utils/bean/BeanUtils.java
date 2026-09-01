@@ -5,6 +5,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import java.util.function.Supplier;
 
 /**
  * Bean 工具类
@@ -23,8 +24,38 @@ public class BeanUtils extends org.springframework.beans.BeanUtils
     private static final Pattern SET_PATTERN = Pattern.compile("set(\\p{javaUpperCase}\\w*)");
 
     /**
+     * 将源对象同名属性复制到已创建的目标对象。
+     *
+     * <p>这里只负责无业务含义的同名属性复制；枚举转换、默认值、脱敏以及关联数据补充，
+     * 仍由所属服务在调用前后显式处理，避免公共工具吞掉接口差异。</p>
+     *
+     * @param source 源对象
+     * @param target 目标对象
+     * @param <T> 目标对象类型
+     * @return 已完成同名属性复制的目标对象
+     */
+    public static <T> T copyTo(Object source, T target)
+    {
+        copyProperties(source, target);
+        return target;
+    }
+
+    /**
+     * 创建目标对象并复制源对象的同名属性，适用于分页或集合转换。
+     *
+     * @param source 源对象
+     * @param targetFactory 目标对象工厂
+     * @param <T> 目标对象类型
+     * @return 已完成同名属性复制的目标对象
+     */
+    public static <T> T copyTo(Object source, Supplier<T> targetFactory)
+    {
+        return copyTo(source, targetFactory.get());
+    }
+
+    /**
      * Bean属性复制工具方法。
-     * 
+     *
      * @param dest 目标对象
      * @param src 源对象
      */

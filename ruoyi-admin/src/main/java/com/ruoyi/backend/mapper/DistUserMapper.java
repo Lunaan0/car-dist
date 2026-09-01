@@ -5,6 +5,7 @@ import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.ruoyi.backend.entity.domain.DistUser;
 import com.ruoyi.backend.entity.vo.DistUserManageVO;
+import com.ruoyi.backend.entity.vo.OwnerUserManageVO;
 import com.ruoyi.backend.entity.vo.MarketingManagerAdminVO;
 import org.apache.ibatis.annotations.Param;
 
@@ -29,6 +30,13 @@ public interface DistUserMapper extends BaseMapper<DistUser> {
     DistUserManageVO selectManageDetail(@Param("id") Long id);
 
     DistUser selectManageUser(@Param("id") Long id);
+
+    IPage<OwnerUserManageVO> selectOwnerManagePage(Page<OwnerUserManageVO> page,
+        @Param("keyword") String keyword, @Param("phone") String phone, @Param("status") Boolean status,
+        @Param("provinceName") String provinceName, @Param("cityName") String cityName,
+        @Param("districtName") String districtName);
+
+    OwnerUserManageVO selectOwnerManageDetail(@Param("id") Long id);
 
     IPage<MarketingManagerAdminVO> selectMarketingManagerApplicationPage(
         Page<MarketingManagerAdminVO> page,

@@ -16,12 +16,16 @@ import com.ruoyi.backend.entity.dto.DistUserParentBindDTO;
 import com.ruoyi.backend.entity.dto.DistUserPasswordResetDTO;
 import com.ruoyi.backend.entity.dto.DistUserRegionUpdateDTO;
 import com.ruoyi.backend.entity.dto.DistUserStatusUpdateDTO;
+import com.ruoyi.backend.entity.dto.OwnerUserManageQueryDTO;
+import com.ruoyi.backend.entity.dto.OwnerUserManageSaveDTO;
+import com.ruoyi.backend.entity.dto.OwnerUserStatusUpdateDTO;
 import com.ruoyi.backend.entity.vo.DistUserArchiveVO;
 import com.ruoyi.backend.entity.vo.DistUserChangeLogVO;
 import com.ruoyi.backend.entity.vo.DistUserDashboardVO;
 import com.ruoyi.backend.entity.vo.DistUserManageVO;
 import com.ruoyi.backend.entity.vo.DistUserOptionVO;
 import com.ruoyi.backend.entity.vo.DistUserTreeNodeVO;
+import com.ruoyi.backend.entity.vo.OwnerUserManageVO;
 import com.ruoyi.backend.enums.DistUserLevel;
 import com.ruoyi.backend.enums.DistUserRoleType;
 import com.ruoyi.backend.mapper.DistStoreMapper;
@@ -32,6 +36,7 @@ import com.ruoyi.backend.service.DistAccessScopeService;
 import com.ruoyi.backend.service.DistOrganizationTreeService;
 import com.ruoyi.backend.service.DistributorEligibilityService;
 import com.ruoyi.backend.service.IDistUserService;
+import com.ruoyi.backend.service.AppTokenService;
 import com.ruoyi.backend.service.StoreReferralService;
 import com.ruoyi.backend.utils.EnumUtils;
 import com.ruoyi.backend.utils.DistUserDisplayUtils;
@@ -73,6 +78,9 @@ public class DistUserServiceImpl extends ServiceImpl<DistUserMapper, DistUser> i
     private final DistUserChangeLogService distUserChangeLogService;
     private final DistAccessScopeService distAccessScopeService;
     private final StoreReferralService storeReferralService;
+    /** 车主停用后撤销 App 会话；使用字段注入保持既有服务测试构造器兼容。 */
+    @Autowired
+    private AppTokenService appTokenService;
 
     @Autowired
     private DistributorEligibilityService distributorEligibilityService;
@@ -374,6 +382,69 @@ public class DistUserServiceImpl extends ServiceImpl<DistUserMapper, DistUser> i
         }
         distUserChangeLogService.record(distUser.getId(), "STATUS_UPDATE", "冻结启用账号", before, distUser,
             "账号状态切换为" + (Boolean.TRUE.equals(dto.getStatus()) ? "停用" : "启用") + "，在岗状态为" + dto.getJobStatus(), dto.getRemark());
+    }
+
+    @Override
+    public IPage<OwnerUserManageVO> listOwnerManagePage(OwnerUserManageQueryDTO query) {
+        Page<OwnerUserManageVO> page = new Page<>(PageUtils.normalizePageNum(query.getPageNum()),
+            PageUtils.normalizePageSize(query.getPageSize(), 10, 100));
+        return baseMapper.selectOwnerManagePage(page, normalizeText(query.getKeyword()), normalizeText(query.getPhone()),
+            query.getStatus(), normalizeText(query.getProvinceName()), normalizeText(query.getCityName()),
+            normalizeText(query.getDistrictName()));
+    }
+
+    @Override
+    public OwnerUserManageVO getOwnerManageInfo(Long id) {
+        if (id == null) throw new ServiceException("车主用户ID不能为空");
+        OwnerUserManageVO result = baseMapper.selectOwnerManageDetail(id);
+        if (result == null) throw new ServiceException("车主用户不存在");
+        return result;
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void editOwnerUser(OwnerUserManageSaveDTO dto) {
+        DistUser user = requireOwnerUser(dto.getId());
+        DistUser before = copyUser(user);
+        user.setUsername(normalizeText(dto.getUsername()));
+        user.setRealName(normalizeText(dto.getRealName()));
+        user.setIdCardNo(normalizeText(dto.getIdCardNo()));
+        user.setEmail(normalizeText(dto.getEmail()));
+        user.setPhone(normalizeText(dto.getPhone()));
+        user.setAvatar(normalizeText(dto.getAvatar()));
+        user.setProvinceName(normalizeText(dto.getProvinceName()));
+        user.setCityName(normalizeText(dto.getCityName()));
+        user.setDistrictName(normalizeText(dto.getDistrictName()));
+        if (dto.getStatus() != null) user.setStatus(dto.getStatus());
+        user.setRemark(normalizeText(dto.getRemark()));
+        if (!checkPhoneUnique(user)) throw new ServiceException("修改车主资料失败，手机号已存在");
+        user.setUpdateBy(SecurityUtils.getUsername());
+        if (!updateById(user)) throw new ServiceException("修改车主资料失败");
+        distUserChangeLogService.record(user.getId(), "OWNER_PROFILE_UPDATE", "编辑车主档案", before, user,
+            "后台更新车主基础资料", dto.getRemark());
+        if (Boolean.TRUE.equals(user.getStatus())) appTokenService.forceLogout(user.getId());
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void updateOwnerUserStatus(OwnerUserStatusUpdateDTO dto) {
+        DistUser user = requireOwnerUser(dto.getId());
+        DistUser before = copyUser(user);
+        user.setStatus(dto.getStatus());
+        user.setUpdateBy(SecurityUtils.getUsername());
+        if (!updateById(user)) throw new ServiceException("更新车主账号状态失败");
+        distUserChangeLogService.record(user.getId(), "OWNER_STATUS_UPDATE", "车主账号状态", before, user,
+            "账号状态切换为" + (Boolean.TRUE.equals(dto.getStatus()) ? "停用" : "启用"), dto.getRemark());
+        if (Boolean.TRUE.equals(dto.getStatus())) appTokenService.forceLogout(user.getId());
+    }
+
+    private DistUser requireOwnerUser(Long id) {
+        DistUser user = getById(id);
+        if (user == null || user.getRoleType() != DistUserRoleType.OWNER
+            || !Objects.equals(user.getLevel(), DistUserLevel.OWNER)) {
+            throw new ServiceException("车主用户不存在");
+        }
+        return user;
     }
 
     /**

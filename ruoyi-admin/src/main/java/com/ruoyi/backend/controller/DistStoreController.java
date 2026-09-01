@@ -4,6 +4,8 @@ import java.util.List;
 
 import com.ruoyi.backend.entity.domain.DistStore;
 import com.ruoyi.backend.entity.dto.DistStoreContractProofUpdateDTO;
+import com.ruoyi.backend.entity.dto.DistStoreContractProofAuditDTO;
+import com.ruoyi.backend.entity.dto.DistStoreRegionUpdateDTO;
 import com.ruoyi.backend.entity.vo.DistStoreManageVo;
 import com.ruoyi.backend.entity.vo.DistStoreDetailVO;
 import com.ruoyi.backend.entity.vo.DistStoreOptionVO;
@@ -14,6 +16,9 @@ import com.ruoyi.common.core.domain.Result;
 import com.ruoyi.common.enums.BusinessType;
 import com.ruoyi.common.utils.poi.ExcelUtil;
 import com.ruoyi.backend.service.IDistStoreService;
+import com.ruoyi.backend.service.StoreContractProofAuditService;
+import com.ruoyi.backend.service.StoreReferralDiagnosticService;
+import com.ruoyi.common.utils.SecurityUtils;
 import lombok.RequiredArgsConstructor;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.validation.annotation.Validated;
@@ -33,6 +38,8 @@ import org.springframework.web.bind.annotation.RestController;
 public class DistStoreController {
 
     private final IDistStoreService distStoreService;
+    private final StoreContractProofAuditService storeContractProofAuditService;
+    private final StoreReferralDiagnosticService storeReferralDiagnosticService;
 
     @PreAuthorize("@ss.hasPermi('dist:store:list')")
     @PostMapping("/list")
@@ -60,11 +67,34 @@ public class DistStoreController {
         return Result.success(distStoreService.getManageInfo(id));
     }
 
+    @PreAuthorize("@ss.hasPermi('dist:store:query')")
+    @GetMapping("/{id}/promotion-diagnostic")
+    public Result<java.util.Map<String, Object>> promotionDiagnostic(@PathVariable Long id) {
+        return Result.success(storeReferralDiagnosticService.diagnose(id));
+    }
+
     @PreAuthorize("@ss.hasPermi('dist:store:edit')")
     @Log(title = "分销门店管理", businessType = BusinessType.UPDATE)
     @PutMapping
     public Result<Void> edit(@Validated @RequestBody DistStoreContractProofUpdateDTO dto) {
         distStoreService.updateContractProof(dto);
+        return Result.success();
+    }
+
+    @PreAuthorize("@ss.hasPermi('dist:store:edit')")
+    @Log(title = "门店行政区域", businessType = BusinessType.UPDATE)
+    @PutMapping("/{id}/region")
+    public Result<Void> updateRegion(@PathVariable Long id, @RequestBody DistStoreRegionUpdateDTO dto) {
+        distStoreService.updateRegion(id, dto);
+        return Result.success();
+    }
+
+    @PreAuthorize("@ss.hasPermi('dist:store:audit')")
+    @Log(title = "门店签约证明审核", businessType = BusinessType.UPDATE)
+    @PutMapping("/{id}/audit")
+    public Result<Void> audit(@PathVariable Long id,
+                              @Validated @RequestBody DistStoreContractProofAuditDTO dto) {
+        storeContractProofAuditService.audit(id, dto, SecurityUtils.getUserId(), SecurityUtils.getUsername());
         return Result.success();
     }
 

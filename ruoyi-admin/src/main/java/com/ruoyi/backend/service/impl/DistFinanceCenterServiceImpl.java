@@ -15,6 +15,7 @@ import com.ruoyi.backend.entity.domain.DistFinanceWithdrawalItem;
 import com.ruoyi.backend.entity.domain.DistUserBankCard;
 import com.ruoyi.backend.entity.domain.DistReferralIncomeDetail;
 import com.ruoyi.backend.entity.domain.DistReferralRecord;
+import com.ruoyi.backend.entity.domain.DistStore;
 import com.ruoyi.backend.entity.domain.DistUser;
 import com.ruoyi.backend.entity.domain.DistAccessoryOrder;
 import com.ruoyi.backend.entity.domain.DistChargingOrder;
@@ -40,6 +41,7 @@ import com.ruoyi.backend.enums.OrderStatus;
 import com.ruoyi.backend.entity.vo.FinanceOverviewVO;
 import com.ruoyi.backend.entity.vo.FinanceReconciliationVO;
 import com.ruoyi.backend.entity.vo.FinanceLedgerVO;
+import com.ruoyi.backend.entity.vo.FinanceLedgerSourceDetailVO;
 import com.ruoyi.backend.entity.vo.FinanceSettlementVO;
 import com.ruoyi.backend.entity.vo.FinanceWithdrawalVO;
 import com.ruoyi.backend.entity.vo.DistReportOverviewVO;
@@ -60,6 +62,7 @@ import com.ruoyi.backend.service.IDistReportCenterService;
 import com.ruoyi.backend.service.DistReferralIncomeDetailService;
 import com.ruoyi.backend.service.DistReferralRecordService;
 import com.ruoyi.backend.service.IDistUserService;
+import com.ruoyi.backend.service.IDistStoreService;
 import com.ruoyi.backend.service.IDistUserBankCardService;
 import com.ruoyi.backend.service.DistBusinessAttributionSnapshotService;
 import com.ruoyi.backend.service.DistMessageNotifyService;
@@ -80,20 +83,21 @@ import org.springframework.stereotype.Service;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.dao.DuplicateKeyException;
-import org.springframework.beans.BeanUtils;
+import com.ruoyi.common.utils.bean.BeanUtils;
 
 import java.time.LocalDateTime;
 import java.time.LocalDate;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.util.Collection;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.LinkedHashMap;
 import java.util.Objects;
+import java.util.Set;
 import java.util.function.Function;
-import java.util.function.Supplier;
 import java.util.stream.Collectors;
 
 /**
@@ -126,6 +130,7 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
     private final DistReferralRecordService referralRecordService;
     private final ICarOrderService carOrderService;
     private final IDistUserService distUserService;
+    private final IDistStoreService distStoreService;
     private final IDistEquityGrantService equityGrantService;
     private final IDeliveryRuleConfigService deliveryRuleConfigService;
     private final IDistReportCenterService reportCenterService;
@@ -509,16 +514,12 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
             Collectors.groupingBy(item -> item.getBeneficiaryUserId() + ":" + item.getLedgerType(),
                 LinkedHashMap::new, Collectors.toList()));
         int created = 0;
-        for (List<DistFinanceLedger> ledgers : groups.values()) {
-            if (ledgers.isEmpty() || ledgers.stream().anyMatch(item -> !isSourceEligible(item))) {
+        for (List<DistFinanceLedger> groupedLedgers : groups.values()) {
+            if (groupedLedgers.isEmpty()) {
                 continue;
             }
-            try {
-                // 直推购车的定金/交付奖励必须同一结算单处理；自动任务遇到不完整组时等待下次补齐。
-                assertCompleteDirectReferralPairs(ledgers);
-            } catch (ServiceException exception) {
-                log.info("跳过不完整的直推奖励结算组，beneficiary={}, reason={}",
-                    ledgers.get(0).getBeneficiaryUserId(), exception.getMessage());
+            List<DistFinanceLedger> ledgers = removeIncompleteDirectReferralLedgers(groupedLedgers);
+            if (ledgers.isEmpty() || ledgers.stream().anyMatch(item -> !isSourceEligible(item))) {
                 continue;
             }
             long amount = sumAmount(ledgers);
@@ -638,7 +639,339 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
         wrapper.ge(safeQuery.getBeginTime() != null, DistFinanceLedger::getOccurredTime, safeQuery.getBeginTime());
         wrapper.le(safeQuery.getEndTime() != null, DistFinanceLedger::getOccurredTime, safeQuery.getEndTime());
         wrapper.orderByDesc(DistFinanceLedger::getOccurredTime).orderByDesc(DistFinanceLedger::getId);
-        return ledgerMapper.selectPage(page, wrapper).convert(item -> copyTo(item, FinanceLedgerVO::new));
+        IPage<FinanceLedgerVO> result = ledgerMapper.selectPage(page, wrapper)
+            .convert(item -> BeanUtils.copyTo(item, FinanceLedgerVO::new));
+        enrichLedgerSourceSummaries(result.getRecords());
+        enrichDirectReferralGroups(result.getRecords());
+        return result;
+    }
+
+    /** 列表只返回稳定、可读的摘要；完整来源信息按行懒加载，避免把内部来源键作为阅读入口。 */
+    private void enrichLedgerSourceSummaries(List<FinanceLedgerVO> records) {
+        if (records == null) return;
+        records.forEach(item -> {
+            item.setSourceTypeLabel(sourceTypeLabel(item.getSourceType()));
+            String summary = switch (StringUtils.defaultString(item.getSourceType())) {
+                case "referral_income" -> "荐店奖励记录";
+                case "manual_adjustment" -> "人工调账记录";
+                case "manual_recovery" -> "人工追偿记录";
+                case "car_order_commission", "car_order_service_fee" -> "购车业务记录";
+                case "accessory_order_commission" -> "配件订单记录";
+                case "charging_order_commission" -> "充电订单记录";
+                case "maintenance_order_commission" -> "维保订单记录";
+                case "rescue_order_commission" -> "道路救援记录";
+                case "insurance_policy_commission" -> "保险保单记录";
+                default -> "暂无来源信息";
+            };
+            item.setSourceSummary(summary);
+        });
+    }
+
+    /** 将内部来源键转换为财务人员可读的来源摘要，历史来源缺失时保留审计信息。 */
+    @Override
+    public FinanceLedgerSourceDetailVO getLedgerSourceDetail(Long id) {
+        DistFinanceLedger ledger = ledgerMapper.selectById(id);
+        if (ledger == null) throw new ServiceException("财务台账不存在");
+        FinanceLedgerSourceDetailVO result = baseSourceDetail(ledger);
+        switch (StringUtils.defaultString(ledger.getSourceType())) {
+            case "referral_income" -> fillReferralIncomeSource(result, ledger);
+            case "car_order_commission", "car_order_service_fee" -> fillCarOrderSource(result, ledger);
+            case "accessory_order_commission" -> fillAccessoryOrderSource(result, ledger);
+            case "charging_order_commission" -> fillChargingOrderSource(result, ledger);
+            case "maintenance_order_commission" -> fillMaintenanceOrderSource(result, ledger);
+            case "rescue_order_commission" -> fillRescueOrderSource(result, ledger);
+            case "insurance_policy_commission" -> fillInsurancePolicySource(result, ledger);
+            case "manual_adjustment", "manual_recovery" -> {
+                result.setSourceExists(true);
+                result.setSourceSummary("人工财务调整记录");
+                result.setSourceStatus("recorded");
+                result.setSourceStatusLabel("已登记");
+            }
+            default -> markUnavailableSource(result);
+        }
+        return result;
+    }
+
+    private FinanceLedgerSourceDetailVO baseSourceDetail(DistFinanceLedger ledger) {
+        FinanceLedgerSourceDetailVO result = new FinanceLedgerSourceDetailVO();
+        result.setLedgerId(ledger.getId());
+        result.setSourceType(ledger.getSourceType());
+        result.setSourceTypeLabel(sourceTypeLabel(ledger.getSourceType()));
+        result.setSourceNo(ledger.getSourceNo());
+        result.setBusinessType(ledger.getBusinessType());
+        result.setBusinessTypeLabel(businessTypeLabel(ledger.getBusinessType()));
+        result.setStoreId(ledger.getStoreId());
+        result.setStoreName(storeName(ledger.getStoreId()));
+        result.setBeneficiaryName(ledger.getBeneficiaryName());
+        result.setAmountCents(ledger.getAmountCents());
+        result.setLedgerStatus(ledger.getLedgerStatus());
+        result.setOccurredTime(ledger.getOccurredTime());
+        Map<String, Object> audit = new LinkedHashMap<>();
+        audit.put("sourceType", ledger.getSourceType());
+        audit.put("sourceId", ledger.getSourceId());
+        audit.put("sourceNo", ledger.getSourceNo());
+        result.setAudit(audit);
+        return result;
+    }
+
+    private void fillReferralIncomeSource(FinanceLedgerSourceDetailVO result, DistFinanceLedger ledger) {
+        DistReferralIncomeDetail income = ledger.getSourceId() == null ? null : referralIncomeService.getById(ledger.getSourceId());
+        if (income == null) { markUnavailableSource(result); return; }
+        result.setSourceExists(true);
+        result.setSourceStatus(income.getIncomeStatus());
+        result.setSourceStatusLabel(referralIncomeStatusLabel(income.getIncomeStatus()));
+        if (income.getStoreId() != null) applyStore(result, income.getStoreId());
+        DistReferralRecord referral = income.getReferralRecordId() == null ? null : referralRecordService.getById(income.getReferralRecordId());
+        if (referral != null && "store".equals(referral.getReferralType())) {
+            String promotedStore = firstPresent(storeName(referral.getRefereeStoreId()), referral.getStoreName(), result.getStoreName());
+            result.setSourceSummary("推荐门店：" + defaultText(promotedStore, "门店信息暂不可用"));
+            result.setDisplayBusinessNo(firstPresent(referral.getBusinessNo(), ledger.getSourceNo()));
+            result.setDisplayBusinessNoLabel("推荐记录编号");
+            result.getAudit().put("referralRecordId", referral.getId());
+            result.getAudit().put("referralBusinessNo", referral.getBusinessNo());
+            return;
+        }
+        result.setSourceSummary(firstPresent(referral == null ? null : referral.getOrderNo(), ledger.getSourceNo(), "推荐收益记录"));
+        result.setDisplayBusinessNo(firstPresent(referral == null ? null : referral.getOrderNo(), referral == null ? null : referral.getBusinessNo(), ledger.getSourceNo()));
+        result.setDisplayBusinessNoLabel(referral != null && StringUtils.isNotEmpty(referral.getOrderNo()) ? "购车订单号" : "推荐记录编号");
+        if (referral != null) {
+            result.getAudit().put("referralRecordId", referral.getId());
+            result.getAudit().put("referralBusinessNo", referral.getBusinessNo());
+        }
+    }
+
+    private void fillCarOrderSource(FinanceLedgerSourceDetailVO result, DistFinanceLedger ledger) {
+        CarOrder order = ledger.getSourceId() == null ? null : carOrderService.getById(ledger.getSourceId());
+        if (order == null) { markUnavailableSource(result); return; }
+        result.setSourceExists(true);
+        result.setSourceSummary(defaultText(order.getOrderNo(), "购车订单"));
+        result.setDisplayBusinessNo(order.getOrderNo());
+        result.setDisplayBusinessNoLabel("购车订单号");
+        result.setSourceStatus(order.getOrderStatus() == null ? null : String.valueOf(order.getOrderStatus().getCode()));
+        result.setSourceStatusLabel(order.getOrderStatus() == null ? "状态暂不可用" : order.getOrderStatus().getMessage());
+        applyStore(result, order.getStoreId());
+    }
+
+    private void fillAccessoryOrderSource(FinanceLedgerSourceDetailVO result, DistFinanceLedger ledger) {
+        DistAccessoryOrder order = ledger.getSourceId() == null ? null : accessoryOrderService.getById(ledger.getSourceId());
+        if (order == null) { markUnavailableSource(result); return; }
+        result.setSourceExists(true);
+        result.setSourceSummary(defaultText(order.getOrderNo(), "配件订单"));
+        result.setDisplayBusinessNo(order.getOrderNo());
+        result.setDisplayBusinessNoLabel("配件订单号");
+        result.setSourceStatus(order.getOrderStatus() == null ? null : String.valueOf(order.getOrderStatus()));
+        result.setSourceStatusLabel(accessoryOrderStatusLabel(order.getOrderStatus()));
+        applyStore(result, order.getStoreId());
+    }
+
+    private void fillChargingOrderSource(FinanceLedgerSourceDetailVO result, DistFinanceLedger ledger) {
+        DistChargingOrder order = ledger.getSourceId() == null ? null : chargingOrderService.getById(ledger.getSourceId());
+        if (order == null) { markUnavailableSource(result); return; }
+        result.setSourceExists(true);
+        result.setSourceSummary(defaultText(order.getOrderNo(), "充电订单"));
+        result.setDisplayBusinessNo(order.getOrderNo());
+        result.setDisplayBusinessNoLabel("充电订单号");
+        result.setSourceStatus(order.getOrderStatus() == null ? null : String.valueOf(order.getOrderStatus().getCode()));
+        result.setSourceStatusLabel(order.getOrderStatus() == null ? "状态暂不可用" : order.getOrderStatus().getMessage());
+    }
+
+    private void fillMaintenanceOrderSource(FinanceLedgerSourceDetailVO result, DistFinanceLedger ledger) {
+        DistMaintenanceOrder order = ledger.getSourceId() == null ? null : maintenanceOrderService.getById(ledger.getSourceId());
+        if (order == null) { markUnavailableSource(result); return; }
+        result.setSourceExists(true);
+        result.setSourceSummary(defaultText(order.getOrderNo(), "维保订单"));
+        result.setDisplayBusinessNo(order.getOrderNo());
+        result.setDisplayBusinessNoLabel("维保订单号");
+        result.setSourceStatus(order.getOrderStatus() == null ? null : String.valueOf(order.getOrderStatus()));
+        result.setSourceStatusLabel(serviceOrderStatusLabel(order.getOrderStatus() == null ? null : String.valueOf(order.getOrderStatus())));
+        applyStore(result, order.getStoreId());
+    }
+
+    private void fillRescueOrderSource(FinanceLedgerSourceDetailVO result, DistFinanceLedger ledger) {
+        DistRescueOrder order = ledger.getSourceId() == null ? null : rescueOrderService.getById(ledger.getSourceId());
+        if (order == null) { markUnavailableSource(result); return; }
+        result.setSourceExists(true);
+        result.setSourceSummary(defaultText(order.getOrderNo(), "道路救援订单"));
+        result.setDisplayBusinessNo(order.getOrderNo());
+        result.setDisplayBusinessNoLabel("道路救援订单号");
+        result.setSourceStatus(order.getOrderStatus());
+        result.setSourceStatusLabel(serviceOrderStatusLabel(order.getOrderStatus()));
+        applyStore(result, order.getStoreId());
+    }
+
+    private void fillInsurancePolicySource(FinanceLedgerSourceDetailVO result, DistFinanceLedger ledger) {
+        CarInsurancePolicy policy = ledger.getSourceId() == null ? null : insurancePolicyMapper.selectById(ledger.getSourceId());
+        if (policy == null) { markUnavailableSource(result); return; }
+        result.setSourceExists(true);
+        result.setSourceSummary(firstPresent(policy.getPolicyNo(), policy.getProductName(), "保险保单"));
+        result.setDisplayBusinessNo(firstPresent(policy.getPolicyNo(), policy.getProductName()));
+        result.setDisplayBusinessNoLabel(StringUtils.isNotEmpty(policy.getPolicyNo()) ? "保单号" : "保险产品");
+        result.setSourceStatus(policy.getStatus());
+        result.setSourceStatusLabel(insurancePolicyStatusLabel(policy.getStatus()));
+        result.getAudit().put("carOrderId", policy.getOrderId());
+    }
+
+    private void applyStore(FinanceLedgerSourceDetailVO result, Long storeId) {
+        if (storeId != null) {
+            result.setStoreId(storeId);
+            result.setStoreName(storeName(storeId));
+        }
+    }
+
+    private void markUnavailableSource(FinanceLedgerSourceDetailVO result) {
+        result.setSourceExists(false);
+        result.setSourceSummary("来源记录已不存在或暂不可用");
+        result.setSourceStatus("unavailable");
+        result.setSourceStatusLabel("暂不可用");
+    }
+
+    private String storeName(Long storeId) {
+        if (storeId == null) return null;
+        DistStore store = distStoreService.getById(storeId);
+        return store == null ? null : store.getStoreName();
+    }
+
+    private String sourceTypeLabel(String sourceType) {
+        return switch (StringUtils.defaultString(sourceType)) {
+            case "referral_income" -> "荐店奖励";
+            case "car_order_commission" -> "购车订单佣金";
+            case "car_order_service_fee" -> "购车交付服务费";
+            case "accessory_order_commission" -> "配件订单佣金";
+            case "charging_order_commission" -> "充电订单佣金";
+            case "maintenance_order_commission" -> "维保订单佣金";
+            case "rescue_order_commission" -> "道路救援佣金";
+            case "insurance_policy_commission" -> "保险保单佣金";
+            case "manual_adjustment" -> "人工调账";
+            case "manual_recovery" -> "人工追偿";
+            default -> "其他来源";
+        };
+    }
+
+    private String businessTypeLabel(String businessType) {
+        return switch (StringUtils.defaultString(businessType)) {
+            case "new_car" -> "购车";
+            case "accessory" -> "配件";
+            case "charging" -> "充电";
+            case "after_sale" -> "售后服务";
+            case "insurance" -> "保险";
+            case "referral" -> "推荐奖励";
+            default -> "其他业务";
+        };
+    }
+
+    private String referralIncomeStatusLabel(String status) {
+        return switch (StringUtils.defaultString(status)) {
+            case "pending" -> "待生效";
+            case "available" -> "待结算";
+            case "settled" -> "已结算";
+            case "reversed" -> "已冲正";
+            case "cancelled" -> "已取消";
+            default -> "状态暂不可用";
+        };
+    }
+
+    private String accessoryOrderStatusLabel(Integer status) {
+        AccessoryOrderStatus value = AccessoryOrderStatus.fromCode(status);
+        return value == null ? "状态暂不可用" : value.getMessage();
+    }
+
+    private String serviceOrderStatusLabel(String status) {
+        return switch (StringUtils.defaultString(status)) {
+            case "0" -> "待确认";
+            case "1" -> "已接单";
+            case "2" -> "服务中";
+            case "3" -> "已完成";
+            case "4" -> "已取消";
+            default -> "状态暂不可用";
+        };
+    }
+
+    private String insurancePolicyStatusLabel(String status) {
+        return switch (StringUtils.defaultString(status)) {
+            case "draft" -> "草稿";
+            case "effective" -> "已生效";
+            case "expired" -> "已到期";
+            case "cancelled" -> "已取消";
+            default -> "状态暂不可用";
+        };
+    }
+
+    private String firstPresent(String... values) {
+        for (String value : values) if (StringUtils.isNotEmpty(value)) return value;
+        return null;
+    }
+
+    private String defaultText(String value, String fallback) {
+        return StringUtils.isEmpty(value) ? fallback : value;
+    }
+
+    /** 为财务台账补充推荐奖励组信息；组关系来自收益明细，不依赖固定奖励金额或业务号格式。 */
+    private void enrichDirectReferralGroups(List<FinanceLedgerVO> records) {
+        if (records == null || records.isEmpty()) return;
+        List<Long> incomeIds = records.stream()
+            .filter(item -> "referral_income".equals(item.getSourceType()))
+            .map(FinanceLedgerVO::getSourceId).filter(Objects::nonNull).distinct().toList();
+        if (incomeIds.isEmpty()) return;
+        List<DistReferralIncomeDetail> currentIncomes = referralIncomeService.list(
+            new LambdaQueryWrapper<DistReferralIncomeDetail>().in(DistReferralIncomeDetail::getId, incomeIds));
+        List<DistReferralIncomeDetail> directCurrent = currentIncomes.stream()
+            .filter(this::isDirectReferralIncome).toList();
+        if (directCurrent.isEmpty()) return;
+        List<Long> orderIds = directCurrent.stream().map(DistReferralIncomeDetail::getOrderId).distinct().toList();
+        List<Long> userIds = directCurrent.stream().map(DistReferralIncomeDetail::getUserId).distinct().toList();
+        List<DistReferralIncomeDetail> allIncomes = referralIncomeService.list(
+            new LambdaQueryWrapper<DistReferralIncomeDetail>()
+                .eq(DistReferralIncomeDetail::getBusinessType, "referral")
+                .in(DistReferralIncomeDetail::getIncomeType, "car_order_bonus", "car_delivery_bonus")
+                .in(DistReferralIncomeDetail::getOrderId, orderIds)
+                .in(DistReferralIncomeDetail::getUserId, userIds));
+        List<Long> allIncomeIds = allIncomes.stream().map(DistReferralIncomeDetail::getId)
+            .filter(Objects::nonNull).toList();
+        Map<Long, DistFinanceLedger> incomeLedgers = allIncomeIds.isEmpty() ? Map.of() : ledgerMapper.selectList(
+            new LambdaQueryWrapper<DistFinanceLedger>()
+                .eq(DistFinanceLedger::getSourceType, "referral_income")
+                .in(DistFinanceLedger::getSourceId, allIncomeIds))
+            .stream().collect(Collectors.toMap(DistFinanceLedger::getSourceId, Function.identity(), (left, right) -> left));
+        Map<Long, DistReferralIncomeDetail> incomeById = allIncomes.stream()
+            .filter(item -> item.getId() != null)
+            .collect(Collectors.toMap(DistReferralIncomeDetail::getId, Function.identity(), (left, right) -> left));
+        for (FinanceLedgerVO record : records) {
+            DistReferralIncomeDetail income = incomeById.get(record.getSourceId());
+            if (!isDirectReferralIncome(income)) continue;
+            String groupKey = income.getOrderId() + ":" + income.getUserId();
+            record.setReferralSettlementGroupKey(groupKey);
+            record.setReferralRewardType(income.getIncomeType());
+            List<DistReferralIncomeDetail> pair = allIncomes.stream()
+                .filter(item -> Objects.equals(item.getOrderId(), income.getOrderId()))
+                .filter(item -> Objects.equals(item.getUserId(), income.getUserId()))
+                .toList();
+            DistReferralIncomeDetail pairedIncome = pair.stream()
+                .filter(item -> !Objects.equals(item.getIncomeType(), income.getIncomeType()))
+                .findFirst().orElse(null);
+            DistFinanceLedger pairedLedger = pairedIncome == null ? null : incomeLedgers.get(pairedIncome.getId());
+            record.setPairedLedgerId(pairedLedger == null ? null : pairedLedger.getId());
+            record.setPairedLedgerAmountCents(pairedLedger == null ? null : pairedLedger.getAmountCents());
+            boolean complete = pair.size() == 2 && pair.stream().map(DistReferralIncomeDetail::getIncomeType)
+                .collect(Collectors.toSet()).size() == 2
+                && pair.stream().allMatch(item -> STATUS_AVAILABLE.equals(item.getIncomeStatus()))
+                && pair.stream().map(item -> incomeLedgers.get(item.getId())).allMatch(item -> item != null
+                    && STATUS_AVAILABLE.equals(item.getLedgerStatus()) && item.getSettlementId() == null);
+            record.setReferralSettlementGroupComplete(complete);
+            if (!complete) {
+                String reason = pairedIncome == null ? "需等待同订单交付奖励生成"
+                    : !STATUS_AVAILABLE.equals(pairedIncome.getIncomeStatus()) ? "同订单另一笔奖励尚未可结算"
+                    : pairedLedger == null ? "同订单另一笔奖励台账尚未生成"
+                    : pairedLedger.getSettlementId() != null ? "同订单另一笔奖励已进入其他结算单"
+                    : "同订单两笔奖励必须同时可结算";
+                record.setReferralSettlementGroupBlockReason(reason);
+            }
+        }
+    }
+
+    private boolean isDirectReferralIncome(DistReferralIncomeDetail income) {
+        return income != null && "referral".equals(income.getBusinessType())
+            && ("car_order_bonus".equals(income.getIncomeType()) || "car_delivery_bonus".equals(income.getIncomeType()))
+            && income.getOrderId() != null && income.getUserId() != null;
     }
 
     @Override
@@ -674,7 +1007,7 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
         IPage<DistFinanceSettlement> page = settlementMapper.selectPage(
             new Page<>(PageUtils.normalizePageNum(pageNum), PageUtils.normalizePageSize(pageSize, 20, 200)),
             new LambdaQueryWrapper<DistFinanceSettlement>().orderByDesc(DistFinanceSettlement::getCreateTime));
-        return page.convert(item -> copyTo(item, FinanceSettlementVO::new));
+        return page.convert(item -> BeanUtils.copyTo(item, FinanceSettlementVO::new));
     }
 
     @Override
@@ -693,13 +1026,7 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
         IPage<DistFinanceWithdrawal> page = withdrawalMapper.selectPage(
             new Page<>(PageUtils.normalizePageNum(safeQuery.getPageNum()),
                 PageUtils.normalizePageSize(safeQuery.getPageSize(), 20, 200)), wrapper);
-        return page.convert(item -> copyTo(item, FinanceWithdrawalVO::new));
-    }
-
-    private <T> T copyTo(Object source, Supplier<T> targetFactory) {
-        T target = targetFactory.get();
-        BeanUtils.copyProperties(source, target);
-        return target;
+        return page.convert(item -> BeanUtils.copyTo(item, FinanceWithdrawalVO::new));
     }
 
     @Override
@@ -777,7 +1104,9 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
         }
         if ("pay".equals(action)) {
             requirePaymentVoucher(dto);
-            assertDifferentFinanceOperator(settlement.getConfirmedBy(), operator, "结算确认人与付款登记人不能是同一账号");
+            if (trimToNull(settlement.getConfirmedBy()) == null) {
+                throw new ServiceException("结算单缺少核税确认人，不能登记付款");
+            }
         }
 
         List<DistFinanceLedger> settlementLedgers = ledgerMapper.selectList(new LambdaQueryWrapper<DistFinanceLedger>()
@@ -832,6 +1161,9 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
                 SalesmanBusinessNotificationService.EVENT_COMMISSION_SETTLEMENT_CONFIRMED);
         } else if ("pay".equals(action)) {
             updateSettlementLedgers(id, STATUS_SETTLED);
+            // 台账推进后再次复核来源，覆盖复核与状态迁移之间提交的退款、取消或冲正。
+            // 失败抛异常会回滚结算单和台账状态，避免登记无效来源的付款。
+            assertSettlementSourcesEligible(id);
             markSettlementReferralIncomesSettled(settlementLedgers);
             financeComplianceService.markSettlementPaid(settlement, settlementLedgers);
             appendCommissionSettlementNotification(settlement,
@@ -977,6 +1309,13 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
         }
         if ("pay".equals(action)) {
             requirePaymentVoucher(dto);
+            String auditOperator = trimToNull(withdrawal.getAuditBy());
+            if (auditOperator == null) {
+                throw new ServiceException("提现申请缺少审核人，不能登记付款");
+            }
+            if (auditOperator.equalsIgnoreCase(trimToNull(operator))) {
+                throw new ServiceException("提现审核人与付款人不能为同一人");
+            }
             // 退款可能发生在审核通过之后。资金实际出款前必须逐项复核申请锁定的来源，
             // 不能仅依赖提现单的 approved 状态。
             assertWithdrawalSourcesEligible(id);
@@ -1835,9 +2174,20 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
     }
 
     private void updateSettlementLedgers(Long settlementId, String status) {
-        ledgerMapper.update(null, new LambdaUpdateWrapper<DistFinanceLedger>()
+        LambdaQueryWrapper<DistFinanceLedger> query = new LambdaQueryWrapper<DistFinanceLedger>()
             .eq(DistFinanceLedger::getSettlementId, settlementId)
+            .eq(DistFinanceLedger::getLedgerStatus, STATUS_SETTLING);
+        long expected = ledgerMapper.selectCount(query);
+        if (expected == 0L) {
+            throw new ServiceException("结算单没有可入账的待结算台账");
+        }
+        int updated = ledgerMapper.update(null, new LambdaUpdateWrapper<DistFinanceLedger>()
+            .eq(DistFinanceLedger::getSettlementId, settlementId)
+            .eq(DistFinanceLedger::getLedgerStatus, STATUS_SETTLING)
             .set(DistFinanceLedger::getLedgerStatus, status));
+        if (updated != expected) {
+            throw new ServiceException("结算台账状态迁移不完整，操作已回滚");
+        }
     }
 
     /** 取消草稿或确认中的结算单时，恢复候选台账并释放结算关联，以便重新编制结算单。 */
@@ -1871,6 +2221,7 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
      * 从 available 迁移为 settled，避免“台账已结算、订单明细仍待结算”的双口径。
      */
     private void markSettlementReferralIncomesSettled(List<DistFinanceLedger> settlementLedgers) {
+        LocalDateTime settledTime = LocalDateTime.now();
         List<Long> incomeIds = settlementLedgers.stream()
             .filter(item -> "referral_income".equals(item.getSourceType()))
             .map(DistFinanceLedger::getSourceId)
@@ -1883,15 +2234,32 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
         referralIncomeService.update(new LambdaUpdateWrapper<DistReferralIncomeDetail>()
             .in(DistReferralIncomeDetail::getId, incomeIds)
             .eq(DistReferralIncomeDetail::getIncomeStatus, STATUS_AVAILABLE)
-            .set(DistReferralIncomeDetail::getIncomeStatus, STATUS_SETTLED));
-        List<Long> recordIds = incomes.stream().map(DistReferralIncomeDetail::getReferralRecordId)
-            .filter(Objects::nonNull).distinct().toList();
-        if (!recordIds.isEmpty()) {
-            // 结算单已保证直推两笔奖励成组付款，此处才把订单记录标记为已结算。
-            referralRecordService.update(new LambdaUpdateWrapper<DistReferralRecord>()
-                .in(DistReferralRecord::getId, recordIds)
-                .set(DistReferralRecord::getSettleStatus, STATUS_SETTLED)
-                .set(DistReferralRecord::getPaidAt, LocalDateTime.now()));
+            .set(DistReferralIncomeDetail::getIncomeStatus, STATUS_SETTLED)
+            .set(DistReferralIncomeDetail::getSettledTime, settledTime));
+        Set<Long> settlementIncomeIds = new HashSet<>(incomeIds);
+        Set<Long> directRecordIds = incomes.stream()
+            .filter(this::isDirectReferralIncome)
+            .filter(item -> item.getReferralRecordId() != null)
+            .map(DistReferralIncomeDetail::getReferralRecordId)
+            .collect(Collectors.toSet());
+        for (Long recordId : directRecordIds) {
+            List<DistReferralIncomeDetail> directIncomes = referralIncomeService.list(
+                new LambdaQueryWrapper<DistReferralIncomeDetail>()
+                    .eq(DistReferralIncomeDetail::getReferralRecordId, recordId)
+                    .eq(DistReferralIncomeDetail::getBusinessType, "referral")
+                    .in(DistReferralIncomeDetail::getIncomeType, "car_order_bonus", "car_delivery_bonus"));
+            Set<String> types = directIncomes.stream().map(DistReferralIncomeDetail::getIncomeType)
+                .collect(Collectors.toSet());
+            boolean complete = directIncomes.size() == 2 && types.size() == 2
+                && directIncomes.stream().allMatch(item -> STATUS_SETTLED.equals(item.getIncomeStatus()))
+                && directIncomes.stream().map(DistReferralIncomeDetail::getId).allMatch(settlementIncomeIds::contains);
+            if (complete) {
+                // 只有同一结算单已付款的两笔直推奖励，才能把推荐记录写成已结算。
+                referralRecordService.update(new LambdaUpdateWrapper<DistReferralRecord>()
+                    .eq(DistReferralRecord::getId, recordId)
+                    .set(DistReferralRecord::getSettleStatus, STATUS_SETTLED)
+                    .set(DistReferralRecord::getPaidAt, settledTime));
+            }
         }
     }
 
@@ -1916,22 +2284,63 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
     /** 付款是不可逆资金动作，付款前再次验证结算单内的每条来源没有被取消、退款或冲正。 */
     private void assertSettlementSourcesEligible(Long settlementId) {
         List<DistFinanceLedger> ledgers = ledgerMapper.selectList(new LambdaQueryWrapper<DistFinanceLedger>()
-            .eq(DistFinanceLedger::getSettlementId, settlementId));
+            .eq(DistFinanceLedger::getSettlementId, settlementId)
+            .last("FOR UPDATE"));
+        List<Long> incomeIds = ledgers.stream().filter(item -> "referral_income".equals(item.getSourceType()))
+            .map(DistFinanceLedger::getSourceId).filter(Objects::nonNull).distinct().toList();
+        if (!incomeIds.isEmpty()) {
+            // 退款事件会直接修改收益明细；锁定来源行，避免复核后在付款事务内被并发冲正。
+            referralIncomeService.list(new LambdaQueryWrapper<DistReferralIncomeDetail>()
+                .in(DistReferralIncomeDetail::getId, incomeIds).last("FOR UPDATE"));
+        }
         if (ledgers.isEmpty() || ledgers.stream().anyMatch(item -> !isSourceEligible(item))) {
             throw new ServiceException("结算单存在已失效来源，不能登记付款，请取消结算单后重新核算");
         }
         assertCompleteDirectReferralPairs(ledgers);
     }
 
+    /** 自动结算只移除不完整的直推组，避免阻塞同一受益人的普通佣金和其他完整推荐组。 */
+    private List<DistFinanceLedger> removeIncompleteDirectReferralLedgers(List<DistFinanceLedger> ledgers) {
+        Set<Long> directLedgerIds = ledgers.stream()
+            .filter(this::isDirectReferralLedger)
+            .map(DistFinanceLedger::getId).filter(Objects::nonNull).collect(Collectors.toSet());
+        if (directLedgerIds.isEmpty()) return ledgers;
+        Set<Long> completeIds = findCompleteDirectReferralLedgerIds(ledgers);
+        return ledgers.stream()
+            .filter(item -> !directLedgerIds.contains(item.getId()) || completeIds.contains(item.getId()))
+            .toList();
+    }
+
     /**
      * 直推购车奖励以“定金奖励 + 交付奖励”为一个现金结算组。若允许财务只选择其中一笔，
      * 用户会在另一笔尚未满足业务条件或尚未付款时提前取得可提现金额，破坏奖励闭环。
+     * 同时校验收益明细和台账，防止另一笔收益已补齐但其台账已在其他结算单中。
      */
     private void assertCompleteDirectReferralPairs(List<DistFinanceLedger> ledgers) {
+        Set<Long> directLedgerIds = ledgers.stream()
+            .filter(this::isDirectReferralLedger)
+            .map(DistFinanceLedger::getId).filter(Objects::nonNull).collect(Collectors.toSet());
+        if (directLedgerIds.isEmpty()) return;
+        if (!findCompleteDirectReferralLedgerIds(ledgers).containsAll(directLedgerIds)) {
+            throw new ServiceException("直推订单的定金奖励和交付奖励必须同时进入财务结算");
+        }
+    }
+
+    private boolean isDirectReferralLedger(DistFinanceLedger ledger) {
+        if (ledger == null || !"referral_income".equals(ledger.getSourceType()) || ledger.getSourceId() == null) {
+            return false;
+        }
+        DistReferralIncomeDetail income = referralIncomeService.getById(ledger.getSourceId());
+        return isDirectReferralIncome(income);
+    }
+
+    private Set<Long> findCompleteDirectReferralLedgerIds(List<DistFinanceLedger> ledgers) {
         List<Long> selectedIncomeIds = ledgers.stream()
             .filter(item -> "referral_income".equals(item.getSourceType()))
             .map(DistFinanceLedger::getSourceId).filter(Objects::nonNull).distinct().toList();
-        if (selectedIncomeIds.isEmpty()) return;
+        Set<Long> selectedLedgerIds = ledgers.stream().map(DistFinanceLedger::getId)
+            .filter(Objects::nonNull).collect(Collectors.toSet());
+        if (selectedIncomeIds.isEmpty()) return Set.of();
         List<DistReferralIncomeDetail> selectedIncomes = referralIncomeService.list(
             new LambdaQueryWrapper<DistReferralIncomeDetail>().in(DistReferralIncomeDetail::getId, selectedIncomeIds));
         List<DistReferralIncomeDetail> directIncomes = selectedIncomes.stream()
@@ -1939,25 +2348,43 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
             .filter(item -> "car_order_bonus".equals(item.getIncomeType()) || "car_delivery_bonus".equals(item.getIncomeType()))
             .filter(item -> item.getOrderId() != null && item.getUserId() != null)
             .toList();
-        if (directIncomes.isEmpty()) return;
+        if (directIncomes.isEmpty()) return Set.of();
+        List<Long> orderIds = directIncomes.stream().map(DistReferralIncomeDetail::getOrderId).distinct().toList();
+        List<Long> userIds = directIncomes.stream().map(DistReferralIncomeDetail::getUserId).distinct().toList();
         List<DistReferralIncomeDetail> allOrderIncomes = referralIncomeService.list(
             new LambdaQueryWrapper<DistReferralIncomeDetail>()
                 .eq(DistReferralIncomeDetail::getBusinessType, "referral")
                 .in(DistReferralIncomeDetail::getIncomeType, "car_order_bonus", "car_delivery_bonus")
-                .in(DistReferralIncomeDetail::getOrderId, directIncomes.stream().map(DistReferralIncomeDetail::getOrderId).distinct().toList())
-                .in(DistReferralIncomeDetail::getUserId, directIncomes.stream().map(DistReferralIncomeDetail::getUserId).distinct().toList()));
+                .in(DistReferralIncomeDetail::getOrderId, orderIds)
+                .in(DistReferralIncomeDetail::getUserId, userIds));
+        List<Long> allIncomeIds = allOrderIncomes.stream().map(DistReferralIncomeDetail::getId)
+            .filter(Objects::nonNull).toList();
+        Map<Long, DistFinanceLedger> incomeLedgerMap = allIncomeIds.isEmpty() ? Map.of() : ledgerMapper.selectList(
+            new LambdaQueryWrapper<DistFinanceLedger>()
+                .eq(DistFinanceLedger::getSourceType, "referral_income")
+                .in(DistFinanceLedger::getSourceId, allIncomeIds))
+            .stream().collect(Collectors.toMap(DistFinanceLedger::getSourceId, Function.identity(), (left, right) -> left));
+        Set<Long> completeIds = new HashSet<>();
         for (DistReferralIncomeDetail income : directIncomes) {
             List<DistReferralIncomeDetail> pair = allOrderIncomes.stream()
                 .filter(item -> Objects.equals(item.getOrderId(), income.getOrderId()))
                 .filter(item -> Objects.equals(item.getUserId(), income.getUserId()))
                 .toList();
-            boolean bothAvailable = pair.size() == 2 && pair.stream()
-                .allMatch(item -> STATUS_AVAILABLE.equals(item.getIncomeStatus()));
-            boolean bothSelected = pair.stream().allMatch(item -> selectedIncomeIds.contains(item.getId()));
-            if (!bothAvailable || !bothSelected) {
-                throw new ServiceException("直推订单的定金奖励和交付奖励必须同时进入财务结算");
+            Set<String> pairTypes = pair.stream().map(DistReferralIncomeDetail::getIncomeType).collect(Collectors.toSet());
+            List<DistFinanceLedger> pairLedgers = pair.stream().map(item -> incomeLedgerMap.get(item.getId()))
+                .filter(Objects::nonNull).toList();
+            boolean pairComplete = pair.size() == 2 && pairTypes.size() == 2
+                && pair.stream().allMatch(item -> STATUS_AVAILABLE.equals(item.getIncomeStatus()))
+                && pairLedgers.size() == 2
+                && pairLedgers.stream().allMatch(item -> selectedLedgerIds.contains(item.getId())
+                    && (STATUS_AVAILABLE.equals(item.getLedgerStatus()) || STATUS_SETTLING.equals(item.getLedgerStatus())
+                        || STATUS_SETTLED.equals(item.getLedgerStatus())))
+                && pairLedgers.stream().allMatch(this::isSourceEligible);
+            if (pairComplete) {
+                pairLedgers.forEach(item -> completeIds.add(item.getId()));
             }
         }
+        return completeIds;
     }
 
     /**
@@ -2108,16 +2535,6 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
     private void requirePaymentVoucher(FinanceAuditDTO dto) {
         if (StringUtils.isEmpty(trimToNull(dto.getPaymentVoucherNo()))) {
             throw new ServiceException("登记付款必须填写付款凭证号");
-        }
-    }
-
-    /** 财务确认/审核与付款至少由两个账号完成；历史单据缺少前序操作人时也不能直接补登记付款。 */
-    private void assertDifferentFinanceOperator(String previousOperator, String currentOperator, String sameOperatorMessage) {
-        if (StringUtils.isEmpty(trimToNull(previousOperator))) {
-            throw new ServiceException("单据缺少前序审核人，不能登记付款");
-        }
-        if (previousOperator.trim().equalsIgnoreCase(currentOperator == null ? "" : currentOperator.trim())) {
-            throw new ServiceException(sameOperatorMessage);
         }
     }
 

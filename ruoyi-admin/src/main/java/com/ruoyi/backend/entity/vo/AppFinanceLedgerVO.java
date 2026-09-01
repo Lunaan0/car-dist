@@ -24,7 +24,7 @@ public class AppFinanceLedgerVO {
     private String recordSource;
     /** 是否为尚未入账、仅供展示的预估收益。 */
     private Boolean estimated;
-    /** 客户端直接展示的状态文案，避免各页面自行猜测归属状态。 */
+    /** 按财务状态转换后的 App 展示状态，状态码仍由 ledgerStatus 原样保留。 */
     private String displayStatus;
     private String ledgerNo;
     private String ledgerType;
@@ -36,4 +36,5 @@ public class AppFinanceLedgerVO {
     private String ledgerStatus;
     private LocalDateTime occurredTime;
     private LocalDateTime availableTime;
+
 }

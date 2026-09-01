@@ -94,6 +94,24 @@ public class DistStore implements Serializable {
      */
     private String contractUrl;
 
+    /** 签约证明版本。每次重新提交递增，审核时据此校验附件是否已被替换。 */
+    private Integer contractProofVersion;
+
+    /** 当前版本证明的提交时间。 */
+    private LocalDateTime contractProofSubmittedAt;
+
+    /** 最近一次合同证明审核的后台用户 ID。 */
+    private Long contractAuditByUserId;
+
+    /** 最近一次合同证明审核人账号。 */
+    private String contractAuditBy;
+
+    /** 最近一次合同证明审核时间。 */
+    private LocalDateTime contractAuditTime;
+
+    /** 最近一次审核意见；驳回时保存原因。 */
+    private String contractAuditRemark;
+
     /**
      * 门店签约成功时间
      */

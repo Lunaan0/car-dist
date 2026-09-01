@@ -82,6 +82,8 @@ public class DistContractSignRecordServiceImpl extends ServiceImpl<DistContractS
     private static final String CAR_PURCHASE_CONTRACT_TITLE = "购车及经销综合协议";
     private static final String MARKETING_MANAGER_CONTRACT_TITLE = "营销主管劳务合作协议";
     private static final String MARKETING_MANAGER_TEMPLATE_VERSION = "marketing-manager-labor-v1";
+    private static final String OFFLINE_PROOF_PROVIDER = "offline_proof";
+    private static final String OFFLINE_PROOF_CONFIRM_SOURCE = "admin_review";
     private static final DateTimeFormatter DATE_TIME_FORMATTER = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
 
     private final IDistUserService distUserService;
@@ -396,6 +398,75 @@ public class DistContractSignRecordServiceImpl extends ServiceImpl<DistContractS
         distStoreService.updateById(store);
         ensureParticipants(record);
         return toDetailVo(record);
+    }
+
+    /**
+     * 后台审核线下签约证明后的合同生效入口。
+     *
+     * <p>线下证明已经是双方完成签署后的凭据，因此不再创建第三方签署流程，也不投递电子合同归档任务。
+     * 但门店摘要同步和签约领域事件仍必须复用统一收口，保证荐店奖励、区域资格与电子签约的口径一致。</p>
+     */
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void approveOfflineStoreContractProof(Long storeId, String proofUrls) {
+        DistStore store = distStoreService.getById(storeId);
+        if (store == null) {
+            throw new ServiceException("门店不存在");
+        }
+        if (!isNotBlank(proofUrls)) {
+            throw new ServiceException("门店未上传签约证明，无法审核");
+        }
+        DistContractSignRecord record = findActiveContract(ContractType.STORE_COOPERATION, storeId);
+        if (record != null && record.getContractStatus() == ContractStatus.SIGNED) {
+            throw new ServiceException("门店合作合同已生效，无需重复审核");
+        }
+        if (record != null && isNotBlank(record.getProviderFlowId())) {
+            // 外部流程一旦发起，不能再用线下附件覆盖其法律证据；须先由合同流程处理完毕或作废。
+            throw new ServiceException("门店已发起电子签流程，无法审核线下签约证明");
+        }
+
+        LocalDateTime signedAt = LocalDateTime.now();
+        if (record == null) {
+            if (store.getUserId() == null) {
+                throw new ServiceException("门店未绑定管理员，无法生成门店合作合同");
+            }
+            DistUser manager = requireCurrentUser(store.getUserId());
+            record = baseContract(manager, ContractType.STORE_COOPERATION,
+                ContractBizType.DIST_STORE, storeId, "门店合作协议");
+            record.setPartyBName(store.getStoreName());
+            record.setContentSnapshot(writeSnapshot(java.util.Map.of(
+                "storeId", storeId, "storeName", store.getStoreName(),
+                "location", defaultString(store.getLocation()),
+                "referrerUserId", store.getReferrerUserId() == null ? 0L : store.getReferrerUserId())));
+            applyOfflineProofSignature(record, proofUrls, signedAt);
+            if (!save(record)) {
+                throw new ServiceException("创建线下门店合作合同失败");
+            }
+            ensureParticipants(record);
+            completeActivatedContract(record, false);
+            return;
+        }
+
+        int activated = baseMapper.update(null, new LambdaUpdateWrapper<DistContractSignRecord>()
+            .eq(DistContractSignRecord::getId, record.getId())
+            .eq(DistContractSignRecord::getContractStatus, ContractStatus.PENDING_SIGN)
+            .set(DistContractSignRecord::getContractUrl, proofUrls)
+            .set(DistContractSignRecord::getEvidenceUrl, proofUrls)
+            .set(DistContractSignRecord::getProviderCode, OFFLINE_PROOF_PROVIDER)
+            .set(DistContractSignRecord::getProviderStatus, "completed")
+            .set(DistContractSignRecord::getContractStatus, ContractStatus.SIGNED)
+            .set(DistContractSignRecord::getSignedAt, signedAt)
+            .set(DistContractSignRecord::getViewedAt, record.getViewedAt() == null ? signedAt : record.getViewedAt())
+            .set(DistContractSignRecord::getConfirmSource, OFFLINE_PROOF_CONFIRM_SOURCE)
+            .set(DistContractSignRecord::getSignChannel, "admin")
+            .set(DistContractSignRecord::getArchiveStatus, "not_required")
+            .set(DistContractSignRecord::getArchiveNextRetryAt, null)
+            .set(DistContractSignRecord::getArchiveError, null));
+        if (activated != 1) {
+            throw new ServiceException("合同状态已变化，请刷新后重试");
+        }
+        applyOfflineProofSignature(record, proofUrls, signedAt);
+        completeActivatedContract(record, false);
     }
 
     @Override
@@ -953,6 +1024,13 @@ public class DistContractSignRecordServiceImpl extends ServiceImpl<DistContractS
      * 两者分别具备稳定幂等键，因此归档失败不会改变已经确认的签署事实。
      */
     private void completeActivatedContract(DistContractSignRecord record) {
+        completeActivatedContract(record, true);
+    }
+
+    /**
+     * 完成合同生效后的领域动作。线下证明本身已由后台核验，不具备统一电子归档对象，因此只投递签约事件。
+     */
+    private void completeActivatedContract(DistContractSignRecord record, boolean requestArchive) {
         participantMapper.update(null, new LambdaUpdateWrapper<DistContractParticipant>()
                 .eq(DistContractParticipant::getContractRecordId, record.getId())
                 .ne(DistContractParticipant::getSignStatus, "signed")
@@ -967,6 +1045,9 @@ public class DistContractSignRecordServiceImpl extends ServiceImpl<DistContractS
                         "bizId", String.valueOf(record.getBizId()),
                         "signedAt", record.getSignedAt().toString())
         );
+        if (!requestArchive) {
+            return;
+        }
         // 同一合同固定幂等键，重复回调或本地重复点击只会产生一条异步归档命令。
         outboxService.append(
                 "contract", record.getId(), "CONTRACT_ARCHIVE_REQUESTED",
@@ -976,6 +1057,22 @@ public class DistContractSignRecordServiceImpl extends ServiceImpl<DistContractS
                         "contractType", record.getContractType().getValue(),
                         "signedAt", record.getSignedAt().toString())
         );
+    }
+
+    /** 将线下证明审核结果写为已签合同事实，调用方必须已完成状态 CAS。 */
+    private void applyOfflineProofSignature(DistContractSignRecord record, String proofUrls, LocalDateTime signedAt) {
+        record.setContractUrl(proofUrls);
+        record.setEvidenceUrl(proofUrls);
+        record.setProviderCode(OFFLINE_PROOF_PROVIDER);
+        record.setProviderStatus("completed");
+        record.setContractStatus(ContractStatus.SIGNED);
+        record.setSignedAt(signedAt);
+        record.setViewedAt(record.getViewedAt() == null ? signedAt : record.getViewedAt());
+        record.setConfirmSource(OFFLINE_PROOF_CONFIRM_SOURCE);
+        record.setSignChannel("admin");
+        record.setArchiveStatus("not_required");
+        record.setArchiveNextRetryAt(null);
+        record.setArchiveError(null);
     }
 
     private String firstNonBlank(String... values) {

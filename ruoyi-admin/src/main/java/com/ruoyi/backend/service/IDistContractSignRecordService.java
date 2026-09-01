@@ -53,6 +53,14 @@ public interface IDistContractSignRecordService extends IService<DistContractSig
     /** 为门店负责人生成双方签署的门店合作合同。 */
     AppContractDetailVO prepareStoreCooperationContract(Long distUserId, Long storeId);
 
+    /**
+     * 总部审核线下签约证明后使门店合作合同生效。
+     *
+     * <p>该入口仅用于已上传证明的历史/线下签约场景，必须复用合同生效后的门店摘要同步和签约事件，
+     * 不能由调用方直接修改门店合同状态。</p>
+     */
+    void approveOfflineStoreContractProof(Long storeId, String proofUrls);
+
     /** 达到有效门店门槛后为省级代理生成区域授权合同。 */
     AppContractDetailVO prepareAreaAuthorizationContract(Long distUserId);
 

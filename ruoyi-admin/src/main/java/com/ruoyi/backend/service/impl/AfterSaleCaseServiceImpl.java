@@ -38,7 +38,7 @@ import com.ruoyi.common.exception.ServiceException;
 import com.ruoyi.common.utils.PageUtils;
 import com.ruoyi.common.utils.SecurityUtils;
 import lombok.RequiredArgsConstructor;
-import org.springframework.beans.BeanUtils;
+import com.ruoyi.common.utils.bean.BeanUtils;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -530,7 +530,7 @@ public class AfterSaleCaseServiceImpl implements IAfterSaleCaseService {
 
     private AfterSaleCaseVO toVo(DistAfterSaleCase source, boolean details, DistUser customer) {
         AfterSaleCaseVO target = new AfterSaleCaseVO();
-        BeanUtils.copyProperties(source, target);
+        BeanUtils.copyTo(source, target);
         target.setCustomerName(customer == null ? null
             : (StringUtils.hasText(customer.getRealName()) ? customer.getRealName() : customer.getUsername()));
         if (details) {
@@ -546,7 +546,7 @@ public class AfterSaleCaseServiceImpl implements IAfterSaleCaseService {
 
     private AfterSaleCaseEventVO toEventVo(DistAfterSaleCaseEvent source) {
         AfterSaleCaseEventVO target = new AfterSaleCaseEventVO();
-        BeanUtils.copyProperties(source, target);
+        BeanUtils.copyTo(source, target);
         return target;
     }
     private String generateCaseNo() { return "AS" + LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMddHHmmssSSS")) + UUID.randomUUID().toString().replace("-", "").substring(0, 8).toUpperCase(); }

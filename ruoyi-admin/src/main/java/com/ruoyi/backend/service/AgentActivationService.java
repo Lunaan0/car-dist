@@ -271,6 +271,8 @@ public class AgentActivationService {
         row.put("contractNo", contract == null ? "" : contract.getContractNo());
         row.put("contractStatus", contract == null || contract.getContractStatus() == null
             ? "" : contract.getContractStatus().getCode());
+        row.put("contractStatusText", contract == null || contract.getContractStatus() == null
+            ? "-" : ContractDisplayText.contractStatus(contract.getContractStatus()));
         row.put("activatedAt", activation == null ? null : activation.getActivatedAt());
         row.put("failureReason", activation == null ? null : activation.getFailureReason());
         return row;

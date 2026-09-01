@@ -251,14 +251,16 @@ public class AppRescueService {
         if (technician == null) {
             return null;
         }
+        ServiceTechnicianPerformanceVO performance = technician.getId() == null ? null
+            : distServiceTechnicianService.getLivePerformance(technician.getId());
         return AppRescueVO.TechnicianVO.builder()
             .id(technician.getId())
             .name(technician.getName())
             .avatar(technician.getAvatar())
             .phone(technician.getPhone())
             .workYears(technician.getWorkYears())
-            .rating(null)
-            .serviceCount(null)
+            .rating(performance == null ? technician.getRating() : performance.getRating())
+            .serviceCount(performance == null ? technician.getServiceCount() : performance.getServiceCount())
             .build();
     }
 

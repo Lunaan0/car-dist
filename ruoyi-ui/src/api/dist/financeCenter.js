@@ -6,6 +6,7 @@ export const updateFixedCommissionRule = (data) => request({ url: '/dist-finance
 export const listStoreOrganizations = () => request({ url: '/dist-finance-center/store-organization/list', method: 'post' })
 export const moveStoreSalesman = (userId, data) => request({ url: `/dist-finance-center/store-organization/salesman/${userId}/store`, method: 'put', data })
 export const listFinanceLedgers = (data) => request({ url: '/dist-finance-center/ledger/list', method: 'post', data })
+export const getFinanceLedgerSourceDetail = (id) => request({ url: `/dist-finance-center/ledger/${id}/source-detail`, method: 'get' })
 export const listFinanceSettlements = (params) => request({ url: '/dist-finance-center/settlement/list', method: 'get', params })
 export const createFinanceSettlement = (data) => request({ url: '/dist-finance-center/settlement', method: 'post', data })
 export const auditFinanceSettlement = (id, data) => request({ url: `/dist-finance-center/settlement/${id}/audit`, method: 'post', data })

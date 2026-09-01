@@ -24,6 +24,7 @@ import com.ruoyi.backend.entity.vo.SalesmanAccessoryOrderPageVO;
 import com.ruoyi.backend.entity.vo.SalesmanAccessoryOrderStatisticsVO;
 import com.ruoyi.backend.entity.vo.SalesmanAccessoryOrderCommissionVO;
 import com.ruoyi.backend.entity.vo.StoreAccessoryOrderExportVO;
+import com.ruoyi.backend.entity.vo.StoreServiceTechnicianRaw;
 import com.ruoyi.backend.entity.vo.SalesmanCarOrderDetailVO;
 import com.ruoyi.backend.entity.vo.SalesmanCarOrderVO;
 import com.ruoyi.backend.enums.CarOrderStatus;
@@ -41,13 +42,17 @@ import com.ruoyi.backend.mapper.DistAccessoryOrderItemMapper;
 import com.ruoyi.backend.mapper.DistAccessoryOrderMapper;
 import com.ruoyi.backend.mapper.DistAccessoryMapper;
 import com.ruoyi.backend.mapper.DistOrderMapper;
+import com.ruoyi.backend.mapper.DistServiceTechnicianMapper;
 import com.ruoyi.backend.service.IDistStoreService;
 import com.ruoyi.backend.service.IDistUserService;
 import com.ruoyi.backend.service.ICartService;
+import com.ruoyi.backend.service.BusinessOutboxService;
+import com.ruoyi.backend.mq.BusinessEventRouting;
 import com.ruoyi.common.exception.ServiceException;
 import com.ruoyi.common.utils.PageUtils;
 import com.ruoyi.common.utils.StringUtils;
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -91,6 +96,19 @@ public class SalesmanOrderService {
     private final SalesmanStoreAccessService salesmanStoreAccessService;
     private final StoreAccessoryInventoryService storeAccessoryInventoryService;
     private final ICartService cartService;
+
+    @Autowired(required = false)
+    private DistServiceTechnicianMapper technicianMapper;
+
+    @Autowired(required = false)
+    private TechnicianOrderService technicianOrderService;
+
+    /**
+     * 配件订单由业务员确认完成时也要进入技师绩效投影。Outbox Bean 在正式应用中必然存在，
+     * 但保留可选注入可兼容不启用消息基础设施的离线单测构造；实时聚合仍是页面最终来源。
+     */
+    @Autowired(required = false)
+    private BusinessOutboxService outboxService;
 
     public IPage<SalesmanCarOrderVO> listCarOrders(Long salesmanId, SalesmanOrderQueryDTO queryDTO) {
         // 获取到当前的业务员
@@ -197,10 +215,38 @@ public class SalesmanOrderService {
             customer == null ? null : displayName(customer),
             customer == null ? null : customer.getPhone(),
             customer == null ? null : customer.getAvatar());
+        result.setTechnician(toTechnicianRaw(order.getTechnicianId()));
         applyCommissionAmounts(salesmanId, Collections.singletonList(result));
         return result;
     }
 
+    public List<com.ruoyi.backend.entity.vo.ServiceTechnicianCandidateVO> listAccessoryTechnicianCandidatesForStore(
+        Long storeUserId, Long orderId) {
+        DistUser storeUser = requireStoreUser(storeUserId);
+        DistAccessoryOrder order = accessoryOrderMapper.selectById(orderId);
+        if (order == null || !Objects.equals(order.getStoreId(), storeUser.getStoreId())) {
+            throw new ServiceException("配件订单不存在或不属于当前门店");
+        }
+        if (technicianOrderService == null) {
+            throw new ServiceException("技师派单服务暂不可用");
+        }
+        return technicianOrderService.listCandidates("accessory", orderId);
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public void assignAccessoryTechnicianForStore(Long storeUserId, Long orderId, Long technicianId) {
+        DistUser storeUser = requireStoreUser(storeUserId);
+        DistAccessoryOrder order = accessoryOrderMapper.selectById(orderId);
+        if (order == null || !Objects.equals(order.getStoreId(), storeUser.getStoreId())) {
+            throw new ServiceException("配件订单不存在或不属于当前门店");
+        }
+        if (technicianOrderService == null) {
+            throw new ServiceException("技师派单服务暂不可用");
+        }
+        technicianOrderService.assign("accessory", orderId, technicianId);
+    }
+
+    @Transactional(rollbackFor = Exception.class)
     public void recordAccessoryOrderProgress(Long salesmanId, Long orderId,
                                              SalesmanAccessoryOrderProgressDTO progressDTO) {
         DistUser salesman = salesmanStoreAccessService.requireActiveSalesmanStore(salesmanId);
@@ -229,16 +275,15 @@ public class SalesmanOrderService {
                     .set(DistAccessoryOrder::getPaidAt, now);
             }
             case "shipped" -> {
-                // 发货必须将已付款订单推进为“已发货”，且只允许首次写入发货时间。
+                // 技师人工指派后，状态 1 + technician_id 非空表示“等待技师确认接单”。
+                // 此阶段禁止业务员越过确认直接写入发货，状态 1 -> 2 只能由技师确认接口完成。
                 if (AccessoryOrderStatus.fromCode(order.getOrderStatus()) != AccessoryOrderStatus.PAID
-                    || order.getPaidAt() == null || order.getShippedAt() != null || order.getTechnicianId() == null) {
-                    throw new ServiceException("配件订单须付款后才能确认发货");
+                    || order.getPaidAt() == null || order.getShippedAt() != null) {
+                    throw new ServiceException("配件订单当前不能确认发货");
                 }
-                update.eq(DistAccessoryOrder::getOrderStatus, AccessoryOrderStatus.PAID.getCode())
-                    .isNotNull(DistAccessoryOrder::getPaidAt)
-                    .isNull(DistAccessoryOrder::getShippedAt)
-                    .set(DistAccessoryOrder::getOrderStatus, AccessoryOrderStatus.SHIPPED.getCode())
-                    .set(DistAccessoryOrder::getShippedAt, now);
+                throw new ServiceException(order.getTechnicianId() == null
+                    ? "配件订单须先指派技师，由技师确认接单后进入配送中"
+                    : "请等待已指派技师确认接单");
             }
             case "installed" -> {
                 // 安装是可选履约节点，但一旦记录不可覆盖，且必须发生在实际发货之后。
@@ -269,6 +314,27 @@ public class SalesmanOrderService {
         if (accessoryOrderMapper.update(null, update) != 1) {
             throw new ServiceException("配件订单状态已变化，请刷新后重试");
         }
+        if ("completed".equals(progressDTO.getAction())) {
+            appendAccessoryCompletionEvent(orderId, order.getTechnicianId(), now);
+        }
+    }
+
+    /**
+     * 业务员完成配件履约后发布统一技师服务完成事实。幂等键固定为订单 ID，
+     * 与技师端、后台订单中心共用同一事件，重复点击或重试不会产生第二条事件。
+     */
+    private void appendAccessoryCompletionEvent(Long orderId, Long technicianId, LocalDateTime completedAt) {
+        if (outboxService == null) {
+            return;
+        }
+        Map<String, Object> payload = new HashMap<>();
+        payload.put("orderId", orderId);
+        payload.put("technicianId", technicianId);
+        payload.put("completedAt", completedAt);
+        outboxService.append("accessory_order", orderId,
+            BusinessEventRouting.ACCESSORY_ORDER_COMPLETED,
+            BusinessEventRouting.ACCESSORY_ORDER_COMPLETED + ":" + orderId,
+            payload);
     }
 
     public IPage<SalesmanCarOrderVO> listCarOrdersForStore(Long storeUserId, SalesmanOrderQueryDTO queryDTO) {
@@ -370,10 +436,12 @@ public class SalesmanOrderService {
             .eq(DistAccessoryOrderItem::getOrderId, orderId).orderByAsc(DistAccessoryOrderItem::getId));
         // 补充客户信息
         DistUser customer = order.getUserId() != null ? distUserService.getById(order.getUserId()) : null;
-        return toAccessoryOrderVO(order, items, order.getDeliveryMethod(),
+        SalesmanAccessoryOrderVO result = toAccessoryOrderVO(order, items, order.getDeliveryMethod(),
             customer == null ? null : displayName(customer),
             customer == null ? null : customer.getPhone(),
             customer == null ? null : customer.getAvatar());
+        result.setTechnician(toTechnicianRaw(order.getTechnicianId()));
+        return result;
     }
 
     /**
@@ -583,9 +651,31 @@ public class SalesmanOrderService {
             .payAmount(order.getPayAmount()).receiverName(order.getReceiverName()).receiverPhone(order.getReceiverPhone())
             .receiverAddress(order.getReceiverAddress()).createTime(order.getCreateTime()).paidAt(order.getPaidAt())
             .shippedAt(order.getShippedAt()).installedAt(order.getInstalledAt()).completedAt(order.getCompletedAt())
+            .technicianId(order.getTechnicianId())
             .deliveryMethod(deliveryMethod)
             .customerName(customerName).customerPhone(customerPhone).customerAvatar(customerAvatar)
             .items(items == null ? Collections.emptyList() : items).build();
+    }
+
+    private StoreServiceTechnicianRaw toTechnicianRaw(Long technicianId) {
+        if (technicianId == null || technicianMapper == null) return null;
+        com.ruoyi.backend.entity.domain.DistServiceTechnician source = technicianMapper.selectById(technicianId);
+        if (source == null || !"0".equals(source.getDelFlag())) return null;
+        StoreServiceTechnicianRaw result = new StoreServiceTechnicianRaw();
+        result.setId(source.getId());
+        result.setUserId(source.getUserId());
+        result.setName(source.getName());
+        result.setPhone(source.getPhone());
+        result.setAvatar(source.getAvatar());
+        result.setServiceTypes(source.getServiceTypes());
+        result.setServiceArea(source.getServiceArea());
+        result.setSkillSummary(source.getSkillSummary());
+        var performance = technicianMapper.selectLivePerformance(technicianId);
+        result.setRating(performance == null ? source.getRating() : performance.getRating());
+        result.setServiceCount(performance == null ? source.getServiceCount() : performance.getServiceCount());
+        result.setRescueCount(performance == null ? source.getRescueCount() : performance.getRescueCount());
+        result.setMaintenanceCount(performance == null ? source.getMaintenanceCount() : performance.getMaintenanceCount());
+        return result;
     }
 
     /** 批量回填当前业务员在每个订单下的实际分佣，避免列表逐单查询。 */

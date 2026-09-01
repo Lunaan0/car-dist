@@ -23,7 +23,7 @@ import com.ruoyi.backend.enums.CategoryType;
 import com.ruoyi.backend.mapper.DistAccessoryMapper;
 import com.ruoyi.backend.mapper.DistAccessoryOrderItemMapper;
 import com.ruoyi.backend.mapper.DistAccessoryOrderMapper;
-import com.ruoyi.backend.service.ICartService;
+import com.ruoyi.backend.service.domain.cart.CartSummaryCalculator;
 import com.ruoyi.backend.service.IDistAccessoryService;
 import com.ruoyi.backend.service.IDistUserService;
 import com.ruoyi.backend.service.IDistStoreService;

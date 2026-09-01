@@ -19,7 +19,7 @@
         <el-table-column label="级别" width="90"><template slot-scope="s"><el-tag size="mini">{{ levelLabel(s.row.agentLevel) }}</el-tag></template></el-table-column>
         <el-table-column label="代表分公司" prop="companyName" min-width="190" />
         <el-table-column label="企业身份" width="115"><template slot-scope="s"><el-tag size="mini" :type="s.row.companyTencentStatus === 'ready' ? 'success' : 'warning'">{{ s.row.companyTencentStatus === 'ready' ? '已就绪' : '待配置' }}</el-tag></template></el-table-column>
-        <el-table-column label="合同" min-width="170"><template slot-scope="s"><div>{{ s.row.contractNo || '尚未生成' }}</div><small>{{ s.row.contractStatus || '-' }}</small></template></el-table-column>
+        <el-table-column label="合同" min-width="170"><template slot-scope="s"><div>{{ s.row.contractNo || '尚未生成' }}</div><small>{{ contractStatusLabel(s.row.contractStatus, s.row.contractStatusText) }}</small></template></el-table-column>
         <el-table-column label="开通状态" width="110"><template slot-scope="s"><el-tag :type="statusType(s.row.activationStatus)" size="mini">{{ statusLabel(s.row.activationStatus) }}</el-tag></template></el-table-column>
         <el-table-column label="操作" width="190" fixed="right"><template slot-scope="s">
           <el-button type="text" size="mini" :disabled="s.row.activationStatus === 'effective'" @click="start(s.row)" v-hasPermi="['dist:agentActivation:start']">{{ s.row.contractRecordId ? '重试发起' : '发起开通' }}</el-button>
@@ -41,7 +41,8 @@ export default {
     load() { this.loading = true; listAgentActivation(this.query).then(r => { const d = r.data || {}; this.rows = d.records || []; this.total = d.total || 0 }).finally(() => { this.loading = false }) },
     reset() { this.query = { pageNum: 1, pageSize: 10, status: undefined, agentLevel: undefined }; this.load() },
     levelLabel(v) { return { province: '省代', city: '市代', district: '区县代' }[v] || v },
-    statusLabel(v) { const x = this.statuses.find(i => i.value === v); return x ? x.label : v },
+    statusLabel(v) { const x = this.statuses.find(i => i.value === v); return x ? x.label : (v ? '未知开通状态' : '-') },
+    contractStatusLabel(v, text) { return text || ({ unsigned: '未签约', pending: '待审核', pending_sign: '待签署', waiting_sign: '待签署', signing: '签署中', signed: '已签署', completed: '已完成', rejected: '已拒签', expired: '已过期', cancelled: '已取消' }[v] || (v ? '未知合同状态' : '-')) },
     statusType(v) { return v === 'effective' ? 'success' : (v === 'suspended' ? 'danger' : 'warning') },
     start(row) { startAgentActivation(row.userId).then(() => { this.$modal.msgSuccess('已生成待签经营协议'); this.load() }) },
     suspend(row) { this.$prompt('请填写暂停原因', '暂停代理', { inputValue: '后台暂停' }).then(({ value }) => suspendAgentActivation(row.userId, value)).then(() => { this.$modal.msgSuccess('已暂停'); this.load() }).catch(() => {}) }

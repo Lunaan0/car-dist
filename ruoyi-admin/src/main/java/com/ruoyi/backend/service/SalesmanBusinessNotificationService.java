@@ -16,6 +16,7 @@ import com.ruoyi.common.exception.ServiceException;
 import com.ruoyi.common.utils.StringUtils;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
@@ -69,6 +70,11 @@ public class SalesmanBusinessNotificationService {
     private final IDistUserService distUserService;
     private final IDistStoreService distStoreService;
     private final SalesmanStoreAccessService salesmanStoreAccessService;
+    /** 字段注入保持历史单测构造器兼容；正式运行时必须写入同一业务事务的 Outbox。 */
+    @Autowired(required = false)
+    private BusinessOutboxService outboxService;
+    @Autowired(required = false)
+    private AgentNotificationService agentNotificationService;
 
     /**
      * Outbox consumer entry point for order notifications. It dispatches synchronously and propagates transient
@@ -121,6 +127,7 @@ public class SalesmanBusinessNotificationService {
         messageNotifyService.publishBackendSceneNotificationFromOutbox(SCENE_ORDER, outId, params);
         dispatch(SCENE_ORDER, order.getReferrerUserId(), outId, params, true);
         dispatchStoreManagersFromOutbox(SCENE_ORDER, order.getStoreId(), outId, params);
+        dispatchAgentForStore(SCENE_ORDER, order.getStoreId(), outId, params, "ORDER", order.getId());
     }
 
     /**
@@ -172,6 +179,7 @@ public class SalesmanBusinessNotificationService {
         if (notifyStore) {
             dispatchStoreManagersFromOutbox(SCENE_ORDER, order.getStoreId(), outId, params, false);
         }
+        dispatchAgentForStore(SCENE_ORDER, order.getStoreId(), outId, params, "ORDER", order.getId());
     }
 
     /** Dispatches a durable lead event from the outbox and propagates delivery failures for retry. */
@@ -201,6 +209,7 @@ public class SalesmanBusinessNotificationService {
         if (unassignedLead || followUpOverdue || highValueLost) {
             dispatchStoreManagersFromOutbox(SCENE_LEAD, lead.getStoreId(), outId, params);
         }
+        dispatchAgentForStore(SCENE_LEAD, lead.getStoreId(), outId, params, "LEAD", lead.getId());
     }
 
     /** Dispatches a durable after-sale event from the outbox and propagates delivery failures for retry. */
@@ -224,6 +233,8 @@ public class SalesmanBusinessNotificationService {
         }
         dispatch(SCENE_AFTER_SALE, order.getReferrerUserId(), outId, params, true);
         dispatchStoreManagersFromOutbox(SCENE_AFTER_SALE, order.getStoreId(), outId, params);
+        dispatchAgentForStore(SCENE_AFTER_SALE, order.getStoreId(), outId, params,
+            "AFTER_SALE_CASE", afterSaleCase.getId());
     }
 
     /**
@@ -252,6 +263,7 @@ public class SalesmanBusinessNotificationService {
             dispatch(SCENE_AFTER_SALE, salesmanUserId, outId, params, true);
         }
         dispatchStoreManagersFromOutbox(SCENE_AFTER_SALE, storeId, outId, params);
+        dispatchAgentForStore(SCENE_AFTER_SALE, storeId, outId, params, "MAINTENANCE_ORDER", orderId);
     }
 
     /**
@@ -270,15 +282,17 @@ public class SalesmanBusinessNotificationService {
         DistUser customer = order.getCustomerUserId() == null ? null : distUserService.getById(order.getCustomerUserId());
         String outId = "insurance-renewal:" + policy.getId() + ":" + manager.getId() + ":"
             + policy.getExpiryDate() + ":" + daysBefore;
-        // 续保由 Outbox 消费。这里不能沿用普通业务通知的“记录后吞异常”语义，
-        // 否则配置读取、日志/站内通知落库等暂时性故障会让 Outbox 仍被标记为已发布，
-        // 后续不再重试，形成一条永久丢失的续保提醒。
-        dispatchStoreManager(SCENE_INSURANCE_RENEWAL, manager, outId, Map.of(
+        Map<String, String> params = Map.of(
             "orderNo", text(order.getOrderNo()),
             "customerName", customerName(customer),
             "expireDate", policy.getExpiryDate().toString(),
             "daysUntilExpiry", String.valueOf(daysUntilExpiry)
-        ), true);
+        );
+        // 续保由 Outbox 消费。这里不能沿用普通业务通知的“记录后吞异常”语义，
+        // 否则配置读取、日志/站内通知落库等暂时性故障会让 Outbox 仍被标记为已发布，
+        // 后续不再重试，形成一条永久丢失的续保提醒。
+        dispatchStoreManager(SCENE_INSURANCE_RENEWAL, manager, outId, params, true);
+        dispatchAgentForStore(SCENE_INSURANCE_RENEWAL, order.getStoreId(), outId, params, "ORDER", order.getId());
     }
 
     public void notifyCommissionPaid(DistFinanceSettlement settlement) {
@@ -341,6 +355,8 @@ public class SalesmanBusinessNotificationService {
                 "amount", amountYuan(settlement.getTotalAmountCents()),
                 "settlementStatus", settlementStatus
             ));
+        dispatchAfterCommitAgentNotification(SCENE_COMMISSION, beneficiary == null ? null : beneficiary.getStoreId(),
+            outId, params, "COMMISSION", null);
     }
 
     public void notifyBenefitGranted(DistEquityGrant grant) {
@@ -365,6 +381,8 @@ public class SalesmanBusinessNotificationService {
         notifyStoreManagers(SCENE_BENEFIT, grant.getStoreId(), outId, Map.of(
             "benefitName", "股权期权权益"
         ));
+        dispatchAfterCommitAgentNotification(SCENE_BENEFIT, grant.getStoreId(), outId,
+            Map.of("benefitName", "股权期权权益"), "BENEFIT", null);
     }
 
     /** 每日业绩任务按业务员、统计日期生成稳定幂等键，同一天重复执行不会重复触达。 */
@@ -383,6 +401,33 @@ public class SalesmanBusinessNotificationService {
                 "period", period,
                 "amount", amountYuan(amountCents)
             ));
+        dispatchAfterCommitAgentNotification(SCENE_PERFORMANCE, salesman == null ? null : salesman.getStoreId(),
+            "performance-daily:" + period + ":" + salesmanId,
+            Map.of("period", period, "amount", amountYuan(amountCents)), "PERFORMANCE", null);
+    }
+
+    /**
+     * Notification MQ 消费者专用入口。消费者已经处于提交后的可靠处理事务，不能再次注册
+     * afterCommit 回调；渠道异常必须抛出给消费者的定向重试链路。
+     */
+    public void dispatchPerformanceFromOutbox(Long salesmanId, String period, Long amountCents) {
+        if (salesmanId == null || StringUtils.isEmpty(period)) {
+            throw new ServiceException("业务员业绩通知缺少接收人或统计周期");
+        }
+        dispatch(SCENE_PERFORMANCE, salesmanId, "performance-daily:" + period + ":" + salesmanId,
+            Map.of("period", period, "amount", amountYuan(amountCents)), true);
+        DistUser salesman = distUserService.getById(salesmanId);
+        Long storeId = salesman == null ? null : salesman.getStoreId();
+        String outId = "performance-daily:" + period + ":" + salesmanId;
+        Map<String, String> params = Map.of("period", period, "amount", amountYuan(amountCents));
+        dispatchStoreManagersFromOutbox(SCENE_PERFORMANCE, storeId, outId, params);
+        dispatchAgentForStore(SCENE_PERFORMANCE, storeId, outId, params, "PERFORMANCE", null);
+    }
+
+    /** Notification 消费者调用的单接收人渠道派发入口。 */
+    public void dispatchSceneFromOutbox(String sceneCode, Long receiverUserId, String outId,
+                                         Map<String, String> templateParams) {
+        dispatch(sceneCode, receiverUserId, outId, templateParams == null ? Map.of() : templateParams, true);
     }
 
     /**
@@ -405,12 +450,34 @@ public class SalesmanBusinessNotificationService {
         }
         notifyAllStoreManagers(SCENE_SYSTEM_ANNOUNCEMENT, "system-notice:" + noticeId,
             Map.of("noticeTitle", noticeTitle));
+        dispatchAfterCommit(() -> {
+            if (agentNotificationService != null) {
+                agentNotificationService.dispatchToAllFromOutbox(SCENE_SYSTEM_ANNOUNCEMENT,
+                    "system-notice:" + noticeId, Map.of("noticeTitle", noticeTitle), "SYSTEM_NOTICE", noticeId);
+            }
+        });
     }
 
     /**
      * 主业务通常处于事务中，通知必须等主事务提交成功后再执行，防止业务回滚后通知中心仍出现无效消息。
      * 非事务调用（定时任务、公告发布入口）直接执行，保持调用行为可预期。
      */
+    private void dispatchAfterCommitAgentNotification(String sceneCode, Long storeId, String outId,
+                                                       Map<String, String> templateParams,
+                                                       String businessTargetType, Long businessOrderId) {
+        dispatchAfterCommit(() -> dispatchAgentForStore(sceneCode, storeId, outId, templateParams,
+            businessTargetType, businessOrderId));
+    }
+
+    private void dispatchAgentForStore(String sceneCode, Long storeId, String outId,
+                                       Map<String, String> templateParams,
+                                       String businessTargetType, Long businessOrderId) {
+        if (agentNotificationService != null) {
+            agentNotificationService.dispatchForStoreFromOutbox(sceneCode, storeId, outId,
+                templateParams, businessTargetType, businessOrderId);
+        }
+    }
+
     private void dispatchAfterCommit(String sceneCode, Long receiverUserId, String outId,
                                       Map<String, String> templateParams) {
         dispatchAfterCommit(sceneCode, receiverUserId, outId, templateParams, false);
@@ -418,6 +485,19 @@ public class SalesmanBusinessNotificationService {
 
     private void dispatchAfterCommit(String sceneCode, Long receiverUserId, String outId,
                                      Map<String, String> templateParams, boolean propagateFailure) {
+        if (outboxService != null) {
+            if (receiverUserId == null || StringUtils.isEmpty(sceneCode) || StringUtils.isEmpty(outId)) {
+                return;
+            }
+            Map<String, Object> payload = new java.util.LinkedHashMap<>();
+            payload.put("sceneCode", sceneCode);
+            payload.put("receiverUserId", receiverUserId);
+            payload.put("outId", outId);
+            payload.put("templateParams", templateParams == null ? Map.of() : Map.copyOf(templateParams));
+            outboxService.append("salesman_notification", receiverUserId, "SALESMAN_SCENE_NOTIFICATION",
+                "salesman-scene:" + sceneCode + ":" + receiverUserId + ":" + outId, payload);
+            return;
+        }
         Runnable action = () -> dispatch(sceneCode, receiverUserId, outId, templateParams, propagateFailure);
         if (!TransactionSynchronizationManager.isSynchronizationActive()
             || !TransactionSynchronizationManager.isActualTransactionActive()) {

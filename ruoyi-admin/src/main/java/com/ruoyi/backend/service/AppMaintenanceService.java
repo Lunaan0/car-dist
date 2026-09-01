@@ -8,6 +8,8 @@ import com.ruoyi.backend.entity.domain.DistUser;
 import com.ruoyi.backend.entity.dto.MaintenanceOrderDTO;
 import com.ruoyi.backend.entity.vo.AppMaintenanceVO;
 import com.ruoyi.backend.entity.vo.ServiceOrderReviewVO;
+import com.ruoyi.backend.entity.vo.ServiceTechnicianPerformanceVO;
+import com.ruoyi.backend.enums.MaintenanceOrderStatus;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 
@@ -87,7 +89,7 @@ public class AppMaintenanceService {
 
     public AppMaintenanceVO.TechnicianVO getOrderTechnician(Long distUserId, Long orderId) {
         DistMaintenanceOrder order = distMaintenanceOrderService.getAppOrderDetail(distUserId, orderId);
-        if (order.getTechnicianId() == null || "0".equals(order.getOrderStatus())) {
+        if (order.getTechnicianId() == null || !isTechnicianVisible(order.getOrderStatus())) {
             return null;
         }
         return buildTechnician(distServiceTechnicianService.getById(order.getTechnicianId()));
@@ -150,7 +152,7 @@ public class AppMaintenanceService {
             .appointmentDate(order.getAppointmentDate())
             .appointmentTime(order.getAppointmentTime())
             .technicianId(order.getTechnicianId())
-            .technician(order.getTechnicianId() == null || "0".equals(order.getOrderStatus()) ? null
+            .technician(order.getTechnicianId() == null || !isTechnicianVisible(order.getOrderStatus()) ? null
                 : buildTechnician(distServiceTechnicianService.getById(order.getTechnicianId())))
             .estimatedDuration(order.getEstimatedDuration())
             .serviceFee(order.getServiceFee())
@@ -181,15 +183,24 @@ public class AppMaintenanceService {
         if (technician == null) {
             return null;
         }
+        ServiceTechnicianPerformanceVO performance = technician.getId() == null ? null
+            : distServiceTechnicianService.getLivePerformance(technician.getId());
         return AppMaintenanceVO.TechnicianVO.builder()
             .id(technician.getId())
             .name(technician.getName())
             .avatar(technician.getAvatar())
             .phone(technician.getPhone())
             .workYears(technician.getWorkYears())
-            .rating(technician.getRating())
-            .serviceCount(technician.getServiceCount())
+            .rating(performance == null ? technician.getRating() : performance.getRating())
+            .serviceCount(performance == null ? technician.getServiceCount() : performance.getServiceCount())
             .build();
+    }
+
+    /** 仅技师确认接单后的履约状态允许车主看到技师资料和联系电话。 */
+    private boolean isTechnicianVisible(String orderStatus) {
+        return MaintenanceOrderStatus.ACCEPTED.getCode().equals(orderStatus)
+            || MaintenanceOrderStatus.SERVICING.getCode().equals(orderStatus)
+            || MaintenanceOrderStatus.COMPLETED.getCode().equals(orderStatus);
     }
 
     private ServiceOrderReviewVO buildReview(DistMaintenanceOrder order) {

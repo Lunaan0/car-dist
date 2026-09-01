@@ -23,6 +23,7 @@ import com.ruoyi.common.utils.SecurityUtils;
 import com.ruoyi.common.utils.StringUtils;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDate;
@@ -61,6 +62,10 @@ public class RepaymentReminderService {
     private final BusinessOutboxService outboxService;
     private final DistMessageNotifyService messageNotifyService;
     private final ObjectMapper objectMapper;
+
+    /** 代理端提醒是独立旁路；代理通知 Bean 不可用时仍保持车主还款提醒正常投递。 */
+    @Autowired(required = false)
+    private AgentNotificationService agentNotificationService;
 
     public IPage<RepaymentReminderVO> list(RepaymentReminderQueryDTO queryDTO) {
         RepaymentReminderQueryDTO query = queryDTO == null ? new RepaymentReminderQueryDTO() : queryDTO;
@@ -242,6 +247,9 @@ public class RepaymentReminderService {
         }
         DistMessageNotifyDispatchVO result = messageNotifyService.dispatchMandatoryInAppAndOptionalSmsFromOutbox(
             sceneCode, receiverUserId, outId, "REPAYMENT_ORDER", orderId, null, "owner", params);
+        if (agentNotificationService != null) {
+            agentNotificationService.dispatchForOrderFromOutbox(sceneCode, orderId, outId, params, "ORDER");
+        }
         if (Boolean.TRUE.equals(result.getSmsAttempted()) && !Boolean.TRUE.equals(result.getSmsSuccess())) {
             throw new ServiceException("还款提醒短信发送失败：" + result.getSmsMessage());
         }

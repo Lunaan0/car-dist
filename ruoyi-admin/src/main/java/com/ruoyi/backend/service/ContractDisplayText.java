@@ -30,7 +30,8 @@ public final class ContractDisplayText {
         Map.entry("cancelled", "已取消")
     );
     private static final Map<String, String> PROVIDERS = Map.of(
-        "local_simulation", "本地模拟签署", "tencent_ess", "腾讯电子签"
+        "local_simulation", "本地模拟签署", "tencent_ess", "腾讯电子签",
+        "offline_proof", "线下签约证明"
     );
     private static final Map<String, String> PROVIDER_STATUSES = Map.ofEntries(
         Map.entry("not_started", "未发起"), Map.entry("creating", "创建中"),
@@ -46,7 +47,7 @@ public final class ContractDisplayText {
     );
     private static final Map<String, String> CONFIRM_SOURCES = Map.of(
         "local_simulation", "本地模拟签署", "tencent_ess_callback", "腾讯电子签回调",
-        "app_manual_confirm", "历史人工确认"
+        "app_manual_confirm", "历史人工确认", "admin_review", "后台审核"
     );
     private static final Map<String, String> BIZ_TYPES = Map.of(
         "car_order", "购车订单", "dist_user_role", "人员资格", "dist_store", "门店"

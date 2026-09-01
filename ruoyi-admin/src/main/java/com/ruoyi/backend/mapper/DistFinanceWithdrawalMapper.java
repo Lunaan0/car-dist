@@ -4,6 +4,7 @@ import com.baomidou.mybatisplus.core.mapper.BaseMapper;
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.ruoyi.backend.entity.domain.DistFinanceWithdrawal;
+import com.ruoyi.backend.entity.vo.AppFinanceWithdrawalHistorySummaryVO;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
 import org.apache.ibatis.annotations.Select;
@@ -216,4 +217,64 @@ public interface DistFinanceWithdrawalMapper extends BaseMapper<DistFinanceWithd
         FOR UPDATE
         """)
     DistFinanceWithdrawal selectPendingReferralIncomeWithdrawalForUpdate(@Param("userId") Long userId);
+
+    /** 门店统一佣金钱包提现历史，仅返回当前门店店长本人且全部明细属于门店现金钱包的申请。 */
+    @Select("""
+        <script>
+        SELECT w.* FROM dist_finance_withdrawal w
+        WHERE w.applicant_user_id = #{managerUserId}
+          AND (
+            (EXISTS (SELECT 1 FROM dist_finance_withdrawal_item wi INNER JOIN dist_finance_ledger l ON l.id = wi.ledger_id
+                    WHERE wi.withdrawal_id = w.id AND l.store_id = #{storeId} AND l.beneficiary_user_id = #{managerUserId}
+                      AND l.ledger_type IN ('commission', 'delivery_service_fee'))
+             AND NOT EXISTS (SELECT 1 FROM dist_finance_withdrawal_item wi INNER JOIN dist_finance_ledger l ON l.id = wi.ledger_id
+                    WHERE wi.withdrawal_id = w.id AND (l.store_id IS NULL OR l.store_id != #{storeId}
+                      OR l.beneficiary_user_id IS NULL OR l.beneficiary_user_id != #{managerUserId}
+                      OR l.ledger_type IS NULL OR l.ledger_type NOT IN ('commission', 'delivery_service_fee'))))
+            OR
+            (NOT EXISTS (SELECT 1 FROM dist_finance_withdrawal_item wi WHERE wi.withdrawal_id = w.id)
+             AND EXISTS (SELECT 1 FROM dist_finance_ledger l WHERE l.withdrawal_id = w.id AND l.store_id = #{storeId}
+                    AND l.beneficiary_user_id = #{managerUserId} AND l.ledger_type IN ('commission', 'delivery_service_fee'))
+             AND NOT EXISTS (SELECT 1 FROM dist_finance_ledger l WHERE l.withdrawal_id = w.id AND (l.store_id IS NULL
+                    OR l.store_id != #{storeId} OR l.beneficiary_user_id IS NULL OR l.beneficiary_user_id != #{managerUserId}
+                    OR l.ledger_type IS NULL OR l.ledger_type NOT IN ('commission', 'delivery_service_fee'))))
+          )
+          <choose>
+            <when test="statusGroup == 'processing'">AND w.audit_status IN ('pending', 'approved')</when>
+            <when test="statusGroup == 'paid'">AND w.audit_status = 'paid'</when>
+            <when test="statusGroup == 'failed'">AND w.audit_status IN ('rejected', 'cancelled')</when>
+          </choose>
+        ORDER BY w.create_time DESC, w.id DESC
+        </script>
+        """)
+    IPage<DistFinanceWithdrawal> selectStoreWithdrawalPage(
+        Page<DistFinanceWithdrawal> page, @Param("storeId") Long storeId,
+        @Param("managerUserId") Long managerUserId, @Param("statusGroup") String statusGroup);
+
+    /** 门店提现历史全量摘要，统计口径与分页列表一致。 */
+    @Select("""
+        SELECT COALESCE(SUM(CASE WHEN w.audit_status = 'paid' THEN w.apply_amount_cents ELSE 0 END), 0) AS paidAmountCents,
+               COUNT(*) AS applicationCount,
+               COALESCE(SUM(CASE WHEN w.audit_status IN ('pending', 'approved') THEN w.apply_amount_cents ELSE 0 END), 0) AS processingAmountCents
+        FROM dist_finance_withdrawal w
+        WHERE w.applicant_user_id = #{managerUserId}
+          AND (
+            (EXISTS (SELECT 1 FROM dist_finance_withdrawal_item wi INNER JOIN dist_finance_ledger l ON l.id = wi.ledger_id
+                    WHERE wi.withdrawal_id = w.id AND l.store_id = #{storeId} AND l.beneficiary_user_id = #{managerUserId}
+                      AND l.ledger_type IN ('commission', 'delivery_service_fee'))
+             AND NOT EXISTS (SELECT 1 FROM dist_finance_withdrawal_item wi INNER JOIN dist_finance_ledger l ON l.id = wi.ledger_id
+                    WHERE wi.withdrawal_id = w.id AND (l.store_id IS NULL OR l.store_id != #{storeId}
+                      OR l.beneficiary_user_id IS NULL OR l.beneficiary_user_id != #{managerUserId}
+                      OR l.ledger_type IS NULL OR l.ledger_type NOT IN ('commission', 'delivery_service_fee'))))
+            OR
+            (NOT EXISTS (SELECT 1 FROM dist_finance_withdrawal_item wi WHERE wi.withdrawal_id = w.id)
+             AND EXISTS (SELECT 1 FROM dist_finance_ledger l WHERE l.withdrawal_id = w.id AND l.store_id = #{storeId}
+                    AND l.beneficiary_user_id = #{managerUserId} AND l.ledger_type IN ('commission', 'delivery_service_fee'))
+             AND NOT EXISTS (SELECT 1 FROM dist_finance_ledger l WHERE l.withdrawal_id = w.id AND (l.store_id IS NULL
+                    OR l.store_id != #{storeId} OR l.beneficiary_user_id IS NULL OR l.beneficiary_user_id != #{managerUserId}
+                    OR l.ledger_type IS NULL OR l.ledger_type NOT IN ('commission', 'delivery_service_fee'))))
+          )
+        """)
+    AppFinanceWithdrawalHistorySummaryVO selectStoreWithdrawalSummary(
+        @Param("storeId") Long storeId, @Param("managerUserId") Long managerUserId);
 }

@@ -35,6 +35,7 @@
         <el-select v-model="query.providerCode" clearable placeholder="全部签署服务">
           <el-option label="本地模拟签署" value="local_simulation" />
           <el-option label="腾讯电子签" value="tencent_ess" />
+          <el-option label="线下签约证明" value="offline_proof" />
         </el-select>
       </el-form-item>
       <el-form-item label="签署来源" prop="confirmSource">
@@ -42,6 +43,7 @@
           <el-option label="本地模拟签署" value="local_simulation" />
           <el-option label="腾讯电子签回调" value="tencent_ess_callback" />
           <el-option label="历史人工确认" value="app_manual_confirm" />
+          <el-option label="后台审核" value="admin_review" />
         </el-select>
       </el-form-item>
       <el-form-item label="签约主体" prop="companyId">
@@ -92,7 +94,7 @@
         <el-descriptions :column="1" border size="small">
           <el-descriptions-item label="合同编号">{{ detail.contractNo }}</el-descriptions-item>
           <el-descriptions-item label="合同类型">{{ typeLabel(detail.contractType) }}</el-descriptions-item>
-          <el-descriptions-item label="合同状态">{{ statusLabel(detail.contractStatus) }}</el-descriptions-item>
+          <el-descriptions-item label="合同状态">{{ statusLabel(detail.contractStatus, detail.contractStatusText) }}</el-descriptions-item>
           <el-descriptions-item label="签约主体">{{ detail.partyAName || '-' }}</el-descriptions-item>
           <el-descriptions-item label="签约相对方">{{ detail.partyBName || '-' }}</el-descriptions-item>
           <el-descriptions-item label="签署人">{{ detail.signerName || '-' }} {{ detail.signerPhoneMasked || '' }}</el-descriptions-item>
@@ -126,7 +128,7 @@ export default {
     return {
       loading: false, rows: [], total: 0, query: defaultQuery(), signedRange: [], activeType: '', companies: [], detail: null, detailVisible: false, readiness: null,
       summary: { total: 0, contractStatusCounts: {}, archiveStatusCounts: {} },
-      statusOptions: [{ label: '待签', value: 'pending_sign' }, { label: '已签', value: 'signed' }, { label: '已取消', value: 'cancelled' }],
+      statusOptions: [{ label: '待签署', value: 'pending_sign' }, { label: '已签署', value: 'signed' }, { label: '已取消', value: 'cancelled' }],
       typeOptions: [{ label: '购车合同', value: 'car_purchase' }, { label: '营销经理协议', value: 'marketing_manager' }, { label: '门店合作协议', value: 'store_cooperation' }, { label: '区域授权书', value: 'area_authorization' }, { label: '区域运营协议', value: 'region_operation' }],
       archiveOptions: [{ label: '等待签署', value: 'waiting_signature' }, { label: '待归档', value: 'pending' }, { label: '处理中', value: 'processing' }, { label: '已归档', value: 'ready' }, { label: '归档失败', value: 'failed' }, { label: '无需归档', value: 'not_required' }]
     }
@@ -146,8 +148,8 @@ export default {
     countStatus(value) { return Number((this.summary.contractStatusCounts || {})[value] || 0) },
     countArchive(value) { return Number((this.summary.archiveStatusCounts || {})[value] || 0) },
     typeLabel(value) { const item = this.typeOptions.find(x => x.value === value); return item ? item.label : (value || '-') },
-    statusLabel(value) { const item = this.statusOptions.find(x => x.value === value); return item ? item.label : (value || '-') },
-    providerLabel(value) { return { local_simulation: '本地模拟签署', tencent_ess: '腾讯电子签' }[value] || (value ? '未知签署服务' : '-') },
+    statusLabel(value, text) { if (text) return text; const item = this.statusOptions.find(x => x.value === value); return item ? item.label : (value ? '未知合同状态' : '-') },
+    providerLabel(value) { return { local_simulation: '本地模拟签署', tencent_ess: '腾讯电子签', offline_proof: '线下签约证明' }[value] || (value ? '未知签署服务' : '-') },
     providerStatusLabel(value) { return { not_started: '未发起', creating: '创建中', signing: '签署中', completed: '已完成', deposit_refunded: '定金已退回', qualification_lost: '资格失效', manager_qualification_lost: '营销经理资格失效', store_application_replaced: '门店申请已替换', termination_required: '需人工终止' }[value] || (value ? '未知流程状态' : '-') },
     participantTypeLabel(value) { return { organization: '企业', person: '个人' }[value] || (value ? '未知参与方类型' : '-') },
     participantRoleLabel(value) { return { company: '签约主体', buyer: '购车人', applicant: '申请人', marketing_manager: '营销经理', party_a_company: '甲方企业', party_b_company: '乙方企业' }[value] || (value ? '未知参与方角色' : '-') },

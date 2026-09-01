@@ -106,7 +106,10 @@ public class SalesmanBusinessDataService {
             result = new SalesmanCommissionIncomeSummaryVO();
         }
         result.setPendingAmountCents(zeroIfNull(result.getPendingAmountCents()));
+        result.setPendingFinanceAmountCents(zeroIfNull(result.getPendingFinanceAmountCents()));
         result.setAvailableAmountCents(zeroIfNull(result.getAvailableAmountCents()));
+        result.setWithdrawingAmountCents(zeroIfNull(result.getWithdrawingAmountCents()));
+        result.setWithdrawnAmountCents(zeroIfNull(result.getWithdrawnAmountCents()));
         result.setSettledAmountCents(zeroIfNull(result.getSettledAmountCents()));
         result.setIncomeTypes(salesmanBusinessDataMapper.selectCommissionIncomeTypeSummaries(salesmanId));
         result.setRegularCommissionLevels(salesmanBusinessDataMapper.selectRegularCommissionLevelSummaries(salesmanId));
@@ -169,7 +172,7 @@ public class SalesmanBusinessDataService {
             return null;
         }
         return switch (ledgerStatus) {
-            case "pending", "available", "settled" -> ledgerStatus;
+            case "pending", "available", "settling", "settled", "withdrawing", "withdrawn" -> ledgerStatus;
             default -> throw new ServiceException("不支持的收益状态筛选条件");
         };
     }

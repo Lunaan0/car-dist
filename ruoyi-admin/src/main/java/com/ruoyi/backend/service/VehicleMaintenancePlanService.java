@@ -27,6 +27,7 @@ import com.ruoyi.backend.mapper.CarMaintenancePlanMapper;
 import com.ruoyi.backend.mapper.CarMaintenanceRuleMapper;
 import com.ruoyi.backend.mapper.CarOrderInfoMapper;
 import com.ruoyi.backend.mapper.DistOrderMapper;
+import com.ruoyi.backend.service.domain.maintenance.MaintenanceMileagePolicy;
 import com.ruoyi.common.exception.ServiceException;
 import com.ruoyi.common.utils.PageUtils;
 import com.ruoyi.common.utils.SecurityUtils;
@@ -438,25 +439,16 @@ public class VehicleMaintenancePlanService {
      * 必须跳过所有已经失效的目标；缺少任一规则值时返回空，由上层将计划置为待确认。
      */
     static Integer calculateNextTarget(Integer firstMileageKm, Integer intervalKm, Integer currentMileageKm) {
-        if (firstMileageKm == null || intervalKm == null || firstMileageKm <= 0 || intervalKm <= 0) {
-            return null;
+        try {
+            return MaintenanceMileagePolicy.nextTarget(firstMileageKm, intervalKm, currentMileageKm);
+        } catch (IllegalArgumentException exception) {
+            throw new ServiceException(exception.getMessage());
         }
-        long current = currentMileageKm == null ? -1L : currentMileageKm.longValue();
-        long target = firstMileageKm.longValue();
-        if (target <= current) {
-            long skippedIntervals = (current - target) / intervalKm + 1L;
-            target += skippedIntervals * intervalKm;
-        }
-        if (target > Integer.MAX_VALUE) {
-            throw new ServiceException("厂家保养规则计算出的目标里程超出系统范围");
-        }
-        return (int) target;
     }
 
-    /** 剩余里程等于阈值、等于零或已经超期都属于提醒区间。 */
+    /** 提醒阈值的边界规则由领域策略统一维护。 */
     static boolean isWithinReminderThreshold(Integer currentMileageKm, Integer targetMileageKm, Integer thresholdKm) {
-        return currentMileageKm != null && targetMileageKm != null && thresholdKm != null && thresholdKm >= 0
-            && targetMileageKm - currentMileageKm <= thresholdKm;
+        return MaintenanceMileagePolicy.withinReminderThreshold(currentMileageKm, targetMileageKm, thresholdKm);
     }
 
     private void appendEvent(CarMaintenancePlan plan, String type, String requestId,

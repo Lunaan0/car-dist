@@ -1,4 +1,4 @@
-package com.ruoyi.backend.service;
+package com.ruoyi.backend.service.domain.cart;
 
 import com.ruoyi.backend.entity.vo.CartItemVo;
 import com.ruoyi.backend.entity.vo.CartSummaryVO;

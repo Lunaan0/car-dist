@@ -57,7 +57,7 @@ import com.ruoyi.common.utils.SecurityUtils;
 import com.ruoyi.extend.config.S3ObjectStorageProperties;
 import com.ruoyi.extend.service.ObjectStorageService;
 import lombok.RequiredArgsConstructor;
-import org.springframework.beans.BeanUtils;
+import com.ruoyi.common.utils.bean.BeanUtils;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -1391,9 +1391,9 @@ public class CarFinanceServiceImpl implements ICarFinanceService {
         return vo;
     }
 
-    private FinanceMaterialVO toMaterialVo(CarFinanceMaterial source) { FinanceMaterialVO target = new FinanceMaterialVO(); BeanUtils.copyProperties(source, target); return target; }
-    private FinanceApprovalRecordVO toApprovalVo(CarFinanceApprovalRecord source) { FinanceApprovalRecordVO target = new FinanceApprovalRecordVO(); BeanUtils.copyProperties(source, target); return target; }
-    private FinanceRepaymentRecordVO toRepaymentVo(CarOrderRepaymentRecord source) { FinanceRepaymentRecordVO target = new FinanceRepaymentRecordVO(); BeanUtils.copyProperties(source, target); return target; }
+    private FinanceMaterialVO toMaterialVo(CarFinanceMaterial source) { FinanceMaterialVO target = new FinanceMaterialVO(); BeanUtils.copyTo(source, target); return target; }
+    private FinanceApprovalRecordVO toApprovalVo(CarFinanceApprovalRecord source) { FinanceApprovalRecordVO target = new FinanceApprovalRecordVO(); BeanUtils.copyTo(source, target); return target; }
+    private FinanceRepaymentRecordVO toRepaymentVo(CarOrderRepaymentRecord source) { FinanceRepaymentRecordVO target = new FinanceRepaymentRecordVO(); BeanUtils.copyTo(source, target); return target; }
     private long countCasesByStatus(List<CarFinanceCase> cases, String status) {
         return cases.stream().filter(item -> status.equals(item.getStatus())).count();
     }

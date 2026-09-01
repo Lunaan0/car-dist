@@ -22,12 +22,16 @@ import com.ruoyi.common.utils.SecurityUtils;
 import com.ruoyi.system.domain.SysConfig;
 import com.ruoyi.system.service.ISysConfigService;
 import lombok.RequiredArgsConstructor;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
 
 import java.time.LocalDateTime;
+import java.util.Comparator;
+import java.util.Date;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -45,6 +49,8 @@ import java.util.Set;
 @RequiredArgsConstructor
 public class RegionPromotionService extends ServiceImpl<DistRegionPromotionApplicationMapper,
     DistRegionPromotionApplication> {
+
+    private static final Logger LOGGER = LoggerFactory.getLogger(RegionPromotionService.class);
 
     /** 防止后台误配置超大门槛导致申请查询和预占操作形成资源消耗。 */
     private static final int MAX_THRESHOLD = 100_000;
@@ -92,21 +98,29 @@ public class RegionPromotionService extends ServiceImpl<DistRegionPromotionAppli
     public Map<String, Object> overview(Long userId) {
         DistStore sourceStore = requireSourceStore(userId);
         RegionPromotionConfigDTO config = getConfig();
-        List<DistReferralRecord> records = validUnconsumedRecords(sourceStore.getId());
+        // 资格统计只能使用未被预占、未被消费且行政区域完整的记录；展示列表则必须保留全部荐店事实，
+        // 否则“已创建但待签约/待补区域”的门店会在 App 端凭空消失。
+        List<DistReferralRecord> eligibleRecords = validUnconsumedRecords(sourceStore.getId());
+        List<DistReferralRecord> allRecords = listPromotionRecords(sourceStore.getId());
+        Set<Long> eligibleRecordIds = eligibleRecords.stream().map(DistReferralRecord::getId)
+            .filter(Objects::nonNull).collect(java.util.stream.Collectors.toSet());
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("sourceStoreId", sourceStore.getId());
         result.put("ruleVersion", ruleVersion(config));
         result.put("levels", List.of(
-            levelProgress(DISTRICT, config.getDistrictThreshold(), records),
-            levelProgress(CITY, config.getCityThreshold(), records),
-            levelProgress(PROVINCE, config.getProvinceThreshold(), records)));
+            levelProgress(DISTRICT, config.getDistrictThreshold(), eligibleRecords, sourceStore.getId()),
+            levelProgress(CITY, config.getCityThreshold(), eligibleRecords, sourceStore.getId()),
+            levelProgress(PROVINCE, config.getProvinceThreshold(), eligibleRecords, sourceStore.getId())));
+        result.put("promotionRecords", allRecords.stream()
+            .map(record -> toPromotionRecordOverview(record, eligibleRecordIds.contains(record.getId())))
+            .toList());
         result.put("applications", listByStore(sourceStore.getId()));
         return result;
     }
 
     @Transactional(rollbackFor = Exception.class)
     public DistRegionPromotionApplication submit(Long userId, RegionPromotionApplicationSaveDTO dto) {
-        DistStore sourceStore = requireSourceStore(userId);
+        DistStore sourceStore = requireSignedSourceStore(userId);
         String level = normalizeLevel(dto.getTargetLevel());
         validateArea(level, dto);
         RegionPromotionConfigDTO config = getConfig();
@@ -135,11 +149,29 @@ public class RegionPromotionService extends ServiceImpl<DistRegionPromotionAppli
         application.setStatus(PENDING);
         application.setActiveKey(sourceStore.getId() + ":" + level);
         application.setSubmittedAt(LocalDateTime.now());
-        application.setCreateBy(SecurityUtils.getUsername());
+        // App 请求使用 AppLoginUser，不存在后台 LoginUser；审计字段应记录已校验的门店账号。
+        application.setCreateBy(operatorName("store", userId));
         try {
             applicationMapper.insert(application);
         } catch (DuplicateKeyException duplicate) {
-            throw new ServiceException("该门店当前级别已有申请或已兑换成功");
+            DistRegionPromotionApplication active = findActiveApplication(sourceStore.getId(), level);
+            if (active != null) {
+                throw new ServiceException("该门店当前级别已有申请或已兑换成功");
+            }
+            if (repairInactiveActiveKey(application.getActiveKey())) {
+                try {
+                    // 历史撤回记录可能残留唯一键；清理后在同一事务内重试，用户无需等待人工修复。
+                    applicationMapper.insert(application);
+                } catch (DuplicateKeyException retryDuplicate) {
+                    LOGGER.error("清理非活跃区域资格申请后仍无法提交: storeId={}, level={}, activeKey={}",
+                        sourceStore.getId(), level, application.getActiveKey(), retryDuplicate);
+                    throw new ServiceException("申请状态同步异常，请刷新后重试");
+                }
+            } else {
+                LOGGER.error("区域资格申请唯一键冲突但未找到可修复的非活跃申请，可能存在历史脏数据: storeId={}, level={}, activeKey={}",
+                    sourceStore.getId(), level, application.getActiveKey(), duplicate);
+                throw new ServiceException("申请状态同步异常，请刷新后重试");
+            }
         }
         for (DistReferralRecord record : candidates) {
             boolean reserved = referralRecordService.update(new LambdaUpdateWrapper<DistReferralRecord>()
@@ -319,9 +351,17 @@ public class RegionPromotionService extends ServiceImpl<DistRegionPromotionAppli
             throw new ServiceException("仅已绑定门店的门店账号可以申请区域公司资格");
         }
         DistStore store = storeService.getById(user.getStoreId());
-        if (store == null || !"0".equals(store.getStatus())
-            || !"signed".equalsIgnoreCase(store.getContractStatus())) {
-            throw new ServiceException("门店状态正常且签署合作协议后才可以申请区域公司资格");
+        if (store == null || !"0".equals(store.getStatus())) {
+            throw new ServiceException("所属门店不存在或已停用");
+        }
+        return store;
+    }
+
+    /** 资格申请动作才要求来源门店已签约；总览查询允许新建门店先查看推广事实。 */
+    private DistStore requireSignedSourceStore(Long userId) {
+        DistStore store = requireSourceStore(userId);
+        if (!"signed".equalsIgnoreCase(store.getContractStatus())) {
+            throw new ServiceException("门店签署合作协议后才可以申请区域公司资格");
         }
         return store;
     }
@@ -332,7 +372,11 @@ public class RegionPromotionService extends ServiceImpl<DistRegionPromotionAppli
             .eq(DistReferralRecord::getReferralType, "store")
             .ne(DistReferralRecord::getRefereeStoreId, sourceStoreId)
             .eq(DistReferralRecord::getStoreSigned, 1)
-            .notIn(DistReferralRecord::getStatus, List.of("cancelled", "reversed"))
+            // 历史记录允许状态为空；只有明确取消或冲正时才不得计入资格。
+            .and(query -> query.isNull(DistReferralRecord::getStatus)
+                .or().notIn(DistReferralRecord::getStatus, List.of("cancelled", "reversed")))
+            .and(query -> query.isNull(DistReferralRecord::getSettleStatus)
+                .or().notIn(DistReferralRecord::getSettleStatus, List.of("cancelled", "reversed")))
             .isNull(DistReferralRecord::getPromotionReservedApplicationId)
             .isNull(DistReferralRecord::getPromotionConsumedApplicationId)
             .orderByAsc(DistReferralRecord::getStoreSignedTime)
@@ -341,12 +385,97 @@ public class RegionPromotionService extends ServiceImpl<DistRegionPromotionAppli
         return records.stream().filter(record -> {
             DistStore store = record.getRefereeStoreId() == null ? null : storeService.getById(record.getRefereeStoreId());
             return store != null && "0".equals(store.getStatus())
-                && "signed".equalsIgnoreCase(store.getContractStatus());
+                && "signed".equalsIgnoreCase(store.getContractStatus())
+                // 区县、市、省三个层级均以完整的省市区事实为准，不能以门店名称或地址文本推断。
+                && hasCompleteArea(store);
         }).filter(record -> record.getRefereeStoreId() != null
             && seenStoreIds.add(record.getRefereeStoreId())).toList();
     }
 
-    private Map<String, Object> levelProgress(String level, int threshold, List<DistReferralRecord> records) {
+    /** 返回来源门店的全部荐店记录，签约时间为空的记录稳定排在列表末尾。 */
+    private List<DistReferralRecord> listPromotionRecords(Long sourceStoreId) {
+        List<DistReferralRecord> records = referralRecordService.list(new LambdaQueryWrapper<DistReferralRecord>()
+            .eq(DistReferralRecord::getReferrerStoreId, sourceStoreId)
+            .eq(DistReferralRecord::getReferralType, "store")
+            .ne(DistReferralRecord::getRefereeStoreId, sourceStoreId));
+        return records.stream()
+            .sorted(Comparator.comparing(DistReferralRecord::getStoreSignedTime,
+                Comparator.nullsLast(Comparator.reverseOrder()))
+                .thenComparing(DistReferralRecord::getId, Comparator.nullsLast(Comparator.reverseOrder())))
+            .toList();
+    }
+
+    /**
+     * 将推荐记录投影为 App 可直接渲染的原始业务事实。状态码不拼接展示文案，客户端可按自身语言环境格式化。
+     */
+    private Map<String, Object> toPromotionRecordOverview(DistReferralRecord record, boolean eligibleForQualification) {
+        DistStore store = record.getRefereeStoreId() == null ? null : storeService.getById(record.getRefereeStoreId());
+        DistUser promoter = record.getReferrerId() == null ? null : userService.getById(record.getReferrerId());
+        String eligibilityState;
+        String ineligibleReason = null;
+        if (isInvalidPromotionRecord(record, store)) {
+            eligibilityState = "invalid";
+            ineligibleReason = invalidReason(record, store);
+        } else if (!isStoreSigned(record, store)) {
+            eligibilityState = "pending";
+            ineligibleReason = "contract_unsigned";
+        } else if (!hasCompleteArea(store)) {
+            eligibilityState = "region_missing";
+            ineligibleReason = "region_incomplete";
+        } else if (record.getPromotionConsumedApplicationId() != null) {
+            eligibilityState = "invalid";
+            ineligibleReason = "qualification_consumed";
+        } else if (record.getPromotionReservedApplicationId() != null) {
+            eligibilityState = "eligible";
+            ineligibleReason = "qualification_reserved";
+        } else {
+            eligibilityState = "eligible";
+        }
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("referralRecordId", record.getId());
+        result.put("storeId", record.getRefereeStoreId());
+        result.put("storeName", store == null ? record.getStoreName() : store.getStoreName());
+        result.put("promoterUserId", record.getReferrerId());
+        result.put("promoterName", promoter == null ? null : Objects.toString(promoter.getRealName(), promoter.getUsername()));
+        result.put("contractStatus", store == null ? null : store.getContractStatus());
+        result.put("signedTime", record.getStoreSignedTime() == null
+            ? (store == null ? null : store.getSignedTime()) : record.getStoreSignedTime());
+        result.put("provinceName", store == null ? null : store.getProvinceName());
+        result.put("cityName", store == null ? null : store.getCityName());
+        result.put("districtName", store == null ? null : store.getDistrictName());
+        result.put("eligibilityState", eligibilityState);
+        result.put("countedForQualification", eligibleForQualification);
+        result.put("ineligibleReason", ineligibleReason);
+        result.put("rewardStatus", record.getSettleStatus());
+        result.put("rewardAmountCents", record.getTotalBonusCents());
+        result.put("promotionReservedApplicationId", record.getPromotionReservedApplicationId());
+        result.put("promotionConsumedApplicationId", record.getPromotionConsumedApplicationId());
+        return result;
+    }
+
+    private boolean isInvalidPromotionRecord(DistReferralRecord record, DistStore store) {
+        return "cancelled".equalsIgnoreCase(record.getStatus()) || "reversed".equalsIgnoreCase(record.getStatus())
+            || "cancelled".equalsIgnoreCase(record.getSettleStatus())
+            || "reversed".equalsIgnoreCase(record.getSettleStatus())
+            || store == null || !"0".equals(store.getStatus());
+    }
+
+    private String invalidReason(DistReferralRecord record, DistStore store) {
+        if ("cancelled".equalsIgnoreCase(record.getStatus())) return "referral_cancelled";
+        if ("reversed".equalsIgnoreCase(record.getStatus())) return "referral_reversed";
+        if ("cancelled".equalsIgnoreCase(record.getSettleStatus())) return "reward_cancelled";
+        if ("reversed".equalsIgnoreCase(record.getSettleStatus())) return "reward_reversed";
+        if (store == null) return "store_not_found";
+        return "store_inactive";
+    }
+
+    private boolean isStoreSigned(DistReferralRecord record, DistStore store) {
+        return Integer.valueOf(1).equals(record.getStoreSigned())
+            && store != null && "signed".equalsIgnoreCase(store.getContractStatus());
+    }
+
+    private Map<String, Object> levelProgress(String level, int threshold, List<DistReferralRecord> records,
+                                              Long sourceStoreId) {
         Map<String, Integer> counts = new LinkedHashMap<>();
         for (DistReferralRecord record : records) {
             DistStore store = storeService.getById(record.getRefereeStoreId());
@@ -355,11 +484,29 @@ public class RegionPromotionService extends ServiceImpl<DistRegionPromotionAppli
             counts.merge(key, 1, Integer::sum);
         }
         Map<String, Object> result = new LinkedHashMap<>();
+        int maxAreaCount = counts.values().stream().mapToInt(Integer::intValue).max().orElse(0);
+        int totalEligibleCount = counts.values().stream().mapToInt(Integer::intValue).sum();
+        boolean canApply = maxAreaCount >= threshold && !hasSuccessfulLevel(sourceStoreId, level)
+            && !hasPendingLevel(sourceStoreId, level);
         result.put("level", level);
         result.put("threshold", threshold);
-        result.put("areas", counts.entrySet().stream().map(entry -> Map.of(
-            "area", entry.getKey(), "availableStoreCount", entry.getValue(),
-            "eligible", entry.getValue() >= threshold)).toList());
+        // currentCount 表示任一可申请行政区域当前可用的最高数量；totalEligibleCount 保留总量，
+        // 防止不同区域的门店被错误相加后显示为可申请。
+        result.put("currentCount", maxAreaCount);
+        result.put("totalEligibleCount", totalEligibleCount);
+        result.put("remainingCount", Math.max(0, threshold - maxAreaCount));
+        result.put("canApply", canApply);
+        result.put("areas", counts.entrySet().stream().map(entry -> {
+            Map<String, Object> area = new LinkedHashMap<>();
+            area.put("area", entry.getKey());
+            area.put("availableStoreCount", entry.getValue());
+            area.put("currentCount", entry.getValue());
+            area.put("remainingCount", Math.max(0, threshold - entry.getValue()));
+            area.put("eligible", entry.getValue() >= threshold);
+            area.put("canApply", entry.getValue() >= threshold
+                && !hasSuccessfulLevel(sourceStoreId, level) && !hasPendingLevel(sourceStoreId, level));
+            return area;
+        }).toList());
         return result;
     }
 
@@ -382,6 +529,11 @@ public class RegionPromotionService extends ServiceImpl<DistRegionPromotionAppli
         return StringUtils.hasText(store.getProvinceName())
             && (PROVINCE.equals(level) || StringUtils.hasText(store.getCityName()))
             && (!DISTRICT.equals(level) || StringUtils.hasText(store.getDistrictName()));
+    }
+
+    private boolean hasCompleteArea(DistStore store) {
+        return store != null && StringUtils.hasText(store.getProvinceName())
+            && StringUtils.hasText(store.getCityName()) && StringUtils.hasText(store.getDistrictName());
     }
 
     private void validateBinding(DistRegionPromotionApplication application, DistCompany company, DistUser agent) {
@@ -436,9 +588,22 @@ public class RegionPromotionService extends ServiceImpl<DistRegionPromotionAppli
     }
 
     private void releaseReserved(DistRegionPromotionApplication application) {
-        referralRecordService.update(new LambdaUpdateWrapper<DistReferralRecord>()
+        LambdaQueryWrapper<DistReferralRecord> reservedQuery = new LambdaQueryWrapper<DistReferralRecord>()
+            .eq(DistReferralRecord::getPromotionReservedApplicationId, application.getId());
+        long reservedCount = referralRecordService.count(reservedQuery);
+        Integer expectedCount = application.getReservedStoreCount();
+        if (expectedCount != null && expectedCount.longValue() != reservedCount) {
+            throw new ServiceException("资格申请预占记录不一致，请联系管理员处理");
+        }
+        if (reservedCount > 0 && !referralRecordService.update(new LambdaUpdateWrapper<DistReferralRecord>()
             .eq(DistReferralRecord::getPromotionReservedApplicationId, application.getId())
-            .set(DistReferralRecord::getPromotionReservedApplicationId, null));
+            .set(DistReferralRecord::getPromotionReservedApplicationId, null))) {
+            throw new ServiceException("资格申请名额释放失败，请重试");
+        }
+        long remainingCount = referralRecordService.count(reservedQuery);
+        if (remainingCount != 0) {
+            throw new ServiceException("资格申请名额释放不完整，请刷新后重试");
+        }
         application.setReservedStoreCount(0);
     }
 
@@ -446,13 +611,85 @@ public class RegionPromotionService extends ServiceImpl<DistRegionPromotionAppli
                             String operatorType, String reason) {
         String from = application.getStatus();
         application.setStatus(status);
-        if (!PENDING.equals(status) && !APPROVED.equals(status)) application.setActiveKey(null);
-        application.setUpdateBy(SecurityUtils.getUsername());
-        if (REJECTED.equals(status)) application.setRejectedAt(LocalDateTime.now());
-        if (CANCELLED.equals(status)) application.setCancelledAt(LocalDateTime.now());
+        String updateBy = operatorName(operatorType, operatorId);
+        LocalDateTime now = LocalDateTime.now();
+        application.setUpdateBy(updateBy);
         application.setDecisionReason(trim(reason));
-        applicationMapper.updateById(application);
+        LambdaUpdateWrapper<DistRegionPromotionApplication> update = new LambdaUpdateWrapper<DistRegionPromotionApplication>()
+            .eq(DistRegionPromotionApplication::getId, application.getId())
+            .eq(DistRegionPromotionApplication::getStatus, from)
+            .set(DistRegionPromotionApplication::getStatus, status)
+            // MyBatis-Plus 默认跳过实体中的 null 字段，必须通过 update wrapper 显式清空唯一活跃键。
+            .set(DistRegionPromotionApplication::getActiveKey,
+                PENDING.equals(status) || APPROVED.equals(status) ? application.getActiveKey() : null)
+            .set(DistRegionPromotionApplication::getReservedStoreCount,
+                PENDING.equals(status) || APPROVED.equals(status) ? application.getReservedStoreCount() : 0)
+            .set(DistRegionPromotionApplication::getUpdateBy, updateBy)
+            .set(DistRegionPromotionApplication::getUpdateTime, new Date())
+            .set(DistRegionPromotionApplication::getDecisionReason, trim(reason));
+        if (REJECTED.equals(status)) {
+            application.setRejectedAt(now);
+            update.set(DistRegionPromotionApplication::getRejectedAt, now);
+        }
+        if (CANCELLED.equals(status)) {
+            application.setCancelledAt(now);
+            update.set(DistRegionPromotionApplication::getCancelledAt, now);
+        }
+        if (applicationMapper.update(null, update) != 1) {
+            throw new ServiceException("资格申请状态已发生变化，请刷新后重试");
+        }
         appendLog(application, from, status, operatorType, operatorId, reason);
+    }
+
+    private DistRegionPromotionApplication findActiveApplication(Long sourceStoreId, String level) {
+        return applicationMapper.selectOne(new LambdaQueryWrapper<DistRegionPromotionApplication>()
+            .eq(DistRegionPromotionApplication::getSourceStoreId, sourceStoreId)
+            .eq(DistRegionPromotionApplication::getTargetLevel, level)
+            .in(DistRegionPromotionApplication::getStatus, List.of(PENDING, APPROVED))
+            .orderByDesc(DistRegionPromotionApplication::getId)
+            .last("LIMIT 1"));
+    }
+
+    /**
+     * 清理撤回、驳回或失效申请遗留的唯一活跃键。
+     *
+     * <p>正常状态流转已经显式清空 active_key；该兜底用于部署修复前已经存在的历史脏数据，
+     * 并通过 active_key 条件保证并发提交时不会误清理新申请。</p>
+     */
+    private boolean repairInactiveActiveKey(String activeKey) {
+        if (!StringUtils.hasText(activeKey)) {
+            return false;
+        }
+        DistRegionPromotionApplication stale = applicationMapper.selectOne(
+            new LambdaQueryWrapper<DistRegionPromotionApplication>()
+                .eq(DistRegionPromotionApplication::getActiveKey, activeKey)
+                .last("LIMIT 1"));
+        if (stale == null || !List.of(CANCELLED, REJECTED, INVALIDATED).contains(stale.getStatus())) {
+            return false;
+        }
+        int updated = applicationMapper.update(null, new LambdaUpdateWrapper<DistRegionPromotionApplication>()
+            .eq(DistRegionPromotionApplication::getId, stale.getId())
+            .eq(DistRegionPromotionApplication::getActiveKey, activeKey)
+            .in(DistRegionPromotionApplication::getStatus, List.of(CANCELLED, REJECTED, INVALIDATED))
+            .set(DistRegionPromotionApplication::getActiveKey, null)
+            .set(DistRegionPromotionApplication::getReservedStoreCount, 0)
+            .set(DistRegionPromotionApplication::getUpdateBy, "system")
+            .set(DistRegionPromotionApplication::getUpdateTime, new Date()));
+        if (updated != 1) {
+            return false;
+        }
+        long staleReservedCount = referralRecordService.count(new LambdaQueryWrapper<DistReferralRecord>()
+            .eq(DistReferralRecord::getPromotionReservedApplicationId, stale.getId()));
+        boolean released = staleReservedCount == 0 || referralRecordService.update(new LambdaUpdateWrapper<DistReferralRecord>()
+            .eq(DistReferralRecord::getPromotionReservedApplicationId, stale.getId())
+            .set(DistReferralRecord::getPromotionReservedApplicationId, null));
+        if (!released || referralRecordService.count(new LambdaQueryWrapper<DistReferralRecord>()
+            .eq(DistReferralRecord::getPromotionReservedApplicationId, stale.getId())) != 0) {
+            throw new ServiceException("历史资格申请名额释放不完整，请执行数据修复脚本后重试");
+        }
+        LOGGER.warn("已自动修复非活跃区域资格申请的残留活跃键: applicationId={}, activeKey={}, status={}",
+            stale.getId(), activeKey, stale.getStatus());
+        return true;
     }
 
     private void appendLog(DistRegionPromotionApplication application, String from, String to,
@@ -541,6 +778,24 @@ public class RegionPromotionService extends ServiceImpl<DistRegionPromotionAppli
         } catch (RuntimeException ignored) {
             return null;
         }
+    }
+
+    /**
+     * 解析区域资格操作人的审计账号。
+     *
+     * <p>门店端请求使用 AppLoginUser，不能调用只识别后台 LoginUser 的
+     * {@link SecurityUtils#getUsername()}。门店操作已经在入口处通过 userId 校验，
+     * 因此从分销用户表读取稳定的 username；后台操作则继续沿用后台登录态。</p>
+     */
+    private String operatorName(String operatorType, Long operatorId) {
+        if ("store".equals(operatorType)) {
+            DistUser operator = operatorId == null ? null : userService.getById(operatorId);
+            if (operator == null || !StringUtils.hasText(operator.getUsername())) {
+                throw new ServiceException("门店用户不存在");
+            }
+            return operator.getUsername();
+        }
+        return SecurityUtils.getUsername();
     }
 
     private String trim(String value) {

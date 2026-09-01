@@ -30,6 +30,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.regex.Pattern;
 
 /**
  * 荐店业务的统一编排服务。
@@ -46,6 +47,7 @@ public class StoreReferralService {
         "STORE_REFERRAL_RECONCILE_REQUESTED";
     private static final String REFERRAL_RULE_VERSION = "store_referral_v2";
     private static final String RECONCILIATION_VERSION = "v1";
+    private static final Pattern REGION_CODE_PATTERN = Pattern.compile("\\d{2}|\\d{4}|\\d{6}");
 
     private final DistStoreMapper storeMapper;
     private final DistUserMapper userMapper;
@@ -79,6 +81,18 @@ public class StoreReferralService {
         if (storeLocation == null) {
             throw new ServiceException("新增门店账号时门店地址不能为空");
         }
+        // 新版后台会同时提交省、市、区县和完整地址；旧客户端只提交完整地址时继续兼容。
+        String provinceName = normalize(dto.getProvinceName());
+        String cityName = normalize(dto.getCityName());
+        String districtName = normalize(dto.getDistrictName());
+        if ((cityName != null && provinceName == null) || (districtName != null && cityName == null)) {
+            throw new ServiceException("门店行政区域填写不完整，请按省、市、区县顺序选择");
+        }
+        if ((normalize(dto.getProvinceCode()) != null || normalize(dto.getCityCode()) != null
+            || normalize(dto.getDistrictCode()) != null) && (provinceName == null || cityName == null)) {
+            throw new ServiceException("门店行政区域名称与编码不完整，请按省、市顺序选择");
+        }
+        validateRegionCodes(dto.getProvinceCode(), dto.getCityCode(), dto.getDistrictCode());
         if (storeMapper.selectCount(new LambdaQueryWrapper<DistStore>()
             .eq(DistStore::getStoreName, storeName)) > 0) {
             throw new ServiceException("门店名称已存在");
@@ -87,9 +101,9 @@ public class StoreReferralService {
         Long companyParentId = resolveStoreCompanyParentId(parent);
         requireEligibleReferrer(dto.getStoreReferrerUserId(), true);
 
-        String provinceName = firstText(dto.getProvinceName(), parent == null ? null : parent.getProvinceName());
-        String cityName = firstText(dto.getCityName(), parent == null ? null : parent.getCityName());
-        String districtName = firstText(dto.getDistrictName(), parent == null ? null : parent.getDistrictName());
+        provinceName = firstText(provinceName, parent == null ? null : parent.getProvinceName());
+        cityName = firstText(cityName, parent == null ? null : parent.getCityName());
+        districtName = firstText(districtName, parent == null ? null : parent.getDistrictName());
         String contractUrl = normalize(dto.getStoreContractUrl());
         DistStore store = new DistStore();
         store.setStoreName(storeName);
@@ -101,6 +115,11 @@ public class StoreReferralService {
         store.setReferrerUserId(dto.getStoreReferrerUserId());
         store.setDistrictControlStatus("pending");
         store.setContractStatus(contractUrl == null ? "unsigned" : "pending");
+        if (contractUrl != null) {
+            // 后台创建账号时一并提交的证明和后续补传保持同一版本语义，审核端无需为存量入口做特殊判断。
+            store.setContractProofVersion(1);
+            store.setContractProofSubmittedAt(LocalDateTime.now());
+        }
         store.setStatus("0");
         store.setCreateBy(SecurityUtils.getUsername());
         store.setCreateTime(LocalDateTime.now());
@@ -130,6 +149,37 @@ public class StoreReferralService {
         company.setRemark("新增门店账号时自动创建，电子签约前可在公司主体管理中补充证照和签章配置");
         dto.setStoreId(store.getId());
         dto.setCompanyId(companyService.saveCompany(company));
+    }
+
+    /**
+     * 校验前端级联选择提交的行政区编码，防止绕过级联控件后写入跨省、市、区县的组合。
+     * 编码为空时保留旧客户端兼容；只要提交了任一编码，就要求编码层级完整且父子前缀一致。
+     */
+    private void validateRegionCodes(String provinceCode, String cityCode, String districtCode) {
+        String province = normalize(provinceCode);
+        String city = normalize(cityCode);
+        String district = normalize(districtCode);
+        if (province == null && city == null && district == null) {
+            return;
+        }
+        if ((province != null && city == null) || (city != null && province == null)
+            || (district != null && city == null)) {
+            throw new ServiceException("门店行政区编码填写不完整，请按省、市、区县顺序选择");
+        }
+        if ((province != null && !REGION_CODE_PATTERN.matcher(province).matches())
+            || (city != null && !REGION_CODE_PATTERN.matcher(city).matches())
+            || (district != null && !REGION_CODE_PATTERN.matcher(district).matches())) {
+            throw new ServiceException("门店行政区编码格式不正确");
+        }
+        if ((province != null && province.length() != 2)
+            || (city != null && city.length() != 4)
+            || (district != null && district.length() != 6)) {
+            throw new ServiceException("门店行政区编码层级不正确");
+        }
+        if ((city != null && !city.startsWith(province))
+            || (district != null && !district.startsWith(city))) {
+            throw new ServiceException("门店行政区编码归属关系不正确");
+        }
     }
 
     /**

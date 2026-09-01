@@ -24,7 +24,7 @@ import com.ruoyi.common.exception.ServiceException;
 import com.ruoyi.common.utils.PageUtils;
 import com.ruoyi.common.utils.SecurityUtils;
 import lombok.RequiredArgsConstructor;
-import org.springframework.beans.BeanUtils;
+import com.ruoyi.common.utils.bean.BeanUtils;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
 
@@ -157,7 +157,7 @@ public class CarSalePackageServiceImpl extends ServiceImpl<CarSalePackageMapper,
 
     private CarSalePackageVo toVo(CarSalePackage source) {
         CarSalePackageVo target = new CarSalePackageVo();
-        BeanUtils.copyProperties(source, target);
+        BeanUtils.copyTo(source, target);
         target.setPackageContent(parseContent(source.getPackageContent()));
         return target;
     }

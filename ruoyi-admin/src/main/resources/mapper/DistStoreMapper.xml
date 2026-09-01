@@ -8,16 +8,37 @@
                s.user_id,
                COALESCE(u.real_name, u.username) AS manager_name,
                u.phone AS manager_phone,
+               s.referrer_user_id,
+               COALESCE(referrer.real_name, referrer.username) AS referrer_name,
+               referrer.phone AS referrer_phone,
+               referrer.role_type AS referrer_role_type,
+               COALESCE(referral.referrer_store_id, referrer.store_id) AS referrer_store_id,
+               COALESCE(frozen_referrer_store.store_name, current_referrer_store.store_name) AS referrer_store_name,
                s.location,
+               s.province_name,
+               s.city_name,
+               s.district_name,
+               s.referral_record_id,
+               referral.settle_status AS promotion_reward_status,
                s.contract_status,
                s.contract_no,
                s.contract_url,
+               s.contract_proof_version,
+               s.contract_proof_submitted_at,
+               s.contract_audit_by_user_id,
+               s.contract_audit_by,
+               s.contract_audit_time,
+               s.contract_audit_remark,
                s.signed_time,
                s.status,
                s.remark,
                s.create_time
         FROM dist_store s
         LEFT JOIN dist_user u ON u.id = s.user_id
+        LEFT JOIN dist_user referrer ON referrer.id = s.referrer_user_id
+        LEFT JOIN dist_referral_record referral ON referral.id = s.referral_record_id
+        LEFT JOIN dist_store frozen_referrer_store ON frozen_referrer_store.id = referral.referrer_store_id
+        LEFT JOIN dist_store current_referrer_store ON current_referrer_store.id = referrer.store_id
         <where>
             <if test="storeName != null and storeName != ''">
                 AND s.store_name LIKE CONCAT('%', #{storeName}, '%')
@@ -44,18 +65,46 @@
                s.user_id,
                COALESCE(u.real_name, u.username) AS manager_name,
                u.phone AS manager_phone,
+               s.referrer_user_id,
+               COALESCE(referrer.real_name, referrer.username) AS referrer_name,
+               referrer.phone AS referrer_phone,
+               referrer.role_type AS referrer_role_type,
+               COALESCE(referral.referrer_store_id, referrer.store_id) AS referrer_store_id,
+               COALESCE(frozen_referrer_store.store_name, current_referrer_store.store_name) AS referrer_store_name,
                s.location,
+               s.province_name,
+               s.city_name,
+               s.district_name,
+               s.referral_record_id,
+               referral.settle_status AS promotion_reward_status,
                s.contract_status,
                s.contract_no,
                s.contract_url,
+               s.contract_proof_version,
+               s.contract_proof_submitted_at,
+               s.contract_audit_by_user_id,
+               s.contract_audit_by,
+               s.contract_audit_time,
+               s.contract_audit_remark,
                s.signed_time,
                s.status,
                s.remark,
                s.create_time
         FROM dist_store s
         LEFT JOIN dist_user u ON u.id = s.user_id
+        LEFT JOIN dist_user referrer ON referrer.id = s.referrer_user_id
+        LEFT JOIN dist_referral_record referral ON referral.id = s.referral_record_id
+        LEFT JOIN dist_store frozen_referrer_store ON frozen_referrer_store.id = referral.referrer_store_id
+        LEFT JOIN dist_store current_referrer_store ON current_referrer_store.id = referrer.store_id
         WHERE s.id = #{id}
         LIMIT 1
+    </select>
+
+    <select id="selectByIdForUpdate" resultType="com.ruoyi.backend.entity.domain.DistStore">
+        SELECT *
+        FROM dist_store
+        WHERE id = #{id}
+        FOR UPDATE
     </select>
 
 </mapper>

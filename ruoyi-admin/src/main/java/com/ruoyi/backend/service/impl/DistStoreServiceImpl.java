@@ -11,6 +11,7 @@ import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
 import com.ruoyi.backend.entity.domain.DistStore;
 import com.ruoyi.backend.entity.dto.DistStoreContractProofUpdateDTO;
+import com.ruoyi.backend.entity.dto.DistStoreRegionUpdateDTO;
 import com.ruoyi.backend.service.DistAccessScopeService;
 import com.ruoyi.backend.service.ContractDisplayText;
 import com.ruoyi.backend.mapper.DistStoreMapper;
@@ -24,6 +25,7 @@ import com.ruoyi.common.utils.SecurityUtils;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.beans.BeanUtils;
+import org.springframework.transaction.annotation.Transactional;
 
 @Service
 @RequiredArgsConstructor
@@ -45,26 +47,33 @@ public class DistStoreServiceImpl extends ServiceImpl<DistStoreMapper, DistStore
         }
         IPage<DistStoreManageVo> result = baseMapper.selectManagePage(page, storeName, status, contractStatus, storeIds);
         result.getRecords().forEach(item -> item.setContractStatusText(
-            ContractDisplayText.contractStatus(item.getContractStatus())));
+            formatStoreContractStatus(item.getContractStatus())));
         return result;
     }
 
     @Override
+    @Transactional(rollbackFor = Exception.class)
     public void updateContractProof(DistStoreContractProofUpdateDTO dto) {
         distAccessScopeService.assertStoreAccessible(dto.getId(), true);
-        DistStore existing = getById(dto.getId());
+        // 与审核入口共用行锁，避免两个补传请求同时读取同一版本后写出相同的新版本，
+        // 也避免审核中的证明在合同生效前被替换。
+        DistStore existing = baseMapper.selectByIdForUpdate(dto.getId());
         if (existing == null) {
             throw new ServiceException("门店不存在");
+        }
+        if ("signed".equalsIgnoreCase(existing.getContractStatus())
+            || "cancelled".equalsIgnoreCase(existing.getContractStatus())) {
+            // 已生效或已取消合同的证明属于业务事实，不能再借“补传”入口静默替换并绕过审核。
+            throw new ServiceException("已签约或已取消门店的签约证明不允许修改");
         }
         String contractUrl = normalizeContractProofUrls(dto.getContractUrl());
         if (contractUrl.isEmpty()) {
             throw new ServiceException("请先上传签约证明");
         }
         String oldContractStatus = existing.getContractStatus();
-        String contractStatus = "signed".equalsIgnoreCase(oldContractStatus)
-            || "cancelled".equalsIgnoreCase(oldContractStatus)
-            ? oldContractStatus : "pending";
-        // 只更新证明地址和待签约状态。客户端即使额外提交推荐人、签约时间等字段，也不会进入 DTO，
+        String contractStatus = "pending";
+        int nextProofVersion = existing.getContractProofVersion() == null ? 1 : existing.getContractProofVersion() + 1;
+        // 只更新证明地址、版本和待审核状态。客户端即使额外提交推荐人、签约时间等字段，也不会进入 DTO，
         // 更不会通过全实体 updateById 覆盖门店的系统事实。
         LambdaUpdateWrapper<DistStore> update = new LambdaUpdateWrapper<DistStore>()
             .eq(DistStore::getId, dto.getId());
@@ -73,14 +82,58 @@ public class DistStoreServiceImpl extends ServiceImpl<DistStoreMapper, DistStore
         } else {
             update.eq(DistStore::getContractStatus, oldContractStatus);
         }
+        if (existing.getContractProofVersion() == null) {
+            update.isNull(DistStore::getContractProofVersion);
+        } else {
+            update.eq(DistStore::getContractProofVersion, existing.getContractProofVersion());
+        }
         // 旧状态也参与更新条件，避免证明上传与签约回调并发时把刚生效的 signed 状态覆盖为 pending。
         boolean updated = update(update
             .set(DistStore::getContractUrl, contractUrl)
             .set(DistStore::getContractStatus, contractStatus)
+            .set(DistStore::getContractProofVersion, nextProofVersion)
+            .set(DistStore::getContractProofSubmittedAt, java.time.LocalDateTime.now())
+            .set(DistStore::getContractAuditByUserId, null)
+            .set(DistStore::getContractAuditBy, null)
+            .set(DistStore::getContractAuditTime, null)
+            .set(DistStore::getContractAuditRemark, null)
             .set(DistStore::getUpdateBy, SecurityUtils.getUsername())
             .set(DistStore::getUpdateTime, java.time.LocalDateTime.now()));
         if (!updated) {
             throw new ServiceException("保存门店签约证明失败");
+        }
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void updateRegion(Long id, DistStoreRegionUpdateDTO dto) {
+        distAccessScopeService.assertStoreAccessible(id, true);
+        if (baseMapper.selectByIdForUpdate(id) == null) throw new ServiceException("门店不存在");
+        String province = normalizeText(dto.getProvinceName());
+        String city = normalizeText(dto.getCityName());
+        String district = normalizeText(dto.getDistrictName());
+        if ((city != null && province == null) || (district != null && city == null)) {
+            throw new ServiceException("门店行政区域填写不完整，请按省、市、区县顺序选择");
+        }
+        validateRegionCodes(dto.getProvinceCode(), dto.getCityCode(), dto.getDistrictCode());
+        boolean updated = update(new LambdaUpdateWrapper<DistStore>().eq(DistStore::getId, id)
+            .set(DistStore::getProvinceName, province).set(DistStore::getCityName, city)
+            .set(DistStore::getDistrictName, district).set(DistStore::getUpdateBy, SecurityUtils.getUsername())
+            .set(DistStore::getUpdateTime, java.time.LocalDateTime.now()));
+        if (!updated) throw new ServiceException("更新门店行政区域失败");
+    }
+
+    private String normalizeText(String value) {
+        return value == null || value.isBlank() ? null : value.trim();
+    }
+
+    private void validateRegionCodes(String province, String city, String district) {
+        province = normalizeText(province); city = normalizeText(city); district = normalizeText(district);
+        if (province == null && city == null && district == null) return;
+        if (province == null || city == null || !province.matches("\\d{2}") || !city.matches("\\d{4}")
+            || (district != null && !district.matches("\\d{6}")) || !city.startsWith(province)
+            || (district != null && !district.startsWith(city))) {
+            throw new ServiceException("门店行政区编码填写不正确，请通过省市区级联选择");
         }
     }
 
@@ -152,14 +205,20 @@ public class DistStoreServiceImpl extends ServiceImpl<DistStoreMapper, DistStore
     @Override
     public DistStoreDetailVO getManageInfo(Long id) {
         distAccessScopeService.assertStoreAccessible(id, true);
-        DistStore store = getById(id);
+        // 详情与列表共用同一份推广来源投影，推广门店优先读取荐店记录中的冻结事实。
+        DistStoreManageVo store = baseMapper.selectManageById(id);
         if (store == null) {
             throw new ServiceException("门店不存在");
         }
         DistStoreDetailVO detail = new DistStoreDetailVO();
         BeanUtils.copyProperties(store, detail);
-        detail.setContractStatusText(ContractDisplayText.contractStatus(store.getContractStatus()));
+        detail.setContractStatusText(formatStoreContractStatus(store.getContractStatus()));
         return detail;
+    }
+
+    /** 门店的 rejected 表示线下证明审核驳回，不复用电子签约“已拒签”的展示文案。 */
+    private String formatStoreContractStatus(String status) {
+        return "rejected".equalsIgnoreCase(status) ? "审核驳回" : ContractDisplayText.contractStatus(status);
     }
 
 }

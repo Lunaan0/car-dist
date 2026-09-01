@@ -20,7 +20,7 @@ import com.ruoyi.backend.mapper.DistAccessoryMapper;
 import com.ruoyi.backend.service.IDistAccessoryService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
-import org.springframework.beans.BeanUtils;
+import com.ruoyi.common.utils.bean.BeanUtils;
 
 @Service
 @RequiredArgsConstructor
@@ -77,7 +77,7 @@ public class DistAccessoryServiceImpl extends ServiceImpl<DistAccessoryMapper, D
 
     private DistAccessoryManageVO toManageVO(DistAccessory accessory) {
         DistAccessoryManageVO vo = new DistAccessoryManageVO();
-        BeanUtils.copyProperties(accessory, vo);
+        BeanUtils.copyTo(accessory, vo);
         vo.setAccessoryImage(accessoryImageStorageService.resolveDisplayUrl(accessory.getAccessoryImage()));
         return vo;
     }

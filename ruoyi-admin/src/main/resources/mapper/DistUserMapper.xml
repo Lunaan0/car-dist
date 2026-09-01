@@ -118,6 +118,42 @@
         LIMIT 1
     </select>
 
+    <select id="selectOwnerManagePage" resultType="com.ruoyi.backend.entity.vo.OwnerUserManageVO">
+        SELECT u.id, u.username, u.real_name, u.phone, u.email, u.id_card_no, u.avatar,
+               CASE WHEN u.status = '1' THEN 1 ELSE 0 END AS status,
+               u.province_name, u.city_name, u.district_name,
+               CASE WHEN NULLIF(u.openid, '') IS NULL THEN 0 ELSE 1 END AS wechat_bound,
+               u.referrer_id, COALESCE(referrer.real_name, referrer.username) AS referrer_name,
+               store.store_name, u.remark, u.create_time, u.update_time
+        FROM dist_user u
+        LEFT JOIN dist_user referrer ON referrer.id = u.referrer_id
+        LEFT JOIN dist_store store ON store.id = u.store_id
+        <where>
+            u.role_type = 'owner' AND u.level = 0
+            <if test="keyword != null and keyword != ''">AND (u.username LIKE CONCAT('%', #{keyword}, '%') OR u.real_name LIKE CONCAT('%', #{keyword}, '%'))</if>
+            <if test="phone != null and phone != ''">AND u.phone LIKE CONCAT('%', #{phone}, '%')</if>
+            <if test="status != null">AND u.status = CASE WHEN #{status} THEN '1' ELSE '0' END</if>
+            <if test="provinceName != null and provinceName != ''">AND u.province_name LIKE CONCAT('%', #{provinceName}, '%')</if>
+            <if test="cityName != null and cityName != ''">AND u.city_name LIKE CONCAT('%', #{cityName}, '%')</if>
+            <if test="districtName != null and districtName != ''">AND u.district_name LIKE CONCAT('%', #{districtName}, '%')</if>
+        </where>
+        ORDER BY u.create_time DESC, u.id DESC
+    </select>
+
+    <select id="selectOwnerManageDetail" resultType="com.ruoyi.backend.entity.vo.OwnerUserManageVO">
+        SELECT u.id, u.username, u.real_name, u.phone, u.email, u.id_card_no, u.avatar,
+               CASE WHEN u.status = '1' THEN 1 ELSE 0 END AS status,
+               u.province_name, u.city_name, u.district_name,
+               CASE WHEN NULLIF(u.openid, '') IS NULL THEN 0 ELSE 1 END AS wechat_bound,
+               u.referrer_id, COALESCE(referrer.real_name, referrer.username) AS referrer_name,
+               store.store_name, u.remark, u.create_time, u.update_time
+        FROM dist_user u
+        LEFT JOIN dist_user referrer ON referrer.id = u.referrer_id
+        LEFT JOIN dist_store store ON store.id = u.store_id
+        WHERE u.id = #{id} AND u.role_type = 'owner' AND u.level = 0
+        LIMIT 1
+    </select>
+
     <select id="selectMarketingManagerApplicationPage"
             resultType="com.ruoyi.backend.entity.vo.MarketingManagerAdminVO">
         SELECT

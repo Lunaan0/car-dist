@@ -5,7 +5,7 @@
         <div class="hero-panel__eyebrow">Message Control Center</div>
         <h2 class="hero-panel__title">消息与通知全局配置</h2>
         <p class="hero-panel__desc">
-          统一配置订单、售后、奖励、业绩、系统公告五类消息场景的触发时机、接收范围和三类渠道模板，确保全网触达规范一致。
+          统一配置 19 类标准消息场景的触发时机、接收范围和三类渠道模板，确保全网触达规范一致。
         </p>
         <div class="hero-switches">
           <div class="hero-switch">
@@ -197,16 +197,67 @@
                 <el-switch v-model="activeScene.appPushEnabled" :disabled="isMandatoryInAppScene" />
               </div>
               <el-form-item label="标题模板">
-                <el-input v-model="activeScene.appPushTitleTemplate" maxlength="60" />
+                <el-input ref="appPushTitleTemplateInput" v-model="activeScene.appPushTitleTemplate" maxlength="60" />
+                <div class="template-variable-control">
+                  <el-select
+                    v-model="selectedTemplateVariables.appPushTitleTemplate"
+                    filterable
+                    :filter-method="filterTemplateVariables"
+                    :disabled="!hasTemplateVariables"
+                    :placeholder="hasTemplateVariables ? '选择可插入信息' : '暂无可插入信息'"
+                    @focus="setTemplateVariableField('appPushTitleTemplate')"
+                  >
+                    <el-option
+                      v-for="variable in filteredTemplateVariables('appPushTitleTemplate')"
+                      :key="`app-title-${variable.key}`"
+                      :label="variable.label"
+                      :value="variable.key"
+                    >
+                      <span>{{ variable.label }}</span>
+                      <small>{{ '{' + variable.key + '}' }}</small>
+                    </el-option>
+                  </el-select>
+                  <el-button
+                    icon="el-icon-plus"
+                    :disabled="!selectedTemplateVariables.appPushTitleTemplate"
+                    @click="insertTemplateVariable('appPushTitleTemplate', 'appPushTitleTemplateInput')"
+                  >插入</el-button>
+                </div>
               </el-form-item>
               <el-form-item label="内容模板">
                 <el-input
+                  ref="appPushContentTemplateInput"
                   v-model="activeScene.appPushContentTemplate"
                   type="textarea"
                   :rows="4"
                   maxlength="300"
                   show-word-limit
                 />
+                <div class="template-variable-control">
+                  <el-select
+                    v-model="selectedTemplateVariables.appPushContentTemplate"
+                    filterable
+                    :filter-method="filterTemplateVariables"
+                    :disabled="!hasTemplateVariables"
+                    :placeholder="hasTemplateVariables ? '选择可插入信息' : '暂无可插入信息'"
+                    @focus="setTemplateVariableField('appPushContentTemplate')"
+                  >
+                    <el-option
+                      v-for="variable in filteredTemplateVariables('appPushContentTemplate')"
+                      :key="`app-content-${variable.key}`"
+                      :label="variable.label"
+                      :value="variable.key"
+                    >
+                      <span>{{ variable.label }}</span>
+                      <small>{{ '{' + variable.key + '}' }}</small>
+                    </el-option>
+                  </el-select>
+                  <el-button
+                    icon="el-icon-plus"
+                    :disabled="!selectedTemplateVariables.appPushContentTemplate"
+                    @click="insertTemplateVariable('appPushContentTemplate', 'appPushContentTemplateInput')"
+                  >插入</el-button>
+                </div>
               </el-form-item>
               <el-form-item label="跳转页面">
                 <el-input v-model="activeScene.appPushRedirectPath" maxlength="120" />
@@ -230,12 +281,39 @@
               </el-form-item>
               <el-form-item label="示例文案">
                 <el-input
+                  ref="smsContentExampleInput"
                   v-model="activeScene.smsContentExample"
                   type="textarea"
                   :rows="4"
                   maxlength="300"
                   show-word-limit
                 />
+                <p class="template-field-hint">示例文案仅用于核对阿里云模板参数，不直接生成供应商短信正文。</p>
+                <div class="template-variable-control">
+                  <el-select
+                    v-model="selectedTemplateVariables.smsContentExample"
+                    filterable
+                    :filter-method="filterTemplateVariables"
+                    :disabled="!hasTemplateVariables"
+                    :placeholder="hasTemplateVariables ? '选择可插入信息' : '暂无可插入信息'"
+                    @focus="setTemplateVariableField('smsContentExample')"
+                  >
+                    <el-option
+                      v-for="variable in filteredTemplateVariables('smsContentExample')"
+                      :key="`sms-content-${variable.key}`"
+                      :label="variable.label"
+                      :value="variable.key"
+                    >
+                      <span>{{ variable.label }}</span>
+                      <small>{{ '{' + variable.key + '}' }}</small>
+                    </el-option>
+                  </el-select>
+                  <el-button
+                    icon="el-icon-plus"
+                    :disabled="!selectedTemplateVariables.smsContentExample"
+                    @click="insertTemplateVariable('smsContentExample', 'smsContentExampleInput')"
+                  >插入</el-button>
+                </div>
               </el-form-item>
             </el-card>
 
@@ -494,7 +572,7 @@ const buildDefaultForm = () => ({
   smsEnabled: true,
   wechatEnabled: true,
   noticeBarText: '',
-  configDescription: '统一维护 11 类标准消息场景的触达规则、文案模板与推送时机',
+  configDescription: '统一维护 19 类标准消息场景的触达规则、文案模板与推送时机',
   aliyunConfigured: false,
   aliyunTemplateScenes: [],
   wechatConfigured: false,
@@ -520,6 +598,17 @@ export default {
       testLoading: false,
       originalPayloadSnapshot: '',
       testForm: buildDefaultTestForm(),
+      selectedTemplateVariables: {
+        appPushTitleTemplate: '',
+        appPushContentTemplate: '',
+        smsContentExample: ''
+      },
+      templateVariableSearch: {
+        appPushTitleTemplate: '',
+        appPushContentTemplate: '',
+        smsContentExample: ''
+      },
+      activeTemplateVariableField: 'appPushTitleTemplate',
       // 短信测试表单校验规则：
       // - sceneCode：必选（测试时需要明确场景，避免误用默认场景）
       // - phoneNumber：手机号正则（11 位、1 开头、第二位 3-9）
@@ -542,6 +631,9 @@ export default {
     isMandatoryInAppScene() {
       return this.activeScene && this.activeScene.sceneCode === 'maintenance_appointment_change'
     },
+    hasTemplateVariables() {
+      return !!(this.activeScene && this.activeScene.templateVariables && this.activeScene.templateVariables.length)
+    },
     hasFormChanged() {
       return this.configLoaded && this.serializePayload(this.buildPayload()) !== this.originalPayloadSnapshot
     },
@@ -551,6 +643,11 @@ export default {
   },
   created() {
     this.getConfig()
+  },
+  watch: {
+    activeSceneCode() {
+      this.resetTemplateVariableControls()
+    }
   },
   methods: {
     getConfig() {
@@ -663,6 +760,12 @@ export default {
      */
     validateSceneConfigs() {
       for (const scene of this.form.sceneConfigs) {
+        const placeholderError = this.validateTemplatePlaceholders(scene, 'APP 标题模板', scene.appPushTitleTemplate)
+          || this.validateTemplatePlaceholders(scene, 'APP 内容模板', scene.appPushContentTemplate)
+          || this.validateTemplatePlaceholders(scene, '短信示例文案', scene.smsContentExample)
+        if (placeholderError) {
+          return placeholderError
+        }
         if (!scene.sceneEnabled) continue
         if (scene.appPushEnabled) {
           if (!scene.appPushTitleTemplate || !scene.appPushTitleTemplate.trim()) {
@@ -685,6 +788,69 @@ export default {
             return `场景「${scene.sceneName}」已启用微信消息，请填写模板 ID`
           }
         }
+      }
+      return null
+    },
+    setTemplateVariableField(field) {
+      this.activeTemplateVariableField = field
+    },
+    filterTemplateVariables(query) {
+      this.templateVariableSearch[this.activeTemplateVariableField] = query || ''
+    },
+    filteredTemplateVariables(field) {
+      const variables = this.activeScene && this.activeScene.templateVariables ? this.activeScene.templateVariables : []
+      const keyword = (this.templateVariableSearch[field] || '').trim().toLowerCase()
+      if (!keyword) return variables
+      return variables.filter(variable => `${variable.label || ''} ${variable.key || ''}`.toLowerCase().includes(keyword))
+    },
+    insertTemplateVariable(field, refName) {
+      const key = this.selectedTemplateVariables[field]
+      if (!this.activeScene || !key) return
+      const token = `{${key}}`
+      const component = this.$refs[refName]
+      const input = component && (component.$refs.input || component.$refs.textarea)
+      const currentValue = this.activeScene[field] || ''
+      const start = input && Number.isInteger(input.selectionStart) ? input.selectionStart : currentValue.length
+      const end = input && Number.isInteger(input.selectionEnd) ? input.selectionEnd : currentValue.length
+      this.$set(this.activeScene, field, `${currentValue.slice(0, start)}${token}${currentValue.slice(end)}`)
+      this.selectedTemplateVariables[field] = ''
+      this.templateVariableSearch[field] = ''
+      this.$nextTick(() => {
+        const latestComponent = this.$refs[refName]
+        const latestInput = latestComponent && (latestComponent.$refs.input || latestComponent.$refs.textarea)
+        if (!latestInput) return
+        const caret = start + token.length
+        latestInput.focus()
+        latestInput.setSelectionRange(caret, caret)
+      })
+    },
+    resetTemplateVariableControls() {
+      Object.keys(this.selectedTemplateVariables).forEach(field => {
+        this.selectedTemplateVariables[field] = ''
+        this.templateVariableSearch[field] = ''
+      })
+      this.activeTemplateVariableField = 'appPushTitleTemplate'
+    },
+    validateTemplatePlaceholders(scene, fieldName, template) {
+      if (!template) return null
+      const allowedKeys = new Set((scene.templateVariables || []).map(variable => variable.key))
+      for (let index = 0; index < template.length; index += 1) {
+        if (template[index] === '}') {
+          return `场景「${scene.sceneName}」的${fieldName}占位符格式错误，不允许空变量、未闭合括号、嵌套括号或孤立右括号`
+        }
+        if (template[index] !== '{') continue
+        const closingIndex = template.indexOf('}', index + 1)
+        if (closingIndex < 0) {
+          return `场景「${scene.sceneName}」的${fieldName}占位符格式错误，不允许空变量、未闭合括号、嵌套括号或孤立右括号`
+        }
+        const key = template.slice(index + 1, closingIndex)
+        if (!key || key.includes('{') || key.includes('}')) {
+          return `场景「${scene.sceneName}」的${fieldName}占位符格式错误，不允许空变量、未闭合括号、嵌套括号或孤立右括号`
+        }
+        if (!allowedKeys.has(key)) {
+          return `场景「${scene.sceneName}」的${fieldName}包含不支持的变量 {${key}}`
+        }
+        index = closingIndex
       }
       return null
     },
@@ -986,6 +1152,41 @@ export default {
   border-color: #dbe6f1;
 }
 
+.template-variable-control {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 8px;
+}
+
+.template-variable-control ::v-deep .el-select {
+  min-width: 0;
+  flex: 1;
+}
+
+.template-variable-control ::v-deep .el-button {
+  flex: 0 0 auto;
+}
+
+.template-variable-control ::v-deep .el-select-dropdown__item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.template-variable-control ::v-deep .el-select-dropdown__item small {
+  color: #7c90a4;
+  font-family: Consolas, Monaco, monospace;
+}
+
+.template-field-hint {
+  margin: 8px 0 0;
+  color: #7c90a4;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
 .test-grid {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -1135,6 +1336,15 @@ export default {
 
   .hero-panel__aside {
     grid-template-columns: 1fr;
+  }
+
+  .template-variable-control {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .template-variable-control ::v-deep .el-button {
+    width: 100%;
   }
 }
 </style>

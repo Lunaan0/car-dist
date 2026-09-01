@@ -7,6 +7,7 @@ import com.ruoyi.backend.entity.dto.OrderDeliveryDraftDTO;
 import com.ruoyi.backend.entity.dto.OrderDepositAmountUpdateDTO;
 import com.ruoyi.backend.entity.dto.StoreCarGiftOptionQueryDTO;
 import com.ruoyi.backend.entity.dto.StoreCarOrderGiftBatchSaveDTO;
+import com.ruoyi.backend.entity.dto.ServiceOrderCancelDTO;
 import com.ruoyi.backend.entity.vo.OrderDeliveryMaterialVO;
 import com.ruoyi.backend.entity.vo.OrderDeliveryEmployeeOptionVO;
 import com.ruoyi.backend.entity.vo.OrderDeliveryVO;
@@ -120,6 +121,13 @@ public class StoreOrderController {
         return AjaxResult.success(salesmanOrderService.getAccessoryOrderDetailForStore(getRequiredDistUserId(), orderId));
     }
 
+    @Operation(summary = "查询配件订单可指派技师", description = "返回当前门店已付款且尚未指派的配件订单可用技师。")
+    @GetMapping("/accessories/{orderId}/technicians")
+    public AjaxResult accessoryOrderTechnicians(@PathVariable Long orderId) {
+        return AjaxResult.success(salesmanOrderService.listAccessoryTechnicianCandidatesForStore(
+            getRequiredDistUserId(), orderId));
+    }
+
     @Operation(summary = "查询交车资料", description = "门店仅能查看本门店订单的当前交车资料状态。")
     @GetMapping("/cars/{orderId}/delivery")
     public AjaxResult delivery(@PathVariable Long orderId) {
@@ -193,6 +201,22 @@ public class StoreOrderController {
         return AjaxResult.success();
     }
 
+    @Operation(summary = "为配件订单指派技师", description = "仅可为当前门店已付款且尚未指派技师的配件订单指定服务技师。")
+    @PostMapping("/accessories/{orderId}/assign-technician")
+    public AjaxResult assignAccessoryTechnician(@PathVariable Long orderId,
+                                                 @Valid @RequestBody ServiceTechnicianAssignDTO assignDTO) {
+        salesmanOrderService.assignAccessoryTechnicianForStore(getRequiredDistUserId(), orderId,
+            assignDTO.getTechnicianId());
+        return AjaxResult.success();
+    }
+
+    @Operation(summary = "提醒配件订单技师", description = "提醒已指派但尚未确认接单的配件技师，服务端按频控规则处理。")
+    @PostMapping("/accessories/{orderId}/remind-technician")
+    public AjaxResult remindAccessoryTechnician(@PathVariable Long orderId) {
+        storeOrderCenterService.remindAccessoryTechnician(getRequiredDistUserId(), orderId);
+        return AjaxResult.success();
+    }
+
     @Operation(summary = "取消本门店配件订单", description = "仅允许取消本门店尚未付款的配件订单。")
     @PostMapping("/accessories/{orderId}/cancel")
     public AjaxResult cancelAccessoryOrder(@PathVariable Long orderId) {
@@ -230,6 +254,32 @@ public class StoreOrderController {
                                                   @Valid @RequestBody ServiceTechnicianAssignDTO assignDTO) {
         requireMaintenanceRecordType(recordType);
         storeOrderCenterService.assignMaintenanceTechnician(getRequiredDistUserId(), orderId, assignDTO.getTechnicianId());
+        return AjaxResult.success();
+    }
+
+    @Operation(summary = "推进本门店保养工单", description = "按后台状态机将当前保养工单推进一个节点，状态和技师由服务端再次校验。")
+    @PutMapping("/after-sales/{orderId}/next-status")
+    public AjaxResult advanceMaintenanceOrder(@PathVariable Long orderId, @RequestParam String recordType,
+                                              @RequestParam String expectedStatus) {
+        requireMaintenanceRecordType(recordType);
+        storeOrderCenterService.advanceMaintenanceOrder(getRequiredDistUserId(), orderId, expectedStatus);
+        return AjaxResult.success();
+    }
+
+    @Operation(summary = "提醒保养技师确认接单", description = "仅允许门店提醒状态为待接单且已指派、尚未确认接单的技师；提醒不会代替技师改变订单状态，五分钟内不可重复发送。")
+    @PostMapping("/after-sales/{orderId}/remind-technician")
+    public AjaxResult remindMaintenanceTechnician(@PathVariable Long orderId, @RequestParam String recordType) {
+        requireMaintenanceRecordType(recordType);
+        storeOrderCenterService.remindMaintenanceTechnician(getRequiredDistUserId(), orderId);
+        return AjaxResult.success();
+    }
+
+    @Operation(summary = "取消本门店保养工单", description = "仅允许取消待接单且尚未指派技师的保养工单，并记录取消原因。")
+    @PostMapping("/after-sales/{orderId}/cancel")
+    public AjaxResult cancelMaintenanceOrder(@PathVariable Long orderId, @RequestParam String recordType,
+                                              @Valid @RequestBody ServiceOrderCancelDTO cancelDTO) {
+        requireMaintenanceRecordType(recordType);
+        storeOrderCenterService.cancelMaintenanceOrder(getRequiredDistUserId(), orderId, cancelDTO.getReason());
         return AjaxResult.success();
     }
 
@@ -272,6 +322,28 @@ public class StoreOrderController {
     public AjaxResult assignRescueTechnician(@PathVariable Long orderId,
                                              @Valid @RequestBody ServiceTechnicianAssignDTO assignDTO) {
         storeOrderCenterService.assignRescueTechnician(getRequiredDistUserId(), orderId, assignDTO.getTechnicianId());
+        return AjaxResult.success();
+    }
+
+    @Operation(summary = "推进本门店救援工单", description = "按后台状态机将当前救援工单推进一个节点，状态和技师由服务端再次校验。")
+    @PutMapping("/rescue/{orderId}/next-status")
+    public AjaxResult advanceRescueOrder(@PathVariable Long orderId, @RequestParam String expectedStatus) {
+        storeOrderCenterService.advanceRescueOrder(getRequiredDistUserId(), orderId, expectedStatus);
+        return AjaxResult.success();
+    }
+
+    @Operation(summary = "提醒救援技师确认接单", description = "仅允许门店提醒待确认且已指派、尚未确认接单的技师；提醒不会代替技师改变订单状态，五分钟内不可重复发送。")
+    @PostMapping("/rescue/{orderId}/remind-technician")
+    public AjaxResult remindRescueTechnician(@PathVariable Long orderId) {
+        storeOrderCenterService.remindRescueTechnician(getRequiredDistUserId(), orderId);
+        return AjaxResult.success();
+    }
+
+    @Operation(summary = "取消本门店救援工单", description = "仅允许取消待确认且尚未指派技师的救援工单，并记录取消原因。")
+    @PostMapping("/rescue/{orderId}/cancel")
+    public AjaxResult cancelRescueOrder(@PathVariable Long orderId,
+                                        @Valid @RequestBody ServiceOrderCancelDTO cancelDTO) {
+        storeOrderCenterService.cancelRescueOrder(getRequiredDistUserId(), orderId, cancelDTO.getReason());
         return AjaxResult.success();
     }
 

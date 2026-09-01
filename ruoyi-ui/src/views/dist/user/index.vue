@@ -253,7 +253,7 @@
         </el-tabs>
       </el-card>
       <el-dialog :title="memberDialogTitle" :visible.sync="memberDialogOpen" width="720px" append-to-body>
-        <el-form ref="memberForm" :model="form" :rules="memberRules" label-width="100px" class="member-dialog-form">
+        <el-form ref="memberForm" :model="form" :rules="memberRules" label-width="100px" class="member-dialog-form" autocomplete="off">
           <el-row :gutter="16">
             <el-col :span="12"><el-form-item class="member-dialog-form__item" label="账号" prop="username"><el-input v-model="form.username" /></el-form-item></el-col>
             <el-col :span="12"><el-form-item class="member-dialog-form__item" label="姓名" prop="realName"><el-input v-model="form.realName" /></el-form-item></el-col>
@@ -263,7 +263,7 @@
             <el-col v-if="!form.id" :span="12"><el-form-item class="member-dialog-form__item" label="确认密码" prop="confirmPassword"><el-input v-model="form.confirmPassword" type="password" show-password autocomplete="new-password" maxlength="20" /></el-form-item></el-col>
             <el-col :span="12"><el-form-item class="member-dialog-form__item" label="角色类型" prop="roleType"><el-select v-model="form.roleType" @change="handleRoleTypeChange"><el-option v-for="item in roleTypeOptions" :key="item.value" :label="item.label" :value="item.value" /></el-select></el-form-item></el-col>
             <el-col :span="12"><el-form-item class="member-dialog-form__item" label="组织层级" prop="level"><el-select v-model="form.level" @change="handleLevelChange"><el-option v-for="item in levelOptions" :key="item.value" :label="item.label" :value="item.value" /></el-select></el-form-item></el-col>
-            <el-col :span="12"><el-form-item class="member-dialog-form__item" label="上级账号" prop="parentId"><el-select v-model="form.parentId" clearable placeholder="请选择上级账号"><el-option v-for="item in parentOptions" :key="item.id" :label="item.label" :value="item.id" /></el-select></el-form-item></el-col>
+            <el-col :span="12"><el-form-item class="member-dialog-form__item" label="上级账号" prop="parentId"><el-select v-model="form.parentId" clearable :placeholder="isUnassignedStore ? '无代理区域可留空' : '请选择上级账号'"><el-option v-for="item in parentOptions" :key="item.id" :label="item.label" :value="item.id" /></el-select></el-form-item></el-col>
             <el-col v-if="!(form.roleType === 'store' && !form.id)" :span="12"><el-form-item class="member-dialog-form__item" label="代表主体" prop="companyId"><el-select v-model="form.companyId" clearable filterable placeholder="请选择代表主体"><el-option v-for="item in companyOptionsForForm" :key="item.id" :label="item.label" :value="item.id" /></el-select></el-form-item></el-col>
             <el-col :span="12">
               <el-form-item class="member-dialog-form__item" label="账号状态" prop="status">
@@ -276,14 +276,61 @@
             <el-col v-if="form.roleType === 'salesman' || (form.roleType === 'store' && form.id)" :span="12"><el-form-item class="member-dialog-form__item" label="所属门店" prop="storeId"><el-select v-model="form.storeId" filterable placeholder="请选择门店"><el-option v-for="item in storeOptions" :key="item.id" :label="item.storeName" :value="item.id" /></el-select></el-form-item></el-col>
             <template v-if="form.roleType === 'store' && !form.id">
               <el-col :span="12"><el-form-item class="member-dialog-form__item" label="门店名称" prop="storeName"><el-input v-model="form.storeName" maxlength="100" /></el-form-item></el-col>
-              <el-col :span="12"><el-form-item class="member-dialog-form__item" label="门店地址" prop="storeLocation"><el-input v-model="form.storeLocation" maxlength="255" /></el-form-item></el-col>
+              <el-col :span="24" class="store-address-field">
+                <el-form-item class="member-dialog-form__item" label="门店经营地址" prop="storeRegion">
+                  <el-cascader
+                    v-model="form.storeRegion"
+                    class="store-region-picker"
+                    :options="regionOptions"
+                    :props="regionProps"
+                    filterable
+                    clearable
+                    placeholder="请先选择省、市（区县可选）"
+                    @change="handleStoreRegionChange"
+                  />
+                </el-form-item>
+              </el-col>
+              <el-col :span="24">
+                <el-form-item class="member-dialog-form__item store-address-detail" label="详细地址" prop="storeLocation">
+                  <el-input v-model.trim="form.storeLocationDetail" type="textarea" :rows="2" maxlength="200" show-word-limit placeholder="请输入道路、街道、楼栋、门牌号等具体地址" />
+                  <div class="store-address-preview"><span class="store-address-preview__label">完整地址</span><span class="store-address-preview__value">{{ storeFullAddress || '选择省市并填写详细地址后自动生成' }}</span></div>
+                </el-form-item>
+              </el-col>
+              <el-col :span="24">
+                <div class="store-map-panel">
+                  <div class="store-map-panel__head"><span class="store-map-panel__title">地图定位</span><el-button type="primary" plain size="mini" icon="el-icon-location" :loading="mapLoading" :disabled="!storeFullAddress" @click="resolveStoreAddress">解析地址</el-button></div>
+                  <div v-if="mapStatus === 'success'" class="store-map-result store-map-result--success"><i class="el-icon-success" aria-hidden="true" /><span>已定位：{{ mapResult.fullAddress || storeFullAddress }}</span><span v-if="mapResult.location" class="store-map-result__coordinates">坐标 {{ mapResult.location }}</span><a v-if="mapResult.location" class="store-map-result__link" :href="mapViewUrl" target="_blank" rel="noopener">在地图中查看</a></div>
+                  <div v-else-if="mapStatus === 'error'" class="store-map-result store-map-result--error"><i class="el-icon-warning-outline" aria-hidden="true" /><span>{{ mapMessage }}</span></div>
+                  <div v-else class="store-map-result store-map-result--idle">填写地址后可解析地图位置，解析失败不影响保存。</div>
+                </div>
+              </el-col>
               <el-col :span="24">
                 <el-form-item label="签约证明">
                   <file-upload v-model="form.storeContractUrl" :limit="1" :file-size="10" :file-type="['pdf', 'doc', 'docx', 'jpg', 'jpeg', 'png']" />
                   <div class="form-tip">非必填。未上传时合同状态为“未上传”，上传后进入“待审核”，也可稍后在分销门店管理中补传。</div>
                 </el-form-item>
               </el-col>
-              <el-col :span="24"><el-form-item label="推荐人"><el-select v-model="form.storeReferrerUserId" filterable clearable placeholder="可选择业务员或已签约生效门店"><el-option v-for="item in storeReferrerOptions" :key="item.id" :label="item.label" :value="item.id" /></el-select><div class="form-tip">业务员荐店默认奖励 10000 元，门店荐店默认奖励 30000 元；新门店签署合作合同后生效并释放奖励。</div></el-form-item></el-col>
+              <el-col :span="24">
+                <el-form-item label="推荐人">
+                  <el-select
+                    v-model="form.storeReferrerUserId"
+                    ref="storeReferrerSelect"
+                    filterable
+                    clearable
+                    :filter-method="filterStoreReferrerOptions"
+                    popper-class="referrer-select-popper"
+                    placeholder="可选择业务员、门店或车主"
+                    no-data-text="暂无可选推荐人"
+                    no-match-text="未找到匹配的推荐人"
+                    @visible-change="handleStoreReferrerVisibleChange"
+                  >
+                    <el-option-group v-for="group in storeReferrerGroups" :key="group.roleType" :label="`${group.label}（${group.options.length}）`">
+                      <el-option v-for="item in group.options" :key="item.id" :label="item.label" :value="item.id" />
+                    </el-option-group>
+                  </el-select>
+                  <div class="form-tip">业务员荐店默认奖励 10000 元，门店荐店默认奖励 30000 元；新门店签署合作合同后生效并释放奖励。</div>
+                </el-form-item>
+              </el-col>
             </template>
             <el-col :span="24"><el-form-item label="备注"><el-input v-model="form.remark" type="textarea" :rows="3" /></el-form-item></el-col>
           </el-row>
@@ -360,6 +407,8 @@ import { listDistCompanyOptions } from '@/api/dist/company'
 import InsightDonutChart from './InsightDonutChart'
 import TreePanel from '@/components/TreePanel'
 import { phoneRule, lengthRule } from '@/utils/dist-form-rules'
+import { regionData, codeToText } from 'element-china-area-data'
+import { geocodeAddress } from '@/api/map'
 
 export default {
   name: 'DistUserAdmin',
@@ -383,6 +432,7 @@ export default {
       storeOptions: [],
       companyOptions: [],
       storeReferrerOptions: [],
+      storeReferrerQuery: '',
       memberDialogOpen: false,
       memberDialogTitle: '',
       passwordDialogOpen: false,
@@ -394,6 +444,12 @@ export default {
       regionDialogOpen: false,
       statusDialogOpen: false,
       archiveDialogOpen: false,
+      regionOptions: regionData,
+      regionProps: { value: 'value', label: 'label', children: 'children', emitPath: true, checkStrictly: true },
+      mapLoading: false,
+      mapStatus: 'idle',
+      mapMessage: '',
+      mapResult: {},
       treeProps: {
         children: 'children',
         label: 'label'
@@ -437,6 +493,9 @@ export default {
         provinceName: undefined,
         cityName: undefined,
         districtName: undefined,
+        provinceCode: undefined,
+        cityCode: undefined,
+        districtCode: undefined,
         cascadeToChildren: true,
         remark: undefined
       },
@@ -495,7 +554,7 @@ export default {
       // - username/realName：必填 + 长度上限（账号 32、姓名 32）
       // - phone：必填 + 11 位手机号正则
       // - roleType/level/jobStatus：必选（change 触发）
-      // - parentId：条件必填（level !== 6 时必须有上级账号，总部除外）
+              // - parentId：门店可为空（用于尚未配置区域代理的区域），其余层级仍需上级账号
       // - status：账号状态必选（Boolean，true 停用 / false 启用，必须有值）
       memberRules: {
         username: [
@@ -534,13 +593,18 @@ export default {
         companyId: [{ validator: (rule, value, callback) => this.form.roleType === 'store' && !this.form.id ? callback() : value ? callback() : callback(new Error('请选择账号代表的公司主体')), trigger: 'change' }],
         storeId: [{ validator: (rule, value, callback) => (this.form.roleType === 'salesman' || (this.form.roleType === 'store' && this.form.id)) && !value ? callback(new Error('请选择所属门店')) : callback(), trigger: 'change' }],
         storeName: [{ validator: (rule, value, callback) => this.form.roleType === 'store' && !this.form.id && !value ? callback(new Error('请输入门店名称')) : callback(), trigger: 'blur' }],
-        storeLocation: [{ validator: (rule, value, callback) => this.form.roleType === 'store' && !this.form.id && !value ? callback(new Error('请输入门店地址')) : callback(), trigger: 'blur' }],
+        storeRegion: [{ validator: (rule, value, callback) => {
+          if (this.form.roleType !== 'store' || this.form.id) return callback()
+          if (!Array.isArray(value) || value.length < 2) return callback(new Error('请选择省份和城市'))
+          callback()
+        }, trigger: 'change' }],
+        storeLocation: [{ validator: (rule, value, callback) => this.form.roleType === 'store' && !this.form.id && !String(this.form.storeLocationDetail || '').trim() ? callback(new Error('请输入详细门店地址')) : callback(), trigger: 'blur' }],
         jobStatus: [{ required: true, message: '请选择在岗状态', trigger: 'change' }],
         parentId: [
           {
             validator: (rule, value, callback) => {
-              // 总部（level=6）无上级账号，跳过校验
-              if (Number(this.form.level) === 6) {
+              // 总部和新增门店（允许暂未配置区域代理）无上级账号时均可通过校验。
+              if (Number(this.form.level) === 6 || this.isUnassignedStore) {
                 return callback()
               }
               // 非总部账号必须有上级，否则无法挂载到组织树
@@ -597,6 +661,9 @@ export default {
     }
   },
   computed: {
+    isUnassignedStore() {
+      return this.form.roleType === 'store' && (!this.form.id || !this.form.parentId)
+    },
     headquartersCount() {
       const total = Number(this.dashboard.totalCount || 0)
       const downstreamTotal =
@@ -663,6 +730,16 @@ export default {
     activeRateText() {
       return `${this.activeRate}%`
     },
+    storeFullAddress() {
+      const names = Array.isArray(this.form.storeRegion) ? this.form.storeRegion.map(code => codeToText[code]).filter(Boolean) : []
+      const region = names.filter((name, index) => index === 0 || name !== names[index - 1])
+      const detail = String(this.form.storeLocationDetail || '').trim()
+      return [...region, detail].filter(Boolean).join('')
+    },
+    mapViewUrl() {
+      if (!this.mapResult.location) return ''
+      return `https://uri.amap.com/marker?position=${encodeURIComponent(this.mapResult.location)}&name=${encodeURIComponent(this.mapResult.fullAddress || this.storeFullAddress)}`
+    },
     companyOptionsForForm() {
       const typeByLevel = { 1: 'store', 2: 'store', 3: 'district', 4: 'city', 5: 'province', 6: 'group' }
       const expectedType = typeByLevel[Number(this.form.level)]
@@ -674,6 +751,33 @@ export default {
         if (Number(this.form.level) === 1) return item.id === parent.companyId
         return item.parentId === parent.companyId
       })
+    },
+    storeReferrerGroups() {
+      const groupDefinitions = [
+        { roleType: 'salesman', label: '业务员' },
+        { roleType: 'store', label: '门店' },
+        { roleType: 'owner', label: '车主' }
+      ]
+      const query = String(this.storeReferrerQuery || '').trim().toLowerCase()
+      return groupDefinitions.map(group => {
+        const options = this.storeReferrerOptions.filter(item => {
+          if (this.getStoreReferrerRoleType(item) !== group.roleType) {
+            return false
+          }
+          if (!query) {
+            return true
+          }
+          const searchable = [
+            item.realName,
+            item.username,
+            item.phone,
+            item.label,
+            this.getStoreReferrerRoleLabel(item)
+          ].filter(Boolean).join(' ').toLowerCase()
+          return searchable.includes(query)
+        })
+        return { ...group, options }
+      }).filter(group => group.options.length > 0)
     }
   },
   created() {
@@ -709,6 +813,8 @@ export default {
         storeId: undefined,
         storeName: undefined,
         storeLocation: undefined,
+        storeLocationDetail: undefined,
+        storeRegion: [],
         storeContractUrl: undefined,
         storeReferrerUserId: undefined,
         companyId: undefined,
@@ -767,6 +873,29 @@ export default {
       getDistUserStoreReferrerOptions().then(response => {
         this.storeReferrerOptions = response.data || []
       })
+    },
+    filterStoreReferrerOptions(query) {
+      this.storeReferrerQuery = query || ''
+      const matchedCount = this.storeReferrerGroups.reduce((count, group) => count + group.options.length, 0)
+      if (this.$refs.storeReferrerSelect) {
+        this.$refs.storeReferrerSelect.filteredOptionsCount = matchedCount
+      }
+    },
+    handleStoreReferrerVisibleChange(visible) {
+      if (!visible) {
+        this.storeReferrerQuery = ''
+      }
+    },
+    getStoreReferrerRoleType(item) {
+      if (item && item.roleType) {
+        return item.roleType
+      }
+      const levelRoleMap = { 0: 'owner', 1: 'salesman', 2: 'store' }
+      return levelRoleMap[item && item.level] || ''
+    },
+    getStoreReferrerRoleLabel(item) {
+      const roleLabels = { owner: '车主', salesman: '业务员', store: '门店' }
+      return roleLabels[this.getStoreReferrerRoleType(item)] || ''
     },
     loadCompanyOptions() {
       listDistCompanyOptions().then(response => {
@@ -859,21 +988,22 @@ export default {
     },
     handleAdd(roleType) {
       this.form = this.getEmptyForm()
-      if (roleType === 'store') {
-        this.form.roleType = 'store'
-        this.handleRoleTypeChange('store')
-      }
+      // 新增时不继承浏览器或上一次弹窗残留值，角色与层级始终从受控选项中初始化。
+      this.form.roleType = roleType === 'store' ? 'store' : 'salesman'
+      this.handleRoleTypeChange(this.form.roleType)
       this.memberDialogTitle = '新增组织账号'
       this.memberDialogOpen = true
       this.loadParentOptions(this.form.level, this.form.id)
       this.loadStoreReferrerOptions()
       this.$nextTick(() => {
         this.resetForm('memberForm')
+        this.resetStoreMap()
       })
     },
     handleEdit(row) {
       getDistUser(row.id).then(response => {
         this.form = this.normalizeMemberRow({ ...this.getEmptyForm(false), ...(response.data || {}) })
+        this.form.storeRegion = []
         this.memberDialogTitle = '编辑组织档案'
         this.memberDialogOpen = true
         this.loadParentOptions(this.form.level, this.form.id)
@@ -1034,13 +1164,89 @@ export default {
       if (value !== 'store') {
         this.form.storeName = undefined
         this.form.storeLocation = undefined
+        this.form.storeLocationDetail = undefined
+        this.form.storeRegion = []
+        this.form.provinceCode = undefined
+        this.form.cityCode = undefined
+        this.form.districtCode = undefined
+        this.form.provinceName = undefined
+        this.form.cityName = undefined
+        this.form.districtName = undefined
         this.form.storeContractUrl = undefined
         this.form.storeReferrerUserId = undefined
+        this.resetStoreMap()
       } else if (!this.form.id) {
         this.form.storeId = undefined
         this.form.companyId = undefined
         this.loadStoreReferrerOptions()
       }
+    },
+    handleStoreRegionChange(value, resetMap = true) {
+      const region = Array.isArray(value) ? value : []
+      this.form.provinceCode = region[0] || undefined
+      this.form.cityCode = region[1] || undefined
+      this.form.districtCode = region[2] || undefined
+      this.form.provinceName = codeToText[region[0]] || undefined
+      this.form.cityName = codeToText[region[1]] || undefined
+      this.form.districtName = codeToText[region[2]] || undefined
+      if (resetMap) {
+        this.resetStoreMap()
+      }
+    },
+    resetStoreMap() {
+      this.mapLoading = false
+      this.mapStatus = 'idle'
+      this.mapMessage = ''
+      this.mapResult = {}
+    },
+    resolveStoreAddress() {
+      const address = this.storeFullAddress
+      if (!address) {
+        this.mapStatus = 'error'
+        this.mapMessage = '请先选择省市并填写详细地址'
+        return
+      }
+      this.mapLoading = true
+      this.mapStatus = 'idle'
+      geocodeAddress(address, this.form.cityName).then(response => {
+        const result = response.data || {}
+        if (!result.location) {
+          this.mapStatus = 'error'
+          this.mapMessage = '地图未找到匹配地址，请核对后重试'
+          return
+        }
+        this.mapResult = result
+        this.mapStatus = 'success'
+        const correctedPath = this.findStoreRegionPath(result.province, result.city, result.district)
+        const hasDistrict = Boolean(result.district)
+        if (correctedPath.length >= 2 && (!hasDistrict || correctedPath.length === 3)) {
+          this.form.storeRegion = correctedPath
+          // 回填级联编码时保留刚刚得到的地图结果，避免 change 事件清空成功状态。
+          this.handleStoreRegionChange(correctedPath, false)
+        }
+      }).catch(() => {
+        this.mapStatus = 'error'
+        this.mapMessage = '地图服务暂时不可用，请稍后重试'
+      }).finally(() => {
+        this.mapLoading = false
+      })
+    },
+    findStoreRegionPath(province, city, district) {
+      if (!province || !city || !Array.isArray(this.regionOptions)) return []
+      const provinceNode = this.regionOptions.find(item => item.label === province)
+      if (!provinceNode) return []
+      const path = [provinceNode.value]
+      const cityNode = (provinceNode.children || []).find(item => item.label === city)
+        || (provinceNode.label === city
+          ? (provinceNode.children || []).find(item => item.label === '市辖区')
+          : null)
+      if (!cityNode) return path
+      path.push(cityNode.value)
+      if (district) {
+        const districtNode = (cityNode.children || []).find(item => item.label === district)
+        if (districtNode) path.push(districtNode.value)
+      }
+      return path
     },
     handleLevelChange(level) {
       const option = this.levelOptions.find(item => item.value === level)
@@ -1077,6 +1283,14 @@ export default {
       // 这里统一清理为最多 11 位数字，使输入体验与后端手机号格式校验一致。
       this.form.phone = String(value || '').replace(/\D/g, '').slice(0, 11)
     },
+    normalizeNullableId(value) {
+      // 部分旧版表单或组件清空选择项时会产生 false；ID 字段只能提交数字或 null，
+      // 统一转换后避免 Jackson 将 Boolean 反序列化为 Long 时直接拒绝整个请求。
+      if (value === false || value === '' || value === undefined || value === null) {
+        return null
+      }
+      return value
+    },
     submitMemberForm() {
       this.$refs.memberForm.validate(valid => {
         if (!valid) {
@@ -1094,7 +1308,25 @@ export default {
           this.$modal.msgError('请先选择账号代表的分公司主体')
           return
         }
-        const request = this.form.id ? updateDistUser(this.form) : addDistUser(this.form)
+        const payload = { ...this.form }
+        if (payload.roleType === 'store' && !payload.id) {
+          payload.storeLocation = this.storeFullAddress
+          payload.provinceName = this.form.provinceName
+          payload.cityName = this.form.cityName
+          payload.districtName = this.form.districtName
+          payload.provinceCode = this.form.provinceCode || null
+          payload.cityCode = this.form.cityCode || null
+          payload.districtCode = this.form.districtCode || null
+        }
+        const nullableIdFields = ['id', 'parentId', 'storeId', 'companyId', 'storeReferrerUserId', 'sysUserId']
+        nullableIdFields.forEach(field => {
+          payload[field] = this.normalizeNullableId(payload[field])
+        })
+        // 新建门店的主体由后端根据门店和区域代理自动创建，不能把表单残留值当作主体 ID。
+        if (payload.roleType === 'store' && !payload.id) {
+          payload.companyId = null
+        }
+        const request = this.form.id ? updateDistUser(payload) : addDistUser(payload)
         request.then(() => {
           this.$modal.msgSuccess(this.form.id ? '修改成功' : '新增成功')
           this.memberDialogOpen = false
@@ -1184,6 +1416,19 @@ export default {
   // 预留校验提示空间，姓名为空时显示错误信息也不会改变后续字段的位置。
   min-height: 62px;
   margin-bottom: 0;
+}
+
+::v-deep .referrer-select-popper .el-select-dropdown__wrap {
+  max-height: 320px;
+}
+
+::v-deep .referrer-select-popper .el-select-group__title {
+  padding: 8px 12px 5px;
+  color: #5f6b85;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 20px;
+  background: #f7f9fc;
 }
 
 .account-status-control {
@@ -1777,6 +2022,95 @@ export default {
   color: #909399;
 }
 
+.store-address-field {
+  margin-top: 4px;
+}
+
+.store-region-picker {
+  width: 100%;
+}
+
+.store-address-detail {
+  // 详细地址包含预览和绝对定位的校验提示，需要为错误文本预留独立空间，避免压住地图区域。
+  margin-top: 0;
+  margin-bottom: 22px;
+}
+
+.store-address-preview {
+  display: flex;
+  gap: 8px;
+  margin-top: 8px;
+  padding: 8px 10px;
+  border: 1px solid #ebeef5;
+  border-radius: 4px;
+  background: #f8f9fb;
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.store-address-preview__label {
+  flex: 0 0 auto;
+  color: #909399;
+}
+
+.store-address-preview__value {
+  min-width: 0;
+  color: #606266;
+  word-break: break-all;
+}
+
+.store-map-panel {
+  margin: 0 0 12px 100px;
+  padding: 10px 12px;
+  border: 1px solid #dfe6ec;
+  border-radius: 4px;
+  background: #fbfcfe;
+}
+
+.store-map-panel__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 8px;
+}
+
+.store-map-panel__title {
+  color: #303133;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.store-map-result {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.store-map-result--success {
+  color: #267a52;
+}
+
+.store-map-result--error {
+  color: #c45656;
+}
+
+.store-map-result--idle {
+  color: #909399;
+}
+
+.store-map-result__coordinates {
+  color: #606266;
+  font-variant-numeric: tabular-nums;
+}
+
+.store-map-result__link {
+  color: #409eff;
+}
+
 @media (max-width: 1200px) {
   .org-manage-page {
     flex-direction: column;
@@ -1843,6 +2177,10 @@ export default {
 
   .level-pill-grid {
     grid-template-columns: 1fr;
+  }
+
+  .store-map-panel {
+    margin-left: 0;
   }
 }
 </style>

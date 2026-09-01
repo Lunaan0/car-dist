@@ -13,7 +13,6 @@ import com.ruoyi.backend.entity.domain.DistUser;
 import com.ruoyi.backend.entity.dto.AgentWorkPlanActionDTO;
 import com.ruoyi.backend.entity.dto.AgentWorkPlanCompleteDTO;
 import com.ruoyi.backend.entity.dto.AgentWorkPlanSaveDTO;
-import com.ruoyi.backend.entity.dto.DistMessageNotifyDispatchDTO;
 import com.ruoyi.backend.entity.vo.AgentWorkPlanSummaryVO;
 import com.ruoyi.backend.mapper.AgentWorkPlanLogMapper;
 import com.ruoyi.backend.mapper.AgentWorkPlanMapper;
@@ -28,8 +27,6 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
-import org.springframework.transaction.support.TransactionSynchronization;
-import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.web.multipart.MultipartFile;
 
 import java.time.LocalDate;
@@ -70,8 +67,7 @@ public class AgentWorkPlanService {
     private final ObjectStorageService objectStorageService;
     private final S3ObjectStorageProperties storageProperties;
     private final ObjectMapper objectMapper;
-    private final DistMessageNotifyService notifyService;
-    private final AgentWorkPlanPhotoCleanupService photoCleanupService;
+    private final BusinessOutboxService outboxService;
 
     public List<Map<String, Object>> stores(Long agentUserId) {
         AgentCompanyScopeService.Scope scope = scopeService.resolve(agentUserId, true);
@@ -213,9 +209,12 @@ public class AgentWorkPlanService {
         LocalDateTime now = now();
         if (planMapper.review(id, "pending_review", "approved", version, adminId, adminName, now, opinion, null) != 1) throw changed();
         log(plan, "approve", "admin", adminId, adminName, "pending_review", "approved", opinion);
-        afterCommit(() -> { notify(plan, plan.getAgentUserId(), "approve", approvalContent(plan));
-            DistStore store = storeMapper.selectById(plan.getStoreId());
-            if (store != null && store.getUserId() != null) notify(plan, store.getUserId(), "approve", approvalContent(plan)); });
+        String content = approvalContent(plan);
+        appendNotification(plan, plan.getAgentUserId(), "approve", content);
+        DistStore store = storeMapper.selectById(plan.getStoreId());
+        if (store != null && store.getUserId() != null) {
+            appendNotification(plan, store.getUserId(), "approve", content);
+        }
     }
 
     @Transactional
@@ -227,7 +226,7 @@ public class AgentWorkPlanService {
         LocalDateTime now = now();
         if (planMapper.review(id, "pending_review", "rejected", version, adminId, adminName, now, null, reason.trim()) != 1) throw changed();
         log(plan, "reject", "admin", adminId, adminName, "pending_review", "rejected", reason.trim());
-        afterCommit(() -> notify(plan, plan.getAgentUserId(), "reject", "计划已被驳回，原因：" + reason.trim()));
+        appendNotification(plan, plan.getAgentUserId(), "reject", "计划已被驳回，原因：" + reason.trim());
     }
 
     @Transactional
@@ -244,11 +243,15 @@ public class AgentWorkPlanService {
         if (!CANCELLABLE.contains(plan.getStatus())) throw changed();
         String before = plan.getStatus();
         transition(plan, before, "cancelled", agentUserId, plan.getAgentName(), dto.getReason(), "cancel");
-        if ("in_progress".equals(before)) afterCommit(() -> photoCleanupService.cleanup(id, List.of()));
-        if ("approved".equals(before) || "in_progress".equals(before)) afterCommit(() -> {
+        if ("in_progress".equals(before)) {
+            appendPhotoCleanup(plan, List.of(), "cancelled");
+        }
+        if ("approved".equals(before) || "in_progress".equals(before)) {
             DistStore store = storeMapper.selectById(plan.getStoreId());
-            if (store != null && store.getUserId() != null) notify(plan, store.getUserId(), "cancel", "已审批的计划已取消：" + dto.getReason());
-        });
+            if (store != null && store.getUserId() != null) {
+                appendNotification(plan, store.getUserId(), "cancel", "已审批的计划已取消：" + dto.getReason());
+            }
+        }
     }
 
     @Transactional
@@ -284,7 +287,7 @@ public class AgentWorkPlanService {
             .eq(AgentWorkPlan::getStatus, "in_progress").eq(AgentWorkPlan::getVersion, dto.getVersion()));
         if (changed != 1) throw changed();
         log(plan, "complete", "agent", agentUserId, plan.getAgentName(), "in_progress", "completed", dto.getCompletionSummary());
-        afterCommit(() -> photoCleanupService.cleanup(id, keys));
+        appendPhotoCleanup(plan, keys, "completed");
     }
 
     @Transactional
@@ -464,24 +467,29 @@ public class AgentWorkPlanService {
             plan.getPlannedStartTime().format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm"));
     }
 
-    private void notify(AgentWorkPlan plan, Long receiverId, String action, String content) {
-        try {
-            DistMessageNotifyDispatchDTO dto = new DistMessageNotifyDispatchDTO(); dto.setSceneCode("agent_work_plan");
-            dto.setReceiverUserId(receiverId); dto.setOutId(plan.getId() + ":" + action + ":" + plan.getReviewRound() + ":" + receiverId);
-            dto.setAppPushTemplateParams(Map.of("content", content)); dto.setWechatPage("/pages/agent/work-plan-detail?id=" + plan.getId());
-            notifyService.dispatchRecipientSceneNotification(dto);
-        } catch (Exception ignored) {
-            // 通知属于事务提交后的旁路动作，发送失败由通知日志与后续运维处理，不能反向回滚审批结果。
+    /**
+     * 通知与计划状态处于同一事务：提交后由 Notification 责任域解析并派发，不能再使用 afterCommit
+     * 回调，否则进程在提交后退出会永久丢失通知。
+     */
+    private void appendNotification(AgentWorkPlan plan, Long receiverId, String action, String content) {
+        if (receiverId == null) {
+            return;
         }
+        String outId = plan.getId() + ":" + action + ":" + plan.getReviewRound() + ":" + receiverId;
+        outboxService.appendPersonalScenePublish("agent_work_plan", plan.getId(), "agent_work_plan", receiverId,
+            outId, "工作计划通知", content, "AGENT_WORK_PLAN", plan.getId());
     }
 
-    private void afterCommit(Runnable task) {
-        // 某些异步或测试调用会只开启同步上下文而未开启真实事务；此时注册 afterCommit 永远不会被触发，
-        // 应直接发送通知，避免业务已成功但通知被静默丢弃。
-        if (!TransactionSynchronizationManager.isSynchronizationActive()
-            || !TransactionSynchronizationManager.isActualTransactionActive()) { task.run(); return; }
-        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
-            @Override public void afterCommit() { task.run(); }
-        });
+    /**
+     * 只冻结保留照片的对象键；消费者按计划读取登记记录并删除未保留对象，避免生产者直接操作对象存储。
+     */
+    private void appendPhotoCleanup(AgentWorkPlan plan, List<String> retainedKeys, String reason) {
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("planId", plan.getId());
+        payload.put("planVersion", plan.getVersion() + 1);
+        payload.put("retainedKeys", retainedKeys == null ? List.of() : List.copyOf(retainedKeys));
+        payload.put("reason", reason);
+        outboxService.append("agent_work_plan", plan.getId(), "OBJECT_STORAGE_CLEANUP_REQUESTED",
+            "agent-work-plan-photo-cleanup:" + plan.getId() + ":" + (plan.getVersion() + 1) + ":" + reason, payload);
     }
 }
