@@ -13,6 +13,8 @@ public class DistRescueServiceManageVO {
     private String icon;
     private BigDecimal startPrice;
     private BigDecimal unitPrice;
+    private BigDecimal startCost;
+    private BigDecimal unitCost;
     private String serviceDesc;
     private String requiredSkillCodes;
     private Integer sortOrder;

@@ -49,6 +49,9 @@
       <el-table-column label="售价" width="100">
         <template slot-scope="scope">{{ money(scope.row.price) }}</template>
       </el-table-column>
+      <el-table-column label="直接成本" width="100">
+        <template slot-scope="scope">{{ money(scope.row.cost) }}</template>
+      </el-table-column>
       <el-table-column label="市场价" width="100">
         <template slot-scope="scope">{{ money(scope.row.marketPrice) }}</template>
       </el-table-column>
@@ -101,6 +104,7 @@
               <el-input-number v-model="form.marketPrice" :min="0" :precision="2" controls-position="right" style="width: 100%" />
             </el-form-item>
           </el-col>
+          <el-col :span="12"><el-form-item label="直接成本(元)"><el-input-number v-model="form.cost" :min="0" :precision="2" controls-position="right" style="width: 100%" /></el-form-item></el-col>
           <el-col :span="12">
             <el-form-item label="总部库存">
               <el-input-number v-model="form.stock" :min="0" controls-position="right" style="width: 100%" />
@@ -373,6 +377,7 @@ export default {
         specification: '',
         warrantyDesc: '',
         price: 0,
+        cost: undefined,
         marketPrice: 0,
         stock: 0,
         unit: '',

@@ -6,6 +6,8 @@ import com.ruoyi.common.core.domain.Result;
 import com.ruoyi.common.enums.BusinessType;
 import com.ruoyi.backend.entity.domain.DistRescueService;
 import com.ruoyi.backend.entity.vo.DistRescueServiceManageVO;
+import com.ruoyi.backend.entity.vo.ServiceTechnicianSkillOptionVO;
+import com.ruoyi.backend.service.IDistServiceTechnicianService;
 import com.ruoyi.backend.service.IDistRescueServiceService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -13,6 +15,7 @@ import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
+import java.util.Set;
 
 @RestController
 @RequestMapping("/rescue/service")
@@ -20,6 +23,20 @@ import java.util.List;
 public class DistRescueServiceController {
 
     private final IDistRescueServiceService rescueServiceService;
+    private final IDistServiceTechnicianService serviceTechnicianService;
+
+    /**
+     * 后台救援服务配置所用的技能选项。App 端同名接口使用 App 登录态，管理端不能直接复用。
+     */
+    @PreAuthorize("@ss.hasPermi('rescue:service:list')")
+    @GetMapping("/skill-options")
+    public Result<List<ServiceTechnicianSkillOptionVO>> skillOptions() {
+        Set<String> supportedDomains = Set.of("RESCUE", "SPECIAL");
+        List<ServiceTechnicianSkillOptionVO> options = serviceTechnicianService.listSkillOptions().stream()
+            .filter(item -> supportedDomains.contains(item.getServiceDomain()))
+            .toList();
+        return Result.success(options);
+    }
 
     /**
      * 分页查询救援服务

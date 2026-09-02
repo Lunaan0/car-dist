@@ -13,6 +13,13 @@ public class CarVariantAdminVo {
 
     private Long priceCents;
 
+    /** 仅后台返回的车型默认直接成本，金额单位为分；用户端车型 VO 不复用这些字段。 */
+    private Long vehicleCostCents;
+    private Long licenseCostCents;
+    private Long gpsCostCents;
+    private Long customerServiceCostCents;
+    private Long insuranceCostCents;
+
     private Integer rangeKm;
 
     private Integer driveType;

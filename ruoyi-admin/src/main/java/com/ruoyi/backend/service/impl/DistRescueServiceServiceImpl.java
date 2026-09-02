@@ -16,7 +16,6 @@ import com.ruoyi.backend.service.IDistRescueServiceService;
 import org.springframework.stereotype.Service;
 import org.springframework.beans.BeanUtils;
 
-import java.util.Arrays;
 import java.util.List;
 
 @Service
@@ -27,6 +26,7 @@ public class DistRescueServiceServiceImpl extends ServiceImpl<DistRescueServiceM
         Page<DistRescueService> page = new Page<>(PageUtils.normalizePageNum(pageNum),
             PageUtils.normalizePageSize(pageSize, 10, 100));
         LambdaQueryWrapper<DistRescueService> wrapper = new LambdaQueryWrapper<>();
+        wrapper.eq(DistRescueService::getDelFlag, "0");
         wrapper.like(StringUtils.isNotEmpty(serviceName), DistRescueService::getServiceName, serviceName);
         wrapper.eq(StringUtils.isNotEmpty(status), DistRescueService::getStatus, status);
         wrapper.orderByAsc(DistRescueService::getSortOrder);
@@ -37,6 +37,7 @@ public class DistRescueServiceServiceImpl extends ServiceImpl<DistRescueServiceM
     @Override
     public List<DistRescueService> listAll(String serviceName, String status) {
         LambdaQueryWrapper<DistRescueService> wrapper = new LambdaQueryWrapper<>();
+        wrapper.eq(DistRescueService::getDelFlag, "0");
         wrapper.like(StringUtils.isNotEmpty(serviceName), DistRescueService::getServiceName, serviceName);
         wrapper.eq(StringUtils.isNotEmpty(status), DistRescueService::getStatus, status);
         wrapper.orderByAsc(DistRescueService::getSortOrder);
@@ -50,7 +51,9 @@ public class DistRescueServiceServiceImpl extends ServiceImpl<DistRescueServiceM
 
     @Override
     public DistRescueServiceManageVO getManageInfo(Long id) {
-        DistRescueService service = getById(id);
+        DistRescueService service = getOne(new LambdaQueryWrapper<DistRescueService>()
+            .eq(DistRescueService::getId, id)
+            .eq(DistRescueService::getDelFlag, "0"));
         if (service == null) {
             throw new ServiceException("救援服务不存在");
         }
@@ -66,13 +69,17 @@ public class DistRescueServiceServiceImpl extends ServiceImpl<DistRescueServiceM
     @Override
     public DistRescueService getByServiceName(String serviceName) {
         return getOne(new LambdaQueryWrapper<DistRescueService>()
-                .eq(DistRescueService::getServiceName, serviceName));
+                .eq(DistRescueService::getServiceName, serviceName)
+                .eq(DistRescueService::getDelFlag, "0"));
     }
 
     @Override
     public void addService(DistRescueService entity) {
+        normalizeFixedFeeFields(entity);
+        validateService(entity);
         checkNameUnique(entity);
         entity.setCreateBy(SecurityUtils.getUsername());
+        entity.setDelFlag("0");
         if (StringUtils.isEmpty(entity.getStatus())) {
             entity.setStatus("0");
         }
@@ -84,6 +91,12 @@ public class DistRescueServiceServiceImpl extends ServiceImpl<DistRescueServiceM
 
     @Override
     public void editService(DistRescueService entity) {
+        if (entity.getId() == null) {
+            throw new ServiceException("救援服务不存在");
+        }
+        getManageInfo(entity.getId());
+        normalizeFixedFeeFields(entity);
+        validateService(entity);
         checkNameUnique(entity);
         entity.setUpdateBy(SecurityUtils.getUsername());
         validateRequiredSkillCodes(entity.getRequiredSkillCodes(), entity.getStatus());
@@ -94,8 +107,18 @@ public class DistRescueServiceServiceImpl extends ServiceImpl<DistRescueServiceM
 
     @Override
     public void removeService(Long[] ids) {
-        if (!removeByIds(Arrays.asList(ids))) {
-            throw new ServiceException("删除救援服务失败");
+        for (Long id : ids) {
+            DistRescueService entity = getOne(new LambdaQueryWrapper<DistRescueService>()
+                .eq(DistRescueService::getId, id)
+                .eq(DistRescueService::getDelFlag, "0"));
+            if (entity == null) {
+                throw new ServiceException("救援服务不存在或已删除");
+            }
+            entity.setDelFlag("1");
+            entity.setUpdateBy(SecurityUtils.getUsername());
+            if (!updateById(entity)) {
+                throw new ServiceException("删除救援服务失败");
+            }
         }
     }
 
@@ -103,10 +126,36 @@ public class DistRescueServiceServiceImpl extends ServiceImpl<DistRescueServiceM
         Long id = StringUtils.isNull(entity.getId()) ? -1L : entity.getId();
         DistRescueService exist = getOne(new LambdaQueryWrapper<DistRescueService>()
                 .eq(DistRescueService::getServiceName, entity.getServiceName())
+                .eq(DistRescueService::getDelFlag, "0")
                 .ne(DistRescueService::getId, id));
         if (StringUtils.isNotNull(exist)) {
             throw new ServiceException("救援服务名称'" + entity.getServiceName() + "'已存在");
         }
+    }
+
+    private void validateService(DistRescueService service) {
+        if (StringUtils.isBlank(service.getServiceName())) {
+            throw new ServiceException("救援服务名称不能为空");
+        }
+        if (service.getStartPrice() == null || service.getStartPrice().compareTo(java.math.BigDecimal.ZERO) < 0) {
+            throw new ServiceException("救援起步价不能为空且不能小于0");
+        }
+        if ((service.getStartCost() != null && service.getStartCost().compareTo(java.math.BigDecimal.ZERO) < 0)
+            || (service.getUnitCost() != null && service.getUnitCost().compareTo(java.math.BigDecimal.ZERO) < 0)) {
+            throw new ServiceException("救援直接成本不能小于0");
+        }
+        if (service.getSortOrder() != null && service.getSortOrder() < 0) {
+            throw new ServiceException("显示排序不能小于0");
+        }
+        if (StringUtils.isNotEmpty(service.getStatus()) && !"0".equals(service.getStatus()) && !"1".equals(service.getStatus())) {
+            throw new ServiceException("救援服务状态不合法");
+        }
+    }
+
+    /** 当前道路救援按服务项固定收费，历史“每公里”字段保留为 0 以兼容既有表结构和订单快照。 */
+    private void normalizeFixedFeeFields(DistRescueService service) {
+        service.setUnitPrice(java.math.BigDecimal.ZERO);
+        service.setUnitCost(java.math.BigDecimal.ZERO);
     }
 
     private void validateRequiredSkillCodes(String requiredSkillCodes, String status) {

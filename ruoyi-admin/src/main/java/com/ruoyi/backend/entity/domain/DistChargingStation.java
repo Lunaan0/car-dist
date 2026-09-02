@@ -1,6 +1,7 @@
 package com.ruoyi.backend.entity.domain;
 
 import java.math.BigDecimal;
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.baomidou.mybatisplus.annotation.TableName;
 import com.baomidou.mybatisplus.annotation.IdType;
 import com.baomidou.mybatisplus.annotation.TableId;
@@ -130,6 +131,16 @@ public class DistChargingStation extends BaseEntity {
      * 停车费（元/小时）
      */
     private BigDecimal parkingFee;
+
+    /** 电费直接成本单价，单位元，按站点计费模式解释。 */
+    @JsonIgnore
+    private BigDecimal electricityCost;
+    /** 服务费直接成本单价，单位元，按站点计费模式解释。 */
+    @JsonIgnore
+    private BigDecimal serviceCost;
+    /** 停车费直接成本单价，单位元/小时。 */
+    @JsonIgnore
+    private BigDecimal parkingCost;
 
     /**
      * 标签，如：超快充,免停车费

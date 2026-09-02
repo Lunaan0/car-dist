@@ -23,6 +23,17 @@ public class FinanceLedgerVO {
     private String beneficiaryName;
     private Long storeId;
     private Long amountCents;
+    private Long grossAmountCents;
+    private Long taxAmountCents;
+    private Long netAmountCents;
+    private Long effectiveAmountCents;
+    private String settlementNo;
+    private String settlementStatus;
+    private String taxAdjustmentReason;
+    private Long taxLedgerId;
+    private String taxLedgerNo;
+    private LocalDateTime settledTime;
+    private LocalDateTime paidTime;
     private String ledgerStatus;
     private Long settlementId;
     private Long withdrawalId;

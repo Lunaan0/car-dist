@@ -5,7 +5,7 @@ import com.ruoyi.backend.entity.domain.DistChargingPileRealtime;
 import com.ruoyi.backend.entity.dto.ChargingPileAdminSaveDTO;
 import com.ruoyi.backend.entity.dto.ChargingStationAdminPageDTO;
 import com.ruoyi.backend.entity.dto.ChargingStationAdminSaveDTO;
-import com.ruoyi.backend.entity.vo.ChargingStationVo;
+import com.ruoyi.backend.entity.vo.ChargingStationAdminVo;
 import com.ruoyi.backend.entity.vo.PileItemVo;
 import com.ruoyi.backend.entity.vo.ChargingPileRealtimeVO;
 import com.ruoyi.backend.service.IDistChargingPileRealtimeService;
@@ -39,13 +39,13 @@ public class DistChargingAdminController {
 
     @PreAuthorize("@ss.hasPermi('dist:charging:list')")
     @GetMapping("/station/list")
-    public Result<IPage<ChargingStationVo>> listStations(ChargingStationAdminPageDTO queryDTO) {
+    public Result<IPage<ChargingStationAdminVo>> listStations(ChargingStationAdminPageDTO queryDTO) {
         return Result.success(chargingStationService.listAdminPage(queryDTO));
     }
 
     @PreAuthorize("@ss.hasPermi('dist:charging:query')")
     @GetMapping("/station/{id}")
-    public Result<ChargingStationVo> getStationInfo(@PathVariable Long id) {
+    public Result<ChargingStationAdminVo> getStationInfo(@PathVariable Long id) {
         return Result.success(chargingStationService.getAdminInfoById(id));
     }
 

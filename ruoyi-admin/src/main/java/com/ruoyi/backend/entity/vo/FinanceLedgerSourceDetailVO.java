@@ -29,10 +29,24 @@ public class FinanceLedgerSourceDetailVO {
     private String storeName;
     private String beneficiaryName;
     private Long amountCents;
+    private Long grossAmountCents;
+    private Long taxAmountCents;
+    private Long netAmountCents;
+    private String settlementNo;
+    private String settlementStatus;
+    private String taxAdjustmentReason;
+    private Long taxLedgerId;
+    private String taxLedgerNo;
+    private LocalDateTime settledTime;
+    private LocalDateTime paidTime;
     private String ledgerStatus;
     private LocalDateTime occurredTime;
     private boolean sourceExists;
     private String sourceStatus;
     private String sourceStatusLabel;
+    /** 来源记录存在时对应的前端动态路由名称；不存在时为空，前端不显示跳转入口。 */
+    private String sourceRouteName;
+    /** 路由查询参数仅包含业务记录定位所需的稳定主键/类型，不暴露内部审计字段。 */
+    private Map<String, Object> sourceRouteQuery;
     private Map<String, Object> audit;
 }

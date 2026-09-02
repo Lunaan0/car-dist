@@ -23,6 +23,8 @@ public class DistAccessoryAdminSaveDTO {
 
     private BigDecimal price;
 
+    private BigDecimal cost;
+
     private BigDecimal marketPrice;
 
     private Integer stock;

@@ -1,6 +1,7 @@
 package com.ruoyi.backend.entity.domain;
 
 import java.math.BigDecimal;
+import com.fasterxml.jackson.annotation.JsonProperty;
 import com.baomidou.mybatisplus.annotation.TableName;
 import com.baomidou.mybatisplus.annotation.IdType;
 import com.baomidou.mybatisplus.annotation.TableId;
@@ -44,6 +45,13 @@ public class DistRescueService extends BaseEntity {
      * 起步价
      */
     private BigDecimal startPrice;
+
+    /** 救援起步直接成本（元）。 */
+    @JsonProperty(access = JsonProperty.Access.WRITE_ONLY)
+    private BigDecimal startCost;
+    /** 救援每公里直接成本（元）。 */
+    @JsonProperty(access = JsonProperty.Access.WRITE_ONLY)
+    private BigDecimal unitCost;
 
     /**
      * 单价/公里价

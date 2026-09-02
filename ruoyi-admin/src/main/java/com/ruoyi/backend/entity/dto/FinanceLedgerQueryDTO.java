@@ -10,6 +10,8 @@ public class FinanceLedgerQueryDTO {
     private Integer pageSize = 20;
     private String ledgerType;
     private String ledgerStatus;
+    /** 支持按台账编号模糊查询。 */
+    private String ledgerNo;
     private Long beneficiaryUserId;
     private LocalDateTime beginTime;
     private LocalDateTime endTime;

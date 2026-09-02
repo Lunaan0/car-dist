@@ -1,6 +1,7 @@
 package com.ruoyi.backend.entity.domain;
 
 import java.math.BigDecimal;
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.baomidou.mybatisplus.annotation.TableLogic;
 import com.baomidou.mybatisplus.annotation.TableName;
 import com.baomidou.mybatisplus.annotation.IdType;
@@ -109,6 +110,13 @@ public class DistRescueOrder extends BaseEntity {
      * 订单金额
      */
     private BigDecimal totalAmount;
+
+    /** 下单时冻结的救援起步直接成本（元）。 */
+    @JsonIgnore
+    private BigDecimal costAmount;
+    /** 下单时冻结的救援每公里直接成本（元）。 */
+    @JsonIgnore
+    private BigDecimal unitCostRate;
 
     /** 0未支付，1已支付；救援流程状态不能替代收款事实。 */
     private String payStatus;

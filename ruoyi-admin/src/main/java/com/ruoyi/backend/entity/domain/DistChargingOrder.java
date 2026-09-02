@@ -1,6 +1,7 @@
 package com.ruoyi.backend.entity.domain;
 
 import java.math.BigDecimal;
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.baomidou.mybatisplus.annotation.TableName;
 import com.baomidou.mybatisplus.annotation.TableLogic;
 import com.baomidou.mybatisplus.annotation.IdType;
@@ -112,6 +113,16 @@ public class DistChargingOrder extends BaseEntity {
 
     /** 下单时锁定的电费单价，单位由 billingMode 决定。 */
     private BigDecimal electricityFeeRate;
+
+    /** 下单时冻结的电费直接成本单价。 */
+    @JsonIgnore
+    private BigDecimal electricityCostRate;
+    /** 下单时冻结的服务费直接成本单价。 */
+    @JsonIgnore
+    private BigDecimal serviceCostRate;
+    /** 下单时冻结的停车费直接成本单价。 */
+    @JsonIgnore
+    private BigDecimal parkingCostRate;
 
     /**
      * 服务费

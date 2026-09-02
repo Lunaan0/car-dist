@@ -48,6 +48,9 @@
       <el-table-column label="服务价格" width="120" align="center">
         <template slot-scope="scope">{{ money(scope.row.price) }}</template>
       </el-table-column>
+      <el-table-column label="直接成本" width="120" align="center">
+        <template slot-scope="scope">{{ money(scope.row.cost) }}</template>
+      </el-table-column>
       <el-table-column label="预计时长" width="120" align="center">
         <template slot-scope="scope">{{ durationText(scope.row.estimatedDuration) }}</template>
       </el-table-column>
@@ -99,6 +102,7 @@
               <el-input-number v-model="form.price" :min="0.01" :precision="2" controls-position="right" style="width: 100%" />
             </el-form-item>
           </el-col>
+          <el-col :xs="24" :sm="12"><el-form-item label="直接成本(元)"><el-input-number v-model="form.cost" :min="0" :precision="2" controls-position="right" style="width: 100%" /></el-form-item></el-col>
         </el-row>
         <el-row :gutter="16" class="maintenance-service-form-row">
           <el-col :xs="24" :sm="12">
@@ -253,6 +257,7 @@ export default {
         serviceDesc: '',
         serviceType: '',
         price: 0.01,
+        cost: undefined,
         estimatedDuration: 30,
         sortOrder: 0,
         status: '0',

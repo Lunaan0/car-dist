@@ -1,6 +1,7 @@
 package com.ruoyi.backend.entity.domain;
 
 import java.math.BigDecimal;
+import com.fasterxml.jackson.annotation.JsonProperty;
 import com.baomidou.mybatisplus.annotation.TableName;
 import com.baomidou.mybatisplus.annotation.IdType;
 import com.baomidou.mybatisplus.annotation.TableId;
@@ -51,6 +52,10 @@ public class DistMaintenanceService extends BaseEntity {
      * 价格
      */
     private BigDecimal price;
+
+    /** 维保服务直接成本（元），仅允许后台写入。 */
+    @JsonProperty(access = JsonProperty.Access.WRITE_ONLY)
+    private BigDecimal cost;
 
     /**
      * 预计时长（分钟）

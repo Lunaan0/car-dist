@@ -113,6 +113,10 @@ public class DistRescueOrderServiceImpl extends ServiceImpl<DistRescueOrderMappe
             .setContactName(contactName)
             .setContactPhone(contactPhone)
             .setTotalAmount(service.getStartPrice() == null ? BigDecimal.ZERO : service.getStartPrice())
+            .setCostAmount(service.getStartCost() == null ? null : service.getStartCost())
+            // 当前道路救援按服务项固定收费，里程只用于定位与预计到达时间，
+            // 不参与订单收入或直接成本；保留该快照字段为 0 以兼容历史数据结构。
+            .setUnitCostRate(BigDecimal.ZERO)
             .setPayStatus("0")
             .setOrderStatus(RescueOrderStatus.PENDING.getCode())
             .setDelFlag(DEL_FLAG_NORMAL);

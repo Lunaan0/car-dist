@@ -49,6 +49,9 @@ public class InsurancePolicySaveDTO {
     @Min(0)
     private Long premiumCents;
 
+    @Min(value = 0, message = "保险实际返佣不能小于0")
+    private Long rebateCents;
+
     @Valid
     private NewCarInsuranceCalculationDTO newCarCalculation;
 

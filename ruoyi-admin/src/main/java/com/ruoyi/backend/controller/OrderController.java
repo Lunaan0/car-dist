@@ -11,7 +11,9 @@ import com.ruoyi.backend.entity.vo.OrderDeliveryMaterialVO;
 import com.ruoyi.backend.entity.vo.OrderDeliveryVO;
 import com.ruoyi.backend.entity.dto.OrderDepositAmountUpdateDTO;
 import com.ruoyi.backend.entity.dto.OrderFinalFeeSaveDTO;
+import com.ruoyi.backend.entity.dto.OrderCostSnapshotSaveDTO;
 import com.ruoyi.backend.entity.vo.OrderDetailVo;
+import com.ruoyi.backend.entity.vo.OrderCostSnapshotVO;
 import com.ruoyi.backend.entity.vo.OrderDeliveryEmployeeOptionVO;
 import com.ruoyi.backend.entity.vo.OrderManagePageVo;
 import com.ruoyi.backend.service.IOrderService;
@@ -109,6 +111,14 @@ public class OrderController
     public Result<OrderDetailVo> confirmFinalFees(@PathVariable Long id,
                                                   @Validated @RequestBody OrderFinalFeeSaveDTO dto) {
         return Result.success(orderService.confirmFinalFees(id, dto));
+    }
+
+    @PreAuthorize("@ss.hasPermi('order:edit')")
+    @Log(title = "保存购车订单直接成本", businessType = BusinessType.UPDATE)
+    @PutMapping("/{id}/costs")
+    public Result<OrderCostSnapshotVO> saveCostSnapshot(@PathVariable Long id,
+                                                          @Validated @RequestBody OrderCostSnapshotSaveDTO dto) {
+        return Result.success(orderService.saveCostSnapshot(id, dto));
     }
 
     @PreAuthorize("@ss.hasPermi('order:edit')")

@@ -79,6 +79,13 @@
           <div>停车费 {{ decimal(scope.row.parkingFee) }} / 小时</div>
         </template>
       </el-table-column>
+      <el-table-column label="直接成本" min-width="220">
+        <template slot-scope="scope">
+          <div>电费 {{ decimal(scope.row.electricityCost) }} / {{ billingUnit(scope.row.electricityFeeBillingMode) }}</div>
+          <div>服务费 {{ decimal(scope.row.serviceCost) }} / {{ billingUnit(scope.row.serviceFeeBillingMode) }}</div>
+          <div>停车费 {{ decimal(scope.row.parkingCost) }} / 小时</div>
+        </template>
+      </el-table-column>
       <el-table-column label="桩数" width="110">
         <template slot-scope="scope">{{ scope.row.availablePiles || 0 }} / {{ scope.row.totalPiles || 0 }}</template>
       </el-table-column>
@@ -197,6 +204,9 @@
               <el-input-number v-model="stationForm.parkingFee" :min="0" :precision="2" controls-position="right" style="width: 100%" />
             </el-form-item>
           </el-col>
+          <el-col :span="8"><el-form-item :label="`电费成本(元/${billingUnit(stationForm.electricityFeeBillingMode)})`"><el-input-number v-model="stationForm.electricityCost" :min="0" :precision="2" controls-position="right" style="width: 100%" /></el-form-item></el-col>
+          <el-col :span="8"><el-form-item :label="`服务费成本(元/${billingUnit(stationForm.serviceFeeBillingMode)})`"><el-input-number v-model="stationForm.serviceCost" :min="0" :precision="2" controls-position="right" style="width: 100%" /></el-form-item></el-col>
+          <el-col :span="8"><el-form-item label="停车费成本(元/时)"><el-input-number v-model="stationForm.parkingCost" :min="0" :precision="2" controls-position="right" style="width: 100%" /></el-form-item></el-col>
           <el-col :span="24">
             <el-form-item label="站点图片">
               <ImageUpload v-model="stationForm.imageUrl" :limit="1" :file-size="5" />
@@ -585,6 +595,9 @@ export default {
         serviceFee: 0,
         electricityFee: 0,
         parkingFee: 0,
+        electricityCost: undefined,
+        serviceCost: undefined,
+        parkingCost: undefined,
         tags: '',
         status: '0',
         remark: ''

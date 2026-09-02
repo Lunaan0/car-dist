@@ -24,6 +24,17 @@ public class CarVariantAdminSaveDTO {
     @PositiveOrZero(message = "官方售价不能小于0")
     private Long priceCents;
 
+    @Min(value = 0, message = "整车成本不能小于0")
+    private Long vehicleCostCents;
+    @Min(value = 0, message = "上牌成本不能小于0")
+    private Long licenseCostCents;
+    @Min(value = 0, message = "GPS成本不能小于0")
+    private Long gpsCostCents;
+    @Min(value = 0, message = "客户服务成本不能小于0")
+    private Long customerServiceCostCents;
+    @Min(value = 0, message = "保险成本不能小于0")
+    private Long insuranceCostCents;
+
     @NotNull(message = "续航里程不能为空")
     @Min(value = 0, message = "续航里程不能小于0")
     @Max(value = 32767, message = "续航里程不能超过32767公里")

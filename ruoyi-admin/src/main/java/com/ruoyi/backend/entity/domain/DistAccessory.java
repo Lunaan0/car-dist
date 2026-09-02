@@ -1,6 +1,7 @@
 package com.ruoyi.backend.entity.domain;
 
 import java.math.BigDecimal;
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.baomidou.mybatisplus.annotation.TableName;
 import com.baomidou.mybatisplus.annotation.IdType;
 import com.baomidou.mybatisplus.annotation.TableId;
@@ -40,6 +41,10 @@ public class DistAccessory extends BaseEntity {
 
     @Excel(name = "售价（元）", width = 14, scale = 2)
     private BigDecimal price;
+
+    /** 配件直接成本（元），仅后台写入，下单时复制到订单明细。 */
+    @JsonIgnore
+    private BigDecimal cost;
 
     @Excel(name = "市场价（元）", width = 14, scale = 2)
     private BigDecimal marketPrice;

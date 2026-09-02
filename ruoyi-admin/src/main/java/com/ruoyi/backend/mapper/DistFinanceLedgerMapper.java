@@ -55,6 +55,7 @@ public interface DistFinanceLedgerMapper extends BaseMapper<DistFinanceLedger> {
         <where>
             store_id = #{storeId}
             AND beneficiary_user_id = #{beneficiaryUserId}
+            AND source_type != 'settlement_tax'
             AND ledger_status != 'reversed'
             AND occurred_time &gt;= #{beginTime}
             AND occurred_time &lt; #{endTimeExclusive}

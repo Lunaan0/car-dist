@@ -25,10 +25,15 @@ public class ProfitItemSaveDTO {
     @Min(value = 0, message = "收入金额不能小于0")
     @Max(value = 100000000000L, message = "收入金额超出允许范围")
     private Long revenueCents;
-    @NotNull(message = "成本金额不能为空")
     @Min(value = 0, message = "成本金额不能小于0")
     @Max(value = 100000000000L, message = "成本金额超出允许范围")
     private Long costCents;
+    @Min(value = 0, message = "经营税费不能小于0")
+    private Long businessTaxCents;
+    @Min(value = 0, message = "佣金支出不能小于0")
+    private Long commissionExpenseCents;
+    @Min(value = 0, message = "代收代付金额不能小于0")
+    private Long passThroughCents;
     @NotNull(message = "利润率分母金额不能为空")
     @Min(value = 0, message = "利润率分母金额不能小于0")
     @Max(value = 100000000000L, message = "利润率分母金额超出允许范围")

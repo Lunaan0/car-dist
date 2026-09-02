@@ -25,6 +25,16 @@ public class DistProfitItem extends BaseEntity {
     private String sourceNo;
     private Long revenueCents;
     private Long costCents;
+
+    /** 经营税费（分），只扣经营利润，不包含受益人个人代扣税。 */
+    private Long businessTaxCents;
+
+    /** 该利润项对应的佣金及分红支出快照（分）。 */
+    private Long commissionExpenseCents;
+
+    /** 代收代付金额（分），如购置税；收入与实际缴纳成本应同时记录。 */
+    private Long passThroughCents;
+
     private Long marginBaseCents;
     private String entryMode;
     private String itemStatus;

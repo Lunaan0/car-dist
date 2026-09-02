@@ -55,6 +55,14 @@ export function confirmOrderFinalFees(id, data) {
   })
 }
 
+export function updateOrderCostSnapshot(id, data) {
+  return request({
+    url: '/order/' + id + '/costs',
+    method: 'put',
+    data
+  })
+}
+
 export function updateOrderDepositAmount(id, data) {
   return request({
     url: '/order/' + id + '/deposit-amount',

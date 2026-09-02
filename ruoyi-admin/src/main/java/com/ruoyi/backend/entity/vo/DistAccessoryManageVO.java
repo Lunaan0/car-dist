@@ -17,6 +17,8 @@ public class DistAccessoryManageVO {
     private String specification;
     private String warrantyDesc;
     private BigDecimal price;
+    /** 后台可维护的采购成本，用户端 VO 不包含该字段。 */
+    private BigDecimal cost;
     private BigDecimal marketPrice;
     private Integer stock;
     private String unit;

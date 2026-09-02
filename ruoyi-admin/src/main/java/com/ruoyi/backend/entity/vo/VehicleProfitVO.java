@@ -13,6 +13,9 @@ public class VehicleProfitVO {
     private Long vehicleId;
     private Long revenueCents;
     private Long costCents;
+    private Long businessTaxCents;
+    private Long commissionExpenseCents;
+    private Long passThroughCents;
     private Long grossProfitCents;
     private Long payoutExpenseCents;
     private Long netProfitCents;

@@ -1,6 +1,7 @@
 package com.ruoyi.backend.entity.domain;
 
 import java.math.BigDecimal;
+import com.fasterxml.jackson.annotation.JsonIgnore;
 
 import com.baomidou.mybatisplus.annotation.*;
 
@@ -53,6 +54,10 @@ public class DistMaintenanceOrderItem implements Serializable {
      * 单价
      */
     private BigDecimal price;
+
+    /** 下单时冻结的维保直接成本（元）。 */
+    @JsonIgnore
+    private BigDecimal cost;
 
     /**
      * 数量

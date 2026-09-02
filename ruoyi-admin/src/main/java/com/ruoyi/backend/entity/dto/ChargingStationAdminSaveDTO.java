@@ -53,6 +53,13 @@ public class ChargingStationAdminSaveDTO {
 
     private BigDecimal parkingFee;
 
+    @jakarta.validation.constraints.DecimalMin(value = "0", message = "电费成本不能小于0")
+    private BigDecimal electricityCost;
+    @jakarta.validation.constraints.DecimalMin(value = "0", message = "服务费成本不能小于0")
+    private BigDecimal serviceCost;
+    @jakarta.validation.constraints.DecimalMin(value = "0", message = "停车费成本不能小于0")
+    private BigDecimal parkingCost;
+
     private String tags;
 
     private String status;

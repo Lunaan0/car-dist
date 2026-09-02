@@ -14,6 +14,7 @@ public class DistMaintenanceServiceManageVO {
     private String serviceType;
     private String requiredSkillCodes;
     private BigDecimal price;
+    private BigDecimal cost;
     private Integer estimatedDuration;
     private Integer sortOrder;
     private String status;

@@ -19,6 +19,9 @@ public class InsurancePolicyVO {
 
     private Long premiumCents;
 
+    /** 保险实际渠道返佣（分），不以保费代替。 */
+    private Long rebateCents;
+
     /** 0 未确认收款，1 已确认收款。 */
     private String payStatus;
 

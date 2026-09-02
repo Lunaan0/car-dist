@@ -29,6 +29,8 @@ import com.ruoyi.backend.entity.dto.OrderDeliveryConfirmDTO;
 import com.ruoyi.backend.entity.dto.OrderActualFeeUpdateDTO;
 import com.ruoyi.backend.entity.dto.OrderDepositAmountUpdateDTO;
 import com.ruoyi.backend.entity.dto.OrderFinalFeeSaveDTO;
+import com.ruoyi.backend.entity.dto.OrderCostSnapshotSaveDTO;
+import com.ruoyi.backend.entity.vo.OrderCostSnapshotVO;
 import com.ruoyi.backend.entity.vo.CalculatePriceVo;
 import com.ruoyi.backend.entity.vo.DeliveryOwnerPreviewVO;
 import com.ruoyi.backend.entity.vo.OrderDetailVo;
@@ -259,11 +261,17 @@ public class OrderServiceImpl implements IOrderService
         info.setLoanYears(priceVo.getLoanYears());
         info.setCarPriceCents(priceVo.getCarPriceCents());
         // 成本随订单冻结，后续修改车型成本只影响新订单；财务修正留在订单利润台账中。
-        info.setVehicleCostCents(centsValue(selectedVariant.getVehicleCostCents()));
-        info.setLicenseCostCents(centsValue(selectedVariant.getLicenseCostCents()));
-        info.setGpsCostCents(centsValue(selectedVariant.getGpsCostCents()));
-        info.setCustomerServiceCostCents(centsValue(selectedVariant.getCustomerServiceCostCents()));
-        info.setInsuranceCostCents(centsValue(selectedVariant.getInsuranceCostCents()));
+        // 成本模板缺失必须冻结为 null，而不是按 0 元处理；否则会把未知成本错误展示为利润。
+        info.setVehicleCostCents(selectedVariant.getVehicleCostCents());
+        info.setLicenseCostCents(selectedVariant.getLicenseCostCents());
+        info.setGpsCostCents(selectedVariant.getGpsCostCents());
+        info.setCustomerServiceCostCents(selectedVariant.getCustomerServiceCostCents());
+        info.setInsuranceCostCents(selectedVariant.getInsuranceCostCents());
+        info.setCostSnapshotComplete(selectedVariant.getVehicleCostCents() != null
+            && selectedVariant.getLicenseCostCents() != null
+            && selectedVariant.getGpsCostCents() != null
+            && selectedVariant.getCustomerServiceCostCents() != null
+            && selectedVariant.getInsuranceCostCents() != null);
         info.setOrderTaxCents(0L);
         // 旧字段继续保存购车需自付合计；新字段把车辆首付和需自付合计拆开，避免客户端误用。
         info.setDownPaymentCents(freeCarAmounts.customerPayableCents());
@@ -1545,6 +1553,58 @@ public class OrderServiceImpl implements IOrderService
         }
         assertOrderAccessible(order);
         purchaseFeeFinalizationService.recordActualFees(dto);
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public OrderCostSnapshotVO saveCostSnapshot(Long id, OrderCostSnapshotSaveDTO dto) {
+        if (id == null || dto == null) {
+            throw new ServiceException("订单成本参数不能为空");
+        }
+        CarOrder order = distOrderMapper.selectById(id);
+        if (order == null) {
+            throw new ServiceException("订单不存在");
+        }
+        assertOrderAccessible(order);
+        if (order.getCancelledTime() != null || order.getDeliveredTime() != null
+            || order.getFinalPaymentPaidTime() != null || order.getOrderPaidTime() != null) {
+            throw new ServiceException("订单已付款、交付或取消，不能再覆盖成本快照；如需修正请在财务利润项中走调整流程");
+        }
+        CarOrderInfo info = carOrderInfoMapper.selectById(id);
+        if (info == null) {
+            throw new ServiceException("订单算价档案不存在");
+        }
+        long revision = info.getFeeRevision() == null ? 0L : info.getFeeRevision();
+        if (!Objects.equals(revision, dto.getFeeRevision())) {
+            throw new ServiceException("订单费用版本已变化，请刷新后重试");
+        }
+        int rows = carOrderInfoMapper.update(null, new LambdaUpdateWrapper<CarOrderInfo>()
+            .eq(CarOrderInfo::getOrderId, id)
+            .eq(CarOrderInfo::getFeeRevision, revision)
+            .set(CarOrderInfo::getVehicleCostCents, dto.getVehicleCostCents())
+            .set(CarOrderInfo::getLicenseCostCents, dto.getLicenseCostCents())
+            .set(CarOrderInfo::getGpsCostCents, dto.getGpsCostCents())
+            .set(CarOrderInfo::getCustomerServiceCostCents, dto.getCustomerServiceCostCents())
+            .set(CarOrderInfo::getInsuranceCostCents, dto.getInsuranceCostCents())
+            .set(CarOrderInfo::getCostSnapshotComplete,
+                dto.getVehicleCostCents() != null && dto.getLicenseCostCents() != null
+                    && dto.getGpsCostCents() != null && dto.getCustomerServiceCostCents() != null
+                    && dto.getInsuranceCostCents() != null)
+            .set(CarOrderInfo::getFeeRevision, revision + 1L));
+        if (rows != 1) {
+            throw new ServiceException("订单成本快照已被其他操作更新，请刷新后重试");
+        }
+        CarOrderInfo refreshed = carOrderInfoMapper.selectById(id);
+        OrderCostSnapshotVO result = new OrderCostSnapshotVO();
+        result.setOrderId(id);
+        result.setFeeRevision(refreshed.getFeeRevision());
+        result.setVehicleCostCents(refreshed.getVehicleCostCents());
+        result.setLicenseCostCents(refreshed.getLicenseCostCents());
+        result.setGpsCostCents(refreshed.getGpsCostCents());
+        result.setCustomerServiceCostCents(refreshed.getCustomerServiceCostCents());
+        result.setInsuranceCostCents(refreshed.getInsuranceCostCents());
+        result.setCostSnapshotComplete(refreshed.getCostSnapshotComplete());
+        return result;
     }
 
     private String resolvePaymentType(CreateOrderDTO dto) {

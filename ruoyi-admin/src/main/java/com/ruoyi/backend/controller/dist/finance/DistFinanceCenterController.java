@@ -25,10 +25,13 @@ import com.ruoyi.backend.entity.vo.FinanceLedgerVO;
 import com.ruoyi.backend.entity.vo.FinanceLedgerSourceDetailVO;
 import com.ruoyi.backend.entity.vo.FinanceSettlementVO;
 import com.ruoyi.backend.entity.vo.FinanceWithdrawalVO;
+import com.ruoyi.backend.entity.vo.FinanceRecordResolutionVO;
+import com.ruoyi.backend.entity.vo.FinanceRecordDetailVO;
 import com.ruoyi.backend.entity.vo.DividendBatchVO;
 import com.ruoyi.backend.entity.vo.IncomeAllocationVO;
 import com.ruoyi.backend.entity.vo.ProfitItemVO;
 import com.ruoyi.backend.entity.vo.VehicleProfitVO;
+import com.ruoyi.backend.entity.vo.ProfitStatisticsVO;
 import com.ruoyi.backend.entity.vo.StoreOrganizationVO;
 import com.ruoyi.backend.entity.domain.DistTaxRule;
 import com.ruoyi.backend.service.IDistFinanceCenterService;
@@ -98,6 +101,12 @@ public class DistFinanceCenterController {
     @PostMapping("/profit/list")
     public Result<IPage<ProfitItemVO>> listProfit(@RequestBody(required = false) ProfitItemQueryDTO query) {
         return Result.success(financeComplianceService.listProfitItems(query));
+    }
+
+    @PreAuthorize("@ss.hasPermi('dist:finance:profit:list')")
+    @GetMapping("/profit/statistics")
+    public Result<ProfitStatisticsVO> profitStatistics(ProfitItemQueryDTO query) {
+        return Result.success(financeComplianceService.getProfitStatistics(query));
     }
 
     @PreAuthorize("@ss.hasPermi('dist:finance:profit:list')")
@@ -264,6 +273,19 @@ public class DistFinanceCenterController {
         return Result.success(financeCenterService.createSettlement(dto));
     }
 
+    @Log(title = "幂等创建财务结算单", businessType = BusinessType.INSERT)
+    @PreAuthorize("@ss.hasPermi('dist:finance:settlement:add')")
+    @PostMapping("/settlement/ensure")
+    public Result<FinanceRecordResolutionVO> ensureSettlement(@Valid @RequestBody FinanceSettlementCreateDTO dto) {
+        return Result.success(financeCenterService.ensureSettlement(dto));
+    }
+
+    @PreAuthorize("@ss.hasPermi('dist:finance:settlement:list')")
+    @GetMapping("/settlement/{id}")
+    public Result<FinanceRecordDetailVO> settlementDetail(@PathVariable Long id) {
+        return Result.success(financeCenterService.getSettlementDetail(id));
+    }
+
     @Log(title = "财务结算审核", businessType = BusinessType.UPDATE)
     @PreAuthorize("@ss.hasPermi('dist:finance:settlement:audit')")
     @PostMapping("/settlement/{id}/audit")
@@ -283,6 +305,19 @@ public class DistFinanceCenterController {
     @PostMapping("/withdrawal")
     public Result<Long> createWithdrawal(@Valid @RequestBody FinanceWithdrawalCreateDTO dto) {
         return Result.success(financeCenterService.createWithdrawal(dto));
+    }
+
+    @Log(title = "幂等创建财务提现申请", businessType = BusinessType.INSERT)
+    @PreAuthorize("@ss.hasPermi('dist:finance:withdrawal:add')")
+    @PostMapping("/withdrawal/ensure")
+    public Result<FinanceRecordResolutionVO> ensureWithdrawal(@Valid @RequestBody FinanceWithdrawalCreateDTO dto) {
+        return Result.success(financeCenterService.ensureWithdrawal(dto));
+    }
+
+    @PreAuthorize("@ss.hasPermi('dist:finance:withdrawal:list')")
+    @GetMapping("/withdrawal/{id}")
+    public Result<FinanceRecordDetailVO> withdrawalDetail(@PathVariable Long id) {
+        return Result.success(financeCenterService.getWithdrawalDetail(id));
     }
 
     /**

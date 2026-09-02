@@ -12,6 +12,7 @@ import com.ruoyi.backend.entity.dto.ChargingStationAdminSaveDTO;
 import com.ruoyi.backend.entity.dto.ChargingStationPageDTO;
 import com.ruoyi.backend.entity.vo.ChargingAllStatsVo;
 import com.ruoyi.backend.entity.vo.ChargingStationDetailVo;
+import com.ruoyi.backend.entity.vo.ChargingStationAdminVo;
 import com.ruoyi.backend.entity.vo.ChargingStationVo;
 import com.ruoyi.backend.entity.vo.PileItemVo;
 import com.ruoyi.backend.enums.ChargingOperatorType;
@@ -142,7 +143,7 @@ public class DistChargingStationServiceImpl extends ServiceImpl<DistChargingStat
     }
 
     @Override
-    public IPage<ChargingStationVo> listAdminPage(ChargingStationAdminPageDTO pageDTO) {
+    public IPage<ChargingStationAdminVo> listAdminPage(ChargingStationAdminPageDTO pageDTO) {
         int pageNum = PageUtils.normalizePageNum(pageDTO.getPageNum());
         int pageSize = PageUtils.normalizePageSize(pageDTO.getPageSize(), 10, 100);
         Page<DistChargingStation> page = new Page<>(pageNum, pageSize);
@@ -160,7 +161,7 @@ public class DistChargingStationServiceImpl extends ServiceImpl<DistChargingStat
 
         IPage<DistChargingStation> entityPage = page(page, queryWrapper);
         entityPage.getRecords().forEach(this::fillStationPileStats);
-        return entityPage.convert(this::toVo);
+        return entityPage.convert(this::toAdminVo);
     }
 
     @Override
@@ -176,13 +177,13 @@ public class DistChargingStationServiceImpl extends ServiceImpl<DistChargingStat
     }
 
     @Override
-    public ChargingStationVo getAdminInfoById(Long id) {
+    public ChargingStationAdminVo getAdminInfoById(Long id) {
         DistChargingStation entity = getById(id);
         if (entity == null) {
             throw new ServiceException("充电站不存在");
         }
         refreshPileStats(id);
-        return toVo(getById(id));
+        return toAdminVo(getById(id));
     }
 
     @Override
@@ -316,6 +317,16 @@ public class DistChargingStationServiceImpl extends ServiceImpl<DistChargingStat
         vo.setBillingMode(resolveBillingMode(entity.getBillingMode()));
         vo.setElectricityFeeBillingMode(resolveStationBillingMode(entity.getElectricityFeeBillingMode(), entity.getBillingMode()));
         vo.setServiceFeeBillingMode(resolveStationBillingMode(entity.getServiceFeeBillingMode(), entity.getBillingMode()));
+        return vo;
+    }
+
+    /** 后台成本配置使用专用 VO，绝不复用 App 站点响应。 */
+    private ChargingStationAdminVo toAdminVo(DistChargingStation entity) {
+        ChargingStationAdminVo vo = new ChargingStationAdminVo();
+        BeanUtils.copyProperties(entity, vo);
+        vo.setBillingMode(resolveBillingMode(entity.getBillingMode()).getCode());
+        vo.setElectricityFeeBillingMode(resolveStationBillingMode(entity.getElectricityFeeBillingMode(), entity.getBillingMode()).getCode());
+        vo.setServiceFeeBillingMode(resolveStationBillingMode(entity.getServiceFeeBillingMode(), entity.getBillingMode()).getCode());
         return vo;
     }
 

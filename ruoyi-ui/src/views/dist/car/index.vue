@@ -190,6 +190,12 @@
         <el-table-column label="官方售价" width="130">
           <template slot-scope="scope">{{ centsToYuan(scope.row.priceCents) }} 元</template>
         </el-table-column>
+        <el-table-column label="整车成本" width="120">
+          <template slot-scope="scope">{{ centsToYuan(scope.row.vehicleCostCents) }} 元</template>
+        </el-table-column>
+        <el-table-column label="附属成本" width="180">
+          <template slot-scope="scope">上牌 {{ centsToYuan(scope.row.licenseCostCents) }} / GPS {{ centsToYuan(scope.row.gpsCostCents) }}</template>
+        </el-table-column>
         <el-table-column label="续航(km)" prop="rangeKm" width="100" />
         <el-table-column label="质保年限" width="100">
           <template slot-scope="scope">{{ scope.row.warrantyYears || 0 }} 年</template>
@@ -236,6 +242,11 @@
               <el-input-number v-model="variantForm.priceYuan" :min="0" :precision="2" controls-position="right" style="width: 100%" />
             </el-form-item>
           </el-col>
+          <el-col :span="12"><el-form-item label="整车成本(元)"><el-input-number v-model="variantForm.vehicleCostYuan" :min="0" :precision="2" controls-position="right" style="width: 100%" /></el-form-item></el-col>
+          <el-col :span="12"><el-form-item label="上牌成本(元)"><el-input-number v-model="variantForm.licenseCostYuan" :min="0" :precision="2" controls-position="right" style="width: 100%" /></el-form-item></el-col>
+          <el-col :span="12"><el-form-item label="GPS成本(元)"><el-input-number v-model="variantForm.gpsCostYuan" :min="0" :precision="2" controls-position="right" style="width: 100%" /></el-form-item></el-col>
+          <el-col :span="12"><el-form-item label="客户服务成本(元)"><el-input-number v-model="variantForm.customerServiceCostYuan" :min="0" :precision="2" controls-position="right" style="width: 100%" /></el-form-item></el-col>
+          <el-col :span="12"><el-form-item label="保险成本(元)"><el-input-number v-model="variantForm.insuranceCostYuan" :min="0" :precision="2" controls-position="right" style="width: 100%" /></el-form-item></el-col>
           <el-col :span="12">
             <el-form-item label="续航(km)" prop="rangeKm">
               <el-input-number v-model="variantForm.rangeKm" :min="0" :max="32767" :precision="0" controls-position="right" style="width: 100%" />
@@ -493,6 +504,11 @@ export default {
         modelId: undefined,
         name: '',
         priceYuan: 0,
+        vehicleCostYuan: undefined,
+        licenseCostYuan: undefined,
+        gpsCostYuan: undefined,
+        customerServiceCostYuan: undefined,
+        insuranceCostYuan: undefined,
         rangeKm: undefined,
         driveType: undefined,
         energyType: undefined,
@@ -749,6 +765,11 @@ export default {
         modelId: this.currentModel.id,
         name: row.name,
         priceYuan: this.centsNumber(row.priceCents),
+        vehicleCostYuan: this.centsOptionalNumber(row.vehicleCostCents),
+        licenseCostYuan: this.centsOptionalNumber(row.licenseCostCents),
+        gpsCostYuan: this.centsOptionalNumber(row.gpsCostCents),
+        customerServiceCostYuan: this.centsOptionalNumber(row.customerServiceCostCents),
+        insuranceCostYuan: this.centsOptionalNumber(row.insuranceCostCents),
         rangeKm: row.rangeKm,
         driveType: row.driveType,
         energyType: row.energyType,
@@ -776,6 +797,11 @@ export default {
           modelId: this.variantForm.modelId,
           name: this.variantForm.name,
           priceCents: this.yuanToCents(this.variantForm.priceYuan),
+          vehicleCostCents: this.yuanToOptionalCents(this.variantForm.vehicleCostYuan),
+          licenseCostCents: this.yuanToOptionalCents(this.variantForm.licenseCostYuan),
+          gpsCostCents: this.yuanToOptionalCents(this.variantForm.gpsCostYuan),
+          customerServiceCostCents: this.yuanToOptionalCents(this.variantForm.customerServiceCostYuan),
+          insuranceCostCents: this.yuanToOptionalCents(this.variantForm.insuranceCostYuan),
           rangeKm: this.variantForm.rangeKm,
           driveType: this.variantForm.driveType,
           energyType: this.variantForm.energyType,
@@ -817,8 +843,14 @@ export default {
       }
       return Number((Number(value) / 100).toFixed(2))
     },
+    centsOptionalNumber(value) {
+      return value === undefined || value === null || value === '' ? undefined : this.centsNumber(value)
+    },
     yuanToCents(value) {
       return Math.round(Number(value || 0) * 100)
+    },
+    yuanToOptionalCents(value) {
+      return value === undefined || value === null || value === '' ? null : this.yuanToCents(value)
     },
     formatPriceRange(min, max) {
       if (min === undefined || min === null) {

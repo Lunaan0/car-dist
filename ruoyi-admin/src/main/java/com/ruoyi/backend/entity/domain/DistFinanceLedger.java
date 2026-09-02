@@ -59,6 +59,8 @@ public class DistFinanceLedger extends BaseEntity {
     /** 提现申请一对多关联；一笔台账只能进入一笔提现申请。 */
     @Excel(name = "提现申请ID")
     private Long withdrawalId;
+    /** 现金台账对应的利润项，便于财务审计利润、分佣与提现链路。 */
+    private Long profitItemId;
     @Excel(name = "发生时间", width = 20, dateFormat = "yyyy-MM-dd HH:mm:ss")
     private LocalDateTime occurredTime;
     @Excel(name = "可用时间", width = 20, dateFormat = "yyyy-MM-dd HH:mm:ss")

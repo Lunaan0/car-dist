@@ -263,13 +263,18 @@ export default {
     this.loadCoverageItems()
     this.loadDashboard()
     this.loadRenewalTasks()
+    this.openPolicyFromRoute()
   },
   activated () {
     this.syncOrderNoFromRoute()
+    this.openPolicyFromRoute()
   },
   watch: {
     '$route.query.orderNo' () {
       this.syncOrderNoFromRoute()
+    },
+    '$route.query.policyId' () {
+      this.openPolicyFromRoute()
     }
   },
   computed: {
@@ -295,6 +300,12 @@ export default {
       this.query.orderNo = orderNo
       this.query.pageNum = 1
       this.loadPolicies()
+    },
+    openPolicyFromRoute () {
+      const policyId = Number(this.$route.query.policyId)
+      if (Number.isInteger(policyId) && policyId > 0) {
+        this.openDetail({ id: policyId })
+      }
     },
     load () {
       if (this.tab === 'dashboard') { this.loadDashboard(); this.loadRenewalTasks() }

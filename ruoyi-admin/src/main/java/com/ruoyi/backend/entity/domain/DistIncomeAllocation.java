@@ -38,6 +38,8 @@ public class DistIncomeAllocation extends BaseEntity {
     private Long batchId;
     private Long batchItemId;
     private Long ledgerId;
+    /** 归属收益对应的利润项，便于从利润确认追溯到分佣明细。 */
+    private Long profitItemId;
     private String ruleVersion;
     private String attributionSnapshotJson;
     private String adjustmentReason;

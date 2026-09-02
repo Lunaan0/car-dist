@@ -200,6 +200,10 @@ public class DistChargingOrderServiceImpl extends ServiceImpl<DistChargingOrderM
             station.getServiceFeeBillingMode(), station.getBillingMode()));
         order.setElectricityFeeRate(defaultZero(station.getElectricityFee()));
         order.setServiceFeeRate(defaultZero(station.getServiceFee()));
+        // 订单创建时冻结成本单价，站点后续调价不得改变已开始交易的成本口径。
+        order.setElectricityCostRate(station.getElectricityCost());
+        order.setServiceCostRate(station.getServiceCost());
+        order.setParkingCostRate(station.getParkingCost());
         order.setServiceFee(BigDecimal.ZERO);
         order.setElectricityFee(BigDecimal.ZERO);
         order.setParkingFee(BigDecimal.ZERO);

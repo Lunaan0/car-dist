@@ -126,6 +126,9 @@ public class CarOrderInfo implements Serializable {
     private Long customerServiceCostCents;
     private Long insuranceCostCents;
 
+    /** 五项直接成本是否完整；缺失时保持 false，不能用 0 伪造利润。 */
+    private Boolean costSnapshotComplete;
+
     /** 企业实际承担的订单税费；购置税作为代收代缴项目单列，暂不写入这里。 */
     private Long orderTaxCents;
 

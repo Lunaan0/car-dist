@@ -16,7 +16,11 @@ public class ProfitItemVO {
     private String sourceNo;
     private Long revenueCents;
     private Long costCents;
+    private Long businessTaxCents;
+    private Long commissionExpenseCents;
+    private Long passThroughCents;
     private Long profitCents;
+    private Long netProfitCents;
     private Long marginBaseCents;
     private String entryMode;
     private String itemStatus;

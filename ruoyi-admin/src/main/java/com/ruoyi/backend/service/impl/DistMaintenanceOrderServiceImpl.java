@@ -149,6 +149,7 @@ public class DistMaintenanceOrderServiceImpl extends ServiceImpl<DistMaintenance
                 .setServiceName(service.getServiceName())
                 .setServiceDesc(service.getServiceDesc())
                 .setPrice(price)
+                .setCost(service.getCost())
                 .setQuantity(1)
                 .setEstimatedDuration(duration)
                 .setSubtotal(price));
