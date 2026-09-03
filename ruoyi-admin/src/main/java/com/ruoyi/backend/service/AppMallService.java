@@ -195,6 +195,8 @@ public class AppMallService {
             // 保存分类名称快照，前端配件订单详情页直接展示，无需再关联查询配件主表
             orderItem.setCategoryName(accessory.getCategoryType() != null ? accessory.getCategoryType().getName() : null);
             orderItem.setPrice(price);
+            // 成本写入订单明细快照；字段被 JsonIgnore 标记，不会泄露到用户端响应。
+            orderItem.setCost(accessory.getCost());
             orderItem.setQuantity(cartItem.getQuantity());
             BigDecimal itemTotalAmount = price.multiply(BigDecimal.valueOf(cartItem.getQuantity()));
             orderItem.setTotalAmount(itemTotalAmount);
@@ -219,7 +221,7 @@ public class AppMallService {
         cartService.lockForOrder(order.getId(), userId, selectedItems);
         attributionSnapshotService.captureOwnerAttribution(
             "accessory", "accessory_order_commission", order.getId(), order.getOrderNo(),
-            userId, attribution
+            userId, attribution, storeId
         );
         return order;
     }

@@ -55,6 +55,8 @@ public class DistServiceTechnician extends BaseEntity {
     /** 人工调整时递增的评分代次；订单评价按代次标记，避免使用秒级时间判断评分贡献。 */
     private Integer ratingEpoch;
     private Integer serviceCount;
+    /** 人工调整累计服务数相对订单事实数量的偏移量。 */
+    private Integer serviceCountAdjustmentOffset;
     private Integer rescueCount;
     private Integer maintenanceCount;
     /** 技师最近一次由 App 主动上报的 GCJ-02 经度。 */

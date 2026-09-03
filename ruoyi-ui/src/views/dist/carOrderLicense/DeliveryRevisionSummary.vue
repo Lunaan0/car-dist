@@ -20,7 +20,7 @@ export default {
   },
   methods: {
     statusText(status) {
-      return ({ DRAFT: '草稿', PENDING_OWNER_CONFIRMATION: '待客户确认', OWNER_REJECTED: '客户已退回', OWNER_CONFIRMED: '客户已确认' })[status] || status || '-'
+      return ({ DRAFT: '草稿', PENDING_OWNER_CONFIRMATION: '待客户确认', OWNER_REJECTED: '客户已退回', OWNER_CONFIRMED: '客户已确认' })[String(status || '').trim().toUpperCase()] || '状态同步中'
     }
   }
 }

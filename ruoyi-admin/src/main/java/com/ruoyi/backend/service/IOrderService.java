@@ -9,7 +9,9 @@ import com.ruoyi.backend.entity.dto.OrderDeliveryConfirmDTO;
 import com.ruoyi.backend.entity.dto.OrderActualFeeUpdateDTO;
 import com.ruoyi.backend.entity.dto.OrderDepositAmountUpdateDTO;
 import com.ruoyi.backend.entity.dto.OrderFinalFeeSaveDTO;
+import com.ruoyi.backend.entity.dto.OrderCostSnapshotSaveDTO;
 import com.ruoyi.backend.entity.vo.OrderDetailVo;
+import com.ruoyi.backend.entity.vo.OrderCostSnapshotVO;
 import com.ruoyi.backend.entity.vo.OrderDeliveryEmployeeOptionVO;
 import com.ruoyi.backend.entity.vo.OrderManagePageVo;
 
@@ -60,6 +62,9 @@ public interface IOrderService
 
     /** 后台原子保存并确认五项客户应付费用，确认后等待车主本人确认。 */
     OrderDetailVo confirmFinalFees(Long id, OrderFinalFeeSaveDTO dto);
+
+    /** 支付、交付或取消前，后台以费用版本保护订单五项直接成本快照。 */
+    OrderCostSnapshotVO saveCostSnapshot(Long id, OrderCostSnapshotSaveDTO dto);
 
     /** 后台确认或调整未支付的新车订单定金，金额单位为分。 */
     void updateDepositAmount(OrderDepositAmountUpdateDTO dto);

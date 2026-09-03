@@ -784,28 +784,44 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
         result.setSourceStatus(income.getIncomeStatus());
         result.setSourceStatusLabel(referralIncomeStatusLabel(income.getIncomeStatus()));
         if (income.getStoreId() != null) applyStore(result, income.getStoreId());
-        if (income.getOrderId() != null && carOrderService.getById(income.getOrderId()) != null) {
-            setSourceRoute(result, "CarOrderAdmin", Map.of("id", income.getOrderId()));
-        }
         DistReferralRecord referral = income.getReferralRecordId() == null ? null : referralRecordService.getById(income.getReferralRecordId());
         if (referral != null && "store".equals(referral.getReferralType())) {
-            String promotedStore = firstPresent(storeName(referral.getRefereeStoreId()), referral.getStoreName(), result.getStoreName());
+            // 门店推荐的业务主体是被推荐门店，而不是可能同时存在的购车订单。
+            // 按被推荐门店、收益明细门店、台账归属门店依次兜底，兼容历史数据缺少部分关联字段的情况。
+            Long promotedStoreId = referral.getRefereeStoreId();
+            if (promotedStoreId == null) promotedStoreId = income.getStoreId();
+            if (promotedStoreId == null) promotedStoreId = result.getStoreId();
+            String actualStoreName = promotedStoreId == null ? null : storeName(promotedStoreId);
+            if (promotedStoreId != null && actualStoreName != null) {
+                result.setStoreId(promotedStoreId);
+                result.setStoreName(actualStoreName);
+            }
+            String promotedStore = firstPresent(actualStoreName, referral.getStoreName(), result.getStoreName());
             result.setSourceSummary("推荐门店：" + defaultText(promotedStore, "门店信息暂不可用"));
             result.setDisplayBusinessNo(firstPresent(referral.getBusinessNo(), ledger.getSourceNo()));
             result.setDisplayBusinessNoLabel("推荐记录编号");
             result.getAudit().put("referralRecordId", referral.getId());
             result.getAudit().put("referralBusinessNo", referral.getBusinessNo());
+            if (promotedStoreId != null && actualStoreName != null) {
+                Map<String, Object> query = new LinkedHashMap<>();
+                query.put("storeId", promotedStoreId);
+                if (referral.getId() != null) query.put("referralRecordId", referral.getId());
+                setSourceRoute(result, "DistStoreAdmin", query);
+            }
             return;
         }
         result.setSourceSummary(firstPresent(referral == null ? null : referral.getOrderNo(), ledger.getSourceNo(), "推荐收益记录"));
         result.setDisplayBusinessNo(firstPresent(referral == null ? null : referral.getOrderNo(), referral == null ? null : referral.getBusinessNo(), ledger.getSourceNo()));
         result.setDisplayBusinessNoLabel(referral != null && StringUtils.isNotEmpty(referral.getOrderNo()) ? "购车订单号" : "推荐记录编号");
+        // 购车推荐仍然保留订单入口；优先使用收益明细中的订单关联，再兼容推荐记录上的历史订单字段。
+        Long orderId = income.getOrderId();
         if (referral != null) {
             result.getAudit().put("referralRecordId", referral.getId());
             result.getAudit().put("referralBusinessNo", referral.getBusinessNo());
-            if (referral.getOrderId() != null && carOrderService.getById(referral.getOrderId()) != null) {
-                setSourceRoute(result, "CarOrderAdmin", Map.of("id", referral.getOrderId()));
-            }
+            if (orderId == null) orderId = referral.getOrderId();
+        }
+        if (orderId != null && carOrderService.getById(orderId) != null) {
+            setSourceRoute(result, "CarOrderAdmin", Map.of("id", orderId));
         }
     }
 

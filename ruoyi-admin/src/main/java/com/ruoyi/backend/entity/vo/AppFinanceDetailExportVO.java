@@ -33,6 +33,15 @@ public class AppFinanceDetailExportVO {
     @Excel(name = "金额（元）", width = 16)
     private BigDecimal amount;
 
+    @Excel(name = "税前金额（元）", width = 16)
+    private BigDecimal grossAmount;
+
+    @Excel(name = "扣税金额（元）", width = 16)
+    private BigDecimal taxAmount;
+
+    @Excel(name = "审核后金额（元）", width = 16)
+    private BigDecimal netAmount;
+
     @Excel(name = "结算状态", width = 14)
     private String ledgerStatusName;
 }

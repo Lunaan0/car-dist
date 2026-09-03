@@ -29,6 +29,25 @@ public class StorePersonnelApplicationNotificationService {
     private final IDistUserService distUserService;
     private final BusinessOutboxService outboxService;
 
+    /** 门店代理升级申请通知；通知失败由统一 Outbox 留痕，不回滚申请事实。 */
+    public void notifyAgentUpgradeSubmitted(DistUser manager, com.ruoyi.backend.entity.domain.DistStoreAgentUpgradeApplication application) {
+        if (manager == null || application == null || manager.getId() == null) return;
+        outboxService.appendPersonalSceneTemplatePublish("store_agent_upgrade", application.getId(),
+            SCENE_CODE, manager.getId(), "store-agent-upgrade:submitted:" + application.getId(),
+            Map.of("storeName", StringUtils.defaultIfBlank(manager.getRealName(), "门店"), "qualifiedOrderCount", String.valueOf(application.getQualifiedOrderCount())),
+            "DIST_USER", manager.getId());
+    }
+
+    public void notifyAgentUpgradeDecision(DistUser manager, com.ruoyi.backend.entity.domain.DistStoreAgentUpgradeApplication application,
+                                           boolean approved, String reason) {
+        if (manager == null || application == null || manager.getId() == null) return;
+        outboxService.appendPersonalSceneTemplatePublish("store_agent_upgrade", application.getId(),
+            MARKETING_MANAGER_RESULT_SCENE_CODE, manager.getId(),
+            "store-agent-upgrade:" + (approved ? "approved" : "rejected") + ":" + application.getId(),
+            Map.of("reviewResult", approved ? "审核通过，代理账号已创建" : "审核驳回：" + StringUtils.defaultIfBlank(reason, "请查看申请详情")),
+            "DIST_USER", manager.getId());
+    }
+
     public void notifyPendingApplication(DistUser applicant, boolean salesSupervisor,
                                          LocalDateTime applicationTime) {
         if (applicant == null || applicant.getId() == null || applicant.getStoreId() == null) {

@@ -15,6 +15,8 @@ import com.ruoyi.backend.entity.vo.FinanceLedgerVO;
 import com.ruoyi.backend.entity.vo.FinanceLedgerSourceDetailVO;
 import com.ruoyi.backend.entity.vo.FinanceSettlementVO;
 import com.ruoyi.backend.entity.vo.FinanceWithdrawalVO;
+import com.ruoyi.backend.entity.vo.FinanceRecordResolutionVO;
+import com.ruoyi.backend.entity.vo.FinanceRecordDetailVO;
 
 import java.time.LocalDate;
 
@@ -42,8 +44,12 @@ public interface IDistFinanceCenterService {
     IPage<FinanceSettlementVO> listSettlement(Integer pageNum, Integer pageSize);
     IPage<FinanceWithdrawalVO> listWithdrawal(FinanceWithdrawalQueryDTO query);
     Long createSettlement(FinanceSettlementCreateDTO dto);
+    FinanceRecordResolutionVO ensureSettlement(FinanceSettlementCreateDTO dto);
+    FinanceRecordDetailVO getSettlementDetail(Long id);
     void auditSettlement(Long id, FinanceAuditDTO dto);
     Long createWithdrawal(FinanceWithdrawalCreateDTO dto);
+    FinanceRecordResolutionVO ensureWithdrawal(FinanceWithdrawalCreateDTO dto);
+    FinanceRecordDetailVO getWithdrawalDetail(Long id);
 
     /**
      * 提现审核只允许做通过或驳回，付款动作必须进入独立的付款入口。

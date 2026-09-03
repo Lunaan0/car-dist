@@ -8,6 +8,7 @@ import com.ruoyi.backend.entity.dto.ChargingStationAdminSaveDTO;
 import com.ruoyi.backend.entity.dto.ChargingStationPageDTO;
 import com.ruoyi.backend.entity.vo.ChargingAllStatsVo;
 import com.ruoyi.backend.entity.vo.ChargingStationDetailVo;
+import com.ruoyi.backend.entity.vo.ChargingStationAdminVo;
 import com.ruoyi.backend.entity.vo.ChargingStationVo;
 
 /**
@@ -28,11 +29,11 @@ public interface IDistChargingStationService extends IService<DistChargingStatio
     IPage<ChargingStationVo> listPage(ChargingStationPageDTO pageDTO);
 
     /** @param pageDTO 后台查询条件 @return 管理端站点分页数据 */
-    IPage<ChargingStationVo> listAdminPage(ChargingStationAdminPageDTO pageDTO);
+    IPage<ChargingStationAdminVo> listAdminPage(ChargingStationAdminPageDTO pageDTO);
 
     ChargingStationVo getVoById(Long id);
 
-    ChargingStationVo getAdminInfoById(Long id);
+    ChargingStationAdminVo getAdminInfoById(Long id);
 
     void addStation(DistChargingStation station);
 

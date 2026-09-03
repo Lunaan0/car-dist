@@ -81,11 +81,12 @@ dist:
     enabled: ${DIST_MQ_ENABLED:false}
     publisher-enabled: ${DIST_MQ_PUBLISHER_ENABLED:false}
     consumer-enabled: ${DIST_MQ_CONSUMER_ENABLED:false}
-    # 明确列出的事件类型按灰度发布；合同归档等 MQ 必投命令由 Relay 自动纳入，避免漏配后永久积压。
-    migrated-event-types: ${DIST_MQ_MIGRATED_EVENT_TYPES:}
+    # 支付完成/退款事件默认走财务 MQ 消费者，配件等非购车收益不再等待整点对账；
+    # RabbitMQ 总开关关闭时旧 Outbox 消费器会自动接管这些事件。
+    migrated-event-types: ${DIST_MQ_MIGRATED_EVENT_TYPES:PAYMENT_COMPLETED,PAYMENT_REFUNDED}
     # MQ 消费启用时旧轮询消费者会被强制跳过，避免相同业务副作用被执行两次。
     legacy-outbox-consumer-enabled: ${DIST_MQ_LEGACY_OUTBOX_CONSUMER_ENABLED:true}
-    relay-fixed-delay-ms: ${DIST_MQ_RELAY_FIXED_DELAY_MS:3000}
+    relay-fixed-delay-ms: ${DIST_MQ_RELAY_FIXED_DELAY_MS:1000}
     publisher-confirm-timeout-ms: ${DIST_MQ_PUBLISHER_CONFIRM_TIMEOUT_MS:10000}
     # Confirm ACK 后再短暂等待 mandatory return 回调，两个条件都满足才将 Outbox 标记为 published。
     publisher-return-settlement-ms: ${DIST_MQ_PUBLISHER_RETURN_SETTLEMENT_MS:100}

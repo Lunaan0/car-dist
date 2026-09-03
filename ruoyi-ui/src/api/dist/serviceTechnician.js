@@ -41,6 +41,14 @@ export function updateServiceTechnicianRating(technicianId, data) {
   return request({ url: `/dist/service-technician/${technicianId}/rating`, method: 'put', data })
 }
 
+export function listServiceTechnicianServiceCountLogs(technicianId, query) {
+  return request({ url: `/dist/service-technician/${technicianId}/service-count-logs`, method: 'get', params: query })
+}
+
+export function updateServiceTechnicianServiceCount(technicianId, data) {
+  return request({ url: `/dist/service-technician/${technicianId}/service-count`, method: 'put', data })
+}
+
 /** 仅返回满足当前订单技能要求且可接单的技师，派单前由服务端再次校验。 */
 export function listDispatchCandidates(orderType, orderId) {
   return request({ url: '/dist/service-technician/candidates', method: 'get', params: { orderType, orderId } })

@@ -22,10 +22,11 @@
       <el-table-column label="审核状态" width="105" align="center"><template slot-scope="{ row }"><el-tag :type="auditTag(row.auditStatus)" size="mini">{{ auditText(row.auditStatus) }}</el-tag></template></el-table-column>
       <el-table-column label="接单状态" width="105" align="center"><template slot-scope="{ row }"><el-tag :type="statusTag(row.serviceStatus)" size="mini">{{ statusText(row.serviceStatus) }}</el-tag></template></el-table-column>
       <el-table-column label="申请时间" width="170" align="center"><template slot-scope="{ row }">{{ parseTime(row.createTime) }}</template></el-table-column>
-      <el-table-column label="操作" width="350" fixed="right" align="center"><template slot-scope="{ row }">
+      <el-table-column label="操作" width="430" fixed="right" align="center"><template slot-scope="{ row }">
         <el-button type="text" size="mini" @click="showDetail(row)">详情</el-button>
         <el-button type="text" size="mini" @click="openOrders(row)">订单记录</el-button>
         <el-button v-hasPermi="['dist:service-technician:rating-edit']" type="text" size="mini" @click="openRatingEdit(row)">调整评分</el-button>
+        <el-button v-hasPermi="['dist:service-technician:rating-edit']" type="text" size="mini" @click="openServiceCountEdit(row)">调整订单数</el-button>
         <el-button v-hasPermi="['dist:service-technician:edit']" type="text" size="mini" @click="openProfileEdit(row)">编辑资料</el-button>
         <el-button v-if="row.userId && hasPendingSkills(row)" v-hasPermi="['dist:service-technician:audit']" type="text" size="mini" @click="showSkillAudit(row)">审核技能</el-button>
       </template></el-table-column>
@@ -123,6 +124,7 @@
             <el-tab-pane label="技师档案" name="profile" />
             <el-tab-pane label="服务订单" name="orders" />
             <el-tab-pane label="评分记录" name="ratings" />
+            <el-tab-pane label="服务量记录" name="serviceCounts" />
           </el-tabs>
         </div>
 
@@ -196,14 +198,27 @@
         <section v-if="drawerMode === 'detail' && detailTab === 'ratings'" class="detail-section history-section">
           <div class="section-heading"><span>人工调整记录</span><el-button v-hasPermi="['dist:service-technician:rating-edit']" type="primary" plain size="mini" icon="el-icon-edit" @click="openRatingEdit(detail)">调整评分</el-button></div>
           <el-table v-loading="ratingLogsLoading" :data="ratingLogs" border size="mini" class="history-table">
-            <el-table-column label="调整时间" prop="createTime" width="150" />
+            <el-table-column label="调整时间" width="170" align="center"><template slot-scope="{ row }">{{ parseTime(row.createTime) || '-' }}</template></el-table-column>
             <el-table-column label="评分变化" width="120" align="center"><template slot-scope="{ row }">{{ formatRating(row.beforeRating) }} → {{ formatRating(row.afterRating) }}</template></el-table-column>
             <el-table-column label="权重" width="90" align="center"><template slot-scope="{ row }">{{ row.beforeWeightCount || 0 }} → {{ row.afterWeightCount || 0 }}</template></el-table-column>
-            <el-table-column prop="reason" label="调整原因" min-width="180" show-overflow-tooltip />
+            <el-table-column label="调整原因" min-width="180" show-overflow-tooltip><template slot-scope="{ row }"><span>{{ row.reason || '-' }}</span></template></el-table-column>
             <el-table-column prop="operatorName" label="操作人" width="100" />
           </el-table>
           <pagination v-show="ratingLogsTotal > 0" :total="ratingLogsTotal" :page.sync="ratingLogsQuery.pageNum" :limit.sync="ratingLogsQuery.pageSize" @pagination="getRatingLogs" />
           <el-empty v-if="!ratingLogsLoading && !ratingLogs.length" :image-size="56" description="暂无人工评分调整记录" />
+        </section>
+
+        <section v-if="drawerMode === 'detail' && detailTab === 'serviceCounts'" class="detail-section history-section">
+          <div class="section-heading"><span>服务量调整记录</span><el-button v-hasPermi="['dist:service-technician:rating-edit']" type="primary" plain size="mini" icon="el-icon-edit" @click="openServiceCountEdit(detail)">调整订单数</el-button></div>
+          <el-table v-loading="serviceCountLogsLoading" :data="serviceCountLogs" border size="mini" class="history-table">
+            <el-table-column label="调整时间" width="170" align="center"><template slot-scope="{ row }">{{ parseTime(row.createTime) || '-' }}</template></el-table-column>
+            <el-table-column label="数量变化" width="120" align="center"><template slot-scope="{ row }">{{ row.beforeServiceCount || 0 }} → {{ row.afterServiceCount || 0 }}</template></el-table-column>
+            <el-table-column label="事实订单数" prop="completedFactCount" width="100" align="center" />
+            <el-table-column label="调整原因" min-width="180" show-overflow-tooltip><template slot-scope="{ row }"><span>{{ row.reason || '-' }}</span></template></el-table-column>
+            <el-table-column prop="operatorName" label="操作人" width="100" />
+          </el-table>
+          <pagination v-show="serviceCountLogsTotal > 0" :total="serviceCountLogsTotal" :page.sync="serviceCountLogsQuery.pageNum" :limit.sync="serviceCountLogsQuery.pageSize" @pagination="getServiceCountLogs" />
+          <el-empty v-if="!serviceCountLogsLoading && !serviceCountLogs.length" :image-size="56" description="暂无人工服务量调整记录" />
         </section>
       </div>
     </el-drawer>
@@ -212,16 +227,27 @@
       <el-form ref="ratingFormRef" :model="ratingForm" :rules="ratingRules" label-width="92px">
         <el-form-item label="技师姓名"><span class="readonly-text">{{ ratingForm.technicianName || '-' }}</span></el-form-item>
         <el-form-item label="当前评分"><span class="rating-value"><i class="el-icon-star-on" /> {{ hasRating(ratingForm) ? formatRating(ratingForm.rating) : '暂无评分' }}</span><span class="field-hint inline-hint">{{ ratingForm.reviewCount || 0 }} 条有效评价</span></el-form-item>
-        <el-form-item label="新评分" prop="rating"><el-input-number v-model="ratingForm.rating" :min="0" :max="5" :step="0.1" :precision="1" controls-position="right" /><span class="form-suffix">分（0 表示重置为暂无评分）</span></el-form-item>
+        <el-form-item label="新评分" prop="rating"><el-input-number v-model="ratingForm.rating" :min="0" :max="5" :step="0.1" :precision="1" controls-position="right" @change="normalizeRatingInput" @blur="normalizeRatingInput(ratingForm.rating)" /><span class="form-suffix">分（0 表示重置为暂无评分）</span></el-form-item>
         <el-form-item label="调整原因" prop="reason"><el-input v-model="ratingForm.reason" type="textarea" :rows="4" maxlength="500" show-word-limit placeholder="请填写评分调整依据，便于后续审计" /></el-form-item>
       </el-form>
       <div slot="footer"><el-button type="primary" :loading="ratingEditLoading" @click="submitRatingEdit">确认调整</el-button><el-button @click="ratingEditOpen = false">取消</el-button></div>
+    </el-dialog>
+
+    <el-dialog title="调整累计服务订单数" :visible.sync="serviceCountEditOpen" width="500px" append-to-body @closed="resetServiceCountForm">
+      <el-form ref="serviceCountFormRef" :model="serviceCountForm" :rules="serviceCountRules" label-width="108px">
+        <el-form-item label="技师姓名"><span class="readonly-text">{{ serviceCountForm.technicianName || '-' }}</span></el-form-item>
+        <el-form-item label="当前累计数"><span class="service-count-value">{{ serviceCountForm.serviceCount || 0 }} 单</span></el-form-item>
+        <el-form-item label="新累计数" prop="serviceCount"><el-input-number v-model="serviceCountForm.serviceCount" :min="0" :precision="0" controls-position="right" /><span class="form-suffix">单</span></el-form-item>
+        <el-form-item label="调整原因" prop="reason"><el-input v-model="serviceCountForm.reason" type="textarea" :rows="4" maxlength="500" show-word-limit placeholder="请填写订单数调整依据，便于后续审计" /></el-form-item>
+        <div class="field-hint">后续完成订单会继续在该数量基础上增加。</div>
+      </el-form>
+      <div slot="footer"><el-button type="primary" :loading="serviceCountEditLoading" @click="submitServiceCountEdit">确认调整</el-button><el-button @click="serviceCountEditOpen = false">取消</el-button></div>
     </el-dialog>
   </div>
 </template>
 
 <script>
-import { auditServiceTechnician, getServiceTechnician, listServiceTechnician, updateServiceTechnicianProfile, updateServiceTechnicianSkillStatus, listServiceTechnicianOrders, listServiceTechnicianRatingLogs, updateServiceTechnicianRating } from '@/api/dist/serviceTechnician'
+import { auditServiceTechnician, getServiceTechnician, listServiceTechnician, updateServiceTechnicianProfile, updateServiceTechnicianSkillStatus, listServiceTechnicianOrders, listServiceTechnicianRatingLogs, updateServiceTechnicianRating, listServiceTechnicianServiceCountLogs, updateServiceTechnicianServiceCount } from '@/api/dist/serviceTechnician'
 import { requiredSelect, conditionalRequiredRule, lengthRule } from '@/utils/dist-form-rules'
 
 export default {
@@ -249,9 +275,16 @@ export default {
       ratingLogs: [],
       ratingLogsTotal: 0,
       ratingLogsQuery: { pageNum: 1, pageSize: 10 },
+      serviceCountLogsLoading: false,
+      serviceCountLogs: [],
+      serviceCountLogsTotal: 0,
+      serviceCountLogsQuery: { pageNum: 1, pageSize: 10 },
       ratingEditOpen: false,
       ratingEditLoading: false,
       ratingForm: { technicianId: undefined, technicianName: '', rating: 0, reviewCount: 0, reason: '' },
+      serviceCountEditOpen: false,
+      serviceCountEditLoading: false,
+      serviceCountForm: { technicianId: undefined, technicianName: '', serviceCount: 0, reason: '' },
       query: { pageNum: 1, pageSize: 10, keyword: undefined, auditStatus: undefined },
       auditForm: {},
       profileEditForm: { technicianId: undefined, serviceArea: '', workYears: undefined },
@@ -281,6 +314,16 @@ export default {
         rating: [
           { required: true, message: '评分不能为空', trigger: 'change' },
           { type: 'number', min: 0, max: 5, message: '评分范围为 0.0 到 5.0', trigger: 'change' }
+        ],
+        reason: [
+          { required: true, message: '调整原因不能为空', trigger: 'blur' },
+          { max: 500, message: '调整原因不能超过500个字符', trigger: 'blur' }
+        ]
+      },
+      serviceCountRules: {
+        serviceCount: [
+          { required: true, message: '累计服务数不能为空', trigger: 'change' },
+          { type: 'number', min: 0, message: '累计服务数不能小于0', trigger: 'change' }
         ],
         reason: [
           { required: true, message: '调整原因不能为空', trigger: 'blur' },
@@ -325,6 +368,7 @@ export default {
         this.detailOpen = true
         if (mode === 'detail' && this.detailTab === 'orders') this.getOrders()
         if (mode === 'detail' && this.detailTab === 'ratings') this.getRatingLogs()
+        if (mode === 'detail' && this.detailTab === 'serviceCounts') this.getServiceCountLogs()
       })
     },
     refreshDrawer() {
@@ -338,11 +382,14 @@ export default {
       this.ordersTotal = 0
       this.ratingLogs = []
       this.ratingLogsTotal = 0
+      this.serviceCountLogs = []
+      this.serviceCountLogsTotal = 0
     },
     handleDetailTabChange() {
       if (!this.detail) return
       if (this.detailTab === 'orders') this.getOrders()
       if (this.detailTab === 'ratings') this.getRatingLogs()
+      if (this.detailTab === 'serviceCounts') this.getServiceCountLogs()
     },
     getOrders() {
       if (!this.detail) return
@@ -366,6 +413,15 @@ export default {
         this.ratingLogsTotal = page.total || 0
       }).finally(() => { this.ratingLogsLoading = false })
     },
+    getServiceCountLogs() {
+      if (!this.detail) return
+      this.serviceCountLogsLoading = true
+      listServiceTechnicianServiceCountLogs(this.detail.id, this.serviceCountLogsQuery).then(res => {
+        const page = res.data || {}
+        this.serviceCountLogs = page.records || []
+        this.serviceCountLogsTotal = page.total || 0
+      }).finally(() => { this.serviceCountLogsLoading = false })
+    },
     openRatingEdit(row) {
       const source = row || {}
       this.ratingForm = {
@@ -378,16 +434,57 @@ export default {
       this.ratingEditOpen = true
       this.$nextTick(() => { if (this.$refs.ratingFormRef) this.$refs.ratingFormRef.clearValidate() })
     },
+    normalizeRatingInput(value) {
+      if (value === null || value === undefined || value === '') return
+      const numeric = Number(value)
+      if (!Number.isFinite(numeric)) return
+      const bounded = Math.min(5, Math.max(0, numeric))
+      if (bounded !== numeric) this.ratingForm.rating = bounded
+    },
     resetRatingForm() {
       if (this.$refs.ratingFormRef) this.$refs.ratingFormRef.resetFields()
       this.ratingForm = { technicianId: undefined, technicianName: '', rating: 0, reviewCount: 0, reason: '' }
     },
+    openServiceCountEdit(row) {
+      const source = row || {}
+      this.serviceCountForm = {
+        technicianId: source.id,
+        technicianName: source.name || '',
+        serviceCount: source.serviceCount == null ? 0 : Number(source.serviceCount),
+        reason: ''
+      }
+      this.serviceCountEditOpen = true
+      this.$nextTick(() => { if (this.$refs.serviceCountFormRef) this.$refs.serviceCountFormRef.clearValidate() })
+    },
+    resetServiceCountForm() {
+      if (this.$refs.serviceCountFormRef) this.$refs.serviceCountFormRef.resetFields()
+      this.serviceCountForm = { technicianId: undefined, technicianName: '', serviceCount: 0, reason: '' }
+    },
+    submitServiceCountEdit() {
+      this.$refs.serviceCountFormRef.validate(valid => {
+        if (!valid) return
+        this.$modal.confirm('确认调整该技师累计服务订单数吗？后续完成订单会在新数量基础上继续增加。').then(() => {
+          this.serviceCountEditLoading = true
+          return updateServiceTechnicianServiceCount(this.serviceCountForm.technicianId, { serviceCount: this.serviceCountForm.serviceCount, reason: this.serviceCountForm.reason.trim() })
+        }).then(() => {
+          this.$modal.msgSuccess('技师累计服务订单数已调整')
+          this.serviceCountEditOpen = false
+          this.getList()
+          if (this.detail && this.detail.id === this.serviceCountForm.technicianId) this.refreshDrawer()
+        }).catch(() => {}).finally(() => { this.serviceCountEditLoading = false })
+      })
+    },
     submitRatingEdit() {
       this.$refs.ratingFormRef.validate(valid => {
         if (!valid) return
+        const rating = Number(this.ratingForm.rating)
+        if (!Number.isFinite(rating) || rating < 0 || rating > 5) {
+          this.$modal.msgError('评分范围为 0.0 到 5.0')
+          return
+        }
         this.$modal.confirm('确认调整该技师评分吗？后续用户新评价仍会继续参与自动计算。').then(() => {
           this.ratingEditLoading = true
-          return updateServiceTechnicianRating(this.ratingForm.technicianId, { rating: this.ratingForm.rating, reason: this.ratingForm.reason.trim() })
+          return updateServiceTechnicianRating(this.ratingForm.technicianId, { rating, reason: this.ratingForm.reason.trim() })
         }).then(() => {
           this.$modal.msgSuccess('技师评分已调整')
           this.ratingEditOpen = false

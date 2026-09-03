@@ -3,6 +3,7 @@ package com.ruoyi.backend.entity.vo;
 import com.ruoyi.backend.entity.domain.DistUser;
 import io.swagger.v3.oas.annotations.media.Schema;
 import lombok.Data;
+import java.util.List;
 
 @Data
 @Schema(description = "App 登录返回信息")
@@ -25,4 +26,8 @@ public class AppLoginVo {
 
     @Schema(description = "已注册用户信息")
     private DistUser distUser;
+
+    private Boolean needAccountSelection;
+    private String loginChallengeToken;
+    private List<AppLoginAccountOptionVO> accountOptions;
 }

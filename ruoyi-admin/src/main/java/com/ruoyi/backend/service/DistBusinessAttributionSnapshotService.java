@@ -125,6 +125,26 @@ public class DistBusinessAttributionSnapshotService
     }
 
     /**
+     * 使用车主归属解析出的业务员，同时冻结业务订单实际履约门店。
+     *
+     * <p>车主历史购车归属中的门店与配件订单本次选择的履约门店可能不同；
+     * 佣金台账按订单履约门店隔离，不能把车主归属门店误当成当前订单门店。
+     * 业务员仍只取下单时解析出的归属，避免组织关系变化追溯改写佣金。</p>
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public DistBusinessAttributionSnapshot captureOwnerAttribution(
+        String businessType,
+        String sourceType,
+        Long sourceId,
+        String sourceNo,
+        Long buyerUserId,
+        OwnerSalesmanAttributionService.ResolvedAttribution attribution,
+        Long fulfillmentStoreId) {
+        return capture(businessType, sourceType, sourceId, sourceNo, buyerUserId,
+            fulfillmentStoreId, attribution == null ? null : attribution.salesmanUserId(), false);
+    }
+
+    /**
      * 代理、门店自主拓客必须以履约门店冻结区域和门店收益归属；个人推广奖则单独记录。
      * 业务员、主管和原推广代理组织节点被明确排除，防止跨区订单混入历史团队业绩。
      */

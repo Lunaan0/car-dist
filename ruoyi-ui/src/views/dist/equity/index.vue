@@ -120,12 +120,17 @@
           </div>
         </template>
       </el-table-column>
-      <el-table-column label="合作主体" min-width="200">
+      <el-table-column label="合作主体" min-width="180">
         <template slot-scope="scope">
           <div class="info-cell">
             <strong>{{ scope.row.targetName }}</strong>
-            <span>{{ scope.row.targetUsername || '-' }} / {{ scope.row.targetPhone || '-' }}</span>
+            <span>{{ scope.row.targetUsername || '-' }}</span>
           </div>
+        </template>
+      </el-table-column>
+      <el-table-column label="手机号" width="140">
+        <template slot-scope="scope">
+          <span class="phone-cell">{{ scope.row.targetPhone || '-' }}</span>
         </template>
       </el-table-column>
       <el-table-column label="层级" width="110" align="center">
@@ -259,7 +264,7 @@
       </div>
     </el-dialog>
 
-    <el-dialog title="选择合作主体" :visible.sync="targetDialogOpen" width="980px" append-to-body>
+    <el-dialog title="选择合作主体" :visible.sync="targetDialogOpen" width="1080px" append-to-body>
       <el-form :model="targetQueryParams" size="small" :inline="true" class="filter-form filter-form--compact">
         <el-form-item label="关键字">
           <el-input
@@ -289,27 +294,32 @@
         ref="targetTable"
       >
         <el-table-column type="selection" width="55" align="center" />
-        <el-table-column label="合作主体" min-width="180">
+        <el-table-column label="合作主体" min-width="190">
           <template slot-scope="scope">
             <div class="info-cell">
               <strong>{{ scope.row.realName || scope.row.username }}</strong>
-              <span>{{ scope.row.username }} / {{ scope.row.phone || '-' }}</span>
+              <span>{{ scope.row.username }}</span>
             </div>
           </template>
         </el-table-column>
-        <el-table-column label="层级" width="100" align="center">
+        <el-table-column label="手机号" width="140">
+          <template slot-scope="scope">
+            <span class="phone-cell">{{ scope.row.phone || '-' }}</span>
+          </template>
+        </el-table-column>
+        <el-table-column label="层级" width="90" align="center">
           <template slot-scope="scope">
             <el-tag size="mini" effect="plain">{{ formatLevel(scope.row.level) }}</el-tag>
           </template>
         </el-table-column>
-        <el-table-column label="所属区域" min-width="180" show-overflow-tooltip>
+        <el-table-column label="所属区域" min-width="160" show-overflow-tooltip>
           <template slot-scope="scope">
             <span>{{ buildRegion(scope.row) }}</span>
           </template>
         </el-table-column>
-        <el-table-column label="所属门店" min-width="160" prop="storeName" show-overflow-tooltip />
-        <el-table-column label="上级" min-width="160" prop="parentName" show-overflow-tooltip />
-        <el-table-column label="账号状态" width="100" align="center">
+        <el-table-column label="所属门店" min-width="140" prop="storeName" show-overflow-tooltip />
+        <el-table-column label="上级" min-width="140" prop="parentName" show-overflow-tooltip />
+        <el-table-column label="账号状态" width="90" align="center">
           <template slot-scope="scope">
             <el-tag size="mini" :type="scope.row.status ? 'danger' : 'success'">{{ scope.row.status ? '停用' : '启用' }}</el-tag>
           </template>
@@ -815,6 +825,13 @@ export default {
       color: #6b7280;
       font-size: 12px;
     }
+  }
+
+  .phone-cell {
+    display: inline-block;
+    white-space: nowrap;
+    color: #4b5563;
+    font-variant-numeric: tabular-nums;
   }
 
   .sub-cell {

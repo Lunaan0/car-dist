@@ -111,6 +111,7 @@ public class ServiceTechnicianRatingService {
 
         DistServiceTechnicianRatingLog log = new DistServiceTechnicianRatingLog();
         log.setTechnicianId(technicianId)
+            .setAdjustmentType("RATING")
             .setBeforeRating(toRating(before)).setAfterRating(toRating(after))
             .setBeforeWeightCount(before.weight).setAfterWeightCount(after.weight)
             .setReason(normalizedReason).setOperatorId(SecurityUtils.getUserId())
@@ -128,6 +129,7 @@ public class ServiceTechnicianRatingService {
         return ratingLogMapper.selectPage(new Page<DistServiceTechnicianRatingLog>(normalizedPageNum, normalizedPageSize),
                 new LambdaQueryWrapper<DistServiceTechnicianRatingLog>()
                     .eq(DistServiceTechnicianRatingLog::getTechnicianId, technicianId)
+                    .eq(DistServiceTechnicianRatingLog::getAdjustmentType, "RATING")
                     .orderByDesc(DistServiceTechnicianRatingLog::getId))
             .convert(this::toLogVO);
     }
@@ -139,6 +141,7 @@ public class ServiceTechnicianRatingService {
         DistServiceTechnicianRatingLog log = ratingLogMapper.selectOne(
             new LambdaQueryWrapper<DistServiceTechnicianRatingLog>()
                 .eq(DistServiceTechnicianRatingLog::getTechnicianId, technicianId)
+                .eq(DistServiceTechnicianRatingLog::getAdjustmentType, "RATING")
                 .orderByDesc(DistServiceTechnicianRatingLog::getId).last("LIMIT 1"));
         return log == null ? null : toLogVO(log);
     }

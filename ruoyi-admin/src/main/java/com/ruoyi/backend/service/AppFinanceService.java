@@ -6,6 +6,9 @@ import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.ruoyi.backend.entity.domain.DistFinanceLedger;
 import com.ruoyi.backend.entity.domain.DistFinanceWithdrawal;
 import com.ruoyi.backend.entity.domain.DistIncomeAllocation;
+import com.ruoyi.backend.entity.domain.DistReferralIncomeDetail;
+import com.ruoyi.backend.entity.domain.DistReferralRecord;
+import com.ruoyi.backend.entity.domain.DistFinanceSettlement;
 import com.ruoyi.backend.entity.domain.DistStore;
 import com.ruoyi.backend.entity.domain.DistStoreRevenueSnapshot;
 import com.ruoyi.backend.entity.domain.DistUser;
@@ -24,6 +27,7 @@ import com.ruoyi.backend.entity.vo.SalesmanWithdrawalResultVO;
 import com.ruoyi.backend.entity.vo.StoreRevenueTrendVO;
 import com.ruoyi.backend.enums.DistUserRoleType;
 import com.ruoyi.backend.mapper.DistFinanceLedgerMapper;
+import com.ruoyi.backend.mapper.DistFinanceSettlementMapper;
 import com.ruoyi.backend.mapper.DistFinanceWithdrawalMapper;
 import com.ruoyi.backend.mapper.DistIncomeAllocationMapper;
 import com.ruoyi.backend.mapper.DistReferralIncomeDetailMapper;
@@ -42,15 +46,18 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.Date;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.stream.Collectors;
 
 /**
  * 门店端财务中心原始台账查询服务。
  *
  * <p>核心数据入口返回受益人范围内的金额汇总；趋势和收益明细入口返回
  * {@code dist_finance_ledger} 表中的原始记录，近期收益还会合并尚未生成台账的订单收益归属。
- * 服务层统一负责门店身份校验、受益人范围限制和与财务状态一致的统计口径，展示文案仍由客户端处理。</p>
+ * 服务层统一负责门店身份校验、受益人范围限制和与财务状态一致的统计口径；结算税额、税后生效金额
+ * 和推荐门店来源也在此投影，保证首页、明细、汇总和导出使用同一口径。</p>
  */
 @Service
 public class AppFinanceService {
@@ -108,10 +115,16 @@ public class AppFinanceService {
     private final IDeliveryRuleConfigService deliveryRuleConfigService;
     private final IDistFinanceCenterService financeCenterService;
     private final DistFinanceLedgerMapper ledgerMapper;
+    private final DistFinanceSettlementMapper settlementMapper;
     private final DistFinanceWithdrawalMapper withdrawalMapper;
     private final DistIncomeAllocationMapper incomeAllocationMapper;
     private final DistStoreRevenueSnapshotMapper revenueSnapshotMapper;
     private final DistStoreRevenueDailySnapshotMapper revenueDailySnapshotMapper;
+    /** 推荐奖励来源为可选投影依赖，兼容历史单测和不启用推荐模块的部署。 */
+    @Autowired(required = false)
+    private DistReferralIncomeDetailMapper referralIncomeDetailMapper;
+    @Autowired(required = false)
+    private DistReferralRecordService referralRecordService;
 
     @Autowired
     public AppFinanceService(IDistUserService distUserService,
@@ -120,6 +133,7 @@ public class AppFinanceService {
                              IDeliveryRuleConfigService deliveryRuleConfigService,
                              IDistFinanceCenterService financeCenterService,
                              DistFinanceLedgerMapper ledgerMapper,
+                             DistFinanceSettlementMapper settlementMapper,
                              DistFinanceWithdrawalMapper withdrawalMapper,
                              DistIncomeAllocationMapper incomeAllocationMapper,
                              DistStoreRevenueSnapshotMapper revenueSnapshotMapper,
@@ -130,6 +144,7 @@ public class AppFinanceService {
         this.deliveryRuleConfigService = deliveryRuleConfigService;
         this.financeCenterService = financeCenterService;
         this.ledgerMapper = ledgerMapper;
+        this.settlementMapper = settlementMapper;
         this.withdrawalMapper = withdrawalMapper;
         this.incomeAllocationMapper = incomeAllocationMapper;
         this.revenueSnapshotMapper = revenueSnapshotMapper;
@@ -155,7 +170,25 @@ public class AppFinanceService {
                              DistStoreRevenueSnapshotMapper revenueSnapshotMapper,
                              DistStoreRevenueDailySnapshotMapper revenueDailySnapshotMapper) {
         this(distUserService, distStoreService, bankCardService, deliveryRuleConfigService,
-            financeCenterService, ledgerMapper, withdrawalMapper, incomeAllocationMapper,
+            financeCenterService, ledgerMapper, null, withdrawalMapper, incomeAllocationMapper,
+            revenueSnapshotMapper, revenueDailySnapshotMapper);
+        this.referralIncomeDetailMapper = ignoredReferralIncomeDetailMapper;
+        this.referralRecordService = ignoredReferralRecordService;
+    }
+
+    /** 兼容未启用结算金额投影的旧版单测/调用方构造器。 */
+    public AppFinanceService(IDistUserService distUserService,
+                             IDistStoreService distStoreService,
+                             IDistUserBankCardService bankCardService,
+                             IDeliveryRuleConfigService deliveryRuleConfigService,
+                             IDistFinanceCenterService financeCenterService,
+                             DistFinanceLedgerMapper ledgerMapper,
+                             DistFinanceWithdrawalMapper withdrawalMapper,
+                             DistIncomeAllocationMapper incomeAllocationMapper,
+                             DistStoreRevenueSnapshotMapper revenueSnapshotMapper,
+                             DistStoreRevenueDailySnapshotMapper revenueDailySnapshotMapper) {
+        this(distUserService, distStoreService, bankCardService, deliveryRuleConfigService,
+            financeCenterService, ledgerMapper, null, withdrawalMapper, incomeAllocationMapper,
             revenueSnapshotMapper, revenueDailySnapshotMapper);
     }
 
@@ -171,6 +204,7 @@ public class AppFinanceService {
             .orderByDesc(DistFinanceLedger::getOccurredTime)
             .orderByDesc(DistFinanceLedger::getId);
         List<DistFinanceLedger> ledgers = ledgerMapper.selectList(wrapper);
+        List<AppFinanceLedgerVO> ledgerRecords = toAppLedgerVos(ledgers, false);
         LocalDate currentMonthStart = LocalDate.now().withDayOfMonth(1);
         LocalDateTime currentMonthStartTime = currentMonthStart.atStartOfDay();
         LocalDateTime nextMonthStartTime = currentMonthStart.plusMonths(1).atStartOfDay();
@@ -181,25 +215,26 @@ public class AppFinanceService {
             // 不能等同于顾客支付的所有订单款项，也不应随提现/结算状态改变。
             .totalIncomeCents(revenueSnapshot == null || revenueSnapshot.getTotalRevenueCents() == null
                 ? 0L : revenueSnapshot.getTotalRevenueCents())
-            .monthlyCommissionCents(sumAmounts(ledgers.stream()
-                .filter(ledger -> LEDGER_TYPE_COMMISSION.equals(ledger.getLedgerType()))
-                .filter(ledger -> !isSettlementTaxLedger(ledger))
-                .filter(ledger -> isWithin(ledger.getOccurredTime(), currentMonthStartTime, nextMonthStartTime))
+            .monthlyCommissionCents(sumEffectiveAmounts(ledgerRecords.stream()
+                .filter(record -> LEDGER_TYPE_COMMISSION.equals(record.getLedgerType()))
+                .filter(record -> !SOURCE_SETTLEMENT_TAX.equals(record.getSourceType()))
+                .filter(record -> isWithin(record.getOccurredTime(), currentMonthStartTime, nextMonthStartTime))
                 .toList()))
-            .pendingSettlementCents(sumAmounts(ledgers.stream()
-                .filter(ledger -> LEDGER_TYPE_COMMISSION.equals(ledger.getLedgerType()) || LEDGER_TYPE_DELIVERY.equals(ledger.getLedgerType()))
+            .pendingSettlementCents(sumEffectiveAmounts(ledgerRecords.stream()
+                .filter(record -> LEDGER_TYPE_COMMISSION.equals(record.getLedgerType()) || LEDGER_TYPE_DELIVERY.equals(record.getLedgerType()))
                 // 推广收益使用独立指标展示，不能同时混入门店经营佣金的待处理金额。
-                .filter(this::isStoreCashLedger)
-                .filter(ledger -> hasLedgerStatus(PENDING_FINANCE_STATUSES, ledger.getLedgerStatus()))
+                .filter(record -> !SOURCE_SETTLEMENT_TAX.equals(record.getSourceType()))
+                .filter(record -> hasLedgerStatus(PENDING_FINANCE_STATUSES, record.getLedgerStatus()))
                 .toList()))
-            .frozenAmountCents(sumAmounts(ledgers.stream()
-                .filter(ledger -> LEDGER_TYPE_COMMISSION.equals(ledger.getLedgerType()) || LEDGER_TYPE_DELIVERY.equals(ledger.getLedgerType()))
-                .filter(this::isStoreCashLedger)
-                .filter(ledger -> hasLedgerStatus(FROZEN_STATUSES, ledger.getLedgerStatus()))
+            .frozenAmountCents(sumEffectiveAmounts(ledgerRecords.stream()
+                .filter(record -> LEDGER_TYPE_COMMISSION.equals(record.getLedgerType()) || LEDGER_TYPE_DELIVERY.equals(record.getLedgerType()))
+                .filter(record -> !SOURCE_SETTLEMENT_TAX.equals(record.getSourceType()))
+                .filter(record -> hasLedgerStatus(FROZEN_STATUSES, record.getLedgerStatus()))
                 .toList()))
-            .settledCents(sumAmounts(ledgers.stream()
-                .filter(this::isStoreCashLedger)
-                .filter(ledger -> hasLedgerStatus(SETTLED_STATUSES, ledger.getLedgerStatus()))
+            .settledCents(sumEffectiveAmounts(ledgerRecords.stream()
+                .filter(record -> LEDGER_TYPE_COMMISSION.equals(record.getLedgerType()) || LEDGER_TYPE_DELIVERY.equals(record.getLedgerType()))
+                .filter(record -> !SOURCE_SETTLEMENT_TAX.equals(record.getSourceType()))
+                .filter(record -> hasLedgerStatus(SETTLED_STATUSES, record.getLedgerStatus()))
                 .toList()))
             .pendingActivationCents(sumPendingActivationCents(storeId, managerUserId))
             .build();
@@ -227,7 +262,7 @@ public class AppFinanceService {
             .in(DistFinanceLedger::getLedgerStatus, COMMISSION_STATUSES)
             .ge(DistFinanceLedger::getOccurredTime, startInclusive)
             .lt(DistFinanceLedger::getOccurredTime, endExclusive));
-        long ledgerAmount = (ledgers == null ? List.<DistFinanceLedger>of() : ledgers).stream()
+        long ledgerAmount = sumEffectiveAmounts((ledgers == null ? List.<DistFinanceLedger>of() : ledgers).stream()
             .filter(ledger -> Objects.equals(storeId, ledger.getStoreId()))
             .filter(ledger -> Objects.equals(managerUserId, ledger.getBeneficiaryUserId()))
             .filter(ledger -> LEDGER_TYPE_COMMISSION.equals(ledger.getLedgerType()))
@@ -235,9 +270,7 @@ public class AppFinanceService {
             // 荐店奖励单独展示，不能混入门店经营佣金周期指标。
             .filter(ledger -> COMMISSION_STATUSES.contains(ledger.getLedgerStatus()))
             .filter(ledger -> isWithin(ledger.getOccurredTime(), startInclusive, endExclusive))
-            .map(DistFinanceLedger::getAmountCents)
-            .mapToLong(amount -> amount == null ? 0L : amount)
-            .sum();
+            .collect(Collectors.collectingAndThen(Collectors.toList(), rows -> toAppLedgerVos(rows, false))));
 
         List<DistIncomeAllocation> allocations = incomeAllocationMapper.selectList(baseAllocationWrapper(managerUserId, storeId));
         long unledgeredAmount = (allocations == null ? List.<DistIncomeAllocation>of() : allocations).stream()
@@ -318,6 +351,9 @@ public class AppFinanceService {
             .sourceNo(allocation.getOrderNo())
             .beneficiaryName(allocation.getBeneficiaryName())
             .amountCents(allocation.getAdjustedAmountCents())
+            .grossAmountCents(allocation.getAdjustedAmountCents())
+            .netAmountCents(allocation.getAdjustedAmountCents())
+            .effectiveAmountCents(allocation.getAdjustedAmountCents())
             .ledgerStatus(allocation.getAllocationStatus())
             .occurredTime(occurredTime)
             .availableTime(null)
@@ -327,9 +363,9 @@ public class AppFinanceService {
     public AppFinanceDetailPageVO getDetail(Long managerUserId, AppFinanceDetailQueryDTO queryDTO) {
         DetailQueryContext context = resolveDetailQueryContext(managerUserId, queryDTO);
         List<AppFinanceLedgerVO> records = listUnifiedDetailRecords(managerUserId, context);
-        long totalIncomeCents = records.stream().map(AppFinanceLedgerVO::getAmountCents)
+        long totalIncomeCents = records.stream().map(this::effectiveAmountCents)
             .filter(amount -> amount != null && amount > 0).mapToLong(Long::longValue).sum();
-        long totalExpenseCents = records.stream().map(AppFinanceLedgerVO::getAmountCents)
+        long totalExpenseCents = records.stream().map(this::effectiveAmountCents)
             .filter(amount -> amount != null && amount < 0).mapToLong(amount -> -amount).sum();
         int fromIndex = Math.min((context.pageNum() - 1) * context.pageSize(), records.size());
         int toIndex = Math.min(fromIndex + context.pageSize(), records.size());
@@ -364,6 +400,17 @@ public class AppFinanceService {
             DistFinanceLedger ledger = ledgerMapper.selectOne(baseStoreWrapper(managerUserId, storeId)
                 .eq(DistFinanceLedger::getId, id));
             if (ledger == null) throw new ServiceException("收益记录不存在或无权查看");
+            if (isSettlementTaxLedger(ledger)) {
+                // 代扣税台账只作为结算主收益的关联审计明细，深链到旧税务流水时也回到主收益详情，
+                // 避免门店端看到一笔孤立的负向“收益”记录。
+                if (ledger.getSettlementId() == null) throw new ServiceException("扣税记录缺少结算关联");
+                DistFinanceLedger grossLedger = ledgerMapper.selectOne(baseStoreWrapper(managerUserId, storeId)
+                    .eq(DistFinanceLedger::getSettlementId, ledger.getSettlementId())
+                    .ne(DistFinanceLedger::getSourceType, SOURCE_SETTLEMENT_TAX)
+                    .orderByAsc(DistFinanceLedger::getId).last("LIMIT 1"));
+                if (grossLedger == null) throw new ServiceException("结算收益记录不存在或无权查看");
+                return toAppLedgerVos(List.of(grossLedger)).get(0);
+            }
             return toAppLedgerVos(List.of(ledger)).get(0);
         }
         if ("allocation".equals(recordSource)) {
@@ -378,6 +425,8 @@ public class AppFinanceService {
     public SalesmanWithdrawalOverviewVO getWithdrawalOverview(Long managerUserId) {
         DistUser manager = requireStoreManager(managerUserId);
         List<DistFinanceLedger> ledgers = listWithdrawableLedgers(manager.getId(), manager.getStoreId());
+        // 可提现余额由原始税前收益与同 settlementId 的负向代扣税台账相加得到；
+        // 这里不能再把每条收益的 effectiveAmountCents 与扣税台账重复相减。
         long availableAmount = ledgers.stream()
             .map(DistFinanceLedger::getAmountCents)
             .mapToLong(value -> value == null ? 0L : value)
@@ -416,6 +465,7 @@ public class AppFinanceService {
         if (ledgers.isEmpty()) {
             throw new ServiceException("当前没有可提现收益");
         }
+        // 服务端金额以可提现原始台账组的代数和为准（税前收益 + 负向扣税台账），与提现冻结金额一致。
         long availableAmount = ledgers.stream()
             .map(DistFinanceLedger::getAmountCents)
             .mapToLong(value -> value == null ? 0L : value)
@@ -472,6 +522,7 @@ public class AppFinanceService {
         int pageSize = PageUtils.normalizePageSize(queryDTO == null ? null : queryDTO.getPageSize(), 20, 100);
 
         LambdaQueryWrapper<DistFinanceLedger> wrapper = baseStoreWrapper(managerUserId, storeId)
+            .ne(DistFinanceLedger::getSourceType, SOURCE_SETTLEMENT_TAX)
             .ge(DistFinanceLedger::getOccurredTime, monthWindow.startTime())
             .lt(DistFinanceLedger::getOccurredTime, monthWindow.endTimeExclusive());
 
@@ -485,7 +536,16 @@ public class AppFinanceService {
     }
 
     private List<AppFinanceLedgerVO> toAppLedgerVos(List<DistFinanceLedger> ledgers) {
-        return ledgers.stream().map(ledger -> AppFinanceLedgerVO.builder()
+        return toAppLedgerVos(ledgers, true);
+    }
+
+    private List<AppFinanceLedgerVO> toAppLedgerVos(List<DistFinanceLedger> ledgers, boolean includeReferralProjection) {
+        List<DistFinanceLedger> sourceLedgers = ledgers == null ? List.of() : ledgers;
+        Map<Long, List<DistFinanceLedger>> settlementGroups = loadSettlementGroups(sourceLedgers);
+        Map<Long, DistFinanceSettlement> settlements = loadSettlements(sourceLedgers);
+        Map<Long, DistFinanceLedger> taxLedgers = loadTaxLedgers(settlements.keySet());
+        return sourceLedgers.stream().map(ledger -> {
+            var builder = AppFinanceLedgerVO.builder()
             .id(ledger.getId())
             .recordSource("ledger")
             .estimated(false)
@@ -499,8 +559,126 @@ public class AppFinanceService {
             .amountCents(ledger.getAmountCents())
             .ledgerStatus(ledger.getLedgerStatus())
             .occurredTime(ledger.getOccurredTime())
-            .availableTime(ledger.getAvailableTime())
-            .build()).toList();
+            .availableTime(ledger.getAvailableTime());
+            if (!isSettlementTaxLedger(ledger) && ledger.getSettlementId() != null) {
+                var settlement = settlements.get(ledger.getSettlementId());
+                if (settlement != null) {
+                    long gross = ledger.getAmountCents() == null ? 0L : ledger.getAmountCents();
+                    long settlementGross = settlementGrossAmount(settlement, settlementGroups.get(ledger.getSettlementId()));
+                    long settlementTax = settlement.getFinalTaxCents() == null ? 0L : settlement.getFinalTaxCents();
+                    // 一张结算单可能包含多条收益台账，税额按税前金额比例分摊，避免每行重复显示整张结算单净额。
+                    long tax = allocateSettlementTax(settlementTax, gross, settlementGross,
+                        settlementGroups.get(ledger.getSettlementId()), ledger.getId());
+                    long net = gross - tax;
+                    String taxReason = settlement.getRemark();
+                    if ((taxReason == null || taxReason.isBlank())
+                        && settlement.getTaxAdjustmentCents() != null && settlement.getTaxAdjustmentCents() != 0L) {
+                        taxReason = "含人工调整税额";
+                    }
+                    builder.grossAmountCents(gross)
+                        .taxAmountCents(tax)
+                        .netAmountCents(net)
+                        .effectiveAmountCents(net)
+                        .settlementNo(settlement.getSettlementNo())
+                        .settlementStatus(settlement.getSettlementStatus())
+                        .taxAdjustmentReason(taxReason)
+                        .settledTime(settlement.getConfirmedTime())
+                        .paidTime(settlement.getPaidTime());
+                    DistFinanceLedger taxLedger = taxLedgers.get(settlement.getId());
+                    if (taxLedger != null) builder.taxLedgerId(taxLedger.getId()).taxLedgerNo(taxLedger.getLedgerNo());
+                }
+            }
+            // 推荐门店奖励的台账只保存 sourceId，页面需要的门店名称和推荐记录从权威来源表投影，
+            // 避免前端凭来源编号猜测门店，也不改变原始台账审计字段。
+            if (includeReferralProjection && "referral_income".equals(ledger.getSourceType())
+                && ledger.getSourceId() != null && referralIncomeDetailMapper != null) {
+                DistReferralIncomeDetail income = referralIncomeDetailMapper.selectById(ledger.getSourceId());
+                DistReferralRecord referral = income == null || income.getReferralRecordId() == null
+                    || referralRecordService == null ? null : referralRecordService.getById(income.getReferralRecordId());
+                if (referral != null) {
+                    Long promotionStoreId = referral.getRefereeStoreId() != null
+                        ? referral.getRefereeStoreId() : income.getStoreId();
+                    String promotionStoreName = referral.getStoreName();
+                    if ((promotionStoreName == null || promotionStoreName.isBlank())
+                        && promotionStoreId != null && distStoreService != null) {
+                        DistStore promotedStore = distStoreService.getById(promotionStoreId);
+                        promotionStoreName = promotedStore == null ? null : promotedStore.getStoreName();
+                    }
+                    builder.promotionStoreId(promotionStoreId)
+                        .promotionStoreName(promotionStoreName)
+                        .promotionRecordId(referral.getId())
+                        .promotionContractStatus(Integer.valueOf(1).equals(referral.getStoreSigned()) ? "signed" : "pending")
+                        .promotionSignedTime(referral.getStoreSignedTime());
+                }
+            }
+            return builder.build();
+        }).toList();
+    }
+
+    /** 一次读取本批记录涉及的全部结算台账，支持跨分页时仍按整张结算单正确分摊税额。 */
+    private Map<Long, List<DistFinanceLedger>> loadSettlementGroups(List<DistFinanceLedger> ledgers) {
+        Set<Long> settlementIds = ledgers.stream()
+            .map(DistFinanceLedger::getSettlementId)
+            .filter(Objects::nonNull)
+            .collect(Collectors.toSet());
+        if (settlementIds.isEmpty()) return Map.of();
+        return ledgerMapper.selectList(new LambdaQueryWrapper<DistFinanceLedger>()
+            .in(DistFinanceLedger::getSettlementId, settlementIds)
+            .ne(DistFinanceLedger::getSourceType, SOURCE_SETTLEMENT_TAX)
+            .orderByAsc(DistFinanceLedger::getId))
+            .stream()
+            .collect(Collectors.groupingBy(DistFinanceLedger::getSettlementId));
+    }
+
+    private Map<Long, DistFinanceSettlement> loadSettlements(List<DistFinanceLedger> ledgers) {
+        if (settlementMapper == null) return Map.of();
+        Set<Long> settlementIds = ledgers.stream()
+            .map(DistFinanceLedger::getSettlementId)
+            .filter(Objects::nonNull)
+            .collect(Collectors.toSet());
+        if (settlementIds.isEmpty()) return Map.of();
+        return settlementMapper.selectBatchIds(settlementIds).stream()
+            .collect(Collectors.toMap(DistFinanceSettlement::getId, item -> item, (first, ignored) -> first));
+    }
+
+    private Map<Long, DistFinanceLedger> loadTaxLedgers(Set<Long> settlementIds) {
+        if (settlementIds.isEmpty()) return Map.of();
+        return ledgerMapper.selectList(new LambdaQueryWrapper<DistFinanceLedger>()
+            .in(DistFinanceLedger::getSettlementId, settlementIds)
+            .eq(DistFinanceLedger::getSourceType, SOURCE_SETTLEMENT_TAX)
+            .orderByDesc(DistFinanceLedger::getId))
+            .stream()
+            .collect(Collectors.toMap(DistFinanceLedger::getSettlementId, item -> item, (first, ignored) -> first));
+    }
+
+    private long settlementGrossAmount(DistFinanceSettlement settlement, List<DistFinanceLedger> group) {
+        long groupGross = group == null ? 0L : group.stream()
+            .map(DistFinanceLedger::getAmountCents)
+            .mapToLong(value -> value == null ? 0L : value)
+            .sum();
+        if (groupGross != 0L) return groupGross;
+        if (settlement.getGrossAmountCents() != null) return settlement.getGrossAmountCents();
+        return settlement.getTotalAmountCents() == null ? 0L : settlement.getTotalAmountCents();
+    }
+
+    private long allocateSettlementTax(long settlementTax, long ledgerGross, long settlementGross,
+                                       List<DistFinanceLedger> group, Long ledgerId) {
+        if (settlementTax == 0L || ledgerGross == 0L || settlementGross == 0L) return 0L;
+        if (group != null && ledgerId != null) {
+            long allocatedBefore = 0L;
+            for (int index = 0; index < group.size(); index++) {
+                DistFinanceLedger sibling = group.get(index);
+                if (Objects.equals(sibling.getId(), ledgerId)) {
+                    // 最后一条实际使用剩余税额，保证同一结算单所有行分摊之和与结算快照完全一致。
+                    return index == group.size() - 1
+                        ? settlementTax - allocatedBefore
+                        : Math.round((double) settlementTax * ledgerGross / settlementGross);
+                }
+                long siblingGross = sibling.getAmountCents() == null ? 0L : sibling.getAmountCents();
+                allocatedBefore += Math.round((double) settlementTax * siblingGross / settlementGross);
+            }
+        }
+        return Math.round((double) settlementTax * ledgerGross / settlementGross);
     }
 
     /**
@@ -552,6 +730,9 @@ public class AppFinanceService {
             .sourceNo(allocation.getOrderNo())
             .beneficiaryName(allocation.getBeneficiaryName())
             .amountCents(allocation.getAdjustedAmountCents())
+            .grossAmountCents(allocation.getAdjustedAmountCents())
+            .netAmountCents(allocation.getAdjustedAmountCents())
+            .effectiveAmountCents(allocation.getAdjustedAmountCents())
             .ledgerStatus(allocation.getAllocationStatus())
             .occurredTime(allocationOccurredTime(allocation))
             .build();
@@ -610,9 +791,22 @@ public class AppFinanceService {
         export.setSourceNo(record.getSourceNo());
         export.setLedgerNo(record.getLedgerNo());
         export.setRecordSourceName(Boolean.TRUE.equals(record.getEstimated()) ? "待生效预估" : "已入账台账");
-        export.setAmount(java.math.BigDecimal.valueOf(record.getAmountCents() == null ? 0L : record.getAmountCents(), 2));
+        export.setAmount(java.math.BigDecimal.valueOf(effectiveAmountCents(record), 2));
+        if (record.getGrossAmountCents() != null) export.setGrossAmount(java.math.BigDecimal.valueOf(record.getGrossAmountCents(), 2));
+        if (record.getTaxAmountCents() != null) export.setTaxAmount(java.math.BigDecimal.valueOf(record.getTaxAmountCents(), 2));
+        if (record.getNetAmountCents() != null) export.setNetAmount(java.math.BigDecimal.valueOf(record.getNetAmountCents(), 2));
         export.setLedgerStatusName(record.getDisplayStatus());
         return export;
+    }
+
+    /**
+     * 页面、汇总和导出统一使用结算后的生效金额；历史台账没有结算投影时回退到原始金额。
+     */
+    private Long effectiveAmountCents(AppFinanceLedgerVO record) {
+        if (record == null) return 0L;
+        return record.getEffectiveAmountCents() == null
+            ? (record.getAmountCents() == null ? 0L : record.getAmountCents())
+            : record.getEffectiveAmountCents();
     }
 
     private FinanceWithdrawalVO toFinanceWithdrawalVO(DistFinanceWithdrawal withdrawal) {
@@ -648,9 +842,9 @@ public class AppFinanceService {
             managerUserId, "all").getRecords().stream().findFirst().orElse(null);
     }
 
-    private long sumAmounts(List<DistFinanceLedger> ledgers) {
-        return ledgers.stream()
-            .map(DistFinanceLedger::getAmountCents)
+    private long sumEffectiveAmounts(List<AppFinanceLedgerVO> records) {
+        return records.stream()
+            .map(this::effectiveAmountCents)
             .mapToLong(amount -> amount == null ? 0L : amount)
             .sum();
     }

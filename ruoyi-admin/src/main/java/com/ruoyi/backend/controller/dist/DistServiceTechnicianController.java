@@ -10,13 +10,17 @@ import com.ruoyi.backend.entity.dto.ServiceTechnicianProfileUpdateDTO;
 import com.ruoyi.backend.entity.dto.ServiceTechnicianSkillStatusDTO;
 import com.ruoyi.backend.entity.dto.ServiceTechnicianOrderPageDTO;
 import com.ruoyi.backend.entity.dto.ServiceTechnicianRatingUpdateDTO;
+import com.ruoyi.backend.entity.dto.ServiceTechnicianServiceCountUpdateDTO;
 import com.ruoyi.backend.entity.vo.DistServiceTechnicianRatingLogVO;
+import com.ruoyi.backend.entity.vo.DistServiceTechnicianServiceCountLogVO;
 import com.ruoyi.backend.entity.vo.ServiceTechnicianOrderVO;
 import com.ruoyi.backend.entity.vo.ServiceTechnicianRatingVO;
+import com.ruoyi.backend.entity.vo.ServiceTechnicianServiceCountVO;
 import com.ruoyi.backend.service.IDistServiceTechnicianService;
 import com.ruoyi.backend.service.TechnicianOrderService;
 import com.ruoyi.backend.service.ServiceTechnicianCertificateService;
 import com.ruoyi.backend.service.ServiceTechnicianRatingService;
+import com.ruoyi.backend.service.ServiceTechnicianPerformanceService;
 import com.ruoyi.common.annotation.Log;
 import com.ruoyi.common.core.domain.Result;
 import com.ruoyi.common.enums.BusinessType;
@@ -40,6 +44,7 @@ public class DistServiceTechnicianController {
     private final TechnicianOrderService technicianOrderService;
     private final ServiceTechnicianCertificateService technicianCertificateService;
     private final ServiceTechnicianRatingService technicianRatingService;
+    private final ServiceTechnicianPerformanceService technicianPerformanceService;
 
     @PreAuthorize("@ss.hasPermi('dist:service-technician:list')")
     @GetMapping("/list")
@@ -77,6 +82,22 @@ public class DistServiceTechnicianController {
     public Result<ServiceTechnicianRatingVO> adjustRating(@PathVariable Long id,
                                                            @Valid @RequestBody ServiceTechnicianRatingUpdateDTO dto) {
         return Result.success(technicianRatingService.adjustRating(id, dto.getRating(), dto.getReason()));
+    }
+
+    @PreAuthorize("@ss.hasPermi('dist:service-technician:rating-edit')")
+    @Log(title = "服务技师服务量调整", businessType = BusinessType.UPDATE)
+    @PutMapping("/{id}/service-count")
+    public Result<ServiceTechnicianServiceCountVO> adjustServiceCount(@PathVariable Long id,
+                                                                        @Valid @RequestBody ServiceTechnicianServiceCountUpdateDTO dto) {
+        return Result.success(technicianPerformanceService.adjustServiceCount(id, dto.getServiceCount(), dto.getReason()));
+    }
+
+    @PreAuthorize("@ss.hasPermi('dist:service-technician:list')")
+    @GetMapping("/{id}/service-count-logs")
+    public Result<IPage<DistServiceTechnicianServiceCountLogVO>> serviceCountLogs(@PathVariable Long id,
+                                                                                    @RequestParam(defaultValue = "1") Integer pageNum,
+                                                                                    @RequestParam(defaultValue = "10") Integer pageSize) {
+        return Result.success(technicianPerformanceService.listServiceCountLogs(id, pageNum, pageSize));
     }
 
     @PreAuthorize("@ss.hasPermi('dist:service-technician:list')")

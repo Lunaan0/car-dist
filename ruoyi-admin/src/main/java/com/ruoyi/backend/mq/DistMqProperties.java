@@ -44,18 +44,32 @@ public class DistMqProperties {
     private long consumerClaimLeaseMs = 300000L;
 
     /**
-     * 环境变量未设置时占位符可能绑定为 {@code [""]} 或 {@code ["[]"]}；两者都必须等价于空迁移集合。
-     * 统一在配置边界清理，避免注册表、Relay 和旧任务读取到不一致的灰度集合。
+     * 环境变量未设置时占位符可能绑定为 {@code [""]} 或 {@code ["[]"]}；先统一清理，
+     * 再按 MQ 是否完整启用决定是否套用支付事件默认迁移，避免注册表、Relay 和旧任务读取到不一致的集合。
      */
     public Set<String> getMigratedEventTypes() {
         if (migratedEventTypes == null || migratedEventTypes.isEmpty()) {
-            return Set.of();
+            return defaultPaymentMigration();
         }
-        return migratedEventTypes.stream()
+        Set<String> cleaned = migratedEventTypes.stream()
             .filter(value -> value != null && !value.isBlank())
             .map(String::trim)
             .filter(value -> !"[]".equals(value))
             .collect(Collectors.toCollection(LinkedHashSet::new));
+        return cleaned.isEmpty() ? defaultPaymentMigration() : cleaned;
+    }
+
+    /**
+     * RabbitMQ 三项能力全部打开时，支付事实默认迁移到财务消费者，避免旧环境的空迁移名单
+     * 让配件利润继续等整点对账；MQ 未完全启用时返回空集合，由旧 Outbox 负责兜底。
+     */
+    private Set<String> defaultPaymentMigration() {
+        if (enabled && publisherEnabled && consumerEnabled) {
+            return new LinkedHashSet<>(Set.of(
+                BusinessEventTypes.PAYMENT_COMPLETED,
+                BusinessEventTypes.PAYMENT_REFUNDED));
+        }
+        return Set.of();
     }
 
     /**

@@ -55,8 +55,19 @@ public class BusinessEventHandlerRegistry {
         if (migrated == null || migrated.isEmpty()) {
             return;
         }
+        // 默认配置允许 RabbitMQ 完全关闭；此时迁移集合仅作为预置值，旧 Outbox 仍负责消费。
+        // 只有实际启用 MQ 发布链路时才校验迁移配置，避免无 Broker 的本地部署启动失败。
+        if (!properties.isEnabled() && !properties.isPublisherEnabled()) {
+            return;
+        }
         if (!properties.isEnabled() || !properties.isPublisherEnabled()) {
             throw new IllegalStateException("配置了 dist.mq.migrated-event-types，但 RabbitMQ 发布器未启用");
+        }
+        if (migrated.stream().anyMatch(eventType ->
+            BusinessEventTypes.PAYMENT_COMPLETED.equals(eventType)
+                || BusinessEventTypes.PAYMENT_REFUNDED.equals(eventType))
+            && !properties.isConsumerEnabled()) {
+            throw new IllegalStateException("迁移支付事件时必须启用 dist.mq.consumer-enabled，避免配件利润和佣金台账无人消费");
         }
         // 技师服务量属于需要及时落库的档案投影。publisher-only 模式虽然会保留 RabbitMQ 消息，
         // 但在消费者长期关闭期间会让 service_count 等快照停留在旧值，违背订单完成后的维护口径。

@@ -16,10 +16,10 @@
             COALESCE(customer.real_name, customer.username, mo.contact_name) AS user_name,
             COALESCE(customer.phone, mo.contact_phone) AS user_phone,
             mo.technician_id,
-            technician.sys_user_id AS handler_sys_user_id,
+            technician_user.sys_user_id AS handler_sys_user_id,
             technician_sys.dept_id AS handler_dept_id,
-            COALESCE(technician.real_name, technician.username) AS technician_name,
-            technician.phone AS technician_phone,
+            COALESCE(technician.name, technician_user.real_name, technician_user.username) AS technician_name,
+            COALESCE(technician.phone, technician_user.phone) AS technician_phone,
             mo.review_score AS score,
             mo.review_content AS content,
             mo.rating_applied,
@@ -37,8 +37,9 @@
             mo.review_time
         FROM dist_maintenance_order mo
         LEFT JOIN dist_user customer ON customer.id = mo.user_id
-        LEFT JOIN dist_user technician ON technician.id = mo.technician_id
-        LEFT JOIN sys_user technician_sys ON technician_sys.user_id = technician.sys_user_id
+        LEFT JOIN dist_service_technician technician ON technician.id = mo.technician_id
+        LEFT JOIN dist_user technician_user ON technician_user.id = technician.user_id
+        LEFT JOIN sys_user technician_sys ON technician_sys.user_id = technician_user.sys_user_id
         LEFT JOIN (
             SELECT order_id, GROUP_CONCAT(service_name ORDER BY id SEPARATOR ', ') AS service_summary
             FROM dist_maintenance_order_item
@@ -57,10 +58,10 @@
             COALESCE(customer.real_name, customer.username, ro.contact_name) AS user_name,
             COALESCE(customer.phone, ro.contact_phone) AS user_phone,
             ro.technician_id,
-            technician.sys_user_id AS handler_sys_user_id,
+            technician_user.sys_user_id AS handler_sys_user_id,
             technician_sys.dept_id AS handler_dept_id,
-            COALESCE(technician.real_name, technician.username) AS technician_name,
-            technician.phone AS technician_phone,
+            COALESCE(technician.name, technician_user.real_name, technician_user.username) AS technician_name,
+            COALESCE(technician.phone, technician_user.phone) AS technician_phone,
             ro.review_score AS score,
             ro.review_content AS content,
             ro.rating_applied,
@@ -73,8 +74,9 @@
             ro.review_time
         FROM dist_rescue_order ro
         LEFT JOIN dist_user customer ON customer.id = ro.user_id
-        LEFT JOIN dist_user technician ON technician.id = ro.technician_id
-        LEFT JOIN sys_user technician_sys ON technician_sys.user_id = technician.sys_user_id
+        LEFT JOIN dist_service_technician technician ON technician.id = ro.technician_id
+        LEFT JOIN dist_user technician_user ON technician_user.id = technician.user_id
+        LEFT JOIN sys_user technician_sys ON technician_sys.user_id = technician_user.sys_user_id
         WHERE ro.del_flag = '0' AND ro.reviewed = '1' AND ro.review_deleted = '0'
 
         UNION ALL

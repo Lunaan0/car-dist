@@ -10,6 +10,8 @@ import com.ruoyi.backend.entity.dto.AppLoginUser;
 import com.ruoyi.backend.entity.dto.AppRegisterDTO;
 import com.ruoyi.backend.entity.dto.AppUserPhoneUpdateDTO;
 import com.ruoyi.backend.entity.vo.AppLoginVo;
+import com.ruoyi.backend.entity.vo.AppLoginAccountOptionVO;
+import com.ruoyi.backend.entity.dto.AppLoginSelectDTO;
 import com.ruoyi.backend.entity.vo.AppRegistrationStoreVO;
 import com.ruoyi.backend.enums.DistUserLevel;
 import com.ruoyi.backend.enums.DistUserRoleType;
@@ -41,6 +43,8 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.util.Date;
 import java.util.List;
+import java.util.ArrayList;
+import java.util.UUID;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 import java.util.regex.Pattern;
@@ -124,6 +128,22 @@ public class AppAuthServiceImpl implements IAppAuthService {
         return resolveLoginStrategy(dto).login(dto);
     }
 
+    @Override
+    public AppLoginVo selectLoginAccount(AppLoginSelectDTO dto) {
+        if (dto == null || StringUtils.isEmpty(dto.getLoginChallengeToken()) || dto.getUserId() == null) {
+            throw new ServiceException("登录选择参数不能为空");
+        }
+        String key = "app:login:challenge:" + dto.getLoginChallengeToken();
+        List<Long> userIds = redisCache.getCacheObject(key);
+        if (userIds == null || !userIds.contains(dto.getUserId())) throw new ServiceException("登录选择已过期，请重新登录");
+        DistUser user = distUserService.getById(dto.getUserId());
+        if (!isStoreOrAgent(user)) throw new ServiceException("该账号不支持此登录入口");
+        if (!matchesDistUserPassword(dto.getPassword(), user.getPassword())) throw new ServiceException("手机号或密码错误");
+        ensureDistUserEnabled(user); ensurePasswordLoginAllowed(user);
+        redisCache.deleteObject(key);
+        return buildLoginVo(user, user.getRoleType().getCode());
+    }
+
     /**
      * 注册页只展示可申请加入的启用门店，避免把门店合同、代理关系等经营字段暴露给未登录用户。
      */
@@ -201,17 +221,54 @@ public class AppAuthServiceImpl implements IAppAuthService {
                 throw new ServiceException("该手机号未注册可登录的组织账号");
             }
             // 组织账号手机号重复时不能依赖数据库的返回顺序选择账号，否则同一手机号可能签发到错误门店。
-            if (matchedUsers.size() > 1) {
-                throw new ServiceException("该手机号存在多个组织账号，请联系管理员处理");
-            }
-            DistUser distUser = matchedUsers.get(0);
-            if (!matchesDistUserPassword(password, distUser.getPassword())) {
+            List<DistUser> verifiedUsers = matchedUsers.stream()
+                .filter(user -> matchesDistUserPassword(password, user.getPassword())).toList();
+            if (verifiedUsers.isEmpty()) {
                 throw new ServiceException("手机号或密码错误");
             }
-            ensureDistUserEnabled(distUser);
-            ensurePasswordLoginAllowed(distUser);
-            return buildLoginVo(distUser, distUser.getRoleType().getCode());
+            DistUser passwordUser = verifiedUsers.get(0);
+            ensureDistUserEnabled(passwordUser);
+            ensurePasswordLoginAllowed(passwordUser);
+            if (verifiedUsers.size() > 1 && shouldSelectAccount(verifiedUsers)) {
+                AppLoginVo selection = new AppLoginVo();
+                selection.setNeedAccountSelection(true);
+                String challenge = UUID.randomUUID().toString().replace("-", "");
+                redisCache.setCacheObject("app:login:challenge:" + challenge,
+                    verifiedUsers.stream().map(DistUser::getId).toList(), 5, TimeUnit.MINUTES);
+                selection.setLoginChallengeToken(challenge);
+                selection.setAccountOptions(verifiedUsers.stream().map(AppAuthServiceImpl.this::toLoginOption).toList());
+                return selection;
+            }
+            if (matchedUsers.size() > 1) throw new ServiceException("该手机号存在多个组织账号，请联系管理员处理");
+            return buildLoginVo(passwordUser, passwordUser.getRoleType().getCode());
         }
+    }
+
+    private boolean shouldSelectAccount(List<DistUser> users) {
+        return users.stream().anyMatch(u -> u.getRoleType() == DistUserRoleType.STORE)
+            && users.stream().anyMatch(this::isAgent);
+    }
+
+    private boolean isAgent(DistUser user) {
+        return user != null && (user.getRoleType() == DistUserRoleType.DISTRICT_AGENT
+            || user.getRoleType() == DistUserRoleType.CITY_AGENT || user.getRoleType() == DistUserRoleType.PROVINCE_AGENT);
+    }
+
+    private boolean isStoreOrAgent(DistUser user) {
+        return user != null && (user.getRoleType() == DistUserRoleType.STORE || isAgent(user));
+    }
+
+    private AppLoginAccountOptionVO toLoginOption(DistUser user) {
+        AppLoginAccountOptionVO option = new AppLoginAccountOptionVO();
+        option.setUserId(user.getId()); option.setDisplayName(StringUtils.defaultIfEmpty(user.getRealName(), user.getUsername()));
+        option.setRoleType(user.getRoleType().getCode()); option.setRoleName(user.getRoleType().getMessage()); option.setPhone(maskPhone(user.getPhone()));
+        if (user.getStoreId() != null) { DistStore store = distStoreService.getById(user.getStoreId()); if (store != null) option.setStoreName(store.getStoreName()); }
+        return option;
+    }
+
+    private String maskPhone(String phone) {
+        if (StringUtils.isEmpty(phone) || phone.length() < 7) return phone;
+        return phone.substring(0, 3) + "****" + phone.substring(phone.length() - 4);
     }
 
     private AppLoginVo loginByWechatCode(String code) {

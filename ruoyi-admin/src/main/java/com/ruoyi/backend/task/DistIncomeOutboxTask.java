@@ -175,7 +175,10 @@ public class DistIncomeOutboxTask {
                     repaymentReminderService.dispatchNotificationFromOutbox(event);
                 } else if (BusinessEventTypes.PAYMENT_COMPLETED.equals(event.getEventType())
                     || BusinessEventTypes.PAYMENT_REFUNDED.equals(event.getEventType())) {
+                    // 支付事件在旧 Outbox 模式下也必须进入财务责任域。
+                    // 实收快照和佣金台账是两条独立副作用，只更新前者会造成门店“实收有金额、收益无记录”。
                     dispatchPaymentSnapshot(event);
+                    financeCenterService.onBusinessEvent(event);
                 } else if ("DELIVERY_SUBMITTED_FOR_OWNER_CONFIRMATION".equals(event.getEventType())
                     || "DELIVERY_REJECTED_BY_OWNER".equals(event.getEventType())) {
                     dispatchDeliveryConfirmationNotification(event);

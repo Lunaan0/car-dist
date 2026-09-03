@@ -378,8 +378,23 @@ export default {
   created() {
     this.getList()
     this.loadPendingCount()
+    this.openStoreFromRoute()
   },
   methods: {
+    openStoreFromRoute() {
+      const storeId = Number(this.$route.query.storeId)
+      if (!Number.isSafeInteger(storeId) || storeId <= 0) return
+      // 财务中心只在后端确认门店存在时传入该参数；这里仍单独捕获无权限和历史脏数据，
+      // 避免路由进入门店页后产生未处理的请求异常，普通门店列表不受影响。
+      getDistStore(storeId).then(response => {
+        const detail = response.data || {}
+        if (!detail.id) throw new Error('missing store detail')
+        this.detail = detail
+        this.open = true
+      }).catch(() => {
+        this.$modal.msgError('业务记录门店不存在或无权限查看')
+      })
+    },
     getList() {
       this.loading = true
       listDistStore(this.queryParams).then(response => {

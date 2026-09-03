@@ -10,8 +10,8 @@ import java.time.LocalDateTime;
 /**
  * App 端可见的财务台账记录。
  *
- * <p>仅包含门店经营查询需要的业务事实字段。结算单、提现申请、受益人和来源记录的内部 ID，
- * 以及可能承载审计信息的快照 JSON 均不向 App 客户端下发。</p>
+ * <p>仅包含门店经营查询需要的业务事实字段。结算金额、来源投影和展示状态由服务端按当前店长权限
+ * 计算；提现内部信息和可能承载审计信息的快照 JSON 不向 App 客户端下发。</p>
  */
 @Data
 @Builder
@@ -33,6 +33,27 @@ public class AppFinanceLedgerVO {
     private String sourceNo;
     private String beneficiaryName;
     private Long amountCents;
+    /** 结算关联的税前金额，未进入结算时为空。 */
+    private Long grossAmountCents;
+    /** 当前台账按税前金额分摊的最终扣税金额，单位分。 */
+    private Long taxAmountCents;
+    /** 结算关联的审核后净额，单位分。 */
+    private Long netAmountCents;
+    /** 当前页面应使用的实际收益金额；结算确认后为税后净额，否则为原始金额。 */
+    private Long effectiveAmountCents;
+    private String settlementNo;
+    private String settlementStatus;
+    private String taxAdjustmentReason;
+    private Long taxLedgerId;
+    private String taxLedgerNo;
+    private LocalDateTime settledTime;
+    private LocalDateTime paidTime;
+    /** 推荐门店奖励的来源投影；普通订单收益为空。 */
+    private Long promotionStoreId;
+    private String promotionStoreName;
+    private Long promotionRecordId;
+    private String promotionContractStatus;
+    private LocalDateTime promotionSignedTime;
     private String ledgerStatus;
     private LocalDateTime occurredTime;
     private LocalDateTime availableTime;

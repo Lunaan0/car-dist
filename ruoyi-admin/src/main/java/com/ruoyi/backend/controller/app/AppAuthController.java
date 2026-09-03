@@ -2,6 +2,7 @@ package com.ruoyi.backend.controller.app;
 
 import com.ruoyi.backend.entity.dto.AppLoginDTO;
 import com.ruoyi.backend.entity.dto.AppLoginUser;
+import com.ruoyi.backend.entity.dto.AppLoginSelectDTO;
 import com.ruoyi.backend.entity.dto.AppPhoneAuthAccessTokenDTO;
 import com.ruoyi.backend.entity.dto.AppRegisterDTO;
 import com.ruoyi.backend.entity.dto.AppSmsCodeSendDTO;
@@ -46,6 +47,12 @@ public class AppAuthController {
     public AjaxResult register(@Valid @RequestBody AppRegisterDTO dto, HttpServletRequest request) {
         AppLoginVo vo = appAuthService.register(dto, request);
         return AjaxResult.success(vo);
+    }
+
+    @Operation(summary = "选择手机号登录账号", description = "同一手机号同时存在门店和代理账号时，选择本次要进入的账号。")
+    @PostMapping("/login/select")
+    public AjaxResult selectLogin(@Valid @RequestBody AppLoginSelectDTO dto) {
+        return AjaxResult.success(appAuthService.selectLoginAccount(dto));
     }
 
     @Operation(summary = "查询业务员注册可选门店", description = "仅返回启用门店的 ID、名称和地址，供未登录的业务员注册页选择申请加入的门店。")
