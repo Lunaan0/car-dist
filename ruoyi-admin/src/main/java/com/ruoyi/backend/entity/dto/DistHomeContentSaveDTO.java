@@ -7,7 +7,7 @@ import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
 import lombok.Data;
 
-/** 车主首页内容位新增、编辑参数。 */
+/** 车主首页内容位新增、编辑参数；链接仅广告媒体=link的外部广告使用。 */
 @Data
 public class DistHomeContentSaveDTO {
 
@@ -20,7 +20,11 @@ public class DistHomeContentSaveDTO {
     @NotBlank(message = "内容类型不能为空")
     private String contentType;
 
-    @NotBlank(message = "请上传封面")
+    @Size(max = 16, message = "媒体类型长度不能超过16个字符")
+    /** 广告媒体标识：image 图片广告、video 视频广告、link 外部广告；非广告类型按类型固定。 */
+    private String mediaType;
+
+    @NotBlank(message = "请上传媒体封面")
     @Size(max = 500, message = "封面对象键长度不能超过500个字符")
     private String coverObjectKey;
 

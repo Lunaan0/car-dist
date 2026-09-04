@@ -1,4 +1,4 @@
-﻿<template>
+<template>
   <div class="app-container">
     <el-form ref="queryForm" :model="queryParams" size="small" :inline="true">
       <el-form-item label="标题"><el-input v-model="queryParams.title" clearable placeholder="请输入标题" @keyup.enter.native="handleQuery" /></el-form-item>
@@ -11,7 +11,7 @@
       <el-table-column label="封面" width="120" align="center"><template slot-scope="scope"><el-image v-if="scope.row.coverUrl" :src="scope.row.coverUrl" fit="cover" class="cover" :preview-src-list="[scope.row.coverUrl]" /><span v-else>暂无预览</span></template></el-table-column>
       <el-table-column label="标题" prop="title" min-width="180" show-overflow-tooltip />
       <el-table-column label="类型" width="120"><template slot-scope="scope"><el-tag size="small">{{ typeLabel(scope.row.contentType) }}</el-tag></template></el-table-column>
-      <el-table-column label="跳转/媒体" min-width="280" show-overflow-tooltip><template slot-scope="scope">{{ scope.row.contentType === 'ad' ? scope.row.targetUrl : scope.row.contentObjectKey }}</template></el-table-column>
+      <el-table-column label="广告媒体/文件" min-width="280" show-overflow-tooltip><template slot-scope="scope"><span v-if="isExternalAd(scope.row)">{{ scope.row.targetUrl }}</span><span v-else>{{ mediaLabel(scope.row) }}<template v-if="scope.row.contentObjectKey"> / {{ scope.row.contentObjectKey }}</template></span></template></el-table-column>
       <el-table-column label="排序" prop="sortOrder" width="80" align="center" />
       <el-table-column label="状态" width="90"><template slot-scope="scope"><el-tag size="small" :type="scope.row.status === '0' ? 'success' : 'info'">{{ scope.row.status === '0' ? '启用' : '停用' }}</el-tag></template></el-table-column>
       <el-table-column label="操作" width="150" fixed="right"><template slot-scope="scope"><el-button v-hasPermi="['dist:homeContent:edit']" type="text" size="mini" @click="handleUpdate(scope.row)">编辑</el-button><el-button v-hasPermi="['dist:homeContent:remove']" type="text" size="mini" @click="handleDelete(scope.row)">删除</el-button></template></el-table-column>
@@ -20,10 +20,12 @@
     <el-dialog :title="form.id ? '编辑首页内容' : '新增首页内容'" :visible.sync="open" width="720px" append-to-body>
       <el-form ref="contentForm" :model="form" :rules="rules" label-width="100px">
         <el-form-item label="标题" prop="title" required><el-input v-model="form.title" maxlength="64" show-word-limit /></el-form-item>
-        <el-form-item label="内容类型" prop="contentType" required><el-select v-model="form.contentType" style="width:100%"><el-option v-for="item in typeOptions" :key="item.value" :label="item.label" :value="item.value" /></el-select></el-form-item>
+        <el-form-item label="内容类型" prop="contentType" required><el-select v-model="form.contentType" style="width:100%" @change="handleContentTypeChange"><el-option v-for="item in typeOptions" :key="item.value" :label="item.label" :value="item.value" /></el-select></el-form-item>
+        <el-form-item v-if="form.contentType === 'ad'" label="广告媒体" prop="mediaType" required><el-radio-group v-model="form.mediaType" @change="handleMediaTypeChange"><el-radio label="image">图片广告</el-radio><el-radio label="video">视频广告</el-radio><el-radio label="link">外部广告</el-radio></el-radio-group></el-form-item>
         <el-form-item label="封面" prop="coverObjectKey" required><el-upload :show-file-list="false" accept="image/*" :http-request="request => uploadFile(request, 'cover')"><el-button size="small" icon="el-icon-upload">上传封面</el-button></el-upload><div v-if="form.coverObjectKey" class="object-key">{{ form.coverObjectKey }}</div><el-image v-if="form.coverUrl" :src="form.coverUrl" fit="cover" class="form-cover" /></el-form-item>
-        <el-form-item v-if="form.contentType === 'ad'" label="跳转地址" prop="targetUrl"><el-input v-model="form.targetUrl" placeholder="HTTPS 外链或 /pages/ 小程序页面地址" /></el-form-item>
-        <el-form-item v-else :label="targetLabel" prop="contentObjectKey" required><el-upload v-if="form.contentType === 'video'" :show-file-list="false" accept="video/mp4" :http-request="request => uploadFile(request, 'video')"><el-button size="small" icon="el-icon-upload">上传 MP4</el-button></el-upload><el-upload v-else :show-file-list="false" accept="application/pdf" :http-request="request => uploadFile(request, 'manual')"><el-button size="small" icon="el-icon-upload">上传 PDF</el-button></el-upload><div v-if="form.contentObjectKey" class="object-key">{{ form.contentObjectKey }}</div><el-link v-if="form.contentUrl" :href="form.contentUrl" target="_blank" class="preview-link">预览已上传文件</el-link></el-form-item>
+        <el-form-item v-if="form.contentType === 'ad' && form.mediaType === 'link'" label="跳转地址" prop="targetUrl" required><el-input v-model="form.targetUrl" placeholder="HTTPS 外链或 /pages/ 小程序页面地址" /></el-form-item>
+        <el-form-item v-if="requiresVideo" label="视频文件" prop="contentObjectKey" required><el-upload :show-file-list="false" accept="video/mp4" :http-request="request => uploadFile(request, 'video')"><el-button size="small" icon="el-icon-upload">上传 MP4</el-button></el-upload><div v-if="form.contentObjectKey" class="object-key">{{ form.contentObjectKey }}</div><el-link v-if="form.contentUrl" :href="form.contentUrl" target="_blank" class="preview-link">预览已上传视频</el-link></el-form-item>
+        <el-form-item v-if="form.contentType === 'manual'" label="手册文件" prop="contentObjectKey" required><el-upload :show-file-list="false" accept="application/pdf" :http-request="request => uploadFile(request, 'manual')"><el-button size="small" icon="el-icon-upload">上传 PDF</el-button></el-upload><div v-if="form.contentObjectKey" class="object-key">{{ form.contentObjectKey }}</div><el-link v-if="form.contentUrl" :href="form.contentUrl" target="_blank" class="preview-link">预览已上传文件</el-link></el-form-item>
         <el-form-item label="排序" prop="sortOrder" required><el-input-number v-model="form.sortOrder" :min="0" :max="9999" controls-position="right" /></el-form-item>
         <el-form-item label="状态" prop="status" required><el-radio-group v-model="form.status"><el-radio label="0">启用</el-radio><el-radio label="1">停用</el-radio></el-radio-group></el-form-item>
       </el-form>
@@ -33,6 +35,136 @@
 </template>
 <script>
 import { addHomeContent, getHomeContent, listHomeContent, removeHomeContent, updateHomeContent, uploadHomeContentMedia } from '@/api/dist/homeContent'
-export default { name: 'DistHomeContent', data() { const ad = (r, v, cb) => this.form.contentType !== 'ad' || v ? cb() : cb(new Error('请输入广告跳转地址')); const media = (r, v, cb) => this.form.contentType === 'ad' || v ? cb() : cb(new Error('请上传内容文件')); return { loading: false, open: false, total: 0, contentList: [], typeOptions: [{ label: '广告', value: 'ad' }, { label: '默认视频', value: 'video' }, { label: '使用手册', value: 'manual' }], queryParams: { pageNum: 1, pageSize: 10, title: undefined, contentType: undefined, status: undefined }, form: {}, rules: { title: [{ required: true, message: '请输入标题', trigger: 'blur' }], contentType: [{ required: true, message: '请选择内容类型', trigger: 'change' }], coverObjectKey: [{ required: true, message: '请上传封面', trigger: 'change' }], targetUrl: [{ validator: ad, trigger: 'blur' }], contentObjectKey: [{ validator: media, trigger: 'change' }], sortOrder: [{ required: true, message: '请输入排序', trigger: 'blur' }], status: [{ required: true, message: '请选择状态', trigger: 'change' }] } } }, computed: { targetLabel() { return this.form.contentType === 'video' ? '视频文件' : '手册文件' } }, created() { this.getList() }, methods: { getList() { this.loading = true; listHomeContent(this.queryParams).then(res => { const p = res.data || {}; this.contentList = p.records || []; this.total = p.total || 0 }).finally(() => { this.loading = false }) }, reset() { this.form = { id: undefined, title: '', contentType: 'ad', coverObjectKey: '', contentObjectKey: '', coverUrl: '', contentUrl: '', targetUrl: '', sortOrder: 0, status: '0' }; this.resetForm('contentForm') }, handleQuery() { this.queryParams.pageNum = 1; this.getList() }, resetQuery() { this.resetForm('queryForm'); this.handleQuery() }, handleAdd() { this.reset(); this.open = true }, handleUpdate(row) { this.reset(); getHomeContent(row.id).then(res => { this.form = res.data; this.open = true }) }, uploadFile(request, type) { uploadHomeContentMedia(request.file, type).then(res => { const d = res.data || {}; if (!d.objectKey) throw new Error('上传响应缺少文件标识'); if (type === 'cover') { this.form.coverObjectKey = d.objectKey; this.form.coverUrl = d.accessUrl || '' } else { this.form.contentObjectKey = d.objectKey; this.form.contentUrl = d.accessUrl || '' } this.$modal.msgSuccess('文件上传成功') }).catch(() => this.$modal.msgError('文件上传失败')) }, submitForm() { this.$refs.contentForm.validate(ok => { if (ok) (this.form.id ? updateHomeContent : addHomeContent)(this.form).then(() => { this.$modal.msgSuccess('保存成功'); this.open = false; this.getList() }) }) }, handleDelete(row) { this.$modal.confirm(`确认删除“${row.title}”吗？`).then(() => removeHomeContent(row.id)).then(() => { this.$modal.msgSuccess('删除成功'); this.getList() }).catch(() => {}) }, typeLabel(v) { const o = this.typeOptions.find(i => i.value === v); return o ? o.label : v } } }
+
+export default {
+  name: 'DistHomeContent',
+  data() {
+    const externalAd = (rule, value, callback) => {
+      if (!(this.form.contentType === 'ad' && this.form.mediaType === 'link')) return callback()
+      if (!value) return callback(new Error('请输入外部广告跳转地址'))
+      if (/^https:\/\//i.test(value) || value.startsWith('/pages/')) return callback()
+      return callback(new Error('外部广告地址仅支持 HTTPS 外链或 /pages/ 页面'))
+    }
+    const media = (rule, value, callback) => {
+      return this.requiresContentFile && !value
+        ? callback(new Error('请上传内容文件'))
+        : callback()
+    }
+    return {
+      loading: false,
+      open: false,
+      total: 0,
+      contentList: [],
+      typeOptions: [
+        { label: '广告', value: 'ad' },
+        { label: '学习视频', value: 'video' },
+        { label: '使用手册', value: 'manual' }
+      ],
+      queryParams: { pageNum: 1, pageSize: 10, title: undefined, contentType: undefined, status: undefined },
+      form: {},
+      rules: {
+        title: [{ required: true, message: '请输入标题', trigger: 'blur' }],
+        contentType: [{ required: true, message: '请选择内容类型', trigger: 'change' }],
+        coverObjectKey: [{ required: true, message: '请上传封面', trigger: 'change' }],
+        targetUrl: [{ validator: externalAd, trigger: 'blur' }],
+        contentObjectKey: [{ validator: media, trigger: 'change' }],
+        sortOrder: [{ required: true, message: '请输入排序', trigger: 'blur' }],
+        status: [{ required: true, message: '请选择状态', trigger: 'change' }]
+      }
+    }
+  },
+  created() { this.getList() },
+  methods: {
+    getList() {
+      this.loading = true
+      listHomeContent(this.queryParams).then(res => {
+        const page = res.data || {}
+        this.contentList = page.records || []
+        this.total = page.total || 0
+      }).finally(() => { this.loading = false })
+    },
+    reset() {
+      this.form = { id: undefined, title: '', contentType: 'ad', mediaType: 'image', coverObjectKey: '', contentObjectKey: '', coverUrl: '', contentUrl: '', targetUrl: '', sortOrder: 0, status: '0' }
+      this.resetForm('contentForm')
+    },
+    handleContentTypeChange(type) {
+      this.form.mediaType = type === 'ad' ? 'image' : type === 'video' ? 'video' : 'pdf'
+      this.form.targetUrl = ''
+      this.form.contentObjectKey = ''
+      this.form.contentUrl = ''
+    },
+    handleMediaTypeChange() {
+      this.form.targetUrl = ''
+      if (this.form.mediaType !== 'video') {
+        this.form.contentObjectKey = ''
+        this.form.contentUrl = ''
+      }
+    },
+    handleQuery() { this.queryParams.pageNum = 1; this.getList() },
+    resetQuery() { this.resetForm('queryForm'); this.handleQuery() },
+    handleAdd() { this.reset(); this.open = true },
+    handleUpdate(row) {
+      this.reset()
+      getHomeContent(row.id).then(res => {
+        const content = res.data || {}
+        const contentType = content.contentType === 'external_ad' ? 'ad' : content.contentType
+        const mediaType = contentType === 'ad'
+          ? (content.mediaType === 'external_ad' || content.mediaType === 'link' || content.targetUrl ? 'link' : content.mediaType || 'image')
+          : contentType === 'video' ? 'video' : 'pdf'
+        this.form = { ...content, contentType, mediaType }
+        this.open = true
+      })
+    },
+    uploadFile(request, type) {
+      uploadHomeContentMedia(request.file, type).then(res => {
+        const uploaded = res.data || {}
+        if (!uploaded.objectKey) throw new Error('上传响应缺少文件标识')
+        if (type === 'cover') {
+          this.form.coverObjectKey = uploaded.objectKey
+          this.form.coverUrl = uploaded.accessUrl || ''
+        } else {
+          this.form.contentObjectKey = uploaded.objectKey
+          this.form.contentUrl = uploaded.accessUrl || ''
+        }
+        this.$modal.msgSuccess('文件上传成功')
+      }).catch(() => this.$modal.msgError('文件上传失败'))
+    },
+    submitForm() {
+      this.$refs.contentForm.validate(valid => {
+        if (valid) (this.form.id ? updateHomeContent : addHomeContent)(this.form).then(() => {
+          this.$modal.msgSuccess('保存成功')
+          this.open = false
+          this.getList()
+        })
+      })
+    },
+    handleDelete(row) {
+      this.$modal.confirm(`确认删除“${row.title}”吗？`).then(() => removeHomeContent(row.id)).then(() => {
+        this.$modal.msgSuccess('删除成功')
+        this.getList()
+      }).catch(() => {})
+    },
+    isExternalAd(row) { return (row.contentType === 'ad' || row.contentType === 'external_ad') && (row.mediaType === 'link' || row.targetUrl) },
+    typeLabel(value) {
+      if (value === 'external_ad' || value === 'ad') return '广告'
+      const option = this.typeOptions.find(item => item.value === value)
+      return option ? option.label : value
+    },
+    mediaLabel(row) {
+      if (this.isExternalAd(row)) return '外部广告'
+      if (row.contentType === 'ad') return row.mediaType === 'video' ? '视频广告' : '图片广告'
+      return row.mediaType === 'pdf' ? 'PDF' : '视频'
+    }
+  },
+  computed: {
+    requiresVideo() { return this.form.contentType === 'video' || (this.form.contentType === 'ad' && this.form.mediaType === 'video') },
+    requiresContentFile() { return this.requiresVideo || this.form.contentType === 'manual' }
+  }
+}
 </script>
-<style scoped>.cover { width: 80px; height: 48px; border-radius: 4px; }.form-cover { display: block; width: 220px; height: 120px; margin-top: 8px; }.object-key { margin-top: 8px; color: #606266; font-size: 12px; word-break: break-all; }.preview-link { display: block; margin-top: 8px; }</style>
+<style scoped>
+.cover { width: 80px; height: 48px; border-radius: 4px; }
+.form-cover { display: block; width: 220px; height: 120px; margin-top: 8px; }
+.object-key { margin-top: 8px; color: #606266; font-size: 12px; word-break: break-all; }
+.preview-link { display: block; margin-top: 8px; }
+</style>

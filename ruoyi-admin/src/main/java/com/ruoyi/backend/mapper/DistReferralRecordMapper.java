@@ -83,4 +83,29 @@ public interface DistReferralRecordMapper extends BaseMapper<DistReferralRecord>
           AND (r.settle_status IS NULL OR r.settle_status <> 'reversed')
         """)
     long countMarketingManagerQualifiedOrders(@Param("promoterUserId") Long promoterUserId);
+
+    /**
+     * 统计门店推广的有效新车订单。门店升级代理必须使用门店账号自身的推广归因，
+     * 不得复用营销主管统计（后者仅允许 owner/salesman 角色）。
+     */
+    @Select("""
+        SELECT COUNT(DISTINCT o.id)
+        FROM dist_referral_record r
+        INNER JOIN car_order o ON o.id = r.order_id
+        INNER JOIN dist_user promoter ON promoter.id = r.referrer_id
+          AND promoter.role_type = 'store'
+          AND promoter.store_id = #{storeId}
+        WHERE r.referrer_id = #{promoterUserId}
+          AND r.referral_type = 'car'
+          AND o.store_id = #{storeId}
+          AND o.order_type = 'new_car'
+          AND (o.deposit_paid_time IS NOT NULL OR o.delivered_time IS NOT NULL)
+          AND o.order_status NOT IN ('canceled', 'cancelled', 'skipped')
+          AND o.cancelled_time IS NULL
+          AND COALESCE(o.commission_eligible, 1) = 1
+          AND (r.status IS NULL OR r.status NOT IN ('cancelled', 'refunded'))
+          AND (r.settle_status IS NULL OR r.settle_status <> 'reversed')
+        """)
+    long countStoreQualifiedOrders(@Param("promoterUserId") Long promoterUserId,
+                                   @Param("storeId") Long storeId);
 }

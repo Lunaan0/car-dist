@@ -3,6 +3,8 @@ package com.ruoyi.backend.service;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
+import com.baomidou.mybatisplus.core.metadata.IPage;
+import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.ruoyi.backend.entity.domain.DistAgentActivation;
 import com.ruoyi.backend.entity.domain.DistCompany;
 import com.ruoyi.backend.entity.domain.DistReferralRecord;
@@ -13,10 +15,20 @@ import com.ruoyi.backend.entity.domain.DistUser;
 import com.ruoyi.backend.entity.dto.RegionPromotionApplicationSaveDTO;
 import com.ruoyi.backend.entity.dto.RegionPromotionApprovalDTO;
 import com.ruoyi.backend.entity.dto.RegionPromotionConfigDTO;
+import com.ruoyi.backend.entity.dto.StoreAgentUpgradeApplicationQueryDTO;
+import com.ruoyi.backend.entity.dto.AppAgentPasswordSetupDTO;
+import com.ruoyi.backend.entity.dto.AppAgentPasswordSetupSmsDTO;
+import com.ruoyi.backend.entity.dto.StoreAgentUpgradeAgentAccountDTO;
 import com.ruoyi.backend.enums.DistUserRoleType;
+import com.ruoyi.backend.enums.DistUserLevel;
 import com.ruoyi.backend.mapper.DistRegionPromotionApplicationLogMapper;
 import com.ruoyi.backend.mapper.DistRegionPromotionApplicationMapper;
+import com.ruoyi.backend.entity.vo.StoreAgentUpgradeApplicationVO;
+import com.ruoyi.backend.entity.vo.RegionPromotionApprovalResultVO;
+import com.ruoyi.backend.entity.vo.StoreAgentUpgradeAgentAccountVO;
 import com.ruoyi.backend.mapper.DistAgentActivationMapper;
+import com.ruoyi.common.core.redis.RedisCache;
+import com.ruoyi.extend.service.AliyunSmsService;
 import com.ruoyi.common.exception.ServiceException;
 import com.ruoyi.common.utils.SecurityUtils;
 import com.ruoyi.system.domain.SysConfig;
@@ -27,6 +39,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.util.StringUtils;
 
 import java.time.LocalDateTime;
@@ -38,6 +51,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.UUID;
+import java.util.concurrent.TimeUnit;
 
 /**
  * 门店兑换区域公司资格的唯一业务入口。
@@ -67,6 +82,8 @@ public class RegionPromotionService extends ServiceImpl<DistRegionPromotionAppli
     private static final String DISTRICT_KEY = "dist.region.promotion.district-threshold";
     private static final String CITY_KEY = "dist.region.promotion.city-threshold";
     private static final String PROVINCE_KEY = "dist.region.promotion.province-threshold";
+    private static final String SETUP_TOKEN_PREFIX = "app:agent:password:setup:";
+    private static final String SETUP_SMS_SCENE = "store_agent_upgrade_password_setup";
 
     private final DistRegionPromotionApplicationMapper applicationMapper;
     private final DistRegionPromotionApplicationLogMapper logMapper;
@@ -76,6 +93,8 @@ public class RegionPromotionService extends ServiceImpl<DistRegionPromotionAppli
     private final IDistCompanyService companyService;
     private final DistAgentActivationMapper activationMapper;
     private final ISysConfigService sysConfigService;
+    private final RedisCache redisCache;
+    private final AliyunSmsService aliyunSmsService;
 
     public RegionPromotionConfigDTO getConfig() {
         RegionPromotionConfigDTO config = new RegionPromotionConfigDTO();
@@ -201,21 +220,26 @@ public class RegionPromotionService extends ServiceImpl<DistRegionPromotionAppli
     }
 
     @Transactional(rollbackFor = Exception.class)
-    public boolean approve(Long applicationId, RegionPromotionApprovalDTO dto) {
+    public RegionPromotionApprovalResultVO approve(Long applicationId, RegionPromotionApprovalDTO dto) {
         DistRegionPromotionApplication application = requireApplicationForUpdate(applicationId);
         if (!PENDING.equals(application.getStatus())) {
             throw new ServiceException("当前申请状态不允许审批");
         }
         DistCompany company = companyService.getRequired(dto.getCompanyId());
+        validateCompanyBinding(application, company);
         DistUser agent = userService.getById(dto.getAgentUserId());
-        validateBinding(application, company, agent);
+        validateAgentBinding(application, company, agent);
+        DistUser parent = agent.getParentId() == null ? null : userService.getById(agent.getParentId());
+        if (application.getAgentUserId() != null && !Objects.equals(application.getAgentUserId(), agent.getId())) {
+            throw new ServiceException("当前申请已预绑定其他代理账号，请刷新后重试");
+        }
         List<DistReferralRecord> reserved = referralRecordService.list(new LambdaQueryWrapper<DistReferralRecord>()
             .eq(DistReferralRecord::getPromotionReservedApplicationId, applicationId));
         if (reserved.size() != application.getThresholdStoreCount()
             || reserved.stream().anyMatch(record -> !isValidRecord(record, application))) {
             releaseReserved(application);
             transition(application, INVALIDATED, currentOperatorId(), "admin", "审批前推荐门店事实已失效");
-            return false;
+            return null;
         }
         for (DistReferralRecord record : reserved) {
             boolean consumed = referralRecordService.update(new LambdaUpdateWrapper<DistReferralRecord>()
@@ -237,7 +261,107 @@ public class RegionPromotionService extends ServiceImpl<DistRegionPromotionAppli
         applicationMapper.updateById(application);
         recordQualificationSource(agent, company, application);
         appendLog(application, PENDING, APPROVED, "admin", currentOperatorId(), dto.getReason());
-        return true;
+        // 创建代理账号时已设置初始密码，门店升级审核通过后直接可用，不再发送首次设置密码短信。
+        appendLog(application, APPROVED, APPROVED, "system", agent.getId(), "代理账号已完成初始密码设置，无需发送短信");
+        RegionPromotionApprovalResultVO result = new RegionPromotionApprovalResultVO();
+        result.setApplicationId(application.getId());
+        result.setAgentUserId(agent.getId());
+        result.setAgentUsername(agent.getUsername());
+        result.setAgentName(agent.getRealName());
+        result.setAgentPhone(agent.getPhone());
+        result.setCompanyId(company.getId());
+        result.setCompanyName(company.getCompanyName());
+        result.setParentUserId(parent == null ? null : parent.getId());
+        result.setParentUserName(parent == null ? null : displayName(parent));
+        result.setActivationStatus(AgentActivationService.PREPARING);
+        result.setPasswordSetupStatus(StringUtils.hasText(agent.getPassword()) ? "completed" : "pending");
+        return result;
+    }
+
+    /**
+     * 预创建申请对应的新代理账号。账号创建和申请状态更新分离，管理员仍需回到审核弹窗确认绑定。
+     * 同一申请重复点击时通过申请行锁和 agent_user_id 幂等返回，不重复创建账号。
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public StoreAgentUpgradeAgentAccountVO createAgentAccount(Long applicationId, StoreAgentUpgradeAgentAccountDTO dto) {
+        DistRegionPromotionApplication application = requireApplicationForUpdate(applicationId);
+        if (!PENDING.equals(application.getStatus())) {
+            throw new ServiceException("当前申请状态不允许新增代理账号");
+        }
+        DistCompany company = companyService.getRequired(dto.getCompanyId());
+        validateCompanyBinding(application, company);
+        if (application.getAgentUserId() != null) {
+            DistUser existing = userService.getById(application.getAgentUserId());
+            if (existing != null) {
+                validateAgentBinding(application, company, existing);
+                return toAgentAccountVO(application, company, existing);
+            }
+        }
+        DistUser applicant = userService.getById(application.getApplicantUserId());
+        if (applicant == null || !StringUtils.hasText(applicant.getPhone())) {
+            throw new ServiceException("申请人手机号不能为空，无法创建代理账号");
+        }
+        DistUser parent = findAutoParent(company, application.getTargetLevel(), application);
+        DistUser agent = new DistUser();
+        DistUserRoleType roleType = roleType(application.getTargetLevel());
+        agent.setUsername(uniqueAgentUsername(application.getId(), dto.getUsername()));
+        agent.setRealName(StringUtils.hasText(applicant.getRealName()) ? applicant.getRealName() : applicant.getUsername());
+        agent.setPhone(applicant.getPhone());
+        agent.setRoleType(roleType);
+        agent.setLevel(level(roleType));
+        agent.setParentId(parent == null ? null : parent.getId());
+        agent.setCompanyId(company.getId());
+        agent.setStoreId(null);
+        agent.setProvinceName(application.getProvinceName());
+        agent.setCityName(application.getCityName());
+        agent.setDistrictName(application.getDistrictName());
+        agent.setStatus(false);
+        agent.setJobStatus("active");
+        agent.setIsStoreEmployee(false);
+        agent.setCreateBy(SecurityUtils.getUsername());
+        if (StringUtils.hasText(dto.getPassword())) {
+            agent.setPassword(SecurityUtils.encryptPassword(dto.getPassword().trim()));
+        }
+        // 该专用入口有意允许代理账号与来源门店复用手机号；普通 /dist-user 新增仍保持手机号唯一校验。
+        if (!userService.save(agent) || agent.getId() == null) {
+            throw new ServiceException("创建代理账号失败");
+        }
+        userService.refreshOrganizationRelations();
+        application.setTargetCompanyId(company.getId());
+        application.setAgentUserId(agent.getId());
+        application.setUpdateBy(SecurityUtils.getUsername());
+        applicationMapper.updateById(application);
+        appendLog(application, PENDING, PENDING, "admin", currentOperatorId(), "已创建代理账号，等待审核绑定");
+        return toAgentAccountVO(application, company, agent);
+    }
+
+    private StoreAgentUpgradeAgentAccountVO toAgentAccountVO(DistRegionPromotionApplication application,
+                                                              DistCompany company, DistUser agent) {
+        StoreAgentUpgradeAgentAccountVO result = new StoreAgentUpgradeAgentAccountVO();
+        result.setApplicationId(application.getId());
+        result.setUserId(agent.getId());
+        result.setUsername(agent.getUsername());
+        result.setRealName(agent.getRealName());
+        result.setPhone(agent.getPhone());
+        result.setRoleType(agent.getRoleType() == null ? null : agent.getRoleType().getCode());
+        result.setLevel(agent.getLevel() == null ? null : agent.getLevel().getCode());
+        result.setCompanyId(company.getId());
+        result.setCompanyName(company.getCompanyName());
+        result.setParentId(agent.getParentId());
+        result.setParentName(agent.getParentId() == null ? null : displayName(userService.getById(agent.getParentId())));
+        return result;
+    }
+
+    private String uniqueAgentUsername(Long applicationId, String requested) {
+        String base = StringUtils.hasText(requested) ? requested.trim() : "agent_" + applicationId;
+        if (userService.count(new LambdaQueryWrapper<DistUser>().eq(DistUser::getUsername, base)) == 0) {
+            return base;
+        }
+        String generated;
+        do {
+            generated = "agent_" + applicationId + "_" + UUID.randomUUID().toString().replace("-", "").substring(0, 8);
+        } while (userService.count(new LambdaQueryWrapper<DistUser>().eq(DistUser::getUsername, generated)) > 0);
+        return generated;
     }
 
     /** 审批只登记资格来源，不改变代理合同开通状态；后续签约仍由原开通状态机负责。 */
@@ -307,28 +431,181 @@ public class RegionPromotionService extends ServiceImpl<DistRegionPromotionAppli
             .orderByDesc(DistRegionPromotionApplication::getId));
     }
 
-    /** 返回审批抽屉所需的同区域公司和已绑定同级代理账号。 */
+    /**
+     * 门店升级代理后台台账统一读取区域公司资格申请，避免两张申请表造成前后台数据分裂。
+     * 申请量较小且需要补充门店、申请人和主体名称，先按业务事实过滤后分页，保持现有接口兼容。
+     */
+    public IPage<StoreAgentUpgradeApplicationVO> listStoreAgentUpgradeApplications(StoreAgentUpgradeApplicationQueryDTO query) {
+        StoreAgentUpgradeApplicationQueryDTO effective = query == null ? new StoreAgentUpgradeApplicationQueryDTO() : query;
+        List<StoreAgentUpgradeApplicationVO> rows = listApplications(effective.getStatus(), effective.getTargetLevel()).stream()
+            .map(this::toStoreAgentUpgradeVO)
+            .filter(row -> matchesStoreAgentQuery(row, effective))
+            .toList();
+        long pageNum = effective.getPageNum() == null || effective.getPageNum() < 1 ? 1 : effective.getPageNum();
+        long pageSize = effective.getPageSize() == null ? 20 : Math.max(1, Math.min(100, effective.getPageSize()));
+        int from = (int) Math.min((pageNum - 1) * pageSize, rows.size());
+        int to = (int) Math.min(from + pageSize, rows.size());
+        Page<StoreAgentUpgradeApplicationVO> result = new Page<>(pageNum, pageSize, rows.size());
+        result.setRecords(rows.subList(from, to));
+        return result;
+    }
+
+    /** 返回后台详情及处理日志，详情和列表使用同一申请主键。 */
+    public Map<String, Object> storeAgentUpgradeDetail(Long applicationId) {
+        DistRegionPromotionApplication application = requireApplication(applicationId);
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("application", toStoreAgentUpgradeVO(application));
+        result.put("logs", logMapper.selectList(new LambdaQueryWrapper<DistRegionPromotionApplicationLog>()
+            .eq(DistRegionPromotionApplicationLog::getApplicationId, applicationId)
+            .orderByDesc(DistRegionPromotionApplicationLog::getId)));
+        return result;
+    }
+
+    private StoreAgentUpgradeApplicationVO toStoreAgentUpgradeVO(DistRegionPromotionApplication application) {
+        StoreAgentUpgradeApplicationVO row = new StoreAgentUpgradeApplicationVO();
+        row.setId(application.getId());
+        row.setSourceType("region_promotion");
+        row.setSourceStoreId(application.getSourceStoreId());
+        row.setApplicantUserId(application.getApplicantUserId());
+        row.setTargetLevel(application.getTargetLevel());
+        row.setProvinceName(application.getProvinceName());
+        row.setCityName(application.getCityName());
+        row.setDistrictName(application.getDistrictName());
+        row.setThresholdStoreCount(application.getThresholdStoreCount());
+        row.setReservedStoreCount(application.getReservedStoreCount());
+        row.setRuleVersion(application.getRuleVersion());
+        row.setStatus(application.getStatus());
+        row.setTargetCompanyId(application.getTargetCompanyId());
+        row.setAgentUserId(application.getAgentUserId());
+        row.setSubmittedAt(application.getSubmittedAt());
+        row.setApprovedAt(application.getApprovedAt());
+        row.setRejectedAt(application.getRejectedAt());
+        row.setCancelledAt(application.getCancelledAt());
+        row.setDecisionReason(application.getDecisionReason());
+        DistStore store = application.getSourceStoreId() == null ? null : storeService.getById(application.getSourceStoreId());
+        DistUser applicant = application.getApplicantUserId() == null ? null : userService.getById(application.getApplicantUserId());
+        DistUser agent = application.getAgentUserId() == null ? null : userService.getById(application.getAgentUserId());
+        row.setStoreName(store == null ? null : store.getStoreName());
+        row.setApplicantName(applicant == null ? null : (StringUtils.hasText(applicant.getRealName()) ? applicant.getRealName() : applicant.getUsername()));
+        row.setApplicantPhone(applicant == null ? null : applicant.getPhone());
+        row.setAgentName(agent == null ? null : (StringUtils.hasText(agent.getRealName()) ? agent.getRealName() : agent.getUsername()));
+        row.setAgentPhone(agent == null ? null : agent.getPhone());
+        row.setAgentUsername(agent == null ? null : agent.getUsername());
+        if (agent != null) {
+            row.setParentUserId(agent.getParentId());
+            DistUser parent = agent.getParentId() == null ? null : userService.getById(agent.getParentId());
+            row.setParentUserName(displayName(parent));
+            DistAgentActivation activation = activationMapper.selectOne(new LambdaQueryWrapper<DistAgentActivation>()
+                .eq(DistAgentActivation::getUserId, agent.getId()).last("LIMIT 1"));
+            row.setActivationStatus(activation == null ? null : activation.getActivationStatus());
+            row.setPasswordSetupStatus(StringUtils.hasText(agent.getPassword()) ? "completed" : "pending");
+        }
+        if (application.getTargetCompanyId() != null) {
+            try {
+                DistCompany company = companyService.getRequired(application.getTargetCompanyId());
+                row.setTargetCompanyName(company.getCompanyName());
+            } catch (ServiceException ignored) {
+                // 主体可能已归档，列表仍需保留申请事实并展示主体 ID。
+            }
+        }
+        return row;
+    }
+
+    private boolean matchesStoreAgentQuery(StoreAgentUpgradeApplicationVO row, StoreAgentUpgradeApplicationQueryDTO query) {
+        if (StringUtils.hasText(query.getKeyword())) {
+            String keyword = query.getKeyword().trim();
+            boolean matched = contains(row.getStoreName(), keyword) || contains(row.getApplicantName(), keyword)
+                || contains(row.getApplicantPhone(), keyword) || contains(String.valueOf(row.getSourceStoreId()), keyword);
+            if (!matched) return false;
+        }
+        return (!StringUtils.hasText(query.getProvinceName()) || query.getProvinceName().trim().equals(row.getProvinceName()))
+            && (!StringUtils.hasText(query.getCityName()) || query.getCityName().trim().equals(row.getCityName()))
+            && (!StringUtils.hasText(query.getDistrictName()) || query.getDistrictName().trim().equals(row.getDistrictName()));
+    }
+
+    private boolean contains(String value, String keyword) {
+        return value != null && value.contains(keyword);
+    }
+
+    /** 返回审批抽屉所需的同区域公司和自动绑定上级预览。 */
     public Map<String, Object> bindingOptions(Long applicationId) {
         DistRegionPromotionApplication application = requireApplication(applicationId);
-        List<Map<String, Object>> companies = companyService.listOptions(application.getTargetLevel()).stream()
+        List<Map<String, Object>> companies = new java.util.ArrayList<>();
+        companyService.listOptions(application.getTargetLevel()).stream()
             .filter(item -> Objects.equals(trim(item.getProvinceName()), trim(application.getProvinceName()))
                 && ((!CITY.equals(application.getTargetLevel()) && !DISTRICT.equals(application.getTargetLevel()))
                     || Objects.equals(trim(item.getCityName()), trim(application.getCityName())))
                 && (!DISTRICT.equals(application.getTargetLevel()) || Objects.equals(trim(item.getDistrictName()), trim(application.getDistrictName()))))
-            .map(item -> optionMap(item.getId(), item.getLabel(), item.getCompanyName(), null))
-            .toList();
-        DistUserRoleType roleType = switch (application.getTargetLevel()) {
-            case PROVINCE -> DistUserRoleType.PROVINCE_AGENT;
-            case CITY -> DistUserRoleType.CITY_AGENT;
-            default -> DistUserRoleType.DISTRICT_AGENT;
-        };
+            .forEach(item -> {
+                Map<String, Object> option = optionMap(item.getId(), item.getLabel(), item.getCompanyName(), null);
+                try {
+                    DistCompany company = companyService.getRequired(item.getId());
+                    DistUser parent = findAutoParent(company, application.getTargetLevel(), application);
+                    if (parent != null) {
+                        option.put("parentUserId", parent.getId());
+                        option.put("parentUserName", displayName(parent));
+                        option.put("parentRoleName", parent.getRoleType().getMessage());
+                    } else {
+                        // 上级代理尚未建立时仍返回主体选项，允许先创建代理账号再补组织关系。
+                        option.put("parentNotice", "暂无上级代理，可先创建账号");
+                    }
+                } catch (ServiceException ignored) {
+                    option.put("parentError", "当前主体组织链不完整，无法确定代理上级");
+                }
+                companies.add(option);
+            });
+        DistUserRoleType roleType = roleType(application.getTargetLevel());
         List<Map<String, Object>> agents = userService.list(new LambdaQueryWrapper<DistUser>()
                 .eq(DistUser::getRoleType, roleType).eq(DistUser::getStatus, false))
-            .stream().map(item -> optionMap(item.getId(), Objects.toString(item.getRealName(), item.getUsername()), null,
-                item.getCompanyId())).toList();
+            .stream()
+            .filter(agent -> {
+                if (!Objects.equals(trim(application.getProvinceName()), trim(agent.getProvinceName()))) return false;
+                if (CITY.equals(application.getTargetLevel()) || DISTRICT.equals(application.getTargetLevel())) {
+                    return Objects.equals(trim(application.getCityName()), trim(agent.getCityName()));
+                }
+                return true;
+            })
+            .filter(agent -> !DISTRICT.equals(application.getTargetLevel())
+                || Objects.equals(trim(application.getDistrictName()), trim(agent.getDistrictName())))
+            .filter(agent -> {
+                try {
+                    DistCompany company = companyService.getRequired(agent.getCompanyId());
+                    validateCompanyBinding(application, company);
+                    validateAgentBinding(application, company, agent);
+                    return true;
+                } catch (ServiceException ignored) {
+                    return false;
+                }
+            })
+            .map(agent -> {
+                Map<String, Object> option = optionMap(agent.getId(), displayName(agent), null, agent.getCompanyId());
+                option.put("phone", agent.getPhone());
+                option.put("provinceName", agent.getProvinceName());
+                option.put("cityName", agent.getCityName());
+                option.put("districtName", agent.getDistrictName());
+                option.put("parentUserId", agent.getParentId());
+                option.put("parentUserName", agent.getParentId() == null ? null : displayName(userService.getById(agent.getParentId())));
+                return option;
+            }).toList();
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("companies", companies);
         result.put("agents", agents);
+        Map<String, Object> parentPreview = null;
+        if (companies.size() == 1) {
+            Map<String, Object> selected = companies.get(0);
+            if (selected.get("parentUserId") != null) {
+                parentPreview = new LinkedHashMap<>();
+                parentPreview.put("userId", selected.get("parentUserId"));
+                parentPreview.put("userName", selected.get("parentUserName"));
+                parentPreview.put("roleName", selected.get("parentRoleName"));
+            }
+        }
+        result.put("parentPreview", parentPreview);
+        if (companies.isEmpty()) {
+            result.put("message", "当前申请区域暂无已启用的同级分公司主体，请先维护主体的省市区信息后再审核");
+        } else if (companies.size() > 1) {
+            result.put("message", "当前区域存在多个可用分公司主体，请选择实际承接业务的主体");
+        }
         return result;
     }
 
@@ -536,7 +813,7 @@ public class RegionPromotionService extends ServiceImpl<DistRegionPromotionAppli
             && StringUtils.hasText(store.getCityName()) && StringUtils.hasText(store.getDistrictName());
     }
 
-    private void validateBinding(DistRegionPromotionApplication application, DistCompany company, DistUser agent) {
+    private void validateCompanyBinding(DistRegionPromotionApplication application, DistCompany company) {
         if (company == null || !"0".equals(company.getStatus())
             || !Objects.equals(application.getTargetLevel(), company.getCompanyType())
             || !Objects.equals(trim(application.getProvinceName()), trim(company.getProvinceName()))
@@ -546,15 +823,164 @@ public class RegionPromotionService extends ServiceImpl<DistRegionPromotionAppli
                 && !Objects.equals(trim(application.getDistrictName()), trim(company.getDistrictName()))) {
             throw new ServiceException("分公司层级或行政区域与申请不匹配");
         }
-        String expectedRole = switch (application.getTargetLevel()) {
-            case PROVINCE -> DistUserRoleType.PROVINCE_AGENT.getCode();
-            case CITY -> DistUserRoleType.CITY_AGENT.getCode();
-            default -> DistUserRoleType.DISTRICT_AGENT.getCode();
-        };
+    }
+
+    private void validateAgentBinding(DistRegionPromotionApplication application, DistCompany company, DistUser agent) {
+        String expectedRole = roleType(application.getTargetLevel()).getCode();
         if (agent == null || agent.getRoleType() == null || !expectedRole.equals(agent.getRoleType().getCode())
-            || !Objects.equals(company.getId(), agent.getCompanyId()) || Boolean.TRUE.equals(agent.getStatus())) {
+            || !Objects.equals(company.getId(), agent.getCompanyId()) || Boolean.TRUE.equals(agent.getStatus())
+            || !"active".equalsIgnoreCase(agent.getJobStatus())) {
             throw new ServiceException("代理账号必须是已绑定该分公司的同级有效账号");
         }
+        if (!Objects.equals(trim(application.getProvinceName()), trim(agent.getProvinceName()))
+            || (CITY.equals(application.getTargetLevel()) || DISTRICT.equals(application.getTargetLevel()))
+                && !Objects.equals(trim(application.getCityName()), trim(agent.getCityName()))
+            || DISTRICT.equals(application.getTargetLevel())
+                && !Objects.equals(trim(application.getDistrictName()), trim(agent.getDistrictName()))) {
+            throw new ServiceException("代理账号行政区域与申请不一致");
+        }
+        DistUser parent = agent.getParentId() == null ? null : userService.getById(agent.getParentId());
+        DistUser expectedParent = findAutoParent(company, application.getTargetLevel(), application);
+        if (expectedParent == null ? parent != null : parent == null || !Objects.equals(parent.getId(), expectedParent.getId())) {
+            throw new ServiceException("代理账号上级组织与分公司主体不匹配");
+        }
+    }
+
+    private DistUser findAutoParent(DistCompany company, String targetLevel, DistRegionPromotionApplication application) {
+        DistUserRoleType expectedRole;
+        Long parentCompanyId = company == null ? null : company.getParentId();
+        if (PROVINCE.equals(targetLevel)) {
+            expectedRole = DistUserRoleType.ADMIN;
+        } else if (CITY.equals(targetLevel)) {
+            expectedRole = DistUserRoleType.PROVINCE_AGENT;
+        } else {
+            expectedRole = DistUserRoleType.CITY_AGENT;
+        }
+        LambdaQueryWrapper<DistUser> query = new LambdaQueryWrapper<DistUser>()
+            .eq(DistUser::getRoleType, expectedRole)
+            .eq(DistUser::getStatus, false)
+            .orderByAsc(DistUser::getId)
+            .last("LIMIT 1");
+        if (!PROVINCE.equals(targetLevel)) {
+            if (parentCompanyId == null) return null;
+            query.eq(DistUser::getCompanyId, parentCompanyId);
+        }
+        DistUser parent = userService.getOne(query, false);
+        if (parent == null) return null;
+        if (application != null && expectedRole != DistUserRoleType.ADMIN
+            && (!Objects.equals(trim(application.getProvinceName()), trim(parent.getProvinceName()))
+            || (CITY.equals(targetLevel) || DISTRICT.equals(targetLevel))
+                && !Objects.equals(trim(application.getCityName()), trim(parent.getCityName())))) {
+            throw new ServiceException("自动匹配的代理上级行政区域与申请不一致，请先维护组织资料");
+        }
+        return parent;
+    }
+
+    private DistUserRoleType roleType(String level) {
+        return switch (level) {
+            case PROVINCE -> DistUserRoleType.PROVINCE_AGENT;
+            case CITY -> DistUserRoleType.CITY_AGENT;
+            default -> DistUserRoleType.DISTRICT_AGENT;
+        };
+    }
+
+    private DistUserLevel level(DistUserRoleType roleType) {
+        return switch (roleType) {
+            case PROVINCE_AGENT -> com.ruoyi.backend.enums.DistUserLevel.PROVINCE_AGENT;
+            case CITY_AGENT -> com.ruoyi.backend.enums.DistUserLevel.CITY_AGENT;
+            default -> com.ruoyi.backend.enums.DistUserLevel.DISTRICT_AGENT;
+        };
+    }
+
+    private String displayName(DistUser user) {
+        return user == null ? null : (StringUtils.hasText(user.getRealName()) ? user.getRealName() : user.getUsername());
+    }
+
+    /** 审批提交后生成一次性密码设置凭证；短信失败不回滚已完成的审批。 */
+    private void scheduleSetupSms(DistRegionPromotionApplication application, DistUser agent) {
+        Runnable task = () -> {
+            String token = UUID.randomUUID().toString().replace("-", "");
+            String code = newSetupCode();
+            List<String> payload = List.of("region", String.valueOf(application.getId()),
+                String.valueOf(agent.getId()), agent.getPhone(), code);
+            redisCache.setCacheObject(SETUP_TOKEN_PREFIX + token, payload, 24, TimeUnit.HOURS);
+            redisCache.setCacheObject(SETUP_TOKEN_PREFIX + code, payload, 24, TimeUnit.HOURS);
+            try {
+                aliyunSmsService.sendSceneSms(SETUP_SMS_SCENE, agent.getPhone(),
+                    Map.of("code", code, "agentName", displayName(agent) == null ? "代理" : displayName(agent)),
+                    "region-promotion-agent-password:" + application.getId());
+                appendLog(application, APPROVED, APPROVED, "system", agent.getId(), "代理首次设置密码短信已发送");
+            } catch (Exception ex) {
+                LOGGER.warn("区域资格代理首次密码短信发送失败: applicationId={}, agentUserId={}",
+                    application.getId(), agent.getId(), ex);
+                appendLog(application, APPROVED, APPROVED, "system", agent.getId(), "代理首次设置密码短信发送失败：" + ex.getMessage());
+            }
+        };
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new org.springframework.transaction.support.TransactionSynchronization() {
+                @Override public void afterCommit() { task.run(); }
+            });
+        } else {
+            task.run();
+        }
+    }
+
+    /** 兼容 AppAuthController 的历史入口，识别本服务生成的密码设置凭证。 */
+    public boolean isRegionSetupToken(String token) {
+        if (!StringUtils.hasText(token)) return false;
+        Object payload = redisCache.getCacheObject(SETUP_TOKEN_PREFIX + token);
+        return payload instanceof List<?> list && !list.isEmpty() && "region".equals(String.valueOf(list.get(0)));
+    }
+
+    public void sendSetupSms(AppAgentPasswordSetupSmsDTO dto) {
+        List<?> payload = resolveSetupPayload(dto == null ? null : dto.getSetupToken(), null);
+        String token = dto.getSetupToken();
+        String code = newSetupCode();
+        Long applicationId = Long.valueOf(String.valueOf(payload.get(1)));
+        Long agentUserId = Long.valueOf(String.valueOf(payload.get(2)));
+        DistUser agent = userService.getById(agentUserId);
+        if (agent == null || !StringUtils.hasText(agent.getPhone())) throw new ServiceException("代理账号不存在");
+        List<String> refreshed = List.of("region", String.valueOf(applicationId), String.valueOf(agentUserId), agent.getPhone(), code);
+        redisCache.setCacheObject(SETUP_TOKEN_PREFIX + token, refreshed, 24, TimeUnit.HOURS);
+        redisCache.setCacheObject(SETUP_TOKEN_PREFIX + code, refreshed, 24, TimeUnit.HOURS);
+        aliyunSmsService.sendSceneSms(SETUP_SMS_SCENE, agent.getPhone(),
+            Map.of("code", code, "agentName", displayName(agent) == null ? "代理" : displayName(agent)),
+            "region-promotion-agent-password:" + applicationId);
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public void setupPassword(AppAgentPasswordSetupDTO dto) {
+        if (dto == null || !Objects.equals(dto.getPassword(), dto.getConfirmPassword())) {
+            throw new ServiceException("两次输入的密码不一致");
+        }
+        List<?> payload = resolveSetupPayload(dto.getSetupToken(), dto.getSmsCode());
+        Long applicationId = Long.valueOf(String.valueOf(payload.get(1)));
+        Long agentUserId = Long.valueOf(String.valueOf(payload.get(2)));
+        DistRegionPromotionApplication application = requireApplication(applicationId);
+        if (!APPROVED.equals(application.getStatus()) || !Objects.equals(application.getAgentUserId(), agentUserId)) {
+            throw new ServiceException("设置密码凭证无效");
+        }
+        userService.setInitialAppPassword(agentUserId, dto.getPassword());
+        redisCache.deleteObject(SETUP_TOKEN_PREFIX + dto.getSetupToken());
+        redisCache.deleteObject(SETUP_TOKEN_PREFIX + dto.getSmsCode());
+        appendLog(application, APPROVED, APPROVED, "agent", agentUserId, "代理账号完成首次设置密码");
+    }
+
+    private List<?> resolveSetupPayload(String token, String smsCode) {
+        String lookup = StringUtils.hasText(token) ? token : smsCode;
+        if (!StringUtils.hasText(lookup)) throw new ServiceException("设置密码凭证不能为空");
+        Object value = redisCache.getCacheObject(SETUP_TOKEN_PREFIX + lookup);
+        if (!(value instanceof List<?> payload) || payload.size() < 5 || !"region".equals(String.valueOf(payload.get(0)))) {
+            throw new ServiceException("设置密码凭证已过期");
+        }
+        if (StringUtils.hasText(smsCode) && !smsCode.equals(String.valueOf(payload.get(4)))) {
+            throw new ServiceException("短信验证码不正确");
+        }
+        return payload;
+    }
+
+    private String newSetupCode() {
+        return String.format("%06d", Math.abs(UUID.randomUUID().hashCode()) % 1000000);
     }
 
     private boolean isValidRecord(DistReferralRecord record, DistRegionPromotionApplication application) {

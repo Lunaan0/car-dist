@@ -385,6 +385,24 @@ public class DistUserServiceImpl extends ServiceImpl<DistUserMapper, DistUser> i
     }
 
     @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void setInitialAppPassword(Long userId, String password) {
+        DistUser user = getRequiredUser(userId);
+        if (!Set.of(DistUserRoleType.DISTRICT_AGENT, DistUserRoleType.CITY_AGENT,
+            DistUserRoleType.PROVINCE_AGENT).contains(user.getRoleType())) {
+            throw new ServiceException("当前账号不是代理账号");
+        }
+        String normalized = normalizeText(password);
+        if (normalized == null) throw new ServiceException("新密码不能为空");
+        validateAppPassword(normalized);
+        user.setPassword(SecurityUtils.encryptPassword(normalized));
+        user.setUpdateBy("app-agent-password-setup");
+        if (!updateById(user)) throw new ServiceException("设置App登录密码失败");
+        distUserChangeLogService.record(user.getId(), "PASSWORD_INITIAL_SETUP", "代理首次设置App登录密码",
+            null, null, "代理账号通过短信完成首次密码设置", null);
+    }
+
+    @Override
     public IPage<OwnerUserManageVO> listOwnerManagePage(OwnerUserManageQueryDTO query) {
         Page<OwnerUserManageVO> page = new Page<>(PageUtils.normalizePageNum(query.getPageNum()),
             PageUtils.normalizePageSize(query.getPageSize(), 10, 100));
@@ -857,7 +875,8 @@ public class DistUserServiceImpl extends ServiceImpl<DistUserMapper, DistUser> i
         }
     }
 
-    private void refreshOrganizationRelations() {
+    @Override
+    public void refreshOrganizationRelations() {
         List<DistUser> managedUsers = listManagedUsers(true);
         distOrganizationTreeService.rebuildRelations(managedUsers);
         refreshStoreBindings(managedUsers);

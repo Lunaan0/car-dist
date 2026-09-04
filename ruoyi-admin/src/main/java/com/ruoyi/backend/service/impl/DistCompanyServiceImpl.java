@@ -285,10 +285,9 @@ public class DistCompanyServiceImpl extends ServiceImpl<DistCompanyMapper, DistC
         if ("group".equals(type) && dto.getParentId() != null) {
             throw new ServiceException("集团主体不能绑定上级主体");
         }
-        if (!"group".equals(type) && dto.getParentId() == null) {
-            throw new ServiceException("非集团主体必须绑定直属上级主体");
-        }
-        if (!"group".equals(type)) {
+        // 主体资料允许先落库再补组织关系；上级主体不是工商资料保存的前置条件。
+        // 用户明确填写上级时仍执行层级、状态和环路校验，避免产生错误的组织树。
+        if (!"group".equals(type) && dto.getParentId() != null) {
             DistCompany parent = getRequired(dto.getParentId());
             boolean storeUnderGroup = "store".equals(type) && "group".equals(parent.getCompanyType());
             if (!storeUnderGroup && !PARENT_TYPES.get(type).equals(parent.getCompanyType())) {

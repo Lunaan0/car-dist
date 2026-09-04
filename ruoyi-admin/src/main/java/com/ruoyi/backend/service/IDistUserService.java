@@ -69,6 +69,9 @@ public interface IDistUserService extends IService<DistUser> {
 
     void resetAppPassword(DistUserPasswordResetDTO dto);
 
+    /** App 首次设置代理密码，不暴露密码密文。 */
+    void setInitialAppPassword(Long userId, String password);
+
     void updateEmployeeFlag(DistUserEmployeeUpdateDTO dto);
 
     void bindParent(DistUserParentBindDTO dto);
@@ -76,6 +79,9 @@ public interface IDistUserService extends IService<DistUser> {
     void updateRegion(DistUserRegionUpdateDTO dto);
 
     void updateStatus(DistUserStatusUpdateDTO dto);
+
+    /** 组织账号由跨业务事务创建后刷新闭包关系。 */
+    void refreshOrganizationRelations();
 
     void removeDistUser(Long[] ids);
 

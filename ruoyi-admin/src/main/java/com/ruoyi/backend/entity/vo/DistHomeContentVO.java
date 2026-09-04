@@ -16,6 +16,8 @@ public class DistHomeContentVO {
     private Long id;
     private String title;
     private HomeContentType contentType;
+    /** 广告媒体标识：image 图片广告、video 视频广告、link 外部广告；非广告类型按类型固定。 */
+    private String mediaType;
     private String coverObjectKey;
     private String contentObjectKey;
     private String targetUrl;

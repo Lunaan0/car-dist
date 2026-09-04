@@ -42,13 +42,14 @@
     </el-card>
     <el-dialog :title="dialogTitle" :visible.sync="dialogOpen" width="900px" append-to-body>
       <el-form ref="form" :model="form" :rules="rules" label-width="115px" size="small">
+        <el-alert v-if="applicationContext" title="此主体由门店升级代理申请带入，层级和申请区域已锁定；如暂时没有上级主体，也可以先保存，后续再完善组织链。" type="info" :closable="false" show-icon class="application-context-alert" />
         <el-divider content-position="left">主体和工商信息</el-divider>
         <el-row :gutter="16">
-          <el-col :span="8"><el-form-item label="主体层级" prop="companyType"><el-select v-model="form.companyType" placeholder="请选择层级" @change="handleTypeChange"><el-option v-for="item in companyTypes" :key="item.value" :label="item.label" :value="item.value" /></el-select></el-form-item></el-col>
+          <el-col :span="8"><el-form-item label="主体层级" prop="companyType"><el-select v-model="form.companyType" :disabled="!!applicationContext" placeholder="请选择层级" @change="handleTypeChange"><el-option v-for="item in companyTypes" :key="item.value" :label="item.label" :value="item.value" /></el-select></el-form-item></el-col>
           <el-col :span="16"><el-form-item label="主体全称" prop="companyName"><el-input v-model="form.companyName" /></el-form-item></el-col>
           <el-col :span="12"><el-form-item label="主体简称"><el-input v-model="form.shortName" /></el-form-item></el-col><el-col :span="12"><el-form-item label="上级主体"><el-select v-model="form.parentId" clearable filterable placeholder="请选择上级主体"><el-option v-for="item in parentCompanyOptions" :key="item.id" :label="item.label" :value="item.id" /></el-select></el-form-item></el-col>
           <el-col :span="12"><el-form-item label="统一社会信用代码"><el-input v-model="form.unifiedSocialCreditCode" /></el-form-item></el-col><el-col :span="12"><el-form-item label="成立日期"><el-date-picker v-model="form.establishedDate" value-format="yyyy-MM-dd" type="date" placeholder="选择日期" /></el-form-item></el-col>
-          <el-col :span="24"><el-form-item label="注册地址"><el-input v-model="form.registeredAddress" /></el-form-item></el-col><el-col :span="8"><el-form-item label="注册资本"><el-input v-model="form.registeredCapital" /></el-form-item></el-col><el-col :span="8"><el-form-item label="省份"><el-input v-model="form.provinceName" /></el-form-item></el-col><el-col :span="8"><el-form-item label="城市 / 区县"><el-input v-model="form.cityName" placeholder="城市" /><el-input v-model="form.districtName" class="district-input" placeholder="区县" /></el-form-item></el-col>
+          <el-col :span="24"><el-form-item label="注册地址"><el-input v-model="form.registeredAddress" /></el-form-item></el-col><el-col :span="8"><el-form-item label="注册资本"><el-input v-model="form.registeredCapital" /></el-form-item></el-col><el-col :span="8"><el-form-item label="省份"><el-input v-model="form.provinceName" :disabled="!!applicationContext" /></el-form-item></el-col><el-col :span="8"><el-form-item label="城市 / 区县"><el-input v-model="form.cityName" :disabled="!!applicationContext" placeholder="城市" /><el-input v-model="form.districtName" :disabled="!!applicationContext" class="district-input" placeholder="区县" /></el-form-item></el-col>
           <el-col :span="8"><el-form-item label="法定代表人"><el-input v-model="form.legalPersonName" /></el-form-item></el-col><el-col :span="8"><el-form-item label="法人身份证号"><el-input v-model="form.legalPersonIdCardNo" placeholder="编辑时留空表示保持原值" /></el-form-item></el-col><el-col :span="8"><el-form-item label="法人手机号"><el-input v-model="form.legalPersonPhone" /></el-form-item></el-col>
           <el-col :span="24"><el-form-item label="经营范围"><el-input v-model="form.businessScope" type="textarea" :rows="2" /></el-form-item></el-col><el-col :span="8"><el-form-item label="关联门店"><el-select v-model="form.storeId" clearable filterable :disabled="form.companyType !== 'store'" placeholder="门店主体必选"><el-option v-for="item in stores" :key="item.id" :label="item.storeName" :value="item.id" /></el-select></el-form-item></el-col><el-col :span="8"><el-form-item label="主体状态"><el-select v-model="form.status"><el-option label="正常" value="0" /><el-option label="停用" value="1" /></el-select></el-form-item></el-col>
         </el-row>
@@ -70,21 +71,62 @@ const emptyForm = () => ({ id: undefined, parentId: undefined, companyType: 'sto
 
 export default {
   name: 'DistCompanyAdmin',
-  data() { return { activeTab: 'companies', loading: false, templateLoading: false, verifyingCompanyId: undefined, dialogOpen: false, dialogTitle: '', list: [], total: 0, templates: [], stores: [], companyOptions: [], queryParams: { pageNum: 1, pageSize: 10, keyword: undefined, companyType: undefined, status: undefined }, form: emptyForm(), companyTypes: [{ label: '集团', value: 'group' }, { label: '省级分公司', value: 'province' }, { label: '市级分公司', value: 'city' }, { label: '区县分公司', value: 'district' }, { label: '门店主体', value: 'store' }], rules: { companyType: [{ required: true, message: '请选择主体层级', trigger: 'change' }], companyName: [{ required: true, message: '请输入主体全称', trigger: 'blur' }] } } },
+  data() { return { activeTab: 'companies', loading: false, templateLoading: false, verifyingCompanyId: undefined, dialogOpen: false, dialogTitle: '', applicationContext: null, list: [], total: 0, templates: [], stores: [], companyOptions: [], queryParams: { pageNum: 1, pageSize: 10, keyword: undefined, companyType: undefined, status: undefined }, form: emptyForm(), companyTypes: [{ label: '集团', value: 'group' }, { label: '省级分公司', value: 'province' }, { label: '市级分公司', value: 'city' }, { label: '区县分公司', value: 'district' }, { label: '门店主体', value: 'store' }], rules: { companyType: [{ required: true, message: '请选择主体层级', trigger: 'change' }], companyName: [{ required: true, message: '请输入主体全称', trigger: 'blur' }] } } },
   computed: { parentCompanyOptions() { const parentType = { province: 'group', city: 'province', district: 'city', store: 'district' }[this.form.companyType]; return this.companyOptions.filter(item => item.companyType === parentType && item.id !== this.form.id) } },
   watch: { activeTab(value) { if (value === 'templates' && !this.templates.length) this.loadTemplates() } },
-  created() { this.loadList(); this.loadCompanyOptions(); this.loadStores() },
+  created() { this.loadList(); this.loadCompanyOptions().then(() => { if (this.$route.query.action === 'add-agent-company') this.handleAddCompanyFromRoute() }); this.loadStores() },
   methods: {
     typeLabel(value) { const item = this.companyTypes.find(item => item.value === value); return item ? item.label : value || '-' },
     tencentStatusLabel(value) { return value === 'ready' ? '可签署' : (value === 'suspended' ? '已停用' : (value === 'pending_verification' ? '待校验' : '未配置')) },
     loadList() { this.loading = true; listDistCompany(this.queryParams).then(res => { const data = res.data || {}; this.list = data.records || []; this.total = data.total || 0 }).finally(() => { this.loading = false }) },
-    loadCompanyOptions() { listDistCompanyOptions().then(res => { this.companyOptions = res.data || [] }) }, loadStores() { listDistStoreAll().then(res => { this.stores = res.data || [] }) },
+    loadCompanyOptions() { return listDistCompanyOptions().then(res => { this.companyOptions = res.data || []; return this.companyOptions }) }, loadStores() { listDistStoreAll().then(res => { this.stores = res.data || [] }) },
     loadTemplates() { this.templateLoading = true; listDistContractTemplates({ providerCode: 'tencent_ess' }).then(res => { this.templates = res.data || [] }).finally(() => { this.templateLoading = false }) },
     resetQuery() { this.queryParams = { pageNum: 1, pageSize: 10, keyword: undefined, companyType: undefined, status: undefined }; this.loadList() },
-    handleAdd() { this.form = emptyForm(); this.dialogTitle = '新增分公司主体'; this.dialogOpen = true },
-    handleEdit(row) { getDistCompany(row.id).then(res => { this.form = { ...emptyForm(), ...(res.data || {}) }; this.dialogTitle = '编辑分公司主体'; this.dialogOpen = true }) },
+    handleAdd() { this.applicationContext = null; this.form = emptyForm(); this.dialogTitle = '新增分公司主体'; this.dialogOpen = true },
+    handleAddCompanyFromRoute() {
+      const query = this.$route.query || {}
+      const companyType = ['province', 'city', 'district'].includes(query.targetLevel) ? query.targetLevel : null
+      if (!query.applicationId || !companyType || (query.returnRoute && query.returnRoute !== 'StoreAgentUpgrade')) {
+        this.$modal.msgError('申请主体上下文不完整，请从门店升级代理审核页重新操作')
+        return
+      }
+      // 申请上下文只允许由升级审核页带入，避免通过手工 URL 创建不属于当前申请区域的主体。
+      this.applicationContext = { applicationId: query.applicationId, targetLevel: companyType, returnRoute: 'StoreAgentUpgrade', reason: query.reason || '' }
+      const region = [query.provinceName, query.cityName, query.districtName].filter(Boolean)
+      const regionLabel = region.join('')
+      this.form = { ...emptyForm(), companyType, companyName: `${regionLabel || '申请区域'}${this.typeLabel(companyType)}`, provinceName: query.provinceName || '', cityName: query.cityName || '', districtName: query.districtName || '', status: '0' }
+      this.form.parentId = this.findParentCompanyId(companyType, this.form)
+      this.dialogTitle = '新增匹配分公司主体'
+      this.dialogOpen = true
+      this.$nextTick(() => { if (this.$refs.form) this.$refs.form.clearValidate() })
+    },
+    findParentCompanyId(companyType, form) { const parentType = { province: 'group', city: 'province', district: 'city' }[companyType]; const candidates = this.companyOptions.filter(item => item.companyType === parentType); if (companyType === 'province') return candidates.find(item => !item.parentId)?.id; if (companyType === 'city') return candidates.find(item => item.provinceName === form.provinceName)?.id; return candidates.find(item => item.provinceName === form.provinceName && item.cityName === form.cityName)?.id },
+    handleEdit(row) { this.applicationContext = null; getDistCompany(row.id).then(res => { this.form = { ...emptyForm(), ...(res.data || {}) }; this.dialogTitle = '编辑分公司主体'; this.dialogOpen = true }) },
     handleTypeChange() { this.form.parentId = undefined; if (this.form.companyType !== 'store') this.form.storeId = undefined },
-    submitForm() { this.$refs.form.validate(valid => { if (!valid) return; if (this.form.companyType === 'store' && !this.form.storeId) return this.$modal.msgError('门店主体必须关联门店'); const request = this.form.id ? updateDistCompany(this.form) : addDistCompany(this.form); request.then(() => { this.$modal.msgSuccess('主体资料已保存'); this.dialogOpen = false; this.loadList(); this.loadCompanyOptions() }) }) },
+    submitForm() {
+      this.$refs.form.validate(valid => {
+        if (!valid) return
+        if (this.form.companyType === 'store' && !this.form.storeId) return this.$modal.msgError('门店主体必须关联门店')
+        if (this.applicationContext && this.form.companyType !== this.applicationContext.targetLevel) return this.$modal.msgError('主体层级不能偏离当前升级申请')
+        const context = this.applicationContext
+        // 申请导入主体允许暂时无上级公司；普通主体维护仍由后端强制校验直属上级。
+        const payload = context ? { ...this.form, allowUnboundParent: true } : this.form
+        const request = this.form.id ? updateDistCompany(payload) : addDistCompany(payload)
+        request.then(res => {
+          const savedId = this.form.id || (res && res.data)
+          if (!savedId) return this.$modal.msgError('主体保存成功但未返回主体编号，请刷新后重试')
+          this.$modal.msgSuccess('主体资料已保存')
+          this.dialogOpen = false
+          this.applicationContext = null
+          if (context) {
+            this.$router.push({ name: context.returnRoute, query: { applicationId: context.applicationId, companyId: savedId, reason: context.reason } }).catch(() => { this.$modal.msgError('审核页面打开失败，请从菜单重新进入门店升级代理') })
+            return
+          }
+          this.loadList()
+          this.loadCompanyOptions()
+        })
+      })
+    },
     uploadLicense(option) { this.uploadFile('businessLicense', option) }, uploadSeal(option) { this.uploadFile('seal', option) },
     uploadFile(type, option) { if (!this.form.id) return this.$modal.msgError('请先保存主体资料，再上传文件'); uploadDistCompanyFile(this.form.id, type, option.file).then(() => { this.$modal.msgSuccess('文件上传成功'); return getDistCompany(this.form.id) }).then(res => { this.form = { ...this.form, ...(res.data || {}) } }) },
     saveTemplate(row) { updateDistContractTemplate(row).then(() => { this.$modal.msgSuccess('模板配置已保存') }) },
@@ -96,6 +138,7 @@ export default {
 
 <style lang="scss" scoped>
 .company-page { padding: 16px; background: #f5f7fa; min-height: calc(100vh - 84px); }
+.application-context-alert { margin-bottom: 18px; }
 .toolbar-card, .main-card { margin-bottom: 14px; }
 .table-head { display: flex; align-items: center; min-height: 36px; margin-bottom: 12px; }
 .table-tip { margin-left: 14px; color: #909399; font-size: 12px; }

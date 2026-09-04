@@ -4,6 +4,9 @@ import com.ruoyi.backend.entity.dto.AppLoginDTO;
 import com.ruoyi.backend.entity.dto.AppLoginUser;
 import com.ruoyi.backend.entity.dto.AppLoginSelectDTO;
 import com.ruoyi.backend.entity.dto.AppPhoneAuthAccessTokenDTO;
+import com.ruoyi.backend.entity.dto.AppAgentPasswordSetupDTO;
+import com.ruoyi.backend.entity.dto.AppAgentPasswordSetupSmsDTO;
+import com.ruoyi.backend.service.StoreAgentUpgradeService;
 import com.ruoyi.backend.entity.dto.AppRegisterDTO;
 import com.ruoyi.backend.entity.dto.AppSmsCodeSendDTO;
 import com.ruoyi.backend.entity.vo.AppLoginVo;
@@ -34,6 +37,7 @@ public class AppAuthController {
 
     private final IAppAuthService appAuthService;
     private final AppTokenService appTokenService;
+    private final StoreAgentUpgradeService storeAgentUpgradeService;
 
     @Operation(summary = "App统一登录", description = "根据 type/loginType 选择微信登录或手机号密码登录。微信登录面向普通用户，手机号密码登录面向业务员、门店和代理商。")
     @PostMapping("/login")
@@ -53,6 +57,18 @@ public class AppAuthController {
     @PostMapping("/login/select")
     public AjaxResult selectLogin(@Valid @RequestBody AppLoginSelectDTO dto) {
         return AjaxResult.success(appAuthService.selectLoginAccount(dto));
+    }
+
+    @Operation(summary = "发送代理首次设置密码短信", description = "根据一次性设置凭证向代理账号手机号发送设置密码短信。")
+    @PostMapping("/agent/password/setup/sms-code/send")
+    public AjaxResult sendAgentPasswordSetupSms(@Valid @RequestBody AppAgentPasswordSetupSmsDTO dto) {
+        storeAgentUpgradeService.sendSetupSms(dto); return AjaxResult.success();
+    }
+
+    @Operation(summary = "设置代理首次登录密码", description = "使用一次性凭证为升级创建的代理账号设置 App 登录密码。")
+    @PostMapping("/agent/password/setup")
+    public AjaxResult setupAgentPassword(@Valid @RequestBody AppAgentPasswordSetupDTO dto) {
+        storeAgentUpgradeService.setupPassword(dto); return AjaxResult.success();
     }
 
     @Operation(summary = "查询业务员注册可选门店", description = "仅返回启用门店的 ID、名称和地址，供未登录的业务员注册页选择申请加入的门店。")

@@ -1,6 +1,9 @@
 package com.ruoyi.framework.config;
 
+import com.fasterxml.jackson.datatype.jsr310.ser.LocalDateTimeSerializer;
 import jakarta.annotation.PostConstruct;
+import java.text.SimpleDateFormat;
+import java.time.format.DateTimeFormatter;
 import java.util.TimeZone;
 import org.mybatis.spring.annotation.MapperScan;
 import org.springframework.boot.autoconfigure.jackson.Jackson2ObjectMapperBuilderCustomizer;
@@ -20,6 +23,10 @@ import org.springframework.context.annotation.EnableAspectJAutoProxy;
 @MapperScan("com.ruoyi.**.mapper")
 public class ApplicationConfig
 {
+    /** HTTP JSON 统一输出的本地日期时间格式。 */
+    private static final DateTimeFormatter APP_DATE_TIME_FORMATTER =
+        DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
+
     /**
      * 统一固定业务系统的默认时区。
      * 不能继续依赖部署机器/JVM 的默认时区，否则一旦运行环境被设置为 UTC，
@@ -44,8 +51,12 @@ public class ApplicationConfig
     @Bean
     public Jackson2ObjectMapperBuilderCustomizer jacksonObjectMapperCustomization()
     {
+        SimpleDateFormat dateFormat = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss");
+        dateFormat.setTimeZone(APP_TIME_ZONE);
         return jacksonObjectMapperBuilder -> jacksonObjectMapperBuilder
             .timeZone(APP_TIME_ZONE)
+            .dateFormat(dateFormat)
+            .serializers(new LocalDateTimeSerializer(APP_DATE_TIME_FORMATTER))
             .deserializers(new FlexibleLocalDateTimeDeserializer());
     }
 }

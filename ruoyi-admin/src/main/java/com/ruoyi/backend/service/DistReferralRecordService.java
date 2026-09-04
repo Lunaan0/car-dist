@@ -35,6 +35,11 @@ public class DistReferralRecordService extends ServiceImpl<DistReferralRecordMap
         return count > Integer.MAX_VALUE ? Integer.MAX_VALUE : (int) count;
     }
 
+    public int countStoreQualifiedOrders(Long promoterUserId, Long storeId) {
+        if (promoterUserId == null || storeId == null) return 0;
+        return Math.toIntExact(baseMapper.countStoreQualifiedOrders(promoterUserId, storeId));
+    }
+
     /**
      * 统计车主里程碑使用的有效车辆推荐数。该口径不要求交付，但会排除取消、退款和结算冲正，
      * 且同一订单只计一次；门店推荐天然不会进入查询结果。

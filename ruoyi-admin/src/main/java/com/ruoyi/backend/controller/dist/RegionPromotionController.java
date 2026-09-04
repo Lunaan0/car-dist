@@ -3,6 +3,7 @@ package com.ruoyi.backend.controller.dist;
 import com.ruoyi.backend.entity.domain.DistRegionPromotionApplication;
 import com.ruoyi.backend.entity.dto.RegionPromotionApprovalDTO;
 import com.ruoyi.backend.entity.dto.RegionPromotionConfigDTO;
+import com.ruoyi.backend.entity.vo.RegionPromotionApprovalResultVO;
 import com.ruoyi.backend.service.RegionPromotionService;
 import com.ruoyi.common.annotation.Log;
 import com.ruoyi.common.core.domain.Result;
@@ -59,10 +60,11 @@ public class RegionPromotionController {
     @Log(title = "区域公司资格审批", businessType = BusinessType.UPDATE)
     @PreAuthorize("@ss.hasPermi('dist:regionPromotion:audit')")
     @PostMapping("/applications/{id}/approve")
-    public Result<Void> approve(@PathVariable Long id, @Valid @RequestBody RegionPromotionApprovalDTO dto) {
-        return promotionService.approve(id, dto)
-            ? Result.success()
-            : Result.error("申请中的推荐门店已发生变化，申请已失效，请门店重新申请");
+    public Result<RegionPromotionApprovalResultVO> approve(@PathVariable Long id, @Valid @RequestBody RegionPromotionApprovalDTO dto) {
+        RegionPromotionApprovalResultVO result = promotionService.approve(id, dto);
+        return result == null
+            ? Result.error("申请中的推荐门店已发生变化，申请已失效，请门店重新申请")
+            : Result.success(result);
     }
 
     @Log(title = "区域公司资格驳回", businessType = BusinessType.UPDATE)

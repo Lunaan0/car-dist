@@ -138,7 +138,6 @@ public class AppAuthServiceImpl implements IAppAuthService {
         if (userIds == null || !userIds.contains(dto.getUserId())) throw new ServiceException("登录选择已过期，请重新登录");
         DistUser user = distUserService.getById(dto.getUserId());
         if (!isStoreOrAgent(user)) throw new ServiceException("该账号不支持此登录入口");
-        if (!matchesDistUserPassword(dto.getPassword(), user.getPassword())) throw new ServiceException("手机号或密码错误");
         ensureDistUserEnabled(user); ensurePasswordLoginAllowed(user);
         redisCache.deleteObject(key);
         return buildLoginVo(user, user.getRoleType().getCode());
@@ -230,13 +229,14 @@ public class AppAuthServiceImpl implements IAppAuthService {
             ensureDistUserEnabled(passwordUser);
             ensurePasswordLoginAllowed(passwordUser);
             if (verifiedUsers.size() > 1 && shouldSelectAccount(verifiedUsers)) {
+                List<DistUser> selectableUsers = verifiedUsers.stream().filter(AppAuthServiceImpl.this::isStoreOrAgent).toList();
                 AppLoginVo selection = new AppLoginVo();
                 selection.setNeedAccountSelection(true);
                 String challenge = UUID.randomUUID().toString().replace("-", "");
                 redisCache.setCacheObject("app:login:challenge:" + challenge,
-                    verifiedUsers.stream().map(DistUser::getId).toList(), 5, TimeUnit.MINUTES);
+                    selectableUsers.stream().map(DistUser::getId).toList(), 5, TimeUnit.MINUTES);
                 selection.setLoginChallengeToken(challenge);
-                selection.setAccountOptions(verifiedUsers.stream().map(AppAuthServiceImpl.this::toLoginOption).toList());
+                selection.setAccountOptions(selectableUsers.stream().map(AppAuthServiceImpl.this::toLoginOption).toList());
                 return selection;
             }
             if (matchedUsers.size() > 1) throw new ServiceException("该手机号存在多个组织账号，请联系管理员处理");

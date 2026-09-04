@@ -261,10 +261,10 @@
             <el-col :span="12"><el-form-item class="member-dialog-form__item" label="邮箱"><el-input v-model="form.email" /></el-form-item></el-col>
             <el-col v-if="!form.id" :span="12"><el-form-item class="member-dialog-form__item" label="登录密码" prop="password"><el-input v-model="form.password" type="password" show-password autocomplete="new-password" maxlength="20" /></el-form-item></el-col>
             <el-col v-if="!form.id" :span="12"><el-form-item class="member-dialog-form__item" label="确认密码" prop="confirmPassword"><el-input v-model="form.confirmPassword" type="password" show-password autocomplete="new-password" maxlength="20" /></el-form-item></el-col>
-            <el-col :span="12"><el-form-item class="member-dialog-form__item" label="角色类型" prop="roleType"><el-select v-model="form.roleType" @change="handleRoleTypeChange"><el-option v-for="item in roleTypeOptions" :key="item.value" :label="item.label" :value="item.value" /></el-select></el-form-item></el-col>
-            <el-col :span="12"><el-form-item class="member-dialog-form__item" label="组织层级" prop="level"><el-select v-model="form.level" @change="handleLevelChange"><el-option v-for="item in levelOptions" :key="item.value" :label="item.label" :value="item.value" /></el-select></el-form-item></el-col>
-            <el-col :span="12"><el-form-item class="member-dialog-form__item" label="上级账号" prop="parentId"><el-select v-model="form.parentId" clearable :placeholder="isUnassignedStore ? '无代理区域可留空' : '请选择上级账号'"><el-option v-for="item in parentOptions" :key="item.id" :label="item.label" :value="item.id" /></el-select></el-form-item></el-col>
-            <el-col v-if="!(form.roleType === 'store' && !form.id)" :span="12"><el-form-item class="member-dialog-form__item" label="代表主体" prop="companyId"><el-select v-model="form.companyId" clearable filterable placeholder="请选择代表主体"><el-option v-for="item in companyOptionsForForm" :key="item.id" :label="item.label" :value="item.id" /></el-select></el-form-item></el-col>
+            <el-col :span="12"><el-form-item class="member-dialog-form__item" label="角色类型" prop="roleType"><el-select v-model="form.roleType" :disabled="!!agentContext" @change="handleRoleTypeChange"><el-option v-for="item in roleTypeOptions" :key="item.value" :label="item.label" :value="item.value" /></el-select></el-form-item></el-col>
+            <el-col :span="12"><el-form-item class="member-dialog-form__item" label="组织层级" prop="level"><el-select v-model="form.level" :disabled="!!agentContext" @change="handleLevelChange"><el-option v-for="item in levelOptions" :key="item.value" :label="item.label" :value="item.value" /></el-select></el-form-item></el-col>
+            <el-col :span="12"><el-form-item class="member-dialog-form__item" label="上级账号" prop="parentId"><el-select v-model="form.parentId" clearable :disabled="!!agentContext" :placeholder="isUnassignedStore ? '无代理区域可留空' : '请选择上级账号'"><el-option v-for="item in parentOptions" :key="item.id" :label="item.label" :value="item.id" /></el-select></el-form-item></el-col>
+            <el-col v-if="!(form.roleType === 'store' && !form.id)" :span="12"><el-form-item class="member-dialog-form__item" label="代表主体" prop="companyId"><el-select v-model="form.companyId" clearable filterable :disabled="!!agentContext" placeholder="请选择代表主体"><el-option v-for="item in companyOptionsForForm" :key="item.id" :label="item.label" :value="item.id" /></el-select></el-form-item></el-col>
             <el-col :span="12">
               <el-form-item class="member-dialog-form__item" label="账号状态" prop="status">
                 <el-radio-group v-model="form.status" size="small" class="account-status-control">
@@ -273,6 +273,7 @@
                 </el-radio-group>
               </el-form-item>
             </el-col>
+            <el-col v-if="agentContext" :span="24"><el-form-item class="member-dialog-form__item" label="申请区域"><span class="agent-region-preview">{{ [form.provinceName, form.cityName, form.districtName].filter(Boolean).join(' / ') || '-' }}</span></el-form-item></el-col>
             <el-col v-if="form.roleType === 'salesman' || (form.roleType === 'store' && form.id)" :span="12"><el-form-item class="member-dialog-form__item" label="所属门店" prop="storeId"><el-select v-model="form.storeId" filterable placeholder="请选择门店"><el-option v-for="item in storeOptions" :key="item.id" :label="item.storeName" :value="item.id" /></el-select></el-form-item></el-col>
             <template v-if="form.roleType === 'store' && !form.id">
               <el-col :span="12"><el-form-item class="member-dialog-form__item" label="门店名称" prop="storeName"><el-input v-model="form.storeName" maxlength="100" /></el-form-item></el-col>
@@ -404,6 +405,7 @@ import {
 } from '@/api/dist/user'
 import { listDistStoreAll } from '@/api/dist/store'
 import { listDistCompanyOptions } from '@/api/dist/company'
+import { createStoreAgentUpgradeAccount } from '@/api/dist/storeAgentUpgrade'
 import InsightDonutChart from './InsightDonutChart'
 import TreePanel from '@/components/TreePanel'
 import { phoneRule, lengthRule } from '@/utils/dist-form-rules'
@@ -431,6 +433,7 @@ export default {
       parentOptions: [],
       storeOptions: [],
       companyOptions: [],
+      agentContext: null,
       storeReferrerOptions: [],
       storeReferrerQuery: '',
       memberDialogOpen: false,
@@ -784,6 +787,8 @@ export default {
     this.bootstrap()
     if (this.$route.query.action === 'add-store') {
       this.$nextTick(() => this.handleAdd('store'))
+    } else if (this.$route.query.action === 'add-agent') {
+      this.$nextTick(() => this.handleAddAgentFromRoute())
     }
   },
   methods: {
@@ -987,6 +992,7 @@ export default {
       this.getChangeLogList()
     },
     handleAdd(roleType) {
+      this.agentContext = null
       this.form = this.getEmptyForm()
       // 新增时不继承浏览器或上一次弹窗残留值，角色与层级始终从受控选项中初始化。
       this.form.roleType = roleType === 'store' ? 'store' : 'salesman'
@@ -999,6 +1005,40 @@ export default {
         this.resetForm('memberForm')
         this.resetStoreMap()
       })
+    },
+    handleAddAgentFromRoute() {
+      const query = this.$route.query || {}
+      const levelMap = { district: 3, city: 4, province: 5 }
+      const roleMap = { district: 'district_agent', city: 'city_agent', province: 'province_agent' }
+      const level = levelMap[query.targetLevel]
+      const roleType = roleMap[query.targetLevel]
+      if (!query.applicationId || !level || !roleType) {
+        this.$modal.msgError('申请账号上下文不完整，请从门店升级代理审核页重新操作')
+        return
+      }
+      this.agentContext = {
+        applicationId: query.applicationId,
+        companyId: query.companyId ? Number(query.companyId) : undefined,
+        parentId: query.parentId ? Number(query.parentId) : undefined,
+        targetLevel: query.targetLevel
+      }
+      this.form = this.getEmptyForm(false)
+      this.form.username = `agent_${query.applicationId}`
+      this.form.realName = query.applicantName || undefined
+      this.form.phone = query.applicantPhone || undefined
+      this.form.roleType = roleType
+      this.form.level = level
+      this.form.companyId = this.agentContext.companyId
+      this.form.parentId = this.agentContext.parentId
+      this.form.provinceName = query.provinceName || undefined
+      this.form.cityName = query.cityName || undefined
+      this.form.districtName = query.districtName || undefined
+      this.form.password = '123456'
+      this.form.confirmPassword = '123456'
+      this.memberDialogTitle = '新增代理账号'
+      this.memberDialogOpen = true
+      this.loadParentOptions(level, undefined)
+      this.$nextTick(() => this.resetForm('memberForm'))
     },
     handleEdit(row) {
       getDistUser(row.id).then(response => {
@@ -1326,8 +1366,25 @@ export default {
         if (payload.roleType === 'store' && !payload.id) {
           payload.companyId = null
         }
-        const request = this.form.id ? updateDistUser(payload) : addDistUser(payload)
-        request.then(() => {
+        const request = this.agentContext
+          ? createStoreAgentUpgradeAccount(this.agentContext.applicationId, {
+            companyId: this.form.companyId,
+            username: this.form.username,
+            realName: this.form.realName,
+            phone: this.form.phone,
+            password: this.form.password
+          })
+          : (this.form.id ? updateDistUser(payload) : addDistUser(payload))
+        request.then(response => {
+          if (this.agentContext) {
+            const context = this.agentContext
+            const responseData = response && response.data ? response.data : {}
+            this.$modal.msgSuccess('代理账号新增成功，即将返回审核页面')
+            this.memberDialogOpen = false
+            this.agentContext = null
+            this.$router.push({ name: 'StoreAgentUpgrade', query: { applicationId: context.applicationId, companyId: context.companyId, agentUserId: responseData.userId } })
+            return
+          }
           this.$modal.msgSuccess(this.form.id ? '修改成功' : '新增成功')
           this.memberDialogOpen = false
           this.afterMutation()
@@ -1434,6 +1491,14 @@ export default {
 .account-status-control {
   display: inline-flex;
   vertical-align: middle;
+}
+
+.agent-region-preview {
+  display: inline-block;
+  padding: 7px 12px;
+  border-radius: 4px;
+  color: #606266;
+  background: #f5f7fa;
 }
 
 ::v-deep .account-status-control .el-radio-button__inner {

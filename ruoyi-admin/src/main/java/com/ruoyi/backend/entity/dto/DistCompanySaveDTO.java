@@ -11,6 +11,8 @@ import java.time.LocalDate;
 public class DistCompanySaveDTO {
     private Long id;
     private Long parentId;
+    /** 门店升级申请允许先建立无上级主体，待对应层级代理账号建立后再补齐组织链。 */
+    private Boolean allowUnboundParent;
     @NotBlank(message = "主体层级不能为空")
     private String companyType;
     @NotBlank(message = "主体名称不能为空")

@@ -65,7 +65,7 @@ public class DistHomeContentController {
     }
 
     /**
-     * 首页内容文件统一保存至 OSS，表中仅保存返回的稳定访问地址。
+     * 首页内容文件统一保存至 OSS，表中仅保存返回的对象键。
      * 视频和手册不落在应用服务器磁盘，避免发布、扩容或清理临时文件时破坏已发布内容。
      */
     @PreAuthorize("@ss.hasAnyPermi('dist:homeContent:add,dist:homeContent:edit')")

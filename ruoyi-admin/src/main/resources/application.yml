@@ -107,6 +107,15 @@ user:
 
 # Spring配置
 spring:
+  # HTTP 参数绑定与 JSON 时间统一使用业务约定格式；LocalDate/LocalTime 仍保持各自语义。
+  mvc:
+    format:
+      date: yyyy-MM-dd
+      time: HH:mm:ss
+      date-time: yyyy-MM-dd HH:mm:ss
+  jackson:
+    date-format: yyyy-MM-dd HH:mm:ss
+    time-zone: Asia/Shanghai
   rabbitmq:
     host: ${RABBITMQ_HOST:localhost}
     port: ${RABBITMQ_PORT:5672}
@@ -210,6 +219,7 @@ aliyun:
       system_announcement: SMS_337381093
       app_register: SMS_337381093
       app_update_phone: SMS_337381093
+      store_agent_upgrade_password_setup: ${ALIYUN_SMS_STORE_AGENT_UPGRADE_PASSWORD_SETUP_TEMPLATE_CODE:SMS_337381093}
   phone-auth:
     enabled: false
     endpoint: dypnsapi.aliyuncs.com

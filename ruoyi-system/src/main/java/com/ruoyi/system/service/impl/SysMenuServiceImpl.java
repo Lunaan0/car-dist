@@ -551,8 +551,14 @@ public class SysMenuServiceImpl implements ISysMenuService
         for (Iterator<SysMenu> iterator = list.iterator(); iterator.hasNext();)
         {
             SysMenu t = (SysMenu) iterator.next();
+            // 历史数据可能将根菜单的 parent_id 保存为 NULL；系统约定根节点为 0，
+            // 在菜单树边界归一化，避免 Long 自动拆箱触发 NPE，同时保证后续路由构建逻辑一致。
+            if (t.getParentId() == null)
+            {
+                t.setParentId(MENU_ROOT_ID);
+            }
             // 一、根据传入的某个父节点ID,遍历该父节点的所有子节点
-            if (t.getParentId() == parentId)
+            if (t.getParentId().longValue() == parentId)
             {
                 recursionFn(list, t);
                 returnList.add(t);
@@ -591,7 +597,8 @@ public class SysMenuServiceImpl implements ISysMenuService
         while (it.hasNext())
         {
             SysMenu n = (SysMenu) it.next();
-            if (n.getParentId().longValue() == t.getMenuId().longValue())
+            if (n.getParentId() != null && t.getMenuId() != null
+                    && n.getParentId().longValue() == t.getMenuId().longValue())
             {
                 tlist.add(n);
             }

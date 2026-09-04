@@ -17,7 +17,6 @@ import com.ruoyi.extend.enums.ObjectStorageAccessPolicy;
 import com.ruoyi.extend.service.ObjectStorageService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.web.multipart.MultipartFile;
 
@@ -57,11 +56,7 @@ public class DistHomeContentServiceImpl extends ServiceImpl<DistHomeContentMappe
 
     @Override
     public void addContent(DistHomeContentSaveDTO saveDTO) {
-        try {
-            save(newContent(saveDTO));
-        } catch (DuplicateKeyException exception) {
-            throw singletonContentException();
-        }
+        save(newContent(saveDTO));
     }
 
     @Override
@@ -71,11 +66,7 @@ public class DistHomeContentServiceImpl extends ServiceImpl<DistHomeContentMappe
         }
         DistHomeContent content = requireContent(saveDTO.getId());
         fillContent(content, saveDTO);
-        try {
-            updateById(content);
-        } catch (DuplicateKeyException exception) {
-            throw singletonContentException();
-        }
+        updateById(content);
     }
 
     @Override
@@ -106,11 +97,11 @@ public class DistHomeContentServiceImpl extends ServiceImpl<DistHomeContentMappe
 
     @Override
     public List<DistHomeContentVO> listEnabledForApp() {
-        // App 仅取得已启用记录；数据按类型、排序和主键稳定排列，前端可直接分组展示。
+        // App 仅取得已启用记录；排序优先级由运营配置控制，类型和主键只作为稳定的并列规则。
         return list(new LambdaQueryWrapper<DistHomeContent>()
             .eq(DistHomeContent::getStatus, "0")
-            .orderByAsc(DistHomeContent::getContentType)
             .orderByAsc(DistHomeContent::getSortOrder)
+            .orderByAsc(DistHomeContent::getContentType)
             .orderByDesc(DistHomeContent::getId)).stream().map(this::toView).collect(Collectors.toList());
     }
 
@@ -138,51 +129,48 @@ public class DistHomeContentServiceImpl extends ServiceImpl<DistHomeContentMappe
         validateObjectKey(coverObjectKey, "cover");
         String targetUrl = StringUtils.trim(saveDTO.getTargetUrl());
         String contentObjectKey = StringUtils.trim(saveDTO.getContentObjectKey());
-        validateContentFields(contentType, targetUrl, contentObjectKey);
-        checkSingletonEnabled(content.getId(), contentType, status);
+        String mediaType = resolveMediaType(contentType, saveDTO.getMediaType(), targetUrl);
+        validateContentFields(contentType, mediaType, targetUrl, contentObjectKey);
         content.setTitle(StringUtils.trim(saveDTO.getTitle()));
         content.setContentType(contentType);
+        content.setMediaType(mediaType);
         content.setCoverObjectKey(coverObjectKey);
-        content.setTargetUrl(contentType == HomeContentType.AD ? targetUrl : null);
-        content.setContentObjectKey(contentType == HomeContentType.AD ? null : contentObjectKey);
+        content.setTargetUrl(contentType == HomeContentType.AD && "link".equals(mediaType) ? targetUrl : null);
+        content.setContentObjectKey((contentType == HomeContentType.VIDEO || contentType == HomeContentType.MANUAL
+                || (contentType == HomeContentType.AD && "video".equals(mediaType))) ? contentObjectKey : null);
         content.setSortOrder(saveDTO.getSortOrder());
         content.setStatus(status);
     }
 
-    private void validateContentFields(HomeContentType contentType, String targetUrl, String contentObjectKey) {
+    private void validateContentFields(HomeContentType contentType, String mediaType, String targetUrl, String contentObjectKey) {
         if (contentType == HomeContentType.AD) {
-            if (StringUtils.isEmpty(targetUrl)) {
-                throw new ServiceException("广告跳转地址不能为空");
+            if ("link".equals(mediaType)) {
+                if (StringUtils.isEmpty(targetUrl)) throw new ServiceException("外部广告跳转地址不能为空");
+                if (!targetUrl.startsWith("/pages/") && !targetUrl.startsWith("https://")) {
+                    throw new ServiceException("外部广告跳转地址仅支持HTTPS外链或/pages/开头的小程序页面");
+                }
+                if (StringUtils.isNotEmpty(contentObjectKey)) throw new ServiceException("外部广告不允许上传内容文件");
+            } else if ("image".equals(mediaType)) {
+                if (StringUtils.isNotEmpty(targetUrl) || StringUtils.isNotEmpty(contentObjectKey)) {
+                    throw new ServiceException("图片广告不允许填写跳转地址或上传内容文件");
+                }
+            } else if ("video".equals(mediaType)) {
+                if (StringUtils.isNotEmpty(targetUrl)) throw new ServiceException("视频广告不允许填写跳转地址");
+                validateObjectKey(contentObjectKey, "video");
+            } else {
+                throw new ServiceException("广告媒体类型不合法");
             }
-            if (targetUrl.startsWith("/pages/") || targetUrl.startsWith("https://")) {
-                return;
-            }
-            throw new ServiceException("广告跳转地址仅支持HTTPS外链或/pages/开头的小程序页面");
-        }
-        if (StringUtils.isNotEmpty(targetUrl)) {
-            throw new ServiceException("视频和手册不允许填写跳转地址，请上传对应文件");
-        }
-        validateObjectKey(contentObjectKey, contentType == HomeContentType.VIDEO ? "video" : "manual");
-    }
-
-    private void checkSingletonEnabled(Long currentId, HomeContentType contentType, String status) {
-        if (!"0".equals(status) || contentType == HomeContentType.AD) {
             return;
         }
-        boolean exists = exists(new LambdaQueryWrapper<DistHomeContent>()
-            .eq(DistHomeContent::getContentType, contentType)
-            .eq(DistHomeContent::getStatus, "0")
-            .ne(currentId != null, DistHomeContent::getId, currentId));
-        if (exists) {
-            throw new ServiceException("默认视频和使用手册每种类型只能启用一条，请先停用现有内容");
-        }
+        if (StringUtils.isNotEmpty(targetUrl)) throw new ServiceException("学习视频和手册不允许填写跳转地址");
+        validateObjectKey(contentObjectKey, contentType == HomeContentType.VIDEO ? "video" : "manual");
     }
 
     private boolean isAllowedUpload(String fileType, String contentType) {
         if ("cover".equals(fileType)) {
             return contentType != null && contentType.startsWith("image/");
         }
-        if ("video".equals(fileType)) {
+        if ("video".equals(fileType) || "ad-video".equals(fileType)) {
             return "video/mp4".equals(contentType);
         }
         return "manual".equals(fileType) && "application/pdf".equals(contentType);
@@ -221,8 +209,8 @@ public class DistHomeContentServiceImpl extends ServiceImpl<DistHomeContentMappe
                 || lowerKey.endsWith(".jpeg") || lowerKey.endsWith(".webp") || lowerKey.endsWith(".gif"))) {
             throw new ServiceException("封面必须使用图片文件");
         }
-        if ("video".equals(fileType) && !lowerKey.endsWith(".mp4")) {
-            throw new ServiceException("默认视频必须使用 MP4 文件");
+        if (("video".equals(fileType) || "ad-video".equals(fileType)) && !lowerKey.endsWith(".mp4")) {
+            throw new ServiceException("视频必须使用 MP4 文件");
         }
         if ("manual".equals(fileType) && !lowerKey.endsWith(".pdf")) {
             throw new ServiceException("使用手册必须使用 PDF 文件");
@@ -256,8 +244,19 @@ public class DistHomeContentServiceImpl extends ServiceImpl<DistHomeContentMappe
         }
     }
 
-    private ServiceException singletonContentException() {
-        return new ServiceException("默认视频和使用手册每种类型只能启用一条，请先停用现有内容");
+    /** 广告媒体单独建模；旧请求未带媒体类型时，有链接则兼容推导为外部广告，否则默认为图片广告。 */
+    private String resolveMediaType(HomeContentType contentType, String requestedMediaType, String targetUrl) {
+        if (contentType == HomeContentType.AD) {
+            if (StringUtils.isEmpty(requestedMediaType)) return StringUtils.isNotEmpty(targetUrl) ? "link" : "image";
+            if ("external_ad".equalsIgnoreCase(requestedMediaType)) return "link";
+            if ("link".equalsIgnoreCase(requestedMediaType)) return "link";
+            if ("image".equalsIgnoreCase(requestedMediaType)) return "image";
+            if ("video".equalsIgnoreCase(requestedMediaType)) return "video";
+            throw new ServiceException("广告媒体类型不合法");
+        }
+        if (contentType == HomeContentType.VIDEO) return "video";
+        if (contentType == HomeContentType.MANUAL) return "pdf";
+        throw new ServiceException("首页内容类型不合法");
     }
 
     private HomeContentType resolveRequiredType(String code) {
