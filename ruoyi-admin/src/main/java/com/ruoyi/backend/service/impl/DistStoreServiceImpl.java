@@ -11,6 +11,7 @@ import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
 import com.ruoyi.backend.entity.domain.DistStore;
 import com.ruoyi.backend.entity.dto.DistStoreContractProofUpdateDTO;
+import com.ruoyi.backend.entity.dto.DistStoreContractProofAppendDTO;
 import com.ruoyi.backend.entity.dto.DistStoreRegionUpdateDTO;
 import com.ruoyi.backend.service.DistAccessScopeService;
 import com.ruoyi.backend.service.ContractDisplayText;
@@ -47,7 +48,7 @@ public class DistStoreServiceImpl extends ServiceImpl<DistStoreMapper, DistStore
         }
         IPage<DistStoreManageVo> result = baseMapper.selectManagePage(page, storeName, status, contractStatus, storeIds);
         result.getRecords().forEach(item -> item.setContractStatusText(
-            formatStoreContractStatus(item.getContractStatus())));
+            formatStoreContractStatus(item.getContractStatus(), item.getContractUrl())));
         return result;
     }
 
@@ -101,6 +102,40 @@ public class DistStoreServiceImpl extends ServiceImpl<DistStoreMapper, DistStore
             .set(DistStore::getUpdateTime, java.time.LocalDateTime.now()));
         if (!updated) {
             throw new ServiceException("保存门店签约证明失败");
+        }
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void appendContractProof(Long id, DistStoreContractProofAppendDTO dto) {
+        distAccessScopeService.assertStoreAccessible(id, true);
+        // 续传与审核共用行锁，保证追加附件时不会读取到正在变更的签约证明列表。
+        DistStore existing = baseMapper.selectByIdForUpdate(id);
+        if (existing == null) {
+            throw new ServiceException("门店不存在");
+        }
+        if (!"signed".equalsIgnoreCase(existing.getContractStatus())) {
+            throw new ServiceException("仅已签约门店支持续传证明");
+        }
+        String appendedUrls = normalizeContractProofUrls(dto.getContractUrl());
+        if (appendedUrls.isEmpty()) {
+            throw new ServiceException("请先上传续传证明");
+        }
+        // 将历史附件与本次新增附件统一去重并校验总数，避免前端绕过剩余数量限制。
+        String mergedUrls = normalizeContractProofUrls(
+            existing.getContractUrl() == null ? appendedUrls : existing.getContractUrl() + "," + appendedUrls);
+        if (mergedUrls.length() > 2000) {
+            throw new ServiceException("续传证明地址不能超过2000个字符");
+        }
+        boolean updated = update(new LambdaUpdateWrapper<DistStore>()
+            .eq(DistStore::getId, id)
+            // 使用锁内读取到的原始状态参与 CAS，兼容历史数据中可能存在的大写状态值。
+            .eq(DistStore::getContractStatus, existing.getContractStatus())
+            .set(DistStore::getContractUrl, mergedUrls)
+            .set(DistStore::getUpdateBy, SecurityUtils.getUsername())
+            .set(DistStore::getUpdateTime, java.time.LocalDateTime.now()));
+        if (!updated) {
+            throw new ServiceException("保存续传证明失败，请刷新后重试");
         }
     }
 
@@ -212,12 +247,17 @@ public class DistStoreServiceImpl extends ServiceImpl<DistStoreMapper, DistStore
         }
         DistStoreDetailVO detail = new DistStoreDetailVO();
         BeanUtils.copyProperties(store, detail);
-        detail.setContractStatusText(formatStoreContractStatus(store.getContractStatus()));
+        detail.setContractStatusText(formatStoreContractStatus(store.getContractStatus(), store.getContractUrl()));
         return detail;
     }
 
     /** 门店的 rejected 表示线下证明审核驳回，不复用电子签约“已拒签”的展示文案。 */
-    private String formatStoreContractStatus(String status) {
+    private String formatStoreContractStatus(String status, String contractUrl) {
+        // 兼容历史上被电子签事件误推进的记录：只要仍有证明附件，管理端应按待审核展示。
+        if ("pending_sign".equalsIgnoreCase(status)
+            && contractUrl != null && !contractUrl.isBlank()) {
+            return "待审核";
+        }
         return "rejected".equalsIgnoreCase(status) ? "审核驳回" : ContractDisplayText.contractStatus(status);
     }
 

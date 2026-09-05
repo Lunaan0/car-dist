@@ -1411,7 +1411,17 @@ public class DistContractSignRecordServiceImpl extends ServiceImpl<DistContractS
             if (group == null) break;
         }
         if (group == null || !"group".equals(group.getCompanyType())) {
-            throw new ServiceException("代理分公司未归属集团签约主体");
+            // 省、市、区县主体可以先挂集团根主体，直接上级代理稍后再建立。
+            // 协议甲方仍固定为集团主公司，不因为代理账号的区域父链暂缺而阻断登录后的协议发起。
+            group = distCompanyMapper.selectOne(new LambdaQueryWrapper<DistCompany>()
+                    .eq(DistCompany::getCompanyType, "group")
+                    .eq(DistCompany::getStatus, "0")
+                    .isNull(DistCompany::getParentId)
+                    .orderByAsc(DistCompany::getId)
+                    .last("LIMIT 1"), false);
+            if (group == null) {
+                throw new ServiceException("请先配置集团主公司签约主体");
+            }
         }
         String templateKey = agentCompany.getCompanyType() + "_operation";
         DistContractTemplate template = distContractTemplateMapper.selectOne(

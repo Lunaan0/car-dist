@@ -30,6 +30,11 @@ public class DistRegionPromotionApplication extends BaseEntity {
     private String activeKey;
     private Long targetCompanyId;
     private Long agentUserId;
+    /** 升级申请沿用的原代理账号及其历史申请。 */
+    private Long upgradeFromAgentUserId;
+    private String upgradeFromLevel;
+    private Long upgradeFromApplicationId;
+    private LocalDateTime upgradedAt;
     private LocalDateTime submittedAt;
     private LocalDateTime approvedAt;
     private LocalDateTime rejectedAt;

@@ -34,7 +34,10 @@ public class StoreContractProofAuditService {
         if (store == null) {
             throw new ServiceException("门店不存在");
         }
-        if (!"pending".equalsIgnoreCase(store.getContractStatus())) {
+        String currentStatus = store.getContractStatus();
+        boolean legacyPendingSign = "pending_sign".equalsIgnoreCase(currentStatus)
+            && StringUtils.isNotEmpty(store.getContractUrl());
+        if (!"pending".equalsIgnoreCase(currentStatus) && !legacyPendingSign) {
             throw new ServiceException("当前门店不处于待审核状态，请刷新后重试");
         }
         if (StringUtils.isEmpty(store.getContractUrl())) {
@@ -58,10 +61,11 @@ public class StoreContractProofAuditService {
             contractSignRecordService.approveOfflineStoreContractProof(storeId, store.getContractUrl());
         }
 
-        // 审核通过时，合同领域服务已在同一事务中同步门店为 signed；审核驳回则由本服务把 pending
-        // 落为 rejected。两条路径分别带上预期状态，避免并发请求覆盖已经发生的签约事实。
+        // 审核通过时，合同领域服务已在同一事务中同步门店为 signed；审核驳回则由本服务把当前待审核状态
+        // （pending 或历史 pending_sign）落为 rejected。两条路径分别带上预期状态，避免并发请求覆盖已发生的签约事实。
         boolean approved = "approved".equals(result);
-        String expectedStatus = approved ? "signed" : "pending";
+        // 驳回只需把当前待审核状态落为 rejected；历史误进入 pending_sign 的记录也必须使用其原状态做 CAS。
+        String expectedStatus = approved ? "signed" : currentStatus;
         int updated = distStoreMapper.update(null, new LambdaUpdateWrapper<DistStore>()
             .eq(DistStore::getId, storeId)
             .eq(DistStore::getContractProofVersion, dto.getProofVersion())

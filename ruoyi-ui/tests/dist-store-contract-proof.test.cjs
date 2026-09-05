@@ -19,6 +19,10 @@ const storeApi = fs.readFileSync(
   path.resolve(__dirname, '../src/api/dist/store.js'),
   'utf8'
 )
+const controller = fs.readFileSync(
+  path.resolve(__dirname, '../../ruoyi-admin/src/main/java/com/ruoyi/backend/controller/DistStoreController.java'),
+  'utf8'
+)
 const storeMapper = fs.readFileSync(
   path.resolve(__dirname, '../../ruoyi-admin/src/main/resources/mapper/DistStoreMapper.xml'),
   'utf8'
@@ -78,10 +82,28 @@ test('待审核门店提供受权限保护的审核入口和版本化请求', ()
 })
 
 test('审核入口仅面向待审核证明，已签约或取消的证明不可再修改', () => {
-  assert.match(page, /scope\.row\.contractStatus === 'pending'/)
+  assert.match(page, /v-if="canAudit\(scope\.row\)"/)
+  assert.match(page, /status === 'pending_sign' && this\.contractProofFiles\(row && row\.contractUrl\)\.length > 0/)
   assert.match(page, /!\['signed', 'cancelled'\]\.includes\(String\(row\.contractStatus \|\| ''\)\.toLowerCase\(\)\)/)
   assert.match(page, /result === 'rejected' && !this\.auditForm\.remark/)
   assert.match(page, /确认\$\{actionText\}该门店的签约证明吗？/)
+})
+
+test('待审核筛选会兼容历史待签署证明记录', () => {
+  assert.match(storeMapper, /contractStatus == 'pending'/)
+  assert.match(storeMapper, /s\.contract_status = 'pending_sign'/)
+  assert.match(storeMapper, /s\.contract_url IS NOT NULL/)
+  assert.match(page, /contractStatus: 'pending'/)
+})
+
+test('已签约门店详情支持续传证明且不重新审核', () => {
+  assert.match(page, /签约证明[\s\S]*canAppendProof\(detail\)[\s\S]*续传证明/)
+  assert.match(page, /appendDistStoreContractProof\(/)
+  assert.match(page, /续传证明已保存，无需重新审核/)
+  assert.match(storeApi, /\/dist-store\/'.*contract-proof\/append/)
+  assert.match(controller, /@PutMapping\("\/\{id\}\/contract-proof\/append"\)/)
+  assert.match(service, /仅已签约门店支持续传证明/)
+  assert.match(service, /getContractStatus\(\)\)/)
 })
 
 test('门店列表查询不会被写操作防重复提交规则误拦截', () => {

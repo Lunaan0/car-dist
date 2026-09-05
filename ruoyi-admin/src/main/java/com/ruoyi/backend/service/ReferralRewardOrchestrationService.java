@@ -614,7 +614,21 @@ public class ReferralRewardOrchestrationService {
         if (storeId == null || storeId <= 0 || userId <= 0) {
             return;
         }
+        // 后台创建门店时若已上传线下签约证明，证明本身应进入人工审核，不能再被账号启用事件推进到电子签待签署。
+        // 保留 store 为空时的旧兼容行为，便于历史事件在门店查询暂不可用时继续走原合同准备流程。
+        DistStore store = storeService.getById(storeId);
+        if (store != null && hasPendingOfflineProof(store)) {
+            return;
+        }
         contractSignRecordService.prepareStoreCooperationContract(userId, storeId);
+    }
+
+    private boolean hasPendingOfflineProof(DistStore store) {
+        String status = store.getContractStatus();
+        return store.getContractUrl() != null && !store.getContractUrl().isBlank()
+            && ("pending".equalsIgnoreCase(status)
+                || "pending_sign".equalsIgnoreCase(status)
+                || "rejected".equalsIgnoreCase(status));
     }
 
     /**
@@ -632,7 +646,7 @@ public class ReferralRewardOrchestrationService {
             createStoreContractReward(storeId);
             return;
         }
-        if (store.getUserId() != null) {
+        if (store.getUserId() != null && !hasPendingOfflineProof(store)) {
             contractSignRecordService.prepareStoreCooperationContract(store.getUserId(), storeId);
         }
     }

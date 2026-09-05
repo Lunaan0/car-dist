@@ -25,6 +25,10 @@ public class StoreAgentUpgradeApplicationVO {
     private Long targetCompanyId;
     private String targetCompanyName;
     private Long agentUserId;
+    private Long upgradeFromAgentUserId;
+    private String upgradeFromLevel;
+    private Long upgradeFromApplicationId;
+    private LocalDateTime upgradedAt;
     private String agentUsername;
     private String agentName;
     private String agentPhone;

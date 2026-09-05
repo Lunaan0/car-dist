@@ -5,7 +5,10 @@
         <div class="tree-selection-card">
           <div class="tree-selection-card__head">
             <span class="tree-selection-card__title">当前筛选</span>
-            <el-button type="text" size="mini" @click="resetTreeFilter">查看全部</el-button>
+            <span>
+              <el-button type="text" size="mini" @click="resetTreeFilter">查看全部</el-button>
+              <el-button type="text" size="mini" icon="el-icon-refresh" :loading="treeLoading" @click="refreshOrganization">刷新组织</el-button>
+            </span>
           </div>
           <el-tooltip
             effect="dark"
@@ -263,7 +266,7 @@
             <el-col v-if="!form.id" :span="12"><el-form-item class="member-dialog-form__item" label="确认密码" prop="confirmPassword"><el-input v-model="form.confirmPassword" type="password" show-password autocomplete="new-password" maxlength="20" /></el-form-item></el-col>
             <el-col :span="12"><el-form-item class="member-dialog-form__item" label="角色类型" prop="roleType"><el-select v-model="form.roleType" :disabled="!!agentContext" @change="handleRoleTypeChange"><el-option v-for="item in roleTypeOptions" :key="item.value" :label="item.label" :value="item.value" /></el-select></el-form-item></el-col>
             <el-col :span="12"><el-form-item class="member-dialog-form__item" label="组织层级" prop="level"><el-select v-model="form.level" :disabled="!!agentContext" @change="handleLevelChange"><el-option v-for="item in levelOptions" :key="item.value" :label="item.label" :value="item.value" /></el-select></el-form-item></el-col>
-            <el-col :span="12"><el-form-item class="member-dialog-form__item" label="上级账号" prop="parentId"><el-select v-model="form.parentId" clearable :disabled="!!agentContext" :placeholder="isUnassignedStore ? '无代理区域可留空' : '请选择上级账号'"><el-option v-for="item in parentOptions" :key="item.id" :label="item.label" :value="item.id" /></el-select></el-form-item></el-col>
+            <el-col :span="12"><el-form-item class="member-dialog-form__item" label="上级账号" prop="parentId"><el-select v-model="form.parentId" clearable :disabled="!!agentContext" :placeholder="form.id ? '编辑时可不绑定上级账号' : (isUnassignedStore ? '无代理区域可留空' : '请选择上级账号')"><el-option v-for="item in parentOptions" :key="item.id" :label="item.label" :value="item.id" /></el-select></el-form-item></el-col>
             <el-col v-if="!(form.roleType === 'store' && !form.id)" :span="12"><el-form-item class="member-dialog-form__item" label="代表主体" prop="companyId"><el-select v-model="form.companyId" clearable filterable :disabled="!!agentContext" placeholder="请选择代表主体"><el-option v-for="item in companyOptionsForForm" :key="item.id" :label="item.label" :value="item.id" /></el-select></el-form-item></el-col>
             <el-col :span="12">
               <el-form-item class="member-dialog-form__item" label="账号状态" prop="status">
@@ -394,6 +397,7 @@ import {
   getDistUserParentOptions,
   getDistUserStoreReferrerOptions,
   getDistUserTree,
+  refreshDistUserOrganization,
   listDistUser,
   listDistUserChangeLog,
   resetDistUserPassword,
@@ -557,7 +561,7 @@ export default {
       // - username/realName：必填 + 长度上限（账号 32、姓名 32）
       // - phone：必填 + 11 位手机号正则
       // - roleType/level/jobStatus：必选（change 触发）
-              // - parentId：门店可为空（用于尚未配置区域代理的区域），其余层级仍需上级账号
+      // - parentId：新增门店可为空（用于尚未配置区域代理的区域），编辑已有账号时可暂不绑定上级
       // - status：账号状态必选（Boolean，true 停用 / false 启用，必须有值）
       memberRules: {
         username: [
@@ -606,6 +610,10 @@ export default {
         parentId: [
           {
             validator: (rule, value, callback) => {
+              // 编辑档案不强制调整组织关系；上级绑定由独立的“绑定上下级”操作维护。
+              if (this.form.id) {
+                return callback()
+              }
               // 总部和新增门店（允许暂未配置区域代理）无上级账号时均可通过校验。
               if (Number(this.form.level) === 6 || this.isUnassignedStore) {
                 return callback()
@@ -865,6 +873,18 @@ export default {
             treePanel.setCurrentKey(this.queryParams.treeNodeId || null)
           }
         })
+      }).finally(() => {
+        this.treeLoading = false
+      })
+    },
+    refreshOrganization() {
+      this.treeLoading = true
+      refreshDistUserOrganization().then(response => {
+        const result = response.data || {}
+        this.$message.success(`组织关系已刷新，调整主体 ${result.companyChanges || 0} 个，账号 ${result.agentChanges || 0} 个`)
+        this.loadTree()
+        this.loadDashboard()
+        this.getMemberList()
       }).finally(() => {
         this.treeLoading = false
       })

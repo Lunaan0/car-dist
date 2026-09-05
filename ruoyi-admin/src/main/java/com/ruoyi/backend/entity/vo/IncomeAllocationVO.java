@@ -10,6 +10,7 @@ public class IncomeAllocationVO {
     private Long id;
     private Long orderId;
     private String orderNo;
+    private String sourceType;
     private Long beneficiaryUserId;
     private String beneficiaryName;
     private Long storeId;

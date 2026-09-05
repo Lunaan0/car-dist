@@ -14,6 +14,9 @@ public class RegionPromotionApprovalResultVO {
     private String companyName;
     private Long parentUserId;
     private String parentUserName;
+    private String parentSource;
+    private Boolean parentFallback;
+    private Boolean rebindPending;
     private String activationStatus;
     private String passwordSetupStatus;
 }

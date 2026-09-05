@@ -4,6 +4,7 @@ import java.util.List;
 
 import com.ruoyi.backend.entity.domain.DistStore;
 import com.ruoyi.backend.entity.dto.DistStoreContractProofUpdateDTO;
+import com.ruoyi.backend.entity.dto.DistStoreContractProofAppendDTO;
 import com.ruoyi.backend.entity.dto.DistStoreContractProofAuditDTO;
 import com.ruoyi.backend.entity.dto.DistStoreRegionUpdateDTO;
 import com.ruoyi.backend.entity.vo.DistStoreManageVo;
@@ -78,6 +79,15 @@ public class DistStoreController {
     @PutMapping
     public Result<Void> edit(@Validated @RequestBody DistStoreContractProofUpdateDTO dto) {
         distStoreService.updateContractProof(dto);
+        return Result.success();
+    }
+
+    @PreAuthorize("@ss.hasPermi('dist:store:edit')")
+    @Log(title = "续传门店签约证明", businessType = BusinessType.UPDATE)
+    @PutMapping("/{id}/contract-proof/append")
+    public Result<Void> appendContractProof(@PathVariable Long id,
+                                            @Validated @RequestBody DistStoreContractProofAppendDTO dto) {
+        distStoreService.appendContractProof(id, dto);
         return Result.success();
     }
 

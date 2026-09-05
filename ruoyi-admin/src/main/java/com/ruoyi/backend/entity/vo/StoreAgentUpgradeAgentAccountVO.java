@@ -16,4 +16,7 @@ public class StoreAgentUpgradeAgentAccountVO {
     private String companyName;
     private Long parentId;
     private String parentName;
+    private String parentSource;
+    private Boolean parentFallback;
+    private Boolean rebindPending;
 }

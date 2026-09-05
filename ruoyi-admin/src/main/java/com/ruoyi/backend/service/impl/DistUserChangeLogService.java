@@ -16,12 +16,12 @@ import java.util.Map;
 /** 统一记录分销成员档案和组织关系的变更快照。 */
 @Component
 @RequiredArgsConstructor
-class DistUserChangeLogService {
+public class DistUserChangeLogService {
 
     private final DistUserChangeLogMapper distUserChangeLogMapper;
     private final ObjectMapper objectMapper;
 
-    void record(Long userId, String changeType, String actionName, DistUser before, DistUser after,
+    public void record(Long userId, String changeType, String actionName, DistUser before, DistUser after,
                 String summary, String remark) {
         DistUserChangeLog log = new DistUserChangeLog();
         log.setUserId(userId);

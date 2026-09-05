@@ -26,6 +26,12 @@ public interface IDistCompanyService {
 
     List<DistCompanyOptionVO> listOptions(String companyType);
 
+    /**
+     * 返回指定层级的主体完整快照，供审核诊断区分停用、区域缺失和区域不匹配。
+     * 该方法不用于普通下拉框，不能替换 listOptions 的“仅启用主体”语义。
+     */
+    List<DistCompany> listBindingCandidates(String companyType);
+
     Long saveCompany(DistCompanySaveDTO dto);
 
     void removeCompany(Long id);

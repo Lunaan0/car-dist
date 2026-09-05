@@ -24,6 +24,8 @@ public class DistIncomeAllocation extends BaseEntity {
     private String idempotencyKey;
     private Long orderId;
     private String orderNo;
+    /** 业务来源类型，配件/充电/维保/救援等非购车订单使用。 */
+    private String sourceType;
     private Long beneficiaryUserId;
     private String beneficiaryName;
     private Long storeId;

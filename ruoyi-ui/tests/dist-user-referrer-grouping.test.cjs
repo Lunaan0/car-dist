@@ -44,4 +44,9 @@ test('新增账号弹窗重置受控角色层级并关闭自动填充', () => {
   assert.match(page, /this\.handleRoleTypeChange\(this\.form\.roleType\)/)
 })
 
+test('编辑组织档案时上级账号不作为必填项', () => {
+  assert.match(page, /form\.id \? '编辑时可不绑定上级账号'/)
+  assert.match(page, /if \(this\.form\.id\) \{[\s\S]*return callback\(\)/)
+})
+
 console.log('dist user referrer grouping contract passed')

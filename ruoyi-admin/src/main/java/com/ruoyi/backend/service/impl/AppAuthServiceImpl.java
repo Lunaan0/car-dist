@@ -20,6 +20,7 @@ import com.ruoyi.backend.service.IAppAuthService;
 import com.ruoyi.backend.service.AppAvatarService;
 import com.ruoyi.backend.service.IDistUserService;
 import com.ruoyi.backend.service.IDistStoreService;
+import com.ruoyi.backend.service.IDistCompanyService;
 import com.ruoyi.backend.service.PromotionCodeService;
 import com.ruoyi.backend.service.DistributorEligibilityService;
 import com.ruoyi.backend.service.OwnerSalesmanAttributionService;
@@ -37,6 +38,7 @@ import com.ruoyi.common.utils.ip.IpUtils;
 import jakarta.servlet.http.HttpServletRequest;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -84,6 +86,12 @@ public class AppAuthServiceImpl implements IAppAuthService {
     private final DistributorEligibilityService distributorEligibilityService;
     private final OwnerSalesmanAttributionService ownerSalesmanAttributionService;
     private final StorePersonnelApplicationNotificationService personnelApplicationNotificationService;
+
+    /**
+     * 登录候选只在账号区域字段缺失时读取主体主数据，使用可选注入保持旧测试构造器和历史部署兼容。
+     */
+    @Autowired(required = false)
+    private IDistCompanyService distCompanyService;
 
     public AppAuthServiceImpl(WeChatService weChatService,
                               IDistUserService distUserService,
@@ -219,7 +227,7 @@ public class AppAuthServiceImpl implements IAppAuthService {
             if (matchedUsers == null || matchedUsers.isEmpty()) {
                 throw new ServiceException("该手机号未注册可登录的组织账号");
             }
-            // 组织账号手机号重复时不能依赖数据库的返回顺序选择账号，否则同一手机号可能签发到错误门店。
+            // 以手机号和密码的组合确定具体组织账号；同手机号但密码不同的账号可以分别登录。
             List<DistUser> verifiedUsers = matchedUsers.stream()
                 .filter(user -> matchesDistUserPassword(password, user.getPassword())).toList();
             if (verifiedUsers.isEmpty()) {
@@ -239,7 +247,10 @@ public class AppAuthServiceImpl implements IAppAuthService {
                 selection.setAccountOptions(selectableUsers.stream().map(AppAuthServiceImpl.this::toLoginOption).toList());
                 return selection;
             }
-            if (matchedUsers.size() > 1) throw new ServiceException("该手机号存在多个组织账号，请联系管理员处理");
+            // 手机号和密码都相同仍无法唯一确定账号，不能依赖数据库返回顺序随机登录。
+            if (verifiedUsers.size() > 1) {
+                throw new ServiceException("该手机号和密码对应多个组织账号，请联系管理员处理");
+            }
             return buildLoginVo(passwordUser, passwordUser.getRoleType().getCode());
         }
     }
@@ -261,9 +272,47 @@ public class AppAuthServiceImpl implements IAppAuthService {
     private AppLoginAccountOptionVO toLoginOption(DistUser user) {
         AppLoginAccountOptionVO option = new AppLoginAccountOptionVO();
         option.setUserId(user.getId()); option.setDisplayName(StringUtils.defaultIfEmpty(user.getRealName(), user.getUsername()));
-        option.setRoleType(user.getRoleType().getCode()); option.setRoleName(user.getRoleType().getMessage()); option.setPhone(maskPhone(user.getPhone()));
+        option.setRoleType(user.getRoleType().getCode()); option.setRoleName(loginRoleName(user.getRoleType())); option.setPhone(maskPhone(user.getPhone()));
         if (user.getStoreId() != null) { DistStore store = distStoreService.getById(user.getStoreId()); if (store != null) option.setStoreName(store.getStoreName()); }
+        if (isAgent(user)) {
+            option.setRegionName(resolveAgentRegion(user));
+        }
         return option;
+    }
+
+    private String loginRoleName(DistUserRoleType roleType) {
+        if (roleType == DistUserRoleType.STORE) return "店长";
+        return roleType == null ? "" : roleType.getMessage();
+    }
+
+    /**
+     * 代理区域优先使用账号快照；账号历史数据未同步区域时，再回退到绑定主体主数据。
+     */
+    private String resolveAgentRegion(DistUser user) {
+        String province = StringUtils.trimToEmpty(user.getProvinceName());
+        String city = StringUtils.trimToEmpty(user.getCityName());
+        String district = StringUtils.trimToEmpty(user.getDistrictName());
+        boolean regionIncomplete = StringUtils.isEmpty(province)
+            || (user.getRoleType() != DistUserRoleType.PROVINCE_AGENT && StringUtils.isEmpty(city))
+            || (user.getRoleType() == DistUserRoleType.DISTRICT_AGENT && StringUtils.isEmpty(district));
+        if (regionIncomplete
+            && distCompanyService != null) {
+            try {
+                var company = distCompanyService.resolveForUser(user.getId());
+                if (company != null) {
+                    province = StringUtils.defaultIfEmpty(province, StringUtils.trimToEmpty(company.getProvinceName()));
+                    city = StringUtils.defaultIfEmpty(city, StringUtils.trimToEmpty(company.getCityName()));
+                    district = StringUtils.defaultIfEmpty(district, StringUtils.trimToEmpty(company.getDistrictName()));
+                }
+            } catch (RuntimeException ignored) {
+                // 候选列表展示不能阻断登录；缺失主体时由明确的待完善文案兜底。
+            }
+        }
+        List<String> parts = new ArrayList<>();
+        if (StringUtils.isNotEmpty(province)) parts.add(province);
+        if (user.getRoleType() != DistUserRoleType.PROVINCE_AGENT && StringUtils.isNotEmpty(city)) parts.add(city);
+        if (user.getRoleType() == DistUserRoleType.DISTRICT_AGENT && StringUtils.isNotEmpty(district)) parts.add(district);
+        return parts.isEmpty() ? "代理区域待完善" : String.join(" / ", parts);
     }
 
     private String maskPhone(String phone) {

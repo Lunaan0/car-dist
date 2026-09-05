@@ -89,7 +89,7 @@
         <template slot-scope="scope">
           <el-button size="mini" type="text" icon="el-icon-view" @click="handleView(scope.row)" v-hasPermi="['dist:store:query']">详情</el-button>
           <el-button v-if="canUpdateProof(scope.row)" size="mini" type="text" icon="el-icon-upload2" @click="handleProof(scope.row)" v-hasPermi="['dist:store:edit']">{{ scope.row.contractUrl ? '继续上传' : '补传证明' }}</el-button>
-          <el-button v-if="scope.row.contractStatus === 'pending'" size="mini" type="text" class="audit-action" icon="el-icon-s-check" @click="handleAudit(scope.row)" v-hasPermi="['dist:store:audit']">审核</el-button>
+          <el-button v-if="canAudit(scope.row)" size="mini" type="text" class="audit-action" icon="el-icon-s-check" @click="handleAudit(scope.row)" v-hasPermi="['dist:store:audit']">审核</el-button>
         </template>
       </el-table-column>
     </el-table>
@@ -136,7 +136,17 @@
         </section>
 
         <section class="detail-section">
-          <h3 class="detail-section-title">签约证明</h3>
+          <div class="detail-section-heading">
+            <h3 class="detail-section-title">签约证明</h3>
+            <el-button
+              v-if="canAppendProof(detail)"
+              type="text"
+              size="mini"
+              icon="el-icon-upload2"
+              @click="handleAppendProof(detail)"
+              v-hasPermi="['dist:store:edit']"
+            >续传证明</el-button>
+          </div>
           <div v-if="contractProofFiles(detail.contractUrl).length" class="contract-proof-list">
             <div v-for="(file, index) in contractProofFiles(detail.contractUrl)" :key="file.url + '-' + index" class="contract-proof-item">
               <span class="contract-proof-index">{{ index + 1 }}</span>
@@ -289,6 +299,24 @@
       <div slot="footer"><el-button @click="proofOpen = false">取消</el-button><el-button type="primary" @click="submitProof">保存</el-button></div>
     </el-dialog>
 
+    <el-dialog title="续传签约证明" :visible.sync="appendProofOpen" width="520px" append-to-body>
+      <el-alert title="新增证明将直接保存，不需要重新审核，也不会改变门店的已签约状态。" type="info" :closable="false" show-icon class="mb12" />
+      <el-form label-width="100px">
+        <el-form-item label="门店名称">{{ appendProofForm.storeName }}</el-form-item>
+        <el-form-item label="签约证明">
+          <file-upload
+            class="contract-proof-upload"
+            v-model="appendProofForm.contractUrl"
+            :limit="appendProofLimit"
+            :file-size="10"
+            :file-type="['pdf', 'doc', 'docx', 'jpg', 'jpeg', 'png']"
+          />
+          <div class="contract-proof-tip">还可上传 {{ appendProofLimit }} 个文件，单个文件不超过 10MB</div>
+        </el-form-item>
+      </el-form>
+      <div slot="footer"><el-button @click="appendProofOpen = false">取消</el-button><el-button type="primary" @click="submitAppendProof">保存</el-button></div>
+    </el-dialog>
+
     <el-dialog title="审核签约证明" :visible.sync="auditOpen" width="620px" append-to-body @closed="resetAuditForm">
       <div v-if="auditForm.row" class="audit-dialog-body">
         <el-descriptions :column="2" border size="small" class="store-detail-descriptions">
@@ -323,7 +351,7 @@
 </template>
 
 <script>
-import { auditDistStore, exportDistStore, getDistStore, getDistStorePromotionDiagnostic, listDistStore, updateDistStore, updateDistStoreRegion } from '@/api/dist/store'
+import { appendDistStoreContractProof, auditDistStore, exportDistStore, getDistStore, getDistStorePromotionDiagnostic, listDistStore, updateDistStore, updateDistStoreRegion } from '@/api/dist/store'
 import { isExternal } from '@/utils/validate'
 import { regionData, codeToText } from 'element-china-area-data'
 
@@ -349,6 +377,8 @@ export default {
       regionForm: { id: null, path: [], provinceName: null, cityName: null, districtName: null },
       proofOpen: false,
       proofForm: {},
+      appendProofOpen: false,
+      appendProofForm: {},
       auditOpen: false,
       auditSubmitting: false,
       auditForm: { row: null, remark: '' },
@@ -373,6 +403,12 @@ export default {
         { label: '正常', value: '0' },
         { label: '停用', value: '1' }
       ]
+    }
+  },
+  computed: {
+    appendProofLimit() {
+      const uploaded = this.contractProofFiles(this.appendProofForm.existingContractUrl).length
+      return Math.max(1, 10 - uploaded)
     }
   },
   created() {
@@ -647,8 +683,41 @@ export default {
         this.proofOpen = true
       })
     },
+    handleAppendProof(row) {
+      if (!this.canAppendProof(row)) return
+      this.appendProofForm = {
+        id: row.id,
+        storeName: row.storeName,
+        existingContractUrl: row.contractUrl,
+        contractUrl: ''
+      }
+      this.appendProofOpen = true
+    },
+    canAppendProof(row) {
+      return String(row && row.contractStatus || '').toLowerCase() === 'signed'
+        && this.contractProofFiles(row && row.contractUrl).length < 10
+    },
+    submitAppendProof() {
+      if (!this.appendProofForm.id || !this.appendProofForm.contractUrl) {
+        this.$modal.msgError('请先上传续传证明')
+        return
+      }
+      appendDistStoreContractProof(this.appendProofForm.id, {
+        contractUrl: this.appendProofForm.contractUrl
+      }).then(() => {
+        this.$modal.msgSuccess('续传证明已保存，无需重新审核')
+        this.appendProofOpen = false
+        this.getList()
+        if (this.open && this.detail.id === this.appendProofForm.id) this.handleView({ id: this.appendProofForm.id })
+      })
+    },
     canUpdateProof(row) {
       return !['signed', 'cancelled'].includes(String(row.contractStatus || '').toLowerCase())
+    },
+    canAudit(row) {
+      const status = String(row && row.contractStatus || '').toLowerCase()
+      return status === 'pending'
+        || (status === 'pending_sign' && this.contractProofFiles(row && row.contractUrl).length > 0)
     },
     submitProof() {
       if (!this.proofForm.contractUrl) {
@@ -849,6 +918,16 @@ export default {
   font-size: 15px;
   font-weight: 600;
   line-height: 22px;
+}
+
+.detail-section-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.detail-section-heading .detail-section-title {
+  flex: 1;
 }
 
 .store-detail-descriptions >>> .el-descriptions-item__label {

@@ -74,7 +74,7 @@ export default {
   data() { return { activeTab: 'companies', loading: false, templateLoading: false, verifyingCompanyId: undefined, dialogOpen: false, dialogTitle: '', applicationContext: null, list: [], total: 0, templates: [], stores: [], companyOptions: [], queryParams: { pageNum: 1, pageSize: 10, keyword: undefined, companyType: undefined, status: undefined }, form: emptyForm(), companyTypes: [{ label: '集团', value: 'group' }, { label: '省级分公司', value: 'province' }, { label: '市级分公司', value: 'city' }, { label: '区县分公司', value: 'district' }, { label: '门店主体', value: 'store' }], rules: { companyType: [{ required: true, message: '请选择主体层级', trigger: 'change' }], companyName: [{ required: true, message: '请输入主体全称', trigger: 'blur' }] } } },
   computed: { parentCompanyOptions() { const parentType = { province: 'group', city: 'province', district: 'city', store: 'district' }[this.form.companyType]; return this.companyOptions.filter(item => item.companyType === parentType && item.id !== this.form.id) } },
   watch: { activeTab(value) { if (value === 'templates' && !this.templates.length) this.loadTemplates() } },
-  created() { this.loadList(); this.loadCompanyOptions().then(() => { if (this.$route.query.action === 'add-agent-company') this.handleAddCompanyFromRoute() }); this.loadStores() },
+  created() { this.loadList(); this.loadCompanyOptions().then(() => { if (this.$route.query.action === 'add-agent-company') this.handleAddCompanyFromRoute(); if (this.$route.query.action === 'edit-agent-company') this.handleEditCompanyFromRoute() }); this.loadStores() },
   methods: {
     typeLabel(value) { const item = this.companyTypes.find(item => item.value === value); return item ? item.label : value || '-' },
     tencentStatusLabel(value) { return value === 'ready' ? '可签署' : (value === 'suspended' ? '已停用' : (value === 'pending_verification' ? '待校验' : '未配置')) },
@@ -99,6 +99,19 @@ export default {
       this.dialogTitle = '新增匹配分公司主体'
       this.dialogOpen = true
       this.$nextTick(() => { if (this.$refs.form) this.$refs.form.clearValidate() })
+    },
+    handleEditCompanyFromRoute() {
+      const query = this.$route.query || {}
+      if (!query.companyId) return this.$modal.msgError('主体编号缺失，请从审核申请重新进入')
+      getDistCompany(query.companyId).then(res => {
+        const company = res.data || {}
+        this.applicationContext = query.applicationId && query.returnRoute
+          ? { applicationId: query.applicationId, targetLevel: company.companyType, returnRoute: query.returnRoute, reason: query.reason || '' }
+          : null
+        this.form = { ...emptyForm(), ...company }
+        this.dialogTitle = '维护申请匹配主体'
+        this.dialogOpen = true
+      }).catch(() => { this.$modal.msgError('匹配主体加载失败，请刷新后重试') })
     },
     findParentCompanyId(companyType, form) { const parentType = { province: 'group', city: 'province', district: 'city' }[companyType]; const candidates = this.companyOptions.filter(item => item.companyType === parentType); if (companyType === 'province') return candidates.find(item => !item.parentId)?.id; if (companyType === 'city') return candidates.find(item => item.provinceName === form.provinceName)?.id; return candidates.find(item => item.provinceName === form.provinceName && item.cityName === form.cityName)?.id },
     handleEdit(row) { this.applicationContext = null; getDistCompany(row.id).then(res => { this.form = { ...emptyForm(), ...(res.data || {}) }; this.dialogTitle = '编辑分公司主体'; this.dialogOpen = true }) },

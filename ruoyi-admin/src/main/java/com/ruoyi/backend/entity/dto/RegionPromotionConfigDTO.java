@@ -5,7 +5,7 @@ import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Positive;
 import lombok.Data;
 
-/** 后台可调整的区域公司资格门槛。三个级别必须保持严格递增。 */
+/** 后台可调整的区域公司资格门槛。各级门槛独立配置，不要求级别之间递增。 */
 @Data
 public class RegionPromotionConfigDTO {
     @NotNull @Positive @Max(100000)

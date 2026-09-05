@@ -117,18 +117,32 @@ public class ContractManagementService {
     public Map<String, Object> providerReadiness() {
         String provider = StringUtils.defaultString(contractSignProperties.getDefaultProvider()).trim();
         List<String> blockers = new java.util.ArrayList<>();
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("defaultProvider", provider);
+        // 密钥属于部署级敏感配置，只能在项目根目录 .env（本地）或部署平台环境变量中维护。
+        result.put("configurationLocation", "项目根目录 .env 或部署平台环境变量");
         if (!electronicSignProviderRegistry.supports(provider)) {
             blockers.add("默认签署提供方未注册");
         }
-        if ("tencent_ess".equals(provider) && !tencentEssProperties.isEnabled()) {
-            blockers.add("腾讯电子签服务未启用");
-        }
-        if ("tencent_ess".equals(provider)
-                && (StringUtils.isBlank(tencentEssProperties.getSecretId())
-                || StringUtils.isBlank(tencentEssProperties.getSecretKey()))) {
-            blockers.add("腾讯电子签全局访问凭证未配置");
-        }
         if ("tencent_ess".equals(provider)) {
+            result.put("configurationPrefix", "TENCENT_ESS_*");
+            result.put("objectStorageIndependent", true);
+            if (!tencentEssProperties.isEnabled()) {
+                blockers.add("请在 .env 或部署环境设置 TENCENT_ESS_ENABLED=true");
+            }
+            if (StringUtils.isBlank(tencentEssProperties.getSecretId())
+                    || StringUtils.isBlank(tencentEssProperties.getSecretKey())) {
+                blockers.add("请在 .env 或部署环境配置 TENCENT_ESS_SECRET_ID 和 TENCENT_ESS_SECRET_KEY");
+            }
+            if (StringUtils.isBlank(tencentEssProperties.getRegion())) {
+                blockers.add("请在 .env 或部署环境配置 TENCENT_ESS_REGION");
+            }
+            if (StringUtils.isBlank(tencentEssProperties.getCallbackVerifyToken())) {
+                blockers.add("请在 .env 或部署环境配置 TENCENT_ESS_CALLBACK_VERIFY_TOKEN");
+            }
+            if (tencentEssProperties.isSimulationEnabled()) {
+                blockers.add("正式腾讯电子签提供方必须关闭 TENCENT_ESS_SIMULATION_ENABLED");
+            }
             long pendingSimulationCount = contractMapper.selectCount(new LambdaQueryWrapper<DistContractSignRecord>()
                 .eq(DistContractSignRecord::getContractStatus, ContractStatus.PENDING_SIGN)
                 .eq(DistContractSignRecord::getProviderCode, "local_simulation"));
@@ -137,9 +151,15 @@ public class ContractManagementService {
             }
         }
         if ("local_simulation".equals(provider) && !tencentEssProperties.isSimulationEnabled()) {
-            blockers.add("本地模拟签署未启用");
+            blockers.add("请在 .env 或部署环境设置 TENCENT_ESS_SIMULATION_ENABLED=true");
         }
-        return Map.of("defaultProvider", provider, "ready", blockers.isEmpty(), "blockers", blockers);
+        if ("local_simulation".equals(provider) && tencentEssProperties.isSimulationEnabled()
+                && !tencentEssProperties.isSimulationAllowed()) {
+            blockers.add("请在 .env 或部署环境设置 TENCENT_ESS_SIMULATION_ALLOWED=true");
+        }
+        result.put("ready", blockers.isEmpty());
+        result.put("blockers", blockers);
+        return result;
     }
 
     private LambdaQueryWrapper<DistContractSignRecord> buildQuery(ContractManageQueryDTO query) {

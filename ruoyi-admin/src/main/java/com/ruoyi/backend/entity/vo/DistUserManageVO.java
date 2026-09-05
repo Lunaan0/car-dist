@@ -30,6 +30,21 @@ public class DistUserManageVO {
 
     private String parentName;
 
+    /** 区域代理组织挂载状态，供后台明确展示暂挂和待重绑原因。 */
+    private String parentBindingStatus;
+
+    private String parentBindingSource;
+
+    private Long parentAgentId;
+
+    private String parentAgentName;
+
+    private Boolean fallback;
+
+    private Boolean pendingRebind;
+
+    private Boolean manualReviewRequired;
+
     private Long storeId;
 
     private String storeName;

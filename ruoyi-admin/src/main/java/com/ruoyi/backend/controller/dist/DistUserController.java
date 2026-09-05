@@ -17,11 +17,12 @@ import com.ruoyi.backend.entity.vo.DistUserOptionVO;
 import com.ruoyi.backend.entity.vo.DistUserTreeNodeVO;
 import com.ruoyi.backend.service.AppTokenService;
 import com.ruoyi.backend.service.IDistUserService;
+import com.ruoyi.backend.service.RegionalAgentOrganizationService;
 import com.ruoyi.common.annotation.Log;
 import com.ruoyi.common.core.domain.Result;
 import com.ruoyi.common.enums.BusinessType;
 import jakarta.validation.Valid;
-import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -37,11 +38,24 @@ import java.util.List;
 
 @RestController
 @RequestMapping("/dist-user")
-@RequiredArgsConstructor
 public class DistUserController {
 
     private final IDistUserService distUserService;
     private final AppTokenService appTokenService;
+    private final RegionalAgentOrganizationService regionalAgentOrganizationService;
+
+    /** 保留旧版单元测试及手工组装代码使用的两参数构造器。 */
+    public DistUserController(IDistUserService distUserService, AppTokenService appTokenService) {
+        this(distUserService, appTokenService, null);
+    }
+
+    @Autowired
+    public DistUserController(IDistUserService distUserService, AppTokenService appTokenService,
+                              RegionalAgentOrganizationService regionalAgentOrganizationService) {
+        this.distUserService = distUserService;
+        this.appTokenService = appTokenService;
+        this.regionalAgentOrganizationService = regionalAgentOrganizationService;
+    }
 
     @PreAuthorize("@ss.hasPermi('dist:user:list')")
     @PostMapping("/list")
@@ -59,6 +73,17 @@ public class DistUserController {
     @GetMapping("/tree")
     public Result<List<DistUserTreeNodeVO>> tree() {
         return Result.success(distUserService.getOrganizationTree());
+    }
+
+    /** 手动触发一次区域代理上级和门店归属重算，便于主体/账号补齐后立即生效。 */
+    @Log(title = "刷新区域代理组织关系", businessType = BusinessType.UPDATE)
+    @PreAuthorize("@ss.hasPermi('dist:user:edit')")
+    @PostMapping("/organization/refresh")
+    public Result<?> refreshOrganization() {
+        if (regionalAgentOrganizationService == null) {
+            return Result.error("区域组织刷新服务未配置");
+        }
+        return Result.success(regionalAgentOrganizationService.refreshRegionalAgentParents());
     }
 
     @PreAuthorize("@ss.hasPermi('dist:user:query')")

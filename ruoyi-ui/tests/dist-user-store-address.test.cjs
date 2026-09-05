@@ -30,6 +30,7 @@ test('完整地址拼接并提交兼容行政区字段', () => {
 
 test('地图定位通过后端高德代理且失败不阻断保存', () => {
   assert.match(api, /url: '\/app\/map\/gaode\/geo'/)
+  assert.match(api, /headers:\s*\{\s*isToken:\s*false\s*\}/)
   assert.match(page, /geocodeAddress\(address, this\.form\.cityName\)/)
   assert.match(page, /地图服务暂时不可用，请稍后重试/)
   assert.match(page, /解析失败不影响保存/)

@@ -371,7 +371,8 @@ xss:
   # 匹配链接
   urlPatterns: /system/*,/monitor/*,/tool/*
 
-# 高德地图配置
+# 腾讯电子签 ESS 独立配置；与对象存储 COS/RustFS 配置无关。
+# SecretId/SecretKey 只从项目根目录 .env 或部署环境注入，不写入数据库和代码库。
 tencent:
   ess:
     # 这里只保留腾讯云 API 全局凭证、区域和回调安全参数；企业身份、印章和模板由后台数据库维护。

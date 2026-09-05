@@ -2005,6 +2005,16 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
                 retainedCents += commission;
                 continue;
             }
+            if (Set.of("accessory_order_commission", "charging_order_commission",
+                "maintenance_order_commission", "rescue_order_commission").contains(sourceType)
+                && Set.of(DistBusinessAttributionSnapshotService.LEVEL_PROVINCE,
+                DistBusinessAttributionSnapshotService.LEVEL_CITY,
+                DistBusinessAttributionSnapshotService.LEVEL_DISTRICT).contains(levelKey)) {
+                financeComplianceService.upsertRegionalAllocation(businessType, sourceType, sourceId, sourceNo, node,
+                    displayName(beneficiary), commission, occurredTime, appliedCommissionRuleVersion,
+                    commissionSnapshot(rate, levelKey, amountCents, snapshot, appliedCommissionRuleVersion));
+                continue;
+            }
             upsertSourceLedger(TYPE_COMMISSION, businessType, sourceType, sourceId, sourceNo, beneficiary.getId(), displayName(beneficiary),
                 // 台账门店必须使用订单归属快照，不能因业务员后续转店改写历史分佣。
                 node.getBeneficiaryStoreId(), commission, ledgerStatus, occurredTime,

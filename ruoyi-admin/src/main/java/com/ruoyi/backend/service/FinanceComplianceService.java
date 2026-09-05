@@ -756,9 +756,62 @@ public class FinanceComplianceService {
             .eq(StringUtils.isNotEmpty(safe.getBenefitType()), DistIncomeAllocation::getBenefitType, safe.getBenefitType())
             .eq(StringUtils.isNotEmpty(safe.getAllocationStatus()), DistIncomeAllocation::getAllocationStatus, safe.getAllocationStatus())
             .eq(StringUtils.isNotEmpty(safe.getSettlementMode()), DistIncomeAllocation::getSettlementMode, safe.getSettlementMode())
+            .eq(StringUtils.isNotEmpty(safe.getSourceType()), DistIncomeAllocation::getSourceType, safe.getSourceType())
+            .isNull("batched".equals(safe.getBatchState()), DistIncomeAllocation::getBatchId)
+            .isNotNull("batched".equals(safe.getBatchState()), DistIncomeAllocation::getBatchId)
+            .ge(safe.getBeginTime() != null, DistIncomeAllocation::getEligibleTime, safe.getBeginTime())
+            .lt(safe.getEndTime() != null, DistIncomeAllocation::getEligibleTime, safe.getEndTime())
             .orderByDesc(DistIncomeAllocation::getEligibleTime).orderByDesc(DistIncomeAllocation::getId);
         return allocationMapper.selectPage(new Page<>(PageUtils.normalizePageNum(safe.getPageNum()),
             PageUtils.normalizePageSize(safe.getPageSize(), 20, 200)), wrapper).convert(this::toAllocationVO);
+    }
+
+    /** 财务收益归属看板统计：订单数按代理和订单去重，金额仅统计当前筛选集合。 */
+    public Map<String, Long> allocationStatistics(IncomeAllocationQueryDTO query) {
+        accessPolicy.assertFinanceAccess();
+        IncomeAllocationQueryDTO safe = query == null ? new IncomeAllocationQueryDTO() : query;
+        LambdaQueryWrapper<DistIncomeAllocation> wrapper = new LambdaQueryWrapper<DistIncomeAllocation>()
+            .eq(StringUtils.isNotEmpty(safe.getSourceType()), DistIncomeAllocation::getSourceType, safe.getSourceType())
+            .eq(StringUtils.isNotEmpty(safe.getRoleLevel()), DistIncomeAllocation::getRoleLevel, safe.getRoleLevel())
+            .eq(StringUtils.isNotEmpty(safe.getAllocationStatus()), DistIncomeAllocation::getAllocationStatus, safe.getAllocationStatus())
+            .ge(safe.getBeginTime() != null, DistIncomeAllocation::getEligibleTime, safe.getBeginTime())
+            .lt(safe.getEndTime() != null, DistIncomeAllocation::getEligibleTime, safe.getEndTime());
+        List<DistIncomeAllocation> rows = allocationMapper.selectList(wrapper);
+        long orders = rows.stream().map(row -> String.valueOf(row.getOrderId())).distinct().count();
+        long amount = rows.stream().mapToLong(row -> safeLong(row.getAdjustedAmountCents())).sum();
+        return Map.of("allocationCount", (long) rows.size(), "orderCount", orders, "amountCents", amount);
+    }
+
+    /** 为非购车业务创建区域代理待分红归属；该记录不会进入可提现现金台账。 */
+    @Transactional(rollbackFor = Exception.class)
+    public void upsertRegionalAllocation(String businessType, String sourceType, Long sourceId, String sourceNo,
+                                         DistBusinessAttributionSnapshotService.AttributionNode node, String beneficiaryName, long amountCents,
+                                         LocalDateTime eligibleTime, String ruleVersion, String snapshotJson) {
+        if (node == null || !Boolean.TRUE.equals(node.getEligible()) || node.getBeneficiaryUserId() == null || amountCents <= 0) return;
+        String key = "regional:" + sourceType + ":" + sourceId + ":" + node.getBeneficiaryUserId() + ":" + node.getLevelKey();
+        DistIncomeAllocation existing = allocationMapper.selectOne(new LambdaQueryWrapper<DistIncomeAllocation>()
+            .eq(DistIncomeAllocation::getIdempotencyKey, key).last("LIMIT 1"));
+        if (existing != null) return;
+        DistIncomeAllocation allocation = new DistIncomeAllocation();
+        allocation.setIdempotencyKey(key);
+        allocation.setOrderId(sourceId);
+        allocation.setOrderNo(sourceNo);
+        allocation.setSourceType(sourceType);
+        allocation.setBeneficiaryUserId(node.getBeneficiaryUserId());
+        allocation.setBeneficiaryName(beneficiaryName);
+        allocation.setStoreId(node.getBeneficiaryStoreId());
+        allocation.setRoleLevel(node.getLevelKey());
+        allocation.setBenefitType("region_dividend");
+        allocation.setDefaultAmountCents(amountCents);
+        allocation.setAdjustedAmountCents(amountCents);
+        allocation.setAllocationStatus(STATUS_ELIGIBLE);
+        allocation.setVisibilityScope("finance_only");
+        allocation.setSettlementMode("monthly");
+        allocation.setEligibleTime(eligibleTime == null ? LocalDateTime.now() : eligibleTime);
+        allocation.setRuleVersion(ruleVersion == null ? "LEGACY-RATE" : ruleVersion);
+        allocation.setAttributionSnapshotJson(snapshotJson);
+        allocation.setCreateBy("finance-sync");
+        try { allocationMapper.insert(allocation); } catch (DuplicateKeyException ignored) { }
     }
 
     @Transactional(rollbackFor = Exception.class)
@@ -833,7 +886,7 @@ public class FinanceComplianceService {
             .eq(DistDividendBatch::getPeriodMonth, month)) > 0) {
             throw new ServiceException("该月份已经创建分红批次");
         }
-        List<DistIncomeAllocation> allocations = loadMonthlyAllocations(month, null);
+        List<DistIncomeAllocation> allocations = loadMonthlyAllocations(month, null, dto.getAllocationIds());
         if (allocations.isEmpty()) {
             throw new ServiceException("该月份没有可封账的区域分红");
         }
@@ -945,6 +998,10 @@ public class FinanceComplianceService {
         if (batch == null || !"draft".equals(batch.getBatchStatus())) {
             throw new ServiceException("分红批次不存在或已经封账");
         }
+        String operator = SecurityUtils.getUsername();
+        if (StringUtils.isNotEmpty(batch.getCreateBy()) && batch.getCreateBy().equals(operator)) {
+            throw new ServiceException("分红批次必须由非制单人复核下发");
+        }
         List<DistDividendBatchItem> items = dividendBatchItemMapper.selectList(
             new LambdaQueryWrapper<DistDividendBatchItem>().eq(DistDividendBatchItem::getBatchId, id).orderByAsc(DistDividendBatchItem::getId));
         long totalTax = 0L;
@@ -980,7 +1037,7 @@ public class FinanceComplianceService {
             item.setTaxRuleSnapshotJson(tax.snapshotJson());
             item.setLedgerId(ledger.getId());
             item.setItemStatus("paid");
-            item.setUpdateBy(SecurityUtils.getUsername());
+            item.setUpdateBy(operator);
             dividendBatchItemMapper.updateById(item);
             allocationMapper.update(null, new LambdaUpdateWrapper<DistIncomeAllocation>()
                 .eq(DistIncomeAllocation::getBatchItemId, item.getId())
@@ -999,7 +1056,7 @@ public class FinanceComplianceService {
         batch.setGrossAmountCents(totalGross);
         batch.setTaxAmountCents(totalTax);
         batch.setNetAmountCents(totalNet);
-        batch.setSettledBy(SecurityUtils.getUsername());
+        batch.setSettledBy(operator);
         batch.setSettledTime(LocalDateTime.now());
         batch.setRemark(remark);
         batch.setUpdateBy(SecurityUtils.getUsername());
@@ -1059,6 +1116,7 @@ public class FinanceComplianceService {
             vo.setId(item.getId());
             vo.setPeriodMonth(batch == null ? null : batch.getPeriodMonth());
             vo.setRoleLevel(item.getRoleLevel());
+            vo.setOrderCount(item.getAllocationCount());
             vo.setGrossAmountCents(item.getGrossAmountCents());
             vo.setFinalTaxCents(item.getFinalTaxCents());
             vo.setNetAmountCents(item.getNetAmountCents());
@@ -1592,6 +1650,10 @@ public class FinanceComplianceService {
     }
 
     private List<DistIncomeAllocation> loadMonthlyAllocations(LocalDate month, Long batchId) {
+        return loadMonthlyAllocations(month, batchId, null);
+    }
+
+    private List<DistIncomeAllocation> loadMonthlyAllocations(LocalDate month, Long batchId, List<Long> allocationIds) {
         LocalDateTime start = month.atStartOfDay();
         LocalDateTime end = month.plusMonths(1).atStartOfDay();
         return allocationMapper.selectList(new LambdaQueryWrapper<DistIncomeAllocation>()
@@ -1600,6 +1662,7 @@ public class FinanceComplianceService {
             .eq(DistIncomeAllocation::getAllocationStatus, STATUS_ELIGIBLE)
             .isNull(batchId == null, DistIncomeAllocation::getBatchId)
             .eq(batchId != null, DistIncomeAllocation::getBatchId, batchId)
+            .in(allocationIds != null && !allocationIds.isEmpty(), DistIncomeAllocation::getId, allocationIds)
             .ge(DistIncomeAllocation::getEligibleTime, start).lt(DistIncomeAllocation::getEligibleTime, end)
             .orderByAsc(DistIncomeAllocation::getBeneficiaryUserId).orderByAsc(DistIncomeAllocation::getRoleLevel));
     }

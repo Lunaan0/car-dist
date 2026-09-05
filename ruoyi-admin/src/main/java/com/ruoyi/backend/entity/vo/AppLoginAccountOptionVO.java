@@ -12,4 +12,6 @@ public class AppLoginAccountOptionVO {
     private String roleName;
     private String phone;
     private String storeName;
+    @Schema(description = "代理所属区域，按省/市/区县层级拼接")
+    private String regionName;
 }

@@ -26,6 +26,8 @@ import com.ruoyi.backend.service.IDistChargingOrderService;
 import com.ruoyi.backend.service.IDistMaintenanceOrderService;
 import com.ruoyi.backend.service.IDistRescueOrderService;
 import com.ruoyi.backend.service.IDistUserService;
+import com.ruoyi.backend.service.FinanceComplianceService;
+import com.ruoyi.backend.service.DistBusinessAttributionSnapshotService;
 import com.ruoyi.backend.utils.DistUserDisplayUtils;
 import com.ruoyi.common.utils.DateUtils;
 import com.ruoyi.common.utils.StringUtils;
@@ -40,6 +42,7 @@ import java.time.LocalDateTime;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 
@@ -69,6 +72,7 @@ class FinanceCommissionSyncService {
     private final IDistMaintenanceOrderService maintenanceOrderService;
     private final IDistRescueOrderService rescueOrderService;
     private final CarInsurancePolicyMapper insurancePolicyMapper;
+    private final FinanceComplianceService financeComplianceService;
 
     void syncSourceLedgers() {
         reverseInvalidOpenLedgers();
@@ -306,6 +310,17 @@ class FinanceCommissionSyncService {
                 continue;
             }
             DistUser beneficiary = entry.getValue();
+            if (Set.of(DistUserLevel.DISTRICT_AGENT, DistUserLevel.CITY_AGENT, DistUserLevel.PROVINCE_AGENT).contains(entry.getKey())) {
+                DistBusinessAttributionSnapshotService.AttributionNode node = new DistBusinessAttributionSnapshotService.AttributionNode();
+                node.setLevelKey(entry.getKey().name().toLowerCase().replace("_agent", ""));
+                node.setBeneficiaryUserId(beneficiary.getId());
+                node.setBeneficiaryStoreId(beneficiary.getStoreId());
+                node.setEligible(true);
+                financeComplianceService.upsertRegionalAllocation(businessType, sourceType, sourceId, sourceNo, node,
+                    DistUserDisplayUtils.displayName(beneficiary), commission, occurredTime, "LEGACY-RATE",
+                    commissionSnapshot(rate, entry.getKey(), amountCents));
+                continue;
+            }
             upsertSourceLedger(TYPE_COMMISSION, businessType, sourceType, sourceId, sourceNo,
                 beneficiary.getId(), DistUserDisplayUtils.displayName(beneficiary), beneficiary.getStoreId(), commission,
                 STATUS_AVAILABLE, occurredTime, occurredTime,

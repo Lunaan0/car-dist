@@ -56,6 +56,7 @@ import org.springframework.format.annotation.DateTimeFormat;
 
 import java.time.LocalDate;
 import java.util.List;
+import java.util.Map;
 
 /** 财务部后台：现金台账、结算单、提现审核与权益台账入口。 */
 @RestController
@@ -142,6 +143,12 @@ public class DistFinanceCenterController {
     @PostMapping("/income-allocation/list")
     public Result<IPage<IncomeAllocationVO>> listAllocation(@RequestBody(required = false) IncomeAllocationQueryDTO query) {
         return Result.success(financeComplianceService.listAllocations(query));
+    }
+
+    @PreAuthorize("@ss.hasPermi('dist:finance:allocation:list')")
+    @PostMapping("/income-allocation/statistics")
+    public Result<Map<String, Long>> allocationStatistics(@RequestBody(required = false) IncomeAllocationQueryDTO query) {
+        return Result.success(financeComplianceService.allocationStatistics(query));
     }
 
     @Log(title = "收益归属金额调整", businessType = BusinessType.UPDATE)

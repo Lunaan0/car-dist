@@ -19,6 +19,7 @@ import com.ruoyi.backend.mapper.DistContractTemplateMapper;
 import com.ruoyi.backend.mapper.DistStoreMapper;
 import com.ruoyi.backend.mapper.DistUserMapper;
 import com.ruoyi.backend.service.IDistCompanyService;
+import com.ruoyi.backend.service.RegionalAgentOrganizationService;
 import com.ruoyi.common.exception.ServiceException;
 import com.ruoyi.common.utils.SecurityUtils;
 import com.ruoyi.common.utils.StringUtils;
@@ -58,6 +59,7 @@ public class DistCompanyServiceImpl extends ServiceImpl<DistCompanyMapper, DistC
     private final DistStoreMapper storeMapper;
     private final DistContractSignRecordMapper contractMapper;
     private final TencentEssElectronicSignProvider tencentEssProvider;
+    private final RegionalAgentOrganizationService regionalAgentOrganizationService;
 
     @Override
     public IPage<DistCompanyManageVO> listPage(Integer pageNum, Integer pageSize,
@@ -107,6 +109,14 @@ public class DistCompanyServiceImpl extends ServiceImpl<DistCompanyMapper, DistC
     }
 
     @Override
+    public List<DistCompany> listBindingCandidates(String companyType) {
+        return companyMapper.selectList(new LambdaQueryWrapper<DistCompany>()
+            .eq(StringUtils.hasText(companyType), DistCompany::getCompanyType, companyType)
+            .orderByAsc(DistCompany::getStatus)
+            .orderByAsc(DistCompany::getId));
+    }
+
+    @Override
     @Transactional(rollbackFor = Exception.class)
     public Long saveCompany(DistCompanySaveDTO dto) {
         validateCompanyType(dto.getCompanyType());
@@ -116,6 +126,11 @@ public class DistCompanyServiceImpl extends ServiceImpl<DistCompanyMapper, DistC
         String oldTencentFingerprint = tencentFingerprint(entity);
         String oldIdCard = entity.getLegalPersonIdCardNo();
         BeanUtils.copyProperties(dto, entity, "id", "legalPersonIdCardNo", "tencentStatus");
+        // 这两个字段在数据库中都有唯一索引。前端表单未填写时通常传空字符串，
+        // 必须在落库前转换为 NULL；否则空字符串会被数据库当成一个真实值，
+        // 第二个未填写主体就会触发唯一键冲突。NULL 则允许多个主体同时缺省。
+        entity.setUnifiedSocialCreditCode(normalizeNullableText(dto.getUnifiedSocialCreditCode()));
+        entity.setTencentOrganizationId(normalizeNullableText(dto.getTencentOrganizationId()));
         if (StringUtils.hasText(dto.getLegalPersonIdCardNo())) {
             entity.setLegalPersonIdCardNo(dto.getLegalPersonIdCardNo().trim());
         } else {
@@ -133,6 +148,8 @@ public class DistCompanyServiceImpl extends ServiceImpl<DistCompanyMapper, DistC
         } else {
             companyMapper.updateById(entity);
         }
+        // 主体新增或上级关系变化后，立即按行政区域重算代理账号父链；缺少真实上级时继续挂集团主公司。
+        regionalAgentOrganizationService.refreshRegionalAgentParents();
         return entity.getId();
     }
 
@@ -355,6 +372,14 @@ public class DistCompanyServiceImpl extends ServiceImpl<DistCompanyMapper, DistC
         if (count > 0) {
             throw new ServiceException(fieldName + "已被其他公司主体使用");
         }
+    }
+
+    /**
+     * 将可选的唯一标识字段统一为数据库语义：有效文本去除首尾空白，空白值保存为 NULL。
+     * 不能把空白值保存为空字符串，因为 MySQL 唯一索引会限制空字符串只能出现一次。
+     */
+    private String normalizeNullableText(String value) {
+        return StringUtils.hasText(value) ? value.trim() : null;
     }
 
     private String normalizeStatus(String status) {

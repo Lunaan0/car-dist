@@ -2,6 +2,7 @@ package com.ruoyi.backend.controller.dist;
 
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.ruoyi.backend.entity.dto.RegionPromotionApprovalDTO;
+import com.ruoyi.backend.entity.dto.RegionPromotionApplicationCancelDTO;
 import com.ruoyi.backend.entity.dto.StoreAgentUpgradeApplicationQueryDTO;
 import com.ruoyi.backend.entity.dto.StoreAgentUpgradeAgentAccountDTO;
 import com.ruoyi.backend.entity.vo.StoreAgentUpgradeApplicationVO;
@@ -58,6 +59,14 @@ public class StoreAgentUpgradeController {
     @PreAuthorize("@ss.hasPermi('dist:storeAgentUpgrade:reject')")
     public Result<Void> reject(@PathVariable Long id, @RequestParam(required = false) String reason) {
         service.reject(id, reason);
+        return Result.success();
+    }
+
+    @Log(title = "门店升级代理申请撤回", businessType = BusinessType.UPDATE)
+    @PostMapping("/applications/{id}/cancel")
+    @PreAuthorize("@ss.hasPermi('dist:storeAgentUpgrade:reject')")
+    public Result<Void> cancel(@PathVariable Long id, @Valid @RequestBody RegionPromotionApplicationCancelDTO dto) {
+        service.cancelByAdmin(id, dto.getReason());
         return Result.success();
     }
 }

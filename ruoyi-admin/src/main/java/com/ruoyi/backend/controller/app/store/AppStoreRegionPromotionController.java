@@ -1,6 +1,7 @@
 package com.ruoyi.backend.controller.app.store;
 
 import com.ruoyi.backend.entity.dto.RegionPromotionApplicationSaveDTO;
+import com.ruoyi.backend.entity.dto.RegionPromotionApplicationCancelDTO;
 import com.ruoyi.backend.service.RegionPromotionService;
 import com.ruoyi.common.core.domain.AjaxResult;
 import io.swagger.v3.oas.annotations.Operation;
@@ -36,10 +37,10 @@ public class AppStoreRegionPromotionController {
         return AjaxResult.success(promotionService.submit(getRequiredDistUserId(), dto));
     }
 
-    @Operation(summary = "撤销区域公司资格申请", description = "撤销尚未审核的申请并释放预占门店名额。")
+    @Operation(summary = "撤销区域公司资格申请", description = "提交撤回理由，撤销尚未审核的申请并释放预占门店名额。")
     @PostMapping("/applications/{id}/cancel")
-    public AjaxResult cancel(@PathVariable Long id) {
-        promotionService.cancel(getRequiredDistUserId(), id);
+    public AjaxResult cancel(@PathVariable Long id, @Valid @RequestBody RegionPromotionApplicationCancelDTO dto) {
+        promotionService.cancel(getRequiredDistUserId(), id, dto.getReason());
         return AjaxResult.success();
     }
 }

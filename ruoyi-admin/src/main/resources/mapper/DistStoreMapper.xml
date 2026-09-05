@@ -47,7 +47,17 @@
                 AND s.status = #{status}
             </if>
             <if test="contractStatus != null and contractStatus != ''">
-                AND s.contract_status = #{contractStatus}
+                <choose>
+                    <when test="contractStatus == 'pending'">
+                        AND (s.contract_status = 'pending'
+                             OR (s.contract_status = 'pending_sign'
+                                 AND s.contract_url IS NOT NULL
+                                 AND s.contract_url != ''))
+                    </when>
+                    <otherwise>
+                        AND s.contract_status = #{contractStatus}
+                    </otherwise>
+                </choose>
             </if>
             <if test="storeIds != null and storeIds.size() &gt; 0">
                 AND s.id IN

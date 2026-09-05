@@ -22,6 +22,13 @@ export function getDistUserTree() {
   })
 }
 
+export function refreshDistUserOrganization() {
+  return request({
+    url: '/dist-user/organization/refresh',
+    method: 'post'
+  })
+}
+
 export function getDistUser(id) {
   return request({
     url: '/dist-user/' + id,

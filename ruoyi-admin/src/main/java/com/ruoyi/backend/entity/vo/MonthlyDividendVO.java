@@ -11,6 +11,7 @@ public class MonthlyDividendVO {
     private Long id;
     private LocalDate periodMonth;
     private String roleLevel;
+    private Integer orderCount;
     private Long grossAmountCents;
     private Long finalTaxCents;
     private Long netAmountCents;

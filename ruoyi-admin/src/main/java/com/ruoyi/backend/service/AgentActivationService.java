@@ -164,12 +164,25 @@ public class AgentActivationService {
     public Map<String, Object> buildOnboarding(Long userId) {
         DistUser user = requireAgent(userId);
         DistCompany company = user.getCompanyId() == null ? null : companyMapper.selectById(user.getCompanyId());
-        DistCompany groupCompany = findGroupCompany(company);
+        // 组织链完整性用于展示和后续组织维护；账号登录、建号及协议发起只需要
+        // 当前账号绑定了正确级别的有效主体。缺少同地区上级代理时，协议仍可先发起，
+        // 待上级建立后再由区域组织服务自动重绑。
+        DistCompany organizationGroupCompany = findGroupCompany(company);
+        DistCompany groupCompany = organizationGroupCompany == null ? findGroupRootCompany() : organizationGroupCompany;
         DistAgentActivation activation = getByUserId(userId);
         boolean agentCompanyTencentReady = company != null && "ready".equals(company.getTencentStatus());
         boolean groupCompanyTencentReady = groupCompany != null && "ready".equals(groupCompany.getTencentStatus());
         boolean simulationEnabled = tencentEssProperties.isSimulationEnabled();
-        boolean companyReady = isCompanyBindingReady(user, company, groupCompany);
+        // 账号绑定和组织链完整是两个独立状态。组织链暂缺上级时仍允许登录和发起
+        // 经营协议，organizationChainReady 只作为待补齐的提示状态返回。
+        boolean companyBindingReady = isCompanyBindingReady(user, company);
+        boolean organizationChainReady = companyBindingReady && organizationGroupCompany != null;
+        DistUser parent = user.getParentId() == null ? null : userMapper.selectById(user.getParentId());
+        boolean parentFallback = companyBindingReady && !organizationChainReady
+            && (parent == null || parent.getRoleType() == DistUserRoleType.ADMIN);
+        // 旧客户端仍使用 companyReady 作为账号是否可继续开通的判断，不能让缺少上级
+        // 代理把登录和协议入口误判为不可用；完整组织链通过独立字段返回。
+        boolean companyReady = companyBindingReady;
         boolean templateReady = company != null && hasTemplate(company.getCompanyType());
         boolean tencentReady = agentCompanyTencentReady && groupCompanyTencentReady;
         Map<String, Object> result = new LinkedHashMap<>();
@@ -178,6 +191,14 @@ public class AgentActivationService {
         result.put("companyId", company == null ? null : company.getId());
         result.put("companyName", company == null ? "" : company.getCompanyName());
         result.put("companyType", company == null ? "" : company.getCompanyType());
+        result.put("companyBindingReady", companyBindingReady);
+        result.put("organizationChainReady", organizationChainReady);
+        result.put("parentUserId", parent == null ? null : parent.getId());
+        result.put("parentUserName", parent == null ? "" : Objects.toString(parent.getRealName(), parent.getUsername()));
+        result.put("parentRoleName", parent == null || parent.getRoleType() == null ? "" : parent.getRoleType().getMessage());
+        result.put("parentSource", parent != null && parent.getRoleType() == DistUserRoleType.ADMIN ? "group_company" : "regional_agent");
+        result.put("parentFallback", parentFallback);
+        result.put("rebindPending", parentFallback);
         result.put("companyReady", companyReady);
         result.put("groupCompanyId", groupCompany == null ? null : groupCompany.getId());
         result.put("groupCompanyName", groupCompany == null ? "" : groupCompany.getCompanyName());
@@ -187,7 +208,8 @@ public class AgentActivationService {
         result.put("templateReady", templateReady);
         result.put("simulationEnabled", simulationEnabled);
         // 模拟模式只验证本系统的组织、账号和合同场景，不伪造腾讯企业身份、印章或 RecipientId。
-        result.put("signingReady", companyReady && templateReady && (simulationEnabled || tencentReady));
+        result.put("signingReady", companyBindingReady && groupCompany != null
+            && templateReady && (simulationEnabled || tencentReady));
         // TODO(切换真实腾讯电子签): 生产环境必须关闭 simulationEnabled，并继续要求集团和代理公司均通过腾讯联机校验。
         result.put("activationStatus", activation == null ? PREPARING : activation.getActivationStatus());
         result.put("contractRecordId", activation == null ? null : activation.getContractRecordId());
@@ -213,6 +235,20 @@ public class AgentActivationService {
             current = companyMapper.selectById(current.getParentId());
         }
         return null;
+    }
+
+    /**
+     * 协议甲方和电子签企业身份允许使用集团根主体兜底，不要求省、市、区县主体
+     * 的 parent_id 已经全部补齐。严格链路状态仍由 {@link #findGroupCompany(DistCompany)}
+     * 负责判断，避免把“可发起协议”和“组织链已完善”混成一个状态。
+     */
+    private DistCompany findGroupRootCompany() {
+        return companyMapper.selectOne(new LambdaQueryWrapper<DistCompany>()
+            .eq(DistCompany::getCompanyType, "group")
+            .eq(DistCompany::getStatus, "0")
+            .isNull(DistCompany::getParentId)
+            .orderByAsc(DistCompany::getId)
+            .last("LIMIT 1"), false);
     }
 
     /**
@@ -288,11 +324,10 @@ public class AgentActivationService {
         };
     }
 
-    private boolean isCompanyBindingReady(DistUser user, DistCompany company, DistCompany groupCompany) {
+    private boolean isCompanyBindingReady(DistUser user, DistCompany company) {
         return company != null
             && "0".equals(company.getStatus())
-            && Objects.equals(expectedCompanyType(user.getRoleType()), company.getCompanyType())
-            && groupCompany != null;
+            && Objects.equals(expectedCompanyType(user.getRoleType()), company.getCompanyType());
     }
 
     private DistCompany validateCompanyBinding(DistUser user) {
@@ -301,9 +336,6 @@ public class AgentActivationService {
         if (company == null || !"0".equals(company.getStatus())) throw new ServiceException("代理绑定的分公司不存在或已停用");
         String expected = expectedCompanyType(user.getRoleType());
         if (!expected.equals(company.getCompanyType())) throw new ServiceException("代理账号层级与分公司类型不匹配");
-        if (findGroupCompany(company) == null) {
-            throw new ServiceException("代理分公司的组织链不完整、包含已停用主体或未归属集团主体");
-        }
         return company;
     }
 

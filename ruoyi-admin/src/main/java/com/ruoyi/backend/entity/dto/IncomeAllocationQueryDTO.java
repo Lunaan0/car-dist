@@ -12,4 +12,8 @@ public class IncomeAllocationQueryDTO {
     private String benefitType;
     private String allocationStatus;
     private String settlementMode;
+    private String sourceType;
+    private String batchState;
+    private java.time.LocalDateTime beginTime;
+    private java.time.LocalDateTime endTime;
 }

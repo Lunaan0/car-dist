@@ -33,6 +33,15 @@ export function updateDistStore(data) {
   })
 }
 
+/** 已签约门店追加证明附件；后端保持 signed 状态，不重新进入审核。 */
+export function appendDistStoreContractProof(id, data) {
+  return request({
+    url: '/dist-store/' + id + '/contract-proof/append',
+    method: 'put',
+    data
+  })
+}
+
 export function updateDistStoreRegion(id, data) {
   return request({
     url: '/dist-store/' + id + '/region',

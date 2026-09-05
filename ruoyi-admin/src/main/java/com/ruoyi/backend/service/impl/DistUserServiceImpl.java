@@ -48,6 +48,7 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.beans.BeanUtils;
 import org.springframework.stereotype.Service;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.annotation.Lazy;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.ArrayList;
@@ -84,6 +85,11 @@ public class DistUserServiceImpl extends ServiceImpl<DistUserMapper, DistUser> i
 
     @Autowired
     private DistributorEligibilityService distributorEligibilityService;
+
+    /** 代理区域上下级变化后的自动重绑；使用懒注入避免与区域服务形成启动期循环依赖。 */
+    @Autowired
+    @Lazy
+    private com.ruoyi.backend.service.RegionalAgentOrganizationService regionalAgentOrganizationService;
 
     /**
      * 将运行时权限范围和组织树节点筛选组合起来，确保管理列表不会越权看到其他组织成员。
@@ -152,6 +158,7 @@ public class DistUserServiceImpl extends ServiceImpl<DistUserMapper, DistUser> i
             throw new ServiceException("组织成员不存在");
         }
         DistUser current = getById(id);
+        applyParentBindingStatus(profile, current);
         DistUserArchiveVO archive = new DistUserArchiveVO();
         archive.setProfile(profile);
         archive.setUpline(buildUpline(current));
@@ -167,7 +174,51 @@ public class DistUserServiceImpl extends ServiceImpl<DistUserMapper, DistUser> i
         if (user == null) {
             throw new ServiceException("组织成员不存在");
         }
+        applyParentBindingStatus(user, getById(id));
         return user;
+    }
+
+    /** 将区域代理当前实际挂载来源转换为稳定状态码，避免前端根据角色字符串自行推断。 */
+    private void applyParentBindingStatus(DistUserManageVO target, DistUser current) {
+        if (target == null || current == null || !isRegionalAgentLevel(current.getLevel())) {
+            return;
+        }
+        DistUser parent = current.getParentId() == null ? null : getById(current.getParentId());
+        target.setParentAgentId(null);
+        target.setParentAgentName(null);
+        target.setManualReviewRequired(false);
+        target.setFallback(false);
+        target.setPendingRebind(false);
+        if (parent == null) {
+            target.setParentBindingStatus("pending_rebind");
+            target.setParentBindingSource("none");
+            target.setPendingRebind(true);
+            return;
+        }
+        if (parent.getRoleType() == DistUserRoleType.ADMIN) {
+            boolean provinceGroupParent = current.getRoleType() == DistUserRoleType.PROVINCE_AGENT;
+            target.setParentBindingStatus(provinceGroupParent ? "regional_parent" : "group_fallback");
+            target.setParentBindingSource("group_admin");
+            target.setFallback(!provinceGroupParent);
+            target.setPendingRebind(!provinceGroupParent);
+            return;
+        }
+        if (parent.getRoleType() == DistUserRoleType.PROVINCE_AGENT
+            || parent.getRoleType() == DistUserRoleType.CITY_AGENT) {
+            target.setParentAgentId(parent.getId());
+            target.setParentAgentName(parent.getRealName() == null ? parent.getUsername() : parent.getRealName());
+            boolean districtToProvince = current.getRoleType() == DistUserRoleType.DISTRICT_AGENT
+                && parent.getRoleType() == DistUserRoleType.PROVINCE_AGENT;
+            target.setParentBindingStatus(districtToProvince ? "province_fallback" : "regional_parent");
+            target.setParentBindingSource(parent.getRoleType() == DistUserRoleType.CITY_AGENT
+                ? "city_agent" : "province_agent");
+            target.setFallback(districtToProvince);
+            target.setPendingRebind(districtToProvince);
+            return;
+        }
+        target.setParentBindingStatus("manual_review_required");
+        target.setParentBindingSource("invalid_parent");
+        target.setManualReviewRequired(true);
     }
 
     @Override
@@ -177,7 +228,6 @@ public class DistUserServiceImpl extends ServiceImpl<DistUserMapper, DistUser> i
         if (DistUserLevel.ADMIN == currentLevel) {
             return Collections.emptyList();
         }
-        int expectedParentLevel = currentLevel.getCode() + 1;
         List<DistUser> managedUsers = listManagedUsers(true);
         Set<Long> excludedIds = new HashSet<>();
         if (excludeUserId != null) {
@@ -185,12 +235,33 @@ public class DistUserServiceImpl extends ServiceImpl<DistUserMapper, DistUser> i
             excludedIds.addAll(loadDescendantIds(excludeUserId, managedUsers));
         }
         return managedUsers.stream()
-            .filter(user -> user.getLevel() != null && Objects.equals(user.getLevel().getCode(), expectedParentLevel))
+            .filter(user -> isAllowedRegionalParent(currentLevel, user))
             .filter(user -> !Boolean.TRUE.equals(user.getStatus()))
             .filter(user -> !excludedIds.contains(user.getId()))
             .sorted(buildUserComparator())
             .map(this::toOption)
             .collect(Collectors.toList());
+    }
+
+    /**
+     * 区域代理允许在上级尚未建立时先挂到更高一级或集团管理员，待真实区域上级创建后由
+     * RegionalAgentOrganizationService 自动重绑。普通门店、业务员仍沿用严格的上一层规则。
+     */
+    private boolean isAllowedRegionalParent(DistUserLevel currentLevel, DistUser candidate) {
+        if (candidate == null || candidate.getLevel() == null) {
+            return false;
+        }
+        if (currentLevel == DistUserLevel.CITY_AGENT) {
+            return candidate.getLevel() == DistUserLevel.PROVINCE_AGENT
+                || candidate.getLevel() == DistUserLevel.ADMIN;
+        }
+        if (currentLevel == DistUserLevel.DISTRICT_AGENT) {
+            return candidate.getLevel() == DistUserLevel.CITY_AGENT
+                || candidate.getLevel() == DistUserLevel.PROVINCE_AGENT
+                || candidate.getLevel() == DistUserLevel.ADMIN;
+        }
+        int expectedParentLevel = currentLevel.getCode() + 1;
+        return Objects.equals(candidate.getLevel().getCode(), expectedParentLevel);
     }
 
     @Override
@@ -220,7 +291,7 @@ public class DistUserServiceImpl extends ServiceImpl<DistUserMapper, DistUser> i
         distAccessScopeService.assertDirectChildCreation(dto.getParentId());
         storeReferralService.prepareStoreForNewAccount(dto);
         DistUser distUser = new DistUser();
-        applySaveDto(distUser, dto);
+        applySaveDto(distUser, dto, false);
         applyAppPassword(distUser, dto.getPassword());
         ensureAppPasswordPresent(distUser);
         if (!checkPhoneUnique(distUser)) {
@@ -231,6 +302,7 @@ public class DistUserServiceImpl extends ServiceImpl<DistUserMapper, DistUser> i
             throw new ServiceException("新增账号失败");
         }
         refreshOrganizationRelations();
+        regionalAgentOrganizationService.refreshRegionalAgentParents();
         storeReferralService.initializeStoreReferral(distUser, dto.getStoreReferrerUserId());
         distUserChangeLogService.record(distUser.getId(), "CREATE", "新增账号", null, distUser,
             "新增组织账号：" + buildOptionLabel(distUser), dto.getRemark());
@@ -245,10 +317,11 @@ public class DistUserServiceImpl extends ServiceImpl<DistUserMapper, DistUser> i
         DistUser existing = getRequiredUser(dto.getId());
         distAccessScopeService.assertUserAccessible(existing.getId(), false);
         DistUser before = copyUser(existing);
-        applySaveDto(existing, dto);
-        if (!checkPhoneUnique(existing)) {
-            throw new ServiceException("修改账号失败，手机号已存在");
-        }
+        // 档案编辑不要求重新绑定上级账号。上级关系仍可在本表单中提交并接受完整校验，
+        // 但历史上级为空的账号也可以只修改姓名、手机号、状态等档案字段。
+        applySaveDto(existing, dto, true);
+        // 编辑组织档案允许与其他业务账号复用手机号，兼容同一手机号对应多个登录身份的场景。
+        // 新增账号仍在 addDistUser 中执行手机号唯一校验；手机号格式由 DTO 和前端共同校验。
         if (isHierarchyChanged(before, existing)) {
             existing.setLastTransferTime(new Date());
         }
@@ -257,6 +330,7 @@ public class DistUserServiceImpl extends ServiceImpl<DistUserMapper, DistUser> i
             throw new ServiceException("修改账号失败");
         }
         refreshOrganizationRelations();
+        regionalAgentOrganizationService.refreshRegionalAgentParents();
         distUserChangeLogService.record(existing.getId(), "PROFILE_UPDATE", "编辑档案", before, existing,
             buildDiffSummary(before, existing), dto.getRemark());
     }
@@ -317,6 +391,7 @@ public class DistUserServiceImpl extends ServiceImpl<DistUserMapper, DistUser> i
             throw new ServiceException("绑定上下级失败");
         }
         refreshOrganizationRelations();
+        regionalAgentOrganizationService.refreshRegionalAgentParents();
         distUserChangeLogService.record(distUser.getId(), "PARENT_BIND", "绑定上下级", before, distUser,
             "上级绑定调整为" + resolveParentLabel(distUser.getParentId()), dto.getRemark());
     }
@@ -359,6 +434,7 @@ public class DistUserServiceImpl extends ServiceImpl<DistUserMapper, DistUser> i
                 }
             }
         }
+        regionalAgentOrganizationService.refreshRegionalAgentParents();
     }
 
     @Override
@@ -380,6 +456,7 @@ public class DistUserServiceImpl extends ServiceImpl<DistUserMapper, DistUser> i
             storeReferralService.initializeStoreReferral(
                 distUser, store == null ? null : store.getReferrerUserId());
         }
+        regionalAgentOrganizationService.refreshRegionalAgentParents();
         distUserChangeLogService.record(distUser.getId(), "STATUS_UPDATE", "冻结启用账号", before, distUser,
             "账号状态切换为" + (Boolean.TRUE.equals(dto.getStatus()) ? "停用" : "启用") + "，在岗状态为" + dto.getJobStatus(), dto.getRemark());
     }
@@ -671,6 +748,15 @@ public class DistUserServiceImpl extends ServiceImpl<DistUserMapper, DistUser> i
     }
 
     private void applySaveDto(DistUser distUser, DistUserManageSaveDTO dto) {
+        applySaveDto(distUser, dto, false);
+    }
+
+    /**
+     * 将后台账号表单映射到实体。
+     *
+     * @param allowEmptyParent 是否允许编辑已有账号时暂不绑定上级；新增账号仍必须按组织规则绑定
+     */
+    private void applySaveDto(DistUser distUser, DistUserManageSaveDTO dto, boolean allowEmptyParent) {
         DistUserRoleType roleType = EnumUtils.getByCode(DistUserRoleType.class, dto.getRoleType());
         DistUserLevel level = EnumUtils.getByCode(DistUserLevel.class, dto.getLevel());
         validateManagedLevel(level);
@@ -704,7 +790,7 @@ public class DistUserServiceImpl extends ServiceImpl<DistUserMapper, DistUser> i
         // 门店、区域和上级关系会互相影响，所以放到字段映射完成后再集中修正和校验。
         normalizeStoreBinding(distUser);
         normalizeCompanyBinding(distUser);
-        validateUserForManagement(distUser, distUser.getId());
+        validateUserForManagement(distUser, distUser.getId(), allowEmptyParent);
     }
 
     /**
@@ -740,11 +826,15 @@ public class DistUserServiceImpl extends ServiceImpl<DistUserMapper, DistUser> i
      * 把组织管理专用校验集中在这里，保证新增、编辑、重绑上级三条链路遵循同一套规则。
      */
     private void validateUserForManagement(DistUser distUser, Long currentUserId) {
+        validateUserForManagement(distUser, currentUserId, false);
+    }
+
+    private void validateUserForManagement(DistUser distUser, Long currentUserId, boolean allowEmptyParent) {
         validateManagedLevel(distUser.getLevel());
         validateRoleLevel(distUser.getRoleType(), distUser.getLevel());
-        validateParent(distUser, currentUserId);
+        validateParent(distUser, currentUserId, allowEmptyParent);
         validateStore(distUser);
-        validateCompanyHierarchy(distUser);
+        validateCompanyHierarchy(distUser, allowEmptyParent);
     }
 
     private void validateManagedLevel(DistUserLevel level) {
@@ -777,18 +867,22 @@ public class DistUserServiceImpl extends ServiceImpl<DistUserMapper, DistUser> i
     }
 
     /**
-     * 校验上级节点必须存在、层级必须刚好高一层，并阻止把成员挂到自己的下级形成环。
+     * 校验上级节点的层级、有效性和循环关系；新增账号要求上级存在，编辑档案允许暂不绑定上级。
      */
     private void validateParent(DistUser distUser, Long currentUserId) {
+        validateParent(distUser, currentUserId, false);
+    }
+
+    private void validateParent(DistUser distUser, Long currentUserId, boolean allowEmptyParent) {
         if (distUser.getLevel() == DistUserLevel.ADMIN) {
             if (distUser.getParentId() != null) {
                 throw new ServiceException("总部账号不能绑定上级");
             }
             return;
         }
-        // 新增门店允许暂时没有区域代理，先作为未分配门店创建；其他层级仍必须挂到紧邻上一层。
+        // 新增门店允许暂时没有区域代理，先作为未分配门店创建；编辑档案也允许暂不绑定上级。
         if (distUser.getParentId() == null) {
-            if (distUser.getLevel() == DistUserLevel.STORE) {
+            if (distUser.getLevel() == DistUserLevel.STORE || allowEmptyParent) {
                 return;
             }
             throw new ServiceException("当前层级必须绑定上级");
@@ -802,9 +896,8 @@ public class DistUserServiceImpl extends ServiceImpl<DistUserMapper, DistUser> i
         }
         distAccessScopeService.assertUserAccessible(parent.getId(), true);
         validateManagedLevel(parent.getLevel());
-        int expectedParentLevel = distUser.getLevel().getCode() + 1;
-        if (!Objects.equals(parent.getLevel().getCode(), expectedParentLevel)) {
-            throw new ServiceException("上级层级不匹配，应绑定到上一层组织");
+        if (!isAllowedRegionalParent(distUser.getLevel(), parent)) {
+            throw new ServiceException("上级层级不匹配，请选择有效的区域上级");
         }
         // 编辑已有成员时，还要防止把父节点改成自己的后代，导致整棵组织树成环。
         if (currentUserId != null && loadDescendantIds(currentUserId).contains(distUser.getParentId())) {
@@ -843,6 +936,10 @@ public class DistUserServiceImpl extends ServiceImpl<DistUserMapper, DistUser> i
      * 仍可能出现“市代账号挂在甲省代下，却代表乙省下属公司”的越权签章问题。
      */
     private void validateCompanyHierarchy(DistUser distUser) {
+        validateCompanyHierarchy(distUser, false);
+    }
+
+    private void validateCompanyHierarchy(DistUser distUser, boolean allowEmptyParent) {
         if (distUser.getCompanyId() == null) {
             return;
         }
@@ -857,7 +954,7 @@ public class DistUserServiceImpl extends ServiceImpl<DistUserMapper, DistUser> i
             return;
         }
         DistUser parent = distUser.getParentId() == null ? null : getById(distUser.getParentId());
-        if (distUser.getLevel() == DistUserLevel.STORE && parent == null) {
+        if (parent == null && (distUser.getLevel() == DistUserLevel.STORE || allowEmptyParent)) {
             // 无代理门店的公司主体由 StoreReferralService 挂到集团根主体，账号本身保持无上级状态。
             return;
         }
@@ -870,9 +967,37 @@ public class DistUserServiceImpl extends ServiceImpl<DistUserMapper, DistUser> i
             }
             return;
         }
+        if (isRegionalAgentLevel(distUser.getLevel())) {
+            if (!isCompanyAncestor(parent.getCompanyId(), company.getId())) {
+                throw new ServiceException("账号上下级与公司主体区域链不一致");
+            }
+            return;
+        }
         if (!Objects.equals(company.getParentId(), parent.getCompanyId())) {
             throw new ServiceException("账号上下级与公司主体上下级不一致");
         }
+    }
+
+    private boolean isRegionalAgentLevel(DistUserLevel level) {
+        return level == DistUserLevel.PROVINCE_AGENT || level == DistUserLevel.CITY_AGENT
+            || level == DistUserLevel.DISTRICT_AGENT;
+    }
+
+    /** 上级主体可以是当前主体的直接父级或更高层祖先，支持区域代理缺级暂挂。 */
+    private boolean isCompanyAncestor(Long ancestorId, Long companyId) {
+        if (ancestorId == null || companyId == null) {
+            return false;
+        }
+        Long currentId = companyId;
+        int maxDepth = 10;
+        while (currentId != null && maxDepth-- > 0) {
+            if (Objects.equals(currentId, ancestorId)) {
+                return true;
+            }
+            DistCompany current = distCompanyMapper.selectById(currentId);
+            currentId = current == null ? null : current.getParentId();
+        }
+        return false;
     }
 
     @Override

@@ -3,6 +3,7 @@ package com.ruoyi.backend.controller.dist;
 import com.ruoyi.backend.entity.domain.DistRegionPromotionApplication;
 import com.ruoyi.backend.entity.dto.RegionPromotionApprovalDTO;
 import com.ruoyi.backend.entity.dto.RegionPromotionConfigDTO;
+import com.ruoyi.backend.entity.dto.RegionPromotionApplicationCancelDTO;
 import com.ruoyi.backend.entity.vo.RegionPromotionApprovalResultVO;
 import com.ruoyi.backend.service.RegionPromotionService;
 import com.ruoyi.common.annotation.Log;
@@ -72,6 +73,14 @@ public class RegionPromotionController {
     @PostMapping("/applications/{id}/reject")
     public Result<Void> reject(@PathVariable Long id, @RequestParam(required = false) String reason) {
         promotionService.reject(id, reason);
+        return Result.success();
+    }
+
+    @Log(title = "区域公司资格申请撤回", businessType = BusinessType.UPDATE)
+    @PreAuthorize("@ss.hasPermi('dist:regionPromotion:audit')")
+    @PostMapping("/applications/{id}/cancel")
+    public Result<Void> cancel(@PathVariable Long id, @Valid @RequestBody RegionPromotionApplicationCancelDTO dto) {
+        promotionService.cancelByAdmin(id, dto.getReason());
         return Result.success();
     }
 }
