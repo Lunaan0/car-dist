@@ -5,6 +5,7 @@ import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.ruoyi.backend.entity.domain.CarOrder;
+import com.ruoyi.backend.entity.domain.CarOrderInfo;
 import com.ruoyi.backend.entity.domain.BusinessOutbox;
 import com.ruoyi.backend.entity.domain.CarInsurancePolicy;
 import com.ruoyi.backend.entity.domain.DistEquityGrant;
@@ -37,7 +38,9 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.ruoyi.backend.entity.dto.CommissionLevelRateDTO;
 import com.ruoyi.backend.entity.dto.DeliveryRuleConfigDTO;
 import com.ruoyi.backend.enums.AccessoryOrderStatus;
+import com.ruoyi.backend.enums.MaintenanceOrderStatus;
 import com.ruoyi.backend.enums.OrderStatus;
+import com.ruoyi.backend.enums.RescueOrderStatus;
 import com.ruoyi.backend.entity.vo.FinanceOverviewVO;
 import com.ruoyi.backend.entity.vo.FinanceReconciliationVO;
 import com.ruoyi.backend.entity.vo.FinanceLedgerVO;
@@ -52,6 +55,7 @@ import com.ruoyi.backend.mapper.DistFinanceSettlementMapper;
 import com.ruoyi.backend.mapper.DistFinanceWithdrawalMapper;
 import com.ruoyi.backend.mapper.DistFinanceWithdrawalItemMapper;
 import com.ruoyi.backend.mapper.CarInsurancePolicyMapper;
+import com.ruoyi.backend.mapper.CarOrderInfoMapper;
 import com.ruoyi.backend.service.ICarOrderService;
 import com.ruoyi.backend.service.DistAccessoryOrderService;
 import com.ruoyi.backend.service.IDistChargingOrderService;
@@ -142,10 +146,12 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
     private final IDistMaintenanceOrderService maintenanceOrderService;
     private final IDistRescueOrderService rescueOrderService;
     private final CarInsurancePolicyMapper insurancePolicyMapper;
+    private final CarOrderInfoMapper carOrderInfoMapper;
     private final DistBusinessAttributionSnapshotService attributionSnapshotService;
     private final BusinessOutboxService businessOutboxService;
     private final DistMessageNotifyService distMessageNotifyService;
     private final FinanceComplianceService financeComplianceService;
+    private final com.ruoyi.backend.service.TeamDividendRecoveryService teamDividendRecoveryService;
     private final FinanceSensitiveAccessPolicy financeSensitiveAccessPolicy;
     // 注入 Spring Boot 配置的 ObjectMapper（注册了 JavaTimeModule，支持 LocalDateTime 序列化），
     // 用于规则版本哈希计算，确保与 DistBusinessAttributionSnapshotService.resolveRuleVersion 口径一致。
@@ -202,6 +208,7 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
                 throw new ServiceException("保险财务事件聚合信息不合法，eventId=" + event.getEventId());
             }
             syncInsurancePolicyCommission(event.getAggregateId());
+            financeComplianceService.syncIndependentProfitDraft("insurance_policy", event.getAggregateId());
             return;
         }
         if (!List.of("CAR_DEPOSIT_PAID", "CAR_FINAL_PAYMENT_PAID", "VEHICLE_DELIVERED", "CAR_ORDER_CANCELLED")
@@ -223,6 +230,8 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
                 if (!isFixedNewCarCommissionEnabled(event.getAggregateId())) {
                     syncCarOrderCommissionOnFinalPayment(event.getAggregateId());
                 }
+                // 初保没有独立支付事件，购车尾款支付是其收款事实；尾款先于出单时在这里补触发保单佣金与利润。
+                syncInsurancePoliciesForOrder(event.getAggregateId());
             }
             case "VEHICLE_DELIVERED" -> {
                 syncReferralIncomesForOrder(event.getAggregateId());
@@ -230,7 +239,10 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
                 // 该方法除旧百分比佣金释放外还负责独立的交付服务费，固定分佣启用后仍必须执行。
                 syncCarOrderOnDelivery(event.getAggregateId());
             }
-            case "CAR_ORDER_CANCELLED" -> financeComplianceService.syncCarOrder(event.getAggregateId());
+            case "CAR_ORDER_CANCELLED" -> {
+                financeComplianceService.syncCarOrder(event.getAggregateId());
+                reverseInitialInsuranceForOrder(event.getAggregateId(), "car_order_cancel:" + event.getEventId());
+            }
             default -> {
                 // 其他事件不会改变当前财务台账事实，禁止为兼容而回退到全量扫描。
             }
@@ -297,6 +309,7 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
             case "INSURANCE_POLICY" -> {
                 // 支付与生效没有固定先后顺序，两类事实都可触发同一个定点检查；台账唯一键保证不会重复入账。
                 syncInsurancePolicyCommission(payment.bizId());
+                financeComplianceService.syncIndependentProfitDraft("insurance_policy", payment.bizId());
             }
             default -> throw new ServiceException("支付财务事件业务类型不支持，eventId=" + event.getEventId());
         }
@@ -314,8 +327,18 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
             default -> null;
         };
         if (sourceType == null) {
+            if ("CAR_FINAL_PAYMENT".equals(payment.bizType())) {
+                reverseInitialInsuranceForOrder(payment.bizId(), "car_final_refund:" + event.getEventId());
+            }
             return;
         }
+        if ("INSURANCE_POLICY".equals(payment.bizType())) {
+            // 退款状态与台账冲正保持同一事实闭环，避免续保补偿扫描把已退款保单再次认定为已支付。
+            insurancePolicyMapper.update(null, new LambdaUpdateWrapper<CarInsurancePolicy>()
+                .eq(CarInsurancePolicy::getId, payment.bizId())
+                .set(CarInsurancePolicy::getPayStatus, "2"));
+        }
+        teamDividendRecoveryService.onRefund(sourceType, payment.bizId(), "payment_refund:" + event.getEventId());
         ledgerMapper.update(null, new LambdaUpdateWrapper<DistFinanceLedger>()
             .eq(DistFinanceLedger::getSourceType, sourceType)
             .eq(DistFinanceLedger::getSourceId, payment.bizId())
@@ -330,21 +353,105 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
         };
         if (profitSourceType != null) {
             financeComplianceService.reverseIndependentProfitDraft(profitSourceType, payment.bizId());
+        } else if ("INSURANCE_POLICY".equals(payment.bizType())) {
+            financeComplianceService.reverseIndependentProfitDraft("insurance_policy", payment.bizId());
         }
     }
 
     private void syncInsurancePolicyCommission(Long policyId) {
         CarInsurancePolicy policy = insurancePolicyMapper.selectById(policyId);
-        if (policy == null || !"effective".equals(policy.getStatus()) || !"1".equals(policy.getPayStatus())
+        if (policy == null || !("effective".equals(policy.getStatus()) || "expired".equals(policy.getStatus()))
+            || !isInsurancePolicyPaid(policy)
             || policy.getPremiumCents() == null || policy.getPremiumCents() <= 0 || policy.getOrderId() == null) {
             return;
         }
         CarOrder order = carOrderService.getById(policy.getOrderId());
-        if (order == null || order.getUserId() == null) {
+        // 保险收益必须归属真实购车客户；历史订单缺少 customer_user_id 时留给财务补全，
+        // 不能回退到代客下单的业务员账号，避免把团队分红发错主体。
+        Long buyerUserId = order == null ? null : order.getCustomerUserId();
+        if (order == null || buyerUserId == null) {
             return;
         }
         syncPointCommission("insurance", "insurance_policy_commission", policy.getId(), policy.getPolicyNo(),
-            order.getUserId(), policy.getPremiumCents(), policy.getPaidTime());
+            buyerUserId, policy.getPremiumCents(), insurancePaidTime(policy, order));
+    }
+
+    private void syncInsurancePoliciesForOrder(Long orderId) {
+        if (orderId == null) {
+            return;
+        }
+        CarOrder order = carOrderService.getById(orderId);
+        insurancePolicyMapper.selectList(new LambdaQueryWrapper<CarInsurancePolicy>()
+            .eq(CarInsurancePolicy::getOrderId, orderId)
+            .in(CarInsurancePolicy::getStatus, "effective", "expired"))
+            .forEach(policy -> {
+                if (order != null && "initial".equals(policy.getPolicyKind())
+                    && order.getFinalPaymentPaidTime() != null && !"1".equals(policy.getPayStatus())) {
+                    insurancePolicyMapper.update(null, new LambdaUpdateWrapper<CarInsurancePolicy>()
+                        .eq(CarInsurancePolicy::getId, policy.getId())
+                        .eq(CarInsurancePolicy::getPayStatus, "0")
+                        .set(CarInsurancePolicy::getPayStatus, "1")
+                        .set(CarInsurancePolicy::getPaidTime, order.getFinalPaymentPaidTime())
+                        .set(CarInsurancePolicy::getPaymentSource, "car_final_payment"));
+                    policy.setPayStatus("1");
+                    policy.setPaidTime(order.getFinalPaymentPaidTime());
+                }
+                syncInsurancePolicyCommission(policy.getId());
+                financeComplianceService.syncIndependentProfitDraft("insurance_policy", policy.getId());
+            });
+    }
+
+    /** 初保收入随购车尾款，尾款退款或购车取消时同步冲销保险佣金与未确认利润草稿。 */
+    private void reverseInitialInsuranceForOrder(Long orderId, String eventKey) {
+        if (orderId == null) {
+            return;
+        }
+        insurancePolicyMapper.selectList(new LambdaQueryWrapper<CarInsurancePolicy>()
+            .eq(CarInsurancePolicy::getOrderId, orderId)
+            .eq(CarInsurancePolicy::getPolicyKind, "initial"))
+            .forEach(policy -> {
+                // 2 表示已退款；保留 paid_time 作为原始收款审计事实，但禁止补偿扫描再次判定为已支付。
+                insurancePolicyMapper.update(null, new LambdaUpdateWrapper<CarInsurancePolicy>()
+                    .eq(CarInsurancePolicy::getId, policy.getId())
+                    .set(CarInsurancePolicy::getPayStatus, "2"));
+                teamDividendRecoveryService.onRefund("insurance_policy_commission", policy.getId(),
+                    eventKey + ":policy:" + policy.getId());
+                ledgerMapper.update(null, new LambdaUpdateWrapper<DistFinanceLedger>()
+                    .eq(DistFinanceLedger::getSourceType, "insurance_policy_commission")
+                    .eq(DistFinanceLedger::getSourceId, policy.getId())
+                    .in(DistFinanceLedger::getLedgerStatus, STATUS_PENDING, STATUS_AVAILABLE)
+                    .set(DistFinanceLedger::getLedgerStatus, "reversed"));
+                financeComplianceService.reverseIndependentProfitDraft("insurance_policy", policy.getId());
+            });
+    }
+
+    /** 初保的客户保费已在购车尾款中支付；续保仍必须有独立保单收款确认。 */
+    private boolean isInsurancePolicyPaid(CarInsurancePolicy policy) {
+        if (policy == null || !("initial".equals(policy.getPolicyKind()) || "renewal".equals(policy.getPolicyKind()))) {
+            // legacy 保单只进入历史核对，不由全量补偿任务自动追发佣金。
+            return false;
+        }
+        if (!("effective".equals(policy.getStatus()) || "expired".equals(policy.getStatus()))) {
+            return false;
+        }
+        if (policy.getOrderId() == null) {
+            return false;
+        }
+        CarOrder order = carOrderService.getById(policy.getOrderId());
+        if (order == null || order.getCancelledTime() != null) {
+            return false;
+        }
+        if ("1".equals(policy.getPayStatus())) {
+            return true;
+        }
+        if ("2".equals(policy.getPayStatus())) {
+            return false;
+        }
+        return "initial".equals(policy.getPolicyKind()) && order.getFinalPaymentPaidTime() != null;
+    }
+
+    private LocalDateTime insurancePaidTime(CarInsurancePolicy policy, CarOrder order) {
+        return policy.getPaidTime() != null ? policy.getPaidTime() : order.getFinalPaymentPaidTime();
     }
 
     private void syncChargingOrder(Long orderId) {
@@ -640,6 +747,7 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
         wrapper.and(q -> q.ne(DistFinanceLedger::getSourceType, "settlement_tax")
             .or().isNull(DistFinanceLedger::getSettlementId));
         wrapper.eq(StringUtils.isNotEmpty(safeQuery.getLedgerType()), DistFinanceLedger::getLedgerType, safeQuery.getLedgerType());
+        applyCommissionCategoryFilter(wrapper, safeQuery);
         wrapper.eq(StringUtils.isNotEmpty(safeQuery.getLedgerStatus()), DistFinanceLedger::getLedgerStatus, safeQuery.getLedgerStatus());
         wrapper.like(StringUtils.isNotEmpty(safeQuery.getLedgerNo()), DistFinanceLedger::getLedgerNo, safeQuery.getLedgerNo());
         wrapper.eq(safeQuery.getBeneficiaryUserId() != null, DistFinanceLedger::getBeneficiaryUserId, safeQuery.getBeneficiaryUserId());
@@ -1104,10 +1212,18 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
     }
 
     @Override
-    public IPage<FinanceSettlementVO> listSettlement(Integer pageNum, Integer pageSize) {
+    public IPage<FinanceSettlementVO> listSettlement(Integer pageNum, Integer pageSize, String ledgerType) {
+        String normalizedType = StringUtils.isEmpty(ledgerType) ? null : ledgerType.trim();
+        if (normalizedType != null && !Set.of(TYPE_COMMISSION, TYPE_DELIVERY).contains(normalizedType)) {
+            throw new ServiceException("普通结算仅支持常规佣金或交付服务费");
+        }
+        LambdaQueryWrapper<DistFinanceSettlement> wrapper = new LambdaQueryWrapper<DistFinanceSettlement>()
+            .in(normalizedType == null, DistFinanceSettlement::getLedgerType, TYPE_COMMISSION, TYPE_DELIVERY)
+            .eq(normalizedType != null, DistFinanceSettlement::getLedgerType, normalizedType)
+            .orderByDesc(DistFinanceSettlement::getCreateTime);
         IPage<DistFinanceSettlement> page = settlementMapper.selectPage(
             new Page<>(PageUtils.normalizePageNum(pageNum), PageUtils.normalizePageSize(pageSize, 20, 200)),
-            new LambdaQueryWrapper<DistFinanceSettlement>().orderByDesc(DistFinanceSettlement::getCreateTime));
+            wrapper);
         return page.convert(item -> BeanUtils.copyTo(item, FinanceSettlementVO::new));
     }
 
@@ -1159,6 +1275,9 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
         List<DistFinanceLedger> ledgers = locked;
         DistFinanceLedger first = ledgers.get(0);
         ensureSameBeneficiaryAndType(ledgers, first);
+        if (!Set.of(TYPE_COMMISSION, TYPE_DELIVERY).contains(first.getLedgerType())) {
+            throw new ServiceException("普通结算仅支持常规佣金或交付服务费");
+        }
         // 创建草稿前即验证来源，避免取消订单的可用台账被再次编入一个后续无法付款的结算单。
         // 付款前仍会再次验证，以覆盖创建草稿到登记付款之间发生的退款、取消或冲正。
         if (ledgers.stream().anyMatch(ledger -> !isSourceEligible(ledger))) {
@@ -1826,6 +1945,7 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
                 yield order != null && "new_car".equals(order.getOrderType())
                     && order.getContractSignedTime() != null && order.getFinalPaymentPaidTime() != null
                     && order.getTotalAmount() != null && order.getTotalAmount() > 0
+                    && carOrderCommissionBaseAmount(order) > 0
                     && !Boolean.FALSE.equals(order.getCommissionEligible());
             }
             case "income_allocation", "income_allocation_recovery" ->
@@ -1847,7 +1967,8 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
             }
             case "maintenance_order_commission" -> {
                 DistMaintenanceOrder order = maintenanceOrderService.getById(ledger.getSourceId());
-                yield order != null && "3".equals(order.getOrderStatus()) && "1".equals(order.getPayStatus());
+                    yield order != null && MaintenanceOrderStatus.COMPLETED.getCode().equals(order.getOrderStatus())
+                        && "1".equals(order.getPayStatus());
             }
             case "rescue_order_commission" -> {
                 DistRescueOrder order = rescueOrderService.getById(ledger.getSourceId());
@@ -1855,8 +1976,7 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
             }
             case "insurance_policy_commission" -> {
                 CarInsurancePolicy policy = insurancePolicyMapper.selectById(ledger.getSourceId());
-                yield policy != null && "effective".equals(policy.getStatus())
-                    && "1".equals(policy.getPayStatus())
+                yield policy != null && isInsurancePolicyPaid(policy)
                     && policy.getPremiumCents() != null && policy.getPremiumCents() > 0;
             }
             case "manual_adjustment", "manual_recovery" -> {
@@ -1927,8 +2047,7 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
             return;
         }
         List<CarInsurancePolicy> policies = insurancePolicyMapper.selectList(new LambdaQueryWrapper<CarInsurancePolicy>()
-            .eq(CarInsurancePolicy::getStatus, "effective")
-            .eq(CarInsurancePolicy::getPayStatus, "1"));
+            .in(CarInsurancePolicy::getStatus, "effective", "expired"));
         if (policies.isEmpty()) {
             return;
         }
@@ -1942,12 +2061,14 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
             .collect(Collectors.toMap(CarOrder::getId, Function.identity()));
         for (CarInsurancePolicy policy : policies) {
             CarOrder order = orderIndex.get(policy.getOrderId());
-            if (order == null || order.getUserId() == null || policy.getPremiumCents() == null
+            Long buyerUserId = order == null ? null : order.getCustomerUserId();
+            if (order == null || buyerUserId == null || !isInsurancePolicyPaid(policy)
+                || policy.getPremiumCents() == null
                 || policy.getPremiumCents() <= 0) {
                 continue;
             }
             syncBusinessCommission("insurance", "insurance_policy_commission", policy.getId(), policy.getPolicyNo(),
-                order.getUserId(), policy.getPremiumCents(), policy.getPaidTime(), insuranceRule, commissionUserIndex);
+                buyerUserId, policy.getPremiumCents(), insurancePaidTime(policy, order), insuranceRule, commissionUserIndex);
         }
     }
 
@@ -2005,8 +2126,8 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
                 retainedCents += commission;
                 continue;
             }
-            if (Set.of("accessory_order_commission", "charging_order_commission",
-                "maintenance_order_commission", "rescue_order_commission").contains(sourceType)
+            if (Set.of("car_order_commission", "accessory_order_commission", "charging_order_commission",
+                "maintenance_order_commission", "rescue_order_commission", "insurance_policy_commission").contains(sourceType)
                 && Set.of(DistBusinessAttributionSnapshotService.LEVEL_PROVINCE,
                 DistBusinessAttributionSnapshotService.LEVEL_CITY,
                 DistBusinessAttributionSnapshotService.LEVEL_DISTRICT).contains(levelKey)) {
@@ -2036,13 +2157,15 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
      * 另一边又立即把它冲正。</p>
      */
     static boolean isRescueCommissionEligible(DistRescueOrder order) {
-        return order != null && "3".equals(order.getOrderStatus()) && "1".equals(order.getPayStatus());
+        return order != null && RescueOrderStatus.COMPLETED.getCode().equals(order.getOrderStatus())
+            && "1".equals(order.getPayStatus());
     }
 
     static boolean isMaintenanceCommissionEligible(DistMaintenanceOrder order) {
         return order != null && order.getUserId() != null && order.getTotalAmount() != null
             && order.getTotalAmount().compareTo(BigDecimal.ZERO) > 0
-            && "3".equals(order.getOrderStatus()) && "1".equals(order.getPayStatus());
+            && MaintenanceOrderStatus.COMPLETED.getCode().equals(order.getOrderStatus())
+            && "1".equals(order.getPayStatus());
     }
 
     /**
@@ -2116,9 +2239,10 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
             // 免费赠车等特殊订单仍允许正常推进交付，但不得创建任何新车分佣台账。
             return;
         }
+        long commissionBase = carOrderCommissionBaseAmount(order);
         if (!"new_car".equals(order.getOrderType()) || order.getContractSignedTime() == null
             || order.getFinalPaymentPaidTime() == null || order.getTotalAmount() == null
-            || order.getTotalAmount() <= 0 || order.getUserId() == null) {
+            || order.getTotalAmount() <= 0 || commissionBase <= 0 || order.getUserId() == null) {
             throw new ServiceException("尾款事件订单事实不完整，orderNo=" + order.getOrderNo());
         }
         DeliveryRuleConfigDTO config = deliveryRuleConfigService.getConfig();
@@ -2148,8 +2272,26 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
             .map(DistBusinessAttributionSnapshotService.AttributionNode::getBeneficiaryUserId)
             .toList());
         syncBusinessCommission("new_car", "car_order_commission", order.getId(), order.getOrderNo(),
-            order.getUserId(), order.getTotalAmount(), order.getFinalPaymentPaidTime(), rule, commissionUsers,
+            order.getUserId(), commissionBase, order.getFinalPaymentPaidTime(), rule, commissionUsers,
             STATUS_PENDING, true);
+    }
+
+    /** 新车佣金基数剔除订单中已包含的初保保费，牌证、GPS及客户服务费仍属于购车订单口径。 */
+    private long carOrderCommissionBaseAmount(CarOrder order) {
+        long total = order == null || order.getTotalAmount() == null ? 0L : order.getTotalAmount();
+        if (total <= 0 || order.getId() == null) {
+            return total;
+        }
+        CarOrderInfo info = carOrderInfoMapper.selectById(order.getId());
+        if (info == null) {
+            return total;
+        }
+        Long insurance = info.getConfirmedInsuranceCents() != null
+            ? info.getConfirmedInsuranceCents() : info.getQuotedInsuranceCents();
+        if (insurance == null || insurance <= 0) {
+            return total;
+        }
+        return Math.max(0L, total - insurance);
     }
 
     /**
@@ -2444,6 +2586,28 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
         if (ledgers.stream().anyMatch(item -> !first.getBeneficiaryUserId().equals(item.getBeneficiaryUserId())
             || !first.getLedgerType().equals(item.getLedgerType()))) {
             throw new ServiceException("一张结算单只能包含同一对象、同一账目类型的台账");
+        }
+    }
+
+    /** 常规佣金页按业务来源拆分直推奖励和普通层级佣金；人工流水继承原台账分类。 */
+    private void applyCommissionCategoryFilter(LambdaQueryWrapper<DistFinanceLedger> wrapper,
+                                                FinanceLedgerQueryDTO query) {
+        if (!TYPE_COMMISSION.equals(query.getLedgerType())
+            || StringUtils.isEmpty(query.getCommissionCategory())) {
+            return;
+        }
+        String category = query.getCommissionCategory().trim();
+        if (!Set.of("direct_referral", "hierarchy").contains(category)) {
+            throw new ServiceException("佣金来源分类不合法");
+        }
+        String directPredicate = "(source_type = 'referral_income' OR "
+            + "(source_type IN ('manual_adjustment','manual_recovery') AND source_id IN "
+            + "(SELECT id FROM dist_finance_ledger WHERE ledger_type = 'commission' "
+            + "AND source_type = 'referral_income')))";
+        if ("direct_referral".equals(category)) {
+            wrapper.apply(directPredicate);
+        } else {
+            wrapper.apply("NOT " + directPredicate);
         }
     }
 

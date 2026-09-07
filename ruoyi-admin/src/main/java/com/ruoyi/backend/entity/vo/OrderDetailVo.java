@@ -23,6 +23,8 @@ public class OrderDetailVo
     private String orderType;
     private String paymentType;
     private String orderStatus;
+    /** 订单状态中文展示文案；orderStatus 保留原始编码供业务判断和筛选。 */
+    private String orderStatusName;
     private String commissionStatus;
     private Long serviceFee;
     private Long deliveryBeneficiaryUserId;

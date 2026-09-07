@@ -57,7 +57,7 @@ public class SalesmanHomeController {
         return AjaxResult.success(workbench);
     }
 
-    @Operation(summary = "查询业务员营业数据", description = "查询本人已落账的新车、配件、客户转介绍、充电和售后业务；佣金读取财务台账中的冻结金额及比例快照，不按当前规则重算。")
+    @Operation(summary = "查询业务员营业数据", description = "查询本人已落账的新车、保险、配件、客户转介绍、充电和售后业务；佣金读取财务台账中的冻结金额及比例快照，不按当前规则重算。")
     @GetMapping("/business-data")
     public AjaxResult getBusinessData(@Valid SalesmanBusinessDataQueryDTO queryDTO) {
         return AjaxResult.success(salesmanBusinessDataService.getBusinessData(getRequiredDistUserId(), queryDTO));

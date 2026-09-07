@@ -73,6 +73,7 @@ public class DeliveryRuleConfigServiceImpl implements IDeliveryRuleConfigService
     private static final String ACCESSORY_RULE_KEY = "dist.commission.business.accessory.rates";
     private static final String CHARGING_RULE_KEY = "dist.commission.business.charging.rates";
     private static final String AFTER_SALE_RULE_KEY = "dist.commission.business.after_sale.rates";
+    private static final String INSURANCE_RULE_KEY = "dist.commission.business.insurance.rates";
 
     private static final String SETTLEMENT_CYCLE_MONTHLY = "monthly";
     private static final String SETTLEMENT_CYCLE_WEEKLY = "weekly";
@@ -102,9 +103,10 @@ public class DeliveryRuleConfigServiceImpl implements IDeliveryRuleConfigService
     private static final Set<String> ALLOWED_SETTLEMENT_CYCLE = Set.of(
         SETTLEMENT_CYCLE_DAILY, SETTLEMENT_CYCLE_WEEKLY, SETTLEMENT_CYCLE_MONTHLY, SETTLEMENT_CYCLE_MANUAL
     );
-    private static final List<String> BUSINESS_ORDER = List.of("new_car", "accessory", "charging", "after_sale");
+    private static final List<String> BUSINESS_ORDER = List.of("new_car", "insurance", "accessory", "charging", "after_sale");
     private static final Map<String, String> BUSINESS_NAME_MAP = Map.of(
         "new_car", "新车",
+        "insurance", "保险",
         "accessory", "配件",
         "charging", "充电",
         "after_sale", "售后"
@@ -288,6 +290,9 @@ public class DeliveryRuleConfigServiceImpl implements IDeliveryRuleConfigService
         upsertConfig(AFTER_SALE_RULE_KEY, "售后业务全网分佣比例",
             toJson(findBusinessRule(dto.getBusinessRules(), "after_sale")),
             "售后业务六级分佣比例配置");
+        upsertConfig(INSURANCE_RULE_KEY, "保险业务全网分佣比例",
+            toJson(findBusinessRule(dto.getBusinessRules(), "insurance")),
+            "保险业务常规层级分佣比例配置");
         upsertConfig(LEGACY_DELIVERY_INDEPENDENT_KEY, "交付费独立结算开关",
             String.valueOf(dto.getDeliveryFeeIndependentEnabled()),
             "兼容旧版交付规则配置读取");
@@ -335,7 +340,7 @@ public class DeliveryRuleConfigServiceImpl implements IDeliveryRuleConfigService
             throw new ServiceException("结算周期仅支持 daily、weekly、monthly、manual");
         }
         if (dto.getBusinessRules() == null || dto.getBusinessRules().size() != BUSINESS_ORDER.size()) {
-            throw new ServiceException("业务分佣规则必须完整覆盖新车、配件、充电、售后");
+            throw new ServiceException("业务分佣规则必须完整覆盖新车、保险、配件、充电、售后");
         }
         Map<String, CommissionBusinessRuleDTO> businessRuleMap = new LinkedHashMap<>();
         for (CommissionBusinessRuleDTO rule : dto.getBusinessRules()) {
@@ -387,6 +392,7 @@ public class DeliveryRuleConfigServiceImpl implements IDeliveryRuleConfigService
         loaded.put("accessory", parseBusinessRuleConfig(ACCESSORY_RULE_KEY, defaultBusinessRule("accessory")));
         loaded.put("charging", parseBusinessRuleConfig(CHARGING_RULE_KEY, defaultBusinessRule("charging")));
         loaded.put("after_sale", parseBusinessRuleConfig(AFTER_SALE_RULE_KEY, defaultBusinessRule("after_sale")));
+        loaded.put("insurance", parseBusinessRuleConfig(INSURANCE_RULE_KEY, defaultBusinessRule("insurance")));
         return new ArrayList<>(loaded.values());
     }
 
@@ -405,9 +411,9 @@ public class DeliveryRuleConfigServiceImpl implements IDeliveryRuleConfigService
                 parsed.setLevelRates(defaultLevelRates());
             }
             parsed.setBusinessType(defaultRule.getBusinessType());
-            if (StringUtils.isEmpty(parsed.getBusinessName())) {
-                parsed.setBusinessName(defaultRule.getBusinessName());
-            }
+            // 业务名称属于固定枚举展示文本，而非可配置的业务数据。历史系统参数可能已按错误字符集
+            // 写入“??”等损坏值；始终按业务类型回填规范名称，既保证接口返回中文正确，也不会改变比例配置。
+            parsed.setBusinessName(defaultRule.getBusinessName());
             if (parsed.getEnabled() == null) {
                 parsed.setEnabled(defaultRule.getEnabled());
             }
@@ -464,10 +470,13 @@ public class DeliveryRuleConfigServiceImpl implements IDeliveryRuleConfigService
     }
 
     private CommissionBusinessRuleDTO findBusinessRule(List<CommissionBusinessRuleDTO> rules, String businessType) {
-        return rules.stream()
+        CommissionBusinessRuleDTO rule = rules.stream()
             .filter(item -> businessType.equals(item.getBusinessType()))
             .findFirst()
             .orElseThrow(() -> new ServiceException("缺少业务分佣规则: " + BUSINESS_NAME_MAP.get(businessType)));
+        // 前端传入的名称只用于展示，不能覆盖服务端枚举。保存时同步修复既有错误字符集留下的名称。
+        rule.setBusinessName(BUSINESS_NAME_MAP.get(businessType));
+        return rule;
     }
 
     private DeliveryRuleConfigDTO defaultConfig() {

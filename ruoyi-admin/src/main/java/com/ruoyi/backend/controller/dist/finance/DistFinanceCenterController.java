@@ -269,8 +269,9 @@ public class DistFinanceCenterController {
     @PreAuthorize("@ss.hasPermi('dist:finance:settlement:list')")
     @GetMapping("/settlement/list")
     public Result<IPage<FinanceSettlementVO>> listSettlement(@RequestParam(required = false) Integer pageNum,
-                                                                 @RequestParam(required = false) Integer pageSize) {
-        return Result.success(financeCenterService.listSettlement(pageNum, pageSize));
+                                                                 @RequestParam(required = false) Integer pageSize,
+                                                                 @RequestParam(required = false) String ledgerType) {
+        return Result.success(financeCenterService.listSettlement(pageNum, pageSize, ledgerType));
     }
 
     @Log(title = "财务结算单", businessType = BusinessType.INSERT)

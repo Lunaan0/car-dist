@@ -23,6 +23,15 @@ public class CarInsurancePolicy extends BaseEntity {
     /** 关联订单主键；保单建档后不可变更。 */
     private Long orderId;
 
+    /** 保险业务类型：initial 为购车初保，renewal 为续保。 */
+    private String policyKind;
+
+    /** 续保来源保单；初保为空。 */
+    private Long renewalOfPolicyId;
+
+    /** 防止同一购车订单重复生成初保，并允许后续续保独立建单。 */
+    private String businessKey;
+
     /** 关联保险产品主键；允许为空以支持手工录入的非目录产品。 */
     private Long productId;
 
@@ -55,6 +64,12 @@ public class CarInsurancePolicy extends BaseEntity {
 
     /** 实收保费，单位为分；使用新车计算器时由服务端统一计算。 */
     private Long premiumCents;
+
+    /** 该保单冻结的保险成本，单位为分。 */
+    private Long costCents;
+
+    /** 支付来源：car_final_payment（初保）或 insurance_payment（续保）。 */
+    private String paymentSource;
 
     /** 保险实际渠道返佣（分），不得用客户保费推算。 */
     @JsonIgnore

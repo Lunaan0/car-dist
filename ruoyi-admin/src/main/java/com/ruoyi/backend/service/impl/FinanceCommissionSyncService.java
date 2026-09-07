@@ -34,7 +34,6 @@ import com.ruoyi.common.utils.StringUtils;
 import com.ruoyi.common.utils.uuid.IdUtils;
 import lombok.RequiredArgsConstructor;
 import org.springframework.dao.DuplicateKeyException;
-import org.springframework.stereotype.Component;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
@@ -52,8 +51,8 @@ import java.util.stream.Collectors;
  * <p>该组件只处理可追溯业务来源到财务台账的映射、失效来源冲正和佣金规则快照，
  * 不负责结算单、提现单及其审核状态机。事务由调用方统一控制。</p>
  */
-@Component
 @RequiredArgsConstructor
+@Deprecated(forRemoval = false)
 class FinanceCommissionSyncService {
 
     private static final String TYPE_COMMISSION = "commission";
@@ -266,7 +265,7 @@ class FinanceCommissionSyncService {
         }
     }
 
-    /** 保险仅在已支付且已生效时按实收保费参与分销链路计算。 */
+    /** 保险仅在已支付且已生效/到期的有效保单按实收保费参与分销链路计算。 */
     private void syncInsuranceCommissions(CommissionBusinessRuleDTO rule,
                                           Map<Long, DistUser> commissionUserIndex) {
         if (rule == null) {
@@ -274,7 +273,7 @@ class FinanceCommissionSyncService {
         }
         List<CarInsurancePolicy> policies = insurancePolicyMapper.selectList(
             new LambdaQueryWrapper<CarInsurancePolicy>()
-                .eq(CarInsurancePolicy::getStatus, "effective")
+                .in(CarInsurancePolicy::getStatus, "effective", "expired")
                 .eq(CarInsurancePolicy::getPayStatus, "1"));
         List<Long> orderIds = policies.stream().map(CarInsurancePolicy::getOrderId)
             .filter(java.util.Objects::nonNull).distinct().toList();
@@ -285,7 +284,7 @@ class FinanceCommissionSyncService {
             .collect(Collectors.toMap(CarOrder::getId, Function.identity()));
         for (CarInsurancePolicy policy : policies) {
             CarOrder order = orderIndex.get(policy.getOrderId());
-            if (order == null || order.getUserId() == null || policy.getPremiumCents() == null
+            if (order == null || order.getCancelledTime() != null || order.getUserId() == null || policy.getPremiumCents() == null
                 || policy.getPremiumCents() <= 0) {
                 continue;
             }

@@ -17,6 +17,8 @@ public class DividendBatchItemVO {
     private Long taxAdjustmentCents;
     private Long finalTaxCents;
     private Long netAmountCents;
+    private Long referenceAmountCents;
+    private Long actualAmountCents;
     private Long ledgerId;
     private String itemStatus;
     /** 仅财务后台批次详情返回；区域代理月度汇总 VO 永远不包含订单字段。 */

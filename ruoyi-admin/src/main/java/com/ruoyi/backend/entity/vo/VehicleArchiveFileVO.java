@@ -12,6 +12,8 @@ public class VehicleArchiveFileVO {
     private String contentType;
     private Long fileSize;
     private String reviewStatus;
+    /** 附件审核状态中文展示文案；reviewStatus 保留原始编码供业务判断。 */
+    private String reviewStatusName;
     private LocalDateTime createdTime;
     private boolean customerVisible;
     private boolean previewable;

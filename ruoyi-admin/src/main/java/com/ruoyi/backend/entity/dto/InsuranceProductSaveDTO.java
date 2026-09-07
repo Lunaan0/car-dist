@@ -12,6 +12,7 @@ import java.util.List;
     @Size(max=20000) private String coverageConfigJson;
     @Size(max=500) private String deductibleClause;
     @Min(0) private Long suggestedPremiumCents;
+    @Min(value = 0, message = "保险默认成本不能小于0") private Long defaultCostCents;
     @Pattern(regexp="enabled|disabled", message="方案状态只能为enabled或disabled") private String status;
     @Size(max=255) private String remark;
     /** 该产品包含的保障项目主数据ID。空集合表示暂不配置项目。 */

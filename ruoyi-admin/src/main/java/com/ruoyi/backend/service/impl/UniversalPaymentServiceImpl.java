@@ -531,7 +531,22 @@ public class UniversalPaymentServiceImpl implements IUniversalPaymentService {
         }
         return target(order.getOrderNo(), cents(order.getTotalAmount()));
     }
-    private Target insuranceTarget(Long userId, Long id) { CarInsurancePolicy policy=require(insurancePolicyMapper.selectById(id),"保单不存在"); CarOrder order=require(carOrderMapper.selectById(policy.getOrderId()),"关联购车订单不存在"); assertCarOwner(userId,order); return target(policy.getPolicyNo()==null?"INS"+policy.getId():policy.getPolicyNo(),value(policy.getPremiumCents())); }
+    private Target insuranceTarget(Long userId, Long id) {
+        CarInsurancePolicy policy = require(insurancePolicyMapper.selectById(id), "保单不存在");
+        if (!"renewal".equals(policy.getPolicyKind())) {
+            throw new ServiceException("购车初保已包含在购车尾款中，历史保单也不能创建独立支付单");
+        }
+        if (!"effective".equals(policy.getStatus()) || !"0".equals(policy.getPayStatus())
+            || policy.getPremiumCents() == null || policy.getPremiumCents() <= 0) {
+            throw new ServiceException("仅已生效且待收款的续保保单可以支付");
+        }
+        CarOrder order = require(carOrderMapper.selectById(policy.getOrderId()), "关联购车订单不存在");
+        if (order.getCancelledTime() != null || CarOrderStatus.CANCELED.equals(order.getOrderStatus())) {
+            throw new ServiceException("已取消购车订单的续保保单不能支付");
+        }
+        assertCarOwner(userId, order);
+        return target(policy.getPolicyNo() == null ? "INS" + policy.getId() : policy.getPolicyNo(), policy.getPremiumCents());
+    }
 
     private void markPaid(PaymentTransaction transaction, PaymentBizType type, Long id, Long amountCents,
                           LocalDateTime time) {

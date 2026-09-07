@@ -53,6 +53,12 @@ public class AppFinanceController {
     private final AgentMonthlyDividendWithdrawalService agentMonthlyDividendWithdrawalService;
     private final IDistUserBankCardService distUserBankCardService;
     private final FinanceComplianceService financeComplianceService;
+    private final com.ruoyi.backend.service.TeamDividendService teamDividendService;
+
+    @GetMapping("/team-dividend-summary")
+    public AjaxResult teamDividendSummary() {
+        return AjaxResult.success(teamDividendService.mySummary(getRequiredDistUserId()));
+    }
 
     @Operation(summary = "查询区域代理月度分红", description = "仅省、市、区县代理可查看本人已入账的月度税后分红汇总，不返回订单号、订单金额或逐单分红明细。")
     @GetMapping("/monthly-dividends")

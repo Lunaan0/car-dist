@@ -20,6 +20,10 @@ public class DividendBatchVO {
     private Long netAmountCents;
     private String settledBy;
     private LocalDateTime settledTime;
+    private String batchMode;
+    private String requestId;
+    private Long referenceAmountCents;
+    private Long version;
     private String remark;
     private Date createTime;
     private List<DividendBatchItemVO> items;

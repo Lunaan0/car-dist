@@ -14,6 +14,7 @@ import java.util.stream.Collectors;
 final class QueryContext {
 
     private static final String BUSINESS_NEW_CAR = "new_car";
+    private static final String BUSINESS_INSURANCE = "insurance";
     private static final String BUSINESS_ACCESSORY = "accessory";
     private static final String BUSINESS_CHARGING = "charging";
     private static final String BUSINESS_AFTER_SALE = "after_sale";
@@ -90,6 +91,7 @@ final class QueryContext {
     private String resolveBusinessName(String businessType) {
         return switch (businessType) {
             case BUSINESS_NEW_CAR -> "新车";
+            case BUSINESS_INSURANCE -> "保险";
             case BUSINESS_ACCESSORY -> "配件";
             case BUSINESS_CHARGING -> "充电";
             case BUSINESS_AFTER_SALE -> "售后";

@@ -27,4 +27,13 @@ public class DistDividendBatch extends BaseEntity {
     private Long netAmountCents;
     private String settledBy;
     private LocalDateTime settledTime;
+    /** 灵活选单批次使用 flexible；历史自然月批次保持 monthly。 */
+    private String batchMode;
+    /** 灵活批次创建请求的永久幂等键。 */
+    private String requestId;
+    /** 创建时冻结的收益明细 JSON，用于审计和一致性校验。 */
+    private String selectionJson;
+    private Long referenceAmountCents;
+    /** 批次金额调整和入账使用的乐观锁版本。 */
+    private Long version;
 }

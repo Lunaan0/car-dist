@@ -19,6 +19,13 @@ public class InsurancePolicySaveDTO {
     @NotNull
     private Long orderId;
 
+    /** 初保或续保；新建时必填，历史编辑请求可由服务端补齐。 */
+    @Pattern(regexp = "initial|renewal|legacy", message = "保险业务类型只能为initial、renewal或legacy")
+    private String policyKind;
+
+    /** 续保时关联上一张保单。 */
+    private Long renewalOfPolicyId;
+
     private Long productId;
 
     @NotBlank
@@ -48,6 +55,10 @@ public class InsurancePolicySaveDTO {
      */
     @Min(0)
     private Long premiumCents;
+
+    /** 仅续保或历史手工保单允许传入；初保成本优先取产品默认成本。 */
+    @Min(value = 0, message = "保险成本不能小于0")
+    private Long costCents;
 
     @Min(value = 0, message = "保险实际返佣不能小于0")
     private Long rebateCents;

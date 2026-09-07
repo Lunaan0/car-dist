@@ -46,6 +46,9 @@ public class CarInsuranceProduct extends BaseEntity {
     /** 建议保费，单位为分。 */
     private Long suggestedPremiumCents;
 
+    /** 保险业务实际成本默认值，单位为分；保单建档时会冻结为成本快照。 */
+    private Long defaultCostCents;
+
     /** 产品状态，默认使用 enabled。 */
     private String status;
 

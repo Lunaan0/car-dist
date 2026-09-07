@@ -16,6 +16,8 @@ import com.ruoyi.backend.entity.dto.DistUserParentBindDTO;
 import com.ruoyi.backend.entity.dto.DistUserPasswordResetDTO;
 import com.ruoyi.backend.entity.dto.DistUserRegionUpdateDTO;
 import com.ruoyi.backend.entity.dto.DistUserStatusUpdateDTO;
+import com.ruoyi.backend.entity.dto.DistUserTreeChildrenQueryDTO;
+import com.ruoyi.backend.entity.dto.DistUserTreeSearchQueryDTO;
 import com.ruoyi.backend.entity.dto.OwnerUserManageQueryDTO;
 import com.ruoyi.backend.entity.dto.OwnerUserManageSaveDTO;
 import com.ruoyi.backend.entity.dto.OwnerUserStatusUpdateDTO;
@@ -25,6 +27,9 @@ import com.ruoyi.backend.entity.vo.DistUserDashboardVO;
 import com.ruoyi.backend.entity.vo.DistUserManageVO;
 import com.ruoyi.backend.entity.vo.DistUserOptionVO;
 import com.ruoyi.backend.entity.vo.DistUserTreeNodeVO;
+import com.ruoyi.backend.entity.vo.DistUserTreeChildCountVO;
+import com.ruoyi.backend.entity.vo.DistUserTreeLoadVO;
+import com.ruoyi.backend.entity.vo.DistUserTreeSearchVO;
 import com.ruoyi.backend.entity.vo.OwnerUserManageVO;
 import com.ruoyi.backend.enums.DistUserLevel;
 import com.ruoyi.backend.enums.DistUserRoleType;
@@ -57,6 +62,7 @@ import java.util.Collections;
 import java.util.Comparator;
 import java.util.Date;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -71,6 +77,8 @@ public class DistUserServiceImpl extends ServiceImpl<DistUserMapper, DistUser> i
     private static final List<String> ALLOWED_JOB_STATUS = List.of("active", "suspended", "transferred", "left");
     private static final int APP_PASSWORD_MIN_LENGTH = 6;
     private static final int APP_PASSWORD_MAX_LENGTH = 20;
+    private static final int ORGANIZATION_TREE_LAZY_THRESHOLD = 500;
+    private static final int ORGANIZATION_TREE_SEARCH_MAX = 50;
 
     private final DistOrganizationTreeService distOrganizationTreeService;
     private final DistStoreMapper distStoreMapper;
@@ -147,7 +155,352 @@ public class DistUserServiceImpl extends ServiceImpl<DistUserMapper, DistUser> i
      */
     @Override
     public List<DistUserTreeNodeVO> getOrganizationTree() {
-        return distOrganizationTreeService.buildTree(listManagedUsers(true));
+        return distOrganizationTreeService.buildTree(listManagedUsers(true), distStoreMapper.selectList(null));
+    }
+
+    /**
+     * 组织树入口按当前可见账号数量切换返回模式。旧的全量 tree 接口保持不变，
+     * 管理页面通过本入口在大组织下只取根节点和直属省代，避免首屏加载全部账号。
+     */
+    @Override
+    public DistUserTreeLoadVO getOrganizationTreeEntry() {
+        List<Long> visibleIds = resolveVisibleUserIds(true);
+        long totalCount = countManagedUsers(visibleIds);
+        DistUserTreeLoadVO result = new DistUserTreeLoadVO();
+        result.setThreshold(ORGANIZATION_TREE_LAZY_THRESHOLD);
+        result.setTotalCount(totalCount);
+        if (totalCount <= ORGANIZATION_TREE_LAZY_THRESHOLD) {
+            result.setMode("FULL");
+            result.setNodes(getOrganizationTree());
+            return result;
+        }
+
+        result.setMode("LAZY");
+        List<DistUser> roots = listTreeRoots(visibleIds);
+        List<Long> rootIds = roots.stream().map(DistUser::getId).filter(Objects::nonNull).toList();
+        // 大数据模式首屏只展示总部及其直属省代，避免把总部下的门店、业务员等全部带回前端。
+        List<DistUser> firstLevel = listTreeChildren(rootIds, visibleIds).stream()
+            .filter(user -> user.getLevel() == DistUserLevel.PROVINCE_AGENT)
+            .toList();
+        List<DistUser> loadedUsers = new ArrayList<>(roots);
+        loadedUsers.addAll(firstLevel);
+        List<DistStore> stores = loadStoresForUsers(loadedUsers);
+        List<DistUserTreeNodeVO> nodes = distOrganizationTreeService.buildTree(loadedUsers, stores);
+        Map<Long, Integer> counts = loadChildCounts(
+            loadedUsers.stream().map(DistUser::getId).filter(Objects::nonNull).toList(), visibleIds);
+        distOrganizationTreeService.applyLazyMetadata(nodes, counts);
+        markEntryRootsLoaded(nodes, new HashSet<>(rootIds));
+        result.setNodes(nodes);
+        result.setExpandedNodeIds(rootIds);
+        return result;
+    }
+
+    @Override
+    public List<DistUserTreeNodeVO> getOrganizationTreeChildren(DistUserTreeChildrenQueryDTO query) {
+        if (query == null) {
+            throw new ServiceException("组织树节点参数不能为空");
+        }
+        if (Boolean.TRUE.equals(query.getPlaceholder())) {
+            return loadPlaceholderChildren(query, resolveVisibleUserIds(true));
+        }
+        if (query.getParentId() == null) {
+            throw new ServiceException("组织树上级节点不能为空");
+        }
+        distAccessScopeService.assertUserAccessible(query.getParentId(), true);
+        List<Long> visibleIds = resolveVisibleUserIds(true);
+        DistUser parent = getById(query.getParentId());
+        if (parent == null || parent.getLevel() == DistUserLevel.OWNER) {
+            throw new ServiceException("组织树上级节点不存在");
+        }
+        List<DistUser> directChildren = listTreeChildren(List.of(parent.getId()), visibleIds);
+        if (directChildren.isEmpty()) {
+            return Collections.emptyList();
+        }
+        List<DistUser> contextUsers = new ArrayList<>();
+        contextUsers.addAll(loadUplineUsers(parent, visibleIds));
+        contextUsers.addAll(directChildren);
+        List<DistStore> stores = loadStoresForUsers(directChildren);
+        List<DistUserTreeNodeVO> contextTree = distOrganizationTreeService.buildTree(contextUsers, stores);
+        DistUserTreeNodeVO parentNode = findTreeNode(contextTree, parent.getId());
+        if (parentNode == null) {
+            return Collections.emptyList();
+        }
+        Map<Long, Integer> counts = loadChildCounts(
+            parentNode.getChildren().stream().filter(node -> !Boolean.TRUE.equals(node.getPlaceholder()))
+                .map(DistUserTreeNodeVO::getId).filter(Objects::nonNull).toList(), visibleIds);
+        distOrganizationTreeService.applyLazyMetadata(parentNode.getChildren(), counts);
+        return parentNode.getChildren();
+    }
+
+    @Override
+    public DistUserTreeSearchVO searchOrganizationTree(DistUserTreeSearchQueryDTO query) {
+        String keyword = normalizeText(query == null ? null : query.getKeyword());
+        if (keyword == null || keyword.length() < 2) {
+            throw new ServiceException("组织树搜索关键词至少需要两个字符");
+        }
+        int pageNum = query.getPageNum() == null || query.getPageNum() < 1 ? 1 : query.getPageNum();
+        int pageSize = query.getPageSize() == null || query.getPageSize() < 1
+            ? ORGANIZATION_TREE_SEARCH_MAX : Math.min(query.getPageSize(), ORGANIZATION_TREE_SEARCH_MAX);
+        List<Long> visibleIds = resolveVisibleUserIds(true);
+        LambdaQueryWrapper<DistUser> wrapper = new LambdaQueryWrapper<DistUser>()
+            .ne(DistUser::getLevel, DistUserLevel.OWNER)
+            .and(condition -> condition.like(DistUser::getUsername, keyword)
+                .or().like(DistUser::getRealName, keyword)
+                .or().like(DistUser::getPhone, keyword)
+                .or().like(DistUser::getProvinceName, keyword)
+                .or().like(DistUser::getCityName, keyword)
+                .or().like(DistUser::getDistrictName, keyword));
+        if (visibleIds != null) {
+            if (visibleIds.isEmpty()) {
+                return searchResult(keyword, 0L, false, Collections.emptyList(), Collections.emptySet());
+            }
+            wrapper.in(DistUser::getId, visibleIds);
+        }
+        wrapper.orderByDesc(DistUser::getLevel).orderByAsc(DistUser::getId);
+        Page<DistUser> page = new Page<>(pageNum, pageSize);
+        IPage<DistUser> matchedPage = page(page, wrapper);
+        List<DistUser> matches = matchedPage.getRecords();
+        List<DistUser> contextUsers = loadSearchContext(matches, visibleIds);
+        List<DistStore> stores = loadStoresForUsers(matches);
+        List<DistUserTreeNodeVO> nodes = matches.isEmpty()
+            ? Collections.emptyList() : distOrganizationTreeService.buildTree(contextUsers, stores);
+        Set<Long> matchedIds = matches.stream().map(DistUser::getId).filter(Objects::nonNull).collect(Collectors.toSet());
+        return searchResult(keyword, matchedPage.getTotal(), matchedPage.getTotal() > pageNum * (long) pageSize,
+            nodes, matchedIds);
+    }
+
+    private long countManagedUsers(List<Long> visibleIds) {
+        LambdaQueryWrapper<DistUser> wrapper = new LambdaQueryWrapper<DistUser>()
+            .ne(DistUser::getLevel, DistUserLevel.OWNER);
+        if (visibleIds != null) {
+            if (visibleIds.isEmpty()) {
+                return 0L;
+            }
+            wrapper.in(DistUser::getId, visibleIds);
+        }
+        return count(wrapper);
+    }
+
+    private List<DistUser> listTreeRoots(List<Long> visibleIds) {
+        LambdaQueryWrapper<DistUser> wrapper = new LambdaQueryWrapper<DistUser>()
+            .ne(DistUser::getLevel, DistUserLevel.OWNER)
+            .and(root -> {
+                root.isNull(DistUser::getParentId);
+                if (visibleIds != null && !visibleIds.isEmpty()) {
+                    root.or().notIn(DistUser::getParentId, visibleIds);
+                }
+            })
+            .orderByDesc(DistUser::getLevel).orderByAsc(DistUser::getId);
+        applyVisibleIds(wrapper, visibleIds);
+        return list(wrapper);
+    }
+
+    private List<DistUser> listTreeChildren(List<Long> parentIds, List<Long> visibleIds) {
+        if (parentIds == null || parentIds.isEmpty()) {
+            return Collections.emptyList();
+        }
+        LambdaQueryWrapper<DistUser> wrapper = new LambdaQueryWrapper<DistUser>()
+            .ne(DistUser::getLevel, DistUserLevel.OWNER)
+            .in(DistUser::getParentId, parentIds)
+            .orderByDesc(DistUser::getLevel).orderByAsc(DistUser::getId);
+        applyVisibleIds(wrapper, visibleIds);
+        return list(wrapper);
+    }
+
+    private void applyVisibleIds(LambdaQueryWrapper<DistUser> wrapper, List<Long> visibleIds) {
+        if (visibleIds != null) {
+            if (visibleIds.isEmpty()) {
+                wrapper.eq(DistUser::getId, -1L);
+            } else {
+                wrapper.in(DistUser::getId, visibleIds);
+            }
+        }
+    }
+
+    private List<DistUser> loadUplineUsers(DistUser user, List<Long> visibleIds) {
+        List<DistUser> result = new ArrayList<>();
+        Set<Long> visible = visibleIds == null ? null : new HashSet<>(visibleIds);
+        Set<Long> visited = new HashSet<>();
+        DistUser current = user;
+        int depth = 10;
+        while (current != null && current.getId() != null && visited.add(current.getId()) && depth-- > 0) {
+            if (visible == null || visible.contains(current.getId())) {
+                result.add(current);
+            }
+            if (current.getParentId() == null) {
+                break;
+            }
+            current = getById(current.getParentId());
+        }
+        return result;
+    }
+
+    private List<DistStore> loadStoresForUsers(Collection<DistUser> users) {
+        List<Long> storeIds = users == null ? Collections.emptyList() : users.stream()
+            .map(DistUser::getStoreId).filter(Objects::nonNull).distinct().toList();
+        return storeIds.isEmpty() ? Collections.emptyList() : distStoreMapper.selectBatchIds(storeIds);
+    }
+
+    private Map<Long, Integer> loadChildCounts(List<Long> parentIds, List<Long> visibleIds) {
+        if (parentIds == null || parentIds.isEmpty()) {
+            return Collections.emptyMap();
+        }
+        return baseMapper.selectTreeChildCounts(parentIds, visibleIds).stream()
+            .filter(item -> item.getParentId() != null)
+            .collect(Collectors.toMap(DistUserTreeChildCountVO::getParentId,
+                item -> item.getChildCount() == null ? 0 : item.getChildCount(), (left, right) -> left,
+                LinkedHashMap::new));
+    }
+
+    private void markEntryRootsLoaded(List<DistUserTreeNodeVO> nodes, Set<Long> rootIds) {
+        if (nodes == null) {
+            return;
+        }
+        for (DistUserTreeNodeVO node : nodes) {
+            if (node != null && rootIds.contains(node.getId())) {
+                node.setChildrenLoaded(true);
+            }
+        }
+    }
+
+    private DistUserTreeNodeVO findTreeNode(Collection<DistUserTreeNodeVO> nodes, Long id) {
+        if (nodes == null || id == null) {
+            return null;
+        }
+        for (DistUserTreeNodeVO node : nodes) {
+            if (node == null) {
+                continue;
+            }
+            if (id.equals(node.getId())) {
+                return node;
+            }
+            DistUserTreeNodeVO found = findTreeNode(node.getChildren(), id);
+            if (found != null) {
+                return found;
+            }
+        }
+        return null;
+    }
+
+    private List<DistUserTreeNodeVO> loadPlaceholderChildren(DistUserTreeChildrenQueryDTO query,
+                                                               List<Long> visibleIds) {
+        if (!"city_agent".equals(query.getPlaceholderType())
+            && !"district_agent".equals(query.getPlaceholderType())) {
+            throw new ServiceException("组织树临时节点类型无效");
+        }
+        if (StringUtils.isEmpty(query.getProvinceName()) || StringUtils.isEmpty(query.getCityName())) {
+            return Collections.emptyList();
+        }
+        if (visibleIds != null && visibleIds.isEmpty()) {
+            return Collections.emptyList();
+        }
+        LambdaQueryWrapper<DistUser> userWrapper = new LambdaQueryWrapper<DistUser>()
+            .in(DistUser::getLevel, DistUserLevel.PROVINCE_AGENT, DistUserLevel.CITY_AGENT,
+                DistUserLevel.DISTRICT_AGENT)
+            .eq(DistUser::getProvinceName, query.getProvinceName());
+        applyVisibleIds(userWrapper, visibleIds);
+        List<DistUser> regionalUsers = list(userWrapper).stream()
+            .filter(user -> user.getLevel() == DistUserLevel.PROVINCE_AGENT
+                || (Objects.equals(normalizeText(user.getCityName()), normalizeText(query.getCityName()))
+                    && (user.getLevel() == DistUserLevel.CITY_AGENT
+                        || StringUtils.isEmpty(query.getDistrictName())
+                        || Objects.equals(normalizeText(user.getDistrictName()), normalizeText(query.getDistrictName())))))
+            .collect(Collectors.toCollection(ArrayList::new));
+        LambdaQueryWrapper<DistStore> storeWrapper = new LambdaQueryWrapper<DistStore>()
+            .eq(DistStore::getProvinceName, query.getProvinceName())
+            .eq(DistStore::getCityName, query.getCityName());
+        if (StringUtils.isNotEmpty(query.getDistrictName())) {
+            storeWrapper.eq(DistStore::getDistrictName, query.getDistrictName());
+        }
+        List<DistStore> stores = distStoreMapper.selectList(storeWrapper);
+        List<Long> storeIds = stores.stream().map(DistStore::getId).filter(Objects::nonNull).toList();
+        if (!storeIds.isEmpty()) {
+            LambdaQueryWrapper<DistUser> storeUserWrapper = new LambdaQueryWrapper<DistUser>()
+                .eq(DistUser::getLevel, DistUserLevel.STORE).in(DistUser::getStoreId, storeIds);
+            applyVisibleIds(storeUserWrapper, visibleIds);
+            regionalUsers.addAll(list(storeUserWrapper));
+        }
+        regionalUsers = regionalUsers.stream().collect(Collectors.toMap(DistUser::getId, item -> item,
+            (left, right) -> left, LinkedHashMap::new)).values().stream().toList();
+        List<DistUserTreeNodeVO> tree = distOrganizationTreeService.buildTree(regionalUsers, stores);
+        DistUserTreeNodeVO placeholder = tree.stream()
+            .flatMap(node -> flattenTree(node).stream())
+            .filter(node -> Boolean.TRUE.equals(node.getPlaceholder()))
+            .filter(node -> Objects.equals(node.getPlaceholderType(), query.getPlaceholderType()))
+            .filter(node -> Objects.equals(node.getProvinceName(), query.getProvinceName()))
+            .filter(node -> Objects.equals(node.getCityName(), query.getCityName()))
+            .filter(node -> Objects.equals(node.getDistrictName(), query.getDistrictName()))
+            .findFirst().orElse(null);
+        return placeholder == null ? Collections.emptyList() : placeholder.getChildren();
+    }
+
+    private List<DistUserTreeNodeVO> flattenTree(DistUserTreeNodeVO root) {
+        List<DistUserTreeNodeVO> result = new ArrayList<>();
+        if (root == null) {
+            return result;
+        }
+        result.add(root);
+        for (DistUserTreeNodeVO child : root.getChildren()) {
+            result.addAll(flattenTree(child));
+        }
+        return result;
+    }
+
+    private List<DistUser> loadSearchContext(List<DistUser> matches, List<Long> visibleIds) {
+        // 仅按匹配节点逐层批量补齐上级，避免搜索大组织时重新读取并组装整棵树。
+        Map<Long, DistUser> context = new LinkedHashMap<>();
+        if (matches != null) {
+            matches.stream().filter(user -> user != null && user.getId() != null)
+                .forEach(user -> context.put(user.getId(), user));
+        }
+        Set<Long> visible = visibleIds == null ? null : new HashSet<>(visibleIds);
+        Set<Long> frontier = context.values().stream().map(DistUser::getParentId)
+            .filter(Objects::nonNull).collect(Collectors.toCollection(LinkedHashSet::new));
+        int depth = 10;
+        while (!frontier.isEmpty() && depth-- > 0) {
+            List<Long> ids = frontier.stream().filter(id -> !context.containsKey(id)).toList();
+            if (ids.isEmpty()) {
+                break;
+            }
+            List<DistUser> parents = baseMapper.selectBatchIds(ids);
+            frontier = new LinkedHashSet<>();
+            for (DistUser parent : parents) {
+                if (parent == null || parent.getId() == null
+                    || (visible != null && !visible.contains(parent.getId()))) {
+                    continue;
+                }
+                if (context.putIfAbsent(parent.getId(), parent) == null && parent.getParentId() != null) {
+                    frontier.add(parent.getParentId());
+                }
+            }
+        }
+        return new ArrayList<>(context.values());
+    }
+
+    private DistUserTreeSearchVO searchResult(String keyword, long total, boolean truncated,
+                                              List<DistUserTreeNodeVO> nodes, Set<Long> matchedIds) {
+        DistUserTreeSearchVO result = new DistUserTreeSearchVO();
+        result.setKeyword(keyword);
+        result.setTotal(total);
+        result.setTruncated(truncated);
+        result.setNodes(pruneSearchTree(nodes, matchedIds == null ? Collections.emptySet() : matchedIds));
+        return result;
+    }
+
+    private List<DistUserTreeNodeVO> pruneSearchTree(List<DistUserTreeNodeVO> nodes, Set<Long> ids) {
+        if (nodes == null) {
+            return Collections.emptyList();
+        }
+        List<DistUserTreeNodeVO> result = new ArrayList<>();
+        for (DistUserTreeNodeVO node : nodes) {
+            List<DistUserTreeNodeVO> children = pruneSearchTree(node.getChildren(), ids);
+            boolean keep = node.getId() != null && ids.contains(node.getId());
+            if (keep || !children.isEmpty()) {
+                node.setChildren(children);
+                result.add(node);
+            }
+        }
+        return result;
     }
 
     @Override

@@ -105,7 +105,7 @@ public class DistReportCenterServiceImpl implements IDistReportCenterService {
     private static final String REFERRAL_SETTLE_SETTLED = "settled";
 
     private static final DateTimeFormatter DATE_FORMATTER = DateTimeFormatter.ofPattern("yyyy-MM-dd");
-    private static final String COMMISSION_REMARK = "当前佣金口径 = 转介绍收益流水 + 车辆交付服务费；其余业务统一分佣流水待接入后可继续扩展。";
+    private static final String COMMISSION_REMARK = "佣金统计卡汇总转介绍收益与车辆交付服务费；保险分佣已进入统一财务台账及代理团队分红选单。";
 
     private final DistAccessScopeService distAccessScopeService;
     private final ICarOrderService carOrderService;
@@ -320,7 +320,7 @@ public class DistReportCenterServiceImpl implements IDistReportCenterService {
                 CarOrderInfo info = infoMap.get(order.getId());
                 DistReportTrendVO trend = resolveTrend(accumulator, order.getCreateTime());
                 if (isDelivered(order)) {
-                    BigDecimal salesAmount = MoneyUtils.centsToYuan(order.getTotalAmount());
+                    BigDecimal salesAmount = carSalesAmountExcludingInsurance(order, info);
                     accumulator.newCarSalesCount++;
                     accumulator.newCarSalesAmount = accumulator.newCarSalesAmount.add(salesAmount);
                     mergeBusinessAmount(accumulator, BUSINESS_NEW_CAR, salesAmount);
@@ -368,17 +368,26 @@ public class DistReportCenterServiceImpl implements IDistReportCenterService {
             return;
         }
         List<CarInsurancePolicy> policies = insurancePolicyMapper.selectList(new LambdaQueryWrapper<CarInsurancePolicy>()
-            .eq(CarInsurancePolicy::getStatus, "effective")
+            .in(CarInsurancePolicy::getStatus, "effective", "expired")
             .ge(CarInsurancePolicy::getEffectiveDate, context.beginDate)
             .le(CarInsurancePolicy::getEffectiveDate, context.endDate));
         if (policies.isEmpty()) return;
         Set<Long> orderIds = policies.stream().map(CarInsurancePolicy::getOrderId).filter(Objects::nonNull).collect(Collectors.toSet());
         Map<Long, CarOrder> orderMap = carOrderService.listByIds(orderIds).stream().collect(Collectors.toMap(CarOrder::getId, item -> item));
-        Set<Long> userIds = orderMap.values().stream().map(CarOrder::getUserId).filter(Objects::nonNull).collect(Collectors.toSet());
+        Set<Long> userIds = orderMap.values().stream()
+            .flatMap(order -> java.util.stream.Stream.of(order.getCustomerUserId(), order.getUserId()))
+            .filter(Objects::nonNull).collect(Collectors.toSet());
         Map<Long, DistUser> userMap = loadUserMap(userIds);
         for (CarInsurancePolicy policy : policies) {
             CarOrder order = orderMap.get(policy.getOrderId());
-            if (order == null || resolveMatchedUser(context, order.getUserId(), userMap) == null) continue;
+            if (order == null || !isInsurancePaid(policy, order)) continue;
+            Long reportUserId = order.getCustomerUserId() == null ? order.getUserId() : order.getCustomerUserId();
+            DistUser matched = resolveMatchedUser(context, reportUserId, userMap);
+            if (matched == null && !Objects.equals(reportUserId, order.getUserId())) {
+                matched = resolveMatchedUser(context, order.getUserId(), userMap);
+            }
+            if (matched == null || policy.getPremiumCents() == null || policy.getPremiumCents() <= 0) continue;
+            addLevelRecord(accumulator, matched);
             DistReportTrendVO trend = accumulator.getTrend(policy.getEffectiveDate().format(DATE_FORMATTER));
             BigDecimal premium = MoneyUtils.centsToYuan(policy.getPremiumCents());
             if (context.includes(BUSINESS_INSURANCE)) {
@@ -848,6 +857,38 @@ public class DistReportCenterServiceImpl implements IDistReportCenterService {
         return order != null && (order.getDeliveredTime() != null || CarOrderStatus.COMPLETED.equals(order.getOrderStatus()));
     }
 
+    /** 新车报表只统计购车本体及牌证/GPS等附属费用，初保保费由保险业务单独统计。 */
+    private BigDecimal carSalesAmountExcludingInsurance(CarOrder order, CarOrderInfo info) {
+        if (order == null || order.getTotalAmount() == null) {
+            return BigDecimal.ZERO;
+        }
+        long total = order.getTotalAmount();
+        Long insurance = info == null ? null
+            : (info.getConfirmedInsuranceCents() != null ? info.getConfirmedInsuranceCents()
+                : info.getQuotedInsuranceCents());
+        if (insurance != null && insurance > 0) {
+            total = Math.max(0L, total - insurance);
+        }
+        return MoneyUtils.centsToYuan(total);
+    }
+
+    /** 续保有独立支付状态；初保的支付事实继承购车尾款，历史 legacy 保单不自动追溯入账。 */
+    private boolean isInsurancePaid(CarInsurancePolicy policy, CarOrder order) {
+        if (policy == null || order == null) {
+            return false;
+        }
+        if (!("initial".equals(policy.getPolicyKind()) || "renewal".equals(policy.getPolicyKind()))) {
+            return false;
+        }
+        if (order.getCancelledTime() != null) {
+            return false;
+        }
+        if ("1".equals(policy.getPayStatus())) {
+            return true;
+        }
+        return "initial".equals(policy.getPolicyKind()) && order.getFinalPaymentPaidTime() != null;
+    }
+
     private boolean isCancelledAccessoryOrder(DistAccessoryOrder order) {
         return order != null && distAccessoryOrderService.isCancelledStatus(order.getOrderStatus());
     }
@@ -897,6 +938,7 @@ public class DistReportCenterServiceImpl implements IDistReportCenterService {
     private String resolveBusinessName(String businessType) {
         return switch (businessType) {
             case BUSINESS_NEW_CAR -> "新车";
+            case BUSINESS_INSURANCE -> "保险";
             case BUSINESS_ACCESSORY -> "配件";
             case BUSINESS_CHARGING -> "充电";
             case BUSINESS_AFTER_SALE -> "售后";

@@ -9,6 +9,7 @@ import java.time.LocalDateTime;
 @Data
 public class MonthlyDividendVO {
     private Long id;
+    private String batchNo;
     private LocalDate periodMonth;
     private String roleLevel;
     private Integer orderCount;

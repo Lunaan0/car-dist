@@ -24,6 +24,8 @@ public class DistDividendBatchItem extends BaseEntity {
     private Long taxAdjustmentCents;
     private Long finalTaxCents;
     private Long netAmountCents;
+    private Long referenceAmountCents;
+    private Long actualAmountCents;
     private String taxRuleSnapshotJson;
     private Long ledgerId;
     private String itemStatus;

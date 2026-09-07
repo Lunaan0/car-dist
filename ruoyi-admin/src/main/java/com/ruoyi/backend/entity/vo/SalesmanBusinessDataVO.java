@@ -45,7 +45,7 @@ public class SalesmanBusinessDataVO {
     @AllArgsConstructor
     @Schema(description = "单一业务类型的成交统计")
     public static class BusinessTypeStatisticsVO {
-        @Schema(description = "业务类型：new_car、accessory、customer_referral、charging 或 after_sale")
+        @Schema(description = "业务类型：new_car、insurance、accessory、customer_referral、charging 或 after_sale")
         private String businessType;
 
         @Schema(description = "成交金额，单位分")
@@ -70,7 +70,7 @@ public class SalesmanBusinessDataVO {
         @Schema(description = "收益台账主键 ID，用于明细稳定分页和客户端列表唯一标识")
         private Long ledgerId;
 
-        @Schema(description = "业务类型：new_car、accessory、customer_referral、charging 或 after_sale")
+        @Schema(description = "业务类型：new_car、insurance、accessory、customer_referral、charging 或 after_sale")
         private String businessType;
 
         @Schema(description = "业务主键 ID")

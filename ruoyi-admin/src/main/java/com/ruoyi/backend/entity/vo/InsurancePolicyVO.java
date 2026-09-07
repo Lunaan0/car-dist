@@ -15,9 +15,16 @@ public class InsurancePolicyVO {
 
     private Long orderId;
 
+    private String policyKind;
+    private Long renewalOfPolicyId;
+    private String businessKey;
+
     private Long productId;
 
     private Long premiumCents;
+
+    private Long costCents;
+    private String paymentSource;
 
     /** 保险实际渠道返佣（分），不以保费代替。 */
     private Long rebateCents;

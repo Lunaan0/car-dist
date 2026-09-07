@@ -31,6 +31,7 @@ import com.ruoyi.backend.entity.vo.InsuranceProductVO;
 import com.ruoyi.backend.entity.vo.InsuranceCoverageItemVO;
 import com.ruoyi.backend.entity.vo.InsuranceClaimVO;
 import com.ruoyi.backend.entity.vo.InsurancePolicyOrderOptionVO;
+import com.ruoyi.backend.enums.CarOrderStatus;
 import com.ruoyi.backend.mapper.CarInsuranceEventMapper;
 import com.ruoyi.backend.mapper.CarInsuranceCoverageItemMapper;
 import com.ruoyi.backend.mapper.CarInsurancePolicyMapper;
@@ -84,6 +85,11 @@ public class CarInsuranceServiceImpl implements ICarInsuranceService {
     private static final String POLICY_STATUS_EFFECTIVE = "effective";
     private static final String POLICY_STATUS_EXPIRED = "expired";
     private static final String POLICY_STATUS_CANCELLED = "cancelled";
+    private static final String POLICY_KIND_INITIAL = "initial";
+    private static final String POLICY_KIND_RENEWAL = "renewal";
+    private static final String POLICY_KIND_LEGACY = "legacy";
+    private static final String PAYMENT_SOURCE_CAR_FINAL = "car_final_payment";
+    private static final String PAYMENT_SOURCE_INSURANCE = "insurance_payment";
     private static final DateTimeFormatter POLICY_NO_TIME_FORMATTER = DateTimeFormatter.ofPattern("yyyyMMddHHmmssSSS");
     private static final int COVERAGE_ITEM_CODE_MAX_RETRIES = 3;
     private final CarInsuranceProductMapper productMapper;
@@ -245,6 +251,7 @@ public class CarInsuranceServiceImpl implements ICarInsuranceService {
     @Transactional(rollbackFor = Exception.class)
     public Long saveProduct(InsuranceProductSaveDTO dto) {
         CarInsuranceProduct entity = dto.getId() == null ? new CarInsuranceProduct() : requireProduct(dto.getId());
+        Long previousCost = entity.getDefaultCostCents();
         String config = resolveCoverageConfig(dto);
         String summary = StringUtils.hasText(dto.getCoverageContent()) ? dto.getCoverageContent().trim() : coverageSummary(config);
         if (!StringUtils.hasText(summary)) throw new ServiceException("请至少配置一个保障小项或填写保障内容摘要");
@@ -254,6 +261,9 @@ public class CarInsuranceServiceImpl implements ICarInsuranceService {
         entity.setCoverageContent(summary);
         entity.setCoverageConfigJson(config);
         entity.setStatus(StringUtils.hasText(dto.getStatus()) ? dto.getStatus() : "enabled");
+        // 新产品默认成本必须有确定值；编辑旧产品时省略该字段则保留原冻结规则，避免页面升级覆盖历史配置。
+        entity.setDefaultCostCents(dto.getDefaultCostCents() == null
+            ? (previousCost == null ? 0L : previousCost) : dto.getDefaultCostCents());
         entity.setUpdateBy(SecurityUtils.getUsername());
         if (entity.getId() == null) { entity.setCreateBy(SecurityUtils.getUsername()); productMapper.insert(entity); } else productMapper.updateById(entity);
         return entity.getId();
@@ -353,6 +363,9 @@ public class CarInsuranceServiceImpl implements ICarInsuranceService {
         if (!POLICY_STATUS_EFFECTIVE.equals(policy.getStatus())) {
             throw new ServiceException("只有有效保单可以确认收款");
         }
+        if (POLICY_KIND_INITIAL.equals(policy.getPolicyKind())) {
+            throw new ServiceException("购车初保已包含在购车尾款中，无需单独确认收款");
+        }
         if ("1".equals(policy.getPayStatus())) {
             return;
         }
@@ -450,12 +463,16 @@ public class CarInsuranceServiceImpl implements ICarInsuranceService {
     @Transactional(rollbackFor = Exception.class)
     public Long savePolicy(InsurancePolicySaveDTO dto) {
         // productId 是保单与现有保险方案表的可选关联；不允许保存一个无法查询、无法追溯的方案 ID。
-        if (dto.getProductId() != null) requireProduct(dto.getProductId());
-        CarInsurancePolicy entity = dto.getId() == null ? new CarInsurancePolicy() : requirePolicy(dto.getId());
+        CarInsuranceProduct product = dto.getProductId() == null ? null : requireProduct(dto.getProductId());
+        boolean creating = dto.getId() == null;
+        CarInsurancePolicy entity = creating ? new CarInsurancePolicy() : requirePolicy(dto.getId());
         CarOrder order;
-        if (entity.getId() == null) {
+        if (creating) {
             // 新建保单只能从当前人员可接入的订单发起；一旦建档，后续处理均按保单自身经办人归属。
             order = requireAccessibleOrder(dto.getOrderId());
+            if (order.getCancelledTime() != null || CarOrderStatus.CANCELED.equals(order.getOrderStatus())) {
+                throw new ServiceException("已取消的购车订单不能新建保险保单");
+            }
         } else if (!entity.getOrderId().equals(dto.getOrderId())) {
             throw new ServiceException("已建档保单不允许变更关联订单");
         } else {
@@ -464,20 +481,70 @@ public class CarInsuranceServiceImpl implements ICarInsuranceService {
                 throw new ServiceException("保单关联购车订单不存在");
             }
         }
+        String previousKind = normalizePolicyKind(entity.getPolicyKind(), false);
+        String policyKind = StringUtils.hasText(dto.getPolicyKind())
+            ? normalizePolicyKind(dto.getPolicyKind(), creating)
+            : (creating ? POLICY_KIND_INITIAL : previousKind);
+        if (!creating && !Objects.equals(previousKind, policyKind)) {
+            throw new ServiceException("已建档保单不允许变更初保或续保类型");
+        }
+        validatePolicyRelation(entity, order, policyKind, dto.getRenewalOfPolicyId(), creating);
         String previousStatus = entity.getStatus();
-        BeanUtils.copyProperties(dto, entity, "id");
+        Long previousPremium = entity.getPremiumCents();
+        Long previousCost = entity.getCostCents();
+        String previousPayStatus = entity.getPayStatus();
+        BeanUtils.copyProperties(dto, entity, "id", "policyKind", "renewalOfPolicyId", "businessKey",
+            "premiumCents", "costCents", "paymentSource", "payStatus", "paidTime", "handlerSysUserId", "policyNo");
         String targetStatus = StringUtils.hasText(dto.getStatus())
             ? dto.getStatus()
-            : (entity.getId() == null ? POLICY_STATUS_DRAFT : previousStatus);
+            : (creating ? POLICY_STATUS_DRAFT : previousStatus);
         validatePolicyStatus(previousStatus, targetStatus, entity.getEffectiveDate(), entity.getExpiryDate());
-        if (POLICY_STATUS_EFFECTIVE.equals(targetStatus)) {
+        if (POLICY_STATUS_EFFECTIVE.equals(targetStatus) && POLICY_KIND_INITIAL.equals(policyKind)) {
             assertPurchaseWorkflowReady(order);
         }
         entity.setStatus(targetStatus);
-        entity.setInsurerName(dto.getInsurerName().trim()); entity.setProductName(dto.getProductName().trim());
-        applyOrderPremium(order.getId(), dto, entity);
+        entity.setPolicyKind(policyKind);
+        entity.setRenewalOfPolicyId(POLICY_KIND_RENEWAL.equals(policyKind) ? dto.getRenewalOfPolicyId() : null);
+        entity.setInsurerName(dto.getInsurerName().trim());
+        entity.setProductName(dto.getProductName().trim());
+        if (POLICY_KIND_INITIAL.equals(policyKind)) {
+            applyInitialPremium(order.getId(), dto, entity);
+        } else if (POLICY_KIND_RENEWAL.equals(policyKind)) {
+            applyRenewalPremium(dto, entity, creating, previousPremium, previousPayStatus);
+        } else if (dto.getPremiumCents() != null) {
+            entity.setPremiumCents(dto.getPremiumCents());
+        }
+        if (!creating && POLICY_KIND_INITIAL.equals(policyKind)
+            && ("1".equals(previousPayStatus) || POLICY_STATUS_EFFECTIVE.equals(previousStatus))
+            && !Objects.equals(previousPremium, entity.getPremiumCents())) {
+            throw new ServiceException("已生效或已收款的初保不允许修改保费");
+        }
+        applyPolicyCost(order, product, dto, entity, creating, previousStatus, previousCost, previousPayStatus);
+        if (POLICY_STATUS_EFFECTIVE.equals(targetStatus)
+            && (POLICY_KIND_INITIAL.equals(policyKind) || POLICY_KIND_RENEWAL.equals(policyKind))
+            && entity.getCostCents() == null) {
+            throw new ServiceException("保单生效前必须配置保险成本");
+        }
+        if (entity.getPremiumCents() == null || entity.getPremiumCents() < 0) {
+            throw new ServiceException("保单实收保费不能为空且不能小于0");
+        }
+        entity.setPaymentSource(POLICY_KIND_INITIAL.equals(policyKind)
+            ? PAYMENT_SOURCE_CAR_FINAL : PAYMENT_SOURCE_INSURANCE);
+        if (entity.getPayStatus() == null) {
+            entity.setPayStatus("0");
+        }
+        // 初保收款事实来自购车尾款；保单生效和尾款支付先后不影响最终佣金入账。
+        if (POLICY_KIND_INITIAL.equals(policyKind) && order.getFinalPaymentPaidTime() != null) {
+            entity.setPayStatus("1");
+            entity.setPaidTime(order.getFinalPaymentPaidTime());
+        }
+        if (creating) {
+            entity.setBusinessKey(buildBusinessKey(policyKind, order.getId()));
+        } else if (!StringUtils.hasText(entity.getBusinessKey())) {
+            entity.setBusinessKey(buildBusinessKey(policyKind, order.getId()));
+        }
         entity.setUpdateBy(SecurityUtils.getUsername());
-        if (entity.getId() == null) {
+        if (creating) {
             entity.setPolicyNo(generatePolicyNo());
             entity.setHandlerSysUserId(SecurityUtils.getUserId());
             entity.setCreateBy(SecurityUtils.getUsername());
@@ -498,8 +565,10 @@ public class CarInsuranceServiceImpl implements ICarInsuranceService {
         }
         // 合同签署 Outbox 与保险部建档可能紧邻发生，先幂等物化部门任务，再把保险任务推进到处理中。
         // 保单生效事件最终将该任务置为 completed，避免保险部只能看到孤立保单或任务永远停在 pending。
-        orderDepartmentTaskService.ensurePurchaseTasks(entity.getOrderId());
-        orderDepartmentTaskService.markProcessing(entity.getOrderId(), "insurance", "issue_policy");
+        if (POLICY_KIND_INITIAL.equals(policyKind)) {
+            orderDepartmentTaskService.ensurePurchaseTasks(entity.getOrderId());
+            orderDepartmentTaskService.markProcessing(entity.getOrderId(), "insurance", "issue_policy");
+        }
         if (POLICY_STATUS_EFFECTIVE.equals(entity.getStatus())) {
             outboxService.append(
                 "insurance_policy", entity.getId(), "INSURANCE_POLICY_EFFECTIVE",
@@ -513,19 +582,120 @@ public class CarInsuranceServiceImpl implements ICarInsuranceService {
     }
 
     /**
-     * 正常购车订单在下单时已经固化保险报价，保单只能沿用该金额，不能再接受页面传值覆盖。
-     * 只有早期没有报价快照的历史订单才继续走手工金额或新车计算器，避免旧数据无法补录保单。
+     * 正常购车订单在下单时已经固化保险报价，初保只能沿用该金额，不能再接受页面传值覆盖。
+     * 已确认落地费用优先于下单报价；只有早期没有报价快照的历史订单才继续走手工金额或新车计算器。
      */
-    private void applyOrderPremium(Long orderId, InsurancePolicySaveDTO dto, CarInsurancePolicy policy) {
+    private void applyInitialPremium(Long orderId, InsurancePolicySaveDTO dto, CarInsurancePolicy policy) {
         CarOrderInfo orderInfo = orderInfoMapper.selectById(orderId);
-        if (orderInfo != null && orderInfo.getQuotedInsuranceCents() != null) {
-            if (orderInfo.getQuotedInsuranceCents() < 0) {
+        Long orderPremium = orderInfo == null ? null : orderInfo.getConfirmedInsuranceCents();
+        if (orderPremium == null && orderInfo != null) {
+            orderPremium = orderInfo.getQuotedInsuranceCents();
+        }
+        if (orderPremium != null) {
+            if (orderPremium < 0) {
                 throw new ServiceException("订单保险报价异常，请先核对订单费用");
             }
-            policy.setPremiumCents(orderInfo.getQuotedInsuranceCents());
+            policy.setPremiumCents(orderPremium);
             return;
         }
         applyNewCarCalculation(dto.getNewCarCalculation(), policy);
+    }
+
+    private void applyRenewalPremium(InsurancePolicySaveDTO dto, CarInsurancePolicy policy, boolean creating,
+                                     Long previousPremium, String previousPayStatus) {
+        if (!creating && ("1".equals(previousPayStatus) || POLICY_STATUS_EFFECTIVE.equals(policy.getStatus()))
+            && dto.getPremiumCents() != null && !Objects.equals(previousPremium, dto.getPremiumCents())) {
+            throw new ServiceException("已生效或已收款的续保单不允许修改保费");
+        }
+        if (dto.getPremiumCents() != null) {
+            policy.setPremiumCents(dto.getPremiumCents());
+        }
+        if (policy.getPremiumCents() == null || policy.getPremiumCents() <= 0) {
+            throw new ServiceException("续保保单保费必须大于0");
+        }
+    }
+
+    private void applyPolicyCost(CarOrder order, CarInsuranceProduct product, InsurancePolicySaveDTO dto,
+                                 CarInsurancePolicy policy, boolean creating, String previousStatus,
+                                 Long previousCost, String previousPayStatus) {
+        if (!creating && ("1".equals(previousPayStatus) || POLICY_STATUS_EFFECTIVE.equals(policy.getStatus()))
+            && dto.getCostCents() != null && !Objects.equals(previousCost, dto.getCostCents())) {
+            throw new ServiceException("已生效或已收款的保单不允许修改保险成本");
+        }
+        if (!creating) {
+            Long cost = dto.getCostCents() == null ? previousCost : dto.getCostCents();
+            // 草稿进入生效前若客户端未显式带成本，服务端仍按产品默认值/旧订单成本快照补齐，
+            // 避免产品已配置成本却因编辑页面漏传而无法冻结保单利润口径。
+            if (cost == null && POLICY_STATUS_DRAFT.equals(previousStatus)
+                && (POLICY_KIND_INITIAL.equals(policy.getPolicyKind()) || POLICY_KIND_RENEWAL.equals(policy.getPolicyKind()))) {
+                cost = product == null ? null : product.getDefaultCostCents();
+                if (cost == null && POLICY_KIND_INITIAL.equals(policy.getPolicyKind())) {
+                    CarOrderInfo info = orderInfoMapper.selectById(order.getId());
+                    cost = info == null ? null : info.getInsuranceCostCents();
+                }
+            }
+            policy.setCostCents(cost);
+            return;
+        }
+        Long cost = dto.getCostCents();
+        if (cost == null && product != null) {
+            cost = product.getDefaultCostCents();
+        }
+        // 旧订单只有成本快照而没有产品目录默认值时，保留该历史快照作为兼容补录口径。
+        if (cost == null && POLICY_KIND_INITIAL.equals(policy.getPolicyKind())) {
+            CarOrderInfo info = orderInfoMapper.selectById(order.getId());
+            cost = info == null ? null : info.getInsuranceCostCents();
+        }
+        policy.setCostCents(cost);
+    }
+
+    private void validatePolicyRelation(CarInsurancePolicy entity, CarOrder order, String policyKind,
+                                        Long renewalOfPolicyId, boolean creating) {
+        if (POLICY_KIND_INITIAL.equals(policyKind)) {
+            if (renewalOfPolicyId != null) {
+                throw new ServiceException("初保不能关联续保来源保单");
+            }
+            if (creating && policyMapper.selectCount(new LambdaQueryWrapper<CarInsurancePolicy>()
+                .eq(CarInsurancePolicy::getOrderId, order.getId())
+                .and(q -> q.eq(CarInsurancePolicy::getPolicyKind, POLICY_KIND_INITIAL)
+                    .or().isNull(CarInsurancePolicy::getPolicyKind))) > 0) {
+                throw new ServiceException("该购车订单已经存在初保保单，不能重复出单");
+            }
+            return;
+        }
+        if (POLICY_KIND_RENEWAL.equals(policyKind)) {
+            if (renewalOfPolicyId == null || renewalOfPolicyId.equals(entity.getId())) {
+                throw new ServiceException("续保必须关联上一张保单");
+            }
+            CarInsurancePolicy source = policyMapper.selectById(renewalOfPolicyId);
+            if (source == null || !Objects.equals(source.getOrderId(), order.getId())
+                || POLICY_STATUS_CANCELLED.equals(source.getStatus())
+                || !(POLICY_STATUS_EFFECTIVE.equals(source.getStatus()) || POLICY_STATUS_EXPIRED.equals(source.getStatus()))) {
+                throw new ServiceException("续保来源保单不存在、已作废或不属于同一购车客户");
+            }
+            return;
+        }
+        if (!POLICY_KIND_LEGACY.equals(policyKind)) {
+            throw new ServiceException("保险业务类型不合法");
+        }
+    }
+
+    private String normalizePolicyKind(String value, boolean creating) {
+        if (StringUtils.hasText(value)) {
+            if (POLICY_KIND_INITIAL.equals(value) || POLICY_KIND_RENEWAL.equals(value)
+                || POLICY_KIND_LEGACY.equals(value)) {
+                return value;
+            }
+            throw new ServiceException("保险业务类型不合法");
+        }
+        return creating ? POLICY_KIND_INITIAL : POLICY_KIND_LEGACY;
+    }
+
+    private String buildBusinessKey(String policyKind, Long orderId) {
+        if (POLICY_KIND_INITIAL.equals(policyKind)) {
+            return "initial:" + orderId;
+        }
+        return policyKind + ":" + UUID.randomUUID().toString().replace("-", "");
     }
 
     @Override public void addMaterial(InsuranceMaterialSaveDTO dto) {

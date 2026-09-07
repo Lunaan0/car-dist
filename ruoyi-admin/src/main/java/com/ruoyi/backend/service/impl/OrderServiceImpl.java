@@ -1790,6 +1790,7 @@ public class OrderServiceImpl implements IOrderService
         // CarOrder 的订单状态是枚举，App VO 按接口约定返回 pending/processing/completed 等业务码。
         // BeanUtils 不会把枚举自动转换为 String；不显式映射时状态字段为空，App 会按默认值显示为待处理/处理中。
         vo.setOrderStatus(order.getOrderStatus() == null ? null : order.getOrderStatus().getCode());
+        vo.setOrderStatusName(order.getOrderStatus() == null ? null : order.getOrderStatus().getMessage());
         // CarOrder 使用 PaymentType 枚举，而 App 订单详情 VO 按接口约定返回付款方式原始字符串（包括 free_car）。
         // BeanUtils 不会跨枚举和字符串类型复制该字段，必须显式转换，否则前端会把空值误判为全款订单。
         vo.setPaymentType(order.getPaymentType() == null ? null : order.getPaymentType().getValue());

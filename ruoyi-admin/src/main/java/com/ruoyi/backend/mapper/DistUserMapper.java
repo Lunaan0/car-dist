@@ -7,6 +7,7 @@ import com.ruoyi.backend.entity.domain.DistUser;
 import com.ruoyi.backend.entity.vo.DistUserManageVO;
 import com.ruoyi.backend.entity.vo.OwnerUserManageVO;
 import com.ruoyi.backend.entity.vo.MarketingManagerAdminVO;
+import com.ruoyi.backend.entity.vo.DistUserTreeChildCountVO;
 import org.apache.ibatis.annotations.Param;
 
 import java.util.List;
@@ -30,6 +31,9 @@ public interface DistUserMapper extends BaseMapper<DistUser> {
     DistUserManageVO selectManageDetail(@Param("id") Long id);
 
     DistUser selectManageUser(@Param("id") Long id);
+
+    List<DistUserTreeChildCountVO> selectTreeChildCounts(@Param("parentIds") List<Long> parentIds,
+                                                         @Param("userIds") List<Long> userIds);
 
     IPage<OwnerUserManageVO> selectOwnerManagePage(Page<OwnerUserManageVO> page,
         @Param("keyword") String keyword, @Param("phone") String phone, @Param("status") Boolean status,

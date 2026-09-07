@@ -14,6 +14,8 @@ public class VehicleArchiveListItemVO {
     private String customerPhone;
     private String paymentType;
     private String orderStatus;
+    /** 订单状态中文展示文案；orderStatus 保留原始编码供筛选和兼容旧客户端。 */
+    private String orderStatusName;
     private String purchaseStage;
     private String vehicleModelName;
     private String vin;
