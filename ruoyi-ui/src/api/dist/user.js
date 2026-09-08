@@ -22,6 +22,18 @@ export function getDistUserTree() {
   })
 }
 
+export function getDistUserTreeEntry() {
+  return request({ url: '/dist-user/tree/entry', method: 'get' })
+}
+
+export function getDistUserTreeChildren(params) {
+  return request({ url: '/dist-user/tree/children', method: 'get', params })
+}
+
+export function searchDistUserTree(data) {
+  return request({ url: '/dist-user/tree/search', method: 'post', data })
+}
+
 export function refreshDistUserOrganization() {
   return request({
     url: '/dist-user/organization/refresh',

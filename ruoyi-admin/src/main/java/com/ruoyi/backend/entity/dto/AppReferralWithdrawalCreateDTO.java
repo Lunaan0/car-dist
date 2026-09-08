@@ -11,8 +11,10 @@ public class AppReferralWithdrawalCreateDTO {
     @NotNull(message = "提现金额不能为空")
     @Min(value = 1, message = "提现金额必须大于0")
     private Long amountCents;
-    @NotNull(message = "收款银行卡不能为空")
+    /** 银行卡提现必填；微信零钱提现由服务端校验微信身份快照。 */
     private Long bankCardId;
+    /** bank_transfer / wechat_transfer；缺省兼容银行卡。 */
+    private String payoutChannel;
     @NotBlank(message = "提现幂等键不能为空")
     @Size(max = 80, message = "提现幂等键过长")
     private String idempotencyKey;

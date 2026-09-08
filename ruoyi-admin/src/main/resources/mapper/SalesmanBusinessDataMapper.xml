@@ -9,6 +9,7 @@
                CASE ledger.source_type
                    WHEN 'car_order_commission' THEN 'new_car'
                    WHEN 'car_order_salesman_reward' THEN 'new_car'
+                   WHEN 'insurance_policy_commission' THEN 'insurance'
                    WHEN 'accessory_order_commission' THEN 'accessory'
                    WHEN 'charging_order_commission' THEN 'charging'
                    WHEN 'maintenance_order_commission' THEN 'after_sale'
@@ -20,6 +21,7 @@
                CASE ledger.source_type
                    WHEN 'car_order_commission' THEN COALESCE(car.customer_user_id, car.user_id)
                    WHEN 'car_order_salesman_reward' THEN COALESCE(car.customer_user_id, car.user_id)
+                   WHEN 'insurance_policy_commission' THEN COALESCE(insurance_order.customer_user_id, insurance_order.user_id)
                    WHEN 'accessory_order_commission' THEN accessory.user_id
                    WHEN 'charging_order_commission' THEN charging.user_id
                    WHEN 'maintenance_order_commission' THEN maintenance.user_id
@@ -31,6 +33,7 @@
                    CASE ledger.source_type
                         WHEN 'car_order_commission' THEN car.total_amount
                         WHEN 'car_order_salesman_reward' THEN car.total_amount
+                       WHEN 'insurance_policy_commission' THEN insurance.premium_cents
                        WHEN 'accessory_order_commission' THEN CAST(COALESCE(accessory.pay_amount, accessory.total_amount, 0) * 100 AS SIGNED)
                        WHEN 'charging_order_commission' THEN CAST(COALESCE(charging.total_amount, 0) * 100 AS SIGNED)
                        WHEN 'maintenance_order_commission' THEN CAST(COALESCE(maintenance.total_amount, 0) * 100 AS SIGNED)
@@ -45,13 +48,15 @@
                ledger.occurred_time AS transaction_time
         FROM dist_finance_ledger ledger
         LEFT JOIN car_order car ON ledger.source_type IN ('car_order_commission', 'car_order_salesman_reward') AND car.id = ledger.source_id
+        LEFT JOIN car_insurance_policy insurance ON ledger.source_type = 'insurance_policy_commission' AND insurance.id = ledger.source_id
+        LEFT JOIN car_order insurance_order ON ledger.source_type = 'insurance_policy_commission' AND insurance_order.id = insurance.order_id
         LEFT JOIN dist_accessory_order accessory ON ledger.source_type = 'accessory_order_commission' AND accessory.id = ledger.source_id
         LEFT JOIN dist_charging_order charging ON ledger.source_type = 'charging_order_commission' AND charging.id = ledger.source_id
         LEFT JOIN dist_maintenance_order maintenance ON ledger.source_type = 'maintenance_order_commission' AND maintenance.id = ledger.source_id
         LEFT JOIN dist_rescue_order rescue ON ledger.source_type = 'rescue_order_commission' AND rescue.id = ledger.source_id
         LEFT JOIN dist_referral_income_detail referral ON ledger.source_type = 'referral_income' AND referral.id = ledger.source_id
         WHERE ledger.beneficiary_user_id = #{salesmanId}
-          AND ledger.source_type IN ('car_order_commission', 'car_order_salesman_reward', 'accessory_order_commission', 'charging_order_commission',
+          AND ledger.source_type IN ('car_order_commission', 'car_order_salesman_reward', 'insurance_policy_commission', 'accessory_order_commission', 'charging_order_commission',
                                      'maintenance_order_commission', 'rescue_order_commission', 'referral_income')
           AND (ledger.source_type &lt;&gt; 'referral_income' OR referral.business_type = 'referral')
           AND ledger.ledger_status &lt;&gt; 'reversed'

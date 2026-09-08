@@ -23,6 +23,7 @@ import com.ruoyi.common.exception.ServiceException;
 import com.ruoyi.common.utils.DateUtils;
 import com.ruoyi.common.utils.uuid.IdUtils;
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -55,6 +56,12 @@ public class AgentMonthlyDividendWithdrawalService {
     private final DistFinanceWithdrawalItemMapper withdrawalItemMapper;
     private final IDistUserBankCardService bankCardService;
     private final IDeliveryRuleConfigService deliveryRuleConfigService;
+    /**
+     * 团队分红追偿为新增能力，使用字段注入保留旧测试/调用方的构造器兼容性。
+     * 生产环境由 Spring 注入；旧调用路径没有该依赖时按未发生追偿处理。
+     */
+    @Autowired
+    private TeamDividendRecoveryService teamDividendRecoveryService;
 
     public MonthlyDividendWithdrawalOverviewVO getOverview(Long agentId) {
         requireRegionalAgent(agentId);
@@ -129,6 +136,9 @@ public class AgentMonthlyDividendWithdrawalService {
 
         // 当前读会等到同一批候选台账的前一笔申请完成冻结，再复查在途状态，避免并发产生两笔区域分红申请。
         List<DistFinanceLedger> ledgers = ledgerMapper.selectMonthlyDividendWithdrawableForUpdate(agentId);
+        if (teamDividendRecoveryService != null) {
+            teamDividendRecoveryService.collect(agentId);
+        }
         // 同一幂等键的并发重试在等待台账锁后应返回原申请，而不是被“一笔在途”规则误报为失败。
         DistFinanceWithdrawal currentRequest = withdrawalMapper.selectByUserAndRequestForUpdate(agentId, requestId);
         if (currentRequest != null) {
@@ -279,7 +289,8 @@ public class AgentMonthlyDividendWithdrawalService {
                 withdrawn += amount(ledger.getAmountCents());
             }
         }
-        return new WalletAmounts(total, Math.max(0L, total - withdrawing - withdrawn), withdrawing, withdrawn);
+        long charged = teamDividendRecoveryService == null ? 0L : teamDividendRecoveryService.charged(agentId);
+        return new WalletAmounts(total, Math.max(0L, total - withdrawing - withdrawn - charged), withdrawing, withdrawn);
     }
 
     private Map<Long, DistFinanceWithdrawal> loadLegacyWithdrawals(List<DistFinanceLedger> ledgers,
@@ -301,6 +312,9 @@ public class AgentMonthlyDividendWithdrawalService {
         }
         List<Long> ids = ledgers.stream().map(DistFinanceLedger::getId).toList();
         Map<Long, Long> result = new HashMap<>();
+        if (teamDividendRecoveryService != null) {
+            teamDividendRecoveryService.charges(ids).forEach((id, cents) -> result.merge(id, cents, Long::sum));
+        }
         withdrawalItemMapper.selectList(new LambdaQueryWrapper<DistFinanceWithdrawalItem>()
                 .in(DistFinanceWithdrawalItem::getLedgerId, ids)
                 .in(DistFinanceWithdrawalItem::getAllocationStatus, OCCUPIED_ALLOCATION_STATUSES))
@@ -346,6 +360,7 @@ public class AgentMonthlyDividendWithdrawalService {
             .withdrawalNo(withdrawal.getWithdrawalNo())
             .applyAmountCents(withdrawal.getApplyAmountCents())
             .auditStatus(withdrawal.getAuditStatus())
+            .payoutChannel(withdrawal.getPayoutChannel()).payoutStatus(withdrawal.getPayoutStatus())
             .build();
     }
 
@@ -355,6 +370,7 @@ public class AgentMonthlyDividendWithdrawalService {
             .withdrawalNo(withdrawal.getWithdrawalNo())
             .applyAmountCents(withdrawal.getApplyAmountCents())
             .auditStatus(withdrawal.getAuditStatus())
+            .payoutChannel(withdrawal.getPayoutChannel()).payoutStatus(withdrawal.getPayoutStatus())
             .statusText(statusText(withdrawal.getAuditStatus()))
             .bankName(withdrawal.getBankName())
             .paymentChannel(withdrawal.getPaymentChannel())

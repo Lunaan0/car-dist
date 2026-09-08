@@ -32,6 +32,8 @@ public class DistFinanceSettlement extends BaseEntity {
     private Long netAmountCents;
     /** 命中的税务规则完整快照，后续调整规则不会改写历史结算。 */
     private String taxRuleSnapshotJson;
+    /** 逐笔核税保存的乐观锁版本。 */
+    private Long taxReviewVersion;
     private Integer ledgerCount;
     private String settlementStatus;
     private LocalDate periodStart;

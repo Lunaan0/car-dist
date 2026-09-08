@@ -13,6 +13,8 @@ import com.ruoyi.backend.entity.domain.DistFinanceLedger;
 import com.ruoyi.backend.entity.domain.DistFinanceSettlement;
 import com.ruoyi.backend.entity.domain.DistFinanceWithdrawal;
 import com.ruoyi.backend.entity.domain.DistFinanceWithdrawalItem;
+import com.ruoyi.backend.entity.domain.DistFinanceSettlementTaxItem;
+import com.ruoyi.backend.entity.domain.DistFinanceSettlementTaxItemAudit;
 import com.ruoyi.backend.entity.domain.DistUserBankCard;
 import com.ruoyi.backend.entity.domain.DistReferralIncomeDetail;
 import com.ruoyi.backend.entity.domain.DistReferralRecord;
@@ -30,6 +32,8 @@ import com.ruoyi.backend.entity.dto.FinanceSettlementCreateDTO;
 import com.ruoyi.backend.entity.dto.FinanceWithdrawalCreateDTO;
 import com.ruoyi.backend.entity.dto.FinanceWithdrawalQueryDTO;
 import com.ruoyi.backend.entity.dto.FinanceLedgerAdjustmentDTO;
+import com.ruoyi.backend.entity.dto.FinanceSettlementTaxReviewQueryDTO;
+import com.ruoyi.backend.entity.dto.FinanceSettlementTaxItemSaveDTO;
 import com.ruoyi.backend.entity.dto.DistReportQueryDTO;
 import com.ruoyi.backend.entity.dto.CommissionBusinessRuleDTO;
 import com.fasterxml.jackson.core.JsonProcessingException;
@@ -41,6 +45,12 @@ import com.ruoyi.backend.enums.AccessoryOrderStatus;
 import com.ruoyi.backend.enums.MaintenanceOrderStatus;
 import com.ruoyi.backend.enums.OrderStatus;
 import com.ruoyi.backend.enums.RescueOrderStatus;
+import com.ruoyi.backend.enums.WithdrawalPayoutChannel;
+import com.ruoyi.backend.enums.WithdrawalPayoutStatus;
+import com.ruoyi.backend.config.WechatMerchantTransferProperties;
+import com.ruoyi.backend.service.wechat.WechatMerchantTransferProvider;
+import com.ruoyi.backend.service.wechat.WithdrawalTransferRequest;
+import com.ruoyi.backend.service.wechat.WithdrawalTransferResult;
 import com.ruoyi.backend.entity.vo.FinanceOverviewVO;
 import com.ruoyi.backend.entity.vo.FinanceReconciliationVO;
 import com.ruoyi.backend.entity.vo.FinanceLedgerVO;
@@ -49,11 +59,16 @@ import com.ruoyi.backend.entity.vo.FinanceSettlementVO;
 import com.ruoyi.backend.entity.vo.FinanceWithdrawalVO;
 import com.ruoyi.backend.entity.vo.FinanceRecordResolutionVO;
 import com.ruoyi.backend.entity.vo.FinanceRecordDetailVO;
+import com.ruoyi.backend.entity.vo.FinanceSettlementTaxReviewVO;
+import com.ruoyi.backend.entity.vo.FinanceSettlementTaxItemVO;
+import com.ruoyi.backend.entity.vo.AppWithdrawalPayoutActionVO;
 import com.ruoyi.backend.entity.vo.DistReportOverviewVO;
 import com.ruoyi.backend.mapper.DistFinanceLedgerMapper;
 import com.ruoyi.backend.mapper.DistFinanceSettlementMapper;
 import com.ruoyi.backend.mapper.DistFinanceWithdrawalMapper;
 import com.ruoyi.backend.mapper.DistFinanceWithdrawalItemMapper;
+import com.ruoyi.backend.mapper.DistFinanceSettlementTaxItemMapper;
+import com.ruoyi.backend.mapper.DistFinanceSettlementTaxItemAuditMapper;
 import com.ruoyi.backend.mapper.CarInsurancePolicyMapper;
 import com.ruoyi.backend.mapper.CarOrderInfoMapper;
 import com.ruoyi.backend.service.ICarOrderService;
@@ -129,6 +144,8 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
     private final DistFinanceLedgerMapper ledgerMapper;
     private final DistFinanceSettlementMapper settlementMapper;
     private final DistFinanceWithdrawalMapper withdrawalMapper;
+    private final DistFinanceSettlementTaxItemMapper settlementTaxItemMapper;
+    private final DistFinanceSettlementTaxItemAuditMapper settlementTaxItemAuditMapper;
     /** V3 App 提现按流水部分分配；旧提现仍通过 ledger.withdrawal_id 兼容。 */
     @Autowired
     private DistFinanceWithdrawalItemMapper withdrawalItemMapper;
@@ -153,6 +170,8 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
     private final FinanceComplianceService financeComplianceService;
     private final com.ruoyi.backend.service.TeamDividendRecoveryService teamDividendRecoveryService;
     private final FinanceSensitiveAccessPolicy financeSensitiveAccessPolicy;
+    private final WechatMerchantTransferProperties wechatTransferProperties;
+    private final List<WechatMerchantTransferProvider> wechatTransferProviders;
     // 注入 Spring Boot 配置的 ObjectMapper（注册了 JavaTimeModule，支持 LocalDateTime 序列化），
     // 用于规则版本哈希计算，确保与 DistBusinessAttributionSnapshotService.resolveRuleVersion 口径一致。
     private final ObjectMapper objectMapper;
@@ -750,6 +769,8 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
         applyCommissionCategoryFilter(wrapper, safeQuery);
         wrapper.eq(StringUtils.isNotEmpty(safeQuery.getLedgerStatus()), DistFinanceLedger::getLedgerStatus, safeQuery.getLedgerStatus());
         wrapper.like(StringUtils.isNotEmpty(safeQuery.getLedgerNo()), DistFinanceLedger::getLedgerNo, safeQuery.getLedgerNo());
+        String beneficiaryName = StringUtils.trim(safeQuery.getBeneficiaryName());
+        wrapper.like(StringUtils.isNotEmpty(beneficiaryName), DistFinanceLedger::getBeneficiaryName, beneficiaryName);
         wrapper.eq(safeQuery.getBeneficiaryUserId() != null, DistFinanceLedger::getBeneficiaryUserId, safeQuery.getBeneficiaryUserId());
         wrapper.ge(safeQuery.getBeginTime() != null, DistFinanceLedger::getOccurredTime, safeQuery.getBeginTime());
         wrapper.le(safeQuery.getEndTime() != null, DistFinanceLedger::getOccurredTime, safeQuery.getEndTime());
@@ -1340,6 +1361,232 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
     }
 
     @Override
+    @Transactional(readOnly = true)
+    public FinanceSettlementTaxReviewVO getSettlementTaxReview(Long id, FinanceSettlementTaxReviewQueryDTO query) {
+        DistFinanceSettlement settlement = requireSettlement(id);
+        List<DistFinanceLedger> ledgers = settlementLedgers(id);
+        FinanceComplianceService.TaxResult reference = referenceTax(settlement, ledgers);
+        Map<Long, DistFinanceSettlementTaxItem> saved = validateSettlementTaxItems(id, ledgers, settlementTaxItems(id));
+        Map<Long, Long> suggestions = proportionalTax(ledgers, reference.computedTaxCents());
+        FinanceSettlementTaxReviewQueryDTO safe = query == null ? new FinanceSettlementTaxReviewQueryDTO() : query;
+        IPage<DistFinanceLedger> page = ledgerMapper.selectPage(
+            new Page<>(PageUtils.normalizePageNum(safe.getPageNum()), PageUtils.normalizePageSize(safe.getPageSize(), 20, 200)),
+            new LambdaQueryWrapper<DistFinanceLedger>().eq(DistFinanceLedger::getSettlementId, id)
+                .and(q -> q.isNull(DistFinanceLedger::getSourceType).or().ne(DistFinanceLedger::getSourceType, "settlement_tax"))
+                .orderByAsc(DistFinanceLedger::getId));
+        IPage<FinanceSettlementTaxItemVO> itemPage = page.convert(ledger -> taxItemVO(ledger, saved.get(ledger.getId()),
+            suggestions.getOrDefault(ledger.getId(), 0L)));
+        TaxSummary summary = summarize(ledgers, saved, suggestions, reference.computedTaxCents());
+        FinanceSettlementTaxReviewVO result = new FinanceSettlementTaxReviewVO();
+        FinanceSettlementVO settlementVO = BeanUtils.copyTo(settlement, FinanceSettlementVO::new);
+        settlementVO.setGrossAmountCents(summary.grossAmountCents());
+        settlementVO.setComputedTaxCents(summary.computedTaxCents());
+        settlementVO.setTaxAdjustmentCents(summary.finalTaxCents() - summary.computedTaxCents());
+        settlementVO.setFinalTaxCents(summary.finalTaxCents());
+        settlementVO.setNetAmountCents(summary.netAmountCents());
+        result.setSettlement(settlementVO);
+        result.setPage(itemPage);
+        result.setGrossAmountCents(summary.grossAmountCents());
+        result.setComputedTaxCents(summary.computedTaxCents());
+        result.setFinalTaxCents(summary.finalTaxCents());
+        result.setNetAmountCents(summary.netAmountCents());
+        result.setManuallyAdjustedCount(summary.manuallyAdjustedCount());
+        result.setUnadjustedCount(Math.max(0, ledgers.size() - summary.manuallyAdjustedCount()));
+        result.setVersion(safeLong(settlement.getTaxReviewVersion()));
+        return result;
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public FinanceSettlementTaxReviewVO saveSettlementTaxReview(Long id, FinanceSettlementTaxItemSaveDTO dto) {
+        if (dto == null || dto.getItems() == null || dto.getItems().isEmpty()) {
+            throw new ServiceException("至少提交一笔核税明细");
+        }
+        if (dto.getItems().size() > 200) {
+            throw new ServiceException("单次最多保存200笔核税明细");
+        }
+        if (dto.getVersion() == null) {
+            throw new ServiceException("核税版本不能为空，请刷新后重试");
+        }
+        DistFinanceSettlement settlement = requireSettlement(id);
+        if (!"draft".equals(settlement.getSettlementStatus())) {
+            throw new ServiceException("仅待复核结算单允许修改逐笔扣税");
+        }
+        long currentVersion = safeLong(settlement.getTaxReviewVersion());
+        if (dto.getVersion() != currentVersion) {
+            throw new ServiceException("核税数据已被其他人修改，请刷新后重试");
+        }
+        List<DistFinanceLedger> ledgers = settlementLedgers(id);
+        Map<Long, DistFinanceLedger> ledgerMap = ledgers.stream().collect(Collectors.toMap(DistFinanceLedger::getId, Function.identity()));
+        FinanceComplianceService.TaxResult reference = referenceTax(settlement, ledgers);
+        Map<Long, Long> suggestions = proportionalTax(ledgers, reference.computedTaxCents());
+        Map<Long, DistFinanceSettlementTaxItem> saved = validateSettlementTaxItems(id, ledgers, settlementTaxItems(id));
+        Set<Long> requestLedgerIds = new HashSet<>();
+        String reason = trimToNull(dto.getReason());
+        for (FinanceSettlementTaxItemSaveDTO.Item request : dto.getItems()) {
+            if (request == null || request.getLedgerId() == null) throw new ServiceException("核税明细台账不能为空");
+            if (!requestLedgerIds.add(request.getLedgerId())) throw new ServiceException("核税明细不能重复提交");
+            DistFinanceLedger ledger = ledgerMap.get(request.getLedgerId());
+            if (ledger == null) throw new ServiceException("核税明细不属于当前结算单");
+            long gross = safeLong(ledger.getAmountCents());
+            if (request.getTaxAmountCents() == null) throw new ServiceException("逐笔扣税金额不能为空");
+            long tax = request.getTaxAmountCents();
+            long maxTax = Math.max(0L, gross);
+            if (tax < 0L || tax > maxTax) throw new ServiceException("逐笔扣税必须在0至该笔税前金额之间");
+            DistFinanceSettlementTaxItem old = saved.get(ledger.getId());
+            long previous = old == null ? suggestions.getOrDefault(ledger.getId(), 0L) : safeLong(old.getTaxAmountCents());
+            long snapshotGross = old == null ? gross : safeLong(old.getGrossAmountCents());
+            if (tax != previous && reason == null) throw new ServiceException("人工调整税额必须填写原因");
+            DistFinanceSettlementTaxItem item = old == null ? new DistFinanceSettlementTaxItem() : old;
+            item.setSettlementId(id);
+            item.setLedgerId(ledger.getId());
+            // 税前快照只在首次建立明细时落盘，后续调整不能改写审计基准。
+            item.setGrossAmountCents(snapshotGross);
+            item.setSuggestedTaxCents(suggestions.getOrDefault(ledger.getId(), 0L));
+            item.setTaxAmountCents(tax);
+            item.setNetAmountCents(snapshotGross - tax);
+            item.setAdjustmentReason(reason);
+            item.setAdjustedBy(SecurityUtils.getUsername());
+            item.setAdjustedTime(java.time.LocalDateTime.now());
+            item.setUpdateBy(SecurityUtils.getUsername());
+            if (old == null) settlementTaxItemMapper.insert(item); else settlementTaxItemMapper.updateById(item);
+            if (tax != previous) {
+                DistFinanceSettlementTaxItemAudit audit = new DistFinanceSettlementTaxItemAudit();
+                audit.setSettlementId(id); audit.setLedgerId(ledger.getId());
+                audit.setPreviousTaxAmountCents(previous); audit.setAdjustedTaxAmountCents(tax);
+                audit.setAdjustmentReason(reason); audit.setAdjustedBy(SecurityUtils.getUsername());
+                audit.setAdjustedTime(java.time.LocalDateTime.now()); audit.setCreateBy(SecurityUtils.getUsername());
+                settlementTaxItemAuditMapper.insert(audit);
+            }
+        }
+        List<DistFinanceSettlementTaxItem> refreshedItems = settlementTaxItems(id);
+        Map<Long, DistFinanceSettlementTaxItem> refreshed = validateSettlementTaxItems(id, ledgers, refreshedItems);
+        TaxSummary summary = summarize(ledgers, refreshed, suggestions, reference.computedTaxCents());
+        long nextVersion = currentVersion + 1L;
+        LambdaUpdateWrapper<DistFinanceSettlement> update = new LambdaUpdateWrapper<DistFinanceSettlement>()
+            .eq(DistFinanceSettlement::getId, id).eq(DistFinanceSettlement::getSettlementStatus, "draft")
+            .eq(DistFinanceSettlement::getTaxReviewVersion, currentVersion)
+            .set(DistFinanceSettlement::getGrossAmountCents, summary.grossAmountCents())
+            .set(DistFinanceSettlement::getComputedTaxCents, summary.computedTaxCents())
+            .set(DistFinanceSettlement::getTaxAdjustmentCents, summary.finalTaxCents() - summary.computedTaxCents())
+            .set(DistFinanceSettlement::getFinalTaxCents, summary.finalTaxCents())
+            .set(DistFinanceSettlement::getNetAmountCents, summary.netAmountCents())
+            .set(DistFinanceSettlement::getTaxReviewVersion, nextVersion)
+            .set(DistFinanceSettlement::getUpdateBy, SecurityUtils.getUsername());
+        if (settlementMapper.update(null, update) != 1) throw new ServiceException("核税数据已被其他人修改，请刷新后重试");
+        FinanceSettlementTaxReviewQueryDTO pageQuery = new FinanceSettlementTaxReviewQueryDTO();
+        pageQuery.setPageNum(1); pageQuery.setPageSize(20);
+        return getSettlementTaxReview(id, pageQuery);
+    }
+
+    private List<DistFinanceLedger> settlementLedgers(Long id) {
+        List<DistFinanceLedger> rows = ledgerMapper.selectList(new LambdaQueryWrapper<DistFinanceLedger>().eq(DistFinanceLedger::getSettlementId, id)
+            .and(q -> q.isNull(DistFinanceLedger::getSourceType).or().ne(DistFinanceLedger::getSourceType, "settlement_tax"))
+            .orderByAsc(DistFinanceLedger::getId));
+        return rows == null ? List.of() : rows;
+    }
+
+    private List<DistFinanceSettlementTaxItem> settlementTaxItems(Long id) {
+        List<DistFinanceSettlementTaxItem> rows = settlementTaxItemMapper.selectList(new LambdaQueryWrapper<DistFinanceSettlementTaxItem>()
+            .eq(DistFinanceSettlementTaxItem::getSettlementId, id));
+        return rows == null ? List.of() : rows;
+    }
+
+    /** 保存和确认前都校验暂存明细，防止脏数据或历史迁移数据绕过逐笔金额边界。 */
+    private Map<Long, DistFinanceSettlementTaxItem> validateSettlementTaxItems(Long settlementId,
+                                                                                 List<DistFinanceLedger> ledgers,
+                                                                                 List<DistFinanceSettlementTaxItem> rows) {
+        Map<Long, DistFinanceLedger> ledgerMap = ledgers.stream()
+            .collect(Collectors.toMap(DistFinanceLedger::getId, Function.identity()));
+        Map<Long, DistFinanceSettlementTaxItem> result = new LinkedHashMap<>();
+        for (DistFinanceSettlementTaxItem row : rows) {
+            if (row == null || row.getLedgerId() == null || !Objects.equals(row.getSettlementId(), settlementId)) {
+                throw new ServiceException("核税明细不属于当前结算单");
+            }
+            DistFinanceLedger ledger = ledgerMap.get(row.getLedgerId());
+            if (ledger == null) throw new ServiceException("核税明细台账不属于当前结算单");
+            long gross = safeLong(ledger.getAmountCents());
+            long tax = safeLong(row.getTaxAmountCents());
+            if (tax < 0L || tax > Math.max(0L, gross)) {
+                throw new ServiceException("已保存逐笔扣税超出该笔税前金额");
+            }
+            if (result.put(row.getLedgerId(), row) != null) {
+                throw new ServiceException("结算单存在重复核税明细");
+            }
+        }
+        return result;
+    }
+
+    private FinanceComplianceService.TaxResult referenceTax(DistFinanceSettlement settlement, List<DistFinanceLedger> ledgers) {
+        if (ledgers == null || ledgers.isEmpty()) {
+            long computed = safeLong(settlement.getComputedTaxCents());
+            long finalTax = safeLong(settlement.getFinalTaxCents());
+            long gross = settlement.getGrossAmountCents() == null
+                ? safeLong(settlement.getTotalAmountCents()) : settlement.getGrossAmountCents();
+            return new FinanceComplianceService.TaxResult(computed, finalTax,
+                settlement.getNetAmountCents() == null ? gross - finalTax : settlement.getNetAmountCents(),
+                settlement.getTaxRuleSnapshotJson());
+        }
+        if (settlement.getComputedTaxCents() != null
+            && (settlement.getComputedTaxCents() > 0
+                || safeLong(settlement.getTaxReviewVersion()) > 0
+                || !"draft".equals(settlement.getSettlementStatus()))) {
+            return new FinanceComplianceService.TaxResult(settlement.getComputedTaxCents(), settlement.getComputedTaxCents(),
+                safeLong(settlement.getGrossAmountCents()) - settlement.getComputedTaxCents(), settlement.getTaxRuleSnapshotJson());
+        }
+        return financeComplianceService.previewSettlementTax(settlement, ledgers);
+    }
+
+    private Map<Long, Long> proportionalTax(List<DistFinanceLedger> ledgers, long taxTotal) {
+        Map<Long, Long> result = new LinkedHashMap<>();
+        long positiveGross = ledgers.stream().mapToLong(item -> Math.max(0L, safeLong(item.getAmountCents()))).sum();
+        long remaining = Math.max(0L, Math.min(taxTotal, positiveGross));
+        if (positiveGross == 0L) { ledgers.forEach(item -> result.put(item.getId(), 0L)); return result; }
+        List<DistFinanceLedger> positives = ledgers.stream().filter(item -> safeLong(item.getAmountCents()) > 0).toList();
+        Map<Long, Long> remainders = new LinkedHashMap<>();
+        long allocated = 0L;
+        for (DistFinanceLedger item : positives) {
+            long amount = safeLong(item.getAmountCents());
+            long numerator = remaining * amount;
+            long base = numerator / positiveGross;
+            result.put(item.getId(), base); remainders.put(item.getId(), numerator % positiveGross); allocated += base;
+        }
+        long extras = remaining - allocated;
+        positives.stream().sorted((a, b) -> { int c = Long.compare(remainders.get(b.getId()), remainders.get(a.getId())); return c != 0 ? c : Long.compare(a.getId(), b.getId()); })
+            .limit(extras).forEach(item -> result.put(item.getId(), result.get(item.getId()) + 1L));
+        ledgers.stream().filter(item -> !result.containsKey(item.getId())).forEach(item -> result.put(item.getId(), 0L));
+        return result;
+    }
+
+    private FinanceSettlementTaxItemVO taxItemVO(DistFinanceLedger ledger, DistFinanceSettlementTaxItem saved, long suggestion) {
+        FinanceSettlementTaxItemVO vo = new FinanceSettlementTaxItemVO();
+        vo.setId(saved == null ? null : saved.getId()); vo.setSettlementId(ledger.getSettlementId()); vo.setLedgerId(ledger.getId());
+        vo.setLedgerNo(ledger.getLedgerNo()); vo.setSourceNo(ledger.getSourceNo()); vo.setSourceType(ledger.getSourceType());
+        vo.setSourceTypeLabel(sourceTypeLabel(ledger.getSourceType())); vo.setSourceSummary(ledger.getSourceNo());
+        vo.setBeneficiaryName(ledger.getBeneficiaryName()); vo.setGrossAmountCents(ledger.getAmountCents());
+        if (saved != null && saved.getGrossAmountCents() != null) {
+            vo.setGrossAmountCents(saved.getGrossAmountCents());
+        }
+        vo.setSuggestedTaxCents(saved == null ? suggestion : saved.getSuggestedTaxCents());
+        vo.setTaxAmountCents(saved == null ? suggestion : saved.getTaxAmountCents());
+        vo.setNetAmountCents(safeLong(vo.getGrossAmountCents()) - safeLong(vo.getTaxAmountCents()));
+        vo.setManuallyAdjusted(saved != null); vo.setAdjustmentReason(saved == null ? null : saved.getAdjustmentReason());
+        vo.setAdjustedBy(saved == null ? null : saved.getAdjustedBy()); vo.setAdjustedTime(saved == null ? null : saved.getAdjustedTime());
+        vo.setLedgerStatus(ledger.getLedgerStatus()); vo.setOccurredTime(ledger.getOccurredTime());
+        return vo;
+    }
+
+    private TaxSummary summarize(List<DistFinanceLedger> ledgers, Map<Long, DistFinanceSettlementTaxItem> saved,
+                                 Map<Long, Long> suggestions, long computedTax) {
+        long gross = ledgers.stream().mapToLong(item -> safeLong(item.getAmountCents())).sum();
+        long tax = ledgers.stream().mapToLong(item -> { DistFinanceSettlementTaxItem row = saved.get(item.getId()); return row == null ? suggestions.getOrDefault(item.getId(), 0L) : safeLong(row.getTaxAmountCents()); }).sum();
+        int adjusted = (int) saved.size();
+        return new TaxSummary(gross, computedTax, Math.max(0L, tax), gross - Math.max(0L, tax), adjusted);
+    }
+
+    private record TaxSummary(long grossAmountCents, long computedTaxCents, long finalTaxCents, long netAmountCents, int manuallyAdjustedCount) { }
+
+    @Override
     @Transactional(rollbackFor = Exception.class)
     public void auditSettlement(Long id, FinanceAuditDTO dto) {
         DistFinanceSettlement settlement = requireSettlement(id);
@@ -1372,19 +1619,33 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
 
         List<DistFinanceLedger> settlementLedgers = ledgerMapper.selectList(new LambdaQueryWrapper<DistFinanceLedger>()
             .eq(DistFinanceLedger::getSettlementId, id)
-            .ne(DistFinanceLedger::getSourceType, "settlement_tax")
+            .and(q -> q.isNull(DistFinanceLedger::getSourceType).or().ne(DistFinanceLedger::getSourceType, "settlement_tax"))
             .orderByAsc(DistFinanceLedger::getId));
         FinanceComplianceService.TaxResult taxResult = null;
+        long effectiveTaxAdjustment = dto.getTaxAdjustmentCents() == null ? 0L : dto.getTaxAdjustmentCents();
+        String effectiveAdjustmentReason = trimToNull(dto.getTaxAdjustmentReason());
         if ("confirm".equals(action)) {
-            Long taxAdjustment = dto.getTaxAdjustmentCents() == null ? 0L : dto.getTaxAdjustmentCents();
-            if (taxAdjustment != 0L) {
+            // 新流程以逐笔明细合计为准；没有明细记录时保留旧客户端的结算单级参数兼容逻辑。
+            if (settlementTaxItemMapper != null) {
+                List<DistFinanceSettlementTaxItem> savedItems = settlementTaxItems(id);
+                if (!savedItems.isEmpty()) {
+                    FinanceComplianceService.TaxResult reference = referenceTax(settlement, settlementLedgers);
+                    Map<Long, DistFinanceSettlementTaxItem> savedMap = validateSettlementTaxItems(id, settlementLedgers, savedItems);
+                    TaxSummary summary = summarize(settlementLedgers, savedMap,
+                        proportionalTax(settlementLedgers, reference.computedTaxCents()), reference.computedTaxCents());
+                    effectiveTaxAdjustment = summary.finalTaxCents() - summary.computedTaxCents();
+                    effectiveAdjustmentReason = savedItems.stream().map(DistFinanceSettlementTaxItem::getAdjustmentReason)
+                        .map(this::trimToNull).filter(Objects::nonNull).findFirst().orElse(effectiveAdjustmentReason);
+                }
+            }
+            if (effectiveTaxAdjustment != 0L) {
                 financeSensitiveAccessPolicy.assertTaxAdjustmentAccess();
-                if (StringUtils.isEmpty(trimToNull(dto.getTaxAdjustmentReason()))) {
+                if (StringUtils.isEmpty(effectiveAdjustmentReason)) {
                     throw new ServiceException("人工调整税额必须填写原因");
                 }
             }
             taxResult = financeComplianceService.calculateSettlementTax(settlement, settlementLedgers,
-                taxAdjustment, trimToNull(dto.getTaxAdjustmentReason()));
+                effectiveTaxAdjustment, effectiveAdjustmentReason);
         }
 
         LambdaUpdateWrapper<DistFinanceSettlement> update = new LambdaUpdateWrapper<DistFinanceSettlement>()
@@ -1399,8 +1660,7 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
                 .set(DistFinanceSettlement::getConfirmedTime, operatedTime)
                 .set(DistFinanceSettlement::getGrossAmountCents, settlement.getTotalAmountCents())
                 .set(DistFinanceSettlement::getComputedTaxCents, taxResult.computedTaxCents())
-                .set(DistFinanceSettlement::getTaxAdjustmentCents,
-                    dto.getTaxAdjustmentCents() == null ? 0L : dto.getTaxAdjustmentCents())
+                .set(DistFinanceSettlement::getTaxAdjustmentCents, effectiveTaxAdjustment)
                 .set(DistFinanceSettlement::getFinalTaxCents, taxResult.finalTaxCents())
                 .set(DistFinanceSettlement::getNetAmountCents, taxResult.netAmountCents())
                 .set(DistFinanceSettlement::getTaxRuleSnapshotJson, taxResult.snapshotJson());
@@ -1505,18 +1765,20 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
         withdrawal.setWithdrawalNo("FW" + IdUtils.fastSimpleUUID().substring(0, 20).toUpperCase());
         withdrawal.setApplicantUserId(dto.getApplicantUserId());
         withdrawal.setApplicantName(ledgers.get(0).getBeneficiaryName());
-        DistUserBankCard bankCard = distUserBankCardService.getCurrentBankCardEntity(dto.getApplicantUserId());
-        if (bankCard == null || bankCard.getId() == null
-            || StringUtils.isEmpty(trimToNull(bankCard.getBankName()))
-            || StringUtils.isEmpty(trimToNull(bankCard.getCardHolder()))
-            || StringUtils.isEmpty(trimToNull(bankCard.getBankCardCiphertext()))) {
-            throw new ServiceException("申请人尚未绑定完整的提现银行卡");
+        WithdrawalPayoutChannel payoutChannel = WithdrawalPayoutChannel.fromValue(dto.getPayoutChannel());
+        withdrawal.setPayoutChannel(payoutChannel.getValue());
+        withdrawal.setPayoutStatus(WithdrawalPayoutStatus.NOT_STARTED.getValue());
+        if (payoutChannel == WithdrawalPayoutChannel.BANK_TRANSFER) {
+            DistUserBankCard bankCard = distUserBankCardService.getCurrentBankCardEntity(dto.getApplicantUserId());
+            if (bankCard == null || bankCard.getId() == null || StringUtils.isEmpty(trimToNull(bankCard.getBankName()))
+                || StringUtils.isEmpty(trimToNull(bankCard.getCardHolder())) || StringUtils.isEmpty(trimToNull(bankCard.getBankCardCiphertext()))) {
+                throw new ServiceException("申请人尚未绑定完整的提现银行卡");
+            }
+            withdrawal.setBankCardId(bankCard.getId()); withdrawal.setBankName(bankCard.getBankName());
+            withdrawal.setBankCardCiphertext(bankCard.getBankCardCiphertext()); withdrawal.setCardHolder(bankCard.getCardHolder());
+        } else {
+            validateWechatWithdrawalIdentity(dto.getApplicantUserId(), withdrawal);
         }
-        // 提现单冻结当前银行卡快照；用户后续换卡不能改变已经进入审核流程的收款账户。
-        withdrawal.setBankCardId(bankCard.getId());
-        withdrawal.setBankName(bankCard.getBankName());
-        withdrawal.setBankCardCiphertext(bankCard.getBankCardCiphertext());
-        withdrawal.setCardHolder(bankCard.getCardHolder());
         withdrawal.setApplyAmountCents(dto.getApplyAmountCents());
         withdrawal.setClientRequestId(clientRequestId);
         withdrawal.setAuditStatus("pending");
@@ -1594,13 +1856,150 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
     public void auditWithdrawal(Long id, FinanceAuditDTO dto) {
         requireWithdrawalAction(dto, "approve", "reject");
         transitionWithdrawal(id, dto);
+        if ("approve".equals(normalizeWithdrawalAction(dto))) {
+            DistFinanceWithdrawal withdrawal = withdrawalMapper.selectById(id);
+            if (withdrawal != null && WithdrawalPayoutChannel.WECHAT_TRANSFER.getValue().equals(withdrawal.getPayoutChannel())) {
+                businessOutboxService.append("finance_withdrawal", id, "WITHDRAWAL_WECHAT_TRANSFER_START",
+                    "withdrawal-wechat-start:" + id, Map.of("withdrawalId", id));
+                startWechatTransfer(id);
+            }
+        }
     }
 
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void payWithdrawal(Long id, FinanceAuditDTO dto) {
         requireWithdrawalAction(dto, "pay", "cancel");
+        DistFinanceWithdrawal withdrawal = withdrawalMapper.selectById(id);
+        if (withdrawal != null && WithdrawalPayoutChannel.WECHAT_TRANSFER.getValue().equals(withdrawal.getPayoutChannel())) {
+            throw new ServiceException("微信提现必须以微信官方结果为准，不能人工登记付款");
+        }
         transitionWithdrawal(id, dto);
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void startWechatTransfer(Long id) {
+        DistFinanceWithdrawal withdrawal = requireWechatWithdrawal(id);
+        if (!"approved".equals(withdrawal.getAuditStatus())) throw new ServiceException("只有审核通过的提现申请可以发起微信转账");
+        if (!WithdrawalPayoutStatus.NOT_STARTED.getValue().equals(WithdrawalPayoutStatus.fromValue(withdrawal.getPayoutStatus()).getValue())) return;
+        WithdrawalTransferResult result = activeWechatTransferProvider().create(toWechatTransferRequest(withdrawal));
+        String target = normalizeWechatPayoutStatus(result.getStatus());
+        if (!WithdrawalPayoutStatus.WAITING_USER_CONFIRM.getValue().equals(target) && !WithdrawalPayoutStatus.PROCESSING.getValue().equals(target)) {
+            throw new ServiceException("微信转账创建未返回可确认的状态");
+        }
+        withdrawalMapper.update(null, new LambdaUpdateWrapper<DistFinanceWithdrawal>()
+            .eq(DistFinanceWithdrawal::getId, id).eq(DistFinanceWithdrawal::getPayoutStatus, WithdrawalPayoutStatus.NOT_STARTED.getValue())
+            .set(DistFinanceWithdrawal::getPayoutStatus, target).set(DistFinanceWithdrawal::getWechatOutBatchNo, result.getOutBatchNo())
+            .set(DistFinanceWithdrawal::getWechatOutDetailNo, result.getOutDetailNo()).set(DistFinanceWithdrawal::getWechatTransferBillNo, result.getTransferBillNo())
+            .set(DistFinanceWithdrawal::getWechatPackageInfo, result.getConfirmationInfo()).set(DistFinanceWithdrawal::getPayoutExpiresAt, result.getExpiresAt())
+            .set(DistFinanceWithdrawal::getWechatFailureCode, null).set(DistFinanceWithdrawal::getWechatFailureReason, null));
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void queryWechatTransfer(Long id) {
+        DistFinanceWithdrawal withdrawal = requireWechatWithdrawal(id);
+        String current = WithdrawalPayoutStatus.fromValue(withdrawal.getPayoutStatus()).getValue();
+        if (Set.of(WithdrawalPayoutStatus.SUCCESS.getValue(), WithdrawalPayoutStatus.CLOSED.getValue(), WithdrawalPayoutStatus.FAILED.getValue()).contains(current)) return;
+        applyWechatProviderResult(withdrawal, activeWechatTransferProvider().query(toWechatTransferRequest(withdrawal)), null);
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void closeWechatTransfer(Long id, String reason) {
+        DistFinanceWithdrawal withdrawal = requireWechatWithdrawal(id);
+        if (WithdrawalPayoutStatus.SUCCESS.getValue().equals(withdrawal.getPayoutStatus()) || WithdrawalPayoutStatus.CLOSED.getValue().equals(withdrawal.getPayoutStatus())) return;
+        applyWechatProviderResult(withdrawal, activeWechatTransferProvider().close(toWechatTransferRequest(withdrawal)),
+            reason == null ? "微信转账已关闭" : reason);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public AppWithdrawalPayoutActionVO getWechatConfirmation(Long id, Long applicantUserId) {
+        DistFinanceWithdrawal withdrawal = requireApplicantWechatWithdrawal(id, applicantUserId);
+        boolean canConfirm = WithdrawalPayoutStatus.WAITING_USER_CONFIRM.getValue().equals(withdrawal.getPayoutStatus())
+            && wechatTransferProperties.isNativeAppConfirmationSupported() && activeWechatTransferProvider().isAvailable();
+        return payoutAction(withdrawal, canConfirm ? withdrawal.getWechatPackageInfo() : null);
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public AppWithdrawalPayoutActionVO refreshWechatTransfer(Long id, Long applicantUserId) {
+        requireApplicantWechatWithdrawal(id, applicantUserId);
+        queryWechatTransfer(id);
+        return payoutAction(requireApplicantWechatWithdrawal(id, applicantUserId), null);
+    }
+
+    private void validateWechatWithdrawalIdentity(Long userId, DistFinanceWithdrawal withdrawal) {
+        if (!wechatTransferProperties.isEnabled() || !wechatTransferProperties.isNativeAppConfirmationSupported()
+            || StringUtils.isEmpty(trimToNull(wechatTransferProperties.getAppId())) || !activeWechatTransferProvider().isAvailable()) {
+            throw new ServiceException("微信提现暂不可用，请选择银行卡提现");
+        }
+        DistUser user = distUserService.getById(userId);
+        if (user == null || StringUtils.isEmpty(trimToNull(user.getOpenid()))) throw new ServiceException("当前账号未完成微信身份绑定，不能申请微信提现");
+        withdrawal.setWechatAppId(wechatTransferProperties.getAppId().trim());
+        withdrawal.setWechatOpenid(user.getOpenid().trim());
+        withdrawal.setPayoutRequestId("WTP" + IdUtils.fastSimpleUUID().substring(0, 24).toUpperCase());
+    }
+
+    private DistFinanceWithdrawal requireWechatWithdrawal(Long id) {
+        DistFinanceWithdrawal withdrawal = withdrawalMapper.selectById(id);
+        if (withdrawal == null) throw new ServiceException("提现申请不存在");
+        if (!WithdrawalPayoutChannel.WECHAT_TRANSFER.getValue().equals(withdrawal.getPayoutChannel())) throw new ServiceException("当前提现申请不是微信出款通道");
+        return withdrawal;
+    }
+
+    private DistFinanceWithdrawal requireApplicantWechatWithdrawal(Long id, Long applicantUserId) {
+        DistFinanceWithdrawal withdrawal = requireWechatWithdrawal(id);
+        if (applicantUserId == null || !applicantUserId.equals(withdrawal.getApplicantUserId())) throw new ServiceException("无权访问该提现申请");
+        return withdrawal;
+    }
+
+    private WechatMerchantTransferProvider activeWechatTransferProvider() {
+        return wechatTransferProviders.stream().filter(WechatMerchantTransferProvider::isAvailable).findFirst()
+            .orElseThrow(() -> new ServiceException("微信提现暂不可用，请选择银行卡提现"));
+    }
+
+    private WithdrawalTransferRequest toWechatTransferRequest(DistFinanceWithdrawal withdrawal) {
+        return WithdrawalTransferRequest.builder().withdrawalId(withdrawal.getId()).withdrawalNo(withdrawal.getWithdrawalNo())
+            .requestId(withdrawal.getPayoutRequestId()).appId(withdrawal.getWechatAppId()).openid(withdrawal.getWechatOpenid())
+            .amountCents(withdrawal.getApplyAmountCents()).userName(withdrawal.getApplicantName()).build();
+    }
+
+    private String normalizeWechatPayoutStatus(String status) {
+        String normalized = WithdrawalPayoutStatus.fromValue(status).getValue();
+        if (WithdrawalPayoutStatus.NOT_STARTED.getValue().equals(normalized)) throw new ServiceException("微信转账状态不合法");
+        return normalized;
+    }
+
+    private void applyWechatProviderResult(DistFinanceWithdrawal withdrawal, WithdrawalTransferResult result, String closeReason) {
+        String current = WithdrawalPayoutStatus.fromValue(withdrawal.getPayoutStatus()).getValue();
+        String target = closeReason == null ? normalizeWechatPayoutStatus(result.getStatus()) : WithdrawalPayoutStatus.CLOSED.getValue();
+        if (WithdrawalPayoutStatus.SUCCESS.getValue().equals(current) && !WithdrawalPayoutStatus.SUCCESS.getValue().equals(target)) return;
+        int changed = withdrawalMapper.update(null, new LambdaUpdateWrapper<DistFinanceWithdrawal>()
+            .eq(DistFinanceWithdrawal::getId, withdrawal.getId()).eq(DistFinanceWithdrawal::getPayoutStatus, current)
+            .set(DistFinanceWithdrawal::getPayoutStatus, target).set(DistFinanceWithdrawal::getWechatLastQueryTime, LocalDateTime.now())
+            .set(DistFinanceWithdrawal::getWechatFailureCode, result.getFailureCode())
+            .set(DistFinanceWithdrawal::getWechatFailureReason, closeReason == null ? result.getFailureReason() : closeReason));
+        if (changed != 1) return;
+        if (WithdrawalPayoutStatus.SUCCESS.getValue().equals(target)) {
+            int withdrawn = updateWithdrawalLedgers(withdrawal.getId(), STATUS_WITHDRAWN);
+            int paid = markWithdrawalItemsPaid(withdrawal.getId());
+            if (withdrawn + paid == 0) throw new ServiceException("微信提现未找到可核销的台账分配");
+        } else if (WithdrawalPayoutStatus.FAILED.getValue().equals(target) || WithdrawalPayoutStatus.CLOSED.getValue().equals(target)) {
+            releaseWithdrawalLedgers(withdrawal.getId()); releaseWithdrawalItems(withdrawal.getId());
+        }
+    }
+
+    private AppWithdrawalPayoutActionVO payoutAction(DistFinanceWithdrawal withdrawal, String confirmationInfo) {
+        String status = WithdrawalPayoutStatus.fromValue(withdrawal.getPayoutStatus()).getValue();
+        String nextAction = WithdrawalPayoutStatus.WAITING_USER_CONFIRM.getValue().equals(status) ? "confirm_wechat_receipt"
+            : (WithdrawalPayoutStatus.PROCESSING.getValue().equals(status) ? "refresh_payout_status" : "none");
+        return AppWithdrawalPayoutActionVO.builder().withdrawalId(withdrawal.getId()).withdrawalNo(withdrawal.getWithdrawalNo())
+            .payoutChannel(withdrawal.getPayoutChannel()).payoutStatus(status).nextAction(nextAction).payoutExpiresAt(withdrawal.getPayoutExpiresAt())
+            .wechatTransferBillNo(withdrawal.getWechatTransferBillNo()).failureReason(withdrawal.getWechatFailureReason())
+            .confirmationInfo(confirmationInfo).build();
     }
 
     /**
@@ -1658,6 +2057,7 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
                 .set(DistFinanceWithdrawal::getPaidTime, operatedTime)
                 .set(DistFinanceWithdrawal::getPaymentVoucherNo, dto.getPaymentVoucherNo().trim())
                 .set(DistFinanceWithdrawal::getPaymentChannel, trimToNull(dto.getPaymentChannel()));
+            update.set(DistFinanceWithdrawal::getPayoutStatus, WithdrawalPayoutStatus.SUCCESS.getValue());
         }
         /* 提现审核同样使用旧状态作为 CAS 条件，保证审核结论与后续台账动作来自同一次成功迁移。 */
         if (withdrawalMapper.update(null, update) != 1) {
@@ -2578,7 +2978,7 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
         FinanceWithdrawalCreateDTO target = new FinanceWithdrawalCreateDTO();
         target.setApplicantUserId(source.getApplicantUserId()); target.setApplyAmountCents(amount);
         target.setLedgerIds(source.getLedgerIds()); target.setClientRequestId(source.getClientRequestId());
-        target.setRemark(source.getRemark());
+        target.setPayoutChannel(source.getPayoutChannel()); target.setRemark(source.getRemark());
         return target;
     }
 
@@ -2981,6 +3381,10 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
 
     private long sumAmount(List<DistFinanceLedger> ledgers) {
         return ledgers.stream().mapToLong(item -> item.getAmountCents() == null ? 0L : item.getAmountCents()).sum();
+    }
+
+    private long safeLong(Long value) {
+        return value == null ? 0L : value;
     }
 
     private void requirePaymentVoucher(FinanceAuditDTO dto) {

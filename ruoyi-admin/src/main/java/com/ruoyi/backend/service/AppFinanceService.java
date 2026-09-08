@@ -452,8 +452,12 @@ public class AppFinanceService {
     }
 
     public SalesmanWithdrawalResultVO createWithdrawal(Long managerUserId) {
+        return createWithdrawal(managerUserId, null);
+    }
+
+    public SalesmanWithdrawalResultVO createWithdrawal(Long managerUserId, String payoutChannel) {
         DistUser manager = requireStoreManager(managerUserId);
-        if (bankCardService.getCurrentBankCardEntity(manager.getId()) == null) {
+        if (!"wechat_transfer".equalsIgnoreCase(payoutChannel) && bankCardService.getCurrentBankCardEntity(manager.getId()) == null) {
             throw new ServiceException("请先绑定提现银行卡");
         }
         // 提现单创建会冻结台账。先阻止同一店长重复申请，避免并发点击时产生两笔待处理申请；
@@ -482,6 +486,7 @@ public class AppFinanceService {
         dto.setApplicantUserId(manager.getId());
         dto.setApplyAmountCents(availableAmount);
         dto.setLedgerIds(ledgers.stream().map(DistFinanceLedger::getId).toList());
+        dto.setPayoutChannel(payoutChannel);
         dto.setRemark("门店端提现申请");
         Long withdrawalId = financeCenterService.createWithdrawal(dto);
         DistFinanceWithdrawal withdrawal = withdrawalMapper.selectById(withdrawalId);

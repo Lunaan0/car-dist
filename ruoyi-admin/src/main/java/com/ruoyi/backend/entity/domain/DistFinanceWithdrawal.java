@@ -35,6 +35,29 @@ public class DistFinanceWithdrawal extends BaseEntity {
     private String bankCardCiphertext;
     private String cardHolder;
     private Long applyAmountCents;
+    /** 出款通道：bank_transfer / wechat_transfer；历史空值按银行卡兼容。 */
+    private String payoutChannel;
+    /** 出款状态，独立于审核状态，避免 approved 被误判为到账。 */
+    private String payoutStatus;
+    private LocalDateTime payoutExpiresAt;
+    /** 微信侧 AppID 与 openid 的冻结快照；openid 只供服务端调用，禁止响应下发。 */
+    private String wechatAppId;
+    @JsonIgnore
+    private String wechatOpenid;
+    private String wechatOutBatchNo;
+    private String wechatOutDetailNo;
+    private String wechatTransferBillNo;
+    /** 微信确认入口/参数可能包含短期令牌，禁止作为普通响应字段返回。 */
+    @JsonIgnore
+    private String wechatPackageInfo;
+    private String wechatFailureCode;
+    private String wechatFailureReason;
+    private LocalDateTime wechatLastQueryTime;
+    private LocalDateTime wechatCallbackTime;
+    /** Provider 创建转账的幂等键；与提现单一一对应。 */
+    private String payoutRequestId;
+    /** 最近一次已处理的微信回调事件 ID，重复回调不得产生重复核销。 */
+    private String wechatCallbackEventId;
     private String auditStatus;
     private String auditBy;
     private LocalDateTime auditTime;

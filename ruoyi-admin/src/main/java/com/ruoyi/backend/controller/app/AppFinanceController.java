@@ -3,6 +3,8 @@ package com.ruoyi.backend.controller.app;
 import com.ruoyi.backend.entity.dto.AppFinanceDetailQueryDTO;
 import com.ruoyi.backend.entity.dto.AppFinanceTrendQueryDTO;
 import com.ruoyi.backend.entity.dto.AppMonthlyDividendWithdrawalCreateDTO;
+import com.ruoyi.backend.entity.dto.AppWithdrawalChannelDTO;
+import com.ruoyi.backend.entity.dto.AppMonthlyDividendQueryDTO;
 import com.ruoyi.backend.entity.dto.AppUserBankCardBindDTO;
 import com.ruoyi.backend.entity.vo.AppFinanceLedgerVO;
 import com.ruoyi.backend.entity.vo.AppFinanceDetailPageVO;
@@ -14,6 +16,7 @@ import com.ruoyi.backend.service.AppFinanceService;
 import com.ruoyi.backend.service.AgentMonthlyDividendWithdrawalService;
 import com.ruoyi.backend.service.IDistUserBankCardService;
 import com.ruoyi.backend.service.FinanceComplianceService;
+import com.ruoyi.backend.service.IDistFinanceCenterService;
 import com.ruoyi.common.annotation.Log;
 import com.ruoyi.common.core.domain.AjaxResult;
 import com.ruoyi.common.enums.BusinessType;
@@ -25,7 +28,9 @@ import jakarta.servlet.http.HttpServletResponse;
 import lombok.RequiredArgsConstructor;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.ModelAttribute;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -53,19 +58,22 @@ public class AppFinanceController {
     private final AgentMonthlyDividendWithdrawalService agentMonthlyDividendWithdrawalService;
     private final IDistUserBankCardService distUserBankCardService;
     private final FinanceComplianceService financeComplianceService;
+    private final IDistFinanceCenterService financeCenterService;
     private final com.ruoyi.backend.service.TeamDividendService teamDividendService;
 
+    @Operation(summary = "查询代理团队分红汇总", description = "按收益生效时间返回当前区域代理的团队经营、预计奖励、待结算和已结算汇总；可按自然日 beginDate、endDate 筛选。")
     @GetMapping("/team-dividend-summary")
-    public AjaxResult teamDividendSummary() {
-        return AjaxResult.success(teamDividendService.mySummary(getRequiredDistUserId()));
+    public AjaxResult teamDividendSummary(@Valid @ModelAttribute AppMonthlyDividendQueryDTO query) {
+        return AjaxResult.success(teamDividendService.mySummary(getRequiredDistUserId(),
+            query.getBeginDate(), query.getEndDate()));
     }
 
-    @Operation(summary = "查询区域代理月度分红", description = "仅省、市、区县代理可查看本人已入账的月度税后分红汇总，不返回订单号、订单金额或逐单分红明细。")
+    @Operation(summary = "查询区域代理月度分红", description = "仅省、市、区县代理可查看本人已入账的月度税后分红汇总；可按自然日 beginDate、endDate 筛选实际入账时间，不返回订单号、订单金额或逐单分红明细。")
     @GetMapping("/monthly-dividends")
-    public AjaxResult monthlyDividends(@RequestParam(required = false) Integer pageNum,
-                                       @RequestParam(required = false) Integer pageSize) {
+    public AjaxResult monthlyDividends(@Valid @ModelAttribute AppMonthlyDividendQueryDTO query) {
         return AjaxResult.success(financeComplianceService.listMyMonthlyDividends(
-            getRequiredDistUserId(), pageNum, pageSize));
+            getRequiredDistUserId(), query.getPageNum(), query.getPageSize(),
+            query.getBeginDate(), query.getEndDate()));
     }
 
     @Operation(summary = "查询区域代理月度分红提现页面", description = "仅省、市、区县代理可查询月度税后分红的累计、可提现、在途、已提现金额及银行卡，不返回订单级台账。")
@@ -180,8 +188,8 @@ public class AppFinanceController {
 
     @Operation(summary = "提交门店全部提现申请", description = "按当前登录店长的实时可提现台账汇总金额创建申请，不接收客户端传入的金额、申请人或台账ID。")
     @PostMapping("/withdrawal")
-    public AjaxResult createWithdrawal() {
-        return AjaxResult.success(appFinanceService.createWithdrawal(getRequiredDistUserId()));
+    public AjaxResult createWithdrawal(@RequestBody(required = false) AppWithdrawalChannelDTO dto) {
+        return AjaxResult.success(appFinanceService.createWithdrawal(getRequiredDistUserId(), dto == null ? null : dto.getPayoutChannel()));
     }
 
     @Operation(summary = "分页查询门店提现记录", description = "仅返回当前店长在当前门店统一佣金钱包的提现申请；支持全部、处理中、已到账和失败/取消状态筛选。")
@@ -192,5 +200,17 @@ public class AppFinanceController {
         AppFinanceWithdrawalHistoryPageVO page = appFinanceService.listWithdrawalHistory(
             getRequiredDistUserId(), status, pageNum, pageSize);
         return AjaxResult.success(page);
+    }
+
+    @Operation(summary = "获取微信确认收款信息", description = "仅当前申请人可读取本人处于等待确认状态的微信出款信息；原生 App 未验证官方确认入口时不会返回可用确认参数。")
+    @GetMapping("/withdrawal/{id}/wechat-confirmation")
+    public AjaxResult wechatConfirmation(@PathVariable Long id) {
+        return AjaxResult.success(financeCenterService.getWechatConfirmation(id, getRequiredDistUserId()));
+    }
+
+    @Operation(summary = "刷新微信转账到账状态", description = "仅当前申请人可主动查询本人微信提现的官方状态，查询结果不会由客户端直接写入。")
+    @PostMapping("/withdrawal/{id}/wechat-refresh")
+    public AjaxResult refreshWechatTransfer(@PathVariable Long id) {
+        return AjaxResult.success(financeCenterService.refreshWechatTransfer(id, getRequiredDistUserId()));
     }
 }

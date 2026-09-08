@@ -13,6 +13,10 @@ public class AppReferralWithdrawalVO {
     private Long amountCents;
     private String status;
     private String statusText;
+    private String payoutChannel;
+    private String payoutStatus;
+    private String nextAction;
+    private LocalDateTime payoutExpiresAt;
     private String bankName;
     private String cardHolder;
     private LocalDateTime createTime;

@@ -17,8 +17,12 @@ import com.ruoyi.backend.entity.vo.FinanceSettlementVO;
 import com.ruoyi.backend.entity.vo.FinanceWithdrawalVO;
 import com.ruoyi.backend.entity.vo.FinanceRecordResolutionVO;
 import com.ruoyi.backend.entity.vo.FinanceRecordDetailVO;
+import com.ruoyi.backend.entity.dto.FinanceSettlementTaxReviewQueryDTO;
+import com.ruoyi.backend.entity.dto.FinanceSettlementTaxItemSaveDTO;
+import com.ruoyi.backend.entity.vo.FinanceSettlementTaxReviewVO;
 
 import java.time.LocalDate;
+import com.ruoyi.backend.entity.vo.AppWithdrawalPayoutActionVO;
 
 public interface IDistFinanceCenterService {
     /**
@@ -41,11 +45,13 @@ public interface IDistFinanceCenterService {
     IPage<FinanceLedgerVO> listLedger(FinanceLedgerQueryDTO query);
     FinanceLedgerSourceDetailVO getLedgerSourceDetail(Long id);
     void reverseLedger(Long id, FinanceLedgerReverseDTO dto);
-    IPage<FinanceSettlementVO> listSettlement(Integer pageNum, Integer pageSize);
+    IPage<FinanceSettlementVO> listSettlement(Integer pageNum, Integer pageSize, String ledgerType);
     IPage<FinanceWithdrawalVO> listWithdrawal(FinanceWithdrawalQueryDTO query);
     Long createSettlement(FinanceSettlementCreateDTO dto);
     FinanceRecordResolutionVO ensureSettlement(FinanceSettlementCreateDTO dto);
     FinanceRecordDetailVO getSettlementDetail(Long id);
+    FinanceSettlementTaxReviewVO getSettlementTaxReview(Long id, FinanceSettlementTaxReviewQueryDTO query);
+    FinanceSettlementTaxReviewVO saveSettlementTaxReview(Long id, FinanceSettlementTaxItemSaveDTO dto);
     void auditSettlement(Long id, FinanceAuditDTO dto);
     Long createWithdrawal(FinanceWithdrawalCreateDTO dto);
     FinanceRecordResolutionVO ensureWithdrawal(FinanceWithdrawalCreateDTO dto);
@@ -61,6 +67,12 @@ public interface IDistFinanceCenterService {
      * 提现付款只允许做付款或付款取消，调用方必须具有独立付款权限。
      */
     void payWithdrawal(Long id, FinanceAuditDTO dto);
+
+    void startWechatTransfer(Long id);
+    void queryWechatTransfer(Long id);
+    void closeWechatTransfer(Long id, String reason);
+    AppWithdrawalPayoutActionVO getWechatConfirmation(Long id, Long applicantUserId);
+    AppWithdrawalPayoutActionVO refreshWechatTransfer(Long id, Long applicantUserId);
 
     /** 创建有审计来源的财务调账台账，不直接改写历史台账金额。 */
     Long createLedgerAdjustment(FinanceLedgerAdjustmentDTO dto);

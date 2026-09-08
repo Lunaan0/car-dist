@@ -43,10 +43,13 @@ import com.ruoyi.backend.entity.vo.MonthlyDividendVO;
 import com.ruoyi.backend.entity.vo.ProfitItemVO;
 import com.ruoyi.backend.entity.vo.ProfitStatisticsVO;
 import com.ruoyi.backend.entity.vo.VehicleProfitVO;
+import com.ruoyi.backend.utils.AppDateRangeUtils;
 import com.ruoyi.backend.enums.CarOrderStatus;
 import com.ruoyi.backend.enums.AccessoryOrderStatus;
 import com.ruoyi.backend.enums.ChargingBillingMode;
+import com.ruoyi.backend.enums.MaintenanceOrderStatus;
 import com.ruoyi.backend.enums.OrderStatus;
+import com.ruoyi.backend.enums.RescueOrderStatus;
 import com.ruoyi.backend.enums.DistUserRoleType;
 import com.ruoyi.backend.mapper.CarOrderInfoMapper;
 import com.ruoyi.backend.mapper.CarInsurancePolicyMapper;
@@ -70,6 +73,7 @@ import com.ruoyi.common.utils.uuid.IdUtils;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import com.ruoyi.common.utils.bean.BeanUtils;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -96,7 +100,7 @@ import java.util.stream.Collectors;
 public class FinanceComplianceService {
 
     private static final Set<String> PROFIT_CATEGORIES = Set.of(
-        "vehicle_margin", "insurance_rebate", "finance_rebate", "license", "gps", "customer_service", "purchase_tax", "decoration",
+        "vehicle_margin", "insurance", "insurance_rebate", "finance_rebate", "license", "gps", "customer_service", "purchase_tax", "decoration",
         "maintenance_product", "onsite_maintenance", "road_rescue", "charging", "accessory",
         "manual_adjustment");
     private static final String STATUS_PENDING = "pending";
@@ -128,6 +132,9 @@ public class FinanceComplianceService {
     private final IDeliveryRuleConfigService deliveryRuleConfigService;
     private final DistBusinessAttributionSnapshotService attributionSnapshotService;
     private final ObjectMapper objectMapper;
+    /** 新增团队分红追偿能力采用可选字段注入，兼容旧测试与旧构造调用。 */
+    @Autowired
+    private TeamDividendRecoveryService teamDividendRecoveryService;
 
     public IPage<ProfitItemVO> listProfitItems(ProfitItemQueryDTO query) {
         accessPolicy.assertFinanceAccess();
@@ -143,6 +150,10 @@ public class FinanceComplianceService {
             .le(safe.getEndTime() != null, DistProfitItem::getOccurredTime, safe.getEndTime())
             .orderByDesc(DistProfitItem::getOccurredTime)
             .orderByDesc(DistProfitItem::getId);
+        if (StringUtils.isEmpty(safe.getCategory())) {
+            // 旧 insurance_rebate 仅保留作历史核对，默认利润列表不再把它混入当前保险收入。
+            wrapper.ne(DistProfitItem::getCategory, "insurance_rebate");
+        }
         return profitItemMapper.selectPage(new Page<>(PageUtils.normalizePageNum(safe.getPageNum()),
             PageUtils.normalizePageSize(safe.getPageSize(), 20, 200)), wrapper).convert(this::toProfitItemVO);
     }
@@ -170,6 +181,10 @@ public class FinanceComplianceService {
             .ge(safe.getBeginTime() != null, DistProfitItem::getOccurredTime, safe.getBeginTime())
             .le(safe.getEndTime() != null, DistProfitItem::getOccurredTime, safe.getEndTime())
             .ne(DistProfitItem::getItemStatus, STATUS_REVERSED);
+        if (StringUtils.isEmpty(safe.getCategory())) {
+            // 默认总览遵循新口径；指定“保险返佣（历史）”分类时仍允许财务单独核对旧数据。
+            wrapper.ne(DistProfitItem::getCategory, "insurance_rebate");
+        }
         List<DistProfitItem> items = profitItemMapper.selectList(wrapper);
         long revenue = 0L, directCost = 0L, tax = 0L, commission = 0L, passThrough = 0L;
         long gross = 0L, net = 0L, confirmedNet = 0L;
@@ -219,6 +234,8 @@ public class FinanceComplianceService {
         }
         List<DistProfitItem> items = profitItemMapper.selectList(new LambdaQueryWrapper<DistProfitItem>()
             .eq(DistProfitItem::getCarOrderId, orderId)
+            // 保险利润以独立保单利润项呈现；历史 insurance_rebate 也不能继续混入购车利润。
+            .notIn(DistProfitItem::getCategory, "insurance", "insurance_rebate")
             .ne(DistProfitItem::getItemStatus, STATUS_REVERSED)
             .orderByAsc(DistProfitItem::getOccurredTime).orderByAsc(DistProfitItem::getId));
         long revenue = sum(items, DistProfitItem::getRevenueCents);
@@ -288,6 +305,8 @@ public class FinanceComplianceService {
         long commission = "vehicle_margin".equals(item.getCategory()) && item.getCarOrderId() != null
             ? allocationMapper.selectList(new LambdaQueryWrapper<DistIncomeAllocation>()
                     .eq(DistIncomeAllocation::getOrderId, item.getCarOrderId())
+                    .and(q -> q.isNull(DistIncomeAllocation::getSourceType)
+                        .or().eq(DistIncomeAllocation::getSourceType, "car_order_commission"))
                     .ne(DistIncomeAllocation::getAllocationStatus, STATUS_REVERSED))
                 .stream().mapToLong(row -> safeLong(row.getAdjustedAmountCents())).sum()
             : safeLong(item.getCommissionExpenseCents());
@@ -446,6 +465,8 @@ public class FinanceComplianceService {
             new LambdaQueryWrapper<DistIncomeAllocation>()
                 .eq(DistIncomeAllocation::getSettlementMode, "order")
                 .eq(DistIncomeAllocation::getVisibilityScope, "beneficiary_order")
+                .and(q -> q.isNull(DistIncomeAllocation::getSourceType)
+                    .or().eq(DistIncomeAllocation::getSourceType, "car_order_commission"))
                 .in(DistIncomeAllocation::getRoleLevel, "salesman", "store", "manager")
                 .eq(DistIncomeAllocation::getAllocationStatus, STATUS_ELIGIBLE)
                 .isNull(DistIncomeAllocation::getLedgerId)
@@ -531,7 +552,7 @@ public class FinanceComplianceService {
             }
         }
         for (DistMaintenanceOrder order : maintenanceOrderService.list()) {
-            if ("3".equals(order.getOrderStatus()) && "1".equals(order.getPayStatus())
+            if (MaintenanceOrderStatus.COMPLETED.getCode().equals(order.getOrderStatus()) && "1".equals(order.getPayStatus())
                 && order.getTotalAmount() != null && order.getTotalAmount().compareTo(BigDecimal.ZERO) > 0) {
                 CostSnapshot costs = maintenanceCost(order.getId());
                 upsertRevenueDraft("onsite_maintenance", "maintenance_order", order.getId(), order.getOrderNo(),
@@ -539,11 +560,29 @@ public class FinanceComplianceService {
             }
         }
         for (DistRescueOrder order : rescueOrderService.list()) {
-            if ("3".equals(order.getOrderStatus()) && "1".equals(order.getPayStatus())
+            if (RescueOrderStatus.COMPLETED.getCode().equals(order.getOrderStatus()) && "1".equals(order.getPayStatus())
                 && order.getTotalAmount() != null && order.getTotalAmount().compareTo(BigDecimal.ZERO) > 0) {
                 CostSnapshot costs = rescueCost(order);
                 upsertRevenueDraft("road_rescue", "rescue_order", order.getId(), order.getOrderNo(), null, null,
                     yuanToCents(order.getTotalAmount()), costs.cents(), costs.remark(), order.getFinishTime());
+            }
+        }
+        for (CarInsurancePolicy policy : insurancePolicyMapper.selectList(new LambdaQueryWrapper<CarInsurancePolicy>()
+            .in(CarInsurancePolicy::getStatus, "effective", "expired"))) {
+            if (!isInsurancePolicyRevenueEligible(policy)) {
+                continue;
+            }
+            upsertInsuranceRevenueDraft(policy);
+        }
+        // 保单作废、购车取消或续保退款没有独立利润事件时，由补偿扫描撤销仍未确认的自动利润草稿；
+        // 已确认利润不在这里静默改写，继续沿用财务人工冲正和审计流程。
+        for (DistProfitItem item : profitItemMapper.selectList(new LambdaQueryWrapper<DistProfitItem>()
+            .eq(DistProfitItem::getSourceType, "insurance_policy")
+            .eq(DistProfitItem::getEntryMode, "auto")
+            .eq(DistProfitItem::getItemStatus, "draft"))) {
+            CarInsurancePolicy policy = item.getSourceId() == null ? null : insurancePolicyMapper.selectById(item.getSourceId());
+            if (!isInsurancePolicyRevenueEligible(policy)) {
+                reverseIndependentProfitDraft("insurance_policy", item.getSourceId());
             }
         }
     }
@@ -580,7 +619,7 @@ public class FinanceComplianceService {
             }
             case "maintenance_order" -> {
                 DistMaintenanceOrder order = maintenanceOrderService.getById(sourceId);
-                if (order != null && "3".equals(order.getOrderStatus()) && "1".equals(order.getPayStatus())
+                if (order != null && MaintenanceOrderStatus.COMPLETED.getCode().equals(order.getOrderStatus()) && "1".equals(order.getPayStatus())
                     && order.getTotalAmount() != null && order.getTotalAmount().compareTo(BigDecimal.ZERO) > 0) {
                     CostSnapshot costs = maintenanceCost(order.getId());
                     upsertRevenueDraft("onsite_maintenance", sourceType, order.getId(), order.getOrderNo(),
@@ -589,15 +628,58 @@ public class FinanceComplianceService {
             }
             case "rescue_order" -> {
                 DistRescueOrder order = rescueOrderService.getById(sourceId);
-                if (order != null && "3".equals(order.getOrderStatus()) && "1".equals(order.getPayStatus())
+                if (order != null && RescueOrderStatus.COMPLETED.getCode().equals(order.getOrderStatus()) && "1".equals(order.getPayStatus())
                     && order.getTotalAmount() != null && order.getTotalAmount().compareTo(BigDecimal.ZERO) > 0) {
                     CostSnapshot costs = rescueCost(order);
                     upsertRevenueDraft("road_rescue", sourceType, order.getId(), order.getOrderNo(), null, null,
                         yuanToCents(order.getTotalAmount()), costs.cents(), costs.remark(), order.getFinishTime());
                 }
             }
+            case "insurance_policy" -> {
+                CarInsurancePolicy policy = insurancePolicyMapper.selectById(sourceId);
+                if (isInsurancePolicyRevenueEligible(policy)) {
+                    upsertInsuranceRevenueDraft(policy);
+                } else {
+                    reverseIndependentProfitDraft(sourceType, sourceId);
+                }
+            }
             default -> throw new ServiceException("不支持的独立利润来源: " + sourceType);
         }
+    }
+
+    /** 保险利润独立于购车利润项：收入取客户保费，成本取保单冻结成本，不使用渠道返佣字段。 */
+    private void upsertInsuranceRevenueDraft(CarInsurancePolicy policy) {
+        if (policy == null || policy.getPremiumCents() == null || policy.getPremiumCents() <= 0) {
+            return;
+        }
+        CarOrder order = policy.getOrderId() == null ? null : carOrderService.getById(policy.getOrderId());
+        LocalDateTime occurred = policy.getPaidTime();
+        if (occurred == null && order != null) {
+            occurred = order.getFinalPaymentPaidTime();
+        }
+        upsertRevenueDraft("insurance", "insurance_policy", policy.getId(), policy.getPolicyNo(), null, null,
+            policy.getPremiumCents(), policy.getCostCents(),
+            "保险利润=客户保费-保险成本，不使用保险公司返佣或平台服务费", occurred);
+    }
+
+    private boolean isInsurancePolicyRevenueEligible(CarInsurancePolicy policy) {
+        if (policy == null || !("effective".equals(policy.getStatus()) || "expired".equals(policy.getStatus()))
+            || policy.getPremiumCents() == null || policy.getPremiumCents() <= 0 || policy.getOrderId() == null) {
+            return false;
+        }
+        if (!("initial".equals(policy.getPolicyKind()) || "renewal".equals(policy.getPolicyKind()))) {
+            // legacy 保单留给历史核对，不由新链路扫描任务自动生成利润项。
+            return false;
+        }
+        CarOrder order = carOrderService.getById(policy.getOrderId());
+        if (order == null || order.getCancelledTime() != null) {
+            return false;
+        }
+        if ("1".equals(policy.getPayStatus())) {
+            return true;
+        }
+        // 只有新链路标记为 initial 的初保继承购车尾款；migration 写入 legacy 的历史保单必须人工核对。
+        return "initial".equals(policy.getPolicyKind()) && order.getFinalPaymentPaidTime() != null;
     }
 
     /** 退款事件仅自动撤销仍处于草稿的自动利润项，已确认利润必须走财务人工冲正并保留审计。 */
@@ -750,6 +832,7 @@ public class FinanceComplianceService {
         accessPolicy.assertFinanceAccess();
         IncomeAllocationQueryDTO safe = query == null ? new IncomeAllocationQueryDTO() : query;
         LambdaQueryWrapper<DistIncomeAllocation> wrapper = new LambdaQueryWrapper<DistIncomeAllocation>()
+            .ne(DistIncomeAllocation::getSettlementMode, "monthly")
             .eq(safe.getOrderId() != null, DistIncomeAllocation::getOrderId, safe.getOrderId())
             .eq(safe.getBeneficiaryUserId() != null, DistIncomeAllocation::getBeneficiaryUserId, safe.getBeneficiaryUserId())
             .eq(StringUtils.isNotEmpty(safe.getRoleLevel()), DistIncomeAllocation::getRoleLevel, safe.getRoleLevel())
@@ -757,7 +840,7 @@ public class FinanceComplianceService {
             .eq(StringUtils.isNotEmpty(safe.getAllocationStatus()), DistIncomeAllocation::getAllocationStatus, safe.getAllocationStatus())
             .eq(StringUtils.isNotEmpty(safe.getSettlementMode()), DistIncomeAllocation::getSettlementMode, safe.getSettlementMode())
             .eq(StringUtils.isNotEmpty(safe.getSourceType()), DistIncomeAllocation::getSourceType, safe.getSourceType())
-            .isNull("batched".equals(safe.getBatchState()), DistIncomeAllocation::getBatchId)
+            .isNull("unbatched".equals(safe.getBatchState()), DistIncomeAllocation::getBatchId)
             .isNotNull("batched".equals(safe.getBatchState()), DistIncomeAllocation::getBatchId)
             .ge(safe.getBeginTime() != null, DistIncomeAllocation::getEligibleTime, safe.getBeginTime())
             .lt(safe.getEndTime() != null, DistIncomeAllocation::getEligibleTime, safe.getEndTime())
@@ -771,6 +854,8 @@ public class FinanceComplianceService {
         accessPolicy.assertFinanceAccess();
         IncomeAllocationQueryDTO safe = query == null ? new IncomeAllocationQueryDTO() : query;
         LambdaQueryWrapper<DistIncomeAllocation> wrapper = new LambdaQueryWrapper<DistIncomeAllocation>()
+            // 已冲正收益不再参与看板金额和订单数统计；如需审计可通过状态筛选单独查询。
+            .ne(StringUtils.isEmpty(safe.getAllocationStatus()), DistIncomeAllocation::getAllocationStatus, STATUS_REVERSED)
             .eq(StringUtils.isNotEmpty(safe.getSourceType()), DistIncomeAllocation::getSourceType, safe.getSourceType())
             .eq(StringUtils.isNotEmpty(safe.getRoleLevel()), DistIncomeAllocation::getRoleLevel, safe.getRoleLevel())
             .eq(StringUtils.isNotEmpty(safe.getAllocationStatus()), DistIncomeAllocation::getAllocationStatus, safe.getAllocationStatus())
@@ -804,7 +889,8 @@ public class FinanceComplianceService {
         allocation.setBenefitType("region_dividend");
         allocation.setDefaultAmountCents(amountCents);
         allocation.setAdjustedAmountCents(amountCents);
-        allocation.setAllocationStatus(STATUS_ELIGIBLE);
+        // 比例计佣新车同样等待交付及利润确认，不在尾款阶段提前进入可结算池。
+        allocation.setAllocationStatus("car_order_commission".equals(sourceType) ? STATUS_PENDING : STATUS_ELIGIBLE);
         allocation.setVisibilityScope("finance_only");
         allocation.setSettlementMode("monthly");
         allocation.setEligibleTime(eligibleTime == null ? LocalDateTime.now() : eligibleTime);
@@ -878,53 +964,10 @@ public class FinanceComplianceService {
         return preview;
     }
 
-    @Transactional(rollbackFor = Exception.class)
+    /** 旧按月创建入口停止新增，历史批次仍保留查询和结算。 */
     public Long createDividendBatch(DividendBatchCreateDTO dto) {
         accessPolicy.assertFinanceAccess();
-        LocalDate month = normalizeClosedMonth(dto.getPeriodMonth());
-        if (dividendBatchMapper.selectCount(new LambdaQueryWrapper<DistDividendBatch>()
-            .eq(DistDividendBatch::getPeriodMonth, month)) > 0) {
-            throw new ServiceException("该月份已经创建分红批次");
-        }
-        List<DistIncomeAllocation> allocations = loadMonthlyAllocations(month, null, dto.getAllocationIds());
-        if (allocations.isEmpty()) {
-            throw new ServiceException("该月份没有可封账的区域分红");
-        }
-        DistDividendBatch batch = new DistDividendBatch();
-        batch.setBatchNo("DB" + IdUtils.fastSimpleUUID().substring(0, 20).toUpperCase());
-        batch.setPeriodMonth(month);
-        batch.setBatchStatus("draft");
-        batch.setAllocationCount(allocations.size());
-        batch.setGrossAmountCents(allocations.stream().mapToLong(item -> safeLong(item.getAdjustedAmountCents())).sum());
-        batch.setTaxAmountCents(0L);
-        batch.setNetAmountCents(batch.getGrossAmountCents());
-        batch.setRemark(dto.getRemark());
-        batch.setCreateBy(SecurityUtils.getUsername());
-        dividendBatchMapper.insert(batch);
-
-        List<DistDividendBatchItem> items = groupDividendItems(batch.getId(), allocations);
-        batch.setBeneficiaryCount(items.size());
-        dividendBatchMapper.updateById(batch);
-        Map<String, Long> itemIds = new LinkedHashMap<>();
-        for (DistDividendBatchItem item : items) {
-            item.setCreateBy(SecurityUtils.getUsername());
-            dividendBatchItemMapper.insert(item);
-            itemIds.put(dividendKey(item.getBeneficiaryUserId(), item.getRoleLevel()), item.getId());
-        }
-        for (DistIncomeAllocation allocation : allocations) {
-            int updated = allocationMapper.update(null, new LambdaUpdateWrapper<DistIncomeAllocation>()
-                .eq(DistIncomeAllocation::getId, allocation.getId())
-                .eq(DistIncomeAllocation::getAllocationStatus, STATUS_ELIGIBLE)
-                .isNull(DistIncomeAllocation::getBatchId)
-                .set(DistIncomeAllocation::getAllocationStatus, STATUS_BATCHED)
-                .set(DistIncomeAllocation::getBatchId, batch.getId())
-                .set(DistIncomeAllocation::getBatchItemId,
-                    itemIds.get(dividendKey(allocation.getBeneficiaryUserId(), allocation.getRoleLevel()))));
-            if (updated != 1) {
-                throw new ServiceException("分红归属状态已变化，请重新创建批次");
-            }
-        }
-        return batch.getId();
+        throw new ServiceException("请使用代理团队分红选单页面创建批次");
     }
 
     public IPage<DividendBatchVO> listDividendBatches(Integer pageNum, Integer pageSize) {
@@ -998,7 +1041,11 @@ public class FinanceComplianceService {
         if (batch == null || !"draft".equals(batch.getBatchStatus())) {
             throw new ServiceException("分红批次不存在或已经封账");
         }
+        if (batch.getBatchNo() != null && batch.getBatchNo().startsWith("TD")) {
+            throw new ServiceException("请使用代理团队分红确认入口");
+        }
         String operator = SecurityUtils.getUsername();
+        // 分红批次属于高风险资金操作，制单人与复核/下发人必须分离，避免单人完成全流程。
         if (StringUtils.isNotEmpty(batch.getCreateBy()) && batch.getCreateBy().equals(operator)) {
             throw new ServiceException("分红批次必须由非制单人复核下发");
         }
@@ -1094,18 +1141,24 @@ public class FinanceComplianceService {
         return rule.getId();
     }
 
-    /** 代理角色端只读取已经封账的本人月度汇总，返回模型没有订单字段。 */
+    /** 兼容未带日期的旧调用方，默认查询本人全部已入账月度分红。 */
     public IPage<MonthlyDividendVO> listMyMonthlyDividends(Long userId, Integer pageNum, Integer pageSize) {
+        return listMyMonthlyDividends(userId, pageNum, pageSize, null, null);
+    }
+
+    /** 代理角色端只读取已经封账的本人月度汇总，日期按批次实际入账时间筛选。 */
+    public IPage<MonthlyDividendVO> listMyMonthlyDividends(Long userId, Integer pageNum, Integer pageSize,
+                                                            LocalDate beginDate, LocalDate endDate) {
+        AppDateRangeUtils.validate(beginDate, endDate);
         DistUser current = distUserMapper.selectById(userId);
         if (current == null || !Set.of(DistUserRoleType.PROVINCE_AGENT, DistUserRoleType.CITY_AGENT,
             DistUserRoleType.DISTRICT_AGENT).contains(current.getRoleType())) {
             throw new ServiceException("仅省、市、区县代理可查看月度分红");
         }
-        Page<DistDividendBatchItem> page = dividendBatchItemMapper.selectPage(new Page<>(PageUtils.normalizePageNum(pageNum),
-            PageUtils.normalizePageSize(pageSize, 20, 100)), new LambdaQueryWrapper<DistDividendBatchItem>()
-            .eq(DistDividendBatchItem::getBeneficiaryUserId, userId)
-            .eq(DistDividendBatchItem::getItemStatus, "paid")
-            .orderByDesc(DistDividendBatchItem::getId));
+        Page<DistDividendBatchItem> pageRequest = new Page<>(PageUtils.normalizePageNum(pageNum),
+            PageUtils.normalizePageSize(pageSize, 20, 100));
+        IPage<DistDividendBatchItem> page = dividendBatchItemMapper.selectMyMonthlyDividendPage(pageRequest, userId,
+            AppDateRangeUtils.beginTime(beginDate), AppDateRangeUtils.endTimeExclusive(endDate));
         List<Long> batchIds = page.getRecords().stream().map(DistDividendBatchItem::getBatchId).distinct().toList();
         Map<Long, DistDividendBatch> batches = batchIds.isEmpty() ? Map.of()
             : dividendBatchMapper.selectBatchIds(batchIds).stream()
@@ -1114,6 +1167,7 @@ public class FinanceComplianceService {
             DistDividendBatch batch = batches.get(item.getBatchId());
             MonthlyDividendVO vo = new MonthlyDividendVO();
             vo.setId(item.getId());
+            vo.setBatchNo(batch == null ? null : batch.getBatchNo());
             vo.setPeriodMonth(batch == null ? null : batch.getPeriodMonth());
             vo.setRoleLevel(item.getRoleLevel());
             vo.setOrderCount(item.getAllocationCount());
@@ -1153,6 +1207,44 @@ public class FinanceComplianceService {
         return calculateTax(settlement.getBeneficiaryUserId(), roleLevel, settlement.getLedgerType(),
             LocalDate.now().withDayOfMonth(1), settlement.getTotalAmountCents(), "settlement", settlement.getId(),
             taxAdjustmentCents, adjustmentReason);
+    }
+
+    /** 只计算普通结算参考税额，不写入税务评估；用于草稿逐笔核税页面。 */
+    @Transactional(readOnly = true)
+    public TaxResult previewSettlementTax(DistFinanceSettlement settlement, List<DistFinanceLedger> ledgers) {
+        if (settlement == null || ledgers == null || ledgers.isEmpty()) {
+            throw new ServiceException("结算核税缺少台账数据");
+        }
+        String roleLevel = resolveRoleLevel(settlement.getBeneficiaryUserId(), ledgers.get(0));
+        return calculateTaxInternal(settlement.getBeneficiaryUserId(), roleLevel, settlement.getLedgerType(),
+            LocalDate.now().withDayOfMonth(1), settlement.getTotalAmountCents(), "settlement", settlement.getId(),
+            0L, null, false);
+    }
+
+    /**
+     * 团队分红灵活批次使用独立的税务 assessment 来源键，避免与历史月度批次或普通结算单冲突。
+     * 调用方应在同一事务中先清理仍处于草稿状态的旧 assessment，再调用本方法重算。
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public TaxResult calculateTeamDividendTax(Long beneficiaryId, String roleLevel, LocalDate taxMonth,
+                                              Long itemId, long grossCents, Long taxAdjustmentCents,
+                                              String adjustmentReason) {
+        if (itemId == null || grossCents < 0) {
+            throw new ServiceException("团队分红核税金额不合法");
+        }
+        return calculateTax(beneficiaryId, roleLevel, "monthly_dividend", taxMonth,
+            grossCents, "team_dividend_batch_item", itemId, taxAdjustmentCents, adjustmentReason);
+    }
+
+    /** 草稿金额变化后删除旧税务快照，确保下一次计算不读取过期累计结果。 */
+    @Transactional(rollbackFor = Exception.class)
+    public void resetTeamDividendTaxAssessments(List<Long> itemIds) {
+        if (itemIds == null || itemIds.isEmpty()) {
+            return;
+        }
+        taxAssessmentMapper.delete(new LambdaQueryWrapper<DistTaxAssessment>()
+            .eq(DistTaxAssessment::getSourceType, "team_dividend_batch_item")
+            .in(DistTaxAssessment::getSourceId, itemIds));
     }
 
     /**
@@ -1196,15 +1288,66 @@ public class FinanceComplianceService {
     public boolean isAllocationSourceEligible(Long allocationId) {
         DistIncomeAllocation allocation = allocationMapper.selectById(allocationId);
         if (allocation == null || STATUS_REVERSED.equals(allocation.getAllocationStatus())) return false;
-        CarOrder order = allocation.getOrderId() == null ? null : carOrderService.getById(allocation.getOrderId());
-        return order == null || !Boolean.FALSE.equals(order.getCommissionEligible());
+        if (allocation.getBenefitType() != null && allocation.getBenefitType().endsWith("_recovery")) return true;
+        return allocationSourceFacts(allocation).eligible();
     }
+
+    /** 不同业务的主键空间互相独立，来源校验不得把服务订单当作购车订单读取。 */
+    public SourceFacts allocationSourceFacts(DistIncomeAllocation allocation) {
+        Long id = allocation.getOrderId();
+        if (id == null) return new SourceFacts(false, 0L);
+        String source = allocation.getSourceType();
+        if (source == null || source.isBlank() || "car_order_commission".equals(source)) {
+            CarOrder order = carOrderService.getById(id);
+            return new SourceFacts(order != null && isCarOrderEligible(order), order == null ? 0L : safeLong(order.getTotalAmount()));
+        }
+        return switch (source) {
+            case "accessory_order_commission" -> {
+                DistAccessoryOrder o = accessoryOrderService.getById(id);
+                yield new SourceFacts(o != null && o.getPaidAt() != null && o.getOrderStatus() != null
+                    && !com.ruoyi.backend.enums.AccessoryOrderStatus.WAIT_PAY.getCode().equals(o.getOrderStatus())
+                    && !com.ruoyi.backend.enums.AccessoryOrderStatus.CANCELED.getCode().equals(o.getOrderStatus())
+                    && o.getPayAmount() != null && o.getPayAmount().signum() > 0,
+                    o == null || o.getPayAmount() == null ? 0L : yuanToCents(o.getPayAmount()));
+            }
+            case "charging_order_commission" -> {
+                DistChargingOrder o = chargingOrderService.getById(id);
+                yield new SourceFacts(o != null && com.ruoyi.backend.enums.OrderStatus.COMPLETED.equals(o.getOrderStatus())
+                    && o.getPayStatus() != null && o.getPayStatus().getCode() == 1,
+                    o == null || o.getTotalAmount() == null ? 0L : yuanToCents(o.getTotalAmount()));
+            }
+            case "maintenance_order_commission" -> {
+                DistMaintenanceOrder o = maintenanceOrderService.getById(id);
+                yield new SourceFacts(o != null && MaintenanceOrderStatus.COMPLETED.getCode().equals(o.getOrderStatus())
+                    && "1".equals(o.getPayStatus()),
+                    o == null || o.getTotalAmount() == null ? 0L : yuanToCents(o.getTotalAmount()));
+            }
+            case "rescue_order_commission" -> {
+                DistRescueOrder o = rescueOrderService.getById(id);
+                yield new SourceFacts(o != null && RescueOrderStatus.COMPLETED.getCode().equals(o.getOrderStatus())
+                    && "1".equals(o.getPayStatus()),
+                    o == null || o.getTotalAmount() == null ? 0L : yuanToCents(o.getTotalAmount()));
+            }
+            case "insurance_policy_commission" -> {
+                CarInsurancePolicy policy = insurancePolicyMapper.selectById(id);
+                boolean eligible = isInsurancePolicyRevenueEligible(policy);
+                yield new SourceFacts(eligible, policy == null ? 0L : safeLong(policy.getPremiumCents()));
+            }
+            default -> new SourceFacts(false, 0L);
+        };
+    }
+
+    public record SourceFacts(boolean eligible, long orderAmountCents) { }
 
     /** 订单取消后保留原已入账事实；未结算归属直接失效，已结算归属生成下一期负向追偿。 */
     @Transactional(rollbackFor = Exception.class)
     public void invalidateCarOrderAllocations(CarOrder order) {
+        if (teamDividendRecoveryService != null) {
+            teamDividendRecoveryService.onRefund("car_order_commission", order.getId(), "car_cancel:" + order.getId());
+        }
         List<DistIncomeAllocation> allocations = allocationMapper.selectList(new LambdaQueryWrapper<DistIncomeAllocation>()
             .eq(DistIncomeAllocation::getOrderId, order.getId())
+            .and(q -> q.isNull(DistIncomeAllocation::getSourceType).or().eq(DistIncomeAllocation::getSourceType, "car_order_commission"))
             .ne(DistIncomeAllocation::getAllocationStatus, STATUS_REVERSED));
         Set<Long> affectedDraftBatchIds = new HashSet<>();
         for (DistIncomeAllocation allocation : allocations) {
@@ -1230,7 +1373,7 @@ public class FinanceComplianceService {
                         .set(DistFinanceLedger::getReversedTime, LocalDateTime.now()));
                 }
             } else if (STATUS_SETTLED.equals(allocation.getAllocationStatus())) {
-                createRecoveryAllocation(order, allocation);
+                if (!"monthly".equals(allocation.getSettlementMode())) createRecoveryAllocation(order, allocation);
             }
         }
         affectedDraftBatchIds.forEach(batchId -> refreshDividendDraftTotals(batchId, "finance-event"));
@@ -1279,6 +1422,13 @@ public class FinanceComplianceService {
     private TaxResult calculateTax(Long beneficiaryId, String roleLevel, String incomeType, LocalDate taxMonth,
                                    long grossCents, String sourceType, Long sourceId, Long adjustmentCents,
                                    String adjustmentReason) {
+        return calculateTaxInternal(beneficiaryId, roleLevel, incomeType, taxMonth, grossCents, sourceType, sourceId,
+            adjustmentCents, adjustmentReason, true);
+    }
+
+    private TaxResult calculateTaxInternal(Long beneficiaryId, String roleLevel, String incomeType, LocalDate taxMonth,
+                                           long grossCents, String sourceType, Long sourceId, Long adjustmentCents,
+                                           String adjustmentReason, boolean persist) {
         DistTaxAssessment existing = taxAssessmentMapper.selectOne(new LambdaQueryWrapper<DistTaxAssessment>()
             .eq(DistTaxAssessment::getSourceType, sourceType).eq(DistTaxAssessment::getSourceId, sourceId).last("LIMIT 1"));
         if (existing != null) {
@@ -1327,7 +1477,9 @@ public class FinanceComplianceService {
         assessment.setRuleSnapshotJson(snapshot);
         assessment.setAdjustmentReason(adjustment == 0L ? null : adjustmentReason);
         assessment.setCreateBy(SecurityUtils.getUsername());
-        taxAssessmentMapper.insert(assessment);
+        if (persist) {
+            taxAssessmentMapper.insert(assessment);
+        }
         return new TaxResult(computed, finalTax, net, snapshot);
     }
 
@@ -1336,6 +1488,10 @@ public class FinanceComplianceService {
             return;
         }
         CarOrderInfo orderInfo = carOrderInfoMapper.selectById(order.getId());
+        if (orderInfo == null) {
+            // 没有订单费用快照时无法区分车辆、牌证及 GPS 等附属费用，留给财务补录，不能回退用订单总额把保险算回购车利润。
+            return;
+        }
         Long vehicleId = orderInfo == null ? null : orderInfo.getVehicleId();
         if (vehicleId == null) {
             CarVehicle vehicle = carVehicleMapper.selectOne(new LambdaQueryWrapper<CarVehicle>()
@@ -1361,16 +1517,8 @@ public class FinanceComplianceService {
         insertCarOrderProfitDraft(order, vehicleId, "customer_service", orderInfo.getCustomerServiceFeeCents(),
             orderInfo.getCustomerServiceCostCents(), 0L, 0L, 0L, orderInfo.getCustomerServiceFeeCents(),
             "购车附属费用不参与分佣", occurredTime);
-        CarInsurancePolicy policy = insurancePolicyMapper.selectOne(new LambdaQueryWrapper<CarInsurancePolicy>()
-            .eq(CarInsurancePolicy::getOrderId, order.getId())
-            .eq(CarInsurancePolicy::getStatus, "effective")
-            .eq(CarInsurancePolicy::getPayStatus, "1")
-            .orderByDesc(CarInsurancePolicy::getId)
-            .last("LIMIT 1"));
-        Long insuranceRebate = policy == null ? null : policy.getRebateCents();
-        insertCarOrderProfitDraft(order, vehicleId, "insurance_rebate", insuranceRebate,
-            orderInfo.getInsuranceCostCents(), 0L, 0L, 0L, orderInfo.getConfirmedInsuranceCents(),
-            "保险利润按保单实际渠道返佣核算，客户保费仅作为业务收款事实", occurredTime);
+        // 保险保费已经在订单落地总额中，但保险利润由独立保单利润项按“保费-成本”核算，
+        // 这里不再写入 insurance_rebate，避免把保单返佣和客户保费重复计入车辆利润。
         Long purchaseTax = orderInfo.getConfirmedPurchaseTaxCents();
         insertCarOrderProfitDraft(order, vehicleId, "purchase_tax", purchaseTax, purchaseTax,
             0L, 0L, purchaseTax, 0L, "购置税按代收代缴过路项记录", occurredTime);
@@ -1442,6 +1590,7 @@ public class FinanceComplianceService {
             allocation.setIdempotencyKey(key);
             allocation.setOrderId(order.getId());
             allocation.setOrderNo(order.getOrderNo());
+            allocation.setSourceType("car_order_commission");
             allocation.setBeneficiaryUserId(node.getBeneficiaryUserId());
             allocation.setBeneficiaryName(displayName(beneficiary));
             allocation.setStoreId(node.getBeneficiaryStoreId());
@@ -1478,6 +1627,7 @@ public class FinanceComplianceService {
         }
         List<DistIncomeAllocation> allocations = allocationMapper.selectList(new LambdaQueryWrapper<DistIncomeAllocation>()
             .eq(DistIncomeAllocation::getOrderId, orderId)
+            .and(q -> q.isNull(DistIncomeAllocation::getSourceType).or().eq(DistIncomeAllocation::getSourceType, "car_order_commission"))
             .in(DistIncomeAllocation::getAllocationStatus, STATUS_PENDING, STATUS_ELIGIBLE)
             .isNull(DistIncomeAllocation::getProfitItemId));
         for (DistIncomeAllocation allocation : allocations) {
@@ -1535,6 +1685,8 @@ public class FinanceComplianceService {
         int target = config.getStoreMilestoneOrderCount() == null ? 10 : config.getStoreMilestoneOrderCount();
         long achieved = allocationMapper.selectCount(new LambdaQueryWrapper<DistIncomeAllocation>()
             .eq(DistIncomeAllocation::getStoreId, store.getBeneficiaryStoreId())
+            .and(q -> q.isNull(DistIncomeAllocation::getSourceType)
+                .or().eq(DistIncomeAllocation::getSourceType, "car_order_commission"))
             .in(DistIncomeAllocation::getBenefitType, "store_direct", "store_assist")
             .in(DistIncomeAllocation::getAllocationStatus, STATUS_ELIGIBLE, STATUS_BATCHED, STATUS_SETTLED));
         if (achieved < target) {
@@ -1543,6 +1695,8 @@ public class FinanceComplianceService {
         List<DistIncomeAllocation> qualifyingRows = allocationMapper.selectList(
             new LambdaQueryWrapper<DistIncomeAllocation>()
                 .eq(DistIncomeAllocation::getStoreId, store.getBeneficiaryStoreId())
+                .and(q -> q.isNull(DistIncomeAllocation::getSourceType)
+                    .or().eq(DistIncomeAllocation::getSourceType, "car_order_commission"))
                 .in(DistIncomeAllocation::getBenefitType, "store_direct", "store_assist")
                 .in(DistIncomeAllocation::getAllocationStatus, STATUS_ELIGIBLE, STATUS_BATCHED, STATUS_SETTLED)
                 .orderByAsc(DistIncomeAllocation::getEligibleTime)
@@ -1603,6 +1757,9 @@ public class FinanceComplianceService {
             .eq(DistDividendBatch::getId, batchId).last("FOR UPDATE"));
         if (batch == null || !"draft".equals(batch.getBatchStatus())) {
             throw new ServiceException("仅待复核的月度分红批次允许调整");
+        }
+        if (batch.getBatchNo() != null && batch.getBatchNo().startsWith("TD")) {
+            throw new ServiceException("灵活批次请在团队分红页面取消后重新选单，不能通过旧入口修改");
         }
         return batch;
     }

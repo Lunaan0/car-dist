@@ -11,6 +11,8 @@ export const listFinanceSettlements = (params) => request({ url: '/dist-finance-
 export const createFinanceSettlement = (data) => request({ url: '/dist-finance-center/settlement', method: 'post', data })
 export const ensureFinanceSettlement = (data) => request({ url: '/dist-finance-center/settlement/ensure', method: 'post', data })
 export const getFinanceSettlementDetail = (id) => request({ url: `/dist-finance-center/settlement/${id}`, method: 'get' })
+export const getFinanceSettlementTaxReview = (id, params) => request({ url: `/dist-finance-center/settlement/${id}/tax-review`, method: 'get', params })
+export const saveFinanceSettlementTaxReview = (id, data) => request({ url: `/dist-finance-center/settlement/${id}/tax-review/save`, method: 'post', data })
 export const auditFinanceSettlement = (id, data) => request({ url: `/dist-finance-center/settlement/${id}/audit`, method: 'post', data })
 export const listFinanceWithdrawals = (params) => request({ url: '/dist-finance-center/withdrawal/list', method: 'get', params })
 export const createFinanceWithdrawal = (data) => request({ url: '/dist-finance-center/withdrawal', method: 'post', data })

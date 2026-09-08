@@ -118,6 +118,23 @@
         LIMIT 1
     </select>
 
+    <select id="selectTreeChildCounts" resultType="com.ruoyi.backend.entity.vo.DistUserTreeChildCountVO">
+        SELECT parent_id AS parentId, COUNT(1) AS childCount
+        FROM dist_user
+        WHERE parent_id IN
+        <foreach collection="parentIds" item="parentId" open="(" separator="," close=")">
+            #{parentId}
+        </foreach>
+        AND level &gt;= 1
+        <if test="userIds != null and userIds.size() &gt; 0">
+            AND id IN
+            <foreach collection="userIds" item="userId" open="(" separator="," close=")">
+                #{userId}
+            </foreach>
+        </if>
+        GROUP BY parent_id
+    </select>
+
     <select id="selectOwnerManagePage" resultType="com.ruoyi.backend.entity.vo.OwnerUserManageVO">
         SELECT u.id, u.username, u.real_name, u.phone, u.email, u.id_card_no, u.avatar,
                CASE WHEN u.status = '1' THEN 1 ELSE 0 END AS status,

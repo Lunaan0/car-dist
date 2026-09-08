@@ -11,6 +11,8 @@ import com.ruoyi.backend.entity.dto.DistUserParentBindDTO;
 import com.ruoyi.backend.entity.dto.DistUserPasswordResetDTO;
 import com.ruoyi.backend.entity.dto.DistUserRegionUpdateDTO;
 import com.ruoyi.backend.entity.dto.DistUserStatusUpdateDTO;
+import com.ruoyi.backend.entity.dto.DistUserTreeChildrenQueryDTO;
+import com.ruoyi.backend.entity.dto.DistUserTreeSearchQueryDTO;
 import com.ruoyi.backend.entity.dto.OwnerUserManageQueryDTO;
 import com.ruoyi.backend.entity.dto.OwnerUserManageSaveDTO;
 import com.ruoyi.backend.entity.dto.OwnerUserStatusUpdateDTO;
@@ -20,6 +22,8 @@ import com.ruoyi.backend.entity.vo.DistUserDashboardVO;
 import com.ruoyi.backend.entity.vo.DistUserManageVO;
 import com.ruoyi.backend.entity.vo.DistUserOptionVO;
 import com.ruoyi.backend.entity.vo.DistUserTreeNodeVO;
+import com.ruoyi.backend.entity.vo.DistUserTreeLoadVO;
+import com.ruoyi.backend.entity.vo.DistUserTreeSearchVO;
 import com.ruoyi.backend.entity.vo.OwnerUserManageVO;
 import com.ruoyi.common.exception.ServiceException;
 
@@ -54,6 +58,12 @@ public interface IDistUserService extends IService<DistUser> {
     DistUserDashboardVO getDashboard();
 
     List<DistUserTreeNodeVO> getOrganizationTree();
+
+    DistUserTreeLoadVO getOrganizationTreeEntry();
+
+    List<DistUserTreeNodeVO> getOrganizationTreeChildren(DistUserTreeChildrenQueryDTO query);
+
+    DistUserTreeSearchVO searchOrganizationTree(DistUserTreeSearchQueryDTO query);
 
     DistUserArchiveVO getArchive(Long id);
 

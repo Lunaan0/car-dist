@@ -11,6 +11,9 @@ import org.apache.ibatis.annotations.Select;
 
 @Mapper
 public interface DistFinanceWithdrawalMapper extends BaseMapper<DistFinanceWithdrawal> {
+    @Select("SELECT * FROM dist_finance_withdrawal WHERE payout_channel = 'wechat_transfer' "
+        + "AND payout_status IN ('waiting_user_confirm', 'processing') ORDER BY id ASC LIMIT #{limit}")
+    java.util.List<DistFinanceWithdrawal> selectWechatTransfersForReconcile(@Param("limit") int limit);
     /** 唯一键冲突后使用当前读取得已提交申请，避免可重复读快照返回空结果。 */
     @Select("SELECT * FROM dist_finance_withdrawal WHERE applicant_user_id = #{userId} "
         + "AND client_request_id = #{requestId} LIMIT 1 FOR UPDATE")

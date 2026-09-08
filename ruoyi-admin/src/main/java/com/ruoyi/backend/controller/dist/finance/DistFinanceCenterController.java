@@ -4,6 +4,8 @@ import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.ruoyi.backend.entity.dto.FinanceLedgerQueryDTO;
 import com.ruoyi.backend.entity.dto.FinanceLedgerReverseDTO;
 import com.ruoyi.backend.entity.dto.FinanceAuditDTO;
+import com.ruoyi.backend.entity.dto.FinanceSettlementTaxReviewQueryDTO;
+import com.ruoyi.backend.entity.dto.FinanceSettlementTaxItemSaveDTO;
 import com.ruoyi.backend.entity.dto.FinanceSettlementCreateDTO;
 import com.ruoyi.backend.entity.dto.FinanceWithdrawalCreateDTO;
 import com.ruoyi.backend.entity.dto.FinanceWithdrawalQueryDTO;
@@ -27,6 +29,7 @@ import com.ruoyi.backend.entity.vo.FinanceSettlementVO;
 import com.ruoyi.backend.entity.vo.FinanceWithdrawalVO;
 import com.ruoyi.backend.entity.vo.FinanceRecordResolutionVO;
 import com.ruoyi.backend.entity.vo.FinanceRecordDetailVO;
+import com.ruoyi.backend.entity.vo.FinanceSettlementTaxReviewVO;
 import com.ruoyi.backend.entity.vo.DividendBatchVO;
 import com.ruoyi.backend.entity.vo.IncomeAllocationVO;
 import com.ruoyi.backend.entity.vo.ProfitItemVO;
@@ -294,6 +297,21 @@ public class DistFinanceCenterController {
         return Result.success(financeCenterService.getSettlementDetail(id));
     }
 
+    @PreAuthorize("@ss.hasPermi('dist:finance:settlement:list')")
+    @GetMapping("/settlement/{id}/tax-review")
+    public Result<FinanceSettlementTaxReviewVO> settlementTaxReview(@PathVariable Long id,
+                                                                     FinanceSettlementTaxReviewQueryDTO query) {
+        return Result.success(financeCenterService.getSettlementTaxReview(id, query));
+    }
+
+    @Log(title = "结算单逐笔核税保存", businessType = BusinessType.UPDATE)
+    @PreAuthorize("@ss.hasPermi('dist:finance:settlement:audit')")
+    @PostMapping("/settlement/{id}/tax-review/save")
+    public Result<FinanceSettlementTaxReviewVO> saveSettlementTaxReview(@PathVariable Long id,
+                                                                          @Valid @RequestBody FinanceSettlementTaxItemSaveDTO dto) {
+        return Result.success(financeCenterService.saveSettlementTaxReview(id, dto));
+    }
+
     @Log(title = "财务结算审核", businessType = BusinessType.UPDATE)
     @PreAuthorize("@ss.hasPermi('dist:finance:settlement:audit')")
     @PostMapping("/settlement/{id}/audit")
@@ -345,6 +363,29 @@ public class DistFinanceCenterController {
     @PostMapping("/withdrawal/{id}/pay")
     public Result<Void> payWithdrawal(@PathVariable Long id, @Valid @RequestBody FinanceAuditDTO dto) {
         financeCenterService.payWithdrawal(id, dto);
+        return Result.success();
+    }
+
+    @Log(title = "微信商家转账发起", businessType = BusinessType.UPDATE)
+    @PreAuthorize("@ss.hasPermi('dist:finance:withdrawal:wechat:start')")
+    @PostMapping("/withdrawal/{id}/wechat/start")
+    public Result<Void> startWechatTransfer(@PathVariable Long id) {
+        financeCenterService.startWechatTransfer(id);
+        return Result.success();
+    }
+
+    @PreAuthorize("@ss.hasPermi('dist:finance:withdrawal:wechat:query')")
+    @PostMapping("/withdrawal/{id}/wechat/query")
+    public Result<Void> queryWechatTransfer(@PathVariable Long id) {
+        financeCenterService.queryWechatTransfer(id);
+        return Result.success();
+    }
+
+    @Log(title = "微信商家转账关闭", businessType = BusinessType.UPDATE)
+    @PreAuthorize("@ss.hasPermi('dist:finance:withdrawal:wechat:close')")
+    @PostMapping("/withdrawal/{id}/wechat/close")
+    public Result<Void> closeWechatTransfer(@PathVariable Long id, @RequestBody(required = false) FinanceReasonDTO dto) {
+        financeCenterService.closeWechatTransfer(id, dto == null ? null : dto.getReason());
         return Result.success();
     }
 }

@@ -9,12 +9,16 @@ import com.ruoyi.backend.entity.dto.DistUserParentBindDTO;
 import com.ruoyi.backend.entity.dto.DistUserPasswordResetDTO;
 import com.ruoyi.backend.entity.dto.DistUserRegionUpdateDTO;
 import com.ruoyi.backend.entity.dto.DistUserStatusUpdateDTO;
+import com.ruoyi.backend.entity.dto.DistUserTreeChildrenQueryDTO;
+import com.ruoyi.backend.entity.dto.DistUserTreeSearchQueryDTO;
 import com.ruoyi.backend.entity.vo.DistUserArchiveVO;
 import com.ruoyi.backend.entity.vo.DistUserChangeLogVO;
 import com.ruoyi.backend.entity.vo.DistUserDashboardVO;
 import com.ruoyi.backend.entity.vo.DistUserManageVO;
 import com.ruoyi.backend.entity.vo.DistUserOptionVO;
 import com.ruoyi.backend.entity.vo.DistUserTreeNodeVO;
+import com.ruoyi.backend.entity.vo.DistUserTreeLoadVO;
+import com.ruoyi.backend.entity.vo.DistUserTreeSearchVO;
 import com.ruoyi.backend.service.AppTokenService;
 import com.ruoyi.backend.service.IDistUserService;
 import com.ruoyi.backend.service.RegionalAgentOrganizationService;
@@ -73,6 +77,24 @@ public class DistUserController {
     @GetMapping("/tree")
     public Result<List<DistUserTreeNodeVO>> tree() {
         return Result.success(distUserService.getOrganizationTree());
+    }
+
+    @PreAuthorize("@ss.hasPermi('dist:user:query')")
+    @GetMapping("/tree/entry")
+    public Result<DistUserTreeLoadVO> treeEntry() {
+        return Result.success(distUserService.getOrganizationTreeEntry());
+    }
+
+    @PreAuthorize("@ss.hasPermi('dist:user:query')")
+    @GetMapping("/tree/children")
+    public Result<List<DistUserTreeNodeVO>> treeChildren(DistUserTreeChildrenQueryDTO query) {
+        return Result.success(distUserService.getOrganizationTreeChildren(query));
+    }
+
+    @PreAuthorize("@ss.hasPermi('dist:user:query')")
+    @PostMapping("/tree/search")
+    public Result<DistUserTreeSearchVO> treeSearch(@RequestBody DistUserTreeSearchQueryDTO query) {
+        return Result.success(distUserService.searchOrganizationTree(query));
     }
 
     /** 手动触发一次区域代理上级和门店归属重算，便于主体/账号补齐后立即生效。 */

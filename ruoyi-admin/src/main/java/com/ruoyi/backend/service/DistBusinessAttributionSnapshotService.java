@@ -214,8 +214,7 @@ public class DistBusinessAttributionSnapshotService
         DistStore store = resolvedStoreId == null ? null : distStoreService.getById(resolvedStoreId);
         if (resolvedStoreId == null || store == null || !"0".equals(store.getStatus())) {
             recordMissingSourceStoreWarning(businessType, sourceType, sourceId, sourceNo, buyerUserId);
-            resolvedStoreId = null;
-            store = null;
+            throw new ServiceException("订单必须归属有效门店，请先选择履约门店");
         }
         Map<String, DistUser> uplineByRole = allowBuyerFallback
             ? resolveUplineByRole(buyerUserId) : Map.of();

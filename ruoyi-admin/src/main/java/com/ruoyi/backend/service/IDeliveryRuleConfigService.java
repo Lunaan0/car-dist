@@ -32,7 +32,7 @@ public interface IDeliveryRuleConfigService {
     /**
      * 校验并持久化完整规则集，同时更新兼容旧业务逻辑的历史配置键。
      *
-     * @param dto 完整的交付与分佣配置；四类业务分佣规则必须齐全
+     * @param dto 完整的交付与分佣配置；新车、保险、配件、充电、售后五类业务分佣规则必须齐全
      */
     void saveConfig(DeliveryRuleConfigDTO dto);
 

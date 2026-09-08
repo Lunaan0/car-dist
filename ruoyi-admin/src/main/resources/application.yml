@@ -252,6 +252,18 @@ app:
     bank-card-encryption-key: ${APP_FINANCE_BANK_CARD_ENCRYPTION_KEY:}
     # 当前项目只模拟提现流程；接入真实支付或清结算前，必须设为 false 并配置独立密钥。
     bank-card-encryption-mock-enabled: ${APP_FINANCE_BANK_CARD_ENCRYPTION_MOCK_ENABLED:false}
+    # 商家转账到零钱默认关闭。原生 App 未核验到官方确认入口时不得对用户开放该通道。
+    wechat-transfer:
+      enabled: ${APP_FINANCE_WECHAT_TRANSFER_ENABLED:false}
+      mock-enabled: ${APP_FINANCE_WECHAT_TRANSFER_MOCK_ENABLED:false}
+      native-app-confirmation-supported: ${APP_FINANCE_WECHAT_TRANSFER_NATIVE_APP_CONFIRMATION_SUPPORTED:false}
+      merchant-id: ${WECHAT_PAY_MERCHANT_ID:}
+      app-id: ${WECHAT_PAY_APP_ID:${WECHAT_APP_ID:}}
+      merchant-certificate-serial-no: ${WECHAT_PAY_MERCHANT_CERTIFICATE_SERIAL_NO:}
+      api-v3-key: ${WECHAT_PAY_API_V3_KEY:}
+      notify-url: ${WECHAT_PAY_TRANSFER_NOTIFY_URL:}
+      user-confirm-expire-minutes: ${APP_FINANCE_WECHAT_TRANSFER_USER_CONFIRM_EXPIRE_MINUTES:1440}
+      reconcile-fixed-delay-ms: ${APP_FINANCE_WECHAT_TRANSFER_RECONCILE_FIXED_DELAY_MS:60000}
     # 仅独立测试库的指定区域代理可预置合成银行卡。默认关闭且没有账号、卡号；
     # 生产环境不得开启，仍必须走实名与短信绑定流程。
     test-withdrawal-card:
