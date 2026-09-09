@@ -56,7 +56,7 @@
       </el-table-column>
       <el-table-column label="订单状态" width="120" align="center">
         <template slot-scope="scope">
-          <el-tag size="small" effect="plain">{{ scope.row.orderStatusName || scope.row.orderStatus || '-' }}</el-tag>
+          <el-tag size="small" effect="plain">{{ orderStatusText(scope.row) }}</el-tag>
         </template>
       </el-table-column>
       <el-table-column label="创建时间" prop="createTime" width="160">
@@ -108,7 +108,7 @@
             <el-descriptions-item label="客户姓名">{{ archiveOrder.customerName || '-' }}</el-descriptions-item>
             <el-descriptions-item label="客户手机">{{ archiveOrder.customerPhone || '-' }}</el-descriptions-item>
             <el-descriptions-item label="付款方式">{{ paymentTypeText(archiveOrder.paymentType) }}</el-descriptions-item>
-            <el-descriptions-item label="订单状态">{{ archiveOrder.orderStatusName || archiveOrder.orderStatus || '-' }}</el-descriptions-item>
+            <el-descriptions-item label="订单状态">{{ orderStatusText(archiveOrder) }}</el-descriptions-item>
             <el-descriptions-item label="门店">{{ archiveOrder.storeName || '-' }}</el-descriptions-item>
             <el-descriptions-item label="合同生效">{{ parseTime(archiveOrder.contractSignedTime) || '-' }}</el-descriptions-item>
             <el-descriptions-item label="尾款/首付支付">{{ parseTime(archiveOrder.finalPaymentPaidTime) || '-' }}</el-descriptions-item>
@@ -169,7 +169,7 @@
                 <el-table-column label="审核状态" width="110" align="center">
                   <template slot-scope="scope">
                     <el-tag size="mini" :type="reviewStatusType(scope.row.reviewStatus)">
-                      {{ reviewStatusText(scope.row.reviewStatus) }}
+                      {{ reviewStatusText(scope.row) }}
                     </el-tag>
                   </template>
                 </el-table-column>
@@ -423,11 +423,40 @@ export default {
     paymentTypeText(value) {
       return { FULL: '全款', full: '全款', LOAN: '贷款', loan: '贷款', FREE_CAR: '免费车', free_car: '免费车' }[value] || value || '-'
     },
-    reviewStatusText(value) {
-      return { APPROVED: '已通过', PENDING: '待审核', REJECTED: '已驳回', READY: '已归档', AVAILABLE: '已归档' }[value] || (value ? value : '已归档')
+    orderStatusText(row) {
+      if (!row) return '-'
+      if (row.orderStatusName) return row.orderStatusName
+      return {
+        pending: '待处理',
+        processing: '处理中',
+        completed: '已完成',
+        canceled: '已取消',
+        skipped: '跳过'
+      }[String(row.orderStatus || '').toLowerCase()] || (row.orderStatus ? '未知状态' : '-')
+    },
+    reviewStatusText(row) {
+      if (!row) return '已归档'
+      if (row.reviewStatusName) return row.reviewStatusName
+      return {
+        APPROVED: '已通过',
+        PENDING: '待审核',
+        PENDING_REVIEW: '待审核',
+        REJECTED: '已驳回',
+        ARCHIVED: '已归档',
+        READY: '已归档',
+        AVAILABLE: '已归档'
+      }[String(row.reviewStatus || '').toUpperCase()] || '未知状态'
     },
     reviewStatusType(value) {
-      return { APPROVED: 'success', READY: 'success', AVAILABLE: 'success', PENDING: 'warning', REJECTED: 'danger' }[value] || 'info'
+      return {
+        APPROVED: 'success',
+        ARCHIVED: 'success',
+        READY: 'success',
+        AVAILABLE: 'success',
+        PENDING: 'warning',
+        PENDING_REVIEW: 'warning',
+        REJECTED: 'danger'
+      }[String(value || '').toUpperCase()] || 'info'
     },
     formatFileSize(size) {
       const bytes = Number(size)

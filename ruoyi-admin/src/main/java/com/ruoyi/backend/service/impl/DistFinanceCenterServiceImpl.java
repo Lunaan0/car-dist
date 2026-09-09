@@ -301,6 +301,11 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
     private void syncCompletedPayment(BusinessOutbox event) {
         PaymentEvent payment = readPaymentEvent(event);
         switch (payment.bizType()) {
+            case "CAR_ORDER", "CAR_DEPOSIT", "CAR_FINAL_PAYMENT", "CAR_REPAYMENT" -> {
+                // 购车支付的实收快照由支付事件消费者维护；购车佣金和订单财务台账分别由
+                // CAR_DEPOSIT_PAID/CAR_FINAL_PAYMENT_PAID/交付事件负责，不能在此重复派生。
+                return;
+            }
             case "ACCESSORY_ORDER" -> {
                 DistAccessoryOrder order = accessoryOrderService.getById(payment.bizId());
                 if (order == null || order.getUserId() == null || order.getPayAmount() == null
@@ -817,10 +822,12 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
     /** 列表只返回稳定、可读的摘要；完整来源信息按行懒加载，避免把内部来源键作为阅读入口。 */
     private void enrichLedgerSourceSummaries(List<FinanceLedgerVO> records) {
         if (records == null) return;
+        Map<Long, DistReferralIncomeDetail> referralIncomes = loadReferralIncomeDetails(records);
         records.forEach(item -> {
-            item.setSourceTypeLabel(sourceTypeLabel(item.getSourceType()));
+            DistReferralIncomeDetail income = referralIncomes.get(item.getSourceId());
+            item.setSourceTypeLabel(sourceTypeLabel(item.getSourceType(), income == null ? null : income.getIncomeType()));
             String summary = switch (StringUtils.defaultString(item.getSourceType())) {
-                case "referral_income" -> "荐店奖励记录";
+                case "referral_income" -> referralIncomeSummary(income);
                 case "manual_adjustment" -> "人工调账记录";
                 case "manual_recovery" -> "人工追偿记录";
                 case "car_order_commission", "car_order_service_fee" -> "购车业务记录";
@@ -833,6 +840,32 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
             };
             item.setSourceSummary(summary);
         });
+    }
+
+    /** 批量加载推荐收益明细，保证列表标签按真实奖励类型展示且避免逐行 N+1 查询。 */
+    private Map<Long, DistReferralIncomeDetail> loadReferralIncomeDetails(List<FinanceLedgerVO> records) {
+        List<Long> ids = records.stream()
+            .filter(item -> "referral_income".equals(item.getSourceType()))
+            .map(FinanceLedgerVO::getSourceId)
+            .filter(Objects::nonNull).distinct().toList();
+        if (ids.isEmpty()) return Map.of();
+        List<DistReferralIncomeDetail> incomes = referralIncomeService.list(new LambdaQueryWrapper<DistReferralIncomeDetail>()
+                .in(DistReferralIncomeDetail::getId, ids));
+        if (incomes == null || incomes.isEmpty()) return Map.of();
+        return incomes.stream()
+            .filter(item -> item.getId() != null)
+            .collect(Collectors.toMap(DistReferralIncomeDetail::getId, Function.identity(), (left, right) -> left));
+    }
+
+    private String referralIncomeSummary(DistReferralIncomeDetail income) {
+        String incomeType = income == null ? null : income.getIncomeType();
+        return switch (StringUtils.defaultString(incomeType)) {
+            case "car_order_bonus" -> "推荐下单奖励记录";
+            case "car_delivery_bonus" -> "推荐交付奖励记录";
+            case "store_sign_bonus", "store_referral_10000", "store_referral_30000" -> "推荐门店奖励记录";
+            case "debt_recovery" -> "推荐奖励追偿记录";
+            default -> "推荐奖励记录";
+        };
     }
 
     /** 将内部来源键转换为财务人员可读的来源摘要，历史来源缺失时保留审计信息。 */
@@ -909,12 +942,21 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
     private void fillReferralIncomeSource(FinanceLedgerSourceDetailVO result, DistFinanceLedger ledger) {
         DistReferralIncomeDetail income = ledger.getSourceId() == null ? null : referralIncomeService.getById(ledger.getSourceId());
         if (income == null) { markUnavailableSource(result); return; }
+        result.setSourceTypeLabel(sourceTypeLabel(ledger.getSourceType(), income.getIncomeType()));
         result.setSourceExists(true);
         result.setSourceStatus(income.getIncomeStatus());
         result.setSourceStatusLabel(referralIncomeStatusLabel(income.getIncomeStatus()));
         if (income.getStoreId() != null) applyStore(result, income.getStoreId());
         DistReferralRecord referral = income.getReferralRecordId() == null ? null : referralRecordService.getById(income.getReferralRecordId());
-        if (referral != null && "store".equals(referral.getReferralType())) {
+        boolean carReferralIncome = "car_order_bonus".equals(income.getIncomeType())
+            || "car_delivery_bonus".equals(income.getIncomeType());
+        boolean storeReferral = !carReferralIncome
+            && ("store".equals(referral == null ? null : referral.getReferralType())
+                || "store_sign_bonus".equals(income.getIncomeType())
+                || "store_referral_10000".equals(income.getIncomeType())
+                || "store_referral_30000".equals(income.getIncomeType()));
+        if (storeReferral) {
+            result.setSourceTypeLabel("荐店奖励");
             // 门店推荐的业务主体是被推荐门店，而不是可能同时存在的购车订单。
             // 按被推荐门店、收益明细门店、台账归属门店依次兜底，兼容历史数据缺少部分关联字段的情况。
             Long promotedStoreId = referral.getRefereeStoreId();
@@ -939,7 +981,7 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
             }
             return;
         }
-        result.setSourceSummary(firstPresent(referral == null ? null : referral.getOrderNo(), ledger.getSourceNo(), "推荐收益记录"));
+        result.setSourceSummary(firstPresent(referral == null ? null : referral.getOrderNo(), ledger.getSourceNo(), referralIncomeSummary(income)));
         result.setDisplayBusinessNo(firstPresent(referral == null ? null : referral.getOrderNo(), referral == null ? null : referral.getBusinessNo(), ledger.getSourceNo()));
         result.setDisplayBusinessNoLabel(referral != null && StringUtils.isNotEmpty(referral.getOrderNo()) ? "购车订单号" : "推荐记录编号");
         // 购车推荐仍然保留订单入口；优先使用收益明细中的订单关联，再兼容推荐记录上的历史订单字段。
@@ -1061,8 +1103,12 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
     }
 
     private String sourceTypeLabel(String sourceType) {
+        return sourceTypeLabel(sourceType, null);
+    }
+
+    private String sourceTypeLabel(String sourceType, String incomeType) {
         return switch (StringUtils.defaultString(sourceType)) {
-            case "referral_income" -> "荐店奖励";
+            case "referral_income" -> referralIncomeLabel(incomeType);
             case "car_order_commission" -> "购车订单佣金";
             case "car_order_service_fee" -> "购车交付服务费";
             case "accessory_order_commission" -> "配件订单佣金";
@@ -1074,6 +1120,17 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
             case "manual_adjustment" -> "人工调账";
             case "manual_recovery" -> "人工追偿";
             default -> "其他来源";
+        };
+    }
+
+    private String referralIncomeLabel(String incomeType) {
+        return switch (StringUtils.defaultString(incomeType)) {
+            case "car_order_bonus" -> "推荐下单奖励";
+            case "car_delivery_bonus" -> "推荐交付奖励";
+            case "store_sign_bonus", "store_referral_10000", "store_referral_30000" -> "荐店奖励";
+            case "debt_recovery" -> "推荐奖励追偿";
+            case "manager_bonus" -> "营销主管奖励";
+            default -> "推荐奖励";
         };
     }
 
@@ -1436,7 +1493,6 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
             DistFinanceSettlementTaxItem old = saved.get(ledger.getId());
             long previous = old == null ? suggestions.getOrDefault(ledger.getId(), 0L) : safeLong(old.getTaxAmountCents());
             long snapshotGross = old == null ? gross : safeLong(old.getGrossAmountCents());
-            if (tax != previous && reason == null) throw new ServiceException("人工调整税额必须填写原因");
             DistFinanceSettlementTaxItem item = old == null ? new DistFinanceSettlementTaxItem() : old;
             item.setSettlementId(id);
             item.setLedgerId(ledger.getId());
@@ -1454,7 +1510,8 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
                 DistFinanceSettlementTaxItemAudit audit = new DistFinanceSettlementTaxItemAudit();
                 audit.setSettlementId(id); audit.setLedgerId(ledger.getId());
                 audit.setPreviousTaxAmountCents(previous); audit.setAdjustedTaxAmountCents(tax);
-                audit.setAdjustmentReason(reason); audit.setAdjustedBy(SecurityUtils.getUsername());
+                // 审计表的调整原因字段为非空；前端允许不填写原因时用空字符串落盘。
+                audit.setAdjustmentReason(reason == null ? "" : reason); audit.setAdjustedBy(SecurityUtils.getUsername());
                 audit.setAdjustedTime(java.time.LocalDateTime.now()); audit.setCreateBy(SecurityUtils.getUsername());
                 settlementTaxItemAuditMapper.insert(audit);
             }
@@ -1562,7 +1619,10 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
         FinanceSettlementTaxItemVO vo = new FinanceSettlementTaxItemVO();
         vo.setId(saved == null ? null : saved.getId()); vo.setSettlementId(ledger.getSettlementId()); vo.setLedgerId(ledger.getId());
         vo.setLedgerNo(ledger.getLedgerNo()); vo.setSourceNo(ledger.getSourceNo()); vo.setSourceType(ledger.getSourceType());
-        vo.setSourceTypeLabel(sourceTypeLabel(ledger.getSourceType())); vo.setSourceSummary(ledger.getSourceNo());
+        DistReferralIncomeDetail income = "referral_income".equals(ledger.getSourceType()) && ledger.getSourceId() != null
+            ? referralIncomeService.getById(ledger.getSourceId()) : null;
+        vo.setSourceTypeLabel(sourceTypeLabel(ledger.getSourceType(), income == null ? null : income.getIncomeType()));
+        vo.setSourceSummary(income == null ? ledger.getSourceNo() : referralIncomeSummary(income));
         vo.setBeneficiaryName(ledger.getBeneficiaryName()); vo.setGrossAmountCents(ledger.getAmountCents());
         if (saved != null && saved.getGrossAmountCents() != null) {
             vo.setGrossAmountCents(saved.getGrossAmountCents());
@@ -1611,7 +1671,6 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
             throw new ServiceException("当前结算单不支持该操作");
         }
         if ("pay".equals(action)) {
-            requirePaymentVoucher(dto);
             if (trimToNull(settlement.getConfirmedBy()) == null) {
                 throw new ServiceException("结算单缺少核税确认人，不能登记付款");
             }
@@ -1640,9 +1699,6 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
             }
             if (effectiveTaxAdjustment != 0L) {
                 financeSensitiveAccessPolicy.assertTaxAdjustmentAccess();
-                if (StringUtils.isEmpty(effectiveAdjustmentReason)) {
-                    throw new ServiceException("人工调整税额必须填写原因");
-                }
             }
             taxResult = financeComplianceService.calculateSettlementTax(settlement, settlementLedgers,
                 effectiveTaxAdjustment, effectiveAdjustmentReason);
@@ -1666,9 +1722,7 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
                 .set(DistFinanceSettlement::getTaxRuleSnapshotJson, taxResult.snapshotJson());
         } else if ("pay".equals(action)) {
             update.set(DistFinanceSettlement::getPaidBy, operator)
-                .set(DistFinanceSettlement::getPaidTime, operatedTime)
-                .set(DistFinanceSettlement::getPaymentVoucherNo, dto.getPaymentVoucherNo().trim())
-                .set(DistFinanceSettlement::getPaymentChannel, trimToNull(dto.getPaymentChannel()));
+                .set(DistFinanceSettlement::getPaidTime, operatedTime);
         }
         /*
          * 审核请求可能并发到达。只有数据库中的状态仍等于本次读取到的旧状态时才允许迁移，

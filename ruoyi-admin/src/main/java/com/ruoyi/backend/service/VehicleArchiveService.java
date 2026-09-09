@@ -33,6 +33,7 @@ import com.ruoyi.backend.entity.vo.VehicleArchiveListItemVO;
 import com.ruoyi.backend.entity.vo.VehicleArchiveUrlVO;
 import com.ruoyi.backend.enums.ContractBizType;
 import com.ruoyi.backend.enums.ContractType;
+import com.ruoyi.backend.enums.CarOrderStatus;
 import com.ruoyi.backend.enums.VehicleArchiveCategory;
 import com.ruoyi.backend.mapper.CarFinanceApprovalRecordMapper;
 import com.ruoyi.backend.mapper.CarFinanceCaseMapper;
@@ -139,6 +140,7 @@ public class VehicleArchiveService {
             item.setCustomerPhone(order.getCustomerPhone());
             item.setPaymentType(order.getPaymentType());
             item.setOrderStatus(order.getOrderStatus());
+            item.setOrderStatusName(orderStatusName(order.getOrderStatus()));
             item.setPurchaseStage(order.getPurchaseStage());
             item.setCreateTime(order.getCreateTime());
             item.setTotalCategoryCount(VehicleArchiveCategory.ORDERED.size());
@@ -442,6 +444,7 @@ public class VehicleArchiveService {
         file.setContentType(resolvedContentType);
         file.setFileSize(fileSize);
         file.setReviewStatus(reviewStatus);
+        file.setReviewStatusName(reviewStatusName(reviewStatus));
         file.setCreatedTime(toLocalDateTime(createdTime));
         file.setCustomerVisible(category.category.isCustomerVisible());
         file.setPreviewable(isPreviewable(resolvedContentType, resolvedName));
@@ -596,6 +599,24 @@ public class VehicleArchiveService {
 
     private String trim(String value) {
         return StringUtils.hasText(value) ? value.trim() : null;
+    }
+
+    /** 车辆档案接口统一返回订单状态中文文案，避免客户端直接展示业务编码。 */
+    private String orderStatusName(String status) {
+        CarOrderStatus resolved = CarOrderStatus.fromCode(status);
+        return resolved == null ? (StringUtils.hasText(status) ? "未知状态" : null) : resolved.getMessage();
+    }
+
+    /** 兼容审核编码及历史“已归档”编码，统一输出中文审核状态。 */
+    private String reviewStatusName(String status) {
+        if (!StringUtils.hasText(status)) return "已归档";
+        return switch (status.trim().toUpperCase()) {
+            case "APPROVED" -> "已通过";
+            case "PENDING", "PENDING_REVIEW" -> "待审核";
+            case "REJECTED" -> "已驳回";
+            case "ARCHIVED", "READY", "AVAILABLE" -> "已归档";
+            default -> "未知状态";
+        };
     }
 
     private String textValue(Object value) {

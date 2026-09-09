@@ -64,6 +64,10 @@ public class OrderDetailVo
     // ===== CarOrderInfo fields =====
     private Long variantId;
     private Long vehicleId;
+    private String vehicleInventoryStatus;
+    private LocalDateTime vehicleReservedTime;
+    private LocalDateTime vehicleReservationReleaseTime;
+    private String vehicleReservationReleaseReason;
     private String vehicleColor;
     private String vin;
     private Integer warrantyYears;

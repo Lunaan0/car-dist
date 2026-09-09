@@ -14,6 +14,7 @@ import com.ruoyi.backend.service.ICartService;
 import com.ruoyi.backend.service.IUniversalPaymentService;
 import com.ruoyi.backend.service.IDistFinanceCenterService;
 import com.ruoyi.backend.service.FinalPaymentReadinessService;
+import com.ruoyi.backend.service.VehicleReservationService;
 import com.ruoyi.backend.service.SalesmanBusinessNotificationService;
 import com.ruoyi.backend.service.payment.DisabledPaymentChannel;
 import com.ruoyi.backend.service.payment.PaymentChannel;
@@ -68,6 +69,12 @@ public class UniversalPaymentServiceImpl implements IUniversalPaymentService {
     private final FinalPaymentReadinessService finalPaymentReadinessService;
     private final SalesmanBusinessNotificationService salesmanBusinessNotificationService;
     private final List<PaymentChannel> channelList;
+    private VehicleReservationService vehicleReservationService;
+
+    @Autowired
+    void setVehicleReservationService(VehicleReservationService vehicleReservationService) {
+        this.vehicleReservationService = vehicleReservationService;
+    }
 
     private DistFinanceLedgerMapper financeLedgerMapper;
     private PlatformTransactionManager transactionManager;
@@ -106,9 +113,16 @@ public class UniversalPaymentServiceImpl implements IUniversalPaymentService {
                 closePendingPaymentInNewTransaction(bizType, dto.getBizId(), "PAYMENT_AMOUNT_CHANGED");
                 throw new ServiceException("待支付金额已变化，请刷新后重试");
             }
+            if (bizType == PaymentBizType.CAR_DEPOSIT && vehicleReservationService != null) {
+                vehicleReservationService.reserveForOrder(dto.getBizId(), false);
+            }
             return toVo(existing);
         }
         if (existing != null && PAID.equals(existing.getStatus())) throw new ServiceException("该订单已支付");
+
+        if (bizType == PaymentBizType.CAR_DEPOSIT && vehicleReservationService != null) {
+            vehicleReservationService.reserveForOrder(dto.getBizId(), false);
+        }
 
         PaymentTransaction transaction = new PaymentTransaction();
         transaction.setTradeNo(nextNo("PT"));
@@ -230,6 +244,12 @@ public class UniversalPaymentServiceImpl implements IUniversalPaymentService {
         closePendingPaymentInternal(bizType, bizId, reason);
     }
 
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void closePendingPaymentInTransaction(PaymentBizType bizType, Long bizId, String reason) {
+        closePendingPaymentInternal(bizType, bizId, reason);
+    }
+
     /**
      * 关闭渠道交易后必须提交本地 CLOSED 状态，即使调用方后续的订单更新因并发失败回滚。
      * 否则渠道已不可支付而本地流水仍为 PENDING，后续请求会反复拿到失效旧流水。
@@ -276,11 +296,38 @@ public class UniversalPaymentServiceImpl implements IUniversalPaymentService {
     public void confirmMock(Long payerUserId, String tradeNo) {
         assertMockEnvironmentEnabled();
         PaymentTransaction transaction = requireTransaction(payerUserId, tradeNo);
-        if (PAID.equals(transaction.getStatus())) return;
+        if (PAID.equals(transaction.getStatus()) || REFUNDED.equals(transaction.getStatus())) return;
+        if (CLOSED.equals(transaction.getStatus())
+            && PaymentBizType.CAR_DEPOSIT.getCode().equals(transaction.getBizType())) {
+            handleLateReleasedDepositPayment(transaction);
+            return;
+        }
         if (!PENDING.equals(transaction.getStatus())) throw new ServiceException("当前交易不能确认支付成功");
         if (!PaymentEnvironment.MOCK.getValue().equals(transaction.getPaymentEnvironment())
             || !PaymentMethod.WECHAT.getCode().equals(transaction.getPaymentMethod())) {
             throw new ServiceException("仅微信 Mock 交易可模拟支付成功");
+        }
+        // 购车定金支付与订单取消/释放统一先锁订单，再锁支付流水，避免互相等待。
+        if (PaymentBizType.CAR_DEPOSIT.getCode().equals(transaction.getBizType())) {
+            CarOrder lockedOrder = carOrderMapper.selectByIdForUpdate(transaction.getBizId());
+            if (lockedOrder == null) {
+                throw new ServiceException("购车订单不存在");
+            }
+            // 兼容上线前已经取消但仍遗留 PENDING 的支付单：先收口为 CLOSED，
+            // 再复用迟到支付退款流程，不允许回调重新打开订单或绑定车辆。
+            if (CarOrderStatus.CANCELED.equals(lockedOrder.getOrderStatus())) {
+                if (transactionMapper.update(null, new LambdaUpdateWrapper<PaymentTransaction>()
+                    .eq(PaymentTransaction::getId, transaction.getId())
+                    .eq(PaymentTransaction::getStatus, PENDING)
+                    .set(PaymentTransaction::getStatus, CLOSED)
+                    .set(PaymentTransaction::getResponsePayload,
+                        "{\"tradeState\":\"CLOSED\",\"lateCanceledOrder\":true}")) != 1) {
+                    throw new ServiceException("支付交易状态已变化，请刷新后重试");
+                }
+                transaction.setStatus(CLOSED);
+                handleLateReleasedDepositPayment(transaction);
+                return;
+            }
         }
         LocalDateTime paidTime = LocalDateTime.now();
         if (transactionMapper.update(null, new LambdaUpdateWrapper<PaymentTransaction>()
@@ -291,6 +338,64 @@ public class UniversalPaymentServiceImpl implements IUniversalPaymentService {
         }
         markPaid(transaction, PaymentBizType.fromCode(transaction.getBizType()), transaction.getBizId(),
             transaction.getAmountCents(), paidTime);
+    }
+
+    /**
+     * 本地关闭支付单不等于支付渠道一定没有扣款。Mock 回调若在后台释放后迟到达，只记录资金
+     * 成功并立即退款，绝不再次预占或推进已经取消的订单。真实渠道回调接入时必须复用此语义。
+     */
+    private void handleLateReleasedDepositPayment(PaymentTransaction transaction) {
+        if (!PaymentEnvironment.MOCK.getValue().equals(transaction.getPaymentEnvironment())) {
+            throw new ServiceException("真实支付迟到回调须由已接入的退款通道处理");
+        }
+        CarOrder order = carOrderMapper.selectById(transaction.getBizId());
+        if (order == null || !CarOrderStatus.CANCELED.equals(order.getOrderStatus())) {
+            throw new ServiceException("已关闭支付交易不能确认支付成功");
+        }
+        LocalDateTime paidTime = LocalDateTime.now();
+        if (transactionMapper.update(null, new LambdaUpdateWrapper<PaymentTransaction>()
+            .eq(PaymentTransaction::getId, transaction.getId())
+            .eq(PaymentTransaction::getStatus, CLOSED)
+            .set(PaymentTransaction::getStatus, PAID)
+            .set(PaymentTransaction::getPaidTime, paidTime)
+            .set(PaymentTransaction::getResponsePayload,
+                "{\"tradeState\":\"SUCCESS\",\"lateAfterVehicleRelease\":true}")) != 1) {
+            throw new ServiceException("支付交易状态已变化，请刷新后重试");
+        }
+        transaction.setStatus(PAID);
+        transaction.setPaidTime(paidTime);
+
+        if (transactionMapper.update(null, new LambdaUpdateWrapper<PaymentTransaction>()
+            .eq(PaymentTransaction::getId, transaction.getId())
+            .eq(PaymentTransaction::getStatus, PAID)
+            .set(PaymentTransaction::getStatus, REFUNDING)) != 1) {
+            throw new ServiceException("迟到定金退款状态已变化，请刷新后重试");
+        }
+        PaymentRefund refund = new PaymentRefund();
+        refund.setTransactionId(transaction.getId());
+        refund.setRefundNo(nextNo("PR"));
+        refund.setAmountCents(transaction.getAmountCents());
+        refund.setReason("支付成功但车辆预占已释放，自动退款");
+        refund.setStatus("PROCESSING");
+        if (refundMapper.insert(refund) != 1) throw new ServiceException("创建迟到定金退款流水失败");
+        channel(PaymentMethod.fromCode(transaction.getPaymentMethod())).refund(transaction);
+        LocalDateTime refundedTime = LocalDateTime.now();
+        refund.setStatus("SUCCESS");
+        if (refundMapper.updateById(refund) != 1 || transactionMapper.update(null,
+            new LambdaUpdateWrapper<PaymentTransaction>()
+                .eq(PaymentTransaction::getId, transaction.getId())
+                .eq(PaymentTransaction::getStatus, REFUNDING)
+                .set(PaymentTransaction::getStatus, REFUNDED)
+                .set(PaymentTransaction::getRefundedTime, refundedTime)) != 1) {
+            throw new ServiceException("更新迟到定金退款结果失败");
+        }
+        outboxService.append("car_order", transaction.getBizId(), "CAR_DEPOSIT_LATE_PAYMENT_REFUNDED",
+            "CAR_DEPOSIT_LATE_PAYMENT_REFUNDED:" + transaction.getId(),
+            Map.of("orderId", transaction.getBizId(), "tradeNo", transaction.getTradeNo(),
+                "refundNo", refund.getRefundNo(), "reason", refund.getReason()));
+        outboxService.appendPaymentRefunded(PaymentBizType.CAR_DEPOSIT, transaction.getBizId(),
+            transaction.getId(), transaction.getTradeNo(), refund.getRefundNo(), transaction.getAmountCents(),
+            refundedTime, paidTime);
     }
 
     @Override
@@ -334,6 +439,49 @@ public class UniversalPaymentServiceImpl implements IUniversalPaymentService {
         outboxService.appendPaymentRefunded(refundedType, transaction.getBizId(), transaction.getId(),
             transaction.getTradeNo(), refund.getRefundNo(), transaction.getAmountCents(), refundedTime,
             transaction.getPaidTime());
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void refundCarDepositForOrder(Long orderId, String reason) {
+        PaymentTransaction transaction = transactionMapper.selectOne(new LambdaQueryWrapper<PaymentTransaction>()
+            .eq(PaymentTransaction::getBizType, PaymentBizType.CAR_DEPOSIT.getCode())
+            .eq(PaymentTransaction::getBizId, orderId)
+            .eq(PaymentTransaction::getStatus, PAID)
+            .orderByDesc(PaymentTransaction::getId)
+            .last("LIMIT 1 FOR UPDATE"), false);
+        if (transaction == null) throw new ServiceException("订单没有可退款的定金支付流水");
+        if (!PaymentEnvironment.MOCK.getValue().equals(transaction.getPaymentEnvironment())) {
+            throw new ServiceException("真实支付退款通道尚未接入，当前仅支持 Mock 定金退款");
+        }
+        if (transactionMapper.update(null, new LambdaUpdateWrapper<PaymentTransaction>()
+            .eq(PaymentTransaction::getId, transaction.getId())
+            .eq(PaymentTransaction::getStatus, PAID)
+            .set(PaymentTransaction::getStatus, REFUNDING)) != 1) {
+            throw new ServiceException("定金退款状态已变化，请刷新后重试");
+        }
+        PaymentRefund refund = new PaymentRefund();
+        refund.setTransactionId(transaction.getId());
+        refund.setRefundNo(nextNo("PR"));
+        refund.setAmountCents(transaction.getAmountCents());
+        refund.setReason(reason == null || reason.isBlank() ? "后台释放车辆" : reason.trim());
+        refund.setStatus("PROCESSING");
+        if (refundMapper.insert(refund) != 1) throw new ServiceException("创建定金退款流水失败");
+        channel(PaymentMethod.fromCode(transaction.getPaymentMethod())).refund(transaction);
+        rollbackPaid(PaymentBizType.CAR_DEPOSIT, orderId);
+        LocalDateTime refundedTime = LocalDateTime.now();
+        refund.setStatus("SUCCESS");
+        if (refundMapper.updateById(refund) != 1 || transactionMapper.update(null,
+            new LambdaUpdateWrapper<PaymentTransaction>()
+                .eq(PaymentTransaction::getId, transaction.getId())
+                .eq(PaymentTransaction::getStatus, REFUNDING)
+                .set(PaymentTransaction::getStatus, REFUNDED)
+                .set(PaymentTransaction::getRefundedTime, refundedTime)) != 1) {
+            throw new ServiceException("更新定金退款结果失败");
+        }
+        outboxService.appendPaymentRefunded(PaymentBizType.CAR_DEPOSIT, orderId,
+            transaction.getId(), transaction.getTradeNo(), refund.getRefundNo(),
+            transaction.getAmountCents(), refundedTime, transaction.getPaidTime());
     }
 
     private Target resolveTarget(Long payerUserId, PaymentBizType type, Long id) {
@@ -550,6 +698,9 @@ public class UniversalPaymentServiceImpl implements IUniversalPaymentService {
 
     private void markPaid(PaymentTransaction transaction, PaymentBizType type, Long id, Long amountCents,
                           LocalDateTime time) {
+        if (type == PaymentBizType.CAR_DEPOSIT && vehicleReservationService != null) {
+            vehicleReservationService.promoteReservedToLocked(id, time);
+        }
         int rows = switch(type) {
             case CAR_ORDER -> carOrderMapper.update(null,new LambdaUpdateWrapper<CarOrder>().eq(CarOrder::getId,id).isNull(CarOrder::getOrderPaidTime).isNull(CarOrder::getDeliveredTime).ne(CarOrder::getOrderStatus,CarOrderStatus.CANCELED).set(CarOrder::getOrderPaidTime,time).set(CarOrder::getOrderStatus,CarOrderStatus.PROCESSING));
             case CAR_DEPOSIT -> carOrderMapper.update(null, new LambdaUpdateWrapper<CarOrder>()

@@ -45,6 +45,7 @@ import com.ruoyi.backend.service.RegionQualificationService;
 import com.ruoyi.backend.service.AgentActivationService;
 import com.ruoyi.backend.service.MarketingManagerOnboardingService;
 import com.ruoyi.backend.service.OwnerReferralProgramService;
+import com.ruoyi.backend.service.VehicleReservationService;
 import com.ruoyi.common.exception.ServiceException;
 import com.ruoyi.common.utils.uuid.IdUtils;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -106,6 +107,12 @@ public class DistContractSignRecordServiceImpl extends ServiceImpl<DistContractS
     private final AgentActivationService agentActivationService;
     private final MarketingManagerOnboardingService marketingManagerOnboardingService;
     private final OwnerReferralProgramService ownerReferralProgramService;
+    private VehicleReservationService vehicleReservationService;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    void setVehicleReservationService(VehicleReservationService vehicleReservationService) {
+        this.vehicleReservationService = vehicleReservationService;
+    }
 
     /**
      * 签约中心首页按合同类型和签约状态排序，聚合出待签数量、已签数量和合同卡片列表。
@@ -178,6 +185,9 @@ public class DistContractSignRecordServiceImpl extends ServiceImpl<DistContractS
         if (!canSignPurchaseContract(order)) {
             throw new ServiceException("请先支付购车定金，再生成购车合同");
         }
+        if (PaymentType.FREE_CAR.equals(order.getPaymentType()) && vehicleReservationService != null) {
+            vehicleReservationService.reserveForOrder(orderId, true);
+        }
         DistContractSignRecord existing = getOne(new LambdaQueryWrapper<DistContractSignRecord>()
                 .eq(DistContractSignRecord::getContractType, ContractType.CAR_PURCHASE)
                 .eq(DistContractSignRecord::getBizId, orderId)
@@ -240,6 +250,10 @@ public class DistContractSignRecordServiceImpl extends ServiceImpl<DistContractS
         record.setUpdateBy("deposit-refund-compensation");
         if (!updateById(record)) {
             throw new ServiceException("购车综合合同退款补偿失败");
+        }
+        // 免费车在合同待签阶段只是预占；合同取消后必须归还该实车，不能等待人工配车流程。
+        if (record.getContractStatus() == ContractStatus.CANCELLED && vehicleReservationService != null) {
+            vehicleReservationService.releaseForOrder(orderId, "购车合同取消，释放免费车预占");
         }
     }
 
@@ -1810,6 +1824,9 @@ public class DistContractSignRecordServiceImpl extends ServiceImpl<DistContractS
                 : "购车定金尚未支付，合同不能生效");
         }
         if (order.getContractSignedTime() == null) {
+            if (PaymentType.FREE_CAR.equals(order.getPaymentType()) && vehicleReservationService != null) {
+                vehicleReservationService.promoteReservedToLocked(orderId, record.getSignedAt());
+            }
             order.setContractSignedTime(record.getSignedAt());
             order.setPurchaseStage(order.getPaymentType() == PaymentType.LOAN
                     ? "wait_material" : "wait_actual_fees");

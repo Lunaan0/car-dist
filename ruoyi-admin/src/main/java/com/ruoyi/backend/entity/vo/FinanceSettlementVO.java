@@ -22,6 +22,7 @@ public class FinanceSettlementVO {
     private Long finalTaxCents;
     private Long netAmountCents;
     private String taxRuleSnapshotJson;
+    private Long taxReviewVersion;
     private Integer ledgerCount;
     private String settlementStatus;
     private LocalDate periodStart;

@@ -81,6 +81,7 @@ import com.ruoyi.backend.service.OwnerReferralProgramService;
 import com.ruoyi.backend.service.DistMessageNotifyService;
 import com.ruoyi.backend.service.SalesmanBusinessNotificationService;
 import com.ruoyi.backend.service.IUniversalPaymentService;
+import com.ruoyi.backend.service.VehicleReservationService;
 import com.ruoyi.backend.service.SysBusinessNoticeBridgeService;
 import com.ruoyi.common.exception.ServiceException;
 import com.ruoyi.common.utils.PageUtils;
@@ -146,6 +147,12 @@ public class OrderServiceImpl implements IOrderService
     private final SysBusinessNoticeBridgeService businessNoticeBridgeService;
     private final OwnerReferralProgramService ownerReferralProgramService;
     private final CarOrderFlowLogService carOrderFlowLogService;
+    private VehicleReservationService vehicleReservationService;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    void setVehicleReservationService(VehicleReservationService vehicleReservationService) {
+        this.vehicleReservationService = vehicleReservationService;
+    }
 
 
     @Override
@@ -691,7 +698,32 @@ public class OrderServiceImpl implements IOrderService
             throw new ServiceException("订单价格快照不存在");
         }
         if (info.getVehicleId() != null) {
+            if (vehicleReservationService != null) {
+                String status = vehicleReservationService.getOrderVehicleStatus(id);
+                if (CarVehicleInventoryStatus.RESERVED.getCode().equals(status)) {
+                    vehicleReservationService.promoteReservedToLocked(id, LocalDateTime.now());
+                }
+            }
             appendVehicleAllocatedEvent(order, info.getVehicleId());
+            return;
+        }
+        /*
+         * 新流程的兼容接口也必须经过统一预占状态机：即使后台先点击“配车”，
+         * 也只能先 RESERVED 再 LOCKED，不能绕过订单快照与车辆所有权条件直接改库存。
+         * vehicleReservationService 未装配仅用于历史单元测试/旧部署兼容，生产环境由 Spring 必然注入。
+         */
+        if (vehicleReservationService != null) {
+            CarVehicle reserved = vehicleReservationService.reserveForOrder(id,
+                PaymentType.FREE_CAR.equals(order.getPaymentType()));
+            vehicleReservationService.promoteReservedToLocked(id, LocalDateTime.now());
+            if (order.getFinalPaymentPaidTime() != null) {
+                order.setPurchaseStage("ready_for_delivery");
+                order.setUpdateBy(SecurityUtils.getUsername());
+                if (distOrderMapper.updateById(order) != 1) {
+                    throw new ServiceException("更新购车阶段失败");
+                }
+            }
+            appendVehicleAllocatedEvent(order, reserved.getId());
             return;
         }
         CarVehicle vehicle = lockAvailableVehicle(info.getVariantId(), order.getStoreId(), info.getVehicleColor(),
@@ -721,6 +753,55 @@ public class OrderServiceImpl implements IOrderService
             }
         }
         appendVehicleAllocatedEvent(order, vehicle.getId());
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void releaseVehicleReservation(Long id, String reason) {
+        CarOrder order = distOrderMapper.selectByIdForUpdate(id);
+        if (order == null) throw new ServiceException("订单不存在");
+        assertOrderAccessible(order);
+        assertCurrentHandler(order);
+        if (order.getDeliveredTime() != null) {
+            throw new ServiceException("已交付订单不能释放车辆");
+        }
+        // 合同签署后已经形成双方合同事实，不能再通过普通释放入口直接退款、取消订单。
+        // 如确需终止，应先完成合同终止/退款审批，再由专门流程处理车辆和资金台账。
+        if (order.getContractSignedTime() != null) {
+            throw new ServiceException("购车合同已签署，不能直接释放车辆");
+        }
+        if (CarOrderStatus.CANCELED.equals(order.getOrderStatus())) {
+            if (order.getDepositPaidTime() != null) {
+                throw new ServiceException("已取消订单仍存在已付定金，须先完成退款后才能释放车辆");
+            }
+            if (vehicleReservationService != null) {
+                vehicleReservationService.releaseForOrder(id, reason);
+            }
+            return;
+        }
+        if (order.getFinalPaymentPaidTime() != null) {
+            throw new ServiceException("已支付尾款订单不能通过车辆释放入口取消");
+        }
+        String normalizedReason = reason == null || reason.isBlank() ? "后台释放车辆并取消订单" : reason.trim();
+        if (order.getDepositPaidTime() != null) {
+            universalPaymentService.refundCarDepositForOrder(id, normalizedReason);
+        } else {
+            universalPaymentService.closePendingPaymentInTransaction(
+                PaymentBizType.CAR_DEPOSIT, id, "ORDER_VEHICLE_RELEASED");
+        }
+        if (vehicleReservationService != null) {
+            vehicleReservationService.releaseForOrder(id, normalizedReason);
+        }
+        int rows = distOrderMapper.update(null, new LambdaUpdateWrapper<CarOrder>()
+            .eq(CarOrder::getId, id)
+            .isNull(CarOrder::getDeliveredTime)
+            .ne(CarOrder::getOrderStatus, CarOrderStatus.CANCELED)
+            .set(CarOrder::getOrderStatus, CarOrderStatus.CANCELED)
+            .set(CarOrder::getCancelledTime, LocalDateTime.now())
+            .set(CarOrder::getPurchaseStage, "cancelled")
+            .set(CarOrder::getRemark, normalizedReason)
+            .set(CarOrder::getUpdateBy, "vehicle-release"));
+        if (rows != 1) throw new ServiceException("订单状态已变化，请刷新后重试");
     }
 
     /**
@@ -831,7 +912,7 @@ public class OrderServiceImpl implements IOrderService
         if (distUserId == null) {
             throw new ServiceException("请先登录");
         }
-        CarOrder order = distOrderMapper.selectById(id);
+        CarOrder order = distOrderMapper.selectByIdForUpdate(id);
         if (order == null || (!Objects.equals(order.getUserId(), distUserId)
             && !Objects.equals(order.getCustomerUserId(), distUserId))) {
             throw new ServiceException("订单不存在或无权取消");
@@ -857,6 +938,10 @@ public class OrderServiceImpl implements IOrderService
         if (!CarOrderStatus.PENDING.equals(order.getOrderStatus())) {
             throw new ServiceException("当前订单状态不支持客户取消");
         }
+
+        // 与支付回调保持“订单 -> 支付流水”的锁顺序，并在同一事务内关闭待支付单。
+        universalPaymentService.closePendingPaymentInTransaction(
+            PaymentBizType.CAR_DEPOSIT, order.getId(), "APP_ORDER_CANCELLED");
 
         int updated = distOrderMapper.update(null, new LambdaUpdateWrapper<CarOrder>()
             // 订单状态是取消与提成冲正的并发裁决点，保证同一订单只执行一次资金回退。
@@ -887,6 +972,10 @@ public class OrderServiceImpl implements IOrderService
 
     /** 订单取消后仅释放仍由该订单锁定的实车，避免误改后续订单已重新锁定的库存。 */
     private void releaseLockedVehicle(Long orderId) {
+        if (vehicleReservationService != null) {
+            vehicleReservationService.releaseForOrder(orderId, "订单取消释放车辆");
+            return;
+        }
         carVehicleMapper.update(null, new LambdaUpdateWrapper<CarVehicle>()
             .eq(CarVehicle::getLockedOrderId, orderId)
             .eq(CarVehicle::getInventoryStatus, CarVehicleInventoryStatus.LOCKED)
@@ -1561,7 +1650,7 @@ public class OrderServiceImpl implements IOrderService
         if (id == null || dto == null) {
             throw new ServiceException("订单成本参数不能为空");
         }
-        CarOrder order = distOrderMapper.selectById(id);
+        CarOrder order = distOrderMapper.selectByIdForUpdate(id);
         if (order == null) {
             throw new ServiceException("订单不存在");
         }
@@ -1794,6 +1883,16 @@ public class OrderServiceImpl implements IOrderService
         // CarOrder 使用 PaymentType 枚举，而 App 订单详情 VO 按接口约定返回付款方式原始字符串（包括 free_car）。
         // BeanUtils 不会跨枚举和字符串类型复制该字段，必须显式转换，否则前端会把空值误判为全款订单。
         vo.setPaymentType(order.getPaymentType() == null ? null : order.getPaymentType().getValue());
+        if (vehicleReservationService != null && info != null && info.getVehicleId() != null) {
+            vo.setVehicleInventoryStatus(vehicleReservationService.getOrderVehicleStatus(order.getId()));
+            // 预占/释放审计字段属于实车表，订单快照只保存 VIN 和 vehicle_id；详情接口补齐当前车辆时间线。
+            CarVehicle vehicle = carVehicleMapper.selectById(info.getVehicleId());
+            if (vehicle != null) {
+                vo.setVehicleReservedTime(vehicle.getReservedTime());
+                vo.setVehicleReservationReleaseTime(vehicle.getReservationReleaseTime());
+                vo.setVehicleReservationReleaseReason(vehicle.getReservationReleaseReason());
+            }
+        }
         // 普通购车订单和免费车订单都共用牌证工单。先填充通用字段，确保 App 的临牌进度不会因
         // 订单类型不同而出现空值；免费车再额外镜像到 freeCarLicenseStatus 供其专用页面使用。
         CarOrderLicense license = fillLicenseProgress(vo, order);

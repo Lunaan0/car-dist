@@ -45,9 +45,9 @@ public class FinanceLedgerBusinessEventHandler implements BusinessEventHandler {
             LocalDateTime occurredAt = occurredText == null || occurredText.isBlank()
                 ? event.getOccurredAt() : LocalDateTime.parse(occurredText);
             if (BusinessEventTypes.PAYMENT_COMPLETED.equals(event.getEventType())) {
-                storeRevenueSnapshotService.recordPayment(bizType, bizId, amountCents, occurredAt);
+                storeRevenueSnapshotService.recordPayment(event.getEventId(), bizType, bizId, amountCents, occurredAt);
             } else {
-                storeRevenueSnapshotService.rollbackPayment(bizType, bizId, amountCents, occurredAt);
+                storeRevenueSnapshotService.rollbackPayment(event.getEventId(), bizType, bizId, amountCents, occurredAt);
             }
         }
         financeCenterService.onBusinessEvent(event.toOutboxSnapshot(objectMapper));

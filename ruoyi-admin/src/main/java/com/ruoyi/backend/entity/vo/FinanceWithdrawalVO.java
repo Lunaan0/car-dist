@@ -16,6 +16,16 @@ public class FinanceWithdrawalVO {
     private String bankName;
     private String cardHolder;
     private Long applyAmountCents;
+    private String payoutChannel;
+    private String payoutStatus;
+    private LocalDateTime payoutExpiresAt;
+    private String wechatOutBatchNo;
+    private String wechatOutDetailNo;
+    private String wechatTransferBillNo;
+    private String wechatFailureCode;
+    private String wechatFailureReason;
+    private LocalDateTime wechatLastQueryTime;
+    private LocalDateTime wechatCallbackTime;
     private String auditStatus;
     private String auditBy;
     private LocalDateTime auditTime;

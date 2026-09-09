@@ -20,4 +20,6 @@ public class SalesmanWithdrawalResultVO {
 
     @Schema(description = "审核状态")
     private String auditStatus;
+    private String payoutChannel;
+    private String payoutStatus;
 }

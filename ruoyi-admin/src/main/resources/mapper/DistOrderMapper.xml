@@ -23,6 +23,10 @@
                o.deposit_paid_time,
                o.contract_signed_time,
                o.final_payment_paid_time,
+               info.vehicle_id,
+               vehicle.inventory_status AS vehicle_inventory_status,
+               info.vin,
+               vehicle.reserved_time AS vehicle_reserved_time,
                o.commission_status,
                o.service_fee,
                o.service_fee_status,
@@ -32,6 +36,8 @@
         LEFT JOIN dist_user customer ON customer.id = o.customer_user_id
         LEFT JOIN dist_user creator ON creator.id = o.user_id AND o.customer_user_id IS NULL
         LEFT JOIN dist_store s ON s.id = o.store_id
+        LEFT JOIN car_order_info info ON info.order_id = o.id
+        LEFT JOIN car_vehicle vehicle ON vehicle.id = info.vehicle_id
         LEFT JOIN sys_user su ON su.user_id = o.handler_sys_user_id
         LEFT JOIN sys_dept sd ON sd.dept_id = o.handler_dept_id
         <where>

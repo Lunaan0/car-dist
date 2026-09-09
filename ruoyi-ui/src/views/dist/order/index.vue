@@ -51,6 +51,17 @@
           <span v-else>-</span>
         </template>
       </el-table-column>
+      <el-table-column label="实车状态" align="center" width="110">
+        <template slot-scope="scope">
+          <el-tag v-if="scope.row.vehicleInventoryStatus" size="small" :type="vehicleStatusType(scope.row.vehicleInventoryStatus)">
+            {{ formatVehicleStatus(scope.row.vehicleInventoryStatus) }}
+          </el-tag>
+          <span v-else>-</span>
+        </template>
+      </el-table-column>
+      <el-table-column label="VIN" align="center" prop="vin" width="155" show-overflow-tooltip>
+        <template slot-scope="scope">{{ scope.row.vin || '-' }}</template>
+      </el-table-column>
       <el-table-column label="尾款状态" align="center" width="165">
         <template slot-scope="scope">
           <template v-if="isNewPurchaseFlow(scope.row)">
@@ -92,6 +103,7 @@
           <el-button size="mini" type="text" icon="el-icon-view" @click="handleView(scope.row)" v-hasPermi="['order:query']">详情</el-button>
           <el-button size="mini" type="text" icon="el-icon-folder-opened" @click="handleVehicleArchive(scope.row)" v-hasPermi="['dist:vehicle-archive:query']">车辆档案</el-button>
           <el-button v-if="!scope.row.handlerSysUserId" size="mini" type="text" icon="el-icon-s-claim" @click="handleClaim(scope.row)" v-hasPermi="['order:edit']">领取</el-button>
+          <el-button v-if="(scope.row.vehicleInventoryStatus === 'reserved' || scope.row.vehicleInventoryStatus === 'locked') && !scope.row.contractSignedTime" size="mini" type="text" icon="el-icon-delete" @click="handleReleaseVehicle(scope.row)" v-hasPermi="['order:edit']">释放车辆</el-button>
           <el-button size="mini" type="text" icon="el-icon-coin" @click="handleFeeConfirmation(scope.row)" v-hasPermi="['order:edit']">费用确认</el-button>
           <el-button size="mini" type="text" icon="el-icon-document" @click="handleLicense(scope.row)" v-hasPermi="['dist:car-order-license:add']">牌证</el-button>
           <el-button v-if="scope.row.orderType === 'new_car' && !isFreeCarOrder(scope.row)" size="mini" type="text" icon="el-icon-present" @click="handleGifts(scope.row)" v-hasPermi="['dist:car-gift:list']">配套礼品</el-button>
@@ -131,6 +143,10 @@
         <el-descriptions-item v-if="isNewPurchaseFlow(detail)" label="合同生效时间">{{ parseTime(detail.contractSignedTime) || '-' }}</el-descriptions-item>
         <el-descriptions-item v-if="isNewPurchaseFlow(detail)" label="尾款结算时间">{{ parseTime(detail.finalPaymentPaidTime) || '-' }}</el-descriptions-item>
         <el-descriptions-item v-if="isNewPurchaseFlow(detail)" label="实车 VIN">{{ detail.vin || '-' }}</el-descriptions-item>
+        <el-descriptions-item v-if="isNewPurchaseFlow(detail)" label="实车状态">{{ formatVehicleStatus(detail.vehicleInventoryStatus) }}</el-descriptions-item>
+        <el-descriptions-item v-if="isNewPurchaseFlow(detail)" label="预占时间">{{ parseTime(detail.vehicleReservedTime) || '-' }}</el-descriptions-item>
+        <el-descriptions-item v-if="isNewPurchaseFlow(detail)" label="释放时间">{{ parseTime(detail.vehicleReservationReleaseTime) || '-' }}</el-descriptions-item>
+        <el-descriptions-item v-if="isNewPurchaseFlow(detail)" label="释放原因">{{ detail.vehicleReservationReleaseReason || '-' }}</el-descriptions-item>
         <el-descriptions-item label="员工交付费（元）">{{ fenToYuan(detail.serviceFee) }}</el-descriptions-item>
         <el-descriptions-item label="服务费状态">{{ formatServiceFeeStatus(detail.serviceFeeStatus) }}</el-descriptions-item>
         <el-descriptions-item label="订单总额">{{ fenToYuan(detail.totalAmount) }}</el-descriptions-item>
@@ -364,7 +380,7 @@
 </template>
 
 <script>
-import { allocateCarOrderVehicle, claimCarOrder, confirmCarOrderPayment, confirmCarOrderDelivery, confirmOrderFinalFees, createCarOrderDeliveryRectificationDraft, createCarOrderPayment, confirmMockCarOrderPayment, deleteCarOrderDeliveryMaterial, getCarOrder, getCarOrderDeliveryEmployees, getCarOrderDeliveryRecord, getCarOrderPayment, getOrderDepartmentTasks, listCarOrder, previewCarOrderDeliveryMaterial, refundCarOrderPayment, saveCarOrderDeliveryDraft, saveOrderFinalFees, updateOrderDepositAmount, uploadCarOrderDeliveryMaterial } from '@/api/dist/order'
+import { allocateCarOrderVehicle, claimCarOrder, confirmCarOrderPayment, confirmCarOrderDelivery, confirmOrderFinalFees, createCarOrderDeliveryRectificationDraft, createCarOrderPayment, confirmMockCarOrderPayment, deleteCarOrderDeliveryMaterial, getCarOrder, getCarOrderDeliveryEmployees, getCarOrderDeliveryRecord, getCarOrderPayment, getOrderDepartmentTasks, listCarOrder, previewCarOrderDeliveryMaterial, refundCarOrderPayment, releaseCarOrderVehicle, saveCarOrderDeliveryDraft, saveOrderFinalFees, updateOrderDepositAmount, uploadCarOrderDeliveryMaterial } from '@/api/dist/order'
 import { createCarOrderLicense } from '@/api/dist/carOrderLicense'
 
 export default {
@@ -644,6 +660,25 @@ export default {
       // 未识别编码可能来自历史订单或后续新增流程，统一以中文兜底，避免原始英文编码直接暴露在界面中。
       return value.indexOf('free_car_') === 0 ? '免费车流程处理中' : '购车流程处理中'
     },
+    formatVehicleStatus(value) {
+      return ({
+        available: '可售',
+        reserved: '支付中预占',
+        locked: '已锁定',
+        delivered: '已交付',
+        unavailable: '不可售'
+      })[value] || (value ? '未绑定' : '未绑定')
+    },
+    vehicleStatusType(value) {
+      return value === 'available' ? 'success' : ['reserved', 'locked'].includes(value) ? 'warning' : value === 'delivered' ? 'info' : 'danger'
+    },
+    canReleaseVehicle() {
+      return this.isNewPurchaseFlow(this.detail)
+        && ['reserved', 'locked'].includes(this.detail.vehicleInventoryStatus)
+        && !this.detail.deliveredTime
+        && !this.detail.contractSignedTime
+        && this.detail.orderStatus !== 'canceled'
+    },
     formatPaymentType(value, order) {
       if (this.isFreeCarOrder(order)) {
         return '免费车'
@@ -912,6 +947,17 @@ export default {
       }).then(() => {
         this.$modal.msgSuccess('领取成功')
         this.getList()
+      }).catch(() => {})
+    },
+    handleReleaseVehicle(row) {
+      this.$prompt('请输入释放原因', '释放车辆并取消订单', {
+        inputPattern: /\S+/,
+        inputErrorMessage: '释放原因不能为空'
+      }).then(({ value }) => {
+        return releaseCarOrderVehicle(row.id, value)
+      }).then(() => {
+        this.$modal.msgSuccess('车辆已释放，订单已取消')
+        this.refreshDetailAndList(row.id)
       }).catch(() => {})
     },
     handlePayment(row) {

@@ -33,17 +33,24 @@
           :default-width="380"
           :min-width="320"
           :max-width="520"
-          :default-expand-all="true"
+          :default-expand-all="treeMode !== 'LAZY'"
+          :default-expanded-keys="treeExpandedKeys"
+          :lazy="treeMode === 'LAZY'"
+          :load="loadTreeChildren"
+          is-leaf="leaf"
+          :filter-method="treeFilterMethod"
           :expand-on-click-node="false"
           @node-click="handleTreeNodeClick"
+          @search="handleTreeSearch"
           @refresh="loadTree"
         >
           <template slot="node" slot-scope="{ data }">
-            <span class="org-tree-node">
+            <span class="org-tree-node" :class="{ 'is-placeholder': data.placeholder }">
               <el-tooltip effect="dark" :content="data.label" placement="top" :open-delay="250">
                 <span class="org-tree-node__label">{{ data.label }}</span>
               </el-tooltip>
-              <span class="org-tree-node__badge" :class="{ danger: data.status }">{{ data.childrenCount || 0 }}人</span>
+              <span v-if="data.placeholder" class="org-tree-node__badge placeholder">待配置</span>
+              <span class="org-tree-node__badge" :class="{ danger: !data.placeholder && data.status }">{{ data.childrenCount || 0 }}人</span>
             </span>
           </template>
         </tree-panel>
@@ -396,7 +403,9 @@ import {
   getDistUserDashboard,
   getDistUserParentOptions,
   getDistUserStoreReferrerOptions,
-  getDistUserTree,
+  getDistUserTreeEntry,
+  getDistUserTreeChildren,
+  searchDistUserTree,
   refreshDistUserOrganization,
   listDistUser,
   listDistUserChangeLog,
@@ -430,6 +439,10 @@ export default {
       selectedTreeLabel: '全部组织',
       dashboard: {},
       treeData: [],
+      treeMode: 'FULL',
+      treeExpandedKeys: [],
+      treeSearchTimer: null,
+      treeSearchKeyword: '',
       memberList: [],
       memberTotal: 0,
       logList: [],
@@ -865,8 +878,12 @@ export default {
     },
     loadTree() {
       this.treeLoading = true
-      getDistUserTree().then(response => {
-        this.treeData = response.data || []
+      getDistUserTreeEntry().then(response => {
+        const result = response.data || {}
+        this.treeMode = result.mode || 'FULL'
+        this.treeExpandedKeys = result.expandedNodeIds || []
+        this.treeSearchKeyword = ''
+        this.treeData = result.nodes || []
         this.$nextTick(() => {
           const treePanel = this.getOrgTreePanel()
           if (treePanel) {
@@ -877,11 +894,84 @@ export default {
         this.treeLoading = false
       })
     },
+    treeFilterMethod(value, data) {
+      if (this.treeMode === 'LAZY') {
+        return true
+      }
+      if (!value) return true
+      return data.label && data.label.indexOf(value) !== -1
+    },
+    loadTreeChildren(node, resolve) {
+      const data = node && node.data
+      if (!data || data.childrenLoaded || (data.placeholder && !data.hasChildren)) {
+        resolve(data && data.children ? data.children : [])
+        return
+      }
+      const params = data.placeholder
+        ? {
+            placeholder: true,
+            placeholderType: data.placeholderType,
+            provinceName: data.provinceName,
+            cityName: data.cityName,
+            districtName: data.districtName
+          }
+        : { parentId: data.id }
+      getDistUserTreeChildren(params).then(response => {
+        data.childrenLoaded = true
+        data.children = response.data || []
+        data.hasChildren = data.children.length > 0
+        data.leaf = !data.hasChildren
+        resolve(data.children)
+      }).catch(() => {
+        // Element UI 2.x 没有 reject 回调，重置 Node 状态后允许下一次展开重试。
+        data.childrenLoaded = false
+        data.leaf = false
+        data.hasChildren = true
+        if (node) {
+          node.loaded = false
+          node.loading = false
+        }
+        resolve([])
+      })
+    },
+    handleTreeSearch(keyword) {
+      const value = String(keyword || '').trim()
+      this.treeSearchKeyword = value
+      if (this.treeMode !== 'LAZY') {
+        return
+      }
+      if (this.treeSearchTimer) {
+        clearTimeout(this.treeSearchTimer)
+        this.treeSearchTimer = null
+      }
+      if (value.length < 2) {
+        if (!value) {
+          this.loadTree()
+        }
+        return
+      }
+      this.treeSearchTimer = setTimeout(() => {
+        searchDistUserTree({ keyword: value, pageNum: 1, pageSize: 50 }).then(response => {
+          const result = response.data || {}
+          this.treeData = result.nodes || []
+          this.treeExpandedKeys = []
+          if (result.truncated) {
+            this.$message.warning('搜索结果超过50条，仅展示前50条')
+          }
+        }).catch(() => {
+          this.$message.error('组织树搜索失败，请重试')
+        }).finally(() => {
+          this.treeSearchTimer = null
+        })
+      }, 300)
+    },
     refreshOrganization() {
       this.treeLoading = true
       refreshDistUserOrganization().then(response => {
         const result = response.data || {}
-        this.$message.success(`组织关系已刷新，调整主体 ${result.companyChanges || 0} 个，账号 ${result.agentChanges || 0} 个`)
+        const unresolved = Number(result.unresolvedStoreCount || 0)
+        const message = `组织关系已刷新，调整主体 ${result.companyChanges || 0} 个，代理 ${result.agentChanges || 0} 个，门店 ${result.storeChanges || 0} 个`
+        this.$message.success(unresolved > 0 ? `${message}；${unresolved} 个门店因区域或绑定资料不完整未调整` : message)
         this.loadTree()
         this.loadDashboard()
         this.getMemberList()
@@ -953,6 +1043,10 @@ export default {
       }
     },
     handleTreeNodeClick(data) {
+      // 缺级节点只负责表达组织路径，不对应真实账号，也不能进入成员或日志作用域查询。
+      if (data && data.placeholder) {
+        return
+      }
       this.selectedTreeLabel = data.label
       this.queryParams.treeNodeId = data.id
       this.queryParams.pageNum = 1
@@ -1843,6 +1937,12 @@ export default {
   color: #c45656;
   background: #fff1f0;
   border-color: #f3c7c3;
+}
+
+.org-tree-node__badge.placeholder {
+  color: #a36b00;
+  background: #fff7e6;
+  border-color: #f2d29a;
 }
 
 ::v-deep .org-tree-panel {

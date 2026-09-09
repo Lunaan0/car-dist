@@ -97,7 +97,10 @@ service.interceptors.response.use(res => {
     return Promise.reject('无效的会话，或者会话已过期，请重新登录。')
   } else if (code === 500) {
     Message({ message: msg, type: 'error' })
-    return Promise.reject(new Error(msg))
+    const error = new Error(msg)
+    // 标记全局拦截器已经展示过错误，避免业务页面 catch 时再次弹出同一条提示。
+    error.__alreadyNotified = true
+    return Promise.reject(error)
   } else if (code === 601) {
     Message({ message: msg, type: 'warning' })
     return Promise.reject('error')
@@ -119,6 +122,8 @@ error => {
     message = "系统接口" + message.slice(-3) + "异常"
   }
   Message({ message: message, type: 'error', duration: 5 * 1000 })
+  // 网络错误/超时也已在此处提示，交给页面时不要重复展示。
+  error.__alreadyNotified = true
   return Promise.reject(error)
 }
 )

@@ -242,7 +242,8 @@ public class CarVehicleServiceImpl extends ServiceImpl<CarVehicleMapper, CarVehi
     }
 
     private boolean isSystemControlled(CarVehicleInventoryStatus status) {
-        return status == CarVehicleInventoryStatus.LOCKED
+        return status == CarVehicleInventoryStatus.RESERVED
+                || status == CarVehicleInventoryStatus.LOCKED
                 || status == CarVehicleInventoryStatus.SOLD
                 || status == CarVehicleInventoryStatus.DELIVERED;
     }

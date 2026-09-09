@@ -10,6 +10,7 @@ import lombok.Getter;
 @Getter
 public enum CarVehicleInventoryStatus implements BaseEnum<String> {
     AVAILABLE("available", "可售"),
+    RESERVED("reserved", "预占中"),
     LOCKED("locked", "已锁定"),
     SOLD("sold", "已售"),
     DELIVERED("delivered", "已交付"),

@@ -391,7 +391,7 @@
 import { exportDistReport, getDistReportOverview } from '@/api/dist/report'
 import InsightDonutChart from '../user/InsightDonutChart'
 
-const allBusinessTypes = ['new_car', 'accessory', 'charging', 'after_sale', 'referral', 'commission', 'equity']
+const allBusinessTypes = ['new_car', 'insurance', 'accessory', 'charging', 'after_sale', 'referral', 'commission', 'equity']
 
 function getDefaultDateRange() {
   const end = new Date()
@@ -472,7 +472,7 @@ export default {
   data() {
     return {
       loading: false,
-      defaultCommissionRemark: '当前佣金口径 = 转介绍收益流水 + 车辆交付服务费，其余业务统一分佣流水待接入后可继续扩展。',
+    defaultCommissionRemark: '佣金统计卡汇总转介绍收益与车辆交付服务费；保险分佣已进入统一财务台账及代理团队分红选单。',
       dateRange: getDefaultDateRange(),
       queryParams: {
         beginDate: '',
@@ -487,6 +487,7 @@ export default {
       trendPageSize: 10,
       businessTypeOptions: [
         { label: '新车', value: 'new_car' },
+        { label: '保险', value: 'insurance' },
         { label: '配件', value: 'accessory' },
         { label: '充电', value: 'charging' },
         { label: '售后', value: 'after_sale' },

@@ -28,6 +28,10 @@ public class OrderManagePageVo {
     private LocalDateTime depositPaidTime;
     private LocalDateTime contractSignedTime;
     private LocalDateTime finalPaymentPaidTime;
+    private Long vehicleId;
+    private String vehicleInventoryStatus;
+    private String vin;
+    private LocalDateTime vehicleReservedTime;
     private String commissionStatus;
     private Long serviceFee;
     private String serviceFeeStatus;

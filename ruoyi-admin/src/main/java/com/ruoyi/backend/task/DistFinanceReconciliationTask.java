@@ -3,6 +3,11 @@ package com.ruoyi.backend.task;
 import com.ruoyi.backend.service.IDistFinanceCenterService;
 import com.ruoyi.backend.service.ReferralIncomeProjectionService;
 import com.ruoyi.backend.service.StoreReferralService;
+import com.ruoyi.backend.mapper.DistFinanceWithdrawalMapper;
+import com.ruoyi.backend.entity.domain.DistFinanceWithdrawal;
+import com.ruoyi.backend.enums.WithdrawalPayoutStatus;
+
+import java.time.LocalDateTime;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.scheduling.annotation.Scheduled;
@@ -23,6 +28,7 @@ public class DistFinanceReconciliationTask {
     private final IDistFinanceCenterService financeCenterService;
     private final ReferralIncomeProjectionService referralIncomeProjectionService;
     private final StoreReferralService storeReferralService;
+    private final DistFinanceWithdrawalMapper withdrawalMapper;
 
     @Scheduled(cron = "${dist.finance.reconciliation.cron:0 15 * * * ?}")
     public void reconcileMissingLedgers() {
@@ -35,6 +41,26 @@ public class DistFinanceReconciliationTask {
             referralIncomeProjectionService.rebuildAll();
         } catch (Exception exception) {
             log.error("收益台账补偿对账失败", exception);
+        }
+    }
+
+    /**
+     * 微信转账只由服务端查询或验签回调推进。原生 App 回前台刷新只是一次额外查询，
+     * 该补偿任务负责应用未回前台、网络失败和确认超时三种情形。
+     */
+    @Scheduled(fixedDelayString = "${app.finance.wechat-transfer.reconcile-fixed-delay-ms:60000}")
+    public void reconcileWechatWithdrawals() {
+        for (DistFinanceWithdrawal withdrawal : withdrawalMapper.selectWechatTransfersForReconcile(100)) {
+            try {
+                if (WithdrawalPayoutStatus.WAITING_USER_CONFIRM.getValue().equals(withdrawal.getPayoutStatus())
+                    && withdrawal.getPayoutExpiresAt() != null && withdrawal.getPayoutExpiresAt().isBefore(LocalDateTime.now())) {
+                    financeCenterService.closeWechatTransfer(withdrawal.getId(), "用户确认收款超时");
+                } else {
+                    financeCenterService.queryWechatTransfer(withdrawal.getId());
+                }
+            } catch (Exception exception) {
+                log.warn("微信提现补偿查询失败，withdrawalId={}", withdrawal.getId(), exception);
+            }
         }
     }
 }

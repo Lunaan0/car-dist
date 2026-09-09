@@ -20,6 +20,8 @@ public class CarVehicleAdminVo {
     private String storeName;
     /** 保留枚举原始编码，供管理端表单回填和状态切换使用。 */
     private String inventoryStatus;
+    private Long reservedOrderId;
+    private LocalDateTime reservedTime;
     private Long lockedOrderId;
     private LocalDate productionDate;
 
@@ -27,6 +29,8 @@ public class CarVehicleAdminVo {
     @JsonFormat(pattern = "yyyy-MM-dd HH:mm:ss")
     private LocalDateTime arrivalTime;
     private LocalDateTime lockedTime;
+    private LocalDateTime reservationReleaseTime;
+    private String reservationReleaseReason;
     private LocalDateTime soldTime;
     private LocalDateTime deliveredTime;
     private String remark;

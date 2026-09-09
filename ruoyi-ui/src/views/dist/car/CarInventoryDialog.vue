@@ -24,7 +24,13 @@
       <el-table-column label="当前仓位/来源门店" prop="storeName" min-width="180"><template slot-scope="scope">{{ scope.row.storeName || '未分配' }}</template></el-table-column>
       <el-table-column label="库存状态" width="110"><template slot-scope="scope"><el-tag size="small" :type="statusType(scope.row.inventoryStatus)">{{ statusLabel(scope.row.inventoryStatus) }}</el-tag></template></el-table-column>
       <el-table-column label="到店时间" prop="arrivalTime" width="165"><template slot-scope="scope">{{ parseTime(scope.row.arrivalTime) || '-' }}</template></el-table-column>
-      <el-table-column label="锁定订单" prop="lockedOrderId" width="110"><template slot-scope="scope">{{ scope.row.lockedOrderId || '-' }}</template></el-table-column>
+      <el-table-column label="预占订单" width="110"><template slot-scope="scope">{{ scope.row.reservedOrderId || '-' }}</template></el-table-column>
+      <el-table-column label="预占时间" prop="reservedTime" width="165"><template slot-scope="scope">{{ parseTime(scope.row.reservedTime) || '-' }}</template></el-table-column>
+      <el-table-column label="锁定订单" width="110"><template slot-scope="scope">{{ scope.row.lockedOrderId || '-' }}</template></el-table-column>
+      <el-table-column label="释放记录" min-width="190"><template slot-scope="scope">
+        <div>{{ parseTime(scope.row.reservationReleaseTime) || '-' }}</div>
+        <div class="release-reason">{{ scope.row.reservationReleaseReason || '' }}</div>
+      </template></el-table-column>
       <el-table-column label="操作" fixed="right" width="130"><template slot-scope="scope">
         <el-button size="mini" type="text" :disabled="isSystemStatus(scope.row.inventoryStatus)" @click="openEdit(scope.row)" v-hasPermi="['dist:car:edit']">编辑</el-button>
         <el-button size="mini" type="text" :disabled="isSystemStatus(scope.row.inventoryStatus)" @click="remove(scope.row)" v-hasPermi="['dist:car:remove']">删除</el-button>
@@ -63,7 +69,7 @@ export default {
       loading: false, total: 0, vehicles: [], variants: [], stores: [], formOpen: false,
       query: { pageNum: 1, pageSize: 10, modelId: undefined, variantId: undefined, vin: undefined, inventoryStatus: undefined },
       form: this.emptyForm(),
-      inventoryStatusOptions: [{ label: '可售', value: 'available' }, { label: '已锁定', value: 'locked' }, { label: '已售', value: 'sold' }, { label: '已交付', value: 'delivered' }, { label: '不可售', value: 'unavailable' }],
+      inventoryStatusOptions: [{ label: '可售', value: 'available' }, { label: '预占中', value: 'reserved' }, { label: '已锁定', value: 'locked' }, { label: '已售', value: 'sold' }, { label: '已交付', value: 'delivered' }, { label: '不可售', value: 'unavailable' }],
       manualStatusOptions: [{ label: '可售', value: 'available' }, { label: '不可售', value: 'unavailable' }],
       // 实车库存表单校验：
       // - variantId/inventoryStatus：必选
@@ -106,12 +112,13 @@ export default {
     normalizeDateTimeValue(value) { return typeof value === 'string' ? value.replace('T', ' ') : (value || '') },
     remove(row) { this.$modal.confirm(`确认删除实车库存${row.vin ? ' VIN：' + row.vin : ''}吗？`).then(() => removeCarVehicle(row.id)).then(() => { this.$modal.msgSuccess('删除成功'); this.load() }).catch(() => {}) },
     statusLabel(status) { const item = this.inventoryStatusOptions.find(item => item.value === status); return item ? item.label : status },
-    statusType(status) { return status === 'available' ? 'success' : status === 'unavailable' ? 'info' : status === 'locked' ? 'warning' : 'danger' },
-    isSystemStatus(status) { return ['locked', 'sold', 'delivered'].includes(status) }
+    statusType(status) { return status === 'available' ? 'success' : status === 'unavailable' ? 'info' : ['reserved', 'locked'].includes(status) ? 'warning' : 'danger' },
+    isSystemStatus(status) { return ['reserved', 'locked', 'sold', 'delivered'].includes(status) }
   }
 }
 </script>
 
 <style scoped>
 .inventory-filter { margin-bottom: 10px; }
+.release-reason { color: #909399; font-size: 12px; white-space: normal; }
 </style>

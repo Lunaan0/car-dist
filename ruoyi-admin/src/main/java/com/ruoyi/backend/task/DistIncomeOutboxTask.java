@@ -246,9 +246,9 @@ public class DistIncomeOutboxTask {
         java.time.LocalDateTime occurredAt = timeText == null || timeText.isBlank()
             ? event.getCreateTime() : java.time.LocalDateTime.parse(timeText);
         if (BusinessEventTypes.PAYMENT_COMPLETED.equals(event.getEventType())) {
-            storeRevenueSnapshotService.recordPayment(bizType, bizId, amount, occurredAt);
+            storeRevenueSnapshotService.recordPayment(event.getEventId(), bizType, bizId, amount, occurredAt);
         } else {
-            storeRevenueSnapshotService.rollbackPayment(bizType, bizId, amount, occurredAt);
+            storeRevenueSnapshotService.rollbackPayment(event.getEventId(), bizType, bizId, amount, occurredAt);
         }
     }
 

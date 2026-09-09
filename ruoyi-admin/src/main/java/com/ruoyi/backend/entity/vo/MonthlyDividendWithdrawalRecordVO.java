@@ -14,6 +14,10 @@ public class MonthlyDividendWithdrawalRecordVO {
     private Long applyAmountCents;
     private String auditStatus;
     private String statusText;
+    private String payoutChannel;
+    private String payoutStatus;
+    private String nextAction;
+    private LocalDateTime payoutExpiresAt;
     private String bankName;
     private String paymentChannel;
     private String auditRemark;
