@@ -28,6 +28,8 @@ import com.ruoyi.backend.enums.PaymentType;
 import com.ruoyi.backend.mapper.DistContractSignRecordMapper;
 import com.ruoyi.backend.mapper.DistContractParticipantMapper;
 import com.ruoyi.backend.mapper.CarOrderInfoMapper;
+import com.ruoyi.backend.mapper.DistOrderMapper;
+import com.ruoyi.backend.enums.CarOrderStatus;
 import com.ruoyi.backend.mapper.DistCompanyMapper;
 import com.ruoyi.backend.mapper.DistContractTemplateMapper;
 import com.ruoyi.backend.service.ICarOrderService;
@@ -50,6 +52,7 @@ import com.ruoyi.common.exception.ServiceException;
 import com.ruoyi.common.utils.uuid.IdUtils;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -73,6 +76,7 @@ import static org.apache.commons.lang3.StringUtils.isNotBlank;
  */
 @Service
 @RequiredArgsConstructor
+@Slf4j
 public class DistContractSignRecordServiceImpl extends ServiceImpl<DistContractSignRecordMapper, DistContractSignRecord> implements IDistContractSignRecordService {
 
     private static final String CONFIRM_SOURCE_APP_MANUAL = "app_manual_confirm";
@@ -98,6 +102,7 @@ public class DistContractSignRecordServiceImpl extends ServiceImpl<DistContractS
     private final StoreEmploymentService storeEmploymentService;
     private final RegionQualificationService regionQualificationService;
     private final CarOrderInfoMapper carOrderInfoMapper;
+    private DistOrderMapper distOrderMapper;
     private final ObjectMapper objectMapper;
     private final TencentEssProperties tencentEssProperties;
     private final ContractSignProperties contractSignProperties;
@@ -108,6 +113,11 @@ public class DistContractSignRecordServiceImpl extends ServiceImpl<DistContractS
     private final MarketingManagerOnboardingService marketingManagerOnboardingService;
     private final OwnerReferralProgramService ownerReferralProgramService;
     private VehicleReservationService vehicleReservationService;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    void setDistOrderMapper(DistOrderMapper distOrderMapper) {
+        this.distOrderMapper = distOrderMapper;
+    }
 
     @org.springframework.beans.factory.annotation.Autowired
     void setVehicleReservationService(VehicleReservationService vehicleReservationService) {
@@ -1814,9 +1824,16 @@ public class DistContractSignRecordServiceImpl extends ServiceImpl<DistContractS
         if (orderId == null) {
             return;
         }
-        CarOrder order = carOrderService.getById(orderId);
+        // 合同回调与取消共用订单行锁，取消成功后回调只能保留合同审计事实，不能重新激活订单。
+        CarOrder order = distOrderMapper == null
+            ? carOrderService.getById(orderId) : distOrderMapper.selectByIdForUpdate(orderId);
         if (order == null) {
             throw new ServiceException("车辆订单不存在");
+        }
+        if (CarOrderStatus.CANCELED.equals(order.getOrderStatus())) {
+            log.warn("购车合同已签署但订单已取消，跳过订单摘要回写，orderId={}, contractId={}",
+                orderId, record.getId());
+            return;
         }
         if (!canSignPurchaseContract(order)) {
             throw new ServiceException(PaymentType.FREE_CAR.equals(order.getPaymentType())

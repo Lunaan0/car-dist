@@ -103,8 +103,10 @@
                s.store_name,
                v.inventory_status,
                v.reserved_order_id,
+               reserved_car_order.order_no AS reserved_order_no,
                v.reserved_time,
                v.locked_order_id,
+               locked_car_order.order_no AS locked_order_no,
                v.production_date,
                v.arrival_time,
                v.locked_time,
@@ -117,6 +119,8 @@
         INNER JOIN car_variant cv ON cv.id = v.variant_id
         INNER JOIN car_model m ON m.id = cv.model_id
         LEFT JOIN dist_store s ON s.id = v.store_id
+        LEFT JOIN car_order reserved_car_order ON reserved_car_order.id = v.reserved_order_id
+        LEFT JOIN car_order locked_car_order ON locked_car_order.id = v.locked_order_id
     </sql>
 
     <select id="selectAdminPage" resultType="com.ruoyi.backend.entity.vo.CarVehicleAdminVo">

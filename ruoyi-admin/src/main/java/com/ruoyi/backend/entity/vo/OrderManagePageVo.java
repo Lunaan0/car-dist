@@ -22,12 +22,18 @@ public class OrderManagePageVo {
     private String orderType;
     private String paymentType;
     private String orderStatus;
+    /** 已取消订单只允许查看历史信息。 */
+    private Boolean readOnly;
+    /** 当前订单是否允许发起取消流程。 */
+    private Boolean canCancel;
     private String purchaseStage;
     /** 定金原始金额，单位为分；null 表示等待后台确认。 */
     private Long depositAmountCents;
     private LocalDateTime depositPaidTime;
     private LocalDateTime contractSignedTime;
     private LocalDateTime finalPaymentPaidTime;
+    private LocalDateTime orderPaidTime;
+    private LocalDateTime deliveredTime;
     private Long vehicleId;
     private String vehicleInventoryStatus;
     private String vin;

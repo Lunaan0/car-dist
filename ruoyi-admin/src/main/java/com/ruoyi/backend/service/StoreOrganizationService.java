@@ -1,17 +1,21 @@
 package com.ruoyi.backend.service;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.metadata.IPage;
+import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.ruoyi.backend.entity.domain.DistCompany;
 import com.ruoyi.backend.entity.domain.DistStore;
 import com.ruoyi.backend.entity.domain.DistStoreEmployment;
 import com.ruoyi.backend.entity.domain.DistUser;
 import com.ruoyi.backend.entity.dto.StoreSalesmanStoreUpdateDTO;
+import com.ruoyi.backend.entity.vo.DistStoreOptionVO;
 import com.ruoyi.backend.entity.vo.StoreOrganizationVO;
 import com.ruoyi.backend.enums.DistUserRoleType;
 import com.ruoyi.backend.mapper.DistCompanyMapper;
 import com.ruoyi.backend.mapper.DistUserMapper;
 import com.ruoyi.common.exception.ServiceException;
+import com.ruoyi.common.utils.PageUtils;
 import com.ruoyi.common.utils.SecurityUtils;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
@@ -19,7 +23,6 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
 import java.util.ArrayList;
-import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -38,20 +41,37 @@ public class StoreOrganizationService {
     private static final String EMPLOYMENT_EFFECTIVE = "effective";
 
     private final FinanceSensitiveAccessPolicy accessPolicy;
+    private final DistAccessScopeService distAccessScopeService;
     private final IDistStoreService storeService;
     private final DistUserMapper userMapper;
     private final StoreEmploymentService storeEmploymentService;
     private final DistCompanyMapper companyMapper;
 
-    public List<StoreOrganizationVO> listOrganizations() {
+    public IPage<StoreOrganizationVO> listOrganizations(Integer pageNum, Integer pageSize) {
         accessPolicy.assertFinanceAccess();
-        List<DistStore> stores = storeService.getAll();
-        if (stores.isEmpty()) {
-            return List.of();
+        int currentPage = PageUtils.normalizePageNum(pageNum);
+        int currentSize = PageUtils.normalizePageSize(pageSize, 20, 100);
+        List<Long> scopedStoreIds = distAccessScopeService.resolveScopedStoreIds(true);
+        if (scopedStoreIds != null && scopedStoreIds.isEmpty()) {
+            return new Page<StoreOrganizationVO>(currentPage, currentSize, 0);
         }
-        Set<Long> storeIds = stores.stream().map(DistStore::getId).filter(Objects::nonNull).collect(Collectors.toSet());
+
+        // 先按门店主表分页，再为当前页批量组装人员，避免为了展示一页门店而加载全量门店和任职记录。
+        LambdaQueryWrapper<DistStore> storeQuery = new LambdaQueryWrapper<DistStore>()
+            .eq(DistStore::getStatus, "0")
+            .orderByAsc(DistStore::getStoreName)
+            .orderByAsc(DistStore::getId);
+        if (scopedStoreIds != null) {
+            storeQuery.in(DistStore::getId, scopedStoreIds);
+        }
+        IPage<DistStore> storePage = storeService.page(new Page<>(currentPage, currentSize), storeQuery);
+        List<DistStore> stores = storePage.getRecords();
+        if (stores == null || stores.isEmpty()) {
+            return storePage.convert(item -> null);
+        }
+        Set<Long> pageStoreIds = stores.stream().map(DistStore::getId).filter(Objects::nonNull).collect(Collectors.toSet());
         List<DistStoreEmployment> employments = storeEmploymentService.list(new LambdaQueryWrapper<DistStoreEmployment>()
-            .in(DistStoreEmployment::getStoreId, storeIds)
+            .in(DistStoreEmployment::getStoreId, pageStoreIds)
             .eq(DistStoreEmployment::getEmploymentStatus, EMPLOYMENT_EFFECTIVE)
             .isNull(DistStoreEmployment::getExpireAt));
         Set<Long> userIds = employments.stream().map(DistStoreEmployment::getUserId).filter(Objects::nonNull)
@@ -60,16 +80,23 @@ public class StoreOrganizationService {
         // 历史数据可能只写了 dist_user.store_id，尚未补齐任职记录；查询当前门店下的全部账号后再合并，
         // 才能让财务在门店组织页看见并调整这些存量业务员。
         List<DistUser> storeUsers = userMapper.selectList(new LambdaQueryWrapper<DistUser>()
-            .in(DistUser::getStoreId, storeIds));
+            .in(DistUser::getStoreId, pageStoreIds));
         storeUsers.stream().map(DistUser::getId).filter(Objects::nonNull).forEach(userIds::add);
         Map<Long, DistUser> users = userIds.isEmpty() ? Map.of() : userMapper.selectBatchIds(userIds).stream()
             .collect(Collectors.toMap(DistUser::getId, item -> item));
         Map<Long, List<DistStoreEmployment>> employmentByStore = employments.stream()
             .collect(Collectors.groupingBy(DistStoreEmployment::getStoreId));
 
-        return stores.stream().sorted(Comparator.comparing(DistStore::getStoreName, Comparator.nullsLast(String::compareTo)))
-            .map(store -> toOrganization(store, employmentByStore.get(store.getId()), users))
-            .toList();
+        return storePage.convert(store -> toOrganization(store, employmentByStore.get(store.getId()), users));
+    }
+
+    /**
+     * 转店操作需要展示当前数据范围内的全部可选门店，不能复用组织表当前页数据；
+     * 否则组织表翻页后会把其他页面的门店从下拉选项中错误地隐藏。
+     */
+    public List<DistStoreOptionVO> listOrganizationOptions() {
+        accessPolicy.assertFinanceAccess();
+        return storeService.listOptions();
     }
 
     @Transactional(rollbackFor = Exception.class)

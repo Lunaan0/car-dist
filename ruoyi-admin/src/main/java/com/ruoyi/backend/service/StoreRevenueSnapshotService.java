@@ -12,9 +12,11 @@ import com.ruoyi.backend.mapper.DistMaintenanceOrderMapper;
 import com.ruoyi.backend.mapper.DistOrderMapper;
 import com.ruoyi.backend.mapper.DistRescueOrderMapper;
 import com.ruoyi.backend.mapper.DistStoreRevenueDailySnapshotMapper;
+import com.ruoyi.backend.mapper.DistStoreRevenueEventMapper;
 import com.ruoyi.backend.mapper.DistStoreRevenueSnapshotMapper;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
 
@@ -30,22 +32,28 @@ public class StoreRevenueSnapshotService {
 
     private final DistStoreRevenueSnapshotMapper snapshotMapper;
     private final DistStoreRevenueDailySnapshotMapper dailySnapshotMapper;
+    private final DistStoreRevenueEventMapper eventMapper;
     private final DistOrderMapper carOrderMapper;
     private final DistAccessoryOrderMapper accessoryOrderMapper;
     private final DistMaintenanceOrderMapper maintenanceOrderMapper;
     private final DistRescueOrderMapper rescueOrderMapper;
     private final CarInsurancePolicyMapper insurancePolicyMapper;
 
-    public void recordPayment(PaymentBizType bizType, Long bizId, Long amountCents, LocalDateTime paidTime) {
-        adjust(bizType, bizId, amountCents, paidTime, 1);
+    @Transactional(rollbackFor = Exception.class)
+    public void recordPayment(String eventId, PaymentBizType bizType, Long bizId, Long amountCents,
+                              LocalDateTime paidTime) {
+        adjust(eventId, "PAYMENT_COMPLETED", bizType, bizId, amountCents, paidTime, 1);
     }
 
-    public void rollbackPayment(PaymentBizType bizType, Long bizId, Long amountCents, LocalDateTime paidTime) {
-        adjust(bizType, bizId, amountCents == null ? null : -amountCents, paidTime, -1);
+    @Transactional(rollbackFor = Exception.class)
+    public void rollbackPayment(String eventId, PaymentBizType bizType, Long bizId, Long amountCents,
+                                LocalDateTime paidTime) {
+        adjust(eventId, "PAYMENT_REFUNDED", bizType, bizId, amountCents == null ? null : -amountCents,
+            paidTime, -1);
     }
 
-    private void adjust(PaymentBizType bizType, Long bizId, Long deltaCents, LocalDateTime occurredTime,
-                        int orderCountDelta) {
+    private void adjust(String eventId, String eventType, PaymentBizType bizType, Long bizId, Long deltaCents,
+                        LocalDateTime occurredTime, int orderCountDelta) {
         if (bizId == null || deltaCents == null || deltaCents == 0L || occurredTime == null) {
             return;
         }
@@ -53,8 +61,21 @@ public class StoreRevenueSnapshotService {
         if (storeId == null) {
             return;
         }
+        String claimEventId = normalizeEventId(eventId, eventType, bizType, bizId, deltaCents, occurredTime);
+        if (eventMapper.claim(claimEventId, eventType, bizType.name(), bizId, deltaCents, occurredTime) != 1) {
+            return;
+        }
         snapshotMapper.adjustRevenue(storeId, deltaCents, occurredTime);
         dailySnapshotMapper.adjustDailyRevenue(storeId, occurredTime.toLocalDate(), deltaCents, orderCountDelta);
+    }
+
+    private String normalizeEventId(String eventId, String eventType, PaymentBizType bizType, Long bizId,
+                                    long amountCents, LocalDateTime occurredTime) {
+        if (eventId != null && !eventId.isBlank()) {
+            return eventId.trim();
+        }
+        // 仅兼容历史直接调用方；正式 Outbox/MQ 事件始终携带 eventId。
+        return "legacy:" + eventType + ":" + bizType.name() + ":" + bizId + ":" + amountCents + ":" + occurredTime;
     }
 
     private Long resolveStoreId(PaymentBizType bizType, Long bizId) {

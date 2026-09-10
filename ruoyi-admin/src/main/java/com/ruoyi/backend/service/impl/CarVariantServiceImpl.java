@@ -268,8 +268,8 @@ public class CarVariantServiceImpl extends ServiceImpl<CarVariantMapper, CarVari
     }
 
     /**
-     * 结构化整车参数只接受白名单中的非负数值。参数并非订单计价来源，因此不写入订单快照，
-     * 但必须在入库前标准化，保证 App、后台与后续报表能够按同一编码读取。
+     * 标准整车参数保存为统一单位的非负数值；自定义参数保存为 value/unit 对象，
+     * 让后台可以扩展参数名称、内容和单位，同时保持 App 端 Map 结构兼容。
      */
     private String normalizeSpecifications(String specificationsJson) {
         String normalized = trimToNull(specificationsJson);
@@ -278,16 +278,27 @@ public class CarVariantServiceImpl extends ServiceImpl<CarVariantMapper, CarVari
         }
         try {
             JsonNode root = objectMapper.readTree(normalized);
-            if (!root.isObject() || root.size() > SPECIFICATION_KEYS.size()) {
-                throw new ServiceException("整车参数必须是受支持字段组成的 JSON 对象");
+            if (!root.isObject() || root.size() > 50) {
+                throw new ServiceException("整车参数必须是 JSON 对象且不能超过50项");
             }
             Iterator<String> fields = root.fieldNames();
             while (fields.hasNext()) {
                 String field = fields.next();
                 JsonNode value = root.get(field);
-                if (!SPECIFICATION_KEYS.contains(field) || value == null || !value.isNumber()
-                    || value.decimalValue().signum() < 0) {
-                    throw new ServiceException("整车参数包含不支持的字段或非法数值");
+                if (field == null || field.trim().isEmpty() || value == null) {
+                    throw new ServiceException("整车参数名称和内容不能为空");
+                }
+                if (SPECIFICATION_KEYS.contains(field)) {
+                    if (!value.isNumber() || value.decimalValue().signum() < 0) {
+                        throw new ServiceException("标准整车参数必须是非负数值");
+                    }
+                    continue;
+                }
+                if (!value.isObject() || !value.has("value") || !value.has("unit")
+                    || value.get("value").isNull() || value.get("unit").isNull()
+                    || !StringUtils.hasText(value.get("unit").asText())
+                    || !StringUtils.hasText(value.get("value").asText())) {
+                    throw new ServiceException("自定义整车参数必须填写名称、内容和单位");
                 }
             }
             return objectMapper.writeValueAsString(root);

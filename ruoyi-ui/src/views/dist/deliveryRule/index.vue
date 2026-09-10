@@ -5,7 +5,7 @@
         <div class="hero-panel__eyebrow">全网统一配置中心</div>
         <h2 class="hero-panel__title">分佣规则、结算周期、提现门槛一次配置全网生效</h2>
         <p class="hero-panel__desc">
-          覆盖新车、配件、充电、售后四类业务，并支持门店 / 门店正式员工触发车辆交付服务费独立结算。
+          覆盖新车、保险、配件、充电、售后五类业务，并支持门店 / 门店正式员工触发车辆交付服务费独立结算。
         </p>
       </div>
       <div class="hero-panel__stats">
@@ -151,7 +151,7 @@
 
       <el-card shadow="never" class="config-card ratio-card">
         <div slot="header" class="config-card__header">
-          <span>四类业务分佣比例</span>
+          <span>五类业务分佣比例</span>
           <em>每类业务六级分佣总和不能超过 100%</em>
         </div>
         <el-table :data="form.businessRules" border class="ratio-table">
@@ -203,7 +203,7 @@
 import { getDeliveryRule, updateDeliveryRule } from '@/api/dist/deliveryRule'
 // 引入通用金额校验，与后端 DeliveryRuleConfigDTO 的 @NotNull @Min(0) 注解对齐
 // 说明：表格内 levelRates 各层级比例已有 :min="0" :max="100" 输入限制，
-//       合计列 danger 提示 + submitForm 拦截 + 后端 @DecimalMax(100) 形成四重保障
+//       合计列 danger 提示 + submitForm 拦截 + 后端比例校验形成多重保障
 import { amountRule } from '@/utils/dist-form-rules'
 
 const buildBusinessRules = () => ([
@@ -224,6 +224,13 @@ const buildBusinessRules = () => ([
   {
     businessType: 'charging',
     businessName: '充电',
+    enabled: true,
+    salesmanOrderRewardYuan: 0,
+    levelRates: { headquartersRate: 0, provinceRate: 0, cityRate: 0, districtRate: 0, storeRate: 0, salesmanRate: 0 }
+  },
+  {
+    businessType: 'insurance',
+    businessName: '保险',
     enabled: true,
     salesmanOrderRewardYuan: 0,
     levelRates: { headquartersRate: 0, provinceRate: 0, cityRate: 0, districtRate: 0, storeRate: 0, salesmanRate: 0 }
@@ -347,7 +354,8 @@ export default {
         const current = incomingMap[item.businessType] || {}
         return {
           businessType: item.businessType,
-          businessName: current.businessName || item.businessName,
+          // 业务名称由 businessType 唯一决定。不能让旧系统参数中已损坏的展示文字覆盖页面内置中文。
+          businessName: item.businessName,
           enabled: current.enabled !== undefined ? current.enabled : item.enabled,
           salesmanOrderRewardYuan: this.fenToYuanNumber(current.salesmanOrderRewardCents, item.salesmanOrderRewardYuan),
           levelRates: Object.assign({}, item.levelRates, current.levelRates || {})

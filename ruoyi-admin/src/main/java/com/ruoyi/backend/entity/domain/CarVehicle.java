@@ -55,8 +55,15 @@ public class CarVehicle extends BaseEntity {
      */
     private CarVehicleInventoryStatus inventoryStatus;
 
+    /** 支付单或待签合同暂时预占该车的订单ID。仅 RESERVED 状态使用。 */
+    private Long reservedOrderId;
+
+    /** 车辆预占时间。 */
+    private LocalDateTime reservedTime;
+
     /**
-     * 锁定该车的订单ID，关联 car_order.id
+     * 锁定该车的订单ID，关联 car_order.id。
+     * RESERVED 阶段使用 reservedOrderId，正式锁车后才写入本字段。
      */
     private Long lockedOrderId;
 
@@ -64,6 +71,12 @@ public class CarVehicle extends BaseEntity {
      * 锁定时间
      */
     private LocalDateTime lockedTime;
+
+    /** 预占释放时间。 */
+    private LocalDateTime reservationReleaseTime;
+
+    /** 预占释放原因。 */
+    private String reservationReleaseReason;
 
     /**
      * 售出时间

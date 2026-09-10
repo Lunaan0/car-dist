@@ -10,7 +10,7 @@ import lombok.EqualsAndHashCode;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 
-/** 财务结算单，冻结一组待结算现金台账后由财务确认和付款。 */
+/** 财务结算单，冻结一组待结算现金台账后由财务核税确认并转入可提现台账。 */
 @Data
 @EqualsAndHashCode(callSuper = true)
 @TableName("dist_finance_settlement")
@@ -42,7 +42,7 @@ public class DistFinanceSettlement extends BaseEntity {
     private LocalDateTime confirmedTime;
     private String paidBy;
     private LocalDateTime paidTime;
-    /** 线下或三方付款流水号，付款登记必须留存。 */
+    /** 历史结算付款凭证字段；新的实际付款凭证记录在提现单上。 */
     private String paymentVoucherNo;
     private String paymentChannel;
 }

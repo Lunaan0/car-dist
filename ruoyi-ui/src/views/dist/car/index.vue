@@ -229,9 +229,9 @@
       </el-table>
     </el-dialog>
 
-    <el-dialog :title="variantForm.id ? '编辑版本配置' : '新增版本配置'" :visible.sync="variantFormOpen" width="720px" append-to-body>
-      <el-form ref="variantFormRef" :model="variantForm" :rules="variantRules" label-width="100px">
-        <el-row :gutter="16">
+    <el-dialog :title="variantForm.id ? '编辑版本配置' : '新增版本配置'" :visible.sync="variantFormOpen" width="860px" custom-class="variant-form-dialog" append-to-body>
+      <el-form ref="variantFormRef" :model="variantForm" :rules="variantRules" label-width="120px">
+        <el-row class="variant-form-grid" :gutter="16">
           <el-col :span="12">
             <el-form-item label="版本名称" prop="name">
               <el-input v-model.trim="variantForm.name" maxlength="64" placeholder="如 智驾Pro版" />
@@ -273,23 +273,57 @@
           </el-col>
           <el-col :span="12">
             <el-form-item label="质保年限" prop="warrantyYears">
-              <el-input-number v-model="variantForm.warrantyYears" :min="0" :max="20" :precision="0" controls-position="right" style="width: 100%" />
+              <el-input-number v-model="variantForm.warrantyYears" :min="0" :max="20" :precision="0" controls-position="right" style="width: 100%" @change="handleWarrantyYearsChange" />
             </el-form-item>
           </el-col>
           <el-col :span="24">
             <el-form-item label="亮点配置">
-              <el-input v-model="variantForm.featuresText" type="textarea" :rows="4" placeholder="每行一项，如：L2智驾&#10;8155芯片" />
+              <div class="tag-editor">
+                <div class="tag-editor-list">
+                  <el-tag v-for="item in variantForm.featureTags" :key="item" closable size="small" @close="removeFeatureTag(item)">{{ item }}</el-tag>
+                  <el-input v-model.trim="variantForm.featureInput" class="tag-editor-input" size="small" placeholder="输入亮点后按 Enter" @keyup.enter.native.prevent="addFeatureTag" />
+                  <el-button type="text" size="mini" @click="addFeatureTag">添加</el-button>
+                </div>
+                <div class="form-tip">每个亮点单独确认，最多 20 项，重复内容会自动忽略。</div>
+              </div>
             </el-form-item>
           </el-col>
           <el-col :span="24">
-            <el-form-item label="整车参数(JSON)">
-              <el-input v-model.trim="variantForm.specificationsJson" type="textarea" :rows="4" maxlength="2000" show-word-limit placeholder='仅填写数值字段，例如：{"lengthMm":4800,"widthMm":1900,"heightMm":1650,"wheelbaseMm":2900,"maxPowerKw":230}' />
-              <div class="el-form-item__tip">支持：长/宽/高/轴距(mm)、整备质量(kg)、最大功率(kW)、最大扭矩(N·m)、电池容量(kWh)、快充时间(min)、0-100km/h(s)、综合油耗(L/100km)。</div>
+            <el-form-item label="整车参数">
+              <div class="spec-editor">
+                <div v-for="(item, index) in variantForm.specificationRows" :key="item.id" class="spec-row">
+                  <el-input v-if="item.isCustom" v-model.trim="item.customName" class="spec-key spec-custom-key" maxlength="64" placeholder="自定义参数名称" />
+                  <el-select v-else v-model="item.key" filterable placeholder="参数名称" class="spec-key" @change="handleSpecificationKeyChange(item)">
+                    <el-option v-if="item.key && !specificationOptions.some(option => option.key === item.key)" :label="item.key + '（历史字段）'" :value="item.key" disabled />
+                    <el-option v-for="option in specificationOptions" :key="option.key" :label="option.label" :value="option.key" :disabled="isSpecificationKeyUsed(option.key, index)" />
+                    <el-option label="自定义参数" value="__custom__" />
+                  </el-select>
+                  <el-input v-model.trim="item.value" class="spec-value" :placeholder="item.isCustom ? '请输入参数内容' : '请输入非负数值'" />
+                  <el-input v-if="item.isCustom" v-model.trim="item.unit" class="spec-unit-custom" maxlength="16" placeholder="单位" />
+                  <el-select v-else v-model="item.unit" class="spec-unit-select" placeholder="单位" @change="convertSpecificationUnit(item, $event)">
+                    <el-option v-for="unit in specificationUnitOptions(item.key)" :key="unit.value" :label="unit.label" :value="unit.value" />
+                  </el-select>
+                  <el-button v-if="item.isCustom" type="text" class="spec-switch" @click="resetCustomSpecificationRow(item)">标准</el-button>
+                  <el-button type="text" class="spec-remove" :disabled="variantForm.specificationRows.length === 1" @click="removeSpecificationRow(index)">删除</el-button>
+                </div>
+                <el-button type="primary" plain size="mini" icon="el-icon-plus" @click="addSpecificationRow">新增参数</el-button>
+                <div class="form-tip">标准参数会按统一单位保存；选择“自定义参数”后可填写名称、内容和单位。空行不会提交。</div>
+              </div>
             </el-form-item>
           </el-col>
-          <el-col :span="24">
+          <el-col v-if="hasWarranty" :span="24">
             <el-form-item label="质保范围" prop="warrantyScope">
-              <el-input v-model.trim="variantForm.warrantyScope" type="textarea" :rows="3" maxlength="1000" show-word-limit placeholder="质保年限大于 0 时必填，例如：三电系统、驱动总成及整车核心部件" />
+              <div class="tag-editor warranty-editor">
+                <div class="common-scope-list">
+                  <el-button v-for="item in warrantyScopeOptions" :key="item" size="mini" plain :type="isWarrantyScopeSelected(item) ? 'primary' : ''" @click="toggleWarrantyScope(item)">{{ item }}</el-button>
+                </div>
+                <div class="tag-editor-list">
+                  <el-tag v-for="item in variantForm.warrantyTags" :key="item" closable size="small" @close="removeWarrantyTag(item)">{{ item }}</el-tag>
+                  <el-input v-model.trim="variantForm.warrantyInput" class="tag-editor-input" size="small" placeholder="输入自定义范围后按 Enter" @keyup.enter.native.prevent="addWarrantyTag" />
+                  <el-button type="text" size="mini" @click="addWarrantyTag">添加</el-button>
+                </div>
+                <div class="form-tip">质保年限大于 0 年时至少选择或添加一项范围。</div>
+              </div>
             </el-form-item>
           </el-col>
           <el-col :span="24">
@@ -415,6 +449,20 @@ export default {
         { label: '增程式', value: 4 },
         { label: '氢燃料电池', value: 5 }
       ],
+      specificationOptions: [
+        { key: 'lengthMm', label: '车身长度', unit: 'mm', units: [{ value: 'mm', label: 'mm', factor: 1 }, { value: 'cm', label: 'cm', factor: 10 }, { value: 'm', label: 'm', factor: 1000 }] },
+        { key: 'widthMm', label: '车身宽度', unit: 'mm', units: [{ value: 'mm', label: 'mm', factor: 1 }, { value: 'cm', label: 'cm', factor: 10 }, { value: 'm', label: 'm', factor: 1000 }] },
+        { key: 'heightMm', label: '车身高度', unit: 'mm', units: [{ value: 'mm', label: 'mm', factor: 1 }, { value: 'cm', label: 'cm', factor: 10 }, { value: 'm', label: 'm', factor: 1000 }] },
+        { key: 'wheelbaseMm', label: '轴距', unit: 'mm', units: [{ value: 'mm', label: 'mm', factor: 1 }, { value: 'cm', label: 'cm', factor: 10 }, { value: 'm', label: 'm', factor: 1000 }] },
+        { key: 'curbWeightKg', label: '整备质量', unit: 'kg', units: [{ value: 'kg', label: 'kg', factor: 1 }, { value: 't', label: 't', factor: 1000 }] },
+        { key: 'maxPowerKw', label: '最大功率', unit: 'kW', units: [{ value: 'kW', label: 'kW', factor: 1 }, { value: 'PS', label: 'PS', factor: 0.73549875 }, { value: 'hp', label: 'hp', factor: 0.745699872 }] },
+        { key: 'maxTorqueNm', label: '最大扭矩', unit: 'N·m', units: [{ value: 'N·m', label: 'N·m', factor: 1 }, { value: 'kgf·m', label: 'kgf·m', factor: 9.80665 }] },
+        { key: 'batteryCapacityKwh', label: '电池容量', unit: 'kWh', units: [{ value: 'kWh', label: 'kWh', factor: 1 }, { value: 'Wh', label: 'Wh', factor: 0.001 }] },
+        { key: 'fastChargeMinutes', label: '快充时间', unit: 'min', units: [{ value: 'min', label: 'min', factor: 1 }, { value: 'h', label: 'h', factor: 60 }] },
+        { key: 'zeroToHundredSeconds', label: '0-100km/h 加速时间', unit: 's', units: [{ value: 's', label: 's', factor: 1 }] },
+        { key: 'fuelConsumptionLPer100Km', label: '综合油耗', unit: 'L/100km', units: [{ value: 'L/100km', label: 'L/100km', factor: 1 }, { value: 'km/L', label: 'km/L', inverse: true }] }
+      ],
+      warrantyScopeOptions: ['三电系统', '驱动总成', '发动机', '变速箱', '底盘', '整车核心部件'],
       // 车型表单校验：
       // - code/name/brand：必填 + 长度上限（编码 32、名称 64、品牌 32）
       // - category/status：必选
@@ -458,7 +506,7 @@ export default {
         // 默认展示开关：业务上必须明确（true/false），避免接口默认值丢失导致默认版本缺失
         isDefault: switchRequired('默认展示'),
         warrantyScope: [
-          ...conditionalRequiredRule('质保范围', () => Number(this.variantForm.warrantyYears) > 0),
+          ...conditionalRequiredRule('质保范围', () => Number(this.variantForm.warrantyYears) > 0 && !(this.variantForm.warrantyTags || []).length),
           ...lengthRule('质保范围', 1000)
         ]
       }
@@ -474,6 +522,9 @@ export default {
     // 品牌字段是否已选择值，用于区分选中/未选中的视觉样式
     isBrandSelected() {
       return !!(this.modelForm && this.modelForm.brand)
+    },
+    hasWarranty() {
+      return Number(this.variantForm && this.variantForm.warrantyYears) > 0
     }
   },
   created() {
@@ -516,7 +567,11 @@ export default {
         warrantyYears: 0,
         warrantyScope: '',
         isDefault: false,
-        featuresText: '',
+        featureTags: [],
+        featureInput: '',
+        warrantyTags: [],
+        warrantyInput: '',
+        specificationRows: [{ id: 1, key: '', value: '', unit: '', isCustom: false, customName: '' }],
         specificationsJson: '',
         remark: ''
       }
@@ -757,9 +812,15 @@ export default {
       this.variantForm = this.getVariantForm()
       this.variantForm.modelId = this.currentModel.id
       this.variantForm.isDefault = this.variantList.length === 0
+      this.variantForm.specificationRows = [{ id: Date.now(), key: '', value: '', unit: '', isCustom: false, customName: '' }]
       this.variantFormOpen = true
     },
     handleEditVariant(row) {
+      const specificationRows = this.specificationsToRows(row.specificationsJson)
+      const hasInvalidSpecifications = specificationRows.some(item => item.key && !this.specificationOptions.some(option => option.key === item.key))
+      if (hasInvalidSpecifications) {
+        this.$message.warning('该版本包含历史整车参数字段，请先清理后再保存')
+      }
       this.variantForm = {
         id: row.id,
         modelId: this.currentModel.id,
@@ -777,7 +838,11 @@ export default {
         warrantyYears: row.warrantyYears || 0,
         warrantyScope: row.warrantyScope || '',
         isDefault: row.isDefault,
-        featuresText: this.featuresToLines(row.features),
+        featureTags: this.featuresToArray(row.features),
+        featureInput: '',
+        warrantyTags: this.warrantyToArray(row.warrantyScope),
+        warrantyInput: '',
+        specificationRows,
         specificationsJson: row.specificationsJson || '',
         remark: row.remark || ''
       }
@@ -790,6 +855,24 @@ export default {
     submitVariant() {
       this.$refs.variantFormRef.validate(valid => {
         if (!valid) {
+          return
+        }
+        const activeRows = this.variantForm.specificationRows.filter(item => item.isCustom
+          ? String(item.customName || '').trim() || String(item.value || '').trim() || String(item.unit || '').trim()
+          : item.key || String(item.value || '').trim())
+        const keys = activeRows.map(item => item.isCustom ? String(item.customName || '').trim() : item.key).filter(Boolean)
+        if (activeRows.some(item => !item.isCustom && !this.specificationOptions.some(option => option.key === item.key))) {
+          this.$message.error('整车参数包含不支持的历史字段，请更换参数名称')
+          return
+        }
+        if (new Set(keys).size !== keys.length) {
+          this.$message.error('整车参数名称不能重复')
+          return
+        }
+        if (activeRows.some(item => item.isCustom
+          ? !String(item.customName || '').trim() || !String(item.value || '').trim() || !String(item.unit || '').trim()
+          : !item.key || Number.isNaN(Number(item.value)) || Number(item.value) < 0)) {
+          this.$message.error('请完善整车参数名称、内容和单位')
           return
         }
         const payload = {
@@ -807,10 +890,10 @@ export default {
           energyType: this.variantForm.energyType,
           seats: this.variantForm.seats,
           warrantyYears: this.variantForm.warrantyYears,
-          warrantyScope: this.variantForm.warrantyScope,
+          warrantyScope: this.hasWarranty ? this.variantForm.warrantyTags.join('\n') : null,
           isDefault: this.variantForm.isDefault,
-          features: JSON.stringify(this.featuresToArray(this.variantForm.featuresText)),
-          specificationsJson: this.variantForm.specificationsJson,
+          features: JSON.stringify(this.variantForm.featureTags),
+          specificationsJson: this.rowsToSpecificationsJson(),
           remark: this.variantForm.remark
         }
         const request = payload.id ? updateCarVariant(payload) : addCarVariant(payload)
@@ -882,8 +965,150 @@ export default {
       const arr = this.featuresToArray(features)
       return arr.length ? arr.join(' / ') : '-'
     },
-    featuresToLines(features) {
-      return this.featuresToArray(features).join('\n')
+    addFeatureTag() {
+      const value = String(this.variantForm.featureInput || '').trim()
+      if (value && !this.variantForm.featureTags.includes(value) && this.variantForm.featureTags.length < 20) {
+        this.variantForm.featureTags.push(value)
+      }
+      this.variantForm.featureInput = ''
+    },
+    removeFeatureTag(value) {
+      this.variantForm.featureTags = this.variantForm.featureTags.filter(item => item !== value)
+    },
+    warrantyToArray(value) {
+      return String(value || '').split(/\n|,|，/).map(item => item.trim()).filter(Boolean).filter((item, index, list) => list.indexOf(item) === index)
+    },
+    addWarrantyTag() {
+      const value = String(this.variantForm.warrantyInput || '').trim()
+      if (value && !this.variantForm.warrantyTags.includes(value)) {
+        this.variantForm.warrantyTags.push(value)
+      }
+      this.variantForm.warrantyInput = ''
+    },
+    removeWarrantyTag(value) {
+      this.variantForm.warrantyTags = this.variantForm.warrantyTags.filter(item => item !== value)
+    },
+    isWarrantyScopeSelected(value) {
+      return this.variantForm.warrantyTags.includes(value)
+    },
+    toggleWarrantyScope(value) {
+      if (this.isWarrantyScopeSelected(value)) {
+        this.removeWarrantyTag(value)
+      } else {
+        this.variantForm.warrantyTags.push(value)
+      }
+    },
+    handleWarrantyYearsChange(value) {
+      if (Number(value) <= 0) {
+        this.variantForm.warrantyTags = []
+        this.variantForm.warrantyInput = ''
+        this.$nextTick(() => {
+          if (this.$refs.variantFormRef) {
+            this.$refs.variantFormRef.clearValidate('warrantyScope')
+          }
+        })
+      }
+    },
+    specificationsToRows(value) {
+      let parsed = {}
+      try { parsed = value ? JSON.parse(value) : {} } catch (e) { parsed = {} }
+      const rows = Object.keys(parsed).map((key, index) => {
+        const item = parsed[key]
+        if (item && typeof item === 'object' && !Array.isArray(item) && Object.prototype.hasOwnProperty.call(item, 'value')) {
+          return { id: `${key}-${index}`, key: '__custom__', customName: key, value: item.value, unit: item.unit || '', isCustom: true, lastUnit: item.unit || '' }
+        }
+        const unit = this.specificationDefaultUnit(key)
+        return { id: `${key}-${index}`, key, value: item, unit, isCustom: false, customName: '', lastUnit: unit }
+      })
+      return rows.length ? rows : [{ id: Date.now(), key: '', value: '', unit: '', isCustom: false, customName: '' }]
+    },
+    rowsToSpecificationsJson() {
+      const result = {}
+      this.variantForm.specificationRows.forEach(item => {
+        const key = item.isCustom ? String(item.customName || '').trim() : String(item.key || '').trim()
+        const value = String(item.value === undefined || item.value === null ? '' : item.value).trim()
+        if (item.isCustom) {
+          if (key && value !== '' && String(item.unit || '').trim()) {
+            result[key] = { value, unit: String(item.unit).trim() }
+          }
+        } else if (key && value !== '') {
+          result[key] = this.specificationToBaseValue(key, item.unit, Number(value))
+        }
+      })
+      return Object.keys(result).length ? JSON.stringify(result) : null
+    },
+    addSpecificationRow() {
+      this.variantForm.specificationRows.push({ id: Date.now() + this.variantForm.specificationRows.length, key: '', value: '', unit: '', isCustom: false, customName: '' })
+    },
+    removeSpecificationRow(index) {
+      if (this.variantForm.specificationRows.length > 1) this.variantForm.specificationRows.splice(index, 1)
+    },
+    isSpecificationKeyUsed(key, currentIndex) {
+      return this.variantForm.specificationRows.some((item, index) => index !== currentIndex && !item.isCustom && item.key === key)
+    },
+    validateSpecificationKeys() {
+      const duplicate = this.variantForm.specificationRows.some((item, index, rows) => {
+        const name = item.isCustom ? String(item.customName || '').trim() : item.key
+        return name && rows.findIndex(other => (other.isCustom ? String(other.customName || '').trim() : other.key) === name) !== index
+      })
+      if (duplicate) this.$message.warning('整车参数名称不能重复')
+    },
+    specificationOption(key) {
+      return this.specificationOptions.find(option => option.key === key)
+    },
+    specificationDefaultUnit(key) {
+      const item = this.specificationOption(key)
+      return item ? item.unit : ''
+    },
+    specificationUnitOptions(key) {
+      const item = this.specificationOption(key)
+      return item ? item.units : []
+    },
+    handleSpecificationKeyChange(row) {
+      if (row.key === '__custom__') {
+        row.isCustom = true
+        row.customName = ''
+        row.value = ''
+        row.unit = ''
+        row.lastUnit = ''
+        return
+      }
+      row.isCustom = false
+      row.customName = ''
+      row.unit = this.specificationDefaultUnit(row.key)
+      row.lastUnit = row.unit
+      row.value = ''
+      this.validateSpecificationKeys()
+    },
+    resetCustomSpecificationRow(row) {
+      row.isCustom = false
+      row.key = ''
+      row.customName = ''
+      row.value = ''
+      row.unit = ''
+      row.lastUnit = ''
+    },
+    convertSpecificationUnit(row, nextUnit) {
+      const previousUnit = row.lastUnit || this.specificationDefaultUnit(row.key)
+      const value = Number(row.value)
+      if (row.value !== '' && Number.isFinite(value) && previousUnit && nextUnit && previousUnit !== nextUnit) {
+        const baseValue = this.specificationToBaseValue(row.key, previousUnit, value)
+        row.value = this.specificationFromBaseValue(row.key, nextUnit, baseValue)
+      }
+      row.lastUnit = nextUnit
+    },
+    specificationToBaseValue(key, unit, value) {
+      const option = this.specificationOption(key)
+      const unitMeta = option && option.units.find(item => item.value === unit)
+      if (!unitMeta) return value
+      return unitMeta.inverse ? (value === 0 ? 0 : 100 / value) : value * unitMeta.factor
+    },
+    specificationFromBaseValue(key, unit, value) {
+      const option = this.specificationOption(key)
+      const unitMeta = option && option.units.find(item => item.value === unit)
+      if (!unitMeta) return value
+      const result = unitMeta.inverse ? (value === 0 ? 0 : 100 / value) : value / unitMeta.factor
+      return Number(result.toFixed(6))
     },
     featuresToArray(features) {
       if (!features) {
@@ -985,5 +1210,144 @@ export default {
 .car-brand-select-dropdown .el-select-dropdown__item.is-disabled {
   color: #a8abb2;
   font-style: italic;
+}
+
+.tag-editor-list {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-height: 36px;
+  padding: 6px 8px;
+  border: 1px solid #dcdfe6;
+  border-radius: 4px;
+}
+
+.tag-editor-input {
+  flex: 1;
+  min-width: 180px;
+}
+
+.tag-editor-input ::v-deep .el-input__inner {
+  border: 0;
+  padding: 0 4px;
+}
+
+.form-tip {
+  margin-top: 6px;
+  color: #909399;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.common-scope-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.spec-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.spec-key { width: 220px; }
+.spec-custom-key { width: 220px; }
+.spec-value { flex: 1; }
+.spec-unit-select { width: 112px; }
+.spec-unit-custom { width: 112px; }
+.spec-switch { width: 34px; }
+.spec-remove { width: 42px; }
+
+@media (max-width: 900px) {
+  .spec-key { width: 170px; }
+  .spec-custom-key { width: 170px; }
+  .spec-unit-select { width: 92px; }
+  .spec-unit-custom { width: 92px; }
+}
+</style>
+
+<style>
+/* 版本配置弹窗 append-to-body 后不带当前组件的 scoped 属性，必须使用弹窗级全局规则。
+ * 通过 Grid 固定每个字段所在的列，彻底覆盖 Element UI el-col 的 float 布局。 */
+.variant-form-dialog .variant-form-grid {
+  display: grid;
+  direction: ltr !important;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  grid-auto-flow: row;
+  column-gap: 16px;
+  margin-left: 0;
+  margin-right: 0;
+}
+
+.variant-form-dialog .variant-form-grid > .el-col {
+  float: none !important;
+  display: block !important;
+  width: auto !important;
+  min-width: 0;
+  padding-left: 0 !important;
+  padding-right: 0 !important;
+  vertical-align: initial;
+}
+
+.variant-form-dialog,
+.variant-form-dialog .el-dialog,
+.variant-form-dialog .el-dialog__body,
+.variant-form-dialog .el-form {
+  direction: ltr !important;
+}
+
+.variant-form-dialog .variant-form-grid > .el-col.el-col-24 {
+  grid-column: 1 / -1;
+}
+
+/* 明确指定前 12 个元信息字段的位置，避免历史主题样式或 el-col 扩展规则改变自动放置顺序。 */
+.variant-form-dialog .variant-form-grid > .el-col:nth-child(odd):nth-child(-n+11) {
+  grid-column: 1 !important;
+}
+
+.variant-form-dialog .variant-form-grid > .el-col:nth-child(even):nth-child(-n+12) {
+  grid-column: 2 !important;
+}
+
+.variant-form-dialog .variant-form-grid > .el-col:nth-child(n+13) {
+  grid-column: 1 / -1 !important;
+}
+
+.variant-form-dialog .variant-form-grid .el-form-item {
+  position: relative;
+  margin-bottom: 28px;
+}
+
+.variant-form-dialog .variant-form-grid .el-form-item__error {
+  position: absolute;
+  top: 100%;
+  left: 0;
+  padding-top: 2px;
+  line-height: 18px;
+}
+
+.variant-form-dialog .variant-form-grid .el-form-item__label {
+  white-space: nowrap;
+}
+
+.variant-form-dialog .el-dialog__body {
+  max-height: calc(100vh - 190px);
+  overflow-y: auto;
+  padding: 20px 24px 8px;
+}
+
+@media (max-width: 768px) {
+  .variant-form-dialog .variant-form-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .variant-form-dialog .variant-form-grid > .el-col.el-col-12,
+  .variant-form-dialog .variant-form-grid > .el-col.el-col-24 {
+    grid-column: 1;
+  }
 }
 </style>

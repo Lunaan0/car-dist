@@ -47,7 +47,7 @@
       </el-table-column>
       <el-table-column label="购车阶段" align="center" width="130">
         <template slot-scope="scope">
-          <el-tag v-if="isNewPurchaseFlow(scope.row)" size="small" effect="plain">{{ formatPurchaseStage(scope.row.purchaseStage) }}</el-tag>
+          <el-tag v-if="isNewPurchaseFlow(scope.row) && !['canceled', 'cancelled'].includes(scope.row.orderStatus)" size="small" effect="plain">{{ formatPurchaseStage(scope.row.purchaseStage) }}</el-tag>
           <span v-else>-</span>
         </template>
       </el-table-column>
@@ -102,11 +102,13 @@
         <template slot-scope="scope">
           <el-button size="mini" type="text" icon="el-icon-view" @click="handleView(scope.row)" v-hasPermi="['order:query']">详情</el-button>
           <el-button size="mini" type="text" icon="el-icon-folder-opened" @click="handleVehicleArchive(scope.row)" v-hasPermi="['dist:vehicle-archive:query']">车辆档案</el-button>
-          <el-button v-if="!scope.row.handlerSysUserId" size="mini" type="text" icon="el-icon-s-claim" @click="handleClaim(scope.row)" v-hasPermi="['order:edit']">领取</el-button>
-          <el-button v-if="(scope.row.vehicleInventoryStatus === 'reserved' || scope.row.vehicleInventoryStatus === 'locked') && !scope.row.contractSignedTime" size="mini" type="text" icon="el-icon-delete" @click="handleReleaseVehicle(scope.row)" v-hasPermi="['order:edit']">释放车辆</el-button>
-          <el-button size="mini" type="text" icon="el-icon-coin" @click="handleFeeConfirmation(scope.row)" v-hasPermi="['order:edit']">费用确认</el-button>
-          <el-button size="mini" type="text" icon="el-icon-document" @click="handleLicense(scope.row)" v-hasPermi="['dist:car-order-license:add']">牌证</el-button>
-          <el-button v-if="scope.row.orderType === 'new_car' && !isFreeCarOrder(scope.row)" size="mini" type="text" icon="el-icon-present" @click="handleGifts(scope.row)" v-hasPermi="['dist:car-gift:list']">配套礼品</el-button>
+          <el-button v-if="!isCanceled(scope.row) && !scope.row.handlerSysUserId" size="mini" type="text" icon="el-icon-s-claim" @click="handleClaim(scope.row)" v-hasPermi="['order:edit']">领取</el-button>
+          <el-button v-if="!isCanceled(scope.row) && (scope.row.vehicleInventoryStatus === 'reserved' || scope.row.vehicleInventoryStatus === 'locked') && !scope.row.contractSignedTime && !scope.row.depositPaidTime" size="mini" type="text" icon="el-icon-delete" @click="handleReleaseVehicle(scope.row)" v-hasPermi="['order:edit']">释放车辆</el-button>
+          <el-button v-if="canCancelBeforeDepositConfirmation(scope.row)" size="mini" type="text" icon="el-icon-close" @click="handleCancelBeforeDepositConfirmation(scope.row)" v-hasPermi="['order:edit']">取消订单</el-button>
+          <el-button v-if="canRefundDeposit(scope.row)" size="mini" type="text" icon="el-icon-money" @click="handleRefundDeposit(scope.row)" v-hasPermi="['order:edit']">退定金</el-button>
+          <el-button v-if="!isCanceled(scope.row)" size="mini" type="text" icon="el-icon-coin" @click="handleFeeConfirmation(scope.row)" v-hasPermi="['order:edit']">费用确认</el-button>
+          <el-button v-if="!isCanceled(scope.row)" size="mini" type="text" icon="el-icon-document" @click="handleLicense(scope.row)" v-hasPermi="['dist:car-order-license:add']">牌证</el-button>
+          <el-button v-if="!isCanceled(scope.row) && scope.row.orderType === 'new_car' && !isFreeCarOrder(scope.row)" size="mini" type="text" icon="el-icon-present" @click="handleGifts(scope.row)" v-hasPermi="['dist:car-gift:list']">配套礼品</el-button>
         </template>
       </el-table-column>
     </el-table>
@@ -130,7 +132,7 @@
       <el-descriptions :column="2" border>
         <el-descriptions-item label="订单编号">{{ detail.orderNo || '-' }}</el-descriptions-item>
         <el-descriptions-item label="订单状态">{{ formatOrderStatus(detail.orderStatus) }}</el-descriptions-item>
-        <el-descriptions-item label="购车阶段">{{ isNewPurchaseFlow(detail) ? formatPurchaseStage(detail.purchaseStage) : '-' }}</el-descriptions-item>
+        <el-descriptions-item label="购车阶段">{{ isNewPurchaseFlow(detail) && !['canceled', 'cancelled'].includes(detail.orderStatus) ? formatPurchaseStage(detail.purchaseStage) : '-' }}</el-descriptions-item>
         <el-descriptions-item label="定金金额">{{ displayDepositAmount(detail.depositAmountCents) }}</el-descriptions-item>
         <el-descriptions-item label="客户姓名">{{ detail.customerName || '-' }}</el-descriptions-item>
         <el-descriptions-item label="客户手机号">{{ detail.customerPhone || '-' }}</el-descriptions-item>
@@ -154,12 +156,14 @@
         <el-descriptions-item label="贷款金额">{{ fenToYuan(detail.loanAmountCents) }}</el-descriptions-item>
         <el-descriptions-item label="月供">{{ fenToYuan(detail.monthlyPaymentCents) }}</el-descriptions-item>
         <el-descriptions-item label="创建时间">{{ parseTime(detail.createTime) || '-' }}</el-descriptions-item>
+        <el-descriptions-item v-if="['canceled', 'cancelled'].includes(detail.orderStatus)" label="取消时间">{{ parseTime(detail.cancelledTime) || '-' }}</el-descriptions-item>
+        <el-descriptions-item v-if="['canceled', 'cancelled'].includes(detail.orderStatus)" label="取消原因">{{ detail.cancelReason || '-' }}</el-descriptions-item>
         <el-descriptions-item label="质保年限">{{ detail.warrantyYears || 0 }} 年</el-descriptions-item>
         <el-descriptions-item label="质保起止">{{ detail.warrantyStartDate || '-' }} 至 {{ detail.warrantyEndDate || '-' }}</el-descriptions-item>
         <el-descriptions-item label="质保范围" :span="2">{{ detail.warrantyScope || '-' }}</el-descriptions-item>
       </el-descriptions>
       <el-alert
-        v-if="isNewPurchaseFlow(detail) && detail.flowBlockingReason"
+        v-if="isNewPurchaseFlow(detail) && detail.flowBlockingReason && !isReadOnly(detail)"
         :title="detail.flowBlockingReason"
         :type="detail.flowNextAction === 'DELIVERY_PREPARATION' ? 'success' : 'warning'"
         :closable="false"
@@ -182,6 +186,14 @@
           >{{ flowNextActionText }}</el-button>
         </template>
       </el-alert>
+      <el-alert
+        v-if="isReadOnly(detail)"
+        title="订单已取消，仅支持查看历史信息，不能继续推进或修改"
+        type="info"
+        :closable="false"
+        show-icon
+        class="flow-guidance"
+      />
       <div class="detail-section-title">配套礼品</div>
       <el-table :data="detail.gifts || []" size="mini" border empty-text="暂未配置配套礼品">
         <el-table-column label="礼品名称" prop="giftName" min-width="160" />
@@ -222,7 +234,7 @@
           </el-table-column>
           <el-table-column label="操作" width="100" align="center">
             <template slot-scope="scope">
-              <el-button v-if="canNavigateDepartmentTask(scope.row)" type="text" size="mini" icon="el-icon-right" @click="navigateDepartmentTask(scope.row)">前往处理</el-button>
+              <el-button v-if="!isReadOnly(detail) && canNavigateDepartmentTask(scope.row)" type="text" size="mini" icon="el-icon-right" @click="navigateDepartmentTask(scope.row)">前往处理</el-button>
               <span v-else>-</span>
             </template>
           </el-table-column>
@@ -230,13 +242,14 @@
       </template>
       <div slot="footer" class="dialog-footer">
         <el-button v-if="canUpdateDeposit" type="primary" icon="el-icon-coin" @click="handleDepositAmount(detail)" v-hasPermi="['order:edit']">{{ detail.depositAmountCents == null ? '设置定金' : '调整定金' }}</el-button>
-        <el-button v-if="isNewPurchaseFlow(detail)" icon="el-icon-coin" @click="handleFeeConfirmation(detail)" v-hasPermi="['order:edit']">费用确认</el-button>
+        <el-button v-if="isNewPurchaseFlow(detail) && !isReadOnly(detail)" icon="el-icon-coin" @click="handleFeeConfirmation(detail)" v-hasPermi="['order:edit']">费用确认</el-button>
         <el-button v-if="canAllocateVehicle" type="primary" icon="el-icon-truck" @click="handleAllocateVehicle(detail)" v-hasPermi="['order:edit']">分配实车</el-button>
-        <el-button v-if="!isNewPurchaseFlow(detail) && !payment.id && !detail.orderPaidTime" type="primary" @click="handleCreatePayment(detail)">发起模拟支付</el-button>
-        <el-button v-if="!isNewPurchaseFlow(detail) && payment.status === 'PENDING' && payment.paymentEnvironment === 'mock'" type="primary" @click="handleMockPayment(detail)">模拟支付成功</el-button>
-        <el-button v-if="!isNewPurchaseFlow(detail) && payment.status === 'PAID' && !detail.deliveredTime" type="danger" @click="handleRefundPayment(detail)">退款</el-button>
-        <el-button v-if="!isNewPurchaseFlow(detail) && !detail.orderPaidTime && payment.status !== 'PENDING'" type="primary" @click="handlePayment(detail)">确认收款</el-button>
-        <el-button v-if="canRegisterDelivery" type="primary" @click="handleDelivery(detail)">登记交车资料</el-button>
+        <el-button v-if="canRefundDeposit(detail)" type="danger" icon="el-icon-money" @click="handleRefundDeposit(detail)" v-hasPermi="['order:edit']">退定金</el-button>
+        <el-button v-if="!isReadOnly(detail) && !isNewPurchaseFlow(detail) && !payment.id && !detail.orderPaidTime" type="primary" @click="handleCreatePayment(detail)">发起模拟支付</el-button>
+        <el-button v-if="!isReadOnly(detail) && !isNewPurchaseFlow(detail) && payment.status === 'PENDING' && payment.paymentEnvironment === 'mock'" type="primary" @click="handleMockPayment(detail)">模拟支付成功</el-button>
+        <el-button v-if="!isReadOnly(detail) && !isNewPurchaseFlow(detail) && payment.status === 'PAID' && !detail.deliveredTime" type="danger" @click="handleRefundPayment(detail)">退款</el-button>
+        <el-button v-if="!isReadOnly(detail) && !isNewPurchaseFlow(detail) && !detail.orderPaidTime && payment.status !== 'PENDING'" type="primary" @click="handlePayment(detail)">确认收款</el-button>
+        <el-button v-if="canRegisterDelivery && !isReadOnly(detail)" type="primary" @click="handleDelivery(detail)">登记交车资料</el-button>
         <el-button @click="detailOpen = false">关闭</el-button>
       </div>
     </el-dialog>
@@ -380,7 +393,7 @@
 </template>
 
 <script>
-import { allocateCarOrderVehicle, claimCarOrder, confirmCarOrderPayment, confirmCarOrderDelivery, confirmOrderFinalFees, createCarOrderDeliveryRectificationDraft, createCarOrderPayment, confirmMockCarOrderPayment, deleteCarOrderDeliveryMaterial, getCarOrder, getCarOrderDeliveryEmployees, getCarOrderDeliveryRecord, getCarOrderPayment, getOrderDepartmentTasks, listCarOrder, previewCarOrderDeliveryMaterial, refundCarOrderPayment, releaseCarOrderVehicle, saveCarOrderDeliveryDraft, saveOrderFinalFees, updateOrderDepositAmount, uploadCarOrderDeliveryMaterial } from '@/api/dist/order'
+import { allocateCarOrderVehicle, cancelCarOrderBeforeDepositConfirmation, claimCarOrder, confirmCarOrderPayment, confirmCarOrderDelivery, confirmOrderFinalFees, createCarOrderDeliveryRectificationDraft, createCarOrderPayment, confirmMockCarOrderPayment, deleteCarOrderDeliveryMaterial, getCarOrder, getCarOrderDeliveryEmployees, getCarOrderDeliveryRecord, getCarOrderPayment, getOrderDepartmentTasks, listCarOrder, previewCarOrderDeliveryMaterial, refundCarOrderPayment, refundCarOrderDepositAndCancel, releaseCarOrderVehicle, saveCarOrderDeliveryDraft, saveOrderFinalFees, updateOrderDepositAmount, uploadCarOrderDeliveryMaterial } from '@/api/dist/order'
 import { createCarOrderLicense } from '@/api/dist/carOrderLicense'
 
 export default {
@@ -490,11 +503,13 @@ export default {
     },
     canAllocateVehicle() {
       return this.isNewPurchaseFlow(this.detail)
+        && !this.isReadOnly(this.detail)
         && (this.isFreeCarOrder(this.detail) || this.detail.depositPaidTime)
         && this.detail.contractSignedTime && !this.detail.vehicleId && !this.detail.deliveredTime
     },
     canUpdateDeposit() {
       return this.isNewPurchaseFlow(this.detail)
+        && !this.isReadOnly(this.detail)
         && !this.detail.depositPaidTime
         && !this.detail.deliveredTime
         && this.detail.orderStatus !== 'canceled'
@@ -508,7 +523,7 @@ export default {
     deliveryBlockingReason() {
       if (!this.detail || !this.detail.id) return '订单详情尚未加载完成'
       if (this.detail.deliveredTime) return '订单已经完成正式交付'
-      if (this.detail.orderStatus === 'canceled') return '订单已经取消，不能登记交车资料'
+      if (this.isCanceled(this.detail)) return '订单已经取消，不能登记交车资料'
       if (this.detail.orderStatus === 'completed') return '订单已经完成，不能重复登记交车资料'
       const paidTime = this.isNewPurchaseFlow(this.detail)
         ? this.detail.finalPaymentPaidTime
@@ -674,10 +689,44 @@ export default {
     },
     canReleaseVehicle() {
       return this.isNewPurchaseFlow(this.detail)
+        && !this.isReadOnly(this.detail)
         && ['reserved', 'locked'].includes(this.detail.vehicleInventoryStatus)
         && !this.detail.deliveredTime
         && !this.detail.contractSignedTime
         && this.detail.orderStatus !== 'canceled'
+    },
+    canCancelBeforeDepositConfirmation(order) {
+      return Boolean(order
+        && !this.isReadOnly(order)
+        && ['new_car', 'used_car'].includes(order.orderType)
+        && order.purchaseStage === 'wait_deposit_confirmation'
+        && order.depositAmountCents == null
+        && order.vehicleId == null
+        && !order.depositPaidTime
+        && !order.finalPaymentPaidTime
+        && !order.orderPaidTime
+        && !order.contractSignedTime
+        && !order.deliveredTime
+        && order.orderStatus !== 'canceled'
+        && order.orderStatus !== 'cancelled')
+    },
+    canRefundDeposit(order) {
+      return Boolean(order
+        && !this.isReadOnly(order)
+        && ['new_car', 'used_car'].includes(order.orderType)
+        && order.depositPaidTime
+        && !order.finalPaymentPaidTime
+        && !order.orderPaidTime
+        && !order.contractSignedTime
+        && !order.deliveredTime
+        && order.orderStatus !== 'canceled'
+        && order.orderStatus !== 'cancelled')
+    },
+    isCanceled(order) {
+      return Boolean(order && ['canceled', 'cancelled'].includes(String(order.orderStatus || '').toLowerCase()))
+    },
+    isReadOnly(order) {
+      return Boolean(order && (order.readOnly === true || this.isCanceled(order)))
     },
     formatPaymentType(value, order) {
       if (this.isFreeCarOrder(order)) {
@@ -957,6 +1006,28 @@ export default {
         return releaseCarOrderVehicle(row.id, value)
       }).then(() => {
         this.$modal.msgSuccess('车辆已释放，订单已取消')
+        this.refreshDetailAndList(row.id)
+      }).catch(() => {})
+    },
+    handleRefundDeposit(row) {
+      this.$prompt('请输入退定金原因', '退定金并取消订单', {
+        inputPattern: /\S+/,
+        inputErrorMessage: '退定金原因不能为空'
+      }).then(({ value }) => {
+        return refundCarOrderDepositAndCancel(row.id, value)
+      }).then(() => {
+        this.$modal.msgSuccess('定金已退回，订单已取消')
+        this.refreshDetailAndList(row.id)
+      }).catch(() => {})
+    },
+    handleCancelBeforeDepositConfirmation(row) {
+      this.$prompt('请输入取消原因', '取消订单', {
+        inputPattern: /\S+/,
+        inputErrorMessage: '取消原因不能为空'
+      }).then(({ value }) => {
+        return cancelCarOrderBeforeDepositConfirmation(row.id, value)
+      }).then(() => {
+        this.$modal.msgSuccess('订单已取消')
         this.refreshDetailAndList(row.id)
       }).catch(() => {})
     },

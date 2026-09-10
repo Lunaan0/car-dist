@@ -14,6 +14,8 @@ public class FinanceLedgerQueryDTO {
     private String ledgerStatus;
     /** 支持按台账编号模糊查询。 */
     private String ledgerNo;
+    /** 支持按财务台账快照中的归属人姓名模糊查询。 */
+    private String beneficiaryName;
     private Long beneficiaryUserId;
     private LocalDateTime beginTime;
     private LocalDateTime endTime;

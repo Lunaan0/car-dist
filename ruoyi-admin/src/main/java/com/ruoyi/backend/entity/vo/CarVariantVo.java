@@ -33,8 +33,7 @@ public class CarVariantVo {
     private List<String> features;
 
     /**
-     * 版本整车参数，键为固定的参数编码，值为数值。客户端依据参数编码展示单位和中文名称，
-     * 避免把后台录入文本直接拼接到页面。
+     * 版本整车参数。标准参数的值为统一单位数值；自定义参数的值为包含 value/unit 的对象。
      */
     private Map<String, Object> specifications;
 

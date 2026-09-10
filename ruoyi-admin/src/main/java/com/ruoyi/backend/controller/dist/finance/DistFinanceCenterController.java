@@ -36,6 +36,7 @@ import com.ruoyi.backend.entity.vo.ProfitItemVO;
 import com.ruoyi.backend.entity.vo.VehicleProfitVO;
 import com.ruoyi.backend.entity.vo.ProfitStatisticsVO;
 import com.ruoyi.backend.entity.vo.StoreOrganizationVO;
+import com.ruoyi.backend.entity.vo.DistStoreOptionVO;
 import com.ruoyi.backend.entity.domain.DistTaxRule;
 import com.ruoyi.backend.service.IDistFinanceCenterService;
 import com.ruoyi.backend.service.FinanceComplianceService;
@@ -88,8 +89,16 @@ public class DistFinanceCenterController {
 
     @PreAuthorize("@ss.hasPermi('dist:finance:store-org:list')")
     @PostMapping("/store-organization/list")
-    public Result<List<StoreOrganizationVO>> listStoreOrganization() {
-        return Result.success(storeOrganizationService.listOrganizations());
+    public Result<IPage<StoreOrganizationVO>> listStoreOrganization(
+        @RequestParam(required = false) Integer pageNum,
+        @RequestParam(required = false) Integer pageSize) {
+        return Result.success(storeOrganizationService.listOrganizations(pageNum, pageSize));
+    }
+
+    @PreAuthorize("@ss.hasPermi('dist:finance:store-org:list')")
+    @GetMapping("/store-organization/options")
+    public Result<List<DistStoreOptionVO>> listStoreOrganizationOptions() {
+        return Result.success(storeOrganizationService.listOrganizationOptions());
     }
 
     @Log(title = "业务员门店归属调整", businessType = BusinessType.UPDATE)

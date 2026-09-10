@@ -17,9 +17,9 @@
       <el-form-item><el-button type="primary" icon="el-icon-plus" @click="openAdd" v-hasPermi="['dist:car:add']">录入实车</el-button></el-form-item>
     </el-form>
 
-    <el-table v-loading="loading" :data="vehicles" border>
+    <el-table v-loading="loading" :data="vehicles" border class="inventory-table">
       <el-table-column label="版本" prop="variantName" min-width="150" />
-      <el-table-column label="VIN" prop="vin" min-width="160"><template slot-scope="scope">{{ scope.row.vin || '-' }}</template></el-table-column>
+      <el-table-column label="VIN" prop="vin" min-width="180" show-overflow-tooltip><template slot-scope="scope">{{ scope.row.vin || '-' }}</template></el-table-column>
       <el-table-column label="颜色" prop="vehicleColor" width="110" />
       <el-table-column label="当前仓位/来源门店" prop="storeName" min-width="180"><template slot-scope="scope">{{ scope.row.storeName || '未分配' }}</template></el-table-column>
       <el-table-column label="库存状态" width="110"><template slot-scope="scope"><el-tag size="small" :type="statusType(scope.row.inventoryStatus)">{{ statusLabel(scope.row.inventoryStatus) }}</el-tag></template></el-table-column>
@@ -27,6 +27,7 @@
       <el-table-column label="预占订单" width="110"><template slot-scope="scope">{{ scope.row.reservedOrderId || '-' }}</template></el-table-column>
       <el-table-column label="预占时间" prop="reservedTime" width="165"><template slot-scope="scope">{{ parseTime(scope.row.reservedTime) || '-' }}</template></el-table-column>
       <el-table-column label="锁定订单" width="110"><template slot-scope="scope">{{ scope.row.lockedOrderId || '-' }}</template></el-table-column>
+      <el-table-column label="订单编号" min-width="180" show-overflow-tooltip><template slot-scope="scope">{{ orderNo(scope.row) }}</template></el-table-column>
       <el-table-column label="释放记录" min-width="190"><template slot-scope="scope">
         <div>{{ parseTime(scope.row.reservationReleaseTime) || '-' }}</div>
         <div class="release-reason">{{ scope.row.reservationReleaseReason || '' }}</div>
@@ -38,9 +39,9 @@
     </el-table>
     <pagination v-show="total > 0" :total="total" :page.sync="query.pageNum" :limit.sync="query.pageSize" @pagination="load" />
 
-    <el-dialog :visible.sync="formOpen" append-to-body :title="form.id ? '编辑实车库存' : '录入实车库存'" width="620px">
+    <el-dialog :visible.sync="formOpen" append-to-body custom-class="inventory-form-dialog" :title="form.id ? '编辑实车库存' : '录入实车库存'" width="620px">
       <el-form ref="form" :model="form" :rules="rules" label-width="100px">
-        <el-row :gutter="16">
+        <el-row class="inventory-form-grid" :gutter="16">
           <el-col :span="12"><el-form-item label="车型版本" prop="variantId"><el-select v-model="form.variantId" style="width:100%" placeholder="请选择"><el-option v-for="item in variants" :key="item.id" :label="item.name" :value="item.id" /></el-select></el-form-item></el-col>
           <el-col :span="12"><el-form-item label="库存状态" prop="inventoryStatus"><el-select v-model="form.inventoryStatus" style="width:100%"><el-option v-for="item in manualStatusOptions" :key="item.value" :label="item.label" :value="item.value" /></el-select></el-form-item></el-col>
           <el-col :span="12"><el-form-item label="VIN码" prop="vin"><el-input v-model.trim="form.vin" maxlength="17" placeholder="请输入 17 位 VIN 码" /></el-form-item></el-col>
@@ -111,6 +112,11 @@ export default {
     // 兼容旧接口返回的 ISO 时间，确保日期控件回显后未修改时间也能按管理端格式提交。
     normalizeDateTimeValue(value) { return typeof value === 'string' ? value.replace('T', ' ') : (value || '') },
     remove(row) { this.$modal.confirm(`确认删除实车库存${row.vin ? ' VIN：' + row.vin : ''}吗？`).then(() => removeCarVehicle(row.id)).then(() => { this.$modal.msgSuccess('删除成功'); this.load() }).catch(() => {}) },
+    // 正常状态只会关联一个订单；同时保留双编号兜底，便于异常历史数据排查时不丢失信息。
+    orderNo(row) {
+      const orderNos = [row.lockedOrderNo, row.reservedOrderNo].filter(Boolean)
+      return [...new Set(orderNos)].join(' / ') || '-'
+    },
     statusLabel(status) { const item = this.inventoryStatusOptions.find(item => item.value === status); return item ? item.label : status },
     statusType(status) { return status === 'available' ? 'success' : status === 'unavailable' ? 'info' : ['reserved', 'locked'].includes(status) ? 'warning' : 'danger' },
     isSystemStatus(status) { return ['reserved', 'locked', 'sold', 'delivered'].includes(status) }
@@ -121,4 +127,88 @@ export default {
 <style scoped>
 .inventory-filter { margin-bottom: 10px; }
 .release-reason { color: #909399; font-size: 12px; white-space: normal; }
+.inventory-table ::v-deep .el-table__body-wrapper {
+  scrollbar-color: #aeb8c6 #eef2f7;
+  scrollbar-width: auto;
+}
+.inventory-table ::v-deep .el-table__body-wrapper::-webkit-scrollbar {
+  width: 12px;
+  height: 12px;
+}
+.inventory-table ::v-deep .el-table__body-wrapper::-webkit-scrollbar-track {
+  background: #eef2f7;
+  border-radius: 6px;
+}
+.inventory-table ::v-deep .el-table__body-wrapper::-webkit-scrollbar-thumb {
+  background: #aeb8c6;
+  border: 3px solid #eef2f7;
+  border-radius: 6px;
+  cursor: grab;
+}
+.inventory-table ::v-deep .el-table__body-wrapper::-webkit-scrollbar-thumb:hover {
+  background: #8794a5;
+}
+</style>
+
+<style>
+/* append-to-body 后弹窗脱离当前组件根节点，使用全局规则固定库存表单的双列布局，避免 el-col 浮动换列。 */
+.inventory-form-dialog .inventory-form-grid {
+  display: grid;
+  direction: ltr !important;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  grid-auto-flow: row;
+  column-gap: 16px;
+  margin-left: 0;
+  margin-right: 0;
+}
+
+/* el-row 默认通过伪元素清除浮动；Grid 布局下它们会被误识别为首个网格项，导致字段整体错列。 */
+.inventory-form-dialog .inventory-form-grid::before,
+.inventory-form-dialog .inventory-form-grid::after {
+  display: none !important;
+  content: none !important;
+}
+
+.inventory-form-dialog .inventory-form-grid > .el-col {
+  float: none !important;
+  display: block !important;
+  width: auto !important;
+  min-width: 0;
+  padding-left: 0 !important;
+  padding-right: 0 !important;
+  vertical-align: initial;
+}
+
+.inventory-form-dialog .inventory-form-grid > .el-col.el-col-24 {
+  grid-column: 1 / -1;
+}
+
+.inventory-form-dialog .inventory-form-grid .el-form-item {
+  position: relative;
+  min-height: 40px;
+  margin-bottom: 28px;
+}
+
+.inventory-form-dialog .inventory-form-grid .el-form-item__error {
+  position: absolute;
+  top: 100%;
+  left: 0;
+  padding-top: 2px;
+  line-height: 18px;
+}
+
+.inventory-form-dialog .inventory-form-grid .el-form-item__label {
+  white-space: nowrap;
+}
+
+@media (max-width: 680px) {
+  .inventory-form-dialog .inventory-form-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .inventory-form-dialog .inventory-form-grid > .el-col.el-col-12,
+  .inventory-form-dialog .inventory-form-grid > .el-col.el-col-24 {
+    grid-column: 1;
+  }
+}
 </style>

@@ -2,7 +2,7 @@
   <div class="app-container">
     <div class="header"><h2>保险管理</h2><el-button type="primary" size="small" @click="openPolicy()">新增保单</el-button></div>
     <el-tabs v-model="tab" @tab-click="load">
-      <el-tab-pane label="保单管理" name="policies"><el-form :inline="true" size="small"><el-input v-model.trim="query.orderNo" placeholder="订单号" clearable/><el-input v-model="query.keyword" placeholder="保单号" clearable/><el-select v-model="query.status" clearable placeholder="保单状态"><el-option v-for="x in statuses" :key="x.value" :label="x.label" :value="x.value"/></el-select><el-button type="primary" @click="loadPolicies">查询</el-button></el-form><el-table :data="policies" v-loading="loading" border><el-table-column prop="policyNo" label="保单号"/><el-table-column prop="orderNo" label="订单号"/><el-table-column prop="customerName" label="客户"/><el-table-column prop="insurerName" label="保险公司"/><el-table-column prop="productName" label="保险产品"/><el-table-column prop="expiryDate" label="到期日"/><el-table-column label="收款"><template slot-scope="s"><el-tag :type="s.row.payStatus === '1' ? 'success' : 'info'">{{ s.row.payStatus === '1' ? '已收款' : '待确认' }}</el-tag></template></el-table-column><el-table-column label="操作" width="190"><template slot-scope="s"><el-button type="text" @click="openPolicy(s.row)">编辑</el-button><el-button type="text" @click="openDetail(s.row)">保单台账</el-button><el-button v-if="s.row.status === 'effective' && s.row.payStatus !== '1'" type="text" @click="confirmPayment(s.row)">确认收款</el-button></template></el-table-column></el-table><pagination v-show="total>0" :total="total" :page.sync="query.pageNum" :limit.sync="query.pageSize" @pagination="loadPolicies"/></el-tab-pane>
+      <el-tab-pane label="保单管理" name="policies"><el-form :inline="true" size="small"><el-input v-model.trim="query.orderNo" placeholder="订单号" clearable/><el-input v-model="query.keyword" placeholder="保单号" clearable/><el-select v-model="query.status" clearable placeholder="保单状态"><el-option v-for="x in statuses" :key="x.value" :label="x.label" :value="x.value"/></el-select><el-button type="primary" @click="loadPolicies">查询</el-button></el-form><el-table :data="policies" v-loading="loading" border><el-table-column prop="policyNo" label="保单号"/><el-table-column label="业务类型" width="85"><template slot-scope="s">{{ policyKindLabel(s.row.policyKind) }}</template></el-table-column><el-table-column prop="orderNo" label="订单号"/><el-table-column prop="customerName" label="客户"/><el-table-column prop="insurerName" label="保险公司"/><el-table-column prop="productName" label="保险产品"/><el-table-column prop="expiryDate" label="到期日"/><el-table-column label="收款"><template slot-scope="s"><el-tag :type="s.row.payStatus === '1' ? 'success' : 'info'">{{ s.row.payStatus === '1' ? '已收款' : '待确认' }}</el-tag></template></el-table-column><el-table-column label="操作" width="285"><template slot-scope="s"><el-button type="text" @click="openPolicy(s.row)">编辑</el-button><el-button v-if="s.row.status === 'effective' || s.row.status === 'expired'" type="text" @click="openRenewal(s.row)">创建续保单</el-button><el-button type="text" @click="openDetail(s.row)">保单台账</el-button><el-button v-if="s.row.status === 'effective' && s.row.payStatus !== '1' && s.row.policyKind !== 'initial'" type="text" @click="confirmPayment(s.row)">确认收款</el-button></template></el-table-column></el-table><pagination v-show="total>0" :total="total" :page.sync="query.pageNum" :limit.sync="query.pageSize" @pagination="loadPolicies"/></el-tab-pane>
       <el-tab-pane label="工作台" name="dashboard">
         <el-row :gutter="12" class="dashboard-cards">
           <el-col :span="4"><div class="metric"><div>保单总数</div><strong>{{ dashboard.policyCount || 0 }}</strong></div></el-col>
@@ -11,16 +11,16 @@
           <el-col :span="4"><div class="metric"><div>60天续保任务</div><strong>{{ dashboard.expiringWithin60DaysCount || 0 }}</strong></div></el-col>
           <el-col :span="4"><div class="metric"><div>理赔案件</div><strong>{{ dashboard.claimCount || 0 }}</strong></div></el-col>
         </el-row>
-        <el-table :data="renewalTasks.slice(0, 5)" size="small" border><el-table-column prop="policyNo" label="保单号"/><el-table-column prop="customerName" label="客户"/><el-table-column prop="productName" label="产品"/><el-table-column prop="expiryDate" label="到期日"/><el-table-column label="操作" width="90"><template slot-scope="scope"><el-button type="text" @click="openDetail(scope.row)">跟进</el-button></template></el-table-column></el-table>
+        <el-table :data="renewalTasks.slice(0, 5)" size="small" border><el-table-column prop="policyNo" label="保单号"/><el-table-column prop="customerName" label="客户"/><el-table-column prop="productName" label="产品"/><el-table-column prop="expiryDate" label="到期日"/><el-table-column label="操作" width="170"><template slot-scope="scope"><el-button type="text" @click="openRenewal(scope.row)">创建续保单</el-button><el-button type="text" @click="openDetail(scope.row)">跟进</el-button></template></el-table-column></el-table>
       </el-tab-pane>
       <el-tab-pane label="续保任务" name="renewals">
-        <el-table :data="renewalTasks" v-loading="loading" border><el-table-column prop="policyNo" label="保单号"/><el-table-column prop="customerName" label="客户"/><el-table-column prop="insurerName" label="保险公司"/><el-table-column prop="productName" label="产品"/><el-table-column prop="expiryDate" label="到期日"/><el-table-column label="操作" width="90"><template slot-scope="scope"><el-button type="text" @click="openDetail(scope.row)">跟进</el-button></template></el-table-column></el-table>
+        <el-table :data="renewalTasks" v-loading="loading" border><el-table-column prop="policyNo" label="保单号"/><el-table-column prop="customerName" label="客户"/><el-table-column prop="insurerName" label="保险公司"/><el-table-column prop="productName" label="产品"/><el-table-column prop="expiryDate" label="到期日"/><el-table-column label="操作" width="170"><template slot-scope="scope"><el-button type="text" @click="openRenewal(scope.row)">创建续保单</el-button><el-button type="text" @click="openDetail(scope.row)">跟进</el-button></template></el-table-column></el-table>
       </el-tab-pane>
       <el-tab-pane label="理赔案件" name="claims">
         <div class="toolbar"><el-button type="primary" size="small" icon="el-icon-plus" @click="openClaim()">新增理赔</el-button></div>
         <el-table :data="claims" v-loading="loading" border><el-table-column prop="policyId" label="保单ID" width="100"/><el-table-column label="理赔编号" min-width="150"><template slot-scope="scope">{{ claimNo(scope.row) }}</template></el-table-column><el-table-column prop="eventDate" label="出险日期" width="120"/><el-table-column label="处理状态" width="110"><template slot-scope="scope"><el-tag size="mini" :type="claimStatusType(scope.row.eventStatus)">{{ claimStatusLabel(scope.row.eventStatus) }}</el-tag></template></el-table-column><el-table-column label="理赔金额(元)" width="120"><template slot-scope="scope">{{ formatClaimAmount(scope.row) }}</template></el-table-column><el-table-column prop="eventContent" label="出险说明" min-width="260" show-overflow-tooltip/><el-table-column prop="createBy" label="经办人" width="120"/><el-table-column label="操作" width="150" fixed="right"><template slot-scope="scope"><el-button type="text" @click="openClaim(scope.row)">处理</el-button><el-button type="text" @click="openDetail({ id: scope.row.policyId })">查看保单</el-button></template></el-table-column></el-table>
       </el-tab-pane>
-      <el-tab-pane label="保险产品" name="products"><div class="toolbar"><el-button type="primary" size="small" @click="openProduct()">新增产品</el-button></div><el-table :data="products" v-loading="loading" border><el-table-column prop="insurerName" label="保险公司"/><el-table-column prop="productName" label="产品名称"/><el-table-column prop="insuranceType" label="保险类型"/><el-table-column prop="coverageContent" label="保障内容"/><el-table-column label="状态" width="150"><template slot-scope="s"><el-switch :value="s.row.status === 'enabled'" :disabled="productStatusUpdatingId !== null" active-text="启用" inactive-text="禁用" @change="toggleProductStatus(s.row, $event)"/></template></el-table-column><el-table-column label="操作"><template slot-scope="s"><el-button type="text" @click="openProduct(s.row)">编辑</el-button><el-button type="text" @click="remove(s.row)">删除</el-button></template></el-table-column></el-table></el-tab-pane>
+      <el-tab-pane label="保险产品" name="products"><div class="toolbar"><el-button type="primary" size="small" @click="openProduct()">新增产品</el-button></div><el-table :data="products" v-loading="loading" border><el-table-column prop="insurerName" label="保险公司"/><el-table-column prop="productName" label="产品名称"/><el-table-column prop="insuranceType" label="保险类型"/><el-table-column prop="coverageContent" label="保障内容"/><el-table-column label="默认成本(元)" width="115"><template slot-scope="s">{{ formatYuan(s.row.defaultCostCents) }}</template></el-table-column><el-table-column label="状态" width="150"><template slot-scope="s"><el-switch :value="s.row.status === 'enabled'" :disabled="productStatusUpdatingId !== null" active-text="启用" inactive-text="禁用" @change="toggleProductStatus(s.row, $event)"/></template></el-table-column><el-table-column label="操作"><template slot-scope="s"><el-button type="text" @click="openProduct(s.row)">编辑</el-button><el-button type="text" @click="remove(s.row)">删除</el-button></template></el-table-column></el-table></el-tab-pane>
       <el-tab-pane label="保障项目" name="coverageItems">
         <div class="toolbar"><el-button type="primary" size="small" @click="openCoverageItem()">新增保障项目</el-button></div>
         <el-table :data="coverageItems" v-loading="loading" border>
@@ -46,6 +46,7 @@
       <el-form ref="productForm" :model="product" :rules="rules" label-width="110px">
         <el-row :gutter="16"><el-col :span="12"><el-form-item label="保险公司" prop="insurerName"><el-input v-model="product.insurerName"/></el-form-item></el-col><el-col :span="12"><el-form-item label="产品名称" prop="productName"><el-input v-model="product.productName"/></el-form-item></el-col></el-row>
         <el-form-item label="保险类型" prop="insuranceType"><el-select v-model="product.insuranceType" placeholder="请选择保险类型" style="width: 100%"><el-option v-for="item in insuranceTypes" :key="item.value" :label="item.label" :value="item.value"/></el-select></el-form-item>
+        <el-form-item label="默认成本(元)" prop="defaultCostYuan"><el-input-number v-model="product.defaultCostYuan" :min="0" :precision="2" style="width:100%"/></el-form-item>
         <el-form-item label="保障内容摘要"><el-input v-model="product.coverageContent" type="textarea" placeholder="可留空，保存时将按已选项目自动生成"/></el-form-item>
         <el-form-item label="保障项目"><el-table :data="productCoverageRows" size="small" border><el-table-column label="选择" width="65"><template slot-scope="scope"><el-checkbox v-model="scope.row.selected"/></template></el-table-column><el-table-column prop="itemName" label="保障项目" min-width="150"/><el-table-column prop="coverageDescription" label="保障说明" min-width="190" show-overflow-tooltip/><el-table-column label="项目保费(元)" width="145"><template slot-scope="scope"><el-input-number v-model="scope.row.premiumYuan" :min="0" :precision="2" :disabled="!scope.row.selected" size="mini"/></template></el-table-column><el-table-column label="基本险" width="90"><template slot-scope="scope"><el-checkbox v-model="scope.row.basicDefault" :disabled="!scope.row.selected"/></template></el-table-column></el-table><div class="coverage-total">全险：{{ allPremiumYuan }} 元　基本险：{{ basicPremiumYuan }} 元</div></el-form-item>
         <el-form-item label="状态" prop="status"><el-select v-model="product.status"><el-option label="启用" value="enabled"/><el-option label="停用" value="disabled"/></el-select></el-form-item>
@@ -54,8 +55,9 @@
     </el-dialog>
     <el-dialog :visible.sync="policyOpen" title="保险保单" width="600px" append-to-body>
       <el-form ref="policyForm" :model="policy" :rules="policyRulesWithDates" label-width="110px">
+        <el-form-item label="业务类型" prop="policyKind"><el-select v-model="policy.policyKind" :disabled="Boolean(policy.id)" style="width:100%"><el-option v-for="item in policyKindOptions" :key="item.value" :label="item.label" :value="item.value"/></el-select></el-form-item>
         <el-form-item label="车辆订单号" prop="orderId">
-          <el-input v-if="policy.id" :value="policy.orderNo" disabled/>
+          <el-input v-if="policy.id || policy.policyKind === 'renewal'" :value="policy.orderNo" disabled/>
           <el-select v-else v-model="policy.orderId" filterable placeholder="请选择车辆订单号" style="width:100%" @change="handlePolicyOrderChange">
             <el-option v-for="item in policyOrderOptions" :key="item.orderId" :label="policyOrderOptionLabel(item)" :value="item.orderId"/>
           </el-select>
@@ -70,6 +72,7 @@
         </el-form-item>
         <el-form-item label="保险类型" prop="insuranceType"><el-select v-model="policy.insuranceType" placeholder="请选择保险类型" style="width: 100%"><el-option v-for="item in insuranceTypes" :key="item.value" :label="item.label" :value="item.value"/></el-select></el-form-item>
         <el-form-item label="保费(元)" prop="premiumYuan"><el-input-number v-model="policy.premiumYuan" :min="0" :precision="2" :disabled="policyPremiumLocked"/></el-form-item>
+        <el-form-item label="保险成本(元)" prop="costYuan"><el-input-number v-model="policy.costYuan" :min="0" :precision="2" :disabled="policy.policyKind === 'initial' && Boolean(policy.id)" style="width:100%"/><span class="form-tip">生效后冻结成本快照，用于保险利润=保费-成本。</span></el-form-item>
         <el-form-item label="状态" prop="status"><el-select v-model="policy.status"><el-option v-for="x in statuses" :key="x.value" :label="x.label" :value="x.value"/></el-select></el-form-item>
         <el-form-item label="生效日期" prop="effectiveDate"><el-date-picker v-model="policy.effectiveDate" type="date" value-format="yyyy-MM-dd"/></el-form-item>
         <el-form-item label="到期日期" prop="expiryDate"><el-date-picker v-model="policy.expiryDate" type="date" value-format="yyyy-MM-dd"/></el-form-item>
@@ -201,8 +204,8 @@ import {
 } from '@/api/dist/insurance'
 import { requiredString, requiredSelect, amountRule, dateStartRule, dateEndRule } from '@/utils/dist-form-rules'
 
-const emptyProduct = () => ({ id: null, insurerName: '', productName: '', insuranceType: '', coverageContent: '', coverageItemIds: [], status: 'enabled' })
-const emptyPolicy = () => ({ id: null, orderId: null, insurerName: '', productName: '', insuranceType: '', premiumYuan: null, status: 'draft', effectiveDate: null, expiryDate: null })
+const emptyProduct = () => ({ id: null, insurerName: '', productName: '', insuranceType: '', coverageContent: '', coverageItemIds: [], defaultCostYuan: 0, status: 'enabled' })
+const emptyPolicy = () => ({ id: null, orderId: null, orderNo: '', policyKind: 'initial', renewalOfPolicyId: null, productId: null, insurerName: '', productName: '', insuranceType: '', premiumYuan: null, costYuan: null, status: 'draft', effectiveDate: null, expiryDate: null })
 const emptyCoverageItem = () => ({ id: null, itemCode: '', itemName: '', insuranceType: '', itemCategory: 'commercial', coverageDescription: '', sortOrder: 0, status: 'enabled' })
 const emptyClaim = () => ({ id: null, policyId: null, claimNo: '', accidentDate: '', status: 'reported', claimAmountYuan: null, description: '' })
 
@@ -217,6 +220,7 @@ export default {
       claim: emptyClaim(),
       query: { pageNum: 1, pageSize: 10, orderNo: this.$route.query.orderNo || '', keyword: '', status: '' },
       statuses: [{ value: 'draft', label: '草稿' }, { value: 'effective', label: '已生效' }, { value: 'expired', label: '已过期' }, { value: 'cancelled', label: '已取消' }],
+      policyKindOptions: [{ value: 'initial', label: '购车初保' }, { value: 'renewal', label: '保险续保' }],
       // 与保障项目种子数据及服务端精确匹配规则保持一致，避免同一险种因手工录入差异无法关联保障项目。
       insuranceTypes: [{ value: '交强险', label: '交强险' }, { value: '商业保险', label: '商业保险' }, { value: '附加险', label: '附加险' }],
       followupStatuses: [{ value: 'pending', label: '待跟进' }, { value: 'contacted', label: '已联系' }, { value: 'quoted', label: '已报价' }, { value: 'renewed', label: '已续保' }, { value: 'lost', label: '已流失' }],
@@ -229,16 +233,19 @@ export default {
         productName: [...requiredString('产品名称', 64)],
         insuranceType: requiredSelect('保险类型'),
         coverageContent: [...requiredString('保障内容摘要', 200)],
+        defaultCostYuan: amountRule('默认成本', { min: 0, allowZero: true }),
         status: requiredSelect('状态')
       },
       // 保单表单校验：车辆订单必选；保单号由服务端生成；保险公司/产品/类型必填；保费金额≥0；status 必选
       // effectiveDate/expiryDate 在 computed 中以 policyRulesComputed 提供日期范围校验
       policyRules: {
+        policyKind: requiredSelect('业务类型'),
         orderId: requiredSelect('订单'),
         insurerName: [...requiredString('保险公司', 64)],
         productName: [...requiredString('产品名称', 64)],
         insuranceType: requiredSelect('保险类型'),
         premiumYuan: amountRule('保费', { min: 0, allowZero: false }),
+        costYuan: amountRule('保险成本', { required: false, min: 0, allowZero: true }),
         status: requiredSelect('状态')
       },
       // 保障项目表单校验：编码由服务端生成；用户只选择一个保险分类，后台项目分类由该值自动映射。
@@ -407,7 +414,7 @@ export default {
     },
     openProduct (row) {
       const open = () => {
-        this.product = row ? Object.assign({}, row, { coverageItemIds: row.coverageItemIds || [] }) : emptyProduct()
+        this.product = row ? Object.assign({}, row, { coverageItemIds: row.coverageItemIds || [], defaultCostYuan: row.defaultCostCents == null ? 0 : Number(row.defaultCostCents) / 100 }) : emptyProduct()
         let configItems = []
         try { configItems = row && row.coverageConfigJson ? JSON.parse(row.coverageConfigJson) : [] } catch (error) { configItems = [] }
         const configs = new Map(configItems.map(item => [item.itemName, item]))
@@ -424,7 +431,9 @@ export default {
         if (!valid) return
         // 将保障项目主键写入产品快照，报价服务才能校验 App 提交的可选项目并按方案重新计价。
         const coverageConfigJson = JSON.stringify(this.productCoverageRows.filter(item => item.selected).map(item => ({ coverageItemId: item.id, itemName: item.itemName, description: item.coverageDescription || '', premiumCents: Math.round(Number(item.premiumYuan || 0) * 100), basicDefault: Boolean(item.basicDefault) })))
-        saveInsuranceProduct(Object.assign({}, this.product, { coverageConfigJson })).then(() => { this.productOpen = false; this.loadProducts() })
+        const payload = Object.assign({}, this.product, { coverageConfigJson, defaultCostCents: Math.round(Number(this.product.defaultCostYuan || 0) * 100) })
+        delete payload.defaultCostYuan
+        saveInsuranceProduct(payload).then(() => { this.productOpen = false; this.loadProducts() })
       })
     },
     remove (row) {
@@ -475,13 +484,20 @@ export default {
     policyStatusType (value) {
       return { effective: 'success', expired: 'warning', cancelled: 'info' }[value] || ''
     },
+    policyKindLabel (value) {
+      return { initial: '初保', renewal: '续保', legacy: '历史' }[value] || '历史'
+    },
     followupStatusLabel (value) {
       const status = this.followupStatuses.find(item => item.value === value)
       return status ? status.label : (value || '-')
     },
     openPolicy (row) {
       if (row) {
-        this.policy = Object.assign({}, row, { premiumYuan: row.premiumCents / 100 })
+        this.policy = Object.assign({}, row, {
+          policyKind: row.policyKind || 'legacy',
+          premiumYuan: row.premiumCents == null ? null : Number(row.premiumCents) / 100,
+          costYuan: row.costCents == null ? null : Number(row.costCents) / 100
+        })
         this.policyPremiumLocked = false
         this.policyOpen = true
         return
@@ -493,6 +509,30 @@ export default {
         this.policyProductOptions = productResponse.data || []
         this.policyOpen = true
         this.$nextTick(() => this.$refs.policyForm && this.$refs.policyForm.clearValidate())
+      })
+    },
+    openRenewal (row) {
+      getInsurancePolicy(row.id).then(response => {
+        const source = response.data || row
+        this.policy = Object.assign(emptyPolicy(), {
+          orderId: source.orderId,
+          orderNo: source.orderNo,
+          policyKind: 'renewal',
+          renewalOfPolicyId: source.id,
+          productId: source.productId || null,
+          insurerName: source.insurerName || '',
+          productName: source.productName || '',
+          insuranceType: source.insuranceType || '',
+          costYuan: source.costCents == null ? null : Number(source.costCents) / 100,
+          effectiveDate: source.expiryDate || null,
+          expiryDate: null
+        })
+        this.policyPremiumLocked = false
+        listInsuranceProductOptions().then(productResponse => {
+          this.policyProductOptions = productResponse.data || []
+          this.policyOpen = true
+          this.$nextTick(() => this.$refs.policyForm && this.$refs.policyForm.clearValidate())
+        })
       })
     },
     policyOrderOptionLabel (item) {
@@ -513,7 +553,8 @@ export default {
         insurerName: order.insurerName || '',
         productName: order.productName || '',
         insuranceType: order.insuranceType || '',
-        premiumYuan: order.premiumCents == null ? null : Number(order.premiumCents) / 100
+        premiumYuan: order.premiumCents == null ? null : Number(order.premiumCents) / 100,
+        costYuan: null
       })
       this.policyPremiumLocked = order.premiumCents != null
       this.$nextTick(() => this.$refs.policyForm && this.$refs.policyForm.clearValidate(['productName', 'insurerName', 'insuranceType', 'premiumYuan']))
@@ -525,16 +566,21 @@ export default {
         productId: product.id,
         insurerName: product.insurerName || '',
         productName: product.productName || '',
-        insuranceType: product.insuranceType || ''
+        insuranceType: product.insuranceType || '',
+        costYuan: product.defaultCostCents == null ? 0 : Number(product.defaultCostCents) / 100
       })
       this.$nextTick(() => this.$refs.policyForm && this.$refs.policyForm.clearValidate(['productName', 'insurerName', 'insuranceType']))
     },
     savePolicy () {
       this.$refs.policyForm.validate(valid => {
         if (!valid) return
-        const payload = Object.assign({}, this.policy, { premiumCents: Math.round(this.policy.premiumYuan * 100) })
+        const payload = Object.assign({}, this.policy, {
+          premiumCents: this.policy.premiumYuan == null ? null : Math.round(Number(this.policy.premiumYuan) * 100),
+          costCents: this.policy.costYuan == null ? null : Math.round(Number(this.policy.costYuan) * 100)
+        })
         delete payload.policyNo
         delete payload.premiumYuan
+        delete payload.costYuan
         // 锁定金额由服务端直接读取订单报价，前端不再回传，避免请求被修改后覆盖下单金额。
         if (this.policyPremiumLocked) delete payload.premiumCents
         saveInsurancePolicy(payload).then(() => { this.policyOpen = false; this.loadPolicies() })

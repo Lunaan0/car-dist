@@ -166,6 +166,7 @@ public class CarOrderLicenseServiceImpl implements ICarOrderLicenseService {
         CarOrder order = orderMapper.selectById(orderId);
         if (order == null) throw new ServiceException("购车订单不存在");
         assertOrderAccessible(order);
+        assertOrderNotCanceled(order);
         CarOrderLicense existing = licenseMapper.selectOne(new LambdaQueryWrapper<CarOrderLicense>()
             .eq(CarOrderLicense::getOrderId, orderId));
         if (existing != null) return existing.getId();
@@ -217,10 +218,10 @@ public class CarOrderLicenseServiceImpl implements ICarOrderLicenseService {
         CarOrderLicense license;
         if ("PURCHASE_INVOICE".equals(materialType)) {
             assertPurchaseInvoiceUploadPermission();
-            license = requireInvoiceLicense(licenseId);
+            license = requireMutableInvoiceLicense(licenseId);
             purchaseInvoiceEligibilityService.assertEligible(license.getOrderId());
         } else {
-            license = requireLicense(licenseId);
+            license = requireMutableLicense(licenseId);
         }
         if (!Set.of(PENDING_MATERIAL, MATERIAL_REVIEW, MATERIAL_REJECTED).contains(license.getLicenseStatus())) {
             throw new ServiceException("当前上牌状态不能新增资料");
@@ -260,7 +261,7 @@ public class CarOrderLicenseServiceImpl implements ICarOrderLicenseService {
         if (!REVIEW_PENDING.equals(material.getReviewStatus())) {
             throw new ServiceException("资料已完成审核，不能改判；需要补件请重新上传");
         }
-        CarOrderLicense license = requireLicense(material.getLicenseId());
+        CarOrderLicense license = requireMutableLicense(material.getLicenseId());
         if (!MATERIAL_REVIEW.equals(license.getLicenseStatus())) {
             throw new ServiceException("当前工单未处于资料审核阶段");
         }
@@ -302,7 +303,7 @@ public class CarOrderLicenseServiceImpl implements ICarOrderLicenseService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void reviewTempPlate(CarOrderLicenseTempPlateReviewDTO dto) {
-        CarOrderLicense license = requireLicense(dto.getLicenseId());
+        CarOrderLicense license = requireMutableLicense(dto.getLicenseId());
         String previousStatus = license.getLicenseStatus();
         if (!Set.of("SELF", "DEALER").contains(trimToNull(license.getTempPlateMode()))) {
             throw new ServiceException("请先登记临牌办理方式");
@@ -342,7 +343,7 @@ public class CarOrderLicenseServiceImpl implements ICarOrderLicenseService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void saveTempPlate(CarOrderLicenseTempPlateSaveDTO dto) {
-        CarOrderLicense license = requireLicense(dto.getLicenseId());
+        CarOrderLicense license = requireMutableLicense(dto.getLicenseId());
         String mode = trimToNull(license.getTempPlateMode());
         if (mode == null) mode = trimToNull(license.getOwnerHandlingMode());
         if (!"DEALER".equals(mode)) {
@@ -377,7 +378,7 @@ public class CarOrderLicenseServiceImpl implements ICarOrderLicenseService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void updateMortgage(CarOrderLicenseMortgageDTO dto) {
-        CarOrderLicense license = requireLicense(dto.getLicenseId());
+        CarOrderLicense license = requireMutableLicense(dto.getLicenseId());
         String previousStatus = license.getLicenseStatus();
         CarOrder order = orderMapper.selectById(license.getOrderId());
         if (order == null || !PaymentType.LOAN.equals(order.getPaymentType())) {
@@ -498,7 +499,7 @@ public class CarOrderLicenseServiceImpl implements ICarOrderLicenseService {
         // 新流程由客户确认交车直接进入正式双证待上传；该入口只保留给历史数据，禁止继续创建办理中节点。
         throw new ServiceException("新上牌流程已取消登记受理和办理中步骤");
         /*
-        CarOrderLicense license = requireLicense(dto.getLicenseId());
+        CarOrderLicense license = requireMutableLicense(dto.getLicenseId());
         String target = dto.getLicenseStatus().trim().toUpperCase();
         String previousStatus = license.getLicenseStatus();
         if (!PROCESSING.equals(target)) {
@@ -531,7 +532,7 @@ public class CarOrderLicenseServiceImpl implements ICarOrderLicenseService {
         // 正式车牌号改为上传双证时的可选字段，不再单独登记选号。
         throw new ServiceException("新上牌流程已取消正式选号登记步骤");
         /*
-        CarOrderLicense license = requireLicense(dto.getLicenseId());
+        CarOrderLicense license = requireMutableLicense(dto.getLicenseId());
         if (!PROCESSING.equals(license.getLicenseStatus())) {
             throw new ServiceException("仅办理中的工单可以登记选号");
         }
@@ -566,7 +567,7 @@ public class CarOrderLicenseServiceImpl implements ICarOrderLicenseService {
     public void reviewOwnerSelection(OwnerLicenseSelectionReviewDTO dto) {
         throw new ServiceException("新上牌流程已取消车主正式选号审核步骤");
         /*
-        CarOrderLicense license = requireLicense(dto.getLicenseId());
+        CarOrderLicense license = requireMutableLicense(dto.getLicenseId());
         if (!"SELF".equals(license.getOwnerHandlingMode())
             || !REVIEW_PENDING.equals(license.getOwnerSelectionReviewStatus())
             || StringUtils.isEmpty(license.getOwnerSubmittedPlateNo())
@@ -604,7 +605,7 @@ public class CarOrderLicenseServiceImpl implements ICarOrderLicenseService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void recordActualFees(CarOrderLicenseActualFeeDTO dto) {
-        CarOrderLicense license = requireLicense(dto.getLicenseId());
+        CarOrderLicense license = requireMutableLicense(dto.getLicenseId());
         OrderActualFeeUpdateDTO feeUpdate = new OrderActualFeeUpdateDTO();
         feeUpdate.setOrderId(license.getOrderId());
         feeUpdate.setPurchaseTaxCents(dto.getPurchaseTaxCents());
@@ -617,7 +618,7 @@ public class CarOrderLicenseServiceImpl implements ICarOrderLicenseService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void archive(CarOrderLicenseArchiveDTO dto) {
-        CarOrderLicense license = requireLicense(dto.getLicenseId());
+        CarOrderLicense license = requireMutableLicense(dto.getLicenseId());
         String previousStatus = license.getLicenseStatus();
         if (!"FORMAL_DOC_REVIEW".equals(previousStatus)) {
             throw new ServiceException("客户上传行驶证和机动车登记证书后才能审核归档");
@@ -659,7 +660,7 @@ public class CarOrderLicenseServiceImpl implements ICarOrderLicenseService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void complete(Long id) {
-        CarOrderLicense license = requireLicense(id);
+        CarOrderLicense license = requireMutableLicense(id);
         String previousStatus = license.getLicenseStatus();
         if (!(ARCHIVED.equals(license.getLicenseStatus()) || "FORMAL_DOC_COMPLETED".equals(license.getLicenseStatus())
             || "MORTGAGE_COMPLETED".equals(license.getLicenseStatus()))
@@ -722,6 +723,24 @@ public class CarOrderLicenseServiceImpl implements ICarOrderLicenseService {
         return license;
     }
 
+    private CarOrderLicense requireMutableLicense(Long id) {
+        CarOrderLicense license = requireLicense(id);
+        assertOrderNotCanceled(orderMapper.selectById(license.getOrderId()));
+        return license;
+    }
+
+    private CarOrderLicense requireMutableInvoiceLicense(Long id) {
+        CarOrderLicense license = requireInvoiceLicense(id);
+        assertOrderNotCanceled(orderMapper.selectById(license.getOrderId()));
+        return license;
+    }
+
+    private void assertOrderNotCanceled(CarOrder order) {
+        if (order != null && CarOrderStatus.CANCELED.equals(order.getOrderStatus())) {
+            throw new ServiceException("订单已取消，只能查看，不能继续操作");
+        }
+    }
+
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void rejectFormalDocuments(CarOrderLicenseFormalDocRejectDTO dto) {
@@ -736,7 +755,7 @@ public class CarOrderLicenseServiceImpl implements ICarOrderLicenseService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void reviewFormalDocument(CarOrderLicenseFormalDocReviewDTO dto) {
-        CarOrderLicense license = requireLicense(dto.getLicenseId());
+        CarOrderLicense license = requireMutableLicense(dto.getLicenseId());
         String previousStatus = license.getLicenseStatus();
         if (!Set.of("FORMAL_DOC_REVIEW", "FORMAL_DOC_REJECTED").contains(previousStatus)) {
             throw new ServiceException("当前状态不能审核正式双证");

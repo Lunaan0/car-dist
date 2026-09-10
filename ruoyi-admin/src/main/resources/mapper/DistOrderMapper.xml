@@ -23,6 +23,8 @@
                o.deposit_paid_time,
                o.contract_signed_time,
                o.final_payment_paid_time,
+               o.order_paid_time,
+               o.delivered_time,
                info.vehicle_id,
                vehicle.inventory_status AS vehicle_inventory_status,
                info.vin,

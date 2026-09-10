@@ -9,6 +9,7 @@ import com.ruoyi.backend.entity.domain.DistIncomeAllocation;
 import com.ruoyi.backend.entity.domain.DistReferralIncomeDetail;
 import com.ruoyi.backend.entity.domain.DistReferralRecord;
 import com.ruoyi.backend.entity.domain.DistFinanceSettlement;
+import com.ruoyi.backend.entity.domain.DistFinanceSettlementTaxItem;
 import com.ruoyi.backend.entity.domain.DistStore;
 import com.ruoyi.backend.entity.domain.DistStoreRevenueSnapshot;
 import com.ruoyi.backend.entity.domain.DistUser;
@@ -28,6 +29,7 @@ import com.ruoyi.backend.entity.vo.StoreRevenueTrendVO;
 import com.ruoyi.backend.enums.DistUserRoleType;
 import com.ruoyi.backend.mapper.DistFinanceLedgerMapper;
 import com.ruoyi.backend.mapper.DistFinanceSettlementMapper;
+import com.ruoyi.backend.mapper.DistFinanceSettlementTaxItemMapper;
 import com.ruoyi.backend.mapper.DistFinanceWithdrawalMapper;
 import com.ruoyi.backend.mapper.DistIncomeAllocationMapper;
 import com.ruoyi.backend.mapper.DistReferralIncomeDetailMapper;
@@ -120,6 +122,9 @@ public class AppFinanceService {
     private final DistIncomeAllocationMapper incomeAllocationMapper;
     private final DistStoreRevenueSnapshotMapper revenueSnapshotMapper;
     private final DistStoreRevenueDailySnapshotMapper revenueDailySnapshotMapper;
+    /** 逐笔核税当前值为可选依赖，未部署核税明细表时兼容旧的结算单级分摊逻辑。 */
+    @Autowired(required = false)
+    private DistFinanceSettlementTaxItemMapper settlementTaxItemMapper;
     /** 推荐奖励来源为可选投影依赖，兼容历史单测和不启用推荐模块的部署。 */
     @Autowired(required = false)
     private DistReferralIncomeDetailMapper referralIncomeDetailMapper;
@@ -548,6 +553,7 @@ public class AppFinanceService {
         List<DistFinanceLedger> sourceLedgers = ledgers == null ? List.of() : ledgers;
         Map<Long, List<DistFinanceLedger>> settlementGroups = loadSettlementGroups(sourceLedgers);
         Map<Long, DistFinanceSettlement> settlements = loadSettlements(sourceLedgers);
+        Map<Long, DistFinanceSettlementTaxItem> settlementTaxItems = loadSettlementTaxItems(sourceLedgers);
         Map<Long, DistFinanceLedger> taxLedgers = loadTaxLedgers(settlements.keySet());
         return sourceLedgers.stream().map(ledger -> {
             var builder = AppFinanceLedgerVO.builder()
@@ -571,9 +577,12 @@ public class AppFinanceService {
                     long gross = ledger.getAmountCents() == null ? 0L : ledger.getAmountCents();
                     long settlementGross = settlementGrossAmount(settlement, settlementGroups.get(ledger.getSettlementId()));
                     long settlementTax = settlement.getFinalTaxCents() == null ? 0L : settlement.getFinalTaxCents();
-                    // 一张结算单可能包含多条收益台账，税额按税前金额比例分摊，避免每行重复显示整张结算单净额。
-                    long tax = allocateSettlementTax(settlementTax, gross, settlementGross,
-                        settlementGroups.get(ledger.getSettlementId()), ledger.getId());
+                    DistFinanceSettlementTaxItem taxItem = settlementTaxItems.get(ledger.getId());
+                    // 新核税流程保存了逐笔最终税额，优先使用它；历史结算没有明细时再按结算单税额比例兼容展示。
+                    long tax = taxItem != null && taxItem.getTaxAmountCents() != null
+                        ? taxItem.getTaxAmountCents()
+                        : allocateUnreviewedSettlementTax(settlementTax, gross, settlementGross,
+                            settlementGroups.get(ledger.getSettlementId()), ledger.getId(), settlementTaxItems);
                     long net = gross - tax;
                     String taxReason = settlement.getRemark();
                     if ((taxReason == null || taxReason.isBlank())
@@ -646,6 +655,21 @@ public class AppFinanceService {
             .collect(Collectors.toMap(DistFinanceSettlement::getId, item -> item, (first, ignored) -> first));
     }
 
+    private Map<Long, DistFinanceSettlementTaxItem> loadSettlementTaxItems(List<DistFinanceLedger> ledgers) {
+        if (settlementTaxItemMapper == null || ledgers == null || ledgers.isEmpty()) return Map.of();
+        Set<Long> settlementIds = ledgers.stream()
+            .map(DistFinanceLedger::getSettlementId)
+            .filter(Objects::nonNull)
+            .collect(Collectors.toSet());
+        if (settlementIds.isEmpty()) return Map.of();
+        return settlementTaxItemMapper.selectList(new LambdaQueryWrapper<DistFinanceSettlementTaxItem>()
+                .in(DistFinanceSettlementTaxItem::getSettlementId, settlementIds))
+            .stream()
+            .filter(item -> item.getLedgerId() != null)
+            .collect(Collectors.toMap(DistFinanceSettlementTaxItem::getLedgerId, item -> item,
+                (first, ignored) -> first));
+    }
+
     private Map<Long, DistFinanceLedger> loadTaxLedgers(Set<Long> settlementIds) {
         if (settlementIds.isEmpty()) return Map.of();
         return ledgerMapper.selectList(new LambdaQueryWrapper<DistFinanceLedger>()
@@ -684,6 +708,32 @@ public class AppFinanceService {
             }
         }
         return Math.round((double) settlementTax * ledgerGross / settlementGross);
+    }
+
+    private long allocateUnreviewedSettlementTax(long settlementTax, long ledgerGross, long settlementGross,
+                                                  List<DistFinanceLedger> group, Long ledgerId,
+                                                  Map<Long, DistFinanceSettlementTaxItem> taxItems) {
+        if (group == null || taxItems == null || taxItems.isEmpty()) {
+            return allocateSettlementTax(settlementTax, ledgerGross, settlementGross, group, ledgerId);
+        }
+        List<DistFinanceLedger> unreviewed = group.stream()
+            .filter(item -> !taxItems.containsKey(item.getId())
+                || taxItems.get(item.getId()).getTaxAmountCents() == null)
+            .toList();
+        if (unreviewed.isEmpty()) return 0L;
+        long reviewedTax = group.stream()
+            .map(item -> taxItems.get(item.getId()))
+            .filter(Objects::nonNull)
+            .map(DistFinanceSettlementTaxItem::getTaxAmountCents)
+            .filter(Objects::nonNull)
+            .mapToLong(Long::longValue)
+            .sum();
+        long remainingTax = Math.max(0L, settlementTax - reviewedTax);
+        long unreviewedGross = unreviewed.stream()
+            .map(DistFinanceLedger::getAmountCents)
+            .mapToLong(value -> value == null ? 0L : value)
+            .sum();
+        return allocateSettlementTax(remainingTax, ledgerGross, unreviewedGross, unreviewed, ledgerId);
     }
 
     /**

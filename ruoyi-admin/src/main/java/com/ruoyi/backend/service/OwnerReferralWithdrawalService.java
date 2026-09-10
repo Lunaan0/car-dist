@@ -105,7 +105,8 @@ public class OwnerReferralWithdrawalService {
         long threshold = value(ruleConfigService.getConfig().getWithdrawThresholdCents());
         if (dto.getAmountCents() < threshold) throw new ServiceException("提现金额未达到最低提现金额");
         DistUserBankCard bankCard = bankCardService.getCurrentBankCardEntity(userId);
-        if (bankCard == null || !bankCard.getId().equals(dto.getBankCardId())) {
+        if (!"wechat_transfer".equalsIgnoreCase(dto.getPayoutChannel())
+            && (bankCard == null || !bankCard.getId().equals(dto.getBankCardId()))) {
             throw new ServiceException("收款银行卡已变化，请刷新后重试");
         }
 
@@ -127,6 +128,7 @@ public class OwnerReferralWithdrawalService {
         financeDto.setApplyAmountCents(dto.getAmountCents());
         financeDto.setLedgerIds(ledgerIds);
         financeDto.setClientRequestId(requestId);
+        financeDto.setPayoutChannel(dto.getPayoutChannel());
         // 复用通用提现事务，保证收益和同结算单的负向税款一起冻结、驳回释放和付款核销。
         Long withdrawalId = financeCenterService.createWithdrawal(financeDto);
         return toVO(withdrawalMapper.selectById(withdrawalId));
@@ -400,10 +402,14 @@ public class OwnerReferralWithdrawalService {
             case "paid" -> "已到账"; case "rejected" -> "已驳回";
             case "cancelled" -> "已取消"; default -> "处理中";
         };
+        String payoutStatus = item.getPayoutStatus() == null ? "not_started" : item.getPayoutStatus();
+        String nextAction = "waiting_user_confirm".equals(payoutStatus) ? "confirm_wechat_receipt"
+            : ("processing".equals(payoutStatus) ? "refresh_payout_status" : "none");
         return AppReferralWithdrawalVO.builder()
             .id(item.getId()).withdrawalNo(item.getWithdrawalNo())
             .amountCents(item.getApplyAmountCents()).status(item.getAuditStatus())
-            .statusText(statusText).bankName(item.getBankName()).cardHolder(item.getCardHolder())
+            .statusText(statusText).payoutChannel(item.getPayoutChannel()).payoutStatus(payoutStatus)
+            .nextAction(nextAction).payoutExpiresAt(item.getPayoutExpiresAt()).bankName(item.getBankName()).cardHolder(item.getCardHolder())
             .createTime(DateUtils.toLocalDateTime(item.getCreateTime())).paidTime(item.getPaidTime())
             .auditRemark(item.getAuditRemark()).build();
     }

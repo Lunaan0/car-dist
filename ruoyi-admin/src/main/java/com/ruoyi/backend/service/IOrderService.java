@@ -47,6 +47,12 @@ public interface IOrderService
     /** 客户取消自己尚未交付的购车订单，并冲正该订单已预发的业务员提成。 */
     void cancelAppOrder(Long distUserId, Long id, String reason);
 
+    /** 后台取消尚未确认定金、且尚未绑定实车的购车订单；只取消订单，不释放车辆或退款。 */
+    void cancelBeforeDepositConfirmation(Long orderId, String reason);
+
+    /** 后台退回已支付定金并取消未交付购车订单；如订单已占用实车，同时释放该订单的车辆占用。 */
+    void refundDepositAndCancel(Long orderId, String reason);
+
     /**
      * 将待领取订单绑定到当前后台账号及所属部门。
      */
@@ -92,6 +98,12 @@ public interface IOrderService
 
     /** 合同、款项和部门前置条件满足后，由订单经办人锁定一台实车。 */
     void allocateVehicle(Long id);
+
+    /**
+     * 后台释放未交付订单的车辆预占或锁定；已付定金订单由实现先完成退款。
+     * 购车合同一旦签署，必须走合同终止/退款审批流程，不能调用普通释放入口。
+     */
+    void releaseVehicleReservation(Long id, String reason);
 
     /** 确认实车实际交付，并按订单快照启用质保。 */
     void confirmDelivery(Long id, OrderDeliveryConfirmDTO dto);

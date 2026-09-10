@@ -149,6 +149,33 @@ public class OrderController
     }
 
     @PreAuthorize("@ss.hasPermi('order:edit')")
+    @Log(title = "释放购车订单车辆", businessType = BusinessType.UPDATE)
+    @PostMapping("/{id}/vehicle/release")
+    public Result<Void> releaseVehicle(@PathVariable Long id,
+                                       @RequestParam(required = false) String reason) {
+        orderService.releaseVehicleReservation(id, reason);
+        return Result.success();
+    }
+
+    @PreAuthorize("@ss.hasPermi('order:edit')")
+    @Log(title = "取消未确认定金购车订单", businessType = BusinessType.UPDATE)
+    @PostMapping("/{id}/cancel-before-deposit-confirmation")
+    public Result<Void> cancelBeforeDepositConfirmation(@PathVariable Long id,
+                                                         @RequestParam String reason) {
+        orderService.cancelBeforeDepositConfirmation(id, reason);
+        return Result.success();
+    }
+
+    @PreAuthorize("@ss.hasPermi('order:edit')")
+    @Log(title = "退定金并取消购车订单", businessType = BusinessType.UPDATE)
+    @PostMapping("/{id}/refund-deposit-and-cancel")
+    public Result<Void> refundDepositAndCancel(@PathVariable Long id,
+                                                @RequestParam String reason) {
+        orderService.refundDepositAndCancel(id, reason);
+        return Result.success();
+    }
+
+    @PreAuthorize("@ss.hasPermi('order:edit')")
     @Log(title = "提交新车交付确认", businessType = BusinessType.UPDATE)
     @PostMapping("/{id}/delivery")
     public Result<Void> submitDelivery(@PathVariable Long id) {

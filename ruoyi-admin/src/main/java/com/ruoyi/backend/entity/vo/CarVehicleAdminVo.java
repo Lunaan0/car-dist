@@ -21,8 +21,12 @@ public class CarVehicleAdminVo {
     /** 保留枚举原始编码，供管理端表单回填和状态切换使用。 */
     private String inventoryStatus;
     private Long reservedOrderId;
+    /** 预占订单的业务编号，供后台按订单编号核对订单详情；与内部订单 ID 同时保留。 */
+    private String reservedOrderNo;
     private LocalDateTime reservedTime;
     private Long lockedOrderId;
+    /** 锁定订单的业务编号，供后台按订单编号核对订单详情；与内部订单 ID 同时保留。 */
+    private String lockedOrderNo;
     private LocalDate productionDate;
 
     /** 与管理端编辑请求使用同一格式，确保回显值可直接再次保存。 */

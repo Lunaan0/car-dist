@@ -688,6 +688,7 @@ public class OrderServiceImpl implements IOrderService
             throw new ServiceException("订单不存在");
         }
         assertOrderAccessible(order);
+        assertOrderNotCanceled(order);
         assertCurrentHandler(order);
         if (order.getContractSignedTime() == null
             || (!PaymentType.FREE_CAR.equals(order.getPaymentType()) && order.getDepositPaidTime() == null)) {
@@ -761,6 +762,7 @@ public class OrderServiceImpl implements IOrderService
         CarOrder order = distOrderMapper.selectByIdForUpdate(id);
         if (order == null) throw new ServiceException("订单不存在");
         assertOrderAccessible(order);
+        assertOrderNotCanceled(order);
         assertCurrentHandler(order);
         if (order.getDeliveredTime() != null) {
             throw new ServiceException("已交付订单不能释放车辆");
@@ -831,6 +833,11 @@ public class OrderServiceImpl implements IOrderService
         IPage<OrderManagePageVo> result = distOrderMapper.selectPageWithCustomer(
             page, pageDTO, null, null, departmentScope);
         for (OrderManagePageVo record : result.getRecords()) {
+            boolean canceled = "canceled".equalsIgnoreCase(record.getOrderStatus())
+                || "cancelled".equalsIgnoreCase(record.getOrderStatus());
+            record.setReadOnly(canceled);
+            record.setCanCancel(!canceled && record.getContractSignedTime() == null
+                && record.getDeliveredTime() == null);
             fillDeliveryOwnerPreview(record);
         }
         return result;
@@ -920,13 +927,16 @@ public class OrderServiceImpl implements IOrderService
         if (order.getDeliveredTime() != null) {
             throw new ServiceException("车辆已交付，不能取消订单");
         }
+        if ("wait_deposit_confirmation".equals(order.getPurchaseStage())) {
+            throw new ServiceException("未确认定金订单请由后台取消");
+        }
         if (order.getDepositPaidTime() != null || order.getFinalPaymentPaidTime() != null
             || order.getOrderPaidTime() != null) {
             // 分阶段购车在付定金后仍保持 PENDING 主状态，因此必须同时检查三个付款事实，禁止绕过退款流水。
             throw new ServiceException("订单已付款，请先完成退款后再取消订单");
         }
-        if (PaymentType.FREE_CAR.equals(order.getPaymentType()) && order.getContractSignedTime() != null) {
-            throw new ServiceException("免费车合同已签署，取消订单须由后台完成退款和资格处理");
+        if (order.getContractSignedTime() != null) {
+            throw new ServiceException("购车合同已签署，不能取消订单");
         }
         String normalizedReason = reason == null ? null : reason.trim();
         if (!StringUtils.hasText(normalizedReason)) {
@@ -970,6 +980,145 @@ public class OrderServiceImpl implements IOrderService
             order.getId(), "cancelled", normalizedReason);
     }
 
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void cancelBeforeDepositConfirmation(Long orderId, String reason) {
+        if (orderId == null) {
+            throw new ServiceException("订单不存在");
+        }
+        String normalizedReason = reason == null ? null : reason.trim();
+        if (!StringUtils.hasText(normalizedReason)) {
+            throw new ServiceException("取消原因不能为空");
+        }
+
+        CarOrder order = distOrderMapper.selectByIdForUpdate(orderId);
+        if (order == null) {
+            throw new ServiceException("订单不存在");
+        }
+        // 取消未确认定金订单不要求先领取订单；仍必须通过管理端权限和数据范围校验。
+        assertOrderAccessible(order, "order:edit");
+        if (CarOrderStatus.CANCELED.equals(order.getOrderStatus())) {
+            throw new ServiceException("订单已经取消");
+        }
+        if (!List.of("new_car", "used_car").contains(order.getOrderType())) {
+            throw new ServiceException("仅新车或二手车订单支持取消未确认定金订单");
+        }
+        if (!"wait_deposit_confirmation".equals(order.getPurchaseStage())) {
+            throw new ServiceException("当前订单不处于等待确认定金阶段");
+        }
+        if (order.getDepositAmountCents() != null || order.getDepositPaidTime() != null
+            || order.getFinalPaymentPaidTime() != null || order.getOrderPaidTime() != null) {
+            throw new ServiceException("订单已确认定金或产生付款事实，不能从此入口取消");
+        }
+        if (order.getContractSignedTime() != null || order.getDeliveredTime() != null) {
+            throw new ServiceException("订单已签合同或交付，不能从此入口取消");
+        }
+        CarOrderInfo info = carOrderInfoMapper.selectById(orderId);
+        if (info == null || info.getVehicleId() != null) {
+            throw new ServiceException("订单车辆档案不存在或已绑定车辆，不能从此入口取消");
+        }
+
+        // 仅关闭遗留的定金待支付流水；未确认定金本身没有已付款事实，因此绝不退款。
+        universalPaymentService.closePendingPaymentInTransaction(
+            PaymentBizType.CAR_DEPOSIT, orderId, "ORDER_CANCELLED_BEFORE_DEPOSIT_CONFIRMATION");
+
+        LocalDateTime cancelledTime = LocalDateTime.now();
+        int updated = distOrderMapper.update(null, new LambdaUpdateWrapper<CarOrder>()
+            // 订单状态 CAS 是并发裁决点，确保取消事件和提成冲正最多执行一次。
+            .eq(CarOrder::getId, orderId)
+            .eq(CarOrder::getOrderStatus, order.getOrderStatus())
+            .eq(CarOrder::getPurchaseStage, "wait_deposit_confirmation")
+            .isNull(CarOrder::getDepositAmountCents)
+            .isNull(CarOrder::getDepositPaidTime)
+            .isNull(CarOrder::getFinalPaymentPaidTime)
+            .isNull(CarOrder::getOrderPaidTime)
+            .isNull(CarOrder::getContractSignedTime)
+            .isNull(CarOrder::getDeliveredTime)
+            .set(CarOrder::getOrderStatus, CarOrderStatus.CANCELED)
+            .set(CarOrder::getPurchaseStage, "cancelled")
+            .set(CarOrder::getCancelledTime, cancelledTime)
+            .set(CarOrder::getRemark, normalizedReason)
+            .set(CarOrder::getUpdateBy, SecurityUtils.getUsername()));
+        if (updated != 1) {
+            throw new ServiceException("订单状态已变化，请刷新后重试");
+        }
+
+        orderPrepaidCommissionService.reverseSalesmanPrepaidCommission(
+            orderId, normalizedReason, SecurityUtils.getUsername());
+        outboxService.append("car_order", orderId, "CAR_ORDER_CANCELLED",
+            "CAR_ORDER_CANCELLED:" + orderId,
+            java.util.Map.of("orderId", orderId, "reason", normalizedReason));
+        appendOrderNotificationEvent(SalesmanBusinessNotificationService.EVENT_ORDER_CANCELLED_NOTIFICATION,
+            orderId, "cancelled", normalizedReason);
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void refundDepositAndCancel(Long orderId, String reason) {
+        if (orderId == null) {
+            throw new ServiceException("订单不存在");
+        }
+        String normalizedReason = reason == null ? null : reason.trim();
+        if (!StringUtils.hasText(normalizedReason)) {
+            throw new ServiceException("退款原因不能为空");
+        }
+
+        CarOrder order = distOrderMapper.selectByIdForUpdate(orderId);
+        if (order == null) {
+            throw new ServiceException("订单不存在");
+        }
+        assertOrderAccessible(order, "order:edit");
+        if (CarOrderStatus.CANCELED.equals(order.getOrderStatus())) {
+            throw new ServiceException("订单已经取消");
+        }
+        if (!List.of("new_car", "used_car").contains(order.getOrderType())) {
+            throw new ServiceException("仅新车或二手车订单支持退定金");
+        }
+        if (order.getDepositPaidTime() == null) {
+            throw new ServiceException("订单尚未支付定金，不能退定金");
+        }
+        if (order.getFinalPaymentPaidTime() != null || order.getOrderPaidTime() != null) {
+            throw new ServiceException("订单已支付尾款或整单款，不能从此入口退定金");
+        }
+        if (order.getContractSignedTime() != null || order.getDeliveredTime() != null) {
+            throw new ServiceException("订单已签合同或交付，不能从此入口退定金");
+        }
+
+        // 退款服务会锁定并原子推进定金流水；失败时整个事务回滚，订单不能先变成已取消。
+        universalPaymentService.refundCarDepositForOrder(orderId, normalizedReason);
+        CarOrderInfo orderInfo = carOrderInfoMapper.selectById(orderId);
+        if (orderInfo != null && orderInfo.getVehicleId() != null) {
+            // 只有订单确实绑定实车时才触碰库存；未配车订单的退款不会改变车辆库存。
+            releaseLockedVehicle(orderId);
+        }
+
+        LocalDateTime cancelledTime = LocalDateTime.now();
+        int updated = distOrderMapper.update(null, new LambdaUpdateWrapper<CarOrder>()
+            // 退款后定金时间会被支付服务清空，因此以原订单状态和其他未完成事实作为取消 CAS。
+            .eq(CarOrder::getId, orderId)
+            .eq(CarOrder::getOrderStatus, order.getOrderStatus())
+            .isNull(CarOrder::getFinalPaymentPaidTime)
+            .isNull(CarOrder::getOrderPaidTime)
+            .isNull(CarOrder::getContractSignedTime)
+            .isNull(CarOrder::getDeliveredTime)
+            .set(CarOrder::getOrderStatus, CarOrderStatus.CANCELED)
+            .set(CarOrder::getPurchaseStage, "cancelled")
+            .set(CarOrder::getCancelledTime, cancelledTime)
+            .set(CarOrder::getRemark, normalizedReason)
+            .set(CarOrder::getUpdateBy, SecurityUtils.getUsername()));
+        if (updated != 1) {
+            throw new ServiceException("订单状态已变化，请刷新后重试");
+        }
+
+        orderPrepaidCommissionService.reverseSalesmanPrepaidCommission(
+            orderId, normalizedReason, SecurityUtils.getUsername());
+        outboxService.append("car_order", orderId, "CAR_ORDER_CANCELLED",
+            "CAR_ORDER_CANCELLED:" + orderId,
+            java.util.Map.of("orderId", orderId, "reason", normalizedReason));
+        appendOrderNotificationEvent(SalesmanBusinessNotificationService.EVENT_ORDER_CANCELLED_NOTIFICATION,
+            orderId, "cancelled", normalizedReason);
+    }
+
     /** 订单取消后仅释放仍由该订单锁定的实车，避免误改后续订单已重新锁定的库存。 */
     private void releaseLockedVehicle(Long orderId) {
         if (vehicleReservationService != null) {
@@ -992,6 +1141,7 @@ public class OrderServiceImpl implements IOrderService
         if (order == null) {
             throw new ServiceException("订单不存在");
         }
+        assertOrderNotCanceled(order);
         DepartmentTaskScopePolicy.Scope scope = resolveDepartmentScope();
         Long currentUserId = SecurityUtils.getUserId();
         if (order.getHandlerSysUserId() != null && !Objects.equals(order.getHandlerSysUserId(), currentUserId)) {
@@ -1020,6 +1170,7 @@ public class OrderServiceImpl implements IOrderService
             throw new ServiceException("订单不存在");
         }
         assertOrderAccessible(order);
+        assertOrderNotCanceled(order);
         SettlementStatus settlementStatus = SettlementStatus.fromCode(dto.getServiceFeeStatus());
         if (settlementStatus == null) {
             throw new ServiceException("交付服务费结算状态不合法");
@@ -1045,6 +1196,7 @@ public class OrderServiceImpl implements IOrderService
             throw new ServiceException("订单不存在");
         }
         assertOrderAccessible(order);
+        assertOrderNotCanceled(order);
         purchaseFeeFinalizationService.saveFinalFees(id, dto, SecurityUtils.getUserId(), false);
         return buildOrderDetailVo(distOrderMapper.selectById(id));
     }
@@ -1057,6 +1209,7 @@ public class OrderServiceImpl implements IOrderService
             throw new ServiceException("订单不存在");
         }
         assertOrderAccessible(order);
+        assertOrderNotCanceled(order);
         purchaseFeeFinalizationService.saveFinalFees(id, dto, SecurityUtils.getUserId(), true);
         return buildOrderDetailVo(distOrderMapper.selectById(id));
     }
@@ -1077,6 +1230,7 @@ public class OrderServiceImpl implements IOrderService
             throw new ServiceException("订单不存在");
         }
         assertOrderAccessible(order);
+        assertOrderNotCanceled(order);
         assertNotFreeCarOrder(order, "免费车订单没有定金支付流程");
         if (!List.of("new_car", "used_car").contains(order.getOrderType())) {
             throw new ServiceException("仅车辆购车订单支持确认定金");
@@ -1206,6 +1360,7 @@ public class OrderServiceImpl implements IOrderService
             throw new ServiceException("订单不存在");
         }
         assertOrderAccessible(order);
+        assertOrderNotCanceled(order);
         assertCurrentHandler(order);
         assertNotFreeCarOrder(order, "免费车订单无需确认收款");
         if (isStagedPurchaseOrder(order)) {
@@ -1245,6 +1400,7 @@ public class OrderServiceImpl implements IOrderService
         if (order == null) {
             throw new ServiceException("订单不存在");
         }
+        assertOrderNotCanceled(order);
         if (paidTime == null || paidTime.isAfter(LocalDateTime.now())) {
             throw new ServiceException("支付成功时间不合法");
         }
@@ -1641,6 +1797,7 @@ public class OrderServiceImpl implements IOrderService
             throw new ServiceException("订单不存在");
         }
         assertOrderAccessible(order);
+        assertOrderNotCanceled(order);
         purchaseFeeFinalizationService.recordActualFees(dto);
     }
 
@@ -1880,6 +2037,10 @@ public class OrderServiceImpl implements IOrderService
         // BeanUtils 不会把枚举自动转换为 String；不显式映射时状态字段为空，App 会按默认值显示为待处理/处理中。
         vo.setOrderStatus(order.getOrderStatus() == null ? null : order.getOrderStatus().getCode());
         vo.setOrderStatusName(order.getOrderStatus() == null ? null : order.getOrderStatus().getMessage());
+        boolean canceled = CarOrderStatus.CANCELED.equals(order.getOrderStatus());
+        vo.setReadOnly(canceled);
+        vo.setCanCancel(!canceled && order.getContractSignedTime() == null && order.getDeliveredTime() == null);
+        vo.setCancelReason(CarOrderStatus.CANCELED.equals(order.getOrderStatus()) ? order.getRemark() : null);
         // CarOrder 使用 PaymentType 枚举，而 App 订单详情 VO 按接口约定返回付款方式原始字符串（包括 free_car）。
         // BeanUtils 不会跨枚举和字符串类型复制该字段，必须显式转换，否则前端会把空值误判为全款订单。
         vo.setPaymentType(order.getPaymentType() == null ? null : order.getPaymentType().getValue());
@@ -2068,6 +2229,16 @@ public class OrderServiceImpl implements IOrderService
 
     private void assertOrderAccessible(CarOrder order) {
         assertOrderAccessible(order, resolveDepartmentScope());
+    }
+
+    /**
+     * 取消是订单终态。所有后台写入口必须在数据范围校验后调用该门禁，
+     * 防止仅隐藏前端按钮仍可通过旧接口继续推进订单。
+     */
+    private void assertOrderNotCanceled(CarOrder order) {
+        if (order != null && CarOrderStatus.CANCELED.equals(order.getOrderStatus())) {
+            throw new ServiceException("订单已取消，只能查看，不能继续操作");
+        }
     }
 
     private void assertOrderAccessible(CarOrder order, String requiredPermission) {

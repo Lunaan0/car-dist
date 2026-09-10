@@ -25,6 +25,10 @@ public class OrderDetailVo
     private String orderStatus;
     /** 订单状态中文展示文案；orderStatus 保留原始编码供业务判断和筛选。 */
     private String orderStatusName;
+    /** 已取消订单只允许查看历史信息。 */
+    private Boolean readOnly;
+    /** 当前订单是否允许发起取消流程。 */
+    private Boolean canCancel;
     private String commissionStatus;
     private Long serviceFee;
     private Long deliveryBeneficiaryUserId;
@@ -36,6 +40,10 @@ public class OrderDetailVo
     private LocalDateTime contractSignedTime;
     private LocalDateTime orderPaidTime;
     private LocalDateTime deliveredTime;
+    /** 订单取消时间；仅取消订单时有值。 */
+    private LocalDateTime cancelledTime;
+    /** 订单取消原因，复用订单备注作为审计字段。 */
+    private String cancelReason;
     private String purchaseStage;
     private LocalDateTime createTime;
 

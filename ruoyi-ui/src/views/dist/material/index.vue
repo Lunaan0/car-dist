@@ -41,7 +41,7 @@
       </el-form-item>
     </el-form>
 
-    <el-table v-loading="loading" :data="materialList" border>
+    <el-table v-loading="loading" :data="materialList" border class="material-table">
       <el-table-column label="封面" width="110" align="center">
         <template slot-scope="scope">
           <el-image v-if="scope.row.coverPreviewUrl" :src="scope.row.coverPreviewUrl" fit="cover" class="thumb" :preview-src-list="[scope.row.coverPreviewUrl]" />
@@ -88,23 +88,25 @@
       </el-table-column>
       <el-table-column label="操作" width="280" fixed="right">
         <template slot-scope="scope">
-          <el-button size="mini" type="text" @click="handleEdit(scope.row)" v-hasPermi="['dist:material:edit']">编辑</el-button>
-          <el-button size="mini" type="text" @click="handleAudit(scope.row)" v-hasPermi="['dist:material:audit']">审核</el-button>
-          <el-button
-            v-if="scope.row.status !== '0'"
-            size="mini"
-            type="text"
-            @click="handlePublish(scope.row)"
-            v-hasPermi="['dist:material:publish']"
-          >上架</el-button>
-          <el-button
-            v-if="scope.row.status === '0'"
-            size="mini"
-            type="text"
-            @click="handleOffline(scope.row)"
-            v-hasPermi="['dist:material:offline']"
-          >下架</el-button>
-          <el-button size="mini" type="text" @click="handleDelete(scope.row)" v-hasPermi="['dist:material:remove']">删除</el-button>
+          <div class="action-buttons">
+            <el-button size="mini" type="text" @click="handleEdit(scope.row)" v-hasPermi="['dist:material:edit']">编辑</el-button>
+            <el-button size="mini" type="text" @click="handleAudit(scope.row)" v-hasPermi="['dist:material:audit']">审核</el-button>
+            <el-button
+              v-if="scope.row.status !== '0'"
+              size="mini"
+              type="text"
+              @click="handlePublish(scope.row)"
+              v-hasPermi="['dist:material:publish']"
+            >上架</el-button>
+            <el-button
+              v-if="scope.row.status === '0'"
+              size="mini"
+              type="text"
+              @click="handleOffline(scope.row)"
+              v-hasPermi="['dist:material:offline']"
+            >下架</el-button>
+            <el-button size="mini" type="text" @click="handleDelete(scope.row)" v-hasPermi="['dist:material:remove']">删除</el-button>
+          </div>
         </template>
       </el-table-column>
     </el-table>
@@ -968,5 +970,34 @@ export default {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
+}
+
+/* Element UI duplicates fixed columns into a separate overlay table. Keep the
+ * overlay opaque so the scrolling table underneath cannot bleed through. */
+.material-table ::v-deep .el-table__fixed-right,
+.material-table ::v-deep .el-table__fixed-right tr,
+.material-table ::v-deep .el-table__fixed-right td {
+  background-color: #fff;
+}
+
+.material-table ::v-deep .el-table__fixed-right th {
+  background-color: #f8f8f9;
+}
+
+.material-table ::v-deep .el-table__fixed-right .hover-row > td {
+  background-color: #f5f7fa;
+}
+
+.action-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 6px;
+}
+
+.action-buttons .el-button {
+  margin: 0;
+  padding: 3px 4px;
+  white-space: nowrap;
 }
 </style>

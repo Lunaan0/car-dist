@@ -2,14 +2,18 @@ package com.ruoyi.backend.service;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.ruoyi.backend.entity.domain.DistCompany;
+import com.ruoyi.backend.entity.domain.DistStore;
 import com.ruoyi.backend.entity.domain.DistUser;
+import com.ruoyi.backend.enums.DistUserLevel;
 import com.ruoyi.backend.enums.DistUserRoleType;
 import com.ruoyi.backend.mapper.DistCompanyMapper;
+import com.ruoyi.backend.mapper.DistStoreMapper;
 import com.ruoyi.backend.mapper.DistUserMapper;
 import com.ruoyi.backend.service.impl.DistUserChangeLogService;
 import com.ruoyi.common.exception.ServiceException;
 import com.ruoyi.common.utils.SecurityUtils;
 import org.springframework.context.annotation.Lazy;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -38,6 +42,7 @@ public class RegionalAgentOrganizationService {
     public static final String GROUP_COMPANY_SOURCE = "group_company";
 
     private final DistCompanyMapper companyMapper;
+    private final DistStoreMapper storeMapper;
     private final DistUserMapper userMapper;
     private final IDistUserService userService;
     private final DistUserChangeLogService changeLogService;
@@ -52,7 +57,21 @@ public class RegionalAgentOrganizationService {
                                              DistUserMapper userMapper,
                                              @Lazy IDistUserService userService,
                                              DistUserChangeLogService changeLogService) {
+        this(companyMapper, null, userMapper, userService, changeLogService);
+    }
+
+    /**
+     * 生产环境构造器。门店重绑需要读取门店档案的结构化行政区域，因此单独注入门店 Mapper；
+     * 保留上面的四参数构造器兼容已有单元测试和手工组装代码。
+     */
+    @Autowired
+    public RegionalAgentOrganizationService(DistCompanyMapper companyMapper,
+                                             DistStoreMapper storeMapper,
+                                             DistUserMapper userMapper,
+                                             @Lazy IDistUserService userService,
+                                             DistUserChangeLogService changeLogService) {
         this.companyMapper = companyMapper;
+        this.storeMapper = storeMapper;
         this.userMapper = userMapper;
         this.userService = userService;
         this.changeLogService = changeLogService;
@@ -198,14 +217,117 @@ public class RegionalAgentOrganizationService {
                     before, agent, reason, detail);
             }
         }
+        StoreRebindResult storeResult = rebindStoreParents(companies, users);
         // 统一重建闭包表和门店归属，确保 parent_id 变化立即反映到权限和门店代理字段。
         userService.refreshOrganizationRelations();
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("companyChanges", companyChanges);
         result.put("agentChanges", agentChanges);
+        result.put("storeChanges", storeResult.changed());
+        result.put("unresolvedStoreCount", storeResult.unresolved());
         result.put("organizationRelationsRefreshed", true);
         result.put("refreshedAt", java.time.LocalDateTime.now());
         return result;
+    }
+
+    /**
+     * 按门店档案区域补齐门店账号的直属代理。
+     *
+     * <p>门店账号可能在区域代理尚未建立时先挂集团管理员，或者历史数据中没有上级。
+     * 这里以门店档案的省、市、区县为唯一匹配依据，按区代、市代、省代的顺序选择最近有效代理，
+     * 缺级时允许跳级到更高层；区域资料不完整时保留原关系并计入未处理数量，避免猜测归属。</p>
+     */
+    private StoreRebindResult rebindStoreParents(List<DistCompany> companies, List<DistUser> users) {
+        if (storeMapper == null) {
+            return new StoreRebindResult(0, 0);
+        }
+        List<DistStore> stores = storeMapper.selectList(new LambdaQueryWrapper<DistStore>().last("FOR UPDATE"));
+        Map<Long, DistStore> storeMap = stores.stream().filter(item -> item.getId() != null)
+            .collect(java.util.stream.Collectors.toMap(DistStore::getId, item -> item, (left, right) -> left));
+        int changed = 0;
+        int unresolved = 0;
+        for (DistUser storeUser : users) {
+            if (storeUser.getLevel() != DistUserLevel.STORE) {
+                continue;
+            }
+            // 未绑定门店档案时没有可信区域来源，不能沿用当前父链推断；保留现状并显式计入待处理。
+            if (storeUser.getStoreId() == null) {
+                unresolved++;
+                continue;
+            }
+            DistStore store = storeMap.get(storeUser.getStoreId());
+            if (store == null || !hasCompleteStoreRegion(store)) {
+                unresolved++;
+                continue;
+            }
+            ParentResolution resolution = resolveStoreParent(store, companies, users, storeUser.getId());
+            Long desiredParentId = resolution.getParent() == null ? null : resolution.getParent().getId();
+            if (!Objects.equals(storeUser.getParentId(), desiredParentId)) {
+                DistUser before = copy(storeUser);
+                storeUser.setParentId(desiredParentId);
+                storeUser.setLastTransferTime(new java.util.Date());
+                storeUser.setUpdateBy(SecurityUtils.getUsername());
+                userMapper.updateById(storeUser);
+                changed++;
+                String reason = resolution.getParent() == null
+                    ? "门店区域未找到可用上级，已清理无效上级关系"
+                    : "按门店行政区域调整上级为" + displayName(resolution.getParent());
+                String detail = resolution.isFallback()
+                    ? "缺少同地区区域代理，暂挂集团主公司"
+                    : "门店按最近有效区域代理自动补链";
+                changeLogService.record(storeUser.getId(), "STORE_PARENT_REBIND", "门店账号上级自动调整",
+                    before, storeUser, reason, detail);
+            }
+        }
+        return new StoreRebindResult(changed, unresolved);
+    }
+
+    private ParentResolution resolveStoreParent(DistStore store, List<DistCompany> companies,
+                                                 List<DistUser> users, Long excludedUserId) {
+        List<DistUserRoleType> roles = List.of(DistUserRoleType.DISTRICT_AGENT,
+            DistUserRoleType.CITY_AGENT, DistUserRoleType.PROVINCE_AGENT);
+        for (DistUserRoleType role : roles) {
+            List<DistUser> matches = users.stream()
+                .filter(user -> !Objects.equals(user.getId(), excludedUserId))
+                .filter(this::isActiveUser)
+                .filter(user -> user.getRoleType() == role)
+                .filter(user -> {
+                    DistCompany company = companies.stream()
+                        .filter(item -> Objects.equals(item.getId(), user.getCompanyId()))
+                        .findFirst().orElse(null);
+                    return company != null && isActiveCompany(company)
+                        && matchesStoreRegion(store, company, role)
+                        && hasActiveCompany(user, companies, role);
+                })
+                .toList();
+            if (matches.size() > 1) {
+                throw new ServiceException("同一门店行政区域存在多个有效上级代理，请先完成账号核对");
+            }
+            if (!matches.isEmpty()) {
+                return new ParentResolution(matches.get(0), REGIONAL_AGENT, false);
+            }
+        }
+        DistUser groupAdmin = findGroupAdmin(companies, users, excludedUserId);
+        return new ParentResolution(groupAdmin, GROUP_COMPANY_SOURCE, true);
+    }
+
+    private boolean matchesStoreRegion(DistStore store, DistCompany company, DistUserRoleType role) {
+        if (!same(store.getProvinceName(), company.getProvinceName())) return false;
+        if (role == DistUserRoleType.PROVINCE_AGENT) return true;
+        if (!same(store.getCityName(), company.getCityName())) return false;
+        return role == DistUserRoleType.CITY_AGENT || same(store.getDistrictName(), company.getDistrictName());
+    }
+
+    private boolean hasCompleteStoreRegion(DistStore store) {
+        return store != null && hasText(store.getProvinceName())
+            && hasText(store.getCityName()) && hasText(store.getDistrictName());
+    }
+
+    private boolean hasText(String value) {
+        return value != null && !value.trim().isEmpty();
+    }
+
+    private record StoreRebindResult(int changed, int unresolved) {
     }
 
     private ParentResolution resolveParentFromLoaded(DistUser agent, DistCompany company,
@@ -301,9 +423,14 @@ public class RegionalAgentOrganizationService {
     }
 
     private boolean hasActiveCompany(DistUser user, List<DistCompany> companies, DistUserRoleType role) {
-        String type = role == DistUserRoleType.PROVINCE_AGENT ? PROVINCE_COMPANY : CITY_COMPANY;
+        String type = switch (role) {
+            case PROVINCE_AGENT -> PROVINCE_COMPANY;
+            case CITY_AGENT -> CITY_COMPANY;
+            case DISTRICT_AGENT -> DISTRICT_COMPANY;
+            default -> null;
+        };
         return companies.stream().anyMatch(item -> Objects.equals(item.getId(), user.getCompanyId())
-            && isActiveCompany(item) && type.equals(item.getCompanyType()));
+            && isActiveCompany(item) && Objects.equals(type, item.getCompanyType()));
     }
 
     private boolean sameRegion(String province, String city, DistCompany company, DistUserRoleType role) {

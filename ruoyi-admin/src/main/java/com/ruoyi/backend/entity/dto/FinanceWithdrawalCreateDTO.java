@@ -18,5 +18,7 @@ public class FinanceWithdrawalCreateDTO {
     private List<Long> ledgerIds;
     /** App 发起时用于保证网络重试只创建一笔提现单。 */
     private String clientRequestId;
+    /** bank_transfer 或 wechat_transfer；缺省兼容现有银行卡提现。 */
+    private String payoutChannel;
     private String remark;
 }

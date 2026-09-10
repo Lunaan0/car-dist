@@ -1435,9 +1435,14 @@ public class FinanceComplianceService {
             return new TaxResult(existing.getComputedTaxCents(), existing.getFinalTaxCents(),
                 existing.getNetAmountCents(), existing.getRuleSnapshotJson());
         }
-        // 锁定受益人主记录，使同一用户同月的两个结算事务串行计算累计免征额和已扣税额。
-        DistUser beneficiary = distUserMapper.selectOne(new LambdaQueryWrapper<DistUser>()
-            .eq(DistUser::getId, beneficiaryId).last("FOR UPDATE"));
+        // 正式核税会写入税务评估，因此锁定受益人主记录，让同一用户同月的两个结算事务
+        // 串行计算累计免征额和已扣税额；预览只返回参考值，不落库，不应在只读事务中加行锁。
+        LambdaQueryWrapper<DistUser> beneficiaryQuery = new LambdaQueryWrapper<DistUser>()
+            .eq(DistUser::getId, beneficiaryId);
+        if (persist) {
+            beneficiaryQuery.last("FOR UPDATE");
+        }
+        DistUser beneficiary = distUserMapper.selectOne(beneficiaryQuery);
         if (beneficiary == null) {
             throw new ServiceException("核税受益人不存在");
         }

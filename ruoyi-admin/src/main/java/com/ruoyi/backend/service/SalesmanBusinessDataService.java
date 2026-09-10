@@ -22,7 +22,7 @@ import java.util.Locale;
 /**
  * 业务员营业数据查询服务。
  *
- * <p>所有明细以财务台账中已冻结的受益人为边界，覆盖新车、配件、客户转介绍、充电和售后。
+ * <p>所有明细以财务台账中已冻结的受益人为边界，覆盖新车、保险、配件、客户转介绍、充电和售后。
  * 佣金不会按当前配置重算，避免规则调整后与结算结果不一致。</p>
  */
 @Service
@@ -30,6 +30,7 @@ import java.util.Locale;
 public class SalesmanBusinessDataService {
 
     private static final String BUSINESS_TYPE_CAR_SALE = "new_car";
+    private static final String BUSINESS_TYPE_INSURANCE = "insurance";
     private static final String BUSINESS_TYPE_ACCESSORY_SALE = "accessory";
     private static final String BUSINESS_TYPE_CUSTOMER_REFERRAL = "customer_referral";
     private static final String BUSINESS_TYPE_CHARGING = "charging";
@@ -120,7 +121,7 @@ public class SalesmanBusinessDataService {
         List<SalesmanBusinessDataVO.BusinessTypeStatisticsVO> statistics) {
         SalesmanBusinessDataVO.BusinessTypeStatisticsVO carSale = findStatistics(BUSINESS_TYPE_CAR_SALE, statistics);
         SalesmanBusinessDataVO.BusinessTypeStatisticsVO accessorySale = findStatistics(BUSINESS_TYPE_ACCESSORY_SALE, statistics);
-        return List.of(carSale, accessorySale,
+        return List.of(carSale, findStatistics(BUSINESS_TYPE_INSURANCE, statistics), accessorySale,
             findStatistics(BUSINESS_TYPE_CUSTOMER_REFERRAL, statistics),
             findStatistics(BUSINESS_TYPE_CHARGING, statistics),
             findStatistics(BUSINESS_TYPE_AFTER_SALE, statistics));
@@ -161,7 +162,7 @@ public class SalesmanBusinessDataService {
         }
         String normalizedBusinessType = businessType.trim().toLowerCase(Locale.ROOT);
         return switch (normalizedBusinessType) {
-            case BUSINESS_TYPE_CAR_SALE, BUSINESS_TYPE_ACCESSORY_SALE, BUSINESS_TYPE_CUSTOMER_REFERRAL,
+            case BUSINESS_TYPE_CAR_SALE, BUSINESS_TYPE_INSURANCE, BUSINESS_TYPE_ACCESSORY_SALE, BUSINESS_TYPE_CUSTOMER_REFERRAL,
                 BUSINESS_TYPE_CHARGING, BUSINESS_TYPE_AFTER_SALE -> normalizedBusinessType;
             default -> throw new ServiceException("不支持的业务类型筛选条件");
         };

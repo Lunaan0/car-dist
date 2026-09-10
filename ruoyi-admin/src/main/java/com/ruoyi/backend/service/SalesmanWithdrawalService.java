@@ -52,8 +52,12 @@ public class SalesmanWithdrawalService {
     }
 
     public SalesmanWithdrawalResultVO createWithdrawal(Long salesmanId) {
+        return createWithdrawal(salesmanId, null);
+    }
+
+    public SalesmanWithdrawalResultVO createWithdrawal(Long salesmanId, String payoutChannel) {
         salesmanStoreAccessService.requireActiveSalesmanStore(salesmanId);
-        if (bankCardService.getCurrentBankCardEntity(salesmanId) == null) {
+        if (!"wechat_transfer".equalsIgnoreCase(payoutChannel) && bankCardService.getCurrentBankCardEntity(salesmanId) == null) {
             throw new ServiceException("请先绑定提现银行卡");
         }
         // 并发双击提现按钮时，读-写非原子会产生孤儿提现单。此处先查是否存在处理中的提现单，
@@ -81,6 +85,7 @@ public class SalesmanWithdrawalService {
         dto.setApplicantUserId(salesmanId);
         dto.setApplyAmountCents(availableAmount);
         dto.setLedgerIds(ledgers.stream().map(DistFinanceLedger::getId).toList());
+        dto.setPayoutChannel(payoutChannel);
         Long withdrawalId = financeCenterService.createWithdrawal(dto);
         DistFinanceWithdrawal withdrawal = withdrawalMapper.selectById(withdrawalId);
         return SalesmanWithdrawalResultVO.builder()
@@ -88,6 +93,7 @@ public class SalesmanWithdrawalService {
             .withdrawalNo(withdrawal.getWithdrawalNo())
             .applyAmountCents(withdrawal.getApplyAmountCents())
             .auditStatus(withdrawal.getAuditStatus())
+            .payoutChannel(withdrawal.getPayoutChannel()).payoutStatus(withdrawal.getPayoutStatus())
             .build();
     }
 
