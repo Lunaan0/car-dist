@@ -12,4 +12,6 @@ public class ServiceOrderPageDTO {
     private String orderNo;
     private Long userId;
     private String orderStatus;
+    /** 后台可见性：0 显示，1 已隐藏；默认只看显示订单。 */
+    private String adminDeleted = "0";
 }

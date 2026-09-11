@@ -119,6 +119,9 @@ public class DistRescueOrderServiceImpl extends ServiceImpl<DistRescueOrderMappe
             .setUnitCostRate(BigDecimal.ZERO)
             .setPayStatus("0")
             .setOrderStatus(RescueOrderStatus.PENDING.getCode())
+            .setReviewed("0")
+            .setReviewDeleted("0")
+            .setAdminReviewDeleted("0")
             .setDelFlag(DEL_FLAG_NORMAL);
         if (!save(order)) {
             throw new ServiceException("提交道路救援失败");

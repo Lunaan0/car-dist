@@ -7,6 +7,7 @@ import com.ruoyi.extend.entity.vo.ObjectStorageUploadVo;
 import org.springframework.web.multipart.MultipartFile;
 
 import java.nio.file.Path;
+import java.util.Map;
 
 /** 业务层使用的对象存储抽象。 */
 public interface ObjectStorageService {
@@ -19,6 +20,16 @@ public interface ObjectStorageService {
      */
     ObjectStorageUploadVo putBytes(byte[] content, String objectKey, String contentType,
                                    ObjectStorageAccessPolicy accessPolicy);
+
+    /** 上传带有审计元数据的对象。旧调用继续使用上面的便捷方法。 */
+    default ObjectStorageUploadVo putBytes(byte[] content, String objectKey, String contentType,
+                                           ObjectStorageAccessPolicy accessPolicy,
+                                           Map<String, String> metadata) {
+        return putBytes(content, objectKey, contentType, accessPolicy);
+    }
+
+    /** 查询对象元数据，供迁移任务执行幂等校验。 */
+    ObjectStorageObjectMetadata head(String bucket, String objectKey);
 
     String createPresignedGetUrl(String bucket, String objectKey);
 

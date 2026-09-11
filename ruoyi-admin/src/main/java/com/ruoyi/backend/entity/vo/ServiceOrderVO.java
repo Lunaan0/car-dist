@@ -15,6 +15,8 @@ public class ServiceOrderVO {
     private String orderNo;
     private Long userId;
     private String orderStatus;
+    /** 后台可见性：0 显示，1 已隐藏；不影响用户端订单。 */
+    private String adminDeleted;
     private String payStatus;
     private BigDecimal totalAmount;
     private Date createTime;

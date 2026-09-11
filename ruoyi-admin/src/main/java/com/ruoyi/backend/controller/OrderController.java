@@ -57,6 +57,22 @@ public class OrderController
         return Result.success(result);
     }
 
+    @PreAuthorize("@ss.hasPermi('order:edit')")
+    @Log(title = "隐藏购车订单", businessType = BusinessType.UPDATE)
+    @PostMapping("/{id}/admin-hide")
+    public Result<Void> hideAdminOrder(@PathVariable Long id) {
+        orderService.hideAdminOrder(id);
+        return Result.success();
+    }
+
+    @PreAuthorize("@ss.hasPermi('order:edit')")
+    @Log(title = "恢复购车订单显示", businessType = BusinessType.UPDATE)
+    @PostMapping("/{id}/admin-restore")
+    public Result<Void> restoreAdminOrder(@PathVariable Long id) {
+        orderService.restoreAdminOrder(id);
+        return Result.success();
+    }
+
     @PreAuthorize("@ss.hasPermi('order:query')")
     @GetMapping("/{id}")
     public Result<OrderDetailVo> detail(@PathVariable Long id)

@@ -177,6 +177,7 @@ public class DistMaintenanceOrderServiceImpl extends ServiceImpl<DistMaintenance
             // 评价更新使用 reviewed=0 作为并发条件；显式赋值避免依赖不同环境的数据库默认值。
             .setReviewed("0")
             .setReviewDeleted("0")
+            .setAdminReviewDeleted("0")
             .setDelFlag(DEL_FLAG_NORMAL);
         if (!save(order)) {
             throw new ServiceException("提交上门维保预约失败");

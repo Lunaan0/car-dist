@@ -126,6 +126,7 @@ public class ServiceOrderReviewServiceImpl implements IServiceOrderReviewService
             normalize(effectiveQuery.getOrderNo()),
             effectiveQuery.getScore(),
             normalize(effectiveQuery.getKeyword()),
+            normalizeAdminReviewDeleted(effectiveQuery.getAdminReviewDeleted()),
             DepartmentTaskScopePolicy.resolveCurrent()
         );
     }
@@ -161,20 +162,20 @@ public class ServiceOrderReviewServiceImpl implements IServiceOrderReviewService
             updated = maintenanceOrderMapper.update(null, new UpdateWrapper<DistMaintenanceOrder>()
                 .eq("id", orderId)
                 .eq("reviewed", REVIEWED)
-                .eq("review_deleted", UNREVIEWED)
-                .set("review_deleted", REVIEWED));
+                .eq("admin_review_deleted", UNREVIEWED)
+                .set("admin_review_deleted", REVIEWED));
         } else if (ORDER_TYPE_RESCUE.equals(orderType)) {
             updated = rescueOrderMapper.update(null, new UpdateWrapper<DistRescueOrder>()
                 .eq("id", orderId)
                 .eq("reviewed", REVIEWED)
-                .eq("review_deleted", UNREVIEWED)
-                .set("review_deleted", REVIEWED));
+                .eq("admin_review_deleted", UNREVIEWED)
+                .set("admin_review_deleted", REVIEWED));
         } else if (ORDER_TYPE_CHARGING.equals(orderType)) {
             updated = chargingOrderMapper.update(null, new UpdateWrapper<DistChargingOrder>()
                 .eq("id", orderId)
                 .isNotNull("review_score")
-                .eq("review_deleted", UNREVIEWED)
-                .set("review_deleted", REVIEWED));
+                .eq("admin_review_deleted", UNREVIEWED)
+                .set("admin_review_deleted", REVIEWED));
         } else {
             throw new ServiceException("订单类型不合法");
         }
@@ -182,12 +183,7 @@ public class ServiceOrderReviewServiceImpl implements IServiceOrderReviewService
             throw new ServiceException("评价不存在或已删除");
         }
 
-        // 评价下架与技师评分聚合处于同一事务。仅撤销明确标记为已计分的订单，
-        // 并按评分代次判断，避免人工调整与评价并发时因时间精度丢失而误扣或漏扣。
-        if (REVIEWED.equals(accessible.getRatingApplied())) {
-            technicianRatingService.removeReview(accessible.getTechnicianId(), accessible.getScore(),
-                accessible.getRatingApplyEpoch());
-        }
+        // 后台隐藏只改变后台读模型；App 评价和技师评分聚合继续使用原始评价事实。
     }
 
     private DistMaintenanceOrder requireMaintenanceOrder(Long userId, Long orderId) {
@@ -284,6 +280,17 @@ public class ServiceOrderReviewServiceImpl implements IServiceOrderReviewService
         }
         String trimmed = value.trim();
         return trimmed.isEmpty() ? null : trimmed;
+    }
+
+    private String normalizeAdminReviewDeleted(String value) {
+        String normalized = normalize(value);
+        if (normalized == null) {
+            return null;
+        }
+        if (!UNREVIEWED.equals(normalized) && !REVIEWED.equals(normalized)) {
+            throw new ServiceException("后台评价显示状态不合法");
+        }
+        return normalized;
     }
 
     private boolean orderTypeEquals(String requestedType, String actualType) {

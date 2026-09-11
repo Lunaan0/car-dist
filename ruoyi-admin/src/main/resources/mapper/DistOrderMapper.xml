@@ -33,6 +33,7 @@
                o.service_fee,
                o.service_fee_status,
                o.total_amount,
+               o.admin_deleted,
                o.create_time
         FROM car_order o
         LEFT JOIN dist_user customer ON customer.id = o.customer_user_id
@@ -43,6 +44,12 @@
         LEFT JOIN sys_user su ON su.user_id = o.handler_sys_user_id
         LEFT JOIN sys_dept sd ON sd.dept_id = o.handler_dept_id
         <where>
+            <if test="dto.adminDeleted == null or dto.adminDeleted == ''">
+                AND o.admin_deleted = '0'
+            </if>
+            <if test="dto.adminDeleted != null and dto.adminDeleted != ''">
+                AND o.admin_deleted = #{dto.adminDeleted}
+            </if>
             <choose>
                 <when test="departmentScope != null and departmentScope.type.name() == 'NONE'">
                     AND 1 = 0

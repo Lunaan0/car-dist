@@ -13,6 +13,12 @@
           <el-option v-for="item in orderStatusOptions" :key="item.value" :label="item.label" :value="item.value" />
         </el-select>
       </el-form-item>
+      <el-form-item label="后台显示" prop="adminDeleted">
+        <el-select v-model="queryParams.adminDeleted" placeholder="请选择显示状态" clearable>
+          <el-option label="正常订单" value="0" />
+          <el-option label="已隐藏订单" value="1" />
+        </el-select>
+      </el-form-item>
       <el-form-item label="客户姓名" prop="customerName">
         <el-input v-model="queryParams.customerName" placeholder="请输入客户姓名" clearable @keyup.enter.native="handleQuery" />
       </el-form-item>
@@ -101,14 +107,16 @@
       <el-table-column label="操作" align="center" width="330" class-name="small-padding fixed-width">
         <template slot-scope="scope">
           <el-button size="mini" type="text" icon="el-icon-view" @click="handleView(scope.row)" v-hasPermi="['order:query']">详情</el-button>
+          <el-button v-if="scope.row.adminDeleted === '1'" size="mini" type="text" icon="el-icon-refresh-left" @click="handleRestore(scope.row)" v-hasPermi="['order:edit']">恢复显示</el-button>
+          <el-button v-if="scope.row.adminDeleted !== '1' && ['completed', 'canceled', 'cancelled'].includes(scope.row.orderStatus)" size="mini" type="text" icon="el-icon-remove-outline" @click="handleHide(scope.row)" v-hasPermi="['order:edit']">隐藏</el-button>
           <el-button size="mini" type="text" icon="el-icon-folder-opened" @click="handleVehicleArchive(scope.row)" v-hasPermi="['dist:vehicle-archive:query']">车辆档案</el-button>
-          <el-button v-if="!isCanceled(scope.row) && !scope.row.handlerSysUserId" size="mini" type="text" icon="el-icon-s-claim" @click="handleClaim(scope.row)" v-hasPermi="['order:edit']">领取</el-button>
-          <el-button v-if="!isCanceled(scope.row) && (scope.row.vehicleInventoryStatus === 'reserved' || scope.row.vehicleInventoryStatus === 'locked') && !scope.row.contractSignedTime && !scope.row.depositPaidTime" size="mini" type="text" icon="el-icon-delete" @click="handleReleaseVehicle(scope.row)" v-hasPermi="['order:edit']">释放车辆</el-button>
-          <el-button v-if="canCancelBeforeDepositConfirmation(scope.row)" size="mini" type="text" icon="el-icon-close" @click="handleCancelBeforeDepositConfirmation(scope.row)" v-hasPermi="['order:edit']">取消订单</el-button>
-          <el-button v-if="canRefundDeposit(scope.row)" size="mini" type="text" icon="el-icon-money" @click="handleRefundDeposit(scope.row)" v-hasPermi="['order:edit']">退定金</el-button>
-          <el-button v-if="!isCanceled(scope.row)" size="mini" type="text" icon="el-icon-coin" @click="handleFeeConfirmation(scope.row)" v-hasPermi="['order:edit']">费用确认</el-button>
-          <el-button v-if="!isCanceled(scope.row)" size="mini" type="text" icon="el-icon-document" @click="handleLicense(scope.row)" v-hasPermi="['dist:car-order-license:add']">牌证</el-button>
-          <el-button v-if="!isCanceled(scope.row) && scope.row.orderType === 'new_car' && !isFreeCarOrder(scope.row)" size="mini" type="text" icon="el-icon-present" @click="handleGifts(scope.row)" v-hasPermi="['dist:car-gift:list']">配套礼品</el-button>
+          <el-button v-if="scope.row.adminDeleted !== '1' && !isCanceled(scope.row) && !scope.row.handlerSysUserId" size="mini" type="text" icon="el-icon-s-claim" @click="handleClaim(scope.row)" v-hasPermi="['order:edit']">领取</el-button>
+          <el-button v-if="scope.row.adminDeleted !== '1' && !isCanceled(scope.row) && (scope.row.vehicleInventoryStatus === 'reserved' || scope.row.vehicleInventoryStatus === 'locked') && !scope.row.contractSignedTime && !scope.row.depositPaidTime" size="mini" type="text" icon="el-icon-delete" @click="handleReleaseVehicle(scope.row)" v-hasPermi="['order:edit']">释放车辆</el-button>
+          <el-button v-if="scope.row.adminDeleted !== '1' && canCancelBeforeDepositConfirmation(scope.row)" size="mini" type="text" icon="el-icon-close" @click="handleCancelBeforeDepositConfirmation(scope.row)" v-hasPermi="['order:edit']">取消订单</el-button>
+          <el-button v-if="scope.row.adminDeleted !== '1' && canRefundDeposit(scope.row)" size="mini" type="text" icon="el-icon-money" @click="handleRefundDeposit(scope.row)" v-hasPermi="['order:edit']">退定金</el-button>
+          <el-button v-if="scope.row.adminDeleted !== '1' && !isCanceled(scope.row)" size="mini" type="text" icon="el-icon-coin" @click="handleFeeConfirmation(scope.row)" v-hasPermi="['order:edit']">费用确认</el-button>
+          <el-button v-if="scope.row.adminDeleted !== '1' && !isCanceled(scope.row)" size="mini" type="text" icon="el-icon-document" @click="handleLicense(scope.row)" v-hasPermi="['dist:car-order-license:add']">牌证</el-button>
+          <el-button v-if="scope.row.adminDeleted !== '1' && !isCanceled(scope.row) && scope.row.orderType === 'new_car' && !isFreeCarOrder(scope.row)" size="mini" type="text" icon="el-icon-present" @click="handleGifts(scope.row)" v-hasPermi="['dist:car-gift:list']">配套礼品</el-button>
         </template>
       </el-table-column>
     </el-table>
@@ -188,7 +196,7 @@
       </el-alert>
       <el-alert
         v-if="isReadOnly(detail)"
-        title="订单已取消，仅支持查看历史信息，不能继续推进或修改"
+        :title="detail.adminDeleted === '1' ? '订单已隐藏，仅支持查看历史信息；恢复显示后才能继续后台操作' : '订单已取消，仅支持查看历史信息，不能继续推进或修改'"
         type="info"
         :closable="false"
         show-icon
@@ -393,7 +401,7 @@
 </template>
 
 <script>
-import { allocateCarOrderVehicle, cancelCarOrderBeforeDepositConfirmation, claimCarOrder, confirmCarOrderPayment, confirmCarOrderDelivery, confirmOrderFinalFees, createCarOrderDeliveryRectificationDraft, createCarOrderPayment, confirmMockCarOrderPayment, deleteCarOrderDeliveryMaterial, getCarOrder, getCarOrderDeliveryEmployees, getCarOrderDeliveryRecord, getCarOrderPayment, getOrderDepartmentTasks, listCarOrder, previewCarOrderDeliveryMaterial, refundCarOrderPayment, refundCarOrderDepositAndCancel, releaseCarOrderVehicle, saveCarOrderDeliveryDraft, saveOrderFinalFees, updateOrderDepositAmount, uploadCarOrderDeliveryMaterial } from '@/api/dist/order'
+import { allocateCarOrderVehicle, cancelCarOrderBeforeDepositConfirmation, claimCarOrder, confirmCarOrderPayment, confirmCarOrderDelivery, confirmOrderFinalFees, createCarOrderDeliveryRectificationDraft, createCarOrderPayment, confirmMockCarOrderPayment, deleteCarOrderDeliveryMaterial, getCarOrder, getCarOrderDeliveryEmployees, getCarOrderDeliveryRecord, getCarOrderPayment, getOrderDepartmentTasks, hideCarOrder, listCarOrder, previewCarOrderDeliveryMaterial, refundCarOrderPayment, refundCarOrderDepositAndCancel, releaseCarOrderVehicle, restoreCarOrder, saveCarOrderDeliveryDraft, saveOrderFinalFees, updateOrderDepositAmount, uploadCarOrderDeliveryMaterial } from '@/api/dist/order'
 import { createCarOrderLicense } from '@/api/dist/carOrderLicense'
 
 export default {
@@ -428,6 +436,7 @@ export default {
         pageNum: 1,
         pageSize: 10,
         orderStatus: undefined,
+        adminDeleted: '0',
         customerName: undefined,
         customerPhone: undefined
       },
@@ -615,6 +624,7 @@ export default {
       this.resetForm('queryForm')
       this.queryParams.pageNum = 1
       this.queryParams.pageSize = 10
+      this.queryParams.adminDeleted = '0'
       this.getList()
     },
     formatOrderStatus(value) {
@@ -726,7 +736,7 @@ export default {
       return Boolean(order && ['canceled', 'cancelled'].includes(String(order.orderStatus || '').toLowerCase()))
     },
     isReadOnly(order) {
-      return Boolean(order && (order.readOnly === true || this.isCanceled(order)))
+      return Boolean(order && (order.readOnly === true || order.adminDeleted === '1' || this.isCanceled(order)))
     },
     formatPaymentType(value, order) {
       if (this.isFreeCarOrder(order)) {
@@ -1029,6 +1039,22 @@ export default {
       }).then(() => {
         this.$modal.msgSuccess('订单已取消')
         this.refreshDetailAndList(row.id)
+      }).catch(() => {})
+    },
+    handleHide(row) {
+      this.$modal.confirm('确认隐藏订单“' + row.orderNo + '”吗？仅从后台默认列表移除，订单数据、用户端历史和分佣记录均会保留。').then(() => {
+        return hideCarOrder(row.id)
+      }).then(() => {
+        this.$modal.msgSuccess('订单已隐藏')
+        this.getList()
+      }).catch(() => {})
+    },
+    handleRestore(row) {
+      this.$modal.confirm('确认恢复订单“' + row.orderNo + '”在后台订单中心显示吗？').then(() => {
+        return restoreCarOrder(row.id)
+      }).then(() => {
+        this.$modal.msgSuccess('订单已恢复显示')
+        this.getList()
       }).catch(() => {})
     },
     handlePayment(row) {

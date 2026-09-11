@@ -844,6 +844,48 @@ public class OrderServiceImpl implements IOrderService
     }
 
     @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void hideAdminOrder(Long id) {
+        updateAdminVisibility(id, "0", "1");
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void restoreAdminOrder(Long id) {
+        updateAdminVisibility(id, "1", "0");
+    }
+
+    /**
+     * 购车订单后台可见性与交易状态分离。只有终态订单允许整理出后台默认列表，
+     * 更新带上旧值条件，避免并发点击把隐藏或恢复操作重复执行。
+     */
+    private void updateAdminVisibility(Long id, String expected, String target) {
+        if (id == null) {
+            throw new ServiceException("订单不存在");
+        }
+        CarOrder order = distOrderMapper.selectByIdForUpdate(id);
+        if (order == null) {
+            throw new ServiceException("订单不存在");
+        }
+        assertOrderAccessible(order, "order:edit");
+        CarOrderStatus status = order.getOrderStatus();
+        if (status != CarOrderStatus.COMPLETED && status != CarOrderStatus.CANCELED) {
+            throw new ServiceException("仅已完成或已取消的订单可隐藏");
+        }
+        if (!expected.equals(order.getAdminDeleted())) {
+            throw new ServiceException("订单状态已变化，请刷新后重试");
+        }
+        int updated = distOrderMapper.update(null, new LambdaUpdateWrapper<CarOrder>()
+            .eq(CarOrder::getId, id)
+            .eq(CarOrder::getAdminDeleted, expected)
+            .set(CarOrder::getAdminDeleted, target)
+            .set(CarOrder::getUpdateBy, SecurityUtils.getUsername()));
+        if (updated != 1) {
+            throw new ServiceException("订单状态已变化，请刷新后重试");
+        }
+    }
+
+    @Override
     public IPage<OrderDetailVo> listAppOrders(Long distUserId, Integer pageNum, Integer pageSize) {
         if (distUserId == null) {
             throw new ServiceException("请先登录");
@@ -962,6 +1004,8 @@ public class OrderServiceImpl implements IOrderService
             .isNull(CarOrder::getFinalPaymentPaidTime)
             .isNull(CarOrder::getOrderPaidTime)
             .set(CarOrder::getOrderStatus, CarOrderStatus.CANCELED)
+            // 主状态与购车阶段必须同时进入取消态，避免客户端继续按历史 wait_deposit 展示可支付入口。
+            .set(CarOrder::getPurchaseStage, "cancelled")
             .set(CarOrder::getCancelledTime, LocalDateTime.now())
             .set(CarOrder::getRemark, normalizedReason)
             .set(CarOrder::getUpdateBy, "app-cancel"));
@@ -1489,6 +1533,8 @@ public class OrderServiceImpl implements IOrderService
             .isNull(CarOrder::getDeliveredTime)
             .set(CarOrder::getOrderPaidTime, null)
             .set(CarOrder::getOrderStatus, CarOrderStatus.CANCELED)
+            // 退款取消同样清理旧阶段，避免 App 在订单已终止后仍显示历史支付节点。
+            .set(CarOrder::getPurchaseStage, "cancelled")
             .set(CarOrder::getCancelledTime, LocalDateTime.now())
             .set(CarOrder::getRemark, normalizedReason)
             .set(CarOrder::getUpdateBy, "payment-refund"));

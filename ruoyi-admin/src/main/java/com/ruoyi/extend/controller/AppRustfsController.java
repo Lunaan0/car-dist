@@ -37,6 +37,7 @@ import org.springframework.web.multipart.MultipartFile;
 
 import java.io.IOException;
 import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import jakarta.servlet.http.HttpServletRequest;
@@ -55,6 +56,9 @@ public class AppRustfsController {
 
     private static final Logger log = LoggerFactory.getLogger(AppRustfsController.class);
     private static final String PUBLIC_OBJECT_PATH = "/app/storage/public/";
+    private static final String APP_STATIC_OBJECT_PREFIX = "app-static/figma-assets/";
+    private static final String STATIC_CACHE_CONTROL = "public, max-age=31536000, immutable";
+    private static final String PUBLIC_UPLOAD_CACHE_CONTROL = "public, max-age=3600";
     private static final String TECHNICIAN_CERTIFICATE_FOLDER = "technician-certificate";
     private static final String TECHNICIAN_COMPLETION_FOLDER = "technician-service-completion";
     private static final String FEEDBACK_FOLDER = "feedback";
@@ -110,31 +114,48 @@ public class AppRustfsController {
     }
 
     /**
-     * 通过业务服务的 8080 端口返回公共 OSS 文件。OSS 仍仅作为后端的 S3 存储端，
-     * 小程序无需也不应直接访问本机 9000 端口；对象键会经过存储层标准化和存在性校验。
+     * 通过业务服务的 8080 端口返回公开桶文件。公开桶中的目录由不同业务上传接口管理，
+     * 不能只放行静态素材目录；对象键仍必须经过编码、路径穿越和空段校验。
      */
     @GetMapping("/app/storage/public/**")
-    @RateLimiter(time = 60, count = 10, limitType = LimitType.IP)
+    @RateLimiter(time = 60, count = 120, limitType = LimitType.IP)
     @Operation(summary = "读取公共对象存储文件", description = "经业务服务代理读取公共桶文件，避免客户端直接访问 OSS 服务端口")
     public ResponseEntity<StreamingResponseBody> getPublicObject(HttpServletRequest request) {
         String requestPath = request.getRequestURI().substring(request.getContextPath().length());
         if (!requestPath.startsWith(PUBLIC_OBJECT_PATH) || requestPath.length() == PUBLIC_OBJECT_PATH.length()) {
             throw new ServiceException("对象键不能为空");
         }
-        String objectKey = requestPath.substring(PUBLIC_OBJECT_PATH.length());
+        String encodedObjectKey = requestPath.substring(PUBLIC_OBJECT_PATH.length());
+        String lowerPath = encodedObjectKey.toLowerCase(java.util.Locale.ROOT);
+        if (lowerPath.contains("%2e") || lowerPath.contains("%2f") || lowerPath.contains("%5c")
+                || lowerPath.contains("%00")) {
+            throw new ServiceException("不允许访问该公共对象");
+        }
+        final String objectKey;
+        try {
+            objectKey = org.springframework.web.util.UriUtils.decode(encodedObjectKey, StandardCharsets.UTF_8);
+        } catch (IllegalArgumentException exception) {
+            throw new ServiceException("对象键编码不合法");
+        }
+        if (objectKey.isBlank() || objectKey.contains("\\") || objectKey.contains("..")
+                || objectKey.indexOf('\0') >= 0
+                || java.util.Arrays.stream(objectKey.split("/", -1)).anyMatch(segment -> segment.isBlank()
+                || ".".equals(segment) || "..".equals(segment))) {
+            throw new ServiceException("不允许访问该公共对象");
+        }
         Path temporaryFile = objectStorageService.downloadPublicObjectToTemporaryFileByKey(objectKey);
         try {
-            MediaType mediaType = MediaType.APPLICATION_OCTET_STREAM;
+            MediaType mediaType = mediaTypeForStaticAsset(objectKey);
             try {
                 String detectedType = Files.probeContentType(temporaryFile);
-                if (detectedType != null) {
+                if (mediaType == MediaType.APPLICATION_OCTET_STREAM && detectedType != null) {
                     mediaType = MediaType.parseMediaType(detectedType);
                 }
             } catch (IOException ignored) {
                 // 无法从临时文件推断 MIME 时使用二进制响应，避免读取失败影响已成功上传的对象。
             }
             return ResponseEntity.ok()
-                    .header(HttpHeaders.CACHE_CONTROL, "public, max-age=86400")
+                    .header(HttpHeaders.CACHE_CONTROL, cacheControlForPublicObject(objectKey))
                     .contentType(mediaType)
                     .contentLength(Files.size(temporaryFile))
                     .body(outputStream -> {
@@ -154,6 +175,20 @@ public class AppRustfsController {
             }
             throw exception;
         }
+    }
+
+    private String cacheControlForPublicObject(String objectKey) {
+        return objectKey.startsWith(APP_STATIC_OBJECT_PREFIX)
+                ? STATIC_CACHE_CONTROL : PUBLIC_UPLOAD_CACHE_CONTROL;
+    }
+
+    private MediaType mediaTypeForStaticAsset(String objectKey) {
+        String lower = objectKey.toLowerCase(java.util.Locale.ROOT);
+        if (lower.endsWith(".png")) return MediaType.IMAGE_PNG;
+        if (lower.endsWith(".jpg") || lower.endsWith(".jpeg")) return MediaType.IMAGE_JPEG;
+        if (lower.endsWith(".gif")) return MediaType.IMAGE_GIF;
+        if (lower.endsWith(".webp")) return MediaType.parseMediaType("image/webp");
+        return MediaType.APPLICATION_OCTET_STREAM;
     }
 
     /**

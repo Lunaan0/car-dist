@@ -24,6 +24,7 @@
             mo.review_content AS content,
             mo.rating_applied,
             mo.rating_apply_epoch,
+            COALESCE(mo.admin_review_deleted, '0') AS admin_review_deleted,
             mo.full_address,
             CASE
                 WHEN mo.appointment_date IS NULL THEN NULL
@@ -45,7 +46,7 @@
             FROM dist_maintenance_order_item
             GROUP BY order_id
         ) item_summary ON item_summary.order_id = mo.id
-        WHERE mo.del_flag = '0' AND mo.reviewed = '1' AND mo.review_deleted = '0'
+        WHERE mo.del_flag = '0' AND mo.reviewed = '1'
 
         UNION ALL
 
@@ -66,6 +67,7 @@
             ro.review_content AS content,
             ro.rating_applied,
             ro.rating_apply_epoch,
+            COALESCE(ro.admin_review_deleted, '0') AS admin_review_deleted,
             ro.full_address,
             NULL AS appointment_time,
             ro.service_name AS service_summary,
@@ -77,7 +79,7 @@
         LEFT JOIN dist_service_technician technician ON technician.id = ro.technician_id
         LEFT JOIN dist_user technician_user ON technician_user.id = technician.user_id
         LEFT JOIN sys_user technician_sys ON technician_sys.user_id = technician_user.sys_user_id
-        WHERE ro.del_flag = '0' AND ro.reviewed = '1' AND ro.review_deleted = '0'
+        WHERE ro.del_flag = '0' AND ro.reviewed = '1'
 
         UNION ALL
 
@@ -98,6 +100,7 @@
             co.review_content AS content,
             '0' AS rating_applied,
             NULL AS rating_apply_epoch,
+            COALESCE(co.admin_review_deleted, '0') AS admin_review_deleted,
             CONCAT(IFNULL(st.province, ''), IFNULL(st.city, ''), IFNULL(st.district, ''), IFNULL(st.address, '')) AS full_address,
             DATE_FORMAT(co.start_time, '%Y-%m-%d %H:%i:%s') AS appointment_time,
             CONCAT(IFNULL(st.station_name, '充电站'), ' / ', IFNULL(p.pile_name, p.pile_no)) AS service_summary,
@@ -108,7 +111,7 @@
         LEFT JOIN dist_user customer ON customer.id = co.user_id
         LEFT JOIN dist_charging_station st ON st.id = co.station_id
         LEFT JOIN dist_charging_pile p ON p.id = co.pile_id
-        WHERE co.del_flag = '0' AND co.review_score IS NOT NULL AND co.review_deleted = '0'
+        WHERE co.del_flag = '0' AND co.review_score IS NOT NULL
 
     </sql>
 
@@ -150,6 +153,9 @@
                 OR review.technician_name LIKE CONCAT('%', #{keyword}, '%')
                 OR review.technician_phone LIKE CONCAT('%', #{keyword}, '%')
             )
+        </if>
+        <if test="adminReviewDeleted != null and adminReviewDeleted != ''">
+            AND review.admin_review_deleted = #{adminReviewDeleted}
         </if>
     </sql>
 

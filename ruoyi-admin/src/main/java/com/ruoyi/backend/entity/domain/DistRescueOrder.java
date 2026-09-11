@@ -167,10 +167,11 @@ public class DistRescueOrder extends BaseEntity {
      */
     private LocalDateTime reviewTime;
 
-    /**
-     * 评价删除标记：0 表示正常展示，1 表示后台已下架。仅影响评价展示，不影响订单本身。
-     */
+    /** App 评价删除标记：0 表示评价可见，1 表示评价已从 App 侧移除。 */
     private String reviewDeleted;
+
+    /** 后台评价中心隐藏标记：0 表示显示，1 表示仅从后台评价中心隐藏。 */
+    private String adminReviewDeleted;
 
     /** 评价已写入技师评分聚合：0否，1是。未关联技师的历史评价保持为 0。 */
     private String ratingApplied;

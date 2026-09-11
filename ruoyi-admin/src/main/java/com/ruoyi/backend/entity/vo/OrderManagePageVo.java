@@ -42,6 +42,8 @@ public class OrderManagePageVo {
     private Long serviceFee;
     private String serviceFeeStatus;
     private Long totalAmount;
+    /** 后台订单中心隐藏标志：0 显示，1 隐藏。 */
+    private String adminDeleted;
     private LocalDateTime createTime;
     private String currentDeliveryOwnerType;
     private String currentDeliveryOwnerName;

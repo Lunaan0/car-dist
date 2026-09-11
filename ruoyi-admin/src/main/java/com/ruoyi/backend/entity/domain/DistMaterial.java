@@ -64,7 +64,7 @@ public class DistMaterial extends BaseEntity {
     private String featureTags;
 
     /**
-     * 适用车型/车系，如理想L7
+     * 适用车型/车系，如理想L7；null 表示全车型通用。
      */
     private String applicableModel;
 

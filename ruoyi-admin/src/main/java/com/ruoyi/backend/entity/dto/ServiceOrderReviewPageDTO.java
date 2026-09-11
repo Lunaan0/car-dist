@@ -14,7 +14,10 @@ public class ServiceOrderReviewPageDTO {
 
     private Integer pageSize = 10;
 
-    /** 订单类型：MAINTENANCE（上门维保）或 RESCUE（道路救援）。 */
+    /** 后台评价显示状态：0 正常显示，1 已隐藏；为空时查询全部状态。 */
+    private String adminReviewDeleted = "0";
+
+    /** 订单类型：MAINTENANCE（上门维保）、RESCUE（道路救援）或 CHARGING（充电订单）。 */
     private String orderType;
 
     /** 订单号模糊查询。 */

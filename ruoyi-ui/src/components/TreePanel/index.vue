@@ -7,7 +7,7 @@
         <i :class="titleIconClass"></i> {{ title }}
       </span>
       <div class="tree-actions" v-show="!collapsed">
-        <el-tooltip :content="isExpandedAll ? '收起全部' : '展开全部'" placement="right">
+        <el-tooltip v-if="!lazy" :content="isExpandedAll ? '收起全部' : '展开全部'" placement="right">
           <i class="tree-action-icon" :class="isExpandedAll ? 'el-icon-arrow-down' : 'el-icon-arrow-up'" @click="toggleExpandAll" />
         </el-tooltip>
         <el-tooltip content="刷新" placement="right">
@@ -32,7 +32,7 @@
       <el-tree 
         ref="treeRef" 
         :data="treeData" 
-        :props="treeProps" 
+        :props="resolvedTreeProps"
         :expand-on-click-node="expandOnClickNode"
         :filter-node-method="filterNodeMethod"
         :default-expand-all="defaultExpandAll"
@@ -40,6 +40,8 @@
         :node-key="nodeKey"
         :check-strictly="checkStrictly"
         :show-checkbox="showCheckbox"
+        :lazy="lazy"
+        :load="load"
         @node-click="onNodeClick"
         @check="onCheck"
         @node-expand="onNodeExpand"
@@ -162,6 +164,18 @@ export default {
     filterMethod: {
       type: Function,
       default: null
+    },
+    lazy: {
+      type: Boolean,
+      default: false
+    },
+    load: {
+      type: Function,
+      default: null
+    },
+    isLeaf: {
+      type: [Boolean, Function, String],
+      default: false
     }
   },
   data() {
@@ -179,6 +193,12 @@ export default {
     };
   },
   computed: {
+    resolvedTreeProps() {
+      if (!this.isLeaf) {
+        return this.treeProps;
+      }
+      return Object.assign({}, this.treeProps, { isLeaf: this.isLeaf });
+    },
     // 计算当前是否全部展开
     isExpandedAll: {
       get() {

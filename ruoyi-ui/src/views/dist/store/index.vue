@@ -213,13 +213,13 @@
 
             <section class="diagnostic-block">
               <h4 class="diagnostic-block-title">收益明细</h4>
-              <div v-if="chain.incomeDetails && chain.incomeDetails.length" class="diagnostic-table-wrap">
+              <TableScroll v-if="chain.incomeDetails && chain.incomeDetails.length" :min-width="760" aria-label="收益明细">
                 <el-table :data="chain.incomeDetails" border size="small" class="diagnostic-table" row-key="incomeDetailId">
                   <el-table-column type="expand" width="42">
                     <template slot-scope="incomeScope">
                       <div class="diagnostic-ledger-panel">
                         <div class="diagnostic-ledger-title">关联财务台账</div>
-                        <div v-if="incomeScope.row.financeLedgers && incomeScope.row.financeLedgers.length" class="diagnostic-table-wrap">
+                        <TableScroll v-if="incomeScope.row.financeLedgers && incomeScope.row.financeLedgers.length" :min-width="660" aria-label="关联财务台账">
                           <el-table :data="incomeScope.row.financeLedgers" border size="small" class="diagnostic-table diagnostic-ledger-table">
                             <el-table-column label="台账编号" prop="ledgerId" min-width="100" align="center" />
                             <el-table-column label="受益人" min-width="180" align="center">
@@ -238,7 +238,7 @@
                             </el-table-column>
                             <el-table-column label="来源明细编号" prop="sourceId" min-width="130" align="center" />
                           </el-table>
-                        </div>
+                        </TableScroll>
                         <div v-else class="diagnostic-empty">暂无关联财务台账</div>
                       </div>
                     </template>
@@ -262,7 +262,7 @@
                     </template>
                   </el-table-column>
                 </el-table>
-              </div>
+              </TableScroll>
               <div v-else class="diagnostic-empty">暂无收益明细</div>
             </section>
 
@@ -1034,18 +1034,13 @@ export default {
   line-height: 20px;
 }
 
-.diagnostic-table-wrap {
-  max-width: 100%;
-  overflow-x: auto;
+.diagnostic-ledger-panel {
+  padding: 12px 16px;
+  background: #f8fafc;
 }
 
 .diagnostic-table {
   min-width: 760px;
-}
-
-.diagnostic-ledger-panel {
-  padding: 12px 16px;
-  background: #f8fafc;
 }
 
 .diagnostic-ledger-table {

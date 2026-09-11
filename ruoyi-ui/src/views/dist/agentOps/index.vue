@@ -5,8 +5,8 @@
       <div slot="header"><b>七类业务 SLA</b></div>
       <el-table :data="sla" border v-loading="loading">
         <el-table-column label="业务" prop="ruleName" min-width="220" />
-        <el-table-column label="类型" prop="businessType" width="130" />
-        <el-table-column label="阶段" prop="stageCode" width="130" />
+        <el-table-column label="类型" width="130"><template slot-scope="s">{{ businessTypeLabel(s.row.businessType) }}</template></el-table-column>
+        <el-table-column label="阶段" width="130"><template slot-scope="s">{{ stageLabel(s.row.stageCode) }}</template></el-table-column>
         <el-table-column label="阈值（分钟）" width="170"><template slot-scope="s"><el-input-number v-model="s.row.thresholdMinutes" :min="1" :max="525600" size="small" /></template></el-table-column>
         <el-table-column label="启用" width="90"><template slot-scope="s"><el-switch v-model="s.row.enabled" active-value="1" inactive-value="0" /></template></el-table-column>
         <el-table-column label="操作" width="90"><template slot-scope="s"><el-button type="text" @click="saveSla(s.row)" v-hasPermi="['dist:agentOps:edit']">保存</el-button></template></el-table-column>
@@ -27,6 +27,6 @@
 </template>
 <script>
 import { listAgentSla, saveAgentSla, listEquityValuation, saveEquityValuation } from '@/api/dist/agentOps'
-export default { name: 'DistAgentOps', data() { return { loading: false, sla: [], valuations: [], valuation: { valuationDate: '', referenceUnitPrice: 0, currency: 'CNY', valuationNote: '', enabled: '1' } } }, created() { this.load() }, methods: { load() { this.loading = true; Promise.all([listAgentSla(), listEquityValuation()]).then(([a, b]) => { this.sla = a.data || []; this.valuations = b.data || [] }).finally(() => { this.loading = false }) }, saveSla(row) { saveAgentSla(row).then(() => this.$modal.msgSuccess('SLA 已保存')) }, saveValuation() { saveEquityValuation(this.valuation).then(() => { this.$modal.msgSuccess('参考估值已发布'); this.load() }) } } }
+export default { name: 'DistAgentOps', data() { return { loading: false, sla: [], valuations: [], valuation: { valuationDate: '', referenceUnitPrice: 0, currency: 'CNY', valuationNote: '', enabled: '1' } } }, created() { this.load() }, methods: { load() { this.loading = true; Promise.all([listAgentSla(), listEquityValuation()]).then(([a, b]) => { this.sla = a.data || []; this.valuations = b.data || [] }).finally(() => { this.loading = false }) }, businessTypeLabel(value) { return ({ new_car: '新车订单', finance: '金融', insurance: '保险', license: '牌证', accessory: '配件', charging: '充电', after_sale: '售后' })[value] || value || '-' }, stageLabel(value) { return ({ stagnant: '未推进', review: '审核', issue: '待出单', processing: '办理中', shipment: '待发货', unfinished: '未完成', dispatch: '待派单' })[value] || value || '-' }, saveSla(row) { saveAgentSla(row).then(() => this.$modal.msgSuccess('SLA 已保存')) }, saveValuation() { saveEquityValuation(this.valuation).then(() => { this.$modal.msgSuccess('参考估值已发布'); this.load() }) } } }
 </script>
 <style scoped>.ops-page{background:#f5f7fa;min-height:calc(100vh - 84px)}.card{margin-top:14px}.disclaimer{margin-left:18px;color:#e6a23c;font-weight:normal;font-size:12px}</style>

@@ -151,9 +151,9 @@
                 <el-button v-if="drawerMode === 'audit' && detail.userId && skill.auditStatus === 'PENDING'" v-hasPermi="['dist:service-technician:audit']" type="primary" plain size="mini" @click="openSkillAudit(skill)">开始审核</el-button>
               </div>
               <p v-if="skill.auditRemark" class="skill-audit-remark">{{ skill.auditRemark }}</p>
-              <div v-if="materialItems(skill.certificateUrls).length" class="material-list">
-                <div v-for="material in materialItems(skill.certificateUrls)" :key="material.objectKey" class="material-row">
-                  <el-image v-if="material.isImage" class="material-image" :src="material.url" :preview-src-list="[material.url]" fit="cover" />
+              <div v-if="materialItems(skill.certificateUrls, skill).length" class="material-list">
+                <div v-for="material in materialItems(skill.certificateUrls, skill)" :key="material.objectKey" class="material-row">
+                  <el-image v-if="material.isImage && material.url" class="material-image" :src="material.url" :preview-src-list="[material.url]" fit="cover" />
                   <i v-else class="el-icon-document material-icon" />
                   <span class="material-name" :title="material.name">{{ material.name }}</span>
                   <el-button type="text" size="mini" @click="openMaterial(material)">{{ material.isImage ? '预览' : '查看文件' }}</el-button>
@@ -247,7 +247,7 @@
 </template>
 
 <script>
-import { auditServiceTechnician, getServiceTechnician, listServiceTechnician, updateServiceTechnicianProfile, updateServiceTechnicianSkillStatus, listServiceTechnicianOrders, listServiceTechnicianRatingLogs, updateServiceTechnicianRating, listServiceTechnicianServiceCountLogs, updateServiceTechnicianServiceCount } from '@/api/dist/serviceTechnician'
+import { auditServiceTechnician, getServiceTechnician, getServiceTechnicianCertificateUrl, listServiceTechnician, updateServiceTechnicianProfile, updateServiceTechnicianSkillStatus, listServiceTechnicianOrders, listServiceTechnicianRatingLogs, updateServiceTechnicianRating, listServiceTechnicianServiceCountLogs, updateServiceTechnicianServiceCount } from '@/api/dist/serviceTechnician'
 import { requiredSelect, conditionalRequiredRule, lengthRule } from '@/utils/dist-form-rules'
 
 export default {
@@ -267,6 +267,7 @@ export default {
       drawerMode: 'detail',
       detailTab: 'profile',
       detail: null,
+      certificateUrlCache: {},
       ordersLoading: false,
       orders: [],
       ordersTotal: 0,
@@ -361,21 +362,27 @@ export default {
     showDetail(row) { this.detailTab = 'profile'; this.openDrawer(row, 'detail') },
     openOrders(row) { this.detailTab = 'orders'; this.openDrawer(row, 'detail') },
     showSkillAudit(row) { this.openDrawer(row, 'audit') },
-    openDrawer(row, mode) {
-      getServiceTechnician(row.id).then(res => {
+    async openDrawer(row, mode) {
+      try {
+        const res = await getServiceTechnician(row.id)
         this.detail = res.data
+        this.certificateUrlCache = {}
+        await this.prefetchCertificateUrls(this.detail)
         this.drawerMode = mode
         this.detailOpen = true
         if (mode === 'detail' && this.detailTab === 'orders') this.getOrders()
         if (mode === 'detail' && this.detailTab === 'ratings') this.getRatingLogs()
         if (mode === 'detail' && this.detailTab === 'serviceCounts') this.getServiceCountLogs()
-      })
+      } catch (error) {
+        this.$modal.msgError(error.msg || error.message || '技师详情加载失败')
+      }
     },
     refreshDrawer() {
       if (this.detail) this.openDrawer(this.detail, this.drawerMode)
     },
     resetDrawer() {
       this.detail = null
+      this.certificateUrlCache = {}
       this.drawerMode = 'detail'
       this.detailTab = 'profile'
       this.orders = []
@@ -584,10 +591,14 @@ export default {
       }
       return [String(raw)]
     },
-    materialItems(raw) {
-      return this.splitCertificates(raw).map((item, index) => this.normalizeMaterial(item, index)).filter(Boolean)
+    materialItems(raw, skill) {
+      return this.splitCertificates(raw).map((item, index) => {
+        const source = item && typeof item === 'object' ? item : { objectKey: item }
+        const objectKey = this.extractObjectKey(source.objectKey || source.accessUrl || source.url)
+        return this.normalizeMaterial(item, index, skill || this.findSkillForObjectKey(objectKey))
+      }).filter(Boolean)
     },
-    normalizeMaterial(item, index) {
+    normalizeMaterial(item, index, skill) {
       const source = item && typeof item === 'object' ? item : { objectKey: item }
       const objectKey = this.extractObjectKey(source.objectKey || source.accessUrl || source.url)
       if (!objectKey) return null
@@ -596,7 +607,7 @@ export default {
         objectKey,
         name,
         isImage: source.isImage === true || /\.(jpg|jpeg|png|gif|webp|bmp)$/i.test(name),
-        url: this.publicObjectUrl(objectKey)
+        url: skill && skill.id ? (this.certificateUrlCache[this.certificateCacheKey(skill.id, objectKey)] || '') : ''
       }
     },
     extractObjectKey(value) {
@@ -616,15 +627,44 @@ export default {
       }
       return /^technician-certificate\//.test(source) ? source.split(/[?#]/)[0] : ''
     },
-    publicObjectUrl(objectKey) {
-      const encodedKey = objectKey.split('/').filter(Boolean).map(encodeURIComponent).join('/')
-      return `${process.env.VUE_APP_BASE_API}/app/storage/public/${encodedKey}`
+    certificateCacheKey(skillId, objectKey) {
+      return `${skillId}:${objectKey}`
+    },
+    findSkillForObjectKey(objectKey) {
+      if (!objectKey || !this.detail) return null
+      return (this.detail.skills || []).find(skill => this.splitCertificates(skill.certificateUrls).some(item => {
+        const source = item && typeof item === 'object' ? item : { objectKey: item }
+        return this.extractObjectKey(source.objectKey || source.accessUrl || source.url) === objectKey
+      })) || null
+    },
+    async prefetchCertificateUrls(detail) {
+      const entries = []
+      ;(detail && detail.skills || []).forEach(skill => {
+        this.splitCertificates(skill.certificateUrls).forEach(item => {
+          const source = item && typeof item === 'object' ? item : { objectKey: item }
+          const objectKey = this.extractObjectKey(source.objectKey || source.accessUrl || source.url)
+          if (skill.id && objectKey) entries.push({ skillId: skill.id, objectKey })
+        })
+      })
+      const uniqueEntries = Array.from(new Map(entries.map(entry => [this.certificateCacheKey(entry.skillId, entry.objectKey), entry])).values())
+      await Promise.all(uniqueEntries.map(async entry => {
+        try {
+          const response = await getServiceTechnicianCertificateUrl(detail.id, entry.skillId, entry.objectKey)
+          this.$set(this.certificateUrlCache, this.certificateCacheKey(entry.skillId, entry.objectKey), response.data || '')
+        } catch (error) {
+          this.$set(this.certificateUrlCache, this.certificateCacheKey(entry.skillId, entry.objectKey), '')
+        }
+      }))
     },
     fileName(objectKey) {
       const segments = objectKey.split('/')
       return segments[segments.length - 1]
     },
     openMaterial(material) {
+      if (!material.url) {
+        this.$modal.msgError('证明材料访问地址获取失败')
+        return
+      }
       window.open(material.url, '_blank', 'noopener')
     },
     resetAuditForm() {

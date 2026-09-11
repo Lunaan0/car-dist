@@ -1,10 +1,10 @@
 package com.ruoyi.backend.controller.dist;
 
-import com.ruoyi.backend.entity.domain.DistRegionPromotionApplication;
 import com.ruoyi.backend.entity.dto.RegionPromotionApprovalDTO;
 import com.ruoyi.backend.entity.dto.RegionPromotionConfigDTO;
 import com.ruoyi.backend.entity.dto.RegionPromotionApplicationCancelDTO;
 import com.ruoyi.backend.entity.vo.RegionPromotionApprovalResultVO;
+import com.ruoyi.backend.entity.vo.StoreAgentUpgradeApplicationVO;
 import com.ruoyi.backend.service.RegionPromotionService;
 import com.ruoyi.common.annotation.Log;
 import com.ruoyi.common.core.domain.Result;
@@ -46,10 +46,17 @@ public class RegionPromotionController {
 
     @PreAuthorize("@ss.hasPermi('dist:regionPromotion:list')")
     @GetMapping("/applications")
-    public Result<List<DistRegionPromotionApplication>> applications(
+    public Result<List<StoreAgentUpgradeApplicationVO>> applications(
             @RequestParam(required = false) String status,
             @RequestParam(required = false) String targetLevel) {
-        return Result.success(promotionService.listApplications(status, targetLevel));
+        return Result.success(promotionService.listApplicationOverviews(status, targetLevel));
+    }
+
+    /** 返回申请详情和状态变更记录，供区域推广台账追溯业务处理过程。 */
+    @PreAuthorize("@ss.hasPermi('dist:regionPromotion:list')")
+    @GetMapping("/applications/{id}")
+    public Result<java.util.Map<String, Object>> detail(@PathVariable Long id) {
+        return Result.success(promotionService.storeAgentUpgradeDetail(id));
     }
 
     @PreAuthorize("@ss.hasPermi('dist:regionPromotion:audit')")

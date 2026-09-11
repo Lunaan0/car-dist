@@ -8,6 +8,14 @@ export function listCarOrder(data) {
   })
 }
 
+export function hideCarOrder(id) {
+  return request({ url: '/order/' + id + '/admin-hide', method: 'post' })
+}
+
+export function restoreCarOrder(id) {
+  return request({ url: '/order/' + id + '/admin-restore', method: 'post' })
+}
+
 export function getCarOrder(id) {
   return request({
     url: '/order/' + id,
@@ -82,6 +90,32 @@ export function allocateCarOrderVehicle(id) {
   return request({
     url: '/order/' + id + '/vehicle/allocate',
     method: 'post'
+  })
+}
+
+export function releaseCarOrderVehicle(id, reason) {
+  return request({
+    url: '/order/' + id + '/vehicle/release',
+    method: 'post',
+    params: reason ? { reason } : undefined
+  })
+}
+
+// 仅取消尚未确认定金且未绑定车辆的购车订单，不调用车辆释放接口。
+export function cancelCarOrderBeforeDepositConfirmation(id, reason) {
+  return request({
+    url: '/order/' + id + '/cancel-before-deposit-confirmation',
+    method: 'post',
+    params: { reason }
+  })
+}
+
+// 已支付定金的订单由后台退款并取消；如有占用车辆，后端会在同一事务内释放。
+export function refundCarOrderDepositAndCancel(id, reason) {
+  return request({
+    url: '/order/' + id + '/refund-deposit-and-cancel',
+    method: 'post',
+    params: { reason }
   })
 }
 

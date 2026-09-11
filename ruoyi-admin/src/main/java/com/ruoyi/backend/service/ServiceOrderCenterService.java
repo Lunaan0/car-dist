@@ -63,7 +63,7 @@ public class ServiceOrderCenterService {
         if ("accessory".equals(type)) {
             Page<DistAccessoryOrder> page = new Page<>(pageNum, pageSize);
             return accessoryOrderMapper.selectPage(page, new LambdaQueryWrapper<DistAccessoryOrder>()
-                    .eq(DistAccessoryOrder::getAdminDeleted, "0")
+                    .eq(DistAccessoryOrder::getAdminDeleted, adminDeleted(query))
                     .like(query.getOrderNo() != null, DistAccessoryOrder::getOrderNo, query.getOrderNo())
                     .eq(query.getUserId() != null, DistAccessoryOrder::getUserId, query.getUserId())
                     .eq(query.getOrderStatus() != null, DistAccessoryOrder::getOrderStatus, query.getOrderStatus())
@@ -72,7 +72,7 @@ public class ServiceOrderCenterService {
         if ("charging".equals(type)) {
             Page<DistChargingOrder> page = new Page<>(pageNum, pageSize);
             return chargingOrderMapper.selectPage(page, new LambdaQueryWrapper<DistChargingOrder>()
-                    .eq(DistChargingOrder::getAdminDeleted, "0")
+                    .eq(DistChargingOrder::getAdminDeleted, adminDeleted(query))
                     .like(query.getOrderNo() != null, DistChargingOrder::getOrderNo, query.getOrderNo())
                     .eq(query.getUserId() != null, DistChargingOrder::getUserId, query.getUserId())
                     .eq(query.getOrderStatus() != null, DistChargingOrder::getOrderStatus, query.getOrderStatus())
@@ -81,7 +81,7 @@ public class ServiceOrderCenterService {
         if ("maintenance".equals(type)) {
             Page<DistMaintenanceOrder> page = new Page<>(pageNum, pageSize);
             return maintenanceOrderMapper.selectPage(page, new LambdaQueryWrapper<DistMaintenanceOrder>()
-                    .eq(DistMaintenanceOrder::getAdminDeleted, "0")
+                    .eq(DistMaintenanceOrder::getAdminDeleted, adminDeleted(query))
                     .like(query.getOrderNo() != null, DistMaintenanceOrder::getOrderNo, query.getOrderNo())
                     .eq(query.getUserId() != null, DistMaintenanceOrder::getUserId, query.getUserId())
                     .eq(query.getOrderStatus() != null, DistMaintenanceOrder::getOrderStatus, query.getOrderStatus())
@@ -89,7 +89,7 @@ public class ServiceOrderCenterService {
         }
         Page<DistRescueOrder> page = new Page<>(pageNum, pageSize);
         return rescueOrderMapper.selectPage(page, new LambdaQueryWrapper<DistRescueOrder>()
-                .eq(DistRescueOrder::getAdminDeleted, "0")
+                .eq(DistRescueOrder::getAdminDeleted, adminDeleted(query))
                 .like(query.getOrderNo() != null, DistRescueOrder::getOrderNo, query.getOrderNo())
                 .eq(query.getUserId() != null, DistRescueOrder::getUserId, query.getUserId())
                 .eq(query.getOrderStatus() != null, DistRescueOrder::getOrderStatus, query.getOrderStatus())
@@ -101,7 +101,6 @@ public class ServiceOrderCenterService {
         ServiceOrderVO result;
         if ("accessory".equals(type)) {
             DistAccessoryOrder order = accessoryOrderMapper.selectById(id);
-            assertAdminVisible(order == null ? null : order.getAdminDeleted());
             result = accessoryVo(order);
             if (result != null) {
                 result.setAccessoryItems(accessoryOrderItemMapper.selectList(new LambdaQueryWrapper<DistAccessoryOrderItem>()
@@ -113,12 +112,10 @@ public class ServiceOrderCenterService {
         }
         else if ("charging".equals(type)) {
             DistChargingOrder order = chargingOrderMapper.selectById(id);
-            assertAdminVisible(order == null ? null : order.getAdminDeleted());
             result = chargingVo(order);
         }
         else if ("maintenance".equals(type)) {
             DistMaintenanceOrder order = maintenanceOrderMapper.selectById(id);
-            assertAdminVisible(order == null ? null : order.getAdminDeleted());
             result = maintenanceVo(order);
             fillTechnicianInfo(result);
             result.setMaintenanceItems(maintenanceOrderService.listOrderItems(id).stream()
@@ -132,7 +129,6 @@ public class ServiceOrderCenterService {
         }
         else {
             DistRescueOrder order = rescueOrderMapper.selectById(id);
-            assertAdminVisible(order == null ? null : order.getAdminDeleted());
             result = rescueVo(order);
             fillTechnicianInfo(result);
         }
@@ -275,7 +271,37 @@ public class ServiceOrderCenterService {
                 .set(DistRescueOrder::getAdminDeleted, "1"));
         }
         if (affectedRows != 1) {
-            throw new ServiceException("订单不存在或已删除，请刷新后重试");
+            throw new ServiceException("订单不存在或已隐藏，请刷新后重试");
+        }
+    }
+
+    /** 恢复订单在后台订单中心显示，不改变订单状态及用户端可见性。 */
+    @Transactional(rollbackFor = Exception.class)
+    public void restore(String orderType, Long id) {
+        if (id == null) {
+            throw new ServiceException("订单ID不能为空");
+        }
+        String type = normalizeType(orderType);
+        int affectedRows;
+        if ("accessory".equals(type)) {
+            affectedRows = accessoryOrderMapper.update(null, new LambdaUpdateWrapper<DistAccessoryOrder>()
+                .eq(DistAccessoryOrder::getId, id).eq(DistAccessoryOrder::getAdminDeleted, "1")
+                .set(DistAccessoryOrder::getAdminDeleted, "0"));
+        } else if ("charging".equals(type)) {
+            affectedRows = chargingOrderMapper.update(null, new LambdaUpdateWrapper<DistChargingOrder>()
+                .eq(DistChargingOrder::getId, id).eq(DistChargingOrder::getAdminDeleted, "1")
+                .set(DistChargingOrder::getAdminDeleted, "0"));
+        } else if ("maintenance".equals(type)) {
+            affectedRows = maintenanceOrderMapper.update(null, new LambdaUpdateWrapper<DistMaintenanceOrder>()
+                .eq(DistMaintenanceOrder::getId, id).eq(DistMaintenanceOrder::getAdminDeleted, "1")
+                .set(DistMaintenanceOrder::getAdminDeleted, "0"));
+        } else {
+            affectedRows = rescueOrderMapper.update(null, new LambdaUpdateWrapper<DistRescueOrder>()
+                .eq(DistRescueOrder::getId, id).eq(DistRescueOrder::getAdminDeleted, "1")
+                .set(DistRescueOrder::getAdminDeleted, "0"));
+        }
+        if (affectedRows != 1) {
+            throw new ServiceException("订单不存在或未隐藏，请刷新后重试");
         }
     }
 
@@ -283,7 +309,10 @@ public class ServiceOrderCenterService {
         if ("accessory".equals(type) || "charging".equals(type) || "maintenance".equals(type) || "rescue".equals(type)) return type;
         throw new ServiceException("订单类型不合法");
     }
-    private void assertDeletable(boolean deletable) { if (!deletable) throw new ServiceException("仅已完成或已取消的订单可删除"); }
+    private String adminDeleted(ServiceOrderPageDTO query) {
+        return "1".equals(query.getAdminDeleted()) ? "1" : "0";
+    }
+    private void assertDeletable(boolean deletable) { if (!deletable) throw new ServiceException("仅已完成或已取消的订单可隐藏"); }
     private boolean isAccessoryFinalStatus(Integer status) {
         return AccessoryOrderStatus.COMPLETED.getCode().equals(status)
             || AccessoryOrderStatus.CANCELED.getCode().equals(status);
@@ -294,6 +323,7 @@ public class ServiceOrderCenterService {
         if (x == null) return null;
         ServiceOrderVO v = base(x.getId(), "accessory", x.getOrderNo(), x.getUserId(),
                 toNullableString(x.getOrderStatus()), null, x.getTotalAmount(), x.getCreateTime());
+        v.setAdminDeleted(x.getAdminDeleted());
         v.setContactName(x.getReceiverName());
         v.setContactPhone(x.getReceiverPhone());
         v.setSummary(x.getReceiverAddress());
@@ -315,9 +345,6 @@ public class ServiceOrderCenterService {
         v.setCompletedAt(x.getCompletedAt());
         return v;
     }
-    private void assertAdminVisible(String adminDeleted) {
-        if ("1".equals(adminDeleted)) throw new ServiceException("订单不存在");
-    }
     private ServiceOrderItemVO accessoryItemVo(DistAccessoryOrderItem item) {
         ServiceOrderItemVO v = new ServiceOrderItemVO();
         v.setAccessoryName(item.getAccessoryName());
@@ -332,6 +359,7 @@ public class ServiceOrderCenterService {
         if (x == null) return null;
         ServiceOrderVO v = base(x.getId(), "charging", x.getOrderNo(), x.getUserId(),
                 toNullableString(x.getOrderStatus()), toNullableString(x.getPayStatus()), x.getTotalAmount(), x.getCreateTime());
+        v.setAdminDeleted(x.getAdminDeleted());
         v.setSummary("站点ID: " + x.getStationId() + " / 充电桩ID: " + x.getPileId());
         v.setStationId(x.getStationId());
         v.setPileId(x.getPileId());
@@ -360,6 +388,7 @@ public class ServiceOrderCenterService {
     private ServiceOrderVO maintenanceVo(DistMaintenanceOrder x) {
         if (x == null) return null;
         ServiceOrderVO v = base(x.getId(), "maintenance", x.getOrderNo(), x.getUserId(), x.getOrderStatus(), x.getPayStatus(), x.getTotalAmount(), x.getCreateTime());
+        v.setAdminDeleted(x.getAdminDeleted());
         v.setContactName(x.getContactName());
         v.setContactPhone(x.getContactPhone());
         v.setSummary(x.getAppointmentDate() + " " + x.getAppointmentTime() + " / " + x.getFullAddress());
@@ -398,6 +427,7 @@ public class ServiceOrderCenterService {
     private ServiceOrderVO rescueVo(DistRescueOrder x) {
         if (x == null) return null;
         ServiceOrderVO v = base(x.getId(), "rescue", x.getOrderNo(), x.getUserId(), x.getOrderStatus(), x.getPayStatus(), x.getTotalAmount(), x.getCreateTime());
+        v.setAdminDeleted(x.getAdminDeleted());
         v.setContactName(x.getContactName());
         v.setContactPhone(x.getContactPhone());
         v.setSummary(x.getServiceName() + " / " + x.getFullAddress());

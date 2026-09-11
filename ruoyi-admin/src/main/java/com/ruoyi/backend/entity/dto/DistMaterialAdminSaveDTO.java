@@ -27,6 +27,9 @@ public class DistMaterialAdminSaveDTO {
 
     private String featureTags;
 
+    /**
+     * 适用车型/车系；留空表示全车型通用，保存服务会将空白值归一化为 null。
+     */
     private String applicableModel;
 
     private String coverUrl;

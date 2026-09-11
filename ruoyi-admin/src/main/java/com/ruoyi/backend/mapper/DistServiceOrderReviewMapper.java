@@ -20,6 +20,7 @@ public interface DistServiceOrderReviewMapper {
                                                          @Param("orderNo") String orderNo,
                                                          @Param("score") Integer score,
                                                          @Param("keyword") String keyword,
+                                                         @Param("adminReviewDeleted") String adminReviewDeleted,
                                                          @Param("departmentScope") DepartmentTaskScopePolicy.Scope departmentScope);
 
     DistServiceOrderReviewPageVO selectManageDetail(@Param("id") Long id,

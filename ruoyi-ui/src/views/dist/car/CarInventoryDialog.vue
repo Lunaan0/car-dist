@@ -127,27 +127,6 @@ export default {
 <style scoped>
 .inventory-filter { margin-bottom: 10px; }
 .release-reason { color: #909399; font-size: 12px; white-space: normal; }
-.inventory-table ::v-deep .el-table__body-wrapper {
-  scrollbar-color: #aeb8c6 #eef2f7;
-  scrollbar-width: auto;
-}
-.inventory-table ::v-deep .el-table__body-wrapper::-webkit-scrollbar {
-  width: 12px;
-  height: 12px;
-}
-.inventory-table ::v-deep .el-table__body-wrapper::-webkit-scrollbar-track {
-  background: #eef2f7;
-  border-radius: 6px;
-}
-.inventory-table ::v-deep .el-table__body-wrapper::-webkit-scrollbar-thumb {
-  background: #aeb8c6;
-  border: 3px solid #eef2f7;
-  border-radius: 6px;
-  cursor: grab;
-}
-.inventory-table ::v-deep .el-table__body-wrapper::-webkit-scrollbar-thumb:hover {
-  background: #8794a5;
-}
 </style>
 
 <style>

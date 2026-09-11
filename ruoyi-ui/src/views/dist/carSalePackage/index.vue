@@ -39,7 +39,16 @@
         <el-form-item label="所属车型版本" prop="variantId"><el-select v-model="form.variantId" filterable placeholder="请选择车型版本" style="width: 100%"><el-option v-for="item in variantOptions" :key="item.variantId" :label="variantLabel(item)" :value="item.variantId" /></el-select></el-form-item>
         <el-form-item label="套餐名称" prop="packageName"><el-input v-model.trim="form.packageName" maxlength="64" show-word-limit /></el-form-item>
         <el-form-item label="金额调整(元)" prop="priceYuan"><el-input-number v-model="form.priceYuan" :precision="2" controls-position="right" style="width: 100%" /><div class="form-tip">正数为加价服务包，负数为优惠套餐，0 为随单赠品或下单即送礼品。</div></el-form-item>
-        <el-form-item label="套餐内容"><el-input v-model="form.contentText" type="textarea" :rows="4" placeholder="每行一项，例如：原厂脚垫" /></el-form-item>
+        <el-form-item label="套餐内容">
+          <div class="package-content-editor">
+            <div class="package-content-list">
+              <el-tag v-for="item in form.contentTags" :key="item" closable size="small" @close="removeContentTag(item)">{{ item }}</el-tag>
+              <el-input v-model.trim="form.contentInput" class="package-content-input" size="small" placeholder="输入内容后按回车" @keyup.enter.native.prevent="addContentTag" />
+              <el-button type="text" size="mini" @click="addContentTag">添加</el-button>
+            </div>
+            <div class="form-tip">选填；每项单独录入，重复内容会自动忽略。</div>
+          </div>
+        </el-form-item>
         <el-form-item label="套餐说明"><el-input v-model.trim="form.description" type="textarea" :rows="3" maxlength="500" show-word-limit /></el-form-item>
         <el-row :gutter="16"><el-col :span="12"><el-form-item label="上架状态" prop="isActive"><el-switch v-model="form.isActive" /></el-form-item></el-col><el-col :span="12"><el-form-item label="展示排序" prop="sortOrder"><el-input-number v-model="form.sortOrder" :min="0" :max="32767" :precision="0" controls-position="right" style="width: 100%" /></el-form-item></el-col></el-row>
         <el-form-item label="备注"><el-input v-model.trim="form.remark" maxlength="255" /></el-form-item>
@@ -88,15 +97,17 @@ export default {
   },
   created() { this.loadVariantOptions(); this.getList() },
   methods: {
-    emptyForm() { return { id: undefined, variantId: undefined, packageName: '', priceYuan: 0, contentText: '', description: '', isActive: true, sortOrder: 0, remark: '' } },
+    emptyForm() { return { id: undefined, variantId: undefined, packageName: '', priceYuan: 0, contentTags: [], contentInput: '', description: '', isActive: true, sortOrder: 0, remark: '' } },
     loadVariantOptions() { listCarSalePackageVariantOptions().then(response => { this.variantOptions = response.data || [] }) },
     getList() { this.loading = true; listCarSalePackages(this.queryParams).then(response => { const page = response.data || {}; this.packageList = page.records || []; this.total = page.total || 0 }).finally(() => { this.loading = false }) },
     variantLabel(item) { return `${item.modelCode || ''} ${item.modelName || ''} - ${item.variantName || ''}` },
     handleQuery() { this.queryParams.pageNum = 1; this.getList() },
     resetQuery() { this.resetForm('queryForm'); this.queryParams = { pageNum: 1, pageSize: 10, variantId: undefined, packageName: undefined, isActive: undefined }; this.getList() },
     handleAdd() { this.form = this.emptyForm(); this.open = true; this.$nextTick(() => this.resetForm('formRef')) },
-    handleEdit(row) { this.form = { id: row.id, variantId: row.variantId, packageName: row.packageName, priceYuan: Number((Number(row.priceAdjustmentCents || 0) / 100).toFixed(2)), contentText: (row.packageContent || []).join('\n'), description: row.description || '', isActive: row.isActive, sortOrder: row.sortOrder || 0, remark: row.remark || '' }; this.open = true },
-    submitForm() { this.$refs.formRef.validate(valid => { if (!valid) return; const data = Object.assign({}, this.form, { priceAdjustmentCents: Math.round(Number(this.form.priceYuan) * 100), packageContent: JSON.stringify(this.form.contentText.split('\n').map(item => item.trim()).filter(Boolean)) }); delete data.priceYuan; delete data.contentText; const request = data.id ? updateCarSalePackage(data) : addCarSalePackage(data); request.then(() => { this.$modal.msgSuccess('保存成功'); this.open = false; this.getList() }) }) },
+    handleEdit(row) { this.form = { id: row.id, variantId: row.variantId, packageName: row.packageName, priceYuan: Number((Number(row.priceAdjustmentCents || 0) / 100).toFixed(2)), contentTags: [...(row.packageContent || [])], contentInput: '', description: row.description || '', isActive: row.isActive, sortOrder: row.sortOrder || 0, remark: row.remark || '' }; this.open = true },
+    addContentTag() { const value = (this.form.contentInput || '').trim(); if (value && !this.form.contentTags.includes(value)) this.form.contentTags.push(value); this.form.contentInput = '' },
+    removeContentTag(value) { this.form.contentTags = this.form.contentTags.filter(item => item !== value) },
+    submitForm() { this.$refs.formRef.validate(valid => { if (!valid) return; this.addContentTag(); const data = Object.assign({}, this.form, { priceAdjustmentCents: Math.round(Number(this.form.priceYuan) * 100), packageContent: JSON.stringify(this.form.contentTags) }); delete data.priceYuan; delete data.contentTags; delete data.contentInput; const request = data.id ? updateCarSalePackage(data) : addCarSalePackage(data); request.then(() => { this.$modal.msgSuccess('保存成功'); this.open = false; this.getList() }) }) },
     handleDelete(row) { this.$modal.confirm('确认删除套餐“' + row.packageName + '”吗？').then(() => removeCarSalePackage(row.id)).then(() => { this.$modal.msgSuccess('删除成功'); this.getList() }).catch(() => {}) },
     adjustmentText(cents) { const value = Number(cents || 0) / 100; return `${value > 0 ? '+' : ''}${value.toFixed(2)} 元` },
     adjustmentType(cents) { const value = Number(cents || 0); return value === 0 ? { label: '随单赠品', type: 'success' } : value > 0 ? { label: '加价服务包', type: 'warning' } : { label: '优惠套餐', type: 'danger' } }
@@ -110,5 +121,9 @@ export default {
 .page-subtitle { margin-top: 8px; color: #909399; font-size: 13px; line-height: 20px; }
 .filter-form { padding: 16px 16px 4px; margin-bottom: 16px; background: #f8fafc; }
 .form-tip { margin-top: 6px; color: #909399; font-size: 12px; line-height: 18px; }
+.package-content-list { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; min-height: 32px; padding: 5px 8px; border: 1px solid #dcdfe6; border-radius: 4px; background: #fff; }
+.package-content-list:focus-within { border-color: #409eff; }
+.package-content-input { flex: 1 1 160px; min-width: 160px; }
+.package-content-input ::v-deep .el-input__inner { padding: 0; border: 0; }
 @media (max-width: 768px) { .page-head { display: block; } .page-head .el-button { margin-top: 12px; } }
 </style>

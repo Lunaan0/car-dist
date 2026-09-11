@@ -161,4 +161,7 @@ public class CarOrder extends BaseEntity {
      */
     private Long totalAmount;
 
+    /** 后台订单中心隐藏标志：0 显示，1 隐藏；不影响用户端、支付、分佣和财务查询。 */
+    private String adminDeleted;
+
 }

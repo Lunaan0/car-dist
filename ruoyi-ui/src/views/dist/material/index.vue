@@ -60,6 +60,11 @@
           <div class="sub-cell">{{ scope.row.topicName || '未设置专题' }}</div>
         </template>
       </el-table-column>
+      <el-table-column label="适用车型" min-width="130" show-overflow-tooltip>
+        <template slot-scope="scope">
+          {{ scope.row.applicableModel || '全部车型' }}
+        </template>
+      </el-table-column>
       <el-table-column label="统一话术" prop="shareTitle" min-width="200" show-overflow-tooltip />
       <el-table-column label="审核状态" width="110">
         <template slot-scope="scope">
@@ -153,9 +158,10 @@
           </el-col>
           <el-col :span="12">
             <el-form-item label="适用车型" prop="applicableModel">
-              <el-select v-model="form.applicableModel" filterable clearable placeholder="请选择适用车型" style="width: 100%">
+              <el-select v-model="form.applicableModel" filterable clearable placeholder="不选择则适用于全部车型" style="width: 100%">
                 <el-option v-for="item in formOptions.applicableModels" :key="item" :label="item" :value="item" />
               </el-select>
+              <div class="form-field-hint">留空表示全车型通用；选择车型后仅对该车型展示。</div>
             </el-form-item>
           </el-col>
           <el-col :span="12">
@@ -490,8 +496,8 @@ export default {
         categoryName: [...requiredSelect('分类名称'), ...lengthRule('分类名称', 64)],
         // 专题名称：非必填，填写时限制长度
         topicName: lengthRule('专题名称', 64),
-        // 适用车型：必填，汽车素材需要关联车型
-        applicableModel: requiredSelect('适用车型'),
+        // 适用车型：非必填，留空表示全车型通用
+        applicableModel: lengthRule('适用车型', 100),
         // 分享标题：必填，分享推广时需要标题
         shareTitle: [...requiredString('分享标题', 128)],
         // 分享描述：非必填，填写时限制长度
@@ -739,7 +745,9 @@ export default {
           return
         }
         const data = Object.assign({}, this.form, {
-          featureTags: this.featureTagValues.join(',')
+          featureTags: this.featureTagValues.join(','),
+          // 空白车型统一按“全车型通用”保存，避免前后端对空字符串和 null 的语义不一致。
+          applicableModel: this.form.applicableModel ? String(this.form.applicableModel).trim() : null
         })
         const request = this.form.id ? updateMaterial(data) : addMaterial(data)
         request.then(() => {
@@ -958,6 +966,13 @@ export default {
   color: #606266;
   font-size: 12px;
   word-break: break-all;
+}
+
+.form-field-hint {
+  margin-top: 4px;
+  color: #909399;
+  font-size: 12px;
+  line-height: 18px;
 }
 
 .sub-cell {

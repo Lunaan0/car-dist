@@ -45,6 +45,7 @@ import java.util.concurrent.RejectedExecutionException;
 
 import static org.apache.commons.lang3.StringUtils.defaultString;
 import static org.apache.commons.lang3.StringUtils.trim;
+import static org.apache.commons.lang3.StringUtils.trimToNull;
 import static com.ruoyi.backend.utils.EnumUtils.resolveEnum;
 
 @Service
@@ -163,6 +164,12 @@ public class DistMaterialServiceImpl extends ServiceImpl<DistMaterialMapper, Dis
         material.setUpdateBy(SecurityUtils.getUsername());
         if (!updateById(material)) {
             throw new ServiceException("修改营销素材失败");
+        }
+        // MyBatis-Plus 默认不会更新 null 值；清空车型时显式写回 null，确保旧的车型限制不会残留。
+        if (material.getApplicableModel() == null) {
+            update(new LambdaUpdateWrapper<DistMaterial>()
+                .eq(DistMaterial::getId, material.getId())
+                .set(DistMaterial::getApplicableModel, null));
         }
         // MyBatis-Plus 默认不会更新 null 值。显式清空旧元数据，避免素材改为文章或替换文件后仍展示上一个文件的尺寸、时长。
         clearPersistedMediaMetadata(material);
@@ -314,7 +321,16 @@ public class DistMaterialServiceImpl extends ServiceImpl<DistMaterialMapper, Dis
         queryWrapper.like(StringUtils.isNotEmpty(pageDTO.getTopicName()), DistMaterial::getTopicName, pageDTO.getTopicName());
         // 标签以英文逗号拼接存储；FIND_IN_SET 通过参数绑定精确匹配，避免“SUV”命中“大型SUV”。
         queryWrapper.apply(StringUtils.isNotEmpty(pageDTO.getFeatureTag()), "FIND_IN_SET({0}, feature_tags)", pageDTO.getFeatureTag());
-        queryWrapper.like(StringUtils.isNotEmpty(pageDTO.getApplicableModel()), DistMaterial::getApplicableModel, pageDTO.getApplicableModel());
+        String applicableModel = trimToNull(pageDTO.getApplicableModel());
+        if (StringUtils.isNotEmpty(applicableModel)) {
+            // 未指定车型的素材视为全车型通用，按具体车型筛选时也必须保留。
+            queryWrapper.and(wrapper -> wrapper
+                .isNull(DistMaterial::getApplicableModel)
+                .or()
+                .eq(DistMaterial::getApplicableModel, "")
+                .or()
+                .like(DistMaterial::getApplicableModel, applicableModel));
+        }
         queryWrapper.and(StringUtils.isNotEmpty(pageDTO.getKeyword()), wrapper -> wrapper
             .like(DistMaterial::getTitle, pageDTO.getKeyword())
             .or()
@@ -439,7 +455,8 @@ public class DistMaterialServiceImpl extends ServiceImpl<DistMaterialMapper, Dis
         material.setCategoryName(trim(material.getCategoryName()));
         material.setTopicName(trim(material.getTopicName()));
         material.setFeatureTags(normalizeFeatureTags(material.getFeatureTags()));
-        material.setApplicableModel(trim(material.getApplicableModel()));
+        // 空白值统一成 null，作为“全车型通用”的持久化语义。
+        material.setApplicableModel(trimToNull(material.getApplicableModel()));
         material.setCoverUrl(trim(material.getCoverUrl()));
         material.setContentUrl(trim(material.getContentUrl()));
         material.setContentText(trim(material.getContentText()));

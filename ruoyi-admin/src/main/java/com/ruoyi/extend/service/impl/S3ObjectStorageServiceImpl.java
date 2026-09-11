@@ -8,6 +8,7 @@ import com.ruoyi.extend.enums.ObjectStorageAccessPolicy;
 import com.ruoyi.extend.entity.vo.ObjectStoragePresignUploadVo;
 import com.ruoyi.extend.entity.vo.ObjectStorageUploadVo;
 import com.ruoyi.extend.service.ObjectStorageService;
+import com.ruoyi.extend.service.ObjectStorageObjectMetadata;
 import jakarta.annotation.PreDestroy;
 import org.apache.commons.io.FilenameUtils;
 import org.springframework.http.ContentDisposition;
@@ -138,6 +139,13 @@ public class S3ObjectStorageServiceImpl implements ObjectStorageService {
     @Override
     public ObjectStorageUploadVo putBytes(byte[] content, String objectKey, String contentType,
                                           ObjectStorageAccessPolicy accessPolicy) {
+        return putBytes(content, objectKey, contentType, accessPolicy, Map.of());
+    }
+
+    @Override
+    public ObjectStorageUploadVo putBytes(byte[] content, String objectKey, String contentType,
+                                          ObjectStorageAccessPolicy accessPolicy,
+                                          Map<String, String> metadata) {
         ensureServiceEnabled();
         if (content == null || content.length == 0 || content.length > properties.getMaxFileSizeBytes()) {
             throw new ServiceException("归档文件大小不符合对象存储限制");
@@ -150,12 +158,39 @@ public class S3ObjectStorageServiceImpl implements ObjectStorageService {
         ensureBucketExistsIfNecessary(bucket);
         try {
             PutObjectResponse response = getS3Client().putObject(PutObjectRequest.builder()
-                    .bucket(bucket).key(normalizedObjectKey).contentType(trustedContentType).build(),
+                    .bucket(bucket).key(normalizedObjectKey).contentType(trustedContentType)
+                    .metadata(metadata == null ? Map.of() : metadata).build(),
                 RequestBody.fromBytes(content));
             return buildUploadResult(bucket, normalizedObjectKey, FilenameUtils.getName(normalizedObjectKey), trustedContentType, content.length,
                 response.eTag());
         } catch (SdkException exception) {
             throw storageException("归档文件上传失败", exception);
+        }
+    }
+
+    @Override
+    public ObjectStorageObjectMetadata head(String bucket, String objectKey) {
+        ensureServiceEnabled();
+        String resolvedBucket = resolveRequestedBucket(bucket);
+        String normalizedObjectKey = normalizeObjectKey(objectKey);
+        ensureObjectKeyNotBlank(normalizedObjectKey);
+        ensureBucketExistsIfNecessary(resolvedBucket);
+        try {
+            HeadObjectResponse response = getS3Client().headObject(HeadObjectRequest.builder()
+                    .bucket(resolvedBucket).key(normalizedObjectKey).build());
+            ObjectStorageObjectMetadata result = new ObjectStorageObjectMetadata();
+            result.setBucket(resolvedBucket);
+            result.setObjectKey(normalizedObjectKey);
+            result.setSize(response.contentLength() == null ? 0L : response.contentLength());
+            result.setEtag(response.eTag());
+            result.setContentType(response.contentType());
+            result.setMetadata(response.metadata() == null ? Map.of() : response.metadata());
+            return result;
+        } catch (S3Exception exception) {
+            if (exception.statusCode() == 404) return null;
+            throw storageException("查询对象元数据失败", exception);
+        } catch (SdkException exception) {
+            throw storageException("查询对象元数据失败", exception);
         }
     }
 

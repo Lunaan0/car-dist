@@ -34,6 +34,8 @@ public class OrderDetailVo
     private Long deliveryBeneficiaryUserId;
     private String serviceFeeStatus;
     private Long totalAmount;
+    /** 后台订单中心隐藏标志：0 显示，1 隐藏。 */
+    private String adminDeleted;
     private Long depositAmountCents;
     private LocalDateTime depositPaidTime;
     private LocalDateTime finalPaymentPaidTime;

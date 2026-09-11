@@ -173,10 +173,11 @@ public class DistChargingOrder extends BaseEntity {
     /** 提交评价的时间。 */
     private LocalDateTime reviewTime;
 
-    /**
-     * 评价删除标记：0 表示正常展示，1 表示后台已下架。仅影响评价展示，不影响订单本身。
-     */
+    /** App 评价删除标记：0 表示评价可见，1 表示评价已从 App 侧移除。 */
     private String reviewDeleted;
+
+    /** 后台评价中心隐藏标记：0 表示显示，1 表示仅从后台评价中心隐藏。 */
+    private String adminReviewDeleted;
 
     /**
      * 逻辑删除标记：0 表示正常，2 表示已删除。订单记录保留用于对账，不执行物理删除。

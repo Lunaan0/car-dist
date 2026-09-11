@@ -2129,31 +2129,6 @@ export default {
   margin-bottom: 12px;
 }
 
-.main-card ::v-deep .el-table__body-wrapper {
-  scrollbar-color: #b4bdcb #eef2f7;
-  scrollbar-width: auto;
-}
-
-.main-card ::v-deep .el-table__body-wrapper::-webkit-scrollbar {
-  height: 14px;
-  width: 14px;
-}
-
-.main-card ::v-deep .el-table__body-wrapper::-webkit-scrollbar-track {
-  background: #eef2f7;
-  border-radius: 999px;
-}
-
-.main-card ::v-deep .el-table__body-wrapper::-webkit-scrollbar-thumb {
-  background: linear-gradient(90deg, #b8c2d1 0%, #9faaba 100%);
-  border-radius: 999px;
-  border: 3px solid #eef2f7;
-}
-
-.main-card ::v-deep .el-table__body-wrapper::-webkit-scrollbar-thumb:hover {
-  background: linear-gradient(90deg, #97a4b7 0%, #7e8ba0 100%);
-}
-
 .main-card ::v-deep .el-table__fixed-right-patch {
   background-color: #fff;
 }

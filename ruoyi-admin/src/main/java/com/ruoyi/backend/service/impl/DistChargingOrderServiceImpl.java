@@ -213,6 +213,8 @@ public class DistChargingOrderServiceImpl extends ServiceImpl<DistChargingOrderM
         // App 订单创建不代表设备已开始交易；必须收到 OCPP StartTransaction 后才允许标记为活跃。
         order.setDeviceTransactionActive(false);
         order.setPayStatus(PayStatus.UNPAID);
+        order.setReviewDeleted("0");
+        order.setAdminReviewDeleted("0");
         if (!save(order)) {
             throw new ServiceException("创建充电订单失败");
         }

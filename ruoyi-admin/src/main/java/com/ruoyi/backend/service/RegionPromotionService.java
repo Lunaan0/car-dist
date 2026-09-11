@@ -212,6 +212,15 @@ public class RegionPromotionService extends ServiceImpl<DistRegionPromotionAppli
         result.put("thresholdStoreCount", application.getThresholdStoreCount());
         result.put("reservedStoreCount", application.getReservedStoreCount());
         result.put("status", application.getStatus());
+        Map<String, Object> ruleSnapshot = ruleSnapshot(application.getRuleVersion(), application.getTargetLevel(),
+            application.getThresholdStoreCount());
+        Map<String, Object> progress = applicationProgress(application);
+        result.put("ruleSnapshot", ruleSnapshot);
+        result.put("progress", progress);
+        result.put("currentEligibleStoreCount", progress.get("currentEligibleCount"));
+        result.put("consumedStoreCount", progress.get("consumedCount"));
+        result.put("releasedStoreCount", progress.get("releasedCount"));
+        result.put("progressText", progress.get("displayText"));
         result.put("submittedAt", application.getSubmittedAt());
         result.put("approvedAt", application.getApprovedAt());
         result.put("rejectedAt", application.getRejectedAt());
@@ -718,6 +727,11 @@ public class RegionPromotionService extends ServiceImpl<DistRegionPromotionAppli
             .orderByDesc(DistRegionPromotionApplication::getId));
     }
 
+    /** 后台区域推广台账使用的展示投影，避免页面直接解释数据库内部字段。 */
+    public List<StoreAgentUpgradeApplicationVO> listApplicationOverviews(String status, String targetLevel) {
+        return listApplications(status, targetLevel).stream().map(this::toStoreAgentUpgradeVO).toList();
+    }
+
     /**
      * 门店升级代理后台台账统一读取区域公司资格申请，避免两张申请表造成前后台数据分裂。
      * 申请量较小且需要补充门店、申请人和主体名称，先按业务事实过滤后分页，保持现有接口兼容。
@@ -762,6 +776,15 @@ public class RegionPromotionService extends ServiceImpl<DistRegionPromotionAppli
         row.setReservedStoreCount(application.getReservedStoreCount());
         row.setRuleVersion(application.getRuleVersion());
         row.setStatus(application.getStatus());
+        Map<String, Object> ruleSnapshot = ruleSnapshot(application.getRuleVersion(), application.getTargetLevel(),
+            application.getThresholdStoreCount());
+        Map<String, Object> progress = applicationProgress(application);
+        row.setRuleSnapshot(ruleSnapshot);
+        row.setProgress(progress);
+        row.setCurrentEligibleStoreCount(numberValue(progress.get("currentEligibleCount")));
+        row.setConsumedStoreCount(numberValue(progress.get("consumedCount")));
+        row.setReleasedStoreCount(numberValue(progress.get("releasedCount")));
+        row.setProgressText(String.valueOf(progress.get("displayText")));
         row.setTargetCompanyId(application.getTargetCompanyId());
         row.setAgentUserId(application.getAgentUserId());
         row.setUpgradeFromAgentUserId(application.getUpgradeFromAgentUserId());
@@ -816,6 +839,106 @@ public class RegionPromotionService extends ServiceImpl<DistRegionPromotionAppli
 
     private boolean contains(String value, String keyword) {
         return value != null && value.contains(keyword);
+    }
+
+    /**
+     * 将内部规则编号转换为页面可读的三级门槛。历史数据仍只有 rule_version，
+     * 因此解析失败时保留原始编号并明确标记为历史规则，不能凭空补写数量。
+     */
+    private Map<String, Object> ruleSnapshot(String version, String targetLevel, Integer targetThreshold) {
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("ruleVersion", version);
+        Integer district = null;
+        Integer city = null;
+        Integer province = null;
+        if (StringUtils.hasText(version)) {
+            String[] parts = version.split("-");
+            if (parts.length == 5 && "REGION".equalsIgnoreCase(parts[0])
+                && "PROMOTION".equalsIgnoreCase(parts[1])) {
+                district = positiveInteger(parts[2]);
+                city = positiveInteger(parts[3]);
+                province = positiveInteger(parts[4]);
+            }
+        }
+        result.put("districtThreshold", district);
+        result.put("cityThreshold", city);
+        result.put("provinceThreshold", province);
+        result.put("targetLevel", targetLevel);
+        result.put("targetThreshold", targetThreshold);
+        if (district == null || city == null || province == null) {
+            result.put("displayText", "历史规则版本：" + (StringUtils.hasText(version) ? version : "未记录"));
+            result.put("targetText", levelName(targetLevel) + "资格，门槛以申请记录为准（" + safeCount(targetThreshold) + " 家）");
+        } else {
+            result.put("displayText", "区县 " + district + " 家 · 市级 " + city + " 家 · 省级 " + province + " 家");
+            result.put("targetText", levelName(targetLevel) + "资格，需要 " + safeCount(targetThreshold) + " 家");
+        }
+        return result;
+    }
+
+    /** 计算申请当前所处状态的数量，避免把“当前预占数”误当成历史达标数。 */
+    private Map<String, Object> applicationProgress(DistRegionPromotionApplication application) {
+        int required = safeCount(application.getThresholdStoreCount());
+        int reserved = Math.max(0, safeCount(application.getReservedStoreCount()));
+        int consumed = (int) Math.min(Integer.MAX_VALUE, referralRecordService.count(
+            new LambdaQueryWrapper<DistReferralRecord>()
+                .eq(DistReferralRecord::getPromotionConsumedApplicationId, application.getId())));
+        int currentEligible = countCurrentEligibleRecords(application);
+        boolean releasedStatus = List.of(REJECTED, CANCELLED, INVALIDATED).contains(application.getStatus());
+        int released = releasedStatus ? Math.max(0, required - reserved - consumed) : 0;
+        String displayText;
+        if (PENDING.equals(application.getStatus())) {
+            displayText = "已锁定 " + reserved + " / " + required + " 家";
+        } else if (APPROVED.equals(application.getStatus())) {
+            displayText = "已兑换 " + consumed + " / " + required + " 家";
+        } else if (releasedStatus) {
+            displayText = "已释放 " + released + " / " + required + " 家";
+        } else {
+            displayText = "当前可用 " + currentEligible + " 家，需 " + required + " 家";
+        }
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("requiredCount", required);
+        result.put("currentEligibleCount", currentEligible);
+        result.put("reservedCount", reserved);
+        result.put("consumedCount", consumed);
+        result.put("releasedCount", released);
+        result.put("displayText", displayText);
+        return result;
+    }
+
+    private int countCurrentEligibleRecords(DistRegionPromotionApplication application) {
+        if (application == null || application.getSourceStoreId() == null) return 0;
+        return (int) validUnconsumedRecords(application.getSourceStoreId()).stream()
+            .filter(record -> sameArea(record, application.getTargetLevel(), application.getProvinceName(),
+                application.getCityName(), application.getDistrictName()))
+            .count();
+    }
+
+    private boolean sameArea(DistReferralRecord record, String level, String provinceName,
+                             String cityName, String districtName) {
+        DistStore store = record == null || record.getRefereeStoreId() == null
+            ? null : storeService.getById(record.getRefereeStoreId());
+        if (store == null) return false;
+        return Objects.equals(trim(provinceName), trim(store.getProvinceName()))
+            && (!CITY.equals(level) && !DISTRICT.equals(level)
+                || Objects.equals(trim(cityName), trim(store.getCityName())))
+            && (!DISTRICT.equals(level) || Objects.equals(trim(districtName), trim(store.getDistrictName())));
+    }
+
+    private Integer positiveInteger(String value) {
+        try {
+            int parsed = Integer.parseInt(value);
+            return parsed > 0 ? parsed : null;
+        } catch (RuntimeException ignored) {
+            return null;
+        }
+    }
+
+    private int safeCount(Integer value) {
+        return value == null ? 0 : Math.max(0, value);
+    }
+
+    private int numberValue(Object value) {
+        return value instanceof Number number ? number.intValue() : 0;
     }
 
     /** 返回审批抽屉所需的同区域公司和自动绑定上级预览。 */

@@ -5,6 +5,8 @@ import com.ruoyi.backend.entity.dto.ServiceOrderPageDTO;
 import com.ruoyi.backend.entity.vo.ServiceOrderVO;
 import com.ruoyi.backend.service.ServiceOrderCenterService;
 import com.ruoyi.common.core.domain.Result;
+import com.ruoyi.common.annotation.Log;
+import com.ruoyi.common.enums.BusinessType;
 import com.ruoyi.common.utils.SecurityUtils;
 import lombok.RequiredArgsConstructor;
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -54,12 +56,21 @@ public class DistServiceOrderCenterController {
     }
 
     /**
-     * 删除仅写入逻辑删除标记，订单明细和金额记录继续保留，满足财务审计与历史追溯需求。
+     * 隐藏仅写入后台可见性标记，订单明细和金额记录继续保留，满足财务审计与历史追溯需求。
      */
     @PreAuthorize("@ss.hasPermi('dist:service-order:remove')")
+    @Log(title = "隐藏服务订单", businessType = BusinessType.UPDATE)
     @DeleteMapping("/{orderType}/{id}")
     public Result<Void> delete(@PathVariable String orderType, @PathVariable Long id) {
         serviceOrderCenterService.softDelete(orderType, id);
+        return Result.success();
+    }
+
+    @PreAuthorize("@ss.hasPermi('dist:service-order:remove')")
+    @Log(title = "恢复服务订单显示", businessType = BusinessType.UPDATE)
+    @PutMapping("/{orderType}/{id}/restore")
+    public Result<Void> restore(@PathVariable String orderType, @PathVariable Long id) {
+        serviceOrderCenterService.restore(orderType, id);
         return Result.success();
     }
 }

@@ -46,9 +46,9 @@ public interface IServiceOrderReviewService {
     DistServiceOrderReviewPageVO getManageDetail(Long id);
 
     /**
-     * 下架订单评价并撤销其技师评分贡献。
+     * 仅从后台评价中心下架评价，不改变 App 侧评价可见性或技师评分贡献。
      *
-     * <p>下架只修改评价删除标记，订单和评价原始内容继续保留用于审计。</p>
+     * <p>下架只修改后台专用评价隐藏标记，订单和评价原始内容继续保留用于审计。</p>
      */
     void markReviewDeleted(String orderType, Long orderId);
 }

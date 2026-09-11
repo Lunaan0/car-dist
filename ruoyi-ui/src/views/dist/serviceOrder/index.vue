@@ -34,6 +34,9 @@
           placeholder="状态编码"
           @keyup.enter.native="handleQuery"
       /></el-form-item>
+      <el-form-item label="后台显示"><el-select v-model="queryParams.adminDeleted" clearable placeholder="请选择显示状态">
+        <el-option label="正常订单" value="0" /><el-option label="已隐藏订单" value="1" />
+      </el-select></el-form-item>
       <el-form-item
         ><el-button type="primary" icon="el-icon-search" @click="handleQuery"
           >搜索</el-button
@@ -116,11 +119,19 @@
             @click="handleAdvanceServiceStatus(scope.row)"
             >推进状态</el-button
           ><el-button
+            v-if="scope.row.adminDeleted === '1'"
+            type="text"
+            size="mini"
+            v-hasPermi="['dist:service-order:remove']"
+            @click="handleRestore(scope.row)"
+            >恢复显示</el-button
+          ><el-button
+            v-else
             type="text"
             size="mini"
             v-hasPermi="['dist:service-order:remove']"
             @click="handleDelete(scope.row)"
-            >删除</el-button
+            >隐藏</el-button
           ></template
         ></el-table-column
       >
@@ -439,7 +450,8 @@ import {
   advanceMaintenanceOrderStatus,
   advanceRescueOrderStatus,
   advanceAccessoryOrderStatus,
-  deleteServiceOrder,
+  hideServiceOrder,
+  restoreServiceOrder,
   getServiceOrder,
   listServiceOrders,
 } from "@/api/dist/serviceOrder";
@@ -492,6 +504,7 @@ export default {
         orderNo: undefined,
         userId: undefined,
         orderStatus: undefined,
+        adminDeleted: "0",
       },
     };
   },
@@ -553,6 +566,7 @@ export default {
         orderNo: undefined,
         userId: undefined,
         orderStatus: undefined,
+        adminDeleted: "0",
       };
       this.getList();
     },
@@ -634,10 +648,20 @@ export default {
     },
     handleDelete(row) {
       this.$modal
-        .confirm(`确认删除订单“${row.orderNo}”吗？删除后不可在订单中心查看。`)
-        .then(() => deleteServiceOrder(row.orderType, row.id))
+        .confirm(`确认隐藏订单“${row.orderNo}”吗？仅从后台默认列表移除，订单数据、用户端历史和分佣记录均会保留。`)
+        .then(() => hideServiceOrder(row.orderType, row.id))
         .then(() => {
-          this.$modal.msgSuccess("删除成功");
+          this.$modal.msgSuccess("订单已隐藏");
+          this.getList();
+        })
+        .catch(() => {});
+    },
+    handleRestore(row) {
+      this.$modal
+        .confirm(`确认恢复订单“${row.orderNo}”在后台订单中心显示吗？`)
+        .then(() => restoreServiceOrder(row.orderType, row.id))
+        .then(() => {
+          this.$modal.msgSuccess("订单已恢复显示");
           this.getList();
         })
         .catch(() => {});

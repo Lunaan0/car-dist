@@ -29,6 +29,12 @@ public interface IOrderService
 
     IPage<OrderManagePageVo> listPage(OrderPageDTO pageDTO);
 
+    /** 隐藏已完成或已取消的购车订单，仅影响后台订单中心。 */
+    void hideAdminOrder(Long id);
+
+    /** 恢复已隐藏的购车订单在后台订单中心显示。 */
+    void restoreAdminOrder(Long id);
+
     IPage<OrderDetailVo> listAppOrders(Long distUserId, Integer pageNum, Integer pageSize);
 
     OrderDetailVo getDetail(Long id);

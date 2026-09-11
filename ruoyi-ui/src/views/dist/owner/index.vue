@@ -33,20 +33,45 @@
       <pagination v-show="total > 0" :total="total" :page.sync="queryParams.pageNum" :limit.sync="queryParams.pageSize" @pagination="getList" />
     </el-card>
 
-    <el-dialog title="编辑车主资料" :visible.sync="dialogVisible" width="640px" append-to-body>
-      <el-form ref="form" :model="form" :rules="rules" label-width="90px">
-        <el-row :gutter="16">
-          <el-col :span="12"><el-form-item label="账号" prop="username"><el-input v-model="form.username" /></el-form-item></el-col>
-          <el-col :span="12"><el-form-item label="姓名" prop="realName"><el-input v-model="form.realName" /></el-form-item></el-col>
-          <el-col :span="12"><el-form-item label="手机号" prop="phone"><el-input v-model="form.phone" maxlength="11" /></el-form-item></el-col>
-          <el-col :span="12"><el-form-item label="邮箱"><el-input v-model="form.email" /></el-form-item></el-col>
-          <el-col :span="12"><el-form-item label="身份证号"><el-input v-model="form.idCardNo" /></el-form-item></el-col>
-          <el-col :span="12"><el-form-item label="账号状态"><el-radio-group v-model="form.status"><el-radio-button :label="false">启用</el-radio-button><el-radio-button :label="true">停用</el-radio-button></el-radio-group></el-form-item></el-col>
-          <el-col :span="8"><el-form-item label="省份"><el-input v-model="form.provinceName" /></el-form-item></el-col>
-          <el-col :span="8"><el-form-item label="城市"><el-input v-model="form.cityName" /></el-form-item></el-col>
-          <el-col :span="8"><el-form-item label="区县"><el-input v-model="form.districtName" /></el-form-item></el-col>
-          <el-col :span="24"><el-form-item label="备注"><el-input v-model="form.remark" type="textarea" :rows="3" maxlength="500" show-word-limit /></el-form-item></el-col>
-        </el-row>
+    <el-dialog title="编辑车主资料" :visible.sync="dialogVisible" width="720px" top="6vh" append-to-body custom-class="owner-edit-dialog">
+      <el-form ref="form" :model="form" :rules="rules" label-width="88px" class="owner-edit-form">
+        <section class="owner-form-section">
+          <div class="owner-form-section__title">基础信息</div>
+          <el-row :gutter="24">
+            <el-col :span="12"><el-form-item label="账号" prop="username"><el-input v-model="form.username" /></el-form-item></el-col>
+            <el-col :span="12"><el-form-item label="姓名" prop="realName"><el-input v-model="form.realName" /></el-form-item></el-col>
+          </el-row>
+        </section>
+
+        <section class="owner-form-section">
+          <div class="owner-form-section__title">联系方式</div>
+          <el-row :gutter="24">
+            <el-col :span="12"><el-form-item label="手机号" prop="phone"><el-input v-model="form.phone" type="tel" maxlength="11" /></el-form-item></el-col>
+            <el-col :span="12"><el-form-item label="邮箱"><el-input v-model="form.email" type="email" /></el-form-item></el-col>
+          </el-row>
+        </section>
+
+        <section class="owner-form-section">
+          <div class="owner-form-section__title">身份与状态</div>
+          <el-row :gutter="24">
+            <el-col :span="12"><el-form-item label="身份证号"><el-input v-model="form.idCardNo" /></el-form-item></el-col>
+            <el-col :span="12"><el-form-item label="账号状态"><el-radio-group v-model="form.status"><el-radio-button :label="false">启用</el-radio-button><el-radio-button :label="true">停用</el-radio-button></el-radio-group></el-form-item></el-col>
+          </el-row>
+        </section>
+
+        <section class="owner-form-section">
+          <div class="owner-form-section__title">归属地区</div>
+          <el-row :gutter="24">
+            <el-col :span="8"><el-form-item label="省份"><el-input v-model="form.provinceName" /></el-form-item></el-col>
+            <el-col :span="8"><el-form-item label="城市"><el-input v-model="form.cityName" /></el-form-item></el-col>
+            <el-col :span="8"><el-form-item label="区县"><el-input v-model="form.districtName" /></el-form-item></el-col>
+          </el-row>
+        </section>
+
+        <section class="owner-form-section owner-form-section--last">
+          <div class="owner-form-section__title">补充说明</div>
+          <el-form-item label="备注"><el-input v-model="form.remark" type="textarea" :rows="3" maxlength="500" show-word-limit placeholder="可填写车主服务或跟进备注" /></el-form-item>
+        </section>
       </el-form>
       <div slot="footer"><el-button @click="dialogVisible = false">取消</el-button><el-button type="primary" :loading="saving" @click="submitForm">保存</el-button></div>
     </el-dialog>
@@ -108,4 +133,27 @@ export default {
 .table-header__hint { color: #909399; font-size: 12px; font-weight: 400; }
 .enable-action { color: #67c23a; }
 .disable-action { color: #f56c6c; }
+
+.owner-edit-form { padding: 0 4px; }
+.owner-edit-form >>> .el-row { display: flex; flex-wrap: wrap; }
+.owner-edit-form >>> .el-col { float: none; }
+.owner-form-section { padding-bottom: 4px; margin-bottom: 20px; border-bottom: 1px solid #ebeef5; }
+.owner-form-section--last { padding-bottom: 0; margin-bottom: 0; border-bottom: 0; }
+.owner-form-section__title { position: relative; margin-bottom: 18px; padding-left: 12px; color: #303133; font-size: 14px; font-weight: 600; line-height: 20px; }
+.owner-form-section__title::before { position: absolute; top: 3px; left: 0; width: 3px; height: 14px; border-radius: 2px; background: #409eff; content: ''; }
+.owner-edit-form >>> .el-form-item { margin-bottom: 18px; }
+.owner-edit-form >>> .el-form-item__label { color: #606266; font-weight: 500; }
+.owner-edit-form >>> .el-radio-group { display: flex; }
+.owner-edit-form >>> .el-radio-button { flex: 1; }
+.owner-edit-form >>> .el-radio-button__inner { width: 100%; }
+.owner-edit-form >>> .el-textarea__inner { min-height: 88px !important; padding-bottom: 24px; }
+.owner-edit-dialog >>> .el-dialog__body { padding: 20px 28px 8px; }
+.owner-edit-dialog >>> .el-dialog__footer { padding: 14px 28px 20px; border-top: 1px solid #ebeef5; }
+
+@media screen and (max-width: 768px) {
+  .owner-edit-dialog { width: calc(100% - 24px) !important; margin: 0 auto; }
+  .owner-edit-dialog >>> .el-dialog__body { padding: 18px 18px 4px; }
+  .owner-edit-dialog >>> .el-dialog__footer { padding: 12px 18px 16px; }
+  .owner-edit-form >>> .el-col-8 { width: 100%; }
+}
 </style>
