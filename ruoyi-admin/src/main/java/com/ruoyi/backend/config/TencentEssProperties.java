@@ -24,6 +24,10 @@ public class TencentEssProperties {
     private String secretId;
     private String secretKey;
     private String region = "";
+    /** 腾讯 ESS API 接入域名；测试联调使用 ess.test.ess.tencent.cn，生产由部署配置覆盖。 */
+    private String endpoint = "ess.test.ess.tencent.cn";
+    /** 测试文件接口域名，保留给需要直接下载文件接口的扩展能力。 */
+    private String fileEndpoint = "file.test.ess.tencent.cn";
     private String callbackVerifyToken;
     private String callbackEncryptionKey;
     /** 回调业务时间允许早于当前时间的最大秒数，超过后拒绝处理。 */

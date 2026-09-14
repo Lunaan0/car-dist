@@ -61,6 +61,7 @@ public final class BusinessEventRouting {
 
     /** 只能由 MQ 外部集成消费者处理，旧轮询不得将其标记为已消费。 */
     private static final Set<String> MQ_REQUIRED_EVENT_TYPES = Set.of(
+        BusinessEventTypes.TENCENT_ESS_CALLBACK_RECEIVED,
         "CONTRACT_ARCHIVE_REQUESTED",
         "OBJECT_STORAGE_CLEANUP_REQUESTED",
         "SALESMAN_PERFORMANCE_NOTIFICATION",
@@ -116,7 +117,7 @@ public final class BusinessEventRouting {
             return Set.of("VEHICLE_DELIVERED");
         }
         if (CONTRACT_INTEGRATION.equals(consumerName)) {
-            return Set.of("CONTRACT_ARCHIVE_REQUESTED");
+            return Set.of(BusinessEventTypes.TENCENT_ESS_CALLBACK_RECEIVED, "CONTRACT_ARCHIVE_REQUESTED");
         }
         if (TECHNICIAN_PERFORMANCE.equals(consumerName)) {
             return TECHNICIAN_PERFORMANCE_EVENT_TYPES;
@@ -152,6 +153,7 @@ public final class BusinessEventRouting {
         result.addAll(NOTIFICATION_EVENT_TYPES);
         result.addAll(OBJECT_STORAGE_MAINTENANCE_EVENT_TYPES);
         result.add("CONTRACT_ARCHIVE_REQUESTED");
+        result.add(BusinessEventTypes.TENCENT_ESS_CALLBACK_RECEIVED);
         return result;
     }
 

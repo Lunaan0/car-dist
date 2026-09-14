@@ -2,6 +2,8 @@ package com.ruoyi.agent.service;
 
 import com.ruoyi.agent.model.KnowledgeFragment;
 import com.ruoyi.agent.model.KnowledgeIndexStatus;
+import com.ruoyi.agent.entity.AgentKnowledgeDocument;
+import com.ruoyi.agent.entity.AgentKnowledgeVersion;
 
 import java.util.List;
 
@@ -24,6 +26,24 @@ public interface IAgentKnowledgeService {
      * 按当前检索参数查找与用户问题最相关的知识片段。
      */
     List<KnowledgeFragment> search(String question);
+
+    /** 按当前用户的稳定灰度分流选择知识版本。 */
+    default List<KnowledgeFragment> search(String question, Long userId) {
+        return search(question);
+    }
+
+    /** 后台检索测试按指定版本摘要过滤，不受当前灰度指针影响。 */
+    default List<KnowledgeFragment> searchVersion(String question, String documentVersion) {
+        return search(question, null).stream()
+            .filter(fragment -> documentVersion == null || documentVersion.equals(fragment.documentVersion()))
+            .toList();
+    }
+
+    /** 为后台审核版本预构建向量，不影响当前线上版本。 */
+    void indexVersion(AgentKnowledgeVersion version);
+
+    /** 原子切换运行时版本指针和灰度比例。 */
+    void activateVersion(AgentKnowledgeDocument document, AgentKnowledgeVersion version, int rolloutPercent);
 
     /**
      * 返回最近一次已完成的知识索引状态。

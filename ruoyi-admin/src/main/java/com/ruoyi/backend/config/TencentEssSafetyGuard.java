@@ -24,6 +24,23 @@ public class TencentEssSafetyGuard implements SmartInitializingSingleton {
 
     @Override
     public void afterSingletonsInstantiated() {
+        boolean production = Arrays.stream(environment.getActiveProfiles())
+            .map(String::trim)
+            .map(String::toLowerCase)
+            .anyMatch(this::isProductionProfile);
+        if (properties.isEnabled()) {
+            requireText(properties.getEndpoint(), "腾讯电子签 API Endpoint");
+            requireText(properties.getSecretId(), "腾讯电子签 SecretId");
+            requireText(properties.getSecretKey(), "腾讯电子签 SecretKey");
+            requireText(properties.getCallbackVerifyToken(), "腾讯电子签回调验签令牌");
+            requireText(properties.getCallbackEncryptionKey(), "腾讯电子签回调加密密钥");
+            if (properties.getCallbackEncryptionKey().getBytes(java.nio.charset.StandardCharsets.UTF_8).length != 32) {
+                throw new IllegalStateException("腾讯电子签回调加密密钥必须为32字节");
+            }
+            if (production && properties.getEndpoint().toLowerCase().contains(".test.")) {
+                throw new IllegalStateException("生产环境不能使用腾讯电子签测试 Endpoint");
+            }
+        }
         if (!properties.isSimulationEnabled()) {
             return;
         }
@@ -31,10 +48,6 @@ public class TencentEssSafetyGuard implements SmartInitializingSingleton {
             throw new IllegalStateException(
                 "腾讯电子签模拟模式缺少环境确认，请仅在本地或测试环境设置 TENCENT_ESS_SIMULATION_ALLOWED=true");
         }
-        boolean production = Arrays.stream(environment.getActiveProfiles())
-            .map(String::trim)
-            .map(String::toLowerCase)
-            .anyMatch(this::isProductionProfile);
         if (production) {
             throw new IllegalStateException("生产环境禁止启用腾讯电子签模拟模式");
         }
@@ -49,5 +62,11 @@ public class TencentEssSafetyGuard implements SmartInitializingSingleton {
             || profile.startsWith("production-")
             || profile.startsWith("production_")
             || profile.startsWith("production.");
+    }
+
+    private void requireText(String value, String name) {
+        if (value == null || value.trim().isEmpty()) {
+            throw new IllegalStateException(name + "未配置");
+        }
     }
 }

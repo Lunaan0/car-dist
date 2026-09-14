@@ -1,6 +1,9 @@
 package com.ruoyi.backend.mq;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.ruoyi.backend.entity.dto.ElectronicContractCallbackDTO;
 import com.ruoyi.backend.service.ContractArchiveService;
+import com.ruoyi.backend.service.IDistContractSignRecordService;
 import com.ruoyi.common.exception.ServiceException;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
@@ -18,6 +21,8 @@ import java.util.Set;
 @RequiredArgsConstructor
 public class ContractIntegrationBusinessEventHandler implements BusinessEventHandler {
     private final ContractArchiveService contractArchiveService;
+    private final IDistContractSignRecordService contractSignRecordService;
+    private final ObjectMapper objectMapper;
 
     @Override
     public String consumerName() {
@@ -31,6 +36,19 @@ public class ContractIntegrationBusinessEventHandler implements BusinessEventHan
 
     @Override
     public void handle(BusinessEventEnvelope event) {
+        if (BusinessEventTypes.TENCENT_ESS_CALLBACK_RECEIVED.equals(event.getEventType())) {
+            try {
+                if (event.getPayload() == null || event.getPayload().path("callback").isMissingNode()) {
+                    throw new ServiceException("腾讯电子签回调事件缺少 callback 正文");
+                }
+                ElectronicContractCallbackDTO callback = objectMapper.treeToValue(
+                    event.getPayload().path("callback"), ElectronicContractCallbackDTO.class);
+                contractSignRecordService.applyProviderCallback(callback);
+                return;
+            } catch (Exception exception) {
+                throw new ServiceException("腾讯电子签回调异步处理失败：" + exception.getMessage());
+            }
+        }
         long contractRecordId = event.getPayload() == null ? 0L : event.getPayload().path("contractRecordId").asLong(0L);
         if (contractRecordId <= 0L) {
             throw new ServiceException("合同归档事件缺少有效的合同记录编号");

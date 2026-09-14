@@ -1,5 +1,7 @@
 package com.ruoyi.backend.controller.app;
 
+import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.ruoyi.backend.entity.vo.AppContractDetailVO;
 import com.ruoyi.backend.entity.vo.AppContractSignCenterVO;
 import com.ruoyi.backend.entity.vo.ElectronicContractLaunchVO;
@@ -8,6 +10,9 @@ import com.ruoyi.backend.service.ElectronicSignProviderRegistry;
 import com.ruoyi.backend.service.IDistContractSignRecordService;
 import com.ruoyi.backend.service.MarketingManagerOnboardingService;
 import com.ruoyi.backend.service.TencentEssCallbackReplayGuard;
+import com.ruoyi.backend.service.BusinessOutboxService;
+import com.ruoyi.backend.mq.BusinessEventTypes;
+import com.ruoyi.backend.mq.DistMqProperties;
 import static com.ruoyi.backend.utils.AppSecurityUtils.getRequiredDistUserId;
 import com.ruoyi.common.core.domain.AjaxResult;
 import com.ruoyi.common.exception.ServiceException;
@@ -37,6 +42,12 @@ public class AppContractController {
     private final MarketingManagerOnboardingService marketingManagerOnboardingService;
     private final ElectronicSignProviderRegistry electronicSignProviderRegistry;
     private final TencentEssCallbackReplayGuard callbackReplayGuard;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private BusinessOutboxService businessOutboxService;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private ObjectMapper objectMapper;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private DistMqProperties distMqProperties;
 
     @Operation(summary = "查询签约中心", description = "返回当前用户的合同签约中心卡片列表。")
     @GetMapping("/sign-center")
@@ -151,16 +162,33 @@ public class AppContractController {
     public ResponseEntity<AjaxResult> tencentEssCallback(
             @RequestBody String rawBody,
             @RequestHeader(value = "Content-Signature", required = false) String contentSignature) {
+        if (rawBody == null || rawBody.isBlank() || "{}".equals(rawBody.trim())) {
+            return ResponseEntity.ok(AjaxResult.success());
+        }
+
         TencentEssCallbackReplayGuard.ReplayClaim claim = null;
+
         try {
             // 回调来源由 URL 固定为腾讯，不能因默认 Provider 切换而错误交给本地模拟实现。
             var callback = electronicSignProviderRegistry.require("tencent_ess")
                 .verifyAndDecodeCallback(rawBody, contentSignature);
-            claim = callbackReplayGuard.tryClaim(rawBody);
+            claim = callbackReplayGuard.tryClaim(rawBody, callback.getMessageId());
             if (claim == null) {
                 return ResponseEntity.ok(AjaxResult.success());
             }
-            distContractSignRecordService.applyProviderCallback(callback);
+            if (isAsyncCallbackProcessingEnabled() && businessOutboxService != null && objectMapper != null) {
+                java.util.Map<String, Object> payload = new java.util.LinkedHashMap<>();
+                payload.put("callback", objectMapper.convertValue(callback,
+                    new TypeReference<java.util.Map<String, Object>>() { }));
+                String idempotencyKey = BusinessEventTypes.TENCENT_ESS_CALLBACK_RECEIVED + ":"
+                    + (callback.getMessageId() == null || callback.getMessageId().isBlank()
+                        ? callback.getRawBodySha256() : callback.getMessageId());
+                businessOutboxService.append("contract", callbackAggregateId(callback),
+                    BusinessEventTypes.TENCENT_ESS_CALLBACK_RECEIVED, idempotencyKey, payload);
+            } else {
+                // 本地无 RabbitMQ 时保留同步兜底，避免开发环境写入无人消费的异步事件。
+                distContractSignRecordService.applyProviderCallback(callback);
+            }
             callbackReplayGuard.complete(claim);
             return ResponseEntity.ok(AjaxResult.success());
         } catch (RuntimeException exception) {
@@ -170,6 +198,17 @@ public class AppContractController {
             return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
                 .body(AjaxResult.error("腾讯电子签回调处理失败，请稍后重试"));
         }
+    }
+
+    private boolean isAsyncCallbackProcessingEnabled() {
+        return distMqProperties != null && distMqProperties.isEnabled()
+            && distMqProperties.isPublisherEnabled() && distMqProperties.isConsumerEnabled();
+    }
+
+    private long callbackAggregateId(com.ruoyi.backend.entity.dto.ElectronicContractCallbackDTO callback) {
+        String flowId = callback.getFlowId() == null ? "unknown" : callback.getFlowId();
+        long value = Math.abs((long) flowId.hashCode());
+        return value == 0L ? 1L : value;
     }
 
     /** Redis 故障不能把本应返回给腾讯的 HTTP 500 再次转换成框架默认的 HTTP 200 异常响应。 */

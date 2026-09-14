@@ -87,6 +87,12 @@ public class DistContractSignRecord extends BaseEntity {
      */
     private String templateVersion;
 
+    /** 合同创建时冻结的流程配置版本；配置发布后不得改写已发起合同。 */
+    private Long flowConfigId;
+    private Integer flowConfigVersion;
+    private String flowConfigSnapshot;
+    private String flowSelectionSnapshot;
+
     /**
      * 创建合同时冻结的腾讯模板参与方 ID。模板后续改版时不得影响已发起或已签合同。
      */

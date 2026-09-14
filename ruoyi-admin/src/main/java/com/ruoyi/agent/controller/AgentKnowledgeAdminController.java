@@ -1,0 +1,74 @@
+package com.ruoyi.agent.controller;
+
+import com.ruoyi.agent.entity.AgentKnowledgeDocument;
+import com.ruoyi.agent.entity.AgentKnowledgeOperationLog;
+import com.ruoyi.agent.entity.AgentKnowledgeRelease;
+import com.ruoyi.agent.entity.AgentKnowledgeVersion;
+import com.ruoyi.agent.model.KnowledgeFragment;
+import com.ruoyi.agent.model.KnowledgeIndexStatus;
+import com.ruoyi.agent.model.dto.AgentKnowledgeReleaseRequest;
+import com.ruoyi.agent.model.dto.AgentKnowledgeReviewRequest;
+import com.ruoyi.agent.model.dto.AgentKnowledgeSearchRequest;
+import com.ruoyi.agent.model.dto.AgentKnowledgeVersionSaveRequest;
+import com.ruoyi.agent.service.IAgentKnowledgeAdminService;
+import com.ruoyi.agent.service.IAgentKnowledgeService;
+import com.ruoyi.common.annotation.Log;
+import com.ruoyi.common.core.domain.Result;
+import com.ruoyi.common.enums.BusinessType;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.tags.Tag;
+import lombok.RequiredArgsConstructor;
+import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.web.bind.annotation.*;
+
+import java.util.List;
+import java.util.Map;
+
+/** AI 客服知识库后台配置、审核、索引和灰度发布接口。 */
+@Tag(name = "AI客服知识库", description = "知识库版本编辑、审核、索引与灰度发布")
+@RestController
+@RequiredArgsConstructor
+@RequestMapping("/agent/knowledge")
+public class AgentKnowledgeAdminController {
+    private final IAgentKnowledgeAdminService adminService;
+    private final IAgentKnowledgeService knowledgeService;
+
+    @Operation(summary = "查询知识库文档列表") @PreAuthorize("@ss.hasPermi('agent:knowledge:list')") @GetMapping("/documents")
+    public Result<List<AgentKnowledgeDocument>> documents() { return Result.success(adminService.listDocuments()); }
+    @Operation(summary = "查询知识库文档详情") @PreAuthorize("@ss.hasPermi('agent:knowledge:query')") @GetMapping("/{documentId}")
+    public Result<AgentKnowledgeDocument> document(@PathVariable Long documentId) { return Result.success(adminService.getDocument(documentId)); }
+    @Operation(summary = "查询文档版本列表") @PreAuthorize("@ss.hasPermi('agent:knowledge:query')") @GetMapping("/{documentId}/versions")
+    public Result<List<AgentKnowledgeVersion>> versions(@PathVariable Long documentId) { return Result.success(adminService.listVersions(documentId)); }
+    @Operation(summary = "查询文档发布记录") @PreAuthorize("@ss.hasPermi('agent:knowledge:query')") @GetMapping("/{documentId}/releases")
+    public Result<List<AgentKnowledgeRelease>> releases(@PathVariable Long documentId) { return Result.success(adminService.listReleases(documentId)); }
+    @Operation(summary = "查询版本正文") @PreAuthorize("@ss.hasPermi('agent:knowledge:query')") @GetMapping("/versions/{versionId}")
+    public Result<AgentKnowledgeVersion> version(@PathVariable Long versionId) { return Result.success(adminService.getVersion(versionId)); }
+    @Log(title = "AI客服知识库新建草稿", businessType = BusinessType.INSERT) @PreAuthorize("@ss.hasPermi('agent:knowledge:add')") @PostMapping("/{documentId}/versions")
+    public Result<AgentKnowledgeVersion> add(@PathVariable Long documentId, @RequestBody AgentKnowledgeVersionSaveRequest request) { return Result.success(adminService.saveDraft(documentId, request)); }
+    @Log(title = "AI客服知识库编辑草稿", businessType = BusinessType.UPDATE) @PreAuthorize("@ss.hasPermi('agent:knowledge:edit')") @PutMapping("/versions/{versionId}")
+    public Result<AgentKnowledgeVersion> edit(@PathVariable Long versionId, @RequestBody AgentKnowledgeVersionSaveRequest request) { return Result.success(adminService.updateDraft(versionId, request)); }
+    @Log(title = "AI客服知识库复制版本", businessType = BusinessType.INSERT) @PreAuthorize("@ss.hasPermi('agent:knowledge:add')") @PostMapping("/versions/{versionId}/copy")
+    public Result<AgentKnowledgeVersion> copy(@PathVariable Long versionId) { return Result.success(adminService.copyVersion(versionId)); }
+    @Log(title = "AI客服知识库提交审核", businessType = BusinessType.UPDATE) @PreAuthorize("@ss.hasPermi('agent:knowledge:submit')") @PostMapping("/versions/{versionId}/submit")
+    public Result<Void> submit(@PathVariable Long versionId) { adminService.submit(versionId); return Result.success(); }
+    @Log(title = "AI客服知识库审核通过", businessType = BusinessType.UPDATE) @PreAuthorize("@ss.hasPermi('agent:knowledge:review')") @PostMapping("/versions/{versionId}/approve")
+    public Result<Void> approve(@PathVariable Long versionId, @RequestBody(required = false) AgentKnowledgeReviewRequest request) { adminService.approve(versionId, request); return Result.success(); }
+    @Log(title = "AI客服知识库审核拒绝", businessType = BusinessType.UPDATE) @PreAuthorize("@ss.hasPermi('agent:knowledge:review')") @PostMapping("/versions/{versionId}/reject")
+    public Result<Void> reject(@PathVariable Long versionId, @RequestBody(required = false) AgentKnowledgeReviewRequest request) { adminService.reject(versionId, request); return Result.success(); }
+    @Log(title = "AI客服知识库构建索引", businessType = BusinessType.UPDATE) @PreAuthorize("@ss.hasPermi('agent:knowledge:index')") @PostMapping("/versions/{versionId}/index")
+    public Result<AgentKnowledgeVersion> index(@PathVariable Long versionId) { return Result.success(adminService.index(versionId)); }
+    @Log(title = "AI客服知识库发布", businessType = BusinessType.UPDATE) @PreAuthorize("@ss.hasPermi('agent:knowledge:release')") @PostMapping("/versions/{versionId}/release")
+    public Result<AgentKnowledgeRelease> release(@PathVariable Long versionId, @RequestBody(required = false) AgentKnowledgeReleaseRequest request) { return Result.success(adminService.release(versionId, request)); }
+    @Log(title = "AI客服知识库扩大灰度", businessType = BusinessType.UPDATE) @PreAuthorize("@ss.hasPermi('agent:knowledge:promote')") @PostMapping("/releases/{releaseId}/promote")
+    public Result<AgentKnowledgeRelease> promote(@PathVariable Long releaseId, @RequestBody(required = false) AgentKnowledgeReleaseRequest request) { return Result.success(adminService.promote(releaseId, request)); }
+    @Log(title = "AI客服知识库暂停灰度", businessType = BusinessType.UPDATE) @PreAuthorize("@ss.hasPermi('agent:knowledge:pause')") @PostMapping("/releases/{releaseId}/pause")
+    public Result<AgentKnowledgeRelease> pause(@PathVariable Long releaseId) { return Result.success(adminService.pause(releaseId)); }
+    @Log(title = "AI客服知识库回滚", businessType = BusinessType.UPDATE) @PreAuthorize("@ss.hasPermi('agent:knowledge:rollback')") @PostMapping("/releases/{releaseId}/rollback")
+    public Result<AgentKnowledgeRelease> rollback(@PathVariable Long releaseId, @RequestBody(required = false) AgentKnowledgeReleaseRequest request) { return Result.success(adminService.rollback(releaseId, request)); }
+    @Operation(summary = "查询知识库运行状态") @PreAuthorize("@ss.hasPermi('agent:knowledge:query')") @GetMapping("/runtime-status")
+    public Result<KnowledgeIndexStatus> runtimeStatus() { return Result.success(knowledgeService.getStatus()); }
+    @Operation(summary = "测试指定版本检索") @PreAuthorize("@ss.hasPermi('agent:knowledge:query')") @PostMapping("/test-search")
+    public Result<List<KnowledgeFragment>> testSearch(@RequestBody AgentKnowledgeSearchRequest request) { String version = request.versionId() == null ? null : adminService.getVersion(request.versionId()).getContentHash(); return Result.success(knowledgeService.searchVersion(request.question(), version)); }
+    @Operation(summary = "查询知识库操作日志") @PreAuthorize("@ss.hasPermi('agent:knowledge:log')") @GetMapping("/operation-logs")
+    public Result<List<AgentKnowledgeOperationLog>> logs(@RequestParam(required = false) Long documentId, @RequestParam(required = false) Long versionId) { return Result.success(adminService.listOperationLogs(documentId, versionId)); }
+}

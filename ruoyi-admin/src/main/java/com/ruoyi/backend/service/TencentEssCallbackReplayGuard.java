@@ -32,10 +32,16 @@ public class TencentEssCallbackReplayGuard {
     }
 
     public ReplayClaim tryClaim(String rawBody) {
+        return tryClaim(rawBody, null);
+    }
+
+    /** MsgId 是腾讯回调的稳定消息标识；没有 MsgId 时才退回原始报文摘要。 */
+    public ReplayClaim tryClaim(String rawBody, String messageId) {
         if (rawBody == null || rawBody.isBlank()) {
             throw new ServiceException("腾讯电子签回调请求体不能为空");
         }
-        String digest = sha256(rawBody);
+        String digest = messageId == null || messageId.isBlank()
+            ? sha256(rawBody) : "msgid-" + sha256(messageId.trim());
         String completedKey = COMPLETED_KEY_PREFIX + digest;
         if (Boolean.TRUE.equals(redisCache.hasKey(completedKey))) {
             return null;

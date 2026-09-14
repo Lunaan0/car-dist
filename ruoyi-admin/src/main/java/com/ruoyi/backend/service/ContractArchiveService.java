@@ -6,6 +6,7 @@ import com.ruoyi.backend.entity.domain.DistContractSignRecord;
 import com.ruoyi.backend.enums.ContractStatus;
 import com.ruoyi.backend.mapper.DistContractSignRecordMapper;
 import com.ruoyi.backend.service.impl.LocalSimulationElectronicSignProvider;
+import com.ruoyi.backend.service.ElectronicSignProviderRegistry;
 import com.ruoyi.common.exception.ServiceException;
 import com.ruoyi.extend.entity.vo.ObjectStorageUploadVo;
 import com.ruoyi.extend.enums.ObjectStorageAccessPolicy;
@@ -36,6 +37,9 @@ public class ContractArchiveService {
     private final ObjectStorageService objectStorageService;
     private final ContractPdfRenderer contractPdfRenderer;
     private final ContractArchiveStateService archiveStateService;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private ElectronicSignProviderRegistry electronicSignProviderRegistry;
 
     public ContractArchiveResult archiveSimulation(DistContractSignRecord record, LocalDateTime signedAt) {
         byte[] pdf = contractPdfRenderer.renderSimulation(record, signedAt);
@@ -92,7 +96,15 @@ public class ContractArchiveService {
                 LocalDateTime signedAt = record.getSignedAt() == null ? LocalDateTime.now() : record.getSignedAt();
                 result = archiveSimulationForClaim(record, signedAt, claim.claimToken());
             } else if ("tencent_ess".equals(record.getProviderCode())) {
-                result = archiveTencentForClaim(record, record.getContractUrl(), claim.claimToken());
+                String completedContractUrl = record.getContractUrl();
+                if (completedContractUrl == null || completedContractUrl.isBlank()) {
+                    if (electronicSignProviderRegistry == null) {
+                        throw new ServiceException("腾讯电子签归档提供方未配置");
+                    }
+                    completedContractUrl = electronicSignProviderRegistry.require("tencent_ess")
+                        .getCompletedContractUrl(record);
+                }
+                result = archiveTencentForClaim(record, completedContractUrl, claim.claimToken());
             } else {
                 throw new ServiceException("当前电子签约提供方不支持合同归档：" + record.getProviderCode());
             }
