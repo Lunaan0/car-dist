@@ -1,4 +1,4 @@
-package com.ruoyi.backend.service;
+package com.ruoyi.backend.infrastructure.storage;
 
 import com.ruoyi.common.utils.StringUtils;
 import com.ruoyi.extend.service.ObjectStorageService;
@@ -6,11 +6,12 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 
 /**
- * 配件商品图片的对象存储地址转换。
+ * 配件商品图片的对象存储地址转换适配器。
  *
- * <p>旧数据曾将本地静态资源路径 {@code /profile/accessory/...} 直接写入配件表，
- * 因此客户端会向应用服务器请求不存在的文件。现在图片对象保存在 RustFS 公共桶中，
- * 配件表保存对象键，接口输出时再统一转换为应用代理的公开访问地址。</p>
+ * <p>该类只处理对象键与公开访问地址之间的技术转换，不参与商品状态、库存或交易等业务决策。
+ * 旧数据曾将本地静态资源路径 {@code /profile/accessory/...} 直接写入配件表，因此客户端会向应用
+ * 服务器请求不存在的文件。现在图片对象保存在 RustFS 公共桶中，配件表保存对象键，接口输出时再统一
+ * 转换为应用代理的公开访问地址。</p>
  */
 @Service
 @RequiredArgsConstructor

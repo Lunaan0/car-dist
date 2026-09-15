@@ -17,6 +17,8 @@ import org.springframework.stereotype.Component;
 @ConfigurationProperties(prefix = "contract.sign")
 public class ContractSignProperties implements EnvironmentAware {
     private String defaultProvider = "local_simulation";
+    /** 管理员腾讯测试合同入口的显式开关，生产环境和未开启时均拒绝创建。 */
+    private boolean testElectronicSignEnabled;
     /** 生产环境绝不允许新建本地模拟合同，避免测试文件被误作为正式合同。 */
     private boolean productionProfile;
 

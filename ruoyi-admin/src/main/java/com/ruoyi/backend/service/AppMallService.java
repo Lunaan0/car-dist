@@ -20,6 +20,7 @@ import com.ruoyi.backend.entity.vo.MallAccessoryVo;
 import com.ruoyi.backend.entity.vo.MallCartVO;
 import com.ruoyi.backend.enums.AccessoryOrderStatus;
 import com.ruoyi.backend.enums.CategoryType;
+import com.ruoyi.backend.infrastructure.storage.AccessoryImageStorageService;
 import com.ruoyi.backend.mapper.DistAccessoryMapper;
 import com.ruoyi.backend.mapper.DistAccessoryOrderItemMapper;
 import com.ruoyi.backend.mapper.DistAccessoryOrderMapper;

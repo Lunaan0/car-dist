@@ -1,11 +1,10 @@
 package com.ruoyi.agent.controller;
 
 import com.ruoyi.agent.entity.AgentKnowledgeDocument;
-import com.ruoyi.agent.entity.AgentKnowledgeOperationLog;
 import com.ruoyi.agent.entity.AgentKnowledgeRelease;
 import com.ruoyi.agent.entity.AgentKnowledgeVersion;
-import com.ruoyi.agent.model.KnowledgeFragment;
 import com.ruoyi.agent.model.KnowledgeIndexStatus;
+import com.ruoyi.agent.model.KnowledgeSearchHit;
 import com.ruoyi.agent.model.dto.AgentKnowledgeReleaseRequest;
 import com.ruoyi.agent.model.dto.AgentKnowledgeReviewRequest;
 import com.ruoyi.agent.model.dto.AgentKnowledgeSearchRequest;
@@ -13,8 +12,11 @@ import com.ruoyi.agent.model.dto.AgentKnowledgeVersionSaveRequest;
 import com.ruoyi.agent.service.IAgentKnowledgeAdminService;
 import com.ruoyi.agent.service.IAgentKnowledgeService;
 import com.ruoyi.common.annotation.Log;
+import com.ruoyi.common.core.controller.BaseController;
 import com.ruoyi.common.core.domain.Result;
+import com.ruoyi.common.core.page.TableDataInfo;
 import com.ruoyi.common.enums.BusinessType;
+import com.ruoyi.common.exception.ServiceException;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import lombok.RequiredArgsConstructor;
@@ -22,14 +24,13 @@ import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
-import java.util.Map;
 
 /** AI 客服知识库后台配置、审核、索引和灰度发布接口。 */
 @Tag(name = "AI客服知识库", description = "知识库版本编辑、审核、索引与灰度发布")
 @RestController
 @RequiredArgsConstructor
 @RequestMapping("/agent/knowledge")
-public class AgentKnowledgeAdminController {
+public class AgentKnowledgeAdminController extends BaseController {
     private final IAgentKnowledgeAdminService adminService;
     private final IAgentKnowledgeService knowledgeService;
 
@@ -49,6 +50,8 @@ public class AgentKnowledgeAdminController {
     public Result<AgentKnowledgeVersion> edit(@PathVariable Long versionId, @RequestBody AgentKnowledgeVersionSaveRequest request) { return Result.success(adminService.updateDraft(versionId, request)); }
     @Log(title = "AI客服知识库复制版本", businessType = BusinessType.INSERT) @PreAuthorize("@ss.hasPermi('agent:knowledge:add')") @PostMapping("/versions/{versionId}/copy")
     public Result<AgentKnowledgeVersion> copy(@PathVariable Long versionId) { return Result.success(adminService.copyVersion(versionId)); }
+    @Log(title = "AI客服知识库编辑当前启用版本", businessType = BusinessType.INSERT) @PreAuthorize("@ss.hasPermi('agent:knowledge:edit')") @PostMapping("/{documentId}/versions/from-published")
+    public Result<AgentKnowledgeVersion> createDraftFromPublished(@PathVariable Long documentId) { return Result.success(adminService.createDraftFromPublished(documentId)); }
     @Log(title = "AI客服知识库提交审核", businessType = BusinessType.UPDATE) @PreAuthorize("@ss.hasPermi('agent:knowledge:submit')") @PostMapping("/versions/{versionId}/submit")
     public Result<Void> submit(@PathVariable Long versionId) { adminService.submit(versionId); return Result.success(); }
     @Log(title = "AI客服知识库审核通过", businessType = BusinessType.UPDATE) @PreAuthorize("@ss.hasPermi('agent:knowledge:review')") @PostMapping("/versions/{versionId}/approve")
@@ -68,7 +71,13 @@ public class AgentKnowledgeAdminController {
     @Operation(summary = "查询知识库运行状态") @PreAuthorize("@ss.hasPermi('agent:knowledge:query')") @GetMapping("/runtime-status")
     public Result<KnowledgeIndexStatus> runtimeStatus() { return Result.success(knowledgeService.getStatus()); }
     @Operation(summary = "测试指定版本检索") @PreAuthorize("@ss.hasPermi('agent:knowledge:query')") @PostMapping("/test-search")
-    public Result<List<KnowledgeFragment>> testSearch(@RequestBody AgentKnowledgeSearchRequest request) { String version = request.versionId() == null ? null : adminService.getVersion(request.versionId()).getContentHash(); return Result.success(knowledgeService.searchVersion(request.question(), version)); }
+    public Result<List<KnowledgeSearchHit>> testSearch(@RequestBody AgentKnowledgeSearchRequest request) {
+        AgentKnowledgeVersion version = request.versionId() == null ? adminService.getPublishedVersion(request.documentId()) : adminService.getVersion(request.versionId());
+        if (request.documentId() != null && !request.documentId().equals(version.getDocumentId())) throw new ServiceException("检索版本不属于当前知识库文档");
+        List<KnowledgeSearchHit> hits = knowledgeService.searchVersion(request.question(), version.getContentHash()).stream()
+            .map(hit -> new KnowledgeSearchHit(hit.id(), hit.title(), hit.content(), hit.score(), version.getVersionNo(), hit.source())).toList();
+        return Result.success(hits);
+    }
     @Operation(summary = "查询知识库操作日志") @PreAuthorize("@ss.hasPermi('agent:knowledge:log')") @GetMapping("/operation-logs")
-    public Result<List<AgentKnowledgeOperationLog>> logs(@RequestParam(required = false) Long documentId, @RequestParam(required = false) Long versionId) { return Result.success(adminService.listOperationLogs(documentId, versionId)); }
+    public TableDataInfo logs(@RequestParam(required = false) Long documentId, @RequestParam(required = false) Long versionId) { startPage(); return getDataTable(adminService.listOperationLogs(documentId, versionId)); }
 }

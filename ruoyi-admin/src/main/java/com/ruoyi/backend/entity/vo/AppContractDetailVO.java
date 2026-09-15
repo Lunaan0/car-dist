@@ -99,6 +99,8 @@ public class AppContractDetailVO {
 
     /** 电子签供应商侧流程和归档结果原始字段。 */
     private String providerCode;
+    private String providerName;
+    private Integer channelVersion;
     private String providerFlowId;
     private String providerStatus;
     private String evidenceUrl;

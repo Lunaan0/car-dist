@@ -151,8 +151,20 @@ public class DistContractSignRecord extends BaseEntity {
 
     /** 电子签供应商及其不可变签署流程标识。 */
     private String providerCode;
+    /** 创建合同当时命中的后台电子签渠道配置和版本，启停后不回写历史合同。 */
+    private Long electronicSignChannelConfigId;
+    private Integer electronicSignChannelVersion;
+    /** 仅保存渠道编码、配置编码和版本等非敏感选择快照。 */
+    private String electronicSignChannelSnapshot;
     private String providerFlowId;
+    /** 腾讯电子签创建电子文档后返回的不可变文档编号。 */
+    private String providerDocumentId;
+    /** 最近一次创建/启动/撤销腾讯请求的 RequestId，仅用于问题定位。 */
+    private String providerRequestId;
+    /** 最近一次已成功处理的腾讯 MsgId，便于后台审计且不保存回调明文。 */
+    private String providerCallbackMessageId;
     private String providerStatus;
+    private LocalDateTime providerStatusChangedAt;
 
     /** 已签合同和证据归档信息；业务合同仅在归档完成后生效。 */
     private String evidenceUrl;

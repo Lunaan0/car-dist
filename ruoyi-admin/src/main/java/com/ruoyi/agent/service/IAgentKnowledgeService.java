@@ -45,6 +45,9 @@ public interface IAgentKnowledgeService {
     /** 原子切换运行时版本指针和灰度比例。 */
     void activateVersion(AgentKnowledgeDocument document, AgentKnowledgeVersion version, int rolloutPercent);
 
+    /** 停止没有稳定版本的灰度发布，避免首个候选版本继续被路由。 */
+    void deactivateVersion(AgentKnowledgeDocument document);
+
     /**
      * 返回最近一次已完成的知识索引状态。
      */

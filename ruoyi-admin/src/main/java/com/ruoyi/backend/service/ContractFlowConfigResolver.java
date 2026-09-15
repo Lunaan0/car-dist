@@ -125,6 +125,18 @@ public class ContractFlowConfigResolver {
         return true;
     }
 
+    /** 返回合同创建时冻结的流程配置；只读用于恢复模板展示和参与方编号。 */
+    public DistContractFlowConfig requireFrozenFlowConfig(DistContractSignRecord record) {
+        if (record == null || record.getFlowConfigId() == null) {
+            throw new ServiceException("合同未冻结电子签流程配置");
+        }
+        DistContractFlowConfig config = configMapper.selectById(record.getFlowConfigId());
+        if (config == null) {
+            throw new ServiceException("合同引用的电子签流程配置不存在：" + record.getFlowConfigId());
+        }
+        return config;
+    }
+
     public List<DistContractFlowParticipant> participants(Long configId) {
         return participantMapper.selectList(new LambdaQueryWrapper<DistContractFlowParticipant>()
             .eq(DistContractFlowParticipant::getFlowConfigId, configId)

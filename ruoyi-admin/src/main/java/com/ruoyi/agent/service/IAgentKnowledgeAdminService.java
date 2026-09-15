@@ -15,8 +15,10 @@ public interface IAgentKnowledgeAdminService {
     AgentKnowledgeDocument getDocument(Long id);
     List<AgentKnowledgeVersion> listVersions(Long documentId);
     AgentKnowledgeVersion getVersion(Long id);
+    AgentKnowledgeVersion getPublishedVersion(Long documentId);
     AgentKnowledgeVersion saveDraft(Long documentId, AgentKnowledgeVersionSaveRequest request);
     AgentKnowledgeVersion copyVersion(Long versionId);
+    AgentKnowledgeVersion createDraftFromPublished(Long documentId);
     void submit(Long versionId);
     void approve(Long versionId, AgentKnowledgeReviewRequest request);
     void reject(Long versionId, AgentKnowledgeReviewRequest request);

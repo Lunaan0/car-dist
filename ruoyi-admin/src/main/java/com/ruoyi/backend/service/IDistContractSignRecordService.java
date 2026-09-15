@@ -70,6 +70,9 @@ public interface IDistContractSignRecordService extends IService<DistContractSig
     /** 创建或复用正式电子签流程并返回短时效 App H5 签署地址；该入口不会隐式执行模拟签署。 */
     ElectronicContractLaunchVO startSigning(Long distUserId, Long recordId);
 
+    /** 查询已冻结合同的签署会话状态；只读，不生成新的腾讯 H5 链接。 */
+    ElectronicContractLaunchVO getSigningSession(Long distUserId, Long recordId);
+
     /**
      * 本地联调签署入口。仅在两个模拟安全开关均开启时用于代理经营协议，
      * 复用代理开通业务回写，不调用腾讯电子签，也不允许模拟其他合同类型。

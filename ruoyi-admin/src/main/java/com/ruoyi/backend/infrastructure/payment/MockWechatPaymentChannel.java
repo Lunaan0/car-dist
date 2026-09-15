@@ -1,4 +1,4 @@
-package com.ruoyi.backend.service.payment;
+package com.ruoyi.backend.infrastructure.payment;
 
 import com.ruoyi.backend.entity.domain.PaymentTransaction;
 import com.ruoyi.backend.enums.PaymentEnvironment;
@@ -7,7 +7,7 @@ import com.ruoyi.common.exception.ServiceException;
 import org.springframework.stereotype.Component;
 
 /**
- * 微信 Mock 渠道。
+ * 微信 Mock 支付渠道。
  *
  * <p>该渠道仅构造与真实渠道相同的待支付状态，支付成功由受控 Mock 接口模拟。真实微信支付必须
  * 替换为带商户私钥签名、平台证书验签和回调验签的独立实现，不能把模拟成功接口暴露到生产环境。</p>

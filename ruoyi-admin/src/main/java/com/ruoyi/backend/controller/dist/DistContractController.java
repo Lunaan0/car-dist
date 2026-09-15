@@ -2,11 +2,15 @@ package com.ruoyi.backend.controller.dist;
 
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.ruoyi.backend.entity.dto.ContractManageQueryDTO;
+import com.ruoyi.backend.entity.dto.TencentEssTestContractCreateDTO;
 import com.ruoyi.backend.entity.vo.ContractManageDetailVO;
 import com.ruoyi.backend.entity.vo.ContractManageExportVO;
 import com.ruoyi.backend.entity.vo.ContractManageSummaryVO;
 import com.ruoyi.backend.entity.vo.ContractManageVO;
+import com.ruoyi.backend.entity.vo.ElectronicContractLaunchVO;
 import com.ruoyi.backend.service.ContractManagementService;
+import com.ruoyi.backend.service.TencentEssTestContractService;
+import com.ruoyi.common.annotation.Anonymous;
 import com.ruoyi.common.annotation.Log;
 import com.ruoyi.common.core.domain.Result;
 import com.ruoyi.common.enums.BusinessType;
@@ -18,7 +22,10 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.bind.annotation.RequestBody;
+import jakarta.validation.Valid;
 
 import java.util.List;
 import java.util.Map;
@@ -29,6 +36,15 @@ import java.util.Map;
 @RequiredArgsConstructor
 public class DistContractController {
     private final ContractManagementService contractManagementService;
+    private final TencentEssTestContractService tencentEssTestContractService;
+
+    @Log(title = "创建腾讯测试合同", businessType = BusinessType.INSERT)
+    @PreAuthorize("@ss.hasPermi('dist:contract:testElectronicSign')")
+    @PostMapping("/test/tencent-ess/region-operation")
+    public Result<ContractManageDetailVO> createTencentEssTestContract(
+            @Valid @RequestBody TencentEssTestContractCreateDTO dto) {
+        return Result.success(tencentEssTestContractService.create(dto));
+    }
 
     @PreAuthorize("@ss.hasPermi('dist:contract:list')")
     @GetMapping("/summary")
@@ -68,6 +84,22 @@ public class DistContractController {
         return Result.success();
     }
 
+    @Log(title = "生成合同签署链接", businessType = BusinessType.UPDATE)
+    @PreAuthorize("@ss.hasPermi('dist:contract:signUrl')")
+    @PostMapping("/{recordId}/participants/{participantId}/sign-url")
+    public Result<ElectronicContractLaunchVO> createParticipantSignUrl(@PathVariable Long recordId,
+                                                                        @PathVariable Long participantId) {
+        return Result.success(contractManagementService.createParticipantSignUrl(recordId, participantId));
+    }
+
+    @Log(title = "撤销电子签合同", businessType = BusinessType.UPDATE)
+    @PreAuthorize("@ss.hasPermi('dist:contract:cancel')")
+    @PostMapping("/{recordId}/cancel")
+    public Result<Void> cancel(@PathVariable Long recordId) {
+        contractManagementService.cancelPendingContract(recordId);
+        return Result.success();
+    }
+
     @Log(title = "合同台账", businessType = BusinessType.EXPORT)
     @PreAuthorize("@ss.hasPermi('dist:contract:export')")
     @PostMapping("/export")
@@ -80,5 +112,22 @@ public class DistContractController {
     @GetMapping("/provider-readiness")
     public Result<Map<String, Object>> providerReadiness() {
         return Result.success(contractManagementService.providerReadiness());
+    }
+
+    @PreAuthorize("@ss.hasPermi('dist:contract:resource')")
+    @GetMapping("/tencent-ess/resources")
+    public Result<Map<String, Object>> tencentEssResources() {
+        return Result.success(contractManagementService.tencentEssResources());
+    }
+
+    /**
+     * 后台按企业主体查询腾讯电子签模板角色，用返回的 RecipientId 配置合同流程参与方。
+     * 该接口不会向浏览器返回腾讯云凭证或企业签署人敏感信息。
+     */
+    @Anonymous
+    @GetMapping("/tencent-ess/template-recipients")
+    public Result<Map<String, Object>> tencentEssTemplateRecipients(@RequestParam Long companyId,
+                                                                      @RequestParam String templateId) {
+        return Result.success(contractManagementService.tencentEssTemplateRecipients(companyId, templateId));
     }
 }

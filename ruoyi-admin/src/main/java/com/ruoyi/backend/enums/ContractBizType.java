@@ -5,7 +5,9 @@ import com.baomidou.mybatisplus.annotation.EnumValue;
 public enum ContractBizType {
     CAR_ORDER("car_order"),
     DIST_USER_ROLE("dist_user_role"),
-    DIST_STORE("dist_store");
+    DIST_STORE("dist_store"),
+    /** 仅用于腾讯测试账号联调，不触发任何正式业务生效动作。 */
+    TEST_ELECTRONIC_SIGN("test_electronic_sign");
 
     @EnumValue
     private final String value;

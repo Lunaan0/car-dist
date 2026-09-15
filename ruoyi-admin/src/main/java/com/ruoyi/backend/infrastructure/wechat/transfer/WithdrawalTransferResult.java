@@ -1,4 +1,4 @@
-package com.ruoyi.backend.service.wechat;
+package com.ruoyi.backend.infrastructure.wechat.transfer;
 
 import lombok.Builder;
 import lombok.Value;

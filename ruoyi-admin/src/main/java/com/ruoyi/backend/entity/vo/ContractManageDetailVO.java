@@ -10,6 +10,9 @@ import java.util.List;
 public class ContractManageDetailVO extends ContractManageVO {
     private String templateCode;
     private String templateVersion;
+    private String electronicSignChannelSnapshot;
+    private String providerRequestId;
+    private String providerCallbackMessageId;
     /** 已转换为中文表单/表格的冻结业务快照，管理端不再返回原始 JSON。 */
     private ContractSnapshotViewVO snapshot;
     private String signerIdCardMasked;

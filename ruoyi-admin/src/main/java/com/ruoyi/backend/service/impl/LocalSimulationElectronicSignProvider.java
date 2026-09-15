@@ -30,8 +30,18 @@ public class LocalSimulationElectronicSignProvider implements ElectronicSignProv
     }
 
     @Override
+    public void startFlow(DistContractSignRecord record) {
+        // 本地模拟不存在远端文档合成阶段。
+    }
+
+    @Override
     public String createSignUrl(DistContractSignRecord record, DistContractParticipant participant) {
         return null;
+    }
+
+    @Override
+    public void cancelFlow(DistContractSignRecord record) {
+        // 本地模拟没有远端流程；合同编排服务仍会使用条件更新保证不会取消已生效合同。
     }
 
     @Override

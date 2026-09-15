@@ -15,7 +15,7 @@ import com.ruoyi.backend.entity.dto.DistAccessoryAdminSaveDTO;
 import com.ruoyi.backend.entity.dto.DistAccessoryPageDTO;
 import com.ruoyi.backend.entity.vo.DistAccessoryManageVO;
 import com.ruoyi.backend.enums.CategoryType;
-import com.ruoyi.backend.service.AccessoryImageStorageService;
+import com.ruoyi.backend.infrastructure.storage.AccessoryImageStorageService;
 import com.ruoyi.backend.mapper.DistAccessoryMapper;
 import com.ruoyi.backend.service.IDistAccessoryService;
 import lombok.RequiredArgsConstructor;

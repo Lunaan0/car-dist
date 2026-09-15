@@ -126,10 +126,11 @@ public class ContractArchiveService {
         boolean initialArchiveRetry = "failed".equals(record.getArchiveStatus()) || "pending".equals(record.getArchiveStatus());
         boolean presentationUpgradeRetry = "ready".equals(record.getArchiveStatus())
             && !ContractPdfRenderer.RENDER_VERSION.equals(record.getArchiveRenderVersion());
-        if (!LocalSimulationElectronicSignProvider.CODE.equals(record.getProviderCode())
+        if (!(LocalSimulationElectronicSignProvider.CODE.equals(record.getProviderCode())
+                || "tencent_ess".equals(record.getProviderCode()))
                 || record.getContractStatus() != ContractStatus.SIGNED
-                || !(initialArchiveRetry || presentationUpgradeRetry)) {
-            throw new ServiceException("仅支持重试已签的本地模拟合同归档");
+            || !(initialArchiveRetry || presentationUpgradeRetry)) {
+            throw new ServiceException("仅支持重试已签合同的归档");
         }
         contractMapper.update(null, new LambdaUpdateWrapper<DistContractSignRecord>()
             .eq(DistContractSignRecord::getId, recordId)
@@ -140,6 +141,10 @@ public class ContractArchiveService {
             .set(DistContractSignRecord::getArchiveClaimToken, null)
             .set(DistContractSignRecord::getArchiveClaimUntil, null)
             .set(DistContractSignRecord::getArchiveError, null));
+        // 腾讯合同没有本地模拟定时扫描兜底；管理员明确重试时立即重新拉取最终签署文件。
+        if ("tencent_ess".equals(record.getProviderCode()) && !processArchiveRequest(recordId)) {
+            throw new ServiceException("合同归档正在被其他任务处理，请稍后重试");
+        }
     }
 
     /**

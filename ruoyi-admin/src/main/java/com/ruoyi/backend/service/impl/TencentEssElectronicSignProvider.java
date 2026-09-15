@@ -7,7 +7,10 @@ import com.ruoyi.backend.entity.domain.DistContractParticipant;
 import com.ruoyi.backend.entity.domain.DistContractSignRecord;
 import com.ruoyi.backend.entity.domain.DistCompany;
 import com.ruoyi.backend.entity.domain.DistContractTemplate;
+import com.ruoyi.backend.entity.domain.DistContractFlowConfig;
+import com.ruoyi.backend.entity.domain.DistContractFlowParticipant;
 import com.ruoyi.backend.entity.dto.ElectronicContractCallbackDTO;
+import com.ruoyi.backend.entity.dto.ElectronicContractParticipantCallbackDTO;
 import com.ruoyi.backend.mapper.DistCompanyMapper;
 import com.ruoyi.backend.service.ElectronicSignProvider;
 import com.ruoyi.backend.service.ElectronicSignFlowCreationException;
@@ -15,9 +18,12 @@ import com.ruoyi.common.exception.ServiceException;
 import com.tencentcloudapi.common.AbstractModel;
 import com.tencentcloudapi.common.Credential;
 import com.tencentcloudapi.common.exception.TencentCloudSDKException;
+import com.tencentcloudapi.common.profile.ClientProfile;
+import com.tencentcloudapi.common.profile.HttpProfile;
 import com.tencentcloudapi.ess.v20201111.EssClient;
 import com.tencentcloudapi.ess.v20201111.models.CreateDocumentRequest;
 import com.tencentcloudapi.ess.v20201111.models.CreateDocumentResponse;
+import com.tencentcloudapi.ess.v20201111.models.CancelFlowRequest;
 import com.tencentcloudapi.ess.v20201111.models.CreateFlowRequest;
 import com.tencentcloudapi.ess.v20201111.models.CreateFlowResponse;
 import com.tencentcloudapi.ess.v20201111.models.CreateFlowSignUrlRequest;
@@ -29,6 +35,7 @@ import com.tencentcloudapi.ess.v20201111.models.DescribeFlowTemplatesResponse;
 import com.tencentcloudapi.ess.v20201111.models.DescribeOrganizationSealsRequest;
 import com.tencentcloudapi.ess.v20201111.models.DescribeOrganizationSealsResponse;
 import com.tencentcloudapi.ess.v20201111.models.StartFlowRequest;
+import com.tencentcloudapi.ess.v20201111.models.StartFlowResponse;
 import com.tencentcloudapi.ess.v20201111.models.TemplateInfo;
 
 import javax.crypto.Cipher;
@@ -111,10 +118,19 @@ public class TencentEssElectronicSignProvider implements ElectronicSignProvider 
             verifyFrozenTemplate(record, enterprise);
             Map<String, Object> createBody = new LinkedHashMap<>();
             createBody.put("Operator", operator(enterprise));
+            JsonNode flowConfig = flowConfig(record);
             createBody.put("FlowName", record.getContractTitle());
-            createBody.put("FlowType", record.getContractType().getValue());
-            createBody.put("DeadLine", Instant.now().plusSeconds(30L * 24 * 3600).getEpochSecond());
-            createBody.put("Unordered", Boolean.TRUE);
+            createBody.put("FlowType", text(flowConfig, "flowType") == null
+                ? record.getContractType().getValue() : text(flowConfig, "flowType"));
+            long deadlineSeconds = flowConfig.path("deadlineSeconds").asLong(30L * 24 * 3600);
+            createBody.put("DeadLine", Instant.now().plusSeconds(deadlineSeconds).getEpochSecond());
+            createBody.put("Unordered", flowConfig.has("unordered") ? flowConfig.path("unordered").asBoolean(true) : Boolean.TRUE);
+            if (flowConfig.hasNonNull("remindedOnSeconds")) {
+                createBody.put("RemindedOn", Instant.now().plusSeconds(flowConfig.path("remindedOnSeconds").asLong()).getEpochSecond());
+            }
+            if (flowConfig.hasNonNull("customShowMap")) {
+                createBody.put("CustomShowMap", flowConfig.path("customShowMap").asText());
+            }
             createBody.put("UserData", Base64.getEncoder().encodeToString(
                 ("contractRecordId=" + record.getId()).getBytes(StandardCharsets.UTF_8)));
             createBody.put("Approvers", buildApprovers(record, participants, enterprise));
@@ -139,13 +155,16 @@ public class TencentEssElectronicSignProvider implements ElectronicSignProvider 
             CreateDocumentRequest documentRequest = AbstractModel.fromJsonString(
                 objectMapper.writeValueAsString(documentBody), CreateDocumentRequest.class);
             CreateDocumentResponse ignored = client(enterprise).CreateDocument(documentRequest);
+            record.setProviderDocumentId(ignored.getDocumentId());
+            record.setProviderRequestId(firstText(ignored.getRequestId(), created.getRequestId()));
 
-            StartFlowRequest startRequest = AbstractModel.fromJsonString(
-                objectMapper.writeValueAsString(Map.of(
-                    "Operator", operator(enterprise),
-                    "FlowId", created.getFlowId()
-                )), StartFlowRequest.class);
-            client(enterprise).StartFlow(startRequest);
+            record.setProviderFlowId(createdFlowId);
+            if (!formFields.isEmpty()) {
+                // 有发起方控件时腾讯会异步合成 PDF，必须等 DocumentFill SUCCESS 回调。
+                record.setProviderStatus("document_creating");
+                return createdFlowId;
+            }
+            startFlow(record);
             return createdFlowId;
         } catch (TencentCloudSDKException exception) {
             throw new ElectronicSignFlowCreationException(
@@ -153,6 +172,91 @@ public class TencentEssElectronicSignProvider implements ElectronicSignProvider 
         } catch (Exception exception) {
             throw new ElectronicSignFlowCreationException(
                 "构造腾讯电子签合同请求失败：" + exception.getMessage(), createdFlowId, exception);
+        }
+    }
+
+    @Override
+    public void startFlow(DistContractSignRecord record) {
+        EnterpriseContext enterprise = resolveEnterprise(record);
+        requireConfigured(enterprise);
+        if (firstText(record.getProviderFlowId()) == null) {
+            throw new ServiceException("腾讯电子签流程编号不能为空");
+        }
+        try {
+            StartFlowRequest request = AbstractModel.fromJsonString(
+                objectMapper.writeValueAsString(Map.of("Operator", operator(enterprise),
+                    "FlowId", record.getProviderFlowId())), StartFlowRequest.class);
+            StartFlowResponse response = client(enterprise).StartFlow(request);
+            record.setProviderRequestId(response.getRequestId());
+            record.setProviderStatus("signing");
+        } catch (TencentCloudSDKException exception) {
+            throw new ServiceException("腾讯电子签启动合同流程失败：" + exception.getMessage());
+        } catch (ServiceException exception) {
+            throw exception;
+        } catch (Exception exception) {
+            throw new ServiceException("构造腾讯电子签启动流程请求失败：" + exception.getMessage());
+        }
+    }
+
+    /**
+     * 查询指定企业可用模板的参与方标识。
+     *
+     * <p>RecipientId 是腾讯模板内部角色标识，不是本系统用户 ID。该查询仅供后台配置合同
+     * 流程时选择并保存参与方标识使用，云端凭证、操作人手机号等敏感字段不会返回。</p>
+     *
+     * @param companyId 配置该腾讯电子签主体的分公司 ID
+     * @param templateId 腾讯电子签模板 ID
+     * @return 模板基础信息和发起方、签署方角色列表
+     */
+    public Map<String, Object> describeTemplateRecipients(Long companyId, String templateId) {
+        if (companyId == null) {
+            throw new ServiceException("分公司主体不能为空");
+        }
+        if (firstText(templateId) == null) {
+            throw new ServiceException("腾讯电子签模板 ID 不能为空");
+        }
+        DistCompany company = companyMapper.selectById(companyId);
+        EnterpriseContext enterprise = resolveEnterprise(company);
+        requireConfigured(enterprise);
+        try {
+            DescribeFlowTemplatesRequest request = AbstractModel.fromJsonString(
+                objectMapper.writeValueAsString(Map.of(
+                    "Operator", operator(enterprise),
+                    "ContentType", 0L,
+                    "Filters", List.of(Map.of("Key", "template-id", "Values", List.of(templateId.trim())))
+                )), DescribeFlowTemplatesRequest.class);
+            DescribeFlowTemplatesResponse response = client(enterprise).DescribeFlowTemplates(request);
+            TemplateInfo[] templates = response.getTemplates();
+            if (templates == null || templates.length == 0 || templates[0] == null) {
+                throw new ServiceException("腾讯电子签中未找到该模板，或当前企业无权访问：" + templateId);
+            }
+            TemplateInfo template = templates[0];
+            List<Map<String, Object>> participants = new ArrayList<>();
+            if (template.getPromoter() != null) {
+                var promoter = template.getPromoter();
+                participants.add(templateParticipant("PROMOTER", promoter.getRecipientId(), promoter.getRoleName(),
+                    promoter.getRecipientType(), promoter.getRoutingOrder()));
+            }
+            if (template.getRecipients() != null) {
+                for (var recipient : template.getRecipients()) {
+                    if (recipient != null) {
+                        participants.add(templateParticipant("RECIPIENT", recipient.getRecipientId(), recipient.getRoleName(),
+                            recipient.getRecipientType(), recipient.getRoutingOrder()));
+                    }
+                }
+            }
+            Map<String, Object> result = new LinkedHashMap<>();
+            result.put("templateId", template.getTemplateId());
+            result.put("templateName", template.getTemplateName());
+            result.put("templateVersion", template.getTemplateVersion());
+            result.put("participants", participants);
+            return result;
+        } catch (ServiceException exception) {
+            throw exception;
+        } catch (TencentCloudSDKException exception) {
+            throw new ServiceException("查询腾讯电子签模板参与方失败：" + exception.getMessage());
+        } catch (Exception exception) {
+            throw new ServiceException("构造腾讯电子签模板参与方查询请求失败：" + exception.getMessage());
         }
     }
 
@@ -188,34 +292,85 @@ public class TencentEssElectronicSignProvider implements ElectronicSignProvider 
 
     @Override
     public ElectronicContractCallbackDTO verifyAndDecodeCallback(String rawBody, String contentSignature) {
-        // TODO(真实腾讯电子签): 上线前使用腾讯官方回调样例联调验签、解密、重放和完成态字段映射，并保留原始报文审计。
+        if (rawBody == null || rawBody.isBlank()) {
+            throw new ServiceException("腾讯电子签回调请求体不能为空");
+        }
         verifySignature(rawBody, contentSignature);
         try {
             JsonNode envelope = objectMapper.readTree(rawBody);
-            String clearBody = envelope.hasNonNull("encrypt")
-                ? decrypt(envelope.get("encrypt").asText()) : rawBody;
+            JsonNode encrypted = envelope.hasNonNull("encrypt") ? envelope.get("encrypt") : envelope.get("Encrypt");
+            String clearBody = encrypted != null && !encrypted.isNull()
+                ? decrypt(encrypted.asText()) : rawBody;
             JsonNode root = objectMapper.readTree(clearBody);
             JsonNode data = root.path("MsgData");
             ElectronicContractCallbackDTO callback = new ElectronicContractCallbackDTO();
+            callback.setMessageId(firstText(text(root, "MsgId"), text(root, "MessageId")));
+            callback.setDocumentId(firstText(text(data, "DocumentId"), text(data, "FileId")));
             callback.setEventType(text(root, "MsgType"));
             callback.setFlowId(firstText(text(data, "FlowId"), text(root, "FlowId")));
-            callback.setFlowStatus(firstText(text(data, "FlowStatus"),
-                text(data, "FlowCallbackStatus"), text(root, "FlowStatus")));
-            callback.setParticipantId(firstText(text(data, "RecipientId"), text(data, "ApproverId")));
-            callback.setParticipantRole(text(data, "CustomApproverTag"));
-            callback.setParticipantStatus(firstText(text(data, "ApproverStatus"), text(data, "Status")));
+            callback.setFlowStatus(firstText(text(data, "FlowCallbackStatus"), text(data, "FlowStatus"),
+                text(data, "DocumentFileStatus"), text(root, "FlowStatus")));
+            callback.setFlowCallbackStatus(integer(data, "FlowCallbackStatus"));
+            callback.setFlowCallbackShowStatus(firstText(text(data, "FlowCallbackShowStatus"),
+                text(data, "FlowShowStatus")));
             callback.setSignedFileUrl(firstText(text(data, "SignedFileUrl"), text(data, "FileUrl")));
             callback.setEvidenceUrl(firstText(text(data, "EvidenceUrl"), text(data, "EvidenceReportUrl")));
-            Long occurredAt = number(data, "OperateTime");
+            Long occurredAt = number(data, "OccurTime");
+            if (occurredAt == null) {
+                occurredAt = number(data, "OperateTime");
+            }
             if (occurredAt == null) {
                 occurredAt = number(root, "CreateTime");
             }
             if (occurredAt == null) {
-                throw new ServiceException("腾讯电子签回调缺少业务时间");
+                // DocumentFill 官方回调样例不包含业务时间；HMAC 已验签且仍受 MsgId 重放保护。
+                if ("DocumentFill".equals(callback.getEventType())) {
+                    occurredAt = Instant.now().getEpochSecond();
+                } else {
+                    throw new ServiceException("腾讯电子签回调缺少业务时间");
+                }
             }
             validateCallbackTime(occurredAt);
             callback.setOccurredAt(occurredAt);
-            if (firstText(callback.getFlowId()) == null) {
+            JsonNode approvers = data.path("Approvers");
+            if (approvers.isArray()) {
+                for (JsonNode approver : approvers) {
+                    ElectronicContractParticipantCallbackDTO participant = new ElectronicContractParticipantCallbackDTO();
+                    participant.setParticipantId(firstText(text(approver, "RecipientId"), text(approver, "ApproverId")));
+                    participant.setParticipantRole(text(approver, "CustomApproverTag"));
+                    participant.setCallbackStatus(integer(approver, "ApproveCallbackStatus"));
+                    participant.setCallbackShowStatus(firstText(text(approver, "ApproveCallbackShowStatus"),
+                        text(approver, "ApproveStatus")));
+                    participant.setOccurredAt(firstNonNull(number(approver, "ApproveTime"), occurredAt));
+                    participant.setApproverType(integer(approver, "ApproverType"));
+                    callback.getParticipants().add(participant);
+                }
+            }
+            if (callback.getParticipants().isEmpty()) {
+                ElectronicContractParticipantCallbackDTO participant = new ElectronicContractParticipantCallbackDTO();
+                participant.setParticipantId(firstText(text(data, "RecipientId"), text(data, "ApproverId")));
+                participant.setParticipantRole(text(data, "CustomApproverTag"));
+                participant.setCallbackStatus(integer(data, "ApproveCallbackStatus"));
+                participant.setCallbackShowStatus(firstText(text(data, "ApproveCallbackShowStatus"),
+                    text(data, "ApproverStatus"), text(data, "Status")));
+                participant.setOccurredAt(occurredAt);
+                if (participant.getParticipantId() != null || participant.getParticipantRole() != null) {
+                    callback.getParticipants().add(participant);
+                }
+            }
+            if (!callback.getParticipants().isEmpty()) {
+                ElectronicContractParticipantCallbackDTO participant = callback.getParticipants().get(0);
+                callback.setParticipantId(participant.getParticipantId());
+                callback.setParticipantRole(participant.getParticipantRole());
+                callback.setParticipantStatus(firstText(string(participant.getCallbackStatus()),
+                    participant.getCallbackShowStatus()));
+            }
+            callback.setRawBody(rawBody);
+            callback.setRawBodySha256(sha256(rawBody));
+            callback.setContentSignature(contentSignature);
+            if (firstText(callback.getFlowId()) == null
+                && ("FlowStatusChange".equals(callback.getEventType())
+                    || "FLOW_COMPLETED".equals(callback.getEventType()))) {
                 throw new ServiceException("腾讯电子签回调缺少流程编号");
             }
             return callback;
@@ -264,15 +419,22 @@ public class TencentEssElectronicSignProvider implements ElectronicSignProvider 
         try {
             JsonNode root = objectMapper.readTree(record.getContentSnapshot());
             List<Map<String, Object>> fields = new ArrayList<>();
-            root.fields().forEachRemaining(entry -> {
-                JsonNode value = entry.getValue();
-                if (value != null && !value.isNull() && !value.isContainerNode()) {
-                    fields.add(Map.of(
-                        "ComponentName", entry.getKey(),
-                        "ComponentValue", value.asText()
-                    ));
+            JsonNode mappings = flowConfig(record).path("fieldMappings");
+            if (mappings.isArray() && mappings.size() > 0) {
+                for (JsonNode mapping : mappings) {
+                    if (!mapping.path("enabled").asBoolean(true)) continue;
+                    String sourceKey = text(mapping, "sourceKey");
+                    String componentName = text(mapping, "componentName");
+                    if (sourceKey == null || componentName == null) continue;
+                    JsonNode value = root.get(sourceKey);
+                    String rendered = renderField(value, mapping.path("transformType").asText("TEXT"), mapping.path("defaultValue").asText(null));
+                    if (rendered != null) {
+                        fields.add(Map.of("ComponentName", componentName, "ComponentValue", rendered));
+                    } else if (mapping.path("required").asBoolean(false)) {
+                        throw new ServiceException("合同业务字段缺少必填值：" + sourceKey + " -> " + componentName);
+                    }
                 }
-            });
+            }
             return fields;
         } catch (Exception exception) {
             throw new ServiceException("合同模板字段快照格式无效");
@@ -300,8 +462,12 @@ public class TencentEssElectronicSignProvider implements ElectronicSignProvider 
                 throw new ServiceException("合同主体未配置腾讯电子签企业签署人或印章，主体编号："
                     + signingEnterprise.code());
             }
-            // TODO(真实腾讯电子签): 根据腾讯控制台最终方案区分企业手签与静默签章，不能长期对双方统一写死为手签类型 0。
-            approver.put("ApproverType", 0);
+            int configuredApproverType = configuredApproverType(record, participant);
+            if (configuredApproverType != 0 && configuredApproverType != 3) {
+                throw new ServiceException("企业参与方的腾讯签署类型只能是 0 或 3");
+            }
+            // 企业静默签署由腾讯模板中的企业签章控件完成；配置为 0 时才走普通企业签署。
+            approver.put("ApproverType", configuredApproverType);
             approver.put("OrganizationName", firstText(participant.getParticipantName(),
                 signingEnterprise.organizationName()));
             approver.put("ApproverName", signingEnterprise.organizationSignerName());
@@ -318,10 +484,67 @@ public class TencentEssElectronicSignProvider implements ElectronicSignProvider 
                 approver.put("ApproverIdCardNumber", idCardNo);
             }
         }
-        // TODO(真实腾讯电子签): 若甲方仍为人工签署，应配置腾讯通知或由本系统分别生成双方签署链接；NONE 不会触达甲方经办人。
-        approver.put("NotifyType", "NONE");
-        approver.put("CustomApproverTag", participant.getParticipantRole());
+        approver.put("NotifyType", configuredNotifyType(record, participant));
+        approver.put("CustomApproverTag", configuredApproverTag(record, participant));
         return approver;
+    }
+
+    @Override
+    public void cancelFlow(DistContractSignRecord record) {
+        EnterpriseContext enterprise = resolveEnterprise(record);
+        requireConfigured(enterprise);
+        if (firstText(record.getProviderFlowId()) == null) {
+            return;
+        }
+        try {
+            CancelFlowRequest request = AbstractModel.fromJsonString(
+                objectMapper.writeValueAsString(Map.of(
+                    "Operator", operator(enterprise),
+                    "FlowId", record.getProviderFlowId()
+                )), CancelFlowRequest.class);
+            var response = client(enterprise).CancelFlow(request);
+            record.setProviderRequestId(response.getRequestId());
+        } catch (TencentCloudSDKException exception) {
+            throw new ServiceException("腾讯电子签撤销合同失败：" + exception.getMessage());
+        } catch (Exception exception) {
+            throw new ServiceException("构造腾讯电子签撤销请求失败：" + exception.getMessage());
+        }
+    }
+
+    private int configuredApproverType(DistContractSignRecord record, DistContractParticipant participant) {
+        JsonNode configured = configuredParticipant(record, participant);
+        if (configured != null && configured.has("approverType")) {
+            return configured.path("approverType").asInt(
+                "organization".equals(participant.getParticipantType()) ? 3 : 1);
+        }
+        return "organization".equals(participant.getParticipantType()) ? 3 : 1;
+    }
+
+    private String configuredNotifyType(DistContractSignRecord record, DistContractParticipant participant) {
+        JsonNode configured = configuredParticipant(record, participant);
+        return configured == null ? "NONE" : configured.path("notifyType").asText("NONE");
+    }
+
+    private String configuredApproverTag(DistContractSignRecord record, DistContractParticipant participant) {
+        JsonNode configured = configuredParticipant(record, participant);
+        if (configured == null) return participant.getParticipantRole();
+        return firstText(configured.path("customApproverTag").asText(null), participant.getParticipantRole());
+    }
+
+    private JsonNode configuredParticipant(DistContractSignRecord record, DistContractParticipant participant) {
+        JsonNode configured = flowConfig(record).path("participants");
+        if (!configured.isArray()) return null;
+        for (JsonNode item : configured) {
+            if (participant.getParticipantRole() != null
+                && participant.getParticipantRole().equals(text(item, "participantRole"))) {
+                return item;
+            }
+            if (participant.getProviderParticipantId() != null
+                && participant.getProviderParticipantId().equals(text(item, "recipientId"))) {
+                return item;
+            }
+        }
+        return null;
     }
 
     /**
@@ -394,21 +617,13 @@ public class TencentEssElectronicSignProvider implements ElectronicSignProvider 
             && !remote.getTemplateVersion().trim().equals(local.getTemplateVersion().trim())) {
             throw new ServiceException("腾讯电子签模板版本与后台配置不一致：" + templateName);
         }
-        boolean organizationRecipientExists = remote.getRecipients() != null
-            && java.util.Arrays.stream(remote.getRecipients()).anyMatch(item -> item != null
-                && local.getOrganizationRecipientId().equals(item.getRecipientId()));
-        boolean personRecipientExists = remote.getRecipients() != null
-            && java.util.Arrays.stream(remote.getRecipients()).anyMatch(item -> item != null
-                && counterpartyRecipientId.equals(item.getRecipientId()));
+        boolean organizationRecipientExists = remoteRecipientExists(remote, local.getOrganizationRecipientId());
+        boolean personRecipientExists = remoteRecipientExists(remote, counterpartyRecipientId);
         if (!organizationRecipientExists || !personRecipientExists) {
             throw new ServiceException("腾讯电子签模板参与方 ID 与后台配置不一致：" + templateName);
         }
-        boolean organizationComponentExists = remote.getSignComponents() != null
-            && java.util.Arrays.stream(remote.getSignComponents()).anyMatch(item -> item != null
-                && local.getOrganizationRecipientId().equals(item.getComponentRecipientId()));
-        boolean personComponentExists = remote.getSignComponents() != null
-            && java.util.Arrays.stream(remote.getSignComponents()).anyMatch(item -> item != null
-                && counterpartyRecipientId.equals(item.getComponentRecipientId()));
+        boolean organizationComponentExists = remoteComponentExists(remote, local.getOrganizationRecipientId());
+        boolean personComponentExists = remoteComponentExists(remote, counterpartyRecipientId);
         if (!organizationComponentExists || !personComponentExists) {
             throw new ServiceException("腾讯电子签模板未同时配置企业公章和个人签名控件：" + templateName);
         }
@@ -426,12 +641,26 @@ public class TencentEssElectronicSignProvider implements ElectronicSignProvider 
         if (record.getContractType() == com.ruoyi.backend.enums.ContractType.REGION_OPERATION) {
             frozen.setCounterpartyOrganizationRecipientId(record.getPersonRecipientId());
         }
-        verifyTemplate(frozen, loadRemoteTemplates(enterprise).get(record.getTemplateCode()));
+        TemplateInfo remote = loadRemoteTemplates(enterprise).get(record.getTemplateCode());
+        verifyTemplate(frozen, remote);
+        JsonNode configured = flowConfig(record).path("participants");
+        if (configured.isArray()) {
+            List<String> recipientIds = new ArrayList<>();
+            for (JsonNode item : configured) {
+                String recipientId = text(item, "recipientId");
+                if (recipientId != null) recipientIds.add(recipientId);
+            }
+            verifyAllConfiguredRecipients(remote, recipientIds, record.getContractTitle());
+        }
     }
 
     private EssClient client(EnterpriseContext enterprise) {
+        HttpProfile httpProfile = new HttpProfile();
+        httpProfile.setEndpoint(firstText(properties.getEndpoint(), "ess.test.ess.tencent.cn"));
+        ClientProfile clientProfile = new ClientProfile();
+        clientProfile.setHttpProfile(httpProfile);
         return new EssClient(new Credential(enterprise.secretId(), enterprise.secretKey()),
-            properties.getRegion());
+            properties.getRegion(), clientProfile);
     }
 
     private void requireConfigured(EnterpriseContext enterprise) {
@@ -503,7 +732,7 @@ public class TencentEssElectronicSignProvider implements ElectronicSignProvider 
             String expected = "sha256=" + hex(mac.doFinal(rawBody.getBytes(StandardCharsets.UTF_8)));
             if (contentSignature == null || !MessageDigest.isEqual(
                 expected.getBytes(StandardCharsets.UTF_8),
-                contentSignature.toLowerCase(Locale.ROOT).getBytes(StandardCharsets.UTF_8))) {
+                contentSignature.trim().toLowerCase(Locale.ROOT).getBytes(StandardCharsets.UTF_8))) {
                 throw new ServiceException("腾讯电子签回调签名校验失败");
             }
         } catch (ServiceException exception) {
@@ -537,7 +766,124 @@ public class TencentEssElectronicSignProvider implements ElectronicSignProvider 
 
     private Long number(JsonNode node, String field) {
         JsonNode value = node.path(field);
-        return value.isNumber() ? value.asLong() : null;
+        if (value.isNumber()) return value.asLong();
+        if (value.isTextual()) {
+            try { return Long.parseLong(value.asText().trim()); } catch (NumberFormatException ignored) { }
+        }
+        return null;
+    }
+
+    private Map<String, Object> templateParticipant(String participantKind, String recipientId, String roleName,
+                                                     String recipientType, Long routingOrder) {
+        Map<String, Object> participant = new LinkedHashMap<>();
+        participant.put("participantKind", participantKind);
+        participant.put("recipientId", recipientId);
+        participant.put("roleName", roleName);
+        participant.put("recipientType", recipientType);
+        participant.put("routingOrder", routingOrder);
+        return participant;
+    }
+
+    /**
+     * 校验一套流程配置引用的模板和企业身份。该方法只读腾讯元数据，不创建流程，
+     * 因而不会消耗测试账号合同额度；全局配置在发布时由主体联机校验覆盖。
+     */
+    public void verifyFlowConfiguration(DistCompany company, DistContractFlowConfig config,
+                                        List<DistContractFlowParticipant> participants) {
+        if (company == null) throw new ServiceException("主体级流程配置缺少企业主体");
+        EnterpriseContext enterprise = resolveEnterprise(company);
+        requireConfigured(enterprise);
+        if (firstText(config.getTemplateCode()) == null || firstText(config.getTemplateVersion()) == null) {
+            throw new ServiceException("腾讯流程配置缺少模板 ID 或版本");
+        }
+        DistContractTemplate template = new DistContractTemplate();
+        template.setTemplateKey(config.getContractType());
+        template.setTemplateName(config.getConfigCode());
+        template.setTemplateCode(config.getTemplateCode());
+        template.setTemplateVersion(config.getTemplateVersion());
+        participants.stream().filter(item -> "organization".equals(item.getParticipantType()))
+            .findFirst().ifPresent(item -> template.setOrganizationRecipientId(item.getRecipientId()));
+        participants.stream().filter(item -> "person".equals(item.getParticipantType()))
+            .findFirst().ifPresent(item -> template.setPersonRecipientId(item.getRecipientId()));
+        participants.stream().filter(item -> "party_b_company".equals(item.getParticipantRole()))
+            .findFirst().ifPresent(item -> template.setCounterpartyOrganizationRecipientId(item.getRecipientId()));
+        try {
+            verifyEnterpriseSeal(enterprise);
+            TemplateInfo remote = loadRemoteTemplates(enterprise).get(config.getTemplateCode());
+            verifyTemplate(template, remote);
+            verifyAllConfiguredRecipients(remote, participants.stream().map(DistContractFlowParticipant::getRecipientId)
+                .filter(id -> id != null && !id.isBlank()).toList(), config.getConfigCode());
+        } catch (ServiceException exception) {
+            throw exception;
+        } catch (TencentCloudSDKException exception) {
+            throw new ServiceException("腾讯电子签流程配置联机校验失败：" + exception.getMessage());
+        } catch (Exception exception) {
+            throw new ServiceException("腾讯电子签流程配置联机校验失败：" + exception.getMessage());
+        }
+    }
+
+    private boolean remoteRecipientExists(TemplateInfo remote, String recipientId) {
+        if (remote == null || recipientId == null) return false;
+        if (remote.getPromoter() != null && recipientId.equals(remote.getPromoter().getRecipientId())) return true;
+        return remote.getRecipients() != null && java.util.Arrays.stream(remote.getRecipients())
+            .anyMatch(item -> item != null && recipientId.equals(item.getRecipientId()));
+    }
+
+    private boolean remoteComponentExists(TemplateInfo remote, String recipientId) {
+        return remote != null && recipientId != null && remote.getSignComponents() != null
+            && java.util.Arrays.stream(remote.getSignComponents()).anyMatch(item -> item != null
+                && recipientId.equals(item.getComponentRecipientId()));
+    }
+
+    private void verifyAllConfiguredRecipients(TemplateInfo remote, List<String> recipientIds, String name) {
+        for (String recipientId : recipientIds) {
+            if (!remoteRecipientExists(remote, recipientId)) {
+                throw new ServiceException("腾讯电子签模板缺少流程参与方 RecipientId：" + name);
+            }
+            if (!remoteComponentExists(remote, recipientId)) {
+                throw new ServiceException("腾讯电子签模板缺少参与方签署控件：" + name);
+            }
+        }
+    }
+
+    private JsonNode flowConfig(DistContractSignRecord record) {
+        if (record == null || firstText(record.getFlowConfigSnapshot()) == null) return objectMapper.createObjectNode();
+        try {
+            return objectMapper.readTree(record.getFlowConfigSnapshot());
+        } catch (Exception exception) {
+            throw new ServiceException("电子签流程配置冻结快照格式无效");
+        }
+    }
+
+    private String renderField(JsonNode value, String transform, String defaultValue) {
+        if (value == null || value.isNull() || value.isContainerNode()) return firstText(defaultValue);
+        if ("MONEY_CENTS".equals(transform) && value.isNumber()) {
+            return java.math.BigDecimal.valueOf(value.asLong()).movePointLeft(2).toPlainString();
+        }
+        if ("BOOLEAN".equals(transform)) return Boolean.toString(value.asBoolean());
+        return value.asText();
+    }
+
+    private Integer integer(JsonNode node, String field) {
+        Long value = number(node, field);
+        return value == null ? null : Math.toIntExact(value);
+    }
+
+    private Long firstNonNull(Long first, Long second) {
+        return first == null ? second : first;
+    }
+
+    private String string(Integer value) {
+        return value == null ? null : String.valueOf(value);
+    }
+
+    private String sha256(String rawBody) {
+        try {
+            return java.util.HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256")
+                .digest(rawBody.getBytes(StandardCharsets.UTF_8)));
+        } catch (Exception exception) {
+            throw new ServiceException("无法生成腾讯电子签回调摘要");
+        }
     }
 
     /**

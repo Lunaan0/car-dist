@@ -56,7 +56,8 @@ public class DistContractFlowConfigServiceImpl
         "agreementType", "contractTitle", "templateVersion", "applicantUserId", "applicantName",
         "promotionCode", "companyId", "companyName", "unifiedSocialCreditCode", "registeredAddress",
         "storeLocation", "qualifiedOrderCount", "targetOrderCount", "termMonths", "managerRewardCents",
-        "qualificationId", "agentUserId", "provinceName", "cityName", "districtName", "organizationLevel"
+        "qualificationId", "agentUserId", "provinceName", "cityName", "districtName", "organizationLevel",
+        "partyBName", "signerName", "signerPhone", "contractNo", "testCreatedDate"
     );
     private static final Set<String> ALLOWED_CONTRACT_TYPES = Set.of(
         "car_purchase", "marketing_manager", "store_cooperation", "area_authorization", "region_operation",
@@ -397,7 +398,7 @@ public class DistContractFlowConfigServiceImpl
         Set<String> roles = dto.getParticipants().stream().map(DistContractFlowConfigSaveDTO.ParticipantSaveDTO::getParticipantRole).collect(Collectors.toSet());
         if (roles.size() != dto.getParticipants().size()) throw new ServiceException("参与方业务角色不能重复");
         Set<String> requiredRoles = switch (dto.getContractType()) {
-            case "region_operation" -> Set.of("party_a_company", "party_b_company");
+            case "region_operation" -> Set.of("party_a_company", "party_b_company", "district_partner");
             case "marketing_manager" -> Set.of("party_a_company", "marketing_manager");
             case "car_purchase" -> Set.of("party_a_company", "buyer");
             default -> Set.of("party_a_company", "applicant");
@@ -405,15 +406,10 @@ public class DistContractFlowConfigServiceImpl
         if (publishing && !roles.containsAll(requiredRoles)) {
             throw new ServiceException("流程缺少必需参与方：" + requiredRoles);
         }
-        Set<Integer> signOrders = dto.getParticipants().stream()
-            .filter(item -> Boolean.TRUE.equals(item.getEnabled()) || item.getEnabled() == null)
-            .map(item -> item.getSignOrder() == null ? 1 : item.getSignOrder())
-            .collect(Collectors.toSet());
-        if (!Boolean.TRUE.equals(dto.getUnordered()) && signOrders.size()
-            != dto.getParticipants().stream().filter(item -> Boolean.TRUE.equals(item.getEnabled()) || item.getEnabled() == null).count()) {
-            throw new ServiceException("有序签署时参与方签署顺序不能重复");
-        }
         for (DistContractFlowConfigSaveDTO.ParticipantSaveDTO item : dto.getParticipants()) {
+            if ((item.getSignOrder() == null ? 1 : item.getSignOrder()) < 1) {
+                throw new ServiceException("参与方签署顺序必须从1开始");
+            }
             String type = item.getParticipantType();
             int approver = item.getApproverType() == null ? ("organization".equals(type) ? 3 : 1) : item.getApproverType();
             if (!Set.of("organization", "person").contains(type)) throw new ServiceException("参与方类型不支持");

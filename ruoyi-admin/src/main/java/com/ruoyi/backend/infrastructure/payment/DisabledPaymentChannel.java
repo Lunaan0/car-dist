@@ -1,4 +1,4 @@
-package com.ruoyi.backend.service.payment;
+package com.ruoyi.backend.infrastructure.payment;
 
 import com.ruoyi.backend.entity.domain.PaymentTransaction;
 import com.ruoyi.backend.enums.PaymentMethod;

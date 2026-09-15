@@ -1,4 +1,4 @@
-package com.ruoyi.backend.service.wechat;
+package com.ruoyi.backend.infrastructure.wechat.transfer;
 
 import com.ruoyi.backend.config.WechatMerchantTransferProperties;
 import com.ruoyi.common.exception.ServiceException;

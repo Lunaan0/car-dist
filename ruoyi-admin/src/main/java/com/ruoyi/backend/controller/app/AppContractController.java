@@ -146,6 +146,12 @@ public class AppContractController {
         return AjaxResult.success(data);
     }
 
+    @Operation(summary = "查询合同签署会话", description = "返回当前合同的渠道、版本、远端阶段和可执行动作；不会生成或持久化签署链接。")
+    @GetMapping("/{recordId}/signing-session")
+    public AjaxResult signingSession(@PathVariable Long recordId) {
+        return AjaxResult.success(distContractSignRecordService.getSigningSession(getRequiredDistUserId(), recordId));
+    }
+
     @Operation(summary = "本地模拟完成合同签署", description = "仅在受保护的非生产模拟环境开放，并复用正式签约后的同一业务生效链路。")
     @PostMapping("/{recordId}/simulate-sign")
     public AjaxResult simulateSigning(@PathVariable Long recordId) {

@@ -78,5 +78,11 @@ public class AppContractSignCenterVO {
 
         @Schema(description = "按钮是否可点击", example = "true")
         private Boolean actionEnabled;
+
+        private String providerCode;
+        private String providerName;
+        private Integer channelVersion;
+        private String providerStatus;
+        private String archiveStatus;
     }
 }
