@@ -125,10 +125,12 @@ public class ElectronicSignChannelConfigService {
         DistElectronicSignChannelConfig entity = require(id);
         Map<String, Object> report = validate(id);
         if (!Boolean.TRUE.equals(report.get("ok"))) throw new ServiceException("渠道校验未通过，不能启动");
-        // 同一“渠道 + 合同类型 + 主体范围”只保留一个启用版本，旧版本只影响后续新合同。
+        // 同一“渠道 + 合同类型 + 业务类型 + 主体范围”只保留一个启用版本。
+        // 业务类型不同的渠道（例如区域代理申请与普通经营协议）必须并存，不能相互归档。
         mapper.update(null, new LambdaUpdateWrapper<DistElectronicSignChannelConfig>()
             .eq(DistElectronicSignChannelConfig::getProviderCode, entity.getProviderCode())
             .eq(DistElectronicSignChannelConfig::getContractType, entity.getContractType())
+            .eq(DistElectronicSignChannelConfig::getMatchBizType, entity.getMatchBizType())
             .eq(DistElectronicSignChannelConfig::getScopeType, entity.getScopeType())
             .eq(entity.getCompanyId() != null, DistElectronicSignChannelConfig::getCompanyId, entity.getCompanyId())
             .ne(DistElectronicSignChannelConfig::getId, entity.getId())
@@ -182,6 +184,7 @@ public class ElectronicSignChannelConfigService {
             if (!"PUBLISHED".equals(flow.getStatus())) blockers.add("关联流程配置尚未发布");
             if (!ElectronicSignChannelRoutingService.TENCENT_ESS.equals(flow.getProviderCode())) blockers.add("关联流程配置不是腾讯电子签流程");
             if (!entity.getContractType().equals(flow.getContractType())) blockers.add("渠道与流程配置的合同类型不一致");
+            if (!StringUtils.equals(entity.getMatchBizType(), flow.getMatchBizType())) blockers.add("渠道与流程配置的业务类型匹配条件不一致");
         }
         blockers.addAll(routingService.tencentReadinessBlockers());
         return blockers;
@@ -196,7 +199,7 @@ public class ElectronicSignChannelConfigService {
 
     private void copy(DistElectronicSignChannelConfigSaveDTO source, DistElectronicSignChannelConfig target) {
         target.setConfigCode(source.getConfigCode().trim()); target.setProviderCode(source.getProviderCode());
-        target.setContractType(source.getContractType()); target.setScopeType(source.getScopeType()); target.setCompanyId(source.getCompanyId());
+        target.setContractType(source.getContractType()); target.setScopeType(source.getScopeType()); target.setCompanyId(source.getCompanyId()); target.setMatchBizType(StringUtils.trimToNull(source.getMatchBizType()));
         target.setPriority(source.getPriority() == null ? 0 : source.getPriority()); target.setFlowConfigId(source.getFlowConfigId());
         target.setRemark(source.getRemark());
         DistContractFlowConfig flow = flowConfigMapper.selectById(source.getFlowConfigId());

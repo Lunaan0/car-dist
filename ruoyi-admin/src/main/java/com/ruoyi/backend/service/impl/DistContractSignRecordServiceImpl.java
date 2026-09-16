@@ -9,11 +9,11 @@ import com.ruoyi.backend.entity.domain.DistContractSignRecord;
 import com.ruoyi.backend.entity.domain.DistContractParticipant;
 import com.ruoyi.backend.entity.domain.DistReferralRecord;
 import com.ruoyi.backend.entity.domain.DistRegionQualification;
+import com.ruoyi.backend.entity.domain.DistRegionPromotionApplication;
 import com.ruoyi.backend.entity.domain.DistStore;
 import com.ruoyi.backend.entity.domain.DistUser;
 import com.ruoyi.backend.entity.domain.DistUserRole;
 import com.ruoyi.backend.entity.domain.DistCompany;
-import com.ruoyi.backend.entity.domain.DistContractTemplate;
 import com.ruoyi.backend.entity.domain.DistContractFlowConfig;
 import com.ruoyi.backend.entity.vo.AppContractDetailVO;
 import com.ruoyi.backend.entity.vo.AppContractSignCenterVO;
@@ -33,7 +33,7 @@ import com.ruoyi.backend.mapper.CarOrderInfoMapper;
 import com.ruoyi.backend.mapper.DistOrderMapper;
 import com.ruoyi.backend.enums.CarOrderStatus;
 import com.ruoyi.backend.mapper.DistCompanyMapper;
-import com.ruoyi.backend.mapper.DistContractTemplateMapper;
+import com.ruoyi.backend.mapper.DistRegionPromotionApplicationMapper;
 import com.ruoyi.backend.service.ICarOrderService;
 import com.ruoyi.backend.service.IDistContractSignRecordService;
 import com.ruoyi.backend.service.DistReferralRecordService;
@@ -41,6 +41,7 @@ import com.ruoyi.backend.service.IDistStoreService;
 import com.ruoyi.backend.service.DistUserRoleService;
 import com.ruoyi.backend.service.IDistUserService;
 import com.ruoyi.backend.service.BusinessOutboxService;
+import com.ruoyi.backend.service.ElectronicSignFlowCreationException;
 import com.ruoyi.backend.service.ElectronicSignProvider;
 import com.ruoyi.backend.service.ElectronicSignProviderRegistry;
 import com.ruoyi.backend.service.MarketingManagerApplicationAuditService;
@@ -49,9 +50,10 @@ import com.ruoyi.backend.service.RegionQualificationService;
 import com.ruoyi.backend.service.AgentActivationService;
 import com.ruoyi.backend.service.MarketingManagerOnboardingService;
 import com.ruoyi.backend.service.OwnerReferralProgramService;
+import com.ruoyi.backend.service.RegionPromotionService;
 import com.ruoyi.backend.service.VehicleReservationService;
 import com.ruoyi.backend.service.ContractFlowConfigResolver;
-import com.ruoyi.backend.service.ElectronicSignChannelRoutingService;
+import com.ruoyi.backend.service.TencentEssTemplateMappingService;
 import com.ruoyi.common.exception.ServiceException;
 import com.ruoyi.common.utils.uuid.IdUtils;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -112,11 +114,13 @@ public class DistContractSignRecordServiceImpl extends ServiceImpl<DistContractS
     private final ContractSignProperties contractSignProperties;
     private final MarketingManagerApplicationAuditService marketingManagerApplicationAuditService;
     private final DistCompanyMapper distCompanyMapper;
-    private final DistContractTemplateMapper distContractTemplateMapper;
     private final ContractFlowConfigResolver contractFlowConfigResolver;
-    /** 独立渠道路由在完整部署中由 Spring 注入；保留旧单元测试的手工构造兼容。 */
-    private ElectronicSignChannelRoutingService electronicSignChannelRoutingService;
+    /** 生产环境由 Spring 注入；可选 setter 保留既有手工构造单测的兼容性。 */
+    private TencentEssTemplateMappingService tencentEssTemplateMappingService;
     private final AgentActivationService agentActivationService;
+    /** 可选 setter 注入，保持既有合同服务单测的构造器兼容。生产环境必须注入。 */
+    private DistRegionPromotionApplicationMapper regionPromotionApplicationMapper;
+    private RegionPromotionService regionPromotionService;
     private final MarketingManagerOnboardingService marketingManagerOnboardingService;
     private final OwnerReferralProgramService ownerReferralProgramService;
     private VehicleReservationService vehicleReservationService;
@@ -127,13 +131,20 @@ public class DistContractSignRecordServiceImpl extends ServiceImpl<DistContractS
     }
 
     @org.springframework.beans.factory.annotation.Autowired
-    void setElectronicSignChannelRoutingService(ElectronicSignChannelRoutingService routingService) {
-        this.electronicSignChannelRoutingService = routingService;
+    void setTencentEssTemplateMappingService(TencentEssTemplateMappingService mappingService) {
+        this.tencentEssTemplateMappingService = mappingService;
     }
 
     @org.springframework.beans.factory.annotation.Autowired
     void setVehicleReservationService(VehicleReservationService vehicleReservationService) {
         this.vehicleReservationService = vehicleReservationService;
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
+    void setRegionPromotionLifecycle(DistRegionPromotionApplicationMapper applicationMapper,
+                                     RegionPromotionService promotionService) {
+        this.regionPromotionApplicationMapper = applicationMapper;
+        this.regionPromotionService = promotionService;
     }
 
     /**
@@ -196,7 +207,8 @@ public class DistContractSignRecordServiceImpl extends ServiceImpl<DistContractS
     }
 
     @Override
-    @Transactional(rollbackFor = Exception.class)
+    @Transactional(rollbackFor = Exception.class,
+        noRollbackFor = ElectronicSignFlowCreationException.class)
     public AppContractDetailVO preparePurchaseContract(Long distUserId, Long orderId) {
         DistUser owner = requireCurrentUser(distUserId);
         CarOrder order = carOrderService.getById(orderId);
@@ -245,7 +257,8 @@ public class DistContractSignRecordServiceImpl extends ServiceImpl<DistContractS
         record.setCreateBy("owner:" + distUserId);
         applyPurchaseCompanySnapshot(record, order);
         if (!save(record)) throw new ServiceException("生成购车合同失败");
-        ensureParticipants(record);
+        List<DistContractParticipant> participants = ensureParticipants(record);
+        initializeTencentFlowForNewRecord(record, participants);
         return toDetailVo(record);
     }
 
@@ -280,7 +293,8 @@ public class DistContractSignRecordServiceImpl extends ServiceImpl<DistContractS
     }
 
     @Override
-    @Transactional(rollbackFor = Exception.class)
+    @Transactional(rollbackFor = Exception.class,
+        noRollbackFor = ElectronicSignFlowCreationException.class)
     public AppContractDetailVO prepareMarketingManagerContract(Long distUserId) {
         DistUser user = requireCurrentUser(distUserId);
         assertMarketingManagerApplicantRole(user);
@@ -331,18 +345,22 @@ public class DistContractSignRecordServiceImpl extends ServiceImpl<DistContractS
                 ContractBizType.DIST_USER_ROLE, distUserId, MARKETING_MANAGER_CONTRACT_TITLE);
         applyCompanySnapshot(record, selectedCompany);
         // 甲方名称必须保留腾讯企业主体名称；门店展示名称写入业务快照，不能覆盖法律主体快照。
-        record.setTemplateVersion(MARKETING_MANAGER_TEMPLATE_VERSION);
+        if (!"tencent_ess".equals(record.getProviderCode())) {
+            record.setTemplateVersion(MARKETING_MANAGER_TEMPLATE_VERSION);
+        }
         record.setContentSnapshot(buildMarketingManagerStoreSnapshot(
             user, store, selectedCompany, completedOrders, target));
         if (!save(record)) throw new ServiceException("生成营销主管劳务合作协议失败");
         marketingManagerOnboardingService.markContractPending(distUserId);
-        ensureParticipants(record);
+        List<DistContractParticipant> participants = ensureParticipants(record);
+        initializeTencentFlowForNewRecord(record, participants);
         marketingManagerApplicationAuditService.recordContractCreated(record);
         return toDetailVo(record);
     }
 
     @Override
-    @Transactional(rollbackFor = Exception.class)
+    @Transactional(rollbackFor = Exception.class,
+        noRollbackFor = ElectronicSignFlowCreationException.class)
     public AppContractDetailVO prepareRegionOperationContract(Long distUserId) {
         DistUser agent = requireCurrentUser(distUserId);
         boolean provinceAgent = agent.getRoleType() == com.ruoyi.backend.enums.DistUserRoleType.PROVINCE_AGENT;
@@ -352,14 +370,20 @@ public class DistContractSignRecordServiceImpl extends ServiceImpl<DistContractS
             throw new ServiceException("只有省、市或区县代理账号可以生成分公司经营协议");
         }
         agentActivationService.ensurePreparing(distUserId);
-        DistContractSignRecord existing = findActiveContract(ContractType.REGION_OPERATION, distUserId);
+        ContractType contractType = provinceAgent ? ContractType.PROVINCE_OPERATION
+            : cityAgent ? ContractType.CITY_OPERATION : ContractType.DISTRICT_OPERATION;
+        DistContractSignRecord existing = findActiveContract(contractType, distUserId);
+        if (existing == null) {
+            // 已生成的历史通用经营协议继续沿用原冻结快照，不迁移或重建第三方流程。
+            existing = findActiveContract(ContractType.REGION_OPERATION, distUserId);
+        }
         if (existing != null) {
             agentActivationService.bindContract(distUserId, existing);
             ensureParticipants(existing);
             return toDetailVo(existing);
         }
         String levelName = provinceAgent ? "省级" : cityAgent ? "市级" : "区县级";
-        DistContractSignRecord record = baseContract(agent, ContractType.REGION_OPERATION,
+        DistContractSignRecord record = baseContract(agent, contractType,
                 ContractBizType.DIST_USER_ROLE, distUserId, levelName + "分公司经营协议");
         DistCompany agentCompany = distCompanyMapper.selectById(agent.getCompanyId());
         applyRegionOperationSnapshot(record, agentCompany);
@@ -377,8 +401,115 @@ public class DistContractSignRecordServiceImpl extends ServiceImpl<DistContractS
             throw new ServiceException("生成分公司经营协议失败");
         }
         agentActivationService.bindContract(distUserId, record);
-        ensureParticipants(record);
+        List<DistContractParticipant> participants = ensureParticipants(record);
+        initializeTencentFlowForNewRecord(record, participants);
         return toDetailVo(record);
+    }
+
+    /**
+     * 区域资格申请的协议由原申请门店签署，而非待开通的代理账号登录后签署。
+     * 合同业务主键固定为申请 ID，区县、市级、省级只替换主体和模板快照即可复用同一闭环。
+     */
+    @Override
+    @Transactional(rollbackFor = Exception.class,
+        noRollbackFor = ElectronicSignFlowCreationException.class)
+    public AppContractDetailVO prepareRegionPromotionContract(Long storeUserId, Long applicationId) {
+        DistUser applicant = requireCurrentUser(storeUserId);
+        DistRegionPromotionApplication application = requireRegionPromotionApplicationForStore(applicationId, storeUserId, true);
+        if (!RegionPromotionService.APPROVED.equals(application.getStatus())) {
+            throw new ServiceException("资格申请尚未审核通过，暂不能签署经营协议");
+        }
+        if (application.getAgentUserId() == null || application.getTargetCompanyId() == null) {
+            throw new ServiceException("资格申请尚未绑定代理账号或分公司主体");
+        }
+        if (application.getContractRecordId() != null) {
+            DistContractSignRecord existing = getById(application.getContractRecordId());
+            // 旧版本曾允许区域代理合同回退到本地模拟。新的流程固定走腾讯电子签，
+            // 未签的模拟合同在用户下次发起时作废并重新冻结腾讯渠道和模板快照。
+            if (existing != null && existing.getContractStatus() == ContractStatus.PENDING_SIGN
+                && LocalSimulationElectronicSignProvider.CODE.equals(existing.getProviderCode())) {
+                existing.setContractStatus(ContractStatus.CANCELLED);
+                existing.setProviderStatus("superseded_by_tencent_ess");
+                existing.setUpdateBy("region-promotion-tencent-migration");
+                if (!updateById(existing)) throw new ServiceException("作废旧模拟经营协议失败");
+                application.setContractRecordId(null);
+                application.setContractStatus(ContractStatus.CANCELLED.getCode());
+                application.setQualificationStatus(RegionPromotionService.APPROVED_PENDING_SIGN);
+                application.setContractFailureReason("已切换腾讯电子签，请重新发起经营协议");
+                application.setUpdateBy("region-promotion-tencent-migration");
+                regionPromotionApplicationMapper.updateById(application);
+                existing = null;
+            }
+            if (existing != null && existing.getContractStatus() != ContractStatus.CANCELLED) {
+                ensureParticipants(existing);
+                return toDetailVo(existing);
+            }
+        }
+        DistCompany company = distCompanyMapper.selectById(application.getTargetCompanyId());
+        if (company == null) throw new ServiceException("申请绑定的分公司主体不存在");
+        String levelName = switch (application.getTargetLevel()) {
+            case "province" -> "省级";
+            case "city" -> "市级";
+            default -> "区县级";
+        };
+        DistContractSignRecord record = baseContract(applicant, regionPromotionContractType(application.getTargetLevel()),
+            ContractBizType.REGION_PROMOTION_APPLICATION, application.getId(), levelName + "分公司经营协议");
+        applyRegionOperationSnapshot(record, company);
+        Map<String, Object> snapshot = new java.util.LinkedHashMap<>();
+        snapshot.put("regionPromotionApplicationId", application.getId());
+        snapshot.put("agentUserId", application.getAgentUserId());
+        snapshot.put("companyId", company.getId());
+        snapshot.put("companyName", company.getCompanyName());
+        snapshot.put("organizationLevel", application.getTargetLevel());
+        snapshot.put("provinceName", defaultString(application.getProvinceName()));
+        snapshot.put("cityName", defaultString(application.getCityName()));
+        snapshot.put("districtName", defaultString(application.getDistrictName()));
+        snapshot.put("upgrade", application.getUpgradeFromAgentUserId() != null);
+        record.setContentSnapshot(writeSnapshot(snapshot));
+        if (!save(record)) throw new ServiceException("生成区域经营协议失败");
+        application.setContractRecordId(record.getId());
+        application.setContractStatus(ContractStatus.PENDING_SIGN.getCode());
+        application.setQualificationStatus(RegionPromotionService.APPROVED_PENDING_SIGN);
+        application.setContractFailureReason(null);
+        application.setUpdateBy("store-region-promotion-contract");
+        regionPromotionApplicationMapper.updateById(application);
+        List<DistContractParticipant> participants = ensureParticipants(record);
+        initializeTencentFlowForNewRecord(record, participants);
+        return toDetailVo(record);
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class,
+        noRollbackFor = ElectronicSignFlowCreationException.class)
+    public ElectronicContractLaunchVO startRegionPromotionSigning(Long storeUserId, Long applicationId) {
+        DistRegionPromotionApplication application = requireRegionPromotionApplicationForStore(applicationId, storeUserId, false);
+        if (application.getContractRecordId() == null) throw new ServiceException("请先生成经营协议");
+        ElectronicContractLaunchVO result = startSigning(storeUserId, application.getContractRecordId());
+        if (Boolean.TRUE.equals(result.getActionEnabled()) || "SIMULATION".equals(result.getMode())
+            || "TENCENT_H5".equals(result.getMode())) {
+            regionPromotionService.markContractSigning(applicationId, application.getContractRecordId());
+        }
+        return result;
+    }
+
+    @Override
+    public ElectronicContractLaunchVO getRegionPromotionSigningSession(Long storeUserId, Long applicationId) {
+        DistRegionPromotionApplication application = requireRegionPromotionApplicationForStore(applicationId, storeUserId, false);
+        if (application.getContractRecordId() == null) throw new ServiceException("暂未生成经营协议");
+        return getSigningSession(storeUserId, application.getContractRecordId());
+    }
+
+    /**
+     * 区域代理申请必须按目标级别选择合同类型，进而命中对应的腾讯模板流程。
+     * 历史 REGION_OPERATION 只用于兼容已生成协议，不能再作为新申请的默认类型。
+     */
+    private ContractType regionPromotionContractType(String targetLevel) {
+        return switch (targetLevel) {
+            case "province" -> ContractType.PROVINCE_OPERATION;
+            case "city" -> ContractType.CITY_OPERATION;
+            case "district" -> ContractType.DISTRICT_OPERATION;
+            default -> throw new ServiceException("区域代理申请缺少有效的目标级别，无法选择经营协议模板");
+        };
     }
 
     @Override
@@ -405,7 +536,8 @@ public class DistContractSignRecordServiceImpl extends ServiceImpl<DistContractS
     }
 
     @Override
-    @Transactional(rollbackFor = Exception.class)
+    @Transactional(rollbackFor = Exception.class,
+        noRollbackFor = ElectronicSignFlowCreationException.class)
     public AppContractDetailVO prepareStoreCooperationContract(Long distUserId, Long storeId) {
         DistUser user = requireCurrentUser(distUserId);
         DistStore store = distStoreService.getById(storeId);
@@ -431,7 +563,8 @@ public class DistContractSignRecordServiceImpl extends ServiceImpl<DistContractS
         if (!save(record)) throw new ServiceException("生成门店合作合同失败");
         store.setContractStatus(ContractStatus.PENDING_SIGN.getCode());
         distStoreService.updateById(store);
-        ensureParticipants(record);
+        List<DistContractParticipant> participants = ensureParticipants(record);
+        initializeTencentFlowForNewRecord(record, participants);
         return toDetailVo(record);
     }
 
@@ -505,7 +638,8 @@ public class DistContractSignRecordServiceImpl extends ServiceImpl<DistContractS
     }
 
     @Override
-    @Transactional(rollbackFor = Exception.class)
+    @Transactional(rollbackFor = Exception.class,
+        noRollbackFor = ElectronicSignFlowCreationException.class)
     public AppContractDetailVO prepareAreaAuthorizationContract(Long distUserId) {
         DistUser agent = requireCurrentUser(distUserId);
         if (agent.getRoleType() != com.ruoyi.backend.enums.DistUserRoleType.PROVINCE_AGENT) {
@@ -533,12 +667,14 @@ public class DistContractSignRecordServiceImpl extends ServiceImpl<DistContractS
             throw new ServiceException("生成区域授权合同失败");
         }
         regionQualificationService.markPendingContract(qualification.getId());
-        ensureParticipants(record);
+        List<DistContractParticipant> participants = ensureParticipants(record);
+        initializeTencentFlowForNewRecord(record, participants);
         return toDetailVo(record);
     }
 
     @Override
-    @Transactional(rollbackFor = Exception.class)
+    @Transactional(rollbackFor = Exception.class,
+        noRollbackFor = ElectronicSignFlowCreationException.class)
     public ElectronicContractLaunchVO startSigning(Long distUserId, Long recordId) {
         DistContractSignRecord record = requireAccessibleRecord(distUserId, recordId);
         if (record.getContractStatus() == ContractStatus.CANCELLED) {
@@ -587,6 +723,9 @@ public class DistContractSignRecordServiceImpl extends ServiceImpl<DistContractS
         if (!isNotBlank(record.getProviderFlowId())) {
             record = ensureProviderFlow(record, participants);
         }
+        if ("flow_creation_failed".equals(record.getProviderStatus())) {
+            throw new ServiceException("腾讯电子签流程已创建但未完成制文或启动，请联系管理员核查，系统不会重复发起");
+        }
         if ("document_creating".equals(record.getProviderStatus())) {
             // 文档仍在腾讯侧合成，不能提前生成 H5 链接或调用 StartFlow。
             return ElectronicContractLaunchVO.builder().recordId(record.getId()).mode("PREPARING").providerCode(record.getProviderCode())
@@ -597,7 +736,8 @@ public class DistContractSignRecordServiceImpl extends ServiceImpl<DistContractS
         if ("document_failed".equals(record.getProviderStatus())) {
             throw new ServiceException("腾讯电子签合同文档合成失败，请由管理员核查后重新发起");
         }
-        if (record.getContractType() == ContractType.REGION_OPERATION) {
+        if (ContractType.isRegionalOperation(record.getContractType())
+            && record.getBizType() != ContractBizType.REGION_PROMOTION_APPLICATION) {
             agentActivationService.markSigning(distUserId, record.getId());
         }
         String signUrl = electronicSignProviderRegistry.require(record.getProviderCode()).createSignUrl(record, current);
@@ -633,6 +773,9 @@ public class DistContractSignRecordServiceImpl extends ServiceImpl<DistContractS
             mode = "SIMULATION";
             enabled = isSimulationPermitted();
             message = enabled ? "当前合同使用测试环境模拟签署" : "该合同冻结为模拟签署，但当前环境不允许模拟";
+        } else if ("flow_creation_failed".equals(record.getProviderStatus())) {
+            mode = "BLOCKED";
+            message = "腾讯电子签合同已创建但未完成制文或启动，请联系管理员核查";
         } else if ("document_creating".equals(record.getProviderStatus())) {
             mode = "PREPARING";
             message = "合同文档正在腾讯电子签合成，请稍后刷新";
@@ -645,7 +788,7 @@ public class DistContractSignRecordServiceImpl extends ServiceImpl<DistContractS
             message = "可进入腾讯电子签完成签署";
         } else {
             mode = "BLOCKED";
-            message = "合同未冻结可用电子签渠道，请联系管理员处理";
+            message = "当前合同不可签，请重新生成合同或联系管理员";
         }
         return ElectronicContractLaunchVO.builder().recordId(record.getId()).mode(mode)
             .providerCode(record.getProviderCode()).providerName(providerName(record.getProviderCode()))
@@ -681,7 +824,29 @@ public class DistContractSignRecordServiceImpl extends ServiceImpl<DistContractS
          */
         record.setProviderCode(providerCode);
         record.setProviderStatus("creating");
-        String providerFlowId = provider.createAndStartFlow(record, participants);
+        String providerFlowId;
+        try {
+            providerFlowId = provider.createAndStartFlow(record, participants);
+        } catch (ElectronicSignFlowCreationException exception) {
+            String failedFlowId = exception.getProviderFlowId();
+            String failureReason = defaultString(exception.getMessage(), "腾讯电子签流程创建失败");
+            if (failureReason.length() > 500) {
+                failureReason = failureReason.substring(0, 500);
+            }
+            String failureStatus = isNotBlank(failedFlowId) ? "flow_creation_failed" : "create_failed";
+            baseMapper.update(null, new LambdaUpdateWrapper<DistContractSignRecord>()
+                .eq(DistContractSignRecord::getId, record.getId())
+                .eq(DistContractSignRecord::getContractStatus, ContractStatus.PENDING_SIGN)
+                .eq(DistContractSignRecord::getProviderStatus, "creating")
+                .set(isNotBlank(failedFlowId), DistContractSignRecord::getProviderFlowId, failedFlowId)
+                .set(DistContractSignRecord::getProviderStatus, failureStatus)
+                .set(DistContractSignRecord::getProviderFailureReason, failureReason)
+                .set(DistContractSignRecord::getProviderStatusChangedAt, LocalDateTime.now()));
+            record.setProviderFlowId(failedFlowId);
+            record.setProviderStatus(failureStatus);
+            record.setProviderFailureReason(failureReason);
+            throw exception;
+        }
         int saved = baseMapper.update(null, new LambdaUpdateWrapper<DistContractSignRecord>()
                 .eq(DistContractSignRecord::getId, record.getId())
                 .eq(DistContractSignRecord::getContractStatus, ContractStatus.PENDING_SIGN)
@@ -702,6 +867,22 @@ public class DistContractSignRecordServiceImpl extends ServiceImpl<DistContractS
         record.setProviderStatus(defaultString(record.getProviderStatus(), "signing"));
         record.setProviderStatusChangedAt(LocalDateTime.now());
         return record;
+    }
+
+    /**
+     * 统一映射创建的新合同在业务记录落库后立即创建并启动腾讯流程。历史合同没有映射来源
+     * 快照，仍按原入口继续处理，避免归档配置下线后改变已发起、待签或待回调合同。
+     */
+    private void initializeTencentFlowForNewRecord(DistContractSignRecord record,
+                                                    List<DistContractParticipant> participants) {
+        if (record == null || !"tencent_ess".equals(record.getProviderCode())
+            || !defaultString(record.getElectronicSignChannelSnapshot()).contains("contract_template_mapping")) {
+            return;
+        }
+        assertTencentSigningReady(record);
+        if (!isNotBlank(record.getProviderFlowId())) {
+            ensureProviderFlow(record, participants);
+        }
     }
 
     /**
@@ -835,6 +1016,7 @@ public class DistContractSignRecordServiceImpl extends ServiceImpl<DistContractS
                     .eq(DistContractSignRecord::getContractStatus, ContractStatus.PENDING_SIGN)
                     .set(DistContractSignRecord::getContractStatus, ContractStatus.CANCELLED)
                     .set(DistContractSignRecord::getProviderStatus, record.getProviderStatus())
+                    .set(DistContractSignRecord::getProviderFailureReason, providerFailureReason(callback))
                     .set(DistContractSignRecord::getProviderCallbackMessageId, callback.getMessageId())
                     .set(DistContractSignRecord::getProviderStatusChangedAt, LocalDateTime.now())
                     .set(DistContractSignRecord::getArchiveStatus, "not_required"));
@@ -880,6 +1062,7 @@ public class DistContractSignRecordServiceImpl extends ServiceImpl<DistContractS
                 .set(DistContractSignRecord::getConfirmSource, "tencent_ess_callback")
                 .set(DistContractSignRecord::getSignChannel, "app_h5")
                 .set(DistContractSignRecord::getProviderStatus, "completed")
+                .set(DistContractSignRecord::getProviderFailureReason, null)
                 .set(DistContractSignRecord::getProviderCallbackMessageId, callback.getMessageId())
                 .set(DistContractSignRecord::getProviderStatusChangedAt, LocalDateTime.now())
                 .set(DistContractSignRecord::getArchiveStatus, "pending")
@@ -1002,7 +1185,16 @@ public class DistContractSignRecordServiceImpl extends ServiceImpl<DistContractS
         }
 
         List<DistContractParticipant> created = new ArrayList<>();
-        if (record.getContractType() == ContractType.REGION_OPERATION) {
+        if (ContractType.isRegionalOperation(record.getContractType())) {
+            if (isRegionPromotionApplication(record)) {
+                // 区域资格申请的乙方是当前申请人。待开通分公司仅作为业务归属主体，
+                // 不应被构造成企业签署方，也不能把个人 RecipientId 当作企业角色发送给腾讯。
+                created.add(insertOrganizationParticipant(record, record.getPartyACompanyId(),
+                        "party_a_company", null, record.getPartyAName(), record.getOrganizationRecipientId(), 1));
+                DistUser applicant = distUserService.getById(record.getUserId());
+                created.add(insertPersonParticipant(record, "region_partner", applicant, 2));
+                return created;
+            }
             // 腾讯 Provider 对两个企业参与方均使用 ApproverType=3 静默签章；个人参与方仍走个人签署。
             created.add(insertOrganizationParticipant(record, record.getPartyACompanyId(),
                     "party_a_company", null, record.getPartyAName(), record.getOrganizationRecipientId(), 1));
@@ -1132,7 +1324,7 @@ public class DistContractSignRecordServiceImpl extends ServiceImpl<DistContractS
         }
         for (DistContractParticipant participant : participants) {
             String expected;
-            if (record.getContractType() == ContractType.REGION_OPERATION
+            if (ContractType.isRegionalOperation(record.getContractType())
                     && "party_b_company".equals(participant.getParticipantRole())) {
                 expected = record.getPersonRecipientId();
             } else {
@@ -1263,6 +1455,7 @@ public class DistContractSignRecordServiceImpl extends ServiceImpl<DistContractS
                 .eq(DistContractSignRecord::getContractStatus, ContractStatus.PENDING_SIGN)
                 .eq(DistContractSignRecord::getProviderStatus, "document_creating")
                 .set(DistContractSignRecord::getProviderStatus, "document_failed")
+                .set(DistContractSignRecord::getProviderFailureReason, providerFailureReason(callback))
                 .set(DistContractSignRecord::getProviderCallbackMessageId, callback.getMessageId())
                 .set(DistContractSignRecord::getProviderStatusChangedAt, LocalDateTime.now()));
             return;
@@ -1287,6 +1480,12 @@ public class DistContractSignRecordServiceImpl extends ServiceImpl<DistContractS
     private boolean isDocumentFillCallback(ElectronicContractCallbackDTO callback) {
         String event = normalizeProviderStatus(callback.getEventType());
         return "documentfill".equals(event) || "document_fill".equals(event);
+    }
+
+    private String providerFailureReason(ElectronicContractCallbackDTO callback) {
+        String reason = firstNonBlank(callback.getFlowCallbackShowStatus(), callback.getParticipantStatus(),
+            callback.getFlowStatus(), callback.getEventType(), "腾讯电子签流程失败");
+        return truncate(reason, 500);
     }
 
     private String normalizeProviderStatus(String value) {
@@ -1502,6 +1701,20 @@ public class DistContractSignRecordServiceImpl extends ServiceImpl<DistContractS
                 .last("LIMIT 1"), false);
     }
 
+    private DistRegionPromotionApplication requireRegionPromotionApplicationForStore(Long applicationId, Long storeUserId,
+                                                                                       boolean forUpdate) {
+        if (applicationId == null) throw new ServiceException("资格申请不能为空");
+        LambdaQueryWrapper<DistRegionPromotionApplication> query = new LambdaQueryWrapper<DistRegionPromotionApplication>()
+            .eq(DistRegionPromotionApplication::getId, applicationId);
+        if (forUpdate) query.last("FOR UPDATE");
+        DistRegionPromotionApplication application = regionPromotionApplicationMapper.selectOne(query);
+        if (application == null) throw new ServiceException("资格申请不存在");
+        if (!Objects.equals(application.getApplicantUserId(), storeUserId)) {
+            throw new ServiceException("无权操作该资格申请的经营协议");
+        }
+        return application;
+    }
+
     private DistContractSignRecord baseContract(DistUser signer, ContractType type,
                                                 ContractBizType bizType, Long bizId,
                                                 String title) {
@@ -1602,62 +1815,11 @@ public class DistContractSignRecordServiceImpl extends ServiceImpl<DistContractS
         record.setPartyAName(company.getCompanyName());
         // 仅新建合同在此解析渠道并冻结；历史合同的 providerCode 不会因后台启停而变化。
         freezeElectronicSignChannel(record, company.getId());
-        DistContractTemplate template = distContractTemplateMapper.selectOne(new LambdaQueryWrapper<DistContractTemplate>()
-                .eq(DistContractTemplate::getTemplateKey, resolveTemplateKey(record.getContractType()))
-                .eq(DistContractTemplate::getProviderCode, "tencent_ess")
-                .eq(DistContractTemplate::getEnabled, "1")
-                .last("LIMIT 1"), false);
-        if (template != null) {
-            record.setTemplateCode(template.getTemplateCode());
-            record.setTemplateVersion(isNotBlank(template.getTemplateVersion())
-                    ? template.getTemplateVersion() : "pending-template-upload");
-            record.setOrganizationRecipientId(template.getOrganizationRecipientId());
-            record.setPersonRecipientId(template.getPersonRecipientId());
-        } else {
-            record.setTemplateVersion("pending-template-upload");
+        if ("tencent_ess".equals(record.getProviderCode()) && !isNotBlank(record.getTemplateCode())) {
+            throw new ServiceException("当前合同类型缺少已启用的腾讯电子签模板映射");
         }
-        // 新配置优先于旧模板表；如果历史环境尚未迁移配置表，则保留原模板兜底，
-        // 这样已有本地模拟合同和待补齐合同不会因为一次发布升级而全部无法创建。
-        String effectiveProvider = isNotBlank(record.getProviderCode())
-            ? record.getProviderCode() : defaultString(contractSignProperties.getDefaultProvider()).trim();
-        if ("tencent_ess".equals(effectiveProvider) && record.getFlowConfigId() != null) {
-            DistContractFlowConfig frozen = contractFlowConfigResolver.requireFrozenFlowConfig(record);
-            record.setTemplateCode(frozen.getTemplateCode());
-            record.setTemplateVersion(frozen.getTemplateVersion());
-            List<com.ruoyi.backend.entity.domain.DistContractFlowParticipant> configured =
-                contractFlowConfigResolver.participants(record.getFlowConfigId());
-            configured.stream().filter(item -> "organization".equals(item.getParticipantType()))
-                .findFirst().ifPresent(item -> record.setOrganizationRecipientId(item.getRecipientId()));
-            configured.stream().filter(item -> "person".equals(item.getParticipantType()))
-                .findFirst().ifPresent(item -> record.setPersonRecipientId(item.getRecipientId()));
-        } else if ("tencent_ess".equals(effectiveProvider)) try {
-            DistContractFlowConfig config = contractFlowConfigResolver.resolve(
-                record.getContractType().getValue(),
-                isNotBlank(record.getProviderCode()) ? record.getProviderCode() : "tencent_ess",
-                company.getId(), company.getCompanyType(), null,
-                record.getBizType() == null ? null : record.getBizType().getValue());
-            record.setTemplateCode(config.getTemplateCode());
-            record.setTemplateVersion(config.getTemplateVersion());
-            List<com.ruoyi.backend.entity.domain.DistContractFlowParticipant> configured =
-                contractFlowConfigResolver.participants(config.getId());
-            configured.stream().filter(item -> "organization".equals(item.getParticipantType()))
-                .findFirst().ifPresent(item -> record.setOrganizationRecipientId(item.getRecipientId()));
-            configured.stream().filter(item -> "person".equals(item.getParticipantType()))
-                .findFirst().ifPresent(item -> record.setPersonRecipientId(item.getRecipientId()));
-            contractFlowConfigResolver.freeze(record, config);
-        } catch (ServiceException exception) {
-            // 只有“未找到新配置”允许沿用旧模板；明确的匹配冲突或配置错误继续向上抛出。
-            if (template == null || isNotBlank(record.getProviderFlowId())
-                || exception.getMessage() == null
-                || !exception.getMessage().startsWith("未找到可用的电子签流程配置")) {
-                throw exception;
-            }
-        }
-    }
-
-    /** 营销主管使用独立劳务合作协议模板，不能复用门店负责人合作协议。 */
-    private String resolveTemplateKey(ContractType contractType) {
-        return contractType.getValue();
+        // 新合同的模板和 RecipientId 已由腾讯模板映射在 freezeElectronicSignChannel 中冻结。
+        // 不再解析项目内流程配置；仅历史合同保留其原有 flow_config 快照用于续签。
     }
 
     private String buildMarketingManagerStoreSnapshot(DistUser user, DistStore store,
@@ -1753,15 +1915,11 @@ public class DistContractSignRecordServiceImpl extends ServiceImpl<DistContractS
         }
         // 区域协议按乙方代理公司选择渠道，而非甲方集团主体。
         freezeElectronicSignChannel(record, agentCompany.getId());
-        String templateKey = agentCompany.getCompanyType() + "_operation";
         boolean realTencent = "tencent_ess".equals(record.getProviderCode());
-        DistContractTemplate template = realTencent ? distContractTemplateMapper.selectOne(
-                new LambdaQueryWrapper<DistContractTemplate>()
-                        .eq(DistContractTemplate::getTemplateKey, templateKey)
-                        .eq(DistContractTemplate::getProviderCode, "tencent_ess")
-                        .eq(DistContractTemplate::getEnabled, "1")
-                        .last("LIMIT 1"), false) : null;
-        if (realTencent && template == null) throw new ServiceException("当前代理级别的经营协议模板未配置");
+        if (realTencent && (!isNotBlank(record.getTemplateCode())
+            || !isNotBlank(record.getOrganizationRecipientId()) || !isNotBlank(record.getPersonRecipientId()))) {
+            throw new ServiceException("当前代理级别缺少已启用的腾讯电子签模板映射");
+        }
 
         record.setCompanyId(group.getId());
         record.setCompanyTenantId(group.getTencentOrganizationId());
@@ -1774,14 +1932,7 @@ public class DistContractSignRecordServiceImpl extends ServiceImpl<DistContractS
         record.setPartyBSealId(agentCompany.getTencentSealId());
         record.setPartyAName(group.getCompanyName());
         record.setPartyBName(agentCompany.getCompanyName());
-        if (template != null) {
-            record.setTemplateCode(template.getTemplateCode());
-            record.setTemplateVersion(isNotBlank(template.getTemplateVersion())
-                    ? template.getTemplateVersion() : "pending-template-upload");
-            record.setOrganizationRecipientId(template.getOrganizationRecipientId());
-            record.setPersonRecipientId(isNotBlank(template.getCounterpartyOrganizationRecipientId())
-                    ? template.getCounterpartyOrganizationRecipientId() : template.getPersonRecipientId());
-        } else {
+        if (!realTencent) {
             record.setTemplateVersion("pending-template-upload");
         }
         // 区域经营协议的匹配主体是乙方代理公司，而合同甲方快照是集团主体，
@@ -1789,43 +1940,7 @@ public class DistContractSignRecordServiceImpl extends ServiceImpl<DistContractS
         if (!realTencent) {
             return;
         }
-        if (record.getFlowConfigId() != null) {
-            DistContractFlowConfig frozen = contractFlowConfigResolver.requireFrozenFlowConfig(record);
-            record.setTemplateCode(frozen.getTemplateCode());
-            record.setTemplateVersion(frozen.getTemplateVersion());
-            contractFlowConfigResolver.participants(record.getFlowConfigId()).stream()
-                .filter(item -> "party_a_company".equals(item.getParticipantRole()) || "organization".equals(item.getParticipantType()))
-                .findFirst().ifPresent(item -> record.setOrganizationRecipientId(item.getRecipientId()));
-            contractFlowConfigResolver.participants(record.getFlowConfigId()).stream()
-                .filter(item -> "party_b_company".equals(item.getParticipantRole()))
-                .findFirst().ifPresent(item -> record.setPersonRecipientId(item.getRecipientId()));
-            return;
-        }
-        try {
-            String roleType = switch (agentCompany.getCompanyType()) {
-                case "province" -> "province_agent";
-                case "city" -> "city_agent";
-                case "district" -> "district_agent";
-                default -> null;
-            };
-            DistContractFlowConfig config = contractFlowConfigResolver.resolve(
-                ContractType.REGION_OPERATION.getValue(),
-                isNotBlank(record.getProviderCode()) ? record.getProviderCode() : "tencent_ess",
-                agentCompany.getId(), agentCompany.getCompanyType(), roleType,
-                record.getBizType() == null ? null : record.getBizType().getValue());
-            record.setTemplateCode(config.getTemplateCode());
-            record.setTemplateVersion(config.getTemplateVersion());
-            contractFlowConfigResolver.participants(config.getId()).stream()
-                .filter(item -> "party_a_company".equals(item.getParticipantRole()) || "organization".equals(item.getParticipantType()))
-                .findFirst().ifPresent(item -> record.setOrganizationRecipientId(item.getRecipientId()));
-            contractFlowConfigResolver.participants(config.getId()).stream()
-                .filter(item -> "party_b_company".equals(item.getParticipantRole()))
-                .findFirst().ifPresent(item -> record.setPersonRecipientId(item.getRecipientId()));
-            contractFlowConfigResolver.freeze(record, config);
-        } catch (ServiceException exception) {
-            if (template == null || (exception.getMessage() != null
-                && !exception.getMessage().startsWith("未找到可用的电子签流程配置"))) throw exception;
-        }
+        // 区域代理申请同样只使用当前冻结的腾讯模板映射；签署参与方和顺序由腾讯模板定义。
     }
 
     /**
@@ -1837,19 +1952,7 @@ public class DistContractSignRecordServiceImpl extends ServiceImpl<DistContractS
             throw new ServiceException("合同未冻结分公司主体，请重新生成合同");
         }
         DistCompany company = distCompanyMapper.selectById(record.getCompanyId());
-        if (company == null || !"0".equals(company.getStatus())) {
-            throw new ServiceException("合同对应的分公司主体不存在或已停用");
-        }
-        if (!"ready".equals(company.getTencentStatus())) {
-            throw new ServiceException("分公司腾讯电子签企业身份尚未就绪");
-        }
-        if (!isNotBlank(company.getTencentOrganizationId())
-                || !isNotBlank(company.getTencentOperatorUserId())
-                || !isNotBlank(company.getTencentSignerName())
-                || !isNotBlank(company.getTencentSignerMobile())
-                || !isNotBlank(company.getTencentSealId())) {
-            throw new ServiceException("分公司腾讯电子签企业身份、经办人、签署人或印章配置不完整");
-        }
+        assertCompanyTencentReady(company, "合同甲方");
         if (!isNotBlank(record.getCompanyTenantId())
                 || !record.getCompanyTenantId().equals(company.getTencentOrganizationId())) {
             throw new ServiceException("合同冻结的腾讯企业身份已与当前主体配置不一致，请取消后重新生成合同");
@@ -1861,15 +1964,34 @@ public class DistContractSignRecordServiceImpl extends ServiceImpl<DistContractS
                 || !isNotBlank(record.getPersonRecipientId())) {
             throw new ServiceException("合同冻结的腾讯印章、模板或参与方 ID 不完整，请维护配置后重新生成合同");
         }
-        if (record.getContractType() == ContractType.REGION_OPERATION) {
+        if (ContractType.isRegionalOperation(record.getContractType()) && !isRegionPromotionApplication(record)) {
             DistCompany counterparty = record.getPartyBCompanyId() == null ? null
                     : distCompanyMapper.selectById(record.getPartyBCompanyId());
-            if (counterparty == null || !"0".equals(counterparty.getStatus())
-                    || !"ready".equals(counterparty.getTencentStatus())
-                    || !isNotBlank(record.getPartyBCompanyTenantId())
-                    || !isNotBlank(record.getPartyBSealId())) {
-                throw new ServiceException("代理分公司的腾讯企业身份或电子公章未就绪");
+            assertCompanyTencentReady(counterparty, "代理分公司");
+            if (!isNotBlank(record.getPartyBCompanyTenantId())) {
+                throw new ServiceException("代理分公司缺少合同冻结的腾讯企业 ID，请重新生成合同");
             }
+            if (!isNotBlank(record.getPartyBSealId())) {
+                throw new ServiceException("代理分公司缺少合同冻结的印章 ID，请重新生成合同");
+            }
+        }
+    }
+
+    private void assertCompanyTencentReady(DistCompany company, String subjectLabel) {
+        if (company == null || !"0".equals(company.getStatus())) {
+            throw new ServiceException(subjectLabel + "不存在或已停用");
+        }
+        List<String> missing = new ArrayList<>();
+        if (!isNotBlank(company.getTencentOrganizationId())) missing.add("企业 ID");
+        if (!isNotBlank(company.getTencentOperatorUserId())) missing.add("经办人 ID");
+        if (!isNotBlank(company.getTencentSealId())) missing.add("印章 ID");
+        if (!isNotBlank(company.getTencentSignerName())) missing.add("企业签署人");
+        if (!isNotBlank(company.getTencentSignerMobile())) missing.add("签署人手机号");
+        if (!missing.isEmpty()) {
+            throw new ServiceException(subjectLabel + "腾讯电子签资料缺少：" + String.join("、", missing));
+        }
+        if (!"ready".equals(company.getTencentStatus())) {
+            throw new ServiceException(subjectLabel + "腾讯电子签认证状态未就绪");
         }
     }
 
@@ -1944,17 +2066,22 @@ public class DistContractSignRecordServiceImpl extends ServiceImpl<DistContractS
      */
     private boolean isRegionOperationSimulation(DistContractSignRecord record) {
         return record != null
-                && record.getContractType() == ContractType.REGION_OPERATION
+                && ContractType.isRegionalOperation(record.getContractType())
                 && LocalSimulationElectronicSignProvider.CODE.equals(record.getProviderCode());
     }
 
+    /** 区域资格申请的法律乙方是原申请门店负责人，模板不要求待开通分公司签企业章。 */
+    private boolean isRegionPromotionApplication(DistContractSignRecord record) {
+        return record != null && record.getBizType() == ContractBizType.REGION_PROMOTION_APPLICATION;
+    }
+
     /**
-     * 生产运行必须由数据库路由服务选择渠道；手工构造的遗留单测未装配 Spring 时，保留原环境配置
-     * 兜底，仅用于测试兼容，实际容器不会进入该分支。
+     * 生产运行只按合同类型和代理级别选择腾讯模板映射；手工构造的遗留单测未装配 Spring 时，
+     * 保留原环境配置兜底，仅用于测试兼容，实际容器不会进入该分支。
      */
     private void freezeElectronicSignChannel(DistContractSignRecord record, Long matchedCompanyId) {
-        if (electronicSignChannelRoutingService != null) {
-            electronicSignChannelRoutingService.freezeForNewRecord(record, matchedCompanyId);
+        if (tencentEssTemplateMappingService != null) {
+            tencentEssTemplateMappingService.freezeForNewRecord(record, matchedCompanyId);
             return;
         }
         if (!isNotBlank(record.getProviderCode())) {
@@ -2075,8 +2202,12 @@ public class DistContractSignRecordServiceImpl extends ServiceImpl<DistContractS
             regionQualificationService.activateByContract(record);
             return;
         }
-        if (record.getContractType() == ContractType.REGION_OPERATION) {
-            agentActivationService.activateByContract(record);
+        if (ContractType.isRegionalOperation(record.getContractType())) {
+            if (record.getBizType() == ContractBizType.REGION_PROMOTION_APPLICATION) {
+                regionPromotionService.completeContractSigning(record);
+            } else {
+                agentActivationService.activateByContract(record);
+            }
         }
     }
 
@@ -2242,7 +2373,7 @@ public class DistContractSignRecordServiceImpl extends ServiceImpl<DistContractS
         if (contractType == ContractType.AREA_AUTHORIZATION) {
             return 4;
         }
-        if (contractType == ContractType.REGION_OPERATION) {
+        if (ContractType.isRegionalOperation(contractType)) {
             return 5;
         }
         return 99;
@@ -2261,7 +2392,7 @@ public class DistContractSignRecordServiceImpl extends ServiceImpl<DistContractS
         if (contractType == ContractType.AREA_AUTHORIZATION) {
             return "区域授权合同";
         }
-        if (contractType == ContractType.REGION_OPERATION) {
+        if (ContractType.isRegionalOperation(contractType)) {
             return "分公司经营协议";
         }
         return "合同";

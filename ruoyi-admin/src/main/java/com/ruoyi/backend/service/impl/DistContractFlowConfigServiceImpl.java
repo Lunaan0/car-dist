@@ -398,7 +398,15 @@ public class DistContractFlowConfigServiceImpl
         Set<String> roles = dto.getParticipants().stream().map(DistContractFlowConfigSaveDTO.ParticipantSaveDTO::getParticipantRole).collect(Collectors.toSet());
         if (roles.size() != dto.getParticipants().size()) throw new ServiceException("参与方业务角色不能重复");
         Set<String> requiredRoles = switch (dto.getContractType()) {
-            case "region_operation" -> Set.of("party_a_company", "party_b_company", "district_partner");
+            case "region_operation" -> "test_electronic_sign".equals(dto.getMatchBizType())
+                ? Set.of("party_a_company", "party_b_company", "district_partner")
+                : Set.of("party_a_company", "party_b_company");
+            // 区县/市级/省级代理资格申请使用“甲方企业 + 原申请门店个人”模板，
+            // 不要求待开通的代理分公司作为第二个企业签署方。
+            case "province_operation", "city_operation", "district_operation" ->
+                "region_promotion_application".equals(dto.getMatchBizType())
+                    ? Set.of("party_a_company", "district_partner")
+                    : Set.of("party_a_company", "applicant");
             case "marketing_manager" -> Set.of("party_a_company", "marketing_manager");
             case "car_purchase" -> Set.of("party_a_company", "buyer");
             default -> Set.of("party_a_company", "applicant");
@@ -429,10 +437,22 @@ public class DistContractFlowConfigServiceImpl
             throw new ServiceException("流程至少需要一个企业参与方");
         }
         if (dto.getFieldMappings() != null) {
-            Set<String> components = dto.getFieldMappings().stream().map(DistContractFlowConfigSaveDTO.FieldMappingSaveDTO::getComponentName).collect(Collectors.toSet());
-            if (components.size() != dto.getFieldMappings().size()) throw new ServiceException("腾讯控件名称不能重复");
+            Set<String> components = dto.getFieldMappings().stream()
+                .map(DistContractFlowConfigSaveDTO.FieldMappingSaveDTO::getComponentId)
+                .map(this::trimToNull)
+                .filter(Objects::nonNull)
+                .collect(Collectors.toSet());
+            if (components.size() != dto.getFieldMappings().size()) throw new ServiceException("腾讯控件 ID 不能重复");
             for (DistContractFlowConfigSaveDTO.FieldMappingSaveDTO item : dto.getFieldMappings()) {
-                if (!ALLOWED_SOURCE_KEYS.contains(item.getSourceKey())) throw new ServiceException("业务字段不在安全白名单中：" + item.getSourceKey());
+                String componentId = trimToNull(item.getComponentId());
+                String sourceKey = trimToNull(item.getSourceKey());
+                if (publishing && !Boolean.FALSE.equals(item.getEnabled())
+                    && (componentId == null || sourceKey == null)) {
+                    throw new ServiceException("发布前请补齐所有启用字段的腾讯控件 ID 和业务字段");
+                }
+                if (sourceKey != null && !ALLOWED_SOURCE_KEYS.contains(sourceKey)) {
+                    throw new ServiceException("业务字段不在安全白名单中：" + sourceKey);
+                }
                 if (!Set.of("TEXT", "NUMBER", "BOOLEAN", "DATE").contains(item.getValueType())) throw new ServiceException("字段值类型不支持");
                 if (!Set.of("TEXT", "MONEY_CENTS", "BOOLEAN", "DATE").contains(item.getTransformType())) throw new ServiceException("字段转换方式不支持");
             }
@@ -453,7 +473,7 @@ public class DistContractFlowConfigServiceImpl
             participantMapper.insert(entity);
         }
         if (dto.getFieldMappings() != null) for (DistContractFlowConfigSaveDTO.FieldMappingSaveDTO item : dto.getFieldMappings()) {
-            DistContractFlowFieldMapping entity = new DistContractFlowFieldMapping(); entity.setFlowConfigId(configId); entity.setComponentName(item.getComponentName().trim()); entity.setSourceKey(item.getSourceKey()); entity.setValueType(item.getValueType()); entity.setTransformType(item.getTransformType()); entity.setRequired(Boolean.TRUE.equals(item.getRequired())); entity.setDefaultValue(item.getDefaultValue()); entity.setEnabled(item.getEnabled() == null || item.getEnabled()); entity.setCreateTime(now); entity.setUpdateTime(now); fieldMappingMapper.insert(entity);
+            DistContractFlowFieldMapping entity = new DistContractFlowFieldMapping(); entity.setFlowConfigId(configId); entity.setComponentId(trimToNull(item.getComponentId())); entity.setSourceKey(trimToNull(item.getSourceKey())); entity.setValueType(item.getValueType()); entity.setTransformType(item.getTransformType()); entity.setRequired(Boolean.TRUE.equals(item.getRequired())); entity.setDefaultValue(item.getDefaultValue()); entity.setEnabled(item.getEnabled() == null || item.getEnabled()); entity.setCreateTime(now); entity.setUpdateTime(now); fieldMappingMapper.insert(entity);
         }
     }
 
@@ -466,7 +486,7 @@ public class DistContractFlowConfigServiceImpl
     }
 
     private DistContractFlowConfigSaveDTO.ParticipantSaveDTO toParticipantDto(DistContractFlowParticipant item) { DistContractFlowConfigSaveDTO.ParticipantSaveDTO dto = new DistContractFlowConfigSaveDTO.ParticipantSaveDTO(); dto.setParticipantRole(item.getParticipantRole()); dto.setParticipantType(item.getParticipantType()); dto.setApproverType(item.getApproverType()); dto.setRecipientId(item.getRecipientId()); dto.setRecipientSource(item.getRecipientSource()); dto.setCustomApproverTag(item.getCustomApproverTag()); dto.setSignOrder(item.getSignOrder()); dto.setNotifyType(item.getNotifyType()); dto.setRequired(item.getRequired()); dto.setEnabled(item.getEnabled()); return dto; }
-    private DistContractFlowConfigSaveDTO.FieldMappingSaveDTO toFieldDto(DistContractFlowFieldMapping item) { DistContractFlowConfigSaveDTO.FieldMappingSaveDTO dto = new DistContractFlowConfigSaveDTO.FieldMappingSaveDTO(); dto.setComponentName(item.getComponentName()); dto.setSourceKey(item.getSourceKey()); dto.setValueType(item.getValueType()); dto.setTransformType(item.getTransformType()); dto.setRequired(item.getRequired()); dto.setDefaultValue(item.getDefaultValue()); dto.setEnabled(item.getEnabled()); return dto; }
+    private DistContractFlowConfigSaveDTO.FieldMappingSaveDTO toFieldDto(DistContractFlowFieldMapping item) { DistContractFlowConfigSaveDTO.FieldMappingSaveDTO dto = new DistContractFlowConfigSaveDTO.FieldMappingSaveDTO(); dto.setComponentId(item.getComponentId()); dto.setSourceKey(item.getSourceKey()); dto.setValueType(item.getValueType()); dto.setTransformType(item.getTransformType()); dto.setRequired(item.getRequired()); dto.setDefaultValue(item.getDefaultValue()); dto.setEnabled(item.getEnabled()); return dto; }
     private Map<String, Object> option(Object value, String label) {
         Map<String, Object> item = new LinkedHashMap<>();
         item.put("value", value);

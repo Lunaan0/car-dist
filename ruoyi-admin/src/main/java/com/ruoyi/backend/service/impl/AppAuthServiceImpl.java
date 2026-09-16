@@ -406,6 +406,16 @@ public class AppAuthServiceImpl implements IAppAuthService {
             throw new ServiceException("业务员申请已被门店拒绝，请联系门店后重新申请");
         }
         if (Boolean.TRUE.equals(distUser.getStatus())) {
+            if (distUser.getRoleType() == DistUserRoleType.DISTRICT_AGENT
+                || distUser.getRoleType() == DistUserRoleType.CITY_AGENT
+                || distUser.getRoleType() == DistUserRoleType.PROVINCE_AGENT) {
+                if ("pending_contract".equals(distUser.getJobStatus())) {
+                    throw new ServiceException("资格已审核通过，请使用原申请门店账号签署经营协议后再登录");
+                }
+                if ("pending_password".equals(distUser.getJobStatus())) {
+                    throw new ServiceException("经营协议已签署，请使用原申请门店账号设置代理密码后再登录");
+                }
+            }
             throw new ServiceException("账号已被停用");
         }
     }

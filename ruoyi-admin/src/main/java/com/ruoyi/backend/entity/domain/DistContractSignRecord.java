@@ -164,6 +164,8 @@ public class DistContractSignRecord extends BaseEntity {
     /** 最近一次已成功处理的腾讯 MsgId，便于后台审计且不保存回调明文。 */
     private String providerCallbackMessageId;
     private String providerStatus;
+    /** 腾讯流程拒签、过期、撤销或文档生成失败时的可审计原因，不承载合同正文。 */
+    private String providerFailureReason;
     private LocalDateTime providerStatusChangedAt;
 
     /** 已签合同和证据归档信息；业务合同仅在归档完成后生效。 */

@@ -17,6 +17,7 @@ public class DistElectronicSignChannelConfigSaveDTO {
     @NotBlank(message = "适用范围不能为空")
     private String scopeType;
     private Long companyId;
+    private String matchBizType;
     private Integer priority;
     @NotNull(message = "流程配置不能为空")
     private Long flowConfigId;

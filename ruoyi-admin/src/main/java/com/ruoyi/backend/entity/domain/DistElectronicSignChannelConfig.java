@@ -25,6 +25,8 @@ public class DistElectronicSignChannelConfig extends BaseEntity {
     private String contractType;
     private String scopeType;
     private Long companyId;
+    /** 可选业务类型匹配条件，空值表示适用于该合同类型的普通流程。 */
+    private String matchBizType;
     private Integer priority;
     private Integer versionNo;
     /** DRAFT / VALIDATED / ENABLED / STOPPED / ARCHIVED. */

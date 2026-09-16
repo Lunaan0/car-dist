@@ -19,7 +19,7 @@ spring:
       redis:
         # RAG 向量索引与令牌、验证码等业务缓存使用不同前缀。
         index-name: rag-knowledge-index-v2
-        prefix: rag:document:v2:
+        prefix: "rag:document:v2:"
         initialize-schema: true
 
 agent:

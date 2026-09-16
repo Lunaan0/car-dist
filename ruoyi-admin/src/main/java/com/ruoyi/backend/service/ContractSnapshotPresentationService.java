@@ -56,7 +56,7 @@ public class ContractSnapshotPresentationService {
                     case MARKETING_MANAGER -> addMarketingManagerSections(result, root);
                     case STORE_COOPERATION -> addStoreCooperationSections(result, root);
                     case AREA_AUTHORIZATION -> addAreaAuthorizationSections(result, root);
-                    case REGION_OPERATION -> addRegionOperationSections(result, root);
+                    case REGION_OPERATION, PROVINCE_OPERATION, CITY_OPERATION, DISTRICT_OPERATION -> addRegionOperationSections(result, root);
                 }
             }
             if (result.getSections().isEmpty()) {

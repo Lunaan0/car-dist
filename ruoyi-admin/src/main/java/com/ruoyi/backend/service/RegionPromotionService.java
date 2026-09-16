@@ -18,7 +18,10 @@ import com.ruoyi.backend.entity.dto.RegionPromotionConfigDTO;
 import com.ruoyi.backend.entity.dto.StoreAgentUpgradeApplicationQueryDTO;
 import com.ruoyi.backend.entity.dto.AppAgentPasswordSetupDTO;
 import com.ruoyi.backend.entity.dto.AppAgentPasswordSetupSmsDTO;
+import com.ruoyi.backend.entity.dto.RegionPromotionPasswordSetupDTO;
 import com.ruoyi.backend.entity.dto.StoreAgentUpgradeAgentAccountDTO;
+import com.ruoyi.backend.entity.domain.DistContractSignRecord;
+import com.ruoyi.backend.enums.ContractStatus;
 import com.ruoyi.backend.enums.DistUserRoleType;
 import com.ruoyi.backend.enums.DistUserLevel;
 import com.ruoyi.backend.mapper.DistRegionPromotionApplicationLogMapper;
@@ -79,6 +82,10 @@ public class RegionPromotionService extends ServiceImpl<DistRegionPromotionAppli
     public static final String REJECTED = "rejected";
     public static final String CANCELLED = "cancelled";
     public static final String INVALIDATED = "invalidated";
+    public static final String APPROVED_PENDING_SIGN = "approved_pending_sign";
+    public static final String SIGNING = "signing";
+    public static final String SIGNED_PENDING_PASSWORD = "signed_pending_password";
+    public static final String EFFECTIVE = "effective";
 
     private static final String DISTRICT_KEY = "dist.region.promotion.district-threshold";
     private static final String CITY_KEY = "dist.region.promotion.city-threshold";
@@ -134,19 +141,14 @@ public class RegionPromotionService extends ServiceImpl<DistRegionPromotionAppli
         result.put("sourceStoreId", sourceStore.getId());
         result.put("ruleVersion", ruleVersion(config));
         List<Map<String, Object>> levels = new ArrayList<>();
-        // 资格区域必须跟随当前门店档案地址，不能把其它省市区的推荐数据平铺到当前门店页面。
-        if (StringUtils.hasText(sourceStore.getDistrictName())) {
-            levels.add(levelProgress(DISTRICT, config.getDistrictThreshold(), eligibleRecords,
-                sourceStore.getId(), sourceStore, occupiedDetails));
-        }
-        if (StringUtils.hasText(sourceStore.getCityName())) {
-            levels.add(levelProgress(CITY, config.getCityThreshold(), eligibleRecords,
-                sourceStore.getId(), sourceStore, occupiedDetails));
-        }
-        if (StringUtils.hasText(sourceStore.getProvinceName())) {
-            levels.add(levelProgress(PROVINCE, config.getProvinceThreshold(), eligibleRecords,
-                sourceStore.getId(), sourceStore, occupiedDetails));
-        }
+        // 资格区域由已签约直推门店的行政区域决定；来源门店可以在异地推荐门店，
+        // 只要目标区域的有效直推数量达标，就应当展示该区域的申请入口。
+        levels.add(levelProgress(DISTRICT, config.getDistrictThreshold(), eligibleRecords,
+            sourceStore.getId(), sourceStore, occupiedDetails));
+        levels.add(levelProgress(CITY, config.getCityThreshold(), eligibleRecords,
+            sourceStore.getId(), sourceStore, occupiedDetails));
+        levels.add(levelProgress(PROVINCE, config.getProvinceThreshold(), eligibleRecords,
+            sourceStore.getId(), sourceStore, occupiedDetails));
         result.put("levels", levels);
         result.put("promotionRecords", allRecords.stream()
             .map(record -> toPromotionRecordOverview(record, eligibleRecordIds.contains(record.getId())))
@@ -212,6 +214,18 @@ public class RegionPromotionService extends ServiceImpl<DistRegionPromotionAppli
         result.put("thresholdStoreCount", application.getThresholdStoreCount());
         result.put("reservedStoreCount", application.getReservedStoreCount());
         result.put("status", application.getStatus());
+        result.put("qualificationStatus", qualificationStatus(application));
+        result.put("contractStatus", application.getContractStatus());
+        result.put("contractRecordId", application.getContractRecordId());
+        result.put("contractSignedAt", application.getContractSignedAt());
+        result.put("passwordSetupAt", application.getPasswordSetupAt());
+        result.put("accountActivatedAt", application.getAccountActivatedAt());
+        result.put("contractFailureReason", application.getContractFailureReason());
+        result.put("passwordSetupRequired", SIGNED_PENDING_PASSWORD.equals(qualificationStatus(application)));
+        result.put("canSignContract", APPROVED_PENDING_SIGN.equals(qualificationStatus(application))
+            || SIGNING.equals(qualificationStatus(application)));
+        result.put("canSetPassword", SIGNED_PENDING_PASSWORD.equals(qualificationStatus(application))
+            && application.getUpgradeFromAgentUserId() == null);
         Map<String, Object> ruleSnapshot = ruleSnapshot(application.getRuleVersion(), application.getTargetLevel(),
             application.getThresholdStoreCount());
         Map<String, Object> progress = applicationProgress(application);
@@ -242,6 +256,11 @@ public class RegionPromotionService extends ServiceImpl<DistRegionPromotionAppli
         return result;
     }
 
+    private String qualificationStatus(DistRegionPromotionApplication application) {
+        if (StringUtils.hasText(application.getQualificationStatus())) return application.getQualificationStatus();
+        return APPROVED.equals(application.getStatus()) ? APPROVED_PENDING_SIGN : application.getStatus();
+    }
+
     private DistCompany findCompany(Long companyId) {
         try {
             return companyId == null ? null : companyService.getRequired(companyId);
@@ -256,7 +275,6 @@ public class RegionPromotionService extends ServiceImpl<DistRegionPromotionAppli
         String level = normalizeLevel(dto.getTargetLevel());
         lockStoreApplications(sourceStore.getId());
         validateArea(level, dto);
-        validateSourceStoreArea(level, sourceStore, dto);
         ensureNoActiveAgent(level, dto.getProvinceName(), dto.getCityName(), dto.getDistrictName(), null);
         validateStoreLevelProgression(sourceStore.getId(), level);
         RegionPromotionConfigDTO config = getConfig();
@@ -416,25 +434,24 @@ public class RegionPromotionService extends ServiceImpl<DistRegionPromotionAppli
                 throw new ServiceException("推荐门店消费失败，请重试审批");
             }
         }
-        if (upgradeSource != null) {
-            upgradeAgentAccount(application, company, agent);
-        }
         DistUser parent = agent.getParentId() == null ? null : userService.getById(agent.getParentId());
         application.setReservedStoreCount(0);
         application.setTargetCompanyId(company.getId());
         application.setAgentUserId(agent.getId());
         application.setApprovedAt(LocalDateTime.now());
         application.setDecisionReason(trim(dto.getReason()));
+        application.setQualificationStatus(APPROVED_PENDING_SIGN);
+        application.setContractStatus(ContractStatus.PENDING_SIGN.getCode());
+        application.setContractRecordId(null);
+        application.setContractSignedAt(null);
+        application.setPasswordSetupAt(null);
+        application.setAccountActivatedAt(null);
+        application.setContractFailureReason(null);
         application.setUpdateBy(SecurityUtils.getUsername());
         application.setStatus(APPROVED);
         applicationMapper.updateById(application);
-        if (upgradeSource != null) {
-            invalidatePreviousApplication(upgradeSource.application(), application);
-        }
-        recordQualificationSource(agent, company, application);
         appendLog(application, PENDING, APPROVED, "admin", currentOperatorId(), dto.getReason());
-        // 创建代理账号时已设置初始密码，门店升级审核通过后直接可用，不再发送首次设置密码短信。
-        appendLog(application, APPROVED, APPROVED, "system", agent.getId(), "代理账号已完成初始密码设置，无需发送短信");
+        appendLog(application, APPROVED, APPROVED, "system", agent.getId(), "审核通过，等待原申请门店签署经营协议");
         RegionPromotionApprovalResultVO result = new RegionPromotionApprovalResultVO();
         result.setApplicationId(application.getId());
         result.setAgentUserId(agent.getId());
@@ -449,8 +466,8 @@ public class RegionPromotionService extends ServiceImpl<DistRegionPromotionAppli
             ? RegionalAgentOrganizationService.GROUP_COMPANY_SOURCE : RegionalAgentOrganizationService.REGIONAL_AGENT);
         result.setParentFallback(isFallbackParent(agent, parent));
         result.setRebindPending(result.getParentFallback());
-        result.setActivationStatus(AgentActivationService.PREPARING);
-        result.setPasswordSetupStatus(StringUtils.hasText(agent.getPassword()) ? "completed" : "pending");
+        result.setActivationStatus(AgentActivationService.PENDING_SIGN);
+        result.setPasswordSetupStatus(upgradeSource == null ? "pending" : "not_required");
         return result;
     }
 
@@ -493,6 +510,7 @@ public class RegionPromotionService extends ServiceImpl<DistRegionPromotionAppli
         agent.setCityName(application.getCityName());
         agent.setDistrictName(application.getDistrictName());
         agent.setParentId(resolution.getParent() == null ? null : resolution.getParent().getId());
+        // 升级资格在合同签成的同一事务内切换，既有账号继续沿用原密码和有效登录状态。
         agent.setStatus(false);
         agent.setJobStatus("active");
         if (!userService.updateById(agent)) throw new ServiceException("升级代理账号失败");
@@ -568,13 +586,11 @@ public class RegionPromotionService extends ServiceImpl<DistRegionPromotionAppli
         agent.setProvinceName(application.getProvinceName());
         agent.setCityName(application.getCityName());
         agent.setDistrictName(application.getDistrictName());
-        agent.setStatus(false);
-        agent.setJobStatus("active");
+        // 首次代理在签约和门店设置密码前绝不能登录；密码字段不接受后台预设以避免绕过签约闭环。
+        agent.setStatus(true);
+        agent.setJobStatus("pending_contract");
         agent.setIsStoreEmployee(false);
         agent.setCreateBy(SecurityUtils.getUsername());
-        if (StringUtils.hasText(dto.getPassword())) {
-            agent.setPassword(SecurityUtils.encryptPassword(dto.getPassword().trim()));
-        }
         // 该专用入口有意允许代理账号与来源门店复用手机号；普通 /dist-user 新增仍保持手机号唯一校验。
         if (!userService.save(agent) || agent.getId() == null) {
             throw new ServiceException("创建代理账号失败");
@@ -663,6 +679,106 @@ public class RegionPromotionService extends ServiceImpl<DistRegionPromotionAppli
         } else {
             activationMapper.updateById(activation);
         }
+    }
+
+    /** 腾讯电子签已确认签署后的唯一生效入口；合同回调重复到达时保持幂等。 */
+    @Transactional(rollbackFor = Exception.class)
+    public void completeContractSigning(DistContractSignRecord contract) {
+        if (contract == null || contract.getBizId() == null || contract.getId() == null
+            || contract.getContractStatus() != ContractStatus.SIGNED) return;
+        DistRegionPromotionApplication application = requireRegionalApplicationForUpdate(contract.getBizId());
+        if (!APPROVED.equals(application.getStatus()) || !Objects.equals(application.getContractRecordId(), contract.getId())) {
+            return;
+        }
+        if (EFFECTIVE.equals(application.getQualificationStatus()) || SIGNED_PENDING_PASSWORD.equals(application.getQualificationStatus())) {
+            return;
+        }
+        DistUser agent = userService.getById(application.getAgentUserId());
+        DistCompany company = application.getTargetCompanyId() == null ? null : companyService.getRequired(application.getTargetCompanyId());
+        if (agent == null || company == null) throw new ServiceException("区域资格申请缺少代理账号或分公司主体");
+        boolean upgrade = application.getUpgradeFromAgentUserId() != null;
+        if (upgrade) {
+            upgradeAgentAccount(application, company, agent);
+            DistRegionPromotionApplication previous = application.getUpgradeFromApplicationId() == null ? null
+                : requireApplicationForUpdate(application.getUpgradeFromApplicationId());
+            if (previous != null && APPROVED.equals(previous.getStatus())) invalidatePreviousApplication(previous, application);
+        }
+        recordQualificationSource(agent, company, application);
+        DistAgentActivation activation = activationMapper.selectOne(new LambdaQueryWrapper<DistAgentActivation>()
+            .eq(DistAgentActivation::getUserId, agent.getId()).last("LIMIT 1"));
+        if (activation != null) {
+            activation.setContractRecordId(contract.getId());
+            activation.setCompanyId(company.getId());
+            activation.setAgentLevel(application.getTargetLevel());
+            activation.setQualificationSourceType("referral_redemption");
+            activation.setQualificationSourceId(application.getId());
+            activation.setActivationStatus(upgrade ? AgentActivationService.EFFECTIVE : AgentActivationService.PENDING_PASSWORD);
+            activation.setActivatedAt(upgrade ? LocalDateTime.now() : null);
+            activationMapper.updateById(activation);
+        }
+        if (!upgrade) {
+            agent.setStatus(true);
+            agent.setJobStatus("pending_password");
+            agent.setUpdateBy("contract-signed");
+            if (!userService.updateById(agent)) throw new ServiceException("更新代理待开通状态失败");
+        }
+        application.setContractStatus(ContractStatus.SIGNED.getCode());
+        application.setContractSignedAt(contract.getSignedAt() == null ? LocalDateTime.now() : contract.getSignedAt());
+        application.setContractFailureReason(null);
+        application.setQualificationStatus(upgrade ? EFFECTIVE : SIGNED_PENDING_PASSWORD);
+        if (upgrade) application.setAccountActivatedAt(LocalDateTime.now());
+        application.setUpdateBy("contract-signed");
+        applicationMapper.updateById(application);
+        appendLog(application, APPROVED, APPROVED, "system", agent.getId(), upgrade
+            ? "升级经营协议已签署，代理资格已切换生效" : "经营协议已签署，等待原申请门店设置代理登录密码");
+    }
+
+    /** 签署地址成功创建后更新申请维度的展示状态，不影响已有升级账号的旧权限。 */
+    @Transactional(rollbackFor = Exception.class)
+    public void markContractSigning(Long applicationId, Long contractRecordId) {
+        DistRegionPromotionApplication application = requireApplicationForUpdate(applicationId);
+        if (APPROVED.equals(application.getStatus()) && Objects.equals(application.getContractRecordId(), contractRecordId)
+            && APPROVED_PENDING_SIGN.equals(qualificationStatus(application))) {
+            application.setQualificationStatus(SIGNING);
+            application.setContractStatus("signing");
+            application.setUpdateBy("contract-signing");
+            applicationMapper.updateById(application);
+        }
+    }
+
+    /** 仅原申请门店可在协议签成后设置首次代理密码并正式启用账号。 */
+    @Transactional(rollbackFor = Exception.class)
+    public void setupPasswordByStore(Long storeUserId, Long applicationId, RegionPromotionPasswordSetupDTO dto) {
+        if (dto == null || !Objects.equals(dto.getPassword(), dto.getConfirmPassword())) {
+            throw new ServiceException("两次输入的密码不一致");
+        }
+        DistRegionPromotionApplication application = requireApplicationForUpdate(applicationId);
+        if (!Objects.equals(application.getApplicantUserId(), storeUserId)) throw new ServiceException("无权设置该代理账号密码");
+        if (application.getUpgradeFromAgentUserId() != null) throw new ServiceException("升级代理沿用原登录密码，无需重复设置");
+        if (!SIGNED_PENDING_PASSWORD.equals(qualificationStatus(application))) {
+            throw new ServiceException("经营协议尚未签署完成，暂不能设置代理账号密码");
+        }
+        DistUser agent = application.getAgentUserId() == null ? null : userService.getById(application.getAgentUserId());
+        if (agent == null) throw new ServiceException("代理账号不存在");
+        userService.setInitialAppPassword(agent.getId(), dto.getPassword());
+        agent.setStatus(false);
+        agent.setJobStatus("active");
+        agent.setUpdateBy("store-region-promotion-password-setup");
+        if (!userService.updateById(agent)) throw new ServiceException("启用代理账号失败");
+        DistAgentActivation activation = activationMapper.selectOne(new LambdaQueryWrapper<DistAgentActivation>()
+            .eq(DistAgentActivation::getUserId, agent.getId()).last("LIMIT 1"));
+        if (activation != null) {
+            activation.setActivationStatus(AgentActivationService.EFFECTIVE);
+            activation.setActivatedAt(LocalDateTime.now());
+            activation.setUpdateBy("store-region-promotion-password-setup");
+            activationMapper.updateById(activation);
+        }
+        application.setPasswordSetupAt(LocalDateTime.now());
+        application.setAccountActivatedAt(LocalDateTime.now());
+        application.setQualificationStatus(EFFECTIVE);
+        application.setUpdateBy("store-region-promotion-password-setup");
+        applicationMapper.updateById(application);
+        appendLog(application, APPROVED, APPROVED, "store", storeUserId, "原申请门店已设置代理登录密码，代理账号正式启用");
     }
 
     @Transactional(rollbackFor = Exception.class)
@@ -1218,7 +1334,7 @@ public class RegionPromotionService extends ServiceImpl<DistRegionPromotionAppli
     /**
      * 将推荐记录投影为 App 可直接渲染的原始业务事实。状态码不拼接展示文案，客户端可按自身语言环境格式化。
      */
-    private Map<String, Object> toPromotionRecordOverview(DistReferralRecord record, boolean eligibleForQualification) {
+    private Map<String, Object> toPromotionRecordOverview(DistReferralRecord record, boolean validForQualification) {
         DistStore store = record.getRefereeStoreId() == null ? null : storeService.getById(record.getRefereeStoreId());
         DistUser promoter = record.getReferrerId() == null ? null : userService.getById(record.getReferrerId());
         String eligibilityState;
@@ -1257,7 +1373,7 @@ public class RegionPromotionService extends ServiceImpl<DistRegionPromotionAppli
         // 兑换状态与资格状态分开返回，避免把“已兑换”和“推荐已失效”混成一个用户难以理解的文案。
         result.put("redemptionStatus", record.getPromotionConsumedApplicationId() != null
             ? "redeemed" : "not_redeemed");
-        result.put("countedForQualification", eligibleForQualification);
+        result.put("countedForQualification", validForQualification);
         result.put("ineligibleReason", ineligibleReason);
         result.put("promotionReservedApplicationId", record.getPromotionReservedApplicationId());
         result.put("promotionConsumedApplicationId", record.getPromotionConsumedApplicationId());
@@ -1290,16 +1406,15 @@ public class RegionPromotionService extends ServiceImpl<DistRegionPromotionAppli
                                               Map<String, Map<String, Object>> occupiedDetails) {
         Map<String, Integer> counts = new LinkedHashMap<>();
         Set<String> occupiedAreas = occupiedDetails.keySet();
-        String currentArea = areaKey(level, sourceStore.getProvinceName(), sourceStore.getCityName(), sourceStore.getDistrictName());
+        String sourceArea = hasValidArea(sourceStore, level) ? areaKey(sourceStore, level) : null;
         for (DistReferralRecord record : records) {
             DistStore store = storeService.getById(record.getRefereeStoreId());
             if (store == null || !hasValidArea(store, level)) continue;
             String key = areaKey(store, level);
-            if (!Objects.equals(currentArea, key)) continue;
             counts.merge(key, 1, Integer::sum);
         }
-        // 即使当前地址还没有推广记录，也要保留当前地址这一行，供页面展示缺口或占用公司信息。
-        counts.putIfAbsent(currentArea, 0);
+        // 当前门店所在地没有推广记录时仍保留一行；其它区域则由有效直推门店自动生成。
+        if (sourceArea != null) counts.putIfAbsent(sourceArea, 0);
         Map<String, Object> result = new LinkedHashMap<>();
         int maxAreaCount = counts.values().stream().mapToInt(Integer::intValue).max().orElse(0);
         int totalEligibleCount = counts.values().stream().mapToInt(Integer::intValue).sum();
@@ -1320,8 +1435,7 @@ public class RegionPromotionService extends ServiceImpl<DistRegionPromotionAppli
         result.put("canApply", canApply);
         result.put("ineligibleReason", blockedByAgent ? "agent_exists" : null);
         result.put("ineligibleMessage", blockedByAgent ? "该区域已有同级代理" : null);
-        Set<String> areaKeys = new java.util.LinkedHashSet<>();
-        areaKeys.add(currentArea);
+        Set<String> areaKeys = new java.util.LinkedHashSet<>(counts.keySet());
         result.put("areas", areaKeys.stream().map(areaKey -> {
             Map<String, Object> area = new LinkedHashMap<>();
             int availableCount = counts.getOrDefault(areaKey, 0);
@@ -1506,9 +1620,13 @@ public class RegionPromotionService extends ServiceImpl<DistRegionPromotionAppli
 
     private void validateAgentBinding(DistRegionPromotionApplication application, DistCompany company, DistUser agent) {
         String expectedRole = roleType(application.getTargetLevel()).getCode();
+        boolean pendingFirstActivation = agent != null && Boolean.TRUE.equals(agent.getStatus())
+            && "pending_contract".equalsIgnoreCase(agent.getJobStatus())
+            && Objects.equals(application.getAgentUserId(), agent.getId());
         if (agent == null || agent.getRoleType() == null || !expectedRole.equals(agent.getRoleType().getCode())
-            || !Objects.equals(company.getId(), agent.getCompanyId()) || Boolean.TRUE.equals(agent.getStatus())
-            || !"active".equalsIgnoreCase(agent.getJobStatus())) {
+            || !Objects.equals(company.getId(), agent.getCompanyId())
+            || (!pendingFirstActivation && (Boolean.TRUE.equals(agent.getStatus())
+                || !"active".equalsIgnoreCase(agent.getJobStatus())))) {
             throw new ServiceException("代理账号必须是已绑定该分公司的同级有效账号");
         }
         if (!Objects.equals(trim(application.getProvinceName()), trim(agent.getProvinceName()))
@@ -1800,24 +1918,6 @@ public class RegionPromotionService extends ServiceImpl<DistRegionPromotionAppli
             || (CITY.equals(level) || DISTRICT.equals(level)) && !StringUtils.hasText(dto.getCityName())
             || DISTRICT.equals(level) && !StringUtils.hasText(dto.getDistrictName())) {
             throw new ServiceException("申请区域信息不完整");
-        }
-    }
-
-    /**
-     * 申请区域必须从当前门店主体地址派生，不能通过手工请求跨省、市或区县申请代理。
-     * 区县、市级、省级分别校验其自身所需的地址层级；门店地址缺失时直接拒绝，避免
-     * 仅凭推荐记录的区域把资格归属到其它地区。
-     */
-    private void validateSourceStoreArea(String level, DistStore sourceStore,
-                                         RegionPromotionApplicationSaveDTO dto) {
-        boolean sameProvince = Objects.equals(trim(sourceStore.getProvinceName()), trim(dto.getProvinceName()));
-        boolean sameCity = Objects.equals(trim(sourceStore.getCityName()), trim(dto.getCityName()));
-        boolean sameDistrict = Objects.equals(trim(sourceStore.getDistrictName()), trim(dto.getDistrictName()));
-        boolean matched = sameProvince
-            && (PROVINCE.equals(level) || sameCity)
-            && (!DISTRICT.equals(level) || sameDistrict);
-        if (!matched) {
-            throw new ServiceException("申请区域必须与当前门店所在区域一致，不能跨区域申请");
         }
     }
 

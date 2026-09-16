@@ -121,7 +121,11 @@ public class TencentEssTestContractService {
         if (!"ready".equals(partyA.getTencentStatus()) || !"ready".equals(partyB.getTencentStatus())) throw new ServiceException("总公司和分公司必须通过腾讯主体联机校验");
         if (StringUtils.isBlank(partyA.getTencentOrganizationId()) || StringUtils.isBlank(partyB.getTencentOrganizationId())
             || StringUtils.isBlank(partyA.getTencentOperatorUserId()) || StringUtils.isBlank(partyB.getTencentOperatorUserId())
-            || StringUtils.isBlank(partyA.getTencentSealId()) || StringUtils.isBlank(partyB.getTencentSealId())) throw new ServiceException("总公司和分公司腾讯组织、经办人或印章配置不完整");
+            || StringUtils.isBlank(partyA.getTencentSealId()) || StringUtils.isBlank(partyB.getTencentSealId())
+            || StringUtils.isBlank(partyA.getTencentSignerName()) || StringUtils.isBlank(partyB.getTencentSignerName())
+            || StringUtils.isBlank(partyA.getTencentSignerMobile()) || StringUtils.isBlank(partyB.getTencentSignerMobile())) {
+            throw new ServiceException("总公司和分公司腾讯组织、经办人、企业签署人或印章配置不完整");
+        }
         Long parent = partyB.getParentId();
         boolean belongs = false;
         for (int i = 0; i < 12 && parent != null; i++) {
@@ -140,6 +144,9 @@ public class TencentEssTestContractService {
         for (DistContractFlowParticipant rule : rules) byRole.put(rule.getParticipantRole(), rule);
         if (!byRole.keySet().containsAll(List.of("party_a_company", "party_b_company", "district_partner"))) throw new ServiceException("已发布流程必须配置总公司、分公司和个人三方");
         DistContractFlowConfig flow = flowConfigResolver.requireFrozenFlowConfig(record);
+        if (!ContractBizType.TEST_ELECTRONIC_SIGN.getValue().equals(flow.getMatchBizType())) {
+            throw new ServiceException("腾讯测试流程必须明确匹配 test_electronic_sign 业务类型");
+        }
         if (!Boolean.FALSE.equals(flow.getUnordered())) throw new ServiceException("腾讯测试流程必须使用有序签署");
         if (byRole.get("party_a_company").getSignOrder() != 1 || byRole.get("party_b_company").getSignOrder() != 1 || byRole.get("district_partner").getSignOrder() != 2) throw new ServiceException("腾讯测试流程签署顺序必须为1、1、2");
         record.setOrganizationRecipientId(byRole.get("party_a_company").getRecipientId());

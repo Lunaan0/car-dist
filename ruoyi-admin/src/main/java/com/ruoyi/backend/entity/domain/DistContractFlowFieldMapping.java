@@ -14,7 +14,8 @@ public class DistContractFlowFieldMapping {
     @TableId(value = "id", type = IdType.AUTO)
     private Long id;
     private Long flowConfigId;
-    private String componentName;
+    /** 腾讯电子签模板填写控件 ID，例如 ComponentId_21。 */
+    private String componentId;
     private String sourceKey;
     private String valueType;
     private String transformType;

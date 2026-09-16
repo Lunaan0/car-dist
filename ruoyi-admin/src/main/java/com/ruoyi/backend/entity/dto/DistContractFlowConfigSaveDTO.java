@@ -4,6 +4,7 @@ import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.Size;
 import jakarta.validation.constraints.NotEmpty;
 import lombok.Data;
 
@@ -60,9 +61,10 @@ public class DistContractFlowConfigSaveDTO {
 
     @Data
     public static class FieldMappingSaveDTO {
-        @NotBlank(message = "腾讯控件名称不能为空")
-        private String componentName;
-        @NotBlank(message = "业务字段不能为空")
+        @NotBlank(message = "腾讯控件 ID 不能为空")
+        @Size(max = 200, message = "腾讯控件 ID 不能超过200个字符")
+        private String componentId;
+        @Size(max = 120, message = "业务字段不能超过120个字符")
         private String sourceKey;
         private String valueType = "TEXT";
         private String transformType = "TEXT";

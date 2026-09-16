@@ -53,6 +53,8 @@ logging:
     com.ruoyi: debug
     # Outbox 定时任务空闲时会按固定间隔查询待发布事件；Mapper 日志保持 warn，避免正常空查询持续输出 SQL。
     com.ruoyi.backend.mapper: warn
+    # 知识库版本正文为 LONGTEXT，MyBatis DEBUG 会将其作为参数完整写入控制台；仅抑制知识库 Mapper 日志。
+    com.ruoyi.agent.mapper: warn
     org.springframework: warn
 
 # 分销财务异步事件配置

@@ -6,16 +6,13 @@ import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
 import com.ruoyi.backend.entity.domain.DistCompany;
-import com.ruoyi.backend.entity.domain.DistContractTemplate;
 import com.ruoyi.backend.entity.domain.DistStore;
 import com.ruoyi.backend.entity.domain.DistUser;
 import com.ruoyi.backend.entity.dto.DistCompanySaveDTO;
-import com.ruoyi.backend.entity.dto.DistContractTemplateSaveDTO;
 import com.ruoyi.backend.entity.vo.DistCompanyManageVO;
 import com.ruoyi.backend.entity.vo.DistCompanyOptionVO;
 import com.ruoyi.backend.mapper.DistCompanyMapper;
 import com.ruoyi.backend.mapper.DistContractSignRecordMapper;
-import com.ruoyi.backend.mapper.DistContractTemplateMapper;
 import com.ruoyi.backend.mapper.DistStoreMapper;
 import com.ruoyi.backend.mapper.DistUserMapper;
 import com.ruoyi.backend.service.IDistCompanyService;
@@ -30,7 +27,6 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.ArrayList;
-import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -43,9 +39,6 @@ public class DistCompanyServiceImpl extends ServiceImpl<DistCompanyMapper, DistC
     implements IDistCompanyService {
 
     private static final List<String> COMPANY_TYPES = List.of("group", "province", "city", "district", "store");
-    private static final List<String> REQUIRED_TENCENT_TEMPLATE_KEYS = List.of(
-        "car_purchase", "store_cooperation", "area_authorization",
-        "province_operation", "city_operation", "district_operation");
     private static final Map<String, String> PARENT_TYPES = Map.of(
         "province", "group",
         "city", "province",
@@ -54,7 +47,6 @@ public class DistCompanyServiceImpl extends ServiceImpl<DistCompanyMapper, DistC
     );
 
     private final DistCompanyMapper companyMapper;
-    private final DistContractTemplateMapper templateMapper;
     private final DistUserMapper userMapper;
     private final DistStoreMapper storeMapper;
     private final DistContractSignRecordMapper contractMapper;
@@ -200,59 +192,14 @@ public class DistCompanyServiceImpl extends ServiceImpl<DistCompanyMapper, DistC
         DistCompany company = getRequired(id);
         try {
             assertLocalTencentCompanyReady(company);
-            List<DistContractTemplate> templates = templateMapper.selectList(
-                new LambdaQueryWrapper<DistContractTemplate>()
-                    .eq(DistContractTemplate::getProviderCode, "tencent_ess")
-                    .eq(DistContractTemplate::getEnabled, "1"));
-            assertRequiredTemplatesReady(templates);
-            tencentEssProvider.verifyCompanyConfiguration(company, templates);
+            // 主体校验只验证企业身份、经办人和印章。模板映射由独立入口维护，不能让某个
+            // 不相关合同类型缺少模板时阻塞当前公司的企业身份校验。
+            tencentEssProvider.verifyCompanyIdentity(company);
             updateTencentStatus(company, "ready");
         } catch (RuntimeException exception) {
             updateTencentStatus(company, hasCompleteTencentIdentity(company)
                 ? "pending_verification" : "unconfigured");
             throw exception;
-        }
-    }
-
-    @Override
-    public List<DistContractTemplate> listTemplates(String providerCode, String enabled) {
-        return templateMapper.selectList(new LambdaQueryWrapper<DistContractTemplate>()
-            .eq(StringUtils.hasText(providerCode), DistContractTemplate::getProviderCode, providerCode)
-            .eq(StringUtils.hasText(enabled), DistContractTemplate::getEnabled, enabled)
-            .orderByAsc(DistContractTemplate::getTemplateKey));
-    }
-
-    @Override
-    @Transactional(rollbackFor = Exception.class)
-    public Long saveTemplate(DistContractTemplateSaveDTO dto) {
-        DistContractTemplate entity = dto.getId() == null ? new DistContractTemplate() : templateMapper.selectById(dto.getId());
-        if (entity == null) {
-            throw new ServiceException("合同模板不存在");
-        }
-        BeanUtils.copyProperties(dto, entity, "id");
-        entity.setTemplateKey(dto.getTemplateKey().trim());
-        entity.setTemplateName(dto.getTemplateName().trim());
-        entity.setProviderCode(StringUtils.hasText(dto.getProviderCode()) ? dto.getProviderCode().trim() : "tencent_ess");
-        entity.setEnabled(StringUtils.hasText(dto.getEnabled()) ? dto.getEnabled() : "1");
-        entity.setUpdateBy(SecurityUtils.getUsername());
-        if (entity.getId() == null) {
-            entity.setCreateBy(SecurityUtils.getUsername());
-            templateMapper.insert(entity);
-        } else {
-            templateMapper.updateById(entity);
-        }
-        // 模板 ID、版本或参与方控件关系变化后，所有已就绪主体都必须重新联机校验。
-        companyMapper.update(null, new LambdaUpdateWrapper<DistCompany>()
-            .eq(DistCompany::getTencentStatus, "ready")
-            .set(DistCompany::getTencentStatus, "pending_verification"));
-        return entity.getId();
-    }
-
-    @Override
-    @Transactional(rollbackFor = Exception.class)
-    public void removeTemplate(Long id) {
-        if (templateMapper.deleteById(id) == 0) {
-            throw new ServiceException("合同模板不存在");
         }
     }
 
@@ -416,29 +363,9 @@ public class DistCompanyServiceImpl extends ServiceImpl<DistCompanyMapper, DistC
         if (!"0".equals(company.getStatus())) {
             throw new ServiceException("分公司主体已停用，不能进行腾讯电子签联机校验");
         }
-        if (!hasCompleteTencentIdentity(company)) {
-            throw new ServiceException("腾讯企业身份、企业名称、经办人、签署人、手机号或印章配置不完整");
-        }
-    }
-
-    private void assertRequiredTemplatesReady(List<DistContractTemplate> templates) {
-        Map<String, DistContractTemplate> byKey = new HashMap<>();
-        for (DistContractTemplate template : templates) {
-            byKey.put(template.getTemplateKey(), template);
-        }
-        for (String key : REQUIRED_TENCENT_TEMPLATE_KEYS) {
-            DistContractTemplate template = byKey.get(key);
-            if (template == null) {
-                throw new ServiceException("缺少已启用的腾讯电子签合同模板：" + key);
-            }
-            if (!StringUtils.hasText(template.getTemplateCode())
-                || !StringUtils.hasText(template.getTemplateVersion())
-                || !StringUtils.hasText(template.getOrganizationRecipientId())
-                || !(StringUtils.hasText(template.getPersonRecipientId())
-                    || StringUtils.hasText(template.getCounterpartyOrganizationRecipientId()))) {
-                throw new ServiceException("合同模板 ID、版本或企业/个人参与方 ID 配置不完整："
-                    + template.getTemplateName());
-            }
+        List<String> missingItems = tencentMissingItems(company);
+        if (!missingItems.isEmpty()) {
+            throw new ServiceException("腾讯电子签主体资料缺少：" + String.join("、", missingItems));
         }
     }
 
@@ -463,7 +390,19 @@ public class DistCompanyServiceImpl extends ServiceImpl<DistCompanyMapper, DistC
         BeanUtils.copyTo(company, vo);
         vo.setMaskedLegalPersonIdCardNo(maskIdCard(company.getLegalPersonIdCardNo()));
         vo.setParentName(parentNames.getOrDefault(company.getParentId(), ""));
+        vo.setTencentMissingItems(tencentMissingItems(company));
         return vo;
+    }
+
+    private List<String> tencentMissingItems(DistCompany company) {
+        List<String> missing = new ArrayList<>();
+        if (!StringUtils.hasText(company.getTencentOrganizationId())) missing.add("企业 ID");
+        if (!StringUtils.hasText(company.getTencentOrganizationName())) missing.add("腾讯企业名称");
+        if (!StringUtils.hasText(company.getTencentOperatorUserId())) missing.add("经办人 ID");
+        if (!StringUtils.hasText(company.getTencentSealId())) missing.add("印章 ID");
+        if (!StringUtils.hasText(company.getTencentSignerName())) missing.add("企业签署人");
+        if (!StringUtils.hasText(company.getTencentSignerMobile())) missing.add("签署人手机号");
+        return missing;
     }
 
     private DistCompanyOptionVO toOptionVo(DistCompany company) {

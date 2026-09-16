@@ -34,6 +34,8 @@ public class AgentActivationService {
     public static final String PREPARING = "preparing";
     public static final String PENDING_SIGN = "pending_sign";
     public static final String SIGNING = "signing";
+    /** 合同已签但首次代理尚未由原申请门店设置登录密码。 */
+    public static final String PENDING_PASSWORD = "pending_password";
     public static final String EFFECTIVE = "effective";
     public static final String SUSPENDED = "suspended";
     public static final String EXPIRED = "expired";
@@ -142,12 +144,74 @@ public class AgentActivationService {
     }
 
     public DistAgentActivation requireEffective(Long userId) {
-        requireAgent(userId);
+        DistUser user = requireAgent(userId);
         DistAgentActivation activation = getByUserId(userId);
         if (activation == null || !EFFECTIVE.equals(activation.getActivationStatus())) {
             throw new ServiceException("代理尚未完成经营协议签约，当前功能暂未开通");
         }
+        if (!Objects.equals(activation.getCompanyId(), user.getCompanyId())
+            || !Objects.equals(activation.getAgentLevel(), resolveAgentLevel(user))) {
+            throw new ServiceException("代理主体或级别已变更，须重新签署经营协议后才能使用当前权限");
+        }
+        DistContractSignRecord contract = activation.getContractRecordId() == null ? null
+            : contractMapper.selectById(activation.getContractRecordId());
+        if (contract == null || contract.getContractStatus() != ContractStatus.SIGNED
+            || !Objects.equals(contract.getUserId(), userId)
+            || !Objects.equals(contract.getPartyBCompanyId(), user.getCompanyId())) {
+            throw new ServiceException("代理当前主体未绑定有效经营协议，须重新签约后才能使用当前权限");
+        }
         return activation;
+    }
+
+    /**
+     * 代理签约后变更代表主体、代理级别或行政区域时，旧合同仍保留为历史法律证据，
+     * 但绝不能继续为新主体或新区域提供业务权限。由账号维护链路显式调用此方法，
+     * 将当前开通记录退回待签状态，要求按照新的业务边界重新生成经营协议。
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public void invalidateForBindingChange(DistUser before, DistUser after) {
+        if ((before == null || !isAgent(before)) && (after == null || !isAgent(after))) {
+            return;
+        }
+        if (!hasMaterialBindingChange(before, after) || after == null || after.getId() == null) {
+            return;
+        }
+        DistAgentActivation activation = getByUserId(after.getId());
+        if (activation == null) {
+            return;
+        }
+        activation.setCompanyId(after.getCompanyId());
+        activation.setAgentLevel(resolveAgentLevel(after));
+        // 历史合同记录不删除，解除引用仅用于阻断它继续激活新的主体或区域。
+        activation.setContractRecordId(null);
+        activation.setActivationStatus(PREPARING);
+        activation.setActivatedAt(null);
+        activation.setFailureReason("代理主体、级别或行政区域已变更，请重新签署经营协议");
+        activation.setUpdateBy("agent-binding-changed");
+        activationMapper.updateById(activation);
+    }
+
+    private boolean hasMaterialBindingChange(DistUser before, DistUser after) {
+        if (before == null || after == null) {
+            return true;
+        }
+        return !Objects.equals(before.getCompanyId(), after.getCompanyId())
+            || before.getRoleType() != after.getRoleType()
+            || !Objects.equals(before.getProvinceName(), after.getProvinceName())
+            || !Objects.equals(before.getCityName(), after.getCityName())
+            || !Objects.equals(before.getDistrictName(), after.getDistrictName());
+    }
+
+    private String resolveAgentLevel(DistUser user) {
+        if (user == null || user.getRoleType() == null) {
+            return null;
+        }
+        return switch (user.getRoleType()) {
+            case PROVINCE_AGENT -> "province";
+            case CITY_AGENT -> "city";
+            case DISTRICT_AGENT -> "district";
+            default -> null;
+        };
     }
 
     @Transactional(rollbackFor = Exception.class)

@@ -30,6 +30,16 @@ public class DistRegionPromotionApplication extends BaseEntity {
     private String activeKey;
     private Long targetCompanyId;
     private Long agentUserId;
+    /** 资格开通生命周期：approved_pending_sign/signing/signed_pending_password/effective/sign_failed。 */
+    private String qualificationStatus;
+    /** 经营协议状态快照：pending_sign/signing/signed/cancelled。 */
+    private String contractStatus;
+    /** 由本申请生成的区域经营协议。 */
+    private Long contractRecordId;
+    private LocalDateTime contractSignedAt;
+    private LocalDateTime passwordSetupAt;
+    private LocalDateTime accountActivatedAt;
+    private String contractFailureReason;
     /** 升级申请沿用的原代理账号及其历史申请。 */
     private Long upgradeFromAgentUserId;
     private String upgradeFromLevel;

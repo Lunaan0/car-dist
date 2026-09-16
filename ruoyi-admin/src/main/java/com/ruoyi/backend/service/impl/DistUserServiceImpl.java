@@ -42,6 +42,7 @@ import com.ruoyi.backend.service.DistOrganizationTreeService;
 import com.ruoyi.backend.service.DistributorEligibilityService;
 import com.ruoyi.backend.service.IDistUserService;
 import com.ruoyi.backend.service.AppTokenService;
+import com.ruoyi.backend.service.AgentActivationService;
 import com.ruoyi.backend.service.StoreReferralService;
 import com.ruoyi.backend.utils.EnumUtils;
 import com.ruoyi.backend.utils.DistUserDisplayUtils;
@@ -93,6 +94,10 @@ public class DistUserServiceImpl extends ServiceImpl<DistUserMapper, DistUser> i
 
     @Autowired
     private DistributorEligibilityService distributorEligibilityService;
+
+    /** 代理主体、级别或区域变更后撤销旧合同对应的开通资格，避免旧合同跨区域继续生效。 */
+    @Autowired
+    private AgentActivationService agentActivationService;
 
     /** 代理区域上下级变化后的自动重绑；使用懒注入避免与区域服务形成启动期循环依赖。 */
     @Autowired
@@ -682,6 +687,7 @@ public class DistUserServiceImpl extends ServiceImpl<DistUserMapper, DistUser> i
         if (!updateById(existing)) {
             throw new ServiceException("修改账号失败");
         }
+        agentActivationService.invalidateForBindingChange(before, existing);
         refreshOrganizationRelations();
         regionalAgentOrganizationService.refreshRegionalAgentParents();
         distUserChangeLogService.record(existing.getId(), "PROFILE_UPDATE", "编辑档案", before, existing,
@@ -763,6 +769,7 @@ public class DistUserServiceImpl extends ServiceImpl<DistUserMapper, DistUser> i
         if (!updateById(distUser)) {
             throw new ServiceException("调整区域失败");
         }
+        agentActivationService.invalidateForBindingChange(before, distUser);
         distUserChangeLogService.record(distUser.getId(), "REGION_UPDATE", "调整区域", before, distUser,
             buildRegionSummary(before, distUser), dto.getRemark());
 
@@ -782,6 +789,7 @@ public class DistUserServiceImpl extends ServiceImpl<DistUserMapper, DistUser> i
                 }
                 updateBatchById(children);
                 for (DistUser child : children) {
+                    agentActivationService.invalidateForBindingChange(null, child);
                     distUserChangeLogService.record(child.getId(), "REGION_CASCADE", "级联区域同步", null, child,
                         "跟随上级同步区域为" + buildRegionText(child), dto.getRemark());
                 }

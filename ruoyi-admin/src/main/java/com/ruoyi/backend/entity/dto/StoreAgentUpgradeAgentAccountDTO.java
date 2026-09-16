@@ -15,5 +15,4 @@ public class StoreAgentUpgradeAgentAccountDTO {
 
     private String realName;
     private String phone;
-    private String password;
 }

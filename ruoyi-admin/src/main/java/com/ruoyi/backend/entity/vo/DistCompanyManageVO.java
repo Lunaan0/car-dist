@@ -5,6 +5,7 @@ import lombok.Data;
 
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.util.List;
 
 /** 分公司主体后台展示对象，证件号码不返回完整值。 */
 @Data
@@ -38,6 +39,8 @@ public class DistCompanyManageVO {
     private String tencentSignerMobile;
     private String tencentSealId;
     private String tencentStatus;
+    /** 当前主体缺少的腾讯企业资料原始字段名，前端负责决定标签和展示方式。 */
+    private List<String> tencentMissingItems;
     private Long storeId;
     private String status;
     private String remark;

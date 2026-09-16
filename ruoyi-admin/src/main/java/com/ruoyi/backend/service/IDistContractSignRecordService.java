@@ -67,6 +67,15 @@ public interface IDistContractSignRecordService extends IService<DistContractSig
     /** 为已绑定分公司主体的市代或区代生成分公司经营协议。 */
     AppContractDetailVO prepareRegionOperationContract(Long distUserId);
 
+    /** 原申请门店为已审核通过的区域资格申请生成或复用对应经营协议。 */
+    AppContractDetailVO prepareRegionPromotionContract(Long storeUserId, Long applicationId);
+
+    /** 原申请门店进入本申请的经营协议签署页。 */
+    ElectronicContractLaunchVO startRegionPromotionSigning(Long storeUserId, Long applicationId);
+
+    /** 原申请门店刷新本申请经营协议的签署会话。 */
+    ElectronicContractLaunchVO getRegionPromotionSigningSession(Long storeUserId, Long applicationId);
+
     /** 创建或复用正式电子签流程并返回短时效 App H5 签署地址；该入口不会隐式执行模拟签署。 */
     ElectronicContractLaunchVO startSigning(Long distUserId, Long recordId);
 

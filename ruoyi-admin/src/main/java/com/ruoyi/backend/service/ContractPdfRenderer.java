@@ -189,7 +189,7 @@ public class ContractPdfRenderer {
             case MARKETING_MANAGER -> "模拟营销经理合作协议";
             case STORE_COOPERATION -> "模拟门店合作协议";
             case AREA_AUTHORIZATION -> "模拟区域授权书";
-            case REGION_OPERATION -> "模拟区域运营协议";
+            case REGION_OPERATION, PROVINCE_OPERATION, CITY_OPERATION, DISTRICT_OPERATION -> "模拟区域运营协议";
         };
     }
 
@@ -200,7 +200,7 @@ public class ContractPdfRenderer {
             case MARKETING_MANAGER -> "本模拟协议仅验证营销经理资格流程，不建立劳动或合作关系。";
             case STORE_COOPERATION -> "本模拟协议仅验证门店资料归档，不授权门店开展经营活动。";
             case AREA_AUTHORIZATION -> "本模拟授权书仅验证区域资格流程，不授予任何区域经营权。";
-            case REGION_OPERATION -> "本模拟运营协议仅验证代理开通流程，不产生代理资格或经营授权。";
+            case REGION_OPERATION, PROVINCE_OPERATION, CITY_OPERATION, DISTRICT_OPERATION -> "本模拟运营协议仅验证代理开通流程，不产生代理资格或经营授权。";
         };
     }
 
