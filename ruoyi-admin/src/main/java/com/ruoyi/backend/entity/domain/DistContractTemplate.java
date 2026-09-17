@@ -3,9 +3,12 @@ package com.ruoyi.backend.entity.domain;
 import com.baomidou.mybatisplus.annotation.IdType;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
+import com.baomidou.mybatisplus.annotation.TableField;
 import com.ruoyi.common.core.domain.BaseEntity;
 import lombok.Data;
 import lombok.EqualsAndHashCode;
+
+import java.util.List;
 
 /** 电子合同模板主数据，模板编号不再写入部署文件。 */
 @Data
@@ -28,4 +31,8 @@ public class DistContractTemplate extends BaseEntity {
     private String applicableCompanyType;
     private String providerCode;
     private String enabled;
+
+    /** 不落在模板主表中的业务字段映射，供后台编辑和合同快照使用。 */
+    @TableField(exist = false)
+    private List<DistContractTemplateFieldMapping> fieldMappings;
 }

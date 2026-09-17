@@ -121,7 +121,7 @@ public class DistContractController {
     }
 
     /**
-     * 后台按企业主体查询腾讯电子签模板角色，用返回的 RecipientId 配置合同流程参与方。
+     * 后台按企业主体查询腾讯电子签模板角色，用返回的 RecipientId 保存公司×模板映射。
      * 该接口不会向浏览器返回腾讯云凭证或企业签署人敏感信息。
      */
     @Anonymous

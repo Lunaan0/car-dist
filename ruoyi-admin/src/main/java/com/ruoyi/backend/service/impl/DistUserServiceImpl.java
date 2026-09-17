@@ -675,9 +675,10 @@ public class DistUserServiceImpl extends ServiceImpl<DistUserMapper, DistUser> i
         DistUser existing = getRequiredUser(dto.getId());
         distAccessScopeService.assertUserAccessible(existing.getId(), false);
         DistUser before = copyUser(existing);
-        // 档案编辑不要求重新绑定上级账号。上级关系仍可在本表单中提交并接受完整校验，
-        // 但历史上级为空的账号也可以只修改姓名、手机号、状态等档案字段。
-        applySaveDto(existing, dto, true);
+        // 档案编辑不要求重新绑定上级账号。对于按旧规则建立、当前已不符合新层级规则的关系，
+        // 只要本次没有修改层级或上级，就允许继续编辑姓名、手机号等档案字段；主动调整组织关系时
+        // 仍执行完整的层级、数据权限和防循环校验。
+        applySaveDto(existing, dto, true, before);
         // 编辑组织档案允许与其他业务账号复用手机号，兼容同一手机号对应多个登录身份的场景。
         // 新增账号仍在 addDistUser 中执行手机号唯一校验；手机号格式由 DTO 和前端共同校验。
         if (isHierarchyChanged(before, existing)) {
@@ -1109,7 +1110,7 @@ public class DistUserServiceImpl extends ServiceImpl<DistUserMapper, DistUser> i
     }
 
     private void applySaveDto(DistUser distUser, DistUserManageSaveDTO dto) {
-        applySaveDto(distUser, dto, false);
+        applySaveDto(distUser, dto, false, null);
     }
 
     /**
@@ -1118,6 +1119,11 @@ public class DistUserServiceImpl extends ServiceImpl<DistUserMapper, DistUser> i
      * @param allowEmptyParent 是否允许编辑已有账号时暂不绑定上级；新增账号仍必须按组织规则绑定
      */
     private void applySaveDto(DistUser distUser, DistUserManageSaveDTO dto, boolean allowEmptyParent) {
+        applySaveDto(distUser, dto, allowEmptyParent, null);
+    }
+
+    private void applySaveDto(DistUser distUser, DistUserManageSaveDTO dto, boolean allowEmptyParent,
+                              DistUser original) {
         DistUserRoleType roleType = EnumUtils.getByCode(DistUserRoleType.class, dto.getRoleType());
         DistUserLevel level = EnumUtils.getByCode(DistUserLevel.class, dto.getLevel());
         validateManagedLevel(level);
@@ -1151,7 +1157,7 @@ public class DistUserServiceImpl extends ServiceImpl<DistUserMapper, DistUser> i
         // 门店、区域和上级关系会互相影响，所以放到字段映射完成后再集中修正和校验。
         normalizeStoreBinding(distUser);
         normalizeCompanyBinding(distUser);
-        validateUserForManagement(distUser, distUser.getId(), allowEmptyParent);
+        validateUserForManagement(distUser, distUser.getId(), allowEmptyParent, original);
     }
 
     /**
@@ -1191,11 +1197,28 @@ public class DistUserServiceImpl extends ServiceImpl<DistUserMapper, DistUser> i
     }
 
     private void validateUserForManagement(DistUser distUser, Long currentUserId, boolean allowEmptyParent) {
+        validateUserForManagement(distUser, currentUserId, allowEmptyParent, null);
+    }
+
+    private void validateUserForManagement(DistUser distUser, Long currentUserId, boolean allowEmptyParent,
+                                           DistUser original) {
         validateManagedLevel(distUser.getLevel());
         validateRoleLevel(distUser.getRoleType(), distUser.getLevel());
-        validateParent(distUser, currentUserId, allowEmptyParent);
+        if (isParentBindingChanged(original, distUser)) {
+            validateParent(distUser, currentUserId, allowEmptyParent);
+        }
         validateStore(distUser);
         validateCompanyHierarchy(distUser, allowEmptyParent);
+    }
+
+    /**
+     * 新增、独立绑定上下级以及实际修改层级/上级时必须重新校验组织关系；普通档案编辑则兼容
+     * 历史上已经存在的缺级挂载，避免旧数据导致姓名、手机号等无关字段永远无法保存。
+     */
+    private boolean isParentBindingChanged(DistUser original, DistUser current) {
+        return original == null
+            || original.getLevel() != current.getLevel()
+            || !Objects.equals(original.getParentId(), current.getParentId());
     }
 
     private void validateManagedLevel(DistUserLevel level) {

@@ -191,6 +191,7 @@ public class ContractManagementService {
                     && StringUtils.isNotBlank(company.getTencentSignerMobile()),
                 "status", StringUtils.defaultIfBlank(company.getTencentStatus(), "unknown")
             )).toList());
+        // 旧流程配置仅为历史合同审计保留，新合同不读取这些记录。
         result.put("flowConfigs", flowConfigMapper.selectList(new LambdaQueryWrapper<DistContractFlowConfig>()
             .eq(DistContractFlowConfig::getProviderCode, "tencent_ess")
             .orderByDesc(DistContractFlowConfig::getUpdateTime)).stream().map(config -> Map.of(
@@ -198,13 +199,14 @@ public class ContractManagementService {
                 "contractType", StringUtils.defaultString(config.getContractType()),
                 "templateCode", StringUtils.defaultString(config.getTemplateCode()),
                 "templateVersion", StringUtils.defaultString(config.getTemplateVersion()),
-                "status", StringUtils.defaultString(config.getStatus())
+                "status", StringUtils.defaultString(config.getStatus()), "legacyOnly", true
             )).toList());
-        result.put("managementMode", "腾讯电子签官方控制台");
+        result.put("managementMode", "腾讯电子签官方控制台 + 本系统主体/模板映射");
+        result.put("legacyFlowConfigRuntime", false);
         return result;
     }
 
-    /** 查询腾讯模板的角色 RecipientId，供后台维护电子签流程配置时使用。 */
+    /** 查询腾讯模板的角色 RecipientId，供后台维护公司×模板映射时核对使用。 */
     public Map<String, Object> tencentEssTemplateRecipients(Long companyId, String templateId) {
         return tencentEssProvider.describeTemplateRecipients(companyId, templateId);
     }
@@ -217,6 +219,7 @@ public class ContractManagementService {
     public Map<String, Object> providerReadiness() {
         String provider = StringUtils.defaultString(contractSignProperties.getDefaultProvider()).trim();
         List<String> blockers = new java.util.ArrayList<>();
+        List<String> warnings = new java.util.ArrayList<>();
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("defaultProvider", provider);
         // 密钥属于部署级敏感配置，只能在项目根目录 .env（本地）或部署平台环境变量中维护。
@@ -240,6 +243,14 @@ public class ContractManagementService {
             if (StringUtils.isBlank(tencentEssProperties.getCallbackVerifyToken())) {
                 blockers.add("请在 .env 或部署环境配置 TENCENT_ESS_CALLBACK_VERIFY_TOKEN");
             }
+            if (StringUtils.isBlank(tencentEssProperties.getCallbackEncryptionKey())
+                || tencentEssProperties.getCallbackEncryptionKey().getBytes(java.nio.charset.StandardCharsets.UTF_8).length != 32) {
+                blockers.add("请配置32字节的 TENCENT_ESS_CALLBACK_ENCRYPTION_KEY");
+            }
+            if (contractSignProperties.isProductionProfile()
+                && StringUtils.defaultString(tencentEssProperties.getEndpoint()).toLowerCase().contains(".test.")) {
+                blockers.add("生产环境不能使用腾讯电子签测试 Endpoint");
+            }
             if (tencentEssProperties.isSimulationEnabled()) {
                 blockers.add("正式腾讯电子签提供方必须关闭 TENCENT_ESS_SIMULATION_ENABLED");
             }
@@ -247,7 +258,7 @@ public class ContractManagementService {
                 .eq(DistContractSignRecord::getContractStatus, ContractStatus.PENDING_SIGN)
                 .eq(DistContractSignRecord::getProviderCode, "local_simulation"));
             if (pendingSimulationCount > 0) {
-                blockers.add("仍有 " + pendingSimulationCount + " 份本地模拟待签合同需要完成或取消");
+                warnings.add("仍有 " + pendingSimulationCount + " 份本地模拟待签合同；它们不会阻塞新腾讯合同");
             }
         }
         if ("local_simulation".equals(provider) && !tencentEssProperties.isSimulationEnabled()) {
@@ -259,6 +270,7 @@ public class ContractManagementService {
         }
         result.put("ready", blockers.isEmpty());
         result.put("blockers", blockers);
+        result.put("warnings", warnings);
         return result;
     }
 

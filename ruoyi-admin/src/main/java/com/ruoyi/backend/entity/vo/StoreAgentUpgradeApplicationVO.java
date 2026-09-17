@@ -37,6 +37,11 @@ public class StoreAgentUpgradeApplicationVO {
     private String status;
     private Long targetCompanyId;
     private String targetCompanyName;
+    private String targetCompanyType;
+    private String expectedCompanyType;
+    /** valid/pending_auto_repair/manual_review。 */
+    private String bindingStatus;
+    private String bindingMessage;
     private Long agentUserId;
     private Long upgradeFromAgentUserId;
     private String upgradeFromLevel;

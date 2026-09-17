@@ -1,6 +1,7 @@
 package com.ruoyi.agent.service;
 
 import com.ruoyi.agent.model.KnowledgeFragment;
+import com.ruoyi.agent.model.KnowledgeCurrentContent;
 import com.ruoyi.agent.model.KnowledgeIndexStatus;
 import com.ruoyi.agent.entity.AgentKnowledgeDocument;
 import com.ruoyi.agent.entity.AgentKnowledgeVersion;
@@ -52,4 +53,9 @@ public interface IAgentKnowledgeService {
      * 返回最近一次已完成的知识索引状态。
      */
     KnowledgeIndexStatus getStatus();
+
+    /**
+     * 读取当前稳定生效版本的原始 Markdown，供后台联调确认线上实际检索的知识内容。
+     */
+    KnowledgeCurrentContent getCurrentContent();
 }

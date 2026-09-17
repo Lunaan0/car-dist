@@ -26,7 +26,8 @@ public class AgentKnowledgeBootstrap implements ApplicationRunner {
         try {
             knowledgeService.ensureIndexed();
         } catch (RuntimeException exception) {
-            log.warn("客服知识库自动入库失败，可在依赖恢复后调用重新入库接口", exception);
+            // 知识正文可能很长且包含业务规则；启动日志只保留可定位的失败摘要，避免正文随 SQL 参数或堆栈泄露到控制台。
+            log.warn("客服知识库自动入库失败，可在依赖恢复后调用重新入库接口，原因={}", exception.getMessage());
         }
     }
 }

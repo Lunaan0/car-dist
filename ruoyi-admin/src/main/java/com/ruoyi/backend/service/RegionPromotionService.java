@@ -92,6 +92,11 @@ public class RegionPromotionService extends ServiceImpl<DistRegionPromotionAppli
     private static final String PROVINCE_KEY = "dist.region.promotion.province-threshold";
     private static final String SETUP_TOKEN_PREFIX = "app:agent:password:setup:";
     private static final String SETUP_SMS_SCENE = "store_agent_upgrade_password_setup";
+    /**
+     * 合同签署完成既可能由 App 发起，也可能由电子签回调触发。两种场景都没有后台
+     * LoginUser，审计字段不能依赖 SecurityUtils，而应明确标记为服务端签约动作。
+     */
+    private static final String CONTRACT_SIGNED_AUDIT_OPERATOR = "contract-signed";
 
     private final DistRegionPromotionApplicationMapper applicationMapper;
     private final DistRegionPromotionApplicationLogMapper logMapper;
@@ -664,7 +669,7 @@ public class RegionPromotionService extends ServiceImpl<DistRegionPromotionAppli
             activation.setAgentLevel(company.getCompanyType());
             activation.setActivationStatus(AgentActivationService.PREPARING);
             activation.setVersion(0);
-            activation.setCreateBy(SecurityUtils.getUsername());
+            activation.setCreateBy(CONTRACT_SIGNED_AUDIT_OPERATOR);
         }
         activation.setCompanyId(company.getId());
         activation.setAgentLevel(company.getCompanyType());
@@ -673,7 +678,7 @@ public class RegionPromotionService extends ServiceImpl<DistRegionPromotionAppli
             activation.setQualificationSourceType("referral_redemption");
             activation.setQualificationSourceId(application.getId());
         }
-        activation.setUpdateBy(SecurityUtils.getUsername());
+        activation.setUpdateBy(CONTRACT_SIGNED_AUDIT_OPERATOR);
         if (activation.getId() == null) {
             activationMapper.insert(activation);
         } else {
@@ -731,6 +736,60 @@ public class RegionPromotionService extends ServiceImpl<DistRegionPromotionAppli
         applicationMapper.updateById(application);
         appendLog(application, APPROVED, APPROVED, "system", agent.getId(), upgrade
             ? "升级经营协议已签署，代理资格已切换生效" : "经营协议已签署，等待原申请门店设置代理登录密码");
+    }
+
+    /** 签署地址成功创建后更新申请维度的展示状态，不影响已有升级账号的旧权限。 */
+    @Transactional(rollbackFor = Exception.class)
+    public void markContractPrepared(Long applicationId, Long contractRecordId) {
+        DistRegionPromotionApplication application = requireRegionalApplicationForUpdate(applicationId);
+        if (!APPROVED.equals(application.getStatus())) {
+            throw new ServiceException("资格申请尚未审核通过，暂不能生成经营协议");
+        }
+        if (contractRecordId == null) {
+            throw new ServiceException("区域经营协议生成失败");
+        }
+        if (Objects.equals(application.getContractRecordId(), contractRecordId)
+            && APPROVED_PENDING_SIGN.equals(qualificationStatus(application))) {
+            return;
+        }
+        application.setContractRecordId(contractRecordId);
+        application.setContractStatus(ContractStatus.PENDING_SIGN.getCode());
+        application.setQualificationStatus(APPROVED_PENDING_SIGN);
+        application.setContractFailureReason(null);
+        application.setUpdateBy("contract-prepared");
+        if (applicationMapper.updateById(application) != 1) {
+            throw new ServiceException("关联区域经营协议失败");
+        }
+        appendLog(application, APPROVED, APPROVED, "system", null, "已生成区域经营协议，等待签署");
+    }
+
+    /**
+     * 重建尚未发起腾讯流程的合同前，显式解除申请与旧合同的绑定。
+     * 调用方的合同作废、解绑和新合同生成共用同一事务，任一步失败都会整体回滚。
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public void clearUnstartedContractBinding(Long applicationId, Long contractRecordId) {
+        if (contractRecordId == null) {
+            return;
+        }
+        DistRegionPromotionApplication application = requireRegionalApplicationForUpdate(applicationId);
+        if (!Objects.equals(application.getContractRecordId(), contractRecordId)) {
+            return;
+        }
+        int updated = applicationMapper.update(null, new LambdaUpdateWrapper<DistRegionPromotionApplication>()
+            .eq(DistRegionPromotionApplication::getId, applicationId)
+            .eq(DistRegionPromotionApplication::getContractRecordId, contractRecordId)
+            .set(DistRegionPromotionApplication::getContractRecordId, null)
+            .set(DistRegionPromotionApplication::getContractStatus, null)
+            .set(DistRegionPromotionApplication::getContractFailureReason, null)
+            .set(DistRegionPromotionApplication::getUpdateBy, "contract-auto-rebuild"));
+        if (updated != 1) {
+            throw new ServiceException("解除旧区域经营协议绑定失败");
+        }
+        application.setContractRecordId(null);
+        application.setContractStatus(null);
+        appendLog(application, APPROVED, APPROVED, "system", null,
+            "旧经营协议冻结快照不完整，已自动解除绑定并重新生成");
     }
 
     /** 签署地址成功创建后更新申请维度的展示状态，不影响已有升级账号的旧权限。 */
@@ -902,6 +961,7 @@ public class RegionPromotionService extends ServiceImpl<DistRegionPromotionAppli
         row.setReleasedStoreCount(numberValue(progress.get("releasedCount")));
         row.setProgressText(String.valueOf(progress.get("displayText")));
         row.setTargetCompanyId(application.getTargetCompanyId());
+        row.setExpectedCompanyType(application.getTargetLevel());
         row.setAgentUserId(application.getAgentUserId());
         row.setUpgradeFromAgentUserId(application.getUpgradeFromAgentUserId());
         row.setUpgradeFromLevel(application.getUpgradeFromLevel());
@@ -930,13 +990,22 @@ public class RegionPromotionService extends ServiceImpl<DistRegionPromotionAppli
             row.setActivationStatus(activation == null ? null : activation.getActivationStatus());
             row.setPasswordSetupStatus(StringUtils.hasText(agent.getPassword()) ? "completed" : "pending");
         }
-        if (application.getTargetCompanyId() != null) {
-            try {
-                DistCompany company = companyService.getRequired(application.getTargetCompanyId());
-                row.setTargetCompanyName(company.getCompanyName());
-            } catch (ServiceException ignored) {
-                // 主体可能已归档，列表仍需保留申请事实并展示主体 ID。
-            }
+        DistCompany boundCompany = findCompany(application.getTargetCompanyId());
+        if (boundCompany != null) {
+            row.setTargetCompanyName(boundCompany.getCompanyName());
+            row.setTargetCompanyType(boundCompany.getCompanyType());
+        }
+        if (isValidBinding(application, boundCompany)) {
+            row.setBindingStatus("valid");
+            row.setBindingMessage("主体级别与申请区域一致");
+        } else {
+            boolean signing = SIGNING.equals(application.getQualificationStatus())
+                || SIGNED_PENDING_PASSWORD.equals(application.getQualificationStatus())
+                || EFFECTIVE.equals(application.getQualificationStatus())
+                || ContractStatus.SIGNED.getCode().equals(application.getContractStatus());
+            row.setBindingStatus(signing ? "manual_review" : "pending_auto_repair");
+            row.setBindingMessage(signing ? "电子签流程可能已发起，需核查后人工处理"
+                : "绑定主体不存在、停用或级别/区域不符；签约前将按唯一有效主体尝试修复");
         }
         return row;
     }
@@ -1608,14 +1677,111 @@ public class RegionPromotionService extends ServiceImpl<DistRegionPromotionAppli
 
     private void validateCompanyBinding(DistRegionPromotionApplication application, DistCompany company) {
         if (company == null || !"0".equals(company.getStatus())
+            || !isRegionalLevel(application.getTargetLevel())
             || !Objects.equals(application.getTargetLevel(), company.getCompanyType())
             || !Objects.equals(trim(application.getProvinceName()), trim(company.getProvinceName()))
             || (CITY.equals(application.getTargetLevel()) || DISTRICT.equals(application.getTargetLevel()))
                 && !Objects.equals(trim(application.getCityName()), trim(company.getCityName()))
             || DISTRICT.equals(application.getTargetLevel())
                 && !Objects.equals(trim(application.getDistrictName()), trim(company.getDistrictName()))) {
-            throw new ServiceException("分公司层级或行政区域与申请不匹配");
+            throw new ServiceException(company == null ? "申请未绑定有效分公司主体"
+                : "申请绑定主体类型或行政区域与申请不匹配");
         }
+    }
+
+    private boolean isRegionalLevel(String level) {
+        return PROVINCE.equals(level) || CITY.equals(level) || DISTRICT.equals(level);
+    }
+
+    /**
+     * 签约前锁定申请并修复历史主体错绑。只有唯一启用的同级同区域主体才允许自动替换，
+     * 防止把具有法律意义的合同主体在无法确定时猜测迁移。
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public DistRegionPromotionApplication repairAndValidateContractBinding(Long applicationId,
+                                                                            java.util.function.BooleanSupplier hasExternalEvidence) {
+        DistRegionPromotionApplication application = requireRegionalApplicationForUpdate(applicationId);
+        if (!APPROVED.equals(application.getStatus())) {
+            throw new ServiceException("资格申请尚未审核通过，暂不能签署经营协议");
+        }
+        if (!isRegionalLevel(application.getTargetLevel())) {
+            throw new ServiceException("资格申请目标级别无效，请联系管理员核查");
+        }
+        DistCompany current = findCompany(application.getTargetCompanyId());
+        if (isValidBinding(application, current)) {
+            validatePendingAgentBinding(application, current);
+            return application;
+        }
+        if (hasExternalEvidence.getAsBoolean()) {
+            throw new ServiceException("电子签流程已发起，主体不能自动调整，请联系管理员核查。");
+        }
+        List<DistCompany> candidates = companyService.listBindingCandidates(application.getTargetLevel()).stream()
+            .filter(item -> isValidBinding(application, item)).toList();
+        if (candidates.isEmpty()) {
+            throw new ServiceException("未找到该区域唯一可用的" + levelName(application.getTargetLevel()) + "分公司主体，请联系管理员维护。");
+        }
+        if (candidates.size() > 1) {
+            throw new ServiceException("该区域存在多个" + levelName(application.getTargetLevel()) + "分公司主体，请联系管理员确认签约主体。");
+        }
+        DistCompany replacement = candidates.get(0);
+        Long oldId = application.getTargetCompanyId();
+        application.setTargetCompanyId(replacement.getId());
+        application.setUpdateBy("region-promotion-binding-repair");
+        if (applicationMapper.updateById(application) != 1) throw new ServiceException("修复申请主体失败");
+        appendLog(application, APPROVED, APPROVED, "system", null,
+            "签约前自动修复主体绑定：旧主体=" + (oldId == null ? "空" : oldId)
+                + "，新主体=" + replacement.getId() + "，条件=" + application.getTargetLevel() + "/"
+                + areaKey(application.getTargetLevel(), application.getProvinceName(), application.getCityName(), application.getDistrictName()));
+
+        // 首次申请的待开通账号属于本申请，主体修复时同步其归属；升级账号留给签约完成流程迁移。
+        if (application.getUpgradeFromAgentUserId() == null && application.getAgentUserId() != null) {
+            DistUser agent = userService.getById(application.getAgentUserId());
+            if (agent != null && Boolean.TRUE.equals(agent.getStatus()) && "pending_contract".equalsIgnoreCase(agent.getJobStatus())) {
+                RegionalAgentOrganizationService.ParentResolution parent = resolveParent(replacement, application);
+                agent.setCompanyId(replacement.getId());
+                agent.setRoleType(roleType(application.getTargetLevel()));
+                agent.setLevel(level(agent.getRoleType()));
+                agent.setProvinceName(application.getProvinceName());
+                agent.setCityName(application.getCityName());
+                agent.setDistrictName(application.getDistrictName());
+                agent.setParentId(parent.getParent() == null ? null : parent.getParent().getId());
+                if (!userService.updateById(agent)) throw new ServiceException("同步代理账号主体失败");
+                DistAgentActivation activation = activationMapper.selectOne(new LambdaQueryWrapper<DistAgentActivation>()
+                    .eq(DistAgentActivation::getUserId, agent.getId()).last("LIMIT 1"));
+                if (activation != null) {
+                    activation.setCompanyId(replacement.getId());
+                    activation.setAgentLevel(application.getTargetLevel());
+                    if (activationMapper.updateById(activation) != 1) throw new ServiceException("同步代理激活记录主体失败");
+                }
+                regionalAgentOrganizationService.refreshRegionalAgentParents();
+            }
+        }
+        validateCompanyBinding(application, replacement);
+        validatePendingAgentBinding(application, replacement);
+        return application;
+    }
+
+    private boolean isValidBinding(DistRegionPromotionApplication application, DistCompany company) {
+        if (company == null || !"0".equals(company.getStatus()) || !isRegionalLevel(application.getTargetLevel())
+            || !Objects.equals(application.getTargetLevel(), company.getCompanyType())
+            || !Objects.equals(trim(application.getProvinceName()), trim(company.getProvinceName()))) return false;
+        if ((CITY.equals(application.getTargetLevel()) || DISTRICT.equals(application.getTargetLevel()))
+            && !Objects.equals(trim(application.getCityName()), trim(company.getCityName()))) return false;
+        return !DISTRICT.equals(application.getTargetLevel())
+            || Objects.equals(trim(application.getDistrictName()), trim(company.getDistrictName()));
+    }
+
+    private void validatePendingAgentBinding(DistRegionPromotionApplication application, DistCompany company) {
+        if (application.getAgentUserId() == null) throw new ServiceException("资格申请尚未绑定代理账号");
+        DistUser agent = userService.getById(application.getAgentUserId());
+        if (application.getUpgradeFromAgentUserId() != null) {
+            if (agent == null || !Objects.equals(agent.getId(), application.getUpgradeFromAgentUserId())
+                || findUpgradeSourceByAgent(application.getSourceStoreId(), agent.getId()) == null) {
+                throw new ServiceException("升级来源代理账号与原申请记录不一致，请联系管理员核对");
+            }
+            return;
+        }
+        validateAgentBinding(application, company, agent);
     }
 
     private void validateAgentBinding(DistRegionPromotionApplication application, DistCompany company, DistUser agent) {

@@ -4,6 +4,7 @@ import com.ruoyi.agent.entity.AgentKnowledgeDocument;
 import com.ruoyi.agent.entity.AgentKnowledgeRelease;
 import com.ruoyi.agent.entity.AgentKnowledgeVersion;
 import com.ruoyi.agent.model.KnowledgeIndexStatus;
+import com.ruoyi.agent.model.KnowledgeCurrentContent;
 import com.ruoyi.agent.model.KnowledgeSearchHit;
 import com.ruoyi.agent.model.dto.AgentKnowledgeReleaseRequest;
 import com.ruoyi.agent.model.dto.AgentKnowledgeReviewRequest;
@@ -70,6 +71,8 @@ public class AgentKnowledgeAdminController extends BaseController {
     public Result<AgentKnowledgeRelease> rollback(@PathVariable Long releaseId, @RequestBody(required = false) AgentKnowledgeReleaseRequest request) { return Result.success(adminService.rollback(releaseId, request)); }
     @Operation(summary = "查询知识库运行状态") @PreAuthorize("@ss.hasPermi('agent:knowledge:query')") @GetMapping("/runtime-status")
     public Result<KnowledgeIndexStatus> runtimeStatus() { return Result.success(knowledgeService.getStatus()); }
+    @Operation(summary = "查询当前生效知识库正文") @PreAuthorize("@ss.hasPermi('agent:knowledge:query')") @GetMapping("/current-content")
+    public Result<KnowledgeCurrentContent> currentContent() { return Result.success(knowledgeService.getCurrentContent()); }
     @Operation(summary = "测试指定版本检索") @PreAuthorize("@ss.hasPermi('agent:knowledge:query')") @PostMapping("/test-search")
     public Result<List<KnowledgeSearchHit>> testSearch(@RequestBody AgentKnowledgeSearchRequest request) {
         AgentKnowledgeVersion version = request.versionId() == null ? adminService.getPublishedVersion(request.documentId()) : adminService.getVersion(request.versionId());

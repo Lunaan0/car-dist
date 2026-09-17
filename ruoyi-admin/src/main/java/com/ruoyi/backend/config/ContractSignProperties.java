@@ -25,7 +25,11 @@ public class ContractSignProperties implements EnvironmentAware {
     @Override
     public void setEnvironment(Environment environment) {
         for (String profile : environment.getActiveProfiles()) {
-            if ("prod".equalsIgnoreCase(profile) || "production".equalsIgnoreCase(profile)) {
+            String normalized = profile == null ? "" : profile.trim().toLowerCase(java.util.Locale.ROOT);
+            if ("prod".equals(normalized) || "production".equals(normalized)
+                || normalized.startsWith("prod-") || normalized.startsWith("prod_")
+                || normalized.startsWith("prod.") || normalized.startsWith("production-")
+                || normalized.startsWith("production_") || normalized.startsWith("production.")) {
                 productionProfile = true;
                 return;
             }

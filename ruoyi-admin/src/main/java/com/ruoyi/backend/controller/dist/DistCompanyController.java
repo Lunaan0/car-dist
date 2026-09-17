@@ -1,9 +1,12 @@
 package com.ruoyi.backend.controller.dist;
 
 import com.baomidou.mybatisplus.core.metadata.IPage;
+import com.ruoyi.backend.entity.domain.DistContractTemplate;
 import com.ruoyi.backend.entity.dto.DistCompanySaveDTO;
+import com.ruoyi.backend.entity.dto.DistContractTemplateSaveDTO;
 import com.ruoyi.backend.entity.vo.DistCompanyManageVO;
 import com.ruoyi.backend.entity.vo.DistCompanyOptionVO;
+import com.ruoyi.backend.entity.vo.DistCompanyTemplateValidationVO;
 import com.ruoyi.backend.service.IDistCompanyService;
 import com.ruoyi.common.annotation.Log;
 import com.ruoyi.common.core.domain.Result;
@@ -101,4 +104,38 @@ public class DistCompanyController {
         return Result.success();
     }
 
+    @PreAuthorize("@ss.hasPermi('dist:company:list')")
+    @GetMapping("/{id}/tencent-validations")
+    public Result<List<DistCompanyTemplateValidationVO>> tencentValidations(@PathVariable Long id) {
+        return Result.success(companyService.listTencentTemplateValidations(id));
+    }
+
+    @Log(title = "腾讯电子签合同模板联机校验", businessType = BusinessType.UPDATE)
+    @PreAuthorize("@ss.hasPermi('dist:company:edit')")
+    @PostMapping("/{id}/tencent-verify/template/{templateId}")
+    public Result<DistCompanyTemplateValidationVO> verifyTencentTemplate(@PathVariable Long id,
+                                                                           @PathVariable Long templateId) {
+        return Result.success(companyService.verifyTencentTemplate(id, templateId));
+    }
+
+    @PreAuthorize("@ss.hasPermi('dist:company:list')")
+    @GetMapping("/template/list")
+    public Result<List<DistContractTemplate>> templates(String providerCode, String enabled) {
+        return Result.success(companyService.listTemplates(providerCode, enabled));
+    }
+
+    @Log(title = "电子合同模板维护", businessType = BusinessType.UPDATE)
+    @PreAuthorize("@ss.hasPermi('dist:company:edit')")
+    @PutMapping("/template")
+    public Result<Long> saveTemplate(@Valid @RequestBody DistContractTemplateSaveDTO dto) {
+        return Result.success(companyService.saveTemplate(dto));
+    }
+
+    @Log(title = "电子合同模板维护", businessType = BusinessType.DELETE)
+    @PreAuthorize("@ss.hasPermi('dist:company:remove')")
+    @DeleteMapping("/template/{id}")
+    public Result<Void> removeTemplate(@PathVariable Long id) {
+        companyService.removeTemplate(id);
+        return Result.success();
+    }
 }

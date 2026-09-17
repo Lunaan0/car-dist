@@ -34,7 +34,7 @@ public class AgentActivationService {
     public static final String PREPARING = "preparing";
     public static final String PENDING_SIGN = "pending_sign";
     public static final String SIGNING = "signing";
-    /** 合同已签但首次代理尚未由原申请门店设置登录密码。 */
+    /** 经营协议已签署，但首次申请仍须由原申请门店设置代理登录密码后才可生效。 */
     public static final String PENDING_PASSWORD = "pending_password";
     public static final String EFFECTIVE = "effective";
     public static final String SUSPENDED = "suspended";
@@ -143,47 +143,26 @@ public class AgentActivationService {
             .set(DistAgentActivation::getUpdateBy, "contract-signing"));
     }
 
-    public DistAgentActivation requireEffective(Long userId) {
-        DistUser user = requireAgent(userId);
-        DistAgentActivation activation = getByUserId(userId);
-        if (activation == null || !EFFECTIVE.equals(activation.getActivationStatus())) {
-            throw new ServiceException("代理尚未完成经营协议签约，当前功能暂未开通");
-        }
-        if (!Objects.equals(activation.getCompanyId(), user.getCompanyId())
-            || !Objects.equals(activation.getAgentLevel(), resolveAgentLevel(user))) {
-            throw new ServiceException("代理主体或级别已变更，须重新签署经营协议后才能使用当前权限");
-        }
-        DistContractSignRecord contract = activation.getContractRecordId() == null ? null
-            : contractMapper.selectById(activation.getContractRecordId());
-        if (contract == null || contract.getContractStatus() != ContractStatus.SIGNED
-            || !Objects.equals(contract.getUserId(), userId)
-            || !Objects.equals(contract.getPartyBCompanyId(), user.getCompanyId())) {
-            throw new ServiceException("代理当前主体未绑定有效经营协议，须重新签约后才能使用当前权限");
-        }
-        return activation;
-    }
-
     /**
-     * 代理签约后变更代表主体、代理级别或行政区域时，旧合同仍保留为历史法律证据，
-     * 但绝不能继续为新主体或新区域提供业务权限。由账号维护链路显式调用此方法，
-     * 将当前开通记录退回待签状态，要求按照新的业务边界重新生成经营协议。
+     * 代理账号的公司、层级或行政区域发生变化后，原经营协议不能继续作为新绑定的授权依据。
+     * 已发起或已归档的合同记录保留为法律审计事实；这里只撤销本地开通资格并要求重新签约。
+     * 级联区域调整没有变更前快照，调用方传入 {@code null} 时按已调整后的代理账号保守处理。
      */
     @Transactional(rollbackFor = Exception.class)
-    public void invalidateForBindingChange(DistUser before, DistUser after) {
-        if ((before == null || !isAgent(before)) && (after == null || !isAgent(after))) {
+    public void invalidateForBindingChange(DistUser before, DistUser current) {
+        if (!isAgent(current) || current.getId() == null) {
             return;
         }
-        if (!hasMaterialBindingChange(before, after) || after == null || after.getId() == null) {
+        if (before != null && !bindingChanged(before, current)) {
             return;
         }
-        DistAgentActivation activation = getByUserId(after.getId());
+        DistAgentActivation activation = getByUserId(current.getId());
         if (activation == null) {
             return;
         }
-        activation.setCompanyId(after.getCompanyId());
-        activation.setAgentLevel(resolveAgentLevel(after));
-        // 历史合同记录不删除，解除引用仅用于阻断它继续激活新的主体或区域。
         activation.setContractRecordId(null);
+        activation.setCompanyId(current.getCompanyId());
+        activation.setAgentLevel(roleLevel(current));
         activation.setActivationStatus(PREPARING);
         activation.setActivatedAt(null);
         activation.setFailureReason("代理主体、级别或行政区域已变更，请重新签署经营协议");
@@ -191,27 +170,21 @@ public class AgentActivationService {
         activationMapper.updateById(activation);
     }
 
-    private boolean hasMaterialBindingChange(DistUser before, DistUser after) {
-        if (before == null || after == null) {
-            return true;
-        }
-        return !Objects.equals(before.getCompanyId(), after.getCompanyId())
-            || before.getRoleType() != after.getRoleType()
-            || !Objects.equals(before.getProvinceName(), after.getProvinceName())
-            || !Objects.equals(before.getCityName(), after.getCityName())
-            || !Objects.equals(before.getDistrictName(), after.getDistrictName());
+    private boolean bindingChanged(DistUser before, DistUser current) {
+        return !Objects.equals(before.getCompanyId(), current.getCompanyId())
+            || before.getRoleType() != current.getRoleType()
+            || !Objects.equals(before.getProvinceName(), current.getProvinceName())
+            || !Objects.equals(before.getCityName(), current.getCityName())
+            || !Objects.equals(before.getDistrictName(), current.getDistrictName());
     }
 
-    private String resolveAgentLevel(DistUser user) {
-        if (user == null || user.getRoleType() == null) {
-            return null;
+    public DistAgentActivation requireEffective(Long userId) {
+        requireAgent(userId);
+        DistAgentActivation activation = getByUserId(userId);
+        if (activation == null || !EFFECTIVE.equals(activation.getActivationStatus())) {
+            throw new ServiceException("代理尚未完成经营协议签约，当前功能暂未开通");
         }
-        return switch (user.getRoleType()) {
-            case PROVINCE_AGENT -> "province";
-            case CITY_AGENT -> "city";
-            case DISTRICT_AGENT -> "district";
-            default -> null;
-        };
+        return activation;
     }
 
     @Transactional(rollbackFor = Exception.class)
@@ -274,7 +247,8 @@ public class AgentActivationService {
         // 模拟模式只验证本系统的组织、账号和合同场景，不伪造腾讯企业身份、印章或 RecipientId。
         result.put("signingReady", companyBindingReady && groupCompany != null
             && templateReady && (simulationEnabled || tencentReady));
-        // TODO(切换真实腾讯电子签): 生产环境必须关闭 simulationEnabled，并继续要求集团和代理公司均通过腾讯联机校验。
+        // 真实模式下 simulationEnabled 必须为 false，且集团与代理公司均需通过腾讯主体校验；
+        // 当前合同模板是否已通过联机校验，最终由签署服务按冻结模板再次收口。
         result.put("activationStatus", activation == null ? PREPARING : activation.getActivationStatus());
         result.put("contractRecordId", activation == null ? null : activation.getContractRecordId());
         result.put("activatedAt", activation == null ? null : activation.getActivatedAt());

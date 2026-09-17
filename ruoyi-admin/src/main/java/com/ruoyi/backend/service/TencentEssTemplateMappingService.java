@@ -121,11 +121,12 @@ public class TencentEssTemplateMappingService {
         if (record == null || record.getContractType() == null) {
             throw new ServiceException("合同类型不能为空，无法选择腾讯电子签映射");
         }
+        DistCompany businessCompany = businessCompanyId == null ? null : companyMapper.selectById(businessCompanyId);
+        String companyType = businessCompany == null ? null : businessCompany.getCompanyType();
+        assertRegionalCompanyType(record.getContractType(), companyType);
         if (StringUtils.isNotEmpty(record.getProviderCode())) {
             return;
         }
-        DistCompany businessCompany = businessCompanyId == null ? null : companyMapper.selectById(businessCompanyId);
-        String companyType = businessCompany == null ? null : businessCompany.getCompanyType();
         DistContractTemplate mapping = requireEnabled(record.getContractType(), companyType);
 
         record.setProviderCode(PROVIDER_CODE);
@@ -146,6 +147,7 @@ public class TencentEssTemplateMappingService {
 
     public DistContractTemplate requireEnabled(ContractType contractType, String companyType) {
         String contractTypeCode = contractType.getValue();
+        assertRegionalCompanyType(contractType, companyType);
         List<DistContractTemplate> candidates = templateMapper.selectList(
             new LambdaQueryWrapper<DistContractTemplate>()
                 .eq(DistContractTemplate::getTemplateKey, contractTypeCode)
@@ -168,6 +170,16 @@ public class TencentEssTemplateMappingService {
         DistContractTemplate selected = matched.get(0);
         assertComplete(selected);
         return selected;
+    }
+
+    private void assertRegionalCompanyType(ContractType contractType, String companyType) {
+        String contractTypeCode = contractType.getValue();
+        String requiredType = REQUIRED_COMPANY_TYPE.get(contractTypeCode);
+        if (requiredType != null && !requiredType.equals(normalize(companyType))) {
+            throw new ServiceException(mappingLabel(contractTypeCode, requiredType)
+                + "绑定主体类型错误：期望" + companyTypeLabel(requiredType)
+                + "，当前为" + companyTypeLabel(companyType));
+        }
     }
 
     private void validate(DistContractTemplateSaveDTO dto) {
@@ -255,6 +267,7 @@ public class TencentEssTemplateMappingService {
     }
 
     private String companyTypeLabel(String companyType) {
+        if (companyType == null) return "未绑定主体";
         return switch (companyType) {
             case "province" -> "省级代理";
             case "city" -> "市级代理";

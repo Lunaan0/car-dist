@@ -58,8 +58,8 @@ public final class AgentKnowledgeDocumentSplitter {
             int end = Math.min(section.length(), start + chunkSize);
             String content = section.substring(start, end).trim();
             if (!content.isEmpty()) {
-                // ID 只依赖资源名、标题和顺序；同一文档重新入库会覆盖旧 Hash，防止每次重建产生重复向量。
-                String idSeed = resourceName + ':' + title + ':' + chunks.size();
+                // 版本摘要必须参与 ID，保证灰度和回滚版本在 Redis 中拥有互不覆盖的向量记录。
+                String idSeed = resourceName + ':' + documentVersion + ':' + title + ':' + chunks.size();
                 String id = UUID.nameUUIDFromBytes(idSeed.getBytes(StandardCharsets.UTF_8)).toString();
                 chunks.add(new KnowledgeChunk(id, title, content));
             }

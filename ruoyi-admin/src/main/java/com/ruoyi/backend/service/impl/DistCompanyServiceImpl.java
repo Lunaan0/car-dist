@@ -6,13 +6,22 @@ import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
 import com.ruoyi.backend.entity.domain.DistCompany;
+import com.ruoyi.backend.entity.domain.DistContractTemplate;
+import com.ruoyi.backend.entity.domain.DistContractTemplateFieldMapping;
+import com.ruoyi.backend.entity.domain.DistCompanyTemplateValidation;
 import com.ruoyi.backend.entity.domain.DistStore;
 import com.ruoyi.backend.entity.domain.DistUser;
 import com.ruoyi.backend.entity.dto.DistCompanySaveDTO;
+import com.ruoyi.backend.entity.dto.DistContractTemplateSaveDTO;
+import com.ruoyi.backend.entity.dto.DistContractTemplateFieldMappingSaveDTO;
 import com.ruoyi.backend.entity.vo.DistCompanyManageVO;
 import com.ruoyi.backend.entity.vo.DistCompanyOptionVO;
+import com.ruoyi.backend.entity.vo.DistCompanyTemplateValidationVO;
 import com.ruoyi.backend.mapper.DistCompanyMapper;
 import com.ruoyi.backend.mapper.DistContractSignRecordMapper;
+import com.ruoyi.backend.mapper.DistContractTemplateMapper;
+import com.ruoyi.backend.mapper.DistContractTemplateFieldMappingMapper;
+import com.ruoyi.backend.mapper.DistCompanyTemplateValidationMapper;
 import com.ruoyi.backend.mapper.DistStoreMapper;
 import com.ruoyi.backend.mapper.DistUserMapper;
 import com.ruoyi.backend.service.IDistCompanyService;
@@ -26,7 +35,6 @@ import com.ruoyi.common.utils.bean.BeanUtils;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -47,6 +55,9 @@ public class DistCompanyServiceImpl extends ServiceImpl<DistCompanyMapper, DistC
     );
 
     private final DistCompanyMapper companyMapper;
+    private final DistContractTemplateMapper templateMapper;
+    private final DistContractTemplateFieldMappingMapper templateFieldMappingMapper;
+    private final DistCompanyTemplateValidationMapper templateValidationMapper;
     private final DistUserMapper userMapper;
     private final DistStoreMapper storeMapper;
     private final DistContractSignRecordMapper contractMapper;
@@ -140,6 +151,14 @@ public class DistCompanyServiceImpl extends ServiceImpl<DistCompanyMapper, DistC
         } else {
             companyMapper.updateById(entity);
         }
+        if (entity.getId() != null && !Objects.equals(oldTencentFingerprint, tencentFingerprint(entity))) {
+            templateValidationMapper.update(null, new LambdaUpdateWrapper<DistCompanyTemplateValidation>()
+                .eq(DistCompanyTemplateValidation::getCompanyId, entity.getId())
+                .set(DistCompanyTemplateValidation::getValidationStatus, "STALE")
+                .set(DistCompanyTemplateValidation::getValidationMessage, "腾讯主体配置已变更，请重新校验合同模板")
+                .set(DistCompanyTemplateValidation::getValidatedAt, null)
+                .set(DistCompanyTemplateValidation::getUpdateBy, SecurityUtils.getUsername()));
+        }
         // 主体新增或上级关系变化后，立即按行政区域重算代理账号父链；缺少真实上级时继续挂集团主公司。
         regionalAgentOrganizationService.refreshRegionalAgentParents();
         return entity.getId();
@@ -192,8 +211,7 @@ public class DistCompanyServiceImpl extends ServiceImpl<DistCompanyMapper, DistC
         DistCompany company = getRequired(id);
         try {
             assertLocalTencentCompanyReady(company);
-            // 主体校验只验证企业身份、经办人和印章。模板映射由独立入口维护，不能让某个
-            // 不相关合同类型缺少模板时阻塞当前公司的企业身份校验。
+            // 主体校验只访问企业身份、经办人和印章接口，不再读取全量合同模板。
             tencentEssProvider.verifyCompanyIdentity(company);
             updateTencentStatus(company, "ready");
         } catch (RuntimeException exception) {
@@ -201,6 +219,118 @@ public class DistCompanyServiceImpl extends ServiceImpl<DistCompanyMapper, DistC
                 ? "pending_verification" : "unconfigured");
             throw exception;
         }
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public DistCompanyTemplateValidationVO verifyTencentTemplate(Long companyId, Long templateId) {
+        DistCompany company = getRequired(companyId);
+        DistContractTemplate template = templateMapper.selectById(templateId);
+        if (template == null || !"tencent_ess".equals(template.getProviderCode())) {
+            throw new ServiceException("腾讯电子签合同模板不存在");
+        }
+        if (!"1".equals(template.getEnabled())) {
+            throw new ServiceException("已停用的合同模板不参与联机校验");
+        }
+        DistCompanyTemplateValidation validation = findTemplateValidation(companyId, templateId);
+        try {
+            /*
+             * 模板可被腾讯读取并不表示本企业身份、经办人和印章已经校验通过。
+             * 过去两项校验可独立执行，导致页面出现“模板已通过、主体未配置”，
+             * App 仍被签约前主体校验拦截。模板校验现在先复用真实主体联机校验：
+             * 只有腾讯确认主体可用时，才允许保存 PASSED 模板结果并把主体置为 ready。
+             */
+            verifyTencentConfiguration(companyId);
+            company = getRequired(companyId);
+            String subjectFingerprint = TencentContractMappingFingerprint.subject(company);
+            String templateFingerprint = TencentContractMappingFingerprint.template(template,
+                loadTemplateMappings(templateId));
+            template.setFieldMappings(loadTemplateMappings(templateId));
+            tencentEssProvider.verifyCompanyTemplate(company, template);
+            saveTemplateValidation(validation, companyId, templateId, "PASSED", "腾讯模板联机校验通过",
+                subjectFingerprint, templateFingerprint);
+        } catch (RuntimeException exception) {
+            // 主体校验异常也要体现在当前模板行，避免后台仍展示上一轮“已通过”的误导状态。
+            company = getRequired(companyId);
+            String subjectFingerprint = TencentContractMappingFingerprint.subject(company);
+            String templateFingerprint = TencentContractMappingFingerprint.template(template,
+                loadTemplateMappings(templateId));
+            saveTemplateValidation(validation, companyId, templateId, "FAILED",
+                truncateValidationMessage(exception.getMessage()), subjectFingerprint, templateFingerprint);
+        }
+        return toTemplateValidationVo(template, validation == null
+            ? findTemplateValidation(companyId, templateId) : validation);
+    }
+
+    @Override
+    public List<DistCompanyTemplateValidationVO> listTencentTemplateValidations(Long companyId) {
+        DistCompany company = getRequired(companyId);
+        List<DistCompanyTemplateValidation> validations = templateValidationMapper.selectList(
+            new LambdaQueryWrapper<DistCompanyTemplateValidation>()
+                .eq(DistCompanyTemplateValidation::getCompanyId, companyId));
+        Map<Long, DistCompanyTemplateValidation> byTemplate = new HashMap<>();
+        for (DistCompanyTemplateValidation validation : validations) {
+            byTemplate.put(validation.getTemplateId(), validation);
+        }
+        return templateMapper.selectList(new LambdaQueryWrapper<DistContractTemplate>()
+                .eq(DistContractTemplate::getProviderCode, "tencent_ess")
+                .eq(DistContractTemplate::getEnabled, "1")
+                .orderByAsc(DistContractTemplate::getTemplateKey))
+            .stream()
+            .map(template -> toTemplateValidationVo(template, byTemplate.get(template.getId())))
+            .toList();
+    }
+
+    @Override
+    public List<DistContractTemplate> listTemplates(String providerCode, String enabled) {
+        List<DistContractTemplate> templates = templateMapper.selectList(new LambdaQueryWrapper<DistContractTemplate>()
+            .eq(StringUtils.hasText(providerCode), DistContractTemplate::getProviderCode, providerCode)
+            .eq(StringUtils.hasText(enabled), DistContractTemplate::getEnabled, enabled)
+            .orderByAsc(DistContractTemplate::getTemplateKey));
+        templates.forEach(template -> template.setFieldMappings(loadTemplateMappings(template.getId())));
+        return templates;
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public Long saveTemplate(DistContractTemplateSaveDTO dto) {
+        DistContractTemplate entity = dto.getId() == null ? new DistContractTemplate() : templateMapper.selectById(dto.getId());
+        if (entity == null) {
+            throw new ServiceException("合同模板不存在");
+        }
+        BeanUtils.copyProperties(dto, entity, "id", "fieldMappings");
+        entity.setTemplateKey(dto.getTemplateKey().trim());
+        entity.setTemplateName(dto.getTemplateName().trim());
+        entity.setProviderCode(StringUtils.hasText(dto.getProviderCode()) ? dto.getProviderCode().trim() : "tencent_ess");
+        entity.setEnabled(StringUtils.hasText(dto.getEnabled()) ? dto.getEnabled() : "1");
+        entity.setUpdateBy(SecurityUtils.getUsername());
+        if (entity.getId() == null) {
+            entity.setCreateBy(SecurityUtils.getUsername());
+            templateMapper.insert(entity);
+        } else {
+            templateMapper.updateById(entity);
+        }
+        saveTemplateFieldMappings(entity.getId(), dto.getFieldMappings());
+        // 模板配置变更只使该模板的主体×模板校验失效，不影响主体级状态或其他合同类型。
+        templateValidationMapper.update(null, new LambdaUpdateWrapper<DistCompanyTemplateValidation>()
+            .eq(DistCompanyTemplateValidation::getTemplateId, entity.getId())
+            .set(DistCompanyTemplateValidation::getValidationStatus, "STALE")
+            .set(DistCompanyTemplateValidation::getValidationMessage, "模板配置已变更，请重新联机校验")
+            .set(DistCompanyTemplateValidation::getValidatedAt, null)
+            .set(DistCompanyTemplateValidation::getUpdateBy, SecurityUtils.getUsername()));
+        return entity.getId();
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void removeTemplate(Long id) {
+        if (templateMapper.deleteById(id) == 0) {
+            throw new ServiceException("合同模板不存在");
+        }
+        templateFieldMappingMapper.delete(new LambdaQueryWrapper<DistContractTemplateFieldMapping>()
+            .eq(DistContractTemplateFieldMapping::getTemplateId, id));
+        templateValidationMapper.delete(new LambdaQueryWrapper<DistCompanyTemplateValidation>()
+            .eq(DistCompanyTemplateValidation::getTemplateId, id));
     }
 
     @Override
@@ -354,8 +484,6 @@ public class DistCompanyServiceImpl extends ServiceImpl<DistCompanyMapper, DistC
         return StringUtils.hasText(company.getTencentOrganizationId())
             && StringUtils.hasText(company.getTencentOrganizationName())
             && StringUtils.hasText(company.getTencentOperatorUserId())
-            && StringUtils.hasText(company.getTencentSignerName())
-            && StringUtils.hasText(company.getTencentSignerMobile())
             && StringUtils.hasText(company.getTencentSealId());
     }
 
@@ -363,10 +491,99 @@ public class DistCompanyServiceImpl extends ServiceImpl<DistCompanyMapper, DistC
         if (!"0".equals(company.getStatus())) {
             throw new ServiceException("分公司主体已停用，不能进行腾讯电子签联机校验");
         }
-        List<String> missingItems = tencentMissingItems(company);
-        if (!missingItems.isEmpty()) {
-            throw new ServiceException("腾讯电子签主体资料缺少：" + String.join("、", missingItems));
+        if (!hasCompleteTencentIdentity(company)) {
+            throw new ServiceException("腾讯企业身份、企业名称、经办人或印章配置不完整");
         }
+    }
+
+    private List<DistContractTemplateFieldMapping> loadTemplateMappings(Long templateId) {
+        if (templateId == null) return List.of();
+        return templateFieldMappingMapper.selectList(new LambdaQueryWrapper<DistContractTemplateFieldMapping>()
+            .eq(DistContractTemplateFieldMapping::getTemplateId, templateId)
+            .orderByAsc(DistContractTemplateFieldMapping::getId));
+    }
+
+    private void saveTemplateFieldMappings(Long templateId,
+                                           List<DistContractTemplateFieldMappingSaveDTO> mappings) {
+        if (templateId == null || mappings == null) return;
+        templateFieldMappingMapper.delete(new LambdaQueryWrapper<DistContractTemplateFieldMapping>()
+            .eq(DistContractTemplateFieldMapping::getTemplateId, templateId));
+        Map<String, Boolean> seenComponents = new HashMap<>();
+        for (DistContractTemplateFieldMappingSaveDTO dto : mappings) {
+            if (dto == null || !StringUtils.hasText(dto.getComponentName())
+                || !StringUtils.hasText(dto.getSourceKey())) {
+                throw new ServiceException("模板字段映射必须填写腾讯控件名和业务字段名");
+            }
+            String componentName = dto.getComponentName().trim();
+            if (seenComponents.put(componentName, Boolean.TRUE) != null) {
+                throw new ServiceException("模板字段映射控件不能重复：" + componentName);
+            }
+            DistContractTemplateFieldMapping entity = new DistContractTemplateFieldMapping();
+            entity.setTemplateId(templateId);
+            entity.setComponentName(componentName);
+            entity.setSourceKey(dto.getSourceKey().trim());
+            entity.setValueType(StringUtils.hasText(dto.getValueType()) ? dto.getValueType().trim() : "TEXT");
+            entity.setTransformType(StringUtils.hasText(dto.getTransformType()) ? dto.getTransformType().trim() : "TEXT");
+            entity.setRequired(Boolean.TRUE.equals(dto.getRequired()));
+            entity.setDefaultValue(dto.getDefaultValue());
+            entity.setEnabled(StringUtils.hasText(dto.getEnabled()) ? dto.getEnabled().trim() : "1");
+            entity.setCreateBy(SecurityUtils.getUsername());
+            entity.setUpdateBy(SecurityUtils.getUsername());
+            templateFieldMappingMapper.insert(entity);
+        }
+    }
+
+    private DistCompanyTemplateValidation findTemplateValidation(Long companyId, Long templateId) {
+        return templateValidationMapper.selectOne(new LambdaQueryWrapper<DistCompanyTemplateValidation>()
+            .eq(DistCompanyTemplateValidation::getCompanyId, companyId)
+            .eq(DistCompanyTemplateValidation::getTemplateId, templateId)
+            .last("LIMIT 1"), false);
+    }
+
+    private void saveTemplateValidation(DistCompanyTemplateValidation entity, Long companyId, Long templateId,
+                                        String status, String message, String subjectFingerprint,
+                                        String templateFingerprint) {
+        if (entity == null) {
+            entity = new DistCompanyTemplateValidation();
+            entity.setCompanyId(companyId);
+            entity.setTemplateId(templateId);
+            entity.setCreateBy(SecurityUtils.getUsername());
+        }
+        entity.setValidationStatus(status);
+        entity.setValidationMessage(message);
+        entity.setSubjectFingerprint(subjectFingerprint);
+        entity.setTemplateFingerprint(templateFingerprint);
+        entity.setValidatedAt(java.time.LocalDateTime.now());
+        entity.setUpdateBy(SecurityUtils.getUsername());
+        if (entity.getId() == null) templateValidationMapper.insert(entity);
+        else templateValidationMapper.updateById(entity);
+    }
+
+    private DistCompanyTemplateValidationVO toTemplateValidationVo(DistContractTemplate template,
+                                                                     DistCompanyTemplateValidation validation) {
+        DistCompanyTemplateValidationVO vo = new DistCompanyTemplateValidationVO();
+        vo.setCompanyId(validation == null ? null : validation.getCompanyId());
+        vo.setTemplateId(template.getId());
+        vo.setTemplateKey(template.getTemplateKey());
+        vo.setTemplateName(template.getTemplateName());
+        vo.setTemplateCode(template.getTemplateCode());
+        vo.setTemplateVersion(template.getTemplateVersion());
+        vo.setApplicableCompanyType(template.getApplicableCompanyType());
+        vo.setEnabled(template.getEnabled());
+        if (validation != null) {
+            vo.setValidationStatus(validation.getValidationStatus());
+            vo.setValidationMessage(validation.getValidationMessage());
+            vo.setSubjectFingerprint(validation.getSubjectFingerprint());
+            vo.setTemplateFingerprint(validation.getTemplateFingerprint());
+            vo.setValidatedAt(validation.getValidatedAt());
+        }
+        return vo;
+    }
+
+    private String truncateValidationMessage(String message) {
+        if (!StringUtils.hasText(message)) return "腾讯电子签模板联机校验失败";
+        String text = message.trim();
+        return text.length() <= 500 ? text : text.substring(0, 500);
     }
 
     private void updateTencentStatus(DistCompany company, String status) {
@@ -390,19 +607,7 @@ public class DistCompanyServiceImpl extends ServiceImpl<DistCompanyMapper, DistC
         BeanUtils.copyTo(company, vo);
         vo.setMaskedLegalPersonIdCardNo(maskIdCard(company.getLegalPersonIdCardNo()));
         vo.setParentName(parentNames.getOrDefault(company.getParentId(), ""));
-        vo.setTencentMissingItems(tencentMissingItems(company));
         return vo;
-    }
-
-    private List<String> tencentMissingItems(DistCompany company) {
-        List<String> missing = new ArrayList<>();
-        if (!StringUtils.hasText(company.getTencentOrganizationId())) missing.add("企业 ID");
-        if (!StringUtils.hasText(company.getTencentOrganizationName())) missing.add("腾讯企业名称");
-        if (!StringUtils.hasText(company.getTencentOperatorUserId())) missing.add("经办人 ID");
-        if (!StringUtils.hasText(company.getTencentSealId())) missing.add("印章 ID");
-        if (!StringUtils.hasText(company.getTencentSignerName())) missing.add("企业签署人");
-        if (!StringUtils.hasText(company.getTencentSignerMobile())) missing.add("签署人手机号");
-        return missing;
     }
 
     private DistCompanyOptionVO toOptionVo(DistCompany company) {

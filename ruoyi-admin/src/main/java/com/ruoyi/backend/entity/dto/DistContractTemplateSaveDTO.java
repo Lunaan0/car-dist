@@ -3,6 +3,8 @@ package com.ruoyi.backend.entity.dto;
 import jakarta.validation.constraints.NotBlank;
 import lombok.Data;
 
+import java.util.List;
+
 /** 后台维护腾讯电子签合同模板编号。 */
 @Data
 public class DistContractTemplateSaveDTO {
@@ -20,4 +22,6 @@ public class DistContractTemplateSaveDTO {
     private String providerCode;
     private String enabled;
     private String remark;
+    /** 发起方控件字段映射；腾讯流程和签署控件本身不在本系统复制维护。 */
+    private List<DistContractTemplateFieldMappingSaveDTO> fieldMappings;
 }

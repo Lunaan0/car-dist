@@ -87,6 +87,11 @@ public class DistContractSignRecord extends BaseEntity {
      */
     private String templateVersion;
 
+    /** 创建合同时命中的模板主数据及其映射摘要；历史合同可能为空。 */
+    private Long templateId;
+    private String templateFingerprint;
+    private String templateFieldMappingSnapshot;
+
     /** 合同创建时冻结的流程配置版本；配置发布后不得改写已发起合同。 */
     private Long flowConfigId;
     private Integer flowConfigVersion;
@@ -98,6 +103,8 @@ public class DistContractSignRecord extends BaseEntity {
      */
     private String organizationRecipientId;
     private String personRecipientId;
+    /** 双企业腾讯模板的乙方企业参与方 ID；旧合同为空时回退使用 personRecipientId。 */
+    private String counterpartyOrganizationRecipientId;
 
     /**
      * 合同正文快照(JSON/HTML/纯文本)
@@ -164,8 +171,6 @@ public class DistContractSignRecord extends BaseEntity {
     /** 最近一次已成功处理的腾讯 MsgId，便于后台审计且不保存回调明文。 */
     private String providerCallbackMessageId;
     private String providerStatus;
-    /** 腾讯流程拒签、过期、撤销或文档生成失败时的可审计原因，不承载合同正文。 */
-    private String providerFailureReason;
     private LocalDateTime providerStatusChangedAt;
 
     /** 已签合同和证据归档信息；业务合同仅在归档完成后生效。 */

@@ -5,10 +5,10 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.ruoyi.backend.config.ContractSignProperties;
 import com.ruoyi.backend.config.TencentEssProperties;
 import com.ruoyi.backend.entity.domain.DistCompany;
-import com.ruoyi.backend.entity.domain.DistContractFlowConfig;
-import com.ruoyi.backend.entity.domain.DistContractFlowParticipant;
 import com.ruoyi.backend.entity.domain.DistContractParticipant;
 import com.ruoyi.backend.entity.domain.DistContractSignRecord;
+import com.ruoyi.backend.entity.domain.DistContractTemplate;
+import com.ruoyi.backend.entity.domain.DistContractTemplateFieldMapping;
 import com.ruoyi.backend.entity.dto.TencentEssTestContractCreateDTO;
 import com.ruoyi.backend.entity.vo.ContractManageDetailVO;
 import com.ruoyi.backend.enums.ContractBizType;
@@ -17,6 +17,9 @@ import com.ruoyi.backend.enums.ContractType;
 import com.ruoyi.backend.mapper.DistCompanyMapper;
 import com.ruoyi.backend.mapper.DistContractParticipantMapper;
 import com.ruoyi.backend.mapper.DistContractSignRecordMapper;
+import com.ruoyi.backend.mapper.DistContractTemplateMapper;
+import com.ruoyi.backend.mapper.DistContractTemplateFieldMappingMapper;
+import com.ruoyi.backend.service.impl.TencentContractMappingFingerprint;
 import com.ruoyi.common.exception.ServiceException;
 import com.ruoyi.common.utils.uuid.IdUtils;
 import lombok.RequiredArgsConstructor;
@@ -36,11 +39,11 @@ import java.util.Map;
 public class TencentEssTestContractService {
     private final ContractSignProperties contractSignProperties;
     private final TencentEssProperties tencentEssProperties;
-    private final ElectronicSignChannelRoutingService channelRoutingService;
-    private final ContractFlowConfigResolver flowConfigResolver;
     private final DistCompanyMapper companyMapper;
     private final DistContractSignRecordMapper contractMapper;
     private final DistContractParticipantMapper participantMapper;
+    private final DistContractTemplateMapper templateMapper;
+    private final DistContractTemplateFieldMappingMapper templateFieldMappingMapper;
     private final ElectronicSignProviderRegistry providerRegistry;
     private final ContractManagementService contractManagementService;
     private final ObjectMapper objectMapper;
@@ -85,11 +88,11 @@ public class TencentEssTestContractService {
         record.setArchiveStatus("waiting_signature");
         record.setSignChannel("admin_test");
         record.setCreateBy("admin:tencent-ess-test");
-        freezeChannelAndValidateFlow(record);
+        DistContractTemplate template = freezeDirectTemplate(record);
         record.setContentSnapshot(snapshot(record, now));
         if (contractMapper.insert(record) != 1) throw new ServiceException("保存腾讯测试合同失败");
 
-        List<DistContractParticipant> participants = createParticipants(record, dto, partyA, partyB);
+        List<DistContractParticipant> participants = createParticipants(record, dto, partyA, partyB, template);
         if (participants.size() != 3) throw new ServiceException("腾讯测试流程必须配置三方参与人");
         String flowId = providerRegistry.require("tencent_ess").createAndStartFlow(record, participants);
         record.setProviderFlowId(flowId);
@@ -104,8 +107,6 @@ public class TencentEssTestContractService {
         if (!contractSignProperties.isTestElectronicSignEnabled()) throw new ServiceException("腾讯测试合同开关未开启");
         if (!tencentEssProperties.isEnabled() || tencentEssProperties.isSimulationEnabled()
             || tencentEssProperties.isSimulationAllowed()) throw new ServiceException("腾讯真实测试渠道配置不完整或仍处于模拟模式");
-        List<String> blockers = channelRoutingService.tencentReadinessBlockers();
-        if (!blockers.isEmpty()) throw new ServiceException("腾讯测试渠道不可用：" + String.join("；", blockers));
     }
 
     private DistCompany requireCompany(Long id, String label) {
@@ -121,11 +122,7 @@ public class TencentEssTestContractService {
         if (!"ready".equals(partyA.getTencentStatus()) || !"ready".equals(partyB.getTencentStatus())) throw new ServiceException("总公司和分公司必须通过腾讯主体联机校验");
         if (StringUtils.isBlank(partyA.getTencentOrganizationId()) || StringUtils.isBlank(partyB.getTencentOrganizationId())
             || StringUtils.isBlank(partyA.getTencentOperatorUserId()) || StringUtils.isBlank(partyB.getTencentOperatorUserId())
-            || StringUtils.isBlank(partyA.getTencentSealId()) || StringUtils.isBlank(partyB.getTencentSealId())
-            || StringUtils.isBlank(partyA.getTencentSignerName()) || StringUtils.isBlank(partyB.getTencentSignerName())
-            || StringUtils.isBlank(partyA.getTencentSignerMobile()) || StringUtils.isBlank(partyB.getTencentSignerMobile())) {
-            throw new ServiceException("总公司和分公司腾讯组织、经办人、企业签署人或印章配置不完整");
-        }
+            || StringUtils.isBlank(partyA.getTencentSealId()) || StringUtils.isBlank(partyB.getTencentSealId())) throw new ServiceException("总公司和分公司腾讯组织、经办人或印章配置不完整");
         Long parent = partyB.getParentId();
         boolean belongs = false;
         for (int i = 0; i < 12 && parent != null; i++) {
@@ -136,43 +133,77 @@ public class TencentEssTestContractService {
         if (!belongs) throw new ServiceException("分公司不隶属于指定总公司");
     }
 
-    private void freezeChannelAndValidateFlow(DistContractSignRecord record) {
-        channelRoutingService.freezeForNewRecord(record, record.getPartyBCompanyId());
-        if (!"tencent_ess".equals(record.getProviderCode()) || record.getFlowConfigId() == null) throw new ServiceException("未选中腾讯测试渠道");
-        List<DistContractFlowParticipant> rules = flowConfigResolver.participants(record.getFlowConfigId());
-        Map<String, DistContractFlowParticipant> byRole = new LinkedHashMap<>();
-        for (DistContractFlowParticipant rule : rules) byRole.put(rule.getParticipantRole(), rule);
-        if (!byRole.keySet().containsAll(List.of("party_a_company", "party_b_company", "district_partner"))) throw new ServiceException("已发布流程必须配置总公司、分公司和个人三方");
-        DistContractFlowConfig flow = flowConfigResolver.requireFrozenFlowConfig(record);
-        if (!ContractBizType.TEST_ELECTRONIC_SIGN.getValue().equals(flow.getMatchBizType())) {
-            throw new ServiceException("腾讯测试流程必须明确匹配 test_electronic_sign 业务类型");
+    /** 测试合同也只读取公司×腾讯模板映射，不再要求本地流程或渠道配置。 */
+    private DistContractTemplate freezeDirectTemplate(DistContractSignRecord record) {
+        DistContractTemplate template = templateMapper.selectList(new LambdaQueryWrapper<DistContractTemplate>()
+            .eq(DistContractTemplate::getTemplateKey, "district_operation")
+            .eq(DistContractTemplate::getProviderCode, "tencent_ess")
+            .eq(DistContractTemplate::getEnabled, "1")
+            .and(wrapper -> wrapper.isNull(DistContractTemplate::getApplicableCompanyType)
+                .or().eq(DistContractTemplate::getApplicableCompanyType, "district"))
+            .orderByAsc(DistContractTemplate::getId)).stream()
+            .filter(item -> StringUtils.isBlank(item.getApplicableCompanyType())
+                || "district".equals(item.getApplicableCompanyType()))
+            .findFirst().orElse(null);
+        if (template == null) throw new ServiceException("尚未配置启用的 district_operation 腾讯模板");
+        if (StringUtils.isBlank(template.getTemplateCode()) || StringUtils.isBlank(template.getTemplateVersion())
+            || StringUtils.isBlank(template.getOrganizationRecipientId())
+            || StringUtils.isBlank(template.getCounterpartyOrganizationRecipientId())
+            || StringUtils.isBlank(template.getPersonRecipientId())) {
+            throw new ServiceException("district_operation 模板必须配置模板 ID、版本及三方 RecipientId");
         }
-        if (!Boolean.FALSE.equals(flow.getUnordered())) throw new ServiceException("腾讯测试流程必须使用有序签署");
-        if (byRole.get("party_a_company").getSignOrder() != 1 || byRole.get("party_b_company").getSignOrder() != 1 || byRole.get("district_partner").getSignOrder() != 2) throw new ServiceException("腾讯测试流程签署顺序必须为1、1、2");
-        record.setOrganizationRecipientId(byRole.get("party_a_company").getRecipientId());
-        record.setPersonRecipientId(byRole.get("district_partner").getRecipientId());
+        List<DistContractTemplateFieldMapping> mappings = templateFieldMappingMapper.selectList(
+            new LambdaQueryWrapper<DistContractTemplateFieldMapping>()
+                .eq(DistContractTemplateFieldMapping::getTemplateId, template.getId())
+                .orderByAsc(DistContractTemplateFieldMapping::getId));
+        record.setProviderCode("tencent_ess");
+        record.setElectronicSignChannelConfigId(null);
+        record.setElectronicSignChannelVersion(0);
+        record.setElectronicSignChannelSnapshot("{\"providerCode\":\"tencent_ess\",\"source\":\"company_template_mapping\"}");
+        record.setTemplateId(template.getId());
+        record.setTemplateCode(template.getTemplateCode());
+        record.setTemplateVersion(template.getTemplateVersion());
+        record.setOrganizationRecipientId(template.getOrganizationRecipientId());
+        record.setCounterpartyOrganizationRecipientId(template.getCounterpartyOrganizationRecipientId());
+        record.setPersonRecipientId(template.getPersonRecipientId());
+        record.setTemplateFingerprint(TencentContractMappingFingerprint.template(template, mappings));
+        try {
+            record.setTemplateFieldMappingSnapshot(objectMapper.writeValueAsString(mappings));
+        } catch (Exception exception) {
+            throw new ServiceException("冻结腾讯测试模板字段映射失败");
+        }
+        return template;
     }
 
-    private List<DistContractParticipant> createParticipants(DistContractSignRecord record, TencentEssTestContractCreateDTO dto, DistCompany partyA, DistCompany partyB) {
+    private List<DistContractParticipant> createParticipants(DistContractSignRecord record, TencentEssTestContractCreateDTO dto, DistCompany partyA, DistCompany partyB, DistContractTemplate template) {
         List<DistContractParticipant> result = new ArrayList<>();
-        for (DistContractFlowParticipant rule : flowConfigResolver.participants(record.getFlowConfigId())) {
-            DistContractParticipant participant = new DistContractParticipant();
-            participant.setContractRecordId(record.getId());
-            participant.setParticipantRole(rule.getParticipantRole());
-            participant.setParticipantType(rule.getParticipantType());
-            participant.setProviderParticipantId(rule.getRecipientId());
-            participant.setSignOrder(rule.getSignOrder());
-            participant.setSignStatus("pending");
-            participant.setCreateTime(LocalDateTime.now());
-            participant.setUpdateTime(LocalDateTime.now());
-            if ("party_a_company".equals(rule.getParticipantRole())) { participant.setOrganizationId(partyA.getId()); participant.setParticipantName(companyName(partyA)); }
-            else if ("party_b_company".equals(rule.getParticipantRole())) { participant.setOrganizationId(partyB.getId()); participant.setParticipantName(companyName(partyB)); }
-            else if ("district_partner".equals(rule.getParticipantRole())) { participant.setParticipantName(dto.getSignerName().trim()); participant.setParticipantMobile(dto.getSignerMobile().trim()); participant.setParticipantIdCardNo(dto.getSignerIdCardNo().trim()); }
-            else throw new ServiceException("测试流程包含未知参与方角色：" + rule.getParticipantRole());
-            participantMapper.insert(participant);
-            result.add(participant);
-        }
+        result.add(insertParticipant(record, "party_a_company", "organization", template.getOrganizationRecipientId(),
+            partyA.getId(), companyName(partyA), null, null, 1));
+        result.add(insertParticipant(record, "party_b_company", "organization", template.getCounterpartyOrganizationRecipientId(),
+            partyB.getId(), companyName(partyB), null, null, 1));
+        result.add(insertParticipant(record, "district_partner", "person", template.getPersonRecipientId(),
+            null, dto.getSignerName().trim(), dto.getSignerMobile().trim(), dto.getSignerIdCardNo().trim(), 2));
         return result;
+    }
+
+    private DistContractParticipant insertParticipant(DistContractSignRecord record, String role, String type,
+                                                       String recipientId, Long organizationId, String name,
+                                                       String mobile, String idCard, int signOrder) {
+        DistContractParticipant participant = new DistContractParticipant();
+        participant.setContractRecordId(record.getId());
+        participant.setParticipantRole(role);
+        participant.setParticipantType(type);
+        participant.setProviderParticipantId(recipientId);
+        participant.setOrganizationId(organizationId);
+        participant.setParticipantName(name);
+        participant.setParticipantMobile(mobile);
+        participant.setParticipantIdCardNo(idCard);
+        participant.setSignOrder(signOrder);
+        participant.setSignStatus("pending");
+        participant.setCreateTime(LocalDateTime.now());
+        participant.setUpdateTime(LocalDateTime.now());
+        participantMapper.insert(participant);
+        return participant;
     }
 
     private String snapshot(DistContractSignRecord record, LocalDateTime createdAt) {
