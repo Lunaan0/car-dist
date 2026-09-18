@@ -144,7 +144,7 @@ public class ContractPdfRenderer {
             + "</td></tr><tr><th>签署人</th><td>" + escape(record.getSignerName())
             + "</td></tr></table>"
             + "<h2>业务快照</h2>" + snapshotHtml(record)
-            + "<h2>模拟条款</h2><p class='clause'>" + escape(templateClause) + "</p><p class='clause'>双方确认本页所载业务快照仅用于验证合同流程、归档和下载功能。正式合同应以腾讯电子签完成的签署文件及其证据链为准。</p>"
+            + "<h2>模拟条款</h2><p class='clause'>" + escape(templateClause) + "</p><p class='clause'>双方确认本页所载业务快照仅用于验证合同流程、归档和下载功能。正式合同应以企宗电子签完成的签署文件及其证据链为准。</p>"
             + "<p class='clause'>系统不会使用本文件代替真实签约、身份认证、意愿确认或印章授权。上线正式电子签服务后，新创建合同将按照配置的签署提供方发起流程。</p>"
             + "<span class='sign'>模拟签署时间：" + escape(DATE_TIME.format(signedAt)) + "</span></body></html>";
     }

@@ -33,13 +33,13 @@ public class DistCompanySaveDTO {
     private String businessLicenseFileName;
     private String sealObjectKey;
     private String sealFileName;
-    private String tencentOrganizationId;
-    private String tencentOrganizationName;
-    private String tencentOperatorUserId;
-    private String tencentSignerName;
-    private String tencentSignerMobile;
-    private String tencentSealId;
-    private String tencentStatus;
+    private String qizongOrganizationOpenId;
+    private String qizongOrganizationName;
+    private String qizongOperatorOpenId;
+    private String qizongSignerName;
+    private String qizongSignerMobile;
+    private String qizongSealId;
+    private String qizongStatus;
     private Long storeId;
     @NotNull(message = "主体状态不能为空")
     private String status;

@@ -58,7 +58,8 @@ public class GlobalExceptionHandler
     @ExceptionHandler(ServiceException.class)
     public AjaxResult handleServiceException(ServiceException e, HttpServletRequest request)
     {
-        log.error(e.getMessage(), e);
+        // ServiceException 表示可预期的业务校验未通过，客户端需要收到明确提示，服务端无需按系统故障打印整段异常堆栈。
+        log.warn("请求地址'{}',业务处理未通过: {}", request.getRequestURI(), e.getMessage());
         Integer code = e.getCode();
         return StringUtils.isNotNull(code) ? AjaxResult.error(code, e.getMessage()) : AjaxResult.error(e.getMessage());
     }

@@ -3,7 +3,7 @@ package com.ruoyi.backend.service;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
-import com.ruoyi.backend.config.TencentEssProperties;
+import com.ruoyi.backend.config.QizongProperties;
 import com.ruoyi.backend.entity.domain.DistAgentActivation;
 import com.ruoyi.backend.entity.domain.DistCompany;
 import com.ruoyi.backend.entity.domain.DistContractSignRecord;
@@ -45,7 +45,7 @@ public class AgentActivationService {
     private final DistCompanyMapper companyMapper;
     private final DistContractTemplateMapper templateMapper;
     private final DistContractSignRecordMapper contractMapper;
-    private final TencentEssProperties tencentEssProperties;
+    private final QizongProperties qizongProperties;
 
     public boolean isAgent(DistUser user) {
         if (user == null || user.getRoleType() == null) return false;
@@ -207,9 +207,9 @@ public class AgentActivationService {
         DistCompany organizationGroupCompany = findGroupCompany(company);
         DistCompany groupCompany = organizationGroupCompany == null ? findGroupRootCompany() : organizationGroupCompany;
         DistAgentActivation activation = getByUserId(userId);
-        boolean agentCompanyTencentReady = company != null && "ready".equals(company.getTencentStatus());
-        boolean groupCompanyTencentReady = groupCompany != null && "ready".equals(groupCompany.getTencentStatus());
-        boolean simulationEnabled = tencentEssProperties.isSimulationEnabled();
+        boolean agentCompanyQizongReady = company != null && "ready".equals(company.getQizongStatus());
+        boolean groupCompanyQizongReady = groupCompany != null && "ready".equals(groupCompany.getQizongStatus());
+        boolean simulationEnabled = qizongProperties.isSimulationEnabled();
         // 账号绑定和组织链完整是两个独立状态。组织链暂缺上级时仍允许登录和发起
         // 经营协议，organizationChainReady 只作为待补齐的提示状态返回。
         boolean companyBindingReady = isCompanyBindingReady(user, company);
@@ -221,7 +221,7 @@ public class AgentActivationService {
         // 代理把登录和协议入口误判为不可用；完整组织链通过独立字段返回。
         boolean companyReady = companyBindingReady;
         boolean templateReady = company != null && hasTemplate(company.getCompanyType());
-        boolean tencentReady = agentCompanyTencentReady && groupCompanyTencentReady;
+        boolean qizongReady = agentCompanyQizongReady && groupCompanyQizongReady;
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("userId", userId);
         result.put("roleType", user.getRoleType().getCode());
@@ -239,15 +239,15 @@ public class AgentActivationService {
         result.put("companyReady", companyReady);
         result.put("groupCompanyId", groupCompany == null ? null : groupCompany.getId());
         result.put("groupCompanyName", groupCompany == null ? "" : groupCompany.getCompanyName());
-        result.put("agentCompanyTencentReady", agentCompanyTencentReady);
-        result.put("groupCompanyTencentReady", groupCompanyTencentReady);
-        result.put("tencentReady", tencentReady);
+        result.put("agentCompanyQizongReady", agentCompanyQizongReady);
+        result.put("groupCompanyQizongReady", groupCompanyQizongReady);
+        result.put("qizongReady", qizongReady);
         result.put("templateReady", templateReady);
         result.put("simulationEnabled", simulationEnabled);
-        // 模拟模式只验证本系统的组织、账号和合同场景，不伪造腾讯企业身份、印章或 RecipientId。
+        // 模拟模式只验证本系统的组织、账号和合同场景，不伪造企宗企业身份、印章或模板角色键。
         result.put("signingReady", companyBindingReady && groupCompany != null
-            && templateReady && (simulationEnabled || tencentReady));
-        // 真实模式下 simulationEnabled 必须为 false，且集团与代理公司均需通过腾讯主体校验；
+            && templateReady && (simulationEnabled || qizongReady));
+        // 真实模式下 simulationEnabled 必须为 false，且集团与代理公司均需通过企宗主体校验；
         // 当前合同模板是否已通过联机校验，最终由签署服务按冻结模板再次收口。
         result.put("activationStatus", activation == null ? PREPARING : activation.getActivationStatus());
         result.put("contractRecordId", activation == null ? null : activation.getContractRecordId());
@@ -340,7 +340,7 @@ public class AgentActivationService {
         row.put("companyName", company == null ? "" : company.getCompanyName());
         row.put("agentLevel", activation == null ? roleLevel(user) : activation.getAgentLevel());
         row.put("activationStatus", activation == null ? PREPARING : activation.getActivationStatus());
-        row.put("companyTencentStatus", company == null ? "" : company.getTencentStatus());
+        row.put("companyQizongStatus", company == null ? "" : company.getQizongStatus());
         row.put("contractRecordId", contractRecordId);
         row.put("contractNo", contract == null ? "" : contract.getContractNo());
         row.put("contractStatus", contract == null || contract.getContractStatus() == null
@@ -394,7 +394,7 @@ public class AgentActivationService {
         String key = companyType + "_operation";
         return templateMapper.selectCount(new LambdaQueryWrapper<DistContractTemplate>()
             .eq(DistContractTemplate::getTemplateKey, key)
-            .eq(DistContractTemplate::getProviderCode, "tencent_ess")
+            .eq(DistContractTemplate::getProviderCode, "qizong")
             .eq(DistContractTemplate::getEnabled, "1")) > 0;
     }
 }

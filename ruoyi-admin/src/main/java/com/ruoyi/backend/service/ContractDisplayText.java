@@ -30,12 +30,17 @@ public final class ContractDisplayText {
         Map.entry("cancelled", "已取消")
     );
     private static final Map<String, String> PROVIDERS = Map.of(
-        "local_simulation", "本地模拟签署", "tencent_ess", "腾讯电子签",
+        "local_simulation", "本地模拟签署", "qizong", "企宗电子签",
         "offline_proof", "线下签约证明"
     );
     private static final Map<String, String> PROVIDER_STATUSES = Map.ofEntries(
         Map.entry("not_started", "未发起"), Map.entry("creating", "创建中"),
         Map.entry("signing", "签署中"), Map.entry("completed", "已完成"),
+        Map.entry("init", "待签署"), Map.entry("part", "签署中"),
+        Map.entry("all", "已签署"), Map.entry("willexpire", "即将过期"),
+        Map.entry("reject", "已拒签"), Map.entry("cancel", "已撤回"),
+        Map.entry("deadline", "已过期"), Map.entry("relieved", "已解除"),
+        Map.entry("exception", "流程异常"),
         Map.entry("deposit_refunded", "定金已退回"), Map.entry("qualification_lost", "资格失效"),
         Map.entry("manager_qualification_lost", "营销经理资格失效"),
         Map.entry("store_application_replaced", "门店申请已替换"),
@@ -46,7 +51,7 @@ public final class ContractDisplayText {
         "ready", "已归档", "failed", "归档失败", "not_required", "无需归档"
     );
     private static final Map<String, String> CONFIRM_SOURCES = Map.of(
-        "local_simulation", "本地模拟签署", "tencent_ess_callback", "腾讯电子签回调",
+        "local_simulation", "本地模拟签署", "qizong_callback", "企宗电子签回调",
         "app_manual_confirm", "历史人工确认", "admin_review", "后台审核"
     );
     private static final Map<String, String> BIZ_TYPES = Map.of(

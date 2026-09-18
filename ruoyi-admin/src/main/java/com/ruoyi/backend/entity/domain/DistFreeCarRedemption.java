@@ -43,7 +43,7 @@ public class DistFreeCarRedemption extends BaseEntity {
     private LocalDateTime verifiedTime;
     /** 资格核销成功并可下单的时间。 */
     private LocalDateTime qualifiedTime;
-    /** 腾讯购车合同签署后资格正式消耗。 */
+    /** 企宗购车合同签署后资格正式消耗。 */
     private LocalDateTime consumedTime;
     /** 状态条件更新之外的显式业务版本，供前端刷新判断。 */
     private Integer revision;

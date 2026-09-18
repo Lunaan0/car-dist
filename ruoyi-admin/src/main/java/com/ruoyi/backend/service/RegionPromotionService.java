@@ -84,6 +84,7 @@ public class RegionPromotionService extends ServiceImpl<DistRegionPromotionAppli
     public static final String INVALIDATED = "invalidated";
     public static final String APPROVED_PENDING_SIGN = "approved_pending_sign";
     public static final String SIGNING = "signing";
+    public static final String SIGN_FAILED = "sign_failed";
     public static final String SIGNED_PENDING_PASSWORD = "signed_pending_password";
     public static final String EFFECTIVE = "effective";
 
@@ -229,6 +230,7 @@ public class RegionPromotionService extends ServiceImpl<DistRegionPromotionAppli
         result.put("passwordSetupRequired", SIGNED_PENDING_PASSWORD.equals(qualificationStatus(application)));
         result.put("canSignContract", APPROVED_PENDING_SIGN.equals(qualificationStatus(application))
             || SIGNING.equals(qualificationStatus(application)));
+        result.put("requiresAdminRecovery", SIGN_FAILED.equals(qualificationStatus(application)));
         result.put("canSetPassword", SIGNED_PENDING_PASSWORD.equals(qualificationStatus(application))
             && application.getUpgradeFromAgentUserId() == null);
         Map<String, Object> ruleSnapshot = ruleSnapshot(application.getRuleVersion(), application.getTargetLevel(),
@@ -686,7 +688,7 @@ public class RegionPromotionService extends ServiceImpl<DistRegionPromotionAppli
         }
     }
 
-    /** 腾讯电子签已确认签署后的唯一生效入口；合同回调重复到达时保持幂等。 */
+    /** 企宗电子签已确认签署后的唯一生效入口；合同回调重复到达时保持幂等。 */
     @Transactional(rollbackFor = Exception.class)
     public void completeContractSigning(DistContractSignRecord contract) {
         if (contract == null || contract.getBizId() == null || contract.getId() == null
@@ -738,7 +740,7 @@ public class RegionPromotionService extends ServiceImpl<DistRegionPromotionAppli
             ? "升级经营协议已签署，代理资格已切换生效" : "经营协议已签署，等待原申请门店设置代理登录密码");
     }
 
-    /** 签署地址成功创建后更新申请维度的展示状态，不影响已有升级账号的旧权限。 */
+    /** 合同生成后绑定申请并进入待签；重复准备不得回退签署中、失败或已完成状态。 */
     @Transactional(rollbackFor = Exception.class)
     public void markContractPrepared(Long applicationId, Long contractRecordId) {
         DistRegionPromotionApplication application = requireRegionalApplicationForUpdate(applicationId);
@@ -749,7 +751,8 @@ public class RegionPromotionService extends ServiceImpl<DistRegionPromotionAppli
             throw new ServiceException("区域经营协议生成失败");
         }
         if (Objects.equals(application.getContractRecordId(), contractRecordId)
-            && APPROVED_PENDING_SIGN.equals(qualificationStatus(application))) {
+            && List.of(APPROVED_PENDING_SIGN, SIGNING, SIGN_FAILED, SIGNED_PENDING_PASSWORD, EFFECTIVE)
+                .contains(qualificationStatus(application))) {
             return;
         }
         application.setContractRecordId(contractRecordId);
@@ -764,7 +767,7 @@ public class RegionPromotionService extends ServiceImpl<DistRegionPromotionAppli
     }
 
     /**
-     * 重建尚未发起腾讯流程的合同前，显式解除申请与旧合同的绑定。
+     * 重建尚未发起企宗流程的合同前，显式解除申请与旧合同的绑定。
      * 调用方的合同作废、解绑和新合同生成共用同一事务，任一步失败都会整体回滚。
      */
     @Transactional(rollbackFor = Exception.class)
@@ -803,6 +806,69 @@ public class RegionPromotionService extends ServiceImpl<DistRegionPromotionAppli
             application.setUpdateBy("contract-signing");
             applicationMapper.updateById(application);
         }
+    }
+
+    /**
+     * 企宗明确返回拒签、过期、撤销等终态时，将资格申请同步为人工恢复状态。
+     * 该更新只允许命中当前绑定的待签合同，避免迟到失败回调覆盖已经完成的新合同。
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public void markContractSignFailed(Long applicationId, Long contractRecordId,
+                                       String contractStatus, String reason) {
+        DistRegionPromotionApplication application = requireApplicationForUpdate(applicationId);
+        if (!APPROVED.equals(application.getStatus())
+            || !Objects.equals(application.getContractRecordId(), contractRecordId)
+            || !List.of(APPROVED_PENDING_SIGN, SIGNING, SIGN_FAILED).contains(qualificationStatus(application))) {
+            return;
+        }
+        String failureReason = StringUtils.hasText(reason) ? reason.trim() : "企宗电子签流程未完成，请联系平台处理";
+        int updated = applicationMapper.update(null, new LambdaUpdateWrapper<DistRegionPromotionApplication>()
+            .eq(DistRegionPromotionApplication::getId, applicationId)
+            .eq(DistRegionPromotionApplication::getContractRecordId, contractRecordId)
+            .in(DistRegionPromotionApplication::getQualificationStatus,
+                List.of(APPROVED_PENDING_SIGN, SIGNING, SIGN_FAILED))
+            .set(DistRegionPromotionApplication::getQualificationStatus, SIGN_FAILED)
+            .set(DistRegionPromotionApplication::getContractStatus, contractStatus)
+            .set(DistRegionPromotionApplication::getContractFailureReason, failureReason)
+            .set(DistRegionPromotionApplication::getUpdateBy, "contract-sign-failed")
+            .set(DistRegionPromotionApplication::getUpdateTime, new Date()));
+        if (updated == 1 && !SIGN_FAILED.equals(qualificationStatus(application))) {
+            appendLog(application, APPROVED, APPROVED, "system", null, failureReason);
+        }
+    }
+
+    /**
+     * 后台确认企宗旧流程已撤销后解除合同绑定。申请资格和已兑换门店事实保持不变，
+     * 随后的合同服务会在同一事务中生成新合同，因此不会向用户暴露无合同的中间状态。
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public void resetContractForAdminRebuild(Long applicationId, Long contractRecordId,
+                                             Long operatorId, String reason) {
+        DistRegionPromotionApplication application = requireApplicationForUpdate(applicationId);
+        if (!APPROVED.equals(application.getStatus())) {
+            throw new ServiceException("只有审核通过的区域资格申请可以重建经营协议");
+        }
+        if (!Objects.equals(application.getContractRecordId(), contractRecordId)) {
+            throw new ServiceException("区域资格申请已绑定其他合同，请刷新后重试");
+        }
+        int updated = applicationMapper.update(null, new LambdaUpdateWrapper<DistRegionPromotionApplication>()
+            .eq(DistRegionPromotionApplication::getId, applicationId)
+            .eq(DistRegionPromotionApplication::getContractRecordId, contractRecordId)
+            .set(DistRegionPromotionApplication::getContractRecordId, null)
+            .set(DistRegionPromotionApplication::getContractStatus, null)
+            .set(DistRegionPromotionApplication::getQualificationStatus, APPROVED_PENDING_SIGN)
+            .set(DistRegionPromotionApplication::getContractFailureReason, null)
+            .set(DistRegionPromotionApplication::getUpdateBy, "contract-admin-rebuild")
+            .set(DistRegionPromotionApplication::getUpdateTime, new Date()));
+        if (updated != 1) {
+            throw new ServiceException("解除旧区域经营协议绑定失败");
+        }
+        application.setContractRecordId(null);
+        application.setContractStatus(null);
+        application.setQualificationStatus(APPROVED_PENDING_SIGN);
+        application.setContractFailureReason(null);
+        appendLog(application, APPROVED, APPROVED, "admin", operatorId,
+            "后台重建区域经营协议：" + reason.trim());
     }
 
     /** 仅原申请门店可在协议签成后设置首次代理密码并正式启用账号。 */
@@ -1154,7 +1220,7 @@ public class RegionPromotionService extends ServiceImpl<DistRegionPromotionAppli
                 try {
                     DistCompany company = companyService.getRequired(item.getId());
                     option.put("status", company.getStatus());
-                    option.put("tencentStatus", company.getTencentStatus());
+                    option.put("qizongStatus", company.getQizongStatus());
                     option.put("configurationReady", isCompanyReadyForApproval(company));
                     option.put("provinceName", company.getProvinceName());
                     option.put("cityName", company.getCityName());
@@ -1324,7 +1390,7 @@ public class RegionPromotionService extends ServiceImpl<DistRegionPromotionAppli
     private boolean isCompanyReadyForApproval(DistCompany company) {
         return company != null && "0".equals(company.getStatus())
             && StringUtils.hasText(company.getBusinessLicenseObjectKey())
-            && "ready".equalsIgnoreCase(company.getTencentStatus());
+            && "ready".equalsIgnoreCase(company.getQizongStatus());
     }
 
     private Map<String, Object> optionMap(Object id, Object label, Object companyName, Object companyId) {

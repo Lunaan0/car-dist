@@ -326,7 +326,7 @@ public class ReferralRewardOrchestrationService {
             record.setCancelledTime(LocalDateTime.now());
             referralRecordService.updateById(record);
             // 定金退款会让“有效订单数”减少。未正式生效的主管资格和待签门店合作协议
-            // 必须一起补偿，不能让过期的腾讯电子签回调重新把用户升级为主管。
+            // 必须一起补偿，不能让过期的企宗电子签回调重新把用户升级为主管。
             if (!refreshManagerQualification(record.getReferrerId())) {
                 contractSignRecordService.cancelPendingMarketingManagerContract(record.getReferrerId());
             }

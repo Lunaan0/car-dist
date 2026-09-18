@@ -119,14 +119,9 @@
             <version>2.48.0</version>
         </dependency>
 
-        <!-- 腾讯电子签官方 SDK；合同模板、企业主体和访问凭证由部署环境配置，不写入代码。 -->
-        <dependency>
-            <groupId>com.tencentcloudapi</groupId>
-            <artifactId>tencentcloud-sdk-java-ess</artifactId>
-            <version>3.1.1446</version>
-        </dependency>
+        <!-- 企宗电子签通过 JDK HttpClient 调用；不引入供应商 SDK。 -->
 
-        <!-- 模拟合同使用 HTML 渲染为 PDF；正式腾讯合同仍以腾讯归档文件为准。 -->
+        <!-- 模拟合同使用 HTML 渲染为 PDF；正式企宗合同仍以企宗归档文件为准。 -->
         <dependency>
             <groupId>com.openhtmltopdf</groupId>
             <artifactId>openhtmltopdf-pdfbox</artifactId>
@@ -751,6 +746,52 @@
                             <includes combine.self="override">
                                 <include>**/AgentKnowledgeServiceImplTest.java</include>
                                 <include>**/AgentKnowledgeAdminControllerTest.java</include>
+                            </includes>
+                        </configuration>
+                    </plugin>
+                </plugins>
+            </build>
+        </profile>
+        <!-- 企宗电子签专项回归集；隔离仓库中与本次替换无关的历史测试构造器失配。 -->
+        <profile>
+            <id>qizong-electronic-sign-tests</id>
+            <build>
+                <plugins>
+                    <plugin>
+                        <groupId>org.apache.maven.plugins</groupId>
+                        <artifactId>maven-compiler-plugin</artifactId>
+                        <configuration>
+                            <useIncrementalCompilation>false</useIncrementalCompilation>
+                            <testIncludes combine.self="override">
+                                <testInclude>**/QizongPropertiesTest.java</testInclude>
+                                <testInclude>**/QizongApiClientTest.java</testInclude>
+                                <testInclude>**/QizongElectronicSignProviderContractTest.java</testInclude>
+                                <testInclude>**/QizongElectronicSignProviderCallbackTest.java</testInclude>
+                                <testInclude>**/QizongCallbackReplayGuardTest.java</testInclude>
+                                <testInclude>**/QizongSafetyGuardTest.java</testInclude>
+                                <testInclude>**/QizongTemplateMappingServiceTest.java</testInclude>
+                                <testInclude>**/QizongCutoverMigrationSqlTest.java</testInclude>
+                                <testInclude>**/ContractFlowConfigResolverTest.java</testInclude>
+                                <testInclude>**/AppContractControllerTest.java</testInclude>
+                            </testIncludes>
+                        </configuration>
+                    </plugin>
+                    <plugin>
+                        <groupId>org.apache.maven.plugins</groupId>
+                        <artifactId>maven-surefire-plugin</artifactId>
+                        <version>3.5.3</version>
+                        <configuration>
+                            <includes combine.self="override">
+                                <include>**/QizongPropertiesTest.java</include>
+                                <include>**/QizongApiClientTest.java</include>
+                                <include>**/QizongElectronicSignProviderContractTest.java</include>
+                                <include>**/QizongElectronicSignProviderCallbackTest.java</include>
+                                <include>**/QizongCallbackReplayGuardTest.java</include>
+                                <include>**/QizongSafetyGuardTest.java</include>
+                                <include>**/QizongTemplateMappingServiceTest.java</include>
+                                <include>**/QizongCutoverMigrationSqlTest.java</include>
+                                <include>**/ContractFlowConfigResolverTest.java</include>
+                                <include>**/AppContractControllerTest.java</include>
                             </includes>
                         </configuration>
                     </plugin>

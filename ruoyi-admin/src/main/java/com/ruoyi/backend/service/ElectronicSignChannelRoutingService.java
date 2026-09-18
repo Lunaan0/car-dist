@@ -2,7 +2,7 @@ package com.ruoyi.backend.service;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.ruoyi.backend.config.ContractSignProperties;
-import com.ruoyi.backend.config.TencentEssProperties;
+import com.ruoyi.backend.config.QizongProperties;
 import com.ruoyi.backend.entity.domain.DistContractFlowConfig;
 import com.ruoyi.backend.entity.domain.DistContractSignRecord;
 import com.ruoyi.backend.entity.domain.DistContractTemplate;
@@ -28,14 +28,14 @@ import java.util.List;
 @Service
 @RequiredArgsConstructor
 public class ElectronicSignChannelRoutingService {
-    public static final String TENCENT_ESS = "tencent_ess";
+    public static final String QIZONG = "qizong";
     public static final String LOCAL_SIMULATION = "local_simulation";
 
     private final DistElectronicSignChannelConfigMapper channelMapper;
     private final DistContractFlowConfigMapper flowConfigMapper;
     private final DistContractTemplateMapper templateMapper;
     private final DistCompanyMapper companyMapper;
-    private final TencentEssProperties tencentEssProperties;
+    private final QizongProperties qizongProperties;
     private final ContractSignProperties contractSignProperties;
     private final ElectronicSignProviderRegistry providerRegistry;
     private final ContractFlowConfigResolver flowConfigResolver;
@@ -48,40 +48,40 @@ public class ElectronicSignChannelRoutingService {
         if (record.getElectronicSignChannelConfigId() != null || StringUtils.isNotEmpty(record.getProviderCode())) {
             return;
         }
-        List<String> blockers = tencentReadinessBlockers();
+        List<String> blockers = qizongReadinessBlockers();
         if (!blockers.isEmpty()) {
-            throw new ServiceException("腾讯电子签当前不可用：" + String.join("；", blockers));
+            throw new ServiceException("企宗电子签当前不可用：" + String.join("；", blockers));
         }
         DistCompany company = matchedCompanyId == null ? null : companyMapper.selectById(matchedCompanyId);
         DistContractTemplate template = requireEnabledTemplate(record, company);
-        record.setProviderCode(TENCENT_ESS);
+        record.setProviderCode(QIZONG);
         record.setTemplateCode(template.getTemplateCode());
         record.setTemplateVersion(template.getTemplateVersion());
-        record.setOrganizationRecipientId(template.getOrganizationRecipientId());
-        record.setPersonRecipientId(template.getPersonRecipientId());
-        // 新合同仅冻结腾讯模板映射；历史合同保留原渠道和流程快照，继续按原数据完成。
-        record.setElectronicSignChannelSnapshot("{\"providerCode\":\"tencent_ess\",\"source\":\"contract_template_mapping\",\"templateId\":\""
+        record.setOrganizationRoleKey(template.getOrganizationRoleKey());
+        record.setPersonRoleKey(template.getPersonRoleKey());
+        record.setCounterpartyOrganizationRoleKey(template.getCounterpartyOrganizationRoleKey());
+        // 新合同仅冻结企宗模板映射；历史合同保留原渠道和流程快照，继续按原数据完成。
+        record.setElectronicSignChannelSnapshot("{\"providerCode\":\"qizong\",\"source\":\"contract_template_mapping\",\"templateId\":\""
             + template.getTemplateCode() + "\",\"templateVersion\":\"" + template.getTemplateVersion() + "\"}");
     }
 
-    public List<String> tencentReadinessBlockers() {
+    public List<String> qizongReadinessBlockers() {
         List<String> blockers = new ArrayList<>();
-        if (!providerRegistry.supports(TENCENT_ESS)) blockers.add("腾讯电子签提供方未注册");
-        if (!tencentEssProperties.isEnabled()) blockers.add("未设置 TENCENT_ESS_ENABLED=true");
-        if (StringUtils.isEmpty(tencentEssProperties.getSecretId()) || StringUtils.isEmpty(tencentEssProperties.getSecretKey())) blockers.add("未配置腾讯 API 凭证");
-        if (StringUtils.isEmpty(tencentEssProperties.getCallbackVerifyToken()) || StringUtils.isEmpty(tencentEssProperties.getCallbackEncryptionKey())) blockers.add("未配置腾讯回调安全参数");
-        if (StringUtils.isEmpty(tencentEssProperties.getAppJumpUrl())) blockers.add("未配置 TENCENT_ESS_APP_JUMP_URL");
-        if (tencentEssProperties.isSimulationEnabled()) blockers.add("真实腾讯渠道启用时必须关闭 TENCENT_ESS_SIMULATION_ENABLED");
+        if (!providerRegistry.supports(QIZONG)) blockers.add("企宗电子签提供方未注册");
+        if (!qizongProperties.isEnabled()) blockers.add("未设置 QIZONG_ENABLED=true");
+        if (StringUtils.isEmpty(qizongProperties.getAppKey()) || StringUtils.isEmpty(qizongProperties.getAppSecret())) blockers.add("未配置企宗 API 凭证");
+        if (qizongProperties.getH5AllowedHosts() == null || qizongProperties.getH5AllowedHosts().isEmpty()) blockers.add("未配置企宗 H5 域名白名单");
+        if (qizongProperties.isSimulationEnabled()) blockers.add("真实企宗渠道启用时必须关闭 QIZONG_SIMULATION_ENABLED");
         return blockers;
     }
 
     public boolean isSimulationPermitted() {
         return !contractSignProperties.isProductionProfile()
-            && tencentEssProperties.isSimulationEnabled() && tencentEssProperties.isSimulationAllowed();
+            && qizongProperties.isSimulationEnabled() && qizongProperties.isSimulationAllowed();
     }
 
     /**
-     * 腾讯后台是模板、签署顺序与控件的唯一事实来源。本系统只按合同类型和适用公司层级选择
+     * 企宗控制台是模板、签署顺序与控件的唯一事实来源。本系统只按合同类型和适用公司层级选择
      * 一条启用映射，拒绝多条同等映射，避免再次引入渠道优先级或流程发布概念。
      */
     private DistContractTemplate requireEnabledTemplate(DistContractSignRecord record, DistCompany company) {
@@ -89,7 +89,7 @@ public class ElectronicSignChannelRoutingService {
         String companyType = company == null ? null : company.getCompanyType();
         List<DistContractTemplate> candidates = templateMapper.selectList(new LambdaQueryWrapper<DistContractTemplate>()
             .eq(DistContractTemplate::getTemplateKey, contractType)
-            .eq(DistContractTemplate::getProviderCode, TENCENT_ESS)
+            .eq(DistContractTemplate::getProviderCode, QIZONG)
             .eq(DistContractTemplate::getEnabled, "1"));
         List<DistContractTemplate> matched = candidates.stream()
             .filter(item -> StringUtils.isEmpty(item.getApplicableCompanyType())
@@ -98,16 +98,18 @@ public class ElectronicSignChannelRoutingService {
                 && companyType.equals(item.getApplicableCompanyType())).reversed())
             .toList();
         if (matched.isEmpty()) {
-            throw new ServiceException("缺少已启用的腾讯电子签模板映射：" + contractType
+            throw new ServiceException("缺少已启用的企宗电子签模板映射：" + contractType
                 + (companyType == null ? "" : "（适用主体：" + companyType + "）"));
         }
         if (matched.size() > 1 && java.util.Objects.equals(matched.get(0).getApplicableCompanyType(), matched.get(1).getApplicableCompanyType())) {
-            throw new ServiceException("腾讯电子签模板映射重复，请仅保留一条启用映射：" + contractType);
+            throw new ServiceException("企宗电子签模板映射重复，请仅保留一条启用映射：" + contractType);
         }
         DistContractTemplate selected = matched.get(0);
         if (StringUtils.isEmpty(selected.getTemplateCode()) || StringUtils.isEmpty(selected.getTemplateVersion())
-            || StringUtils.isEmpty(selected.getOrganizationRecipientId()) || StringUtils.isEmpty(selected.getPersonRecipientId())) {
-            throw new ServiceException("腾讯电子签模板映射不完整，请维护模板 ID、版本、企业 RecipientId 和个人 RecipientId");
+            || StringUtils.isEmpty(selected.getOrganizationRoleKey())
+            || (StringUtils.isEmpty(selected.getPersonRoleKey())
+                && StringUtils.isEmpty(selected.getCounterpartyOrganizationRoleKey()))) {
+            throw new ServiceException("企宗电子签模板映射不完整，请维护模板 ID、版本和角色键");
         }
         return selected;
     }
@@ -127,8 +129,8 @@ public class ElectronicSignChannelRoutingService {
 
     private DistContractFlowConfig requirePublishedFlow(DistElectronicSignChannelConfig selected) {
         DistContractFlowConfig flow = flowConfigMapper.selectById(selected.getFlowConfigId());
-        if (flow == null || !"PUBLISHED".equals(flow.getStatus()) || !TENCENT_ESS.equals(flow.getProviderCode())) {
-            throw new ServiceException("渠道关联的腾讯电子签流程配置未发布或不可用");
+        if (flow == null || !"PUBLISHED".equals(flow.getStatus()) || !QIZONG.equals(flow.getProviderCode())) {
+            throw new ServiceException("渠道关联的企宗电子签流程配置未发布或不可用");
         }
         return flow;
     }

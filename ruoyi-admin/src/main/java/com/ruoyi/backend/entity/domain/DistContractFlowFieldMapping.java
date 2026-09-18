@@ -7,14 +7,14 @@ import lombok.Data;
 
 import java.time.LocalDateTime;
 
-/** 腾讯模板填写控件与合同业务快照字段的安全白名单映射。 */
+/** 企宗模板填写控件与合同业务快照字段的安全白名单映射。 */
 @Data
 @TableName("dist_contract_flow_field_mapping")
 public class DistContractFlowFieldMapping {
     @TableId(value = "id", type = IdType.AUTO)
     private Long id;
     private Long flowConfigId;
-    /** 腾讯电子签模板填写控件 ID，例如 ComponentId_21。 */
+    /** 企宗电子签模板填写控件 ID，例如 ComponentId_21。 */
     private String componentId;
     private String sourceKey;
     private String valueType;

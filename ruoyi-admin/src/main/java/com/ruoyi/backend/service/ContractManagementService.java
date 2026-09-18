@@ -4,7 +4,7 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.ruoyi.backend.config.ContractSignProperties;
-import com.ruoyi.backend.config.TencentEssProperties;
+import com.ruoyi.backend.config.QizongProperties;
 import com.ruoyi.backend.entity.domain.DistContractParticipant;
 import com.ruoyi.backend.entity.domain.DistContractSignRecord;
 import com.ruoyi.backend.entity.domain.DistCompany;
@@ -22,7 +22,7 @@ import com.ruoyi.backend.mapper.DistContractParticipantMapper;
 import com.ruoyi.backend.mapper.DistContractSignRecordMapper;
 import com.ruoyi.backend.mapper.DistCompanyMapper;
 import com.ruoyi.backend.mapper.DistContractFlowConfigMapper;
-import com.ruoyi.backend.service.impl.TencentEssElectronicSignProvider;
+import com.ruoyi.backend.service.impl.QizongElectronicSignProvider;
 import com.ruoyi.common.exception.ServiceException;
 import lombok.RequiredArgsConstructor;
 import org.apache.commons.lang3.StringUtils;
@@ -44,11 +44,11 @@ public class ContractManagementService {
     private final ContractArchiveService contractArchiveService;
     private final ContractSnapshotPresentationService contractSnapshotPresentationService;
     private final ContractSignProperties contractSignProperties;
-    private final TencentEssProperties tencentEssProperties;
+    private final QizongProperties qizongProperties;
     private final ElectronicSignProviderRegistry electronicSignProviderRegistry;
     private final DistCompanyMapper companyMapper;
     private final DistContractFlowConfigMapper flowConfigMapper;
-    private final TencentEssElectronicSignProvider tencentEssProvider;
+    private final QizongElectronicSignProvider qizongProvider;
 
     public IPage<ContractManageVO> listPage(ContractManageQueryDTO query) {
         ContractManageQueryDTO effective = query == null ? new ContractManageQueryDTO() : query;
@@ -123,15 +123,15 @@ public class ContractManagementService {
 
     /**
      * 后台仅代为生成某一待签参与人的短期 H5 地址，绝不把地址持久化。操作日志由 Controller
-     * 的 {@code @Log} 记录，参与方必须属于该合同且合同必须已经进入腾讯签署阶段。
+     * 的 {@code @Log} 记录，参与方必须属于该合同且合同必须已经进入企宗签署阶段。
      */
     public ElectronicContractLaunchVO createParticipantSignUrl(Long recordId, Long participantId) {
         DistContractSignRecord record = requireRecord(recordId);
         if (record.getContractStatus() != ContractStatus.PENDING_SIGN) {
             throw new ServiceException("只有待签署合同可以生成签署链接");
         }
-        if (!"tencent_ess".equals(record.getProviderCode()) || StringUtils.isBlank(record.getProviderFlowId())) {
-            throw new ServiceException("当前合同尚未创建腾讯电子签流程");
+        if (!"qizong".equals(record.getProviderCode()) || StringUtils.isBlank(record.getProviderFlowId())) {
+            throw new ServiceException("当前合同尚未创建企宗电子签流程");
         }
         DistContractParticipant participant = participantMapper.selectById(participantId);
         if (participant == null || !recordId.equals(participant.getContractRecordId())) {
@@ -141,14 +141,14 @@ public class ContractManagementService {
             throw new ServiceException("该参与方已经完成签署");
         }
         assertParticipantStage(recordId, participant);
-        String signUrl = electronicSignProviderRegistry.require("tencent_ess").createSignUrl(record, participant);
+        String signUrl = electronicSignProviderRegistry.require("qizong").createSignUrl(record, participant);
         return ElectronicContractLaunchVO.builder().recordId(recordId).providerCode(record.getProviderCode())
             .providerFlowId(record.getProviderFlowId()).signUrl(signUrl)
             .expireAt(java.time.LocalDateTime.now().plusSeconds(normalizeSignUrlExpireSeconds()))
             .contractStatus(record.getContractStatus().getCode()).build();
     }
 
-    /** 撤销前先由提供方撤销，防止本地台账与腾讯合同中心不一致。 */
+    /** 撤销前先由提供方撤销，防止本地台账与企宗合同中心不一致。 */
     public void cancelPendingContract(Long recordId) {
         DistContractSignRecord record = requireRecord(recordId);
         if (record.getContractStatus() != ContractStatus.PENDING_SIGN) {
@@ -175,25 +175,25 @@ public class ContractManagementService {
     }
 
     /**
-     * 腾讯资源只读概览。资源的创建、改名与授权仍由腾讯官方控制台完成，本接口不返回密钥、
+     * 企宗资源只读概览。资源的创建、改名与授权仍由企宗控制台完成，本接口不返回密钥、
      * 完整手机号或证件信息。
      */
-    public Map<String, Object> tencentEssResources() {
+    public Map<String, Object> electronicSignResources() {
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("readiness", providerReadiness());
         result.put("companies", companyMapper.selectList(new LambdaQueryWrapper<DistCompany>()
-            .isNotNull(DistCompany::getTencentOrganizationId)).stream().map(company -> Map.of(
+            .isNotNull(DistCompany::getQizongOrganizationOpenId)).stream().map(company -> Map.of(
                 "companyId", company.getId(), "companyName", StringUtils.defaultString(company.getCompanyName()),
-                "organizationId", StringUtils.defaultString(company.getTencentOrganizationId()),
-                "organizationName", StringUtils.defaultString(company.getTencentOrganizationName()),
-                "sealConfigured", StringUtils.isNotBlank(company.getTencentSealId()),
-                "signerConfigured", StringUtils.isNotBlank(company.getTencentSignerName())
-                    && StringUtils.isNotBlank(company.getTencentSignerMobile()),
-                "status", StringUtils.defaultIfBlank(company.getTencentStatus(), "unknown")
+                "organizationId", StringUtils.defaultString(company.getQizongOrganizationOpenId()),
+                "organizationName", StringUtils.defaultString(company.getQizongOrganizationName()),
+                "sealConfigured", StringUtils.isNotBlank(company.getQizongSealId()),
+                "signerConfigured", StringUtils.isNotBlank(company.getQizongSignerName())
+                    && StringUtils.isNotBlank(company.getQizongSignerMobile()),
+                "status", StringUtils.defaultIfBlank(company.getQizongStatus(), "unknown")
             )).toList());
         // 旧流程配置仅为历史合同审计保留，新合同不读取这些记录。
         result.put("flowConfigs", flowConfigMapper.selectList(new LambdaQueryWrapper<DistContractFlowConfig>()
-            .eq(DistContractFlowConfig::getProviderCode, "tencent_ess")
+            .eq(DistContractFlowConfig::getProviderCode, "qizong")
             .orderByDesc(DistContractFlowConfig::getUpdateTime)).stream().map(config -> Map.of(
                 "id", config.getId(), "configCode", StringUtils.defaultString(config.getConfigCode()),
                 "contractType", StringUtils.defaultString(config.getContractType()),
@@ -201,14 +201,14 @@ public class ContractManagementService {
                 "templateVersion", StringUtils.defaultString(config.getTemplateVersion()),
                 "status", StringUtils.defaultString(config.getStatus()), "legacyOnly", true
             )).toList());
-        result.put("managementMode", "腾讯电子签官方控制台 + 本系统主体/模板映射");
+        result.put("managementMode", "企宗电子签控制台 + 本系统主体/模板映射");
         result.put("legacyFlowConfigRuntime", false);
         return result;
     }
 
-    /** 查询腾讯模板的角色 RecipientId，供后台维护公司×模板映射时核对使用。 */
-    public Map<String, Object> tencentEssTemplateRecipients(Long companyId, String templateId) {
-        return tencentEssProvider.describeTemplateRecipients(companyId, templateId);
+    /** 查询企宗模板角色，供后台维护主体×模板映射时核对使用。 */
+    public Map<String, Object> electronicSignTemplateRoles(Long companyId, String templateId) {
+        return qizongProvider.describeTemplateRecipients(companyId, templateId);
     }
 
     public List<ContractManageExportVO> listExportData(ContractManageQueryDTO query) {
@@ -227,46 +227,39 @@ public class ContractManagementService {
         if (!electronicSignProviderRegistry.supports(provider)) {
             blockers.add("默认签署提供方未注册");
         }
-        if ("tencent_ess".equals(provider)) {
-            result.put("configurationPrefix", "TENCENT_ESS_*");
+        if ("qizong".equals(provider)) {
+            result.put("configurationPrefix", "QIZONG_*");
             result.put("objectStorageIndependent", true);
-            if (!tencentEssProperties.isEnabled()) {
-                blockers.add("请在 .env 或部署环境设置 TENCENT_ESS_ENABLED=true");
+            if (!qizongProperties.isEnabled()) {
+                blockers.add("请在 .env 或部署环境设置 QIZONG_ENABLED=true");
             }
-            if (StringUtils.isBlank(tencentEssProperties.getSecretId())
-                    || StringUtils.isBlank(tencentEssProperties.getSecretKey())) {
-                blockers.add("请在 .env 或部署环境配置 TENCENT_ESS_SECRET_ID 和 TENCENT_ESS_SECRET_KEY");
+            if (StringUtils.isBlank(qizongProperties.getAppKey())
+                    || StringUtils.isBlank(qizongProperties.getAppSecret())) {
+                blockers.add("请在 .env 或部署环境配置 QIZONG_APP_KEY 和 QIZONG_APP_SECRET");
             }
-            if (StringUtils.isBlank(tencentEssProperties.getRegion())) {
-                blockers.add("请在 .env 或部署环境配置 TENCENT_ESS_REGION");
-            }
-            if (StringUtils.isBlank(tencentEssProperties.getCallbackVerifyToken())) {
-                blockers.add("请在 .env 或部署环境配置 TENCENT_ESS_CALLBACK_VERIFY_TOKEN");
-            }
-            if (StringUtils.isBlank(tencentEssProperties.getCallbackEncryptionKey())
-                || tencentEssProperties.getCallbackEncryptionKey().getBytes(java.nio.charset.StandardCharsets.UTF_8).length != 32) {
-                blockers.add("请配置32字节的 TENCENT_ESS_CALLBACK_ENCRYPTION_KEY");
+            if (qizongProperties.getH5AllowedHosts() == null || qizongProperties.getH5AllowedHosts().isEmpty()) {
+                blockers.add("请在 .env 或部署环境配置 QIZONG_H5_ALLOWED_HOSTS");
             }
             if (contractSignProperties.isProductionProfile()
-                && StringUtils.defaultString(tencentEssProperties.getEndpoint()).toLowerCase().contains(".test.")) {
-                blockers.add("生产环境不能使用腾讯电子签测试 Endpoint");
+                && StringUtils.defaultString(qizongProperties.getEndpoint()).toLowerCase().contains(".test.")) {
+                blockers.add("生产环境不能使用企宗电子签测试 Endpoint");
             }
-            if (tencentEssProperties.isSimulationEnabled()) {
-                blockers.add("正式腾讯电子签提供方必须关闭 TENCENT_ESS_SIMULATION_ENABLED");
+            if (qizongProperties.isSimulationEnabled()) {
+                blockers.add("正式企宗电子签提供方必须关闭 QIZONG_SIMULATION_ENABLED");
             }
             long pendingSimulationCount = contractMapper.selectCount(new LambdaQueryWrapper<DistContractSignRecord>()
                 .eq(DistContractSignRecord::getContractStatus, ContractStatus.PENDING_SIGN)
                 .eq(DistContractSignRecord::getProviderCode, "local_simulation"));
             if (pendingSimulationCount > 0) {
-                warnings.add("仍有 " + pendingSimulationCount + " 份本地模拟待签合同；它们不会阻塞新腾讯合同");
+                warnings.add("仍有 " + pendingSimulationCount + " 份本地模拟待签合同；它们不会阻塞新企宗合同");
             }
         }
-        if ("local_simulation".equals(provider) && !tencentEssProperties.isSimulationEnabled()) {
-            blockers.add("请在 .env 或部署环境设置 TENCENT_ESS_SIMULATION_ENABLED=true");
+        if ("local_simulation".equals(provider) && !qizongProperties.isSimulationEnabled()) {
+            blockers.add("请在 .env 或部署环境设置 QIZONG_SIMULATION_ENABLED=true");
         }
-        if ("local_simulation".equals(provider) && tencentEssProperties.isSimulationEnabled()
-                && !tencentEssProperties.isSimulationAllowed()) {
-            blockers.add("请在 .env 或部署环境设置 TENCENT_ESS_SIMULATION_ALLOWED=true");
+        if ("local_simulation".equals(provider) && qizongProperties.isSimulationEnabled()
+                && !qizongProperties.isSimulationAllowed()) {
+            blockers.add("请在 .env 或部署环境设置 QIZONG_SIMULATION_ALLOWED=true");
         }
         result.put("ready", blockers.isEmpty());
         result.put("blockers", blockers);
@@ -398,9 +391,7 @@ public class ContractManagementService {
     }
 
     private long normalizeSignUrlExpireSeconds() {
-        Integer configured = tencentEssProperties.getSignUrlExpireSeconds();
-        int value = configured == null ? 1800 : configured;
-        return Math.max(300, Math.min(value, 7200));
+        return qizongProperties.effectiveSignUrlExpireSeconds();
     }
 
     /** 有序流程允许同一 signOrder 并行；只有最小未完成阶段的参与方可以取链接。 */

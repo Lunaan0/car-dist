@@ -2,7 +2,7 @@ package com.ruoyi.backend.controller.dist;
 
 import com.ruoyi.backend.entity.domain.DistContractTemplate;
 import com.ruoyi.backend.entity.dto.DistContractTemplateSaveDTO;
-import com.ruoyi.backend.service.TencentEssTemplateMappingService;
+import com.ruoyi.backend.service.QizongTemplateMappingService;
 import com.ruoyi.common.annotation.Log;
 import com.ruoyi.common.core.domain.Result;
 import com.ruoyi.common.enums.BusinessType;
@@ -20,36 +20,36 @@ import org.springframework.web.bind.annotation.RestController;
 
 import java.util.List;
 
-/** 腾讯电子签模板映射后台接口，不提供流程、控件或渠道路由配置。 */
+/** 企宗电子签模板映射后台接口，不提供流程、控件或渠道路由配置。 */
 @RestController
 @RequiredArgsConstructor
-@RequestMapping("/dist-tencent-ess-mapping")
-public class TencentEssTemplateMappingController {
-    private final TencentEssTemplateMappingService mappingService;
+@RequestMapping("/dist-qizong-mapping")
+public class QizongTemplateMappingController {
+    private final QizongTemplateMappingService mappingService;
 
-    @PreAuthorize("@ss.hasPermi('dist:tencentEssMapping:list')")
+    @PreAuthorize("@ss.hasPermi('dist:qizongMapping:list')")
     @GetMapping("/list")
     public Result<List<DistContractTemplate>> list(@RequestParam(required = false) String enabled) {
         return Result.success(mappingService.list(enabled));
     }
 
-    @Log(title = "新增腾讯电子签映射", businessType = BusinessType.INSERT)
-    @PreAuthorize("@ss.hasPermi('dist:tencentEssMapping:add')")
+    @Log(title = "新增企宗电子签映射", businessType = BusinessType.INSERT)
+    @PreAuthorize("@ss.hasPermi('dist:qizongMapping:add')")
     @PostMapping
     public Result<Long> add(@Valid @RequestBody DistContractTemplateSaveDTO dto) {
         dto.setId(null);
         return Result.success(mappingService.save(dto));
     }
 
-    @Log(title = "编辑腾讯电子签映射", businessType = BusinessType.UPDATE)
-    @PreAuthorize("@ss.hasPermi('dist:tencentEssMapping:edit')")
+    @Log(title = "编辑企宗电子签映射", businessType = BusinessType.UPDATE)
+    @PreAuthorize("@ss.hasPermi('dist:qizongMapping:edit')")
     @PutMapping
     public Result<Long> edit(@Valid @RequestBody DistContractTemplateSaveDTO dto) {
         return Result.success(mappingService.save(dto));
     }
 
-    @Log(title = "启停腾讯电子签映射", businessType = BusinessType.UPDATE)
-    @PreAuthorize("@ss.hasPermi('dist:tencentEssMapping:toggle')")
+    @Log(title = "启停企宗电子签映射", businessType = BusinessType.UPDATE)
+    @PreAuthorize("@ss.hasPermi('dist:qizongMapping:toggle')")
     @PutMapping("/{id}/enabled")
     public Result<Void> setEnabled(@PathVariable Long id, @RequestParam boolean enabled) {
         mappingService.setEnabled(id, enabled);

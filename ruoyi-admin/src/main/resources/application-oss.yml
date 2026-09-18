@@ -1,7 +1,7 @@
 object-storage:
   # sys_config.object.storage.provider is the runtime switch. The default is used only
   # before that parameter is initialized; credentials stay in the deployment environment.
-  # This provider switch is independent from the Tencent ESS configuration in application.yml.
+  # This provider switch is independent from the electronic-sign configuration in application.yml.
   default-provider: ${OBJECT_STORAGE_DEFAULT_PROVIDER:rustfs}
   rustfs:
     enabled: true

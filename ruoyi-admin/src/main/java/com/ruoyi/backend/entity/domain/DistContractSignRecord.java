@@ -98,13 +98,11 @@ public class DistContractSignRecord extends BaseEntity {
     private String flowConfigSnapshot;
     private String flowSelectionSnapshot;
 
-    /**
-     * 创建合同时冻结的腾讯模板参与方 ID。模板后续改版时不得影响已发起或已签合同。
-     */
-    private String organizationRecipientId;
-    private String personRecipientId;
-    /** 双企业腾讯模板的乙方企业参与方 ID；旧合同为空时回退使用 personRecipientId。 */
-    private String counterpartyOrganizationRecipientId;
+    /** 创建合同时冻结的供应商无关模板角色键；模板后续改版时不得影响已发起或已签合同。 */
+    private String organizationRoleKey;
+    private String personRoleKey;
+    /** 双企业模板的乙方企业角色键；旧合同为空时按业务规则回退使用个人角色键。 */
+    private String counterpartyOrganizationRoleKey;
 
     /**
      * 合同正文快照(JSON/HTML/纯文本)
@@ -164,13 +162,19 @@ public class DistContractSignRecord extends BaseEntity {
     /** 仅保存渠道编码、配置编码和版本等非敏感选择快照。 */
     private String electronicSignChannelSnapshot;
     private String providerFlowId;
-    /** 腾讯电子签创建电子文档后返回的不可变文档编号。 */
+    /** 企宗电子签创建电子文档后返回的不可变文档编号。 */
     private String providerDocumentId;
-    /** 最近一次创建/启动/撤销腾讯请求的 RequestId，仅用于问题定位。 */
+    /** 最近一次企宗创建/签署/撤销请求的 RequestId，仅用于问题定位。 */
     private String providerRequestId;
-    /** 最近一次已成功处理的腾讯 MsgId，便于后台审计且不保存回调明文。 */
+    /** 最近一次已成功处理的企宗 MsgId，便于后台审计且不保存回调明文。 */
     private String providerCallbackMessageId;
+    /** 企宗 customerData 的 SHA-256 摘要，只用于回调关联，不保存原始透传值。 */
+    private String providerCallbackCustomerDataHash;
+    /** 最近一次回调原文摘要，用于幂等审计，不保存回调正文。 */
+    private String providerCallbackDigest;
     private String providerStatus;
+    /** 企宗流程拒签、超时或异常时保存的最小失败原因，不保存回调原文。 */
+    private String providerFailureReason;
     private LocalDateTime providerStatusChangedAt;
 
     /** 已签合同和证据归档信息；业务合同仅在归档完成后生效。 */
@@ -184,7 +188,7 @@ public class DistContractSignRecord extends BaseEntity {
     private String archiveFileSha256;
     /** waiting_signature/pending/processing/ready/failed/not_required。 */
     private String archiveStatus;
-    /** 本地模拟合同 PDF 模板版本；腾讯归档文件不依赖本字段。 */
+    /** 本地模拟合同 PDF 模板版本；企宗归档文件不依赖本字段。 */
     private String archiveRenderVersion;
     private Integer archiveRetryCount;
     private LocalDateTime archiveNextRetryAt;
@@ -193,7 +197,7 @@ public class DistContractSignRecord extends BaseEntity {
     private LocalDateTime archiveClaimUntil;
     private String archiveError;
 
-    /** 本合同快照选定的腾讯电子签企业主体和印章。 */
+    /** 本合同快照选定的企宗电子签企业主体和印章。 */
     private String companyTenantId;
     private String sealId;
 

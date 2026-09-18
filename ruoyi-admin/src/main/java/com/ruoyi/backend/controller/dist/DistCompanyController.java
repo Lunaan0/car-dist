@@ -7,6 +7,7 @@ import com.ruoyi.backend.entity.dto.DistContractTemplateSaveDTO;
 import com.ruoyi.backend.entity.vo.DistCompanyManageVO;
 import com.ruoyi.backend.entity.vo.DistCompanyOptionVO;
 import com.ruoyi.backend.entity.vo.DistCompanyTemplateValidationVO;
+import com.ruoyi.backend.entity.vo.DistContractTemplateFieldSourceVO;
 import com.ruoyi.backend.service.IDistCompanyService;
 import com.ruoyi.common.annotation.Log;
 import com.ruoyi.common.core.domain.Result;
@@ -32,7 +33,7 @@ import org.springframework.web.multipart.MultipartFile;
 
 import java.util.List;
 
-/** 分公司主体、腾讯电子签企业身份、印章和合同模板维护接口。 */
+/** 分公司主体、企宗电子签企业身份、印章和合同模板维护接口。 */
 @RestController
 @RequiredArgsConstructor
 @RequestMapping("/dist-company")
@@ -96,32 +97,38 @@ public class DistCompanyController {
         return Result.success(upload);
     }
 
-    @Log(title = "腾讯电子签主体联机校验", businessType = BusinessType.UPDATE)
+    @Log(title = "企宗电子签主体联机校验", businessType = BusinessType.UPDATE)
     @PreAuthorize("@ss.hasPermi('dist:company:edit')")
-    @PostMapping("/{id}/tencent-verify")
-    public Result<Void> verifyTencentConfiguration(@PathVariable Long id) {
-        companyService.verifyTencentConfiguration(id);
+    @PostMapping("/{id}/qizong-verify")
+    public Result<Void> verifyQizongConfiguration(@PathVariable Long id) {
+        companyService.verifyQizongConfiguration(id);
         return Result.success();
     }
 
     @PreAuthorize("@ss.hasPermi('dist:company:list')")
-    @GetMapping("/{id}/tencent-validations")
-    public Result<List<DistCompanyTemplateValidationVO>> tencentValidations(@PathVariable Long id) {
-        return Result.success(companyService.listTencentTemplateValidations(id));
+    @GetMapping("/{id}/qizong-validations")
+    public Result<List<DistCompanyTemplateValidationVO>> qizongValidations(@PathVariable Long id) {
+        return Result.success(companyService.listQizongTemplateValidations(id));
     }
 
-    @Log(title = "腾讯电子签合同模板联机校验", businessType = BusinessType.UPDATE)
+    @Log(title = "企宗电子签合同模板联机校验", businessType = BusinessType.UPDATE)
     @PreAuthorize("@ss.hasPermi('dist:company:edit')")
-    @PostMapping("/{id}/tencent-verify/template/{templateId}")
-    public Result<DistCompanyTemplateValidationVO> verifyTencentTemplate(@PathVariable Long id,
-                                                                           @PathVariable Long templateId) {
-        return Result.success(companyService.verifyTencentTemplate(id, templateId));
+    @PostMapping("/{id}/qizong-verify/template/{templateId}")
+    public Result<DistCompanyTemplateValidationVO> verifyQizongTemplate(@PathVariable Long id,
+                                                                         @PathVariable Long templateId) {
+        return Result.success(companyService.verifyQizongTemplate(id, templateId));
     }
 
     @PreAuthorize("@ss.hasPermi('dist:company:list')")
     @GetMapping("/template/list")
     public Result<List<DistContractTemplate>> templates(String providerCode, String enabled) {
         return Result.success(companyService.listTemplates(providerCode, enabled));
+    }
+
+    @PreAuthorize("@ss.hasPermi('dist:company:list')")
+    @GetMapping("/template/{id}/field-sources")
+    public Result<List<DistContractTemplateFieldSourceVO>> templateFieldSources(@PathVariable Long id) {
+        return Result.success(companyService.listTemplateFieldSources(id));
     }
 
     @Log(title = "电子合同模板维护", businessType = BusinessType.UPDATE)

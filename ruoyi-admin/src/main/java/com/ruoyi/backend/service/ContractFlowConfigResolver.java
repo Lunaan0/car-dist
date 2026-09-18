@@ -85,7 +85,7 @@ public class ContractFlowConfigResolver {
         }
         String roleType = user == null || user.getRoleType() == null ? null : user.getRoleType().getCode();
         return resolve(record.getContractType().getValue(),
-            record.getProviderCode() == null ? "tencent_ess" : record.getProviderCode(),
+            record.getProviderCode() == null ? "qizong" : record.getProviderCode(),
             companyId, companyType, roleType,
             record.getBizType() == null ? null : record.getBizType().getValue());
     }

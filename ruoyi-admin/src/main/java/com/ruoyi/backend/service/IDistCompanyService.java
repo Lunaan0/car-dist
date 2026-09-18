@@ -8,14 +8,15 @@ import com.ruoyi.backend.entity.dto.DistContractTemplateSaveDTO;
 import com.ruoyi.backend.entity.vo.DistCompanyManageVO;
 import com.ruoyi.backend.entity.vo.DistCompanyOptionVO;
 import com.ruoyi.backend.entity.vo.DistCompanyTemplateValidationVO;
+import com.ruoyi.backend.entity.vo.DistContractTemplateFieldSourceVO;
 import com.ruoyi.extend.entity.vo.ObjectStorageUploadVo;
 
 import java.util.List;
 
 /**
- * 集团、分公司和腾讯电子签主体的主数据服务。
+ * 集团、分公司和企宗电子签主体的主数据服务。
  *
- * <p>公司主体是合同签署和分销账号归属的唯一来源。腾讯电子签的企业身份、经办人、
+ * <p>公司主体是合同签署和分销账号归属的唯一来源。企宗电子签的企业身份、经办人、
  * 企业签署人和印章只保存在该主数据中，部署配置不再维护企业 Map。</p>
  */
 public interface IDistCompanyService {
@@ -40,15 +41,18 @@ public interface IDistCompanyService {
     void attachFile(Long id, String fileType, ObjectStorageUploadVo upload);
 
     /** 只联机核验企业身份、经办人和印章；成功后主体进入可签署状态。 */
-    void verifyTencentConfiguration(Long id);
+    void verifyQizongConfiguration(Long id);
 
     /** 按公司主体×合同模板单独联机核验并持久化结果。 */
-    DistCompanyTemplateValidationVO verifyTencentTemplate(Long companyId, Long templateId);
+    DistCompanyTemplateValidationVO verifyQizongTemplate(Long companyId, Long templateId);
 
     /** 返回该主体可用合同模板的独立校验状态；停用模板不参与结果。 */
-    List<DistCompanyTemplateValidationVO> listTencentTemplateValidations(Long companyId);
+    List<DistCompanyTemplateValidationVO> listQizongTemplateValidations(Long companyId);
 
     List<DistContractTemplate> listTemplates(String providerCode, String enabled);
+
+    /** 返回指定模板实际可能写入合同快照的普通业务字段及最近可用示例值。 */
+    List<DistContractTemplateFieldSourceVO> listTemplateFieldSources(Long templateId);
 
     Long saveTemplate(DistContractTemplateSaveDTO dto);
 

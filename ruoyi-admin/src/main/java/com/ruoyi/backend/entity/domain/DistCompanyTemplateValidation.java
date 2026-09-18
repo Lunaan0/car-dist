@@ -9,7 +9,7 @@ import lombok.EqualsAndHashCode;
 
 import java.time.LocalDateTime;
 
-/** 公司主体与单个腾讯合同模板的联机校验结果。 */
+/** 公司主体与单个企宗合同模板的联机校验结果。 */
 @Data
 @EqualsAndHashCode(callSuper = true)
 @TableName("dist_company_template_validation")

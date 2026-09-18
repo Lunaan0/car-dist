@@ -3,6 +3,7 @@ package com.ruoyi.backend.service;
 import com.ruoyi.backend.entity.vo.AppContractDetailVO;
 import com.ruoyi.backend.entity.vo.AppContractSignCenterVO;
 import com.ruoyi.backend.entity.vo.ElectronicContractLaunchVO;
+import com.ruoyi.backend.entity.vo.RegionPromotionContractRebuildVO;
 import com.ruoyi.backend.entity.domain.DistContractSignRecord;
 import com.ruoyi.backend.entity.dto.ElectronicContractCallbackDTO;
 import com.baomidou.mybatisplus.extension.service.IService;
@@ -76,18 +77,27 @@ public interface IDistContractSignRecordService extends IService<DistContractSig
     /** 原申请门店刷新本申请经营协议的签署会话。 */
     ElectronicContractLaunchVO getRegionPromotionSigningSession(Long storeUserId, Long applicationId);
 
+    /** 后台撤销无已签参与方的异常企宗流程，并基于当前有效配置重建区域经营协议。 */
+    RegionPromotionContractRebuildVO rebuildRegionPromotionContract(Long recordId, Long operatorId, String reason);
+
     /** 创建或复用正式电子签流程并返回短时效 App H5 签署地址；该入口不会隐式执行模拟签署。 */
     ElectronicContractLaunchVO startSigning(Long distUserId, Long recordId);
 
-    /** 查询已冻结合同的签署会话状态；只读，不生成新的腾讯 H5 链接。 */
+    /** 查询已冻结合同的签署会话状态；只读，不生成新的企宗 H5 链接。 */
     ElectronicContractLaunchVO getSigningSession(Long distUserId, Long recordId);
 
     /**
      * 本地联调签署入口。仅在两个模拟安全开关均开启时用于代理经营协议，
-     * 复用代理开通业务回写，不调用腾讯电子签，也不允许模拟其他合同类型。
+     * 复用代理开通业务回写，不调用企宗电子签，也不允许模拟其他合同类型。
      */
     ElectronicContractLaunchVO simulateSigning(Long distUserId, Long recordId);
 
     /** 应用已完成验签的供应商回调；全部参与方签署且归档后合同才生效。 */
     void applyProviderCallback(ElectronicContractCallbackDTO callback);
+
+    /**
+     * 在异步入队前校验企宗回调与冻结合同的流程、主体和 customerData 关联，返回合同记录编号。
+     * 该方法只读，不推进合同状态。
+     */
+    Long validateProviderCallback(ElectronicContractCallbackDTO callback);
 }

@@ -22,7 +22,7 @@ import com.ruoyi.backend.mapper.DistContractFlowParticipantMapper;
 import com.ruoyi.backend.mapper.DistContractTemplateMapper;
 import com.ruoyi.backend.service.ContractFlowConfigResolver;
 import com.ruoyi.backend.service.IDistContractFlowConfigService;
-import com.ruoyi.backend.config.TencentEssProperties;
+import com.ruoyi.backend.config.QizongProperties;
 import com.ruoyi.common.exception.ServiceException;
 import com.ruoyi.common.utils.SecurityUtils;
 import com.ruoyi.common.utils.StringUtils;
@@ -71,8 +71,8 @@ public class DistContractFlowConfigServiceImpl
     private final DistCompanyMapper companyMapper;
     private final ContractFlowConfigResolver resolver;
     private final ObjectMapper objectMapper;
-    private final TencentEssProperties tencentEssProperties;
-    private final TencentEssElectronicSignProvider tencentEssProvider;
+    private final QizongProperties qizongProperties;
+    private final QizongElectronicSignProvider qizongProvider;
 
     @Override
     public IPage<DistContractFlowConfigVO> page(Integer pageNum, Integer pageSize, String contractType,
@@ -167,14 +167,14 @@ public class DistContractFlowConfigServiceImpl
             DistContractFlowConfigSaveDTO dto = fromEntity(entity);
             validateInput(dto, true);
             DistCompany company = entity.getCompanyId() == null ? null : companyMapper.selectById(entity.getCompanyId());
-            boolean remote = company != null && "ready".equals(company.getTencentStatus()) && tencentEssProperties.isEnabled();
+            boolean remote = company != null && "ready".equals(company.getQizongStatus()) && qizongProperties.isEnabled();
             if (remote) {
-                tencentEssProvider.verifyFlowConfiguration(company, entity, resolver.participants(id));
+                qizongProvider.verifyFlowConfiguration(company, entity, resolver.participants(id));
             }
             report.put("ok", true);
             report.put("level", remote ? "REMOTE" : "LOCAL");
             report.put("message", remote
-                ? "本地规则和腾讯模板、参与方、印章联机校验通过" : "本地规则和腾讯请求参数结构校验通过；主体就绪后可执行联机模板校验");
+                ? "本地规则和企宗模板、参与方、印章联机校验通过" : "本地规则和企宗请求参数结构校验通过；主体就绪后可执行联机模板校验");
             report.put("checkedAt", LocalDateTime.now());
             entity.setStatus("VALIDATED");
             entity.setValidationStatus("PASSED");
@@ -337,7 +337,7 @@ public class DistContractFlowConfigServiceImpl
     @Override
     public Map<String, Object> resolutionPreview(String contractType, Long companyId, String roleType, String bizType) {
         DistCompany company = companyId == null ? null : companyMapper.selectById(companyId);
-        DistContractFlowConfig config = resolver.resolve(contractType, "tencent_ess", companyId,
+        DistContractFlowConfig config = resolver.resolve(contractType, "qizong", companyId,
             company == null ? null : company.getCompanyType(), roleType, bizType);
         return Map.of("configId", config.getId(), "configCode", config.getConfigCode(),
             "versionNo", config.getVersionNo(), "status", config.getStatus());
@@ -361,7 +361,7 @@ public class DistContractFlowConfigServiceImpl
     private void copy(DistContractFlowConfigSaveDTO dto, DistContractFlowConfig entity) {
         entity.setConfigCode(dto.getConfigCode().trim());
         entity.setContractType(dto.getContractType().trim());
-        entity.setProviderCode(StringUtils.hasText(dto.getProviderCode()) ? dto.getProviderCode().trim() : "tencent_ess");
+        entity.setProviderCode(StringUtils.hasText(dto.getProviderCode()) ? dto.getProviderCode().trim() : "qizong");
         entity.setTemplateId(dto.getTemplateId());
         entity.setTemplateCode(trimToNull(dto.getTemplateCode()));
         entity.setTemplateVersion(trimToNull(dto.getTemplateVersion()));
@@ -392,7 +392,7 @@ public class DistContractFlowConfigServiceImpl
         if (!Set.of("GLOBAL", "COMPANY").contains(scope)) throw new ServiceException("流程范围只能是全局或主体");
         if ("COMPANY".equals(scope) && dto.getCompanyId() == null) throw new ServiceException("主体级流程必须选择企业主体");
         if (publishing && (!StringUtils.hasText(dto.getTemplateCode()) || !StringUtils.hasText(dto.getTemplateVersion()))) {
-            throw new ServiceException("发布前必须配置腾讯模板 ID 和版本");
+            throw new ServiceException("发布前必须配置企宗模板 ID 和版本");
         }
         if (dto.getParticipants() == null || dto.getParticipants().isEmpty()) throw new ServiceException("至少配置一个参与方");
         Set<String> roles = dto.getParticipants().stream().map(DistContractFlowConfigSaveDTO.ParticipantSaveDTO::getParticipantRole).collect(Collectors.toSet());
@@ -421,7 +421,7 @@ public class DistContractFlowConfigServiceImpl
             String type = item.getParticipantType();
             int approver = item.getApproverType() == null ? ("organization".equals(type) ? 3 : 1) : item.getApproverType();
             if (!Set.of("organization", "person").contains(type)) throw new ServiceException("参与方类型不支持");
-            if (!Set.of(0, 1, 3).contains(approver)) throw new ServiceException("腾讯参与方类型不支持");
+            if (!Set.of(0, 1, 3).contains(approver)) throw new ServiceException("电子签参与方类型不支持");
             if ("person".equals(type) && approver != 1) throw new ServiceException("个人参与方必须使用 ApproverType=1");
             if ("organization".equals(type) && approver == 1) throw new ServiceException("企业参与方不能使用个人签署类型");
             if (Boolean.TRUE.equals(item.getRequired()) && Boolean.FALSE.equals(item.getEnabled())) {
@@ -431,7 +431,7 @@ public class DistContractFlowConfigServiceImpl
                 StringUtils.hasText(item.getNotifyType()) ? item.getNotifyType().toUpperCase() : "NONE")) {
                 throw new ServiceException("参与方通知方式不支持：" + item.getNotifyType());
             }
-            if (publishing && !StringUtils.hasText(item.getRecipientId())) throw new ServiceException("发布前必须配置所有 RecipientId");
+            if (publishing && !StringUtils.hasText(item.getRoleKey())) throw new ServiceException("发布前必须配置所有模板角色键");
         }
         if (publishing && dto.getParticipants().stream().noneMatch(item -> "organization".equals(item.getParticipantType()))) {
             throw new ServiceException("流程至少需要一个企业参与方");
@@ -442,13 +442,13 @@ public class DistContractFlowConfigServiceImpl
                 .map(this::trimToNull)
                 .filter(Objects::nonNull)
                 .collect(Collectors.toSet());
-            if (components.size() != dto.getFieldMappings().size()) throw new ServiceException("腾讯控件 ID 不能重复");
+            if (components.size() != dto.getFieldMappings().size()) throw new ServiceException("模板控件 ID 不能重复");
             for (DistContractFlowConfigSaveDTO.FieldMappingSaveDTO item : dto.getFieldMappings()) {
                 String componentId = trimToNull(item.getComponentId());
                 String sourceKey = trimToNull(item.getSourceKey());
                 if (publishing && !Boolean.FALSE.equals(item.getEnabled())
                     && (componentId == null || sourceKey == null)) {
-                    throw new ServiceException("发布前请补齐所有启用字段的腾讯控件 ID 和业务字段");
+                    throw new ServiceException("发布前请补齐所有启用字段的模板控件 ID 和业务字段");
                 }
                 if (sourceKey != null && !ALLOWED_SOURCE_KEYS.contains(sourceKey)) {
                     throw new ServiceException("业务字段不在安全白名单中：" + sourceKey);
@@ -467,7 +467,7 @@ public class DistContractFlowConfigServiceImpl
             DistContractFlowParticipant entity = new DistContractFlowParticipant();
             entity.setFlowConfigId(configId); entity.setParticipantRole(item.getParticipantRole().trim()); entity.setParticipantType(item.getParticipantType());
             entity.setApproverType(item.getApproverType() == null ? ("organization".equals(item.getParticipantType()) ? 3 : 1) : item.getApproverType());
-            entity.setRecipientId(trimToNull(item.getRecipientId())); entity.setRecipientSource(item.getRecipientSource()); entity.setCustomApproverTag(item.getCustomApproverTag());
+            entity.setRoleKey(trimToNull(item.getRoleKey())); entity.setRecipientSource(item.getRecipientSource()); entity.setCustomApproverTag(item.getCustomApproverTag());
             entity.setSignOrder(item.getSignOrder() == null ? 1 : item.getSignOrder()); entity.setNotifyType(StringUtils.hasText(item.getNotifyType()) ? item.getNotifyType() : "NONE");
             entity.setRequired(item.getRequired() == null || item.getRequired()); entity.setEnabled(item.getEnabled() == null || item.getEnabled()); entity.setCreateTime(now); entity.setUpdateTime(now);
             participantMapper.insert(entity);
@@ -485,7 +485,7 @@ public class DistContractFlowConfigServiceImpl
         return dto;
     }
 
-    private DistContractFlowConfigSaveDTO.ParticipantSaveDTO toParticipantDto(DistContractFlowParticipant item) { DistContractFlowConfigSaveDTO.ParticipantSaveDTO dto = new DistContractFlowConfigSaveDTO.ParticipantSaveDTO(); dto.setParticipantRole(item.getParticipantRole()); dto.setParticipantType(item.getParticipantType()); dto.setApproverType(item.getApproverType()); dto.setRecipientId(item.getRecipientId()); dto.setRecipientSource(item.getRecipientSource()); dto.setCustomApproverTag(item.getCustomApproverTag()); dto.setSignOrder(item.getSignOrder()); dto.setNotifyType(item.getNotifyType()); dto.setRequired(item.getRequired()); dto.setEnabled(item.getEnabled()); return dto; }
+    private DistContractFlowConfigSaveDTO.ParticipantSaveDTO toParticipantDto(DistContractFlowParticipant item) { DistContractFlowConfigSaveDTO.ParticipantSaveDTO dto = new DistContractFlowConfigSaveDTO.ParticipantSaveDTO(); dto.setParticipantRole(item.getParticipantRole()); dto.setParticipantType(item.getParticipantType()); dto.setApproverType(item.getApproverType()); dto.setRoleKey(item.getRoleKey()); dto.setRecipientSource(item.getRecipientSource()); dto.setCustomApproverTag(item.getCustomApproverTag()); dto.setSignOrder(item.getSignOrder()); dto.setNotifyType(item.getNotifyType()); dto.setRequired(item.getRequired()); dto.setEnabled(item.getEnabled()); return dto; }
     private DistContractFlowConfigSaveDTO.FieldMappingSaveDTO toFieldDto(DistContractFlowFieldMapping item) { DistContractFlowConfigSaveDTO.FieldMappingSaveDTO dto = new DistContractFlowConfigSaveDTO.FieldMappingSaveDTO(); dto.setComponentId(item.getComponentId()); dto.setSourceKey(item.getSourceKey()); dto.setValueType(item.getValueType()); dto.setTransformType(item.getTransformType()); dto.setRequired(item.getRequired()); dto.setDefaultValue(item.getDefaultValue()); dto.setEnabled(item.getEnabled()); return dto; }
     private Map<String, Object> option(Object value, String label) {
         Map<String, Object> item = new LinkedHashMap<>();

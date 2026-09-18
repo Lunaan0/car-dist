@@ -9,7 +9,7 @@ import lombok.EqualsAndHashCode;
 
 import java.time.LocalDateTime;
 
-/** 一套腾讯电子签模板对应的可发布流程配置版本。 */
+/** 一套企宗电子签模板对应的可发布流程配置版本。 */
 @Data
 @EqualsAndHashCode(callSuper = true)
 @TableName("dist_contract_flow_config")

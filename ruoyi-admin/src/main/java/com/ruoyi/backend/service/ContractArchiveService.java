@@ -46,16 +46,16 @@ public class ContractArchiveService {
         return upload(record, pdf, ContractPdfRenderer.RENDER_VERSION, null);
     }
 
-    public ContractArchiveResult archiveTencent(DistContractSignRecord record, String completedContractUrl) {
+    public ContractArchiveResult archiveQizong(DistContractSignRecord record, String completedContractUrl) {
         if (completedContractUrl == null || completedContractUrl.isBlank()) {
-            throw new ServiceException("腾讯已签合同归档地址为空");
+            throw new ServiceException("企宗已签合同归档地址为空");
         }
         try {
-            return upload(record, downloadTencentCompletedPdf(completedContractUrl), "tencent-ess", null);
+            return upload(record, downloadQizongCompletedPdf(completedContractUrl), "qizong", null);
         } catch (ServiceException exception) {
             throw exception;
         } catch (Exception exception) {
-            throw new ServiceException("下载腾讯已签合同失败").setDetailMessage(exception.getMessage());
+            throw new ServiceException("下载企宗已签合同失败").setDetailMessage(exception.getMessage());
         }
     }
 
@@ -95,16 +95,16 @@ public class ContractArchiveService {
             if (LocalSimulationElectronicSignProvider.CODE.equals(record.getProviderCode())) {
                 LocalDateTime signedAt = record.getSignedAt() == null ? LocalDateTime.now() : record.getSignedAt();
                 result = archiveSimulationForClaim(record, signedAt, claim.claimToken());
-            } else if ("tencent_ess".equals(record.getProviderCode())) {
+            } else if ("qizong".equals(record.getProviderCode())) {
                 String completedContractUrl = record.getContractUrl();
                 if (completedContractUrl == null || completedContractUrl.isBlank()) {
                     if (electronicSignProviderRegistry == null) {
-                        throw new ServiceException("腾讯电子签归档提供方未配置");
+                        throw new ServiceException("企宗电子签归档提供方未配置");
                     }
-                    completedContractUrl = electronicSignProviderRegistry.require("tencent_ess")
+                    completedContractUrl = electronicSignProviderRegistry.require("qizong")
                         .getCompletedContractUrl(record);
                 }
-                result = archiveTencentForClaim(record, completedContractUrl, claim.claimToken());
+                result = archiveQizongForClaim(record, completedContractUrl, claim.claimToken());
             } else {
                 throw new ServiceException("当前电子签约提供方不支持合同归档：" + record.getProviderCode());
             }
@@ -127,7 +127,7 @@ public class ContractArchiveService {
         boolean presentationUpgradeRetry = "ready".equals(record.getArchiveStatus())
             && !ContractPdfRenderer.RENDER_VERSION.equals(record.getArchiveRenderVersion());
         if (!(LocalSimulationElectronicSignProvider.CODE.equals(record.getProviderCode())
-                || "tencent_ess".equals(record.getProviderCode()))
+                || "qizong".equals(record.getProviderCode()))
                 || record.getContractStatus() != ContractStatus.SIGNED
             || !(initialArchiveRetry || presentationUpgradeRetry)) {
             throw new ServiceException("仅支持重试已签合同的归档");
@@ -141,8 +141,8 @@ public class ContractArchiveService {
             .set(DistContractSignRecord::getArchiveClaimToken, null)
             .set(DistContractSignRecord::getArchiveClaimUntil, null)
             .set(DistContractSignRecord::getArchiveError, null));
-        // 腾讯合同没有本地模拟定时扫描兜底；管理员明确重试时立即重新拉取最终签署文件。
-        if ("tencent_ess".equals(record.getProviderCode()) && !processArchiveRequest(recordId)) {
+        // 企宗合同没有本地模拟定时扫描兜底；管理员明确重试时立即重新拉取最终签署文件。
+        if ("qizong".equals(record.getProviderCode()) && !processArchiveRequest(recordId)) {
             throw new ServiceException("合同归档正在被其他任务处理，请稍后重试");
         }
     }
@@ -286,12 +286,12 @@ public class ContractArchiveService {
         return upload(record, pdf, ContractPdfRenderer.RENDER_VERSION, claimToken);
     }
 
-    private ContractArchiveResult archiveTencentForClaim(DistContractSignRecord record, String completedContractUrl,
-                                                         String claimToken) {
+    private ContractArchiveResult archiveQizongForClaim(DistContractSignRecord record, String completedContractUrl,
+                                                        String claimToken) {
         if (completedContractUrl == null || completedContractUrl.isBlank()) {
-            throw new ServiceException("腾讯已签合同归档地址为空");
+            throw new ServiceException("企宗已签合同归档地址为空");
         }
-        return upload(record, downloadTencentCompletedPdf(completedContractUrl), "tencent-ess", claimToken);
+        return upload(record, downloadQizongCompletedPdf(completedContractUrl), "qizong", claimToken);
     }
 
     /**
@@ -299,7 +299,7 @@ public class ContractArchiveService {
      * 隐式重定向和超大响应，避免归档消费者成为 SSRF 跳板。下载只允许一次实际请求；若供应商
      * 改为重定向地址，应由其回调重新给出最终 URL，而不是由应用继续跟随。
      */
-    private byte[] downloadTencentCompletedPdf(String completedContractUrl) {
+    private byte[] downloadQizongCompletedPdf(String completedContractUrl) {
         try {
             URI uri = URI.create(completedContractUrl);
             validateRemoteArchiveUri(uri);
@@ -310,19 +310,19 @@ public class ContractArchiveService {
             connection.setRequestMethod("GET");
             int status = connection.getResponseCode();
             if (status >= 300 && status < 400) {
-                throw new ServiceException("腾讯已签合同归档地址不允许重定向");
+                throw new ServiceException("企宗已签合同归档地址不允许重定向");
             }
             if (status < 200 || status >= 300) {
-                throw new ServiceException("下载腾讯已签合同失败，HTTP 状态=" + status);
+                throw new ServiceException("下载企宗已签合同失败，HTTP 状态=" + status);
             }
             long contentLength = connection.getContentLengthLong();
             if (contentLength > MAX_REMOTE_PDF_BYTES) {
-                throw new ServiceException("腾讯已签合同文件超过大小限制");
+                throw new ServiceException("企宗已签合同文件超过大小限制");
             }
             try (InputStream input = connection.getInputStream()) {
                 byte[] pdf = input.readNBytes(MAX_REMOTE_PDF_BYTES + 1);
                 if (pdf.length == 0 || pdf.length > MAX_REMOTE_PDF_BYTES || !isPdf(pdf)) {
-                    throw new ServiceException("腾讯已签合同文件不是有效 PDF 或超过大小限制");
+                    throw new ServiceException("企宗已签合同文件不是有效 PDF 或超过大小限制");
                 }
                 return pdf;
             } finally {
@@ -331,21 +331,21 @@ public class ContractArchiveService {
         } catch (ServiceException exception) {
             throw exception;
         } catch (Exception exception) {
-            throw new ServiceException("下载腾讯已签合同失败").setDetailMessage(exception.getMessage());
+            throw new ServiceException("下载企宗已签合同失败").setDetailMessage(exception.getMessage());
         }
     }
 
     private void validateRemoteArchiveUri(URI uri) throws Exception {
-        if (uri == null || (!"https".equalsIgnoreCase(uri.getScheme()) && !"http".equalsIgnoreCase(uri.getScheme()))
+        if (uri == null || !"https".equalsIgnoreCase(uri.getScheme())
             || uri.getHost() == null || uri.getHost().isBlank() || uri.getUserInfo() != null) {
-            throw new ServiceException("腾讯已签合同归档地址非法");
+            throw new ServiceException("电子签已签合同归档地址非法");
         }
         if (uri.getPort() > 65535) {
-            throw new ServiceException("腾讯已签合同归档地址端口非法");
+            throw new ServiceException("电子签已签合同归档地址端口非法");
         }
         for (InetAddress address : InetAddress.getAllByName(uri.getHost())) {
             if (isPrivateOrLocalAddress(address)) {
-                throw new ServiceException("腾讯已签合同归档地址禁止访问内网");
+                throw new ServiceException("电子签已签合同归档地址禁止访问内网");
             }
         }
     }

@@ -600,7 +600,7 @@ public class OwnerReferralProgramService {
             REDEMPTION_ORDER_LOCKED, null, "order-service", "绑定免费车订单 " + orderId);
     }
 
-    /** 腾讯购车合同签署后资格正式使用，之后即使订单取消也不自动返还。 */
+    /** 企宗购车合同签署后资格正式使用，之后即使订单取消也不自动返还。 */
     @Transactional(rollbackFor = Exception.class)
     public void consumeForSignedOrder(Long orderId) {
         DistFreeCarRedemption redemption = redemptionMapper.selectOne(
@@ -626,7 +626,7 @@ public class OwnerReferralProgramService {
         program.setUpdateBy("free-car-contract");
         programMapper.updateById(program);
         appendRedemptionLog(redemption.getId(), "CONTRACT_CONSUME", REDEMPTION_ORDER_LOCKED,
-            REDEMPTION_CONSUMED, null, "contract-service", "腾讯购车合同已签署，资格正式使用");
+            REDEMPTION_CONSUMED, null, "contract-service", "企宗购车合同已签署，资格正式使用");
     }
 
     /** 合同签署前取消订单时返还资格，已签合同的 consumed 状态不会被此方法释放。 */

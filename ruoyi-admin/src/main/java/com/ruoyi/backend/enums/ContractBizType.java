@@ -8,7 +8,7 @@ public enum ContractBizType {
     DIST_STORE("dist_store"),
     /** 门店区域公司资格申请；合同签署人是申请门店，生效对象是申请绑定的代理账号。 */
     REGION_PROMOTION_APPLICATION("region_promotion_application"),
-    /** 仅用于腾讯测试账号联调，不触发任何正式业务生效动作。 */
+    /** 仅用于企宗测试账号联调，不触发任何正式业务生效动作。 */
     TEST_ELECTRONIC_SIGN("test_electronic_sign");
 
     @EnumValue

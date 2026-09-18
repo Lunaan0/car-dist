@@ -7,9 +7,9 @@ public enum ContractType {
     MARKETING_MANAGER("marketing_manager"),
     STORE_COOPERATION("store_cooperation"),
     AREA_AUTHORIZATION("area_authorization"),
-    /** 历史通用区域经营协议，保留给已生成的合同和后台腾讯联调。 */
+    /** 历史通用区域经营协议，保留给已生成的合同和后台企宗联调。 */
     REGION_OPERATION("region_operation"),
-    /** 区域代理资格申请按级别冻结不同腾讯模板，不能再共用历史通用协议。 */
+    /** 区域代理资格申请按级别冻结不同企宗模板，不能再共用历史通用协议。 */
     PROVINCE_OPERATION("province_operation"),
     CITY_OPERATION("city_operation"),
     DISTRICT_OPERATION("district_operation");

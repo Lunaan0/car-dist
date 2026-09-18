@@ -13,6 +13,6 @@ public class DistCompanyOptionVO {
     private String provinceName;
     private String cityName;
     private String districtName;
-    private String tencentOrganizationId;
+    private String qizongOrganizationOpenId;
     private String label;
 }

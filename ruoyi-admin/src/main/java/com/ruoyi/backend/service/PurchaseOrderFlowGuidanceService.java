@@ -38,7 +38,7 @@ public class PurchaseOrderFlowGuidanceService {
         List<String> missing = missingFinalFeeItems(info);
 
         if (PaymentType.FREE_CAR.equals(order.getPaymentType()) && order.getContractSignedTime() == null) {
-            return new Guidance(ACTION_OWNER_SIGN_CONTRACT, "免费车免定金，请先完成腾讯购车合同签署",
+            return new Guidance(ACTION_OWNER_SIGN_CONTRACT, "免费车免定金，请先完成企宗购车合同签署",
                 "OWNER", null, null, missing);
         }
 

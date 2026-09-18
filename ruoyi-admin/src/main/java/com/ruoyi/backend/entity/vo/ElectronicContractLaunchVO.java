@@ -10,7 +10,7 @@ import java.time.LocalDateTime;
 @Builder
 public class ElectronicContractLaunchVO {
     private Long recordId;
-    /** TENCENT_H5 / SIMULATION / PREPARING / BLOCKED。 */
+    /** QIZONG_H5 / PROVIDER_H5 / SIMULATION / PREPARING / COMPLETED / BLOCKED。 */
     private String mode;
     private String providerCode;
     private String providerName;

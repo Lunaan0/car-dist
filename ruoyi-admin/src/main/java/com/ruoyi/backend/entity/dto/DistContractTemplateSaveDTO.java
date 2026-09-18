@@ -5,7 +5,7 @@ import lombok.Data;
 
 import java.util.List;
 
-/** 后台维护腾讯电子签合同模板编号。 */
+/** 后台维护企宗电子签合同模板编号。 */
 @Data
 public class DistContractTemplateSaveDTO {
     private Long id;
@@ -15,13 +15,13 @@ public class DistContractTemplateSaveDTO {
     private String templateName;
     private String templateCode;
     private String templateVersion;
-    private String organizationRecipientId;
-    private String personRecipientId;
-    private String counterpartyOrganizationRecipientId;
+    private String organizationRoleKey;
+    private String personRoleKey;
+    private String counterpartyOrganizationRoleKey;
     private String applicableCompanyType;
     private String providerCode;
     private String enabled;
     private String remark;
-    /** 发起方控件字段映射；腾讯流程和签署控件本身不在本系统复制维护。 */
+    /** 发起方控件字段映射；企宗流程和签署控件本身不在本系统复制维护。 */
     private List<DistContractTemplateFieldMappingSaveDTO> fieldMappings;
 }

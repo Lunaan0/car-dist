@@ -32,15 +32,15 @@ public class DistCompanyManageVO {
     private String businessLicenseFileName;
     private String sealObjectKey;
     private String sealFileName;
-    private String tencentOrganizationId;
-    private String tencentOrganizationName;
-    private String tencentOperatorUserId;
-    private String tencentSignerName;
-    private String tencentSignerMobile;
-    private String tencentSealId;
-    private String tencentStatus;
-    /** 当前主体缺少的腾讯企业资料原始字段名，前端负责决定标签和展示方式。 */
-    private List<String> tencentMissingItems;
+    private String qizongOrganizationOpenId;
+    private String qizongOrganizationName;
+    private String qizongOperatorOpenId;
+    private String qizongSignerName;
+    private String qizongSignerMobile;
+    private String qizongSealId;
+    private String qizongStatus;
+    /** 当前主体缺少的企宗企业资料原始字段名，前端负责决定标签和展示方式。 */
+    private List<String> qizongMissingItems;
     private Long storeId;
     private String status;
     private String remark;

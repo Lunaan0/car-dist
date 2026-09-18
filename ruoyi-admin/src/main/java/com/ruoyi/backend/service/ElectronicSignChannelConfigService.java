@@ -162,19 +162,19 @@ public class ElectronicSignChannelConfigService {
         result.put("contractType", contractType); result.put("companyId", companyId);
         if (match == null) {
             result.put("mode", routingService.isSimulationPermitted() ? "SIMULATION" : "BLOCKED");
-            result.put("reason", routingService.isSimulationPermitted() ? "未启用腾讯渠道，非生产测试环境将走模拟签署" : "未匹配到已启用腾讯渠道");
+            result.put("reason", routingService.isSimulationPermitted() ? "未启用企宗渠道，非生产测试环境将走模拟签署" : "未匹配到已启用企宗渠道");
         } else {
-            List<String> blockers = routingService.tencentReadinessBlockers();
-            result.put("mode", blockers.isEmpty() ? "TENCENT_H5" : "BLOCKED");
+            List<String> blockers = routingService.qizongReadinessBlockers();
+            result.put("mode", blockers.isEmpty() ? "QIZONG_H5" : "BLOCKED");
             result.put("configId", match.getId()); result.put("configVersion", match.getVersionNo());
-            result.put("reason", blockers.isEmpty() ? "将使用腾讯电子签" : String.join("；", blockers));
+            result.put("reason", blockers.isEmpty() ? "将使用企宗电子签" : String.join("；", blockers));
         }
         return result;
     }
 
     private List<String> validateEntity(DistElectronicSignChannelConfig entity) {
         List<String> blockers = new java.util.ArrayList<>();
-        if (!ElectronicSignChannelRoutingService.TENCENT_ESS.equals(entity.getProviderCode())) blockers.add("当前版本仅允许配置腾讯电子签渠道");
+        if (!ElectronicSignChannelRoutingService.QIZONG.equals(entity.getProviderCode())) blockers.add("当前版本仅允许配置企宗电子签渠道");
         if ("COMPANY".equals(entity.getScopeType()) && entity.getCompanyId() == null) blockers.add("主体范围必须选择公司主体");
         if (!"GLOBAL".equals(entity.getScopeType()) && !"COMPANY".equals(entity.getScopeType())) blockers.add("适用范围必须为 GLOBAL 或 COMPANY");
         if (entity.getCompanyId() != null && companyMapper.selectById(entity.getCompanyId()) == null) blockers.add("适用公司主体不存在");
@@ -182,11 +182,11 @@ public class ElectronicSignChannelConfigService {
         if (flow == null) blockers.add("关联流程配置不存在");
         else {
             if (!"PUBLISHED".equals(flow.getStatus())) blockers.add("关联流程配置尚未发布");
-            if (!ElectronicSignChannelRoutingService.TENCENT_ESS.equals(flow.getProviderCode())) blockers.add("关联流程配置不是腾讯电子签流程");
+            if (!ElectronicSignChannelRoutingService.QIZONG.equals(flow.getProviderCode())) blockers.add("关联流程配置不是企宗电子签流程");
             if (!entity.getContractType().equals(flow.getContractType())) blockers.add("渠道与流程配置的合同类型不一致");
             if (!StringUtils.equals(entity.getMatchBizType(), flow.getMatchBizType())) blockers.add("渠道与流程配置的业务类型匹配条件不一致");
         }
-        blockers.addAll(routingService.tencentReadinessBlockers());
+        blockers.addAll(routingService.qizongReadinessBlockers());
         return blockers;
     }
 
@@ -194,7 +194,7 @@ public class ElectronicSignChannelConfigService {
         if (dto == null) throw new ServiceException("渠道配置不能为空");
         if (!"GLOBAL".equals(dto.getScopeType()) && !"COMPANY".equals(dto.getScopeType())) throw new ServiceException("适用范围必须为 GLOBAL 或 COMPANY");
         if ("COMPANY".equals(dto.getScopeType()) && dto.getCompanyId() == null) throw new ServiceException("主体范围必须选择公司主体");
-        if (!ElectronicSignChannelRoutingService.TENCENT_ESS.equals(dto.getProviderCode())) throw new ServiceException("当前仅允许维护腾讯电子签渠道配置");
+        if (!ElectronicSignChannelRoutingService.QIZONG.equals(dto.getProviderCode())) throw new ServiceException("当前仅允许维护企宗电子签渠道配置");
     }
 
     private void copy(DistElectronicSignChannelConfigSaveDTO source, DistElectronicSignChannelConfig target) {

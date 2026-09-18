@@ -14,7 +14,7 @@ import org.springframework.web.bind.annotation.*;
 
 import java.util.Map;
 
-/** 腾讯电子签渠道的后台启停与版本台账；密钥仍只由部署环境管理。 */
+/** 企宗电子签渠道的后台启停与版本台账；密钥仍只由部署环境管理。 */
 @RestController
 @RequiredArgsConstructor
 @RequestMapping("/dist-electronic-sign-channel")

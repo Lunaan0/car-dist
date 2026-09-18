@@ -53,7 +53,7 @@ public class AppStoreRegionPromotionController {
         return AjaxResult.success(contractSignRecordService.prepareRegionPromotionContract(getRequiredDistUserId(), id));
     }
 
-    @Operation(summary = "获取区域经营协议签署地址", description = "仅原申请门店可进入腾讯电子签或测试签署流程。")
+    @Operation(summary = "获取区域经营协议签署地址", description = "仅原申请门店可进入企宗电子签或测试签署流程。")
     @PostMapping("/applications/{id}/contract/sign-url")
     public AjaxResult startContractSigning(@PathVariable Long id) {
         return AjaxResult.success(contractSignRecordService.startRegionPromotionSigning(getRequiredDistUserId(), id));

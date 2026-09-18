@@ -8,9 +8,9 @@ import lombok.Data;
 import lombok.EqualsAndHashCode;
 
 /**
- * 腾讯电子签模板发起方控件与业务快照字段的映射。
+ * 企宗电子签模板发起方控件与业务快照字段的映射。
  *
- * <p>流程、控件和参与方规则由腾讯电子签后台维护；本表只保存本系统在
+ * <p>流程、控件和参与方规则由企宗电子签后台维护；本表只保存本系统在
  * CreateDocument 时需要填充的业务字段映射。</p>
  */
 @Data
@@ -22,7 +22,8 @@ public class DistContractTemplateFieldMapping extends BaseEntity {
     private Long id;
 
     private Long templateId;
-    private String componentName;
+    /** 企宗模板发起方填写控件的稳定 ComponentId，例如 ComponentId_1。 */
+    private String componentId;
     private String sourceKey;
     private String valueType;
     private String transformType;

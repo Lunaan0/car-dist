@@ -11,7 +11,7 @@ import lombok.Data;
 import java.util.ArrayList;
 import java.util.List;
 
-/** 后台电子签流程配置保存参数。仅暴露安全白名单字段，不接受任意腾讯 JSON。 */
+    /** 后台电子签流程配置保存参数。仅暴露供应商无关白名单字段，不接受任意 JSON。 */
 @Data
 public class DistContractFlowConfigSaveDTO {
     private Long id;
@@ -19,7 +19,7 @@ public class DistContractFlowConfigSaveDTO {
     private String configCode;
     @NotBlank(message = "合同类型不能为空")
     private String contractType;
-    private String providerCode = "tencent_ess";
+    private String providerCode = "qizong";
     private Long templateId;
     private String templateCode;
     private String templateVersion;
@@ -50,7 +50,7 @@ public class DistContractFlowConfigSaveDTO {
         @NotBlank(message = "参与方类型不能为空")
         private String participantType;
         private Integer approverType;
-        private String recipientId;
+        private String roleKey;
         private String recipientSource = "CONFIG";
         private String customApproverTag;
         private Integer signOrder = 1;
@@ -61,8 +61,8 @@ public class DistContractFlowConfigSaveDTO {
 
     @Data
     public static class FieldMappingSaveDTO {
-        @NotBlank(message = "腾讯控件 ID 不能为空")
-        @Size(max = 200, message = "腾讯控件 ID 不能超过200个字符")
+        @NotBlank(message = "模板控件 ID 不能为空")
+        @Size(max = 200, message = "模板控件 ID 不能超过200个字符")
         private String componentId;
         @Size(max = 120, message = "业务字段不能超过120个字符")
         private String sourceKey;

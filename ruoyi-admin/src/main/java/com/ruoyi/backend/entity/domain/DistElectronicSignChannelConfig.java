@@ -12,7 +12,7 @@ import java.time.LocalDateTime;
 /**
  * 后台可审计的电子签路由配置。
  *
- * <p>该表只控制“新合同选择哪个已发布流程”，不保存腾讯密钥，也不会改写已冻结合同。</p>
+     * <p>该表只控制“新合同选择哪个已发布流程”，不保存企宗密钥，也不会改写已冻结合同。</p>
  */
 @Data
 @EqualsAndHashCode(callSuper = true)

@@ -2,11 +2,15 @@ package com.ruoyi.backend.mq;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.ruoyi.backend.entity.dto.ElectronicContractCallbackDTO;
+import com.ruoyi.backend.entity.domain.DistContractSignRecord;
+import com.ruoyi.backend.mapper.DistContractSignRecordMapper;
+import com.ruoyi.backend.service.ContractProviderCallbackEventService;
 import com.ruoyi.backend.service.ContractArchiveService;
 import com.ruoyi.backend.service.IDistContractSignRecordService;
 import com.ruoyi.common.exception.ServiceException;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 
 import java.util.Set;
 
@@ -22,6 +26,8 @@ import java.util.Set;
 public class ContractIntegrationBusinessEventHandler implements BusinessEventHandler {
     private final ContractArchiveService contractArchiveService;
     private final IDistContractSignRecordService contractSignRecordService;
+    private final DistContractSignRecordMapper contractSignRecordMapper;
+    private final ContractProviderCallbackEventService callbackEventService;
     private final ObjectMapper objectMapper;
 
     @Override
@@ -36,17 +42,33 @@ public class ContractIntegrationBusinessEventHandler implements BusinessEventHan
 
     @Override
     public void handle(BusinessEventEnvelope event) {
-        if (BusinessEventTypes.TENCENT_ESS_CALLBACK_RECEIVED.equals(event.getEventType())) {
+        if (BusinessEventTypes.QIZONG_CALLBACK_RECEIVED.equals(event.getEventType())) {
             try {
                 if (event.getPayload() == null || event.getPayload().path("callback").isMissingNode()) {
-                    throw new ServiceException("腾讯电子签回调事件缺少 callback 正文");
+                    throw new ServiceException("企宗电子签回调事件缺少 callback 正文");
                 }
                 ElectronicContractCallbackDTO callback = objectMapper.treeToValue(
                     event.getPayload().path("callback"), ElectronicContractCallbackDTO.class);
                 contractSignRecordService.applyProviderCallback(callback);
+                Long callbackEventId = event.getPayload().path("callbackEventId").isNumber()
+                    ? event.getPayload().path("callbackEventId").asLong() : null;
+                Long contractRecordId = event.getPayload().path("contractRecordId").isNumber()
+                    ? event.getPayload().path("contractRecordId").asLong() : null;
+                if (contractRecordId == null || contractRecordId <= 0L) {
+                    // 兼容旧版已入队事件；新事件始终携带完成关联校验得到的合同编号。
+                    DistContractSignRecord callbackRecord = contractSignRecordMapper.selectOne(new LambdaQueryWrapper<DistContractSignRecord>()
+                        .eq(DistContractSignRecord::getProviderCode, ContractProviderCallbackEventService.PROVIDER_CODE)
+                        .eq(DistContractSignRecord::getProviderFlowId, callback.getFlowId())
+                        .last("LIMIT 1"));
+                    contractRecordId = callbackRecord == null ? null : callbackRecord.getId();
+                }
+                callbackEventService.markProcessed(callbackEventId, contractRecordId, callback.getFlowStatus());
                 return;
             } catch (Exception exception) {
-                throw new ServiceException("腾讯电子签回调异步处理失败：" + exception.getMessage());
+                Long callbackEventId = event.getPayload() == null || !event.getPayload().path("callbackEventId").isNumber()
+                    ? null : event.getPayload().path("callbackEventId").asLong();
+                callbackEventService.markFailed(callbackEventId, exception.getMessage());
+                throw new ServiceException("企宗电子签回调异步处理失败：" + exception.getMessage());
             }
         }
         long contractRecordId = event.getPayload() == null ? 0L : event.getPayload().path("contractRecordId").asLong(0L);
