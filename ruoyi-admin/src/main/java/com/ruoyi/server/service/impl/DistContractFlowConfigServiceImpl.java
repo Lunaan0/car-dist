@@ -7,6 +7,7 @@ import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.ruoyi.extend.qizong.service.impl.QizongElectronicSignProvider;
 import com.ruoyi.server.entity.domain.DistCompany;
 import com.ruoyi.server.entity.domain.DistContractFlowConfig;
 import com.ruoyi.server.entity.domain.DistContractFlowFieldMapping;

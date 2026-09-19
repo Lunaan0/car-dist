@@ -37,10 +37,8 @@ public class AgentKnowledgeAdminServiceImpl implements IAgentKnowledgeAdminServi
     private static final String REVIEWING = "reviewing";
     private static final String APPROVED = "approved";
     private static final String INDEXED = "indexed";
-    private static final String CANARY = "canary";
     private static final String PUBLISHED = "published";
     private static final String ROLLED_BACK = "rolled_back";
-    private static final String PAUSED = "paused";
 
     private final AgentKnowledgeDocumentMapper documentMapper;
     private final AgentKnowledgeVersionMapper versionMapper;
@@ -98,30 +96,30 @@ public class AgentKnowledgeAdminServiceImpl implements IAgentKnowledgeAdminServi
     public AgentKnowledgeRelease release(Long id, AgentKnowledgeReleaseRequestDTO r) {
         AgentKnowledgeVersion v = getVersion(id);
         if (!INDEXED.equals(v.getStatus())) throw new ServiceException("知识库版本必须先完成索引");
-        int p = validatePercent(r == null ? null : r.rolloutPercent());
+        validatePercent(r == null ? null : r.rolloutPercent());
         AgentKnowledgeDocument d = getDocument(v.getDocumentId());
-        rejectDuplicateCanary(d, v);
+        if (Objects.equals(d.getPublishedVersionId(), v.getId())) throw new ServiceException("当前版本已经是生产版本");
         // Redis manifest 丢失时先恢复该历史版本向量；完整清单命中时不会重复调用 embedding。
         knowledgeService.indexVersion(v);
-        AgentKnowledgeRelease rel = new AgentKnowledgeRelease(); rel.setDocumentId(d.getId()); rel.setVersionId(v.getId()); rel.setPreviousVersionId(d.getPublishedVersionId()); rel.setRolloutPercent(p); rel.setStatus(p >= 100 ? PUBLISHED : CANARY); rel.setReleasedBy(operatorId()); rel.setReleasedAt(LocalDateTime.now()); rel.setStartsAt(LocalDateTime.now()); rel.setReleaseOpinion(r == null ? null : r.opinion()); releaseMapper.insert(rel); applyReleaseState(d, v, rel, p); audit("release", d.getId(), id, rel.getId(), "success", null, rel.getStatus() + ":" + p); return rel;
+        AgentKnowledgeRelease rel = new AgentKnowledgeRelease(); rel.setDocumentId(d.getId()); rel.setVersionId(v.getId()); rel.setPreviousVersionId(d.getPublishedVersionId()); rel.setRolloutPercent(100); rel.setStatus(PUBLISHED); rel.setReleasedBy(operatorId()); rel.setReleasedAt(LocalDateTime.now()); rel.setStartsAt(LocalDateTime.now()); rel.setReleaseOpinion(r == null ? null : r.opinion()); releaseMapper.insert(rel); applyReleaseState(d, v, rel, 100); audit("release", d.getId(), id, rel.getId(), "success", null, PUBLISHED + ":100"); return rel;
     }
 
     @Override @Transactional(rollbackFor = Exception.class)
-    public AgentKnowledgeRelease promote(Long releaseId, AgentKnowledgeReleaseRequestDTO r) { AgentKnowledgeRelease rel = getRelease(releaseId); if (!CANARY.equals(rel.getStatus())) throw new ServiceException("只有灰度中的发布记录可以扩大灰度"); int p = validatePercent(r == null ? null : r.rolloutPercent()); if (p <= rel.getRolloutPercent()) throw new ServiceException("灰度比例只能逐步扩大"); AgentKnowledgeDocument d = getDocument(rel.getDocumentId()); AgentKnowledgeVersion v = getVersion(rel.getVersionId()); requireIndexed(v); knowledgeService.indexVersion(v); rel.setRolloutPercent(p); rel.setStatus(p >= 100 ? PUBLISHED : CANARY); rel.setReleaseOpinion(r == null ? null : r.opinion()); releaseMapper.updateById(rel); applyReleaseState(d, v, rel, p); audit("promote", d.getId(), v.getId(), releaseId, "success", String.valueOf(p), rel.getStatus()); return rel; }
+    public AgentKnowledgeRelease promote(Long releaseId, AgentKnowledgeReleaseRequestDTO r) { throw new ServiceException("灰度发布已停用，请直接发布新版本"); }
     @Override @Transactional(rollbackFor = Exception.class)
-    public AgentKnowledgeRelease pause(Long releaseId) { AgentKnowledgeRelease rel = getRelease(releaseId); if (PAUSED.equals(rel.getStatus())) return rel; if (!CANARY.equals(rel.getStatus())) throw new ServiceException("只有灰度中的发布记录可以暂停"); rel.setStatus(PAUSED); rel.setEndsAt(LocalDateTime.now()); releaseMapper.updateById(rel); AgentKnowledgeDocument d = getDocument(rel.getDocumentId()); d.setCandidateVersionId(null); d.setRolloutPercent(0); if (d.getPublishedVersionId() != null) { d.setStatus(PUBLISHED); knowledgeService.activateVersion(d, getVersion(d.getPublishedVersionId()), 0); } else { d.setStatus(DRAFT); knowledgeService.deactivateVersion(d); } documentMapper.updateById(d); audit("pause", d.getId(), rel.getVersionId(), releaseId, "success", CANARY, PAUSED); return rel; }
+    public AgentKnowledgeRelease pause(Long releaseId) { throw new ServiceException("灰度发布已停用，无需暂停"); }
     @Override @Transactional(rollbackFor = Exception.class)
     public AgentKnowledgeRelease rollback(Long releaseId, AgentKnowledgeReleaseRequestDTO r) {
         AgentKnowledgeRelease rel = getRelease(releaseId);
         if (ROLLED_BACK.equals(rel.getStatus())) return rel;
-        if (!CANARY.equals(rel.getStatus()) && !PUBLISHED.equals(rel.getStatus())) throw new ServiceException("当前发布记录不允许回滚");
+        if (!PUBLISHED.equals(rel.getStatus()) && !"canary".equals(rel.getStatus())) throw new ServiceException("当前发布记录不允许回滚");
         AgentKnowledgeDocument d = getDocument(rel.getDocumentId());
         Long targetId = r == null ? null : r.targetVersionId();
         if (targetId == null) targetId = rel.getPreviousVersionId() != null ? rel.getPreviousVersionId() : d.getPublishedVersionId();
         if (targetId == null) throw new ServiceException("没有可回滚的生产版本");
         AgentKnowledgeVersion target = getVersion(targetId);
         if (!Objects.equals(target.getDocumentId(), d.getId())) throw new ServiceException("回滚目标版本不属于当前知识库");
-        if (!INDEXED.equals(target.getStatus()) && !PUBLISHED.equals(target.getStatus()) && !CANARY.equals(target.getStatus())) throw new ServiceException("回滚目标版本尚未完成索引");
+        if (!INDEXED.equals(target.getStatus()) && !PUBLISHED.equals(target.getStatus()) && !"canary".equals(target.getStatus())) throw new ServiceException("回滚目标版本尚未完成索引");
         requireIndexed(target);
         // 已有 v2 manifest 时只校验并返回；清单缺失时先完成向量恢复，失败不会切换线上指针。
         knowledgeService.indexVersion(target);
@@ -136,10 +134,9 @@ public class AgentKnowledgeAdminServiceImpl implements IAgentKnowledgeAdminServi
     @Override public List<AgentKnowledgeOperationLog> listOperationLogs(Long documentId, Long versionId) { LambdaQueryWrapper<AgentKnowledgeOperationLog> w = new LambdaQueryWrapper<>(); if (documentId != null) w.eq(AgentKnowledgeOperationLog::getDocumentId, documentId); if (versionId != null) w.eq(AgentKnowledgeOperationLog::getVersionId, versionId); return operationLogMapper.selectList(w.orderByDesc(AgentKnowledgeOperationLog::getCreateTime).orderByDesc(AgentKnowledgeOperationLog::getId)); }
     @Override public List<AgentKnowledgeRelease> listReleases(Long documentId) { getDocument(documentId); return releaseMapper.selectList(new LambdaQueryWrapper<AgentKnowledgeRelease>().eq(AgentKnowledgeRelease::getDocumentId, documentId).orderByDesc(AgentKnowledgeRelease::getId)); }
     private void applyReleaseState(AgentKnowledgeDocument d, AgentKnowledgeVersion v, AgentKnowledgeRelease r, int p) {
-        d.setRolloutPercent(p); d.setStatus(r.getStatus());
-        if (p >= 100) { closePublishedReleases(d.getId(), r.getId()); d.setPublishedVersionId(v.getId()); d.setCandidateVersionId(null); }
-        else d.setCandidateVersionId(v.getId());
-        documentMapper.updateById(d); v.setStatus(r.getStatus()); v.setPublishedAt(LocalDateTime.now()); versionMapper.updateById(v); knowledgeService.activateVersion(d, v, p);
+        d.setRolloutPercent(100); d.setStatus(PUBLISHED);
+        closePublishedReleases(d.getId(), r.getId()); d.setPublishedVersionId(v.getId()); d.setCandidateVersionId(null);
+        documentMapper.updateById(d); v.setStatus(PUBLISHED); v.setPublishedAt(LocalDateTime.now()); versionMapper.updateById(v); knowledgeService.activateVersion(d, v, 0);
     }
     /** 统一创建草稿，确保复制和“编辑当前启用版本”均保留来源版本且只记录一次审计。 */
     private AgentKnowledgeVersion createDraft(Long documentId, AgentKnowledgeVersionSaveRequestDTO request, Long sourceVersionId, String operationType, String beforeSummary) {
@@ -157,16 +154,11 @@ public class AgentKnowledgeAdminServiceImpl implements IAgentKnowledgeAdminServi
     private AgentKnowledgeRelease getRelease(Long id) { AgentKnowledgeRelease r = releaseMapper.selectById(id); if (r == null) throw new ServiceException("知识库发布记录不存在"); getDocument(r.getDocumentId()); return r; }
     private void require(AgentKnowledgeVersion v, String status) { if (!status.equals(v.getStatus())) throw new ServiceException("当前版本状态不允许此操作"); }
     private void requireIndexed(AgentKnowledgeVersion v) { if (v == null || !INDEXED.equals(v.getIndexStatus())) throw new ServiceException("知识库版本索引不完整"); }
-    private void rejectDuplicateCanary(AgentKnowledgeDocument d, AgentKnowledgeVersion v) {
-        List<AgentKnowledgeRelease> active = releaseMapper.selectList(new LambdaQueryWrapper<AgentKnowledgeRelease>().eq(AgentKnowledgeRelease::getDocumentId, d.getId()).eq(AgentKnowledgeRelease::getStatus, CANARY));
-        if (!active.isEmpty()) throw new ServiceException("当前知识库已有灰度发布，请先完成或暂停灰度");
-        if (Objects.equals(d.getPublishedVersionId(), v.getId())) throw new ServiceException("当前版本已经是生产版本");
-    }
     private void closePublishedReleases(Long documentId, Long currentReleaseId) {
         List<AgentKnowledgeRelease> active = releaseMapper.selectList(new LambdaQueryWrapper<AgentKnowledgeRelease>().eq(AgentKnowledgeRelease::getDocumentId, documentId).eq(AgentKnowledgeRelease::getStatus, PUBLISHED));
         for (AgentKnowledgeRelease release : active) { if (!Objects.equals(release.getId(), currentReleaseId)) { release.setStatus("superseded"); release.setEndsAt(LocalDateTime.now()); releaseMapper.updateById(release); } }
     }
-    private int validatePercent(Integer p) { int v = p == null ? 1 : p; if (v != 1 && v != 10 && v != 50 && v != 100) throw new ServiceException("灰度比例只支持 1%、10%、50%、100%"); return v; }
+    private int validatePercent(Integer p) { if (p != null && p != 100) throw new ServiceException("灰度发布已停用，发布比例必须为 100%"); return 100; }
     private void validateContent(String c) { if (!StringUtils.hasText(c)) throw new ServiceException("知识库内容不能为空"); if (c.length() > 2_000_000) throw new ServiceException("知识库内容不能超过 200 万字符"); if (!c.contains("##")) throw new ServiceException("知识库至少需要包含一个二级 Markdown 标题"); }
     private String sha256(String c) { try { return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(c.getBytes(StandardCharsets.UTF_8))); } catch (Exception e) { throw new ServiceException("无法生成知识库版本摘要"); } }
     private String summary(AgentKnowledgeVersion v) { return v == null ? null : v.getStatus() + ":" + v.getContentHash() + ":" + v.getContentLength(); }

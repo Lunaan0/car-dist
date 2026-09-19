@@ -1,7 +1,6 @@
 package com.ruoyi.ai.service.impl;
 
 import com.ruoyi.ai.config.AgentProperties;
-import com.ruoyi.ai.config.AgentRedisVectorStoreConfig;
 import com.ruoyi.ai.entity.po.AgentKnowledgeDocument;
 import com.ruoyi.ai.entity.po.AgentKnowledgeVersion;
 import com.ruoyi.ai.mapper.AgentKnowledgeDocumentMapper;
@@ -46,8 +45,6 @@ public class AgentKnowledgeServiceImpl implements IAgentKnowledgeService {
     private static final String RESOURCE_NAME = "customer-service-business-knowledge.md";
     private static final String INDEX_MANIFEST_KEY = "agent:knowledge:index-manifest";
     private static final String ACTIVE_KEY = "agent:knowledge:active";
-    private static final String VECTOR_INDEX_NAME = AgentRedisVectorStoreConfig.VECTOR_INDEX_NAME;
-    private static final String VECTOR_PREFIX = AgentRedisVectorStoreConfig.VECTOR_PREFIX;
 
     private final VectorStore vectorStore;
     private final AgentProperties properties;
@@ -76,15 +73,8 @@ public class AgentKnowledgeServiceImpl implements IAgentKnowledgeService {
         AgentKnowledgeVersion published = requirePublishedVersion();
         indexVersionWithFailureMark(published, true);
         AgentKnowledgeDocument document = documentMapper.selectById(published.getDocumentId());
-        int rollout = document.getRolloutPercent() == null ? 0 : document.getRolloutPercent();
-        if (document.getCandidateVersionId() != null && rollout > 0 && rollout < 100) {
-            AgentKnowledgeVersion candidate = versionMapper.selectById(document.getCandidateVersionId());
-            if (candidate == null) throw new IllegalStateException("当前灰度版本不存在");
-            indexVersion(candidate);
-            activateVersion(document, candidate, rollout);
-        } else {
-            activateVersion(document, published, 0);
-        }
+        // 灰度已停用，重建索引只恢复数据库指定的稳定版本。
+        activateVersion(document, published, 0);
         return status;
     }
 
@@ -100,7 +90,8 @@ public class AgentKnowledgeServiceImpl implements IAgentKnowledgeService {
                 if (version != null) {
                     if (!StringUtils.hasText(version.getContent())) throw new IllegalStateException("当前发布版本正文为空");
                     if (!isManifestValid(version)) indexVersion(version);
-                    activateVersion(configured, version, configured.getRolloutPercent() == null ? 0 : configured.getRolloutPercent());
+                    // 灰度已停用：历史 candidate/rollout 字段只用于审计，启动只恢复稳定版本。
+                    activateVersion(configured, version, 0);
                     return status;
                 }
             }
@@ -267,8 +258,8 @@ public class AgentKnowledgeServiceImpl implements IAgentKnowledgeService {
         version.setChunkCount(prepared.documents().size());
         version.setIndexStatus("indexed");
         if (!"published".equals(lifecycleStatus) && !"canary".equals(lifecycleStatus)) version.setStatus("indexed");
-        version.setIndexName(VECTOR_INDEX_NAME);
-        version.setIndexPrefix(VECTOR_PREFIX);
+        version.setIndexName(properties.getRag().getVectorIndexName());
+        version.setIndexPrefix(properties.getRag().getVectorPrefix());
         version.setIndexedAt(java.time.LocalDateTime.now());
         version.setErrorMessage(null);
         if (versionMapper != null) versionMapper.updateById(version);
@@ -441,12 +432,7 @@ public class AgentKnowledgeServiceImpl implements IAgentKnowledgeService {
         try {
             Map<String, Object> active = redisCache.getCacheObject(ACTIVE_KEY + ":" + RESOURCE_NAME.replace(".md", ""));
             if (active == null) return null;
-            String stable = String.valueOf(active.get("stableVersion"));
-            String candidate = String.valueOf(active.get("candidateVersion"));
-            int percent = Integer.parseInt(String.valueOf(active.getOrDefault("rolloutPercent", 0)));
-            if (userId != null && candidate != null && !"null".equals(candidate)
-                && Math.floorMod((RESOURCE_NAME + ":" + userId).hashCode(), 100) < percent) return candidate;
-            return stable;
+            return String.valueOf(active.get("stableVersion"));
         } catch (RuntimeException ignored) { return null; }
     }
 

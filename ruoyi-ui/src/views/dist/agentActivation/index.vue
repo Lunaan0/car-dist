@@ -18,7 +18,7 @@
         <el-table-column label="代理" min-width="130"><template slot-scope="s"><div>{{ s.row.userName }}</div><small>{{ s.row.phone }}</small></template></el-table-column>
         <el-table-column label="级别" width="90"><template slot-scope="s"><el-tag size="mini">{{ levelLabel(s.row.agentLevel) }}</el-tag></template></el-table-column>
         <el-table-column label="代表分公司" prop="companyName" min-width="190" />
-        <el-table-column label="企业身份" width="115"><template slot-scope="s"><el-tag size="mini" :type="s.row.companyTencentStatus === 'ready' ? 'success' : 'warning'">{{ s.row.companyTencentStatus === 'ready' ? '已就绪' : '待配置' }}</el-tag></template></el-table-column>
+        <el-table-column label="企业身份" width="115"><template slot-scope="s"><el-tag size="mini" :type="s.row.companyQizongStatus === 'ready' ? 'success' : 'warning'">{{ s.row.companyQizongStatus === 'ready' ? '已就绪' : '待配置' }}</el-tag></template></el-table-column>
         <el-table-column label="合同" min-width="170"><template slot-scope="s"><div>{{ s.row.contractNo || '尚未生成' }}</div><small>{{ contractStatusLabel(s.row.contractStatus, s.row.contractStatusText) }}</small></template></el-table-column>
         <el-table-column label="开通状态" width="110"><template slot-scope="s"><el-tag :type="statusType(s.row.activationStatus)" size="mini">{{ statusLabel(s.row.activationStatus) }}</el-tag></template></el-table-column>
         <el-table-column label="操作" width="190" fixed="right"><template slot-scope="s">

@@ -24,12 +24,10 @@ import static org.springframework.ai.vectorstore.redis.RedisVectorStore.Metadata
 @Configuration
 public class AgentRedisVectorStoreConfig {
 
-    public static final String VECTOR_INDEX_NAME = "rag-knowledge-index-v2";
-    public static final String VECTOR_PREFIX = "rag:document:v2:";
-
     @Bean
     @ConditionalOnMissingBean(VectorStore.class)
-    public VectorStore agentVectorStore(EmbeddingModel embeddingModel, RedisProperties redisProperties) {
+    public VectorStore agentVectorStore(EmbeddingModel embeddingModel, RedisProperties redisProperties,
+                                        AgentProperties agentProperties) {
         DefaultJedisClientConfig.Builder clientConfig = DefaultJedisClientConfig.builder();
         // 空字符串代表未启用 Redis 认证；Jedis 若收到空密码仍会发送 AUTH，
         // 会使未启用认证的本地 Redis 启动失败，因此只有存在有效密码时才配置认证。
@@ -47,8 +45,8 @@ public class AgentRedisVectorStoreConfig {
         return RedisVectorStore.builder(jedis, embeddingModel)
             .initializeSchema(true)
             // v2 使用独立索引，避免旧 schema 中不存在版本 metadata 字段时过滤失败。
-            .indexName(VECTOR_INDEX_NAME)
-            .prefix(VECTOR_PREFIX)
+            .indexName(agentProperties.getRag().getVectorIndexName())
+            .prefix(agentProperties.getRag().getVectorPrefix())
             .metadataFields(
                 tag("document_key"),
                 tag("document_version"),

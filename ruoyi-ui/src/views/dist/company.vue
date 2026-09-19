@@ -2,7 +2,7 @@
   <div class="company-page">
     <el-card shadow="never" class="toolbar-card">
       <el-form :inline="true" size="small" :model="queryParams">
-        <el-form-item label="关键词"><el-input v-model="queryParams.keyword" clearable placeholder="主体名称 / 社会信用代码 / 腾讯主体 ID" @keyup.enter.native="loadList" /></el-form-item>
+        <el-form-item label="关键词"><el-input v-model="queryParams.keyword" clearable placeholder="主体名称 / 社会信用代码 / 企宗主体 ID" @keyup.enter.native="loadList" /></el-form-item>
         <el-form-item label="主体层级"><el-select v-model="queryParams.companyType" clearable placeholder="全部层级"><el-option v-for="item in companyTypes" :key="item.value" :label="item.label" :value="item.value" /></el-select></el-form-item>
         <el-form-item label="状态"><el-select v-model="queryParams.status" clearable placeholder="全部状态"><el-option label="正常" value="0" /><el-option label="停用" value="1" /></el-select></el-form-item>
         <el-form-item><el-button type="primary" icon="el-icon-search" @click="loadList">查询</el-button><el-button icon="el-icon-refresh" @click="resetQuery">重置</el-button></el-form-item>
@@ -17,29 +17,69 @@
             <el-table-column label="层级" width="92"><template slot-scope="scope"><el-tag size="mini">{{ typeLabel(scope.row.companyType) }}</el-tag></template></el-table-column>
             <el-table-column label="上级主体" prop="parentName" min-width="150" show-overflow-tooltip />
             <el-table-column label="统一社会信用代码" prop="unifiedSocialCreditCode" min-width="170" />
-            <el-table-column label="腾讯企业身份" min-width="180"><template slot-scope="scope"><div>{{ scope.row.tencentOrganizationName || scope.row.tencentOrganizationId || '未配置' }}</div><el-tag size="mini" :type="scope.row.tencentStatus === 'ready' ? 'success' : (scope.row.tencentStatus === 'suspended' ? 'danger' : 'warning')">{{ tencentStatusLabel(scope.row.tencentStatus) }}</el-tag></template></el-table-column>
+            <el-table-column label="企宗企业身份" min-width="180"><template slot-scope="scope"><div>{{ scope.row.qizongOrganizationName || scope.row.qizongOrganizationOpenId || '未配置' }}</div><el-tag size="mini" :type="scope.row.qizongStatus === 'ready' ? 'success' : (scope.row.qizongStatus === 'suspended' ? 'danger' : 'warning')">{{ qizongStatusLabel(scope.row.qizongStatus) }}</el-tag></template></el-table-column>
             <el-table-column label="证照" width="100"><template slot-scope="scope"><span :class="scope.row.businessLicenseObjectKey ? 'has-file' : 'muted'">{{ scope.row.businessLicenseObjectKey ? '已上传' : '待上传' }}</span></template></el-table-column>
             <el-table-column label="状态" width="80"><template slot-scope="scope"><el-tag size="mini" :type="scope.row.status === '0' ? 'success' : 'info'">{{ scope.row.status === '0' ? '正常' : '停用' }}</el-tag></template></el-table-column>
-            <el-table-column label="操作" width="245" fixed="right"><template slot-scope="scope"><el-button type="text" size="mini" icon="el-icon-connection" :loading="verifyingCompanyId === scope.row.id" @click="verifyTencent(scope.row)" v-hasPermi="['dist:company:edit']">联机校验</el-button><el-button type="text" size="mini" @click="handleEdit(scope.row)">编辑</el-button><el-button type="text" size="mini" @click="handleDelete(scope.row)" v-hasPermi="['dist:company:remove']">删除</el-button></template></el-table-column>
+            <el-table-column label="操作" width="245" fixed="right"><template slot-scope="scope"><el-button type="text" size="mini" icon="el-icon-connection" :loading="verifyingCompanyId === scope.row.id" @click="verifyQizong(scope.row)" v-hasPermi="['dist:company:edit']">联机校验</el-button><el-button type="text" size="mini" @click="handleEdit(scope.row)">编辑</el-button><el-button type="text" size="mini" @click="handleDelete(scope.row)" v-hasPermi="['dist:company:remove']">删除</el-button></template></el-table-column>
           </el-table>
           <pagination v-show="total > 0" :total="total" :page.sync="queryParams.pageNum" :limit.sync="queryParams.pageSize" @pagination="loadList" />
         </el-tab-pane>
         <el-tab-pane label="电子合同模板" name="templates">
-          <div class="table-head"><span class="table-tip">腾讯电子签后台完成控件位置配置后，将模板 ID 和版本填入这里</span></div>
+          <div class="table-head"><span class="table-tip">企宗电子签后台完成控件位置配置后，将模板 ID 和版本填入这里</span></div>
           <el-table v-loading="templateLoading" :data="templates" border>
             <el-table-column label="模板类型" prop="templateName" min-width="180" /><el-table-column label="类型编码" prop="templateKey" width="160" />
-            <el-table-column label="腾讯模板 ID" min-width="220"><template slot-scope="scope"><el-input v-model="scope.row.templateCode" size="small" placeholder="请输入腾讯电子签模板 ID" /></template></el-table-column>
+            <el-table-column label="企宗模板 ID" min-width="220"><template slot-scope="scope"><el-input v-model="scope.row.templateCode" size="small" placeholder="请输入企宗电子签模板 ID" /></template></el-table-column>
             <el-table-column label="版本" width="150"><template slot-scope="scope"><el-input v-model="scope.row.templateVersion" size="small" /></template></el-table-column>
-            <el-table-column label="企业参与方 ID" min-width="210"><template slot-scope="scope"><el-input v-model="scope.row.organizationRecipientId" size="small" placeholder="企业 RecipientId" /></template></el-table-column>
-            <el-table-column label="个人参与方 ID" min-width="210"><template slot-scope="scope"><el-input v-model="scope.row.personRecipientId" size="small" placeholder="个人 RecipientId" /></template></el-table-column>
-            <el-table-column label="乙方企业参与方 ID" min-width="220"><template slot-scope="scope"><el-input v-model="scope.row.counterpartyOrganizationRecipientId" size="small" placeholder="仅省/市/区县经营协议必填" /></template></el-table-column>
-            <el-table-column label="适用公司类型" width="150"><template slot-scope="scope"><el-select v-model="scope.row.applicableCompanyType" clearable size="small" placeholder="通用"><el-option label="省级分公司" value="province" /><el-option label="市级分公司" value="city" /><el-option label="区县分公司" value="district" /></el-select></template></el-table-column>
+            <el-table-column label="企业角色键" min-width="210"><template slot-scope="scope"><el-input v-model="scope.row.organizationRoleKey" size="small" placeholder="企业角色键" /></template></el-table-column>
+            <el-table-column label="个人角色键" min-width="210"><template slot-scope="scope"><el-input v-model="scope.row.personRoleKey" size="small" placeholder="个人角色键" /></template></el-table-column>
+            <el-table-column label="乙方企业角色键" min-width="220"><template slot-scope="scope"><el-input v-model="scope.row.counterpartyOrganizationRoleKey" size="small" placeholder="仅省/市/区县经营协议必填" /></template></el-table-column>
+            <el-table-column label="适用公司类型" width="150"><template slot-scope="scope"><el-select v-model="scope.row.applicableCompanyType" clearable size="small" placeholder="通用"><el-option label="集团" value="group" /><el-option label="省级分公司" value="province" /><el-option label="市级分公司" value="city" /><el-option label="区县分公司" value="district" /></el-select></template></el-table-column>
             <el-table-column label="状态" width="100"><template slot-scope="scope"><el-switch v-model="scope.row.enabled" active-value="1" inactive-value="0" /></template></el-table-column>
-            <el-table-column label="操作" width="90"><template slot-scope="scope"><el-button type="text" size="mini" @click="saveTemplate(scope.row)">保存</el-button></template></el-table-column>
+            <el-table-column label="操作" width="165"><template slot-scope="scope"><el-button type="text" size="mini" @click="openFieldMappings(scope.row)">字段映射</el-button><el-button type="text" size="mini" @click="saveTemplate(scope.row)">保存</el-button></template></el-table-column>
           </el-table>
         </el-tab-pane>
       </el-tabs>
     </el-card>
+    <el-dialog title="企宗电子签联机校验" :visible.sync="validationDialogOpen" width="920px" append-to-body>
+      <div v-if="validationCompany" class="validation-summary">
+        <div><span class="summary-label">校验主体：</span>{{ validationCompany.companyName }}（{{ typeLabel(validationCompany.companyType) }}）</div>
+        <el-tag size="mini" :type="validationCompany.qizongStatus === 'ready' ? 'success' : 'warning'">主体：{{ qizongStatusLabel(validationCompany.qizongStatus) }}</el-tag>
+        <el-button type="primary" size="small" :loading="subjectVerifying" @click="verifySubject">校验主体身份、经办人和印章</el-button>
+      </div>
+      <el-alert title="主体校验只检查企业身份、操作员和印章；下表按合同模板分别校验，停用模板不会阻塞其他合同。" type="info" :closable="false" show-icon class="validation-tip" />
+      <el-table v-loading="validationLoading" :data="validations" border>
+        <el-table-column label="合同类型" prop="templateName" min-width="180" />
+        <el-table-column label="企宗模板" prop="templateCode" min-width="190" show-overflow-tooltip />
+        <el-table-column label="版本" prop="templateVersion" width="130" />
+        <el-table-column label="校验状态" width="110"><template slot-scope="scope"><el-tag size="mini" :type="validationTagType(scope.row.validationStatus)">{{ validationStatusLabel(scope.row.validationStatus) }}</el-tag></template></el-table-column>
+        <el-table-column label="结果" min-width="230" show-overflow-tooltip><template slot-scope="scope">{{ scope.row.validationMessage || '尚未校验' }}</template></el-table-column>
+        <el-table-column label="操作" width="100"><template slot-scope="scope"><el-button type="text" size="mini" :loading="verifyingTemplateId === scope.row.templateId" @click="verifyTemplateOnline(scope.row)">校验</el-button></template></el-table-column>
+      </el-table>
+    </el-dialog>
+    <el-dialog title="模板业务字段映射" :visible.sync="mappingDialogOpen" width="96%" top="5vh" append-to-body>
+      <el-alert title="这里只配置企宗模板中的普通文本控件；签名、印章和签署日期由企宗签署流程处理。" type="info" :closable="false" show-icon class="validation-tip" />
+      <el-table v-loading="mappingSourcesLoading" :data="fieldMappings" border class="mapping-table">
+        <el-table-column label="模板控件 ID" min-width="170"><template slot-scope="scope"><el-input v-model="scope.row.componentId" size="small" placeholder="例如 ComponentId_1" /></template></el-table-column>
+        <el-table-column label="取值方式" width="158"><template slot-scope="scope"><el-radio-group v-model="scope.row.sourceMode" size="mini" @change="handleMappingModeChange(scope.row)"><el-radio-button label="dynamic">业务字段</el-radio-button><el-radio-button label="fixed">固定值</el-radio-button></el-radio-group></template></el-table-column>
+        <el-table-column label="字段或固定值" min-width="280">
+          <template slot-scope="scope">
+            <el-select v-if="scope.row.sourceMode === 'dynamic'" v-model="scope.row.sourceKey" filterable size="small" placeholder="选择业务字段" @change="handleMappingSourceChange(scope.row)">
+              <el-option v-for="item in mappingSources" :key="item.key" :label="`${item.label} (${item.key})`" :value="item.key">
+                <span>{{ item.label }}</span><span class="mapping-option-key">{{ item.key }}</span>
+              </el-option>
+            </el-select>
+            <el-input v-else v-model="scope.row.defaultValue" size="small" placeholder="直接填写发送给企宗的文本" clearable />
+          </template>
+        </el-table-column>
+        <el-table-column label="当前示例" min-width="190" show-overflow-tooltip><template slot-scope="scope"><span :class="{ muted: !mappingPreview(scope.row).available }">{{ mappingPreview(scope.row).text }}</span></template></el-table-column>
+        <el-table-column label="转换" width="135"><template slot-scope="scope"><el-select v-model="scope.row.transformType" :disabled="scope.row.sourceMode === 'fixed'" size="small"><el-option label="文本" value="TEXT" /><el-option label="金额(分→元)" value="MONEY_CENTS" /><el-option label="布尔" value="BOOLEAN" /></el-select></template></el-table-column>
+        <el-table-column label="必填" width="70"><template slot-scope="scope"><el-switch v-model="scope.row.required" /></template></el-table-column>
+        <el-table-column label="启用" width="70"><template slot-scope="scope"><el-switch v-model="scope.row.enabled" active-value="1" inactive-value="0" /></template></el-table-column>
+        <el-table-column label="操作" width="70"><template slot-scope="scope"><el-button type="text" size="mini" @click="removeFieldMapping(scope.$index)">删除</el-button></template></el-table-column>
+      </el-table>
+      <el-button type="text" icon="el-icon-plus" @click="addFieldMapping">新增映射</el-button>
+      <div slot="footer"><el-button @click="mappingDialogOpen = false">取消</el-button><el-button type="primary" :loading="mappingSaving" @click="saveFieldMappings">保存映射</el-button></div>
+    </el-dialog>
     <el-dialog :title="dialogTitle" :visible.sync="dialogOpen" width="900px" append-to-body>
       <el-form ref="form" :model="form" :rules="rules" label-width="115px" size="small">
         <el-alert v-if="applicationContext" title="此主体由门店升级代理申请带入，层级和申请区域已锁定；如暂时没有上级主体，也可以先保存，后续再完善组织链。" type="info" :closable="false" show-icon class="application-context-alert" />
@@ -53,8 +93,8 @@
           <el-col :span="8"><el-form-item label="法定代表人"><el-input v-model="form.legalPersonName" /></el-form-item></el-col><el-col :span="8"><el-form-item label="法人身份证号"><el-input v-model="form.legalPersonIdCardNo" placeholder="编辑时留空表示保持原值" /></el-form-item></el-col><el-col :span="8"><el-form-item label="法人手机号"><el-input v-model="form.legalPersonPhone" /></el-form-item></el-col>
           <el-col :span="24"><el-form-item label="经营范围"><el-input v-model="form.businessScope" type="textarea" :rows="2" /></el-form-item></el-col><el-col :span="8"><el-form-item label="关联门店"><el-select v-model="form.storeId" clearable filterable :disabled="form.companyType !== 'store'" placeholder="门店主体必选"><el-option v-for="item in stores" :key="item.id" :label="item.storeName" :value="item.id" /></el-select></el-form-item></el-col><el-col :span="8"><el-form-item label="主体状态"><el-select v-model="form.status"><el-option label="正常" value="0" /><el-option label="停用" value="1" /></el-select></el-form-item></el-col>
         </el-row>
-        <el-divider content-position="left">腾讯电子签企业身份</el-divider>
-        <el-row :gutter="16"><el-col :span="12"><el-form-item label="企业身份 ID"><el-input v-model="form.tencentOrganizationId" /></el-form-item></el-col><el-col :span="12"><el-form-item label="腾讯企业名称"><el-input v-model="form.tencentOrganizationName" /></el-form-item></el-col><el-col :span="12"><el-form-item label="经办人 ID"><el-input v-model="form.tencentOperatorUserId" /></el-form-item></el-col><el-col :span="12"><el-form-item label="企业印章 ID"><el-input v-model="form.tencentSealId" /></el-form-item></el-col><el-col :span="12"><el-form-item label="企业签署人"><el-input v-model="form.tencentSignerName" /></el-form-item></el-col><el-col :span="12"><el-form-item label="签署人手机号"><el-input v-model="form.tencentSignerMobile" /></el-form-item></el-col></el-row>
+        <el-divider content-position="left">企宗电子签企业身份</el-divider>
+        <el-row :gutter="16"><el-col :span="12"><el-form-item label="企业身份 ID"><el-input v-model="form.qizongOrganizationOpenId" /></el-form-item></el-col><el-col :span="12"><el-form-item label="企宗企业名称"><el-input v-model="form.qizongOrganizationName" /></el-form-item></el-col><el-col :span="12"><el-form-item label="经办人 ID"><el-input v-model="form.qizongOperatorOpenId" /></el-form-item></el-col><el-col :span="12"><el-form-item label="企业印章 ID"><el-input v-model="form.qizongSealId" /></el-form-item></el-col><el-col :span="12"><el-form-item label="企业签署人"><el-input v-model="form.qizongSignerName" /></el-form-item></el-col><el-col :span="12"><el-form-item label="签署人手机号"><el-input v-model="form.qizongSignerMobile" /></el-form-item></el-col></el-row>
         <el-divider content-position="left">文件和备注</el-divider>
         <el-row :gutter="16"><el-col :span="12"><el-form-item label="营业执照"><el-upload action="#" :show-file-list="false" :http-request="uploadLicense"><el-button size="small" icon="el-icon-upload2">上传营业执照</el-button></el-upload><span class="file-name">{{ form.businessLicenseFileName || '未上传' }}</span></el-form-item></el-col><el-col :span="12"><el-form-item label="电子公章"><el-upload action="#" :show-file-list="false" :http-request="uploadSeal"><el-button size="small" icon="el-icon-upload2">上传电子公章</el-button></el-upload><span class="file-name">{{ form.sealFileName || '未上传' }}</span></el-form-item></el-col><el-col :span="24"><el-form-item label="备注"><el-input v-model="form.remark" type="textarea" :rows="2" /></el-form-item></el-col></el-row>
       </el-form>
@@ -64,23 +104,23 @@
 </template>
 
 <script>
-import { addDistCompany, deleteDistCompany, getDistCompany, listDistCompany, listDistCompanyOptions, listDistContractTemplates, updateDistCompany, updateDistContractTemplate, uploadDistCompanyFile, verifyDistCompanyTencent } from '@/api/dist/company'
+import { addDistCompany, deleteDistCompany, getDistCompany, listDistCompany, listDistCompanyOptions, listDistCompanyQizongValidations, listDistContractTemplateFieldSources, listDistContractTemplates, updateDistCompany, updateDistContractTemplate, uploadDistCompanyFile, verifyDistCompanyQizong, verifyDistCompanyQizongTemplate } from '@/api/dist/company'
 import { listDistStoreAll } from '@/api/dist/store'
 
-const emptyForm = () => ({ id: undefined, parentId: undefined, companyType: 'store', companyName: '', shortName: '', unifiedSocialCreditCode: '', registeredAddress: '', businessScope: '', registeredCapital: '', establishedDate: undefined, provinceName: '', cityName: '', districtName: '', legalPersonName: '', legalPersonIdCardNo: '', legalPersonPhone: '', businessLicenseObjectKey: '', businessLicenseFileName: '', sealObjectKey: '', sealFileName: '', tencentOrganizationId: '', tencentOrganizationName: '', tencentOperatorUserId: '', tencentSignerName: '', tencentSignerMobile: '', tencentSealId: '', tencentStatus: 'unconfigured', storeId: undefined, status: '0', remark: '' })
+const emptyForm = () => ({ id: undefined, parentId: undefined, companyType: 'store', companyName: '', shortName: '', unifiedSocialCreditCode: '', registeredAddress: '', businessScope: '', registeredCapital: '', establishedDate: undefined, provinceName: '', cityName: '', districtName: '', legalPersonName: '', legalPersonIdCardNo: '', legalPersonPhone: '', businessLicenseObjectKey: '', businessLicenseFileName: '', sealObjectKey: '', sealFileName: '', qizongOrganizationOpenId: '', qizongOrganizationName: '', qizongOperatorOpenId: '', qizongSignerName: '', qizongSignerMobile: '', qizongSealId: '', qizongStatus: 'unconfigured', storeId: undefined, status: '0', remark: '' })
 
 export default {
   name: 'DistCompanyAdmin',
-  data() { return { activeTab: 'companies', loading: false, templateLoading: false, verifyingCompanyId: undefined, dialogOpen: false, dialogTitle: '', applicationContext: null, list: [], total: 0, templates: [], stores: [], companyOptions: [], queryParams: { pageNum: 1, pageSize: 10, keyword: undefined, companyType: undefined, status: undefined }, form: emptyForm(), companyTypes: [{ label: '集团', value: 'group' }, { label: '省级分公司', value: 'province' }, { label: '市级分公司', value: 'city' }, { label: '区县分公司', value: 'district' }, { label: '门店主体', value: 'store' }], rules: { companyType: [{ required: true, message: '请选择主体层级', trigger: 'change' }], companyName: [{ required: true, message: '请输入主体全称', trigger: 'blur' }] } } },
+  data() { return { activeTab: 'companies', loading: false, templateLoading: false, verifyingCompanyId: undefined, subjectVerifying: false, verifyingTemplateId: undefined, validationDialogOpen: false, validationLoading: false, validationCompany: null, validations: [], mappingDialogOpen: false, mappingSaving: false, mappingSourcesLoading: false, mappingTemplate: null, mappingSources: [], fieldMappings: [], dialogOpen: false, dialogTitle: '', applicationContext: null, list: [], total: 0, templates: [], stores: [], companyOptions: [], queryParams: { pageNum: 1, pageSize: 10, keyword: undefined, companyType: undefined, status: undefined }, form: emptyForm(), companyTypes: [{ label: '集团', value: 'group' }, { label: '省级分公司', value: 'province' }, { label: '市级分公司', value: 'city' }, { label: '区县分公司', value: 'district' }, { label: '门店主体', value: 'store' }], rules: { companyType: [{ required: true, message: '请选择主体层级', trigger: 'change' }], companyName: [{ required: true, message: '请输入主体全称', trigger: 'blur' }] } } },
   computed: { parentCompanyOptions() { const parentType = { province: 'group', city: 'province', district: 'city', store: 'district' }[this.form.companyType]; return this.companyOptions.filter(item => item.companyType === parentType && item.id !== this.form.id) } },
   watch: { activeTab(value) { if (value === 'templates' && !this.templates.length) this.loadTemplates() } },
   created() { this.loadList(); this.loadCompanyOptions().then(() => { if (this.$route.query.action === 'add-agent-company') this.handleAddCompanyFromRoute(); if (this.$route.query.action === 'edit-agent-company') this.handleEditCompanyFromRoute() }); this.loadStores() },
   methods: {
     typeLabel(value) { const item = this.companyTypes.find(item => item.value === value); return item ? item.label : value || '-' },
-    tencentStatusLabel(value) { return value === 'ready' ? '可签署' : (value === 'suspended' ? '已停用' : (value === 'pending_verification' ? '待校验' : '未配置')) },
+    qizongStatusLabel(value) { return value === 'ready' ? '可签署' : (value === 'suspended' ? '已停用' : (value === 'pending_verification' ? '待校验' : '未配置')) },
     loadList() { this.loading = true; listDistCompany(this.queryParams).then(res => { const data = res.data || {}; this.list = data.records || []; this.total = data.total || 0 }).finally(() => { this.loading = false }) },
     loadCompanyOptions() { return listDistCompanyOptions().then(res => { this.companyOptions = res.data || []; return this.companyOptions }) }, loadStores() { listDistStoreAll().then(res => { this.stores = res.data || [] }) },
-    loadTemplates() { this.templateLoading = true; listDistContractTemplates({ providerCode: 'tencent_ess' }).then(res => { this.templates = res.data || [] }).finally(() => { this.templateLoading = false }) },
+    loadTemplates() { this.templateLoading = true; listDistContractTemplates({ providerCode: 'qizong' }).then(res => { this.templates = res.data || [] }).finally(() => { this.templateLoading = false }) },
     resetQuery() { this.queryParams = { pageNum: 1, pageSize: 10, keyword: undefined, companyType: undefined, status: undefined }; this.loadList() },
     handleAdd() { this.applicationContext = null; this.form = emptyForm(); this.dialogTitle = '新增分公司主体'; this.dialogOpen = true },
     handleAddCompanyFromRoute() {
@@ -142,8 +182,73 @@ export default {
     },
     uploadLicense(option) { this.uploadFile('businessLicense', option) }, uploadSeal(option) { this.uploadFile('seal', option) },
     uploadFile(type, option) { if (!this.form.id) return this.$modal.msgError('请先保存主体资料，再上传文件'); uploadDistCompanyFile(this.form.id, type, option.file).then(() => { this.$modal.msgSuccess('文件上传成功'); return getDistCompany(this.form.id) }).then(res => { this.form = { ...this.form, ...(res.data || {}) } }) },
-    saveTemplate(row) { updateDistContractTemplate(row).then(() => { this.$modal.msgSuccess('模板配置已保存') }) },
-    verifyTencent(row) { this.verifyingCompanyId = row.id; verifyDistCompanyTencent(row.id).then(() => { this.$modal.msgSuccess('腾讯电子签联机校验通过'); this.loadList() }).finally(() => { this.verifyingCompanyId = undefined }) },
+    saveTemplate(row) { updateDistContractTemplate(row).then(() => { this.$modal.msgSuccess('模板配置已保存'); this.loadTemplates() }) },
+    verifyQizong(row) { this.verifyingCompanyId = row.id; this.validationCompany = row; this.validationDialogOpen = true; this.loadValidations(row.id).finally(() => { this.verifyingCompanyId = undefined }) },
+    loadValidations(companyId) { this.validationLoading = true; return listDistCompanyQizongValidations(companyId).then(res => { this.validations = res.data || [] }).finally(() => { this.validationLoading = false }) },
+    verifySubject() { if (!this.validationCompany) return; this.subjectVerifying = true; verifyDistCompanyQizong(this.validationCompany.id).then(() => { this.$modal.msgSuccess('企宗电子签主体校验通过'); return getDistCompany(this.validationCompany.id) }).then(res => { this.validationCompany = { ...this.validationCompany, ...(res.data || {}) }; this.loadList(); return this.loadValidations(this.validationCompany.id) }).finally(() => { this.subjectVerifying = false }) },
+    validationStatusLabel(value) { return value === 'PASSED' ? '已通过' : (value === 'FAILED' ? '失败' : (value === 'STALE' ? '需重校验' : '未校验')) },
+    validationTagType(value) { return value === 'PASSED' ? 'success' : (value === 'FAILED' ? 'danger' : 'warning') },
+    verifyTemplateOnline(row) { if (!this.validationCompany) return; this.verifyingTemplateId = row.templateId; verifyDistCompanyQizongTemplate(this.validationCompany.id, row.templateId).then(res => { const result = res.data || {}; this.$modal[result.validationStatus === 'PASSED' ? 'msgSuccess' : 'msgError'](result.validationMessage || '模板联机校验完成'); return this.loadValidations(this.validationCompany.id) }).finally(() => { this.verifyingTemplateId = undefined }) },
+    openFieldMappings(row) {
+      this.mappingTemplate = row
+      this.fieldMappings = JSON.parse(JSON.stringify(row.fieldMappings || [])).map(item => ({
+        ...item,
+        sourceMode: item.sourceKey ? 'dynamic' : 'fixed',
+        transformType: item.transformType || 'TEXT'
+      }))
+      this.mappingDialogOpen = true
+      this.mappingSourcesLoading = true
+      listDistContractTemplateFieldSources(row.id).then(res => { this.mappingSources = res.data || [] }).finally(() => { this.mappingSourcesLoading = false })
+    },
+    addFieldMapping() { this.fieldMappings.push({ componentId: '', sourceMode: 'dynamic', sourceKey: '', defaultValue: '', transformType: 'TEXT', required: false, enabled: '1' }) },
+    removeFieldMapping(index) { this.fieldMappings.splice(index, 1) },
+    handleMappingModeChange(row) {
+      if (row.sourceMode === 'fixed') {
+        row.sourceKey = ''
+        row.transformType = 'TEXT'
+      } else {
+        row.defaultValue = ''
+      }
+    },
+    handleMappingSourceChange(row) {
+      const source = this.mappingSources.find(item => item.key === row.sourceKey)
+      if (source) row.transformType = source.transformType || 'TEXT'
+    },
+    mappingPreview(row) {
+      if (row.sourceMode === 'fixed') return { text: row.defaultValue || '尚未填写', available: !!row.defaultValue }
+      const source = this.mappingSources.find(item => item.key === row.sourceKey)
+      if (!source) return { text: '请选择业务字段', available: false }
+      return source.previewAvailable
+        ? { text: source.previewValue, available: true }
+        : { text: '生成合同时读取', available: false }
+    },
+    saveFieldMappings() {
+      if (!this.mappingTemplate) return
+      const seen = new Set()
+      for (let index = 0; index < this.fieldMappings.length; index++) {
+        const row = this.fieldMappings[index]
+        const position = `第 ${index + 1} 行`
+        if (!String(row.componentId || '').trim()) return this.$modal.msgError(`${position}未填写模板控件 ID`)
+        const componentId = String(row.componentId).trim()
+        if (seen.has(componentId)) return this.$modal.msgError(`${position}的模板控件 ID 与其他行重复`)
+        seen.add(componentId)
+        if (row.sourceMode === 'dynamic' && !row.sourceKey) return this.$modal.msgError(`${position}未选择业务字段`)
+        if (row.sourceMode === 'fixed' && !String(row.defaultValue || '').trim()) return this.$modal.msgError(`${position}未填写固定值`)
+      }
+      const mappings = this.fieldMappings.map(row => ({
+        ...row,
+        componentId: String(row.componentId).trim(),
+        sourceKey: row.sourceMode === 'dynamic' ? row.sourceKey : null,
+        defaultValue: row.sourceMode === 'fixed' ? String(row.defaultValue) : null,
+        transformType: row.sourceMode === 'fixed' ? 'TEXT' : row.transformType
+      }))
+      this.mappingSaving = true
+      updateDistContractTemplate({ ...this.mappingTemplate, fieldMappings: mappings }).then(() => {
+        this.mappingTemplate.fieldMappings = JSON.parse(JSON.stringify(mappings))
+        this.$modal.msgSuccess('模板字段映射已保存')
+        this.mappingDialogOpen = false
+      }).finally(() => { this.mappingSaving = false })
+    },
     handleDelete(row) { this.$modal.confirm(`确认删除主体“${row.companyName}”吗？`).then(() => deleteDistCompany(row.id)).then(() => { this.$modal.msgSuccess('删除成功'); this.loadList(); this.loadCompanyOptions() }).catch(() => {}) }
   }
 }
@@ -155,6 +260,11 @@ export default {
 .toolbar-card, .main-card { margin-bottom: 14px; }
 .table-head { display: flex; align-items: center; min-height: 36px; margin-bottom: 12px; }
 .table-tip { margin-left: 14px; color: #909399; font-size: 12px; }
+.validation-summary { display: flex; align-items: center; gap: 14px; margin-bottom: 14px; }
+.summary-label { color: #909399; }
+.validation-tip { margin-bottom: 14px; }
+.mapping-table { margin-bottom: 8px; }
+.mapping-option-key { float: right; margin-left: 24px; color: #909399; font-size: 12px; }
 .has-file { color: #67c23a; }.muted, .file-name { color: #909399; }.file-name { margin-left: 10px; font-size: 12px; }.district-input { margin-top: 6px; }
 .el-select, .el-input, .el-date-editor { width: 100%; }.el-divider { margin: 6px 0 20px; }
 </style>

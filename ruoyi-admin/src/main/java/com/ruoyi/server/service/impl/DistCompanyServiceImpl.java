@@ -35,6 +35,8 @@ import com.ruoyi.common.utils.StringUtils;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.ruoyi.extend.entity.vo.ObjectStorageUploadVo;
+import com.ruoyi.extend.qizong.service.impl.QizongElectronicSignProvider;
+import com.ruoyi.extend.qizong.service.impl.QizongContractMappingFingerprint;
 import lombok.RequiredArgsConstructor;
 import com.ruoyi.common.utils.bean.BeanUtils;
 import org.springframework.stereotype.Service;

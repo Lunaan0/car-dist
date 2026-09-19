@@ -557,7 +557,9 @@ export default {
         { label: '迁移中', value: 'transferred' },
         { label: '已离岗', value: 'left' },
         { label: '待审核', value: 'pending' },
-        { label: '已拒绝', value: 'rejected' }
+        { label: '已拒绝', value: 'rejected' },
+        { label: '待签合同', value: 'pending_contract' },
+        { label: '待设置密码', value: 'pending_password' }
       ],
       changeTypeOptions: [
         { label: '新增账号', value: 'CREATE' },
@@ -1551,7 +1553,7 @@ export default {
     },
     formatJobStatus(value) {
       const item = this.jobStatusOptions.find(option => option.value === value)
-      return item ? item.label : value || '-'
+      return item ? item.label : (value ? '未知状态' : '-')
     },
     jobStatusTagType(value) {
       if (value === 'active') {
@@ -1572,7 +1574,13 @@ export default {
       if (value === 'rejected') {
         return 'danger'
       }
-      return ''
+      if (value === 'pending_contract') {
+        return ''
+      }
+      if (value === 'pending_password') {
+        return 'warning'
+      }
+      return 'info'
     },
     formatChangeType(value) {
       const item = this.changeTypeOptions.find(option => option.value === value)

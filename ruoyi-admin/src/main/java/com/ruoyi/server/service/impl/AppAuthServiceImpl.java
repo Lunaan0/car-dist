@@ -5,13 +5,9 @@ import com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper;
 import com.ruoyi.server.config.AppAuthSmsCodeProperties;
 import com.ruoyi.server.entity.domain.DistStore;
 import com.ruoyi.server.entity.domain.DistUser;
-import com.ruoyi.server.entity.dto.AppLoginDTO;
-import com.ruoyi.server.entity.dto.AppLoginUser;
-import com.ruoyi.server.entity.dto.AppRegisterDTO;
-import com.ruoyi.server.entity.dto.AppUserPhoneUpdateDTO;
+import com.ruoyi.server.entity.dto.*;
 import com.ruoyi.server.entity.vo.AppLoginVo;
 import com.ruoyi.server.entity.vo.AppLoginAccountOptionVO;
-import com.ruoyi.server.entity.dto.AppLoginSelectDTO;
 import com.ruoyi.server.entity.vo.AppRegistrationStoreVO;
 import com.ruoyi.server.enums.DistUserLevel;
 import com.ruoyi.server.enums.DistUserRoleType;
@@ -59,15 +55,20 @@ public class AppAuthServiceImpl implements IAppAuthService {
     private static final int PASSWORD_MAX_LENGTH = 20;
     private static final String SCENE_REGISTER = "app_register";
     private static final String SCENE_UPDATE_PHONE = "app_update_phone";
+    private static final String SCENE_WECHAT_MOBILE_BIND = "app_wechat_mobile_bind";
+    private static final String WECHAT_CHANNEL_MINI_PROGRAM = "MINI_PROGRAM";
+    private static final String WECHAT_CHANNEL_MOBILE_APP = "MOBILE_APP";
+    private static final String MOBILE_PENDING_AUTH_PREFIX = "app:wechat:mobile:pending:";
+    private static final String MOBILE_REGISTRATION_PREFIX = "app:wechat:mobile:registration:";
     private static final String LOGIN_TYPE_WECHAT = "WECHAT";
     private static final String LOGIN_TYPE_PASSWORD = "PASSWORD";
     private static final List<DistUserRoleType> PASSWORD_LOGIN_ROLE_TYPES = List.of(
-        DistUserRoleType.SALESMAN,
-        DistUserRoleType.STORE,
-        DistUserRoleType.DISTRICT_AGENT,
-        DistUserRoleType.CITY_AGENT,
-        DistUserRoleType.PROVINCE_AGENT,
-        DistUserRoleType.ADMIN
+            DistUserRoleType.SALESMAN,
+            DistUserRoleType.STORE,
+            DistUserRoleType.DISTRICT_AGENT,
+            DistUserRoleType.CITY_AGENT,
+            DistUserRoleType.PROVINCE_AGENT,
+            DistUserRoleType.ADMIN
     );
     private static final Pattern PHONE_PATTERN = Pattern.compile("^1\\d{10}$");
 
@@ -168,8 +169,8 @@ public class AppAuthServiceImpl implements IAppAuthService {
     private AppLoginStrategy resolveLoginStrategy(AppLoginDTO dto) {
         String loginType = normalizeLoginType(dto);
         AppLoginStrategy[] strategies = new AppLoginStrategy[] {
-            new WechatLoginStrategy(),
-            new PhonePasswordLoginStrategy()
+                new WechatLoginStrategy(),
+                new PhonePasswordLoginStrategy()
         };
         for (AppLoginStrategy strategy : strategies) {
             if (strategy.supports(loginType)) {
@@ -203,7 +204,7 @@ public class AppAuthServiceImpl implements IAppAuthService {
 
         @Override
         public AppLoginVo login(AppLoginDTO dto) {
-            return loginByWechatCode(normalizeRequiredText(dto.getCode(), "微信登录code不能为空"));
+            return loginByWechatCode(normalizeRequiredText(dto.getCode(), "微信登录code不能为空"), dto.getWechatChannel());
         }
     }
 
@@ -218,18 +219,18 @@ public class AppAuthServiceImpl implements IAppAuthService {
             String phone = normalizeRequiredPhone(resolvePhoneLoginAccount(dto));
             String password = normalizeRequiredText(dto.getPassword(), "密码不能为空");
             List<DistUser> matchedUsers = distUserService.list(
-                new LambdaQueryWrapper<DistUser>()
-                    .eq(DistUser::getPhone, phone)
-                    // 普通车主和组织成员可能使用同一手机号；密码入口只查询后台创建的组织账号，
-                    // 必须在查询阶段先排除车主记录，不能在取到任意一条记录后再碰运气校验密码。
-                    .in(DistUser::getRoleType, PASSWORD_LOGIN_ROLE_TYPES)
+                    new LambdaQueryWrapper<DistUser>()
+                            .eq(DistUser::getPhone, phone)
+                            // 普通车主和组织成员可能使用同一手机号；密码入口只查询后台创建的组织账号，
+                            // 必须在查询阶段先排除车主记录，不能在取到任意一条记录后再碰运气校验密码。
+                            .in(DistUser::getRoleType, PASSWORD_LOGIN_ROLE_TYPES)
             );
             if (matchedUsers == null || matchedUsers.isEmpty()) {
                 throw new ServiceException("该手机号未注册可登录的组织账号");
             }
             // 以手机号和密码的组合确定具体组织账号；同手机号但密码不同的账号可以分别登录。
             List<DistUser> verifiedUsers = matchedUsers.stream()
-                .filter(user -> matchesDistUserPassword(password, user.getPassword())).toList();
+                    .filter(user -> matchesDistUserPassword(password, user.getPassword())).toList();
             if (verifiedUsers.isEmpty()) {
                 throw new ServiceException("手机号或密码错误");
             }
@@ -242,7 +243,7 @@ public class AppAuthServiceImpl implements IAppAuthService {
                 selection.setNeedAccountSelection(true);
                 String challenge = UUID.randomUUID().toString().replace("-", "");
                 redisCache.setCacheObject("app:login:challenge:" + challenge,
-                    selectableUsers.stream().map(DistUser::getId).toList(), 5, TimeUnit.MINUTES);
+                        selectableUsers.stream().map(DistUser::getId).toList(), 5, TimeUnit.MINUTES);
                 selection.setLoginChallengeToken(challenge);
                 selection.setAccountOptions(selectableUsers.stream().map(AppAuthServiceImpl.this::toLoginOption).toList());
                 return selection;
@@ -257,12 +258,12 @@ public class AppAuthServiceImpl implements IAppAuthService {
 
     private boolean shouldSelectAccount(List<DistUser> users) {
         return users.stream().anyMatch(u -> u.getRoleType() == DistUserRoleType.STORE)
-            && users.stream().anyMatch(this::isAgent);
+                && users.stream().anyMatch(this::isAgent);
     }
 
     private boolean isAgent(DistUser user) {
         return user != null && (user.getRoleType() == DistUserRoleType.DISTRICT_AGENT
-            || user.getRoleType() == DistUserRoleType.CITY_AGENT || user.getRoleType() == DistUserRoleType.PROVINCE_AGENT);
+                || user.getRoleType() == DistUserRoleType.CITY_AGENT || user.getRoleType() == DistUserRoleType.PROVINCE_AGENT);
     }
 
     private boolean isStoreOrAgent(DistUser user) {
@@ -293,10 +294,10 @@ public class AppAuthServiceImpl implements IAppAuthService {
         String city = StringUtils.trimToEmpty(user.getCityName());
         String district = StringUtils.trimToEmpty(user.getDistrictName());
         boolean regionIncomplete = StringUtils.isEmpty(province)
-            || (user.getRoleType() != DistUserRoleType.PROVINCE_AGENT && StringUtils.isEmpty(city))
-            || (user.getRoleType() == DistUserRoleType.DISTRICT_AGENT && StringUtils.isEmpty(district));
+                || (user.getRoleType() != DistUserRoleType.PROVINCE_AGENT && StringUtils.isEmpty(city))
+                || (user.getRoleType() == DistUserRoleType.DISTRICT_AGENT && StringUtils.isEmpty(district));
         if (regionIncomplete
-            && distCompanyService != null) {
+                && distCompanyService != null) {
             try {
                 var company = distCompanyService.resolveForUser(user.getId());
                 if (company != null) {
@@ -320,12 +321,16 @@ public class AppAuthServiceImpl implements IAppAuthService {
         return phone.substring(0, 3) + "****" + phone.substring(phone.length() - 4);
     }
 
-    private AppLoginVo loginByWechatCode(String code) {
+    private AppLoginVo loginByWechatCode(String code, String requestedChannel) {
+        String channel = resolveWechatChannel(requestedChannel);
+        if (WECHAT_CHANNEL_MOBILE_APP.equals(channel)) {
+            return loginByMobileAppWechatCode(code);
+        }
         WeChatService.WeChatSession session = weChatService.code2session(code);
         String openid = session.getOpenid();
 
         DistUser distUser = distUserService.getOne(
-            new LambdaQueryWrapper<DistUser>().eq(DistUser::getOpenid, openid));
+                new LambdaQueryWrapper<DistUser>().eq(DistUser::getOpenid, openid));
 
         AppLoginVo vo = new AppLoginVo();
         if (distUser == null) {
@@ -343,11 +348,47 @@ public class AppAuthServiceImpl implements IAppAuthService {
     }
 
     /**
+     * 移动 App openid 与小程序 openid 不能混用。首次登录只生成短时凭证，必须先用短信证明手机号归属。
+     */
+    private AppLoginVo loginByMobileAppWechatCode(String code) {
+        WeChatService.WeChatSession session = weChatService.mobileAppCode2session(code);
+        DistUser distUser = distUserService.getOne(new LambdaQueryWrapper<DistUser>()
+                .eq(DistUser::getWechatAppOpenid, session.getOpenid()));
+        if (distUser != null) {
+            ensureWechatLoginAllowed(distUser);
+            ensureWechatOwner(distUser);
+            return buildLoginVo(distUser, DistUserRoleType.OWNER.getCode());
+        }
+        String pendingToken = UUID.randomUUID().toString().replace("-", "");
+        redisCache.setCacheObject(MOBILE_PENDING_AUTH_PREFIX + pendingToken,
+                new MobileWechatIdentity(session.getOpenid(), session.getUnionid()), 10, TimeUnit.MINUTES);
+        AppLoginVo vo = new AppLoginVo();
+        vo.setNeedBind(true);
+        vo.setPendingAuthToken(pendingToken);
+        return vo;
+    }
+
+    private String resolveWechatChannel(String requestedChannel) {
+        String configured = weChatService.getLoginMode();
+        String channel = StringUtils.defaultIfEmpty(requestedChannel, WECHAT_CHANNEL_MINI_PROGRAM).trim().toUpperCase();
+        if (!WECHAT_CHANNEL_MINI_PROGRAM.equals(channel) && !WECHAT_CHANNEL_MOBILE_APP.equals(channel)) {
+            throw new ServiceException("不支持的微信登录渠道");
+        }
+        if ("miniprogram".equals(configured) && !WECHAT_CHANNEL_MINI_PROGRAM.equals(channel)) {
+            throw new ServiceException("当前仅允许微信小程序登录");
+        }
+        if ("mobile_app".equals(configured) && !WECHAT_CHANNEL_MOBILE_APP.equals(channel)) {
+            throw new ServiceException("当前仅允许移动 App 微信登录");
+        }
+        return channel;
+    }
+
+    /**
      * 微信登录只面向车主账号。账号角色属于服务端数据，不能由调用方传入的客户端类型决定。
      */
     private void ensureWechatOwner(DistUser distUser) {
         if (distUser.getRoleType() != DistUserRoleType.OWNER
-            && !Boolean.TRUE.equals(distUser.getOwnerWechatEnabled())) {
+                && !Boolean.TRUE.equals(distUser.getOwnerWechatEnabled())) {
             throw new ServiceException("当前账号属于业务员或门店，请使用业务员端登录");
         }
     }
@@ -407,8 +448,8 @@ public class AppAuthServiceImpl implements IAppAuthService {
         }
         if (Boolean.TRUE.equals(distUser.getStatus())) {
             if (distUser.getRoleType() == DistUserRoleType.DISTRICT_AGENT
-                || distUser.getRoleType() == DistUserRoleType.CITY_AGENT
-                || distUser.getRoleType() == DistUserRoleType.PROVINCE_AGENT) {
+                    || distUser.getRoleType() == DistUserRoleType.CITY_AGENT
+                    || distUser.getRoleType() == DistUserRoleType.PROVINCE_AGENT) {
                 if ("pending_contract".equals(distUser.getJobStatus())) {
                     throw new ServiceException("资格已审核通过，请使用原申请门店账号签署经营协议后再登录");
                 }
@@ -422,7 +463,7 @@ public class AppAuthServiceImpl implements IAppAuthService {
 
     private AppLoginVo buildLoginVo(DistUser distUser) {
         return buildLoginVo(distUser,
-            distUser.getRoleType() == null ? null : distUser.getRoleType().getCode());
+                distUser.getRoleType() == null ? null : distUser.getRoleType().getCode());
     }
 
     private AppLoginVo buildLoginVo(DistUser distUser, String appRole) {
@@ -496,16 +537,16 @@ public class AppAuthServiceImpl implements IAppAuthService {
     @Transactional(rollbackFor = Exception.class)
     public AppLoginVo register(AppRegisterDTO dto, HttpServletRequest request) {
         String verifiedPhone = resolveVerifiedPhone(
-            SCENE_REGISTER,
-            dto.getPhone(),
-            dto.getSmsCode(),
-            dto.getPhoneAuthAccessToken());
+                SCENE_REGISTER,
+                dto.getPhone(),
+                dto.getSmsCode(),
+                dto.getPhoneAuthAccessToken());
         ensurePhoneAvailable(verifiedPhone, null, "该手机号已被注册");
 
         String openid = StringUtils.isEmpty(dto.getOpenid()) ? null : dto.getOpenid().trim();
         if (StringUtils.isNotEmpty(openid)) {
             long count = distUserService.count(
-                new LambdaQueryWrapper<DistUser>().eq(DistUser::getOpenid, openid));
+                    new LambdaQueryWrapper<DistUser>().eq(DistUser::getOpenid, openid));
             if (count > 0) {
                 throw new ServiceException("该微信已绑定其他账号");
             }
@@ -518,10 +559,10 @@ public class AppAuthServiceImpl implements IAppAuthService {
         distUser.setPhone(verifiedPhone);
         distUser.setPassword(encodeRequiredPassword(dto.getPassword()));
         distUser.setUsername(dto.getUsername() != null
-            ? dto.getUsername()
-            : ("用户" + verifiedPhone.substring(Math.max(0, verifiedPhone.length() - 4))));
+                ? dto.getUsername()
+                : ("用户" + verifiedPhone.substring(Math.max(0, verifiedPhone.length() - 4))));
         distUser.setAvatar(StringUtils.isEmpty(dto.getAvatar())
-            ? null : appAvatarService.validateUploadedAvatarObjectKey(dto.getAvatar()));
+                ? null : appAvatarService.validateUploadedAvatarObjectKey(dto.getAvatar()));
         distUser.setRoleType(roleType);
         distUser.setLevel(resolveUserLevel(roleType));
         distUser.setStatus(false);
@@ -552,7 +593,7 @@ public class AppAuthServiceImpl implements IAppAuthService {
         if (roleType == DistUserRoleType.SALESMAN) {
             // 注册持久化成功后才注册事务后通知，保证待审核消息与真实申请一一对应。
             java.time.LocalDateTime appliedAt = distUser.getCreateTime() == null ? java.time.LocalDateTime.now()
-                : distUser.getCreateTime().toInstant().atZone(java.time.ZoneId.systemDefault()).toLocalDateTime();
+                    : distUser.getCreateTime().toInstant().atZone(java.time.ZoneId.systemDefault()).toLocalDateTime();
             personnelApplicationNotificationService.notifyPendingApplication(distUser, false, appliedAt);
         }
         if (roleType == DistUserRoleType.OWNER && distUser.getReferrerId() != null) {
@@ -607,7 +648,7 @@ public class AppAuthServiceImpl implements IAppAuthService {
             // 公开注册接口只能创建车主。组织身份必须由后台审核、授权后创建，不能由客户端声明。
             case "salesman" -> DistUserRoleType.SALESMAN;
             case "store_manager", "store", "district_agent", "city_agent", "province_agent" ->
-                throw new ServiceException("公开注册不支持创建组织身份，请联系管理员开通账号");
+                    throw new ServiceException("公开注册不支持创建组织身份，请联系管理员开通账号");
             default -> throw new ServiceException("不支持的注册身份");
         };
     }
@@ -639,6 +680,128 @@ public class AppAuthServiceImpl implements IAppAuthService {
     @Override
     public void sendRegisterSmsCode(String phoneNumber) {
         sendSmsCode(SCENE_REGISTER, phoneNumber);
+    }
+
+    @Override
+    public void sendWechatMobileBindSmsCode(String phoneNumber) {
+        sendSmsCode(SCENE_WECHAT_MOBILE_BIND, phoneNumber);
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public AppLoginVo completeWechatMobileBind(AppWechatMobileCompleteDTO dto) {
+        if (dto == null) throw new ServiceException("绑定参数不能为空");
+        MobileWechatIdentity identity = getOneTimeIdentity(MOBILE_PENDING_AUTH_PREFIX, dto.getPendingAuthToken(), "微信登录状态已过期，请重新登录");
+        String phone = normalizeRequiredPhone(dto.getPhone());
+        verifySmsCode(SCENE_WECHAT_MOBILE_BIND, phone, dto.getSmsCode());
+
+        // 同一手机号可以同时存在车主入口与组织账号。这里必须沿用小程序微信入口的
+        // 车主筛选规则，不能用 getOne 随机取到业务员/门店/代理记录。
+        DistUser existing = findWechatOwnerByPhone(phone);
+        if (existing != null) {
+            ensureWechatLoginAllowed(existing);
+            ensureWechatOwner(existing);
+            ensureMobileWechatIdentityAvailable(identity.getOpenid(), existing.getId());
+            existing.setWechatAppOpenid(identity.getOpenid());
+            existing.setWechatUnionid(identity.getUnionid());
+            if (!distUserService.updateById(existing)) throw new ServiceException("微信绑定失败，请重试");
+            redisCache.deleteObject(MOBILE_PENDING_AUTH_PREFIX + dto.getPendingAuthToken().trim());
+            return buildLoginVo(existing, DistUserRoleType.OWNER.getCode());
+        }
+
+        // 手机号已被纯组织账号占用时，不允许错误地创建第二个车主账号；
+        // 与小程序微信入口保持一致，需由后台先为该账号保留车主微信入口。
+        if (distUserService.count(new LambdaQueryWrapper<DistUser>().eq(DistUser::getPhone, phone)) > 0) {
+            throw new ServiceException("该手机号未配置车主微信入口，请使用组织账号密码登录或联系管理员开通车主入口");
+        }
+        String registrationToken = UUID.randomUUID().toString().replace("-", "");
+        redisCache.setCacheObject(MOBILE_REGISTRATION_PREFIX + registrationToken,
+                new MobileWechatRegistration(phone, identity.getOpenid(), identity.getUnionid()), 10, TimeUnit.MINUTES);
+        redisCache.deleteObject(MOBILE_PENDING_AUTH_PREFIX + dto.getPendingAuthToken().trim());
+        AppLoginVo vo = new AppLoginVo();
+        vo.setNeedRegister(true);
+        vo.setRegistrationToken(registrationToken);
+        return vo;
+    }
+
+    /**
+     * 手机号密码登录面向组织账号；微信登录面向车主入口。若同手机号下两类账号并存，
+     * 移动微信身份只绑定至 role=OWNER 或保留 ownerWechatEnabled 的那条记录。
+     */
+    private DistUser findWechatOwnerByPhone(String phone) {
+        List<DistUser> users = distUserService.list(new LambdaQueryWrapper<DistUser>()
+                .eq(DistUser::getPhone, phone));
+        List<DistUser> ownerEntries = users.stream()
+                .filter(user -> user.getRoleType() == DistUserRoleType.OWNER
+                        || Boolean.TRUE.equals(user.getOwnerWechatEnabled()))
+                .toList();
+        if (ownerEntries.isEmpty()) {
+            return null;
+        }
+        if (ownerEntries.size() > 1) {
+            throw new ServiceException("该手机号对应多个车主微信入口，请联系管理员处理");
+        }
+        return ownerEntries.get(0);
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public AppLoginVo registerWechatMobile(AppWechatMobileRegisterDTO dto, HttpServletRequest request) {
+        if (dto == null) throw new ServiceException("注册参数不能为空");
+        MobileWechatRegistration registration = getOneTimeRegistration(dto.getRegistrationToken());
+        ensurePhoneAvailable(registration.getPhone(), null, "该手机号已被注册，请重新使用微信登录并完成绑定");
+        ensureMobileWechatIdentityAvailable(registration.getOpenid(), null);
+        DistUser user = new DistUser();
+        user.setPhone(registration.getPhone());
+        user.setWechatAppOpenid(registration.getOpenid());
+        user.setWechatUnionid(registration.getUnionid());
+        user.setPassword(encodeRequiredPassword(dto.getPassword()));
+        user.setUsername(StringUtils.isEmpty(dto.getUsername()) ? "用户" + registration.getPhone().substring(7) : dto.getUsername().trim());
+        user.setRoleType(DistUserRoleType.OWNER);
+        user.setLevel(DistUserLevel.OWNER);
+        user.setStatus(false);
+        user.setIsStoreEmployee(false);
+        applyIpLocation(user, request);
+        saveWithRetry(user);
+        redisCache.deleteObject(MOBILE_REGISTRATION_PREFIX + dto.getRegistrationToken().trim());
+        return buildLoginVo(user, DistUserRoleType.OWNER.getCode());
+    }
+
+    private MobileWechatIdentity getOneTimeIdentity(String prefix, String token, String expiredMessage) {
+        String normalizedToken = normalizeRequiredText(token, "微信登录凭证不能为空");
+        MobileWechatIdentity identity = redisCache.getCacheObject(prefix + normalizedToken);
+        if (identity == null || StringUtils.isEmpty(identity.getOpenid())) throw new ServiceException(expiredMessage);
+        return identity;
+    }
+
+    private MobileWechatRegistration getOneTimeRegistration(String token) {
+        String normalizedToken = normalizeRequiredText(token, "注册凭证不能为空");
+        MobileWechatRegistration registration = redisCache.getCacheObject(MOBILE_REGISTRATION_PREFIX + normalizedToken);
+        if (registration == null || StringUtils.isEmpty(registration.getOpenid())) {
+            throw new ServiceException("注册凭证已过期，请重新使用微信登录");
+        }
+        return registration;
+    }
+
+    private void ensureMobileWechatIdentityAvailable(String openid, Long excludeUserId) {
+        LambdaQueryWrapper<DistUser> query = new LambdaQueryWrapper<DistUser>().eq(DistUser::getWechatAppOpenid, openid);
+        if (excludeUserId != null) query.ne(DistUser::getId, excludeUserId);
+        if (distUserService.count(query) > 0) throw new ServiceException("该微信已绑定其他账号");
+    }
+
+    @lombok.Data
+    @lombok.AllArgsConstructor
+    private static class MobileWechatIdentity implements java.io.Serializable {
+        private String openid;
+        private String unionid;
+    }
+
+    @lombok.Data
+    @lombok.AllArgsConstructor
+    private static class MobileWechatRegistration implements java.io.Serializable {
+        private String phone;
+        private String openid;
+        private String unionid;
     }
 
     @Override
@@ -680,12 +843,12 @@ public class AppAuthServiceImpl implements IAppAuthService {
 
         try {
             aliyunSmsAuthService.sendVerifyCode(
-                normalizedSceneCode,
-                normalizedPhone,
-                safeTtlSeconds(),
-                safeResendIntervalSeconds(),
-                safeCodeLength(),
-                resolveTemplateParamName()
+                    normalizedSceneCode,
+                    normalizedPhone,
+                    safeTtlSeconds(),
+                    safeResendIntervalSeconds(),
+                    safeCodeLength(),
+                    resolveTemplateParamName()
             );
             redisCache.setCacheObject(buildCodeKey(normalizedSceneCode, normalizedPhone), "SENT", safeTtlSeconds(), TimeUnit.SECONDS);
         } catch (RuntimeException exception) {
@@ -717,16 +880,16 @@ public class AppAuthServiceImpl implements IAppAuthService {
             throw new ServiceException("用户不存在");
         }
         String phone = resolveVerifiedPhone(
-            SCENE_UPDATE_PHONE,
-            dto.getPhone(),
-            dto.getSmsCode(),
-            dto.getPhoneAuthAccessToken()
+                SCENE_UPDATE_PHONE,
+                dto.getPhone(),
+                dto.getSmsCode(),
+                dto.getPhoneAuthAccessToken()
         );
         ensurePhoneAvailable(phone, distUserId, "该手机号已被其他用户绑定");
         // 只更新手机号，并确认读取时的原手机号尚未变化，避免覆盖资料维护等并发写入。
         UpdateWrapper<DistUser> update = new UpdateWrapper<DistUser>()
-            .eq("id", distUserId)
-            .set("phone", phone);
+                .eq("id", distUserId)
+                .set("phone", phone);
         if (user.getPhone() == null) {
             update.isNull("phone");
         } else {
@@ -796,7 +959,7 @@ public class AppAuthServiceImpl implements IAppAuthService {
     private void ensurePhoneAvailable(String phoneNumber, Long excludeUserId, String occupiedMessage) {
         String normalizedPhone = normalizeRequiredPhone(phoneNumber);
         LambdaQueryWrapper<DistUser> queryWrapper = new LambdaQueryWrapper<DistUser>()
-            .eq(DistUser::getPhone, normalizedPhone);
+                .eq(DistUser::getPhone, normalizedPhone);
         if (excludeUserId != null) {
             queryWrapper.ne(DistUser::getId, excludeUserId);
         }
@@ -896,8 +1059,8 @@ public class AppAuthServiceImpl implements IAppAuthService {
 
     private int safeResendIntervalSeconds() {
         return smsCodeProperties.getResendIntervalSeconds() == null || smsCodeProperties.getResendIntervalSeconds() < 1
-            ? 60
-            : smsCodeProperties.getResendIntervalSeconds();
+                ? 60
+                : smsCodeProperties.getResendIntervalSeconds();
     }
 
     private String resolveTemplateParamName() {

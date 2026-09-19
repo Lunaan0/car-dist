@@ -26,8 +26,8 @@ import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
 
-/** AI 客服知识库后台配置、审核、索引和灰度发布接口。 */
-@Tag(name = "AI客服知识库", description = "知识库版本编辑、审核、索引与灰度发布")
+/** AI 客服知识库后台配置、审核、索引和版本发布接口。 */
+@Tag(name = "AI客服知识库", description = "知识库版本编辑、审核、索引、发布与回滚")
 @RestController
 @RequiredArgsConstructor
 @RequestMapping("/agent/knowledge")

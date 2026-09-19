@@ -1,9 +1,6 @@
 package com.ruoyi.server.service;
 
-import com.ruoyi.server.entity.dto.AppLoginDTO;
-import com.ruoyi.server.entity.dto.AppLoginSelectDTO;
-import com.ruoyi.server.entity.dto.AppRegisterDTO;
-import com.ruoyi.server.entity.dto.AppUserPhoneUpdateDTO;
+import com.ruoyi.server.entity.dto.*;
 import com.ruoyi.server.entity.vo.AppLoginVo;
 import com.ruoyi.server.entity.vo.AppRegistrationStoreVO;
 import jakarta.servlet.http.HttpServletRequest;
@@ -24,6 +21,9 @@ public interface IAppAuthService {
     AppLoginVo register(AppRegisterDTO dto, HttpServletRequest request);
     List<AppRegistrationStoreVO> listSalesmanRegistrationStores();
     void sendRegisterSmsCode(String phoneNumber);
+    void sendWechatMobileBindSmsCode(String phoneNumber);
+    AppLoginVo completeWechatMobileBind(AppWechatMobileCompleteDTO dto);
+    AppLoginVo registerWechatMobile(AppWechatMobileRegisterDTO dto, HttpServletRequest request);
     void sendUpdatePhoneSmsCode(String phoneNumber);
     void sendSensitiveOperationSmsCode(String phoneNumber);
     void verifySensitiveOperationSmsCode(String phoneNumber, String smsCode);

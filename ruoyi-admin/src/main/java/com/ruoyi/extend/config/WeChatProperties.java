@@ -17,6 +17,9 @@ import java.util.stream.Collectors;
 public class WeChatProperties {
     private String appId;
     private String appSecret;
+    /** auto、miniprogram、mobile_app；仅影响登录，不影响小程序订阅消息。 */
+    private String loginMode = "auto";
+    private MobileApp mobileApp = new MobileApp();
     private Subscribe subscribe = new Subscribe();
 
     /**
@@ -28,6 +31,20 @@ public class WeChatProperties {
 
     public boolean isWechatSubscribeMode() {
         return subscribe != null && "wechat".equalsIgnoreCase(subscribe.getMode());
+    }
+
+    public String getResolvedLoginMode() {
+        String mode = StringUtils.defaultIfEmpty(loginMode, "auto").trim().toLowerCase();
+        if (!"auto".equals(mode) && !"miniprogram".equals(mode) && !"mobile_app".equals(mode)) {
+            throw new IllegalStateException("WECHAT_LOGIN_MODE 仅支持 auto、miniprogram 或 mobile_app");
+        }
+        return mode;
+    }
+
+    @Data
+    public static class MobileApp {
+        private String appId;
+        private String appSecret;
     }
 
     /**

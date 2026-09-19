@@ -59,6 +59,7 @@ import com.ruoyi.server.service.VehicleReservationService;
 import com.ruoyi.server.service.ContractFlowConfigResolver;
 import com.ruoyi.server.service.RegionPromotionService;
 import com.ruoyi.extend.qizong.service.QizongTemplateMappingService;
+import com.ruoyi.extend.qizong.service.impl.QizongContractMappingFingerprint;
 import com.ruoyi.common.exception.ServiceException;
 import com.ruoyi.common.utils.uuid.IdUtils;
 import com.fasterxml.jackson.databind.JsonNode;

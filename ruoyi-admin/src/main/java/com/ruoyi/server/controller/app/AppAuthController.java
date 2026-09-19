@@ -1,14 +1,7 @@
 package com.ruoyi.server.controller.app;
 
-import com.ruoyi.server.entity.dto.AppLoginDTO;
-import com.ruoyi.server.entity.dto.AppLoginUser;
-import com.ruoyi.server.entity.dto.AppLoginSelectDTO;
-import com.ruoyi.server.entity.dto.AppPhoneAuthAccessTokenDTO;
-import com.ruoyi.server.entity.dto.AppAgentPasswordSetupDTO;
-import com.ruoyi.server.entity.dto.AppAgentPasswordSetupSmsDTO;
+import com.ruoyi.server.entity.dto.*;
 import com.ruoyi.server.service.StoreAgentUpgradeService;
-import com.ruoyi.server.entity.dto.AppRegisterDTO;
-import com.ruoyi.server.entity.dto.AppSmsCodeSendDTO;
 import com.ruoyi.server.entity.vo.AppLoginVo;
 import com.ruoyi.server.entity.vo.AppRegistrationStoreVO;
 import com.ruoyi.server.service.AppTokenService;
@@ -89,6 +82,26 @@ public class AppAuthController {
         appAuthService.sendRegisterSmsCode(dto.getPhone());
         return AjaxResult.success();
     }
+
+    @Operation(summary = "发送移动 App 微信绑定短信", description = "用于验证手机号并绑定移动 App 微信身份。")
+    @PostMapping("/wechat/mobile/sms-code/send")
+    public AjaxResult sendWechatMobileBindSmsCode(@Valid @RequestBody AppSmsCodeSendDTO dto) {
+        appAuthService.sendWechatMobileBindSmsCode(dto.getPhone());
+        return AjaxResult.success();
+    }
+
+    @Operation(summary = "完成移动 App 微信绑定", description = "已有车主验证手机号后直接绑定登录；新手机号返回一次性注册凭证。")
+    @PostMapping("/wechat/mobile/complete")
+    public AjaxResult completeWechatMobileBind(@Valid @RequestBody AppWechatMobileCompleteDTO dto) {
+        return AjaxResult.success(appAuthService.completeWechatMobileBind(dto));
+    }
+
+    @Operation(summary = "移动 App 微信车主注册", description = "仅允许使用已验证的一次性注册凭证创建车主账号。")
+    @PostMapping("/wechat/mobile/register")
+    public AjaxResult registerWechatMobile(@Valid @RequestBody AppWechatMobileRegisterDTO dto, HttpServletRequest request) {
+        return AjaxResult.success(appAuthService.registerWechatMobile(dto, request));
+    }
+
 
     @Operation(summary = "号码认证取号", description = "通过阿里云号码认证 accessToken 换取当前设备授权手机号。")
     @PostMapping("/phone-auth/mobile")

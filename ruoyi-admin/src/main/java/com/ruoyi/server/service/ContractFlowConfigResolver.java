@@ -14,6 +14,7 @@ import com.ruoyi.server.mapper.DistContractFlowFieldMappingMapper;
 import com.ruoyi.server.mapper.DistContractFlowParticipantMapper;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.ruoyi.common.exception.ServiceException;
+import com.ruoyi.extend.qizong.service.QizongTemplateMappingService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 

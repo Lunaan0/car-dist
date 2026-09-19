@@ -80,6 +80,14 @@ public class DistUser extends BaseEntity {
     @JsonIgnore
     private String openid;
 
+    /** 微信开放平台移动应用的 openid，与小程序 openid 分开保存。 */
+    @JsonIgnore
+    private String wechatAppOpenid;
+
+    /** 跨同一开放平台主体的小程序/App 联合标识（微信未返回时为空）。 */
+    @JsonIgnore
+    private String wechatUnionid;
+
     /**
      * 车主晋升为业务员后是否仍保留车主微信入口。
      *

@@ -28,6 +28,8 @@ public class WeChatService {
     private static final String CODE2SESSION_URL =
             "https://api.weixin.qq.com/sns/jscode2session?appid=%s&secret=%s&js_code=%s&grant_type=authorization_code";
 
+    private static final String MOBILE_OAUTH_URL =
+            "https://api.weixin.qq.com/sns/oauth2/access_token?appid=%s&secret=%s&code=%s&grant_type=authorization_code";
     private final WeChatProperties weChatProperties;
     private final ObjectMapper objectMapper = new ObjectMapper();
 
@@ -192,6 +194,39 @@ public class WeChatService {
             throw new ServiceException("微信登录请求失败");
         }
     }
+
+    public String getLoginMode() {
+        return weChatProperties.getResolvedLoginMode();
+    }
+
+    /** 用微信开放平台移动应用的临时 code 换取身份标识；access_token 不落库也不返回客户端。 */
+    public WeChatSession mobileAppCode2session(String code) {
+        String appId = weChatProperties.getMobileApp().getAppId();
+        String appSecret = weChatProperties.getMobileApp().getAppSecret();
+        if (StringUtils.isEmpty(appId) || StringUtils.isEmpty(appSecret)) {
+            throw new ServiceException("未配置移动 App 微信登录凭据");
+        }
+        String url = String.format(MOBILE_OAUTH_URL, encodeQueryParameter(appId), encodeQueryParameter(appSecret), encodeQueryParameter(code));
+        try {
+            HttpResponse<String> response = HttpClient.newHttpClient().send(HttpRequest.newBuilder().uri(URI.create(url)).GET().build(), HttpResponse.BodyHandlers.ofString());
+            JsonNode node = objectMapper.readTree(response.body());
+            if (node.has("errcode") && node.path("errcode").asInt() != 0) {
+                throw new ServiceException("移动 App 微信登录失败: " + node.path("errmsg").asText());
+            }
+            String openid = node.path("openid").asText();
+            if (StringUtils.isEmpty(openid)) throw new ServiceException("移动 App 微信登录未返回 openid");
+            WeChatSession session = new WeChatSession();
+            session.setOpenid(openid);
+            session.setUnionid(node.path("unionid").asText(null));
+            return session;
+        } catch (ServiceException e) {
+            throw e;
+        } catch (Exception e) {
+            log.error("移动 App 微信登录请求失败", e);
+            throw new ServiceException("移动 App 微信登录请求失败");
+        }
+    }
+
 
     /**
      * 微信登录 code 是短时且只能使用一次的凭据，其中可能包含加号、斜杠等 URL 保留字符。

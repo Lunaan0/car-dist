@@ -37,6 +37,9 @@ public class AgentProperties {
          * 以便后续切换模型供应商或其批量限制变化时无需修改业务代码。</p>
          */
         private int embeddingBatchSize = 10;
+        /** Redis 向量索引配置的唯一来源，避免 YAML 与 Java 常量漂移。 */
+        private String vectorIndexName = "rag-knowledge-index-v2";
+        private String vectorPrefix = "rag:document:v2:";
     }
 
     public String getSystemPrompt() {

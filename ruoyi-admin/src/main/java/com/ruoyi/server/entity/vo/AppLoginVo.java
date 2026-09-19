@@ -15,6 +15,15 @@ public class AppLoginVo {
     @Schema(description = "是否需要注册，true 表示新用户需要补充注册信息", example = "false")
     private Boolean needRegister;
 
+    @Schema(description = "是否需要验证手机号并绑定已有车主账号")
+    private Boolean needBind;
+
+    @Schema(description = "移动 App 微信登录的一次性待绑定凭证")
+    private String pendingAuthToken;
+
+    @Schema(description = "移动 App 微信注册的一次性注册凭证")
+    private String registrationToken;
+
     @Schema(description = "是否等待门店同意加入；为 true 时不会签发登录 token", example = "false")
     private Boolean pendingApproval;
 
