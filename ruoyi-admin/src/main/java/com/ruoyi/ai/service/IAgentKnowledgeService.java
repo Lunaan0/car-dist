@@ -1,10 +1,10 @@
 package com.ruoyi.ai.service;
 
-import com.ruoyi.ai.model.domain.KnowledgeFragment;
-import com.ruoyi.ai.model.domain.KnowledgeCurrentContent;
-import com.ruoyi.ai.model.domain.KnowledgeIndexStatus;
-import com.ruoyi.ai.model.entity.AgentKnowledgeDocument;
-import com.ruoyi.ai.model.entity.AgentKnowledgeVersion;
+import com.ruoyi.ai.entity.domain.KnowledgeFragment;
+import com.ruoyi.ai.entity.domain.KnowledgeCurrentContent;
+import com.ruoyi.ai.entity.domain.KnowledgeIndexStatus;
+import com.ruoyi.ai.entity.po.AgentKnowledgeDocument;
+import com.ruoyi.ai.entity.po.AgentKnowledgeVersion;
 
 import java.util.List;
 

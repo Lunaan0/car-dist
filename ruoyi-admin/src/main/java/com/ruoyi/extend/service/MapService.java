@@ -1,8 +1,8 @@
 package com.ruoyi.extend.service;
 
-import com.ruoyi.backend.entity.vo.AppMapGeoCodeVo;
-import com.ruoyi.backend.entity.vo.AppMapDistanceVo;
-import com.ruoyi.backend.entity.vo.AppMapLocationVo;
+import com.ruoyi.server.entity.vo.AppMapGeoCodeVo;
+import com.ruoyi.server.entity.vo.AppMapDistanceVo;
+import com.ruoyi.server.entity.vo.AppMapLocationVo;
 import com.ruoyi.extend.entity.vo.GaodeIpLocationVo;
 
 import java.util.List;

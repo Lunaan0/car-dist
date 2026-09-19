@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
-<mapper namespace="com.ruoyi.backend.mapper.CarVehicleMapper">
+<mapper namespace="com.ruoyi.server.mapper.CarVehicleMapper">
 
     <select id="countGlobalAvailableByVariantId" resultType="long">
         SELECT COUNT(1)
@@ -55,7 +55,7 @@
         ORDER BY vehicle_color ASC
     </select>
 
-    <select id="selectFirstAvailableForUpdate" resultType="com.ruoyi.backend.entity.domain.CarVehicle">
+    <select id="selectFirstAvailableForUpdate" resultType="com.ruoyi.server.entity.domain.CarVehicle">
         SELECT id,
                variant_id,
                vin,
@@ -123,7 +123,7 @@
         LEFT JOIN car_order locked_car_order ON locked_car_order.id = v.locked_order_id
     </sql>
 
-    <select id="selectAdminPage" resultType="com.ruoyi.backend.entity.vo.CarVehicleAdminVo">
+    <select id="selectAdminPage" resultType="com.ruoyi.server.entity.vo.CarVehicleAdminVo">
         <include refid="adminVehicleColumns"/>
         <where>
             <if test="query.modelId != null">AND m.id = #{query.modelId}</if>
@@ -135,7 +135,7 @@
         ORDER BY v.arrival_time DESC, v.id DESC
     </select>
 
-    <select id="selectAdminInfoById" resultType="com.ruoyi.backend.entity.vo.CarVehicleAdminVo">
+    <select id="selectAdminInfoById" resultType="com.ruoyi.server.entity.vo.CarVehicleAdminVo">
         <include refid="adminVehicleColumns"/>
         WHERE v.id = #{id}
     </select>

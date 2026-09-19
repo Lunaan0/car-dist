@@ -1,9 +1,8 @@
 package com.ruoyi.ai.helper;
 
-import com.ruoyi.ai.model.domain.AgentContextMessage;
+import com.ruoyi.ai.entity.domain.AgentContextMessage;
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.stereotype.Component;
-import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
 
 import java.util.List;

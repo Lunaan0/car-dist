@@ -1,8 +1,8 @@
 package com.ruoyi.extend.ocpp.service;
 
 import com.fasterxml.jackson.databind.node.ObjectNode;
-import com.ruoyi.backend.entity.domain.DistChargingPile;
-import com.ruoyi.backend.mapper.DistChargingPileMapper;
+import com.ruoyi.server.entity.domain.DistChargingPile;
+import com.ruoyi.server.mapper.DistChargingPileMapper;
 import com.ruoyi.common.exception.ServiceException;
 import com.ruoyi.common.utils.StringUtils;
 import com.ruoyi.extend.ocpp.model.OcppMessageCodec;

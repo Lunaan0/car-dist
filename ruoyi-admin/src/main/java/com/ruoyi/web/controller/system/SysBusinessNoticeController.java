@@ -1,8 +1,8 @@
 package com.ruoyi.web.controller.system;
 
-import com.ruoyi.backend.entity.dto.SysBusinessNoticeQueryDTO;
-import com.ruoyi.backend.entity.dto.SysBusinessNoticeAssignDTO;
-import com.ruoyi.backend.service.SysBusinessNoticeRecipientService;
+import com.ruoyi.server.entity.dto.SysBusinessNoticeQueryDTO;
+import com.ruoyi.server.entity.dto.SysBusinessNoticeAssignDTO;
+import com.ruoyi.server.service.SysBusinessNoticeRecipientService;
 import com.ruoyi.common.core.domain.AjaxResult;
 import com.ruoyi.common.utils.SecurityUtils;
 import lombok.RequiredArgsConstructor;

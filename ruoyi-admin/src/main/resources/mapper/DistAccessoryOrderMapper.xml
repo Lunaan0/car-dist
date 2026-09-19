@@ -2,13 +2,13 @@
 <!DOCTYPE mapper
         PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
         "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
-<mapper namespace="com.ruoyi.backend.mapper.DistAccessoryOrderMapper">
+<mapper namespace="com.ruoyi.server.mapper.DistAccessoryOrderMapper">
 
     <!--
       业务员端的订单归属以已经形成的实际分佣台账为准，不能使用订单 salesman_id 或当前门店反推。
       EXISTS 同时避免同一订单存在多条历史台账时造成订单重复和分页总数膨胀。
     -->
-    <select id="selectSalesmanCommissionOrderPage" resultType="com.ruoyi.backend.entity.domain.DistAccessoryOrder">
+    <select id="selectSalesmanCommissionOrderPage" resultType="com.ruoyi.server.entity.domain.DistAccessoryOrder">
         SELECT accessory_order.*
         FROM dist_accessory_order accessory_order
         WHERE EXISTS (
@@ -37,7 +37,7 @@
     </select>
 
     <select id="selectSalesmanCommissionOrderStatistics"
-            resultType="com.ruoyi.backend.entity.vo.SalesmanAccessoryOrderStatisticsVO">
+            resultType="com.ruoyi.server.entity.vo.SalesmanAccessoryOrderStatisticsVO">
         SELECT COUNT(DISTINCT CASE
                    WHEN accessory_order.create_time &gt;= #{todayStart}
                     AND accessory_order.create_time &lt; #{tomorrowStart}
@@ -69,7 +69,7 @@
     </select>
 
     <select id="selectSalesmanCommissionAmounts"
-            resultType="com.ruoyi.backend.entity.vo.SalesmanAccessoryOrderCommissionVO">
+            resultType="com.ruoyi.server.entity.vo.SalesmanAccessoryOrderCommissionVO">
         SELECT source_id AS orderId, COALESCE(SUM(amount_cents), 0) AS commissionAmountCents
         FROM dist_finance_ledger
         WHERE source_type = 'accessory_order_commission'

@@ -1,7 +1,7 @@
 package com.ruoyi.extend.controller;
 
 import com.ruoyi.common.core.domain.Result;
-import com.ruoyi.backend.service.ICarOrderLicenseService;
+import com.ruoyi.server.service.ICarOrderLicenseService;
 import com.ruoyi.common.exception.ServiceException;
 import com.ruoyi.extend.entity.vo.ObjectStorageUploadVo;
 import com.ruoyi.extend.enums.ObjectStorageAccessPolicy;

@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
-<mapper namespace="com.ruoyi.backend.mapper.CarModelMapper">
+<mapper namespace="com.ruoyi.server.mapper.CarModelMapper">
 
     <sql id="variantAggregateJoin">
         LEFT JOIN (
@@ -34,7 +34,7 @@
         ) dv ON dv.model_id = m.id
     </sql>
 
-    <select id="getInfoById" resultType="com.ruoyi.backend.entity.vo.CarModelDetailVo">
+    <select id="getInfoById" resultType="com.ruoyi.server.entity.vo.CarModelDetailVo">
         SELECT m.*,
                agg.min_price AS min_price_cents,
                agg.max_price AS max_price_cents,
@@ -52,7 +52,7 @@
         ORDER BY m.sort_order
     </select>
 
-    <select id="getList" resultType="com.ruoyi.backend.entity.vo.CarModelVo">
+    <select id="getList" resultType="com.ruoyi.server.entity.vo.CarModelVo">
         SELECT m.*,
                agg.cnt AS variant_count,
                v.price_cents AS min_price_cents,

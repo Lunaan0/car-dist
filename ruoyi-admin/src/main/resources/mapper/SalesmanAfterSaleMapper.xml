@@ -2,7 +2,7 @@
 <!DOCTYPE mapper
         PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
         "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
-<mapper namespace="com.ruoyi.backend.mapper.SalesmanAfterSaleMapper">
+<mapper namespace="com.ruoyi.server.mapper.SalesmanAfterSaleMapper">
 
     <!--
       售后履约工单统一查询：以车主归属快照作为唯一权限边界，再合并救援和维保。
@@ -66,7 +66,7 @@
     </sql>
 
     <select id="selectWorkOrderPageBySalesman"
-            resultType="com.ruoyi.backend.entity.vo.SalesmanAfterSaleWorkOrderVO">
+            resultType="com.ruoyi.server.entity.vo.SalesmanAfterSaleWorkOrderVO">
         SELECT order_row.*
         FROM (
             <include refid="workOrderUnion"/>
@@ -85,7 +85,7 @@
     </select>
 
     <select id="selectWorkOrderByIdForSalesman"
-            resultType="com.ruoyi.backend.entity.vo.SalesmanAfterSaleWorkOrderVO">
+            resultType="com.ruoyi.server.entity.vo.SalesmanAfterSaleWorkOrderVO">
         SELECT order_row.*
         FROM (
             <include refid="workOrderUnion"/>
@@ -149,14 +149,14 @@
         <include refid="caseSalesmanWhere"/>
     </select>
 
-    <select id="selectCasePageBySalesman" resultType="com.ruoyi.backend.entity.vo.SalesmanAfterSaleCaseVO">
+    <select id="selectCasePageBySalesman" resultType="com.ruoyi.server.entity.vo.SalesmanAfterSaleCaseVO">
         SELECT <include refid="salesmanCaseVisibleColumns"/>
         <include refid="caseSalesmanWhere"/>
         ORDER BY after_sale_case.update_time DESC, after_sale_case.id DESC
         LIMIT #{offset}, #{pageSize}
     </select>
 
-    <select id="selectCaseByIdForSalesman" resultType="com.ruoyi.backend.entity.domain.DistAfterSaleCase">
+    <select id="selectCaseByIdForSalesman" resultType="com.ruoyi.server.entity.domain.DistAfterSaleCase">
         SELECT after_sale_case.*
         FROM dist_after_sale_case after_sale_case
         INNER JOIN car_order car_order ON car_order.id = after_sale_case.car_order_id
@@ -173,7 +173,7 @@
           AND finance_case.status IN ('funded', 'repaying')
     </select>
 
-    <select id="selectFinanceCasePageBySalesman" resultType="com.ruoyi.backend.entity.vo.SalesmanFinanceReminderRaw">
+    <select id="selectFinanceCasePageBySalesman" resultType="com.ruoyi.server.entity.vo.SalesmanFinanceReminderRaw">
         SELECT finance_case.id, finance_case.order_id, finance_case.status,
                finance_case.monthly_payment_cents, finance_case.first_repayment_date
         FROM car_finance_case finance_case
@@ -192,7 +192,7 @@
           AND insurance_policy.status = 'effective'
     </select>
 
-    <select id="selectInsurancePolicyPageBySalesman" resultType="com.ruoyi.backend.entity.vo.SalesmanInsuranceReminderRaw">
+    <select id="selectInsurancePolicyPageBySalesman" resultType="com.ruoyi.server.entity.vo.SalesmanInsuranceReminderRaw">
         SELECT insurance_policy.id, insurance_policy.order_id, insurance_policy.policy_no,
                insurance_policy.insurer_name, insurance_policy.product_name, insurance_policy.insurance_type,
                insurance_policy.status, insurance_policy.effective_date, insurance_policy.expiry_date,
@@ -212,7 +212,7 @@
         WHERE car_order.referrer_user_id = #{salesmanId}
     </select>
 
-    <select id="selectAfterSaleCasePageBySalesman" resultType="com.ruoyi.backend.entity.vo.SalesmanAfterSaleCaseVO">
+    <select id="selectAfterSaleCasePageBySalesman" resultType="com.ruoyi.server.entity.vo.SalesmanAfterSaleCaseVO">
         SELECT <include refid="salesmanCaseVisibleColumns"/>
         FROM dist_after_sale_case after_sale_case
         INNER JOIN car_order car_order ON car_order.id = after_sale_case.car_order_id

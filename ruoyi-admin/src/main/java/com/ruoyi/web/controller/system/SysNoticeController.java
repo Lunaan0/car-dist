@@ -24,7 +24,7 @@ import com.ruoyi.common.enums.BusinessType;
 import com.ruoyi.system.domain.SysNotice;
 import com.ruoyi.system.service.ISysNoticeReadService;
 import com.ruoyi.system.service.ISysNoticeService;
-import com.ruoyi.backend.service.SalesmanBusinessNotificationService;
+import com.ruoyi.server.service.SalesmanBusinessNotificationService;
 
 /**
  * 公告 信息操作处理

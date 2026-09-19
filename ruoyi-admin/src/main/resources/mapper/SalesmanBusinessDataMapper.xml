@@ -2,7 +2,7 @@
 <!DOCTYPE mapper
         PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
         "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
-<mapper namespace="com.ruoyi.backend.mapper.SalesmanBusinessDataMapper">
+<mapper namespace="com.ruoyi.server.mapper.SalesmanBusinessDataMapper">
 
     <sql id="businessDetailUnion">
         SELECT ledger.id AS ledger_id,
@@ -79,7 +79,7 @@
         ) commissionable_order
     </select>
 
-    <select id="selectStatistics" resultType="com.ruoyi.backend.entity.vo.SalesmanBusinessDataVO$BusinessTypeStatisticsVO">
+    <select id="selectStatistics" resultType="com.ruoyi.server.entity.vo.SalesmanBusinessDataVO$BusinessTypeStatisticsVO">
         SELECT business_type,
                COALESCE(SUM(transaction_amount_cents), 0) AS transaction_amount_cents,
                COUNT(*) AS transaction_order_count,
@@ -126,7 +126,7 @@
         WHERE business_type &lt;&gt; 'customer_referral'
     </select>
 
-    <select id="selectDetailPage" resultType="com.ruoyi.backend.entity.vo.SalesmanBusinessDataVO$BusinessDetailVO">
+    <select id="selectDetailPage" resultType="com.ruoyi.server.entity.vo.SalesmanBusinessDataVO$BusinessDetailVO">
         SELECT ledger_id, business_type, business_id, order_no, customer_user_id, transaction_amount_cents,
                commission_amount_cents, commission_rate_percent, order_status, transaction_time
         FROM (<include refid="businessDetailUnion"/>) business_detail
@@ -166,7 +166,7 @@
     </select>
 
     <!-- 佣金页不需要结算、提现、门店、受益人 ID 或规则快照；在 SQL 层按响应白名单投影以降低泄露面。 -->
-    <select id="selectCommissionIncomeLedgerPage" resultType="com.ruoyi.backend.entity.vo.AppFinanceLedgerVO">
+    <select id="selectCommissionIncomeLedgerPage" resultType="com.ruoyi.server.entity.vo.AppFinanceLedgerVO">
         SELECT id, ledger_no, ledger_type, business_type, source_type, source_no, beneficiary_name,
                amount_cents, ledger_status, occurred_time, available_time
         FROM dist_finance_ledger
@@ -180,7 +180,7 @@
       任何可展示金额；已结算口径同时包含结算完成、提现中和已提现，避免提现后金额从历史
       收益中消失。
     -->
-    <select id="selectCommissionIncomeSummary" resultType="com.ruoyi.backend.entity.vo.SalesmanCommissionIncomeSummaryVO">
+    <select id="selectCommissionIncomeSummary" resultType="com.ruoyi.server.entity.vo.SalesmanCommissionIncomeSummaryVO">
         SELECT COALESCE(SUM(CASE WHEN ledger_status = 'pending' THEN amount_cents ELSE 0 END), 0)
                    AS pending_amount_cents,
                COALESCE(SUM(CASE WHEN ledger_status IN ('available', 'settling') THEN amount_cents ELSE 0 END), 0)
@@ -199,7 +199,7 @@
           AND ledger_status &lt;&gt; 'reversed'
     </select>
 
-    <select id="selectCommissionIncomeTypeSummaries" resultType="com.ruoyi.backend.entity.vo.SalesmanCommissionIncomeSummaryVO$IncomeTypeSummaryVO">
+    <select id="selectCommissionIncomeTypeSummaries" resultType="com.ruoyi.server.entity.vo.SalesmanCommissionIncomeSummaryVO$IncomeTypeSummaryVO">
         SELECT ledger_type,
                COALESCE(SUM(amount_cents), 0) AS total_amount_cents,
                COALESCE(SUM(CASE WHEN ledger_status = 'pending' THEN amount_cents ELSE 0 END), 0)
@@ -216,7 +216,7 @@
         ORDER BY ledger_type ASC
     </select>
 
-    <select id="selectRegularCommissionLevelSummaries" resultType="com.ruoyi.backend.entity.vo.SalesmanCommissionIncomeSummaryVO$LevelSummaryVO">
+    <select id="selectRegularCommissionLevelSummaries" resultType="com.ruoyi.server.entity.vo.SalesmanCommissionIncomeSummaryVO$LevelSummaryVO">
         SELECT CAST(JSON_UNQUOTE(JSON_EXTRACT(snapshot_json, '$.roleLevel')) AS SIGNED) AS role_level,
                COALESCE(SUM(amount_cents), 0) AS amount_cents
         FROM dist_finance_ledger

@@ -2,9 +2,9 @@ package com.ruoyi.ai.websocket;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.ruoyi.ai.model.event.HumanCustomerSessionEvent;
-import com.ruoyi.ai.model.vo.HumanCustomerMessageVO;
-import com.ruoyi.ai.model.vo.HumanCustomerSessionVO;
+import com.ruoyi.ai.entity.event.HumanCustomerSessionEvent;
+import com.ruoyi.ai.entity.vo.HumanCustomerMessageVO;
+import com.ruoyi.ai.entity.vo.HumanCustomerSessionVO;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 

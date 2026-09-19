@@ -1,0 +1,914 @@
+package com.ruoyi.server.service.impl;
+
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper;
+import com.ruoyi.server.config.AppAuthSmsCodeProperties;
+import com.ruoyi.server.entity.domain.DistStore;
+import com.ruoyi.server.entity.domain.DistUser;
+import com.ruoyi.server.entity.dto.AppLoginDTO;
+import com.ruoyi.server.entity.dto.AppLoginUser;
+import com.ruoyi.server.entity.dto.AppRegisterDTO;
+import com.ruoyi.server.entity.dto.AppUserPhoneUpdateDTO;
+import com.ruoyi.server.entity.vo.AppLoginVo;
+import com.ruoyi.server.entity.vo.AppLoginAccountOptionVO;
+import com.ruoyi.server.entity.dto.AppLoginSelectDTO;
+import com.ruoyi.server.entity.vo.AppRegistrationStoreVO;
+import com.ruoyi.server.enums.DistUserLevel;
+import com.ruoyi.server.enums.DistUserRoleType;
+import com.ruoyi.server.service.AppTokenService;
+import com.ruoyi.server.service.IAppAuthService;
+import com.ruoyi.server.service.AppAvatarService;
+import com.ruoyi.server.service.IDistUserService;
+import com.ruoyi.server.service.IDistStoreService;
+import com.ruoyi.server.service.IDistCompanyService;
+import com.ruoyi.server.service.PromotionCodeService;
+import com.ruoyi.server.service.DistributorEligibilityService;
+import com.ruoyi.server.service.OwnerSalesmanAttributionService;
+import com.ruoyi.server.service.StorePersonnelApplicationNotificationService;
+import com.ruoyi.common.core.redis.RedisCache;
+import com.ruoyi.common.exception.ServiceException;
+import com.ruoyi.common.utils.SecurityUtils;
+import com.ruoyi.common.utils.StringUtils;
+import com.ruoyi.extend.service.impl.AliyunPhoneAuthService;
+import com.ruoyi.extend.service.impl.AliyunSmsAuthService;
+import com.ruoyi.extend.service.impl.WeChatService;
+import com.ruoyi.extend.service.MapService;
+import com.ruoyi.extend.entity.vo.GaodeIpLocationVo;
+import com.ruoyi.common.utils.ip.IpUtils;
+import jakarta.servlet.http.HttpServletRequest;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.dao.DuplicateKeyException;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.util.Date;
+import java.util.List;
+import java.util.ArrayList;
+import java.util.UUID;
+import java.util.UUID;
+import java.util.concurrent.TimeUnit;
+import java.util.regex.Pattern;
+
+@Slf4j
+@Service
+public class AppAuthServiceImpl implements IAppAuthService {
+
+    private static final int PASSWORD_MIN_LENGTH = 6;
+    private static final int PASSWORD_MAX_LENGTH = 20;
+    private static final String SCENE_REGISTER = "app_register";
+    private static final String SCENE_UPDATE_PHONE = "app_update_phone";
+    private static final String LOGIN_TYPE_WECHAT = "WECHAT";
+    private static final String LOGIN_TYPE_PASSWORD = "PASSWORD";
+    private static final List<DistUserRoleType> PASSWORD_LOGIN_ROLE_TYPES = List.of(
+        DistUserRoleType.SALESMAN,
+        DistUserRoleType.STORE,
+        DistUserRoleType.DISTRICT_AGENT,
+        DistUserRoleType.CITY_AGENT,
+        DistUserRoleType.PROVINCE_AGENT,
+        DistUserRoleType.ADMIN
+    );
+    private static final Pattern PHONE_PATTERN = Pattern.compile("^1\\d{10}$");
+
+    private final WeChatService weChatService;
+    private final IDistUserService distUserService;
+    private final IDistStoreService distStoreService;
+    private final AppAvatarService appAvatarService;
+    private final AppTokenService appTokenService;
+    private final RedisCache redisCache;
+    private final AliyunPhoneAuthService aliyunPhoneAuthService;
+    private final AliyunSmsAuthService aliyunSmsAuthService;
+    private final AppAuthSmsCodeProperties smsCodeProperties;
+    /** 注册 IP 归属地固定使用高德 Bean，但业务代码只依赖地图服务接口。 */
+    private final MapService gaodeMapService;
+    private final PromotionCodeService promotionCodeService;
+    private final DistributorEligibilityService distributorEligibilityService;
+    private final OwnerSalesmanAttributionService ownerSalesmanAttributionService;
+    private final StorePersonnelApplicationNotificationService personnelApplicationNotificationService;
+
+    /**
+     * 登录候选只在账号区域字段缺失时读取主体主数据，使用可选注入保持旧测试构造器和历史部署兼容。
+     */
+    @Autowired(required = false)
+    private IDistCompanyService distCompanyService;
+
+    public AppAuthServiceImpl(WeChatService weChatService,
+                              IDistUserService distUserService,
+                              IDistStoreService distStoreService,
+                              AppAvatarService appAvatarService,
+                              AppTokenService appTokenService,
+                              RedisCache redisCache,
+                              AliyunPhoneAuthService aliyunPhoneAuthService,
+                              AliyunSmsAuthService aliyunSmsAuthService,
+                              AppAuthSmsCodeProperties smsCodeProperties,
+                              @Qualifier("gaodeMapService") MapService gaodeMapService,
+                              PromotionCodeService promotionCodeService,
+                              DistributorEligibilityService distributorEligibilityService,
+                              OwnerSalesmanAttributionService ownerSalesmanAttributionService,
+                              StorePersonnelApplicationNotificationService personnelApplicationNotificationService) {
+        this.weChatService = weChatService;
+        this.distUserService = distUserService;
+        this.distStoreService = distStoreService;
+        this.appAvatarService = appAvatarService;
+        this.appTokenService = appTokenService;
+        this.redisCache = redisCache;
+        this.aliyunPhoneAuthService = aliyunPhoneAuthService;
+        this.aliyunSmsAuthService = aliyunSmsAuthService;
+        this.smsCodeProperties = smsCodeProperties;
+        this.gaodeMapService = gaodeMapService;
+        this.promotionCodeService = promotionCodeService;
+        this.distributorEligibilityService = distributorEligibilityService;
+        this.ownerSalesmanAttributionService = ownerSalesmanAttributionService;
+        this.personnelApplicationNotificationService = personnelApplicationNotificationService;
+    }
+
+    /**
+     * App 统一登录入口。
+     * 登录方式优先由 type 显式指定，同时兼容旧前端 loginType；两者都未传时按 code 或手机号密码字段自动识别。
+     * 这里使用策略分发，后续接入短信登录、验证码登录等新方式时，只需要新增策略并加入列表。
+     */
+    @Override
+    public AppLoginVo login(AppLoginDTO dto) {
+        if (dto == null) {
+            throw new ServiceException("登录参数不能为空");
+        }
+        return resolveLoginStrategy(dto).login(dto);
+    }
+
+    @Override
+    public AppLoginVo selectLoginAccount(AppLoginSelectDTO dto) {
+        if (dto == null || StringUtils.isEmpty(dto.getLoginChallengeToken()) || dto.getUserId() == null) {
+            throw new ServiceException("登录选择参数不能为空");
+        }
+        String key = "app:login:challenge:" + dto.getLoginChallengeToken();
+        List<Long> userIds = redisCache.getCacheObject(key);
+        if (userIds == null || !userIds.contains(dto.getUserId())) throw new ServiceException("登录选择已过期，请重新登录");
+        DistUser user = distUserService.getById(dto.getUserId());
+        if (!isStoreOrAgent(user)) throw new ServiceException("该账号不支持此登录入口");
+        ensureDistUserEnabled(user); ensurePasswordLoginAllowed(user);
+        redisCache.deleteObject(key);
+        return buildLoginVo(user, user.getRoleType().getCode());
+    }
+
+    /**
+     * 注册页只展示可申请加入的启用门店，避免把门店合同、代理关系等经营字段暴露给未登录用户。
+     */
+    @Override
+    public List<AppRegistrationStoreVO> listSalesmanRegistrationStores() {
+        return distStoreService.listNationalSalesStores().stream().map(store -> {
+            AppRegistrationStoreVO result = new AppRegistrationStoreVO();
+            result.setId(store.getId());
+            result.setStoreName(store.getStoreName());
+            result.setLocation(store.getLocation());
+            return result;
+        }).toList();
+    }
+
+    private AppLoginStrategy resolveLoginStrategy(AppLoginDTO dto) {
+        String loginType = normalizeLoginType(dto);
+        AppLoginStrategy[] strategies = new AppLoginStrategy[] {
+            new WechatLoginStrategy(),
+            new PhonePasswordLoginStrategy()
+        };
+        for (AppLoginStrategy strategy : strategies) {
+            if (strategy.supports(loginType)) {
+                return strategy;
+            }
+        }
+        throw new ServiceException("不支持的登录方式");
+    }
+
+    private String normalizeLoginType(AppLoginDTO dto) {
+        if (StringUtils.isNotEmpty(dto.getType())) {
+            return dto.getType().trim().toUpperCase();
+        }
+        if (StringUtils.isNotEmpty(dto.getLoginType())) {
+            return dto.getLoginType().trim().toUpperCase();
+        }
+        return StringUtils.isNotEmpty(dto.getCode()) ? LOGIN_TYPE_WECHAT : LOGIN_TYPE_PASSWORD;
+    }
+
+    private interface AppLoginStrategy {
+        boolean supports(String loginType);
+
+        AppLoginVo login(AppLoginDTO dto);
+    }
+
+    private class WechatLoginStrategy implements AppLoginStrategy {
+        @Override
+        public boolean supports(String loginType) {
+            return LOGIN_TYPE_WECHAT.equals(loginType);
+        }
+
+        @Override
+        public AppLoginVo login(AppLoginDTO dto) {
+            return loginByWechatCode(normalizeRequiredText(dto.getCode(), "微信登录code不能为空"));
+        }
+    }
+
+    private class PhonePasswordLoginStrategy implements AppLoginStrategy {
+        @Override
+        public boolean supports(String loginType) {
+            return LOGIN_TYPE_PASSWORD.equals(loginType);
+        }
+
+        @Override
+        public AppLoginVo login(AppLoginDTO dto) {
+            String phone = normalizeRequiredPhone(resolvePhoneLoginAccount(dto));
+            String password = normalizeRequiredText(dto.getPassword(), "密码不能为空");
+            List<DistUser> matchedUsers = distUserService.list(
+                new LambdaQueryWrapper<DistUser>()
+                    .eq(DistUser::getPhone, phone)
+                    // 普通车主和组织成员可能使用同一手机号；密码入口只查询后台创建的组织账号，
+                    // 必须在查询阶段先排除车主记录，不能在取到任意一条记录后再碰运气校验密码。
+                    .in(DistUser::getRoleType, PASSWORD_LOGIN_ROLE_TYPES)
+            );
+            if (matchedUsers == null || matchedUsers.isEmpty()) {
+                throw new ServiceException("该手机号未注册可登录的组织账号");
+            }
+            // 以手机号和密码的组合确定具体组织账号；同手机号但密码不同的账号可以分别登录。
+            List<DistUser> verifiedUsers = matchedUsers.stream()
+                .filter(user -> matchesDistUserPassword(password, user.getPassword())).toList();
+            if (verifiedUsers.isEmpty()) {
+                throw new ServiceException("手机号或密码错误");
+            }
+            DistUser passwordUser = verifiedUsers.get(0);
+            ensureDistUserEnabled(passwordUser);
+            ensurePasswordLoginAllowed(passwordUser);
+            if (verifiedUsers.size() > 1 && shouldSelectAccount(verifiedUsers)) {
+                List<DistUser> selectableUsers = verifiedUsers.stream().filter(AppAuthServiceImpl.this::isStoreOrAgent).toList();
+                AppLoginVo selection = new AppLoginVo();
+                selection.setNeedAccountSelection(true);
+                String challenge = UUID.randomUUID().toString().replace("-", "");
+                redisCache.setCacheObject("app:login:challenge:" + challenge,
+                    selectableUsers.stream().map(DistUser::getId).toList(), 5, TimeUnit.MINUTES);
+                selection.setLoginChallengeToken(challenge);
+                selection.setAccountOptions(selectableUsers.stream().map(AppAuthServiceImpl.this::toLoginOption).toList());
+                return selection;
+            }
+            // 手机号和密码都相同仍无法唯一确定账号，不能依赖数据库返回顺序随机登录。
+            if (verifiedUsers.size() > 1) {
+                throw new ServiceException("该手机号和密码对应多个组织账号，请联系管理员处理");
+            }
+            return buildLoginVo(passwordUser, passwordUser.getRoleType().getCode());
+        }
+    }
+
+    private boolean shouldSelectAccount(List<DistUser> users) {
+        return users.stream().anyMatch(u -> u.getRoleType() == DistUserRoleType.STORE)
+            && users.stream().anyMatch(this::isAgent);
+    }
+
+    private boolean isAgent(DistUser user) {
+        return user != null && (user.getRoleType() == DistUserRoleType.DISTRICT_AGENT
+            || user.getRoleType() == DistUserRoleType.CITY_AGENT || user.getRoleType() == DistUserRoleType.PROVINCE_AGENT);
+    }
+
+    private boolean isStoreOrAgent(DistUser user) {
+        return user != null && (user.getRoleType() == DistUserRoleType.STORE || isAgent(user));
+    }
+
+    private AppLoginAccountOptionVO toLoginOption(DistUser user) {
+        AppLoginAccountOptionVO option = new AppLoginAccountOptionVO();
+        option.setUserId(user.getId()); option.setDisplayName(StringUtils.defaultIfEmpty(user.getRealName(), user.getUsername()));
+        option.setRoleType(user.getRoleType().getCode()); option.setRoleName(loginRoleName(user.getRoleType())); option.setPhone(maskPhone(user.getPhone()));
+        if (user.getStoreId() != null) { DistStore store = distStoreService.getById(user.getStoreId()); if (store != null) option.setStoreName(store.getStoreName()); }
+        if (isAgent(user)) {
+            option.setRegionName(resolveAgentRegion(user));
+        }
+        return option;
+    }
+
+    private String loginRoleName(DistUserRoleType roleType) {
+        if (roleType == DistUserRoleType.STORE) return "店长";
+        return roleType == null ? "" : roleType.getMessage();
+    }
+
+    /**
+     * 代理区域优先使用账号快照；账号历史数据未同步区域时，再回退到绑定主体主数据。
+     */
+    private String resolveAgentRegion(DistUser user) {
+        String province = StringUtils.trimToEmpty(user.getProvinceName());
+        String city = StringUtils.trimToEmpty(user.getCityName());
+        String district = StringUtils.trimToEmpty(user.getDistrictName());
+        boolean regionIncomplete = StringUtils.isEmpty(province)
+            || (user.getRoleType() != DistUserRoleType.PROVINCE_AGENT && StringUtils.isEmpty(city))
+            || (user.getRoleType() == DistUserRoleType.DISTRICT_AGENT && StringUtils.isEmpty(district));
+        if (regionIncomplete
+            && distCompanyService != null) {
+            try {
+                var company = distCompanyService.resolveForUser(user.getId());
+                if (company != null) {
+                    province = StringUtils.defaultIfEmpty(province, StringUtils.trimToEmpty(company.getProvinceName()));
+                    city = StringUtils.defaultIfEmpty(city, StringUtils.trimToEmpty(company.getCityName()));
+                    district = StringUtils.defaultIfEmpty(district, StringUtils.trimToEmpty(company.getDistrictName()));
+                }
+            } catch (RuntimeException ignored) {
+                // 候选列表展示不能阻断登录；缺失主体时由明确的待完善文案兜底。
+            }
+        }
+        List<String> parts = new ArrayList<>();
+        if (StringUtils.isNotEmpty(province)) parts.add(province);
+        if (user.getRoleType() != DistUserRoleType.PROVINCE_AGENT && StringUtils.isNotEmpty(city)) parts.add(city);
+        if (user.getRoleType() == DistUserRoleType.DISTRICT_AGENT && StringUtils.isNotEmpty(district)) parts.add(district);
+        return parts.isEmpty() ? "代理区域待完善" : String.join(" / ", parts);
+    }
+
+    private String maskPhone(String phone) {
+        if (StringUtils.isEmpty(phone) || phone.length() < 7) return phone;
+        return phone.substring(0, 3) + "****" + phone.substring(phone.length() - 4);
+    }
+
+    private AppLoginVo loginByWechatCode(String code) {
+        WeChatService.WeChatSession session = weChatService.code2session(code);
+        String openid = session.getOpenid();
+
+        DistUser distUser = distUserService.getOne(
+            new LambdaQueryWrapper<DistUser>().eq(DistUser::getOpenid, openid));
+
+        AppLoginVo vo = new AppLoginVo();
+        if (distUser == null) {
+            vo.setNeedRegister(true);
+            vo.setOpenid(openid);
+            return vo;
+        }
+
+        ensureWechatLoginAllowed(distUser);
+        // 微信一键登录是车主小程序的身份入口。clientType 来自请求体，不能作为
+        // 组织账号登录授权依据，否则调用方只需伪造 SALESMAN 即可绕过车主端隔离。
+        // 业务员和门店仍通过手机号密码登录，其权限边界由该独立登录分支保证。
+        ensureWechatOwner(distUser);
+        return buildLoginVo(distUser, DistUserRoleType.OWNER.getCode());
+    }
+
+    /**
+     * 微信登录只面向车主账号。账号角色属于服务端数据，不能由调用方传入的客户端类型决定。
+     */
+    private void ensureWechatOwner(DistUser distUser) {
+        if (distUser.getRoleType() != DistUserRoleType.OWNER
+            && !Boolean.TRUE.equals(distUser.getOwnerWechatEnabled())) {
+            throw new ServiceException("当前账号属于业务员或门店，请使用业务员端登录");
+        }
+    }
+
+    /** 晋升账号的业务员任职状态不应阻断其原有车主微信入口。 */
+    private void ensureWechatLoginAllowed(DistUser distUser) {
+        if (distUser == null) {
+            throw new ServiceException("App用户不存在");
+        }
+        if (Boolean.TRUE.equals(distUser.getStatus())) {
+            throw new ServiceException("账号已被停用");
+        }
+        ensureWechatOwner(distUser);
+    }
+
+    private String resolvePhoneLoginAccount(AppLoginDTO dto) {
+        if (StringUtils.isNotEmpty(dto.getPhone())) {
+            return dto.getPhone();
+        }
+        return dto.getUsername();
+    }
+
+    private boolean matchesDistUserPassword(String rawPassword, String encodedPassword) {
+        if (StringUtils.isEmpty(encodedPassword)) {
+            return false;
+        }
+        try {
+            return SecurityUtils.matchesPassword(rawPassword, encodedPassword);
+        } catch (IllegalArgumentException ex) {
+            log.warn("dist_user 密码不是有效 BCrypt 密文，拒绝本次手机号密码登录");
+            return false;
+        }
+    }
+
+    private void ensurePasswordLoginAllowed(DistUser distUser) {
+        // 查询条件已经排除了普通用户；这里复用同一角色集合做防御性校验，避免两处口径再次分叉。
+        if (!PASSWORD_LOGIN_ROLE_TYPES.contains(distUser.getRoleType())) {
+            throw new ServiceException("该账号不支持手机号密码登录");
+        }
+        if (StringUtils.isNotEmpty(distUser.getJobStatus()) && !"active".equals(distUser.getJobStatus())) {
+            if ("pending".equals(distUser.getJobStatus())) {
+                throw new ServiceException("业务员申请待门店同意，暂不能登录");
+            }
+            if ("pending_contract".equals(distUser.getJobStatus())) {
+                throw new ServiceException("门店已通过申请，请先在车主端签署门店合作协议");
+            }
+            throw new ServiceException("账号当前不在岗，无法登录");
+        }
+    }
+
+    private void ensureDistUserEnabled(DistUser distUser) {
+        if (distUser == null) {
+            throw new ServiceException("App用户不存在");
+        }
+        if ("rejected".equals(distUser.getJobStatus())) {
+            throw new ServiceException("业务员申请已被门店拒绝，请联系门店后重新申请");
+        }
+        if (Boolean.TRUE.equals(distUser.getStatus())) {
+            if (distUser.getRoleType() == DistUserRoleType.DISTRICT_AGENT
+                || distUser.getRoleType() == DistUserRoleType.CITY_AGENT
+                || distUser.getRoleType() == DistUserRoleType.PROVINCE_AGENT) {
+                if ("pending_contract".equals(distUser.getJobStatus())) {
+                    throw new ServiceException("资格已审核通过，请使用原申请门店账号签署经营协议后再登录");
+                }
+                if ("pending_password".equals(distUser.getJobStatus())) {
+                    throw new ServiceException("经营协议已签署，请使用原申请门店账号设置代理密码后再登录");
+                }
+            }
+            throw new ServiceException("账号已被停用");
+        }
+    }
+
+    private AppLoginVo buildLoginVo(DistUser distUser) {
+        return buildLoginVo(distUser,
+            distUser.getRoleType() == null ? null : distUser.getRoleType().getCode());
+    }
+
+    private AppLoginVo buildLoginVo(DistUser distUser, String appRole) {
+        AppLoginUser loginUser = new AppLoginUser();
+        loginUser.setDistUserId(distUser.getId());
+        loginUser.setDistUser(distUser);
+        loginUser.setAppRole(appRole);
+        // 数据库保存的是最近一次成功登录。本次签发 token 前先把旧值放入会话快照，
+        // 后续刷新 token 只延长有效期，不会把页面所需的“上次登录”覆盖成本次时间。
+        Date previousLoginTime = distUser.getLastLoginTime();
+        loginUser.setPreviousLoginTime(previousLoginTime == null ? null : previousLoginTime.getTime());
+
+        AppLoginVo vo = new AppLoginVo();
+        String token = appTokenService.createToken(loginUser);
+        recordSuccessfulLogin(distUser.getId(), token);
+        vo.setToken(token);
+        vo.setNeedRegister(false);
+        vo.setPendingApproval(false);
+        vo.setAppRole(appRole);
+        vo.setDistUser(distUser);
+        return vo;
+    }
+
+    /**
+     * token 签发完成后持久化本次登录时间，供下一次登录读取。
+     *
+     * <p>登录时间属于账号安全数据，写入失败时不能继续返回一个看似成功的登录结果。
+     * 此时同步撤销刚签发的 token，避免客户端拿到可用 token、数据库却缺少审计时间。</p>
+     */
+    private void recordSuccessfulLogin(Long distUserId, String token) {
+        DistUser loginRecord = new DistUser();
+        loginRecord.setId(distUserId);
+        loginRecord.setLastLoginTime(new Date());
+        if (!distUserService.updateById(loginRecord)) {
+            appTokenService.removeToken(token);
+            throw new ServiceException("登录时间记录失败，请稍后重试");
+        }
+    }
+
+    private String normalizeRequiredText(String value, String message) {
+        if (StringUtils.isEmpty(value)) {
+            throw new ServiceException(message);
+        }
+        String normalizedValue = value.trim();
+        if (StringUtils.isEmpty(normalizedValue)) {
+            throw new ServiceException(message);
+        }
+        return normalizedValue;
+    }
+
+    private String encodeRequiredPassword(String password) {
+        String normalizedPassword = normalizeRequiredText(password, "密码不能为空");
+        if (normalizedPassword.length() < PASSWORD_MIN_LENGTH || normalizedPassword.length() > PASSWORD_MAX_LENGTH) {
+            throw new ServiceException("密码长度必须在6到20位之间");
+        }
+        return SecurityUtils.encryptPassword(normalizedPassword);
+    }
+
+    /**
+     * 微信新用户注册。
+     * 手机号可以通过短信认证服务验证码核验，也可以通过号码认证 accessToken 直接取号；
+     * 两种方式最终都归一成 verifiedPhone，后续创建 dist_user 时只使用已验真的手机号。
+     */
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public AppLoginVo register(AppRegisterDTO dto) {
+        return register(dto, null);
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public AppLoginVo register(AppRegisterDTO dto, HttpServletRequest request) {
+        String verifiedPhone = resolveVerifiedPhone(
+            SCENE_REGISTER,
+            dto.getPhone(),
+            dto.getSmsCode(),
+            dto.getPhoneAuthAccessToken());
+        ensurePhoneAvailable(verifiedPhone, null, "该手机号已被注册");
+
+        String openid = StringUtils.isEmpty(dto.getOpenid()) ? null : dto.getOpenid().trim();
+        if (StringUtils.isNotEmpty(openid)) {
+            long count = distUserService.count(
+                new LambdaQueryWrapper<DistUser>().eq(DistUser::getOpenid, openid));
+            if (count > 0) {
+                throw new ServiceException("该微信已绑定其他账号");
+            }
+        }
+
+        DistUserRoleType roleType = resolveRegistrationRole(dto);
+        DistStore selectedStore = roleType == DistUserRoleType.SALESMAN ? requireRegistrationStore(dto.getStoreId()) : null;
+        DistUser distUser = new DistUser();
+        distUser.setOpenid(openid);
+        distUser.setPhone(verifiedPhone);
+        distUser.setPassword(encodeRequiredPassword(dto.getPassword()));
+        distUser.setUsername(dto.getUsername() != null
+            ? dto.getUsername()
+            : ("用户" + verifiedPhone.substring(Math.max(0, verifiedPhone.length() - 4))));
+        distUser.setAvatar(StringUtils.isEmpty(dto.getAvatar())
+            ? null : appAvatarService.validateUploadedAvatarObjectKey(dto.getAvatar()));
+        distUser.setRoleType(roleType);
+        distUser.setLevel(resolveUserLevel(roleType));
+        distUser.setStatus(false);
+        if (roleType == DistUserRoleType.SALESMAN) {
+            // 业务员只能申请加入已启用门店。门店同意前不计入正式员工，且 password 登录会被 pending 状态拦截。
+            distUser.setStoreId(selectedStore.getId());
+            distUser.setIsStoreEmployee(false);
+            distUser.setJobStatus("pending");
+        } else {
+            distUser.setIsStoreEmployee(false);
+        }
+        applyIpLocation(distUser, request);
+
+        if (dto.getReferrerId() != null) {
+            DistUser referrer = distUserService.getById(dto.getReferrerId());
+            if (referrer == null || Boolean.TRUE.equals(referrer.getStatus())) {
+                throw new ServiceException("推荐人不存在或已停用");
+            }
+            // 注册请求也可能直接携带扫码解析出的 referrerId，必须与登录后绑定推广码
+            // 使用同一资格门禁，不能绕过“车主支付5000元定金后才可推广”的规则。
+            distributorEligibilityService.assertCanPromote(referrer);
+            // 推广关系只写 referrer_id；parent_id 属于组织树，不能由推荐关系顺带设置，
+            // 否则车主等非组织成员会被错误挂进组织层级。
+            distUser.setReferrerId(dto.getReferrerId());
+        }
+
+        saveWithRetry(distUser);
+        if (roleType == DistUserRoleType.SALESMAN) {
+            // 注册持久化成功后才注册事务后通知，保证待审核消息与真实申请一一对应。
+            java.time.LocalDateTime appliedAt = distUser.getCreateTime() == null ? java.time.LocalDateTime.now()
+                : distUser.getCreateTime().toInstant().atZone(java.time.ZoneId.systemDefault()).toLocalDateTime();
+            personnelApplicationNotificationService.notifyPendingApplication(distUser, false, appliedAt);
+        }
+        if (roleType == DistUserRoleType.OWNER && distUser.getReferrerId() != null) {
+            // 注册携带 referrerId 与登录后扫码绑定执行同一归属规则，防止注册入口漏写业务员分佣归属。
+            ownerSalesmanAttributionService.bindFromPromoter(distUser.getId(), distUser.getReferrerId());
+        }
+        if (roleType == DistUserRoleType.SALESMAN) {
+            AppLoginVo pending = new AppLoginVo();
+            pending.setNeedRegister(false);
+            pending.setPendingApproval(true);
+            pending.setDistUser(distUser);
+            return pending;
+        }
+        return buildLoginVo(distUser);
+    }
+
+    /** IP 归属地仅用于注册初始地域；第三方查询异常不影响注册，区县因 IP 接口不提供而保留为空。 */
+    private void applyIpLocation(DistUser user, HttpServletRequest request) {
+        if (request == null) return;
+        String ip = IpUtils.getIpAddr(request);
+        if (StringUtils.isEmpty(ip) || IpUtils.isUnknown(ip) || IpUtils.internalIp(ip)) return;
+        try {
+            GaodeIpLocationVo location = gaodeMapService.ipLocation(ip);
+            if (location != null) {
+                user.setProvinceName(StringUtils.trim(location.getProvince()));
+                user.setCityName(StringUtils.trim(location.getCity()));
+            }
+        } catch (Exception exception) {
+            log.warn("注册 IP 定位失败，ip={}", ip, exception);
+        }
+    }
+
+    /**
+     * 公开注册仅允许创建车主账号。appRole 和 role 是旧客户端的兼容字段，传入组织身份时必须拒绝，
+     * 不能因字段兼容而把身份决定权交给客户端；业务员、门店和各级代理均须由后台审核后创建。
+     */
+    private DistUserRoleType resolveRegistrationRole(AppRegisterDTO dto) {
+        DistUserRoleType appRole = parseRegistrationRole(dto.getAppRole());
+        DistUserRoleType role = parseRegistrationRole(dto.getRole());
+        if (appRole != null && role != null && appRole != role) {
+            throw new ServiceException("appRole 与 role 注册身份不一致");
+        }
+        return appRole != null ? appRole : (role != null ? role : DistUserRoleType.OWNER);
+    }
+
+    private DistUserRoleType parseRegistrationRole(String value) {
+        if (StringUtils.isEmpty(value)) {
+            return null;
+        }
+        return switch (value.trim().toLowerCase()) {
+            case "car_owner", "owner" -> DistUserRoleType.OWNER;
+            // 公开注册接口只能创建车主。组织身份必须由后台审核、授权后创建，不能由客户端声明。
+            case "salesman" -> DistUserRoleType.SALESMAN;
+            case "store_manager", "store", "district_agent", "city_agent", "province_agent" ->
+                throw new ServiceException("公开注册不支持创建组织身份，请联系管理员开通账号");
+            default -> throw new ServiceException("不支持的注册身份");
+        };
+    }
+
+    /** 业务员必须选择状态正常的真实门店，不能仅信任客户端传入的门店编号。 */
+    private DistStore requireRegistrationStore(Long storeId) {
+        if (storeId == null) {
+            throw new ServiceException("请选择申请加入的门店");
+        }
+        DistStore store = distStoreService.getById(storeId);
+        if (store == null || !"0".equals(store.getStatus())) {
+            throw new ServiceException("所选门店不存在或已停用");
+        }
+        return store;
+    }
+
+    private DistUserLevel resolveUserLevel(DistUserRoleType roleType) {
+        return switch (roleType) {
+            case OWNER -> DistUserLevel.OWNER;
+            case SALESMAN -> DistUserLevel.SALESMAN;
+            case STORE -> DistUserLevel.STORE;
+            case DISTRICT_AGENT -> DistUserLevel.DISTRICT_AGENT;
+            case CITY_AGENT -> DistUserLevel.CITY_AGENT;
+            case PROVINCE_AGENT -> DistUserLevel.PROVINCE_AGENT;
+            case ADMIN -> DistUserLevel.ADMIN;
+        };
+    }
+
+    @Override
+    public void sendRegisterSmsCode(String phoneNumber) {
+        sendSmsCode(SCENE_REGISTER, phoneNumber);
+    }
+
+    @Override
+    public void sendUpdatePhoneSmsCode(String phoneNumber) {
+        sendSmsCode(SCENE_UPDATE_PHONE, phoneNumber);
+    }
+
+    @Override
+    public void sendSensitiveOperationSmsCode(String phoneNumber) {
+        // 当前短信供应商共用敏感操作模板；绑卡等操作沿用换绑手机号场景，避免新增无配置模板。
+        sendSmsCode(SCENE_UPDATE_PHONE, phoneNumber);
+    }
+
+    @Override
+    public void verifySensitiveOperationSmsCode(String phoneNumber, String smsCode) {
+        verifySmsCode(SCENE_UPDATE_PHONE, phoneNumber, smsCode);
+    }
+
+    /**
+     * 按业务场景发送短信认证验证码。
+     * 这里接入的是阿里云号码认证产品下的短信认证能力：后端只提交手机号、签名、模板和 ##code## 占位符，
+     * 验证码由阿里云生成并负责后续核验；本地 Redis 只保留发送标记和重发锁，不保存明文验证码。
+     */
+    private void sendSmsCode(String sceneCode, String phoneNumber) {
+        ensureSmsEnabled();
+        String normalizedSceneCode = normalizeSceneCode(sceneCode);
+        String normalizedPhone = normalizeRequiredPhone(phoneNumber);
+
+        String lockKey = buildLockKey(normalizedSceneCode, normalizedPhone);
+        String lockToken = UUID.randomUUID().toString();
+        if (!redisCache.setCacheObjectIfAbsent(lockKey, lockToken, safeResendIntervalSeconds(), TimeUnit.SECONDS)) {
+            throw new ServiceException("短信发送过于频繁，请稍后再试");
+        }
+
+        if (isTestMode()) {
+            redisCache.setCacheObject(buildCodeKey(normalizedSceneCode, normalizedPhone), resolveTestCode(), safeTtlSeconds(), TimeUnit.SECONDS);
+            return;
+        }
+
+        try {
+            aliyunSmsAuthService.sendVerifyCode(
+                normalizedSceneCode,
+                normalizedPhone,
+                safeTtlSeconds(),
+                safeResendIntervalSeconds(),
+                safeCodeLength(),
+                resolveTemplateParamName()
+            );
+            redisCache.setCacheObject(buildCodeKey(normalizedSceneCode, normalizedPhone), "SENT", safeTtlSeconds(), TimeUnit.SECONDS);
+        } catch (RuntimeException exception) {
+            // 短信平台调用失败时仅释放本请求持有的占位，不能误删过期后被新请求占用的锁。
+            redisCache.deleteObjectIfValueMatches(lockKey, lockToken);
+            throw exception;
+        }
+    }
+
+    /**
+     * 通过阿里云号码认证 accessToken 取号。
+     */
+    @Override
+    public String resolvePhoneByAccessToken(String accessToken) {
+        String resolvedPhone = normalizeOptionalPhone(aliyunPhoneAuthService.getMobileByToken(accessToken));
+        if (StringUtils.isEmpty(resolvedPhone)) {
+            throw new ServiceException("号码认证未返回有效手机号");
+        }
+        return resolvedPhone;
+    }
+
+    @Override
+    public void updatePhone(Long distUserId, AppUserPhoneUpdateDTO dto) {
+        if (distUserId == null) {
+            throw new ServiceException("用户不存在");
+        }
+        DistUser user = distUserService.getById(distUserId);
+        if (user == null) {
+            throw new ServiceException("用户不存在");
+        }
+        String phone = resolveVerifiedPhone(
+            SCENE_UPDATE_PHONE,
+            dto.getPhone(),
+            dto.getSmsCode(),
+            dto.getPhoneAuthAccessToken()
+        );
+        ensurePhoneAvailable(phone, distUserId, "该手机号已被其他用户绑定");
+        // 只更新手机号，并确认读取时的原手机号尚未变化，避免覆盖资料维护等并发写入。
+        UpdateWrapper<DistUser> update = new UpdateWrapper<DistUser>()
+            .eq("id", distUserId)
+            .set("phone", phone);
+        if (user.getPhone() == null) {
+            update.isNull("phone");
+        } else {
+            update.eq("phone", user.getPhone());
+        }
+        if (!distUserService.update(update)) {
+            throw new ServiceException("手机号已被其他操作更新，请刷新后重试");
+        }
+    }
+
+    /**
+     * 校验短信认证验证码。
+     * 测试模式仍使用本地固定验证码，便于联调；正式模式调用阿里云 CheckSmsVerifyCode，
+     * 让云端完成验证码是否正确、是否过期、是否属于当前手机号和认证方案的判断。
+     */
+    private void verifySmsCode(String sceneCode, String phoneNumber, String smsCode) {
+        ensureSmsEnabled();
+        String normalizedSceneCode = normalizeSceneCode(sceneCode);
+        String normalizedPhone = normalizeRequiredPhone(phoneNumber);
+        if (StringUtils.isEmpty(smsCode)) {
+            throw new ServiceException("短信验证码不能为空");
+        }
+
+        String cacheKey = buildCodeKey(normalizedSceneCode, normalizedPhone);
+        String sendMarker = redisCache.getCacheObject(cacheKey);
+        if (StringUtils.isEmpty(sendMarker)) {
+            throw new ServiceException("短信验证码已过期，请重新获取");
+        }
+
+        if (isTestMode()) {
+            if (!StringUtils.equals(resolveTestCode(), smsCode.trim())) {
+                throw new ServiceException("短信验证码不正确");
+            }
+            redisCache.deleteObject(cacheKey);
+            return;
+        }
+
+        if (!aliyunSmsAuthService.checkVerifyCode(normalizedSceneCode, normalizedPhone, smsCode)) {
+            throw new ServiceException("短信验证码不正确");
+        }
+        redisCache.deleteObject(cacheKey);
+    }
+
+    /**
+     * 优先使用号码认证取号；没有 accessToken 时退回短信认证验证码核验。
+     */
+    private String resolveVerifiedPhone(String sceneCode, String phoneNumber, String smsCode, String phoneAuthAccessToken) {
+        if (StringUtils.isNotEmpty(phoneAuthAccessToken)) {
+            String resolvedPhone = resolvePhoneByAccessToken(phoneAuthAccessToken);
+            String normalizedInputPhone = normalizeOptionalPhone(phoneNumber);
+            if (StringUtils.isNotEmpty(normalizedInputPhone) && !StringUtils.equals(normalizedInputPhone, resolvedPhone)) {
+                throw new ServiceException("号码认证返回的手机号与提交手机号不一致");
+            }
+            return resolvedPhone;
+        }
+        String normalizedPhone = normalizeRequiredPhone(phoneNumber);
+        if (StringUtils.isEmpty(smsCode)) {
+            throw new ServiceException("请先完成短信认证验证码校验或号码认证");
+        }
+        verifySmsCode(sceneCode, normalizedPhone, smsCode);
+        return normalizedPhone;
+    }
+
+    /**
+     * 检查手机号唯一性。换绑场景允许排除当前用户自己，避免把原号码误判成冲突。
+     */
+    private void ensurePhoneAvailable(String phoneNumber, Long excludeUserId, String occupiedMessage) {
+        String normalizedPhone = normalizeRequiredPhone(phoneNumber);
+        LambdaQueryWrapper<DistUser> queryWrapper = new LambdaQueryWrapper<DistUser>()
+            .eq(DistUser::getPhone, normalizedPhone);
+        if (excludeUserId != null) {
+            queryWrapper.ne(DistUser::getId, excludeUserId);
+        }
+        if (distUserService.count(queryWrapper) > 0) {
+            throw new ServiceException(StringUtils.isEmpty(occupiedMessage) ? "该手机号已被占用" : occupiedMessage);
+        }
+    }
+
+    /**
+     * 推广码对外可见且要求唯一，因此在并发冲突时做有限次重试。
+     */
+    private void saveWithRetry(DistUser distUser) {
+        if (distUser.getRoleType() == DistUserRoleType.OWNER) {
+            // 车主在支付5000元购车定金前不生成自己的推广码。
+            distUser.setPromotionCode(null);
+            try {
+                if (distUserService.save(distUser)) return;
+            } catch (DuplicateKeyException duplicate) {
+                throw new ServiceException("手机号或微信账号已被注册");
+            }
+            throw new ServiceException("注册失败");
+        }
+        boolean saved = false;
+        for (int i = 0; i < 3; i++) {
+            distUser.setPromotionCode(promotionCodeService.generateAvailableCode());
+            try {
+                saved = distUserService.save(distUser);
+                if (saved) {
+                    return;
+                }
+            } catch (DuplicateKeyException e) {
+                // 数据库唯一键还覆盖手机号、openid 等字段，只有推广码确实被占用时才允许重试。
+                if (!distUserService.countByPromotionCode(distUser.getPromotionCode())) {
+                    throw new ServiceException("手机号或微信账号已被注册");
+                }
+                log.warn("推广码冲突，第{}次重试", i + 1);
+                if (i == 2) {
+                    throw new ServiceException("注册失败，请重试");
+                }
+            }
+        }
+        if (!saved) {
+            throw new ServiceException("注册失败");
+        }
+    }
+
+    private void ensureSmsEnabled() {
+        if (!Boolean.TRUE.equals(smsCodeProperties.getEnabled()) && !isTestMode()) {
+            throw new ServiceException("短信验证码功能未开启");
+        }
+    }
+
+    private boolean isTestMode() {
+        return Boolean.TRUE.equals(smsCodeProperties.getTestModeEnabled());
+    }
+
+    private String resolveTestCode() {
+        return StringUtils.isEmpty(smsCodeProperties.getTestCode()) ? "123456" : smsCodeProperties.getTestCode().trim();
+    }
+
+    private String normalizeSceneCode(String sceneCode) {
+        if (StringUtils.isEmpty(sceneCode)) {
+            throw new ServiceException("验证码场景不能为空");
+        }
+        return sceneCode.trim();
+    }
+
+    private String normalizeRequiredPhone(String phoneNumber) {
+        String normalizedPhone = normalizeOptionalPhone(phoneNumber);
+        if (StringUtils.isEmpty(normalizedPhone)) {
+            throw new ServiceException("手机号不能为空");
+        }
+        return normalizedPhone;
+    }
+
+    /**
+     * 在入口处统一校验手机号格式，后续逻辑默认这里拿到的是合法手机号。
+     */
+    private String normalizeOptionalPhone(String phoneNumber) {
+        if (StringUtils.isEmpty(phoneNumber)) {
+            return null;
+        }
+        String normalizedPhone = phoneNumber.trim();
+        if (!PHONE_PATTERN.matcher(normalizedPhone).matches()) {
+            throw new ServiceException("手机号格式不正确");
+        }
+        return normalizedPhone;
+    }
+
+    private int safeCodeLength() {
+        return smsCodeProperties.getCodeLength() == null || smsCodeProperties.getCodeLength() < 4 ? 6 : smsCodeProperties.getCodeLength();
+    }
+
+    private int safeTtlSeconds() {
+        return smsCodeProperties.getTtlSeconds() == null || smsCodeProperties.getTtlSeconds() < 60 ? 300 : smsCodeProperties.getTtlSeconds();
+    }
+
+    private int safeResendIntervalSeconds() {
+        return smsCodeProperties.getResendIntervalSeconds() == null || smsCodeProperties.getResendIntervalSeconds() < 1
+            ? 60
+            : smsCodeProperties.getResendIntervalSeconds();
+    }
+
+    private String resolveTemplateParamName() {
+        return StringUtils.isEmpty(smsCodeProperties.getTemplateParamName()) ? "code" : smsCodeProperties.getTemplateParamName().trim();
+    }
+
+    private String buildCodeKey(String sceneCode, String phoneNumber) {
+        return "app:auth:sms:code:" + sceneCode + ":" + phoneNumber;
+    }
+
+    private String buildLockKey(String sceneCode, String phoneNumber) {
+        return "app:auth:sms:lock:" + sceneCode + ":" + phoneNumber;
+    }
+}

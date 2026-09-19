@@ -1,15 +1,15 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
-<mapper namespace="com.ruoyi.backend.mapper.CarOrderGiftMapper">
+<mapper namespace="com.ruoyi.server.mapper.CarOrderGiftMapper">
 
-    <select id="selectByIdForUpdate" resultType="com.ruoyi.backend.entity.domain.CarOrderGift">
+    <select id="selectByIdForUpdate" resultType="com.ruoyi.server.entity.domain.CarOrderGift">
         SELECT *
         FROM car_order_gift
         WHERE id = #{id}
         FOR UPDATE
     </select>
 
-    <select id="selectByOrderAndGiftForUpdate" resultType="com.ruoyi.backend.entity.domain.CarOrderGift">
+    <select id="selectByOrderAndGiftForUpdate" resultType="com.ruoyi.server.entity.domain.CarOrderGift">
         SELECT *
         FROM car_order_gift
         WHERE order_id = #{orderId}
@@ -43,7 +43,7 @@
         </choose>
     </sql>
 
-    <select id="selectManagePage" resultType="com.ruoyi.backend.entity.vo.CarOrderGiftManageVO">
+    <select id="selectManagePage" resultType="com.ruoyi.server.entity.vo.CarOrderGiftManageVO">
         SELECT gift_record.id,
                gift_record.order_id,
                orders.order_no,
@@ -97,7 +97,7 @@
         ORDER BY gift_record.create_time DESC, gift_record.id DESC
     </select>
 
-    <select id="selectPublicByOrderId" resultType="com.ruoyi.backend.entity.vo.CarOrderGiftPublicVO">
+    <select id="selectPublicByOrderId" resultType="com.ruoyi.server.entity.vo.CarOrderGiftPublicVO">
         SELECT id,
                gift_id,
                gift_name_snapshot AS gift_name,
@@ -114,7 +114,7 @@
                  id ASC
     </select>
 
-    <select id="selectOrderOptions" resultType="com.ruoyi.backend.entity.vo.CarOrderGiftOrderOptionVO">
+    <select id="selectOrderOptions" resultType="com.ruoyi.server.entity.vo.CarOrderGiftOrderOptionVO">
         SELECT orders.id,
                orders.order_no,
                COALESCE(customer.real_name, customer.username, creator.real_name, creator.username) AS customer_name,

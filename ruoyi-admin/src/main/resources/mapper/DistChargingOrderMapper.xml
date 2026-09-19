@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
-<mapper namespace="com.ruoyi.backend.mapper.DistChargingOrderMapper">
+<mapper namespace="com.ruoyi.server.mapper.DistChargingOrderMapper">
 
-    <select id="selectAppHistoryPage" resultType="com.ruoyi.backend.entity.vo.AppChargingOrderHistoryVO">
+    <select id="selectAppHistoryPage" resultType="com.ruoyi.server.entity.vo.AppChargingOrderHistoryVO">
         SELECT
             o.id,
             o.order_no AS orderNo,
@@ -31,7 +31,7 @@
         ORDER BY o.start_time DESC, o.create_time DESC, o.id DESC
     </select>
 
-    <select id="selectAppDetail" resultType="com.ruoyi.backend.entity.vo.AppChargingOrderDetailVO">
+    <select id="selectAppDetail" resultType="com.ruoyi.server.entity.vo.AppChargingOrderDetailVO">
         SELECT
             o.id,
             o.order_no AS orderNo,

@@ -1,9 +1,9 @@
 package com.ruoyi.ai.tools;
 
-import com.ruoyi.ai.model.vo.AgentStoreInfo;
-import com.ruoyi.ai.model.vo.AgentStoreQueryVO;
-import com.ruoyi.backend.entity.domain.DistStore;
-import com.ruoyi.backend.service.IDistStoreService;
+import com.ruoyi.ai.entity.vo.AgentStoreInfo;
+import com.ruoyi.ai.entity.vo.AgentStoreQueryVO;
+import com.ruoyi.server.entity.domain.DistStore;
+import com.ruoyi.server.service.IDistStoreService;
 import org.springframework.ai.tool.annotation.Tool;
 import org.springframework.ai.tool.annotation.ToolParam;
 import org.springframework.stereotype.Component;

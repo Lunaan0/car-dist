@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
-<mapper namespace="com.ruoyi.backend.mapper.CarMaintenanceRuleMapper">
-    <select id="selectManagePage" resultType="com.ruoyi.backend.entity.vo.CarMaintenanceRuleVO">
+<mapper namespace="com.ruoyi.server.mapper.CarMaintenanceRuleMapper">
+    <select id="selectManagePage" resultType="com.ruoyi.server.entity.vo.CarMaintenanceRuleVO">
         SELECT rule_row.id, model.id AS model_id, model.name AS model_name,
                variant.id AS variant_id, variant.name AS variant_name,
                rule_row.first_maintenance_mileage_km, rule_row.regular_interval_km,

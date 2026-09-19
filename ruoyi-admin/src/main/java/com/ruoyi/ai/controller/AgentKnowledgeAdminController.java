@@ -1,15 +1,15 @@
 package com.ruoyi.ai.controller;
 
-import com.ruoyi.ai.model.entity.AgentKnowledgeDocument;
-import com.ruoyi.ai.model.entity.AgentKnowledgeRelease;
-import com.ruoyi.ai.model.entity.AgentKnowledgeVersion;
-import com.ruoyi.ai.model.domain.KnowledgeIndexStatus;
-import com.ruoyi.ai.model.domain.KnowledgeCurrentContent;
-import com.ruoyi.ai.model.domain.KnowledgeSearchHit;
-import com.ruoyi.ai.model.dto.AgentKnowledgeReleaseRequestDTO;
-import com.ruoyi.ai.model.dto.AgentKnowledgeReviewRequestDTO;
-import com.ruoyi.ai.model.dto.AgentKnowledgeSearchRequestDTO;
-import com.ruoyi.ai.model.dto.AgentKnowledgeVersionSaveRequestDTO;
+import com.ruoyi.ai.entity.po.AgentKnowledgeDocument;
+import com.ruoyi.ai.entity.po.AgentKnowledgeRelease;
+import com.ruoyi.ai.entity.po.AgentKnowledgeVersion;
+import com.ruoyi.ai.entity.domain.KnowledgeIndexStatus;
+import com.ruoyi.ai.entity.domain.KnowledgeCurrentContent;
+import com.ruoyi.ai.entity.domain.KnowledgeSearchHit;
+import com.ruoyi.ai.entity.dto.AgentKnowledgeReleaseRequestDTO;
+import com.ruoyi.ai.entity.dto.AgentKnowledgeReviewRequestDTO;
+import com.ruoyi.ai.entity.dto.AgentKnowledgeSearchRequestDTO;
+import com.ruoyi.ai.entity.dto.AgentKnowledgeVersionSaveRequestDTO;
 import com.ruoyi.ai.service.IAgentKnowledgeAdminService;
 import com.ruoyi.ai.service.IAgentKnowledgeService;
 import com.ruoyi.common.annotation.Log;

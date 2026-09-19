@@ -2,9 +2,9 @@ package com.ruoyi.extend.service.impl;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.ruoyi.backend.entity.vo.AppMapDistanceVo;
-import com.ruoyi.backend.entity.vo.AppMapGeoCodeVo;
-import com.ruoyi.backend.entity.vo.AppMapLocationVo;
+import com.ruoyi.server.entity.vo.AppMapDistanceVo;
+import com.ruoyi.server.entity.vo.AppMapGeoCodeVo;
+import com.ruoyi.server.entity.vo.AppMapLocationVo;
 import com.ruoyi.common.config.RuoYiConfig;
 import com.ruoyi.common.exception.ServiceException;
 import com.ruoyi.common.utils.RedisUtils;

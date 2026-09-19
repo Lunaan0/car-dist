@@ -1,6 +1,6 @@
 package com.ruoyi.ai.utils;
 
-import com.ruoyi.ai.model.domain.KnowledgeChunk;
+import com.ruoyi.ai.entity.domain.KnowledgeChunk;
 
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;

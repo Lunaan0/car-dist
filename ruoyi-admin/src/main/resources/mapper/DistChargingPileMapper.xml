@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
-<mapper namespace="com.ruoyi.backend.mapper.DistChargingPileMapper">
-    <select id="selectByStationId" resultType="com.ruoyi.backend.entity.domain.DistChargingPile">
+<mapper namespace="com.ruoyi.server.mapper.DistChargingPileMapper">
+    <select id="selectByStationId" resultType="com.ruoyi.server.entity.domain.DistChargingPile">
         SELECT id, station_id, pile_no, pile_name, charge_type, current_type,
                power_kw, interface_type, voltage_min, voltage_max, current_max,
                status, sort_order, create_by, create_time, update_by, update_time, remark, interface_type

@@ -1,6 +1,6 @@
 package com.ruoyi.extend.ocpp.service;
 
-import com.ruoyi.backend.entity.domain.DistChargingPile;
+import com.ruoyi.server.entity.domain.DistChargingPile;
 import com.ruoyi.extend.config.OcppProperties;
 import com.ruoyi.extend.ocpp.support.OcppChargePointId;
 import lombok.RequiredArgsConstructor;

@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
-<mapper namespace="com.ruoyi.backend.mapper.CarSalePackageMapper">
-    <select id="selectAdminPage" resultType="com.ruoyi.backend.entity.vo.CarSalePackageAdminVo">
+<mapper namespace="com.ruoyi.server.mapper.CarSalePackageMapper">
+    <select id="selectAdminPage" resultType="com.ruoyi.server.entity.vo.CarSalePackageAdminVo">
         SELECT p.id, m.id AS model_id, m.code AS model_code, m.name AS model_name,
                p.variant_id, v.name AS variant_name, p.package_name, p.description,
                p.package_content AS package_content_json, p.price_adjustment_cents, p.is_active, p.sort_order, p.remark
@@ -17,7 +17,7 @@
         ORDER BY m.sort_order, p.variant_id, p.sort_order, p.id
     </select>
 
-    <select id="selectVariantOptions" resultType="com.ruoyi.backend.entity.vo.CarSalePackageVariantOptionVo">
+    <select id="selectVariantOptions" resultType="com.ruoyi.server.entity.vo.CarSalePackageVariantOptionVo">
         SELECT m.id AS model_id, v.id AS variant_id, m.code AS model_code, m.name AS model_name, v.name AS variant_name
         FROM car_variant v INNER JOIN car_model m ON m.id = v.model_id
         ORDER BY m.sort_order, m.id, v.is_default DESC, v.price_cents, v.id

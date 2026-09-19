@@ -1,0 +1,124 @@
+package com.ruoyi.server.controller.app;
+
+import com.ruoyi.server.entity.dto.AppLoginDTO;
+import com.ruoyi.server.entity.dto.AppLoginUser;
+import com.ruoyi.server.entity.dto.AppLoginSelectDTO;
+import com.ruoyi.server.entity.dto.AppPhoneAuthAccessTokenDTO;
+import com.ruoyi.server.entity.dto.AppAgentPasswordSetupDTO;
+import com.ruoyi.server.entity.dto.AppAgentPasswordSetupSmsDTO;
+import com.ruoyi.server.service.StoreAgentUpgradeService;
+import com.ruoyi.server.entity.dto.AppRegisterDTO;
+import com.ruoyi.server.entity.dto.AppSmsCodeSendDTO;
+import com.ruoyi.server.entity.vo.AppLoginVo;
+import com.ruoyi.server.entity.vo.AppRegistrationStoreVO;
+import com.ruoyi.server.service.AppTokenService;
+import com.ruoyi.server.service.IAppAuthService;
+import com.ruoyi.common.core.domain.AjaxResult;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.tags.Tag;
+import jakarta.validation.Valid;
+import jakarta.servlet.http.HttpServletRequest;
+import lombok.RequiredArgsConstructor;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestHeader;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
+
+import java.util.List;
+
+@Tag(name = "AppAuth", description = "App 登录、注册和 token 刷新接口")
+@RestController
+@RequestMapping("/app")
+@RequiredArgsConstructor
+public class AppAuthController {
+
+    private final IAppAuthService appAuthService;
+    private final AppTokenService appTokenService;
+    private final StoreAgentUpgradeService storeAgentUpgradeService;
+
+    @Operation(summary = "App统一登录", description = "根据 type/loginType 选择微信登录或手机号密码登录。微信登录面向普通用户，手机号密码登录面向业务员、门店和代理商。")
+    @PostMapping("/login")
+    public AjaxResult login(@Valid @RequestBody AppLoginDTO dto) {
+        AppLoginVo vo = appAuthService.login(dto);
+        return AjaxResult.success(vo);
+    }
+
+    @Operation(summary = "微信小程序注册", description = "新用户使用 openid 及手机号信息完成注册。手机号可通过短信验证码或阿里云号码认证完成校验。")
+    @PostMapping("/register")
+    public AjaxResult register(@Valid @RequestBody AppRegisterDTO dto, HttpServletRequest request) {
+        AppLoginVo vo = appAuthService.register(dto, request);
+        return AjaxResult.success(vo);
+    }
+
+    @Operation(summary = "选择手机号登录账号", description = "同一手机号同时存在门店和代理账号时，选择本次要进入的账号。")
+    @PostMapping("/login/select")
+    public AjaxResult selectLogin(@Valid @RequestBody AppLoginSelectDTO dto) {
+        return AjaxResult.success(appAuthService.selectLoginAccount(dto));
+    }
+
+    @Operation(summary = "发送代理首次设置密码短信", description = "根据一次性设置凭证向代理账号手机号发送设置密码短信。")
+    @PostMapping("/agent/password/setup/sms-code/send")
+    public AjaxResult sendAgentPasswordSetupSms(@Valid @RequestBody AppAgentPasswordSetupSmsDTO dto) {
+        storeAgentUpgradeService.sendSetupSms(dto); return AjaxResult.success();
+    }
+
+    @Operation(summary = "设置代理首次登录密码", description = "使用一次性凭证为升级创建的代理账号设置 App 登录密码。")
+    @PostMapping("/agent/password/setup")
+    public AjaxResult setupAgentPassword(@Valid @RequestBody AppAgentPasswordSetupDTO dto) {
+        storeAgentUpgradeService.setupPassword(dto); return AjaxResult.success();
+    }
+
+    @Operation(summary = "查询业务员注册可选门店", description = "仅返回启用门店的 ID、名称和地址，供未登录的业务员注册页选择申请加入的门店。")
+    @GetMapping("/register/stores")
+    public AjaxResult registrationStores() {
+        List<AppRegistrationStoreVO> stores = appAuthService.listSalesmanRegistrationStores();
+        return AjaxResult.success(stores);
+    }
+
+    /**
+     * 发送短信的接口，短信认证服务
+     * @param dto
+     * @return
+     */
+    @Operation(summary = "发送注册短信认证验证码", description = "向注册手机号发送阿里云短信认证服务验证码，用于完成注册校验。")
+    @PostMapping("/register/sms-code/send")
+    public AjaxResult sendRegisterSmsCode(@Valid @RequestBody AppSmsCodeSendDTO dto) {
+        appAuthService.sendRegisterSmsCode(dto.getPhone());
+        return AjaxResult.success();
+    }
+
+    @Operation(summary = "号码认证取号", description = "通过阿里云号码认证 accessToken 换取当前设备授权手机号。")
+    @PostMapping("/phone-auth/mobile")
+    public AjaxResult resolveMobile(@Valid @RequestBody AppPhoneAuthAccessTokenDTO dto) {
+        AjaxResult result = AjaxResult.success();
+        result.put("phone", appAuthService.resolvePhoneByAccessToken(dto.getAccessToken()));
+        return result;
+    }
+
+
+    @Operation(summary = "刷新 App token", description = "通过 App-Authorization 请求头传入旧 token，刷新其有效期。")
+    @PostMapping("/token/refresh")
+    public AjaxResult refreshToken(
+        @Parameter(description = "App 登录 token，请通过 App-Authorization 请求头传递", required = true)
+        @RequestHeader("App-Authorization") String token) {
+        AppLoginUser loginUser = appTokenService.getLoginUser(token);
+        if (loginUser == null) {
+            return AjaxResult.error("token无效或已过期");
+        }
+        appTokenService.refreshToken(loginUser);
+        return AjaxResult.success();
+    }
+
+    @Operation(summary = "退出 App 登录", description = "删除 App-Authorization 对应的服务端登录令牌；令牌为空或已失效时也按退出成功处理。")
+    @PostMapping("/logout")
+    public AjaxResult logout(
+        @Parameter(description = "App 登录 token，请通过 App-Authorization 请求头传递")
+        @RequestHeader(value = "App-Authorization", required = false) String token) {
+        appTokenService.removeToken(token);
+        return AjaxResult.success();
+    }
+
+}

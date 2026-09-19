@@ -1,11 +1,11 @@
 package com.ruoyi.ai.tools;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
-import com.ruoyi.ai.model.vo.AgentCarSpecToolVO;
-import com.ruoyi.backend.entity.domain.CarModel;
-import com.ruoyi.backend.entity.vo.CarModelDetailVo;
-import com.ruoyi.backend.entity.vo.CarVariantVo;
-import com.ruoyi.backend.service.ICarModelService;
+import com.ruoyi.ai.entity.vo.AgentCarSpecToolVO;
+import com.ruoyi.server.entity.domain.CarModel;
+import com.ruoyi.server.entity.vo.CarModelDetailVo;
+import com.ruoyi.server.entity.vo.CarVariantVo;
+import com.ruoyi.server.service.ICarModelService;
 import org.springframework.ai.tool.annotation.Tool;
 import org.springframework.ai.tool.annotation.ToolParam;
 import org.springframework.stereotype.Component;

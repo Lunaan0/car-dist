@@ -4,7 +4,7 @@ import com.ruoyi.common.core.domain.Result;
 import com.ruoyi.common.exception.ServiceException;
 import com.ruoyi.extend.enums.ObjectStorageAccessPolicy;
 import com.ruoyi.extend.entity.vo.ObjectStorageUploadVo;
-import com.ruoyi.backend.service.CarModelCoverPresignService;
+import com.ruoyi.server.service.CarModelCoverPresignService;
 import com.ruoyi.extend.service.ObjectStorageService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;

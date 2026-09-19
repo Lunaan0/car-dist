@@ -2,15 +2,15 @@
 <!DOCTYPE mapper
         PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
         "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
-<mapper namespace="com.ruoyi.backend.mapper.DistSalesLeadOrderMapper">
+<mapper namespace="com.ruoyi.server.mapper.DistSalesLeadOrderMapper">
 
-    <insert id="insertIgnore" parameterType="com.ruoyi.backend.entity.domain.DistSalesLeadOrder">
+    <insert id="insertIgnore" parameterType="com.ruoyi.server.entity.domain.DistSalesLeadOrder">
         INSERT INTO dist_sales_lead_order (lead_id, order_type, order_id, create_time)
         VALUES (#{leadId}, #{orderType}, #{orderId}, COALESCE(#{createTime}, CURRENT_TIMESTAMP(3)))
         ON DUPLICATE KEY UPDATE id = id
     </insert>
 
-    <select id="selectCounts" resultType="com.ruoyi.backend.entity.vo.SalesLeadOrderCountVO">
+    <select id="selectCounts" resultType="com.ruoyi.server.entity.vo.SalesLeadOrderCountVO">
         SELECT lead_id, COUNT(*) AS order_count, MAX(create_time) AS latest_order_at
         FROM dist_sales_lead_order
         WHERE lead_id IN
@@ -20,7 +20,7 @@
         GROUP BY lead_id
     </select>
 
-    <select id="selectOrders" resultType="com.ruoyi.backend.entity.vo.SalesLeadOrderVO">
+    <select id="selectOrders" resultType="com.ruoyi.server.entity.vo.SalesLeadOrderVO">
         SELECT relation.order_id,
                relation.order_type,
                orders.order_no,

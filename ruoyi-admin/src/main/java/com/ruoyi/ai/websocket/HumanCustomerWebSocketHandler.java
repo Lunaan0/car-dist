@@ -2,7 +2,7 @@ package com.ruoyi.ai.websocket;
 
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.ruoyi.ai.model.vo.HumanCustomerMessageVO;
+import com.ruoyi.ai.entity.vo.HumanCustomerMessageVO;
 import com.ruoyi.ai.service.IHumanCustomerService;
 import com.ruoyi.common.exception.ServiceException;
 import lombok.RequiredArgsConstructor;

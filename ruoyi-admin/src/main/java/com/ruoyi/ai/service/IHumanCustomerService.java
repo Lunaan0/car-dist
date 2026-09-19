@@ -1,10 +1,10 @@
 package com.ruoyi.ai.service;
 
-import com.ruoyi.ai.model.vo.AgentMessageVO;
-import com.ruoyi.ai.model.vo.HumanCustomerMessageVO;
-import com.ruoyi.ai.model.vo.HumanCustomerSessionVO;
-import com.ruoyi.ai.model.vo.HumanCustomerUnreadCountVO;
-import com.ruoyi.ai.model.vo.HumanCustomerWsTicketVO;
+import com.ruoyi.ai.entity.vo.AgentMessageVO;
+import com.ruoyi.ai.entity.vo.HumanCustomerMessageVO;
+import com.ruoyi.ai.entity.vo.HumanCustomerSessionVO;
+import com.ruoyi.ai.entity.vo.HumanCustomerUnreadCountVO;
+import com.ruoyi.ai.entity.vo.HumanCustomerWsTicketVO;
 
 import java.util.List;
 

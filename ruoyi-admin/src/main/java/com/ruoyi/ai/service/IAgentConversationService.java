@@ -1,8 +1,8 @@
 package com.ruoyi.ai.service;
 
-import com.ruoyi.ai.model.domain.AgentContextMessage;
-import com.ruoyi.ai.model.domain.AgentUserProfile;
-import com.ruoyi.ai.model.vo.AgentTodayConversationVO;
+import com.ruoyi.ai.entity.domain.AgentContextMessage;
+import com.ruoyi.ai.entity.domain.AgentUserProfile;
+import com.ruoyi.ai.entity.vo.AgentTodayConversationVO;
 
 import java.util.List;
 

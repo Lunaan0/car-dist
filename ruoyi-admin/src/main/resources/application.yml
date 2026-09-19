@@ -52,7 +52,7 @@ logging:
   level:
     com.ruoyi: debug
     # Outbox 定时任务空闲时会按固定间隔查询待发布事件；Mapper 日志保持 warn，避免正常空查询持续输出 SQL。
-    com.ruoyi.backend.mapper: warn
+    com.ruoyi.server.mapper: warn
     org.springframework: warn
 
 # 合同签署配置
@@ -356,7 +356,7 @@ token:
 mybatis-plus:
   # 搜索指定包别名
   type-aliases-package: com.ruoyi.**.domain
-  type-enums-package: com.ruoyi.backend.enums
+  type-enums-package: com.ruoyi.server.enums
   # 配置mapper的扫描，找到所有的mapper.xml映射文件
   mapper-locations: classpath*:mapper/**/*Mapper.xml
   # 加载全局的配置文件
@@ -391,7 +391,7 @@ springdoc:
       display-name: 'App接口'
       paths-to-match: '/app/**'
       packages-to-scan:
-        - com.ruoyi.backend.controller.app
+        - com.ruoyi.server.controller.app
         - com.ruoyi.extend.controller
 
 # 防盗链配置

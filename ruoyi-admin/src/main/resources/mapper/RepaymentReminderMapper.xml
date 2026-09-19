@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8" ?>
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
-<mapper namespace="com.ruoyi.backend.mapper.RepaymentReminderMapper">
+<mapper namespace="com.ruoyi.server.mapper.RepaymentReminderMapper">
     <sql id="baseSelect">
         SELECT repayment.id AS repayment_record_id,
                finance.id AS finance_case_id,
@@ -100,7 +100,7 @@
         </choose>
     </sql>
 
-    <select id="selectPage" resultType="com.ruoyi.backend.entity.vo.RepaymentReminderVO">
+    <select id="selectPage" resultType="com.ruoyi.server.entity.vo.RepaymentReminderVO">
         WITH ranked_repayment AS (
             SELECT repayment.*,
                    ROW_NUMBER() OVER (
@@ -159,7 +159,7 @@
                  repayment.due_date ASC, repayment.id ASC
     </select>
 
-    <select id="selectByRecordId" resultType="com.ruoyi.backend.entity.vo.RepaymentReminderVO">
+    <select id="selectByRecordId" resultType="com.ruoyi.server.entity.vo.RepaymentReminderVO">
         <include refid="baseSelect">
             <property name="repaymentTable" value="car_order_repayment_record"/>
         </include>
@@ -168,7 +168,7 @@
         LIMIT 1
     </select>
 
-    <select id="selectOrderPeriods" resultType="com.ruoyi.backend.entity.vo.RepaymentReminderVO">
+    <select id="selectOrderPeriods" resultType="com.ruoyi.server.entity.vo.RepaymentReminderVO">
         <include refid="baseSelect">
             <property name="repaymentTable" value="car_order_repayment_record"/>
         </include>
@@ -186,7 +186,7 @@
                  repayment.due_date ASC, repayment.id ASC
     </select>
 
-    <select id="selectNotificationLogs" resultType="com.ruoyi.backend.entity.vo.RepaymentNotificationLogVO">
+    <select id="selectNotificationLogs" resultType="com.ruoyi.server.entity.vo.RepaymentNotificationLogVO">
         SELECT id, scene_code, scene_name, out_id, app_push_title, app_push_content, app_push_success,
                sms_attempted, sms_success, sms_message, dispatch_status, create_time
         FROM dist_message_notify_log

@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
-<mapper namespace="com.ruoyi.backend.mapper.DistServiceOrderReviewMapper">
+<mapper namespace="com.ruoyi.server.mapper.DistServiceOrderReviewMapper">
 
     <!--
         A review is embedded in its source order. Rescue IDs are negated in this
@@ -159,7 +159,7 @@
         </if>
     </sql>
 
-    <select id="selectManagePage" resultType="com.ruoyi.backend.entity.vo.DistServiceOrderReviewPageVO">
+    <select id="selectManagePage" resultType="com.ruoyi.server.entity.vo.DistServiceOrderReviewPageVO">
         SELECT review.*
         FROM (
             <include refid="reviewUnion"/>
@@ -170,7 +170,7 @@
         ORDER BY review.review_time DESC, review.order_create_time DESC, review.id DESC
     </select>
 
-    <select id="selectManageDetail" resultType="com.ruoyi.backend.entity.vo.DistServiceOrderReviewPageVO">
+    <select id="selectManageDetail" resultType="com.ruoyi.server.entity.vo.DistServiceOrderReviewPageVO">
         SELECT review.*
         FROM (
             <include refid="reviewUnion"/>

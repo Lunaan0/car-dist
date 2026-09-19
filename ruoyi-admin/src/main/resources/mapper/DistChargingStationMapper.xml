@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
-<mapper namespace="com.ruoyi.backend.mapper.DistChargingStationMapper">
+<mapper namespace="com.ruoyi.server.mapper.DistChargingStationMapper">
 
-    <select id="selectAllStats" resultType="com.ruoyi.backend.entity.vo.ChargingAllStatsVo">
+    <select id="selectAllStats" resultType="com.ruoyi.server.entity.vo.ChargingAllStatsVo">
         SELECT
             COUNT(DISTINCT city) AS cityCount,
             IFNULL(SUM(total_piles), 0) AS pileCount,

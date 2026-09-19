@@ -1,7 +1,7 @@
 package com.ruoyi.ai.controller;
 
-import com.ruoyi.ai.model.dto.HumanCustomerMessageRequestDTO;
-import com.ruoyi.ai.model.dto.HumanCustomerSessionCreateRequestDTO;
+import com.ruoyi.ai.entity.dto.HumanCustomerMessageRequestDTO;
+import com.ruoyi.ai.entity.dto.HumanCustomerSessionCreateRequestDTO;
 import com.ruoyi.ai.service.IHumanCustomerService;
 import com.ruoyi.common.core.domain.AjaxResult;
 import io.swagger.v3.oas.annotations.Operation;
@@ -15,7 +15,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
-import static com.ruoyi.backend.utils.AppSecurityUtils.getRequiredDistUserId;
+import static com.ruoyi.server.utils.AppSecurityUtils.getRequiredDistUserId;
 
 /** 车主侧人工客服接口。 */
 @Tag(name = "人工客服", description = "车主转接人工客服、查询会话和发送消息")

@@ -1,12 +1,12 @@
 package com.ruoyi.ai.service;
 
-import com.ruoyi.ai.model.entity.AgentKnowledgeDocument;
-import com.ruoyi.ai.model.entity.AgentKnowledgeRelease;
-import com.ruoyi.ai.model.entity.AgentKnowledgeVersion;
-import com.ruoyi.ai.model.entity.AgentKnowledgeOperationLog;
-import com.ruoyi.ai.model.dto.AgentKnowledgeReleaseRequestDTO;
-import com.ruoyi.ai.model.dto.AgentKnowledgeReviewRequestDTO;
-import com.ruoyi.ai.model.dto.AgentKnowledgeVersionSaveRequestDTO;
+import com.ruoyi.ai.entity.po.AgentKnowledgeDocument;
+import com.ruoyi.ai.entity.po.AgentKnowledgeRelease;
+import com.ruoyi.ai.entity.po.AgentKnowledgeVersion;
+import com.ruoyi.ai.entity.po.AgentKnowledgeOperationLog;
+import com.ruoyi.ai.entity.dto.AgentKnowledgeReleaseRequestDTO;
+import com.ruoyi.ai.entity.dto.AgentKnowledgeReviewRequestDTO;
+import com.ruoyi.ai.entity.dto.AgentKnowledgeVersionSaveRequestDTO;
 
 import java.util.List;
 

@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
-<mapper namespace="com.ruoyi.backend.mapper.DistStoreMapper">
+<mapper namespace="com.ruoyi.server.mapper.DistStoreMapper">
 
-    <select id="selectManagePage" resultType="com.ruoyi.backend.entity.vo.DistStoreManageVo">
+    <select id="selectManagePage" resultType="com.ruoyi.server.entity.vo.DistStoreManageVo">
         SELECT s.id,
                s.store_name,
                s.user_id,
@@ -69,7 +69,7 @@
         ORDER BY s.create_time DESC
     </select>
 
-    <select id="selectManageById" resultType="com.ruoyi.backend.entity.vo.DistStoreManageVo">
+    <select id="selectManageById" resultType="com.ruoyi.server.entity.vo.DistStoreManageVo">
         SELECT s.id,
                s.store_name,
                s.user_id,
@@ -110,7 +110,7 @@
         LIMIT 1
     </select>
 
-    <select id="selectByIdForUpdate" resultType="com.ruoyi.backend.entity.domain.DistStore">
+    <select id="selectByIdForUpdate" resultType="com.ruoyi.server.entity.domain.DistStore">
         SELECT *
         FROM dist_store
         WHERE id = #{id}

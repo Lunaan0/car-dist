@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
-<mapper namespace="com.ruoyi.backend.mapper.DistUserMapper">
+<mapper namespace="com.ruoyi.server.mapper.DistUserMapper">
 
     <sql id="manageColumns">
         u.id,
@@ -32,7 +32,7 @@
         COALESCE(children.subordinate_count, 0) AS subordinate_count
     </sql>
 
-    <select id="selectManagePage" resultType="com.ruoyi.backend.entity.vo.DistUserManageVO">
+    <select id="selectManagePage" resultType="com.ruoyi.server.entity.vo.DistUserManageVO">
         SELECT
         <include refid="manageColumns"/>
         FROM dist_user u
@@ -94,7 +94,7 @@
         ORDER BY u.level DESC, u.create_time DESC
     </select>
 
-    <select id="selectManageDetail" resultType="com.ruoyi.backend.entity.vo.DistUserManageVO">
+    <select id="selectManageDetail" resultType="com.ruoyi.server.entity.vo.DistUserManageVO">
         SELECT
         <include refid="manageColumns"/>
         FROM dist_user u
@@ -111,14 +111,14 @@
         LIMIT 1
     </select>
 
-    <select id="selectManageUser" resultType="com.ruoyi.backend.entity.domain.DistUser">
+    <select id="selectManageUser" resultType="com.ruoyi.server.entity.domain.DistUser">
         SELECT *
         FROM dist_user
         WHERE id = #{id}
         LIMIT 1
     </select>
 
-    <select id="selectTreeChildCounts" resultType="com.ruoyi.backend.entity.vo.DistUserTreeChildCountVO">
+    <select id="selectTreeChildCounts" resultType="com.ruoyi.server.entity.vo.DistUserTreeChildCountVO">
         SELECT parent_id AS parentId, COUNT(1) AS childCount
         FROM dist_user
         WHERE parent_id IN
@@ -135,7 +135,7 @@
         GROUP BY parent_id
     </select>
 
-    <select id="selectOwnerManagePage" resultType="com.ruoyi.backend.entity.vo.OwnerUserManageVO">
+    <select id="selectOwnerManagePage" resultType="com.ruoyi.server.entity.vo.OwnerUserManageVO">
         SELECT u.id, u.username, u.real_name, u.phone, u.email, u.id_card_no, u.avatar,
                CASE WHEN u.status = '1' THEN 1 ELSE 0 END AS status,
                u.province_name, u.city_name, u.district_name,
@@ -157,7 +157,7 @@
         ORDER BY u.create_time DESC, u.id DESC
     </select>
 
-    <select id="selectOwnerManageDetail" resultType="com.ruoyi.backend.entity.vo.OwnerUserManageVO">
+    <select id="selectOwnerManageDetail" resultType="com.ruoyi.server.entity.vo.OwnerUserManageVO">
         SELECT u.id, u.username, u.real_name, u.phone, u.email, u.id_card_no, u.avatar,
                CASE WHEN u.status = '1' THEN 1 ELSE 0 END AS status,
                u.province_name, u.city_name, u.district_name,
@@ -172,7 +172,7 @@
     </select>
 
     <select id="selectMarketingManagerApplicationPage"
-            resultType="com.ruoyi.backend.entity.vo.MarketingManagerAdminVO">
+            resultType="com.ruoyi.server.entity.vo.MarketingManagerAdminVO">
         SELECT
             u.id AS user_id,
             u.real_name,

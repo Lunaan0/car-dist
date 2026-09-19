@@ -1,17 +1,17 @@
 package com.ruoyi.ai.service.impl;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
-import com.ruoyi.ai.model.entity.AgentKnowledgeDocument;
-import com.ruoyi.ai.model.entity.AgentKnowledgeOperationLog;
-import com.ruoyi.ai.model.entity.AgentKnowledgeRelease;
-import com.ruoyi.ai.model.entity.AgentKnowledgeVersion;
+import com.ruoyi.ai.entity.po.AgentKnowledgeDocument;
+import com.ruoyi.ai.entity.po.AgentKnowledgeOperationLog;
+import com.ruoyi.ai.entity.po.AgentKnowledgeRelease;
+import com.ruoyi.ai.entity.po.AgentKnowledgeVersion;
 import com.ruoyi.ai.mapper.AgentKnowledgeDocumentMapper;
 import com.ruoyi.ai.mapper.AgentKnowledgeOperationLogMapper;
 import com.ruoyi.ai.mapper.AgentKnowledgeReleaseMapper;
 import com.ruoyi.ai.mapper.AgentKnowledgeVersionMapper;
-import com.ruoyi.ai.model.dto.AgentKnowledgeReleaseRequestDTO;
-import com.ruoyi.ai.model.dto.AgentKnowledgeReviewRequestDTO;
-import com.ruoyi.ai.model.dto.AgentKnowledgeVersionSaveRequestDTO;
+import com.ruoyi.ai.entity.dto.AgentKnowledgeReleaseRequestDTO;
+import com.ruoyi.ai.entity.dto.AgentKnowledgeReviewRequestDTO;
+import com.ruoyi.ai.entity.dto.AgentKnowledgeVersionSaveRequestDTO;
 import com.ruoyi.ai.service.IAgentKnowledgeAdminService;
 import com.ruoyi.ai.service.IAgentKnowledgeService;
 import com.ruoyi.common.exception.ServiceException;

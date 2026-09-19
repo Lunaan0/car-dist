@@ -2,7 +2,7 @@
 <!DOCTYPE mapper
         PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
         "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
-<mapper namespace="com.ruoyi.backend.mapper.SalesmanNotificationMapper">
+<mapper namespace="com.ruoyi.server.mapper.SalesmanNotificationMapper">
     <sql id="visibleNotificationWhere">
         WHERE log.receiver_user_id = #{userId}
           AND (log.app_push_title IS NOT NULL OR log.app_push_content IS NOT NULL)
@@ -18,7 +18,7 @@
           ON read_state.notify_log_id = log.id AND read_state.user_id = #{userId}
         <include refid="visibleNotificationWhere"/><include refid="notificationListFilter"/>
     </select>
-    <select id="selectNotificationPage" resultType="com.ruoyi.backend.entity.vo.SalesmanNotificationVO">
+    <select id="selectNotificationPage" resultType="com.ruoyi.server.entity.vo.SalesmanNotificationVO">
         SELECT log.id, log.scene_code, log.scene_name, log.app_push_title, log.app_push_content,
                log.out_id, log.business_target_type, log.business_order_id,
                log.appointment_change_id, log.receiver_role, log.dispatch_status, log.create_time,
@@ -29,7 +29,7 @@
         <include refid="visibleNotificationWhere"/><include refid="notificationListFilter"/>
         ORDER BY log.create_time DESC, log.id DESC LIMIT #{offset}, #{pageSize}
     </select>
-    <select id="selectNotificationDetail" resultType="com.ruoyi.backend.entity.vo.SalesmanNotificationVO">
+    <select id="selectNotificationDetail" resultType="com.ruoyi.server.entity.vo.SalesmanNotificationVO">
         SELECT log.id, log.scene_code, log.scene_name, log.app_push_title, log.app_push_content,
                log.out_id, log.business_target_type, log.business_order_id,
                log.appointment_change_id, log.receiver_role, log.dispatch_status, log.create_time,

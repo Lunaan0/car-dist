@@ -2,8 +2,8 @@ package com.ruoyi.extend.service.impl;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.ruoyi.backend.entity.vo.AppMapGeoCodeVo;
-import com.ruoyi.backend.entity.vo.AppMapLocationVo;
+import com.ruoyi.server.entity.vo.AppMapGeoCodeVo;
+import com.ruoyi.server.entity.vo.AppMapLocationVo;
 import com.ruoyi.extend.entity.vo.GaodeIpLocationVo;
 import com.ruoyi.extend.service.MapService;
 import com.ruoyi.extend.support.AppMapCacheSupport;

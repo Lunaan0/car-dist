@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
-<mapper namespace="com.ruoyi.backend.mapper.CarMaintenancePlanMapper">
+<mapper namespace="com.ruoyi.server.mapper.CarMaintenancePlanMapper">
     <sql id="planColumns">
         plan.id, plan.order_id, orders.order_no, plan.vehicle_id, plan.user_id,
         COALESCE(customer.real_name, customer.username) AS customer_name,
@@ -31,7 +31,7 @@
         LEFT JOIN dist_user_reminder_setting setting ON setting.user_id = plan.user_id
     </sql>
 
-    <select id="selectManagePage" resultType="com.ruoyi.backend.entity.vo.CarMaintenancePlanVO">
+    <select id="selectManagePage" resultType="com.ruoyi.server.entity.vo.CarMaintenancePlanVO">
         SELECT <include refid="planColumns"/>
         <include refid="planJoins"/>
         <where>
@@ -51,13 +51,13 @@
                  remaining_mileage_km ASC, plan.id DESC
     </select>
 
-    <select id="selectManageDetail" resultType="com.ruoyi.backend.entity.vo.CarMaintenancePlanVO">
+    <select id="selectManageDetail" resultType="com.ruoyi.server.entity.vo.CarMaintenancePlanVO">
         SELECT <include refid="planColumns"/>
         <include refid="planJoins"/>
         WHERE plan.id = #{id}
     </select>
 
-    <select id="selectOwnerPlans" resultType="com.ruoyi.backend.entity.vo.AppVehicleMaintenancePlanVO">
+    <select id="selectOwnerPlans" resultType="com.ruoyi.server.entity.vo.AppVehicleMaintenancePlanVO">
         SELECT plan.id AS plan_id, plan.order_id, plan.vehicle_id,
                model.name AS model_name, variant.name AS variant_name,
                COALESCE(vehicle.vin, info.vin) AS vin, license.plate_no,
@@ -77,7 +77,7 @@
                  remaining_mileage_km ASC, plan.id DESC
     </select>
 
-    <select id="selectReminderRecordPage" resultType="com.ruoyi.backend.entity.vo.CarMaintenanceReminderRecordVO">
+    <select id="selectReminderRecordPage" resultType="com.ruoyi.server.entity.vo.CarMaintenanceReminderRecordVO">
         SELECT event.id AS event_id, event.plan_id, plan.order_id, plan.vehicle_id,
                event.cycle_no, event.event_type, event.request_id,
                event.after_mileage_km AS current_mileage_km,
@@ -114,7 +114,7 @@
         ORDER BY event.create_time DESC, event.id DESC
     </select>
 
-    <select id="selectAutoReminderCandidates" resultType="com.ruoyi.backend.entity.vo.CarMaintenancePlanVO">
+    <select id="selectAutoReminderCandidates" resultType="com.ruoyi.server.entity.vo.CarMaintenancePlanVO">
         SELECT <include refid="planColumns"/>
         <include refid="planJoins"/>
         WHERE plan.plan_status = 'active'
@@ -160,7 +160,7 @@
     </sql>
 
     <select id="selectStoreMaintenanceReminderSummary"
-            resultType="com.ruoyi.backend.entity.vo.AppStoreMaintenanceReminderSummaryVO">
+            resultType="com.ruoyi.server.entity.vo.AppStoreMaintenanceReminderSummaryVO">
         SELECT
             COALESCE(SUM(CASE WHEN plan.target_mileage_km - info.mileage_km &lt;= 300 THEN 1 ELSE 0 END), 0) AS within_300_total,
             COALESCE(SUM(CASE WHEN plan.target_mileage_km - info.mileage_km BETWEEN 301 AND 500 THEN 1 ELSE 0 END), 0) AS from_301_to_500_total,
@@ -169,7 +169,7 @@
     </select>
 
     <select id="selectStoreMaintenanceReminderPage"
-            resultType="com.ruoyi.backend.entity.vo.AppStoreMaintenanceReminderVO">
+            resultType="com.ruoyi.server.entity.vo.AppStoreMaintenanceReminderVO">
         SELECT <include refid="storeMaintenanceReminderColumns"/>
         <include refid="storeMaintenanceReminderJoins"/>
         <choose>

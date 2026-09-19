@@ -1,19 +1,19 @@
 package com.ruoyi.ai.service.impl;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
-import com.ruoyi.ai.model.entity.AgentConversation;
-import com.ruoyi.ai.model.entity.AgentMessage;
+import com.ruoyi.ai.entity.po.AgentConversation;
+import com.ruoyi.ai.entity.po.AgentMessage;
 import com.ruoyi.ai.mapper.AgentConversationMapper;
 import com.ruoyi.ai.mapper.AgentMessageMapper;
-import com.ruoyi.ai.model.domain.AgentContextMessage;
-import com.ruoyi.ai.model.domain.AgentUserProfile;
-import com.ruoyi.ai.model.vo.AgentMessageVO;
-import com.ruoyi.ai.model.vo.AgentTodayConversationVO;
+import com.ruoyi.ai.entity.domain.AgentContextMessage;
+import com.ruoyi.ai.entity.domain.AgentUserProfile;
+import com.ruoyi.ai.entity.vo.AgentMessageVO;
+import com.ruoyi.ai.entity.vo.AgentTodayConversationVO;
 import com.ruoyi.ai.service.IAgentConversationService;
 import com.ruoyi.ai.helper.AgentConversationSummaryHelper;
 import com.ruoyi.ai.utils.AgentConversationLock;
-import com.ruoyi.backend.entity.domain.DistUser;
-import com.ruoyi.backend.service.IDistUserService;
+import com.ruoyi.server.entity.domain.DistUser;
+import com.ruoyi.server.service.IDistUserService;
 import com.ruoyi.common.core.redis.RedisCache;
 import com.ruoyi.common.exception.ServiceException;
 import org.springframework.stereotype.Service;

@@ -1,8 +1,8 @@
 package com.ruoyi.ai.service;
 
 import reactor.core.publisher.Flux;
-import com.ruoyi.ai.model.domain.AgentContextMessage;
-import com.ruoyi.ai.model.domain.AgentUserProfile;
+import com.ruoyi.ai.entity.domain.AgentContextMessage;
+import com.ruoyi.ai.entity.domain.AgentUserProfile;
 import java.util.List;
 
 /** Agent 对话能力的业务边界。 */

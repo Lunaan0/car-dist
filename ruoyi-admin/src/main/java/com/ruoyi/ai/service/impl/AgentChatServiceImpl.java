@@ -1,9 +1,9 @@
 package com.ruoyi.ai.service.impl;
 
 import com.ruoyi.ai.config.AgentProperties;
-import com.ruoyi.ai.model.domain.AgentContextMessage;
-import com.ruoyi.ai.model.domain.AgentUserProfile;
-import com.ruoyi.ai.model.domain.KnowledgeFragment;
+import com.ruoyi.ai.entity.domain.AgentContextMessage;
+import com.ruoyi.ai.entity.domain.AgentUserProfile;
+import com.ruoyi.ai.entity.domain.KnowledgeFragment;
 import com.ruoyi.ai.tools.AgentCarSpecTool;
 import com.ruoyi.ai.tools.AgentStoreTool;
 import lombok.extern.slf4j.Slf4j;

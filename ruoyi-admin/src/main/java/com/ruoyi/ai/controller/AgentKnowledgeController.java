@@ -1,6 +1,6 @@
 package com.ruoyi.ai.controller;
 
-import com.ruoyi.ai.model.domain.KnowledgeIndexStatus;
+import com.ruoyi.ai.entity.domain.KnowledgeIndexStatus;
 import com.ruoyi.ai.service.IAgentKnowledgeService;
 import com.ruoyi.common.core.domain.Result;
 import io.swagger.v3.oas.annotations.Operation;

@@ -1,12 +1,12 @@
 package com.ruoyi.web.controller.system;
 
 import com.baomidou.mybatisplus.core.metadata.IPage;
-import com.ruoyi.backend.entity.domain.BusinessOutbox;
-import com.ruoyi.backend.mq.BusinessEventConsumeLog;
-import com.ruoyi.backend.mq.BusinessEventConsumeLogService;
-import com.ruoyi.backend.mq.BusinessEventMalformedMessageService;
-import com.ruoyi.backend.mq.BusinessEventRetryRequestService;
-import com.ruoyi.backend.service.BusinessOutboxService;
+import com.ruoyi.server.entity.domain.BusinessOutbox;
+import com.ruoyi.server.mq.BusinessEventConsumeLog;
+import com.ruoyi.server.mq.BusinessEventConsumeLogService;
+import com.ruoyi.server.mq.BusinessEventMalformedMessageService;
+import com.ruoyi.server.mq.BusinessEventRetryRequestService;
+import com.ruoyi.server.service.BusinessOutboxService;
 import com.ruoyi.common.core.domain.AjaxResult;
 import lombok.RequiredArgsConstructor;
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -95,7 +95,7 @@ public class SysBusinessOutboxController {
         result.put("outbox", outbox);
         result.put("consumers", consumeLogService.pageByEventId(eventId, 1, 100).getRecords());
         Map<String, Boolean> blocked = new LinkedHashMap<>();
-        for (String consumerName : com.ruoyi.backend.mq.BusinessEventRouting.consumerNames()) {
+        for (String consumerName : com.ruoyi.server.mq.BusinessEventRouting.consumerNames()) {
             blocked.put(consumerName, consumeLogService.hasUnresolvedAggregatePredecessor(outbox, consumerName));
         }
         result.put("aggregateBlocked", blocked);

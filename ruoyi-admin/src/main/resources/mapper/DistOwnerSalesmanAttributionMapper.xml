@@ -1,12 +1,12 @@
 <?xml version="1.0" encoding="UTF-8" ?>
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
-<mapper namespace="com.ruoyi.backend.mapper.DistOwnerSalesmanAttributionMapper">
+<mapper namespace="com.ruoyi.server.mapper.DistOwnerSalesmanAttributionMapper">
 
     <!--
       从全部车主出发左连接归属表，使后台能够发现尚未形成归属的车主。
       最新购车订单采用与业务解析完全相同的 customer_user_id 优先、user_id 兜底口径。
     -->
-    <select id="selectManagePage" resultType="com.ruoyi.backend.entity.vo.OwnerSalesmanAttributionVO">
+    <select id="selectManagePage" resultType="com.ruoyi.server.entity.vo.OwnerSalesmanAttributionVO">
         SELECT
             attribution.id AS attribution_id,
             owner.id AS owner_user_id,
@@ -78,7 +78,7 @@
                  owner.id DESC
     </select>
 
-    <select id="selectActiveSalesmanOptions" resultType="com.ruoyi.backend.entity.vo.OwnerSalesmanOptionVO">
+    <select id="selectActiveSalesmanOptions" resultType="com.ruoyi.server.entity.vo.OwnerSalesmanOptionVO">
         SELECT salesman.id AS salesman_user_id,
                salesman.username,
                salesman.real_name,

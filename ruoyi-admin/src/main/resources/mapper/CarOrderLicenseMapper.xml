@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
-<mapper namespace="com.ruoyi.backend.mapper.CarOrderLicenseMapper">
+<mapper namespace="com.ruoyi.server.mapper.CarOrderLicenseMapper">
 
     <sql id="licenseColumns">
         license.id, license.order_id, orders.order_no,
@@ -59,7 +59,7 @@
         </choose>
     </sql>
 
-    <select id="selectManagePage" resultType="com.ruoyi.backend.entity.vo.CarOrderLicensePageVO">
+    <select id="selectManagePage" resultType="com.ruoyi.server.entity.vo.CarOrderLicensePageVO">
         SELECT <include refid="licenseColumns"/>
         FROM car_order_license license
         INNER JOIN car_order orders ON orders.id = license.order_id
@@ -83,7 +83,7 @@
                  license.expected_finish_time ASC, license.create_time DESC
     </select>
 
-    <select id="selectManageDetail" resultType="com.ruoyi.backend.entity.vo.CarOrderLicenseDetailVO">
+    <select id="selectManageDetail" resultType="com.ruoyi.server.entity.vo.CarOrderLicenseDetailVO">
         SELECT <include refid="licenseColumns"/>,
                info.quoted_purchase_tax_cents, info.quoted_license_fee_cents,
                info.confirmed_purchase_tax_cents, info.confirmed_license_fee_cents,
@@ -110,7 +110,7 @@
         <include refid="departmentScopeFilter"/>
     </select>
 
-    <select id="selectStatistics" resultType="com.ruoyi.backend.entity.vo.CarOrderLicenseStatisticsVO">
+    <select id="selectStatistics" resultType="com.ruoyi.server.entity.vo.CarOrderLicenseStatisticsVO">
         SELECT COUNT(*) AS total_count,
                SUM(CASE WHEN license_status IN ('PENDING_MATERIAL', 'MATERIAL_REJECTED') THEN 1 ELSE 0 END) AS pending_material_count,
                SUM(CASE WHEN license_status IN ('MATERIAL_REVIEW', 'TEMP_PLATE_PENDING', 'TEMP_PLATE_REVIEW',

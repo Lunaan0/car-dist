@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
-<mapper namespace="com.ruoyi.backend.mapper.DistMarketingManagerApplicationMapper">
+<mapper namespace="com.ruoyi.server.mapper.DistMarketingManagerApplicationMapper">
 
-    <select id="selectApplicationPage" resultType="com.ruoyi.backend.entity.vo.MarketingManagerApplicationVO">
+    <select id="selectApplicationPage" resultType="com.ruoyi.server.entity.vo.MarketingManagerApplicationVO">
         SELECT
             a.id, a.user_id, a.applicant_name, a.username, a.phone, a.base_role,
             a.company_id, a.company_name, a.store_id, a.store_name,
@@ -42,7 +42,7 @@
         ORDER BY a.applied_at DESC, a.id DESC
     </select>
 
-    <select id="selectApplicationDetail" resultType="com.ruoyi.backend.entity.vo.MarketingManagerApplicationVO">
+    <select id="selectApplicationDetail" resultType="com.ruoyi.server.entity.vo.MarketingManagerApplicationVO">
         SELECT
             a.id, a.user_id, a.applicant_name, a.username, a.phone, a.base_role,
             a.company_id, a.company_name, a.store_id, a.store_name,
@@ -55,7 +55,7 @@
         LIMIT 1
     </select>
 
-    <select id="selectRosterPage" resultType="com.ruoyi.backend.entity.vo.MarketingManagerRosterVO">
+    <select id="selectRosterPage" resultType="com.ruoyi.server.entity.vo.MarketingManagerRosterVO">
         SELECT
             u.id AS user_id, u.real_name, u.username, u.phone, u.role_type AS base_role,
             u.company_id, c.company_name, u.store_id, s.store_name,
@@ -100,7 +100,7 @@
         ORDER BY COALESCE(r.mgr_effective_at, e.effective_at) DESC, u.id DESC
     </select>
 
-    <select id="selectRosterByUserId" resultType="com.ruoyi.backend.entity.vo.MarketingManagerRosterVO">
+    <select id="selectRosterByUserId" resultType="com.ruoyi.server.entity.vo.MarketingManagerRosterVO">
         SELECT
             u.id AS user_id, u.real_name, u.username, u.phone, u.role_type AS base_role,
             u.company_id, c.company_name, u.store_id, s.store_name,

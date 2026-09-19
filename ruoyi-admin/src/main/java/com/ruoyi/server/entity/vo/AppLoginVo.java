@@ -1,0 +1,33 @@
+package com.ruoyi.server.entity.vo;
+
+import com.ruoyi.server.entity.domain.DistUser;
+import io.swagger.v3.oas.annotations.media.Schema;
+import lombok.Data;
+import java.util.List;
+
+@Data
+@Schema(description = "App 登录返回信息")
+public class AppLoginVo {
+
+    @Schema(description = "登录 token，后续请求通过 App-Authorization 头传递")
+    private String token;
+
+    @Schema(description = "是否需要注册，true 表示新用户需要补充注册信息", example = "false")
+    private Boolean needRegister;
+
+    @Schema(description = "是否等待门店同意加入；为 true 时不会签发登录 token", example = "false")
+    private Boolean pendingApproval;
+
+    @Schema(description = "本次登录应进入的 App 端角色；同一晋升账号微信登录返回 owner，手机号密码登录返回 salesman")
+    private String appRole;
+
+    @Schema(description = "微信 openid，新用户注册时使用")
+    private String openid;
+
+    @Schema(description = "已注册用户信息")
+    private DistUser distUser;
+
+    private Boolean needAccountSelection;
+    private String loginChallengeToken;
+    private List<AppLoginAccountOptionVO> accountOptions;
+}
