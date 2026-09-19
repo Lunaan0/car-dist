@@ -1,7 +1,7 @@
 package com.ruoyi.backend.controller.app.saleman;
 
-import com.ruoyi.agent.model.dto.HumanCustomerMessageRequest;
-import com.ruoyi.agent.service.IHumanCustomerService;
+import com.ruoyi.ai.model.dto.HumanCustomerMessageRequestDTO;
+import com.ruoyi.ai.service.IHumanCustomerService;
 import com.ruoyi.common.core.domain.AjaxResult;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -72,7 +72,7 @@ public class SalesmanCustomerServiceController {
 
     @Operation(summary = "发送人工客服消息", description = "业务员向已接入的车主人工客服会话发送文本消息")
     @PostMapping("/sessions/{sessionId}/messages")
-    public AjaxResult send(@PathVariable String sessionId, @Valid @RequestBody HumanCustomerMessageRequest request) {
+    public AjaxResult send(@PathVariable String sessionId, @Valid @RequestBody HumanCustomerMessageRequestDTO request) {
         return AjaxResult.success(humanCustomerService.sendSalesmanMessage(getRequiredDistUserId(), sessionId,
             request.content(), request.clientMessageId()));
     }

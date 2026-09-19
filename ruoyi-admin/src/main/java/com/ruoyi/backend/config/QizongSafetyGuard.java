@@ -4,6 +4,7 @@ import org.springframework.beans.factory.SmartInitializingSingleton;
 import org.springframework.core.env.Environment;
 import org.springframework.stereotype.Component;
 
+import java.net.URI;
 import java.util.Arrays;
 
 /** 企宗电子签配置的启动期安全守卫。 */
@@ -36,12 +37,15 @@ public class QizongSafetyGuard implements SmartInitializingSingleton {
         requireText(properties.getEndpoint(), "企宗电子签 API Endpoint");
         requireText(properties.getAppKey(), "企宗电子签 app_key");
         requireText(properties.getAppSecret(), "企宗电子签 app_secret");
-        if (!properties.getEndpoint().toLowerCase().startsWith("https://")) {
-            throw new IllegalStateException("企宗电子签 Endpoint 必须使用 HTTPS");
-        }
+        validateEndpoint(properties.getEndpoint());
         if (properties.getH5AllowedHosts() == null || properties.getH5AllowedHosts().isEmpty()) {
             throw new IllegalStateException("企宗电子签 H5 域名白名单未配置");
         }
+        validateHosts(properties.getH5AllowedHosts(), "企宗电子签 H5");
+        if (properties.getResourceAllowedHosts() == null || properties.getResourceAllowedHosts().isEmpty()) {
+            throw new IllegalStateException("企宗电子签 PDF 资源域名白名单未配置");
+        }
+        validateHosts(properties.getResourceAllowedHosts(), "企宗电子签 PDF 资源");
         if (properties.getTimeout() < 1_000 || properties.getTimeout() > 120_000) {
             throw new IllegalStateException("企宗电子签接口 timeout 必须在 1000~120000 毫秒之间");
         }
@@ -64,6 +68,28 @@ public class QizongSafetyGuard implements SmartInitializingSingleton {
     private void requireText(String value, String name) {
         if (value == null || value.trim().isEmpty()) {
             throw new IllegalStateException(name + "未配置");
+        }
+    }
+
+    private void validateHosts(java.util.List<String> hosts, String label) {
+        for (String host : hosts) {
+            if (host == null || host.trim().isEmpty() || host.contains("://")
+                || host.contains("/") || host.contains("@") || host.contains("#")
+                || host.contains("?") || host.contains(":")) {
+                throw new IllegalStateException(label + "域名白名单格式无效");
+            }
+        }
+    }
+
+    private void validateEndpoint(String endpoint) {
+        try {
+            URI uri = URI.create(endpoint.trim());
+            if (!"https".equalsIgnoreCase(uri.getScheme()) || uri.getHost() == null
+                || uri.getHost().isBlank() || uri.getUserInfo() != null || uri.getFragment() != null) {
+                throw new IllegalStateException("企宗电子签 Endpoint 必须使用不含用户信息的 HTTPS 地址");
+            }
+        } catch (IllegalArgumentException exception) {
+            throw new IllegalStateException("企宗电子签 Endpoint 格式无效", exception);
         }
     }
 }

@@ -2,7 +2,7 @@
 <!DOCTYPE mapper
     PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
     "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
-<mapper namespace="com.ruoyi.agent.mapper.HumanCustomerOwnerReadMapper">
+<mapper namespace="com.ruoyi.ai.mapper.HumanCustomerOwnerReadMapper">
     <select id="countUnreadSalesmanMessagesForOwner" resultType="java.lang.Long">
         SELECT COUNT(*)
         FROM agent_human_message human_message

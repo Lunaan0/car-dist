@@ -48,6 +48,7 @@ import com.ruoyi.backend.service.IDistUserService;
 import com.ruoyi.backend.service.BusinessOutboxService;
 import com.ruoyi.backend.service.ElectronicSignProvider;
 import com.ruoyi.backend.service.ElectronicSignProviderRegistry;
+import com.ruoyi.backend.service.ElectronicSignFlowCreationException;
 import com.ruoyi.backend.service.MarketingManagerApplicationAuditService;
 import com.ruoyi.backend.service.StoreEmploymentService;
 import com.ruoyi.backend.service.RegionQualificationService;
@@ -66,6 +67,7 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.interceptor.TransactionAspectSupport;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
@@ -101,6 +103,10 @@ public class DistContractSignRecordServiceImpl extends ServiceImpl<DistContractS
     private static final String MARKETING_MANAGER_TEMPLATE_VERSION = "marketing-manager-labor-v1";
     private static final String OFFLINE_PROOF_PROVIDER = "offline_proof";
     private static final String OFFLINE_PROOF_CONFIRM_SOURCE = "admin_review";
+    private static final String PROVIDER_STATUS_MANUAL_RECONCILIATION = "manual_reconciliation_required";
+    /** 参与方终态不能被迟到的处理中或 ALL 回调覆盖。 */
+    private static final List<String> PARTICIPANT_TERMINAL_STATUSES = List.of(
+        "signed", "stopped", "rejected", "cancelled", "expired");
     private static final DateTimeFormatter DATE_TIME_FORMATTER = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
 
     private final IDistUserService distUserService;
@@ -690,7 +696,7 @@ public class DistContractSignRecordServiceImpl extends ServiceImpl<DistContractS
     }
 
     @Override
-    @Transactional(rollbackFor = Exception.class)
+    @Transactional(rollbackFor = Exception.class, noRollbackFor = ElectronicSignFlowCreationException.class)
     public ElectronicContractLaunchVO startSigning(Long distUserId, Long recordId) {
         DistContractSignRecord record = requireAccessibleRecord(distUserId, recordId);
         if (record.getContractStatus() == ContractStatus.CANCELLED) {
@@ -703,6 +709,9 @@ public class DistContractSignRecordServiceImpl extends ServiceImpl<DistContractS
                     .remoteStage(remoteStage(record)).message("合同已签署，归档状态以后台处理结果为准").actionEnabled(false)
                     .providerFlowId(record.getProviderFlowId())
                     .contractStatus(record.getContractStatus().getCode()).build();
+        }
+        if (PROVIDER_STATUS_MANUAL_RECONCILIATION.equals(record.getProviderStatus())) {
+            return blockedLaunch(record, "企宗电子签流程创建结果待人工核对，已禁止重复发起");
         }
         boolean simulatedRegionOperation = isRegionOperationSimulation(record);
         /*
@@ -798,6 +807,9 @@ public class DistContractSignRecordServiceImpl extends ServiceImpl<DistContractS
         } else if (record.getContractStatus() == ContractStatus.CANCELLED) {
             mode = "BLOCKED";
             message = terminalFailureMessage(record);
+        } else if (PROVIDER_STATUS_MANUAL_RECONCILIATION.equals(record.getProviderStatus())) {
+            mode = "BLOCKED";
+            message = "企宗电子签流程创建结果待人工核对，暂不可重复发起";
         } else if (LocalSimulationElectronicSignProvider.CODE.equals(record.getProviderCode())) {
             mode = "SIMULATION";
             enabled = isSimulationPermitted();
@@ -850,7 +862,19 @@ public class DistContractSignRecordServiceImpl extends ServiceImpl<DistContractS
          */
         record.setProviderCode(providerCode);
         record.setProviderStatus("creating");
-        String providerFlowId = provider.createAndStartFlow(record, participants);
+        String providerFlowId;
+        try {
+            providerFlowId = provider.createAndStartFlow(record, participants);
+        } catch (ElectronicSignFlowCreationException exception) {
+            if (exception.isReconciliationRequired()) {
+                markCreationReconciliation(record, exception.getProviderFlowId(),
+                    exception.getProviderRequestId(), exception.getMessage());
+            } else {
+                // 企宗尚未返回创建结果时，模板/参数错误可以安全回滚 creating 抢占，允许修正后重试。
+                markCurrentTransactionRollbackOnly();
+            }
+            throw exception;
+        }
         int saved = baseMapper.update(null, new LambdaUpdateWrapper<DistContractSignRecord>()
                 .eq(DistContractSignRecord::getId, record.getId())
                 .eq(DistContractSignRecord::getContractStatus, ContractStatus.PENDING_SIGN)
@@ -867,7 +891,20 @@ public class DistContractSignRecordServiceImpl extends ServiceImpl<DistContractS
                 .set(DistContractSignRecord::getProviderStatusChangedAt, LocalDateTime.now())
                 .set(DistContractSignRecord::getProviderCode, providerCode));
         if (saved != 1) {
-            throw new ServiceException("保存电子签流程失败，请使用原业务幂等键重试同步");
+            /*
+             * 另一个并发请求可能已经把同一合同的 flowId 固化成功；此时不能因为当前
+             * CAS 返回 0 就再次创建远端流程。只有确认数据库中仍没有流程号时才报告
+             * 保存失败，调用方应进入人工核对/重试流程。
+             */
+            DistContractSignRecord latest = getById(record.getId());
+            if (latest != null && isNotBlank(latest.getProviderFlowId())) {
+                return latest;
+            }
+            ElectronicSignFlowCreationException exception = new ElectronicSignFlowCreationException(
+                "企宗流程已创建但本地合同保存失败，已转人工核对",
+                providerFlowId, record.getProviderRequestId(), true, null);
+            markCreationReconciliation(record, providerFlowId, record.getProviderRequestId(), exception.getMessage());
+            throw exception;
         }
         record.setProviderFlowId(providerFlowId);
         record.setProviderStatus(defaultString(record.getProviderStatus(), "signing"));
@@ -995,8 +1032,9 @@ public class DistContractSignRecordServiceImpl extends ServiceImpl<DistContractS
             return;
         }
         record.setProviderStatus(incomingProviderStatus);
+        // ALL 也要先同步参与方状态；否则回调中的 STOP/拒签参与方会被完成态统一改成 signed。
+        updateParticipantProgress(record, callback);
         if (!isProviderFlowCompleted(callback)) {
-            updateParticipantProgress(record, callback);
             if (isProviderFlowTerminalFailure(callback)) {
                 int cancelled = baseMapper.update(null, new LambdaUpdateWrapper<DistContractSignRecord>()
                     .eq(DistContractSignRecord::getId, record.getId())
@@ -1039,7 +1077,9 @@ public class DistContractSignRecordServiceImpl extends ServiceImpl<DistContractS
                 java.time.ZoneId.systemDefault());
         // 回调只固化供应商完成事实，不在企宗回调线程内请求归档文件 URL。
         // 归档消费者会在 CONTRACT_ARCHIVE_REQUESTED 阶段主动查询 URL 并下载。
-        String archiveUrl = callback.getSignedFileUrl();
+        // 企宗资源 URL 只有短时有效期，归档消费者必须通过 DescribeResourceUrlsByFlows
+        // 重新获取，不能把回调中可能携带的临时地址写入合同并在重试时复用。
+        String archiveUrl = "qizong".equals(record.getProviderCode()) ? null : callback.getSignedFileUrl();
         String evidenceUrl = firstNonBlank(callback.getEvidenceUrl(), archiveUrl);
         LocalDateTime viewedAt = record.getViewedAt() == null ? signedAt : record.getViewedAt();
         /*
@@ -1378,7 +1418,7 @@ public class DistContractSignRecordServiceImpl extends ServiceImpl<DistContractS
                     : LocalDateTime.ofInstant(Instant.ofEpochSecond(participant.getOccurredAt()),
                     java.time.ZoneId.systemDefault());
             // 完成态统一存为 signed，并以数据库条件阻止迟到的处理中回调把签署结果倒退。
-            update.ne(DistContractParticipant::getSignStatus, "signed")
+            update.notIn(DistContractParticipant::getSignStatus, PARTICIPANT_TERMINAL_STATUSES)
                     .set(DistContractParticipant::getSignStatus, status)
                     .set(DistContractParticipant::getUpdateTime, LocalDateTime.now());
             if ("signed".equals(status)) {
@@ -1407,6 +1447,7 @@ public class DistContractSignRecordServiceImpl extends ServiceImpl<DistContractS
         return switch (normalized) {
             case "pending" -> "pending";
             case "reject", "rejected" -> "rejected";
+            case "stop", "stopped" -> "stopped";
             case "deadline", "expired" -> "expired";
             case "cancel", "cancelled" -> "cancelled";
             default -> normalized.isBlank() ? "processing" : normalized;
@@ -1474,6 +1515,39 @@ public class DistContractSignRecordServiceImpl extends ServiceImpl<DistContractS
             throw new ServiceException("企宗电子签回调 customerData 与合同不匹配");
         }
         return record;
+    }
+
+    /**
+     * 企宗结果不确定或本地固化失败时保存最小核对信息。该更新与外层事务一起提交；
+     * startSigning 对此类异常设置 noRollbackFor，确保不会回滚为可重复发起的 creating/pending。
+     */
+    private void markCreationReconciliation(DistContractSignRecord record, String providerFlowId,
+                                            String providerRequestId, String reason) {
+        String flowId = firstNonBlank(providerFlowId, record.getProviderFlowId());
+        String requestId = firstNonBlank(providerRequestId, record.getProviderRequestId());
+        String failureReason = truncate(reason, 500);
+        record.setProviderFlowId(flowId);
+        record.setProviderRequestId(requestId);
+        record.setProviderStatus(PROVIDER_STATUS_MANUAL_RECONCILIATION);
+        record.setProviderFailureReason(failureReason);
+        int updated = baseMapper.update(null, new LambdaUpdateWrapper<DistContractSignRecord>()
+            .eq(DistContractSignRecord::getId, record.getId())
+            .set(DistContractSignRecord::getProviderFlowId, flowId)
+            .set(DistContractSignRecord::getProviderRequestId, requestId)
+            .set(DistContractSignRecord::getProviderStatus, PROVIDER_STATUS_MANUAL_RECONCILIATION)
+            .set(DistContractSignRecord::getProviderFailureReason, failureReason)
+            .set(DistContractSignRecord::getProviderStatusChangedAt, LocalDateTime.now()));
+        if (updated != 1) {
+            throw new ServiceException("企宗流程结果待核对，但本地核对状态保存失败");
+        }
+    }
+
+    private void markCurrentTransactionRollbackOnly() {
+        try {
+            TransactionAspectSupport.currentTransactionStatus().setRollbackOnly();
+        } catch (IllegalStateException ignored) {
+            // 直接单测调用时没有 Spring 事务；生产入口始终由 startSigning 事务包裹。
+        }
     }
 
     /** 仅允许供应商阶段单调前进；终态由合同状态 CAS 进一步保护。 */
@@ -1565,7 +1639,7 @@ public class DistContractSignRecordServiceImpl extends ServiceImpl<DistContractS
     private void completeActivatedContract(DistContractSignRecord record, boolean requestArchive) {
         participantMapper.update(null, new LambdaUpdateWrapper<DistContractParticipant>()
                 .eq(DistContractParticipant::getContractRecordId, record.getId())
-                .ne(DistContractParticipant::getSignStatus, "signed")
+                .notIn(DistContractParticipant::getSignStatus, PARTICIPANT_TERMINAL_STATUSES)
                 .set(DistContractParticipant::getSignStatus, "signed")
                 .set(DistContractParticipant::getSignedAt, record.getSignedAt())
                 .set(DistContractParticipant::getUpdateTime, record.getSignedAt()));
@@ -2979,6 +3053,7 @@ public class DistContractSignRecordServiceImpl extends ServiceImpl<DistContractS
         String status = defaultString(record.getProviderStatus());
         if ("document_creating".equals(status)) return "document_creating";
         if ("document_failed".equals(status)) return "document_failed";
+        if (PROVIDER_STATUS_MANUAL_RECONCILIATION.equals(status)) return "manual_reconciliation_required";
         if ("creating".equals(status)) return "creating";
         if (List.of("init", "part", "willexpire", "all", "reject", "cancel",
                 "deadline", "relieved", "exception").contains(status)) {

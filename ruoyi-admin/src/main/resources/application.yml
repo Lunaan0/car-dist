@@ -80,6 +80,7 @@ qizong:
     callback-replay-ttl-seconds: ${QIZONG_CALLBACK_REPLAY_TTL_SECONDS:604800}
     callback-allowed-hosts: ${QIZONG_CALLBACK_ALLOWED_HOSTS:}
     h5-allowed-hosts: ${QIZONG_H5_ALLOWED_HOSTS:}
+    resource-allowed-hosts: ${QIZONG_RESOURCE_ALLOWED_HOSTS:}
     simulation-enabled: ${QIZONG_SIMULATION_ENABLED:false}
     simulation-allowed: ${QIZONG_SIMULATION_ALLOWED:false}
     app-jump-url: ${QIZONG_APP_JUMP_URL:}

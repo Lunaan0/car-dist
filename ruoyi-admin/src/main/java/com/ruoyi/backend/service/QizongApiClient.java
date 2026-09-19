@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.ruoyi.backend.config.QizongProperties;
 import com.ruoyi.common.exception.ServiceException;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
 import java.net.URI;
@@ -18,6 +19,7 @@ import java.time.Clock;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.Map;
+import java.util.Set;
 import java.util.TreeMap;
 import java.util.stream.Collectors;
 
@@ -26,12 +28,19 @@ import java.util.stream.Collectors;
 @Slf4j
 public class QizongApiClient {
     private static final DateTimeFormatter TIMESTAMP_FORMAT = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
+    /** 只对不会创建新合同的查询/链接接口做很少次数的传输层重试。 */
+    private static final Set<String> RETRYABLE_APIS = Set.of(
+        "organizationIdentityInfo", "ChannelDescribeOrganizationSeals", "DescribeTemplates",
+        "ChannelCreateFlowSignUrl", "DescribeResourceUrlsByFlows");
+    private static final int QUERY_MAX_ATTEMPTS = 2;
 
     private final QizongProperties properties;
     private final ObjectMapper objectMapper;
     private final HttpClient httpClient;
     private final Clock clock;
 
+    /** Spring 运行时使用的构造器；四参数构造器保留给测试注入可控的 HTTP 客户端和时钟。 */
+    @Autowired
     public QizongApiClient(QizongProperties properties, ObjectMapper objectMapper) {
         this(properties, objectMapper,
             HttpClient.newBuilder().connectTimeout(java.time.Duration.ofMillis(properties.getConnectTimeoutMs())).build(),
@@ -61,6 +70,29 @@ public class QizongApiClient {
             || properties.getAppSecret() == null || properties.getAppSecret().isBlank()) {
             throw new ServiceException("企宗电子签 app_key 或 app_secret 未配置");
         }
+        int maxAttempts = RETRYABLE_APIS.contains(apiName.trim()) ? QUERY_MAX_ATTEMPTS : 1;
+        for (int attempt = 1; attempt <= maxAttempts; attempt++) {
+            try {
+                return callOnce(apiName, payload);
+            } catch (QizongApiTransportException exception) {
+                if (attempt >= maxAttempts) {
+                    throw exception;
+                }
+                try {
+                    Thread.sleep(80L * attempt);
+                } catch (InterruptedException interruptedException) {
+                    Thread.currentThread().interrupt();
+                    throw new QizongApiTransportException("企宗接口重试被中断：" + apiName,
+                        interruptedException);
+                }
+                log.debug("企宗查询接口传输失败，准备有限重试：name={}, attempt={}/{}",
+                    apiName, attempt, maxAttempts);
+            }
+        }
+        throw new ServiceException("企宗接口调用失败：" + apiName);
+    }
+
+    private JsonNode callOnce(String apiName, Map<String, ?> payload) {
         try {
             String dataJson = objectMapper.writeValueAsString(payload == null ? Map.of() : payload);
             String encodedData = URLEncoder.encode(dataJson, StandardCharsets.UTF_8);
@@ -86,10 +118,19 @@ public class QizongApiClient {
                 .build();
             HttpResponse<String> response = httpClient.send(request,
                 HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+            if (response.statusCode() == 429 || response.statusCode() >= 500) {
+                throw new QizongApiTransportException("企宗接口 HTTP 状态异常：" + response.statusCode());
+            }
             if (response.statusCode() < 200 || response.statusCode() >= 300) {
                 throw new ServiceException("企宗接口 HTTP 状态异常：" + response.statusCode());
             }
+            if (response.body() == null || response.body().isBlank()) {
+                throw new ServiceException("企宗接口返回空响应：" + apiName);
+            }
             JsonNode root = objectMapper.readTree(response.body());
+            if (root == null || !root.isObject()) {
+                throw new ServiceException("企宗接口返回非 JSON 对象：" + apiName);
+            }
             String code = root.path("code").asText();
             if (!"0".equals(code)) {
                 String message = firstText(root.path("message").asText(null), root.path("msg").asText(null),
@@ -100,9 +141,13 @@ public class QizongApiClient {
             return root;
         } catch (ServiceException exception) {
             throw exception;
+        } catch (QizongApiTransportException exception) {
+            throw exception;
         } catch (InterruptedException exception) {
             Thread.currentThread().interrupt();
-            throw new ServiceException("企宗接口调用被中断：" + apiName);
+            throw new QizongApiTransportException("企宗接口调用被中断：" + apiName, exception);
+        } catch (java.io.IOException exception) {
+            throw new QizongApiTransportException("企宗接口传输失败：" + apiName, exception);
         } catch (Exception exception) {
             throw new ServiceException("企宗接口调用失败：" + apiName + "，" + exception.getMessage());
         }
@@ -133,8 +178,17 @@ public class QizongApiClient {
     private URI resolveEndpoint() {
         String endpoint = properties.getEndpoint() == null ? "" : properties.getEndpoint().trim();
         if (endpoint.isBlank()) throw new ServiceException("企宗 API Endpoint 未配置");
-        if (!endpoint.startsWith("https://")) throw new ServiceException("企宗 API Endpoint 必须使用 HTTPS");
-        return URI.create(endpoint);
+        URI uri;
+        try {
+            uri = URI.create(endpoint);
+        } catch (IllegalArgumentException exception) {
+            throw new ServiceException("企宗 API Endpoint 格式无效");
+        }
+        if (!"https".equalsIgnoreCase(uri.getScheme()) || uri.getHost() == null
+            || uri.getHost().isBlank() || uri.getUserInfo() != null || uri.getFragment() != null) {
+            throw new ServiceException("企宗 API Endpoint 必须使用不含用户信息的 HTTPS 地址");
+        }
+        return uri;
     }
 
     private String valueOrDefault(String value, String fallback) {

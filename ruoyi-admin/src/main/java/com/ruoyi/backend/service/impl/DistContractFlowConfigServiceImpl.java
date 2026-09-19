@@ -47,6 +47,8 @@ import java.util.stream.Collectors;
 public class DistContractFlowConfigServiceImpl
         extends ServiceImpl<DistContractFlowConfigMapper, DistContractFlowConfig>
         implements IDistContractFlowConfigService {
+    /** 流程配置只描述企宗模板发起；本地模拟合同不读取这套配置。 */
+    private static final String QIZONG_PROVIDER_CODE = "qizong";
     private static final Set<String> ALLOWED_SOURCE_KEYS = Set.of(
         "orderId", "orderNo", "storeId", "storeName", "partyAName", "buyerUserId", "buyerName",
         "purchaseMode", "fullPaymentSelected", "loanSelected", "freeCarSelected", "totalAmountCents",
@@ -237,8 +239,12 @@ public class DistContractFlowConfigServiceImpl
 
     @Override
     public List<DistContractTemplate> templateOptions(String providerCode) {
+        String requestedProvider = StringUtils.hasText(providerCode) ? providerCode.trim() : QIZONG_PROVIDER_CODE;
+        if (!QIZONG_PROVIDER_CODE.equals(requestedProvider)) {
+            throw new ServiceException("流程模板供应商只能使用企宗电子签");
+        }
         return templateMapper.selectList(new LambdaQueryWrapper<DistContractTemplate>()
-            .eq(StringUtils.hasText(providerCode), DistContractTemplate::getProviderCode, providerCode)
+            .eq(DistContractTemplate::getProviderCode, QIZONG_PROVIDER_CODE)
             .orderByAsc(DistContractTemplate::getTemplateKey));
     }
 
@@ -361,7 +367,7 @@ public class DistContractFlowConfigServiceImpl
     private void copy(DistContractFlowConfigSaveDTO dto, DistContractFlowConfig entity) {
         entity.setConfigCode(dto.getConfigCode().trim());
         entity.setContractType(dto.getContractType().trim());
-        entity.setProviderCode(StringUtils.hasText(dto.getProviderCode()) ? dto.getProviderCode().trim() : "qizong");
+        entity.setProviderCode(QIZONG_PROVIDER_CODE);
         entity.setTemplateId(dto.getTemplateId());
         entity.setTemplateCode(trimToNull(dto.getTemplateCode()));
         entity.setTemplateVersion(trimToNull(dto.getTemplateVersion()));
@@ -387,6 +393,11 @@ public class DistContractFlowConfigServiceImpl
     }
 
     private void validateInput(DistContractFlowConfigSaveDTO dto, boolean publishing) {
+        String providerCode = dto == null || !StringUtils.hasText(dto.getProviderCode())
+            ? QIZONG_PROVIDER_CODE : dto.getProviderCode().trim();
+        if (!QIZONG_PROVIDER_CODE.equals(providerCode)) {
+            throw new ServiceException("流程配置供应商只能使用企宗电子签");
+        }
         if (!ALLOWED_CONTRACT_TYPES.contains(dto.getContractType())) throw new ServiceException("合同类型不支持");
         String scope = StringUtils.hasText(dto.getScopeType()) ? dto.getScopeType().toUpperCase() : "GLOBAL";
         if (!Set.of("GLOBAL", "COMPANY").contains(scope)) throw new ServiceException("流程范围只能是全局或主体");

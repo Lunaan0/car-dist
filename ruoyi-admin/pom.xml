@@ -771,6 +771,7 @@
                                 <testInclude>**/QizongSafetyGuardTest.java</testInclude>
                                 <testInclude>**/QizongTemplateMappingServiceTest.java</testInclude>
                                 <testInclude>**/QizongCutoverMigrationSqlTest.java</testInclude>
+                                <testInclude>**/ContractArchiveServiceQizongTest.java</testInclude>
                                 <testInclude>**/ContractFlowConfigResolverTest.java</testInclude>
                                 <testInclude>**/AppContractControllerTest.java</testInclude>
                             </testIncludes>
@@ -790,6 +791,7 @@
                                 <include>**/QizongSafetyGuardTest.java</include>
                                 <include>**/QizongTemplateMappingServiceTest.java</include>
                                 <include>**/QizongCutoverMigrationSqlTest.java</include>
+                                <include>**/ContractArchiveServiceQizongTest.java</include>
                                 <include>**/ContractFlowConfigResolverTest.java</include>
                                 <include>**/AppContractControllerTest.java</include>
                             </includes>

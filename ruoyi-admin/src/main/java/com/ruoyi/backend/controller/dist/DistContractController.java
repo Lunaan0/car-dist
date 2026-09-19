@@ -13,7 +13,6 @@ import com.ruoyi.backend.entity.vo.RegionPromotionContractRebuildVO;
 import com.ruoyi.backend.service.ContractManagementService;
 import com.ruoyi.backend.service.IDistContractSignRecordService;
 import com.ruoyi.backend.service.QizongTestContractService;
-import com.ruoyi.common.annotation.Anonymous;
 import com.ruoyi.common.annotation.Log;
 import com.ruoyi.common.core.domain.Result;
 import com.ruoyi.common.enums.BusinessType;
@@ -139,7 +138,7 @@ public class DistContractController {
      * 后台按企业主体查询企宗电子签模板角色，用返回的角色键保存公司×模板映射。
      * 该接口不会向浏览器返回企宗密钥或企业签署人敏感信息。
      */
-    @Anonymous
+    @PreAuthorize("@ss.hasPermi('dist:contractFlowConfig:query')")
     @GetMapping("/electronic-sign/template-roles")
     public Result<Map<String, Object>> electronicSignTemplateRoles(@RequestParam Long companyId,
                                                                     @RequestParam String templateId) {

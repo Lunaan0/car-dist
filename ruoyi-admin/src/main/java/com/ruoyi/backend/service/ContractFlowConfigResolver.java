@@ -38,6 +38,9 @@ public class ContractFlowConfigResolver {
     public DistContractFlowConfig resolve(String contractType, String providerCode,
                                           Long companyId, String companyType,
                                           String roleType, String bizType) {
+        if (!QizongTemplateMappingService.PROVIDER_CODE.equals(providerCode)) {
+            throw new ServiceException("电子签流程供应商只能使用企宗电子签");
+        }
         List<DistContractFlowConfig> candidates = configMapper.selectList(
             new LambdaQueryWrapper<DistContractFlowConfig>()
                 .eq(DistContractFlowConfig::getContractType, contractType)

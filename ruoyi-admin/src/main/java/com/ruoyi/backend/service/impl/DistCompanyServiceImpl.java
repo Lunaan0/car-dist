@@ -52,6 +52,11 @@ import java.util.LinkedHashMap;
 public class DistCompanyServiceImpl extends ServiceImpl<DistCompanyMapper, DistCompany>
     implements IDistCompanyService {
 
+    /** 合同模板映射运行时只允许企宗；本地模拟不是模板供应商配置。 */
+    private static final String QIZONG_PROVIDER_CODE = "qizong";
+    private static final List<String> ALLOWED_MAPPING_VALUE_TYPES = List.of("TEXT", "NUMBER", "BOOLEAN", "DATE");
+    private static final List<String> ALLOWED_MAPPING_TRANSFORM_TYPES = List.of(
+        "TEXT", "MONEY_CENTS", "BOOLEAN", "DATE");
     private static final List<String> COMPANY_TYPES = List.of("group", "province", "city", "district", "store");
     private static final Map<String, String> PARENT_TYPES = Map.of(
         "province", "group",
@@ -290,8 +295,12 @@ public class DistCompanyServiceImpl extends ServiceImpl<DistCompanyMapper, DistC
 
     @Override
     public List<DistContractTemplate> listTemplates(String providerCode, String enabled) {
+        String requestedProvider = StringUtils.hasText(providerCode) ? providerCode.trim() : QIZONG_PROVIDER_CODE;
+        if (!QIZONG_PROVIDER_CODE.equals(requestedProvider)) {
+            throw new ServiceException("合同模板供应商只能使用企宗电子签");
+        }
         List<DistContractTemplate> templates = templateMapper.selectList(new LambdaQueryWrapper<DistContractTemplate>()
-            .eq(StringUtils.hasText(providerCode), DistContractTemplate::getProviderCode, providerCode)
+            .eq(DistContractTemplate::getProviderCode, QIZONG_PROVIDER_CODE)
             .eq(StringUtils.hasText(enabled), DistContractTemplate::getEnabled, enabled)
             .orderByAsc(DistContractTemplate::getTemplateKey));
         templates.forEach(template -> template.setFieldMappings(loadTemplateMappings(template.getId())));
@@ -305,10 +314,18 @@ public class DistCompanyServiceImpl extends ServiceImpl<DistCompanyMapper, DistC
         if (entity == null) {
             throw new ServiceException("合同模板不存在");
         }
+        if (StringUtils.hasText(dto.getProviderCode())
+            && !QIZONG_PROVIDER_CODE.equals(dto.getProviderCode().trim())) {
+            throw new ServiceException("合同模板供应商只能使用企宗电子签");
+        }
+        if (entity.getId() != null && StringUtils.hasText(entity.getProviderCode())
+            && !QIZONG_PROVIDER_CODE.equals(entity.getProviderCode().trim())) {
+            throw new ServiceException("历史非企宗合同模板不能继续维护");
+        }
         BeanUtils.copyProperties(dto, entity, "id", "fieldMappings");
         entity.setTemplateKey(dto.getTemplateKey().trim());
         entity.setTemplateName(dto.getTemplateName().trim());
-        entity.setProviderCode(StringUtils.hasText(dto.getProviderCode()) ? dto.getProviderCode().trim() : "qizong");
+        entity.setProviderCode(QIZONG_PROVIDER_CODE);
         entity.setEnabled(StringUtils.hasText(dto.getEnabled()) ? dto.getEnabled() : "1");
         entity.setUpdateBy(SecurityUtils.getUsername());
         if (entity.getId() == null) {
@@ -529,16 +546,30 @@ public class DistCompanyServiceImpl extends ServiceImpl<DistCompanyMapper, DistC
             if (seenComponents.put(componentId, Boolean.TRUE) != null) {
                 throw new ServiceException("模板字段映射控件不能重复：" + componentId);
             }
+            String valueType = StringUtils.hasText(dto.getValueType())
+                ? dto.getValueType().trim().toUpperCase(java.util.Locale.ROOT) : "TEXT";
+            String transformType = StringUtils.hasText(dto.getTransformType())
+                ? dto.getTransformType().trim().toUpperCase(java.util.Locale.ROOT) : "TEXT";
+            if (!ALLOWED_MAPPING_VALUE_TYPES.contains(valueType)) {
+                throw new ServiceException("模板字段值类型不支持：" + valueType);
+            }
+            if (!ALLOWED_MAPPING_TRANSFORM_TYPES.contains(transformType)) {
+                throw new ServiceException("模板字段转换方式不支持：" + transformType);
+            }
+            String enabled = StringUtils.hasText(dto.getEnabled()) ? dto.getEnabled().trim() : "1";
+            if (!"0".equals(enabled) && !"1".equals(enabled)) {
+                throw new ServiceException("模板字段启用状态只能是 0 或 1");
+            }
             DistContractTemplateFieldMapping entity = new DistContractTemplateFieldMapping();
             entity.setTemplateId(templateId);
             entity.setComponentId(componentId);
             entity.setSourceKey(dynamicValue ? dto.getSourceKey().trim() : null);
-            entity.setValueType(StringUtils.hasText(dto.getValueType()) ? dto.getValueType().trim() : "TEXT");
-            entity.setTransformType(StringUtils.hasText(dto.getTransformType()) ? dto.getTransformType().trim() : "TEXT");
+            entity.setValueType(valueType);
+            entity.setTransformType(transformType);
             entity.setRequired(Boolean.TRUE.equals(dto.getRequired()));
             // 固定值按后台原文发送给企宗，不能擅自裁剪可能有业务含义的首尾空格。
             entity.setDefaultValue(fixedValue ? dto.getDefaultValue() : null);
-            entity.setEnabled(StringUtils.hasText(dto.getEnabled()) ? dto.getEnabled().trim() : "1");
+            entity.setEnabled(enabled);
             entity.setCreateBy(SecurityUtils.getUsername());
             entity.setUpdateBy(SecurityUtils.getUsername());
             templateFieldMappingMapper.insert(entity);

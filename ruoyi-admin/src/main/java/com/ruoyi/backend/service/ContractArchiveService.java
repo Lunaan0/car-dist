@@ -3,6 +3,7 @@ package com.ruoyi.backend.service;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.ruoyi.backend.entity.domain.DistContractSignRecord;
+import com.ruoyi.backend.config.QizongProperties;
 import com.ruoyi.backend.enums.ContractStatus;
 import com.ruoyi.backend.mapper.DistContractSignRecordMapper;
 import com.ruoyi.backend.service.impl.LocalSimulationElectronicSignProvider;
@@ -40,6 +41,8 @@ public class ContractArchiveService {
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private ElectronicSignProviderRegistry electronicSignProviderRegistry;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private QizongProperties qizongProperties;
 
     public ContractArchiveResult archiveSimulation(DistContractSignRecord record, LocalDateTime signedAt) {
         byte[] pdf = contractPdfRenderer.renderSimulation(record, signedAt);
@@ -96,14 +99,16 @@ public class ContractArchiveService {
                 LocalDateTime signedAt = record.getSignedAt() == null ? LocalDateTime.now() : record.getSignedAt();
                 result = archiveSimulationForClaim(record, signedAt, claim.claimToken());
             } else if ("qizong".equals(record.getProviderCode())) {
-                String completedContractUrl = record.getContractUrl();
-                if (completedContractUrl == null || completedContractUrl.isBlank()) {
-                    if (electronicSignProviderRegistry == null) {
-                        throw new ServiceException("企宗电子签归档提供方未配置");
-                    }
-                    completedContractUrl = electronicSignProviderRegistry.require("qizong")
-                        .getCompletedContractUrl(record);
+                /*
+                 * 企宗资源链接只有约五分钟有效，不能复用回调或上一次重试留下的短时地址。
+                 * 每次归档 claim 都重新查询 DescribeResourceUrlsByFlows；合同表中的
+                 * contractUrl 只作为历史兼容字段，不再作为企宗下载地址来源。
+                 */
+                if (electronicSignProviderRegistry == null) {
+                    throw new ServiceException("企宗电子签归档提供方未配置");
                 }
+                String completedContractUrl = electronicSignProviderRegistry.require("qizong")
+                    .getCompletedContractUrl(record);
                 result = archiveQizongForClaim(record, completedContractUrl, claim.claimToken());
             } else {
                 throw new ServiceException("当前电子签约提供方不支持合同归档：" + record.getProviderCode());
@@ -113,10 +118,8 @@ public class ContractArchiveService {
             return true;
         } catch (RuntimeException exception) {
             archiveStateService.markFailed(record.getId(), claim.claimToken(), record.getArchiveRetryCount(), exception);
-            // 每个 claim 使用不可变对象键，旧实例 CAS 失效时只能删除自己的孤儿对象，不会影响接管实例。
-            if (result != null) {
-                deleteOrphanQuietly(result);
-            }
+            // 归档对象键按合同/供应商/渲染版本固定；重试会覆盖同一对象，不能在 CAS 失败时
+            // 删除它，因为该对象可能已经由接管实例成功写入并被当前合同引用。
             throw exception;
         }
     }
@@ -215,7 +218,6 @@ public class ContractArchiveService {
                 replacement = archiveSimulationForClaim(source,
                     source.getSignedAt() == null ? now : source.getSignedAt(), claim.claimToken());
                 if (!archiveStateService.markPresentationUpgradeReady(source, claim.claimToken(), replacement)) {
-                    deleteOrphanQuietly(replacement);
                     continue;
                 }
                 processed++;
@@ -228,9 +230,6 @@ public class ContractArchiveService {
                 }
             } catch (RuntimeException exception) {
                 archiveStateService.markPresentationUpgradeFailed(source, claim.claimToken(), exception);
-                if (replacement != null) {
-                    deleteOrphanQuietly(replacement);
-                }
             }
         }
         return processed;
@@ -303,7 +302,7 @@ public class ContractArchiveService {
         try {
             URI uri = URI.create(completedContractUrl);
             validateRemoteArchiveUri(uri);
-            HttpURLConnection connection = (HttpURLConnection) uri.toURL().openConnection();
+            HttpURLConnection connection = openRemoteConnection(uri);
             connection.setInstanceFollowRedirects(false);
             connection.setConnectTimeout(10_000);
             connection.setReadTimeout(30_000);
@@ -314,6 +313,9 @@ public class ContractArchiveService {
             }
             if (status < 200 || status >= 300) {
                 throw new ServiceException("下载企宗已签合同失败，HTTP 状态=" + status);
+            }
+            if (!isPdfContentType(connection.getContentType())) {
+                throw new ServiceException("企宗已签合同响应 Content-Type 不是 PDF");
             }
             long contentLength = connection.getContentLengthLong();
             if (contentLength > MAX_REMOTE_PDF_BYTES) {
@@ -335,10 +337,30 @@ public class ContractArchiveService {
         }
     }
 
+    /**
+     * 单独封装连接创建，生产实现仍然只允许经过上面的 HTTPS、白名单和 DNS 校验；
+     * 测试可以在不访问外网的情况下验证响应大小、Content-Type 和 PDF 魔数校验。
+     */
+    protected HttpURLConnection openRemoteConnection(URI uri) throws java.io.IOException {
+        return (HttpURLConnection) uri.toURL().openConnection();
+    }
+
+    private boolean isPdfContentType(String contentType) {
+        if (contentType == null || contentType.isBlank()) {
+            return false;
+        }
+        String mediaType = contentType.split(";", 2)[0].trim().toLowerCase(java.util.Locale.ROOT);
+        // 部分对象存储会以 octet-stream 返回二进制 PDF，最终仍以魔数做第二道确认。
+        return "application/pdf".equals(mediaType) || "application/octet-stream".equals(mediaType);
+    }
+
     private void validateRemoteArchiveUri(URI uri) throws Exception {
         if (uri == null || !"https".equalsIgnoreCase(uri.getScheme())
             || uri.getHost() == null || uri.getHost().isBlank() || uri.getUserInfo() != null) {
             throw new ServiceException("电子签已签合同归档地址非法");
+        }
+        if (qizongProperties == null || !isAllowedResourceHost(uri.getHost())) {
+            throw new ServiceException("企宗已签合同归档地址不在资源域名白名单内");
         }
         if (uri.getPort() > 65535) {
             throw new ServiceException("电子签已签合同归档地址端口非法");
@@ -348,6 +370,15 @@ public class ContractArchiveService {
                 throw new ServiceException("电子签已签合同归档地址禁止访问内网");
             }
         }
+    }
+
+    private boolean isAllowedResourceHost(String host) {
+        if (qizongProperties.getResourceAllowedHosts() == null) return false;
+        String normalized = host.trim().toLowerCase(java.util.Locale.ROOT);
+        return qizongProperties.getResourceAllowedHosts().stream()
+            .filter(value -> value != null && !value.isBlank())
+            .map(value -> value.trim().toLowerCase(java.util.Locale.ROOT))
+            .anyMatch(allowed -> normalized.equals(allowed) || normalized.endsWith("." + allowed));
     }
 
     private boolean isPrivateOrLocalAddress(InetAddress address) {
@@ -372,24 +403,13 @@ public class ContractArchiveService {
         LocalDateTime signedAt = record.getSignedAt() == null ? LocalDateTime.now() : record.getSignedAt();
         String fileName = record.getContractNo() + ".pdf";
         String provider = record.getProviderCode() == null ? "unknown" : record.getProviderCode();
-        String attemptSegment = archiveAttemptId == null || archiveAttemptId.isBlank() ? "presentation" : archiveAttemptId;
+        // 归档重试必须复用同一个对象键，避免短时 URL 或 MQ 重试生成不可控的对象堆积。
+        // claimToken 只用于数据库租约，不参与对象身份；同一渲染版本写入同一对象是幂等的。
         String objectKey = "contracts/" + signedAt.getYear() + "/" + record.getId() + "/" + provider
-            + "/" + renderVersion + "/" + attemptSegment + "/" + fileName;
+            + "/" + renderVersion + "/" + fileName;
         ObjectStorageUploadVo upload = objectStorageService.putBytes(pdf, objectKey, "application/pdf",
             ObjectStorageAccessPolicy.PRIVATE);
         return new ContractArchiveResult(upload.getBucket(), upload.getObjectKey(), fileName, sha256(pdf), renderVersion);
-    }
-
-    private void deleteOrphanQuietly(ContractArchiveResult result) {
-        try {
-            objectStorageService.delete(result.bucket(), result.objectKey());
-        } catch (Exception cleanupException) {
-            // 对象键中包含 claim token，后续可按 contracts/{year}/{record}/{provider}/{version}/{claimToken}/ 扫描补偿。
-            // 清理失败不影响签署事实和消费死信可见性，保留日志供对象存储生命周期规则或人工扫描处理。
-            org.slf4j.LoggerFactory.getLogger(ContractArchiveService.class)
-                .warn("合同归档 CAS 失败后的孤儿对象清理失败，bucket={}, objectKey={}",
-                    result.bucket(), result.objectKey(), cleanupException);
-        }
     }
 
     private DistContractSignRecord requireRecord(Long recordId) {

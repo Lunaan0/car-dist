@@ -62,6 +62,10 @@ public class QizongTemplateMappingService {
         if (entity == null) {
             throw new ServiceException("企宗电子签映射不存在");
         }
+        if (entity.getId() != null && StringUtils.isNotEmpty(entity.getProviderCode())
+            && !PROVIDER_CODE.equals(entity.getProviderCode().trim())) {
+            throw new ServiceException("历史非企宗电子签映射不能继续维护");
+        }
 
         String templateKey = dto.getTemplateKey().trim();
         String companyType = normalize(dto.getApplicableCompanyType());
@@ -185,6 +189,10 @@ public class QizongTemplateMappingService {
     private void validate(DistContractTemplateSaveDTO dto) {
         if (dto == null || !StringUtils.isNotEmpty(dto.getTemplateKey())) {
             throw new ServiceException("合同类型不能为空");
+        }
+        if (StringUtils.isNotEmpty(dto.getProviderCode())
+            && !PROVIDER_CODE.equals(dto.getProviderCode().trim())) {
+            throw new ServiceException("电子签模板映射供应商只能使用企宗电子签");
         }
         ContractType contractType = ContractType.getByValue(dto.getTemplateKey().trim());
         if (contractType == null) {

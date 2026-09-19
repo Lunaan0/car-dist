@@ -37,6 +37,8 @@ public class QizongProperties {
     private int callbackReplayTtlSeconds = 604_800;
     /** 企宗返回的 H5 链接主机白名单，空值表示后端拒绝生成可打开的链接。 */
     private List<String> h5AllowedHosts = new ArrayList<>();
+    /** 企宗已签 PDF 资源下载主机白名单，空值表示归档消费者拒绝下载。 */
+    private List<String> resourceAllowedHosts = new ArrayList<>();
     /** 可由网关注入的回调来源主机白名单；企宗未提供固定网段时不在应用层猜测。 */
     private List<String> callbackAllowedHosts = new ArrayList<>();
 

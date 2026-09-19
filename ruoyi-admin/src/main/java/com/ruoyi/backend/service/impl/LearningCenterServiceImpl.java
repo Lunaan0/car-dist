@@ -12,7 +12,7 @@ import com.ruoyi.backend.entity.dto.LearningProgressSaveDTO;
 import com.ruoyi.backend.entity.vo.LearningCategoryVO;
 import com.ruoyi.backend.entity.vo.LearningContentVO;
 import com.ruoyi.backend.entity.vo.LearningProgressVO;
-import com.ruoyi.backend.enums.LearningCenterConstants;
+import com.ruoyi.backend.constants.LearningCenterConstant;
 import com.ruoyi.backend.mapper.DistLearningCategoryMapper;
 import com.ruoyi.backend.mapper.DistLearningContentMapper;
 import com.ruoyi.backend.mapper.DistLearningProgressMapper;
@@ -118,7 +118,7 @@ public class LearningCenterServiceImpl implements ILearningCenterService {
     public Long addContent(LearningContentSaveDTO saveDTO) {
         DistLearningContent content = new DistLearningContent();
         fillEditableContent(content, saveDTO);
-        content.setPublishStatus(LearningCenterConstants.STATUS_DRAFT);
+        content.setPublishStatus(LearningCenterConstant.STATUS_DRAFT);
         content.setDelFlag("0");
         contentMapper.insert(content);
         return content.getId();
@@ -131,7 +131,7 @@ public class LearningCenterServiceImpl implements ILearningCenterService {
             throw new ServiceException("编辑学习内容时内容ID不能为空");
         }
         DistLearningContent content = requireContent(saveDTO.getId());
-        if (LearningCenterConstants.STATUS_PUBLISHED.equals(content.getPublishStatus())) {
+        if (LearningCenterConstant.STATUS_PUBLISHED.equals(content.getPublishStatus())) {
             throw new ServiceException("已发布内容不可直接修改，请先下架；政策更新请复制新版本");
         }
         fillEditableContent(content, saveDTO);
@@ -149,7 +149,7 @@ public class LearningCenterServiceImpl implements ILearningCenterService {
         if (contents.size() != idList.size()) {
             throw new ServiceException("部分学习内容不存在或已删除");
         }
-        if (contents.stream().anyMatch(item -> !LearningCenterConstants.STATUS_DRAFT.equals(item.getPublishStatus()))) {
+        if (contents.stream().anyMatch(item -> !LearningCenterConstant.STATUS_DRAFT.equals(item.getPublishStatus()))) {
             throw new ServiceException("仅草稿内容可以删除，已发布内容请先下架");
         }
         contentMapper.deleteBatchIds(idList);
@@ -164,11 +164,11 @@ public class LearningCenterServiceImpl implements ILearningCenterService {
             throw new ServiceException("所属学习分类已停用，无法发布");
         }
         validateCompleteContent(content, category.getCategoryCode());
-        if (LearningCenterConstants.CATEGORY_POLICY.equals(category.getCategoryCode())) {
+        if (LearningCenterConstant.CATEGORY_POLICY.equals(category.getCategoryCode())) {
             closePreviousOpenPolicyVersion(content);
             validatePolicyTimeOverlap(content);
         }
-        content.setPublishStatus(LearningCenterConstants.STATUS_PUBLISHED);
+        content.setPublishStatus(LearningCenterConstant.STATUS_PUBLISHED);
         content.setPublishTime(LocalDateTime.now());
         contentMapper.updateById(content);
     }
@@ -176,10 +176,10 @@ public class LearningCenterServiceImpl implements ILearningCenterService {
     @Override
     public void offlineContent(Long id) {
         DistLearningContent content = requireContent(id);
-        if (!LearningCenterConstants.STATUS_PUBLISHED.equals(content.getPublishStatus())) {
+        if (!LearningCenterConstant.STATUS_PUBLISHED.equals(content.getPublishStatus())) {
             throw new ServiceException("只有已发布内容可以下架");
         }
-        content.setPublishStatus(LearningCenterConstants.STATUS_OFFLINE);
+        content.setPublishStatus(LearningCenterConstant.STATUS_OFFLINE);
         contentMapper.updateById(content);
     }
 
@@ -188,7 +188,7 @@ public class LearningCenterServiceImpl implements ILearningCenterService {
     public Long copyPolicyVersion(Long id) {
         DistLearningContent source = requireContent(id);
         DistLearningCategory category = requireCategory(source.getCategoryId());
-        if (!LearningCenterConstants.CATEGORY_POLICY.equals(category.getCategoryCode())) {
+        if (!LearningCenterConstant.CATEGORY_POLICY.equals(category.getCategoryCode())) {
             throw new ServiceException("只有政策内容支持复制新版本");
         }
         DistLearningContent target = new DistLearningContent();
@@ -198,7 +198,7 @@ public class LearningCenterServiceImpl implements ILearningCenterService {
         target.setTitle(nextTitle.length() > 100 ? nextTitle.substring(0, 100) : nextTitle);
         target.setVersionNo(nextVersion(source.getVersionNo()));
         target.setPreviousContentId(source.getId());
-        target.setPublishStatus(LearningCenterConstants.STATUS_DRAFT);
+        target.setPublishStatus(LearningCenterConstant.STATUS_DRAFT);
         target.setPublishTime(null);
         target.setEffectiveStartTime(null);
         target.setEffectiveEndTime(null);
@@ -289,13 +289,13 @@ public class LearningCenterServiceImpl implements ILearningCenterService {
         progress.setFirstLearnTime(existing == null ? now : existing.getFirstLearnTime());
         int submittedPercent = saveDTO.getProgressPercent() == null ? 0 : saveDTO.getProgressPercent();
         int currentPercent = existing == null || existing.getProgressPercent() == null ? 0 : existing.getProgressPercent();
-        boolean autoCompleted = !LearningCenterConstants.CONTENT_PDF.equals(content.getContentType()) && submittedPercent >= 90;
+        boolean autoCompleted = !LearningCenterConstant.CONTENT_PDF.equals(content.getContentType()) && submittedPercent >= 90;
         boolean completed = Boolean.TRUE.equals(saveDTO.getCompleted()) || autoCompleted
-            || (existing != null && LearningCenterConstants.PROGRESS_COMPLETED.equals(existing.getLearningStatus()));
+            || (existing != null && LearningCenterConstant.PROGRESS_COMPLETED.equals(existing.getLearningStatus()));
         progress.setProgressPercent(completed ? 100 : Math.max(currentPercent, submittedPercent));
         progress.setLastPosition(saveDTO.getLastPosition() == null
             ? (existing == null ? BigDecimal.ZERO : existing.getLastPosition()) : saveDTO.getLastPosition());
-        progress.setLearningStatus(completed ? LearningCenterConstants.PROGRESS_COMPLETED : LearningCenterConstants.PROGRESS_LEARNING);
+        progress.setLearningStatus(completed ? LearningCenterConstant.PROGRESS_COMPLETED : LearningCenterConstant.PROGRESS_LEARNING);
         progress.setLastLearnTime(now);
         progress.setCompletedTime(completed
             ? (existing != null && existing.getCompletedTime() != null ? existing.getCompletedTime() : now) : null);
@@ -309,7 +309,7 @@ public class LearningCenterServiceImpl implements ILearningCenterService {
     private void fillEditableContent(DistLearningContent content, LearningContentSaveDTO saveDTO) {
         DistLearningCategory category = requireCategoryByCode(saveDTO.getCategoryCode(), false);
         String contentType = normalize(saveDTO.getContentType());
-        if (!LearningCenterConstants.CONTENT_TYPES.contains(contentType)) {
+        if (!LearningCenterConstant.CONTENT_TYPES.contains(contentType)) {
             throw new ServiceException("学习内容类型不合法");
         }
         content.setCategoryId(category.getId());
@@ -318,17 +318,17 @@ public class LearningCenterServiceImpl implements ILearningCenterService {
         content.setTag(trimToNull(saveDTO.getTag()));
         content.setEstimatedMinutes(saveDTO.getEstimatedMinutes());
         content.setContentType(contentType);
-        content.setContentHtml(LearningCenterConstants.CONTENT_RICH_TEXT.equals(contentType)
+        content.setContentHtml(LearningCenterConstant.CONTENT_RICH_TEXT.equals(contentType)
             ? sanitizeHtml(saveDTO.getContentHtml()) : null);
         validateOwnedObjectKey(saveDTO.getCoverObjectKey(), "cover", false);
         content.setCoverObjectKey(trimToNull(saveDTO.getCoverObjectKey()));
-        if (LearningCenterConstants.CONTENT_RICH_TEXT.equals(contentType)) {
+        if (LearningCenterConstant.CONTENT_RICH_TEXT.equals(contentType)) {
             content.setMediaBucket(null);
             content.setMediaObjectKey(null);
             content.setMediaAccessPolicy(null);
         } else {
             validateOwnedObjectKey(saveDTO.getMediaObjectKey(),
-                LearningCenterConstants.CONTENT_VIDEO.equals(contentType) ? "video" : "pdf", true);
+                LearningCenterConstant.CONTENT_VIDEO.equals(contentType) ? "video" : "pdf", true);
             String accessPolicy = normalize(saveDTO.getMediaAccessPolicy());
             if (!ObjectStorageAccessPolicy.PUBLIC.name().equals(accessPolicy)
                     && !ObjectStorageAccessPolicy.PRIVATE.name().equals(accessPolicy)) {
@@ -339,7 +339,7 @@ public class LearningCenterServiceImpl implements ILearningCenterService {
             content.setMediaAccessPolicy(accessPolicy);
         }
         content.setSortOrder(saveDTO.getSortOrder());
-        if (LearningCenterConstants.CATEGORY_POLICY.equals(category.getCategoryCode())) {
+        if (LearningCenterConstant.CATEGORY_POLICY.equals(category.getCategoryCode())) {
             content.setPolicyCode(normalize(saveDTO.getPolicyCode()));
             content.setVersionNo(trim(saveDTO.getVersionNo()));
             content.setEffectiveStartTime(saveDTO.getEffectiveStartTime());
@@ -355,14 +355,14 @@ public class LearningCenterServiceImpl implements ILearningCenterService {
     }
 
     private void validateCompleteContent(DistLearningContent content, String categoryCode) {
-        if (LearningCenterConstants.CONTENT_RICH_TEXT.equals(content.getContentType())) {
+        if (LearningCenterConstant.CONTENT_RICH_TEXT.equals(content.getContentType())) {
             if (StringUtils.isEmpty(stripTags(content.getContentHtml()))) {
                 throw new ServiceException("富文本正文不能为空");
             }
         } else if (StringUtils.isEmpty(content.getMediaBucket()) || StringUtils.isEmpty(content.getMediaObjectKey())) {
             throw new ServiceException("视频或PDF内容必须先上传对应文件");
         }
-        if (LearningCenterConstants.CATEGORY_POLICY.equals(categoryCode)) {
+        if (LearningCenterConstant.CATEGORY_POLICY.equals(categoryCode)) {
             if (StringUtils.isEmpty(content.getPolicyCode()) || StringUtils.isEmpty(content.getVersionNo())
                     || content.getEffectiveStartTime() == null) {
                 throw new ServiceException("政策内容必须填写政策编码、版本号和生效时间");
@@ -377,7 +377,7 @@ public class LearningCenterServiceImpl implements ILearningCenterService {
     private void validatePolicyTimeOverlap(DistLearningContent current) {
         List<DistLearningContent> versions = contentMapper.selectList(new LambdaQueryWrapper<DistLearningContent>()
             .eq(DistLearningContent::getPolicyCode, current.getPolicyCode())
-            .eq(DistLearningContent::getPublishStatus, LearningCenterConstants.STATUS_PUBLISHED)
+            .eq(DistLearningContent::getPublishStatus, LearningCenterConstant.STATUS_PUBLISHED)
             .ne(current.getId() != null, DistLearningContent::getId, current.getId()));
         for (DistLearningContent other : versions) {
             boolean currentStartsBeforeOtherEnds = other.getEffectiveEndTime() == null
@@ -398,7 +398,7 @@ public class LearningCenterServiceImpl implements ILearningCenterService {
         List<DistLearningContent> openVersions = contentMapper.selectList(
             new LambdaQueryWrapper<DistLearningContent>()
                 .eq(DistLearningContent::getPolicyCode, current.getPolicyCode())
-                .eq(DistLearningContent::getPublishStatus, LearningCenterConstants.STATUS_PUBLISHED)
+                .eq(DistLearningContent::getPublishStatus, LearningCenterConstant.STATUS_PUBLISHED)
                 .isNull(DistLearningContent::getEffectiveEndTime)
                 .ne(current.getId() != null, DistLearningContent::getId, current.getId()));
         for (DistLearningContent previous : openVersions) {
@@ -415,8 +415,8 @@ public class LearningCenterServiceImpl implements ILearningCenterService {
         LocalDateTime now = LocalDateTime.now();
         LambdaQueryWrapper<DistLearningContent> query = new LambdaQueryWrapper<DistLearningContent>()
             .eq(DistLearningContent::getCategoryId, category.getId())
-            .eq(DistLearningContent::getPublishStatus, LearningCenterConstants.STATUS_PUBLISHED);
-        if (!LearningCenterConstants.CATEGORY_POLICY.equals(category.getCategoryCode())) {
+            .eq(DistLearningContent::getPublishStatus, LearningCenterConstant.STATUS_PUBLISHED);
+        if (!LearningCenterConstant.CATEGORY_POLICY.equals(category.getCategoryCode())) {
             return query;
         }
         if (history) {
@@ -430,10 +430,10 @@ public class LearningCenterServiceImpl implements ILearningCenterService {
 
     private void validateAppReadable(DistLearningContent content, DistLearningCategory category) {
         if (!"0".equals(category.getStatus())
-                || !LearningCenterConstants.STATUS_PUBLISHED.equals(content.getPublishStatus())) {
+                || !LearningCenterConstant.STATUS_PUBLISHED.equals(content.getPublishStatus())) {
             throw new ServiceException("学习内容不存在或已下架");
         }
-        if (LearningCenterConstants.CATEGORY_POLICY.equals(category.getCategoryCode())
+        if (LearningCenterConstant.CATEGORY_POLICY.equals(category.getCategoryCode())
                 && (content.getEffectiveStartTime() == null
                 || content.getEffectiveStartTime().isAfter(LocalDateTime.now()))) {
             throw new ServiceException("该政策尚未生效");
@@ -459,12 +459,12 @@ public class LearningCenterServiceImpl implements ILearningCenterService {
             .in(DistLearningProgress::getContentId, contentIds)
             .orderByDesc(DistLearningProgress::getLastLearnTime));
         Set<Long> completedIds = progressList.stream()
-            .filter(item -> LearningCenterConstants.PROGRESS_COMPLETED.equals(item.getLearningStatus()))
+            .filter(item -> LearningCenterConstant.PROGRESS_COMPLETED.equals(item.getLearningStatus()))
             .map(DistLearningProgress::getContentId).collect(Collectors.toSet());
         view.setCompletedCount((long) completedIds.size());
         view.setProgressPercent(percent(completedIds.size(), contents.size()));
         DistLearningProgress continuing = progressList.stream()
-            .filter(item -> LearningCenterConstants.PROGRESS_LEARNING.equals(item.getLearningStatus()))
+            .filter(item -> LearningCenterConstant.PROGRESS_LEARNING.equals(item.getLearningStatus()))
             .findFirst().orElse(null);
         Long continueId = continuing == null
             ? contents.stream().map(DistLearningContent::getId).filter(id -> !completedIds.contains(id)).findFirst().orElse(null)
@@ -502,7 +502,7 @@ public class LearningCenterServiceImpl implements ILearningCenterService {
                 .eq(DistLearningProgress::getContentId, content.getId()));
             Long completed = progressMapper.selectCount(new LambdaQueryWrapper<DistLearningProgress>()
                 .eq(DistLearningProgress::getContentId, content.getId())
-                .eq(DistLearningProgress::getLearningStatus, LearningCenterConstants.PROGRESS_COMPLETED));
+                .eq(DistLearningProgress::getLearningStatus, LearningCenterConstant.PROGRESS_COMPLETED));
             view.setLearningUserCount(learners);
             view.setCompletedCount(completed);
             view.setCompletionRate(percent(completed, learners));
@@ -538,7 +538,7 @@ public class LearningCenterServiceImpl implements ILearningCenterService {
             new LambdaQueryWrapper<DistLearningProgress>()
                 .eq(DistLearningProgress::getUserId, progress.getUserId())
                 .in(DistLearningProgress::getContentId, currentContentIds)
-                .eq(DistLearningProgress::getLearningStatus, LearningCenterConstants.PROGRESS_COMPLETED));
+                .eq(DistLearningProgress::getLearningStatus, LearningCenterConstant.PROGRESS_COMPLETED));
         view.setCategoryContentCount(total);
         view.setCategoryCompletedCount(completed);
         view.setCategoryProgressPercent(percent(completed, total));
@@ -555,7 +555,7 @@ public class LearningCenterServiceImpl implements ILearningCenterService {
 
     private DistLearningCategory requireCategoryByCode(String categoryCode, boolean enabledOnly) {
         String normalized = normalize(categoryCode);
-        if (!LearningCenterConstants.CATEGORY_CODES.contains(normalized)) {
+        if (!LearningCenterConstant.CATEGORY_CODES.contains(normalized)) {
             throw new ServiceException("学习分类编码不合法");
         }
         DistLearningCategory category = categoryMapper.selectOne(new LambdaQueryWrapper<DistLearningCategory>()
@@ -575,19 +575,19 @@ public class LearningCenterServiceImpl implements ILearningCenterService {
     }
 
     private void validateOptionalCategoryCode(String value) {
-        if (StringUtils.isNotEmpty(value) && !LearningCenterConstants.CATEGORY_CODES.contains(normalize(value))) {
+        if (StringUtils.isNotEmpty(value) && !LearningCenterConstant.CATEGORY_CODES.contains(normalize(value))) {
             throw new ServiceException("学习分类编码不合法");
         }
     }
 
     private void validateOptionalContentType(String value) {
-        if (StringUtils.isNotEmpty(value) && !LearningCenterConstants.CONTENT_TYPES.contains(normalize(value))) {
+        if (StringUtils.isNotEmpty(value) && !LearningCenterConstant.CONTENT_TYPES.contains(normalize(value))) {
             throw new ServiceException("学习内容类型不合法");
         }
     }
 
     private void validateOptionalPublishStatus(String value) {
-        if (StringUtils.isNotEmpty(value) && !LearningCenterConstants.PUBLISH_STATUSES.contains(normalize(value))) {
+        if (StringUtils.isNotEmpty(value) && !LearningCenterConstant.PUBLISH_STATUSES.contains(normalize(value))) {
             throw new ServiceException("发布状态不合法");
         }
     }
@@ -658,7 +658,7 @@ public class LearningCenterServiceImpl implements ILearningCenterService {
     }
 
     private boolean isExpiredPolicy(DistLearningContent content, DistLearningCategory category) {
-        return LearningCenterConstants.CATEGORY_POLICY.equals(category.getCategoryCode())
+        return LearningCenterConstant.CATEGORY_POLICY.equals(category.getCategoryCode())
             && content.getEffectiveEndTime() != null
             && content.getEffectiveEndTime().isBefore(LocalDateTime.now());
     }

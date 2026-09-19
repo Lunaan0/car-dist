@@ -1,0 +1,59 @@
+package com.ruoyi.ai.config;
+
+import lombok.Data;
+import org.springframework.boot.context.properties.ConfigurationProperties;
+import org.springframework.core.io.Resource;
+import org.springframework.stereotype.Component;
+import org.springframework.util.StreamUtils;
+
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+
+/** Agent 模块统一配置。 */
+@Data
+@Component
+@ConfigurationProperties(prefix = "agent")
+public class AgentProperties {
+
+    private Resource systemPromptResource;
+    private Resource knowledgeResource;
+    private Rag rag = new Rag();
+
+    @Data
+    public static class Rag {
+        /** 限制切片长度，避免将无关业务规则同时注入模型上下文。 */
+        private int chunkSize = 800;
+        private int chunkOverlap = 100;
+        private int topK = 4;
+        /** 排除低相似度片段，降低模型依据无关内容作答的风险。 */
+        private double similarityThreshold = 0.65;
+        /** 自动入库失败只记录日志，不影响订单等主业务模块启动。 */
+        private boolean autoIndex = true;
+
+        /**
+         * 单次调用嵌入模型时提交的最大文本数。
+         *
+         * <p>DashScope text-embedding-v3/v4 当前单次最多接收 10 条文本；保留为配置项，
+         * 以便后续切换模型供应商或其批量限制变化时无需修改业务代码。</p>
+         */
+        private int embeddingBatchSize = 10;
+    }
+
+    public String getSystemPrompt() {
+        return readResource(systemPromptResource, "system prompt");
+    }
+
+    /** 知识正文放在 Markdown 资源中，便于运营更新规则后重新入库。 */
+    public String getKnowledgeContent() {
+        return readResource(knowledgeResource, "knowledge document");
+    }
+
+    private String readResource(Resource resource, String resourceName) {
+        if (resource == null) throw new IllegalStateException("Agent " + resourceName + " resource is not configured");
+        try (var inputStream = resource.getInputStream()) {
+            return StreamUtils.copyToString(inputStream, StandardCharsets.UTF_8).trim();
+        } catch (IOException exception) {
+            throw new IllegalStateException("Cannot read Agent " + resourceName, exception);
+        }
+    }
+}
