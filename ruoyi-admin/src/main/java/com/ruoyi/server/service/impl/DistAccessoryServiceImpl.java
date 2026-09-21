@@ -15,7 +15,7 @@ import com.ruoyi.server.entity.dto.DistAccessoryAdminSaveDTO;
 import com.ruoyi.server.entity.dto.DistAccessoryPageDTO;
 import com.ruoyi.server.entity.vo.DistAccessoryManageVO;
 import com.ruoyi.server.enums.CategoryType;
-import com.ruoyi.server.service.provider.wechat.AccessoryImageStorageService;
+import com.ruoyi.server.service.AccessoryImageStorageService;
 import com.ruoyi.server.mapper.DistAccessoryMapper;
 import com.ruoyi.server.service.IDistAccessoryService;
 import lombok.RequiredArgsConstructor;

@@ -1,5 +1,7 @@
 package com.ruoyi.extend.qizong.service;
 
+import com.ruoyi.server.provider.contract.*;
+
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.ruoyi.server.config.ContractSignProperties;
@@ -21,7 +23,7 @@ import com.ruoyi.server.mapper.DistContractTemplateMapper;
 import com.ruoyi.server.mapper.DistContractTemplateFieldMappingMapper;
 import com.ruoyi.extend.qizong.service.impl.QizongContractMappingFingerprint;
 import com.ruoyi.server.service.ContractManagementService;
-import com.ruoyi.server.service.ElectronicSignProviderRegistry;
+import com.ruoyi.server.provider.contract.ElectronicSignProviderRegistry;
 import com.ruoyi.common.exception.ServiceException;
 import com.ruoyi.common.utils.uuid.IdUtils;
 import lombok.RequiredArgsConstructor;

@@ -1,5 +1,7 @@
 package com.ruoyi.server.service.impl;
 
+import com.ruoyi.server.support.*;
+
 import static org.apache.commons.lang3.StringUtils.trimToNull;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
@@ -27,8 +29,8 @@ import com.ruoyi.server.mapper.DistAfterSaleCaseMapper;
 import com.ruoyi.server.mapper.DistOrderMapper;
 import com.ruoyi.server.mapper.DistUserMapper;
 import com.ruoyi.server.service.IAfterSaleCaseService;
-import com.ruoyi.server.service.BusinessOutboxService;
-import com.ruoyi.server.service.DepartmentTaskScopePolicy;
+import com.ruoyi.server.service.IBusinessOutboxService;
+import com.ruoyi.server.support.DepartmentTaskScopePolicy;
 import com.ruoyi.server.service.IDistMaintenanceOrderService;
 import com.ruoyi.server.service.IDistRescueOrderService;
 import com.ruoyi.server.service.DistMessageNotifyService;
@@ -76,7 +78,7 @@ public class AfterSaleCaseServiceImpl implements IAfterSaleCaseService {
     private final DistUserMapper userMapper;
     private final DepartmentTaskScopePolicy departmentTaskScopePolicy;
     private final DistMessageNotifyService distMessageNotifyService;
-    private final BusinessOutboxService outboxService;
+    private final IBusinessOutboxService outboxService;
     private final VehicleMaintenancePlanService vehicleMaintenancePlanService;
 
     @Override

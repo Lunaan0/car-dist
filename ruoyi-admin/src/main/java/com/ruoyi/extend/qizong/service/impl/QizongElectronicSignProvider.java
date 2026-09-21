@@ -1,5 +1,7 @@
 package com.ruoyi.extend.qizong.service.impl;
 
+import com.ruoyi.server.provider.contract.*;
+
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.ruoyi.extend.qizong.config.QizongProperties;
@@ -13,8 +15,8 @@ import com.ruoyi.server.entity.dto.ElectronicContractCallbackDTO;
 import com.ruoyi.server.entity.dto.ElectronicContractParticipantCallbackDTO;
 import com.ruoyi.server.mapper.DistCompanyMapper;
 import com.ruoyi.server.exceptions.ElectronicSignFlowCreationException;
-import com.ruoyi.server.service.ElectronicSignProvider;
-import com.ruoyi.server.service.ElectronicSignTemplateDescription;
+import com.ruoyi.server.provider.contract.ElectronicSignProvider;
+import com.ruoyi.server.entity.vo.ElectronicSignTemplateVO;
 import com.ruoyi.extend.qizong.service.QizongApiClient;
 import com.ruoyi.extend.qizong.exception.QizongApiTransportException;
 import com.ruoyi.common.exception.ServiceException;
@@ -147,15 +149,15 @@ public class QizongElectronicSignProvider implements ElectronicSignProvider {
      * 这样主体校验、流程校验和后台角色查询都会使用同一条规则。</p>
      */
     @Override
-    public ElectronicSignTemplateDescription describeTemplates(DistCompany company, String templateId) {
+    public ElectronicSignTemplateVO describeTemplates(DistCompany company, String templateId) {
         Enterprise enterprise = resolveEnterprise(company, null);
         requireConfigured(enterprise);
         JsonNode template = queryTemplate(enterprise, templateId);
-        List<ElectronicSignTemplateDescription.Role> roles = new ArrayList<>();
+        List<ElectronicSignTemplateVO.RoleVO> roles = new ArrayList<>();
         JsonNode recipients = template.path("recipients");
         if (recipients.isArray()) {
             for (JsonNode recipient : recipients) {
-                roles.add(new ElectronicSignTemplateDescription.Role(
+                roles.add(new ElectronicSignTemplateVO.RoleVO(
                     text(recipient, "recipientId", ""),
                     text(recipient, "recipientType", ""),
                     text(recipient, "roleName", ""),
@@ -164,7 +166,7 @@ public class QizongElectronicSignProvider implements ElectronicSignProvider {
                     isPromoterFlag(recipient.path("isPromoter"))));
             }
         }
-        return new ElectronicSignTemplateDescription(
+        return new ElectronicSignTemplateVO(
             text(template, "templateId", templateId),
             text(template, "templateName", ""),
             text(template, "templateVersion", ""),
@@ -248,13 +250,13 @@ public class QizongElectronicSignProvider implements ElectronicSignProvider {
     public Map<String, Object> describeTemplateRecipients(Long companyId, String templateId) {
         if (companyId == null) throw new ServiceException("分公司主体不能为空");
         DistCompany company = companyMapper.selectById(companyId);
-        ElectronicSignTemplateDescription description = describeTemplates(company, templateId);
+        ElectronicSignTemplateVO description = describeTemplates(company, templateId);
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("templateId", description.templateId());
         result.put("templateName", description.templateName());
         result.put("templateVersion", description.templateVersion());
         List<Map<String, Object>> recipients = new ArrayList<>();
-        for (ElectronicSignTemplateDescription.Role recipient : description.roles()) {
+        for (ElectronicSignTemplateVO.RoleVO recipient : description.roles()) {
                 Map<String, Object> item = new LinkedHashMap<>();
                 // 供应商字段只在适配层转换，系统内部统一称为角色键。
                 item.put("roleKey", recipient.roleKey());

@@ -5,7 +5,7 @@ import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.ruoyi.server.entity.domain.BusinessOutbox;
-import com.ruoyi.server.service.BusinessOutboxService;
+import com.ruoyi.server.service.IBusinessOutboxService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.ObjectProvider;
@@ -33,7 +33,7 @@ public class BusinessEventRetryRequestService extends ServiceImpl<BusinessEventR
     public static final String STATUS_DEAD_LETTER = "dead_letter";
     private static final long CLAIM_LEASE_SECONDS = 300L;
 
-    private final BusinessOutboxService outboxService;
+    private final IBusinessOutboxService outboxService;
     private final BusinessEventConsumeLogService consumeLogService;
     private final ObjectProvider<BusinessEventPublisher> publisherProvider;
     private final ObjectMapper objectMapper;
@@ -100,7 +100,7 @@ public class BusinessEventRetryRequestService extends ServiceImpl<BusinessEventR
      */
     @Transactional
     public boolean requestOutboxPublishRetry(BusinessOutbox outbox, String requestedBy) {
-        if (outbox == null || !BusinessOutboxService.STATUS_DEAD_LETTER.equals(outbox.getMqPublishStatus())) {
+        if (outbox == null || !IBusinessOutboxService.STATUS_DEAD_LETTER.equals(outbox.getMqPublishStatus())) {
             return false;
         }
         LocalDateTime now = LocalDateTime.now();
@@ -173,8 +173,8 @@ public class BusinessEventRetryRequestService extends ServiceImpl<BusinessEventR
                 if (OUTBOX_PUBLISHER.equals(request.getConsumerName())) {
                     // 上次进程可能已收到 Confirm 并写入 Outbox，但尚未来得及关闭 retry request；
                     // 此时只收敛请求状态，绝不再次发布同一事件。
-                    if (!BusinessOutboxService.STATUS_PUBLISHED.equals(outbox.getMqPublishStatus())) {
-                        if (!BusinessOutboxService.STATUS_RETRY_REQUESTED.equals(outbox.getMqPublishStatus())) {
+                    if (!IBusinessOutboxService.STATUS_PUBLISHED.equals(outbox.getMqPublishStatus())) {
+                        if (!IBusinessOutboxService.STATUS_RETRY_REQUESTED.equals(outbox.getMqPublishStatus())) {
                             throw new IllegalStateException("Outbox 发布重试状态已变化，拒绝覆盖");
                         }
                         publisher.publish(BusinessEventEnvelope.fromOutbox(outbox, objectMapper));

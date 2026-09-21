@@ -1,5 +1,7 @@
 package com.ruoyi.server.service.impl;
 
+import com.ruoyi.server.support.*;
+
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.ruoyi.server.entity.domain.*;
@@ -8,16 +10,16 @@ import com.ruoyi.server.entity.dto.PaymentRefundDTO;
 import com.ruoyi.server.entity.vo.PaymentTransactionVO;
 import com.ruoyi.server.enums.*;
 import com.ruoyi.server.mapper.*;
-import com.ruoyi.server.service.CarPaymentEnvironmentResolver;
-import com.ruoyi.server.service.BusinessOutboxService;
+import com.ruoyi.server.support.CarPaymentEnvironmentResolver;
+import com.ruoyi.server.service.IBusinessOutboxService;
 import com.ruoyi.server.service.ICartService;
 import com.ruoyi.server.service.IUniversalPaymentService;
 import com.ruoyi.server.service.IDistFinanceCenterService;
 import com.ruoyi.server.service.FinalPaymentReadinessService;
 import com.ruoyi.server.service.VehicleReservationService;
 import com.ruoyi.server.service.SalesmanBusinessNotificationService;
-import com.ruoyi.server.service.payment.DisabledPaymentChannel;
-import com.ruoyi.server.service.payment.PaymentChannel;
+import com.ruoyi.server.provider.payment.DisabledPaymentChannel;
+import com.ruoyi.server.provider.payment.PaymentChannel;
 import com.ruoyi.server.mq.BusinessEventTypes;
 import com.ruoyi.common.exception.ServiceException;
 import lombok.RequiredArgsConstructor;
@@ -64,7 +66,7 @@ public class UniversalPaymentServiceImpl implements IUniversalPaymentService {
     private final CarInsurancePolicyMapper insurancePolicyMapper;
     private final ICartService cartService;
     private final CarPaymentEnvironmentResolver environmentResolver;
-    private final BusinessOutboxService outboxService;
+    private final IBusinessOutboxService outboxService;
     private IDistFinanceCenterService financeCenterService;
     private final FinalPaymentReadinessService finalPaymentReadinessService;
     private final SalesmanBusinessNotificationService salesmanBusinessNotificationService;

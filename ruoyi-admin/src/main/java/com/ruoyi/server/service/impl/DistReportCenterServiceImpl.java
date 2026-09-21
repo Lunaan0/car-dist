@@ -1,5 +1,7 @@
 package com.ruoyi.server.service.impl;
 
+import com.ruoyi.server.support.*;
+
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.ruoyi.server.entity.domain.CarOrder;
 import com.ruoyi.server.entity.domain.CarOrderInfo;
@@ -30,13 +32,13 @@ import com.ruoyi.server.mapper.DistAccessoryOrderItemMapper;
 import com.ruoyi.server.mapper.CarOrderInfoMapper;
 import com.ruoyi.server.service.DistAccessScopeService;
 import com.ruoyi.server.service.ICarOrderService;
-import com.ruoyi.server.service.DistAccessoryOrderService;
+import com.ruoyi.server.service.IDistAccessoryOrderService;
 import com.ruoyi.server.service.IDistChargingOrderService;
 import com.ruoyi.server.service.IDistChargingStationService;
 import com.ruoyi.server.service.IDistEquityGrantService;
 import com.ruoyi.server.service.IDistMaintenanceOrderService;
-import com.ruoyi.server.service.DistReferralIncomeDetailService;
-import com.ruoyi.server.service.DistReferralRecordService;
+import com.ruoyi.server.service.IDistReferralIncomeDetailService;
+import com.ruoyi.server.service.IDistReferralRecordService;
 import com.ruoyi.server.service.IDistReportCenterService;
 import com.ruoyi.server.service.IDistRescueOrderService;
 import com.ruoyi.server.service.IDistUserService;
@@ -110,14 +112,14 @@ public class DistReportCenterServiceImpl implements IDistReportCenterService {
     private final DistAccessScopeService distAccessScopeService;
     private final ICarOrderService carOrderService;
     private final CarOrderInfoMapper carOrderInfoMapper;
-    private final DistAccessoryOrderService distAccessoryOrderService;
+    private final IDistAccessoryOrderService distAccessoryOrderService;
     private final DistAccessoryOrderItemMapper distAccessoryOrderItemMapper;
     private final IDistChargingOrderService distChargingOrderService;
     private final IDistChargingStationService distChargingStationService;
     private final IDistMaintenanceOrderService distMaintenanceOrderService;
     private final IDistRescueOrderService distRescueOrderService;
-    private final DistReferralRecordService distReferralRecordService;
-    private final DistReferralIncomeDetailService distReferralIncomeDetailService;
+    private final IDistReferralRecordService distReferralRecordService;
+    private final IDistReferralIncomeDetailService distReferralIncomeDetailService;
     private final IDistEquityGrantService distEquityGrantService;
     private final IDistUserService distUserService;
     private final CarInsurancePolicyMapper insurancePolicyMapper;

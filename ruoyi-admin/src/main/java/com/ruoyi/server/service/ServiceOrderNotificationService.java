@@ -32,8 +32,8 @@ public class ServiceOrderNotificationService {
 
     private static final String SCENE_AFTER_SALE = "after_sale";
 
-    private final BusinessOutboxService outboxService;
-    private final DistBusinessAttributionSnapshotService attributionSnapshotService;
+    private final IBusinessOutboxService outboxService;
+    private final IDistBusinessAttributionSnapshotService attributionSnapshotService;
     private final SalesmanBusinessNotificationService salesmanNotificationService;
     private final DistMessageNotifyService messageNotifyService;
     private final ObjectMapper objectMapper;

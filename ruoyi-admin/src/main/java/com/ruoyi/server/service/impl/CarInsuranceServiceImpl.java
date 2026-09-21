@@ -1,5 +1,7 @@
 package com.ruoyi.server.service.impl;
 
+import com.ruoyi.server.support.*;
+
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper;
 import com.baomidou.mybatisplus.core.metadata.IPage;
@@ -41,11 +43,11 @@ import com.ruoyi.server.mapper.CarVariantMapper;
 import com.ruoyi.server.mapper.CarModelMapper;
 import com.ruoyi.server.mapper.DistOrderMapper;
 import com.ruoyi.server.service.ICarInsuranceService;
-import com.ruoyi.server.service.DepartmentTaskScopePolicy;
-import com.ruoyi.server.service.DistBusinessAttributionSnapshotService;
-import com.ruoyi.server.service.BusinessOutboxService;
+import com.ruoyi.server.support.DepartmentTaskScopePolicy;
+import com.ruoyi.server.service.IDistBusinessAttributionSnapshotService;
+import com.ruoyi.server.service.IBusinessOutboxService;
 import com.ruoyi.server.service.IDistUserService;
-import com.ruoyi.server.service.OrderDepartmentTaskService;
+import com.ruoyi.server.service.IDistDepartmentTaskService;
 import com.ruoyi.common.exception.ServiceException;
 import com.ruoyi.common.utils.PageUtils;
 import com.ruoyi.common.utils.SecurityUtils;
@@ -100,12 +102,12 @@ public class CarInsuranceServiceImpl implements ICarInsuranceService {
     private final CarOrderInfoMapper orderInfoMapper;
     private final ObjectMapper objectMapper;
     private final DepartmentTaskScopePolicy departmentTaskScopePolicy;
-    private final DistBusinessAttributionSnapshotService attributionSnapshotService;
-    private final BusinessOutboxService outboxService;
+    private final IDistBusinessAttributionSnapshotService attributionSnapshotService;
+    private final IBusinessOutboxService outboxService;
     private final IDistUserService distUserService;
     private final CarVariantMapper variantMapper;
     private final CarModelMapper modelMapper;
-    private final OrderDepartmentTaskService orderDepartmentTaskService;
+    private final IDistDepartmentTaskService orderDepartmentTaskService;
 
     @Override
     public IPage<InsuranceProductVO> listProducts(Integer pageNum, Integer pageSize, String keyword, String status) {

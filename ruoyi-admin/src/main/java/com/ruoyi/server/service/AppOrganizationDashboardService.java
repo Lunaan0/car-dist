@@ -36,9 +36,9 @@ public class AppOrganizationDashboardService {
 
     private final IDistUserService distUserService;
     private final IDistStoreService distStoreService;
-    private final DistOrganizationTreeService organizationTreeService;
+    private final IDistOrganizationTreeService organizationTreeService;
     private final ICarOrderService carOrderService;
-    private final DistReferralIncomeDetailService incomeDetailService;
+    private final IDistReferralIncomeDetailService incomeDetailService;
 
     public AppOrganizationDashboardVO getDashboard(Long distUserId) {
         DistUser currentUser = distUserService.getById(distUserId);

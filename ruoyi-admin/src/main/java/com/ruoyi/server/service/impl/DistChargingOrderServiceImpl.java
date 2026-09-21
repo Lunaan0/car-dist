@@ -21,10 +21,10 @@ import com.ruoyi.server.enums.ChargingBillingMode;
 import com.ruoyi.server.mapper.DistChargingOrderMapper;
 import com.ruoyi.server.service.IDistChargingPileService;
 import com.ruoyi.server.service.IDistChargingOrderService;
-import com.ruoyi.server.service.DistBusinessAttributionSnapshotService;
+import com.ruoyi.server.service.IDistBusinessAttributionSnapshotService;
 import com.ruoyi.server.service.OwnerSalesmanAttributionService;
-import com.ruoyi.server.service.DistChargingOrderSnapshotService;
-import com.ruoyi.server.service.BusinessOutboxService;
+import com.ruoyi.server.service.IDistChargingOrderSnapshotService;
+import com.ruoyi.server.service.IBusinessOutboxService;
 import com.ruoyi.server.service.IDistChargingStationService;
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
 import com.ruoyi.common.exception.ServiceException;
@@ -57,16 +57,16 @@ public class DistChargingOrderServiceImpl extends ServiceImpl<DistChargingOrderM
 
     private final IDistChargingPileService chargingPileService;
     private final IDistChargingStationService chargingStationService;
-    private final DistChargingOrderSnapshotService chargingOrderSnapshotService;
+    private final IDistChargingOrderSnapshotService chargingOrderSnapshotService;
     private final OcppSimulatorLauncher ocppSimulatorLauncher;
     private final OcppMeterBaselineRegistry meterBaselineRegistry;
     private final OcppCommandService ocppCommandService;
-    private final DistBusinessAttributionSnapshotService attributionSnapshotService;
+    private final IDistBusinessAttributionSnapshotService attributionSnapshotService;
     /** 充电终态是财务和收益的业务事实；通过方法注入保持历史测试构造器兼容。 */
-    private BusinessOutboxService outboxService;
+    private IBusinessOutboxService outboxService;
 
     @Autowired
-    void setOutboxService(BusinessOutboxService outboxService) {
+    void setOutboxService(IBusinessOutboxService outboxService) {
         this.outboxService = outboxService;
     }
 

@@ -1,5 +1,7 @@
 package com.ruoyi.server.service;
 
+import com.ruoyi.server.service.impl.DistBusinessAttributionSnapshotServiceImpl;
+
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -28,9 +30,9 @@ import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Objects;
 
-import static com.ruoyi.server.service.LoanReferralBenefitService.MODE_CASH;
-import static com.ruoyi.server.service.LoanReferralBenefitService.MODE_CASH_CONVERTED;
-import static com.ruoyi.server.service.LoanReferralBenefitService.MODE_LOAN_OFFSET;
+import static com.ruoyi.server.service.IDistLoanReferralBenefitService.MODE_CASH;
+import static com.ruoyi.server.service.IDistLoanReferralBenefitService.MODE_CASH_CONVERTED;
+import static com.ruoyi.server.service.IDistLoanReferralBenefitService.MODE_LOAN_OFFSET;
 
 /**
  * 将订单与合同事件编排为推荐现金奖、营销主管管理奖和门店推荐奖。
@@ -46,22 +48,22 @@ public class ReferralRewardOrchestrationService {
     private static final long STORE_STORE_REWARD_CENTS = 3_000_000L;
     private final ObjectMapper objectMapper;
     private final DistOrderMapper orderMapper;
-    private final DistReferralRecordService referralRecordService;
-    private final DistReferralIncomeDetailService incomeDetailService;
-    private final DistUserRoleService userRoleService;
+    private final IDistReferralRecordService referralRecordService;
+    private final IDistReferralIncomeDetailService incomeDetailService;
+    private final IDistUserRoleService userRoleService;
     private final IDistUserService userService;
     private final IDistStoreService storeService;
     private final IDeliveryRuleConfigService ruleConfigService;
-    private final IncomeCompatibilityService compatibilityService;
-    private final LoanReferralBenefitService loanReferralBenefitService;
+    private final IDistIncomeCompatibilityDecisionService compatibilityService;
+    private final IDistLoanReferralBenefitService loanReferralBenefitService;
     @Autowired
     private OwnerReferralProgramService ownerReferralProgramService;
     private final OwnerReferralV2RuleService ownerReferralV2RuleService;
-    private final RegionQualificationService regionQualificationService;
-    private final DistBusinessAttributionSnapshotService attributionSnapshotService;
+    private final IDistRegionQualificationService regionQualificationService;
+    private final IDistBusinessAttributionSnapshotService attributionSnapshotService;
     private final IDistContractSignRecordService contractSignRecordService;
     private final PromotionCodeService promotionCodeService;
-    private final BusinessOutboxService outboxService;
+    private final IBusinessOutboxService outboxService;
 
     @Transactional(rollbackFor = Exception.class)
     public void onBusinessEvent(BusinessOutbox event) {
@@ -663,9 +665,9 @@ public class ReferralRewardOrchestrationService {
         }
         DistBusinessAttributionSnapshot snapshot =
             attributionSnapshotService.find("car_order_commission", orderId);
-        DistBusinessAttributionSnapshotService.AttributionNode province =
+        DistBusinessAttributionSnapshotServiceImpl.AttributionNode province =
             attributionSnapshotService.readNodes(snapshot).stream()
-                .filter(node -> DistBusinessAttributionSnapshotService.LEVEL_PROVINCE
+                .filter(node -> IDistBusinessAttributionSnapshotService.LEVEL_PROVINCE
                     .equals(node.getLevelKey()))
                 .findFirst().orElse(null);
         if (province == null || !Boolean.TRUE.equals(province.getEligible())
@@ -838,15 +840,15 @@ public class ReferralRewardOrchestrationService {
     private void createManagerBonusOnDeposit(CarOrder order, DistReferralRecord record) {
         DistBusinessAttributionSnapshot snapshot =
             attributionSnapshotService.find("car_order_commission", order.getId());
-        if (snapshot != null && (DistBusinessAttributionSnapshotService.MODE_AGENT_DIRECT
+        if (snapshot != null && (IDistBusinessAttributionSnapshotService.MODE_AGENT_DIRECT
                 .equals(snapshot.getAttributionMode())
-            || DistBusinessAttributionSnapshotService.MODE_STORE_DIRECT
+            || IDistBusinessAttributionSnapshotService.MODE_STORE_DIRECT
                 .equals(snapshot.getAttributionMode()))) {
             return;
         }
-        DistBusinessAttributionSnapshotService.AttributionNode manager =
+        DistBusinessAttributionSnapshotServiceImpl.AttributionNode manager =
             attributionSnapshotService.readNodes(snapshot).stream()
-                .filter(node -> DistBusinessAttributionSnapshotService.LEVEL_MANAGER_SCOPE
+                .filter(node -> IDistBusinessAttributionSnapshotService.LEVEL_MANAGER_SCOPE
                     .equals(node.getLevelKey()))
                 .findFirst().orElse(null);
         if (!isManagerBonusEligible(manager)) {
@@ -883,7 +885,7 @@ public class ReferralRewardOrchestrationService {
      * 兼容历史快照：旧版本会在购车客户没有来源门店时一并冻结 manager_scope 为不可计奖。
      * 该原因不影响推广链中的主管归属；除 source_store_missing 外仍严格服从快照的不可计奖结论。
      */
-    private boolean isManagerBonusEligible(DistBusinessAttributionSnapshotService.AttributionNode manager) {
+    private boolean isManagerBonusEligible(DistBusinessAttributionSnapshotServiceImpl.AttributionNode manager) {
         return manager != null
             && manager.getBeneficiaryUserId() != null
             && (Boolean.TRUE.equals(manager.getEligible())

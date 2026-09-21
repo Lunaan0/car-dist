@@ -19,7 +19,7 @@ import com.ruoyi.server.entity.vo.FinanceCaseOverviewVO;
 import com.ruoyi.server.entity.vo.FinanceLoanOrderOptionVO;
 import com.ruoyi.server.service.ICarFinanceService;
 import com.ruoyi.server.service.FinanceContactConfigService;
-import com.ruoyi.server.service.LoanReferralBenefitService;
+import com.ruoyi.server.service.IDistLoanReferralBenefitService;
 import com.ruoyi.common.annotation.Log;
 import com.ruoyi.common.core.domain.Result;
 import com.ruoyi.common.enums.BusinessType;
@@ -43,7 +43,7 @@ import java.util.List;
 @RequestMapping("/dist-finance/case")
 public class DistFinanceCaseController {
     private final ICarFinanceService carFinanceService;
-    private final LoanReferralBenefitService loanReferralBenefitService;
+    private final IDistLoanReferralBenefitService loanReferralBenefitService;
     private final FinanceContactConfigService financeContactConfigService;
 
     @PreAuthorize("@ss.hasPermi('dist:finance:list')")

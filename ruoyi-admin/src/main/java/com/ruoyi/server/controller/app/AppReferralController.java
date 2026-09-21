@@ -14,8 +14,8 @@ import com.ruoyi.server.service.MarketingManagerOnboardingService;
 import com.ruoyi.server.entity.vo.OwnerReferralRewardRuleVO;
 import com.ruoyi.server.service.IDeliveryRuleConfigService;
 import com.ruoyi.server.service.IDistReferralRewardService;
-import com.ruoyi.server.service.IncomeCompatibilityService;
-import com.ruoyi.server.service.LoanReferralBenefitService;
+import com.ruoyi.server.service.IDistIncomeCompatibilityDecisionService;
+import com.ruoyi.server.service.IDistLoanReferralBenefitService;
 import com.ruoyi.server.service.OwnerReferralProgramService;
 import com.ruoyi.server.service.OwnerReferralWithdrawalService;
 import com.ruoyi.server.service.IDistUserBankCardService;
@@ -45,10 +45,10 @@ public class AppReferralController {
 
     private final IDistReferralRewardService distReferralRewardService;
     private final IDeliveryRuleConfigService deliveryRuleConfigService;
-    private final IncomeCompatibilityService incomeCompatibilityService;
+    private final IDistIncomeCompatibilityDecisionService incomeCompatibilityService;
     private final ReferralRelationshipService referralRelationshipService;
     private final MarketingManagerOnboardingService marketingManagerOnboardingService;
-    private final LoanReferralBenefitService loanReferralBenefitService;
+    private final IDistLoanReferralBenefitService loanReferralBenefitService;
     @Autowired
     private OwnerReferralProgramService ownerReferralProgramService;
     @Autowired

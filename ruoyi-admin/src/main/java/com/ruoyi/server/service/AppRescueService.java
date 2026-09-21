@@ -44,7 +44,7 @@ public class AppRescueService {
     private static final int MIN_REFERENCE_ARRIVAL_MINUTES = 3;
 
     private final IDistUserService distUserService;
-    private final IDistRescueServiceService distRescueServiceService;
+    private final IDistRescueService distRescueServiceService;
     private final IDistRescueOrderService distRescueOrderService;
     private final IDistServiceTechnicianService distServiceTechnicianService;
     private final RescueEmergencyContactConfigService rescueEmergencyContactConfigService;

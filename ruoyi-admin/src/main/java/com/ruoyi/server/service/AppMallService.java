@@ -23,7 +23,7 @@ import com.ruoyi.server.mapper.DistAccessoryOrderItemMapper;
 import com.ruoyi.server.mapper.DistAccessoryOrderMapper;
 import com.ruoyi.common.exception.ServiceException;
 import com.ruoyi.common.core.redis.RedisCache;
-import com.ruoyi.server.service.provider.wechat.AccessoryImageStorageService;
+import com.ruoyi.server.service.AccessoryImageStorageService;
 import com.ruoyi.server.utils.CartSummaryCalculator;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
@@ -61,7 +61,7 @@ public class AppMallService {
     private final DistAccessoryOrderItemMapper accessoryOrderItemMapper;
     private final IDistUserService distUserService;
     private final IDistStoreService distStoreService;
-    private final DistBusinessAttributionSnapshotService attributionSnapshotService;
+    private final IDistBusinessAttributionSnapshotService attributionSnapshotService;
     private final StoreAccessoryInventoryService storeAccessoryInventoryService;
     private final RedisCache redisCache;
     private final AccessoryImageStorageService accessoryImageStorageService;

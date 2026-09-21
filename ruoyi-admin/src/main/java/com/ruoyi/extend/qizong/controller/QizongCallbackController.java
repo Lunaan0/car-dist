@@ -1,5 +1,7 @@
 package com.ruoyi.extend.qizong.controller;
 
+import com.ruoyi.server.provider.contract.*;
+
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.ruoyi.common.core.domain.AjaxResult;
@@ -8,9 +10,9 @@ import com.ruoyi.extend.qizong.config.QizongProperties;
 import com.ruoyi.extend.qizong.service.QizongCallbackReplayGuard;
 import com.ruoyi.server.mq.BusinessEventTypes;
 import com.ruoyi.server.mq.DistMqProperties;
-import com.ruoyi.server.service.BusinessOutboxService;
+import com.ruoyi.server.service.IBusinessOutboxService;
 import com.ruoyi.server.service.ContractProviderCallbackEventService;
-import com.ruoyi.server.service.ElectronicSignProviderRegistry;
+import com.ruoyi.server.provider.contract.ElectronicSignProviderRegistry;
 import com.ruoyi.server.service.IDistContractSignRecordService;
 import jakarta.servlet.http.HttpServletRequest;
 import lombok.RequiredArgsConstructor;
@@ -30,7 +32,7 @@ public class QizongCallbackController {
     private final QizongCallbackReplayGuard replayGuard;
     private final ContractProviderCallbackEventService callbackEventService;
     private final QizongProperties properties;
-    private final BusinessOutboxService outboxService;
+    private final IBusinessOutboxService outboxService;
     private final ObjectMapper objectMapper;
     private final DistMqProperties mqProperties;
 

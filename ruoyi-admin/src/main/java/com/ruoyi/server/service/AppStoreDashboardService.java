@@ -1,5 +1,7 @@
 package com.ruoyi.server.service;
 
+import com.ruoyi.server.utils.ContractDisplayText;
+
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
@@ -78,7 +80,7 @@ public class AppStoreDashboardService {
     private final IDistStoreService distStoreService;
     private final ICarOrderService carOrderService;
     private final AppFinanceService appFinanceService;
-    private final DistReferralIncomeDetailService incomeDetailService;
+    private final IDistReferralIncomeDetailService incomeDetailService;
     private final DistSalesLeadPlanMapper salesLeadPlanMapper;
     private final AppTokenService appTokenService;
     private final DistAccessoryOrderMapper accessoryOrderMapper;
@@ -91,8 +93,8 @@ public class AppStoreDashboardService {
     private final StoreNotificationMapper storeNotificationMapper;
     private final MarketingManagerOnboardingService marketingManagerOnboardingService;
     private final DistMessageNotifyService messageNotifyService;
-    private final DistUserRoleService distUserRoleService;
-    private final StoreEmploymentService storeEmploymentService;
+    private final IDistUserRoleService distUserRoleService;
+    private final IDistStoreEmploymentService storeEmploymentService;
 
     /**
      * 门店工作台首页数据，支持按周期（今日/昨日/本周/上月）查询。

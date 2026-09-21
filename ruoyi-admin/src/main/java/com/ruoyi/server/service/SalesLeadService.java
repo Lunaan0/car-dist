@@ -74,7 +74,7 @@ public class SalesLeadService {
     private static final String SCENE_LEAD = "lead";
 
     private final DistSalesLeadMapper leadMapper;
-    private final BusinessOutboxService outboxService;
+    private final IBusinessOutboxService outboxService;
     private final DistSalesLeadPlanMapper planMapper;
     private final DistSalesLeadFollowLogMapper followLogMapper;
     private final IDistUserService distUserService;

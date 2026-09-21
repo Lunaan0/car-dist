@@ -14,7 +14,7 @@ import com.ruoyi.server.entity.dto.DistStoreContractProofUpdateDTO;
 import com.ruoyi.server.entity.dto.DistStoreContractProofAppendDTO;
 import com.ruoyi.server.entity.dto.DistStoreRegionUpdateDTO;
 import com.ruoyi.server.service.DistAccessScopeService;
-import com.ruoyi.server.service.ContractDisplayText;
+import com.ruoyi.server.utils.ContractDisplayText;
 import com.ruoyi.server.mapper.DistStoreMapper;
 import com.ruoyi.server.service.IDistStoreService;
 import com.ruoyi.server.entity.vo.DistStoreManageVo;

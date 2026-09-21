@@ -1,5 +1,7 @@
 package com.ruoyi.server.service;
 
+import com.ruoyi.server.entity.vo.ContractArchiveVO;
+
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.ruoyi.server.entity.domain.DistContractSignRecord;
 import com.ruoyi.server.enums.ContractStatus;
@@ -133,7 +135,7 @@ public class ContractArchiveStateService {
     /** 仅 token 持有者可用新对象键替换旧可读版本；租约丢失的迟到实例必须放弃结果。 */
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public boolean markPresentationUpgradeReady(DistContractSignRecord source, String claimToken,
-                                                ContractArchiveResult replacement) {
+                                                ContractArchiveVO replacement) {
         return contractMapper.update(null, new LambdaUpdateWrapper<DistContractSignRecord>()
             .eq(DistContractSignRecord::getId, source.getId())
             .eq(DistContractSignRecord::getArchiveStatus, "ready")

@@ -39,8 +39,8 @@ public class MarketingManagerManagementService {
 
     private final DistMarketingManagerApplicationMapper applicationMapper;
     private final DistMarketingManagerApplicationLogMapper logMapper;
-    private final DistUserRoleService distUserRoleService;
-    private final StoreEmploymentService storeEmploymentService;
+    private final IDistUserRoleService distUserRoleService;
+    private final IDistStoreEmploymentService storeEmploymentService;
     private final IDistReferralRewardService referralRewardService;
 
     public MarketingManagerSummaryVO getSummary() {

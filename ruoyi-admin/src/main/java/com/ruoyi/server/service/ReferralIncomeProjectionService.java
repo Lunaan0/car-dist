@@ -27,8 +27,8 @@ import java.util.Set;
 @RequiredArgsConstructor
 public class ReferralIncomeProjectionService {
 
-    private final DistReferralIncomeDetailService incomeDetailService;
-    private final DistReferralRecordService referralRecordService;
+    private final IDistReferralIncomeDetailService incomeDetailService;
+    private final IDistReferralRecordService referralRecordService;
     private final DistReferralRewardMapper rewardMapper;
 
     public Projection calculate(Long userId) {

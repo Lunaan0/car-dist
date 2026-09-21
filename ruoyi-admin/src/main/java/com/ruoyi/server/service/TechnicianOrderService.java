@@ -1,5 +1,7 @@
 package com.ruoyi.server.service;
 
+import com.ruoyi.server.support.*;
+
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
@@ -70,7 +72,7 @@ public class TechnicianOrderService {
     private final DistMessageNotifyService messageNotifyService;
     /** 旧版单测和无 Outbox 的离线工具可不提供该旁路依赖；正式应用由 Spring 注入。 */
     @Autowired(required = false)
-    private BusinessOutboxService outboxService;
+    private IBusinessOutboxService outboxService;
 
     /** 查询可承接指定订单类型的技师，供管理端新建派单时使用。 */
     public List<ServiceTechnicianCandidateVO> listCandidates(String orderType) {

@@ -46,7 +46,7 @@ public class InsuranceRenewalNotificationService {
     private final ICarOrderService carOrderService;
     private final IDistUserService distUserService;
     private final IDistUserReminderSettingService reminderSettingService;
-    private final BusinessOutboxService outboxService;
+    private final IBusinessOutboxService outboxService;
     private final SalesmanBusinessNotificationService notificationService;
     private final ObjectMapper objectMapper;
 

@@ -72,7 +72,7 @@ public class SalesmanBusinessNotificationService {
     private final SalesmanStoreAccessService salesmanStoreAccessService;
     /** 字段注入保持历史单测构造器兼容；正式运行时必须写入同一业务事务的 Outbox。 */
     @Autowired(required = false)
-    private BusinessOutboxService outboxService;
+    private IBusinessOutboxService outboxService;
     @Autowired(required = false)
     private AgentNotificationService agentNotificationService;
 

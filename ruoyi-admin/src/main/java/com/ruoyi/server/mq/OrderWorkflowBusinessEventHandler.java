@@ -1,7 +1,7 @@
 package com.ruoyi.server.mq;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.ruoyi.server.service.OrderDepartmentTaskService;
+import com.ruoyi.server.service.IDistDepartmentTaskService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 
@@ -11,7 +11,7 @@ import java.util.Set;
 @Component
 @RequiredArgsConstructor
 public class OrderWorkflowBusinessEventHandler implements BusinessEventHandler {
-    private final OrderDepartmentTaskService orderDepartmentTaskService;
+    private final IDistDepartmentTaskService orderDepartmentTaskService;
     private final ObjectMapper objectMapper;
 
     @Override

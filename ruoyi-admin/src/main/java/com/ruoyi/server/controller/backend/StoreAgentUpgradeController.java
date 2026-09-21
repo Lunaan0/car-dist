@@ -8,7 +8,7 @@ import com.ruoyi.server.entity.dto.StoreAgentUpgradeAgentAccountDTO;
 import com.ruoyi.server.entity.vo.StoreAgentUpgradeApplicationVO;
 import com.ruoyi.server.entity.vo.RegionPromotionApprovalResultVO;
 import com.ruoyi.server.entity.vo.StoreAgentUpgradeAgentAccountVO;
-import com.ruoyi.server.service.RegionPromotionService;
+import com.ruoyi.server.service.IDistRegionPromotionApplicationService;
 import com.ruoyi.common.annotation.Log;
 import com.ruoyi.common.core.domain.Result;
 import com.ruoyi.common.enums.BusinessType;
@@ -22,7 +22,7 @@ import org.springframework.web.bind.annotation.*;
 @RequiredArgsConstructor
 @RequestMapping("/dist-store-agent-upgrade")
 public class StoreAgentUpgradeController {
-    private final RegionPromotionService service;
+    private final IDistRegionPromotionApplicationService service;
     @GetMapping("/applications")
     @PreAuthorize("@ss.hasPermi('dist:storeAgentUpgrade:list')")
     public Result<IPage<StoreAgentUpgradeApplicationVO>> list(StoreAgentUpgradeApplicationQueryDTO query) {

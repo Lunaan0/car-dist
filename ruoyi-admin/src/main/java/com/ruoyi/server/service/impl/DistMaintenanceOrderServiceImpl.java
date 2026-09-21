@@ -1,5 +1,7 @@
 package com.ruoyi.server.service.impl;
 
+import com.ruoyi.server.support.*;
+
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.core.toolkit.IdWorker;
@@ -16,16 +18,16 @@ import com.ruoyi.server.mapper.DistMaintenanceOrderMapper;
 import com.ruoyi.server.mapper.DistMaintenanceOrderItemMapper;
 import com.ruoyi.server.mapper.DistOrderMapper;
 import com.ruoyi.server.mapper.CarOrderInfoMapper;
-import com.ruoyi.server.service.BusinessOutboxService;
+import com.ruoyi.server.service.IBusinessOutboxService;
 import com.ruoyi.server.mq.BusinessEventRouting;
-import com.ruoyi.server.service.DistBusinessAttributionSnapshotService;
+import com.ruoyi.server.service.IDistBusinessAttributionSnapshotService;
 import com.ruoyi.server.service.OwnerSalesmanAttributionService;
 import com.ruoyi.server.service.ServiceOrderNotificationService;
 import com.ruoyi.server.service.MaintenanceAppointmentChangeService;
-import com.ruoyi.server.service.MaintenanceAppointmentPolicy;
+import com.ruoyi.server.support.MaintenanceAppointmentPolicy;
 
 import com.ruoyi.server.service.IDistMaintenanceOrderService;
-import com.ruoyi.server.service.IDistMaintenanceServiceService;
+import com.ruoyi.server.service.IDistMaintenanceService;
 import com.ruoyi.common.exception.ServiceException;
 import com.ruoyi.common.utils.StringUtils;
 import lombok.RequiredArgsConstructor;
@@ -61,10 +63,10 @@ public class DistMaintenanceOrderServiceImpl extends ServiceImpl<DistMaintenance
 
     private static final String DEL_FLAG_NORMAL = "0";
 
-    private final IDistMaintenanceServiceService distMaintenanceServiceService;
+    private final IDistMaintenanceService distMaintenanceServiceService;
     private final DistMaintenanceOrderItemMapper distMaintenanceOrderItemMapper;
-    private final DistBusinessAttributionSnapshotService attributionSnapshotService;
-    private final BusinessOutboxService outboxService;
+    private final IDistBusinessAttributionSnapshotService attributionSnapshotService;
+    private final IBusinessOutboxService outboxService;
     private final ServiceOrderNotificationService serviceOrderNotificationService;
     private final DistOrderMapper distOrderMapper;
     private final CarOrderInfoMapper carOrderInfoMapper;

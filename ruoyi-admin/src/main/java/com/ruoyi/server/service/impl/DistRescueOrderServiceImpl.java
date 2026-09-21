@@ -13,14 +13,14 @@ import com.ruoyi.server.enums.ServiceTechnicianSkill;
 import com.ruoyi.server.mapper.DistRescueOrderMapper;
 import com.ruoyi.server.mapper.DistRescueOrderProgressMapper;
 import com.ruoyi.server.mapper.DistServiceTechnicianMapper;
-import com.ruoyi.server.service.DistBusinessAttributionSnapshotService;
+import com.ruoyi.server.service.IDistBusinessAttributionSnapshotService;
 import com.ruoyi.server.service.OwnerSalesmanAttributionService;
 import com.ruoyi.server.service.ServiceOrderNotificationService;
-import com.ruoyi.server.service.BusinessOutboxService;
+import com.ruoyi.server.service.IBusinessOutboxService;
 import com.ruoyi.server.mq.BusinessEventRouting;
 
 import com.ruoyi.server.service.IDistRescueOrderService;
-import com.ruoyi.server.service.IDistRescueServiceService;
+import com.ruoyi.server.service.IDistRescueService;
 import com.ruoyi.common.exception.ServiceException;
 import com.ruoyi.common.utils.StringUtils;
 import com.ruoyi.common.utils.SecurityUtils;
@@ -49,16 +49,16 @@ public class DistRescueOrderServiceImpl extends ServiceImpl<DistRescueOrderMappe
 
     private static final String DEL_FLAG_NORMAL = "0";
 
-    private final IDistRescueServiceService distRescueServiceService;
+    private final IDistRescueService distRescueServiceService;
     private final DistRescueOrderProgressMapper distRescueOrderProgressMapper;
     private final DistServiceTechnicianMapper distServiceTechnicianMapper;
-    private final DistBusinessAttributionSnapshotService attributionSnapshotService;
+    private final IDistBusinessAttributionSnapshotService attributionSnapshotService;
     private final ServiceOrderNotificationService serviceOrderNotificationService;
     /** 救援完工事实与支付事实可能先后发生，交给财务消费者按订单定点收敛。 */
-    private BusinessOutboxService outboxService;
+    private IBusinessOutboxService outboxService;
 
     @Autowired
-    void setOutboxService(BusinessOutboxService outboxService) {
+    void setOutboxService(IBusinessOutboxService outboxService) {
         this.outboxService = outboxService;
     }
 

@@ -7,7 +7,7 @@ import com.ruoyi.server.entity.dto.CartAddDTO;
 import com.ruoyi.server.entity.dto.CartUpdateDTO;
 import com.ruoyi.server.entity.vo.CartItemVo;
 import com.ruoyi.server.entity.vo.CartSummaryVO;
-import com.ruoyi.server.service.provider.wechat.AccessoryImageStorageService;
+import com.ruoyi.server.service.AccessoryImageStorageService;
 import com.ruoyi.server.mapper.DistAccessoryMapper;
 import com.ruoyi.server.service.ICartService;
 import com.ruoyi.common.core.redis.RedisCache;

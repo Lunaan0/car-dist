@@ -1,13 +1,19 @@
 package com.ruoyi.server.service;
 
+import com.ruoyi.server.provider.contract.*;
+
+import com.ruoyi.server.support.*;
+
+import com.ruoyi.server.entity.vo.ContractArchiveVO;
+
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.ruoyi.server.entity.domain.DistContractSignRecord;
 import com.ruoyi.extend.qizong.config.QizongProperties;
 import com.ruoyi.server.enums.ContractStatus;
 import com.ruoyi.server.mapper.DistContractSignRecordMapper;
-import com.ruoyi.server.service.impl.LocalSimulationElectronicSignProvider;
-import com.ruoyi.server.service.ElectronicSignProviderRegistry;
+import com.ruoyi.server.provider.contract.LocalSimulationElectronicSignProvider;
+import com.ruoyi.server.provider.contract.ElectronicSignProviderRegistry;
 import com.ruoyi.common.exception.ServiceException;
 import com.ruoyi.extend.entity.vo.ObjectStorageUploadVo;
 import com.ruoyi.extend.enums.ObjectStorageAccessPolicy;
@@ -44,12 +50,12 @@ public class ContractArchiveService {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private QizongProperties qizongProperties;
 
-    public ContractArchiveResult archiveSimulation(DistContractSignRecord record, LocalDateTime signedAt) {
+    public ContractArchiveVO archiveSimulation(DistContractSignRecord record, LocalDateTime signedAt) {
         byte[] pdf = contractPdfRenderer.renderSimulation(record, signedAt);
         return upload(record, pdf, ContractPdfRenderer.RENDER_VERSION, null);
     }
 
-    public ContractArchiveResult archiveQizong(DistContractSignRecord record, String completedContractUrl) {
+    public ContractArchiveVO archiveQizong(DistContractSignRecord record, String completedContractUrl) {
         if (completedContractUrl == null || completedContractUrl.isBlank()) {
             throw new ServiceException("企宗已签合同归档地址为空");
         }
@@ -93,7 +99,7 @@ public class ContractArchiveService {
         }
 
         DistContractSignRecord record = claim.record();
-        ContractArchiveResult result = null;
+        ContractArchiveVO result = null;
         try {
             if (LocalSimulationElectronicSignProvider.CODE.equals(record.getProviderCode())) {
                 LocalDateTime signedAt = record.getSignedAt() == null ? LocalDateTime.now() : record.getSignedAt();
@@ -213,7 +219,7 @@ public class ContractArchiveService {
                 continue;
             }
             DistContractSignRecord source = claim.record();
-            ContractArchiveResult replacement = null;
+            ContractArchiveVO replacement = null;
             try {
                 replacement = archiveSimulationForClaim(source,
                     source.getSignedAt() == null ? now : source.getSignedAt(), claim.claimToken());
@@ -239,7 +245,7 @@ public class ContractArchiveService {
      * 只有持有 processing 状态的归档处理方可以写入最终文件信息。
      * 该更新随外层消费者事务一起提交，从而保证消费日志标记成功时归档文件也已经可用。
      */
-    private void saveArchive(Long recordId, String claimToken, ContractArchiveResult result) {
+    private void saveArchive(Long recordId, String claimToken, ContractArchiveVO result) {
         int updated = contractMapper.update(null, new LambdaUpdateWrapper<DistContractSignRecord>()
             .eq(DistContractSignRecord::getId, recordId)
             .eq(DistContractSignRecord::getArchiveStatus, "processing")
@@ -261,7 +267,7 @@ public class ContractArchiveService {
         }
     }
 
-    private void writeVersionManifest(DistContractSignRecord source, ContractArchiveResult replacement) {
+    private void writeVersionManifest(DistContractSignRecord source, ContractArchiveVO replacement) {
         try {
             LocalDateTime signedAt = source.getSignedAt() == null ? LocalDateTime.now() : source.getSignedAt();
             String key = "contracts/" + signedAt.getYear() + "/" + source.getId() + "/"
@@ -279,13 +285,13 @@ public class ContractArchiveService {
         }
     }
 
-    private ContractArchiveResult archiveSimulationForClaim(DistContractSignRecord record, LocalDateTime signedAt,
+    private ContractArchiveVO archiveSimulationForClaim(DistContractSignRecord record, LocalDateTime signedAt,
                                                             String claimToken) {
         byte[] pdf = contractPdfRenderer.renderSimulation(record, signedAt);
         return upload(record, pdf, ContractPdfRenderer.RENDER_VERSION, claimToken);
     }
 
-    private ContractArchiveResult archiveQizongForClaim(DistContractSignRecord record, String completedContractUrl,
+    private ContractArchiveVO archiveQizongForClaim(DistContractSignRecord record, String completedContractUrl,
                                                         String claimToken) {
         if (completedContractUrl == null || completedContractUrl.isBlank()) {
             throw new ServiceException("企宗已签合同归档地址为空");
@@ -398,7 +404,7 @@ public class ContractArchiveService {
         return bytes.length == 16 && (Byte.toUnsignedInt(bytes[0]) & 0xfe) == 0xfc;
     }
 
-    private ContractArchiveResult upload(DistContractSignRecord record, byte[] pdf, String renderVersion,
+    private ContractArchiveVO upload(DistContractSignRecord record, byte[] pdf, String renderVersion,
                                          String archiveAttemptId) {
         LocalDateTime signedAt = record.getSignedAt() == null ? LocalDateTime.now() : record.getSignedAt();
         String fileName = record.getContractNo() + ".pdf";
@@ -409,7 +415,7 @@ public class ContractArchiveService {
             + "/" + renderVersion + "/" + fileName;
         ObjectStorageUploadVo upload = objectStorageService.putBytes(pdf, objectKey, "application/pdf",
             ObjectStorageAccessPolicy.PRIVATE);
-        return new ContractArchiveResult(upload.getBucket(), upload.getObjectKey(), fileName, sha256(pdf), renderVersion);
+        return new ContractArchiveVO(upload.getBucket(), upload.getObjectKey(), fileName, sha256(pdf), renderVersion);
     }
 
     private DistContractSignRecord requireRecord(Long recordId) {

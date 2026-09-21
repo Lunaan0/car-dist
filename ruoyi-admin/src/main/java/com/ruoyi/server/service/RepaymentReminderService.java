@@ -1,5 +1,7 @@
 package com.ruoyi.server.service;
 
+import com.ruoyi.server.support.*;
+
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.core.metadata.IPage;
@@ -59,7 +61,7 @@ public class RepaymentReminderService {
     private final CarOrderRepaymentRecordMapper repaymentRecordMapper;
     private final CarFinanceCaseMapper financeCaseMapper;
     private final DepartmentTaskScopePolicy scopePolicy;
-    private final BusinessOutboxService outboxService;
+    private final IBusinessOutboxService outboxService;
     private final DistMessageNotifyService messageNotifyService;
     private final ObjectMapper objectMapper;
 

@@ -1,5 +1,7 @@
 package com.ruoyi.server.service;
 
+import com.ruoyi.server.support.*;
+
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.core.metadata.IPage;
@@ -83,7 +85,8 @@ public class CarOrderGiftService {
         query.setGiftName(trimToNull(query.getGiftName()));
         Page<CarOrderGiftManageVO> page = new Page<>(PageUtils.normalizePageNum(query.getPageNum()),
             PageUtils.normalizePageSize(query.getPageSize(), 10, 100));
-        DepartmentTaskScopePolicy.Scope scope = DepartmentTaskScopePolicy.resolveCurrent("dist:car-gift:list");
+        com.ruoyi.server.support.DepartmentTaskScopePolicy.Scope scope =
+            com.ruoyi.server.support.DepartmentTaskScopePolicy.resolveCurrent("dist:car-gift:list");
         return carOrderGiftMapper.selectManagePage(page, query, scope);
     }
 
@@ -91,7 +94,8 @@ public class CarOrderGiftService {
         CarOrderGiftOrderOptionQueryDTO query = queryDTO == null
             ? new CarOrderGiftOrderOptionQueryDTO() : queryDTO;
         int limit = query.getLimit() == null ? 30 : Math.max(1, Math.min(query.getLimit(), 100));
-        DepartmentTaskScopePolicy.Scope scope = DepartmentTaskScopePolicy.resolveCurrent(
+        com.ruoyi.server.support.DepartmentTaskScopePolicy.Scope scope =
+            com.ruoyi.server.support.DepartmentTaskScopePolicy.resolveCurrent(
             "dist:car-gift:list", "dist:car-gift:add");
         return carOrderGiftMapper.selectOrderOptions(trimToNull(query.getKeyword()), limit, scope);
     }

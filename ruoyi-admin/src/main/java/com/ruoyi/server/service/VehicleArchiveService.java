@@ -112,7 +112,7 @@ public class VehicleArchiveService {
     private final IOrderService orderService;
     private final ICarOrderLicenseService licenseService;
     private final PurchaseInvoiceEligibilityService invoiceEligibilityService;
-    private final BusinessOutboxService outboxService;
+    private final IBusinessOutboxService outboxService;
     private final ObjectStorageService objectStorageService;
     private final S3ObjectStorageProperties storageProperties;
     private final ObjectMapper objectMapper;

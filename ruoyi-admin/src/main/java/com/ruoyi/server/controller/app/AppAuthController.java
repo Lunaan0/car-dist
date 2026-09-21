@@ -1,7 +1,7 @@
 package com.ruoyi.server.controller.app;
 
 import com.ruoyi.server.entity.dto.*;
-import com.ruoyi.server.service.StoreAgentUpgradeService;
+import com.ruoyi.server.service.IDistStoreAgentUpgradeApplicationService;
 import com.ruoyi.server.entity.vo.AppLoginVo;
 import com.ruoyi.server.entity.vo.AppRegistrationStoreVO;
 import com.ruoyi.server.service.AppTokenService;
@@ -30,7 +30,7 @@ public class AppAuthController {
 
     private final IAppAuthService appAuthService;
     private final AppTokenService appTokenService;
-    private final StoreAgentUpgradeService storeAgentUpgradeService;
+    private final IDistStoreAgentUpgradeApplicationService storeAgentUpgradeService;
 
     @Operation(summary = "App统一登录", description = "根据 type/loginType 选择微信登录或手机号密码登录。微信登录面向普通用户，手机号密码登录面向业务员、门店和代理商。")
     @PostMapping("/login")

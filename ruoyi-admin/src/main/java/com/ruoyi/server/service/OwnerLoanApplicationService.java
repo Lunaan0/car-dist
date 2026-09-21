@@ -78,8 +78,8 @@ public class OwnerLoanApplicationService {
     private final CarVariantMapper variantMapper;
     private final ObjectStorageService objectStorageService;
     private final S3ObjectStorageProperties objectStorageProperties;
-    private final BusinessOutboxService outboxService;
-    private final OrderDepartmentTaskService orderDepartmentTaskService;
+    private final IBusinessOutboxService outboxService;
+    private final IDistDepartmentTaskService orderDepartmentTaskService;
 
     public OwnerLoanApplicationFormVO getApplication(Long ownerUserId, Long orderId) {
         CarOrder order = requireLoanOwnerOrder(ownerUserId, orderId);

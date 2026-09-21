@@ -13,7 +13,7 @@ import com.ruoyi.server.enums.PileStatus;
 import com.ruoyi.server.mapper.DistChargingOrderMapper;
 import com.ruoyi.server.mapper.DistChargingPileMapper;
 import com.ruoyi.server.mapper.DistChargingPileRealtimeMapper;
-import com.ruoyi.server.service.DistChargingOrderSnapshotService;
+import com.ruoyi.server.service.IDistChargingOrderSnapshotService;
 import com.ruoyi.server.service.IDistChargingStationService;
 import com.ruoyi.server.service.IDistChargingOrderService;
 import com.ruoyi.common.exception.ServiceException;
@@ -65,7 +65,7 @@ public class OcppMessageService {
     private final DistChargingPileMapper pileMapper;
     private final DistChargingPileRealtimeMapper realtimeMapper;
     private final DistChargingOrderMapper orderMapper;
-    private final DistChargingOrderSnapshotService snapshotService;
+    private final IDistChargingOrderSnapshotService snapshotService;
     private final IDistChargingStationService stationService;
     private final IDistChargingOrderService chargingOrderService;
     private final Map<String, Map<String, String>> responseCacheByChargePoint = new ConcurrentHashMap<>();

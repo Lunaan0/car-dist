@@ -1,5 +1,7 @@
 package com.ruoyi.server.mapper;
 
+import com.ruoyi.server.support.*;
+
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
@@ -8,7 +10,7 @@ import com.ruoyi.server.entity.dto.CarOrderGiftQueryDTO;
 import com.ruoyi.server.entity.vo.CarOrderGiftManageVO;
 import com.ruoyi.server.entity.vo.CarOrderGiftOrderOptionVO;
 import com.ruoyi.server.entity.vo.CarOrderGiftPublicVO;
-import com.ruoyi.server.service.DepartmentTaskScopePolicy;
+import com.ruoyi.server.support.DepartmentTaskScopePolicy;
 import org.apache.ibatis.annotations.Param;
 
 import java.util.List;

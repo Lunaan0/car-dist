@@ -1,5 +1,9 @@
 package com.ruoyi.server.service.impl;
 
+import com.ruoyi.server.provider.contract.*;
+
+import com.ruoyi.server.support.*;
+
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
@@ -41,23 +45,23 @@ import com.ruoyi.server.mapper.DistContractTemplateFieldMappingMapper;
 import com.ruoyi.server.mapper.DistCompanyTemplateValidationMapper;
 import com.ruoyi.server.service.ICarOrderService;
 import com.ruoyi.server.service.IDistContractSignRecordService;
-import com.ruoyi.server.service.DistReferralRecordService;
+import com.ruoyi.server.service.IDistReferralRecordService;
 import com.ruoyi.server.service.IDistStoreService;
-import com.ruoyi.server.service.DistUserRoleService;
+import com.ruoyi.server.service.IDistUserRoleService;
 import com.ruoyi.server.service.IDistUserService;
-import com.ruoyi.server.service.BusinessOutboxService;
-import com.ruoyi.server.service.ElectronicSignProvider;
-import com.ruoyi.server.service.ElectronicSignProviderRegistry;
+import com.ruoyi.server.service.IBusinessOutboxService;
+import com.ruoyi.server.provider.contract.ElectronicSignProvider;
+import com.ruoyi.server.provider.contract.ElectronicSignProviderRegistry;
 import com.ruoyi.server.exceptions.ElectronicSignFlowCreationException;
 import com.ruoyi.server.service.MarketingManagerApplicationAuditService;
-import com.ruoyi.server.service.StoreEmploymentService;
-import com.ruoyi.server.service.RegionQualificationService;
+import com.ruoyi.server.service.IDistStoreEmploymentService;
+import com.ruoyi.server.service.IDistRegionQualificationService;
 import com.ruoyi.server.service.AgentActivationService;
 import com.ruoyi.server.service.MarketingManagerOnboardingService;
 import com.ruoyi.server.service.OwnerReferralProgramService;
 import com.ruoyi.server.service.VehicleReservationService;
-import com.ruoyi.server.service.ContractFlowConfigResolver;
-import com.ruoyi.server.service.RegionPromotionService;
+import com.ruoyi.server.support.ContractFlowConfigResolver;
+import com.ruoyi.server.service.IDistRegionPromotionApplicationService;
 import com.ruoyi.extend.qizong.service.QizongTemplateMappingService;
 import com.ruoyi.extend.qizong.service.impl.QizongContractMappingFingerprint;
 import com.ruoyi.common.exception.ServiceException;
@@ -111,15 +115,15 @@ public class DistContractSignRecordServiceImpl extends ServiceImpl<DistContractS
     private static final DateTimeFormatter DATE_TIME_FORMATTER = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
 
     private final IDistUserService distUserService;
-    private final DistUserRoleService distUserRoleService;
+    private final IDistUserRoleService distUserRoleService;
     private final IDistStoreService distStoreService;
-    private final DistReferralRecordService distReferralRecordService;
+    private final IDistReferralRecordService distReferralRecordService;
     private final ICarOrderService carOrderService;
-    private final BusinessOutboxService outboxService;
+    private final IBusinessOutboxService outboxService;
     private final DistContractParticipantMapper participantMapper;
     private final ElectronicSignProviderRegistry electronicSignProviderRegistry;
-    private final StoreEmploymentService storeEmploymentService;
-    private final RegionQualificationService regionQualificationService;
+    private final IDistStoreEmploymentService storeEmploymentService;
+    private final IDistRegionQualificationService regionQualificationService;
     private final CarOrderInfoMapper carOrderInfoMapper;
     private DistOrderMapper distOrderMapper;
     private final ObjectMapper objectMapper;
@@ -134,7 +138,7 @@ public class DistContractSignRecordServiceImpl extends ServiceImpl<DistContractS
     private final AgentActivationService agentActivationService;
     private final MarketingManagerOnboardingService marketingManagerOnboardingService;
     private final OwnerReferralProgramService ownerReferralProgramService;
-    private final RegionPromotionService regionPromotionService;
+    private final IDistRegionPromotionApplicationService regionPromotionService;
     private final QizongTemplateMappingService qizongTemplateMappingService;
     private VehicleReservationService vehicleReservationService;
 
@@ -1962,18 +1966,18 @@ public class DistContractSignRecordServiceImpl extends ServiceImpl<DistContractS
 
     private ContractType regionPromotionContractType(String level) {
         return switch (level) {
-            case RegionPromotionService.PROVINCE -> ContractType.PROVINCE_OPERATION;
-            case RegionPromotionService.CITY -> ContractType.CITY_OPERATION;
-            case RegionPromotionService.DISTRICT -> ContractType.DISTRICT_OPERATION;
+            case IDistRegionPromotionApplicationService.PROVINCE -> ContractType.PROVINCE_OPERATION;
+            case IDistRegionPromotionApplicationService.CITY -> ContractType.CITY_OPERATION;
+            case IDistRegionPromotionApplicationService.DISTRICT -> ContractType.DISTRICT_OPERATION;
             default -> throw new ServiceException("资格申请目标级别无效，请联系管理员核查");
         };
     }
 
     private String regionalContractTitle(String level) {
         return switch (level) {
-            case RegionPromotionService.PROVINCE -> "省级分公司经营协议";
-            case RegionPromotionService.CITY -> "市级分公司经营协议";
-            case RegionPromotionService.DISTRICT -> "区县级分公司经营协议";
+            case IDistRegionPromotionApplicationService.PROVINCE -> "省级分公司经营协议";
+            case IDistRegionPromotionApplicationService.CITY -> "市级分公司经营协议";
+            case IDistRegionPromotionApplicationService.DISTRICT -> "区县级分公司经营协议";
             default -> "区域经营协议";
         };
     }

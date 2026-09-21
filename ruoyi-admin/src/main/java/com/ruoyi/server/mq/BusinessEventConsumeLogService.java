@@ -6,7 +6,7 @@ import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
 import com.ruoyi.server.entity.domain.BusinessOutbox;
-import com.ruoyi.server.service.BusinessOutboxService;
+import com.ruoyi.server.service.IBusinessOutboxService;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
@@ -31,10 +31,10 @@ public class BusinessEventConsumeLogService extends ServiceImpl<BusinessEventCon
 
     private final BusinessEventConsumeClaimService claimService;
     private final DistMqProperties properties;
-    private final BusinessOutboxService businessOutboxService;
+    private final IBusinessOutboxService businessOutboxService;
 
     public BusinessEventConsumeLogService(BusinessEventConsumeClaimService claimService, DistMqProperties properties,
-                                          BusinessOutboxService businessOutboxService) {
+                                          IBusinessOutboxService businessOutboxService) {
         this.claimService = claimService;
         this.properties = properties;
         this.businessOutboxService = businessOutboxService;
@@ -193,16 +193,16 @@ public class BusinessEventConsumeLogService extends ServiceImpl<BusinessEventCon
                 boolean mqPath = properties.isMigratedEventType(predecessor.getEventType())
                     || BusinessEventRouting.mqRequiredEventTypes().contains(predecessor.getEventType());
                 if (!mqPath) {
-                    if (!BusinessOutboxService.STATUS_SUCCEEDED.equals(predecessor.getLegacyConsumeStatus())) {
-                        if (BusinessOutboxService.STATUS_DEAD_LETTER.equals(predecessor.getLegacyConsumeStatus())) {
+                    if (!IBusinessOutboxService.STATUS_SUCCEEDED.equals(predecessor.getLegacyConsumeStatus())) {
+                        if (IBusinessOutboxService.STATUS_DEAD_LETTER.equals(predecessor.getLegacyConsumeStatus())) {
                             return AggregateSequenceState.blockedByDeadLetter(predecessor.getEventId());
                         }
                         return AggregateSequenceState.waiting(predecessor.getEventId());
                     }
                     continue;
                 }
-                if (!BusinessOutboxService.STATUS_PUBLISHED.equals(predecessor.getMqPublishStatus())) {
-                    if (BusinessOutboxService.STATUS_DEAD_LETTER.equals(predecessor.getMqPublishStatus())) {
+                if (!IBusinessOutboxService.STATUS_PUBLISHED.equals(predecessor.getMqPublishStatus())) {
+                    if (IBusinessOutboxService.STATUS_DEAD_LETTER.equals(predecessor.getMqPublishStatus())) {
                         return AggregateSequenceState.blockedByDeadLetter(predecessor.getEventId());
                     }
                     return AggregateSequenceState.waiting(predecessor.getEventId());
@@ -324,10 +324,10 @@ public class BusinessEventConsumeLogService extends ServiceImpl<BusinessEventCon
     private boolean isPredecessorResolved(BusinessOutbox predecessor, String consumerName) {
         boolean mqPath = properties.isMigratedEventType(predecessor.getEventType())
             || BusinessEventRouting.mqRequiredEventTypes().contains(predecessor.getEventType());
-        if (mqPath && !BusinessOutboxService.STATUS_PUBLISHED.equals(predecessor.getMqPublishStatus())) {
+        if (mqPath && !IBusinessOutboxService.STATUS_PUBLISHED.equals(predecessor.getMqPublishStatus())) {
             return false;
         }
-        if (!mqPath && !BusinessOutboxService.STATUS_SUCCEEDED.equals(predecessor.getLegacyConsumeStatus())) {
+        if (!mqPath && !IBusinessOutboxService.STATUS_SUCCEEDED.equals(predecessor.getLegacyConsumeStatus())) {
             return false;
         }
         if (!mqPath) {

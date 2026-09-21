@@ -91,7 +91,7 @@ public class AppAgentService {
     private final DistBusinessAttributionSnapshotMapper attributionMapper;
     private final DistFinanceLedgerMapper ledgerMapper;
     private final DistReferralRecordMapper referralMapper;
-    private final DistReferralIncomeDetailService referralIncomeService;
+    private final IDistReferralIncomeDetailService referralIncomeService;
     private final OwnerReferralWithdrawalService referralWithdrawalService;
     private final DistEquityGrantMapper equityMapper;
     private final DistEquityValuationMapper valuationMapper;

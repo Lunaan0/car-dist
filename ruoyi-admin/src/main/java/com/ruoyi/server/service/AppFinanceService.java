@@ -129,7 +129,7 @@ public class AppFinanceService {
     @Autowired(required = false)
     private DistReferralIncomeDetailMapper referralIncomeDetailMapper;
     @Autowired(required = false)
-    private DistReferralRecordService referralRecordService;
+    private IDistReferralRecordService referralRecordService;
 
     @Autowired
     public AppFinanceService(IDistUserService distUserService,
@@ -171,7 +171,7 @@ public class AppFinanceService {
                              DistFinanceWithdrawalMapper withdrawalMapper,
                              DistIncomeAllocationMapper incomeAllocationMapper,
                              DistReferralIncomeDetailMapper ignoredReferralIncomeDetailMapper,
-                             DistReferralRecordService ignoredReferralRecordService,
+                             IDistReferralRecordService ignoredReferralRecordService,
                              DistStoreRevenueSnapshotMapper revenueSnapshotMapper,
                              DistStoreRevenueDailySnapshotMapper revenueDailySnapshotMapper) {
         this(distUserService, distStoreService, bankCardService, deliveryRuleConfigService,

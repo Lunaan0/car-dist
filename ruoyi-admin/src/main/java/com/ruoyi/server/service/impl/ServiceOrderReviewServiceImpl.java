@@ -1,5 +1,7 @@
 package com.ruoyi.server.service.impl;
 
+import com.ruoyi.server.support.*;
+
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper;
 import com.baomidou.mybatisplus.core.metadata.IPage;
@@ -15,7 +17,7 @@ import com.ruoyi.server.mapper.DistChargingOrderMapper;
 import com.ruoyi.server.mapper.DistMaintenanceOrderMapper;
 import com.ruoyi.server.mapper.DistRescueOrderMapper;
 import com.ruoyi.server.mapper.DistServiceOrderReviewMapper;
-import com.ruoyi.server.service.DepartmentTaskScopePolicy;
+import com.ruoyi.server.support.DepartmentTaskScopePolicy;
 import com.ruoyi.server.service.IDistMaintenanceOrderService;
 import com.ruoyi.server.service.IDistRescueOrderService;
 import com.ruoyi.server.service.IServiceOrderReviewService;

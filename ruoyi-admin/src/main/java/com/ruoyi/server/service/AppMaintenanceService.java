@@ -31,7 +31,7 @@ import static com.ruoyi.server.utils.AppIdentityProfileSupport.resolveContactPho
 public class AppMaintenanceService {
 
     private final IDistUserService distUserService;
-    private final IDistMaintenanceServiceService distMaintenanceServiceService;
+    private final IDistMaintenanceService distMaintenanceServiceService;
     private final IDistMaintenanceOrderService distMaintenanceOrderService;
     private final IDistServiceTechnicianService distServiceTechnicianService;
     private final MaintenanceAppointmentChangeService appointmentChangeService;

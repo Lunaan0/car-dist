@@ -10,7 +10,7 @@ import com.ruoyi.server.entity.vo.AppRepaymentOverviewVO;
 import com.ruoyi.server.entity.vo.OrderDetailVo;
 import com.ruoyi.server.service.ICarOrderService;
 import com.ruoyi.server.service.IOrderService;
-import com.ruoyi.server.service.OrderDepartmentTaskService;
+import com.ruoyi.server.service.IDistDepartmentTaskService;
 import com.ruoyi.server.service.PurchaseFeeFinalizationService;
 import com.ruoyi.server.service.OrderDeliveryService;
 import com.baomidou.mybatisplus.core.metadata.IPage;
@@ -37,7 +37,7 @@ public class AppOrderController {
 
     private final ICarOrderService carOrderService;
     private final IOrderService orderService;
-    private final OrderDepartmentTaskService orderDepartmentTaskService;
+    private final IDistDepartmentTaskService orderDepartmentTaskService;
     private final PurchaseFeeFinalizationService purchaseFeeFinalizationService;
     private final OrderDeliveryService orderDeliveryService;
 

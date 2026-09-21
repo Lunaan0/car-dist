@@ -6,7 +6,7 @@ import com.ruoyi.server.mq.BusinessEventConsumeLog;
 import com.ruoyi.server.mq.BusinessEventConsumeLogService;
 import com.ruoyi.server.mq.BusinessEventMalformedMessageService;
 import com.ruoyi.server.mq.BusinessEventRetryRequestService;
-import com.ruoyi.server.service.BusinessOutboxService;
+import com.ruoyi.server.service.IBusinessOutboxService;
 import com.ruoyi.common.core.domain.AjaxResult;
 import lombok.RequiredArgsConstructor;
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -33,7 +33,7 @@ import java.util.Map;
 public class SysBusinessOutboxController {
     private static final int AGGREGATE_RETRY_LIMIT = 500;
 
-    private final BusinessOutboxService businessOutboxService;
+    private final IBusinessOutboxService businessOutboxService;
     private final BusinessEventConsumeLogService consumeLogService;
     private final BusinessEventRetryRequestService retryRequestService;
     private final BusinessEventMalformedMessageService malformedMessageService;

@@ -1,5 +1,9 @@
 package com.ruoyi.server.service.impl;
 
+import com.ruoyi.server.support.*;
+
+import com.ruoyi.server.service.impl.DistBusinessAttributionSnapshotServiceImpl;
+
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.core.metadata.IPage;
@@ -47,7 +51,7 @@ import com.ruoyi.server.enums.RescueOrderStatus;
 import com.ruoyi.server.enums.WithdrawalPayoutChannel;
 import com.ruoyi.server.enums.WithdrawalPayoutStatus;
 import com.ruoyi.server.config.WechatMerchantTransferProperties;
-import com.ruoyi.server.service.provider.wechat.WechatMerchantTransferProvider;
+import com.ruoyi.server.provider.wechat.WechatMerchantTransferProvider;
 import com.ruoyi.server.entity.dto.WithdrawalTransferRequest;
 import com.ruoyi.server.entity.vo.WithdrawalTransferResult;
 import com.ruoyi.server.entity.vo.FinanceOverviewVO;
@@ -71,7 +75,7 @@ import com.ruoyi.server.mapper.DistFinanceSettlementTaxItemAuditMapper;
 import com.ruoyi.server.mapper.CarInsurancePolicyMapper;
 import com.ruoyi.server.mapper.CarOrderInfoMapper;
 import com.ruoyi.server.service.ICarOrderService;
-import com.ruoyi.server.service.DistAccessoryOrderService;
+import com.ruoyi.server.service.IDistAccessoryOrderService;
 import com.ruoyi.server.service.IDistChargingOrderService;
 import com.ruoyi.server.service.IDistMaintenanceOrderService;
 import com.ruoyi.server.service.IDistRescueOrderService;
@@ -79,17 +83,17 @@ import com.ruoyi.server.service.IDistEquityGrantService;
 import com.ruoyi.server.service.IDistFinanceCenterService;
 import com.ruoyi.server.service.IDeliveryRuleConfigService;
 import com.ruoyi.server.service.IDistReportCenterService;
-import com.ruoyi.server.service.DistReferralIncomeDetailService;
-import com.ruoyi.server.service.DistReferralRecordService;
+import com.ruoyi.server.service.IDistReferralIncomeDetailService;
+import com.ruoyi.server.service.IDistReferralRecordService;
 import com.ruoyi.server.service.IDistUserService;
 import com.ruoyi.server.service.IDistStoreService;
 import com.ruoyi.server.service.IDistUserBankCardService;
-import com.ruoyi.server.service.DistBusinessAttributionSnapshotService;
+import com.ruoyi.server.service.IDistBusinessAttributionSnapshotService;
 import com.ruoyi.server.service.DistMessageNotifyService;
 import com.ruoyi.server.service.SalesmanBusinessNotificationService;
-import com.ruoyi.server.service.BusinessOutboxService;
+import com.ruoyi.server.service.IBusinessOutboxService;
 import com.ruoyi.server.service.FinanceComplianceService;
-import com.ruoyi.server.service.FinanceSensitiveAccessPolicy;
+import com.ruoyi.server.support.FinanceSensitiveAccessPolicy;
 import com.ruoyi.server.utils.AppSecurityUtils;
 import com.ruoyi.common.exception.ServiceException;
 import com.ruoyi.common.utils.DateUtils;
@@ -148,8 +152,8 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
     /** V3 App 提现按流水部分分配；旧提现仍通过 ledger.withdrawal_id 兼容。 */
     @Autowired
     private DistFinanceWithdrawalItemMapper withdrawalItemMapper;
-    private final DistReferralIncomeDetailService referralIncomeService;
-    private final DistReferralRecordService referralRecordService;
+    private final IDistReferralIncomeDetailService referralIncomeService;
+    private final IDistReferralRecordService referralRecordService;
     private final ICarOrderService carOrderService;
     private final IDistUserService distUserService;
     private final IDistStoreService distStoreService;
@@ -157,14 +161,14 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
     private final IDeliveryRuleConfigService deliveryRuleConfigService;
     private final IDistReportCenterService reportCenterService;
     private final IDistUserBankCardService distUserBankCardService;
-    private final DistAccessoryOrderService accessoryOrderService;
+    private final IDistAccessoryOrderService accessoryOrderService;
     private final IDistChargingOrderService chargingOrderService;
     private final IDistMaintenanceOrderService maintenanceOrderService;
     private final IDistRescueOrderService rescueOrderService;
     private final CarInsurancePolicyMapper insurancePolicyMapper;
     private final CarOrderInfoMapper carOrderInfoMapper;
-    private final DistBusinessAttributionSnapshotService attributionSnapshotService;
-    private final BusinessOutboxService businessOutboxService;
+    private final IDistBusinessAttributionSnapshotService attributionSnapshotService;
+    private final IBusinessOutboxService businessOutboxService;
     private final DistMessageNotifyService distMessageNotifyService;
     private final FinanceComplianceService financeComplianceService;
     private final com.ruoyi.server.service.TeamDividendRecoveryService teamDividendRecoveryService;
@@ -172,7 +176,7 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
     private final WechatMerchantTransferProperties wechatTransferProperties;
     private final List<WechatMerchantTransferProvider> wechatTransferProviders;
     // 注入 Spring Boot 配置的 ObjectMapper（注册了 JavaTimeModule，支持 LocalDateTime 序列化），
-    // 用于规则版本哈希计算，确保与 DistBusinessAttributionSnapshotService.resolveRuleVersion 口径一致。
+    // 用于规则版本哈希计算，确保与 IDistBusinessAttributionSnapshotService.resolveRuleVersion 口径一致。
     private final ObjectMapper objectMapper;
 
     @Override
@@ -285,7 +289,7 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
         DistBusinessAttributionSnapshot snapshot = attributionSnapshotService.find("maintenance_order_commission", orderId);
         Map<Long, DistUser> commissionUsers = snapshot == null ? Map.of() : loadUsers(
             attributionSnapshotService.readNodes(snapshot).stream()
-                .map(DistBusinessAttributionSnapshotService.AttributionNode::getBeneficiaryUserId)
+                .map(DistBusinessAttributionSnapshotServiceImpl.AttributionNode::getBeneficiaryUserId)
                 .toList());
         syncBusinessCommission("after_sale", "maintenance_order_commission", order.getId(), order.getOrderNo(),
             order.getUserId(), yuanToCents(order.getTotalAmount()),
@@ -520,7 +524,7 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
             throw new ServiceException("业务订单缺少归属快照，无法生成财务台账，sourceType=" + sourceType + ", sourceId=" + sourceId);
         }
         Map<Long, DistUser> users = loadUsers(attributionSnapshotService.readNodes(snapshot).stream()
-            .map(DistBusinessAttributionSnapshotService.AttributionNode::getBeneficiaryUserId).toList());
+            .map(DistBusinessAttributionSnapshotServiceImpl.AttributionNode::getBeneficiaryUserId).toList());
         syncBusinessCommission(businessType, sourceType, sourceId, sourceNo, userId, amountCents, occurredTime, rule, users);
     }
 
@@ -2556,9 +2560,9 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
             return;
         }
         String appliedCommissionRuleVersion = resolveCurrentRuleVersion(rule);
-        Map<String, DistBusinessAttributionSnapshotService.AttributionNode> nodeByLevel =
+        Map<String, DistBusinessAttributionSnapshotServiceImpl.AttributionNode> nodeByLevel =
             attributionSnapshotService.readNodes(snapshot).stream().collect(Collectors.toMap(
-                DistBusinessAttributionSnapshotService.AttributionNode::getLevelKey,
+                DistBusinessAttributionSnapshotServiceImpl.AttributionNode::getLevelKey,
                 Function.identity(),
                 (left, right) -> left
             ));
@@ -2569,7 +2573,7 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
             if (commission <= 0) {
                 continue;
             }
-            DistBusinessAttributionSnapshotService.AttributionNode node = nodeByLevel.get(levelKey);
+            DistBusinessAttributionSnapshotServiceImpl.AttributionNode node = nodeByLevel.get(levelKey);
             if (node == null || !Boolean.TRUE.equals(node.getEligible()) || node.getBeneficiaryUserId() == null) {
                 retainedCents += commission;
                 continue;
@@ -2581,9 +2585,9 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
             }
             if (Set.of("car_order_commission", "accessory_order_commission", "charging_order_commission",
                 "maintenance_order_commission", "rescue_order_commission", "insurance_policy_commission").contains(sourceType)
-                && Set.of(DistBusinessAttributionSnapshotService.LEVEL_PROVINCE,
-                DistBusinessAttributionSnapshotService.LEVEL_CITY,
-                DistBusinessAttributionSnapshotService.LEVEL_DISTRICT).contains(levelKey)) {
+                && Set.of(IDistBusinessAttributionSnapshotService.LEVEL_PROVINCE,
+                IDistBusinessAttributionSnapshotService.LEVEL_CITY,
+                IDistBusinessAttributionSnapshotService.LEVEL_DISTRICT).contains(levelKey)) {
                 financeComplianceService.upsertRegionalAllocation(businessType, sourceType, sourceId, sourceNo, node,
                     displayName(beneficiary), commission, occurredTime, appliedCommissionRuleVersion,
                     commissionSnapshot(rate, levelKey, amountCents, snapshot, appliedCommissionRuleVersion));
@@ -2722,7 +2726,7 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
                 order.getOrderNo(), snapshot.getRuleVersion(), currentRuleVersion);
         }
         Map<Long, DistUser> commissionUsers = loadUsers(attributionSnapshotService.readNodes(snapshot).stream()
-            .map(DistBusinessAttributionSnapshotService.AttributionNode::getBeneficiaryUserId)
+            .map(DistBusinessAttributionSnapshotServiceImpl.AttributionNode::getBeneficiaryUserId)
             .toList());
         syncBusinessCommission("new_car", "car_order_commission", order.getId(), order.getOrderNo(),
             order.getUserId(), commissionBase, order.getFinalPaymentPaidTime(), rule, commissionUsers,
@@ -2809,7 +2813,7 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
     }
 
     /**
-     * 计算当前业务规则的版本标识，与 DistBusinessAttributionSnapshotService.resolveRuleVersion 保持一致。
+     * 计算当前业务规则的版本标识，与 IDistBusinessAttributionSnapshotService.resolveRuleVersion 保持一致。
      * 用于在同步时检测归属快照冻结的规则版本与当前规则是否一致。
      * 必须复用注入的 ObjectMapper（注册了 JavaTimeModule），否则 LocalDateTime 序列化失败会导致哈希不一致。
      */
@@ -2828,11 +2832,11 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
 
     private List<String> commissionLevelKeys() {
         return List.of(
-            DistBusinessAttributionSnapshotService.LEVEL_PROVINCE,
-            DistBusinessAttributionSnapshotService.LEVEL_CITY,
-            DistBusinessAttributionSnapshotService.LEVEL_DISTRICT,
-            DistBusinessAttributionSnapshotService.LEVEL_STORE,
-            DistBusinessAttributionSnapshotService.LEVEL_SALESMAN
+            IDistBusinessAttributionSnapshotService.LEVEL_PROVINCE,
+            IDistBusinessAttributionSnapshotService.LEVEL_CITY,
+            IDistBusinessAttributionSnapshotService.LEVEL_DISTRICT,
+            IDistBusinessAttributionSnapshotService.LEVEL_STORE,
+            IDistBusinessAttributionSnapshotService.LEVEL_SALESMAN
         );
     }
 
@@ -2841,11 +2845,11 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
             return BigDecimal.ZERO;
         }
         return switch (levelKey) {
-            case DistBusinessAttributionSnapshotService.LEVEL_PROVINCE -> rates.getProvinceRate();
-            case DistBusinessAttributionSnapshotService.LEVEL_CITY -> rates.getCityRate();
-            case DistBusinessAttributionSnapshotService.LEVEL_DISTRICT -> rates.getDistrictRate();
-            case DistBusinessAttributionSnapshotService.LEVEL_STORE -> rates.getStoreRate();
-            case DistBusinessAttributionSnapshotService.LEVEL_SALESMAN -> rates.getSalesmanRate();
+            case IDistBusinessAttributionSnapshotService.LEVEL_PROVINCE -> rates.getProvinceRate();
+            case IDistBusinessAttributionSnapshotService.LEVEL_CITY -> rates.getCityRate();
+            case IDistBusinessAttributionSnapshotService.LEVEL_DISTRICT -> rates.getDistrictRate();
+            case IDistBusinessAttributionSnapshotService.LEVEL_STORE -> rates.getStoreRate();
+            case IDistBusinessAttributionSnapshotService.LEVEL_SALESMAN -> rates.getSalesmanRate();
             default -> BigDecimal.ZERO;
         };
     }

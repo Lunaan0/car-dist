@@ -66,11 +66,11 @@ public class OrderDeliveryService {
     private final CarOrderLicenseEventMapper licenseEventMapper;
     private final CarInsurancePolicyMapper insurancePolicyMapper;
     private final IDistUserService distUserService;
-    private final StoreEmploymentService storeEmploymentService;
+    private final IDistStoreEmploymentService storeEmploymentService;
     private final IOrderService orderService;
-    private final OrderDepartmentTaskService departmentTaskService;
+    private final IDistDepartmentTaskService departmentTaskService;
     private final CarOrderFlowLogService flowLogService;
-    private final BusinessOutboxService outboxService;
+    private final IBusinessOutboxService outboxService;
     private final ObjectStorageService objectStorageService;
 
     public OrderDeliveryVO getForAdmin(Long orderId) {

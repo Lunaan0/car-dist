@@ -61,8 +61,8 @@ public class AppMineService {
     private final ICarVariantService carVariantService;
     private final ICarModelService carModelService;
     private final IDistReferralRewardService distReferralRewardService;
-    private final DistReferralRecordService distReferralRecordService;
-    private final DistUserRoleService distUserRoleService;
+    private final IDistReferralRecordService distReferralRecordService;
+    private final IDistUserRoleService distUserRoleService;
     private final IDeliveryRuleConfigService deliveryRuleConfigService;
     private final AppAvatarService appAvatarService;
     private final CarOrderRepaymentRecordMapper repaymentRecordMapper;

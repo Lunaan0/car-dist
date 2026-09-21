@@ -17,7 +17,7 @@ import com.ruoyi.server.entity.vo.OrderCostSnapshotVO;
 import com.ruoyi.server.entity.vo.OrderDeliveryEmployeeOptionVO;
 import com.ruoyi.server.entity.vo.OrderManagePageVo;
 import com.ruoyi.server.service.IOrderService;
-import com.ruoyi.server.service.OrderDepartmentTaskService;
+import com.ruoyi.server.service.IDistDepartmentTaskService;
 import com.ruoyi.server.service.OrderDeliveryService;
 import com.ruoyi.server.entity.domain.OrderDepartmentTask;
 import com.ruoyi.common.annotation.Log;
@@ -46,7 +46,7 @@ import java.util.List;
 public class OrderController
 {
     private final IOrderService orderService;
-    private final OrderDepartmentTaskService orderDepartmentTaskService;
+    private final IDistDepartmentTaskService orderDepartmentTaskService;
     private final OrderDeliveryService orderDeliveryService;
 
     @PreAuthorize("@ss.hasPermi('order:list')")

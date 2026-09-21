@@ -9,10 +9,10 @@ import com.ruoyi.server.entity.domain.DistSalesLead;
 import com.ruoyi.server.entity.domain.DistUser;
 import com.ruoyi.server.enums.DistUserRoleType;
 import com.ruoyi.server.mapper.DistAfterSaleCaseMapper;
-import com.ruoyi.server.service.BusinessOutboxService;
+import com.ruoyi.server.service.IBusinessOutboxService;
 import com.ruoyi.server.service.IDistFinanceCenterService;
 import com.ruoyi.server.service.InsuranceRenewalNotificationService;
-import com.ruoyi.server.service.OrderDepartmentTaskService;
+import com.ruoyi.server.service.IDistDepartmentTaskService;
 import com.ruoyi.server.service.ReferralRewardOrchestrationService;
 import com.ruoyi.server.service.RepaymentReminderService;
 import com.ruoyi.server.service.AgentNotificationService;
@@ -89,9 +89,9 @@ public class DistIncomeOutboxTask {
         "INCOME_PROJECTION_REFRESH_REQUESTED"
     );
 
-    private final BusinessOutboxService outboxService;
+    private final IBusinessOutboxService outboxService;
     private final IDistFinanceCenterService financeCenterService;
-    private final OrderDepartmentTaskService orderDepartmentTaskService;
+    private final IDistDepartmentTaskService orderDepartmentTaskService;
     private final ReferralRewardOrchestrationService referralRewardOrchestrationService;
     private final ReferralIncomeProjectionService referralIncomeProjectionService;
     private final InsuranceRenewalNotificationService insuranceRenewalNotificationService;

@@ -1,5 +1,7 @@
 package com.ruoyi.server.service.impl;
 
+import com.ruoyi.server.service.impl.DistBusinessAttributionSnapshotServiceImpl;
+
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.ruoyi.server.entity.domain.CarInsurancePolicy;
@@ -18,8 +20,8 @@ import com.ruoyi.server.enums.AccessoryOrderStatus;
 import com.ruoyi.server.enums.DistUserLevel;
 import com.ruoyi.server.mapper.CarInsurancePolicyMapper;
 import com.ruoyi.server.mapper.DistFinanceLedgerMapper;
-import com.ruoyi.server.service.DistAccessoryOrderService;
-import com.ruoyi.server.service.DistReferralIncomeDetailService;
+import com.ruoyi.server.service.IDistAccessoryOrderService;
+import com.ruoyi.server.service.IDistReferralIncomeDetailService;
 import com.ruoyi.server.service.ICarOrderService;
 import com.ruoyi.server.service.IDeliveryRuleConfigService;
 import com.ruoyi.server.service.IDistChargingOrderService;
@@ -27,7 +29,7 @@ import com.ruoyi.server.service.IDistMaintenanceOrderService;
 import com.ruoyi.server.service.IDistRescueOrderService;
 import com.ruoyi.server.service.IDistUserService;
 import com.ruoyi.server.service.FinanceComplianceService;
-import com.ruoyi.server.service.DistBusinessAttributionSnapshotService;
+import com.ruoyi.server.service.IDistBusinessAttributionSnapshotService;
 import com.ruoyi.server.utils.DistUserDisplayUtils;
 import com.ruoyi.common.utils.DateUtils;
 import com.ruoyi.common.utils.StringUtils;
@@ -62,11 +64,11 @@ class FinanceCommissionSyncService {
     private static final String STATUS_SETTLED = "settled";
 
     private final DistFinanceLedgerMapper ledgerMapper;
-    private final DistReferralIncomeDetailService referralIncomeService;
+    private final IDistReferralIncomeDetailService referralIncomeService;
     private final ICarOrderService carOrderService;
     private final IDistUserService distUserService;
     private final IDeliveryRuleConfigService deliveryRuleConfigService;
-    private final DistAccessoryOrderService accessoryOrderService;
+    private final IDistAccessoryOrderService accessoryOrderService;
     private final IDistChargingOrderService chargingOrderService;
     private final IDistMaintenanceOrderService maintenanceOrderService;
     private final IDistRescueOrderService rescueOrderService;
@@ -310,7 +312,7 @@ class FinanceCommissionSyncService {
             }
             DistUser beneficiary = entry.getValue();
             if (Set.of(DistUserLevel.DISTRICT_AGENT, DistUserLevel.CITY_AGENT, DistUserLevel.PROVINCE_AGENT).contains(entry.getKey())) {
-                DistBusinessAttributionSnapshotService.AttributionNode node = new DistBusinessAttributionSnapshotService.AttributionNode();
+                DistBusinessAttributionSnapshotServiceImpl.AttributionNode node = new DistBusinessAttributionSnapshotServiceImpl.AttributionNode();
                 node.setLevelKey(entry.getKey().name().toLowerCase().replace("_agent", ""));
                 node.setBeneficiaryUserId(beneficiary.getId());
                 node.setBeneficiaryStoreId(beneficiary.getStoreId());

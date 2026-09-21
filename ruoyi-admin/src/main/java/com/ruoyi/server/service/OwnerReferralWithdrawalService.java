@@ -36,7 +36,7 @@ import java.util.Set;
 public class OwnerReferralWithdrawalService {
     private static final Set<String> OCCUPIED = Set.of("reserved", "paid");
 
-    private final DistReferralIncomeDetailService incomeService;
+    private final IDistReferralIncomeDetailService incomeService;
     private final DistFinanceLedgerMapper ledgerMapper;
     private final DistFinanceWithdrawalMapper withdrawalMapper;
     private final DistFinanceWithdrawalItemMapper itemMapper;

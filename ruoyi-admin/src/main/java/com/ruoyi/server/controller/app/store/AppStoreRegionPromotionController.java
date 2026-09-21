@@ -4,7 +4,7 @@ import com.ruoyi.server.entity.dto.RegionPromotionApplicationSaveDTO;
 import com.ruoyi.server.entity.dto.RegionPromotionApplicationCancelDTO;
 import com.ruoyi.server.entity.dto.RegionPromotionPasswordSetupDTO;
 import com.ruoyi.server.service.IDistContractSignRecordService;
-import com.ruoyi.server.service.RegionPromotionService;
+import com.ruoyi.server.service.IDistRegionPromotionApplicationService;
 import com.ruoyi.common.core.domain.AjaxResult;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -25,7 +25,7 @@ import static com.ruoyi.server.utils.AppSecurityUtils.getRequiredDistUserId;
 @RequiredArgsConstructor
 @RequestMapping("/app/store/region-promotion")
 public class AppStoreRegionPromotionController {
-    private final RegionPromotionService promotionService;
+    private final IDistRegionPromotionApplicationService promotionService;
     private final IDistContractSignRecordService contractSignRecordService;
 
     @Operation(summary = "查询区域公司资格进度", description = "返回门店直推有效门店按行政区域分组后的资格进度和申请状态。")

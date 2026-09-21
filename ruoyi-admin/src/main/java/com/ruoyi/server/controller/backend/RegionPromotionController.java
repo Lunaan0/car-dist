@@ -5,7 +5,7 @@ import com.ruoyi.server.entity.dto.RegionPromotionConfigDTO;
 import com.ruoyi.server.entity.dto.RegionPromotionApplicationCancelDTO;
 import com.ruoyi.server.entity.vo.RegionPromotionApprovalResultVO;
 import com.ruoyi.server.entity.vo.StoreAgentUpgradeApplicationVO;
-import com.ruoyi.server.service.RegionPromotionService;
+import com.ruoyi.server.service.IDistRegionPromotionApplicationService;
 import com.ruoyi.common.annotation.Log;
 import com.ruoyi.common.core.domain.Result;
 import com.ruoyi.common.enums.BusinessType;
@@ -28,7 +28,7 @@ import java.util.List;
 @RequiredArgsConstructor
 @RequestMapping("/dist-region-promotion")
 public class RegionPromotionController {
-    private final RegionPromotionService promotionService;
+    private final IDistRegionPromotionApplicationService promotionService;
 
     @PreAuthorize("@ss.hasPermi('dist:regionPromotion:config')")
     @GetMapping("/config")

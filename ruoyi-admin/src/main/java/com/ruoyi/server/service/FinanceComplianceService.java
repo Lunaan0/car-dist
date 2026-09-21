@@ -1,5 +1,9 @@
 package com.ruoyi.server.service;
 
+import com.ruoyi.server.support.*;
+
+import com.ruoyi.server.service.impl.DistBusinessAttributionSnapshotServiceImpl;
+
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.core.metadata.IPage;
@@ -121,12 +125,12 @@ public class FinanceComplianceService {
     private final CarInsurancePolicyMapper insurancePolicyMapper;
     private final CarVehicleMapper carVehicleMapper;
     private final ICarOrderService carOrderService;
-    private final DistAccessoryOrderService accessoryOrderService;
+    private final IDistAccessoryOrderService accessoryOrderService;
     private final IDistChargingOrderService chargingOrderService;
     private final IDistMaintenanceOrderService maintenanceOrderService;
     private final IDistRescueOrderService rescueOrderService;
     private final IDeliveryRuleConfigService deliveryRuleConfigService;
-    private final DistBusinessAttributionSnapshotService attributionSnapshotService;
+    private final IDistBusinessAttributionSnapshotService attributionSnapshotService;
     private final ObjectMapper objectMapper;
     /** 新增团队分红追偿能力采用可选字段注入，兼容旧测试与旧构造调用。 */
     @Autowired
@@ -407,14 +411,14 @@ public class FinanceComplianceService {
         if (!Boolean.TRUE.equals(fixedRule.getFixedNewCarCommissionEnabled())) {
             return;
         }
-        Map<String, DistBusinessAttributionSnapshotService.AttributionNode> nodes = attributionSnapshotService
+        Map<String, DistBusinessAttributionSnapshotServiceImpl.AttributionNode> nodes = attributionSnapshotService
             .readNodes(snapshot).stream().collect(Collectors.toMap(
-                DistBusinessAttributionSnapshotService.AttributionNode::getLevelKey, Function.identity(), (left, right) -> left));
+                DistBusinessAttributionSnapshotServiceImpl.AttributionNode::getLevelKey, Function.identity(), (left, right) -> left));
         boolean eligible = isCarOrderEligible(order);
         String ruleVersion = fixedRule.getRuleVersion();
-        DistBusinessAttributionSnapshotService.AttributionNode salesman = nodes.get(DistBusinessAttributionSnapshotService.LEVEL_SALESMAN);
-        DistBusinessAttributionSnapshotService.AttributionNode store = nodes.get(DistBusinessAttributionSnapshotService.LEVEL_STORE);
-        boolean agentDirect = DistBusinessAttributionSnapshotService.MODE_AGENT_DIRECT.equals(snapshot.getAttributionMode());
+        DistBusinessAttributionSnapshotServiceImpl.AttributionNode salesman = nodes.get(IDistBusinessAttributionSnapshotService.LEVEL_SALESMAN);
+        DistBusinessAttributionSnapshotServiceImpl.AttributionNode store = nodes.get(IDistBusinessAttributionSnapshotService.LEVEL_STORE);
+        boolean agentDirect = IDistBusinessAttributionSnapshotService.MODE_AGENT_DIRECT.equals(snapshot.getAttributionMode());
         boolean hasSalesman = isEligibleNode(salesman);
         if (agentDirect) {
             // 代理直推订单使用冻结的代理个人奖；履约门店只取得履约收益，不计入门店直推。
@@ -429,14 +433,14 @@ public class FinanceComplianceService {
             upsertAllocation(order, store, "store", "store_direct",
                 fixedRule.getStoreDirectRewardCents(), "beneficiary_order", "order", eligible, ruleVersion, snapshot);
         }
-        upsertAllocation(order, nodes.get(DistBusinessAttributionSnapshotService.LEVEL_PROVINCE), "province",
+        upsertAllocation(order, nodes.get(IDistBusinessAttributionSnapshotService.LEVEL_PROVINCE), "province",
             "region_dividend", fixedRule.getProvinceCarDividendCents(), "finance_only", "monthly", eligible, ruleVersion, snapshot);
-        upsertAllocation(order, nodes.get(DistBusinessAttributionSnapshotService.LEVEL_CITY), "city",
+        upsertAllocation(order, nodes.get(IDistBusinessAttributionSnapshotService.LEVEL_CITY), "city",
             "region_dividend", fixedRule.getCityCarDividendCents(), "finance_only", "monthly", eligible, ruleVersion, snapshot);
-        upsertAllocation(order, nodes.get(DistBusinessAttributionSnapshotService.LEVEL_DISTRICT), "district",
+        upsertAllocation(order, nodes.get(IDistBusinessAttributionSnapshotService.LEVEL_DISTRICT), "district",
             "region_dividend", fixedRule.getDistrictCarDividendCents(), "finance_only", "monthly", eligible, ruleVersion, snapshot);
 
-        DistBusinessAttributionSnapshotService.AttributionNode manager = nodes.get(DistBusinessAttributionSnapshotService.LEVEL_MANAGER_SCOPE);
+        DistBusinessAttributionSnapshotServiceImpl.AttributionNode manager = nodes.get(IDistBusinessAttributionSnapshotService.LEVEL_MANAGER_SCOPE);
         // 门店自营订单没有业务员，不产生主管管理奖；主管本人以业务员身份成交时也只保留业务员直推奖。
         if (!agentDirect && hasSalesman && isEligibleNode(manager)
             && !Objects.equals(manager.getBeneficiaryUserId(), salesman.getBeneficiaryUserId())) {
@@ -866,7 +870,7 @@ public class FinanceComplianceService {
     /** 为非购车业务创建区域代理待分红归属；该记录不会进入可提现现金台账。 */
     @Transactional(rollbackFor = Exception.class)
     public void upsertRegionalAllocation(String businessType, String sourceType, Long sourceId, String sourceNo,
-                                         DistBusinessAttributionSnapshotService.AttributionNode node, String beneficiaryName, long amountCents,
+                                         DistBusinessAttributionSnapshotServiceImpl.AttributionNode node, String beneficiaryName, long amountCents,
                                          LocalDateTime eligibleTime, String ruleVersion, String snapshotJson) {
         if (node == null || !Boolean.TRUE.equals(node.getEligible()) || node.getBeneficiaryUserId() == null || amountCents <= 0) return;
         String key = "regional:" + sourceType + ":" + sourceId + ":" + node.getBeneficiaryUserId() + ":" + node.getLevelKey();
@@ -1528,7 +1532,7 @@ public class FinanceComplianceService {
         }
     }
 
-    private void upsertAllocation(CarOrder order, DistBusinessAttributionSnapshotService.AttributionNode node,
+    private void upsertAllocation(CarOrder order, DistBusinessAttributionSnapshotServiceImpl.AttributionNode node,
                                   String roleLevel, String benefitType, long amountCents, String visibility,
                                   String settlementMode, boolean eligible, String ruleVersion,
                                   DistBusinessAttributionSnapshot snapshot) {
@@ -1613,8 +1617,8 @@ public class FinanceComplianceService {
         if (!Boolean.TRUE.equals(fixedRule.getFixedNewCarCommissionEnabled())) {
             return;
         }
-        DistBusinessAttributionSnapshotService.AttributionNode store = attributionSnapshotService.readNodes(snapshot).stream()
-            .filter(node -> DistBusinessAttributionSnapshotService.LEVEL_STORE.equals(node.getLevelKey()))
+        DistBusinessAttributionSnapshotServiceImpl.AttributionNode store = attributionSnapshotService.readNodes(snapshot).stream()
+            .filter(node -> IDistBusinessAttributionSnapshotService.LEVEL_STORE.equals(node.getLevelKey()))
             .findFirst().orElse(null);
         if (isEligibleNode(store)) {
             ensureStoreMilestone(order, store, deliveryRuleConfigService.getConfig(), fixedRule.getRuleVersion(), snapshot, profitItemId);
@@ -1633,7 +1637,7 @@ public class FinanceComplianceService {
             .set(DistFinanceLedger::getProfitItemId, profitItemId));
     }
 
-    private void ensureStoreMilestone(CarOrder order, DistBusinessAttributionSnapshotService.AttributionNode store,
+    private void ensureStoreMilestone(CarOrder order, DistBusinessAttributionSnapshotServiceImpl.AttributionNode store,
                                       DeliveryRuleConfigDTO config, String ruleVersion,
                                       DistBusinessAttributionSnapshot snapshot, Long profitItemId) {
         int target = config.getStoreMilestoneOrderCount() == null ? 10 : config.getStoreMilestoneOrderCount();
@@ -1943,7 +1947,7 @@ public class FinanceComplianceService {
             && CarOrderStatus.COMPLETED.equals(order.getOrderStatus());
     }
 
-    private boolean isEligibleNode(DistBusinessAttributionSnapshotService.AttributionNode node) {
+    private boolean isEligibleNode(DistBusinessAttributionSnapshotServiceImpl.AttributionNode node) {
         return node != null && Boolean.TRUE.equals(node.getEligible()) && node.getBeneficiaryUserId() != null;
     }
 

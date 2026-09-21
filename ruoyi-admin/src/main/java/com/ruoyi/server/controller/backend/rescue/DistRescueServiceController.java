@@ -8,7 +8,7 @@ import com.ruoyi.server.entity.domain.DistRescueService;
 import com.ruoyi.server.entity.vo.DistRescueServiceManageVO;
 import com.ruoyi.server.entity.vo.ServiceTechnicianSkillOptionVO;
 import com.ruoyi.server.service.IDistServiceTechnicianService;
-import com.ruoyi.server.service.IDistRescueServiceService;
+import com.ruoyi.server.service.IDistRescueService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.validation.annotation.Validated;
@@ -22,7 +22,7 @@ import java.util.Set;
 @RequiredArgsConstructor
 public class DistRescueServiceController {
 
-    private final IDistRescueServiceService rescueServiceService;
+    private final IDistRescueService rescueServiceService;
     private final IDistServiceTechnicianService serviceTechnicianService;
 
     /**

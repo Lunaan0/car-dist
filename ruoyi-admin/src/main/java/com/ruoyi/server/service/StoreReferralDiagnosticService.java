@@ -25,7 +25,7 @@ import java.util.Map;
 @RequiredArgsConstructor
 public class StoreReferralDiagnosticService {
 
-    private final DistReferralRecordService referralRecordService;
+    private final IDistReferralRecordService referralRecordService;
     private final DistReferralIncomeDetailMapper incomeMapper;
     private final DistFinanceLedgerMapper ledgerMapper;
     private final BusinessOutboxMapper outboxMapper;

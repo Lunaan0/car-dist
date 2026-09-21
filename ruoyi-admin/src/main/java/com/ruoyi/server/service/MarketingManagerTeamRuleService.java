@@ -24,8 +24,8 @@ public class MarketingManagerTeamRuleService {
     private static final int MAX_REFERRER_DEPTH = 256;
 
     private final IDistUserService distUserService;
-    private final DistUserRoleService distUserRoleService;
-    private final StoreEmploymentService storeEmploymentService;
+    private final IDistUserRoleService distUserRoleService;
+    private final IDistStoreEmploymentService storeEmploymentService;
 
     /**
      * 从订单直接推广人开始向上查找最近的生效营销主管。

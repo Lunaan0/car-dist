@@ -1,5 +1,7 @@
 package com.ruoyi.server.service.impl;
 
+import com.ruoyi.server.support.*;
+
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.core.metadata.IPage;
@@ -21,7 +23,7 @@ import com.ruoyi.server.mapper.DistContractFlowConfigMapper;
 import com.ruoyi.server.mapper.DistContractFlowFieldMappingMapper;
 import com.ruoyi.server.mapper.DistContractFlowParticipantMapper;
 import com.ruoyi.server.mapper.DistContractTemplateMapper;
-import com.ruoyi.server.service.ContractFlowConfigResolver;
+import com.ruoyi.server.support.ContractFlowConfigResolver;
 import com.ruoyi.server.service.IDistContractFlowConfigService;
 import com.ruoyi.extend.qizong.config.QizongProperties;
 import com.ruoyi.common.exception.ServiceException;

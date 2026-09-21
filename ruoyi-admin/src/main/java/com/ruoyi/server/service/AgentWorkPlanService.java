@@ -67,7 +67,7 @@ public class AgentWorkPlanService {
     private final ObjectStorageService objectStorageService;
     private final S3ObjectStorageProperties storageProperties;
     private final ObjectMapper objectMapper;
-    private final BusinessOutboxService outboxService;
+    private final IBusinessOutboxService outboxService;
 
     public List<Map<String, Object>> stores(Long agentUserId) {
         AgentCompanyScopeService.Scope scope = scopeService.resolve(agentUserId, true);

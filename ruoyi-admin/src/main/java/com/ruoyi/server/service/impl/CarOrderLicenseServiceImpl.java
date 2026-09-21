@@ -1,5 +1,7 @@
 package com.ruoyi.server.service.impl;
 
+import com.ruoyi.server.support.*;
+
 import static org.apache.commons.lang3.StringUtils.trimToNull;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
@@ -44,8 +46,8 @@ import com.ruoyi.server.mapper.DistOrderMapper;
 import com.ruoyi.server.service.ICarOrderLicenseService;
 import com.ruoyi.server.service.IOrderService;
 import com.ruoyi.server.service.OrderDeliveryService;
-import com.ruoyi.server.service.DepartmentTaskScopePolicy;
-import com.ruoyi.server.service.BusinessOutboxService;
+import com.ruoyi.server.support.DepartmentTaskScopePolicy;
+import com.ruoyi.server.service.IBusinessOutboxService;
 import com.ruoyi.server.service.PurchaseFeeFinalizationService;
 import com.ruoyi.server.service.PurchaseOrderFlowGuidanceService;
 import com.ruoyi.server.service.PurchaseInvoiceEligibilityService;
@@ -115,7 +117,7 @@ public class CarOrderLicenseServiceImpl implements ICarOrderLicenseService {
     private final ObjectStorageService objectStorageService;
     private final PurchaseFeeFinalizationService purchaseFeeFinalizationService;
     private final PurchaseOrderFlowGuidanceService purchaseOrderFlowGuidanceService;
-    private final BusinessOutboxService outboxService;
+    private final IBusinessOutboxService outboxService;
     private final OrderDeliveryService orderDeliveryService;
     private final IOrderService orderService;
     private final PurchaseInvoiceEligibilityService purchaseInvoiceEligibilityService;

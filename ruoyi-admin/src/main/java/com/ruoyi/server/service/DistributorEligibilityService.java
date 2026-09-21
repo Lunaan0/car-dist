@@ -18,18 +18,18 @@ import org.springframework.stereotype.Service;
 public class DistributorEligibilityService {
 
     private final DistUserMapper userMapper;
-    private final DistUserRoleService userRoleService;
+    private final IDistUserRoleService userRoleService;
     private final DistOrderMapper orderMapper;
     private final AgentActivationService agentActivationService;
 
     /** 保留三参数构造器，兼容既有单元测试与非 Spring 调用。 */
-    public DistributorEligibilityService(DistUserMapper userMapper, DistUserRoleService userRoleService,
+    public DistributorEligibilityService(DistUserMapper userMapper, IDistUserRoleService userRoleService,
                                          DistOrderMapper orderMapper) {
         this(userMapper, userRoleService, orderMapper, null);
     }
 
     @Autowired
-    public DistributorEligibilityService(DistUserMapper userMapper, DistUserRoleService userRoleService,
+    public DistributorEligibilityService(DistUserMapper userMapper, IDistUserRoleService userRoleService,
                                          DistOrderMapper orderMapper, AgentActivationService agentActivationService) {
         this.userMapper = userMapper;
         this.userRoleService = userRoleService;

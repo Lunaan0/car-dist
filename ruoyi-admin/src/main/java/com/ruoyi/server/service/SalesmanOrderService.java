@@ -46,7 +46,7 @@ import com.ruoyi.server.mapper.DistServiceTechnicianMapper;
 import com.ruoyi.server.service.IDistStoreService;
 import com.ruoyi.server.service.IDistUserService;
 import com.ruoyi.server.service.ICartService;
-import com.ruoyi.server.service.BusinessOutboxService;
+import com.ruoyi.server.service.IBusinessOutboxService;
 import com.ruoyi.server.mq.BusinessEventRouting;
 import com.ruoyi.common.exception.ServiceException;
 import com.ruoyi.common.utils.PageUtils;
@@ -108,7 +108,7 @@ public class SalesmanOrderService {
      * 但保留可选注入可兼容不启用消息基础设施的离线单测构造；实时聚合仍是页面最终来源。
      */
     @Autowired(required = false)
-    private BusinessOutboxService outboxService;
+    private IBusinessOutboxService outboxService;
 
     public IPage<SalesmanCarOrderVO> listCarOrders(Long salesmanId, SalesmanOrderQueryDTO queryDTO) {
         // 获取到当前的业务员

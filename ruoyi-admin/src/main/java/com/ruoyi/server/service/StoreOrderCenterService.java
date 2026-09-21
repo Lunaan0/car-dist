@@ -103,7 +103,7 @@ public class StoreOrderCenterService {
     private DistAccessoryOrderMapper accessoryOrderMapper;
 
     @Autowired(required = false)
-    private BusinessOutboxService outboxService;
+    private IBusinessOutboxService outboxService;
 
     public IPage<AfterSaleCaseVO> listAfterSaleCases(Long storeUserId, StoreServiceOrderQueryDTO queryDTO) {
         Long storeId = requireStoreId(storeUserId);

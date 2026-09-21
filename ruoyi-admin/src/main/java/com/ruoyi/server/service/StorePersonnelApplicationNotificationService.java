@@ -30,7 +30,7 @@ public class StorePersonnelApplicationNotificationService {
 
     private final IDistStoreService distStoreService;
     private final IDistUserService distUserService;
-    private final BusinessOutboxService outboxService;
+    private final IBusinessOutboxService outboxService;
     private final SysBusinessNoticeBridgeService businessNoticeBridgeService;
 
     /** 门店代理升级申请通知；通知失败由统一 Outbox 留痕，不回滚申请事实。 */

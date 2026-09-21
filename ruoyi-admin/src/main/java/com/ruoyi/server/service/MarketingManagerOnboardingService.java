@@ -63,14 +63,14 @@ public class MarketingManagerOnboardingService {
 
     private final IDistUserService distUserService;
     private final IDistStoreService distStoreService;
-    private final DistUserRoleService distUserRoleService;
-    private final DistReferralRecordService distReferralRecordService;
+    private final IDistUserRoleService distUserRoleService;
+    private final IDistReferralRecordService distReferralRecordService;
     private final DistCompanyMapper distCompanyMapper;
     private final DistContractSignRecordMapper contractMapper;
     private final DistContractParticipantMapper participantMapper;
     private final DistUserMapper distUserMapper;
     private final IDeliveryRuleConfigService deliveryRuleConfigService;
-    private final StoreEmploymentService storeEmploymentService;
+    private final IDistStoreEmploymentService storeEmploymentService;
     private final StorePersonnelApplicationNotificationService personnelApplicationNotificationService;
     private final MarketingManagerApplicationAuditService marketingManagerApplicationAuditService;
     /**

@@ -38,7 +38,7 @@ import com.ruoyi.server.mapper.DistCompanyMapper;
 import com.ruoyi.server.mapper.DistUserChangeLogMapper;
 import com.ruoyi.server.mapper.DistUserMapper;
 import com.ruoyi.server.service.DistAccessScopeService;
-import com.ruoyi.server.service.DistOrganizationTreeService;
+import com.ruoyi.server.service.IDistOrganizationTreeService;
 import com.ruoyi.server.service.DistributorEligibilityService;
 import com.ruoyi.server.service.IDistUserService;
 import com.ruoyi.server.service.AppTokenService;
@@ -81,7 +81,7 @@ public class DistUserServiceImpl extends ServiceImpl<DistUserMapper, DistUser> i
     private static final int ORGANIZATION_TREE_LAZY_THRESHOLD = 500;
     private static final int ORGANIZATION_TREE_SEARCH_MAX = 50;
 
-    private final DistOrganizationTreeService distOrganizationTreeService;
+    private final IDistOrganizationTreeService distOrganizationTreeService;
     private final DistStoreMapper distStoreMapper;
     private final DistCompanyMapper distCompanyMapper;
     private final DistUserChangeLogMapper distUserChangeLogMapper;

@@ -7,7 +7,7 @@ import com.ruoyi.common.enums.BusinessType;
 import com.ruoyi.server.entity.domain.DistMaintenanceService;
 import com.ruoyi.server.entity.vo.DistMaintenanceServiceManageVO;
 import com.ruoyi.server.entity.dto.DistMaintenanceServicePageDTO;
-import com.ruoyi.server.service.IDistMaintenanceServiceService;
+import com.ruoyi.server.service.IDistMaintenanceService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.validation.annotation.Validated;
@@ -26,7 +26,7 @@ import org.springframework.web.bind.annotation.RestController;
 @RequiredArgsConstructor
 public class DistMaintenanceServiceController {
 
-    private final IDistMaintenanceServiceService distMaintenanceServiceService;
+    private final IDistMaintenanceService distMaintenanceServiceService;
 
     @PreAuthorize("@ss.hasPermi('dist:maintenance-service:list')")
     @GetMapping("/list")

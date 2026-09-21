@@ -53,7 +53,7 @@ public class ServiceOrderCenterService {
     private final MaintenanceAppointmentChangeService appointmentChangeService;
     /** 后台配件完工也需要发布技师绩效事件；保留可选注入兼容离线/单测构造。 */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
-    private BusinessOutboxService outboxService;
+    private IBusinessOutboxService outboxService;
 
     public IPage<ServiceOrderVO> list(ServiceOrderPageDTO query) {
         query = query == null ? new ServiceOrderPageDTO() : query;

@@ -58,11 +58,11 @@ import com.ruoyi.server.mapper.DistFreeCarRedemptionMapper;
 import com.ruoyi.server.mapper.OrderDepartmentTaskMapper;
 import com.ruoyi.system.mapper.SysDeptMapper;
 import com.ruoyi.common.core.domain.entity.SysDept;
-import com.ruoyi.server.service.DepartmentTaskScopePolicy;
+import com.ruoyi.server.support.DepartmentTaskScopePolicy;
 import com.ruoyi.server.service.CarOrderFlowLogService;
 import com.ruoyi.server.service.IDeliveryRuleConfigService;
-import com.ruoyi.server.service.DistBusinessAttributionSnapshotService;
-import com.ruoyi.server.service.BusinessOutboxService;
+import com.ruoyi.server.service.IDistBusinessAttributionSnapshotService;
+import com.ruoyi.server.service.IBusinessOutboxService;
 import com.ruoyi.server.service.IDistUserService;
 import com.ruoyi.server.service.IDistStoreService;
 import com.ruoyi.server.service.IOrderService;
@@ -71,11 +71,11 @@ import com.ruoyi.server.service.PriceCalculateService;
 import com.ruoyi.server.service.PurchaseFeeFinalizationService;
 import com.ruoyi.server.service.PurchaseOrderFlowGuidanceService;
 import com.ruoyi.server.service.SalesLeadService;
-import com.ruoyi.server.service.DistReferralRecordService;
+import com.ruoyi.server.service.IDistReferralRecordService;
 import com.ruoyi.server.service.DistributorEligibilityService;
-import com.ruoyi.server.service.StoreEmploymentService;
+import com.ruoyi.server.service.IDistStoreEmploymentService;
 import com.ruoyi.server.service.OrderPrepaidCommissionService;
-import com.ruoyi.server.service.OrderDepartmentTaskRoundResolver;
+import com.ruoyi.server.utils.OrderDepartmentTaskRoundResolver;
 import com.ruoyi.server.service.OwnerSalesmanAttributionService;
 import com.ruoyi.server.service.OwnerReferralProgramService;
 import com.ruoyi.server.service.DistMessageNotifyService;
@@ -130,16 +130,16 @@ public class OrderServiceImpl implements IOrderService
     private final ICarSalePackageService carSalePackageService;
     private final IDistUserService distUserService;
     private final IDistStoreService distStoreService;
-    private final DistBusinessAttributionSnapshotService attributionSnapshotService;
+    private final IDistBusinessAttributionSnapshotService attributionSnapshotService;
     private final IDeliveryRuleConfigService deliveryRuleConfigService;
     private final SalesLeadService salesLeadService;
-    private final BusinessOutboxService outboxService;
+    private final IBusinessOutboxService outboxService;
     private final PurchaseFeeFinalizationService purchaseFeeFinalizationService;
     private final PurchaseOrderFlowGuidanceService purchaseOrderFlowGuidanceService;
-    private final DistReferralRecordService distReferralRecordService;
+    private final IDistReferralRecordService distReferralRecordService;
     private final DistributorEligibilityService distributorEligibilityService;
     private final OrderDepartmentTaskMapper orderDepartmentTaskMapper;
-    private final StoreEmploymentService storeEmploymentService;
+    private final IDistStoreEmploymentService storeEmploymentService;
     private final OrderPrepaidCommissionService orderPrepaidCommissionService;
     private final SalesmanBusinessNotificationService salesmanBusinessNotificationService;
     private final DistMessageNotifyService distMessageNotifyService;
@@ -508,8 +508,8 @@ public class OrderServiceImpl implements IOrderService
         DistUser referrer = order.getReferrerUserId() == null ? null : distUserService.getById(order.getReferrerUserId());
         String referrerRole = referralRoleCode(referrer);
         String channel = referralChannel(referrerRole);
-        if (DistBusinessAttributionSnapshotService.MODE_AGENT_DIRECT.equals(channel)
-            || DistBusinessAttributionSnapshotService.MODE_STORE_DIRECT.equals(channel)) {
+        if (IDistBusinessAttributionSnapshotService.MODE_AGENT_DIRECT.equals(channel)
+            || IDistBusinessAttributionSnapshotService.MODE_STORE_DIRECT.equals(channel)) {
             attributionSnapshotService.captureIndependentDirectAttribution(
                 order.getOrderType(), "car_order_commission", order.getId(), order.getOrderNo(),
                 customerUserId, order.getStoreId(), order.getReferrerUserId(), referrerRole, channel);
@@ -533,17 +533,17 @@ public class OrderServiceImpl implements IOrderService
 
     private String referralChannel(String roleCode) {
         if (DistUserRoleType.STORE.getCode().equals(roleCode)) {
-            return DistBusinessAttributionSnapshotService.MODE_STORE_DIRECT;
+            return IDistBusinessAttributionSnapshotService.MODE_STORE_DIRECT;
         }
         if (DistUserRoleType.DISTRICT_AGENT.getCode().equals(roleCode)
             || DistUserRoleType.CITY_AGENT.getCode().equals(roleCode)
             || DistUserRoleType.PROVINCE_AGENT.getCode().equals(roleCode)) {
-            return DistBusinessAttributionSnapshotService.MODE_AGENT_DIRECT;
+            return IDistBusinessAttributionSnapshotService.MODE_AGENT_DIRECT;
         }
         if (DistUserRoleType.SALESMAN.getCode().equals(roleCode)) {
-            return DistBusinessAttributionSnapshotService.MODE_SALESMAN_DIRECT;
+            return IDistBusinessAttributionSnapshotService.MODE_SALESMAN_DIRECT;
         }
-        return DistBusinessAttributionSnapshotService.MODE_OWNER_DIRECT;
+        return IDistBusinessAttributionSnapshotService.MODE_OWNER_DIRECT;
     }
 
     private Long resolveEligibleReferrerId(Long referrerUserId) {
@@ -1731,7 +1731,7 @@ public class OrderServiceImpl implements IOrderService
 
     /**
      * 定金确认待办由 Outbox 创建，订单人员首次设置金额后直接办结。这里不依赖
-     * OrderDepartmentTaskService，避免订单服务与任务编排服务形成循环依赖。
+     * IDistDepartmentTaskService，避免订单服务与任务编排服务形成循环依赖。
      */
     private void completeDepositConfirmationTask(Long orderId) {
         orderDepartmentTaskMapper.update(null, new LambdaUpdateWrapper<com.ruoyi.server.entity.domain.OrderDepartmentTask>()

@@ -1,5 +1,7 @@
 package com.ruoyi.server.service.impl;
 
+import com.ruoyi.server.support.*;
+
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
 import com.ruoyi.server.entity.domain.CarModel;
@@ -26,7 +28,7 @@ import com.ruoyi.server.mapper.DistOrderMapper;
 import com.ruoyi.server.mapper.DistLoanSettlementCaseMapper;
 import com.ruoyi.server.service.ICarOrderService;
 import com.ruoyi.server.service.IDistUserReminderSettingService;
-import com.ruoyi.server.service.RepaymentReminderPolicy;
+import com.ruoyi.server.support.RepaymentReminderPolicy;
 import com.ruoyi.common.exception.ServiceException;
 import com.ruoyi.system.service.ISysConfigService;
 import lombok.RequiredArgsConstructor;

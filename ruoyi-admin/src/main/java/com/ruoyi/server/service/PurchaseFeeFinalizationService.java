@@ -37,12 +37,12 @@ public class PurchaseFeeFinalizationService {
 
     private final DistOrderMapper orderMapper;
     private final CarOrderInfoMapper orderInfoMapper;
-    private final BusinessOutboxService outboxService;
+    private final IBusinessOutboxService outboxService;
     private final IUniversalPaymentService universalPaymentService;
 
     @Autowired
     public PurchaseFeeFinalizationService(DistOrderMapper orderMapper, CarOrderInfoMapper orderInfoMapper,
-                                         BusinessOutboxService outboxService,
+                                         IBusinessOutboxService outboxService,
                                          IUniversalPaymentService universalPaymentService) {
         this.orderMapper = orderMapper;
         this.orderInfoMapper = orderInfoMapper;
@@ -52,7 +52,7 @@ public class PurchaseFeeFinalizationService {
 
     /** 兼容既有纯计算/阶段校验单元测试；真实业务 Bean 始终使用四参数构造器。 */
     public PurchaseFeeFinalizationService(DistOrderMapper orderMapper, CarOrderInfoMapper orderInfoMapper,
-                                         BusinessOutboxService outboxService) {
+                                         IBusinessOutboxService outboxService) {
         this(orderMapper, orderInfoMapper, outboxService, null);
     }
 

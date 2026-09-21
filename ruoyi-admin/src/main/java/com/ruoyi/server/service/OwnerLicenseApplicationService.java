@@ -37,7 +37,7 @@ public class OwnerLicenseApplicationService {
     private final DistOrderMapper orderMapper;
     private final CarOrderLicenseMapper licenseMapper;
     private final CarOrderLicenseEventMapper eventMapper;
-    private final OrderDepartmentTaskService orderDepartmentTaskService;
+    private final IDistDepartmentTaskService orderDepartmentTaskService;
 
     public OwnerLicenseApplicationVO get(Long ownerUserId, Long orderId) {
         requireOwnerOrder(ownerUserId, orderId);

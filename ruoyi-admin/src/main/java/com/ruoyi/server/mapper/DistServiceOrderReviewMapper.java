@@ -1,10 +1,12 @@
 package com.ruoyi.server.mapper;
 
+import com.ruoyi.server.support.*;
+
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.ruoyi.server.entity.vo.DistServiceOrderReviewPageVO;
 import org.apache.ibatis.annotations.Param;
-import com.ruoyi.server.service.DepartmentTaskScopePolicy;
+import com.ruoyi.server.support.DepartmentTaskScopePolicy;
 
 /**
  * Read model for reviews stored directly on service-order rows.

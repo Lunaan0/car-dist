@@ -1,5 +1,7 @@
 package com.ruoyi.server.service.impl;
 
+import com.ruoyi.server.support.*;
+
 import static org.apache.commons.lang3.StringUtils.trimToNull;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
@@ -45,12 +47,12 @@ import com.ruoyi.server.mapper.CarVariantMapper;
 import com.ruoyi.server.mapper.DistOrderMapper;
 import com.ruoyi.server.mapper.DistUserMapper;
 import com.ruoyi.server.service.ICarFinanceService;
-import com.ruoyi.server.service.BusinessOutboxService;
-import com.ruoyi.server.service.DepartmentTaskScopePolicy;
-import com.ruoyi.server.service.OrderDepartmentTaskService;
+import com.ruoyi.server.service.IBusinessOutboxService;
+import com.ruoyi.server.support.DepartmentTaskScopePolicy;
+import com.ruoyi.server.service.IDistDepartmentTaskService;
 import com.ruoyi.server.service.OwnerLoanApplicationService;
 import com.ruoyi.server.service.PurchaseFeeFinalizationService;
-import com.ruoyi.server.service.provider.finance.BankLoanProvider;
+import com.ruoyi.server.provider.finance.BankLoanProvider;
 import com.ruoyi.common.exception.ServiceException;
 import com.ruoyi.common.utils.PageUtils;
 import com.ruoyi.common.utils.SecurityUtils;
@@ -105,8 +107,8 @@ public class CarFinanceServiceImpl implements ICarFinanceService {
     private final ObjectStorageService objectStorageService;
     private final S3ObjectStorageProperties objectStorageProperties;
     private final DepartmentTaskScopePolicy departmentTaskScopePolicy;
-    private final OrderDepartmentTaskService orderDepartmentTaskService;
-    private final BusinessOutboxService outboxService;
+    private final IDistDepartmentTaskService orderDepartmentTaskService;
+    private final IBusinessOutboxService outboxService;
     private final PurchaseFeeFinalizationService purchaseFeeFinalizationService;
     private final List<BankLoanProvider> bankLoanProviders;
 

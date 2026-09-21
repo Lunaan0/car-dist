@@ -7,7 +7,7 @@ import com.ruoyi.server.entity.vo.SalesmanBusinessDataVO;
 import com.ruoyi.server.enums.DistUserRoleType;
 import com.ruoyi.server.service.IDistUserService;
 import com.ruoyi.server.service.SalesmanBusinessDataService;
-import com.ruoyi.server.service.BusinessOutboxService;
+import com.ruoyi.server.service.IBusinessOutboxService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.scheduling.annotation.Scheduled;
@@ -27,7 +27,7 @@ public class SalesmanPerformanceNotificationTask {
 
     private final IDistUserService distUserService;
     private final SalesmanBusinessDataService salesmanBusinessDataService;
-    private final BusinessOutboxService outboxService;
+    private final IBusinessOutboxService outboxService;
 
     @Scheduled(cron = "${dist.notification.performance.cron:0 5 8 * * ?}")
     public void sendPreviousDayPerformance() {

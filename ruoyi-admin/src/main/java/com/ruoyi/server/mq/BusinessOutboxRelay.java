@@ -2,7 +2,7 @@ package com.ruoyi.server.mq;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.ruoyi.server.entity.domain.BusinessOutbox;
-import com.ruoyi.server.service.BusinessOutboxService;
+import com.ruoyi.server.service.IBusinessOutboxService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.ObjectProvider;
@@ -22,7 +22,7 @@ import java.util.Set;
 @RequiredArgsConstructor
 @Slf4j
 public class BusinessOutboxRelay {
-    private final BusinessOutboxService outboxService;
+    private final IBusinessOutboxService outboxService;
     private final ObjectMapper objectMapper;
     private final ObjectProvider<BusinessEventPublisher> publisherProvider;
     private final DistMqProperties properties;

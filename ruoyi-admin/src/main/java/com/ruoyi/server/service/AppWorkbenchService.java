@@ -51,7 +51,7 @@ public class AppWorkbenchService {
     private final IDistUserService distUserService;
     private final ICarOrderService carOrderService;
     private final CarOrderInfoMapper carOrderInfoMapper;
-    private final DistReferralRecordService distReferralRecordService;
+    private final IDistReferralRecordService distReferralRecordService;
     private final IDistUserReminderSettingService distUserReminderSettingService;
     private final DistSalesLeadMapper salesLeadMapper;
     private final SalesmanAfterSaleMapper salesmanAfterSaleMapper;

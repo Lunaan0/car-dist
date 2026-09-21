@@ -3,7 +3,7 @@ package com.ruoyi.server.mq;
 /**
  * 业务事件类型的稳定内部契约。
  *
- * <p>业务服务应优先使用这些常量或 BusinessOutboxService 提供的类型化构造方法，
+ * <p>业务服务应优先使用这些常量或 IBusinessOutboxService 提供的类型化构造方法，
  * 不要在业务代码中重复拼接事件名和幂等键。</p>
  */
 public final class BusinessEventTypes {

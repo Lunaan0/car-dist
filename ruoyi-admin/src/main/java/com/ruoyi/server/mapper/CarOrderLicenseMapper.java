@@ -1,5 +1,7 @@
 package com.ruoyi.server.mapper;
 
+import com.ruoyi.server.support.*;
+
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.ruoyi.server.entity.domain.CarOrderLicense;
@@ -8,7 +10,7 @@ import com.ruoyi.server.entity.vo.CarOrderLicensePageVO;
 import com.ruoyi.server.entity.vo.CarOrderLicenseStatisticsVO;
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
 import org.apache.ibatis.annotations.Param;
-import com.ruoyi.server.service.DepartmentTaskScopePolicy;
+import com.ruoyi.server.support.DepartmentTaskScopePolicy;
 
 /** 牌证工单读模型与持久化入口。 */
 public interface CarOrderLicenseMapper extends BaseMapper<CarOrderLicense> {

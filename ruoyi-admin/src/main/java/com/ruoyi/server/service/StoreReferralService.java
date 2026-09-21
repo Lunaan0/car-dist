@@ -51,11 +51,11 @@ public class StoreReferralService {
 
     private final DistStoreMapper storeMapper;
     private final DistUserMapper userMapper;
-    private final DistReferralRecordService referralRecordService;
+    private final IDistReferralRecordService referralRecordService;
     private final IDistCompanyService companyService;
     private final DistributorEligibilityService distributorEligibilityService;
     private final DistAccessScopeService accessScopeService;
-    private final BusinessOutboxService businessOutboxService;
+    private final IBusinessOutboxService businessOutboxService;
     private final ObjectMapper objectMapper;
     private final PlatformTransactionManager transactionManager;
     /**

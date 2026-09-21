@@ -1,5 +1,7 @@
 package com.ruoyi.server.service.impl;
 
+import com.ruoyi.server.service.impl.DistLoanReferralBenefitServiceImpl;
+
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
@@ -23,13 +25,13 @@ import com.ruoyi.server.mapper.DistReferralRewardMapper;
 import com.ruoyi.server.mapper.DistReferralTeamTreeMapper;
 import com.ruoyi.server.mapper.DistOrderMapper;
 import com.ruoyi.server.service.IDeliveryRuleConfigService;
-import com.ruoyi.server.service.DistReferralIncomeDetailService;
-import com.ruoyi.server.service.DistReferralRecordService;
+import com.ruoyi.server.service.IDistReferralIncomeDetailService;
+import com.ruoyi.server.service.IDistReferralRecordService;
 import com.ruoyi.server.service.IDistReferralRewardService;
-import com.ruoyi.server.service.DistUserRoleService;
+import com.ruoyi.server.service.IDistUserRoleService;
 import com.ruoyi.server.service.IDistUserService;
 import com.ruoyi.server.service.DistributorEligibilityService;
-import com.ruoyi.server.service.LoanReferralBenefitService;
+import com.ruoyi.server.service.IDistLoanReferralBenefitService;
 import com.ruoyi.server.service.OwnerReferralV2RuleService;
 import com.ruoyi.server.service.OwnerReferralProgramService;
 import com.ruoyi.server.service.ReferralIncomeProjectionService;
@@ -85,14 +87,14 @@ public class DistReferralRewardServiceImpl extends ServiceImpl<DistReferralRewar
     private static final String INCOME_STATUS_SETTLED = "settled";
 
     private final IDistUserService distUserService;
-    private final DistUserRoleService distUserRoleService;
-    private final DistReferralRecordService distReferralRecordService;
-    private final DistReferralIncomeDetailService distReferralIncomeDetailService;
+    private final IDistUserRoleService distUserRoleService;
+    private final IDistReferralRecordService distReferralRecordService;
+    private final IDistReferralIncomeDetailService distReferralIncomeDetailService;
     private final DistReferralTeamTreeMapper distReferralTeamTreeMapper;
     private final DistOrderMapper distOrderMapper;
     private final IDeliveryRuleConfigService deliveryRuleConfigService;
     private final DistributorEligibilityService distributorEligibilityService;
-    private final LoanReferralBenefitService loanReferralBenefitService;
+    private final IDistLoanReferralBenefitService loanReferralBenefitService;
     private final ReferralIncomeProjectionService referralIncomeProjectionService;
     private final MarketingManagerOnboardingService marketingManagerOnboardingService;
     private final MarketingManagerTeamRuleService marketingManagerTeamRuleService;
@@ -112,7 +114,7 @@ public class DistReferralRewardServiceImpl extends ServiceImpl<DistReferralRewar
         // 收益页只返回汇总事实，不再内嵌固定 20 条记录，避免聚合接口和台账分页互相耦合。
         DistUserRole userRole = distUserRoleService.getById(distUserId);
         DistReferralReward reward = getById(distUserId);
-        LoanReferralBenefitService.BenefitOverview benefitOverview =
+        DistLoanReferralBenefitServiceImpl.BenefitOverview benefitOverview =
             loanReferralBenefitService.getBenefitOverview(distUserId);
         ReferralIncomeProjectionService.Projection incomeProjection =
             referralIncomeProjectionService.calculate(distUserId);
@@ -487,7 +489,7 @@ public class DistReferralRewardServiceImpl extends ServiceImpl<DistReferralRewar
                                                                            DistReferralReward reward,
                                                                            RewardRule rule,
                                                                            DistUserRole userRole,
-                                                                           LoanReferralBenefitService.BenefitOverview benefitOverview,
+                                                                           DistLoanReferralBenefitServiceImpl.BenefitOverview benefitOverview,
                                                                            int validReferralCount) {
         boolean v2 = userRole != null && OwnerReferralV2RuleService.RULE_VERSION.equals(
             userRole.getReferralRuleVersion());
@@ -545,7 +547,7 @@ public class DistReferralRewardServiceImpl extends ServiceImpl<DistReferralRewar
             Long distUserId,
             DistUserRole userRole,
             RewardRule rule,
-            LoanReferralBenefitService.BenefitOverview benefitOverview) {
+            DistLoanReferralBenefitServiceImpl.BenefitOverview benefitOverview) {
         int referralCount = countValidVehicleReferrals(distUserId);
         int target = userRole != null && userRole.getReferralMilestoneTarget() != null
             ? userRole.getReferralMilestoneTarget()
@@ -568,7 +570,7 @@ public class DistReferralRewardServiceImpl extends ServiceImpl<DistReferralRewar
     }
 
     private AppReferralIncomeVO.LoanBenefitStatusVO buildLoanBenefitStatus(
-            LoanReferralBenefitService.BenefitOverview overview) {
+            DistLoanReferralBenefitServiceImpl.BenefitOverview overview) {
         return AppReferralIncomeVO.LoanBenefitStatusVO.builder()
             .activeLoanOrderId(overview.activeLoanOrderId())
             .activeLoanInstitution(overview.activeLoanInstitution())
@@ -643,7 +645,7 @@ public class DistReferralRewardServiceImpl extends ServiceImpl<DistReferralRewar
             .ruleVersion(record.getRuleVersion())
             .benefitStatus(benefit == null ? null : benefit.getBenefitStatus())
             .canApplyMonthlyOffset(benefit != null
-                && LoanReferralBenefitService.STATUS_CLAIMABLE.equals(benefit.getBenefitStatus()))
+                && IDistLoanReferralBenefitService.STATUS_CLAIMABLE.equals(benefit.getBenefitStatus()))
             .benefitRejectReason(benefit == null ? null : benefit.getRejectReason())
             .build();
     }

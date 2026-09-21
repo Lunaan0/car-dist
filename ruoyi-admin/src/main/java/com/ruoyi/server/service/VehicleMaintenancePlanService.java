@@ -65,7 +65,7 @@ public class VehicleMaintenancePlanService {
     private final CarMaintenancePlanEventMapper eventMapper;
     private final CarOrderInfoMapper orderInfoMapper;
     private final DistOrderMapper orderMapper;
-    private final BusinessOutboxService outboxService;
+    private final IBusinessOutboxService outboxService;
     private final DistMessageNotifyService messageNotifyService;
     private final ObjectMapper objectMapper;
 

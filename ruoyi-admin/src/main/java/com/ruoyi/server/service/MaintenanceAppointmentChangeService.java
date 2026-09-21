@@ -1,5 +1,7 @@
 package com.ruoyi.server.service;
 
+import com.ruoyi.server.support.*;
+
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -56,7 +58,7 @@ public class MaintenanceAppointmentChangeService {
     private final DistMaintenanceOrderMapper orderMapper;
     private final IDistServiceTechnicianService technicianService;
     private final MaintenanceAppointmentPolicy appointmentPolicy;
-    private final BusinessOutboxService outboxService;
+    private final IBusinessOutboxService outboxService;
     private final DistMessageNotifyService messageNotifyService;
     private final ObjectMapper objectMapper;
 

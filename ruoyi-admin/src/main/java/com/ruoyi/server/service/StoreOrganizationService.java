@@ -1,5 +1,7 @@
 package com.ruoyi.server.service;
 
+import com.ruoyi.server.support.*;
+
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
@@ -44,7 +46,7 @@ public class StoreOrganizationService {
     private final DistAccessScopeService distAccessScopeService;
     private final IDistStoreService storeService;
     private final DistUserMapper userMapper;
-    private final StoreEmploymentService storeEmploymentService;
+    private final IDistStoreEmploymentService storeEmploymentService;
     private final DistCompanyMapper companyMapper;
 
     public IPage<StoreOrganizationVO> listOrganizations(Integer pageNum, Integer pageSize) {
