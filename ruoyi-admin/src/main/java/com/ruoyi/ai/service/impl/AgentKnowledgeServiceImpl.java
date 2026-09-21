@@ -157,9 +157,14 @@ public class AgentKnowledgeServiceImpl implements IAgentKnowledgeService {
         }
         AgentProperties.Rag rag = properties.getRag();
         FilterExpressionBuilder filters = new FilterExpressionBuilder();
+        /*
+         * Spring AI 1.0 的 Redis TAG 过滤转换器不会转义 TAG 值中的标点符号，
+         * 而文档键通常来自文件名，可能包含连字符。先转义查询值，保留 Redis
+         * 侧的文档键 + 版本双重过滤；返回结果后仍做原始值校验，避免脏数据混入。
+        */
         var versionFilter = filters.and(
-            filters.eq("document_key", RESOURCE_NAME.replace(".md", "")),
-            filters.eq("document_version", version)).build();
+            filters.eq("document_key", escapeRedisTagValue(RESOURCE_NAME.replace(".md", ""))),
+            filters.eq("document_version", escapeRedisTagValue(version))).build();
         return vectorStore.similaritySearch(SearchRequest.builder()
                 .query(question)
                 .topK(rag.getTopK())
@@ -177,6 +182,22 @@ public class AgentKnowledgeServiceImpl implements IAgentKnowledgeService {
                 String.valueOf(document.getMetadata().getOrDefault("document_version", "")),
                 String.valueOf(document.getMetadata().getOrDefault("source", RESOURCE_NAME))))
             .toList();
+    }
+
+    /**
+     * 转义 RediSearch TAG 查询中的保留标点。metadata 中保存的仍是原始文档键，
+     * 这里只处理查询表达式，避免把业务标识改成另一套值。
+     */
+    private String escapeRedisTagValue(String value) {
+        if (value == null) return null;
+        String reserved = ",.<>{}[]\"':;!@#$%^&*()-+=~|\\";
+        StringBuilder escaped = new StringBuilder(value.length() + 8);
+        for (int i = 0; i < value.length(); i++) {
+            char character = value.charAt(i);
+            if (reserved.indexOf(character) >= 0) escaped.append('\\');
+            escaped.append(character);
+        }
+        return escaped.toString();
     }
 
     @Override

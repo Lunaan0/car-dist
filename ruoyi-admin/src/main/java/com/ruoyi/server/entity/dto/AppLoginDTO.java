@@ -30,4 +30,13 @@ public class AppLoginDTO {
 
     @Schema(description = "客户端类型：USER 用户端，SALESMAN 业务员端；未传时按 USER 处理，防止用户端登录组织账号", example = "USER")
     private String clientType;
+
+    @Schema(description = "移动 App 微信资料授权返回的昵称提示；仅作为可选兜底，服务端优先使用微信 OAuth 资料", example = "微信用户")
+    private String wechatNickname;
+
+    @Schema(description = "移动 App 微信资料授权返回的头像 URL 提示；仅接受与登录 openid 匹配的资料，服务端不会持久化临时 URL")
+    private String wechatAvatarUrl;
+
+    @Schema(description = "移动 App 微信资料授权返回的 openId 提示，用于防止把其他微信资料注入当前登录")
+    private String wechatOpenid;
 }

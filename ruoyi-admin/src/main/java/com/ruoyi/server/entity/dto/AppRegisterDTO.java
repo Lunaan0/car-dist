@@ -41,4 +41,7 @@ public class AppRegisterDTO {
 
     @Schema(description = "推荐人分销用户 ID", example = "8")
     private Long referrerId;
+
+    @Schema(description = "推荐人推广码，可选；服务端会校验推广码并解析推荐人", example = "LCABC123")
+    private String promotionCode;
 }

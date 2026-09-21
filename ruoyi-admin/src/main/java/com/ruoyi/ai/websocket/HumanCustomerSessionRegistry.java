@@ -27,6 +27,8 @@ public class HumanCustomerSessionRegistry {
 
     @Value("${customer-service.websocket-idle-timeout-seconds:1800}")
     private long idleTimeoutSeconds = 1800;
+    @Value("${customer-service.websocket-heartbeat-interval-ms:30000}")
+    private long heartbeatIntervalMs = 30000;
     /**
      * Spring DevTools 重启会先销毁旧容器、再异步触发底层连接关闭回调。
      * 停止标记用于阻断这段窗口内的新登记和消息发送，避免旧会话再次进入关闭流程。
@@ -46,12 +48,12 @@ public class HumanCustomerSessionRegistry {
 
     public void unregister(String participantType, Long userId, String sessionId) {
         String key = key(participantType, userId);
+        activities.remove(sessionId);
         Map<String, WebSocketSession> userSessions = sessions.get(key);
         if (userSessions == null) {
             return;
         }
         userSessions.remove(sessionId);
-        activities.remove(sessionId);
         if (userSessions.isEmpty()) {
             sessions.remove(key, userSessions);
         }
@@ -69,11 +71,16 @@ public class HumanCustomerSessionRegistry {
         userSessions.values().forEach(session -> {
             try {
                 if (session.isOpen()) {
-                    touch(session);
-                    session.sendMessage(new TextMessage(payload));
+                    sendSafely(session, payload);
+                    markBusinessActivity(session);
+                } else {
+                    unregister(participantType, userId, session.getId());
                 }
             } catch (IOException exception) {
-                log.debug("发送人工客服实时消息失败，sessionId={}", session.getId(), exception);
+                log.trace("人工客服连接已断开，停止发送，sessionId={}", session.getId());
+                unregister(participantType, userId, session.getId());
+            } catch (RuntimeException exception) {
+                log.trace("人工客服实时连接不可用，停止发送，sessionId={}", session.getId());
                 unregister(participantType, userId, session.getId());
             }
         });
@@ -92,19 +99,40 @@ public class HumanCustomerSessionRegistry {
             userSessions.values().forEach(session -> {
                 try {
                     if (session.isOpen()) {
-                        touch(session);
-                        session.sendMessage(new TextMessage(payload));
+                        sendSafely(session, payload);
+                        markBusinessActivity(session);
+                    } else {
+                        removeSession(key, userSessions, session.getId());
                     }
                 } catch (IOException exception) {
-                    log.debug("广播人工客服实时消息失败，sessionId={}", session.getId(), exception);
-                    String userId = key.substring(prefix.length());
-                    userSessions.remove(session.getId());
-                    if (userSessions.isEmpty()) {
-                        sessions.remove(key, userSessions);
-                    }
+                    log.trace("人工客服广播连接已断开，sessionId={}", session.getId());
+                    removeSession(key, userSessions, session.getId());
+                } catch (RuntimeException exception) {
+                    log.trace("人工客服广播连接不可用，sessionId={}", session.getId());
+                    removeSession(key, userSessions, session.getId());
                 }
             });
         });
+    }
+
+    /** 心跳只证明传输连接仍在，不刷新业务活动时间，也不参与未读和消息游标。 */
+    @Scheduled(fixedDelayString = "${customer-service.websocket-heartbeat-interval-ms:30000}")
+    public void sendHeartbeat() {
+        if (stopping.get() || heartbeatIntervalMs <= 0) return;
+        String payload = "{\"type\":\"heartbeat\",\"data\":{\"timestamp\":"
+            + System.currentTimeMillis() + "}}";
+        sessions.forEach((key, userSessions) -> userSessions.values().forEach(session -> {
+            try {
+                if (session.isOpen()) {
+                    sendSafely(session, payload);
+                } else {
+                    removeSession(key, userSessions, session.getId());
+                }
+            } catch (IOException | RuntimeException exception) {
+                log.trace("人工客服心跳发送失败，sessionId={}", session.getId());
+                removeSession(key, userSessions, session.getId());
+            }
+        }));
     }
 
     @PreDestroy
@@ -165,8 +193,18 @@ public class HumanCustomerSessionRegistry {
         }
     }
 
-    private void touch(WebSocketSession session) {
-        markBusinessActivity(session);
+    private void sendSafely(WebSocketSession session, String payload) throws IOException {
+        if (session.isOpen()) {
+            session.sendMessage(new TextMessage(payload));
+        }
+    }
+
+    private void removeSession(String key, Map<String, WebSocketSession> userSessions, String sessionId) {
+        userSessions.remove(sessionId);
+        activities.remove(sessionId);
+        if (userSessions.isEmpty()) {
+            sessions.remove(key, userSessions);
+        }
     }
 
     private record ConnectionActivity(String key, WebSocketSession session, long lastBusinessActivityAt) {

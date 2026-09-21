@@ -74,8 +74,12 @@ public class AgentConversationServiceImpl implements IAgentConversationService {
         String memorySummary = loadMemorySummary(resolvedConversationId);
 
         Long userMessageId = saveMessage(resolvedConversationId, userId, "user", content, "pending");
+        // 先预留 assistant 行，流式事件可以携带稳定的消息 ID；断线、失败和取消只更新状态，
+        // 不再通过重复 insert 产生多条代表同一轮请求的 assistant 记录。
+        Long assistantMessageId = saveMessage(resolvedConversationId, userId, "assistant", "", "pending");
         writeContext(resolvedConversationId, history, new AgentContextMessage("user", content));
-        return new ConversationTurn(resolvedConversationId, history, profile, memorySummary, userMessageId);
+        return new ConversationTurn(resolvedConversationId, history, profile, memorySummary,
+            userMessageId, assistantMessageId);
     }
 
     @Override
@@ -97,6 +101,10 @@ public class AgentConversationServiceImpl implements IAgentConversationService {
             throw new ServiceException("AI 会话不存在");
         }
         if (!Objects.equals(conversation.getUserId(), userId)) {
+            // 归属不一致通常来自客户端切换账号后仍携带旧 conversationId。
+            // 只记录服务端用户 ID，不记录 token 或消息正文，便于定位身份链路又不扩大敏感信息暴露。
+            log.warn("AI 会话归属校验失败，conversationId={}, requestUserId={}, ownerUserId={}",
+                conversationId, userId, conversation.getUserId());
             throw new ServiceException("无权访问该 AI 会话");
         }
         return toConversationVo(userId, conversation);
@@ -117,24 +125,42 @@ public class AgentConversationServiceImpl implements IAgentConversationService {
 
     @Override
     public void completeAssistant(String conversationId, Long userId, Long userMessageId, String content) {
+        completeAssistant(conversationId, userId, userMessageId, null, content);
+    }
+
+    @Override
+    public void completeAssistant(String conversationId, Long userId, Long userMessageId,
+                                  Long assistantMessageId, String content) {
         List<AgentContextMessage> context = loadContext(conversationId);
         updateMessageStatus(userMessageId, "completed");
-        saveMessage(conversationId, userId, "assistant", content, "completed");
+        updateAssistantMessage(conversationId, userId, assistantMessageId, content, "completed");
         writeContext(conversationId, context, new AgentContextMessage("assistant", content));
         scheduleMemorySummary(conversationId);
     }
 
     @Override
     public void failAssistant(String conversationId, Long userId, Long userMessageId, String content) {
+        failAssistant(conversationId, userId, userMessageId, null, content);
+    }
+
+    @Override
+    public void failAssistant(String conversationId, Long userId, Long userMessageId,
+                              Long assistantMessageId, String content) {
         updateMessageStatus(userMessageId, "failed");
-        saveMessage(conversationId, userId, "assistant", content, "failed");
+        updateAssistantMessage(conversationId, userId, assistantMessageId, content, "failed");
         redisCache.deleteObject(contextKey(conversationId));
     }
 
     @Override
     public void cancelAssistant(String conversationId, Long userId, Long userMessageId, String content) {
+        cancelAssistant(conversationId, userId, userMessageId, null, content);
+    }
+
+    @Override
+    public void cancelAssistant(String conversationId, Long userId, Long userMessageId,
+                                Long assistantMessageId, String content) {
         updateMessageStatus(userMessageId, "cancelled");
-        saveMessage(conversationId, userId, "assistant", content, "cancelled");
+        updateAssistantMessage(conversationId, userId, assistantMessageId, content, "cancelled");
         // 取消轮次不应进入下一轮模型上下文，删除缓存后会从 MySQL 的 completed 消息重新构建。
         redisCache.deleteObject(contextKey(conversationId));
     }
@@ -146,6 +172,8 @@ public class AgentConversationServiceImpl implements IAgentConversationService {
             throw new ServiceException("AI 会话不存在");
         }
         if (requested != null && !Objects.equals(requested.getUserId(), userId)) {
+            log.warn("AI 会话续聊归属校验失败，conversationId={}, requestUserId={}, ownerUserId={}",
+                conversationId, userId, requested.getUserId());
             throw new ServiceException("无权访问该会话");
         }
         // 客户端明确携带的会话 ID 代表用户要继续原会话，不能因为跨天而切换到另一条会话。
@@ -207,10 +235,70 @@ public class AgentConversationServiceImpl implements IAgentConversationService {
         if (messageId == null) {
             return;
         }
+        AgentMessage existing = messageMapper.selectById(messageId);
+        if (existing != null && existing.getMessageStatus() != null
+            && !"pending".equals(existing.getMessageStatus())) {
+            // 终态回调可能因响应取消、网络重试重复到达，不能把 completed 降级为 failed/cancelled。
+            return;
+        }
         AgentMessage message = new AgentMessage();
         message.setId(messageId);
         message.setMessageStatus(status);
         messageMapper.updateById(message);
+    }
+
+    /**
+     * 更新本轮预留的 assistant 行。兼容部署前已经创建、但尚未完成的旧请求：
+     * 找不到 pending 行时才补写一条，避免发布过程中丢失最终回答。
+     */
+    private void updateAssistantMessage(String conversationId, Long userId, Long assistantMessageId,
+                                        String content, String status) {
+        String normalizedContent = content == null ? "" : content;
+        AgentMessage pending = assistantMessageId == null ? null : messageMapper.selectOne(
+            new LambdaQueryWrapper<AgentMessage>()
+                .eq(AgentMessage::getId, assistantMessageId)
+                .eq(AgentMessage::getConversationId, conversationId)
+                .eq(AgentMessage::getUserId, userId)
+                .eq(AgentMessage::getRole, "assistant"), false);
+        if (pending == null) {
+            pending = messageMapper.selectOne(new LambdaQueryWrapper<AgentMessage>()
+                .eq(AgentMessage::getConversationId, conversationId)
+                .eq(AgentMessage::getUserId, userId)
+                .eq(AgentMessage::getRole, "assistant")
+                .eq(AgentMessage::getMessageStatus, "pending")
+                .orderByDesc(AgentMessage::getId)
+                .last("LIMIT 1"), false);
+        }
+        if (pending == null) {
+            // 兼容发布前已经落库的请求：重复终态回调不能再插入第二条 assistant 消息。
+            AgentMessage terminal = messageMapper.selectOne(new LambdaQueryWrapper<AgentMessage>()
+                .eq(AgentMessage::getConversationId, conversationId)
+                .eq(AgentMessage::getUserId, userId)
+                .eq(AgentMessage::getRole, "assistant")
+                .in(AgentMessage::getMessageStatus, List.of("completed", "failed", "cancelled"))
+                .orderByDesc(AgentMessage::getId)
+                .last("LIMIT 1"), false);
+            if (terminal != null) {
+                log.debug("assistant 终态已存在，跳过重复落库，conversationId={}, assistantMessageId={}, existingMessageId={}, status={}",
+                    conversationId, assistantMessageId, terminal.getId(), terminal.getMessageStatus());
+                return;
+            }
+            saveMessage(conversationId, userId, "assistant", normalizedContent, status);
+            return;
+        }
+        // 终态记录只允许幂等重复写入，不能被后续的失败/取消回调降级覆盖。
+        if (!"pending".equals(pending.getMessageStatus())) {
+            return;
+        }
+        AgentMessage update = new AgentMessage();
+        update.setId(pending.getId());
+        update.setContent(normalizedContent);
+        update.setMessageStatus(status);
+        messageMapper.updateById(update);
+        AgentConversation conversation = new AgentConversation();
+        conversation.setId(conversationId);
+        conversation.setLastMessageAt(LocalDateTime.now());
+        conversationMapper.updateById(conversation);
     }
 
     private List<AgentContextMessage> loadContext(String conversationId) {

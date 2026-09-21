@@ -12,8 +12,7 @@ import static org.apache.commons.lang3.StringUtils.isNotBlank;
 /**
  * App 端个人身份展示规则。
  *
- * <p>该类是纯计算逻辑，供接口和单元测试共用。资料查询以数据库是否已保存姓名和身份证号为准，
- * 暂不重复校验姓名内容、身份证格式或校验位，以兼容已有历史资料；身份证第 17 位（下标 16）
+ * <p>该类是纯计算逻辑，供接口和单元测试共用。资料查询只生成脱敏 VO；身份证第 17 位（下标 16）
  * 为数字时，奇数显示先生、偶数显示女士。</p>
  */
 public final class AppIdentityProfileSupport {

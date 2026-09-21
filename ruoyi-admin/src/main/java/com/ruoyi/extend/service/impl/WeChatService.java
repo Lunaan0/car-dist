@@ -30,6 +30,8 @@ public class WeChatService {
 
     private static final String MOBILE_OAUTH_URL =
             "https://api.weixin.qq.com/sns/oauth2/access_token?appid=%s&secret=%s&code=%s&grant_type=authorization_code";
+    private static final String MOBILE_USERINFO_URL =
+            "https://api.weixin.qq.com/sns/userinfo?access_token=%s&openid=%s&lang=zh_CN";
     private final WeChatProperties weChatProperties;
     private final ObjectMapper objectMapper = new ObjectMapper();
 
@@ -218,12 +220,48 @@ public class WeChatService {
             WeChatSession session = new WeChatSession();
             session.setOpenid(openid);
             session.setUnionid(node.path("unionid").asText(null));
+            String scope = node.path("scope").asText("");
+            if (scope.contains("snsapi_userinfo")) {
+                loadMobileUserInfo(session, node.path("access_token").asText(null));
+            }
             return session;
         } catch (ServiceException e) {
             throw e;
         } catch (Exception e) {
             log.error("移动 App 微信登录请求失败", e);
             throw new ServiceException("移动 App 微信登录请求失败");
+        }
+    }
+
+    /**
+     * 仅在 OAuth scope 明确包含 snsapi_userinfo 时使用 access_token 请求资料。
+     * token 只存在当前方法栈，不进入 Redis、数据库或日志；资料接口失败时保留基础登录结果。
+     */
+    private void loadMobileUserInfo(WeChatSession session, String accessToken) {
+        if (session == null || StringUtils.isEmpty(accessToken)) {
+            return;
+        }
+        try {
+            String url = String.format(MOBILE_USERINFO_URL,
+                    encodeQueryParameter(accessToken), encodeQueryParameter(session.getOpenid()));
+            HttpResponse<String> response = HttpClient.newHttpClient().send(
+                    HttpRequest.newBuilder().uri(URI.create(url)).GET().build(),
+                    HttpResponse.BodyHandlers.ofString());
+            JsonNode node = objectMapper.readTree(response.body());
+            if (node.has("errcode") && node.path("errcode").asInt() != 0) {
+                log.warn("微信资料授权失败，errCode={}, errmsg={}", node.path("errcode").asInt(), node.path("errmsg").asText(""));
+                return;
+            }
+            String returnedOpenid = node.path("openid").asText("");
+            if (!session.getOpenid().equals(returnedOpenid)) {
+                log.warn("微信资料授权返回 openid 不一致，已忽略资料");
+                return;
+            }
+            session.setWechatNickname(node.path("nickname").asText(null));
+            session.setWechatAvatarUrl(node.path("headimgurl").asText(null));
+            session.setProfileAuthorized(true);
+        } catch (Exception exception) {
+            log.warn("微信资料授权请求失败，已降级为无微信资料登录，reason={}", exception.getMessage());
         }
     }
 
@@ -266,5 +304,8 @@ public class WeChatService {
         private String openid;
         private String sessionKey;
         private String unionid;
+        private String wechatNickname;
+        private String wechatAvatarUrl;
+        private boolean profileAuthorized;
     }
 }

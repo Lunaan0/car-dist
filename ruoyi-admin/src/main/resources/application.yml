@@ -210,6 +210,13 @@ spring:
 wechat:
   app-id: ${WECHAT_APP_ID:}
   app-secret: ${WECHAT_APP_SECRET:}
+  # 原生 Android/iOS App 微信登录凭据，与上面的微信小程序凭据分开配置。
+  # App 端只提交 code，服务端使用这里的凭据换取 openid/unionid。
+  login-mode: ${WECHAT_LOGIN_MODE:auto}
+  mobile-app:
+    # 优先使用专用移动 App 凭据；旧环境若仍把开放平台凭据放在 WECHAT_APP_*，暂时兼容回退。
+    app-id: ${WECHAT_MOBILE_APP_APP_ID:${WECHAT_APP_ID:}}
+    app-secret: ${WECHAT_MOBILE_APP_APP_SECRET:${WECHAT_APP_SECRET:}}
   subscribe:
     permanent-template-ids: ${WECHAT_SUBSCRIBE_PERMANENT_TEMPLATE_IDS:}
     # mock 为默认开发模式，只写通知日志；将 WECHAT_SUBSCRIBE_MODE 改为 wechat 即启用真实发送。

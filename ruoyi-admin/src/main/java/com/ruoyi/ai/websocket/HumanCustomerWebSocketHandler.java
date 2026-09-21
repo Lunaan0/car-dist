@@ -15,6 +15,7 @@ import org.springframework.web.socket.handler.TextWebSocketHandler;
 
 import java.io.IOException;
 import java.nio.channels.ClosedChannelException;
+import java.net.SocketException;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
@@ -81,7 +82,7 @@ public class HumanCustomerWebSocketHandler extends TextWebSocketHandler {
         if (principal != null) {
             sessionRegistry.unregister(principal.participantType(), principal.userId(), session.getId());
         }
-        if (sessionRegistry.isStopping() || hasClosedChannelCause(exception)) {
+        if (sessionRegistry.isStopping() || hasClosedChannelCause(exception) || isClientDisconnect(exception)) {
             // DevTools 重启和客户端先断开时，Tomcat 仍可能回调已关闭通道；此时不能再次 close。
             log.trace("人工客服 WebSocket 已关闭，忽略传输回调，sessionId={}", session.getId());
             return;
@@ -113,8 +114,13 @@ public class HumanCustomerWebSocketHandler extends TextWebSocketHandler {
             if (session.isOpen()) {
                 session.sendMessage(new TextMessage(payload));
             }
-        } catch (IOException exception) {
-            closeQuietly(session, CloseStatus.SERVER_ERROR);
+        } catch (IOException | RuntimeException exception) {
+            // 客户端可能刚好退出页面；发送失败立即移除登记，后续传输回调再次清理也是幂等的。
+            log.trace("人工客服响应发送失败，sessionId={}", session.getId());
+            IHumanCustomerService.WsPrincipal principal = principal(session);
+            if (principal != null) {
+                sessionRegistry.unregister(principal.participantType(), principal.userId(), session.getId());
+            }
         }
     }
 
@@ -141,12 +147,29 @@ public class HumanCustomerWebSocketHandler extends TextWebSocketHandler {
         return false;
     }
 
+    private boolean isClientDisconnect(Throwable exception) {
+        Throwable current = exception;
+        while (current != null) {
+            if (current instanceof SocketException) {
+                return true;
+            }
+            String className = current.getClass().getName();
+            String message = current.getMessage();
+            if (className.contains("ClientAbortException") || className.contains("BrokenPipe")
+                || (message != null && (message.contains("Connection reset") || message.contains("Broken pipe")))) {
+                return true;
+            }
+            current = current.getCause();
+        }
+        return false;
+    }
+
     private void closeQuietly(WebSocketSession session, CloseStatus status) {
         try {
             if (session.isOpen()) {
                 session.close(status);
             }
-        } catch (IOException ignored) {
+        } catch (IOException | RuntimeException ignored) {
             // 关闭异常不再向客户端回写，避免传输故障进入递归错误处理。
         }
     }

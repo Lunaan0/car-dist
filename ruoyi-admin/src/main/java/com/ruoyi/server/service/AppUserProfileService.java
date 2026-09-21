@@ -43,9 +43,20 @@ public class AppUserProfileService {
 
     @Transactional(rollbackFor = Exception.class)
     public AppUserProfileVO bindIdentity(Long distUserId, AppUserIdentityBindDTO dto) {
-        String realName = dto.getRealName().trim();
-        String idCardNo = dto.getIdCardNo().trim().toUpperCase();
-        // 当前阶段不校验姓名内容、身份证长度或校验位；输入层的非空约束仍保证不会保存空资料。
+        String realName = StringUtils.trimToEmpty(dto.getRealName());
+        if (StringUtils.isEmpty(realName)) {
+            throw new ServiceException("真实姓名不能为空");
+        }
+        if (!realName.matches("^[\\p{L}\\p{M}·•\\s]{2,30}$")) {
+            throw new ServiceException("真实姓名格式不正确");
+        }
+        String idCardNo = StringUtils.trimToEmpty(dto.getIdCardNo()).toUpperCase();
+        if (StringUtils.isEmpty(idCardNo)) {
+            throw new ServiceException("身份证号不能为空");
+        }
+        if (!AppIdentityProfileSupport.isValidIdCardNo(idCardNo)) {
+            throw new ServiceException("身份证号格式不正确");
+        }
         if (distUserService.exists(new LambdaQueryWrapper<DistUser>()
             .eq(DistUser::getIdCardNo, idCardNo)
             .ne(DistUser::getId, distUserId))) {
@@ -61,7 +72,7 @@ public class AppUserProfileService {
         String storeName = resolveStoreName(user.getStoreId());
         String parentName = resolveParentName(user.getParentId());
         applyCompanyToUser(user);
-        return buildProfile(user, storeName, parentName);
+        return AppIdentityProfileSupport.buildProfile(user, storeName, parentName);
     }
 
     /** 修改显示昵称，不触碰实名资料和手机号登录凭据。 */
@@ -147,4 +158,5 @@ public class AppUserProfileService {
         }
         return profile;
     }
+
 }

@@ -305,14 +305,15 @@ public class QizongElectronicSignProvider implements ElectronicSignProvider {
         if (rawBody == null || rawBody.isBlank()) throw new ServiceException("企宗回调请求体不能为空");
         try {
             JsonNode root = objectMapper.readTree(rawBody);
-            if (!FLOW_STATUS_EVENT.equals(text(root, "msgType", null))) {
+            String eventType = normalizeCallbackEventType(root);
+            if (!FLOW_STATUS_EVENT.equals(eventType)) {
                 throw new ServiceException("企宗回调消息类型不支持");
             }
             JsonNode data = root.path("msgData");
             if (!data.isObject()) throw new ServiceException("企宗回调缺少 msgData");
             ElectronicContractCallbackDTO callback = new ElectronicContractCallbackDTO();
             callback.setMessageId(text(root, "msgId", null));
-            callback.setEventType(text(root, "msgType", null));
+            callback.setEventType(eventType);
             callback.setFlowId(text(data, "flowId", null));
             callback.setOrganizationOpenId(text(data, "organizationOpenId", null));
             callback.setCustomerData(text(data, "customerData", null));
@@ -893,6 +894,18 @@ public class QizongElectronicSignProvider implements ElectronicSignProvider {
         if (value.isNumber()) return value.asLong();
         if (value.isTextual()) try { return Long.parseLong(value.asText()); } catch (NumberFormatException ignored) { }
         return fallback;
+    }
+
+    /** 归一化企宗不同网关版本返回的事件类型字段；未知事件仍然拒绝。 */
+    private String normalizeCallbackEventType(JsonNode root) {
+        String raw = firstNonBlank(firstNonBlank(text(root, "msgType", null), text(root, "msg_type", null)),
+            firstNonBlank(text(root, "eventType", null), text(root, "event_type", null)));
+        if (blank(raw)) return null;
+        String normalized = raw.replaceAll("[^A-Za-z0-9]", "").toLowerCase(Locale.ROOT);
+        if ("flowstatuschange".equals(normalized) || "flowstatuschanged".equals(normalized)) {
+            return FLOW_STATUS_EVENT;
+        }
+        return raw;
     }
 
     private String text(JsonNode node, String field, String fallback) {

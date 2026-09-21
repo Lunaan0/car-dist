@@ -32,14 +32,14 @@ public class AppAuthController {
     private final AppTokenService appTokenService;
     private final IDistStoreAgentUpgradeApplicationService storeAgentUpgradeService;
 
-    @Operation(summary = "App统一登录", description = "根据 type/loginType 选择微信登录或手机号密码登录。微信登录面向普通用户，手机号密码登录面向业务员、门店和代理商。")
+    @Operation(summary = "App统一登录", description = "根据 type/loginType 选择微信登录或手机号密码登录。移动 App 微信授权可同步昵称和头像，资料授权失败仍可继续实名绑定；服务端不向客户端返回 access_token 或未脱敏实名。")
     @PostMapping("/login")
     public AjaxResult login(@Valid @RequestBody AppLoginDTO dto) {
         AppLoginVo vo = appAuthService.login(dto);
         return AjaxResult.success(vo);
     }
 
-    @Operation(summary = "微信小程序注册", description = "新用户使用 openid 及手机号信息完成注册。手机号可通过短信验证码或阿里云号码认证完成校验。")
+    @Operation(summary = "App 用户注册", description = "新用户使用手机号完成车主或业务员注册，微信补全资料时可携带 openid；推荐码可选，最终由服务端校验并保存推荐关系。")
     @PostMapping("/register")
     public AjaxResult register(@Valid @RequestBody AppRegisterDTO dto, HttpServletRequest request) {
         AppLoginVo vo = appAuthService.register(dto, request);
@@ -96,7 +96,7 @@ public class AppAuthController {
         return AjaxResult.success(appAuthService.completeWechatMobileBind(dto));
     }
 
-    @Operation(summary = "移动 App 微信车主注册", description = "仅允许使用已验证的一次性注册凭证创建车主账号。")
+    @Operation(summary = "移动 App 微信车主实名注册", description = "使用已验证的一次性注册凭证创建车主账号；真实姓名和身份证号必填并通过 HTTPS 传输，推荐人推荐码可选且由服务端校验，返回资料全部脱敏。")
     @PostMapping("/wechat/mobile/register")
     public AjaxResult registerWechatMobile(@Valid @RequestBody AppWechatMobileRegisterDTO dto, HttpServletRequest request) {
         return AjaxResult.success(appAuthService.registerWechatMobile(dto, request));

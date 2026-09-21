@@ -106,6 +106,9 @@ public interface IDistUserService extends IService<DistUser> {
 
     boolean countByPromotionCode(String code);
 
+    /** 按唯一推广码查询推荐人，供注册和推广入口复用。 */
+    DistUser getByPromotionCode(String code);
+
     /**
      * 绑定当前用户的推广人，推荐关系一经绑定不可变更。
      *

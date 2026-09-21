@@ -1022,7 +1022,7 @@ public class DistUserServiceImpl extends ServiceImpl<DistUserMapper, DistUser> i
             throw new ServiceException("您已绑定推广人，无法重复绑定");
         }
 
-        DistUser referrerUser = getUserByPromotionCode(promotionCode);
+        DistUser referrerUser = getByPromotionCode(promotionCode);
         if (referrerUser == null) {
             throw new ServiceException("推广码不存在");
         }
@@ -1045,7 +1045,8 @@ public class DistUserServiceImpl extends ServiceImpl<DistUserMapper, DistUser> i
         return true;
     }
 
-    private DistUser getUserByPromotionCode(String promotionCode) {
+    @Override
+    public DistUser getByPromotionCode(String promotionCode) {
         return getOne(new LambdaQueryWrapper<DistUser>().eq(DistUser::getPromotionCode, promotionCode));
     }
 

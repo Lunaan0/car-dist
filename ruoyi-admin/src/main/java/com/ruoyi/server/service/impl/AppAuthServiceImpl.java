@@ -28,6 +28,8 @@ import com.ruoyi.common.utils.StringUtils;
 import com.ruoyi.extend.service.impl.AliyunPhoneAuthService;
 import com.ruoyi.extend.service.impl.AliyunSmsAuthService;
 import com.ruoyi.extend.service.impl.WeChatService;
+import com.ruoyi.extend.service.ObjectStorageService;
+import com.ruoyi.extend.enums.ObjectStorageAccessPolicy;
 import com.ruoyi.extend.service.MapService;
 import com.ruoyi.extend.entity.vo.GaodeIpLocationVo;
 import com.ruoyi.common.utils.ip.IpUtils;
@@ -41,11 +43,18 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.util.Date;
 import java.util.List;
+import java.util.Locale;
 import java.util.ArrayList;
-import java.util.UUID;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 import java.util.regex.Pattern;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.time.Duration;
+import java.io.ByteArrayOutputStream;
+import java.io.InputStream;
 
 @Slf4j
 @Service
@@ -71,6 +80,7 @@ public class AppAuthServiceImpl implements IAppAuthService {
             DistUserRoleType.ADMIN
     );
     private static final Pattern PHONE_PATTERN = Pattern.compile("^1\\d{10}$");
+    private static final int MAX_WECHAT_AVATAR_BYTES = 2 * 1024 * 1024;
 
     private final WeChatService weChatService;
     private final IDistUserService distUserService;
@@ -88,12 +98,16 @@ public class AppAuthServiceImpl implements IAppAuthService {
     private final OwnerSalesmanAttributionService ownerSalesmanAttributionService;
     private final StorePersonnelApplicationNotificationService personnelApplicationNotificationService;
 
+    @Autowired(required = false)
+    private ObjectStorageService objectStorageService;
+
     /**
      * 登录候选只在账号区域字段缺失时读取主体主数据，使用可选注入保持旧测试构造器和历史部署兼容。
      */
     @Autowired(required = false)
     private IDistCompanyService distCompanyService;
 
+    @Autowired
     public AppAuthServiceImpl(WeChatService weChatService,
                               IDistUserService distUserService,
                               IDistStoreService distStoreService,
@@ -204,7 +218,7 @@ public class AppAuthServiceImpl implements IAppAuthService {
 
         @Override
         public AppLoginVo login(AppLoginDTO dto) {
-            return loginByWechatCode(normalizeRequiredText(dto.getCode(), "微信登录code不能为空"), dto.getWechatChannel());
+            return loginByWechatCode(normalizeRequiredText(dto.getCode(), "微信登录code不能为空"), dto);
         }
     }
 
@@ -321,10 +335,10 @@ public class AppAuthServiceImpl implements IAppAuthService {
         return phone.substring(0, 3) + "****" + phone.substring(phone.length() - 4);
     }
 
-    private AppLoginVo loginByWechatCode(String code, String requestedChannel) {
-        String channel = resolveWechatChannel(requestedChannel);
+    private AppLoginVo loginByWechatCode(String code, AppLoginDTO dto) {
+        String channel = resolveWechatChannel(dto.getWechatChannel());
         if (WECHAT_CHANNEL_MOBILE_APP.equals(channel)) {
-            return loginByMobileAppWechatCode(code);
+            return loginByMobileAppWechatCode(code, dto);
         }
         WeChatService.WeChatSession session = weChatService.code2session(code);
         String openid = session.getOpenid();
@@ -350,8 +364,9 @@ public class AppAuthServiceImpl implements IAppAuthService {
     /**
      * 移动 App openid 与小程序 openid 不能混用。首次登录只生成短时凭证，必须先用短信证明手机号归属。
      */
-    private AppLoginVo loginByMobileAppWechatCode(String code) {
+    private AppLoginVo loginByMobileAppWechatCode(String code, AppLoginDTO dto) {
         WeChatService.WeChatSession session = weChatService.mobileAppCode2session(code);
+        applyClientWechatProfileHint(session, dto);
         DistUser distUser = distUserService.getOne(new LambdaQueryWrapper<DistUser>()
                 .eq(DistUser::getWechatAppOpenid, session.getOpenid()));
         if (distUser != null) {
@@ -361,11 +376,32 @@ public class AppAuthServiceImpl implements IAppAuthService {
         }
         String pendingToken = UUID.randomUUID().toString().replace("-", "");
         redisCache.setCacheObject(MOBILE_PENDING_AUTH_PREFIX + pendingToken,
-                new MobileWechatIdentity(session.getOpenid(), session.getUnionid()), 10, TimeUnit.MINUTES);
+                new MobileWechatIdentity(session.getOpenid(), session.getUnionid(), session.getWechatNickname(),
+                        session.getWechatAvatarUrl(), session.isProfileAuthorized()), 10, TimeUnit.MINUTES);
         AppLoginVo vo = new AppLoginVo();
         vo.setNeedBind(true);
         vo.setPendingAuthToken(pendingToken);
         return vo;
+    }
+
+    /**
+     * App SDK 的用户资料授权是可选的。OAuth 服务端资料优先；只有 openid 与本次登录一致时，
+     * 才接受客户端作为降级提示，避免客户端伪造其他微信账号的昵称或头像。
+     */
+    private void applyClientWechatProfileHint(WeChatService.WeChatSession session, AppLoginDTO dto) {
+        if (session == null || dto == null || StringUtils.isEmpty(dto.getWechatOpenid())
+                || !session.getOpenid().equals(dto.getWechatOpenid().trim())) {
+            return;
+        }
+        if (StringUtils.isEmpty(session.getWechatNickname()) && StringUtils.isNotEmpty(dto.getWechatNickname())) {
+            session.setWechatNickname(dto.getWechatNickname().trim());
+        }
+        if (StringUtils.isEmpty(session.getWechatAvatarUrl()) && StringUtils.isNotEmpty(dto.getWechatAvatarUrl())) {
+            session.setWechatAvatarUrl(dto.getWechatAvatarUrl().trim());
+        }
+        if (StringUtils.isNotEmpty(dto.getWechatNickname()) || StringUtils.isNotEmpty(dto.getWechatAvatarUrl())) {
+            session.setProfileAuthorized(true);
+        }
     }
 
     private String resolveWechatChannel(String requestedChannel) {
@@ -483,8 +519,29 @@ public class AppAuthServiceImpl implements IAppAuthService {
         vo.setNeedRegister(false);
         vo.setPendingApproval(false);
         vo.setAppRole(appRole);
-        vo.setDistUser(distUser);
+        // 登录响应与 token 内部快照分离：前者只允许携带脱敏实名，后者仍保留服务端业务需要的完整字段。
+        vo.setDistUser(toSafeAppUser(distUser));
         return vo;
+    }
+
+    /** 构建 App 登录安全副本，避免 DistUser 直接序列化泄露未脱敏实名。 */
+    private DistUser toSafeAppUser(DistUser source) {
+        if (source == null) {
+            return null;
+        }
+        DistUser safe = new DistUser();
+        org.springframework.beans.BeanUtils.copyProperties(source, safe);
+        if (StringUtils.isNotEmpty(source.getRealName())) {
+            safe.setRealName(com.ruoyi.server.utils.AppIdentityProfileSupport.maskName(source.getRealName()));
+        }
+        // DistUser 仍作为历史兼容字段返回，但登录响应不能携带任何可用于鉴权或还原实名的值。
+        // 这些字段即使当前实体使用了 @JsonIgnore，也在安全副本中主动清空，避免后续序列化配置变化造成泄露。
+        safe.setIdCardNo(null);
+        safe.setPassword(null);
+        safe.setOpenid(null);
+        safe.setWechatAppOpenid(null);
+        safe.setWechatUnionid(null);
+        return safe;
     }
 
     /**
@@ -554,6 +611,7 @@ public class AppAuthServiceImpl implements IAppAuthService {
 
         DistUserRoleType roleType = resolveRegistrationRole(dto);
         DistStore selectedStore = roleType == DistUserRoleType.SALESMAN ? requireRegistrationStore(dto.getStoreId()) : null;
+        Long resolvedReferrerId = resolveRegistrationReferrerId(dto);
         DistUser distUser = new DistUser();
         distUser.setOpenid(openid);
         distUser.setPhone(verifiedPhone);
@@ -576,18 +634,7 @@ public class AppAuthServiceImpl implements IAppAuthService {
         }
         applyIpLocation(distUser, request);
 
-        if (dto.getReferrerId() != null) {
-            DistUser referrer = distUserService.getById(dto.getReferrerId());
-            if (referrer == null || Boolean.TRUE.equals(referrer.getStatus())) {
-                throw new ServiceException("推荐人不存在或已停用");
-            }
-            // 注册请求也可能直接携带扫码解析出的 referrerId，必须与登录后绑定推广码
-            // 使用同一资格门禁，不能绕过“车主支付5000元定金后才可推广”的规则。
-            distributorEligibilityService.assertCanPromote(referrer);
-            // 推广关系只写 referrer_id；parent_id 属于组织树，不能由推荐关系顺带设置，
-            // 否则车主等非组织成员会被错误挂进组织层级。
-            distUser.setReferrerId(dto.getReferrerId());
-        }
+        applyRegistrationReferrer(distUser, resolvedReferrerId);
 
         saveWithRetry(distUser);
         if (roleType == DistUserRoleType.SALESMAN) {
@@ -604,10 +651,43 @@ public class AppAuthServiceImpl implements IAppAuthService {
             AppLoginVo pending = new AppLoginVo();
             pending.setNeedRegister(false);
             pending.setPendingApproval(true);
-            pending.setDistUser(distUser);
+            pending.setDistUser(toSafeAppUser(distUser));
             return pending;
         }
         return buildLoginVo(distUser);
+    }
+
+    /** 将扫码/手输推广码解析为推荐人，并与旧版 referrerId 入参做一致性校验。 */
+    private Long resolveRegistrationReferrerId(AppRegisterDTO dto) {
+        return resolveRegistrationReferrerId(dto.getPromotionCode(), dto.getReferrerId());
+    }
+
+    private Long resolveRegistrationReferrerId(String rawCode, Long explicitId) {
+        if (rawCode == null || rawCode.isBlank()) return explicitId;
+        String code = rawCode.trim().toUpperCase(Locale.ROOT);
+        if (!code.matches("[A-Z0-9_-]{4,32}")) {
+            throw new ServiceException("推荐码格式不正确");
+        }
+        DistUser referrer = distUserService.getByPromotionCode(code);
+        if (referrer == null || referrer.getId() == null) {
+            throw new ServiceException("推荐码不存在");
+        }
+        if (explicitId != null && !explicitId.equals(referrer.getId())) {
+            throw new ServiceException("推荐码与推荐人不一致");
+        }
+        return referrer.getId();
+    }
+
+    /** 校验推荐人资格并只写入推荐关系，不改动车主/业务员组织树 parent_id。 */
+    private void applyRegistrationReferrer(DistUser user, Long referrerId) {
+        if (user == null || referrerId == null) return;
+        DistUser referrer = distUserService.getById(referrerId);
+        if (referrer == null || Boolean.TRUE.equals(referrer.getStatus())) {
+            throw new ServiceException("推荐人不存在或已停用");
+        }
+        // 注册请求与已登录扫码绑定使用同一推广资格门禁，避免绕过推广资格规则。
+        distributorEligibilityService.assertCanPromote(referrer);
+        user.setReferrerId(referrerId);
     }
 
     /** IP 归属地仅用于注册初始地域；第三方查询异常不影响注册，区县因 IP 接口不提供而保留为空。 */
@@ -716,7 +796,8 @@ public class AppAuthServiceImpl implements IAppAuthService {
         }
         String registrationToken = UUID.randomUUID().toString().replace("-", "");
         redisCache.setCacheObject(MOBILE_REGISTRATION_PREFIX + registrationToken,
-                new MobileWechatRegistration(phone, identity.getOpenid(), identity.getUnionid()), 10, TimeUnit.MINUTES);
+                new MobileWechatRegistration(phone, identity.getOpenid(), identity.getUnionid(), identity.getWechatNickname(),
+                        identity.getWechatAvatarUrl(), identity.isProfileAuthorized()), 10, TimeUnit.MINUTES);
         redisCache.deleteObject(MOBILE_PENDING_AUTH_PREFIX + dto.getPendingAuthToken().trim());
         AppLoginVo vo = new AppLoginVo();
         vo.setNeedRegister(true);
@@ -751,20 +832,150 @@ public class AppAuthServiceImpl implements IAppAuthService {
         MobileWechatRegistration registration = getOneTimeRegistration(dto.getRegistrationToken());
         ensurePhoneAvailable(registration.getPhone(), null, "该手机号已被注册，请重新使用微信登录并完成绑定");
         ensureMobileWechatIdentityAvailable(registration.getOpenid(), null);
+        String realName = normalizeWechatRealName(dto.getRealName());
+        String idCardNo = normalizeWechatIdCardNo(dto.getIdCardNo());
+        Long resolvedReferrerId = resolveRegistrationReferrerId(dto.getPromotionCode(), null);
+        if (distUserService.count(new LambdaQueryWrapper<DistUser>()
+                .eq(DistUser::getIdCardNo, idCardNo)) > 0) {
+            throw new ServiceException("该身份证已绑定其他账号");
+        }
         DistUser user = new DistUser();
         user.setPhone(registration.getPhone());
         user.setWechatAppOpenid(registration.getOpenid());
         user.setWechatUnionid(registration.getUnionid());
         user.setPassword(encodeRequiredPassword(dto.getPassword()));
-        user.setUsername(StringUtils.isEmpty(dto.getUsername()) ? "用户" + registration.getPhone().substring(7) : dto.getUsername().trim());
+        user.setUsername(resolveWechatUsername(registration.getWechatNickname(), registration.getPhone()));
+        user.setRealName(realName);
+        user.setIdCardNo(idCardNo);
         user.setRoleType(DistUserRoleType.OWNER);
         user.setLevel(DistUserLevel.OWNER);
         user.setStatus(false);
         user.setIsStoreEmployee(false);
         applyIpLocation(user, request);
+        applyRegistrationReferrer(user, resolvedReferrerId);
         saveWithRetry(user);
+        if (user.getReferrerId() != null) {
+            // 微信新用户同样沿用车主推荐归属规则；这里只在注册成功后建立业务员归属。
+            ownerSalesmanAttributionService.bindFromPromoter(user.getId(), user.getReferrerId());
+        }
+        uploadWechatAvatarBestEffort(user, registration.getWechatAvatarUrl());
         redisCache.deleteObject(MOBILE_REGISTRATION_PREFIX + dto.getRegistrationToken().trim());
         return buildLoginVo(user, DistUserRoleType.OWNER.getCode());
+    }
+
+    private String normalizeWechatRealName(String value) {
+        String normalized = normalizeRequiredText(value, "真实姓名不能为空");
+        if (!normalized.matches("^[\\p{L}\\p{M}·•\\s]{2,30}$")) {
+            throw new ServiceException("真实姓名格式不正确");
+        }
+        return normalized.replaceAll("\\s+", " ");
+    }
+
+    private String normalizeWechatIdCardNo(String value) {
+        String normalized = normalizeRequiredText(value, "身份证号不能为空").toUpperCase(Locale.ROOT);
+        if (!com.ruoyi.server.utils.AppIdentityProfileSupport.isValidIdCardNo(normalized)) {
+            throw new ServiceException("身份证号格式不正确");
+        }
+        return normalized;
+    }
+
+    private String resolveWechatUsername(String nickname, String phone) {
+        String value = StringUtils.trimToEmpty(nickname).replaceAll("[\\p{Cc}]", "");
+        if (value.length() > 64) {
+            value = value.substring(0, 64);
+        }
+        if (StringUtils.isEmpty(value)) {
+            String suffix = phone == null || phone.length() < 4 ? "****" : phone.substring(phone.length() - 4);
+            return "微信用户" + suffix;
+        }
+        return value;
+    }
+
+    /**
+     * 微信临时头像只在账号创建成功后下载并上传。任何网络、域名、MIME 或对象存储失败都只降级为默认头像，
+     * 不回滚已经完成的实名注册，也不把微信临时 URL 写入业务表。
+     */
+    private void uploadWechatAvatarBestEffort(DistUser user, String avatarUrl) {
+        if (objectStorageService == null || StringUtils.isEmpty(avatarUrl) || user == null || user.getId() == null) {
+            return;
+        }
+        try {
+            URI uri = URI.create(avatarUrl.trim());
+            String host = uri.getHost() == null ? "" : uri.getHost().toLowerCase(Locale.ROOT);
+            if (!"https".equalsIgnoreCase(uri.getScheme())
+                    || uri.getUserInfo() != null
+                    || (uri.getPort() != -1 && uri.getPort() != 443)
+                    || !("qlogo.cn".equals(host) || host.endsWith(".qlogo.cn"))) {
+                throw new IllegalArgumentException("头像地址不是受信任的微信 HTTPS 域名");
+            }
+            HttpClient client = HttpClient.newBuilder()
+                    .connectTimeout(Duration.ofSeconds(5))
+                    .followRedirects(HttpClient.Redirect.NEVER)
+                    .build();
+            HttpRequest request = HttpRequest.newBuilder(uri)
+                    .timeout(Duration.ofSeconds(8))
+                    .header("Accept", "image/jpeg,image/png,image/webp")
+                    .GET().build();
+            HttpResponse<InputStream> response = client.send(request, HttpResponse.BodyHandlers.ofInputStream());
+            if (response.statusCode() < 200 || response.statusCode() >= 300) {
+                throw new IllegalArgumentException("头像响应不可用或超过大小限制");
+            }
+            long contentLength = response.headers().firstValueAsLong("Content-Length").orElse(-1L);
+            if (contentLength > MAX_WECHAT_AVATAR_BYTES) {
+                throw new IllegalArgumentException("头像响应不可用或超过大小限制");
+            }
+            byte[] content = readLimited(response.body(), MAX_WECHAT_AVATAR_BYTES);
+            if (content.length == 0) {
+                throw new IllegalArgumentException("头像响应不可用或超过大小限制");
+            }
+            String contentType = detectImageContentType(content);
+            if (contentType == null) {
+                throw new IllegalArgumentException("头像文件类型不受支持");
+            }
+            String extension = "image/png".equals(contentType) ? "png" : ("image/webp".equals(contentType) ? "webp" : "jpg");
+            String objectKey = "avatar/wechat/" + user.getId() + "/" + UUID.randomUUID() + "." + extension;
+            objectStorageService.putBytes(content, objectKey, contentType, ObjectStorageAccessPolicy.PUBLIC);
+            DistUser patch = new DistUser();
+            patch.setId(user.getId());
+            patch.setAvatar(objectKey);
+            if (distUserService.updateById(patch)) {
+                user.setAvatar(objectKey);
+            }
+        } catch (Exception exception) {
+            log.warn("微信头像同步失败，账号继续使用默认头像，userId={}, reason={}", user.getId(), exception.getMessage());
+        }
+    }
+
+    /** 以流方式读取头像，避免仅在下载完成后才检查大小导致内存被异常响应耗尽。 */
+    private byte[] readLimited(InputStream input, int maxBytes) throws java.io.IOException {
+        try (InputStream source = input; ByteArrayOutputStream output = new ByteArrayOutputStream(Math.min(maxBytes, 64 * 1024))) {
+            byte[] buffer = new byte[8192];
+            int total = 0;
+            int read;
+            while ((read = source.read(buffer)) != -1) {
+                if (total > maxBytes - read) {
+                    throw new IllegalArgumentException("头像响应不可用或超过大小限制");
+                }
+                output.write(buffer, 0, read);
+                total += read;
+            }
+            return output.toByteArray();
+        }
+    }
+
+    private String detectImageContentType(byte[] content) {
+        if (content.length >= 3 && (content[0] & 0xff) == 0xff && (content[1] & 0xff) == 0xd8 && (content[2] & 0xff) == 0xff) {
+            return "image/jpeg";
+        }
+        if (content.length >= 8 && (content[0] & 0xff) == 0x89 && content[1] == 0x50 && content[2] == 0x4e
+                && content[3] == 0x47 && content[4] == 0x0d && content[5] == 0x0a && content[6] == 0x1a && content[7] == 0x0a) {
+            return "image/png";
+        }
+        if (content.length >= 12 && content[0] == 'R' && content[1] == 'I' && content[2] == 'F' && content[3] == 'F'
+                && content[8] == 'W' && content[9] == 'E' && content[10] == 'B' && content[11] == 'P') {
+            return "image/webp";
+        }
+        return null;
     }
 
     private MobileWechatIdentity getOneTimeIdentity(String prefix, String token, String expiredMessage) {
@@ -794,6 +1005,9 @@ public class AppAuthServiceImpl implements IAppAuthService {
     private static class MobileWechatIdentity implements java.io.Serializable {
         private String openid;
         private String unionid;
+        private String wechatNickname;
+        private String wechatAvatarUrl;
+        private boolean profileAuthorized;
     }
 
     @lombok.Data
@@ -802,6 +1016,9 @@ public class AppAuthServiceImpl implements IAppAuthService {
         private String phone;
         private String openid;
         private String unionid;
+        private String wechatNickname;
+        private String wechatAvatarUrl;
+        private boolean profileAuthorized;
     }
 
     @Override

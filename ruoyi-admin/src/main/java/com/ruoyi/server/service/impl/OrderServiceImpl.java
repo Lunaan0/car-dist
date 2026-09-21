@@ -517,9 +517,10 @@ public class OrderServiceImpl implements IOrderService
         }
         OwnerSalesmanAttributionService.ResolvedAttribution ownerAttribution =
             attributionSnapshotService.findOwnerSalesmanAttribution(customerUserId);
+        // 车主历史业务员归属门店可能与本次选择的提车门店不同；订单收益快照必须冻结本次履约门店。
         attributionSnapshotService.captureOwnerAttribution(
             order.getOrderType(), "car_order_commission", order.getId(), order.getOrderNo(),
-            customerUserId, ownerAttribution);
+            customerUserId, ownerAttribution, order.getStoreId());
         if (order.getReferrerUserId() != null) {
             attributionSnapshotService.tagDirectPromoter("car_order_commission", order.getId(),
                 order.getReferrerUserId(), referrerRole, channel);
