@@ -5,7 +5,7 @@ const test = require('node:test')
 
 const financeCenter = fs.readFileSync(path.resolve(__dirname, '../src/views/dist/financeCenter/index.vue'), 'utf8')
 const financeApi = fs.readFileSync(path.resolve(__dirname, '../src/api/dist/financeCenter.js'), 'utf8')
-const controller = fs.readFileSync(path.resolve(__dirname, '../../ruoyi-admin/src/main/java/com/ruoyi/backend/controller/dist/finance/DistFinanceCenterController.java'), 'utf8')
+const controller = fs.readFileSync(path.resolve(__dirname, '../../ruoyi-admin/src/main/java/com/ruoyi/server/controller/backend/finance/DistFinanceCenterController.java'), 'utf8')
 const migration = fs.readFileSync(path.resolve(__dirname, '../../sql/upgrade/V20261028__settlement_tax_item_review.sql'), 'utf8')
 
 test('结算核税支持逐笔分页、保存和来源详细入口', () => {

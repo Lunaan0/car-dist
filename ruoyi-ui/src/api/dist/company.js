@@ -35,12 +35,24 @@ export function uploadDistCompanyFile(id, fileType, file) {
   })
 }
 
-export function verifyDistCompanyTencent(id) {
-  return request({ url: `/dist-company/${id}/tencent-verify`, method: 'post' })
+export function verifyDistCompanyQizong(id) {
+  return request({ url: `/dist-company/${id}/qizong-verify`, method: 'post' })
+}
+
+export function listDistCompanyQizongValidations(id) {
+  return request({ url: `/dist-company/${id}/qizong-validations`, method: 'get' })
+}
+
+export function verifyDistCompanyQizongTemplate(id, templateId) {
+  return request({ url: `/dist-company/${id}/qizong-verify/template/${templateId}`, method: 'post' })
 }
 
 export function listDistContractTemplates(params) {
   return request({ url: '/dist-company/template/list', method: 'get', params })
+}
+
+export function listDistContractTemplateFieldSources(id) {
+  return request({ url: `/dist-company/template/${id}/field-sources`, method: 'get' })
 }
 
 export function updateDistContractTemplate(data) {

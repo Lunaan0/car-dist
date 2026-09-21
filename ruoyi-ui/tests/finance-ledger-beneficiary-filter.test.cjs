@@ -16,7 +16,7 @@ const service = fs.readFileSync(
   'utf8'
 )
 const controller = fs.readFileSync(
-  path.resolve(__dirname, '../../ruoyi-admin/src/main/java/com/ruoyi/backend/controller/dist/finance/DistFinanceCenterController.java'),
+  path.resolve(__dirname, '../../ruoyi-admin/src/main/java/com/ruoyi/server/controller/backend/finance/DistFinanceCenterController.java'),
   'utf8'
 )
 const financeApi = fs.readFileSync(

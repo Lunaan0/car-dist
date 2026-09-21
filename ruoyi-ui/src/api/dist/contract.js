@@ -27,3 +27,23 @@ export function retryContractArchive(id) {
 export function getContractProviderReadiness() {
   return request({ url: '/dist-contract/provider-readiness', method: 'get' })
 }
+
+export function getQizongResources() {
+  return request({ url: '/dist-contract/electronic-sign/resources', method: 'get' })
+}
+
+export function createContractParticipantSignUrl(recordId, participantId) {
+  return request({ url: `/dist-contract/${recordId}/participants/${participantId}/sign-url`, method: 'post' })
+}
+
+export function cancelContract(recordId) {
+  return request({ url: `/dist-contract/${recordId}/cancel`, method: 'post' })
+}
+
+export function rebuildRegionPromotionContract(recordId, reason) {
+  return request({
+    url: `/dist-contract/${recordId}/region-promotion/rebuild`,
+    method: 'post',
+    data: { reason }
+  })
+}
