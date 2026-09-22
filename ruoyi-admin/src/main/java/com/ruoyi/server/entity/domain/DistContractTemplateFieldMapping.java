@@ -24,6 +24,8 @@ public class DistContractTemplateFieldMapping extends BaseEntity {
     private Long templateId;
     /** 企宗模板发起方填写控件的稳定 ComponentId，例如 ComponentId_1。 */
     private String componentId;
+    /** 固定值模式使用的模板类型固定值主键；业务字段模式为空。 */
+    private Long fixedValueId;
     private String sourceKey;
     private String valueType;
     private String transformType;

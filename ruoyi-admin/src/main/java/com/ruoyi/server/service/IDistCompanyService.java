@@ -3,8 +3,10 @@ package com.ruoyi.server.service;
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.ruoyi.server.entity.domain.DistCompany;
 import com.ruoyi.server.entity.domain.DistContractTemplate;
+import com.ruoyi.server.entity.domain.DistContractTemplateFixedValue;
 import com.ruoyi.server.entity.dto.DistCompanySaveDTO;
 import com.ruoyi.server.entity.dto.DistContractTemplateSaveDTO;
+import com.ruoyi.server.entity.dto.DistContractTemplateFixedValueSaveDTO;
 import com.ruoyi.server.entity.vo.DistCompanyManageVO;
 import com.ruoyi.server.entity.vo.DistCompanyOptionVO;
 import com.ruoyi.server.entity.vo.DistCompanyTemplateValidationVO;
@@ -59,6 +61,12 @@ public interface IDistCompanyService {
     Long saveTemplate(DistContractTemplateSaveDTO dto);
 
     void removeTemplate(Long id);
+
+    List<DistContractTemplateFixedValue> listTemplateFixedValues(String templateKey);
+
+    Long saveTemplateFixedValue(DistContractTemplateFixedValueSaveDTO dto);
+
+    void removeTemplateFixedValue(Long id);
 
     DistCompany getRequired(Long id);
 

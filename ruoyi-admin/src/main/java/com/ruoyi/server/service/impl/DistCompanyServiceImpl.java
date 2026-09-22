@@ -8,6 +8,7 @@ import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
 import com.ruoyi.server.entity.domain.DistCompany;
 import com.ruoyi.server.entity.domain.DistCompanyContractTemplate;
 import com.ruoyi.server.entity.domain.DistContractTemplate;
+import com.ruoyi.server.entity.domain.DistContractTemplateFixedValue;
 import com.ruoyi.server.entity.domain.DistContractTemplateFieldMapping;
 import com.ruoyi.server.entity.domain.DistContractSignRecord;
 import com.ruoyi.server.entity.domain.DistCompanyTemplateValidation;
@@ -16,6 +17,7 @@ import com.ruoyi.server.entity.domain.DistUser;
 import com.ruoyi.server.entity.dto.DistCompanySaveDTO;
 import com.ruoyi.server.entity.dto.DistContractTemplateSaveDTO;
 import com.ruoyi.server.entity.dto.DistContractTemplateFieldMappingSaveDTO;
+import com.ruoyi.server.entity.dto.DistContractTemplateFixedValueSaveDTO;
 import com.ruoyi.server.entity.vo.DistCompanyManageVO;
 import com.ruoyi.server.entity.vo.DistCompanyOptionVO;
 import com.ruoyi.server.entity.vo.DistCompanyTemplateValidationVO;
@@ -26,6 +28,7 @@ import com.ruoyi.server.mapper.DistCompanyContractTemplateMapper;
 import com.ruoyi.server.mapper.DistContractSignRecordMapper;
 import com.ruoyi.server.mapper.DistContractTemplateMapper;
 import com.ruoyi.server.mapper.DistContractTemplateFieldMappingMapper;
+import com.ruoyi.server.mapper.DistContractTemplateFixedValueMapper;
 import com.ruoyi.server.mapper.DistCompanyTemplateValidationMapper;
 import com.ruoyi.server.mapper.DistStoreMapper;
 import com.ruoyi.server.mapper.DistUserMapper;
@@ -49,6 +52,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.LinkedHashMap;
+import java.util.Set;
+import java.util.HashSet;
 
 /** 公司主体、电子签主体和合同模板的后台维护实现。 */
 @Service
@@ -73,6 +78,7 @@ public class DistCompanyServiceImpl extends ServiceImpl<DistCompanyMapper, DistC
     private final DistCompanyContractTemplateMapper companyContractTemplateMapper;
     private final DistContractTemplateMapper templateMapper;
     private final DistContractTemplateFieldMappingMapper templateFieldMappingMapper;
+    private final DistContractTemplateFixedValueMapper templateFixedValueMapper;
     private final DistCompanyTemplateValidationMapper templateValidationMapper;
     private final DistUserMapper userMapper;
     private final DistStoreMapper storeMapper;
@@ -379,6 +385,106 @@ public class DistCompanyServiceImpl extends ServiceImpl<DistCompanyMapper, DistC
     }
 
     @Override
+    public List<DistContractTemplateFixedValue> listTemplateFixedValues(String templateKey) {
+        String normalizedKey = StringUtils.hasText(templateKey) ? templateKey.trim() : null;
+        if (normalizedKey != null) validateTemplateKey(normalizedKey);
+        return templateFixedValueMapper.selectList(new LambdaQueryWrapper<DistContractTemplateFixedValue>()
+            .eq(normalizedKey != null, DistContractTemplateFixedValue::getTemplateKey, normalizedKey)
+            .orderByAsc(DistContractTemplateFixedValue::getTemplateKey)
+            .orderByAsc(DistContractTemplateFixedValue::getDescription)
+            .orderByAsc(DistContractTemplateFixedValue::getId));
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public Long saveTemplateFixedValue(DistContractTemplateFixedValueSaveDTO dto) {
+        String templateKey = dto.getTemplateKey().trim();
+        validateTemplateKey(templateKey);
+        String description = dto.getDescription().trim();
+        // 固定值原文不能随意 trim，合同业务可能依赖首尾空格；这里只用 trim 判断空值。
+        String fixedValue = dto.getFixedValue();
+        LambdaQueryWrapper<DistContractTemplateFixedValue> duplicate =
+            new LambdaQueryWrapper<DistContractTemplateFixedValue>()
+                .eq(DistContractTemplateFixedValue::getTemplateKey, templateKey)
+                .and(wrapper -> wrapper
+                    .eq(DistContractTemplateFixedValue::getDescription, description)
+                    .or().eq(DistContractTemplateFixedValue::getFixedValue, fixedValue))
+                .ne(dto.getId() != null, DistContractTemplateFixedValue::getId, dto.getId());
+        if (templateFixedValueMapper.selectCount(duplicate) > 0) {
+            throw new ServiceException("同一合同模板类型下，固定值说明和值都不能重复");
+        }
+        DistContractTemplateFixedValue entity = dto.getId() == null
+            ? new DistContractTemplateFixedValue() : templateFixedValueMapper.selectById(dto.getId());
+        if (entity == null) throw new ServiceException("固定值配置不存在");
+        if (entity.getId() != null && !Objects.equals(entity.getTemplateKey(), templateKey)) {
+            long references = templateFieldMappingMapper.selectCount(
+                new LambdaQueryWrapper<DistContractTemplateFieldMapping>()
+                    .eq(DistContractTemplateFieldMapping::getFixedValueId, entity.getId()));
+            if (references > 0) {
+                throw new ServiceException("已被模板字段映射使用的固定值不能更换合同模板类型");
+            }
+        }
+        String oldValue = entity.getFixedValue();
+        entity.setTemplateKey(templateKey);
+        entity.setFixedValue(fixedValue);
+        entity.setDescription(description);
+        entity.setRemark(dto.getRemark());
+        entity.setUpdateBy(SecurityUtils.getUsername());
+        if (entity.getId() == null) {
+            entity.setCreateBy(SecurityUtils.getUsername());
+            templateFixedValueMapper.insert(entity);
+        } else {
+            templateFixedValueMapper.updateById(entity);
+        }
+        if (entity.getId() != null && !Objects.equals(oldValue, fixedValue)) {
+            refreshFixedValueMappings(entity.getId(), fixedValue);
+        }
+        return entity.getId();
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void removeTemplateFixedValue(Long id) {
+        if (id == null) throw new ServiceException("固定值 ID 不能为空");
+        long references = templateFieldMappingMapper.selectCount(
+            new LambdaQueryWrapper<DistContractTemplateFieldMapping>()
+                .eq(DistContractTemplateFieldMapping::getFixedValueId, id));
+        if (references > 0) {
+            throw new ServiceException("该固定值已被模板字段映射引用，请先修改映射后再删除");
+        }
+        if (templateFixedValueMapper.deleteById(id) == 0) {
+            throw new ServiceException("固定值配置不存在");
+        }
+    }
+
+    private void validateTemplateKey(String templateKey) {
+        if (!ContractType.isValid(templateKey)) {
+            throw new ServiceException("合同模板类型不支持：" + templateKey);
+        }
+    }
+
+    private void refreshFixedValueMappings(Long fixedValueId, String fixedValue) {
+        List<DistContractTemplateFieldMapping> mappings = templateFieldMappingMapper.selectList(
+            new LambdaQueryWrapper<DistContractTemplateFieldMapping>()
+                .eq(DistContractTemplateFieldMapping::getFixedValueId, fixedValueId));
+        Set<Long> templateIds = new HashSet<>();
+        for (DistContractTemplateFieldMapping mapping : mappings) {
+            mapping.setDefaultValue(fixedValue);
+            mapping.setUpdateBy(SecurityUtils.getUsername());
+            templateFieldMappingMapper.updateById(mapping);
+            templateIds.add(mapping.getTemplateId());
+        }
+        if (!templateIds.isEmpty()) {
+            templateValidationMapper.update(null, new LambdaUpdateWrapper<DistCompanyTemplateValidation>()
+                .in(DistCompanyTemplateValidation::getTemplateId, templateIds)
+                .set(DistCompanyTemplateValidation::getValidationStatus, "STALE")
+                .set(DistCompanyTemplateValidation::getValidationMessage, "固定值配置已变更，请重新联机校验")
+                .set(DistCompanyTemplateValidation::getValidatedAt, null)
+                .set(DistCompanyTemplateValidation::getUpdateBy, SecurityUtils.getUsername()));
+        }
+    }
+
+    @Override
     public DistCompany getRequired(Long id) {
         if (id == null) {
             throw new ServiceException("主体 ID 不能为空");
@@ -565,6 +671,8 @@ public class DistCompanyServiceImpl extends ServiceImpl<DistCompanyMapper, DistC
     private void saveTemplateFieldMappings(Long templateId,
                                            List<DistContractTemplateFieldMappingSaveDTO> mappings) {
         if (templateId == null || mappings == null) return;
+        DistContractTemplate template = templateMapper.selectById(templateId);
+        if (template == null) throw new ServiceException("合同模板不存在");
         templateFieldMappingMapper.delete(new LambdaQueryWrapper<DistContractTemplateFieldMapping>()
             .eq(DistContractTemplateFieldMapping::getTemplateId, templateId));
         Map<String, Boolean> seenComponents = new HashMap<>();
@@ -573,9 +681,9 @@ public class DistCompanyServiceImpl extends ServiceImpl<DistCompanyMapper, DistC
                 throw new ServiceException("模板字段映射必须填写企宗控件 ID");
             }
             boolean dynamicValue = StringUtils.hasText(dto.getSourceKey());
-            boolean fixedValue = StringUtils.hasText(dto.getDefaultValue());
+            boolean fixedValue = dto.getFixedValueId() != null;
             if (dynamicValue == fixedValue) {
-                throw new ServiceException("模板字段映射必须在业务字段和固定值中选择一种");
+                throw new ServiceException("模板字段映射必须在业务字段和已配置固定值中选择一种");
             }
             String componentId = dto.getComponentId().trim();
             if (seenComponents.put(componentId, Boolean.TRUE) != null) {
@@ -598,12 +706,22 @@ public class DistCompanyServiceImpl extends ServiceImpl<DistCompanyMapper, DistC
             DistContractTemplateFieldMapping entity = new DistContractTemplateFieldMapping();
             entity.setTemplateId(templateId);
             entity.setComponentId(componentId);
+            entity.setFixedValueId(fixedValue ? dto.getFixedValueId() : null);
             entity.setSourceKey(dynamicValue ? dto.getSourceKey().trim() : null);
             entity.setValueType(valueType);
             entity.setTransformType(transformType);
             entity.setRequired(Boolean.TRUE.equals(dto.getRequired()));
-            // 固定值按后台原文发送给企宗，不能擅自裁剪可能有业务含义的首尾空格。
-            entity.setDefaultValue(fixedValue ? dto.getDefaultValue() : null);
+            if (fixedValue) {
+                DistContractTemplateFixedValue fixed = templateFixedValueMapper.selectById(dto.getFixedValueId());
+                if (fixed == null) throw new ServiceException("所选固定值不存在");
+                if (!template.getTemplateKey().equals(fixed.getTemplateKey())) {
+                    throw new ServiceException("固定值不属于当前合同模板类型");
+                }
+                // 固定值按后台原文发送给企宗，不能擅自裁剪可能有业务含义的首尾空格。
+                entity.setDefaultValue(fixed.getFixedValue());
+            } else {
+                entity.setDefaultValue(null);
+            }
             entity.setEnabled(enabled);
             entity.setCreateBy(SecurityUtils.getUsername());
             entity.setUpdateBy(SecurityUtils.getUsername());

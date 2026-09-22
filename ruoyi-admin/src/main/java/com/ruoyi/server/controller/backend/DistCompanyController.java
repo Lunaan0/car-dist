@@ -2,8 +2,10 @@ package com.ruoyi.server.controller.backend;
 
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.ruoyi.server.entity.domain.DistContractTemplate;
+import com.ruoyi.server.entity.domain.DistContractTemplateFixedValue;
 import com.ruoyi.server.entity.dto.DistCompanySaveDTO;
 import com.ruoyi.server.entity.dto.DistContractTemplateSaveDTO;
+import com.ruoyi.server.entity.dto.DistContractTemplateFixedValueSaveDTO;
 import com.ruoyi.server.entity.vo.DistCompanyManageVO;
 import com.ruoyi.server.entity.vo.DistCompanyOptionVO;
 import com.ruoyi.server.entity.vo.DistCompanyTemplateValidationVO;
@@ -152,6 +154,35 @@ public class DistCompanyController {
     @DeleteMapping("/template/{id}")
     public Result<Void> removeTemplate(@PathVariable Long id) {
         companyService.removeTemplate(id);
+        return Result.success();
+    }
+
+    @PreAuthorize("@ss.hasPermi('dist:company:list')")
+    @GetMapping("/template-fixed-values/list")
+    public Result<List<DistContractTemplateFixedValue>> templateFixedValues(
+            @RequestParam(required = false) String templateKey) {
+        return Result.success(companyService.listTemplateFixedValues(templateKey));
+    }
+
+    @Log(title = "合同模板固定值维护", businessType = BusinessType.UPDATE)
+    @PreAuthorize("@ss.hasPermi('dist:company:edit')")
+    @PostMapping("/template-fixed-values")
+    public Result<Long> addTemplateFixedValue(@Valid @RequestBody DistContractTemplateFixedValueSaveDTO dto) {
+        return Result.success(companyService.saveTemplateFixedValue(dto));
+    }
+
+    @Log(title = "合同模板固定值维护", businessType = BusinessType.UPDATE)
+    @PreAuthorize("@ss.hasPermi('dist:company:edit')")
+    @PutMapping("/template-fixed-values")
+    public Result<Long> editTemplateFixedValue(@Valid @RequestBody DistContractTemplateFixedValueSaveDTO dto) {
+        return Result.success(companyService.saveTemplateFixedValue(dto));
+    }
+
+    @Log(title = "合同模板固定值维护", businessType = BusinessType.DELETE)
+    @PreAuthorize("@ss.hasPermi('dist:company:remove')")
+    @DeleteMapping("/template-fixed-values/{id}")
+    public Result<Void> removeTemplateFixedValue(@PathVariable Long id) {
+        companyService.removeTemplateFixedValue(id);
         return Result.success();
     }
 }
