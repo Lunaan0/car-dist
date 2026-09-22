@@ -39,7 +39,7 @@ public class AppAuthController {
         return AjaxResult.success(vo);
     }
 
-    @Operation(summary = "App 用户注册", description = "新用户使用手机号完成车主或业务员注册，微信补全资料时可携带 openid；推荐码可选，最终由服务端校验并保存推荐关系。")
+    @Operation(summary = "App 用户注册", description = "新用户使用手机号完成车主或业务员注册，业务员注册需同时提交真实姓名和身份证号用于后续合同签署；微信补全资料时可携带 openid，推荐码可选且由服务端校验，返回资料全部脱敏。")
     @PostMapping("/register")
     public AjaxResult register(@Valid @RequestBody AppRegisterDTO dto, HttpServletRequest request) {
         AppLoginVo vo = appAuthService.register(dto, request);

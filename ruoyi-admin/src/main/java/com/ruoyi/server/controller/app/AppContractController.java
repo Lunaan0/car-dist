@@ -60,7 +60,7 @@ public class AppContractController {
         return AjaxResult.success(data);
     }
 
-    @Operation(summary = "为已支付定金的本人购车订单生成综合合同")
+    @Operation(summary = "为符合条件的本人购车订单生成购车合同")
     @PostMapping("/purchase/order/{orderId}/prepare")
     public AjaxResult preparePurchaseContract(@PathVariable Long orderId) {
         return AjaxResult.success(distContractSignRecordService.preparePurchaseContract(
@@ -103,7 +103,8 @@ public class AppContractController {
             getRequiredDistUserId(), storeId));
     }
 
-    @Operation(summary = "达到12家有效门店后生成省级区域授权合同")
+    @Deprecated
+    @Operation(summary = "已停用：历史省级区域授权合同", description = "新签约统一使用省级事业合伙人服务协议。")
     @PostMapping("/area-authorization/prepare")
     public AjaxResult prepareAreaAuthorizationContract() {
         return AjaxResult.success(distContractSignRecordService.prepareAreaAuthorizationContract(
@@ -117,12 +118,26 @@ public class AppContractController {
             getRequiredDistUserId()));
     }
 
-    @Operation(summary = "发起电子签并获取结果", description = "本地或测试环境开启模拟签约时直接完成业务闭环；关闭模拟后发起正式企宗电子签 App H5 流程。")
-    @PostMapping("/{recordId}/sign-url")
-    public AjaxResult startSigning(@PathVariable Long recordId) {
+    @Operation(summary = "发起电子签小程序签署", description = "正式环境返回企宗微信小程序路径；不提供 H5 签署链接。")
+    @PostMapping("/{recordId}/signing-launch")
+    public AjaxResult startSigningLaunch(@PathVariable Long recordId) {
         ElectronicContractLaunchVO data = distContractSignRecordService.startSigning(
             getRequiredDistUserId(), recordId);
         return AjaxResult.success(data);
+    }
+
+    @Operation(summary = "生成购车客户分销商授权及转介绍奖励合同", description = "仅关联购车合同签署完成后可发起；该合同签署完成才开放推广和转介绍收益。")
+    @PostMapping("/distributor-authorization/order/{orderId}/prepare")
+    public AjaxResult prepareDistributorAuthorizationContract(@PathVariable Long orderId) {
+        return AjaxResult.success(distContractSignRecordService.prepareDistributorAuthorizationContract(
+            getRequiredDistUserId(), orderId));
+    }
+
+    /** 兼容已发布 App；返回与 signing-launch 完全相同的小程序结构，不再返回 H5 地址。 */
+    @Deprecated
+    @PostMapping("/{recordId}/sign-url")
+    public AjaxResult startSigningLegacy(@PathVariable Long recordId) {
+        return startSigningLaunch(recordId);
     }
 
     @Operation(summary = "查询合同签署会话", description = "返回当前合同的渠道、版本、远端阶段和可执行动作；不会生成或持久化签署链接。")

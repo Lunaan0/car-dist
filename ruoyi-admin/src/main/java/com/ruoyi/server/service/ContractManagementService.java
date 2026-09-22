@@ -19,7 +19,6 @@ import com.ruoyi.server.entity.vo.ContractManageExportVO;
 import com.ruoyi.server.entity.vo.ContractManageSummaryVO;
 import com.ruoyi.server.entity.vo.ContractManageVO;
 import com.ruoyi.server.entity.vo.ContractParticipantManageVO;
-import com.ruoyi.server.entity.vo.ElectronicContractLaunchVO;
 import com.ruoyi.server.enums.ContractStatus;
 import com.ruoyi.server.enums.ContractType;
 import com.ruoyi.server.mapper.DistContractParticipantMapper;
@@ -125,33 +124,6 @@ public class ContractManagementService {
         contractArchiveService.retry(recordId);
     }
 
-    /**
-     * 后台仅代为生成某一待签参与人的短期 H5 地址，绝不把地址持久化。操作日志由 Controller
-     * 的 {@code @Log} 记录，参与方必须属于该合同且合同必须已经进入企宗签署阶段。
-     */
-    public ElectronicContractLaunchVO createParticipantSignUrl(Long recordId, Long participantId) {
-        DistContractSignRecord record = requireRecord(recordId);
-        if (record.getContractStatus() != ContractStatus.PENDING_SIGN) {
-            throw new ServiceException("只有待签署合同可以生成签署链接");
-        }
-        if (!"qizong".equals(record.getProviderCode()) || StringUtils.isBlank(record.getProviderFlowId())) {
-            throw new ServiceException("当前合同尚未创建企宗电子签流程");
-        }
-        DistContractParticipant participant = participantMapper.selectById(participantId);
-        if (participant == null || !recordId.equals(participant.getContractRecordId())) {
-            throw new ServiceException("签署参与方不存在或不属于当前合同");
-        }
-        if ("signed".equalsIgnoreCase(participant.getSignStatus())) {
-            throw new ServiceException("该参与方已经完成签署");
-        }
-        assertParticipantStage(recordId, participant);
-        String signUrl = electronicSignProviderRegistry.require("qizong").createSignUrl(record, participant);
-        return ElectronicContractLaunchVO.builder().recordId(recordId).providerCode(record.getProviderCode())
-            .providerFlowId(record.getProviderFlowId()).signUrl(signUrl)
-            .expireAt(java.time.LocalDateTime.now().plusSeconds(normalizeSignUrlExpireSeconds()))
-            .contractStatus(record.getContractStatus().getCode()).build();
-    }
-
     /** 撤销前先由提供方撤销，防止本地台账与企宗合同中心不一致。 */
     public void cancelPendingContract(Long recordId) {
         DistContractSignRecord record = requireRecord(recordId);
@@ -241,8 +213,9 @@ public class ContractManagementService {
                     || StringUtils.isBlank(qizongProperties.getAppSecret())) {
                 blockers.add("请在 .env 或部署环境配置 QIZONG_APP_KEY 和 QIZONG_APP_SECRET");
             }
-            if (qizongProperties.getH5AllowedHosts() == null || qizongProperties.getH5AllowedHosts().isEmpty()) {
-                blockers.add("请在 .env 或部署环境配置 QIZONG_H5_ALLOWED_HOSTS");
+            if (StringUtils.isBlank(qizongProperties.getMiniProgramAppId())
+                    || StringUtils.isBlank(qizongProperties.effectiveMiniProgramOriginalId())) {
+                blockers.add("请在 .env 或部署环境配置企宗微信小程序标识");
             }
             if (contractSignProperties.isProductionProfile()
                 && StringUtils.defaultString(qizongProperties.getEndpoint()).toLowerCase().contains(".test.")) {
@@ -394,22 +367,4 @@ public class ContractManagementService {
         return value.substring(0, 4) + "**********" + value.substring(value.length() - 4);
     }
 
-    private long normalizeSignUrlExpireSeconds() {
-        return qizongProperties.effectiveSignUrlExpireSeconds();
-    }
-
-    /** 有序流程允许同一 signOrder 并行；只有最小未完成阶段的参与方可以取链接。 */
-    private void assertParticipantStage(Long recordId, DistContractParticipant target) {
-        List<DistContractParticipant> participants = participantMapper.selectList(
-            new LambdaQueryWrapper<DistContractParticipant>()
-                .eq(DistContractParticipant::getContractRecordId, recordId));
-        int minimumPendingOrder = participants.stream()
-            .filter(item -> !"signed".equalsIgnoreCase(item.getSignStatus()))
-            .map(DistContractParticipant::getSignOrder)
-            .filter(java.util.Objects::nonNull)
-            .min(Integer::compareTo).orElse(Integer.MAX_VALUE);
-        if (target.getSignOrder() == null || target.getSignOrder() != minimumPendingOrder) {
-            throw new ServiceException("当前签署阶段尚未完成，暂不能生成该参与方链接");
-        }
-    }
 }

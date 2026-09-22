@@ -21,7 +21,6 @@ import com.ruoyi.common.utils.StringUtils;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 
-import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
@@ -74,7 +73,10 @@ public class ElectronicSignChannelRoutingService {
         if (!providerRegistry.supports(QIZONG)) blockers.add("企宗电子签提供方未注册");
         if (!qizongProperties.isEnabled()) blockers.add("未设置 QIZONG_ENABLED=true");
         if (StringUtils.isEmpty(qizongProperties.getAppKey()) || StringUtils.isEmpty(qizongProperties.getAppSecret())) blockers.add("未配置企宗 API 凭证");
-        if (qizongProperties.getH5AllowedHosts() == null || qizongProperties.getH5AllowedHosts().isEmpty()) blockers.add("未配置企宗 H5 域名白名单");
+        if (StringUtils.isEmpty(qizongProperties.getMiniProgramAppId())
+            || StringUtils.isEmpty(qizongProperties.effectiveMiniProgramOriginalId())) {
+            blockers.add("未配置企宗微信小程序标识");
+        }
         if (qizongProperties.isSimulationEnabled()) blockers.add("真实企宗渠道启用时必须关闭 QIZONG_SIMULATION_ENABLED");
         return blockers;
     }

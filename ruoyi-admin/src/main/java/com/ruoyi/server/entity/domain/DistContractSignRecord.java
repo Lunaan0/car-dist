@@ -150,7 +150,7 @@ public class DistContractSignRecord extends BaseEntity {
     private String confirmSource;
 
     /**
-     * 签署渠道：miniapp/h5/admin
+     * 签署渠道：miniapp/simulation/admin；h5 仅可能出现在历史存量数据中。
      */
     private String signChannel;
 

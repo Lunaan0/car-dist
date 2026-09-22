@@ -7,7 +7,6 @@ import com.ruoyi.server.entity.vo.ContractManageDetailVO;
 import com.ruoyi.server.entity.vo.ContractManageExportVO;
 import com.ruoyi.server.entity.vo.ContractManageSummaryVO;
 import com.ruoyi.server.entity.vo.ContractManageVO;
-import com.ruoyi.server.entity.vo.ElectronicContractLaunchVO;
 import com.ruoyi.server.entity.vo.RegionPromotionContractRebuildVO;
 import com.ruoyi.server.service.ContractManagementService;
 import com.ruoyi.server.service.IDistContractSignRecordService;
@@ -74,14 +73,6 @@ public class DistContractController {
     public Result<Void> retryArchive(@PathVariable Long recordId) {
         contractManagementService.retryArchive(recordId);
         return Result.success();
-    }
-
-    @Log(title = "生成合同签署链接", businessType = BusinessType.UPDATE)
-    @PreAuthorize("@ss.hasPermi('dist:contract:signUrl')")
-    @PostMapping("/{recordId}/participants/{participantId}/sign-url")
-    public Result<ElectronicContractLaunchVO> createParticipantSignUrl(@PathVariable Long recordId,
-                                                                        @PathVariable Long participantId) {
-        return Result.success(contractManagementService.createParticipantSignUrl(recordId, participantId));
     }
 
     @Log(title = "撤销电子签合同", businessType = BusinessType.UPDATE)

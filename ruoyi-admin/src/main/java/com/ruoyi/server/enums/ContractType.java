@@ -4,10 +4,13 @@ import com.baomidou.mybatisplus.annotation.EnumValue;
 
 public enum ContractType {
     CAR_PURCHASE("car_purchase"),
+    /** 购车合同签署完成后单独发起；签完才开放车主推广及转介绍收益。 */
+    DISTRIBUTOR_AUTHORIZATION("distributor_authorization"),
     MARKETING_MANAGER("marketing_manager"),
     STORE_COOPERATION("store_cooperation"),
+    /** 已停止为新业务创建，仅保留历史合同和区域资格审计。 */
     AREA_AUTHORIZATION("area_authorization"),
-    /** 历史通用区域经营协议，保留给已生成的合同和后台企宗联调。 */
+    /** 已停止为新业务创建，保留给已生成的通用区域经营协议。 */
     REGION_OPERATION("region_operation"),
     /** 区域代理资格申请按级别冻结不同企宗模板，不能再共用历史通用协议。 */
     PROVINCE_OPERATION("province_operation"),

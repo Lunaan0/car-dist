@@ -5,7 +5,7 @@ import jakarta.validation.constraints.NotBlank;
 import lombok.Data;
 
 @Data
-@Schema(description = "微信小程序注册请求")
+@Schema(description = "App 注册请求")
 public class AppRegisterDTO {
 
     @Schema(description = "微信 openid；微信登录补充资料时必填，手机号自助注册时不需要传", example = "oUpF8uMuAJO_M2pxb1Q9zNjWeS6o")
@@ -44,4 +44,10 @@ public class AppRegisterDTO {
 
     @Schema(description = "推荐人推广码，可选；服务端会校验推广码并解析推荐人", example = "LCABC123")
     private String promotionCode;
+
+    @Schema(description = "业务员注册时的真实姓名；车主注册无需传入", example = "张三")
+    private String realName;
+
+    @Schema(description = "业务员注册时的18位居民身份证号；车主注册无需传入，服务端只在合同和身份校验链路内部使用", example = "110105194912310038")
+    private String idCardNo;
 }

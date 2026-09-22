@@ -612,6 +612,17 @@ public class AppAuthServiceImpl implements IAppAuthService {
         DistUserRoleType roleType = resolveRegistrationRole(dto);
         DistStore selectedStore = roleType == DistUserRoleType.SALESMAN ? requireRegistrationStore(dto.getStoreId()) : null;
         Long resolvedReferrerId = resolveRegistrationReferrerId(dto);
+        String realName = null;
+        String idCardNo = null;
+        if (roleType == DistUserRoleType.SALESMAN) {
+            // 业务员后续会作为经营或合作协议的个人签署人；注册阶段先完成实名资料校验，避免合同生成时才发现资料缺失。
+            realName = normalizeWechatRealName(dto.getRealName());
+            idCardNo = normalizeWechatIdCardNo(dto.getIdCardNo());
+            if (distUserService.count(new LambdaQueryWrapper<DistUser>()
+                    .eq(DistUser::getIdCardNo, idCardNo)) > 0) {
+                throw new ServiceException("该身份证已绑定其他账号");
+            }
+        }
         DistUser distUser = new DistUser();
         distUser.setOpenid(openid);
         distUser.setPhone(verifiedPhone);
@@ -619,6 +630,8 @@ public class AppAuthServiceImpl implements IAppAuthService {
         distUser.setUsername(dto.getUsername() != null
                 ? dto.getUsername()
                 : ("用户" + verifiedPhone.substring(Math.max(0, verifiedPhone.length() - 4))));
+        distUser.setRealName(realName);
+        distUser.setIdCardNo(idCardNo);
         distUser.setAvatar(StringUtils.isEmpty(dto.getAvatar())
                 ? null : appAvatarService.validateUploadedAvatarObjectKey(dto.getAvatar()));
         distUser.setRoleType(roleType);

@@ -22,6 +22,8 @@ public class DistContractTemplateSaveDTO {
     private String providerCode;
     private String enabled;
     private String remark;
+    /** 该模板允许由哪些公司主体作为签约甲方发起；当前配置应选择集团总部。 */
+    private List<Long> signingCompanyIds;
     /** 发起方控件字段映射；企宗流程和签署控件本身不在本系统复制维护。 */
     private List<DistContractTemplateFieldMappingSaveDTO> fieldMappings;
 }

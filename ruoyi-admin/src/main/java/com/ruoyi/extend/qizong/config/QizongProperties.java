@@ -12,8 +12,6 @@ import java.util.List;
 @Component
 @ConfigurationProperties(prefix = "qizong.electronic-sign")
 public class QizongProperties {
-    /** 企宗 ChannelCreateFlowSignUrl 按接口规范固定有效 30 分钟，不支持自定义过期时间。 */
-    public static final int PROVIDER_SIGN_URL_EXPIRE_SECONDS = 1_800;
     /** 是否允许访问企宗接口。关闭时只能使用本地模拟提供方。 */
     private boolean enabled;
     private String endpoint = "https://openapi.qizongyun.com";
@@ -27,29 +25,26 @@ public class QizongProperties {
     private int readTimeoutMs = 20_000;
     /** 单次接口调用的总超时；未配置时沿用 readTimeoutMs。 */
     private int timeout = 20_000;
-    private int signUrlExpireSeconds = 1_800;
     /** 本地模拟开关属于合同测试能力，保留在同一配置前缀以兼容现有开发环境。 */
     private boolean simulationEnabled;
     private boolean simulationAllowed;
-    private String appJumpUrl;
+    /** 企宗电子签微信小程序 AppId。企宗接口文档当前给出的值为 wxa023b292fd19d41d。 */
+    private String miniProgramAppId = "wxa023b292fd19d41d";
+    /**
+     * 原生 App 调起微信小程序时使用的原始 ID。未单独配置时沿用企宗文档提供的 AppId，
+     * 以兼容企宗当前文档；若企宗提供 gh_ 原始 ID，可通过部署配置覆盖。
+     */
+    private String miniProgramOriginalId;
     /** PDF 未提供回调签名字段；该值用于部署侧回调入口的额外令牌校验（可选）。 */
     private String callbackToken;
     private int callbackReplayTtlSeconds = 604_800;
-    /** 企宗返回的 H5 链接主机白名单，空值表示后端拒绝生成可打开的链接。 */
-    private List<String> h5AllowedHosts = new ArrayList<>();
     /** 企宗已签 PDF 资源下载主机白名单，空值表示归档消费者拒绝下载。 */
     private List<String> resourceAllowedHosts = new ArrayList<>();
     /** 可由网关注入的回调来源主机白名单；企宗未提供固定网段时不在应用层猜测。 */
     private List<String> callbackAllowedHosts = new ArrayList<>();
 
-    /**
-     * 返回供应商真实支持的签署链接有效期。
-     *
-     * <p>保留 signUrlExpireSeconds 配置字段是为了兼容已有环境变量和配置绑定，
-     * 但企宗接口不接受自定义过期秒数，业务响应不能把部署值误报给 App。因此无论
-     * 配置填入 600、1800 还是 7200，最终都必须按供应商固定的 1800 秒返回。</p>
-     */
-    public int effectiveSignUrlExpireSeconds() {
-        return PROVIDER_SIGN_URL_EXPIRE_SECONDS;
+    public String effectiveMiniProgramOriginalId() {
+        return miniProgramOriginalId == null || miniProgramOriginalId.isBlank()
+            ? miniProgramAppId : miniProgramOriginalId.trim();
     }
 }

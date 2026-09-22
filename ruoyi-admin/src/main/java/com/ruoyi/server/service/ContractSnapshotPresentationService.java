@@ -53,6 +53,7 @@ public class ContractSnapshotPresentationService {
             } else {
                 switch (type) {
                     case CAR_PURCHASE -> addPurchaseSections(result, root);
+                    case DISTRIBUTOR_AUTHORIZATION -> addDistributorAuthorizationSections(result, root);
                     case MARKETING_MANAGER -> addMarketingManagerSections(result, root);
                     case STORE_COOPERATION -> addStoreCooperationSections(result, root);
                     case AREA_AUTHORIZATION -> addAreaAuthorizationSections(result, root);
@@ -92,9 +93,19 @@ public class ContractSnapshotPresentationService {
             field("是否选择贷款", yesNo(root, "loanSelected")), field("是否选择全款", yesNo(root, "fullPaymentSelected")),
             field("计价规则", label(QUOTE_RULES, text(root, "quoteRuleVersion"), "未记录"))));
         result.getSections().add(descriptions("分销资格",
-            field("是否选择分销资格", yesNo(root, "distributionQualificationSelected")),
-            field("资格触发条件", "支付定金后"), field("定金支付后资格状态", "已生效")));
+            field("分销授权合同", "购车合同签署后另行发起"),
+            field("权益生效条件", "购车合同与分销授权合同均完成签署")));
         addInsuranceSections(result, root.path("insurancePlanSnapshot"));
+    }
+
+    private void addDistributorAuthorizationSections(ContractSnapshotViewVO result, JsonNode root) {
+        result.getSections().add(descriptions("购车与签约方",
+            field("订单编号", text(root, "orderNo")), field("订单 ID", text(root, "orderId")),
+            field("甲方", text(root, "partyAName")), field("乙方", text(root, "buyerName"))));
+        result.getSections().add(descriptions("分销权益",
+            field("授权内容", "推广卖车及转介绍奖励"),
+            field("生效条件", "本合同完成签署，且关联购车合同已完成签署"),
+            field("购车方式", label(PAYMENT_MODES, text(root, "purchaseMode"), "未记录"))));
     }
 
     private void addInsuranceSections(ContractSnapshotViewVO result, JsonNode rawPlan) {

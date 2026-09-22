@@ -25,7 +25,6 @@ import com.ruoyi.server.entity.vo.StoreFreeCarRedemptionVO;
 import com.ruoyi.server.enums.CarOrderStatus;
 import com.ruoyi.server.enums.DistUserRoleType;
 import com.ruoyi.server.enums.PaymentType;
-import com.ruoyi.server.enums.SettlementStatus;
 import com.ruoyi.server.enums.UserRoleDistributorStatus;
 import com.ruoyi.server.mapper.DistFreeCarRedemptionMapper;
 import com.ruoyi.server.mapper.DistFreeCarRedemptionLogMapper;
@@ -36,8 +35,6 @@ import com.ruoyi.server.mapper.DistOwnerReferralProgramMapper;
 import com.ruoyi.server.mapper.DistReferralRecordMapper;
 import com.ruoyi.server.utils.DistUserIdentitySupport;
 import com.ruoyi.common.exception.ServiceException;
-import com.ruoyi.common.utils.DateUtils;
-import com.ruoyi.common.utils.SecurityUtils;
 import com.ruoyi.common.utils.uuid.IdUtils;
 import com.ruoyi.system.service.ISysConfigService;
 import lombok.RequiredArgsConstructor;
@@ -725,8 +722,7 @@ public class OwnerReferralProgramService {
                 && UserRoleDistributorStatus.EFFECTIVE.equals(role.getDistributorStatus())
                 && role.getDistributorSourceOrderId() != null;
             CarOrder qualification = eligible ? orderMapper.selectById(role.getDistributorSourceOrderId()) : null;
-            eligible = eligible && qualification != null && qualification.getDepositPaidTime() != null
-                && qualification.getCancelledTime() == null;
+            eligible = eligible && isActiveQualificationOrder(qualification);
             String status = eligible ? "active" : "suspended";
             if (!Objects.equals(existing.getProgramStatus(), status)
                 || (eligible && !Objects.equals(existing.getQualificationOrderId(), qualification.getId()))) {
@@ -740,8 +736,7 @@ public class OwnerReferralProgramService {
         }
         if (role == null || role.getDistributorSourceOrderId() == null) return null;
         CarOrder qualification = orderMapper.selectById(role.getDistributorSourceOrderId());
-        if (qualification == null || qualification.getDepositPaidTime() == null
-            || qualification.getCancelledTime() != null) return null;
+        if (!isActiveQualificationOrder(qualification)) return null;
         OwnerReferralRewardRuleVO rule = ruleConfigService.getEffectiveOwnerReferralRewardRule();
         DistOwnerReferralProgram program = new DistOwnerReferralProgram();
         program.setUserId(userId);
@@ -765,6 +760,15 @@ public class OwnerReferralProgramService {
             if (concurrent != null) return concurrent;
             throw duplicate;
         }
+    }
+
+    /** 赠车订单没有定金；只有购车合同已完成签署时才可作为分销授权的业务前提。 */
+    private boolean isActiveQualificationOrder(CarOrder order) {
+        if (order == null || order.getCancelledTime() != null) {
+            return false;
+        }
+        return order.getDepositPaidTime() != null
+            || (PaymentType.FREE_CAR.equals(order.getPaymentType()) && order.getContractSignedTime() != null);
     }
 
     private DistOwnerReferralProgram reconcileActiveLoan(DistOwnerReferralProgram program) {

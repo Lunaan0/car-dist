@@ -3,7 +3,6 @@ package com.ruoyi.server.provider.contract;
 import com.ruoyi.server.entity.domain.DistContractParticipant;
 import com.ruoyi.server.entity.domain.DistContractSignRecord;
 import com.ruoyi.server.entity.dto.ElectronicContractCallbackDTO;
-import com.ruoyi.server.provider.contract.ElectronicSignProvider;
 import com.ruoyi.common.exception.ServiceException;
 import org.springframework.stereotype.Service;
 
@@ -35,7 +34,7 @@ public class LocalSimulationElectronicSignProvider implements ElectronicSignProv
     }
 
     @Override
-    public String createSignUrl(DistContractSignRecord record, DistContractParticipant participant) {
+    public String createMiniProgramPath(DistContractSignRecord record, DistContractParticipant participant) {
         return null;
     }
 

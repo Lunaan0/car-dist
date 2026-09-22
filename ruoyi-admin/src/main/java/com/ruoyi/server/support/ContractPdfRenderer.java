@@ -189,8 +189,9 @@ public class ContractPdfRenderer {
         if (record.getContractType() == null) return "模拟电子合同";
         return switch (record.getContractType()) {
             case CAR_PURCHASE -> "模拟购车合同";
+            case DISTRIBUTOR_AUTHORIZATION -> "模拟分销商授权及转介绍奖励合同";
             case MARKETING_MANAGER -> "模拟营销经理合作协议";
-            case STORE_COOPERATION -> "模拟门店合作协议";
+            case STORE_COOPERATION -> "模拟城市标准门店合作服务协议";
             case AREA_AUTHORIZATION -> "模拟区域授权书";
             case REGION_OPERATION, PROVINCE_OPERATION, CITY_OPERATION, DISTRICT_OPERATION -> "模拟区域运营协议";
         };
@@ -200,6 +201,7 @@ public class ContractPdfRenderer {
         if (record.getContractType() == null) return "本模拟合同不产生任何权利义务。";
         return switch (record.getContractType()) {
             case CAR_PURCHASE -> "本模拟购车合同仅验证订单快照的展示效果，不确认车辆买卖关系。";
+            case DISTRIBUTOR_AUTHORIZATION -> "本模拟分销授权合同仅验证合同闭环，不开放推广或收益权益。";
             case MARKETING_MANAGER -> "本模拟协议仅验证营销经理资格流程，不建立劳动或合作关系。";
             case STORE_COOPERATION -> "本模拟协议仅验证门店资料归档，不授权门店开展经营活动。";
             case AREA_AUTHORIZATION -> "本模拟授权书仅验证区域资格流程，不授予任何区域经营权。";

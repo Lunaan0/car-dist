@@ -1,6 +1,6 @@
 <template>
   <div class="app-container sign-channel-page">
-    <el-alert title="渠道启停只影响新建合同；已冻结为企宗电子签的合同仍可继续签署、接收回调和归档。密钥只由部署环境维护，后台不会展示或保存。" type="info" :closable="false" show-icon class="page-tip" />
+    <el-alert title="渠道版本仅保留为历史审计。新合同固定使用企宗企业自有应用集成和 App 跳企宗小程序；模板及字段映射请在“分公司管理 → 电子合同模板”维护。" type="warning" :closable="false" show-icon class="page-tip" />
     <el-card shadow="never" class="toolbar-card">
       <el-form :inline="true" size="small" :model="query">
         <el-form-item label="电子签渠道"><el-select v-model="query.providerCode" clearable><el-option label="企宗电子签" value="qizong" /><el-option label="测试环境模拟" value="local_simulation" /></el-select></el-form-item>
@@ -11,14 +11,14 @@
       </el-form>
     </el-card>
     <el-card shadow="never">
-      <div class="table-head"><el-button type="primary" size="small" icon="el-icon-plus" v-hasPermi="['dist:electronicSignChannel:add']" @click="openCreate">新增企宗电子签渠道版本</el-button><span>分类：渠道 → 合同类型 → 公司主体；启动前必须完成环境、回调、流程和资源校验。</span></div>
+      <div class="table-head"><span>此处仅展示历史渠道版本；不会影响当前企宗电子合同签约逻辑。</span></div>
       <el-table v-loading="loading" :data="rows" border>
         <el-table-column label="渠道 / 版本" min-width="170"><template slot-scope="scope"><div><el-tag size="mini" :type="scope.row.config.providerCode === 'qizong' ? 'success' : 'info'">{{ providerLabel(scope.row.config.providerCode) }}</el-tag> V{{ scope.row.config.versionNo }}</div><small>{{ scope.row.config.configCode }}</small></template></el-table-column>
         <el-table-column label="合同类型 / 业务 / 覆盖主体" min-width="220"><template slot-scope="scope"><div>{{ typeLabel(scope.row.config.contractType) }}</div><small>业务：{{ bizTypeLabel(scope.row.config.matchBizType) }}</small><small>{{ scope.row.config.scopeType === 'COMPANY' ? scope.row.companyName + '（ID ' + scope.row.config.companyId + '）' : '全局主体' }}</small></template></el-table-column>
         <el-table-column label="关联流程 / 模板版本" min-width="190"><template slot-scope="scope"><div>{{ scope.row.flowConfigCode || '-' }}</div><small>{{ scope.row.templateCode || '-' }} · {{ scope.row.templateVersion || '-' }}</small></template></el-table-column>
         <el-table-column label="校验" min-width="160"><template slot-scope="scope"><el-tag size="mini" :type="validationType(scope.row.config.validationStatus)">{{ validationLabel(scope.row.config.validationStatus) }}</el-tag><small class="report">{{ scope.row.config.validationReport || '尚未校验' }}</small></template></el-table-column>
         <el-table-column label="状态" width="100"><template slot-scope="scope"><el-tag size="mini" :type="statusType(scope.row.config.status)">{{ statusLabel(scope.row.config.status) }}</el-tag></template></el-table-column>
-        <el-table-column label="操作" width="410" fixed="right"><template slot-scope="scope"><el-button type="text" size="mini" v-hasPermi="['dist:electronicSignChannel:query']" @click="showVersions(scope.row)">版本</el-button><el-button v-if="editable(scope.row.config.status)" type="text" size="mini" v-hasPermi="['dist:electronicSignChannel:edit']" @click="openEdit(scope.row.config.id)">编辑</el-button><el-button type="text" size="mini" v-hasPermi="['dist:electronicSignChannel:copy']" @click="copy(scope.row.config.id)">复制</el-button><el-button type="text" size="mini" v-hasPermi="['dist:electronicSignChannel:validate']" @click="validate(scope.row.config.id)">校验</el-button><el-button v-if="scope.row.config.status !== 'ENABLED'" type="text" size="mini" v-hasPermi="['dist:electronicSignChannel:enable']" @click="enable(scope.row.config.id)">启动</el-button><el-button v-else type="text" size="mini" class="danger" v-hasPermi="['dist:electronicSignChannel:stop']" @click="stop(scope.row.config.id)">停止</el-button></template></el-table-column>
+        <el-table-column v-if="false" label="操作" width="410" fixed="right"><template slot-scope="scope"><el-button type="text" size="mini" v-hasPermi="['dist:electronicSignChannel:query']" @click="showVersions(scope.row)">版本</el-button><el-button v-if="editable(scope.row.config.status)" type="text" size="mini" v-hasPermi="['dist:electronicSignChannel:edit']" @click="openEdit(scope.row.config.id)">编辑</el-button><el-button type="text" size="mini" v-hasPermi="['dist:electronicSignChannel:copy']" @click="copy(scope.row.config.id)">复制</el-button><el-button type="text" size="mini" v-hasPermi="['dist:electronicSignChannel:validate']" @click="validate(scope.row.config.id)">校验</el-button><el-button v-if="scope.row.config.status !== 'ENABLED'" type="text" size="mini" v-hasPermi="['dist:electronicSignChannel:enable']" @click="enable(scope.row.config.id)">启动</el-button><el-button v-else type="text" size="mini" class="danger" v-hasPermi="['dist:electronicSignChannel:stop']" @click="stop(scope.row.config.id)">停止</el-button></template></el-table-column>
       </el-table>
       <pagination v-show="total > 0" :total="total" :page.sync="query.pageNum" :limit.sync="query.pageSize" @pagination="loadList" />
     </el-card>

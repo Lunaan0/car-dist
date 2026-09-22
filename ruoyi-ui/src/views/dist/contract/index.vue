@@ -117,7 +117,7 @@
           <el-descriptions-item label="文件摘要"><span class="hash">{{ detail.archiveFileSha256 || '-' }}</span></el-descriptions-item>
           <el-descriptions-item v-if="detail.archiveError" label="归档异常">{{ detail.archiveError }}</el-descriptions-item>
         </el-descriptions>
-        <section class="detail-section"><h3>参与方</h3><el-table :data="detail.participants || []" size="mini" border><el-table-column label="名称" prop="participantName" min-width="120" /><el-table-column label="参与方类型" width="98"><template slot-scope="scope">{{ participantTypeLabel(scope.row.participantType) }}</template></el-table-column><el-table-column label="角色" width="108"><template slot-scope="scope">{{ participantRoleLabel(scope.row.participantRole) }}</template></el-table-column><el-table-column label="签署状态" width="96"><template slot-scope="scope">{{ participantStatusLabel(scope.row.signStatus) }}</template></el-table-column><el-table-column label="签署时间" width="150"><template slot-scope="scope">{{ parseTime(scope.row.signedAt) || '-' }}</template></el-table-column><el-table-column label="操作" width="100"><template slot-scope="scope"><el-button v-if="canCreateSignUrl(scope.row)" type="text" size="mini" v-hasPermi="['dist:contract:signUrl']" @click="createSignUrl(scope.row)">签署链接</el-button></template></el-table-column></el-table></section>
+        <section class="detail-section"><h3>参与方</h3><el-table :data="detail.participants || []" size="mini" border><el-table-column label="名称" prop="participantName" min-width="120" /><el-table-column label="参与方类型" width="98"><template slot-scope="scope">{{ participantTypeLabel(scope.row.participantType) }}</template></el-table-column><el-table-column label="角色" width="108"><template slot-scope="scope">{{ participantRoleLabel(scope.row.participantRole) }}</template></el-table-column><el-table-column label="签署状态" width="96"><template slot-scope="scope">{{ participantStatusLabel(scope.row.signStatus) }}</template></el-table-column><el-table-column label="签署时间" width="150"><template slot-scope="scope">{{ parseTime(scope.row.signedAt) || '-' }}</template></el-table-column></el-table></section>
         <section class="detail-section"><h3>冻结业务快照</h3><div v-if="detail.snapshot && detail.snapshot.parseStatus === 'normal'" class="snapshot-groups"><section v-for="(section, index) in detail.snapshot.sections" :key="index" class="snapshot-section"><h4>{{ section.title }}</h4><el-descriptions v-if="section.layout === 'descriptions'" :column="1" border size="small"><el-descriptions-item v-for="(field, fieldIndex) in section.fields" :key="fieldIndex" :label="field.label">{{ field.value || '-' }}</el-descriptions-item></el-descriptions><div v-else class="snapshot-table-wrap"><table class="snapshot-table"><thead><tr><th v-for="(header, headerIndex) in section.tableHeaders" :key="headerIndex">{{ header }}</th></tr></thead><tbody><tr v-for="(row, rowIndex) in section.tableRows" :key="rowIndex"><td v-for="(cell, cellIndex) in row" :key="cellIndex">{{ cell || '-' }}</td></tr></tbody></table></div></section></div><el-alert v-else :title="detail.snapshot && detail.snapshot.message ? detail.snapshot.message : '该合同未保存可展示的冻结业务快照。'" type="info" :closable="false" show-icon /></section>
       </div>
     </el-drawer>
@@ -131,16 +131,11 @@
         <p class="resource-note">模板、印章和员工的创建或授权请在企宗电子签官方控制台完成；本页只展示系统引用和可用性状态。</p>
       </div>
     </el-dialog>
-    <el-dialog title="短时签署链接" :visible.sync="signUrlVisible" width="560px" append-to-body>
-      <el-alert title="该链接仅供当前参与方使用，默认 30 分钟后失效；请通过安全渠道发送。系统不会保存此链接。" type="warning" :closable="false" show-icon />
-      <el-input v-model="activeSignUrl" type="textarea" :rows="4" readonly class="sign-url-input" />
-      <span slot="footer"><el-button @click="signUrlVisible = false">关闭</el-button><el-button type="primary" :disabled="!activeSignUrl" @click="copySignUrl">复制链接</el-button></span>
-    </el-dialog>
   </div>
 </template>
 
 <script>
-import { getContractSummary, listContract, getContract, getContractPreviewUrl, getContractDownloadUrl, retryContractArchive, getContractProviderReadiness, getQizongResources, createContractParticipantSignUrl, cancelContract, rebuildRegionPromotionContract } from '@/api/dist/contract'
+import { getContractSummary, listContract, getContract, getContractPreviewUrl, getContractDownloadUrl, retryContractArchive, getContractProviderReadiness, getQizongResources, cancelContract, rebuildRegionPromotionContract } from '@/api/dist/contract'
 import { listDistCompanyOptions } from '@/api/dist/company'
 
 const defaultQuery = () => ({ pageNum: 1, pageSize: 20, keyword: undefined, contractType: undefined, contractStatus: 'signed', providerCode: undefined, confirmSource: undefined, archiveStatus: undefined, companyId: undefined, signedBegin: undefined, signedEnd: undefined })
@@ -149,10 +144,10 @@ export default {
   name: 'DistContract',
   data() {
     return {
-      loading: false, rows: [], total: 0, query: defaultQuery(), signedRange: [], activeType: '', companies: [], detail: null, detailVisible: false, readiness: null, resourceVisible: false, resourceLoading: false, resources: {}, signUrlVisible: false, activeSignUrl: '',
+      loading: false, rows: [], total: 0, query: defaultQuery(), signedRange: [], activeType: '', companies: [], detail: null, detailVisible: false, readiness: null, resourceVisible: false, resourceLoading: false, resources: {},
       summary: { total: 0, contractStatusCounts: {}, archiveStatusCounts: {} },
       statusOptions: [{ label: '待签署', value: 'pending_sign' }, { label: '已签署', value: 'signed' }, { label: '已取消', value: 'cancelled' }],
-      typeOptions: [{ label: '购车合同', value: 'car_purchase' }, { label: '营销经理协议', value: 'marketing_manager' }, { label: '门店合作协议', value: 'store_cooperation' }, { label: '区域授权书', value: 'area_authorization' }, { label: '区域运营协议', value: 'region_operation' }],
+      typeOptions: [{ label: '车辆购车买卖合同', value: 'car_purchase' }, { label: '分销商授权及转介绍奖励合同', value: 'distributor_authorization' }, { label: '劳务合同', value: 'marketing_manager' }, { label: '城市标准门店合作服务协议', value: 'store_cooperation' }, { label: '区县级事业合伙人服务协议', value: 'district_operation' }, { label: '市级事业合伙人服务协议', value: 'city_operation' }, { label: '省级事业合伙人服务协议', value: 'province_operation' }],
       archiveOptions: [{ label: '等待签署', value: 'waiting_signature' }, { label: '待归档', value: 'pending' }, { label: '处理中', value: 'processing' }, { label: '已归档', value: 'ready' }, { label: '归档失败', value: 'failed' }, { label: '无需归档', value: 'not_required' }]
     }
   },
@@ -181,9 +176,6 @@ export default {
     archiveType(value) { return { ready: 'success', failed: 'danger', processing: 'warning', pending: 'warning', waiting_signature: 'info', not_required: 'info' }[value] || 'info' },
     bizLabel(value) { return { car_order: '购车订单', dist_user_role: '用户角色', dist_store: '门店', region_promotion_application: '区域资格申请', test_electronic_sign: '电子签测试' }[value] || (value || '-') },
     openDetail(row) { getContract(row.id).then(res => { this.detail = res.data || null; this.detailVisible = true }) },
-    canCreateSignUrl(participant) { return this.detail && this.detail.contractStatus === 'pending_sign' && this.detail.providerCode === 'qizong' && participant && participant.signStatus !== 'signed' },
-    createSignUrl(participant) { createContractParticipantSignUrl(this.detail.id, participant.id).then(res => { this.activeSignUrl = (res.data || {}).signUrl || ''; if (!this.activeSignUrl) throw new Error('企宗电子签未返回签署链接'); this.signUrlVisible = true }).catch(() => {}) },
-    copySignUrl() { const text = this.activeSignUrl; if (navigator.clipboard && window.isSecureContext) navigator.clipboard.writeText(text).then(() => this.$modal.msgSuccess('签署链接已复制')).catch(() => this.$modal.msgError('复制失败，请手动复制')); else { const input = document.createElement('textarea'); input.value = text; document.body.appendChild(input); input.select(); document.execCommand('copy'); document.body.removeChild(input); this.$modal.msgSuccess('签署链接已复制') } },
     cancelPending(row) { this.$modal.confirm(`确认撤销合同 ${row.contractNo}？撤销后将不能继续签署。`).then(() => cancelContract(row.id)).then(() => { this.$modal.msgSuccess('合同已撤销'); this.getList(); this.getSummary(); this.getReadiness() }).catch(() => {}) },
     canRebuildRegionPromotion(row) { return row && row.bizType === 'region_promotion_application' && ['pending_sign', 'cancelled'].includes(row.contractStatus) },
     rebuildRegionPromotion(row) {

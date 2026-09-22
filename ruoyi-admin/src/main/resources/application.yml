@@ -62,7 +62,7 @@ contract:
     default-provider: ${CONTRACT_SIGN_DEFAULT_PROVIDER:qizong}
     test-electronic-sign-enabled: ${CONTRACT_SIGN_TEST_ELECTRONIC_SIGN_ENABLED:false}
 
-# 企宗电子签开放平台配置。app_secret 只从部署环境注入，H5 主机白名单必须显式配置。
+# 企宗电子签开放平台配置。app_secret 只从部署环境注入；签署统一跳转企宗微信小程序。
 qizong:
   electronic-sign:
     enabled: ${QIZONG_ENABLED:false}
@@ -75,15 +75,14 @@ qizong:
     connect-timeout-ms: ${QIZONG_CONNECT_TIMEOUT_MS:10000}
     read-timeout-ms: ${QIZONG_READ_TIMEOUT_MS:20000}
     timeout: ${QIZONG_TIMEOUT_MS:20000}
-    sign-url-expire-seconds: ${QIZONG_SIGN_URL_EXPIRE_SECONDS:1800}
+    mini-program-app-id: ${QIZONG_MINI_PROGRAM_APP_ID:wxa023b292fd19d41d}
+    mini-program-original-id: ${QIZONG_MINI_PROGRAM_ORIGINAL_ID:}
     callback-token: ${QIZONG_CALLBACK_TOKEN:}
     callback-replay-ttl-seconds: ${QIZONG_CALLBACK_REPLAY_TTL_SECONDS:604800}
     callback-allowed-hosts: ${QIZONG_CALLBACK_ALLOWED_HOSTS:}
-    h5-allowed-hosts: ${QIZONG_H5_ALLOWED_HOSTS:}
     resource-allowed-hosts: ${QIZONG_RESOURCE_ALLOWED_HOSTS:}
     simulation-enabled: ${QIZONG_SIMULATION_ENABLED:false}
     simulation-allowed: ${QIZONG_SIMULATION_ALLOWED:false}
-    app-jump-url: ${QIZONG_APP_JUMP_URL:}
 
 # 分销财务异步事件配置
 dist:
@@ -210,13 +209,6 @@ spring:
 wechat:
   app-id: ${WECHAT_APP_ID:}
   app-secret: ${WECHAT_APP_SECRET:}
-  # 原生 Android/iOS App 微信登录凭据，与上面的微信小程序凭据分开配置。
-  # App 端只提交 code，服务端使用这里的凭据换取 openid/unionid。
-  login-mode: ${WECHAT_LOGIN_MODE:auto}
-  mobile-app:
-    # 优先使用专用移动 App 凭据；旧环境若仍把开放平台凭据放在 WECHAT_APP_*，暂时兼容回退。
-    app-id: ${WECHAT_MOBILE_APP_APP_ID:${WECHAT_APP_ID:}}
-    app-secret: ${WECHAT_MOBILE_APP_APP_SECRET:${WECHAT_APP_SECRET:}}
   subscribe:
     permanent-template-ids: ${WECHAT_SUBSCRIBE_PERMANENT_TEMPLATE_IDS:}
     # mock 为默认开发模式，只写通知日志；将 WECHAT_SUBSCRIBE_MODE 改为 wechat 即启用真实发送。

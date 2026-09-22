@@ -37,8 +37,11 @@ public interface IDistContractSignRecordService extends IService<DistContractSig
     /** 兼容旧客户端的停用接口；不得通过 App 手工将合同置为已签。 */
     AppContractDetailVO confirmSigned(Long distUserId, Long recordId);
 
-    /** 车主支付定金后创建或复用该订单的综合购车合同。 */
+    /** 车主支付定金后（免费车为已绑定有效兑换资格）创建或复用该订单的购车合同。 */
     AppContractDetailVO preparePurchaseContract(Long distUserId, Long orderId);
+
+    /** 关联购车合同已签后，为购车人创建或复用分销商授权及转介绍奖励合同。 */
+    AppContractDetailVO prepareDistributorAuthorizationContract(Long distUserId, Long orderId);
 
     /**
      * 定金退款后的合同补偿：待签合同可取消；已签合同保留法律证据并标记待终止。
@@ -80,10 +83,10 @@ public interface IDistContractSignRecordService extends IService<DistContractSig
     /** 后台撤销无已签参与方的异常企宗流程，并基于当前有效配置重建区域经营协议。 */
     RegionPromotionContractRebuildVO rebuildRegionPromotionContract(Long recordId, Long operatorId, String reason);
 
-    /** 创建或复用正式电子签流程并返回短时效 App H5 签署地址；该入口不会隐式执行模拟签署。 */
+    /** 创建或复用正式电子签流程并返回 App 跳企宗微信小程序的动态路径；该入口不会隐式执行模拟签署。 */
     ElectronicContractLaunchVO startSigning(Long distUserId, Long recordId);
 
-    /** 查询已冻结合同的签署会话状态；只读，不生成新的企宗 H5 链接。 */
+    /** 查询已冻结合同的签署会话状态；只读，不生成新的企宗小程序跳转路径。 */
     ElectronicContractLaunchVO getSigningSession(Long distUserId, Long recordId);
 
     /**

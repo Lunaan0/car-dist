@@ -165,7 +165,7 @@ public class ElectronicSignChannelConfigService {
             result.put("reason", routingService.isSimulationPermitted() ? "未启用企宗渠道，非生产测试环境将走模拟签署" : "未匹配到已启用企宗渠道");
         } else {
             List<String> blockers = routingService.qizongReadinessBlockers();
-            result.put("mode", blockers.isEmpty() ? "QIZONG_H5" : "BLOCKED");
+            result.put("mode", blockers.isEmpty() ? "QIZONG_MINIPROGRAM" : "BLOCKED");
             result.put("configId", match.getId()); result.put("configVersion", match.getVersionNo());
             result.put("reason", blockers.isEmpty() ? "将使用企宗电子签" : String.join("；", blockers));
         }

@@ -6,6 +6,7 @@ import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
 import com.ruoyi.server.entity.domain.DistCompany;
+import com.ruoyi.server.entity.domain.DistCompanyContractTemplate;
 import com.ruoyi.server.entity.domain.DistContractTemplate;
 import com.ruoyi.server.entity.domain.DistContractTemplateFieldMapping;
 import com.ruoyi.server.entity.domain.DistContractSignRecord;
@@ -21,6 +22,7 @@ import com.ruoyi.server.entity.vo.DistCompanyTemplateValidationVO;
 import com.ruoyi.server.entity.vo.DistContractTemplateFieldSourceVO;
 import com.ruoyi.server.enums.ContractType;
 import com.ruoyi.server.mapper.DistCompanyMapper;
+import com.ruoyi.server.mapper.DistCompanyContractTemplateMapper;
 import com.ruoyi.server.mapper.DistContractSignRecordMapper;
 import com.ruoyi.server.mapper.DistContractTemplateMapper;
 import com.ruoyi.server.mapper.DistContractTemplateFieldMappingMapper;
@@ -68,6 +70,7 @@ public class DistCompanyServiceImpl extends ServiceImpl<DistCompanyMapper, DistC
     );
 
     private final DistCompanyMapper companyMapper;
+    private final DistCompanyContractTemplateMapper companyContractTemplateMapper;
     private final DistContractTemplateMapper templateMapper;
     private final DistContractTemplateFieldMappingMapper templateFieldMappingMapper;
     private final DistCompanyTemplateValidationMapper templateValidationMapper;
@@ -139,6 +142,7 @@ public class DistCompanyServiceImpl extends ServiceImpl<DistCompanyMapper, DistC
         validateCompanyType(dto.getCompanyType());
         DistCompany entity = dto.getId() == null ? new DistCompany() : getRequired(dto.getId());
         validateParentAndStore(dto, entity);
+        validateEnabledHeadquarters(dto, entity.getId());
         validateUniqueIdentity(dto, entity.getId());
         String oldQizongFingerprint = qizongFingerprint(entity);
         String oldIdCard = entity.getLegalPersonIdCardNo();
@@ -246,6 +250,7 @@ public class DistCompanyServiceImpl extends ServiceImpl<DistCompanyMapper, DistC
         if (!"1".equals(template.getEnabled())) {
             throw new ServiceException("已停用的合同模板不参与联机校验");
         }
+        assertTemplateAssignedToCompany(companyId, templateId);
         DistCompanyTemplateValidation validation = findTemplateValidation(companyId, templateId);
         try {
             /*
@@ -278,7 +283,7 @@ public class DistCompanyServiceImpl extends ServiceImpl<DistCompanyMapper, DistC
 
     @Override
     public List<DistCompanyTemplateValidationVO> listQizongTemplateValidations(Long companyId) {
-        DistCompany company = getRequired(companyId);
+        getRequired(companyId);
         List<DistCompanyTemplateValidation> validations = templateValidationMapper.selectList(
             new LambdaQueryWrapper<DistCompanyTemplateValidation>()
                 .eq(DistCompanyTemplateValidation::getCompanyId, companyId));
@@ -286,11 +291,18 @@ public class DistCompanyServiceImpl extends ServiceImpl<DistCompanyMapper, DistC
         for (DistCompanyTemplateValidation validation : validations) {
             byTemplate.put(validation.getTemplateId(), validation);
         }
-        return templateMapper.selectList(new LambdaQueryWrapper<DistContractTemplate>()
-                .eq(DistContractTemplate::getProviderCode, "qizong")
-                .eq(DistContractTemplate::getEnabled, "1")
-                .orderByAsc(DistContractTemplate::getTemplateKey))
+        List<DistCompanyContractTemplate> bindings = companyContractTemplateMapper.selectList(
+            new LambdaQueryWrapper<DistCompanyContractTemplate>()
+                .eq(DistCompanyContractTemplate::getCompanyId, companyId)
+                .eq(DistCompanyContractTemplate::getEnabled, "1"));
+        if (bindings.isEmpty()) {
+            return List.of();
+        }
+        return templateMapper.selectBatchIds(bindings.stream().map(DistCompanyContractTemplate::getTemplateId).toList())
             .stream()
+            .filter(template -> QIZONG_PROVIDER_CODE.equals(template.getProviderCode()))
+            .filter(template -> "1".equals(template.getEnabled()))
+            .sorted(java.util.Comparator.comparing(DistContractTemplate::getTemplateKey))
             .map(template -> toTemplateValidationVo(template, byTemplate.get(template.getId())))
             .toList();
     }
@@ -305,7 +317,11 @@ public class DistCompanyServiceImpl extends ServiceImpl<DistCompanyMapper, DistC
             .eq(DistContractTemplate::getProviderCode, QIZONG_PROVIDER_CODE)
             .eq(StringUtils.hasText(enabled), DistContractTemplate::getEnabled, enabled)
             .orderByAsc(DistContractTemplate::getTemplateKey));
-        templates.forEach(template -> template.setFieldMappings(loadTemplateMappings(template.getId())));
+        Map<Long, List<Long>> companyIdsByTemplate = loadTemplateCompanyIds(templates);
+        templates.forEach(template -> {
+            template.setFieldMappings(loadTemplateMappings(template.getId()));
+            template.setSigningCompanyIds(companyIdsByTemplate.getOrDefault(template.getId(), List.of()));
+        });
         return templates;
     }
 
@@ -324,7 +340,7 @@ public class DistCompanyServiceImpl extends ServiceImpl<DistCompanyMapper, DistC
             && !QIZONG_PROVIDER_CODE.equals(entity.getProviderCode().trim())) {
             throw new ServiceException("历史非企宗合同模板不能继续维护");
         }
-        BeanUtils.copyProperties(dto, entity, "id", "fieldMappings");
+        BeanUtils.copyProperties(dto, entity, "id", "fieldMappings", "signingCompanyIds");
         entity.setTemplateKey(dto.getTemplateKey().trim());
         entity.setTemplateName(dto.getTemplateName().trim());
         entity.setProviderCode(QIZONG_PROVIDER_CODE);
@@ -336,6 +352,7 @@ public class DistCompanyServiceImpl extends ServiceImpl<DistCompanyMapper, DistC
         } else {
             templateMapper.updateById(entity);
         }
+        replaceTemplateCompanyBindings(entity, dto.getSigningCompanyIds());
         saveTemplateFieldMappings(entity.getId(), dto.getFieldMappings());
         // 模板配置变更只使该模板的主体×模板校验失效，不影响主体级状态或其他合同类型。
         templateValidationMapper.update(null, new LambdaUpdateWrapper<DistCompanyTemplateValidation>()
@@ -357,6 +374,8 @@ public class DistCompanyServiceImpl extends ServiceImpl<DistCompanyMapper, DistC
             .eq(DistContractTemplateFieldMapping::getTemplateId, id));
         templateValidationMapper.delete(new LambdaQueryWrapper<DistCompanyTemplateValidation>()
             .eq(DistCompanyTemplateValidation::getTemplateId, id));
+        companyContractTemplateMapper.delete(new LambdaQueryWrapper<DistCompanyContractTemplate>()
+            .eq(DistCompanyContractTemplate::getTemplateId, id));
     }
 
     @Override
@@ -439,6 +458,21 @@ public class DistCompanyServiceImpl extends ServiceImpl<DistCompanyMapper, DistC
         }
     }
 
+    /** 集团类型且无上级的启用主体是本系统唯一总部，也是所有电子合同的企业甲方。 */
+    private void validateEnabledHeadquarters(DistCompanySaveDTO dto, Long currentId) {
+        if (!"group".equals(dto.getCompanyType().trim()) || !"0".equals(normalizeStatus(dto.getStatus()))) {
+            return;
+        }
+        long existing = companyMapper.selectCount(new LambdaQueryWrapper<DistCompany>()
+            .eq(DistCompany::getCompanyType, "group")
+            .isNull(DistCompany::getParentId)
+            .eq(DistCompany::getStatus, "0")
+            .ne(currentId != null, DistCompany::getId, currentId));
+        if (existing > 0) {
+            throw new ServiceException("系统只能维护一个启用的集团类型总公司");
+        }
+    }
+
     private void assertNoCompanyCycle(Long companyId, DistCompany parent) {
         if (companyId == null) {
             return;
@@ -507,8 +541,7 @@ public class DistCompanyServiceImpl extends ServiceImpl<DistCompanyMapper, DistC
     }
 
     private boolean hasCompleteQizongIdentity(DistCompany company) {
-        return StringUtils.hasText(company.getQizongOrganizationOpenId())
-            && StringUtils.hasText(company.getQizongOrganizationName())
+        return StringUtils.hasText(company.getQizongOrganizationName())
             && StringUtils.hasText(company.getQizongOperatorOpenId())
             && StringUtils.hasText(company.getQizongSealId());
     }
@@ -518,7 +551,7 @@ public class DistCompanyServiceImpl extends ServiceImpl<DistCompanyMapper, DistC
             throw new ServiceException("分公司主体已停用，不能进行企宗电子签联机校验");
         }
         if (!hasCompleteQizongIdentity(company)) {
-            throw new ServiceException("企宗企业身份、企业名称、经办人或印章配置不完整");
+            throw new ServiceException("企宗企业名称、经办人或印章配置不完整");
         }
     }
 
@@ -604,6 +637,108 @@ public class DistCompanyServiceImpl extends ServiceImpl<DistCompanyMapper, DistC
             .toList();
     }
 
+    @Override
+    public Map<String, Object> describeQizongRemoteTemplates(Long companyId, String templateId,
+                                                               Integer offset, Integer limit) {
+        return qizongProvider.describeRemoteTemplates(getRequired(companyId), templateId, offset, limit);
+    }
+
+    /** 读取模板已关联的签约主体，供后台模板表一次性展示。 */
+    private Map<Long, List<Long>> loadTemplateCompanyIds(List<DistContractTemplate> templates) {
+        if (templates == null || templates.isEmpty()) {
+            return Map.of();
+        }
+        List<Long> templateIds = templates.stream().map(DistContractTemplate::getId).toList();
+        Map<Long, List<Long>> result = new HashMap<>();
+        for (DistCompanyContractTemplate binding : companyContractTemplateMapper.selectList(
+            new LambdaQueryWrapper<DistCompanyContractTemplate>()
+                .in(DistCompanyContractTemplate::getTemplateId, templateIds)
+                .orderByAsc(DistCompanyContractTemplate::getCompanyId))) {
+            result.computeIfAbsent(binding.getTemplateId(), ignored -> new java.util.ArrayList<>())
+                .add(binding.getCompanyId());
+        }
+        return result;
+    }
+
+    private List<Long> loadTemplateCompanyIds(Long templateId) {
+        if (templateId == null) {
+            return List.of();
+        }
+        return companyContractTemplateMapper.selectList(new LambdaQueryWrapper<DistCompanyContractTemplate>()
+                .eq(DistCompanyContractTemplate::getTemplateId, templateId)
+                .orderByAsc(DistCompanyContractTemplate::getCompanyId))
+            .stream().map(DistCompanyContractTemplate::getCompanyId).toList();
+    }
+
+    /** 模板联机校验只能针对已明确关联的签约主体，避免“校验通过但无法发起”的假状态。 */
+    private void assertTemplateAssignedToCompany(Long companyId, Long templateId) {
+        long count = companyContractTemplateMapper.selectCount(new LambdaQueryWrapper<DistCompanyContractTemplate>()
+            .eq(DistCompanyContractTemplate::getCompanyId, companyId)
+            .eq(DistCompanyContractTemplate::getTemplateId, templateId)
+            .eq(DistCompanyContractTemplate::getEnabled, "1"));
+        if (count != 1) {
+            throw new ServiceException("请先在合同模板中将该模板关联到当前签约主体");
+        }
+    }
+
+    /**
+     * 保存主体关联，并把同一“主体 + 合同类型”的旧模板替换掉，保证运行时最多找到一个启用模板。
+     * 已签合同已经冻结 templateId，不会受这里的配置替换影响。
+     */
+    private void replaceTemplateCompanyBindings(DistContractTemplate template, List<Long> requestedCompanyIds) {
+        List<Long> companyIds = requestedCompanyIds == null
+            ? loadTemplateCompanyIds(template.getId()) : requestedCompanyIds;
+        companyIds = companyIds.stream().filter(Objects::nonNull).distinct().toList();
+        if (companyIds.isEmpty()) {
+            companyIds = List.of(resolveActiveHeadquartersId());
+        }
+        for (Long companyId : companyIds) {
+            DistCompany company = getRequired(companyId);
+            if (!"0".equals(company.getStatus())) {
+                throw new ServiceException("签约主体已停用，不能关联合同模板：" + company.getCompanyName());
+            }
+        }
+
+        // 模板自身不再选中的主体立即解除关联；合同历史快照不读取本表，因此不会被影响。
+        companyContractTemplateMapper.delete(new LambdaQueryWrapper<DistCompanyContractTemplate>()
+            .eq(DistCompanyContractTemplate::getTemplateId, template.getId()));
+        for (Long companyId : companyIds) {
+            DistCompanyContractTemplate binding = companyContractTemplateMapper.selectOne(
+                new LambdaQueryWrapper<DistCompanyContractTemplate>()
+                    .eq(DistCompanyContractTemplate::getCompanyId, companyId)
+                    .eq(DistCompanyContractTemplate::getTemplateKey, template.getTemplateKey())
+                    .last("LIMIT 1"), false);
+            if (binding == null) {
+                binding = new DistCompanyContractTemplate();
+                binding.setCompanyId(companyId);
+                binding.setTemplateKey(template.getTemplateKey());
+                binding.setCreateBy(SecurityUtils.getUsername());
+            }
+            binding.setTemplateId(template.getId());
+            binding.setEnabled(template.getEnabled());
+            binding.setUpdateBy(SecurityUtils.getUsername());
+            if (binding.getId() == null) {
+                companyContractTemplateMapper.insert(binding);
+            } else {
+                companyContractTemplateMapper.updateById(binding);
+            }
+        }
+    }
+
+    private Long resolveActiveHeadquartersId() {
+        List<DistCompany> headquarters = companyMapper.selectList(new LambdaQueryWrapper<DistCompany>()
+            .eq(DistCompany::getCompanyType, "group")
+            .isNull(DistCompany::getParentId)
+            .eq(DistCompany::getStatus, "0")
+            .orderByAsc(DistCompany::getId));
+        if (headquarters.size() != 1) {
+            throw new ServiceException(headquarters.isEmpty()
+                ? "请先维护一个启用的集团类型总公司，再关联合同模板"
+                : "存在多个启用的集团类型总公司，请先完成主体资料核对");
+        }
+        return headquarters.get(0).getId();
+    }
+
     private Map<String, String> loadLatestFieldPreview(ContractType contractType) {
         Map<String, String> result = new HashMap<>();
         if (contractType == null) return result;
@@ -631,6 +766,10 @@ public class DistCompanyServiceImpl extends ServiceImpl<DistCompanyMapper, DistC
         putPreview(result, "partyBName", record.getPartyBName());
         putPreview(result, "signerName", record.getSignerName());
         putPreview(result, "signerPhone", record.getSignerPhone());
+        // 身份证号属于敏感资料；映射配置只需要知道字段是否可用和脱敏示例，不应把原文带到后台页面。
+        if (StringUtils.hasText(record.getSignerIdCardNo())) {
+            result.put("signerIdCardNo", maskIdCard(record.getSignerIdCardNo()));
+        }
         return result;
     }
 
@@ -645,7 +784,8 @@ public class DistCompanyServiceImpl extends ServiceImpl<DistCompanyMapper, DistC
         addSources(result,
             source("contractNo", "合同编号"), source("contractTitle", "合同标题"),
             source("partyAName", "甲方名称"), source("partyBName", "乙方名称"),
-            source("signerName", "签署人姓名"), source("signerPhone", "签署人手机号"));
+            source("signerName", "签署人姓名"), source("signerPhone", "签署人手机号"),
+            source("signerIdCardNo", "签署人身份证号"));
         if (contractType == ContractType.CAR_PURCHASE) {
             addSources(result,
                 source("orderId", "订单 ID"), source("orderNo", "订单编号"), source("storeId", "门店 ID"),
@@ -658,6 +798,12 @@ public class DistCompanyServiceImpl extends ServiceImpl<DistCompanyMapper, DistC
                 source("licenseServiceFeeCents", "上牌服务费", "MONEY_CENTS"), source("downPaymentCents", "首付款", "MONEY_CENTS"),
                 source("vehicleDownPaymentCents", "车辆首付款", "MONEY_CENTS"), source("upfrontPaymentCents", "前期付款", "MONEY_CENTS"),
                 source("financedPrincipalCents", "融资本金", "MONEY_CENTS"), source("loanYears", "贷款年限"));
+        } else if (contractType == ContractType.DISTRIBUTOR_AUTHORIZATION) {
+            addSources(result,
+                source("orderId", "订单 ID"), source("orderNo", "订单编号"),
+                source("buyerUserId", "购车人 ID"), source("buyerName", "购车人姓名"),
+                source("purchaseMode", "购车方式"), source("authorizationScope", "授权内容"),
+                source("effectiveCondition", "权益生效条件"));
         } else if (contractType == ContractType.MARKETING_MANAGER) {
             addSources(result,
                 source("applicantUserId", "申请人 ID"), source("applicantName", "申请人姓名"), source("promotionCode", "推广码"),

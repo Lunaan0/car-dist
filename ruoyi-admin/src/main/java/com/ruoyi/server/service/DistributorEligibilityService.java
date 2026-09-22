@@ -5,6 +5,7 @@ import com.ruoyi.server.entity.domain.CarOrder;
 import com.ruoyi.server.entity.domain.DistUser;
 import com.ruoyi.server.entity.domain.DistUserRole;
 import com.ruoyi.server.enums.CarOrderStatus;
+import com.ruoyi.server.enums.PaymentType;
 import com.ruoyi.server.enums.DistUserRoleType;
 import com.ruoyi.server.enums.UserRoleDistributorStatus;
 import com.ruoyi.server.mapper.DistOrderMapper;
@@ -12,6 +13,8 @@ import com.ruoyi.server.mapper.DistUserMapper;
 import com.ruoyi.common.exception.ServiceException;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
+
+import java.util.List;
 
 /** 车主推广码的统一资格门禁；非车主角色继续按各自既有岗位规则推广。 */
 @Service
@@ -56,7 +59,7 @@ public class DistributorEligibilityService {
                 || role.getDistributorStatus() != UserRoleDistributorStatus.EFFECTIVE) {
             return false;
         }
-        return hasValidQualificationDeposit(user.getId());
+        return hasValidQualificationOrder(user.getId());
     }
 
     private boolean isAgentRole(DistUser user) {
@@ -86,11 +89,13 @@ public class DistributorEligibilityService {
         return role == null ? null : role.getDistributorSourceOrderId();
     }
 
-    private boolean hasValidQualificationDeposit(Long userId) {
-        return orderMapper.selectCount(new LambdaQueryWrapper<CarOrder>()
+    /** 已签购车合同的赠车订单与已付定金订单都可作为授权合同的业务前提。 */
+    private boolean hasValidQualificationOrder(Long userId) {
+        List<CarOrder> candidates = orderMapper.selectList(new LambdaQueryWrapper<CarOrder>()
             .and(query -> query.eq(CarOrder::getCustomerUserId, userId)
                 .or().eq(CarOrder::getUserId, userId))
-            .isNotNull(CarOrder::getDepositPaidTime)
-            .ne(CarOrder::getOrderStatus, CarOrderStatus.CANCELED)) > 0;
+            .ne(CarOrder::getOrderStatus, CarOrderStatus.CANCELED));
+        return candidates.stream().anyMatch(order -> order.getDepositPaidTime() != null
+            || (PaymentType.FREE_CAR.equals(order.getPaymentType()) && order.getContractSignedTime() != null));
     }
 }

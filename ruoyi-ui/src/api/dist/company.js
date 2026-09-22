@@ -43,6 +43,11 @@ export function listDistCompanyQizongValidations(id) {
   return request({ url: `/dist-company/${id}/qizong-validations`, method: 'get' })
 }
 
+/** 调用企宗 DescribeTemplates，返回模板、签署角色及可填写控件。 */
+export function listRemoteQizongTemplates(companyId, params) {
+  return request({ url: `/dist-company/${companyId}/qizong-templates`, method: 'get', params })
+}
+
 export function verifyDistCompanyQizongTemplate(id, templateId) {
   return request({ url: `/dist-company/${id}/qizong-verify/template/${templateId}`, method: 'post' })
 }

@@ -32,6 +32,10 @@ public class DistContractTemplate extends BaseEntity {
     private String providerCode;
     private String enabled;
 
+    /** 允许作为本模板签约甲方的系统公司主体 ID 列表，不直接落模板主表。 */
+    @TableField(exist = false)
+    private List<Long> signingCompanyIds;
+
     /** 不落在模板主表中的业务字段映射，供后台编辑和合同快照使用。 */
     @TableField(exist = false)
     private List<DistContractTemplateFieldMapping> fieldMappings;

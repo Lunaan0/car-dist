@@ -8,6 +8,7 @@ import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.ruoyi.extend.qizong.config.QizongProperties;
 import com.ruoyi.server.entity.domain.DistAgentActivation;
 import com.ruoyi.server.entity.domain.DistCompany;
+import com.ruoyi.server.entity.domain.DistCompanyContractTemplate;
 import com.ruoyi.server.entity.domain.DistContractSignRecord;
 import com.ruoyi.server.entity.domain.DistContractTemplate;
 import com.ruoyi.server.entity.domain.DistUser;
@@ -15,6 +16,7 @@ import com.ruoyi.server.enums.ContractStatus;
 import com.ruoyi.server.enums.DistUserRoleType;
 import com.ruoyi.server.mapper.DistAgentActivationMapper;
 import com.ruoyi.server.mapper.DistCompanyMapper;
+import com.ruoyi.server.mapper.DistCompanyContractTemplateMapper;
 import com.ruoyi.server.mapper.DistContractTemplateMapper;
 import com.ruoyi.server.mapper.DistContractSignRecordMapper;
 import com.ruoyi.server.mapper.DistUserMapper;
@@ -45,6 +47,7 @@ public class AgentActivationService {
     private final DistAgentActivationMapper activationMapper;
     private final DistUserMapper userMapper;
     private final DistCompanyMapper companyMapper;
+    private final DistCompanyContractTemplateMapper companyContractTemplateMapper;
     private final DistContractTemplateMapper templateMapper;
     private final DistContractSignRecordMapper contractMapper;
     private final QizongProperties qizongProperties;
@@ -72,7 +75,7 @@ public class AgentActivationService {
     public DistAgentActivation ensurePreparing(Long userId) {
         DistUser user = requireAgent(userId);
         DistCompany company = validateCompanyBinding(user);
-        validateTemplate(company.getCompanyType());
+        validateTemplate(requireHeadquartersCompany(), company.getCompanyType());
         DistAgentActivation activation = getByUserId(userId);
         if (activation == null) {
             activation = new DistAgentActivation();
@@ -222,8 +225,10 @@ public class AgentActivationService {
         // 旧客户端仍使用 companyReady 作为账号是否可继续开通的判断，不能让缺少上级
         // 代理把登录和协议入口误判为不可用；完整组织链通过独立字段返回。
         boolean companyReady = companyBindingReady;
-        boolean templateReady = company != null && hasTemplate(company.getCompanyType());
-        boolean qizongReady = agentCompanyQizongReady && groupCompanyQizongReady;
+        boolean templateReady = company != null && groupCompany != null
+            && hasTemplate(groupCompany, company.getCompanyType());
+        // 当前合同由集团总部企业自有应用发起，代理分公司仅保留业务归属，不再要求其单独开通企宗主体。
+        boolean qizongReady = groupCompanyQizongReady;
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("userId", userId);
         result.put("roleType", user.getRoleType().getCode());
@@ -249,7 +254,7 @@ public class AgentActivationService {
         // 模拟模式只验证本系统的组织、账号和合同场景，不伪造企宗企业身份、印章或模板角色键。
         result.put("signingReady", companyBindingReady && groupCompany != null
             && templateReady && (simulationEnabled || qizongReady));
-        // 真实模式下 simulationEnabled 必须为 false，且集团与代理公司均需通过企宗主体校验；
+        // 真实模式下 simulationEnabled 必须为 false，且集团总部需通过企宗主体校验；
         // 当前合同模板是否已通过联机校验，最终由签署服务按冻结模板再次收口。
         result.put("activationStatus", activation == null ? PREPARING : activation.getActivationStatus());
         result.put("contractRecordId", activation == null ? null : activation.getContractRecordId());
@@ -388,15 +393,36 @@ public class AgentActivationService {
         };
     }
 
-    private void validateTemplate(String companyType) {
-        if (!hasTemplate(companyType)) throw new ServiceException("缺少已启用的" + companyType + "代理经营协议模板");
+    private void validateTemplate(DistCompany headquarters, String companyType) {
+        if (!hasTemplate(headquarters, companyType)) {
+            throw new ServiceException("集团总部未关联已启用的" + companyType + "代理合作合同模板");
+        }
     }
 
-    private boolean hasTemplate(String companyType) {
+    private boolean hasTemplate(DistCompany headquarters, String companyType) {
+        if (headquarters == null || headquarters.getId() == null) return false;
         String key = companyType + "_operation";
-        return templateMapper.selectCount(new LambdaQueryWrapper<DistContractTemplate>()
-            .eq(DistContractTemplate::getTemplateKey, key)
-            .eq(DistContractTemplate::getProviderCode, "qizong")
-            .eq(DistContractTemplate::getEnabled, "1")) > 0;
+        List<DistCompanyContractTemplate> bindings = companyContractTemplateMapper.selectList(
+            new LambdaQueryWrapper<DistCompanyContractTemplate>()
+                .eq(DistCompanyContractTemplate::getCompanyId, headquarters.getId())
+                .eq(DistCompanyContractTemplate::getTemplateKey, key)
+                .eq(DistCompanyContractTemplate::getEnabled, "1"));
+        if (bindings.size() != 1) return false;
+        DistContractTemplate template = templateMapper.selectById(bindings.get(0).getTemplateId());
+        return template != null && "qizong".equals(template.getProviderCode()) && "1".equals(template.getEnabled());
+    }
+
+    private DistCompany requireHeadquartersCompany() {
+        List<DistCompany> companies = companyMapper.selectList(new LambdaQueryWrapper<DistCompany>()
+            .eq(DistCompany::getCompanyType, "group")
+            .isNull(DistCompany::getParentId)
+            .eq(DistCompany::getStatus, "0")
+            .orderByAsc(DistCompany::getId));
+        if (companies.size() != 1) {
+            throw new ServiceException(companies.isEmpty()
+                ? "请先维护一个启用的集团类型总公司"
+                : "存在多个启用的集团类型总公司，请先完成主体资料核对");
+        }
+        return companies.get(0);
     }
 }

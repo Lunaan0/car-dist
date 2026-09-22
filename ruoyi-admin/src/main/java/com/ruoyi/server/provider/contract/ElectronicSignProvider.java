@@ -21,7 +21,12 @@ public interface ElectronicSignProvider {
     default void startFlow(DistContractSignRecord record) {
         throw new com.ruoyi.common.exception.ServiceException("当前签署服务不支持异步启动流程");
     }
-    String createSignUrl(DistContractSignRecord record, DistContractParticipant participant);
+    /**
+     * 为原生 App 获取供应商小程序跳转路径。当前产品不提供 H5 签署入口。
+     */
+    default String createMiniProgramPath(DistContractSignRecord record, DistContractParticipant participant) {
+        throw new com.ruoyi.common.exception.ServiceException("当前签署服务不支持小程序签署");
+    }
     /**
      * 撤销尚未有人工参与方完成签署的流程。实现必须先在供应商侧撤销成功，再允许本地
      * 将合同标记为取消，避免本地与供应商合同中心出现相互矛盾的状态。

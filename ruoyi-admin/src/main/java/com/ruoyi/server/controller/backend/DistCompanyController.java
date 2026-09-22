@@ -56,6 +56,15 @@ public class DistCompanyController {
     }
 
     @PreAuthorize("@ss.hasPermi('dist:company:query')")
+    @GetMapping("/{companyId}/qizong-templates")
+    public Result<java.util.Map<String, Object>> qizongTemplates(@PathVariable Long companyId,
+            @RequestParam(required = false) String templateId,
+            @RequestParam(required = false) Integer offset,
+            @RequestParam(required = false) Integer limit) {
+        return Result.success(companyService.describeQizongRemoteTemplates(companyId, templateId, offset, limit));
+    }
+
+    @PreAuthorize("@ss.hasPermi('dist:company:query')")
     @GetMapping("/{id}")
     public Result<DistCompanyManageVO> getInfo(@PathVariable Long id) {
         return Result.success(companyService.getManageInfo(id));

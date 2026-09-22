@@ -16,10 +16,14 @@ import java.util.Map;
 public final class ContractDisplayText {
     private static final Map<String, String> CONTRACT_TYPES = Map.of(
         "car_purchase", "购车合同",
+        "distributor_authorization", "分销商授权及转介绍奖励合同",
         "marketing_manager", "营销经理协议",
-        "store_cooperation", "门店合作协议",
+        "store_cooperation", "城市标准门店合作服务协议",
         "area_authorization", "区域授权书",
-        "region_operation", "区域运营协议"
+        "region_operation", "区域运营协议",
+        "province_operation", "省级事业合伙人服务协议",
+        "city_operation", "市级事业合伙人服务协议",
+        "district_operation", "区县级事业合伙人服务协议"
     );
     private static final Map<String, String> CONTRACT_STATUSES = Map.ofEntries(
         Map.entry("unsigned", "未签约"), Map.entry("pending", "待审核"),

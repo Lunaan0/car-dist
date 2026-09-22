@@ -12,6 +12,7 @@ import com.ruoyi.server.entity.vo.DistContractTemplateFieldSourceVO;
 import com.ruoyi.extend.entity.vo.ObjectStorageUploadVo;
 
 import java.util.List;
+import java.util.Map;
 
 /**
  * 集团、分公司和企宗电子签主体的主数据服务。
@@ -53,6 +54,7 @@ public interface IDistCompanyService {
 
     /** 返回指定模板实际可能写入合同快照的普通业务字段及最近可用示例值。 */
     List<DistContractTemplateFieldSourceVO> listTemplateFieldSources(Long templateId);
+    Map<String, Object> describeQizongRemoteTemplates(Long companyId, String templateId, Integer offset, Integer limit);
 
     Long saveTemplate(DistContractTemplateSaveDTO dto);
 

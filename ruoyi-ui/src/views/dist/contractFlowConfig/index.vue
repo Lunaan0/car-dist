@@ -1,5 +1,6 @@
 <template>
   <div class="app-container flow-config-page">
+    <el-alert title="历史流程配置只用于审计已冻结的存量合同。新合同的签署流程、签署顺序和控件均由企宗模板维护，请在“分公司管理 → 电子合同模板”配置公司主体、模板参数和字段映射。" type="warning" :closable="false" show-icon class="legacy-notice" />
     <el-card shadow="never" class="toolbar-card">
       <el-form :inline="true" size="small" :model="query">
         <el-form-item label="合同类型"><el-select v-model="query.contractType" clearable placeholder="全部"><el-option v-for="item in contractTypes" :key="item.value" :label="item.label" :value="item.value" /></el-select></el-form-item>
@@ -9,7 +10,7 @@
       </el-form>
     </el-card>
     <el-card shadow="never">
-      <div class="table-head"><el-button type="primary" size="small" icon="el-icon-plus" v-hasPermi="['dist:contractFlowConfig:add']" @click="openCreate">新增流程配置</el-button><span class="tip">发布后只影响新建合同，已发起合同使用冻结快照</span></div>
+      <div class="table-head"><span class="tip">此处仅展示历史冻结配置；不再用于发起或配置新合同。</span></div>
       <el-table v-loading="loading" :data="rows" border>
         <el-table-column label="流程名称 / 内部编码" min-width="220"><template slot-scope="scope"><div>{{ configLabel(scope.row.config) }}</div><small class="technical-code">{{ scope.row.config.configCode || '-' }}</small></template></el-table-column>
         <el-table-column label="合同类型" min-width="130"><template slot-scope="scope">{{ typeLabel(scope.row.config.contractType) }}</template></el-table-column>
@@ -17,7 +18,7 @@
         <el-table-column label="模板" min-width="180"><template slot-scope="scope"><div>{{ scope.row.config.templateCode || '-' }}</div><small>{{ scope.row.config.templateVersion || '未配置版本' }}</small></template></el-table-column>
         <el-table-column label="版本" width="80" prop="config.versionNo" />
         <el-table-column label="状态" width="100"><template slot-scope="scope"><el-tag size="mini" :type="statusType(scope.row.config.status)">{{ statusLabel(scope.row.config.status) }}</el-tag></template></el-table-column>
-      <el-table-column label="操作" width="380" fixed="right"><template slot-scope="scope"><el-button type="text" size="mini" v-hasPermi="['dist:contractFlowConfig:edit']" @click="openEdit(scope.row.config.id)">编辑</el-button><el-button type="text" size="mini" v-hasPermi="['dist:contractFlowConfig:copy']" @click="copyConfig(scope.row.config.id)">复制</el-button><el-button type="text" size="mini" v-hasPermi="['dist:contractFlowConfig:validate']" @click="validateConfig(scope.row.config.id)">校验</el-button><el-button v-if="scope.row.config.status === 'DRAFT' || scope.row.config.status === 'VALIDATED'" type="text" size="mini" v-hasPermi="['dist:contractFlowConfig:publish']" @click="validateAndPublish(scope.row.config.id)">校验并发布</el-button><el-button v-if="scope.row.config.status === 'VALIDATED'" type="text" size="mini" v-hasPermi="['dist:contractFlowConfig:publish']" @click="publishConfig(scope.row.config.id)">发布</el-button><el-button v-if="scope.row.config.status === 'PUBLISHED'" type="text" size="mini" class="danger" v-hasPermi="['dist:contractFlowConfig:disable']" @click="disableConfig(scope.row.config.id)">停用</el-button></template></el-table-column>
+      <el-table-column v-if="false" label="操作" width="380" fixed="right"><template slot-scope="scope"><el-button type="text" size="mini" v-hasPermi="['dist:contractFlowConfig:edit']" @click="openEdit(scope.row.config.id)">编辑</el-button><el-button type="text" size="mini" v-hasPermi="['dist:contractFlowConfig:copy']" @click="copyConfig(scope.row.config.id)">复制</el-button><el-button type="text" size="mini" v-hasPermi="['dist:contractFlowConfig:validate']" @click="validateConfig(scope.row.config.id)">校验</el-button><el-button v-if="scope.row.config.status === 'DRAFT' || scope.row.config.status === 'VALIDATED'" type="text" size="mini" v-hasPermi="['dist:contractFlowConfig:publish']" @click="validateAndPublish(scope.row.config.id)">校验并发布</el-button><el-button v-if="scope.row.config.status === 'VALIDATED'" type="text" size="mini" v-hasPermi="['dist:contractFlowConfig:publish']" @click="publishConfig(scope.row.config.id)">发布</el-button><el-button v-if="scope.row.config.status === 'PUBLISHED'" type="text" size="mini" class="danger" v-hasPermi="['dist:contractFlowConfig:disable']" @click="disableConfig(scope.row.config.id)">停用</el-button></template></el-table-column>
       </el-table>
       <pagination v-show="total > 0" :total="total" :page.sync="query.pageNum" :limit.sync="query.pageSize" @pagination="loadList" />
     </el-card>
@@ -76,5 +77,5 @@ export default {
 </script>
 
 <style scoped>
-.flow-config-page { min-width: 0; }.toolbar-card { margin-bottom: 12px; }.table-head { display: flex; align-items: center; gap: 14px; margin-bottom: 12px; }.tip { color: #909399; font-size: 12px; }.table-head small, .technical-code { display: block; color: #909399; font-size: 12px; }.flow-config-table-scroll { width: 100%; overflow-x: auto; overflow-y: hidden; padding-bottom: 8px; }.flow-config-table-scroll .el-table { min-width: 985px; }.flow-config-table-scroll .participants-table { min-width: 975px; }.flow-config-table-scroll .field-mapping-table { min-width: 850px; }.sign-order-input { width: 118px; }.danger { color: #f56c6c; }
+.flow-config-page { min-width: 0; }.legacy-notice { margin-bottom: 12px; }.toolbar-card { margin-bottom: 12px; }.table-head { display: flex; align-items: center; gap: 14px; margin-bottom: 12px; }.tip { color: #909399; font-size: 12px; }.table-head small, .technical-code { display: block; color: #909399; font-size: 12px; }.flow-config-table-scroll { width: 100%; overflow-x: auto; overflow-y: hidden; padding-bottom: 8px; }.flow-config-table-scroll .el-table { min-width: 985px; }.flow-config-table-scroll .participants-table { min-width: 975px; }.flow-config-table-scroll .field-mapping-table { min-width: 850px; }.sign-order-input { width: 118px; }.danger { color: #f56c6c; }
 </style>

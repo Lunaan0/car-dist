@@ -32,7 +32,7 @@ public class QizongApiClient {
     /** 只对不会创建新合同的查询/链接接口做很少次数的传输层重试。 */
     private static final Set<String> RETRYABLE_APIS = Set.of(
         "organizationIdentityInfo", "ChannelDescribeOrganizationSeals", "DescribeTemplates",
-        "ChannelCreateFlowSignUrl", "DescribeResourceUrlsByFlows");
+        "CreateSignUrls", "DescribeResourceUrlsByFlows");
     private static final int QUERY_MAX_ATTEMPTS = 2;
 
     private final QizongProperties properties;

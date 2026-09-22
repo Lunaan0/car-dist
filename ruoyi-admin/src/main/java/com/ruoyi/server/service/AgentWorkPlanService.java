@@ -24,6 +24,7 @@ import com.ruoyi.extend.entity.vo.ObjectStorageUploadVo;
 import com.ruoyi.extend.enums.ObjectStorageAccessPolicy;
 import com.ruoyi.extend.service.ObjectStorageService;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -45,6 +46,7 @@ import java.util.UUID;
 /** 代理工作计划的辖区校验、状态机、附件权限、日志及通知编排。 */
 @Service
 @RequiredArgsConstructor
+@Slf4j
 public class AgentWorkPlanService {
     /** 计划时间统一按业务口径的北京时间计算，不能随部署服务器时区漂移。 */
     private static final ZoneId BUSINESS_ZONE = ZoneId.of("Asia/Shanghai");
@@ -71,14 +73,34 @@ public class AgentWorkPlanService {
 
     public List<Map<String, Object>> stores(Long agentUserId) {
         AgentCompanyScopeService.Scope scope = scopeService.resolve(agentUserId, true);
-        if (scope.getStoreIds().isEmpty()) return List.of();
-        return storeMapper.selectList(new LambdaQueryWrapper<DistStore>()
+        if (scope.getStoreIds().isEmpty()) {
+            log.warn("代理工作计划辖区门店为空，agentUserId={}, roleType={}, companyId={}, companyCount={}, storeIdCount=0",
+                agentUserId, scope.getAgent().getRoleType(), scope.getCompany().getId(), scope.getCompanyIds().size());
+            return List.of();
+        }
+        List<Map<String, Object>> result = storeMapper.selectList(new LambdaQueryWrapper<DistStore>()
                 .in(DistStore::getId, scope.getStoreIds()).eq(DistStore::getStatus, "0")
-                .orderByAsc(DistStore::getStoreName)).stream().map(store -> {
+                .orderByAsc(DistStore::getStoreName).orderByAsc(DistStore::getId)).stream()
+                // 查询条件由数据库保证，服务层再次过滤用于防止测试替身、缓存或异常 Mapper 实现把停用门店带入 App。
+                .filter(store -> "0".equals(store.getStatus()))
+                .sorted(java.util.Comparator.comparing(DistStore::getStoreName,
+                    java.util.Comparator.nullsLast(String::compareToIgnoreCase))
+                    .thenComparing(DistStore::getId, java.util.Comparator.nullsLast(Long::compareTo)))
+                .map(store -> {
                     Map<String, Object> row = new LinkedHashMap<>();
                     row.put("id", store.getId()); row.put("storeName", store.getStoreName()); row.put("location", store.getLocation());
                     return row;
                 }).toList();
+        if (result.isEmpty()) {
+            log.warn("代理工作计划辖区无启用门店，agentUserId={}, roleType={}, companyId={}, companyCount={}, storeIdCount={}",
+                agentUserId, scope.getAgent().getRoleType(), scope.getCompany().getId(),
+                scope.getCompanyIds().size(), scope.getStoreIds().size());
+        } else {
+            log.debug("代理工作计划辖区门店查询完成，agentUserId={}, roleType={}, companyId={}, companyCount={}, storeIdCount={}, enabledStoreCount={}",
+                agentUserId, scope.getAgent().getRoleType(), scope.getCompany().getId(),
+                scope.getCompanyIds().size(), scope.getStoreIds().size(), result.size());
+        }
+        return result;
     }
 
     public Map<String, Long> summary(Long agentUserId) {

@@ -38,10 +38,8 @@ public class QizongSafetyGuard implements SmartInitializingSingleton {
         requireText(properties.getAppKey(), "企宗电子签 app_key");
         requireText(properties.getAppSecret(), "企宗电子签 app_secret");
         validateEndpoint(properties.getEndpoint());
-        if (properties.getH5AllowedHosts() == null || properties.getH5AllowedHosts().isEmpty()) {
-            throw new IllegalStateException("企宗电子签 H5 域名白名单未配置");
-        }
-        validateHosts(properties.getH5AllowedHosts(), "企宗电子签 H5");
+        requireText(properties.getMiniProgramAppId(), "企宗电子签微信小程序 AppId");
+        requireText(properties.effectiveMiniProgramOriginalId(), "企宗电子签微信小程序原始 ID");
         if (properties.getResourceAllowedHosts() == null || properties.getResourceAllowedHosts().isEmpty()) {
             throw new IllegalStateException("企宗电子签 PDF 资源域名白名单未配置");
         }

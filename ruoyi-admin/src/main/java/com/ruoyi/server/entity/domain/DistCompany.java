@@ -1,7 +1,9 @@
 package com.ruoyi.server.entity.domain;
 
 import com.baomidou.mybatisplus.annotation.IdType;
+import com.baomidou.mybatisplus.annotation.FieldStrategy;
 import com.baomidou.mybatisplus.annotation.TableId;
+import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableName;
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.ruoyi.common.core.domain.BaseEntity;
@@ -37,6 +39,11 @@ public class DistCompany extends BaseEntity {
     private String businessLicenseFileName;
     private String sealObjectKey;
     private String sealFileName;
+    /**
+     * 企宗指定企业 OpenId。自有应用使用应用所属企业时允许用户清空该值，
+     * 因此更新策略必须包含 NULL，避免 updateById 保留数据库中的旧配置。
+     */
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
     private String qizongOrganizationOpenId;
     private String qizongOrganizationName;
     private String qizongOperatorOpenId;

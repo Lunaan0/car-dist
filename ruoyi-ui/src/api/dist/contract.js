@@ -32,10 +32,6 @@ export function getQizongResources() {
   return request({ url: '/dist-contract/electronic-sign/resources', method: 'get' })
 }
 
-export function createContractParticipantSignUrl(recordId, participantId) {
-  return request({ url: `/dist-contract/${recordId}/participants/${participantId}/sign-url`, method: 'post' })
-}
-
 export function cancelContract(recordId) {
   return request({ url: `/dist-contract/${recordId}/cancel`, method: 'post' })
 }

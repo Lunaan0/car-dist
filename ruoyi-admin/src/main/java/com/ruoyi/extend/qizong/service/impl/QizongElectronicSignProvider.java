@@ -1,7 +1,5 @@
 package com.ruoyi.extend.qizong.service.impl;
 
-import com.ruoyi.server.provider.contract.*;
-
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.ruoyi.extend.qizong.config.QizongProperties;
@@ -89,26 +87,32 @@ public class QizongElectronicSignProvider implements ElectronicSignProvider {
             throw new ServiceException("企宗主体未配置电子印章 ID");
         }
 
-        JsonNode identity = apiClient.data(apiClient.call("organizationIdentityInfo", Map.of(
-            "agent", agent(enterprise),
-            "organizationOpenId", enterprise.organizationOpenId())));
-        if (!identity.isObject()) {
-            throw new ServiceException("企宗主体实名校验未返回有效数据");
-        }
-        String remoteOrganizationId = text(identity, "organizationOpenId", null);
-        if (!blank(remoteOrganizationId) && !Objects.equals(remoteOrganizationId,
-            enterprise.organizationOpenId())) {
-            throw new ServiceException("企宗主体实名校验返回的组织 OpenId 不匹配");
-        }
-        String remoteOrganizationName = text(identity, "organizationName", null);
-        if (blank(remoteOrganizationName)) {
-            throw new ServiceException("企宗主体实名校验未返回企业名称");
-        }
-        if (!Objects.equals(remoteOrganizationName, enterprise.organizationName())) {
-            throw new ServiceException("企宗主体实名校验返回的企业名称不匹配");
-        }
-        if (!identity.path("essRealNameStatus").asBoolean(false)) {
-            throw new ServiceException("企宗企业尚未完成实名认证");
+        // 企业自有应用未配置子公司 OpenId 时，企宗默认使用应用所属企业；此时没有可供
+        // organizationIdentityInfo 查询的指定企业标识，改由经办人身份和可用印章共同校验。
+        if (!blank(enterprise.organizationOpenId())) {
+            // 企业自有应用只能查询应用所属企业。organizationopenId 是集团子企业代发时的
+            //身份选择参数;当前总部自有应用携带它会让企宗按子企业查找，进而报“企业不存在”
+            JsonNode identity = apiClient.data(apiClient.call("organizationIdentityInfo", Map.of(
+                "agent", agent(enterprise),
+                "organizationOpenId", enterprise.organizationOpenId())));
+            if (!identity.isObject()) {
+                throw new ServiceException("企宗主体实名校验未返回有效数据");
+            }
+            String remoteOrganizationId = text(identity, "organizationOpenId", null);
+            if (!blank(remoteOrganizationId) && !Objects.equals(remoteOrganizationId,
+                enterprise.organizationOpenId())) {
+                throw new ServiceException("企宗主体实名校验返回的组织 OpenId 不匹配");
+            }
+            String remoteOrganizationName = text(identity, "organizationName", null);
+            if (blank(remoteOrganizationName)) {
+                throw new ServiceException("企宗主体实名校验未返回企业名称");
+            }
+            if (!Objects.equals(remoteOrganizationName, enterprise.organizationName())) {
+                throw new ServiceException("企宗主体实名校验返回的企业名称不匹配");
+            }
+            if (!identity.path("essRealNameStatus").asBoolean(false)) {
+                throw new ServiceException("企宗企业尚未完成实名认证");
+            }
         }
 
         JsonNode seals = apiClient.data(apiClient.call("ChannelDescribeOrganizationSeals", Map.of(
@@ -144,8 +148,9 @@ public class QizongElectronicSignProvider implements ElectronicSignProvider {
     /**
      * 查询企宗模板并转换为供应商无关的模板描述。
      *
-     * <p>查询结果中的 {@code templateType.typeStatus} 是企宗文档规定的唯一启用状态字段，
-     * 不能只因为模板 ID 存在就允许发起。启用状态的判断集中在 {@link #queryTemplate}，
+     * <p>查询结果中的 {@code available} 是模板自身的启停状态；历史响应中缺失该字段时才
+     * 兼容使用 {@code templateType.typeStatus}。不能只因为模板 ID 存在就允许发起。
+     * 启用状态的判断集中在 {@link #queryTemplate}，
      * 这样主体校验、流程校验和后台角色查询都会使用同一条规则。</p>
      */
     @Override
@@ -270,22 +275,58 @@ public class QizongElectronicSignProvider implements ElectronicSignProvider {
         return result;
     }
 
+    /**
+     * 后台模板配置页直接查询企宗 DescribeTemplates。企宗保留签署流程的唯一事实来源，
+     * 本系统只转换为可选择的模板、角色和控件信息，不保存或生成流程配置。
+     */
+    public Map<String, Object> describeRemoteTemplates(DistCompany company, String templateId,
+                                                        Integer offset, Integer limit) {
+        Enterprise enterprise = resolveEnterprise(company, null);
+        requireConfigured(enterprise);
+        int safeOffset = offset == null ? 0 : Math.max(0, offset);
+        int safeLimit = limit == null ? 20 : Math.min(100, Math.max(1, limit));
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("agent", agent(enterprise));
+        if (!blank(templateId)) payload.put("templateId", templateId.trim());
+        payload.put("queryAllComponents", true);
+        payload.put("offset", safeOffset);
+        payload.put("limit", safeLimit);
+        JsonNode response = apiClient.call("DescribeTemplates", payload);
+        JsonNode data = apiClient.data(response);
+        JsonNode templates = data.isArray() ? data : data.path("templateInfo");
+        List<Map<String, Object>> items = new ArrayList<>();
+        if (templates.isArray()) {
+            for (JsonNode template : templates) items.add(toRemoteTemplate(template));
+        }
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("offset", safeOffset);
+        result.put("limit", safeLimit);
+        result.put("requestId", firstNonBlank(text(data, "requestId", null), text(response, "requestId", null)));
+        result.put("templates", items);
+        return result;
+    }
+
     @Override
-    public String createSignUrl(DistContractSignRecord record, DistContractParticipant participant) {
+    public String createMiniProgramPath(DistContractSignRecord record, DistContractParticipant participant) {
         Enterprise enterprise = resolveEnterprise(null, record);
         requireConfigured(enterprise);
         if (blank(record.getProviderFlowId())) throw new ServiceException("企宗流程编号不能为空");
         Map<String, Object> payload = new LinkedHashMap<>();
         payload.put("agent", agent(enterprise));
-        payload.put("flowId", record.getProviderFlowId());
-        payload.put("flowApproverInfo", List.of(buildApprover(record, participant)));
-        JsonNode data = apiClient.data(apiClient.call("ChannelCreateFlowSignUrl", payload));
-        JsonNode links = data.path("flowApproverUrlInfos");
+        payload.put("flowIds", List.of(record.getProviderFlowId()));
+        payload.put("endpoint", "APP");
+        payload.put("generateType", "ALL");
+        payload.put("autoJumpBack", true);
+        JsonNode data = apiClient.data(apiClient.call("CreateSignUrls", payload));
+        JsonNode links = data.path("signUrlInfos");
         JsonNode selected = selectSignUrl(links, participant);
-        String url = selected == null ? null : text(selected, "signUrl", null);
-        if (blank(url)) throw new ServiceException("企宗未返回签署 H5 地址");
-        validateH5Url(url);
-        return url;
+        String path = selected == null ? null : firstNonBlank(
+            text(selected, "path", null),
+            text(selected, "miniProgramPath", null),
+            text(selected, "signPath", null));
+        if (blank(path)) throw new ServiceException("企宗未返回小程序签署路径");
+        validateMiniProgramPath(path);
+        return path;
     }
 
     @Override
@@ -305,15 +346,14 @@ public class QizongElectronicSignProvider implements ElectronicSignProvider {
         if (rawBody == null || rawBody.isBlank()) throw new ServiceException("企宗回调请求体不能为空");
         try {
             JsonNode root = objectMapper.readTree(rawBody);
-            String eventType = normalizeCallbackEventType(root);
-            if (!FLOW_STATUS_EVENT.equals(eventType)) {
+            if (!FLOW_STATUS_EVENT.equals(text(root, "msgType", null))) {
                 throw new ServiceException("企宗回调消息类型不支持");
             }
             JsonNode data = root.path("msgData");
             if (!data.isObject()) throw new ServiceException("企宗回调缺少 msgData");
             ElectronicContractCallbackDTO callback = new ElectronicContractCallbackDTO();
             callback.setMessageId(text(root, "msgId", null));
-            callback.setEventType(eventType);
+            callback.setEventType(text(root, "msgType", null));
             callback.setFlowId(text(data, "flowId", null));
             callback.setOrganizationOpenId(text(data, "organizationOpenId", null));
             callback.setCustomerData(text(data, "customerData", null));
@@ -348,7 +388,6 @@ public class QizongElectronicSignProvider implements ElectronicSignProvider {
             }
             if (blank(callback.getMessageId())) throw new ServiceException("企宗回调缺少 msgId");
             if (blank(callback.getFlowId())) throw new ServiceException("企宗回调缺少 flowId");
-            if (blank(callback.getOrganizationOpenId())) throw new ServiceException("企宗回调缺少 organizationOpenId");
             if (blank(callback.getCustomerData())) throw new ServiceException("企宗回调缺少 customerData");
             String flowStatus = callback.getFlowStatus();
             if (blank(flowStatus)
@@ -423,12 +462,8 @@ public class QizongElectronicSignProvider implements ElectronicSignProvider {
         // 即使查询参数携带 templateId，也不能假定供应商返回集合第一项就是目标模板；
         // 精确匹配可避免错误模板的角色和控件被用于创建合同。
         if (template == null) throw new ServiceException("企宗模板查询结果与请求模板 ID 不匹配：" + templateId);
-        JsonNode templateType = template.path("templateType");
-        JsonNode typeStatus = templateType.path("typeStatus");
-        // 企宗返回的模板分类状态：1=启用，2=禁用。状态缺失也按不可用处理，
-        // 防止联机响应不完整时误发起合同。
-        if (!isIntegerOne(typeStatus)) {
-            throw new ServiceException("企宗模板未启用或模板分类状态未知：" + templateId);
+        if (!isTemplateEnabled(template)) {
+            throw new ServiceException("企宗模板未启用或模板可用状态未知：" + templateId);
         }
         return template;
     }
@@ -436,6 +471,24 @@ public class QizongElectronicSignProvider implements ElectronicSignProvider {
     private boolean isIntegerOne(JsonNode value) {
         return value != null && ((value.isIntegralNumber() && value.asInt() == 1)
             || (value.isTextual() && "1".equals(value.asText().trim())));
+    }
+
+    /**
+     * 仅使用模板自身的可用状态。企宗交付文档中的 TemplateInfo 未定义模板启停字段，
+     * templateType.typeStatus 是“模板分类”的状态，不能据此否定一个实际已启用的模板。
+     * 供应商未返回 available 时，将模板是否可发起交由 CreateFlowsByTemplates 最终裁决；
+     * 只有明确返回非 1 的模板可用状态才在本地提前拦截。
+     */
+    private boolean isTemplateEnabled(JsonNode template) {
+        JsonNode available = template.get("available");
+        if (available == null) {
+            // 兼容部分网关返回的首字母大写字段。
+            available = template.get("Available");
+        }
+        if (available != null && !available.isNull()) {
+            return isIntegerOne(available);
+        }
+        return true;
     }
 
     private boolean isPromoterFlag(JsonNode value) {
@@ -644,7 +697,9 @@ public class QizongElectronicSignProvider implements ElectronicSignProvider {
             if (company == null) throw new ServiceException("企宗企业参与方主体不存在");
             requireOrganizationSignerConfiguration(company);
             approver.put("organizationName", firstNonBlank(company.getQizongOrganizationName(), company.getCompanyName()));
-            approver.put("organizationOpenId", company.getQizongOrganizationOpenId());
+            if (!blank(company.getQizongOrganizationOpenId())) {
+                approver.put("organizationOpenId", company.getQizongOrganizationOpenId());
+            }
             approver.put("openId", company.getQizongOperatorOpenId());
             approver.put("phoneNumber", company.getQizongSignerMobile().trim());
             approver.put("approveName", company.getQizongSignerName().trim());
@@ -661,7 +716,6 @@ public class QizongElectronicSignProvider implements ElectronicSignProvider {
      */
     private void requireOrganizationSignerConfiguration(DistCompany company) {
         if (!"ready".equals(company.getQizongStatus())
-            || blank(company.getQizongOrganizationOpenId())
             || blank(company.getQizongOperatorOpenId())
             || blank(company.getQizongSignerName())
             || blank(company.getQizongSignerMobile())
@@ -813,13 +867,23 @@ public class QizongElectronicSignProvider implements ElectronicSignProvider {
     private void requireConfigured(Enterprise enterprise) {
         if (!properties.isEnabled()) throw new ServiceException("企宗电子签未启用");
         if (blank(properties.getAppKey()) || blank(properties.getAppSecret())) throw new ServiceException("企宗 app_key/app_secret 未配置");
-        if (blank(enterprise.organizationOpenId()) || blank(enterprise.operatorOpenId())
-            || blank(enterprise.organizationName())) throw new ServiceException("企宗主体、经办人或企业名称配置不完整");
+        if (blank(enterprise.operatorOpenId()) || blank(enterprise.organizationName())) {
+            throw new ServiceException("企宗经办人或企业名称配置不完整");
+        }
     }
 
     private Map<String, Object> agent(Enterprise enterprise) {
-        return Map.of("organizationOpenId", enterprise.organizationOpenId(),
-            "operator", Map.of("openId", enterprise.operatorOpenId()));
+        Map<String, Object> agent = new LinkedHashMap<>();
+        /*
+         * 企宗未传 organizationOpenId 时会按应用所属企业查询。后台按“公司主体”查询
+         * 模板时必须透传该主体的 OpenId，否则子公司模板会被错误查询为总公司模板。
+         * 空值仍不传，保留应用所属企业的官方默认行为。
+         */
+        if (!blank(enterprise.organizationOpenId())) {
+            agent.put("organizationOpenId", enterprise.organizationOpenId());
+        }
+        agent.put("operator", Map.of("openId", enterprise.operatorOpenId()));
+        return agent;
     }
 
     private boolean isPromoter(DistContractSignRecord record, DistContractParticipant participant) {
@@ -836,18 +900,11 @@ public class QizongElectronicSignProvider implements ElectronicSignProvider {
             && Objects.equals(record.getCompanyId(), participant.getOrganizationId());
     }
 
-    private void validateH5Url(String url) {
-        java.net.URI uri;
-        try { uri = java.net.URI.create(url); } catch (Exception exception) { throw new ServiceException("企宗 H5 地址格式无效"); }
-        if (!"https".equalsIgnoreCase(uri.getScheme()) || uri.getHost() == null
-            || uri.getUserInfo() != null || uri.getFragment() != null) {
-            throw new ServiceException("企宗 H5 地址必须使用不含用户信息和片段的 HTTPS 地址");
+    private void validateMiniProgramPath(String path) {
+        String value = path == null ? "" : path.trim();
+        if (value.isEmpty() || value.matches("(?i)^https?://.*") || value.chars().anyMatch(Character::isWhitespace)) {
+            throw new ServiceException("企宗返回的小程序签署路径无效");
         }
-        boolean allowed = properties.getH5AllowedHosts() != null && properties.getH5AllowedHosts().stream()
-            .filter(value -> value != null && !value.isBlank())
-            .map(value -> value.trim().toLowerCase(java.util.Locale.ROOT))
-            .anyMatch(host -> uri.getHost().equalsIgnoreCase(host) || uri.getHost().toLowerCase(java.util.Locale.ROOT).endsWith("." + host));
-        if (!allowed) throw new ServiceException("企宗 H5 地址不在白名单内");
     }
 
     private String firstResourceUrl(JsonNode resources) {
@@ -896,24 +953,58 @@ public class QizongElectronicSignProvider implements ElectronicSignProvider {
         return fallback;
     }
 
-    /** 归一化企宗不同网关版本返回的事件类型字段；未知事件仍然拒绝。 */
-    private String normalizeCallbackEventType(JsonNode root) {
-        String raw = firstNonBlank(firstNonBlank(text(root, "msgType", null), text(root, "msg_type", null)),
-            firstNonBlank(text(root, "eventType", null), text(root, "event_type", null)));
-        if (blank(raw)) return null;
-        String normalized = raw.replaceAll("[^A-Za-z0-9]", "").toLowerCase(Locale.ROOT);
-        if ("flowstatuschange".equals(normalized) || "flowstatuschanged".equals(normalized)) {
-            return FLOW_STATUS_EVENT;
-        }
-        return raw;
-    }
-
     private String text(JsonNode node, String field, String fallback) {
         JsonNode value = node == null ? null : node.get(field);
         return value == null || value.isNull() || value.asText().isBlank() ? fallback : value.asText().trim();
     }
 
-    private String firstNonBlank(String first, String second) { return !blank(first) ? first : second; }
+    private String firstNonBlank(String... values) {
+        for (String value : values) if (!blank(value)) return value;
+        return null;
+    }
+
+    private Map<String, Object> toRemoteTemplate(JsonNode template) {
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("templateId", text(template, "templateId", null));
+        result.put("templateName", text(template, "templateName", null));
+        result.put("templateVersion", text(template, "templateVersion", null));
+        result.put("enabled", isTemplateEnabled(template));
+        result.put("recipients", remoteRecipients(template.path("recipients")));
+        result.put("components", remoteComponents(template.path("components")));
+        result.put("signComponents", remoteComponents(template.path("signComponents")));
+        return result;
+    }
+
+    private List<Map<String, Object>> remoteRecipients(JsonNode recipients) {
+        List<Map<String, Object>> result = new ArrayList<>();
+        if (!recipients.isArray()) return result;
+        for (JsonNode recipient : recipients) {
+            Map<String, Object> item = new LinkedHashMap<>();
+            item.put("recipientId", text(recipient, "recipientId", null));
+            item.put("recipientType", text(recipient, "recipientType", null));
+            item.put("roleName", text(recipient, "roleName", null));
+            item.put("routingOrder", recipient.path("routingOrder").isNumber()
+                ? recipient.path("routingOrder").asInt() : null);
+            item.put("isPromoter", isPromoterFlag(recipient.path("isPromoter")));
+            result.add(item);
+        }
+        return result;
+    }
+
+    private List<Map<String, Object>> remoteComponents(JsonNode components) {
+        List<Map<String, Object>> result = new ArrayList<>();
+        if (!components.isArray()) return result;
+        for (JsonNode component : components) {
+            Map<String, Object> item = new LinkedHashMap<>();
+            item.put("componentId", text(component, "componentId", null));
+            item.put("componentName", text(component, "componentName", null));
+            item.put("componentType", text(component, "componentType", null));
+            item.put("componentRecipientId", text(component, "componentRecipientId", null));
+            item.put("required", isComponentRequired(component));
+            result.add(item);
+        }
+        return result;
+    }
     private boolean blank(String value) { return value == null || value.isBlank(); }
     private String limit(String value, int max) { if (value == null) return ""; return value.length() <= max ? value : value.substring(0, max); }
 

@@ -8,10 +8,10 @@ import com.ruoyi.server.service.IDistContractFlowConfigService;
 import com.ruoyi.common.annotation.Log;
 import com.ruoyi.common.core.domain.Result;
 import com.ruoyi.common.enums.BusinessType;
+import com.ruoyi.common.exception.ServiceException;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.security.access.prepost.PreAuthorize;
-import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -24,7 +24,12 @@ import org.springframework.web.bind.annotation.RestController;
 import java.util.List;
 import java.util.Map;
 
-/** 电子签流程配置后台接口。发布动作只影响新建合同，合同记录使用冻结快照。 */
+/**
+ * 历史电子签流程配置的只读接口。
+ *
+ * <p>当前合同由企宗模板直接发起，流程、签署顺序和控件不在本系统重复维护。保留读取能力仅为
+ * 历史合同快照审计，写入入口统一迁移到“分公司管理 → 电子合同模板”。</p>
+ */
 @RestController
 @RequiredArgsConstructor
 @RequestMapping("/dist-contract-flow-config")
@@ -49,45 +54,42 @@ public class DistContractFlowConfigController {
     @PreAuthorize("@ss.hasPermi('dist:contractFlowConfig:add')")
     @PostMapping
     public Result<Long> add(@Valid @RequestBody DistContractFlowConfigSaveDTO dto) {
-        return Result.success(service.createDraft(dto));
+        throw migrated();
     }
 
     @Log(title = "电子签流程配置", businessType = BusinessType.UPDATE)
     @PreAuthorize("@ss.hasPermi('dist:contractFlowConfig:edit')")
     @PutMapping
     public Result<Void> edit(@Valid @RequestBody DistContractFlowConfigSaveDTO dto) {
-        service.updateDraft(dto);
-        return Result.success();
+        throw migrated();
     }
 
     @Log(title = "复制电子签流程配置", businessType = BusinessType.INSERT)
     @PreAuthorize("@ss.hasPermi('dist:contractFlowConfig:copy')")
     @PostMapping("/{id}/copy")
     public Result<Long> copy(@PathVariable Long id) {
-        return Result.success(service.copy(id));
+        throw migrated();
     }
 
     @Log(title = "校验电子签流程配置", businessType = BusinessType.UPDATE)
     @PreAuthorize("@ss.hasPermi('dist:contractFlowConfig:validate')")
     @PostMapping("/{id}/validate")
     public Result<Map<String, Object>> validate(@PathVariable Long id) {
-        return Result.success(service.validate(id));
+        throw migrated();
     }
 
     @Log(title = "发布电子签流程配置", businessType = BusinessType.UPDATE)
     @PreAuthorize("@ss.hasPermi('dist:contractFlowConfig:publish')")
     @PostMapping("/{id}/publish")
     public Result<Void> publish(@PathVariable Long id) {
-        service.publish(id);
-        return Result.success();
+        throw migrated();
     }
 
     @Log(title = "停用电子签流程配置", businessType = BusinessType.UPDATE)
     @PreAuthorize("@ss.hasPermi('dist:contractFlowConfig:disable')")
     @PostMapping("/{id}/disable")
     public Result<Void> disable(@PathVariable Long id) {
-        service.disable(id);
-        return Result.success();
+        throw migrated();
     }
 
     @PreAuthorize("@ss.hasPermi('dist:contractFlowConfig:query')")
@@ -113,5 +115,9 @@ public class DistContractFlowConfigController {
     public Result<Map<String, Object>> resolutionPreview(@RequestParam String contractType,
                                                          Long companyId, String roleType, String bizType) {
         return Result.success(service.resolutionPreview(contractType, companyId, roleType, bizType));
+    }
+
+    private ServiceException migrated() {
+        return new ServiceException("合同流程配置已迁移到“分公司管理 → 电子合同模板”，请在企宗维护签署流程后在该页面关联模板和字段映射");
     }
 }
