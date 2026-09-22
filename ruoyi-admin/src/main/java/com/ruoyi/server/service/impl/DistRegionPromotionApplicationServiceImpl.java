@@ -150,8 +150,7 @@ public class DistRegionPromotionApplicationServiceImpl extends ServiceImpl<DistR
         result.put("sourceStoreId", sourceStore.getId());
         result.put("ruleVersion", ruleVersion(config));
         List<Map<String, Object>> levels = new ArrayList<>();
-        // 资格区域由已签约直推门店的行政区域决定；来源门店可以在异地推荐门店，
-        // 只要目标区域的有效直推数量达标，就应当展示该区域的申请入口。
+        // 资格区域始终是申请门店自身所在地。直推门店仅作为达标数量，不能改变申请主体的区域归属。
         levels.add(levelProgress(DISTRICT, config.getDistrictThreshold(), eligibleRecords,
             sourceStore.getId(), sourceStore, occupiedDetails));
         levels.add(levelProgress(CITY, config.getCityThreshold(), eligibleRecords,
@@ -284,8 +283,10 @@ public class DistRegionPromotionApplicationServiceImpl extends ServiceImpl<DistR
         DistStore sourceStore = requireSignedSourceStore(userId);
         String level = normalizeLevel(dto.getTargetLevel());
         lockStoreApplications(sourceStore.getId());
-        validateArea(level, dto);
-        ensureNoActiveAgent(level, dto.getProvinceName(), dto.getCityName(), dto.getDistrictName(), null);
+        validateSourceStoreArea(level, sourceStore);
+        // 客户端保留区域字段是为了兼容现有请求；区域归属以申请门店为唯一事实来源，
+        // 不能由被推荐门店地址或客户端传参决定。
+        ensureNoActiveAgent(level, sourceStore.getProvinceName(), sourceStore.getCityName(), sourceStore.getDistrictName(), null);
         validateStoreLevelProgression(sourceStore.getId(), level);
         RegionPromotionConfigDTO config = getConfig();
         if (hasSuccessfulLevel(sourceStore.getId(), level)
@@ -294,19 +295,18 @@ public class DistRegionPromotionApplicationServiceImpl extends ServiceImpl<DistR
         }
         int threshold = threshold(level, config);
         List<DistReferralRecord> candidates = validUnconsumedRecords(sourceStore.getId()).stream()
-            .filter(record -> sameArea(record, level, dto))
             .limit(threshold)
             .toList();
         if (candidates.size() < threshold) {
-            throw new ServiceException("当前区域有效推荐门店数量未达到申请门槛");
+            throw new ServiceException("有效直推门店数量未达到申请门槛");
         }
         DistRegionPromotionApplication application = new DistRegionPromotionApplication();
         application.setSourceStoreId(sourceStore.getId());
         application.setApplicantUserId(userId);
         application.setTargetLevel(level);
-        application.setProvinceName(trim(dto.getProvinceName()));
-        application.setCityName(trim(dto.getCityName()));
-        application.setDistrictName(trim(dto.getDistrictName()));
+        application.setProvinceName(trim(sourceStore.getProvinceName()));
+        application.setCityName(trim(sourceStore.getCityName()));
+        application.setDistrictName(trim(sourceStore.getDistrictName()));
         application.setThresholdStoreCount(threshold);
         application.setRuleVersion(ruleVersion(config));
         application.setReservedStoreCount(threshold);
@@ -1161,21 +1161,7 @@ public class DistRegionPromotionApplicationServiceImpl extends ServiceImpl<DistR
 
     private int countCurrentEligibleRecords(DistRegionPromotionApplication application) {
         if (application == null || application.getSourceStoreId() == null) return 0;
-        return (int) validUnconsumedRecords(application.getSourceStoreId()).stream()
-            .filter(record -> sameArea(record, application.getTargetLevel(), application.getProvinceName(),
-                application.getCityName(), application.getDistrictName()))
-            .count();
-    }
-
-    private boolean sameArea(DistReferralRecord record, String level, String provinceName,
-                             String cityName, String districtName) {
-        DistStore store = record == null || record.getRefereeStoreId() == null
-            ? null : storeService.getById(record.getRefereeStoreId());
-        if (store == null) return false;
-        return Objects.equals(trim(provinceName), trim(store.getProvinceName()))
-            && (!CITY.equals(level) && !DISTRICT.equals(level)
-                || Objects.equals(trim(cityName), trim(store.getCityName())))
-            && (!DISTRICT.equals(level) || Objects.equals(trim(districtName), trim(store.getDistrictName())));
+        return validUnconsumedRecords(application.getSourceStoreId()).size();
     }
 
     private Integer positiveInteger(String value) {
@@ -1542,17 +1528,11 @@ public class DistRegionPromotionApplicationServiceImpl extends ServiceImpl<DistR
     private Map<String, Object> levelProgress(String level, int threshold, List<DistReferralRecord> records,
                                               Long sourceStoreId, DistStore sourceStore,
                                               Map<String, Map<String, Object>> occupiedDetails) {
-        Map<String, Integer> counts = new LinkedHashMap<>();
         Set<String> occupiedAreas = occupiedDetails.keySet();
         String sourceArea = hasValidArea(sourceStore, level) ? areaKey(sourceStore, level) : null;
-        for (DistReferralRecord record : records) {
-            DistStore store = storeService.getById(record.getRefereeStoreId());
-            if (store == null || !hasValidArea(store, level)) continue;
-            String key = areaKey(store, level);
-            counts.merge(key, 1, Integer::sum);
-        }
-        // 当前门店所在地没有推广记录时仍保留一行；其它区域则由有效直推门店自动生成。
-        if (sourceArea != null) counts.putIfAbsent(sourceArea, 0);
+        // 直推门店只贡献数量；所有数量均归属到申请门店自己的行政区域。
+        Map<String, Integer> counts = sourceArea == null ? new LinkedHashMap<>()
+            : Map.of(sourceArea, records.size());
         Map<String, Object> result = new LinkedHashMap<>();
         int maxAreaCount = counts.values().stream().mapToInt(Integer::intValue).max().orElse(0);
         int totalEligibleCount = counts.values().stream().mapToInt(Integer::intValue).sum();
@@ -1563,8 +1543,7 @@ public class DistRegionPromotionApplicationServiceImpl extends ServiceImpl<DistR
             .anyMatch(entry -> entry.getValue() >= threshold && occupiedAreas.contains(entry.getKey()));
         result.put("level", level);
         result.put("threshold", threshold);
-        // currentCount 表示任一可申请行政区域当前可用的最高数量；totalEligibleCount 保留总量，
-        // 防止不同区域的门店被错误相加后显示为可申请。
+        // 申请门店只有一个可申请区域，currentCount 与 totalEligibleCount 均为有效直推总数。
         result.put("currentCount", maxAreaCount);
         result.put("totalEligibleCount", totalEligibleCount);
         result.put("remainingCount", Math.max(0, threshold - maxAreaCount));
@@ -1594,15 +1573,6 @@ public class DistRegionPromotionApplicationServiceImpl extends ServiceImpl<DistR
             return area;
         }).toList());
         return result;
-    }
-
-    private boolean sameArea(DistReferralRecord record, String level, RegionPromotionApplicationSaveDTO dto) {
-        DistStore store = storeService.getById(record.getRefereeStoreId());
-        if (store == null) return false;
-        return Objects.equals(trim(dto.getProvinceName()), trim(store.getProvinceName()))
-            && (!CITY.equals(level) && !DISTRICT.equals(level)
-                || Objects.equals(trim(dto.getCityName()), trim(store.getCityName())))
-            && (!DISTRICT.equals(level) || Objects.equals(trim(dto.getDistrictName()), trim(store.getDistrictName())));
     }
 
     private String areaKey(DistStore store, String level) {
@@ -2148,10 +2118,8 @@ public class DistRegionPromotionApplicationServiceImpl extends ServiceImpl<DistR
         };
     }
 
-    private void validateArea(String level, RegionPromotionApplicationSaveDTO dto) {
-        if (!StringUtils.hasText(dto.getProvinceName())
-            || (CITY.equals(level) || DISTRICT.equals(level)) && !StringUtils.hasText(dto.getCityName())
-            || DISTRICT.equals(level) && !StringUtils.hasText(dto.getDistrictName())) {
+    private void validateSourceStoreArea(String level, DistStore sourceStore) {
+        if (!hasValidArea(sourceStore, level)) {
             throw new ServiceException("申请区域信息不完整");
         }
     }

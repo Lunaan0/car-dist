@@ -37,6 +37,15 @@
             <el-table-column label="操作" width="220"><template slot-scope="scope"><el-button type="text" size="mini" @click="openRemoteTemplates(scope.row)">从企宗选择</el-button><el-button type="text" size="mini" @click="openFieldMappings(scope.row)">字段映射</el-button><el-button type="text" size="mini" @click="saveTemplate(scope.row)">保存</el-button></template></el-table-column>
           </el-table>
         </el-tab-pane>
+        <el-tab-pane label="合同固定值" name="fixedValues">
+          <div class="table-head"><span class="table-tip">固定值按合同模板类型集中维护；字段映射时只能选择对应类型的已配置项。</span></div>
+          <el-table v-loading="fixedValueSummaryLoading" :data="contractTypeOptions" border>
+            <el-table-column label="模板类型" min-width="250" prop="label" />
+            <el-table-column label="类型编码" min-width="220" prop="value" />
+            <el-table-column label="已配置固定值" width="150"><template slot-scope="scope"><el-tag size="mini" type="info">{{ fixedValueCount(scope.row.value) }} 项</el-tag></template></el-table-column>
+            <el-table-column label="操作" width="150"><template slot-scope="scope"><el-button v-hasPermi="['dist:company:list']" type="text" size="mini" @click="openFixedValueManager(scope.row)">管理固定值</el-button></template></el-table-column>
+          </el-table>
+        </el-tab-pane>
       </el-tabs>
     </el-card>
     <el-dialog title="企宗电子签联机校验" :visible.sync="validationDialogOpen" width="920px" append-to-body>
@@ -66,6 +75,27 @@
         <el-table-column label="模板名称" prop="templateName" min-width="180" /><el-table-column label="模板 ID" prop="templateId" min-width="210" /><el-table-column label="版本" prop="templateVersion" width="130" /><el-table-column label="状态" width="88"><template slot-scope="scope"><el-tag size="mini" :type="scope.row.enabled ? 'success' : 'info'">{{ scope.row.enabled ? '已启用' : '未启用' }}</el-tag></template></el-table-column><el-table-column label="签署角色" min-width="260"><template slot-scope="scope"><span v-for="item in scope.row.recipients || []" :key="item.recipientId" class="remote-role">{{ item.roleName || item.recipientId }}（{{ item.recipientType }}）</span></template></el-table-column><el-table-column label="普通控件" min-width="220"><template slot-scope="scope"><span v-for="item in scope.row.components || []" :key="item.componentId" class="remote-role">{{ item.componentName || item.componentId }}</span></template></el-table-column><el-table-column label="操作" width="100"><template slot-scope="scope"><el-button type="text" size="mini" :disabled="!scope.row.enabled" @click="useRemoteTemplate(scope.row)">使用模板</el-button></template></el-table-column>
       </el-table>
     </el-dialog>
+    <el-dialog :title="`${fixedValueManageTemplate.label || '合同'}固定值配置`" :visible.sync="fixedValueManageDialogOpen" width="920px" append-to-body>
+      <el-alert title="固定值只对当前合同模板类型生效；字段映射中将显示为“中文说明（固定值）”。" type="info" :closable="false" show-icon class="validation-tip" />
+      <div class="table-head"><el-button v-hasPermi="['dist:company:edit']" type="primary" icon="el-icon-plus" size="small" @click="openFixedValueDialog()">新增固定值</el-button></div>
+      <el-table v-loading="fixedValueLoading" :data="fixedValues" border>
+        <el-table-column label="中文说明" prop="description" min-width="220" />
+        <el-table-column label="固定值" prop="fixedValue" min-width="330" show-overflow-tooltip />
+        <el-table-column label="更新时间" prop="updateTime" width="165" />
+        <el-table-column label="操作" width="150"><template slot-scope="scope"><el-button v-hasPermi="['dist:company:edit']" type="text" size="mini" @click="openFixedValueDialog(scope.row)">编辑</el-button><el-button v-hasPermi="['dist:company:remove']" type="text" size="mini" @click="removeFixedValue(scope.row)">删除</el-button></template></el-table-column>
+      </el-table>
+      <el-empty v-if="!fixedValueLoading && !fixedValues.length" description="当前类型尚未配置固定值，请先新增" />
+      <div slot="footer"><el-button @click="fixedValueManageDialogOpen = false">关闭</el-button></div>
+    </el-dialog>
+    <el-dialog :title="fixedValueForm.id ? '编辑合同固定值' : '新增合同固定值'" :visible.sync="fixedValueDialogOpen" width="560px" append-to-body>
+      <el-form :model="fixedValueForm" label-width="110px" size="small">
+        <el-form-item label="合同模板类型" required><el-select v-model="fixedValueForm.templateKey" filterable placeholder="选择合同模板类型" :disabled="!!fixedValueForm.id || !!fixedValueManageTemplate.value"><el-option v-for="item in contractTypeOptions" :key="item.value" :label="item.label" :value="item.value" /></el-select></el-form-item>
+        <el-form-item label="中文说明" required><el-input v-model="fixedValueForm.description" maxlength="128" show-word-limit placeholder="例如：甲方公司名称" /></el-form-item>
+        <el-form-item label="固定值" required><el-input v-model="fixedValueForm.fixedValue" type="textarea" :rows="3" maxlength="512" show-word-limit placeholder="实际发送给企宗的文本内容" /></el-form-item>
+        <el-form-item label="备注"><el-input v-model="fixedValueForm.remark" type="textarea" :rows="2" maxlength="500" /></el-form-item>
+      </el-form>
+      <div slot="footer"><el-button @click="fixedValueDialogOpen = false">取消</el-button><el-button v-hasPermi="['dist:company:edit']" type="primary" :loading="fixedValueSaving" @click="saveFixedValue">保存</el-button></div>
+    </el-dialog>
     <el-dialog title="模板业务字段映射" :visible.sync="mappingDialogOpen" width="96%" top="5vh" append-to-body>
       <el-alert title="这里只配置企宗模板中的普通文本控件；签名、印章和签署日期由企宗签署流程处理。" type="info" :closable="false" show-icon class="validation-tip" />
       <el-table v-loading="mappingSourcesLoading" :data="fieldMappings" border class="mapping-table">
@@ -78,7 +108,9 @@
                 <span>{{ item.label }}</span><span class="mapping-option-key">{{ item.key }}</span>
               </el-option>
             </el-select>
-            <el-input v-else v-model="scope.row.defaultValue" size="small" placeholder="直接填写发送给企宗的文本" clearable />
+            <el-select v-else v-model="scope.row.fixedValueId" filterable size="small" placeholder="选择已配置固定值" @change="handleFixedValueChange(scope.row)">
+              <el-option v-for="item in mappingFixedValues" :key="item.id" :label="`${item.description}（${item.fixedValue}）`" :value="item.id" />
+            </el-select>
           </template>
         </el-table-column>
         <el-table-column label="当前示例" min-width="190" show-overflow-tooltip><template slot-scope="scope"><span :class="{ muted: !mappingPreview(scope.row).available }">{{ mappingPreview(scope.row).text }}</span></template></el-table-column>
@@ -87,6 +119,7 @@
         <el-table-column label="启用" width="70"><template slot-scope="scope"><el-switch v-model="scope.row.enabled" active-value="1" inactive-value="0" /></template></el-table-column>
         <el-table-column label="操作" width="70"><template slot-scope="scope"><el-button type="text" size="mini" @click="removeFieldMapping(scope.$index)">删除</el-button></template></el-table-column>
       </el-table>
+      <el-alert v-if="!mappingSourcesLoading && !mappingFixedValues.length" type="warning" :closable="false" show-icon class="validation-tip"><template slot="default"><span>当前模板类型尚未配置固定值；如需使用固定值，请先到“合同固定值”页签新增。</span><el-button type="text" size="mini" @click="goFixedValueManagement">前往管理</el-button></template></el-alert>
       <el-button type="text" icon="el-icon-plus" @click="addFieldMapping">新增映射</el-button>
       <div slot="footer"><el-button @click="mappingDialogOpen = false">取消</el-button><el-button type="primary" :loading="mappingSaving" @click="saveFieldMappings">保存映射</el-button></div>
     </el-dialog>
@@ -114,23 +147,31 @@
 </template>
 
 <script>
-import { addDistCompany, deleteDistCompany, getDistCompany, listDistCompany, listDistCompanyOptions, listDistCompanyQizongValidations, listDistContractTemplateFieldSources, listDistContractTemplates, listRemoteQizongTemplates, updateDistCompany, updateDistContractTemplate, uploadDistCompanyFile, verifyDistCompanyQizong, verifyDistCompanyQizongTemplate } from '@/api/dist/company'
+import { addContractTemplateFixedValue, addDistCompany, deleteContractTemplateFixedValue, deleteDistCompany, getDistCompany, listContractTemplateFixedValues, listDistCompany, listDistCompanyOptions, listDistCompanyQizongValidations, listDistContractTemplateFieldSources, listDistContractTemplates, listRemoteQizongTemplates, updateContractTemplateFixedValue, updateDistCompany, updateDistContractTemplate, uploadDistCompanyFile, verifyDistCompanyQizong, verifyDistCompanyQizongTemplate } from '@/api/dist/company'
 import { listDistStoreAll } from '@/api/dist/store'
 
 const emptyForm = () => ({ id: undefined, parentId: undefined, companyType: 'store', companyName: '', shortName: '', unifiedSocialCreditCode: '', registeredAddress: '', businessScope: '', registeredCapital: '', establishedDate: undefined, provinceName: '', cityName: '', districtName: '', legalPersonName: '', legalPersonIdCardNo: '', legalPersonPhone: '', businessLicenseObjectKey: '', businessLicenseFileName: '', sealObjectKey: '', sealFileName: '', qizongOrganizationOpenId: '', qizongOrganizationName: '', qizongOperatorOpenId: '', qizongSignerName: '', qizongSignerMobile: '', qizongSealId: '', qizongStatus: 'unconfigured', storeId: undefined, status: '0', remark: '' })
 
 export default {
   name: 'DistCompanyAdmin',
-  data() { return { activeTab: 'companies', loading: false, templateLoading: false, verifyingCompanyId: undefined, subjectVerifying: false, verifyingTemplateId: undefined, validationDialogOpen: false, validationLoading: false, validationCompany: null, validations: [], mappingDialogOpen: false, mappingSaving: false, mappingSourcesLoading: false, mappingTemplate: null, mappingSources: [], fieldMappings: [], remoteTemplateDialogOpen: false, remoteTemplateLoading: false, remoteTemplateCompanyId: undefined, remoteTemplateId: '', remoteTemplates: [], remoteTemplateTarget: null, dialogOpen: false, dialogTitle: '', applicationContext: null, list: [], total: 0, templates: [], stores: [], companyOptions: [], queryParams: { pageNum: 1, pageSize: 10, keyword: undefined, companyType: undefined, status: undefined }, form: emptyForm(), companyTypes: [{ label: '集团（总公司）', value: 'group' }, { label: '省级分公司', value: 'province' }, { label: '市级分公司', value: 'city' }, { label: '区县分公司', value: 'district' }, { label: '门店主体', value: 'store' }], rules: { companyType: [{ required: true, message: '请选择主体层级', trigger: 'change' }], companyName: [{ required: true, message: '请输入主体全称', trigger: 'blur' }] } } },
+  data() { return { activeTab: 'companies', loading: false, templateLoading: false, fixedValueLoading: false, fixedValueSummaryLoading: false, fixedValueSaving: false, fixedValueCounts: {}, fixedValues: [], fixedValueManageDialogOpen: false, fixedValueManageTemplate: {}, fixedValueDialogOpen: false, fixedValueForm: { id: undefined, templateKey: '', fixedValue: '', description: '', remark: '' }, verifyingCompanyId: undefined, subjectVerifying: false, verifyingTemplateId: undefined, validationDialogOpen: false, validationLoading: false, validationCompany: null, validations: [], mappingDialogOpen: false, mappingSaving: false, mappingSourcesLoading: false, mappingTemplate: null, mappingSources: [], mappingFixedValues: [], fieldMappings: [], remoteTemplateDialogOpen: false, remoteTemplateLoading: false, remoteTemplateCompanyId: undefined, remoteTemplateId: '', remoteTemplates: [], remoteTemplateTarget: null, dialogOpen: false, dialogTitle: '', applicationContext: null, list: [], total: 0, templates: [], stores: [], companyOptions: [], queryParams: { pageNum: 1, pageSize: 10, keyword: undefined, companyType: undefined, status: undefined }, form: emptyForm(), companyTypes: [{ label: '集团（总公司）', value: 'group' }, { label: '省级分公司', value: 'province' }, { label: '市级分公司', value: 'city' }, { label: '区县分公司', value: 'district' }, { label: '门店主体', value: 'store' }], contractTypeOptions: [{ label: '购车合同', value: 'car_purchase' }, { label: '分销商授权及转介绍奖励合同', value: 'distributor_authorization' }, { label: '营销经理协议', value: 'marketing_manager' }, { label: '城市标准门店合作服务协议', value: 'store_cooperation' }, { label: '区域授权书', value: 'area_authorization' }, { label: '区域运营协议', value: 'region_operation' }, { label: '省级事业合伙人服务协议', value: 'province_operation' }, { label: '市级事业合伙人服务协议', value: 'city_operation' }, { label: '区县级事业合伙人服务协议', value: 'district_operation' }], rules: { companyType: [{ required: true, message: '请选择主体层级', trigger: 'change' }], companyName: [{ required: true, message: '请输入主体全称', trigger: 'blur' }] } } },
   computed: { parentCompanyOptions() { const parentType = { province: 'group', city: 'province', district: 'city', store: 'district' }[this.form.companyType]; return this.companyOptions.filter(item => item.companyType === parentType && item.id !== this.form.id) }, headquartersOptions() { return this.companyOptions.filter(item => item.companyType === 'group' && !item.parentId) } },
-  watch: { activeTab(value) { if (value === 'templates' && !this.templates.length) this.loadTemplates() } },
-  created() { this.activeTab = this.$route.query.tab === 'templates' ? 'templates' : 'companies'; this.loadList(); this.loadCompanyOptions().then(() => { if (this.$route.query.action === 'add-agent-company') this.handleAddCompanyFromRoute(); if (this.$route.query.action === 'edit-agent-company') this.handleEditCompanyFromRoute() }); this.loadStores() },
+  watch: { activeTab(value) { if (value === 'templates' && !this.templates.length) this.loadTemplates(); if (value === 'fixedValues') this.loadFixedValueSummary() } },
+  created() { this.activeTab = ['templates', 'fixedValues'].includes(this.$route.query.tab) ? this.$route.query.tab : 'companies'; this.loadList(); this.loadCompanyOptions().then(() => { if (this.$route.query.action === 'add-agent-company') this.handleAddCompanyFromRoute(); if (this.$route.query.action === 'edit-agent-company') this.handleEditCompanyFromRoute() }); this.loadStores() },
   methods: {
     typeLabel(value) { const item = this.companyTypes.find(item => item.value === value); return item ? item.label : value || '-' },
     qizongStatusLabel(value) { return value === 'ready' ? '可签署' : (value === 'suspended' ? '已停用' : (value === 'pending_verification' ? '待校验' : '未配置')) },
     loadList() { this.loading = true; listDistCompany(this.queryParams).then(res => { const data = res.data || {}; this.list = data.records || []; this.total = data.total || 0 }).finally(() => { this.loading = false }) },
     loadCompanyOptions() { return listDistCompanyOptions().then(res => { this.companyOptions = res.data || []; return this.companyOptions }) }, loadStores() { listDistStoreAll().then(res => { this.stores = res.data || [] }) },
     loadTemplates() { this.templateLoading = true; listDistContractTemplates({ providerCode: 'qizong' }).then(res => { const defaultHeadquartersId = this.headquartersOptions[0] && this.headquartersOptions[0].id; this.templates = (res.data || []).map(item => ({ ...item, signingCompanyIds: Array.isArray(item.signingCompanyIds) && item.signingCompanyIds.length ? item.signingCompanyIds : (defaultHeadquartersId ? [defaultHeadquartersId] : []) })) }).finally(() => { this.templateLoading = false }) },
+    loadFixedValueSummary() { this.fixedValueSummaryLoading = true; return listContractTemplateFixedValues().then(res => { this.fixedValueCounts = (res.data || []).reduce((counts, item) => { counts[item.templateKey] = (counts[item.templateKey] || 0) + 1; return counts }, {}) }).finally(() => { this.fixedValueSummaryLoading = false }) },
+    fixedValueCount(templateKey) { return this.fixedValueCounts[templateKey] || 0 },
+    loadFixedValues(templateKey) { const key = templateKey || this.fixedValueManageTemplate.value; if (!key) { this.fixedValues = []; return Promise.resolve() } this.fixedValueLoading = true; return listContractTemplateFixedValues(key).then(res => { this.fixedValues = res.data || [] }).finally(() => { this.fixedValueLoading = false }) },
+    templateTypeLabel(value) { const item = this.contractTypeOptions.find(item => item.value === value); return item ? item.label : value || '-' },
+    openFixedValueManager(template) { this.fixedValueManageTemplate = template || {}; this.fixedValueManageDialogOpen = true; return this.loadFixedValues(template && template.value) },
+    openFixedValueDialog(row) { this.fixedValueForm = row ? { id: row.id, templateKey: row.templateKey, fixedValue: row.fixedValue, description: row.description, remark: row.remark || '' } : { id: undefined, templateKey: this.fixedValueManageTemplate.value || this.contractTypeOptions[0].value, fixedValue: '', description: '', remark: '' }; this.fixedValueDialogOpen = true },
+    saveFixedValue() { const form = this.fixedValueForm; if (!form.templateKey) return this.$modal.msgError('请选择合同模板类型'); if (!String(form.fixedValue || '').trim()) return this.$modal.msgError('请输入固定值'); if (!String(form.description || '').trim()) return this.$modal.msgError('请输入固定值中文说明'); this.fixedValueSaving = true; const request = form.id ? updateContractTemplateFixedValue(form) : addContractTemplateFixedValue(form); request.then(() => { this.$modal.msgSuccess('固定值配置已保存'); this.fixedValueDialogOpen = false; return Promise.all([this.loadFixedValues(), this.loadFixedValueSummary()]) }).finally(() => { this.fixedValueSaving = false }) },
+    removeFixedValue(row) { this.$modal.confirm(`确认删除固定值“${row.description}”吗？已被字段映射使用的固定值不能删除。`).then(() => deleteContractTemplateFixedValue(row.id)).then(() => { this.$modal.msgSuccess('固定值已删除'); return Promise.all([this.loadFixedValues(), this.loadFixedValueSummary()]) }).catch(() => {}) },
     resetQuery() { this.queryParams = { pageNum: 1, pageSize: 10, keyword: undefined, companyType: undefined, status: undefined }; this.loadList() },
     handleAdd() { this.applicationContext = null; this.form = emptyForm(); this.dialogTitle = '新增分公司主体'; this.dialogOpen = true },
     handleAddCompanyFromRoute() {
@@ -207,19 +248,24 @@ export default {
       this.fieldMappings = JSON.parse(JSON.stringify(row.fieldMappings || [])).map(item => ({
         ...item,
         sourceMode: item.sourceKey ? 'dynamic' : 'fixed',
+        fixedValueId: item.fixedValueId || null,
         transformType: item.transformType || 'TEXT'
       }))
       this.mappingDialogOpen = true
       this.mappingSourcesLoading = true
-      listDistContractTemplateFieldSources(row.id).then(res => { this.mappingSources = res.data || [] }).finally(() => { this.mappingSourcesLoading = false })
+      this.mappingFixedValues = []
+      Promise.all([listDistContractTemplateFieldSources(row.id), listContractTemplateFixedValues(row.templateKey)]).then(([sources, fixedValues]) => { this.mappingSources = sources.data || []; this.mappingFixedValues = fixedValues.data || [] }).finally(() => { this.mappingSourcesLoading = false })
     },
-    addFieldMapping() { this.fieldMappings.push({ componentId: '', sourceMode: 'dynamic', sourceKey: '', defaultValue: '', transformType: 'TEXT', required: false, enabled: '1' }) },
+    addFieldMapping() { this.fieldMappings.push({ componentId: '', sourceMode: 'dynamic', sourceKey: '', fixedValueId: null, defaultValue: '', transformType: 'TEXT', required: false, enabled: '1' }) },
     removeFieldMapping(index) { this.fieldMappings.splice(index, 1) },
     handleMappingModeChange(row) {
       if (row.sourceMode === 'fixed') {
         row.sourceKey = ''
+        row.fixedValueId = null
+        row.defaultValue = ''
         row.transformType = 'TEXT'
       } else {
+        row.fixedValueId = null
         row.defaultValue = ''
       }
     },
@@ -227,6 +273,8 @@ export default {
       const source = this.mappingSources.find(item => item.key === row.sourceKey)
       if (source) row.transformType = source.transformType || 'TEXT'
     },
+    handleFixedValueChange(row) { const fixed = this.mappingFixedValues.find(item => item.id === row.fixedValueId); row.defaultValue = fixed ? fixed.fixedValue : '' },
+    goFixedValueManagement() { const templateKey = this.mappingTemplate && this.mappingTemplate.templateKey; const template = this.contractTypeOptions.find(item => item.value === templateKey); this.mappingDialogOpen = false; this.activeTab = 'fixedValues'; this.$nextTick(() => this.openFixedValueManager(template || {})) },
     mappingPreview(row) {
       if (row.sourceMode === 'fixed') return { text: row.defaultValue || '尚未填写', available: !!row.defaultValue }
       const source = this.mappingSources.find(item => item.key === row.sourceKey)
@@ -246,13 +294,14 @@ export default {
         if (seen.has(componentId)) return this.$modal.msgError(`${position}的模板控件 ID 与其他行重复`)
         seen.add(componentId)
         if (row.sourceMode === 'dynamic' && !row.sourceKey) return this.$modal.msgError(`${position}未选择业务字段`)
-        if (row.sourceMode === 'fixed' && !String(row.defaultValue || '').trim()) return this.$modal.msgError(`${position}未填写固定值`)
+        if (row.sourceMode === 'fixed' && !row.fixedValueId) return this.$modal.msgError(`${position}未选择已配置固定值`)
       }
       const mappings = this.fieldMappings.map(row => ({
         ...row,
         componentId: String(row.componentId).trim(),
         sourceKey: row.sourceMode === 'dynamic' ? row.sourceKey : null,
-        defaultValue: row.sourceMode === 'fixed' ? String(row.defaultValue) : null,
+        fixedValueId: row.sourceMode === 'fixed' ? row.fixedValueId : null,
+        defaultValue: row.sourceMode === 'fixed' ? String(row.defaultValue || '') : null,
         transformType: row.sourceMode === 'fixed' ? 'TEXT' : row.transformType
       }))
       this.mappingSaving = true

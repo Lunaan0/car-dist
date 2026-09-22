@@ -67,3 +67,19 @@ export function updateDistContractTemplate(data) {
 export function deleteDistContractTemplate(id) {
   return request({ url: '/dist-company/template/' + id, method: 'delete' })
 }
+
+export function listContractTemplateFixedValues(templateKey) {
+  return request({ url: '/dist-company/template-fixed-values/list', method: 'get', params: { templateKey } })
+}
+
+export function addContractTemplateFixedValue(data) {
+  return request({ url: '/dist-company/template-fixed-values', method: 'post', data })
+}
+
+export function updateContractTemplateFixedValue(data) {
+  return request({ url: '/dist-company/template-fixed-values', method: 'put', data })
+}
+
+export function deleteContractTemplateFixedValue(id) {
+  return request({ url: `/dist-company/template-fixed-values/${id}`, method: 'delete' })
+}

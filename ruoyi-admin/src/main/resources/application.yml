@@ -231,12 +231,13 @@ wechat:
 # 阿里云短信配置
 aliyun:
   sms:
-    enabled: true
-    access-key-id: ${F_ALIYUN_ACCESS_KEY_ID:}
-    access-key-secret: ${F_ALIYUN_ACCESS_KEY_SECRET:}
+    # AccessKey 仅从项目根目录未提交的 .env 或部署环境变量读取，严禁写入源码。
+    enabled: ${ALIYUN_SMS_ENABLED:true}
+    access-key-id: ${ALIYUN_ACCESS_KEY_ID:${F_ALIYUN_ACCESS_KEY_ID:}}
+    access-key-secret: ${ALIYUN_ACCESS_KEY_SECRET:${F_ALIYUN_ACCESS_KEY_SECRET:}}
     region-id: cn-hangzhou
     domain: dysmsapi.aliyuncs.com
-    sign-name: '恒创联众'
+    sign-name: ${ALIYUN_SMS_SIGN_NAME:深圳市房一车科技贸易}
     templates:
       order: SMS_337381093
       after_sale: SMS_337381093
@@ -245,7 +246,8 @@ aliyun:
       system_announcement: SMS_337381093
       app_register: SMS_337381093
       app_update_phone: SMS_337381093
-      store_agent_upgrade_password_setup: ${ALIYUN_SMS_STORE_AGENT_UPGRADE_PASSWORD_SETUP_TEMPLATE_CODE:SMS_337381093}
+      # 门店升级/区域资格代理首次设置密码会传入 code、agentName 两个模板参数。
+      store_agent_upgrade_password_setup: ${ALIYUN_SMS_STORE_AGENT_UPGRADE_PASSWORD_SETUP_TEMPLATE_CODE:SMS_339095070}
   phone-auth:
     enabled: false
     endpoint: dypnsapi.aliyuncs.com
