@@ -23,13 +23,15 @@ export function resolveBusinessNotificationNavigation(routes, target) {
     service_order: 'DistServiceOrder',
     after_sale_case: 'AfterSaleCaseAdmin',
     finance_withdrawal: 'DistFinanceCenter',
-    business_outbox: 'BusinessOutboxDeadLetter'
+    business_outbox: 'BusinessOutboxDeadLetter',
+    store_agent_upgrade: 'StoreAgentUpgrade'
   }
   const name = routeByType[target.type]
   if (!name || !findAuthorizedRoute(routes, name)) return null
 
   const query = {}
   if (target.type === 'car_order' && target.id) query.id = target.id
+  if (target.type === 'store_agent_upgrade' && target.id) query.id = target.id
   if (target.type === 'finance_case' || target.type === 'insurance_order' || target.type === 'license_order') {
     if (!target.businessNo) return null
     query.orderNo = target.businessNo

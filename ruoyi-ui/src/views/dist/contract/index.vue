@@ -105,6 +105,10 @@
           <el-descriptions-item label="模板版本">{{ detail.templateCode || '-' }} {{ detail.templateVersion || '' }}</el-descriptions-item>
           <el-descriptions-item label="签署服务">{{ providerLabel(detail.providerCode) }}</el-descriptions-item>
           <el-descriptions-item label="冻结渠道版本">{{ detail.electronicSignChannelVersion ? 'V' + detail.electronicSignChannelVersion : (detail.providerCode === 'local_simulation' ? '测试模拟' : '-') }}</el-descriptions-item>
+          <el-descriptions-item label="模板快照">{{ detail.templateSnapshotComplete ? '完整' : '不完整' }}</el-descriptions-item>
+          <el-descriptions-item label="主体快照">{{ detail.subjectSnapshotComplete ? '完整' : '不完整' }}</el-descriptions-item>
+          <el-descriptions-item label="签署可用性"><el-tag size="mini" :type="detail.signingAllowed ? 'success' : 'danger'">{{ detail.signingAllowed ? '允许发起' : '已阻断' }}</el-tag></el-descriptions-item>
+          <el-descriptions-item v-if="detail.blockingReason" label="阻断原因">{{ detail.blockingReason }}（{{ detail.suggestedAction || '请联系管理员' }}）</el-descriptions-item>
           <el-descriptions-item label="流程状态">{{ providerStatusLabel(detail.providerStatus) }}</el-descriptions-item>
           <el-descriptions-item label="签署流程号">{{ detail.providerFlowId || '-' }}</el-descriptions-item>
           <el-descriptions-item label="企宗文档号">{{ detail.providerDocumentId || '-' }}</el-descriptions-item>
@@ -128,7 +132,17 @@
         <el-table :data="resources.companies || []" size="mini" border><el-table-column label="主体" prop="companyName" min-width="160" /><el-table-column label="企宗主体" prop="organizationName" min-width="160" /><el-table-column label="印章" width="86"><template slot-scope="scope">{{ scope.row.sealConfigured ? '已配置' : '未配置' }}</template></el-table-column><el-table-column label="签署人" width="86"><template slot-scope="scope">{{ scope.row.signerConfigured ? '已配置' : '未配置' }}</template></el-table-column><el-table-column label="状态" prop="status" width="100" /></el-table>
         <h3>已引用流程配置</h3>
         <el-table :data="resources.flowConfigs || []" size="mini" border><el-table-column label="配置编码" prop="configCode" min-width="170" /><el-table-column label="合同类型" prop="contractType" min-width="120" /><el-table-column label="企宗模板" prop="templateCode" min-width="180" /><el-table-column label="版本" prop="templateVersion" width="90" /><el-table-column label="状态" prop="status" width="100" /></el-table>
-        <p class="resource-note">模板、印章和员工的创建或授权请在企宗电子签官方控制台完成；本页只展示系统引用和可用性状态。</p>
+        <h3>当前模板主体关联</h3>
+        <el-table :data="resources.templateMappings || []" size="mini" border>
+          <el-table-column label="合同类型" prop="contractType" min-width="150" />
+          <el-table-column label="主体" prop="companyName" min-width="150" />
+          <el-table-column label="模板编码" prop="templateCode" min-width="170" />
+          <el-table-column label="版本" prop="templateVersion" width="100" />
+          <el-table-column label="绑定数" prop="bindingCount" width="70" />
+          <el-table-column label="状态" width="90"><template slot-scope="scope"><el-tag size="mini" :type="scope.row.ready ? 'success' : 'danger'">{{ scope.row.ready ? '可用' : '不可用' }}</el-tag></template></el-table-column>
+        </el-table>
+        <el-alert v-if="resources.pendingRepairCount" :title="`有 ${resources.pendingRepairCount} 份待签合同缺少模板或主体快照，请逐条撤销后重新生成。`" type="warning" :closable="false" show-icon />
+        <p class="resource-note">新合同只读取“分公司管理 → 电子合同模板”的主体关联；旧流程配置和渠道配置仅供历史审计，不参与运行时路由。</p>
       </div>
     </el-dialog>
   </div>

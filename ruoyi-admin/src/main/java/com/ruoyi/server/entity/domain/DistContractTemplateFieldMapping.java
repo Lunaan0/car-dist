@@ -26,6 +26,13 @@ public class DistContractTemplateFieldMapping extends BaseEntity {
     private String componentId;
     /** 固定值模式使用的模板类型固定值主键；业务字段模式为空。 */
     private Long fixedValueId;
+    /** 相对日期模式引用的规则及其冻结参数；与业务字段、固定值互斥。 */
+    private Long dateRuleId;
+    private String datePart;
+    private String dateOffsetUnit;
+    private Integer dateOffsetValue;
+    /** 单选选项模式的业务值到企宗选项名称映射，JSON 数组保存。 */
+    private String optionMappings;
     private String sourceKey;
     private String valueType;
     private String transformType;

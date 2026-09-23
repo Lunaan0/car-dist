@@ -157,6 +157,9 @@ public class SysBusinessNoticeRecipientService {
         if ("withdrawal".equals(sceneCode) && exists(withdrawalMapper, notice.getAggregateId())) {
             return target("finance_withdrawal", notice.getAggregateId(), null, null);
         }
+        if ("store_agent_upgrade_submitted".equals(sceneCode) && validId(notice.getAggregateId())) {
+            return target("store_agent_upgrade", notice.getAggregateId(), null, null);
+        }
         if ("after_sale".equals(sceneCode)) {
             if ("maintenance_order".equals(notice.getAggregateType())
                 && exists(maintenanceOrderMapper, notice.getAggregateId())) {

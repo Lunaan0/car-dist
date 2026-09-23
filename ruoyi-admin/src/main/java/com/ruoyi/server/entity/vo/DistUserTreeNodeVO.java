@@ -40,8 +40,11 @@ public class DistUserTreeNodeVO {
     /** true 表示仅用于补齐组织树视觉层级的临时节点，不对应真实账号。 */
     private Boolean placeholder;
 
-    /** 临时节点所代表的缺失代理类型：city_agent/district_agent。 */
+    /** 临时节点所代表的缺失代理类型：province_agent/city_agent/district_agent。 */
     private String placeholderType;
+
+    /** 虚拟节点的原始状态，当前为 company_missing，前端据此决定展示文案。 */
+    private String state;
 
     private String provinceName;
 

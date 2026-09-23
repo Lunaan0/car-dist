@@ -83,3 +83,19 @@ export function updateContractTemplateFixedValue(data) {
 export function deleteContractTemplateFixedValue(id) {
   return request({ url: `/dist-company/template-fixed-values/${id}`, method: 'delete' })
 }
+
+export function listContractTemplateDateRules(templateKey) {
+  return request({ url: '/dist-company/template-date-rules/list', method: 'get', params: { templateKey } })
+}
+
+export function addContractTemplateDateRule(data) {
+  return request({ url: '/dist-company/template-date-rules', method: 'post', data })
+}
+
+export function updateContractTemplateDateRule(data) {
+  return request({ url: '/dist-company/template-date-rules', method: 'put', data })
+}
+
+export function deleteContractTemplateDateRule(id) {
+  return request({ url: `/dist-company/template-date-rules/${id}`, method: 'delete' })
+}

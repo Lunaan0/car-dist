@@ -40,6 +40,11 @@ public class RegionalAgentOrganizationService {
     public static final String DISTRICT_COMPANY = "district";
     public static final String REGIONAL_AGENT = "regional_agent";
     public static final String GROUP_COMPANY_SOURCE = "group_company";
+    public static final String RESOLVED = "resolved";
+    public static final String COMPANY_MISSING = "company_missing";
+    public static final String ACCOUNT_MISSING = "account_missing";
+    public static final String PENDING_ACTIVATION = "pending_activation";
+    public static final String DATA_CONFLICT = "data_conflict";
 
     private final DistCompanyMapper companyMapper;
     private final DistStoreMapper storeMapper;
@@ -77,16 +82,37 @@ public class RegionalAgentOrganizationService {
         this.changeLogService = changeLogService;
     }
 
-    /** 上级解析结果，供审核选项、建号返回值和最终校验共用。 */
+    /**
+     * 上级解析结果，供审核选项、建号返回值和最终校验共用。
+     *
+     * <p>parent/source 保留原有“真实写入 parent_id 的父账号”语义，避免影响权限闭包和历史调用方；
+     * expectedParent 单独表达业务上的直属层级。区代缺少市代时，expectedParent 是市级占位节点，
+     * parent 则可能是临时承接的省代或集团管理员，两者不能再混为同一概念。</p>
+     */
     public static final class ParentResolution {
         private final DistUser parent;
         private final String source;
         private final boolean fallback;
+        private final ParentNode expectedParent;
+        private final ParentNode actualParent;
+        private final String resolutionState;
+        private final List<ParentNode> organizationChain;
 
         public ParentResolution(DistUser parent, String source, boolean fallback) {
+            this(parent, source, fallback, null, parent == null ? null : ParentNode.fromUser(parent, RESOLVED),
+                parent == null ? ACCOUNT_MISSING : RESOLVED, List.of());
+        }
+
+        public ParentResolution(DistUser parent, String source, boolean fallback,
+                                ParentNode expectedParent, ParentNode actualParent,
+                                String resolutionState, List<ParentNode> organizationChain) {
             this.parent = parent;
             this.source = source;
             this.fallback = fallback;
+            this.expectedParent = expectedParent;
+            this.actualParent = actualParent;
+            this.resolutionState = resolutionState;
+            this.organizationChain = organizationChain == null ? List.of() : List.copyOf(organizationChain);
         }
 
         public DistUser getParent() {
@@ -100,6 +126,100 @@ public class RegionalAgentOrganizationService {
         public boolean isFallback() {
             return fallback;
         }
+
+        public ParentNode getExpectedParent() {
+            return expectedParent;
+        }
+
+        public ParentNode getActualParent() {
+            return actualParent;
+        }
+
+        public String getResolutionState() {
+            return resolutionState;
+        }
+
+        public List<ParentNode> getOrganizationChain() {
+            return organizationChain;
+        }
+
+        /** 写库前必须调用；展示接口可以保留缺级状态，但不能在冲突状态下继续创建或审批。 */
+        public DistUser requireActualParent() {
+            if (DATA_CONFLICT.equals(resolutionState)) {
+                throw new ServiceException("直属上级区域存在重复主体或代理账号，请先完成数据核对");
+            }
+            if (parent == null) {
+                throw new ServiceException("请先配置可用的集团主公司账号");
+            }
+            return parent;
+        }
+    }
+
+    /**
+     * 组织链节点只承载数据库原始字段。具体的“未创建”“待签约”等展示文案由前端根据 state 转换，
+     * 避免后端返回拼接后的界面字符串。
+     */
+    public static final class ParentNode {
+        private final String level;
+        private final String roleType;
+        private final String provinceName;
+        private final String cityName;
+        private final String districtName;
+        private final Long companyId;
+        private final String companyName;
+        private final String companyStatus;
+        private final Long userId;
+        private final String username;
+        private final String realName;
+        private final Boolean userStatus;
+        private final String jobStatus;
+        private final String state;
+
+        private ParentNode(String level, String roleType, String provinceName, String cityName,
+                           String districtName, DistCompany company, DistUser user, String state) {
+            this.level = level;
+            this.roleType = roleType;
+            this.provinceName = provinceName;
+            this.cityName = cityName;
+            this.districtName = districtName;
+            this.companyId = company == null ? null : company.getId();
+            this.companyName = company == null ? null : company.getCompanyName();
+            this.companyStatus = company == null ? null : company.getStatus();
+            this.userId = user == null ? null : user.getId();
+            this.username = user == null ? null : user.getUsername();
+            this.realName = user == null ? null : user.getRealName();
+            this.userStatus = user == null ? null : user.getStatus();
+            this.jobStatus = user == null ? null : user.getJobStatus();
+            this.state = state;
+        }
+
+        private static ParentNode fromUser(DistUser user, String state) {
+            String level = user == null || user.getRoleType() == null ? null : switch (user.getRoleType()) {
+                case PROVINCE_AGENT -> PROVINCE_COMPANY;
+                case CITY_AGENT -> CITY_COMPANY;
+                case DISTRICT_AGENT -> DISTRICT_COMPANY;
+                case ADMIN -> GROUP_COMPANY;
+                default -> null;
+            };
+            return new ParentNode(level, user == null || user.getRoleType() == null ? null : user.getRoleType().getCode(),
+                user == null ? null : user.getProvinceName(), user == null ? null : user.getCityName(),
+                user == null ? null : user.getDistrictName(), null, user, state);
+        }
+
+        public String getLevel() { return level; }
+        public String getRoleType() { return roleType; }
+        public String getProvinceName() { return provinceName; }
+        public String getCityName() { return cityName; }
+        public String getDistrictName() { return districtName; }
+        public Long getCompanyId() { return companyId; }
+        public String getCompanyName() { return companyName; }
+        public String getCompanyStatus() { return companyStatus; }
+        public Long getUserId() { return userId; }
+        public String getUsername() { return username; }
+        public String getRealName() { return realName; }
+        public Boolean getUserStatus() { return userStatus; }
+        public String getJobStatus() { return jobStatus; }
+        public String getState() { return state; }
     }
 
     /**
@@ -139,9 +259,7 @@ public class RegionalAgentOrganizationService {
         return result;
     }
 
-    /**
-     * 按申请区域解析代理账号上级。找不到真实区域代理时使用集团主公司账号。
-     */
+    /** 按申请区域同时解析业务直属上级和真实 parent_id 承接账号。 */
     public ParentResolution resolveParent(DistCompany company, String targetLevel,
                                            String provinceName, String cityName,
                                            String districtName, Long excludedUserId) {
@@ -150,18 +268,8 @@ public class RegionalAgentOrganizationService {
         }
         List<DistCompany> companies = companyMapper.selectList(null);
         List<DistUser> users = userMapper.selectList(null);
-        DistUser regionalParent = findRegionalParent(targetLevel, provinceName, cityName,
-            districtName, companies, users, excludedUserId);
-        if (regionalParent != null) {
-            boolean fallback = "district".equals(targetLevel)
-                && regionalParent.getRoleType() == DistUserRoleType.PROVINCE_AGENT;
-            return new ParentResolution(regionalParent, REGIONAL_AGENT, fallback);
-        }
-        DistUser groupAdmin = findGroupAdmin(companies, users, excludedUserId);
-        if (groupAdmin == null) {
-            throw new ServiceException("请先配置集团主公司账号");
-        }
-        return new ParentResolution(groupAdmin, GROUP_COMPANY_SOURCE, true);
+        return resolveParentFromData(company, targetLevel, provinceName, cityName, districtName,
+            companies, users, excludedUserId);
     }
 
     /**
@@ -199,6 +307,9 @@ public class RegionalAgentOrganizationService {
                 continue;
             }
             ParentResolution resolution = resolveParentFromLoaded(agent, company, companies, users);
+            if (DATA_CONFLICT.equals(resolution.getResolutionState())) {
+                throw new ServiceException("同一行政区域存在多个有效直属上级主体或账号，请先完成数据核对");
+            }
             Long parentId = resolution.getParent() == null ? null : resolution.getParent().getId();
             if (!Objects.equals(agent.getParentId(), parentId)) {
                 DistUser before = copy(agent);
@@ -212,7 +323,9 @@ public class RegionalAgentOrganizationService {
                     : "按行政区域调整上级为" + displayName(resolution.getParent());
                 String detail = resolution.getParent() == null
                     ? "缺少可用集团管理员，等待管理员配置后重新绑定"
-                    : (resolution.isFallback() ? "缺少同地区上级代理，暂挂集团主公司" : "同地区上级代理已就绪");
+                    : (resolution.isFallback()
+                        ? "业务直属上级尚未启用，当前由" + displayName(resolution.getParent()) + "临时承接"
+                        : "同地区直属上级代理已就绪");
                 changeLogService.record(agent.getId(), "REGIONAL_PARENT_REBIND", "区域代理上级自动调整",
                     before, agent, reason, detail);
             }
@@ -332,52 +445,152 @@ public class RegionalAgentOrganizationService {
 
     private ParentResolution resolveParentFromLoaded(DistUser agent, DistCompany company,
                                                       List<DistCompany> companies, List<DistUser> users) {
-        DistUser regionalParent = findRegionalParent(roleLevel(agent.getRoleType()), company.getProvinceName(),
+        return resolveParentFromData(company, roleLevel(agent.getRoleType()), company.getProvinceName(),
             company.getCityName(), company.getDistrictName(), companies, users, agent.getId());
-        if (regionalParent != null) {
-            boolean fallback = agent.getRoleType() == DistUserRoleType.DISTRICT_AGENT
-                && regionalParent.getRoleType() == DistUserRoleType.PROVINCE_AGENT;
-            return new ParentResolution(regionalParent, REGIONAL_AGENT, fallback);
-        }
-        DistUser groupAdmin = findGroupAdmin(companies, users, agent.getId());
-        if (groupAdmin == null) {
-            // 主体维护可以先保存，未配置集团账号时暂不强行改写现有 parent_id。
-            return new ParentResolution(null, GROUP_COMPANY_SOURCE, true);
-        }
-        return new ParentResolution(groupAdmin, GROUP_COMPANY_SOURCE, true);
     }
 
-    private DistUser findRegionalParent(String targetLevel, String provinceName, String cityName,
-                                        String districtName, List<DistCompany> companies,
-                                        List<DistUser> users, Long excludedUserId) {
-        List<DistUserRoleType> roles = new ArrayList<>();
-        if ("city".equals(targetLevel)) {
-            roles.add(DistUserRoleType.PROVINCE_AGENT);
-        } else if ("district".equals(targetLevel)) {
-            roles.add(DistUserRoleType.CITY_AGENT);
-            roles.add(DistUserRoleType.PROVINCE_AGENT);
+    private ParentResolution resolveParentFromData(DistCompany company, String targetLevel,
+                                                   String provinceName, String cityName, String districtName,
+                                                   List<DistCompany> companies, List<DistUser> users,
+                                                   Long excludedUserId) {
+        String expectedLevel = expectedParentLevel(targetLevel);
+        Candidate expected = analyzeCandidate(expectedLevel, provinceName, cityName, districtName,
+            companies, users, excludedUserId);
+        List<ParentNode> chain = buildOrganizationChain(company, targetLevel, provinceName, cityName,
+            districtName, companies, users, excludedUserId);
+
+        if (DATA_CONFLICT.equals(expected.state())) {
+            return new ParentResolution(null, REGIONAL_AGENT, true, expected.node(), null,
+                DATA_CONFLICT, chain);
         }
-        for (DistUserRoleType role : roles) {
-            List<DistUser> matches = users.stream()
-                .filter(user -> !Objects.equals(user.getId(), excludedUserId))
-                .filter(this::isActiveUser)
-                .filter(user -> user.getRoleType() == role)
-                .filter(user -> {
-                    DistCompany parentCompany = companies.stream()
-                        .filter(item -> Objects.equals(item.getId(), user.getCompanyId()))
-                        .findFirst().orElse(null);
-                    return parentCompany != null && sameRegion(provinceName, cityName, parentCompany, role);
-                })
-                .filter(user -> hasActiveCompany(user, companies, role))
-                .toList();
-            if (matches.size() > 1) {
-                throw new ServiceException("同一行政区域存在多个有效上级代理，请先完成账号核对");
-            }
-            if (!matches.isEmpty()) {
-                return matches.get(0);
+        if (RESOLVED.equals(expected.state())) {
+            String source = expected.user().getRoleType() == DistUserRoleType.ADMIN
+                ? GROUP_COMPANY_SOURCE : REGIONAL_AGENT;
+            return new ParentResolution(expected.user(), source, false, expected.node(), expected.node(),
+                RESOLVED, chain);
+        }
+
+        Candidate fallbackCandidate = null;
+        if (DISTRICT_COMPANY.equals(targetLevel)) {
+            fallbackCandidate = analyzeCandidate(PROVINCE_COMPANY, provinceName, cityName, districtName,
+                companies, users, excludedUserId);
+            if (DATA_CONFLICT.equals(fallbackCandidate.state())) {
+                return new ParentResolution(null, REGIONAL_AGENT, true, expected.node(), null,
+                    DATA_CONFLICT, chain);
             }
         }
-        return null;
+        if (fallbackCandidate == null || !RESOLVED.equals(fallbackCandidate.state())) {
+            fallbackCandidate = analyzeCandidate(GROUP_COMPANY, provinceName, cityName, districtName,
+                companies, users, excludedUserId);
+            if (DATA_CONFLICT.equals(fallbackCandidate.state())) {
+                return new ParentResolution(null, GROUP_COMPANY_SOURCE, true, expected.node(), null,
+                    DATA_CONFLICT, chain);
+            }
+        }
+        DistUser actual = RESOLVED.equals(fallbackCandidate.state()) ? fallbackCandidate.user() : null;
+        ParentNode actualNode = actual == null ? null : fallbackCandidate.node();
+        String source = actual != null && actual.getRoleType() == DistUserRoleType.ADMIN
+            ? GROUP_COMPANY_SOURCE : REGIONAL_AGENT;
+        return new ParentResolution(actual, source, true, expected.node(), actualNode,
+            expected.state(), chain);
+    }
+
+    private String expectedParentLevel(String targetLevel) {
+        if (DISTRICT_COMPANY.equals(targetLevel)) return CITY_COMPANY;
+        if (CITY_COMPANY.equals(targetLevel)) return PROVINCE_COMPANY;
+        return GROUP_COMPANY;
+    }
+
+    /**
+     * 分析指定区域层级的主体和账号状态。有效账号才可作为真实 parent_id；待签约、停用或离岗账号
+     * 只用于向审核端说明为什么当前仍需要临时承接，绝不能参与权限闭包。
+     */
+    private Candidate analyzeCandidate(String level, String provinceName, String cityName, String districtName,
+                                       List<DistCompany> companies, List<DistUser> users, Long excludedUserId) {
+        DistUserRoleType role = roleForCompanyLevel(level);
+        List<DistCompany> matchingCompanies = companies.stream()
+            .filter(this::isActiveCompany)
+            .filter(item -> Objects.equals(level, item.getCompanyType()))
+            .filter(item -> matchesLevelRegion(level, provinceName, cityName, districtName, item))
+            .toList();
+        if (matchingCompanies.isEmpty()) {
+            return new Candidate(null, null, new ParentNode(level, role.getCode(), provinceName,
+                cityName, districtName, null, null, COMPANY_MISSING), COMPANY_MISSING);
+        }
+        if (matchingCompanies.size() > 1) {
+            return new Candidate(null, null, new ParentNode(level, role.getCode(), provinceName,
+                cityName, districtName, null, null, DATA_CONFLICT), DATA_CONFLICT);
+        }
+        DistCompany matchedCompany = matchingCompanies.get(0);
+        List<DistUser> candidates = users.stream()
+            .filter(user -> !Objects.equals(user.getId(), excludedUserId))
+            .filter(user -> user.getRoleType() == role)
+            .filter(user -> Objects.equals(user.getCompanyId(), matchedCompany.getId()))
+            .toList();
+        List<DistUser> active = candidates.stream().filter(this::isActiveUser).toList();
+        if (active.size() > 1) {
+            return new Candidate(matchedCompany, null, new ParentNode(level, role.getCode(), provinceName,
+                cityName, districtName, matchedCompany, null, DATA_CONFLICT), DATA_CONFLICT);
+        }
+        if (active.size() == 1) {
+            DistUser user = active.get(0);
+            return new Candidate(matchedCompany, user, new ParentNode(level, role.getCode(), provinceName,
+                cityName, districtName, matchedCompany, user, RESOLVED), RESOLVED);
+        }
+        DistUser pending = candidates.stream().min(Comparator.comparing(DistUser::getId,
+            Comparator.nullsLast(Long::compareTo))).orElse(null);
+        String state = pending == null ? ACCOUNT_MISSING : PENDING_ACTIVATION;
+        return new Candidate(matchedCompany, pending, new ParentNode(level, role.getCode(), provinceName,
+            cityName, districtName, matchedCompany, pending, state), state);
+    }
+
+    private List<ParentNode> buildOrganizationChain(DistCompany currentCompany, String targetLevel,
+                                                     String provinceName, String cityName, String districtName,
+                                                     List<DistCompany> companies, List<DistUser> users,
+                                                     Long excludedUserId) {
+        List<ParentNode> chain = new ArrayList<>();
+        chain.add(analyzeCandidate(GROUP_COMPANY, provinceName, cityName, districtName,
+            companies, users, excludedUserId).node());
+        if (CITY_COMPANY.equals(targetLevel) || DISTRICT_COMPANY.equals(targetLevel)) {
+            chain.add(analyzeCandidate(PROVINCE_COMPANY, provinceName, cityName, districtName,
+                companies, users, excludedUserId).node());
+        }
+        if (DISTRICT_COMPANY.equals(targetLevel)) {
+            chain.add(analyzeCandidate(CITY_COMPANY, provinceName, cityName, districtName,
+                companies, users, excludedUserId).node());
+        }
+        DistUserRoleType currentRole = roleForCompanyLevel(targetLevel);
+        DistUser currentUser = users.stream()
+            .filter(user -> user.getRoleType() == currentRole)
+            .filter(user -> Objects.equals(user.getCompanyId(), currentCompany.getId()))
+            .filter(user -> excludedUserId == null || Objects.equals(user.getId(), excludedUserId))
+            .findFirst().orElse(null);
+        String currentState = currentUser == null ? ACCOUNT_MISSING
+            : (isActiveUser(currentUser) ? RESOLVED : PENDING_ACTIVATION);
+        chain.add(new ParentNode(targetLevel, currentRole.getCode(), provinceName, cityName, districtName,
+            currentCompany, currentUser, currentState));
+        return chain;
+    }
+
+    private DistUserRoleType roleForCompanyLevel(String level) {
+        return switch (level) {
+            case GROUP_COMPANY -> DistUserRoleType.ADMIN;
+            case PROVINCE_COMPANY -> DistUserRoleType.PROVINCE_AGENT;
+            case CITY_COMPANY -> DistUserRoleType.CITY_AGENT;
+            default -> DistUserRoleType.DISTRICT_AGENT;
+        };
+    }
+
+    private boolean matchesLevelRegion(String level, String provinceName, String cityName,
+                                       String districtName, DistCompany company) {
+        if (GROUP_COMPANY.equals(level)) return isGroupRoot(company);
+        if (!same(provinceName, company.getProvinceName())) return false;
+        if (PROVINCE_COMPANY.equals(level)) return true;
+        if (!same(cityName, company.getCityName())) return false;
+        return !DISTRICT_COMPANY.equals(level) || same(districtName, company.getDistrictName());
+    }
+
+    private record Candidate(DistCompany company, DistUser user, ParentNode node, String state) {
     }
 
     private DistUser findGroupAdmin(List<DistCompany> companies, List<DistUser> users, Long excludedUserId) {

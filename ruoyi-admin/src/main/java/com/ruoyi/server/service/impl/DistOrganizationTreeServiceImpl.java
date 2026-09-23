@@ -115,7 +115,7 @@ public class DistOrganizationTreeServiceImpl extends ServiceImpl<DistOrganizatio
     }
 
     /**
-     * 将成员组装成组织树，并根据门店结构化区域补齐只读的市代、区代展示层。
+     * 将成员组装成组织树，并根据代理及门店的结构化区域补齐只读的省、市、区代展示层。
      *
      * <p>占位节点只改变本次响应的 children 结构，不写入账号、主体或闭包表。真实权限关系始终以
      * parent_id 为准；后续补建真实代理并刷新组织后，占位节点会自然消失。</p>
@@ -161,6 +161,12 @@ public class DistOrganizationTreeServiceImpl extends ServiceImpl<DistOrganizatio
         userList.stream().filter(user -> user.getId() != null)
             .forEach(user -> visualParents.putIfAbsent(user.getId(), user.getParentId()));
         Map<String, PlaceholderSpec> placeholders = new LinkedHashMap<>();
+        // 区代即使暂时真实挂在省代或集团下，视觉链也必须先经过同市市代占位；
+        // 市代缺少省代时采用同一规则。这里只改响应树，不改变权限使用的真实 parent_id。
+        userList.stream()
+            .filter(this::isActiveRegionalAgent)
+            .sorted(Comparator.comparing(DistUser::getId))
+            .forEach(agent -> addMissingAgentLayers(agent, userMap, visualParents, placeholders));
         userList.stream()
             .filter(user -> user.getLevel() == DistUserLevel.STORE && user.getStoreId() != null)
             .sorted(Comparator.comparing(DistUser::getId))
@@ -195,6 +201,62 @@ public class DistOrganizationTreeServiceImpl extends ServiceImpl<DistOrganizatio
         });
         sortTreeNodes(roots);
         return roots;
+    }
+
+    private void addMissingAgentLayers(DistUser agent, Map<Long, DistUser> userMap,
+                                       Map<Long, Long> visualParents,
+                                       Map<String, PlaceholderSpec> placeholders) {
+        if (agent.getLevel() == DistUserLevel.DISTRICT_AGENT
+            && hasText(agent.getProvinceName()) && hasText(agent.getCityName())) {
+            DistUser city = findUniqueRegionalAgent(agent, userMap.values(), DistUserLevel.CITY_AGENT);
+            if (city != null) {
+                visualParents.put(agent.getId(), city.getId());
+                return;
+            }
+            Long actualParentId = visualParents.get(agent.getId());
+            DistUser province = findUniqueRegionalAgent(agent, userMap.values(), DistUserLevel.PROVINCE_AGENT);
+            Long cityVisualParentId = province == null ? null : province.getId();
+            if (province == null) {
+                PlaceholderSpec provincePlaceholder = placeholder(placeholders, "province", agent.getProvinceName(),
+                    null, null, actualParentId);
+                visualParents.put(provincePlaceholder.id(), actualParentId);
+                cityVisualParentId = provincePlaceholder.id();
+            }
+            PlaceholderSpec cityPlaceholder = placeholder(placeholders, "city", agent.getProvinceName(),
+                agent.getCityName(), null, cityVisualParentId);
+            visualParents.put(cityPlaceholder.id(), cityVisualParentId);
+            visualParents.put(agent.getId(), cityPlaceholder.id());
+            return;
+        }
+        if (agent.getLevel() == DistUserLevel.CITY_AGENT && hasText(agent.getProvinceName())) {
+            DistUser province = findUniqueRegionalAgent(agent, userMap.values(), DistUserLevel.PROVINCE_AGENT);
+            if (province != null) {
+                visualParents.put(agent.getId(), province.getId());
+                return;
+            }
+            Long actualParentId = visualParents.get(agent.getId());
+            PlaceholderSpec provincePlaceholder = placeholder(placeholders, "province", agent.getProvinceName(),
+                null, null, actualParentId);
+            visualParents.put(provincePlaceholder.id(), actualParentId);
+            visualParents.put(agent.getId(), provincePlaceholder.id());
+        }
+    }
+
+    private boolean isActiveRegionalAgent(DistUser user) {
+        return user != null && !Boolean.TRUE.equals(user.getStatus()) && "active".equalsIgnoreCase(user.getJobStatus())
+            && (user.getLevel() == DistUserLevel.PROVINCE_AGENT || user.getLevel() == DistUserLevel.CITY_AGENT
+                || user.getLevel() == DistUserLevel.DISTRICT_AGENT);
+    }
+
+    private DistUser findUniqueRegionalAgent(DistUser child, Collection<DistUser> users, DistUserLevel level) {
+        List<DistUser> matches = users.stream()
+            .filter(this::isActiveRegionalAgent)
+            .filter(user -> user.getLevel() == level)
+            .filter(user -> normalize(child.getProvinceName()).equals(normalize(user.getProvinceName())))
+            .filter(user -> level == DistUserLevel.PROVINCE_AGENT
+                || normalize(child.getCityName()).equals(normalize(user.getCityName())))
+            .toList();
+        return matches.size() == 1 ? matches.get(0) : null;
     }
 
     /**
@@ -259,10 +321,22 @@ public class DistOrganizationTreeServiceImpl extends ServiceImpl<DistOrganizatio
         if (province != null) {
             PlaceholderSpec cityPlaceholder = placeholder(placeholders, "city", store, province.getId());
             visualParents.put(cityPlaceholder.id(), province.getId());
-            // 省代存在但市代缺失时只补最近缺失的市代层，门店直接挂在该占位节点下；
-            // 不再额外制造区代占位，避免路径比真实组织多出一层。
-            visualParents.put(storeUser.getId(), cityPlaceholder.id());
+            PlaceholderSpec districtPlaceholder = placeholder(placeholders, "district", store, cityPlaceholder.id());
+            visualParents.put(districtPlaceholder.id(), cityPlaceholder.id());
+            visualParents.put(storeUser.getId(), districtPlaceholder.id());
+            return;
         }
+        Long actualParentId = visualParents.get(storeUser.getId());
+        PlaceholderSpec provincePlaceholder = placeholder(placeholders, "province", store.getProvinceName(),
+            null, null, actualParentId);
+        PlaceholderSpec cityPlaceholder = placeholder(placeholders, "city", store.getProvinceName(),
+            store.getCityName(), null, provincePlaceholder.id());
+        PlaceholderSpec districtPlaceholder = placeholder(placeholders, "district", store,
+            cityPlaceholder.id());
+        visualParents.put(provincePlaceholder.id(), actualParentId);
+        visualParents.put(cityPlaceholder.id(), provincePlaceholder.id());
+        visualParents.put(districtPlaceholder.id(), cityPlaceholder.id());
+        visualParents.put(storeUser.getId(), districtPlaceholder.id());
     }
 
     private DistUser findUniqueRegionalAgent(DistStore store, Collection<DistUser> users, DistUserLevel level) {
@@ -315,28 +389,43 @@ public class DistOrganizationTreeServiceImpl extends ServiceImpl<DistOrganizatio
 
     private PlaceholderSpec placeholder(Map<String, PlaceholderSpec> placeholders, String type,
                                         DistStore store, Long parentId) {
-        String key = type + "|" + normalize(store.getProvinceName()) + "|" + normalize(store.getCityName())
-            + ("district".equals(type) ? "|" + normalize(store.getDistrictName()) : "");
+        return placeholder(placeholders, type, store.getProvinceName(), store.getCityName(),
+            "district".equals(type) ? store.getDistrictName() : null, parentId);
+    }
+
+    private PlaceholderSpec placeholder(Map<String, PlaceholderSpec> placeholders, String type,
+                                        String provinceName, String cityName, String districtName,
+                                        Long parentId) {
+        String key = type + "|" + normalize(provinceName) + "|" + normalize(cityName)
+            + ("district".equals(type) ? "|" + normalize(districtName) : "");
         return placeholders.computeIfAbsent(key, ignored -> new PlaceholderSpec(
-            stableNegativeId(key), type, store.getProvinceName(), store.getCityName(),
-            "district".equals(type) ? store.getDistrictName() : null, parentId));
+            stableNegativeId(key), type, provinceName, cityName, districtName, parentId));
     }
 
     private DistUserTreeNodeVO toPlaceholderNode(PlaceholderSpec spec) {
         DistUserTreeNodeVO node = new DistUserTreeNodeVO();
         node.setId(spec.id());
         node.setPlaceholder(true);
-        node.setPlaceholderType("city".equals(spec.type())
-            ? DistUserRoleType.CITY_AGENT.getCode() : DistUserRoleType.DISTRICT_AGENT.getCode());
+        node.setPlaceholderType(switch (spec.type()) {
+            case "province" -> DistUserRoleType.PROVINCE_AGENT.getCode();
+            case "city" -> DistUserRoleType.CITY_AGENT.getCode();
+            default -> DistUserRoleType.DISTRICT_AGENT.getCode();
+        });
         node.setRoleType(node.getPlaceholderType());
-        node.setLevel("city".equals(spec.type())
-            ? DistUserLevel.CITY_AGENT.getCode() : DistUserLevel.DISTRICT_AGENT.getCode());
+        node.setLevel(switch (spec.type()) {
+            case "province" -> DistUserLevel.PROVINCE_AGENT.getCode();
+            case "city" -> DistUserLevel.CITY_AGENT.getCode();
+            default -> DistUserLevel.DISTRICT_AGENT.getCode();
+        });
         node.setProvinceName(spec.provinceName());
         node.setCityName(spec.cityName());
         node.setDistrictName(spec.districtName());
-        node.setLabel("city".equals(spec.type())
-            ? spec.cityName() + " / 待配置市代"
-            : spec.districtName() + " / 待配置区代");
+        node.setState("account_missing");
+        node.setLabel(switch (spec.type()) {
+            case "province" -> spec.provinceName() + " / 待配置省代";
+            case "city" -> spec.cityName() + " / 待配置市代";
+            default -> spec.districtName() + " / 待配置区代";
+        });
         node.setChildrenCount(0);
         node.setHasChildren(false);
         node.setLeaf(true);

@@ -13,6 +13,8 @@ import com.ruoyi.server.entity.domain.DistContractParticipant;
 import com.ruoyi.server.entity.domain.DistContractSignRecord;
 import com.ruoyi.server.entity.domain.DistCompany;
 import com.ruoyi.server.entity.domain.DistContractFlowConfig;
+import com.ruoyi.server.entity.domain.DistCompanyContractTemplate;
+import com.ruoyi.server.entity.domain.DistContractTemplate;
 import com.ruoyi.server.entity.dto.ContractManageQueryDTO;
 import com.ruoyi.server.entity.vo.ContractManageDetailVO;
 import com.ruoyi.server.entity.vo.ContractManageExportVO;
@@ -25,6 +27,8 @@ import com.ruoyi.server.mapper.DistContractParticipantMapper;
 import com.ruoyi.server.mapper.DistContractSignRecordMapper;
 import com.ruoyi.server.mapper.DistCompanyMapper;
 import com.ruoyi.server.mapper.DistContractFlowConfigMapper;
+import com.ruoyi.server.mapper.DistCompanyContractTemplateMapper;
+import com.ruoyi.server.mapper.DistContractTemplateMapper;
 import com.ruoyi.extend.qizong.service.impl.QizongElectronicSignProvider;
 import com.ruoyi.common.exception.ServiceException;
 import lombok.RequiredArgsConstructor;
@@ -51,6 +55,8 @@ public class ContractManagementService {
     private final ElectronicSignProviderRegistry electronicSignProviderRegistry;
     private final DistCompanyMapper companyMapper;
     private final DistContractFlowConfigMapper flowConfigMapper;
+    private final DistCompanyContractTemplateMapper companyTemplateMapper;
+    private final DistContractTemplateMapper templateMapper;
     private final QizongElectronicSignProvider qizongProvider;
 
     public IPage<ContractManageVO> listPage(ContractManageQueryDTO query) {
@@ -106,6 +112,23 @@ public class ContractManagementService {
         result.setArchiveRetryCount(record.getArchiveRetryCount());
         result.setArchiveNextRetryAt(record.getArchiveNextRetryAt());
         result.setArchiveError(record.getArchiveError());
+        boolean templateComplete = org.apache.commons.lang3.StringUtils.isNotBlank(record.getTemplateCode())
+            && org.apache.commons.lang3.StringUtils.isNotBlank(record.getTemplateVersion())
+            && org.apache.commons.lang3.StringUtils.isNotBlank(record.getOrganizationRoleKey())
+            && (org.apache.commons.lang3.StringUtils.isNotBlank(record.getPersonRoleKey())
+                || org.apache.commons.lang3.StringUtils.isNotBlank(record.getCounterpartyOrganizationRoleKey()));
+        boolean subjectComplete = record.getCompanyId() != null
+            && org.apache.commons.lang3.StringUtils.isNotBlank(record.getCompanyTenantId())
+            && org.apache.commons.lang3.StringUtils.isNotBlank(record.getSealId());
+        result.setTemplateSnapshotComplete(templateComplete);
+        result.setSubjectSnapshotComplete(subjectComplete);
+        boolean pendingWithoutFlow = record.getContractStatus() == ContractStatus.PENDING_SIGN
+            && org.apache.commons.lang3.StringUtils.isBlank(record.getProviderFlowId());
+        result.setSigningAllowed(!pendingWithoutFlow || (templateComplete && subjectComplete));
+        if (pendingWithoutFlow && (!templateComplete || !subjectComplete)) {
+            result.setBlockingReason("合同快照不完整，请后台取消后重新生成");
+            result.setSuggestedAction("ADMIN_CANCEL_AND_RECREATE");
+        }
         result.setParticipants(participantMapper.selectList(new LambdaQueryWrapper<DistContractParticipant>()
             .eq(DistContractParticipant::getContractRecordId, recordId)
             .orderByAsc(DistContractParticipant::getSignOrder)).stream().map(this::toParticipantVo).toList());
@@ -179,7 +202,43 @@ public class ContractManagementService {
             )).toList());
         result.put("managementMode", "企宗电子签控制台 + 本系统主体/模板映射");
         result.put("legacyFlowConfigRuntime", false);
+        result.put("templateMappings", templateMappingDiagnostics());
+        result.put("pendingRepairCount", contractMapper.selectCount(new LambdaQueryWrapper<DistContractSignRecord>()
+            .eq(DistContractSignRecord::getContractStatus, ContractStatus.PENDING_SIGN)
+            .isNull(DistContractSignRecord::getProviderFlowId)
+            .and(wrapper -> wrapper.isNull(DistContractSignRecord::getTemplateCode)
+                .or().eq(DistContractSignRecord::getTemplateCode, "")
+                .or().isNull(DistContractSignRecord::getCompanyId))));
         return result;
+    }
+
+    private List<Map<String, Object>> templateMappingDiagnostics() {
+        return companyMapper.selectList(new LambdaQueryWrapper<DistCompany>()
+            .eq(DistCompany::getCompanyType, "group")
+            .isNull(DistCompany::getParentId)
+            .eq(DistCompany::getStatus, "0")
+            .orderByAsc(DistCompany::getId)).stream().flatMap(company ->
+            java.util.Arrays.stream(ContractType.values()).map(type -> {
+                List<DistCompanyContractTemplate> bindings = companyTemplateMapper.selectList(
+                    new LambdaQueryWrapper<DistCompanyContractTemplate>()
+                        .eq(DistCompanyContractTemplate::getCompanyId, company.getId())
+                        .eq(DistCompanyContractTemplate::getTemplateKey, type.getValue())
+                        .eq(DistCompanyContractTemplate::getEnabled, "1"));
+                DistContractTemplate template = bindings.size() == 1
+                    ? templateMapper.selectById(bindings.get(0).getTemplateId()) : null;
+                Map<String, Object> item = new LinkedHashMap<>();
+                item.put("companyId", company.getId());
+                item.put("companyName", company.getCompanyName());
+                item.put("contractType", type.getValue());
+                item.put("bindingCount", bindings.size());
+                item.put("templateId", template == null ? null : template.getId());
+                item.put("templateCode", template == null ? null : template.getTemplateCode());
+                item.put("templateVersion", template == null ? null : template.getTemplateVersion());
+                item.put("templateEnabled", template != null && "1".equals(template.getEnabled()));
+                item.put("ready", bindings.size() == 1 && template != null
+                    && "qizong".equals(template.getProviderCode()) && "1".equals(template.getEnabled()));
+                return item;
+            })).toList();
     }
 
     /** 查询企宗模板角色，供后台维护主体×模板映射时核对使用。 */

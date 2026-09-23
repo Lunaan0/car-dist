@@ -15,6 +15,7 @@ import com.ruoyi.common.constant.HttpStatus;
 import com.ruoyi.common.core.domain.AjaxResult;
 import com.ruoyi.common.core.text.Convert;
 import com.ruoyi.common.exception.DemoModeException;
+import com.ruoyi.common.exception.ContractConfigurationException;
 import com.ruoyi.common.exception.ServiceException;
 import com.ruoyi.common.utils.StringUtils;
 import com.ruoyi.common.utils.html.EscapeUtil;
@@ -50,6 +51,22 @@ public class GlobalExceptionHandler
         String requestURI = request.getRequestURI();
         log.error("请求地址'{}',不支持'{}'请求", requestURI, e.getMethod());
         return AjaxResult.error(e.getMessage());
+    }
+
+    /**
+     * 业务异常
+     */
+    @ExceptionHandler(ContractConfigurationException.class)
+    public AjaxResult handleContractConfigurationException(ContractConfigurationException e,
+            HttpServletRequest request)
+    {
+        log.warn("请求地址'{}',合同配置校验未通过 [{}]: {}", request.getRequestURI(), e.getErrorCode(), e.getMessage());
+        java.util.Map<String, Object> data = new java.util.LinkedHashMap<>();
+        data.put("errorCode", e.getErrorCode());
+        data.putAll(e.getContext());
+        return AjaxResult.error(e.getMessage(), data)
+            .put("errorCode", e.getErrorCode())
+            .put("action", e.getContext().get("action"));
     }
 
     /**

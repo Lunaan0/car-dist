@@ -15,6 +15,10 @@ public class ElectronicContractLaunchVO {
     private Integer channelVersion;
     private String remoteStage;
     private String message;
+    /** 可供 App 稳定分流的合同错误编码，仅 BLOCKED 或接口异常场景使用。 */
+    private String errorCode;
+    /** 后台处理建议，例如 ADMIN_CANCEL_AND_RECREATE。 */
+    private String action;
     private Boolean actionEnabled;
     private String providerFlowId;
     private ElectronicContractMiniProgramVO miniProgram;

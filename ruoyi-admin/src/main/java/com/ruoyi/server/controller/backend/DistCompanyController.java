@@ -3,14 +3,17 @@ package com.ruoyi.server.controller.backend;
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.ruoyi.server.entity.domain.DistContractTemplate;
 import com.ruoyi.server.entity.domain.DistContractTemplateFixedValue;
+import com.ruoyi.server.entity.domain.DistContractTemplateDateRule;
 import com.ruoyi.server.entity.dto.DistCompanySaveDTO;
 import com.ruoyi.server.entity.dto.DistContractTemplateSaveDTO;
 import com.ruoyi.server.entity.dto.DistContractTemplateFixedValueSaveDTO;
+import com.ruoyi.server.entity.dto.DistContractTemplateDateRuleSaveDTO;
 import com.ruoyi.server.entity.vo.DistCompanyManageVO;
 import com.ruoyi.server.entity.vo.DistCompanyOptionVO;
 import com.ruoyi.server.entity.vo.DistCompanyTemplateValidationVO;
 import com.ruoyi.server.entity.vo.DistContractTemplateFieldSourceVO;
 import com.ruoyi.server.service.IDistCompanyService;
+import com.ruoyi.server.service.ContractTemplateDateRuleService;
 import com.ruoyi.common.annotation.Log;
 import com.ruoyi.common.core.domain.Result;
 import com.ruoyi.common.enums.BusinessType;
@@ -42,6 +45,7 @@ import java.util.List;
 public class DistCompanyController {
 
     private final IDistCompanyService companyService;
+    private final ContractTemplateDateRuleService dateRuleService;
     private final ObjectStorageService objectStorageService;
 
     @PreAuthorize("@ss.hasPermi('dist:company:list')")
@@ -183,6 +187,35 @@ public class DistCompanyController {
     @DeleteMapping("/template-fixed-values/{id}")
     public Result<Void> removeTemplateFixedValue(@PathVariable Long id) {
         companyService.removeTemplateFixedValue(id);
+        return Result.success();
+    }
+
+    @PreAuthorize("@ss.hasPermi('dist:company:list')")
+    @GetMapping("/template-date-rules/list")
+    public Result<List<DistContractTemplateDateRule>> templateDateRules(
+            @RequestParam(required = false) String templateKey) {
+        return Result.success(dateRuleService.list(templateKey));
+    }
+
+    @Log(title = "合同模板日期规则维护", businessType = BusinessType.UPDATE)
+    @PreAuthorize("@ss.hasPermi('dist:company:edit')")
+    @PostMapping("/template-date-rules")
+    public Result<Long> addTemplateDateRule(@Valid @RequestBody DistContractTemplateDateRuleSaveDTO dto) {
+        return Result.success(dateRuleService.save(dto));
+    }
+
+    @Log(title = "合同模板日期规则维护", businessType = BusinessType.UPDATE)
+    @PreAuthorize("@ss.hasPermi('dist:company:edit')")
+    @PutMapping("/template-date-rules")
+    public Result<Long> editTemplateDateRule(@Valid @RequestBody DistContractTemplateDateRuleSaveDTO dto) {
+        return Result.success(dateRuleService.save(dto));
+    }
+
+    @Log(title = "合同模板日期规则维护", businessType = BusinessType.DELETE)
+    @PreAuthorize("@ss.hasPermi('dist:company:remove')")
+    @DeleteMapping("/template-date-rules/{id}")
+    public Result<Void> removeTemplateDateRule(@PathVariable Long id) {
+        dateRuleService.remove(id);
         return Result.success();
     }
 }

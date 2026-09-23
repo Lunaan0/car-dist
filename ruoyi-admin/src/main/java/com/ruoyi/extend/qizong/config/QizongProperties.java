@@ -31,8 +31,8 @@ public class QizongProperties {
     /** 企宗电子签微信小程序 AppId。企宗接口文档当前给出的值为 wxa023b292fd19d41d。 */
     private String miniProgramAppId = "wxa023b292fd19d41d";
     /**
-     * 原生 App 调起微信小程序时使用的原始 ID。未单独配置时沿用企宗文档提供的 AppId，
-     * 以兼容企宗当前文档；若企宗提供 gh_ 原始 ID，可通过部署配置覆盖。
+     * 原生 App 调起微信小程序时使用的原始 ID。企宗文档当前将其写作 wxa... AppId，
+     * 因此未单独配置时允许沿用 miniProgramAppId；若企宗后续提供独立原始 ID，可覆盖此值。
      */
     private String miniProgramOriginalId;
     /** PDF 未提供回调签名字段；该值用于部署侧回调入口的额外令牌校验（可选）。 */
@@ -45,6 +45,7 @@ public class QizongProperties {
 
     public String effectiveMiniProgramOriginalId() {
         return miniProgramOriginalId == null || miniProgramOriginalId.isBlank()
-            ? miniProgramAppId : miniProgramOriginalId.trim();
+            ? (miniProgramAppId == null ? "" : miniProgramAppId.trim())
+            : miniProgramOriginalId.trim();
     }
 }

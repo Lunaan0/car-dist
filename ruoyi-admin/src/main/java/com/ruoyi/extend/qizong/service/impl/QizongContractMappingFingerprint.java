@@ -50,7 +50,10 @@ public final class QizongContractMappingFingerprint {
     private static String mappingSortKey(DistContractTemplateFieldMapping mapping) {
         return String.join("\u001f", value(mapping.getComponentId()), value(mapping.getSourceKey()),
             value(mapping.getValueType()), value(mapping.getTransformType()), value(mapping.getRequired()),
-            value(mapping.getDefaultValue()), value(mapping.getEnabled()));
+            value(mapping.getDefaultValue()), value(mapping.getEnabled()),
+            value(mapping.getDateRuleId()), value(mapping.getDatePart()),
+            value(mapping.getDateOffsetUnit()), value(mapping.getDateOffsetValue()),
+            value(mapping.getOptionMappings()));
     }
 
     private static String value(Object value) {

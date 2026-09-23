@@ -58,6 +58,12 @@ public class SysBusinessNoticeBridgeService
     public void publish(String sceneCode, String outId, String title, String content,
                         Long storeId, String businessNo)
     {
+        if ("store_agent_upgrade_submitted".equals(sceneCode)) {
+            // 区域资格由拥有后台审核权限的管理员办理；没有专属业务部门，不能误投给车源或财务岗位。
+            publishToDepartments(sceneCode, outId, List.of(), title, content,
+                deriveMetadata(sceneCode, outId), true);
+            return;
+        }
         List<String> departmentNames = resolveDepartmentNames(sceneCode, outId);
         if (departmentNames == null)
         {
@@ -70,7 +76,8 @@ public class SysBusinessNoticeBridgeService
      * 将一条业务通知发送给调用方明确指定的后台部门。
      *
      * <p>订单编排需要根据当前可办理任务选择金融、保险、牌证、车源或财务部门，无法仅通过
-     * 粗粒度场景编码静态推断。显式部门列表为空时直接跳过，防止范围记录缺失后退化成全员公告。</p>
+     * 粗粒度场景编码静态推断。显式部门列表为空时直接跳过；仅管理员专属场景可以在明确指定
+     * includeSuperAdmin 时不绑定部门，避免范围记录缺失后退化成全员公告。</p>
      */
     @Transactional(rollbackFor = Exception.class)
     public void publishToDepartments(String sceneCode, String outId, List<String> departmentNames,
@@ -125,7 +132,7 @@ public class SysBusinessNoticeBridgeService
             .filter(StringUtils::isNotEmpty)
             .distinct()
             .toList();
-        if (normalizedDepartmentNames.isEmpty())
+        if (normalizedDepartmentNames.isEmpty() && !includeSuperAdmin)
         {
             return;
         }
@@ -153,12 +160,13 @@ public class SysBusinessNoticeBridgeService
             throw new ServiceException("绑定后台业务通知失败");
         }
 
-        int boundDepartments = sysBusinessNoticeMapper.insertNoticeDepartments(
-            notice.getNoticeId(), normalizedDepartmentNames);
-        if (boundDepartments != normalizedDepartmentNames.size())
-        {
-            // 部门缺失时整体回滚，防止一条本应定向的业务通知因范围为空而退化成全员可见。
-            throw new ServiceException("后台业务通知部门范围配置不完整");
+        if (!normalizedDepartmentNames.isEmpty()) {
+            int boundDepartments = sysBusinessNoticeMapper.insertNoticeDepartments(
+                notice.getNoticeId(), normalizedDepartmentNames);
+            if (boundDepartments != normalizedDepartmentNames.size()) {
+                // 部门缺失时整体回滚，防止一条本应定向的业务通知因范围为空而退化成全员可见。
+                throw new ServiceException("后台业务通知部门范围配置不完整");
+            }
         }
         if (recipientService != null) {
             int recipientCount = recipientService.createRecipients(notice.getNoticeId(),
@@ -358,7 +366,8 @@ public class SysBusinessNoticeBridgeService
     {
         return switch (sceneCode)
         {
-            case "order", "order_department_task", "after_sale", "withdrawal", "exception" -> "pending";
+            case "order", "order_department_task", "after_sale", "withdrawal", "exception",
+                "store_agent_upgrade_submitted" -> "pending";
             // 分配和状态变化是历史告知；只有跟进计划逾期需要后台人员实际处理。
             case "lead" -> outId != null && outId.startsWith("lead-followup-overdue:")
                 ? "pending" : "completed";
@@ -387,6 +396,7 @@ public class SysBusinessNoticeBridgeService
                     ? "rescue_order" : "after_sale_case";
             case "withdrawal" -> "withdrawal";
             case "commission" -> "commission_settlement";
+            case "store_agent_upgrade_submitted" -> "region_promotion_application";
             default -> sceneCode;
         };
         Long aggregateId = null;
@@ -413,6 +423,7 @@ public class SysBusinessNoticeBridgeService
                     ? "/dist/serviceOrder?orderType=rescue&orderId=" + aggregateId
                     : "/dist/afterSale/detail?id=" + aggregateId;
             case "withdrawal" -> "/dist/finance/withdrawal?id=" + aggregateId;
+            case "store_agent_upgrade_submitted" -> "/distCompanyAgent/storeAgentUpgrade";
             default -> null;
         };
         return new EventMetadata(sceneCode + "." + eventToken, sceneCode, aggregateType, aggregateId, null, null,

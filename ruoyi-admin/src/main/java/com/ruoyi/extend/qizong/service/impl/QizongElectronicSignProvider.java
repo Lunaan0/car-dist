@@ -212,7 +212,7 @@ public class QizongElectronicSignProvider implements ElectronicSignProvider {
             flowInfo.put("templateId", record.getTemplateCode());
             flowInfo.put("flowDescription", limit(record.getContractTitle(), 1000));
             applyFrozenFlowOptions(record, flowInfo);
-            flowInfo.put("components", buildComponents(record));
+            flowInfo.put("components", buildComponents(record, remoteTemplate));
             flowInfo.put("flowApproverInfo", buildApprovers(record, participants));
             flowInfo.put("customerData", customerData);
             flowInfo.put("autoCancel", true);
@@ -537,6 +537,12 @@ public class QizongElectronicSignProvider implements ElectronicSignProvider {
                 if (!isEnabled(mapping.path("enabled"))) continue;
                 String key = firstNonBlank(text(mapping, "componentId", null),
                     text(mapping, "componentName", null));
+                JsonNode anyComponent = findAnyComponent(template, key);
+                if (isParticipantComponent(anyComponent)) {
+                    // 历史合同可能把参与方控件误存进字段映射；参与方由 flowApproverInfo
+                    // 统一填写，直接忽略该旧映射，避免把它作为普通 components 发给企宗。
+                    continue;
+                }
                 JsonNode component = findPromoterComponent(template, key);
                 if (blank(key) || component == null) {
                     throw new ServiceException("企宗模板缺少配置的填写控件：" + key);
@@ -546,16 +552,15 @@ public class QizongElectronicSignProvider implements ElectronicSignProvider {
             JsonNode remoteComponents = template.path("components");
             if (remoteComponents.isArray()) {
                 for (JsonNode component : remoteComponents) {
-                    if (!isComponentRequired(component)) continue;
+                    if (!isComponentRequired(component) || isParticipantComponent(component)) continue;
                     String key = firstNonBlank(text(component, "componentId", null),
                         text(component, "componentName", null));
                     JsonNode mapping = findEnabledMapping(mappings, component);
                     if (mapping == null) {
                         throw new ServiceException("企宗模板必填控件未配置映射：" + key);
                     }
-                    if (!mapping.path("required").asBoolean(false)) {
-                        throw new ServiceException("企宗模板必填控件映射必须标记为必填：" + key);
-                    }
+                    // 必填属性以企宗当前模板为准。后台映射的 required 是本地附加约束，
+                    // 旧合同快照为 false 时也不能阻止已映射的远端必填控件发起签署。
                 }
             }
         } catch (ServiceException exception) {
@@ -573,10 +578,27 @@ public class QizongElectronicSignProvider implements ElectronicSignProvider {
         for (JsonNode component : components) {
             if (Objects.equals(key, text(component, "componentId", null))
                 || Objects.equals(key, text(component, "componentName", null))) {
+                if (isParticipantComponent(component)) return null;
                 return component;
             }
         }
         return null;
+    }
+
+    /** 参与方控件由 flowApproverInfo 填充，不能作为普通 components 提交。 */
+    private JsonNode findAnyComponent(JsonNode template, String key) {
+        if (blank(key)) return null;
+        JsonNode components = template.path("components");
+        if (!components.isArray()) return null;
+        for (JsonNode component : components) {
+            if (Objects.equals(key, text(component, "componentId", null))
+                || Objects.equals(key, text(component, "componentName", null))) return component;
+        }
+        return null;
+    }
+
+    private boolean isParticipantComponent(JsonNode component) {
+        return component != null && !blank(text(component, "componentRecipientId", null));
     }
 
     private JsonNode findEnabledMapping(JsonNode mappings, JsonNode component) {
@@ -601,6 +623,12 @@ public class QizongElectronicSignProvider implements ElectronicSignProvider {
             throw new ServiceException("企宗模板控件类型缺失：" + key);
         }
         String normalizedType = componentType.toUpperCase(Locale.ROOT);
+        if (mapping.hasNonNull("optionMappings") && !mapping.path("optionMappings").asText().isBlank()) {
+            if (!"SELECTOR".equals(normalizedType)) {
+                throw new ServiceException("单选选项映射只能用于企宗 SELECTOR 控件：" + key);
+            }
+            return;
+        }
         if (UNSUPPORTED_FILE_COMPONENT_TYPES.contains(normalizedType)) {
             throw new ServiceException("企宗模板图片或附件控件暂不支持自动填充：" + key);
         }
@@ -630,12 +658,21 @@ public class QizongElectronicSignProvider implements ElectronicSignProvider {
     }
 
     private boolean isComponentRequired(JsonNode component) {
-        JsonNode value = component == null ? null : component.get("componentRequired");
+        JsonNode value = firstPresent(component, "componentRequired", "required", "isRequired", "mustFill");
         if (value == null || value.isNull()) return false;
         if (value.isBoolean()) return value.asBoolean();
         if (value.isNumber()) return value.asInt() != 0;
         String text = value.asText();
         return "1".equals(text) || "true".equalsIgnoreCase(text) || "yes".equalsIgnoreCase(text);
+    }
+
+    private JsonNode firstPresent(JsonNode node, String... names) {
+        if (node == null || names == null) return null;
+        for (String name : names) {
+            JsonNode value = node.get(name);
+            if (value != null && !value.isNull()) return value;
+        }
+        return null;
     }
 
     private boolean isEnabled(JsonNode value) {
@@ -740,7 +777,7 @@ public class QizongElectronicSignProvider implements ElectronicSignProvider {
         return links.size() == 1 ? links.get(0) : null;
     }
 
-    private List<Map<String, Object>> buildComponents(DistContractSignRecord record) {
+    private List<Map<String, Object>> buildComponents(DistContractSignRecord record, JsonNode remoteTemplate) {
         List<Map<String, Object>> result = new ArrayList<>();
         if (blank(record.getContentSnapshot())) return result;
         try {
@@ -753,27 +790,54 @@ public class QizongElectronicSignProvider implements ElectronicSignProvider {
                 String key = firstNonBlank(text(mapping, "componentId", null), text(mapping, "componentName", null));
                 String sourceKey = text(mapping, "sourceKey", null);
                 if (blank(key)) throw new ServiceException("企宗模板字段映射缺少控件 ID");
-                boolean required = mapping.path("required").asBoolean(false);
-                JsonNode value = !blank(sourceKey) ? snapshot.get(sourceKey) : null;
-                if (value == null || value.isNull() || value.isContainerNode()
+                JsonNode anyComponent = findAnyComponent(remoteTemplate, key);
+                if (isParticipantComponent(anyComponent)) {
+                    continue;
+                }
+                JsonNode remoteComponent = findPromoterComponent(remoteTemplate, key);
+                boolean required = mapping.path("required").asBoolean(false)
+                    || isComponentRequired(remoteComponent);
+                JsonNode value = mapping.hasNonNull("dateRuleId")
+                    ? snapshot.path("relativeDates").path(mapping.get("dateRuleId").asText())
+                        .path(text(mapping, "datePart", "FULL_DATE"))
+                    : (!blank(sourceKey) ? snapshot.get(sourceKey) : null);
+                String optionMappings = text(mapping, "optionMappings", null);
+                boolean optionMode = !blank(optionMappings);
+                if (value == null || value.isMissingNode() || value.isNull() || value.isContainerNode()
                     || (value.isTextual() && value.asText().isBlank())) {
                     String defaultValue = text(mapping, "defaultValue", null);
-                    if (!blank(defaultValue)) {
+                    if (!optionMode && !blank(defaultValue)) {
                         value = objectMapper.getNodeFactory().textNode(defaultValue);
                     }
                 }
-                if (value == null || value.isNull() || value.isContainerNode()
+                if (value == null || value.isMissingNode() || value.isNull() || value.isContainerNode()
                     || (value.isTextual() && value.asText().isBlank())) {
-                    if (required) {
-                        throw new ServiceException("企宗模板必填控件缺少业务值：" + key);
+                    if (required || optionMode) {
+                        String recordHint = firstNonBlank(record.getContractNo(),
+                            record.getId() == null ? null : String.valueOf(record.getId()));
+                        String detail = "控件=" + key
+                            + (blank(sourceKey) ? "，未配置业务字段" : "，业务字段=" + sourceKey)
+                            + "，合同=" + defaultString(recordHint)
+                            + "。请配置有值的业务字段或固定值；历史合同需重新生成业务快照";
+                        throw new ServiceException(optionMode
+                            ? "企宗单选控件缺少业务值：" + detail : "企宗模板必填控件缺少业务值：" + detail);
                     }
                     continue;
+                }
+                String componentValue;
+                if (optionMode) {
+                    if (remoteComponent == null || !"SELECTOR".equalsIgnoreCase(text(remoteComponent, "componentType", ""))) {
+                        throw new ServiceException("单选选项映射只能用于企宗 SELECTOR 控件：" + key);
+                    }
+                    componentValue = resolveOptionValue(value, optionMappings, key);
+                } else {
+                    componentValue = transformComponentValue(value, mapping, key);
                 }
                 Map<String, Object> component = new LinkedHashMap<>();
                 String componentId = text(mapping, "componentId", null);
                 if (!blank(componentId)) component.put("componentId", componentId);
                 else component.put("componentName", key);
-                component.put("componentValue", transformComponentValue(value, mapping, key));
+                component.put("componentValue", componentValue);
                 result.add(component);
             }
             return result;
@@ -884,6 +948,29 @@ public class QizongElectronicSignProvider implements ElectronicSignProvider {
         }
         agent.put("operator", Map.of("openId", enterprise.operatorOpenId()));
         return agent;
+    }
+
+    private String resolveOptionValue(JsonNode value, String optionMappings, String componentKey) {
+        if (!value.isValueNode() || value.asText().isBlank()) {
+            throw new ServiceException("企宗单选控件业务值无效：" + componentKey);
+        }
+        try {
+            JsonNode options = objectMapper.readTree(optionMappings);
+            if (!options.isArray()) throw new ServiceException("企宗单选选项映射快照格式无效：" + componentKey);
+            String sourceValue = value.asText();
+            for (JsonNode option : options) {
+                if (Objects.equals(sourceValue, text(option, "sourceValue", null))) {
+                    String optionName = text(option, "optionName", null);
+                    if (blank(optionName)) throw new ServiceException("企宗单选目标选项名称为空：" + componentKey);
+                    return optionName;
+                }
+            }
+            throw new ServiceException("企宗单选业务值未配置选项映射：" + componentKey + "（" + sourceValue + "）");
+        } catch (ServiceException exception) {
+            throw exception;
+        } catch (Exception exception) {
+            throw new ServiceException("企宗单选选项映射快照格式无效：" + componentKey);
+        }
     }
 
     private boolean isPromoter(DistContractSignRecord record, DistContractParticipant participant) {

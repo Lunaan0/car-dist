@@ -255,7 +255,7 @@ public class AgentActivationService {
         result.put("signingReady", companyBindingReady && groupCompany != null
             && templateReady && (simulationEnabled || qizongReady));
         // 真实模式下 simulationEnabled 必须为 false，且集团总部需通过企宗主体校验；
-        // 当前合同模板是否已通过联机校验，最终由签署服务按冻结模板再次收口。
+        // 签署服务会按冻结模板实时查询企宗；后台联机校验仅供配置诊断。
         result.put("activationStatus", activation == null ? PREPARING : activation.getActivationStatus());
         result.put("contractRecordId", activation == null ? null : activation.getContractRecordId());
         result.put("activatedAt", activation == null ? null : activation.getActivatedAt());

@@ -205,10 +205,14 @@ spring:
           max-wait: -1ms
 
 
-# 微信小程序配置
+# 微信配置：小程序与原生 App 使用各自的登录凭据
 wechat:
   app-id: ${WECHAT_APP_ID:}
   app-secret: ${WECHAT_APP_SECRET:}
+  # 原生 App 登录使用微信开放平台移动应用凭据，与小程序登录凭据分开配置。
+  mobile-app:
+    app-id: ${WECHAT_MOBILE_APP_APP_ID:}
+    app-secret: ${WECHAT_MOBILE_APP_APP_SECRET:}
   subscribe:
     permanent-template-ids: ${WECHAT_SUBSCRIBE_PERMANENT_TEMPLATE_IDS:}
     # mock 为默认开发模式，只写通知日志；将 WECHAT_SUBSCRIBE_MODE 改为 wechat 即启用真实发送。

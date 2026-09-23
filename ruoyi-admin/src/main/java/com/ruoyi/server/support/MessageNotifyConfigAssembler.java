@@ -25,14 +25,15 @@ import java.util.Set;
 public class MessageNotifyConfigAssembler {
 
     private static final String CONFIG_DESCRIPTION =
-        "统一维护订单、订单部门待办、线索、售后、续保、佣金、提现、业绩、系统公告、权益、异常任务、维保改期、技师派单、技师接单提醒、车辆保养、月供逾期、月供到期、门店新人申请、营销主管审批结果和正式双证驳回二十类消息的触达规则、文案模板与推送时机";
+        "统一维护订单、订单部门待办、线索、售后、续保、佣金、提现、业绩、系统公告、权益、异常任务、维保改期、技师派单、技师接单提醒、车辆保养、月供逾期、月供到期、门店新人申请、营销主管审批结果、正式双证驳回和门店代理升级申请二十一类消息的触达规则、文案模板与推送时机";
     private static final List<String> SCENE_ORDER = List.of(
         "order", "lead", "after_sale", "insurance_renewal", "commission", "withdrawal", "performance",
         "system_announcement", "benefit", "exception", "order_department_task", "maintenance_appointment_change", "technician_order_assignment",
         "technician_order_reminder",
         "vehicle_maintenance_due",
         "repayment_overdue", "repayment_due_reminder", "store_staff_application",
-        "marketing_manager_application_result", "owner_license_formal_doc_rejected");
+        "marketing_manager_application_result", "owner_license_formal_doc_rejected",
+        "store_agent_upgrade_submitted");
 
     /**
      * 标准场景的唯一变量目录。运行时生产者、模板保存校验和配置页选择器均以这里的 key 为契约，
@@ -58,7 +59,8 @@ public class MessageNotifyConfigAssembler {
         Map.entry("repayment_due_reminder", variables("vehicleName", "车辆名称", "periodNo", "期数", "dueDate", "应还日期")),
         Map.entry("store_staff_application", variables("applicantName", "申请人", "applicationRole", "申请角色", "storeName", "申请门店")),
         Map.entry("marketing_manager_application_result", variables("reviewResult", "审核结果", "reviewRemark", "审核说明")),
-        Map.entry("owner_license_formal_doc_rejected", variables("documentName", "资料名称", "reviewRemark", "驳回原因"))
+        Map.entry("owner_license_formal_doc_rejected", variables("documentName", "资料名称", "reviewRemark", "驳回原因")),
+        Map.entry("store_agent_upgrade_submitted", variables("storeName", "申请门店"))
     );
     /**
      * 月供场景由金融模块人工触发，但仍必须纳入统一通知配置的完整目录。
@@ -434,6 +436,9 @@ public class MessageNotifyConfigAssembler {
         if ("store_staff_application".equals(sceneCode)) {
             return withTemplateVariables(buildStoreStaffApplicationScene());
         }
+        if ("store_agent_upgrade_submitted".equals(sceneCode)) {
+            return withTemplateVariables(buildStoreAgentUpgradeSubmittedScene());
+        }
         if ("marketing_manager_application_result".equals(sceneCode)) {
             return withTemplateVariables(buildMarketingManagerApplicationResultScene());
         }
@@ -632,6 +637,29 @@ public class MessageNotifyConfigAssembler {
         return scene;
     }
 
+    /** 区域资格申请提交后使用数据库中的场景开关和文案，保留后台审核提醒的配置入口。 */
+    private DistMessageNotifySceneDTO buildStoreAgentUpgradeSubmittedScene() {
+        DistMessageNotifySceneDTO scene = new DistMessageNotifySceneDTO();
+        scene.setSceneCode("store_agent_upgrade_submitted");
+        scene.setSceneName("门店代理升级申请");
+        scene.setBusinessTypeCode("store_agent_upgrade");
+        scene.setBusinessTypeName("门店升级代理");
+        scene.setSceneDescription("门店提交区域公司资格申请后提醒后台审核人员");
+        scene.setTriggerTimingCode("submitted");
+        scene.setTriggerTimingName("申请提交后");
+        scene.setReceiverScope("后台审核部门");
+        scene.setSceneEnabled(true);
+        scene.setAppPushEnabled(true);
+        scene.setAppPushTitleTemplate("门店代理升级申请");
+        scene.setAppPushContentTemplate("门店 {storeName} 已提交代理升级申请，请及时审核。");
+        scene.setAppPushRedirectPath("/distCompanyAgent/storeAgentUpgrade");
+        scene.setSmsEnabled(false);
+        scene.setWechatEnabled(false);
+        scene.setSortOrder(SCENE_ORDER.indexOf("store_agent_upgrade_submitted") + 1);
+        scene.setRemark("仅用于后台审核提醒，不向申请门店发送短信或微信消息");
+        return scene;
+    }
+
     /** 营销主管审批结果只发给申请本人，避免与门店店长的新人待审核提醒混用同一场景。 */
     private DistMessageNotifySceneDTO buildMarketingManagerApplicationResultScene() {
         DistMessageNotifySceneDTO scene = new DistMessageNotifySceneDTO();
@@ -665,6 +693,7 @@ public class MessageNotifyConfigAssembler {
             && !"technician_order_reminder".equals(sceneCode)
             && !"vehicle_maintenance_due".equals(sceneCode)
             && !"store_staff_application".equals(sceneCode)
+            && !"store_agent_upgrade_submitted".equals(sceneCode)
             && !"marketing_manager_application_result".equals(sceneCode)
             && !REPAYMENT_SCENES.containsKey(sceneCode);
     }
@@ -672,6 +701,7 @@ public class MessageNotifyConfigAssembler {
     private String sceneName(String sceneCode) {
         RepaymentSceneDefinition repaymentScene = REPAYMENT_SCENES.get(sceneCode);
         if ("store_staff_application".equals(sceneCode)) return "门店新人申请";
+        if ("store_agent_upgrade_submitted".equals(sceneCode)) return "门店代理升级申请";
         if ("marketing_manager_application_result".equals(sceneCode)) return "营销主管审批结果";
         if ("technician_order_assignment".equals(sceneCode)) return "技师服务派单";
         if ("technician_order_reminder".equals(sceneCode)) return "技师接单提醒";

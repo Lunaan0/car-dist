@@ -25,6 +25,7 @@
           <pagination v-show="total > 0" :total="total" :page.sync="queryParams.pageNum" :limit.sync="queryParams.pageSize" @pagination="loadList" />
         </el-tab-pane>
         <el-tab-pane label="电子合同模板" name="templates">
+          <el-alert title="请先在企宗控制台维护并启用模板，再在此关联唯一的集团总公司。新合同不读取旧电子签流程配置或渠道配置；每种合同类型只能保留一个启用关联。" type="info" :closable="false" show-icon class="validation-tip" />
           <div class="table-head"><span class="table-tip">签署流程由企宗模板维护；本页只维护合同类型、签约主体、模板参数和字段映射。当前电子合同统一由集团总公司作为甲方发起。</span></div>
           <el-table v-loading="templateLoading" :data="templates" border>
             <el-table-column label="模板类型" prop="templateName" min-width="180" /><el-table-column label="类型编码" prop="templateKey" width="160" />
@@ -97,10 +98,10 @@
       <div slot="footer"><el-button @click="fixedValueDialogOpen = false">取消</el-button><el-button v-hasPermi="['dist:company:edit']" type="primary" :loading="fixedValueSaving" @click="saveFixedValue">保存</el-button></div>
     </el-dialog>
     <el-dialog title="模板业务字段映射" :visible.sync="mappingDialogOpen" width="96%" top="5vh" append-to-body>
-      <el-alert title="这里只配置企宗模板中的普通文本控件；签名、印章和签署日期由企宗签署流程处理。" type="info" :closable="false" show-icon class="validation-tip" />
+      <el-alert title="这里配置企宗发起方填写控件；单选选项模式只用于 SELECTOR，签名、印章和签署日期由企宗签署流程处理。" type="info" :closable="false" show-icon class="validation-tip" />
       <el-table v-loading="mappingSourcesLoading" :data="fieldMappings" border class="mapping-table">
-        <el-table-column label="模板控件 ID" min-width="170"><template slot-scope="scope"><el-input v-model="scope.row.componentId" size="small" placeholder="例如 ComponentId_1" /></template></el-table-column>
-        <el-table-column label="取值方式" width="158"><template slot-scope="scope"><el-radio-group v-model="scope.row.sourceMode" size="mini" @change="handleMappingModeChange(scope.row)"><el-radio-button label="dynamic">业务字段</el-radio-button><el-radio-button label="fixed">固定值</el-radio-button></el-radio-group></template></el-table-column>
+        <el-table-column label="模板控件 ID" min-width="210"><template slot-scope="scope"><el-input v-model="scope.row.componentId" size="small" placeholder="完整 ID，例如 ComponentId_6" /><div class="mapping-help">填写企宗返回的完整 ComponentId，不是序号 6</div></template></el-table-column>
+        <el-table-column label="取值方式" width="330"><template slot-scope="scope"><el-radio-group v-model="scope.row.sourceMode" size="mini" @change="handleMappingModeChange(scope.row)"><el-radio-button label="dynamic">业务字段</el-radio-button><el-radio-button label="fixed">固定值</el-radio-button><el-radio-button label="date">相对日期</el-radio-button><el-radio-button label="options">单选选项</el-radio-button></el-radio-group></template></el-table-column>
         <el-table-column label="字段或固定值" min-width="280">
           <template slot-scope="scope">
             <el-select v-if="scope.row.sourceMode === 'dynamic'" v-model="scope.row.sourceKey" filterable size="small" placeholder="选择业务字段" @change="handleMappingSourceChange(scope.row)">
@@ -108,20 +109,37 @@
                 <span>{{ item.label }}</span><span class="mapping-option-key">{{ item.key }}</span>
               </el-option>
             </el-select>
-            <el-select v-else v-model="scope.row.fixedValueId" filterable size="small" placeholder="选择已配置固定值" @change="handleFixedValueChange(scope.row)">
+            <el-select v-else-if="scope.row.sourceMode === 'fixed'" v-model="scope.row.fixedValueId" filterable size="small" placeholder="选择已配置固定值" @change="handleFixedValueChange(scope.row)">
               <el-option v-for="item in mappingFixedValues" :key="item.id" :label="`${item.description}（${item.fixedValue}）`" :value="item.id" />
             </el-select>
+            <div v-else-if="scope.row.sourceMode === 'date'"><el-select v-model="scope.row.dateRuleId" filterable size="small" placeholder="选择日期规则"><el-option v-for="item in mappingDateRules" :key="item.id" :label="`${item.description}（+${item.offsetValue}${item.offsetUnit === 'MONTHS' ? '个月' : '天'}）`" :value="item.id" /></el-select><el-select v-model="scope.row.datePart" size="small" placeholder="填充部分"><el-option label="年" value="YEAR" /><el-option label="月" value="MONTH" /><el-option label="日" value="DAY" /><el-option label="完整日期" value="FULL_DATE" /></el-select></div>
+            <div v-else-if="scope.row.sourceMode === 'options'" class="option-mapping-list">
+              <el-select v-model="scope.row.sourceKey" filterable size="small" placeholder="选择业务字段" @change="handleMappingSourceChange(scope.row)">
+                <el-option v-for="item in mappingSources" :key="item.key" :label="`${item.label} (${item.key})`" :value="item.key">
+                  <span>{{ item.label }}</span><span class="mapping-option-key">{{ item.key }}</span>
+                </el-option>
+              </el-select>
+              <div v-for="(option, optionIndex) in scope.row.optionMappings" :key="optionIndex" class="option-mapping-row"><el-input v-model="option.sourceValue" size="mini" placeholder="业务值，如 full" /><span>→</span><el-input v-model="option.optionName" size="mini" placeholder="企宗选项名称，如 全款" /><el-button type="text" size="mini" @click="scope.row.optionMappings.splice(optionIndex, 1)">删除</el-button></div>
+              <el-button type="text" size="mini" icon="el-icon-plus" @click="scope.row.optionMappings.push({ sourceValue: '', optionName: '' })">添加选项映射</el-button>
+            </div>
           </template>
         </el-table-column>
         <el-table-column label="当前示例" min-width="190" show-overflow-tooltip><template slot-scope="scope"><span :class="{ muted: !mappingPreview(scope.row).available }">{{ mappingPreview(scope.row).text }}</span></template></el-table-column>
-        <el-table-column label="转换" width="135"><template slot-scope="scope"><el-select v-model="scope.row.transformType" :disabled="scope.row.sourceMode === 'fixed'" size="small"><el-option label="文本" value="TEXT" /><el-option label="金额(分→元)" value="MONEY_CENTS" /><el-option label="布尔" value="BOOLEAN" /></el-select></template></el-table-column>
+        <el-table-column label="转换" width="135"><template slot-scope="scope"><el-select v-model="scope.row.transformType" :disabled="scope.row.sourceMode === 'fixed' || scope.row.sourceMode === 'options' || (scope.row.sourceMode === 'date' && scope.row.datePart !== 'FULL_DATE')" size="small"><el-option label="文本" value="TEXT" /><el-option label="金额(分→元)" value="MONEY_CENTS" /><el-option label="布尔" value="BOOLEAN" /><el-option label="日期" value="DATE" /></el-select></template></el-table-column>
         <el-table-column label="必填" width="70"><template slot-scope="scope"><el-switch v-model="scope.row.required" /></template></el-table-column>
         <el-table-column label="启用" width="70"><template slot-scope="scope"><el-switch v-model="scope.row.enabled" active-value="1" inactive-value="0" /></template></el-table-column>
         <el-table-column label="操作" width="70"><template slot-scope="scope"><el-button type="text" size="mini" @click="removeFieldMapping(scope.$index)">删除</el-button></template></el-table-column>
       </el-table>
       <el-alert v-if="!mappingSourcesLoading && !mappingFixedValues.length" type="warning" :closable="false" show-icon class="validation-tip"><template slot="default"><span>当前模板类型尚未配置固定值；如需使用固定值，请先到“合同固定值”页签新增。</span><el-button type="text" size="mini" @click="goFixedValueManagement">前往管理</el-button></template></el-alert>
       <el-button type="text" icon="el-icon-plus" @click="addFieldMapping">新增映射</el-button>
+      <el-button type="text" @click="openDateRuleManager">管理相对日期规则</el-button>
       <div slot="footer"><el-button @click="mappingDialogOpen = false">取消</el-button><el-button type="primary" :loading="mappingSaving" @click="saveFieldMappings">保存映射</el-button></div>
+    </el-dialog>
+    <el-dialog title="合同相对日期规则" :visible.sync="dateRuleDialogOpen" width="760px" append-to-body>
+      <el-alert title="以首次成功发起电子签流程当天（北京时间）为基准；生成的日期会冻结，后续重试不会顺延。" type="info" :closable="false" show-icon />
+      <el-table :data="mappingDateRules" border size="mini"><el-table-column prop="description" label="规则名称" /><el-table-column label="偏移"><template slot-scope="scope">+{{ scope.row.offsetValue }}{{ scope.row.offsetUnit === 'MONTHS' ? '个月' : '天' }}</template></el-table-column><el-table-column label="操作" width="130"><template slot-scope="scope"><el-button type="text" @click="editDateRule(scope.row)">编辑</el-button><el-button type="text" @click="removeDateRule(scope.row)">删除</el-button></template></el-table-column></el-table>
+      <el-form :inline="true" :model="dateRuleForm" size="small" class="date-rule-form"><el-form-item label="规则名称"><el-input v-model="dateRuleForm.description" placeholder="例如：尾款截止日" /></el-form-item><el-form-item label="增加"><el-input-number v-model="dateRuleForm.offsetValue" :min="0" :max="dateRuleForm.offsetUnit === 'MONTHS' ? 120 : 3650" :precision="0" /></el-form-item><el-form-item><el-select v-model="dateRuleForm.offsetUnit"><el-option label="天" value="DAYS" /><el-option label="个月" value="MONTHS" /></el-select></el-form-item><el-form-item><el-button type="primary" :loading="dateRuleSaving" @click="saveDateRule">保存规则</el-button></el-form-item></el-form>
+      <div slot="footer"><el-button @click="dateRuleDialogOpen = false">关闭</el-button></div>
     </el-dialog>
     <el-dialog :title="dialogTitle" :visible.sync="dialogOpen" width="900px" append-to-body>
       <el-form ref="form" :model="form" :rules="rules" label-width="115px" size="small">
@@ -141,20 +159,20 @@
         <el-divider content-position="left">文件和备注</el-divider>
         <el-row :gutter="16"><el-col :span="12"><el-form-item label="营业执照"><el-upload action="#" :show-file-list="false" :http-request="uploadLicense"><el-button size="small" icon="el-icon-upload2">上传营业执照</el-button></el-upload><span class="file-name">{{ form.businessLicenseFileName || '未上传' }}</span></el-form-item></el-col><el-col :span="12"><el-form-item label="电子公章"><el-upload action="#" :show-file-list="false" :http-request="uploadSeal"><el-button size="small" icon="el-icon-upload2">上传电子公章</el-button></el-upload><span class="file-name">{{ form.sealFileName || '未上传' }}</span></el-form-item></el-col><el-col :span="24"><el-form-item label="备注"><el-input v-model="form.remark" type="textarea" :rows="2" /></el-form-item></el-col></el-row>
       </el-form>
-      <div slot="footer"><el-button @click="dialogOpen = false">取消</el-button><el-button type="primary" @click="submitForm">保存</el-button></div>
+      <div slot="footer"><el-button @click="dialogOpen = false">取消</el-button><el-button type="primary" :loading="companySaving" @click="submitForm">保存</el-button></div>
     </el-dialog>
   </div>
 </template>
 
 <script>
-import { addContractTemplateFixedValue, addDistCompany, deleteContractTemplateFixedValue, deleteDistCompany, getDistCompany, listContractTemplateFixedValues, listDistCompany, listDistCompanyOptions, listDistCompanyQizongValidations, listDistContractTemplateFieldSources, listDistContractTemplates, listRemoteQizongTemplates, updateContractTemplateFixedValue, updateDistCompany, updateDistContractTemplate, uploadDistCompanyFile, verifyDistCompanyQizong, verifyDistCompanyQizongTemplate } from '@/api/dist/company'
+import { addContractTemplateDateRule, addContractTemplateFixedValue, addDistCompany, deleteContractTemplateDateRule, deleteContractTemplateFixedValue, deleteDistCompany, getDistCompany, listContractTemplateDateRules, listContractTemplateFixedValues, listDistCompany, listDistCompanyOptions, listDistCompanyQizongValidations, listDistContractTemplateFieldSources, listDistContractTemplates, listRemoteQizongTemplates, updateContractTemplateDateRule, updateContractTemplateFixedValue, updateDistCompany, updateDistContractTemplate, uploadDistCompanyFile, verifyDistCompanyQizong, verifyDistCompanyQizongTemplate } from '@/api/dist/company'
 import { listDistStoreAll } from '@/api/dist/store'
 
 const emptyForm = () => ({ id: undefined, parentId: undefined, companyType: 'store', companyName: '', shortName: '', unifiedSocialCreditCode: '', registeredAddress: '', businessScope: '', registeredCapital: '', establishedDate: undefined, provinceName: '', cityName: '', districtName: '', legalPersonName: '', legalPersonIdCardNo: '', legalPersonPhone: '', businessLicenseObjectKey: '', businessLicenseFileName: '', sealObjectKey: '', sealFileName: '', qizongOrganizationOpenId: '', qizongOrganizationName: '', qizongOperatorOpenId: '', qizongSignerName: '', qizongSignerMobile: '', qizongSealId: '', qizongStatus: 'unconfigured', storeId: undefined, status: '0', remark: '' })
 
 export default {
   name: 'DistCompanyAdmin',
-  data() { return { activeTab: 'companies', loading: false, templateLoading: false, fixedValueLoading: false, fixedValueSummaryLoading: false, fixedValueSaving: false, fixedValueCounts: {}, fixedValues: [], fixedValueManageDialogOpen: false, fixedValueManageTemplate: {}, fixedValueDialogOpen: false, fixedValueForm: { id: undefined, templateKey: '', fixedValue: '', description: '', remark: '' }, verifyingCompanyId: undefined, subjectVerifying: false, verifyingTemplateId: undefined, validationDialogOpen: false, validationLoading: false, validationCompany: null, validations: [], mappingDialogOpen: false, mappingSaving: false, mappingSourcesLoading: false, mappingTemplate: null, mappingSources: [], mappingFixedValues: [], fieldMappings: [], remoteTemplateDialogOpen: false, remoteTemplateLoading: false, remoteTemplateCompanyId: undefined, remoteTemplateId: '', remoteTemplates: [], remoteTemplateTarget: null, dialogOpen: false, dialogTitle: '', applicationContext: null, list: [], total: 0, templates: [], stores: [], companyOptions: [], queryParams: { pageNum: 1, pageSize: 10, keyword: undefined, companyType: undefined, status: undefined }, form: emptyForm(), companyTypes: [{ label: '集团（总公司）', value: 'group' }, { label: '省级分公司', value: 'province' }, { label: '市级分公司', value: 'city' }, { label: '区县分公司', value: 'district' }, { label: '门店主体', value: 'store' }], contractTypeOptions: [{ label: '购车合同', value: 'car_purchase' }, { label: '分销商授权及转介绍奖励合同', value: 'distributor_authorization' }, { label: '营销经理协议', value: 'marketing_manager' }, { label: '城市标准门店合作服务协议', value: 'store_cooperation' }, { label: '区域授权书', value: 'area_authorization' }, { label: '区域运营协议', value: 'region_operation' }, { label: '省级事业合伙人服务协议', value: 'province_operation' }, { label: '市级事业合伙人服务协议', value: 'city_operation' }, { label: '区县级事业合伙人服务协议', value: 'district_operation' }], rules: { companyType: [{ required: true, message: '请选择主体层级', trigger: 'change' }], companyName: [{ required: true, message: '请输入主体全称', trigger: 'blur' }] } } },
+  data() { return { activeTab: 'companies', loading: false, companySaving: false, templateLoading: false, fixedValueLoading: false, fixedValueSummaryLoading: false, fixedValueSaving: false, fixedValueCounts: {}, fixedValues: [], fixedValueManageDialogOpen: false, fixedValueManageTemplate: {}, fixedValueDialogOpen: false, fixedValueForm: { id: undefined, templateKey: '', fixedValue: '', description: '', remark: '' }, verifyingCompanyId: undefined, subjectVerifying: false, verifyingTemplateId: undefined, validationDialogOpen: false, validationLoading: false, validationCompany: null, validations: [], mappingDialogOpen: false, mappingSaving: false, mappingSourcesLoading: false, mappingTemplate: null, mappingSources: [], mappingFixedValues: [], mappingDateRules: [], dateRuleDialogOpen: false, dateRuleSaving: false, dateRuleForm: { id: undefined, templateKey: "", description: "", offsetUnit: "DAYS", offsetValue: 30 }, fieldMappings: [], remoteTemplateDialogOpen: false, remoteTemplateLoading: false, remoteTemplateCompanyId: undefined, remoteTemplateId: '', remoteTemplates: [], remoteTemplateTarget: null, dialogOpen: false, dialogTitle: '', applicationContext: null, list: [], total: 0, templates: [], stores: [], companyOptions: [], queryParams: { pageNum: 1, pageSize: 10, keyword: undefined, companyType: undefined, status: undefined }, form: emptyForm(), companyTypes: [{ label: '集团（总公司）', value: 'group' }, { label: '省级分公司', value: 'province' }, { label: '市级分公司', value: 'city' }, { label: '区县分公司', value: 'district' }, { label: '门店主体', value: 'store' }], contractTypeOptions: [{ label: '购车合同', value: 'car_purchase' }, { label: '分销商授权及转介绍奖励合同', value: 'distributor_authorization' }, { label: '营销经理协议', value: 'marketing_manager' }, { label: '城市标准门店合作服务协议', value: 'store_cooperation' }, { label: '区域授权书', value: 'area_authorization' }, { label: '区域运营协议', value: 'region_operation' }, { label: '省级事业合伙人服务协议', value: 'province_operation' }, { label: '市级事业合伙人服务协议', value: 'city_operation' }, { label: '区县级事业合伙人服务协议', value: 'district_operation' }], rules: { companyType: [{ required: true, message: '请选择主体层级', trigger: 'change' }], companyName: [{ required: true, message: '请输入主体全称', trigger: 'blur' }] } } },
   computed: { parentCompanyOptions() { const parentType = { province: 'group', city: 'province', district: 'city', store: 'district' }[this.form.companyType]; return this.companyOptions.filter(item => item.companyType === parentType && item.id !== this.form.id) }, headquartersOptions() { return this.companyOptions.filter(item => item.companyType === 'group' && !item.parentId) } },
   watch: { activeTab(value) { if (value === 'templates' && !this.templates.length) this.loadTemplates(); if (value === 'fixedValues') this.loadFixedValueSummary() } },
   created() { this.activeTab = ['templates', 'fixedValues'].includes(this.$route.query.tab) ? this.$route.query.tab : 'companies'; this.loadList(); this.loadCompanyOptions().then(() => { if (this.$route.query.action === 'add-agent-company') this.handleAddCompanyFromRoute(); if (this.$route.query.action === 'edit-agent-company') this.handleEditCompanyFromRoute() }); this.loadStores() },
@@ -186,6 +204,15 @@ export default {
       const region = [query.provinceName, query.cityName, query.districtName].filter(Boolean)
       const regionLabel = region.join('')
       this.form = { ...emptyForm(), companyType, companyName: `${regionLabel || '申请区域'}${this.typeLabel(companyType)}`, provinceName: query.provinceName || '', cityName: query.cityName || '', districtName: query.districtName || '', status: '0' }
+      const existing = this.companyOptions.find(item => item.companyType === companyType
+        && item.companyName === this.form.companyName && item.provinceName === this.form.provinceName
+        && (companyType === 'province' || item.cityName === this.form.cityName)
+        && (companyType !== 'district' || item.districtName === this.form.districtName))
+      if (existing) {
+        this.$modal.msgInfo(`同区域主体已存在（ID ${existing.id}），请直接绑定现有主体`)
+        this.$router.replace({ name: 'StoreAgentUpgrade', query: { applicationId: query.applicationId, companyId: existing.id, reason: query.reason || '' } }).catch(() => {})
+        return
+      }
       this.form.parentId = this.findParentCompanyId(companyType, this.form)
       this.dialogTitle = '新增匹配分公司主体'
       this.dialogOpen = true
@@ -208,13 +235,15 @@ export default {
     handleEdit(row) { this.applicationContext = null; getDistCompany(row.id).then(res => { this.form = { ...emptyForm(), ...(res.data || {}) }; this.dialogTitle = '编辑分公司主体'; this.dialogOpen = true }) },
     handleTypeChange() { this.form.parentId = undefined; if (this.form.companyType !== 'store') this.form.storeId = undefined },
     submitForm() {
+      if (this.companySaving) return
       this.$refs.form.validate(valid => {
-        if (!valid) return
+        if (!valid || this.companySaving) return
         if (this.form.companyType === 'store' && !this.form.storeId) return this.$modal.msgError('门店主体必须关联门店')
         if (this.applicationContext && this.form.companyType !== this.applicationContext.targetLevel) return this.$modal.msgError('主体层级不能偏离当前升级申请')
         const context = this.applicationContext
         // 申请导入主体允许暂时无上级公司；普通主体维护仍由后端强制校验直属上级。
         const payload = context ? { ...this.form, allowUnboundParent: true } : this.form
+        this.companySaving = true
         const request = this.form.id ? updateDistCompany(payload) : addDistCompany(payload)
         request.then(res => {
           const savedId = this.form.id || (res && res.data)
@@ -228,7 +257,7 @@ export default {
           }
           this.loadList()
           this.loadCompanyOptions()
-        })
+        }).finally(() => { this.companySaving = false })
       })
     },
     uploadLicense(option) { this.uploadFile('businessLicense', option) }, uploadSeal(option) { this.uploadFile('seal', option) },
@@ -247,29 +276,50 @@ export default {
       this.mappingTemplate = row
       this.fieldMappings = JSON.parse(JSON.stringify(row.fieldMappings || [])).map(item => ({
         ...item,
-        sourceMode: item.sourceKey ? 'dynamic' : 'fixed',
+        sourceMode: item.optionMappings ? 'options' : (item.dateRuleId ? 'date' : (item.sourceKey ? 'dynamic' : 'fixed')),
+        optionMappings: this.parseOptionMappings(item.optionMappings),
         fixedValueId: item.fixedValueId || null,
         transformType: item.transformType || 'TEXT'
       }))
       this.mappingDialogOpen = true
       this.mappingSourcesLoading = true
       this.mappingFixedValues = []
-      Promise.all([listDistContractTemplateFieldSources(row.id), listContractTemplateFixedValues(row.templateKey)]).then(([sources, fixedValues]) => { this.mappingSources = sources.data || []; this.mappingFixedValues = fixedValues.data || [] }).finally(() => { this.mappingSourcesLoading = false })
+      Promise.all([listDistContractTemplateFieldSources(row.id), listContractTemplateFixedValues(row.templateKey), listContractTemplateDateRules(row.templateKey)]).then(([sources, fixedValues, dateRules]) => { this.mappingSources = sources.data || []; this.mappingFixedValues = fixedValues.data || []; this.mappingDateRules = dateRules.data || [] }).finally(() => { this.mappingSourcesLoading = false })
     },
     addFieldMapping() { this.fieldMappings.push({ componentId: '', sourceMode: 'dynamic', sourceKey: '', fixedValueId: null, defaultValue: '', transformType: 'TEXT', required: false, enabled: '1' }) },
+    parseOptionMappings(value) { if (Array.isArray(value)) return value; if (!value) return []; try { const parsed = JSON.parse(value); return Array.isArray(parsed) ? parsed : [] } catch (error) { return [] } },
+    openDateRuleManager() { this.dateRuleForm = { id: undefined, templateKey: this.mappingTemplate.templateKey, description: '', offsetUnit: 'DAYS', offsetValue: 30 }; this.dateRuleDialogOpen = true },
+    editDateRule(row) { this.dateRuleForm = { id: row.id, templateKey: row.templateKey, description: row.description, offsetUnit: row.offsetUnit, offsetValue: row.offsetValue, remark: row.remark || '' } },
+    loadMappingDateRules() { return listContractTemplateDateRules(this.mappingTemplate.templateKey).then(res => { this.mappingDateRules = res.data || [] }) },
+    saveDateRule() {
+      const form = this.dateRuleForm
+      if (!String(form.description || '').trim()) return this.$modal.msgError('请输入日期规则名称')
+      if (!Number.isInteger(form.offsetValue) || form.offsetValue < 0 || form.offsetValue > (form.offsetUnit === 'MONTHS' ? 120 : 3650)) return this.$modal.msgError('请输入有效的日期偏移')
+      this.dateRuleSaving = true
+      const request = form.id ? updateContractTemplateDateRule(form) : addContractTemplateDateRule(form)
+      request.then(() => { this.$modal.msgSuccess('日期规则已保存'); this.dateRuleForm = { id: undefined, templateKey: this.mappingTemplate.templateKey, description: '', offsetUnit: 'DAYS', offsetValue: 30 }; return this.loadMappingDateRules() }).finally(() => { this.dateRuleSaving = false })
+    },
+    removeDateRule(row) { this.$modal.confirm(`确认删除日期规则“${row.description}”吗？`).then(() => deleteContractTemplateDateRule(row.id)).then(() => { this.$modal.msgSuccess('日期规则已删除'); return this.loadMappingDateRules() }).catch(() => {}) },
     removeFieldMapping(index) { this.fieldMappings.splice(index, 1) },
     handleMappingModeChange(row) {
       if (row.sourceMode === 'fixed') {
         row.sourceKey = ''
         row.fixedValueId = null
+        row.dateRuleId = null
+        row.datePart = null
         row.defaultValue = ''
+        row.valueType = 'TEXT'
         row.transformType = 'TEXT'
+        row.optionMappings = []
       } else {
         row.fixedValueId = null
         row.defaultValue = ''
+        if (row.sourceMode === 'date') { row.sourceKey = ''; row.valueType = 'TEXT'; row.transformType = 'TEXT' } else { row.dateRuleId = null; row.datePart = null }
+        if (row.sourceMode === 'options') { row.optionMappings = row.optionMappings && row.optionMappings.length ? row.optionMappings : [{ sourceValue: 'full', optionName: '全款' }, { sourceValue: 'free_car', optionName: '全款' }, { sourceValue: 'loan', optionName: '贷款' }]; row.valueType = 'TEXT'; row.transformType = 'TEXT' } else { row.optionMappings = [] }
       }
     },
     handleMappingSourceChange(row) {
+      if (row.sourceMode === 'options') { row.valueType = 'TEXT'; row.transformType = 'TEXT'; return }
       const source = this.mappingSources.find(item => item.key === row.sourceKey)
       if (source) row.transformType = source.transformType || 'TEXT'
     },
@@ -277,6 +327,17 @@ export default {
     goFixedValueManagement() { const templateKey = this.mappingTemplate && this.mappingTemplate.templateKey; const template = this.contractTypeOptions.find(item => item.value === templateKey); this.mappingDialogOpen = false; this.activeTab = 'fixedValues'; this.$nextTick(() => this.openFixedValueManager(template || {})) },
     mappingPreview(row) {
       if (row.sourceMode === 'fixed') return { text: row.defaultValue || '尚未填写', available: !!row.defaultValue }
+      if (row.sourceMode === 'date') {
+        const rule = this.mappingDateRules.find(item => item.id === row.dateRuleId)
+        if (!rule || !row.datePart) return { text: '请选择日期规则和填充部分', available: false }
+        const today = new Intl.DateTimeFormat('en-US', { timeZone: 'Asia/Shanghai', year: 'numeric', month: 'numeric', day: 'numeric' }).formatToParts(new Date())
+        const number = type => Number(today.find(item => item.type === type).value)
+        const date = new Date(number('year'), number('month') - 1, number('day'), 12)
+        if (rule.offsetUnit === 'MONTHS') { const day = date.getDate(); date.setDate(1); date.setMonth(date.getMonth() + rule.offsetValue); const last = new Date(date.getFullYear(), date.getMonth() + 1, 0).getDate(); date.setDate(Math.min(day, last)) } else date.setDate(date.getDate() + rule.offsetValue)
+        const parts = { YEAR: String(date.getFullYear()), MONTH: String(date.getMonth() + 1).padStart(2, '0'), DAY: String(date.getDate()).padStart(2, '0') }
+        parts.FULL_DATE = `${parts.YEAR}-${parts.MONTH}-${parts.DAY}`
+        return { text: `今日预览：${parts[row.datePart]}`, available: true }
+      }
       const source = this.mappingSources.find(item => item.key === row.sourceKey)
       if (!source) return { text: '请选择业务字段', available: false }
       return source.previewAvailable
@@ -295,14 +356,29 @@ export default {
         seen.add(componentId)
         if (row.sourceMode === 'dynamic' && !row.sourceKey) return this.$modal.msgError(`${position}未选择业务字段`)
         if (row.sourceMode === 'fixed' && !row.fixedValueId) return this.$modal.msgError(`${position}未选择已配置固定值`)
+        if (row.sourceMode === 'date' && (!row.dateRuleId || !row.datePart)) return this.$modal.msgError(`${position}未选择日期规则及填充部分`)
+        if (row.sourceMode === 'options') {
+          if (!row.sourceKey) return this.$modal.msgError(`${position}未选择业务字段`)
+          const optionValues = new Set()
+          for (const option of row.optionMappings || []) {
+            const sourceValue = String(option.sourceValue || '').trim()
+            if (!sourceValue || !String(option.optionName || '').trim()) return this.$modal.msgError(`${position}的业务值和企宗选项名称不能为空`)
+            if (optionValues.has(sourceValue)) return this.$modal.msgError(`${position}的业务值不能重复：${sourceValue}`)
+            optionValues.add(sourceValue)
+          }
+          if (!optionValues.size) return this.$modal.msgError(`${position}至少需要一条单选选项映射`)
+        }
       }
       const mappings = this.fieldMappings.map(row => ({
         ...row,
         componentId: String(row.componentId).trim(),
-        sourceKey: row.sourceMode === 'dynamic' ? row.sourceKey : null,
+        sourceKey: row.sourceMode === 'dynamic' || row.sourceMode === 'options' ? row.sourceKey : null,
         fixedValueId: row.sourceMode === 'fixed' ? row.fixedValueId : null,
+        dateRuleId: row.sourceMode === 'date' ? row.dateRuleId : null,
+        datePart: row.sourceMode === 'date' ? row.datePart : null,
+        optionMappings: row.sourceMode === 'options' ? row.optionMappings.map(item => ({ sourceValue: String(item.sourceValue).trim(), optionName: String(item.optionName).trim() })) : [],
         defaultValue: row.sourceMode === 'fixed' ? String(row.defaultValue || '') : null,
-        transformType: row.sourceMode === 'fixed' ? 'TEXT' : row.transformType
+        transformType: row.sourceMode === 'fixed' || (row.sourceMode === 'date' && row.datePart !== 'FULL_DATE') ? 'TEXT' : row.transformType
       }))
       this.mappingSaving = true
       updateDistContractTemplate({ ...this.mappingTemplate, fieldMappings: mappings }).then(() => {
@@ -325,6 +401,7 @@ export default {
 .summary-label { color: #909399; }
 .validation-tip { margin-bottom: 14px; }
 .mapping-table { margin-bottom: 8px; }
+.option-mapping-list { min-width: 300px; }.option-mapping-row { display: flex; align-items: center; gap: 6px; margin-bottom: 4px; }.option-mapping-row .el-input { flex: 1; min-width: 90px; }
 .mapping-option-key { float: right; margin-left: 24px; color: #909399; font-size: 12px; }
 .has-file { color: #67c23a; }.muted, .file-name { color: #909399; }.file-name { margin-left: 10px; font-size: 12px; }.district-input { margin-top: 6px; }
 .el-select, .el-input, .el-date-editor { width: 100%; }.el-divider { margin: 6px 0 20px; }

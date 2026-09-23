@@ -6,6 +6,7 @@ import com.ruoyi.server.entity.vo.ElectronicContractLaunchVO;
 import com.ruoyi.server.entity.dto.MarketingManagerStoreApplyDTO;
 import com.ruoyi.server.service.IDistContractSignRecordService;
 import com.ruoyi.server.service.MarketingManagerOnboardingService;
+import com.ruoyi.server.exceptions.ElectronicSignFlowCreationException;
 import static com.ruoyi.server.utils.AppSecurityUtils.getRequiredDistUserId;
 import com.ruoyi.common.core.domain.AjaxResult;
 import io.swagger.v3.oas.annotations.Operation;
@@ -121,9 +122,14 @@ public class AppContractController {
     @Operation(summary = "发起电子签小程序签署", description = "正式环境返回企宗微信小程序路径；不提供 H5 签署链接。")
     @PostMapping("/{recordId}/signing-launch")
     public AjaxResult startSigningLaunch(@PathVariable Long recordId) {
-        ElectronicContractLaunchVO data = distContractSignRecordService.startSigning(
-            getRequiredDistUserId(), recordId);
-        return AjaxResult.success(data);
+        try {
+            ElectronicContractLaunchVO data = distContractSignRecordService.startSigning(
+                getRequiredDistUserId(), recordId);
+            return AjaxResult.success(data);
+        } catch (ElectronicSignFlowCreationException exception) {
+            // 企宗已返回明确业务原因时透传安全的错误摘要，避免 App 只显示“系统异常”。
+            return AjaxResult.error(exception.getMessage());
+        }
     }
 
     @Operation(summary = "生成购车客户分销商授权及转介绍奖励合同", description = "仅关联购车合同签署完成后可发起；该合同签署完成才开放推广和转介绍收益。")

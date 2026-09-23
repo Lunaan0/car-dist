@@ -23,4 +23,9 @@ public class ContractManageDetailVO extends ContractManageVO {
     private LocalDateTime archiveNextRetryAt;
     private String archiveError;
     private List<ContractParticipantManageVO> participants;
+    private Boolean templateSnapshotComplete;
+    private Boolean subjectSnapshotComplete;
+    private Boolean signingAllowed;
+    private String blockingReason;
+    private String suggestedAction;
 }

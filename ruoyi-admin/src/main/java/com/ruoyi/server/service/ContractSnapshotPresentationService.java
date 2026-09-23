@@ -82,11 +82,17 @@ public class ContractSnapshotPresentationService {
             field("订单编号", text(root, "orderNo")), field("订单 ID", text(root, "orderId")),
             field("签约主体", text(root, "partyAName")), field("购车人", text(root, "buyerName")),
             field("门店编号", text(root, "storeId")), field("购车人编号", text(root, "buyerUserId"))));
+        result.getSections().add(descriptions("车辆信息",
+            field("车辆品牌型号", text(root, "vehicleBrandModel")), field("车辆车型", text(root, "vehicleModelName")),
+            field("配置版本", text(root, "vehicleVariantName")), field("车身颜色", text(root, "vehicleColor"))));
         result.getSections().add(descriptions("购车与付款",
             field("购车方式", label(PAYMENT_MODES, text(root, "purchaseMode"), "未选择")),
             field("合同总金额", cents(root, "totalAmountCents")), field("车辆价格", cents(root, "vehiclePriceCents")),
             field("购置税", cents(root, "purchaseTaxCents")), field("保险费用", cents(root, "insuranceCents")),
             field("上牌服务费", cents(root, "licenseServiceFeeCents")), field("定金", cents(root, "depositAmountCents")),
+            field("落地总价大写", text(root, "totalAmountUppercase")), field("裸车价大写", text(root, "vehiclePriceUppercase")),
+            field("客户服务费", cents(root, "customerServiceFeeCents")), field("GPS费", cents(root, "gpsFeeCents")),
+            field("其他综合杂费", cents(root, "otherFeeCents")),
             field("首付款", cents(root, "upfrontPaymentCents")), field("车辆首付款", cents(root, "vehicleDownPaymentCents"))));
         result.getSections().add(descriptions("贷款信息",
             field("贷款本金", cents(root, "financedPrincipalCents")), field("贷款年限", years(root, "loanYears")),

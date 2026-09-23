@@ -9,6 +9,7 @@ import com.ruoyi.server.entity.domain.DistCompany;
 import com.ruoyi.server.entity.domain.DistCompanyContractTemplate;
 import com.ruoyi.server.entity.domain.DistContractTemplate;
 import com.ruoyi.server.entity.domain.DistContractTemplateFixedValue;
+import com.ruoyi.server.entity.domain.DistContractTemplateDateRule;
 import com.ruoyi.server.entity.domain.DistContractTemplateFieldMapping;
 import com.ruoyi.server.entity.domain.DistContractSignRecord;
 import com.ruoyi.server.entity.domain.DistCompanyTemplateValidation;
@@ -17,6 +18,7 @@ import com.ruoyi.server.entity.domain.DistUser;
 import com.ruoyi.server.entity.dto.DistCompanySaveDTO;
 import com.ruoyi.server.entity.dto.DistContractTemplateSaveDTO;
 import com.ruoyi.server.entity.dto.DistContractTemplateFieldMappingSaveDTO;
+import com.ruoyi.server.entity.dto.DistContractTemplateFieldMappingSaveDTO.OptionMapping;
 import com.ruoyi.server.entity.dto.DistContractTemplateFixedValueSaveDTO;
 import com.ruoyi.server.entity.vo.DistCompanyManageVO;
 import com.ruoyi.server.entity.vo.DistCompanyOptionVO;
@@ -33,6 +35,7 @@ import com.ruoyi.server.mapper.DistCompanyTemplateValidationMapper;
 import com.ruoyi.server.mapper.DistStoreMapper;
 import com.ruoyi.server.mapper.DistUserMapper;
 import com.ruoyi.server.service.IDistCompanyService;
+import com.ruoyi.server.service.ContractTemplateDateRuleService;
 import com.ruoyi.server.service.RegionalAgentOrganizationService;
 import com.ruoyi.common.exception.ServiceException;
 import com.ruoyi.common.utils.SecurityUtils;
@@ -79,6 +82,7 @@ public class DistCompanyServiceImpl extends ServiceImpl<DistCompanyMapper, DistC
     private final DistContractTemplateMapper templateMapper;
     private final DistContractTemplateFieldMappingMapper templateFieldMappingMapper;
     private final DistContractTemplateFixedValueMapper templateFixedValueMapper;
+    private final ContractTemplateDateRuleService dateRuleService;
     private final DistCompanyTemplateValidationMapper templateValidationMapper;
     private final DistUserMapper userMapper;
     private final DistStoreMapper storeMapper;
@@ -150,6 +154,7 @@ public class DistCompanyServiceImpl extends ServiceImpl<DistCompanyMapper, DistC
         validateParentAndStore(dto, entity);
         validateEnabledHeadquarters(dto, entity.getId());
         validateUniqueIdentity(dto, entity.getId());
+        validateUniqueRegionalName(dto, entity.getId());
         String oldQizongFingerprint = qizongFingerprint(entity);
         String oldIdCard = entity.getLegalPersonIdCardNo();
         BeanUtils.copyProperties(dto, entity, "id", "legalPersonIdCardNo", "qizongStatus");
@@ -351,6 +356,17 @@ public class DistCompanyServiceImpl extends ServiceImpl<DistCompanyMapper, DistC
         entity.setTemplateName(dto.getTemplateName().trim());
         entity.setProviderCode(QIZONG_PROVIDER_CODE);
         entity.setEnabled(StringUtils.hasText(dto.getEnabled()) ? dto.getEnabled() : "1");
+        if (!"0".equals(entity.getEnabled()) && !"1".equals(entity.getEnabled())) {
+            throw new ServiceException("合同模板启用状态只能是 0 或 1");
+        }
+        if ("1".equals(entity.getEnabled())
+            && (!StringUtils.hasText(entity.getTemplateCode())
+                || !StringUtils.hasText(entity.getTemplateVersion())
+                || !StringUtils.hasText(entity.getOrganizationRoleKey())
+                || (!StringUtils.hasText(entity.getPersonRoleKey())
+                    && !StringUtils.hasText(entity.getCounterpartyOrganizationRoleKey())))) {
+            throw new ServiceException("启用企宗合同模板前必须维护模板 ID、版本和签署角色键");
+        }
         entity.setUpdateBy(SecurityUtils.getUsername());
         if (entity.getId() == null) {
             entity.setCreateBy(SecurityUtils.getUsername());
@@ -673,6 +689,8 @@ public class DistCompanyServiceImpl extends ServiceImpl<DistCompanyMapper, DistC
         if (templateId == null || mappings == null) return;
         DistContractTemplate template = templateMapper.selectById(templateId);
         if (template == null) throw new ServiceException("合同模板不存在");
+        Map<String, FieldSourceDefinition> availableSources = fieldSourceDefinitions(
+            ContractType.getByValue(template.getTemplateKey()));
         templateFieldMappingMapper.delete(new LambdaQueryWrapper<DistContractTemplateFieldMapping>()
             .eq(DistContractTemplateFieldMapping::getTemplateId, templateId));
         Map<String, Boolean> seenComponents = new HashMap<>();
@@ -682,8 +700,36 @@ public class DistCompanyServiceImpl extends ServiceImpl<DistCompanyMapper, DistC
             }
             boolean dynamicValue = StringUtils.hasText(dto.getSourceKey());
             boolean fixedValue = dto.getFixedValueId() != null;
-            if (dynamicValue == fixedValue) {
-                throw new ServiceException("模板字段映射必须在业务字段和已配置固定值中选择一种");
+            boolean relativeDate = dto.getDateRuleId() != null;
+            List<OptionMapping> optionMappings = dto.getOptionMappings() == null ? List.of() : dto.getOptionMappings();
+            boolean optionValue = !optionMappings.isEmpty();
+            if ((dynamicValue && !optionValue ? 1 : 0) + (fixedValue ? 1 : 0)
+                + (relativeDate ? 1 : 0) + (optionValue ? 1 : 0) != 1) {
+                throw new ServiceException("模板字段映射必须在业务字段、固定值、相对日期和单选选项中选择一种");
+            }
+            if (optionValue && !dynamicValue) {
+                throw new ServiceException("单选选项模式必须先选择业务字段");
+            }
+            if (dynamicValue && !availableSources.containsKey(dto.getSourceKey().trim())) {
+                throw new ServiceException("模板字段映射选择了当前合同类型不可用的业务字段：" + dto.getSourceKey().trim());
+            }
+            if (optionValue) {
+                if (!StringUtils.hasText(dto.getSourceKey())
+                    || !"TEXT".equalsIgnoreCase(dto.getValueType() == null ? "TEXT" : dto.getValueType().trim())
+                    || (StringUtils.hasText(dto.getTransformType())
+                        && !"TEXT".equalsIgnoreCase(dto.getTransformType().trim()))) {
+                    throw new ServiceException("单选选项模式须选择文本业务字段并使用文本转换");
+                }
+                Set<String> optionValues = new HashSet<>();
+                for (OptionMapping option : optionMappings) {
+                    if (option == null || !StringUtils.hasText(option.getSourceValue())
+                        || !StringUtils.hasText(option.getOptionName())) {
+                        throw new ServiceException("单选选项映射的业务值和企宗选项名称不能为空");
+                    }
+                    if (!optionValues.add(option.getSourceValue().trim())) {
+                        throw new ServiceException("单选选项映射的业务值不能重复：" + option.getSourceValue().trim());
+                    }
+                }
             }
             String componentId = dto.getComponentId().trim();
             if (seenComponents.put(componentId, Boolean.TRUE) != null) {
@@ -708,9 +754,39 @@ public class DistCompanyServiceImpl extends ServiceImpl<DistCompanyMapper, DistC
             entity.setComponentId(componentId);
             entity.setFixedValueId(fixedValue ? dto.getFixedValueId() : null);
             entity.setSourceKey(dynamicValue ? dto.getSourceKey().trim() : null);
+            if (optionValue) {
+                try {
+                    List<Map<String, String>> normalizedOptions = optionMappings.stream().map(option -> {
+                        Map<String, String> item = new LinkedHashMap<>();
+                        item.put("sourceValue", option.getSourceValue().trim());
+                        item.put("optionName", option.getOptionName().trim());
+                        return item;
+                    }).toList();
+                    entity.setOptionMappings(objectMapper.writeValueAsString(normalizedOptions));
+                } catch (Exception exception) {
+                    throw new ServiceException("单选选项映射格式无效");
+                }
+            } else {
+                entity.setOptionMappings(null);
+            }
+            if (relativeDate) {
+                DistContractTemplateDateRule rule = dateRuleService.require(dto.getDateRuleId(), template.getTemplateKey());
+                String part = dto.getDatePart() == null ? "" : dto.getDatePart().trim().toUpperCase(java.util.Locale.ROOT);
+                if (!List.of("YEAR", "MONTH", "DAY", "FULL_DATE").contains(part)) {
+                    throw new ServiceException("相对日期须选择年、月、日或完整日期");
+                }
+                if (!"TEXT".equals(valueType) || (!"TEXT".equals(transformType) && !"DATE".equals(transformType))
+                    || (!"FULL_DATE".equals(part) && !"TEXT".equals(transformType))) {
+                    throw new ServiceException("分开的年月日文本控件须使用文本转换");
+                }
+                entity.setDateRuleId(rule.getId());
+                entity.setDatePart(part);
+                entity.setDateOffsetUnit(rule.getOffsetUnit());
+                entity.setDateOffsetValue(rule.getOffsetValue());
+            }
             entity.setValueType(valueType);
             entity.setTransformType(transformType);
-            entity.setRequired(Boolean.TRUE.equals(dto.getRequired()));
+            entity.setRequired(relativeDate || Boolean.TRUE.equals(dto.getRequired()));
             if (fixedValue) {
                 DistContractTemplateFixedValue fixed = templateFixedValueMapper.selectById(dto.getFixedValueId());
                 if (fixed == null) throw new ServiceException("所选固定值不存在");
@@ -753,6 +829,25 @@ public class DistCompanyServiceImpl extends ServiceImpl<DistCompanyMapper, DistC
                 entry.getKey(), entry.getValue().label(), entry.getValue().transformType(),
                 preview.get(entry.getKey()), StringUtils.hasText(preview.get(entry.getKey()))))
             .toList();
+    }
+
+    /** 同级同区域允许不同工商主体，但同名主体通常是重复提交；保留原主体供申请继续绑定。 */
+    private void validateUniqueRegionalName(DistCompanySaveDTO dto, Long currentId) {
+        String level = dto.getCompanyType().trim();
+        if (!List.of("province", "city", "district").contains(level)) return;
+        List<DistCompany> sameName = companyMapper.selectList(new LambdaQueryWrapper<DistCompany>()
+            .eq(DistCompany::getCompanyType, level)
+            .eq(DistCompany::getCompanyName, dto.getCompanyName().trim())
+            .ne(currentId != null, DistCompany::getId, currentId));
+        for (DistCompany existing : sameName) {
+            if (!Objects.equals(normalizeNullableText(existing.getProvinceName()),
+                    normalizeNullableText(dto.getProvinceName()))) continue;
+            if (!"province".equals(level) && !Objects.equals(normalizeNullableText(existing.getCityName()),
+                    normalizeNullableText(dto.getCityName()))) continue;
+            if ("district".equals(level) && !Objects.equals(normalizeNullableText(existing.getDistrictName()),
+                    normalizeNullableText(dto.getDistrictName()))) continue;
+            throw new ServiceException("同一区域已存在同名分公司主体（ID " + existing.getId() + "），请直接使用或维护原主体");
+        }
     }
 
     @Override
@@ -814,6 +909,9 @@ public class DistCompanyServiceImpl extends ServiceImpl<DistCompanyMapper, DistC
             DistCompany company = getRequired(companyId);
             if (!"0".equals(company.getStatus())) {
                 throw new ServiceException("签约主体已停用，不能关联合同模板：" + company.getCompanyName());
+            }
+            if (!"group".equals(company.getCompanyType()) || company.getParentId() != null) {
+                throw new ServiceException("当前电子合同模板只能关联集团类型总公司：" + company.getCompanyName());
             }
         }
 
@@ -910,7 +1008,12 @@ public class DistCompanyServiceImpl extends ServiceImpl<DistCompanyMapper, DistC
                 source("buyerUserId", "购车人 ID"), source("buyerName", "购车人姓名"), source("purchaseMode", "购车方式"),
                 source("fullPaymentSelected", "是否全款", "BOOLEAN"), source("loanSelected", "是否贷款", "BOOLEAN"),
                 source("freeCarSelected", "是否赠车", "BOOLEAN"), source("totalAmountCents", "合同总金额", "MONEY_CENTS"),
-                source("depositAmountCents", "定金金额", "MONEY_CENTS"), source("vehiclePriceCents", "车辆价格", "MONEY_CENTS"),
+                source("depositAmountCents", "购车定金（后台已确认，分转元）", "MONEY_CENTS"), source("vehiclePriceCents", "车辆价格", "MONEY_CENTS"),
+                source("totalAmountUppercase", "落地总价大写"), source("vehiclePriceUppercase", "裸车价大写"),
+                source("vehicleBrandModel", "车辆品牌型号"), source("vehicleBrand", "车辆品牌"),
+                source("vehicleModelName", "车辆车型"), source("vehicleVariantName", "车辆配置版本"),
+                source("vehicleColor", "车身颜色"), source("customerServiceFeeCents", "客户服务费", "MONEY_CENTS"),
+                source("gpsFeeCents", "GPS费", "MONEY_CENTS"), source("otherFeeCents", "其他综合杂费（客户服务费+GPS费）", "MONEY_CENTS"),
                 source("baseVehiclePriceCents", "基础车价", "MONEY_CENTS"), source("packageAdjustmentCents", "套餐调整金额", "MONEY_CENTS"),
                 source("purchaseTaxCents", "购置税", "MONEY_CENTS"), source("insuranceCents", "保险费", "MONEY_CENTS"),
                 source("licenseServiceFeeCents", "上牌服务费", "MONEY_CENTS"), source("downPaymentCents", "首付款", "MONEY_CENTS"),
