@@ -21,6 +21,11 @@ import com.ruoyi.server.entity.vo.DistReportExportVO;
 import com.ruoyi.server.entity.vo.DistReportOverviewVO;
 import com.ruoyi.server.entity.vo.DistReportSeriesItemVO;
 import com.ruoyi.server.entity.vo.DistReportTrendVO;
+import com.ruoyi.server.entity.vo.DistReportMetricVO;
+import com.ruoyi.server.entity.vo.DistReportStoreRowVO;
+import com.ruoyi.server.entity.domain.DistStore;
+import com.ruoyi.server.service.IDistStoreService;
+import com.ruoyi.server.service.IDistStoreEmploymentService;
 import com.ruoyi.server.enums.CarOrderCurrentStep;
 import com.ruoyi.server.enums.CarOrderStatus;
 import com.ruoyi.server.enums.DistUserLevel;
@@ -88,6 +93,7 @@ public class DistReportCenterServiceImpl implements IDistReportCenterService {
     private static final String BUSINESS_REFERRAL = "referral";
     private static final String BUSINESS_COMMISSION = "commission";
     private static final String BUSINESS_EQUITY = "equity";
+    private static final String BUSINESS_PERFORMANCE = "performance";
 
     private static final List<String> ALL_BUSINESS_TYPES = List.of(
         BUSINESS_NEW_CAR,
@@ -123,6 +129,15 @@ public class DistReportCenterServiceImpl implements IDistReportCenterService {
     private final IDistEquityGrantService distEquityGrantService;
     private final IDistUserService distUserService;
     private final CarInsurancePolicyMapper insurancePolicyMapper;
+    private final IDistStoreService distStoreService;
+    private final IDistStoreEmploymentService storeEmploymentService;
+
+    private static final String VIEW_NEW_CAR = "new_car";
+    private static final String VIEW_REGISTER = "register";
+    private static final String VIEW_DELIVERY = "delivery";
+    private static final String VIEW_PERFORMANCE = "performance";
+    private static final String VIEW_AFTER_SALE = "after_sale";
+    private static final String VIEW_STORE = "store";
 
     /**
      * 通过一个统一累加器串行汇总各业务域数据，确保总览卡片、趋势图、构成图使用同一套口径。
@@ -136,14 +151,9 @@ public class DistReportCenterServiceImpl implements IDistReportCenterService {
         }
 
         OverviewAccumulator accumulator = new OverviewAccumulator(context);
-        processCarOrders(context, accumulator);
-        processInsurancePolicies(context, accumulator);
-        processAccessoryOrders(context, accumulator);
-        processChargingOrders(context, accumulator);
-        processAfterSaleOrders(context, accumulator);
-        processReferralData(context, accumulator);
-        processEquityData(context, accumulator);
+        processByViewType(context, accumulator, queryDTO == null ? null : queryDTO.getViewType());
         finalizeOverview(overview, accumulator);
+        applyViewMetadata(overview, context, queryDTO == null ? null : queryDTO.getViewType());
         return overview;
     }
 
@@ -154,10 +164,43 @@ public class DistReportCenterServiceImpl implements IDistReportCenterService {
     public List<DistReportExportVO> listExportData(DistReportQueryDTO queryDTO) {
         DistReportOverviewVO overview = getOverview(queryDTO);
         List<DistReportExportVO> exportList = new ArrayList<>();
+        if (VIEW_STORE.equals(normalizeViewType(queryDTO == null ? null : queryDTO.getViewType()))) {
+            for (DistReportStoreRowVO store : overview.getStoreRows()) {
+                DistReportExportVO row = new DistReportExportVO();
+                row.setFilterSummary(overview.getFilterSummary());
+                row.setViewTitle(overview.getViewTitle());
+                row.setStoreName(store.getStoreName());
+                row.setProvinceName(store.getProvinceName());
+                row.setCityName(store.getCityName());
+                row.setDistrictName(store.getDistrictName());
+                row.setStoreStatus(store.getStatus());
+                row.setContractStatus(store.getContractStatus());
+                row.setStoreOrderCount(store.getOrderCount());
+                row.setStoreSalesAmount(store.getSalesAmount());
+                row.setStoreDeliveredCount(store.getDeliveredCount());
+                row.setStoreCreateDate(store.getCreateDate());
+                row.setStoreManagerCount(store.getManagerCount());
+                exportList.add(row);
+            }
+        }
         for (DistReportTrendVO trendVO : overview.getTrendList()) {
             DistReportExportVO row = new DistReportExportVO();
             row.setFilterSummary(overview.getFilterSummary());
+            row.setViewTitle(overview.getViewTitle());
             row.setStatDate(trendVO.getStatDate());
+            row.setRegisterUserCount(trendVO.getRegisterUserCount());
+            row.setDeliveredUserCount(trendVO.getDeliveredUserCount());
+            row.setDeliveredOrderCount(trendVO.getDeliveredOrderCount());
+            row.setPerformanceOrderCount(trendVO.getPerformanceOrderCount());
+            row.setPerformanceAmount(trendVO.getPerformanceAmount());
+            row.setRegisterPerformanceOrderCount(trendVO.getRegisterPerformanceOrderCount());
+            row.setRegisterPerformanceAmount(trendVO.getRegisterPerformanceAmount());
+            row.setDeliveryPerformanceOrderCount(trendVO.getDeliveryPerformanceOrderCount());
+            row.setDeliveryPerformanceAmount(trendVO.getDeliveryPerformanceAmount());
+            row.setStoreCreatedCount(trendVO.getStoreCreatedCount());
+            row.setStoreManagerCreatedCount(trendVO.getStoreManagerCreatedCount());
+            row.setStoreManagerActiveCount(trendVO.getStoreManagerActiveCount());
+            row.setStoreManagerLeftCount(trendVO.getStoreManagerLeftCount());
             row.setNewCarSalesCount(trendVO.getNewCarSalesCount());
             row.setNewCarSalesAmount(trendVO.getNewCarSalesAmount());
             row.setFinanceOrderCount(trendVO.getFinanceOrderCount());
@@ -180,7 +223,21 @@ public class DistReportCenterServiceImpl implements IDistReportCenterService {
 
         DistReportExportVO summaryRow = new DistReportExportVO();
         summaryRow.setFilterSummary(overview.getFilterSummary() + " / 汇总");
+        summaryRow.setViewTitle(overview.getViewTitle());
         summaryRow.setStatDate("汇总");
+        summaryRow.setRegisterUserCount(overview.getRegisterUserCount());
+        summaryRow.setDeliveredUserCount(overview.getDeliveredUserCount());
+        summaryRow.setDeliveredOrderCount(overview.getDeliveredOrderCount());
+        summaryRow.setPerformanceOrderCount(overview.getPerformanceOrderCount());
+        summaryRow.setPerformanceAmount(overview.getPerformanceAmount());
+        summaryRow.setRegisterPerformanceOrderCount(overview.getRegisterPerformanceOrderCount());
+        summaryRow.setRegisterPerformanceAmount(overview.getRegisterPerformanceAmount());
+        summaryRow.setDeliveryPerformanceOrderCount(overview.getDeliveryPerformanceOrderCount());
+        summaryRow.setDeliveryPerformanceAmount(overview.getDeliveryPerformanceAmount());
+        summaryRow.setStoreCreatedCount(overview.getStoreNewCount());
+        summaryRow.setStoreManagerCreatedCount(overview.getStoreManagerNewCount());
+        summaryRow.setStoreManagerActiveCount(overview.getStoreManagerActiveCount());
+        summaryRow.setStoreManagerLeftCount(overview.getStoreManagerLeftCount());
         summaryRow.setNewCarSalesCount(overview.getNewCarSalesCount());
         summaryRow.setNewCarSalesAmount(overview.getNewCarSalesAmount());
         summaryRow.setFinanceOrderCount(overview.getFinanceOrderCount());
@@ -217,9 +274,31 @@ public class DistReportCenterServiceImpl implements IDistReportCenterService {
         DistReportOverviewVO overview = new DistReportOverviewVO();
         overview.setFilterSummary(context.filterSummary());
         overview.setCommissionCaliberRemark(COMMISSION_REMARK);
+        overview.setViewType(null);
+        overview.setViewTitle("综合总览");
         overview.setNewCarSalesCount(0L);
         overview.setNewCarSalesAmount(BigDecimal.ZERO);
         overview.setNewCarDeliveredCount(0L);
+        overview.setRegisterUserCount(0L);
+        overview.setDeliveredUserCount(0L);
+        overview.setDeliveredOrderCount(0L);
+        overview.setPerformanceOrderCount(0L);
+        overview.setPerformanceAmount(BigDecimal.ZERO);
+        overview.setRegisterPerformanceOrderCount(0L);
+        overview.setRegisterPerformanceAmount(BigDecimal.ZERO);
+        overview.setDeliveryPerformanceOrderCount(0L);
+        overview.setDeliveryPerformanceAmount(BigDecimal.ZERO);
+        overview.setStoreTotalCount(0L);
+        overview.setStoreNewCount(0L);
+        overview.setStoreSignedCount(0L);
+        overview.setStoreDisabledCount(0L);
+        overview.setStoreOrderCount(0L);
+        overview.setStoreDeliveredCount(0L);
+        overview.setStoreSalesAmount(BigDecimal.ZERO);
+        overview.setStoreManagerTotalCount(0L);
+        overview.setStoreManagerNewCount(0L);
+        overview.setStoreManagerActiveCount(0L);
+        overview.setStoreManagerLeftCount(0L);
         overview.setFinanceOrderCount(0L);
         overview.setFinanceLoanAmount(BigDecimal.ZERO);
         overview.setInsuranceRecordCount(0L);
@@ -255,6 +334,27 @@ public class DistReportCenterServiceImpl implements IDistReportCenterService {
         overview.setNewCarSalesCount(accumulator.newCarSalesCount);
         overview.setNewCarSalesAmount(scale(accumulator.newCarSalesAmount));
         overview.setNewCarDeliveredCount(accumulator.newCarDeliveredCount);
+        overview.setRegisterUserCount(accumulator.registerUserCount);
+        overview.setDeliveredUserCount(accumulator.deliveredUserCount);
+        overview.setDeliveredOrderCount(accumulator.deliveredOrderCount);
+        overview.setPerformanceOrderCount(accumulator.performanceOrderCount);
+        overview.setPerformanceAmount(scale(accumulator.performanceAmount));
+        overview.setRegisterPerformanceOrderCount(accumulator.registerPerformanceOrderCount);
+        overview.setRegisterPerformanceAmount(scale(accumulator.registerPerformanceAmount));
+        overview.setDeliveryPerformanceOrderCount(accumulator.deliveryPerformanceOrderCount);
+        overview.setDeliveryPerformanceAmount(scale(accumulator.deliveryPerformanceAmount));
+        overview.setStoreTotalCount(accumulator.storeTotalCount);
+        overview.setStoreNewCount(accumulator.storeNewCount);
+        overview.setStoreSignedCount(accumulator.storeSignedCount);
+        overview.setStoreDisabledCount(accumulator.storeDisabledCount);
+        overview.setStoreOrderCount(accumulator.storeOrderCount);
+        overview.setStoreDeliveredCount(accumulator.storeDeliveredCount);
+        overview.setStoreSalesAmount(scale(accumulator.storeSalesAmount));
+        overview.setStoreManagerTotalCount(accumulator.storeManagerTotalCount);
+        overview.setStoreManagerNewCount(accumulator.storeManagerNewCount);
+        overview.setStoreManagerActiveCount(accumulator.storeManagerActiveCount);
+        overview.setStoreManagerLeftCount(accumulator.storeManagerLeftCount);
+        overview.setStoreRows(new ArrayList<>(accumulator.storeRows.values()));
         overview.setFinanceOrderCount(accumulator.financeOrderCount);
         overview.setFinanceLoanAmount(scale(accumulator.financeLoanAmount));
         overview.setInsuranceRecordCount(accumulator.insuranceRecordCount);
@@ -286,11 +386,121 @@ public class DistReportCenterServiceImpl implements IDistReportCenterService {
         overview.setTrendList(new ArrayList<>(accumulator.trendMap.values()));
     }
 
+    private void processByViewType(QueryContext context, OverviewAccumulator accumulator, String viewType) {
+        String normalized = normalizeViewType(viewType);
+        switch (normalized) {
+            case VIEW_REGISTER -> processRegisterView(context, accumulator);
+            case VIEW_DELIVERY -> processDeliveryView(context, accumulator);
+            case VIEW_PERFORMANCE -> {
+                Set<String> performanceTypes = new LinkedHashSet<>(ALL_BUSINESS_TYPES);
+                performanceTypes.add(BUSINESS_PERFORMANCE);
+                QueryContext performanceContext = viewContext(context, performanceTypes);
+                processCarOrders(performanceContext, accumulator);
+                processInsurancePolicies(performanceContext, accumulator);
+                processAccessoryOrders(performanceContext, accumulator);
+                processChargingOrders(performanceContext, accumulator);
+                processAfterSaleOrders(performanceContext, accumulator);
+                processReferralData(performanceContext, accumulator);
+                processEquityData(performanceContext, accumulator);
+            }
+            case VIEW_AFTER_SALE -> processAfterSaleOrders(viewContext(context, Set.of(BUSINESS_AFTER_SALE)), accumulator);
+            case VIEW_STORE -> processStoreData(context, accumulator);
+            case VIEW_NEW_CAR -> processCarOrders(viewContext(context, Set.of(BUSINESS_NEW_CAR)), accumulator);
+            default -> {
+                processUserGrowth(context, accumulator);
+                processCarOrders(context, accumulator);
+                processInsurancePolicies(context, accumulator);
+                processAccessoryOrders(context, accumulator);
+                processChargingOrders(context, accumulator);
+                processAfterSaleOrders(context, accumulator);
+                processReferralData(context, accumulator);
+                processEquityData(context, accumulator);
+            }
+        }
+    }
+
+    private QueryContext viewContext(QueryContext source, Set<String> businessTypes) {
+        return new QueryContext(source.beginDate, source.endDate, source.beginTime, source.endTimeExclusive,
+            source.provinceName, source.cityName, source.districtName, source.level,
+            businessTypes, source.scopedUserIds, source.noDataScope());
+    }
+
+    private String normalizeViewType(String viewType) {
+        if (viewType == null || viewType.isBlank()) {
+            return "";
+        }
+        return List.of(VIEW_NEW_CAR, VIEW_REGISTER, VIEW_DELIVERY, VIEW_PERFORMANCE, VIEW_AFTER_SALE, VIEW_STORE)
+            .contains(viewType) ? viewType : "";
+    }
+
+    private void applyViewMetadata(DistReportOverviewVO overview, QueryContext context, String viewType) {
+        String normalized = normalizeViewType(viewType);
+        overview.setViewType(normalized.isEmpty() ? null : normalized);
+        overview.setViewTitle(switch (normalized) {
+            case VIEW_NEW_CAR -> "新车经营";
+            case VIEW_REGISTER -> "注册增长";
+            case VIEW_DELIVERY -> "提车交付";
+            case VIEW_PERFORMANCE -> "经营业绩";
+            case VIEW_AFTER_SALE -> "售后服务";
+            case VIEW_STORE -> "店面经营";
+            default -> "综合总览";
+        });
+        overview.setSummaryMetrics(buildSummaryMetrics(overview, normalized));
+    }
+
+    private List<DistReportMetricVO> buildSummaryMetrics(DistReportOverviewVO overview, String viewType) {
+        List<DistReportMetricVO> metrics = new ArrayList<>();
+        switch (viewType) {
+            case VIEW_REGISTER -> {
+                metrics.add(metric("新增注册", overview.getRegisterUserCount(), "人", 1));
+                metrics.add(metric("关联成交", overview.getRegisterPerformanceOrderCount(), "单", 2));
+                metrics.add(metric("关联业绩", overview.getRegisterPerformanceAmount(), "元", 3));
+            }
+            case VIEW_DELIVERY -> {
+                metrics.add(metric("提车用户", overview.getDeliveredUserCount(), "人", 1));
+                metrics.add(metric("提车订单", overview.getDeliveredOrderCount(), "单", 2));
+                metrics.add(metric("提车业绩订单", overview.getDeliveryPerformanceOrderCount(), "单", 3));
+                metrics.add(metric("提车业绩金额", overview.getDeliveryPerformanceAmount(), "元", 4));
+            }
+            case VIEW_PERFORMANCE -> {
+                metrics.add(metric("业绩订单", overview.getPerformanceOrderCount(), "单", 1));
+                metrics.add(metric("业绩金额", overview.getPerformanceAmount(), "元", 2));
+            }
+            case VIEW_AFTER_SALE -> {
+                metrics.add(metric("售后工单", overview.getAfterSaleOrderCount(), "单", 1));
+                metrics.add(metric("售后收入", overview.getAfterSaleRevenue(), "元", 2));
+            }
+            case VIEW_STORE -> {
+                metrics.add(metric("有效门店", overview.getStoreTotalCount(), "家", 1));
+                metrics.add(metric("新增门店", overview.getStoreNewCount(), "家", 2));
+                metrics.add(metric("门店订单", overview.getStoreOrderCount(), "单", 3));
+                metrics.add(metric("门店成交", overview.getStoreSalesAmount(), "元", 4));
+                metrics.add(metric("当前店长", overview.getStoreManagerTotalCount(), "人", 5));
+                metrics.add(metric("新增店长", overview.getStoreManagerNewCount(), "人", 6));
+            }
+            default -> {
+                metrics.add(metric("新车成交", overview.getNewCarSalesCount(), "单", 1));
+                metrics.add(metric("新车金额", overview.getNewCarSalesAmount(), "元", 2));
+            }
+        }
+        return metrics;
+    }
+
+    private DistReportMetricVO metric(String name, Number value, String unit, int sort) {
+        DistReportMetricVO metric = new DistReportMetricVO();
+        metric.setName(name);
+        metric.setValue(value == null ? BigDecimal.ZERO : new BigDecimal(value.toString()));
+        metric.setUnit(unit);
+        metric.setSort(sort);
+        return metric;
+    }
+
     /**
      * 新车销售和服务费佣金都来自订单域，因此这里一次扫描订单表，分别沉淀到不同统计口径。
      */
     private void processCarOrders(QueryContext context, OverviewAccumulator accumulator) {
-        if (!context.includes(BUSINESS_NEW_CAR) && !context.includes(BUSINESS_COMMISSION)) {
+        if (!context.includes(BUSINESS_NEW_CAR) && !context.includes(BUSINESS_COMMISSION)
+            && !context.includes(BUSINESS_AFTER_SALE) && !context.includes(BUSINESS_PERFORMANCE)) {
             return;
         }
         List<CarOrder> orders = carOrderService.list(new LambdaQueryWrapper<CarOrder>()
@@ -328,9 +538,11 @@ public class DistReportCenterServiceImpl implements IDistReportCenterService {
                     mergeBusinessAmount(accumulator, BUSINESS_NEW_CAR, salesAmount);
                     trend.setNewCarSalesCount(trend.getNewCarSalesCount() + 1);
                     trend.setNewCarSalesAmount(trend.getNewCarSalesAmount().add(salesAmount));
+                    recordPerformance(accumulator, order.getCreateTime(), salesAmount);
                 }
                 if (order.getDeliveredTime() != null) {
                     accumulator.newCarDeliveredCount++;
+                    recordDelivery(accumulator, order);
                 }
                 if (PaymentType.LOAN.equals(order.getPaymentType()) && info != null) {
                     accumulator.financeOrderCount++;
@@ -359,6 +571,182 @@ public class DistReportCenterServiceImpl implements IDistReportCenterService {
                 recordCommissionExpense(accumulator, order.getCreateTime(), serviceFee);
             }
         }
+    }
+
+    /** 注册按账号创建时间统计，交付按真实 delivered_time 统计，二者不复用订单创建时间。 */
+    private void processUserGrowth(QueryContext context, OverviewAccumulator accumulator) {
+        List<DistUser> users = distUserService.list(new LambdaQueryWrapper<DistUser>()
+            .select(DistUser::getId, DistUser::getRoleType, DistUser::getStatus,
+                DistUser::getCreateTime, DistUser::getLevel, DistUser::getProvinceName,
+                DistUser::getCityName, DistUser::getDistrictName)
+            .ge(DistUser::getCreateTime, context.beginTime)
+            .lt(DistUser::getCreateTime, context.endTimeExclusive));
+        for (DistUser user : users) {
+            if (user == null || user.getId() == null || user.getRoleType() == null
+                || !com.ruoyi.server.enums.DistUserRoleType.OWNER.equals(user.getRoleType())
+                || Boolean.FALSE.equals(user.getStatus()) || !matchesUserFilters(context, user)
+                || !withinScopeByUser(context, user.getId())) {
+                continue;
+            }
+            accumulator.registerUserCount++;
+            resolveTrend(accumulator, user.getCreateTime()).setRegisterUserCount(
+                resolveTrend(accumulator, user.getCreateTime()).getRegisterUserCount() + 1);
+        }
+    }
+
+    private void processRegisterView(QueryContext context, OverviewAccumulator accumulator) {
+        processUserGrowth(context, accumulator);
+        Map<Long, Date> registeredAt = new LinkedHashMap<>();
+        List<DistUser> users = distUserService.list(new LambdaQueryWrapper<DistUser>()
+            .select(DistUser::getId, DistUser::getCreateTime, DistUser::getRoleType)
+            .ge(DistUser::getCreateTime, context.beginTime).lt(DistUser::getCreateTime, context.endTimeExclusive));
+        for (DistUser user : users) {
+            if (user != null && user.getId() != null && com.ruoyi.server.enums.DistUserRoleType.OWNER.equals(user.getRoleType())
+                && user.getCreateTime() != null && !Boolean.FALSE.equals(user.getStatus())
+                && matchesUserFilters(context, user) && withinScopeByUser(context, user.getId())) {
+                registeredAt.put(user.getId(), user.getCreateTime());
+            }
+        }
+        processOrderPerformanceForUsers(context, accumulator, registeredAt);
+    }
+
+    private void processDeliveryView(QueryContext context, OverviewAccumulator accumulator) {
+        processCarOrders(viewContext(context, Set.of(BUSINESS_NEW_CAR, BUSINESS_PERFORMANCE)), accumulator);
+        List<CarOrder> orders = carOrderService.list(new LambdaQueryWrapper<CarOrder>()
+            .select(CarOrder::getId, CarOrder::getUserId, CarOrder::getDeliveredTime, CarOrder::getTotalAmount,
+                CarOrder::getOrderStatus, CarOrder::getCreateTime)
+            .isNotNull(CarOrder::getDeliveredTime)
+            .ge(CarOrder::getDeliveredTime, java.time.LocalDateTime.of(context.beginDate, java.time.LocalTime.MIN))
+            .lt(CarOrder::getDeliveredTime, java.time.LocalDateTime.of(context.endDate.plusDays(1), java.time.LocalTime.MIN)));
+        for (CarOrder order : orders) {
+            if (!isDelivered(order) || order.getDeliveredTime() == null) continue;
+            if (!withinScopeByUser(context, order.getUserId())) continue;
+            BigDecimal amount = MoneyUtils.centsToYuan(order.getTotalAmount());
+            accumulator.deliveryPerformanceOrderCount++;
+            accumulator.deliveryPerformanceAmount = accumulator.deliveryPerformanceAmount.add(amount);
+            DistReportTrendVO trend = accumulator.getTrend(order.getDeliveredTime().toLocalDate().format(DATE_FORMATTER));
+            trend.setDeliveryPerformanceOrderCount(trend.getDeliveryPerformanceOrderCount() + 1);
+            trend.setDeliveryPerformanceAmount(trend.getDeliveryPerformanceAmount().add(amount));
+        }
+    }
+
+    private void processOrderPerformanceForUsers(QueryContext context, OverviewAccumulator accumulator,
+                                                  Map<Long, Date> userRegisteredAt) {
+        if (userRegisteredAt.isEmpty()) return;
+        List<CarOrder> orders = carOrderService.list(new LambdaQueryWrapper<CarOrder>()
+            .select(CarOrder::getUserId, CarOrder::getCreateTime, CarOrder::getTotalAmount, CarOrder::getOrderStatus)
+            .ge(CarOrder::getCreateTime, context.beginTime).lt(CarOrder::getCreateTime, context.endTimeExclusive));
+        for (CarOrder order : orders) {
+            if (!userRegisteredAt.containsKey(order.getUserId()) || !isDelivered(order)
+                || !withinScopeByUser(context, order.getUserId())) continue;
+            BigDecimal amount = MoneyUtils.centsToYuan(order.getTotalAmount());
+            accumulator.registerPerformanceOrderCount++;
+            accumulator.registerPerformanceAmount = accumulator.registerPerformanceAmount.add(amount);
+            DistReportTrendVO trend = resolveTrend(accumulator, userRegisteredAt.get(order.getUserId()));
+            trend.setRegisterPerformanceOrderCount(trend.getRegisterPerformanceOrderCount() + 1);
+            trend.setRegisterPerformanceAmount(trend.getRegisterPerformanceAmount().add(amount));
+        }
+    }
+
+    private void processStoreData(QueryContext context, OverviewAccumulator accumulator) {
+        List<DistStore> stores = distStoreService.list();
+        Map<Long, DistReportStoreRowVO> rows = new LinkedHashMap<>();
+        for (DistStore store : stores) {
+            if (store == null || store.getId() == null || !matchesStoreFilters(context, store)
+                || !isStoreAccessible(context, store)) {
+                continue;
+            }
+            DistReportStoreRowVO row = new DistReportStoreRowVO();
+            row.setStoreName(store.getStoreName());
+            row.setProvinceName(store.getProvinceName());
+            row.setCityName(store.getCityName());
+            row.setDistrictName(store.getDistrictName());
+            row.setStatus(store.getStatus());
+            row.setContractStatus(store.getContractStatus());
+            row.setOrderCount(0L);
+            row.setSalesAmount(BigDecimal.ZERO);
+            row.setDeliveredCount(0L);
+            List<Long> managerIds = storeEmploymentService.listEffectiveManagerUserIds(store.getId());
+            row.setManagerCount(managerIds.isEmpty() ? (store.getUserId() == null ? 0L : 1L) : (long) managerIds.size());
+            row.setCreateDate(store.getCreateTime() == null ? null : store.getCreateTime().toLocalDate().format(DATE_FORMATTER));
+            rows.put(store.getId(), row);
+            if ("0".equals(store.getStatus())) {
+                accumulator.storeTotalCount++;
+            } else {
+                accumulator.storeDisabledCount++;
+            }
+            if (store.getCreateTime() != null && !store.getCreateTime().toLocalDate().isBefore(context.beginDate)
+                && !store.getCreateTime().toLocalDate().isAfter(context.endDate)) {
+                accumulator.storeNewCount++;
+                accumulator.getTrend(store.getCreateTime().toLocalDate().format(DATE_FORMATTER))
+                    .setStoreCreatedCount(accumulator.getTrend(store.getCreateTime().toLocalDate().format(DATE_FORMATTER)).getStoreCreatedCount() + 1);
+                if (row.getManagerCount() != null && row.getManagerCount() > 0) {
+                    accumulator.storeManagerNewCount++;
+                    DistReportTrendVO trend = accumulator.getTrend(store.getCreateTime().toLocalDate().format(DATE_FORMATTER));
+                    trend.setStoreManagerCreatedCount(trend.getStoreManagerCreatedCount() + 1);
+                }
+            }
+            if ("signed".equalsIgnoreCase(store.getContractStatus()) && store.getSignedTime() != null
+                && !store.getSignedTime().toLocalDate().isBefore(context.beginDate)
+                && !store.getSignedTime().toLocalDate().isAfter(context.endDate)) {
+                accumulator.storeSignedCount++;
+            }
+            String storeDate = store.getCreateTime() == null ? null : store.getCreateTime().toLocalDate().format(DATE_FORMATTER);
+            if ("0".equals(store.getStatus()) && storeDate != null) {
+                DistReportTrendVO trend = accumulator.getTrend(storeDate);
+                trend.setStoreActiveCount(trend.getStoreActiveCount() + 1);
+            }
+            if ("1".equals(store.getStatus()) && storeDate != null) {
+                DistReportTrendVO trend = accumulator.getTrend(storeDate);
+                trend.setStoreDisabledCount(trend.getStoreDisabledCount() + 1);
+            }
+            if ("0".equals(store.getStatus())) accumulator.storeManagerActiveCount += row.getManagerCount();
+            if ("1".equals(store.getStatus())) accumulator.storeManagerLeftCount += row.getManagerCount();
+        }
+        if (rows.isEmpty()) return;
+        List<CarOrder> orders = carOrderService.list(new LambdaQueryWrapper<CarOrder>()
+            .select(CarOrder::getStoreId, CarOrder::getOrderStatus, CarOrder::getDeliveredTime,
+                CarOrder::getTotalAmount, CarOrder::getCreateTime, CarOrder::getUserId)
+            .ge(CarOrder::getCreateTime, context.beginTime)
+            .lt(CarOrder::getCreateTime, context.endTimeExclusive));
+        for (CarOrder order : orders) {
+            DistReportStoreRowVO row = rows.get(order.getStoreId());
+            if (row == null || !isDelivered(order) || !withinScopeByUser(context, order.getUserId())) continue;
+            row.setOrderCount(row.getOrderCount() + 1);
+            BigDecimal amount = MoneyUtils.centsToYuan(order.getTotalAmount());
+            row.setSalesAmount(row.getSalesAmount().add(amount));
+            accumulator.storeOrderCount++;
+            accumulator.storeSalesAmount = accumulator.storeSalesAmount.add(amount);
+            if (order.getDeliveredTime() != null) {
+                row.setDeliveredCount(row.getDeliveredCount() + 1);
+                accumulator.storeDeliveredCount++;
+            }
+        }
+        accumulator.storeRows.putAll(rows);
+        accumulator.storeManagerTotalCount = rows.values().stream()
+            .map(DistReportStoreRowVO::getManagerCount).filter(Objects::nonNull).mapToLong(Long::longValue).sum();
+    }
+
+    private void recordDelivery(OverviewAccumulator accumulator, CarOrder order) {
+        accumulator.deliveredOrderCount++;
+        if (order.getUserId() != null && accumulator.deliveredUserIds.add(order.getUserId())) {
+            accumulator.deliveredUserCount++;
+        }
+        DistReportTrendVO trend = accumulator.getTrend(order.getDeliveredTime().toLocalDate().format(DATE_FORMATTER));
+        trend.setDeliveredOrderCount(trend.getDeliveredOrderCount() + 1);
+        String statDate = order.getDeliveredTime().toLocalDate().format(DATE_FORMATTER);
+        if (order.getUserId() != null && accumulator.deliveredUserIdsByDate
+            .computeIfAbsent(statDate, key -> new java.util.HashSet<>()).add(order.getUserId())) {
+            trend.setDeliveredUserCount(trend.getDeliveredUserCount() + 1);
+        }
+    }
+
+    private void recordPerformance(OverviewAccumulator accumulator, Date statTime, BigDecimal amount) {
+        accumulator.performanceOrderCount++;
+        accumulator.performanceAmount = accumulator.performanceAmount.add(amount);
+        DistReportTrendVO trend = resolveTrend(accumulator, statTime);
+        trend.setPerformanceOrderCount(trend.getPerformanceOrderCount() + 1);
+        trend.setPerformanceAmount(trend.getPerformanceAmount().add(amount));
     }
 
     /**
@@ -843,6 +1231,23 @@ public class DistReportCenterServiceImpl implements IDistReportCenterService {
         return matchesRegion(context.provinceName, station.getProvince())
             && matchesRegion(context.cityName, station.getCity())
             && matchesRegion(context.districtName, station.getDistrict());
+    }
+
+    private boolean matchesStoreFilters(QueryContext context, DistStore store) {
+        if (context.level != null && !Objects.equals(context.level, DistUserLevel.STORE.getCode())) {
+            return false;
+        }
+        return matchesRegion(context.provinceName, store.getProvinceName())
+            && matchesRegion(context.cityName, store.getCityName())
+            && matchesRegion(context.districtName, store.getDistrictName());
+    }
+
+    private boolean isStoreAccessible(QueryContext context, DistStore store) {
+        if (distAccessScopeService.hasFullAccess() || context.scopedUserIds == null) {
+            return true;
+        }
+        List<Long> scopedStoreIds = distAccessScopeService.resolveScopedStoreIds(true);
+        return scopedStoreIds != null && scopedStoreIds.contains(store.getId());
     }
 
     private boolean matchesRegion(String queryValue, String actualValue) {

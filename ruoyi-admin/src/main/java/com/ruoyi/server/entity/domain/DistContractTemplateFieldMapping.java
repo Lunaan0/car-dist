@@ -29,8 +29,10 @@ public class DistContractTemplateFieldMapping extends BaseEntity {
     /** 相对日期模式引用的规则及其冻结参数；与业务字段、固定值互斥。 */
     private Long dateRuleId;
     private String datePart;
-    private String dateOffsetUnit;
-    private Integer dateOffsetValue;
+    /** 规则引用的冻结参数，避免规则修改后影响已保存模板校验和合同快照。 */
+    private Integer dateYearOffset;
+    private Integer dateMonthOffset;
+    private Integer dateDayOffset;
     /** 单选选项模式的业务值到企宗选项名称映射，JSON 数组保存。 */
     private String optionMappings;
     private String sourceKey;

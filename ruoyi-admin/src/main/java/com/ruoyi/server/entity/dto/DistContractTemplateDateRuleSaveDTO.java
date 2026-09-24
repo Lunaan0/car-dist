@@ -5,7 +5,7 @@ import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
 import lombok.Data;
 
-/** 首次发起电子签当天加指定天数或自然月数。 */
+/** 首次发起电子签当天分别调整指定年、月、日。 */
 @Data
 public class DistContractTemplateDateRuleSaveDTO {
     private Long id;
@@ -14,9 +14,11 @@ public class DistContractTemplateDateRuleSaveDTO {
     @NotBlank(message = "日期规则说明不能为空")
     @Size(max = 128, message = "日期规则说明不能超过128个字符")
     private String description;
-    @NotBlank(message = "日期偏移单位不能为空")
-    private String offsetUnit;
-    @NotNull(message = "日期偏移数量不能为空")
-    private Integer offsetValue;
+    @NotNull(message = "年份偏移不能为空")
+    private Integer yearOffset;
+    @NotNull(message = "月份偏移不能为空")
+    private Integer monthOffset;
+    @NotNull(message = "天数偏移不能为空")
+    private Integer dayOffset;
     private String remark;
 }

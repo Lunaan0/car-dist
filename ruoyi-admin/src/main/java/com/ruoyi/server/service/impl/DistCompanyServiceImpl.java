@@ -714,6 +714,10 @@ public class DistCompanyServiceImpl extends ServiceImpl<DistCompanyMapper, DistC
                 throw new ServiceException("模板字段映射选择了当前合同类型不可用的业务字段：" + dto.getSourceKey().trim());
             }
             if (optionValue) {
+                // SELECTOR 只接受枚举文本；金额必须先按分转元，布尔字段应使用独立勾选框。
+                if (!"TEXT".equals(availableSources.get(dto.getSourceKey().trim()).transformType())) {
+                    throw new ServiceException("单选选项仅支持文本业务字段；金额和布尔字段须使用业务字段模式");
+                }
                 if (!StringUtils.hasText(dto.getSourceKey())
                     || !"TEXT".equalsIgnoreCase(dto.getValueType() == null ? "TEXT" : dto.getValueType().trim())
                     || (StringUtils.hasText(dto.getTransformType())
@@ -744,6 +748,12 @@ public class DistCompanyServiceImpl extends ServiceImpl<DistCompanyMapper, DistC
             }
             if (!ALLOWED_MAPPING_TRANSFORM_TYPES.contains(transformType)) {
                 throw new ServiceException("模板字段转换方式不支持：" + transformType);
+            }
+            if (dynamicValue && !optionValue
+                && "BOOLEAN".equals(availableSources.get(dto.getSourceKey().trim()).transformType())
+                && (!"BOOLEAN".equals(valueType) || !"BOOLEAN".equals(transformType))) {
+                // CHECK_BOX 来源必须保持布尔语义，不能让旧页面将 true/false 当普通文本保存。
+                throw new ServiceException("布尔业务字段须使用布尔值类型和布尔转换：" + dto.getSourceKey().trim());
             }
             String enabled = StringUtils.hasText(dto.getEnabled()) ? dto.getEnabled().trim() : "1";
             if (!"0".equals(enabled) && !"1".equals(enabled)) {
@@ -781,8 +791,9 @@ public class DistCompanyServiceImpl extends ServiceImpl<DistCompanyMapper, DistC
                 }
                 entity.setDateRuleId(rule.getId());
                 entity.setDatePart(part);
-                entity.setDateOffsetUnit(rule.getOffsetUnit());
-                entity.setDateOffsetValue(rule.getOffsetValue());
+                entity.setDateYearOffset(rule.getYearOffset());
+                entity.setDateMonthOffset(rule.getMonthOffset());
+                entity.setDateDayOffset(rule.getDayOffset());
             }
             entity.setValueType(valueType);
             entity.setTransformType(transformType);

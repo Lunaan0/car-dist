@@ -11,6 +11,32 @@ public class DistReportTrendVO {
     @Excel(name = "统计日期")
     private String statDate;
 
+    @Excel(name = "新增注册人数")
+    private Long registerUserCount;
+
+    @Excel(name = "提车人数")
+    private Long deliveredUserCount;
+
+    @Excel(name = "提车订单数")
+    private Long deliveredOrderCount;
+
+    @Excel(name = "业绩订单数")
+    private Long performanceOrderCount;
+
+    @Excel(name = "业绩金额(元)")
+    private BigDecimal performanceAmount;
+
+    private Long registerPerformanceOrderCount;
+    private BigDecimal registerPerformanceAmount;
+    private Long deliveryPerformanceOrderCount;
+    private BigDecimal deliveryPerformanceAmount;
+    private Long storeCreatedCount;
+    private Long storeActiveCount;
+    private Long storeDisabledCount;
+    private Long storeManagerCreatedCount;
+    private Long storeManagerActiveCount;
+    private Long storeManagerLeftCount;
+
     @Excel(name = "新车销量")
     private Long newCarSalesCount;
 

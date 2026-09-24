@@ -1272,8 +1272,16 @@ public class DistRegionPromotionApplicationServiceImpl extends ServiceImpl<DistR
                 companies.add(option);
             });
         DistUserRoleType roleType = roleType(application.getTargetLevel());
+        // 已创建但尚未签约的首次代理账号处于 status=true/pending_contract，不能按“已启用账号”查询，
+        // 但它必须在审批下拉中可选。查询时纳入待签约账号，后续仍由 validateAgentBinding 做主体、层级和区域校验。
+        DistUser applicant = userService.getById(application.getApplicantUserId());
         List<DistUser> candidateAgents = new java.util.ArrayList<>(userService.list(new LambdaQueryWrapper<DistUser>()
-            .eq(DistUser::getRoleType, roleType).eq(DistUser::getStatus, false)));
+            .eq(DistUser::getRoleType, roleType)
+            .and(query -> query.eq(DistUser::getStatus, false)
+                .or(or -> or.eq(DistUser::getStatus, true)
+                    .eq(DistUser::getJobStatus, "pending_contract")
+                    .eq(applicant != null && StringUtils.hasText(applicant.getPhone()), DistUser::getPhone,
+                        applicant == null ? null : applicant.getPhone())))));
         if (application.getAgentUserId() != null) {
             // 申请预创建账号在签约前处于禁用状态，普通“有效账号”查询不会返回它。
             // 审批绑定校验允许当前申请已绑定的待签约账号，因此选项也必须回显同一账号。
@@ -1308,6 +1316,8 @@ public class DistRegionPromotionApplicationServiceImpl extends ServiceImpl<DistR
             .map(agent -> {
                 Map<String, Object> option = optionMap(agent.getId(), displayName(agent), null, agent.getCompanyId());
                 option.put("phone", agent.getPhone());
+                option.put("status", agent.getStatus());
+                option.put("jobStatus", agent.getJobStatus());
                 option.put("provinceName", agent.getProvinceName());
                 option.put("cityName", agent.getCityName());
                 option.put("districtName", agent.getDistrictName());
@@ -1322,6 +1332,14 @@ public class DistRegionPromotionApplicationServiceImpl extends ServiceImpl<DistR
         result.put("applicationVersion", application.getUpdateTime() == null ? null : application.getUpdateTime().getTime());
         result.put("canApprove", PENDING.equals(application.getStatus()) && application.getAgentUserId() != null);
         result.put("canCreateAgent", PENDING.equals(application.getStatus()) && application.getAgentUserId() == null);
+        if (application.getAgentUserId() == null) {
+            // 兼容“账号已创建后申请绑定被清空”的历史数据：按申请人手机号找回唯一待签约账号，
+            // 由前端自动回显，审批时再通过同一套绑定校验完成关联。
+            Map<String, Object> preCreated = agents.stream()
+                .filter(item -> "pending_contract".equalsIgnoreCase(String.valueOf(item.get("jobStatus"))))
+                .findFirst().orElse(null);
+            result.put("preCreatedAgent", preCreated);
+        }
         if (application.getAgentUserId() != null) {
             DistUser bound = userService.getById(application.getAgentUserId());
             if (bound != null) {
@@ -1895,9 +1913,11 @@ public class DistRegionPromotionApplicationServiceImpl extends ServiceImpl<DistR
 
     private void validateAgentBinding(DistRegionPromotionApplication application, DistCompany company, DistUser agent) {
         String expectedRole = roleType(application.getTargetLevel()).getCode();
+        DistUser applicant = application.getApplicantUserId() == null ? null : userService.getById(application.getApplicantUserId());
+        // 申请人负责发起并签署协议，代理账号可以由平台预创建，手机号不必相同。
+        // 待签约账号仍必须继续满足下面的主体、级别、区域和上级组织校验。
         boolean pendingFirstActivation = agent != null && Boolean.TRUE.equals(agent.getStatus())
-            && "pending_contract".equalsIgnoreCase(agent.getJobStatus())
-            && Objects.equals(application.getAgentUserId(), agent.getId());
+            && "pending_contract".equalsIgnoreCase(agent.getJobStatus());
         if (agent == null || agent.getRoleType() == null || !expectedRole.equals(agent.getRoleType().getCode())
             || !Objects.equals(company.getId(), agent.getCompanyId())
             || (!pendingFirstActivation && (Boolean.TRUE.equals(agent.getStatus())

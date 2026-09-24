@@ -11,8 +11,76 @@ public class DistReportExportVO {
     @Excel(name = "筛选范围", width = 40)
     private String filterSummary;
 
+    @Excel(name = "业务视图")
+    private String viewTitle;
+
     @Excel(name = "统计日期")
     private String statDate;
+
+    @Excel(name = "新增注册人数")
+    private Long registerUserCount;
+
+    @Excel(name = "提车人数")
+    private Long deliveredUserCount;
+
+    @Excel(name = "提车订单数")
+    private Long deliveredOrderCount;
+
+    @Excel(name = "业绩订单数")
+    private Long performanceOrderCount;
+
+    @Excel(name = "业绩金额(元)")
+    private BigDecimal performanceAmount;
+
+    @Excel(name = "注册业绩订单")
+    private Long registerPerformanceOrderCount;
+    @Excel(name = "注册关联业绩(元)")
+    private BigDecimal registerPerformanceAmount;
+    @Excel(name = "提车业绩订单")
+    private Long deliveryPerformanceOrderCount;
+    @Excel(name = "提车关联业绩(元)")
+    private BigDecimal deliveryPerformanceAmount;
+    @Excel(name = "新增门店")
+    private Long storeCreatedCount;
+    @Excel(name = "新增店长")
+    private Long storeManagerCreatedCount;
+    @Excel(name = "有效店长")
+    private Long storeManagerActiveCount;
+    @Excel(name = "离开店长")
+    private Long storeManagerLeftCount;
+
+    @Excel(name = "门店名称")
+    private String storeName;
+
+    @Excel(name = "省份")
+    private String provinceName;
+
+    @Excel(name = "城市")
+    private String cityName;
+
+    @Excel(name = "区县")
+    private String districtName;
+
+    @Excel(name = "门店状态")
+    private String storeStatus;
+
+    @Excel(name = "合同状态")
+    private String contractStatus;
+
+    @Excel(name = "门店订单数")
+    private Long storeOrderCount;
+
+    @Excel(name = "门店成交金额(元)")
+    private BigDecimal storeSalesAmount;
+
+    @Excel(name = "门店提车数")
+    private Long storeDeliveredCount;
+
+    @Excel(name = "门店新增日期")
+    private String storeCreateDate;
+
+    @Excel(name = "当前店长人数")
+    private Long storeManagerCount;
 
     @Excel(name = "新车销量")
     private Long newCarSalesCount;

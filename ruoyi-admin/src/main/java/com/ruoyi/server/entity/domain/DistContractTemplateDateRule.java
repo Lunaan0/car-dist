@@ -16,7 +16,8 @@ public class DistContractTemplateDateRule extends BaseEntity {
     private Long id;
     private String templateKey;
     private String description;
-    /** DAYS 或 MONTHS，以 Asia/Shanghai 的首次发起日为基准。 */
-    private String offsetUnit;
-    private Integer offsetValue;
+    /** 以 Asia/Shanghai 的首次发起日为基准，分别调整年、月、日。 */
+    private Integer yearOffset;
+    private Integer monthOffset;
+    private Integer dayOffset;
 }

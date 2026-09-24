@@ -13,11 +13,53 @@ public class DistReportOverviewVO {
 
     private String commissionCaliberRemark;
 
+    private String viewType;
+
+    private String viewTitle;
+
+    private List<DistReportMetricVO> summaryMetrics = new ArrayList<>();
+
+    private List<DistReportStoreRowVO> storeRows = new ArrayList<>();
+
     private Long newCarSalesCount;
 
     private BigDecimal newCarSalesAmount;
 
     private Long newCarDeliveredCount;
+
+    private Long registerUserCount;
+
+    private Long deliveredUserCount;
+
+    private Long deliveredOrderCount;
+
+    private Long performanceOrderCount;
+
+    private BigDecimal performanceAmount;
+
+    private Long registerPerformanceOrderCount;
+    private BigDecimal registerPerformanceAmount;
+    private Long deliveryPerformanceOrderCount;
+    private BigDecimal deliveryPerformanceAmount;
+
+    private Long storeTotalCount;
+
+    private Long storeNewCount;
+
+    private Long storeSignedCount;
+
+    private Long storeDisabledCount;
+
+    private Long storeOrderCount;
+
+    private Long storeDeliveredCount;
+
+    private BigDecimal storeSalesAmount;
+
+    private Long storeManagerTotalCount;
+    private Long storeManagerNewCount;
+    private Long storeManagerActiveCount;
+    private Long storeManagerLeftCount;
 
     private Long financeOrderCount;
 

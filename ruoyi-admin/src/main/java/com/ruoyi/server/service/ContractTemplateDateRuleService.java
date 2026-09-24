@@ -48,11 +48,11 @@ public class ContractTemplateDateRuleService {
     @Transactional(rollbackFor = Exception.class)
     public Long save(DistContractTemplateDateRuleSaveDTO dto) {
         if (!ContractType.isValid(dto.getTemplateKey())) throw new ServiceException("合同模板类型不支持");
-        String unit = dto.getOffsetUnit().trim().toUpperCase();
-        int offset = dto.getOffsetValue();
-        if (!("DAYS".equals(unit) && offset >= 0 && offset <= 3650)
-            && !("MONTHS".equals(unit) && offset >= 0 && offset <= 120)) {
-            throw new ServiceException("日期偏移须为0至3650天或0至120个月");
+        Integer yearOffset = dto.getYearOffset();
+        Integer monthOffset = dto.getMonthOffset();
+        Integer dayOffset = dto.getDayOffset();
+        if (yearOffset == null || monthOffset == null || dayOffset == null) {
+            throw new ServiceException("日期规则的年、月、日偏移不能为空");
         }
         String description = dto.getDescription().trim();
         long duplicates = ruleMapper.selectCount(new LambdaQueryWrapper<DistContractTemplateDateRule>()
@@ -67,8 +67,9 @@ public class ContractTemplateDateRuleService {
         }
         rule.setTemplateKey(dto.getTemplateKey());
         rule.setDescription(description);
-        rule.setOffsetUnit(unit);
-        rule.setOffsetValue(offset);
+        rule.setYearOffset(yearOffset);
+        rule.setMonthOffset(monthOffset);
+        rule.setDayOffset(dayOffset);
         rule.setRemark(dto.getRemark());
         rule.setUpdateBy(SecurityUtils.getUsername());
         if (rule.getId() == null) {
@@ -98,8 +99,9 @@ public class ContractTemplateDateRuleService {
                 .eq(DistContractTemplateFieldMapping::getDateRuleId, rule.getId()));
         Set<Long> templateIds = new HashSet<>();
         for (DistContractTemplateFieldMapping mapping : mappings) {
-            mapping.setDateOffsetUnit(rule.getOffsetUnit());
-            mapping.setDateOffsetValue(rule.getOffsetValue());
+            mapping.setDateYearOffset(rule.getYearOffset());
+            mapping.setDateMonthOffset(rule.getMonthOffset());
+            mapping.setDateDayOffset(rule.getDayOffset());
             mapping.setUpdateBy(SecurityUtils.getUsername());
             mappingMapper.updateById(mapping);
             templateIds.add(mapping.getTemplateId());
