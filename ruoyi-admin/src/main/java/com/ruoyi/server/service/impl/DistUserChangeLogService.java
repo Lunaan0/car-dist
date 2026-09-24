@@ -23,6 +23,13 @@ public class DistUserChangeLogService {
 
     public void record(Long userId, String changeType, String actionName, DistUser before, DistUser after,
                 String summary, String remark) {
+        record(userId, changeType, actionName, before, after, summary, remark,
+            SecurityUtils.getUsername(), SecurityUtils.getUserId());
+    }
+
+    /** App 或短信验证发起的凭据变更没有后台 sys_user，操作人由已验证的业务入口提供。 */
+    public void record(Long userId, String changeType, String actionName, DistUser before, DistUser after,
+                String summary, String remark, String operatorName, Long operatorSysUserId) {
         DistUserChangeLog log = new DistUserChangeLog();
         log.setUserId(userId);
         log.setChangeType(changeType);
@@ -30,8 +37,8 @@ public class DistUserChangeLogService {
         log.setChangeSummary(summary);
         log.setBeforeSnapshot(toSnapshot(before));
         log.setAfterSnapshot(toSnapshot(after));
-        log.setOperatorName(SecurityUtils.getUsername());
-        log.setOperatorSysUserId(SecurityUtils.getUserId());
+        log.setOperatorName(operatorName);
+        log.setOperatorSysUserId(operatorSysUserId);
         log.setRemark(normalizeText(remark));
         log.setCreateTime(new Date());
         distUserChangeLogMapper.insert(log);

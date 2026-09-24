@@ -10,6 +10,7 @@ import com.ruoyi.server.entity.dto.OrderActualFeeUpdateDTO;
 import com.ruoyi.server.entity.dto.OrderDepositAmountUpdateDTO;
 import com.ruoyi.server.entity.dto.OrderFinalFeeSaveDTO;
 import com.ruoyi.server.entity.dto.OrderCostSnapshotSaveDTO;
+import com.ruoyi.server.entity.dto.OrderContractFeeQuoteDTO;
 import com.ruoyi.server.entity.vo.OrderDetailVo;
 import com.ruoyi.server.entity.vo.OrderCostSnapshotVO;
 import com.ruoyi.server.entity.vo.OrderDeliveryEmployeeOptionVO;
@@ -63,6 +64,12 @@ public interface IOrderService
      * 将待领取订单绑定到当前后台账号及所属部门。
      */
     void claimOrder(Long id);
+
+    /** 新订单在领取时原子设置签约报价；旧订单仍可使用无报价领取。 */
+    void claimOrder(Long id, OrderContractFeeQuoteDTO quote);
+
+    /** 车主确认签约报价的当前版本，之后才允许生成或签署购车合同。 */
+    void confirmContractFees(Long ownerUserId, Long orderId, Long expectedRevision);
 
     void updateServiceFee(OrderServiceFeeUpdateDTO dto);
 

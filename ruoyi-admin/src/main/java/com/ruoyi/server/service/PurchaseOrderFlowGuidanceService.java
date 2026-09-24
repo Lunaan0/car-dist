@@ -24,6 +24,8 @@ public class PurchaseOrderFlowGuidanceService {
     public static final String ACTION_OWNER_CONFIRM_FINAL_FEES = "OWNER_CONFIRM_FINAL_FEES";
     public static final String ACTION_OWNER_PAY_FINAL = "OWNER_PAY_FINAL";
     public static final String ACTION_OWNER_SIGN_CONTRACT = "OWNER_SIGN_CONTRACT";
+    public static final String ACTION_BACKEND_CONTRACT_FEES = "BACKEND_CONTRACT_FEES";
+    public static final String ACTION_OWNER_CONFIRM_CONTRACT_FEES = "OWNER_CONFIRM_CONTRACT_FEES";
     public static final String ACTION_DELIVERY_PREPARATION = "DELIVERY_PREPARATION";
     public static final String ACTION_NONE = "NONE";
 
@@ -36,6 +38,20 @@ public class PurchaseOrderFlowGuidanceService {
             return new Guidance(ACTION_NONE, "订单已完成交付", "NONE", null, null, List.of());
         }
         List<String> missing = missingFinalFeeItems(info);
+
+        if (Integer.valueOf(2).equals(info.getContractFeeFlowVersion())
+            && order.getContractSignedTime() == null) {
+            if (order.getHandlerSysUserId() == null || "pending_claim".equals(info.getContractFeeStatus())) {
+                return new Guidance(ACTION_BACKEND_CONTRACT_FEES, "等待订单经办人领取并设置五项签约报价",
+                    "ORDER_OPERATOR", "CarOrderAdmin", "contractFees", List.of());
+            }
+            if (!"confirmed".equals(info.getContractFeeStatus())) {
+                return new Guidance(ACTION_OWNER_CONFIRM_CONTRACT_FEES,
+                    "等待车主支付定金后确认五项签约报价", "OWNER", null, null, List.of());
+            }
+            return new Guidance(ACTION_OWNER_SIGN_CONTRACT, "签约报价已确认，等待车主签署购车合同",
+                "OWNER", null, null, List.of());
+        }
 
         if (PaymentType.FREE_CAR.equals(order.getPaymentType()) && order.getContractSignedTime() == null) {
             return new Guidance(ACTION_OWNER_SIGN_CONTRACT, "免费车免定金，请先完成企宗购车合同签署",

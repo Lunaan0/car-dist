@@ -93,7 +93,8 @@ public class ContractSnapshotPresentationService {
             field("落地总价大写", text(root, "totalAmountUppercase")), field("裸车价大写", text(root, "vehiclePriceUppercase")),
             field("客户服务费", cents(root, "customerServiceFeeCents")), field("GPS费", cents(root, "gpsFeeCents")),
             field("其他综合杂费", cents(root, "otherFeeCents")),
-            field("首付款", cents(root, "upfrontPaymentCents")), field("车辆首付款", cents(root, "vehicleDownPaymentCents"))));
+            field("首付款", cents(root, "upfrontPaymentCents")), field("车辆首付款", cents(root, "vehicleDownPaymentCents")),
+            field("费用口径", text(root, "feeAmountNature"))));
         result.getSections().add(descriptions("贷款信息",
             field("贷款本金", cents(root, "financedPrincipalCents")), field("贷款年限", years(root, "loanYears")),
             field("是否选择贷款", yesNo(root, "loanSelected")), field("是否选择全款", yesNo(root, "fullPaymentSelected")),

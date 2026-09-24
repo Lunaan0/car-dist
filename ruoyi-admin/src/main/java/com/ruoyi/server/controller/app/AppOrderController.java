@@ -3,6 +3,7 @@ package com.ruoyi.server.controller.app;
 import com.ruoyi.server.entity.dto.CreateOrderDTO;
 import com.ruoyi.server.entity.dto.CarOrderCancelDTO;
 import com.ruoyi.server.entity.dto.OrderFeeConfirmDTO;
+import com.ruoyi.server.entity.dto.OrderContractFeeConfirmDTO;
 import com.ruoyi.server.entity.dto.OrderDeliveryRejectDTO;
 import com.ruoyi.server.entity.vo.OrderDeliveryVO;
 import com.ruoyi.server.entity.vo.AppOrderRepaymentDetailVO;
@@ -94,6 +95,14 @@ public class AppOrderController {
     public AjaxResult confirmActualFees(@PathVariable Long orderId,
                                         @Valid @RequestBody OrderFeeConfirmDTO dto) {
         purchaseFeeFinalizationService.confirmByOwner(getRequiredDistUserId(), orderId, dto.getFeeRevision());
+        return AjaxResult.success();
+    }
+
+    @Operation(summary = "车主确认签约报价", description = "车主按报价版本核对五项费用和落地总价，确认后方可生成购车合同。")
+    @PostMapping("/{orderId}/contract-fees/confirm")
+    public AjaxResult confirmContractFees(@PathVariable Long orderId,
+                                          @Valid @RequestBody OrderContractFeeConfirmDTO dto) {
+        orderService.confirmContractFees(getRequiredDistUserId(), orderId, dto.getContractFeeRevision());
         return AjaxResult.success();
     }
 

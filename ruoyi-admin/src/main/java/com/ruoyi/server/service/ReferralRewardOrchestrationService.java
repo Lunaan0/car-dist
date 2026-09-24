@@ -7,6 +7,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.ruoyi.server.entity.domain.BusinessOutbox;
 import com.ruoyi.server.entity.domain.CarOrder;
+import com.ruoyi.server.entity.domain.CarOrderInfo;
 import com.ruoyi.server.entity.domain.DistReferralIncomeDetail;
 import com.ruoyi.server.entity.domain.DistReferralRecord;
 import com.ruoyi.server.entity.domain.DistStore;
@@ -18,6 +19,7 @@ import com.ruoyi.server.enums.CarOrderStatus;
 import com.ruoyi.server.enums.DistUserRoleType;
 import com.ruoyi.server.enums.UserRoleDistributorStatus;
 import com.ruoyi.server.mapper.DistOrderMapper;
+import com.ruoyi.server.mapper.CarOrderInfoMapper;
 import com.ruoyi.common.exception.ServiceException;
 import lombok.RequiredArgsConstructor;
 import org.springframework.dao.DuplicateKeyException;
@@ -47,6 +49,8 @@ public class ReferralRewardOrchestrationService {
     private static final long STORE_STORE_REWARD_CENTS = 3_000_000L;
     private final ObjectMapper objectMapper;
     private final DistOrderMapper orderMapper;
+    @Autowired
+    private CarOrderInfoMapper orderInfoMapper;
     private final IDistReferralRecordService referralRecordService;
     private final IDistReferralIncomeDetailService incomeDetailService;
     private final IDistUserRoleService userRoleService;
@@ -122,7 +126,11 @@ public class ReferralRewardOrchestrationService {
         }
         Long ownerUserId = order.getCustomerUserId() == null ? order.getUserId() : order.getCustomerUserId();
         markDistributorAuthorizationPending(ownerUserId, order);
-        contractSignRecordService.preparePurchaseContract(ownerUserId, orderId);
+        // 新订单的合同只能在车主确认签约报价后创建；订金事件仍继续处理资格和奖励。
+        CarOrderInfo info = orderInfoMapper == null ? null : orderInfoMapper.selectById(orderId);
+        if (info == null || !Integer.valueOf(2).equals(info.getContractFeeFlowVersion())) {
+            contractSignRecordService.preparePurchaseContract(ownerUserId, orderId);
+        }
         accrueOrderRewardWhenEligible(order);
         DistReferralRecord record = findCarReferral(orderId);
         if (isEffectiveReferralOrder(order)) {

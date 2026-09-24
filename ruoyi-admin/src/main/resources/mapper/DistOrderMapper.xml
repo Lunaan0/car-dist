@@ -33,6 +33,8 @@
                o.service_fee,
                o.service_fee_status,
                o.total_amount,
+               info.contract_fee_flow_version,
+               info.contract_fee_status,
                o.admin_deleted,
                o.create_time
         FROM car_order o

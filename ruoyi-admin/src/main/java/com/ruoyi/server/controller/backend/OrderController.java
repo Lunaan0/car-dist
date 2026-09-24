@@ -12,6 +12,7 @@ import com.ruoyi.server.entity.vo.OrderDeliveryVO;
 import com.ruoyi.server.entity.dto.OrderDepositAmountUpdateDTO;
 import com.ruoyi.server.entity.dto.OrderFinalFeeSaveDTO;
 import com.ruoyi.server.entity.dto.OrderCostSnapshotSaveDTO;
+import com.ruoyi.server.entity.dto.OrderContractFeeQuoteDTO;
 import com.ruoyi.server.entity.vo.OrderDetailVo;
 import com.ruoyi.server.entity.vo.OrderCostSnapshotVO;
 import com.ruoyi.server.entity.vo.OrderDeliveryEmployeeOptionVO;
@@ -91,9 +92,9 @@ public class OrderController
     @PreAuthorize("@ss.hasPermi('order:edit')")
     @Log(title = "新车订单领取", businessType = BusinessType.UPDATE)
     @PostMapping("/{id}/claim")
-    public Result<Void> claim(@PathVariable Long id)
+    public Result<Void> claim(@PathVariable Long id, @Validated @RequestBody(required = false) OrderContractFeeQuoteDTO quote)
     {
-        orderService.claimOrder(id);
+        orderService.claimOrder(id, quote);
         return Result.success();
     }
 

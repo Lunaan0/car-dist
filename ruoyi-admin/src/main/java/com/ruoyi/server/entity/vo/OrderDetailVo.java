@@ -117,6 +117,16 @@ public class OrderDetailVo
     private String insurancePlanSnapshotJson;
     private String feeAdjustmentStatus;
     private Long feeRevision;
+    private Integer contractFeeFlowVersion;
+    private Long contractFeeRevision;
+    private String contractFeeStatus;
+    private Long contractCustomerServiceFeeCents;
+    private Long contractGpsFeeCents;
+    private Long contractPurchaseTaxCents;
+    private Long contractInsuranceCents;
+    private Long contractLicenseFeeCents;
+    private Long contractFeeConfirmedBy;
+    private LocalDateTime contractFeeConfirmedTime;
     private Long backendFeeConfirmedBy;
     private LocalDateTime backendFeeConfirmedTime;
 

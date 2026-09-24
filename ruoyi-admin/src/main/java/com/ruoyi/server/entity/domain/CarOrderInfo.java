@@ -259,6 +259,20 @@ public class CarOrderInfo implements Serializable {
     /** 五项客户应付费用的乐观锁版本；员工交付费变化不会递增该版本。 */
     private Long feeRevision;
 
+    /** 1 为历史订单旧流程；2 为领取录价、车主签前确认的新流程。 */
+    private Integer contractFeeFlowVersion;
+    private Long contractFeeRevision;
+    /** pending_claim/owner_confirmation_required/confirmed。 */
+    private String contractFeeStatus;
+    /** 五项签约报价独立于下单试算和签后实额，合同只读取这里的已确认版本。 */
+    private Long contractCustomerServiceFeeCents;
+    private Long contractGpsFeeCents;
+    private Long contractPurchaseTaxCents;
+    private Long contractInsuranceCents;
+    private Long contractLicenseFeeCents;
+    private Long contractFeeConfirmedBy;
+    private LocalDateTime contractFeeConfirmedTime;
+
     /** 最近一次后台确认五项客户应付费用的后台用户ID。 */
     private Long backendFeeConfirmedBy;
 

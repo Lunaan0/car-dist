@@ -52,7 +52,8 @@ public final class QizongContractMappingFingerprint {
             value(mapping.getValueType()), value(mapping.getTransformType()), value(mapping.getRequired()),
             value(mapping.getDefaultValue()), value(mapping.getEnabled()),
             value(mapping.getDateRuleId()), value(mapping.getDatePart()),
-            value(mapping.getDateOffsetUnit()), value(mapping.getDateOffsetValue()),
+            value(mapping.getDateYearOffset()), value(mapping.getDateMonthOffset()),
+            value(mapping.getDateDayOffset()),
             value(mapping.getOptionMappings()));
     }
 

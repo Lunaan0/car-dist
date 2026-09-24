@@ -52,7 +52,16 @@ public class QizongCallbackController {
                 throw new ServiceException("企宗回调令牌无效");
             }
             var callback = providerRegistry.require("qizong").verifyAndDecodeCallback(rawBody, null);
-            Long recordId = contractService.validateProviderCallback(callback);
+            Long recordId;
+            try {
+                recordId = contractService.validateProviderCallback(callback);
+            } catch (ServiceException exception) {
+                if ("电子签流程尚未登记".equals(exception.getMessage())) {
+                    // 外部流程创建成功但本地固化失败时，保留最小回调台账中的 flowId 供人工核对。
+                    eventClaim = callbackEventService.register(callback, null);
+                }
+                throw exception;
+            }
             eventClaim = callbackEventService.register(callback, recordId);
             if (eventClaim.duplicate()) return ResponseEntity.ok(AjaxResult.success());
             replayClaim = replayGuard.tryClaim(rawBody, callback.getMessageId());

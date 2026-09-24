@@ -20,6 +20,7 @@ import com.ruoyi.server.entity.domain.DistFreeCarRedemption;
 import com.ruoyi.server.entity.domain.DistUser;
 import com.ruoyi.server.entity.domain.DistReferralRecord;
 import com.ruoyi.server.entity.domain.DistStore;
+import com.ruoyi.server.entity.domain.DistContractSignRecord;
 import com.ruoyi.server.entity.dto.CalculatePriceDto;
 import com.ruoyi.server.entity.dto.CreateOrderDTO;
 import com.ruoyi.server.entity.dto.OrderPageDTO;
@@ -30,6 +31,7 @@ import com.ruoyi.server.entity.dto.OrderActualFeeUpdateDTO;
 import com.ruoyi.server.entity.dto.OrderDepositAmountUpdateDTO;
 import com.ruoyi.server.entity.dto.OrderFinalFeeSaveDTO;
 import com.ruoyi.server.entity.dto.OrderCostSnapshotSaveDTO;
+import com.ruoyi.server.entity.dto.OrderContractFeeQuoteDTO;
 import com.ruoyi.server.entity.vo.OrderCostSnapshotVO;
 import com.ruoyi.server.entity.vo.CalculatePriceVo;
 import com.ruoyi.server.entity.vo.DeliveryOwnerPreviewVO;
@@ -46,6 +48,8 @@ import com.ruoyi.server.enums.DistUserRoleType;
 import com.ruoyi.server.enums.PaymentType;
 import com.ruoyi.server.enums.PaymentBizType;
 import com.ruoyi.server.enums.SettlementStatus;
+import com.ruoyi.server.enums.ContractStatus;
+import com.ruoyi.server.enums.ContractType;
 import com.ruoyi.server.mapper.CarOrderInfoMapper;
 import com.ruoyi.server.mapper.CarOrderLicenseMapper;
 import com.ruoyi.server.mapper.CarOrderGiftMapper;
@@ -54,6 +58,7 @@ import com.ruoyi.server.mapper.CarModelMapper;
 import com.ruoyi.server.mapper.CarVehicleMapper;
 import com.ruoyi.server.mapper.CarVariantMapper;
 import com.ruoyi.server.mapper.DistOrderMapper;
+import com.ruoyi.server.mapper.DistContractSignRecordMapper;
 import com.ruoyi.server.mapper.DistFreeCarRedemptionMapper;
 import com.ruoyi.server.mapper.OrderDepartmentTaskMapper;
 import com.ruoyi.system.mapper.SysDeptMapper;
@@ -119,6 +124,7 @@ public class OrderServiceImpl implements IOrderService
     private final DistOrderMapper distOrderMapper;
     private final SysDeptMapper sysDeptMapper;
     private final CarOrderInfoMapper carOrderInfoMapper;
+    private final DistContractSignRecordMapper contractSignRecordMapper;
     private final CarOrderLicenseMapper carOrderLicenseMapper;
     private final DistFreeCarRedemptionMapper freeCarRedemptionMapper;
     private final CarOrderGiftMapper carOrderGiftMapper;
@@ -298,6 +304,10 @@ public class OrderServiceImpl implements IOrderService
         info.setGpsFeeCents(0L);
         info.setFeeRevision(0L);
         info.setFeeAdjustmentStatus(PurchaseFeeFinalizationService.STATUS_COLLECTING);
+        // 数据库默认版本 1 只服务于存量订单；新订单显式进入签前报价流程。
+        info.setContractFeeFlowVersion(2);
+        info.setContractFeeRevision(0L);
+        info.setContractFeeStatus("pending_claim");
 
         rows = carOrderInfoMapper.insert(info);
         if (rows != 1) {
@@ -1182,11 +1192,40 @@ public class OrderServiceImpl implements IOrderService
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void claimOrder(Long id) {
+        claimOrder(id, null);
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void claimOrder(Long id, OrderContractFeeQuoteDTO quote) {
         CarOrder order = distOrderMapper.selectById(id);
         if (order == null) {
             throw new ServiceException("订单不存在");
         }
         assertOrderNotCanceled(order);
+        CarOrderInfo info = carOrderInfoMapper.selectById(id);
+        boolean newFeeFlow = info != null && Integer.valueOf(2).equals(info.getContractFeeFlowVersion());
+        if (newFeeFlow) {
+            // 与合同生成竞争同一订单行锁，不能让报价修正和合同快照并发跨过彼此的检查。
+            order = distOrderMapper.selectByIdForUpdate(id);
+            info = carOrderInfoMapper.selectById(id);
+            if (order == null || info == null) throw new ServiceException("订单状态已变化，请刷新后重试");
+            assertOrderNotCanceled(order);
+            if (quote == null) {
+                throw new ServiceException("领取新订单时必须设置五项签约报价");
+            }
+            assertContractQuoteInput(quote);
+            if (!Objects.equals(info.getContractFeeRevision(), quote.getContractFeeRevision())) {
+                throw new ServiceException("签约报价已变化，请刷新后重试");
+            }
+            if (order.getContractSignedTime() != null || contractSignRecordMapper.selectCount(
+                new LambdaQueryWrapper<DistContractSignRecord>()
+                    .eq(DistContractSignRecord::getBizId, id)
+                    .eq(DistContractSignRecord::getContractType, ContractType.CAR_PURCHASE)
+                    .ne(DistContractSignRecord::getContractStatus, ContractStatus.CANCELLED)) > 0) {
+                throw new ServiceException("购车合同已生成；待签合同请先在合同管理撤销，已签合同不能修改签约报价");
+            }
+        }
         DepartmentTaskScopePolicy.Scope scope = resolveDepartmentScope();
         Long currentUserId = SecurityUtils.getUserId();
         if (order.getHandlerSysUserId() != null && !Objects.equals(order.getHandlerSysUserId(), currentUserId)) {
@@ -1204,6 +1243,97 @@ public class OrderServiceImpl implements IOrderService
             }
         } else {
             assertOrderAccessible(order);
+        }
+        if (newFeeFlow) {
+            saveContractQuote(order, info, quote);
+        }
+    }
+
+    /** 报价与经办人领取共用事务；任一版本、定金或订单状态竞争失败时整笔回滚。 */
+    private void saveContractQuote(CarOrder order, CarOrderInfo info, OrderContractFeeQuoteDTO quote) {
+        PurchaseFeeFinalizationService.FinalAmounts amounts;
+        try {
+            amounts = purchaseFeeFinalizationService.calculateFinalAmounts(order.getPaymentType(),
+                info.getCarPriceCents(), info.getLoanAmountCents(), info.getFreeCarSubsidyAppliedCents(),
+                quote.getPurchaseTaxCents(), quote.getInsuranceCents(), quote.getLicenseFeeCents(),
+                quote.getCustomerServiceFeeCents(), quote.getGpsFeeCents());
+        } catch (ArithmeticException exception) {
+            throw new ServiceException("签约报价金额超出系统可处理范围");
+        }
+        if (order.getDepositAmountCents() != null
+            && order.getDepositAmountCents() > amounts.upfrontPaymentCents()) {
+            throw new ServiceException("签约报价的应自付金额不能低于已确认定金");
+        }
+        if (carOrderInfoMapper.update(null, new LambdaUpdateWrapper<CarOrderInfo>()
+            .eq(CarOrderInfo::getOrderId, order.getId())
+            .eq(CarOrderInfo::getContractFeeFlowVersion, 2)
+            .eq(CarOrderInfo::getContractFeeRevision, quote.getContractFeeRevision())
+            .set(CarOrderInfo::getContractCustomerServiceFeeCents, quote.getCustomerServiceFeeCents())
+            .set(CarOrderInfo::getContractGpsFeeCents, quote.getGpsFeeCents())
+            .set(CarOrderInfo::getContractPurchaseTaxCents, quote.getPurchaseTaxCents())
+            .set(CarOrderInfo::getContractInsuranceCents, quote.getInsuranceCents())
+            .set(CarOrderInfo::getContractLicenseFeeCents, quote.getLicenseFeeCents())
+            .set(CarOrderInfo::getContractFeeStatus, "owner_confirmation_required")
+            .set(CarOrderInfo::getContractFeeConfirmedBy, null)
+            .set(CarOrderInfo::getContractFeeConfirmedTime, null)
+            .set(CarOrderInfo::getContractFeeRevision, quote.getContractFeeRevision() + 1L)
+            .set(CarOrderInfo::getCustomerServiceFeeCents, quote.getCustomerServiceFeeCents())
+            .set(CarOrderInfo::getGpsFeeCents, quote.getGpsFeeCents())
+            .set(CarOrderInfo::getTotalCents, amounts.totalLandingCents())
+            .set(CarOrderInfo::getVehicleDownPaymentCents, amounts.vehicleDownPaymentCents())
+            .set(CarOrderInfo::getUpfrontPaymentCents, amounts.upfrontPaymentCents())
+            .set(CarOrderInfo::getDownPaymentCents, amounts.upfrontPaymentCents())) != 1) {
+            throw new ServiceException("签约报价已被其他操作更新，请刷新后重试");
+        }
+        if (distOrderMapper.update(null, new LambdaUpdateWrapper<CarOrder>()
+            .eq(CarOrder::getId, order.getId())
+            .eq(CarOrder::getTotalAmount, order.getTotalAmount())
+            .isNull(CarOrder::getContractSignedTime)
+            .ne(CarOrder::getOrderStatus, CarOrderStatus.CANCELED)
+            .set(CarOrder::getTotalAmount, amounts.totalLandingCents())) != 1) {
+            throw new ServiceException("订单金额或签约状态已变化，请刷新后重试");
+        }
+    }
+
+    private void assertContractQuoteInput(OrderContractFeeQuoteDTO quote) {
+        if (quote.getContractFeeRevision() == null || quote.getContractFeeRevision() < 0
+            || java.util.stream.Stream.of(quote.getCustomerServiceFeeCents(), quote.getGpsFeeCents(),
+                quote.getPurchaseTaxCents(), quote.getInsuranceCents(), quote.getLicenseFeeCents())
+                .anyMatch(value -> value == null || value < 0 || value > 1_000_000_000L)) {
+            throw new ServiceException("请逐项设置0至1000万元之间的五项签约报价");
+        }
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void confirmContractFees(Long ownerUserId, Long orderId, Long expectedRevision) {
+        CarOrder order = distOrderMapper.selectById(orderId);
+        CarOrderInfo info = carOrderInfoMapper.selectById(orderId);
+        if (order == null || info == null || !Integer.valueOf(2).equals(info.getContractFeeFlowVersion())) {
+            throw new ServiceException("订单不适用签约报价确认流程");
+        }
+        if (!Objects.equals(ownerUserId, order.getCustomerUserId() == null
+            ? order.getUserId() : order.getCustomerUserId())) {
+            throw new ServiceException("只能由购车人本人确认签约报价");
+        }
+        if (CarOrderStatus.CANCELED.equals(order.getOrderStatus()) || order.getContractSignedTime() != null) {
+            throw new ServiceException("订单已取消或合同已签署，不能确认报价");
+        }
+        if (!PaymentType.FREE_CAR.equals(order.getPaymentType()) && order.getDepositPaidTime() == null) {
+            throw new ServiceException("请先支付购车定金");
+        }
+        if (!"owner_confirmation_required".equals(info.getContractFeeStatus())
+            || expectedRevision == null || !expectedRevision.equals(info.getContractFeeRevision())) {
+            throw new ServiceException("签约报价已变化，请刷新后重新确认");
+        }
+        if (carOrderInfoMapper.update(null, new LambdaUpdateWrapper<CarOrderInfo>()
+            .eq(CarOrderInfo::getOrderId, orderId)
+            .eq(CarOrderInfo::getContractFeeRevision, expectedRevision)
+            .eq(CarOrderInfo::getContractFeeStatus, "owner_confirmation_required")
+            .set(CarOrderInfo::getContractFeeStatus, "confirmed")
+            .set(CarOrderInfo::getContractFeeConfirmedBy, ownerUserId)
+            .set(CarOrderInfo::getContractFeeConfirmedTime, LocalDateTime.now())) != 1) {
+            throw new ServiceException("签约报价已变化，请刷新后重新确认");
         }
     }
 

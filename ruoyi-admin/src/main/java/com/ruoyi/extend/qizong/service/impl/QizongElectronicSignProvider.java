@@ -19,6 +19,7 @@ import com.ruoyi.extend.qizong.service.QizongApiClient;
 import com.ruoyi.extend.qizong.exception.QizongApiTransportException;
 import com.ruoyi.common.exception.ServiceException;
 import org.springframework.stereotype.Service;
+import lombok.extern.slf4j.Slf4j;
 
 import java.nio.charset.StandardCharsets;
 import java.math.BigDecimal;
@@ -38,6 +39,7 @@ import java.util.Objects;
 
 /** 企宗模板发起适配器。供应商的字段和状态只在本类内转换为项目通用模型。 */
 @Service
+@Slf4j
 public class QizongElectronicSignProvider implements ElectronicSignProvider {
     private static final String CODE = "qizong";
     private static final String FLOW_STATUS_EVENT = "FlowStatusChange";
@@ -314,17 +316,27 @@ public class QizongElectronicSignProvider implements ElectronicSignProvider {
         Map<String, Object> payload = new LinkedHashMap<>();
         payload.put("agent", agent(enterprise));
         payload.put("flowIds", List.of(record.getProviderFlowId()));
-        payload.put("endpoint", "APP");
+        // 原生 App 直接打开企宗 WEIXINAPP 短链接，避免 5+ launchMiniProgram 对
+        // originalId/path/type 的版本差异校验导致微信返回 bad_param。
+        payload.put("endpoint", "WEIXINAPP");
         payload.put("generateType", "ALL");
-        payload.put("autoJumpBack", true);
-        JsonNode data = apiClient.data(apiClient.call("CreateSignUrls", payload));
+        JsonNode response = apiClient.call("CreateSignUrls", payload);
+        JsonNode data = apiClient.data(response);
         JsonNode links = data.path("signUrlInfos");
         JsonNode selected = selectSignUrl(links, participant);
         String path = selected == null ? null : firstNonBlank(
             text(selected, "path", null),
             text(selected, "miniProgramPath", null),
-            text(selected, "signPath", null));
+            text(selected, "signPath", null),
+            text(selected, "signUrl", null));
+        log.debug("企宗签署入口已生成：contractId={}, flowId={}, requestId={}, linkCount={}, selected={}, pathType={}, pathLength={}, errorCount={}",
+            record.getId(), record.getProviderFlowId(), firstNonBlank(text(data, "requestId", null), text(response, "requestId", null)),
+            links.isArray() ? links.size() : 0, selected != null, pathType(path), path == null ? 0 : path.length(),
+            data.path("errorMessages").isArray() ? data.path("errorMessages").size() : 0);
         if (blank(path)) throw new ServiceException("企宗未返回小程序签署路径");
+        path = normalizeMiniProgramPath(path);
+        log.debug("企宗签署路径已规范化：contractId={}, flowId={}, normalizedPathType={}, pathPrefix={}",
+            record.getId(), record.getProviderFlowId(), pathType(path), pathPrefix(path));
         validateMiniProgramPath(path);
         return path;
     }
@@ -538,12 +550,12 @@ public class QizongElectronicSignProvider implements ElectronicSignProvider {
                 String key = firstNonBlank(text(mapping, "componentId", null),
                     text(mapping, "componentName", null));
                 JsonNode anyComponent = findAnyComponent(template, key);
-                if (isParticipantComponent(anyComponent)) {
-                    // 历史合同可能把参与方控件误存进字段映射；参与方由 flowApproverInfo
-                    // 统一填写，直接忽略该旧映射，避免把它作为普通 components 发给企宗。
+                if (isSigningComponent(anyComponent) || isParticipantOwnedComponent(template, anyComponent, record)) {
+                    // 历史合同可能把签署方控件误存进字段映射；这些控件不属于发起方填写参数
+                    // 直接忽略该旧映射，避免把它作为普通 components 发给企宗。
                     continue;
                 }
-                JsonNode component = findPromoterComponent(template, key);
+                JsonNode component = findPromoterComponent(template, key, record);
                 if (blank(key) || component == null) {
                     throw new ServiceException("企宗模板缺少配置的填写控件：" + key);
                 }
@@ -552,7 +564,8 @@ public class QizongElectronicSignProvider implements ElectronicSignProvider {
             JsonNode remoteComponents = template.path("components");
             if (remoteComponents.isArray()) {
                 for (JsonNode component : remoteComponents) {
-                    if (!isComponentRequired(component) || isParticipantComponent(component)) continue;
+                    if (!isComponentRequired(component) || isSigningComponent(component)
+                        || isParticipantOwnedComponent(template, component, record)) continue;
                     String key = firstNonBlank(text(component, "componentId", null),
                         text(component, "componentName", null));
                     JsonNode mapping = findEnabledMapping(mappings, component);
@@ -571,21 +584,21 @@ public class QizongElectronicSignProvider implements ElectronicSignProvider {
     }
 
     /** 业务字段只能绑定发起方 components，不能误把签署区 signComponents 当成填充控件。 */
-    private JsonNode findPromoterComponent(JsonNode template, String key) {
+    private JsonNode findPromoterComponent(JsonNode template, String key, DistContractSignRecord record) {
         if (blank(key)) return null;
         JsonNode components = template.path("components");
         if (!components.isArray()) return null;
         for (JsonNode component : components) {
             if (Objects.equals(key, text(component, "componentId", null))
                 || Objects.equals(key, text(component, "componentName", null))) {
-                if (isParticipantComponent(component)) return null;
+                if (isSigningComponent(component) || isParticipantOwnedComponent(template, component, record)) return null;
                 return component;
             }
         }
         return null;
     }
 
-    /** 参与方控件由 flowApproverInfo 填充，不能作为普通 components 提交。 */
+    /** 按模板控件 ID 或名称查找，随后根据签署方归属决定是否由发起方填写。 */
     private JsonNode findAnyComponent(JsonNode template, String key) {
         if (blank(key)) return null;
         JsonNode components = template.path("components");
@@ -597,8 +610,35 @@ public class QizongElectronicSignProvider implements ElectronicSignProvider {
         return null;
     }
 
-    private boolean isParticipantComponent(JsonNode component) {
-        return component != null && !blank(text(component, "componentRecipientId", null));
+    /** 签署控件不作为发起方填写控件提交。 */
+    private boolean isSigningComponent(JsonNode component) {
+        String type = text(component, "componentType", "").toUpperCase(Locale.ROOT);
+        return type.startsWith("SIGN_") || "SIGNATURE".equals(type);
+    }
+
+    /**
+     * 模板中的 PROMOTER 是独立角色，不能用本地企业签署角色 ID 直接判断控件归属。
+     * FlowInfo.components 只允许填写发起方控件；其他签署方的填写控件在签署阶段处理。
+     */
+    private boolean isParticipantOwnedComponent(JsonNode template, JsonNode component,
+                                                DistContractSignRecord record) {
+        if (component == null) return false;
+        String recipientId = text(component, "componentRecipientId", null);
+        if (blank(recipientId)) return false;
+        if (Objects.equals(recipientId, text(template.path("promoter"), "recipientId", null))) return false;
+        JsonNode recipients = template.path("recipients");
+        if (!recipients.isArray()) throw new ServiceException("企宗模板缺少控件归属角色列表：" + recipientId);
+        for (JsonNode recipient : recipients) {
+            if (!Objects.equals(recipientId, text(recipient, "recipientId", null))) continue;
+            String type = text(recipient, "recipientType", "").toUpperCase(Locale.ROOT);
+            if ("PROMOTER".equals(type)) return false;
+            JsonNode promoterFlag = recipient.get("isPromoter");
+            if (promoterFlag != null && !promoterFlag.isNull()) return !isPromoterFlag(promoterFlag);
+            if ("ENTERPRISE".equals(type) || "INDIVIDUAL".equals(type)) return true;
+            return record == null || !Objects.equals(recipientId, record.getOrganizationRoleKey());
+        }
+        // 企宗文档将 Promoter 与 Recipients 分开描述；未列入签署方列表的控件归发起方填写。
+        return false;
     }
 
     private JsonNode findEnabledMapping(JsonNode mappings, JsonNode component) {
@@ -636,7 +676,7 @@ public class QizongElectronicSignProvider implements ElectronicSignProvider {
         String transformType = text(mapping, "transformType", "TEXT").toUpperCase(Locale.ROOT);
         switch (normalizedType) {
             case "CHECK_BOX" -> {
-                if (!"BOOLEAN".equals(valueType) && !"BOOLEAN".equals(transformType)) {
+                if (!"BOOLEAN".equals(valueType) || !"BOOLEAN".equals(transformType)) {
                     throw new ServiceException("企宗勾选控件必须使用布尔字段映射：" + key);
                 }
             }
@@ -791,10 +831,10 @@ public class QizongElectronicSignProvider implements ElectronicSignProvider {
                 String sourceKey = text(mapping, "sourceKey", null);
                 if (blank(key)) throw new ServiceException("企宗模板字段映射缺少控件 ID");
                 JsonNode anyComponent = findAnyComponent(remoteTemplate, key);
-                if (isParticipantComponent(anyComponent)) {
+                if (isSigningComponent(anyComponent) || isParticipantOwnedComponent(remoteTemplate, anyComponent, record)) {
                     continue;
                 }
-                JsonNode remoteComponent = findPromoterComponent(remoteTemplate, key);
+                JsonNode remoteComponent = findPromoterComponent(remoteTemplate, key, record);
                 boolean required = mapping.path("required").asBoolean(false)
                     || isComponentRequired(remoteComponent);
                 JsonNode value = mapping.hasNonNull("dateRuleId")
@@ -817,7 +857,7 @@ public class QizongElectronicSignProvider implements ElectronicSignProvider {
                             record.getId() == null ? null : String.valueOf(record.getId()));
                         String detail = "控件=" + key
                             + (blank(sourceKey) ? "，未配置业务字段" : "，业务字段=" + sourceKey)
-                            + "，合同=" + defaultString(recordHint)
+                            + "，合同=" + (recordHint == null ? "" : recordHint)
                             + "。请配置有值的业务字段或固定值；历史合同需重新生成业务快照";
                         throw new ServiceException(optionMode
                             ? "企宗单选控件缺少业务值：" + detail : "企宗模板必填控件缺少业务值：" + detail);
@@ -989,9 +1029,41 @@ public class QizongElectronicSignProvider implements ElectronicSignProvider {
 
     private void validateMiniProgramPath(String path) {
         String value = path == null ? "" : path.trim();
-        if (value.isEmpty() || value.matches("(?i)^https?://.*") || value.chars().anyMatch(Character::isWhitespace)) {
+        if (value.isEmpty() || value.chars().anyMatch(Character::isWhitespace)
+            || (!value.startsWith("pages/") && !value.matches("(?i)^https?://.+"))) {
             throw new ServiceException("企宗返回的小程序签署路径无效");
         }
+    }
+
+    /** 企宗部分网关会把 APP path 返回为 URL 编码文本；微信 SDK 需要真实小程序路径。 */
+    private String normalizeMiniProgramPath(String path) {
+        String value = path == null ? "" : path.trim();
+        for (int i = 0; i < 2 && value.indexOf('%') >= 0; i++) {
+            try {
+                // URLDecoder 按表单规则会把签署凭证中的 '+' 变成空格；路径参数中应保留原字符。
+                String decoded = java.net.URLDecoder.decode(value.replace("+", "%2B"), StandardCharsets.UTF_8);
+                if (decoded.equals(value)) break;
+                value = decoded.trim();
+            } catch (IllegalArgumentException ignored) {
+                break;
+            }
+        }
+        while (value.startsWith("/")) value = value.substring(1);
+        return value;
+    }
+
+    private String pathType(String path) {
+        if (blank(path)) return "blank";
+        if (path.matches("(?i)^https?://.*")) return "http-url";
+        if (path.indexOf('%') >= 0) return "encoded";
+        return path.startsWith("pages/") ? "mini-program" : "other";
+    }
+
+    private String pathPrefix(String path) {
+        if (blank(path)) return "";
+        String value = path.trim();
+        int queryIndex = value.indexOf('?');
+        return value.substring(0, Math.min(queryIndex < 0 ? value.length() : queryIndex, 80));
     }
 
     private String firstResourceUrl(JsonNode resources) {

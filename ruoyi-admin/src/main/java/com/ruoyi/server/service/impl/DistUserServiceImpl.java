@@ -43,6 +43,7 @@ import com.ruoyi.server.service.DistributorEligibilityService;
 import com.ruoyi.server.service.IDistUserService;
 import com.ruoyi.server.service.AppTokenService;
 import com.ruoyi.server.service.AgentActivationService;
+import com.ruoyi.server.utils.AppSecurityUtils;
 import com.ruoyi.server.service.StoreReferralService;
 import com.ruoyi.server.utils.EnumUtils;
 import com.ruoyi.server.utils.DistUserDisplayUtils;
@@ -837,8 +838,14 @@ public class DistUserServiceImpl extends ServiceImpl<DistUserMapper, DistUser> i
         user.setPassword(SecurityUtils.encryptPassword(normalized));
         user.setUpdateBy("app-agent-password-setup");
         if (!updateById(user)) throw new ServiceException("设置App登录密码失败");
+        // 门店在 App 内设置密码时记录其真实账号；短信验证入口没有登录态，记录被验证的代理账号。
+        // 两种入口都不是后台 sys_user，不能调用只识别后台 LoginUser 的 SecurityUtils.getUsername()。
+        Long appOperatorId = AppSecurityUtils.getDistUserId();
+        DistUser appOperator = appOperatorId == null ? null : getRequiredUser(appOperatorId);
+        String operatorName = appOperator == null ? "短信验证代理:" + user.getUsername() : appOperator.getUsername();
         distUserChangeLogService.record(user.getId(), "PASSWORD_INITIAL_SETUP", "代理首次设置App登录密码",
-            null, null, "代理账号通过短信完成首次密码设置", null);
+            null, null, appOperator == null ? "代理账号通过短信完成首次密码设置" : "原申请门店设置代理首次登录密码",
+            null, operatorName, null);
     }
 
     @Override
