@@ -50,6 +50,10 @@ import java.util.concurrent.TimeUnit;
 @Service
 @RequiredArgsConstructor
 public class DistStoreAgentUpgradeApplicationServiceImpl extends ServiceImpl<DistStoreAgentUpgradeApplicationMapper, DistStoreAgentUpgradeApplication> implements IDistStoreAgentUpgradeApplicationService {
+    /** 兼容升级申请创建的代理账号也必须获得可用于分享的唯一推广码。 */
+    @org.springframework.beans.factory.annotation.Autowired
+    private PromotionCodeService promotionCodeService;
+
     public static final String PENDING = "pending";
     public static final String APPROVED = "approved";
     public static final String REJECTED = "rejected";
@@ -209,6 +213,7 @@ public class DistStoreAgentUpgradeApplicationServiceImpl extends ServiceImpl<Dis
             agent.setCompanyId(company.getId()); agent.setStoreId(null); agent.setProvinceName(app.getProvinceName()); agent.setCityName(app.getCityName()); agent.setDistrictName(app.getDistrictName());
             agent.setStatus(false); agent.setJobStatus("active"); agent.setIsStoreEmployee(false); agent.setCreateBy("store-agent-upgrade");
             if (!userService.save(agent)) throw new ServiceException("创建代理账号失败");
+            promotionCodeService.assignAgentCodeIfMissing(agent.getId());
             userService.refreshOrganizationRelations();
         }
         if (agent.getId() == null) throw new ServiceException("代理账号创建失败");

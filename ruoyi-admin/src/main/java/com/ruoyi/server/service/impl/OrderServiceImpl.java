@@ -21,6 +21,7 @@ import com.ruoyi.server.entity.domain.DistUser;
 import com.ruoyi.server.entity.domain.DistReferralRecord;
 import com.ruoyi.server.entity.domain.DistStore;
 import com.ruoyi.server.entity.domain.DistContractSignRecord;
+import com.ruoyi.server.entity.domain.DistContractParticipant;
 import com.ruoyi.server.entity.dto.CalculatePriceDto;
 import com.ruoyi.server.entity.dto.CreateOrderDTO;
 import com.ruoyi.server.entity.dto.OrderPageDTO;
@@ -59,6 +60,7 @@ import com.ruoyi.server.mapper.CarVehicleMapper;
 import com.ruoyi.server.mapper.CarVariantMapper;
 import com.ruoyi.server.mapper.DistOrderMapper;
 import com.ruoyi.server.mapper.DistContractSignRecordMapper;
+import com.ruoyi.server.mapper.DistContractParticipantMapper;
 import com.ruoyi.server.mapper.DistFreeCarRedemptionMapper;
 import com.ruoyi.server.mapper.OrderDepartmentTaskMapper;
 import com.ruoyi.system.mapper.SysDeptMapper;
@@ -125,6 +127,7 @@ public class OrderServiceImpl implements IOrderService
     private final SysDeptMapper sysDeptMapper;
     private final CarOrderInfoMapper carOrderInfoMapper;
     private final DistContractSignRecordMapper contractSignRecordMapper;
+    private final DistContractParticipantMapper contractParticipantMapper;
     private final CarOrderLicenseMapper carOrderLicenseMapper;
     private final DistFreeCarRedemptionMapper freeCarRedemptionMapper;
     private final CarOrderGiftMapper carOrderGiftMapper;
@@ -929,6 +932,37 @@ public class OrderServiceImpl implements IOrderService
         return detail;
     }
 
+    /** 按最新未取消购车合同及当前用户参与方记录生成进度；历史参与方缺失时显示通用待签。 */
+    private void fillPurchaseContractProgress(OrderDetailVo detail, Long orderId, Long userId) {
+        DistContractSignRecord record = contractSignRecordMapper.selectOne(
+            new LambdaQueryWrapper<DistContractSignRecord>()
+                .eq(DistContractSignRecord::getBizId, orderId)
+                .eq(DistContractSignRecord::getContractType, ContractType.CAR_PURCHASE)
+                .ne(DistContractSignRecord::getContractStatus, ContractStatus.CANCELLED)
+                .orderByDesc(DistContractSignRecord::getId).last("LIMIT 1"));
+        if (record == null) return;
+        detail.setPurchaseContractRecordId(record.getId());
+        detail.setPurchaseContractStatus(record.getContractStatus() == null ? null : record.getContractStatus().getCode());
+        List<DistContractParticipant> participants = contractParticipantMapper.selectList(
+            new LambdaQueryWrapper<DistContractParticipant>()
+                .eq(DistContractParticipant::getContractRecordId, record.getId()));
+        DistContractParticipant current = participants.stream()
+            .filter(item -> Objects.equals(item.getParticipantUserId(), userId)).findFirst().orElse(null);
+        String ownStatus = current == null ? null : current.getSignStatus();
+        detail.setCurrentUserContractSignStatus(ownStatus);
+        if (record.getContractStatus() == ContractStatus.SIGNED) {
+            detail.setPurchaseContractSignProgress("signed");
+        } else if ("signed".equalsIgnoreCase(ownStatus)) {
+            boolean companyPending = participants.stream().anyMatch(item ->
+                ("party_a_company".equalsIgnoreCase(item.getParticipantRole())
+                    || "company".equalsIgnoreCase(item.getParticipantRole()))
+                    && !"signed".equalsIgnoreCase(item.getSignStatus()));
+            detail.setPurchaseContractSignProgress(companyPending ? "waiting_party_a" : "waiting_signature");
+        } else {
+            detail.setPurchaseContractSignProgress("waiting_signature");
+        }
+    }
+
     @Override
     public OrderDetailVo getAppDetail(Long distUserId, Long id)
     {
@@ -943,6 +977,7 @@ public class OrderServiceImpl implements IOrderService
             throw new ServiceException("无权访问当前订单数据");
         }
         OrderDetailVo detail = buildOrderDetailVo(order);
+        fillPurchaseContractProgress(detail, order.getId(), distUserId);
         fillGiftRecords(detail, order.getId());
         return detail;
     }

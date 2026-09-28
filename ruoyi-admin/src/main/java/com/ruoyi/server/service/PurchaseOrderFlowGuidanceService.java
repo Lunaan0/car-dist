@@ -37,7 +37,8 @@ public class PurchaseOrderFlowGuidanceService {
         if (order.getDeliveredTime() != null) {
             return new Guidance(ACTION_NONE, "订单已完成交付", "NONE", null, null, List.of());
         }
-        List<String> missing = missingFinalFeeItems(info);
+        boolean confirmedContractQuote = PurchaseFeeFinalizationService.hasConfirmedContractQuote(info);
+        List<String> missing = confirmedContractQuote ? List.of() : missingFinalFeeItems(info);
 
         if (Integer.valueOf(2).equals(info.getContractFeeFlowVersion())
             && order.getContractSignedTime() == null) {
@@ -68,6 +69,11 @@ public class PurchaseOrderFlowGuidanceService {
         if (loanOrder && !financeApproved) {
             return new Guidance(ACTION_FINANCE_PROCESSING, "等待金融部完成贷款审批",
                 "FINANCE", "DistFinanceCase", null, missing);
+        }
+        if (confirmedContractQuote && order.getFinalPaymentPaidTime() == null) {
+            return new Guidance(ACTION_OWNER_PAY_FINAL,
+                "签约时确认的五项费用已锁定，等待车主支付尾款或首付差额",
+                "OWNER", null, null, List.of());
         }
         if (!missing.isEmpty()) {
             if (info.getConfirmedPurchaseTaxCents() == null || info.getConfirmedLicenseFeeCents() == null) {
@@ -114,6 +120,9 @@ public class PurchaseOrderFlowGuidanceService {
     public List<String> missingFinalFeeItems(CarOrderInfo info) {
         if (info == null) {
             return List.of("费用快照");
+        }
+        if (PurchaseFeeFinalizationService.hasConfirmedContractQuote(info)) {
+            return List.of();
         }
         List<String> missing = new ArrayList<>();
         if (info.getCustomerServiceFeeCents() == null) missing.add("客户服务费");

@@ -12,6 +12,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.ruoyi.server.entity.domain.BusinessOutbox;
 import com.ruoyi.server.entity.domain.CarInsurancePolicy;
 import com.ruoyi.server.entity.domain.CarOrder;
+import com.ruoyi.server.entity.domain.CarOrderInfo;
 import com.ruoyi.server.entity.domain.CarOrderLicense;
 import com.ruoyi.server.entity.domain.OrderDepartmentTask;
 import com.ruoyi.server.service.IBusinessOutboxService;
@@ -19,6 +20,7 @@ import com.ruoyi.server.enums.CarOrderCurrentStep;
 import com.ruoyi.server.enums.CarOrderStatus;
 import com.ruoyi.server.enums.PaymentType;
 import com.ruoyi.server.mapper.CarInsurancePolicyMapper;
+import com.ruoyi.server.mapper.CarOrderInfoMapper;
 import com.ruoyi.server.mapper.CarOrderLicenseMapper;
 import com.ruoyi.server.mapper.DistOrderMapper;
 import com.ruoyi.server.mapper.OrderDepartmentTaskMapper;
@@ -55,6 +57,9 @@ public class DistDepartmentTaskServiceImpl extends ServiceImpl<OrderDepartmentTa
     private final IOrderService orderService;
     private final CarOrderFlowLogService orderFlowLogService;
     private final SysBusinessNoticeBridgeService businessNoticeBridgeService;
+
+    @Autowired(required = false)
+    private CarOrderInfoMapper orderInfoMapper;
 
     /**
      * 订单服务会通过推广收益链路间接依赖本服务。仅延迟订单服务这一项，
@@ -257,7 +262,31 @@ public class DistDepartmentTaskServiceImpl extends ServiceImpl<OrderDepartmentTa
      */
     public List<OrderDepartmentTask> listAdminOrderTasks(Long orderId) {
         orderService.assertAdminOrderAccessible(orderId);
+        reopenFinalPaymentTaskForConfirmedContractQuote(orderId);
         return listCurrentOrderTasks(orderId);
+    }
+
+    /**
+     * 兼容旧版本已经生成的“等待实际费用登记”待办：签约报价确认并满足贷款审批后，
+     * 仅将仍处于 blocked 的尾款任务解锁一次，避免历史工单继续显示已废弃的费用登记门槛。
+     */
+    private void reopenFinalPaymentTaskForConfirmedContractQuote(Long orderId) {
+        CarOrder order = orderMapper.selectById(orderId);
+        CarOrderInfo info = orderInfoMapper == null ? null : orderInfoMapper.selectById(orderId);
+        if (order == null || info == null || order.getContractSignedTime() == null
+            || order.getFinalPaymentPaidTime() != null || order.getDeliveredTime() != null
+            || !PurchaseFeeFinalizationService.hasConfirmedContractQuote(info)) {
+            return;
+        }
+        boolean financeReady = !PaymentType.LOAN.equals(order.getPaymentType())
+            || (info.getRepaymentStatus() != null
+                && List.of("approved", "funding_in_progress", "funded", "repaying", "settled")
+                    .contains(info.getRepaymentStatus()));
+        OrderDepartmentTask task = findLatestTask(orderId, "payment", "final_payment");
+        if (financeReady && task != null && "blocked".equals(task.getTaskStatus())) {
+            unblock(orderId, "payment", "final_payment",
+                "签约时确认的五项费用已锁定，等待车主支付尾款或首付差额");
+        }
     }
 
     /**
@@ -454,6 +483,14 @@ public class DistDepartmentTaskServiceImpl extends ServiceImpl<OrderDepartmentTa
         if (order == null) {
             throw new ServiceException("用于部门编排的购车订单不存在");
         }
+        CarOrderInfo feeInfo = orderInfoMapper == null ? null : orderInfoMapper.selectById(orderId);
+        boolean feeSnapshotConfirmed = feeInfo != null
+            && (PurchaseFeeFinalizationService.hasConfirmedContractQuote(feeInfo)
+                || PurchaseFeeFinalizationService.STATUS_CONFIRMED.equals(feeInfo.getFeeAdjustmentStatus()));
+        boolean financeReady = !PaymentType.LOAN.equals(order.getPaymentType())
+            || (feeInfo != null && feeInfo.getRepaymentStatus() != null
+                && List.of("approved", "funding_in_progress", "funded", "repaying", "settled")
+                    .contains(feeInfo.getRepaymentStatus()));
         if (PaymentType.LOAN.equals(order.getPaymentType())) {
             create(orderId, "finance", "review_loan_materials", "pending",
                 "contract_signed && required_materials_uploaded", null);
@@ -464,10 +501,16 @@ public class DistDepartmentTaskServiceImpl extends ServiceImpl<OrderDepartmentTa
             "contract_signed && insurance_plan_confirmed", null);
         create(orderId, "license", "register_vehicle", "pending",
             "contract_signed && license_materials_approved", null);
-        create(orderId, "payment", "final_payment", "blocked",
-            PaymentType.LOAN.equals(order.getPaymentType())
-                ? "finance_funded && actual_fees_confirmed" : "actual_fees_confirmed",
-            "等待最终落地费用确认");
+        String finalPaymentStatus = feeSnapshotConfirmed && financeReady ? "pending" : "blocked";
+        String finalPaymentPrerequisite = PurchaseFeeFinalizationService.hasConfirmedContractQuote(feeInfo)
+            ? (PaymentType.LOAN.equals(order.getPaymentType())
+                ? "finance_approved && contract_quote_confirmed" : "contract_quote_confirmed")
+            : (PaymentType.LOAN.equals(order.getPaymentType())
+                ? "finance_funded && actual_fees_confirmed" : "actual_fees_confirmed");
+        String finalPaymentBlockingReason = feeSnapshotConfirmed
+            ? (financeReady ? null : "等待贷款审批通过") : "等待最终落地费用确认";
+        create(orderId, "payment", "final_payment", finalPaymentStatus,
+            finalPaymentPrerequisite, finalPaymentBlockingReason);
         // 配车必须由有订单权限的后台经办人手动完成，定时 Outbox 消费者只负责生成该待办。
         create(orderId, "vehicle", "allocate_vehicle", "pending",
             PaymentType.FREE_CAR.equals(order.getPaymentType())

@@ -16,6 +16,7 @@ import com.ruoyi.server.service.ICartService;
 import com.ruoyi.server.service.IUniversalPaymentService;
 import com.ruoyi.server.service.IDistFinanceCenterService;
 import com.ruoyi.server.service.FinalPaymentReadinessService;
+import com.ruoyi.server.service.PurchaseFeeFinalizationService;
 import com.ruoyi.server.service.VehicleReservationService;
 import com.ruoyi.server.service.SalesmanBusinessNotificationService;
 import com.ruoyi.server.provider.payment.DisabledPaymentChannel;
@@ -547,9 +548,8 @@ public class UniversalPaymentServiceImpl implements IUniversalPaymentService {
     /**
      * 尾款支付单创建后、调用外部渠道前的最终一致性复核。
      *
-     * <p>交易金额来自车主确认后的费用快照。这里锁定订单行后重新读取费用快照，只有订单仍处于
-     * 可支付阶段、五项费用仍由车主确认且剩余应付额未改变时才允许继续调用渠道。失败时仅关闭
-     * 刚创建的本地流水，调用方须刷新详情后重新发起支付。</p>
+     * <p>交易金额来自已确认的费用快照。旧流程以最终实额状态为准，新合同流程以车主确认的签约报价为准；
+     * 锁定订单行后重新核对订单阶段和剩余应付额，防止旧页面或并发改价让过期金额进入支付渠道。</p>
      */
     private void assertFinalPaymentTransactionSnapshot(Long orderId, PaymentTransaction transaction) {
         CarOrder current = carOrderMapper.selectOne(new LambdaQueryWrapper<CarOrder>()
@@ -562,8 +562,10 @@ public class UniversalPaymentServiceImpl implements IUniversalPaymentService {
             && current.getFinalPaymentPaidTime() == null
             && current.getDeliveredTime() == null
             && !CarOrderStatus.CANCELED.equals(current.getOrderStatus())
-            && "wait_final_payment".equals(current.getPurchaseStage())
-            && FEE_STATUS_CONFIRMED.equals(info.getFeeAdjustmentStatus());
+            && ("wait_final_payment".equals(current.getPurchaseStage())
+                || PurchaseFeeFinalizationService.hasConfirmedContractQuote(info))
+            && (FEE_STATUS_CONFIRMED.equals(info.getFeeAdjustmentStatus())
+                || PurchaseFeeFinalizationService.hasConfirmedContractQuote(info));
         long remaining = valid ? Math.max(0L,
             value(info.getUpfrontPaymentCents() == null ? info.getDownPaymentCents() : info.getUpfrontPaymentCents())
                 - (PaymentType.FREE_CAR.equals(current.getPaymentType())
@@ -723,10 +725,25 @@ public class UniversalPaymentServiceImpl implements IUniversalPaymentService {
                 .isNull(CarOrder::getFinalPaymentPaidTime)
                 .isNull(CarOrder::getDeliveredTime)
                 .ne(CarOrder::getOrderStatus, CarOrderStatus.CANCELED)
-                .eq(CarOrder::getPurchaseStage, "wait_final_payment")
-                // 费用改动会撤销 confirmed 状态；旧支付回调无法再推进订单。
+                .and(wrapper -> wrapper.eq(CarOrder::getPurchaseStage, "wait_final_payment")
+                    .or().exists("SELECT 1 FROM car_order_info quoted_fee WHERE quoted_fee.order_id = car_order.id "
+                        + "AND quoted_fee.contract_fee_flow_version = 2 "
+                        + "AND quoted_fee.contract_fee_status = 'confirmed' "
+                        + "AND quoted_fee.contract_customer_service_fee_cents IS NOT NULL "
+                        + "AND quoted_fee.contract_gps_fee_cents IS NOT NULL "
+                        + "AND quoted_fee.contract_purchase_tax_cents IS NOT NULL "
+                        + "AND quoted_fee.contract_insurance_cents IS NOT NULL "
+                        + "AND quoted_fee.contract_license_fee_cents IS NOT NULL"))
+                // 旧流程依赖最终费用状态；新合同流程依赖签约报价状态，旧支付回调仍须匹配原金额快照。
                 .exists("SELECT 1 FROM car_order_info final_fee WHERE final_fee.order_id = car_order.id "
-                    + "AND final_fee.fee_adjustment_status = 'confirmed' "
+                    + "AND (final_fee.fee_adjustment_status = 'confirmed' OR ("
+                    + "final_fee.contract_fee_flow_version = 2 "
+                    + "AND final_fee.contract_fee_status = 'confirmed' "
+                    + "AND final_fee.contract_customer_service_fee_cents IS NOT NULL "
+                    + "AND final_fee.contract_gps_fee_cents IS NOT NULL "
+                    + "AND final_fee.contract_purchase_tax_cents IS NOT NULL "
+                    + "AND final_fee.contract_insurance_cents IS NOT NULL "
+                    + "AND final_fee.contract_license_fee_cents IS NOT NULL)) "
                     + "AND GREATEST(0, COALESCE(final_fee.upfront_payment_cents, final_fee.down_payment_cents) "
                     + "- CASE WHEN car_order.payment_type = 'free_car' THEN 0 "
                     + "ELSE COALESCE(car_order.deposit_amount_cents, 0) END) = " + value(amountCents))

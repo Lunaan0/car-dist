@@ -20,6 +20,10 @@ public class CarVariantAdminSaveDTO {
     @Size(max = 64, message = "版本名称不能超过64个字符")
     private String name;
 
+    /** 可选的版本专属展示图片对象键。 */
+    @Size(max = 500, message = "版本展示图片路径不能超过500个字符")
+    private String imagePath;
+
     @NotNull(message = "官方售价不能为空")
     @PositiveOrZero(message = "官方售价不能小于0")
     private Long priceCents;

@@ -37,6 +37,9 @@ public class CarVariant extends BaseEntity {
      */
     private String name;
 
+    /** 版本专属展示图片对象键；为空时 App 使用所属车型封面图。 */
+    private String imagePath;
+
     /**
      * 官方售价（单位：分）
      */

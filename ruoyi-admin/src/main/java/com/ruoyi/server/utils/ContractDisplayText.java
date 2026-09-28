@@ -1,10 +1,12 @@
 package com.ruoyi.server.utils;
 
+import com.ruoyi.server.entity.domain.DistContractParticipant;
 import com.ruoyi.server.enums.ContractBizType;
 import com.ruoyi.server.enums.ContractStatus;
 import com.ruoyi.server.enums.ContractType;
 import org.apache.commons.lang3.StringUtils;
 
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 
@@ -91,6 +93,32 @@ public final class ContractDisplayText {
 
     public static String archiveStatus(String value) {
         return text(ARCHIVE_STATUSES, value, "未知归档状态");
+    }
+
+    /** 根据未完成签署方给合同中心提供简明的签署进度文案。 */
+    public static String signProgress(String contractStatus, List<DistContractParticipant> participants) {
+        return signProgress(contractStatus, null, participants);
+    }
+
+    public static String signProgress(String contractStatus, String contractType,
+                                      List<DistContractParticipant> participants) {
+        if ("signed".equals(contractStatus)) return "签署完成";
+        if (!"pending_sign".equals(contractStatus)) return "-";
+        List<DistContractParticipant> signers = participants == null ? List.of() : participants;
+        if ("car_purchase".equalsIgnoreCase(contractType)) {
+            for (DistContractParticipant signer : signers) {
+                if (("party_a_company".equalsIgnoreCase(signer.getParticipantRole())
+                        || "company".equalsIgnoreCase(signer.getParticipantRole()))
+                        && !"signed".equalsIgnoreCase(signer.getSignStatus())) return "待甲方签署";
+            }
+        }
+        for (DistContractParticipant signer : signers) {
+            if (!"pending".equalsIgnoreCase(signer.getSignStatus())) continue;
+            if ("organization".equalsIgnoreCase(signer.getParticipantType())) return "待企业签署";
+            if ("person".equalsIgnoreCase(signer.getParticipantType())) return "待个人签署";
+        }
+        if (signers.stream().anyMatch(item -> "signing".equalsIgnoreCase(item.getSignStatus()))) return "签署中";
+        return "待签署";
     }
 
     public static String confirmSource(String value) {

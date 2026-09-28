@@ -61,6 +61,38 @@ public class PromotionCodeService {
         throw new ServiceException("激活车主推广码失败，请稍后重试");
     }
 
+    /** 区域代理推广码从账号创建后长期有效；条件更新保证历史补码与并发首次访问幂等。 */
+    public String assignAgentCodeIfMissing(Long userId) {
+        for (int attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
+            DistUser user = userMapper.selectById(userId);
+            if (!isAgent(user)) {
+                throw new ServiceException("当前账号不是区域代理，无法生成代理推广码");
+            }
+            if (hasText(user.getPromotionCode())) return user.getPromotionCode();
+
+            String candidate = generateAvailableCode();
+            try {
+                int updated = userMapper.update(null, new UpdateWrapper<DistUser>()
+                    .eq("id", userId)
+                    .and(wrapper -> wrapper.isNull("promotion_code").or().eq("promotion_code", ""))
+                    .set("promotion_code", candidate));
+                if (updated == 1) return candidate;
+            } catch (DuplicateKeyException ignored) {
+                // 多节点并发或极小概率的候选码冲突时，重新读取或生成，不能向客户端返回未落库的码。
+            }
+        }
+        DistUser refreshed = userMapper.selectById(userId);
+        if (isAgent(refreshed) && hasText(refreshed.getPromotionCode())) return refreshed.getPromotionCode();
+        throw new ServiceException("生成代理推广码失败，请稍后重试");
+    }
+
+    private boolean isAgent(DistUser user) {
+        if (user == null || user.getRoleType() == null) return false;
+        return user.getRoleType() == DistUserRoleType.DISTRICT_AGENT
+            || user.getRoleType() == DistUserRoleType.CITY_AGENT
+            || user.getRoleType() == DistUserRoleType.PROVINCE_AGENT;
+    }
+
     /** 无其他有效定金订单时撤销车主推广码；历史订单仍使用已冻结的推荐快照。 */
     public void revokeOwnerCode(Long userId) {
         userMapper.update(null, new UpdateWrapper<DistUser>()

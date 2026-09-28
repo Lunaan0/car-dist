@@ -15,9 +15,9 @@
     >
       <i class="el-icon-plus" />
     </el-upload>
-    <div class="el-upload__tip">仅支持 JPG、PNG、WEBP 格式，大小不超过 5MB</div>
+    <div class="el-upload__tip">{{ label }}仅支持 JPG、PNG、WEBP 格式，大小不超过 5MB</div>
 
-    <el-dialog :visible.sync="previewOpen" append-to-body title="封面图预览" width="800px">
+    <el-dialog :visible.sync="previewOpen" append-to-body :title="label + '预览'" width="800px">
       <img :src="previewUrl" class="preview-image">
     </el-dialog>
   </div>
@@ -32,6 +32,10 @@ const ALLOWED_TYPES = ['image/jpeg', 'image/png', 'image/webp']
 export default {
   name: 'CarModelCoverUpload',
   props: {
+    label: {
+      type: String,
+      default: '封面图'
+    },
     value: {
       type: String,
       default: ''
@@ -55,11 +59,11 @@ export default {
   methods: {
     beforeUpload(file) {
       if (!ALLOWED_TYPES.includes(file.type)) {
-        this.$modal.msgError('封面图仅支持 JPG、PNG、WEBP 格式')
+        this.$modal.msgError(this.label + '仅支持 JPG、PNG、WEBP 格式')
         return false
       }
       if (file.size > MAX_FILE_SIZE) {
-        this.$modal.msgError('封面图大小不能超过 5MB')
+        this.$modal.msgError(this.label + '大小不能超过 5MB')
         return false
       }
       return true
@@ -76,14 +80,14 @@ export default {
         options.onSuccess(response)
       }).catch(error => {
         options.onError(error)
-        this.$modal.msgError(error.message || '封面图上传失败，请重试')
+        this.$modal.msgError(error.message || this.label + '上传失败，请重试')
       })
     },
     handleRemove() {
       this.$emit('input', '')
     },
     handleExceed() {
-      this.$modal.msgError('每个车型只能上传一张封面图')
+      this.$modal.msgError('每项只能上传一张' + this.label)
     },
     handlePreview(file) {
       this.previewUrl = file.url
@@ -97,11 +101,11 @@ export default {
       // 兼容旧的 car-model/yyyy/... 对象键和新的 car-model/cover/yyyy/... 对象键；
       // 仅车型照片目录内的对象键通过受限签名接口读取。
       if (!imagePath.startsWith('car-model/')) {
-        this.fileList = [{ name: '车型封面图', url: imagePath }]
+        this.fileList = [{ name: this.label, url: imagePath }]
         return
       }
       presignCarModelCover(imagePath).then(response => {
-        this.fileList = response.data ? [{ name: '车型封面图', url: response.data }] : []
+        this.fileList = response.data ? [{ name: this.label, url: response.data }] : []
       }).catch(() => {
         this.fileList = []
       })

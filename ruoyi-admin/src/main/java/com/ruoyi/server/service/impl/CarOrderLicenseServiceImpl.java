@@ -57,6 +57,7 @@ import com.ruoyi.common.utils.PageUtils;
 import com.ruoyi.common.utils.SecurityUtils;
 import com.ruoyi.common.utils.StringUtils;
 import com.ruoyi.extend.service.ObjectStorageService;
+import com.ruoyi.extend.config.S3ObjectStorageProperties;
 import lombok.RequiredArgsConstructor;
 import org.springframework.dao.DuplicateKeyException;
 import com.ruoyi.common.utils.bean.BeanUtils;
@@ -121,6 +122,7 @@ public class CarOrderLicenseServiceImpl implements ICarOrderLicenseService {
     private final OrderDeliveryService orderDeliveryService;
     private final IOrderService orderService;
     private final PurchaseInvoiceEligibilityService purchaseInvoiceEligibilityService;
+    private final S3ObjectStorageProperties objectStorageProperties;
     private final DistFreeCarRedemptionMapper freeCarRedemptionMapper;
     private final DistMessageNotifyService messageNotifyService;
 
@@ -443,7 +445,7 @@ public class CarOrderLicenseServiceImpl implements ICarOrderLicenseService {
     public String getPresignedObjectUrl(Long licenseId, String objectKey) {
         String key = trimToNull(objectKey);
         requireRegisteredObject(licenseId, key);
-        return objectStorageService.createPresignedPreviewUrl(null, key);
+        return objectStorageService.createPresignedPreviewUrl(objectStorageProperties.getPrivateBucket(), key);
     }
 
     @Override
@@ -451,7 +453,7 @@ public class CarOrderLicenseServiceImpl implements ICarOrderLicenseService {
         String key = trimToNull(objectKey);
         CarOrderLicenseMaterial material = requireRegisteredObject(licenseId, key);
         String fileName = material == null ? key.substring(key.lastIndexOf('/') + 1) : material.getFileName();
-        return objectStorageService.createPresignedDownloadUrl(null, key, fileName);
+        return objectStorageService.createPresignedDownloadUrl(objectStorageProperties.getPrivateBucket(), key, fileName);
     }
 
     @Override
@@ -470,7 +472,7 @@ public class CarOrderLicenseServiceImpl implements ICarOrderLicenseService {
     public Path getObjectPreviewFile(Long licenseId, String objectKey) {
         String key = trimToNull(objectKey);
         requireRegisteredObject(licenseId, key);
-        return objectStorageService.downloadPrivateObjectToTemporaryFile(null, key);
+        return objectStorageService.downloadPrivateObjectToTemporaryFile(objectStorageProperties.getPrivateBucket(), key);
     }
 
     /** 校验文件属于当前经办范围内的牌证工单，并返回对应资料记录；工单快照文件没有资料记录时返回 null。 */

@@ -76,6 +76,7 @@
       <el-table-column label="甲乙方" min-width="190" show-overflow-tooltip><template slot-scope="scope"><div>{{ scope.row.partyAName || '-' }}</div><small>{{ scope.row.partyBName || '-' }}</small></template></el-table-column>
       <el-table-column label="签署人" min-width="118"><template slot-scope="scope"><div>{{ scope.row.signerName || '-' }}</div><small>{{ scope.row.signerPhoneMasked || '-' }}</small></template></el-table-column>
       <el-table-column label="业务关联" min-width="118"><template slot-scope="scope"><div>{{ bizLabel(scope.row.bizType) }}</div><small v-if="scope.row.bizId">#{{ scope.row.bizId }}</small></template></el-table-column>
+      <el-table-column label="签署进度" width="112"><template slot-scope="scope"><el-tag size="mini" :type="scope.row.contractStatus === 'signed' ? 'success' : 'warning'">{{ scope.row.signProgressText || statusLabel(scope.row.contractStatus, scope.row.contractStatusText) }}</el-tag></template></el-table-column>
       <el-table-column label="签署服务" width="142"><template slot-scope="scope"><el-tag size="mini" effect="plain">{{ providerLabel(scope.row.providerCode) }}</el-tag><small v-if="scope.row.electronicSignChannelVersion">渠道 V{{ scope.row.electronicSignChannelVersion }}</small></template></el-table-column>
       <el-table-column label="签署时间" width="166"><template slot-scope="scope">{{ parseTime(scope.row.signedAt) || '-' }}</template></el-table-column>
       <el-table-column label="归档" width="98"><template slot-scope="scope"><el-tag size="mini" :type="archiveType(scope.row.archiveStatus)">{{ archiveLabel(scope.row.archiveStatus) }}</el-tag></template></el-table-column>
@@ -84,7 +85,7 @@
           <el-button type="text" size="mini" v-hasPermi="['dist:contract:query']" @click="openDetail(scope.row)">详情</el-button>
           <el-button v-if="scope.row.archiveStatus === 'ready'" type="text" size="mini" v-hasPermi="['dist:contract:preview']" @click="preview(scope.row)">预览</el-button>
           <el-button v-if="scope.row.archiveStatus === 'ready'" type="text" size="mini" v-hasPermi="['dist:contract:download']" @click="downloadContract(scope.row)">下载</el-button>
-          <el-button v-if="scope.row.archiveStatus === 'failed'" type="text" size="mini" class="danger" v-hasPermi="['dist:contract:archive']" @click="retryArchive(scope.row)">重试归档</el-button>
+          <el-button v-if="scope.row.providerCode === 'qizong' && scope.row.contractStatus === 'signed' && ['pending', 'failed'].includes(scope.row.archiveStatus)" type="text" size="mini" :class="{ danger: scope.row.archiveStatus === 'failed' }" v-hasPermi="['dist:contract:archive']" @click="retryArchive(scope.row)">{{ scope.row.archiveStatus === 'failed' ? '重试归档' : '立即归档' }}</el-button>
           <el-button v-if="scope.row.contractStatus === 'pending_sign' && scope.row.providerCode === 'qizong'" type="text" size="mini" v-hasPermi="['dist:contract:cancel']" @click="cancelPending(scope.row)">撤销</el-button>
           <el-button v-if="canRebuildRegionPromotion(scope.row)" type="text" size="mini" class="danger" v-hasPermi="['dist:contract:rebuild']" @click="rebuildRegionPromotion(scope.row)">重建区域协议</el-button>
         </template>
@@ -98,6 +99,7 @@
           <el-descriptions-item label="合同编号">{{ detail.contractNo }}</el-descriptions-item>
           <el-descriptions-item label="合同类型">{{ typeLabel(detail.contractType) }}</el-descriptions-item>
           <el-descriptions-item label="合同状态">{{ statusLabel(detail.contractStatus, detail.contractStatusText) }}</el-descriptions-item>
+          <el-descriptions-item label="签署进度">{{ detail.signProgressText || statusLabel(detail.contractStatus, detail.contractStatusText) }}</el-descriptions-item>
           <el-descriptions-item label="签约主体">{{ detail.partyAName || '-' }}</el-descriptions-item>
           <el-descriptions-item label="签约相对方">{{ detail.partyBName || '-' }}</el-descriptions-item>
           <el-descriptions-item label="签署人">{{ detail.signerName || '-' }} {{ detail.signerPhoneMasked || '' }}</el-descriptions-item>
@@ -161,7 +163,7 @@ export default {
       loading: false, rows: [], total: 0, query: defaultQuery(), signedRange: [], activeType: '', companies: [], detail: null, detailVisible: false, readiness: null, resourceVisible: false, resourceLoading: false, resources: {},
       summary: { total: 0, contractStatusCounts: {}, archiveStatusCounts: {} },
       statusOptions: [{ label: '待签署', value: 'pending_sign' }, { label: '已签署', value: 'signed' }, { label: '已取消', value: 'cancelled' }],
-      typeOptions: [{ label: '车辆购车买卖合同', value: 'car_purchase' }, { label: '分销商授权及转介绍奖励合同', value: 'distributor_authorization' }, { label: '劳务合同', value: 'marketing_manager' }, { label: '城市标准门店合作服务协议', value: 'store_cooperation' }, { label: '区县级事业合伙人服务协议', value: 'district_operation' }, { label: '市级事业合伙人服务协议', value: 'city_operation' }, { label: '省级事业合伙人服务协议', value: 'province_operation' }],
+      typeOptions: [{ label: '车辆购车买卖合同', value: 'car_purchase' }, { label: '分销商授权及转介绍奖励合同', value: 'distributor_authorization' }, { label: '劳务合同', value: 'marketing_manager' }, { label: '城市标准门店合作服务协议', value: 'store_cooperation' }, { label: '区域授权书', value: 'area_authorization' }, { label: '区域运营协议', value: 'region_operation' }, { label: '区县级事业合伙人服务协议', value: 'district_operation' }, { label: '市级事业合伙人服务协议', value: 'city_operation' }, { label: '省级事业合伙人服务协议', value: 'province_operation' }],
       archiveOptions: [{ label: '等待签署', value: 'waiting_signature' }, { label: '待归档', value: 'pending' }, { label: '处理中', value: 'processing' }, { label: '已归档', value: 'ready' }, { label: '归档失败', value: 'failed' }, { label: '无需归档', value: 'not_required' }]
     }
   },
@@ -179,7 +181,7 @@ export default {
     switchArchiveFailed() { this.query.archiveStatus = this.query.archiveStatus === 'failed' ? undefined : 'failed'; this.handleQuery() },
     countStatus(value) { return Number((this.summary.contractStatusCounts || {})[value] || 0) },
     countArchive(value) { return Number((this.summary.archiveStatusCounts || {})[value] || 0) },
-    typeLabel(value) { const item = this.typeOptions.find(x => x.value === value); return item ? item.label : (value || '-') },
+    typeLabel(value) { const item = this.typeOptions.find(x => x.value === value); return item ? item.label : (value ? '其他合同' : '-') },
     statusLabel(value, text) { if (text) return text; const item = this.statusOptions.find(x => x.value === value); return item ? item.label : (value ? '未知合同状态' : '-') },
     providerLabel(value) { return { local_simulation: '本地模拟签署', qizong: '企宗电子签', offline_proof: '线下签约证明' }[value] || (value ? '未知签署服务' : '-') },
     providerStatusLabel(value) { return { not_started: '未发起', creating: '创建中', signing: '签署中', init: '待签署', part: '签署中', all: '已签署', willexpire: '即将过期', reject: '已拒签', cancel: '已撤回', deadline: '已过期', relieved: '已解除', exception: '流程异常', completed: '已完成', deposit_refunded: '定金已退回', qualification_lost: '资格失效', manager_qualification_lost: '营销经理资格失效', store_application_replaced: '门店申请已替换', termination_required: '需人工终止' }[value] || (value ? '未知流程状态' : '-') },
@@ -188,7 +190,7 @@ export default {
     participantStatusLabel(value) { return { pending: '待签署', signing: '签署中', signed: '已签署', rejected: '已拒签', failed: '签署失败', cancelled: '已取消' }[value] || (value ? '未知签署状态' : '-') },
     archiveLabel(value) { const item = this.archiveOptions.find(x => x.value === value); return item ? item.label : (value || '-') },
     archiveType(value) { return { ready: 'success', failed: 'danger', processing: 'warning', pending: 'warning', waiting_signature: 'info', not_required: 'info' }[value] || 'info' },
-    bizLabel(value) { return { car_order: '购车订单', dist_user_role: '用户角色', dist_store: '门店', region_promotion_application: '区域资格申请', test_electronic_sign: '电子签测试' }[value] || (value || '-') },
+    bizLabel(value) { return { car_order: '购车订单', dist_user_role: '用户角色', dist_store: '门店', region_operation: '区域运营', region_promotion_application: '区域资格申请', province_operation: '省级事业合伙人', city_operation: '市级事业合伙人', district_operation: '区县级事业合伙人', marketing_manager: '营销经理', store_cooperation: '门店合作', area_authorization: '区域授权', distributor_authorization: '分销商授权', test_electronic_sign: '电子签测试' }[value] || (value ? '其他业务' : '-') },
     openDetail(row) { getContract(row.id).then(res => { this.detail = res.data || null; this.detailVisible = true }) },
     cancelPending(row) { this.$modal.confirm(`确认撤销合同 ${row.contractNo}？撤销后将不能继续签署。`).then(() => cancelContract(row.id)).then(() => { this.$modal.msgSuccess('合同已撤销'); this.getList(); this.getSummary(); this.getReadiness() }).catch(() => {}) },
     canRebuildRegionPromotion(row) { return row && row.bizType === 'region_promotion_application' && ['pending_sign', 'cancelled'].includes(row.contractStatus) },

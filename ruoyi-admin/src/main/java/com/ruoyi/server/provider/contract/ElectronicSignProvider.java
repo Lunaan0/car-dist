@@ -27,6 +27,10 @@ public interface ElectronicSignProvider {
     default String createMiniProgramPath(DistContractSignRecord record, DistContractParticipant participant) {
         throw new com.ruoyi.common.exception.ServiceException("当前签署服务不支持小程序签署");
     }
+    /** 按需生成纯只读合同预览链接；该链接不得持久化或写入日志。 */
+    default String createReadOnlyPreviewUrl(DistContractSignRecord record, DistContractParticipant participant) {
+        throw new com.ruoyi.common.exception.ServiceException("当前签署服务不支持合同预览");
+    }
     /**
      * 撤销尚未有人工参与方完成签署的流程。实现必须先在供应商侧撤销成功，再允许本地
      * 将合同标记为取消，避免本地与供应商合同中心出现相互矛盾的状态。

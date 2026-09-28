@@ -152,6 +152,13 @@ public class AppContractController {
         return AjaxResult.success(distContractSignRecordService.getSigningSession(getRequiredDistUserId(), recordId));
     }
 
+    @Operation(summary = "获取本人合同只读预览链接", description = "购车订单本人或营销主管劳务合同参与人可按需获取企宗只读预览地址。")
+    @GetMapping("/{recordId}/preview-url")
+    public AjaxResult previewUrl(@PathVariable Long recordId) {
+        return AjaxResult.success(java.util.Map.of("url",
+            distContractSignRecordService.createReadOnlyPreviewUrl(getRequiredDistUserId(), recordId)));
+    }
+
     @Operation(summary = "本地模拟完成合同签署", description = "仅在受保护的非生产模拟环境开放，并复用正式签约后的同一业务生效链路。")
     @PostMapping("/{recordId}/simulate-sign")
     public AjaxResult simulateSigning(@PathVariable Long recordId) {

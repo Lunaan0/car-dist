@@ -74,6 +74,10 @@ public class DistRegionPromotionApplicationServiceImpl extends ServiceImpl<DistR
 
     private static final Logger LOGGER = LoggerFactory.getLogger(DistRegionPromotionApplicationServiceImpl.class);
 
+    /** 区域代理账号创建成功后分配唯一推广码，且与推广页历史补码共用同一原子逻辑。 */
+    @org.springframework.beans.factory.annotation.Autowired
+    private PromotionCodeService promotionCodeService;
+
     /** 防止后台误配置超大门槛导致申请查询和预占操作形成资源消耗。 */
     private static final int MAX_THRESHOLD = 100_000;
 
@@ -644,6 +648,7 @@ public class DistRegionPromotionApplicationServiceImpl extends ServiceImpl<DistR
         if (!userService.save(agent) || agent.getId() == null) {
             throw new ServiceException("创建代理账号失败");
         }
+        promotionCodeService.assignAgentCodeIfMissing(agent.getId());
         regionalAgentOrganizationService.refreshRegionalAgentParents();
         agent = userService.getById(agent.getId());
         application.setTargetCompanyId(company.getId());

@@ -1,7 +1,9 @@
 package com.ruoyi.server.service;
 
 import com.ruoyi.server.entity.domain.CarOrderInfo;
+import com.ruoyi.server.entity.domain.CarOrder;
 import com.ruoyi.server.mapper.CarOrderInfoMapper;
+import com.ruoyi.server.mapper.DistOrderMapper;
 import com.ruoyi.common.exception.ServiceException;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
@@ -17,11 +19,17 @@ import org.springframework.stereotype.Service;
 public class FinalPaymentReadinessService {
 
     private final CarOrderInfoMapper orderInfoMapper;
+    private final DistOrderMapper orderMapper;
 
     public void assertReadyForFinalPayment(Long orderId) {
+        CarOrder order = orderMapper.selectById(orderId);
         CarOrderInfo info = orderInfoMapper.selectById(orderId);
         if (info == null) {
             throw new ServiceException("购车订单缺少价格快照");
+        }
+        if (order != null && order.getContractSignedTime() != null
+            && PurchaseFeeFinalizationService.hasConfirmedContractQuote(info)) {
+            return;
         }
         assertReadyForFinalPayment(info);
     }

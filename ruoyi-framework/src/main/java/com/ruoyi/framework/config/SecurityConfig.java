@@ -103,6 +103,7 @@ public class SecurityConfig
                 permitAllUrl.getUrls().forEach(url -> requests.requestMatchers(url).permitAll());
                 // 对于登录login 注册register 验证码captchaImage 允许匿名访问
                 requests.requestMatchers("/login", "/register", "/captchaImage").permitAll()
+                    .requestMatchers("/h5/promote", "/h5/promote/config", "/h5/promote/validate").permitAll()
                      .requestMatchers("/app/**").permitAll()
                     // 人工客服 WebSocket 使用一次性短票据鉴权，握手请求不经过 App Token 过滤器。
                     .requestMatchers("/ws/customer-service").permitAll()

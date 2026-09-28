@@ -171,6 +171,7 @@ public class AppAgentController {
 
     @GetMapping("/promotion") public AjaxResult promotion() { return AjaxResult.success(agentService.promotion(getRequiredDistUserId())); }
     @GetMapping("/promotion/records") public AjaxResult promotionRecords(@RequestParam(defaultValue = "1") Integer current, @RequestParam(defaultValue = "10") Integer size) { return AjaxResult.success(agentService.promotionRecords(getRequiredDistUserId(), current, size)); }
+    @GetMapping("/promotion/statistics") public AjaxResult promotionStatistics() { return AjaxResult.success(agentService.promotionStatistics(getRequiredDistUserId())); }
 
     @GetMapping("/equity/summary") public AjaxResult equitySummary() { return AjaxResult.success(agentService.equitySummary(getRequiredDistUserId())); }
     @GetMapping("/equity/grants") public AjaxResult equityGrants(@RequestParam(defaultValue = "1") Integer current, @RequestParam(defaultValue = "10") Integer size) { return AjaxResult.success(agentService.equityGrants(getRequiredDistUserId(), current, size)); }

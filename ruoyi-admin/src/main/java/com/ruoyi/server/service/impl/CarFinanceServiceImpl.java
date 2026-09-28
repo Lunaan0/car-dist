@@ -1016,12 +1016,16 @@ public class CarFinanceServiceImpl implements ICarFinanceService {
         CarOrderInfo info = requireOrderInfo(financeCase.getOrderId());
         Long approvedAmount = financeCase.getApprovedAmountCents();
         String feeStatus = purchaseFeeFinalizationService.resolveStatusAfterFunding(info);
-        Long purchaseTax = info.getConfirmedPurchaseTaxCents() == null
-            ? info.getQuotedPurchaseTaxCents() : info.getConfirmedPurchaseTaxCents();
-        Long insurance = info.getConfirmedInsuranceCents() == null
-            ? info.getQuotedInsuranceCents() : info.getConfirmedInsuranceCents();
-        Long licenseFee = info.getConfirmedLicenseFeeCents() == null
-            ? info.getQuotedLicenseFeeCents() : info.getConfirmedLicenseFeeCents();
+        boolean contractQuoteFinal = PurchaseFeeFinalizationService.hasConfirmedContractQuote(info);
+        Long purchaseTax = contractQuoteFinal ? info.getContractPurchaseTaxCents()
+            : (info.getConfirmedPurchaseTaxCents() == null
+                ? info.getQuotedPurchaseTaxCents() : info.getConfirmedPurchaseTaxCents());
+        Long insurance = contractQuoteFinal ? info.getContractInsuranceCents()
+            : (info.getConfirmedInsuranceCents() == null
+                ? info.getQuotedInsuranceCents() : info.getConfirmedInsuranceCents());
+        Long licenseFee = contractQuoteFinal ? info.getContractLicenseFeeCents()
+            : (info.getConfirmedLicenseFeeCents() == null
+                ? info.getQuotedLicenseFeeCents() : info.getConfirmedLicenseFeeCents());
         PurchaseFeeFinalizationService.FinalAmounts amounts;
         try {
             amounts = purchaseFeeFinalizationService.calculateFinalAmounts(PaymentType.LOAN,
@@ -1121,13 +1125,17 @@ public class CarFinanceServiceImpl implements ICarFinanceService {
         }
         String feeStatus = purchaseFeeFinalizationService.resolveStatusAfterFunding(info);
         boolean allActualFeesPresent = !PurchaseFeeFinalizationService.STATUS_COLLECTING.equals(feeStatus);
-        // 尚未齐全时只对缺失项使用报价快照，已经登记的部门实额仍应进入放款后的暂算金额。
-        Long purchaseTax = info.getConfirmedPurchaseTaxCents() == null
-            ? info.getQuotedPurchaseTaxCents() : info.getConfirmedPurchaseTaxCents();
-        Long insurance = info.getConfirmedInsuranceCents() == null
-            ? info.getQuotedInsuranceCents() : info.getConfirmedInsuranceCents();
-        Long licenseFee = info.getConfirmedLicenseFeeCents() == null
-            ? info.getQuotedLicenseFeeCents() : info.getConfirmedLicenseFeeCents();
+        // 新合同流程按领取时录入并经车主确认的签约报价结算；旧流程继续优先采用部门登记实额。
+        boolean contractQuoteFinal = PurchaseFeeFinalizationService.hasConfirmedContractQuote(info);
+        Long purchaseTax = contractQuoteFinal ? info.getContractPurchaseTaxCents()
+            : (info.getConfirmedPurchaseTaxCents() == null
+                ? info.getQuotedPurchaseTaxCents() : info.getConfirmedPurchaseTaxCents());
+        Long insurance = contractQuoteFinal ? info.getContractInsuranceCents()
+            : (info.getConfirmedInsuranceCents() == null
+                ? info.getQuotedInsuranceCents() : info.getConfirmedInsuranceCents());
+        Long licenseFee = contractQuoteFinal ? info.getContractLicenseFeeCents()
+            : (info.getConfirmedLicenseFeeCents() == null
+                ? info.getQuotedLicenseFeeCents() : info.getConfirmedLicenseFeeCents());
         PurchaseFeeFinalizationService.FinalAmounts amounts;
         try {
             amounts = purchaseFeeFinalizationService.calculateFinalAmounts(PaymentType.LOAN,

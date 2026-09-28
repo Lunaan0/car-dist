@@ -100,45 +100,117 @@
       </el-form>
     </el-card>
 
-    <div class="summary-grid">
-      <el-card shadow="hover" class="summary-card summary-card--blue">
+    <el-card shadow="never" class="view-tabs-card">
+      <el-radio-group v-model="viewType" size="small" @change="handleViewChange">
+        <el-radio-button v-for="item in viewOptions" :key="item.value" :label="item.value">
+          {{ item.label }}
+        </el-radio-button>
+      </el-radio-group>
+    </el-card>
+
+    <div v-if="viewType === 'register'" class="summary-grid">
+      <el-card shadow="hover" class="summary-card summary-card--violet">
+        <div class="summary-card__label">新增注册</div>
+        <div class="summary-card__value">{{ formatCount(overview.registerUserCount) }}</div>
+        <div class="summary-card__foot">统计周期内有效车主账号</div>
+      </el-card>
+      <el-card shadow="hover" class="summary-card summary-card--teal">
+        <div class="summary-card__label">注册关联订单</div>
+        <div class="summary-card__value">{{ formatCount(overview.registerPerformanceOrderCount) }}</div>
+        <div class="summary-card__foot">注册用户周期内有效成交</div>
+      </el-card>
+      <el-card shadow="hover" class="summary-card summary-card--indigo">
+        <div class="summary-card__label">注册关联业绩</div>
+        <div class="summary-card__value">{{ formatAmount(overview.registerPerformanceAmount) }}</div>
+        <div class="summary-card__foot">按注册用户关联成交统计</div>
+      </el-card>
+      <el-card v-if="viewType === 'new_car'" shadow="hover" class="summary-card summary-card--blue">
         <div class="summary-card__label">新车销量</div>
         <div class="summary-card__value">{{ formatCount(overview.newCarSalesCount) }}</div>
         <div class="summary-card__foot">销售额 {{ formatAmount(overview.newCarSalesAmount) }}</div>
       </el-card>
-      <el-card shadow="hover" class="summary-card summary-card--green">
+      <el-card v-if="viewType === 'new_car'" shadow="hover" class="summary-card summary-card--green">
         <div class="summary-card__label">配件销量</div>
         <div class="summary-card__value">{{ formatCount(overview.accessorySalesUnits) }}</div>
         <div class="summary-card__foot">销售额 {{ formatAmount(overview.accessorySalesAmount) }}</div>
       </el-card>
-      <el-card shadow="hover" class="summary-card summary-card--cyan">
+      <el-card v-if="viewType === 'new_car'" shadow="hover" class="summary-card summary-card--cyan">
         <div class="summary-card__label">充电收益</div>
         <div class="summary-card__value">{{ formatAmount(overview.chargingRevenue) }}</div>
         <div class="summary-card__foot">
           订单 {{ formatCount(overview.chargingOrderCount) }} / {{ formatDecimal(overview.chargingElectricityKwh) }} kWh
         </div>
       </el-card>
-      <el-card shadow="hover" class="summary-card summary-card--orange">
+      <el-card v-if="viewType === 'after_sale'" shadow="hover" class="summary-card summary-card--orange">
         <div class="summary-card__label">售后工单</div>
         <div class="summary-card__value">{{ formatCount(overview.afterSaleOrderCount) }}</div>
         <div class="summary-card__foot">收益 {{ formatAmount(overview.afterSaleRevenue) }}</div>
       </el-card>
-      <el-card shadow="hover" class="summary-card summary-card--rose">
+      <el-card v-if="viewType === 'performance'" shadow="hover" class="summary-card summary-card--rose">
         <div class="summary-card__label">转介绍记录</div>
         <div class="summary-card__value">{{ formatCount(overview.referralRecordCount) }}</div>
         <div class="summary-card__foot">
           成交 {{ formatCount(overview.referralCompletedCount) }} / 奖励 {{ formatAmount(overview.referralRewardAmount) }}
         </div>
       </el-card>
-      <el-card shadow="hover" class="summary-card summary-card--gold">
+      <el-card v-if="viewType === 'performance'" shadow="hover" class="summary-card summary-card--gold">
         <div class="summary-card__label">佣金总支出</div>
         <div class="summary-card__value">{{ formatAmount(overview.commissionExpenseTotal) }}</div>
         <div class="summary-card__foot">股权 {{ formatCount(overview.equityGrantCount) }} 笔</div>
       </el-card>
     </div>
 
-    <div class="content-grid">
-      <el-card shadow="never" class="panel-card">
+    <div v-if="viewType === 'delivery'" class="summary-grid">
+      <el-card shadow="hover" class="summary-card summary-card--teal">
+        <div class="summary-card__label">提车用户</div>
+        <div class="summary-card__value">{{ formatCount(overview.deliveredUserCount) }}</div>
+        <div class="summary-card__foot">按用户去重</div>
+      </el-card>
+      <el-card shadow="hover" class="summary-card summary-card--cyan">
+        <div class="summary-card__label">提车订单</div>
+        <div class="summary-card__value">{{ formatCount(overview.deliveredOrderCount) }}</div>
+        <div class="summary-card__foot">按实际 delivered_time 统计</div>
+      </el-card>
+      <el-card shadow="hover" class="summary-card summary-card--indigo">
+        <div class="summary-card__label">提车关联业绩</div>
+        <div class="summary-card__value">{{ formatAmount(overview.deliveryPerformanceAmount) }}</div>
+        <div class="summary-card__foot">业绩订单 {{ formatCount(overview.deliveryPerformanceOrderCount) }}</div>
+      </el-card>
+    </div>
+
+    <div v-if="viewType === 'store'" class="summary-grid">
+      <el-card shadow="hover" class="summary-card summary-card--blue"><div class="summary-card__label">有效门店</div><div class="summary-card__value">{{ formatCount(overview.storeTotalCount) }}</div><div class="summary-card__foot">新增 {{ formatCount(overview.storeNewCount) }} 家</div></el-card>
+      <el-card shadow="hover" class="summary-card summary-card--teal"><div class="summary-card__label">当前店长</div><div class="summary-card__value">{{ formatCount(overview.storeManagerTotalCount) }}</div><div class="summary-card__foot">新增 {{ formatCount(overview.storeManagerNewCount) }} 人</div></el-card>
+      <el-card shadow="hover" class="summary-card summary-card--orange"><div class="summary-card__label">停用门店</div><div class="summary-card__value">{{ formatCount(overview.storeDisabledCount) }}</div><div class="summary-card__foot">签约 {{ formatCount(overview.storeSignedCount) }} 家</div></el-card>
+      <el-card shadow="hover" class="summary-card summary-card--gold"><div class="summary-card__label">门店成交</div><div class="summary-card__value">{{ formatAmount(overview.storeSalesAmount) }}</div><div class="summary-card__foot">订单 {{ formatCount(overview.storeOrderCount) }} / 提车 {{ formatCount(overview.storeDeliveredCount) }}</div></el-card>
+    </div>
+
+    <div v-if="viewType === 'store'" class="store-panel panel-card">
+      <div class="panel-card__header"><span>店面数量与店长变化</span><em>按日期统计</em></div>
+      <div class="store-change-grid">
+        <div v-for="item in storeChangeTrendList" :key="item.statDate" class="store-change-row">
+          <strong>{{ item.statDate }}</strong><span>新增门店 {{ formatCount(item.storeCreatedCount) }}</span><span>有效门店 {{ formatCount(item.storeActiveCount) }}</span><span>停用门店 {{ formatCount(item.storeDisabledCount) }}</span><span>新增店长 {{ formatCount(item.storeManagerCreatedCount) }}</span><span>有效店长 {{ formatCount(item.storeManagerActiveCount) }}</span>
+        </div>
+      </div>
+      <div class="panel-card__header store-detail-header"><span>门店经营明细</span><em>订单、成交、提车和当前店长</em></div>
+      <div class="store-table-wrap"><el-table :data="overview.storeRows || []" size="small" stripe>
+        <el-table-column prop="storeName" label="门店名称" min-width="160" />
+        <el-table-column prop="provinceName" label="省份" width="100" />
+        <el-table-column prop="cityName" label="城市" width="100" />
+        <el-table-column prop="districtName" label="区县" width="100" />
+        <el-table-column prop="status" label="状态" width="90" />
+        <el-table-column prop="contractStatus" label="合同" width="100" />
+        <el-table-column prop="orderCount" label="订单数" width="100" />
+        <el-table-column label="成交金额" width="140"><template slot-scope="{ row }">{{ formatAmount(row.salesAmount) }}</template></el-table-column>
+        <el-table-column prop="deliveredCount" label="提车数" width="100" />
+        <el-table-column prop="createDate" label="新增日期" width="120" />
+        <el-table-column prop="managerCount" label="当前店长" width="100" />
+      </el-table></div>
+      <el-empty v-if="!(overview.storeRows || []).length" description="当前筛选下暂无门店数据" />
+    </div>
+
+    <div v-else-if="viewType === 'new_car' || viewType === 'performance' || viewType === 'after_sale'" class="content-grid">
+      <el-card shadow="never" class="panel-card performance-table-panel">
         <div slot="header" class="panel-card__header">
           <span>订单流转分布</span>
           <em>新车订单状态看板</em>
@@ -187,7 +259,7 @@
       </el-card>
     </div>
 
-    <div class="detail-grid">
+    <div v-if="viewType === 'new_car' || viewType === 'after_sale' || viewType === 'performance'" class="detail-grid">
       <el-card shadow="never" class="detail-card">
         <div slot="header" class="panel-card__header">
           <span>金融 / 保险 / 上牌</span>
@@ -285,8 +357,30 @@
       </el-card>
     </div>
 
-    <div class="content-grid content-grid--bottom">
-      <el-card shadow="never" class="panel-card">
+    <div v-if="viewType === 'register' || viewType === 'delivery' || viewType === 'performance'" class="content-grid content-grid--bottom">
+      <el-card v-if="viewType !== 'performance'" shadow="never" class="panel-card growth-panel">
+        <div slot="header" class="panel-card__header">
+          <span>{{ viewType === 'register' ? '注册增长' : viewType === 'delivery' ? '提车交付' : '用户增长与交付' }}</span>
+          <em>按事实发生日统计</em>
+        </div>
+        <div class="growth-list">
+          <div v-for="item in growthTrendList" :key="item.statDate" class="growth-row">
+            <span class="growth-row__date">{{ item.statDate }}</span>
+            <template v-if="viewType === 'register'">
+              <span>注册 <strong>{{ formatCount(item.registerUserCount) }}</strong> 人</span>
+              <span>关联业绩 <strong>{{ formatAmount(item.registerPerformanceAmount) }}</strong></span>
+              <span>关联订单 <strong>{{ formatCount(item.registerPerformanceOrderCount) }}</strong> 单</span>
+            </template>
+            <template v-else>
+              <span>提车 <strong>{{ formatCount(item.deliveredUserCount) }}</strong> 人</span>
+              <span>提车订单 <strong>{{ formatCount(item.deliveredOrderCount) }}</strong> 单</span>
+              <span>关联业绩 <strong>{{ formatAmount(item.deliveryPerformanceAmount) }}</strong></span>
+            </template>
+          </div>
+          <el-empty v-if="!growthTrendList.length" :image-size="76" description="当前筛选下暂无增长与交付数据" />
+        </div>
+      </el-card>
+      <el-card v-if="viewType !== 'performance'" shadow="never" class="panel-card">
         <div slot="header" class="panel-card__header">
           <span>层级分布</span>
           <em>当前筛选命中组织层级</em>
@@ -310,14 +404,56 @@
         </div>
       </el-card>
 
-      <el-card shadow="never" class="panel-card">
+      <el-card shadow="never" class="panel-card performance-table-panel">
         <div slot="header" class="panel-card__header">
-          <span>趋势日历</span>
+          <span>{{ viewTitle }}趋势</span>
           <em>按天观察业务脉冲</em>
         </div>
-        <el-table :data="pagedTrendList" size="small" class="trend-table">
+        <div :class="['trend-table-wrap', { 'trend-table-wrap--wide': viewType === 'performance' }]">
+          <el-table :data="pagedTrendList" size="small" class="trend-table">
           <el-table-column prop="statDate" label="日期" width="110" />
-          <el-table-column label="新车">
+          <template v-if="viewType === 'register'">
+            <el-table-column label="新增注册人数" min-width="150" align="right">
+              <template slot-scope="{ row }">{{ formatCount(row.registerUserCount) }} 人</template>
+            </el-table-column>
+            <el-table-column label="关联成交订单" min-width="160" align="right">
+              <template slot-scope="{ row }">{{ formatCount(row.registerPerformanceOrderCount) }} 单</template>
+            </el-table-column>
+            <el-table-column label="注册关联业绩" min-width="190" align="right">
+              <template slot-scope="{ row }">{{ formatAmount(row.registerPerformanceAmount) }}</template>
+            </el-table-column>
+          </template>
+          <template v-else-if="viewType === 'delivery'">
+            <el-table-column label="提车用户" min-width="140" align="right">
+              <template slot-scope="{ row }">{{ formatCount(row.deliveredUserCount) }} 人</template>
+            </el-table-column>
+            <el-table-column label="提车订单" min-width="140" align="right">
+              <template slot-scope="{ row }">{{ formatCount(row.deliveredOrderCount) }} 单</template>
+            </el-table-column>
+            <el-table-column label="关联业绩订单" min-width="160" align="right">
+              <template slot-scope="{ row }">{{ formatCount(row.deliveryPerformanceOrderCount) }} 单</template>
+            </el-table-column>
+            <el-table-column label="提车关联业绩" min-width="190" align="right">
+              <template slot-scope="{ row }">{{ formatAmount(row.deliveryPerformanceAmount) }}</template>
+            </el-table-column>
+          </template>
+          <el-table-column v-if="viewType === 'performance'" label="注册 / 提车">
+            <template slot-scope="{ row }">
+              <div class="trend-cell">
+                <strong>{{ formatCount(row.registerUserCount) }} / {{ formatCount(row.deliveredUserCount) }}</strong>
+                <span>提车 {{ formatCount(row.deliveredOrderCount) }} 单</span>
+              </div>
+            </template>
+          </el-table-column>
+          <el-table-column v-if="viewType === 'performance'" label="经营业绩">
+            <template slot-scope="{ row }">
+              <div class="trend-cell">
+                <strong>{{ formatAmount(row.performanceAmount) }}</strong>
+                <span>{{ formatCount(row.performanceOrderCount) }} 单</span>
+              </div>
+            </template>
+          </el-table-column>
+          <el-table-column v-if="viewType === 'performance'" label="新车">
             <template slot-scope="{ row }">
               <div class="trend-cell">
                 <strong>{{ formatCount(row.newCarSalesCount) }}</strong>
@@ -325,7 +461,7 @@
               </div>
             </template>
           </el-table-column>
-          <el-table-column label="金融">
+          <el-table-column v-if="viewType === 'performance'" label="金融">
             <template slot-scope="{ row }">
               <div class="trend-cell">
                 <strong>{{ formatCount(row.financeOrderCount) }}</strong>
@@ -333,7 +469,7 @@
               </div>
             </template>
           </el-table-column>
-          <el-table-column label="配件">
+          <el-table-column v-if="viewType === 'performance'" label="配件">
             <template slot-scope="{ row }">
               <div class="trend-cell">
                 <strong>{{ formatCount(row.accessoryOrderCount) }}</strong>
@@ -341,7 +477,7 @@
               </div>
             </template>
           </el-table-column>
-          <el-table-column label="充电">
+          <el-table-column v-if="viewType === 'performance'" label="充电">
             <template slot-scope="{ row }">
               <div class="trend-cell">
                 <strong>{{ formatCount(row.chargingOrderCount) }}</strong>
@@ -349,7 +485,7 @@
               </div>
             </template>
           </el-table-column>
-          <el-table-column label="售后">
+          <el-table-column v-if="viewType === 'performance'" label="售后">
             <template slot-scope="{ row }">
               <div class="trend-cell">
                 <strong>{{ formatCount(row.afterSaleOrderCount) }}</strong>
@@ -357,7 +493,7 @@
               </div>
             </template>
           </el-table-column>
-          <el-table-column label="转介绍">
+          <el-table-column v-if="viewType === 'performance'" label="转介绍">
             <template slot-scope="{ row }">
               <div class="trend-cell">
                 <strong>{{ formatCount(row.referralCount) }}</strong>
@@ -365,7 +501,7 @@
               </div>
             </template>
           </el-table-column>
-          <el-table-column label="佣金 / 股权">
+          <el-table-column v-if="viewType === 'performance'" label="佣金 / 股权">
             <template slot-scope="{ row }">
               <div class="trend-cell">
                 <strong>{{ formatAmount(row.commissionExpenseAmount) }}</strong>
@@ -373,7 +509,8 @@
               </div>
             </template>
           </el-table-column>
-        </el-table>
+          </el-table>
+        </div>
         <pagination
           v-show="trendTotal > 0"
           :total="trendTotal"
@@ -434,6 +571,15 @@ function buildDefaultOverview() {
     newCarSalesCount: 0,
     newCarSalesAmount: 0,
     newCarDeliveredCount: 0,
+  registerUserCount: 0,
+    registerPerformanceOrderCount: 0,
+    registerPerformanceAmount: 0,
+    deliveredUserCount: 0,
+    deliveredOrderCount: 0,
+    deliveryPerformanceOrderCount: 0,
+    deliveryPerformanceAmount: 0,
+    performanceOrderCount: 0,
+    performanceAmount: 0,
     financeOrderCount: 0,
     financeLoanAmount: 0,
       insuranceRecordCount: 0,
@@ -463,6 +609,9 @@ function buildDefaultOverview() {
     businessComposition: [],
     levelDistribution: [],
     trendList: []
+    ,storeRows: [], storeTotalCount: 0, storeNewCount: 0, storeSignedCount: 0, storeDisabledCount: 0,
+    storeOrderCount: 0, storeDeliveredCount: 0, storeSalesAmount: 0, storeManagerTotalCount: 0,
+    storeManagerNewCount: 0, storeManagerActiveCount: 0, storeManagerLeftCount: 0
   }
 }
 
@@ -483,6 +632,15 @@ export default {
         level: null,
         businessTypes: [...allBusinessTypes]
       },
+      viewType: 'new_car',
+      viewOptions: [
+        { label: '新车', value: 'new_car' },
+        { label: '注册', value: 'register' },
+        { label: '提车', value: 'delivery' },
+        { label: '业绩', value: 'performance' },
+        { label: '售后', value: 'after_sale' },
+        { label: '店面', value: 'store' }
+      ],
       trendPageNum: 1,
       trendPageSize: 10,
       businessTypeOptions: [
@@ -508,6 +666,10 @@ export default {
     }
   },
   computed: {
+    viewTitle() {
+      const item = this.viewOptions.find(item => item.value === this.viewType)
+      return item ? item.label : '新车'
+    },
     dateRangeText() {
       return this.dateRange && this.dateRange.length === 2 ? `${this.dateRange[0]} ~ ${this.dateRange[1]}` : '本月1日至今'
     },
@@ -557,9 +719,22 @@ export default {
     pagedTrendList() {
       const start = (this.trendPageNum - 1) * this.trendPageSize
       return (this.overview.trendList || []).slice(start, start + this.trendPageSize)
+    },
+    growthTrendList() {
+      return (this.overview.trendList || []).filter(item =>
+        Number(item.registerUserCount || 0) || Number(item.deliveredOrderCount || 0) || Number(item.performanceAmount || 0)
+      )
+    },
+    storeChangeTrendList() {
+      return (this.overview.trendList || []).filter(item =>
+        Number(item.storeCreatedCount || 0) || Number(item.storeActiveCount || 0)
+          || Number(item.storeDisabledCount || 0) || Number(item.storeManagerCreatedCount || 0)
+      )
     }
   },
   created() {
+    const routeViewType = this.$route && this.$route.query && this.$route.query.viewType
+    if (this.viewOptions.some(item => item.value === routeViewType)) this.viewType = routeViewType
     this.getOverview()
   },
   methods: {
@@ -574,7 +749,8 @@ export default {
         level: this.queryParams.level,
         businessTypes: this.queryParams.businessTypes && this.queryParams.businessTypes.length
           ? this.queryParams.businessTypes
-          : [...allBusinessTypes]
+          : [...allBusinessTypes],
+        viewType: this.viewType
       }
     },
     getOverview() {
@@ -588,6 +764,13 @@ export default {
     },
     handleQuery() {
       this.trendPageNum = 1
+      this.getOverview()
+    },
+    handleViewChange() {
+      this.trendPageNum = 1
+      if (this.$route && this.$router) {
+        this.$router.replace({ query: Object.assign({}, this.$route.query, { viewType: this.viewType }) })
+      }
       this.getOverview()
     },
     resetQuery() {
@@ -836,6 +1019,10 @@ export default {
   align-items: start;
 }
 
+.content-grid--bottom .performance-table-panel {
+  grid-column: 1 / -1;
+}
+
 .panel-card,
 .detail-card {
   border-radius: 20px;
@@ -937,6 +1124,69 @@ export default {
 .trend-table ::v-deep .el-table__cell {
   padding-top: 10px;
   padding-bottom: 10px;
+}
+
+.view-tabs-card {
+  margin-bottom: 16px;
+  border: 1px solid #e6edf6;
+  border-radius: 16px;
+}
+
+.performance-table-panel {
+  grid-column: 1 / -1;
+  min-width: 0;
+}
+
+.trend-table-wrap,
+.store-table-wrap {
+  width: 100%;
+  min-width: 0;
+  overflow-x: auto;
+}
+
+.trend-table-wrap ::v-deep .el-table {
+  width: 100%;
+}
+
+.trend-table-wrap--wide ::v-deep .el-table {
+  min-width: 1450px;
+}
+
+.trend-table-wrap ::v-deep .el-table th,
+.trend-table-wrap ::v-deep .el-table td {
+  white-space: nowrap;
+}
+
+.store-table-wrap ::v-deep .el-table {
+  min-width: 1120px;
+}
+
+.store-change-grid {
+  display: grid;
+  gap: 8px;
+  margin: 16px 0 22px;
+}
+
+.store-change-row {
+  display: grid;
+  grid-template-columns: 110px repeat(5, minmax(110px, 1fr));
+  gap: 12px;
+  align-items: center;
+  padding: 11px 12px;
+  border-radius: 10px;
+  background: #f7f9fc;
+  color: #5b6b82;
+  font-size: 13px;
+}
+
+.store-change-row strong {
+  color: #14233d;
+}
+
+.store-detail-header {
+  margin-top: 8px;
+  padding-top: 16px;
+  border-top: 1px solid #eef3f8;
 }
 
 .trend-pagination {

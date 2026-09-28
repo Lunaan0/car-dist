@@ -18,6 +18,7 @@ import com.ruoyi.server.entity.domain.DistOpsWarningRecord;
 import com.ruoyi.server.entity.domain.DistReferralRecord;
 import com.ruoyi.server.entity.domain.DistReferralIncomeDetail;
 import com.ruoyi.server.entity.domain.DistUser;
+import com.ruoyi.server.config.PromotionProperties;
 import com.ruoyi.server.entity.domain.CarFinanceCase;
 import com.ruoyi.server.entity.domain.CarInsurancePolicy;
 import com.ruoyi.server.entity.domain.CarOrderLicense;
@@ -56,6 +57,7 @@ import com.ruoyi.server.mapper.DistMaintenanceOrderMapper;
 import com.ruoyi.server.mapper.DistStoreMapper;
 import com.ruoyi.common.exception.ServiceException;
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
@@ -77,6 +79,8 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.function.Function;
 import java.util.stream.Collectors;
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
 
 /** 代理 APP 专用查询门面；所有经营数据先通过分公司树确定辖区边界。 */
 @Service
@@ -98,6 +102,11 @@ public class AppAgentService {
     private final DistOpsWarningRecordMapper warningMapper;
     private final DistAgentReminderMapper reminderMapper;
     private final DistUserMapper userMapper;
+    /** 代理推广功能按需使用，字段注入可保持历史服务测试构造器兼容。 */
+    @Autowired
+    private PromotionCodeService promotionCodeService;
+    @Autowired
+    private PromotionProperties promotionProperties;
     private final CarFinanceCaseMapper financeCaseMapper;
     private final CarInsurancePolicyMapper insurancePolicyMapper;
     private final CarOrderLicenseMapper licenseMapper;
@@ -786,10 +795,12 @@ public class AppAgentService {
     }
 
     public Map<String, Object> promotion(Long userId) {
-        DistUser user = activationService.requireEffective(userId) == null ? null : userMapper.selectById(userId);
-        String code = user == null ? "" : Objects.toString(user.getPromotionCode(), "");
-        return Map.of("promotionCode", code, "promotionLink", "/pages/common/register?ref=" + code,
-            "qrPayload", "agent-referral:" + code, "orderingMode", "owner_self_service");
+        activationService.requireEffective(userId);
+        String code = promotionCodeService.assignAgentCodeIfMissing(userId);
+        String link = promotionProperties.normalizedH5BaseUrl() + "/h5/promote?promotionCode="
+            + URLEncoder.encode(code, StandardCharsets.UTF_8);
+        return Map.of("promotionCode", code, "promotionLink", link, "qrPayload", link,
+            "orderingMode", "owner_self_service");
     }
 
     public Page<DistReferralRecord> promotionRecords(Long userId, Integer current, Integer size) {
@@ -797,6 +808,41 @@ public class AppAgentService {
         return referralMapper.selectPage(new Page<>(page(current), size(size)),
             new LambdaQueryWrapper<DistReferralRecord>().eq(DistReferralRecord::getReferrerId, userId)
                 .orderByDesc(DistReferralRecord::getCreateTime));
+    }
+
+    /** 区域代理推广统计使用累计口径，成交只认该代理推荐关系中的客户，不混入辖区其他门店订单。 */
+    public Map<String, Object> promotionStatistics(Long userId) {
+        activationService.requireEffective(userId);
+        List<DistReferralRecord> referralRecords = referralMapper.selectList(
+            new LambdaQueryWrapper<DistReferralRecord>()
+                .eq(DistReferralRecord::getReferrerId, userId)
+                .and(query -> query.eq(DistReferralRecord::getReferralType, "car")
+                    .or().isNull(DistReferralRecord::getReferralType))
+                .and(query -> query.ne(DistReferralRecord::getStatus, "cancelled")
+                    .or().isNull(DistReferralRecord::getStatus)));
+        Set<Long> customerIds = referralRecords.stream()
+            .flatMap(record -> java.util.stream.Stream.of(record.getBindUserId(), record.getRefereeUserId()))
+            .filter(Objects::nonNull)
+            .collect(Collectors.toSet());
+        Set<Long> completedCustomerIds = customerIds.isEmpty() ? Set.of()
+            : orderMapper.selectList(new LambdaQueryWrapper<CarOrder>()
+                .select(CarOrder::getCustomerUserId)
+                .eq(CarOrder::getReferrerUserId, userId)
+                .in(CarOrder::getCustomerUserId, customerIds)
+                .ne(CarOrder::getOrderStatus, com.ruoyi.server.enums.CarOrderStatus.CANCELED)
+                .and(query -> query.isNotNull(CarOrder::getOrderPaidTime)
+                    .or().isNotNull(CarOrder::getDeliveredTime)))
+                .stream().map(CarOrder::getCustomerUserId).filter(Objects::nonNull)
+                .collect(Collectors.toSet());
+
+        int boundCount = customerIds.size();
+        int completedCount = completedCustomerIds.size();
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("boundCustomerCount", boundCount);
+        result.put("referralRecordCount", referralRecords.size());
+        result.put("pendingCustomerCount", Math.max(0, boundCount - completedCount));
+        result.put("completedCustomerCount", completedCount);
+        return result;
     }
 
     public Map<String, Object> equitySummary(Long userId) {

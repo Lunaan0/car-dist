@@ -4,6 +4,7 @@ import com.ruoyi.server.entity.vo.AppContractDetailVO;
 import com.ruoyi.server.entity.vo.AppContractSignCenterVO;
 import com.ruoyi.server.entity.vo.ElectronicContractLaunchVO;
 import com.ruoyi.server.entity.vo.RegionPromotionContractRebuildVO;
+import com.ruoyi.server.entity.vo.QizongHistoryPreviewVO;
 import com.ruoyi.server.entity.domain.DistContractSignRecord;
 import com.ruoyi.server.entity.dto.ElectronicContractCallbackDTO;
 import com.baomidou.mybatisplus.extension.service.IService;
@@ -89,6 +90,9 @@ public interface IDistContractSignRecordService extends IService<DistContractSig
     /** 查询已冻结合同的签署会话状态；只读，不生成新的企宗小程序跳转路径。 */
     ElectronicContractLaunchVO getSigningSession(Long distUserId, Long recordId);
 
+    /** 当前订单车主或合同参与方按需获取短时只读预览地址。 */
+    String createReadOnlyPreviewUrl(Long distUserId, Long recordId);
+
     /**
      * 本地联调签署入口。仅在两个模拟安全开关均开启时用于代理经营协议，
      * 复用代理开通业务回写，不调用企宗电子签，也不允许模拟其他合同类型。
@@ -103,4 +107,13 @@ public interface IDistContractSignRecordService extends IService<DistContractSig
      * 该方法只读，不推进合同状态。
      */
     Long validateProviderCallback(ElectronicContractCallbackDTO callback);
+
+    /** 后台按已知 FlowId 查询企宗现状，返回确认导入前的脱敏摘要。 */
+    QizongHistoryPreviewVO previewPurchaseContractHistory(String flowId, String orderNo);
+
+    /** 后台将企宗历史流程幂等关联到指定购车订单。 */
+    Long importPurchaseContractHistory(String flowId, String orderNo, Long operatorSysUserId);
+
+    /** 后台按本地流程号主动查询企宗状态并合并参与方进度。 */
+    void refreshQizongSignatureProgress(Long recordId);
 }

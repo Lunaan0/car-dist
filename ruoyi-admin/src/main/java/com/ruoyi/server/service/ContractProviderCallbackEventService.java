@@ -24,7 +24,8 @@ public class ContractProviderCallbackEventService {
     private final DistContractProviderCallbackEventMapper mapper;
 
     /**
-     * 注册消息并返回是否已经处理过。相同消息号但正文摘要不同必须拒绝，防止覆盖审计事实。
+     * 注册消息并返回是否已经处理过。相同消息号但业务正文摘要不同必须拒绝，防止覆盖审计事实。
+     * 企宗的投递重试计数已由提供方适配器从摘要中排除。
      */
     @Transactional(rollbackFor = Exception.class)
     public Claim register(ElectronicContractCallbackDTO callback) {
@@ -40,7 +41,16 @@ public class ContractProviderCallbackEventService {
         String messageId = callback.getMessageId().trim();
         DistContractProviderCallbackEvent existing = mapper.selectForUpdate(PROVIDER_CODE, messageId);
         if (existing != null) {
-            if (!callback.getRawBodySha256().equalsIgnoreCase(existing.getCallbackDigest())) {
+            boolean lateDeliveryAfterFlowRegistration = contractRecordId != null
+                && existing.getContractRecordId() == null
+                && FAILED.equals(existing.getProcessStatus())
+                && "电子签流程尚未登记".equals(existing.getFailureReason())
+                && java.util.Objects.equals(existing.getFlowId(), callback.getFlowId())
+                && existing.getProviderStatus() != null
+                && existing.getProviderStatus().equalsIgnoreCase(callback.getFlowStatus());
+            boolean callbackDigestChanged = !callback.getRawBodySha256()
+                .equalsIgnoreCase(existing.getCallbackDigest());
+            if (callbackDigestChanged && !lateDeliveryAfterFlowRegistration) {
                 throw new ServiceException("同一企宗 msgId 对应不同回调正文");
             }
             if (PROCESSED.equals(existing.getProcessStatus())) {
@@ -56,6 +66,8 @@ public class ContractProviderCallbackEventService {
             }
             mapper.update(null, new LambdaUpdateWrapper<DistContractProviderCallbackEvent>()
                 .eq(DistContractProviderCallbackEvent::getId, existing.getId())
+                .set(lateDeliveryAfterFlowRegistration, DistContractProviderCallbackEvent::getCallbackDigest,
+                    callback.getRawBodySha256())
                 .set(contractRecordId != null, DistContractProviderCallbackEvent::getContractRecordId, contractRecordId)
                 .set(DistContractProviderCallbackEvent::getProcessStatus, RECEIVED)
                 .set(DistContractProviderCallbackEvent::getFailureReason, null)

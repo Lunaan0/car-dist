@@ -16,6 +16,8 @@ ruoyi:
 # 推广链接配置
 promotion:
   h5-base-url: ${PROMOTION_H5_BASE_URL:https://aiku.car.com}
+  # 仅接受 HTTPS 地址；未配置时 H5 隐藏下载按钮并提示访客复制推荐码。
+  app-download-url: ${PROMOTION_APP_DOWNLOAD_URL:}
 
 # 人工客服业务会话与实时通道分层配置；实时连接超时不会改变人工会话状态。
 customer-service:

@@ -9,6 +9,9 @@ public class ElectronicContractParticipantCallbackDTO {
     private String participantRole;
     private String participantName;
     private String participantMobile;
+    private String participantOrganizationName;
+    private String participantOrganizationOpenId;
+    private String providerRoleName;
     private String callbackMessage;
     private Integer signOrder;
     private Integer callbackStatus;

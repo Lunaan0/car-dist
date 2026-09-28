@@ -53,6 +53,9 @@ public class CarModelVo {
     @Schema(description = "当前列表项对应的配置版本 ID", example = "10")
     private Long variantId;
 
+    @Schema(description = "当前列表项对应版本的展示图片地址；为空时使用车辆图片地址")
+    private String variantImagePath;
+
     @Schema(description = "卡片展示版本名称", example = "智驾 Pro 版")
     private String displayVariantName;
 

@@ -6,7 +6,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
-/** 定时补齐历史本地模拟合同的私有 PDF 归档。 */
+/** 定时补齐待处理的签署合同 PDF 归档。 */
 @Component
 @RequiredArgsConstructor
 @Slf4j
@@ -14,15 +14,16 @@ public class ContractArchiveTask {
     private final ContractArchiveService contractArchiveService;
 
     @Scheduled(fixedDelayString = "${dist.contract.archive.fixed-delay-ms:60000}")
-    public void archiveSimulationContracts() {
+    public void archivePendingContracts() {
         try {
-            int processed = contractArchiveService.processPendingSimulationArchives(20);
-            processed += contractArchiveService.processSimulationPresentationUpgrades(Math.max(0, 20 - processed));
+            int processed = contractArchiveService.processPendingSimulationArchives(20)
+                + contractArchiveService.processPendingQizongArchives(20);
+            processed += contractArchiveService.processSimulationPresentationUpgrades(20);
             if (processed > 0) {
-                log.info("合同模拟归档任务已处理 {} 条记录", processed);
+                log.info("合同归档补偿任务已处理 {} 条记录", processed);
             }
         } catch (RuntimeException exception) {
-            log.error("合同模拟归档任务执行失败", exception);
+            log.error("合同归档补偿任务执行失败", exception);
         }
     }
 }

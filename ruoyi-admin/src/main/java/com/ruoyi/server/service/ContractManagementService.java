@@ -38,6 +38,7 @@ import org.springframework.stereotype.Service;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.stream.Collectors;
 
 /** 管理端统一合同台账，复用合同事实表，不参与 App 侧签署状态机。 */
 @Service
@@ -68,25 +69,41 @@ public class ContractManagementService {
             .orderByDesc(DistContractSignRecord::getCreateTime));
         Page<ContractManageVO> result = new Page<>(source.getCurrent(), source.getSize(), source.getTotal());
         result.setRecords(source.getRecords().stream().map(this::toManageVo).toList());
+        List<Long> recordIds = source.getRecords().stream().map(DistContractSignRecord::getId).toList();
+        if (!recordIds.isEmpty()) {
+            Map<Long, List<DistContractParticipant>> participantsByRecord = participantMapper.selectList(
+                new LambdaQueryWrapper<DistContractParticipant>().in(DistContractParticipant::getContractRecordId, recordIds)
+                    .orderByAsc(DistContractParticipant::getSignOrder))
+                .stream().collect(Collectors.groupingBy(DistContractParticipant::getContractRecordId));
+            for (ContractManageVO row : result.getRecords()) {
+                String contractType = source.getRecords().stream().filter(record -> record.getId().equals(row.getId()))
+                    .map(record -> record.getContractType() == null ? null : record.getContractType().getValue())
+                    .findFirst().orElse(null);
+                row.setSignProgressText(ContractDisplayText.signProgress(row.getContractStatus(), contractType,
+                    participantsByRecord.getOrDefault(row.getId(), List.of())));
+            }
+        }
         return result;
     }
 
     public ContractManageSummaryVO summary(ContractManageQueryDTO query) {
         ContractManageSummaryVO result = new ContractManageSummaryVO();
-        result.setTotal(contractMapper.selectCount(buildQuery(query)));
+        // 状态卡片负责在不同状态间切换，因此统计基数必须忽略当前选中的单一状态；
+        // 关键词、合同类型、主体和时间等其它筛选继续生效，避免待签记录看起来像消失。
+        result.setTotal(contractMapper.selectCount(buildQuery(query, false)));
         Map<String, Long> statusCounts = new LinkedHashMap<>();
         for (ContractStatus status : ContractStatus.values()) {
-            statusCounts.put(status.getCode(), contractMapper.selectCount(buildQuery(query)
+            statusCounts.put(status.getCode(), contractMapper.selectCount(buildQuery(query, false)
                 .eq(DistContractSignRecord::getContractStatus, status)));
         }
         Map<String, Long> typeCounts = new LinkedHashMap<>();
         for (ContractType type : ContractType.values()) {
-            typeCounts.put(type.getValue(), contractMapper.selectCount(buildQuery(query)
+            typeCounts.put(type.getValue(), contractMapper.selectCount(buildQuery(query, false)
                 .eq(DistContractSignRecord::getContractType, type)));
         }
         Map<String, Long> archiveCounts = new LinkedHashMap<>();
         for (String status : ARCHIVE_STATUSES) {
-            archiveCounts.put(status, contractMapper.selectCount(buildQuery(query)
+            archiveCounts.put(status, contractMapper.selectCount(buildQuery(query, false)
                 .eq(DistContractSignRecord::getArchiveStatus, status)));
         }
         result.setContractStatusCounts(statusCounts);
@@ -129,9 +146,12 @@ public class ContractManagementService {
             result.setBlockingReason("合同快照不完整，请后台取消后重新生成");
             result.setSuggestedAction("ADMIN_CANCEL_AND_RECREATE");
         }
-        result.setParticipants(participantMapper.selectList(new LambdaQueryWrapper<DistContractParticipant>()
+        List<DistContractParticipant> participants = participantMapper.selectList(new LambdaQueryWrapper<DistContractParticipant>()
             .eq(DistContractParticipant::getContractRecordId, recordId)
-            .orderByAsc(DistContractParticipant::getSignOrder)).stream().map(this::toParticipantVo).toList());
+            .orderByAsc(DistContractParticipant::getSignOrder));
+        result.setParticipants(participants.stream().map(this::toParticipantVo).toList());
+        result.setSignProgressText(ContractDisplayText.signProgress(result.getContractStatus(),
+            record.getContractType() == null ? null : record.getContractType().getValue(), participants));
         return result;
     }
 
@@ -304,6 +324,11 @@ public class ContractManagementService {
     }
 
     private LambdaQueryWrapper<DistContractSignRecord> buildQuery(ContractManageQueryDTO query) {
+        return buildQuery(query, true);
+    }
+
+    private LambdaQueryWrapper<DistContractSignRecord> buildQuery(ContractManageQueryDTO query,
+                                                                   boolean includeContractStatus) {
         ContractManageQueryDTO effective = query == null ? new ContractManageQueryDTO() : query;
         LambdaQueryWrapper<DistContractSignRecord> wrapper = new LambdaQueryWrapper<>();
         if (StringUtils.isNotBlank(effective.getContractType())) {
@@ -311,7 +336,7 @@ public class ContractManagementService {
             if (type == null) throw new ServiceException("合同类型筛选值非法");
             wrapper.eq(DistContractSignRecord::getContractType, type);
         }
-        if (StringUtils.isNotBlank(effective.getContractStatus())) {
+        if (includeContractStatus && StringUtils.isNotBlank(effective.getContractStatus())) {
             ContractStatus status = ContractStatus.getByCode(effective.getContractStatus());
             if (status == null) throw new ServiceException("合同状态筛选值非法");
             wrapper.eq(DistContractSignRecord::getContractStatus, status);
@@ -388,6 +413,7 @@ public class ContractManagementService {
         target.setProviderCode(source.getProviderCode()); target.setElectronicSignChannelConfigId(source.getElectronicSignChannelConfigId()); target.setElectronicSignChannelVersion(source.getElectronicSignChannelVersion()); target.setProviderFlowId(source.getProviderFlowId());
         target.setProviderDocumentId(source.getProviderDocumentId());
         target.setProviderStatus(source.getProviderStatus()); target.setArchiveStatus(source.getArchiveStatus());
+        target.setSignProgressText(source.getSignProgressText());
         target.setProviderStatusChangedAt(source.getProviderStatusChangedAt());
         target.setSignedAt(source.getSignedAt()); target.setArchivedAt(source.getArchivedAt());
     }

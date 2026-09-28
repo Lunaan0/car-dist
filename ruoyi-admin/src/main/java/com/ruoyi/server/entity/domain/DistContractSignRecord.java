@@ -8,6 +8,7 @@ import java.time.LocalDateTime;
 import com.ruoyi.server.enums.ContractBizType;
 import com.ruoyi.server.enums.ContractStatus;
 import com.ruoyi.server.enums.ContractType;
+import com.ruoyi.server.enums.ContractSignatureProgressStatus;
 import com.ruoyi.common.core.domain.BaseEntity;
 import lombok.Data;
 import lombok.EqualsAndHashCode;
@@ -53,6 +54,9 @@ public class DistContractSignRecord extends BaseEntity {
      * 合同状态：pending_sign/signed/cancelled
      */
     private ContractStatus contractStatus;
+
+    /** 独立于合同生效状态的签署进度，特别用于表示企宗 PART 的部分签署事实。 */
+    private ContractSignatureProgressStatus signatureProgressStatus;
 
     /**
      * 签署用户ID(dist_user.id)

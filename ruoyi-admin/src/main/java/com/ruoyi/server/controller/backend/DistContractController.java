@@ -3,11 +3,13 @@ package com.ruoyi.server.controller.backend;
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.ruoyi.server.entity.dto.ContractManageQueryDTO;
 import com.ruoyi.server.entity.dto.RegionPromotionContractRebuildDTO;
+import com.ruoyi.server.entity.dto.QizongHistoryImportDTO;
 import com.ruoyi.server.entity.vo.ContractManageDetailVO;
 import com.ruoyi.server.entity.vo.ContractManageExportVO;
 import com.ruoyi.server.entity.vo.ContractManageSummaryVO;
 import com.ruoyi.server.entity.vo.ContractManageVO;
 import com.ruoyi.server.entity.vo.RegionPromotionContractRebuildVO;
+import com.ruoyi.server.entity.vo.QizongHistoryPreviewVO;
 import com.ruoyi.server.service.ContractManagementService;
 import com.ruoyi.server.service.IDistContractSignRecordService;
 import com.ruoyi.common.annotation.Log;
@@ -52,6 +54,30 @@ public class DistContractController {
     @PreAuthorize("@ss.hasPermi('dist:contract:query')")
     @GetMapping("/{recordId}")
     public Result<ContractManageDetailVO> detail(@PathVariable Long recordId) {
+        return Result.success(contractManagementService.detail(recordId));
+    }
+
+    @Log(title = "查询企宗合同签署状态", businessType = BusinessType.UPDATE)
+    @PreAuthorize("@ss.hasPermi('dist:contract:sync')")
+    @PostMapping("/{recordId}/qizong-status/refresh")
+    public Result<ContractManageDetailVO> refreshQizongStatus(@PathVariable Long recordId) {
+        contractSignRecordService.refreshQizongSignatureProgress(recordId);
+        return Result.success(contractManagementService.detail(recordId));
+    }
+
+    @PreAuthorize("@ss.hasPermi('dist:contract:import')")
+    @GetMapping("/qizong-history/preview")
+    public Result<QizongHistoryPreviewVO> previewQizongHistory(
+            @RequestParam String flowId, @RequestParam String orderNo) {
+        return Result.success(contractSignRecordService.previewPurchaseContractHistory(flowId, orderNo));
+    }
+
+    @Log(title = "补录企宗历史购车合同", businessType = BusinessType.INSERT)
+    @PreAuthorize("@ss.hasPermi('dist:contract:import')")
+    @PostMapping("/qizong-history/import")
+    public Result<ContractManageDetailVO> importQizongHistory(@Valid @RequestBody QizongHistoryImportDTO dto) {
+        Long recordId = contractSignRecordService.importPurchaseContractHistory(
+            dto.getFlowId(), dto.getOrderNo(), SecurityUtils.getUserId());
         return Result.success(contractManagementService.detail(recordId));
     }
 

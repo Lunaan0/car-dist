@@ -35,6 +35,20 @@ public class PurchaseFeeFinalizationService {
     public static final String STATUS_OWNER_CONFIRMATION_REQUIRED = "owner_confirmation_required";
     public static final String STATUS_CONFIRMED = "confirmed";
 
+    /**
+     * 新合同流程在订单领取时锁定五项签约报价，并由车主在签约前确认。
+     * 对这类订单，锁定报价就是最终费用依据，不再等待保险、牌证部门重复登记相同费用。
+     */
+    public static boolean hasConfirmedContractQuote(CarOrderInfo info) {
+        return info != null && Integer.valueOf(2).equals(info.getContractFeeFlowVersion())
+            && "confirmed".equals(info.getContractFeeStatus())
+            && info.getContractCustomerServiceFeeCents() != null
+            && info.getContractGpsFeeCents() != null
+            && info.getContractPurchaseTaxCents() != null
+            && info.getContractInsuranceCents() != null
+            && info.getContractLicenseFeeCents() != null;
+    }
+
     private final DistOrderMapper orderMapper;
     private final CarOrderInfoMapper orderInfoMapper;
     private final IBusinessOutboxService outboxService;
@@ -63,6 +77,9 @@ public class PurchaseFeeFinalizationService {
     @Transactional(rollbackFor = Exception.class)
     public void recordActualFees(OrderActualFeeUpdateDTO dto) {
         CarOrder order = requireOrder(dto.getOrderId());
+        if (order.getContractSignedTime() != null) {
+            throw new ServiceException("合同已签署，五项用户应付费用已锁定，不能登记或修改实额");
+        }
         if (order.getFinalPaymentPaidTime() != null) {
             throw new ServiceException("尾款或首付差额已支付，不能再修改最终费用");
         }
@@ -117,6 +134,15 @@ public class PurchaseFeeFinalizationService {
             throw new ServiceException("订单费用已被其他操作更新，请刷新后重试");
         }
         validateFinalFeeForm(dto);
+        boolean contractSigned = order.getContractSignedTime() != null;
+        if (contractSigned) {
+            // 合同签署后客户应付金额以签约快照为准。员工交付费仍可编辑，
+            // 但同一请求中的客户费用必须原样回传，且不能再次发起费用确认。
+            assertSignedContractFeesUnchanged(info, dto);
+            if (confirm) {
+                throw new ServiceException("合同已签署，五项用户应付费用已锁定，不能再次确认或修改");
+            }
+        }
         SettlementStatus employeeStatus = SettlementStatus.fromCode(dto.getEmployeeDeliveryFeeStatus());
         if (employeeStatus == null) {
             throw new ServiceException("员工交付费结算状态不合法");
@@ -125,7 +151,7 @@ public class PurchaseFeeFinalizationService {
             throw new ServiceException("尾款尚未到账，不能将员工交付费标记为已结算");
         }
 
-        boolean customerFeeChanged = customerFeeChanged(info, dto);
+        boolean customerFeeChanged = !contractSigned && customerFeeChanged(info, dto);
         if ((customerFeeChanged || confirm) && order.getFinalPaymentPaidTime() != null) {
             throw new ServiceException("尾款或首付差额已支付，不能再修改或确认客户应付费用");
         }
@@ -273,6 +299,31 @@ public class PurchaseFeeFinalizationService {
             || !Objects.equals(info.getConfirmedLicenseFeeCents(), dto.getLicenseFeeCents());
     }
 
+    /** 新流程使用合同快照；旧流程没有该快照时，以签署前现存的最终费用作为锁定值。 */
+    private void assertSignedContractFeesUnchanged(CarOrderInfo info, OrderFinalFeeSaveDTO dto) {
+        Long customerServiceFee = lockedFee(info.getContractCustomerServiceFeeCents(), info.getCustomerServiceFeeCents());
+        Long gpsFee = lockedFee(info.getContractGpsFeeCents(), info.getGpsFeeCents());
+        Long purchaseTax = lockedFee(info.getContractPurchaseTaxCents(), info.getConfirmedPurchaseTaxCents());
+        Long insurance = lockedFee(info.getContractInsuranceCents(), info.getConfirmedInsuranceCents());
+        Long licenseFee = lockedFee(info.getContractLicenseFeeCents(), info.getConfirmedLicenseFeeCents());
+        if (!matchesLockedFee(customerServiceFee, dto.getCustomerServiceFeeCents())
+            || !matchesLockedFee(gpsFee, dto.getGpsFeeCents())
+            || !matchesLockedFee(purchaseTax, dto.getPurchaseTaxCents())
+            || !matchesLockedFee(insurance, dto.getInsuranceCents())
+            || !matchesLockedFee(licenseFee, dto.getLicenseFeeCents())) {
+            throw new ServiceException("合同已签署，五项用户应付费用已锁定，不能修改");
+        }
+    }
+
+    /** 历史订单没有可用合同快照或最终费用时保持只读；允许员工结算，但不写入客户金额。 */
+    private boolean matchesLockedFee(Long lockedFee, Long submittedFee) {
+        return lockedFee == null || Objects.equals(lockedFee, submittedFee);
+    }
+
+    private Long lockedFee(Long contractFee, Long existingFee) {
+        return contractFee != null ? contractFee : existingFee;
+    }
+
     private void validateFinalFeeForm(OrderFinalFeeSaveDTO dto) {
         assertFeeRange(dto.getCustomerServiceFeeCents(), "客户服务费");
         assertFeeRange(dto.getGpsFeeCents(), "GPS费");
@@ -293,6 +344,11 @@ public class PurchaseFeeFinalizationService {
      * 五项费用仍然有效，不应因为放款动作被降级成“重新采集”。
      */
     public String resolveStatusAfterFunding(CarOrderInfo info) {
+        if (hasConfirmedContractQuote(info)) {
+            // 银行核准或实际放款改变首付计算时，继续按车主已确认的签约报价结算，
+            // 不再把订单退回到等待部门登记实际费用的阶段。
+            return STATUS_CONFIRMED;
+        }
         if (!allCustomerFeesPresent(info.getCustomerServiceFeeCents(), info.getGpsFeeCents(),
             info.getConfirmedPurchaseTaxCents(), info.getConfirmedInsuranceCents(),
             info.getConfirmedLicenseFeeCents())) {
@@ -307,6 +363,9 @@ public class PurchaseFeeFinalizationService {
 
     /** 返回原始缺失费用名称，供任务事件和页面下一动作共同使用；明确登记为 0 元不算缺失。 */
     public List<String> missingFinalFeeItems(CarOrderInfo info) {
+        if (hasConfirmedContractQuote(info)) {
+            return List.of();
+        }
         return missingFeeItems(info.getCustomerServiceFeeCents(), info.getGpsFeeCents(),
             info.getConfirmedPurchaseTaxCents(), info.getConfirmedInsuranceCents(),
             info.getConfirmedLicenseFeeCents());

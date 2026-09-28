@@ -1,5 +1,41 @@
 const ACCEPTANCE_COMPLETED_STATUSES = ['PROCESSING', 'SELECTED', 'ARCHIVED', 'COMPLETED', 'MORTGAGE_PENDING', 'MORTGAGE_PROCESSING', 'MORTGAGE_COMPLETED']
 const TEMP_PLATE_RELEASED_STATUSES = ['TEMP_PLATE_COMPLETED', 'READY_FOR_DELIVERY']
+const REQUIRED_MATERIAL_LABELS = {
+  IDENTITY_PROOF: '身份证明',
+  VEHICLE_CERTIFICATE: '车辆合格证',
+  PURCHASE_INVOICE: '购车发票',
+  ENVIRONMENTAL_LIST: '环保清单',
+  COMPULSORY_INSURANCE: '交强险凭证',
+  COMMERCIAL_INSURANCE: '商业险凭证',
+  PERSONAL_ACCIDENT_INSURANCE: '人身意外险凭证',
+  IMPORT_CUSTOMS_DECLARATION: '进口报关单'
+}
+
+function materialReviewGuidance(detail = {}) {
+  const materials = Array.isArray(detail.materials) ? detail.materials : []
+  const missing = Object.keys(REQUIRED_MATERIAL_LABELS).filter(type =>
+    !materials.some(item => item && item.materialType === type && item.reviewStatus === 'APPROVED')
+  )
+  if (missing.length) {
+    const labels = missing.map(type => REQUIRED_MATERIAL_LABELS[type])
+    const invoiceMissing = missing.includes('PURCHASE_INVOICE')
+    const otherMissing = missing.some(type => type !== 'PURCHASE_INVOICE')
+    return {
+      message: invoiceMissing
+        ? `尚未具备全部必需资料：${labels.join('、')}。购车发票由金融部在“车辆档案”上传并审核。`
+        : `以下必需资料尚未审核通过：${labels.join('、')}。`,
+      targetTab: otherMissing ? 'materials' : undefined,
+      actionText: otherMissing ? '去审核上牌资料' : undefined,
+      targetRoute: invoiceMissing ? 'vehicleArchive' : undefined,
+      routeActionText: invoiceMissing ? '前往车辆档案' : undefined
+    }
+  }
+  return {
+    message: '资料审核结果已齐，请刷新工单后重试；若提示仍未消失，请联系管理员核对工单资料状态。',
+    targetTab: 'materials',
+    actionText: '查看资料'
+  }
+}
 
 export function canRegisterAcceptance(detail = {}) {
   return detail.materialStatus === 'APPROVED'
@@ -45,7 +81,7 @@ export function acceptanceGuidance(detail = {}) {
     return { type: 'success', message: `车管所受理已登记${detail.acceptanceNo ? `：${detail.acceptanceNo}` : ''}` }
   }
   if (detail.materialStatus !== 'APPROVED') {
-    return { type: 'warning', message: '必需的上牌资料尚未全部审核通过。', targetTab: 'materials', actionText: '去资料审核' }
+    return { type: 'warning', ...materialReviewGuidance(detail) }
   }
   if (!TEMP_PLATE_RELEASED_STATUSES.includes(detail.licenseStatus)) {
     return { type: 'warning', message: '临牌尚未审核放行，不能登记正式上牌受理。', targetTab: 'tempPlate', actionText: '去办理临牌' }
@@ -58,7 +94,7 @@ export function acceptanceGuidance(detail = {}) {
 
 export function tempPlateGuidance(detail = {}) {
   if (detail.materialStatus !== 'APPROVED') {
-    return { type: 'warning', message: '请先完成全部必需上牌资料审核。', targetTab: 'materials', actionText: '去资料审核' }
+    return { type: 'warning', ...materialReviewGuidance(detail) }
   }
   if (detail.tempPlateReviewStatus === 'APPROVED') {
     return detail.deliveredTime

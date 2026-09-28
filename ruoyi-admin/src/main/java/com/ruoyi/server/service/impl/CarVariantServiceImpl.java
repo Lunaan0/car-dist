@@ -237,6 +237,7 @@ public class CarVariantServiceImpl extends ServiceImpl<CarVariantMapper, CarVari
     private void normalizeCarVariant(CarVariant carVariant) {
         carVariant.setName(carVariant.getName() == null ? null : carVariant.getName().trim());
         carVariant.setFeatures(normalizeFeatures(carVariant.getFeatures()));
+        carVariant.setImagePath(trimToNull(carVariant.getImagePath()));
         carVariant.setSpecificationsJson(normalizeSpecifications(carVariant.getSpecificationsJson()));
         carVariant.setWarrantyScope(trimToNull(carVariant.getWarrantyScope()));
         carVariant.setRemark(trimToNull(carVariant.getRemark()));

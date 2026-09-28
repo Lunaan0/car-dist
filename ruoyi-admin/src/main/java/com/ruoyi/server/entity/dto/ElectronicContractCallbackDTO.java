@@ -29,7 +29,7 @@ public class ElectronicContractCallbackDTO {
     private Long occurredAt;
     /** 供应商回调可能同时携带多个参与方，旧的单参与方字段仅保留兼容。 */
     private List<ElectronicContractParticipantCallbackDTO> participants = new ArrayList<>();
-    /** 回调正文不落库；这里只保留摘要用于幂等和问题定位。 */
+    /** 回调正文不落库；这里只保留去除企宗投递重试计数后的摘要用于幂等和问题定位。 */
     private String rawBodySha256;
     /** 兼容供应商无签名的统一接口；企宗回调不读取或伪造该字段。 */
     private String contentSignature;

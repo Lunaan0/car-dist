@@ -58,6 +58,7 @@
                v.price_cents AS min_price_cents,
                v.price_cents AS max_price_cents,
                v.id AS variant_id,
+               v.image_path AS variant_image_path,
                v.id AS display_variant_id,
                v.name AS display_variant_name,
                v.range_km AS display_range_km,

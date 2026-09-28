@@ -11,6 +11,8 @@ public class CarVariantAdminVo {
 
     private String name;
 
+    private String imagePath;
+
     private Long priceCents;
 
     /** 仅后台返回的车型默认直接成本，金额单位为分；用户端车型 VO 不复用这些字段。 */

@@ -91,6 +91,7 @@
               <el-button v-if="tempPlateStep.targetRoute === 'orderFees'" type="text" size="mini" @click="goToOrderFees">{{ tempPlateStep.actionText }}</el-button>
               <el-button v-if="tempPlateStep.targetRoute === 'finance'" type="text" size="mini" @click="goToDepartmentFlow('dist-finance-case', '金融办理')">{{ tempPlateStep.actionText }}</el-button>
               <el-button v-if="tempPlateStep.targetRoute === 'insurance'" type="text" size="mini" @click="goToDepartmentFlow('dist-insurance', '保险办理')">{{ tempPlateStep.actionText }}</el-button>
+              <el-button v-if="tempPlateStep.targetRoute === 'vehicleArchive'" type="text" size="mini" @click="goToDepartmentFlow('vehicleArchive', '车辆档案')">{{ tempPlateStep.routeActionText }}</el-button>
             </template>
           </el-alert>
           <el-descriptions :column="2" border size="small" class="temp-plate-status">
@@ -132,6 +133,7 @@
               <el-button v-if="acceptanceStep.targetRoute === 'orderFees'" type="text" size="mini" @click="goToOrderFees">{{ acceptanceStep.actionText }}</el-button>
               <el-button v-if="acceptanceStep.targetRoute === 'finance'" type="text" size="mini" @click="goToDepartmentFlow('dist-finance-case', '金融办理')">{{ acceptanceStep.actionText }}</el-button>
               <el-button v-if="acceptanceStep.targetRoute === 'insurance'" type="text" size="mini" @click="goToDepartmentFlow('dist-insurance', '保险办理')">{{ acceptanceStep.actionText }}</el-button>
+              <el-button v-if="acceptanceStep.targetRoute === 'vehicleArchive'" type="text" size="mini" @click="goToDepartmentFlow('vehicleArchive', '车辆档案')">{{ acceptanceStep.routeActionText }}</el-button>
             </template>
           </el-alert>
           <el-form ref="progressFormRef" :model="progressForm" :rules="progressRules" label-width="110px" size="small">
@@ -348,7 +350,7 @@ import DeliveryRevisionSummary from './DeliveryRevisionSummary.vue'
     }
     if (['TEMP_PLATE_PENDING', 'TEMP_PLATE_REVIEW', 'TEMP_PLATE_COMPLETED', 'READY_FOR_DELIVERY'].includes(status)) {
       // acceptanceStep 在等待车主确认时会有意省略操作入口，不能再用默认值补出误导性的“查看前置条件”。
-      return { type: this.acceptanceStep.type, message: this.acceptanceStep.message, targetTab: this.acceptanceStep.targetTab, targetRoute: this.acceptanceStep.targetRoute, actionText: this.acceptanceStep.actionText }
+      return { type: this.acceptanceStep.type, message: this.acceptanceStep.message, targetTab: this.acceptanceStep.targetTab, targetRoute: this.acceptanceStep.targetRoute, actionText: this.acceptanceStep.actionText, routeActionText: this.acceptanceStep.routeActionText }
     }
     if (status === 'PROCESSING' && mode === 'SELF' && this.detail.ownerSelectionReviewStatus !== 'APPROVED') return { type: 'warning', message: this.detail.ownerSelectionReviewStatus === 'PENDING' ? '客户选号结果待核验，核验通过后才能登记最终车牌。' : '等待客户提交有效选号结果并由牌证部核验通过。' }
     if (status === 'PROCESSING' && mode === 'DEALER') return { type: 'success', message: '门店代办资料和受理均已完成，可以登记最终车牌。' }

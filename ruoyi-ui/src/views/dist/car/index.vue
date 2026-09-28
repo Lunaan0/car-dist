@@ -187,6 +187,11 @@
 
       <el-table v-loading="variantLoading" :data="variantList" border>
         <el-table-column label="版本名称" prop="name" min-width="150" show-overflow-tooltip />
+        <el-table-column label="展示图片" width="100">
+          <template slot-scope="scope">
+            <el-tag size="small" :type="scope.row.imagePath ? 'success' : 'info'">{{ scope.row.imagePath ? '已设置' : '使用车型图' }}</el-tag>
+          </template>
+        </el-table-column>
         <el-table-column label="官方售价" width="130">
           <template slot-scope="scope">{{ centsToYuan(scope.row.priceCents) }} 元</template>
         </el-table-column>
@@ -334,6 +339,12 @@
           <el-col :span="24">
             <el-form-item label="版本备注">
               <el-input v-model.trim="variantForm.remark" type="textarea" :rows="2" maxlength="255" show-word-limit placeholder="可记录版本维护说明" />
+            </el-form-item>
+          </el-col>
+          <el-col :span="24">
+            <el-form-item label="版本展示图">
+              <CarModelCoverUpload v-model="variantForm.imagePath" label="版本展示图" />
+              <div class="form-tip">选填；未设置时 App 使用车型封面图。</div>
             </el-form-item>
           </el-col>
         </el-row>
@@ -554,6 +565,7 @@ export default {
         id: undefined,
         modelId: undefined,
         name: '',
+        imagePath: '',
         priceYuan: 0,
         vehicleCostYuan: undefined,
         licenseCostYuan: undefined,
@@ -825,6 +837,7 @@ export default {
         id: row.id,
         modelId: this.currentModel.id,
         name: row.name,
+        imagePath: row.imagePath || '',
         priceYuan: this.centsNumber(row.priceCents),
         vehicleCostYuan: this.centsOptionalNumber(row.vehicleCostCents),
         licenseCostYuan: this.centsOptionalNumber(row.licenseCostCents),
@@ -879,6 +892,7 @@ export default {
           id: this.variantForm.id,
           modelId: this.variantForm.modelId,
           name: this.variantForm.name,
+          imagePath: this.variantForm.imagePath || null,
           priceCents: this.yuanToCents(this.variantForm.priceYuan),
           vehicleCostCents: this.yuanToOptionalCents(this.variantForm.vehicleCostYuan),
           licenseCostCents: this.yuanToOptionalCents(this.variantForm.licenseCostYuan),

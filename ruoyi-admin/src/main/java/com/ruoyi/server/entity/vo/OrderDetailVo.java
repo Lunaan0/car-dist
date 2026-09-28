@@ -40,6 +40,12 @@ public class OrderDetailVo
     private LocalDateTime depositPaidTime;
     private LocalDateTime finalPaymentPaidTime;
     private LocalDateTime contractSignedTime;
+    /** 当前有效购车合同及当前用户的签署进度，不包含其他参与方个人资料。 */
+    private Long purchaseContractRecordId;
+    private String purchaseContractStatus;
+    private String purchaseContractSignatureProgressStatus;
+    private String currentUserContractSignStatus;
+    private String purchaseContractSignProgress;
     private LocalDateTime orderPaidTime;
     private LocalDateTime deliveredTime;
     /** 订单取消时间；仅取消订单时有值。 */

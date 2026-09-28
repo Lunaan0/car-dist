@@ -95,7 +95,7 @@ export default {
   computed: {
     selectedCompany() { return (this.options.companies || []).find(item => String(item.id) === String(this.approveForm.companyId)) || null },
     filteredAgents() {
-      if (this.options.preCreatedAgent) return [this.options.preCreatedAgent]
+      if (this.options.preCreatedAgent && String(this.options.preCreatedAgent.companyId) === String(this.approveForm.companyId)) return [this.options.preCreatedAgent]
       return (this.options.agents || []).filter(item => String(item.companyId) === String(this.approveForm.companyId))
     },
     hasUsableCompany() { return (this.options.companies || []).some(item => item.id) },

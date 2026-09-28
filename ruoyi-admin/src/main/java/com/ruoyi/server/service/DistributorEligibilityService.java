@@ -55,8 +55,11 @@ public class DistributorEligibilityService {
         // 由车主晋升的业务员仍保留车主微信身份，继续使用原车主分销资格，不能因角色转换绕过门槛。
         if (!com.ruoyi.server.utils.DistUserIdentitySupport.hasOwnerIdentity(user)) return true;
         DistUserRole role = userRoleService.getById(user.getId());
-        if (role == null || !Boolean.TRUE.equals(role.getIsDistributor())
-                || role.getDistributorStatus() != UserRoleDistributorStatus.EFFECTIVE) {
+        // 旧订单可能已付定金但仍保留在新授权合同流程写入的 PENDING 状态；
+        // 定金到账本身即满足推广资格，合同签署不再是二维码的额外门槛。
+        if (role == null || role.getDistributorStatus() == null
+                || (role.getDistributorStatus() != UserRoleDistributorStatus.EFFECTIVE
+                    && role.getDistributorStatus() != UserRoleDistributorStatus.PENDING)) {
             return false;
         }
         return hasValidQualificationOrder(user.getId());

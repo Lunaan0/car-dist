@@ -125,7 +125,7 @@ public class ReferralRewardOrchestrationService {
             return;
         }
         Long ownerUserId = order.getCustomerUserId() == null ? order.getUserId() : order.getCustomerUserId();
-        markDistributorAuthorizationPending(ownerUserId, order);
+        activateDistributorAfterDeposit(ownerUserId, order);
         // 新订单的合同只能在车主确认签约报价后创建；订金事件仍继续处理资格和奖励。
         CarOrderInfo info = orderInfoMapper == null ? null : orderInfoMapper.selectById(orderId);
         if (info == null || !Integer.valueOf(2).equals(info.getContractFeeFlowVersion())) {
@@ -411,12 +411,11 @@ public class ReferralRewardOrchestrationService {
     }
 
     /**
-     * 定金只证明购车业务条件，不再直接授予分销权限。已有历史生效分销商保持原权益，
-     * 不会因为新合同改造被回退为待签状态。
+     * 车主支付定金后立即取得推广资格；合同签署仅继续完成购车及相关授权留档。
      */
-    private void markDistributorAuthorizationPending(Long ownerUserId, CarOrder order) {
+    private void activateDistributorAfterDeposit(Long ownerUserId, CarOrder order) {
         if (ownerUserId == null) {
-            throw new ServiceException("购车订单缺少车主，不能登记分销授权资格");
+            throw new ServiceException("购车订单缺少车主，不能开通推广资格");
         }
         DistUserRole role = userRoleService.getById(ownerUserId);
         boolean insert = role == null;
@@ -427,22 +426,24 @@ public class ReferralRewardOrchestrationService {
         }
         if (role.getDistributorStatus() != UserRoleDistributorStatus.EFFECTIVE
             || !Boolean.TRUE.equals(role.getIsDistributor())) {
-            role.setIsDistributor(false);
-            role.setDistributorStatus(UserRoleDistributorStatus.PENDING);
+            role.setIsDistributor(true);
+            role.setDistributorStatus(UserRoleDistributorStatus.EFFECTIVE);
             role.setDistributorApplyTime(order.getDepositPaidTime());
-            role.setDistributorEffectiveAt(null);
-            role.setActivatedAt(null);
+            role.setDistributorEffectiveAt(order.getDepositPaidTime());
+            role.setActivatedAt(order.getDepositPaidTime());
             role.setDistributorExpireAt(null);
             role.setDistributorSourceOrderId(order.getId());
             role.setDistributorContractRecordId(null);
-            role.setUpdateBy("deposit-await-authorization-contract");
+            ownerReferralV2RuleService.applyQualificationSnapshot(role);
+            role.setUpdateBy("deposit-paid-owner-promotion-activation");
             if (insert ? !userRoleService.save(role) : !userRoleService.updateById(role)) {
-                throw new ServiceException("登记车主分销授权资格失败");
+                throw new ServiceException("开通车主推广资格失败");
             }
         }
+        promotionCodeService.assignOwnerCodeIfMissing(ownerUserId);
     }
 
-    /** 购车合同签成后创建授权合同；授权合同签成后才真正开通推广和收益权限。 */
+    /** 购车合同签成后继续创建分销授权合同，完成签署留档；推广资格已在定金到账时开通。 */
     private void advanceDistributorAuthorizationContract(BusinessOutbox event) {
         JsonNode payload = read(event);
         String contractType = payload.path("contractType").asText();

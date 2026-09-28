@@ -193,6 +193,32 @@ public class ContractArchiveService {
         return processed;
     }
 
+    /**
+     * 企宗归档事件以 MQ 为主链路；定时补偿用于覆盖 MQ 暂停、投递失败或历史事件缺失时
+     * 已确认签署但仍待归档的记录。处理前仍须取得归档租约，和 MQ 消费者并发时只有一方执行。
+     */
+    public int processPendingQizongArchives(int limit) {
+        LocalDateTime now = LocalDateTime.now();
+        List<DistContractSignRecord> candidates = contractMapper.selectList(new LambdaQueryWrapper<DistContractSignRecord>()
+            .eq(DistContractSignRecord::getContractStatus, ContractStatus.SIGNED)
+            .eq(DistContractSignRecord::getProviderCode, "qizong")
+            .in(DistContractSignRecord::getArchiveStatus, List.of("pending", "failed"))
+            .lt(DistContractSignRecord::getArchiveRetryCount, MAX_RETRY_COUNT)
+            .and(wrapper -> wrapper.isNull(DistContractSignRecord::getArchiveNextRetryAt)
+                .or().le(DistContractSignRecord::getArchiveNextRetryAt, now))
+            .orderByAsc(DistContractSignRecord::getSignedAt)
+            .last("LIMIT " + Math.max(1, Math.min(limit, 20))));
+        int processed = 0;
+        for (DistContractSignRecord candidate : candidates) {
+            try {
+                if (processArchiveRequest(candidate.getId())) processed++;
+            } catch (RuntimeException ignored) {
+                // 归档失败已独立记录并进入退避；本轮继续处理后续合同。
+            }
+        }
+        return processed;
+    }
+
     public int processSimulationPresentationUpgrades(int limit) {
         LocalDateTime now = LocalDateTime.now();
         List<DistContractSignRecord> candidates = contractMapper.selectList(new LambdaQueryWrapper<DistContractSignRecord>()
@@ -366,7 +392,9 @@ public class ContractArchiveService {
             throw new ServiceException("电子签已签合同归档地址非法");
         }
         if (qizongProperties == null || !isAllowedResourceHost(uri.getHost())) {
-            throw new ServiceException("企宗已签合同归档地址不在资源域名白名单内");
+            // 仅记录可公开的主机名，不能把含短时签名参数的完整下载 URL 写入归档错误或管理端响应。
+            throw new ServiceException("企宗 PDF 下载主机不在 QIZONG_RESOURCE_ALLOWED_HOSTS 白名单内："
+                + uri.getHost());
         }
         if (uri.getPort() > 65535) {
             throw new ServiceException("电子签已签合同归档地址端口非法");

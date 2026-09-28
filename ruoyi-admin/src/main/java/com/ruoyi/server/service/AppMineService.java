@@ -70,6 +70,7 @@ public class AppMineService {
     private final CarInsurancePolicyMapper insurancePolicyMapper;
     private final CarMaintenancePlanMapper maintenancePlanMapper;
     private final DistributorEligibilityService distributorEligibilityService;
+    private final PromotionCodeService promotionCodeService;
     private final ReferralIncomeProjectionService referralIncomeProjectionService;
     private final MarketingManagerTeamRuleService marketingManagerTeamRuleService;
 
@@ -127,6 +128,8 @@ public class AppMineService {
      */
     private AppMineVO.UserCardVO buildUserCard(DistUser user) {
         boolean canPromote = distributorEligibilityService.canPromote(user.getId());
+        String promotionCode = canPromote
+            ? promotionCodeService.assignOwnerCodeIfMissing(user.getId()) : null;
         return AppMineVO.UserCardVO.builder()
             .id(user.getId())
             .username(user.getUsername())
@@ -136,7 +139,7 @@ public class AppMineService {
             .roleType(com.ruoyi.server.utils.DistUserIdentitySupport.hasOwnerIdentity(user)
                 ? DistUserRoleType.OWNER.getCode()
                 : (user.getRoleType() != null ? user.getRoleType().getCode() : ""))
-            .promotionCode(canPromote ? user.getPromotionCode() : null)
+            .promotionCode(promotionCode)
             .canPromote(canPromote)
             .build();
     }

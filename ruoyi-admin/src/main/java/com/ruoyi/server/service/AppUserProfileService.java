@@ -31,6 +31,7 @@ public class AppUserProfileService {
     private final AppAvatarService appAvatarService;
     private final IDistCompanyService distCompanyService;
     private final DistributorEligibilityService distributorEligibilityService;
+    private final PromotionCodeService promotionCodeService;
 
     public AppUserProfileVO getProfile(Long distUserId) {
         DistUser user = getRequiredUser(distUserId);
@@ -153,7 +154,10 @@ public class AppUserProfileService {
     private AppUserProfileVO buildProfile(DistUser user, String storeName, String parentName) {
         AppUserProfileVO profile = AppIdentityProfileSupport.buildProfile(user, storeName, parentName);
         if (com.ruoyi.server.utils.DistUserIdentitySupport.hasOwnerIdentity(user)
-                && !distributorEligibilityService.canPromote(user)) {
+                && distributorEligibilityService.canPromote(user)) {
+            // 定金已到账的历史用户可能尚未走过新的合同事件补码流程，首次查询档案时幂等补齐。
+            profile.setPromotionCode(promotionCodeService.assignOwnerCodeIfMissing(user.getId()));
+        } else if (com.ruoyi.server.utils.DistUserIdentitySupport.hasOwnerIdentity(user)) {
             profile.setPromotionCode(null);
         }
         return profile;

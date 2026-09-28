@@ -96,6 +96,10 @@ public class DistUserServiceImpl extends ServiceImpl<DistUserMapper, DistUser> i
     @Autowired
     private DistributorEligibilityService distributorEligibilityService;
 
+    /** 后台新增区域代理账号时确保其与 App 创建代理账号使用同一唯一推广码生成入口。 */
+    @Autowired
+    private com.ruoyi.server.service.PromotionCodeService promotionCodeService;
+
     /** 代理主体、级别或区域变更后撤销旧合同对应的开通资格，避免旧合同跨区域继续生效。 */
     @Autowired
     private AgentActivationService agentActivationService;
@@ -660,6 +664,9 @@ public class DistUserServiceImpl extends ServiceImpl<DistUserMapper, DistUser> i
         if (!save(distUser)) {
             throw new ServiceException("新增账号失败");
         }
+        if (isRegionalAgent(distUser.getRoleType())) {
+            promotionCodeService.assignAgentCodeIfMissing(distUser.getId());
+        }
         refreshOrganizationRelations();
         regionalAgentOrganizationService.refreshRegionalAgentParents();
         storeReferralService.initializeStoreReferral(distUser, dto.getStoreReferrerUserId());
@@ -798,6 +805,12 @@ public class DistUserServiceImpl extends ServiceImpl<DistUserMapper, DistUser> i
             }
         }
         regionalAgentOrganizationService.refreshRegionalAgentParents();
+    }
+
+    private boolean isRegionalAgent(DistUserRoleType roleType) {
+        return roleType == DistUserRoleType.DISTRICT_AGENT
+            || roleType == DistUserRoleType.CITY_AGENT
+            || roleType == DistUserRoleType.PROVINCE_AGENT;
     }
 
     @Override

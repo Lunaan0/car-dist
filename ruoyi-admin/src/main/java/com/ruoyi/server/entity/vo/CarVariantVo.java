@@ -17,6 +17,9 @@ public class CarVariantVo {
     @Schema(description = "配置名称", example = "智驾 Pro 版")
     private String name;
 
+    @Schema(description = "版本专属展示图片对象键；为空时使用车型封面图")
+    private String imagePath;
+
     @Schema(description = "官方售价，单位分", example = "18980000")
     private Long priceCents;
 
