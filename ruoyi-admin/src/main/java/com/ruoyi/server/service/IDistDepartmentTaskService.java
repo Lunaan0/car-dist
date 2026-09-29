@@ -68,6 +68,7 @@ public interface IDistDepartmentTaskService extends IService<OrderDepartmentTask
     List<OrderDepartmentTask> listOwnerOrderTasks(Long ownerUserId, Long orderId);
     List<OrderDepartmentTask> listAdminOrderTasks(Long orderId);
     void complete(Long orderId, String department, String taskType);
+    void markVehicleAllocated(Long orderId, Long vehicleId);
     void unblock(Long orderId, String department, String taskType, String reason);
     void markProcessing(Long orderId, String department, String taskType);
     void markDeliveryDraft(Long orderId);

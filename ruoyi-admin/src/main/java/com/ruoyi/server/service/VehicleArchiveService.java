@@ -573,11 +573,23 @@ public class VehicleArchiveService {
         if (StringUtils.hasText(contentType)
             && (contentType.startsWith("image/") || contentType.startsWith("video/")
                 || MediaType.APPLICATION_PDF_VALUE.equalsIgnoreCase(contentType)
-                || MediaType.TEXT_PLAIN_VALUE.equalsIgnoreCase(contentType))) return true;
+                || MediaType.TEXT_PLAIN_VALUE.equalsIgnoreCase(contentType)
+                || isOfficeDocumentContentType(contentType))) return true;
         String lower = firstText(fileName, "").toLowerCase();
         return lower.endsWith(".pdf") || lower.endsWith(".jpg") || lower.endsWith(".jpeg")
             || lower.endsWith(".png") || lower.endsWith(".webp") || lower.endsWith(".mp4")
-            || lower.endsWith(".txt");
+            || lower.endsWith(".txt") || lower.endsWith(".doc") || lower.endsWith(".docx")
+            || lower.endsWith(".xls") || lower.endsWith(".xlsx")
+            || lower.endsWith(".ppt") || lower.endsWith(".pptx");
+    }
+
+    private boolean isOfficeDocumentContentType(String contentType) {
+        return "application/msword".equalsIgnoreCase(contentType)
+            || "application/vnd.openxmlformats-officedocument.wordprocessingml.document".equalsIgnoreCase(contentType)
+            || "application/vnd.ms-excel".equalsIgnoreCase(contentType)
+            || "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet".equalsIgnoreCase(contentType)
+            || "application/vnd.ms-powerpoint".equalsIgnoreCase(contentType)
+            || "application/vnd.openxmlformats-officedocument.presentationml.presentation".equalsIgnoreCase(contentType);
     }
 
     private String fileNameFromKey(String objectKey) {

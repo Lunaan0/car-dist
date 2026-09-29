@@ -53,8 +53,11 @@ public class AppStoreMineService {
             .storeId(store.getId())
             .storeName(store.getStoreName())
             .storeLocation(store.getLocation())
-            .storeContractStatus(store.getContractStatus())
-            .storeContractStatusText(ContractDisplayText.contractStatus(store.getContractStatus()))
+            .storeContractStatus(store.getContractStatus() == null || store.getContractStatus().isBlank()
+                ? "unsigned" : store.getContractStatus())
+            .storeContractStatusText(ContractDisplayText.contractStatus(
+                store.getContractStatus() == null || store.getContractStatus().isBlank()
+                    ? "unsigned" : store.getContractStatus()))
             .storeStatus(store.getStatus())
             .build();
     }

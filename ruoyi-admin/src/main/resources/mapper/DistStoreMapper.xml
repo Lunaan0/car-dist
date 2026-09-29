@@ -54,6 +54,11 @@
                                  AND s.contract_url IS NOT NULL
                                  AND s.contract_url != ''))
                     </when>
+                    <when test="contractStatus == 'unsigned'">
+                        AND (s.contract_status = 'unsigned'
+                             OR s.contract_status IS NULL
+                             OR s.contract_status = '')
+                    </when>
                     <otherwise>
                         AND s.contract_status = #{contractStatus}
                     </otherwise>

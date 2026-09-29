@@ -16,6 +16,8 @@ public class ContractManageExportVO {
     private String contractTitle;
     @Excel(name = "合同状态")
     private String contractStatus;
+    @Excel(name = "签署进度")
+    private String signatureProgressStatus;
     @Excel(name = "甲方")
     private String partyAName;
     @Excel(name = "乙方")

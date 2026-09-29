@@ -180,7 +180,7 @@
       </el-descriptions>
       <el-alert
         v-if="isNewPurchaseFlow(detail) && detail.flowBlockingReason && !isReadOnly(detail)"
-        :title="detail.flowBlockingReason"
+        :title="detail.flowNextAction === 'DELIVERY_PREPARATION' ? deliveryBlockingReason : detail.flowBlockingReason"
         :type="detail.flowNextAction === 'DELIVERY_PREPARATION' ? 'success' : 'warning'"
         :closable="false"
         show-icon
@@ -268,13 +268,15 @@
       <div slot="footer" class="dialog-footer">
         <el-button v-if="canUpdateDeposit" type="primary" icon="el-icon-coin" @click="handleDepositAmount(detail)" v-hasPermi="['order:edit']">{{ detail.depositAmountCents == null ? '设置定金' : '调整定金' }}</el-button>
         <el-button v-if="isNewPurchaseFlow(detail) && !isReadOnly(detail) && (detail.contractFeeFlowVersion !== 2 || detail.contractSignedTime)" icon="el-icon-coin" @click="handleFeeConfirmation(detail)" v-hasPermi="['order:edit']">费用确认</el-button>
-        <el-button v-if="canAllocateVehicle" type="primary" icon="el-icon-truck" @click="handleAllocateVehicle(detail)" v-hasPermi="['order:edit']">分配实车</el-button>
+        <el-button v-if="canAllocateVehicle" type="primary" icon="el-icon-truck" @click="handleAllocateVehicle(detail)" v-hasPermi="['order:edit']">{{ detail.vehicleId ? '同步车辆分配' : '分配实车' }}</el-button>
         <el-button v-if="canRefundDeposit(detail)" type="danger" icon="el-icon-money" @click="handleRefundDeposit(detail)" v-hasPermi="['order:edit']">退定金</el-button>
         <el-button v-if="!isReadOnly(detail) && !isNewPurchaseFlow(detail) && !payment.id && !detail.orderPaidTime" type="primary" @click="handleCreatePayment(detail)">发起模拟支付</el-button>
         <el-button v-if="!isReadOnly(detail) && !isNewPurchaseFlow(detail) && payment.status === 'PENDING' && payment.paymentEnvironment === 'mock'" type="primary" @click="handleMockPayment(detail)">模拟支付成功</el-button>
         <el-button v-if="!isReadOnly(detail) && !isNewPurchaseFlow(detail) && payment.status === 'PAID' && !detail.deliveredTime" type="danger" @click="handleRefundPayment(detail)">退款</el-button>
         <el-button v-if="!isReadOnly(detail) && !isNewPurchaseFlow(detail) && !detail.orderPaidTime && payment.status !== 'PENDING'" type="primary" @click="handlePayment(detail)">确认收款</el-button>
-        <el-button v-if="canRegisterDelivery && !isReadOnly(detail)" type="primary" @click="handleDelivery(detail)">登记交车资料</el-button>
+        <el-tooltip v-if="!isReadOnly(detail) && (canRegisterDelivery || isNewPurchaseFlow(detail))" :content="deliveryBlockingReason || '登记交车资料'" placement="top">
+          <span class="delivery-action-tooltip"><el-button type="primary" :disabled="!canRegisterDelivery" @click="handleDelivery(detail)">登记交车资料</el-button></span>
+        </el-tooltip>
         <el-button @click="detailOpen = false">关闭</el-button>
       </div>
     </el-dialog>
@@ -369,14 +371,15 @@
 
     <el-dialog title="登记交车资料" :visible.sync="deliveryOpen" width="680px" append-to-body>
       <el-form ref="deliveryForm" :model="deliveryForm" :rules="deliveryRules" label-width="130px">
+        <el-alert v-if="isNewPurchaseFlow(detail) && deliveryBlockingReason" type="warning" :closable="false" show-icon :title="deliveryBlockingReason" class="mb12" />
         <el-form-item label="实际交付时间" prop="deliveredTime">
           <el-date-picker v-model="deliveryForm.deliveredTime" :disabled="deliveryRecord && !deliveryRecord.canEdit" type="datetime" value-format="yyyy-MM-dd HH:mm:ss" placeholder="请选择交付时间" style="width: 100%" />
         </el-form-item>
-        <el-form-item label="交车员工" prop="deliveryEmployeeUserId">
-          <el-select v-model="deliveryForm.deliveryEmployeeUserId" :disabled="deliveryRecord && !deliveryRecord.canEdit" :loading="deliveryEmployeeLoading" filterable clearable placeholder="请选择交车员工" style="width: 100%">
-            <el-option v-for="employee in deliveryEmployees" :key="employee.id" :label="employee.name + '（ID：' + employee.id + '）'" :value="employee.id" />
+        <el-form-item label="交车人" prop="deliveryEmployeeUserId">
+          <el-select v-model="deliveryForm.deliveryEmployeeUserId" :disabled="deliveryRecord && !deliveryRecord.canEdit" :loading="deliveryEmployeeLoading" filterable clearable placeholder="请选择交车人" style="width: 100%">
+            <el-option v-for="employee in deliveryEmployees" :key="employee.id" :label="employee.name + '（' + (employee.personType || '门店员工') + '）'" :value="employee.id" />
           </el-select>
-          <div class="form-tip">仅展示订单所属门店的有效正式员工。</div>
+          <div class="form-tip">可选择订单所属门店的有效员工或门店店主。</div>
         </el-form-item>
         <template v-if="deliveryRecord && deliveryRecord.status === 'OWNER_REJECTED'">
           <el-alert type="warning" :closable="false" :title="'客户已退回：' + (deliveryRecord.rejectedReason || '请完善交车资料')" class="mb12" />
@@ -431,7 +434,7 @@
       </el-form>
       <div slot="footer" class="dialog-footer">
         <el-button v-if="deliveryRecord && deliveryRecord.canCreateRectification" type="warning" @click="createDeliveryRectification">整改并补充资料</el-button>
-        <el-button v-else-if="!deliveryRecord || deliveryRecord.canSubmit" type="primary" @click="submitDelivery">提交客户确认</el-button>
+        <el-button v-else-if="!deliveryRecord || deliveryRecord.canSubmit" type="primary" :loading="deliverySubmitting" :disabled="deliverySubmitting || !canRegisterDelivery" @click="submitDelivery">提交客户确认</el-button>
         <el-button @click="deliveryOpen = false">取 消</el-button>
       </div>
     </el-dialog>
@@ -473,6 +476,7 @@ export default {
       taskLoading: false,
       deliveryEmployees: [],
       deliveryEmployeeLoading: false,
+      deliverySubmitting: false,
       deliveryRecord: null,
       customMaterialName: '',
       openDeliveryFromRoute: false,
@@ -576,10 +580,19 @@ export default {
       ]
     },
     canAllocateVehicle() {
+      const allocationTask = (this.departmentTasks || []).find(task =>
+        task.departmentType === 'vehicle' && task.taskType === 'allocate_vehicle'
+      )
+      const allocationTaskPending = !allocationTask || allocationTask.taskStatus !== 'completed'
+      const hasNoVehicle = !this.detail.vehicleId
+      const canReconcileExistingVehicle = allocationTaskPending
+        && ['reserved', 'locked'].includes(this.detail.vehicleInventoryStatus)
       return this.isNewPurchaseFlow(this.detail)
         && !this.isReadOnly(this.detail)
         && (this.isFreeCarOrder(this.detail) || this.detail.depositPaidTime)
-        && this.detail.contractSignedTime && !this.detail.vehicleId && !this.detail.deliveredTime
+        && this.detail.contractSignedTime
+        && (hasNoVehicle || canReconcileExistingVehicle)
+        && !this.detail.deliveredTime
     },
     canUpdateDeposit() {
       return this.isNewPurchaseFlow(this.detail)
@@ -606,6 +619,32 @@ export default {
         ? (this.detail.flowBlockingReason || '订单尾款尚未支付，暂不能登记交车资料')
         : '订单尚未完成付款，暂不能登记交车资料'
       if (this.detail.orderStatus !== 'processing') return '订单尚未进入办理中状态，请刷新订单进度后重试'
+      if (this.isNewPurchaseFlow(this.detail) && this.detail.purchaseStage !== 'ready_for_delivery') {
+        if (this.taskLoading) {
+          return this.detail.flowBlockingReason || '正在核对车辆分配、保险、贷款和临牌等交车前置事项，请稍后刷新。'
+        }
+        const requiredTaskKeys = new Set([
+          'payment:final_payment',
+          'insurance:issue_policy',
+          'vehicle:allocate_vehicle',
+          ...(this.detail.paymentType === 'loan'
+            ? ['finance:review_loan_materials', 'finance_payment:confirm_bank_funding']
+            : [])
+        ])
+        const pendingTasks = (this.departmentTasks || []).filter(task =>
+          requiredTaskKeys.has(`${task.departmentType}:${task.taskType}`)
+          && task.taskStatus !== 'completed'
+          && task.taskStatus !== 'cancelled'
+          && task.taskStatus !== 'closed'
+        )
+        const blockers = pendingTasks.map(task => this.formatDepartmentTask(task.taskType))
+        if (this.detail.licenseStatus !== 'TEMP_PLATE_COMPLETED') blockers.push('临牌审核放行')
+        if (blockers.length) {
+          return `暂不能登记交车资料，请先完成：${Array.from(new Set(blockers)).join('、')}。全部交车前置事项完成后，订单会进入待交车阶段。`
+        }
+        return this.detail.flowBlockingReason
+          || '交车前置事项已完成，订单阶段尚未同步到待交车；请刷新订单，若仍未更新请联系管理员核查流程任务。'
+      }
       return ''
     },
     canHandleFlowNextAction() {
@@ -1243,6 +1282,7 @@ export default {
       }
       this.deliveryOpen = true
       this.deliveryRecord = null
+      this.deliverySubmitting = false
       this.customMaterialName = ''
       this.$nextTick(() => this.$refs.deliveryForm && this.$refs.deliveryForm.clearValidate())
       this.loadDeliveryEmployees(row.id)
@@ -1271,6 +1311,12 @@ export default {
       }).catch(() => {})
     },
     uploadDeliveryMaterial(request, materialType) {
+      if (!this.canRegisterDelivery) {
+        this.$modal.msgWarning(this.deliveryBlockingReason)
+        this.refreshDetailAndList(this.deliveryForm.orderId)
+        if (request && request.onError) request.onError(new Error(this.deliveryBlockingReason))
+        return
+      }
       const materialName = materialType === 'CUSTOM' ? this.customMaterialName.trim() : ''
       if (materialType === 'CUSTOM' && !materialName) { this.$modal.msgWarning('请先填写自定义资料名称'); return }
       this.$refs.deliveryForm.validate(valid => {
@@ -1310,9 +1356,9 @@ export default {
       })
     },
     submitDelivery() {
+      if (this.deliverySubmitting) return
       if (!this.canRegisterDelivery) {
         this.$modal.msgWarning(this.deliveryBlockingReason)
-        this.deliveryOpen = false
         this.refreshDetailAndList(this.deliveryForm.orderId)
         return
       }
@@ -1320,12 +1366,20 @@ export default {
         if (!valid) {
           return
         }
+        this.deliverySubmitting = true
         saveCarOrderDeliveryDraft(this.deliveryForm.orderId, this.deliveryForm).then(() => {
           return confirmCarOrderDelivery(this.deliveryForm.orderId)
         }).then(() => {
           this.$modal.msgSuccess('交车资料已提交，等待客户确认提车')
           this.deliveryOpen = false
           this.refreshDetailAndList(this.deliveryForm.orderId)
+        }).catch(error => {
+          if (!error || !error.__alreadyNotified) {
+            this.$modal.msgWarning(error && error.message ? error.message : '交车资料提交失败，请刷新订单后重试')
+          }
+          this.refreshDetailAndList(this.deliveryForm.orderId)
+        }).finally(() => {
+          this.deliverySubmitting = false
         })
       })
     },
@@ -1470,10 +1524,12 @@ export default {
       })
     },
     handleAllocateVehicle(row) {
-      this.$modal.confirm('确认按订单车型、门店和颜色锁定一辆可用实车吗？').then(() => {
+      this.$modal.confirm(row.vehicleId
+        ? '确认将订单已预占或锁定的实车同步为已分配状态吗？'
+        : '确认按订单车型、门店和颜色锁定一辆可用实车吗？').then(() => {
         return allocateCarOrderVehicle(row.id)
       }).then(() => {
-        this.$modal.msgSuccess('实车分配成功')
+        this.$modal.msgSuccess(row.vehicleId ? '车辆分配状态已同步' : '实车分配成功')
         this.refreshDetailAndList(row.id)
       }).catch(() => {})
     },

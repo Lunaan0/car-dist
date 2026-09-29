@@ -421,8 +421,9 @@ public class AppMallService {
             throw new ServiceException("请选择下单门店");
         }
         DistStore store = distStoreService.getById(storeId);
-        if (store == null || !"0".equals(store.getStatus())) {
-            throw new ServiceException("下单门店不存在或已停用");
+        if (store == null || !"0".equals(store.getStatus())
+            || !"signed".equalsIgnoreCase(store.getContractStatus())) {
+            throw new ServiceException("下单门店未完成合作签约或已停用");
         }
         return storeId;
     }

@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.ruoyi.server.mapper.DistContractSignRecordMapper">
+    <select id="selectByIdForUpdate" resultType="com.ruoyi.server.entity.domain.DistContractSignRecord">
+        SELECT * FROM dist_contract_sign_record WHERE id = #{id} FOR UPDATE
+    </select>
+</mapper>

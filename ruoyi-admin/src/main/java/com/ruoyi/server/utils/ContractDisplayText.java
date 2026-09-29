@@ -4,6 +4,7 @@ import com.ruoyi.server.entity.domain.DistContractParticipant;
 import com.ruoyi.server.enums.ContractBizType;
 import com.ruoyi.server.enums.ContractStatus;
 import com.ruoyi.server.enums.ContractType;
+import com.ruoyi.server.enums.ContractSignatureProgressStatus;
 import org.apache.commons.lang3.StringUtils;
 
 import java.util.List;
@@ -58,6 +59,7 @@ public final class ContractDisplayText {
     );
     private static final Map<String, String> CONFIRM_SOURCES = Map.of(
         "local_simulation", "本地模拟签署", "qizong_callback", "企宗电子签回调",
+        "qizong_reconciliation", "企宗状态查询", "qizong_history_import", "企宗历史合同补录",
         "app_manual_confirm", "历史人工确认", "admin_review", "后台审核"
     );
     private static final Map<String, String> BIZ_TYPES = Map.of(
@@ -89,6 +91,19 @@ public final class ContractDisplayText {
 
     public static String providerStatus(String value) {
         return text(PROVIDER_STATUSES, value, "未知流程状态");
+    }
+
+    public static String signatureProgress(ContractSignatureProgressStatus value) {
+        if (value == null) return "待核对";
+        return switch (value) {
+            case WAITING_OWNER -> "待车主签署";
+            case WAITING_PARTY_A -> "待甲方签署";
+            case PARTIALLY_SIGNED -> "部分签署";
+            case COMPLETED -> "签署完成";
+            case TERMINAL -> "签署终止";
+            case UNKNOWN -> "待核对";
+            case CONFLICT -> "状态待核对";
+        };
     }
 
     public static String archiveStatus(String value) {
@@ -126,7 +141,7 @@ public final class ContractDisplayText {
     }
 
     public static String bizType(ContractBizType value) {
-        return value == null ? "-" : bizType(value.getValue());
+        return value == null ? "待关联" : bizType(value.getValue());
     }
 
     public static String bizType(String value) {

@@ -152,7 +152,7 @@ public class DistOrganizationTreeServiceImpl extends ServiceImpl<DistOrganizatio
             node.setLeaf(node.getChildrenCount() == 0);
             node.setChildrenLoaded(true);
             node.setPlaceholder(false);
-            node.setLabel(DistUserDisplayUtils.optionLabel(user));
+            node.setLabel(DistUserDisplayUtils.organizationTreeLabel(user));
             nodeMap.put(user.getId(), node);
         }
 

@@ -16,6 +16,7 @@ import com.ruoyi.server.entity.vo.OrderDeliveryEmployeeOptionVO;
 import com.ruoyi.server.entity.vo.OrderDeliveryVO;
 import com.ruoyi.server.enums.CarOrderCurrentStep;
 import com.ruoyi.server.enums.CarOrderStatus;
+import com.ruoyi.server.enums.DistUserRoleType;
 import com.ruoyi.server.mapper.CarInsurancePolicyMapper;
 import com.ruoyi.server.mapper.CarOrderDeliveryMapper;
 import com.ruoyi.server.mapper.CarOrderDeliveryMaterialMapper;
@@ -106,7 +107,7 @@ public class OrderDeliveryService {
     }
 
     /**
-     * 返回本订单门店当前有效正式员工。该列表与保存草稿时的任职关系校验使用同一数据源，
+     * 返回本订单门店当前有效员工和门店店主。该列表与保存草稿时的身份校验使用同一数据源，
      * 以免门店端能选择到最终无法提交的人员。
      */
     public List<OrderDeliveryEmployeeOptionVO> listDeliveryEmployeeOptionsForStore(Long storeUserId, Long orderId) {
@@ -116,14 +117,21 @@ public class OrderDeliveryService {
         }
         assertStoreOrder(storeUserId, orderId);
         LinkedHashSet<Long> employeeIds = effectiveStoreEmployeeIds(order.getStoreId());
+        // 门店店主同样可以实际交车；只允许启用且绑定当前订单门店的门店账号进入候选项。
+        distUserService.list(new LambdaQueryWrapper<DistUser>()
+            .eq(DistUser::getStoreId, order.getStoreId())
+            .eq(DistUser::getRoleType, DistUserRoleType.STORE))
+            .stream().filter(user -> !Boolean.TRUE.equals(user.getStatus()))
+            .map(DistUser::getId).filter(Objects::nonNull).forEach(employeeIds::add);
         if (employeeIds.isEmpty()) {
             return List.of();
         }
         return distUserService.listByIds(employeeIds).stream()
             .filter(Objects::nonNull)
-            .filter(employee -> isEnabledStoreAccount(employee, order.getStoreId()))
+            .filter(employee -> isEligibleStoreDeliveryPerson(employee.getId(), order.getStoreId()))
             .map(employee -> new OrderDeliveryEmployeeOptionVO(employee.getId(),
-                hasText(employee.getRealName()) ? employee.getRealName() : employee.getUsername()))
+                hasText(employee.getRealName()) ? employee.getRealName() : employee.getUsername(),
+                employee.getRoleType() == DistUserRoleType.STORE ? "门店店主" : "门店员工"))
             .sorted(Comparator.comparing(OrderDeliveryEmployeeOptionVO::getName,
                 Comparator.nullsLast(String::compareTo)))
             .toList();
@@ -495,7 +503,7 @@ public class OrderDeliveryService {
         }
         CarOrderInfo info = orderInfoMapper.selectById(order.getId());
         if (info == null || info.getVehicleId() == null) throw new ServiceException("订单尚未关联实车，不能登记交车资料");
-        if (!PurchaseFeeFinalizationService.STATUS_CONFIRMED.equals(info.getFeeAdjustmentStatus())) {
+        if (!PurchaseFeeFinalizationService.isFinalFeeConfirmed(info)) {
             throw new ServiceException("最终费用尚未由车主确认，不能登记交车资料");
         }
         LocalDate today = LocalDate.now();
@@ -527,8 +535,8 @@ public class OrderDeliveryService {
         if (paidTime == null || dto.getDeliveredTime().isBefore(paidTime) || dto.getDeliveredTime().isAfter(LocalDateTime.now())) {
             throw new ServiceException("实际交车时间必须在有效付款时间之后且不能晚于当前时间");
         }
-        if (!isEffectiveStoreDeliveryEmployee(dto.getDeliveryEmployeeUserId(), order.getStoreId())) {
-            throw new ServiceException("交车工作人员不是该门店的有效正式员工");
+        if (!isEligibleStoreDeliveryPerson(dto.getDeliveryEmployeeUserId(), order.getStoreId())) {
+            throw new ServiceException("交车人不是该门店的有效员工或店主");
         }
     }
 
@@ -564,6 +572,16 @@ public class OrderDeliveryService {
         }
         return storeEmploymentService.isEffectiveEmployee(userId, storeId)
             || Boolean.TRUE.equals(employee.getIsStoreEmployee());
+    }
+
+    /** 员工需有有效任职关系；店主以有效门店账号身份参与，二者都必须绑定订单所属门店。 */
+    private boolean isEligibleStoreDeliveryPerson(Long userId, Long storeId) {
+        if (userId == null || storeId == null) return false;
+        DistUser user = distUserService.getById(userId);
+        if (!isEnabledStoreAccount(user, storeId)) return false;
+        return user.getRoleType() == DistUserRoleType.STORE
+            || storeEmploymentService.isEffectiveEmployee(userId, storeId)
+            || Boolean.TRUE.equals(user.getIsStoreEmployee());
     }
 
     /** 任职关系与账号状态必须同时有效，避免下拉和保存放行停用或已离职账号。 */

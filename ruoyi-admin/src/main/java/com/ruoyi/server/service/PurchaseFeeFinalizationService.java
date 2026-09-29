@@ -49,6 +49,17 @@ public class PurchaseFeeFinalizationService {
             && info.getContractLicenseFeeCents() != null;
     }
 
+    /** 交车和流程门禁共用的最终费用确认口径：旧流程看最终费用状态，新合同流程看完整已确认报价。 */
+    public static boolean isFinalFeeConfirmed(CarOrderInfo info) {
+        if (info == null) {
+            return false;
+        }
+        if (Integer.valueOf(2).equals(info.getContractFeeFlowVersion())) {
+            return hasConfirmedContractQuote(info);
+        }
+        return STATUS_CONFIRMED.equals(info.getFeeAdjustmentStatus());
+    }
+
     private final DistOrderMapper orderMapper;
     private final CarOrderInfoMapper orderInfoMapper;
     private final IBusinessOutboxService outboxService;

@@ -13,6 +13,8 @@ import java.net.URI;
 public class PromotionProperties {
     private static final String DEFAULT_H5_BASE_URL = "https://aiku.car.com";
     private String h5BaseUrl = DEFAULT_H5_BASE_URL;
+    /** App 安装包地址由部署环境提供；空值表示落地页只展示推广码和打开 App 入口。 */
+    private String appDownloadUrl = "";
 
     public String normalizedH5BaseUrl() {
         String value = h5BaseUrl == null ? "" : h5BaseUrl.trim();
@@ -25,5 +27,16 @@ public class PromotionProperties {
             // 配置非法时回退默认地址。
         }
         return DEFAULT_H5_BASE_URL;
+    }
+
+    public String normalizedAppDownloadUrl() {
+        String value = appDownloadUrl == null ? "" : appDownloadUrl.trim();
+        try {
+            URI uri = URI.create(value);
+            if ("https".equalsIgnoreCase(uri.getScheme()) && uri.getHost() != null) return value;
+        } catch (IllegalArgumentException ignored) {
+            // 下载地址未配置或格式非法时不向用户展示无法使用的下载按钮。
+        }
+        return "";
     }
 }

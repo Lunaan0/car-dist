@@ -559,7 +559,6 @@ public class DistRegionPromotionApplicationServiceImpl extends ServiceImpl<DistR
             activation.setAgentLevel(application.getTargetLevel());
             activationMapper.updateById(activation);
         }
-        regionalAgentOrganizationService.refreshRegionalAgentParents();
     }
 
     private void invalidatePreviousApplication(DistRegionPromotionApplication previous,
@@ -609,6 +608,9 @@ public class DistRegionPromotionApplicationServiceImpl extends ServiceImpl<DistR
         if (applicant == null || !StringUtils.hasText(applicant.getPhone())) {
             throw new ServiceException("申请人手机号不能为空，无法创建代理账号");
         }
+        if (!StringUtils.hasText(applicant.getUsername())) {
+            throw new ServiceException("申请门店账号名为空，请先完善门店账号信息后再创建代理账号");
+        }
         // 申请行之外再按手机号和代理级别兜底查询一次，兼容历史上账号已落库但申请未回写的脏数据。
         DistUserRoleType roleType = roleType(application.getTargetLevel());
         DistUser pendingAgent = userService.getOne(new LambdaQueryWrapper<DistUser>()
@@ -628,7 +630,9 @@ public class DistRegionPromotionApplicationServiceImpl extends ServiceImpl<DistR
         RegionalAgentOrganizationService.ParentResolution parentResolution = resolveParent(company, application);
         DistUser parent = parentResolution.requireActualParent();
         DistUser agent = new DistUser();
-        agent.setUsername(uniqueAgentUsername(application.getId(), dto.getUsername()));
+        // 首次申请代理账号沿用申请门店的账号名；以后如需区分，可在组织成员档案中修改。
+        // 账号登录仍以手机号和密码定位，不在创建时通过随机后缀改写用户可识别的账号名。
+        agent.setUsername(applicant.getUsername().trim());
         agent.setRealName(StringUtils.hasText(applicant.getRealName()) ? applicant.getRealName() : applicant.getUsername());
         agent.setPhone(applicant.getPhone());
         agent.setRoleType(roleType);
@@ -685,18 +689,6 @@ public class DistRegionPromotionApplicationServiceImpl extends ServiceImpl<DistR
         result.setActivationStatus(Boolean.TRUE.equals(agent.getStatus()) ? "pending_contract" : "available");
         result.setAgentSource(application.getUpgradeFromAgentUserId() != null ? "upgrade_reuse" : "pre_created");
         return result;
-    }
-
-    private String uniqueAgentUsername(Long applicationId, String requested) {
-        String base = StringUtils.hasText(requested) ? requested.trim() : "agent_" + applicationId;
-        if (userService.count(new LambdaQueryWrapper<DistUser>().eq(DistUser::getUsername, base)) == 0) {
-            return base;
-        }
-        String generated;
-        do {
-            generated = "agent_" + applicationId + "_" + UUID.randomUUID().toString().replace("-", "").substring(0, 8);
-        } while (userService.count(new LambdaQueryWrapper<DistUser>().eq(DistUser::getUsername, generated)) > 0);
-        return generated;
     }
 
     /** 审批只登记资格来源，不改变代理合同开通状态；后续签约仍由原开通状态机负责。 */
@@ -776,6 +768,11 @@ public class DistRegionPromotionApplicationServiceImpl extends ServiceImpl<DistR
         if (upgrade) application.setAccountActivatedAt(LocalDateTime.now());
         application.setUpdateBy("contract-signed");
         applicationMapper.updateById(application);
+        // 账号层级、激活记录和申请资格全部落定后，再刷新直属上级、组织闭包及门店归属，
+        // 使组织树读取到完整一致的签署后状态。
+        if (upgrade) {
+            regionalAgentOrganizationService.refreshRegionalAgentParents();
+        }
         appendLog(application, APPROVED, APPROVED, "system", agent.getId(), upgrade
             ? "升级经营协议已签署，代理资格已切换生效" : "经营协议已签署，等待原申请门店设置代理登录密码");
     }
@@ -1083,6 +1080,7 @@ public class DistRegionPromotionApplicationServiceImpl extends ServiceImpl<DistR
         DistUser agent = application.getAgentUserId() == null ? null : userService.getById(application.getAgentUserId());
         row.setStoreName(store == null ? null : store.getStoreName());
         row.setApplicantName(applicant == null ? null : (StringUtils.hasText(applicant.getRealName()) ? applicant.getRealName() : applicant.getUsername()));
+        row.setApplicantUsername(applicant == null ? null : applicant.getUsername());
         row.setApplicantPhone(applicant == null ? null : applicant.getPhone());
         row.setAgentName(agent == null ? null : (StringUtils.hasText(agent.getRealName()) ? agent.getRealName() : agent.getUsername()));
         row.setAgentPhone(agent == null ? null : agent.getPhone());

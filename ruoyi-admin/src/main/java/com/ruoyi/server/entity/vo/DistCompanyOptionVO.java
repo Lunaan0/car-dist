@@ -14,5 +14,6 @@ public class DistCompanyOptionVO {
     private String cityName;
     private String districtName;
     private String qizongOrganizationOpenId;
+    private String qizongStatus;
     private String label;
 }

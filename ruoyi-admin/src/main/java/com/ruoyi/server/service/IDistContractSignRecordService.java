@@ -8,6 +8,9 @@ import com.ruoyi.server.entity.vo.QizongHistoryPreviewVO;
 import com.ruoyi.server.entity.domain.DistContractSignRecord;
 import com.ruoyi.server.entity.dto.ElectronicContractCallbackDTO;
 import com.baomidou.mybatisplus.extension.service.IService;
+import com.ruoyi.server.enums.ContractType;
+import com.ruoyi.server.enums.ContractBizType;
+import java.util.List;
 
 /**
  * App 合同签署记录服务。
@@ -111,8 +114,16 @@ public interface IDistContractSignRecordService extends IService<DistContractSig
     /** 后台按已知 FlowId 查询企宗现状，返回确认导入前的脱敏摘要。 */
     QizongHistoryPreviewVO previewPurchaseContractHistory(String flowId, String orderNo);
 
+    QizongHistoryPreviewVO previewContractHistory(String flowId, ContractType contractType, Long companyId);
+
     /** 后台将企宗历史流程幂等关联到指定购车订单。 */
     Long importPurchaseContractHistory(String flowId, String orderNo, Long operatorSysUserId);
+
+    Long importContractHistory(String flowId, ContractType contractType, Long companyId, Long operatorSysUserId);
+
+    /** 后台在历史流程登记后补充业务对象关联；已签合同仅在关联完整后生效。 */
+    Long completeHistoryBusinessAssociation(Long recordId, ContractBizType bizType, Long bizId,
+            Long operatorSysUserId);
 
     /** 后台按本地流程号主动查询企宗状态并合并参与方进度。 */
     void refreshQizongSignatureProgress(Long recordId);

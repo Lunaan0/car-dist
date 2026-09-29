@@ -22,6 +22,7 @@ import com.ruoyi.server.entity.vo.ContractManageSummaryVO;
 import com.ruoyi.server.entity.vo.ContractManageVO;
 import com.ruoyi.server.entity.vo.ContractParticipantManageVO;
 import com.ruoyi.server.enums.ContractStatus;
+import com.ruoyi.server.enums.ContractSignatureProgressStatus;
 import com.ruoyi.server.enums.ContractType;
 import com.ruoyi.server.mapper.DistContractParticipantMapper;
 import com.ruoyi.server.mapper.DistContractSignRecordMapper;
@@ -79,8 +80,18 @@ public class ContractManagementService {
                 String contractType = source.getRecords().stream().filter(record -> record.getId().equals(row.getId()))
                     .map(record -> record.getContractType() == null ? null : record.getContractType().getValue())
                     .findFirst().orElse(null);
-                row.setSignProgressText(ContractDisplayText.signProgress(row.getContractStatus(), contractType,
-                    participantsByRecord.getOrDefault(row.getId(), List.of())));
+                DistContractSignRecord sourceRecord = source.getRecords().stream()
+                    .filter(record -> record.getId().equals(row.getId())).findFirst().orElse(null);
+                if (sourceRecord != null
+                        && "qizong_history_import".equals(sourceRecord.getConfirmSource())
+                        && sourceRecord.getSignatureProgressStatus() == ContractSignatureProgressStatus.UNKNOWN) {
+                    row.setSignProgressText(ContractDisplayText.providerStatus(sourceRecord.getProviderStatus()));
+                } else {
+                    row.setSignProgressText(sourceRecord != null && sourceRecord.getSignatureProgressStatus() != null
+                        ? ContractDisplayText.signatureProgress(sourceRecord.getSignatureProgressStatus())
+                        : ContractDisplayText.signProgress(row.getContractStatus(), contractType,
+                            participantsByRecord.getOrDefault(row.getId(), List.of())));
+                }
             }
         }
         return result;
@@ -152,6 +163,12 @@ public class ContractManagementService {
         result.setParticipants(participants.stream().map(this::toParticipantVo).toList());
         result.setSignProgressText(ContractDisplayText.signProgress(result.getContractStatus(),
             record.getContractType() == null ? null : record.getContractType().getValue(), participants));
+        if ("qizong_history_import".equals(record.getConfirmSource())
+                && record.getSignatureProgressStatus() == ContractSignatureProgressStatus.UNKNOWN) {
+            result.setSignProgressText(ContractDisplayText.providerStatus(record.getProviderStatus()));
+        } else if (record.getSignatureProgressStatus() != null) {
+            result.setSignProgressText(ContractDisplayText.signatureProgress(record.getSignatureProgressStatus()));
+        }
         return result;
     }
 
@@ -184,6 +201,8 @@ public class ContractManagementService {
             .eq(DistContractSignRecord::getId, recordId)
             .eq(DistContractSignRecord::getContractStatus, ContractStatus.PENDING_SIGN)
             .set(DistContractSignRecord::getContractStatus, ContractStatus.CANCELLED)
+            .set(DistContractSignRecord::getSignatureProgressStatus,
+                com.ruoyi.server.enums.ContractSignatureProgressStatus.TERMINAL)
             .set(DistContractSignRecord::getProviderStatus, "cancelled")
             .set(DistContractSignRecord::getProviderRequestId, record.getProviderRequestId())
             .set(DistContractSignRecord::getProviderStatusChangedAt, java.time.LocalDateTime.now())
@@ -383,6 +402,8 @@ public class ContractManagementService {
         result.setContractTitle(record.getContractTitle());
         result.setContractStatus(record.getContractStatus() == null ? null : record.getContractStatus().getCode());
         result.setContractStatusText(ContractDisplayText.contractStatus(record.getContractStatus()));
+        result.setSignatureProgressStatus(record.getSignatureProgressStatus() == null ? null
+            : record.getSignatureProgressStatus().getCode());
         result.setPartyAName(record.getPartyAName());
         result.setPartyBName(record.getPartyBName());
         result.setSignerName(record.getSignerName());
@@ -391,6 +412,7 @@ public class ContractManagementService {
         result.setBizId(record.getBizId());
         result.setCompanyId(record.getCompanyId());
         result.setProviderCode(record.getProviderCode());
+        result.setConfirmSource(record.getConfirmSource());
         result.setElectronicSignChannelConfigId(record.getElectronicSignChannelConfigId());
         result.setElectronicSignChannelVersion(record.getElectronicSignChannelVersion());
         result.setProviderFlowId(record.getProviderFlowId());
@@ -411,8 +433,10 @@ public class ContractManagementService {
         target.setSignerName(source.getSignerName()); target.setSignerPhoneMasked(source.getSignerPhoneMasked());
         target.setBizType(source.getBizType()); target.setBizId(source.getBizId()); target.setCompanyId(source.getCompanyId());
         target.setProviderCode(source.getProviderCode()); target.setElectronicSignChannelConfigId(source.getElectronicSignChannelConfigId()); target.setElectronicSignChannelVersion(source.getElectronicSignChannelVersion()); target.setProviderFlowId(source.getProviderFlowId());
+        target.setConfirmSource(source.getConfirmSource());
         target.setProviderDocumentId(source.getProviderDocumentId());
         target.setProviderStatus(source.getProviderStatus()); target.setArchiveStatus(source.getArchiveStatus());
+        target.setSignatureProgressStatus(source.getSignatureProgressStatus());
         target.setSignProgressText(source.getSignProgressText());
         target.setProviderStatusChangedAt(source.getProviderStatusChangedAt());
         target.setSignedAt(source.getSignedAt()); target.setArchivedAt(source.getArchivedAt());
@@ -432,6 +456,7 @@ public class ContractManagementService {
         ContractManageExportVO result = new ContractManageExportVO();
         result.setContractNo(source.getContractNo()); result.setContractType(ContractDisplayText.contractType(source.getContractType()));
         result.setContractTitle(source.getContractTitle()); result.setContractStatus(ContractDisplayText.contractStatus(source.getContractStatus()));
+        result.setSignatureProgressStatus(ContractDisplayText.signatureProgress(source.getSignatureProgressStatus()));
         result.setPartyAName(source.getPartyAName()); result.setPartyBName(source.getPartyBName()); result.setSignerName(source.getSignerName());
         result.setBizType(ContractDisplayText.bizType(source.getBizType())); result.setBizId(source.getBizId());
         result.setProviderCode(ContractDisplayText.provider(source.getProviderCode()));

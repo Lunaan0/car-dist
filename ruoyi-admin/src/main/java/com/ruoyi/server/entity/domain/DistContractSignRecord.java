@@ -58,22 +58,16 @@ public class DistContractSignRecord extends BaseEntity {
     /** 独立于合同生效状态的签署进度，特别用于表示企宗 PART 的部分签署事实。 */
     private ContractSignatureProgressStatus signatureProgressStatus;
 
-    /**
-     * 签署用户ID(dist_user.id)
-     */
+    /** 签署用户ID(dist_user.id)；历史合同尚未补充本地业务关联时为空。 */
     private Long userId;
 
     /** 合同创建时冻结的工商主体 ID，避免后续账号换绑影响既有合同。 */
     private Long companyId;
 
-    /**
-     * 业务类型：car_order/dist_user_role/dist_store
-     */
+    /** 业务类型：car_order/dist_user_role/dist_store；历史合同业务关联后补时为空。 */
     private ContractBizType bizType;
 
-    /**
-     * 业务主键ID
-     */
+    /** 业务主键ID；历史合同业务关联后补时为空。 */
     private Long bizId;
 
     /**

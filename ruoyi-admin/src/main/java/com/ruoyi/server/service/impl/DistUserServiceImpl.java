@@ -1225,11 +1225,15 @@ public class DistUserServiceImpl extends ServiceImpl<DistUserMapper, DistUser> i
                                            DistUser original) {
         validateManagedLevel(distUser.getLevel());
         validateRoleLevel(distUser.getRoleType(), distUser.getLevel());
+        boolean organizationBindingChanged = isOrganizationBindingChanged(original, distUser);
         if (isParentBindingChanged(original, distUser)) {
             validateParent(distUser, currentUserId, allowEmptyParent);
         }
         validateStore(distUser);
-        validateCompanyHierarchy(distUser, allowEmptyParent);
+        // 仅编辑姓名、电话等档案字段时，不重新校验历史主体关系；新增或主动调整组织绑定时仍严格校验。
+        if (organizationBindingChanged) {
+            validateCompanyHierarchy(distUser, allowEmptyParent);
+        }
     }
 
     /**
@@ -1240,6 +1244,12 @@ public class DistUserServiceImpl extends ServiceImpl<DistUserMapper, DistUser> i
         return original == null
             || original.getLevel() != current.getLevel()
             || !Objects.equals(original.getParentId(), current.getParentId());
+    }
+
+    private boolean isOrganizationBindingChanged(DistUser original, DistUser current) {
+        return isParentBindingChanged(original, current)
+            || !Objects.equals(original.getCompanyId(), current.getCompanyId())
+            || !Objects.equals(original.getStoreId(), current.getStoreId());
     }
 
     private void validateManagedLevel(DistUserLevel level) {

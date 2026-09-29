@@ -14,6 +14,7 @@ public class StoreAgentUpgradeApplicationVO {
     private String storeName;
     private Long applicantUserId;
     private String applicantName;
+    private String applicantUsername;
     private String applicantPhone;
     private String targetLevel;
     private String provinceName;

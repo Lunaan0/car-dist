@@ -265,7 +265,7 @@
       <el-dialog :title="memberDialogTitle" :visible.sync="memberDialogOpen" width="720px" append-to-body>
         <el-form ref="memberForm" :model="form" :rules="memberRules" label-width="100px" class="member-dialog-form" autocomplete="off">
           <el-row :gutter="16">
-            <el-col :span="12"><el-form-item class="member-dialog-form__item" label="账号" prop="username"><el-input v-model="form.username" /></el-form-item></el-col>
+            <el-col :span="12"><el-form-item class="member-dialog-form__item" label="账号" prop="username"><el-input v-model="form.username" :disabled="!!agentContext" /></el-form-item></el-col>
             <el-col :span="12"><el-form-item class="member-dialog-form__item" label="姓名" prop="realName"><el-input v-model="form.realName" /></el-form-item></el-col>
             <el-col :span="12"><el-form-item class="member-dialog-form__item" label="手机号" prop="phone"><el-input v-model="form.phone" type="tel" inputmode="numeric" maxlength="11" placeholder="请输入11位手机号" @input="handlePhoneInput" /></el-form-item></el-col>
             <el-col :span="12"><el-form-item class="member-dialog-form__item" label="邮箱"><el-input v-model="form.email" /></el-form-item></el-col>
@@ -1139,7 +1139,7 @@ export default {
         targetLevel: query.targetLevel
       }
       this.form = this.getEmptyForm(false)
-      this.form.username = `agent_${query.applicationId}`
+      this.form.username = query.applicantUsername || ''
       this.form.realName = query.applicantName || undefined
       this.form.phone = query.applicantPhone || undefined
       this.form.roleType = roleType

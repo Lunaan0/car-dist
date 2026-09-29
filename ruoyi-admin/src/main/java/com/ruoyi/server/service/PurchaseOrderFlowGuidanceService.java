@@ -93,17 +93,17 @@ public class PurchaseOrderFlowGuidanceService {
                 "ORDER_OPERATOR", "CarOrderAdmin", "fees", missing);
         }
         String feeStatus = info.getFeeAdjustmentStatus();
-        if (PurchaseFeeFinalizationService.STATUS_BACKEND_CONFIRMATION_REQUIRED.equals(feeStatus)
-            || PurchaseFeeFinalizationService.STATUS_COLLECTING.equals(feeStatus)) {
+        if (!confirmedContractQuote && (PurchaseFeeFinalizationService.STATUS_BACKEND_CONFIRMATION_REQUIRED.equals(feeStatus)
+            || PurchaseFeeFinalizationService.STATUS_COLLECTING.equals(feeStatus))) {
             return new Guidance(ACTION_BACKEND_FINAL_FEES,
                 "五项最终费用已齐，等待订单经办人复核并提交车主确认",
                 "ORDER_OPERATOR", "CarOrderAdmin", "fees", List.of());
         }
-        if (PurchaseFeeFinalizationService.STATUS_OWNER_CONFIRMATION_REQUIRED.equals(feeStatus)) {
+        if (!confirmedContractQuote && PurchaseFeeFinalizationService.STATUS_OWNER_CONFIRMATION_REQUIRED.equals(feeStatus)) {
             return new Guidance(ACTION_OWNER_CONFIRM_FINAL_FEES, "等待车主确认最终落地费用",
                 "OWNER", null, null, List.of());
         }
-        if (PurchaseFeeFinalizationService.STATUS_CONFIRMED.equals(feeStatus)
+        if (PurchaseFeeFinalizationService.isFinalFeeConfirmed(info)
             && order.getFinalPaymentPaidTime() == null) {
             return new Guidance(ACTION_OWNER_PAY_FINAL,
                 "最终费用已确认，等待车主支付尾款或首付差额",

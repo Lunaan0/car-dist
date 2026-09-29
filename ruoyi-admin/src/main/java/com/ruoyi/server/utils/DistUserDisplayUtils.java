@@ -41,4 +41,22 @@ public final class DistUserDisplayUtils {
         String levelText = user.getLevel() == null ? "未知层级" : levelText(user.getLevel().getCode());
         return displayNameOrDefault(user, "未命名成员") + " / " + levelText + " / " + user.getPhone();
     }
+
+    /** 组织树中的区域代理优先显示其负责区域；其它账号仍显示真实姓名或账号。 */
+    public static String organizationTreeLabel(DistUser user) {
+        if (user == null) {
+            return null;
+        }
+        String regionName = user.getLevel() == null ? null : switch (user.getLevel()) {
+            case PROVINCE_AGENT -> user.getProvinceName();
+            case CITY_AGENT -> user.getCityName();
+            case DISTRICT_AGENT -> user.getDistrictName();
+            default -> null;
+        };
+        if (StringUtils.isEmpty(regionName)) {
+            return optionLabel(user);
+        }
+        String levelText = user.getLevel() == null ? "未知层级" : levelText(user.getLevel().getCode());
+        return regionName.trim() + " / " + levelText + " / " + user.getPhone();
+    }
 }

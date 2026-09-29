@@ -121,10 +121,10 @@ public class QizongCallbackController {
                 && mqProperties.isPublisherEnabled() && mqProperties.isConsumerEnabled();
     }
 
-    private boolean invalidCallback(RuntimeException exception) {
+    static boolean invalidCallback(RuntimeException exception) {
         String message = exception.getMessage();
         return message != null && (message.contains("缺少") || message.contains("不匹配")
-                || message.contains("不支持") || message.contains("尚未登记") || message.contains("不一致")
+                || message.contains("不支持") || message.contains("不一致")
                 || message.contains("令牌无效") || message.contains("消息号并发冲突") || message.contains("正文")
                 || message.contains("解析企宗回调") || message.contains("请求体") || message.contains("消息类型")
                 || message.contains("来源不在白名单") || message.contains("来源无法校验"));

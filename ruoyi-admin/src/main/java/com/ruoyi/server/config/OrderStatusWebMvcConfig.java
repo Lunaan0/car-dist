@@ -8,6 +8,7 @@ import org.springframework.core.convert.converter.Converter;
 import org.springframework.format.FormatterRegistry;
 import org.springframework.lang.NonNull;
 import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
+import org.springframework.web.servlet.config.annotation.InterceptorRegistry;
 
 /**
  * App 查询参数中的订单状态使用数据库原始编码，而不是 Java 枚举名称。
@@ -18,6 +19,17 @@ import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
  */
 @Configuration
 public class OrderStatusWebMvcConfig implements WebMvcConfigurer {
+
+    private final StoreContractAccessInterceptor storeContractAccessInterceptor;
+
+    public OrderStatusWebMvcConfig(StoreContractAccessInterceptor storeContractAccessInterceptor) {
+        this.storeContractAccessInterceptor = storeContractAccessInterceptor;
+    }
+
+    @Override
+    public void addInterceptors(InterceptorRegistry registry) {
+        registry.addInterceptor(storeContractAccessInterceptor).addPathPatterns("/app/store/**");
+    }
 
     @Override
     public void addFormatters(FormatterRegistry registry) {

@@ -61,6 +61,9 @@ public class DistDepartmentTaskServiceImpl extends ServiceImpl<OrderDepartmentTa
     @Autowired(required = false)
     private CarOrderInfoMapper orderInfoMapper;
 
+    @Autowired(required = false)
+    private VehicleReservationService vehicleReservationService;
+
     /**
      * 订单服务会通过推广收益链路间接依赖本服务。仅延迟订单服务这一项，
      * 使 Spring 可以先完成任务编排 Bean 的创建，同时保留其它依赖的启动期校验。
@@ -111,6 +114,7 @@ public class DistDepartmentTaskServiceImpl extends ServiceImpl<OrderDepartmentTa
             if ("car_purchase".equals(payload.path("contractType").asText())) {
                 long orderId = payload.path("bizId").asLong();
                 createPurchaseTasks(orderId);
+                completeVehicleAllocationAfterContractSign(orderId);
                 recordFlow(event, orderId, CarOrderCurrentStep.DATA_AUDIT,
                     CarOrderStatus.COMPLETED, "购车资料及综合合同已确认", payloadTime(payload, "signedAt", event.getCreateTime()));
                 CarOrder order = orderMapper.selectById(orderId);
@@ -126,10 +130,16 @@ public class DistDepartmentTaskServiceImpl extends ServiceImpl<OrderDepartmentTa
             return;
         }
         if ("VEHICLE_ALLOCATED".equals(type)) {
-            complete(event.getAggregateId(), "vehicle", "allocate_vehicle");
-            recordFlow(event, event.getAggregateId(), CarOrderCurrentStep.CAR_PREP,
-                CarOrderStatus.COMPLETED, "实车已分配并完成交付整备", event.getCreateTime());
-            maybeUnblockDelivery(event.getAggregateId());
+            JsonNode payload = readPayload(event);
+            Long vehicleId = payload.hasNonNull("vehicleId")
+                ? payload.path("vehicleId").asLong() : null;
+            if (vehicleId == null && orderInfoMapper != null) {
+                CarOrderInfo info = orderInfoMapper.selectById(event.getAggregateId());
+                vehicleId = info == null ? null : info.getVehicleId();
+            }
+            if (vehicleId != null) {
+                markVehicleAllocated(event.getAggregateId(), vehicleId);
+            }
             return;
         }
         if ("CAR_FINAL_PAYMENT_PAID".equals(type)) {
@@ -312,6 +322,73 @@ public class DistDepartmentTaskServiceImpl extends ServiceImpl<OrderDepartmentTa
         businessNoticeBridgeService.processBusinessEventsByOutIdPrefix(0L, ORDER_TASK_SCENE,
             String.format("order-task:%d:%s:%s:", orderId, department, taskType),
             "completed", "订单部门任务已完成");
+    }
+
+    /**
+     * 在实车已经由当前订单预占并锁定后，同步完成配车任务并重算待交车阶段。
+     * 此操作在调用方业务事务中执行；Outbox 事件仍用于通知和异步审计，但幂等事件已存在时，
+     * 任务完成与阶段推进也不会因此停留在旧状态。
+     */
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void markVehicleAllocated(Long orderId, Long vehicleId) {
+        if (orderId == null || vehicleId == null) {
+            throw new ServiceException("订单编号和实车编号不能为空");
+        }
+        CarOrder order = orderMapper.selectById(orderId);
+        if (order == null) throw new ServiceException("购车订单不存在");
+        if (CarOrderStatus.CANCELED.equals(order.getOrderStatus()) || order.getDeliveredTime() != null) {
+            throw new ServiceException("已取消或已交付订单不能完成车辆分配");
+        }
+        if (order.getContractSignedTime() == null) {
+            throw new ServiceException("购车合同签署后才能完成车辆分配");
+        }
+        if (vehicleReservationService == null || orderInfoMapper == null) {
+            throw new ServiceException("车辆库存校验服务暂不可用，请稍后重试");
+        }
+
+        CarOrderInfo info = orderInfoMapper.selectById(orderId);
+        if (info == null || !Objects.equals(info.getVehicleId(), vehicleId)) {
+            throw new ServiceException("订单绑定实车已变化，请刷新后重试");
+        }
+        // reserveForOrder 会校验车型、颜色、门店及库存占用归属，避免只凭快照 ID 完成任务。
+        vehicleReservationService.reserveForOrder(orderId, PaymentType.FREE_CAR.equals(order.getPaymentType()));
+        String vehicleStatus = vehicleReservationService.getOrderVehicleStatus(orderId);
+        if ("reserved".equals(vehicleStatus)) {
+            vehicleReservationService.promoteReservedToLocked(orderId, LocalDateTime.now());
+            vehicleStatus = "locked";
+        }
+        if (!"locked".equals(vehicleStatus)) {
+            throw new ServiceException("实车未处于当前订单有效锁定状态，不能完成车辆分配");
+        }
+
+        OrderDepartmentTask task = findLatestTask(orderId, "vehicle", "allocate_vehicle");
+        if (task == null) {
+            createPurchaseTasks(orderId);
+            task = findLatestTask(orderId, "vehicle", "allocate_vehicle");
+        }
+        if (task == null) {
+            throw new ServiceException("车辆分配任务不存在，暂不能推进交车阶段");
+        }
+        boolean changed = update(new LambdaUpdateWrapper<OrderDepartmentTask>()
+            .eq(OrderDepartmentTask::getOrderId, orderId)
+            .eq(OrderDepartmentTask::getDepartmentType, "vehicle")
+            .eq(OrderDepartmentTask::getTaskType, "allocate_vehicle")
+            .eq(task.getTaskRound() != null, OrderDepartmentTask::getTaskRound, task.getTaskRound())
+            .in(OrderDepartmentTask::getTaskStatus, "pending", "processing", "blocked")
+            .set(OrderDepartmentTask::getTaskStatus, "completed")
+            .set(OrderDepartmentTask::getBlockingReason, null)
+            .set(OrderDepartmentTask::getCompletedTime, LocalDateTime.now()));
+        if (changed) {
+            businessNoticeBridgeService.processBusinessEventsByOutIdPrefix(0L, ORDER_TASK_SCENE,
+                String.format("order-task:%d:vehicle:allocate_vehicle:", orderId),
+                "completed", "订单部门任务已完成");
+            orderFlowLogService.recordStep(orderId, CarOrderCurrentStep.CAR_PREP,
+                CarOrderStatus.COMPLETED, LocalDateTime.now(), null, "vehicle-allocation",
+                "实车已分配并锁定，车辆调度任务已完成");
+        }
+        // 即使任务此前已完成，也重算一次订单阶段，修复任务事实与 purchaseStage 不一致的历史订单。
+        maybeUnblockDelivery(orderId);
     }
 
     public void unblock(Long orderId, String department, String taskType, String reason) {
@@ -511,7 +588,8 @@ public class DistDepartmentTaskServiceImpl extends ServiceImpl<OrderDepartmentTa
             ? (financeReady ? null : "等待贷款审批通过") : "等待最终落地费用确认";
         create(orderId, "payment", "final_payment", finalPaymentStatus,
             finalPaymentPrerequisite, finalPaymentBlockingReason);
-        // 配车必须由有订单权限的后台经办人手动完成，定时 Outbox 消费者只负责生成该待办。
+        // 定金支付或免费车合同准备阶段通常已锁定实车；合同签署事件会据此自动完成配车任务。
+        // 未绑定实车的历史订单仍保留待处理任务，由后台经办人使用订单入口补充分配。
         create(orderId, "vehicle", "allocate_vehicle", "pending",
             PaymentType.FREE_CAR.equals(order.getPaymentType())
                 ? "free_car_qualification_bound && contract_signed"
@@ -521,6 +599,28 @@ public class DistDepartmentTaskServiceImpl extends ServiceImpl<OrderDepartmentTa
                 ? "finance_funded && final_payment_paid && insurance_effective && temp_plate_released && vehicle_allocated"
                 : "final_payment_paid && insurance_effective && temp_plate_released && vehicle_allocated",
             "等待贷款或尾款、保险、临牌放行和配车流程完成");
+    }
+
+    /**
+     * 定金支付时订单已预占并锁定实车，免费车则在生成合同前完成预占、签署时锁定。
+     * 合同生效后直接把这项库存事实同步为已完成部门任务，避免要求后台重复点击配车。
+     * 仅处理订单自身确实持有的 RESERVED/LOCKED 车辆；没有绑定或库存异常时保留待处理任务，
+     * 让订单详情中的人工补充分配入口继续承接历史数据和库存异常。
+     */
+    private void completeVehicleAllocationAfterContractSign(Long orderId) {
+        if (orderInfoMapper == null || vehicleReservationService == null) {
+            return;
+        }
+        CarOrderInfo info = orderInfoMapper.selectById(orderId);
+        if (info == null || info.getVehicleId() == null) {
+            return;
+        }
+        String vehicleStatus = vehicleReservationService.getOrderVehicleStatus(orderId);
+        if (!"reserved".equals(vehicleStatus) && !"locked".equals(vehicleStatus)) {
+            return;
+        }
+        // 合同签署 Outbox 可能晚于支付事件处理；把任务同步与订单阶段推进收敛到同一幂等入口。
+        markVehicleAllocated(orderId, info.getVehicleId());
     }
 
     /**

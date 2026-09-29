@@ -2,6 +2,7 @@ package com.ruoyi.extend.qizong.service.impl;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.ruoyi.extend.qizong.config.QizongProperties;
 import com.ruoyi.server.entity.domain.DistCompany;
 import com.ruoyi.server.entity.domain.DistContractFlowConfig;
@@ -11,6 +12,7 @@ import com.ruoyi.server.entity.domain.DistContractSignRecord;
 import com.ruoyi.server.entity.domain.DistContractTemplate;
 import com.ruoyi.server.entity.dto.ElectronicContractCallbackDTO;
 import com.ruoyi.server.entity.dto.ElectronicContractParticipantCallbackDTO;
+import com.ruoyi.server.entity.dto.QizongFlowQueryResult;
 import com.ruoyi.server.mapper.DistCompanyMapper;
 import com.ruoyi.server.exceptions.ElectronicSignFlowCreationException;
 import com.ruoyi.server.provider.contract.ElectronicSignProvider;
@@ -46,7 +48,7 @@ public class QizongElectronicSignProvider implements ElectronicSignProvider {
     /** 企宗 FlowInfo.deadline 未传时默认一年；这里显式传值，避免不同部署环境出现不一致。 */
     private static final long DEFAULT_DEADLINE_SECONDS = 365L * 24L * 60L * 60L;
     private static final List<String> CALLBACK_STATUSES = List.of(
-        "INIT", "PART", "ALL", "REJECT", "CANCEL", "WILLEXPIRE", "DEADLINE", "RELIEVED", "EXCEPTION");
+        "INIT", "PART", "ALL", "REJECT", "CANCEL", "WILLEXPIRE", "DEADLINE", "RELIEVED", "INVALID", "EXCEPTION");
     /** 企宗模板发起方填写控件支持的类型；图片和附件需要额外文件上传链路，本次明确拒绝。 */
     private static final List<String> UNSUPPORTED_FILE_COMPONENT_TYPES = List.of("FILL_IMAGE", "ATTACHMENT");
 
@@ -342,6 +344,108 @@ public class QizongElectronicSignProvider implements ElectronicSignProvider {
     }
 
     @Override
+    public String createReadOnlyPreviewUrl(DistContractSignRecord record, DistContractParticipant participant) {
+        Enterprise enterprise = resolveEnterprise(null, record);
+        requireConfigured(enterprise);
+        if (blank(record.getProviderFlowId())) throw new ServiceException("企宗流程编号不能为空");
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("agent", agent(enterprise));
+        payload.put("flowId", record.getProviderFlowId());
+        // urlType=1 是企宗提供的纯预览类型。禁止复用 urlType=0 的签署链接，防止只读入口获得签署能力。
+        payload.put("urlType", 1);
+        JsonNode data = apiClient.data(apiClient.call("ChannelCreateFlowSignUrl", payload));
+        JsonNode links = data.path("flowApproverUrlInfos");
+        if (!links.isArray()) links = data.path("FlowApproverUrlInfos");
+        String url = null;
+        if (links.isArray()) {
+            for (JsonNode link : links) {
+                url = firstNonBlank(text(link, "signUrl", null), text(link, "SignUrl", null));
+                if (!blank(url)) break;
+            }
+        }
+        if (blank(url)) throw new ServiceException("企宗未返回合同只读预览链接");
+        return url;
+    }
+
+    /**
+     * 按已知 FlowId 查询流程当前状态。该接口不会搜索其它企宗合同，只能查询当前主体创建的流程。
+     * 响应中的 CustomerData 只供本地计算摘要，以便后续回调仍可安全关联，不返回给管理端。
+     */
+    public QizongFlowQueryResult describeFlowDetailInfo(DistContractSignRecord record, String flowId) {
+        Enterprise enterprise = resolveEnterprise(null, record);
+        requireConfigured(enterprise);
+        if (blank(flowId)) throw new ServiceException("企宗流程编号不能为空");
+        JsonNode response = apiClient.call("DescribeFlowDetailInfo", Map.of(
+            "agent", agent(enterprise), "flowIds", List.of(flowId.trim())));
+        JsonNode data = apiClient.data(response);
+        JsonNode flowInfos = firstArray(data, "flowInfo", "FlowInfo");
+        JsonNode flow = null;
+        if (flowInfos.isArray()) {
+            for (JsonNode candidate : flowInfos) {
+                if (Objects.equals(flowId.trim(), firstNonBlank(
+                        text(candidate, "flowId", null), text(candidate, "FlowId", null)))) {
+                    flow = candidate;
+                    break;
+                }
+            }
+        }
+        if (flow == null) throw new ServiceException("企宗未返回指定流程，请检查 FlowId 或主体权限");
+
+        String responseTenant = firstNonBlank(
+            text(data, "proxyOrganizationOpenId", null), text(data, "ProxyOrganizationOpenId", null));
+        if (!blank(responseTenant) && !Objects.equals(responseTenant, enterprise.organizationOpenId())) {
+            throw new ServiceException("企宗查询流程所属企业与合同主体不一致");
+        }
+        QizongFlowQueryResult result = new QizongFlowQueryResult();
+        result.setFlowId(flowId.trim());
+        result.setFlowName(firstNonBlank(text(flow, "flowName", null), text(flow, "FlowName", null)));
+        result.setFlowStatus(firstNonBlank(text(flow, "flowStatus", null), text(flow, "FlowStatus", null)));
+        result.setFlowMessage(firstNonBlank(text(flow, "flowMessage", null), text(flow, "FlowMessage", null)));
+        result.setApplicationId(firstNonBlank(text(data, "applicationId", null), text(data, "ApplicationId", null)));
+        result.setProxyOrganizationOpenId(responseTenant);
+        result.setCustomerData(firstNonBlank(text(flow, "customerData", null), text(flow, "CustomerData", null),
+            text(flow, "customData", null), text(flow, "CustomData", null)));
+        long createOn = firstLong(flow, "createOn", "CreateOn");
+        result.setCreatedAt(createOn > 0 ? createOn : null);
+        result.setRequestId(firstNonBlank(text(data, "requestId", null), text(data, "RequestId", null),
+            text(response, "requestId", null), text(response, "RequestId", null)));
+        JsonNode approvers = firstArray(flow, "flowApproverInfos", "FlowApproverInfos");
+        if (approvers.isArray()) {
+            for (JsonNode approver : approvers) {
+                ElectronicContractParticipantCallbackDTO participant = new ElectronicContractParticipantCallbackDTO();
+                participant.setParticipantId(firstNonBlank(
+                    text(approver, "recipientId", null), text(approver, "RecipientId", null)));
+                participant.setProviderRoleName(firstNonBlank(
+                    text(approver, "approverRoleName", null), text(approver, "ApproverRoleName", null)));
+                participant.setParticipantName(firstNonBlank(
+                    text(approver, "approveName", null), text(approver, "ApproveName", null),
+                    text(approver, "name", null), text(approver, "Name", null)));
+                participant.setParticipantMobile(firstNonBlank(
+                    text(approver, "mobile", null), text(approver, "Mobile", null),
+                    text(approver, "phoneNumber", null), text(approver, "PhoneNumber", null)));
+                participant.setParticipantOrganizationName(firstNonBlank(
+                    text(approver, "organizationName", null), text(approver, "OrganizationName", null),
+                    text(approver, "proxyOrganizationName", null), text(approver, "ProxyOrganizationName", null)));
+                participant.setParticipantOrganizationOpenId(firstNonBlank(
+                    text(approver, "proxyOrganizationOpenId", null), text(approver, "ProxyOrganizationOpenId", null)));
+                participant.setCallbackShowStatus(firstNonBlank(
+                    text(approver, "approveStatus", null), text(approver, "ApproveStatus", null)));
+                participant.setCallbackMessage(firstNonBlank(
+                    text(approver, "approveMessage", null), text(approver, "ApproveMessage", null)));
+                long approveTime = firstLong(approver, "approveTime", "ApproveTime");
+                participant.setOccurredAt(approveTime > 0 ? approveTime : null);
+                // 查询接口 SignOrder 与本地参与方表的顺序编号未必同制式；状态合并按 RecipientId 对齐。
+                String type = firstNonBlank(text(approver, "approveType", null), text(approver, "ApproveType", null),
+                    text(approver, "approverType", null), text(approver, "ApproverType", null));
+                participant.setApproverType("ORGANIZATION".equalsIgnoreCase(type) ? 0
+                    : ("PERSON".equalsIgnoreCase(type) ? 1 : null));
+                result.getParticipants().add(participant);
+            }
+        }
+        return result;
+    }
+
+    @Override
     public void cancelFlow(DistContractSignRecord record) {
         Enterprise enterprise = resolveEnterprise(null, record);
         requireConfigured(enterprise);
@@ -375,7 +479,7 @@ public class QizongElectronicSignProvider implements ElectronicSignProvider {
             callback.setFlowStatus(text(data, "flowStatus", null));
             callback.setFlowMessage(text(data, "flowMessage", null));
             callback.setOccurredAt(number(data, "occurTime", number(data, "createOn", Instant.now().getEpochSecond())));
-            callback.setRawBodySha256(sha256(rawBody));
+            callback.setRawBodySha256(callbackDigest(root));
             JsonNode approvers = data.path("flowApproverInfo");
             if (approvers.isArray()) {
                 for (JsonNode approver : approvers) {
@@ -483,6 +587,22 @@ public class QizongElectronicSignProvider implements ElectronicSignProvider {
     private boolean isIntegerOne(JsonNode value) {
         return value != null && ((value.isIntegralNumber() && value.asInt() == 1)
             || (value.isTextual() && "1".equals(value.asText().trim())));
+    }
+
+    /**
+     * 企宗回调顶层 count 表示本次投递的重试次数，会随同一 msgId 的重试变化；
+     * 它不属于签署事件正文，不能参与消息幂等摘要。
+     */
+    private String callbackDigest(JsonNode root) {
+        JsonNode normalized = root.deepCopy();
+        if (normalized instanceof ObjectNode object) {
+            object.remove("count");
+        }
+        try {
+            return sha256(objectMapper.writeValueAsString(normalized));
+        } catch (Exception exception) {
+            throw new ServiceException("计算企宗回调摘要失败");
+        }
     }
 
     /**
@@ -1110,6 +1230,22 @@ public class QizongElectronicSignProvider implements ElectronicSignProvider {
         if (value.isNumber()) return value.asLong();
         if (value.isTextual()) try { return Long.parseLong(value.asText()); } catch (NumberFormatException ignored) { }
         return fallback;
+    }
+
+    private JsonNode firstArray(JsonNode node, String... fields) {
+        for (String field : fields) {
+            JsonNode value = node == null ? null : node.get(field);
+            if (value != null && value.isArray()) return value;
+        }
+        return com.fasterxml.jackson.databind.node.MissingNode.getInstance();
+    }
+
+    private long firstLong(JsonNode node, String... fields) {
+        for (String field : fields) {
+            Long value = number(node, field, null);
+            if (value != null) return value;
+        }
+        return 0L;
     }
 
     private String text(JsonNode node, String field, String fallback) {

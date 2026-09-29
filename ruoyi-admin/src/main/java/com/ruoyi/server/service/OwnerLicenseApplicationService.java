@@ -102,10 +102,7 @@ public class OwnerLicenseApplicationService {
         if (!"SELF".equals(license.getOwnerHandlingMode())) {
             throw new ServiceException("当前临牌办理方式不是车主自办");
         }
-        // 购车发票属于必需上牌资料；只有全部资料（含发票）审核通过后才允许办理临牌。
-        if (!"APPROVED".equals(license.getMaterialStatus())) {
-            throw new ServiceException("购车发票及上牌资料全部审核通过后才能提交临牌");
-        }
+        // 临牌凭证应在取得后立即进入牌证部审核，不依赖发票或其他上牌资料的审核进度。
         if ("PENDING".equals(license.getTempPlateReviewStatus())) {
             throw new ServiceException("临牌资料已提交审核，请勿重复提交");
         }

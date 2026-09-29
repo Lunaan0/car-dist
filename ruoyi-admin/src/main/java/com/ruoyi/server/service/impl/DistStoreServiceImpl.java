@@ -234,6 +234,7 @@ public class DistStoreServiceImpl extends ServiceImpl<DistStoreMapper, DistStore
     public List<DistStore> listNationalSalesStores() {
         return list(new LambdaQueryWrapper<DistStore>()
             .eq(DistStore::getStatus, "0")
+            .eq(DistStore::getContractStatus, "signed")
             .orderByAsc(DistStore::getId));
     }
 
@@ -253,6 +254,9 @@ public class DistStoreServiceImpl extends ServiceImpl<DistStoreMapper, DistStore
 
     /** 门店的 rejected 表示线下证明审核驳回，不复用电子签约“已拒签”的展示文案。 */
     private String formatStoreContractStatus(String status, String contractUrl) {
+        if (status == null || status.isBlank()) {
+            return ContractDisplayText.contractStatus("unsigned");
+        }
         // 兼容历史上被电子签事件误推进的记录：只要仍有证明附件，管理端应按待审核展示。
         if ("pending_sign".equalsIgnoreCase(status)
             && contractUrl != null && !contractUrl.isBlank()) {

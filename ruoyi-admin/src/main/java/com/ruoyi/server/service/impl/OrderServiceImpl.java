@@ -73,6 +73,7 @@ import com.ruoyi.server.service.IBusinessOutboxService;
 import com.ruoyi.server.service.IDistUserService;
 import com.ruoyi.server.service.IDistStoreService;
 import com.ruoyi.server.service.IOrderService;
+import com.ruoyi.server.service.IDistDepartmentTaskService;
 import com.ruoyi.server.service.ICarSalePackageService;
 import com.ruoyi.server.service.PriceCalculateService;
 import com.ruoyi.server.service.PurchaseFeeFinalizationService;
@@ -97,6 +98,7 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.beans.BeanUtils;
 import org.springframework.stereotype.Service;
+import org.springframework.context.annotation.Lazy;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
 
@@ -158,9 +160,16 @@ public class OrderServiceImpl implements IOrderService
     private final CarOrderFlowLogService carOrderFlowLogService;
     private VehicleReservationService vehicleReservationService;
 
+    private IDistDepartmentTaskService departmentTaskService;
+
     @org.springframework.beans.factory.annotation.Autowired
     void setVehicleReservationService(VehicleReservationService vehicleReservationService) {
         this.vehicleReservationService = vehicleReservationService;
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setDepartmentTaskService(@Lazy IDistDepartmentTaskService departmentTaskService) {
+        this.departmentTaskService = departmentTaskService;
     }
 
 
@@ -440,8 +449,9 @@ public class OrderServiceImpl implements IOrderService
      */
     private void assertAvailableSelection(CreateOrderDTO dto, boolean freeCarOrder) {
         DistStore store = distStoreService.getById(dto.getStoreId());
-        if (store == null || !"0".equals(store.getStatus())) {
-            throw new ServiceException("所选提车门店不存在或已停用，请重新选择");
+        if (store == null || !"0".equals(store.getStatus())
+            || !"signed".equalsIgnoreCase(store.getContractStatus())) {
+            throw new ServiceException("所选提车门店未完成合作签约或已停用，请重新选择");
         }
         long available = freeCarOrder
             ? carVehicleMapper.countStoreAvailableByColor(
@@ -717,9 +727,14 @@ public class OrderServiceImpl implements IOrderService
                 String status = vehicleReservationService.getOrderVehicleStatus(id);
                 if (CarVehicleInventoryStatus.RESERVED.getCode().equals(status)) {
                     vehicleReservationService.promoteReservedToLocked(id, LocalDateTime.now());
+                } else if (!CarVehicleInventoryStatus.LOCKED.getCode().equals(status)) {
+                    throw new ServiceException("订单绑定实车未处于有效预占或锁定状态，不能同步车辆分配");
                 }
             }
             appendVehicleAllocatedEvent(order, info.getVehicleId());
+            if (departmentTaskService != null) {
+                departmentTaskService.markVehicleAllocated(id, info.getVehicleId());
+            }
             return;
         }
         /*
@@ -731,14 +746,10 @@ public class OrderServiceImpl implements IOrderService
             CarVehicle reserved = vehicleReservationService.reserveForOrder(id,
                 PaymentType.FREE_CAR.equals(order.getPaymentType()));
             vehicleReservationService.promoteReservedToLocked(id, LocalDateTime.now());
-            if (order.getFinalPaymentPaidTime() != null) {
-                order.setPurchaseStage("ready_for_delivery");
-                order.setUpdateBy(SecurityUtils.getUsername());
-                if (distOrderMapper.updateById(order) != 1) {
-                    throw new ServiceException("更新购车阶段失败");
-                }
-            }
             appendVehicleAllocatedEvent(order, reserved.getId());
+            if (departmentTaskService != null) {
+                departmentTaskService.markVehicleAllocated(id, reserved.getId());
+            }
             return;
         }
         CarVehicle vehicle = lockAvailableVehicle(info.getVariantId(), order.getStoreId(), info.getVehicleColor(),
@@ -756,18 +767,10 @@ public class OrderServiceImpl implements IOrderService
             .set(CarOrderInfo::getVehicleColor, vehicle.getVehicleColor())) != 1) {
             throw new ServiceException("订单已由其他请求分配实车，请刷新后重试");
         }
-        /*
-         * 配车和尾款允许由不同部门并行推进。只有尾款已经到账时配车才使订单进入待交付；
-         * 否则保留当前的资料/费用/尾款阶段，避免后台和车主端过早显示“可交付”。
-         */
-        if (order.getFinalPaymentPaidTime() != null) {
-            order.setPurchaseStage("ready_for_delivery");
-            order.setUpdateBy(SecurityUtils.getUsername());
-            if (distOrderMapper.updateById(order) != 1) {
-                throw new ServiceException("更新购车阶段失败");
-            }
-        }
         appendVehicleAllocatedEvent(order, vehicle.getId());
+        if (departmentTaskService != null) {
+            departmentTaskService.markVehicleAllocated(id, vehicle.getId());
+        }
     }
 
     @Override
@@ -821,8 +824,8 @@ public class OrderServiceImpl implements IOrderService
     }
 
     /**
-     * 配车由后台经办人完成，部门任务则由 Outbox 消费推进，避免定时线程伪造登录上下文。
-     * 幂等键按订单固定，重复点击只会复用原事件，不会重复完成任务。
+     * 正常订单在合同签署事件中自动确认已锁定的预占实车；此入口用于历史订单或库存异常后的人工补偿。
+     * 部门任务仍由 Outbox 消费推进，避免定时线程伪造登录上下文；幂等键按订单固定，重复操作不会重复分配。
      */
     private void appendVehicleAllocatedEvent(CarOrder order, Long vehicleId) {
         outboxService.append(
@@ -943,6 +946,8 @@ public class OrderServiceImpl implements IOrderService
         if (record == null) return;
         detail.setPurchaseContractRecordId(record.getId());
         detail.setPurchaseContractStatus(record.getContractStatus() == null ? null : record.getContractStatus().getCode());
+        detail.setPurchaseContractSignatureProgressStatus(record.getSignatureProgressStatus() == null ? null
+            : record.getSignatureProgressStatus().getCode());
         List<DistContractParticipant> participants = contractParticipantMapper.selectList(
             new LambdaQueryWrapper<DistContractParticipant>()
                 .eq(DistContractParticipant::getContractRecordId, record.getId()));
@@ -950,8 +955,13 @@ public class OrderServiceImpl implements IOrderService
             .filter(item -> Objects.equals(item.getParticipantUserId(), userId)).findFirst().orElse(null);
         String ownStatus = current == null ? null : current.getSignStatus();
         detail.setCurrentUserContractSignStatus(ownStatus);
-        if (record.getContractStatus() == ContractStatus.SIGNED) {
+        if ("conflict".equals(detail.getPurchaseContractSignatureProgressStatus())) {
+            detail.setPurchaseContractSignProgress("status_conflict");
+        } else if ("completed".equals(detail.getPurchaseContractSignatureProgressStatus())
+                || record.getContractStatus() == ContractStatus.SIGNED) {
             detail.setPurchaseContractSignProgress("signed");
+        } else if ("waiting_party_a".equals(detail.getPurchaseContractSignatureProgressStatus())) {
+            detail.setPurchaseContractSignProgress("waiting_party_a");
         } else if ("signed".equalsIgnoreCase(ownStatus)) {
             boolean companyPending = participants.stream().anyMatch(item ->
                 ("party_a_company".equalsIgnoreCase(item.getParticipantRole())
@@ -1957,6 +1967,12 @@ public class OrderServiceImpl implements IOrderService
         assertCurrentHandler(order);
 
         Set<Long> employeeIds = new LinkedHashSet<>(storeEmploymentService.listEffectiveEmployeeUserIds(order.getStoreId()));
+        // 门店负责人账号没有员工任职记录，也允许作为实际交车人参与登记。
+        distUserService.list(new LambdaQueryWrapper<DistUser>()
+            .eq(DistUser::getStoreId, order.getStoreId())
+            .eq(DistUser::getRoleType, DistUserRoleType.STORE))
+            .stream().filter(user -> !Boolean.TRUE.equals(user.getStatus()))
+            .map(DistUser::getId).filter(Objects::nonNull).forEach(employeeIds::add);
         List<DistUser> legacyEmployees = distUserService.list(new LambdaQueryWrapper<DistUser>()
             .eq(DistUser::getStoreId, order.getStoreId())
             .eq(DistUser::getIsStoreEmployee, true)
@@ -1972,14 +1988,15 @@ public class OrderServiceImpl implements IOrderService
             .filter(Objects::nonNull)
             .filter(employee -> employeeIds.contains(employee.getId()))
             .map(employee -> new OrderDeliveryEmployeeOptionVO(employee.getId(),
-                StringUtils.hasText(employee.getRealName()) ? employee.getRealName() : employee.getUsername()))
+                StringUtils.hasText(employee.getRealName()) ? employee.getRealName() : employee.getUsername(),
+                employee.getRoleType() == DistUserRoleType.STORE ? "门店店主" : "门店员工"))
             .sorted(java.util.Comparator.comparing(OrderDeliveryEmployeeOptionVO::getName,
                 java.util.Comparator.nullsLast(String::compareTo)))
             .toList();
     }
 
     /**
-     * 有交付服务费时必须在交车动作中冻结实际交车人；该人员必须是同门店有效正式员工。
+     * 有交付服务费时必须在交车动作中冻结实际交车人；该人员必须是同门店有效员工或门店店主。
      */
     private Long resolveDeliveryEmployee(CarOrder order, Long employeeUserId) {
         if ((order.getServiceFee() == null || order.getServiceFee() <= 0L)
@@ -1995,8 +2012,10 @@ public class OrderServiceImpl implements IOrderService
             && Boolean.TRUE.equals(employee.getIsStoreEmployee())
             && !Boolean.TRUE.equals(employee.getStatus())
             && !"left".equals(employee.getJobStatus());
-        if (!legacyEmployee && !storeEmploymentService.isEffectiveEmployee(employeeUserId, order.getStoreId())) {
-            throw new ServiceException("交车人不是该门店的有效正式员工");
+        boolean storeOwner = employee != null && employee.getRoleType() == DistUserRoleType.STORE
+            && Objects.equals(employee.getStoreId(), order.getStoreId()) && !Boolean.TRUE.equals(employee.getStatus());
+        if (!storeOwner && !legacyEmployee && !storeEmploymentService.isEffectiveEmployee(employeeUserId, order.getStoreId())) {
+            throw new ServiceException("交车人不是该门店的有效员工或店主");
         }
         return employeeUserId;
     }

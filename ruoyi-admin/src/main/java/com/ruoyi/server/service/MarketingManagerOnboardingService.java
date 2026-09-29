@@ -16,6 +16,7 @@ import com.ruoyi.server.entity.vo.AppMarketingManagerApplicationVO;
 import com.ruoyi.server.entity.vo.AppMarketingManagerStoreVO;
 import com.ruoyi.server.entity.vo.MarketingManagerAdminVO;
 import com.ruoyi.server.enums.ContractStatus;
+import com.ruoyi.server.enums.ContractSignatureProgressStatus;
 import com.ruoyi.server.enums.ContractType;
 import com.ruoyi.server.enums.DistUserLevel;
 import com.ruoyi.server.enums.DistUserRoleType;
@@ -558,6 +559,7 @@ public class MarketingManagerOnboardingService {
             throw new ServiceException("电子签流程已发起，不能重新选择门店");
         }
         contract.setContractStatus(ContractStatus.CANCELLED);
+        contract.setSignatureProgressStatus(ContractSignatureProgressStatus.TERMINAL);
         contract.setProviderStatus("store_application_replaced");
         contract.setUpdateBy("manager-store-application");
         if (contractMapper.updateById(contract) != 1) {
@@ -575,6 +577,7 @@ public class MarketingManagerOnboardingService {
             return;
         }
         contract.setContractStatus(ContractStatus.CANCELLED);
+        contract.setSignatureProgressStatus(ContractSignatureProgressStatus.TERMINAL);
         contract.setProviderStatus("manager_qualification_lost");
         contract.setUpdateBy("manager-qualification-compensation");
         if (contractMapper.updateById(contract) != 1) {

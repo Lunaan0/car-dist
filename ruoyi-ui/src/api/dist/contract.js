@@ -12,6 +12,22 @@ export function getContract(id) {
   return request({ url: `/dist-contract/${id}`, method: 'get' })
 }
 
+export function refreshQizongContractStatus(id) {
+  return request({ url: `/dist-contract/${id}/qizong-status/refresh`, method: 'post' })
+}
+
+export function previewQizongHistory(data) {
+  return request({ url: '/dist-contract/qizong-history/preview', method: 'get', params: data })
+}
+
+export function importQizongHistory(data) {
+  return request({ url: '/dist-contract/qizong-history/import', method: 'post', data })
+}
+
+export function completeContractBusinessAssociation(id, data) {
+  return request({ url: `/dist-contract/${id}/business-association`, method: 'put', data })
+}
+
 export function getContractPreviewUrl(id) {
   return request({ url: `/dist-contract/${id}/preview-url`, method: 'get' })
 }

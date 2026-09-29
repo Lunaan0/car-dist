@@ -30,10 +30,10 @@ public class AppRegisterDTO {
     @Schema(description = "头像对象键，仅支持已上传至公开 avatar 目录的 objectKey", example = "avatar/2026/07/25/example.jpg")
     private String avatar;
 
-    @Schema(description = "注册身份，可不传；不传时默认创建车主账号。支持 car_owner、salesman、store_manager、district_agent、city_agent、province_agent", example = "district_agent")
+    @Schema(description = "注册身份；普通手机号自助注册仅支持 salesman，微信新用户补资料时为 car_owner", example = "salesman")
     private String appRole;
 
-    @Schema(description = "注册身份兼容字段，和 appRole 同时传入时必须表示同一身份", example = "district_agent")
+    @Schema(description = "注册身份兼容字段，和 appRole 同时传入时必须表示同一身份", example = "salesman")
     private String role;
 
     @Schema(description = "业务员申请加入的门店 ID；注册身份为 salesman 时必填", example = "1001")

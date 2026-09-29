@@ -39,7 +39,7 @@ public class AppAuthController {
         return AjaxResult.success(vo);
     }
 
-    @Operation(summary = "App 用户注册", description = "新用户使用手机号完成车主或业务员注册，业务员注册需同时提交真实姓名和身份证号用于后续合同签署；微信补全资料时可携带 openid，推荐码可选且由服务端校验，返回资料全部脱敏。")
+    @Operation(summary = "App 用户注册", description = "普通手机号注册仅用于提交业务员入驻申请，需选择门店并提交真实姓名和身份证号；车主仅通过微信新用户补资料流程注册，门店及代理账号由后台创建。推荐码由服务端校验，返回资料全部脱敏。")
     @PostMapping("/register")
     public AjaxResult register(@Valid @RequestBody AppRegisterDTO dto, HttpServletRequest request) {
         AppLoginVo vo = appAuthService.register(dto, request);
@@ -80,6 +80,26 @@ public class AppAuthController {
     @PostMapping("/register/sms-code/send")
     public AjaxResult sendRegisterSmsCode(@Valid @RequestBody AppSmsCodeSendDTO dto) {
         appAuthService.sendRegisterSmsCode(dto.getPhone());
+        return AjaxResult.success();
+    }
+
+    @Operation(summary = "发送忘记密码验证码", description = "向提交的手机号发送密码找回验证码；无可重置账号时也返回相同成功响应，避免通过发送接口枚举账号。")
+    @PostMapping("/password/reset/sms-code/send")
+    public AjaxResult sendPasswordResetSmsCode(@Valid @RequestBody AppSmsCodeSendDTO dto) {
+        appAuthService.sendPasswordResetSmsCode(dto.getPhone());
+        return AjaxResult.success("如该手机号存在可找回的账号，验证码将发送至该手机号");
+    }
+
+    @Operation(summary = "验证忘记密码验证码", description = "验证短信验证码并返回该手机号可重置的账号候选和短时凭证，不创建登录会话。")
+    @PostMapping("/password/reset/verify")
+    public AjaxResult verifyPasswordResetSmsCode(@Valid @RequestBody AppPasswordResetVerifyDTO dto) {
+        return AjaxResult.success(appAuthService.verifyPasswordResetSmsCode(dto));
+    }
+
+    @Operation(summary = "重置 App 登录密码", description = "凭短信验证后签发的一次性凭证，仅重置凭证授权且仍绑定验证手机号的指定账号。")
+    @PostMapping("/password/reset")
+    public AjaxResult resetPassword(@Valid @RequestBody AppPasswordResetDTO dto) {
+        appAuthService.resetPassword(dto);
         return AjaxResult.success();
     }
 

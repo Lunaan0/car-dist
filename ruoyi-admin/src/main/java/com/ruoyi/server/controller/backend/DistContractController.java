@@ -2,6 +2,7 @@ package com.ruoyi.server.controller.backend;
 
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.ruoyi.server.entity.dto.ContractManageQueryDTO;
+import com.ruoyi.server.entity.dto.ContractBusinessAssociationDTO;
 import com.ruoyi.server.entity.dto.RegionPromotionContractRebuildDTO;
 import com.ruoyi.server.entity.dto.QizongHistoryImportDTO;
 import com.ruoyi.server.entity.vo.ContractManageDetailVO;
@@ -23,6 +24,7 @@ import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
@@ -68,16 +70,27 @@ public class DistContractController {
     @PreAuthorize("@ss.hasPermi('dist:contract:import')")
     @GetMapping("/qizong-history/preview")
     public Result<QizongHistoryPreviewVO> previewQizongHistory(
-            @RequestParam String flowId, @RequestParam String orderNo) {
-        return Result.success(contractSignRecordService.previewPurchaseContractHistory(flowId, orderNo));
+            @RequestParam String flowId, @RequestParam com.ruoyi.server.enums.ContractType contractType,
+            @RequestParam Long companyId) {
+        return Result.success(contractSignRecordService.previewContractHistory(flowId, contractType, companyId));
     }
 
-    @Log(title = "补录企宗历史购车合同", businessType = BusinessType.INSERT)
+    @Log(title = "补录企宗历史合同", businessType = BusinessType.INSERT)
     @PreAuthorize("@ss.hasPermi('dist:contract:import')")
     @PostMapping("/qizong-history/import")
     public Result<ContractManageDetailVO> importQizongHistory(@Valid @RequestBody QizongHistoryImportDTO dto) {
-        Long recordId = contractSignRecordService.importPurchaseContractHistory(
-            dto.getFlowId(), dto.getOrderNo(), SecurityUtils.getUserId());
+        Long recordId = contractSignRecordService.importContractHistory(
+            dto.getFlowId(), dto.getContractType(), dto.getCompanyId(), SecurityUtils.getUserId());
+        return Result.success(contractManagementService.detail(recordId));
+    }
+
+    @Log(title = "补充历史合同业务关联", businessType = BusinessType.UPDATE)
+    @PreAuthorize("@ss.hasPermi('dist:contract:import')")
+    @PutMapping("/{recordId}/business-association")
+    public Result<ContractManageDetailVO> completeHistoryBusinessAssociation(
+            @PathVariable Long recordId, @Valid @RequestBody ContractBusinessAssociationDTO dto) {
+        contractSignRecordService.completeHistoryBusinessAssociation(
+            recordId, dto.getBizType(), dto.getBizId(), SecurityUtils.getUserId());
         return Result.success(contractManagementService.detail(recordId));
     }
 

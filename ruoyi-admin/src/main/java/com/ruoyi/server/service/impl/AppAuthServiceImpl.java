@@ -9,6 +9,7 @@ import com.ruoyi.server.entity.dto.*;
 import com.ruoyi.server.entity.vo.AppLoginVo;
 import com.ruoyi.server.entity.vo.AppLoginAccountOptionVO;
 import com.ruoyi.server.entity.vo.AppRegistrationStoreVO;
+import com.ruoyi.server.entity.vo.AppPasswordResetChallengeVO;
 import com.ruoyi.server.enums.DistUserLevel;
 import com.ruoyi.server.enums.DistUserRoleType;
 import com.ruoyi.server.service.AppTokenService;
@@ -63,6 +64,7 @@ public class AppAuthServiceImpl implements IAppAuthService {
     private static final int PASSWORD_MIN_LENGTH = 6;
     private static final int PASSWORD_MAX_LENGTH = 20;
     private static final String SCENE_REGISTER = "app_register";
+    private static final String SCENE_PASSWORD_RESET = "app_password_reset";
     private static final String SCENE_UPDATE_PHONE = "app_update_phone";
     private static final String SCENE_WECHAT_MOBILE_BIND = "app_wechat_mobile_bind";
     private static final String WECHAT_CHANNEL_MINI_PROGRAM = "MINI_PROGRAM";
@@ -81,6 +83,8 @@ public class AppAuthServiceImpl implements IAppAuthService {
     );
     private static final Pattern PHONE_PATTERN = Pattern.compile("^1\\d{10}$");
     private static final int MAX_WECHAT_AVATAR_BYTES = 2 * 1024 * 1024;
+    private static final String PASSWORD_RESET_CHALLENGE_PREFIX = "app:password:reset:challenge:";
+    private static final String PASSWORD_RESET_LOCK_PREFIX = "app:password:reset:lock:";
 
     private final WeChatService weChatService;
     private final IDistUserService distUserService;
@@ -609,7 +613,7 @@ public class AppAuthServiceImpl implements IAppAuthService {
             }
         }
 
-        DistUserRoleType roleType = resolveRegistrationRole(dto);
+        DistUserRoleType roleType = resolveRegistrationRole(dto, StringUtils.isNotEmpty(openid));
         DistStore selectedStore = roleType == DistUserRoleType.SALESMAN ? requireRegistrationStore(dto.getStoreId()) : null;
         Long resolvedReferrerId = resolveRegistrationReferrerId(dto);
         String realName = null;
@@ -720,16 +724,26 @@ public class AppAuthServiceImpl implements IAppAuthService {
     }
 
     /**
-     * 公开注册仅允许创建车主账号。appRole 和 role 是旧客户端的兼容字段，传入组织身份时必须拒绝，
-     * 不能因字段兼容而把身份决定权交给客户端；业务员、门店和各级代理均须由后台审核后创建。
+     * 普通手机号自助注册仅开放业务员申请；车主注册必须来自已有微信身份补资料流程。
+     * appRole 和 role 仍作兼容读取，但组织身份字段不能授权创建门店或代理账号。
      */
-    private DistUserRoleType resolveRegistrationRole(AppRegisterDTO dto) {
+    private DistUserRoleType resolveRegistrationRole(AppRegisterDTO dto, boolean hasWechatIdentity) {
         DistUserRoleType appRole = parseRegistrationRole(dto.getAppRole());
         DistUserRoleType role = parseRegistrationRole(dto.getRole());
         if (appRole != null && role != null && appRole != role) {
             throw new ServiceException("appRole 与 role 注册身份不一致");
         }
-        return appRole != null ? appRole : (role != null ? role : DistUserRoleType.OWNER);
+        DistUserRoleType requestedRole = appRole != null ? appRole : role;
+        if (requestedRole == null) {
+            if (!hasWechatIdentity) {
+                throw new ServiceException("普通手机号注册仅支持申请成为业务员");
+            }
+            return DistUserRoleType.OWNER;
+        }
+        if (requestedRole == DistUserRoleType.OWNER && !hasWechatIdentity) {
+            throw new ServiceException("车主请通过微信登录完成注册");
+        }
+        return requestedRole;
     }
 
     private DistUserRoleType parseRegistrationRole(String value) {
@@ -738,7 +752,7 @@ public class AppAuthServiceImpl implements IAppAuthService {
         }
         return switch (value.trim().toLowerCase()) {
             case "car_owner", "owner" -> DistUserRoleType.OWNER;
-            // 公开注册接口只能创建车主。组织身份必须由后台审核、授权后创建，不能由客户端声明。
+            // 普通注册是否允许车主由微信身份校验；组织身份必须由后台创建，不能由客户端声明。
             case "salesman" -> DistUserRoleType.SALESMAN;
             case "store_manager", "store", "district_agent", "city_agent", "province_agent" ->
                     throw new ServiceException("公开注册不支持创建组织身份，请联系管理员开通账号");
@@ -774,6 +788,110 @@ public class AppAuthServiceImpl implements IAppAuthService {
     public void sendRegisterSmsCode(String phoneNumber) {
         sendSmsCode(SCENE_REGISTER, phoneNumber);
     }
+
+    @Override
+    public void sendPasswordResetSmsCode(String phoneNumber) {
+        String phone = normalizeRequiredPhone(phoneNumber);
+        try {
+            // Only send to numbers with password-login accounts; the endpoint keeps an identical response either way.
+            if (distUserService.count(new LambdaQueryWrapper<DistUser>()
+                    .eq(DistUser::getPhone, phone)
+                    .in(DistUser::getRoleType, PASSWORD_LOGIN_ROLE_TYPES)) > 0) {
+                sendSmsCode(SCENE_PASSWORD_RESET, phone);
+            } else {
+                // Apply the same resend window for unknown numbers without sending a message or exposing registration state.
+                redisCache.setCacheObjectIfAbsent(buildLockKey(SCENE_PASSWORD_RESET, phone),
+                        UUID.randomUUID().toString(), safeResendIntervalSeconds(), TimeUnit.SECONDS);
+            }
+        } catch (RuntimeException exception) {
+            // Rate limits and provider failures must not become an account-existence oracle on this public endpoint.
+            log.warn("App password reset SMS request failed ({})", exception.getClass().getSimpleName());
+        }
+    }
+
+    @Override
+    public AppPasswordResetChallengeVO verifyPasswordResetSmsCode(AppPasswordResetVerifyDTO dto) {
+        if (dto == null) throw new ServiceException("短信验证失败，请重新获取验证码");
+        String phone = normalizeRequiredPhone(dto.getPhone());
+        try {
+            verifySmsCode(SCENE_PASSWORD_RESET, phone, dto.getSmsCode());
+        } catch (ServiceException exception) {
+            throw new ServiceException("短信验证失败，请重新获取验证码");
+        }
+
+        List<DistUser> users = distUserService.list(new LambdaQueryWrapper<DistUser>()
+                .eq(DistUser::getPhone, phone)
+                .in(DistUser::getRoleType, PASSWORD_LOGIN_ROLE_TYPES));
+        if (users == null || users.isEmpty()) {
+            throw new ServiceException("短信验证失败，请重新获取验证码");
+        }
+
+        String token = UUID.randomUUID().toString().replace("-", "");
+        PasswordResetChallenge challenge = new PasswordResetChallenge(phone,
+                users.stream().map(DistUser::getId).toList());
+        redisCache.setCacheObject(PASSWORD_RESET_CHALLENGE_PREFIX + token, challenge, 5, TimeUnit.MINUTES);
+
+        AppPasswordResetChallengeVO result = new AppPasswordResetChallengeVO();
+        result.setResetToken(token);
+        result.setAccountOptions(users.stream().map(this::toPasswordResetOption).toList());
+        return result;
+    }
+
+    private AppLoginAccountOptionVO toPasswordResetOption(DistUser user) {
+        AppLoginAccountOptionVO option = new AppLoginAccountOptionVO();
+        option.setUserId(user.getId());
+        option.setRoleType(user.getRoleType().getCode());
+        option.setRoleName(loginRoleName(user.getRoleType()));
+        option.setDisplayName(option.getRoleName() + "账号");
+        option.setPhone(maskPhone(user.getPhone()));
+        if (user.getStoreId() != null && user.getRoleType() == DistUserRoleType.STORE) {
+            DistStore store = distStoreService.getById(user.getStoreId());
+            if (store != null) option.setStoreName(store.getStoreName());
+        }
+        if (isAgent(user)) option.setRegionName(resolveAgentRegion(user));
+        return option;
+    }
+
+    @Override
+    public void resetPassword(AppPasswordResetDTO dto) {
+        if (dto == null || !StringUtils.hasText(dto.getResetToken()) || dto.getUserId() == null) {
+            throw new ServiceException("重置凭证已失效，请重新验证手机号");
+        }
+        if (!StringUtils.equals(dto.getNewPassword(), dto.getConfirmPassword())) {
+            throw new ServiceException("两次输入的密码不一致");
+        }
+        String password = normalizeRequiredText(dto.getNewPassword(), "新密码不能为空");
+        if (password.length() < PASSWORD_MIN_LENGTH || password.length() > PASSWORD_MAX_LENGTH) {
+            throw new ServiceException("新密码长度必须在6到20位之间");
+        }
+
+        String token = dto.getResetToken().trim();
+        String key = PASSWORD_RESET_CHALLENGE_PREFIX + token;
+        String lockKey = PASSWORD_RESET_LOCK_PREFIX + token;
+        String lockValue = UUID.randomUUID().toString();
+        if (!redisCache.setCacheObjectIfAbsent(lockKey, lockValue, 30, TimeUnit.SECONDS)) {
+            throw new ServiceException("重置请求正在处理中，请稍后重试");
+        }
+        try {
+            PasswordResetChallenge challenge = redisCache.getCacheObject(key);
+            if (challenge == null || !challenge.userIds().contains(dto.getUserId())) {
+                throw new ServiceException("重置凭证已失效，请重新验证手机号");
+            }
+            // Update only the selected row and guard it with the verified phone to preserve account isolation.
+            UpdateWrapper<DistUser> update = new UpdateWrapper<DistUser>()
+                    .eq("id", dto.getUserId())
+                    .eq("phone", challenge.phone())
+                    .set("password", SecurityUtils.encryptPassword(password));
+            if (!distUserService.update(update)) {
+                throw new ServiceException("账号信息已变化，请重新验证手机号");
+            }
+            redisCache.deleteObject(key);
+        } finally {
+            redisCache.deleteObjectIfValueMatches(lockKey, lockValue);
+        }
+    }
+
+    static record PasswordResetChallenge(String phone, List<Long> userIds) implements java.io.Serializable {}
 
     @Override
     public void sendWechatMobileBindSmsCode(String phoneNumber) {

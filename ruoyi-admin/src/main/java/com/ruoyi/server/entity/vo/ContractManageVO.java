@@ -24,6 +24,7 @@ public class ContractManageVO {
     private Long bizId;
     private Long companyId;
     private String providerCode;
+    private String confirmSource;
     private Long electronicSignChannelConfigId;
     private Integer electronicSignChannelVersion;
     private String providerFlowId;
