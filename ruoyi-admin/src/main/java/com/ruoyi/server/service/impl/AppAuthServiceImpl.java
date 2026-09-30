@@ -27,7 +27,8 @@ import com.ruoyi.common.exception.ServiceException;
 import com.ruoyi.common.utils.SecurityUtils;
 import com.ruoyi.common.utils.StringUtils;
 import com.ruoyi.extend.service.impl.AliyunPhoneAuthService;
-import com.ruoyi.extend.service.impl.AliyunSmsAuthService;
+import com.ruoyi.extend.model.AliyunSmsSendResult;
+import com.ruoyi.extend.service.AliyunSmsService;
 import com.ruoyi.extend.service.impl.WeChatService;
 import com.ruoyi.extend.service.ObjectStorageService;
 import com.ruoyi.extend.enums.ObjectStorageAccessPolicy;
@@ -42,10 +43,12 @@ import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.security.SecureRandom;
+import java.util.ArrayList;
 import java.util.Date;
 import java.util.List;
 import java.util.Locale;
-import java.util.ArrayList;
+import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 import java.util.regex.Pattern;
@@ -63,6 +66,8 @@ public class AppAuthServiceImpl implements IAppAuthService {
 
     private static final int PASSWORD_MIN_LENGTH = 6;
     private static final int PASSWORD_MAX_LENGTH = 20;
+    private static final int SMS_CODE_MAX_FAILED_ATTEMPTS = 5;
+    private static final SecureRandom SMS_CODE_RANDOM = new SecureRandom();
     private static final String SCENE_REGISTER = "app_register";
     private static final String SCENE_PASSWORD_RESET = "app_password_reset";
     private static final String SCENE_UPDATE_PHONE = "app_update_phone";
@@ -93,7 +98,7 @@ public class AppAuthServiceImpl implements IAppAuthService {
     private final AppTokenService appTokenService;
     private final RedisCache redisCache;
     private final AliyunPhoneAuthService aliyunPhoneAuthService;
-    private final AliyunSmsAuthService aliyunSmsAuthService;
+    private final AliyunSmsService aliyunSmsService;
     private final AppAuthSmsCodeProperties smsCodeProperties;
     /** 注册 IP 归属地固定使用高德 Bean，但业务代码只依赖地图服务接口。 */
     private final MapService gaodeMapService;
@@ -119,7 +124,7 @@ public class AppAuthServiceImpl implements IAppAuthService {
                               AppTokenService appTokenService,
                               RedisCache redisCache,
                               AliyunPhoneAuthService aliyunPhoneAuthService,
-                              AliyunSmsAuthService aliyunSmsAuthService,
+                              AliyunSmsService aliyunSmsService,
                               AppAuthSmsCodeProperties smsCodeProperties,
                               @Qualifier("gaodeMapService") MapService gaodeMapService,
                               PromotionCodeService promotionCodeService,
@@ -133,7 +138,7 @@ public class AppAuthServiceImpl implements IAppAuthService {
         this.appTokenService = appTokenService;
         this.redisCache = redisCache;
         this.aliyunPhoneAuthService = aliyunPhoneAuthService;
-        this.aliyunSmsAuthService = aliyunSmsAuthService;
+        this.aliyunSmsService = aliyunSmsService;
         this.smsCodeProperties = smsCodeProperties;
         this.gaodeMapService = gaodeMapService;
         this.promotionCodeService = promotionCodeService;
@@ -585,7 +590,7 @@ public class AppAuthServiceImpl implements IAppAuthService {
 
     /**
      * 微信新用户注册。
-     * 手机号可以通过短信认证服务验证码核验，也可以通过号码认证 accessToken 直接取号；
+     * 手机号可以通过本地校验的短信验证码核验，也可以通过号码认证 accessToken 直接取号；
      * 两种方式最终都归一成 verifiedPhone，后续创建 dist_user 时只使用已验真的手机号。
      */
     @Override
@@ -792,21 +797,28 @@ public class AppAuthServiceImpl implements IAppAuthService {
     @Override
     public void sendPasswordResetSmsCode(String phoneNumber) {
         String phone = normalizeRequiredPhone(phoneNumber);
-        try {
-            // Only send to numbers with password-login accounts; the endpoint keeps an identical response either way.
-            if (distUserService.count(new LambdaQueryWrapper<DistUser>()
-                    .eq(DistUser::getPhone, phone)
-                    .in(DistUser::getRoleType, PASSWORD_LOGIN_ROLE_TYPES)) > 0) {
-                sendSmsCode(SCENE_PASSWORD_RESET, phone);
-            } else {
-                // Apply the same resend window for unknown numbers without sending a message or exposing registration state.
-                redisCache.setCacheObjectIfAbsent(buildLockKey(SCENE_PASSWORD_RESET, phone),
-                        UUID.randomUUID().toString(), safeResendIntervalSeconds(), TimeUnit.SECONDS);
-            }
-        } catch (RuntimeException exception) {
-            // Rate limits and provider failures must not become an account-existence oracle on this public endpoint.
-            log.warn("App password reset SMS request failed ({})", exception.getClass().getSimpleName());
+        // 不存在可重置账号时保持与正常请求一致的成功响应，避免公开接口被用于枚举手机号。
+        boolean hasResettableAccount = distUserService.count(new LambdaQueryWrapper<DistUser>()
+                .eq(DistUser::getPhone, phone)
+                .in(DistUser::getRoleType, PASSWORD_LOGIN_ROLE_TYPES)) > 0;
+        if (!hasResettableAccount) {
+            redisCache.setCacheObjectIfAbsent(buildLockKey(SCENE_PASSWORD_RESET, phone),
+                    UUID.randomUUID().toString(), safeResendIntervalSeconds(), TimeUnit.SECONDS);
+            return;
         }
+        sendPasswordResetSmsVerification(phone);
+    }
+
+    @Override
+    public boolean handlePasswordResetSmsReceipt(String verificationId, boolean delivered) {
+        if (StringUtils.isEmpty(verificationId) || !verificationId.matches("[a-fA-F0-9]{32}")) {
+            return false;
+        }
+        boolean updated = redisCache.markSmsVerificationDelivery(buildPasswordResetStateKey(verificationId),
+            buildPasswordResetCodeKey(verificationId), delivered);
+        log.info("SMS_RECEIPT_EVENT={} scene={}, verificationId={}, applied={}",
+            delivered ? "DELIVERED" : "DELIVERY_FAILED", SCENE_PASSWORD_RESET, verificationId, updated);
+        return updated;
     }
 
     @Override
@@ -814,7 +826,7 @@ public class AppAuthServiceImpl implements IAppAuthService {
         if (dto == null) throw new ServiceException("短信验证失败，请重新获取验证码");
         String phone = normalizeRequiredPhone(dto.getPhone());
         try {
-            verifySmsCode(SCENE_PASSWORD_RESET, phone, dto.getSmsCode());
+            verifyPasswordResetSmsVerification(phone, dto.getSmsCode());
         } catch (ServiceException exception) {
             throw new ServiceException("短信验证失败，请重新获取验证码");
         }
@@ -1169,9 +1181,8 @@ public class AppAuthServiceImpl implements IAppAuthService {
     }
 
     /**
-     * 按业务场景发送短信认证验证码。
-     * 这里接入的是阿里云号码认证产品下的短信认证能力：后端只提交手机号、签名、模板和 ##code## 占位符，
-     * 验证码由阿里云生成并负责后续核验；本地 Redis 只保留发送标记和重发锁，不保存明文验证码。
+     * 按业务场景发送验证码短信。普通阿里云 SMS 只负责投递模板短信，因此验证码由服务端生成，
+     * 并在短信发送成功后按手机号和业务场景保存到 Redis，供后续本地校验和一次性消费。
      */
     private void sendSmsCode(String sceneCode, String phoneNumber) {
         ensureSmsEnabled();
@@ -1184,26 +1195,98 @@ public class AppAuthServiceImpl implements IAppAuthService {
             throw new ServiceException("短信发送过于频繁，请稍后再试");
         }
 
-        if (isTestMode()) {
-            redisCache.setCacheObject(buildCodeKey(normalizedSceneCode, normalizedPhone), resolveTestCode(), safeTtlSeconds(), TimeUnit.SECONDS);
-            return;
-        }
-
         try {
-            aliyunSmsAuthService.sendVerifyCode(
+            String verifyCode = isTestMode() ? resolveTestCode() : generateSmsCode();
+            if (!isTestMode()) {
+                aliyunSmsService.sendSceneSms(
                     normalizedSceneCode,
                     normalizedPhone,
-                    safeTtlSeconds(),
-                    safeResendIntervalSeconds(),
-                    safeCodeLength(),
-                    resolveTemplateParamName()
+                    Map.of(resolveTemplateParamName(), verifyCode),
+                    null
+                );
+            }
+            redisCache.setCacheObjectAndDeleteCounter(
+                buildCodeKey(normalizedSceneCode, normalizedPhone),
+                verifyCode,
+                safeTtlSeconds(),
+                TimeUnit.SECONDS,
+                buildFailedAttemptsKey(normalizedSceneCode, normalizedPhone)
             );
-            redisCache.setCacheObject(buildCodeKey(normalizedSceneCode, normalizedPhone), "SENT", safeTtlSeconds(), TimeUnit.SECONDS);
         } catch (RuntimeException exception) {
             // 短信平台调用失败时仅释放本请求持有的占位，不能误删过期后被新请求占用的锁。
             redisCache.deleteObjectIfValueMatches(lockKey, lockToken);
             throw exception;
         }
+    }
+
+    /**
+     * 普通 SendSms 不提供云端验证码核验。验证码先以 PENDING 状态写入 Redis，再在短信服务
+     * 返回 OK 后原子激活，避免"短信已收到但后端没有可校验验证码"的迁移断层。
+     */
+    private void sendPasswordResetSmsVerification(String phone) {
+        ensureSmsEnabled();
+        String indexKey = buildPasswordResetIndexKey(phone);
+        String lockKey = buildLockKey(SCENE_PASSWORD_RESET, phone);
+        String lockToken = UUID.randomUUID().toString();
+        if (!redisCache.setCacheObjectIfAbsent(lockKey, lockToken, safeResendIntervalSeconds(), TimeUnit.SECONDS)) {
+            throw new ServiceException("短信发送过于频繁，请稍后再试");
+        }
+        String verificationId = UUID.randomUUID().toString().replace("-", "");
+        String code = isTestMode() ? resolveTestCode() : generateSmsCode();
+        String codeKey = buildPasswordResetCodeKey(verificationId);
+        String stateKey = buildPasswordResetStateKey(verificationId);
+        try {
+            if (!redisCache.createPendingSmsVerification(indexKey, verificationId, codeKey, code, stateKey,
+                    safeTtlSeconds())) {
+                throw new ServiceException("短信发送过于频繁，请稍后再试");
+            }
+            AliyunSmsSendResult result = isTestMode() ? null : aliyunSmsService.sendSceneSms(
+                SCENE_PASSWORD_RESET, phone, Map.of(resolveTemplateParamName(), code), verificationId);
+            if (!redisCache.activateSmsVerification(indexKey, verificationId, stateKey)) {
+                // 短暂 Redis 波动后仍可由后续同一请求重试；短信已被阿里云受理时不误报投递失败。
+                log.warn("SMS_VERIFY_EVENT=ACTIVATION_DEFERRED scene={}, verificationId={}, phone={}, providerRequestId={}, bizId={}",
+                    SCENE_PASSWORD_RESET, verificationId, maskPhone(phone),
+                    result == null ? null : result.getRequestId(), result == null ? null : result.getBizId());
+            } else {
+                log.info("SMS_VERIFY_EVENT=ACTIVE scene={}, verificationId={}, phone={}, providerRequestId={}, bizId={}",
+                    SCENE_PASSWORD_RESET, verificationId, maskPhone(phone),
+                    result == null ? null : result.getRequestId(), result == null ? null : result.getBizId());
+            }
+        } catch (RuntimeException exception) {
+            redisCache.deleteObjectIfValueMatches(lockKey, lockToken);
+            log.warn("SMS_VERIFY_EVENT=SEND_REJECTED scene={}, phone={}, reason={}",
+                SCENE_PASSWORD_RESET, maskPhone(phone), exception.getMessage());
+            throw exception;
+        }
+    }
+
+    private void verifyPasswordResetSmsVerification(String phone, String smsCode) {
+        if (StringUtils.isEmpty(smsCode)) {
+            throw new ServiceException("短信验证码不能为空");
+        }
+        String verificationId = redisCache.getSmsVerificationIndex(buildPasswordResetIndexKey(phone));
+        if (StringUtils.isEmpty(verificationId)) {
+            log.warn("SMS_VERIFY_EVENT=MISSING scene={}, phone={}", SCENE_PASSWORD_RESET, maskPhone(phone));
+            throw new ServiceException("短信验证码已过期，请重新获取");
+        }
+        long result = redisCache.verifyAndConsumeSmsVerification(buildPasswordResetIndexKey(phone), verificationId,
+            buildPasswordResetCodeKey(verificationId), buildPasswordResetStateKey(verificationId),
+            buildPasswordResetAttemptsKey(verificationId), smsCode.trim(), SMS_CODE_MAX_FAILED_ATTEMPTS,
+            safeTtlSeconds());
+        if (result != 1L) {
+            String reason = switch ((int) result) {
+                case -1 -> "MISMATCH";
+                case 2 -> "MAX_ATTEMPTS";
+                case 3 -> "PENDING";
+                case 4 -> "DELIVERY_FAILED";
+                default -> "MISSING";
+            };
+            log.warn("SMS_VERIFY_EVENT={} scene={}, verificationId={}, phone={}", reason,
+                SCENE_PASSWORD_RESET, verificationId, maskPhone(phone));
+            throw new ServiceException("短信验证失败，请重新获取验证码");
+        }
+        log.info("SMS_VERIFY_EVENT=CONSUMED scene={}, verificationId={}, phone={}",
+            SCENE_PASSWORD_RESET, verificationId, maskPhone(phone));
     }
 
     /**
@@ -1249,9 +1332,8 @@ public class AppAuthServiceImpl implements IAppAuthService {
     }
 
     /**
-     * 校验短信认证验证码。
-     * 测试模式仍使用本地固定验证码，便于联调；正式模式调用阿里云 CheckSmsVerifyCode，
-     * 让云端完成验证码是否正确、是否过期、是否属于当前手机号和认证方案的判断。
+     * 本地校验并一次性消费短信验证码。连续输错达到上限时由 Redis 原子作废验证码，
+     * 避免普通短信发送接口切换后仍依赖阿里云短信认证产品的云端核验能力。
      */
     private void verifySmsCode(String sceneCode, String phoneNumber, String smsCode) {
         ensureSmsEnabled();
@@ -1261,28 +1343,27 @@ public class AppAuthServiceImpl implements IAppAuthService {
             throw new ServiceException("短信验证码不能为空");
         }
 
-        String cacheKey = buildCodeKey(normalizedSceneCode, normalizedPhone);
-        String sendMarker = redisCache.getCacheObject(cacheKey);
-        if (StringUtils.isEmpty(sendMarker)) {
-            throw new ServiceException("短信验证码已过期，请重新获取");
-        }
-
-        if (isTestMode()) {
-            if (!StringUtils.equals(resolveTestCode(), smsCode.trim())) {
-                throw new ServiceException("短信验证码不正确");
-            }
-            redisCache.deleteObject(cacheKey);
-            return;
-        }
-
-        if (!aliyunSmsAuthService.checkVerifyCode(normalizedSceneCode, normalizedPhone, smsCode)) {
+        long verificationResult = redisCache.verifyAndConsumeCacheObject(
+            buildCodeKey(normalizedSceneCode, normalizedPhone),
+            buildFailedAttemptsKey(normalizedSceneCode, normalizedPhone),
+            smsCode.trim(),
+            SMS_CODE_MAX_FAILED_ATTEMPTS,
+            safeTtlSeconds(),
+            TimeUnit.SECONDS
+        );
+        if (verificationResult == -1L) {
             throw new ServiceException("短信验证码不正确");
         }
-        redisCache.deleteObject(cacheKey);
+        if (verificationResult == 2L) {
+            throw new ServiceException("短信验证码错误次数过多，请重新获取");
+        }
+        if (verificationResult != 1L) {
+            throw new ServiceException("短信验证码已过期，请重新获取");
+        }
     }
 
     /**
-     * 优先使用号码认证取号；没有 accessToken 时退回短信认证验证码核验。
+     * 优先使用号码认证取号；没有 accessToken 时使用本地校验的 SMS 验证码。
      */
     private String resolveVerifiedPhone(String sceneCode, String phoneNumber, String smsCode, String phoneAuthAccessToken) {
         if (StringUtils.isNotEmpty(phoneAuthAccessToken)) {
@@ -1295,7 +1376,7 @@ public class AppAuthServiceImpl implements IAppAuthService {
         }
         String normalizedPhone = normalizeRequiredPhone(phoneNumber);
         if (StringUtils.isEmpty(smsCode)) {
-            throw new ServiceException("请先完成短信认证验证码校验或号码认证");
+            throw new ServiceException("请先完成短信验证码校验或号码认证");
         }
         verifySmsCode(sceneCode, normalizedPhone, smsCode);
         return normalizedPhone;
@@ -1401,6 +1482,15 @@ public class AppAuthServiceImpl implements IAppAuthService {
         return smsCodeProperties.getCodeLength() == null || smsCodeProperties.getCodeLength() < 4 ? 6 : smsCodeProperties.getCodeLength();
     }
 
+    private String generateSmsCode() {
+        int codeLength = safeCodeLength();
+        StringBuilder code = new StringBuilder(codeLength);
+        for (int i = 0; i < codeLength; i++) {
+            code.append(SMS_CODE_RANDOM.nextInt(10));
+        }
+        return code.toString();
+    }
+
     private int safeTtlSeconds() {
         return smsCodeProperties.getTtlSeconds() == null || smsCodeProperties.getTtlSeconds() < 60 ? 300 : smsCodeProperties.getTtlSeconds();
     }
@@ -1417,6 +1507,26 @@ public class AppAuthServiceImpl implements IAppAuthService {
 
     private String buildCodeKey(String sceneCode, String phoneNumber) {
         return "app:auth:sms:code:" + sceneCode + ":" + phoneNumber;
+    }
+
+    private String buildFailedAttemptsKey(String sceneCode, String phoneNumber) {
+        return "app:auth:sms:attempts:" + sceneCode + ":" + phoneNumber;
+    }
+
+    private String buildPasswordResetIndexKey(String phoneNumber) {
+        return "app:auth:sms:reset:index:" + phoneNumber;
+    }
+
+    private String buildPasswordResetCodeKey(String verificationId) {
+        return "app:auth:sms:reset:code:" + verificationId;
+    }
+
+    private String buildPasswordResetStateKey(String verificationId) {
+        return "app:auth:sms:reset:state:" + verificationId;
+    }
+
+    private String buildPasswordResetAttemptsKey(String verificationId) {
+        return "app:auth:sms:reset:attempts:" + verificationId;
     }
 
     private String buildLockKey(String sceneCode, String phoneNumber) {

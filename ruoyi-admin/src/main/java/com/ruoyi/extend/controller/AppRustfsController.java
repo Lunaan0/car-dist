@@ -13,6 +13,7 @@ import com.ruoyi.extend.enums.ObjectStorageAccessPolicy;
 import com.ruoyi.extend.entity.vo.ObjectStoragePresignUploadVo;
 import com.ruoyi.extend.entity.vo.ObjectStorageUploadVo;
 import com.ruoyi.extend.service.ObjectStorageDirectUploadService;
+import com.ruoyi.extend.service.ObjectStorageObjectMetadata;
 import com.ruoyi.extend.service.ObjectStorageService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
@@ -22,8 +23,10 @@ import jakarta.validation.constraints.NotBlank;
 import lombok.RequiredArgsConstructor;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.http.MediaType;
 import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpRange;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.validation.annotation.Validated;
@@ -35,11 +38,9 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.multipart.MultipartFile;
 
-import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
-import java.nio.file.Path;
+import java.util.List;
 import jakarta.servlet.http.HttpServletRequest;
 
 /**
@@ -143,38 +144,93 @@ public class AppRustfsController {
                 || ".".equals(segment) || "..".equals(segment))) {
             throw new ServiceException("不允许访问该公共对象");
         }
-        Path temporaryFile = objectStorageService.downloadPublicObjectToTemporaryFileByKey(objectKey);
-        try {
-            MediaType mediaType = mediaTypeForStaticAsset(objectKey);
-            try {
-                String detectedType = Files.probeContentType(temporaryFile);
-                if (mediaType == MediaType.APPLICATION_OCTET_STREAM && detectedType != null) {
-                    mediaType = MediaType.parseMediaType(detectedType);
-                }
-            } catch (IOException ignored) {
-                // 无法从临时文件推断 MIME 时使用二进制响应，避免读取失败影响已成功上传的对象。
-            }
-            return ResponseEntity.ok()
-                    .header(HttpHeaders.CACHE_CONTROL, cacheControlForPublicObject(objectKey))
-                    .contentType(mediaType)
-                    .contentLength(Files.size(temporaryFile))
-                    .body(outputStream -> {
-                        try (InputStream inputStream = Files.newInputStream(temporaryFile)) {
-                            inputStream.transferTo(outputStream);
-                        } finally {
-                            Files.deleteIfExists(temporaryFile);
-                        }
-                    });
-        } catch (IOException exception) {
-            throw new ServiceException("读取对象存储文件失败").setDetailMessage(exception.getMessage());
-        } catch (RuntimeException exception) {
-            try {
-                Files.deleteIfExists(temporaryFile);
-            } catch (IOException deleteException) {
-                log.warn("删除对象存储临时文件失败: {}", temporaryFile, deleteException);
-            }
-            throw exception;
+
+        ObjectStorageObjectMetadata object = objectStorageService.headPublicObjectByKey(objectKey);
+        long totalSize = object.getSize();
+        Long rangeStart = null;
+        Long rangeEnd = null;
+        String rangeHeader = request.getHeader(HttpHeaders.RANGE);
+        String ifRange = request.getHeader(HttpHeaders.IF_RANGE);
+        boolean headRequest = "HEAD".equalsIgnoreCase(request.getMethod());
+        boolean honorRange = !headRequest && rangeHeader != null && !rangeHeader.isBlank();
+        if (honorRange && ifRange != null && !ifRange.isBlank()
+                && !matchesIfRange(ifRange, object.getEtag())) {
+            honorRange = false;
         }
+        if (honorRange) {
+            try {
+                List<HttpRange> ranges = HttpRange.parseRanges(rangeHeader);
+                // 多段请求在本代理中退回完整响应；视频播放器使用的单段范围走 S3 原生 Range。
+                if (ranges.size() == 1) {
+                    HttpRange requestedRange = ranges.get(0);
+                    long requestedStart = requestedRange.getRangeStart(totalSize);
+                    long requestedEnd = requestedRange.getRangeEnd(totalSize);
+                    if (requestedStart < 0 || requestedStart >= totalSize || requestedEnd < requestedStart) {
+                        return ResponseEntity.status(HttpStatus.REQUESTED_RANGE_NOT_SATISFIABLE)
+                                .header(HttpHeaders.ACCEPT_RANGES, "bytes")
+                                .header(HttpHeaders.CONTENT_RANGE, "bytes */" + totalSize)
+                                .<StreamingResponseBody>build();
+                    }
+                    rangeStart = requestedStart;
+                    rangeEnd = Math.min(requestedEnd, totalSize - 1);
+                }
+            } catch (IllegalArgumentException ignored) {
+                // 格式错误或不支持的范围单位按普通完整读取处理。
+            }
+        }
+
+        long responseLength = rangeStart == null ? totalSize : rangeEnd - rangeStart + 1;
+        HttpStatus responseStatus = rangeStart == null ? HttpStatus.OK : HttpStatus.PARTIAL_CONTENT;
+        ResponseEntity.BodyBuilder response = ResponseEntity.status(responseStatus)
+                .header(HttpHeaders.CACHE_CONTROL, cacheControlForPublicObject(objectKey))
+                .header(HttpHeaders.ACCEPT_RANGES, "bytes")
+                .contentType(resolveMediaType(objectKey, object.getContentType()))
+                .contentLength(responseLength);
+        if (object.getEtag() != null && !object.getEtag().isBlank()) {
+            response.header(HttpHeaders.ETAG, object.getEtag());
+        }
+        if (rangeStart != null) {
+            response.header(HttpHeaders.CONTENT_RANGE,
+                    "bytes " + rangeStart + "-" + rangeEnd + "/" + totalSize);
+        }
+        if (headRequest) {
+            return response.<StreamingResponseBody>build();
+        }
+
+        InputStream objectStream = objectStorageService.openPublicObjectStream(object, rangeStart, rangeEnd);
+        return response.body(outputStream -> {
+            try (InputStream inputStream = objectStream) {
+                inputStream.transferTo(outputStream);
+            }
+        });
+    }
+
+    private boolean matchesIfRange(String ifRange, String etag) {
+        if (etag == null || etag.isBlank() || etag.startsWith("W/")) {
+            return false;
+        }
+        return ifRange.trim().equals(etag);
+    }
+
+    private MediaType resolveMediaType(String objectKey, String storedContentType) {
+        if (storedContentType != null && !storedContentType.isBlank()) {
+            try {
+                MediaType storedType = MediaType.parseMediaType(storedContentType);
+                boolean octetStream = "application".equalsIgnoreCase(storedType.getType())
+                        && "octet-stream".equalsIgnoreCase(storedType.getSubtype());
+                if (!octetStream) {
+                    if (objectKey.toLowerCase(java.util.Locale.ROOT).endsWith(".mp4")
+                            && "video".equalsIgnoreCase(storedType.getType())
+                            && "mp4".equalsIgnoreCase(storedType.getSubtype())) {
+                        return MediaType.parseMediaType("video/mp4");
+                    }
+                    return storedType;
+                }
+            } catch (IllegalArgumentException ignored) {
+                // 历史对象可能没有规范的 Content-Type，继续按已校验对象键扩展名推断。
+            }
+        }
+        return mediaTypeForStaticAsset(objectKey);
     }
 
     private String cacheControlForPublicObject(String objectKey) {
@@ -188,6 +244,7 @@ public class AppRustfsController {
         if (lower.endsWith(".jpg") || lower.endsWith(".jpeg")) return MediaType.IMAGE_JPEG;
         if (lower.endsWith(".gif")) return MediaType.IMAGE_GIF;
         if (lower.endsWith(".webp")) return MediaType.parseMediaType("image/webp");
+        if (lower.endsWith(".mp4")) return MediaType.parseMediaType("video/mp4");
         return MediaType.APPLICATION_OCTET_STREAM;
     }
 

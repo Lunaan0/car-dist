@@ -1,5 +1,6 @@
 package com.ruoyi.server.service;
 
+import com.alibaba.fastjson2.JSON;
 import com.ruoyi.server.entity.dto.AppLoginUser;
 import com.ruoyi.common.constant.CacheConstants;
 import com.ruoyi.common.core.redis.RedisCache;
@@ -49,7 +50,7 @@ public class AppTokenService {
         if (StringUtils.isEmpty(token)) {
             return null;
         }
-        AppLoginUser loginUser = redisCache.getCacheObject(getTokenKey(token));
+        AppLoginUser loginUser = getCachedLoginUser(getTokenKey(token));
         if (loginUser == null || loginUser.getDistUserId() == null) {
             return null;
         }
@@ -90,7 +91,7 @@ public class AppTokenService {
      */
     public void removeToken(String token) {
         if (StringUtils.isNotEmpty(token)) {
-            AppLoginUser loginUser = redisCache.getCacheObject(getTokenKey(token));
+            AppLoginUser loginUser = getCachedLoginUser(getTokenKey(token));
             redisCache.deleteObject(getTokenKey(token));
             if (loginUser != null && loginUser.getDistUserId() != null
                     && StringUtils.equals(token, getActiveUserToken(loginUser.getDistUserId()))) {
@@ -134,12 +135,30 @@ public class AppTokenService {
             if (StringUtils.isEmpty(token)) {
                 continue;
             }
-            AppLoginUser loginUser = redisCache.getCacheObject(getTokenKey(token));
+            AppLoginUser loginUser = getCachedLoginUser(getTokenKey(token));
             if (loginUser != null && StringUtils.equals(token, loginUser.getToken())) {
                 onlineCount++;
             }
         }
         return onlineCount;
+    }
+
+    /**
+     * 读取 App token 对应的用户快照，并兼容通用 Redis 序列化器返回的 JSONObject。
+     *
+     * <p>App token 缓存的业务结构固定为 AppLoginUser，但 RedisTemplate 使用 Object.class
+     * 反序列化历史 JSON 时可能只能恢复成 JSONObject。所有读取入口都在这里转为实体，
+     * 避免登录校验、退出登录、在线人数统计和历史 token 清理发生运行时类型转换异常。</p>
+     */
+    private AppLoginUser getCachedLoginUser(String key) {
+        Object cachedValue = redisCache.getCacheObject(key);
+        if (cachedValue == null) {
+            return null;
+        }
+        if (cachedValue instanceof AppLoginUser loginUser) {
+            return loginUser;
+        }
+        return JSON.parseObject(JSON.toJSONString(cachedValue), AppLoginUser.class);
     }
 
     private String getTokenKey(String token) {
@@ -170,7 +189,7 @@ public class AppTokenService {
             if (StringUtils.equals(currentTokenKey, tokenKey)) {
                 continue;
             }
-            AppLoginUser historicalLoginUser = redisCache.getCacheObject(tokenKey);
+            AppLoginUser historicalLoginUser = getCachedLoginUser(tokenKey);
             if (historicalLoginUser != null && distUserId.equals(historicalLoginUser.getDistUserId())) {
                 redisCache.deleteObject(tokenKey);
             }

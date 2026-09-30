@@ -2,19 +2,26 @@ package com.ruoyi.server.service;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.ruoyi.server.entity.domain.CarOrder;
+import com.ruoyi.server.entity.domain.DistContractSignRecord;
 import com.ruoyi.server.entity.domain.DistUser;
 import com.ruoyi.server.entity.domain.DistUserRole;
 import com.ruoyi.server.enums.CarOrderStatus;
-import com.ruoyi.server.enums.PaymentType;
+import com.ruoyi.server.enums.ContractBizType;
+import com.ruoyi.server.enums.ContractStatus;
+import com.ruoyi.server.enums.ContractType;
 import com.ruoyi.server.enums.DistUserRoleType;
 import com.ruoyi.server.enums.UserRoleDistributorStatus;
+import com.ruoyi.server.mapper.DistContractSignRecordMapper;
 import com.ruoyi.server.mapper.DistOrderMapper;
 import com.ruoyi.server.mapper.DistUserMapper;
 import com.ruoyi.common.exception.ServiceException;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
+import java.util.stream.Collectors;
 
 /** 车主推广码的统一资格门禁；非车主角色继续按各自既有岗位规则推广。 */
 @Service
@@ -24,20 +31,30 @@ public class DistributorEligibilityService {
     private final IDistUserRoleService userRoleService;
     private final DistOrderMapper orderMapper;
     private final AgentActivationService agentActivationService;
+    private final DistContractSignRecordMapper contractSignRecordMapper;
 
     /** 保留三参数构造器，兼容既有单元测试与非 Spring 调用。 */
     public DistributorEligibilityService(DistUserMapper userMapper, IDistUserRoleService userRoleService,
                                          DistOrderMapper orderMapper) {
-        this(userMapper, userRoleService, orderMapper, null);
+        this(userMapper, userRoleService, orderMapper, null, null);
+    }
+
+    /** 保留四参数构造器，兼容不需要合同查询能力的既有调用方。 */
+    public DistributorEligibilityService(DistUserMapper userMapper, IDistUserRoleService userRoleService,
+                                         DistOrderMapper orderMapper,
+                                         AgentActivationService agentActivationService) {
+        this(userMapper, userRoleService, orderMapper, agentActivationService, null);
     }
 
     @Autowired
     public DistributorEligibilityService(DistUserMapper userMapper, IDistUserRoleService userRoleService,
-                                         DistOrderMapper orderMapper, AgentActivationService agentActivationService) {
+                                         DistOrderMapper orderMapper, AgentActivationService agentActivationService,
+                                         DistContractSignRecordMapper contractSignRecordMapper) {
         this.userMapper = userMapper;
         this.userRoleService = userRoleService;
         this.orderMapper = orderMapper;
         this.agentActivationService = agentActivationService;
+        this.contractSignRecordMapper = contractSignRecordMapper;
     }
 
     public boolean canPromote(Long userId) {
@@ -47,22 +64,48 @@ public class DistributorEligibilityService {
     }
 
     public boolean canPromote(DistUser user) {
-        if (user == null || Boolean.TRUE.equals(user.getStatus())) return false;
+        return getPromotionEligibility(user).canPromote();
+    }
+
+    /**
+     * 为“我的”页同时返回服务端资格结果和当前需要完成的步骤。
+     * 状态供界面展示和定位签约订单使用，实际推广操作仍以 canPromote 为准。
+     */
+    public PromotionEligibility getPromotionEligibility(DistUser user) {
+        if (user == null || Boolean.TRUE.equals(user.getStatus())) {
+            return new PromotionEligibility(false, "unavailable", null);
+        }
         if (isAgentRole(user)) {
-            return agentActivationService != null
-                && isEffectiveAgent(user.getId());
+            boolean active = agentActivationService != null && isEffectiveAgent(user.getId());
+            return new PromotionEligibility(active, active ? "active" : "unavailable", null);
         }
         // 由车主晋升的业务员仍保留车主微信身份，继续使用原车主分销资格，不能因角色转换绕过门槛。
-        if (!com.ruoyi.server.utils.DistUserIdentitySupport.hasOwnerIdentity(user)) return true;
-        DistUserRole role = userRoleService.getById(user.getId());
-        // 旧订单可能已付定金但仍保留在新授权合同流程写入的 PENDING 状态；
-        // 定金到账本身即满足推广资格，合同签署不再是二维码的额外门槛。
-        if (role == null || role.getDistributorStatus() == null
-                || (role.getDistributorStatus() != UserRoleDistributorStatus.EFFECTIVE
-                    && role.getDistributorStatus() != UserRoleDistributorStatus.PENDING)) {
-            return false;
+        if (!com.ruoyi.server.utils.DistUserIdentitySupport.hasOwnerIdentity(user)) {
+            return new PromotionEligibility(true, "active", null);
         }
-        return hasValidQualificationOrder(user.getId());
+
+        List<CarOrder> paidDepositOrders = findValidPaidDepositOrders(user.getId());
+        if (paidDepositOrders.isEmpty()) {
+            return new PromotionEligibility(false, "deposit_required", null);
+        }
+
+        DistUserRole role = userRoleService.getById(user.getId());
+        Long routeOrderId = preferredOrderId(role, paidDepositOrders);
+        Set<Long> paidOrderIds = paidDepositOrders.stream()
+            .map(CarOrder::getId)
+            .filter(id -> id != null)
+            .collect(Collectors.toCollection(HashSet::new));
+        List<DistContractSignRecord> signedContracts = findSignedAuthorizationContracts(user.getId(), paidOrderIds);
+        Long signedOrderId = signedAuthorizationOrderId(role, signedContracts, paidOrderIds);
+        if (signedOrderId == null) {
+            // 有定金但尚未完成授权签署时，仍返回资格订单号，供签约中心定位这一订单的合同。
+            return new PromotionEligibility(false, "contract_required", routeOrderId);
+        }
+
+        if (!hasEligibleDistributorRole(role)) {
+            return new PromotionEligibility(false, "unavailable", signedOrderId);
+        }
+        return new PromotionEligibility(true, "active", signedOrderId);
     }
 
     private boolean isAgentRole(DistUser user) {
@@ -87,18 +130,73 @@ public class DistributorEligibilityService {
     }
 
     public Long qualificationSourceOrderId(Long userId) {
-        if (!canPromote(userId)) return null;
-        DistUserRole role = userRoleService.getById(userId);
-        return role == null ? null : role.getDistributorSourceOrderId();
+        if (userId == null) return null;
+        DistUser user = userMapper.selectById(userId);
+        if (user != null && !com.ruoyi.server.utils.DistUserIdentitySupport.hasOwnerIdentity(user)) {
+            if (!canPromote(user)) return null;
+            DistUserRole role = userRoleService.getById(userId);
+            return role == null ? null : role.getDistributorSourceOrderId();
+        }
+        PromotionEligibility eligibility = getPromotionEligibility(user);
+        return eligibility.canPromote() ? eligibility.qualificationOrderId() : null;
     }
 
-    /** 已签购车合同的赠车订单与已付定金订单都可作为授权合同的业务前提。 */
-    private boolean hasValidQualificationOrder(Long userId) {
-        List<CarOrder> candidates = orderMapper.selectList(new LambdaQueryWrapper<CarOrder>()
+    /** 定金退款会清空订单上的支付时间；仅保留仍有效的实付定金订单参与资格判断。 */
+    private List<CarOrder> findValidPaidDepositOrders(Long userId) {
+        return orderMapper.selectList(new LambdaQueryWrapper<CarOrder>()
             .and(query -> query.eq(CarOrder::getCustomerUserId, userId)
                 .or().eq(CarOrder::getUserId, userId))
-            .ne(CarOrder::getOrderStatus, CarOrderStatus.CANCELED));
-        return candidates.stream().anyMatch(order -> order.getDepositPaidTime() != null
-            || (PaymentType.FREE_CAR.equals(order.getPaymentType()) && order.getContractSignedTime() != null));
+            .ne(CarOrder::getOrderStatus, CarOrderStatus.CANCELED)
+            .isNotNull(CarOrder::getDepositPaidTime)
+            .orderByDesc(CarOrder::getId))
+            .stream()
+            .filter(order -> order.getId() != null && order.getDepositPaidTime() != null)
+            .filter(order -> order.getOrderStatus() != CarOrderStatus.CANCELED)
+            .toList();
+    }
+
+    /** 合同必须是当前车主本人、同一购车订单下已完成的分销授权合同。 */
+    private List<DistContractSignRecord> findSignedAuthorizationContracts(Long userId, Set<Long> paidOrderIds) {
+        if (contractSignRecordMapper == null || paidOrderIds.isEmpty()) return List.of();
+        return contractSignRecordMapper.selectList(new LambdaQueryWrapper<DistContractSignRecord>()
+            .eq(DistContractSignRecord::getUserId, userId)
+            .eq(DistContractSignRecord::getContractType, ContractType.DISTRIBUTOR_AUTHORIZATION)
+            .eq(DistContractSignRecord::getContractStatus, ContractStatus.SIGNED)
+            .eq(DistContractSignRecord::getBizType, ContractBizType.CAR_ORDER)
+            .in(DistContractSignRecord::getBizId, paidOrderIds)
+            .orderByDesc(DistContractSignRecord::getId));
+    }
+
+    private Long preferredOrderId(DistUserRole role, List<CarOrder> paidDepositOrders) {
+        if (role != null && role.getDistributorSourceOrderId() != null
+            && paidDepositOrders.stream().anyMatch(order -> role.getDistributorSourceOrderId().equals(order.getId()))) {
+            return role.getDistributorSourceOrderId();
+        }
+        return paidDepositOrders.get(0).getId();
+    }
+
+    private Long signedAuthorizationOrderId(DistUserRole role, List<DistContractSignRecord> contracts,
+                                            Set<Long> paidOrderIds) {
+        Set<Long> signedOrderIds = contracts.stream()
+            .map(DistContractSignRecord::getBizId)
+            .filter(paidOrderIds::contains)
+            .collect(Collectors.toSet());
+        if (role != null && role.getDistributorSourceOrderId() != null
+            && signedOrderIds.contains(role.getDistributorSourceOrderId())) {
+            return role.getDistributorSourceOrderId();
+        }
+        return contracts.stream()
+            .map(DistContractSignRecord::getBizId)
+            .filter(paidOrderIds::contains)
+            .findFirst()
+            .orElse(null);
+    }
+
+    private boolean hasEligibleDistributorRole(DistUserRole role) {
+        return role != null && (role.getDistributorStatus() == UserRoleDistributorStatus.EFFECTIVE
+            || role.getDistributorStatus() == UserRoleDistributorStatus.PENDING);
+    }
+
+    public record PromotionEligibility(boolean canPromote, String activationState, Long qualificationOrderId) {
     }
 }

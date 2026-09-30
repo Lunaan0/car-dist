@@ -71,12 +71,7 @@ public class AppAuthController {
         return AjaxResult.success(stores);
     }
 
-    /**
-     * 发送短信的接口，短信认证服务
-     * @param dto
-     * @return
-     */
-    @Operation(summary = "发送注册短信认证验证码", description = "向注册手机号发送阿里云短信认证服务验证码，用于完成注册校验。")
+    @Operation(summary = "发送注册短信验证码", description = "通过阿里云短信服务向注册手机号发送验证码，用于完成注册校验。")
     @PostMapping("/register/sms-code/send")
     public AjaxResult sendRegisterSmsCode(@Valid @RequestBody AppSmsCodeSendDTO dto) {
         appAuthService.sendRegisterSmsCode(dto.getPhone());

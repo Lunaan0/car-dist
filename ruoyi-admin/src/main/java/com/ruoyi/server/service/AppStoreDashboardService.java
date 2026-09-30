@@ -578,9 +578,18 @@ public class AppStoreDashboardService {
                                  boolean completed, boolean referred, boolean abnormal) { }
 
     public List<AppStoreEmployeeVO> listEmployees(Long managerUserId, String keyword) {
+        return listEmployees(managerUserId, keyword, "month");
+    }
+
+    /**
+     * 返回当前门店人员，并按指定周期计算人员业绩。
+     * 未传周期时沿用旧接口的本月统计口径；累计周期不添加时间下界。
+     */
+    public List<AppStoreEmployeeVO> listEmployees(Long managerUserId, String keyword, String statsPeriod) {
         StoreContext context = resolveStoreContext(managerUserId);
         List<DistUser> employees = listEmployeesInStore(context.storeId, managerUserId, keyword);
-        EmployeeStatistics statistics = loadEmployeeStatistics(context.storeId, employees);
+        EmployeeStatistics statistics = loadEmployeeStatistics(context.storeId, employees,
+            resolveEmployeeStatisticsRange(statsPeriod));
         EmployeeRoles roles = loadEmployeeRoles(context.storeId, employees);
         return employees.stream().map(employee -> buildEmployee(employee, statistics, roles))
             .collect(Collectors.toList());
@@ -778,24 +787,29 @@ public class AppStoreDashboardService {
     }
 
     private EmployeeStatistics loadEmployeeStatistics(Long storeId, List<DistUser> employees) {
-        LocalDate monthStart = LocalDate.now().withDayOfMonth(1);
-        Date monthStartDate = atStartOfDay(monthStart);
+        return loadEmployeeStatistics(storeId, employees, resolveEmployeeStatisticsRange("month"));
+    }
+
+    private EmployeeStatistics loadEmployeeStatistics(Long storeId, List<DistUser> employees,
+                                                       EmployeeStatisticsRange range) {
         List<Long> employeeUserIds = employees.stream().map(DistUser::getId).filter(Objects::nonNull).collect(Collectors.toList());
-        List<CarOrder> orders = listStoreEmployeeOrders(storeId, employeeUserIds, monthStartDate);
+        List<CarOrder> orders = listStoreEmployeeOrders(storeId, employeeUserIds,
+            range.startInclusive(), range.endExclusive());
         // car_order.user_id 是下单人，不能作为业务员业绩归属；订单创建时锁定的 referrer_user_id 才是负责业务员。
         // 查询和分组都以该字段为准，避免同一门店内其他业务员的订单被展示到当前人员详情中。
         Map<Long, List<CarOrder>> ordersByUser = orders.stream().filter(order -> order.getReferrerUserId() != null)
             .collect(Collectors.groupingBy(CarOrder::getReferrerUserId));
-        Map<Long, Long> commissionByUser = listIncomeDetails(storeId, null, monthStartDate, null).stream()
+        Map<Long, Long> commissionByUser = listIncomeDetails(storeId, null,
+                range.startInclusive(), range.endExclusive()).stream()
             .filter(item -> item.getUserId() != null)
             .collect(Collectors.groupingBy(DistReferralIncomeDetail::getUserId,
                 Collectors.summingLong(item -> item.getAmountCents() == null ? 0L : item.getAmountCents())));
 
-        // 按业务员个人维度统计本月服务类订单数量，避免返回整个门店的汇总数据。
-        Map<Long, Integer> accessoryCountByUser = countAccessoryOrdersBySalesman(storeId, employeeUserIds, monthStartDate);
-        Map<Long, Integer> afterSaleCountByUser = countAfterSaleCasesBySalesman(storeId, employeeUserIds, monthStartDate);
-        Map<Long, Integer> maintenanceCountByUser = countMaintenanceOrdersBySalesman(storeId, employeeUserIds, monthStartDate);
-        Map<Long, Integer> rescueCountByUser = countRescueOrdersBySalesman(storeId, employeeUserIds, monthStartDate);
+        // 所有人员统计字段共用同一周期，避免同一响应中不同业绩项口径不一致。
+        Map<Long, Integer> accessoryCountByUser = countAccessoryOrdersBySalesman(storeId, employeeUserIds, range);
+        Map<Long, Integer> afterSaleCountByUser = countAfterSaleCasesBySalesman(storeId, employeeUserIds, range);
+        Map<Long, Integer> maintenanceCountByUser = countMaintenanceOrdersBySalesman(storeId, employeeUserIds, range);
+        Map<Long, Integer> rescueCountByUser = countRescueOrdersBySalesman(storeId, employeeUserIds, range);
 
         return new EmployeeStatistics(ordersByUser, commissionByUser,
             accessoryCountByUser, afterSaleCountByUser, maintenanceCountByUser, rescueCountByUser);
@@ -898,19 +912,22 @@ public class AppStoreDashboardService {
     }
 
     /**
-     * 查询门店内指定业务员本月归属的购车订单。
+     * 查询门店内指定业务员在统计周期内归属的购车订单。
      *
-     * <p>业务员详情页必须使用订单锁定时的推广归属 {@code referrerUserId}，而不是下单账号
+     * <p>人员业绩必须使用订单锁定时的推广归属 {@code referrerUserId}，而不是下单账号
      * {@code userId}。前者对应负责业务员，后者可能是客户或其他下单主体。</p>
      */
-    private List<CarOrder> listStoreEmployeeOrders(Long storeId, List<Long> employeeUserIds, Date start) {
+    private List<CarOrder> listStoreEmployeeOrders(Long storeId, List<Long> employeeUserIds,
+                                                   Date start, Date endExclusive) {
         if (employeeUserIds.isEmpty()) {
             return Collections.emptyList();
         }
-        List<CarOrder> orders = carOrderService.list(new LambdaQueryWrapper<CarOrder>()
+        LambdaQueryWrapper<CarOrder> wrapper = new LambdaQueryWrapper<CarOrder>()
             .eq(CarOrder::getStoreId, storeId)
             .in(CarOrder::getReferrerUserId, employeeUserIds)
-            .ge(CarOrder::getCreateTime, start));
+            .ge(start != null, CarOrder::getCreateTime, start)
+            .lt(endExclusive != null, CarOrder::getCreateTime, endExclusive);
+        List<CarOrder> orders = carOrderService.list(wrapper);
         return orders == null ? Collections.emptyList() : orders;
     }
 
@@ -931,6 +948,23 @@ public class AppStoreDashboardService {
     }
 
     private Date atStartOfDay(LocalDate date) { return Date.from(date.atStartOfDay(ZONE_ID).toInstant()); }
+
+    private EmployeeStatisticsRange resolveEmployeeStatisticsRange(String statsPeriod) {
+        String normalizedPeriod = StringUtils.isBlank(statsPeriod) ? "month" : statsPeriod.trim();
+        LocalDate today = LocalDate.now(ZONE_ID);
+        LocalDate start = switch (normalizedPeriod) {
+            case "cumulative" -> null;
+            case "month" -> today.withDayOfMonth(1);
+            case "week" -> today.with(DayOfWeek.MONDAY);
+            default -> throw new ServiceException("人员统计周期只支持 cumulative、month 或 week");
+        };
+        if (start == null) {
+            return new EmployeeStatisticsRange(null, null);
+        }
+        LocalDate endExclusive = "week".equals(normalizedPeriod) ? start.plusWeeks(1) : start.plusMonths(1);
+        return new EmployeeStatisticsRange(atStartOfDay(start), atStartOfDay(endExclusive));
+    }
+
     private String resolveName(DistUser user) { return StringUtils.defaultIfBlank(user.getRealName(), StringUtils.defaultIfBlank(user.getUsername(), "未命名人员")); }
     private EmployeeRoles loadEmployeeRoles(Long storeId, List<DistUser> employees) {
         List<Long> userIds = employees.stream().map(DistUser::getId).filter(Objects::nonNull).toList();
@@ -983,39 +1017,45 @@ public class AppStoreDashboardService {
 
     private record StoreContext(Long storeId, String storeName, DistStore store) { }
     private record EmployeeRoles(Map<Long, DistUserRole> roleMap, Set<Long> effectiveManagerIds) { }
+    private record EmployeeStatisticsRange(Date startInclusive, Date endExclusive) { }
     /** 门店推广页累计指标的原始金额与数量，金额单位为分，由调用方负责展示格式化。 */
     public record StorePromotionTotals(long completedOrderCount, long expectedCommissionCents) { }
 
     /**
-     * 按业务员维度统计本月配件订单数量。
+     * 按业务员维度统计指定周期的配件订单数量。
      *
-     * <p>配件订单通过 {@code salesmanId} 直接归属业务员，查询时限定门店和本月起始时间，
+     * <p>配件订单通过 {@code salesmanId} 直接归属业务员，查询时限定门店和所选周期，
      * 排除已取消订单，按业务员分组计数。</p>
      */
-    private Map<Long, Integer> countAccessoryOrdersBySalesman(Long storeId, List<Long> employeeUserIds, Date monthStart) {
+    private Map<Long, Integer> countAccessoryOrdersBySalesman(Long storeId, List<Long> employeeUserIds,
+                                                               EmployeeStatisticsRange range) {
         if (employeeUserIds.isEmpty()) {
             return Collections.emptyMap();
         }
-        List<DistAccessoryOrder> orders = accessoryOrderMapper.selectList(new LambdaQueryWrapper<DistAccessoryOrder>()
+        LambdaQueryWrapper<DistAccessoryOrder> wrapper = new LambdaQueryWrapper<DistAccessoryOrder>()
             .eq(DistAccessoryOrder::getStoreId, storeId)
             .in(DistAccessoryOrder::getSalesmanId, employeeUserIds)
-            .ge(DistAccessoryOrder::getCreateTime, monthStart)
-            .ne(DistAccessoryOrder::getOrderStatus, 4));
+            .ge(range.startInclusive() != null, DistAccessoryOrder::getCreateTime, range.startInclusive())
+            .lt(range.endExclusive() != null, DistAccessoryOrder::getCreateTime, range.endExclusive())
+            .ne(DistAccessoryOrder::getOrderStatus, 4);
+        List<DistAccessoryOrder> orders = accessoryOrderMapper.selectList(wrapper);
         return orders.stream().filter(order -> order.getSalesmanId() != null)
             .collect(Collectors.groupingBy(DistAccessoryOrder::getSalesmanId, Collectors.summingInt(o -> 1)));
     }
 
     /**
-     * 按业务员维度统计本月售后工单数量。
+     * 按业务员维度统计指定周期的售后工单数量。
      *
      * <p>售后工单通过 {@code carOrderId} 关联购车订单，再通过购车订单的 {@code referrerUserId} 归属业务员。
-     * 先查询门店内本月所有购车订单 ID，再统计关联的售后工单，按业务员分组计数。</p>
+     * 先查询门店内所选周期的购车订单 ID，再统计关联的售后工单，按业务员分组计数。</p>
      */
-    private Map<Long, Integer> countAfterSaleCasesBySalesman(Long storeId, List<Long> employeeUserIds, Date monthStart) {
+    private Map<Long, Integer> countAfterSaleCasesBySalesman(Long storeId, List<Long> employeeUserIds,
+                                                              EmployeeStatisticsRange range) {
         if (employeeUserIds.isEmpty()) {
             return Collections.emptyMap();
         }
-        List<CarOrder> carOrders = listStoreEmployeeOrders(storeId, employeeUserIds, monthStart);
+        List<CarOrder> carOrders = listStoreEmployeeOrders(storeId, employeeUserIds,
+            range.startInclusive(), range.endExclusive());
         if (carOrders.isEmpty()) {
             return Collections.emptyMap();
         }
@@ -1031,12 +1071,13 @@ public class AppStoreDashboardService {
     }
 
     /**
-     * 按业务员维度统计本月上门维保订单数量。
+     * 按业务员维度统计指定周期的上门维保订单数量。
      *
      * <p>上门维保订单通过 {@code technicianId} 关联技师，技师通过 {@code userId} 关联业务员。
      * 先查询门店内所有技师 ID 与业务员的映射，再统计关联的维保订单，按业务员分组计数。</p>
      */
-    private Map<Long, Integer> countMaintenanceOrdersBySalesman(Long storeId, List<Long> employeeUserIds, Date monthStart) {
+    private Map<Long, Integer> countMaintenanceOrdersBySalesman(Long storeId, List<Long> employeeUserIds,
+                                                                 EmployeeStatisticsRange range) {
         if (employeeUserIds.isEmpty()) {
             return Collections.emptyMap();
         }
@@ -1044,21 +1085,24 @@ public class AppStoreDashboardService {
         if (technicianToSalesman.isEmpty()) {
             return Collections.emptyMap();
         }
-        List<DistMaintenanceOrder> orders = maintenanceOrderMapper.selectList(new LambdaQueryWrapper<DistMaintenanceOrder>()
+        LambdaQueryWrapper<DistMaintenanceOrder> wrapper = new LambdaQueryWrapper<DistMaintenanceOrder>()
             .in(DistMaintenanceOrder::getTechnicianId, technicianToSalesman.keySet())
-            .ge(DistMaintenanceOrder::getCreateTime, monthStart));
+            .ge(range.startInclusive() != null, DistMaintenanceOrder::getCreateTime, range.startInclusive())
+            .lt(range.endExclusive() != null, DistMaintenanceOrder::getCreateTime, range.endExclusive());
+        List<DistMaintenanceOrder> orders = maintenanceOrderMapper.selectList(wrapper);
         return orders.stream()
             .filter(o -> o.getTechnicianId() != null && technicianToSalesman.containsKey(o.getTechnicianId()))
             .collect(Collectors.groupingBy(o -> technicianToSalesman.get(o.getTechnicianId()), Collectors.summingInt(o -> 1)));
     }
 
     /**
-     * 按业务员维度统计本月道路救援订单数量。
+     * 按业务员维度统计指定周期的道路救援订单数量。
      *
      * <p>道路救援订单通过 {@code technicianId} 关联技师，技师通过 {@code userId} 关联业务员。
      * 先查询门店内所有技师 ID 与业务员的映射，再统计关联的救援订单，按业务员分组计数。</p>
      */
-    private Map<Long, Integer> countRescueOrdersBySalesman(Long storeId, List<Long> employeeUserIds, Date monthStart) {
+    private Map<Long, Integer> countRescueOrdersBySalesman(Long storeId, List<Long> employeeUserIds,
+                                                            EmployeeStatisticsRange range) {
         if (employeeUserIds.isEmpty()) {
             return Collections.emptyMap();
         }
@@ -1066,9 +1110,11 @@ public class AppStoreDashboardService {
         if (technicianToSalesman.isEmpty()) {
             return Collections.emptyMap();
         }
-        List<DistRescueOrder> orders = rescueOrderMapper.selectList(new LambdaQueryWrapper<DistRescueOrder>()
+        LambdaQueryWrapper<DistRescueOrder> wrapper = new LambdaQueryWrapper<DistRescueOrder>()
             .in(DistRescueOrder::getTechnicianId, technicianToSalesman.keySet())
-            .ge(DistRescueOrder::getCreateTime, monthStart));
+            .ge(range.startInclusive() != null, DistRescueOrder::getCreateTime, range.startInclusive())
+            .lt(range.endExclusive() != null, DistRescueOrder::getCreateTime, range.endExclusive());
+        List<DistRescueOrder> orders = rescueOrderMapper.selectList(wrapper);
         return orders.stream()
             .filter(o -> o.getTechnicianId() != null && technicianToSalesman.containsKey(o.getTechnicianId()))
             .collect(Collectors.groupingBy(o -> technicianToSalesman.get(o.getTechnicianId()), Collectors.summingInt(o -> 1)));

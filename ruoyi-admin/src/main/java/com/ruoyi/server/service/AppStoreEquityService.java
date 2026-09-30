@@ -14,7 +14,10 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 
 import java.math.BigDecimal;
+import java.time.LocalDate;
+import java.time.ZoneId;
 import java.util.List;
+import java.util.Set;
 
 /**
  * 门店端股权服务。
@@ -26,6 +29,8 @@ import java.util.List;
 @Service
 @RequiredArgsConstructor
 public class AppStoreEquityService {
+
+    private static final Set<String> CURRENT_GRANT_STATUSES = Set.of("pending_effective", "locked", "active");
 
     private final IDistUserService distUserService;
     private final IDistStoreService distStoreService;
@@ -39,26 +44,30 @@ public class AppStoreEquityService {
      */
     public AppStoreEquitySummaryVO getEquitySummary(Long managerUserId) {
         Long storeId = resolveStoreId(managerUserId);
+        distEquityGrantService.syncCurrentGrantStatuses();
         List<DistEquityGrant> grants = distEquityGrantService.list(
             new LambdaQueryWrapper<DistEquityGrant>()
                 .eq(DistEquityGrant::getStoreId, storeId)
                 .eq(DistEquityGrant::getTargetUserId, managerUserId)
         );
 
-        BigDecimal totalEquityAmount = grants.stream()
+        List<DistEquityGrant> validGrants = grants.stream()
+            .filter(grant -> CURRENT_GRANT_STATUSES.contains(grant.getGrantStatus()))
+            .toList();
+        BigDecimal totalEquityAmount = validGrants.stream()
             .map(DistEquityGrant::getEquityAmount)
             .filter(amount -> amount != null)
             .reduce(BigDecimal.ZERO, BigDecimal::add);
-        BigDecimal totalOptionAmount = grants.stream()
+        BigDecimal totalOptionAmount = validGrants.stream()
             .map(DistEquityGrant::getOptionAmount)
             .filter(amount -> amount != null)
             .reduce(BigDecimal.ZERO, BigDecimal::add);
-        BigDecimal totalShareQuantity = grants.stream()
+        BigDecimal totalShareQuantity = validGrants.stream()
             .map(DistEquityGrant::getShareQuantity)
             .filter(amount -> amount != null)
             .reduce(BigDecimal.ZERO, BigDecimal::add);
         int grantCount = grants.size();
-        int activeCount = (int) grants.stream()
+        int activeCount = (int) validGrants.stream()
             .filter(grant -> "active".equals(grant.getGrantStatus()))
             .count();
         String grantSubject = grants.isEmpty() ? null : grants.get(0).getGrantSubject();
@@ -72,6 +81,11 @@ public class AppStoreEquityService {
             .officialNotice(officialNotice)
             .grantCount(grantCount)
             .activeCount(activeCount)
+            .latestGrantTime(validGrants.stream()
+                .map(this::resolveGrantDate)
+                .filter(date -> date != null)
+                .max(LocalDate::compareTo)
+                .orElse(null))
             .build();
     }
 
@@ -85,16 +99,30 @@ public class AppStoreEquityService {
      */
     public IPage<AppStoreEquityGrantVO> listGrants(Long managerUserId, Integer pageNum, Integer pageSize) {
         Long storeId = resolveStoreId(managerUserId);
-        Page<DistEquityGrant> page = new Page<>(pageNum, pageSize);
+        distEquityGrantService.syncCurrentGrantStatuses();
+        int normalizedPageNum = pageNum == null || pageNum < 1 ? 1 : pageNum;
+        int normalizedPageSize = pageSize == null || pageSize < 1 ? 20 : Math.min(pageSize, 100);
+        Page<DistEquityGrant> page = new Page<>(normalizedPageNum, normalizedPageSize);
         IPage<DistEquityGrant> grants = distEquityGrantService.page(page,
             new LambdaQueryWrapper<DistEquityGrant>()
                 .eq(DistEquityGrant::getStoreId, storeId)
                 .eq(DistEquityGrant::getTargetUserId, managerUserId)
+                .orderByDesc(DistEquityGrant::getEffectiveDate)
                 .orderByDesc(DistEquityGrant::getCreateTime)
+                .orderByDesc(DistEquityGrant::getId)
         );
         Page<AppStoreEquityGrantVO> result = new Page<>(grants.getCurrent(), grants.getSize(), grants.getTotal());
         result.setRecords(grants.getRecords().stream().map(this::toAppGrantVo).toList());
         return result;
+    }
+
+    /** 生效日期是赠送时间；兼容缺失生效日期的旧记录时回退到创建日期。 */
+    private LocalDate resolveGrantDate(DistEquityGrant grant) {
+        if (grant.getEffectiveDate() != null) {
+            return grant.getEffectiveDate();
+        }
+        return grant.getCreateTime() == null ? null
+            : grant.getCreateTime().toInstant().atZone(ZoneId.systemDefault()).toLocalDate();
     }
 
     private AppStoreEquityGrantVO toAppGrantVo(DistEquityGrant grant) {

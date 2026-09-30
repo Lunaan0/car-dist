@@ -6,6 +6,7 @@ import com.ruoyi.extend.entity.vo.ObjectStoragePresignUploadVo;
 import com.ruoyi.extend.entity.vo.ObjectStorageUploadVo;
 import org.springframework.web.multipart.MultipartFile;
 
+import java.io.InputStream;
 import java.nio.file.Path;
 import java.util.Map;
 
@@ -81,6 +82,18 @@ public interface ObjectStorageService {
      * 从而允许业务服务通过自身域名向客户端代理返回公共文件。
      */
     Path downloadPublicObjectToTemporaryFileByKey(String objectKey);
+
+    /**
+     * 查询公开对象元数据并校验其大小，供流式读取前确定响应长度、内容类型和 ETag。
+     */
+    ObjectStorageObjectMetadata headPublicObjectByKey(String objectKey);
+
+    /**
+     * 打开已校验的公开对象流；startInclusive/endInclusive 必须同时为空或同时提供，且结束位置为闭区间。
+     * 调用方负责关闭返回的流。全量读取时两个范围参数均传 null。
+     */
+    InputStream openPublicObjectStream(ObjectStorageObjectMetadata object,
+                                       Long startInclusive, Long endInclusive);
 
     ObjectStoragePresignUploadVo createPresignedPutUrl(ObjectStoragePresignUploadRequest request);
 

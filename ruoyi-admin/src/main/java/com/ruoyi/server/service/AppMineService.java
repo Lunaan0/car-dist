@@ -127,7 +127,9 @@ public class AppMineService {
      * 用户卡片只保留头像、角色和推广码等首页最关心的信息。
      */
     private AppMineVO.UserCardVO buildUserCard(DistUser user) {
-        boolean canPromote = distributorEligibilityService.canPromote(user.getId());
+        DistributorEligibilityService.PromotionEligibility eligibility =
+            distributorEligibilityService.getPromotionEligibility(user);
+        boolean canPromote = eligibility.canPromote();
         String promotionCode = canPromote
             ? promotionCodeService.assignOwnerCodeIfMissing(user.getId()) : null;
         return AppMineVO.UserCardVO.builder()
@@ -141,6 +143,8 @@ public class AppMineService {
                 : (user.getRoleType() != null ? user.getRoleType().getCode() : ""))
             .promotionCode(promotionCode)
             .canPromote(canPromote)
+            .promotionActivationState(eligibility.activationState())
+            .qualificationOrderId(eligibility.qualificationOrderId())
             .build();
     }
 

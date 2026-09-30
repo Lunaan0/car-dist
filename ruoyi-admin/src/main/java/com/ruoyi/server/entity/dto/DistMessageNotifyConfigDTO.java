@@ -33,6 +33,9 @@ public class DistMessageNotifyConfigDTO {
 
     private Boolean aliyunConfigured;
 
+    /** 阿里云短信服务端配置的统一签名名称；不包含 AccessKey 等敏感凭据。 */
+    private String aliyunSignName;
+
     private List<String> aliyunTemplateScenes;
 
     private Boolean wechatConfigured;

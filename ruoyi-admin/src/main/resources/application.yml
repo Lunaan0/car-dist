@@ -158,7 +158,7 @@ spring:
         acknowledge-mode: manual
         prefetch: 1
   # 本地开发和非容器部署统一从项目根目录的 .env 加载模型密钥等敏感配置。
-  # [.properties] 指定 .env 按 KEY=VALUE 的 properties 格式解析。
+  # [.properties] 指定 .env 按 KEY=VALUE 的 properties 格式解析；非 ASCII 值须使用 \uXXXX 转义。
   config:
     # Maven/IDE 通常从项目根或 ruoyi-admin 启动；直接运行 target 中的 JAR 时则需回退两级。
     import: optional:file:.env[.properties],optional:file:../.env[.properties],optional:file:../../.env[.properties]
@@ -239,19 +239,25 @@ aliyun:
   sms:
     # AccessKey 仅从项目根目录未提交的 .env 或部署环境变量读取，严禁写入源码。
     enabled: ${ALIYUN_SMS_ENABLED:true}
-    access-key-id: ${ALIYUN_ACCESS_KEY_ID:${F_ALIYUN_ACCESS_KEY_ID:}}
-    access-key-secret: ${ALIYUN_ACCESS_KEY_SECRET:${F_ALIYUN_ACCESS_KEY_SECRET:}}
+    access-key-id: ${ALIYUN_SMS_ACCESS_KEY_ID:${ALIYUN_ACCESS_KEY_ID}}
+    access-key-secret: ${ALIYUN_SMS_ACCESS_KEY_SECRET:${ALIYUN_ACCESS_KEY_SECRET}}
     region-id: cn-hangzhou
     domain: dysmsapi.aliyuncs.com
     sign-name: ${ALIYUN_SMS_SIGN_NAME:深圳市房一车科技贸易}
+    receipt:
+      # 阿里云控制台配置为 https://<host>/app/sms-receipt/${ALIYUN_SMS_RECEIPT_CALLBACK_TOKEN}。
+      # 未设置令牌时拒绝回执，避免公开入口被伪造调用。
+      callback-token: ${ALIYUN_SMS_RECEIPT_CALLBACK_TOKEN:}
     templates:
       order: SMS_337381093
       after_sale: SMS_337381093
       reward: SMS_337381093
       performance: SMS_337381093
       system_announcement: SMS_337381093
-      app_register: SMS_337381093
-      app_update_phone: SMS_337381093
+      app_register: ${ALIYUN_SMS_APP_REGISTER_TEMPLATE_CODE:SMS_337381093}
+      app_password_reset: ${ALIYUN_SMS_APP_PASSWORD_RESET_TEMPLATE_CODE:${ALIYUN_SMS_APP_REGISTER_TEMPLATE_CODE:SMS_337381093}}
+      app_wechat_mobile_bind: ${ALIYUN_SMS_APP_WECHAT_MOBILE_BIND_TEMPLATE_CODE:${ALIYUN_SMS_APP_REGISTER_TEMPLATE_CODE:SMS_337381093}}
+      app_update_phone: ${ALIYUN_SMS_APP_UPDATE_PHONE_TEMPLATE_CODE:SMS_337381093}
       # 门店升级/区域资格代理首次设置密码会传入 code、agentName 两个模板参数。
       store_agent_upgrade_password_setup: ${ALIYUN_SMS_STORE_AGENT_UPGRADE_PASSWORD_SETUP_TEMPLATE_CODE:SMS_339095070}
   phone-auth:
@@ -261,26 +267,6 @@ aliyun:
     access-key-secret: ${ALIYUN_ACCESS_KEY_SECRET:}
     mock-enabled: false
     mock-token-prefix:
-  sms-auth:
-    enabled: true
-    endpoint: dypnsapi.aliyuncs.com
-    access-key-id: ${ALIYUN_ACCESS_KEY_ID:}
-    access-key-secret: ${ALIYUN_ACCESS_KEY_SECRET:}
-    sign-name: '恒创联众'
-    template-code: '100001'
-    template-codes:
-      app_register: ${ALIYUN_SMS_AUTH_APP_REGISTER_TEMPLATE_CODE:${ALIYUN_SMS_AUTH_TEMPLATE_CODE:}}
-      app_password_reset: ${ALIYUN_SMS_AUTH_APP_PASSWORD_RESET_TEMPLATE_CODE:${ALIYUN_SMS_AUTH_APP_REGISTER_TEMPLATE_CODE:${ALIYUN_SMS_AUTH_TEMPLATE_CODE:}}}
-      app_update_phone: ${ALIYUN_SMS_AUTH_APP_UPDATE_PHONE_TEMPLATE_CODE:${ALIYUN_SMS_AUTH_TEMPLATE_CODE:}}
-    scheme-name: ${ALIYUN_SMS_AUTH_SCHEME_NAME:}
-    scheme-names:
-      app_register: ${ALIYUN_SMS_AUTH_APP_REGISTER_SCHEME_NAME:${ALIYUN_SMS_AUTH_SCHEME_NAME:}}
-      app_password_reset: ${ALIYUN_SMS_AUTH_APP_PASSWORD_RESET_SCHEME_NAME:${ALIYUN_SMS_AUTH_APP_REGISTER_SCHEME_NAME:${ALIYUN_SMS_AUTH_SCHEME_NAME:}}}
-      app_update_phone: ${ALIYUN_SMS_AUTH_APP_UPDATE_PHONE_SCHEME_NAME:${ALIYUN_SMS_AUTH_SCHEME_NAME:}}
-    country-code: 86
-    code-type: 1
-    duplicate-policy: 1
-    return-verify-code: false
 # App端token配置
 app:
   finance:
@@ -317,7 +303,7 @@ app:
       resend-interval-seconds: 60
       code-length: 6
       template-param-name: code
-      # 默认走真实阿里云短信认证服务发送验证码；只有本地不想发真实短信时，显式设置为 true。
+      # 默认走阿里云 SMS 发送验证码；只有本地不想发真实短信时，显式设置为 true。
       test-mode-enabled: ${APP_AUTH_SMS_CODE_TEST_MODE_ENABLED:false}
       test-code: 123456
 

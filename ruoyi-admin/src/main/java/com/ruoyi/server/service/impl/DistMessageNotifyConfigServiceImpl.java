@@ -28,8 +28,10 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.ArrayList;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 @Service
 @RequiredArgsConstructor
@@ -40,7 +42,7 @@ public class DistMessageNotifyConfigServiceImpl implements IDistMessageNotifyCon
     private static final String NOTICE_BAR_CONFIG_NAME = "App公告栏文案";
     private static final String NOTICE_BAR_CONFIG_REMARK = "App 首页公告栏滚动展示文案";
     private static final String CONFIG_NAME = "消息与通知全局配置";
-    private static final String CONFIG_REMARK = "统一配置APP推送、短信推送、微信消息通知场景与总开关";
+    private static final String CONFIG_REMARK = "统一配置APP推送与短信消息通知；微信通道默认关闭并保留兼容逻辑";
 
     private final DistMessageNotifyConfigMapper distMessageNotifyConfigMapper;
     private final DistMessageNotifySceneMapper distMessageNotifySceneMapper;
@@ -86,7 +88,22 @@ public class DistMessageNotifyConfigServiceImpl implements IDistMessageNotifyCon
 
         // 通道“已配置”状态来自外部能力和有效模板，不与页面保存的开关混为一谈。
         config.setAliyunConfigured(aliyunSmsService.isConfigured());
-        config.setAliyunTemplateScenes(templateStore.buildSmsTemplateScenes());
+        config.setAliyunSignName(aliyunSmsService.getSignName());
+        Set<String> providerTemplateScenes = aliyunSmsService.getConfiguredSceneCodes();
+        if (providerTemplateScenes == null) {
+            providerTemplateScenes = Set.of();
+        }
+        LinkedHashSet<String> availableSmsTemplateScenes = new LinkedHashSet<>();
+        for (DistMessageNotifySceneDTO scene : config.getSceneConfigs()) {
+            String providerTemplateCode = aliyunSmsService.getSceneTemplateCode(scene.getSceneCode());
+            scene.setSmsProviderTemplateCode(providerTemplateCode);
+            // 页面统计的是可用于该场景的模板，而不是已启用的短信通道；开关状态单独展示。
+            if (StringUtils.isNotEmpty(scene.getSmsTemplateCode())
+                || providerTemplateScenes.contains(scene.getSceneCode())) {
+                availableSmsTemplateScenes.add(scene.getSceneCode());
+            }
+        }
+        config.setAliyunTemplateScenes(new ArrayList<>(availableSmsTemplateScenes));
         ArrayList<String> wechatTemplateScenes = templateStore.buildWechatTemplateScenes();
         config.setWechatConfigured(StringUtils.isNotEmpty(weChatProperties.getAppId())
             && StringUtils.isNotEmpty(weChatProperties.getAppSecret())
@@ -144,7 +161,8 @@ public class DistMessageNotifyConfigServiceImpl implements IDistMessageNotifyCon
     }
 
     /**
-     * 发送一次性测试短信，优先复用场景模板，也支持显式传入模板编码做临时验证。
+     * 发送一次性测试短信。测试动作显式触发且受总部编辑权限保护，不受正式推送开关影响。
+     * 模板优先级为请求指定值、场景数据库覆盖值、阿里云服务端场景模板。
      */
     @Override
     public AliyunSmsSendResult sendTestSms(DistMessageNotifyTestSmsDTO dto) {
@@ -152,13 +170,18 @@ public class DistMessageNotifyConfigServiceImpl implements IDistMessageNotifyCon
             throw new ServiceException("测试短信参数不能为空");
         }
         DistMessageNotifyConfigDTO config = getRuntimeConfig();
-        if (!Boolean.TRUE.equals(config.getSmsEnabled())) {
-            throw new ServiceException("当前全局短信推送总开关未开启");
+        if (!aliyunSmsService.isConfigured()) {
+            throw new ServiceException("阿里云短信服务未就绪，请检查服务启用状态、凭据、签名和区域配置");
         }
         if (StringUtils.isNotEmpty(dto.getSceneCode())) {
-            DistMessageNotifySceneDTO scene = assertSceneSmsEnabled(config, dto.getSceneCode());
+            DistMessageNotifySceneDTO scene = config.getSceneConfigs().stream()
+                .filter(item -> dto.getSceneCode().equals(item.getSceneCode()))
+                .findFirst()
+                .orElseThrow(() -> new ServiceException("未找到通知场景配置: " + dto.getSceneCode()));
             String templateCode = StringUtils.isNotEmpty(dto.getTemplateCode())
-                ? dto.getTemplateCode() : scene.getSmsTemplateCode();
+                ? dto.getTemplateCode()
+                : (StringUtils.isNotEmpty(scene.getSmsTemplateCode())
+                    ? scene.getSmsTemplateCode() : scene.getSmsProviderTemplateCode());
             if (StringUtils.isEmpty(templateCode)) {
                 throw new ServiceException(scene.getSceneName() + "尚未配置短信模板编码");
             }

@@ -22,6 +22,7 @@ public interface IAppAuthService {
     List<AppRegistrationStoreVO> listSalesmanRegistrationStores();
     void sendRegisterSmsCode(String phoneNumber);
     void sendPasswordResetSmsCode(String phoneNumber);
+    boolean handlePasswordResetSmsReceipt(String verificationId, boolean delivered);
     com.ruoyi.server.entity.vo.AppPasswordResetChallengeVO verifyPasswordResetSmsCode(AppPasswordResetVerifyDTO dto);
     void resetPassword(AppPasswordResetDTO dto);
     void sendWechatMobileBindSmsCode(String phoneNumber);

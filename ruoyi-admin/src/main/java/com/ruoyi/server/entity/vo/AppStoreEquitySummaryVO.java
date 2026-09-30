@@ -6,6 +6,7 @@ import lombok.Data;
 import lombok.NoArgsConstructor;
 
 import java.math.BigDecimal;
+import java.time.LocalDate;
 
 /**
  * 门店股权汇总数据。
@@ -39,4 +40,7 @@ public class AppStoreEquitySummaryVO {
 
     /** 已生效记录数 */
     private Integer activeCount;
+
+    /** 最新未作废权益的生效日期；历史记录缺失生效日期时使用创建日期。 */
+    private LocalDate latestGrantTime;
 }

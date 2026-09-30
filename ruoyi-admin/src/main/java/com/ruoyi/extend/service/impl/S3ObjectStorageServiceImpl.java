@@ -312,6 +312,70 @@ public class S3ObjectStorageServiceImpl implements ObjectStorageService {
         return downloadObjectToTemporaryFile(resolveBucket(ObjectStorageAccessPolicy.PUBLIC), normalizedObjectKey);
     }
 
+    @Override
+    public ObjectStorageObjectMetadata headPublicObjectByKey(String objectKey) {
+        ensureServiceEnabled();
+        String normalizedObjectKey = normalizeObjectKey(objectKey);
+        ensureObjectKeyNotBlank(normalizedObjectKey);
+        String bucket = resolveBucket(ObjectStorageAccessPolicy.PUBLIC);
+        ensureBucketExistsIfNecessary(bucket);
+
+        HeadObjectResponse response = requireObjectExists(bucket, normalizedObjectKey);
+        if (response.contentLength() == null || response.contentLength() <= 0
+                || response.contentLength() > properties.getMaxFileSizeBytes()) {
+            throw new ServiceException("媒体文件大小不符合对象存储限制");
+        }
+
+        ObjectStorageObjectMetadata metadata = new ObjectStorageObjectMetadata();
+        metadata.setBucket(bucket);
+        metadata.setObjectKey(normalizedObjectKey);
+        metadata.setSize(response.contentLength());
+        metadata.setEtag(response.eTag());
+        metadata.setContentType(response.contentType());
+        metadata.setMetadata(response.metadata() == null ? Map.of() : response.metadata());
+        return metadata;
+    }
+
+    @Override
+    public InputStream openPublicObjectStream(ObjectStorageObjectMetadata object,
+                                              Long startInclusive, Long endInclusive) {
+        ensureServiceEnabled();
+        if (object == null || StringUtils.isBlank(object.getObjectKey())
+                || !resolveBucket(ObjectStorageAccessPolicy.PUBLIC).equals(object.getBucket())) {
+            throw new ServiceException("公开对象信息无效");
+        }
+        if (object.getSize() <= 0 || object.getSize() > properties.getMaxFileSizeBytes()) {
+            throw new ServiceException("媒体文件大小不符合对象存储限制");
+        }
+        if ((startInclusive == null) != (endInclusive == null)
+                || (startInclusive != null && (startInclusive < 0 || endInclusive < startInclusive
+                || endInclusive >= object.getSize()))) {
+            throw new ServiceException("公开对象字节范围无效");
+        }
+
+        String normalizedObjectKey = normalizeObjectKey(object.getObjectKey());
+        ensureObjectKeyNotBlank(normalizedObjectKey);
+        String bucket = resolveBucket(ObjectStorageAccessPolicy.PUBLIC);
+        ensureBucketExistsIfNecessary(bucket);
+        GetObjectRequest.Builder request = GetObjectRequest.builder()
+                .bucket(bucket)
+                .key(normalizedObjectKey);
+        if (StringUtils.isNotBlank(object.getEtag())) {
+            // HEAD 与 GET 之间对象若被替换，不得把新对象的字节误配到旧元数据对应的 Content-Range。
+            request.ifMatch(object.getEtag());
+        }
+        if (startInclusive != null) {
+            request.range("bytes=" + startInclusive + "-" + endInclusive);
+        }
+        try {
+            // ResponseInputStream 会让对象内容按需从 RustFS/COS 读取，不会先落成本地完整临时文件。
+            // 调用方必须在响应完成或客户端断开时关闭该流。
+            return getS3Client().getObject(request.build(), ResponseTransformer.toInputStream());
+        } catch (SdkException exception) {
+            throw storageException("读取公开对象失败", exception);
+        }
+    }
+
     private Path downloadObjectToTemporaryFile(String bucket, String objectKey) {
         HeadObjectResponse object = requireObjectExists(bucket, objectKey);
         if (object.contentLength() == null || object.contentLength() <= 0

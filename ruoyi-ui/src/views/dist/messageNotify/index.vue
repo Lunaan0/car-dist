@@ -5,7 +5,7 @@
         <div class="hero-panel__eyebrow">Message Control Center</div>
         <h2 class="hero-panel__title">消息与通知全局配置</h2>
         <p class="hero-panel__desc">
-          统一配置 19 类标准消息场景的触发时机、接收范围和三类渠道模板，确保全网触达规范一致。
+          统一配置 {{ form.sceneConfigs.length }} 类消息场景的触发时机、接收范围、APP 推送和短信模板。
         </p>
         <div class="hero-switches">
           <div class="hero-switch">
@@ -19,10 +19,6 @@
           <div class="hero-switch">
             <span>短信推送</span>
             <el-switch v-model="form.smsEnabled" />
-          </div>
-          <div class="hero-switch">
-            <span>微信消息</span>
-            <el-switch v-model="form.wechatEnabled" />
           </div>
         </div>
       </div>
@@ -38,10 +34,6 @@
         <div class="hero-stat">
           <span>短信模板</span>
           <strong>{{ (form.aliyunTemplateScenes || []).length }}</strong>
-        </div>
-        <div class="hero-stat">
-          <span>微信模板</span>
-          <strong>{{ (form.wechatTemplateScenes || []).length }}</strong>
         </div>
       </div>
     </div>
@@ -90,21 +82,21 @@
           <div class="readiness-list">
             <div class="readiness-item">
               <div>
-                <strong>短信</strong>
-                <p>已绑定模板场景 {{ (form.aliyunTemplateScenes || []).length }} 个</p>
+                <strong>阿里云短信</strong>
+                <p>服务端统一签名：{{ form.aliyunSignName || '未配置' }}</p>
+                <p>可用模板场景：{{ (form.aliyunTemplateScenes || []).length }} 个</p>
               </div>
-              <el-tag :type="form.aliyunConfigured ? 'success' : 'info'" effect="plain">
-                {{ form.aliyunConfigured ? '已配置' : '未配置' }}
-              </el-tag>
-            </div>
-            <div class="readiness-item">
-              <div>
-                <strong>微信订阅消息</strong>
-                <p>已绑定模板场景 {{ (form.wechatTemplateScenes || []).length }} 个</p>
+              <div class="readiness-tags">
+                <el-tag :type="form.aliyunConfigured ? 'success' : 'danger'" effect="plain">
+                  {{ form.aliyunConfigured ? '服务就绪' : '服务未就绪' }}
+                </el-tag>
+                <el-tag :type="(form.aliyunTemplateScenes || []).length ? 'success' : 'warning'" effect="plain">
+                  {{ (form.aliyunTemplateScenes || []).length ? '模板已配置' : '模板未配置' }}
+                </el-tag>
+                <el-tag :type="form.smsEnabled ? 'warning' : 'info'" effect="plain">
+                  {{ form.smsEnabled ? '正式推送已开启' : '正式推送已关闭' }}
+                </el-tag>
               </div>
-              <el-tag :type="form.wechatConfigured ? 'success' : 'info'" effect="plain">
-                {{ form.wechatConfigured ? '已配置' : '未配置' }}
-              </el-tag>
             </div>
             <div class="readiness-item">
               <div>
@@ -267,17 +259,21 @@
             <el-card shadow="hover" class="scene-section">
               <div slot="header" class="scene-section__header">
                 <span>短信模板</span>
-                <em>阿里云短信配置内容</em>
+                <em>场景模板优先，留空使用服务端默认模板</em>
               </div>
               <div class="channel-toggle">
                 <strong>启用短信推送</strong>
                 <el-switch v-model="activeScene.smsEnabled" />
               </div>
-              <el-form-item label="短信签名">
-                <el-input v-model="activeScene.smsSignName" maxlength="40" placeholder="可按场景单独维护显示签名" />
-              </el-form-item>
               <el-form-item label="模板编码">
-                <el-input v-model="activeScene.smsTemplateCode" maxlength="80" placeholder="如 SMS_123456789" />
+                <el-input
+                  v-model="activeScene.smsTemplateCode"
+                  maxlength="80"
+                  :placeholder="activeScene.smsProviderTemplateCode ? '留空使用服务端模板 ' + activeScene.smsProviderTemplateCode : '如 SMS_123456789'"
+                />
+                <p class="template-field-hint">
+                  服务端回退模板：{{ activeScene.smsProviderTemplateCode || '未配置' }}；签名统一使用上方显示的阿里云服务端签名。
+                </p>
               </el-form-item>
               <el-form-item label="示例文案">
                 <el-input
@@ -317,31 +313,6 @@
               </el-form-item>
             </el-card>
 
-            <el-card shadow="hover" class="scene-section">
-              <div slot="header" class="scene-section__header">
-                <span>微信消息模板</span>
-                <em>订阅消息模板与页面配置</em>
-              </div>
-              <div class="channel-toggle">
-                <strong>启用微信消息</strong>
-                <el-switch v-model="activeScene.wechatEnabled" />
-              </div>
-              <el-form-item label="模板 ID">
-                <el-input v-model="activeScene.wechatTemplateId" maxlength="120" />
-              </el-form-item>
-              <el-form-item label="跳转页面">
-                <el-input v-model="activeScene.wechatPagePath" maxlength="120" />
-              </el-form-item>
-              <el-form-item label="关键词示例">
-                <el-input
-                  v-model="activeScene.wechatContentExample"
-                  type="textarea"
-                  :rows="4"
-                  maxlength="300"
-                  show-word-limit
-                />
-              </el-form-item>
-            </el-card>
           </div>
         </div>
       </el-card>
@@ -428,11 +399,11 @@ const buildDefaultScenes = () => ([
     appPushTitleTemplate: '订单进度通知',
     appPushContentTemplate: '订单 {orderNo} 已完成支付，请及时跟进。',
     appPushRedirectPath: '/pages/order/detail/index',
-    smsEnabled: true,
+    smsEnabled: false,
     smsSignName: '',
     smsTemplateCode: '',
     smsContentExample: '【平台通知】订单{orderNo}已支付成功，请及时跟进。',
-    wechatEnabled: true,
+    wechatEnabled: false,
     wechatTemplateId: '',
     wechatPagePath: '/pages/order/detail/index',
     wechatContentExample: '关键词建议：订单编号、客户姓名、支付状态、提醒时间',
@@ -453,11 +424,11 @@ const buildDefaultScenes = () => ([
     appPushTitleTemplate: '售后服务提醒',
     appPushContentTemplate: '售后单 {serviceNo} 已创建，请及时安排处理。',
     appPushRedirectPath: '/pages/afterSale/detail/index',
-    smsEnabled: true,
+    smsEnabled: false,
     smsSignName: '',
     smsTemplateCode: '',
     smsContentExample: '【平台通知】售后单{serviceNo}已提交，请尽快安排处理。',
-    wechatEnabled: true,
+    wechatEnabled: false,
     wechatTemplateId: '',
     wechatPagePath: '/pages/afterSale/detail/index',
     wechatContentExample: '关键词建议：售后单号、服务类型、处理进度、客服提示',
@@ -478,11 +449,11 @@ const buildDefaultScenes = () => ([
     appPushTitleTemplate: '奖励到账提醒',
     appPushContentTemplate: '您有一笔 {rewardType} 奖励已生成，金额 {amount} 元。',
     appPushRedirectPath: '/pages/reward/index',
-    smsEnabled: true,
+    smsEnabled: false,
     smsSignName: '',
     smsTemplateCode: '',
     smsContentExample: '【平台通知】您的{rewardType}奖励已发放，金额{amount}元。',
-    wechatEnabled: true,
+    wechatEnabled: false,
     wechatTemplateId: '',
     wechatPagePath: '/pages/reward/index',
     wechatContentExample: '关键词建议：奖励名称、奖励金额、到账状态、到账时间',
@@ -503,11 +474,11 @@ const buildDefaultScenes = () => ([
     appPushTitleTemplate: '业绩播报通知',
     appPushContentTemplate: '您在 {period} 的业绩已生成，本期业绩金额 {amount} 元。',
     appPushRedirectPath: '/pages/performance/index',
-    smsEnabled: true,
+    smsEnabled: false,
     smsSignName: '',
     smsTemplateCode: '',
     smsContentExample: '【平台通知】您在{period}的业绩已生成，金额{amount}元。',
-    wechatEnabled: true,
+    wechatEnabled: false,
     wechatTemplateId: '',
     wechatPagePath: '/pages/performance/index',
     wechatContentExample: '关键词建议：统计周期、业绩金额、达成率、生成时间',
@@ -528,11 +499,11 @@ const buildDefaultScenes = () => ([
     appPushTitleTemplate: '总部公告通知',
     appPushContentTemplate: '{noticeTitle} 已发布，请及时查看公告详情。',
     appPushRedirectPath: '/pages/notice/detail/index',
-    smsEnabled: true,
+    smsEnabled: false,
     smsSignName: '',
     smsTemplateCode: '',
     smsContentExample: '【平台公告】{noticeTitle}已发布，请登录系统查看公告详情。',
-    wechatEnabled: true,
+    wechatEnabled: false,
     wechatTemplateId: '',
     wechatPagePath: '/pages/notice/detail/index',
     wechatContentExample: '关键词建议：公告标题、公告摘要、发布部门、发布时间',
@@ -569,11 +540,12 @@ const buildDefaultScenes = () => ([
 const buildDefaultForm = () => ({
   configEnabled: true,
   appPushEnabled: true,
-  smsEnabled: true,
-  wechatEnabled: true,
+  smsEnabled: false,
+  wechatEnabled: false,
   noticeBarText: '',
-  configDescription: '统一维护 19 类标准消息场景的触达规则、文案模板与推送时机',
+  configDescription: '统一维护消息场景的触达规则、文案模板与推送时机',
   aliyunConfigured: false,
+  aliyunSignName: '',
   aliyunTemplateScenes: [],
   wechatConfigured: false,
   wechatTemplateScenes: [],
@@ -678,21 +650,23 @@ export default {
         if (sceneCode === 'maintenance_appointment_change') {
           scene.sceneEnabled = true
           scene.appPushEnabled = true
-          scene.wechatEnabled = false
         }
+        // 消息中心不再开放微信消息配置，并确保旧后端返回值不会在后续保存时重新启用。
+        scene.wechatEnabled = false
         return scene
       })
       return Object.assign({}, base, data, {
         configEnabled: data.configEnabled !== undefined ? !!data.configEnabled : base.configEnabled,
         appPushEnabled: data.appPushEnabled !== undefined ? !!data.appPushEnabled : base.appPushEnabled,
         smsEnabled: data.smsEnabled !== undefined ? !!data.smsEnabled : base.smsEnabled,
-        wechatEnabled: data.wechatEnabled !== undefined ? !!data.wechatEnabled : base.wechatEnabled,
+        wechatEnabled: false,
         configDescription: data.configDescription || base.configDescription,
         noticeBarText: data.noticeBarText !== undefined ? data.noticeBarText : base.noticeBarText,
         aliyunConfigured: !!data.aliyunConfigured,
+        aliyunSignName: data.aliyunSignName || '',
         aliyunTemplateScenes: data.aliyunTemplateScenes || [],
-        wechatConfigured: !!data.wechatConfigured,
-        wechatTemplateScenes: data.wechatTemplateScenes || [],
+        wechatConfigured: false,
+        wechatTemplateScenes: [],
         sceneConfigs: sceneConfigs
       })
     },
@@ -701,7 +675,7 @@ export default {
         configEnabled: this.form.configEnabled,
         appPushEnabled: this.form.appPushEnabled,
         smsEnabled: this.form.smsEnabled,
-        wechatEnabled: this.form.wechatEnabled,
+        wechatEnabled: false,
         configDescription: this.form.configDescription,
         noticeBarText: this.form.noticeBarText,
         sceneConfigs: this.form.sceneConfigs.map(item => ({
@@ -722,7 +696,7 @@ export default {
           smsSignName: item.smsSignName,
           smsTemplateCode: item.smsTemplateCode,
           smsContentExample: item.smsContentExample,
-          wechatEnabled: item.wechatEnabled,
+          wechatEnabled: false,
           wechatTemplateId: item.wechatTemplateId,
           wechatPagePath: item.wechatPagePath,
           wechatContentExample: item.wechatContentExample,
@@ -776,16 +750,8 @@ export default {
           }
         }
         if (scene.smsEnabled) {
-          if (!scene.smsSignName || !scene.smsSignName.trim()) {
-            return `场景「${scene.sceneName}」已启用短信推送，请填写短信签名`
-          }
-          if (!scene.smsTemplateCode || !scene.smsTemplateCode.trim()) {
+          if ((!scene.smsTemplateCode || !scene.smsTemplateCode.trim()) && !scene.smsProviderTemplateCode) {
             return `场景「${scene.sceneName}」已启用短信推送，请填写模板编码`
-          }
-        }
-        if (scene.wechatEnabled) {
-          if (!scene.wechatTemplateId || !scene.wechatTemplateId.trim()) {
-            return `场景「${scene.sceneName}」已启用微信消息，请填写模板 ID`
           }
         }
       }
@@ -947,7 +913,7 @@ export default {
 
 .hero-panel__aside {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 12px;
 }
 
@@ -1042,6 +1008,13 @@ export default {
   margin: 0;
   font-size: 12px;
   color: #7c90a4;
+}
+
+.readiness-tags {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 6px;
 }
 
 .scene-switcher {
@@ -1279,7 +1252,7 @@ export default {
   }
 
   .hero-panel__aside {
-    grid-template-columns: repeat(4, minmax(0, 1fr));
+    grid-template-columns: repeat(3, minmax(0, 1fr));
   }
 }
 

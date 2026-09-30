@@ -64,11 +64,13 @@ public class AppStoreDashboardController {
         return AjaxResult.success();
     }
 
-    @Operation(summary = "查询门店人员", description = "返回当前门店待审核新人、销售主管和业务员；可按姓名、登录名或手机号搜索，并对手机号进行脱敏处理。")
+    @Operation(summary = "查询门店人员", description = "返回当前门店待审核新人、销售主管和业务员；可按姓名、登录名或手机号搜索，并按累计、本月或本周统计人员业绩。")
     @GetMapping("/employees")
     public AjaxResult employees(
-        @Parameter(description = "人员姓名、登录名或手机号关键词") @RequestParam(required = false) String keyword) {
-        return AjaxResult.success(storeDashboardService.listEmployees(getRequiredDistUserId(), keyword));
+        @Parameter(description = "人员姓名、登录名或手机号关键词") @RequestParam(required = false) String keyword,
+        @Parameter(description = "人员统计周期：cumulative-累计、month-本月、week-本周；未传时按本月统计")
+        @RequestParam(required = false) String statsPeriod) {
+        return AjaxResult.success(storeDashboardService.listEmployees(getRequiredDistUserId(), keyword, statsPeriod));
     }
 
     @Operation(summary = "查询门店人员概览", description = "返回当前门店的在职人数、当前在线人数、本月订单和本周待办任务。")

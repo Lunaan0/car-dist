@@ -77,7 +77,7 @@ public class DistEquityGrantServiceImpl extends ServiceImpl<DistEquityGrantMappe
     @Override
     public IPage<DistEquityGrantVO> listPage(DistEquityGrantPageDTO query) {
         assertEquityPermission("dist:equity:list");
-        syncGrantStatuses();
+        syncCurrentGrantStatuses();
         Page<DistEquityGrant> page = new Page<>(PageUtils.normalizePageNum(query.getPageNum()),
             PageUtils.normalizePageSize(query.getPageSize(), 10, 100));
         return page(page, buildGrantQueryWrapper(query)).convert(this::toGrantVO);
@@ -89,7 +89,7 @@ public class DistEquityGrantServiceImpl extends ServiceImpl<DistEquityGrantMappe
     @Override
     public List<DistEquityGrant> listByQuery(DistEquityGrantPageDTO query) {
         assertEquityPermission("dist:equity:export");
-        syncGrantStatuses();
+        syncCurrentGrantStatuses();
         return list(buildGrantQueryWrapper(query));
     }
 
@@ -166,7 +166,7 @@ public class DistEquityGrantServiceImpl extends ServiceImpl<DistEquityGrantMappe
     @Override
     public DistEquityGrantVO getGrantInfo(Long id) {
         assertEquityPermission("dist:equity:query");
-        syncGrantStatuses();
+        syncCurrentGrantStatuses();
         DistEquityGrant grant = getById(id);
         if (grant == null) {
             throw new ServiceException("股权期权记录不存在");
@@ -186,7 +186,7 @@ public class DistEquityGrantServiceImpl extends ServiceImpl<DistEquityGrantMappe
     @Override
     public DistEquitySummaryVO getSummary() {
         assertEquityPermission("dist:equity:query");
-        syncGrantStatuses();
+        syncCurrentGrantStatuses();
         List<DistEquityGrant> grants = list(new LambdaQueryWrapper<DistEquityGrant>()
             .select(
                 DistEquityGrant::getId,
@@ -525,7 +525,8 @@ public class DistEquityGrantServiceImpl extends ServiceImpl<DistEquityGrantMappe
     /**
      * 依据“未生效 / 锁定中 / 已激活”三段状态规则批量纠正库中状态，避免依赖定时任务。
      */
-    private void syncGrantStatuses() {
+    @Override
+    public void syncCurrentGrantStatuses() {
         LocalDate today = LocalDate.now();
         // 作废记录是终态，绝不能在每日同步时被重新激活。先找出实际发生状态转换的记录，
         // 再在更新成功后发送一次状态更新通知，避免“无变化的轮询”反复打扰持有人和店长。
@@ -603,7 +604,10 @@ public class DistEquityGrantServiceImpl extends ServiceImpl<DistEquityGrantMappe
      * 生效日大于今天为待生效，解锁日大于今天为锁定中，其余均为已激活。
      */
     private String resolveGrantStatus(LocalDate effectiveDate, LocalDate unlockDate) {
-        LocalDate today = LocalDate.now();
+        return resolveGrantStatus(effectiveDate, unlockDate, LocalDate.now());
+    }
+
+    static String resolveGrantStatus(LocalDate effectiveDate, LocalDate unlockDate, LocalDate today) {
         if (effectiveDate != null && effectiveDate.isAfter(today)) {
             return STATUS_PENDING_EFFECTIVE;
         }

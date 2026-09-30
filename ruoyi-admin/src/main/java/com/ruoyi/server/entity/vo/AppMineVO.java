@@ -53,6 +53,10 @@ public class AppMineVO {
         private String promotionCode;
         @Schema(description = "是否具备生成和使用推广码的有效资格")
         private Boolean canPromote;
+        @Schema(description = "推广资格办理状态：deposit_required/contract_required/active/unavailable", example = "contract_required")
+        private String promotionActivationState;
+        @Schema(description = "当前推广资格对应的定金订单；待签约时用于定位签约中心合同")
+        private Long qualificationOrderId;
     }
 
     @Data

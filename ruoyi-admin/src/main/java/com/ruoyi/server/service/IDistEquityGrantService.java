@@ -23,6 +23,12 @@ import java.util.List;
 public interface IDistEquityGrantService extends IService<DistEquityGrant> {
 
     /**
+     * 按生效日期和解锁日期同步未作废记录的当前状态。
+     * 作废记录是终态；只有数据库状态确实发生变化时才发送状态通知。
+     */
+    void syncCurrentGrantStatuses();
+
+    /**
      * 分页查询发放记录，并同步当前自然日对应的权益状态。
      *
      * @param query 筛选与分页条件

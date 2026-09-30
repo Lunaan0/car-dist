@@ -255,8 +255,9 @@ public class MessageNotifyConfigAssembler {
         DistMessageNotifyConfigDTO config = new DistMessageNotifyConfigDTO();
         config.setConfigEnabled(true);
         config.setAppPushEnabled(true);
-        config.setSmsEnabled(true);
-        config.setWechatEnabled(true);
+        // 外部通道只在总部明确配置并启用后发送，首次初始化不得直接触发短信或微信消息。
+        config.setSmsEnabled(false);
+        config.setWechatEnabled(false);
         config.setSceneConfigs(buildDefaultScenes());
         config.setConfigDescription(CONFIG_DESCRIPTION);
         config.setNoticeBarText(noticeBarText);
@@ -280,8 +281,8 @@ public class MessageNotifyConfigAssembler {
         }
         config.setConfigEnabled(intToBool(dbConfig.getConfigEnabled(), true));
         config.setAppPushEnabled(intToBool(dbConfig.getAppPushEnabled(), true));
-        config.setSmsEnabled(intToBool(dbConfig.getSmsEnabled(), true));
-        config.setWechatEnabled(intToBool(dbConfig.getWechatEnabled(), true));
+        config.setSmsEnabled(intToBool(dbConfig.getSmsEnabled(), false));
+        config.setWechatEnabled(intToBool(dbConfig.getWechatEnabled(), false));
 
         Map<String, DistMessageNotifySceneDTO> parsedMap = new LinkedHashMap<>();
         if (dbScenes != null) {
@@ -294,9 +295,7 @@ public class MessageNotifyConfigAssembler {
         List<DistMessageNotifySceneDTO> scenes = new ArrayList<>();
         for (String sceneCode : SCENE_ORDER) {
             boolean appEnabled = !"exception".equals(sceneCode);
-            boolean externalChannelEnabled = isExternalChannelEnabled(sceneCode);
-            DistMessageNotifySceneDTO target = buildScene(sceneCode, appEnabled,
-                externalChannelEnabled, externalChannelEnabled);
+            DistMessageNotifySceneDTO target = buildScene(sceneCode, appEnabled, false, false);
             mergeScene(target, parsedMap.get(sceneCode));
             if ("maintenance_appointment_change".equals(sceneCode)) {
                 target.setSceneEnabled(true);
@@ -422,8 +421,7 @@ public class MessageNotifyConfigAssembler {
         List<DistMessageNotifySceneDTO> scenes = new ArrayList<>();
         for (String sceneCode : SCENE_ORDER) {
             boolean appEnabled = !"exception".equals(sceneCode);
-            boolean externalChannelEnabled = isExternalChannelEnabled(sceneCode);
-            scenes.add(buildScene(sceneCode, appEnabled, externalChannelEnabled, externalChannelEnabled));
+            scenes.add(buildScene(sceneCode, appEnabled, false, false));
         }
         return scenes;
     }
@@ -686,18 +684,6 @@ public class MessageNotifyConfigAssembler {
         return scene;
     }
 
-    private boolean isExternalChannelEnabled(String sceneCode) {
-        return !"exception".equals(sceneCode)
-            && !"maintenance_appointment_change".equals(sceneCode)
-            && !"technician_order_assignment".equals(sceneCode)
-            && !"technician_order_reminder".equals(sceneCode)
-            && !"vehicle_maintenance_due".equals(sceneCode)
-            && !"store_staff_application".equals(sceneCode)
-            && !"store_agent_upgrade_submitted".equals(sceneCode)
-            && !"marketing_manager_application_result".equals(sceneCode)
-            && !REPAYMENT_SCENES.containsKey(sceneCode);
-    }
-
     private String sceneName(String sceneCode) {
         RepaymentSceneDefinition repaymentScene = REPAYMENT_SCENES.get(sceneCode);
         if ("store_staff_application".equals(sceneCode)) return "门店新人申请";
@@ -831,11 +817,11 @@ public class MessageNotifyConfigAssembler {
         dto.setAppPushTitleTemplate(scene.getAppPushTitleTemplate());
         dto.setAppPushContentTemplate(scene.getAppPushContentTemplate());
         dto.setAppPushRedirectPath(scene.getAppPushRedirectPath());
-        dto.setSmsEnabled(intToBool(scene.getSmsEnabled(), true));
+        dto.setSmsEnabled(intToBool(scene.getSmsEnabled(), false));
         dto.setSmsSignName(scene.getSmsSignName());
         dto.setSmsTemplateCode(scene.getSmsTemplateCode());
         dto.setSmsContentExample(scene.getSmsContentExample());
-        dto.setWechatEnabled(intToBool(scene.getWechatEnabled(), true));
+        dto.setWechatEnabled(intToBool(scene.getWechatEnabled(), false));
         dto.setWechatTemplateId(scene.getWechatTemplateId());
         dto.setWechatPagePath(scene.getWechatPagePath());
         dto.setWechatContentExample(scene.getWechatContentExample());

@@ -39,7 +39,7 @@ public class AppStoreEquityController {
         return AjaxResult.success(summary);
     }
 
-    @Operation(summary = "查询门店股权发放记录", description = "根据当前店长登录态分页返回其所属门店的股权发放记录，按创建时间倒序排列。")
+    @Operation(summary = "查询门店股权发放记录", description = "根据当前店长登录态分页返回其所属门店的股权发放记录，按生效日期、创建时间和记录编号倒序排列。")
     @GetMapping("/grants")
     public AjaxResult grants(
         @Parameter(description = "页码，默认1") @RequestParam(defaultValue = "1") Integer pageNum,

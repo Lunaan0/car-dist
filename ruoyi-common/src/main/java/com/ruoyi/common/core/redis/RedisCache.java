@@ -14,6 +14,7 @@ import org.springframework.data.redis.core.HashOperations;
 import org.springframework.data.redis.core.RedisTemplate;
 import org.springframework.data.redis.core.ValueOperations;
 import org.springframework.data.redis.core.script.DefaultRedisScript;
+import org.springframework.data.redis.serializer.StringRedisSerializer;
 import org.springframework.stereotype.Component;
 
 /**
@@ -27,6 +28,40 @@ public class RedisCache
 {
     private static final DefaultRedisScript<Long> DELETE_IF_VALUE_MATCHES = new DefaultRedisScript<>(
         "if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('del', KEYS[1]) else return 0 end", Long.class);
+    private static final DefaultRedisScript<Long> SET_VALUE_AND_DELETE_COUNTER = new DefaultRedisScript<>(
+        "redis.call('set', KEYS[1], ARGV[1], 'EX', ARGV[2]); redis.call('del', KEYS[2]); return 1", Long.class);
+    private static final DefaultRedisScript<Long> VERIFY_AND_CONSUME_WITH_FAILURE_LIMIT = new DefaultRedisScript<>(
+        "local value = redis.call('get', KEYS[1]); " +
+            "if not value then return 0 end; " +
+            "if value == ARGV[1] then redis.call('del', KEYS[1]); redis.call('del', KEYS[2]); return 1 end; " +
+            "local failures = redis.call('incr', KEYS[2]); " +
+            "if failures == 1 then redis.call('expire', KEYS[2], ARGV[3]) end; " +
+            "if failures >= tonumber(ARGV[2]) then redis.call('del', KEYS[1]); redis.call('del', KEYS[2]); return 2 end; " +
+            "return -1", Long.class);
+    private static final DefaultRedisScript<Long> CREATE_PENDING_SMS_VERIFICATION = new DefaultRedisScript<>(
+        "if redis.call('exists', KEYS[1]) == 1 then return 0 end; " +
+            "redis.call('set', KEYS[1], ARGV[1], 'EX', ARGV[3]); " +
+            "redis.call('set', KEYS[2], ARGV[2], 'EX', ARGV[3]); " +
+            "redis.call('set', KEYS[3], 'PENDING', 'EX', ARGV[3]); return 1", Long.class);
+    private static final DefaultRedisScript<Long> ACTIVATE_SMS_VERIFICATION = new DefaultRedisScript<>(
+        "if redis.call('get', KEYS[1]) ~= ARGV[1] then return 0 end; " +
+            "local state = redis.call('get', KEYS[3]); " +
+            "if state == 'ACTIVE' or state == 'DELIVERED' then return 1 end; " +
+            "if state ~= 'PENDING' then return 0 end; redis.call('set', KEYS[3], 'ACTIVE', 'KEEPTTL'); return 1", Long.class);
+    private static final DefaultRedisScript<Long> VERIFY_SMS_VERIFICATION = new DefaultRedisScript<>(
+        "if redis.call('get', KEYS[1]) ~= ARGV[1] then return 0 end; " +
+            "local state = redis.call('get', KEYS[3]); if state == 'PENDING' then return 3 end; " +
+            "if state == 'DELIVERY_FAILED' then return 4 end; if state ~= 'ACTIVE' and state ~= 'DELIVERED' then return 0 end; " +
+            "local value = redis.call('get', KEYS[2]); if not value then return 0 end; " +
+            "if value == ARGV[2] then redis.call('del', KEYS[1]); redis.call('del', KEYS[2]); redis.call('del', KEYS[3]); redis.call('del', KEYS[4]); return 1 end; " +
+            "local failures = redis.call('incr', KEYS[4]); if failures == 1 then redis.call('expire', KEYS[4], ARGV[4]) end; " +
+            "if failures >= tonumber(ARGV[3]) then redis.call('del', KEYS[1]); redis.call('del', KEYS[2]); redis.call('del', KEYS[3]); redis.call('del', KEYS[4]); return 2 end; return -1", Long.class);
+    private static final DefaultRedisScript<Long> MARK_SMS_DELIVERY = new DefaultRedisScript<>(
+        "local state = redis.call('get', KEYS[1]); if not state then return 0 end; " +
+            "if ARGV[1] == 'DELIVERED' then if state == 'ACTIVE' then redis.call('set', KEYS[1], 'DELIVERED', 'KEEPTTL') end; return 1 end; " +
+            "if state == 'ACTIVE' or state == 'PENDING' then redis.call('set', KEYS[1], 'DELIVERY_FAILED', 'KEEPTTL'); redis.call('del', KEYS[2]); return 1 end; return 1", Long.class);
+    private static final DefaultRedisScript<String> GET_SMS_VERIFICATION_INDEX = new DefaultRedisScript<>(
+        "return redis.call('get', KEYS[1])", String.class);
 
     @Autowired
     public RedisTemplate redisTemplate;
@@ -86,6 +121,73 @@ public class RedisCache
     {
         Long deleted = (Long) redisTemplate.execute(DELETE_IF_VALUE_MATCHES, Collections.singletonList(key), expectedValue);
         return deleted != null && deleted > 0;
+    }
+
+    /**
+     * 原子保存一次性验证码并清除上一轮验证码的错误计数，避免新验证码继承旧验证码的失败次数。
+     */
+    public <T> void setCacheObjectAndDeleteCounter(final String key, final T value, final long timeout,
+                                                   final TimeUnit timeUnit, final String counterKey)
+    {
+        redisTemplate.execute(SET_VALUE_AND_DELETE_COUNTER, List.of(key, counterKey), value, timeUnit.toSeconds(timeout));
+    }
+
+    /**
+     * 原子校验并消费一次性值；错误时计数，达到上限后同时删除一次性值和计数器。
+     *
+     * <p>返回 1 表示校验成功并已消费，0 表示一次性值不存在，-1 表示校验错误但尚未达到上限，
+     * 2 表示本次错误已达到失败上限并作废一次性值。</p>
+     */
+    public long verifyAndConsumeCacheObject(final String key, final String counterKey, final String submittedValue,
+                                            final long maxFailures, final long counterTimeout,
+                                            final TimeUnit timeUnit)
+    {
+        Long result = (Long) redisTemplate.execute(
+            VERIFY_AND_CONSUME_WITH_FAILURE_LIMIT,
+            List.of(key, counterKey),
+            submittedValue,
+            maxFailures,
+            timeUnit.toSeconds(counterTimeout)
+        );
+        return result == null ? 0L : result;
+    }
+
+    public boolean createPendingSmsVerification(String indexKey, String verificationId, String codeKey,
+                                                String code, String stateKey, long ttlSeconds)
+    {
+        Long result = (Long) redisTemplate.execute(CREATE_PENDING_SMS_VERIFICATION, new StringRedisSerializer(), null,
+            List.of(indexKey, codeKey, stateKey), verificationId, code, String.valueOf(ttlSeconds));
+        return result != null && result == 1L;
+    }
+
+    public boolean activateSmsVerification(String indexKey, String verificationId, String stateKey)
+    {
+        Long result = (Long) redisTemplate.execute(ACTIVATE_SMS_VERIFICATION, new StringRedisSerializer(), null,
+            List.of(indexKey, stateKey, stateKey), verificationId);
+        return result != null && result == 1L;
+    }
+
+    public long verifyAndConsumeSmsVerification(String indexKey, String verificationId, String codeKey,
+                                                 String stateKey, String counterKey, String submittedCode,
+                                                 long maxFailures, long counterTimeoutSeconds)
+    {
+        Long result = (Long) redisTemplate.execute(VERIFY_SMS_VERIFICATION, new StringRedisSerializer(), null,
+            List.of(indexKey, codeKey, stateKey, counterKey), verificationId, submittedCode,
+            String.valueOf(maxFailures), String.valueOf(counterTimeoutSeconds));
+        return result == null ? 0L : result;
+    }
+
+    public boolean markSmsVerificationDelivery(String stateKey, String codeKey, boolean delivered)
+    {
+        Long result = (Long) redisTemplate.execute(MARK_SMS_DELIVERY, new StringRedisSerializer(), null, List.of(stateKey, codeKey),
+            delivered ? "DELIVERED" : "DELIVERY_FAILED");
+        return result != null && result == 1L;
+    }
+
+    public String getSmsVerificationIndex(String indexKey)
+    {
+        return (String) redisTemplate.execute(GET_SMS_VERIFICATION_INDEX, new StringRedisSerializer(),
+            new StringRedisSerializer(), List.of(indexKey));
     }
 
     /**

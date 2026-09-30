@@ -15,7 +15,7 @@ export function getMaterial(id) {
   })
 }
 
-// 素材表保存 OSS 稳定地址；页面回显前获取短时签名读取地址，避免浏览器直接访问对象失败。
+// 素材表保存公开对象稳定地址；页面回显前由后端校验目录并转换为当前业务服务的公开代理地址。
 export function getMaterialMediaPreviewUrl(objectUrl) {
   return request({
     url: '/dist-material/media-preview-url',

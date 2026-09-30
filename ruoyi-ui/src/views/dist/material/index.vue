@@ -44,8 +44,8 @@
     <el-table v-loading="loading" :data="materialList" border class="material-table">
       <el-table-column label="封面" width="110" align="center">
         <template slot-scope="scope">
-          <el-image v-if="scope.row.coverPreviewUrl" :src="scope.row.coverPreviewUrl" fit="cover" class="thumb" :preview-src-list="[scope.row.coverPreviewUrl]" />
-          <div v-else class="thumb-placeholder">{{ scope.row.coverUrl ? '加载中' : '暂无封面' }}</div>
+          <el-image v-if="scope.row.coverPreviewUrl" :src="scope.row.coverPreviewUrl" fit="cover" class="thumb" :preview-src-list="[scope.row.coverPreviewUrl]" @error="onListCoverPreviewError(scope.row)" />
+          <div v-else class="thumb-placeholder">{{ scope.row.coverUrl ? (scope.row.coverPreviewError ? '封面加载失败' : '加载中') : '暂无封面' }}</div>
         </template>
       </el-table-column>
       <el-table-column label="素材标题" prop="title" min-width="180" show-overflow-tooltip />
@@ -195,7 +195,8 @@
               <el-upload :show-file-list="false" accept="image/jpeg,image/png,image/webp" :http-request="request => uploadMedia(request, 'coverUrl')">
                 <el-button size="small" icon="el-icon-upload">上传封面</el-button>
               </el-upload>
-              <el-image v-if="formMediaPreviewUrls.coverUrl" :src="formMediaPreviewUrls.coverUrl" fit="cover" class="form-cover-preview" />
+              <el-image v-if="formMediaPreviewUrls.coverUrl" :src="formMediaPreviewUrls.coverUrl" fit="cover" class="form-cover-preview" @error="onFormMediaPreviewError('coverUrl')" />
+              <div v-if="formMediaPreviewErrors.coverUrl" class="media-preview-error">封面预览加载失败</div>
             </el-form-item>
           </el-col>
 
@@ -205,7 +206,8 @@
                 <el-upload :show-file-list="false" accept="image/jpeg,image/png,image/webp" :http-request="request => uploadMedia(request, 'contentUrl')">
                   <el-button size="small" icon="el-icon-upload">上传海报原图</el-button>
                 </el-upload>
-                <el-image v-if="formMediaPreviewUrls.contentUrl" :src="formMediaPreviewUrls.contentUrl" fit="contain" class="form-content-preview" />
+                <el-image v-if="formMediaPreviewUrls.contentUrl" :src="formMediaPreviewUrls.contentUrl" fit="contain" class="form-content-preview" @error="onFormMediaPreviewError('contentUrl')" />
+                <div v-if="formMediaPreviewErrors.contentUrl" class="media-preview-error">海报预览加载失败</div>
               </el-form-item>
             </el-col>
           </template>
@@ -216,7 +218,8 @@
                 <el-upload :show-file-list="false" accept="video/mp4" :http-request="request => uploadMedia(request, 'contentUrl')">
                   <el-button size="small" icon="el-icon-upload">上传 MP4 视频</el-button>
                 </el-upload>
-                <video v-if="formMediaPreviewUrls.contentUrl" :src="formMediaPreviewUrls.contentUrl" controls preload="metadata" class="form-content-preview" />
+                <video v-if="formMediaPreviewUrls.contentUrl" :src="formMediaPreviewUrls.contentUrl" controls preload="metadata" class="form-content-preview" @error="onFormMediaPreviewError('contentUrl')" />
+                <div v-if="formMediaPreviewErrors.contentUrl" class="media-preview-error">视频预览加载失败</div>
               </el-form-item>
             </el-col>
           </template>
@@ -413,11 +416,12 @@ export default {
       materialList: [],
       featureTagValues: [],
       featureTagInput: '',
-      // 预签名地址只用于当前页面回显，素材表仍保存稳定 OSS 地址，不能将会过期的地址参与保存。
+      // 素材表保存稳定公开地址，页面预览使用应用代理 URL，不把 RustFS 内网地址交给浏览器。
       formMediaPreviewUrls: {
         coverUrl: '',
         contentUrl: ''
       },
+      formMediaPreviewErrors: { coverUrl: false, contentUrl: false },
       mediaPreviewUrlCache: {},
       formOptions: {
         applicableModels: []
@@ -646,6 +650,7 @@ export default {
       this.featureTagValues = []
       this.featureTagInput = ''
       this.formMediaPreviewUrls = { coverUrl: '', contentUrl: '' }
+      this.formMediaPreviewErrors = { coverUrl: false, contentUrl: false }
       this.open = true
     },
     handleEdit(row) {
@@ -670,21 +675,38 @@ export default {
         return Promise.resolve(this.mediaPreviewUrlCache[objectUrl])
       }
       return getMaterialMediaPreviewUrl(objectUrl).then(response => {
-        const previewUrl = response.data || ''
-        // 空字符串也要缓存：OSS 未配置或预览不可用时，避免列表每次刷新都重复请求并刷屏提示。
+        const previewUrl = this.normalizeMaterialMediaUrl(response.data || '')
+        // 空字符串也要缓存：对象存储未配置或预览不可用时，避免刷新列表重复请求。
         this.$set(this.mediaPreviewUrlCache, objectUrl, previewUrl)
         return previewUrl
       })
     },
+    normalizeMaterialMediaUrl(url) {
+      if (!url) return ''
+      const apiBase = String(process.env.VUE_APP_BASE_API || '').replace(/\/+$/, '')
+      const apiOrigin = /^https?:\/\//i.test(apiBase) ? apiBase : `${window.location.origin}${apiBase}`
+      if (url.startsWith('/app/storage/public/')) return `${apiOrigin}${url}`
+      const loopbackHost = /^https?:\/\/(?:localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\])(?::\d+)?(?=\/|$)/i
+      if (!loopbackHost.test(url)) return url
+      return apiOrigin ? url.replace(loopbackHost, apiOrigin) : url
+    },
     resolveListCoverPreviewUrls(materials) {
       materials.forEach(material => {
         this.$set(material, 'coverPreviewUrl', '')
+        this.$set(material, 'coverPreviewError', false)
         this.getMediaPreviewUrl(material.coverUrl).then(previewUrl => {
           if (this.materialList.indexOf(material) !== -1) {
             this.$set(material, 'coverPreviewUrl', previewUrl)
+            this.$set(material, 'coverPreviewError', Boolean(material.coverUrl && !previewUrl))
           }
-        }).catch(() => {})
+        }).catch(() => {
+          if (this.materialList.indexOf(material) !== -1) this.$set(material, 'coverPreviewError', true)
+        })
       })
+    },
+    onListCoverPreviewError(material) {
+      this.$set(material, 'coverPreviewUrl', '')
+      this.$set(material, 'coverPreviewError', true)
     },
     resolveFormMediaPreviewUrls() {
       this.resolveFormMediaPreviewUrl('coverUrl')
@@ -693,12 +715,20 @@ export default {
     resolveFormMediaPreviewUrl(field) {
       const objectUrl = this.form[field]
       this.formMediaPreviewUrls[field] = ''
+      this.formMediaPreviewErrors[field] = false
       this.getMediaPreviewUrl(objectUrl).then(previewUrl => {
         // 异步请求返回时再次比对原始地址，避免旧文件的地址覆盖刚上传文件的回显。
         if (this.form[field] === objectUrl) {
           this.formMediaPreviewUrls[field] = previewUrl
+          this.formMediaPreviewErrors[field] = Boolean(objectUrl && !previewUrl)
         }
-      }).catch(() => {})
+      }).catch(() => {
+        if (this.form[field] === objectUrl) this.formMediaPreviewErrors[field] = Boolean(objectUrl)
+      })
+    },
+    onFormMediaPreviewError(field) {
+      this.formMediaPreviewUrls[field] = ''
+      this.formMediaPreviewErrors[field] = true
     },
     parseFeatureTags(value) {
       const tags = []
@@ -959,6 +989,12 @@ export default {
   border: 1px solid #dcdfe6;
   border-radius: 4px;
   background: #f5f7fa;
+}
+
+.media-preview-error {
+  margin-top: 8px;
+  color: #909399;
+  font-size: 12px;
 }
 
 .uploaded-media-name {

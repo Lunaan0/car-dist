@@ -165,7 +165,7 @@ public class AppUserController {
         return AjaxResult.success();
     }
 
-    @Operation(summary = "发送改绑手机号短信认证验证码", description = "向新的手机号发送阿里云短信认证服务验证码，用于改绑手机号校验。")
+    @Operation(summary = "发送改绑手机号短信验证码", description = "通过阿里云短信服务向新的手机号发送验证码，用于改绑手机号校验。")
     @PostMapping("/phone/sms-code/send")
     public AjaxResult sendUpdatePhoneSmsCode(@Valid @RequestBody AppSmsCodeSendDTO dto) {
         // 改绑验证码只能由已登录用户申请，避免匿名请求滥用短信额度向任意号码发送验证码。

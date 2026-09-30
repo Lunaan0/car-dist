@@ -47,6 +47,9 @@ public class DistMessageNotifySceneDTO {
 
     private String smsTemplateCode;
 
+    /** 服务端按场景配置的模板回退值，只读展示；空的 smsTemplateCode 才会使用此值。 */
+    private String smsProviderTemplateCode;
+
     private String smsContentExample;
 
     @NotNull(message = "通知场景的微信消息开关不能为空")

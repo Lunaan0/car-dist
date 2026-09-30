@@ -49,6 +49,16 @@ public class AliyunSmsServiceImpl implements AliyunSmsService {
     }
 
     @Override
+    public String getSignName() {
+        return aliyunSmsProperties.getSignName();
+    }
+
+    @Override
+    public String getSceneTemplateCode(String sceneCode) {
+        return aliyunSmsProperties.getTemplateCode(sceneCode);
+    }
+
+    @Override
     public AliyunSmsSendResult sendSms(String phoneNumber, String templateCode, Map<String, String> templateParams, String outId) {
         validateProviderReady();
         if (StringUtils.isEmpty(phoneNumber)) {

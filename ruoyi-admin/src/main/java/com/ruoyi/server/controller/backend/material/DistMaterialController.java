@@ -34,6 +34,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 import org.springframework.http.MediaType;
 import org.springframework.web.multipart.MultipartFile;
+import org.springframework.web.util.UriUtils;
 
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
@@ -108,11 +109,11 @@ public class DistMaterialController {
     }
 
     /**
-     * 为已保存的营销素材生成短时 OSS 读取地址。
+     * 为已保存的营销素材生成稳定的业务服务代理地址。
      *
      * <p>历史表中保存的是公开桶稳定地址，管理端回显时不能直接依赖该地址可被浏览器访问。
-     * 这里先从稳定地址解析对象键并限制到营销素材目录，再由 OSS 生成签名读取地址；签名地址
-     * 只用于当前页面回显，不能回写到素材表，避免有效期结束后再次造成图片或视频加载失败。</p>
+     * 这里先从稳定地址解析对象键并限制到营销素材目录，再返回公开对象代理地址；客户端不能直接
+     * 访问 RustFS 内部主机，代理地址也不会因短时签名过期而失效。</p>
      */
     @PreAuthorize("@ss.hasPermi('dist:material:query')")
     @GetMapping("/media-preview-url")
@@ -122,7 +123,10 @@ public class DistMaterialController {
             if (!objectKey.startsWith(MATERIAL_MEDIA_FOLDER + "/")) {
                 throw new ServiceException("不允许读取非营销素材文件");
             }
-            return Result.success(objectStorageService.createPresignedGetUrl(null, objectKey));
+            // getPublicObjectUrl 会检查公开对象仍然存在；回显时固定返回业务服务代理路径，
+            // 避免把部署配置中的 localhost 或 RustFS 内网域名传给管理端浏览器。
+            objectStorageService.getPublicObjectUrl(objectKey);
+            return Result.success("/app/storage/public/" + UriUtils.encodePath(objectKey, StandardCharsets.UTF_8));
         } catch (ServiceException exception) {
             if (!isObjectStorageUnavailable(exception)) {
                 throw exception;
