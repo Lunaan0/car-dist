@@ -18,6 +18,9 @@ public class AppStoreRenewalReminderVO {
     @Schema(description = "保单台账ID，作为列表主键", example = "2001")
     private Long id;
 
+    @Schema(description = "所属购车订单ID，用于打开门店订单详情", example = "1001")
+    private Long orderId;
+
     @Schema(description = "客户姓名", example = "李先生")
     private String customerName;
 

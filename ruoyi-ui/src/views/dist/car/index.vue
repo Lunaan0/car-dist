@@ -91,9 +91,9 @@
       @pagination="getList"
     />
 
-    <el-dialog :title="modelDialogTitle" :visible.sync="modelOpen" width="760px" append-to-body>
+    <el-dialog :title="modelDialogTitle" :visible.sync="modelOpen" width="760px" custom-class="model-form-dialog" append-to-body>
       <el-form ref="modelForm" :model="modelForm" :rules="modelRules" label-width="100px">
-        <el-row :gutter="16">
+        <el-row class="model-form-grid" :gutter="16">
           <el-col :span="12">
             <el-form-item label="车型编码" prop="code">
               <el-input v-model.trim="modelForm.code" maxlength="32" placeholder="如 XRS7" />
@@ -153,7 +153,7 @@
           </el-col>
           <el-col :span="24">
             <el-form-item label="封面图" prop="imagePath">
-              <CarModelCoverUpload v-model="modelForm.imagePath" />
+              <CarModelCoverUpload v-model="modelForm.imagePath" :original-path.sync="modelForm.originalImagePath" />
             </el-form-item>
           </el-col>
           <el-col :span="12">
@@ -343,7 +343,7 @@
           </el-col>
           <el-col :span="24">
             <el-form-item label="版本展示图">
-              <CarModelCoverUpload v-model="variantForm.imagePath" label="版本展示图" />
+              <CarModelCoverUpload v-model="variantForm.imagePath" :original-path.sync="variantForm.originalImagePath" label="版本展示图" />
               <div class="form-tip">选填；未设置时 App 使用车型封面图。</div>
             </el-form-item>
           </el-col>
@@ -551,6 +551,7 @@ export default {
         code: '',
         name: '',
         imagePath: '',
+        originalImagePath: '',
         brand: '',
         category: '',
         description: '',
@@ -566,6 +567,7 @@ export default {
         modelId: undefined,
         name: '',
         imagePath: '',
+        originalImagePath: '',
         priceYuan: 0,
         vehicleCostYuan: undefined,
         licenseCostYuan: undefined,
@@ -838,6 +840,7 @@ export default {
         modelId: this.currentModel.id,
         name: row.name,
         imagePath: row.imagePath || '',
+        originalImagePath: row.originalImagePath || '',
         priceYuan: this.centsNumber(row.priceCents),
         vehicleCostYuan: this.centsOptionalNumber(row.vehicleCostCents),
         licenseCostYuan: this.centsOptionalNumber(row.licenseCostCents),
@@ -893,6 +896,7 @@ export default {
           modelId: this.variantForm.modelId,
           name: this.variantForm.name,
           imagePath: this.variantForm.imagePath || null,
+          originalImagePath: this.variantForm.originalImagePath || null,
           priceCents: this.yuanToCents(this.variantForm.priceYuan),
           vehicleCostCents: this.yuanToOptionalCents(this.variantForm.vehicleCostYuan),
           licenseCostCents: this.yuanToOptionalCents(this.variantForm.licenseCostYuan),
@@ -1285,6 +1289,49 @@ export default {
 </style>
 
 <style>
+/* 新增/编辑车型弹窗使用固定两列布局，避免品牌输入状态变化影响后续字段的自动换行。 */
+.model-form-dialog .model-form-grid {
+  display: grid;
+  direction: ltr;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  column-gap: 16px;
+  margin-left: 0;
+  margin-right: 0;
+}
+
+.model-form-dialog .model-form-grid > .el-col {
+  float: none !important;
+  display: block !important;
+  width: auto !important;
+  min-width: 0;
+  padding-left: 0 !important;
+  padding-right: 0 !important;
+}
+
+.model-form-dialog .model-form-grid > .el-col.el-col-24 {
+  grid-column: 1 / -1;
+}
+
+/* 固定车型基础字段的左右列，避免弹窗继承外层文字方向后出现列顺序翻转。 */
+.model-form-dialog .model-form-grid > .el-col:nth-child(odd):nth-child(-n+6) {
+  grid-column: 1 !important;
+}
+
+.model-form-dialog .model-form-grid > .el-col:nth-child(even):nth-child(-n+6) {
+  grid-column: 2 !important;
+}
+
+@media (max-width: 768px) {
+  .model-form-dialog .model-form-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .model-form-dialog .model-form-grid > .el-col.el-col-12,
+  .model-form-dialog .model-form-grid > .el-col.el-col-24 {
+    grid-column: 1 !important;
+  }
+}
+
 /* 版本配置弹窗 append-to-body 后不带当前组件的 scoped 属性，必须使用弹窗级全局规则。
  * 通过 Grid 固定每个字段所在的列，彻底覆盖 Element UI el-col 的 float 布局。 */
 .variant-form-dialog .variant-form-grid {

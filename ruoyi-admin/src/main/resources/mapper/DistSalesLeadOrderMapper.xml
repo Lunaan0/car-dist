@@ -32,4 +32,92 @@
         WHERE relation.lead_id = #{leadId}
         ORDER BY order_time DESC, relation.id DESC
     </select>
+
+    <select id="selectCompletedPage" resultType="com.ruoyi.server.entity.domain.DistSalesLead">
+        SELECT sales_lead.*
+        FROM dist_sales_lead sales_lead
+        WHERE sales_lead.store_id = #{storeId}
+          AND sales_lead.assigned_salesman_id = #{salesmanId}
+          AND sales_lead.lead_status = 'ordered'
+        <if test="query.source != null and query.source != ''">
+          AND sales_lead.source = #{query.source}
+        </if>
+        <if test="query.leadLevel != null and query.leadLevel != ''">
+          AND sales_lead.lead_level = #{query.leadLevel}
+        </if>
+        <if test="query.keyword != null and query.keyword != ''">
+          AND (sales_lead.customer_name LIKE CONCAT('%', #{query.keyword}, '%')
+               OR sales_lead.customer_phone LIKE CONCAT('%', #{query.keyword}, '%'))
+        </if>
+        AND EXISTS (
+            SELECT 1
+            FROM dist_sales_lead_order relation
+            INNER JOIN car_order orders ON orders.id = relation.order_id
+            LEFT JOIN car_order_info info ON info.order_id = orders.id
+            LEFT JOIN car_variant variant ON variant.id = info.variant_id
+            LEFT JOIN car_model model ON model.id = variant.model_id
+            WHERE relation.lead_id = sales_lead.id
+              AND relation.order_type = 'new_car'
+              AND orders.order_type = 'new_car'
+              AND orders.order_status != 'canceled'
+            <if test="query.vehicleBrand != null and query.vehicleBrand != ''">
+              AND model.brand = #{query.vehicleBrand}
+            </if>
+            <if test="query.purchaseStartDate != null">
+              AND DATE(COALESCE(info.purchase_date, orders.delivered_time, orders.order_paid_time, orders.create_time)) &gt;= #{query.purchaseStartDate}
+            </if>
+            <if test="query.purchaseEndDate != null">
+              AND DATE(COALESCE(info.purchase_date, orders.delivered_time, orders.order_paid_time, orders.create_time)) &lt;= #{query.purchaseEndDate}
+            </if>
+            <if test="query.orderStatus != null and query.orderStatus != ''">
+              AND orders.order_status = #{query.orderStatus}
+            </if>
+            <if test="query.paymentType != null and query.paymentType != ''">
+              AND orders.payment_type = #{query.paymentType}
+            </if>
+        )
+        ORDER BY COALESCE(sales_lead.latest_order_at, sales_lead.latest_followed_at, sales_lead.create_time) DESC, sales_lead.id DESC
+    </select>
+
+    <select id="selectLatestVehicleSnapshots" resultType="com.ruoyi.server.entity.vo.SalesLeadListVO">
+        SELECT relation.lead_id AS id,
+               model.brand AS vehicle_brand,
+               model.name AS vehicle_model_name,
+               model.image_path AS vehicle_image_path,
+               COALESCE(info.purchase_date, orders.delivered_time, orders.order_paid_time, orders.create_time) AS purchase_time
+        FROM dist_sales_lead_order relation
+        INNER JOIN car_order orders ON orders.id = relation.order_id
+        LEFT JOIN car_order_info info ON info.order_id = orders.id
+        LEFT JOIN car_variant variant ON variant.id = info.variant_id
+        LEFT JOIN car_model model ON model.id = variant.model_id
+        WHERE relation.lead_id IN
+        <foreach collection="leadIds" item="leadId" open="(" separator="," close=")">
+            #{leadId}
+        </foreach>
+          AND relation.order_type = 'new_car'
+          AND orders.order_type = 'new_car'
+          AND orders.order_status != 'canceled'
+        ORDER BY relation.lead_id ASC,
+                 COALESCE(info.purchase_date, orders.delivered_time, orders.order_paid_time, orders.create_time) DESC,
+                 orders.id DESC
+    </select>
+
+    <select id="selectCompletedPurchaseBrands" resultType="java.lang.String">
+        SELECT DISTINCT model.brand
+        FROM dist_sales_lead_order relation
+        INNER JOIN dist_sales_lead sales_lead ON sales_lead.id = relation.lead_id
+        INNER JOIN car_order orders ON orders.id = relation.order_id
+        LEFT JOIN car_order_info info ON info.order_id = orders.id
+        LEFT JOIN car_variant variant ON variant.id = info.variant_id
+        LEFT JOIN car_model model ON model.id = variant.model_id
+        WHERE sales_lead.store_id = #{storeId}
+          AND sales_lead.assigned_salesman_id = #{salesmanId}
+          AND sales_lead.lead_status = 'ordered'
+          AND relation.order_type = 'new_car'
+          AND orders.order_type = 'new_car'
+          AND orders.order_status != 'canceled'
+          AND model.brand IS NOT NULL
+          AND model.brand != ''
+        ORDER BY model.brand
+    </select>
 </mapper>

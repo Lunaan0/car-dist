@@ -62,6 +62,7 @@ public interface DistFinanceWithdrawalMapper extends BaseMapper<DistFinanceWithd
               )
             )
           )
+          <if test="withdrawalId != null">AND w.id = #{withdrawalId}</if>
           <choose>
             <when test="statusGroup == 'processing'">AND w.audit_status IN ('pending', 'approved')</when>
             <when test="statusGroup == 'paid'">AND w.audit_status = 'paid'</when>
@@ -72,7 +73,12 @@ public interface DistFinanceWithdrawalMapper extends BaseMapper<DistFinanceWithd
         """)
     IPage<DistFinanceWithdrawal> selectMonthlyDividendWithdrawalPage(
         Page<DistFinanceWithdrawal> page, @Param("agentId") Long agentId,
-        @Param("statusGroup") String statusGroup);
+        @Param("statusGroup") String statusGroup, @Param("withdrawalId") Long withdrawalId);
+
+    default IPage<DistFinanceWithdrawal> selectMonthlyDividendWithdrawalPage(
+        Page<DistFinanceWithdrawal> page, Long agentId, String statusGroup) {
+        return selectMonthlyDividendWithdrawalPage(page, agentId, statusGroup, null);
+    }
 
     /**
      * 创建提现时使用当前读复查在途申请。候选台账锁释放后再检查，才能阻止两个并发部分提现

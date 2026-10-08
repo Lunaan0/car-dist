@@ -215,13 +215,16 @@ public class AgentMonthlyDividendWithdrawalService {
 
     /** 仅返回区域分红来源的记录，个人推广奖励、门店和业务员提现不会进入此列表。 */
     public Page<MonthlyDividendWithdrawalRecordVO> listWithdrawalHistory(Long agentId, String statusGroup,
-                                                                            Integer pageNum, Integer pageSize) {
+                                                                            Integer pageNum, Integer pageSize,
+                                                                            Long withdrawalId) {
         requireRegionalAgent(agentId);
         String normalizedStatus = normalizeStatusGroup(statusGroup);
         int current = pageNum == null || pageNum < 1 ? 1 : pageNum;
         int size = pageSize == null ? 20 : Math.min(Math.max(pageSize, 1), 100);
-        IPage<DistFinanceWithdrawal> page = withdrawalMapper.selectMonthlyDividendWithdrawalPage(
-            new Page<>(current, size), agentId, normalizedStatus);
+        Page<DistFinanceWithdrawal> queryPage = new Page<>(current, size);
+        IPage<DistFinanceWithdrawal> page = withdrawalId == null
+            ? withdrawalMapper.selectMonthlyDividendWithdrawalPage(queryPage, agentId, normalizedStatus)
+            : withdrawalMapper.selectMonthlyDividendWithdrawalPage(queryPage, agentId, normalizedStatus, withdrawalId);
         Page<MonthlyDividendWithdrawalRecordVO> result = new Page<>(page.getCurrent(), page.getSize(), page.getTotal());
         result.setRecords(page.getRecords().stream().map(this::toRecord).toList());
         return result;

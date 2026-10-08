@@ -30,6 +30,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.multipart.MultipartFile;
 
+import java.nio.file.Path;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.YearMonth;
@@ -351,6 +352,14 @@ public class AgentWorkPlanService {
     public String appPhotoUrl(Long agentUserId, Long id, String objectKey) {
         AgentWorkPlan plan = requireOwned(agentUserId, id); validatePhotoKey(plan, objectKey, false);
         return objectStorageService.createPresignedPreviewUrl(storageProperties.getPrivateBucket(), objectKey);
+    }
+
+    /** 通过 App 自身的鉴权域名代理读取私有照片，避免把内部 RustFS 地址交给手机直连。 */
+    public Path downloadPhoto(Long agentUserId, Long id, String objectKey) {
+        AgentWorkPlan plan = requireOwned(agentUserId, id);
+        validatePhotoKey(plan, objectKey, false);
+        return objectStorageService.downloadPrivateObjectToTemporaryFile(
+            storageProperties.getPrivateBucket(), objectKey);
     }
 
     public String adminPhotoUrl(Long id, String objectKey) {

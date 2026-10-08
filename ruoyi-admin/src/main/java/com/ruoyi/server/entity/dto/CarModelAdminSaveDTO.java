@@ -23,6 +23,9 @@ public class CarModelAdminSaveDTO {
     @Size(max = 255, message = "封面图路径不能超过255个字符")
     private String imagePath;
 
+    @Size(max = 500, message = "封面原图路径不能超过500个字符")
+    private String originalImagePath;
+
     @NotBlank(message = "品牌不能为空")
     @Size(max = 32, message = "品牌不能超过32个字符")
     private String brand;

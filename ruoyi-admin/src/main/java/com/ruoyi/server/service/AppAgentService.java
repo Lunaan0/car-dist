@@ -33,6 +33,7 @@ import com.ruoyi.server.entity.dto.AgentReminderCreateDTO;
 import com.ruoyi.server.entity.vo.AgentPerformanceExportVO;
 import com.ruoyi.server.enums.ContractStatus;
 import com.ruoyi.server.enums.DistUserRoleType;
+import com.ruoyi.server.enums.PaymentType;
 import com.ruoyi.server.mapper.DistAgentReminderMapper;
 import com.ruoyi.server.mapper.DistBusinessAttributionSnapshotMapper;
 import com.ruoyi.server.mapper.DistEquityGrantMapper;
@@ -210,12 +211,16 @@ public class AppAgentService {
             result.setRecords(source.getRecords().stream().map(this::orderCard).toList());
             return attachStoreNames(result);
         }
-        List<Long> orderIds = orderMapper.selectList(new LambdaQueryWrapper<CarOrder>()
-            .select(CarOrder::getId).in(CarOrder::getStoreId, stores)).stream().map(CarOrder::getId).toList();
+        List<CarOrder> scopedOrders = orderMapper.selectList(new LambdaQueryWrapper<CarOrder>()
+            .select(CarOrder::getId, CarOrder::getPaymentType).in(CarOrder::getStoreId, stores));
+        List<Long> orderIds = scopedOrders.stream().map(CarOrder::getId).toList();
         if ("finance".equals(businessType)) {
-            if (orderIds.isEmpty()) return result;
+            List<Long> loanOrderIds = scopedOrders.stream()
+                .filter(order -> PaymentType.LOAN.equals(order.getPaymentType()))
+                .map(CarOrder::getId).toList();
+            if (loanOrderIds.isEmpty()) return result;
             Page<CarFinanceCase> source = financeCaseMapper.selectPage(new Page<>(result.getCurrent(), result.getSize()),
-                new LambdaQueryWrapper<CarFinanceCase>().in(CarFinanceCase::getOrderId, orderIds)
+                new LambdaQueryWrapper<CarFinanceCase>().in(CarFinanceCase::getOrderId, loanOrderIds)
                     .eq(status != null && !status.isBlank(), CarFinanceCase::getStatus, status)
                     .orderByDesc(CarFinanceCase::getUpdateTime));
             result.setTotal(source.getTotal()); result.setRecords(source.getRecords().stream().map(this::financeCard).toList()); return attachStoreNames(result);
@@ -264,9 +269,15 @@ public class AppAgentService {
         List<Map<String, Object>> cards = new ArrayList<>();
         List<CarOrder> orders = orderMapper.selectList(new LambdaQueryWrapper<CarOrder>().in(CarOrder::getStoreId, stores));
         List<Long> orderIds = orders.stream().map(CarOrder::getId).toList();
+        List<Long> loanOrderIds = orders.stream()
+            .filter(order -> PaymentType.LOAN.equals(order.getPaymentType()))
+            .map(CarOrder::getId).toList();
         cards.addAll(orders.stream().map(this::orderCard).toList());
         if (!orderIds.isEmpty()) {
-            cards.addAll(financeCaseMapper.selectList(new LambdaQueryWrapper<CarFinanceCase>().in(CarFinanceCase::getOrderId, orderIds)).stream().map(this::financeCard).toList());
+            if (!loanOrderIds.isEmpty()) {
+                cards.addAll(financeCaseMapper.selectList(new LambdaQueryWrapper<CarFinanceCase>()
+                    .in(CarFinanceCase::getOrderId, loanOrderIds)).stream().map(this::financeCard).toList());
+            }
             cards.addAll(insurancePolicyMapper.selectList(new LambdaQueryWrapper<CarInsurancePolicy>().in(CarInsurancePolicy::getOrderId, orderIds)).stream().map(this::insuranceCard).toList());
             cards.addAll(licenseMapper.selectList(new LambdaQueryWrapper<CarOrderLicense>().in(CarOrderLicense::getOrderId, orderIds)).stream().map(this::licenseCard).toList());
         }
@@ -1029,7 +1040,14 @@ public class AppAgentService {
     }
 
     private Map<String, Object> financeCard(CarFinanceCase item) {
-        Map<String, Object> result = baseBusinessCard(item.getId(), "finance", "FIN-" + item.getId(), item.getStatus(), item.getApprovedAmountCents(), item.getCreateTime(), item.getUpdateTime());
+        Long amount = item.getApprovedAmountCents();
+        if (amount == null || amount <= 0L) {
+            amount = item.getApplicationAmountCents();
+        }
+        if (amount != null && amount <= 0L) {
+            amount = null;
+        }
+        Map<String, Object> result = baseBusinessCard(item.getId(), "finance", "FIN-" + item.getId(), item.getStatus(), amount, item.getCreateTime(), item.getUpdateTime());
         result.put("orderId", item.getOrderId());
         result.put("institutionName", Objects.toString(item.getInstitutionName(), ""));
         enrichOrderCustomerAndVehicle(result, item.getOrderId());

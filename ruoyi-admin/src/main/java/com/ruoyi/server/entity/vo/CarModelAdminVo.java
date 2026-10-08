@@ -15,6 +15,8 @@ public class CarModelAdminVo {
 
     private String imagePath;
 
+    private String originalImagePath;
+
     private String brand;
 
     private String category;

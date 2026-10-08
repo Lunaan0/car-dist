@@ -39,6 +39,8 @@ import com.ruoyi.server.enums.SalesLeadLevel;
 import com.ruoyi.server.enums.SalesLeadPlanStatus;
 import com.ruoyi.server.enums.SalesLeadSource;
 import com.ruoyi.server.enums.SalesLeadStatus;
+import com.ruoyi.server.enums.CarOrderStatus;
+import com.ruoyi.server.enums.PaymentType;
 import com.ruoyi.extend.entity.vo.ObjectStorageUploadVo;
 import com.ruoyi.extend.enums.ObjectStorageAccessPolicy;
 import com.ruoyi.extend.service.ObjectStorageService;
@@ -96,6 +98,14 @@ public class SalesLeadService {
         return listForStore(salesmanId, queryDTO, false);
     }
 
+    /** 返回当前业务员成交车辆实际使用过的品牌，供列表筛选器展示。 */
+    public Map<String, List<String>> getCustomerFilterOptions(Long salesmanId) {
+        DistUser salesman = ensureSalesmanStore(salesmanId);
+        List<String> brands = leadOrderMapper == null ? List.of()
+            : leadOrderMapper.selectCompletedPurchaseBrands(salesman.getStoreId(), salesmanId);
+        return Map.of("brands", brands);
+    }
+
     public IPage<SalesLeadListVO> listUnassignedForSalesman(Long salesmanId, SalesLeadQueryDTO queryDTO) {
         return listForStore(salesmanId, queryDTO, true);
     }
@@ -110,13 +120,16 @@ public class SalesLeadService {
         }
         DistUser salesman = ensureSalesmanStore(salesmanId);
         SalesLeadPlanStatus planStatus = parsePlanStatus(query.getPlanStatus());
+        SalesLeadFollowMethod followMethod = parseFollowMethod(query.getFollowMethod());
+        SalesLeadSource source = parseSource(query.getSource());
         LocalDateTime now = LocalDateTime.now();
         List<Long> matchedLeadIds = null;
-        if (StringUtils.hasText(query.getKeyword())) {
+        if (StringUtils.hasText(query.getKeyword()) || source != null) {
             matchedLeadIds = leadMapper.selectList(new LambdaQueryWrapper<DistSalesLead>()
                 .eq(DistSalesLead::getStoreId, salesman.getStoreId())
                 .eq(DistSalesLead::getAssignedSalesmanId, salesmanId)
-                .and(wrapper -> wrapper
+                .eq(source != null, DistSalesLead::getSource, source)
+                .and(StringUtils.hasText(query.getKeyword()), wrapper -> wrapper
                     .like(DistSalesLead::getCustomerName, trim(query.getKeyword()))
                     .or()
                     .like(DistSalesLead::getCustomerPhone, trim(query.getKeyword()))))
@@ -133,6 +146,7 @@ public class SalesLeadService {
         }
         applyPlanStatusFilter(planQuery, planStatus, now);
         planQuery
+            .eq(followMethod != null, DistSalesLeadPlan::getFollowMethod, followMethod)
             .ge(query.getPlannedStartAt() != null, DistSalesLeadPlan::getPlannedAt, query.getPlannedStartAt())
             .le(query.getPlannedEndAt() != null, DistSalesLeadPlan::getPlannedAt, query.getPlannedEndAt())
             .orderByDesc(DistSalesLeadPlan::getPlannedAt)
@@ -251,19 +265,49 @@ public class SalesLeadService {
         SalesLeadSource source = parseSource(query.getSource());
         SalesLeadLevel leadLevel = parseLevel(query.getLeadLevel());
         SalesLeadStatus leadStatus = parseStatus(query.getLeadStatus());
+        if (query.getPurchaseStartDate() != null && query.getPurchaseEndDate() != null
+            && query.getPurchaseStartDate().isAfter(query.getPurchaseEndDate())) {
+            throw new ServiceException("购车开始日期不能晚于结束日期");
+        }
+        boolean hasPurchaseFilters = StringUtils.hasText(query.getVehicleBrand())
+            || query.getPurchaseStartDate() != null || query.getPurchaseEndDate() != null
+            || StringUtils.hasText(query.getOrderStatus()) || StringUtils.hasText(query.getPaymentType());
+        if (hasPurchaseFilters) {
+            if (unassignedOnly || leadStatus != SalesLeadStatus.ORDERED || leadOrderMapper == null) {
+                throw new ServiceException("购车筛选仅支持成交车主列表");
+            }
+            if (StringUtils.hasText(query.getOrderStatus()) && CarOrderStatus.fromCode(query.getOrderStatus()) == null) {
+                throw new ServiceException("购车订单状态无效");
+            }
+            if (StringUtils.hasText(query.getPaymentType()) && !PaymentType.isValidPaymentType(query.getPaymentType())) {
+                throw new ServiceException("付款方式无效");
+            }
+            return toListPage(leadOrderMapper.selectCompletedPage(new Page<>(pageNum, pageSize),
+                salesman.getStoreId(), salesmanId, query), salesmanId);
+        }
+        List<Long> latestPlanLeadIds = null;
+        if (StringUtils.hasText(query.getLatestPlanStatus())) {
+            SalesLeadPlanStatus latestPlanStatus = parsePlanStatus(query.getLatestPlanStatus());
+            latestPlanLeadIds = planMapper.selectLeadIdsByLatestStatus(salesman.getStoreId(), salesmanId,
+                latestPlanStatus.getCode(), LocalDateTime.now());
+            if (latestPlanLeadIds.isEmpty()) {
+                return new Page<>(pageNum, pageSize, 0);
+            }
+        }
         IPage<DistSalesLead> leadPage = leadMapper.selectPage(new Page<>(pageNum, pageSize), new LambdaQueryWrapper<DistSalesLead>()
             .eq(DistSalesLead::getStoreId, salesman.getStoreId())
             .eq(!unassignedOnly, DistSalesLead::getAssignedSalesmanId, salesmanId)
             .isNull(unassignedOnly, DistSalesLead::getAssignedSalesmanId)
             .eq(source != null, DistSalesLead::getSource, source)
             .eq(leadLevel != null, DistSalesLead::getLeadLevel, leadLevel)
-            // 未分配的成交线索也必须有业务员可以接管，但领取后仍受终态只读规则约束。
+            // 待领取列表必须与领取操作使用相同的可领取状态，避免展示点击后必然失败的线索。
             .in(unassignedOnly, DistSalesLead::getLeadStatus,
-                SalesLeadStatus.PENDING, SalesLeadStatus.FOLLOWING, SalesLeadStatus.ORDERED)
+                SalesLeadStatus.PENDING, SalesLeadStatus.FOLLOWING)
             .eq(leadStatus != null, DistSalesLead::getLeadStatus, leadStatus)
             .in(Boolean.TRUE.equals(query.getActiveOnly()) && leadStatus == null,
                 DistSalesLead::getLeadStatus, SalesLeadStatus.PENDING, SalesLeadStatus.FOLLOWING)
             .eq(query.getDesiredCarModelId() != null, DistSalesLead::getDesiredCarModelId, query.getDesiredCarModelId())
+            .in(latestPlanLeadIds != null, DistSalesLead::getId, latestPlanLeadIds)
             .and(StringUtils.hasText(query.getKeyword()), wrapper -> wrapper
                 .like(DistSalesLead::getCustomerName, trim(query.getKeyword()))
                 .or()
@@ -296,10 +340,17 @@ public class SalesLeadService {
                 orderCounts.put(count.getLeadId(), count);
             }
         }
+        Map<Long, SalesLeadListVO> vehicleSnapshots = new HashMap<>();
+        if (!leadIds.isEmpty() && leadOrderMapper != null) {
+            for (SalesLeadListVO vehicle : leadOrderMapper.selectLatestVehicleSnapshots(leadIds)) {
+                vehicleSnapshots.putIfAbsent(vehicle.getId(), vehicle);
+            }
+        }
         Page<SalesLeadListVO> result = new Page<>(leadPage.getCurrent(), leadPage.getSize(), leadPage.getTotal());
         result.setRecords(leadPage.getRecords().stream()
             .map(lead -> {
                 SalesLeadOrderCountVO orderCount = orderCounts.get(lead.getId());
+                SalesLeadListVO vehicle = vehicleSnapshots.get(lead.getId());
                 return SalesLeadListVO.builder()
                 .id(lead.getId())
                 .customerName(lead.getCustomerName())
@@ -315,6 +366,10 @@ public class SalesLeadService {
                 .businessType(lead.getBusinessType())
                 .orderCount(orderCount == null ? 0 : orderCount.getOrderCount())
                 .latestOrderAt(orderCount == null ? lead.getLatestOrderAt() : orderCount.getLatestOrderAt())
+                .vehicleBrand(vehicle == null ? null : vehicle.getVehicleBrand())
+                .vehicleModelName(vehicle == null ? null : vehicle.getVehicleModelName())
+                .vehicleImagePath(vehicle == null ? null : vehicle.getVehicleImagePath())
+                .purchaseTime(vehicle == null ? null : vehicle.getPurchaseTime())
                 .build();
             })
             .collect(Collectors.toList()));

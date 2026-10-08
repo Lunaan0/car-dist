@@ -25,7 +25,7 @@ import java.util.Set;
 public class MessageNotifyConfigAssembler {
 
     private static final String CONFIG_DESCRIPTION =
-        "统一维护订单、订单部门待办、线索、售后、续保、佣金、提现、业绩、系统公告、权益、异常任务、维保改期、技师派单、技师接单提醒、车辆保养、月供逾期、月供到期、门店新人申请、营销主管审批结果、正式双证驳回和门店代理升级申请二十一类消息的触达规则、文案模板与推送时机";
+        "统一维护订单、订单部门待办、线索、售后、续保、佣金、提现、业绩、系统公告、权益、异常任务、维保改期、技师派单、技师接单提醒、车辆保养、月供逾期、月供到期、门店新人申请、营销主管审批结果、正式双证驳回、门店代理升级申请和代理工作计划二十二类消息的触达规则、文案模板与推送时机";
     private static final List<String> SCENE_ORDER = List.of(
         "order", "lead", "after_sale", "insurance_renewal", "commission", "withdrawal", "performance",
         "system_announcement", "benefit", "exception", "order_department_task", "maintenance_appointment_change", "technician_order_assignment",
@@ -33,7 +33,7 @@ public class MessageNotifyConfigAssembler {
         "vehicle_maintenance_due",
         "repayment_overdue", "repayment_due_reminder", "store_staff_application",
         "marketing_manager_application_result", "owner_license_formal_doc_rejected",
-        "store_agent_upgrade_submitted");
+        "store_agent_upgrade_submitted", "agent_work_plan");
 
     /**
      * 标准场景的唯一变量目录。运行时生产者、模板保存校验和配置页选择器均以这里的 key 为契约，
@@ -60,7 +60,8 @@ public class MessageNotifyConfigAssembler {
         Map.entry("store_staff_application", variables("applicantName", "申请人", "applicationRole", "申请角色", "storeName", "申请门店")),
         Map.entry("marketing_manager_application_result", variables("reviewResult", "审核结果", "reviewRemark", "审核说明")),
         Map.entry("owner_license_formal_doc_rejected", variables("documentName", "资料名称", "reviewRemark", "驳回原因")),
-        Map.entry("store_agent_upgrade_submitted", variables("storeName", "申请门店"))
+        Map.entry("store_agent_upgrade_submitted", variables("storeName", "申请门店")),
+        Map.entry("agent_work_plan", variables("content", "工作计划通知内容"))
     );
     /**
      * 月供场景由金融模块人工触发，但仍必须纳入统一通知配置的完整目录。
@@ -449,6 +450,9 @@ public class MessageNotifyConfigAssembler {
         if ("technician_order_reminder".equals(sceneCode)) {
             return withTemplateVariables(buildTechnicianOrderReminderScene());
         }
+        if ("agent_work_plan".equals(sceneCode)) {
+            return withTemplateVariables(buildAgentWorkPlanScene());
+        }
         RepaymentSceneDefinition repaymentScene = REPAYMENT_SCENES.get(sceneCode);
         if (repaymentScene != null) {
             return withTemplateVariables(buildRepaymentScene(sceneCode, repaymentScene));
@@ -524,6 +528,32 @@ public class MessageNotifyConfigAssembler {
         scene.setWechatEnabled(false);
         scene.setSortOrder(SCENE_ORDER.indexOf("owner_license_formal_doc_rejected") + 1);
         scene.setRemark("仅生成车主 App 站内信，不发送短信和微信");
+        return scene;
+    }
+
+    /** 代理工作计划仅生成代理端站内消息，不发送短信或微信通知。 */
+    private DistMessageNotifySceneDTO buildAgentWorkPlanScene() {
+        DistMessageNotifySceneDTO scene = new DistMessageNotifySceneDTO();
+        scene.setSceneCode("agent_work_plan");
+        scene.setSceneName("代理工作计划");
+        scene.setBusinessTypeCode("agent_work_plan");
+        scene.setBusinessTypeName("代理工作计划");
+        scene.setSceneDescription("工作计划审批、驳回、取消及执行状态变化后提醒计划所属代理");
+        scene.setTriggerTimingCode("status_changed");
+        scene.setTriggerTimingName("工作计划状态变化后");
+        scene.setReceiverScope("计划所属代理");
+        scene.setSceneEnabled(true);
+        scene.setAppPushEnabled(true);
+        scene.setAppPushTitleTemplate("代理工作计划通知");
+        scene.setAppPushContentTemplate("{content}");
+        scene.setAppPushRedirectPath("/pages-sub/agent/work-plans");
+        scene.setSmsEnabled(false);
+        scene.setSmsContentExample("本场景不发送短信");
+        scene.setWechatEnabled(false);
+        scene.setWechatPagePath("/pages-sub/agent/work-plans");
+        scene.setWechatContentExample("本场景不发送微信订阅消息");
+        scene.setSortOrder(SCENE_ORDER.indexOf("agent_work_plan") + 1);
+        scene.setRemark("仅生成代理端个人站内通知，不发送短信和微信");
         return scene;
     }
 
@@ -691,6 +721,7 @@ public class MessageNotifyConfigAssembler {
         if ("marketing_manager_application_result".equals(sceneCode)) return "营销主管审批结果";
         if ("technician_order_assignment".equals(sceneCode)) return "技师服务派单";
         if ("technician_order_reminder".equals(sceneCode)) return "技师接单提醒";
+        if ("agent_work_plan".equals(sceneCode)) return "代理工作计划";
         return repaymentScene == null ? SCENE_NAME_MAP.get(sceneCode) : repaymentScene.sceneName();
     }
 

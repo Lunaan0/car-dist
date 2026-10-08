@@ -28,7 +28,7 @@ import org.springframework.web.multipart.MultipartFile;
 import static com.ruoyi.server.utils.AppSecurityUtils.getRequiredDistUserId;
 
 /** 业务员 App 意向客户线索管理接口。 */
-@Tag(name = "SalesLead", description = "App 业务员意向客户线索管理接口")
+@Tag(name = "业务员客户", description = "App 业务员意向客户线索管理接口")
 @RestController
 @RequestMapping("/app/salesman/leads")
 @RequiredArgsConstructor
@@ -42,7 +42,13 @@ public class SalesLeadController {
         return AjaxResult.success(salesLeadService.listForSalesman(getRequiredDistUserId(), queryDTO));
     }
 
-    @Operation(summary = "查询门店待领取线索", description = "返回当前业务员所在门店尚未分配负责人的待跟进、跟进中及已成交线索；已成交线索领取后仅可查看。")
+    @Operation(summary = "查询客户筛选选项", description = "返回当前业务员成交车辆中可用的品牌筛选项")
+    @GetMapping("/filters")
+    public AjaxResult filters() {
+        return AjaxResult.success(salesLeadService.getCustomerFilterOptions(getRequiredDistUserId()));
+    }
+
+    @Operation(summary = "查询门店待领取线索", description = "仅返回当前业务员所在门店尚未分配负责人的待跟进、跟进中线索；已成交、已流失线索不可领取，不在此列表展示。")
     @GetMapping("/unassigned")
     public AjaxResult listUnassigned(SalesLeadQueryDTO queryDTO) {
         return AjaxResult.success(salesLeadService.listUnassignedForSalesman(getRequiredDistUserId(), queryDTO));

@@ -19,6 +19,10 @@ public class SalesLeadLedgerQueryDTO {
     private String keyword;
     /** 跟进计划状态编码：pending、completed、cancelled、overdue。 */
     private String planStatus;
+    /** 跟进计划方式编码：phone、wechat、visit、sms、other。 */
+    private String followMethod;
+    /** 客户线索来源编码：manual、store_interest、order。 */
+    private String source;
     private LocalDateTime plannedStartAt;
     private LocalDateTime plannedEndAt;
 }

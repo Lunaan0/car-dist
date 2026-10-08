@@ -57,6 +57,7 @@ public class AppRustfsController {
 
     private static final Logger log = LoggerFactory.getLogger(AppRustfsController.class);
     private static final String PUBLIC_OBJECT_PATH = "/app/storage/public/";
+    private static final String CAR_MODEL_ORIGINAL_PREFIX = "car-model/original/";
     private static final String APP_STATIC_OBJECT_PREFIX = "app-static/figma-assets/";
     private static final String STATIC_CACHE_CONTROL = "public, max-age=31536000, immutable";
     private static final String PUBLIC_UPLOAD_CACHE_CONTROL = "public, max-age=3600";
@@ -143,6 +144,10 @@ public class AppRustfsController {
                 || java.util.Arrays.stream(objectKey.split("/", -1)).anyMatch(segment -> segment.isBlank()
                 || ".".equals(segment) || "..".equals(segment))) {
             throw new ServiceException("不允许访问该公共对象");
+        }
+        if (objectKey.startsWith(CAR_MODEL_ORIGINAL_PREFIX)) {
+            // 公共代理必须显式屏蔽私有原图；配置允许公私桶共用时，桶名本身不能区分资源访问级别。
+            throw new ServiceException("不允许通过公共地址读取车型原图");
         }
 
         ObjectStorageObjectMetadata object = objectStorageService.headPublicObjectByKey(objectKey);
@@ -260,6 +265,10 @@ public class AppRustfsController {
         // 该入口面向 App 用户生成公开桶对象的短时读取地址，因此既要求请求已认证，
         // 也要求认证主体是 AppLoginUser，避免后台管理登录态误用 App 资源接口。
         AppSecurityUtils.getRequiredDistUserId();
+        if (objectKey.startsWith(CAR_MODEL_ORIGINAL_PREFIX)) {
+            // 通用 App 预签名只服务公开资源，车型原图必须走后台权限校验后的预览接口。
+            throw new ServiceException("不允许读取后台车型原图");
+        }
         String presignedUrl = carModelCoverPresignService.supports(objectKey)
                 ? carModelCoverPresignService.getPresignedUrl(objectKey)
                 : objectStorageService.createPresignedGetUrl(null, objectKey);

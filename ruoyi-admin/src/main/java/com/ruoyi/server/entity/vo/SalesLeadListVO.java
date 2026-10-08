@@ -36,4 +36,9 @@ public class SalesLeadListVO {
     private String businessType;
     private Integer orderCount;
     private LocalDateTime latestOrderAt;
+    /** 最新有效购车订单关联的车型展示数据；无成交订单时为空。 */
+    private String vehicleBrand;
+    private String vehicleModelName;
+    private String vehicleImagePath;
+    private LocalDateTime purchaseTime;
 }

@@ -205,8 +205,14 @@ public class CarModelServiceImpl extends ServiceImpl<CarModelMapper, CarModel> i
         if (carModel.getId() == null) {
             throw new ServiceException("车型ID不能为空");
         }
-        if (getById(carModel.getId()) == null) {
+        CarModel existing = getById(carModel.getId());
+        if (existing == null) {
             throw new ServiceException("车型不存在");
+        }
+        // 兼容仍只提交 imagePath 的后台客户端；未更换展示图时保留已保存的私有原图路径。
+        if (Objects.equals(existing.getImagePath(), carModel.getImagePath())
+                && !StringUtils.hasText(carModel.getOriginalImagePath())) {
+            carModel.setOriginalImagePath(existing.getOriginalImagePath());
         }
         normalizeCarModel(carModel);
         validateCarModel(carModel);
@@ -287,6 +293,10 @@ public class CarModelServiceImpl extends ServiceImpl<CarModelMapper, CarModel> i
         if (!StringUtils.hasText(carModel.getName())) {
             throw new ServiceException("车型名称不能为空");
         }
+        if (StringUtils.hasText(carModel.getOriginalImagePath())
+                && !isCarModelOriginalPath(carModel.getOriginalImagePath())) {
+            throw new ServiceException("封面原图路径不合法");
+        }
         if (!StringUtils.hasText(carModel.getBrand())) {
             throw new ServiceException("品牌不能为空");
         }
@@ -315,8 +325,13 @@ public class CarModelServiceImpl extends ServiceImpl<CarModelMapper, CarModel> i
         carModel.setName(trimToNull(carModel.getName()));
         carModel.setBrand(trimToNull(carModel.getBrand()));
         carModel.setImagePath(trimToNull(carModel.getImagePath()));
+        carModel.setOriginalImagePath(trimToNull(carModel.getOriginalImagePath()));
         carModel.setDescription(trimToNull(carModel.getDescription()));
         carModel.setRemark(trimToNull(carModel.getRemark()));
+    }
+
+    private boolean isCarModelOriginalPath(String path) {
+        return path.startsWith("car-model/original/") && !path.contains("..") && !path.contains("\\");
     }
 
     private CarVariantVo toVariantVo(CarVariant variant) {

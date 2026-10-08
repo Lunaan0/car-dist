@@ -8,6 +8,7 @@ import com.ruoyi.server.service.AgentWorkPlanService;
 import com.ruoyi.common.core.domain.AjaxResult;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
+import jakarta.servlet.http.HttpServletResponse;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.format.annotation.DateTimeFormat;
@@ -23,8 +24,13 @@ import org.springframework.web.bind.annotation.RequestPart;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.multipart.MultipartFile;
 
+import java.io.IOException;
+import java.io.InputStream;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.time.LocalDate;
 import java.time.YearMonth;
+import java.util.Locale;
 
 import static com.ruoyi.server.utils.AppSecurityUtils.getRequiredDistUserId;
 
@@ -77,5 +83,33 @@ public class AppAgentWorkPlanController {
     @DeleteMapping("/{id}/photos") public AjaxResult removePhoto(@PathVariable Long id, @RequestParam String objectKey) { service.removePhoto(getRequiredDistUserId(), id, objectKey); return AjaxResult.success(); }
 
     @Operation(summary = "预览现场照片", description = "校验本人计划及对象键归属后返回短时预览地址")
-    @GetMapping("/{id}/photo-url") public AjaxResult photoUrl(@PathVariable Long id, @RequestParam String objectKey) { return AjaxResult.success(service.appPhotoUrl(getRequiredDistUserId(), id, objectKey)); }
+    // 地址是 String，显式使用 msg + data 重载，避免命中 success(String msg) 导致响应缺少 data。
+    @GetMapping("/{id}/photo-url") public AjaxResult photoUrl(@PathVariable Long id, @RequestParam String objectKey) { return AjaxResult.success("操作成功", service.appPhotoUrl(getRequiredDistUserId(), id, objectKey)); }
+
+    @Operation(summary = "读取工作计划现场照片", description = "校验本人计划和照片归属后，通过 App 鉴权域名代理返回图片内容")
+    @GetMapping("/{id}/photos/content")
+    public void photoContent(@PathVariable Long id, @RequestParam String objectKey,
+                             HttpServletResponse response) throws IOException {
+        Path temporaryFile = service.downloadPhoto(getRequiredDistUserId(), id, objectKey);
+        try {
+            response.setContentType(photoContentType(objectKey));
+            response.setHeader("Content-Disposition", "inline");
+            response.setHeader("Cache-Control", "private, no-store");
+            response.setHeader("X-Content-Type-Options", "nosniff");
+            response.setContentLengthLong(Files.size(temporaryFile));
+            try (InputStream inputStream = Files.newInputStream(temporaryFile)) {
+                inputStream.transferTo(response.getOutputStream());
+                response.flushBuffer();
+            }
+        } finally {
+            Files.deleteIfExists(temporaryFile);
+        }
+    }
+
+    private String photoContentType(String objectKey) {
+        String key = objectKey.toLowerCase(Locale.ROOT);
+        if (key.endsWith(".png")) return "image/png";
+        if (key.endsWith(".webp")) return "image/webp";
+        return "image/jpeg";
+    }
 }

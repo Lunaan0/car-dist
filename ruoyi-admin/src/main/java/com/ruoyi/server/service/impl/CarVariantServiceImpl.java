@@ -33,6 +33,7 @@ import org.springframework.util.StringUtils;
 import java.util.Arrays;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Objects;
 import java.util.Set;
 import java.util.Iterator;
 
@@ -134,6 +135,11 @@ public class CarVariantServiceImpl extends ServiceImpl<CarVariantMapper, CarVari
         if (existing == null) {
             throw new ServiceException("版本配置不存在");
         }
+        // 兼容仍只提交 imagePath 的后台客户端；未更换版本图时保留私有原图路径。
+        if (Objects.equals(existing.getImagePath(), carVariant.getImagePath())
+                && !StringUtils.hasText(carVariant.getOriginalImagePath())) {
+            carVariant.setOriginalImagePath(existing.getOriginalImagePath());
+        }
         // 版本归属创建后不可变，避免通过篡改 modelId 绕过原车型的默认版本约束和引用检查。
         carVariant.setModelId(existing.getModelId());
         if (carVariant.getIsDefault() == null) {
@@ -203,6 +209,10 @@ public class CarVariantServiceImpl extends ServiceImpl<CarVariantMapper, CarVari
         if (carVariant.getName() == null || carVariant.getName().trim().isEmpty()) {
             throw new ServiceException("版本名称不能为空");
         }
+        if (StringUtils.hasText(carVariant.getOriginalImagePath())
+                && !isCarModelOriginalPath(carVariant.getOriginalImagePath())) {
+            throw new ServiceException("版本展示原图路径不合法");
+        }
         if (carVariant.getPriceCents() == null || carVariant.getPriceCents() < 0) {
             throw new ServiceException("官方售价不能为空且不能小于0");
         }
@@ -238,9 +248,14 @@ public class CarVariantServiceImpl extends ServiceImpl<CarVariantMapper, CarVari
         carVariant.setName(carVariant.getName() == null ? null : carVariant.getName().trim());
         carVariant.setFeatures(normalizeFeatures(carVariant.getFeatures()));
         carVariant.setImagePath(trimToNull(carVariant.getImagePath()));
+        carVariant.setOriginalImagePath(trimToNull(carVariant.getOriginalImagePath()));
         carVariant.setSpecificationsJson(normalizeSpecifications(carVariant.getSpecificationsJson()));
         carVariant.setWarrantyScope(trimToNull(carVariant.getWarrantyScope()));
         carVariant.setRemark(trimToNull(carVariant.getRemark()));
+    }
+
+    private boolean isCarModelOriginalPath(String path) {
+        return path.startsWith("car-model/original/") && !path.contains("..") && !path.contains("\\");
     }
 
     /**

@@ -11,6 +11,26 @@ export function uploadCarModelCover(data) {
   })
 }
 
+/** 上传车型未裁剪原图和公开裁剪图；后端保证只返回完整的一对对象键。 */
+export function uploadCarModelCoverPair(data) {
+  return request({
+    url: '/oss/storage/car-model-cover-pair',
+    method: 'post',
+    data: data,
+    headers: { 'Content-Type': 'multipart/form-data' }
+  })
+}
+
+/** 通过后台鉴权代理读取私有原图，供浏览器裁剪画布使用。 */
+export function getCarModelOriginalPreview(objectKey) {
+  return request({
+    url: '/oss/storage/car-model-cover/original',
+    method: 'get',
+    params: { objectKey: objectKey },
+    responseType: 'blob'
+  })
+}
+
 /** 根据对象键获取车型封面图的短时签名读取地址。 */
 export function presignCarModelCover(objectKey) {
   return request({

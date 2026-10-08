@@ -105,9 +105,10 @@ public class AppFinanceController {
     @GetMapping("/monthly-dividend-withdrawal/records")
     public AjaxResult monthlyDividendWithdrawalRecords(@RequestParam(defaultValue = "all") String status,
                                                         @RequestParam(defaultValue = "1") Integer pageNum,
-                                                        @RequestParam(defaultValue = "20") Integer pageSize) {
+                                                        @RequestParam(defaultValue = "20") Integer pageSize,
+                                                        @RequestParam(required = false) Long withdrawalId) {
         return AjaxResult.success(agentMonthlyDividendWithdrawalService.listWithdrawalHistory(
-            getRequiredDistUserId(), status, pageNum, pageSize));
+            getRequiredDistUserId(), status, pageNum, pageSize, withdrawalId));
     }
 
     @Operation(summary = "查询本人逐单收益归属", description = "业务员和门店查询本人逐单收益及结算状态；区域代理不得通过本接口获取订单级分红。")

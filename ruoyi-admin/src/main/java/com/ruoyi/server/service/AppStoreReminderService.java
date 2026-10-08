@@ -398,6 +398,7 @@ public class AppStoreReminderService {
 
             candidates.add(new RenewalCandidate(
                 policy.getId(),
+                order.getId(),
                 daysUntilExpiry,
                 expiryDate,
                 buildDisplayName(customer),
@@ -437,6 +438,7 @@ public class AppStoreReminderService {
     private AppStoreRenewalReminderVO toRenewalReminderVO(RenewalCandidate candidate) {
         return AppStoreRenewalReminderVO.builder()
             .id(candidate.policyId())
+            .orderId(candidate.orderId())
             .customerName(candidate.customerName())
             .customerTag(candidate.customerTag())
             .customerId(candidate.customerId())
@@ -502,6 +504,7 @@ public class AppStoreReminderService {
     private record RenewalNormalizedQuery(int pageNum, int pageSize, String tab, String timeRange) { }
 
     private record RenewalCandidate(Long policyId,
+                                    Long orderId,
                                     int daysUntilExpiry,
                                     LocalDate expiryDate,
                                     String customerName,

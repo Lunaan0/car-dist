@@ -244,7 +244,7 @@ public class OwnerReferralProgramService {
         if (program != null) program = reconcileActiveLoan(program);
         income.setProgram(program == null ? AppReferralIncomeVO.ProgramVO.builder()
             .eligible(false).availableModes(List.of()).build() : buildProgramVO(program));
-        income.setWallet(withdrawalService.wallet(userId));
+        income.setWallet(withdrawalService.walletSummary(userId));
         income.setRedemption(buildRedemptionVO(program));
         DistUser user = userService.getById(userId);
         DistUserRole role = userRoleService.getById(userId);

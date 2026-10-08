@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper
+        PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.ruoyi.server.mapper.DistSalesLeadPlanMapper">
+    <select id="selectLeadIdsByLatestStatus" resultType="java.lang.Long">
+        SELECT plan.lead_id
+        FROM dist_sales_lead_plan plan
+        INNER JOIN (
+            SELECT lead_id, MAX(id) AS latest_id
+            FROM dist_sales_lead_plan
+            WHERE store_id = #{storeId}
+              AND salesman_id = #{salesmanId}
+            GROUP BY lead_id
+        ) latest ON latest.latest_id = plan.id
+        WHERE plan.store_id = #{storeId}
+          AND plan.salesman_id = #{salesmanId}
+        <choose>
+            <when test="status == 'overdue'">
+              AND (plan.plan_status = 'overdue'
+                   OR (plan.plan_status = 'pending' AND plan.planned_at &lt; #{now}))
+            </when>
+            <when test="status == 'pending'">
+              AND plan.plan_status = 'pending'
+              AND plan.planned_at &gt;= #{now}
+            </when>
+            <otherwise>
+              AND plan.plan_status = #{status}
+            </otherwise>
+        </choose>
+    </select>
+</mapper>

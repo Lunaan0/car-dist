@@ -209,7 +209,11 @@ public class SalesmanBusinessNotificationService {
         if (unassignedLead || followUpOverdue || highValueLost) {
             dispatchStoreManagersFromOutbox(SCENE_LEAD, lead.getStoreId(), outId, params);
         }
-        dispatchAgentForStore(SCENE_LEAD, lead.getStoreId(), outId, params, "LEAD", lead.getId());
+        // 代理端只接收需要管理介入的线索提醒；负责人本人状态变化属于个人消息，避免把
+        // “已分配给您”等文案广播给辖区代理。普通线索跟进仍由店长的专项提醒链路处理。
+        if (unassignedLead || followUpOverdue || highValueLost) {
+            dispatchAgentForStore(SCENE_LEAD, lead.getStoreId(), outId, params, "LEAD", lead.getId());
+        }
     }
 
     /** Dispatches a durable after-sale event from the outbox and propagates delivery failures for retry. */

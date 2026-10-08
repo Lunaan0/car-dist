@@ -46,6 +46,15 @@ public class OwnerReferralWithdrawalService {
     private final IDistUserService distUserService;
 
     public AppReferralIncomeVO.WalletVO wallet(Long userId) {
+        return buildWallet(userId, true);
+    }
+
+    /** 收益汇总只需金额，不读取银行卡密文；银行卡由提现页面通过专用接口单独查询。 */
+    public AppReferralIncomeVO.WalletVO walletSummary(Long userId) {
+        return buildWallet(userId, false);
+    }
+
+    private AppReferralIncomeVO.WalletVO buildWallet(Long userId, boolean includeBankCard) {
         List<DistReferralIncomeDetail> incomes = incomeService.list(
             new LambdaQueryWrapper<DistReferralIncomeDetail>()
                 .eq(DistReferralIncomeDetail::getUserId, userId));
@@ -79,7 +88,7 @@ public class OwnerReferralWithdrawalService {
             // 累计收益按台账原始状态累计，不能把部分提现分配再次加到总额里。
             .totalAmountCents(frozen + awaitingSettlement + settling + settled + withdrawing + withdrawn)
             .withdrawThresholdCents(threshold)
-            .bankCard(bankCardService.getCurrentBankCard(userId))
+            .bankCard(includeBankCard ? bankCardService.getCurrentBankCard(userId) : null)
             .hasPendingWithdrawal(withdrawing > 0L)
             .build();
     }

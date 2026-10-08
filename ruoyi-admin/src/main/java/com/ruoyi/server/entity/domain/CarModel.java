@@ -43,6 +43,9 @@ public class CarModel extends BaseEntity {
      */
     private String imagePath;
 
+    /** 车型封面未裁剪原图，仅供管理端重新裁剪；App 只使用 imagePath。 */
+    private String originalImagePath;
+
     /**
      * 品牌，如 星润
      */
