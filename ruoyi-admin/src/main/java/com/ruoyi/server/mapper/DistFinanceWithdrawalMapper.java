@@ -8,9 +8,12 @@ import com.ruoyi.server.entity.vo.AppFinanceWithdrawalHistorySummaryVO;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
 import org.apache.ibatis.annotations.Select;
+import org.apache.ibatis.annotations.Options;
 
 @Mapper
 public interface DistFinanceWithdrawalMapper extends BaseMapper<DistFinanceWithdrawal> {
+    @Select("SELECT * FROM dist_finance_withdrawal WHERE id = #{id} FOR UPDATE")
+    DistFinanceWithdrawal selectForPayoutUpdate(@Param("id") Long id);
     @Select("SELECT * FROM dist_finance_withdrawal WHERE payout_channel = 'wechat_transfer' "
         + "AND payout_status IN ('waiting_user_confirm', 'processing') ORDER BY id ASC LIMIT #{limit}")
     java.util.List<DistFinanceWithdrawal> selectWechatTransfersForReconcile(@Param("limit") int limit);
@@ -62,7 +65,6 @@ public interface DistFinanceWithdrawalMapper extends BaseMapper<DistFinanceWithd
               )
             )
           )
-          <if test="withdrawalId != null">AND w.id = #{withdrawalId}</if>
           <choose>
             <when test="statusGroup == 'processing'">AND w.audit_status IN ('pending', 'approved')</when>
             <when test="statusGroup == 'paid'">AND w.audit_status = 'paid'</when>
@@ -73,18 +75,15 @@ public interface DistFinanceWithdrawalMapper extends BaseMapper<DistFinanceWithd
         """)
     IPage<DistFinanceWithdrawal> selectMonthlyDividendWithdrawalPage(
         Page<DistFinanceWithdrawal> page, @Param("agentId") Long agentId,
-        @Param("statusGroup") String statusGroup, @Param("withdrawalId") Long withdrawalId);
-
-    default IPage<DistFinanceWithdrawal> selectMonthlyDividendWithdrawalPage(
-        Page<DistFinanceWithdrawal> page, Long agentId, String statusGroup) {
-        return selectMonthlyDividendWithdrawalPage(page, agentId, statusGroup, null);
-    }
+        @Param("statusGroup") String statusGroup);
 
     /**
      * 创建提现时使用当前读复查在途申请。候选台账锁释放后再检查，才能阻止两个并发部分提现
      * 在同一账号上同时通过“仅一笔在途”的业务约束。
+     * 嵌套来源查询也需当前读；锁查询清理会话缓存，不能复用等待前的查询结果。
      */
     @Select("""
+        <script>
         SELECT w.*
         FROM dist_finance_withdrawal w
         WHERE w.applicant_user_id = #{agentId}
@@ -97,6 +96,7 @@ public interface DistFinanceWithdrawalMapper extends BaseMapper<DistFinanceWithd
                 WHERE wi.withdrawal_id = w.id
                   AND l.ledger_type = 'monthly_dividend'
                   AND l.beneficiary_user_id = #{agentId}
+                FOR UPDATE
               )
               AND NOT EXISTS (
                 SELECT 1 FROM dist_finance_withdrawal_item wi
@@ -104,28 +104,33 @@ public interface DistFinanceWithdrawalMapper extends BaseMapper<DistFinanceWithd
                 WHERE wi.withdrawal_id = w.id
                   AND (l.ledger_type IS NULL OR l.ledger_type &lt;&gt; 'monthly_dividend'
                        OR l.beneficiary_user_id IS NULL OR l.beneficiary_user_id &lt;&gt; #{agentId})
+                FOR UPDATE
               )
             )
             OR (
-              NOT EXISTS (SELECT 1 FROM dist_finance_withdrawal_item wi WHERE wi.withdrawal_id = w.id)
+              NOT EXISTS (SELECT 1 FROM dist_finance_withdrawal_item wi WHERE wi.withdrawal_id = w.id FOR UPDATE)
               AND EXISTS (
                 SELECT 1 FROM dist_finance_ledger l
                 WHERE l.withdrawal_id = w.id
                   AND l.ledger_type = 'monthly_dividend'
                   AND l.beneficiary_user_id = #{agentId}
+                FOR UPDATE
               )
               AND NOT EXISTS (
                 SELECT 1 FROM dist_finance_ledger l
                 WHERE l.withdrawal_id = w.id
                   AND (l.ledger_type IS NULL OR l.ledger_type &lt;&gt; 'monthly_dividend'
                        OR l.beneficiary_user_id IS NULL OR l.beneficiary_user_id &lt;&gt; #{agentId})
+                FOR UPDATE
               )
             )
           )
         ORDER BY w.id DESC
         LIMIT 1
         FOR UPDATE
+        </script>
         """)
+    @Options(flushCache = Options.FlushCachePolicy.TRUE, useCache = false)
     DistFinanceWithdrawal selectPendingMonthlyDividendWithdrawalForUpdate(@Param("agentId") Long agentId);
 
     /**
@@ -182,8 +187,9 @@ public interface DistFinanceWithdrawalMapper extends BaseMapper<DistFinanceWithd
         Page<DistFinanceWithdrawal> page, @Param("userId") Long userId,
         @Param("statusGroup") String statusGroup);
 
-    /** 创建个人推广奖励提现时只锁定同来源在途单，区域分红在途申请不应阻止本钱包。 */
+    /** 当前读同时覆盖嵌套来源且不复用会话缓存；区域分红在途申请不阻止个人推广钱包。 */
     @Select("""
+        <script>
         SELECT w.*
         FROM dist_finance_withdrawal w
         WHERE w.applicant_user_id = #{userId}
@@ -196,6 +202,7 @@ public interface DistFinanceWithdrawalMapper extends BaseMapper<DistFinanceWithd
                 WHERE wi.withdrawal_id = w.id
                   AND l.source_type = 'referral_income'
                   AND l.beneficiary_user_id = #{userId}
+                FOR UPDATE
               )
               AND NOT EXISTS (
                 SELECT 1 FROM dist_finance_withdrawal_item wi
@@ -203,28 +210,33 @@ public interface DistFinanceWithdrawalMapper extends BaseMapper<DistFinanceWithd
                 WHERE wi.withdrawal_id = w.id
                   AND (l.source_type IS NULL OR (l.source_type &lt;&gt; 'referral_income' AND l.source_type &lt;&gt; 'settlement_tax')
                        OR l.beneficiary_user_id IS NULL OR l.beneficiary_user_id &lt;&gt; #{userId})
+                FOR UPDATE
               )
             )
             OR (
-              NOT EXISTS (SELECT 1 FROM dist_finance_withdrawal_item wi WHERE wi.withdrawal_id = w.id)
+              NOT EXISTS (SELECT 1 FROM dist_finance_withdrawal_item wi WHERE wi.withdrawal_id = w.id FOR UPDATE)
               AND EXISTS (
                 SELECT 1 FROM dist_finance_ledger l
                 WHERE l.withdrawal_id = w.id
                   AND l.source_type = 'referral_income'
                   AND l.beneficiary_user_id = #{userId}
+                FOR UPDATE
               )
               AND NOT EXISTS (
                 SELECT 1 FROM dist_finance_ledger l
                 WHERE l.withdrawal_id = w.id
                   AND (l.source_type IS NULL OR (l.source_type &lt;&gt; 'referral_income' AND l.source_type &lt;&gt; 'settlement_tax')
                        OR l.beneficiary_user_id IS NULL OR l.beneficiary_user_id &lt;&gt; #{userId})
+                FOR UPDATE
               )
             )
           )
         ORDER BY w.id DESC
         LIMIT 1
         FOR UPDATE
+        </script>
         """)
+    @Options(flushCache = Options.FlushCachePolicy.TRUE, useCache = false)
     DistFinanceWithdrawal selectPendingReferralIncomeWithdrawalForUpdate(@Param("userId") Long userId);
 
     /** 门店统一佣金钱包提现历史，仅返回当前门店店长本人且全部明细属于门店现金钱包的申请。 */

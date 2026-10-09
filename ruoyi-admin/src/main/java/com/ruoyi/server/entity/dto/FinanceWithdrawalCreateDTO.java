@@ -20,5 +20,7 @@ public class FinanceWithdrawalCreateDTO {
     private String clientRequestId;
     /** bank_transfer 或 wechat_transfer；缺省兼容现有银行卡提现。 */
     private String payoutChannel;
+    /** 支付宝绑定账户 ID；身份与环境由服务端验证并冻结。 */
+    private Long payoutAccountId;
     private String remark;
 }

@@ -30,6 +30,8 @@ public class DistBusinessAttributionSnapshot extends BaseEntity {
     /** 下单时冻结的个人推广人角色。 */
     private String directPromoterRoleSnapshot;
     private String ruleVersion;
+    /** 下单时冻结的新车计佣模式：fixed、percentage 或 review_required。 */
+    private String commissionMode;
     /** 新车固定分佣金额快照；非新车业务为 null。 */
     private String fixedCommissionRuleJson;
     private String attributionJson;

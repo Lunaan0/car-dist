@@ -7,6 +7,10 @@ public enum WithdrawalPayoutStatus {
     NOT_STARTED("not_started"),
     WAITING_USER_CONFIRM("waiting_user_confirm"),
     PROCESSING("processing"),
+    QUEUED("queued"),
+    SUBMITTING("submitting"),
+    UNKNOWN("unknown"),
+    CANCELING("canceling"),
     SUCCESS("success"),
     FAILED("failed"),
     CLOSED("closed");

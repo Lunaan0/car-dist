@@ -105,6 +105,8 @@ public class SecurityConfig
                 requests.requestMatchers("/login", "/register", "/captchaImage").permitAll()
                     .requestMatchers("/h5/promote", "/h5/promote/config", "/h5/promote/validate").permitAll()
                      .requestMatchers("/app/**").permitAll()
+                     // App 身份由 AppTokenFilter 和控制器校验；通知入口采用渠道验签。
+                     .requestMatchers("/pay/**").permitAll()
                     // 人工客服 WebSocket 使用一次性短票据鉴权，握手请求不经过 App Token 过滤器。
                     .requestMatchers("/ws/customer-service").permitAll()
                     // OCPP 设备使用独立握手令牌认证，不能走后台用户 JWT 鉴权链。

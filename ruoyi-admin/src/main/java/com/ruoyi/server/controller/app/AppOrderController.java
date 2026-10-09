@@ -41,7 +41,8 @@ public class AppOrderController {
     private final IDistDepartmentTaskService orderDepartmentTaskService;
     private final PurchaseFeeFinalizationService purchaseFeeFinalizationService;
     private final OrderDeliveryService orderDeliveryService;
-
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.ruoyi.server.service.MoneyCarCancellationService carCancellations;
     @Operation(summary = "车主本人创建购车订单", description = "买方固定为当前登录车主；保存车型、颜色、门店、全款/按揭和收益归属快照，暂不锁定具体实车。")
     @PostMapping("/create")
     public AjaxResult create(@Validated @RequestBody CreateOrderDTO dto) {
@@ -73,7 +74,12 @@ public class AppOrderController {
     @PostMapping("/{orderId}/cancel")
     public AjaxResult cancel(@PathVariable Long orderId, @Valid @RequestBody CarOrderCancelDTO dto) {
         orderService.cancelAppOrder(getRequiredDistUserId(), orderId, dto.getReason());
-        return AjaxResult.success();
+        return AjaxResult.success(carCancellations.get(getRequiredDistUserId(),orderId));
+    }
+
+    @GetMapping("/{orderId}/cancellation")
+    public AjaxResult cancellation(@PathVariable Long orderId) {
+        return AjaxResult.success(carCancellations.get(getRequiredDistUserId(),orderId));
     }
 
     @Operation(summary = "查询订单流程", description = "返回当前 App 用户指定订单的流程节点、当前进度和流程日志")

@@ -67,6 +67,10 @@ public interface IDistFinanceCenterService {
      * 提现付款只允许做付款或付款取消，调用方必须具有独立付款权限。
      */
     void payWithdrawal(Long id, FinanceAuditDTO dto);
+    void startOnlinePayout(Long withdrawalId);
+    void recordOnlinePayoutAttempt(Long payoutId, String leaseToken);
+    void requestOnlinePayoutCancellation(Long withdrawalId);
+    void settleOnlinePayout(Long payoutId);
 
     void startWechatTransfer(Long id);
     void queryWechatTransfer(Long id);

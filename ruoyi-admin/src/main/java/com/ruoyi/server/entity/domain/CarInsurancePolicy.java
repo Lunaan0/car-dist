@@ -75,7 +75,7 @@ public class CarInsurancePolicy extends BaseEntity {
     @JsonIgnore
     private Long rebateCents;
 
-    /** 0未支付，1已支付；保单流程状态与付款状态分离，避免保单生效被误当成收款成功。 */
+    /** 0未支付，1已支付，2原收款已退款；取消或退保审批本身不代表资金退回。 */
     private String payStatus;
 
     /** 支付确认时间。 */

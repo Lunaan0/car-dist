@@ -15,6 +15,7 @@ public class AppReferralWithdrawalCreateDTO {
     private Long bankCardId;
     /** bank_transfer / wechat_transfer；缺省兼容银行卡。 */
     private String payoutChannel;
+    private Long payoutAccountId;
     @NotBlank(message = "提现幂等键不能为空")
     @Size(max = 80, message = "提现幂等键过长")
     private String idempotencyKey;

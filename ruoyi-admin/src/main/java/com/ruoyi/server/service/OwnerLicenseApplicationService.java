@@ -284,9 +284,9 @@ public class OwnerLicenseApplicationService {
         if (order == null || !Objects.equals(actualOwner, ownerUserId)) {
             throw new ServiceException("购车订单不存在或不属于当前车主");
         }
-        // 牌证工单只服务于新车购车订单。先完成归属校验再判断订单类型，避免向无权用户泄露订单业务类型。
-        if (!"new_car".equals(order.getOrderType())) {
-            throw new ServiceException("当前订单不是新车购车订单，不能办理牌证");
+        // 新车和二手车购车订单共用牌证办理；先完成归属校验再判断订单类型，避免向无权用户泄露订单业务类型。
+        if (!Set.of("new_car", "used_car").contains(order.getOrderType())) {
+            throw new ServiceException("当前订单不是车辆购车订单，不能办理牌证");
         }
         return order;
     }

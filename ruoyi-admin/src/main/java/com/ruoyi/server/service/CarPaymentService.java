@@ -28,6 +28,7 @@ import org.springframework.dao.DuplicateKeyException;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
+import java.util.List;
 import java.util.UUID;
 
 /** 购车款的 Mock 支付实现。 */
@@ -48,10 +49,10 @@ public class CarPaymentService {
     @Transactional(rollbackFor = Exception.class)
     public CarPaymentVO createOrGetPendingPayment(Long orderId) {
         CarOrder order = requireOrder(orderId);
-        // 新车订单只要已经进入分阶段流程，就不能从这个历史整单支付入口绕过定金确认。
+        // 新车和二手车订单进入分阶段流程后，都不能从历史整单支付入口绕过定金确认。
         // 旧数据中 orderType/stage 为空的订单仍保留兼容能力。
         if (order.getDepositAmountCents() != null
-            || ("new_car".equals(order.getOrderType()) && StringUtils.hasText(order.getPurchaseStage()))) {
+            || (List.of("new_car", "used_car").contains(order.getOrderType()) && StringUtils.hasText(order.getPurchaseStage()))) {
             throw new ServiceException("当前购车订单须通过定金和尾款分阶段支付，不能发起历史整单支付");
         }
         if (order.getOrderPaidTime() != null) {

@@ -105,10 +105,9 @@ public class AppFinanceController {
     @GetMapping("/monthly-dividend-withdrawal/records")
     public AjaxResult monthlyDividendWithdrawalRecords(@RequestParam(defaultValue = "all") String status,
                                                         @RequestParam(defaultValue = "1") Integer pageNum,
-                                                        @RequestParam(defaultValue = "20") Integer pageSize,
-                                                        @RequestParam(required = false) Long withdrawalId) {
+                                                        @RequestParam(defaultValue = "20") Integer pageSize) {
         return AjaxResult.success(agentMonthlyDividendWithdrawalService.listWithdrawalHistory(
-            getRequiredDistUserId(), status, pageNum, pageSize, withdrawalId));
+            getRequiredDistUserId(), status, pageNum, pageSize));
     }
 
     @Operation(summary = "查询本人逐单收益归属", description = "业务员和门店查询本人逐单收益及结算状态；区域代理不得通过本接口获取订单级分红。")
@@ -190,7 +189,8 @@ public class AppFinanceController {
     @Operation(summary = "提交门店全部提现申请", description = "按当前登录店长的实时可提现台账汇总金额创建申请，不接收客户端传入的金额、申请人或台账ID。")
     @PostMapping("/withdrawal")
     public AjaxResult createWithdrawal(@RequestBody(required = false) AppWithdrawalChannelDTO dto) {
-        return AjaxResult.success(appFinanceService.createWithdrawal(getRequiredDistUserId(), dto == null ? null : dto.getPayoutChannel()));
+        return AjaxResult.success(appFinanceService.createWithdrawal(getRequiredDistUserId(), dto == null ? null : dto.getPayoutChannel(),
+            dto == null ? null : dto.getPayoutAccountId(), dto == null ? null : dto.getClientRequestId()));
     }
 
     @Operation(summary = "分页查询门店提现记录", description = "仅返回当前店长在当前门店统一佣金钱包的提现申请；支持全部、处理中、已到账和失败/取消状态筛选。")

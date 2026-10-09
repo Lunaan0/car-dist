@@ -149,7 +149,7 @@ public class AppMineService {
     }
 
     /**
-     * 当前车辆上下文只关注最近一笔已完成的新车订单，并补齐车型、配置和订单详情。
+     * 当前车辆上下文关注最近一笔已完成的新车或二手车订单，并补齐车型、配置和订单详情。
      * 订单可能由车主本人下单，也可能由业务员代客户下单，因此归属条件必须同时覆盖下单人与购车客户。
      */
     private VehicleContext buildVehicleContext(Long distUserId, boolean completedOnly) {
@@ -157,7 +157,7 @@ public class AppMineService {
             .and(wrapper -> wrapper.eq(CarOrder::getUserId, distUserId)
                 .or()
                 .eq(CarOrder::getCustomerUserId, distUserId))
-            .eq(CarOrder::getOrderType, "new_car")
+            .in(CarOrder::getOrderType, "new_car", "used_car")
             .eq(completedOnly, CarOrder::getOrderStatus, CarOrderStatus.COMPLETED)
             .ne(!completedOnly, CarOrder::getOrderStatus, CarOrderStatus.CANCELED)
             .orderByDesc(CarOrder::getId)
@@ -501,7 +501,9 @@ public class AppMineService {
         int mgrOrderCount = distReferralRecordService.countMarketingManagerQualifiedOrders(distUserId);
         boolean contractSigned = userRole != null && Boolean.TRUE.equals(userRole.getContractSigned());
         boolean effective = marketingManagerTeamRuleService.isEffectiveManager(user, userRole);
-        int mgrTargetCount = effective && userRole.getMgrTargetCount() != null ? userRole.getMgrTargetCount() : 3;
+        Integer configuredTarget = deliveryRuleConfigService.getConfig().getManagerTargetOrderCount();
+        int mgrTargetCount = effective && userRole.getMgrTargetCount() != null
+            ? userRole.getMgrTargetCount() : (configuredTarget == null || configuredTarget < 1 ? 3 : configuredTarget);
         String mgrStatus = effective ? "effective"
             : (userRole != null && StringUtils.isNotEmpty(userRole.getMgrStatus())
                 ? userRole.getMgrStatus()

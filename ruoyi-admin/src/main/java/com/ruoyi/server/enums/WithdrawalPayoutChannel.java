@@ -11,7 +11,8 @@ import com.ruoyi.common.exception.ServiceException;
  */
 public enum WithdrawalPayoutChannel {
     BANK_TRANSFER("bank_transfer"),
-    WECHAT_TRANSFER("wechat_transfer");
+    WECHAT_TRANSFER("wechat_transfer"),
+    ALIPAY_TRANSFER("alipay_transfer");
 
     private final String value;
 

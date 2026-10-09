@@ -6,4 +6,7 @@ import lombok.Data;
 @Data
 public class AppWithdrawalChannelDTO {
     private String payoutChannel;
+    private Long payoutAccountId;
+    /** 全额申请的重试身份，金额仍由服务端计算。 */
+    private String clientRequestId;
 }

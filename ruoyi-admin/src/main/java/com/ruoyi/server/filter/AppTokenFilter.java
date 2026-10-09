@@ -32,7 +32,9 @@ public class AppTokenFilter extends OncePerRequestFilter {
     @Override
     protected boolean shouldNotFilter(HttpServletRequest request) {
         String servletPath = request.getServletPath();
-        return !("/app".equals(servletPath) || servletPath.startsWith("/app/"));
+        if (servletPath.startsWith("/pay/notify/")) return true;
+        return !("/app".equals(servletPath) || servletPath.startsWith("/app/")
+                || "/pay".equals(servletPath) || servletPath.startsWith("/pay/"));
     }
 
     @Override
@@ -41,6 +43,15 @@ public class AppTokenFilter extends OncePerRequestFilter {
         boolean appAuthenticationSet = false;
         try {
             String token = resolveToken(request);
+            String path = request.getServletPath();
+            if (StringUtils.isEmpty(token) && ("/app/payments".equals(path)
+                    || path.startsWith("/app/payments/") || "/pay".equals(path)
+                    || path.startsWith("/pay/"))) {
+                response.setStatus(HttpServletResponse.SC_UNAUTHORIZED);
+                response.setContentType("application/json;charset=UTF-8");
+                response.getWriter().write("{\"code\":401,\"msg\":\"请登录后重试\"}");
+                return;
+            }
             if (StringUtils.isNotEmpty(token)) {
                 AppLoginUser loginUser = appTokenService.getLoginUser(token);
                 if (loginUser != null) {

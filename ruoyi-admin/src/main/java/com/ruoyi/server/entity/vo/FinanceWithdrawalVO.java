@@ -18,6 +18,10 @@ public class FinanceWithdrawalVO {
     private Long applyAmountCents;
     private String payoutChannel;
     private String payoutStatus;
+    private String payoutEnvironment;
+    private boolean onlinePayout;
+    private boolean payoutBusinessSettled;
+    private boolean canCancelOnlinePayout;
     private LocalDateTime payoutExpiresAt;
     private String wechatOutBatchNo;
     private String wechatOutDetailNo;

@@ -3,7 +3,6 @@ package com.ruoyi.server.service;
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.ruoyi.server.entity.dto.CreateOrderDTO;
 import com.ruoyi.server.entity.dto.OrderPageDTO;
-import com.ruoyi.server.entity.dto.OrderPaymentConfirmDTO;
 import com.ruoyi.server.entity.dto.OrderServiceFeeUpdateDTO;
 import com.ruoyi.server.entity.dto.OrderDeliveryConfirmDTO;
 import com.ruoyi.server.entity.dto.OrderActualFeeUpdateDTO;
@@ -90,9 +89,6 @@ public interface IOrderService
 
     /** 门店 App 确认订单定金；身份和门店范围由调用方传入并在服务内复核。 */
     void updateDepositAmountForStore(Long storeUserId, OrderDepositAmountUpdateDTO dto);
-
-    /** 确认购车款到账，并将订单推进为可交付状态。 */
-    void confirmPayment(OrderPaymentConfirmDTO dto);
 
     /**
      * 由已验明成功的支付渠道推进订单收款状态。

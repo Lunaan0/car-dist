@@ -2,7 +2,6 @@ package com.ruoyi.server.controller.backend;
 
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.ruoyi.server.entity.dto.OrderPageDTO;
-import com.ruoyi.server.entity.dto.OrderPaymentConfirmDTO;
 import com.ruoyi.server.entity.dto.OrderServiceFeeUpdateDTO;
 import com.ruoyi.server.entity.dto.OrderActualFeeUpdateDTO;
 import com.ruoyi.server.entity.dto.OrderDeliveryConfirmDTO;
@@ -145,15 +144,6 @@ public class OrderController
                                             @Validated @RequestBody OrderDepositAmountUpdateDTO dto) {
         dto.setId(id);
         orderService.updateDepositAmount(dto);
-        return Result.success();
-    }
-
-    @PreAuthorize("@ss.hasPermi('order:edit')")
-    @Log(title = "新车订单确认收款", businessType = BusinessType.UPDATE)
-    @PostMapping("/{id}/payment/confirm")
-    public Result<Void> confirmPayment(@PathVariable Long id, @Validated @RequestBody OrderPaymentConfirmDTO dto) {
-        dto.setId(id);
-        orderService.confirmPayment(dto);
         return Result.success();
     }
 

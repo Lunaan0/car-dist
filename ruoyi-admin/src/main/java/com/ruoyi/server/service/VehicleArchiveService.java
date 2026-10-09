@@ -123,7 +123,7 @@ public class VehicleArchiveService {
         orderQuery.setPageNum(effective.getPageNum());
         orderQuery.setPageSize(effective.getPageSize());
         orderQuery.setOrderNo(trim(effective.getOrderNo()));
-        orderQuery.setOrderType("new_car");
+        orderQuery.setOrderTypes(List.of("new_car", "used_car"));
         orderQuery.setOrderStatus(trim(effective.getOrderStatus()));
         orderQuery.setCustomerName(trim(effective.getCustomerName()));
         orderQuery.setCustomerPhone(trim(effective.getCustomerPhone()));
@@ -239,7 +239,7 @@ public class VehicleArchiveService {
             || order == null || !Objects.equals(user.getStoreId(), order.getStoreId())) {
             throw new ServiceException("无权查看当前门店订单的车辆档案");
         }
-        if (!"new_car".equals(order.getOrderType())) {
+        if (!List.of("new_car", "used_car").contains(order.getOrderType())) {
             throw new ServiceException("当前订单没有车辆档案");
         }
         return order;
@@ -512,7 +512,7 @@ public class VehicleArchiveService {
         if (order == null || !Objects.equals(ownerId, distUserId)) {
             throw new ServiceException("订单不存在或无权访问车辆档案");
         }
-        if (!"new_car".equals(order.getOrderType())) {
+        if (!List.of("new_car", "used_car").contains(order.getOrderType())) {
             throw new ServiceException("当前订单没有车辆档案");
         }
         return order;
@@ -522,7 +522,7 @@ public class VehicleArchiveService {
         if (orderId == null) throw new ServiceException("购车订单ID不能为空");
         CarOrder order = orderMapper.selectById(orderId);
         if (order == null) throw new ServiceException("购车订单不存在");
-        if (!"new_car".equals(order.getOrderType())) throw new ServiceException("当前订单没有车辆档案");
+        if (!List.of("new_car", "used_car").contains(order.getOrderType())) throw new ServiceException("当前订单没有车辆档案");
         return order;
     }
 

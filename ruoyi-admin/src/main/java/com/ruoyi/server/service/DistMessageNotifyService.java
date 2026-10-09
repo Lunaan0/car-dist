@@ -36,6 +36,9 @@ import java.util.Map;
 @RequiredArgsConstructor
 public class DistMessageNotifyService {
 
+    /** 通知留痕表 out_id 的最大字符数；数据库字段与此上限保持一致，避免幂等键被数据库静默截断。 */
+    private static final int MAX_OUT_ID_LENGTH = 128;
+
     /** Outbox event names for backend-only publish/process operations. */
     public static final String EVENT_BACKEND_SCENE_PUBLISH = "BACKEND_SCENE_PUBLISH";
     public static final String EVENT_BACKEND_SCENE_PROCESS = "BACKEND_SCENE_PROCESS";
@@ -99,7 +102,11 @@ public class DistMessageNotifyService {
         DistMessageNotifyLog claimedLog = claimDispatchLog(dto, sceneConfig, receiver);
         if (requiresIdempotentClaim(dto) && claimedLog == null) {
             DistMessageNotifyLog existingLog = findDispatchLog(dto, sceneConfig, receiver);
-            if (existingLog != null && "processing".equals(existingLog.getDispatchStatus())) {
+            if (existingLog == null) {
+                // 没有可核对的留痕时，可能是并发写入尚未可见或数据不一致；不能把 Outbox 事件当成已发送。
+                throw new ServiceException("通知发送留痕暂不可见，请稍后重试");
+            }
+            if ("processing".equals(existingLog.getDispatchStatus())) {
                 // Outbox 与消息发送租约均为五分钟。租约尚未到期表示另一个消费者仍持有发送权，
                 // 此时必须保持 Outbox 待处理，不能把“处理中”误当成“已经发送”。
                 throw new ServiceException("相同业务通知仍在处理中，请稍后重试");
@@ -417,6 +424,14 @@ public class DistMessageNotifyService {
 
             DistMessageNotifyLog claimedLog = claimDispatchLog(dto, sceneConfig, receiver);
             if (claimedLog == null) {
+                DistMessageNotifyLog existing = findDispatchLog(dto, sceneConfig, receiver);
+                if (existing == null) {
+                    throw new ServiceException("通知发送留痕暂不可见，请稍后重试");
+                }
+                if (propagateFailure && (!Boolean.TRUE.equals(existing.getAppPushSuccess())
+                    || "processing".equals(existing.getDispatchStatus()))) {
+                    throw new ServiceException("个人通知仍在处理中，请按原业务键重试");
+                }
                 return;
             }
             DistMessageNotifyDispatchVO result = new DistMessageNotifyDispatchVO();
@@ -476,7 +491,10 @@ public class DistMessageNotifyService {
         DistMessageNotifyLog claimedLog = claimDispatchLog(dto, sceneConfig, receiver);
         if (claimedLog == null) {
             DistMessageNotifyLog existingLog = findDispatchLog(dto, sceneConfig, receiver);
-            if (existingLog != null && "processing".equals(existingLog.getDispatchStatus())) {
+            if (existingLog == null) {
+                throw new ServiceException("通知发送留痕暂不可见，请稍后重试");
+            }
+            if ("processing".equals(existingLog.getDispatchStatus())) {
                 // 另一个消费者仍持有发送权，或上次进程在外部调用后异常退出。
                 // 必须让 Outbox 保持待处理，租约到期后才能判断是否允许重试，不能误记为已发送。
                 throw new ServiceException("相同业务通知仍在处理中，请稍后重试");
@@ -752,6 +770,7 @@ public class DistMessageNotifyService {
      */
     private DistMessageNotifyLog claimDispatchLog(DistMessageNotifyDispatchDTO dto, DistMessageNotifySceneDTO sceneConfig,
                                                   DistUser receiver) {
+        validateOutIdLength(dto.getOutId());
         if (!requiresIdempotentClaim(dto)) {
             return null;
         }
@@ -771,6 +790,13 @@ public class DistMessageNotifyService {
             throw new ServiceException("通知发送权占用后未找到留痕记录");
         }
         return claimed;
+    }
+
+    /** 防止超长业务键在 INSERT IGNORE 时被数据库截断，造成写入成功但按原始键无法回查。 */
+    private void validateOutIdLength(String outId) {
+        if (outId != null && outId.length() > MAX_OUT_ID_LENGTH) {
+            throw new ServiceException("通知业务幂等键长度不能超过" + MAX_OUT_ID_LENGTH + "个字符");
+        }
     }
 
     private DistMessageNotifyLog findDispatchLog(DistMessageNotifyDispatchDTO dto,

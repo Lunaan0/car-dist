@@ -37,7 +37,7 @@ public class JwtAuthenticationTokenFilter extends OncePerRequestFilter
          * “JWT strings must contain exactly 2 period characters”异常日志。
          * /app 接口已经由独立过滤器校验身份，因此后台 JWT 过滤器必须跳过这条链路。
          */
-        return "/app".equals(servletPath) || servletPath.startsWith("/app/");
+        return "/app".equals(servletPath) || servletPath.startsWith("/app/") || servletPath.startsWith("/pay/");
     }
 
     @Override

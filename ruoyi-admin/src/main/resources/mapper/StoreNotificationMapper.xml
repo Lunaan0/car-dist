@@ -76,7 +76,7 @@
 
     <select id="selectNotificationPage" resultType="com.ruoyi.server.entity.vo.StoreNotificationVO">
         SELECT log.id, log.scene_code, log.scene_name, log.app_push_title, log.app_push_content, log.out_id,
-               log.app_push_success, log.dispatch_status, log.create_time,
+               log.business_target_type, log.business_order_id, log.app_push_success, log.dispatch_status, log.create_time,
                CASE WHEN read_state.notify_log_id IS NULL THEN 0 ELSE 1 END AS `read`
         FROM dist_message_notify_log log
         LEFT JOIN dist_app_notification_read read_state
@@ -88,7 +88,7 @@
 
     <select id="selectNotificationDetail" resultType="com.ruoyi.server.entity.vo.StoreNotificationVO">
         SELECT log.id, log.scene_code, log.scene_name, log.app_push_title, log.app_push_content, log.out_id,
-               log.app_push_success, log.dispatch_status, log.create_time,
+               log.business_target_type, log.business_order_id, log.app_push_success, log.dispatch_status, log.create_time,
                CASE WHEN read_state.notify_log_id IS NULL THEN 0 ELSE 1 END AS `read`
         FROM dist_message_notify_log log
         LEFT JOIN dist_app_notification_read read_state

@@ -31,6 +31,9 @@ public class SalesmanWithdrawalService {
     private final IDeliveryRuleConfigService deliveryRuleConfigService;
     private final IDistFinanceCenterService financeCenterService;
     private final SalesmanStoreAccessService salesmanStoreAccessService;
+    @org.springframework.beans.factory.annotation.Autowired
+    private FullWithdrawalRequestService fullWithdrawalRequests;
+    @org.springframework.beans.factory.annotation.Autowired private MoneyPayoutHistoryService payoutHistory;
 
     public SalesmanWithdrawalOverviewVO getOverview(Long salesmanId) {
         salesmanStoreAccessService.requireActiveSalesmanStore(salesmanId);
@@ -56,8 +59,22 @@ public class SalesmanWithdrawalService {
     }
 
     public SalesmanWithdrawalResultVO createWithdrawal(Long salesmanId, String payoutChannel) {
+        return createWithdrawal(salesmanId, payoutChannel, null);
+    }
+
+    @org.springframework.transaction.annotation.Transactional(rollbackFor = Exception.class)
+    public SalesmanWithdrawalResultVO createWithdrawal(Long salesmanId, String payoutChannel, Long payoutAccountId) {
+        return createWithdrawal(salesmanId, payoutChannel, payoutAccountId, null);
+    }
+
+    @org.springframework.transaction.annotation.Transactional(rollbackFor = Exception.class)
+    public SalesmanWithdrawalResultVO createWithdrawal(Long salesmanId, String payoutChannel, Long payoutAccountId, String clientRequestId) {
         salesmanStoreAccessService.requireActiveSalesmanStore(salesmanId);
-        if (!"wechat_transfer".equalsIgnoreCase(payoutChannel) && bankCardService.getCurrentBankCardEntity(salesmanId) == null) {
+        String requestKey = clientRequestId == null ? null : fullWithdrawalRequests.key(clientRequestId, null);
+        var replay = requestKey == null ? null : fullWithdrawalRequests.replay(salesmanId, requestKey, payoutChannel, payoutAccountId, null);
+        if (replay != null) return FullWithdrawalRequestService.result(replay);
+        if (com.ruoyi.server.enums.WithdrawalPayoutChannel.fromValue(payoutChannel) == com.ruoyi.server.enums.WithdrawalPayoutChannel.BANK_TRANSFER
+            && bankCardService.getCurrentBankCardEntity(salesmanId) == null) {
             throw new ServiceException("请先绑定提现银行卡");
         }
         // 并发双击提现按钮时，读-写非原子会产生孤儿提现单。此处先查是否存在处理中的提现单，
@@ -86,6 +103,8 @@ public class SalesmanWithdrawalService {
         dto.setApplyAmountCents(availableAmount);
         dto.setLedgerIds(ledgers.stream().map(DistFinanceLedger::getId).toList());
         dto.setPayoutChannel(payoutChannel);
+        dto.setPayoutAccountId(payoutAccountId);
+        dto.setClientRequestId(requestKey);
         Long withdrawalId = financeCenterService.createWithdrawal(dto);
         DistFinanceWithdrawal withdrawal = withdrawalMapper.selectById(withdrawalId);
         return SalesmanWithdrawalResultVO.builder()
@@ -110,12 +129,15 @@ public class SalesmanWithdrawalService {
             .eq(DistFinanceWithdrawal::getApplicantUserId, salesmanId)
             .eq(auditStatus != null && !auditStatus.isBlank(), DistFinanceWithdrawal::getAuditStatus, auditStatus)
             .orderByDesc(DistFinanceWithdrawal::getCreateTime);
-        return withdrawalMapper.selectPage(new Page<>(normalizedPageNum, normalizedPageSize), query)
-            .convert(item -> {
+        IPage<DistFinanceWithdrawal> page = withdrawalMapper.selectPage(new Page<>(normalizedPageNum, normalizedPageSize), query);
+        var source = List.copyOf(page.getRecords());
+        IPage<FinanceWithdrawalVO> result = page.convert(item -> {
                 FinanceWithdrawalVO vo = new FinanceWithdrawalVO();
                 BeanUtils.copyProperties(item, vo);
                 return vo;
             });
+        payoutHistory.enrich(source, result.getRecords());
+        return result;
     }
 
     private List<DistFinanceLedger> loadWithdrawableLedgers(Long salesmanId) {

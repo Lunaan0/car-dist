@@ -16,7 +16,6 @@ import com.ruoyi.server.entity.vo.OrderDeliveryEmployeeOptionVO;
 import com.ruoyi.server.entity.vo.OrderDeliveryVO;
 import com.ruoyi.server.enums.CarOrderCurrentStep;
 import com.ruoyi.server.enums.CarOrderStatus;
-import com.ruoyi.server.enums.DistUserRoleType;
 import com.ruoyi.server.mapper.CarInsurancePolicyMapper;
 import com.ruoyi.server.mapper.CarOrderDeliveryMapper;
 import com.ruoyi.server.mapper.CarOrderDeliveryMaterialMapper;
@@ -36,8 +35,6 @@ import org.springframework.web.multipart.MultipartFile;
 
 import java.time.LocalDate;
 import java.time.LocalDateTime;
-import java.util.Comparator;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
@@ -67,7 +64,7 @@ public class OrderDeliveryService {
     private final CarOrderLicenseEventMapper licenseEventMapper;
     private final CarInsurancePolicyMapper insurancePolicyMapper;
     private final IDistUserService distUserService;
-    private final IDistStoreEmploymentService storeEmploymentService;
+    private final StoreDeliveryEmployeeService storeDeliveryEmployeeService;
     private final IOrderService orderService;
     private final IDistDepartmentTaskService departmentTaskService;
     private final CarOrderFlowLogService flowLogService;
@@ -75,14 +72,14 @@ public class OrderDeliveryService {
     private final ObjectStorageService objectStorageService;
 
     public OrderDeliveryVO getForAdmin(Long orderId) {
-        assertAdminNewCarOrderAccessible(orderId, "order:query");
+        assertAdminVehiclePurchaseOrderAccessible(orderId, "order:query");
         // 当前草稿的可编辑事实必须由服务端给出，前端不能仅凭状态自行推断权限。
         return toView(loadLatest(orderId), true, true, false);
     }
 
     /** 牌证工单只读投影，权限和数据范围使用牌证查询权限计算，不能继承订单编辑能力。 */
     public OrderDeliveryVO getForLicenseDepartment(Long orderId) {
-        assertAdminNewCarOrderAccessible(orderId, "dist:car-order-license:query");
+        assertAdminVehiclePurchaseOrderAccessible(orderId, "dist:car-order-license:query");
         return toView(loadLatest(orderId), false, false, false);
     }
 
@@ -106,35 +103,14 @@ public class OrderDeliveryService {
         return toView(latest, stageReady, stageReady, false);
     }
 
-    /**
-     * 返回本订单门店当前有效员工和门店店主。该列表与保存草稿时的身份校验使用同一数据源，
-     * 以免门店端能选择到最终无法提交的人员。
-     */
+    /** 后台和门店端共用本订单所属门店的有效交车人员候选。 */
     public List<OrderDeliveryEmployeeOptionVO> listDeliveryEmployeeOptionsForStore(Long storeUserId, Long orderId) {
         CarOrder order = orderMapper.selectById(orderId);
         if (order == null) {
             throw new ServiceException("订单不存在");
         }
         assertStoreOrder(storeUserId, orderId);
-        LinkedHashSet<Long> employeeIds = effectiveStoreEmployeeIds(order.getStoreId());
-        // 门店店主同样可以实际交车；只允许启用且绑定当前订单门店的门店账号进入候选项。
-        distUserService.list(new LambdaQueryWrapper<DistUser>()
-            .eq(DistUser::getStoreId, order.getStoreId())
-            .eq(DistUser::getRoleType, DistUserRoleType.STORE))
-            .stream().filter(user -> !Boolean.TRUE.equals(user.getStatus()))
-            .map(DistUser::getId).filter(Objects::nonNull).forEach(employeeIds::add);
-        if (employeeIds.isEmpty()) {
-            return List.of();
-        }
-        return distUserService.listByIds(employeeIds).stream()
-            .filter(Objects::nonNull)
-            .filter(employee -> isEligibleStoreDeliveryPerson(employee.getId(), order.getStoreId()))
-            .map(employee -> new OrderDeliveryEmployeeOptionVO(employee.getId(),
-                hasText(employee.getRealName()) ? employee.getRealName() : employee.getUsername(),
-                employee.getRoleType() == DistUserRoleType.STORE ? "门店店主" : "门店员工"))
-            .sorted(Comparator.comparing(OrderDeliveryEmployeeOptionVO::getName,
-                Comparator.nullsLast(String::compareTo)))
-            .toList();
+        return storeDeliveryEmployeeService.listDeliveryEmployeeOptions(order.getStoreId());
     }
 
     public OrderDeliveryVO getForOwner(Long ownerUserId, Long orderId) {
@@ -146,7 +122,7 @@ public class OrderDeliveryService {
 
     @Transactional(rollbackFor = Exception.class)
     public OrderDeliveryVO saveAdminDraft(Long orderId, OrderDeliveryDraftDTO dto) {
-        assertAdminNewCarOrderAccessible(orderId, "order:edit");
+        assertAdminVehiclePurchaseOrderAccessible(orderId, "order:edit");
         return saveDraft(orderId, dto, "ADMIN", SecurityUtils.getUserId(), SecurityUtils.getUsername());
     }
 
@@ -158,7 +134,7 @@ public class OrderDeliveryService {
 
     @Transactional(rollbackFor = Exception.class)
     public OrderDeliveryVO createAdminRectificationDraft(Long orderId) {
-        assertAdminNewCarOrderAccessible(orderId, "order:edit");
+        assertAdminVehiclePurchaseOrderAccessible(orderId, "order:edit");
         return createRectificationDraft(orderId, SecurityUtils.getUserId(), SecurityUtils.getUsername());
     }
 
@@ -171,7 +147,7 @@ public class OrderDeliveryService {
     @Transactional(rollbackFor = Exception.class)
     public OrderDeliveryMaterialVO uploadAdminMaterial(Long orderId, String materialType, String materialName,
                                                         MultipartFile file) {
-        assertAdminNewCarOrderAccessible(orderId, "order:edit");
+        assertAdminVehiclePurchaseOrderAccessible(orderId, "order:edit");
         return uploadMaterial(orderId, materialType, materialName, file, SecurityUtils.getUsername());
     }
 
@@ -184,7 +160,7 @@ public class OrderDeliveryService {
 
     @Transactional(rollbackFor = Exception.class)
     public void deleteAdminMaterial(Long orderId, Long materialId) {
-        assertAdminNewCarOrderAccessible(orderId, "order:edit");
+        assertAdminVehiclePurchaseOrderAccessible(orderId, "order:edit");
         deleteMaterial(orderId, materialId);
     }
 
@@ -196,7 +172,7 @@ public class OrderDeliveryService {
 
     @Transactional(rollbackFor = Exception.class)
     public void submitAdmin(Long orderId) {
-        assertAdminNewCarOrderAccessible(orderId, "order:edit");
+        assertAdminVehiclePurchaseOrderAccessible(orderId, "order:edit");
         submit(orderId, "ADMIN", SecurityUtils.getUserId(), SecurityUtils.getUsername());
     }
 
@@ -293,17 +269,17 @@ public class OrderDeliveryService {
     }
 
     public String previewForAdmin(Long orderId, Long materialId) {
-        assertAdminNewCarOrderAccessible(orderId, "order:query");
+        assertAdminVehiclePurchaseOrderAccessible(orderId, "order:query");
         return preview(orderId, materialId);
     }
 
     public String previewForLicenseDepartment(Long orderId, Long materialId) {
-        assertAdminNewCarOrderAccessible(orderId, "dist:car-order-license:query");
+        assertAdminVehiclePurchaseOrderAccessible(orderId, "dist:car-order-license:query");
         return preview(orderId, materialId);
     }
 
     public String downloadForLicenseDepartment(Long orderId, Long materialId) {
-        assertAdminNewCarOrderAccessible(orderId, "dist:car-order-license:query");
+        assertAdminVehiclePurchaseOrderAccessible(orderId, "dist:car-order-license:query");
         CarOrderDeliveryMaterial material = requireMaterial(orderId, materialId);
         return objectStorageService.createPresignedDownloadUrl(null, material.getObjectKey(), material.getFileName());
     }
@@ -443,15 +419,6 @@ public class OrderDeliveryService {
         if (draft.getDeliveryEmployeeUserId() == null || draft.getDeliveredTime() == null) {
             throw new ServiceException("请先填写交车工作人员和实际交车时间");
         }
-        long photoCount = materialMapper.selectCount(new LambdaQueryWrapper<CarOrderDeliveryMaterial>()
-            .eq(CarOrderDeliveryMaterial::getDeliveryId, draft.getId())
-            .eq(CarOrderDeliveryMaterial::getMaterialType, "PHOTO"));
-        long confirmationCount = materialMapper.selectCount(new LambdaQueryWrapper<CarOrderDeliveryMaterial>()
-            .eq(CarOrderDeliveryMaterial::getDeliveryId, draft.getId())
-            .eq(CarOrderDeliveryMaterial::getMaterialType, "CONFIRMATION"));
-        if (photoCount < 1L || confirmationCount < 1L) {
-            throw new ServiceException("提交交车确认至少需要1张提车照片和1份交车确认书");
-        }
         LocalDateTime submittedTime = LocalDateTime.now();
         if (deliveryMapper.update(null, new LambdaUpdateWrapper<CarOrderDelivery>()
             .eq(CarOrderDelivery::getId, draft.getId())
@@ -535,61 +502,9 @@ public class OrderDeliveryService {
         if (paidTime == null || dto.getDeliveredTime().isBefore(paidTime) || dto.getDeliveredTime().isAfter(LocalDateTime.now())) {
             throw new ServiceException("实际交车时间必须在有效付款时间之后且不能晚于当前时间");
         }
-        if (!isEligibleStoreDeliveryPerson(dto.getDeliveryEmployeeUserId(), order.getStoreId())) {
-            throw new ServiceException("交车人不是该门店的有效员工或店主");
+        if (!storeDeliveryEmployeeService.isEligibleDeliveryEmployee(dto.getDeliveryEmployeeUserId(), order.getStoreId())) {
+            throw new ServiceException("交车人不是该门店的有效店主或员工");
         }
-    }
-
-    /**
-     * 员工下拉和保存校验共用同一数据口径。新数据使用正式任职关系，历史数据继续
-     * 兼容 dist_user 上的门店员工标记，避免历史门店因尚未回填任职关系而无法登记交车。
-     */
-    private LinkedHashSet<Long> effectiveStoreEmployeeIds(Long storeId) {
-        LinkedHashSet<Long> employeeIds = new LinkedHashSet<>(
-            storeEmploymentService.listEffectiveEmployeeUserIds(storeId));
-        if (storeId == null) {
-            return employeeIds;
-        }
-        distUserService.list(new LambdaQueryWrapper<DistUser>()
-            .eq(DistUser::getStoreId, storeId)
-            .eq(DistUser::getIsStoreEmployee, true)
-            .and(wrapper -> wrapper.ne(DistUser::getStatus, true).or().isNull(DistUser::getStatus))
-            .and(wrapper -> wrapper.ne(DistUser::getJobStatus, "left").or().isNull(DistUser::getJobStatus)))
-            .stream()
-            .map(DistUser::getId)
-            .filter(Objects::nonNull)
-            .forEach(employeeIds::add);
-        return employeeIds;
-    }
-
-    private boolean isEffectiveStoreDeliveryEmployee(Long userId, Long storeId) {
-        if (userId == null || storeId == null) {
-            return false;
-        }
-        DistUser employee = distUserService.getById(userId);
-        if (!isEnabledStoreAccount(employee, storeId)) {
-            return false;
-        }
-        return storeEmploymentService.isEffectiveEmployee(userId, storeId)
-            || Boolean.TRUE.equals(employee.getIsStoreEmployee());
-    }
-
-    /** 员工需有有效任职关系；店主以有效门店账号身份参与，二者都必须绑定订单所属门店。 */
-    private boolean isEligibleStoreDeliveryPerson(Long userId, Long storeId) {
-        if (userId == null || storeId == null) return false;
-        DistUser user = distUserService.getById(userId);
-        if (!isEnabledStoreAccount(user, storeId)) return false;
-        return user.getRoleType() == DistUserRoleType.STORE
-            || storeEmploymentService.isEffectiveEmployee(userId, storeId)
-            || Boolean.TRUE.equals(user.getIsStoreEmployee());
-    }
-
-    /** 任职关系与账号状态必须同时有效，避免下拉和保存放行停用或已离职账号。 */
-    private boolean isEnabledStoreAccount(DistUser employee, Long storeId) {
-        return employee != null
-            && Objects.equals(employee.getStoreId(), storeId)
-            && !Boolean.TRUE.equals(employee.getStatus())
-            && !"left".equalsIgnoreCase(employee.getJobStatus());
     }
 
     /**
@@ -675,8 +590,8 @@ public class OrderDeliveryService {
         return order;
     }
 
-    /** 后台访问保留既有数据权限校验，并将交车资料限定为新车购车订单。 */
-    private void assertAdminNewCarOrderAccessible(Long orderId, String permission) {
+    /** 后台访问保留既有数据权限校验，并将交车资料限定为新车或二手车购车订单。 */
+    private void assertAdminVehiclePurchaseOrderAccessible(Long orderId, String permission) {
         orderService.assertAdminOrderAccessible(orderId, permission);
         CarOrder order = orderMapper.selectById(orderId);
         if (order == null) {

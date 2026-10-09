@@ -17,8 +17,9 @@ public class AppMonthlyDividendWithdrawalCreateDTO {
     /**
      * 当前页面展示的银行卡 ID。服务端会二次比对，防止用户在提交前换卡而误用旧页面的数据。
      */
-    @NotNull(message = "收款银行卡不能为空")
     private Long bankCardId;
+    private String payoutChannel;
+    private Long payoutAccountId;
 
     @NotBlank(message = "提现幂等键不能为空")
     @Size(max = 80, message = "提现幂等键过长")

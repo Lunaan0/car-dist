@@ -43,8 +43,9 @@ public class PurchaseInvoiceEligibilityService {
         if (order == null) {
             return new PurchaseInvoiceEligibilityVO(false, "购车订单不存在", null);
         }
-        if (!"new_car".equals(order.getOrderType())) {
-            return new PurchaseInvoiceEligibilityVO(false, "仅新车购车订单可以归档购车发票", flowType(order));
+        // 统一牌证流程要求新车和二手车购车订单都能提交购车发票材料；其他业务类型仍不开放该材料。
+        if (!Set.of("new_car", "used_car").contains(order.getOrderType())) {
+            return new PurchaseInvoiceEligibilityVO(false, "仅车辆购车订单可以归档购车发票", flowType(order));
         }
         if (CarOrderStatus.CANCELED.equals(order.getOrderStatus())) {
             return new PurchaseInvoiceEligibilityVO(false, "订单已取消，不能归档购车发票", flowType(order));

@@ -269,6 +269,91 @@ aliyun:
     mock-token-prefix:
 # App端token配置
 app:
+  # 统一资金网关默认只选择隔离 Mock；生产凭证通过部署环境变量注入，禁止写入仓库。
+  money:
+    deployment: ${APP_MONEY_DEPLOYMENT:DEVELOPMENT}
+    enabled: ${APP_MONEY_ENABLED:true}
+    mock-allowed: ${APP_MONEY_MOCK_ALLOWED:true}
+    mock-payout-enabled: ${APP_MONEY_MOCK_PAYOUT_ENABLED:true}
+    callback-enabled: ${APP_MONEY_CALLBACK_ENABLED:false}
+    callback-alert-enabled: ${APP_MONEY_CALLBACK_ALERT_ENABLED:true}
+    callback-alert-log-interval-ms: ${APP_MONEY_CALLBACK_ALERT_LOG_INTERVAL_MS:300000}
+    payment-reconcile-enabled: ${APP_MONEY_PAYMENT_RECONCILE_ENABLED:false}
+    payout-reconcile-enabled: ${APP_MONEY_PAYOUT_RECONCILE_ENABLED:false}
+    reconcile-alert-enabled: ${APP_MONEY_RECONCILE_ALERT_ENABLED:true}
+    reconcile-alert-log-interval-ms: ${APP_MONEY_RECONCILE_ALERT_LOG_INTERVAL_MS:300000}
+    reconcile-overdue-minutes: ${APP_MONEY_RECONCILE_OVERDUE_MINUTES:60}
+    reconcile-stale-query-minutes: ${APP_MONEY_RECONCILE_STALE_QUERY_MINUTES:30}
+    channel-requests-per-second: ${APP_MONEY_CHANNEL_REQUESTS_PER_SECOND:10}
+    wechat-payment-profile: ${APP_MONEY_WECHAT_PAYMENT_PROFILE:wechat-mock}
+    alipay-payment-profile: ${APP_MONEY_ALIPAY_PAYMENT_PROFILE:alipay-mock}
+    wechat-payout-profile: ${APP_MONEY_WECHAT_PAYOUT_PROFILE:wechat-mock}
+    alipay-payout-profile: ${APP_MONEY_ALIPAY_PAYOUT_PROFILE:alipay-mock}
+    account-encryption-key-id: ${APP_MONEY_ACCOUNT_ENCRYPTION_KEY_ID:payout-test-1}
+    account-encryption-keys:
+      payout-test-1: ${APP_MONEY_ACCOUNT_ENCRYPTION_KEY_PAYOUT_TEST_1:}
+    profiles:
+      wechat-mock:
+        provider: WECHAT
+        mode: MOCK
+        payment-enabled: true
+        payout-enabled: true
+        app-id: ${APP_MONEY_WECHAT_MOCK_APP_ID:${WECHAT_MOBILE_APP_APP_ID:}}
+      alipay-mock:
+        provider: ALIPAY
+        mode: MOCK
+        payment-enabled: true
+        payout-enabled: true
+      alipay-sandbox:
+        provider: ALIPAY
+        mode: SANDBOX
+        payment-enabled: ${APP_MONEY_ALIPAY_SANDBOX_PAYMENT_ENABLED:false}
+        payout-enabled: ${APP_MONEY_ALIPAY_SANDBOX_PAYOUT_ENABLED:false}
+        app-id: ${APP_MONEY_ALIPAY_SANDBOX_APP_ID:}
+        merchant-id: ${APP_MONEY_ALIPAY_SANDBOX_MERCHANT_ID:}
+        private-key-path: ${APP_MONEY_ALIPAY_SANDBOX_PRIVATE_KEY_PATH:}
+        platform-public-key-path: ${APP_MONEY_ALIPAY_SANDBOX_PLATFORM_PUBLIC_KEY_PATH:}
+        app-cert-path: ${APP_MONEY_ALIPAY_SANDBOX_APP_CERT_PATH:}
+        platform-cert-path: ${APP_MONEY_ALIPAY_SANDBOX_PLATFORM_CERT_PATH:}
+        root-cert-path: ${APP_MONEY_ALIPAY_SANDBOX_ROOT_CERT_PATH:}
+        payment-notify-url: ${APP_MONEY_ALIPAY_SANDBOX_PAYMENT_NOTIFY_URL:}
+        refund-notify-url: ${APP_MONEY_ALIPAY_SANDBOX_REFUND_NOTIFY_URL:}
+        payout-notify-url: ${APP_MONEY_ALIPAY_SANDBOX_PAYOUT_NOTIFY_URL:}
+      alipay-production:
+        provider: ALIPAY
+        mode: PRODUCTION
+        payment-enabled: ${APP_MONEY_ALIPAY_PRODUCTION_PAYMENT_ENABLED:false}
+        payout-enabled: ${APP_MONEY_ALIPAY_PRODUCTION_PAYOUT_ENABLED:false}
+        app-id: ${APP_MONEY_ALIPAY_PRODUCTION_APP_ID:}
+        merchant-id: ${APP_MONEY_ALIPAY_PRODUCTION_MERCHANT_ID:}
+        private-key-path: ${APP_MONEY_ALIPAY_PRODUCTION_PRIVATE_KEY_PATH:}
+        platform-public-key-path: ${APP_MONEY_ALIPAY_PRODUCTION_PLATFORM_PUBLIC_KEY_PATH:}
+        app-cert-path: ${APP_MONEY_ALIPAY_PRODUCTION_APP_CERT_PATH:}
+        platform-cert-path: ${APP_MONEY_ALIPAY_PRODUCTION_PLATFORM_CERT_PATH:}
+        root-cert-path: ${APP_MONEY_ALIPAY_PRODUCTION_ROOT_CERT_PATH:}
+        payment-notify-url: ${APP_MONEY_ALIPAY_PRODUCTION_PAYMENT_NOTIFY_URL:}
+        refund-notify-url: ${APP_MONEY_ALIPAY_PRODUCTION_REFUND_NOTIFY_URL:}
+        payout-notify-url: ${APP_MONEY_ALIPAY_PRODUCTION_PAYOUT_NOTIFY_URL:}
+      wechat-production:
+        provider: WECHAT
+        mode: PRODUCTION
+        payment-enabled: ${APP_MONEY_WECHAT_PRODUCTION_PAYMENT_ENABLED:false}
+        payout-enabled: ${APP_MONEY_WECHAT_PRODUCTION_PAYOUT_ENABLED:false}
+        app-id: ${APP_MONEY_WECHAT_PRODUCTION_APP_ID:}
+        merchant-id: ${APP_MONEY_WECHAT_PRODUCTION_MERCHANT_ID:}
+        private-key-path: ${APP_MONEY_WECHAT_PRODUCTION_PRIVATE_KEY_PATH:}
+        platform-public-key-path: ${APP_MONEY_WECHAT_PRODUCTION_PLATFORM_PUBLIC_KEY_PATH:}
+        merchant-certificate-serial-no: ${APP_MONEY_WECHAT_PRODUCTION_MERCHANT_CERTIFICATE_SERIAL_NO:}
+        platform-key-id: ${APP_MONEY_WECHAT_PRODUCTION_PLATFORM_KEY_ID:}
+        api-v3-key: ${APP_MONEY_WECHAT_PRODUCTION_API_V3_KEY:}
+        payment-notify-url: ${APP_MONEY_WECHAT_PRODUCTION_PAYMENT_NOTIFY_URL:}
+        refund-notify-url: ${APP_MONEY_WECHAT_PRODUCTION_REFUND_NOTIFY_URL:}
+        payout-notify-url: ${APP_MONEY_WECHAT_PRODUCTION_PAYOUT_NOTIFY_URL:}
+        transfer-scene-id: ${APP_MONEY_WECHAT_PRODUCTION_TRANSFER_SCENE_ID:}
+        transfer-scene-name: ${APP_MONEY_WECHAT_PRODUCTION_TRANSFER_SCENE_NAME:}
+        transfer-scene-report-infos:
+          infoType1: ${APP_MONEY_WECHAT_PRODUCTION_TRANSFER_INFO_TYPE_1:}
+          infoContent1: ${APP_MONEY_WECHAT_PRODUCTION_TRANSFER_INFO_CONTENT_1:}
   finance:
     # 银行卡号只以 AES-256-GCM 密文保存；真实密钥从本地 .env 或部署环境变量注入，严禁写入版本库。
     bank-card-encryption-key: ${APP_FINANCE_BANK_CARD_ENCRYPTION_KEY:}

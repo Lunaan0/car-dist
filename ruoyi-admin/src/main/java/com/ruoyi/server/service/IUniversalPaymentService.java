@@ -9,8 +9,21 @@ import com.ruoyi.server.enums.PaymentBizType;
 public interface IUniversalPaymentService {
     PaymentTransactionVO create(Long payerUserId, PaymentCreateDTO dto);
     PaymentTransactionVO getLatest(Long payerUserId, String bizType, Long bizId);
+    java.util.Map<String, Object> quote(Long payerUserId, String bizType, Long bizId);
+    PaymentTransactionVO getTransaction(Long payerUserId, String tradeNo);
+    void reconcilePayment(String tradeNo);
+    void reconcileRefund(Long refundId);
     void confirmMock(Long payerUserId, String tradeNo);
     void refund(Long payerUserId, String tradeNo, PaymentRefundDTO dto);
+
+    /** 交付事务内先锁订单，再以当前读确认没有未结清退款；禁止仅依据已付款时间交付。 */
+    void assertCarDeliveryAllowed(Long orderId);
+
+    /** 仅供已有订单取消事务按服务端锁定的原支付归集退款，返回固定退款流水。 */
+    com.ruoyi.server.entity.domain.PaymentRefund queueCarCancellationRefund(Long cancellationId, Long paymentId, String reason);
+
+    /** 订单锁内汇总资金事实；SUCCESS 需每笔渠道成功且原支付已完成本地核销。 */
+    void refreshCarCancellation(Long orderId);
 
     /** 判断业务是否曾经产生过成功或正在退款的支付事实。 */
     boolean hasSuccessfulPayment(PaymentBizType bizType, Long bizId);

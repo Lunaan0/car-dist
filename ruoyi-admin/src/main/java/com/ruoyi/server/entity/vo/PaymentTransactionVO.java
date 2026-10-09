@@ -17,4 +17,8 @@ public class PaymentTransactionVO {
     private String status;
     private LocalDateTime paidTime;
     private LocalDateTime refundedTime;
+    private String provider;
+    private Object orderInfo;
+    private LocalDateTime expireAt;
+    private Boolean businessSettled;
 }

@@ -29,7 +29,7 @@ public class InsurancePolicyVO {
     /** 保险实际渠道返佣（分），不以保费代替。 */
     private Long rebateCents;
 
-    /** 0 未确认收款，1 已确认收款。 */
+    /** 0 未确认收款，1 已确认收款，2 原收款已退款。 */
     private String payStatus;
 
     /** 收款确认时间。 */

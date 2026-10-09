@@ -130,6 +130,9 @@ public class AppFinanceService {
     private DistReferralIncomeDetailMapper referralIncomeDetailMapper;
     @Autowired(required = false)
     private IDistReferralRecordService referralRecordService;
+    @Autowired
+    private FullWithdrawalRequestService fullWithdrawalRequests;
+    @org.springframework.beans.factory.annotation.Autowired private MoneyPayoutHistoryService payoutHistory;
 
     @Autowired
     public AppFinanceService(IDistUserService distUserService,
@@ -461,8 +464,22 @@ public class AppFinanceService {
     }
 
     public SalesmanWithdrawalResultVO createWithdrawal(Long managerUserId, String payoutChannel) {
+        return createWithdrawal(managerUserId, payoutChannel, null);
+    }
+
+    @org.springframework.transaction.annotation.Transactional(rollbackFor = Exception.class)
+    public SalesmanWithdrawalResultVO createWithdrawal(Long managerUserId, String payoutChannel, Long payoutAccountId) {
+        return createWithdrawal(managerUserId, payoutChannel, payoutAccountId, null);
+    }
+
+    @org.springframework.transaction.annotation.Transactional(rollbackFor = Exception.class)
+    public SalesmanWithdrawalResultVO createWithdrawal(Long managerUserId, String payoutChannel, Long payoutAccountId, String clientRequestId) {
         DistUser manager = requireStoreManager(managerUserId);
-        if (!"wechat_transfer".equalsIgnoreCase(payoutChannel) && bankCardService.getCurrentBankCardEntity(manager.getId()) == null) {
+        String requestKey = clientRequestId == null ? null : fullWithdrawalRequests.key(clientRequestId, manager.getStoreId());
+        var replay = requestKey == null ? null : fullWithdrawalRequests.replay(manager.getId(), requestKey, payoutChannel, payoutAccountId, manager.getStoreId());
+        if (replay != null) return FullWithdrawalRequestService.result(replay);
+        if (com.ruoyi.server.enums.WithdrawalPayoutChannel.fromValue(payoutChannel) == com.ruoyi.server.enums.WithdrawalPayoutChannel.BANK_TRANSFER
+            && bankCardService.getCurrentBankCardEntity(manager.getId()) == null) {
             throw new ServiceException("请先绑定提现银行卡");
         }
         // 提现单创建会冻结台账。先阻止同一店长重复申请，避免并发点击时产生两笔待处理申请；
@@ -492,15 +509,12 @@ public class AppFinanceService {
         dto.setApplyAmountCents(availableAmount);
         dto.setLedgerIds(ledgers.stream().map(DistFinanceLedger::getId).toList());
         dto.setPayoutChannel(payoutChannel);
+        dto.setPayoutAccountId(payoutAccountId);
+        dto.setClientRequestId(requestKey);
         dto.setRemark("门店端提现申请");
         Long withdrawalId = financeCenterService.createWithdrawal(dto);
         DistFinanceWithdrawal withdrawal = withdrawalMapper.selectById(withdrawalId);
-        return SalesmanWithdrawalResultVO.builder()
-            .id(withdrawal.getId())
-            .withdrawalNo(withdrawal.getWithdrawalNo())
-            .applyAmountCents(withdrawal.getApplyAmountCents())
-            .auditStatus(withdrawal.getAuditStatus())
-            .build();
+        return FullWithdrawalRequestService.result(withdrawal);
     }
 
     /** 查询当前门店店长统一佣金钱包的提现记录及全量摘要。 */
@@ -514,9 +528,11 @@ public class AppFinanceService {
             new Page<>(normalizedPageNum, normalizedPageSize), manager.getStoreId(), manager.getId(), statusGroup);
         AppFinanceWithdrawalHistorySummaryVO summary = withdrawalMapper.selectStoreWithdrawalSummary(
             manager.getStoreId(), manager.getId());
+        var records = page.getRecords().stream().map(this::toFinanceWithdrawalVO).toList();
+        payoutHistory.enrich(page.getRecords(), records);
         return AppFinanceWithdrawalHistoryPageVO.builder()
             .total(page.getTotal()).pages(page.getPages()).current(page.getCurrent()).size(page.getSize())
-            .records(page.getRecords().stream().map(this::toFinanceWithdrawalVO).toList())
+            .records(records)
             .paidAmountCents(summary == null || summary.getPaidAmountCents() == null ? 0L : summary.getPaidAmountCents())
             .applicationCount(summary == null || summary.getApplicationCount() == null ? 0L : summary.getApplicationCount())
             .processingAmountCents(summary == null || summary.getProcessingAmountCents() == null ? 0L : summary.getProcessingAmountCents())

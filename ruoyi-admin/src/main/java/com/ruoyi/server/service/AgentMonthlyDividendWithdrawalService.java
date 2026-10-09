@@ -42,6 +42,8 @@ import java.util.Set;
 @Service
 @RequiredArgsConstructor
 public class AgentMonthlyDividendWithdrawalService {
+    @Autowired private WithdrawalRequestConsistencyService withdrawalConsistency;
+    @Autowired private MoneyPayoutHistoryService payoutHistory;
     private static final String LEDGER_TYPE_MONTHLY_DIVIDEND = "monthly_dividend";
     private static final String LEDGER_STATUS_SETTLED = "settled";
     private static final String LEDGER_STATUS_WITHDRAWING = "withdrawing";
@@ -62,6 +64,8 @@ public class AgentMonthlyDividendWithdrawalService {
      */
     @Autowired
     private TeamDividendRecoveryService teamDividendRecoveryService;
+    @Autowired private MoneyPayoutPreparationService payoutPreparation;
+    @Autowired private IBusinessOutboxService businessOutboxService;
 
     public MonthlyDividendWithdrawalOverviewVO getOverview(Long agentId) {
         requireRegionalAgent(agentId);
@@ -114,23 +118,26 @@ public class AgentMonthlyDividendWithdrawalService {
     @Transactional(rollbackFor = Exception.class)
     public MonthlyDividendWithdrawalResultVO createPartialWithdrawal(Long agentId,
                                                                        AppMonthlyDividendWithdrawalCreateDTO dto) {
-        requireRegionalAgent(agentId);
+        DistUser agent = requireRegionalAgent(agentId);
         validateRequest(dto);
         String requestId = dto.getIdempotencyKey().trim();
         DistFinanceWithdrawal existing = findByRequest(agentId, requestId);
         if (existing != null) {
-            return toResult(existing);
+            return toResult(requireSameRequest(existing, agentId, dto));
         }
 
         long threshold = withdrawThreshold();
         if (dto.getAmountCents() < threshold) {
             throw new ServiceException("提现金额未达到最低提现门槛");
         }
-        DistUserBankCard bankCard = bankCardService.getCurrentBankCardEntity(agentId);
-        if (bankCard == null || bankCard.getId() == null || bankCard.getBankName() == null || bankCard.getBankName().isBlank()
+        var payoutChannel = com.ruoyi.server.enums.WithdrawalPayoutChannel.fromValue(dto.getPayoutChannel());
+        DistUserBankCard bankCard = payoutChannel == com.ruoyi.server.enums.WithdrawalPayoutChannel.BANK_TRANSFER
+            ? bankCardService.getCurrentBankCardEntity(agentId) : null;
+        if (payoutChannel == com.ruoyi.server.enums.WithdrawalPayoutChannel.BANK_TRANSFER
+            && (bankCard == null || bankCard.getId() == null || bankCard.getBankName() == null || bankCard.getBankName().isBlank()
             || bankCard.getCardHolder() == null || bankCard.getCardHolder().isBlank()
             || bankCard.getBankCardCiphertext() == null || bankCard.getBankCardCiphertext().isBlank()
-            || !bankCard.getId().equals(dto.getBankCardId())) {
+            || !bankCard.getId().equals(dto.getBankCardId()))) {
             throw new ServiceException("收款银行卡已变化，请刷新后重试");
         }
 
@@ -142,7 +149,7 @@ public class AgentMonthlyDividendWithdrawalService {
         // 同一幂等键的并发重试在等待台账锁后应返回原申请，而不是被“一笔在途”规则误报为失败。
         DistFinanceWithdrawal currentRequest = withdrawalMapper.selectByUserAndRequestForUpdate(agentId, requestId);
         if (currentRequest != null) {
-            return toResult(currentRequest);
+            return toResult(requireSameRequest(currentRequest, agentId, dto));
         }
         if (withdrawalMapper.selectPendingMonthlyDividendWithdrawalForUpdate(agentId) != null) {
             throw new ServiceException("您已有一笔区域分红提现申请正在处理中，请等待审核完成后再发起");
@@ -158,11 +165,12 @@ public class AgentMonthlyDividendWithdrawalService {
         withdrawal.setWithdrawalNo("FW" + IdUtils.fastSimpleUUID().substring(0, 20).toUpperCase());
         withdrawal.setClientRequestId(requestId);
         withdrawal.setApplicantUserId(agentId);
-        withdrawal.setApplicantName(bankCard.getCardHolder());
-        withdrawal.setBankCardId(bankCard.getId());
-        withdrawal.setBankName(bankCard.getBankName());
-        withdrawal.setBankCardCiphertext(bankCard.getBankCardCiphertext());
-        withdrawal.setCardHolder(bankCard.getCardHolder());
+        withdrawal.setApplicantName(bankCard == null ? agent.getRealName() : bankCard.getCardHolder());
+        withdrawal.setPayoutChannel(payoutChannel.getValue()); withdrawal.setPayoutStatus("not_started");
+        if (bankCard != null) {
+            withdrawal.setBankCardId(bankCard.getId()); withdrawal.setBankName(bankCard.getBankName());
+            withdrawal.setBankCardCiphertext(bankCard.getBankCardCiphertext()); withdrawal.setCardHolder(bankCard.getCardHolder());
+        }
         withdrawal.setApplyAmountCents(dto.getAmountCents());
         withdrawal.setAuditStatus("pending");
         withdrawal.setRemark("区域代理月度分红提现申请");
@@ -173,11 +181,19 @@ public class AgentMonthlyDividendWithdrawalService {
             // 唯一键使同一客户端请求只对应一张提现单；并发重复点击应返回原结果而不是重复冻结余额。
             DistFinanceWithdrawal concurrent = withdrawalMapper.selectByUserAndRequestForUpdate(agentId, requestId);
             if (concurrent != null) {
-                return toResult(concurrent);
+                return toResult(requireSameRequest(concurrent, agentId, dto));
             }
             throw duplicate;
         }
 
+        if (payoutChannel != com.ruoyi.server.enums.WithdrawalPayoutChannel.BANK_TRANSFER) {
+            var payout = payoutPreparation.prepare(withdrawal,
+                payoutChannel == com.ruoyi.server.enums.WithdrawalPayoutChannel.ALIPAY_TRANSFER
+                    ? com.ruoyi.server.config.MoneyGatewayProperties.Provider.ALIPAY : com.ruoyi.server.config.MoneyGatewayProperties.Provider.WECHAT,
+                dto.getPayoutAccountId());
+            withdrawal.setPayoutRequestId(payout.getRequestNo());
+            if (withdrawalMapper.updateById(withdrawal) != 1) throw new ServiceException("提现出款请求号保存失败");
+        }
         long remaining = dto.getAmountCents();
         for (DistFinanceLedger ledger : ledgers) {
             long residual = Math.max(0L, amount(ledger.getAmountCents())
@@ -193,14 +209,16 @@ public class AgentMonthlyDividendWithdrawalService {
             item.setAllocationStatus("reserved");
             item.setCreateBy(withdrawal.getCreateBy());
             withdrawalItemMapper.insert(item);
-            if (allocated == residual) {
-                // 台账被完整冻结时保留 withdrawal_id 兼容旧财务流程；部分冻结仅由 item 留痕。
-                ledgerMapper.update(null, new LambdaUpdateWrapper<DistFinanceLedger>()
+            if (allocated == amount(ledger.getAmountCents()) && occupied.getOrDefault(ledger.getId(), 0L) == 0L) {
+                // 只有首次占用整条原始台账才保留旧关联；已部分核销后的剩余金额继续由 item 留痕。
+                if (ledgerMapper.update(null, new LambdaUpdateWrapper<DistFinanceLedger>()
                     .eq(DistFinanceLedger::getId, ledger.getId())
                     .eq(DistFinanceLedger::getLedgerStatus, LEDGER_STATUS_SETTLED)
                     .isNull(DistFinanceLedger::getWithdrawalId)
                     .set(DistFinanceLedger::getWithdrawalId, withdrawal.getId())
-                    .set(DistFinanceLedger::getLedgerStatus, LEDGER_STATUS_WITHDRAWING));
+                    .set(DistFinanceLedger::getLedgerStatus, LEDGER_STATUS_WITHDRAWING)) != 1) {
+                    throw new ServiceException("分红台账状态已变化，申请已回滚，请刷新后重试");
+                }
             }
             remaining -= allocated;
             if (remaining == 0L) {
@@ -210,23 +228,37 @@ public class AgentMonthlyDividendWithdrawalService {
         if (remaining != 0L) {
             throw new BalanceChangedException(Math.max(0L, dto.getAmountCents() - remaining));
         }
+        // 代理专用分配入口同样在冻结事务内登记财务审核待办和本人消息；重放原申请不重复登记。
+        appendSubmissionEvents(withdrawal);
         return toResult(withdrawal);
+    }
+
+    private void appendSubmissionEvents(DistFinanceWithdrawal withdrawal) {
+        String amount = java.math.BigDecimal.valueOf(withdrawal.getApplyAmountCents()).movePointLeft(2).toPlainString();
+        String auditId = "withdrawal:audit:" + withdrawal.getId();
+        businessOutboxService.append("finance_withdrawal", withdrawal.getId(), DistMessageNotifyService.EVENT_BACKEND_SCENE_PUBLISH,
+            "withdrawal-backend-publish:" + auditId, Map.of("sceneCode", "withdrawal", "outId", auditId,
+                "templateParams", Map.of("withdrawalNo", withdrawal.getWithdrawalNo(), "applicantName",
+                    withdrawal.getApplicantName() == null ? "-" : withdrawal.getApplicantName(), "amount", amount)));
+        String personalId = "withdrawal-submitted:" + withdrawal.getId();
+        businessOutboxService.append("finance_withdrawal_personal", withdrawal.getId(), DistMessageNotifyService.EVENT_PERSONAL_SCENE_PUBLISH,
+            "withdrawal-personal:" + personalId, Map.of("sceneCode", "withdrawal", "receiverUserId", withdrawal.getApplicantUserId(),
+                "outId", personalId, "title", "提现申请已提交", "content", "您的提现申请 " + withdrawal.getWithdrawalNo()
+                    + " 已提交，金额 " + amount + " 元，请等待财务审核。"));
     }
 
     /** 仅返回区域分红来源的记录，个人推广奖励、门店和业务员提现不会进入此列表。 */
     public Page<MonthlyDividendWithdrawalRecordVO> listWithdrawalHistory(Long agentId, String statusGroup,
-                                                                            Integer pageNum, Integer pageSize,
-                                                                            Long withdrawalId) {
+                                                                            Integer pageNum, Integer pageSize) {
         requireRegionalAgent(agentId);
         String normalizedStatus = normalizeStatusGroup(statusGroup);
         int current = pageNum == null || pageNum < 1 ? 1 : pageNum;
         int size = pageSize == null ? 20 : Math.min(Math.max(pageSize, 1), 100);
-        Page<DistFinanceWithdrawal> queryPage = new Page<>(current, size);
-        IPage<DistFinanceWithdrawal> page = withdrawalId == null
-            ? withdrawalMapper.selectMonthlyDividendWithdrawalPage(queryPage, agentId, normalizedStatus)
-            : withdrawalMapper.selectMonthlyDividendWithdrawalPage(queryPage, agentId, normalizedStatus, withdrawalId);
+        IPage<DistFinanceWithdrawal> page = withdrawalMapper.selectMonthlyDividendWithdrawalPage(
+            new Page<>(current, size), agentId, normalizedStatus);
         Page<MonthlyDividendWithdrawalRecordVO> result = new Page<>(page.getCurrent(), page.getSize(), page.getTotal());
         result.setRecords(page.getRecords().stream().map(this::toRecord).toList());
+        payoutHistory.enrich(page.getRecords(), result.getRecords());
         return result;
     }
 
@@ -251,9 +283,9 @@ public class AgentMonthlyDividendWithdrawalService {
         List<DistFinanceLedger> ledgers = ledgerMapper.selectList(new LambdaQueryWrapper<DistFinanceLedger>()
             .eq(DistFinanceLedger::getBeneficiaryUserId, agentId)
             .eq(DistFinanceLedger::getLedgerType, LEDGER_TYPE_MONTHLY_DIVIDEND)
-            .eq(DistFinanceLedger::getLedgerStatus, LEDGER_STATUS_SETTLED)
+            .in(DistFinanceLedger::getLedgerStatus, LEDGER_STATUS_SETTLED, LEDGER_STATUS_WITHDRAWING, "withdrawn")
             .gt(DistFinanceLedger::getAmountCents, 0)).stream()
-            .filter(item -> LEDGER_STATUS_SETTLED.equals(item.getLedgerStatus()))
+            .filter(item -> Set.of(LEDGER_STATUS_SETTLED, LEDGER_STATUS_WITHDRAWING, "withdrawn").contains(item.getLedgerStatus()))
             .toList();
         if (ledgers.isEmpty()) {
             return new WalletAmounts(0L, 0L, 0L, 0L);
@@ -320,7 +352,7 @@ public class AgentMonthlyDividendWithdrawalService {
         }
         withdrawalItemMapper.selectList(new LambdaQueryWrapper<DistFinanceWithdrawalItem>()
                 .in(DistFinanceWithdrawalItem::getLedgerId, ids)
-                .in(DistFinanceWithdrawalItem::getAllocationStatus, OCCUPIED_ALLOCATION_STATUSES))
+                .in(DistFinanceWithdrawalItem::getAllocationStatus, OCCUPIED_ALLOCATION_STATUSES).last("FOR UPDATE"))
             .forEach(item -> result.merge(item.getLedgerId(), amount(item.getAllocatedAmountCents()), Long::sum));
         return result;
     }
@@ -347,6 +379,11 @@ public class AgentMonthlyDividendWithdrawalService {
             .eq(DistFinanceWithdrawal::getApplicantUserId, agentId)
             .eq(DistFinanceWithdrawal::getClientRequestId, requestId)
             .last("LIMIT 1"), false);
+    }
+
+    private DistFinanceWithdrawal requireSameRequest(DistFinanceWithdrawal existing, Long agentId, AppMonthlyDividendWithdrawalCreateDTO dto) {
+        return withdrawalConsistency.requireSame(existing, agentId, dto.getAmountCents(), dto.getPayoutChannel(),
+            dto.getBankCardId(), dto.getPayoutAccountId(), WithdrawalRequestConsistencyService.Wallet.MONTHLY_DIVIDEND);
     }
 
     private String normalizeStatusGroup(String statusGroup) {

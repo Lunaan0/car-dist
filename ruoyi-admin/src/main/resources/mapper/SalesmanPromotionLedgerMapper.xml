@@ -55,16 +55,51 @@
               AND referral_record.referrer_id = #{salesmanId}
               AND referral_record.referral_type = 'car'
         LEFT JOIN (
-            SELECT order_id, user_id,
-                   SUM(amount_cents) AS direct_reward_cents,
-                   SUM(CASE WHEN income_status = 'pending' THEN amount_cents ELSE 0 END) AS pending_reward_cents,
-                   SUM(CASE WHEN income_status = 'available' THEN amount_cents ELSE 0 END) AS withdrawable_reward_cents,
-                   SUM(CASE WHEN income_status = 'settled' THEN amount_cents ELSE 0 END) AS settled_reward_cents
-            FROM dist_referral_income_detail
-            WHERE business_type = 'referral'
-              AND income_type IN ('car_order_bonus', 'car_delivery_bonus', 'debt_recovery')
-              AND income_status IN ('pending', 'available', 'settled')
-            GROUP BY order_id, user_id
+            SELECT reward_rows.order_id, reward_rows.user_id,
+                   SUM(reward_rows.direct_reward_cents) AS direct_reward_cents,
+                   SUM(reward_rows.pending_reward_cents) AS pending_reward_cents,
+                   SUM(reward_rows.withdrawable_reward_cents) AS withdrawable_reward_cents,
+                   SUM(reward_rows.settled_reward_cents) AS settled_reward_cents
+            FROM (
+                SELECT income.order_id, income.user_id,
+                       income.amount_cents AS direct_reward_cents,
+                       CASE WHEN income.income_status = 'pending' THEN income.amount_cents ELSE 0 END AS pending_reward_cents,
+                       CASE WHEN income.income_status = 'available' THEN income.amount_cents ELSE 0 END AS withdrawable_reward_cents,
+                       CASE WHEN income.income_status = 'settled' THEN income.amount_cents ELSE 0 END AS settled_reward_cents
+                FROM dist_referral_income_detail income
+                WHERE income.business_type = 'referral'
+                  AND income.income_type IN ('car_order_bonus', 'car_delivery_bonus', 'debt_recovery')
+                  AND income.income_status IN ('pending', 'available', 'settled')
+                  AND NOT EXISTS (
+                      SELECT 1 FROM dist_income_allocation fixed_allocation
+                      WHERE fixed_allocation.order_id = income.order_id
+                        AND fixed_allocation.beneficiary_user_id = income.user_id
+                        AND (fixed_allocation.source_type IS NULL OR fixed_allocation.source_type = 'car_order_commission')
+                        AND fixed_allocation.benefit_type IN ('store_direct', 'salesman_direct')
+                        AND fixed_allocation.allocation_status != 'reversed'
+                  )
+                UNION ALL
+                SELECT allocation.order_id, allocation.beneficiary_user_id AS user_id,
+                       allocation.adjusted_amount_cents AS direct_reward_cents,
+                       CASE WHEN allocation.allocation_status = 'pending' THEN allocation.adjusted_amount_cents ELSE 0 END AS pending_reward_cents,
+                       CASE WHEN ledger.ledger_status IN ('available', 'settling') THEN allocation.adjusted_amount_cents ELSE 0 END AS withdrawable_reward_cents,
+                       CASE WHEN ledger.ledger_status = 'settled' THEN
+                            COALESCE(settlement_tax_item.net_amount_cents,
+                                CASE WHEN settlement.ledger_count = 1 THEN settlement.net_amount_cents
+                                     ELSE allocation.adjusted_amount_cents END,
+                                allocation.adjusted_amount_cents)
+                            ELSE 0 END AS settled_reward_cents
+                FROM dist_income_allocation allocation
+                LEFT JOIN dist_finance_ledger ledger ON ledger.id = allocation.ledger_id
+                LEFT JOIN dist_finance_settlement settlement ON settlement.id = ledger.settlement_id
+                LEFT JOIN dist_finance_settlement_tax_item settlement_tax_item
+                       ON settlement_tax_item.settlement_id = settlement.id
+                      AND settlement_tax_item.ledger_id = allocation.ledger_id
+                WHERE (allocation.source_type IS NULL OR allocation.source_type = 'car_order_commission')
+                  AND allocation.benefit_type IN ('store_direct', 'salesman_direct')
+                  AND allocation.allocation_status != 'reversed'
+            ) reward_rows
+            GROUP BY reward_rows.order_id, reward_rows.user_id
         ) reward ON reward.order_id = car_order.id AND reward.user_id = #{salesmanId}
         LEFT JOIN dist_user attributed_salesman ON attributed_salesman.id = #{salesmanId}
         LEFT JOIN dist_user referred_customer

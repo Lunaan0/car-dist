@@ -244,7 +244,7 @@ public class OwnerReferralProgramService {
         if (program != null) program = reconcileActiveLoan(program);
         income.setProgram(program == null ? AppReferralIncomeVO.ProgramVO.builder()
             .eligible(false).availableModes(List.of()).build() : buildProgramVO(program));
-        income.setWallet(withdrawalService.walletSummary(userId));
+        income.setWallet(withdrawalService.wallet(userId));
         income.setRedemption(buildRedemptionVO(program));
         DistUser user = userService.getById(userId);
         DistUserRole role = userRoleService.getById(userId);
@@ -1016,6 +1016,7 @@ public class OwnerReferralProgramService {
                 recovery.setBeneficiaryUserId(ledger.getBeneficiaryUserId());
                 recovery.setBeneficiaryName(ledger.getBeneficiaryName());
                 recovery.setStoreId(ledger.getStoreId());
+                recovery.setMoneyEnvironment(ledger.getMoneyEnvironment());
                 recovery.setAmountCents(-Math.abs(value(ledger.getAmountCents())));
                 recovery.setLedgerStatus("available");
                 recovery.setOccurredTime(LocalDateTime.now());

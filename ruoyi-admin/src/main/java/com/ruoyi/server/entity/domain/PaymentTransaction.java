@@ -34,4 +34,16 @@ public class PaymentTransaction extends BaseEntity {
     private LocalDateTime refundedTime;
     private String requestPayload;
     private String responsePayload;
+    /** 配置版本和主体快照固定后，默认商户切换不能改变旧单查询/退款的身份。 */
+    private String channelProfileId;
+    private String merchantIdSnapshot;
+    private String appIdSnapshot;
+    private String channelTradeNo;
+    private String channelLaunchPayload;
+    private LocalDateTime expiresAt;
+    private String channelLeaseToken;
+    private LocalDateTime channelLeaseUntil;
+    private String channelLastError;
+    private LocalDateTime lastQueryTime;
+    private Boolean businessSettled;
 }

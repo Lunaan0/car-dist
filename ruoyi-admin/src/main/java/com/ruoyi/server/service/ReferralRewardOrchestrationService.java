@@ -3,6 +3,7 @@ package com.ruoyi.server.service;
 import com.ruoyi.server.service.impl.DistBusinessAttributionSnapshotServiceImpl;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.ruoyi.server.entity.domain.BusinessOutbox;
@@ -10,18 +11,24 @@ import com.ruoyi.server.entity.domain.CarOrder;
 import com.ruoyi.server.entity.domain.CarOrderInfo;
 import com.ruoyi.server.entity.domain.DistReferralIncomeDetail;
 import com.ruoyi.server.entity.domain.DistReferralRecord;
+import com.ruoyi.server.entity.domain.DistFinanceLedger;
+import com.ruoyi.server.entity.domain.DistIncomeAllocation;
 import com.ruoyi.server.entity.domain.DistStore;
 import com.ruoyi.server.entity.domain.DistUser;
 import com.ruoyi.server.entity.domain.DistUserRole;
 import com.ruoyi.server.entity.domain.DistBusinessAttributionSnapshot;
+import com.ruoyi.server.entity.dto.FixedNewCarCommissionRuleDTO;
+import com.ruoyi.server.entity.dto.DeliveryRuleConfigDTO;
 import com.ruoyi.server.entity.vo.OwnerReferralRewardRuleVO;
 import com.ruoyi.server.enums.CarOrderStatus;
 import com.ruoyi.server.enums.DistUserRoleType;
 import com.ruoyi.server.enums.UserRoleDistributorStatus;
 import com.ruoyi.server.mapper.DistOrderMapper;
 import com.ruoyi.server.mapper.CarOrderInfoMapper;
+import com.ruoyi.server.mapper.DistFinanceLedgerMapper;
 import com.ruoyi.common.exception.ServiceException;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
@@ -30,6 +37,7 @@ import org.springframework.transaction.annotation.Transactional;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Objects;
+import java.util.Set;
 
 import static com.ruoyi.server.service.IDistLoanReferralBenefitService.MODE_CASH;
 import static com.ruoyi.server.service.IDistLoanReferralBenefitService.MODE_CASH_CONVERTED;
@@ -40,11 +48,11 @@ import static com.ruoyi.server.service.IDistLoanReferralBenefitService.MODE_LOAN
  */
 @Service
 @RequiredArgsConstructor
+@Slf4j
 public class ReferralRewardOrchestrationService {
 
     private static final long DEFAULT_ORDER_REWARD_CENTS = 200_000L;
     private static final long DEFAULT_DELIVERY_REWARD_CENTS = 300_000L;
-    private static final long MANAGER_BONUS_CENTS = 100_000L;
     private static final long SALESMAN_STORE_REWARD_CENTS = 1_000_000L;
     private static final long STORE_STORE_REWARD_CENTS = 3_000_000L;
     private final ObjectMapper objectMapper;
@@ -61,6 +69,10 @@ public class ReferralRewardOrchestrationService {
     private final IDistLoanReferralBenefitService loanReferralBenefitService;
     @Autowired
     private OwnerReferralProgramService ownerReferralProgramService;
+    @Autowired
+    private FinanceComplianceService financeComplianceService;
+    @Autowired
+    private DistFinanceLedgerMapper financeLedgerMapper;
     private final OwnerReferralV2RuleService ownerReferralV2RuleService;
     private final IDistRegionQualificationService regionQualificationService;
     private final IDistBusinessAttributionSnapshotService attributionSnapshotService;
@@ -96,36 +108,38 @@ public class ReferralRewardOrchestrationService {
     }
 
     /**
-     * 针对历史已支付定金订单补齐遗漏的管理奖。
+     * 针对历史已支付定金订单补齐主管待生效归属。
      *
      * <p>只使用订单创建时的归属快照，绝不根据当前推广树重新寻找主管；因此后续换绑、升降级或
-     * 平级主管变化不会改变历史订单受益人。收益业务号按订单固定，重复执行仅复用已有流水。</p>
+     * 平级主管变化不会改变历史订单受益人。财务服务按订单和主管维度幂等建立待生效归属。</p>
      *
      * @param orderId 需要对账的新车订单 ID
      * @return 本次订单是否仍满足管理奖的基础订单门禁
      */
     @Transactional(rollbackFor = Exception.class)
     public boolean reconcileManagerBonusForOrder(Long orderId) {
-        CarOrder order = orderId == null ? null : orderMapper.selectById(orderId);
+        CarOrder order = orderId == null ? null : orderMapper.selectByIdForUpdate(orderId);
         if (!isEffectiveReferralOrder(order)) {
             return false;
         }
-        createManagerBonusOnDeposit(order, findCarReferral(orderId));
+        if (financeComplianceService != null) {
+            financeComplianceService.syncCarOrder(orderId);
+        }
         return true;
     }
 
     /**
      * 定金事件是购车/分销 Saga 的入口：登记待授权资格、生成购车合同；
-     * 推荐订单在全款或贷款订金到账后通过统一门禁，主管资格和管理奖均立即生效。
+     * 推荐订单在全款或贷款订金到账后通过统一门禁并计入主管资格；主管收益由财务交付流程释放。
      * 三个动作都使用订单号或唯一业务号做幂等，安全支持 outbox 重放。
      */
     private void handleDepositPaid(Long orderId) {
-        CarOrder order = orderMapper.selectById(orderId);
-        if (order == null || order.getDepositPaidTime() == null) {
+        CarOrder order = orderMapper.selectByIdForUpdate(orderId);
+        if (!isActiveOrder(order) || order.getDepositPaidTime() == null) {
             return;
         }
         Long ownerUserId = order.getCustomerUserId() == null ? order.getUserId() : order.getCustomerUserId();
-        activateDistributorAfterDeposit(ownerUserId, order);
+        markDistributorAuthorizationPending(ownerUserId, order);
         // 新订单的合同只能在车主确认签约报价后创建；订金事件仍继续处理资格和奖励。
         CarOrderInfo info = orderInfoMapper == null ? null : orderInfoMapper.selectById(orderId);
         if (info == null || !Integer.valueOf(2).equals(info.getContractFeeFlowVersion())) {
@@ -134,18 +148,25 @@ public class ReferralRewardOrchestrationService {
         accrueOrderRewardWhenEligible(order);
         DistReferralRecord record = findCarReferral(orderId);
         if (isEffectiveReferralOrder(order)) {
-            // 推荐有效订单仍只由推荐记录参与资格和推荐现金奖统计；管理奖则按订单创建时
-            // 固化的团队归属快照结算，因此本人购车没有推荐记录时也不能跳过上级管理奖。
+            // 推荐记录只参与直推资格和推荐现金奖统计；本人购车没有推荐记录时仍需更新推广链主管资格。
             if (record != null) {
                 refreshManagerQualification(record.getReferrerId());
             }
-            createManagerBonusOnDeposit(order, record);
         }
     }
 
     private void accrueOrderRewardWhenEligible(CarOrder order) {
         DistReferralRecord record = findCarReferral(order.getId());
         if (record == null || !isEffectiveReferralOrder(order)) {
+            return;
+        }
+        FixedDirectCommission fixedDirectCommission = fixedDirectCommission(order, record);
+        if (fixedDirectCommission != null) {
+            syncFixedDirectCommissionRecord(order, record, fixedDirectCommission.amountCents(), false);
+            if (cancelOpenDuplicateDirectReferralIncomes(record)) {
+                record.setSettleStatus("review_required");
+                referralRecordService.updateById(record);
+            }
             return;
         }
         boolean ownerProgram = usesOwnerReferralProgram(record);
@@ -199,14 +220,21 @@ public class ReferralRewardOrchestrationService {
     }
 
     private void markFinalPaymentReached(Long orderId) {
-        CarOrder order = orderMapper.selectById(orderId);
-        if (order == null || order.getFinalPaymentPaidTime() == null) {
+        CarOrder order = orderMapper.selectByIdForUpdate(orderId);
+        if (!isActiveOrder(order) || order.getFinalPaymentPaidTime() == null) {
             return;
         }
         // 对账补放场景下即使定金事件曾中断，也能补齐第一段冻结奖励。
         accrueOrderRewardWhenEligible(order);
         DistReferralRecord record = findCarReferral(orderId);
         if (record == null) {
+            return;
+        }
+        if (fixedDirectCommission(order, record) != null) {
+            record.setOrderPaidTime(order.getFinalPaymentPaidTime());
+            record.setStatus("final_payment_paid");
+            record.setSettleStatus("pending");
+            referralRecordService.updateById(record);
             return;
         }
         record.setOrderPaidTime(order.getFinalPaymentPaidTime());
@@ -243,7 +271,8 @@ public class ReferralRewardOrchestrationService {
     }
 
     private void releaseCarRewards(Long orderId) {
-        CarOrder order = orderMapper.selectById(orderId);
+        CarOrder order = orderMapper.selectByIdForUpdate(orderId);
+        if (!isActiveOrder(order)) return;
         DistReferralRecord record = findCarReferral(orderId);
         if (order == null || record == null || order.getDeliveredTime() == null
             || order.getFinalPaymentPaidTime() == null || order.getContractSignedTime() == null) {
@@ -251,6 +280,16 @@ public class ReferralRewardOrchestrationService {
         }
         accrueOrderRewardWhenEligible(order);
         record = findCarReferral(orderId);
+        FixedDirectCommission fixedDirectCommission = fixedDirectCommission(order, record);
+        if (fixedDirectCommission != null) {
+            syncFixedDirectCommissionRecord(order, record, fixedDirectCommission.amountCents(), true);
+            if (cancelOpenDuplicateDirectReferralIncomes(record)) {
+                record.setSettleStatus("review_required");
+                referralRecordService.updateById(record);
+            }
+            refreshManagerQualification(record.getReferrerId());
+            return;
+        }
         String v3Mode = !usesOwnerReferralProgram(record) || ownerReferralProgramService == null ? null
             : ownerReferralProgramService.onReferralDelivered(order, record);
         if (v3Mode != null) {
@@ -307,9 +346,11 @@ public class ReferralRewardOrchestrationService {
             return;
         }
         Long orderId = payload.path("bizId").asLong();
-        CarOrder order = orderMapper.selectById(orderId);
+        CarOrder order = orderMapper.selectByIdForUpdate(orderId);
         DistReferralRecord record = findCarReferral(orderId);
-        if ("CAR_FINAL_PAYMENT".equals(bizType)) {
+        boolean wholeOrderCancelled = order != null
+            && (CarOrderStatus.CANCELED.equals(order.getOrderStatus()) || order.getCancelledTime() != null);
+        if ("CAR_FINAL_PAYMENT".equals(bizType) && !wholeOrderCancelled) {
             // 这里只是尾款/按揭首付差额退回，5000元定金仍然有效，订单也可重新支付。
             // 因此保留定金2000元现金奖或待交付月供权益，只把推荐记录退回定金阶段；
             // 真正的整单冲正由后续 CAR_DEPOSIT / CAR_ORDER 退款事件统一完成。
@@ -342,7 +383,7 @@ public class ReferralRewardOrchestrationService {
         }
         loanReferralBenefitService.onReferralOrderRefund(orderId);
         if (ownerReferralProgramService != null) ownerReferralProgramService.onReferralInvalidated(orderId);
-        if ("CAR_DEPOSIT".equals(bizType) && order != null) {
+        if (("CAR_DEPOSIT".equals(bizType) || wholeOrderCancelled) && order != null) {
             compensateDistributorQualification(order);
             Long ownerUserId = order.getCustomerUserId() == null
                 ? order.getUserId() : order.getCustomerUserId();
@@ -365,12 +406,18 @@ public class ReferralRewardOrchestrationService {
      * 不再把合同、尾款或交付作为管理奖的前置条件。
      */
     private boolean isEffectiveReferralOrder(CarOrder order) {
-        if (order == null || CarOrderStatus.CANCELED.equals(order.getOrderStatus())
-            || CarOrderStatus.SKIPPED.equals(order.getOrderStatus())) {
+        if (!isActiveOrder(order)) {
             return false;
         }
         return order.getDepositPaidTime() != null
             && !Boolean.FALSE.equals(order.getCommissionEligible());
+    }
+
+    /** 消息可能晚于取消到达；持有订单当前读行锁后才能授予资格或释放收益。 */
+    private boolean isActiveOrder(CarOrder order) {
+        return order != null && order.getOrderStatus() != null && order.getCancelledTime() == null
+            && !CarOrderStatus.CANCELED.equals(order.getOrderStatus())
+            && !CarOrderStatus.SKIPPED.equals(order.getOrderStatus());
     }
 
     private void resetReferralAfterFinalPaymentRefund(DistReferralRecord record) {
@@ -411,11 +458,12 @@ public class ReferralRewardOrchestrationService {
     }
 
     /**
-     * 车主支付定金后立即取得推广资格；合同签署仅继续完成购车及相关授权留档。
+     * 定金只证明购车业务条件，不再直接授予分销权限。已有历史生效分销商保持原权益，
+     * 不会因为新合同改造被回退为待签状态。
      */
-    private void activateDistributorAfterDeposit(Long ownerUserId, CarOrder order) {
+    private void markDistributorAuthorizationPending(Long ownerUserId, CarOrder order) {
         if (ownerUserId == null) {
-            throw new ServiceException("购车订单缺少车主，不能开通推广资格");
+            throw new ServiceException("购车订单缺少车主，不能登记分销授权资格");
         }
         DistUserRole role = userRoleService.getById(ownerUserId);
         boolean insert = role == null;
@@ -426,24 +474,22 @@ public class ReferralRewardOrchestrationService {
         }
         if (role.getDistributorStatus() != UserRoleDistributorStatus.EFFECTIVE
             || !Boolean.TRUE.equals(role.getIsDistributor())) {
-            role.setIsDistributor(true);
-            role.setDistributorStatus(UserRoleDistributorStatus.EFFECTIVE);
+            role.setIsDistributor(false);
+            role.setDistributorStatus(UserRoleDistributorStatus.PENDING);
             role.setDistributorApplyTime(order.getDepositPaidTime());
-            role.setDistributorEffectiveAt(order.getDepositPaidTime());
-            role.setActivatedAt(order.getDepositPaidTime());
+            role.setDistributorEffectiveAt(null);
+            role.setActivatedAt(null);
             role.setDistributorExpireAt(null);
             role.setDistributorSourceOrderId(order.getId());
             role.setDistributorContractRecordId(null);
-            ownerReferralV2RuleService.applyQualificationSnapshot(role);
-            role.setUpdateBy("deposit-paid-owner-promotion-activation");
+            role.setUpdateBy("deposit-await-authorization-contract");
             if (insert ? !userRoleService.save(role) : !userRoleService.updateById(role)) {
-                throw new ServiceException("开通车主推广资格失败");
+                throw new ServiceException("登记车主分销授权资格失败");
             }
         }
-        promotionCodeService.assignOwnerCodeIfMissing(ownerUserId);
     }
 
-    /** 购车合同签成后继续创建分销授权合同，完成签署留档；推广资格已在定金到账时开通。 */
+    /** 购车合同签成后创建授权合同；授权合同签成后才真正开通推广和收益权限。 */
     private void advanceDistributorAuthorizationContract(BusinessOutbox event) {
         JsonNode payload = read(event);
         String contractType = payload.path("contractType").asText();
@@ -700,9 +746,9 @@ public class ReferralRewardOrchestrationService {
      * 金额在尾款事件固化，交付事件只迁移状态。
      */
     private void createOrReleaseProvinceFixedReward(Long orderId, boolean release) {
-        CarOrder order = orderMapper.selectById(orderId);
-        if (order == null || order.getFinalPaymentPaidTime() == null
-            || order.getContractSignedTime() == null) {
+        CarOrder order = orderMapper.selectByIdForUpdate(orderId);
+        if (!isActiveOrder(order) || order.getFinalPaymentPaidTime() == null
+            || order.getContractSignedTime() == null || (release && order.getDeliveredTime() == null)) {
             return;
         }
         DistBusinessAttributionSnapshot snapshot =
@@ -878,39 +924,113 @@ public class ReferralRewardOrchestrationService {
         incomeDetailService.updateById(income);
     }
 
-    /** 订金到账后按订单创建一笔可结算管理奖，后续尾款和交付事件不得重复释放。 */
-    private void createManagerBonusOnDeposit(CarOrder order, DistReferralRecord record) {
-        DistBusinessAttributionSnapshot snapshot =
-            attributionSnapshotService.find("car_order_commission", order.getId());
-        if (snapshot != null && (IDistBusinessAttributionSnapshotService.MODE_AGENT_DIRECT
-                .equals(snapshot.getAttributionMode())
-            || IDistBusinessAttributionSnapshotService.MODE_STORE_DIRECT
-                .equals(snapshot.getAttributionMode()))) {
-            return;
+    /** 固定金额门店/业务员直推使用同一笔订单佣金，不再生成可重复结算的两段推荐现金流水。 */
+    private FixedDirectCommission fixedDirectCommission(CarOrder order, DistReferralRecord record) {
+        if (order == null || record == null
+            || !("store".equals(record.getReferrerRoleSnapshot())
+                || "salesman".equals(record.getReferrerRoleSnapshot()))) {
+            return null;
         }
-        DistBusinessAttributionSnapshotServiceImpl.AttributionNode manager =
-            attributionSnapshotService.readNodes(snapshot).stream()
-                .filter(node -> IDistBusinessAttributionSnapshotService.LEVEL_MANAGER_SCOPE
-                    .equals(node.getLevelKey()))
-                .findFirst().orElse(null);
-        if (!isManagerBonusEligible(manager)) {
-            return;
+        DistBusinessAttributionSnapshot snapshot = attributionSnapshotService.find("car_order_commission", order.getId());
+        if (snapshot == null || !"fixed".equals(snapshot.getCommissionMode())) return null;
+        if (snapshot.getDirectPromoterUserId() != null
+            && !Objects.equals(snapshot.getDirectPromoterUserId(), record.getReferrerId())) {
+            throw new ServiceException("荐车记录与订单固定佣金归属快照不一致，请人工核查");
         }
-        Long managerUserId = manager.getBeneficiaryUserId();
-        Long subordinateUserId = record != null ? record.getReferrerId()
-            : (order.getCustomerUserId() != null ? order.getCustomerUserId() : order.getUserId());
-        if (!compatibilityService.decide(order.getId(), managerUserId, "manager_bonus", subordinateUserId)) {
-            return;
-        }
-        String businessNo = record != null && record.getBusinessNo() != null
-            ? record.getBusinessNo() + ":manager:1000"
-            : "CAR-ORDER-" + order.getId() + ":manager:1000";
-        createIncome(managerUserId, record, order.getId(), order.getStoreId(),
-            "manager_bonus", "manager", businessNo,
-            configured(ruleConfigService.getConfig().getManagerRewardCents(), MANAGER_BONUS_CENTS),
-            "available", order.getDepositPaidTime(), subordinateUserId, "subordinate_promoter",
-            "{\"version\":\"marketing_manager_team_v1\",\"trigger\":\"deposit_paid\"}");
+        FixedNewCarCommissionRuleDTO rule = attributionSnapshotService.readFixedCommissionRule(snapshot);
+        if (rule == null) return null;
+        long amount = "store".equals(record.getReferrerRoleSnapshot())
+            ? value(rule.getStoreDirectRewardCents()) : value(rule.getSalesmanDirectRewardCents());
+        return new FixedDirectCommission(amount);
     }
+
+    private void syncFixedDirectCommissionRecord(CarOrder order, DistReferralRecord record,
+                                                 long amountCents, boolean delivered) {
+        boolean alreadySettled = delivered && fixedDirectCommissionAlreadySettled(order.getId(), record.getReferrerId());
+        record.setRewardMode("FIXED_COMMISSION");
+        record.setTotalBonusCents(amountCents);
+        record.setOrderBonusCents(null);
+        record.setDeliveryBonusCents(null);
+        record.setOrderBonusPaid(0);
+        record.setDeliveryBonusPaid(0);
+        record.setBonusPaid(alreadySettled ? 1 : 0);
+        record.setSettleStatus(alreadySettled ? "settled" : "pending");
+        record.setPaidAt(alreadySettled ? LocalDateTime.now() : null);
+        if (delivered) {
+            record.setStatus("completed");
+            record.setDeliveryTime(order.getDeliveredTime());
+            record.setMilestoneCounted(1);
+        } else if (order.getFinalPaymentPaidTime() != null) {
+            record.setStatus("final_payment_paid");
+            record.setOrderPaidTime(order.getFinalPaymentPaidTime());
+        } else {
+            record.setStatus("deposit_paid");
+        }
+        record.setUpdateBy("fixed-direct-commission");
+        referralRecordService.updateById(record);
+    }
+
+    private boolean fixedDirectCommissionAlreadySettled(Long orderId, Long beneficiaryUserId) {
+        if (financeComplianceService == null || financeLedgerMapper == null || orderId == null || beneficiaryUserId == null) {
+            return false;
+        }
+        return financeComplianceService.listOrderFixedAllocations(orderId).stream()
+            .filter(item -> Objects.equals(item.getBeneficiaryUserId(), beneficiaryUserId))
+            .filter(item -> "store_direct".equals(item.getBenefitType())
+                || "salesman_direct".equals(item.getBenefitType()))
+            .map(DistIncomeAllocation::getLedgerId)
+            .filter(Objects::nonNull)
+            .map(financeLedgerMapper::selectById)
+            .filter(Objects::nonNull)
+            .anyMatch(item -> "settled".equals(item.getLedgerStatus()));
+    }
+
+    /** 清理固定佣金模式下尚未结算的旧双段现金流水；已入账或已被结算单占用的数据留待人工核查。 */
+    private boolean cancelOpenDuplicateDirectReferralIncomes(DistReferralRecord record) {
+        if (record == null || record.getId() == null) return false;
+        boolean reviewRequired = false;
+        List<DistReferralIncomeDetail> incomes = incomeDetailService.list(new LambdaQueryWrapper<DistReferralIncomeDetail>()
+            .eq(DistReferralIncomeDetail::getReferralRecordId, record.getId())
+            .in(DistReferralIncomeDetail::getIncomeType, "car_order_bonus", "car_delivery_bonus")
+            .in(DistReferralIncomeDetail::getIncomeStatus, "pending", "available"));
+        for (DistReferralIncomeDetail income : incomes) {
+            DistFinanceLedger ledger = financeLedgerMapper == null ? null
+                : financeLedgerMapper.selectOne(new LambdaQueryWrapper<DistFinanceLedger>()
+                    .eq(DistFinanceLedger::getSourceType, "referral_income")
+                    .eq(DistFinanceLedger::getSourceId, income.getId())
+                    .last("FOR UPDATE"));
+            if (ledger != null && (ledger.getSettlementId() != null || ledger.getWithdrawalId() != null
+                || Set.of("settling", "settled", "withdrawing", "withdrawn").contains(ledger.getLedgerStatus()))) {
+                log.warn("固定佣金模式发现已进入结算或提现的旧推荐收益，保留原流水待核查，orderId={}, referralRecordId={}, incomeId={}, ledgerId={}",
+                    income.getOrderId(), record.getId(), income.getId(), ledger.getId());
+                reviewRequired = true;
+                continue;
+            }
+            if (ledger != null && !"reversed".equals(ledger.getLedgerStatus())) {
+                financeLedgerMapper.update(null, new LambdaUpdateWrapper<DistFinanceLedger>()
+                    .eq(DistFinanceLedger::getId, ledger.getId())
+                    .in(DistFinanceLedger::getLedgerStatus, "pending", "available")
+                    .isNull(DistFinanceLedger::getSettlementId)
+                    .isNull(DistFinanceLedger::getWithdrawalId)
+                    .set(DistFinanceLedger::getLedgerStatus, "reversed")
+                    .set(DistFinanceLedger::getReversalReason, "固定新车佣金替代重复的推荐下单/交付奖励")
+                    .set(DistFinanceLedger::getReversedBy, "fixed-direct-commission")
+                    .set(DistFinanceLedger::getReversedTime, LocalDateTime.now())
+                    .set(DistFinanceLedger::getUpdateBy, "fixed-direct-commission"));
+            }
+            income.setIncomeStatus("reversed");
+            income.setReversedTime(LocalDateTime.now());
+            income.setUpdateBy("fixed-direct-commission");
+            incomeDetailService.updateById(income);
+        }
+        return reviewRequired;
+    }
+
+    private long value(Long amount) {
+        return amount == null ? 0L : amount;
+    }
+
+    private record FixedDirectCommission(long amountCents) { }
 
     private String directPromoterRole(DistReferralRecord record) {
         return record == null || record.getReferrerRoleSnapshot() == null
@@ -921,17 +1041,6 @@ public class ReferralRewardOrchestrationService {
     private boolean usesOwnerReferralProgram(DistReferralRecord record) {
         return record == null || record.getReferrerRoleSnapshot() == null
             || DistUserRoleType.OWNER.getCode().equals(record.getReferrerRoleSnapshot());
-    }
-
-    /**
-     * 兼容历史快照：旧版本会在购车客户没有来源门店时一并冻结 manager_scope 为不可计奖。
-     * 该原因不影响推广链中的主管归属；除 source_store_missing 外仍严格服从快照的不可计奖结论。
-     */
-    private boolean isManagerBonusEligible(DistBusinessAttributionSnapshotServiceImpl.AttributionNode manager) {
-        return manager != null
-            && manager.getBeneficiaryUserId() != null
-            && (Boolean.TRUE.equals(manager.getEligible())
-                || "source_store_missing".equals(manager.getIneligibleReason()));
     }
 
     /**
@@ -984,7 +1093,9 @@ public class ReferralRewardOrchestrationService {
     }
 
     private int configuredManagerTarget() {
-        return 3;
+        DeliveryRuleConfigDTO config = ruleConfigService.getConfig();
+        Integer configured = config == null ? null : config.getManagerTargetOrderCount();
+        return configured == null || configured < 1 ? 3 : configured;
     }
 
     private boolean isEffectiveManager(DistUserRole role) {

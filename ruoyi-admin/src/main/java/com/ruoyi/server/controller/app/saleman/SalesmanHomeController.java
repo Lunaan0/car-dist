@@ -113,7 +113,8 @@ public class SalesmanHomeController {
     @Operation(summary = "提交业务员全部提现申请", description = "按当前登录业务员的实时可提现台账汇总金额并创建申请，不接收客户端传入的金额、申请人或台账ID。")
     @PostMapping("/withdrawal")
     public AjaxResult createWithdrawal(@RequestBody(required = false) AppWithdrawalChannelDTO dto) {
-        return AjaxResult.success(salesmanWithdrawalService.createWithdrawal(getRequiredDistUserId(), dto == null ? null : dto.getPayoutChannel()));
+        return AjaxResult.success(salesmanWithdrawalService.createWithdrawal(getRequiredDistUserId(), dto == null ? null : dto.getPayoutChannel(),
+            dto == null ? null : dto.getPayoutAccountId(), dto == null ? null : dto.getClientRequestId()));
     }
 
     @Operation(summary = "分页查询业务员提现记录", description = "仅查询当前业务员本人的提现申请，返回原始金额、审核状态、到账时间、付款渠道和付款凭证；可按原始审核状态筛选。")

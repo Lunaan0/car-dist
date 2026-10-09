@@ -20,7 +20,9 @@ import com.ruoyi.server.mapper.DistFinanceWithdrawalMapper;
 import com.ruoyi.common.exception.ServiceException;
 import com.ruoyi.common.utils.DateUtils;
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.ArrayList;
@@ -44,17 +46,13 @@ public class OwnerReferralWithdrawalService {
     private final IDeliveryRuleConfigService ruleConfigService;
     private final IDistFinanceCenterService financeCenterService;
     private final IDistUserService distUserService;
-
+    @Autowired
+    private CommissionRecoveryService commissionRecoveryService;
+    @Autowired
+    private WithdrawalRequestConsistencyService withdrawalConsistency;
+    @Autowired
+    private MoneyPayoutHistoryService payoutHistory;
     public AppReferralIncomeVO.WalletVO wallet(Long userId) {
-        return buildWallet(userId, true);
-    }
-
-    /** 收益汇总只需金额，不读取银行卡密文；银行卡由提现页面通过专用接口单独查询。 */
-    public AppReferralIncomeVO.WalletVO walletSummary(Long userId) {
-        return buildWallet(userId, false);
-    }
-
-    private AppReferralIncomeVO.WalletVO buildWallet(Long userId, boolean includeBankCard) {
         List<DistReferralIncomeDetail> incomes = incomeService.list(
             new LambdaQueryWrapper<DistReferralIncomeDetail>()
                 .eq(DistReferralIncomeDetail::getUserId, userId));
@@ -88,7 +86,7 @@ public class OwnerReferralWithdrawalService {
             // 累计收益按台账原始状态累计，不能把部分提现分配再次加到总额里。
             .totalAmountCents(frozen + awaitingSettlement + settling + settled + withdrawing + withdrawn)
             .withdrawThresholdCents(threshold)
-            .bankCard(includeBankCard ? bankCardService.getCurrentBankCard(userId) : null)
+            .bankCard(bankCardService.getCurrentBankCard(userId))
             .hasPendingWithdrawal(withdrawing > 0L)
             .build();
     }
@@ -109,12 +107,14 @@ public class OwnerReferralWithdrawalService {
             throw new ServiceException("提现金额超出系统允许范围");
         }
         DistFinanceWithdrawal existing = findByRequest(userId, requestId);
-        if (existing != null) return toVO(existing);
-
+        if (existing != null) return toVO(requireSameRequest(existing, userId, dto));
+        if (commissionRecoveryService != null) {
+            commissionRecoveryService.assertNoPendingRecovery(userId, CommissionRecoveryService.WALLET_DIRECT_REFERRAL);
+        }
         long threshold = value(ruleConfigService.getConfig().getWithdrawThresholdCents());
         if (dto.getAmountCents() < threshold) throw new ServiceException("提现金额未达到最低提现金额");
         DistUserBankCard bankCard = bankCardService.getCurrentBankCardEntity(userId);
-        if (!"wechat_transfer".equalsIgnoreCase(dto.getPayoutChannel())
+        if (com.ruoyi.server.enums.WithdrawalPayoutChannel.fromValue(dto.getPayoutChannel()) == com.ruoyi.server.enums.WithdrawalPayoutChannel.BANK_TRANSFER
             && (bankCard == null || !bankCard.getId().equals(dto.getBankCardId()))) {
             throw new ServiceException("收款银行卡已变化，请刷新后重试");
         }
@@ -125,12 +125,13 @@ public class OwnerReferralWithdrawalService {
         List<ReferralWithdrawalGroup> groups = loadWithdrawableGroups(userId, true);
         // 区域分红、门店等其他来源的在途提现不阻止个人推广奖励钱包；同幂等键重试返回原申请。
         DistFinanceWithdrawal currentRequest = withdrawalMapper.selectByUserAndRequestForUpdate(userId, requestId);
-        if (currentRequest != null) return toVO(currentRequest);
+        if (currentRequest != null) return toVO(requireSameRequest(currentRequest, userId, dto));
         if (withdrawalMapper.selectPendingReferralIncomeWithdrawalForUpdate(userId) != null) {
             throw new ServiceException("已有个人推广奖励提现正在处理中");
         }
         long available = groups.stream().mapToLong(ReferralWithdrawalGroup::netAmountCents).sum();
         if (dto.getAmountCents() > available) throw new BalanceChangedException(available);
+        // 分组金额已经扣除绑定到该组正向收益的追偿；财务入口只需附加这些正向来源对应的负向台账。
         List<Long> ledgerIds = selectCompleteGroups(groups, dto.getAmountCents());
         FinanceWithdrawalCreateDTO financeDto = new FinanceWithdrawalCreateDTO();
         financeDto.setApplicantUserId(userId);
@@ -138,6 +139,7 @@ public class OwnerReferralWithdrawalService {
         financeDto.setLedgerIds(ledgerIds);
         financeDto.setClientRequestId(requestId);
         financeDto.setPayoutChannel(dto.getPayoutChannel());
+        financeDto.setPayoutAccountId(dto.getPayoutAccountId());
         // 复用通用提现事务，保证收益和同结算单的负向税款一起冻结、驳回释放和付款核销。
         Long withdrawalId = financeCenterService.createWithdrawal(financeDto);
         return toVO(withdrawalMapper.selectById(withdrawalId));
@@ -150,6 +152,7 @@ public class OwnerReferralWithdrawalService {
             new Page<>(current, size), userId, "all");
         Page<AppReferralWithdrawalVO> result = new Page<>(page.getCurrent(), page.getSize(), page.getTotal());
         result.setRecords(page.getRecords().stream().map(this::toVO).toList());
+        payoutHistory.enrich(page.getRecords(), result.getRecords());
         return result;
     }
 
@@ -158,6 +161,11 @@ public class OwnerReferralWithdrawalService {
             .eq(DistFinanceWithdrawal::getApplicantUserId, userId)
             .eq(DistFinanceWithdrawal::getClientRequestId, requestId)
             .last("LIMIT 1"), false);
+    }
+
+    private DistFinanceWithdrawal requireSameRequest(DistFinanceWithdrawal existing, Long userId, AppReferralWithdrawalCreateDTO dto) {
+        return withdrawalConsistency.requireSame(existing, userId, dto.getAmountCents(), dto.getPayoutChannel(),
+            dto.getBankCardId(), dto.getPayoutAccountId(), WithdrawalRequestConsistencyService.Wallet.REFERRAL);
     }
 
     private Map<Long, Long> occupiedAmounts(List<DistFinanceLedger> ledgers) {
@@ -247,7 +255,14 @@ public class OwnerReferralWithdrawalService {
                 groups.add(new ReferralWithdrawalGroup(null, ledgers.stream().map(DistFinanceLedger::getId).toList(), net));
             }
         }
-        return groups;
+        if (commissionRecoveryService == null || groups.isEmpty()) return groups;
+        return groups.stream().map(group -> {
+            Map<Long, Long> offsets = commissionRecoveryService.offsetsBySourceLedgers(userId,
+                CommissionRecoveryService.WALLET_DIRECT_REFERRAL, group.ledgerIds());
+            long offsetCents = offsets.values().stream().mapToLong(Long::longValue).sum();
+            return new ReferralWithdrawalGroup(group.settlementId(), group.ledgerIds(),
+                group.netAmountCents() - offsetCents);
+        }).filter(group -> group.netAmountCents() > 0L).toList();
     }
 
     private Map<Long, DistReferralIncomeDetail> loadIncomeById(List<DistFinanceLedger> ledgers) {
@@ -346,6 +361,17 @@ public class OwnerReferralWithdrawalService {
             .ne(DistFinanceLedger::getLedgerStatus, "reversed")
             .gt(DistFinanceLedger::getAmountCents, 0));
         if (ledgers.isEmpty()) return new ReferralWithdrawalAmounts(0L, 0L);
+        List<DistFinanceLedger> recoveryOffsets = ledgerMapper.selectList(new LambdaQueryWrapper<DistFinanceLedger>()
+            .eq(DistFinanceLedger::getBeneficiaryUserId, userId)
+            .eq(DistFinanceLedger::getLedgerType, "commission")
+            .eq(DistFinanceLedger::getSourceType, "commission_recovery")
+            .eq(DistFinanceLedger::getBusinessType, CommissionRecoveryService.WALLET_DIRECT_REFERRAL)
+            .ne(DistFinanceLedger::getLedgerStatus, "reversed")
+            .lt(DistFinanceLedger::getAmountCents, 0));
+        if (!recoveryOffsets.isEmpty()) {
+            ledgers = new ArrayList<>(ledgers);
+            ledgers.addAll(recoveryOffsets);
+        }
         List<Long> settlementIds = ledgers.stream().map(DistFinanceLedger::getSettlementId)
             .filter(java.util.Objects::nonNull).distinct().toList();
         if (!settlementIds.isEmpty()) {

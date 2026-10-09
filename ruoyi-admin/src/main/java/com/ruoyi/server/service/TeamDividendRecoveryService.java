@@ -87,6 +87,7 @@ public class TeamDividendRecoveryService {
                 reversal.setLedgerType("monthly_dividend"); reversal.setBusinessType("other");
                 reversal.setSourceType("team_dividend_recovery"); reversal.setSourceId(num(debt.get("id")));
                 reversal.setSourceNo(fund.getSourceNo()); reversal.setBeneficiaryUserId(userId);
+                reversal.setMoneyEnvironment(fund.getMoneyEnvironment());
                 reversal.setBeneficiaryName(fund.getBeneficiaryName()); reversal.setAmountCents(-amount);
                 reversal.setLedgerStatus("settled"); reversal.setOccurredTime(LocalDateTime.now()); reversal.setAvailableTime(LocalDateTime.now());
                 reversal.setRemark("财务确认团队分红追偿，关联正向台账 "+fund.getId()); reversal.setCreateBy("team-recovery");

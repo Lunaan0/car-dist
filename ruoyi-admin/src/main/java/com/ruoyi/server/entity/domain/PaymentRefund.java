@@ -6,6 +6,7 @@ import com.baomidou.mybatisplus.annotation.TableName;
 import com.ruoyi.common.core.domain.BaseEntity;
 import lombok.Data;
 import lombok.EqualsAndHashCode;
+import java.time.LocalDateTime;
 
 /** 通用收款退款流水。 */
 @Data
@@ -19,4 +20,11 @@ public class PaymentRefund extends BaseEntity {
     private Long amountCents;
     private String status;
     private String reason;
+    private String channelRefundNo;
+    private String channelLeaseToken;
+    private LocalDateTime channelLeaseUntil;
+    private String channelLastError;
+    private LocalDateTime lastQueryTime;
+    private Boolean latePayment;
+    private Long cancellationId;
 }

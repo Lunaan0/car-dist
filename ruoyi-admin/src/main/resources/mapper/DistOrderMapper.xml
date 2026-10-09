@@ -79,9 +79,17 @@
             <if test="dto.orderNo != null and dto.orderNo != ''">
                 AND o.order_no LIKE CONCAT('%', #{dto.orderNo}, '%')
             </if>
-            <if test="dto.orderType != null and dto.orderType != ''">
-                AND o.order_type = #{dto.orderType}
-            </if>
+            <choose>
+                <when test="dto.orderTypes != null and dto.orderTypes.size() > 0">
+                    AND o.order_type IN
+                    <foreach collection="dto.orderTypes" item="orderType" open="(" separator="," close=")">
+                        #{orderType}
+                    </foreach>
+                </when>
+                <when test="dto.orderType != null and dto.orderType != ''">
+                    AND o.order_type = #{dto.orderType}
+                </when>
+            </choose>
             <if test="dto.customerName != null and dto.customerName != ''">
                 AND (customer.real_name LIKE CONCAT('%', #{dto.customerName}, '%')
                     OR customer.username LIKE CONCAT('%', #{dto.customerName}, '%')

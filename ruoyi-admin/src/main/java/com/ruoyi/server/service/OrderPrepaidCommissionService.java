@@ -38,6 +38,7 @@ public class OrderPrepaidCommissionService {
 
     private final DistFinanceLedgerMapper ledgerMapper;
     private final IDeliveryRuleConfigService deliveryRuleConfigService;
+    @org.springframework.beans.factory.annotation.Autowired private MoneySourceEnvironmentService moneySourceEnvironment;
 
     /**
      * 为订单代理链中的业务员创建下单奖励台账。
@@ -69,6 +70,7 @@ public class OrderPrepaidCommissionService {
         ledger.setBusinessType(BUSINESS_TYPE_NEW_CAR);
         ledger.setSourceType(SOURCE_TYPE);
         ledger.setSourceId(order.getId());
+        moneySourceEnvironment.stampNew(ledger);
         ledger.setSourceNo(order.getOrderNo());
         ledger.setBeneficiaryUserId(salesman.getId());
         ledger.setBeneficiaryName(displayName(salesman));
@@ -94,6 +96,7 @@ public class OrderPrepaidCommissionService {
     public void releaseSalesmanPrepaidCommission(Long orderId, String operator) {
         List<DistFinanceLedger> ledgers = findLedgers(orderId);
         for (DistFinanceLedger ledger : ledgers) {
+            moneySourceEnvironment.refreshUnknown(ledger);
             if (STATUS_REVERSED.equals(ledger.getLedgerStatus()) || STATUS_AVAILABLE.equals(ledger.getLedgerStatus())) {
                 continue;
             }
@@ -151,6 +154,24 @@ public class OrderPrepaidCommissionService {
             .eq(DistFinanceLedger::getLedgerType, LEDGER_TYPE_COMMISSION)
             .eq(DistFinanceLedger::getSourceType, SOURCE_TYPE)
             .eq(DistFinanceLedger::getSourceId, orderId));
+    }
+
+    /** 现金退款前使用当前读冲回未结算奖励；已结算或冻结必须先走财务处置，不能只留备注。 */
+    public void reverseUnsettledCommissionForCancellation(Long orderId,String reason,String operator) {
+        var ledgers=ledgerMapper.selectList(new LambdaQueryWrapper<DistFinanceLedger>()
+            .eq(DistFinanceLedger::getSourceId,orderId)
+            .in(DistFinanceLedger::getSourceType,"car_order_salesman_reward","car_order_commission","car_order_service_fee")
+            .orderByAsc(DistFinanceLedger::getId).last("FOR UPDATE"));
+        for(var ledger:ledgers) {
+            if(STATUS_REVERSED.equals(ledger.getLedgerStatus())) continue;
+            if(!List.of(STATUS_PENDING,STATUS_AVAILABLE).contains(String.valueOf(ledger.getLedgerStatus()))
+                || ledger.getWithdrawalId()!=null || ledger.getSettlementId()!=null) throw new ServiceException("订单收益已结算或进入提现，请先完成财务冲正");
+            if(ledgerMapper.update(null,new LambdaUpdateWrapper<DistFinanceLedger>().eq(DistFinanceLedger::getId,ledger.getId())
+                .in(DistFinanceLedger::getLedgerStatus,STATUS_PENDING,STATUS_AVAILABLE)
+                .isNull(DistFinanceLedger::getWithdrawalId).isNull(DistFinanceLedger::getSettlementId)
+                .set(DistFinanceLedger::getLedgerStatus,STATUS_REVERSED).set(DistFinanceLedger::getReversalReason,reason)
+                .set(DistFinanceLedger::getReversedBy,operator).set(DistFinanceLedger::getReversedTime,LocalDateTime.now()))!=1) throw new ServiceException("订单收益状态已变化");
+        }
     }
 
     private long resolveSalesmanOrderRewardCents() {

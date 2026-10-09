@@ -38,9 +38,12 @@ import com.ruoyi.server.entity.vo.StoreOrganizationVO;
 import com.ruoyi.server.entity.vo.DistStoreOptionVO;
 import com.ruoyi.server.entity.domain.DistTaxRule;
 import com.ruoyi.server.service.IDistFinanceCenterService;
+import com.ruoyi.server.service.MoneyPayoutAdminService;
 import com.ruoyi.server.service.FinanceComplianceService;
 import com.ruoyi.server.service.FixedNewCarCommissionRuleService;
 import com.ruoyi.server.service.StoreOrganizationService;
+import com.ruoyi.server.service.CommissionRecoveryService;
+
 import com.ruoyi.common.annotation.Log;
 import com.ruoyi.common.core.domain.Result;
 import com.ruoyi.common.enums.BusinessType;
@@ -55,6 +58,7 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.format.annotation.DateTimeFormat;
 
 import java.time.LocalDate;
@@ -68,9 +72,42 @@ import java.util.Map;
 public class DistFinanceCenterController {
 
     private final IDistFinanceCenterService financeCenterService;
+    private final MoneyPayoutAdminService payoutAdminService;
     private final FinanceComplianceService financeComplianceService;
     private final FixedNewCarCommissionRuleService fixedNewCarCommissionRuleService;
     private final StoreOrganizationService storeOrganizationService;
+    @Autowired
+    private CommissionRecoveryService commissionRecoveryService;
+
+
+    @PreAuthorize("@ss.hasPermi('dist:finance:recovery:list')")
+    @GetMapping("/commission-recovery")
+    public Result<Map<String, Object>> listCommissionRecoveries(
+        @RequestParam(defaultValue = "1") Integer pageNum,
+        @RequestParam(defaultValue = "20") Integer pageSize,
+        @RequestParam(required = false) String status,
+        @RequestParam(required = false) String walletType) {
+        return Result.success(commissionRecoveryService.list(pageNum, pageSize, status, walletType));
+    }
+
+    @PreAuthorize("@ss.hasPermi('dist:finance:recovery:list')")
+    @GetMapping("/commission-recovery/{id}")
+    public Result<Map<String, Object>> getCommissionRecovery(@PathVariable Long id) {
+        return Result.success(commissionRecoveryService.detail(id));
+    }
+
+    @Log(title = "佣金追偿审核", businessType = BusinessType.UPDATE)
+    @PreAuthorize("@ss.hasPermi('dist:finance:recovery:confirm')")
+    @PostMapping("/commission-recovery/{id}/confirm")
+    public Result<Void> confirmCommissionRecovery(@PathVariable Long id,
+                                                   @Valid @RequestBody CommissionRecoveryConfirmDTO dto) {
+        commissionRecoveryService.confirm(id, dto.amountCents(), dto.reason());
+        return Result.success();
+    }
+
+
+
+    public record CommissionRecoveryConfirmDTO(Long amountCents, String reason) { }
 
     @PreAuthorize("@ss.hasPermi('dist:finance:commission-rule:query')")
     @GetMapping("/fixed-commission-rule")
@@ -364,6 +401,35 @@ public class DistFinanceCenterController {
     public Result<Void> payWithdrawal(@PathVariable Long id, @Valid @RequestBody FinanceAuditDTO dto) {
         financeCenterService.payWithdrawal(id, dto);
         return Result.success();
+    }
+
+    @Log(title = "在线提现打款授权", businessType = BusinessType.UPDATE)
+    @PreAuthorize("@ss.hasPermi('dist:finance:withdrawal:pay')")
+    @PostMapping("/withdrawal/{id}/payout/start")
+    public Result<Void> startOnlinePayout(@PathVariable Long id) {
+        financeCenterService.startOnlinePayout(id);
+        return Result.success();
+    }
+
+    @Log(title = "在线提现撤销申请", businessType = BusinessType.UPDATE)
+    @PreAuthorize("@ss.hasPermi('dist:finance:withdrawal:pay')")
+    @PostMapping("/withdrawal/{id}/payout/cancel")
+    public Result<Void> cancelOnlinePayout(@PathVariable Long id) {
+        financeCenterService.requestOnlinePayoutCancellation(id);
+        return Result.success();
+    }
+
+    @PreAuthorize("@ss.hasPermi('dist:finance:withdrawal:list')")
+    @GetMapping("/withdrawal/{id}/payout")
+    public Result<MoneyPayoutAdminService.View> onlinePayout(@PathVariable Long id) {
+        return Result.success(payoutAdminService.view(id));
+    }
+
+    @Log(title = "在线提现查询恢复", businessType = BusinessType.UPDATE)
+    @PreAuthorize("@ss.hasPermi('dist:finance:withdrawal:pay')")
+    @PostMapping("/withdrawal/{id}/payout/refresh")
+    public Result<MoneyPayoutAdminService.View> refreshOnlinePayout(@PathVariable Long id) {
+        return Result.success(payoutAdminService.refresh(id));
     }
 
     @Log(title = "微信商家转账发起", businessType = BusinessType.UPDATE)

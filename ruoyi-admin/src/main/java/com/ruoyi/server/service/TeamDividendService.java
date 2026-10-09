@@ -34,6 +34,7 @@ public class TeamDividendService {
     private final DistDividendBatchItemMapper items;
     private final DistFinanceLedgerMapper ledgers;
     private final TeamDividendRecoveryService recovery;
+    @org.springframework.beans.factory.annotation.Autowired private MoneySourceEnvironmentService moneySourceEnvironment;
     /** 所有团队分红查询统一使用收益表别名，便于名称筛选复用到列表、统计和预览。 */
     private static final String TEAM = " a.settlement_mode='monthly' AND a.visibility_scope='finance_only' AND a.benefit_type='region_dividend' ";
     private static final Map<String, String> TABLES = Map.of(
@@ -290,6 +291,7 @@ public class TeamDividendService {
                 ledger.setIdempotencyKey(idempotencyKey);
                 ledger.setLedgerType("monthly_dividend"); ledger.setBusinessType("other");
                 ledger.setSourceType("monthly_agent_dividend"); ledger.setSourceId(number(item.get("id")));
+                moneySourceEnvironment.stampNew(ledger);
                 ledger.setSourceNo(String.valueOf(batch.get("batchNo"))); ledger.setBeneficiaryUserId(beneficiary);
                 ledger.setBeneficiaryName(String.valueOf(item.get("beneficiaryName"))); ledger.setAmountCents(actual);
                 ledger.setLedgerStatus("settled"); ledger.setOccurredTime(LocalDateTime.now()); ledger.setAvailableTime(LocalDateTime.now());
@@ -303,6 +305,7 @@ public class TeamDividendService {
                     if (ledger == null) throw duplicate;
                 }
             }
+            moneySourceEnvironment.refreshUnknown(ledger);
             jdbc.update("UPDATE dist_dividend_batch_item SET item_status='paid',ledger_id=? WHERE id=?", ledger.getId(), item.get("id"));
             jdbc.update("UPDATE dist_income_allocation SET allocation_status='settled',ledger_id=? WHERE batch_item_id=? AND allocation_status='batched'",
                 ledger.getId(), item.get("id"));

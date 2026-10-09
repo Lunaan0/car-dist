@@ -12,6 +12,7 @@ public final class BusinessEventTypes {
     public static final String CAR_DEPOSIT_PAID = "CAR_DEPOSIT_PAID";
     public static final String CAR_FINAL_PAYMENT_PAID = "CAR_FINAL_PAYMENT_PAID";
     public static final String QIZONG_CALLBACK_RECEIVED = "QIZONG_CALLBACK_RECEIVED";
+    public static final String DIRECT_COMMISSION_AUTO_SETTLE_REQUESTED = "DIRECT_COMMISSION_AUTO_SETTLE_REQUESTED";
 
     private BusinessEventTypes() {
     }
