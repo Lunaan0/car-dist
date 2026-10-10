@@ -403,7 +403,12 @@ public class FinanceComplianceService {
     @Transactional(rollbackFor = Exception.class)
     public void syncCarOrder(Long orderId) {
         CarOrder order = carOrderService.getById(orderId);
-        if (order == null || !"new_car".equals(order.getOrderType())) {
+        if (order == null || !("new_car".equals(order.getOrderType()) || "used_car".equals(order.getOrderType()))) {
+            return;
+        }
+        DistBusinessAttributionSnapshot snapshot = attributionSnapshotService.find("car_order_commission", orderId);
+        // 上线前的二手车没有冻结计佣模式；保留旧订单现状，不借新规则补发收益或新建利润草稿。
+        if ("used_car".equals(order.getOrderType()) && !hasFrozenUsedCarCommissionRule(snapshot)) {
             return;
         }
         if (order.getCancelledTime() != null || CarOrderStatus.CANCELED.equals(order.getOrderStatus())
@@ -412,7 +417,6 @@ public class FinanceComplianceService {
             return;
         }
         upsertVehicleRevenueDraft(order);
-        DistBusinessAttributionSnapshot snapshot = attributionSnapshotService.find("car_order_commission", orderId);
         if (snapshot == null) {
             return;
         }
@@ -496,7 +500,7 @@ public class FinanceComplianceService {
             upsertAllocation(order, manager, "manager", "manager", managerRewardCents,
                 "beneficiary_order", "order", eligible, ruleVersion, snapshot);
         }
-        // 订单完成并交付后即可释放新车佣金；利润项仅用于后续核算和关联，不作为发放前置条件。
+        // 车辆订单完成并交付后即可释放逐单佣金；利润项仍按现有规则参与门店里程碑核算。
         if (eligible) {
             DistProfitItem confirmedVehicleProfit = profitItemMapper.selectOne(
                 new LambdaQueryWrapper<DistProfitItem>()
@@ -584,7 +588,7 @@ public class FinanceComplianceService {
                 }
             }
 
-            DistFinanceLedger ledger = createNetLedger("commission", "new_car", "income_allocation",
+            DistFinanceLedger ledger = createNetLedger("commission", order.getOrderType(), "income_allocation",
                 allocation.getId(), allocation.getOrderNo(), allocation.getBeneficiaryUserId(),
                 allocation.getBeneficiaryName(), allocation.getStoreId(), allocation.getAdjustedAmountCents(),
                 allocation.getEligibleTime() == null ? order.getDeliveredTime() : allocation.getEligibleTime(),
@@ -960,7 +964,7 @@ public class FinanceComplianceService {
         return Map.of("allocationCount", (long) rows.size(), "orderCount", orders, "amountCents", amount);
     }
 
-    /** 为非购车业务创建区域代理待分红归属；该记录不会进入可提现现金台账。 */
+    /** 为车辆销售及其他支持区域分红的业务创建待分红归属；该记录不会进入可提现现金台账。 */
     @Transactional(rollbackFor = Exception.class)
     public void upsertRegionalAllocation(String businessType, String sourceType, Long sourceId, String sourceNo,
                                          DistBusinessAttributionSnapshotServiceImpl.AttributionNode node, String beneficiaryName, long amountCents,
@@ -982,7 +986,7 @@ public class FinanceComplianceService {
         allocation.setBenefitType("region_dividend");
         allocation.setDefaultAmountCents(amountCents);
         allocation.setAdjustedAmountCents(amountCents);
-        // 比例计佣新车同样等待交付及利润确认，不在尾款阶段提前进入可结算池。
+        // 车辆销售比例计佣等待交付，不在尾款阶段提前进入可结算池。
         allocation.setAllocationStatus("car_order_commission".equals(sourceType) ? STATUS_PENDING : STATUS_ELIGIBLE);
         allocation.setVisibilityScope("finance_only");
         allocation.setSettlementMode("monthly");
@@ -1494,7 +1498,7 @@ public class FinanceComplianceService {
         try {
             allocationMapper.insert(recovery);
             if ("order".equals(recovery.getSettlementMode())) {
-                DistFinanceLedger ledger = createNetLedger("commission", "new_car", "income_allocation_recovery",
+                DistFinanceLedger ledger = createNetLedger("commission", order.getOrderType(), "income_allocation_recovery",
                     recovery.getId(), order.getOrderNo(), recovery.getBeneficiaryUserId(), recovery.getBeneficiaryName(),
                     recovery.getStoreId(), recovery.getAdjustedAmountCents(), LocalDateTime.now(),
                     recovery.getAttributionSnapshotJson(), "available");
@@ -1726,6 +1730,7 @@ public class FinanceComplianceService {
                                   String settlementMode, boolean eligible, String ruleVersion,
                                   DistBusinessAttributionSnapshot snapshot) {
         if (beneficiaryUserId == null || amountCents <= 0) return;
+        // 保留已投入使用的新车幂等键前缀；订单主键全局唯一，二手车不会与新车收益冲突。
         String key = "fixed:new_car:" + order.getId() + ":" + benefitType + ":" + beneficiaryUserId;
         DistIncomeAllocation allocation = allocationMapper.selectOne(new LambdaQueryWrapper<DistIncomeAllocation>()
             .eq(DistIncomeAllocation::getIdempotencyKey, key).last("LIMIT 1"));
@@ -1823,7 +1828,7 @@ public class FinanceComplianceService {
                     profitItemId == null ? "delivery-event" : "profit-confirm"));
             if ("order".equals(allocation.getSettlementMode()) && allocation.getLedgerId() == null
                 && allocation.getAdjustedAmountCents() != null && allocation.getAdjustedAmountCents() > 0) {
-                DistFinanceLedger ledger = createNetLedger("commission", "new_car", "income_allocation", allocation.getId(),
+                DistFinanceLedger ledger = createNetLedger("commission", order.getOrderType(), "income_allocation", allocation.getId(),
                     order.getOrderNo(), allocation.getBeneficiaryUserId(), allocation.getBeneficiaryName(), allocation.getStoreId(),
                     allocation.getAdjustedAmountCents(), order.getDeliveredTime(), allocation.getAttributionSnapshotJson(), "available");
                 allocationMapper.update(null, new LambdaUpdateWrapper<DistIncomeAllocation>()
@@ -1945,7 +1950,11 @@ public class FinanceComplianceService {
         milestone.setCreateBy("finance-event");
         try {
             allocationMapper.insert(milestone);
-            DistFinanceLedger ledger = createNetLedger("commission", "new_car", "income_allocation", milestone.getId(),
+            CarOrder qualificationOrder = carOrderService.getById(qualification.getOrderId());
+            if (qualificationOrder == null) {
+                throw new ServiceException("门店里程碑达标订单不存在，无法准确记录分红车型");
+            }
+            DistFinanceLedger ledger = createNetLedger("commission", qualificationOrder.getOrderType(), "income_allocation", milestone.getId(),
                 qualification.getOrderNo(), milestone.getBeneficiaryUserId(), milestone.getBeneficiaryName(), milestone.getStoreId(),
                 reward, qualification.getEligibleTime(), milestone.getAttributionSnapshotJson(), "available");
             milestone.setLedgerId(ledger.getId());
@@ -2277,6 +2286,12 @@ public class FinanceComplianceService {
         return month;
     }
 
+    private boolean hasFrozenUsedCarCommissionRule(DistBusinessAttributionSnapshot snapshot) {
+        if (snapshot == null) return false;
+        String mode = snapshot.getCommissionMode();
+        if (!"fixed".equals(mode) && !"percentage".equals(mode)) return false;
+        return attributionSnapshotService.readFixedCommissionRule(snapshot) != null;
+    }
     private boolean isCarOrderEligible(CarOrder order) {
         return order.getFinalPaymentPaidTime() != null && order.getDeliveredTime() != null
             && order.getContractSignedTime() != null && order.getCancelledTime() == null

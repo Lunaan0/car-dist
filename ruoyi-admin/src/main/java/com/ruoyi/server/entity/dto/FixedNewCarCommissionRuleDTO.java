@@ -5,12 +5,12 @@ import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotNull;
 import lombok.Data;
 
-/** 仅供财务维护的新车固定分佣参数，金额统一为分。 */
+/** 供财务维护的车辆销售固定分佣参数；新车和二手车共用，金额统一为分。 */
 @Data
 public class FixedNewCarCommissionRuleDTO {
 
     /** 订单创建时同时冻结开关，避免后续停用规则影响已经创建的订单。 */
-    @NotNull(message = "新车固定分佣开关不能为空")
+    @NotNull(message = "车辆销售固定分佣开关不能为空")
     private Boolean fixedNewCarCommissionEnabled;
 
     @NotNull(message = "业务员直推奖励不能为空") @Min(0) @Max(1000000000L)

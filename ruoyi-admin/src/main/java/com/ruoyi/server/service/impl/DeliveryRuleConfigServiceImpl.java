@@ -105,7 +105,7 @@ public class DeliveryRuleConfigServiceImpl implements IDeliveryRuleConfigService
     );
     private static final List<String> BUSINESS_ORDER = List.of("new_car", "insurance", "accessory", "charging", "after_sale");
     private static final Map<String, String> BUSINESS_NAME_MAP = Map.of(
-        "new_car", "新车",
+        "new_car", "车辆销售",
         "insurance", "保险",
         "accessory", "配件",
         "charging", "充电",
@@ -208,7 +208,7 @@ public class DeliveryRuleConfigServiceImpl implements IDeliveryRuleConfigService
             String.valueOf(dto.getStoreEmployeeIndependentEnabled()),
             "正式员工命中规则时，车辆交付服务费独立结算且不上抛分润");
         upsertConfig(SETTLEMENT_CYCLE_KEY, "全网分佣结算周期", dto.getSettlementCycle(),
-            "统一配置新车、配件、充电、售后分佣的结算周期");
+            "统一配置车辆销售、配件、充电、售后分佣的结算周期");
         upsertConfig(WITHDRAW_THRESHOLD_KEY, "全网提现门槛(分)",
             String.valueOf(dto.getWithdrawThresholdCents()),
             "统一配置全网分佣提现门槛");
@@ -256,21 +256,21 @@ public class DeliveryRuleConfigServiceImpl implements IDeliveryRuleConfigService
         LocalDateTime storedEnabledFrom = getDateTimeConfig(FIXED_NEW_CAR_ENABLED_FROM_KEY);
         LocalDateTime enabledFrom = fixedEnabled
             ? (storedEnabledFrom == null ? LocalDateTime.now() : storedEnabledFrom) : null;
-        upsertConfig(FIXED_NEW_CAR_ENABLED_KEY, "新车固定金额分佣开关", String.valueOf(fixedEnabled),
-            "开启后新车不再使用百分比层级分佣，改为固定金额收益归属");
-        upsertConfig(FIXED_NEW_CAR_ENABLED_FROM_KEY, "新车固定金额分佣生效时间",
+        upsertConfig(FIXED_NEW_CAR_ENABLED_KEY, "车辆销售固定金额分佣开关", String.valueOf(fixedEnabled),
+            "开启后新车和二手车使用固定金额收益归属，以租代购沿用新车订单规则");
+        upsertConfig(FIXED_NEW_CAR_ENABLED_FROM_KEY, "车辆销售固定金额分佣生效时间",
             enabledFrom == null ? "" : enabledFrom.toString(), "规则首次启用时间，历史订单不按新金额追溯重算");
-        upsertConfig(SALESMAN_DIRECT_REWARD_KEY, "业务员直推新车奖励(分)",
-            String.valueOf(valueOrDefault(dto.getSalesmanDirectRewardCents(), DEFAULT_SALESMAN_DIRECT_REWARD_CENTS)), "业务员完成新车订单的默认收益");
-        upsertConfig(STORE_DIRECT_REWARD_KEY, "门店自营新车奖励(分)",
+        upsertConfig(SALESMAN_DIRECT_REWARD_KEY, "业务员直推车辆奖励(分)",
+            String.valueOf(valueOrDefault(dto.getSalesmanDirectRewardCents(), DEFAULT_SALESMAN_DIRECT_REWARD_CENTS)), "业务员完成新车或二手车订单的默认收益");
+        upsertConfig(STORE_DIRECT_REWARD_KEY, "门店自营车辆奖励(分)",
             String.valueOf(valueOrDefault(dto.getStoreDirectRewardCents(), DEFAULT_STORE_DIRECT_REWARD_CENTS)), "无业务员归属时门店获得的默认收益");
-        upsertConfig(STORE_ASSIST_REWARD_KEY, "门店协作新车奖励(分)",
+        upsertConfig(STORE_ASSIST_REWARD_KEY, "门店协作车辆奖励(分)",
             String.valueOf(valueOrDefault(dto.getStoreAssistRewardCents(), DEFAULT_STORE_ASSIST_REWARD_CENTS)), "业务员完成订单时门店获得的协作收益");
-        upsertConfig(PROVINCE_CAR_DIVIDEND_KEY, "省代单车月度分红(分)",
+        upsertConfig(PROVINCE_CAR_DIVIDEND_KEY, "省代车辆销售月度分红(分)",
             String.valueOf(valueOrDefault(dto.getProvinceCarDividendCents(), DEFAULT_REGION_CAR_DIVIDEND_CENTS)), "省代订单级底表的默认月度分红金额");
-        upsertConfig(CITY_CAR_DIVIDEND_KEY, "市代单车月度分红(分)",
+        upsertConfig(CITY_CAR_DIVIDEND_KEY, "市代车辆销售月度分红(分)",
             String.valueOf(valueOrDefault(dto.getCityCarDividendCents(), DEFAULT_REGION_CAR_DIVIDEND_CENTS)), "市代订单级底表的默认月度分红金额");
-        upsertConfig(DISTRICT_CAR_DIVIDEND_KEY, "区县代单车月度分红(分)",
+        upsertConfig(DISTRICT_CAR_DIVIDEND_KEY, "区县代车辆销售月度分红(分)",
             String.valueOf(valueOrDefault(dto.getDistrictCarDividendCents(), DEFAULT_REGION_CAR_DIVIDEND_CENTS)), "区县代订单级底表的默认月度分红金额");
         upsertConfig(MANAGER_TARGET_ORDER_COUNT_KEY, "营销主管晋升订单数",
             String.valueOf(integerOrDefault(dto.getManagerTargetOrderCount(), DEFAULT_MANAGER_TARGET_ORDER_COUNT)), "达到目标后方可进入现有营销主管签约流程");
@@ -278,9 +278,9 @@ public class DeliveryRuleConfigServiceImpl implements IDeliveryRuleConfigService
             String.valueOf(integerOrDefault(dto.getStoreMilestoneOrderCount(), DEFAULT_STORE_MILESTONE_ORDER_COUNT)), "门店生命周期内首次达标的已付款已提车订单数");
         upsertConfig(STORE_MILESTONE_REWARD_KEY, "门店一次性里程碑奖励(分)",
             String.valueOf(valueOrDefault(dto.getStoreMilestoneRewardCents(), DEFAULT_STORE_MILESTONE_REWARD_CENTS)), "门店生命周期内只生成一次");
-        upsertConfig(NEW_CAR_RULE_KEY, "新车业务全网分佣比例",
+        upsertConfig(NEW_CAR_RULE_KEY, "车辆销售全网分佣比例",
             toJson(findBusinessRule(dto.getBusinessRules(), "new_car")),
-            "新车业务六级分佣比例配置");
+            "新车、二手车和以租代购共用的车辆销售分佣比例");
         upsertConfig(ACCESSORY_RULE_KEY, "配件业务全网分佣比例",
             toJson(findBusinessRule(dto.getBusinessRules(), "accessory")),
             "配件业务六级分佣比例配置");
@@ -340,7 +340,7 @@ public class DeliveryRuleConfigServiceImpl implements IDeliveryRuleConfigService
             throw new ServiceException("结算周期仅支持 daily、weekly、monthly、manual");
         }
         if (dto.getBusinessRules() == null || dto.getBusinessRules().size() != BUSINESS_ORDER.size()) {
-            throw new ServiceException("业务分佣规则必须完整覆盖新车、保险、配件、充电、售后");
+            throw new ServiceException("业务分佣规则必须完整覆盖车辆销售、保险、配件、充电、售后");
         }
         Map<String, CommissionBusinessRuleDTO> businessRuleMap = new LinkedHashMap<>();
         for (CommissionBusinessRuleDTO rule : dto.getBusinessRules()) {

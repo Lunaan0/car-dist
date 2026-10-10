@@ -84,6 +84,12 @@ public class OrderDetailVo
     private LocalDateTime vehicleReservedTime;
     private LocalDateTime vehicleReservationReleaseTime;
     private String vehicleReservationReleaseReason;
+    /** 当前车型目录展示信息；订单列表优先使用版本图，并保留车型封面作为加载失败回退。 */
+    private String brand;
+    /** 车型目录业务类型名称，仅用于订单列表标题展示，不改变订单内部类型和既有办理流程。 */
+    private String vehicleTypeName;
+    private String vehicleImagePath;
+    private String modelImagePath;
     private String vehicleColor;
     private String vin;
     private Integer warrantyYears;

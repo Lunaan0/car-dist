@@ -16,6 +16,12 @@
     </description>
 
     <dependencies>
+        <!-- 支付宝 App 支付与单笔转账使用固定版本官方 SDK。 -->
+        <dependency>
+            <groupId>com.alipay.sdk</groupId>
+            <artifactId>alipay-sdk-java</artifactId>
+            <version>4.40.440.ALL</version>
+        </dependency>
 
         <!-- spring-boot-devtools -->
         <dependency>
@@ -509,6 +515,10 @@
                             <testIncludes>
                                 <testInclude>**/FinanceComplianceServiceTest.java</testInclude>
                                 <testInclude>**/FinanceComplianceMigrationSqlTest.java</testInclude>
+                                <testInclude>**/CommissionRecoveryServiceTest.java</testInclude>
+                                <testInclude>**/DistFinanceCenterServiceImplTest.java</testInclude>
+                                <testInclude>**/SalesmanPromotionLedgerMapperContractTest.java</testInclude>
+                                <testInclude>**/ReferralRewardOrchestrationServiceTest.java</testInclude>
                                 <testInclude>**/AgentMonthlyDividendWithdrawalServiceTest.java</testInclude>
                                 <testInclude>**/TestWithdrawalCardBootstrapTest.java</testInclude>
                                 <testInclude>**/MarketingManagerOnboardingServiceTest.java</testInclude>
@@ -524,6 +534,10 @@
                             <includes>
                                 <include>**/FinanceComplianceServiceTest.java</include>
                                 <include>**/FinanceComplianceMigrationSqlTest.java</include>
+                                <include>**/CommissionRecoveryServiceTest.java</include>
+                                <include>**/DistFinanceCenterServiceImplTest.java</include>
+                                <include>**/SalesmanPromotionLedgerMapperContractTest.java</include>
+                                <include>**/ReferralRewardOrchestrationServiceTest.java</include>
                                 <include>**/AgentMonthlyDividendWithdrawalServiceTest.java</include>
                                 <include>**/TestWithdrawalCardBootstrapTest.java</include>
                                 <include>**/MarketingManagerOnboardingServiceTest.java</include>

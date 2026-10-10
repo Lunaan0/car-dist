@@ -68,6 +68,7 @@ import org.springframework.web.multipart.MultipartFile;
 
 import java.time.LocalDateTime;
 import java.time.ZoneId;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.EnumMap;
 import java.util.HashMap;
@@ -230,6 +231,20 @@ public class VehicleArchiveService {
 
     public VehicleArchiveUrlVO previewStore(Long storeUserId, Long orderId, String sourceKey) {
         return presign(resolveSource(requireStoreOrder(storeUserId, orderId), sourceKey, true), false);
+    }
+
+    /**
+     * 门店 App 通过业务服务域名预览私有附件，避免把 RustFS 内网地址交给手机端。
+     * sourceKey 仍在服务端反查，不能由客户端直接指定 bucket 或对象键。
+     */
+    public TemporaryArchiveFile downloadStorePreviewFile(Long storeUserId, Long orderId, String sourceKey) {
+        StoredFile file = resolveSource(requireStoreOrder(storeUserId, orderId), sourceKey, true);
+        if (!file.previewable()) {
+            throw new ServiceException("当前档案格式暂不支持预览");
+        }
+        Path temporaryFile = objectStorageService.downloadPrivateObjectToTemporaryFile(
+            file.bucket(), file.objectKey());
+        return new TemporaryArchiveFile(temporaryFile, file.fileName(), file.contentType());
     }
 
     private CarOrder requireStoreOrder(Long storeUserId, Long orderId) {
@@ -451,7 +466,8 @@ public class VehicleArchiveService {
         file.setDownloadable(true);
         category.files.add(file);
         sources.put(sourceKey, new StoredFile(
-            firstText(bucket, storageProperties.getPrivateBucket()), objectKey.trim(), resolvedName));
+            firstText(bucket, storageProperties.getPrivateBucket()), objectKey.trim(), resolvedName,
+            resolvedContentType, file.isPreviewable()));
     }
 
     private CarOrderLicense ensureLicense(CarOrder order) {
@@ -669,6 +685,8 @@ public class VehicleArchiveService {
         }
     }
 
-    private record StoredFile(String bucket, String objectKey, String fileName) { }
+    public record TemporaryArchiveFile(Path path, String fileName, String contentType) { }
+    private record StoredFile(String bucket, String objectKey, String fileName, String contentType,
+                              boolean previewable) { }
     private record ArchiveBuildResult(VehicleArchiveDetailVO detail, Map<String, StoredFile> sources) { }
 }

@@ -14,16 +14,23 @@ import com.ruoyi.server.entity.domain.DistReferralTeamTree;
 import com.ruoyi.server.entity.domain.DistUser;
 import com.ruoyi.server.entity.domain.DistUserRole;
 import com.ruoyi.server.entity.domain.DistLoanReferralBenefit;
+import com.ruoyi.server.entity.domain.DistIncomeAllocation;
+import com.ruoyi.server.entity.domain.DistFinanceLedger;
+import com.ruoyi.server.entity.domain.DistFinanceSettlement;
 import com.ruoyi.server.entity.vo.AppReferralIncomeVO;
 import com.ruoyi.server.entity.vo.AppReferralManagerVO;
 import com.ruoyi.server.entity.vo.AppManagerTeamOrderVO;
 import com.ruoyi.server.entity.vo.AppManagerTeamMemberVO;
 import com.ruoyi.server.entity.vo.AppMarketingManagerApplicationVO;
 import com.ruoyi.server.entity.vo.OwnerReferralRewardRuleVO;
+import com.ruoyi.server.entity.dto.DeliveryRuleConfigDTO;
 import com.ruoyi.server.enums.DistUserRoleType;
 import com.ruoyi.server.mapper.DistReferralRewardMapper;
 import com.ruoyi.server.mapper.DistReferralTeamTreeMapper;
 import com.ruoyi.server.mapper.DistOrderMapper;
+import com.ruoyi.server.mapper.DistIncomeAllocationMapper;
+import com.ruoyi.server.mapper.DistFinanceLedgerMapper;
+import com.ruoyi.server.mapper.DistFinanceSettlementMapper;
 import com.ruoyi.server.service.IDeliveryRuleConfigService;
 import com.ruoyi.server.service.IDistReferralIncomeDetailService;
 import com.ruoyi.server.service.IDistReferralRecordService;
@@ -100,6 +107,12 @@ public class DistReferralRewardServiceImpl extends ServiceImpl<DistReferralRewar
     private final MarketingManagerTeamRuleService marketingManagerTeamRuleService;
     @Autowired
     private OwnerReferralProgramService ownerReferralProgramService;
+    @Autowired
+    private DistIncomeAllocationMapper incomeAllocationMapper;
+    @Autowired
+    private DistFinanceLedgerMapper financeLedgerMapper;
+    @Autowired
+    private DistFinanceSettlementMapper financeSettlementMapper;
 
     /**
      * 组装车主推荐收益页，只聚合身份、收益和奖励规则；推荐记录由独立分页接口提供。
@@ -413,7 +426,9 @@ public class DistReferralRewardServiceImpl extends ServiceImpl<DistReferralRewar
     }
 
     private int configuredManagerTarget() {
-        return 3;
+        DeliveryRuleConfigDTO config = deliveryRuleConfigService.getConfig();
+        Integer configured = config == null ? null : config.getManagerTargetOrderCount();
+        return configured == null || configured < 1 ? DEFAULT_MANAGER_TARGET_COUNT : configured;
     }
 
     private void assertMarketingManagerApplicantRole(DistUser user) {
@@ -614,9 +629,11 @@ public class DistReferralRewardServiceImpl extends ServiceImpl<DistReferralRewar
     private AppReferralIncomeVO.ReferralRecordVO buildReferralRecord(DistReferralRecord record, RewardRule rule) {
         String status = distReferralRecordService.resolveBusinessStatus(record);
         boolean storeRecord = REFERRAL_TYPE_STORE.equals(record.getReferralType());
+        boolean fixedCommission = "FIXED_COMMISSION".equals(record.getRewardMode());
         long orderBonus = valueOrDefault(record.getOrderBonusCents(), rule.orderPayCents);
         long deliveryBonus = valueOrDefault(record.getDeliveryBonusCents(), rule.deliverySupplement);
         long storeBonus = valueOrDefault(record.getTotalBonusCents(), rule.storeReferralBonus);
+        FixedCommissionProjection fixedProjection = fixedCommission ? fixedCommissionProjection(record) : null;
         String targetName = storeRecord ? record.getStoreName() : record.getCarModelName();
         DistLoanReferralBenefit benefit = !storeRecord && record.getOrderId() != null
             ? loanReferralBenefitService.findV2Benefit(record.getOrderId()) : null;
@@ -630,17 +647,23 @@ public class DistReferralRewardServiceImpl extends ServiceImpl<DistReferralRewar
             .orderId(record.getOrderId())
             .orderNo(record.getOrderNo())
             .status(status)
-            .orderBonusCents(storeRecord ? null : orderBonus)
-            .orderBonusPaid(storeRecord ? null : Integer.valueOf(1).equals(record.getOrderBonusPaid()))
-            .deliveryBonusCents(storeRecord ? null : deliveryBonus)
-            .deliveryBonusPaid(storeRecord ? null : Integer.valueOf(1).equals(record.getDeliveryBonusPaid()))
-            .totalBonusCents(storeRecord ? storeBonus : valueOrDefault(record.getTotalBonusCents(), orderBonus + deliveryBonus))
-            .pendingRewardCents(storeRecord ? null : rewardByStatus.getOrDefault("pending", 0L))
-            .withdrawableRewardCents(storeRecord ? null : rewardByStatus.getOrDefault("available", 0L))
-            .settledRewardCents(storeRecord ? null : rewardByStatus.getOrDefault("settled", 0L))
-            .bonusPaid(Integer.valueOf(1).equals(record.getBonusPaid()))
+            .orderBonusCents(storeRecord || fixedCommission ? null : orderBonus)
+            .orderBonusPaid(storeRecord || fixedCommission ? null : Integer.valueOf(1).equals(record.getOrderBonusPaid()))
+            .deliveryBonusCents(storeRecord || fixedCommission ? null : deliveryBonus)
+            .deliveryBonusPaid(storeRecord || fixedCommission ? null : Integer.valueOf(1).equals(record.getDeliveryBonusPaid()))
+            .totalBonusCents(storeRecord ? storeBonus : fixedCommission
+                ? fixedProjection.totalAmountCents()
+                : valueOrDefault(record.getTotalBonusCents(), orderBonus + deliveryBonus))
+            .pendingRewardCents(storeRecord ? null : fixedCommission
+                ? fixedProjection.pendingAmountCents() : rewardByStatus.getOrDefault("pending", 0L))
+            .withdrawableRewardCents(storeRecord ? null : fixedCommission
+                ? fixedProjection.withdrawableAmountCents() : rewardByStatus.getOrDefault("available", 0L))
+            .settledRewardCents(storeRecord ? null : fixedCommission
+                ? fixedProjection.settledAmountCents() : rewardByStatus.getOrDefault("settled", 0L))
+            // 钱包入账只代表已经有可申请提现的余额，不表示平台已向用户实际付款。
+            .bonusPaid(fixedCommission ? false : Integer.valueOf(1).equals(record.getBonusPaid()))
             .storeBonusCents(storeRecord ? storeBonus : null)
-            .settleStatus(defaultString(record.getSettleStatus()))
+            .settleStatus(fixedCommission ? fixedProjection.settleStatus() : defaultString(record.getSettleStatus()))
             .rewardMode(record.getRewardMode())
             .ruleVersion(record.getRuleVersion())
             .benefitStatus(benefit == null ? null : benefit.getBenefitStatus())
@@ -649,6 +672,71 @@ public class DistReferralRewardServiceImpl extends ServiceImpl<DistReferralRewar
             .benefitRejectReason(benefit == null ? null : benefit.getRejectReason())
             .build();
     }
+
+    private FixedCommissionProjection fixedCommissionProjection(DistReferralRecord record) {
+        long frozenAmount = value(record.getTotalBonusCents());
+        if ("review_required".equals(record.getSettleStatus())) {
+            return new FixedCommissionProjection(frozenAmount, 0L, 0L, 0L, "review_required");
+        }
+        String recordedStatus = defaultString(record.getSettleStatus());
+        if (Set.of("reversed", "cancelled").contains(recordedStatus)
+            || STATUS_CANCELLED.equals(record.getStatus())) {
+            return new FixedCommissionProjection(frozenAmount, 0L, 0L, 0L, recordedStatus);
+        }
+        if (incomeAllocationMapper == null || financeLedgerMapper == null
+            || record.getOrderId() == null || record.getReferrerId() == null) {
+            return new FixedCommissionProjection(frozenAmount,
+                "completed".equals(record.getStatus()) ? 0L : frozenAmount, 0L, 0L,
+                defaultString(record.getSettleStatus()));
+        }
+        String benefitType = "store".equals(record.getReferrerRoleSnapshot()) ? "store_direct" : "salesman_direct";
+        DistIncomeAllocation allocation = incomeAllocationMapper.selectOne(new LambdaQueryWrapper<DistIncomeAllocation>()
+            .eq(DistIncomeAllocation::getOrderId, record.getOrderId())
+            .eq(DistIncomeAllocation::getBeneficiaryUserId, record.getReferrerId())
+            .eq(DistIncomeAllocation::getBenefitType, benefitType)
+            .ne(DistIncomeAllocation::getAllocationStatus, "reversed")
+            .orderByDesc(DistIncomeAllocation::getId)
+            .last("LIMIT 1"));
+        if (allocation == null) {
+            return new FixedCommissionProjection(frozenAmount,
+                "completed".equals(record.getStatus()) ? 0L : frozenAmount, 0L, 0L,
+                defaultString(record.getSettleStatus()));
+        }
+        DistFinanceLedger ledger = allocation.getLedgerId() == null
+            ? null : financeLedgerMapper.selectById(allocation.getLedgerId());
+        if (ledger == null) {
+            boolean pending = "pending".equals(allocation.getAllocationStatus());
+            return new FixedCommissionProjection(value(allocation.getAdjustedAmountCents()),
+                pending ? value(allocation.getAdjustedAmountCents()) : 0L, 0L, 0L,
+                pending ? "pending" : "available");
+        }
+        if ("pending".equals(ledger.getLedgerStatus())) {
+            return new FixedCommissionProjection(value(allocation.getAdjustedAmountCents()),
+                value(allocation.getAdjustedAmountCents()), 0L, 0L, "pending");
+        }
+        if ("settled".equals(ledger.getLedgerStatus())) {
+            long net = value(ledger.getAmountCents());
+            if (ledger.getSettlementId() != null && financeSettlementMapper != null) {
+                DistFinanceSettlement settlement = financeSettlementMapper.selectById(ledger.getSettlementId());
+                if (settlement != null && settlement.getNetAmountCents() != null) {
+                    net = settlement.getNetAmountCents();
+                }
+            }
+            // 税后净额只进入可提现字段，不能同时计入“已结算”字段造成 App 展示重复金额。
+            return new FixedCommissionProjection(value(allocation.getAdjustedAmountCents()), 0L, net, 0L, "settled");
+        }
+        return new FixedCommissionProjection(value(allocation.getAdjustedAmountCents()), 0L, 0L, 0L,
+            "available".equals(ledger.getLedgerStatus()) || "settling".equals(ledger.getLedgerStatus())
+                ? "available" : defaultString(record.getSettleStatus()));
+    }
+
+    private long value(Long amount) {
+        return amount == null ? 0L : amount;
+    }
+
+    private record FixedCommissionProjection(long totalAmountCents, long pendingAmountCents,
+                                             long withdrawableAmountCents, long settledAmountCents,
+                                             String settleStatus) { }
 
     private Map<String, Long> directRewardByStatus(DistReferralRecord record) {
         if (record == null || record.getId() == null || REFERRAL_TYPE_STORE.equals(record.getReferralType())) {

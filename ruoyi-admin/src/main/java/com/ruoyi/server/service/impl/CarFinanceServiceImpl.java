@@ -327,6 +327,9 @@ public class CarFinanceServiceImpl implements ICarFinanceService {
         if (!canTransition(financeCase.getStatus(), target)) {
             throw new ServiceException("金融状态不能从" + financeCase.getStatus() + "流转到" + target);
         }
+        if (FUNDED.equals(target) && order.getFinalPaymentPaidTime() == null) {
+            throw new ServiceException("车主尚未支付首付差额，请等待支付完成后再登记银行放款");
+        }
         if (REJECTED.equals(target) && !StringUtils.hasText(transitionDTO.getRemark())) {
             throw new ServiceException("审批驳回时必须填写原因");
         }
@@ -1195,7 +1198,7 @@ public class CarFinanceServiceImpl implements ICarFinanceService {
             orderInfoUpdate.eq(CarOrderInfo::getTotalCents, info.getTotalCents());
         }
         if (orderInfoMapper.update(null, orderInfoUpdate) != 1) {
-            throw new ServiceException("订单已支付尾款或金额已变化，不能变更实际放款");
+            throw new ServiceException("订单支付状态或购车费用金额已发生变化，实际放款未保存，请刷新订单后重试");
         }
         LambdaUpdateWrapper<CarOrder> orderUpdate = new LambdaUpdateWrapper<CarOrder>()
             .eq(CarOrder::getId, order.getId())
@@ -1215,7 +1218,7 @@ public class CarFinanceServiceImpl implements ICarFinanceService {
             orderUpdate.eq(CarOrder::getTotalAmount, order.getTotalAmount());
         }
         if (orderMapper.update(null, orderUpdate) != 1) {
-            throw new ServiceException("订单已支付尾款，不能变更实际放款");
+            throw new ServiceException("订单支付状态或订单总金额已发生变化，实际放款未保存，请刷新订单后重试");
         }
         long nextFeeRevision = currentFeeRevision + 1L;
         outboxService.append("car_order", order.getId(), "PURCHASE_FEE_STATUS_CHANGED",
@@ -1310,7 +1313,7 @@ public class CarFinanceServiceImpl implements ICarFinanceService {
             vo.setOrderNo(order.getOrderNo());
             vo.setPaymentType(order.getPaymentType() == null ? null : order.getPaymentType().getValue());
             vo.setFinalPaymentPaidTime(order.getFinalPaymentPaidTime());
-            // 银行审批及放款由金融部独立推进；首付只约束订单支付和交付，不阻断银行状态流转。
+            // 银行放款排期可先推进；确认实际到账前必须已收到车主尾款或首付差额。
             vo.setCanStartFunding(APPROVED.equals(financeCase.getStatus()));
             vo.setFundingBlockingReason(null);
             DistUser customer = order.getCustomerUserId() == null ? null : distUserMapper.selectById(order.getCustomerUserId());
@@ -1524,7 +1527,9 @@ public class CarFinanceServiceImpl implements ICarFinanceService {
     }
 
     private CarOrder requireFinanceOrder(Long id) {
-        CarOrder order = orderMapper.selectById(id);
+        // 与 App 首付差额支付共同锁定订单行，确保本次放款读取到最新支付状态，避免
+        // 支付回调刚写入 final_payment_paid_time 时仍按“未支付”路径重算订单金额。
+        CarOrder order = orderMapper.selectByIdForUpdate(id);
         if (order == null) throw new ServiceException("订单不存在");
         if (order.getPaymentType() != PaymentType.LOAN) throw new ServiceException("当前金融档案关联的不是贷款订单");
         return order;

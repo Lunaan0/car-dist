@@ -287,9 +287,14 @@ public class DistBusinessAttributionSnapshotServiceImpl
         snapshot.setBuyerUserId(buyerUserId);
         snapshot.setStoreId(resolvedStoreId);
         snapshot.setAttributionMode(MODE_ORDINARY);
-        snapshot.setRuleVersion(resolveRuleVersion(businessType));
-        if ("new_car".equals(businessType)) {
+        // 二手车复用新车规则键和金额；业务类型仍保留为 used_car，供台账和订单明细如实展示。
+        String commissionRuleBusinessType = "used_car".equals(businessType) ? "new_car" : businessType;
+        snapshot.setRuleVersion(resolveRuleVersion(commissionRuleBusinessType));
+        if (List.of("new_car", "used_car").contains(businessType)) {
             FixedNewCarCommissionRuleDTO fixedRule = fixedNewCarCommissionRuleService.currentRuleForSnapshot();
+            // 车辆销售计佣模式与金额规则在下单时冻结；百分比规则仍沿用尾款首次计佣时读取比例的既有口径。
+            snapshot.setCommissionMode(Boolean.TRUE.equals(fixedRule.getFixedNewCarCommissionEnabled())
+                ? "fixed" : "percentage");
             snapshot.setFixedCommissionRuleJson(writeFixedCommissionRule(fixedRule));
         }
         snapshot.setAttributionJson(writeNodes(nodes));
@@ -456,7 +461,7 @@ public class DistBusinessAttributionSnapshotServiceImpl
     }
 
     /**
-     * 读取订单创建时冻结的新车固定分佣金额。
+     * 读取订单创建时冻结的车辆销售固定分佣金额。
      *
      * <p>老订单在此字段上线前已经创建，返回 null 交由财务同步服务做一次性补齐；新订单不得
      * 回退到当前配置，否则配置变更会改写已创建订单的实际收益。</p>
@@ -468,7 +473,7 @@ public class DistBusinessAttributionSnapshotServiceImpl
         try {
             return objectMapper.readValue(snapshot.getFixedCommissionRuleJson(), FixedNewCarCommissionRuleDTO.class);
         } catch (JsonProcessingException exception) {
-            throw new ServiceException("新车固定分佣快照格式损坏");
+            throw new ServiceException("车辆销售固定分佣快照格式损坏");
         }
     }
 
@@ -568,7 +573,7 @@ public class DistBusinessAttributionSnapshotServiceImpl
         try {
             return objectMapper.writeValueAsString(rule);
         } catch (JsonProcessingException exception) {
-            throw new ServiceException("新车固定分佣快照序列化失败");
+            throw new ServiceException("车辆销售固定分佣快照序列化失败");
         }
     }
 

@@ -1018,8 +1018,8 @@ public class CarOrderLicenseServiceImpl implements ICarOrderLicenseService {
         if (!SecurityUtils.isAdmin() && !Objects.equals(order.getHandlerSysUserId(), SecurityUtils.getUserId())) {
             throw new ServiceException("无权从当前订单创建牌证工单");
         }
-        if (!"new_car".equals(order.getOrderType())) {
-            throw new ServiceException("当前订单不是新车购车订单，不能创建牌证工单");
+        if (!List.of("new_car", "used_car").contains(order.getOrderType())) {
+            throw new ServiceException("当前订单不是车辆购车订单，不能创建牌证工单");
         }
     }
 

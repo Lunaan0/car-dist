@@ -131,10 +131,25 @@
             <el-button v-if="$auth.hasPermi('dist:finance:add') && canEditPlan(detail)" type="warning" plain size="mini" icon="el-icon-edit" @click="openPlanEdit">立即完善</el-button>
             <span v-else class="approval-plan-warning__permission">请联系有金融档案维护权限的人员补录</span>
           </div>
+          <el-alert
+            v-if="detail.status === 'funding_in_progress' && !detail.finalPaymentPaidTime"
+            class="funding-payment-pending"
+            type="info"
+            :closable="false"
+            show-icon
+            title="等待车主支付首付差额后再登记银行放款"
+            description="车主完成尾款或首付差额支付后，再登记实际放款和还款计划。"
+          />
           <el-form ref="transitionFormRef" :model="transitionForm" :rules="transitionRules" inline size="small" class="transition-form">
             <el-form-item label="下一状态" prop="targetStatus">
               <el-select v-model="transitionForm.targetStatus" placeholder="请选择" style="width:180px" @change="handleTransitionStatusChange">
-                <el-option v-for="item in nextStatuses(detail.status)" :key="item.value" :label="item.label" :value="item.value" />
+                <el-option
+                  v-for="item in nextStatuses(detail.status)"
+                  :key="item.value"
+                  :label="item.value === 'funded' && !detail.finalPaymentPaidTime ? '已放款（等待车主支付首付差额）' : item.label"
+                  :value="item.value"
+                  :disabled="item.value === 'funded' && !detail.finalPaymentPaidTime"
+                />
               </el-select>
             </el-form-item>
             <el-form-item v-if="transitionForm.targetStatus === 'funding_in_progress'" label="预计放款日" prop="expectedFundingDate">
@@ -765,6 +780,10 @@ export default {
     refreshDetail() { if (this.detail) this.openDetail(this.detail) },
     submitTransition() {
       if (this.guideToCompleteApprovalPlan(this.transitionForm.targetStatus)) return
+      if (this.transitionForm.targetStatus === 'funded' && !this.detail.finalPaymentPaidTime) {
+        this.$modal.msgWarning('车主尚未支付首付差额，请等待支付完成后再登记银行放款')
+        return
+      }
       this.$refs.transitionFormRef.validate(valid => {
         if (!valid) return
         if (this.isActualFundingReduced() && !String(this.transitionForm.remark || '').trim()) {

@@ -86,6 +86,7 @@ public class DistIncomeOutboxTask {
         "LOAN_REFERRAL_PAYMENT_WORK_CREATED",
         "LOAN_SETTLEMENT_WORK_CREATED",
         "LOAN_SETTLEMENT_PAID",
+        BusinessEventTypes.DIRECT_COMMISSION_AUTO_SETTLE_REQUESTED,
         "INCOME_PROJECTION_REFRESH_REQUESTED"
     );
 
@@ -319,7 +320,8 @@ public class DistIncomeOutboxTask {
         }
         distMessageNotifyService.publishPersonalInAppNotificationFromOutbox(
             sceneCode, receiverUserId, outId, title, content, businessTargetType, businessOrderId);
-        if (agentNotificationService != null && "withdrawal".equals(sceneCode)) {
+        // 本人在线提现通知包含受本人权限保护的申请入口，不复制到门店辖区其他代理收件箱。
+        if (agentNotificationService != null && "withdrawal".equals(sceneCode) && !"ONLINE_WITHDRAWAL".equals(businessTargetType)) {
             DistUser receiver = distUserService.getById(receiverUserId);
             agentNotificationService.dispatchRenderedForStoreFromOutbox(sceneCode,
                 receiver == null ? null : receiver.getStoreId(), outId, title, content,

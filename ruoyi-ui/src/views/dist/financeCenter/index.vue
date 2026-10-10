@@ -57,7 +57,7 @@
         <pagination v-show="allocationTotal > 0" :total="allocationTotal" :page.sync="allocationQuery.pageNum" :limit.sync="allocationQuery.pageSize" @pagination="loadAllocations" />
       </el-tab-pane>
       <el-tab-pane label="固定分佣" name="fixedCommission">
-        <el-alert title="保存后仅影响之后创建的新车订单；已创建订单使用下单时冻结的金额和主管归属。" type="info" :closable="false" show-icon class="mb16" />
+        <el-alert title="保存后仅影响之后创建的新车和二手车订单；以租代购沿用新车路径。已创建订单使用下单时冻结的金额和主管归属。" type="info" :closable="false" show-icon class="mb16" />
         <el-form ref="fixedCommissionForm" :model="fixedCommissionForm" :rules="fixedCommissionRules" label-width="130px" class="commission-config-form">
           <el-row :gutter="16">
             <el-col :xs="24" :sm="12" :md="8"><el-form-item label="业务员直推" prop="salesmanDirectRewardYuan"><el-input-number v-model="fixedCommissionForm.salesmanDirectRewardYuan" :min="0" :precision="2" controls-position="right" /><span class="form-suffix">元/台</span></el-form-item></el-col>
@@ -104,13 +104,36 @@
         <el-table v-loading="withdrawalLoading" :data="withdrawals" border stripe empty-text="暂无提现申请">
           <el-table-column label="申请单号" prop="withdrawalNo" min-width="205" show-overflow-tooltip />
           <el-table-column label="申请人" prop="applicantName" min-width="110" show-overflow-tooltip />
-          <el-table-column label="收款账户" min-width="175" show-overflow-tooltip><template slot-scope="scope"><div>{{ scope.row.bankName || '-' }}</div><span class="table-subtext">{{ scope.row.cardHolder || '-' }}</span></template></el-table-column>
+          <el-table-column label="收款渠道" min-width="175" show-overflow-tooltip><template slot-scope="scope"><div>{{ payoutChannelLabel(scope.row.payoutChannel) }}</div><span class="table-subtext">{{ scope.row.bankName || scope.row.applicantName || '-' }}</span></template></el-table-column>
           <el-table-column label="申请金额" prop="applyAmountCents" :formatter="formatCents" align="right" width="120" />
           <el-table-column label="申请时间" prop="createTime" width="165"><template slot-scope="scope">{{ parseTime(scope.row.createTime) || '-' }}</template></el-table-column>
           <el-table-column label="状态" prop="auditStatus" width="105" align="center"><template slot-scope="scope"><el-tag size="small" :type="withdrawalStatusMeta(scope.row.auditStatus).type">{{ withdrawalStatusMeta(scope.row.auditStatus).label }}</el-tag></template></el-table-column>
+          <el-table-column label="出款状态" min-width="165"><template slot-scope="scope"><span>{{ payoutStateLabel(scope.row) }}</span></template></el-table-column>
           <el-table-column label="处理信息" min-width="155" show-overflow-tooltip><template slot-scope="scope"><div>{{ scope.row.paidBy || scope.row.auditBy || '-' }}</div><span class="table-subtext">{{ parseTime(scope.row.paidTime || scope.row.auditTime) || '尚未处理' }}</span></template></el-table-column>
           <el-table-column label="备注/付款凭证" min-width="180" show-overflow-tooltip><template slot-scope="scope"><template v-if="scope.row.auditStatus === 'paid'"><div>{{ scope.row.paymentVoucherNo || '-' }}</div><span class="table-subtext">{{ paymentChannelLabel(scope.row.paymentChannel) }}</span></template><template v-else>{{ scope.row.auditRemark || '-' }}</template></template></el-table-column>
-          <el-table-column label="操作" width="180" fixed="right"><template slot-scope="scope"><el-button v-if="scope.row.auditStatus === 'pending'" v-hasPermi="['dist:finance:withdrawal:audit']" type="text" icon="el-icon-check" @click="auditWithdrawal(scope.row, 'approve')">通过</el-button><el-button v-if="scope.row.auditStatus === 'pending'" v-hasPermi="['dist:finance:withdrawal:audit']" type="text" icon="el-icon-close" class="danger" @click="auditWithdrawal(scope.row, 'reject')">驳回</el-button><el-button v-if="scope.row.auditStatus === 'approved'" v-hasPermi="['dist:finance:withdrawal:pay']" type="text" icon="el-icon-wallet" @click="openPaymentDialog(scope.row)">登记付款</el-button><span v-if="!['pending', 'approved'].includes(scope.row.auditStatus)" class="table-subtext">已处理</span></template></el-table-column>
+          <el-table-column label="操作" width="240" fixed="right">
+            <template slot-scope="scope">
+              <el-button v-if="scope.row.auditStatus === 'pending'" v-hasPermi="['dist:finance:withdrawal:audit']" type="text" icon="el-icon-check" @click="auditWithdrawal(scope.row, 'approve')">通过</el-button>
+              <el-button v-if="scope.row.auditStatus === 'pending'" v-hasPermi="['dist:finance:withdrawal:audit']" type="text" icon="el-icon-close" class="danger" @click="auditWithdrawal(scope.row, 'reject')">驳回</el-button>
+              <el-button v-if="scope.row.auditStatus === 'approved' && !isOnlinePayoutChannel(scope.row)" v-hasPermi="['dist:finance:withdrawal:pay']" type="text" icon="el-icon-wallet" @click="openPaymentDialog(scope.row)">登记付款</el-button>
+              <el-button v-if="scope.row.onlinePayout && scope.row.auditStatus === 'approved' && scope.row.payoutStatus === 'not_started'" v-hasPermi="['dist:finance:withdrawal:pay']" type="text" :disabled="!!payoutBusy[scope.row.id]" @click="handleOnlinePayout(scope.row, 'start')">发起打款</el-button>
+              <el-button v-if="scope.row.onlinePayout && scope.row.payoutStatus !== 'not_started' && !scope.row.payoutBusinessSettled" v-hasPermi="['dist:finance:withdrawal:pay']" type="text" :disabled="!!payoutBusy[scope.row.id]" @click="handleOnlinePayout(scope.row, 'refresh')">查询恢复</el-button>
+              <el-button v-if="scope.row.onlinePayout && scope.row.canCancelOnlinePayout" v-hasPermi="['dist:finance:withdrawal:pay']" type="text" class="danger" :disabled="!!payoutBusy[scope.row.id]" @click="handleOnlinePayout(scope.row, 'cancel')">申请撤销</el-button>
+              <span v-if="payoutBusy[scope.row.id]" class="table-subtext" role="status">处理中…</span>
+              <el-dropdown v-if="scope.row.payoutEnvironment === 'mock' && scope.row.auditStatus === 'approved' && ['processing', 'waiting_user_confirm', 'unknown'].includes(scope.row.payoutStatus)" v-hasPermi="['dist:finance:withdrawal:pay']" :disabled="!!payoutBusy[scope.row.id]" @command="handleMockPayout(scope.row, $event)">
+                <el-button type="text" :disabled="!!payoutBusy[scope.row.id]">模拟结果<i class="el-icon-arrow-down el-icon--right" /></el-button>
+                <el-dropdown-menu slot="dropdown">
+                  <el-dropdown-item command="SUCCESS">模拟成功（不涉及真实资金）</el-dropdown-item>
+                  <el-dropdown-item command="FAILED">模拟最终失败</el-dropdown-item>
+                  <el-dropdown-item command="UNKNOWN">模拟结果未知</el-dropdown-item>
+                  <el-dropdown-item command="PROCESSING">模拟处理中</el-dropdown-item>
+                  <el-dropdown-item v-if="scope.row.payoutChannel === 'wechat_transfer'" command="WAITING_USER_CONFIRM">模拟待确认</el-dropdown-item>
+                  <el-dropdown-item command="CLOSED">模拟最终关闭</el-dropdown-item>
+                </el-dropdown-menu>
+              </el-dropdown>
+              <span v-else-if="!['pending', 'approved'].includes(scope.row.auditStatus)" class="table-subtext">已处理</span>
+            </template>
+          </el-table-column>
         </el-table>
         <pagination v-show="withdrawalTotal > 0" :total="withdrawalTotal" :page.sync="withdrawalQuery.pageNum" :limit.sync="withdrawalQuery.pageSize" @pagination="loadWithdrawals" />
       </el-tab-pane>
@@ -266,6 +289,7 @@
 </template>
 
 <script>
+import { startFinancePayout, cancelFinancePayout, refreshFinancePayout, simulateFinancePayout } from '@/api/dist/financeCenter'
 import { adjustDividendBatchItemTax, auditFinanceSettlement, auditFinanceWithdrawal, confirmProfitItem, createDividendBatch, ensureFinanceSettlement, ensureFinanceWithdrawal, excludeDividendAllocation, getDividendBatch, getFinanceLedgerSourceDetail, getFinanceOverview, getFinanceSettlementDetail, getFinanceSettlementTaxReview, getFinanceWithdrawalDetail, getFixedCommissionRule, getProfitStatistics, getVehicleProfit, listDividendBatches, listFinanceLedgers, listFinanceSettlements, listFinanceWithdrawals, listIncomeAllocations, listProfitItems, listStoreOrganizationOptions, listStoreOrganizations, listTaxRules, moveStoreSalesman, payFinanceWithdrawal, previewDividendBatch, reverseProfitItem, saveFinanceSettlementTaxReview, saveProfitItem, saveTaxRule, settleDividendBatch, updateFixedCommissionRule } from '@/api/dist/financeCenter'
 import TeamDividend from './TeamDividend.vue'
 export default {
@@ -274,7 +298,7 @@ export default {
   data() {
     return {
       activeTab: 'ledger', ledgerTypeTab: 'commission', overview: {}, ledgers: [], settlements: [], withdrawals: [], selected: [], selectedLedgerMap: {}, sourceDetailVisible: false, sourceDetailLoading: false, sourceDetail: {}, sourceDetailCache: {}, sourceTechnicalTraceActive: [], settlementDetailVisible: false, settlementDetailLoading: false, settlementDetail: {}, settlementDetailRequestId: null, settlementRouteKey: '', withdrawalDetailVisible: false, withdrawalDetailLoading: false, withdrawalDetail: {},
-      loading: false, settlementLoading: false, withdrawalLoading: false, total: 0, settlementTotal: 0, withdrawalTotal: 0,
+      loading: false, settlementLoading: false, withdrawalLoading: false, payoutBusy: {}, total: 0, settlementTotal: 0, withdrawalTotal: 0,
       query: { pageNum: 1, pageSize: 20, ledgerNo: undefined, beneficiaryName: undefined, ledgerType: 'commission', commissionCategory: undefined },
       settlementQuery: { pageNum: 1, pageSize: 20, ledgerType: undefined },
       withdrawalQuery: { pageNum: 1, pageSize: 20, id: undefined, withdrawalNo: undefined, applicantName: undefined, auditStatus: undefined },
@@ -480,7 +504,55 @@ export default {
         closeOnClickModal: false
       }).then(({ value }) => submit(value.trim())).catch(() => {})
     },
-    openPaymentDialog(row) { this.paymentForm = { id: row.id, withdrawalNo: row.withdrawalNo, paymentVoucherNo: '', paymentChannel: '' }; this.paymentDialogVisible = true; this.$nextTick(() => this.$refs.paymentForm && this.$refs.paymentForm.clearValidate()) },
+    isOnlinePayoutChannel(row) { return ['alipay_transfer', 'wechat_transfer'].includes(row.payoutChannel) },
+    payoutChannelLabel(channel) { return ({ alipay_transfer: '支付宝转账', wechat_transfer: '微信转账', bank_card: '银行卡人工打款' })[channel] || '银行卡人工打款' },
+    payoutStateLabel(row) {
+      if (row.payoutEnvironment === 'mock') return ({ success: row.payoutBusinessSettled ? '模拟成功（无真实到账）' : '模拟成功，待核销', waiting_user_confirm: '模拟待确认', failed: '模拟失败', closed: '模拟关闭', unknown: '模拟结果未知', processing: '模拟处理中', not_started: '待财务模拟打款', queued: '模拟已授权，待发起', canceling: '模拟撤销中' })[row.payoutStatus] || '模拟出款'
+      if (row.onlinePayout && row.payoutStatus === 'success' && !row.payoutBusinessSettled) return '渠道成功，待核销'
+      return ({ not_started: '待财务打款', queued: '已授权，待发起', submitting: '正在发起', processing: '渠道处理中', waiting_user_confirm: '待用户确认收款', unknown: '结果待核实，请查单', canceling: '撤销处理中', success: '已到账', failed: '渠道失败', closed: '已关闭' })[row.payoutStatus] || '-'
+    },
+    async handleOnlinePayout(row, action) {
+      if (this.payoutBusy[row.id]) return
+      this.$set(this.payoutBusy, row.id, true)
+      try {
+        if (action === 'start') {
+          await this.$confirm(`确认向申请人发起 ${this.money(row.applyAmountCents)} 元${this.payoutChannelLabel(row.payoutChannel)}？申请单：${row.withdrawalNo}。`, '确认在线打款', { type: 'warning', confirmButtonText: '发起打款', cancelButtonText: '取消', closeOnClickModal: false })
+        } else if (action === 'cancel') {
+          await this.$confirm('提交撤销后仍需查询最终结果；撤销处理中会继续冻结金额。', '申请撤销出款', { type: 'warning', confirmButtonText: '申请撤销', cancelButtonText: '返回', closeOnClickModal: false })
+        }
+        // 授权成功只表示指令已保存；到账与核销始终以服务端查询结果为准。
+        const request = ({ start: startFinancePayout, cancel: cancelFinancePayout, refresh: refreshFinancePayout })[action]
+        const response = await request(row.id)
+        if (action === 'refresh') {
+          const data = response.data || {}
+          const label = this.payoutStateLabel({ onlinePayout: true, payoutEnvironment: data.environment, payoutStatus: String(data.status || '').toLowerCase(), payoutBusinessSettled: data.businessSettled })
+          if (data.status === 'SUCCESS' && data.businessSettled) this.$modal.msgSuccess(`最新状态：${label}`)
+          else this.$modal.msgWarning(`最新状态：${label}`)
+        } else this.$modal.msgSuccess(action === 'start' ? '打款已授权，请查询后续结果' : '撤销请求已保存，请查询最终结果')
+        this.loadWithdrawals()
+        this.refresh()
+      } catch (error) {
+        // 取消弹窗无需报错；请求失败由公共拦截器显示服务端原因，并保留查询恢复入口。
+        if (error !== 'cancel' && error !== 'close') this.loadWithdrawals()
+      } finally { this.$delete(this.payoutBusy, row.id) }
+    },
+    async handleMockPayout(row, state) {
+      if (row.payoutEnvironment !== 'mock' || this.payoutBusy[row.id]) return
+      this.$set(this.payoutBusy, row.id, true)
+      try {
+        await this.$confirm('本操作仅推进模拟渠道结果，不涉及真实资金；终态不能改写。', '模拟出款测试', { type: 'warning', closeOnClickModal: false })
+        await simulateFinancePayout(row.id, state)
+        this.$modal.msgSuccess('模拟结果已保存，请核对提现账务')
+        this.refresh()
+      } catch (error) {
+        // 取消弹窗不报错；渠道终态可能已保存，接口失败后继续保留查询恢复入口。
+        if (error !== 'cancel' && error !== 'close') this.$modal.msgWarning('请查询出款状态，核对模拟结果与账务恢复情况')
+      } finally { this.$delete(this.payoutBusy, row.id); this.loadWithdrawals() }
+    },
+    openPaymentDialog(row) {
+      if (this.isOnlinePayoutChannel(row)) { this.$modal.msgWarning('在线提现需发起打款并查询渠道结果'); return }
+      this.paymentForm = { id: row.id, withdrawalNo: row.withdrawalNo, paymentVoucherNo: '', paymentChannel: '' }; this.paymentDialogVisible = true; this.$nextTick(() => this.$refs.paymentForm && this.$refs.paymentForm.clearValidate())
+    },
     resetPaymentForm() { this.paymentForm = { id: undefined, withdrawalNo: '', paymentVoucherNo: '', paymentChannel: '' }; this.paymentSubmitting = false; this.$refs.paymentForm && this.$refs.paymentForm.clearValidate() },
     submitWithdrawalPayment() { this.$refs.paymentForm.validate(valid => { if (!valid || this.paymentSubmitting) return; this.paymentSubmitting = true; const data = { action: 'pay', paymentVoucherNo: this.paymentForm.paymentVoucherNo.trim(), paymentChannel: this.paymentForm.paymentChannel || undefined }; payFinanceWithdrawal(this.paymentForm.id, data).then(() => { this.$modal.msgSuccess('付款登记成功'); this.paymentDialogVisible = false; this.refresh(); this.loadWithdrawals() }).finally(() => { this.paymentSubmitting = false }) }) },
     refresh() { this.loadOverview(); this.loadLedgers() }

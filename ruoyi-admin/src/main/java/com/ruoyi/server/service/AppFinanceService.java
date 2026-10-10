@@ -3,6 +3,7 @@ package com.ruoyi.server.service;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
+import com.ruoyi.server.entity.domain.CarOrder;
 import com.ruoyi.server.entity.domain.DistFinanceLedger;
 import com.ruoyi.server.entity.domain.DistFinanceWithdrawal;
 import com.ruoyi.server.entity.domain.DistIncomeAllocation;
@@ -128,6 +129,8 @@ public class AppFinanceService {
     /** 推荐奖励来源为可选投影依赖，兼容历史单测和不启用推荐模块的部署。 */
     @Autowired(required = false)
     private DistReferralIncomeDetailMapper referralIncomeDetailMapper;
+    @Autowired(required = false)
+    private ICarOrderService carOrderService;
     @Autowired(required = false)
     private IDistReferralRecordService referralRecordService;
     @Autowired
@@ -323,8 +326,9 @@ public class AppFinanceService {
                 .in(DistIncomeAllocation::getAllocationStatus, STATUS_PENDING, STATUS_ELIGIBLE)
                 .isNull(DistIncomeAllocation::getLedgerId)
                 .gt(DistIncomeAllocation::getAdjustedAmountCents, 0L));
+        Map<Long, String> orderTypes = loadVehicleOrderTypes(allocations);
         allocations.stream()
-            .map(allocation -> toRecentAllocation(allocation, recentStart, nowExclusive))
+            .map(allocation -> toRecentAllocation(allocation, recentStart, nowExclusive, orderTypes))
             .filter(java.util.Objects::nonNull)
             .forEach(recent::add);
 
@@ -339,7 +343,8 @@ public class AppFinanceService {
 
     private AppFinanceLedgerVO toRecentAllocation(DistIncomeAllocation allocation,
                                                    LocalDateTime recentStart,
-                                                   LocalDateTime nowExclusive) {
+                                                   LocalDateTime nowExclusive,
+                                                   Map<Long, String> orderTypes) {
         LocalDateTime occurredTime = allocation.getEligibleTime();
         if (occurredTime == null && allocation.getCreateTime() != null) {
             occurredTime = allocation.getCreateTime().toInstant().atZone(ZoneId.systemDefault()).toLocalDateTime();
@@ -354,7 +359,7 @@ public class AppFinanceService {
             .estimated(true)
             .displayStatus(allocationDisplayStatus(allocation.getAllocationStatus()))
             .ledgerType(LEDGER_TYPE_COMMISSION)
-            .businessType("new_car")
+            .businessType(orderTypes.getOrDefault(allocation.getOrderId(), "new_car"))
             .sourceType("car_order_commission")
             .sourceNo(allocation.getOrderNo())
             .beneficiaryName(allocation.getBeneficiaryName())
@@ -425,7 +430,7 @@ public class AppFinanceService {
             DistIncomeAllocation allocation = incomeAllocationMapper.selectOne(baseAllocationWrapper(managerUserId, storeId)
                 .eq(DistIncomeAllocation::getId, id));
             if (allocation == null) throw new ServiceException("收益记录不存在或无权查看");
-            return toAllocationVO(allocation);
+            return toAllocationVO(allocation, loadVehicleOrderTypes(List.of(allocation)));
         }
         throw new ServiceException("不支持的收益记录来源");
     }
@@ -759,11 +764,13 @@ public class AppFinanceService {
     private List<AppFinanceLedgerVO> listUnifiedDetailRecords(Long managerUserId, DetailQueryContext context) {
         List<AppFinanceLedgerVO> records = new ArrayList<>(toAppLedgerVos(ledgerMapper.selectList(context.wrapper())));
         if (shouldIncludePendingAllocations(context.detailTab(), context.detailType())) {
-            incomeAllocationMapper.selectList(baseAllocationWrapper(managerUserId, context.storeId())).stream()
+            List<DistIncomeAllocation> allocations = incomeAllocationMapper.selectList(
+                baseAllocationWrapper(managerUserId, context.storeId())).stream()
                 .filter(allocation -> isWithin(allocationOccurredTime(allocation), context.monthWindow().startTime(),
                     context.monthWindow().endTimeExclusive()))
-                .map(this::toAllocationVO)
-                .forEach(records::add);
+                .toList();
+            Map<Long, String> orderTypes = loadVehicleOrderTypes(allocations);
+            allocations.stream().map(allocation -> toAllocationVO(allocation, orderTypes)).forEach(records::add);
         }
         return records.stream()
             .sorted(Comparator.comparing(AppFinanceLedgerVO::getOccurredTime, Comparator.nullsLast(Comparator.reverseOrder()))
@@ -772,6 +779,15 @@ public class AppFinanceService {
             .toList();
     }
 
+    private Map<Long, String> loadVehicleOrderTypes(List<DistIncomeAllocation> allocations) {
+        if (carOrderService == null || allocations == null || allocations.isEmpty()) return Map.of();
+        List<Long> orderIds = allocations.stream().map(DistIncomeAllocation::getOrderId)
+            .filter(Objects::nonNull).distinct().toList();
+        if (orderIds.isEmpty()) return Map.of();
+        return carOrderService.listByIds(orderIds).stream()
+            .filter(order -> order.getId() != null && order.getOrderType() != null)
+            .collect(Collectors.toMap(CarOrder::getId, CarOrder::getOrderType, (left, right) -> left));
+    }
     private boolean shouldIncludePendingAllocations(String detailTab, String detailType) {
         return (DETAIL_TAB_INCOME.equals(detailTab) || DETAIL_TAB_PENDING.equals(detailTab))
             && (DETAIL_TYPE_ALL.equals(detailType) || DETAIL_TYPE_COMMISSION.equals(detailType));
@@ -789,14 +805,14 @@ public class AppFinanceService {
             .gt(DistIncomeAllocation::getAdjustedAmountCents, 0L);
     }
 
-    private AppFinanceLedgerVO toAllocationVO(DistIncomeAllocation allocation) {
+    private AppFinanceLedgerVO toAllocationVO(DistIncomeAllocation allocation, Map<Long, String> orderTypes) {
         return AppFinanceLedgerVO.builder()
             .id(allocation.getId())
             .recordSource("allocation")
             .estimated(true)
             .displayStatus(allocationDisplayStatus(allocation.getAllocationStatus()))
             .ledgerType(LEDGER_TYPE_COMMISSION)
-            .businessType("new_car")
+            .businessType(orderTypes.getOrDefault(allocation.getOrderId(), "new_car"))
             .sourceType("car_order_commission")
             .sourceNo(allocation.getOrderNo())
             .beneficiaryName(allocation.getBeneficiaryName())

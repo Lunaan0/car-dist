@@ -21,6 +21,7 @@ import com.ruoyi.server.service.CarOrderGiftService;
 import com.ruoyi.common.core.domain.AjaxResult;
 import com.ruoyi.common.annotation.Log;
 import com.ruoyi.common.enums.BusinessType;
+import com.ruoyi.common.exception.ServiceException;
 import com.ruoyi.common.utils.poi.ExcelUtil;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -38,6 +39,9 @@ import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.RequestPart;
 import org.springframework.web.multipart.MultipartFile;
 import jakarta.servlet.http.HttpServletResponse;
+import java.io.InputStream;
+import java.nio.file.Files;
+import java.nio.file.Path;
 
 import static com.ruoyi.server.utils.AppSecurityUtils.getRequiredDistUserId;
 
@@ -107,6 +111,35 @@ public class StoreOrderController {
     @GetMapping("/cars/{orderId}/vehicle-archive/files/preview")
     public AjaxResult previewVehicleArchive(@PathVariable Long orderId, @RequestParam String sourceKey) {
         return AjaxResult.success(vehicleArchiveService.previewStore(getRequiredDistUserId(), orderId, sourceKey));
+    }
+
+    @Operation(summary = "读取本门店车辆档案附件", description = "校验订单归属和资料来源后，经 App 服务域名返回私有附件内容。")
+    @GetMapping("/cars/{orderId}/vehicle-archive/files/content/archive.{extension}")
+    public void vehicleArchiveFileContent(@PathVariable Long orderId,
+                                          @PathVariable String extension,
+                                          @RequestParam String sourceKey,
+                                          HttpServletResponse response) throws java.io.IOException {
+        if (extension == null || !extension.matches("(?i)[a-z0-9]{1,10}")) {
+            throw new ServiceException("档案文件格式参数无效");
+        }
+
+        VehicleArchiveService.TemporaryArchiveFile file = vehicleArchiveService.downloadStorePreviewFile(
+            getRequiredDistUserId(), orderId, sourceKey);
+        Path temporaryFile = file.path();
+        try {
+            response.setContentType(file.contentType() == null ? "application/octet-stream" : file.contentType());
+            // URL 与响应头都保留扩展名，部分 Android 文档查看器会据此选择解码器。
+            response.setHeader("Content-Disposition", "inline; filename=\"vehicle-archive." + extension + "\"");
+            response.setHeader("Cache-Control", "private, no-store");
+            response.setHeader("X-Content-Type-Options", "nosniff");
+            response.setContentLengthLong(Files.size(temporaryFile));
+            try (InputStream inputStream = Files.newInputStream(temporaryFile)) {
+                inputStream.transferTo(response.getOutputStream());
+                response.flushBuffer();
+            }
+        } finally {
+            Files.deleteIfExists(temporaryFile);
+        }
     }
 
     @Operation(summary = "查询本门店配件订单", description = "仅门店账号可查询当前绑定门店的全部配件订单。")

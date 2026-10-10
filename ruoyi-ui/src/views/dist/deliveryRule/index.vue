@@ -76,11 +76,11 @@
 
         <el-card shadow="never" class="config-card">
           <div slot="header" class="config-card__header">
-            <span>新车固定分佣与奖励</span>
+            <span>车辆销售固定分佣与奖励</span>
             <em>{{ form.fixedNewCarCommissionEnabledFrom ? `自 ${form.fixedNewCarCommissionEnabledFrom} 生效` : '首次开启时由服务端记录生效时间' }}</em>
           </div>
           <div class="switch-item switch-item--compact">
-            <div><strong>启用新车固定金额规则</strong><p>新车不再使用下方百分比分佣；配件、充电和售后规则保持不变。</p></div>
+            <div><strong>启用车辆销售固定金额规则</strong><p>新车、二手车和以租代购共用固定金额规则；关闭后共用下方车辆销售百分比分佣。</p></div>
             <el-switch v-model="form.fixedNewCarCommissionEnabled" />
           </div>
           <el-row :gutter="12">

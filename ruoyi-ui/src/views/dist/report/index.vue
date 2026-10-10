@@ -124,23 +124,6 @@
         <div class="summary-card__value">{{ formatAmount(overview.registerPerformanceAmount) }}</div>
         <div class="summary-card__foot">按注册用户关联成交统计</div>
       </el-card>
-      <el-card v-if="viewType === 'new_car'" shadow="hover" class="summary-card summary-card--blue">
-        <div class="summary-card__label">新车销量</div>
-        <div class="summary-card__value">{{ formatCount(overview.newCarSalesCount) }}</div>
-        <div class="summary-card__foot">销售额 {{ formatAmount(overview.newCarSalesAmount) }}</div>
-      </el-card>
-      <el-card v-if="viewType === 'new_car'" shadow="hover" class="summary-card summary-card--green">
-        <div class="summary-card__label">配件销量</div>
-        <div class="summary-card__value">{{ formatCount(overview.accessorySalesUnits) }}</div>
-        <div class="summary-card__foot">销售额 {{ formatAmount(overview.accessorySalesAmount) }}</div>
-      </el-card>
-      <el-card v-if="viewType === 'new_car'" shadow="hover" class="summary-card summary-card--cyan">
-        <div class="summary-card__label">充电收益</div>
-        <div class="summary-card__value">{{ formatAmount(overview.chargingRevenue) }}</div>
-        <div class="summary-card__foot">
-          订单 {{ formatCount(overview.chargingOrderCount) }} / {{ formatDecimal(overview.chargingElectricityKwh) }} kWh
-        </div>
-      </el-card>
       <el-card v-if="viewType === 'after_sale'" shadow="hover" class="summary-card summary-card--orange">
         <div class="summary-card__label">售后工单</div>
         <div class="summary-card__value">{{ formatCount(overview.afterSaleOrderCount) }}</div>
@@ -157,6 +140,26 @@
         <div class="summary-card__label">佣金总支出</div>
         <div class="summary-card__value">{{ formatAmount(overview.commissionExpenseTotal) }}</div>
         <div class="summary-card__foot">股权 {{ formatCount(overview.equityGrantCount) }} 笔</div>
+      </el-card>
+    </div>
+
+    <div v-if="viewType === 'new_car'" class="summary-grid summary-grid--new-car">
+      <el-card shadow="hover" class="summary-card summary-card--blue">
+        <div class="summary-card__label">新车销量</div>
+        <div class="summary-card__value">{{ formatCount(overview.newCarSalesCount) }}</div>
+        <div class="summary-card__foot">销售额 {{ formatAmount(overview.newCarSalesAmount) }}</div>
+      </el-card>
+      <el-card shadow="hover" class="summary-card summary-card--green">
+        <div class="summary-card__label">配件销量</div>
+        <div class="summary-card__value">{{ formatCount(overview.accessorySalesUnits) }}</div>
+        <div class="summary-card__foot">销售额 {{ formatAmount(overview.accessorySalesAmount) }}</div>
+      </el-card>
+      <el-card shadow="hover" class="summary-card summary-card--cyan">
+        <div class="summary-card__label">充电收益</div>
+        <div class="summary-card__value">{{ formatAmount(overview.chargingRevenue) }}</div>
+        <div class="summary-card__foot">
+          订单 {{ formatCount(overview.chargingOrderCount) }} / {{ formatDecimal(overview.chargingElectricityKwh) }} kWh
+        </div>
       </el-card>
     </div>
 
@@ -209,8 +212,8 @@
       <el-empty v-if="!(overview.storeRows || []).length" description="当前筛选下暂无门店数据" />
     </div>
 
-    <div v-else-if="viewType === 'new_car' || viewType === 'performance' || viewType === 'after_sale'" class="content-grid">
-      <el-card shadow="never" class="panel-card performance-table-panel">
+    <div v-else-if="viewType === 'new_car' || viewType === 'performance' || viewType === 'after_sale'" class="content-grid content-grid--charts">
+      <el-card shadow="never" class="panel-card">
         <div slot="header" class="panel-card__header">
           <span>订单流转分布</span>
           <em>新车订单状态看板</em>
@@ -960,6 +963,10 @@ export default {
   margin-bottom: 16px;
 }
 
+.summary-grid--new-car {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
 .summary-card {
   border: 0;
   border-radius: 20px;
@@ -1015,6 +1022,10 @@ export default {
   margin-bottom: 16px;
 }
 
+.content-grid--charts > .panel-card {
+  min-width: 0;
+}
+
 .content-grid--bottom {
   align-items: start;
 }
@@ -1047,7 +1058,7 @@ export default {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 180px;
   gap: 8px 18px;
-  align-items: center;
+  align-items: start;
 }
 
 .legend-list {
@@ -1133,7 +1144,6 @@ export default {
 }
 
 .performance-table-panel {
-  grid-column: 1 / -1;
   min-width: 0;
 }
 
@@ -1232,6 +1242,10 @@ export default {
     grid-template-columns: 1fr;
   }
 
+  .summary-grid--new-car {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
   .chart-card {
     grid-template-columns: 1fr;
   }
@@ -1247,6 +1261,10 @@ export default {
 }
 
 @media (max-width: 768px) {
+  .summary-grid--new-car {
+    grid-template-columns: 1fr;
+  }
+
   .hero-panel {
     padding: 22px 20px;
   }

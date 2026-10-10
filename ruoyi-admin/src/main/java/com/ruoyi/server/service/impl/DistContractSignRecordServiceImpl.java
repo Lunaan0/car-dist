@@ -1696,9 +1696,9 @@ public class DistContractSignRecordServiceImpl extends ServiceImpl<DistContractS
         if (!isNotBlank(orderNo)) throw new ServiceException("购车订单号不能为空");
         CarOrder order = distOrderMapper.selectOne(new LambdaQueryWrapper<CarOrder>()
             .eq(CarOrder::getOrderNo, orderNo.trim())
-            .eq(CarOrder::getOrderType, "new_car")
+            .in(CarOrder::getOrderType, "new_car", "used_car")
             .last("LIMIT 1"));
-        if (order == null) throw new ServiceException("未找到对应的新车购车订单");
+        if (order == null) throw new ServiceException("未找到对应的车辆购车订单");
         return order;
     }
 
@@ -1716,7 +1716,7 @@ public class DistContractSignRecordServiceImpl extends ServiceImpl<DistContractS
         if (type == ContractType.CAR_PURCHASE || type == ContractType.DISTRIBUTOR_AUTHORIZATION) {
             if (bizType != ContractBizType.CAR_ORDER) throw new ServiceException("该合同类型必须关联购车订单");
             CarOrder order = distOrderMapper.selectById(bizId);
-            if (order == null || !"new_car".equals(order.getOrderType())) throw new ServiceException("未找到有效的新车购车订单");
+            if (order == null || !java.util.List.of("new_car", "used_car").contains(order.getOrderType())) throw new ServiceException("未找到有效的车辆购车订单");
             Long userId = resolveOrderOwnerUserId(order);
             signer = distUserService.getById(userId);
             name = order.getOrderNo();

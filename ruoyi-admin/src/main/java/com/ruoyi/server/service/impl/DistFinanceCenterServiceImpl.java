@@ -13,6 +13,7 @@ import com.ruoyi.server.entity.domain.CarOrderInfo;
 import com.ruoyi.server.entity.domain.BusinessOutbox;
 import com.ruoyi.server.entity.domain.CarInsurancePolicy;
 import com.ruoyi.server.entity.domain.DistFinanceLedger;
+import com.ruoyi.server.entity.domain.DistIncomeAllocation;
 import com.ruoyi.server.entity.domain.DistFinanceSettlement;
 import com.ruoyi.server.entity.domain.DistFinanceWithdrawal;
 import com.ruoyi.server.entity.domain.DistFinanceWithdrawalItem;
@@ -28,6 +29,7 @@ import com.ruoyi.server.entity.domain.DistChargingOrder;
 import com.ruoyi.server.entity.domain.DistMaintenanceOrder;
 import com.ruoyi.server.entity.domain.DistRescueOrder;
 import com.ruoyi.server.entity.domain.DistBusinessAttributionSnapshot;
+import com.ruoyi.server.mq.BusinessEventTypes;
 import com.ruoyi.server.entity.dto.FinanceLedgerQueryDTO;
 import com.ruoyi.server.entity.dto.FinanceLedgerReverseDTO;
 import com.ruoyi.server.entity.dto.FinanceAuditDTO;
@@ -44,7 +46,9 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.ruoyi.server.entity.dto.CommissionLevelRateDTO;
 import com.ruoyi.server.entity.dto.DeliveryRuleConfigDTO;
+import com.ruoyi.server.entity.dto.FixedNewCarCommissionRuleDTO;
 import com.ruoyi.server.enums.AccessoryOrderStatus;
+import com.ruoyi.server.enums.CarOrderStatus;
 import com.ruoyi.server.enums.MaintenanceOrderStatus;
 import com.ruoyi.server.enums.OrderStatus;
 import com.ruoyi.server.enums.RescueOrderStatus;
@@ -93,6 +97,7 @@ import com.ruoyi.server.service.DistMessageNotifyService;
 import com.ruoyi.server.service.SalesmanBusinessNotificationService;
 import com.ruoyi.server.service.IBusinessOutboxService;
 import com.ruoyi.server.service.FinanceComplianceService;
+import com.ruoyi.server.service.CommissionRecoveryService;
 import com.ruoyi.server.support.FinanceSensitiveAccessPolicy;
 import com.ruoyi.server.utils.AppSecurityUtils;
 import com.ruoyi.common.exception.ServiceException;
@@ -113,6 +118,7 @@ import java.time.LocalDateTime;
 import java.time.LocalDate;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
+import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashSet;
 import java.util.List;
@@ -121,6 +127,7 @@ import java.util.Map;
 import java.util.LinkedHashMap;
 import java.util.Objects;
 import java.util.Set;
+import java.util.TreeSet;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 
@@ -143,6 +150,7 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
     private static final String STATUS_SETTLED = "settled";
     private static final String STATUS_WITHDRAWING = "withdrawing";
     private static final String STATUS_WITHDRAWN = "withdrawn";
+    private static final String AUTO_COMMISSION_SETTLEMENT_OPERATOR = "delivery-auto-settlement";
 
     private final DistFinanceLedgerMapper ledgerMapper;
     private final DistFinanceSettlementMapper settlementMapper;
@@ -152,6 +160,13 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
     /** V3 App 提现按流水部分分配；旧提现仍通过 ledger.withdrawal_id 兼容。 */
     @Autowired
     private DistFinanceWithdrawalItemMapper withdrawalItemMapper;
+    @Autowired private com.ruoyi.server.config.MoneyGatewayProperties moneyProperties;
+    @Autowired private com.ruoyi.server.service.MoneyPayoutPreparationService payoutPreparation;
+    @Autowired private com.ruoyi.server.mapper.PayoutTransactionMapper payoutMapper;
+    @Autowired private com.ruoyi.server.service.MoneySourceEnvironmentService moneySourceEnvironment;
+    @Autowired private com.ruoyi.server.service.WithdrawalRequestConsistencyService withdrawalConsistency;
+    @Autowired private com.ruoyi.server.service.MoneyRefundPayoutInterlockService refundPayoutInterlock;
+    @Autowired private com.ruoyi.server.service.MoneyRefundFactService refundFacts;
     private final IDistReferralIncomeDetailService referralIncomeService;
     private final IDistReferralRecordService referralRecordService;
     private final ICarOrderService carOrderService;
@@ -172,6 +187,8 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
     private final DistMessageNotifyService distMessageNotifyService;
     private final FinanceComplianceService financeComplianceService;
     private final com.ruoyi.server.service.TeamDividendRecoveryService teamDividendRecoveryService;
+    @Autowired
+    private CommissionRecoveryService commissionRecoveryService;
     private final FinanceSensitiveAccessPolicy financeSensitiveAccessPolicy;
     private final WechatMerchantTransferProperties wechatTransferProperties;
     private final List<WechatMerchantTransferProvider> wechatTransferProviders;
@@ -193,6 +210,16 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
     @Transactional(rollbackFor = Exception.class)
     public void onBusinessEvent(BusinessOutbox event) {
         if (event == null || StringUtils.isEmpty(event.getEventType())) {
+            return;
+        }
+        if (BusinessEventTypes.DIRECT_COMMISSION_AUTO_SETTLE_REQUESTED.equals(event.getEventType())) {
+            if (!"finance_ledger".equals(event.getAggregateType()) || event.getAggregateId() == null) {
+                throw new ServiceException("固定佣金自动结算事件缺少台账聚合编号");
+            }
+            JsonNode payload = readPayload(event);
+            long allocationId = payload.path("allocationId").asLong(0L);
+            long orderId = payload.path("orderId").asLong(0L);
+            autoSettleDirectCommission(event.getAggregateId(), allocationId, orderId);
             return;
         }
         if ("MAINTENANCE_ORDER_COMPLETED".equals(event.getEventType())) {
@@ -244,12 +271,20 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
         switch (event.getEventType()) {
             case "CAR_DEPOSIT_PAID" -> {
                 syncReferralIncomesForOrder(event.getAggregateId());
+                String commissionMode = resolveCarOrderCommissionModeForEvent(event.getAggregateId());
+                if ("review_required".equals(commissionMode)) {
+                    throw new ServiceException("车辆销售订单缺少可信的计佣模式快照，已进入财务核查，orderId=" + event.getAggregateId());
+                }
                 financeComplianceService.syncCarOrder(event.getAggregateId());
             }
             case "CAR_FINAL_PAYMENT_PAID" -> {
                 syncReferralIncomesForOrder(event.getAggregateId());
+                String commissionMode = resolveCarOrderCommissionModeForEvent(event.getAggregateId());
+                if ("review_required".equals(commissionMode)) {
+                    throw new ServiceException("车辆销售订单缺少可信的计佣模式快照，已进入财务核查，orderId=" + event.getAggregateId());
+                }
                 financeComplianceService.syncCarOrder(event.getAggregateId());
-                if (!isFixedNewCarCommissionEnabled(event.getAggregateId())) {
+                if ("percentage".equals(commissionMode)) {
                     syncCarOrderCommissionOnFinalPayment(event.getAggregateId());
                 }
                 // 初保没有独立支付事件，购车尾款支付是其收款事实；尾款先于出单时在这里补触发保单佣金与利润。
@@ -257,13 +292,18 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
             }
             case "VEHICLE_DELIVERED" -> {
                 syncReferralIncomesForOrder(event.getAggregateId());
+                String commissionMode = resolveCarOrderCommissionModeForEvent(event.getAggregateId());
+                if ("review_required".equals(commissionMode)) {
+                    throw new ServiceException("车辆销售订单缺少可信的计佣模式快照，已进入财务核查，orderId=" + event.getAggregateId());
+                }
                 financeComplianceService.syncCarOrder(event.getAggregateId());
                 // 该方法除旧百分比佣金释放外还负责独立的交付服务费，固定分佣启用后仍必须执行。
                 syncCarOrderOnDelivery(event.getAggregateId());
+                enqueueDirectCommissionAutoSettlementForOrder(event.getAggregateId());
             }
             case "CAR_ORDER_CANCELLED" -> {
                 financeComplianceService.syncCarOrder(event.getAggregateId());
-                reverseInitialInsuranceForOrder(event.getAggregateId(), "car_order_cancel:" + event.getEventId());
+                reverseInitialInsuranceForOrder(event.getAggregateId(), "car_order_cancel:" + event.getEventId(), false);
             }
             default -> {
                 // 其他事件不会改变当前财务台账事实，禁止为兼容而回退到全量扫描。
@@ -345,6 +385,8 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
     /** 退款完成后只冲销尚未锁定的派生台账；已结算或提现资金必须经过现有人工冲正流程。 */
     private void reverseRefundedPayment(BusinessOutbox event) {
         PaymentEvent payment = readPaymentEvent(event);
+        // 多余迟到收款原路退回，不是已履约原收款的退款，不能冲销另一次有效支付的收益。
+        if (refundFacts.requireCompleted(event).latePayment()) return;
         String sourceType = switch (payment.bizType()) {
             case "ACCESSORY_ORDER" -> "accessory_order_commission";
             case "CHARGING_ORDER" -> "charging_order_commission";
@@ -354,8 +396,8 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
             default -> null;
         };
         if (sourceType == null) {
-            if ("CAR_FINAL_PAYMENT".equals(payment.bizType())) {
-                reverseInitialInsuranceForOrder(payment.bizId(), "car_final_refund:" + event.getEventId());
+            if ("CAR_FINAL_PAYMENT".equals(payment.bizType()) || "CAR_ORDER".equals(payment.bizType())) {
+                reverseInitialInsuranceForOrder(payment.bizId(), "car_payment_refund:" + event.getEventId(), true);
             }
             return;
         }
@@ -363,9 +405,13 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
             // 退款状态与台账冲正保持同一事实闭环，避免续保补偿扫描把已退款保单再次认定为已支付。
             insurancePolicyMapper.update(null, new LambdaUpdateWrapper<CarInsurancePolicy>()
                 .eq(CarInsurancePolicy::getId, payment.bizId())
+                .eq(CarInsurancePolicy::getPayStatus, "1")
                 .set(CarInsurancePolicy::getPayStatus, "2"));
         }
         teamDividendRecoveryService.onRefund(sourceType, payment.bizId(), "payment_refund:" + event.getEventId());
+        if (commissionRecoveryService != null) {
+            commissionRecoveryService.onPaymentRefund(sourceType, payment.bizId(), "payment_refund:" + event.getEventId());
+        }
         ledgerMapper.update(null, new LambdaUpdateWrapper<DistFinanceLedger>()
             .eq(DistFinanceLedger::getSourceType, sourceType)
             .eq(DistFinanceLedger::getSourceId, payment.bizId())
@@ -408,20 +454,24 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
             return;
         }
         CarOrder order = carOrderService.getById(orderId);
+        if (order == null || order.getCancelledTime() != null
+            || com.ruoyi.server.enums.CarOrderStatus.CANCELED.equals(order.getOrderStatus())) return;
         insurancePolicyMapper.selectList(new LambdaQueryWrapper<CarInsurancePolicy>()
             .eq(CarInsurancePolicy::getOrderId, orderId)
             .in(CarInsurancePolicy::getStatus, "effective", "expired"))
             .forEach(policy -> {
-                if (order != null && "initial".equals(policy.getPolicyKind())
-                    && order.getFinalPaymentPaidTime() != null && !"1".equals(policy.getPayStatus())) {
-                    insurancePolicyMapper.update(null, new LambdaUpdateWrapper<CarInsurancePolicy>()
+                if ("initial".equals(policy.getPolicyKind())
+                    && order.getFinalPaymentPaidTime() != null && "0".equals(policy.getPayStatus())) {
+                    int changed = insurancePolicyMapper.update(null, new LambdaUpdateWrapper<CarInsurancePolicy>()
                         .eq(CarInsurancePolicy::getId, policy.getId())
                         .eq(CarInsurancePolicy::getPayStatus, "0")
                         .set(CarInsurancePolicy::getPayStatus, "1")
                         .set(CarInsurancePolicy::getPaidTime, order.getFinalPaymentPaidTime())
                         .set(CarInsurancePolicy::getPaymentSource, "car_final_payment"));
-                    policy.setPayStatus("1");
-                    policy.setPaidTime(order.getFinalPaymentPaidTime());
+                    if (changed == 1) {
+                        policy.setPayStatus("1");
+                        policy.setPaidTime(order.getFinalPaymentPaidTime());
+                    }
                 }
                 syncInsurancePolicyCommission(policy.getId());
                 financeComplianceService.syncIndependentProfitDraft("insurance_policy", policy.getId());
@@ -429,7 +479,7 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
     }
 
     /** 初保收入随购车尾款，尾款退款或购车取消时同步冲销保险佣金与未确认利润草稿。 */
-    private void reverseInitialInsuranceForOrder(Long orderId, String eventKey) {
+    private void reverseInitialInsuranceForOrder(Long orderId, String eventKey, boolean paymentRefunded) {
         if (orderId == null) {
             return;
         }
@@ -437,9 +487,11 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
             .eq(CarInsurancePolicy::getOrderId, orderId)
             .eq(CarInsurancePolicy::getPolicyKind, "initial"))
             .forEach(policy -> {
-                // 2 表示已退款；保留 paid_time 作为原始收款审计事实，但禁止补偿扫描再次判定为已支付。
-                insurancePolicyMapper.update(null, new LambdaUpdateWrapper<CarInsurancePolicy>()
+                // 取消只冲销收益；已核实原车款退回才更新随车款收取的初保，独立保费不受影响。
+                if (paymentRefunded) insurancePolicyMapper.update(null, new LambdaUpdateWrapper<CarInsurancePolicy>()
                     .eq(CarInsurancePolicy::getId, policy.getId())
+                    .eq(CarInsurancePolicy::getPaymentSource, "car_final_payment")
+                    .eq(CarInsurancePolicy::getPayStatus, "1")
                     .set(CarInsurancePolicy::getPayStatus, "2"));
                 teamDividendRecoveryService.onRefund("insurance_policy_commission", policy.getId(),
                     eventKey + ":policy:" + policy.getId());
@@ -528,21 +580,25 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
         syncBusinessCommission(businessType, sourceType, sourceId, sourceNo, userId, amountCents, occurredTime, rule, users);
     }
 
+    private JsonNode readPayload(BusinessOutbox event) {
+        try {
+            return objectMapper.readTree(event.getPayloadJson());
+        } catch (JsonProcessingException exception) {
+            throw new ServiceException("财务业务事件正文无法解析，eventId=" + event.getEventId());
+        }
+    }
+
     private PaymentEvent readPaymentEvent(BusinessOutbox event) {
         if (!"payment".equals(event.getAggregateType()) || event.getAggregateId() == null) {
             throw new ServiceException("支付财务事件聚合信息不合法，eventId=" + event.getEventId());
         }
-        try {
-            JsonNode payload = objectMapper.readTree(event.getPayloadJson());
-            String bizType = payload.path("bizType").asText();
-            long bizId = payload.path("bizId").asLong(0L);
-            if (bizType.isBlank() || bizId <= 0 || !Long.valueOf(bizId).equals(event.getAggregateId())) {
-                throw new ServiceException("支付财务事件正文不合法，eventId=" + event.getEventId());
-            }
-            return new PaymentEvent(bizType, bizId);
-        } catch (JsonProcessingException exception) {
-            throw new ServiceException("支付财务事件正文无法解析，eventId=" + event.getEventId());
+        JsonNode payload = readPayload(event);
+        String bizType = payload.path("bizType").asText();
+        long bizId = payload.path("bizId").asLong(0L);
+        if (bizType.isBlank() || bizId <= 0 || !Long.valueOf(bizId).equals(event.getAggregateId())) {
+            throw new ServiceException("支付财务事件正文不合法，eventId=" + event.getEventId());
         }
+        return new PaymentEvent(bizType, bizId);
     }
 
     private record PaymentEvent(String bizType, Long bizId) {
@@ -601,6 +657,7 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
         adjustment.setBeneficiaryUserId(target.getBeneficiaryUserId());
         adjustment.setBeneficiaryName(target.getBeneficiaryName());
         adjustment.setStoreId(target.getStoreId());
+        adjustment.setMoneyEnvironment(target.getMoneyEnvironment());
         adjustment.setAmountCents(signedAmount);
         // 追偿流水必须重新进入可结算流程，不能伪装成已付款状态。
         adjustment.setLedgerStatus(recovery ? STATUS_AVAILABLE : target.getLedgerStatus());
@@ -833,6 +890,7 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
                 case "referral_income" -> referralIncomeSummary(income);
                 case "manual_adjustment" -> "人工调账记录";
                 case "manual_recovery" -> "人工追偿记录";
+                case "commission_recovery" -> "佣金追偿记录 #" + item.getSourceId();
                 case "car_order_commission", "car_order_service_fee" -> "购车业务记录";
                 case "accessory_order_commission" -> "配件订单记录";
                 case "charging_order_commission" -> "充电订单记录";
@@ -888,6 +946,12 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
             case "manual_adjustment", "manual_recovery" -> {
                 result.setSourceExists(true);
                 result.setSourceSummary("人工财务调整记录");
+                result.setSourceStatus("recorded");
+                result.setSourceStatusLabel("已登记");
+            }
+            case "commission_recovery" -> {
+                result.setSourceExists(true);
+                result.setSourceSummary("佣金追偿记录 #" + ledger.getSourceId());
                 result.setSourceStatus("recorded");
                 result.setSourceStatusLabel("已登记");
             }
@@ -1122,6 +1186,7 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
             case "settlement_tax" -> "结算扣税";
             case "manual_adjustment" -> "人工调账";
             case "manual_recovery" -> "人工追偿";
+            case "commission_recovery" -> "佣金追偿抵扣";
             default -> "其他来源";
         };
     }
@@ -1139,12 +1204,15 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
 
     private String businessTypeLabel(String businessType) {
         return switch (StringUtils.defaultString(businessType)) {
-            case "new_car" -> "购车";
+            case "new_car" -> "车辆销售";
+            case "used_car" -> "二手车";
             case "accessory" -> "配件";
             case "charging" -> "充电";
             case "after_sale" -> "售后服务";
             case "insurance" -> "保险";
             case "referral" -> "推荐奖励";
+            case CommissionRecoveryService.WALLET_HIERARCHY -> "普通佣金追偿";
+            case CommissionRecoveryService.WALLET_DIRECT_REFERRAL -> "个人推荐追偿";
             default -> "其他业务";
         };
     }
@@ -1324,7 +1392,29 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
         IPage<DistFinanceWithdrawal> page = withdrawalMapper.selectPage(
             new Page<>(PageUtils.normalizePageNum(safeQuery.getPageNum()),
                 PageUtils.normalizePageSize(safeQuery.getPageSize(), 20, 200)), wrapper);
-        return page.convert(item -> BeanUtils.copyTo(item, FinanceWithdrawalVO::new));
+        // 批量关联出款事实，避免列表逐条查库；渠道成功但未核销也要展示真实状态。
+        Map<Long, com.ruoyi.server.entity.domain.PayoutTransaction> payoutIndex = payoutMapper == null || page.getRecords().isEmpty()
+            ? Map.of() : payoutMapper.selectList(new LambdaQueryWrapper<com.ruoyi.server.entity.domain.PayoutTransaction>()
+                .in(com.ruoyi.server.entity.domain.PayoutTransaction::getWithdrawalId,
+                    page.getRecords().stream().map(DistFinanceWithdrawal::getId).toList()))
+                .stream().collect(Collectors.toMap(com.ruoyi.server.entity.domain.PayoutTransaction::getWithdrawalId,
+                    Function.identity()));
+        return page.convert(item -> withdrawalView(item, payoutIndex.get(item.getId())));
+    }
+
+    private FinanceWithdrawalVO withdrawalView(DistFinanceWithdrawal withdrawal, com.ruoyi.server.entity.domain.PayoutTransaction payout) {
+        FinanceWithdrawalVO view = BeanUtils.copyTo(withdrawal, FinanceWithdrawalVO::new);
+        view.setOnlinePayout(payout != null);
+        if (payout != null) {
+            view.setPayoutStatus(payout.getStatus().toLowerCase(Locale.ROOT));
+            view.setPayoutEnvironment(payout.getPaymentEnvironment());
+            view.setPayoutBusinessSettled(Boolean.TRUE.equals(payout.getBusinessSettled()));
+            view.setCanCancelOnlinePayout("approved".equals(withdrawal.getAuditStatus())
+                && !Set.of("SUCCESS", "FAILED", "CLOSED").contains(payout.getStatus())
+                && (payout.getFirstAttemptAt() == null || "WECHAT".equals(payout.getProvider()))
+                && (payout.getChannelLeaseUntil() == null || !payout.getChannelLeaseUntil().isAfter(LocalDateTime.now())));
+        }
+        return view;
     }
 
     @Override
@@ -1353,6 +1443,11 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
     }
 
     private Long createSettlementInternal(FinanceSettlementCreateDTO dto, List<DistFinanceLedger> locked) {
+        return createSettlementInternal(dto, locked, SecurityUtils.getUsername());
+    }
+
+    private Long createSettlementInternal(FinanceSettlementCreateDTO dto, List<DistFinanceLedger> locked,
+                                          String operator) {
         List<DistFinanceLedger> ledgers = locked;
         DistFinanceLedger first = ledgers.get(0);
         ensureSameBeneficiaryAndType(ledgers, first);
@@ -1394,10 +1489,12 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
         settlement.setPeriodStart(dto.getPeriodStart());
         settlement.setPeriodEnd(dto.getPeriodEnd());
         settlement.setRemark(dto.getRemark());
-        settlement.setCreateBy(SecurityUtils.getUsername());
+        settlement.setCreateBy(operator);
         settlementMapper.insert(settlement);
         for (DistFinanceLedger ledger : ledgers) {
-            assignSettlement(ledger.getId(), settlement.getId(), STATUS_SETTLING);
+            // 普通财务结算只接受 available 台账；自动固定佣金此前已冻结为 pending，
+            // 这里按加锁读取到的原状态占用，避免税额校验失败期间被 App 作为可提现余额展示。
+            assignSettlement(ledger.getId(), settlement.getId(), STATUS_SETTLING, ledger.getLedgerStatus());
         }
         return settlement.getId();
     }
@@ -1744,6 +1841,7 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
             assertSettlementSourcesEligible(id);
             markSettlementReferralIncomesSettled(settlementLedgers);
             financeComplianceService.markSettlementPaid(settlement, settlementLedgers);
+            collectCommissionRecovery(settlementLedgers);
             appendCommissionSettlementNotification(settlement,
                 SalesmanBusinessNotificationService.EVENT_COMMISSION_SETTLEMENT_PAID);
         } else if ("cancel".equals(action)) {
@@ -1768,16 +1866,25 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
             DistFinanceWithdrawal requestExisting = withdrawalMapper.selectByUserAndRequestForUpdate(
                 dto.getApplicantUserId(), clientRequestId);
             if (requestExisting != null) {
+                withdrawalConsistency.requireSame(requestExisting, dto.getApplicantUserId(), dto.getApplyAmountCents(),
+                    dto.getPayoutChannel(), null, dto.getPayoutAccountId(), null);
                 Set<Long> requestLinked = withdrawalLedgerIds(requestExisting.getId());
-                if (requestLinked.equals(requested)) {
+                Set<Long> extra = new HashSet<>(requestLinked);
+                extra.removeAll(requested);
+                boolean recoveryOffsetsOnly = extra.isEmpty() || ledgerMapper.selectBatchIds(extra).stream()
+                    .allMatch(item -> "commission_recovery".equals(item.getSourceType()));
+                if (requestLinked.containsAll(requested) && recoveryOffsetsOnly) {
                     return resolution("existing", "withdrawal", requestExisting.getId(), requestExisting.getWithdrawalNo(),
                         requestExisting.getAuditStatus(), requested);
                 }
-                throw new ServiceException("幂等请求对应的台账集合已变化，请重新发起提现");
+                requestExisting = requireSameWithdrawalRequest(requestExisting, dto);
+                return resolution("existing", "withdrawal", requestExisting.getId(), requestExisting.getWithdrawalNo(),
+                    requestExisting.getAuditStatus(), requested);
             }
         }
         DistFinanceWithdrawal existing = findReusableWithdrawal(dto.getApplicantUserId(), requested);
         if (existing != null) {
+            existing = requireSameWithdrawalRequest(existing, dto);
             return resolution("existing", "withdrawal", existing.getId(), existing.getWithdrawalNo(),
                 existing.getAuditStatus(), requested);
         }
@@ -1786,6 +1893,16 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
         }
         if (locked.stream().anyMatch(item -> !dto.getApplicantUserId().equals(item.getBeneficiaryUserId()))) {
             throw new ServiceException("提现台账必须归属同一申请人");
+        }
+        String walletType = commissionWalletType(locked);
+        if (walletType != null && commissionRecoveryService != null) {
+            if ("mixed".equals(walletType)) {
+                throw new ServiceException("个人推荐收益和普通层级佣金必须分开提现");
+            }
+            commissionRecoveryService.assertNoPendingRecovery(dto.getApplicantUserId(), walletType);
+            commissionRecoveryService.collect(dto.getApplicantUserId(), walletType);
+            commissionRecoveryService.assertNoOutstandingRecovery(dto.getApplicantUserId(), walletType);
+            appendRecoveryOffsets(locked, dto.getApplicantUserId(), walletType);
         }
         long amount = sumAmount(locked);
         if (amount <= 0) throw new ServiceException("提现金额必须大于0");
@@ -1796,12 +1913,21 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
             created == null ? "pending" : created.getAuditStatus(), requested);
     }
 
+    private DistFinanceWithdrawal requireSameWithdrawalRequest(DistFinanceWithdrawal existing, FinanceWithdrawalCreateDTO dto) {
+        var validated = withdrawalConsistency.requireSame(existing, dto.getApplicantUserId(), dto.getApplyAmountCents(),
+            dto.getPayoutChannel(), null, dto.getPayoutAccountId(), null);
+        // 比较原分配（含已释放明细），不能用当前余额或旧快照识别网络重试。
+        withdrawalConsistency.requireLedgerSet(validated, dto.getLedgerIds());
+        return validated;
+    }
+
     private Long createWithdrawalInternal(FinanceWithdrawalCreateDTO dto, List<DistFinanceLedger> locked) {
         String clientRequestId = trimToNull(dto.getClientRequestId());
         if (clientRequestId != null) {
             DistFinanceWithdrawal existing = withdrawalMapper.selectByUserAndRequestForUpdate(
                 dto.getApplicantUserId(), clientRequestId);
             if (existing != null) {
+                requireSameWithdrawalRequest(existing, dto);
                 return existing.getId();
             }
         }
@@ -1833,8 +1959,12 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
             }
             withdrawal.setBankCardId(bankCard.getId()); withdrawal.setBankName(bankCard.getBankName());
             withdrawal.setBankCardCiphertext(bankCard.getBankCardCiphertext()); withdrawal.setCardHolder(bankCard.getCardHolder());
-        } else {
+        } else if (moneyProperties != null && moneyProperties.isEnabled()) {
+            // 新网关统一在申请插入后保存身份快照；此阶段只冻结，不发起资金操作。
+        } else if (payoutChannel == WithdrawalPayoutChannel.WECHAT_TRANSFER) {
             validateWechatWithdrawalIdentity(dto.getApplicantUserId(), withdrawal);
+        } else {
+            throw new ServiceException("支付宝提现渠道尚未开放");
         }
         withdrawal.setApplyAmountCents(dto.getApplyAmountCents());
         withdrawal.setClientRequestId(clientRequestId);
@@ -1848,9 +1978,18 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
             DistFinanceWithdrawal existing = withdrawalMapper.selectByUserAndRequestForUpdate(
                 dto.getApplicantUserId(), clientRequestId);
             if (existing != null) {
+                requireSameWithdrawalRequest(existing, dto);
                 return existing.getId();
             }
             throw duplicate;
+        }
+        if (payoutChannel != WithdrawalPayoutChannel.BANK_TRANSFER && moneyProperties != null && moneyProperties.isEnabled()) {
+            var payout = payoutPreparation.prepare(withdrawal,
+                payoutChannel == WithdrawalPayoutChannel.ALIPAY_TRANSFER
+                    ? com.ruoyi.server.config.MoneyGatewayProperties.Provider.ALIPAY
+                    : com.ruoyi.server.config.MoneyGatewayProperties.Provider.WECHAT, dto.getPayoutAccountId());
+            withdrawal.setPayoutRequestId(payout.getRequestNo());
+            if (withdrawalMapper.updateById(withdrawal) != 1) throw new ServiceException("提现出款请求号保存失败");
         }
         for (DistFinanceLedger ledger : ledgers) {
             assignWithdrawal(ledger.getId(), withdrawal.getId(), STATUS_WITHDRAWING);
@@ -1903,7 +2042,7 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
         detail.setApplicantName(withdrawal.getApplicantName());
         detail.setApplyAmountCents(withdrawal.getApplyAmountCents());
         detail.setPaymentVoucherNo(withdrawal.getPaymentVoucherNo());
-        detail.setWithdrawal(BeanUtils.copyTo(withdrawal, FinanceWithdrawalVO::new));
+        detail.setWithdrawal(withdrawalView(withdrawal, findOnlinePayout(id)));
         detail.setLedgers(ledgers.stream().map(item -> BeanUtils.copyTo(item, FinanceLedgerVO::new)).toList());
         return detail;
     }
@@ -1912,15 +2051,9 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
     @Transactional(rollbackFor = Exception.class)
     public void auditWithdrawal(Long id, FinanceAuditDTO dto) {
         requireWithdrawalAction(dto, "approve", "reject");
+        if ("approve".equals(normalizeWithdrawalAction(dto))) assertWithdrawalRecoveryReady(id);
+        // 审核仅改变资格与付款待办；实际出款由单独的财务权限入口发起。
         transitionWithdrawal(id, dto);
-        if ("approve".equals(normalizeWithdrawalAction(dto))) {
-            DistFinanceWithdrawal withdrawal = withdrawalMapper.selectById(id);
-            if (withdrawal != null && WithdrawalPayoutChannel.WECHAT_TRANSFER.getValue().equals(withdrawal.getPayoutChannel())) {
-                businessOutboxService.append("finance_withdrawal", id, "WITHDRAWAL_WECHAT_TRANSFER_START",
-                    "withdrawal-wechat-start:" + id, Map.of("withdrawalId", id));
-                startWechatTransfer(id);
-            }
-        }
     }
 
     @Override
@@ -1928,6 +2061,9 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
     public void payWithdrawal(Long id, FinanceAuditDTO dto) {
         requireWithdrawalAction(dto, "pay", "cancel");
         DistFinanceWithdrawal withdrawal = withdrawalMapper.selectById(id);
+        if (withdrawal != null && WithdrawalPayoutChannel.ALIPAY_TRANSFER.getValue().equals(withdrawal.getPayoutChannel())) {
+            throw new ServiceException("支付宝提现必须通过在线打款与渠道结果处理，不能人工登记付款");
+        }
         if (withdrawal != null && WithdrawalPayoutChannel.WECHAT_TRANSFER.getValue().equals(withdrawal.getPayoutChannel())) {
             throw new ServiceException("微信提现必须以微信官方结果为准，不能人工登记付款");
         }
@@ -1937,8 +2073,11 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void startWechatTransfer(Long id) {
+        // 旧微信权限不能授权新网关中的支付宝或微信出款，统一入口另有财务付款权限。
+        if (findOnlinePayout(id) != null) throw new ServiceException("请使用在线打款入口处理该提现");
         DistFinanceWithdrawal withdrawal = requireWechatWithdrawal(id);
         if (!"approved".equals(withdrawal.getAuditStatus())) throw new ServiceException("只有审核通过的提现申请可以发起微信转账");
+        assertWithdrawalRecoveryReady(id);
         if (!WithdrawalPayoutStatus.NOT_STARTED.getValue().equals(WithdrawalPayoutStatus.fromValue(withdrawal.getPayoutStatus()).getValue())) return;
         WithdrawalTransferResult result = activeWechatTransferProvider().create(toWechatTransferRequest(withdrawal));
         String target = normalizeWechatPayoutStatus(result.getStatus());
@@ -1956,6 +2095,7 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void queryWechatTransfer(Long id) {
+        if (findOnlinePayout(id) != null) return; // 新出款只由事务外统一执行器查单，禁止进入旧 Mock Provider。
         DistFinanceWithdrawal withdrawal = requireWechatWithdrawal(id);
         String current = WithdrawalPayoutStatus.fromValue(withdrawal.getPayoutStatus()).getValue();
         if (Set.of(WithdrawalPayoutStatus.SUCCESS.getValue(), WithdrawalPayoutStatus.CLOSED.getValue(), WithdrawalPayoutStatus.FAILED.getValue()).contains(current)) return;
@@ -1965,15 +2105,21 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void closeWechatTransfer(Long id, String reason) {
+        if (findOnlinePayout(id) != null) throw new ServiceException("请使用在线出款撤销入口处理该提现");
         DistFinanceWithdrawal withdrawal = requireWechatWithdrawal(id);
-        if (WithdrawalPayoutStatus.SUCCESS.getValue().equals(withdrawal.getPayoutStatus()) || WithdrawalPayoutStatus.CLOSED.getValue().equals(withdrawal.getPayoutStatus())) return;
+        if (Set.of(WithdrawalPayoutStatus.SUCCESS.getValue(), WithdrawalPayoutStatus.CLOSED.getValue(),
+            WithdrawalPayoutStatus.FAILED.getValue()).contains(StringUtils.defaultString(withdrawal.getPayoutStatus()))) return;
+        if (WithdrawalPayoutStatus.NOT_STARTED == WithdrawalPayoutStatus.fromValue(withdrawal.getPayoutStatus())) {
+            throw new ServiceException("尚未发起转账，不能调用渠道撤销");
+        }
         applyWechatProviderResult(withdrawal, activeWechatTransferProvider().close(toWechatTransferRequest(withdrawal)),
-            reason == null ? "微信转账已关闭" : reason);
+            reason == null ? "已申请撤销微信转账" : reason);
     }
 
     @Override
     @Transactional(readOnly = true)
     public AppWithdrawalPayoutActionVO getWechatConfirmation(Long id, Long applicantUserId) {
+        if (findOnlinePayout(id) != null) throw new ServiceException("请使用统一提现记录接口获取确认收款信息");
         DistFinanceWithdrawal withdrawal = requireApplicantWechatWithdrawal(id, applicantUserId);
         boolean canConfirm = WithdrawalPayoutStatus.WAITING_USER_CONFIRM.getValue().equals(withdrawal.getPayoutStatus())
             && wechatTransferProperties.isNativeAppConfirmationSupported() && activeWechatTransferProvider().isAvailable();
@@ -1983,6 +2129,7 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     public AppWithdrawalPayoutActionVO refreshWechatTransfer(Long id, Long applicantUserId) {
+        if (findOnlinePayout(id) != null) throw new ServiceException("请使用统一提现记录接口刷新出款状态");
         requireApplicantWechatWithdrawal(id, applicantUserId);
         queryWechatTransfer(id);
         return payoutAction(requireApplicantWechatWithdrawal(id, applicantUserId), null);
@@ -2005,6 +2152,185 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
         if (withdrawal == null) throw new ServiceException("提现申请不存在");
         if (!WithdrawalPayoutChannel.WECHAT_TRANSFER.getValue().equals(withdrawal.getPayoutChannel())) throw new ServiceException("当前提现申请不是微信出款通道");
         return withdrawal;
+    }
+
+    private com.ruoyi.server.entity.domain.PayoutTransaction findOnlinePayout(Long withdrawalId) {
+        return payoutMapper == null ? null : payoutMapper.selectOne(new LambdaQueryWrapper<com.ruoyi.server.entity.domain.PayoutTransaction>()
+            .eq(com.ruoyi.server.entity.domain.PayoutTransaction::getWithdrawalId, withdrawalId));
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void startOnlinePayout(Long withdrawalId) {
+        DistFinanceWithdrawal withdrawal = withdrawalMapper.selectForPayoutUpdate(withdrawalId);
+        var payout = requireOnlinePayoutLocked(withdrawal);
+        if (!"approved".equals(withdrawal.getAuditStatus())) throw new ServiceException("只有审核通过的提现可以打款");
+        if (!"NOT_STARTED".equals(payout.getStatus())) return; // 财务双击只保留原授权及请求号。
+        if (moneyProperties == null || !moneyProperties.isEnabled()) throw new ServiceException("在线出款尚未开放");
+        assertWithdrawalSourcesEligible(withdrawalId);
+        assertOnlinePayoutEnvironment(payout);
+        String operator = SecurityUtils.getUsername();
+        if (operator == null || operator.isBlank()) throw new ServiceException("财务操作身份缺失");
+        LocalDateTime now = LocalDateTime.now();
+        if (payoutMapper.update(null, new LambdaUpdateWrapper<com.ruoyi.server.entity.domain.PayoutTransaction>()
+            .eq(com.ruoyi.server.entity.domain.PayoutTransaction::getId, payout.getId())
+            .eq(com.ruoyi.server.entity.domain.PayoutTransaction::getStatus, "NOT_STARTED")
+            .set(com.ruoyi.server.entity.domain.PayoutTransaction::getStatus, "QUEUED")
+            .set(com.ruoyi.server.entity.domain.PayoutTransaction::getAuthorizedBy, operator)
+            .set(com.ruoyi.server.entity.domain.PayoutTransaction::getAuthorizedAt, now)
+            .set(com.ruoyi.server.entity.domain.PayoutTransaction::getUpdateTime, now)) != 1) {
+            throw new ServiceException("出款指令状态已变化，请刷新");
+        }
+        withdrawalMapper.update(null, new LambdaUpdateWrapper<DistFinanceWithdrawal>().eq(DistFinanceWithdrawal::getId, withdrawalId)
+            .set(DistFinanceWithdrawal::getPayoutStatus, "queued").set(DistFinanceWithdrawal::getPaidBy, operator));
+        // 出款流水的 QUEUED 本身是持久化执行指令；调度器只读取已经提交的行，不在审核事务里转账。
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void recordOnlinePayoutAttempt(Long payoutId, String leaseToken) {
+        var observed = payoutMapper.selectById(payoutId);
+        if (observed == null) throw new ServiceException("出款流水不存在");
+        DistFinanceWithdrawal withdrawal = withdrawalMapper.selectForPayoutUpdate(observed.getWithdrawalId());
+        var payout = requireOnlinePayoutLocked(withdrawal);
+        LocalDateTime now = LocalDateTime.now();
+        if (!Objects.equals(payout.getId(), payoutId) || leaseToken == null || leaseToken.isBlank()
+            || !leaseToken.equals(payout.getChannelLeaseToken()) || payout.getChannelLeaseUntil() == null
+            || !payout.getChannelLeaseUntil().isAfter(now) || payout.getAuthorizedAt() == null
+            || payout.getAuthorizedBy() == null || payout.getAuthorizedBy().isBlank()
+            || !"approved".equals(withdrawal.getAuditStatus()) || Boolean.TRUE.equals(payout.getCancelRequested())
+            || payout.getAmountCents() == null || payout.getAmountCents() <= 0 || payout.getStatus() == null
+            || !Set.of("QUEUED", "SUBMITTING", "PROCESSING", "WAITING_USER_CONFIRM", "UNKNOWN").contains(payout.getStatus())) {
+            throw new ServiceException("出款授权、执行租约或申请状态已变化");
+        }
+        // 财务授权与实际执行可能相隔很久，必须在尝试标记提交前重新核对资金和退款状态。
+        assertWithdrawalSourcesEligible(withdrawal.getId());
+        var sourcePaymentIds = assertOnlinePayoutEnvironment(payout);
+        refundPayoutInterlock.reserve(payout, sourcePaymentIds);
+        var update = new LambdaUpdateWrapper<com.ruoyi.server.entity.domain.PayoutTransaction>()
+            .eq(com.ruoyi.server.entity.domain.PayoutTransaction::getId, payoutId)
+            .eq(com.ruoyi.server.entity.domain.PayoutTransaction::getChannelLeaseToken, leaseToken)
+            .eq(com.ruoyi.server.entity.domain.PayoutTransaction::getStatus, payout.getStatus())
+            .set(com.ruoyi.server.entity.domain.PayoutTransaction::getStatus, "SUBMITTING")
+            .set(com.ruoyi.server.entity.domain.PayoutTransaction::getUpdateTime, now);
+        if (payout.getFirstAttemptAt() == null) update.isNull(com.ruoyi.server.entity.domain.PayoutTransaction::getFirstAttemptAt)
+            .set(com.ruoyi.server.entity.domain.PayoutTransaction::getFirstAttemptAt, now);
+        if (payoutMapper.update(null, update) != 1) throw new ServiceException("出款尝试标记未保存，请查单后重试");
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void requestOnlinePayoutCancellation(Long withdrawalId) {
+        DistFinanceWithdrawal withdrawal = withdrawalMapper.selectForPayoutUpdate(withdrawalId);
+        var payout = requireOnlinePayoutLocked(withdrawal);
+        if (Set.of("SUCCESS", "FAILED", "CLOSED").contains(payout.getStatus())) return;
+        if (!"approved".equals(withdrawal.getAuditStatus())) throw new ServiceException("当前申请不能撤销出款");
+        if (payout.getChannelLeaseUntil() != null && payout.getChannelLeaseUntil().isAfter(LocalDateTime.now())) {
+            throw new ServiceException("出款正在执行，请先查单后重试撤销");
+        }
+        if (payout.getFirstAttemptAt() != null && !"WECHAT".equals(payout.getProvider())) {
+            throw new ServiceException("支付宝已发起出款不能撤销，请查询最终结果");
+        }
+        String target = payout.getFirstAttemptAt() == null ? "CLOSED" : "CANCELING";
+        if (payoutMapper.update(null, new LambdaUpdateWrapper<com.ruoyi.server.entity.domain.PayoutTransaction>()
+            .eq(com.ruoyi.server.entity.domain.PayoutTransaction::getId, payout.getId()).eq(com.ruoyi.server.entity.domain.PayoutTransaction::getStatus, payout.getStatus())
+            .set(com.ruoyi.server.entity.domain.PayoutTransaction::getCancelRequested, true)
+            .set(com.ruoyi.server.entity.domain.PayoutTransaction::getStatus, target)) != 1) {
+            throw new ServiceException("出款状态已变化，请查单后重试撤销");
+        }
+        // 外部撤销仅记录意图。最终关闭后统一走 settleOnlinePayout，受理时不解冻。
+    }
+
+    private com.ruoyi.server.entity.domain.PayoutTransaction requireOnlinePayoutLocked(DistFinanceWithdrawal withdrawal) {
+        if (withdrawal == null) throw new ServiceException("提现申请不存在");
+        var payout = payoutMapper.selectByWithdrawalForUpdate(withdrawal.getId());
+        if (payout == null || !Objects.equals(payout.getApplicantUserId(), withdrawal.getApplicantUserId())
+            || !Objects.equals(payout.getAmountCents(), withdrawal.getApplyAmountCents())) throw new ServiceException("提现出款流水缺失或不一致");
+        return payout;
+    }
+
+    private List<Long> assertOnlinePayoutEnvironment(com.ruoyi.server.entity.domain.PayoutTransaction payout) {
+        List<DistFinanceWithdrawalItem> items = withdrawalItemMapper.selectList(new LambdaQueryWrapper<DistFinanceWithdrawalItem>()
+            .eq(DistFinanceWithdrawalItem::getWithdrawalId, payout.getWithdrawalId()).eq(DistFinanceWithdrawalItem::getAllocationStatus, "reserved"));
+        if (items.isEmpty()) throw new ServiceException("在线出款缺少冻结分配明细");
+        List<DistFinanceLedger> ledgers = ledgerMapper.selectBatchIds(items.stream().map(DistFinanceWithdrawalItem::getLedgerId).distinct().toList());
+        boolean production = payout.getPaymentEnvironment() != null && payout.getPaymentEnvironment().endsWith("_prod");
+        String expected = production ? "production" : "test";
+        if (ledgers.size() != items.stream().map(DistFinanceWithdrawalItem::getLedgerId).distinct().count()
+            || ledgers.stream().anyMatch(l -> !expected.equals(l.getMoneyEnvironment()))) {
+            throw new ServiceException("提现资金来源环境未核实或与出款渠道不一致");
+        }
+        var paymentIds = new TreeSet<Long>();
+        for (DistFinanceLedger ledger : ledgers) {
+            var evidence = moneySourceEnvironment == null ? null : moneySourceEnvironment.evidenceForPayout(ledger.getSourceType(), ledger.getSourceId());
+            if (evidence == null || !expected.equals(evidence.environment()) || evidence.paymentTransactionIds() == null
+                || evidence.paymentTransactionIds().isEmpty() || evidence.paymentTransactionIds().stream().anyMatch(id -> id == null || id <= 0)) {
+                throw new ServiceException("提现资金来源证据缺失或环境已变化，请核查");
+            }
+            paymentIds.addAll(evidence.paymentTransactionIds());
+        }
+        long allocated = items.stream().mapToLong(i -> i.getAllocatedAmountCents() == null ? 0L : i.getAllocatedAmountCents()).sum();
+        if (allocated != payout.getAmountCents()) throw new ServiceException("冻结分配金额与出款金额不一致");
+        return List.copyOf(paymentIds);
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void settleOnlinePayout(Long payoutId) {
+        var observed = payoutMapper.selectById(payoutId);
+        if (observed == null) throw new ServiceException("出款流水不存在");
+        DistFinanceWithdrawal withdrawal = withdrawalMapper.selectForPayoutUpdate(observed.getWithdrawalId());
+        var payout = requireOnlinePayoutLocked(withdrawal);
+        if (!Objects.equals(payout.getId(), payoutId)) throw new ServiceException("出款流水关联不一致");
+        if (Boolean.TRUE.equals(payout.getBusinessSettled())) return;
+        String state = payout.getStatus();
+        boolean terminal = Set.of("SUCCESS", "FAILED", "CLOSED").contains(state);
+        if (!terminal) {
+            withdrawalMapper.update(null, new LambdaUpdateWrapper<DistFinanceWithdrawal>().eq(DistFinanceWithdrawal::getId, withdrawal.getId())
+                .set(DistFinanceWithdrawal::getPayoutStatus, state.toLowerCase(Locale.ROOT))
+                .set(DistFinanceWithdrawal::getWechatTransferBillNo, "WECHAT".equals(payout.getProvider()) ? payout.getChannelTransferNo() : null));
+            if ("WAITING_USER_CONFIRM".equals(state)) appendWithdrawalPersonalNotificationEvent(withdrawal, "withdrawal",
+                withdrawal.getApplicantUserId(), "payout-wait-confirm:" + payoutId, "提现待确认收款", "提现打款已发起，请在提现记录中确认微信收款。");
+            return;
+        }
+        if (!"approved".equals(withdrawal.getAuditStatus())) throw new ServiceException("出款终态与申请审核状态冲突，请核查");
+        List<DistFinanceWithdrawalItem> reservedItems = withdrawalItemMapper.selectList(new LambdaQueryWrapper<DistFinanceWithdrawalItem>()
+            .eq(DistFinanceWithdrawalItem::getWithdrawalId, withdrawal.getId()).eq(DistFinanceWithdrawalItem::getAllocationStatus, "reserved").last("FOR UPDATE"));
+        long reserved = reservedItems.stream().mapToLong(i -> i.getAllocatedAmountCents() == null ? 0L : i.getAllocatedAmountCents()).sum();
+        if (reserved != payout.getAmountCents()) throw new ServiceException("出款终态缺少等额冻结分配，保留渠道事实待核查");
+        // 旧 withdrawal_id 表示整条台账占用，必须与新分配等额，不能把部分出款核销成整条收益。
+        Map<Long, Long> allocations = reservedItems.stream().collect(Collectors.toMap(DistFinanceWithdrawalItem::getLedgerId,
+            item -> item.getAllocatedAmountCents() == null ? 0L : item.getAllocatedAmountCents(), Long::sum));
+        List<DistFinanceLedger> legacyLinked = ledgerMapper.selectList(new LambdaQueryWrapper<DistFinanceLedger>()
+            .eq(DistFinanceLedger::getWithdrawalId, withdrawal.getId()).last("FOR UPDATE"));
+        if (legacyLinked.stream().anyMatch(ledger -> !Set.of(STATUS_WITHDRAWING, STATUS_SETTLED).contains(String.valueOf(ledger.getLedgerStatus()))
+            || !Objects.equals(ledger.getBeneficiaryUserId(), withdrawal.getApplicantUserId())
+            || ledger.getAmountCents() == null || !Objects.equals(ledger.getAmountCents(), allocations.get(ledger.getId())))) {
+            throw new ServiceException("整笔台账占用与提现分配不一致，保留冻结和渠道事实待复核");
+        }
+        String target = "SUCCESS".equals(state) ? "paid" : "cancelled";
+        int handled;
+        if ("SUCCESS".equals(state)) {
+            if (payout.getChannelTransferNo() == null || payout.getChannelTransferNo().isBlank()) throw new ServiceException("成功出款缺少渠道凭证");
+            handled = updateWithdrawalLedgers(withdrawal.getId(), STATUS_WITHDRAWN) + markWithdrawalItemsPaid(withdrawal.getId());
+        } else handled = releaseWithdrawalLedgers(withdrawal.getId()) + releaseWithdrawalItems(withdrawal.getId());
+        if (handled == 0) throw new ServiceException("提现冻结分配未处理，保留渠道事实重试");
+        refundPayoutInterlock.settle(payout);
+        if (withdrawalMapper.update(null, new LambdaUpdateWrapper<DistFinanceWithdrawal>().eq(DistFinanceWithdrawal::getId, withdrawal.getId())
+            .eq(DistFinanceWithdrawal::getAuditStatus, "approved").set(DistFinanceWithdrawal::getAuditStatus, target)
+            .set(DistFinanceWithdrawal::getPayoutStatus, state.toLowerCase(Locale.ROOT)).set(DistFinanceWithdrawal::getPaidBy, payout.getAuthorizedBy())
+            .set(DistFinanceWithdrawal::getPaidTime, "SUCCESS".equals(state) ? LocalDateTime.now() : null)
+            .set(DistFinanceWithdrawal::getPaymentVoucherNo, payout.getChannelTransferNo())
+            .set(DistFinanceWithdrawal::getPaymentChannel, payout.getProvider().toLowerCase(Locale.ROOT))) != 1) throw new ServiceException("提现核销状态竞争，请重试");
+        if (payoutMapper.update(null, new LambdaUpdateWrapper<com.ruoyi.server.entity.domain.PayoutTransaction>()
+            .eq(com.ruoyi.server.entity.domain.PayoutTransaction::getId, payoutId).eq(com.ruoyi.server.entity.domain.PayoutTransaction::getStatus, state)
+            .eq(com.ruoyi.server.entity.domain.PayoutTransaction::getBusinessSettled, false)
+            .set(com.ruoyi.server.entity.domain.PayoutTransaction::getBusinessSettled, true)) != 1) throw new ServiceException("出款核销状态竞争，请重试");
+        FinanceAuditDTO notification = new FinanceAuditDTO(); notification.setPaymentVoucherNo(payout.getChannelTransferNo());
+        notification.setPaymentChannel("WECHAT".equals(payout.getProvider()) ? "wechat_pay" : "alipay");
+        String remark = "SUCCESS".equals(state) ? null : "渠道确认出款失败或已关闭";
+        publishWithdrawalResultNotification(withdrawal, target, remark, notification);
+        syncWithdrawalBusinessNotification(withdrawal, target, remark);
     }
 
     private DistFinanceWithdrawal requireApplicantWechatWithdrawal(Long id, Long applicantUserId) {
@@ -2032,7 +2358,8 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
 
     private void applyWechatProviderResult(DistFinanceWithdrawal withdrawal, WithdrawalTransferResult result, String closeReason) {
         String current = WithdrawalPayoutStatus.fromValue(withdrawal.getPayoutStatus()).getValue();
-        String target = closeReason == null ? normalizeWechatPayoutStatus(result.getStatus()) : WithdrawalPayoutStatus.CLOSED.getValue();
+        // 撤销接口成功可能仅代表受理；只能依据渠道终态核销或解冻，不能以操作原因替代结果。
+        String target = normalizeWechatPayoutStatus(result.getStatus());
         if (WithdrawalPayoutStatus.SUCCESS.getValue().equals(current) && !WithdrawalPayoutStatus.SUCCESS.getValue().equals(target)) return;
         int changed = withdrawalMapper.update(null, new LambdaUpdateWrapper<DistFinanceWithdrawal>()
             .eq(DistFinanceWithdrawal::getId, withdrawal.getId()).eq(DistFinanceWithdrawal::getPayoutStatus, current)
@@ -2064,7 +2391,8 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
      * 这里仍保留状态 CAS，防止审核或付款请求并发到达时覆盖已落库的结论。
      */
     private void transitionWithdrawal(Long id, FinanceAuditDTO dto) {
-        DistFinanceWithdrawal withdrawal = withdrawalMapper.selectById(id);
+        // 与授权/核销使用相同的锁顺序，拒绝申请与出款授权不能同时生效。
+        DistFinanceWithdrawal withdrawal = withdrawalMapper.selectForPayoutUpdate(id);
         if (withdrawal == null) {
             throw new ServiceException("提现申请不存在");
         }
@@ -2098,6 +2426,7 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
             // 退款可能发生在审核通过之后。资金实际出款前必须逐项复核申请锁定的来源，
             // 不能仅依赖提现单的 approved 状态。
             assertWithdrawalSourcesEligible(id);
+            assertWithdrawalRecoveryReady(id);
         }
         LambdaUpdateWrapper<DistFinanceWithdrawal> update = new LambdaUpdateWrapper<DistFinanceWithdrawal>()
             .eq(DistFinanceWithdrawal::getId, id)
@@ -2121,12 +2450,17 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
             throw new ServiceException("提现申请状态已变化，请刷新后重试");
         }
         if ("reject".equals(action) || "cancel".equals(action)) {
+            closeUnstartedPayoutForAudit(id);
             // 驳回（pending→rejected）和取消（approved→cancelled）都需要释放台账回到 settled，
             // 让业务员可以重新发起提现。
+            Set<Long> releasedSourceIds = withdrawalLedgerIds(id);
             int releasedLedgers = releaseWithdrawalLedgers(id);
             int releasedItems = releaseWithdrawalItems(id);
             if (releasedLedgers + releasedItems == 0) {
                 throw new ServiceException("提现未找到可释放的台账分配，操作已回滚");
+            }
+            if (commissionRecoveryService != null) {
+                if (!releasedSourceIds.isEmpty()) collectCommissionRecovery(ledgerMapper.selectBatchIds(releasedSourceIds));
             }
         } else if ("pay".equals(action)) {
             int withdrawnLedgers = updateWithdrawalLedgers(id, STATUS_WITHDRAWN);
@@ -2137,6 +2471,26 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
         }
         publishWithdrawalResultNotification(withdrawal, targetStatus, auditRemark, dto);
         syncWithdrawalBusinessNotification(withdrawal, targetStatus, auditRemark);
+    }
+
+    private void closeUnstartedPayoutForAudit(Long withdrawalId) {
+        if (payoutMapper == null) return;
+        var payout = payoutMapper.selectByWithdrawalForUpdate(withdrawalId);
+        if (payout == null) return; // 银行卡和历史申请没有新网关流水。
+        if (!"NOT_STARTED".equals(payout.getStatus()) || payout.getFirstAttemptAt() != null || payout.getAuthorizedAt() != null) {
+            throw new ServiceException("在线出款已授权，请使用渠道撤销或查询入口");
+        }
+        // 审核拒绝和分配释放属于同一事务，这种本地关闭无需执行器再次核销。
+        if (payoutMapper.update(null, new LambdaUpdateWrapper<com.ruoyi.server.entity.domain.PayoutTransaction>()
+            .eq(com.ruoyi.server.entity.domain.PayoutTransaction::getId, payout.getId())
+            .eq(com.ruoyi.server.entity.domain.PayoutTransaction::getStatus, "NOT_STARTED")
+            .isNull(com.ruoyi.server.entity.domain.PayoutTransaction::getFirstAttemptAt)
+            .isNull(com.ruoyi.server.entity.domain.PayoutTransaction::getAuthorizedAt)
+            .set(com.ruoyi.server.entity.domain.PayoutTransaction::getStatus, "CLOSED")
+            .set(com.ruoyi.server.entity.domain.PayoutTransaction::getBusinessSettled, true)
+            .set(com.ruoyi.server.entity.domain.PayoutTransaction::getUpdateTime, LocalDateTime.now())) != 1) {
+            throw new ServiceException("出款指令已变化，拒绝操作已回滚");
+        }
     }
 
     /**
@@ -2227,7 +2581,10 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
             "withdrawal-personal:" + outId,
             Map.of("sceneCode", sceneCode, "receiverUserId", receiverUserId,
                 "outId", outId, "title", title == null ? "" : title,
-                "content", content == null ? "" : content));
+                "content", content == null ? "" : content,
+                // 只携带原申请主键；App 再读取本人申请，不能从消息正文或渠道状态推断到账。
+                "businessTargetType", Set.of("alipay_transfer", "wechat_transfer").contains(String.valueOf(withdrawal.getPayoutChannel())) ? "ONLINE_WITHDRAWAL" : "WITHDRAWAL",
+                "businessOrderId", withdrawal.getId()));
     }
 
     /**
@@ -2303,6 +2660,222 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
         );
     }
 
+    /** 交付事件与历史补偿共用此入口，只有已释放的固定直推台账才进入自动核税流程。 */
+    private void enqueueDirectCommissionAutoSettlementForOrder(Long orderId) {
+        if (orderId == null) return;
+        DistBusinessAttributionSnapshot snapshot = attributionSnapshotService.find("car_order_commission", orderId);
+        if (snapshot == null || !"fixed".equals(snapshot.getCommissionMode())) return;
+        List<DistIncomeAllocation> allocations = financeComplianceService.listOrderFixedAllocations(orderId);
+        for (DistIncomeAllocation allocation : allocations) {
+            enqueueDirectCommissionAutoSettlement(allocation);
+        }
+    }
+
+    /** 兼容交付事件已消费、但佣金仍处于旧版 pending/eligible 状态的历史订单。 */
+    private void enqueueDirectCommissionAutoSettlementForCandidates(int limit) {
+        for (DistIncomeAllocation allocation : financeComplianceService.listDirectCommissionSettlementCandidates(limit)) {
+            enqueueDirectCommissionAutoSettlement(allocation);
+        }
+    }
+
+    private void enqueueDirectCommissionAutoSettlement(DistIncomeAllocation allocation) {
+        if (allocation == null || allocation.getId() == null || allocation.getOrderId() == null
+            || allocation.getLedgerId() == null
+            || !("store_direct".equals(allocation.getBenefitType())
+                || "salesman_direct".equals(allocation.getBenefitType()))
+            || !"eligible".equals(allocation.getAllocationStatus())) {
+            return;
+        }
+        DistBusinessAttributionSnapshot snapshot = attributionSnapshotService.find(
+            "car_order_commission", allocation.getOrderId());
+        if (snapshot == null || !"fixed".equals(snapshot.getCommissionMode())) return;
+        DistFinanceLedger ledger = ledgerMapper.selectById(allocation.getLedgerId());
+        if (ledger == null || ledger.getSettlementId() != null || ledger.getWithdrawalId() != null) {
+            return;
+        }
+        if (STATUS_AVAILABLE.equals(ledger.getLedgerStatus())) {
+            // 固定佣金必须先离开可提现状态，再排队核税。条件更新同时防止财务结算或提现并发抢占同一台账。
+            int frozen = ledgerMapper.update(null, new LambdaUpdateWrapper<DistFinanceLedger>()
+                .eq(DistFinanceLedger::getId, ledger.getId())
+                .eq(DistFinanceLedger::getLedgerStatus, STATUS_AVAILABLE)
+                .isNull(DistFinanceLedger::getSettlementId)
+                .isNull(DistFinanceLedger::getWithdrawalId)
+                .set(DistFinanceLedger::getLedgerStatus, STATUS_PENDING)
+                .set(DistFinanceLedger::getAvailableTime, null)
+                .set(DistFinanceLedger::getUpdateBy, AUTO_COMMISSION_SETTLEMENT_OPERATOR));
+            if (frozen != 1) return;
+            ledger.setLedgerStatus(STATUS_PENDING);
+            ledger.setAvailableTime(null);
+        } else if (!STATUS_PENDING.equals(ledger.getLedgerStatus())) {
+            return;
+        }
+        businessOutboxService.append("finance_ledger", ledger.getId(),
+            BusinessEventTypes.DIRECT_COMMISSION_AUTO_SETTLE_REQUESTED,
+            "DIRECT-COMMISSION-AUTO-SETTLE:" + ledger.getId() + ":v1",
+            Map.of("orderId", allocation.getOrderId(), "allocationId", allocation.getId(),
+                "ledgerId", ledger.getId()));
+    }
+
+    /** 单笔自动核税使用正常结算单和税款台账；paid 只表示已进入可提现余额。 */
+    private void autoSettleDirectCommission(Long ledgerId, Long allocationId, Long orderId) {
+        if (ledgerId == null || ledgerId <= 0 || allocationId == null || allocationId <= 0
+            || orderId == null || orderId <= 0) {
+            throw new ServiceException("固定佣金自动结算事件缺少订单、归属或台账编号");
+        }
+        List<DistFinanceLedger> lockedLedgers = loadLedgersForUpdate(List.of(ledgerId));
+        DistFinanceLedger ledger = lockedLedgers.get(0);
+        if (STATUS_SETTLED.equals(ledger.getLedgerStatus())) return;
+        if (!(STATUS_PENDING.equals(ledger.getLedgerStatus()) || STATUS_AVAILABLE.equals(ledger.getLedgerStatus()))
+            || ledger.getSettlementId() != null || ledger.getWithdrawalId() != null) {
+            // 已被财务手工结算、撤销或提现流程占用时，不覆盖既有资金状态。
+            return;
+        }
+        if (!"income_allocation".equals(ledger.getSourceType())
+            || !Objects.equals(ledger.getSourceId(), allocationId)
+            || !TYPE_COMMISSION.equals(ledger.getLedgerType())) {
+            throw new ServiceException("自动结算事件与固定佣金台账来源不匹配");
+        }
+        DistIncomeAllocation allocation = financeComplianceService.listOrderFixedAllocations(orderId).stream()
+            .filter(item -> Objects.equals(item.getId(), allocationId))
+            .findFirst().orElse(null);
+        if (allocation == null || !Objects.equals(allocation.getLedgerId(), ledgerId)
+            || !Objects.equals(allocation.getBeneficiaryUserId(), ledger.getBeneficiaryUserId())
+            || !("store_direct".equals(allocation.getBenefitType())
+                || "salesman_direct".equals(allocation.getBenefitType()))
+            || !"eligible".equals(allocation.getAllocationStatus())) {
+            throw new ServiceException("自动结算来源不是已生效的门店/业务员固定直推佣金");
+        }
+        DistBusinessAttributionSnapshot snapshot = attributionSnapshotService.find("car_order_commission", orderId);
+        if (snapshot == null || !"fixed".equals(snapshot.getCommissionMode())
+            || !financeComplianceService.isAllocationSourceEligible(allocationId)) {
+            throw new ServiceException("固定佣金来源订单尚未满足交付结算条件");
+        }
+
+        cancelOpenDuplicateReferralRewards(orderId, ledger.getBeneficiaryUserId());
+        if (commissionRecoveryService != null) {
+            commissionRecoveryService.assertNoPendingRecovery(
+                ledger.getBeneficiaryUserId(), CommissionRecoveryService.WALLET_HIERARCHY);
+            commissionRecoveryService.assertNoOutstandingRecovery(
+                ledger.getBeneficiaryUserId(), CommissionRecoveryService.WALLET_HIERARCHY);
+        }
+        FinanceSettlementCreateDTO create = new FinanceSettlementCreateDTO();
+        create.setLedgerIds(List.of(ledgerId));
+        LocalDate today = LocalDate.now();
+        create.setPeriodStart(today.withDayOfMonth(1));
+        create.setPeriodEnd(today);
+        create.setRemark("车辆交付后按订单冻结的固定佣金自动核税入账");
+        Long settlementId = createSettlementInternal(create, lockedLedgers, AUTO_COMMISSION_SETTLEMENT_OPERATOR);
+        DistFinanceSettlement settlement = settlementMapper.selectById(settlementId);
+        if (settlement == null) throw new ServiceException("固定佣金自动结算单创建失败");
+        List<DistFinanceLedger> settlementLedgers = settlementLedgers(settlementId);
+        FinanceComplianceService.TaxResult tax = financeComplianceService.calculateSettlementTax(
+            settlement, settlementLedgers, 0L, null, AUTO_COMMISSION_SETTLEMENT_OPERATOR);
+        LocalDateTime settledTime = LocalDateTime.now();
+        settlement.setGrossAmountCents(settlement.getTotalAmountCents());
+        settlement.setComputedTaxCents(tax.computedTaxCents());
+        settlement.setTaxAdjustmentCents(0L);
+        settlement.setFinalTaxCents(tax.finalTaxCents());
+        settlement.setNetAmountCents(tax.netAmountCents());
+        settlement.setTaxRuleSnapshotJson(tax.snapshotJson());
+        int updated = settlementMapper.update(null, new LambdaUpdateWrapper<DistFinanceSettlement>()
+            .eq(DistFinanceSettlement::getId, settlementId)
+            .eq(DistFinanceSettlement::getSettlementStatus, "draft")
+            .set(DistFinanceSettlement::getSettlementStatus, "paid")
+            .set(DistFinanceSettlement::getGrossAmountCents, settlement.getGrossAmountCents())
+            .set(DistFinanceSettlement::getComputedTaxCents, settlement.getComputedTaxCents())
+            .set(DistFinanceSettlement::getTaxAdjustmentCents, 0L)
+            .set(DistFinanceSettlement::getFinalTaxCents, settlement.getFinalTaxCents())
+            .set(DistFinanceSettlement::getNetAmountCents, settlement.getNetAmountCents())
+            .set(DistFinanceSettlement::getTaxRuleSnapshotJson, settlement.getTaxRuleSnapshotJson())
+            .set(DistFinanceSettlement::getConfirmedBy, AUTO_COMMISSION_SETTLEMENT_OPERATOR)
+            .set(DistFinanceSettlement::getConfirmedTime, settledTime)
+            .set(DistFinanceSettlement::getPaidBy, AUTO_COMMISSION_SETTLEMENT_OPERATOR)
+            .set(DistFinanceSettlement::getPaidTime, settledTime)
+            .set(DistFinanceSettlement::getPaymentChannel, "internal_wallet_credit")
+            .set(DistFinanceSettlement::getRemark, create.getRemark())
+            .set(DistFinanceSettlement::getUpdateBy, AUTO_COMMISSION_SETTLEMENT_OPERATOR));
+        if (updated != 1) throw new ServiceException("固定佣金自动结算单状态已变化");
+        settlement.setSettlementStatus("paid");
+        settlement.setConfirmedBy(AUTO_COMMISSION_SETTLEMENT_OPERATOR);
+        settlement.setConfirmedTime(settledTime);
+        settlement.setPaidBy(AUTO_COMMISSION_SETTLEMENT_OPERATOR);
+        settlement.setPaidTime(settledTime);
+
+        updateSettlementLedgers(settlementId, STATUS_SETTLED);
+        assertSettlementSourcesEligible(settlementId);
+        markSettlementReferralIncomesSettled(settlementLedgers);
+        financeComplianceService.markSettlementPaid(settlement, settlementLedgers,
+            AUTO_COMMISSION_SETTLEMENT_OPERATOR);
+        collectCommissionRecovery(settlementLedgers);
+        updateFixedReferralRecordSettlement(orderId, allocation, settledTime);
+        log.info("门店/业务员固定佣金已自动核税入账，orderId={}, allocationId={}, ledgerId={}, settlementId={}, grossCents={}, netCents={}",
+            orderId, allocationId, ledgerId, settlementId, settlement.getGrossAmountCents(), settlement.getNetAmountCents());
+    }
+
+    /** 未结算的旧两段推荐收益由固定佣金替代；已付款或已提现的历史收益阻止重复发放。 */
+    private void cancelOpenDuplicateReferralRewards(Long orderId, Long beneficiaryUserId) {
+        List<DistReferralIncomeDetail> incomes = referralIncomeService.list(
+            new LambdaQueryWrapper<DistReferralIncomeDetail>()
+                .eq(DistReferralIncomeDetail::getOrderId, orderId)
+                .eq(DistReferralIncomeDetail::getUserId, beneficiaryUserId)
+                .eq(DistReferralIncomeDetail::getBusinessType, "referral")
+                .in(DistReferralIncomeDetail::getIncomeType, "car_order_bonus", "car_delivery_bonus")
+                .in(DistReferralIncomeDetail::getIncomeStatus, "pending", "available", "settled")
+                .last("FOR UPDATE"));
+        for (DistReferralIncomeDetail income : incomes) {
+            DistFinanceLedger referralLedger = ledgerMapper.selectOne(new LambdaQueryWrapper<DistFinanceLedger>()
+                .eq(DistFinanceLedger::getSourceType, "referral_income")
+                .eq(DistFinanceLedger::getSourceId, income.getId())
+                .last("FOR UPDATE"));
+            if ("settled".equals(income.getIncomeStatus()) || (referralLedger != null
+                && (STATUS_SETTLING.equals(referralLedger.getLedgerStatus())
+                    || STATUS_SETTLED.equals(referralLedger.getLedgerStatus())
+                    || STATUS_WITHDRAWING.equals(referralLedger.getLedgerStatus())
+                    || STATUS_WITHDRAWN.equals(referralLedger.getLedgerStatus())
+                    || referralLedger.getSettlementId() != null || referralLedger.getWithdrawalId() != null))) {
+                throw new ServiceException("该订单已有已结算或提现中的推荐奖励，固定佣金需人工核查后再入账");
+            }
+            if (referralLedger != null && !"reversed".equals(referralLedger.getLedgerStatus())) {
+                ledgerMapper.update(null, new LambdaUpdateWrapper<DistFinanceLedger>()
+                    .eq(DistFinanceLedger::getId, referralLedger.getId())
+                    .in(DistFinanceLedger::getLedgerStatus, STATUS_PENDING, STATUS_AVAILABLE)
+                    .isNull(DistFinanceLedger::getSettlementId)
+                    .isNull(DistFinanceLedger::getWithdrawalId)
+                    .set(DistFinanceLedger::getLedgerStatus, "reversed")
+                    .set(DistFinanceLedger::getReversalReason, "门店/业务员固定佣金替代重复推荐奖励")
+                    .set(DistFinanceLedger::getReversedBy, AUTO_COMMISSION_SETTLEMENT_OPERATOR)
+                    .set(DistFinanceLedger::getReversedTime, LocalDateTime.now())
+                    .set(DistFinanceLedger::getUpdateBy, AUTO_COMMISSION_SETTLEMENT_OPERATOR));
+            }
+            income.setIncomeStatus("reversed");
+            income.setReversedTime(LocalDateTime.now());
+            income.setUpdateBy(AUTO_COMMISSION_SETTLEMENT_OPERATOR);
+            referralIncomeService.updateById(income);
+        }
+    }
+
+    private void updateFixedReferralRecordSettlement(Long orderId, DistIncomeAllocation allocation,
+                                                     LocalDateTime settledTime) {
+        DistReferralRecord referral = referralRecordService.getOne(new LambdaQueryWrapper<DistReferralRecord>()
+            .eq(DistReferralRecord::getOrderId, orderId)
+            .eq(DistReferralRecord::getReferrerId, allocation.getBeneficiaryUserId())
+            .eq(DistReferralRecord::getReferralType, "car")
+            .last("LIMIT 1"), false);
+        if (referral == null) return;
+        CarOrder order = carOrderService.getById(orderId);
+        referral.setRewardMode("FIXED_COMMISSION");
+        referral.setTotalBonusCents(allocation.getAdjustedAmountCents());
+        referral.setOrderBonusCents(null);
+        referral.setDeliveryBonusCents(null);
+        referral.setStatus("completed");
+        referral.setDeliveryTime(order == null ? settledTime : order.getDeliveredTime());
+        referral.setSettleStatus(STATUS_SETTLED);
+        referral.setBonusPaid(1);
+        referral.setPaidAt(settledTime);
+        referral.setUpdateBy(AUTO_COMMISSION_SETTLEMENT_OPERATOR);
+        referralRecordService.updateById(referral);
+    }
+
     private void syncSourceLedgers() {
         reverseInvalidOpenLedgers();
         synchronizeManualAdjustments();
@@ -2326,9 +2899,10 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
         if (repairedAllocations > 0) {
             log.info("已补偿订单收益归属现金台账，count={}", repairedAllocations);
         }
+        enqueueDirectCommissionAutoSettlementForCandidates(200);
         /*
-         * 新车尾款和交付已经在业务事务中写入 Outbox，正常与补偿任务都按订单 ID 定点处理。
-         * 这里继续保留尚未完成事件化改造的配件、充电、维保、救援和保险兼容补偿，但不能再把新车订单
+         * 车辆销售订单尾款和交付已经在业务事务中写入 Outbox，正常与补偿任务都按订单 ID 定点处理。
+         * 这里继续保留尚未完成事件化改造的配件、充电、维保、救援和保险兼容补偿，但不能再把车辆销售订单
          * 混入全量列表，否则订单规模增长后会恢复本次要消除的扫描和重复规则告警。
          */
         Map<Long, DistUser> commissionUserIndex = distUserService.list().stream()
@@ -2343,6 +2917,7 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
                 .eq(DistFinanceLedger::getSourceType, "manual_adjustment")
                 .in(DistFinanceLedger::getLedgerStatus, STATUS_PENDING, STATUS_AVAILABLE));
         for (DistFinanceLedger adjustment : adjustments) {
+            moneySourceEnvironment.refreshUnknown(adjustment);
             DistFinanceLedger target = ledgerMapper.selectById(adjustment.getSourceId());
             if (target == null || "reversed".equals(target.getLedgerStatus())) {
                 updateLedgerStatus(adjustment.getId(), "reversed");
@@ -2399,11 +2974,9 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
             }
             case "car_order_commission" -> {
                 CarOrder order = carOrderService.getById(ledger.getSourceId());
-                yield order != null && "new_car".equals(order.getOrderType())
-                    && order.getContractSignedTime() != null && order.getFinalPaymentPaidTime() != null
+                yield isCompletedDeliveredVehicleOrder(order)
                     && order.getTotalAmount() != null && order.getTotalAmount() > 0
-                    && carOrderCommissionBaseAmount(order) > 0
-                    && !Boolean.FALSE.equals(order.getCommissionEligible());
+                    && carOrderCommissionBaseAmount(order) > 0;
             }
             case "income_allocation", "income_allocation_recovery" ->
                 financeComplianceService.isAllocationSourceEligible(ledger.getSourceId());
@@ -2496,7 +3069,7 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
     /**
      * 保险保单以“已支付且已生效”为成交条件，不能仅凭录入草稿或报价就生成分佣。
      * 保单佣金字段是保险公司结算信息，分销链路仍按保险业务规则和实收保费计算，
-     * 以便与新车、配件等业务保持统一的角色分佣口径。
+     * 以便与其他车辆销售、配件等业务保持统一的角色分佣口径。
      */
     private void syncInsuranceCommissions(CommissionBusinessRuleDTO insuranceRule,
                                           Map<Long, DistUser> commissionUserIndex) {
@@ -2682,7 +3255,7 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
     }
 
     /**
-     * 尾款事件首次冻结六级佣金。
+     * 车辆销售尾款事件首次冻结百分比佣金。
      *
      * <p>归属关系来自下单时快照，比例沿用现有“首次计佣时读取生效规则”的业务口径。事件重放时台账唯一键
      * 会阻止重复入账；规则版本差异只在该订单尚无任何佣金台账时记录一次，避免补偿任务重复刷告警。</p>
@@ -2693,11 +3266,11 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
             throw new ServiceException("尾款事件对应订单不存在，orderId=" + orderId);
         }
         if (Boolean.FALSE.equals(order.getCommissionEligible())) {
-            // 免费赠车等特殊订单仍允许正常推进交付，但不得创建任何新车分佣台账。
+            // 免费赠车等特殊订单仍允许正常推进交付，但不得创建车辆销售分佣台账。
             return;
         }
         long commissionBase = carOrderCommissionBaseAmount(order);
-        if (!"new_car".equals(order.getOrderType()) || order.getContractSignedTime() == null
+        if (!("new_car".equals(order.getOrderType()) || "used_car".equals(order.getOrderType())) || order.getContractSignedTime() == null
             || order.getFinalPaymentPaidTime() == null || order.getTotalAmount() == null
             || order.getTotalAmount() <= 0 || commissionBase <= 0 || order.getUserId() == null) {
             throw new ServiceException("尾款事件订单事实不完整，orderNo=" + order.getOrderNo());
@@ -2708,12 +3281,16 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
             .findFirst().orElse(null);
         if (rule == null) {
             // 尾款已支付是必须落账的财务事实；规则缺失时不能把事件标记为已发布，应进入重试和告警流程。
-            throw new ServiceException("新车佣金规则未启用，订单 " + order.getOrderNo() + " 无法冻结佣金");
+            throw new ServiceException("车辆销售佣金规则未启用，订单 " + order.getOrderNo() + " 无法冻结佣金");
         }
         DistBusinessAttributionSnapshot snapshot = attributionSnapshotService.find("car_order_commission", order.getId());
         boolean hasCommissionLedger = hasSourceLedger("car_order_commission", order.getId());
         if (hasCommissionLedger) {
             // 任意佣金台账一旦生成，就代表该订单已经冻结过计佣口径；事件重放不得按当前规则补层级或改金额。
+            if (isCompletedDeliveredVehicleOrder(order)) {
+                financeComplianceService.syncCarOrder(orderId);
+                releasePendingPercentageCarOrderLedgers(order);
+            }
             return;
         }
         if (snapshot == null) {
@@ -2728,12 +3305,17 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
         Map<Long, DistUser> commissionUsers = loadUsers(attributionSnapshotService.readNodes(snapshot).stream()
             .map(DistBusinessAttributionSnapshotServiceImpl.AttributionNode::getBeneficiaryUserId)
             .toList());
-        syncBusinessCommission("new_car", "car_order_commission", order.getId(), order.getOrderNo(),
+        syncBusinessCommission(order.getOrderType(), "car_order_commission", order.getId(), order.getOrderNo(),
             order.getUserId(), commissionBase, order.getFinalPaymentPaidTime(), rule, commissionUsers,
             STATUS_PENDING, true);
+        // 尾款事件可能在交付事件之后才被消费；此时立即释放新建的归属和待生效百分比台账。
+        if (isCompletedDeliveredVehicleOrder(order)) {
+            financeComplianceService.syncCarOrder(orderId);
+            releasePendingPercentageCarOrderLedgers(order);
+        }
     }
 
-    /** 新车佣金基数剔除订单中已包含的初保保费，牌证、GPS及客户服务费仍属于购车订单口径。 */
+    /** 车辆销售佣金基数剔除订单中已包含的初保保费，牌证、GPS及客户服务费仍属于购车订单口径。 */
     private long carOrderCommissionBaseAmount(CarOrder order) {
         long total = order == null || order.getTotalAmount() == null ? 0L : order.getTotalAmount();
         if (total <= 0 || order.getId() == null) {
@@ -2752,7 +3334,7 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
     }
 
     /**
-     * 交付事件只释放尾款阶段已经冻结的佣金，并单独写入交付服务费。
+     * 交付事件只释放尾款阶段已冻结的百分比佣金，并单独写入交付服务费。
      *
      * <p>这里禁止再次调用分佣规则计算。否则尾款到交付期间修改比例或新增层级时，会在交付日凭空产生一笔
      * 不属于原始尾款快照的佣金。</p>
@@ -2768,7 +3350,8 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
         if (Boolean.FALSE.equals(order.getCommissionEligible())) {
             return;
         }
-        // 交付只记录履约事实，不释放佣金；佣金须在车辆利润项确认后由财务服务释放。
+        releasePendingPercentageCarOrderLedgers(order);
+        // 固定佣金由收益归属服务释放；百分比台账只推进已冻结状态，这里再同步实际交付服务费。
 
         if (order.getDeliveryBeneficiaryUserId() == null || order.getServiceFee() == null
             || order.getServiceFee() <= 0) {
@@ -2776,7 +3359,7 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
         }
         DistUser beneficiary = loadUsers(List.of(order.getDeliveryBeneficiaryUserId()))
             .get(order.getDeliveryBeneficiaryUserId());
-        upsertSourceLedger(TYPE_DELIVERY, "new_car", "car_order_service_fee", order.getId(), order.getOrderNo(),
+        upsertSourceLedger(TYPE_DELIVERY, order.getOrderType(), "car_order_service_fee", order.getId(), order.getOrderNo(),
             order.getDeliveryBeneficiaryUserId(), beneficiary == null ? null : displayName(beneficiary),
             order.getStoreId(), order.getServiceFee(),
             "settled".equals(String.valueOf(order.getServiceFeeStatus()).toLowerCase())
@@ -2882,6 +3465,7 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
             .last("LIMIT 1"));
         if (existing != null) {
             // 进入结算或提现流程后状态由财务动作维护，不能被来源表的旧状态回写覆盖。
+            moneySourceEnvironment.refreshUnknown(existing);
             // 订单层级佣金还额外冻结了比例快照，即使尚未结算也不能因后台改规则而重算历史订单。
             // 注意：必须用 CAS 条件更新，避免与 reverseInvalidOpenLedgers 并发时把 reversed 覆盖回 available。
             if (sourceType.endsWith("_commission")
@@ -2912,6 +3496,7 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
         ledger.setBusinessType(StringUtils.isEmpty(businessType) ? "other" : businessType);
         ledger.setSourceType(sourceType);
         ledger.setSourceId(sourceId);
+        moneySourceEnvironment.stampNew(ledger);
         ledger.setSourceNo(sourceNo);
         ledger.setBeneficiaryUserId(beneficiaryId);
         ledger.setBeneficiaryName(beneficiaryName);
@@ -3023,6 +3608,62 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
         return linked;
     }
 
+    private void appendRecoveryOffsets(List<DistFinanceLedger> ledgers, Long userId, String walletType) {
+        if (commissionRecoveryService == null) return;
+        Set<Long> selectedIds = ledgers.stream().map(DistFinanceLedger::getId).collect(Collectors.toSet());
+        List<Long> positiveCreditIds = ledgers.stream()
+            .filter(item -> item.getAmountCents() != null && item.getAmountCents() > 0)
+            .filter(item -> !"settlement_tax".equals(item.getSourceType()))
+            .map(DistFinanceLedger::getId).filter(Objects::nonNull).toList();
+        for (DistFinanceLedger offset : commissionRecoveryService.withdrawalOffsets(userId, walletType, positiveCreditIds)) {
+            if (selectedIds.add(offset.getId())) ledgers.add(offset);
+        }
+    }
+
+    private String commissionWalletType(List<DistFinanceLedger> ledgers) {
+        if (ledgers == null || ledgers.isEmpty()
+            || ledgers.stream().anyMatch(item -> !TYPE_COMMISSION.equals(item.getLedgerType()))) return null;
+        Set<String> wallets = ledgers.stream()
+            .filter(item -> !"settlement_tax".equals(item.getSourceType()))
+            .map(item -> "referral_income".equals(item.getSourceType())
+                ? CommissionRecoveryService.WALLET_DIRECT_REFERRAL
+                : ("commission_recovery".equals(item.getSourceType()) ? item.getBusinessType()
+                    : CommissionRecoveryService.WALLET_HIERARCHY))
+            .filter(Set.of(CommissionRecoveryService.WALLET_HIERARCHY,
+                CommissionRecoveryService.WALLET_DIRECT_REFERRAL)::contains)
+            .collect(Collectors.toSet());
+        if (wallets.isEmpty()) return null;
+        return wallets.size() == 1 ? wallets.iterator().next() : "mixed";
+    }
+
+    private void assertWithdrawalRecoveryReady(Long withdrawalId) {
+        if (commissionRecoveryService == null) return;
+        List<Long> ids = new ArrayList<>(withdrawalLedgerIds(withdrawalId));
+        List<DistFinanceLedger> linked = ids.isEmpty() ? List.of() : ledgerMapper.selectBatchIds(ids);
+        String wallet = commissionWalletType(linked);
+        if (CommissionRecoveryService.WALLET_HIERARCHY.equals(wallet)
+            || CommissionRecoveryService.WALLET_DIRECT_REFERRAL.equals(wallet)) {
+            commissionRecoveryService.assertNoPendingRecovery(linked.get(0).getBeneficiaryUserId(), wallet);
+            commissionRecoveryService.assertNoOutstandingRecovery(linked.get(0).getBeneficiaryUserId(), wallet);
+        } else if ("mixed".equals(wallet) && !linked.isEmpty()) {
+            Long userId = linked.get(0).getBeneficiaryUserId();
+            commissionRecoveryService.assertNoPendingRecovery(userId, CommissionRecoveryService.WALLET_HIERARCHY);
+            commissionRecoveryService.assertNoPendingRecovery(userId, CommissionRecoveryService.WALLET_DIRECT_REFERRAL);
+            commissionRecoveryService.assertNoOutstandingRecovery(userId, CommissionRecoveryService.WALLET_HIERARCHY);
+            commissionRecoveryService.assertNoOutstandingRecovery(userId, CommissionRecoveryService.WALLET_DIRECT_REFERRAL);
+        }
+    }
+
+    private void collectCommissionRecovery(List<DistFinanceLedger> settledLedgers) {
+        if (commissionRecoveryService == null) return;
+        for (DistFinanceLedger ledger : settledLedgers) {
+            if (!TYPE_COMMISSION.equals(ledger.getLedgerType()) || ledger.getAmountCents() == null
+                || ledger.getAmountCents() <= 0 || "commission_recovery".equals(ledger.getSourceType())) continue;
+            String wallet = commissionWalletType(List.of(ledger));
+            if (wallet != null) commissionRecoveryService.collect(ledger.getBeneficiaryUserId(), wallet);
+        }
+    }
+
     private FinanceRecordResolutionVO resolution(String action, String type, Long id, String no,
                                                   String status, Set<Long> ledgerIds) {
         FinanceRecordResolutionVO result = new FinanceRecordResolutionVO();
@@ -3036,6 +3677,7 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
         target.setApplicantUserId(source.getApplicantUserId()); target.setApplyAmountCents(amount);
         target.setLedgerIds(source.getLedgerIds()); target.setClientRequestId(source.getClientRequestId());
         target.setPayoutChannel(source.getPayoutChannel()); target.setRemark(source.getRemark());
+        target.setPayoutAccountId(source.getPayoutAccountId());
         return target;
     }
 
@@ -3058,6 +3700,7 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
             throw new ServiceException("佣金来源分类不合法");
         }
         String directPredicate = "(source_type = 'referral_income' OR "
+            + "(source_type = 'commission_recovery' AND business_type = 'direct_referral') OR "
             + "(source_type IN ('manual_adjustment','manual_recovery') AND source_id IN "
             + "(SELECT id FROM dist_finance_ledger WHERE ledger_type = 'commission' "
             + "AND source_type = 'referral_income')))";
@@ -3356,9 +3999,13 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
     }
 
     private void assignSettlement(Long ledgerId, Long settlementId, String status) {
+        assignSettlement(ledgerId, settlementId, status, STATUS_AVAILABLE);
+    }
+
+    private void assignSettlement(Long ledgerId, Long settlementId, String status, String expectedStatus) {
         int updated = ledgerMapper.update(null, new LambdaUpdateWrapper<DistFinanceLedger>()
             .eq(DistFinanceLedger::getId, ledgerId)
-            .eq(DistFinanceLedger::getLedgerStatus, STATUS_AVAILABLE)
+            .eq(DistFinanceLedger::getLedgerStatus, expectedStatus)
             .isNull(DistFinanceLedger::getSettlementId)
             .set(DistFinanceLedger::getSettlementId, settlementId)
             .set(DistFinanceLedger::getLedgerStatus, status));
@@ -3399,16 +4046,104 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
     }
 
     private boolean isFixedNewCarCommissionEnabled(Long orderId) {
-        DeliveryRuleConfigDTO config = deliveryRuleConfigService.getConfig();
-        if (!Boolean.TRUE.equals(config.getFixedNewCarCommissionEnabled())) {
-            return false;
+        return "fixed".equals(resolveCarOrderCommissionMode(orderId));
+    }
+
+    /**
+     * 优先读取下单时冻结的计佣模式；仅对历史快照缺字段的订单使用已有收益事实回填。
+     * 固定收益和百分比佣金同时存在时不能擅自决定保留哪一套，必须进入财务核查。
+     */
+    String resolveCarOrderCommissionMode(Long orderId) {
+        DistBusinessAttributionSnapshot snapshot = attributionSnapshotService.find("car_order_commission", orderId);
+        if (snapshot == null) {
+            return "review_required";
         }
-        CarOrder order = carOrderService.getById(orderId);
-        if (order == null || config.getFixedNewCarCommissionEnabledFrom() == null || order.getCreateTime() == null) {
-            return true;
+        String mode = snapshot.getCommissionMode();
+        if ("percentage".equals(mode) || "review_required".equals(mode)) {
+            return mode;
         }
-        LocalDateTime createdTime = LocalDateTime.ofInstant(order.getCreateTime().toInstant(), java.time.ZoneId.systemDefault());
-        return !createdTime.isBefore(config.getFixedNewCarCommissionEnabledFrom());
+        FixedNewCarCommissionRuleDTO frozenRule = attributionSnapshotService.readFixedCommissionRule(snapshot);
+        if ("fixed".equals(mode)) {
+            if (frozenRule != null) return mode;
+            snapshot.setCommissionMode("review_required");
+            attributionSnapshotService.updateById(snapshot);
+            return "review_required";
+        }
+        if (frozenRule != null && frozenRule.getFixedNewCarCommissionEnabled() != null) {
+            mode = Boolean.TRUE.equals(frozenRule.getFixedNewCarCommissionEnabled()) ? "fixed" : "percentage";
+        } else {
+            boolean hasFixedAllocation = financeComplianceService.hasFixedNewCarAllocation(orderId);
+            boolean hasPercentageLedger = hasSourceLedger("car_order_commission", orderId);
+            mode = hasFixedAllocation == hasPercentageLedger ? "review_required"
+                : (hasFixedAllocation ? "fixed" : "percentage");
+        }
+        snapshot.setCommissionMode(mode);
+        attributionSnapshotService.updateById(snapshot);
+        return mode;
+    }
+
+    private String resolveCarOrderCommissionModeForEvent(Long orderId) {
+        CarOrder order = orderId == null ? null : carOrderService.getById(orderId);
+        if (order == null) return "review_required";
+        if (!("new_car".equals(order.getOrderType()) || "used_car".equals(order.getOrderType()))
+            || Boolean.FALSE.equals(order.getCommissionEligible())) {
+            return "excluded";
+        }
+        if ("used_car".equals(order.getOrderType())) {
+            DistBusinessAttributionSnapshot snapshot = attributionSnapshotService.find("car_order_commission", orderId);
+            // 上线前的二手车快照模式为空，保持旧口径；显式异常或新快照损坏必须告警，不能静默漏发。
+            if (snapshot == null || snapshot.getCommissionMode() == null) return "excluded";
+            if ("review_required".equals(snapshot.getCommissionMode()) || !hasFrozenUsedCarCommissionRule(order)) {
+                return "review_required";
+            }
+        }
+        return resolveCarOrderCommissionMode(orderId);
+    }
+
+    private boolean hasFrozenUsedCarCommissionRule(CarOrder order) {
+        if (order == null || !"used_car".equals(order.getOrderType())) return false;
+        DistBusinessAttributionSnapshot snapshot = attributionSnapshotService.find("car_order_commission", order.getId());
+        if (snapshot == null) return false;
+        String mode = snapshot.getCommissionMode();
+        return ("fixed".equals(mode) || "percentage".equals(mode))
+            && attributionSnapshotService.readFixedCommissionRule(snapshot) != null;
+    }
+
+    private boolean isCommissionableVehicleOrder(CarOrder order) {
+        if (order == null || Boolean.FALSE.equals(order.getCommissionEligible())) return false;
+        return "new_car".equals(order.getOrderType())
+            || ("used_car".equals(order.getOrderType()) && hasFrozenUsedCarCommissionRule(order));
+    }
+
+    private boolean isCompletedDeliveredVehicleOrder(CarOrder order) {
+        return isCommissionableVehicleOrder(order)
+            && order.getContractSignedTime() != null && order.getFinalPaymentPaidTime() != null
+            && order.getDeliveredTime() != null && order.getCancelledTime() == null
+            && !CarOrderStatus.CANCELED.equals(order.getOrderStatus())
+            && CarOrderStatus.COMPLETED.equals(order.getOrderStatus());
+    }
+
+    /** 百分比模式尾款时只冻结金额；交付时用条件更新释放已有台账，不再读取或重算当前比例。 */
+    private void releasePendingPercentageCarOrderLedgers(CarOrder order) {
+        if (!isCompletedDeliveredVehicleOrder(order)) return;
+        DistBusinessAttributionSnapshot snapshot = attributionSnapshotService.find("car_order_commission", order.getId());
+        if (snapshot == null || !"percentage".equals(snapshot.getCommissionMode())) return;
+        List<DistFinanceLedger> pending = ledgerMapper.selectList(new LambdaQueryWrapper<DistFinanceLedger>()
+            .eq(DistFinanceLedger::getSourceType, "car_order_commission")
+            .eq(DistFinanceLedger::getSourceId, order.getId())
+            .eq(DistFinanceLedger::getLedgerStatus, STATUS_PENDING)
+            .isNull(DistFinanceLedger::getSettlementId)
+            .isNull(DistFinanceLedger::getWithdrawalId));
+        for (DistFinanceLedger ledger : pending) {
+            ledgerMapper.update(null, new LambdaUpdateWrapper<DistFinanceLedger>()
+                .eq(DistFinanceLedger::getId, ledger.getId())
+                .eq(DistFinanceLedger::getLedgerStatus, STATUS_PENDING)
+                .isNull(DistFinanceLedger::getSettlementId)
+                .isNull(DistFinanceLedger::getWithdrawalId)
+                .set(DistFinanceLedger::getLedgerStatus, STATUS_AVAILABLE)
+                .set(DistFinanceLedger::getAvailableTime, order.getDeliveredTime())
+                .set(DistFinanceLedger::getUpdateBy, "vehicle-commission-delivery"));
+        }
     }
 
     private Map<Long, DistUser> loadUsers(List<Long> ids) {

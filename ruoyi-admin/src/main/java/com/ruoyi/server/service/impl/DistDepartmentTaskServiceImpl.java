@@ -624,7 +624,7 @@ public class DistDepartmentTaskServiceImpl extends ServiceImpl<OrderDepartmentTa
     }
 
     /**
-     * 新车订单创建后，财务须先按订单确认定金。若订单人员在 Outbox 消费前已经完成确认，
+     * 车辆购车订单创建后，财务须先按订单确认定金。若订单人员在 Outbox 消费前已经完成确认，
      * 仍保留一条已完成工单作为审计事实，但不再补发过期的待办通知。
      */
     private void createDepositConfirmationTask(Long orderId) {
