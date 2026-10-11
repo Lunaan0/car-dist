@@ -15,6 +15,7 @@ public class GaodeMapProperties {
     private boolean enabled = true;        // 开关
     private String key;                    // 高德 Key
     private String reverseGeocodeUrl = "https://restapi.amap.com/v3/geocode/regeo";
+    private String coordinateConvertUrl = "https://restapi.amap.com/v3/assistant/coordinate/convert";
     private String geocodeUrl = "https://restapi.amap.com/v3/geocode/geo";
     private String distanceUrl = "https://restapi.amap.com/v3/distance";
     private long timeoutMs = 3000;         // 3秒超时

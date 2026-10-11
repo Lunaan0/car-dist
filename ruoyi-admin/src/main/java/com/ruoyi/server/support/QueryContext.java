@@ -33,11 +33,12 @@ public final class QueryContext {
     public final Integer level;
     public final Set<String> businessTypes;
     public final List<Long> scopedUserIds;
+    public final Set<Long> scopedOwnerUserIds;
     private final boolean noDataScope;
 
     public QueryContext(LocalDate beginDate, LocalDate endDate, Date beginTime, Date endTimeExclusive,
                  String provinceName, String cityName, String districtName, Integer level,
-                 Set<String> businessTypes, List<Long> scopedUserIds, boolean noDataScope) {
+                 Set<String> businessTypes, List<Long> scopedUserIds, Set<Long> scopedOwnerUserIds, boolean noDataScope) {
         this.beginDate = beginDate;
         this.endDate = endDate;
         this.beginTime = beginTime;
@@ -48,6 +49,7 @@ public final class QueryContext {
         this.level = level;
         this.businessTypes = businessTypes;
         this.scopedUserIds = scopedUserIds;
+        this.scopedOwnerUserIds = scopedOwnerUserIds;
         this.noDataScope = noDataScope;
     }
 

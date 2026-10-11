@@ -1064,6 +1064,8 @@ public class CarFinanceServiceImpl implements ICarFinanceService {
             throw new ServiceException("订单费用或支付状态已变化，不能冻结审批方案");
         }
         String nextStage = switch (feeStatus) {
+            // 新合同流程在签约时已确认五项报价；审批金额重算后仍可直接支付首付差额。
+            case PurchaseFeeFinalizationService.STATUS_CONFIRMED -> "wait_final_payment";
             case PurchaseFeeFinalizationService.STATUS_OWNER_CONFIRMATION_REQUIRED ->
                 "wait_owner_fee_confirmation";
             case PurchaseFeeFinalizationService.STATUS_BACKEND_CONFIRMATION_REQUIRED ->
@@ -1206,6 +1208,8 @@ public class CarFinanceServiceImpl implements ICarFinanceService {
             .set(CarOrder::getTotalAmount, amounts.totalLandingCents())
             // 放款已经完成，订单不能继续停留在待贷款资料；后续由最终费用状态决定唯一下一阶段。
             .set(CarOrder::getPurchaseStage, switch (feeStatus) {
+                // 已确认的签约报价继续作为最终费用依据，放款同步不能把支付阶段退回待采集。
+                case PurchaseFeeFinalizationService.STATUS_CONFIRMED -> "wait_final_payment";
                 case PurchaseFeeFinalizationService.STATUS_OWNER_CONFIRMATION_REQUIRED ->
                     "wait_owner_fee_confirmation";
                 case PurchaseFeeFinalizationService.STATUS_BACKEND_CONFIRMATION_REQUIRED ->

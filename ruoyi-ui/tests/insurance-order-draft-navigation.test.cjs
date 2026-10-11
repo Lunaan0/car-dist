@@ -1,0 +1,32 @@
+const assert = require('node:assert/strict')
+const fs = require('node:fs')
+const path = require('node:path')
+
+const insuranceApi = fs.readFileSync(path.resolve(__dirname, '../src/api/dist/insurance.js'), 'utf8')
+const orderPage = fs.readFileSync(path.resolve(__dirname, '../src/views/dist/order/index.vue'), 'utf8')
+const insurancePage = fs.readFileSync(path.resolve(__dirname, '../src/views/dist/insurance/index.vue'), 'utf8')
+
+assert.match(insuranceApi, /ensureInsurancePolicyDraft\s*=\s*orderId\s*=>\s*request\(\{[^\n]*ensure-draft/)
+
+const navigationStart = orderPage.indexOf('    navigateDepartmentTask(task) {')
+const navigationEnd = orderPage.indexOf('    handleDepartmentDialogClosed()', navigationStart)
+assert.notEqual(navigationStart, -1)
+assert.notEqual(navigationEnd, -1)
+const navigationMethod = orderPage.slice(navigationStart, navigationEnd)
+assert.match(navigationMethod, /task\.departmentType === 'insurance'.*task\.taskType === 'issue_policy'/s)
+assert.ok(navigationMethod.indexOf('ensureInsurancePolicyDraft(this.detail.id)') < navigationMethod.indexOf('openTarget({ ...target.query, policyId })'))
+assert.match(navigationMethod, /catch\(\(\) => \{\}\)/)
+assert.match(orderPage, /permissions:\s*\['dist:insurance:list', 'dist:insurance:add', 'dist:insurance:query'\]/)
+
+const routeStart = insurancePage.indexOf('    openPolicyFromRoute () {')
+const routeEnd = insurancePage.indexOf('    load () {', routeStart)
+assert.notEqual(routeStart, -1)
+assert.notEqual(routeEnd, -1)
+const routeMethod = insurancePage.slice(routeStart, routeEnd)
+assert.match(routeMethod, /policy\.status === 'draft'/)
+assert.match(routeMethod, /this\.openPolicy\(policy\)/)
+assert.match(routeMethod, /this\.current = this\.enrichPolicyDetail\(policy\)/)
+assert.match(insurancePage, /if \(this\.policy\.status === 'draft'\)[\s\S]*?rules\.effectiveDate = \[\]/)
+assert.match(insurancePage, /:disabled="policyCostLocked"/)
+
+console.log('insurance order draft navigation contract passed')

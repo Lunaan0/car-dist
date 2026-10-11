@@ -364,21 +364,18 @@
       <el-card v-if="viewType !== 'performance'" shadow="never" class="panel-card growth-panel">
         <div slot="header" class="panel-card__header">
           <span>{{ viewType === 'register' ? '注册增长' : viewType === 'delivery' ? '提车交付' : '用户增长与交付' }}</span>
-          <em>按事实发生日统计</em>
+          <em>{{ viewType === 'register' ? '新增人数与关联订单按注册日统计' : '按事实发生日统计' }}</em>
         </div>
-        <div class="growth-list">
+        <div v-if="viewType === 'register'" class="register-chart-wrap">
+          <RegistrationTrendChart v-if="registrationTrendList.length" :trend-list="registrationTrendList" />
+          <el-empty v-else :image-size="76" description="当前筛选下暂无注册趋势数据" />
+        </div>
+        <div v-else class="growth-list">
           <div v-for="item in growthTrendList" :key="item.statDate" class="growth-row">
             <span class="growth-row__date">{{ item.statDate }}</span>
-            <template v-if="viewType === 'register'">
-              <span>注册 <strong>{{ formatCount(item.registerUserCount) }}</strong> 人</span>
-              <span>关联业绩 <strong>{{ formatAmount(item.registerPerformanceAmount) }}</strong></span>
-              <span>关联订单 <strong>{{ formatCount(item.registerPerformanceOrderCount) }}</strong> 单</span>
-            </template>
-            <template v-else>
-              <span>提车 <strong>{{ formatCount(item.deliveredUserCount) }}</strong> 人</span>
-              <span>提车订单 <strong>{{ formatCount(item.deliveredOrderCount) }}</strong> 单</span>
-              <span>关联业绩 <strong>{{ formatAmount(item.deliveryPerformanceAmount) }}</strong></span>
-            </template>
+            <span>提车 <strong>{{ formatCount(item.deliveredUserCount) }}</strong> 人</span>
+            <span>提车订单 <strong>{{ formatCount(item.deliveredOrderCount) }}</strong> 单</span>
+            <span>关联业绩 <strong>{{ formatAmount(item.deliveryPerformanceAmount) }}</strong></span>
           </div>
           <el-empty v-if="!growthTrendList.length" :image-size="76" description="当前筛选下暂无增长与交付数据" />
         </div>
@@ -386,9 +383,24 @@
       <el-card v-if="viewType !== 'performance'" shadow="never" class="panel-card">
         <div slot="header" class="panel-card__header">
           <span>层级分布</span>
-          <em>当前筛选命中组织层级</em>
+          <em>{{ viewType === 'register' ? '按新增注册账号的层级统计' : '当前筛选命中组织层级' }}</em>
         </div>
-        <div class="level-stack">
+        <div v-if="viewType === 'register'" class="level-chart-layout">
+          <InsightDonutChart
+            :height="'280px'"
+            title="注册用户层级"
+            center-label="新增注册"
+            :series-data="levelDistributionChartData"
+            :colors="levelColors"
+          />
+          <div class="level-legend">
+            <div v-for="item in levelDistributionLegend" :key="item.name" class="level-legend__row">
+              <span class="level-legend__name"><i :style="{ backgroundColor: item.color }" />{{ item.name }}</span>
+              <span class="level-legend__value">{{ formatCount(item.count) }}<small>{{ item.percent }}%</small></span>
+            </div>
+          </div>
+        </div>
+        <div v-else class="level-stack">
           <div v-if="levelDistributionLegend.length">
             <div v-for="item in levelDistributionLegend" :key="item.name" class="level-row">
               <div class="level-row__head">
@@ -530,8 +542,10 @@
 <script>
 import { exportDistReport, getDistReportOverview } from '@/api/dist/report'
 import InsightDonutChart from '../user/InsightDonutChart'
+import RegistrationTrendChart from './RegistrationTrendChart'
 
 const allBusinessTypes = ['new_car', 'insurance', 'accessory', 'charging', 'after_sale', 'referral', 'commission', 'equity']
+const registerLevelNames = ['管理员', '省级代理', '市级代理', '区代', '门店', '业务员', '车主']
 
 function getDefaultDateRange() {
   const end = new Date()
@@ -620,7 +634,7 @@ function buildDefaultOverview() {
 
 export default {
   name: 'DistReportCenter',
-  components: { InsightDonutChart },
+  components: { InsightDonutChart, RegistrationTrendChart },
   data() {
     return {
       loading: false,
@@ -705,16 +719,32 @@ export default {
       }))
     },
     levelDistributionLegend() {
-      const list = (this.overview.levelDistribution || []).map((item, index) => ({
-        name: item.name,
-        count: Number(item.count || item.value || 0),
-        color: this.levelColors[index % this.levelColors.length]
-      }))
+      const source = this.overview.levelDistribution || []
+      const sourceByName = new Map(source.map(item => [item.name, item]))
+      const names = this.viewType === 'register'
+        ? registerLevelNames
+        : source.map(item => item.name)
+      const list = names.map((name, index) => {
+        const item = sourceByName.get(name)
+        return {
+          name,
+          count: Number(item && (item.count || item.value) || 0),
+          color: this.levelColors[index % this.levelColors.length]
+        }
+      })
       const total = list.reduce((sum, item) => sum + item.count, 0)
       return list.map(item => ({
         ...item,
         percent: total ? Number(((item.count / total) * 100).toFixed(2)) : 0
       }))
+    },
+    levelDistributionChartData() {
+      return this.levelDistributionLegend
+        .filter(item => item.count > 0)
+        .map(item => ({ name: item.name, value: item.count }))
+    },
+    registrationTrendList() {
+      return this.overview.trendList || []
     },
     trendTotal() {
       return (this.overview.trendList || []).length
@@ -1116,6 +1146,64 @@ export default {
   min-height: 320px;
 }
 
+.register-chart-wrap {
+  min-height: 280px;
+}
+
+.level-chart-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(190px, 0.9fr);
+  align-items: center;
+  min-height: 280px;
+}
+
+.level-legend {
+  display: grid;
+  gap: 6px;
+  padding-right: 8px;
+}
+
+.level-legend__row,
+.level-legend__name,
+.level-legend__value {
+  display: flex;
+  align-items: center;
+}
+
+.level-legend__row {
+  justify-content: space-between;
+  gap: 12px;
+  color: #52627a;
+  font-size: 13px;
+}
+
+.level-legend__name {
+  min-width: 0;
+  gap: 8px;
+}
+
+.level-legend__name i {
+  width: 8px;
+  height: 8px;
+  flex: 0 0 8px;
+  border-radius: 50%;
+}
+
+.level-legend__value {
+  gap: 8px;
+  color: #172943;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.level-legend__value small {
+  min-width: 42px;
+  color: #8793a6;
+  font-size: 11px;
+  font-weight: 400;
+  text-align: right;
+}
+
 .level-row + .level-row {
   margin-top: 18px;
 }
@@ -1279,6 +1367,15 @@ export default {
 
   .filter-grid {
     grid-template-columns: 1fr;
+  }
+
+  .level-chart-layout {
+    grid-template-columns: 1fr;
+  }
+
+  .level-legend {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    padding: 0 10px 14px;
   }
 }
 </style>

@@ -5,6 +5,7 @@ import com.ruoyi.server.entity.dto.TechnicianOrderCompleteDTO;
 import com.ruoyi.server.entity.dto.TechnicianOrderQueryDTO;
 import com.ruoyi.server.entity.dto.MaintenanceAppointmentChangeCreateDTO;
 import com.ruoyi.server.entity.dto.MaintenanceAppointmentChangeDecisionDTO;
+import com.ruoyi.server.entity.vo.TechnicianOrderDetailVO;
 import com.ruoyi.server.service.MaintenanceAppointmentChangeService;
 import static com.ruoyi.server.utils.AppSecurityUtils.getRequiredDistUserId;
 import com.ruoyi.common.core.domain.AjaxResult;
@@ -51,6 +52,14 @@ public class AppTechnicianOrderController {
     @GetMapping("/completed")
     public AjaxResult completed(TechnicianOrderQueryDTO query) {
         return AjaxResult.success(technicianOrderService.listCompleted(getRequiredDistUserId(), query));
+    }
+
+    @Operation(summary = "查询技师订单详情", description = "待接订单详情重新校验接单资格并展示订单明细和履约地址；当前承接技师可查看拨号电话，已完成订单不返回原始地址和电话。")
+    @GetMapping("/{orderType}/{orderId}")
+    public AjaxResult detail(@PathVariable String orderType, @PathVariable Long orderId) {
+        TechnicianOrderDetailVO detail = technicianOrderService.getDetail(
+            getRequiredDistUserId(), orderType, orderId);
+        return AjaxResult.success(detail);
     }
 
     @Operation(summary = "确认接单", description = "仅审核通过且被明确指派的技师可确认对应维保、道路救援或配件配送订单。")

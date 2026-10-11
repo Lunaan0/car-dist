@@ -5,6 +5,7 @@ import com.ruoyi.server.entity.vo.AppMapDistanceVo;
 import com.ruoyi.server.entity.vo.AppMapLocationVo;
 import com.ruoyi.common.utils.ip.IpUtils;
 import com.ruoyi.extend.entity.vo.GaodeIpLocationVo;
+import com.ruoyi.extend.service.GaodeMapService;
 import com.ruoyi.extend.service.MapService;
 import com.ruoyi.common.core.domain.R;
 import com.ruoyi.common.core.domain.Result;
@@ -30,7 +31,7 @@ import java.util.List;
 public class AppMapController {
 
     private final MapService tencentMapService;
-    private final MapService gaodeMapService;
+    private final GaodeMapService gaodeMapService;
 
     /**
      * 获取静态地图的本地访问URL。
@@ -89,6 +90,14 @@ public class AppMapController {
             @Parameter(description = "城市名称、城市电话区号或行政区划 adcode", example = "北京")
             @RequestParam(required = false) String city) {
         return R.ok(tencentMapService.geocoding(address, city));
+    }
+
+    @Operation(summary = "GPS坐标转换为高德坐标", description = "将 GPS 坐标转换为高德 GCJ-02 坐标。")
+    @GetMapping("/gaode/convert")
+    public Result<String> convertGaodeCoordinates(
+            @Parameter(description = "GPS 经纬度，格式为 经度,纬度", required = true, example = "116.397428,39.90923")
+            @RequestParam @NotBlank(message = "location 不能为空") String location) {
+        return Result.success(gaodeMapService.convertCoordinates(location, "gps"));
     }
 
     @Operation(summary = "逆地理编码", description = "根据经纬度查询地址信息。location 格式为 经度,纬度。")

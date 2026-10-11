@@ -129,6 +129,36 @@
       @pagination="getList"
     />
 
+    <el-dialog title="领取并设置签约报价" :visible.sync="contractQuoteOpen" width="560px" append-to-body>
+      <el-alert
+        title="请逐项核对并填写五项签约报价，明确填写0元有效。车主确认报价后方可生成购车合同。"
+        type="info"
+        :closable="false"
+        class="mb12"
+      />
+      <el-form label-width="160px">
+        <el-form-item label="订单编号">
+          <el-input :value="contractQuoteForm.orderNo || '-'" disabled />
+        </el-form-item>
+        <el-form-item v-for="field in contractQuoteFields" :key="field.key" :label="field.label + '（元）'">
+          <el-input-number
+            v-model="contractQuoteForm[field.key]"
+            :min="0"
+            :max="10000000"
+            :precision="2"
+            :step="0.01"
+            controls-position="right"
+            style="width: 100%"
+          />
+          <div class="form-tip">下单试算：{{ fenToYuan(contractQuoteForm[field.initialKey]) }} 元</div>
+        </el-form-item>
+      </el-form>
+      <div slot="footer" class="dialog-footer">
+        <el-button type="primary" :loading="contractQuoteSaving" @click="submitContractQuote">领取并保存</el-button>
+        <el-button @click="contractQuoteOpen = false">取消</el-button>
+      </div>
+    </el-dialog>
+
     <el-dialog
       ref="detailDialog"
       title="订单详情"
@@ -243,13 +273,27 @@
             </template>
           </el-table-column>
         </el-table>
+        <el-alert
+          v-if="detail.finalPaymentPaidTime && detail.purchaseStage !== 'ready_for_delivery' && !isReadOnly(detail)"
+          title="交车前还需完成"
+          type="warning"
+          :closable="false"
+          show-icon
+          class="flow-guidance"
+        >
+          <div>当前阶段：{{ formatPurchaseStage(detail.purchaseStage) }}</div>
+          <div v-if="taskLoading">正在核对部门任务...</div>
+          <ul v-else class="delivery-checklist">
+            <li v-for="item in deliveryPendingItems" :key="item">{{ item }}</li>
+          </ul>
+        </el-alert>
       </template>
       <div slot="footer" class="dialog-footer">
         <el-button v-if="canUpdateDeposit" type="primary" icon="el-icon-coin" @click="handleDepositAmount(detail)" v-hasPermi="['order:edit']">{{ detail.depositAmountCents == null ? '设置定金' : '调整定金' }}</el-button>
         <el-button v-if="isNewPurchaseFlow(detail) && !isReadOnly(detail)" icon="el-icon-coin" @click="handleFeeConfirmation(detail)" v-hasPermi="['order:edit']">费用确认</el-button>
         <el-button v-if="canAllocateVehicle" type="primary" icon="el-icon-truck" @click="handleAllocateVehicle(detail)" v-hasPermi="['order:edit']">分配实车</el-button>
         <el-button v-if="canRefundDeposit(detail)" type="danger" icon="el-icon-money" @click="handleRefundDeposit(detail)" v-hasPermi="['order:edit']">退定金</el-button>
-        <el-button v-if="canRegisterDelivery && !isReadOnly(detail)" type="primary" @click="handleDelivery(detail)">登记交车资料</el-button>
+        <el-button v-if="(canRegisterDelivery || (isNewPurchaseFlow(detail) && detail.finalPaymentPaidTime)) && !isReadOnly(detail)" type="primary" :disabled="!canRegisterDelivery" @click="handleDelivery(detail)">登记交车资料</el-button>
         <el-button @click="detailOpen = false">关闭</el-button>
       </div>
     </el-dialog>
@@ -396,6 +440,7 @@
 <script>
 import { allocateCarOrderVehicle, cancelCarOrderBeforeDepositConfirmation, claimCarOrder, confirmCarOrderDelivery, confirmOrderFinalFees, createCarOrderDeliveryRectificationDraft, deleteCarOrderDeliveryMaterial, getCarOrder, getCarOrderDeliveryEmployees, getCarOrderDeliveryRecord, getOrderDepartmentTasks, hideCarOrder, listCarOrder, previewCarOrderDeliveryMaterial, refundCarOrderDepositAndCancel, releaseCarOrderVehicle, restoreCarOrder, saveCarOrderDeliveryDraft, saveOrderFinalFees, updateOrderDepositAmount, uploadCarOrderDeliveryMaterial } from '@/api/dist/order'
 import { createCarOrderLicense } from '@/api/dist/carOrderLicense'
+import { ensureInsurancePolicyDraft } from '@/api/dist/insurance'
 
 export default {
   name: 'CarOrderAdmin',
@@ -406,6 +451,16 @@ export default {
       total: 0,
       orderList: [],
       detailOpen: false,
+      contractQuoteOpen: false,
+      contractQuoteSaving: false,
+      contractQuoteForm: {},
+      contractQuoteFields: [
+        { key: 'customerServiceFeeYuan', label: '客户服务费', initialKey: 'initialCustomerServiceFeeCents' },
+        { key: 'gpsFeeYuan', label: 'GPS费', initialKey: 'initialGpsFeeCents' },
+        { key: 'purchaseTaxYuan', label: '购置税', initialKey: 'initialPurchaseTaxCents' },
+        { key: 'insuranceYuan', label: '保险费', initialKey: 'initialInsuranceCents' },
+        { key: 'licenseFeeYuan', label: '上牌服务费', initialKey: 'initialLicenseFeeCents' }
+      ],
       feeConfirmOpen: false,
       depositOpen: false,
       deliveryOpen: false,
@@ -522,6 +577,31 @@ export default {
     canRegisterDelivery() {
       return !this.deliveryBlockingReason
     },
+    deliveryPendingItems() {
+      if (!this.isNewPurchaseFlow(this.detail) || !this.detail.finalPaymentPaidTime) return []
+      const pending = []
+      const requiredTasks = [
+        ['payment:final_payment', '确认尾款到账'],
+        ['insurance:issue_policy', '出具保险保单'],
+        ['vehicle:allocate_vehicle', '分配订单实车']
+      ]
+      if (String(this.detail.paymentType || '').toLowerCase() === 'loan') {
+        requiredTasks.push(['finance:review_loan_materials', '审核贷款资料'])
+        requiredTasks.push(['finance_payment:confirm_bank_funding', '确认银行放款'])
+      }
+      requiredTasks.forEach(([key, label]) => {
+        const task = this.departmentTasks.find(item => `${item.departmentType}:${item.taskType}` === key)
+        if (!task) pending.push(`${label}：任务尚未生成`)
+        else if (task.taskStatus !== 'completed') pending.push(`${label}：${this.formatDepartmentTaskStatus(task.taskStatus)}`)
+      })
+      const licenseStatus = this.detail.licenseStatus
+      if (!['TEMP_PLATE_COMPLETED', 'READY_FOR_DELIVERY'].includes(licenseStatus)) {
+        const statusText = ({ MATERIAL_REVIEW: '牌证资料审核中', MATERIAL_REJECTED: '牌证资料需补充', TEMP_PLATE_REVIEW: '临牌资料审核中', TEMP_PLATE_PENDING: '待提交临牌资料' })[licenseStatus] || '尚未放行'
+        pending.push(`临牌审核放行：${statusText}`)
+      }
+      if (!pending.length) pending.push('前置事项已完成，订单阶段正在同步；请刷新详情后重试')
+      return pending
+    },
     deliveryBlockingReason() {
       if (!this.detail || !this.detail.id) return '订单详情尚未加载完成'
       if (this.detail.deliveredTime) return '订单已经完成正式交付'
@@ -534,6 +614,9 @@ export default {
         ? (this.detail.flowBlockingReason || '订单尾款尚未支付，暂不能登记交车资料')
         : '订单尚未完成付款，暂不能登记交车资料'
       if (this.detail.orderStatus !== 'processing') return '订单尚未进入办理中状态，请刷新订单进度后重试'
+      if (this.isNewPurchaseFlow(this.detail) && this.detail.purchaseStage !== 'ready_for_delivery') {
+        return this.taskLoading ? '正在核对交车前置事项，请稍后重试' : this.deliveryPendingItems.join('；')
+      }
       return ''
     },
     canHandleFlowNextAction() {
@@ -849,8 +932,14 @@ export default {
       const routes = {
         'finance:review_loan_materials': { menuPath: 'dist-finance-case', permission: 'dist:finance:list' },
         'finance_payment:confirm_bank_funding': { menuPath: 'dist-finance-case', permission: 'dist:finance:list' },
-        'insurance:issue_policy': { menuPath: 'dist-insurance', permission: 'dist:insurance:list' },
-        'license:register_vehicle': { menuPath: 'carOrderLicense/handling', permission: 'dist:car-order-license:list' }
+        'insurance:issue_policy': {
+          menuPath: 'dist-insurance',
+          permissions: ['dist:insurance:list', 'dist:insurance:add', 'dist:insurance:query']
+        },
+        'license:register_vehicle': {
+          menuPath: 'carOrderLicense/handling',
+          permissions: ['dist:car-order-license:list', 'dist:car-order-license:add', 'dist:car-order-license:query']
+        }
       }
       const target = routes[taskKey]
       if (!target) {
@@ -865,18 +954,44 @@ export default {
         return false
       }
       const permissions = this.$store.getters.permissions || []
-      return permissions.includes('*:*:*') || permissions.includes(target.permission)
+      const requiredPermissions = target.permissions || [target.permission]
+      return permissions.includes('*:*:*') || requiredPermissions.every(permission => permissions.includes(permission))
     },
     navigateDepartmentTask(task) {
       const target = this.departmentTaskNavigation(task)
       if (!target) {
         return
       }
-      this.pendingDepartmentRoute = {
-        path: target.path,
-        query: target.query
+      const openTarget = query => {
+        this.pendingDepartmentRoute = {
+          path: target.path,
+          query
+        }
+        this.detailOpen = false
       }
-      this.detailOpen = false
+      if (task.departmentType === 'insurance' && task.taskType === 'issue_policy') {
+        ensureInsurancePolicyDraft(this.detail.id).then(response => {
+          const policyId = response.data
+          if (!policyId) {
+            this.$modal.msgError('未能创建或定位该订单的保险草稿')
+            return
+          }
+          openTarget({ ...target.query, policyId })
+        }).catch(() => {})
+        return
+      }
+      if (task.departmentType === 'license' && task.taskType === 'register_vehicle') {
+        createCarOrderLicense(this.detail.id).then(response => {
+          const licenseId = response.data
+          if (!licenseId) {
+            this.$modal.msgError('未能创建或定位该订单的牌证工单')
+            return
+          }
+          openTarget({ ...target.query, licenseId, action: 'open' })
+        }).catch(() => {})
+        return
+      }
+      openTarget(target.query)
     },
     handleDepartmentDialogClosed() {
       if (!this.pendingDepartmentRoute) {
@@ -948,12 +1063,61 @@ export default {
       })
     },
     handleClaim(row) {
-      this.$modal.confirm('确认领取订单“' + row.orderNo + '”吗？').then(() => {
-        return claimCarOrder(row.id)
-      }).then(() => {
-        this.$modal.msgSuccess('领取成功')
+      getCarOrder(row.id).then(response => {
+        const order = response.data || {}
+        if (order.contractFeeFlowVersion === 2) {
+          this.openContractQuoteForm(order)
+          return
+        }
+        this.$modal.confirm('确认领取订单“' + row.orderNo + '”吗？').then(() => {
+          return claimCarOrder(row.id)
+        }).then(() => {
+          this.$modal.msgSuccess('领取成功')
+          this.getList()
+        }).catch(() => {})
+      })
+    },
+    openContractQuoteForm(order) {
+      if (order.contractFeeFlowVersion !== 2) return
+      this.contractQuoteForm = {
+        id: order.id,
+        orderNo: order.orderNo,
+        contractFeeRevision: Number(order.contractFeeRevision || 0),
+        customerServiceFeeYuan: order.contractCustomerServiceFeeCents == null ? null : this.centsToYuan(order.contractCustomerServiceFeeCents),
+        gpsFeeYuan: order.contractGpsFeeCents == null ? null : this.centsToYuan(order.contractGpsFeeCents),
+        purchaseTaxYuan: this.feeCentsToYuan(order.contractPurchaseTaxCents, order.quotedPurchaseTaxCents),
+        insuranceYuan: this.feeCentsToYuan(order.contractInsuranceCents, order.quotedInsuranceCents),
+        licenseFeeYuan: this.feeCentsToYuan(order.contractLicenseFeeCents, order.quotedLicenseFeeCents),
+        initialCustomerServiceFeeCents: order.customerServiceFeeCents || 0,
+        initialGpsFeeCents: order.gpsFeeCents || 0,
+        initialPurchaseTaxCents: order.quotedPurchaseTaxCents,
+        initialInsuranceCents: order.quotedInsuranceCents,
+        initialLicenseFeeCents: order.quotedLicenseFeeCents
+      }
+      this.contractQuoteOpen = true
+    },
+    submitContractQuote() {
+      const form = this.contractQuoteForm
+      const values = this.contractQuoteFields.map(field => form[field.key])
+      if (values.some(value => value === null || value === undefined || value === '' ||
+        !Number.isFinite(Number(value)) || Number(value) < 0 || Number(value) > 10000000)) {
+        this.$modal.msgWarning('请逐项填写0至1000万元之间的五项签约报价')
+        return
+      }
+      const payload = {
+        contractFeeRevision: form.contractFeeRevision,
+        customerServiceFeeCents: this.yuanToCents(form.customerServiceFeeYuan),
+        gpsFeeCents: this.yuanToCents(form.gpsFeeYuan),
+        purchaseTaxCents: this.yuanToCents(form.purchaseTaxYuan),
+        insuranceCents: this.yuanToCents(form.insuranceYuan),
+        licenseFeeCents: this.yuanToCents(form.licenseFeeYuan)
+      }
+      this.contractQuoteSaving = true
+      claimCarOrder(form.id, payload).then(() => {
+        this.$modal.msgSuccess('签约报价已保存，等待车主确认')
+        this.contractQuoteOpen = false
         this.getList()
-      }).catch(() => {})
+      }).finally(() => { this.contractQuoteSaving = false })
     },
     handleReleaseVehicle(row) {
       this.$prompt('请输入释放原因', '释放车辆并取消订单', {
@@ -1246,14 +1410,19 @@ export default {
       this.$modal.confirm('确认将订单“' + row.orderNo + '”转入牌证办理？').then(() => {
         // 免费车与普通购车统一从订单快照读取已分配实车并创建牌证工单。
         return createCarOrderLicense(row.id)
-      }).then(() => {
+      }).then(response => {
+        const licenseId = response.data
+        if (!licenseId) {
+          this.$modal.msgError('未能创建或定位该订单的牌证工单')
+          return
+        }
         this.$modal.msgSuccess('已进入牌证办理')
         const licensePath = this.resolveBusinessMenuPath('carOrderLicense/handling')
         if (!licensePath) {
           this.$modal.msgWarning('当前账号未加载牌证办理菜单，请从牌证部菜单进入')
           return
         }
-        this.$router.push({ path: licensePath, query: { orderNo: row.orderNo } })
+        this.$router.push({ path: licensePath, query: { orderNo: row.orderNo, licenseId, action: 'open' } })
       }).catch(() => {})
     },
     handleVehicleArchive(row) {
@@ -1275,6 +1444,12 @@ export default {
 
 .flow-guidance {
   margin-top: 14px;
+}
+
+.delivery-checklist {
+  margin: 6px 0 0;
+  padding-left: 20px;
+  line-height: 22px;
 }
 
 .flow-guidance__missing {

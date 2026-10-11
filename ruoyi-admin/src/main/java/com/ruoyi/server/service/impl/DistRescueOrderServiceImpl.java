@@ -77,7 +77,7 @@ public class DistRescueOrderServiceImpl extends ServiceImpl<DistRescueOrderMappe
             throw new ServiceException("当前登录状态已失效，请重新登录");
         }
         OwnerSalesmanAttributionService.ResolvedAttribution attribution =
-            attributionSnapshotService.requireOwnerSalesmanAttribution(distUserId);
+            attributionSnapshotService.resolveOwnerOrderAttribution(distUserId, null);
         if (serviceId == null) {
             throw new ServiceException("请选择救援服务");
         }
@@ -109,6 +109,8 @@ public class DistRescueOrderServiceImpl extends ServiceImpl<DistRescueOrderMappe
             .setFaultDesc(faultDesc)
             .setLongitude(longitude)
             .setLatitude(latitude)
+            // 门店订单中心和收益归属必须在创建时冻结，不依赖后续技师派单或转店。
+            .setStoreId(attribution.storeId())
             .setFullAddress(fullAddress)
             .setContactName(contactName)
             .setContactPhone(contactPhone)

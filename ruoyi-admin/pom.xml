@@ -516,7 +516,7 @@
                                 <testInclude>**/FinanceComplianceServiceTest.java</testInclude>
                                 <testInclude>**/FinanceComplianceMigrationSqlTest.java</testInclude>
                                 <testInclude>**/CommissionRecoveryServiceTest.java</testInclude>
-                                <testInclude>**/DistFinanceCenterServiceImplTest.java</testInclude>
+                                <testInclude>**/DistBusinessCommissionFallbackTest.java</testInclude>
                                 <testInclude>**/SalesmanPromotionLedgerMapperContractTest.java</testInclude>
                                 <testInclude>**/ReferralRewardOrchestrationServiceTest.java</testInclude>
                                 <testInclude>**/AgentMonthlyDividendWithdrawalServiceTest.java</testInclude>
@@ -935,6 +935,47 @@
                                 <include>**/ContractSignatureProgressServiceTest.java</include>
                                 <include>**/ContractDisplayTextTest.java</include>
                             </includes>
+                        </configuration>
+                    </plugin>
+                </plugins>
+            </build>
+        </profile>
+        <!-- 服务订单归属回归集；隔离当前工作区中引用旧接口的其他历史测试。 -->
+        <profile>
+            <id>service-order-attribution-tests</id>
+            <build>
+                <plugins>
+                    <plugin>
+                        <groupId>org.apache.maven.plugins</groupId>
+                        <artifactId>maven-compiler-plugin</artifactId>
+                        <configuration>
+                            <useIncrementalCompilation>false</useIncrementalCompilation>
+                            <testIncludes combine.self="override">
+                                <testInclude>**/AppMallServiceTest.java</testInclude>
+                                <testInclude>**/OwnerSalesmanAttributionServiceTest.java</testInclude>
+                                <testInclude>**/DistBusinessAttributionSnapshotServiceImplTest.java</testInclude>
+                                <testInclude>**/DistMaintenanceOrderServiceImplTest.java</testInclude>
+                                <testInclude>**/DistRescueOrderServiceImplTest.java</testInclude>
+                                <testInclude>**/DistChargingOrderServiceImplTest.java</testInclude>
+                                <testInclude>**/DistBusinessCommissionFallbackTest.java</testInclude>
+                            </testIncludes>
+                        </configuration>
+                    </plugin>
+                    <plugin>
+                        <groupId>org.apache.maven.plugins</groupId>
+                        <artifactId>maven-surefire-plugin</artifactId>
+                        <version>3.5.3</version>
+                        <configuration>
+                            <includes combine.self="override">
+                                <include>**/AppMallServiceTest.java</include>
+                                <include>**/OwnerSalesmanAttributionServiceTest.java</include>
+                                <include>**/DistBusinessAttributionSnapshotServiceImplTest.java</include>
+                                <include>**/DistMaintenanceOrderServiceImplTest.java</include>
+                                <include>**/DistRescueOrderServiceImplTest.java</include>
+                                <include>**/DistChargingOrderServiceImplTest.java</include>
+                                <include>**/DistBusinessCommissionFallbackTest.java</include>
+                            </includes>
+                            <groups>service-order-attribution</groups>
                         </configuration>
                     </plugin>
                 </plugins>

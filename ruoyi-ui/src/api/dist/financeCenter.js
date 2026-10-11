@@ -32,6 +32,7 @@ export const saveProfitItem = (data) => request({ url: '/dist-finance-center/pro
 export const confirmProfitItem = (id, data) => request({ url: `/dist-finance-center/profit/item/${id}/confirm`, method: 'post', data })
 export const reverseProfitItem = (id, data) => request({ url: `/dist-finance-center/profit/item/${id}/reverse`, method: 'post', data })
 export const listIncomeAllocations = (data) => request({ url: '/dist-finance-center/income-allocation/list', method: 'post', data })
+export const activatePendingIncomeAllocation = (id) => request({ url: `/dist-finance-center/income-allocation/${id}/activate`, method: 'post' })
 export const getIncomeAllocationStatistics = (data) => request({ url: '/dist-finance-center/income-allocation/statistics', method: 'post', data })
 export const previewDividendBatch = (params) => request({ url: '/dist-finance-center/dividend-batch/preview', method: 'get', params })
 export const createDividendBatch = (data) => request({ url: '/dist-finance-center/dividend-batch/create', method: 'post', data })

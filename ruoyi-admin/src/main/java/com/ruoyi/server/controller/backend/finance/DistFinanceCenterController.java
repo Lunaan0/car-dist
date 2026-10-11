@@ -193,6 +193,13 @@ public class DistFinanceCenterController {
         return Result.success(financeComplianceService.listAllocations(query));
     }
 
+    @Log(title = "待生效收益归属重新校验", businessType = BusinessType.UPDATE)
+    @PreAuthorize("@ss.hasPermi('dist:finance:allocation:activate')")
+    @PostMapping("/income-allocation/{allocationId}/activate")
+    public Result<IncomeAllocationVO> activatePendingAllocation(@PathVariable Long allocationId) {
+        return Result.success(financeComplianceService.activatePendingAllocation(allocationId));
+    }
+
     @PreAuthorize("@ss.hasPermi('dist:finance:allocation:list')")
     @PostMapping("/income-allocation/statistics")
     public Result<Map<String, Long>> allocationStatistics(@RequestBody(required = false) IncomeAllocationQueryDTO query) {

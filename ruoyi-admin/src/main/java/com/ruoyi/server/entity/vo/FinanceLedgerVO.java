@@ -19,6 +19,7 @@ public class FinanceLedgerVO {
     private String sourceTypeLabel;
     /** 列表摘要；详情接口会补充完整业务信息。 */
     private String sourceSummary;
+    private FinanceLedgerSourceContextVO sourceContext;
     private Long beneficiaryUserId;
     private String beneficiaryName;
     private Long storeId;

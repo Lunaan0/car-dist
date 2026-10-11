@@ -162,10 +162,10 @@ public class DistChargingOrderServiceImpl extends ServiceImpl<DistChargingOrderM
             return toCreateResult(unpaidOrder, AppChargingOrderCreateVO.ACTION_PAYMENT_REQUIRED);
         }
 
-        // 已有充电和未结清账单在上方直接返回；只有真正启动一笔新充电时才要求用户已有购车订单。
-        // 校验必须发生在占桩、落单和提交后启动设备之前，失败时不能留下被占用的桩或半成品订单。
+        // 已有充电和未结清账单在上方直接返回；只有真正启动一笔新充电时才校验购车事实并冻结
+        // 业务员/店长/购车门店归属。校验发生在占桩前，失败时不能留下被占用的桩或半成品订单。
         OwnerSalesmanAttributionService.ResolvedAttribution attribution =
-            attributionSnapshotService.requireOwnerSalesmanAttribution(userId);
+            attributionSnapshotService.resolveOwnerOrderAttribution(userId, null);
         DistChargingStation station = chargingStationService.getById(dto.getStationId());
         if (station == null || !"0".equals(station.getStatus())) {
             throw new ServiceException("充电站不存在或已停用");

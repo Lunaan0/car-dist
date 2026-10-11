@@ -47,6 +47,9 @@ public interface ICarInsuranceService {
     /** 查询当前保险经办范围内可关联的车辆订单，前端只展示订单号及业务摘要。 */
     List<InsurancePolicyOrderOptionVO> listPolicyOrderOptions();
 
+    /** 为购车订单幂等创建或返回初保草稿，订单关联创建后不可变更。 */
+    Long ensureInitialDraftForOrder(Long orderId);
+
     Long savePolicy(InsurancePolicySaveDTO dto);
 
     /** 确认有效保单已经实际到账，作为保险业绩统计的唯一入账条件。 */

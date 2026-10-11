@@ -5,6 +5,7 @@ import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.ruoyi.server.entity.domain.CarOrder;
+import com.ruoyi.server.entity.domain.DistStore;
 import com.ruoyi.server.entity.domain.DistOwnerSalesmanAttribution;
 import com.ruoyi.server.entity.domain.DistUser;
 import com.ruoyi.server.entity.dto.OwnerSalesmanAttributionAdjustDTO;
@@ -38,35 +39,47 @@ public class OwnerSalesmanAttributionService {
 
     /** App 端据此识别“需先购车”场景；使用稳定错误码，避免前端依赖中文异常文案。 */
     public static final int CAR_ORDER_REQUIRED_ERROR_CODE = 40901;
-    /** App 端据此识别“订单已存在但服务顾问归属不可用”场景，不能误引导车主重复购车。 */
-    public static final int CAR_ORDER_SALESMAN_UNAVAILABLE_ERROR_CODE = 40902;
 
     static final String SOURCE_SALESMAN_REFERRAL = "salesman_referral";
     static final String SOURCE_INHERITED_REFERRAL = "inherited_referral";
     static final String SOURCE_LATEST_CAR_ORDER = "latest_car_order";
     static final String SOURCE_MANUAL_ASSIGNMENT = "manual_assignment";
+    static final String SOURCE_STORE_MANAGER_REFERRAL = "store_manager_referral";
+    static final String SOURCE_SELECTED_ORDER_STORE = "selected_order_store";
+    static final String SOURCE_PURCHASE_STORE_FALLBACK = "purchase_store_fallback";
 
     private final DistOwnerSalesmanAttributionMapper attributionMapper;
     private final DistOrderMapper orderMapper;
     private final IDistUserService distUserService;
     private final SalesmanStoreAccessService salesmanStoreAccessService;
+    private final IDistStoreService distStoreService;
 
     @Autowired
     public OwnerSalesmanAttributionService(DistOwnerSalesmanAttributionMapper attributionMapper,
                                            DistOrderMapper orderMapper,
                                            IDistUserService distUserService,
-                                           SalesmanStoreAccessService salesmanStoreAccessService) {
+                                           SalesmanStoreAccessService salesmanStoreAccessService,
+                                           IDistStoreService distStoreService) {
         this.attributionMapper = attributionMapper;
         this.orderMapper = orderMapper;
         this.distUserService = distUserService;
         this.salesmanStoreAccessService = salesmanStoreAccessService;
+        this.distStoreService = distStoreService;
+    }
+
+    /** 兼容既有扩展模块的构造方式；生产 Bean 使用完整依赖构造器。 */
+    public OwnerSalesmanAttributionService(DistOwnerSalesmanAttributionMapper attributionMapper,
+                                           DistOrderMapper orderMapper,
+                                           IDistUserService distUserService,
+                                           SalesmanStoreAccessService salesmanStoreAccessService) {
+        this(attributionMapper, orderMapper, distUserService, salesmanStoreAccessService, null);
     }
 
     /** 兼容旧测试/扩展模块构造方式；生产 Bean 始终使用带门店校验的构造器。 */
     public OwnerSalesmanAttributionService(DistOwnerSalesmanAttributionMapper attributionMapper,
                                            DistOrderMapper orderMapper,
                                            IDistUserService distUserService) {
-        this(attributionMapper, orderMapper, distUserService, null);
+        this(attributionMapper, orderMapper, distUserService, null, null);
     }
 
     /** 真实推广绑定成功后写入永久业务员归属；管理员后续修改推荐字段不会改写历史分佣事实。 */
@@ -191,29 +204,62 @@ public class OwnerSalesmanAttributionService {
         }
     }
 
-    /** 配件和售后使用：没有购车业务员归属时直接阻断下单。 */
+    /**
+     * 解析服务订单归属。购车资格仍是下单前置条件，但业务员归属缺失不再阻断订单。
+     * 门店优先取本单选择的履约门店，其次取有效业务员或店长所属门店；没有推荐人员时，
+     * 使用车主最近一笔已完成并交付的购车订单门店。
+     */
     @Transactional(rollbackFor = Exception.class)
-    public ResolvedAttribution resolveRequired(Long ownerUserId) {
-        // 必须先拦截缺失车主上下文；否则 MyBatis 对空值生成的 IS NULL 条件可能误读历史订单。
+    public ResolvedAttribution resolveForBusinessOrder(Long ownerUserId, Long selectedStoreId) {
         if (ownerUserId == null) {
             throw new ServiceException("当前车主没有有效购车订单，请先选车购车",
                 CAR_ORDER_REQUIRED_ERROR_CODE);
         }
-        // 先固定本次校验对应的最新购车订单。这样既能准确区分“未购车”和“归属无效”，
-        // 也避免同一次下单中两次查询恰好读到不同订单而产生错误提示。
-        CarOrder latestOrder = findLatestCarOrder(ownerUserId);
-        if (latestOrder == null) {
+
+        // 保留原有购车资格检查；仅当没有可用于业务员解析的新车订单时，才允许已完成交付的
+        // 二手车订单作为车主购车事实，避免因没有业务员而误拦截真实车主。
+        CarOrder attributionOrder = findLatestCarOrder(ownerUserId);
+        CarOrder latestCompletedOrder = null;
+        if (attributionOrder == null) {
+            latestCompletedOrder = findLatestCompletedCarOrder(ownerUserId);
+            attributionOrder = latestCompletedOrder;
+        }
+        if (attributionOrder == null) {
             throw new ServiceException("当前车主没有有效购车订单，请先选车购车",
                 CAR_ORDER_REQUIRED_ERROR_CODE);
         }
-        ResolvedAttribution result = resolve(ownerUserId, true, latestOrder);
-        if (result != null) {
-            return result;
+
+        ResolvedAttribution salesmanAttribution = resolve(ownerUserId, true, attributionOrder);
+
+        // 明确选择的履约门店代表本单服务归属，优先于车主原购车渠道。
+        if (selectedStoreId != null) {
+            return withStore(salesmanAttribution, ownerUserId,
+                requireActiveStore(selectedStoreId), SOURCE_SELECTED_ORDER_STORE);
         }
-        // 配件、维保、救援和充电订单需要冻结业务员收益归属，不能在缺少负责人时随机挑选门店员工。
-        // 此处保留拦截，但返回独立错误码，让 App 引导用户核对已有订单而不是再次购车。
-        throw new ServiceException("当前购车订单未关联有效业务员，请联系下单门店处理",
-            CAR_ORDER_SALESMAN_UNAVAILABLE_ERROR_CODE);
+        if (salesmanAttribution != null) {
+            return withStore(salesmanAttribution, ownerUserId,
+                requireActiveStore(salesmanAttribution.storeId()), salesmanAttribution.sourceType());
+        }
+
+        DistUser owner = distUserService.getById(ownerUserId);
+        if (owner == null) {
+            throw new ServiceException("当前车主不存在，无法解析订单归属");
+        }
+        Long managerStoreId = findReferralChainStoreManager(owner.getReferrerId());
+        if (managerStoreId == null) {
+            managerStoreId = findReferralChainStoreManager(attributionOrder.getReferrerUserId());
+        }
+        if (managerStoreId != null) {
+            return new ResolvedAttribution(null, ownerUserId, null,
+                requireActiveStore(managerStoreId), SOURCE_STORE_MANAGER_REFERRAL, false);
+        }
+
+        if (latestCompletedOrder == null) {
+            latestCompletedOrder = findLatestCompletedCarOrder(ownerUserId);
+        }
+        Long fallbackStoreId = latestCompletedOrder == null ? null : latestCompletedOrder.getStoreId();
+        return new ResolvedAttribution(null, ownerUserId, null,
+            requireActiveStore(fallbackStoreId), SOURCE_PURCHASE_STORE_FALLBACK, false);
     }
 
     /**
@@ -229,7 +275,7 @@ public class OwnerSalesmanAttributionService {
         }
     }
 
-    /** 仅供明确允许无归属的兼容业务使用；车主四项服务的新订单不得调用此入口绕过购车前置条件。 */
+    /** 解析可选的业务员归属；调用方需自行执行其业务需要的购车资格校验。 */
     @Transactional(rollbackFor = Exception.class)
     public ResolvedAttribution resolveOptional(Long ownerUserId) {
         return resolve(ownerUserId, false, null);
@@ -334,6 +380,62 @@ public class OwnerSalesmanAttributionService {
             .orderByDesc(CarOrder::getCreateTime)
             .orderByDesc(CarOrder::getId)
             .last("LIMIT 1"), false);
+    }
+
+    private CarOrder findLatestCompletedCarOrder(Long ownerUserId) {
+        return orderMapper.selectOne(new LambdaQueryWrapper<CarOrder>()
+            .in(CarOrder::getOrderType, List.of("new_car", "used_car"))
+            .eq(CarOrder::getOrderStatus, CarOrderStatus.COMPLETED)
+            .isNotNull(CarOrder::getDeliveredTime)
+            .isNull(CarOrder::getCancelledTime)
+            .and(wrapper -> wrapper.eq(CarOrder::getCustomerUserId, ownerUserId)
+                .or(nested -> nested.isNull(CarOrder::getCustomerUserId)
+                    .eq(CarOrder::getUserId, ownerUserId)))
+            .orderByDesc(CarOrder::getCreateTime)
+            .orderByDesc(CarOrder::getId)
+            .last("LIMIT 1"), false);
+    }
+
+    private Long findReferralChainStoreManager(Long promoterUserId) {
+        Long currentUserId = promoterUserId;
+        Set<Long> visited = new HashSet<>();
+        while (currentUserId != null && visited.add(currentUserId) && visited.size() <= 100) {
+            DistUser current = distUserService.getById(currentUserId);
+            if (current == null) {
+                return null;
+            }
+            if (DistUserRoleType.STORE.equals(current.getRoleType())
+                && !Boolean.TRUE.equals(current.getStatus()) && current.getStoreId() != null
+                && isActiveStore(current.getStoreId())) {
+                return current.getStoreId();
+            }
+            currentUserId = current.getReferrerId();
+        }
+        return null;
+    }
+
+    private boolean isActiveStore(Long storeId) {
+        if (storeId == null || distStoreService == null) {
+            return false;
+        }
+        DistStore store = distStoreService.getById(storeId);
+        return store != null && "0".equals(store.getStatus());
+    }
+
+    private Long requireActiveStore(Long storeId) {
+        if (storeId == null || (distStoreService != null && !isActiveStore(storeId))) {
+            throw new ServiceException("无法确定有效的订单履约门店，请联系门店处理");
+        }
+        return storeId;
+    }
+
+    private ResolvedAttribution withStore(ResolvedAttribution attribution, Long ownerUserId,
+                                          Long storeId, String sourceType) {
+        if (attribution == null) {
+            return new ResolvedAttribution(null, ownerUserId, null, storeId, sourceType, false);
+        }
+        return new ResolvedAttribution(attribution.attributionId(), ownerUserId,
+            attribution.salesmanUserId(), storeId, sourceType, attribution.permanent());
     }
 
     private DistUser requireSalesman(Long userId) {

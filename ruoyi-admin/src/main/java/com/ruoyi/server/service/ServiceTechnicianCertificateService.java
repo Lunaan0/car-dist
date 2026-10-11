@@ -16,6 +16,8 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.web.multipart.MultipartFile;
 
+import java.nio.file.Path;
+
 /**
  * 技师技能证明的私有存储与访问控制。
  *
@@ -54,6 +56,16 @@ public class ServiceTechnicianCertificateService {
     public String getMyCertificateUrl(Long userId, String objectKey) {
         requireOwnedObjectKey(userId, objectKey);
         return privatePresign(objectKey);
+    }
+
+    /**
+     * 将本人上传的证明文件下载到后端临时目录，供 App 通过带登录态的业务接口预览。
+     * 不把 S3 预签名 URL 直接交给 App，避免签名地址中的存储内网主机无法被手机访问。
+     */
+    public Path getMyCertificatePreviewFile(Long userId, String objectKey) {
+        requireOwnedObjectKey(userId, objectKey);
+        return objectStorageService.downloadPrivateObjectToTemporaryFile(
+            objectStorageProperties.getPrivateBucket(), objectKey);
     }
 
     /** 后台只能为该技师、该技能记录实际引用的材料生成访问地址。 */

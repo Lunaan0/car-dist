@@ -1,8 +1,10 @@
 package com.ruoyi.server.service;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.ruoyi.server.entity.domain.DistOwnerSalesmanAttribution;
 import com.ruoyi.server.entity.domain.DistUser;
 import com.ruoyi.server.enums.DistUserLevel;
+import com.ruoyi.server.mapper.DistOwnerSalesmanAttributionMapper;
 import com.ruoyi.server.mapper.DistUserMapper;
 import com.ruoyi.common.exception.ServiceException;
 import com.ruoyi.common.utils.SecurityUtils;
@@ -28,6 +30,7 @@ import java.util.stream.Collectors;
 public class DistAccessScopeService {
 
     private final DistUserMapper distUserMapper;
+    private final DistOwnerSalesmanAttributionMapper ownerSalesmanAttributionMapper;
     /**
      * 判断当前系统账号是否具有总部全量数据权限。
      *
@@ -88,6 +91,55 @@ public class DistAccessScopeService {
         return new ArrayList<>(scopedIds);
     }
 
+    /**
+     * 通过车主当前业务员或门店归属解析当前成员可访问的车主账号。
+     *
+     * <p>组织成员范围不包含车主账号本身；需要按车主 ID 统计的业务只能通过已归属到
+     * 可访问业务员或门店的关系纳入范围，未归属车主仍由总部全量权限账号统计。</p>
+     *
+     * @param scopedUserIds 当前账号可访问的组织成员 ID
+     * @return {@code null} 表示全量；空集合表示没有可访问车主
+     */
+    public List<Long> resolveScopedOwnerUserIds(List<Long> scopedUserIds) {
+        if (hasFullAccess()) {
+            return null;
+        }
+        if (scopedUserIds == null || scopedUserIds.isEmpty()) {
+            return Collections.emptyList();
+        }
+        DistUser currentUser = getCurrentBoundUser();
+        if (currentUser == null) {
+            return Collections.emptyList();
+        }
+
+        Set<Long> scopedSalesmanIds = distUserMapper.selectBatchIds(scopedUserIds).stream()
+            .filter(user -> DistUserLevel.SALESMAN.equals(user.getLevel()))
+            .map(DistUser::getId)
+            .filter(Objects::nonNull)
+            .collect(Collectors.toCollection(LinkedHashSet::new));
+        Set<Long> scopedStoreIds = DistUserLevel.SALESMAN.equals(currentUser.getLevel())
+            ? Collections.emptySet()
+            : new LinkedHashSet<>(resolveScopedStoreIds(true));
+        if (scopedSalesmanIds.isEmpty() && scopedStoreIds.isEmpty()) {
+            return Collections.emptyList();
+        }
+
+        LambdaQueryWrapper<DistOwnerSalesmanAttribution> wrapper = new LambdaQueryWrapper<DistOwnerSalesmanAttribution>()
+            .select(DistOwnerSalesmanAttribution::getOwnerUserId);
+        if (!scopedSalesmanIds.isEmpty() && !scopedStoreIds.isEmpty()) {
+            wrapper.and(query -> query.in(DistOwnerSalesmanAttribution::getSalesmanUserId, scopedSalesmanIds)
+                .or().in(DistOwnerSalesmanAttribution::getStoreId, scopedStoreIds));
+        } else if (!scopedSalesmanIds.isEmpty()) {
+            wrapper.in(DistOwnerSalesmanAttribution::getSalesmanUserId, scopedSalesmanIds);
+        } else {
+            wrapper.in(DistOwnerSalesmanAttribution::getStoreId, scopedStoreIds);
+        }
+        return ownerSalesmanAttributionMapper.selectList(wrapper).stream()
+            .map(DistOwnerSalesmanAttribution::getOwnerUserId)
+            .filter(Objects::nonNull)
+            .distinct()
+            .collect(Collectors.toList());
+    }
     /**
      * 从当前成员及其可见成员反推可访问门店。
      *

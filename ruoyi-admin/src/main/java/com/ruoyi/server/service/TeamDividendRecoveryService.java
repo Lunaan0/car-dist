@@ -39,6 +39,22 @@ public class TeamDividendRecoveryService {
         }
     }
 
+    /** 台账列表按当前页批量读取团队分红追偿关联的订单和分红批次。 */
+    @Transactional(readOnly=true)
+    public Map<Long,Map<String,Object>> sourceContexts(List<Long> recoveryIds) {
+        access.assertFinanceAccess();
+        List<Long> ids=recoveryIds==null ? List.of() : recoveryIds.stream().filter(Objects::nonNull).distinct().toList();
+        if(ids.isEmpty()) return Map.of();
+        String placeholders=String.join(",",Collections.nCopies(ids.size(),"?"));
+        List<Map<String,Object>> rows=jdbc.queryForList("SELECT r.id recovery_id,r.source_type,r.order_id,r.allocation_id,r.batch_id,"
+            + "r.reason,r.recovery_status,a.order_no allocation_order_no,a.beneficiary_name,b.batch_no,b.period_month,"
+            + "o.order_no car_order_no FROM dist_team_dividend_recovery r LEFT JOIN dist_income_allocation a ON a.id=r.allocation_id "
+            + "LEFT JOIN dist_dividend_batch b ON b.id=r.batch_id LEFT JOIN car_order o ON o.id=r.order_id "
+            + "WHERE r.id IN ("+placeholders+")",ids.toArray());
+        Map<Long,Map<String,Object>> result=new HashMap<>();
+        for(Map<String,Object> row:rows) result.put(num(row.get("recovery_id")),row);
+        return result;
+    }
     public Map<String,Object> list(int page,int size) {
         access.assertFinanceAccess(); size=Math.max(1,Math.min(size,200)); page=Math.max(1,page);
         return Map.of("records",jdbc.queryForList("SELECT r.*,a.order_no,a.beneficiary_name,b.batch_no FROM dist_team_dividend_recovery r"
@@ -47,6 +63,15 @@ public class TeamDividendRecoveryService {
             "total",jdbc.queryForObject("SELECT COUNT(*) FROM dist_team_dividend_recovery",Long.class));
     }
 
+    @Transactional(readOnly=true)
+    public Map<String,Object> detail(Long id) {
+        access.assertFinanceAccess();
+        List<Map<String,Object>> rows=jdbc.queryForList("SELECT r.*,a.order_no,a.order_id allocation_order_id,a.beneficiary_name,b.batch_no,b.period_month"
+            + " FROM dist_team_dividend_recovery r LEFT JOIN dist_income_allocation a ON a.id=r.allocation_id"
+            + " LEFT JOIN dist_dividend_batch b ON b.id=r.batch_id WHERE r.id=?",id);
+        if(rows.isEmpty()) throw new ServiceException("团队分红追偿记录不存在");
+        return rows.get(0);
+    }
     @Transactional(rollbackFor=Exception.class)
     public void confirm(Long id,Long cents,String reason) {
         access.assertFinanceAccess();

@@ -47,4 +47,8 @@ public class AppServiceTechnicianController {
     @Operation(summary = "查询技师可选技能", description = "返回技师注册页面的标准技能编码、名称和所属服务域，提交申请时必须使用返回的技能编码。")
     @GetMapping("/skill-options")
     public AjaxResult skillOptions() { return AjaxResult.success(technicianService.listSkillOptions()); }
+
+    @Operation(summary = "查询技师申请类别", description = "返回技师申请页面可选择的技能分组、服务域及对应标准技能编码。")
+    @GetMapping("/application-types")
+    public AjaxResult applicationTypes() { return AjaxResult.success(technicianService.listApplicationTypes()); }
 }

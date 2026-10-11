@@ -75,9 +75,10 @@ public class DistBusinessAttributionSnapshotServiceImpl
     private final DistOpsWarningRecordMapper opsWarningRecordMapper;
     private final ObjectMapper objectMapper;
 
-    /** 配件和售后下单前调用；没有购车业务员归属时抛出业务异常。 */
-    public OwnerSalesmanAttributionService.ResolvedAttribution requireOwnerSalesmanAttribution(Long ownerUserId) {
-        return ownerSalesmanAttributionService.resolveRequired(ownerUserId);
+    /** 服务订单仍要求车主有购车事实，但允许没有业务员归属，并单独确定本单受益门店。 */
+    public OwnerSalesmanAttributionService.ResolvedAttribution resolveOwnerOrderAttribution(
+        Long ownerUserId, Long selectedStoreId) {
+        return ownerSalesmanAttributionService.resolveForBusinessOrder(ownerUserId, selectedStoreId);
     }
 
     /**
@@ -88,7 +89,7 @@ public class DistBusinessAttributionSnapshotServiceImpl
         ownerSalesmanAttributionService.requireCarOrder(ownerUserId);
     }
 
-    /** 仅供明确允许无归属的兼容业务使用；车主四项服务的新订单统一调用强制校验入口。 */
+    /** 解析可选的业务员归属；调用方需自行执行其业务需要的购车资格校验。 */
     public OwnerSalesmanAttributionService.ResolvedAttribution findOwnerSalesmanAttribution(Long ownerUserId) {
         return ownerSalesmanAttributionService.resolveOptional(ownerUserId);
     }
@@ -104,15 +105,15 @@ public class DistBusinessAttributionSnapshotServiceImpl
                                                    Long buyerUserId,
                                                    Long storeId,
                                                    Long salesmanId) {
-        return capture(businessType, sourceType, sourceId, sourceNo, buyerUserId, storeId, salesmanId, true);
+        return capture(businessType, sourceType, sourceId, sourceNo, buyerUserId, storeId, salesmanId, true, null);
     }
 
     /**
      * 使用已经统一解析的车主业务员关系生成订单级收益快照。
      *
      * <p>该入口禁止再从车主资料或组织链回退业务员、门店。调用方应先按业务规则解析归属；
-     * 配件商城只校验已购车，允许传入空归属以兼容未分配业务员的历史订单；维保、救援和新充电订单
-     * 仍必须先通过 {@link #requireOwnerSalesmanAttribution(Long)} 得到非空归属。</p>
+     * 配件商城只校验已购车，允许传入空归属以兼容未分配业务员的历史订单；维保、救援和充电订单
+     * 允许空业务员归属，但必须先用 {@link #resolveOwnerOrderAttribution(Long, Long)} 确定履约门店。</p>
      */
     @Transactional(rollbackFor = Exception.class)
     public DistBusinessAttributionSnapshot captureOwnerAttribution(
@@ -124,7 +125,8 @@ public class DistBusinessAttributionSnapshotServiceImpl
         OwnerSalesmanAttributionService.ResolvedAttribution attribution) {
         return capture(businessType, sourceType, sourceId, sourceNo, buyerUserId,
             attribution == null ? null : attribution.storeId(),
-            attribution == null ? null : attribution.salesmanUserId(), false);
+            attribution == null ? null : attribution.salesmanUserId(), false,
+            missingSalesmanReason(attribution));
     }
 
     /**
@@ -144,7 +146,8 @@ public class DistBusinessAttributionSnapshotServiceImpl
         OwnerSalesmanAttributionService.ResolvedAttribution attribution,
         Long fulfillmentStoreId) {
         return capture(businessType, sourceType, sourceId, sourceNo, buyerUserId,
-            fulfillmentStoreId, attribution == null ? null : attribution.salesmanUserId(), false);
+            fulfillmentStoreId, attribution == null ? null : attribution.salesmanUserId(), false,
+            missingSalesmanReason(attribution));
     }
 
     /**
@@ -159,7 +162,7 @@ public class DistBusinessAttributionSnapshotServiceImpl
             throw new ServiceException("独立直推订单归因模式不正确");
         }
         DistBusinessAttributionSnapshot snapshot = capture(businessType, sourceType, sourceId, sourceNo,
-            buyerUserId, fulfillmentStoreId, null, false);
+            buyerUserId, fulfillmentStoreId, null, false, null);
         List<AttributionNode> nodes = new ArrayList<>(readNodes(snapshot));
         for (AttributionNode node : nodes) {
             if (LEVEL_SALESMAN.equals(node.getLevelKey()) || LEVEL_MANAGER_SCOPE.equals(node.getLevelKey())
@@ -192,6 +195,21 @@ public class DistBusinessAttributionSnapshotServiceImpl
         return snapshot;
     }
 
+    private String missingSalesmanReason(OwnerSalesmanAttributionService.ResolvedAttribution attribution) {
+        if (attribution == null || attribution.salesmanUserId() != null || attribution.sourceType() == null) {
+            return null;
+        }
+        return switch (attribution.sourceType()) {
+            case "store_manager_referral" ->
+                "no_salesman_store_manager_referral";
+            case "selected_order_store" ->
+                "no_salesman_selected_order_store";
+            case "purchase_store_fallback" ->
+                "no_salesman_purchase_store_fallback";
+            default -> "no_effective_salesman";
+        };
+    }
+
     private DistBusinessAttributionSnapshot capture(String businessType,
                                                      String sourceType,
                                                      Long sourceId,
@@ -199,7 +217,8 @@ public class DistBusinessAttributionSnapshotServiceImpl
                                                      Long buyerUserId,
                                                      Long storeId,
                                                      Long salesmanId,
-                                                     boolean allowBuyerFallback) {
+                                                     boolean allowBuyerFallback,
+                                                     String missingSalesmanReason) {
         if (StringUtils.isEmpty(businessType) || StringUtils.isEmpty(sourceType)
             || sourceId == null || buyerUserId == null) {
             throw new ServiceException("收益归属快照参数不完整");
@@ -247,7 +266,11 @@ public class DistBusinessAttributionSnapshotServiceImpl
 
         Long resolvedSalesmanId = allowBuyerFallback
             ? firstNonNull(salesmanId, userId(uplineByRole.get("salesman"))) : salesmanId;
-        nodes.add(node(LEVEL_SALESMAN, resolvedSalesmanId, resolvedStoreId));
+        AttributionNode salesmanNode = node(LEVEL_SALESMAN, resolvedSalesmanId, resolvedStoreId);
+        if (resolvedSalesmanId == null && StringUtils.isNotEmpty(missingSalesmanReason)) {
+            salesmanNode.setIneligibleReason(missingSalesmanReason);
+        }
+        nodes.add(salesmanNode);
 
         Long distributorId = buyer.getReferrerId();
         AttributionNode distributorNode = node(LEVEL_DISTRIBUTOR, distributorId, resolvedStoreId);

@@ -8,6 +8,7 @@ import com.ruoyi.server.entity.dto.ServiceTechnicianAuditDTO;
 import com.ruoyi.server.entity.dto.TechnicianLocationUpdateDTO;
 import com.ruoyi.server.entity.dto.ServiceTechnicianOrderPageDTO;
 import com.ruoyi.server.entity.vo.ServiceTechnicianSkillOptionVO;
+import com.ruoyi.server.entity.vo.ServiceTechnicianApplicationTypeVO;
 import com.ruoyi.server.entity.vo.ServiceTechnicianPerformanceVO;
 import com.ruoyi.server.entity.vo.DistServiceTechnicianManageVO;
 import com.ruoyi.server.entity.vo.DistServiceTechnicianDetailVO;
@@ -38,4 +39,5 @@ public interface IDistServiceTechnicianService extends IService<DistServiceTechn
     ServiceTechnicianPerformanceVO getLivePerformance(Long technicianId);
     void updateCurrentLocation(Long userId, TechnicianLocationUpdateDTO dto);
     List<ServiceTechnicianSkillOptionVO> listSkillOptions();
+    List<ServiceTechnicianApplicationTypeVO> listApplicationTypes();
 }

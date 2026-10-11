@@ -1,5 +1,6 @@
 package com.ruoyi.server.entity.vo;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
 import lombok.Data;
 
 import java.math.BigDecimal;
@@ -18,8 +19,11 @@ public class TechnicianOrderVO {
     private List<String> requiredSkillCodes;
     private List<AppMaintenanceVO.OrderItemVO> maintenanceItems;
     private MaintenanceAppointmentChangeVO pendingAppointmentChange;
+    @JsonInclude(JsonInclude.Include.NON_NULL)
     private String contactName;
+    @JsonInclude(JsonInclude.Include.NON_NULL)
     private String contactPhone;
+    @JsonInclude(JsonInclude.Include.NON_NULL)
     private String fullAddress;
     private BigDecimal totalAmount;
     private LocalDate appointmentDate;

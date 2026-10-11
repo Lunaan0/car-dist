@@ -16,6 +16,7 @@ import com.ruoyi.server.entity.dto.TechnicianLocationUpdateDTO;
 import com.ruoyi.server.entity.dto.ServiceTechnicianOrderPageDTO;
 import com.ruoyi.server.entity.dto.ServiceTechnicianSkillApplyDTO;
 import com.ruoyi.server.entity.vo.ServiceTechnicianSkillOptionVO;
+import com.ruoyi.server.entity.vo.ServiceTechnicianApplicationTypeVO;
 import com.ruoyi.server.entity.vo.DistServiceTechnicianManageVO;
 import com.ruoyi.server.entity.vo.DistServiceTechnicianSkillVO;
 import com.ruoyi.server.entity.vo.DistServiceTechnicianSkillSummaryVO;
@@ -45,6 +46,7 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.EnumSet;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -500,6 +502,23 @@ public class DistServiceTechnicianServiceImpl extends ServiceImpl<DistServiceTec
             option.setServiceDomain(skill.getServiceDomain());
             return option;
         }).collect(Collectors.toList());
+    }
+
+    @Override
+    public List<ServiceTechnicianApplicationTypeVO> listApplicationTypes() {
+        Map<String, List<ServiceTechnicianSkill>> groups = new LinkedHashMap<>();
+        for (ServiceTechnicianSkill skill : ServiceTechnicianSkill.values()) {
+            groups.computeIfAbsent(skill.getApplicationTypeCode(), ignored -> new ArrayList<>()).add(skill);
+        }
+        return groups.values().stream().map(skills -> {
+            ServiceTechnicianSkill firstSkill = skills.get(0);
+            ServiceTechnicianApplicationTypeVO type = new ServiceTechnicianApplicationTypeVO();
+            type.setCode(firstSkill.getApplicationTypeCode());
+            type.setTypeName(firstSkill.getApplicationTypeName());
+            type.setServiceDomain(firstSkill.getServiceDomain());
+            type.setSkillCodes(skills.stream().map(Enum::name).toList());
+            return type;
+        }).toList();
     }
 
     private DistServiceTechnician getRequired(Long id) { DistServiceTechnician value = getById(id); if (value == null || !"0".equals(value.getDelFlag())) throw new ServiceException("技师档案不存在"); return value; }

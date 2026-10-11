@@ -407,7 +407,7 @@ public class DistReportCenterServiceImpl implements IDistReportCenterService {
             case VIEW_STORE -> processStoreData(context, accumulator);
             case VIEW_NEW_CAR -> processCarOrders(viewContext(context, Set.of(BUSINESS_NEW_CAR)), accumulator);
             default -> {
-                processUserGrowth(context, accumulator);
+                processUserGrowth(context, accumulator, false);
                 processCarOrders(context, accumulator);
                 processInsurancePolicies(context, accumulator);
                 processAccessoryOrders(context, accumulator);
@@ -422,7 +422,7 @@ public class DistReportCenterServiceImpl implements IDistReportCenterService {
     private QueryContext viewContext(QueryContext source, Set<String> businessTypes) {
         return new QueryContext(source.beginDate, source.endDate, source.beginTime, source.endTimeExclusive,
             source.provinceName, source.cityName, source.districtName, source.level,
-            businessTypes, source.scopedUserIds, source.noDataScope());
+            businessTypes, source.scopedUserIds, source.scopedOwnerUserIds, source.noDataScope());
     }
 
     private String normalizeViewType(String viewType) {
@@ -573,8 +573,8 @@ public class DistReportCenterServiceImpl implements IDistReportCenterService {
         }
     }
 
-    /** 注册按账号创建时间统计，交付按真实 delivered_time 统计，二者不复用订单创建时间。 */
-    private void processUserGrowth(QueryContext context, OverviewAccumulator accumulator) {
+    /** 按账号创建时间统计注册；仅注册视图统计新账号层级，避免总览与业务层级重复累计。 */
+    private void processUserGrowth(QueryContext context, OverviewAccumulator accumulator, boolean collectRegistrationLevels) {
         List<DistUser> users = distUserService.list(new LambdaQueryWrapper<DistUser>()
             .select(DistUser::getId, DistUser::getRoleType, DistUser::getStatus,
                 DistUser::getCreateTime, DistUser::getLevel, DistUser::getProvinceName,
@@ -584,25 +584,29 @@ public class DistReportCenterServiceImpl implements IDistReportCenterService {
         for (DistUser user : users) {
             if (user == null || user.getId() == null || user.getRoleType() == null
                 || !com.ruoyi.server.enums.DistUserRoleType.OWNER.equals(user.getRoleType())
-                || Boolean.FALSE.equals(user.getStatus()) || !matchesUserFilters(context, user)
+                || !Boolean.FALSE.equals(user.getStatus()) || !matchesUserFilters(context, user)
                 || !withinScopeByUser(context, user.getId())) {
                 continue;
             }
             accumulator.registerUserCount++;
-            resolveTrend(accumulator, user.getCreateTime()).setRegisterUserCount(
-                resolveTrend(accumulator, user.getCreateTime()).getRegisterUserCount() + 1);
+            DistReportTrendVO trend = resolveTrend(accumulator, user.getCreateTime());
+            trend.setRegisterUserCount(trend.getRegisterUserCount() + 1);
+            if (collectRegistrationLevels) {
+                addLevelRecord(accumulator, user);
+            }
         }
     }
 
     private void processRegisterView(QueryContext context, OverviewAccumulator accumulator) {
-        processUserGrowth(context, accumulator);
+        processUserGrowth(context, accumulator, true);
         Map<Long, Date> registeredAt = new LinkedHashMap<>();
         List<DistUser> users = distUserService.list(new LambdaQueryWrapper<DistUser>()
-            .select(DistUser::getId, DistUser::getCreateTime, DistUser::getRoleType)
+            .select(DistUser::getId, DistUser::getCreateTime, DistUser::getRoleType, DistUser::getStatus,
+                DistUser::getLevel, DistUser::getProvinceName, DistUser::getCityName, DistUser::getDistrictName)
             .ge(DistUser::getCreateTime, context.beginTime).lt(DistUser::getCreateTime, context.endTimeExclusive));
         for (DistUser user : users) {
             if (user != null && user.getId() != null && com.ruoyi.server.enums.DistUserRoleType.OWNER.equals(user.getRoleType())
-                && user.getCreateTime() != null && !Boolean.FALSE.equals(user.getStatus())
+                && user.getCreateTime() != null && Boolean.FALSE.equals(user.getStatus())
                 && matchesUserFilters(context, user) && withinScopeByUser(context, user.getId())) {
                 registeredAt.put(user.getId(), user.getCreateTime());
             }
@@ -1174,6 +1178,11 @@ public class DistReportCenterServiceImpl implements IDistReportCenterService {
         }
         Set<String> businessTypes = normalizeBusinessTypes(queryDTO.getBusinessTypes());
         List<Long> scopedUserIds = distAccessScopeService.resolveScopedUserIds(true);
+        List<Long> scopedOwnerIds = distAccessScopeService.resolveScopedOwnerUserIds(scopedUserIds);
+        Set<Long> scopedOwnerUserIds = scopedOwnerIds == null ? null : new LinkedHashSet<>(scopedOwnerIds);
+        boolean noDataScope = !distAccessScopeService.hasFullAccess()
+            && (scopedUserIds == null || scopedUserIds.isEmpty())
+            && (scopedOwnerUserIds == null || scopedOwnerUserIds.isEmpty());
         return new QueryContext(
             beginDate,
             endDate,
@@ -1185,7 +1194,8 @@ public class DistReportCenterServiceImpl implements IDistReportCenterService {
             queryDTO.getLevel(),
             businessTypes,
             scopedUserIds,
-            !distAccessScopeService.hasFullAccess() && scopedUserIds != null && scopedUserIds.isEmpty()
+            scopedOwnerUserIds,
+            noDataScope
         );
     }
 
@@ -1201,7 +1211,10 @@ public class DistReportCenterServiceImpl implements IDistReportCenterService {
     }
 
     private boolean withinScopeByUser(QueryContext context, Long userId) {
-        return distAccessScopeService.hasFullAccess() || context.scopedUserIds == null || context.scopedUserIds.contains(userId);
+        return distAccessScopeService.hasFullAccess()
+            || context.scopedUserIds == null
+            || context.scopedUserIds.contains(userId)
+            || (context.scopedOwnerUserIds != null && context.scopedOwnerUserIds.contains(userId));
     }
 
     private boolean matchesUserFilters(QueryContext context, DistUser user) {

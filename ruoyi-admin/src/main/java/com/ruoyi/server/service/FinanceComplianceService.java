@@ -524,15 +524,22 @@ public class FinanceComplianceService {
      */
     @Transactional(rollbackFor = Exception.class)
     public int reconcileUnledgeredOrderAllocations() {
+        return reconcileUnledgeredOrderAllocations(null);
+    }
+
+    private int reconcileUnledgeredOrderAllocations(Long allocationId) {
         List<DistIncomeAllocation> candidates = allocationMapper.selectList(
             new LambdaQueryWrapper<DistIncomeAllocation>()
+                .eq(allocationId != null, DistIncomeAllocation::getId, allocationId)
                 .eq(DistIncomeAllocation::getSettlementMode, "order")
                 .eq(DistIncomeAllocation::getVisibilityScope, "beneficiary_order")
                 .and(q -> q.isNull(DistIncomeAllocation::getSourceType)
-                    .or().eq(DistIncomeAllocation::getSourceType, "car_order_commission"))
+                    .or().in(DistIncomeAllocation::getSourceType, "car_order_commission", "car_order"))
                 .in(DistIncomeAllocation::getRoleLevel, "salesman", "store", "manager")
                 .in(DistIncomeAllocation::getAllocationStatus, STATUS_PENDING, STATUS_ELIGIBLE)
                 .isNull(DistIncomeAllocation::getLedgerId)
+                .isNull(DistIncomeAllocation::getBatchId)
+                .isNull(DistIncomeAllocation::getBatchItemId)
                 .gt(DistIncomeAllocation::getAdjustedAmountCents, 0L)
                 .last("LIMIT 200"));
         if (candidates == null || candidates.isEmpty()) {
@@ -936,14 +943,64 @@ public class FinanceComplianceService {
             .eq(StringUtils.isNotEmpty(safe.getBenefitType()), DistIncomeAllocation::getBenefitType, safe.getBenefitType())
             .eq(StringUtils.isNotEmpty(safe.getAllocationStatus()), DistIncomeAllocation::getAllocationStatus, safe.getAllocationStatus())
             .eq(StringUtils.isNotEmpty(safe.getSettlementMode()), DistIncomeAllocation::getSettlementMode, safe.getSettlementMode())
-            .eq(StringUtils.isNotEmpty(safe.getSourceType()), DistIncomeAllocation::getSourceType, safe.getSourceType())
+            .eq(StringUtils.isNotEmpty(safe.getSourceType()) && !Boolean.TRUE.equals(safe.getUnclassifiedSource())
+                    && !"car_order_commission".equals(safe.getSourceType()),
+                DistIncomeAllocation::getSourceType, safe.getSourceType())
+            .in("car_order_commission".equals(safe.getSourceType()) && !Boolean.TRUE.equals(safe.getUnclassifiedSource()),
+                DistIncomeAllocation::getSourceType, "car_order_commission", "car_order")
+            .and(Boolean.TRUE.equals(safe.getUnclassifiedSource()), q -> q.isNull(DistIncomeAllocation::getSourceType)
+                .or().notIn(DistIncomeAllocation::getSourceType, "car_order_commission", "car_order"))
             .isNull("unbatched".equals(safe.getBatchState()), DistIncomeAllocation::getBatchId)
             .isNotNull("batched".equals(safe.getBatchState()), DistIncomeAllocation::getBatchId)
             .ge(safe.getBeginTime() != null, DistIncomeAllocation::getEligibleTime, safe.getBeginTime())
             .lt(safe.getEndTime() != null, DistIncomeAllocation::getEligibleTime, safe.getEndTime())
             .orderByDesc(DistIncomeAllocation::getEligibleTime).orderByDesc(DistIncomeAllocation::getId);
-        return allocationMapper.selectPage(new Page<>(PageUtils.normalizePageNum(safe.getPageNum()),
-            PageUtils.normalizePageSize(safe.getPageSize(), 20, 200)), wrapper).convert(this::toAllocationVO);
+        IPage<DistIncomeAllocation> allocationPage = allocationMapper.selectPage(new Page<>(
+            PageUtils.normalizePageNum(safe.getPageNum()), PageUtils.normalizePageSize(safe.getPageSize(), 20, 200)), wrapper);
+        List<Long> pendingOrderIds = allocationPage.getRecords().stream()
+            .filter(item -> STATUS_PENDING.equals(item.getAllocationStatus()))
+            .map(DistIncomeAllocation::getOrderId).filter(Objects::nonNull).distinct().toList();
+        List<CarOrder> pendingOrders = pendingOrderIds.isEmpty() ? List.of() : carOrderService.listByIds(pendingOrderIds);
+        Map<Long, CarOrder> ordersById = pendingOrders == null ? Map.of() : pendingOrders.stream()
+            .collect(Collectors.toMap(CarOrder::getId, Function.identity(), (left, right) -> left));
+        return allocationPage.convert(item -> toAllocationListVO(item, ordersById.get(item.getOrderId())));
+    }
+
+    /**
+     * 重新校验并安全推进一笔待生效归属。
+     *
+     * <p>资格不满足时原记录保持不变；满足时复用定时补偿中的来源校验、状态条件更新和幂等台账创建，
+     * 不提供人工绕过签约、付款、交付或收益快照的强制生效入口。</p>
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public IncomeAllocationVO activatePendingAllocation(Long allocationId) {
+        accessPolicy.assertFinanceAccess();
+        DistIncomeAllocation allocation = allocationMapper.selectById(allocationId);
+        if (allocation == null) {
+            throw new ServiceException("收益归属记录不存在");
+        }
+        CarOrder order = allocation.getOrderId() == null ? null : carOrderService.getById(allocation.getOrderId());
+        if (!STATUS_PENDING.equals(allocation.getAllocationStatus())) {
+            return toAllocationListVO(allocation, order);
+        }
+        if (!pendingActivationBlockerCodes(allocation, order).isEmpty()) {
+            return toAllocationListVO(allocation, order);
+        }
+
+        reconcileUnledgeredOrderAllocations(allocationId);
+        DistIncomeAllocation refreshed = allocationMapper.selectById(allocationId);
+        if (refreshed == null) {
+            throw new ServiceException("收益归属记录已不存在");
+        }
+        CarOrder refreshedOrder = refreshed.getOrderId() == null ? null : carOrderService.getById(refreshed.getOrderId());
+        IncomeAllocationVO result = toAllocationListVO(refreshed, refreshedOrder);
+        if (STATUS_PENDING.equals(refreshed.getAllocationStatus())
+            && (result.getActivationBlockerCodes() == null || result.getActivationBlockerCodes().isEmpty())) {
+            // 资格已通过但记录未推进时提示需要核查，避免按钮继续显示为可立即生效。
+            result.setActivationBlockerCodes(List.of("RECONCILIATION_DID_NOT_ADVANCE"));
+            result.setCanActivateImmediately(false);
+        }
+        return result;
     }
 
     /** 财务收益归属看板统计：订单数按代理和订单去重，金额仅统计当前筛选集合。 */
@@ -2401,6 +2458,53 @@ public class FinanceComplianceService {
         IncomeAllocationVO vo = new IncomeAllocationVO();
         BeanUtils.copyTo(item, vo);
         return vo;
+    }
+
+    private IncomeAllocationVO toAllocationListVO(DistIncomeAllocation item, CarOrder order) {
+        IncomeAllocationVO vo = toAllocationVO(item);
+        List<String> blockers = STATUS_PENDING.equals(item.getAllocationStatus())
+            ? pendingActivationBlockerCodes(item, order) : List.of();
+        vo.setActivationBlockerCodes(blockers);
+        vo.setCanActivateImmediately(STATUS_PENDING.equals(item.getAllocationStatus()) && blockers.isEmpty());
+        return vo;
+    }
+
+    /** 返回稳定的阻塞原因编码；业务文案由管理端维护，避免服务端混入展示层文本。 */
+    private List<String> pendingActivationBlockerCodes(DistIncomeAllocation allocation, CarOrder order) {
+        List<String> blockers = new ArrayList<>();
+        String sourceType = allocation.getSourceType();
+        if (sourceType != null && !sourceType.isBlank()
+            && !Set.of("car_order_commission", "car_order").contains(sourceType)) {
+            blockers.add("UNSUPPORTED_SOURCE_TYPE");
+        }
+        if (!"order".equals(allocation.getSettlementMode())) blockers.add("UNSUPPORTED_SETTLEMENT_MODE");
+        if (!"beneficiary_order".equals(allocation.getVisibilityScope())) blockers.add("UNSUPPORTED_VISIBILITY_SCOPE");
+        if (allocation.getRoleLevel() == null || !Set.of("salesman", "store", "manager").contains(allocation.getRoleLevel())) {
+            blockers.add("UNSUPPORTED_BENEFICIARY_LEVEL");
+        }
+        if (allocation.getLedgerId() != null) blockers.add("LEDGER_ALREADY_LINKED");
+        if (allocation.getBatchId() != null || allocation.getBatchItemId() != null) blockers.add("BATCH_ALREADY_LINKED");
+        if (allocation.getAdjustedAmountCents() == null || allocation.getAdjustedAmountCents() <= 0L) {
+            blockers.add("INVALID_AMOUNT");
+        }
+        if (StringUtils.isEmpty(allocation.getAttributionSnapshotJson())) blockers.add("ATTRIBUTION_SNAPSHOT_MISSING");
+        if (allocation.getOrderId() == null) blockers.add("ORDER_ID_MISSING");
+        if (order == null) {
+            if (allocation.getOrderId() != null) blockers.add("ORDER_NOT_FOUND");
+            return blockers;
+        }
+
+        boolean cancelled = order.getCancelledTime() != null || CarOrderStatus.CANCELED.equals(order.getOrderStatus());
+        if (cancelled) {
+            blockers.add("ORDER_CANCELLED");
+        } else if (!CarOrderStatus.COMPLETED.equals(order.getOrderStatus())) {
+            blockers.add("ORDER_NOT_COMPLETED");
+        }
+        if (order.getContractSignedTime() == null) blockers.add("CONTRACT_NOT_SIGNED");
+        if (order.getFinalPaymentPaidTime() == null) blockers.add("FINAL_PAYMENT_NOT_PAID");
+        if (order.getDeliveredTime() == null) blockers.add("VEHICLE_NOT_DELIVERED");
+        if (Boolean.FALSE.equals(order.getCommissionEligible())) blockers.add("COMMISSION_DISABLED");
+        return blockers;
     }
 
     private DividendBatchVO toDividendBatchVO(DistDividendBatch item) {

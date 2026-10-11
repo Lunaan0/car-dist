@@ -120,6 +120,13 @@ public class DistInsuranceController {
         return Result.success(service.getPolicy(id));
     }
 
+    @Log(title = "汽车订单保险草稿", businessType = BusinessType.INSERT)
+    @PreAuthorize("@ss.hasPermi('dist:insurance:add')")
+    @PostMapping("/policy/order/{orderId}/ensure-draft")
+    public Result<Long> ensurePolicyDraftForOrder(@PathVariable Long orderId) {
+        return Result.success(service.ensureInitialDraftForOrder(orderId));
+    }
+
     @PreAuthorize("@ss.hasPermi('dist:insurance:add')")
     @GetMapping("/policy-order-options")
     public Result<List<InsurancePolicyOrderOptionVO>> policyOrderOptions() {

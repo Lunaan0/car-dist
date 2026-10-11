@@ -19,6 +19,7 @@ public class FinanceLedgerSourceDetailVO {
     private String sourceTypeLabel;
     private String sourceNo;
     private String sourceSummary;
+    private FinanceLedgerSourceContextVO sourceContext;
     /** 面向财务人员展示的业务编号，优先于内部 sourceNo。 */
     private String displayBusinessNo;
     /** 业务编号的中文含义，如购车订单号、推荐记录编号、保单号。 */

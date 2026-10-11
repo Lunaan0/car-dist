@@ -413,10 +413,8 @@ public class AppMallService {
             throw new ServiceException("当前用户不存在，无法创建配件订单");
         }
         Long boundStoreId = buyer.getStoreId();
-        if (boundStoreId != null && selectedStoreId != null && !boundStoreId.equals(selectedStoreId)) {
-            throw new ServiceException("当前用户仅能在绑定门店下单");
-        }
-        Long storeId = boundStoreId != null ? boundStoreId : selectedStoreId;
+        // 购物车允许车主明确选择履约门店；所选门店优先于账号绑定门店，未选择时才使用绑定门店。
+        Long storeId = selectedStoreId != null ? selectedStoreId : boundStoreId;
         if (storeId == null) {
             throw new ServiceException("请选择下单门店");
         }

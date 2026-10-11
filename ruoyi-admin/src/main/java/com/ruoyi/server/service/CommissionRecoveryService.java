@@ -335,6 +335,32 @@ public class CommissionRecoveryService {
         if (count != null && count > 0) throw new ServiceException("该佣金钱包仍有未扣抵追偿，暂不能提现");
     }
 
+    /** 台账列表按当前页批量解析追偿来源，避免逐行查询追偿、订单和原台账。 */
+    @Transactional(readOnly = true)
+    public Map<Long, Map<String, Object>> sourceContexts(List<Long> recoveryIds) {
+        accessPolicy.assertFinanceAccess();
+        List<Long> ids = recoveryIds == null ? List.of() : recoveryIds.stream()
+            .filter(java.util.Objects::nonNull).distinct().toList();
+        if (ids.isEmpty()) return Map.of();
+        String placeholders = String.join(",", Collections.nCopies(ids.size(), "?"));
+        String sql = "SELECT r.id recovery_id,r.source_type,r.source_id,r.order_id,r.allocation_id,r.original_ledger_id,"
+            + "r.event_key,r.reason,r.confirmed_reason,r.recovery_status,l.ledger_no original_ledger_no,"
+            + "o.order_no,i.income_type referral_income_type,i.business_no referral_business_no,"
+            + "rr.business_no referral_record_business_no,rr.referral_type,rr.order_no referral_order_no,"
+            + "COALESCE(s.store_name,rr.store_name) store_name,p.policy_no,a.order_no allocation_order_no "
+            + "FROM dist_commission_recovery r LEFT JOIN dist_finance_ledger l ON l.id=r.original_ledger_id "
+            + "LEFT JOIN car_order o ON o.id=r.order_id "
+            + "LEFT JOIN dist_referral_income_detail i ON r.source_type='referral_income' AND i.id=r.source_id "
+            + "LEFT JOIN dist_referral_record rr ON rr.id=i.referral_record_id "
+            + "LEFT JOIN dist_store s ON s.id=COALESCE(rr.referee_store_id,i.store_id) "
+            + "LEFT JOIN car_insurance_policy p ON r.source_type='insurance_policy_commission' AND p.id=r.source_id "
+            + "LEFT JOIN dist_income_allocation a ON r.source_type IN ('income_allocation','income_allocation_recovery') AND a.id=r.source_id "
+            + "WHERE r.id IN (" + placeholders + ")";
+        List<Map<String, Object>> rows = jdbc.queryForList(sql, ids.toArray());
+        Map<Long, Map<String, Object>> result = new HashMap<>();
+        for (Map<String, Object> row : rows) result.put(number(row.get("recovery_id")), row);
+        return result;
+    }
     @Transactional(readOnly = true)
     public Map<String, Object> list(int pageNum, int pageSize, String status, String walletType) {
         accessPolicy.assertFinanceAccess();

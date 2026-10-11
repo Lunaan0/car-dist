@@ -382,7 +382,7 @@ import DeliveryRevisionSummary from './DeliveryRevisionSummary.vue'
   },
   getStatistics() { getCarOrderLicenseStatistics().then(res => { this.statistics = res.data || {} }) },
   routeActionKey() {
-    return `${this.$route.query.orderNo || ''}|${this.$route.query.action || ''}`
+    return `${this.$route.query.orderNo || ''}|${this.$route.query.action || ''}|${this.$route.query.licenseId || ''}`
   },
   syncOrderNoFromRoute() {
     const orderNo = this.$route.query.orderNo || undefined
@@ -394,10 +394,23 @@ import DeliveryRevisionSummary from './DeliveryRevisionSummary.vue'
     this.getList()
   },
   handleRouteActionAfterList() {
-    if (this.$route.query.action !== 'fees') return
+    const action = this.$route.query.action
+    if (action !== 'fees' && action !== 'open') return
     const actionKey = this.routeActionKey()
     if (this.routeActionHandled === actionKey) return
     this.routeActionHandled = actionKey
+    if (action === 'open') {
+      const licenseId = Number(this.$route.query.licenseId)
+      const row = Number.isInteger(licenseId) && licenseId > 0
+        ? this.rows.find(item => Number(item.id) === licenseId) : null
+      if (!row) {
+        this.$modal.msgWarning('未找到对应的牌证工单，请确认订单号或当前账号的数据权限')
+        return
+      }
+      this.activeTab = 'materials'
+      this.openDetail(row)
+      return
+    }
     if (this.rows.length === 1) {
       this.activeTab = 'fees'
       this.openDetail(this.rows[0])

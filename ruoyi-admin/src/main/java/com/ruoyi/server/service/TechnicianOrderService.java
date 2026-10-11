@@ -9,18 +9,21 @@ import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.ruoyi.server.entity.domain.DistAccessoryOrder;
+import com.ruoyi.server.entity.domain.DistAccessoryOrderItem;
 import com.ruoyi.server.entity.domain.DistMaintenanceOrder;
 import com.ruoyi.server.entity.domain.DistRescueOrder;
 import com.ruoyi.server.entity.domain.DistServiceTechnician;
 import com.ruoyi.server.entity.dto.TechnicianOrderCompleteDTO;
 import com.ruoyi.server.entity.dto.TechnicianOrderQueryDTO;
 import com.ruoyi.server.entity.vo.ServiceTechnicianCandidateVO;
+import com.ruoyi.server.entity.vo.TechnicianOrderDetailVO;
 import com.ruoyi.server.entity.vo.TechnicianOrderVO;
 import com.ruoyi.server.entity.vo.AppMaintenanceVO;
 import com.ruoyi.server.enums.AccessoryOrderStatus;
 import com.ruoyi.server.enums.MaintenanceOrderStatus;
 import com.ruoyi.server.enums.RescueOrderStatus;
 import com.ruoyi.server.mapper.DistAccessoryOrderMapper;
+import com.ruoyi.server.mapper.DistAccessoryOrderItemMapper;
 import com.ruoyi.server.mapper.DistMaintenanceOrderMapper;
 import com.ruoyi.server.mapper.DistRescueOrderMapper;
 import com.ruoyi.server.mq.BusinessEventRouting;
@@ -42,6 +45,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 
 /**
@@ -57,6 +61,10 @@ public class TechnicianOrderService {
     private static final int MAX_COMPLETION_IMAGES = 3;
     private static final String COMPLETION_IMAGE_FOLDER = "technician-service-completion";
     private static final String ASSIGNMENT_NOTIFICATION_SCENE = "technician_order_assignment";
+    private static final String DETAIL_UNAVAILABLE_MESSAGE = "订单不可查看或状态已变化，请刷新列表";
+    private static final String ACCESS_STAGE_AVAILABLE_PREVIEW = "AVAILABLE_PREVIEW";
+    private static final String ACCESS_STAGE_ASSIGNED_ACTIVE = "ASSIGNED_ACTIVE";
+    private static final String ACCESS_STAGE_OWNED_HISTORY = "OWNED_HISTORY";
 
     private final IDistServiceTechnicianService technicianService;
     private final TechnicianOrderEligibilityService eligibilityService;
@@ -65,6 +73,7 @@ public class TechnicianOrderService {
     private final DistRescueOrderMapper rescueOrderMapper;
     private final DistMaintenanceOrderMapper maintenanceOrderMapper;
     private final DistAccessoryOrderMapper accessoryOrderMapper;
+    private final DistAccessoryOrderItemMapper accessoryOrderItemMapper;
     private final ObjectMapper objectMapper;
     private final TechnicianOrderPriorityPolicy priorityPolicy;
     private final MaintenanceAppointmentChangeService appointmentChangeService;
@@ -252,24 +261,211 @@ public class TechnicianOrderService {
                 .isNotNull(DistRescueOrder::getUserId).ne(DistRescueOrder::getUserId, userId)
                 .orderByAsc(DistRescueOrder::getCreateTime))
             .forEach(order -> appendIfQualified(records, technician, liveRating,
-                TechnicianOrderEligibilityService.ORDER_RESCUE, order.getId(), order.getCreateTime(), () -> rescueVo(order)));
+                TechnicianOrderEligibilityService.ORDER_RESCUE, order.getId(), order.getCreateTime(), () -> rescuePreviewVo(order)));
         maintenanceOrderMapper.selectList(new LambdaQueryWrapper<DistMaintenanceOrder>()
                 .eq(DistMaintenanceOrder::getDelFlag, "0").eq(DistMaintenanceOrder::getOrderStatus, MaintenanceOrderStatus.WAITING.getCode())
                 .isNull(DistMaintenanceOrder::getTechnicianId)
                 .isNotNull(DistMaintenanceOrder::getUserId).ne(DistMaintenanceOrder::getUserId, userId)
                 .orderByAsc(DistMaintenanceOrder::getAppointmentDate).orderByAsc(DistMaintenanceOrder::getAppointmentTime))
             .forEach(order -> appendIfQualified(records, technician, liveRating,
-                TechnicianOrderEligibilityService.ORDER_MAINTENANCE, order.getId(), order.getCreateTime(), () -> maintenanceVo(order)));
+                TechnicianOrderEligibilityService.ORDER_MAINTENANCE, order.getId(), order.getCreateTime(), () -> maintenancePreviewVo(order)));
         // 配件配送和到店安装没有指定技能门槛；已审核且空闲的技师均可承接。
         accessoryOrderMapper.selectList(new LambdaQueryWrapper<DistAccessoryOrder>()
                 .eq(DistAccessoryOrder::getDelFlag, "0").eq(DistAccessoryOrder::getOrderStatus, AccessoryOrderStatus.PAID.getCode())
                 .isNull(DistAccessoryOrder::getTechnicianId)
                 .isNotNull(DistAccessoryOrder::getUserId).ne(DistAccessoryOrder::getUserId, userId)
                 .orderByAsc(DistAccessoryOrder::getPaidAt))
-            .forEach(order -> records.add(accessoryVo(order)));
+            .forEach(order -> records.add(accessoryPreviewVo(order)));
         decorateMaintenanceRecords(records);
+        sanitizeMaintenanceServiceDescriptions(records);
+        sanitizeAvailablePreviewText(records);
         records.sort(Comparator.comparing(TechnicianOrderVO::getCreateTime, Comparator.nullsLast(Comparator.naturalOrder())));
         return page(records, query);
+    }
+
+    /**
+     * 按订单当前归属和履约阶段返回最小化详情。
+     * 待接订单沿用列表与 claim 的技能、评分和状态校验，并显示履约地址但不返回电话；
+     * 只有当前承接技师可在履约阶段读取拨号所需的原始电话。
+     */
+    public TechnicianOrderDetailVO getDetail(Long userId, String orderType, Long orderId) {
+        DistServiceTechnician technician = technicianService.requireApprovedByUserId(userId);
+        if (orderId == null || orderId <= 0) {
+            throw detailUnavailable();
+        }
+
+        final String type;
+        try {
+            // 与 claim 使用同一订单类型规范化入口，类型无效时也不暴露订单是否存在。
+            type = eligibilityService.normalizeOrderType(orderType);
+        } catch (ServiceException exception) {
+            throw detailUnavailable();
+        }
+
+        TechnicianOrderVO summary;
+        String accessStage;
+        String fulfilmentPhone = null;
+        String serviceAddress = null;
+        Set<String> previewSkills = null;
+        LocalDateTime paidAt = null;
+        List<DistAccessoryOrderItem> accessoryItems = null;
+
+        if (TechnicianOrderEligibilityService.ORDER_RESCUE.equals(type)) {
+            DistRescueOrder order = rescueOrderMapper.selectById(orderId);
+            if (order == null || !"0".equals(order.getDelFlag())) {
+                throw detailUnavailable();
+            }
+            accessStage = resolveDetailAccessStage(technician, userId, order.getTechnicianId(),
+                order.getOrderStatus(), RescueOrderStatus.PENDING.getCode(),
+                RescueOrderStatus.ON_THE_WAY.getCode(), RescueOrderStatus.RESCUING.getCode(),
+                RescueOrderStatus.COMPLETED.getCode(), order.getUserId());
+            summary = rescueVo(order);
+            if (ACCESS_STAGE_ASSIGNED_ACTIVE.equals(accessStage)) {
+                fulfilmentPhone = order.getContactPhone();
+                serviceAddress = order.getFullAddress();
+            } else if (ACCESS_STAGE_AVAILABLE_PREVIEW.equals(accessStage)) {
+                serviceAddress = order.getFullAddress();
+                previewSkills = resolvePreviewSkills(technician, type, orderId, order.getCreateTime());
+            }
+        } else if (TechnicianOrderEligibilityService.ORDER_MAINTENANCE.equals(type)) {
+            DistMaintenanceOrder order = maintenanceOrderMapper.selectById(orderId);
+            if (order == null || !"0".equals(order.getDelFlag())) {
+                throw detailUnavailable();
+            }
+            accessStage = resolveDetailAccessStage(technician, userId, order.getTechnicianId(),
+                order.getOrderStatus(), MaintenanceOrderStatus.WAITING.getCode(),
+                MaintenanceOrderStatus.ACCEPTED.getCode(), MaintenanceOrderStatus.SERVICING.getCode(),
+                MaintenanceOrderStatus.COMPLETED.getCode(), order.getUserId());
+            summary = maintenanceVo(order);
+            if (ACCESS_STAGE_ASSIGNED_ACTIVE.equals(accessStage)) {
+                fulfilmentPhone = order.getContactPhone();
+                serviceAddress = order.getFullAddress();
+            } else if (ACCESS_STAGE_AVAILABLE_PREVIEW.equals(accessStage)) {
+                serviceAddress = order.getFullAddress();
+                previewSkills = resolvePreviewSkills(technician, type, orderId, order.getCreateTime());
+            }
+        } else {
+            DistAccessoryOrder order = accessoryOrderMapper.selectById(orderId);
+            if (order == null || !"0".equals(order.getDelFlag())) {
+                throw detailUnavailable();
+            }
+            String status = order.getOrderStatus() == null ? null : String.valueOf(order.getOrderStatus());
+            accessStage = resolveDetailAccessStage(technician, userId, order.getTechnicianId(),
+                status, String.valueOf(AccessoryOrderStatus.PAID.getCode()),
+                String.valueOf(AccessoryOrderStatus.PAID.getCode()), String.valueOf(AccessoryOrderStatus.SHIPPED.getCode()),
+                String.valueOf(AccessoryOrderStatus.COMPLETED.getCode()), order.getUserId());
+            summary = accessoryVo(order);
+            if (ACCESS_STAGE_ASSIGNED_ACTIVE.equals(accessStage)) {
+                fulfilmentPhone = order.getReceiverPhone();
+                serviceAddress = order.getReceiverAddress();
+            } else if (ACCESS_STAGE_AVAILABLE_PREVIEW.equals(accessStage)) {
+                serviceAddress = order.getReceiverAddress();
+                previewSkills = resolvePreviewSkills(technician, type, orderId, order.getCreateTime());
+            }
+            paidAt = order.getPaidAt();
+            accessoryItems = accessoryOrderItemMapper.selectList(new LambdaQueryWrapper<DistAccessoryOrderItem>()
+                .eq(DistAccessoryOrderItem::getOrderId, orderId)
+                .orderByAsc(DistAccessoryOrderItem::getId));
+        }
+
+        if (previewSkills != null) {
+            summary.setRequiredSkillCodes(new ArrayList<>(previewSkills));
+        }
+        List<TechnicianOrderVO> summaries = new ArrayList<>(List.of(summary));
+        decorateMaintenanceRecords(summaries);
+        return toDetailVO(summaries.get(0), accessStage, fulfilmentPhone, serviceAddress, paidAt, accessoryItems);
+    }
+
+    private String resolveDetailAccessStage(DistServiceTechnician technician, Long userId,
+                                            Long assignedTechnicianId, String status, String availableStatus,
+                                            String activeStatusOne, String activeStatusTwo, String completedStatus,
+                                            Long orderUserId) {
+        if (assignedTechnicianId == null) {
+            if (!availableStatus.equals(status) || orderUserId == null || orderUserId.equals(userId)) {
+                throw detailUnavailable();
+            }
+            return ACCESS_STAGE_AVAILABLE_PREVIEW;
+        }
+        if (!Objects.equals(technician.getId(), assignedTechnicianId)) {
+            throw detailUnavailable();
+        }
+        if (completedStatus.equals(status)) {
+            return ACCESS_STAGE_OWNED_HISTORY;
+        }
+        if (availableStatus.equals(status) || activeStatusOne.equals(status) || activeStatusTwo.equals(status)) {
+            return ACCESS_STAGE_ASSIGNED_ACTIVE;
+        }
+        throw detailUnavailable();
+    }
+
+    /** 对预览详情重复执行待接列表与 claim 共用的接单资格检查。 */
+    private Set<String> resolvePreviewSkills(DistServiceTechnician technician, String type, Long orderId, Date createTime) {
+        if (!"AVAILABLE".equals(technician.getServiceStatus())) {
+            throw detailUnavailable();
+        }
+        try {
+            Set<String> requiredSkills = eligibilityService.resolveRequiredSkills(type, orderId);
+            if (!TechnicianOrderEligibilityService.ORDER_ACCESSORY.equals(type)) {
+                assertPriorityEligible(technician, type, orderId, createTime);
+                technicianService.requireAssignable(technician.getId(), type, requiredSkills);
+            }
+            return requiredSkills;
+        } catch (ServiceException exception) {
+            // 技能配置、评分窗口和资格状态对订单预览统一表现为不可查看，避免借错误差异探测订单。
+            throw detailUnavailable();
+        }
+    }
+
+    private TechnicianOrderDetailVO toDetailVO(TechnicianOrderVO summary, String accessStage,
+                                                String fulfilmentPhone, String serviceAddress, LocalDateTime paidAt,
+                                                List<DistAccessoryOrderItem> accessoryItems) {
+        TechnicianOrderDetailVO detail = new TechnicianOrderDetailVO();
+        detail.setId(summary.getId());
+        detail.setOrderType(summary.getOrderType());
+        detail.setOrderNo(summary.getOrderNo());
+        detail.setOrderStatus(summary.getOrderStatus());
+        detail.setServiceName(summary.getServiceName());
+        detail.setRequiredSkillCodes(summary.getRequiredSkillCodes());
+        detail.setTotalAmount(summary.getTotalAmount());
+        detail.setAppointmentDate(summary.getAppointmentDate());
+        detail.setAppointmentTime(summary.getAppointmentTime());
+        detail.setInstallationMethod(summary.getInstallationMethod());
+        detail.setDeliveryMethod(summary.getDeliveryMethod());
+        detail.setCompletedAt(summary.getCompletedAt());
+        detail.setCreateTime(summary.getCreateTime());
+        detail.setPaidAt(paidAt);
+        detail.setAccessStage(accessStage);
+        detail.setFulfilmentPhone(fulfilmentPhone);
+        detail.setServiceAddress(serviceAddress);
+        if (summary.getMaintenanceItems() != null) {
+            detail.setMaintenanceItems(summary.getMaintenanceItems().stream().map(item -> {
+                TechnicianOrderDetailVO.MaintenanceItemVO safeItem = new TechnicianOrderDetailVO.MaintenanceItemVO();
+                safeItem.setServiceId(item.getServiceId());
+                safeItem.setServiceName(item.getServiceName());
+                safeItem.setPrice(item.getPrice());
+                safeItem.setQuantity(item.getQuantity());
+                safeItem.setEstimatedDuration(item.getEstimatedDuration());
+                safeItem.setSubtotal(item.getSubtotal());
+                return safeItem;
+            }).toList());
+        }
+        if (accessoryItems != null) {
+            detail.setAccessoryItems(accessoryItems.stream().map(item -> {
+                TechnicianOrderDetailVO.AccessoryItemVO safeItem = new TechnicianOrderDetailVO.AccessoryItemVO();
+                safeItem.setAccessoryId(item.getAccessoryId());
+                safeItem.setAccessoryName(item.getAccessoryName());
+                safeItem.setCategoryName(item.getCategoryName());
+                safeItem.setPrice(item.getPrice());
+                safeItem.setQuantity(item.getQuantity());
+                safeItem.setTotalAmount(item.getTotalAmount());
+                return safeItem;
+            }).toList());
+        }
+        return detail;
+    }
+
+    private ServiceException detailUnavailable() {
+        return new ServiceException(DETAIL_UNAVAILABLE_MESSAGE);
     }
 
     @Transactional(rollbackFor = Exception.class)
@@ -324,6 +520,7 @@ public class TechnicianOrderService {
                 .eq(DistAccessoryOrder::getTechnicianId, technician.getId()).eq(DistAccessoryOrder::getOrderStatus, AccessoryOrderStatus.COMPLETED.getCode()))
             .forEach(order -> records.add(accessoryVo(order)));
         decorateMaintenanceRecords(records);
+        sanitizeMaintenanceServiceDescriptions(records);
         records.sort(Comparator.comparing(TechnicianOrderVO::getCompletedAt, Comparator.nullsLast(Comparator.reverseOrder())));
         return page(records, query);
     }
@@ -349,6 +546,7 @@ public class TechnicianOrderService {
                 .in(DistAccessoryOrder::getOrderStatus, AccessoryOrderStatus.PAID.getCode(), AccessoryOrderStatus.SHIPPED.getCode()))
             .forEach(order -> records.add(accessoryVo(order)));
         decorateMaintenanceRecords(records);
+        sanitizeMaintenanceServiceDescriptions(records);
         records.sort(Comparator.comparing(TechnicianOrderVO::getCreateTime, Comparator.nullsLast(Comparator.naturalOrder())));
         return page(records, query);
     }
@@ -534,16 +732,31 @@ public class TechnicianOrderService {
     }
 
     private TechnicianOrderVO rescueVo(DistRescueOrder order) {
-        TechnicianOrderVO value = base(order.getId(), TechnicianOrderEligibilityService.ORDER_RESCUE, order.getOrderNo(), order.getOrderStatus(), order.getServiceName(), order.getContactName(), order.getContactPhone(), order.getFullAddress(), order.getTotalAmount(), order.getCreateTime());
+        TechnicianOrderVO value = base(order.getId(), TechnicianOrderEligibilityService.ORDER_RESCUE,
+            order.getOrderNo(), order.getOrderStatus(), order.getServiceName(), order.getTotalAmount(), order.getCreateTime());
         value.setCompletedAt(order.getFinishTime());
         return value;
     }
 
+    /** 待接订单卡片需要显示服务地点；联系人姓名和电话仍不进入订单列表。 */
+    private TechnicianOrderVO rescuePreviewVo(DistRescueOrder order) {
+        TechnicianOrderVO value = rescueVo(order);
+        value.setFullAddress(order.getFullAddress());
+        return value;
+    }
+
     private TechnicianOrderVO maintenanceVo(DistMaintenanceOrder order) {
-        TechnicianOrderVO value = base(order.getId(), TechnicianOrderEligibilityService.ORDER_MAINTENANCE, order.getOrderNo(), order.getOrderStatus(), null, order.getContactName(), order.getContactPhone(), order.getFullAddress(), order.getTotalAmount(), order.getCreateTime());
+        TechnicianOrderVO value = base(order.getId(), TechnicianOrderEligibilityService.ORDER_MAINTENANCE,
+            order.getOrderNo(), order.getOrderStatus(), null, order.getTotalAmount(), order.getCreateTime());
         value.setAppointmentDate(order.getAppointmentDate());
         value.setAppointmentTime(order.getAppointmentTime());
         value.setCompletedAt(order.getFinishTime());
+        return value;
+    }
+
+    private TechnicianOrderVO maintenancePreviewVo(DistMaintenanceOrder order) {
+        TechnicianOrderVO value = maintenanceVo(order);
+        value.setFullAddress(order.getFullAddress());
         return value;
     }
 
@@ -577,19 +790,41 @@ public class TechnicianOrderService {
             });
     }
 
+    /** 服务描述是自由文本，列表页并不使用；只保留订单冻结服务项的结构化名称与价格等字段。 */
+    private void sanitizeMaintenanceServiceDescriptions(List<TechnicianOrderVO> records) {
+        records.stream()
+            .filter(item -> TechnicianOrderEligibilityService.ORDER_MAINTENANCE.equals(item.getOrderType()))
+            .filter(item -> item.getMaintenanceItems() != null)
+            .forEach(item -> item.getMaintenanceItems().forEach(serviceItem -> serviceItem.setServiceDesc(null)));
+    }
+
+    /** 待接订单不含改期自由文本，防止用户在说明中填写个人信息。 */
+    private void sanitizeAvailablePreviewText(List<TechnicianOrderVO> records) {
+        records.stream()
+            .filter(item -> TechnicianOrderEligibilityService.ORDER_MAINTENANCE.equals(item.getOrderType()))
+            .forEach(item -> item.setPendingAppointmentChange(null));
+    }
+
     private TechnicianOrderVO accessoryVo(DistAccessoryOrder order) {
-        TechnicianOrderVO value = base(order.getId(), TechnicianOrderEligibilityService.ORDER_ACCESSORY, order.getOrderNo(), String.valueOf(order.getOrderStatus()), null, order.getReceiverName(), order.getReceiverPhone(), order.getReceiverAddress(), order.getPayAmount(), order.getCreateTime());
+        TechnicianOrderVO value = base(order.getId(), TechnicianOrderEligibilityService.ORDER_ACCESSORY,
+            order.getOrderNo(), String.valueOf(order.getOrderStatus()), null, order.getPayAmount(), order.getCreateTime());
         value.setInstallationMethod(order.getInstallationMethod());
         value.setDeliveryMethod(order.getDeliveryMethod());
         value.setCompletedAt(order.getCompletedAt());
         return value;
     }
 
-    private TechnicianOrderVO base(Long id, String type, String no, String status, String serviceName, String contactName,
-                                   String contactPhone, String address, java.math.BigDecimal amount, java.util.Date createTime) {
+    private TechnicianOrderVO accessoryPreviewVo(DistAccessoryOrder order) {
+        TechnicianOrderVO value = accessoryVo(order);
+        value.setFullAddress(order.getReceiverAddress());
+        return value;
+    }
+
+    private TechnicianOrderVO base(Long id, String type, String no, String status, String serviceName,
+                                   java.math.BigDecimal amount, java.util.Date createTime) {
         TechnicianOrderVO value = new TechnicianOrderVO();
         value.setId(id); value.setOrderType(type); value.setOrderNo(no); value.setOrderStatus(status); value.setServiceName(serviceName);
-        value.setContactName(contactName); value.setContactPhone(contactPhone); value.setFullAddress(address); value.setTotalAmount(amount);
+        value.setTotalAmount(amount);
         value.setCreateTime(createTime == null ? null : LocalDateTime.ofInstant(createTime.toInstant(), ZoneId.systemDefault()));
         return value;
     }

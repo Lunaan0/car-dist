@@ -52,8 +52,8 @@
         <pagination v-show="profitTotal > 0" :total="profitTotal" :page.sync="profitQuery.pageNum" :limit.sync="profitQuery.pageSize" @pagination="loadProfits" />
       </el-tab-pane>
       <el-tab-pane label="收益归属" name="allocation">
-        <el-form :inline="true" :model="allocationQuery" size="small" class="query-form"><el-form-item label="订单ID"><el-input-number v-model="allocationQuery.orderId" :min="1" :controls="false" /></el-form-item><el-form-item label="业务类型"><el-select v-model="allocationQuery.sourceType" clearable placeholder="全部业务"><el-option label="保险" value="insurance_policy_commission" /><el-option label="配件" value="accessory_order_commission" /><el-option label="充电" value="charging_order_commission" /><el-option label="维保" value="maintenance_order_commission" /><el-option label="救援" value="rescue_order_commission" /></el-select></el-form-item><el-form-item label="日期"><el-date-picker v-model="allocationDateRange" type="daterange" value-format="yyyy-MM-dd HH:mm:ss" range-separator="至" start-placeholder="开始" end-placeholder="结束" /></el-form-item><el-form-item label="层级"><el-select v-model="allocationQuery.roleLevel" clearable placeholder="全部层级"><el-option v-for="item in roleLevels" :key="item.value" :label="item.label" :value="item.value" /></el-select></el-form-item><el-form-item label="状态"><el-select v-model="allocationQuery.allocationStatus" clearable placeholder="全部状态"><el-option v-for="item in allocationStatuses" :key="item.value" :label="item.label" :value="item.value" /></el-select></el-form-item><el-form-item><el-button type="primary" icon="el-icon-search" @click="loadAllocations">查询</el-button></el-form-item></el-form>
-        <el-table v-loading="allocationLoading" :data="allocations" border stripe empty-text="暂无收益归属"><el-table-column label="订单号" prop="orderNo" min-width="150" show-overflow-tooltip /><el-table-column label="业务类型" min-width="100"><template slot-scope="scope">{{ sourceTypeLabel(scope.row) }}</template></el-table-column><el-table-column label="受益人" prop="beneficiaryName" min-width="100" show-overflow-tooltip /><el-table-column label="层级" prop="roleLevel" :formatter="formatRoleLevel" width="90" /><el-table-column label="收益类型" prop="benefitType" :formatter="formatBenefitType" min-width="130" /><el-table-column label="默认金额" prop="defaultAmountCents" :formatter="formatCents" align="right" width="110" /><el-table-column label="结算金额" prop="adjustedAmountCents" :formatter="formatCents" align="right" width="110" /><el-table-column label="展示粒度" width="100"><template slot-scope="scope">{{ scope.row.settlementMode === 'monthly' ? '月度汇总' : '逐单' }}</template></el-table-column><el-table-column label="状态" prop="allocationStatus" :formatter="formatAllocationStatus" width="100" /></el-table>
+        <el-form :inline="true" :model="allocationQuery" size="small" class="query-form"><el-form-item label="订单ID"><el-input-number v-model="allocationQuery.orderId" :min="1" :controls="false" /></el-form-item><el-form-item label="来源业务"><el-select v-model="allocationQuery.sourceType" clearable placeholder="全部来源"><el-option v-for="item in allocationSourceOptions" :key="item.value" :label="item.label" :value="item.value" /></el-select></el-form-item><el-form-item label="日期"><el-date-picker v-model="allocationDateRange" type="daterange" value-format="yyyy-MM-dd HH:mm:ss" range-separator="至" start-placeholder="开始" end-placeholder="结束" /></el-form-item><el-form-item label="层级"><el-select v-model="allocationQuery.roleLevel" clearable placeholder="全部层级"><el-option v-for="item in roleLevels" :key="item.value" :label="item.label" :value="item.value" /></el-select></el-form-item><el-form-item label="状态"><el-select v-model="allocationQuery.allocationStatus" clearable placeholder="全部状态"><el-option v-for="item in allocationStatuses" :key="item.value" :label="item.label" :value="item.value" /></el-select></el-form-item><el-form-item><el-button type="primary" icon="el-icon-search" @click="loadAllocations">查询</el-button></el-form-item></el-form>
+        <el-table v-loading="allocationLoading" :data="allocations" border stripe empty-text="暂无收益归属"><el-table-column label="订单号" prop="orderNo" min-width="150" show-overflow-tooltip /><el-table-column label="来源业务" min-width="120"><template slot-scope="scope">{{ allocationSourceBusinessLabel(scope.row) }}</template></el-table-column><el-table-column label="受益人" prop="beneficiaryName" min-width="100" show-overflow-tooltip /><el-table-column label="层级" prop="roleLevel" :formatter="formatRoleLevel" width="90" /><el-table-column label="收益类型" prop="benefitType" :formatter="formatBenefitType" min-width="130" /><el-table-column label="默认金额" prop="defaultAmountCents" :formatter="formatCents" align="right" width="110" /><el-table-column label="结算金额" prop="adjustedAmountCents" :formatter="formatCents" align="right" width="110" /><el-table-column label="展示粒度" width="100"><template slot-scope="scope">{{ scope.row.settlementMode === 'monthly' ? '月度汇总' : '逐单' }}</template></el-table-column><el-table-column label="状态" prop="allocationStatus" :formatter="formatAllocationStatus" width="100" /><el-table-column label="待生效原因" min-width="240"><template slot-scope="scope">{{ scope.row.allocationStatus === 'pending' ? allocationActivationBlockerText(scope.row) : '-' }}</template></el-table-column><el-table-column label="操作" width="150"><template slot-scope="scope"><el-button v-if="scope.row.allocationStatus === 'pending'" v-hasPermi="['dist:finance:allocation:activate']" type="text" :disabled="!scope.row.canActivateImmediately" @click="activatePendingAllocation(scope.row)">校验并立即生效</el-button><span v-else>-</span></template></el-table-column></el-table>
         <pagination v-show="allocationTotal > 0" :total="allocationTotal" :page.sync="allocationQuery.pageNum" :limit.sync="allocationQuery.pageSize" @pagination="loadAllocations" />
       </el-tab-pane>
       <el-tab-pane label="固定分佣" name="fixedCommission">
@@ -181,7 +181,9 @@
           <el-row :gutter="20">
             <el-col :xs="24" :sm="12"><el-form-item label="利润分类" prop="category"><el-select v-model="profitForm.category" filterable style="width:100%"><el-option v-for="item in profitCategories" :key="item.value" :label="item.label" :value="item.value" /></el-select></el-form-item></el-col>
             <el-col :xs="24" :sm="12"><el-form-item label="购车订单ID"><el-input-number v-model="profitForm.carOrderId" :min="1" :controls="false" style="width:100%" /></el-form-item></el-col>
-            <el-col :xs="24" :sm="12"><el-form-item label="来源类型" prop="sourceType"><el-input v-model.trim="profitForm.sourceType" maxlength="64" clearable /></el-form-item></el-col>
+          </el-row>
+          <el-row :gutter="20">
+            <el-col :xs="24" :sm="12"><el-form-item label="来源类型" prop="sourceType"><el-select v-model="profitForm.sourceType" placeholder="请选择来源类型" style="width:100%"><el-option v-for="item in profitSourceTypeOptions()" :key="item.value" :label="item.label" :value="item.value" /></el-select></el-form-item></el-col>
             <el-col :xs="24" :sm="12"><el-form-item label="来源单号"><el-input v-model.trim="profitForm.sourceNo" maxlength="64" clearable /></el-form-item></el-col>
           </el-row>
         </div>
@@ -258,13 +260,13 @@
     </el-dialog>
     <el-dialog title="来源详情" :visible.sync="sourceDetailVisible" width="min(680px, 94vw)" append-to-body @closed="sourceTechnicalTraceActive = []">
       <div v-loading="sourceDetailLoading" class="source-detail">
-        <el-alert v-if="!sourceDetailLoading && sourceDetail && sourceDetail.sourceExists === false" title="来源记录已不存在或暂不可用，以下审计信息仍可用于追溯。" type="warning" :closable="false" show-icon class="mb16" />
-        <el-empty v-if="!sourceDetailLoading && !sourceDetail.ledgerId" description="暂无来源详情" />
+        <el-alert v-if="!sourceDetailLoading && sourceDetail && ((sourceDetail.sourceContext && (sourceDetail.sourceContext.sourceRecordExists === false || sourceDetail.sourceContext.relatedRecordExists === false)) || (!sourceDetail.sourceContext && sourceDetail.sourceExists === false))" title="关联业务记录不存在，已保留业务编号和来源追溯信息。" type="warning" :closable="false" show-icon class="mb16" />
+        <el-empty v-if="!sourceDetailLoading && !sourceDetail.ledgerId" description="无法解析该台账的来源详情" />
         <template v-else>
-          <div class="source-detail__section"><div class="source-detail__heading">来源概览</div><el-descriptions :column="2" border size="small"><el-descriptions-item label="来源类型">{{ sourceDetail.sourceTypeLabel || '其他来源' }}</el-descriptions-item><el-descriptions-item label="业务类型">{{ sourceDetail.businessTypeLabel || '其他业务' }}</el-descriptions-item><el-descriptions-item label="来源摘要" :span="2">{{ sourceDetail.sourceSummary || '暂无来源信息' }}</el-descriptions-item><el-descriptions-item label="来源状态">{{ sourceDetail.sourceStatusLabel || '状态暂不可用' }}</el-descriptions-item><el-descriptions-item label="发生时间">{{ sourceDetail.occurredTime || '-' }}</el-descriptions-item></el-descriptions></div>
+          <div class="source-detail__section"><div class="source-detail__heading">来源概览</div><el-descriptions :column="2" border size="small"><el-descriptions-item label="来源类型">{{ sourceTypeLabel(sourceDetail) }}</el-descriptions-item><el-descriptions-item label="业务类型">{{ sourceBusinessTypeLabel(sourceDetail) }}</el-descriptions-item><el-descriptions-item label="来源摘要" :span="2">{{ sourceSummary(sourceDetail) }}</el-descriptions-item><el-descriptions-item label="来源状态">{{ sourceDetail.sourceStatusLabel || '状态暂不可用' }}</el-descriptions-item><el-descriptions-item label="发生时间">{{ sourceDetail.occurredTime || '-' }}</el-descriptions-item></el-descriptions></div>
           <div class="source-detail__section"><div class="source-detail__heading">业务摘要</div><el-descriptions :column="2" border size="small"><el-descriptions-item label="门店">{{ sourceDetail.storeName || '暂无门店信息' }}</el-descriptions-item><el-descriptions-item label="受益人">{{ sourceDetail.beneficiaryName || '暂无受益人信息' }}</el-descriptions-item><el-descriptions-item v-if="sourceDetail.settlementNo" label="税前金额">{{ money(sourceDetail.grossAmountCents) }}</el-descriptions-item><el-descriptions-item v-if="sourceDetail.settlementNo" label="扣税金额">{{ money(sourceDetail.taxAmountCents) }}</el-descriptions-item><el-descriptions-item v-if="sourceDetail.settlementNo" label="审核后金额">{{ money(sourceDetail.netAmountCents) }}</el-descriptions-item><el-descriptions-item v-if="sourceDetail.settlementNo" label="结算单号">{{ sourceDetail.settlementNo }}</el-descriptions-item><el-descriptions-item v-if="sourceDetail.taxLedgerNo" label="扣税流水号">{{ sourceDetail.taxLedgerNo }}</el-descriptions-item><el-descriptions-item v-else label="金额">{{ money(sourceDetail.amountCents) }}</el-descriptions-item><el-descriptions-item label="台账状态">{{ formatStatus(null, null, sourceDetail.ledgerStatus) }}</el-descriptions-item></el-descriptions></div>
-          <div class="source-detail__section source-detail__audit"><div class="source-detail__heading">审计信息</div><el-descriptions :column="1" border size="small"><el-descriptions-item label="来源类型">{{ sourceDetail.sourceTypeLabel || '其他来源' }}</el-descriptions-item><el-descriptions-item label="业务类型">{{ sourceDetail.businessTypeLabel || '其他业务' }}</el-descriptions-item><el-descriptions-item :label="sourceDetail.displayBusinessNoLabel || '业务编号'"><div v-if="sourceDetail.displayBusinessNo" class="source-detail__business-no-row"><span class="source-detail__business-no" :title="sourceDetail.displayBusinessNo">{{ sourceDetail.displayBusinessNo }}</span><el-tooltip content="复制完整编号" placement="top"><el-button type="text" icon="el-icon-document-copy" class="source-detail__copy" aria-label="复制完整编号" @click="copySourceBusinessNo" /></el-tooltip></div><span v-else>暂无可读业务编号</span></el-descriptions-item></el-descriptions></div>
-          <el-collapse v-model="sourceTechnicalTraceActive" class="source-detail__trace"><el-collapse-item title="技术追溯信息" name="technical"><el-descriptions :column="1" border size="small"><el-descriptions-item label="原始来源类型">{{ sourceDetail.audit && sourceDetail.audit.sourceType || '-' }}</el-descriptions-item><el-descriptions-item label="原始来源记录ID">{{ sourceDetail.audit && sourceDetail.audit.sourceId || '-' }}</el-descriptions-item><el-descriptions-item label="原始来源单号">{{ sourceDetail.audit && sourceDetail.audit.sourceNo || '-' }}</el-descriptions-item><el-descriptions-item v-if="sourceDetail.audit && sourceDetail.audit.referralRecordId" label="推荐记录ID">{{ sourceDetail.audit.referralRecordId }}</el-descriptions-item><el-descriptions-item v-if="sourceDetail.audit && sourceDetail.audit.carOrderId" label="关联购车订单ID">{{ sourceDetail.audit.carOrderId }}</el-descriptions-item></el-descriptions></el-collapse-item></el-collapse>
+          <div class="source-detail__section source-detail__audit"><div class="source-detail__heading">审计信息</div><el-descriptions :column="1" border size="small"><el-descriptions-item label="来源类型">{{ sourceTypeLabel(sourceDetail) }}</el-descriptions-item><el-descriptions-item label="业务类型">{{ sourceBusinessTypeLabel(sourceDetail) }}</el-descriptions-item><el-descriptions-item :label="sourceBusinessNoLabel(sourceDetail)"><div v-if="sourceBusinessNo(sourceDetail)" class="source-detail__business-no-row"><span class="source-detail__business-no" :title="sourceBusinessNo(sourceDetail)">{{ sourceBusinessNo(sourceDetail) }}</span><el-tooltip content="复制完整编号" placement="top"><el-button type="text" icon="el-icon-document-copy" class="source-detail__copy" aria-label="复制完整编号" @click="copySourceBusinessNo" /></el-tooltip></div><span v-else>{{ sourceNumberUnavailableText(sourceDetail) }}</span></el-descriptions-item></el-descriptions></div>
+          <el-collapse v-model="sourceTechnicalTraceActive" class="source-detail__trace"><el-collapse-item title="技术追溯信息" name="technical"><el-descriptions :column="1" border size="small"><el-descriptions-item label="原始来源类型">{{ sourceDetail.audit && sourceDetail.audit.sourceType || '-' }}</el-descriptions-item><el-descriptions-item label="原始来源记录ID">{{ sourceDetail.audit && sourceDetail.audit.sourceId || '-' }}</el-descriptions-item><el-descriptions-item label="原始来源单号">{{ sourceDetail.audit && sourceDetail.audit.sourceNo || '-' }}</el-descriptions-item><el-descriptions-item v-if="sourceDetail.audit && sourceDetail.audit.referralRecordId" label="推荐记录ID">{{ sourceDetail.audit.referralRecordId }}</el-descriptions-item><el-descriptions-item v-if="sourceDetail.audit && sourceDetail.audit.carOrderId" label="关联购车订单ID">{{ sourceDetail.audit.carOrderId }}</el-descriptions-item><el-descriptions-item v-if="sourceDetail.sourceContext && sourceDetail.sourceContext.sourceSubtype" label="来源子类型">{{ sourceDetail.sourceContext.sourceSubtype }}</el-descriptions-item><el-descriptions-item v-if="sourceDetail.sourceContext && sourceDetail.sourceContext.businessNo" label="来源业务号">{{ sourceDetail.sourceContext.businessNo }}</el-descriptions-item><el-descriptions-item v-if="sourceDetail.sourceContext && sourceDetail.sourceContext.orderId" label="关联订单ID">{{ sourceDetail.sourceContext.orderId }}</el-descriptions-item><el-descriptions-item v-if="sourceDetail.sourceContext && sourceDetail.sourceContext.orderNo" label="关联订单号">{{ sourceDetail.sourceContext.orderNo }}</el-descriptions-item><el-descriptions-item v-if="sourceDetail.sourceContext && sourceDetail.sourceContext.storeId" label="关联门店ID">{{ sourceDetail.sourceContext.storeId }}</el-descriptions-item><el-descriptions-item v-if="sourceDetail.sourceContext && sourceDetail.sourceContext.storeName" label="关联门店名称">{{ sourceDetail.sourceContext.storeName }}</el-descriptions-item><el-descriptions-item v-if="sourceDetail.sourceContext && sourceDetail.sourceContext.policyNo" label="保单号">{{ sourceDetail.sourceContext.policyNo }}</el-descriptions-item><el-descriptions-item v-if="sourceDetail.sourceContext && sourceDetail.sourceContext.settlementNo" label="结算单号">{{ sourceDetail.sourceContext.settlementNo }}</el-descriptions-item><el-descriptions-item v-if="sourceDetail.sourceContext && sourceDetail.sourceContext.dividendBatchNo" label="分红批次号">{{ sourceDetail.sourceContext.dividendBatchNo }}</el-descriptions-item><el-descriptions-item v-if="sourceDetail.sourceContext && sourceDetail.sourceContext.periodMonth" label="分红月份">{{ sourceDetail.sourceContext.periodMonth }}</el-descriptions-item><el-descriptions-item v-if="sourceDetail.sourceContext && sourceDetail.sourceContext.targetLedgerNo" label="目标台账编号">{{ sourceDetail.sourceContext.targetLedgerNo }}</el-descriptions-item><el-descriptions-item v-if="sourceDetail.sourceContext && sourceDetail.sourceContext.reason" label="处理原因">{{ sourceDetail.sourceContext.reason }}</el-descriptions-item></el-descriptions></el-collapse-item></el-collapse>
         </template>
       </div>
       <div slot="footer" class="source-detail__footer"><el-button v-if="sourceDetail.sourceRouteName" type="primary" icon="el-icon-right" @click="openSourceBusiness">进入业务记录</el-button><el-button @click="sourceDetailVisible = false">关闭</el-button></div>
@@ -290,7 +292,7 @@
 
 <script>
 import { startFinancePayout, cancelFinancePayout, refreshFinancePayout, simulateFinancePayout } from '@/api/dist/financeCenter'
-import { adjustDividendBatchItemTax, auditFinanceSettlement, auditFinanceWithdrawal, confirmProfitItem, createDividendBatch, ensureFinanceSettlement, ensureFinanceWithdrawal, excludeDividendAllocation, getDividendBatch, getFinanceLedgerSourceDetail, getFinanceOverview, getFinanceSettlementDetail, getFinanceSettlementTaxReview, getFinanceWithdrawalDetail, getFixedCommissionRule, getProfitStatistics, getVehicleProfit, listDividendBatches, listFinanceLedgers, listFinanceSettlements, listFinanceWithdrawals, listIncomeAllocations, listProfitItems, listStoreOrganizationOptions, listStoreOrganizations, listTaxRules, moveStoreSalesman, payFinanceWithdrawal, previewDividendBatch, reverseProfitItem, saveFinanceSettlementTaxReview, saveProfitItem, saveTaxRule, settleDividendBatch, updateFixedCommissionRule } from '@/api/dist/financeCenter'
+import { activatePendingIncomeAllocation, adjustDividendBatchItemTax, auditFinanceSettlement, auditFinanceWithdrawal, confirmProfitItem, createDividendBatch, ensureFinanceSettlement, ensureFinanceWithdrawal, excludeDividendAllocation, getDividendBatch, getFinanceLedgerSourceDetail, getFinanceOverview, getFinanceSettlementDetail, getFinanceSettlementTaxReview, getFinanceWithdrawalDetail, getFixedCommissionRule, getProfitStatistics, getVehicleProfit, listDividendBatches, listFinanceLedgers, listFinanceSettlements, listFinanceWithdrawals, listIncomeAllocations, listProfitItems, listStoreOrganizationOptions, listStoreOrganizations, listTaxRules, moveStoreSalesman, payFinanceWithdrawal, previewDividendBatch, reverseProfitItem, saveFinanceSettlementTaxReview, saveProfitItem, saveTaxRule, settleDividendBatch, updateFixedCommissionRule } from '@/api/dist/financeCenter'
 import TeamDividend from './TeamDividend.vue'
 export default {
   name: 'DistFinanceCenter',
@@ -312,11 +314,21 @@ export default {
       profitDialogVisible: false, profitSubmitting: false,
       vehicleProfitVisible: false, vehicleProfitLoading: false, vehicleProfit: {},
       profitForm: {},
-      profitRules: { category: [{ required: true, message: '请选择利润分类', trigger: 'change' }], sourceType: [{ required: true, message: '请输入来源类型', trigger: 'blur' }], revenueYuan: [{ required: true, message: '请输入收入', trigger: 'change' }], marginBaseYuan: [{ required: true, message: '请输入实收分母', trigger: 'change' }], occurredTime: [{ required: true, message: '请选择发生时间', trigger: 'change' }] },
+      profitRules: { category: [{ required: true, message: '请选择利润分类', trigger: 'change' }], sourceType: [{ required: true, message: '请选择来源类型', trigger: 'change' }], revenueYuan: [{ required: true, message: '请输入收入', trigger: 'change' }], marginBaseYuan: [{ required: true, message: '请输入实收分母', trigger: 'change' }], occurredTime: [{ required: true, message: '请选择发生时间', trigger: 'change' }] },
       profitCategories: [{ label: '车辆差价', value: 'vehicle_margin' }, { label: '保险利润', value: 'insurance' }, { label: '保险返佣（历史）', value: 'insurance_rebate' }, { label: '金融返点', value: 'finance_rebate' }, { label: '上牌', value: 'license' }, { label: 'GPS', value: 'gps' }, { label: '客户服务', value: 'customer_service' }, { label: '购置税', value: 'purchase_tax' }, { label: '装潢', value: 'decoration' }, { label: '保养产品', value: 'maintenance_product' }, { label: '上门维保', value: 'onsite_maintenance' }, { label: '道路救援', value: 'road_rescue' }, { label: '充电', value: 'charging' }, { label: '配件商城', value: 'accessory' }, { label: '人工调整', value: 'manual_adjustment' }],
+      profitSourceTypes: [
+        { label: '人工录入', value: 'manual' },
+        { label: '购车订单', value: 'car_order' },
+        { label: '保险保单', value: 'insurance_policy' },
+        { label: '配件订单', value: 'accessory_order' },
+        { label: '充电订单', value: 'charging_order' },
+        { label: '上门维保订单', value: 'maintenance_order' },
+        { label: '道路救援订单', value: 'rescue_order' }
+      ],
       allocationLoading: false, allocations: [], allocationTotal: 0, allocationDateRange: [], allocationQuery: { pageNum: 1, pageSize: 20 },
+      allocationSourceOptions: [{ label: '购车订单佣金', value: 'car_order_commission', aliases: ['car_order'] }, { label: '未识别来源', value: '__unclassified__' }],
       roleLevels: [{ label: '业务员', value: 'salesman' }, { label: '门店', value: 'store' }, { label: '业务主管', value: 'manager' }, { label: '省代', value: 'province' }, { label: '市代', value: 'city' }, { label: '区县代', value: 'district' }],
-      allocationStatuses: [{ label: '待生效', value: 'pending' }, { label: '可结算', value: 'eligible' }, { label: '已入批次', value: 'batched' }, { label: '已入账', value: 'settled' }, { label: '已冲正', value: 'reversed' }],
+      allocationStatuses: [{ label: '待生效', value: 'pending' }, { label: '可结算', value: 'eligible' }, { label: '已入账', value: 'settled' }, { label: '已冲正', value: 'reversed' }],
       fixedCommissionLoading: false, fixedCommissionSaving: false,
       fixedCommissionForm: { fixedNewCarCommissionEnabled: true, salesmanDirectRewardYuan: 5000, storeDirectRewardYuan: 5000, storeAssistRewardYuan: 1000, managerRewardYuan: 1000, provinceCarDividendYuan: 500, cityCarDividendYuan: 500, districtCarDividendYuan: 500, managerTargetOrderCount: 3 },
       fixedCommissionRules: { salesmanDirectRewardYuan: [{ required: true, message: '请输入业务员直推金额', trigger: 'change' }], storeDirectRewardYuan: [{ required: true, message: '请输入门店自营金额', trigger: 'change' }], storeAssistRewardYuan: [{ required: true, message: '请输入门店协作金额', trigger: 'change' }], managerRewardYuan: [{ required: true, message: '请输入营销主管团队管理奖', trigger: 'change' }], provinceCarDividendYuan: [{ required: true, message: '请输入省代分红', trigger: 'change' }], cityCarDividendYuan: [{ required: true, message: '请输入市代分红', trigger: 'change' }], districtCarDividendYuan: [{ required: true, message: '请输入区县代分红', trigger: 'change' }], managerTargetOrderCount: [{ required: true, message: '请输入主管资格订单数', trigger: 'change' }] },
@@ -346,9 +358,108 @@ export default {
     formatCents(row, col, value) { return this.money(value) },
     formatType(row, col, value) { const labels = { commission: '常规佣金', delivery_service_fee: '交付服务费', monthly_dividend: '月度分红', platform_retained: '平台留存' }; return labels[value] || (value ? '其他账目' : '账目暂不可用') },
     formatStatus(row, col, value) { const item = this.statuses.find(s => s.value === value); return item ? item.label : '状态暂不可用' },
-    sourceTypeLabel(row) { const labels = { referral_income: '推荐奖励', car_order_commission: '购车订单佣金', car_order_service_fee: '购车交付服务费', accessory_order_commission: '配件订单佣金', charging_order_commission: '充电订单佣金', maintenance_order_commission: '维保订单佣金', rescue_order_commission: '道路救援佣金', insurance_policy_commission: '保险保单佣金', settlement_tax: '结算扣税', manual_adjustment: '人工调账', manual_recovery: '人工追偿' }; const referralLabels = { car_order_bonus: '推荐下单奖励', car_delivery_bonus: '推荐交付奖励', store_sign_bonus: '荐店奖励', store_referral_10000: '荐店奖励', store_referral_30000: '荐店奖励', debt_recovery: '推荐奖励追偿' }; return row && ((row.sourceType === 'referral_income' && referralLabels[row.referralRewardType]) || row.sourceTypeLabel || labels[row.sourceType]) || '其他来源' },
-    sourceSummary(row) { return row && (row.sourceSummary || row.displayBusinessNo || row.sourceNo) || '暂无来源信息' },
+    sourceTypeLabel(row) {
+      const labels = {
+        car_order_commission: '购车订单佣金', car_order_salesman_reward: '业务员下单提成', car_order_service_fee: '购车交付服务费',
+        accessory_order_commission: '配件订单佣金', charging_order_commission: '充电订单佣金', maintenance_order_commission: '维保订单佣金',
+        rescue_order_commission: '道路救援佣金', insurance_policy_commission: '保险保单佣金', income_allocation: '订单收益归属',
+        income_allocation_recovery: '订单收益追偿', monthly_agent_dividend: '月度代理分红', team_dividend_recovery: '团队分红追偿',
+        settlement_tax: '结算扣税', manual_adjustment: '人工调账', manual_recovery: '人工追偿', commission_recovery: '佣金追偿抵扣',
+        free_car_commission_recovery: '赠车订单佣金追偿'
+      }
+      const referralLabels = {
+        car_order_bonus: '推荐下单奖励', car_delivery_bonus: '推荐交付奖励', store_sign_bonus: '荐店奖励',
+        store_referral_10000: '荐店奖励', store_referral_30000: '荐店奖励', manager_bonus: '营销主管奖励',
+        debt_recovery: '推荐奖励追偿', province_car_reward: '省级购车奖励', province_new_store_reward: '省级新店奖励',
+        milestone_bonus: '推荐里程碑奖励', milestone_paid_installment_refund: '贷款推荐还款奖励', reverse: '推荐收益冲正'
+      }
+      if (!row) return '来源类型待补充'
+      const context = row.sourceContext || {}
+      const subtype = context.sourceSubtype || row.referralRewardType
+      if (row.sourceType === 'referral_income') return referralLabels[subtype] || (context.relatedEntityType === 'store' ? '荐店奖励' : (row.sourceTypeLabel && row.sourceTypeLabel !== '其他来源' ? row.sourceTypeLabel : '推荐收益类型待补充'))
+      if (row.sourceType === 'income_allocation' && labels[subtype]) return labels[subtype]
+      if (row.sourceTypeLabel && row.sourceTypeLabel !== '其他来源') return row.sourceTypeLabel
+      return labels[row.sourceType] || '来源类型待补充'
+    },
+    sourceBusinessTypeLabel(row) {
+      if (!row) return '业务类型待补充'
+      if (row.businessTypeLabel && row.businessTypeLabel !== '其他业务') return row.businessTypeLabel
+      const bySource = {
+        income_allocation: '订单收益归属', income_allocation_recovery: '订单收益追偿', monthly_agent_dividend: '月度分红',
+        team_dividend_recovery: '团队分红追偿', settlement_tax: '结算扣税', manual_adjustment: '人工财务调整',
+        manual_recovery: '人工财务追偿', commission_recovery: '佣金追偿', free_car_commission_recovery: '赠车订单佣金追偿'
+      }
+      const byBusiness = { new_car: '新车销售', used_car: '二手车', accessory: '配件', charging: '充电', after_sale: '售后服务', insurance: '保险', referral: '推荐奖励', tax_withholding: '结算扣税' }
+      return bySource[row.sourceType] || byBusiness[row.businessType] || (row.businessType ? `业务类型待补充（${row.businessType}）` : '业务类型待补充')
+    },
+    sourceSummary(row) {
+      if (!row) return '来源编号缺失'
+      const context = row.sourceContext || {}
+      if (row.sourceType === 'monthly_agent_dividend' && context.periodMonth && context.dividendBatchNo) return `${context.periodMonth} 分红批次：${context.dividendBatchNo}`
+      const businessNo = context.orderNo || context.storeName || context.policyNo || context.settlementNo || context.dividendBatchNo || context.targetLedgerNo || context.businessNo || row.displayBusinessNo || row.sourceNo
+      let missingText = ''
+      if (context.relatedRecordExists === false) {
+        const entityLabels = { order: '关联订单', store: '关联门店', policy: '关联保单', settlement: '关联结算单', dividend_batch: '关联分红批次', ledger: '目标台账' }
+        missingText = `${entityLabels[context.relatedEntityType] || '关联业务记录'}不存在`
+      } else if (context.sourceRecordExists === false) {
+        missingText = '关联来源记录不存在'
+      }
+      if (missingText) return businessNo ? `${missingText}：${businessNo}` : `${missingText}（来源记录ID ${row.sourceId || '-'}）`
+      return businessNo || (row.sourceId ? `来源记录ID ${row.sourceId}` : '来源编号缺失')
+    },
+    sourceBusinessNo(row) {
+      if (!row) return ''
+      const context = row.sourceContext || {}
+      return row.displayBusinessNo || context.orderNo || context.storeName || context.policyNo || context.settlementNo || context.dividendBatchNo || context.targetLedgerNo || context.businessNo || row.sourceNo || ''
+    },
+    sourceNumberUnavailableText(row) {
+      return row && row.sourceId ? `业务编号缺失（来源记录ID ${row.sourceId}）` : '来源编号缺失'
+    },
+    sourceBusinessNoLabel(row) {
+      if (row && row.displayBusinessNoLabel) return row.displayBusinessNoLabel
+      const context = row && row.sourceContext || {}
+      const labels = { order: '订单号', store: '门店名称', policy: '保单号', settlement: '结算单号', dividend_batch: '分红批次号', ledger: '目标台账号' }
+      if (context.orderNo) return '订单号'
+      if (context.storeName) return '门店名称'
+      if (context.policyNo) return '保单号'
+      if (context.settlementNo) return '结算单号'
+      if (context.dividendBatchNo) return '分红批次号'
+      if (context.targetLedgerNo) return '目标台账号'
+      return labels[context.relatedEntityType] || '来源业务号'
+    },
+    allocationSourceBusinessLabel(row) { const sourceType = row && row.sourceType; const option = this.allocationSourceOptions.find(item => item.value !== '__unclassified__' && (item.value === sourceType || (item.aliases || []).includes(sourceType))); return option ? option.label : this.allocationSourceOptions.find(item => item.value === '__unclassified__').label },
+    allocationActivationBlockerText(row) {
+      const labels = {
+        UNSUPPORTED_SOURCE_TYPE: '来源业务暂不支持此生效入口',
+        UNSUPPORTED_SETTLEMENT_MODE: '当前不是逐单结算归属',
+        UNSUPPORTED_VISIBILITY_SCOPE: '收益归属范围不支持当前入口',
+        UNSUPPORTED_BENEFICIARY_LEVEL: '受益层级不支持当前入口',
+        LEDGER_ALREADY_LINKED: '已关联收益台账，需核查状态一致性',
+        BATCH_ALREADY_LINKED: '已关联分红批次，需核查状态一致性',
+        INVALID_AMOUNT: '结算金额缺失或不是正数',
+        ATTRIBUTION_SNAPSHOT_MISSING: '缺少下单时的收益归属快照',
+        ORDER_ID_MISSING: '缺少来源订单编号',
+        ORDER_NOT_FOUND: '来源订单不存在',
+        ORDER_CANCELLED: '订单已取消',
+        ORDER_NOT_COMPLETED: '订单尚未完成',
+        CONTRACT_NOT_SIGNED: '购车合同尚未签署',
+        FINAL_PAYMENT_NOT_PAID: '购车尾款尚未支付',
+        VEHICLE_NOT_DELIVERED: '车辆尚未交付',
+        COMMISSION_DISABLED: '该订单不符合计佣资格',
+        RECONCILIATION_DID_NOT_ADVANCE: '条件已满足但重算未推进，请联系财务核查'
+      }
+      const codes = row && Array.isArray(row.activationBlockerCodes) ? row.activationBlockerCodes : []
+      if (codes.length) return codes.map(code => labels[code] || code).join('；')
+      return row && row.canActivateImmediately ? '生效条件已满足，可重新校验' : '阻塞原因暂不可用，请联系财务核查'
+    },
+
     formatProfitCategory(row, col, value) { const item = this.profitCategories.find(s => s.value === value); return item ? item.label : value },
+    profitSourceTypeOptions() {
+      const currentSourceType = this.profitForm && this.profitForm.sourceType
+      if (!currentSourceType || this.profitSourceTypes.some(item => item.value === currentSourceType)) return this.profitSourceTypes
+      // 历史草稿可能带有当前选项表未覆盖的来源编码；保留原值供保存时回传，但界面统一显示中文兜底文案。
+      return [...this.profitSourceTypes, { label: '其他历史来源', value: currentSourceType }]
+    },
     profitStatusLabel(value) { return value === 'confirmed' ? '已确认' : value === 'reversed' ? '已冲正' : '资料不完整' },
     formatRoleLevel(row, col, value) { const item = this.roleLevels.find(s => s.value === value); return value === 'all' ? '全部角色' : item ? item.label : value },
     formatAllocationStatus(row, col, value) { const item = this.allocationStatuses.find(s => s.value === value); return item ? item.label : value },
@@ -377,7 +488,7 @@ export default {
     loadOverview() { getFinanceOverview().then(res => { this.overview = res.data || {} }) },
     loadLedgers() { this.clearLedgerSelection(); this.sourceDetailCache = {}; this.sourceDetail = {}; this.sourceTechnicalTraceActive = []; this.sourceDetailVisible = false; this.loading = true; listFinanceLedgers(this.query).then(res => { const page = res.data || {}; this.ledgers = page.records || []; this.total = Number(page.total || 0) }).finally(() => { this.loading = false }) },
     openLedgerSourceDetail(row) { if (!row || !row.id) return; this.sourceTechnicalTraceActive = []; const cached = this.sourceDetailCache[row.id]; if (cached) { this.sourceDetail = cached; this.sourceDetailVisible = true; return } this.sourceDetail = {}; this.sourceDetailVisible = true; this.sourceDetailLoading = true; getFinanceLedgerSourceDetail(row.id).then(res => { const detail = res.data || {}; this.$set(this.sourceDetailCache, row.id, detail); this.sourceDetail = detail }).catch(() => { this.sourceDetailVisible = false; this.$modal.msgError('来源详情加载失败，请稍后重试') }).finally(() => { this.sourceDetailLoading = false }) },
-    copySourceBusinessNo() { const value = this.sourceDetail && this.sourceDetail.displayBusinessNo; if (!value) return; const done = () => this.$modal.msgSuccess('业务编号已复制'); if (navigator.clipboard && window.isSecureContext) { navigator.clipboard.writeText(value).then(done).catch(() => this.fallbackCopy(value, done)) } else { this.fallbackCopy(value, done) } },
+    copySourceBusinessNo() { const value = this.sourceBusinessNo(this.sourceDetail); if (!value) return; const done = () => this.$modal.msgSuccess('业务编号已复制'); if (navigator.clipboard && window.isSecureContext) { navigator.clipboard.writeText(value).then(done).catch(() => this.fallbackCopy(value, done)) } else { this.fallbackCopy(value, done) } },
     fallbackCopy(value, done) { const input = document.createElement('textarea'); input.value = value; input.setAttribute('readonly', 'readonly'); input.style.position = 'fixed'; input.style.opacity = '0'; document.body.appendChild(input); input.select(); try { document.execCommand('copy'); done() } finally { document.body.removeChild(input) } },
     openSourceBusiness() { const detail = this.sourceDetail || {}; if (!detail.sourceRouteName) { this.$modal.msgError('暂无可用业务记录'); return }; const query = Object.keys(detail.sourceRouteQuery || {}).reduce((result, key) => { const value = detail.sourceRouteQuery[key]; if (value !== null && value !== undefined && value !== '') result[key] = String(value); return result }, {}); this.sourceDetailVisible = false; this.$router.push({ name: detail.sourceRouteName, query }).catch(() => { this.$modal.msgError('业务记录页面打开失败，请检查菜单权限') }) },
     loadSettlements() { this.settlementLoading = true; listFinanceSettlements(this.settlementQuery).then(res => { const page = res.data || {}; this.settlements = page.records || []; this.settlementTotal = Number(page.total || 0); const id = Number(this.$route.query.settlementId); if (this.activeTab === 'settlement' && Number.isSafeInteger(id) && id > 0) this.openSettlementDetail({ id }) }).finally(() => { this.settlementLoading = false }) },
@@ -391,7 +502,24 @@ export default {
       this.vehicleProfitLoading = true
       getVehicleProfit(orderId).then(res => { this.vehicleProfit = res.data || { carOrderId: orderId, items: [] } }).finally(() => { this.vehicleProfitLoading = false })
     },
-    loadAllocations() { this.allocationLoading = true; const query = { ...this.allocationQuery, beginTime: this.allocationDateRange[0], endTime: this.allocationDateRange[1] }; listIncomeAllocations(query).then(res => { const page = res.data || {}; this.allocations = page.records || []; this.allocationTotal = Number(page.total || 0) }).finally(() => { this.allocationLoading = false }) },
+    loadAllocations() { this.allocationLoading = true; const selectedSource = this.allocationQuery.sourceType; const query = { ...this.allocationQuery, sourceType: selectedSource === '__unclassified__' ? undefined : selectedSource, unclassifiedSource: selectedSource === '__unclassified__', beginTime: this.allocationDateRange[0], endTime: this.allocationDateRange[1] }; listIncomeAllocations(query).then(res => { const page = res.data || {}; this.allocations = page.records || []; this.allocationTotal = Number(page.total || 0) }).finally(() => { this.allocationLoading = false }) },
+    activatePendingAllocation(row) {
+      if (!row || !row.canActivateImmediately) return this.$modal.msgError(this.allocationActivationBlockerText(row || {}))
+      this.$confirm(`将重新校验订单 ${row.orderNo || row.orderId}。只有合同签署、尾款支付、车辆交付和订单完成条件均满足时才会生效，不会跳过业务校验。`, '确认校验并立即生效', { type: 'warning', closeOnClickModal: false })
+        .then(() => activatePendingIncomeAllocation(row.id))
+        .then(res => {
+          const updated = res.data || {}
+          if (updated.allocationStatus === 'pending') {
+            this.$modal.msgError(this.allocationActivationBlockerText(updated))
+          } else if (updated.allocationStatus === 'eligible' && updated.ledgerId) {
+            this.$modal.msgSuccess('收益归属已生效并关联台账')
+          } else {
+            this.$modal.msgInfo('收益归属状态已变化，列表已刷新')
+          }
+          this.loadAllocations()
+        })
+        .catch(() => {})
+    },
     loadDividendBatches() { this.dividendLoading = true; listDividendBatches(this.dividendQuery).then(res => { const page = res.data || {}; this.dividendBatches = page.records || []; this.dividendTotal = Number(page.total || 0) }).finally(() => { this.dividendLoading = false }) },
     loadTaxRules() { this.taxLoading = true; listTaxRules().then(res => { this.taxRules = res.data || [] }).finally(() => { this.taxLoading = false }) },
     loadFixedCommission() { this.fixedCommissionLoading = true; getFixedCommissionRule().then(res => { const rule = res.data || {}; this.fixedCommissionForm = { ...this.fixedCommissionForm, ...rule, fixedNewCarCommissionEnabled: rule.fixedNewCarCommissionEnabled !== false, salesmanDirectRewardYuan: Number(rule.salesmanDirectRewardCents || 0) / 100, storeDirectRewardYuan: Number(rule.storeDirectRewardCents || 0) / 100, storeAssistRewardYuan: Number(rule.storeAssistRewardCents || 0) / 100, managerRewardYuan: Number(rule.managerRewardCents || 0) / 100, provinceCarDividendYuan: Number(rule.provinceCarDividendCents || 0) / 100, cityCarDividendYuan: Number(rule.cityCarDividendCents || 0) / 100, districtCarDividendYuan: Number(rule.districtCarDividendCents || 0) / 100 } }).finally(() => { this.fixedCommissionLoading = false }) },

@@ -23,10 +23,11 @@ export function getCarOrder(id) {
   })
 }
 
-export function claimCarOrder(id) {
+export function claimCarOrder(id, data) {
   return request({
     url: '/order/' + id + '/claim',
-    method: 'post'
+    method: 'post',
+    data
   })
 }
 

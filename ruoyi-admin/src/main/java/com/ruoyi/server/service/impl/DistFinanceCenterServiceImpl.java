@@ -14,6 +14,8 @@ import com.ruoyi.server.entity.domain.BusinessOutbox;
 import com.ruoyi.server.entity.domain.CarInsurancePolicy;
 import com.ruoyi.server.entity.domain.DistFinanceLedger;
 import com.ruoyi.server.entity.domain.DistIncomeAllocation;
+import com.ruoyi.server.entity.domain.DistDividendBatch;
+import com.ruoyi.server.entity.domain.DistDividendBatchItem;
 import com.ruoyi.server.entity.domain.DistFinanceSettlement;
 import com.ruoyi.server.entity.domain.DistFinanceWithdrawal;
 import com.ruoyi.server.entity.domain.DistFinanceWithdrawalItem;
@@ -61,6 +63,7 @@ import com.ruoyi.server.entity.vo.WithdrawalTransferResult;
 import com.ruoyi.server.entity.vo.FinanceOverviewVO;
 import com.ruoyi.server.entity.vo.FinanceReconciliationVO;
 import com.ruoyi.server.entity.vo.FinanceLedgerVO;
+import com.ruoyi.server.entity.vo.FinanceLedgerSourceContextVO;
 import com.ruoyi.server.entity.vo.FinanceLedgerSourceDetailVO;
 import com.ruoyi.server.entity.vo.FinanceSettlementVO;
 import com.ruoyi.server.entity.vo.FinanceWithdrawalVO;
@@ -71,6 +74,9 @@ import com.ruoyi.server.entity.vo.FinanceSettlementTaxItemVO;
 import com.ruoyi.server.entity.vo.AppWithdrawalPayoutActionVO;
 import com.ruoyi.server.entity.vo.DistReportOverviewVO;
 import com.ruoyi.server.mapper.DistFinanceLedgerMapper;
+import com.ruoyi.server.mapper.DistIncomeAllocationMapper;
+import com.ruoyi.server.mapper.DistDividendBatchItemMapper;
+import com.ruoyi.server.mapper.DistDividendBatchMapper;
 import com.ruoyi.server.mapper.DistFinanceSettlementMapper;
 import com.ruoyi.server.mapper.DistFinanceWithdrawalMapper;
 import com.ruoyi.server.mapper.DistFinanceWithdrawalItemMapper;
@@ -153,6 +159,9 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
     private static final String AUTO_COMMISSION_SETTLEMENT_OPERATOR = "delivery-auto-settlement";
 
     private final DistFinanceLedgerMapper ledgerMapper;
+    private final DistIncomeAllocationMapper incomeAllocationMapper;
+    private final DistDividendBatchItemMapper dividendBatchItemMapper;
+    private final DistDividendBatchMapper dividendBatchMapper;
     private final DistFinanceSettlementMapper settlementMapper;
     private final DistFinanceWithdrawalMapper withdrawalMapper;
     private final DistFinanceSettlementTaxItemMapper settlementTaxItemMapper;
@@ -881,29 +890,221 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
 
     /** 列表只返回稳定、可读的摘要；完整来源信息按行懒加载，避免把内部来源键作为阅读入口。 */
     private void enrichLedgerSourceSummaries(List<FinanceLedgerVO> records) {
-        if (records == null) return;
+        if (records == null || records.isEmpty()) return;
         Map<Long, DistReferralIncomeDetail> referralIncomes = loadReferralIncomeDetails(records);
+        Map<Long, DistReferralRecord> referrals = loadReferralRecords(referralIncomes);
+        Map<Long, DistIncomeAllocation> allocations = loadIncomeAllocations(records);
+        Map<Long, CarOrder> orders = loadLedgerSourceCarOrders(records, referralIncomes, referrals, allocations);
+        Map<Long, DistStore> stores = loadLedgerSourceStores(records, referralIncomes, referrals);
+        Map<Long, Map<String, Object>> commissionRecoveries = loadCommissionRecoveryContexts(records);
+        Map<Long, Map<String, Object>> teamRecoveries = loadTeamDividendRecoveryContexts(records);
         records.forEach(item -> {
-            DistReferralIncomeDetail income = referralIncomes.get(item.getSourceId());
+            DistReferralIncomeDetail income = item.getSourceId() == null ? null : referralIncomes.get(item.getSourceId());
+            DistReferralRecord referral = income == null || income.getReferralRecordId() == null ? null : referrals.get(income.getReferralRecordId());
+            DistIncomeAllocation allocation = item.getSourceId() == null ? null : allocations.get(item.getSourceId());
+            FinanceLedgerSourceContextVO context = ledgerSourceContext(item, income, referral, allocation, orders, stores,
+                commissionRecoveries, teamRecoveries);
+            item.setSourceContext(context);
             item.setSourceTypeLabel(sourceTypeLabel(item.getSourceType(), income == null ? null : income.getIncomeType()));
-            String summary = switch (StringUtils.defaultString(item.getSourceType())) {
-                case "referral_income" -> referralIncomeSummary(income);
-                case "manual_adjustment" -> "人工调账记录";
-                case "manual_recovery" -> "人工追偿记录";
-                case "commission_recovery" -> "佣金追偿记录 #" + item.getSourceId();
-                case "car_order_commission", "car_order_service_fee" -> "购车业务记录";
-                case "accessory_order_commission" -> "配件订单记录";
-                case "charging_order_commission" -> "充电订单记录";
-                case "maintenance_order_commission" -> "维保订单记录";
-                case "rescue_order_commission" -> "道路救援记录";
-                case "insurance_policy_commission" -> "保险保单记录";
-                default -> "暂无来源信息";
-            };
-            item.setSourceSummary(summary);
+            item.setSourceSummary(firstPresent(contextSummary(context, item.getSourceType()),
+                item.getSourceNo(), item.getSourceId() == null ? null : String.valueOf(item.getSourceId())));
         });
     }
 
-    /** 批量加载推荐收益明细，保证列表标签按真实奖励类型展示且避免逐行 N+1 查询。 */
+    /** 推荐收益的来源号是收益明细号，不是订单号；列表需批量补齐推荐记录和业务订单关联。 */
+    private Map<Long, DistReferralRecord> loadReferralRecords(Map<Long, DistReferralIncomeDetail> incomes) {
+        List<Long> ids = incomes.values().stream().map(DistReferralIncomeDetail::getReferralRecordId)
+            .filter(Objects::nonNull).distinct().toList();
+        if (ids.isEmpty()) return Map.of();
+        return indexById(referralRecordService.listByIds(ids), DistReferralRecord::getId);
+    }
+
+    private Map<Long, DistIncomeAllocation> loadIncomeAllocations(List<FinanceLedgerVO> records) {
+        List<Long> ids = records.stream()
+            .filter(item -> "income_allocation".equals(item.getSourceType())
+                || "income_allocation_recovery".equals(item.getSourceType()))
+            .map(FinanceLedgerVO::getSourceId).filter(Objects::nonNull).distinct().toList();
+        if (ids.isEmpty()) return Map.of();
+        return indexById(incomeAllocationMapper.selectBatchIds(ids), DistIncomeAllocation::getId);
+    }
+
+    private Map<Long, CarOrder> loadLedgerSourceCarOrders(List<FinanceLedgerVO> records,
+            Map<Long, DistReferralIncomeDetail> incomes, Map<Long, DistReferralRecord> referrals,
+            Map<Long, DistIncomeAllocation> allocations) {
+        Set<Long> ids = new HashSet<>();
+        records.stream().filter(item -> item.getSourceType() != null && Set.of("car_order_commission", "car_order_salesman_reward", "car_order_service_fee")
+                .contains(item.getSourceType()))
+            .map(FinanceLedgerVO::getSourceId).filter(Objects::nonNull).forEach(ids::add);
+        incomes.values().stream().map(DistReferralIncomeDetail::getOrderId).filter(Objects::nonNull).forEach(ids::add);
+        referrals.values().stream().map(DistReferralRecord::getOrderId).filter(Objects::nonNull).forEach(ids::add);
+        allocations.values().stream().map(DistIncomeAllocation::getOrderId).filter(Objects::nonNull).forEach(ids::add);
+        if (ids.isEmpty()) return Map.of();
+        return indexById(carOrderService.listByIds(ids), CarOrder::getId);
+    }
+
+    private Map<Long, DistStore> loadLedgerSourceStores(List<FinanceLedgerVO> records,
+            Map<Long, DistReferralIncomeDetail> incomes, Map<Long, DistReferralRecord> referrals) {
+        Set<Long> ids = new HashSet<>();
+        records.stream().map(FinanceLedgerVO::getStoreId).filter(Objects::nonNull).forEach(ids::add);
+        incomes.values().stream().map(DistReferralIncomeDetail::getStoreId).filter(Objects::nonNull).forEach(ids::add);
+        referrals.values().stream().map(DistReferralRecord::getRefereeStoreId).filter(Objects::nonNull).forEach(ids::add);
+        if (ids.isEmpty()) return Map.of();
+        return indexById(distStoreService.listByIds(ids), DistStore::getId);
+    }
+
+    private Map<Long, Map<String, Object>> loadCommissionRecoveryContexts(List<FinanceLedgerVO> records) {
+        if (commissionRecoveryService == null) return Map.of();
+        List<Long> ids = records.stream().filter(item -> "commission_recovery".equals(item.getSourceType()))
+            .map(FinanceLedgerVO::getSourceId).filter(Objects::nonNull).distinct().toList();
+        return ids.isEmpty() ? Map.of() : commissionRecoveryService.sourceContexts(ids);
+    }
+
+    private Map<Long, Map<String, Object>> loadTeamDividendRecoveryContexts(List<FinanceLedgerVO> records) {
+        List<Long> ids = records.stream().filter(item -> "team_dividend_recovery".equals(item.getSourceType()))
+            .map(FinanceLedgerVO::getSourceId).filter(Objects::nonNull).distinct().toList();
+        return ids.isEmpty() ? Map.of() : teamDividendRecoveryService.sourceContexts(ids);
+    }
+    private FinanceLedgerSourceContextVO ledgerSourceContext(FinanceLedgerVO ledger,
+            DistReferralIncomeDetail income, DistReferralRecord referral, DistIncomeAllocation allocation,
+            Map<Long, CarOrder> orders, Map<Long, DistStore> stores,
+            Map<Long, Map<String, Object>> commissionRecoveries, Map<Long, Map<String, Object>> teamRecoveries) {
+        FinanceLedgerSourceContextVO context = new FinanceLedgerSourceContextVO();
+        context.setSourceSubtype(ledger.getSourceType());
+        context.setBusinessNo(ledger.getSourceNo());
+        String sourceType = StringUtils.defaultString(ledger.getSourceType());
+        switch (sourceType) {
+            case "referral_income" -> {
+                if (income == null) {
+                    context.setSourceRecordExists(false);
+                    return context;
+                }
+                context.setSourceRecordExists(true);
+                context.setSourceSubtype(income.getIncomeType());
+                context.setBusinessNo(firstPresent(referral == null ? null : referral.getBusinessNo(), income.getBusinessNo()));
+                boolean storeReferral = isStoreReferralIncome(income, referral);
+                if (storeReferral) {
+                    Long storeId = firstNonNull(referral == null ? null : referral.getRefereeStoreId(),
+                        income.getStoreId(), ledger.getStoreId());
+                    context.setStoreId(storeId);
+                    context.setStoreName(firstPresent(storeId != null && stores.get(storeId) != null ? stores.get(storeId).getStoreName() : null,
+                        referral == null ? null : referral.getStoreName()));
+                    context.setRelatedEntityType("store");
+                    if (storeId != null && StringUtils.isEmpty(context.getStoreName())) {
+                        context.setRelatedRecordExists(false);
+                    }
+                    return context;
+                }
+                Long orderId = firstNonNull(income.getOrderId(), referral == null ? null : referral.getOrderId());
+                context.setOrderId(orderId);
+                context.setOrderNo(firstPresent(referral == null ? null : referral.getOrderNo(),
+                    orderId != null && orders.get(orderId) != null ? orders.get(orderId).getOrderNo() : null));
+                if (orderId != null) {
+                    context.setRelatedEntityType("order");
+                    context.setRelatedRecordExists(orders.containsKey(orderId));
+                }
+            }
+            case "income_allocation", "income_allocation_recovery" -> {
+                if (allocation == null) {
+                    context.setSourceRecordExists(false);
+                    return context;
+                }
+                context.setSourceRecordExists(true);
+                context.setSourceSubtype(allocation.getSourceType());
+                context.setBusinessNo(firstPresent(allocation.getOrderNo(), ledger.getSourceNo()));
+                context.setOrderId(allocation.getOrderId());
+                context.setOrderNo(firstPresent(allocation.getOrderNo(),
+                    allocation.getOrderId() != null && orders.get(allocation.getOrderId()) != null ? orders.get(allocation.getOrderId()).getOrderNo() : null));
+                context.setStoreId(allocation.getStoreId());
+                if (allocation.getOrderId() != null) {
+                    context.setRelatedEntityType("order");
+                    context.setRelatedRecordExists(orders.containsKey(allocation.getOrderId()));
+                }
+            }
+            case "commission_recovery" -> fillRecoveryListContext(context, ledger, ledger.getSourceId() == null ? null : commissionRecoveries.get(ledger.getSourceId()), false);
+            case "team_dividend_recovery" -> fillRecoveryListContext(context, ledger, ledger.getSourceId() == null ? null : teamRecoveries.get(ledger.getSourceId()), true);
+            case "car_order_commission", "car_order_salesman_reward", "car_order_service_fee" -> {
+                CarOrder order = ledger.getSourceId() == null ? null : orders.get(ledger.getSourceId());
+                context.setSourceRecordExists(order != null);
+                context.setOrderId(ledger.getSourceId());
+                context.setOrderNo(order == null ? ledger.getSourceNo() : firstPresent(order.getOrderNo(), ledger.getSourceNo()));
+                context.setRelatedEntityType("order");
+                if (order != null) context.setRelatedRecordExists(true);
+            }
+            default -> { }
+        }
+        return context;
+    }
+
+    private void fillRecoveryListContext(FinanceLedgerSourceContextVO context, FinanceLedgerVO ledger,
+                                         Map<String, Object> recovery, boolean teamDividend) {
+        if (recovery == null) {
+            context.setSourceRecordExists(false);
+            return;
+        }
+        String originalSourceType = mapText(recovery, "source_type");
+        context.setSourceRecordExists(true);
+        context.setSourceSubtype("referral_income".equals(originalSourceType)
+            ? mapText(recovery, "referral_income_type") : originalSourceType);
+        context.setBusinessNo(firstPresent(mapText(recovery, teamDividend ? "order_no" : "event_key"), ledger.getSourceNo()));
+        context.setOrderId(mapLong(recovery, "order_id"));
+        context.setOrderNo(firstPresent(mapText(recovery, "car_order_no"), mapText(recovery, "order_no"), mapText(recovery, "allocation_order_no"),
+            mapText(recovery, "referral_order_no")));
+        context.setStoreName(mapText(recovery, "store_name"));
+        context.setPolicyId("insurance_policy_commission".equals(originalSourceType) ? mapLong(recovery, "source_id") : null);
+        context.setPolicyNo(mapText(recovery, "policy_no"));
+        context.setDividendBatchId(mapLong(recovery, "batch_id"));
+        context.setDividendBatchNo(mapText(recovery, "batch_no"));
+        context.setPeriodMonth(mapLocalDate(recovery, "period_month"));
+        context.setTargetLedgerId(mapLong(recovery, "original_ledger_id"));
+        context.setTargetLedgerNo(mapText(recovery, "original_ledger_no"));
+        context.setReason(firstPresent(mapText(recovery, "confirmed_reason"), mapText(recovery, "reason")));
+        if ("referral_income".equals(originalSourceType)) {
+            context.setBusinessNo(firstPresent(mapText(recovery, "referral_record_business_no"),
+                mapText(recovery, "referral_business_no"), ledger.getSourceNo()));
+        }
+        if ("insurance_policy_commission".equals(originalSourceType)) {
+            context.setRelatedEntityType("policy");
+            context.setRelatedRecordExists(context.getPolicyNo() != null);
+        } else if (context.getOrderId() != null) {
+            context.setRelatedEntityType("order");
+            context.setRelatedRecordExists(context.getOrderNo() != null);
+        } else if (context.getStoreName() != null) {
+            context.setRelatedEntityType("store");
+            context.setRelatedRecordExists(null);
+        } else if (teamDividend && context.getDividendBatchId() != null) {
+            context.setRelatedEntityType("dividend_batch");
+            context.setRelatedRecordExists(context.getDividendBatchNo() != null);
+        }
+    }
+    private boolean isStoreReferralIncome(DistReferralIncomeDetail income, DistReferralRecord referral) {
+        String incomeType = income.getIncomeType();
+        boolean carOrderReward = "car_order_bonus".equals(incomeType) || "car_delivery_bonus".equals(incomeType);
+        return !carOrderReward && ("store".equals(referral == null ? null : referral.getReferralType())
+            || Set.of("store_sign_bonus", "store_referral_10000", "store_referral_30000", "province_new_store_reward")
+                .contains(StringUtils.defaultString(incomeType)));
+    }
+
+    private String contextSummary(FinanceLedgerSourceContextVO context, String sourceType) {
+        if ("referral_income".equals(sourceType)) {
+            return firstPresent(context.getOrderNo(), context.getStoreName(), context.getBusinessNo());
+        }
+        if ("income_allocation".equals(sourceType) || "income_allocation_recovery".equals(sourceType)) {
+            return firstPresent(context.getOrderNo(), context.getBusinessNo());
+        }
+        return firstPresent(context.getOrderNo(), context.getStoreName(), context.getPolicyNo(),
+            context.getSettlementNo(), context.getDividendBatchNo(), context.getTargetLedgerNo(), context.getBusinessNo());
+    }
+
+    private Long firstNonNull(Long... values) {
+        for (Long value : values) if (value != null) return value;
+        return null;
+    }
+
+    private <T> Map<Long, T> indexById(List<T> rows, Function<T, Long> idGetter) {
+        if (rows == null || rows.isEmpty()) return Map.of();
+        return rows.stream().filter(row -> idGetter.apply(row) != null)
+            .collect(Collectors.toMap(idGetter, Function.identity(), (left, right) -> left));
+    }
     private Map<Long, DistReferralIncomeDetail> loadReferralIncomeDetails(List<FinanceLedgerVO> records) {
         List<Long> ids = records.stream()
             .filter(item -> "referral_income".equals(item.getSourceType()))
@@ -937,25 +1138,23 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
         FinanceLedgerSourceDetailVO result = baseSourceDetail(ledger);
         switch (StringUtils.defaultString(ledger.getSourceType())) {
             case "referral_income" -> fillReferralIncomeSource(result, ledger);
-            case "car_order_commission", "car_order_service_fee" -> fillCarOrderSource(result, ledger);
+            case "car_order_commission", "car_order_salesman_reward", "car_order_service_fee" -> fillCarOrderSource(result, ledger);
             case "accessory_order_commission" -> fillAccessoryOrderSource(result, ledger);
             case "charging_order_commission" -> fillChargingOrderSource(result, ledger);
             case "maintenance_order_commission" -> fillMaintenanceOrderSource(result, ledger);
             case "rescue_order_commission" -> fillRescueOrderSource(result, ledger);
             case "insurance_policy_commission" -> fillInsurancePolicySource(result, ledger);
-            case "manual_adjustment", "manual_recovery" -> {
-                result.setSourceExists(true);
-                result.setSourceSummary("人工财务调整记录");
-                result.setSourceStatus("recorded");
-                result.setSourceStatusLabel("已登记");
+            case "manual_adjustment", "manual_recovery" -> fillManualAdjustmentSource(result, ledger);
+            case "income_allocation", "income_allocation_recovery" -> fillIncomeAllocationSource(result, ledger);
+            case "monthly_agent_dividend" -> fillMonthlyDividendSource(result, ledger);
+            case "team_dividend_recovery" -> fillTeamDividendRecoverySource(result, ledger);
+            case "settlement_tax" -> fillSettlementTaxSource(result, ledger);
+            case "commission_recovery" -> fillCommissionRecoverySource(result, ledger);
+            case "free_car_commission_recovery" -> fillFreeCarCommissionRecoverySource(result, ledger);
+            default -> {
+                // 未登记类型不代表业务记录不存在；保留原始来源号和技术追溯字段，交由页面提示类型待补充。
+                result.setSourceSummary(ledger.getSourceNo());
             }
-            case "commission_recovery" -> {
-                result.setSourceExists(true);
-                result.setSourceSummary("佣金追偿记录 #" + ledger.getSourceId());
-                result.setSourceStatus("recorded");
-                result.setSourceStatusLabel("已登记");
-            }
-            default -> markUnavailableSource(result);
         }
         return result;
     }
@@ -966,6 +1165,7 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
         result.setSourceType(ledger.getSourceType());
         result.setSourceTypeLabel(sourceTypeLabel(ledger.getSourceType()));
         result.setSourceNo(ledger.getSourceNo());
+        result.setSourceContext(baseSourceContext(ledger));
         result.setBusinessType(ledger.getBusinessType());
         result.setBusinessTypeLabel(businessTypeLabel(ledger.getBusinessType()));
         result.setStoreId(ledger.getStoreId());
@@ -1006,68 +1206,446 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
         return result;
     }
 
+    private FinanceLedgerSourceContextVO baseSourceContext(DistFinanceLedger ledger) {
+        FinanceLedgerSourceContextVO context = new FinanceLedgerSourceContextVO();
+        context.setSourceSubtype(ledger.getSourceType());
+        context.setBusinessNo(ledger.getSourceNo());
+        return context;
+    }
+
+    private void fillManualAdjustmentSource(FinanceLedgerSourceDetailVO result, DistFinanceLedger ledger) {
+        DistFinanceLedger target = ledger.getSourceId() == null ? null : ledgerMapper.selectById(ledger.getSourceId());
+        FinanceLedgerSourceContextVO context = result.getSourceContext();
+        context.setSourceRecordExists(true);
+        context.setTargetLedgerId(ledger.getSourceId());
+        context.setTargetLedgerNo(target == null ? ledger.getSourceNo() : target.getLedgerNo());
+        context.setRelatedEntityType("ledger");
+        context.setRelatedRecordExists(target != null);
+        context.setReason(adjustmentReason(ledger));
+        result.getAudit().put("targetLedgerId", ledger.getSourceId());
+        result.getAudit().put("targetLedgerNo", context.getTargetLedgerNo());
+        if (context.getReason() != null) result.getAudit().put("adjustmentReason", context.getReason());
+        result.setSourceExists(true);
+        result.setSourceSummary(firstPresent(context.getTargetLedgerNo(), ledger.getSourceNo()));
+        result.setDisplayBusinessNo(firstPresent(context.getTargetLedgerNo(), ledger.getSourceNo()));
+        result.setDisplayBusinessNoLabel("目标台账编号");
+        result.setSourceStatus("recorded");
+        result.setSourceStatusLabel("已登记");
+    }
+
+    private String adjustmentReason(DistFinanceLedger ledger) {
+        if (StringUtils.isEmpty(ledger.getSnapshotJson())) return null;
+        try {
+            JsonNode payload = objectMapper.readTree(ledger.getSnapshotJson());
+            return payload.path("reason").isMissingNode() ? null : payload.path("reason").asText(null);
+        } catch (JsonProcessingException exception) {
+            log.warn("解析财务调账来源快照失败，ledgerId={}", ledger.getId());
+            return null;
+        }
+    }
+
+    private void fillMonthlyDividendSource(FinanceLedgerSourceDetailVO result, DistFinanceLedger ledger) {
+        DistDividendBatchItem item = ledger.getSourceId() == null ? null : dividendBatchItemMapper.selectById(ledger.getSourceId());
+        if (item == null) { markUnavailableSource(result); return; }
+        DistDividendBatch batch = item.getBatchId() == null ? null : dividendBatchMapper.selectById(item.getBatchId());
+        FinanceLedgerSourceContextVO context = result.getSourceContext();
+        context.setSourceRecordExists(true);
+        context.setDividendBatchId(item.getBatchId());
+        context.setDividendBatchNo(batch == null ? ledger.getSourceNo() : firstPresent(batch.getBatchNo(), ledger.getSourceNo()));
+        context.setPeriodMonth(batch == null ? null : batch.getPeriodMonth());
+        context.setBusinessNo(context.getDividendBatchNo());
+        context.setRelatedEntityType("dividend_batch");
+        context.setRelatedRecordExists(batch != null);
+        result.setSourceExists(true);
+        result.setSourceSummary(context.getDividendBatchNo());
+        result.setDisplayBusinessNo(context.getDividendBatchNo());
+        result.setDisplayBusinessNoLabel("分红批次号");
+        result.setSourceStatus(item.getItemStatus());
+        result.setSourceStatusLabel(dividendItemStatusLabel(item.getItemStatus()));
+        result.getAudit().put("dividendBatchItemId", item.getId());
+        result.getAudit().put("dividendBatchId", item.getBatchId());
+    }
+
+    private String dividendItemStatusLabel(String status) {
+        return switch (StringUtils.defaultString(status)) {
+            case "draft" -> "待审核";
+            case "paid", "settled" -> "已入账";
+            case "reversed" -> "已冲正";
+            default -> "分红项状态：" + StringUtils.defaultString(status, "未知");
+        };
+    }
+
+    private void fillTeamDividendRecoverySource(FinanceLedgerSourceDetailVO result, DistFinanceLedger ledger) {
+        Map<String, Object> recovery;
+        try {
+            recovery = teamDividendRecoveryService.detail(ledger.getSourceId());
+        } catch (ServiceException exception) {
+            markUnavailableSource(result);
+            return;
+        }
+        FinanceLedgerSourceContextVO context = result.getSourceContext();
+        context.setSourceRecordExists(true);
+        context.setSourceSubtype(mapText(recovery, "source_type"));
+        context.setOrderId(firstNonNull(mapLong(recovery, "order_id"), mapLong(recovery, "allocation_order_id")));
+        context.setOrderNo(firstPresent(mapText(recovery, "order_no"), ledger.getSourceNo()));
+        context.setDividendBatchId(mapLong(recovery, "batch_id"));
+        context.setDividendBatchNo(firstPresent(mapText(recovery, "batch_no"), ledger.getSourceNo()));
+        context.setPeriodMonth(mapLocalDate(recovery, "period_month"));
+        context.setBusinessNo(firstPresent(context.getOrderNo(), context.getDividendBatchNo()));
+        context.setReason(mapText(recovery, "reason"));
+        context.setRelatedEntityType(context.getOrderId() == null ? "dividend_batch" : "order");
+        context.setRelatedRecordExists(context.getOrderId() == null ? null : carOrderService.getById(context.getOrderId()) != null);
+        result.setSourceExists(true);
+        result.setSourceSummary(firstPresent(context.getOrderNo(), context.getDividendBatchNo(), ledger.getSourceNo()));
+        result.setDisplayBusinessNo(result.getSourceSummary());
+        result.setDisplayBusinessNoLabel(context.getOrderId() == null ? "分红批次号" : "购车订单号");
+        result.setSourceStatus(mapText(recovery, "recovery_status"));
+        result.setSourceStatusLabel(recoveryStatusLabel(mapText(recovery, "recovery_status")));
+        result.getAudit().put("teamDividendRecoveryId", ledger.getSourceId());
+        result.getAudit().put("allocationId", mapLong(recovery, "allocation_id"));
+        if (context.getOrderId() != null) {
+            CarOrder order = carOrderService.getById(context.getOrderId());
+            if (order != null) {
+                context.setOrderNo(firstPresent(order.getOrderNo(), context.getOrderNo()));
+                result.getAudit().put("carOrderId", order.getId());
+                setSourceRoute(result, "CarOrderAdmin", Map.of("id", order.getId()));
+            }
+        }
+    }
+
+    private String recoveryStatusLabel(String status) {
+        return switch (StringUtils.defaultString(status)) {
+            case "pending" -> "待财务确认";
+            case "confirmed" -> "已确认追偿";
+            case "recovered" -> "已完成追偿";
+            case "waived" -> "已豁免";
+            default -> "追偿状态：" + StringUtils.defaultString(status, "未知");
+        };
+    }
+
+    private void fillSettlementTaxSource(FinanceLedgerSourceDetailVO result, DistFinanceLedger ledger) {
+        DistFinanceSettlement settlement = ledger.getSourceId() == null ? null : settlementMapper.selectById(ledger.getSourceId());
+        if (settlement == null) { markUnavailableSource(result); return; }
+        FinanceLedgerSourceContextVO context = result.getSourceContext();
+        context.setSourceRecordExists(true);
+        context.setSettlementId(settlement.getId());
+        context.setSettlementNo(firstPresent(settlement.getSettlementNo(), ledger.getSourceNo()));
+        context.setBusinessNo(context.getSettlementNo());
+        context.setRelatedEntityType("settlement");
+        context.setRelatedRecordExists(true);
+        result.setSourceExists(true);
+        result.setSourceSummary(context.getSettlementNo());
+        result.setDisplayBusinessNo(context.getSettlementNo());
+        result.setDisplayBusinessNoLabel("结算单号");
+        result.setSourceStatus(settlement.getSettlementStatus());
+        result.setSourceStatusLabel(settlementStatusLabel(settlement.getSettlementStatus()));
+        result.getAudit().put("settlementId", settlement.getId());
+    }
+
+    private String settlementStatusLabel(String status) {
+        return switch (StringUtils.defaultString(status)) {
+            case "draft" -> "草稿";
+            case "confirmed" -> "已确认";
+            case "paid" -> "已付款";
+            case "cancelled" -> "已取消";
+            default -> "结算状态：" + StringUtils.defaultString(status, "未知");
+        };
+    }
+
+    private void fillCommissionRecoverySource(FinanceLedgerSourceDetailVO result, DistFinanceLedger ledger) {
+        if (commissionRecoveryService == null || ledger.getSourceId() == null) {
+            markUnavailableSource(result);
+            return;
+        }
+        Map<String, Object> recovery;
+        try {
+            recovery = commissionRecoveryService.detail(ledger.getSourceId());
+        } catch (ServiceException exception) {
+            markUnavailableSource(result);
+            return;
+        }
+        FinanceLedgerSourceContextVO context = result.getSourceContext();
+        context.setSourceRecordExists(true);
+        String originalSourceType = mapText(recovery, "source_type");
+        Long originalSourceId = mapLong(recovery, "source_id");
+        context.setSourceSubtype(originalSourceType);
+        context.setBusinessNo(firstPresent(mapText(recovery, "event_key"), ledger.getSourceNo()));
+        context.setTargetLedgerId(mapLong(recovery, "original_ledger_id"));
+        context.setTargetLedgerNo(mapText(recovery, "ledger_no"));
+        context.setReason(firstPresent(mapText(recovery, "confirmed_reason"), mapText(recovery, "reason")));
+        context.setOrderId(mapLong(recovery, "order_id"));
+        result.setSourceExists(true);
+        result.setSourceStatus(mapText(recovery, "recovery_status"));
+        result.setSourceStatusLabel(recoveryStatusLabel(mapText(recovery, "recovery_status")));
+        result.getAudit().put("commissionRecoveryId", ledger.getSourceId());
+        result.getAudit().put("originalLedgerId", context.getTargetLedgerId());
+
+        if ("insurance_policy_commission".equals(originalSourceType)) {
+            CarInsurancePolicy policy = originalSourceId == null ? null : insurancePolicyMapper.selectById(originalSourceId);
+            context.setPolicyId(originalSourceId);
+            context.setPolicyNo(policy == null ? null : policy.getPolicyNo());
+            context.setRelatedEntityType("policy");
+            context.setRelatedRecordExists(policy != null);
+            if (policy != null) {
+                context.setOrderId(policy.getOrderId());
+                result.setDisplayBusinessNo(policy.getPolicyNo());
+                result.setDisplayBusinessNoLabel("保单号");
+                result.getAudit().put("policyId", policy.getId());
+                setSourceRoute(result, "InsuranceAdmin", Map.of("policyId", policy.getId()));
+            }
+            result.setSourceSummary(firstPresent(context.getPolicyNo(), context.getBusinessNo(), ledger.getSourceNo()));
+            return;
+        }
+        if ("income_allocation".equals(originalSourceType) || "income_allocation_recovery".equals(originalSourceType)) {
+            DistIncomeAllocation allocation = originalSourceId == null ? null : incomeAllocationMapper.selectById(originalSourceId);
+            if (allocation != null) {
+                context.setSourceSubtype(allocation.getSourceType());
+                context.setOrderId(allocation.getOrderId());
+                context.setOrderNo(firstPresent(allocation.getOrderNo(), mapText(recovery, "order_no")));
+                context.setBusinessNo(firstPresent(context.getOrderNo(), context.getBusinessNo()));
+            }
+        } else if ("referral_income".equals(originalSourceType)) {
+            DistReferralIncomeDetail income = originalSourceId == null ? null : referralIncomeService.getById(originalSourceId);
+            if (income != null) {
+                DistReferralRecord referral = income.getReferralRecordId() == null
+                    ? null : referralRecordService.getById(income.getReferralRecordId());
+                context.setSourceSubtype(income.getIncomeType());
+                context.setBusinessNo(firstPresent(referral == null ? null : referral.getBusinessNo(), income.getBusinessNo()));
+                if (isStoreReferralIncome(income, referral)) {
+                    Long storeId = firstNonNull(referral == null ? null : referral.getRefereeStoreId(), income.getStoreId());
+                    String sourceStoreName = firstPresent(storeId == null ? null : storeName(storeId),
+                        referral == null ? null : referral.getStoreName());
+                    context.setStoreId(storeId);
+                    context.setStoreName(sourceStoreName);
+                    context.setRelatedEntityType("store");
+                    context.setRelatedRecordExists(sourceStoreName == null && storeId != null ? false : null);
+                    result.setSourceSummary(firstPresent(sourceStoreName, context.getBusinessNo()));
+                    result.setDisplayBusinessNo(context.getBusinessNo());
+                    result.setDisplayBusinessNoLabel("推荐记录编号");
+                    if (storeId != null && sourceStoreName != null) {
+                        Map<String, Object> query = new LinkedHashMap<>();
+                        query.put("storeId", storeId);
+                        if (referral != null && referral.getId() != null) query.put("referralRecordId", referral.getId());
+                        setSourceRoute(result, "DistStoreAdmin", query);
+                    }
+                    return;
+                }
+                context.setOrderId(firstNonNull(income.getOrderId(), referral == null ? null : referral.getOrderId()));
+                context.setOrderNo(referral == null ? null : referral.getOrderNo());
+            }
+        }
+        if (context.getOrderId() != null) {
+            CarOrder order = carOrderService.getById(context.getOrderId());
+            context.setRelatedEntityType("order");
+            context.setRelatedRecordExists(order != null);
+            if (order != null) {
+                context.setOrderNo(firstPresent(order.getOrderNo(), context.getOrderNo()));
+                result.setDisplayBusinessNo(context.getOrderNo());
+                result.setDisplayBusinessNoLabel("购车订单号");
+                result.getAudit().put("carOrderId", order.getId());
+                setSourceRoute(result, "CarOrderAdmin", Map.of("id", order.getId()));
+            }
+        }
+        result.setSourceSummary(firstPresent(context.getOrderNo(), context.getBusinessNo(), ledger.getSourceNo()));
+        result.setDisplayBusinessNo(firstPresent(context.getOrderNo(), context.getBusinessNo(), ledger.getSourceNo()));
+        result.setDisplayBusinessNoLabel(context.getOrderId() == null ? "追偿业务号" : "购车订单号");
+    }
+    private void fillFreeCarCommissionRecoverySource(FinanceLedgerSourceDetailVO result, DistFinanceLedger ledger) {
+        DistFinanceLedger original = ledger.getSourceId() == null ? null : ledgerMapper.selectById(ledger.getSourceId());
+        FinanceLedgerSourceContextVO context = result.getSourceContext();
+        context.setSourceRecordExists(original != null);
+        context.setTargetLedgerId(ledger.getSourceId());
+        context.setTargetLedgerNo(original == null ? null : original.getLedgerNo());
+        context.setBusinessNo(ledger.getSourceNo());
+        context.setOrderNo(ledger.getSourceNo());
+        context.setRelatedEntityType("order");
+        if (original == null) {
+            markUnavailableSource(result);
+            context.setTargetLedgerId(ledger.getSourceId());
+            context.setTargetLedgerNo(null);
+            return;
+        }
+        result.setSourceExists(true);
+        result.setSourceSummary(firstPresent(ledger.getSourceNo(), original.getSourceNo(), original.getLedgerNo()));
+        result.setDisplayBusinessNo(firstPresent(ledger.getSourceNo(), original.getSourceNo()));
+        result.setDisplayBusinessNoLabel("购车订单号");
+        result.getAudit().put("originalLedgerId", original.getId());
+        result.getAudit().put("originalLedgerNo", original.getLedgerNo());
+        if (Set.of("car_order_commission", "car_order_salesman_reward", "car_order_service_fee")
+                .contains(original.getSourceType())) {
+            CarOrder order = carOrderService.getById(original.getSourceId());
+            if (order != null) {
+                context.setOrderId(order.getId());
+                context.setOrderNo(firstPresent(order.getOrderNo(), ledger.getSourceNo()));
+                context.setRelatedRecordExists(true);
+                result.setSourceSummary(context.getOrderNo());
+                result.setDisplayBusinessNo(context.getOrderNo());
+                result.getAudit().put("carOrderId", order.getId());
+                setSourceRoute(result, "CarOrderAdmin", Map.of("id", order.getId()));
+            } else {
+                context.setRelatedRecordExists(false);
+            }
+        }
+    }
+
+    private String mapText(Map<String, Object> row, String key) {
+        if (row == null) return null;
+        Object value = row.get(key);
+        return value == null ? null : String.valueOf(value);
+    }
+
+    private LocalDate mapLocalDate(Map<String, Object> row, String key) {
+        if (row == null) return null;
+        Object value = row.get(key);
+        if (value instanceof LocalDate date) return date;
+        if (value instanceof java.sql.Date date) return date.toLocalDate();
+        if (value == null) return null;
+        try { return LocalDate.parse(String.valueOf(value)); } catch (RuntimeException ignored) { return null; }
+    }
+    private Long mapLong(Map<String, Object> row, String key) {
+        if (row == null) return null;
+        Object value = row.get(key);
+        if (value instanceof Number number) return number.longValue();
+        if (value == null) return null;
+        try { return Long.valueOf(String.valueOf(value)); } catch (NumberFormatException ignored) { return null; }
+    }
     private void fillReferralIncomeSource(FinanceLedgerSourceDetailVO result, DistFinanceLedger ledger) {
         DistReferralIncomeDetail income = ledger.getSourceId() == null ? null : referralIncomeService.getById(ledger.getSourceId());
         if (income == null) { markUnavailableSource(result); return; }
+        DistReferralRecord referral = income.getReferralRecordId() == null
+            ? null : referralRecordService.getById(income.getReferralRecordId());
+        FinanceLedgerSourceContextVO context = result.getSourceContext();
+        context.setSourceRecordExists(true);
+        context.setSourceSubtype(income.getIncomeType());
+        context.setBusinessNo(firstPresent(referral == null ? null : referral.getBusinessNo(), income.getBusinessNo(), ledger.getSourceNo()));
+        context.setOrderId(firstNonNull(income.getOrderId(), referral == null ? null : referral.getOrderId()));
+        context.setStoreId(income.getStoreId());
         result.setSourceTypeLabel(sourceTypeLabel(ledger.getSourceType(), income.getIncomeType()));
         result.setSourceExists(true);
         result.setSourceStatus(income.getIncomeStatus());
         result.setSourceStatusLabel(referralIncomeStatusLabel(income.getIncomeStatus()));
         if (income.getStoreId() != null) applyStore(result, income.getStoreId());
-        DistReferralRecord referral = income.getReferralRecordId() == null ? null : referralRecordService.getById(income.getReferralRecordId());
-        boolean carReferralIncome = "car_order_bonus".equals(income.getIncomeType())
-            || "car_delivery_bonus".equals(income.getIncomeType());
-        boolean storeReferral = !carReferralIncome
-            && ("store".equals(referral == null ? null : referral.getReferralType())
-                || "store_sign_bonus".equals(income.getIncomeType())
-                || "store_referral_10000".equals(income.getIncomeType())
-                || "store_referral_30000".equals(income.getIncomeType()));
-        if (storeReferral) {
-            result.setSourceTypeLabel("荐店奖励");
-            // 门店推荐的业务主体是被推荐门店，而不是可能同时存在的购车订单。
-            // 按被推荐门店、收益明细门店、台账归属门店依次兜底，兼容历史数据缺少部分关联字段的情况。
-            Long promotedStoreId = referral.getRefereeStoreId();
-            if (promotedStoreId == null) promotedStoreId = income.getStoreId();
-            if (promotedStoreId == null) promotedStoreId = result.getStoreId();
+
+        if (isStoreReferralIncome(income, referral)) {
+            if (!"province_new_store_reward".equals(income.getIncomeType())) {
+                result.setSourceTypeLabel("荐店奖励");
+            }
+            // 荐店奖励以被推荐门店为业务主体；历史记录缺少 referralRecord 时仍使用收益行和台账快照。
+            Long promotedStoreId = firstNonNull(referral == null ? null : referral.getRefereeStoreId(),
+                income.getStoreId(), result.getStoreId());
             String actualStoreName = promotedStoreId == null ? null : storeName(promotedStoreId);
             if (promotedStoreId != null && actualStoreName != null) {
                 result.setStoreId(promotedStoreId);
                 result.setStoreName(actualStoreName);
             }
-            String promotedStore = firstPresent(actualStoreName, referral.getStoreName(), result.getStoreName());
-            result.setSourceSummary("推荐门店：" + defaultText(promotedStore, "门店信息暂不可用"));
-            result.setDisplayBusinessNo(firstPresent(referral.getBusinessNo(), ledger.getSourceNo()));
+            String promotedStoreName = firstPresent(actualStoreName,
+                referral == null ? null : referral.getStoreName(), result.getStoreName());
+            context.setStoreId(promotedStoreId);
+            context.setStoreName(promotedStoreName);
+            context.setRelatedEntityType("store");
+            if (promotedStoreId != null) {
+                context.setRelatedRecordExists(actualStoreName != null || promotedStoreName != null ? null : false);
+            }
+            result.setDisplayBusinessNo(firstPresent(referral == null ? null : referral.getBusinessNo(),
+                income.getBusinessNo(), ledger.getSourceNo()));
             result.setDisplayBusinessNoLabel("推荐记录编号");
-            result.getAudit().put("referralRecordId", referral.getId());
-            result.getAudit().put("referralBusinessNo", referral.getBusinessNo());
+            result.setSourceSummary(promotedStoreName == null ? context.getBusinessNo() : "推荐门店：" + promotedStoreName);
+            result.getAudit().put("referralRecordId", referral == null ? null : referral.getId());
+            result.getAudit().put("referralBusinessNo", referral == null ? null : referral.getBusinessNo());
             if (promotedStoreId != null && actualStoreName != null) {
                 Map<String, Object> query = new LinkedHashMap<>();
                 query.put("storeId", promotedStoreId);
-                if (referral.getId() != null) query.put("referralRecordId", referral.getId());
+                if (referral != null && referral.getId() != null) query.put("referralRecordId", referral.getId());
                 setSourceRoute(result, "DistStoreAdmin", query);
             }
             return;
         }
-        result.setSourceSummary(firstPresent(referral == null ? null : referral.getOrderNo(), ledger.getSourceNo(), referralIncomeSummary(income)));
-        result.setDisplayBusinessNo(firstPresent(referral == null ? null : referral.getOrderNo(), referral == null ? null : referral.getBusinessNo(), ledger.getSourceNo()));
-        result.setDisplayBusinessNoLabel(referral != null && StringUtils.isNotEmpty(referral.getOrderNo()) ? "购车订单号" : "推荐记录编号");
-        // 购车推荐仍然保留订单入口；优先使用收益明细中的订单关联，再兼容推荐记录上的历史订单字段。
-        Long orderId = income.getOrderId();
+
+        CarOrder order = context.getOrderId() == null ? null : carOrderService.getById(context.getOrderId());
+        String orderNo = firstPresent(referral == null ? null : referral.getOrderNo(), order == null ? null : order.getOrderNo());
+        context.setOrderNo(orderNo);
+        if (context.getOrderId() != null) {
+            context.setRelatedEntityType("order");
+            context.setRelatedRecordExists(order != null);
+        }
+        result.setSourceSummary(firstPresent(orderNo, context.getBusinessNo()));
+        result.setDisplayBusinessNo(firstPresent(orderNo, referral == null ? null : referral.getBusinessNo(),
+            income.getBusinessNo(), ledger.getSourceNo()));
+        result.setDisplayBusinessNoLabel(StringUtils.isNotEmpty(orderNo) ? "购车订单号" : "推荐记录编号");
         if (referral != null) {
             result.getAudit().put("referralRecordId", referral.getId());
             result.getAudit().put("referralBusinessNo", referral.getBusinessNo());
-            if (orderId == null) orderId = referral.getOrderId();
         }
-        if (orderId != null && carOrderService.getById(orderId) != null) {
-            setSourceRoute(result, "CarOrderAdmin", Map.of("id", orderId));
+        if (order != null) setSourceRoute(result, "CarOrderAdmin", Map.of("id", order.getId()));
+    }
+    /** 台账来源号保存订单号，但 sourceId 指向收益归属记录；详情先还原归属记录再进入车辆订单。 */
+    private void fillIncomeAllocationSource(FinanceLedgerSourceDetailVO result, DistFinanceLedger ledger) {
+        DistIncomeAllocation allocation = ledger.getSourceId() == null
+            ? null : incomeAllocationMapper.selectById(ledger.getSourceId());
+        if (allocation == null) { markUnavailableSource(result); return; }
+
+        FinanceLedgerSourceContextVO context = result.getSourceContext();
+        context.setSourceRecordExists(true);
+        context.setSourceSubtype(allocation.getSourceType());
+        context.setOrderId(allocation.getOrderId());
+        context.setOrderNo(firstPresent(allocation.getOrderNo(), ledger.getSourceNo()));
+        context.setBusinessNo(context.getOrderNo());
+        context.setStoreId(allocation.getStoreId());
+        context.setRelatedEntityType("order");
+        result.setSourceExists(true);
+        result.setSourceSummary(firstPresent(context.getOrderNo(), context.getBusinessNo(), String.valueOf(allocation.getId())));
+        result.setDisplayBusinessNo(firstPresent(context.getOrderNo(), String.valueOf(allocation.getId())));
+        result.setDisplayBusinessNoLabel(StringUtils.isNotEmpty(context.getOrderNo()) ? "购车订单号" : "收益归属记录编号");
+        result.setSourceStatus(allocation.getAllocationStatus());
+        result.setSourceStatusLabel(incomeAllocationStatusLabel(allocation.getAllocationStatus()));
+        result.getAudit().put("incomeAllocationId", allocation.getId());
+        result.getAudit().put("allocationSourceType", allocation.getSourceType());
+        result.getAudit().put("allocationStatus", allocation.getAllocationStatus());
+
+        String businessSourceLabel = sourceTypeLabel(allocation.getSourceType());
+        // 正向收益可按底表来源细化；追偿流水必须保留追偿类型。
+        if ("income_allocation".equals(ledger.getSourceType()) && !"其他来源".equals(businessSourceLabel)) {
+            result.setSourceTypeLabel(businessSourceLabel);
         }
+        CarOrder order = allocation.getOrderId() == null ? null : carOrderService.getById(allocation.getOrderId());
+        context.setRelatedRecordExists(allocation.getOrderId() == null ? null : order != null);
+        if (order == null) return;
+        context.setOrderNo(firstPresent(order.getOrderNo(), context.getOrderNo()));
+        context.setStoreId(order.getStoreId());
+        result.setSourceSummary(context.getOrderNo());
+        result.setDisplayBusinessNo(context.getOrderNo());
+        result.setDisplayBusinessNoLabel("购车订单号");
+        result.setSourceStatus(order.getOrderStatus() == null ? null : String.valueOf(order.getOrderStatus().getCode()));
+        result.setSourceStatusLabel(order.getOrderStatus() == null ? "状态暂不可用" : order.getOrderStatus().getMessage());
+        result.getAudit().put("carOrderId", order.getId());
+        applyStore(result, order.getStoreId());
+        setSourceRoute(result, "CarOrderAdmin", Map.of("id", order.getId()));
+    }
+    private String incomeAllocationStatusLabel(String status) {
+        return switch (StringUtils.defaultString(status)) {
+            case "pending" -> "待生效";
+            case "eligible" -> "可结算";
+            case "batched" -> "已入分红批次";
+            case "settled" -> "已结算";
+            case "reversed" -> "已冲正";
+            case "excluded" -> "已排除";
+            default -> "状态暂不可用";
+        };
     }
 
     private void fillCarOrderSource(FinanceLedgerSourceDetailVO result, DistFinanceLedger ledger) {
         CarOrder order = ledger.getSourceId() == null ? null : carOrderService.getById(ledger.getSourceId());
+        FinanceLedgerSourceContextVO context = result.getSourceContext();
+        context.setSourceRecordExists(order != null);
+        context.setOrderId(ledger.getSourceId());
+        context.setOrderNo(order == null ? ledger.getSourceNo() : firstPresent(order.getOrderNo(), ledger.getSourceNo()));
+        context.setBusinessNo(context.getOrderNo());
+        context.setRelatedEntityType("order");
+        context.setRelatedRecordExists(order != null);
         if (order == null) { markUnavailableSource(result); return; }
+        context.setStoreId(order.getStoreId());
         result.setSourceExists(true);
-        result.setSourceSummary(defaultText(order.getOrderNo(), "购车订单"));
+        result.setSourceSummary(firstPresent(order.getOrderNo(), "购车订单"));
         result.setDisplayBusinessNo(order.getOrderNo());
         result.setDisplayBusinessNoLabel("购车订单号");
         result.setSourceStatus(order.getOrderStatus() == null ? null : String.valueOf(order.getOrderStatus().getCode()));
@@ -1076,11 +1654,25 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
         setSourceRoute(result, "CarOrderAdmin", Map.of("id", order.getId()));
     }
 
+    private void setOrderSourceContext(FinanceLedgerSourceDetailVO result, Long orderId, String orderNo,
+                                       Long storeId, boolean orderExists) {
+        FinanceLedgerSourceContextVO context = result.getSourceContext();
+        context.setSourceRecordExists(orderExists);
+        context.setOrderId(orderId);
+        context.setOrderNo(orderNo);
+        context.setBusinessNo(orderNo);
+        context.setStoreId(storeId);
+        context.setRelatedEntityType("order");
+        context.setRelatedRecordExists(orderExists);
+    }
+
     private void fillAccessoryOrderSource(FinanceLedgerSourceDetailVO result, DistFinanceLedger ledger) {
         DistAccessoryOrder order = ledger.getSourceId() == null ? null : accessoryOrderService.getById(ledger.getSourceId());
+        setOrderSourceContext(result, ledger.getSourceId(), order == null ? ledger.getSourceNo() : order.getOrderNo(),
+            order == null ? null : order.getStoreId(), order != null);
         if (order == null) { markUnavailableSource(result); return; }
         result.setSourceExists(true);
-        result.setSourceSummary(defaultText(order.getOrderNo(), "配件订单"));
+        result.setSourceSummary(firstPresent(order.getOrderNo(), "配件订单"));
         result.setDisplayBusinessNo(order.getOrderNo());
         result.setDisplayBusinessNoLabel("配件订单号");
         result.setSourceStatus(order.getOrderStatus() == null ? null : String.valueOf(order.getOrderStatus()));
@@ -1091,9 +1683,10 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
 
     private void fillChargingOrderSource(FinanceLedgerSourceDetailVO result, DistFinanceLedger ledger) {
         DistChargingOrder order = ledger.getSourceId() == null ? null : chargingOrderService.getById(ledger.getSourceId());
+        setOrderSourceContext(result, ledger.getSourceId(), order == null ? ledger.getSourceNo() : order.getOrderNo(), null, order != null);
         if (order == null) { markUnavailableSource(result); return; }
         result.setSourceExists(true);
-        result.setSourceSummary(defaultText(order.getOrderNo(), "充电订单"));
+        result.setSourceSummary(firstPresent(order.getOrderNo(), "充电订单"));
         result.setDisplayBusinessNo(order.getOrderNo());
         result.setDisplayBusinessNoLabel("充电订单号");
         result.setSourceStatus(order.getOrderStatus() == null ? null : String.valueOf(order.getOrderStatus().getCode()));
@@ -1103,9 +1696,11 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
 
     private void fillMaintenanceOrderSource(FinanceLedgerSourceDetailVO result, DistFinanceLedger ledger) {
         DistMaintenanceOrder order = ledger.getSourceId() == null ? null : maintenanceOrderService.getById(ledger.getSourceId());
+        setOrderSourceContext(result, ledger.getSourceId(), order == null ? ledger.getSourceNo() : order.getOrderNo(),
+            order == null ? null : order.getStoreId(), order != null);
         if (order == null) { markUnavailableSource(result); return; }
         result.setSourceExists(true);
-        result.setSourceSummary(defaultText(order.getOrderNo(), "维保订单"));
+        result.setSourceSummary(firstPresent(order.getOrderNo(), "维保订单"));
         result.setDisplayBusinessNo(order.getOrderNo());
         result.setDisplayBusinessNoLabel("维保订单号");
         result.setSourceStatus(order.getOrderStatus() == null ? null : String.valueOf(order.getOrderStatus()));
@@ -1116,9 +1711,11 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
 
     private void fillRescueOrderSource(FinanceLedgerSourceDetailVO result, DistFinanceLedger ledger) {
         DistRescueOrder order = ledger.getSourceId() == null ? null : rescueOrderService.getById(ledger.getSourceId());
+        setOrderSourceContext(result, ledger.getSourceId(), order == null ? ledger.getSourceNo() : order.getOrderNo(),
+            order == null ? null : order.getStoreId(), order != null);
         if (order == null) { markUnavailableSource(result); return; }
         result.setSourceExists(true);
-        result.setSourceSummary(defaultText(order.getOrderNo(), "道路救援订单"));
+        result.setSourceSummary(firstPresent(order.getOrderNo(), "道路救援订单"));
         result.setDisplayBusinessNo(order.getOrderNo());
         result.setDisplayBusinessNoLabel("道路救援订单号");
         result.setSourceStatus(order.getOrderStatus());
@@ -1129,21 +1726,23 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
 
     private void fillInsurancePolicySource(FinanceLedgerSourceDetailVO result, DistFinanceLedger ledger) {
         CarInsurancePolicy policy = ledger.getSourceId() == null ? null : insurancePolicyMapper.selectById(ledger.getSourceId());
+        FinanceLedgerSourceContextVO context = result.getSourceContext();
+        context.setSourceRecordExists(policy != null);
+        context.setPolicyId(ledger.getSourceId());
+        context.setPolicyNo(policy == null ? ledger.getSourceNo() : firstPresent(policy.getPolicyNo(), ledger.getSourceNo()));
+        context.setBusinessNo(context.getPolicyNo());
+        context.setRelatedEntityType("policy");
+        context.setRelatedRecordExists(policy != null);
         if (policy == null) { markUnavailableSource(result); return; }
         result.setSourceExists(true);
-        result.setSourceSummary(firstPresent(policy.getPolicyNo(), policy.getProductName(), "保险保单"));
-        result.setDisplayBusinessNo(firstPresent(policy.getPolicyNo(), policy.getProductName()));
+        result.setSourceSummary(firstPresent(policy.getPolicyNo(), policy.getProductName(), ledger.getSourceNo()));
+        result.setDisplayBusinessNo(firstPresent(policy.getPolicyNo(), policy.getProductName(), ledger.getSourceNo()));
         result.setDisplayBusinessNoLabel(StringUtils.isNotEmpty(policy.getPolicyNo()) ? "保单号" : "保险产品");
         result.setSourceStatus(policy.getStatus());
         result.setSourceStatusLabel(insurancePolicyStatusLabel(policy.getStatus()));
         result.getAudit().put("carOrderId", policy.getOrderId());
         setSourceRoute(result, "InsuranceAdmin", Map.of("policyId", policy.getId()));
     }
-
-    /**
-     * 仅在来源实体已通过上面的业务服务/Mapper 查询确认存在后设置路由。
-     * 这样历史台账指向已删除记录时仍可查看审计信息，但不会把用户带到空白详情页。
-     */
     private void setSourceRoute(FinanceLedgerSourceDetailVO result, String routeName, Map<String, Object> query) {
         result.setSourceRouteName(routeName);
         result.setSourceRouteQuery(new LinkedHashMap<>(query));
@@ -1158,11 +1757,11 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
 
     private void markUnavailableSource(FinanceLedgerSourceDetailVO result) {
         result.setSourceExists(false);
-        result.setSourceSummary("来源记录已不存在或暂不可用");
+        result.setSourceSummary("关联来源记录不存在");
         result.setSourceStatus("unavailable");
-        result.setSourceStatusLabel("暂不可用");
+        result.setSourceStatusLabel("关联记录不存在");
+        if (result.getSourceContext() != null) result.getSourceContext().setSourceRecordExists(false);
     }
-
     private String storeName(Long storeId) {
         if (storeId == null) return null;
         DistStore store = distStoreService.getById(storeId);
@@ -1177,6 +1776,7 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
         return switch (StringUtils.defaultString(sourceType)) {
             case "referral_income" -> referralIncomeLabel(incomeType);
             case "car_order_commission" -> "购车订单佣金";
+            case "car_order_salesman_reward" -> "业务员下单提成";
             case "car_order_service_fee" -> "购车交付服务费";
             case "accessory_order_commission" -> "配件订单佣金";
             case "charging_order_commission" -> "充电订单佣金";
@@ -1187,6 +1787,11 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
             case "manual_adjustment" -> "人工调账";
             case "manual_recovery" -> "人工追偿";
             case "commission_recovery" -> "佣金追偿抵扣";
+            case "income_allocation" -> "订单收益归属";
+            case "income_allocation_recovery" -> "订单收益追偿";
+            case "monthly_agent_dividend" -> "月度代理分红";
+            case "team_dividend_recovery" -> "团队分红追偿";
+            case "free_car_commission_recovery" -> "赠车订单佣金追偿";
             default -> "其他来源";
         };
     }
@@ -1198,6 +1803,11 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
             case "store_sign_bonus", "store_referral_10000", "store_referral_30000" -> "荐店奖励";
             case "debt_recovery" -> "推荐奖励追偿";
             case "manager_bonus" -> "营销主管奖励";
+            case "province_car_reward" -> "省级购车奖励";
+            case "province_new_store_reward" -> "省级新店奖励";
+            case "milestone_bonus" -> "推荐里程碑奖励";
+            case "milestone_paid_installment_refund" -> "贷款推荐还款奖励";
+            case "reverse" -> "推荐收益冲正";
             default -> "推荐奖励";
         };
     }
@@ -1210,6 +1820,7 @@ public class DistFinanceCenterServiceImpl implements IDistFinanceCenterService {
             case "charging" -> "充电";
             case "after_sale" -> "售后服务";
             case "insurance" -> "保险";
+            case "tax_withholding" -> "结算扣税";
             case "referral" -> "推荐奖励";
             case CommissionRecoveryService.WALLET_HIERARCHY -> "普通佣金追偿";
             case CommissionRecoveryService.WALLET_DIRECT_REFERRAL -> "个人推荐追偿";

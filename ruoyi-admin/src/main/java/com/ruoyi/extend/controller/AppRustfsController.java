@@ -28,6 +28,7 @@ import org.springframework.http.HttpRange;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
+import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.validation.annotation.Validated;
 import org.springframework.web.servlet.mvc.method.annotation.StreamingResponseBody;
@@ -39,6 +40,8 @@ import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.multipart.MultipartFile;
 
 import java.io.InputStream;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
 import jakarta.servlet.http.HttpServletRequest;
@@ -325,6 +328,28 @@ public class AppRustfsController {
     @Operation(summary = "查看我的技师技能证明", description = "仅允许当前 App 账户读取自己目录内的私有证明材料")
     public Result<String> presignTechnicianCertificate(@RequestParam("objectKey") @NotBlank(message = "objectKey 不能为空") String objectKey) {
         return Result.success(technicianCertificateService.getMyCertificateUrl(AppSecurityUtils.getRequiredDistUserId(), objectKey));
+    }
+
+    @PreAuthorize("isAuthenticated()")
+    @GetMapping("/app/storage/technician-certificate/preview")
+    @Operation(summary = "预览我的技师技能证明", description = "校验材料归属后经业务服务返回文件内容，避免 App 直接访问对象存储内网地址")
+    public void previewTechnicianCertificate(@RequestParam("objectKey") @NotBlank(message = "objectKey 不能为空") String objectKey,
+                                             HttpServletResponse response) throws java.io.IOException {
+        Path temporaryFile = technicianCertificateService.getMyCertificatePreviewFile(
+            AppSecurityUtils.getRequiredDistUserId(), objectKey);
+        try {
+            response.setContentType(resolveMediaType(objectKey, null).toString());
+            response.setHeader("Content-Disposition", "inline");
+            response.setHeader("Cache-Control", "private, no-store");
+            response.setHeader("X-Content-Type-Options", "nosniff");
+            response.setContentLengthLong(Files.size(temporaryFile));
+            try (InputStream inputStream = Files.newInputStream(temporaryFile)) {
+                inputStream.transferTo(response.getOutputStream());
+                response.flushBuffer();
+            }
+        } finally {
+            Files.deleteIfExists(temporaryFile);
+        }
     }
 
     /**

@@ -13,6 +13,8 @@ public class IncomeAllocationQueryDTO {
     private String allocationStatus;
     private String settlementMode;
     private String sourceType;
+    /** 查询空值或当前逐单来源字典未识别的历史来源。 */
+    private Boolean unclassifiedSource;
     private String batchState;
     private java.time.LocalDateTime beginTime;
     private java.time.LocalDateTime endTime;

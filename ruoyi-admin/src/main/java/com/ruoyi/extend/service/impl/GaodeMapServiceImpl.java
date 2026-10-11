@@ -11,7 +11,7 @@ import com.ruoyi.common.utils.RedisUtils;
 import com.ruoyi.common.utils.StringUtils;
 import com.ruoyi.extend.config.GaodeMapProperties;
 import com.ruoyi.extend.entity.vo.GaodeIpLocationVo;
-import com.ruoyi.extend.service.MapService;
+import com.ruoyi.extend.service.GaodeMapService;
 import com.ruoyi.extend.support.AppMapCacheSupport;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
@@ -33,6 +33,7 @@ import java.math.RoundingMode;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 
 /**
  * @author Liuwl
@@ -40,7 +41,7 @@ import java.util.List;
  */
 @Service("gaodeMapService")
 @RequiredArgsConstructor
-public class GaodeMapServiceImpl implements MapService {
+public class GaodeMapServiceImpl implements GaodeMapService {
     private static final int DEFAULT_DISTANCE_TYPE = 1;
     private static final int STRAIGHT_DISTANCE_TYPE = 0;
     private static final int DRIVING_DISTANCE_TYPE = 1;
@@ -60,17 +61,49 @@ public class GaodeMapServiceImpl implements MapService {
      */
 
     @Override
+    public String convertCoordinates(String location, String coordinateType) {
+        validateLocation(location);
+        ensureMapServiceEnabled();
+
+        String sourceCoordinateType = StringUtils.trim(coordinateType).toLowerCase(Locale.ROOT);
+        if ("gcj02".equals(sourceCoordinateType) || "autonavi".equals(sourceCoordinateType)) {
+            return location;
+        }
+        if (!"gps".equals(sourceCoordinateType)) {
+            throw new ServiceException("不支持的坐标系类型");
+        }
+
+        HttpRequest request = HttpRequest.newBuilder(buildCoordinateConvertUri(location))
+                .timeout(Duration.ofMillis(amapProperties.getTimeoutMs()))
+                .GET()
+                .build();
+        HttpResponse<String> response = send(request);
+        return parseCoordinateConvertResponse(response.body());
+    }
+
+    @Override
     public AppMapLocationVo reverseGeocoding(String location, String coordinateType) {
         validateLocation(location);
         ensureMapServiceEnabled();
 
-        String cacheKey = AppMapCacheSupport.buildReverseGeocodeCacheKey(location, coordinateType);
+        String normalizedCoordinateType = StringUtils.trim(coordinateType).toLowerCase(Locale.ROOT);
+        String gaodeLocation = "gps".equals(normalizedCoordinateType)
+                ? convertCoordinates(location, "gps")
+                : location;
+        if (StringUtils.isNotBlank(normalizedCoordinateType)
+                && !"gps".equals(normalizedCoordinateType)
+                && !"gcj02".equals(normalizedCoordinateType)
+                && !"autonavi".equals(normalizedCoordinateType)) {
+            throw new ServiceException("不支持的坐标系类型");
+        }
+
+        String cacheKey = AppMapCacheSupport.buildReverseGeocodeCacheKey(gaodeLocation, "gcj02");
         AppMapLocationVo cachedLocation = RedisUtils.getCacheObject(cacheKey);
         if (cachedLocation != null) {
             return cachedLocation;
         }
 
-        HttpRequest request = HttpRequest.newBuilder(buildReverseGeocodeUri(location, coordinateType))
+        HttpRequest request = HttpRequest.newBuilder(buildReverseGeocodeUri(gaodeLocation))
                 .timeout(Duration.ofMillis(amapProperties.getTimeoutMs()))
                 .GET()
                 .build();
@@ -430,18 +463,30 @@ public class GaodeMapServiceImpl implements MapService {
      * 构建高德逆地理请求地址。
      *
      * @param location 经纬度
-     * @param coordinateType 坐标系类型
      * @return 请求地址
      */
-    private URI buildReverseGeocodeUri(String location, String coordinateType) {
-        UriComponentsBuilder builder = UriComponentsBuilder.fromHttpUrl(amapProperties.getReverseGeocodeUrl())
+    private URI buildReverseGeocodeUri(String location) {
+        return UriComponentsBuilder.fromHttpUrl(amapProperties.getReverseGeocodeUrl())
                 .queryParam("key", amapProperties.getKey())
                 .queryParam("location", location)
-                .queryParam("extensions", "base");
-        if (StringUtils.isNotBlank(coordinateType)) {
-            builder.queryParam("coordsys", coordinateType);
-        }
-        return builder.build().toUri();
+                .queryParam("extensions", "base")
+                .build()
+                .toUri();
+    }
+
+    /**
+     * 构建高德 GPS 坐标转换请求地址。
+     *
+     * @param location GPS 经纬度
+     * @return 坐标转换请求地址
+     */
+    private URI buildCoordinateConvertUri(String location) {
+        return UriComponentsBuilder.fromHttpUrl(amapProperties.getCoordinateConvertUrl())
+                .queryParam("key", amapProperties.getKey())
+                .queryParam("locations", location)
+                .queryParam("coordsys", "gps")
+                .build()
+                .toUri();
     }
 
     /**
@@ -508,6 +553,27 @@ public class GaodeMapServiceImpl implements MapService {
      * @param responseBody 响应报文
      * @return 地址信息
      */
+    /**
+     * 解析高德坐标转换响应。
+     *
+     * @param responseBody 高德返回的 JSON 报文
+     * @return 高德 GCJ-02 坐标
+     */
+    private String parseCoordinateConvertResponse(String responseBody) {
+        try {
+            JsonNode rootNode = objectMapper.readTree(responseBody);
+            if (!"1".equals(rootNode.path("status").asText())) {
+                throw new ServiceException("地图坐标转换失败: " + rootNode.path("info").asText("未知错误"));
+            }
+
+            String convertedLocations = rootNode.path("locations").asText("");
+            String convertedLocation = convertedLocations.split(";")[0].trim();
+            validateLocation(convertedLocation);
+            return convertedLocation;
+        } catch (IOException exception) {
+            throw new ServiceException("地图坐标转换响应解析失败");
+        }
+    }
     private AppMapLocationVo parseReverseGeocodeResponse(String responseBody) {
         try {
             JsonNode rootNode = objectMapper.readTree(responseBody);

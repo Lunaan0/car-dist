@@ -79,8 +79,6 @@ public class DistMaintenanceOrderServiceImpl extends ServiceImpl<DistMaintenance
         if (distUserId == null) {
             throw new ServiceException("当前登录状态已失效，请重新登录");
         }
-        OwnerSalesmanAttributionService.ResolvedAttribution attribution =
-            attributionSnapshotService.requireOwnerSalesmanAttribution(distUserId);
         if (countCompletedUnpaidByUserId(distUserId) > 0) {
             // 服务完成后形成确定应付款，未结清前禁止再次预约，避免同一用户累积欠款。
             throw new ServiceException("存在未支付的维保订单，请先完成支付后再预约");
@@ -122,6 +120,8 @@ public class DistMaintenanceOrderServiceImpl extends ServiceImpl<DistMaintenance
         if (carOrderInfo == null || carOrderInfo.getVehicleId() == null) {
             throw new ServiceException("服务车辆尚未绑定实车，请联系售后处理");
         }
+        OwnerSalesmanAttributionService.ResolvedAttribution attribution =
+            attributionSnapshotService.resolveOwnerOrderAttribution(distUserId, null);
 
         List<Long> distinctServiceIds = new ArrayList<>(new LinkedHashSet<>(dto.getServiceIds()));
         List<DistMaintenanceService> services = distMaintenanceServiceService.list(new LambdaQueryWrapper<DistMaintenanceService>()
@@ -162,8 +162,8 @@ public class DistMaintenanceOrderServiceImpl extends ServiceImpl<DistMaintenance
             .setUserId(distUserId)
             .setCarOrderId(carOrder.getId())
             .setVehicleId(carOrderInfo.getVehicleId())
-            // 门店收益、门店订单中心和后续支付快照都依赖该字段；必须在下单时按车主业务员归属冻结，
-            // 不能等技师派单后再推导，否则已支付订单会因为门店为空而遗漏门店实收。
+            // 门店收益、门店订单中心和后续支付快照都依赖该字段；必须在下单时按业务员、店长
+            // 或最近完成购车门店冻结，不能等技师派单后再推导。
             .setStoreId(attribution.storeId())
             .setContactName(contactName)
             .setContactPhone(contactPhone)

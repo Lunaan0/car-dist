@@ -2,7 +2,6 @@ package com.ruoyi.server.entity.dto;
 
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Min;
-import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
@@ -28,25 +27,20 @@ public class InsurancePolicySaveDTO {
 
     private Long productId;
 
-    @NotBlank
     @Size(max = 100)
     private String insurerName;
 
-    @NotBlank
     @Size(max = 100)
     private String productName;
 
-    @NotBlank
     @Size(max = 32)
     private String insuranceType;
 
     @Pattern(regexp = "draft|effective|expired|cancelled")
     private String status;
 
-    @NotNull(message = "生效日期不能为空")
     private LocalDate effectiveDate;
 
-    @NotNull(message = "到期日期不能为空")
     private LocalDate expiryDate;
 
     /**

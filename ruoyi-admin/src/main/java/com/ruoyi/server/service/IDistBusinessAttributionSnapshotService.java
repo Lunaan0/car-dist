@@ -75,7 +75,7 @@ public interface IDistBusinessAttributionSnapshotService extends IService<DistBu
     String MODE_SALESMAN_DIRECT = "salesman_direct";
     String MODE_STORE_DIRECT = "store_direct";
     String MODE_AGENT_DIRECT = "agent_direct";
-    OwnerSalesmanAttributionService.ResolvedAttribution requireOwnerSalesmanAttribution(Long ownerUserId);
+    OwnerSalesmanAttributionService.ResolvedAttribution resolveOwnerOrderAttribution(Long ownerUserId, Long selectedStoreId);
     void requireOwnerCarOrder(Long ownerUserId);
     OwnerSalesmanAttributionService.ResolvedAttribution findOwnerSalesmanAttribution(Long ownerUserId);
     DistBusinessAttributionSnapshot capture(String businessType, String sourceType, Long sourceId, String sourceNo, Long buyerUserId, Long storeId, Long salesmanId);
