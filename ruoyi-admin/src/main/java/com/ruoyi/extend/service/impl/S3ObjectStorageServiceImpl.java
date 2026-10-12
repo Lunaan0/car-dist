@@ -69,7 +69,7 @@ import java.util.zip.ZipInputStream;
 /**
  * 基于 AWS SDK v2 的 S3 兼容对象存储实现。
  *
- * <p>实现不依赖任何厂商特有 SDK，腾讯云 COS 通过 S3 兼容接口接入。
+ * <p>实现不依赖厂商专用 SDK，腾讯云 COS 和阿里云 OSS 均通过 S3 兼容接口接入。
  * 公共与私有对象在桶级别分离；访问权限由 Bucket Policy 和预签名 URL 管理，不依赖 ACL。</p>
  */
 @Service
@@ -93,8 +93,8 @@ public class S3ObjectStorageServiceImpl implements ObjectStorageService {
     private final S3ObjectStorageProperties properties;
     private final Object clientMonitor = new Object();
     /**
-     * Clients are isolated by provider so a runtime switch does not reuse a RustFS client for
-     * COS (or the reverse). Both configurations are immutable deployment settings at runtime.
+     * 各 provider 的客户端分别缓存，运行时切换时不会把一个存储服务的客户端用于另一 provider。
+     * 连接参数在运行期保持不变，由部署环境配置提供。
      */
     private final Set<String> readyBuckets = ConcurrentHashMap.newKeySet();
     private final Map<String, S3Client> s3Clients = new ConcurrentHashMap<>();
@@ -529,7 +529,8 @@ public class S3ObjectStorageServiceImpl implements ObjectStorageService {
                         .endpointOverride(URI.create(properties.getEndpoint().trim()))
                         .region(Region.of(properties.getRegion().trim()))
                         .serviceConfiguration(S3Configuration.builder()
-                                .pathStyleAccessEnabled(properties.isPathStyleAccessEnabled()).build())
+                                .pathStyleAccessEnabled(properties.isPathStyleAccessEnabled())
+                                .chunkedEncodingEnabled(properties.isChunkedEncodingEnabled()).build())
                         .build());
         }
     }
@@ -546,7 +547,8 @@ public class S3ObjectStorageServiceImpl implements ObjectStorageService {
                         .endpointOverride(URI.create(properties.getEndpoint().trim()))
                         .region(Region.of(properties.getRegion().trim()))
                         .serviceConfiguration(S3Configuration.builder()
-                                .pathStyleAccessEnabled(properties.isPathStyleAccessEnabled()).build())
+                                .pathStyleAccessEnabled(properties.isPathStyleAccessEnabled())
+                                .chunkedEncodingEnabled(properties.isChunkedEncodingEnabled()).build())
                         .build());
         }
     }
@@ -914,9 +916,18 @@ public class S3ObjectStorageServiceImpl implements ObjectStorageService {
         if (!properties.isEnabled()) {
             throw new ServiceException("对象存储服务未启用");
         }
+        String provider = properties.getActiveProvider();
         if (StringUtils.isBlank(properties.getEndpoint()) || StringUtils.isBlank(properties.getAccessKey())
                 || StringUtils.isBlank(properties.getSecretKey()) || StringUtils.isBlank(properties.getRegion())) {
+            if (S3ObjectStorageProperties.PROVIDER_OSS.equals(provider)) {
+                throw new ServiceException("阿里云 OSS 配置不完整，请检查 endpoint、region、AccessKey ID 和 AccessKey Secret");
+            }
             throw new ServiceException("对象存储 S3 配置不完整");
+        }
+        if (S3ObjectStorageProperties.PROVIDER_OSS.equals(provider)
+                && (StringUtils.isBlank(properties.getPublicBucket())
+                || StringUtils.isBlank(properties.getPrivateBucket()))) {
+            throw new ServiceException("阿里云 OSS 配置不完整，请分别配置公开文件桶和私有文件桶");
         }
         String publicBucket = resolveBucket(ObjectStorageAccessPolicy.PUBLIC);
         if (StringUtils.isNotBlank(properties.getPrivateBucket()) && publicBucket.equals(properties.getPrivateBucket().trim())

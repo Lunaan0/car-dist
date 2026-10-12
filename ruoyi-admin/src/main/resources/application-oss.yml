@@ -42,3 +42,25 @@ object-storage:
     allowed-file-extensions: jpg,jpeg,png,webp,mp4,pdf,doc,docx,xls,xlsx,ppt,pptx,txt
     allowed-content-types: image/jpeg,image/png,image/webp,video/mp4,application/pdf,text/plain,application/msword,application/vnd.ms-excel,application/vnd.ms-powerpoint,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.openxmlformats-officedocument.presentationml.presentation
     direct-upload-allowed-content-types: image/jpeg,image/png,image/webp,application/pdf
+  oss:
+    enabled: ${ALIYUN_OSS_ENABLED:true}
+    # 使用与 bucket 所在地域匹配的 S3 兼容地址，例如 https://s3.oss-cn-hangzhou.aliyuncs.com。
+    endpoint: ${ALIYUN_OSS_ENDPOINT:}
+    access-key: ${ALIYUN_OSS_ACCESS_KEY_ID:}
+    secret-key: ${ALIYUN_OSS_ACCESS_KEY_SECRET:}
+    region: ${ALIYUN_OSS_REGION:}
+    # OSS S3 API 仅支持虚拟主机式寻址，并且不接受 AWS chunked 上传编码。
+    path-style-access-enabled: false
+    chunked-encoding-enabled: false
+    # 云端 bucket 由运维预先创建，避免应用账号获得额外建桶权限。
+    auto-create-bucket: ${ALIYUN_OSS_AUTO_CREATE_BUCKET:false}
+    allow-shared-bucket: ${ALIYUN_OSS_ALLOW_SHARED_BUCKET:false}
+    public-bucket: ${ALIYUN_OSS_PUBLIC_BUCKET:}
+    private-bucket: ${ALIYUN_OSS_PRIVATE_BUCKET:}
+    public-url-prefix: ${ALIYUN_OSS_PUBLIC_URL_PREFIX:http://localhost:8080/app/storage/public}
+    presign-get-expire-seconds: ${ALIYUN_OSS_PRESIGN_GET_EXPIRE_SECONDS:300}
+    presign-put-expire-seconds: ${ALIYUN_OSS_PRESIGN_PUT_EXPIRE_SECONDS:600}
+    max-file-size-bytes: ${ALIYUN_OSS_MAX_FILE_SIZE_BYTES:104857600}
+    allowed-file-extensions: jpg,jpeg,png,webp,mp4,pdf,doc,docx,xls,xlsx,ppt,pptx,txt
+    allowed-content-types: image/jpeg,image/png,image/webp,video/mp4,application/pdf,text/plain,application/msword,application/vnd.ms-excel,application/vnd.ms-powerpoint,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.openxmlformats-officedocument.presentationml.presentation
+    direct-upload-allowed-content-types: image/jpeg,image/png,image/webp,application/pdf

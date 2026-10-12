@@ -22,6 +22,7 @@ public class DistBusinessAttributionSnapshot extends BaseEntity {
     private Long sourceId;
     private String sourceNo;
     private Long buyerUserId;
+    /** 实际下单/履约门店；组织分佣节点的受益门店分别保存在 attributionJson。 */
     private Long storeId;
     /** 订单归因模式。代理直推使用履约门店的区域链路，但不计入推广代理原辖区团队业绩。 */
     private String attributionMode;

@@ -81,6 +81,8 @@ public interface IDistBusinessAttributionSnapshotService extends IService<DistBu
     DistBusinessAttributionSnapshot capture(String businessType, String sourceType, Long sourceId, String sourceNo, Long buyerUserId, Long storeId, Long salesmanId);
     DistBusinessAttributionSnapshot captureOwnerAttribution(String businessType, String sourceType, Long sourceId, String sourceNo, Long buyerUserId, OwnerSalesmanAttributionService.ResolvedAttribution attribution);
     DistBusinessAttributionSnapshot captureOwnerAttribution(String businessType, String sourceType, Long sourceId, String sourceNo, Long buyerUserId, OwnerSalesmanAttributionService.ResolvedAttribution attribution, Long fulfillmentStoreId);
+    /** 订单门店继续表示实际履约门店；指定归属门店仅用于门店和省市区代理分佣节点，null 表示推荐业务员未绑定门店。 */
+    DistBusinessAttributionSnapshot captureOwnerAttributionWithStoreOverride(String businessType, String sourceType, Long sourceId, String sourceNo, Long buyerUserId, OwnerSalesmanAttributionService.ResolvedAttribution attribution, Long fulfillmentStoreId, Long storeAndRegionAttributionStoreId);
     DistBusinessAttributionSnapshot captureIndependentDirectAttribution(String businessType, String sourceType, Long sourceId, String sourceNo, Long buyerUserId, Long fulfillmentStoreId, Long promoterUserId, String promoterRole, String attributionMode);
     DistBusinessAttributionSnapshot tagDirectPromoter(String sourceType, Long sourceId, Long promoterUserId, String promoterRole, String attributionMode);
     DistBusinessAttributionSnapshot find(String sourceType, Long sourceId);

@@ -13,12 +13,11 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * S3-compatible object storage configuration.
+ * S3 兼容对象存储配置。
  *
- * <p>RustFS and Tencent COS keep independent connection settings. The active provider is
- * selected by {@value #ACTIVE_PROVIDER_CONFIG_KEY} in sys_config, so changes made through
- * the system configuration page take effect for subsequent storage requests without a restart.
- * Access keys remain deployment environment configuration and are never stored in sys_config.</p>
+ * <p>RustFS、腾讯 COS 和阿里云 OSS 各自使用独立连接配置。当前 provider 由
+ * {@value #ACTIVE_PROVIDER_CONFIG_KEY} 配置项选择，切换后后续请求会使用对应配置。
+ * AccessKey 仍从部署环境读取，不写入 sys_config。</p>
  */
 @Configuration
 @ConfigurationProperties(prefix = "object-storage")
@@ -27,12 +26,14 @@ public class S3ObjectStorageProperties {
     public static final String ACTIVE_PROVIDER_CONFIG_KEY = "object.storage.provider";
     public static final String PROVIDER_RUSTFS = "rustfs";
     public static final String PROVIDER_COS = "cos";
+    public static final String PROVIDER_OSS = "oss";
 
     /** Fallback when the database parameter has not yet been initialized. */
     private String defaultProvider = PROVIDER_RUSTFS;
 
     private ProviderProperties rustfs = new ProviderProperties();
     private ProviderProperties cos = new ProviderProperties();
+    private ProviderProperties oss = new ProviderProperties();
 
     @Autowired(required = false)
     @Lazy
@@ -62,6 +63,14 @@ public class S3ObjectStorageProperties {
         this.cos = cos;
     }
 
+    public ProviderProperties getOss() {
+        return oss;
+    }
+
+    public void setOss(ProviderProperties oss) {
+        this.oss = oss;
+    }
+
     /**
      * Resolves the provider for the current request. SysConfigService reads its Redis cache,
      * and updates to the configuration page refresh that cache immediately.
@@ -73,8 +82,9 @@ public class S3ObjectStorageProperties {
             provider = defaultProvider;
         }
         provider = provider.trim().toLowerCase();
-        if (!PROVIDER_RUSTFS.equals(provider) && !PROVIDER_COS.equals(provider)) {
-            throw new ServiceException("对象存储提供方配置无效，仅支持 rustfs 或 cos");
+        if (!PROVIDER_RUSTFS.equals(provider) && !PROVIDER_COS.equals(provider)
+                && !PROVIDER_OSS.equals(provider)) {
+            throw new ServiceException("对象存储提供方配置无效，仅支持 rustfs、cos 或 oss");
         }
         return provider;
     }
@@ -128,6 +138,10 @@ public class S3ObjectStorageProperties {
         return getActiveProperties().getPublicUrlPrefix();
     }
 
+    public boolean isChunkedEncodingEnabled() {
+        return getActiveProperties().isChunkedEncodingEnabled();
+    }
+
     public long getPresignGetExpireSeconds() {
         return getActiveProperties().getPresignGetExpireSeconds();
     }
@@ -153,7 +167,11 @@ public class S3ObjectStorageProperties {
     }
 
     private ProviderProperties getActiveProperties() {
-        return PROVIDER_COS.equals(getActiveProvider()) ? cos : rustfs;
+        return switch (getActiveProvider()) {
+            case PROVIDER_COS -> cos;
+            case PROVIDER_OSS -> oss;
+            default -> rustfs;
+        };
     }
 
     @Data
@@ -164,6 +182,10 @@ public class S3ObjectStorageProperties {
         private String secretKey;
         private String region;
         private boolean pathStyleAccessEnabled;
+        /**
+         * OSS S3 兼容接口不接受 AWS chunked 编码；其他 provider 默认保留原 SDK 行为。
+         */
+        private boolean chunkedEncodingEnabled = true;
         private boolean autoCreateBucket;
         private boolean allowSharedBucket;
         private String publicBucket = "ruoyi-files";

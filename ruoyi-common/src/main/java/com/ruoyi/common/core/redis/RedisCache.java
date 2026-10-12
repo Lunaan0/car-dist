@@ -14,6 +14,7 @@ import org.springframework.data.redis.core.HashOperations;
 import org.springframework.data.redis.core.RedisTemplate;
 import org.springframework.data.redis.core.ValueOperations;
 import org.springframework.data.redis.core.script.DefaultRedisScript;
+import org.springframework.data.redis.serializer.RedisSerializer;
 import org.springframework.data.redis.serializer.StringRedisSerializer;
 import org.springframework.stereotype.Component;
 
@@ -129,7 +130,11 @@ public class RedisCache
     public <T> void setCacheObjectAndDeleteCounter(final String key, final T value, final long timeout,
                                                    final TimeUnit timeUnit, final String counterKey)
     {
-        redisTemplate.execute(SET_VALUE_AND_DELETE_COUNTER, List.of(key, counterKey), value, timeUnit.toSeconds(timeout));
+        // FastJSON 的 WriteClassName 会把 Long 序列化成带类型后缀的文本（如 300L），Redis 的 EX 参数不接受这种格式。
+        // 验证码仍按 RedisTemplate 的值序列化器写入，只有过期秒数使用纯十进制文本，保证后续读取和校验格式不变。
+        byte[] serializedValue = redisTemplate.getValueSerializer().serialize(value);
+        redisTemplate.execute(SET_VALUE_AND_DELETE_COUNTER, getSmsScriptArgsSerializer(), null,
+            List.of(key, counterKey), serializedValue, timeUnit.toSeconds(timeout));
     }
 
     /**
@@ -142,14 +147,43 @@ public class RedisCache
                                             final long maxFailures, final long counterTimeout,
                                             final TimeUnit timeUnit)
     {
+        byte[] serializedSubmittedValue = redisTemplate.getValueSerializer().serialize(submittedValue);
         Long result = (Long) redisTemplate.execute(
             VERIFY_AND_CONSUME_WITH_FAILURE_LIMIT,
+            getSmsScriptArgsSerializer(),
+            null,
             List.of(key, counterKey),
-            submittedValue,
+            serializedSubmittedValue,
             maxFailures,
             timeUnit.toSeconds(counterTimeout)
         );
         return result == null ? 0L : result;
+    }
+
+    /**
+     * 短信验证码脚本同时接收缓存原始值和数值参数：byte[] 表示已按缓存值序列化的验证码，
+     * 其他参数按字符串发送，避免 FastJSON 为 Long 附加类型信息后被 Lua/Redis 当作非法数字。
+     */
+    private RedisSerializer<Object> getSmsScriptArgsSerializer()
+    {
+        return new RedisSerializer<Object>()
+        {
+            @Override
+            public byte[] serialize(Object argument)
+            {
+                if (argument instanceof byte[] bytes)
+                {
+                    return bytes;
+                }
+                return new StringRedisSerializer().serialize(String.valueOf(argument));
+            }
+
+            @Override
+            public Object deserialize(byte[] bytes)
+            {
+                return bytes;
+            }
+        };
     }
 
     public boolean createPendingSmsVerification(String indexKey, String verificationId, String codeKey,

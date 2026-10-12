@@ -100,7 +100,7 @@
         </dependency>
 
         <!--
-            DeepSeek 官方接口兼容 OpenAI 协议；版本统一由根 POM 的 spring-ai-bom 管理，
+            硅基流动通过 OpenAI 兼容接口提供 DeepSeek-OCR 模型；版本统一由根 POM 的 spring-ai-bom 管理，
             防止后续引入 RAG、向量库等 Spring AI 模块时出现版本不一致。
         -->
         <dependency>

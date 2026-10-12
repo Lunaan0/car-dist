@@ -33,13 +33,13 @@ public class AgentProperties {
         /**
          * 单次调用嵌入模型时提交的最大文本数。
          *
-         * <p>DashScope text-embedding-v3/v4 当前单次最多接收 10 条文本；保留为配置项，
-         * 以便后续切换模型供应商或其批量限制变化时无需修改业务代码。</p>
+         * <p>供应商的批量上限可能随模型变化；默认每批提交 10 条文本，并允许通过配置调整。</p>
          */
         private int embeddingBatchSize = 10;
+        private String embeddingModelId = "BAAI/bge-m3";
         /** Redis 向量索引配置的唯一来源，避免 YAML 与 Java 常量漂移。 */
-        private String vectorIndexName = "rag-knowledge-index-v2";
-        private String vectorPrefix = "rag:document:v2:";
+        private String vectorIndexName = "rag-knowledge-index-v3";
+        private String vectorPrefix = "rag:document:v3:";
     }
 
     public String getSystemPrompt() {

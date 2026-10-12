@@ -11,6 +11,8 @@ import com.ruoyi.common.utils.RedisUtils;
 import com.ruoyi.common.utils.StringUtils;
 import com.ruoyi.extend.config.GaodeMapProperties;
 import com.ruoyi.extend.entity.vo.GaodeIpLocationVo;
+import com.ruoyi.extend.enums.ObjectStorageAccessPolicy;
+import com.ruoyi.extend.service.ObjectStorageService;
 import com.ruoyi.extend.service.GaodeMapService;
 import com.ruoyi.extend.support.AppMapCacheSupport;
 import lombok.RequiredArgsConstructor;
@@ -56,6 +58,9 @@ public class GaodeMapServiceImpl implements GaodeMapService {
      * 高德地图配置。
      */
     private final GaodeMapProperties amapProperties;
+
+    /** 用于将地图图片持久化到项目当前配置的对象存储。 */
+    private final ObjectStorageService objectStorageService;
     /**
      * {@inheritDoc}
      */
@@ -188,29 +193,34 @@ public class GaodeMapServiceImpl implements GaodeMapService {
         validateStaticMap(location, zoom, markers, labels, paths);
 
         String filename = buildStaticMapFilename(location, zoom, size, scale, markers, labels, paths, traffic);
-//        Path storageDir = Paths.get(amapProperties.getStaticMapStoragePath());
-        Path storageDir = Paths.get(RuoYiConfig.getProfile(), "staticmap");
-        // 拼接本地存放文件名
-        Path imagePath = storageDir.resolve(filename);
-        // 拼接访问URL
-        String accessUrl = "/profile/staticmap/" + filename;
-
-        // 如果本地文件已存在（Redis过期但磁盘文件还在），直接缓存URL返回
+        Path legacyStorageDir = Paths.get(RuoYiConfig.getProfile(), "staticmap");
+        Path legacyImagePath = legacyStorageDir.resolve(filename);
         String cacheKey = AppMapCacheSupport.buildStaticMapCacheKey(
                 location, zoom, size, scale, markers, labels, paths, traffic);
-        if (Files.exists(imagePath)) {
+
+        // 新缓存只保存对象存储地址。忽略升级前缓存的 /profile 路径，并在命中旧磁盘图片时惰性迁移。
+        String cachedUrl = RedisUtils.getCacheObject(cacheKey);
+        if (StringUtils.isNotBlank(cachedUrl) && !cachedUrl.startsWith("/profile/staticmap/")) {
+            deleteLegacyStaticMapFileQuietly(legacyImagePath);
+            return cachedUrl;
+        }
+
+        if (Files.exists(legacyImagePath)) {
             try {
-                if (isStaticMapImage(Files.readAllBytes(imagePath))) {
-                    RedisUtils.setCacheObject(cacheKey, accessUrl, Duration.ofSeconds(amapProperties.getCacheSeconds()));
-                    return accessUrl;
+                byte[] legacyImage = Files.readAllBytes(legacyImagePath);
+                if (isStaticMapImage(legacyImage)) {
+                    String uploadedUrl = uploadStaticMapImage(legacyImage, filename);
+                    RedisUtils.setCacheObject(cacheKey, uploadedUrl, Duration.ofSeconds(amapProperties.getCacheSeconds()));
+                    deleteLegacyStaticMapFileQuietly(legacyImagePath);
+                    return uploadedUrl;
                 }
-                Files.deleteIfExists(imagePath);
+                Files.deleteIfExists(legacyImagePath);
             } catch (IOException exception) {
-                throw new ServiceException("静态地图缓存文件读取失败");
+                throw new ServiceException("读取旧静态地图缓存失败");
             }
         }
 
-        // 请求高德下载图片
+        // 请求高德下载图片；校验响应，避免将服务商错误报文上传到对象存储。
         HttpRequest request = HttpRequest.newBuilder(buildStaticMapUri(
                         location, zoom, size, scale, markers, labels, paths, traffic))
                 .timeout(Duration.ofMillis(amapProperties.getTimeoutMs()))
@@ -219,25 +229,15 @@ public class GaodeMapServiceImpl implements GaodeMapService {
         HttpResponse<byte[]> response = sendBytes(request);
         byte[] image = response.body();
 
-        if (!isStaticMapImage(image)) {
+        if (response.statusCode() < 200 || response.statusCode() >= 300 || !isStaticMapImage(image)) {
             RedisUtils.deleteObject(cacheKey);
-            throw new ServiceException("地图服务未返回有效图片，请检查高德地图配置或服务配额");
+            throw new ServiceException(buildStaticMapFailureMessage(response));
         }
 
-        // 保存到本地磁盘
-        try {
-            Files.createDirectories(storageDir);
-            Files.write(imagePath, image);
-        } catch (IOException exception) {
-            throw new ServiceException("静态地图保存到本地磁盘失败");
-        }
-
-        // 缓存URL
+        String accessUrl = uploadStaticMapImage(image, filename);
         RedisUtils.setCacheObject(cacheKey, accessUrl, Duration.ofSeconds(amapProperties.getCacheSeconds()));
         return accessUrl;
-
     }
-
     /**
      * 发送高德HTTP请求并返回字节数组响应。
      */
@@ -255,7 +255,7 @@ public class GaodeMapServiceImpl implements GaodeMapService {
         }
     }
 
-    /** 仅缓存可被客户端解码的 PNG/JPEG 静态地图，避免将服务商错误报文伪装成图片。 */
+    /** 校验高德返回的是可被客户端解码的 PNG/JPEG 图片，避免上传错误报文。 */
     private boolean isStaticMapImage(byte[] image) {
         if (image == null || image.length < 8) {
             return false;
@@ -266,6 +266,72 @@ public class GaodeMapServiceImpl implements GaodeMapService {
         return png || jpeg;
     }
 
+    /**
+     * 将通过签名校验的高德静态地图图片上传到公开对象桶。
+     * 对象键保持参数摘要命名，便于复用缓存；扩展名和 Content-Type 依据图片签名决定。
+     */
+    private String uploadStaticMapImage(byte[] image, String generatedFilename) {
+        boolean png = isPngStaticMapImage(image);
+        String extension = png ? ".png" : ".jpg";
+        int extensionIndex = generatedFilename.lastIndexOf('.');
+        String baseName = extensionIndex < 0 ? generatedFilename : generatedFilename.substring(0, extensionIndex);
+        String objectKey = "staticmap/" + baseName + extension;
+        String contentType = png ? "image/png" : "image/jpeg";
+        return objectStorageService.putBytes(image, objectKey, contentType, ObjectStorageAccessPolicy.PUBLIC)
+                .getAccessUrl();
+    }
+
+    private boolean isPngStaticMapImage(byte[] image) {
+        return image != null && image.length >= 8
+                && image[0] == (byte) 0x89 && image[1] == 0x50 && image[2] == 0x4E && image[3] == 0x47
+                && image[4] == 0x0D && image[5] == 0x0A && image[6] == 0x1A && image[7] == 0x0A;
+    }
+
+    private void deleteLegacyStaticMapFileQuietly(Path imagePath) {
+        try {
+            Files.deleteIfExists(imagePath);
+        } catch (IOException ignored) {
+            // 对象上传已成功时，本地旧缓存清理失败不应阻断地图图片返回。
+        }
+    }
+    /**
+     * 将高德静态地图接口返回的错误码和说明反馈给调用端，便于区分 Key 权限、配额和网络问题。
+     * 只读取响应中的 info/infocode，不回显请求 URL 或 Key。
+     */
+    private String buildStaticMapFailureMessage(HttpResponse<byte[]> response) {
+        String info = "";
+        String infocode = "";
+        byte[] body = response.body();
+        if (body != null && body.length > 0) {
+            try {
+                JsonNode error = objectMapper.readTree(body);
+                if (error != null && error.isObject()) {
+                    info = error.path("info").asText("");
+                    infocode = error.path("infocode").asText("");
+                }
+            } catch (IOException ignored) {
+                // 非 JSON 错误页只报告 HTTP 状态，避免把服务端 HTML 或 URL 返回给 App 用户。
+            }
+        }
+
+        if (StringUtils.isNotBlank(info) || StringUtils.isNotBlank(infocode)) {
+            StringBuilder message = new StringBuilder("高德静态地图接口返回错误");
+            if (StringUtils.isNotBlank(info)) {
+                message.append("：").append(limitDiagnosticText(info, 120));
+            }
+            if (StringUtils.isNotBlank(infocode)) {
+                message.append("（错误码 ").append(limitDiagnosticText(infocode, 32)).append("）");
+            }
+            return message.toString();
+        }
+
+        return "高德静态地图接口未返回图片（HTTP " + response.statusCode() + "）";
+    }
+
+    private String limitDiagnosticText(String value, int maxLength) {
+        String text = StringUtils.trim(value);
+        return text.length() > maxLength ? text.substring(0, maxLength) : text;
+    }
     private URI buildStaticMapUri(String location, Integer zoom, String size, Integer scale,
                                   String markers, String labels, String paths, Integer traffic) {
         UriComponentsBuilder builder = UriComponentsBuilder.fromHttpUrl(amapProperties.getStaticMapUrl())
@@ -294,7 +360,7 @@ public class GaodeMapServiceImpl implements GaodeMapService {
         if (traffic != null) {
             builder.queryParam("traffic", traffic);
         }
-        return builder.build().toUri();
+        return builder.build().encode().toUri();
     }
 
     /**

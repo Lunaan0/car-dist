@@ -35,9 +35,9 @@ import java.util.Objects;
 /**
  * Redis Stack 向量知识库的入库与检索服务。
  *
- * <p>为了避免每次应用启动都重复调用 embedding 接口，这里会把最近一次成功入库的
- * 文档版本和 chunk 清单持久化到 Redis。版本未变化且清单完整时直接跳过；新版本使用
- * 独立 chunk ID 写入，避免灰度和回滚版本互相覆盖。</p>
+ * <p>为了避免每次应用启动都重复调用嵌入接口，这里会把最近一次成功入库的文档版本和切片清单持久化到 Redis。
+ * 清单按向量索引和嵌入模型隔离，因此切换嵌入模型后会重新生成向量；版本未变化且清单完整时直接跳过。
+ * 新版本使用独立切片 ID 写入，避免灰度和回滚版本互相覆盖。</p>
  */
 @Service
 public class AgentKnowledgeServiceImpl implements IAgentKnowledgeService {
@@ -366,7 +366,9 @@ public class AgentKnowledgeServiceImpl implements IAgentKnowledgeService {
     }
 
     private String manifestKey(String documentKey, Long versionId, String version) {
-        return INDEX_MANIFEST_KEY + ":" + documentKey + ":" + (versionId == null ? "classpath" : versionId) + ":" + version;
+        // 更换向量索引或嵌入模型后，旧清单不能证明当前向量兼容；新键会触发当前发布版本重新向量化。
+        String vectorSpace = properties.getRag().getVectorIndexName() + ":" + properties.getRag().getEmbeddingModelId();
+        return INDEX_MANIFEST_KEY + ":" + vectorSpace + ":" + documentKey + ":" + (versionId == null ? "classpath" : versionId) + ":" + version;
     }
 
     private String manifestMismatch(KnowledgeIndexManifest manifest, String documentKey, Long documentId, Long versionId,

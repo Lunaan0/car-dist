@@ -531,10 +531,19 @@ public class OrderServiceImpl implements IOrderService
         }
         OwnerSalesmanAttributionService.ResolvedAttribution ownerAttribution =
             attributionSnapshotService.findOwnerSalesmanAttribution(customerUserId);
-        // 车主历史业务员归属门店可能与本次选择的提车门店不同；订单收益快照必须冻结本次履约门店。
-        attributionSnapshotService.captureOwnerAttribution(
-            order.getOrderType(), "car_order_commission", order.getId(), order.getOrderNo(),
-            customerUserId, ownerAttribution, order.getStoreId());
+        // 顶层快照保留本次履约门店；业务员直推时，门店及省市区代理节点单独改用推荐业务员的门店。
+        if (DistUserRoleType.SALESMAN.getCode().equals(referrerRole)) {
+            // 业务员直推订单的门店及区域收益归业务员当前所属门店；ensureReferralRecord 随后
+            // 会在同一事务冻结同一个 referrerStoreId，个人推荐奖励仍按推荐人单独发放。
+            Long referrerStoreId = referrer == null ? null : referrer.getStoreId();
+            attributionSnapshotService.captureOwnerAttributionWithStoreOverride(
+                order.getOrderType(), "car_order_commission", order.getId(), order.getOrderNo(),
+                customerUserId, ownerAttribution, order.getStoreId(), referrerStoreId);
+        } else {
+            attributionSnapshotService.captureOwnerAttribution(
+                order.getOrderType(), "car_order_commission", order.getId(), order.getOrderNo(),
+                customerUserId, ownerAttribution, order.getStoreId());
+        }
         if (order.getReferrerUserId() != null) {
             attributionSnapshotService.tagDirectPromoter("car_order_commission", order.getId(),
                 order.getReferrerUserId(), referrerRole, channel);

@@ -25,7 +25,10 @@ import com.ruoyi.server.service.AppPromotionService;
 import com.ruoyi.server.service.AppOperationsService;
 import static com.ruoyi.server.utils.AppSecurityUtils.getAppLoginUser;
 import static com.ruoyi.server.utils.AppSecurityUtils.getRequiredDistUserId;
+import com.ruoyi.common.annotation.Log;
 import com.ruoyi.common.core.domain.AjaxResult;
+import com.ruoyi.common.enums.BusinessType;
+import com.ruoyi.common.enums.OperatorType;
 import com.ruoyi.common.exception.ServiceException;
 import com.ruoyi.common.utils.StringUtils;
 import com.ruoyi.extend.config.WeChatProperties;
@@ -59,12 +62,24 @@ public class AppUserController {
     private final AppOperationsService appOperationsService;
     private final WeChatProperties weChatProperties;
 
-    @Operation(summary = "扫码绑定推广人")
+    @Operation(summary = "扫码绑定推广人", description = "校验推广码及可选渠道 token，并将当前 App 用户与推广人永久绑定。")
+    @Log(title = "App扫码绑定推广关系", businessType = BusinessType.UPDATE,
+        operatorType = OperatorType.MOBILE, excludeParamNames = {"token"})
     @PostMapping("/bind-promoter")
     public AjaxResult bindPromoter(@RequestParam(required = false) String promotionCode,
                                    @RequestParam(required = false) String token) {
         appPromotionService.bindPromoter(getRequiredDistUserId(), promotionCode, token);
         return AjaxResult.success();
+    }
+
+    @Operation(summary = "查询推广绑定状态", description = "扫码识别推广码后，仅返回当前 App 用户是否已有推荐归属，不返回推荐人资料。")
+    @GetMapping("/promotion/binding-status")
+    public AjaxResult getPromotionBindingStatus() {
+        DistUser user = distUserService.getById(getRequiredDistUserId());
+        if (user == null) {
+            return AjaxResult.error("用户不存在");
+        }
+        return AjaxResult.success(Collections.singletonMap("bound", user.getReferrerId() != null));
     }
 
     @Operation(summary = "记录推广入口访问", description = "已登录用户从带渠道 token 的推广链接进入应用时记录一次访问；同一用户同一入口当天重复进入由服务端去重。")

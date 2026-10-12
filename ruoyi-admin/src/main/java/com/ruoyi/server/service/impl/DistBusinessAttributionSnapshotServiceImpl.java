@@ -33,6 +33,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 
 /**
  * 业务收益归属快照服务。
@@ -151,6 +152,26 @@ public class DistBusinessAttributionSnapshotServiceImpl
     }
 
     /**
+     * 购车客户由业务员直推时，订单仍记录实际履约门店；门店和省市区代理收益改按推荐业务员
+     * 在推荐发生时所属门店冻结。若推荐业务员没有门店，则这些组织节点保持不可分佣，避免
+     * 错发给客户本次选择的提车门店及其区域代理。
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public DistBusinessAttributionSnapshot captureOwnerAttributionWithStoreOverride(
+        String businessType,
+        String sourceType,
+        Long sourceId,
+        String sourceNo,
+        Long buyerUserId,
+        OwnerSalesmanAttributionService.ResolvedAttribution attribution,
+        Long fulfillmentStoreId,
+        Long storeAndRegionAttributionStoreId) {
+        return capture(businessType, sourceType, sourceId, sourceNo, buyerUserId,
+            fulfillmentStoreId, attribution == null ? null : attribution.salesmanUserId(), false,
+            missingSalesmanReason(attribution), true, storeAndRegionAttributionStoreId);
+    }
+
+    /**
      * 代理、门店自主拓客必须以履约门店冻结区域和门店收益归属；个人推广奖则单独记录。
      * 业务员、主管和原推广代理组织节点被明确排除，防止跨区订单混入历史团队业绩。
      */
@@ -219,6 +240,21 @@ public class DistBusinessAttributionSnapshotServiceImpl
                                                      Long salesmanId,
                                                      boolean allowBuyerFallback,
                                                      String missingSalesmanReason) {
+        return capture(businessType, sourceType, sourceId, sourceNo, buyerUserId, storeId, salesmanId,
+            allowBuyerFallback, missingSalesmanReason, false, null);
+    }
+
+    private DistBusinessAttributionSnapshot capture(String businessType,
+                                                     String sourceType,
+                                                     Long sourceId,
+                                                     String sourceNo,
+                                                     Long buyerUserId,
+                                                     Long storeId,
+                                                     Long salesmanId,
+                                                     boolean allowBuyerFallback,
+                                                     String missingSalesmanReason,
+                                                     boolean overrideStoreAndRegionAttribution,
+                                                     Long storeAndRegionAttributionStoreId) {
         if (StringUtils.isEmpty(businessType) || StringUtils.isEmpty(sourceType)
             || sourceId == null || buyerUserId == null) {
             throw new ServiceException("收益归属快照参数不完整");
@@ -238,27 +274,55 @@ public class DistBusinessAttributionSnapshotServiceImpl
             recordMissingSourceStoreWarning(businessType, sourceType, sourceId, sourceNo, buyerUserId);
             throw new ServiceException("订单必须归属有效门店，请先选择履约门店");
         }
+        Long resolvedStoreAndRegionAttributionStoreId = overrideStoreAndRegionAttribution
+            ? storeAndRegionAttributionStoreId : resolvedStoreId;
+        DistStore storeAndRegionAttributionStore = resolvedStoreAndRegionAttributionStoreId == null
+            ? null
+            : (Objects.equals(resolvedStoreAndRegionAttributionStoreId, resolvedStoreId)
+                ? store : distStoreService.getById(resolvedStoreAndRegionAttributionStoreId));
         Map<String, DistUser> uplineByRole = allowBuyerFallback
             ? resolveUplineByRole(buyerUserId) : Map.of();
 
         List<AttributionNode> nodes = new ArrayList<>();
         // 区域分红必须在订单创建时已具备有效代理经营协议；后续补签不追溯历史订单。
         AttributionNode provinceNode = node(LEVEL_PROVINCE, firstNonNull(
-            store == null ? null : store.getProvinceAgentId(), userId(uplineByRole.get("province_agent"))), resolvedStoreId);
-        markRegionalAgentEligibility(provinceNode, DistUserRoleType.PROVINCE_AGENT);
+            storeAndRegionAttributionStore == null ? null : storeAndRegionAttributionStore.getProvinceAgentId(),
+            userId(uplineByRole.get("province_agent"))), resolvedStoreAndRegionAttributionStoreId);
+        markMissingStoreAttribution(provinceNode, overrideStoreAndRegionAttribution,
+            resolvedStoreAndRegionAttributionStoreId);
+        if (resolvedStoreAndRegionAttributionStoreId != null) {
+            markRegionalAgentEligibility(provinceNode, DistUserRoleType.PROVINCE_AGENT);
+        }
         nodes.add(provinceNode);
         AttributionNode cityNode = node(LEVEL_CITY, firstNonNull(
-            store == null ? null : store.getCityAgentId(), userId(uplineByRole.get("city_agent"))), resolvedStoreId);
-        markRegionalAgentEligibility(cityNode, DistUserRoleType.CITY_AGENT);
+            storeAndRegionAttributionStore == null ? null : storeAndRegionAttributionStore.getCityAgentId(),
+            userId(uplineByRole.get("city_agent"))), resolvedStoreAndRegionAttributionStoreId);
+        markMissingStoreAttribution(cityNode, overrideStoreAndRegionAttribution,
+            resolvedStoreAndRegionAttributionStoreId);
+        if (resolvedStoreAndRegionAttributionStoreId != null) {
+            markRegionalAgentEligibility(cityNode, DistUserRoleType.CITY_AGENT);
+        }
         nodes.add(cityNode);
         AttributionNode districtNode = node(LEVEL_DISTRICT, firstNonNull(
-            store == null ? null : store.getDistrictAgentId(), userId(uplineByRole.get("district_agent"))), resolvedStoreId);
-        markRegionalAgentEligibility(districtNode, DistUserRoleType.DISTRICT_AGENT);
+            storeAndRegionAttributionStore == null ? null : storeAndRegionAttributionStore.getDistrictAgentId(),
+            userId(uplineByRole.get("district_agent"))), resolvedStoreAndRegionAttributionStoreId);
+        markMissingStoreAttribution(districtNode, overrideStoreAndRegionAttribution,
+            resolvedStoreAndRegionAttributionStoreId);
+        if (resolvedStoreAndRegionAttributionStoreId != null) {
+            markRegionalAgentEligibility(districtNode, DistUserRoleType.DISTRICT_AGENT);
+        }
         nodes.add(districtNode);
 
         AttributionNode storeNode = node(LEVEL_STORE,
-            store == null ? userId(uplineByRole.get("store")) : store.getUserId(), resolvedStoreId);
-        if (store != null && !"signed".equalsIgnoreCase(store.getContractStatus())) {
+            storeAndRegionAttributionStore == null ? userId(uplineByRole.get("store"))
+                : storeAndRegionAttributionStore.getUserId(), resolvedStoreAndRegionAttributionStoreId);
+        markMissingStoreAttribution(storeNode, overrideStoreAndRegionAttribution,
+            resolvedStoreAndRegionAttributionStoreId);
+        if (storeAndRegionAttributionStore != null && !"0".equals(storeAndRegionAttributionStore.getStatus())) {
+            storeNode.setEligible(false);
+            storeNode.setIneligibleReason("store_not_active");
+        } else if (storeAndRegionAttributionStore != null
+            && !"signed".equalsIgnoreCase(storeAndRegionAttributionStore.getContractStatus())) {
             storeNode.setEligible(false);
             storeNode.setIneligibleReason("store_contract_not_effective");
         }
@@ -434,6 +498,14 @@ public class DistBusinessAttributionSnapshotServiceImpl
             updateById(snapshot);
         }
         return snapshot;
+    }
+
+    private void markMissingStoreAttribution(AttributionNode node, boolean overrideStoreAndRegionAttribution,
+                                             Long storeAndRegionAttributionStoreId) {
+        if (overrideStoreAndRegionAttribution && storeAndRegionAttributionStoreId == null && node != null) {
+            node.setEligible(false);
+            node.setIneligibleReason("salesman_referrer_store_missing");
+        }
     }
 
     /** 判断是否为合同/资质状态类失效原因（区别于 beneficiary_inactive、missing_level 等永久性失效）。 */

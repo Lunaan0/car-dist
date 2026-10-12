@@ -44,7 +44,7 @@ public class AgentRedisVectorStoreConfig {
         // 使用独立前缀隔离 RAG 哈希数据，避免与登录令牌、验证码等普通缓存键混用。
         return RedisVectorStore.builder(jedis, embeddingModel)
             .initializeSchema(true)
-            // v2 使用独立索引，避免旧 schema 中不存在版本 metadata 字段时过滤失败。
+            // v3 使用独立索引承载新嵌入模型的向量，避免与旧模型生成的向量混用。
             .indexName(agentProperties.getRag().getVectorIndexName())
             .prefix(agentProperties.getRag().getVectorPrefix())
             .metadataFields(
