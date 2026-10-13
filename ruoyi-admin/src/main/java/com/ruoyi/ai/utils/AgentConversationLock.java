@@ -18,7 +18,10 @@ import java.util.concurrent.TimeUnit;
 @SuppressWarnings({"rawtypes", "unchecked"})
 public class AgentConversationLock {
 
-    private static final long LOCK_TTL_SECONDS = 300;
+    // SSE 无输出超时为 30 秒，MVC/App 请求最长 120 秒；180 秒 TTL 兜底进程异常退出后的残留锁。
+    private static final long LOCK_TTL_SECONDS = 180;
+    private static final int USER_LOCK_WAIT_ATTEMPTS = 12;
+    private static final long USER_LOCK_WAIT_INTERVAL_MILLIS = 100L;
     private static final DefaultRedisScript<Long> RELEASE_SCRIPT = new DefaultRedisScript<>(
         "if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('del', KEYS[1]) else return 0 end",
         Long.class);
@@ -41,7 +44,22 @@ public class AgentConversationLock {
      * 避免多设备并发首问时各自创建一条当天会话。
      */
     public LockHandle acquireUserConversation(Long userId) {
-        return acquire("agent:user-conversation-lock:" + userId, "当前会话正在回复，请等待本次回复结束后再发送消息");
+        String key = "agent:user-conversation-lock:" + userId;
+        for (int attempt = 0; attempt < USER_LOCK_WAIT_ATTEMPTS; attempt++) {
+            LockHandle handle = tryAcquire(key);
+            if (handle != null) return handle;
+            if (attempt + 1 < USER_LOCK_WAIT_ATTEMPTS) {
+                try {
+                    // 停止流或收到 complete 事件后，Servlet 取消/收尾回调会稍晚释放锁。
+                    // 短暂等待可吸收这一竞态，不让紧随其后的合法提问误报“仍在回复”。
+                    Thread.sleep(USER_LOCK_WAIT_INTERVAL_MILLIS);
+                } catch (InterruptedException exception) {
+                    Thread.currentThread().interrupt();
+                    throw new ServiceException("等待上一条回复结束时被中断，请重试");
+                }
+            }
+        }
+        throw new ServiceException("当前会话正在回复，请等待本次回复结束后再发送消息");
     }
 
     /**

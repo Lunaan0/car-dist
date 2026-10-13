@@ -43,18 +43,24 @@ public class AgentProperties {
     }
 
     public String getSystemPrompt() {
-        return readResource(systemPromptResource, "system prompt");
+        return readResource(systemPromptResource, "system prompt", true);
+    }
+
+    /** 初始化提示词版本时读取原始文件，保留 Markdown、HTML 标记和文件末尾换行。 */
+    public String getSystemPromptSource() {
+        return readResource(systemPromptResource, "system prompt", false);
     }
 
     /** 知识正文放在 Markdown 资源中，便于运营更新规则后重新入库。 */
     public String getKnowledgeContent() {
-        return readResource(knowledgeResource, "knowledge document");
+        return readResource(knowledgeResource, "knowledge document", true);
     }
 
-    private String readResource(Resource resource, String resourceName) {
+    private String readResource(Resource resource, String resourceName, boolean trim) {
         if (resource == null) throw new IllegalStateException("Agent " + resourceName + " resource is not configured");
         try (var inputStream = resource.getInputStream()) {
-            return StreamUtils.copyToString(inputStream, StandardCharsets.UTF_8).trim();
+            String content = StreamUtils.copyToString(inputStream, StandardCharsets.UTF_8);
+            return trim ? content.trim() : content;
         } catch (IOException exception) {
             throw new IllegalStateException("Cannot read Agent " + resourceName, exception);
         }

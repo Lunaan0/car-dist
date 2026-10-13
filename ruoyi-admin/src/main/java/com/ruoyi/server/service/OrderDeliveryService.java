@@ -72,14 +72,14 @@ public class OrderDeliveryService {
     private final ObjectStorageService objectStorageService;
 
     public OrderDeliveryVO getForAdmin(Long orderId) {
-        assertAdminVehiclePurchaseOrderAccessible(orderId, "order:query");
+        assertAdminVehiclePurchaseOrderExists(orderId);
         // 当前草稿的可编辑事实必须由服务端给出，前端不能仅凭状态自行推断权限。
         return toView(loadLatest(orderId), true, true, false);
     }
 
-    /** 牌证工单只读投影，权限和数据范围使用牌证查询权限计算，不能继承订单编辑能力。 */
+    /** 牌证工单只读投影；接口查询权限由 Controller 校验，订单经办范围不裁剪结果。 */
     public OrderDeliveryVO getForLicenseDepartment(Long orderId) {
-        assertAdminVehiclePurchaseOrderAccessible(orderId, "dist:car-order-license:query");
+        assertAdminVehiclePurchaseOrderExists(orderId);
         return toView(loadLatest(orderId), false, false, false);
     }
 
@@ -269,17 +269,17 @@ public class OrderDeliveryService {
     }
 
     public String previewForAdmin(Long orderId, Long materialId) {
-        assertAdminVehiclePurchaseOrderAccessible(orderId, "order:query");
+        assertAdminVehiclePurchaseOrderExists(orderId);
         return preview(orderId, materialId);
     }
 
     public String previewForLicenseDepartment(Long orderId, Long materialId) {
-        assertAdminVehiclePurchaseOrderAccessible(orderId, "dist:car-order-license:query");
+        assertAdminVehiclePurchaseOrderExists(orderId);
         return preview(orderId, materialId);
     }
 
     public String downloadForLicenseDepartment(Long orderId, Long materialId) {
-        assertAdminVehiclePurchaseOrderAccessible(orderId, "dist:car-order-license:query");
+        assertAdminVehiclePurchaseOrderExists(orderId);
         CarOrderDeliveryMaterial material = requireMaterial(orderId, materialId);
         return objectStorageService.createPresignedDownloadUrl(null, material.getObjectKey(), material.getFileName());
     }
@@ -593,6 +593,11 @@ public class OrderDeliveryService {
     /** 后台访问保留既有数据权限校验，并将交车资料限定为新车或二手车购车订单。 */
     private void assertAdminVehiclePurchaseOrderAccessible(Long orderId, String permission) {
         orderService.assertAdminOrderAccessible(orderId, permission);
+        assertAdminVehiclePurchaseOrderExists(orderId);
+    }
+
+    /** 查询端点由 Controller 权限控制；这里仅验证订单存在且属于购车流程。 */
+    private void assertAdminVehiclePurchaseOrderExists(Long orderId) {
         CarOrder order = orderMapper.selectById(orderId);
         if (order == null) {
             throw new ServiceException("订单不存在");

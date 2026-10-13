@@ -85,19 +85,14 @@ public class CarOrderGiftService {
         query.setGiftName(trimToNull(query.getGiftName()));
         Page<CarOrderGiftManageVO> page = new Page<>(PageUtils.normalizePageNum(query.getPageNum()),
             PageUtils.normalizePageSize(query.getPageSize(), 10, 100));
-        com.ruoyi.server.support.DepartmentTaskScopePolicy.Scope scope =
-            com.ruoyi.server.support.DepartmentTaskScopePolicy.resolveCurrent("dist:car-gift:list");
-        return carOrderGiftMapper.selectManagePage(page, query, scope);
+        return carOrderGiftMapper.selectManagePage(page, query, null);
     }
 
     public List<CarOrderGiftOrderOptionVO> listOrderOptions(CarOrderGiftOrderOptionQueryDTO queryDTO) {
         CarOrderGiftOrderOptionQueryDTO query = queryDTO == null
             ? new CarOrderGiftOrderOptionQueryDTO() : queryDTO;
         int limit = query.getLimit() == null ? 30 : Math.max(1, Math.min(query.getLimit(), 100));
-        com.ruoyi.server.support.DepartmentTaskScopePolicy.Scope scope =
-            com.ruoyi.server.support.DepartmentTaskScopePolicy.resolveCurrent(
-            "dist:car-gift:list", "dist:car-gift:add");
-        return carOrderGiftMapper.selectOrderOptions(trimToNull(query.getKeyword()), limit, scope);
+        return carOrderGiftMapper.selectOrderOptions(trimToNull(query.getKeyword()), limit, null);
     }
 
     public List<CarGiftOptionVO> listStoreGiftOptions(Long storeUserId, Long orderId,

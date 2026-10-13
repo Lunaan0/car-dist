@@ -577,7 +577,12 @@ public class HumanCustomerServiceImpl implements IHumanCustomerService {
         return agentMessageMapper.selectList(new LambdaQueryWrapper<AgentMessage>()
                 .eq(AgentMessage::getConversationId, conversationId)
                 .eq(AgentMessage::getUserId, session.getOwnerUserId())
-                .eq(AgentMessage::getMessageStatus, "completed")
+                .and(wrapper -> wrapper
+                    .eq(AgentMessage::getRole, "user")
+                    .in(AgentMessage::getMessageStatus, List.of("completed", "cancelled"))
+                    .or()
+                    .eq(AgentMessage::getRole, "assistant")
+                    .in(AgentMessage::getMessageStatus, List.of("completed", "cancelled")))
                 .orderByAsc(AgentMessage::getId))
             .stream()
             .map(message -> new AgentMessageVO(message.getId(), message.getRole(), message.getContent(),

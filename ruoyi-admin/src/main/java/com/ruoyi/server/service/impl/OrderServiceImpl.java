@@ -866,9 +866,8 @@ public class OrderServiceImpl implements IOrderService
         int pageNum = PageUtils.normalizePageNum(pageDTO.getPageNum());
         int pageSize = PageUtils.normalizePageSize(pageDTO.getPageSize(), 10, 100);
         Page<OrderManagePageVo> page = new Page<>(pageNum, pageSize);
-        DepartmentTaskScopePolicy.Scope departmentScope = resolveDepartmentScope();
         IPage<OrderManagePageVo> result = distOrderMapper.selectPageWithCustomer(
-            page, pageDTO, null, null, departmentScope);
+            page, pageDTO, null, null, null);
         for (OrderManagePageVo record : result.getRecords()) {
             boolean canceled = "canceled".equalsIgnoreCase(record.getOrderStatus())
                 || "cancelled".equalsIgnoreCase(record.getOrderStatus());
@@ -1010,6 +1009,17 @@ public class OrderServiceImpl implements IOrderService
         }
 
         assertOrderAccessible(order);
+        OrderDetailVo detail = buildOrderDetailVo(order);
+        fillGiftRecords(detail, order.getId());
+        return detail;
+    }
+
+    @Override
+    public OrderDetailVo getAdminDetail(Long id) {
+        CarOrder order = distOrderMapper.selectById(id);
+        if (order == null) {
+            throw new ServiceException("订单不存在");
+        }
         OrderDetailVo detail = buildOrderDetailVo(order);
         fillGiftRecords(detail, order.getId());
         return detail;
@@ -1901,10 +1911,6 @@ public class OrderServiceImpl implements IOrderService
         if (order == null) {
             throw new ServiceException("订单不存在");
         }
-        // 员工候选项与确认交付均限定为当前经办人可操作的订单，避免借由订单 ID 查询其他门店人员。
-        assertOrderAccessible(order);
-        assertCurrentHandler(order);
-
         return storeDeliveryEmployeeService.listDeliveryEmployeeOptions(order.getStoreId());
     }
 

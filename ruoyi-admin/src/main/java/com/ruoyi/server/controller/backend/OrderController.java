@@ -77,7 +77,7 @@ public class OrderController
     @GetMapping("/{id}")
     public Result<OrderDetailVo> detail(@PathVariable Long id)
     {
-        OrderDetailVo vo = orderService.getDetail(id);
+        OrderDetailVo vo = orderService.getAdminDetail(id);
         return Result.success(vo);
     }
 

@@ -70,8 +70,6 @@ import java.util.Set;
 @RequiredArgsConstructor
 public class DistLoanReferralBenefitServiceImpl
     extends ServiceImpl<DistLoanReferralBenefitMapper, DistLoanReferralBenefit> implements IDistLoanReferralBenefitService {
-    private static final String PERM_LIST = "dist:finance:list";
-    private static final String PERM_QUERY = "dist:finance:query";
     private static final String PERM_EDIT = "dist:finance:edit";
     private static final String PERM_AUDIT = "dist:finance:audit";
 
@@ -359,8 +357,6 @@ public class DistLoanReferralBenefitServiceImpl
         } else if (status != null && !status.isBlank()) {
             query.eq(DistLoanReferralBenefit::getBenefitStatus, status);
         }
-        applyFinanceOrderScope(query, PERM_LIST);
-        applyBenefitHandlerScope(query, PERM_LIST);
         List<DistLoanReferralBenefit> result = list(query);
         // 列表只返回“存在凭证”这一业务事实；对象键必须通过受控预览接口换取短时地址。
         result.forEach(item -> {
@@ -377,8 +373,6 @@ public class DistLoanReferralBenefitServiceImpl
         } else if (status != null && !status.isBlank()) {
             query.eq(DistLoanSettlementCase::getSettlementStatus, status);
         }
-        applySettlementFinanceOrderScope(query, PERM_LIST);
-        applySettlementHandlerScope(query, PERM_LIST);
         List<DistLoanSettlementCase> result = settlementCaseMapper.selectList(
             query.orderByDesc(DistLoanSettlementCase::getId));
         result.forEach(item -> item.setPaymentProofObjectKey(null));
@@ -388,7 +382,6 @@ public class DistLoanReferralBenefitServiceImpl
     public String getBenefitPaymentProofUrl(Long benefitId) {
         DistLoanReferralBenefit benefit = getById(benefitId);
         if (benefit == null) throw new ServiceException("月供代还工单不存在");
-        assertAccessibleBenefit(benefit, PERM_QUERY);
         String objectKey = validatePaymentProofObjectKey(
             benefit.getLoanOrderId(), benefit.getPaymentProofObjectKey());
         return objectStorageService.createPresignedPreviewUrl(
@@ -398,7 +391,6 @@ public class DistLoanReferralBenefitServiceImpl
     public String getSettlementPaymentProofUrl(Long settlementCaseId) {
         DistLoanSettlementCase settlement = settlementCaseMapper.selectById(settlementCaseId);
         if (settlement == null) throw new ServiceException("贷款结清工单不存在");
-        assertAccessibleSettlement(settlement, PERM_QUERY);
         String objectKey = validatePaymentProofObjectKey(
             settlement.getLoanOrderId(), settlement.getPaymentProofObjectKey());
         return objectStorageService.createPresignedPreviewUrl(
@@ -1058,69 +1050,6 @@ public class DistLoanReferralBenefitServiceImpl
     private DistLoanReferralBenefit lockBenefit(Long id) {
         return getOne(new LambdaQueryWrapper<DistLoanReferralBenefit>()
             .eq(DistLoanReferralBenefit::getId, id).last("FOR UPDATE"), false);
-    }
-
-    private void applyFinanceOrderScope(LambdaQueryWrapper<DistLoanReferralBenefit> query, String permission) {
-        Set<Long> orderIds = scopedFinanceOrderIds(permission);
-        if (orderIds == null) return;
-        if (orderIds.isEmpty()) query.apply("1 = 0");
-        else query.in(DistLoanReferralBenefit::getLoanOrderId, orderIds);
-    }
-
-    private void applySettlementFinanceOrderScope(LambdaQueryWrapper<DistLoanSettlementCase> query, String permission) {
-        Set<Long> orderIds = scopedFinanceOrderIds(permission);
-        if (orderIds == null) return;
-        if (orderIds.isEmpty()) query.apply("1 = 0");
-        else query.in(DistLoanSettlementCase::getLoanOrderId, orderIds);
-    }
-
-    /**
-     * 子工单已被领取后必须继续按子工单经办人过滤；尚未领取的子工单继承父金融档案的数据范围，
-     * 因此保留 handler 为空的记录供有权访问父档案的人员领取。
-     */
-    private void applyBenefitHandlerScope(LambdaQueryWrapper<DistLoanReferralBenefit> query, String permission) {
-        List<Long> handlerIds = departmentTaskScopePolicy.resolveCurrentHandlerIds(permission);
-        if (handlerIds == null) return;
-        if (handlerIds.isEmpty()) {
-            query.apply("1 = 0");
-        } else {
-            query.and(item -> item.in(DistLoanReferralBenefit::getHandlerSysUserId, handlerIds)
-                .or().isNull(DistLoanReferralBenefit::getHandlerSysUserId));
-        }
-    }
-
-    private void applySettlementHandlerScope(LambdaQueryWrapper<DistLoanSettlementCase> query, String permission) {
-        List<Long> handlerIds = departmentTaskScopePolicy.resolveCurrentHandlerIds(permission);
-        if (handlerIds == null) return;
-        if (handlerIds.isEmpty()) {
-            query.apply("1 = 0");
-        } else {
-            query.and(item -> item.in(DistLoanSettlementCase::getHandlerSysUserId, handlerIds)
-                .or().isNull(DistLoanSettlementCase::getHandlerSysUserId));
-        }
-    }
-
-    /** Resolve the same finance-case scope used by the ordinary finance workbench. */
-    private Set<Long> scopedFinanceOrderIds(String permission) {
-        List<Long> handlerIds = departmentTaskScopePolicy.resolveCurrentHandlerIds(permission);
-        if (handlerIds == null) return null;
-        if (handlerIds.isEmpty() && !departmentTaskScopePolicy.canAccessCurrentHandler(null, permission)) {
-            return Set.of();
-        }
-        LambdaQueryWrapper<CarFinanceCase> query = new LambdaQueryWrapper<>();
-        if (departmentTaskScopePolicy.canAccessCurrentHandler(null, permission)) {
-            if (handlerIds.isEmpty()) {
-                query.isNull(CarFinanceCase::getHandlerSysUserId);
-            } else {
-                query.and(item -> item.in(CarFinanceCase::getHandlerSysUserId, handlerIds)
-                    .or().isNull(CarFinanceCase::getHandlerSysUserId));
-            }
-        } else {
-            if (handlerIds.isEmpty()) return Set.of();
-            query.in(CarFinanceCase::getHandlerSysUserId, handlerIds);
-        }
-        return new HashSet<>(financeCaseMapper.selectList(query.select(CarFinanceCase::getOrderId))
-            .stream().map(CarFinanceCase::getOrderId).filter(Objects::nonNull).toList());
     }
 
     private CarFinanceCase requireAccessibleFinanceCase(Long orderId, String permission) {

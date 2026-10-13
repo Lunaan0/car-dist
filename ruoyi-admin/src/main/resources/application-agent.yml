@@ -1,3 +1,7 @@
+logging:
+  level:
+    com.ruoyi.ai.mapper: warn
+
 spring:
   ai:
     model:
@@ -7,14 +11,14 @@ spring:
       api-key: ${SILICONFLOW_API_KEY:}
       chat:
         options:
-          model: ${SILICONFLOW_CHAT_MODEL:deepseek-ai/DeepSeek-OCR}
+          model: ${SILICONFLOW_CHAT_MODEL:XingChenAGI/Xing4.0-29B}
           temperature: ${SILICONFLOW_CHAT_TEMPERATURE:0.7}
       embedding:
         # 聊天与向量模型均通过硅基流动 OpenAI 兼容接口调用，并共享同一 API Key。
         base-url: ${SILICONFLOW_EMBEDDING_BASE_URL:https://api.siliconflow.cn}
         api-key: ${SILICONFLOW_API_KEY:}
         options:
-          model: ${SILICONFLOW_EMBEDDING_MODEL:BAAI/bge-m3}
+          model: ${SILICONFLOW_EMBEDDING_MODEL:BAAI/bge-large-zh-v1.5}
     vectorstore:
       redis:
         # 索引名和 key 前缀统一由 agent.rag 配置并由自定义 VectorStore Bean 读取。

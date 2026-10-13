@@ -21,16 +21,26 @@ import org.springframework.ai.vectorstore.filter.FilterExpressionBuilder;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
+import lombok.extern.slf4j.Slf4j;
+import org.slf4j.MDC;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.ruoyi.common.utils.SecurityUtils;
 
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
+import java.text.Normalizer;
 import java.time.Instant;
+import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Locale;
+import java.util.Set;
+import java.util.HashSet;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * Redis Stack 向量知识库的入库与检索服务。
@@ -40,11 +50,19 @@ import java.util.Objects;
  * 新版本使用独立切片 ID 写入，避免灰度和回滚版本互相覆盖。</p>
  */
 @Service
+@Slf4j
 public class AgentKnowledgeServiceImpl implements IAgentKnowledgeService {
 
     private static final String RESOURCE_NAME = "customer-service-business-knowledge.md";
     private static final String INDEX_MANIFEST_KEY = "agent:knowledge:index-manifest";
     private static final String ACTIVE_KEY = "agent:knowledge:active";
+    private static final double RAG_CANDIDATE_THRESHOLD = 0.45D;
+    private static final Set<String> GENERIC_QUERY_BIGRAMS = Set.of(
+        "如何", "怎么", "是否", "可以", "能否", "有没有", "需要", "请问", "帮我", "一下",
+        "什么", "哪些", "当前", "规则", "查询", "告诉", "说明", "平台", "用户", "客户", "方式", "问题", "情况"
+    );
+    private static final Pattern FAQ_QUESTION_HEADING = Pattern.compile(
+        "(?m)^#{3,6}\\s+.*?用户问[“「]([^”」]+)[”」]\\s*$");
 
     private final VectorStore vectorStore;
     private final AgentProperties properties;
@@ -52,6 +70,7 @@ public class AgentKnowledgeServiceImpl implements IAgentKnowledgeService {
     private final AgentKnowledgeDocumentMapper documentMapper;
     private final AgentKnowledgeVersionMapper versionMapper;
     private volatile KnowledgeIndexStatus status = KnowledgeIndexStatus.notIndexed();
+    private volatile CachedKnowledgeContent cachedKnowledgeContent;
 
     @Autowired
     public AgentKnowledgeServiceImpl(VectorStore vectorStore, AgentProperties properties, RedisCache redisCache,
@@ -142,20 +161,43 @@ public class AgentKnowledgeServiceImpl implements IAgentKnowledgeService {
             return List.of();
         }
         String version = resolveVersion(userId);
-        return searchByVersion(question, version);
+        return searchByVersion(question, version, true);
     }
 
     @Override
     public List<KnowledgeFragment> searchVersion(String question, String documentVersion) {
         if (!StringUtils.hasText(question)) return List.of();
-        return searchByVersion(question, documentVersion);
+        return searchByVersion(question, documentVersion, false);
     }
 
-    private List<KnowledgeFragment> searchByVersion(String question, String version) {
+    private List<KnowledgeFragment> searchByVersion(String question, String version, boolean activeRequest) {
+        long startedAt = System.nanoTime();
+        String queryHash = sha256(question).substring(0, 12);
         if (!StringUtils.hasText(version)) {
-            return List.of();
+            log.warn("客服知识检索故障 requestContext={} queryHash={} reason=active_version_missing elapsedMs={}",
+                retrievalRequestContext(), queryHash, elapsedMillis(startedAt));
+            throw new ServiceException("客服知识索引暂不可用");
+        }
+        KnowledgeIndexStatus runtimeStatus = activeRequest ? readRuntimeStatus() : null;
+        if (activeRequest && (runtimeStatus == null || !runtimeStatus.active() || !runtimeStatus.manifestValid()
+            || !Objects.equals(version, runtimeStatus.activeVersion()))) {
+            log.warn("客服知识检索故障 requestContext={} queryHash={} reason=index_state_unavailable requestedVersion={} activeVersion={} versionId={} manifestValid={} elapsedMs={}",
+                retrievalRequestContext(), queryHash, version, runtimeStatus == null ? null : runtimeStatus.activeVersion(),
+                runtimeStatus == null ? null : runtimeStatus.versionId(),
+                runtimeStatus != null && runtimeStatus.manifestValid(), elapsedMillis(startedAt));
+            throw new ServiceException("客服知识索引暂不可用");
+        }
+        List<KnowledgeFragment> exactMatches = searchExactQuestionMatch(question, version);
+        if (!exactMatches.isEmpty()) {
+            log.info("客服知识检索决策 requestContext={} queryHash={} version={} versionId={} manifestValid={} indexedChunkCount={} method=faq_exact decision=hit candidates={} elapsedMs={}",
+                retrievalRequestContext(), queryHash, version, runtimeStatus == null ? null : runtimeStatus.versionId(),
+                runtimeStatus != null && runtimeStatus.manifestValid(),
+                runtimeStatus == null ? null : runtimeStatus.documentCount(),
+                summarizeCandidates(exactMatches), elapsedMillis(startedAt));
+            return exactMatches;
         }
         AgentProperties.Rag rag = properties.getRag();
+        double candidateThreshold = Math.min(rag.getSimilarityThreshold(), RAG_CANDIDATE_THRESHOLD);
         FilterExpressionBuilder filters = new FilterExpressionBuilder();
         /*
          * Spring AI 1.0 的 Redis TAG 过滤转换器不会转义 TAG 值中的标点符号，
@@ -165,16 +207,25 @@ public class AgentKnowledgeServiceImpl implements IAgentKnowledgeService {
         var versionFilter = filters.and(
             filters.eq("document_key", escapeRedisTagValue(RESOURCE_NAME.replace(".md", ""))),
             filters.eq("document_version", escapeRedisTagValue(version))).build();
-        return vectorStore.similaritySearch(SearchRequest.builder()
+        List<Document> vectorDocuments;
+        try {
+            vectorDocuments = vectorStore.similaritySearch(SearchRequest.builder()
                 .query(question)
-                .topK(rag.getTopK())
-                .similarityThreshold(rag.getSimilarityThreshold())
+                // 先多召回一些候选；后续再用原阈值或中文关键词重合判断，避免单一高阈值漏掉用户换种说法的问题。
+                .topK(Math.max(rag.getTopK(), 8))
+                .similarityThreshold(candidateThreshold)
                 .filterExpression(versionFilter)
-                .build())
-            .stream()
+                .build());
+        } catch (RuntimeException exception) {
+            log.warn("客服向量检索异常 requestContext={} queryHash={} version={} versionId={} manifestValid={} failureType={} elapsedMs={}",
+                retrievalRequestContext(), queryHash, version, runtimeStatus == null ? null : runtimeStatus.versionId(),
+                runtimeStatus != null && runtimeStatus.manifestValid(), exception.getClass().getSimpleName(),
+                elapsedMillis(startedAt));
+            throw exception;
+        }
+        List<KnowledgeFragment> candidates = vectorDocuments.stream()
             .filter(document -> Objects.equals(RESOURCE_NAME.replace(".md", ""), String.valueOf(document.getMetadata().get("document_key"))))
             .filter(document -> Objects.equals(version, String.valueOf(document.getMetadata().get("document_version"))))
-            .limit(rag.getTopK())
             .map(document -> new KnowledgeFragment(document.getId(),
                 String.valueOf(document.getMetadata().getOrDefault("title", "未分类知识")),
                 document.getText(),
@@ -182,6 +233,169 @@ public class AgentKnowledgeServiceImpl implements IAgentKnowledgeService {
                 String.valueOf(document.getMetadata().getOrDefault("document_version", "")),
                 String.valueOf(document.getMetadata().getOrDefault("source", RESOURCE_NAME))))
             .toList();
+        List<KnowledgeFragment> accepted = new ArrayList<>();
+        List<String> candidateDecisions = new ArrayList<>();
+        for (KnowledgeFragment fragment : candidates) {
+            String matchReason = fragment.score() >= rag.getSimilarityThreshold() ? "score"
+                : hasSufficientKeywordOverlap(question, fragment.title(), fragment.content()) ? "keyword_overlap" : null;
+            candidateDecisions.add(fragment.id() + "@" + String.format(Locale.ROOT, "%.4f", fragment.score())
+                + (matchReason == null ? ":rejected" : ":" + matchReason));
+            if (matchReason != null) accepted.add(fragment);
+        }
+        accepted.sort(Comparator.comparingDouble(KnowledgeFragment::score).reversed()
+            .thenComparing(KnowledgeFragment::id, Comparator.nullsLast(String::compareTo)));
+        List<KnowledgeFragment> results = accepted.stream().limit(rag.getTopK()).toList();
+        log.info("客服知识检索决策 requestContext={} queryHash={} version={} versionId={} manifestValid={} indexedChunkCount={} method=vector decision={} candidateThreshold={} acceptThreshold={} candidates={} results={} elapsedMs={}",
+            retrievalRequestContext(), queryHash, version, runtimeStatus == null ? null : runtimeStatus.versionId(),
+            runtimeStatus != null && runtimeStatus.manifestValid(),
+            runtimeStatus == null ? null : runtimeStatus.documentCount(),
+            results.isEmpty() ? "empty" : "hit", candidateThreshold, rag.getSimilarityThreshold(),
+            String.join(",", candidateDecisions), summarizeCandidates(results), elapsedMillis(startedAt));
+        return results;
+    }
+
+    /** 对 FAQ 标题里的长问题做一次确定性兜底，避免向量分数略低于阈值时错误转人工。 */
+    private List<KnowledgeFragment> searchExactQuestionMatch(String question, String version) {
+        String normalizedQuestion = normalizeFaqMatchText(question);
+        if (versionMapper == null) return List.of();
+
+        String content = loadKnowledgeContent(version);
+        if (!StringUtils.hasText(content)) return List.of();
+        AgentProperties.Rag rag = properties.getRag();
+        List<KnowledgeChunk> chunks = AgentKnowledgeDocumentSplitter.split(content, RESOURCE_NAME, version,
+            rag.getChunkSize(), rag.getChunkOverlap());
+        for (KnowledgeChunk chunk : chunks) {
+            Matcher faqMatcher = FAQ_QUESTION_HEADING.matcher(chunk.content());
+            while (faqMatcher.find()) {
+                if (matchesFaqQuestion(question, faqMatcher.group(1))) {
+                    return List.of(new KnowledgeFragment(chunk.id(), chunk.title(), chunk.content(), 1D, version, RESOURCE_NAME));
+                }
+            }
+            String normalizedChunk = normalizeKnowledgeText(chunk.title() + chunk.content());
+            if (containsLongQuestionPhrase(normalizedQuestion, normalizedChunk)) {
+                return List.of(new KnowledgeFragment(chunk.id(), chunk.title(), chunk.content(), 1D, version, RESOURCE_NAME));
+            }
+        }
+        return List.of();
+    }
+
+    /** FAQ 标题允许用户省略轻微措辞差异，例如“首付比例”和“首付”，仍能命中对应原文。 */
+    private boolean matchesFaqQuestion(String question, String faqQuestion) {
+        String normalizedQuestion = normalizeFaqMatchText(question);
+        String normalizedFaqQuestion = normalizeFaqMatchText(faqQuestion);
+        if (normalizedFaqQuestion.length() >= 6 && normalizedQuestion.contains(normalizedFaqQuestion)) return true;
+        // 同一个首付调整意图可能有“按揭首付”“车贷首付”“首付比例能否变更”等不同说法。
+        // 只在 FAQ 标题和本轮问题都明确包含首付与调整意图时兜底，避免宽泛关键词造成误命中。
+        return isDownPaymentAdjustmentQuestion(normalizedQuestion)
+            && isDownPaymentAdjustmentQuestion(normalizedFaqQuestion);
+    }
+
+    private boolean isDownPaymentAdjustmentQuestion(String normalizedText) {
+        boolean mentionsDownPayment = normalizedText.contains("首付");
+        boolean asksAdjustment = normalizedText.contains("调整") || normalizedText.contains("修改")
+            || normalizedText.contains("变更") || normalizedText.contains("改变") || normalizedText.contains("变动");
+        return mentionsDownPayment && asksAdjustment;
+    }
+
+    private String normalizeFaqMatchText(String text) {
+        return normalizeKnowledgeText(text)
+            .replace("按揭的首付", "首付")
+            .replace("按揭首付", "首付")
+            .replace("贷款的首付", "首付")
+            .replace("贷款首付", "首付")
+            .replace("车贷首付", "首付")
+            .replace("首付款", "首付")
+            .replace("首付比例", "首付");
+    }
+
+    /** 将同步 RAG 查询日志关联到 Controller 已保存的本轮消息 ID，不依赖原始问题文本。 */
+    private String retrievalRequestContext() {
+        return "traceId=" + mdcValue("agentTraceId")
+            + " conversationId=" + mdcValue("agentConversationId")
+            + " userMessageId=" + mdcValue("agentUserMessageId")
+            + " assistantMessageId=" + mdcValue("agentAssistantMessageId");
+    }
+
+    private String mdcValue(String key) {
+        String value = MDC.get(key);
+        return value == null ? "-" : value;
+    }
+
+    private long elapsedMillis(long startedAt) {
+        return (System.nanoTime() - startedAt) / 1_000_000L;
+    }
+
+    private String summarizeCandidates(List<KnowledgeFragment> fragments) {
+        return fragments.stream()
+            .map(fragment -> fragment.id() + "@" + String.format(Locale.ROOT, "%.4f", fragment.score()))
+            .collect(java.util.stream.Collectors.joining(","));
+    }
+
+    private boolean containsLongQuestionPhrase(String question, String chunk) {
+        int longestMatch = Math.min(24, question.length());
+        for (int phraseLength = longestMatch; phraseLength >= 12; phraseLength--) {
+            for (int start = 0; start + phraseLength <= question.length(); start++) {
+                if (chunk.contains(question.substring(start, start + phraseLength))) return true;
+            }
+        }
+        return false;
+    }
+
+    private String normalizeKnowledgeText(String text) {
+        return Normalizer.normalize(text == null ? "" : text, Normalizer.Form.NFKC)
+            .toLowerCase(Locale.ROOT)
+            .replaceAll("[\\s\\p{Punct}，。！？、；：‘’“”【】（）《》]+", "");
+    }
+
+    /**
+     * 低于配置阈值的向量候选只有在与问题共享足够多的中文相邻词组时才保留，
+     * 避免为降低误转人工而把明显无关的知识片段交给模型。
+     */
+    private boolean hasSufficientKeywordOverlap(String question, String title, String content) {
+        Set<String> queryBigrams = meaningfulBigrams(normalizeKnowledgeText(question));
+        if (queryBigrams.isEmpty()) return false;
+        Set<String> contentBigrams = meaningfulBigrams(normalizeKnowledgeText(title + " " + content));
+        int matched = 0;
+        for (String bigram : queryBigrams) {
+            if (contentBigrams.contains(bigram)) matched++;
+        }
+        int requiredMatches = queryBigrams.size() <= 3 ? 1 : 2;
+        double coverage = matched / (double) queryBigrams.size();
+        return matched >= requiredMatches && coverage >= 0.30D;
+    }
+
+    private Set<String> meaningfulBigrams(String normalizedText) {
+        Set<String> bigrams = new HashSet<>();
+        for (int index = 0; index + 1 < normalizedText.length(); index++) {
+            String bigram = normalizedText.substring(index, index + 2);
+            if (!GENERIC_QUERY_BIGRAMS.contains(bigram)) bigrams.add(bigram);
+        }
+        return bigrams;
+    }
+
+    private String loadKnowledgeContent(String version) {
+        CachedKnowledgeContent cached = cachedKnowledgeContent;
+        if (cached != null && Objects.equals(cached.version(), version)) return cached.content();
+        synchronized (this) {
+            cached = cachedKnowledgeContent;
+            if (cached != null && Objects.equals(cached.version(), version)) return cached.content();
+            try {
+                AgentKnowledgeVersion activeVersion = versionMapper.selectOne(new LambdaQueryWrapper<AgentKnowledgeVersion>()
+                    .eq(AgentKnowledgeVersion::getContentHash, version)
+                    .last("LIMIT 1"));
+                String content = activeVersion == null ? null : activeVersion.getContent();
+                if (!StringUtils.hasText(content)) {
+                    // 发布指针指向的正文暂时不可读时不能缓存空值，否则精确 FAQ 会持续失效。
+                    throw new ServiceException("客服知识版本正文暂不可用");
+                }
+                cachedKnowledgeContent = new CachedKnowledgeContent(version, content);
+                return content;
+            } catch (RuntimeException exception) {
+                log.warn("客服知识精确 FAQ 读取故障 requestContext={} version={} failureType={}",
+                    retrievalRequestContext(), version, exception.getClass().getSimpleName());
+                throw exception;
+            }
+        }
     }
 
     /**
@@ -433,13 +647,24 @@ public class AgentKnowledgeServiceImpl implements IAgentKnowledgeService {
             if (active == null || !StringUtils.hasText(String.valueOf(active.get("stableVersion")))) return null;
             String stable = String.valueOf(active.get("stableVersion"));
             Long stableId = toLong(active.get("stableVersionId"));
-            KnowledgeIndexManifest manifest = getManifest(manifestKey(RESOURCE_NAME.replace(".md", ""), stableId, stable));
-            boolean valid = manifest != null && Objects.equals(stable, manifest.documentVersion());
+            String documentKey = RESOURCE_NAME.replace(".md", "");
+            KnowledgeIndexManifest manifest = getManifest(manifestKey(documentKey, stableId, stable));
+            // 运行时至少核对清单身份、切片数量和 ID 集合；损坏清单不能证明当前版本可可靠检索。
+            boolean valid = manifest != null
+                && Objects.equals(documentKey, manifest.getDocumentKey())
+                && Objects.equals(stableId, manifest.getVersionId())
+                && Objects.equals(stable, manifest.documentVersion())
+                && manifest.documentCount() > 0
+                && manifest.documentIds() != null
+                && manifest.documentIds().size() == manifest.documentCount()
+                && new HashSet<>(manifest.documentIds()).size() == manifest.documentCount()
+                && manifest.documentIds().stream().allMatch(StringUtils::hasText);
             return new KnowledgeIndexStatus(valid, stable, manifest == null ? 0 : manifest.documentCount(),
                 manifest == null ? null : manifest.indexedAt(), stable,
                 Integer.parseInt(String.valueOf(active.getOrDefault("rolloutPercent", 0))),
                 valid ? "indexed" : "failed", stableId, valid, valid);
-        } catch (RuntimeException ignored) {
+        } catch (RuntimeException exception) {
+            log.warn("客服知识运行状态读取异常 requestContext={} failureType={}", retrievalRequestContext(), exception.getClass().getSimpleName());
             return null;
         }
     }
@@ -455,8 +680,13 @@ public class AgentKnowledgeServiceImpl implements IAgentKnowledgeService {
         try {
             Map<String, Object> active = redisCache.getCacheObject(ACTIVE_KEY + ":" + RESOURCE_NAME.replace(".md", ""));
             if (active == null) return null;
-            return String.valueOf(active.get("stableVersion"));
-        } catch (RuntimeException ignored) { return null; }
+            Object stableVersion = active.get("stableVersion");
+            return stableVersion == null ? null : String.valueOf(stableVersion);
+        } catch (RuntimeException exception) {
+            log.warn("客服知识活动版本读取故障 requestContext={} reason=active_version_read_error failureType={}",
+                retrievalRequestContext(), exception.getClass().getSimpleName());
+            throw new IllegalStateException("客服知识活动版本读取失败", exception);
+        }
     }
 
     /**
@@ -486,5 +716,8 @@ public class AgentKnowledgeServiceImpl implements IAgentKnowledgeService {
     }
 
     private record PreparedIndexData(String version, List<Document> documents, int batchSize) {
+    }
+
+    private record CachedKnowledgeContent(String version, String content) {
     }
 }

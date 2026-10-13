@@ -46,7 +46,6 @@ import com.ruoyi.server.mapper.DistOrderMapper;
 import com.ruoyi.server.service.ICarOrderLicenseService;
 import com.ruoyi.server.service.IOrderService;
 import com.ruoyi.server.service.OrderDeliveryService;
-import com.ruoyi.server.support.DepartmentTaskScopePolicy;
 import com.ruoyi.server.service.IBusinessOutboxService;
 import com.ruoyi.server.service.PurchaseFeeFinalizationService;
 import com.ruoyi.server.service.PurchaseOrderFlowGuidanceService;
@@ -131,15 +130,13 @@ public class CarOrderLicenseServiceImpl implements ICarOrderLicenseService {
         CarOrderLicensePageDTO effective = query == null ? new CarOrderLicensePageDTO() : query;
         long pageNum = PageUtils.normalizePageNum(effective.getPageNum());
         long pageSize = PageUtils.normalizePageSize(effective.getPageSize(), 10, 100);
-        DepartmentTaskScopePolicy.Scope scope = DepartmentTaskScopePolicy.resolveCurrent();
         return licenseMapper.selectManagePage(new Page<>(pageNum, pageSize), trimToNull(effective.getLicenseStatus()),
-            trimToNull(effective.getOrderNo()), trimToNull(effective.getKeyword()), effective.getHandlerSysUserId(), scope);
+            trimToNull(effective.getOrderNo()), trimToNull(effective.getKeyword()), effective.getHandlerSysUserId(), null);
     }
 
     @Override
     public CarOrderLicenseDetailVO getDetail(Long id) {
-        // 先完成数据范围校验，再加载订单和客户快照，避免越权请求参与详情查询。
-        CarOrderLicenseDetailVO detail = licenseMapper.selectManageDetail(id, DepartmentTaskScopePolicy.resolveCurrent());
+        CarOrderLicenseDetailVO detail = licenseMapper.selectManageDetail(id, null);
         if (detail == null) throw new ServiceException("上牌工单不存在");
         detail.setMaterials(listMaterials(id));
         detail.setDeliveryRecord(orderDeliveryService.getForLicenseDepartment(detail.getOrderId()));
@@ -702,7 +699,7 @@ public class CarOrderLicenseServiceImpl implements ICarOrderLicenseService {
 
     @Override
     public CarOrderLicenseStatisticsVO statistics() {
-        CarOrderLicenseStatisticsVO result = licenseMapper.selectStatistics(DepartmentTaskScopePolicy.resolveCurrent());
+        CarOrderLicenseStatisticsVO result = licenseMapper.selectStatistics(null);
         if (result == null) result = new CarOrderLicenseStatisticsVO();
         result.setTotalCount(result.getTotalCount() == null ? 0L : result.getTotalCount());
         result.setPendingMaterialCount(result.getPendingMaterialCount() == null ? 0L : result.getPendingMaterialCount());
@@ -716,6 +713,12 @@ public class CarOrderLicenseServiceImpl implements ICarOrderLicenseService {
         if (id == null) throw new ServiceException("上牌工单ID不能为空");
         CarOrderLicense license = licenseMapper.selectById(id);
         if (license == null) throw new ServiceException("上牌工单不存在");
+        assertVehiclePurchaseOrder(license.getOrderId());
+        return license;
+    }
+
+    private CarOrderLicense requireMutableLicense(Long id) {
+        CarOrderLicense license = requireLicense(id);
         CarOrder order = orderMapper.selectById(license.getOrderId());
         boolean freeCarStaffAccess = order != null && PaymentType.FREE_CAR.equals(order.getPaymentType())
             && SecurityUtils.getLoginUser() != null && SecurityUtils.hasPermi("dist:car-order-license:query");
@@ -723,13 +726,7 @@ public class CarOrderLicenseServiceImpl implements ICarOrderLicenseService {
             && !freeCarStaffAccess) {
             throw new ServiceException("无权访问非本人经办的牌证工单");
         }
-        assertVehiclePurchaseOrder(license.getOrderId());
-        return license;
-    }
-
-    private CarOrderLicense requireMutableLicense(Long id) {
-        CarOrderLicense license = requireLicense(id);
-        assertOrderNotCanceled(orderMapper.selectById(license.getOrderId()));
+        assertOrderNotCanceled(order);
         return license;
     }
 

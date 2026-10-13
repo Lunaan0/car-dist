@@ -336,7 +336,6 @@ public class CarInsuranceServiceImpl implements ICarInsuranceService {
             }
             query.in(CarInsurancePolicy::getOrderId, orderIds);
         }
-        applyPolicyScope(query);
         if (StringUtils.hasText(expiryBefore)) query.le(CarInsurancePolicy::getExpiryDate, LocalDate.parse(expiryBefore));
         Page<CarInsurancePolicy> source = policyMapper.selectPage(page, query.orderByAsc(CarInsurancePolicy::getExpiryDate));
         Page<InsurancePolicyVO> result = new Page<>(source.getCurrent(), source.getSize(), source.getTotal());
@@ -344,13 +343,12 @@ public class CarInsuranceServiceImpl implements ICarInsuranceService {
         return result;
     }
 
-    @Override public InsurancePolicyVO getPolicy(Long id) { return toVo(requirePolicy(id), true); }
+    @Override public InsurancePolicyVO getPolicy(Long id) { return toVo(requirePolicyForQuery(id), true); }
 
     @Override
     public List<InsurancePolicyOrderOptionVO> listPolicyOrderOptions() {
         LambdaQueryWrapper<CarOrder> query = new LambdaQueryWrapper<CarOrder>()
             .orderByDesc(CarOrder::getId);
-        applyOrderScope(query);
         List<CarOrder> orders = orderMapper.selectList(query);
         if (orders == null || orders.isEmpty()) {
             return Collections.emptyList();
@@ -396,7 +394,7 @@ public class CarInsuranceServiceImpl implements ICarInsuranceService {
 
     @Override
     public InsuranceDashboardVO dashboard() {
-        List<CarInsurancePolicy> policies = listScopedPolicies();
+        List<CarInsurancePolicy> policies = listAllPolicies();
         LocalDate today = LocalDate.now();
         LocalDate sevenDaysLater = today.plusDays(7);
         LocalDate sixtyDaysLater = today.plusDays(60);
@@ -436,7 +434,6 @@ public class CarInsuranceServiceImpl implements ICarInsuranceService {
             .eq(CarInsurancePolicy::getStatus, POLICY_STATUS_EFFECTIVE)
             .isNotNull(CarInsurancePolicy::getExpiryDate)
             .between(CarInsurancePolicy::getExpiryDate, LocalDate.now(), LocalDate.now().plusDays(validDays));
-        applyPolicyScope(query);
         Page<CarInsurancePolicy> source = policyMapper.selectPage(
             new Page<>(PageUtils.normalizePageNum(pageNum), PageUtils.normalizePageSize(pageSize, 10, 50)),
             query.orderByAsc(CarInsurancePolicy::getExpiryDate));
@@ -447,7 +444,7 @@ public class CarInsuranceServiceImpl implements ICarInsuranceService {
 
     @Override
     public IPage<InsuranceClaimVO> listClaims(Integer pageNum, Integer pageSize, String status) {
-        List<Long> policyIds = listScopedPolicies().stream().map(CarInsurancePolicy::getId).collect(Collectors.toList());
+        List<Long> policyIds = listAllPolicies().stream().map(CarInsurancePolicy::getId).collect(Collectors.toList());
         Page<CarInsuranceEvent> result = new Page<>(PageUtils.normalizePageNum(pageNum), PageUtils.normalizePageSize(pageSize, 10, 50));
         if (policyIds.isEmpty()) {
             return new Page<>(result.getCurrent(), result.getSize(), 0);
@@ -1264,11 +1261,16 @@ public class CarInsuranceServiceImpl implements ICarInsuranceService {
     }
 
     private CarInsuranceProduct requireProduct(Long id) { CarInsuranceProduct product = productMapper.selectById(id); if (product == null) throw new ServiceException("保险产品不存在"); return product; }
-    private CarInsurancePolicy requirePolicy(Long id) {
+    private CarInsurancePolicy requirePolicyForQuery(Long id) {
         CarInsurancePolicy policy = policyMapper.selectById(id);
         if (policy == null) {
             throw new ServiceException("保单不存在");
         }
+        return policy;
+    }
+
+    private CarInsurancePolicy requirePolicy(Long id) {
+        CarInsurancePolicy policy = requirePolicyForQuery(id);
         List<Long> handlerIds = scopedHandlerIds();
         if (handlerIds != null && (handlerIds.isEmpty() || !handlerIds.contains(policy.getHandlerSysUserId()))) {
             throw new ServiceException("无权访问当前保单");
@@ -1276,44 +1278,12 @@ public class CarInsuranceServiceImpl implements ICarInsuranceService {
         return policy;
     }
 
-    /** 保单由保险经办人创建，主管按本部门经办人范围查看，避免主管页面只显示本人数据。 */
-    private void applyPolicyScope(LambdaQueryWrapper<CarInsurancePolicy> query) {
-        List<Long> handlerIds = scopedHandlerIds();
-        if (handlerIds == null) return;
-        if (handlerIds.isEmpty()) {
-            query.apply("1 = 0");
-        } else {
-            query.in(CarInsurancePolicy::getHandlerSysUserId, handlerIds);
-        }
-    }
-
-    /**
-     * 工作台统计与理赔列表必须复用保单数据权限，不能直接查询全量事件表。
-     * 理赔事件只保存 policyId，先限定可见保单再读取事件，保证专员不会看到其他部门的理赔数据。
-     */
-    private List<CarInsurancePolicy> listScopedPolicies() {
-        LambdaQueryWrapper<CarInsurancePolicy> query = new LambdaQueryWrapper<>();
-        applyPolicyScope(query);
-        return policyMapper.selectList(query);
+    private List<CarInsurancePolicy> listAllPolicies() {
+        return policyMapper.selectList(new LambdaQueryWrapper<>());
     }
 
     private boolean isAccessibleOrder(CarOrder order) {
         return departmentTaskScopePolicy.canAccessCurrentHandler(order.getHandlerSysUserId());
-    }
-
-    private void applyOrderScope(LambdaQueryWrapper<CarOrder> query) {
-        DepartmentTaskScopePolicy.Scope scope = DepartmentTaskScopePolicy.resolveCurrent();
-        switch (scope.type()) {
-            case ALL -> { }
-            case NONE -> query.apply("1 = 0");
-            case SELF -> query.and(item -> item.eq(CarOrder::getHandlerSysUserId, scope.userId())
-                .or().isNull(CarOrder::getHandlerSysUserId));
-            case DEPARTMENT -> {
-                List<Long> handlerIds = departmentTaskScopePolicy.resolveCurrentHandlerIds();
-                if (handlerIds == null || handlerIds.isEmpty()) query.apply("1 = 0");
-                else query.in(CarOrder::getHandlerSysUserId, handlerIds);
-            }
-        }
     }
 
     private List<Long> scopedHandlerIds() {

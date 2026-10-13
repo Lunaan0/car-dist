@@ -155,10 +155,9 @@ public class VehicleArchiveService {
     }
 
     public VehicleArchiveDetailVO getAdminDetail(Long orderId) {
-        orderService.assertAdminOrderAccessible(orderId, PERMISSION_QUERY);
         CarOrder order = requireOrder(orderId);
         VehicleArchiveDetailVO detail = buildArchive(order, false).detail();
-        detail.setOrder(orderService.getDetail(orderId));
+        detail.setOrder(orderService.getAdminDetail(orderId));
         detail.setInvoiceEligibility(invoiceEligibilityService.evaluate(orderId));
         latestFinanceCase(orderId).ifPresent(financeCase -> detail.setFinanceFundedTime(financeCase.getFundedTime()));
         return detail;
@@ -216,12 +215,10 @@ public class VehicleArchiveService {
     }
 
     public VehicleArchiveUrlVO previewAdmin(Long orderId, String sourceKey) {
-        orderService.assertAdminOrderAccessible(orderId, PERMISSION_QUERY);
         return presign(resolveSource(requireOrder(orderId), sourceKey, false), false);
     }
 
     public VehicleArchiveUrlVO downloadAdmin(Long orderId, String sourceKey) {
-        orderService.assertAdminOrderAccessible(orderId, PERMISSION_DOWNLOAD);
         return presign(resolveSource(requireOrder(orderId), sourceKey, false), true);
     }
 

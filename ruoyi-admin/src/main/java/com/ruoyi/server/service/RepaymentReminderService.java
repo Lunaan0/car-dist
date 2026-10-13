@@ -47,8 +47,6 @@ public class RepaymentReminderService {
     private static final String DUE_SCENE_CODE = "repayment_due_reminder";
     private static final String RECIPIENT_COMPANY = "company";
     private static final Set<String> ACTIVE_FINANCE_STATUSES = Set.of("funded", "repaying");
-    private static final String LIST_PERMISSION = "dist:repaymentReminder:list";
-    private static final String QUERY_PERMISSION = "dist:repaymentReminder:query";
     private static final String POLICY_PERMISSION = "dist:repaymentReminder:policy";
     private static final String OVERDUE_PERMISSION = "dist:repaymentReminder:overdue";
     private static final String REMIND_PERMISSION = "dist:repaymentReminder:remind";
@@ -73,7 +71,7 @@ public class RepaymentReminderService {
         RepaymentReminderQueryDTO query = queryDTO == null ? new RepaymentReminderQueryDTO() : queryDTO;
         int pageNum = query.getPageNum() == null ? 1 : Math.max(1, query.getPageNum());
         int pageSize = query.getPageSize() == null ? 20 : Math.max(1, Math.min(100, query.getPageSize()));
-        ScopeArguments scope = currentScope(LIST_PERMISSION);
+        ScopeArguments scope = unrestrictedQueryScope();
         return reminderMapper.selectPage(new Page<>(pageNum, pageSize), query,
             scope.type(), scope.userId(), scope.handlerIds());
     }
@@ -86,7 +84,7 @@ public class RepaymentReminderService {
         if (financeCaseId == null) {
             throw new ServiceException("金融档案不存在");
         }
-        ScopeArguments scope = currentScope(LIST_PERMISSION);
+        ScopeArguments scope = unrestrictedQueryScope();
         return reminderMapper.selectOrderPeriods(financeCaseId,
             scope.type(), scope.userId(), scope.handlerIds());
     }
@@ -121,7 +119,7 @@ public class RepaymentReminderService {
         CarOrderRepaymentRecord record = locked.record();
         CarFinanceCase financeCase = locked.financeCase();
         if (isRepeatedAction(recordId, dto.getRequestId(), ACTION_MARK_OVERDUE)) {
-            return requireVisibleRecord(recordId, OVERDUE_PERMISSION);
+            return requireVisibleRecord(recordId);
         }
         assertVersion(record, dto.getVersion());
         if (!RECIPIENT_COMPANY.equals(financeCase.getRepaymentRecipientType())) {
@@ -148,7 +146,7 @@ public class RepaymentReminderService {
         recordManualAction(recordId, dto, ACTION_MARK_OVERDUE, "overdue", now);
         appendNotification(record, financeCase, dto.getRequestId(), OVERDUE_PERMISSION,
             OVERDUE_SCENE_CODE, EVENT_NOTIFICATION, "repayment-overdue");
-        return requireVisibleRecord(recordId, OVERDUE_PERMISSION);
+        return requireVisibleRecord(recordId);
     }
 
     @Transactional(rollbackFor = Exception.class)
@@ -156,7 +154,7 @@ public class RepaymentReminderService {
         LockedRepayment locked = requireLockedRepayment(recordId, OVERDUE_PERMISSION);
         CarOrderRepaymentRecord record = locked.record();
         if (isRepeatedAction(recordId, dto.getRequestId(), ACTION_CANCEL_OVERDUE)) {
-            return requireVisibleRecord(recordId, OVERDUE_PERMISSION);
+            return requireVisibleRecord(recordId);
         }
         assertVersion(record, dto.getVersion());
         if (!"overdue".equals(record.getStatus())) {
@@ -169,7 +167,7 @@ public class RepaymentReminderService {
             .set(CarOrderRepaymentRecord::getOverdueMarkedTime, null)
             .set(CarOrderRepaymentRecord::getRemark, "解除逾期：" + dto.getReason().trim()));
         recordManualAction(recordId, dto, ACTION_CANCEL_OVERDUE, "unpaid", LocalDateTime.now());
-        return requireVisibleRecord(recordId, OVERDUE_PERMISSION);
+        return requireVisibleRecord(recordId);
     }
 
     @Transactional(rollbackFor = Exception.class)
@@ -178,7 +176,7 @@ public class RepaymentReminderService {
         CarOrderRepaymentRecord record = locked.record();
         CarFinanceCase financeCase = locked.financeCase();
         if (isRepeatedAction(recordId, dto.getRequestId(), ACTION_REMIND_AGAIN)) {
-            return requireVisibleRecord(recordId, REMIND_PERMISSION);
+            return requireVisibleRecord(recordId);
         }
         assertVersion(record, dto.getVersion());
         if (!RECIPIENT_COMPANY.equals(financeCase.getRepaymentRecipientType()) || !"overdue".equals(record.getStatus())) {
@@ -192,7 +190,7 @@ public class RepaymentReminderService {
         recordManualAction(recordId, dto, ACTION_REMIND_AGAIN, "overdue", now);
         appendNotification(record, financeCase, dto.getRequestId(), REMIND_PERMISSION,
             OVERDUE_SCENE_CODE, EVENT_NOTIFICATION, "repayment-overdue");
-        return requireVisibleRecord(recordId, REMIND_PERMISSION);
+        return requireVisibleRecord(recordId);
     }
 
     /**
@@ -205,7 +203,7 @@ public class RepaymentReminderService {
         CarOrderRepaymentRecord record = locked.record();
         CarFinanceCase financeCase = locked.financeCase();
         if (isRepeatedAction(recordId, dto.getRequestId(), ACTION_REMIND_BEFORE_DUE)) {
-            return requireVisibleRecord(recordId, REMIND_PERMISSION);
+            return requireVisibleRecord(recordId);
         }
         assertVersion(record, dto.getVersion());
         assertCompanyActiveRepayment(financeCase);
@@ -223,11 +221,11 @@ public class RepaymentReminderService {
         recordManualAction(recordId, dto, ACTION_REMIND_BEFORE_DUE, "unpaid", now);
         appendNotification(record, financeCase, dto.getRequestId(), REMIND_PERMISSION,
             DUE_SCENE_CODE, EVENT_DUE_NOTIFICATION, "repayment-due");
-        return requireVisibleRecord(recordId, REMIND_PERMISSION);
+        return requireVisibleRecord(recordId);
     }
 
     public List<RepaymentNotificationLogVO> notifications(Long recordId) {
-        requireVisibleRecord(recordId, QUERY_PERMISSION);
+        requireVisibleRecord(recordId);
         return reminderMapper.selectNotificationLogs(recordId);
     }
 
@@ -260,7 +258,7 @@ public class RepaymentReminderService {
     private void appendNotification(CarOrderRepaymentRecord record, CarFinanceCase financeCase,
                                     String requestId, String permission, String sceneCode,
                                     String eventType, String outIdPrefix) {
-        RepaymentReminderVO detail = requireVisibleRecord(record.getId(), permission);
+        RepaymentReminderVO detail = requireVisibleRecord(record.getId());
         String outId = outIdPrefix + ":" + record.getId() + ":" + requestId;
         Map<String, String> templateParams = new LinkedHashMap<>();
         templateParams.put("vehicleName", vehicleName(detail));
@@ -349,20 +347,16 @@ public class RepaymentReminderService {
         }
     }
 
-    private RepaymentReminderVO requireVisibleRecord(Long recordId, String permission) {
-        ScopeArguments scope = currentScope(permission);
-        RepaymentReminderVO detail = reminderMapper.selectByRecordId(recordId,
-            scope.type(), scope.userId(), scope.handlerIds());
+    private RepaymentReminderVO requireVisibleRecord(Long recordId) {
+        RepaymentReminderVO detail = reminderMapper.selectByRecordId(recordId, "ALL", null, null);
         if (detail == null) {
             throw new ServiceException("还款期次不存在或无权访问");
         }
         return detail;
     }
 
-    private ScopeArguments currentScope(String permission) {
-        DepartmentTaskScopePolicy.Scope scope = DepartmentTaskScopePolicy.resolveCurrent(permission);
-        List<Long> handlerIds = scopePolicy.resolveCurrentHandlerIds(permission);
-        return new ScopeArguments(scope.type().name(), scope.userId(), handlerIds);
+    private ScopeArguments unrestrictedQueryScope() {
+        return new ScopeArguments("ALL", null, null);
     }
 
     private boolean isRepeatedAction(Long recordId, String requestId, String actionType) {

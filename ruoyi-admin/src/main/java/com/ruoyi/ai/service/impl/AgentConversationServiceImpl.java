@@ -114,7 +114,14 @@ public class AgentConversationServiceImpl implements IAgentConversationService {
         List<AgentMessageVO> messages = messageMapper.selectList(new LambdaQueryWrapper<AgentMessage>()
                 .eq(AgentMessage::getConversationId, conversation.getId())
                 .eq(AgentMessage::getUserId, userId)
-                .eq(AgentMessage::getMessageStatus, "completed")
+                // 用户已发送的问题和停止前生成的部分回答都保留在历史中；
+                // cancelled 内容不会进入下一轮模型上下文，空 assistant 由客户端过滤。
+                .and(wrapper -> wrapper
+                    .eq(AgentMessage::getRole, "user")
+                    .in(AgentMessage::getMessageStatus, List.of("completed", "cancelled"))
+                    .or()
+                    .eq(AgentMessage::getRole, "assistant")
+                    .in(AgentMessage::getMessageStatus, List.of("completed", "cancelled")))
                 .orderByAsc(AgentMessage::getId))
             .stream()
             .map(message -> new AgentMessageVO(message.getId(), message.getRole(), message.getContent(),

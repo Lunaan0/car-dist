@@ -120,7 +120,6 @@ public class CarFinanceServiceImpl implements ICarFinanceService {
         LambdaQueryWrapper<CarFinanceCase> wrapper = new LambdaQueryWrapper<CarFinanceCase>()
             .eq(StringUtils.hasText(query.getStatus()), CarFinanceCase::getStatus, query.getStatus())
             .like(StringUtils.hasText(query.getInstitutionName()), CarFinanceCase::getInstitutionName, query.getInstitutionName());
-        applyFinanceScope(wrapper);
         if (StringUtils.hasText(query.getOrderNo()) || StringUtils.hasText(query.getPaymentType())) {
             PaymentType paymentType = null;
             if (StringUtils.hasText(query.getPaymentType())) {
@@ -147,7 +146,6 @@ public class CarFinanceServiceImpl implements ICarFinanceService {
     @Override
     public FinanceCaseOverviewVO getOverview() {
         LambdaQueryWrapper<CarFinanceCase> caseQuery = new LambdaQueryWrapper<>();
-        applyFinanceScope(caseQuery);
         List<CarFinanceCase> cases = financeCaseMapper.selectList(caseQuery);
         FinanceCaseOverviewVO overview = new FinanceCaseOverviewVO();
         overview.setTotalCaseCount(cases.size());
@@ -189,11 +187,11 @@ public class CarFinanceServiceImpl implements ICarFinanceService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     public FinanceCaseVO getCase(Long financeCaseId) {
-        CarFinanceCase financeCase = requireAccessibleCase(financeCaseId);
+        CarFinanceCase financeCase = requireCase(financeCaseId);
         if (FUNDED.equals(financeCase.getStatus()) || REPAYING.equals(financeCase.getStatus())) {
             // 历史版本可能已进入放款/还款状态但未生成台账；打开详情时按完整方案做一次幂等补偿。
             financeCaseMapper.lockById(financeCaseId);
-            financeCase = requireAccessibleCase(financeCaseId);
+            financeCase = requireCase(financeCaseId);
             ensureRepaymentPlan(financeCase, false);
         }
         return toCaseVo(financeCase, true);
@@ -203,7 +201,6 @@ public class CarFinanceServiceImpl implements ICarFinanceService {
     public List<FinanceLoanOrderOptionVO> listLoanOrderOptions() {
         LambdaQueryWrapper<CarOrder> orderQuery = new LambdaQueryWrapper<CarOrder>()
             .eq(CarOrder::getPaymentType, PaymentType.LOAN);
-        applyLoanOrderScope(orderQuery);
         List<CarOrder> loanOrders = orderMapper.selectList(orderQuery.orderByDesc(CarOrder::getId));
         if (loanOrders == null || loanOrders.isEmpty()) {
             return Collections.emptyList();
@@ -473,7 +470,6 @@ public class CarFinanceServiceImpl implements ICarFinanceService {
         if (financeCase == null || !Arrays.asList(REPAYING, FUNDED).contains(financeCase.getStatus())) {
             throw new ServiceException("当前订单尚未进入还款阶段");
         }
-        assertAccessibleCase(financeCase);
         /*
          * 此处服务于后台登记弹窗的展示，而不是本金账务计算：用户看到的“还需还款金额”
          * 是登记本期之后尚未完成期次的合同应还金额之和。当前期即将被登记为已还，
@@ -1440,7 +1436,7 @@ public class CarFinanceServiceImpl implements ICarFinanceService {
 
     private CarFinanceCase requireCase(Long id) { CarFinanceCase result = financeCaseMapper.selectById(id); if (result == null) throw new ServiceException("金融档案不存在"); return result; }
 
-    /** 金融档案读写均按后台部门任务范围校验，避免列表已过滤但详情接口仍可越权访问。 */
+    /** 金融档案写操作按经办范围校验；只读查询由 Controller 的接口权限控制。 */
     private CarFinanceCase requireAccessibleCase(Long id) {
         return assertAccessibleCase(requireCase(id));
     }
@@ -1479,42 +1475,8 @@ public class CarFinanceServiceImpl implements ICarFinanceService {
         return financeCase;
     }
 
-    private void applyFinanceScope(LambdaQueryWrapper<CarFinanceCase> wrapper) {
-        DepartmentTaskScopePolicy.Scope scope = DepartmentTaskScopePolicy.resolveCurrent();
-        switch (scope.type()) {
-            case ALL -> { return; }
-            case NONE -> wrapper.apply("1 = 0");
-            case SELF -> wrapper.and(query -> query.eq(CarFinanceCase::getHandlerSysUserId, scope.userId())
-                .or().isNull(CarFinanceCase::getHandlerSysUserId));
-            case DEPARTMENT -> {
-                List<Long> handlerIds = scopedHandlerIds();
-                if (handlerIds.isEmpty()) wrapper.apply("1 = 0");
-                else wrapper.in(CarFinanceCase::getHandlerSysUserId, handlerIds);
-            }
-        }
-    }
-
     private List<Long> scopedHandlerIds() {
         return departmentTaskScopePolicy.resolveCurrentHandlerIds();
-    }
-    private void applyLoanOrderScope(LambdaQueryWrapper<CarOrder> wrapper) {
-        DepartmentTaskScopePolicy.Scope scope = DepartmentTaskScopePolicy.resolveCurrent();
-        switch (scope.type()) {
-            case ALL -> {
-                return;
-            }
-            case NONE -> wrapper.apply("1 = 0");
-            case SELF -> wrapper.and(query -> query.eq(CarOrder::getHandlerSysUserId, scope.userId())
-                .or().isNull(CarOrder::getHandlerSysUserId));
-            case DEPARTMENT -> {
-                List<Long> userIds = departmentTaskScopePolicy.resolveCurrentHandlerIds();
-                if (userIds.isEmpty()) {
-                    wrapper.apply("1 = 0");
-                } else {
-                    wrapper.in(CarOrder::getHandlerSysUserId, userIds);
-                }
-            }
-        }
     }
 
     /** 详情和写入接口必须使用与候选订单相同的范围，不能只依赖前端下拉框过滤。 */
@@ -1522,10 +1484,15 @@ public class CarFinanceServiceImpl implements ICarFinanceService {
         return departmentTaskScopePolicy.canAccessCurrentHandler(order.getHandlerSysUserId());
     }
 
-    private CarOrder requireLoanOrder(Long id) {
+    private CarOrder requireLoanOrderForQuery(Long id) {
         CarOrder order = orderMapper.selectById(id);
         if (order == null) throw new ServiceException("订单不存在");
         if (order.getPaymentType() != PaymentType.LOAN) throw new ServiceException("只有贷款订单可以建立金融档案");
+        return order;
+    }
+
+    private CarOrder requireLoanOrder(Long id) {
+        CarOrder order = requireLoanOrderForQuery(id);
         if (!isAccessibleLoanOrder(order)) throw new ServiceException("无权为该订单建立金融档案");
         return order;
     }
@@ -1633,7 +1600,7 @@ public class CarFinanceServiceImpl implements ICarFinanceService {
 
     @Override
     public String getMaterialUploadFolder(Long orderId) {
-        CarOrder order = requireLoanOrder(orderId);
+        CarOrder order = requireLoanOrderForQuery(orderId);
         assertPurchaseWorkflowReady(order);
         orderDepartmentTaskService.ensurePurchaseTasks(orderId);
         return "finance/material/order-" + orderId;
@@ -1641,7 +1608,7 @@ public class CarFinanceServiceImpl implements ICarFinanceService {
 
     @Override
     public String getPresignedMaterialUrl(Long financeCaseId, String objectKey) {
-        CarFinanceCase financeCase = requireAccessibleCase(financeCaseId);
+        CarFinanceCase financeCase = requireCase(financeCaseId);
         String normalized = trimToNull(objectKey);
         assertFinanceMaterialObjectKey(financeCase.getOrderId(), normalized);
         boolean registered = financeMaterialMapper.selectCount(new LambdaQueryWrapper<CarFinanceMaterial>()
@@ -1659,7 +1626,7 @@ public class CarFinanceServiceImpl implements ICarFinanceService {
         if (material == null) {
             throw new ServiceException("金融资料不存在");
         }
-        CarFinanceCase financeCase = requireAccessibleCase(material.getFinanceCaseId());
+        CarFinanceCase financeCase = requireCase(material.getFinanceCaseId());
         String objectKey = trimToNull(material.getObjectKey());
         assertFinanceMaterialObjectKey(financeCase.getOrderId(), objectKey);
         return objectStorageService.createPresignedDownloadUrl(

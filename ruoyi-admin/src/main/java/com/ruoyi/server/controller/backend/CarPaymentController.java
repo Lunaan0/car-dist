@@ -29,8 +29,8 @@ public class CarPaymentController {
     @PreAuthorize("@ss.hasPermi('order:query')")
     @GetMapping
     public Result<CarPaymentVO> getLatestPayment(@PathVariable Long orderId) {
-        // 先复用订单数据范围校验，再读取支付流水，防止知道订单 ID 即可越权查看交易信息。
-        orderService.getDetail(orderId);
+        // 接口权限决定能否查看支付流水，部门经办人范围不再裁剪只读查询。
+        orderService.getAdminDetail(orderId);
         return Result.success(paymentService.getLatestPayment(orderId));
     }
 

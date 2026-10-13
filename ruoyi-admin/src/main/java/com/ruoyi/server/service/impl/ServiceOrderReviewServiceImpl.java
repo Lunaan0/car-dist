@@ -129,7 +129,7 @@ public class ServiceOrderReviewServiceImpl implements IServiceOrderReviewService
             effectiveQuery.getScore(),
             normalize(effectiveQuery.getKeyword()),
             normalizeAdminReviewDeleted(effectiveQuery.getAdminReviewDeleted()),
-            DepartmentTaskScopePolicy.resolveCurrent()
+            null
         );
     }
 
@@ -138,8 +138,7 @@ public class ServiceOrderReviewServiceImpl implements IServiceOrderReviewService
         if (id == null || id == 0) {
             throw new ServiceException("订单评论不存在或已删除");
         }
-        DistServiceOrderReviewPageVO detail = reviewMapper.selectManageDetail(
-            id, DepartmentTaskScopePolicy.resolveCurrent());
+        DistServiceOrderReviewPageVO detail = reviewMapper.selectManageDetail(id, null);
         if (detail == null) {
             throw new ServiceException("订单评论不存在或已删除");
         }
@@ -154,7 +153,7 @@ public class ServiceOrderReviewServiceImpl implements IServiceOrderReviewService
         }
         long reviewId = ORDER_TYPE_RESCUE.equals(orderType) ? -orderId
             : ORDER_TYPE_CHARGING.equals(orderType) ? 1_000_000_000L + orderId : orderId;
-        DistServiceOrderReviewPageVO accessible = getManageDetail(reviewId);
+        DistServiceOrderReviewPageVO accessible = getManageDetailForCurrentScope(reviewId);
         if (!orderTypeEquals(orderType, accessible.getOrderType()) || !orderId.equals(accessible.getOrderId())) {
             throw new ServiceException("无权操作当前订单评价");
         }
@@ -186,6 +185,15 @@ public class ServiceOrderReviewServiceImpl implements IServiceOrderReviewService
         }
 
         // 后台隐藏只改变后台读模型；App 评价和技师评分聚合继续使用原始评价事实。
+    }
+
+    private DistServiceOrderReviewPageVO getManageDetailForCurrentScope(Long id) {
+        DistServiceOrderReviewPageVO detail = reviewMapper.selectManageDetail(
+            id, DepartmentTaskScopePolicy.resolveCurrent());
+        if (detail == null) {
+            throw new ServiceException("订单评论不存在或已删除");
+        }
+        return detail;
     }
 
     private DistMaintenanceOrder requireMaintenanceOrder(Long userId, Long orderId) {

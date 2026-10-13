@@ -271,7 +271,9 @@ public class DistDepartmentTaskServiceImpl extends ServiceImpl<OrderDepartmentTa
      * 此处只返回已经物化的跨部门工单事实，不重新推演流程。
      */
     public List<OrderDepartmentTask> listAdminOrderTasks(Long orderId) {
-        orderService.assertAdminOrderAccessible(orderId);
+        if (orderMapper.selectById(orderId) == null) {
+            throw new ServiceException("订单不存在");
+        }
         reopenFinalPaymentTaskForConfirmedContractQuote(orderId);
         return listCurrentOrderTasks(orderId);
     }

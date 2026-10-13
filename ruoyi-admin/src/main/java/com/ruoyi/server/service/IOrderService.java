@@ -39,6 +39,9 @@ public interface IOrderService
 
     OrderDetailVo getDetail(Long id);
 
+    /** 查询后台订单详情；可见性由 Controller 的菜单/接口权限控制，不按经办人裁剪。 */
+    OrderDetailVo getAdminDetail(Long id);
+
     OrderDetailVo getAppDetail(Long distUserId, Long id);
 
     /** 供跨部门子资源复用订单数据范围校验，防止仅凭子资源 ID 绕过订单权限。 */

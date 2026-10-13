@@ -43,7 +43,7 @@ public class DistCarModelAdminController {
     private final ICarVehicleService carVehicleService;
     private final ICarSalePackageService carSalePackageService;
 
-    @PreAuthorize("@ss.hasPermi('dist:car:list')")
+    @PreAuthorize("@ss.hasPermi('dist:car:list') or @ss.hasPermi('dist:vehicleMaintenance:list')")
     @GetMapping("/list")
     public Result<IPage<CarModelAdminVo>> list(CarModelAdminQueryDTO queryDTO) {
         return Result.success(carModelService.listAdminPage(queryDTO));
@@ -87,7 +87,7 @@ public class DistCarModelAdminController {
         return Result.success();
     }
 
-    @PreAuthorize("@ss.hasPermi('dist:car:query')")
+    @PreAuthorize("@ss.hasPermi('dist:car:query') or @ss.hasPermi('dist:vehicleMaintenance:list')")
     @GetMapping("/{modelId}/variants")
     public Result<List<CarVariantAdminVo>> listVariants(@PathVariable Long modelId) {
         return Result.success(carVariantService.listAdminByModelId(modelId));

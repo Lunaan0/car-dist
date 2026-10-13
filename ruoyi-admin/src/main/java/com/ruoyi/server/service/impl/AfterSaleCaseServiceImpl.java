@@ -91,7 +91,6 @@ public class AfterSaleCaseServiceImpl implements IAfterSaleCaseService {
             .eq(StringUtils.hasText(query.getCaseStatus()), DistAfterSaleCase::getCaseStatus, query.getCaseStatus())
             .eq(StringUtils.hasText(query.getPriority()), DistAfterSaleCase::getPriority, query.getPriority())
             .orderByDesc(DistAfterSaleCase::getUpdateTime);
-        applyAfterSaleScope(wrapper);
         IPage<DistAfterSaleCase> page = caseMapper.selectPage(new Page<>(pageNum, pageSize), wrapper);
         Page<AfterSaleCaseVO> result = new Page<>(page.getCurrent(), page.getSize(), page.getTotal());
         // 客户名称是列表展示字段。按本页案件的客户编号批量查询，避免分页记录逐条读取 dist_user。
@@ -103,7 +102,7 @@ public class AfterSaleCaseServiceImpl implements IAfterSaleCaseService {
     }
 
     @Override
-    public AfterSaleCaseVO getCase(Long caseId) { return toVo(requireAccessibleCase(caseId), true); }
+    public AfterSaleCaseVO getCase(Long caseId) { return toVo(requireCase(caseId), true); }
 
     @Override
     @Transactional(rollbackFor = Exception.class)
@@ -350,35 +349,14 @@ public class AfterSaleCaseServiceImpl implements IAfterSaleCaseService {
     }
 
     private long countWorkbenchCases(LambdaQueryWrapper<DistAfterSaleCase> wrapper) {
-        applyAfterSaleScope(wrapper);
         return caseMapper.selectCount(wrapper);
     }
 
-    /**
-     * 保养提醒由车辆档案中的剩余保养里程驱动，而不是虚构一个到期日期。
-     * 为了与售后案件保持一致，先按当前部门可见的购车订单限定车辆范围，再统计阈值内车辆。
-     */
+    /** 保养提醒按车辆档案中的剩余保养里程统计，不再按当前经办人裁剪。 */
     private long countMaintenanceReminders() {
-        List<Long> handlerIds = scopedHandlerIds();
-        LambdaQueryWrapper<CarOrderInfo> infoQuery = new LambdaQueryWrapper<CarOrderInfo>()
+        return orderInfoMapper.selectCount(new LambdaQueryWrapper<CarOrderInfo>()
             .isNotNull(CarOrderInfo::getMaintenanceRemainingKm)
-            .le(CarOrderInfo::getMaintenanceRemainingKm, MAINTENANCE_REMINDER_THRESHOLD_KM);
-        if (handlerIds == null) {
-            return orderInfoMapper.selectCount(infoQuery);
-        }
-        if (handlerIds.isEmpty()) {
-            return 0L;
-        }
-        DepartmentTaskScopePolicy.Scope scope = DepartmentTaskScopePolicy.resolveCurrent();
-        List<Long> orderIds = orderMapper.selectList(new LambdaQueryWrapper<CarOrder>()
-                .select(CarOrder::getId)
-                .and(order -> order.in(CarOrder::getHandlerSysUserId, handlerIds)
-                    .or(scope.includeUnassigned(), empty -> empty.isNull(CarOrder::getHandlerSysUserId))))
-            .stream().map(CarOrder::getId).collect(Collectors.toList());
-        if (orderIds.isEmpty()) {
-            return 0L;
-        }
-        return orderInfoMapper.selectCount(infoQuery.in(CarOrderInfo::getOrderId, orderIds));
+            .le(CarOrderInfo::getMaintenanceRemainingKm, MAINTENANCE_REMINDER_THRESHOLD_KM));
     }
 
     private DistAfterSaleCase findOrCreateSourceCase(String sourceType, Long sourceId, Long carOrderId, Long userId, String title, String content) {
@@ -482,7 +460,7 @@ public class AfterSaleCaseServiceImpl implements IAfterSaleCaseService {
     private void validateCaseType(String type) { if (!Set.of("maintenance", "rescue", "accessory", "warranty", "complaint", "other").contains(type == null ? null : type.trim().toLowerCase())) throw new ServiceException("售后案件类型不合法"); }
     private DistAfterSaleCase requireCase(Long id) { DistAfterSaleCase result = caseMapper.selectById(id); if (result == null) throw new ServiceException("售后案件不存在"); return result; }
 
-    /** 售后案件的列表和详情使用同一范围，专员可见本人及待领取工单，主管仅可见本部门已分派工单。 */
+    /** 案件处理仍按经办范围校验；只读列表和详情由 Controller 的接口权限控制。 */
     private DistAfterSaleCase requireAccessibleCase(Long id) {
         DistAfterSaleCase result = requireCase(id);
         if (!departmentTaskScopePolicy.canAccessCurrentHandler(result.getHandlerSysUserId())) {
@@ -491,18 +469,6 @@ public class AfterSaleCaseServiceImpl implements IAfterSaleCaseService {
         return result;
     }
 
-    private void applyAfterSaleScope(LambdaQueryWrapper<DistAfterSaleCase> wrapper) {
-        DepartmentTaskScopePolicy.Scope scope = DepartmentTaskScopePolicy.resolveCurrent();
-        List<Long> handlerIds = scopedHandlerIds();
-        if (handlerIds == null) return;
-        if (handlerIds.isEmpty()) { wrapper.apply("1 = 0"); return; }
-        wrapper.and(item -> item.in(DistAfterSaleCase::getHandlerSysUserId, handlerIds)
-            .or(scope.includeUnassigned(), empty -> empty.isNull(DistAfterSaleCase::getHandlerSysUserId)));
-    }
-
-    private List<Long> scopedHandlerIds() {
-        return departmentTaskScopePolicy.resolveCurrentHandlerIds();
-    }
     private void appendEvent(Long caseId, String eventType, String fromStatus, String toStatus, String content) { DistAfterSaleCaseEvent event = new DistAfterSaleCaseEvent(); event.setCaseId(caseId); event.setEventType(eventType); event.setFromStatus(fromStatus); event.setToStatus(toStatus); event.setEventContent(content); event.setOperatorName(SecurityUtils.getUsername()); event.setCreateBy(SecurityUtils.getUsername()); eventMapper.insert(event); }
 
     /**

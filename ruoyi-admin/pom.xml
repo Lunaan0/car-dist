@@ -100,7 +100,7 @@
         </dependency>
 
         <!--
-            硅基流动通过 OpenAI 兼容接口提供 DeepSeek-OCR 模型；版本统一由根 POM 的 spring-ai-bom 管理，
+            硅基流动通过 OpenAI 兼容接口提供 DeepSeek-R1-0528-Qwen3-8B 模型；版本统一由根 POM 的 spring-ai-bom 管理，
             防止后续引入 RAG、向量库等 Spring AI 模块时出现版本不一致。
         -->
         <dependency>
@@ -343,6 +343,7 @@
                         <configuration>
                             <useIncrementalCompilation>false</useIncrementalCompilation>
                             <testIncludes>
+                                <testInclude>**/AgentChatControllerTest.java</testInclude>
                                 <testInclude>**/AgentChatServiceImplTest.java</testInclude>
                             </testIncludes>
                         </configuration>
@@ -353,6 +354,7 @@
                         <version>3.5.3</version>
                         <configuration>
                             <includes>
+                                <include>**/AgentChatControllerTest.java</include>
                                 <include>**/AgentChatServiceImplTest.java</include>
                             </includes>
                         </configuration>
