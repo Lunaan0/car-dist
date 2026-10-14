@@ -29,6 +29,8 @@ public class AgentKnowledgeVersion extends BaseEntity {
     private String indexPrefix;
     private String indexStatus;
     private String errorMessage;
+    /** Redis 向量被生命周期清理后记录时间；版本正文和发布历史仍保留在数据库中。 */
+    private LocalDateTime vectorCleanedAt;
     private Long submittedBy;
     private Long reviewedBy;
     private String reviewOpinion;

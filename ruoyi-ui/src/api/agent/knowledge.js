@@ -20,3 +20,4 @@ export const rollbackRelease = (id, data) => request({ url: `/agent/knowledge/re
 export const runtimeStatus = () => request({ url: '/agent/knowledge/runtime-status', method: 'get' })
 export const testSearch = data => request({ url: '/agent/knowledge/test-search', method: 'post', data })
 export const listOperationLogs = params => request({ url: '/agent/knowledge/operation-logs', method: 'get', params })
+export const getRetentionPreview = () => request({ url: '/agent/knowledge/retention-preview', method: 'get' })

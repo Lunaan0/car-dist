@@ -12,6 +12,8 @@ import com.ruoyi.ai.entity.domain.KnowledgeIndexManifest;
 import com.ruoyi.ai.entity.domain.KnowledgeIndexStatus;
 import com.ruoyi.ai.service.IAgentKnowledgeService;
 import com.ruoyi.ai.utils.AgentKnowledgeDocumentSplitter;
+import com.ruoyi.ai.utils.AgentKnowledgeVectorStoreSupport;
+import com.ruoyi.ai.utils.KnowledgeIndexManifestKeys;
 import com.ruoyi.common.core.redis.RedisCache;
 import com.ruoyi.common.exception.ServiceException;
 import org.springframework.ai.document.Document;
@@ -54,7 +56,6 @@ import java.util.regex.Pattern;
 public class AgentKnowledgeServiceImpl implements IAgentKnowledgeService {
 
     private static final String RESOURCE_NAME = "customer-service-business-knowledge.md";
-    private static final String INDEX_MANIFEST_KEY = "agent:knowledge:index-manifest";
     private static final String ACTIVE_KEY = "agent:knowledge:active";
     private static final double RAG_CANDIDATE_THRESHOLD = 0.45D;
     private static final Set<String> GENERIC_QUERY_BIGRAMS = Set.of(
@@ -69,17 +70,26 @@ public class AgentKnowledgeServiceImpl implements IAgentKnowledgeService {
     private final RedisCache redisCache;
     private final AgentKnowledgeDocumentMapper documentMapper;
     private final AgentKnowledgeVersionMapper versionMapper;
+    private final AgentKnowledgeVectorStoreSupport vectorStoreSupport;
     private volatile KnowledgeIndexStatus status = KnowledgeIndexStatus.notIndexed();
     private volatile CachedKnowledgeContent cachedKnowledgeContent;
 
     @Autowired
     public AgentKnowledgeServiceImpl(VectorStore vectorStore, AgentProperties properties, RedisCache redisCache,
-                                     AgentKnowledgeDocumentMapper documentMapper, AgentKnowledgeVersionMapper versionMapper) {
+                                     AgentKnowledgeDocumentMapper documentMapper, AgentKnowledgeVersionMapper versionMapper,
+                                     AgentKnowledgeVectorStoreSupport vectorStoreSupport) {
         this.vectorStore = vectorStore;
         this.properties = properties;
         this.redisCache = redisCache;
         this.documentMapper = documentMapper;
         this.versionMapper = versionMapper;
+        this.vectorStoreSupport = vectorStoreSupport;
+    }
+
+    public AgentKnowledgeServiceImpl(VectorStore vectorStore, AgentProperties properties, RedisCache redisCache,
+                                     AgentKnowledgeDocumentMapper documentMapper, AgentKnowledgeVersionMapper versionMapper) {
+        this(vectorStore, properties, redisCache, documentMapper, versionMapper,
+            new AgentKnowledgeVectorStoreSupport(vectorStore, properties));
     }
 
     /** 兼容仅使用 classpath 知识库的历史测试和集成调用。 */
@@ -581,8 +591,7 @@ public class AgentKnowledgeServiceImpl implements IAgentKnowledgeService {
 
     private String manifestKey(String documentKey, Long versionId, String version) {
         // 更换向量索引或嵌入模型后，旧清单不能证明当前向量兼容；新键会触发当前发布版本重新向量化。
-        String vectorSpace = properties.getRag().getVectorIndexName() + ":" + properties.getRag().getEmbeddingModelId();
-        return INDEX_MANIFEST_KEY + ":" + vectorSpace + ":" + documentKey + ":" + (versionId == null ? "classpath" : versionId) + ":" + version;
+        return KnowledgeIndexManifestKeys.key(properties, documentKey, versionId, version);
     }
 
     private String manifestMismatch(KnowledgeIndexManifest manifest, String documentKey, Long documentId, Long versionId,
@@ -594,6 +603,9 @@ public class AgentKnowledgeServiceImpl implements IAgentKnowledgeService {
         if (!Objects.equals(version, manifest.documentVersion())) return "内容摘要不匹配";
         if (manifest.documentCount() != documents.size()) return "切片数量不匹配";
         if (!Objects.equals(manifest.documentIds(), documents.stream().map(Document::getId).toList())) return "切片 ID 不匹配";
+        if (!vectorStoreSupport.allDocumentsExist(properties.getRag().getVectorPrefix(), manifest.documentIds())) {
+            return "Redis 中存在缺失的向量切片";
+        }
         return null;
     }
 
@@ -658,7 +670,8 @@ public class AgentKnowledgeServiceImpl implements IAgentKnowledgeService {
                 && manifest.documentIds() != null
                 && manifest.documentIds().size() == manifest.documentCount()
                 && new HashSet<>(manifest.documentIds()).size() == manifest.documentCount()
-                && manifest.documentIds().stream().allMatch(StringUtils::hasText);
+                && manifest.documentIds().stream().allMatch(StringUtils::hasText)
+                && vectorStoreSupport.allDocumentsExist(properties.getRag().getVectorPrefix(), manifest.documentIds());
             return new KnowledgeIndexStatus(valid, stable, manifest == null ? 0 : manifest.documentCount(),
                 manifest == null ? null : manifest.indexedAt(), stable,
                 Integer.parseInt(String.valueOf(active.getOrDefault("rolloutPercent", 0))),

@@ -18,6 +18,7 @@ spring:
         base-url: ${SILICONFLOW_EMBEDDING_BASE_URL:https://api.siliconflow.cn}
         api-key: ${SILICONFLOW_API_KEY:}
         options:
+          # 与 agent.rag.embedding-model-id 的默认值一致；BGE-Large 的单条输入上限为 512 token。
           model: ${SILICONFLOW_EMBEDDING_MODEL:BAAI/bge-large-zh-v1.5}
     vectorstore:
       redis:
@@ -29,12 +30,19 @@ agent:
   knowledge-resource: classpath:knowledge/customer-service-business-knowledge.md
   rag:
     auto-index: ${AGENT_RAG_AUTO_INDEX:true}
-    chunk-size: ${AGENT_RAG_CHUNK_SIZE:800}
-    chunk-overlap: ${AGENT_RAG_CHUNK_OVERLAP:100}
+    chunk-size: ${AGENT_RAG_CHUNK_SIZE:350}
+    chunk-overlap: ${AGENT_RAG_CHUNK_OVERLAP:50}
     # 向量索引按嵌入模型隔离；切换模型后启动时会为当前发布版本重新生成向量。
     embedding-batch-size: ${AGENT_RAG_EMBEDDING_BATCH_SIZE:10}
     top-k: ${AGENT_RAG_TOP_K:4}
     similarity-threshold: ${AGENT_RAG_SIMILARITY_THRESHOLD:0.65}
-    embedding-model-id: ${SILICONFLOW_EMBEDDING_MODEL:BAAI/bge-m3}
+    embedding-model-id: ${SILICONFLOW_EMBEDDING_MODEL:BAAI/bge-large-zh-v1.5}
     vector-index-name: ${AGENT_RAG_VECTOR_INDEX_NAME:rag-knowledge-index-v3}
     vector-prefix: ${AGENT_RAG_VECTOR_PREFIX:rag:document:v3:}
+    retention:
+      # 首次上线先只提供预览，确认 Redis 命名空间和候选版本后再显式启用。
+      cleanup-enabled: ${AGENT_RAG_RETENTION_CLEANUP_ENABLED:true}
+      keep-published-versions: ${AGENT_RAG_RETENTION_KEEP_PUBLISHED_VERSIONS:3}
+      minimum-superseded-age-days: ${AGENT_RAG_RETENTION_MINIMUM_SUPERSEDED_AGE_DAYS:30}
+      cleanup-cron: ${AGENT_RAG_RETENTION_CLEANUP_CRON:0 0 3 * * ?}
+      cleanup-batch-size: ${AGENT_RAG_RETENTION_CLEANUP_BATCH_SIZE:100}

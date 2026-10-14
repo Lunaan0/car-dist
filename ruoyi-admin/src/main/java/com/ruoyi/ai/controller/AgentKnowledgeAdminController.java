@@ -6,12 +6,14 @@ import com.ruoyi.ai.entity.po.AgentKnowledgeVersion;
 import com.ruoyi.ai.entity.domain.KnowledgeIndexStatus;
 import com.ruoyi.ai.entity.domain.KnowledgeCurrentContent;
 import com.ruoyi.ai.entity.domain.KnowledgeSearchHit;
+import com.ruoyi.ai.entity.domain.KnowledgeVectorRetentionPreview;
 import com.ruoyi.ai.entity.dto.AgentKnowledgeReleaseRequestDTO;
 import com.ruoyi.ai.entity.dto.AgentKnowledgeReviewRequestDTO;
 import com.ruoyi.ai.entity.dto.AgentKnowledgeSearchRequestDTO;
 import com.ruoyi.ai.entity.dto.AgentKnowledgeVersionSaveRequestDTO;
 import com.ruoyi.ai.service.IAgentKnowledgeAdminService;
 import com.ruoyi.ai.service.IAgentKnowledgeService;
+import com.ruoyi.ai.service.AgentKnowledgeRetentionService;
 import com.ruoyi.common.annotation.Log;
 import com.ruoyi.common.core.controller.BaseController;
 import com.ruoyi.common.core.domain.Result;
@@ -34,6 +36,7 @@ import java.util.List;
 public class AgentKnowledgeAdminController extends BaseController {
     private final IAgentKnowledgeAdminService adminService;
     private final IAgentKnowledgeService knowledgeService;
+    private final AgentKnowledgeRetentionService retentionService;
 
     @Operation(summary = "查询知识库文档列表") @PreAuthorize("@ss.hasPermi('agent:knowledge:list')") @GetMapping("/documents")
     public Result<List<AgentKnowledgeDocument>> documents() { return Result.success(adminService.listDocuments()); }
@@ -71,6 +74,9 @@ public class AgentKnowledgeAdminController extends BaseController {
     public Result<AgentKnowledgeRelease> rollback(@PathVariable Long releaseId, @RequestBody(required = false) AgentKnowledgeReleaseRequestDTO request) { return Result.success(adminService.rollback(releaseId, request)); }
     @Operation(summary = "查询知识库运行状态") @PreAuthorize("@ss.hasPermi('agent:knowledge:query')") @GetMapping("/runtime-status")
     public Result<KnowledgeIndexStatus> runtimeStatus() { return Result.success(knowledgeService.getStatus()); }
+    @Operation(summary = "预览知识库向量清理范围", description = "只读返回超过版本保留期的向量候选与 Redis 命名空间计数，不会执行删除。")
+    @PreAuthorize("@ss.hasPermi('agent:knowledge:query')") @GetMapping("/retention-preview")
+    public Result<KnowledgeVectorRetentionPreview> retentionPreview() { return Result.success(retentionService.preview()); }
     @Operation(summary = "查询当前生效知识库正文") @PreAuthorize("@ss.hasPermi('agent:knowledge:query')") @GetMapping("/current-content")
     public Result<KnowledgeCurrentContent> currentContent() { return Result.success(knowledgeService.getCurrentContent()); }
     @Operation(summary = "测试指定版本检索") @PreAuthorize("@ss.hasPermi('agent:knowledge:query')") @PostMapping("/test-search")

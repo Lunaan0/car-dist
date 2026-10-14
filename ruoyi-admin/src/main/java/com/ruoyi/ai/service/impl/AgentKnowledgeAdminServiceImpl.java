@@ -14,9 +14,10 @@ import com.ruoyi.ai.entity.dto.AgentKnowledgeReviewRequestDTO;
 import com.ruoyi.ai.entity.dto.AgentKnowledgeVersionSaveRequestDTO;
 import com.ruoyi.ai.service.IAgentKnowledgeAdminService;
 import com.ruoyi.ai.service.IAgentKnowledgeService;
+import com.ruoyi.ai.utils.AgentKnowledgeLifecycleLock;
 import com.ruoyi.common.exception.ServiceException;
 import com.ruoyi.common.utils.SecurityUtils;
-import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
@@ -30,7 +31,6 @@ import java.util.Objects;
 
 /** 知识库后台版本、审核、索引与发布服务。 */
 @Service
-@RequiredArgsConstructor
 public class AgentKnowledgeAdminServiceImpl implements IAgentKnowledgeAdminService {
     private static final String DOCUMENT_KEY = "customer-service-business-knowledge";
     private static final String DRAFT = "draft";
@@ -45,6 +45,32 @@ public class AgentKnowledgeAdminServiceImpl implements IAgentKnowledgeAdminServi
     private final AgentKnowledgeReleaseMapper releaseMapper;
     private final AgentKnowledgeOperationLogMapper operationLogMapper;
     private final IAgentKnowledgeService knowledgeService;
+    private final AgentKnowledgeLifecycleLock lifecycleLock;
+
+    @Autowired
+    public AgentKnowledgeAdminServiceImpl(AgentKnowledgeDocumentMapper documentMapper,
+                                         AgentKnowledgeVersionMapper versionMapper,
+                                         AgentKnowledgeReleaseMapper releaseMapper,
+                                         AgentKnowledgeOperationLogMapper operationLogMapper,
+                                         IAgentKnowledgeService knowledgeService,
+                                         AgentKnowledgeLifecycleLock lifecycleLock) {
+        this.documentMapper = documentMapper;
+        this.versionMapper = versionMapper;
+        this.releaseMapper = releaseMapper;
+        this.operationLogMapper = operationLogMapper;
+        this.knowledgeService = knowledgeService;
+        this.lifecycleLock = lifecycleLock;
+    }
+
+    /** 兼容直接构造该服务的既有单元测试；Spring 生产实例使用带 Redis 锁的构造器。 */
+    public AgentKnowledgeAdminServiceImpl(AgentKnowledgeDocumentMapper documentMapper,
+                                         AgentKnowledgeVersionMapper versionMapper,
+                                         AgentKnowledgeReleaseMapper releaseMapper,
+                                         AgentKnowledgeOperationLogMapper operationLogMapper,
+                                         IAgentKnowledgeService knowledgeService) {
+        this(documentMapper, versionMapper, releaseMapper, operationLogMapper, knowledgeService,
+            AgentKnowledgeLifecycleLock.noOp());
+    }
 
     @Override public List<AgentKnowledgeDocument> listDocuments() { return documentMapper.selectList(new LambdaQueryWrapper<AgentKnowledgeDocument>().eq(AgentKnowledgeDocument::getDocumentKey, DOCUMENT_KEY).orderByAsc(AgentKnowledgeDocument::getId)); }
     @Override public AgentKnowledgeDocument getDocument(Long id) { AgentKnowledgeDocument d = documentMapper.selectById(id); if (d == null) throw new ServiceException("知识库文档不存在"); return d; }
@@ -87,21 +113,29 @@ public class AgentKnowledgeAdminServiceImpl implements IAgentKnowledgeAdminServi
 
     @Override @Transactional(rollbackFor = Exception.class)
     public AgentKnowledgeVersion index(Long id) {
-        AgentKnowledgeVersion v = getVersion(id); if (!APPROVED.equals(v.getStatus()) && !"failed".equals(v.getStatus())) throw new ServiceException("当前版本状态不允许构建索引");
-        try { v.setStatus("indexing"); v.setIndexStatus("indexing"); versionMapper.updateById(v); knowledgeService.indexVersion(v); audit("index", v.getDocumentId(), id, null, "success", "indexing", INDEXED); return getVersion(id); }
-        catch (RuntimeException ex) { v.setStatus("failed"); v.setIndexStatus("failed"); v.setErrorMessage(ex.getMessage()); versionMapper.updateById(v); audit("index", v.getDocumentId(), id, null, "failed", "indexing", ex.getMessage()); throw ex; }
+        AgentKnowledgeVersion selected = getVersion(id);
+        try (AgentKnowledgeLifecycleLock.LockHandle ignored = lifecycleLock.acquireDocument(selected.getDocumentId())) {
+            AgentKnowledgeVersion v = getVersion(id);
+            if (!APPROVED.equals(v.getStatus()) && !"failed".equals(v.getStatus())) throw new ServiceException("当前版本状态不允许构建索引");
+            try { v.setStatus("indexing"); v.setIndexStatus("indexing"); versionMapper.updateById(v); knowledgeService.indexVersion(v); audit("index", v.getDocumentId(), id, null, "success", "indexing", INDEXED); return getVersion(id); }
+            catch (RuntimeException ex) { v.setStatus("failed"); v.setIndexStatus("failed"); v.setErrorMessage(ex.getMessage()); versionMapper.updateById(v); audit("index", v.getDocumentId(), id, null, "failed", "indexing", ex.getMessage()); throw ex; }
+        }
     }
 
     @Override @Transactional(rollbackFor = Exception.class)
     public AgentKnowledgeRelease release(Long id, AgentKnowledgeReleaseRequestDTO r) {
-        AgentKnowledgeVersion v = getVersion(id);
-        if (!INDEXED.equals(v.getStatus())) throw new ServiceException("知识库版本必须先完成索引");
-        validatePercent(r == null ? null : r.rolloutPercent());
-        AgentKnowledgeDocument d = getDocument(v.getDocumentId());
-        if (Objects.equals(d.getPublishedVersionId(), v.getId())) throw new ServiceException("当前版本已经是生产版本");
-        // Redis manifest 丢失时先恢复该历史版本向量；完整清单命中时不会重复调用 embedding。
-        knowledgeService.indexVersion(v);
-        AgentKnowledgeRelease rel = new AgentKnowledgeRelease(); rel.setDocumentId(d.getId()); rel.setVersionId(v.getId()); rel.setPreviousVersionId(d.getPublishedVersionId()); rel.setRolloutPercent(100); rel.setStatus(PUBLISHED); rel.setReleasedBy(operatorId()); rel.setReleasedAt(LocalDateTime.now()); rel.setStartsAt(LocalDateTime.now()); rel.setReleaseOpinion(r == null ? null : r.opinion()); releaseMapper.insert(rel); applyReleaseState(d, v, rel, 100); audit("release", d.getId(), id, rel.getId(), "success", null, PUBLISHED + ":100"); return rel;
+        AgentKnowledgeVersion selected = getVersion(id);
+        try (AgentKnowledgeLifecycleLock.LockHandle lock = lifecycleLock.acquireDocument(selected.getDocumentId())) {
+            AgentKnowledgeVersion v = getVersion(id);
+            if (!INDEXED.equals(v.getStatus())) throw new ServiceException("知识库版本必须先完成索引");
+            validatePercent(r == null ? null : r.rolloutPercent());
+            AgentKnowledgeDocument d = getDocument(v.getDocumentId());
+            if (Objects.equals(d.getPublishedVersionId(), v.getId())) throw new ServiceException("当前版本已经是生产版本");
+            // Redis manifest 丢失或向量切片缺失时先恢复完整索引；锁在切换线上指针前必须仍有效。
+            knowledgeService.indexVersion(v);
+            lock.renewOrThrow();
+            AgentKnowledgeRelease rel = new AgentKnowledgeRelease(); rel.setDocumentId(d.getId()); rel.setVersionId(v.getId()); rel.setPreviousVersionId(d.getPublishedVersionId()); rel.setRolloutPercent(100); rel.setStatus(PUBLISHED); rel.setReleasedBy(operatorId()); rel.setReleasedAt(LocalDateTime.now()); rel.setStartsAt(LocalDateTime.now()); rel.setReleaseOpinion(r == null ? null : r.opinion()); releaseMapper.insert(rel); applyReleaseState(d, v, rel, 100); audit("release", d.getId(), id, rel.getId(), "success", null, PUBLISHED + ":100"); return rel;
+        }
     }
 
     @Override @Transactional(rollbackFor = Exception.class)
@@ -110,25 +144,29 @@ public class AgentKnowledgeAdminServiceImpl implements IAgentKnowledgeAdminServi
     public AgentKnowledgeRelease pause(Long releaseId) { throw new ServiceException("灰度发布已停用，无需暂停"); }
     @Override @Transactional(rollbackFor = Exception.class)
     public AgentKnowledgeRelease rollback(Long releaseId, AgentKnowledgeReleaseRequestDTO r) {
-        AgentKnowledgeRelease rel = getRelease(releaseId);
-        if (ROLLED_BACK.equals(rel.getStatus())) return rel;
-        if (!PUBLISHED.equals(rel.getStatus()) && !"canary".equals(rel.getStatus())) throw new ServiceException("当前发布记录不允许回滚");
-        AgentKnowledgeDocument d = getDocument(rel.getDocumentId());
-        Long targetId = r == null ? null : r.targetVersionId();
-        if (targetId == null) targetId = rel.getPreviousVersionId() != null ? rel.getPreviousVersionId() : d.getPublishedVersionId();
-        if (targetId == null) throw new ServiceException("没有可回滚的生产版本");
-        AgentKnowledgeVersion target = getVersion(targetId);
-        if (!Objects.equals(target.getDocumentId(), d.getId())) throw new ServiceException("回滚目标版本不属于当前知识库");
-        if (!INDEXED.equals(target.getStatus()) && !PUBLISHED.equals(target.getStatus()) && !"canary".equals(target.getStatus())) throw new ServiceException("回滚目标版本尚未完成索引");
-        requireIndexed(target);
-        // 已有 v2 manifest 时只校验并返回；清单缺失时先完成向量恢复，失败不会切换线上指针。
-        knowledgeService.indexVersion(target);
-        d.setPublishedVersionId(target.getId()); d.setCandidateVersionId(null); d.setRolloutPercent(0); d.setStatus(PUBLISHED); documentMapper.updateById(d);
-        knowledgeService.activateVersion(d, target, 0);
-        target.setStatus(PUBLISHED); target.setPublishedAt(LocalDateTime.now()); versionMapper.updateById(target);
-        rel.setStatus(ROLLED_BACK); rel.setRollbackVersionId(target.getId()); rel.setEndsAt(LocalDateTime.now()); rel.setReleaseOpinion(r == null ? null : r.opinion()); releaseMapper.updateById(rel);
-        audit("rollback", d.getId(), target.getId(), releaseId, "success", String.valueOf(rel.getVersionId()), String.valueOf(target.getId()));
-        return rel;
+        AgentKnowledgeRelease selectedRelease = getRelease(releaseId);
+        try (AgentKnowledgeLifecycleLock.LockHandle lock = lifecycleLock.acquireDocument(selectedRelease.getDocumentId())) {
+            AgentKnowledgeRelease rel = getRelease(releaseId);
+            if (ROLLED_BACK.equals(rel.getStatus())) return rel;
+            if (!PUBLISHED.equals(rel.getStatus()) && !"canary".equals(rel.getStatus())) throw new ServiceException("当前发布记录不允许回滚");
+            AgentKnowledgeDocument d = getDocument(rel.getDocumentId());
+            Long targetId = r == null ? null : r.targetVersionId();
+            if (targetId == null) targetId = rel.getPreviousVersionId() != null ? rel.getPreviousVersionId() : d.getPublishedVersionId();
+            if (targetId == null) throw new ServiceException("没有可回滚的生产版本");
+            AgentKnowledgeVersion target = getVersion(targetId);
+            if (!Objects.equals(target.getDocumentId(), d.getId())) throw new ServiceException("回滚目标版本不属于当前知识库");
+            if (!INDEXED.equals(target.getStatus()) && !PUBLISHED.equals(target.getStatus()) && !"canary".equals(target.getStatus())) throw new ServiceException("回滚目标版本尚未完成索引");
+            // 历史向量可能已清理；先从数据库正文恢复并验证，再检查索引状态和切换活动指针。
+            knowledgeService.indexVersion(target);
+            requireIndexed(target);
+            lock.renewOrThrow();
+            d.setPublishedVersionId(target.getId()); d.setCandidateVersionId(null); d.setRolloutPercent(0); d.setStatus(PUBLISHED); documentMapper.updateById(d);
+            knowledgeService.activateVersion(d, target, 0);
+            target.setStatus(PUBLISHED); target.setPublishedAt(LocalDateTime.now()); versionMapper.updateById(target);
+            rel.setStatus(ROLLED_BACK); rel.setRollbackVersionId(target.getId()); rel.setEndsAt(LocalDateTime.now()); rel.setReleaseOpinion(r == null ? null : r.opinion()); releaseMapper.updateById(rel);
+            audit("rollback", d.getId(), target.getId(), releaseId, "success", String.valueOf(rel.getVersionId()), String.valueOf(target.getId()));
+            return rel;
+        }
     }
 
     @Override public List<AgentKnowledgeOperationLog> listOperationLogs(Long documentId, Long versionId) { LambdaQueryWrapper<AgentKnowledgeOperationLog> w = new LambdaQueryWrapper<>(); if (documentId != null) w.eq(AgentKnowledgeOperationLog::getDocumentId, documentId); if (versionId != null) w.eq(AgentKnowledgeOperationLog::getVersionId, versionId); return operationLogMapper.selectList(w.orderByDesc(AgentKnowledgeOperationLog::getCreateTime).orderByDesc(AgentKnowledgeOperationLog::getId)); }

@@ -43,6 +43,7 @@
       <div class="actions">
         <el-button size="mini" type="primary" icon="el-icon-plus" v-hasPermi="['agent:knowledge:add']" @click="openNew(doc)">新建草稿</el-button>
         <el-button size="mini" icon="el-icon-time" v-hasPermi="['agent:knowledge:query']" @click="openVersions(doc)">版本历史</el-button>
+        <el-button size="mini" icon="el-icon-info" v-hasPermi="['agent:knowledge:query']" @click="openRetentionPreview(doc)">向量保留预览</el-button>
         <el-button size="mini" icon="el-icon-search" v-hasPermi="['agent:knowledge:query']" @click="openSearch(doc)">检索测试</el-button>
         <el-button size="mini" icon="el-icon-document" v-hasPermi="['agent:knowledge:log']" @click="openLogs(doc)">操作日志</el-button>
       </div>
@@ -115,6 +116,30 @@
       <pagination v-show="logTotal > 0" :total="logTotal" :page.sync="logQuery.pageNum" :limit.sync="logQuery.pageSize" :auto-scroll="false" @pagination="getLogs" />
     </el-dialog>
 
+    <el-dialog title="知识库向量保留预览" :visible.sync="retentionVisible" width="900px" append-to-body>
+      <div v-loading="retentionLoading">
+        <el-alert
+          :title="retentionPreview.cleanupEnabled ? '定时清理已启用' : '当前仅预览，定时清理未启用'"
+          :description="`保留最近 ${retentionPreview.keepPublishedVersions || 3} 个发布版本；版本退出线上满 ${retentionPreview.minimumSupersededAgeDays || 30} 天后进入候选。此页面只读，不会删除向量。`"
+          :type="retentionPreview.cleanupEnabled ? 'warning' : 'info'"
+          :closable="false"
+          show-icon
+        />
+        <el-table :data="retentionNamespaceRows" border size="small" class="retention-table">
+          <el-table-column label="Redis 命名空间" prop="label" />
+          <el-table-column label="Key 数" prop="count" width="120" />
+        </el-table>
+        <el-table :data="retentionPreview.candidates || []" border size="small" class="retention-table">
+          <el-table-column label="候选版本" min-width="180"><template slot-scope="s">{{ candidateVersionLabel(s.row) }}</template></el-table-column>
+          <el-table-column label="向量前缀" prop="indexPrefix" min-width="180" />
+          <el-table-column label="预计切片数" prop="vectorCount" width="110" />
+          <el-table-column label="最早退出时间" prop="oldestReleaseEnd" min-width="160" />
+        </el-table>
+        <el-empty v-if="!retentionLoading && !(retentionPreview.candidates || []).length" description="当前没有可清理的历史向量" :image-size="72" />
+      </div>
+      <div slot="footer"><el-button @click="retentionVisible = false">关闭</el-button></div>
+    </el-dialog>
+
     <el-dialog
       :visible.sync="viewerVisible"
       :title="viewerTitle"
@@ -149,7 +174,7 @@
 </template>
 
 <script>
-import { listDocuments, listVersions, listReleases, getVersion, addVersion, updateVersion, copyVersion, createDraftFromPublished, submitVersion, approveVersion, rejectVersion, indexVersion, releaseVersion, rollbackRelease, runtimeStatus, testSearch, listOperationLogs } from '@/api/agent/knowledge'
+import { listDocuments, listVersions, listReleases, getVersion, addVersion, updateVersion, copyVersion, createDraftFromPublished, submitVersion, approveVersion, rejectVersion, indexVersion, releaseVersion, rollbackRelease, runtimeStatus, testSearch, listOperationLogs, getRetentionPreview } from '@/api/agent/knowledge'
 import { parseKnowledgeMarkdown, renderKnowledgeMarkdown } from '@/utils/markdown'
 
 export default {
@@ -158,13 +183,22 @@ export default {
     return {
       documents: [], versions: [], releases: [], currentDoc: null, activeVersions: {}, activePreviewIds: [], runtime: null,
       versionsVisible: false, editorVisible: false, reviewVisible: false, releaseVisible: false, searchVisible: false, logsVisible: false,
+      retentionVisible: false, retentionLoading: false,
+      retentionPreview: { cleanupEnabled: false, keepPublishedVersions: 3, minimumSupersededAgeDays: 30, redisNamespaceCounts: {}, candidates: [] },
       viewerVisible: false, viewerLoading: false, viewerError: '', viewer: { meta: {}, html: '', versionNo: '', contentLength: 0 },
       editor: {}, editorTitle: '', reviewVersion: null, reviewOpinion: '', releaseVersionRow: null,
       question: '', hits: [], searched: false, logs: [], logTotal: 0, logQuery: { pageNum: 1, pageSize: 10 }
     }
   },
   computed: {
-    viewerTitle() { return this.viewer.versionNo ? `版本 ${this.viewer.versionNo} · Markdown 阅读` : 'Markdown 阅读' }
+    viewerTitle() { return this.viewer.versionNo ? `版本 ${this.viewer.versionNo} · Markdown 阅读` : 'Markdown 阅读' },
+    retentionNamespaceRows() {
+      const labels = { active: '当前配置前缀', 'legacy-v2': '旧前缀 v2', 'legacy-v3': '旧前缀 v3', 'legacy-unversioned': '无版本前缀' }
+      return Object.keys(this.retentionPreview.redisNamespaceCounts || {}).map(key => ({
+        label: labels[key] || key,
+        count: this.retentionPreview.redisNamespaceCounts[key]
+      }))
+    }
   },
   created() { this.loadAll() },
   methods: {
@@ -180,6 +214,17 @@ export default {
       })
     },
     openVersions(d) { this.currentDoc = d; Promise.all([listVersions(d.id), listReleases(d.id)]).then(([v, rel]) => { this.versions = v.data || []; this.releases = rel.data || []; this.versionsVisible = true }) },
+    openRetentionPreview(d) {
+      this.currentDoc = d
+      this.retentionVisible = true
+      this.retentionLoading = true
+      getRetentionPreview().then(r => { this.retentionPreview = r.data || this.retentionPreview })
+        .finally(() => { this.retentionLoading = false })
+    },
+    candidateVersionLabel(candidate) {
+      const versions = candidate.versionNumbers || []
+      return versions.length ? versions.map(versionNo => `V${versionNo}`).join('、') : (candidate.versionIds || []).join('、')
+    },
     openNew(d) { this.currentDoc = d; this.editor = { documentName: d.documentName, description: d.description, content: '## 新主题\n\n' }; this.editorTitle = '新建知识库草稿'; this.editorVisible = true },
     editVersion(v) { getVersion(v.id).then(r => { this.editor = { versionId: v.id, documentName: this.currentDoc.documentName, description: this.currentDoc.description, content: r.data.content }; this.editorTitle = `编辑版本 ${v.versionNo}`; this.editorVisible = true }) },
     saveEditor() { const fn = this.editor.versionId ? updateVersion(this.editor.versionId, this.editor) : addVersion(this.currentDoc.id, this.editor); fn.then(() => { this.$modal.msgSuccess('草稿已保存'); this.editorVisible = false; this.openVersions(this.currentDoc); this.loadAll() }) },
@@ -225,7 +270,7 @@ export default {
     search() { if (!this.question || !this.currentDoc) return; if (!this.currentDoc.publishedVersionId) { this.$modal.msgWarning('当前知识库尚未启用可检索版本'); return }; testSearch({ question: this.question, documentId: this.currentDoc.id, versionId: this.currentDoc.publishedVersionId }).then(r => { this.hits = r.data || []; this.searched = true }) },
     openLogs(d) { this.currentDoc = d; this.logQuery = { pageNum: 1, pageSize: 10 }; this.logsVisible = true; this.getLogs() },
     getLogs() { if (!this.currentDoc) return; listOperationLogs({ documentId: this.currentDoc.id, ...this.logQuery }).then(r => { this.logs = r.rows || []; this.logTotal = r.total || 0 }) },
-    operationLabel(type) { return ({ create_draft: '新建草稿', edit_draft: '编辑草稿', copy_version: '复制为新草稿', edit_published_as_draft: '编辑当前启用版本', submit: '提交审核', approve: '审核通过', reject: '审核驳回', index: '构建索引', release: '发布版本', promote: '扩大灰度', pause: '暂停灰度', rollback: '回滚版本' })[type] || '未知操作' },
+    operationLabel(type) { return ({ create_draft: '新建草稿', edit_draft: '编辑草稿', copy_version: '复制为新草稿', edit_published_as_draft: '编辑当前启用版本', submit: '提交审核', approve: '审核通过', reject: '审核驳回', index: '构建索引', release: '发布版本', promote: '扩大灰度', pause: '暂停灰度', rollback: '回滚版本', vector_cleanup: '清理历史向量' })[type] || '未知操作' },
     operationResultLabel(result) { return ({ success: '操作成功', failed: '操作失败' })[result] || '结果未知' },
     operationSummaryLabel(summary) {
       if (!summary) return '-'
@@ -237,7 +282,7 @@ export default {
       if (/^\d+$/.test(summary)) return `关联版本：${summary}`
       return summary
     },
-    indexStatusLabel(status) { return ({ not_indexed: '未构建索引', indexing: '索引构建中', indexed: '索引已完成', failed: '索引失败' })[status] || '索引状态未知' },
+    indexStatusLabel(status) { return ({ not_indexed: '未构建索引', indexing: '索引构建中', indexed: '索引已完成', failed: '索引失败', cleaning: '向量清理中', cleanup_failed: '向量清理失败', cleaned: '向量已清理' })[status] || '索引状态未知' },
     runtimeStatusLabel() { return this.runtime && this.runtime.indexed ? '运行中' : '未就绪' },
      statusLabel(s) { return ({ draft: '草稿', reviewing: '审核中', approved: '已通过', indexing: '索引中', indexed: '已索引', canary: '灰度中', published: '已发布', failed: '失败', paused: '已暂停', rolled_back: '已回滚', superseded: '已被新版本替代' })[s] || s || '-' },
     statusType(s) { return ({ published: 'success', canary: 'warning', approved: 'primary', failed: 'danger', paused: 'info', rolled_back: 'info' })[s] || '' }
@@ -267,6 +312,7 @@ export default {
 .active-version-empty { padding: 8px 0 0; }
 .actions { padding-top: 16px; }
 .search-table { margin-top: 18px; }
+.retention-table { margin-top: 12px; }
 @media screen and (max-width: 768px) {
   .active-version-head { align-items: flex-start; flex-direction: column; }
 }
