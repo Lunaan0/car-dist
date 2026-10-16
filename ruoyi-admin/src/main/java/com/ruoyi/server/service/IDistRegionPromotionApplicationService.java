@@ -148,7 +148,7 @@ public interface IDistRegionPromotionApplicationService extends IService<DistReg
     void reject(Long applicationId, String reason);
     DistRegionPromotionApplication requireApplication(Long id);
     List<DistRegionPromotionApplication> listApplications(String status, String targetLevel);
-    List<StoreAgentUpgradeApplicationVO> listApplicationOverviews(String status, String targetLevel);
+    IPage<StoreAgentUpgradeApplicationVO> listApplicationOverviews(String status, String targetLevel, Integer pageNum, Integer pageSize);
     IPage<StoreAgentUpgradeApplicationVO> listStoreAgentUpgradeApplications(StoreAgentUpgradeApplicationQueryDTO query);
     Map<String, Object> storeAgentUpgradeDetail(Long applicationId);
     Map<String, Object> bindingOptions(Long applicationId);

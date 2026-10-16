@@ -17,7 +17,14 @@ public class AgentProperties {
 
     private Resource systemPromptResource;
     private Resource knowledgeResource;
+    private Chat chat = new Chat();
     private Rag rag = new Rag();
+
+    @Data
+    public static class Chat {
+        /** 模型生成流首片段及相邻片段的最大静默时间；超时后结束本轮并转人工。 */
+        private long streamIdleTimeoutSeconds = 60;
+    }
 
     @Data
     public static class Rag {
@@ -27,7 +34,7 @@ public class AgentProperties {
         private int chunkOverlap = 50;
         private int topK = 4;
         /** 排除低相似度片段，降低模型依据无关内容作答的风险。 */
-        private double similarityThreshold = 0.65;
+        private double similarityThreshold = 0.50;
         /** 自动入库失败只记录日志，不影响订单等主业务模块启动。 */
         private boolean autoIndex = true;
 

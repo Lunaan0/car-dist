@@ -2,12 +2,12 @@ package com.ruoyi.server.controller.backend;
 
 import java.util.List;
 
-import com.ruoyi.server.entity.domain.DistStore;
 import com.ruoyi.server.entity.dto.DistStoreContractProofUpdateDTO;
 import com.ruoyi.server.entity.dto.DistStoreContractProofAppendDTO;
 import com.ruoyi.server.entity.dto.DistStoreContractProofAuditDTO;
 import com.ruoyi.server.entity.dto.DistStoreRegionUpdateDTO;
 import com.ruoyi.server.entity.vo.DistStoreManageVo;
+import com.ruoyi.server.entity.vo.DistStoreManageExportVO;
 import com.ruoyi.server.entity.vo.DistStoreDetailVO;
 import com.ruoyi.server.entity.vo.DistStoreOptionVO;
 import jakarta.servlet.http.HttpServletResponse;
@@ -56,9 +56,12 @@ public class DistStoreController {
     @Log(title = "分销门店管理", businessType = BusinessType.EXPORT)
     @PreAuthorize("@ss.hasPermi('dist:store:export')")
     @PostMapping("/export")
-    public void export(HttpServletResponse response) {
-        List<DistStore> list = distStoreService.getAll();
-        ExcelUtil<DistStore> util = new ExcelUtil<>(DistStore.class);
+    public void export(HttpServletResponse response,
+                       @RequestParam(required = false) String storeName,
+                       @RequestParam(required = false) String status,
+                       @RequestParam(required = false) String contractStatus) {
+        List<DistStoreManageExportVO> list = distStoreService.listExportData(storeName, status, contractStatus);
+        ExcelUtil<DistStoreManageExportVO> util = new ExcelUtil<>(DistStoreManageExportVO.class);
         util.exportExcel(response, list, "分销门店数据");
     }
 

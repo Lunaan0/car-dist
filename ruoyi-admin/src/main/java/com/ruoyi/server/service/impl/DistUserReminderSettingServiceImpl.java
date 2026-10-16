@@ -254,7 +254,9 @@ public class DistUserReminderSettingServiceImpl extends ServiceImpl<DistUserRemi
     }
 
     private Integer normalizeMonthlyDays(Integer value) {
-        return MONTHLY_PAYMENT_DAY_OPTIONS.contains(value) ? value : DEFAULT_MONTHLY_PAYMENT_DAYS;
+        // Set.of 创建的不可变集合不接受 null；历史空值回退到默认提醒天数。
+        return value == null || !MONTHLY_PAYMENT_DAY_OPTIONS.contains(value)
+                ? DEFAULT_MONTHLY_PAYMENT_DAYS : value;
     }
 
     private String resolveEnabledText(Integer enabled) {

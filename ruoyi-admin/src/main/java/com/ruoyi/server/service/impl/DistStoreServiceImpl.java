@@ -3,6 +3,7 @@ package com.ruoyi.server.service.impl;
 import java.util.Arrays;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Set;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
@@ -18,6 +19,7 @@ import com.ruoyi.server.utils.ContractDisplayText;
 import com.ruoyi.server.mapper.DistStoreMapper;
 import com.ruoyi.server.service.IDistStoreService;
 import com.ruoyi.server.entity.vo.DistStoreManageVo;
+import com.ruoyi.server.entity.vo.DistStoreManageExportVO;
 import com.ruoyi.server.entity.vo.DistStoreDetailVO;
 import com.ruoyi.server.entity.vo.DistStoreOptionVO;
 import com.ruoyi.common.exception.ServiceException;
@@ -50,6 +52,64 @@ public class DistStoreServiceImpl extends ServiceImpl<DistStoreMapper, DistStore
         result.getRecords().forEach(item -> item.setContractStatusText(
             formatStoreContractStatus(item.getContractStatus(), item.getContractUrl())));
         return result;
+    }
+
+    @Override
+    public List<DistStoreManageExportVO> listExportData(String storeName, String status, String contractStatus) {
+        List<Long> storeIds = distAccessScopeService.resolveScopedStoreIds(true);
+        if (storeIds != null && storeIds.isEmpty()) {
+            return java.util.Collections.emptyList();
+        }
+        return baseMapper.selectManageList(storeName, status, contractStatus, storeIds).stream()
+            .map(this::toExportRow)
+            .toList();
+    }
+
+    private DistStoreManageExportVO toExportRow(DistStoreManageVo store) {
+        DistStoreManageExportVO row = new DistStoreManageExportVO();
+        row.setId(store.getId());
+        row.setStoreName(store.getStoreName());
+        row.setManagerName(store.getManagerName());
+        row.setManagerPhone(store.getManagerPhone());
+        row.setPromotionSource(formatPromotionSource(store));
+        row.setLocation(store.getLocation());
+        String qualificationRegion = java.util.stream.Stream.of(
+                store.getProvinceName(), store.getCityName(), store.getDistrictName())
+            .filter(value -> value != null && !value.isBlank())
+            .collect(java.util.stream.Collectors.joining(" / "));
+        row.setQualificationRegion(qualificationRegion.isBlank() ? "区域待完善" : qualificationRegion);
+        row.setContractStatus(formatStoreContractStatus(store.getContractStatus(), store.getContractUrl()));
+        row.setContractProofCount(formatContractProofCount(store.getContractUrl()));
+        row.setSignedTime(store.getSignedTime());
+        row.setStatusText("1".equals(store.getStatus()) ? "停用" : "正常");
+        return row;
+    }
+
+    private String formatPromotionSource(DistStoreManageVo store) {
+        if (store.getReferrerName() == null || store.getReferrerName().isBlank()) {
+            return "直营网点";
+        }
+        String roleText = switch (store.getReferrerRoleType() == null ? ""
+            : store.getReferrerRoleType().toLowerCase(Locale.ROOT)) {
+            case "owner" -> "分销客户";
+            case "salesman" -> "业务员";
+            case "store" -> "门店";
+            default -> "推广人";
+        };
+        String sourceStore = store.getReferrerStoreName() == null || store.getReferrerStoreName().isBlank()
+            ? "个人推广" : store.getReferrerStoreName();
+        return store.getReferrerName() + "（" + roleText + "），" + sourceStore;
+    }
+
+    private String formatContractProofCount(String contractUrl) {
+        if (contractUrl == null || contractUrl.isBlank()) {
+            return "-";
+        }
+        long count = java.util.Arrays.stream(contractUrl.split(","))
+            .map(String::trim)
+            .filter(value -> !value.isEmpty())
+            .count();
+        return count == 0 ? "-" : count + "份";
     }
 
     @Override

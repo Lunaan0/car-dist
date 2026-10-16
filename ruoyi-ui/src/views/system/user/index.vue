@@ -447,7 +447,7 @@ export default {
     handleExport() {
       this.download('system/user/export', {
         ...this.queryParams
-      }, `user_${new Date().getTime()}.xlsx`)
+      }, '用户数据')
     },
     /** 详情按钮操作 */
     handleViewData(row) {

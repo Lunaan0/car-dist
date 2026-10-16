@@ -19,7 +19,7 @@ spring:
         api-key: ${SILICONFLOW_API_KEY:}
         options:
           # 与 agent.rag.embedding-model-id 的默认值一致；BGE-Large 的单条输入上限为 512 token。
-          model: ${SILICONFLOW_EMBEDDING_MODEL:BAAI/bge-large-zh-v1.5}
+          model: ${SILICONFLOW_EMBEDDING_MODEL:BAAI/bge-m3}
     vectorstore:
       redis:
         # 索引名和 key 前缀统一由 agent.rag 配置并由自定义 VectorStore Bean 读取。
@@ -28,6 +28,9 @@ spring:
 agent:
   system-prompt-resource: classpath:prompts/agent-system-prompt.md
   knowledge-resource: classpath:knowledge/customer-service-business-knowledge.md
+  chat:
+    # 首片段可能受模型推理耗时影响；60 秒内仍无新片段时转人工，可用环境变量覆盖。
+    stream-idle-timeout-seconds: ${AGENT_CHAT_STREAM_IDLE_TIMEOUT_SECONDS:60}
   rag:
     auto-index: ${AGENT_RAG_AUTO_INDEX:true}
     chunk-size: ${AGENT_RAG_CHUNK_SIZE:350}
@@ -35,7 +38,7 @@ agent:
     # 向量索引按嵌入模型隔离；切换模型后启动时会为当前发布版本重新生成向量。
     embedding-batch-size: ${AGENT_RAG_EMBEDDING_BATCH_SIZE:10}
     top-k: ${AGENT_RAG_TOP_K:4}
-    similarity-threshold: ${AGENT_RAG_SIMILARITY_THRESHOLD:0.65}
+    similarity-threshold: ${AGENT_RAG_SIMILARITY_THRESHOLD:0.30}
     embedding-model-id: ${SILICONFLOW_EMBEDDING_MODEL:BAAI/bge-large-zh-v1.5}
     vector-index-name: ${AGENT_RAG_VECTOR_INDEX_NAME:rag-knowledge-index-v3}
     vector-prefix: ${AGENT_RAG_VECTOR_PREFIX:rag:document:v3:}

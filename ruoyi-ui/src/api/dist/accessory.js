@@ -39,7 +39,7 @@ export function removeAccessory(ids) {
 }
 
 export function exportAccessory(query) {
-  return download('/dist-accessory/export', query || {}, `dist_accessory_${new Date().getTime()}.xlsx`)
+  return download('/dist-accessory/export', query || {}, '配件数据')
 }
 
 export function listStoreAccessoryInventory(query) {

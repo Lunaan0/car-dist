@@ -14,6 +14,7 @@ import com.ruoyi.server.entity.dto.DistMaterialPageDTO;
 import com.ruoyi.server.entity.dto.DistMaterialPublishDTO;
 import com.ruoyi.server.entity.vo.DistMaterialFormOptionsVO;
 import com.ruoyi.server.entity.vo.DistMaterialManageVO;
+import com.ruoyi.server.entity.vo.DistMaterialExportVO;
 import com.ruoyi.server.enums.CommonPowerStatus;
 import com.ruoyi.server.enums.MaterialType;
 import com.ruoyi.server.mapper.DistMaterialMapper;
@@ -125,6 +126,62 @@ public class DistMaterialServiceImpl extends ServiceImpl<DistMaterialMapper, Dis
     @Override
     public List<DistMaterial> listByQuery(DistMaterialPageDTO pageDTO) {
         return list(buildAdminQueryWrapper(pageDTO));
+    }
+
+    @Override
+    public List<DistMaterialExportVO> listExportData(DistMaterialPageDTO pageDTO) {
+        return listByQuery(pageDTO).stream().map(this::toExportVO).toList();
+    }
+
+    private DistMaterialExportVO toExportVO(DistMaterial material) {
+        DistMaterialExportVO row = new DistMaterialExportVO();
+        row.setId(material.getId());
+        row.setTitle(material.getTitle());
+        row.setMaterialTypeText(material.getMaterialType() == null ? "-" : material.getMaterialType().getMessage());
+        row.setCategoryName(material.getCategoryName());
+        row.setTopicName(material.getTopicName());
+        row.setApplicableModel(StringUtils.isBlank(material.getApplicableModel()) ? "全部车型" : material.getApplicableModel());
+        row.setShareTitle(material.getShareTitle());
+        row.setShareText(material.getShareText());
+        row.setAuditStatusText(formatMaterialAuditStatus(material.getAuditStatus()));
+        row.setStatusText(formatMaterialStatus(material.getStatus()));
+        row.setPublishStartTime(material.getPublishStartTime());
+        row.setPublishEndTime(material.getPublishEndTime());
+        row.setAllowPreviewText(formatPowerStatus(material.getAllowPreview()));
+        row.setAllowSaveText(formatPowerStatus(material.getAllowSave()));
+        row.setAllowShareText(formatPowerStatus(material.getAllowShare()));
+        return row;
+    }
+
+    private String formatMaterialAuditStatus(String status) {
+        if (status == null) {
+            return "-";
+        }
+        return switch (status) {
+            case "0" -> "待审核";
+            case "1" -> "审核通过";
+            case "2" -> "已驳回";
+            default -> status;
+        };
+    }
+
+    private String formatMaterialStatus(String status) {
+        if (status == null) {
+            return "-";
+        }
+        return switch (status) {
+            case "0" -> "已上架";
+            case "1" -> "已下架";
+            case "2" -> "草稿";
+            default -> status;
+        };
+    }
+
+    private String formatPowerStatus(CommonPowerStatus status) {
+        if (status == null) {
+            return "未设置";
+        }
+        return status == CommonPowerStatus.ENABLED ? "允许" : "不允许";
     }
 
     /**

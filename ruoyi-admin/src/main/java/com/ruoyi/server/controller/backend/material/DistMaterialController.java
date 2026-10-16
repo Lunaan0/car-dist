@@ -1,7 +1,6 @@
 package com.ruoyi.server.controller.backend.material;
 
 import com.baomidou.mybatisplus.core.metadata.IPage;
-import com.ruoyi.server.entity.domain.DistMaterial;
 import com.ruoyi.server.entity.dto.DistMaterialAdminSaveDTO;
 import com.ruoyi.server.entity.dto.DistMaterialAuditDTO;
 import com.ruoyi.server.entity.dto.DistMaterialOfflineDTO;
@@ -9,6 +8,7 @@ import com.ruoyi.server.entity.dto.DistMaterialPageDTO;
 import com.ruoyi.server.entity.dto.DistMaterialPublishDTO;
 import com.ruoyi.server.entity.vo.DistMaterialFormOptionsVO;
 import com.ruoyi.server.entity.vo.DistMaterialManageVO;
+import com.ruoyi.server.entity.vo.DistMaterialExportVO;
 import com.ruoyi.server.service.IDistMaterialService;
 import com.ruoyi.extend.entity.vo.ObjectStorageUploadVo;
 import com.ruoyi.extend.enums.ObjectStorageAccessPolicy;
@@ -76,7 +76,7 @@ public class DistMaterialController {
 
     @Log(title = "营销素材管理", businessType = BusinessType.EXPORT)
     @PreAuthorize("@ss.hasPermi('dist:material:export')")
-    @GetMapping("/export")
+    @PostMapping("/export")
     public void export(HttpServletResponse response,
                        @RequestParam(required = false) String title,
                        @RequestParam(required = false) String materialType,
@@ -93,12 +93,12 @@ public class DistMaterialController {
         pageDTO.setApplicableModel(applicableModel);
         pageDTO.setAuditStatus(auditStatus);
         pageDTO.setStatus(status);
-        List<DistMaterial> list = distMaterialService.listByQuery(pageDTO);
+        List<DistMaterialExportVO> list = distMaterialService.listExportData(pageDTO);
         String fileName = URLEncoder.encode("营销素材数据", StandardCharsets.UTF_8).replace("+", "%20");
         response.setContentType("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
         response.setCharacterEncoding("utf-8");
         response.setHeader("Content-Disposition", "attachment; filename=" + fileName + ".xlsx");
-        ExcelUtil<DistMaterial> util = new ExcelUtil<>(DistMaterial.class);
+        ExcelUtil<DistMaterialExportVO> util = new ExcelUtil<>(DistMaterialExportVO.class);
         util.exportExcel(response, list, "营销素材数据");
     }
 

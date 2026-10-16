@@ -1,5 +1,6 @@
 package com.ruoyi.server.controller.backend;
 
+import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.ruoyi.server.entity.dto.RegionPromotionApprovalDTO;
 import com.ruoyi.server.entity.dto.RegionPromotionConfigDTO;
 import com.ruoyi.server.entity.dto.RegionPromotionApplicationCancelDTO;
@@ -20,8 +21,6 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
-
-import java.util.List;
 
 /** 区域公司资格规则和申请审核后台接口。 */
 @RestController
@@ -46,10 +45,12 @@ public class RegionPromotionController {
 
     @PreAuthorize("@ss.hasPermi('dist:regionPromotion:list')")
     @GetMapping("/applications")
-    public Result<List<StoreAgentUpgradeApplicationVO>> applications(
+    public Result<IPage<StoreAgentUpgradeApplicationVO>> applications(
             @RequestParam(required = false) String status,
-            @RequestParam(required = false) String targetLevel) {
-        return Result.success(promotionService.listApplicationOverviews(status, targetLevel));
+            @RequestParam(required = false) String targetLevel,
+            @RequestParam(required = false) Integer pageNum,
+            @RequestParam(required = false) Integer pageSize) {
+        return Result.success(promotionService.listApplicationOverviews(status, targetLevel, pageNum, pageSize));
     }
 
     /** 返回申请详情和状态变更记录，供区域推广台账追溯业务处理过程。 */

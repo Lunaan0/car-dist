@@ -54,5 +54,5 @@ export function deleteDistEquity(ids) {
 }
 
 export function exportDistEquity(query) {
-  return download('/dist-equity/export', query || {}, `dist_equity_${new Date().getTime()}.xlsx`)
+  return download('/dist-equity/export', query || {}, '股权期权台账')
 }

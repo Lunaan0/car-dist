@@ -358,7 +358,7 @@ export default {
     preview(row) { const previewWindow = window.open('about:blank', '_blank'); if (!previewWindow) { this.$modal.msgWarning('浏览器已拦截预览窗口，请允许弹出窗口后重试'); return } previewWindow.opener = null; getContractPreviewUrl(row.id).then(res => { previewWindow.location.replace(res.data) }).catch(() => previewWindow.close()) },
     downloadContract(row) { getContractDownloadUrl(row.id).then(res => { const link = document.createElement('a'); link.href = res.data; link.style.display = 'none'; document.body.appendChild(link); link.click(); document.body.removeChild(link) }) },
     retryArchive(row) { this.$modal.confirm(`确认重新归档合同 ${row.contractNo}？`).then(() => retryContractArchive(row.id)).then(() => { this.$modal.msgSuccess('已加入归档队列'); this.getList(); this.getSummary() }).catch(() => {}) },
-    handleExport() { this.download('/dist-contract/export', this.currentQuery(false), '合同台账.xlsx') }
+    handleExport() { this.download('/dist-contract/export', this.currentQuery(false), '合同台账') }
   }
 }
 </script>

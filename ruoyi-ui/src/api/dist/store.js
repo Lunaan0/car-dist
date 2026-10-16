@@ -66,5 +66,5 @@ export function listDistStoreAll() {
 }
 
 export function exportDistStore(query) {
-  return download('/dist-store/export', query || {}, `dist_store_${new Date().getTime()}.xlsx`)
+  return download('/dist-store/export', query || {}, '分销门店数据')
 }

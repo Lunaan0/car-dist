@@ -226,6 +226,14 @@ public class VehicleArchiveService {
         return presign(resolveSource(requireOwnerOrder(distUserId, orderId), sourceKey, true), false);
     }
 
+    /** 车主端通过业务服务域名读取附件，避免手机直接访问 RustFS 内网地址。 */
+    public TemporaryArchiveFile downloadAppArchiveFile(Long distUserId, Long orderId, String sourceKey) {
+        StoredFile file = resolveSource(requireOwnerOrder(distUserId, orderId), sourceKey, true);
+        Path temporaryFile = objectStorageService.downloadPrivateObjectToTemporaryFile(
+            file.bucket(), file.objectKey());
+        return new TemporaryArchiveFile(temporaryFile, file.fileName(), file.contentType());
+    }
+
     public VehicleArchiveUrlVO previewStore(Long storeUserId, Long orderId, String sourceKey) {
         return presign(resolveSource(requireStoreOrder(storeUserId, orderId), sourceKey, true), false);
     }

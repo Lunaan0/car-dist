@@ -7,6 +7,7 @@ import com.ruoyi.server.entity.dto.DistStoreContractProofUpdateDTO;
 import com.ruoyi.server.entity.dto.DistStoreContractProofAppendDTO;
 import com.ruoyi.server.entity.dto.DistStoreRegionUpdateDTO;
 import com.ruoyi.server.entity.vo.DistStoreManageVo;
+import com.ruoyi.server.entity.vo.DistStoreManageExportVO;
 import com.ruoyi.server.entity.vo.DistStoreDetailVO;
 import com.ruoyi.server.entity.vo.DistStoreOptionVO;
 
@@ -22,6 +23,9 @@ public interface IDistStoreService extends IService<DistStore> {
 
     /** @return 按名称、状态和签约状态筛选的管理端门店分页数据 */
     IPage<DistStoreManageVo> listPage(Integer pageNum, Integer pageSize, String storeName, String status, String contractStatus);
+
+    /** @return 按管理端筛选条件和数据权限范围查询的完整导出数据 */
+    List<DistStoreManageExportVO> listExportData(String storeName, String status, String contractStatus);
 
     /**
      * 补传或替换合作合同证明。推荐关系、账号绑定、正式签约状态等系统字段不通过门店管理接口修改。

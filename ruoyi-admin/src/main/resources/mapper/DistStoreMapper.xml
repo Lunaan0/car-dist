@@ -2,7 +2,7 @@
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="com.ruoyi.server.mapper.DistStoreMapper">
 
-    <select id="selectManagePage" resultType="com.ruoyi.server.entity.vo.DistStoreManageVo">
+    <sql id="manageColumnsAndJoins">
         SELECT s.id,
                s.store_name,
                s.user_id,
@@ -39,6 +39,9 @@
         LEFT JOIN dist_referral_record referral ON referral.id = s.referral_record_id
         LEFT JOIN dist_store frozen_referrer_store ON frozen_referrer_store.id = referral.referrer_store_id
         LEFT JOIN dist_store current_referrer_store ON current_referrer_store.id = referrer.store_id
+    </sql>
+
+    <sql id="manageFilters">
         <where>
             <if test="storeName != null and storeName != ''">
                 AND s.store_name LIKE CONCAT('%', #{storeName}, '%')
@@ -72,6 +75,16 @@
             </if>
         </where>
         ORDER BY s.create_time DESC
+    </sql>
+
+    <select id="selectManagePage" resultType="com.ruoyi.server.entity.vo.DistStoreManageVo">
+        <include refid="manageColumnsAndJoins"/>
+        <include refid="manageFilters"/>
+    </select>
+
+    <select id="selectManageList" resultType="com.ruoyi.server.entity.vo.DistStoreManageVo">
+        <include refid="manageColumnsAndJoins"/>
+        <include refid="manageFilters"/>
     </select>
 
     <select id="selectManageById" resultType="com.ruoyi.server.entity.vo.DistStoreManageVo">

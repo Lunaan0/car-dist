@@ -4,6 +4,7 @@ import com.ruoyi.ai.service.IAgentChatService;
 import com.ruoyi.ai.service.IAgentConversationService;
 import com.ruoyi.ai.utils.AgentConversationLock;
 import com.ruoyi.ai.service.IHumanCustomerService;
+import com.ruoyi.ai.config.AgentProperties;
 import com.ruoyi.ai.entity.dto.AgentChatRequestDTO;
 import com.ruoyi.ai.entity.domain.KnowledgeFragment;
 import com.ruoyi.ai.entity.vo.AgentChatVO;
@@ -24,6 +25,7 @@ import org.springframework.http.MediaType;
 import org.springframework.http.codec.ServerSentEvent;
 import org.springframework.web.reactive.function.client.WebClientRequestException;
 import org.springframework.web.reactive.function.client.WebClientResponseException;
+import org.springframework.beans.factory.annotation.Value;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 import reactor.core.publisher.SignalType;
@@ -53,15 +55,22 @@ public class AgentChatController {
     private final IAgentConversationService conversationService;
     private final AgentConversationLock conversationLock;
     private final IHumanCustomerService humanCustomerService;
+    private final Duration modelStreamIdleTimeout;
+    private final String chatModelName;
 
     public AgentChatController(IAgentChatService agentChatService,
                                IAgentConversationService conversationService,
                                AgentConversationLock conversationLock,
-                               IHumanCustomerService humanCustomerService) {
+                               IHumanCustomerService humanCustomerService,
+                               AgentProperties agentProperties,
+                               @Value("${spring.ai.openai.chat.options.model:unknown}") String chatModelName) {
         this.agentChatService = agentChatService;
         this.conversationService = conversationService;
         this.conversationLock = conversationLock;
         this.humanCustomerService = humanCustomerService;
+        this.modelStreamIdleTimeout = Duration.ofSeconds(Math.max(1L,
+            agentProperties.getChat().getStreamIdleTimeoutSeconds()));
+        this.chatModelName = chatModelName;
     }
 
     /**
@@ -115,7 +124,7 @@ public class AgentChatController {
             }
             // 模型内部仍按流式生成；这里汇总后返回，兼容 uni.request 的普通 JSON 响应能力。
             String content = agentChatService.streamChat(message, turn.context(), turn.profile(), turn.memorySummary(), knowledge)
-                .timeout(Duration.ofSeconds(30))
+                .timeout(modelStreamIdleTimeout)
                 // 普通接口没有已输出片段，模型连接抖动时允许进行一次短暂重试。
                 .retryWhen(Retry.backoff(1, Duration.ofMillis(500)).filter(this::isRetryableModelTransportFailure))
                 .collectList()
@@ -261,17 +270,17 @@ public class AgentChatController {
             StringBuilder answer = new StringBuilder();
             AtomicBoolean terminalStateSaved = new AtomicBoolean(false);
             AtomicLong sequence = new AtomicLong(0L);
-            AtomicLong previousChunkAt = new AtomicLong(System.nanoTime());
             long modelStreamStartedAt = System.nanoTime();
             // 延迟创建模型流，保证模型客户端在订阅阶段抛出的异常也能进入统一状态收尾和锁释放逻辑。
             return Flux.defer(() -> {
-                    log.info("客服模型流开始 traceId={} conversationId={} userMessageId={} assistantMessageId={} knowledgeVersion={}",
+                    log.info("客服模型流开始 traceId={} conversationId={} userMessageId={} assistantMessageId={} model={} streamIdleTimeoutSeconds={} knowledgeVersion={}",
                         requestTraceId, turn.conversationId(), turn.userMessageId(), turn.assistantMessageId(),
+                        chatModelName, modelStreamIdleTimeout.toSeconds(),
                         resolvedKnowledge.isEmpty() ? null : resolvedKnowledge.get(0).documentVersion());
                     return agentChatService.streamChat(
                         message, turn.context(), turn.profile(), turn.memorySummary(), resolvedKnowledge);
                 })
-                .timeout(Duration.ofSeconds(30))
+                .timeout(modelStreamIdleTimeout)
                 /*
                  * 只允许在模型尚未输出任何片段时重试。流式输出一旦已经交给客户端，再重试会造成重复文本；
                  * 此时应直接转人工，让业务员继续确认问题而不是让车主看到不完整的 AI 回答。
@@ -285,20 +294,12 @@ public class AgentChatController {
                     long now = System.nanoTime();
                     long chunkSequence = sequence.incrementAndGet();
                     long elapsedMs = (now - modelStreamStartedAt) / 1_000_000L;
-                    long gapMs = (now - previousChunkAt.getAndSet(now)) / 1_000_000L;
                     if (chunkSequence == 1) {
                         log.info("客服模型首片段 traceId={} conversationId={} userMessageId={} assistantMessageId={} sequence={} firstChunkMs={} contentLength={}",
                             requestTraceId, turn.conversationId(), turn.userMessageId(), turn.assistantMessageId(), chunkSequence,
                             elapsedMs, content.length());
-                    } else {
-                        log.debug("客服模型片段 traceId={} conversationId={} userMessageId={} assistantMessageId={} sequence={} elapsedMs={} gapMs={} contentLength={}",
-                            requestTraceId, turn.conversationId(), turn.userMessageId(), turn.assistantMessageId(), chunkSequence,
-                            elapsedMs, gapMs, content.length());
                     }
                     answer.append(content);
-                    log.debug("客服 SSE 事件发送 traceId={} conversationId={} userMessageId={} assistantMessageId={} sequence={} contentLength={}",
-                        requestTraceId, turn.conversationId(), turn.userMessageId(), turn.assistantMessageId(), chunkSequence,
-                        content.length());
                     return ServerSentEvent.builder(AgentStreamResponseVO.delta(content, turn.conversationId(),
                         turn.assistantMessageId(), chunkSequence)).event("message").build();
                 })
@@ -339,9 +340,10 @@ public class AgentChatController {
                         return Flux.empty();
                     }
                     if (isModelFailure(exception)) {
-                        log.warn("客服模型调用失败并转人工 traceId={} conversationId={} userMessageId={} assistantMessageId={} chunkCount={} partialLength={} failureType={} failureCategory={}",
-                            requestTraceId, turn.conversationId(), turn.userMessageId(), turn.assistantMessageId(), sequence.get(),
-                            answer.length(), exception.getClass().getSimpleName(), classifyModelFailure(exception));
+                        log.warn("客服模型调用失败并转人工 traceId={} conversationId={} userMessageId={} assistantMessageId={} model={} streamIdleTimeoutSeconds={} chunkCount={} partialLength={} failureType={} failureCategory={}",
+                            requestTraceId, turn.conversationId(), turn.userMessageId(), turn.assistantMessageId(),
+                            chatModelName, modelStreamIdleTimeout.toSeconds(), sequence.get(), answer.length(),
+                            exception.getClass().getSimpleName(), classifyModelFailure(exception));
                         try {
                             var humanSession = humanCustomerService.createOrReuseForOwner(userId, turn.conversationId(), message, null);
                             conversationService.completeAssistant(turn.conversationId(), userId, turn.userMessageId(),

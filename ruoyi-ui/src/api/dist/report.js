@@ -9,5 +9,5 @@ export function getDistReportOverview(data) {
 }
 
 export function exportDistReport(query) {
-  return download('/dist-report/export', query || {}, `dist_report_${new Date().getTime()}.xlsx`)
+  return download('/dist-report/export', query || {}, '全网数据可视化报表')
 }

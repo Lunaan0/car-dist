@@ -25,6 +25,11 @@ public interface DistStoreMapper extends BaseMapper<DistStore> {
                                               @Param("contractStatus") String contractStatus,
                                               @Param("storeIds") List<Long> storeIds);
 
+    List<DistStoreManageVo> selectManageList(@Param("storeName") String storeName,
+                                             @Param("status") String status,
+                                             @Param("contractStatus") String contractStatus,
+                                             @Param("storeIds") List<Long> storeIds);
+
     DistStoreManageVo selectManageById(@Param("id") Long id);
 
     /** 审核与证明上传共用该行锁，避免附件更新后仍按旧版本生效。 */

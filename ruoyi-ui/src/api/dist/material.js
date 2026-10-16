@@ -67,7 +67,7 @@ export function removeMaterial(ids) {
 }
 
 export function exportMaterial(query) {
-  return download('/dist-material/export', query || {}, `dist_material_${new Date().getTime()}.xlsx`)
+  return download('/dist-material/export', query || {}, '营销素材数据')
 }
 
 export function auditMaterial(data) {

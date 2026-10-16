@@ -20,7 +20,11 @@ public class AgentKnowledgeLifecycleLock {
         "if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('del', KEYS[1]) else return 0 end",
         Long.class);
     private static final DefaultRedisScript<Long> RENEW_SCRIPT = new DefaultRedisScript<>(
-        "if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('expire', KEYS[1], ARGV[2]) else return 0 end",
+        // RedisTemplate 用 FastJSON 序列化脚本参数，TTL 会以 JSON 值传入；先解码成数字再交给 EXPIRE。
+        "if redis.call('get', KEYS[1]) == ARGV[1] then " +
+        "local ttl = tonumber(cjson.decode(ARGV[2])) " +
+        "if not ttl or ttl <= 0 then return redis.error_reply('invalid lock ttl') end " +
+        "return redis.call('expire', KEYS[1], ttl) else return 0 end",
         Long.class);
 
     private final RedisTemplate redisTemplate;

@@ -36,6 +36,7 @@ import com.ruoyi.server.mapper.DistAgentActivationMapper;
 import com.ruoyi.common.core.redis.RedisCache;
 import com.ruoyi.extend.service.AliyunSmsService;
 import com.ruoyi.common.exception.ServiceException;
+import com.ruoyi.common.utils.PageUtils;
 import com.ruoyi.common.utils.SecurityUtils;
 import com.ruoyi.system.domain.SysConfig;
 import com.ruoyi.system.service.ISysConfigService;
@@ -1005,9 +1006,18 @@ public class DistRegionPromotionApplicationServiceImpl extends ServiceImpl<DistR
             .orderByDesc(DistRegionPromotionApplication::getId));
     }
 
-    /** 后台区域推广台账使用的展示投影，避免页面直接解释数据库内部字段。 */
-    public List<StoreAgentUpgradeApplicationVO> listApplicationOverviews(String status, String targetLevel) {
-        return listApplications(status, targetLevel).stream().map(this::toStoreAgentUpgradeVO).toList();
+    /** 后台区域推广台账先在数据库分页，再转换当前页记录，避免全量读取后才分页。 */
+    public IPage<StoreAgentUpgradeApplicationVO> listApplicationOverviews(String status, String targetLevel,
+                                                                           Integer pageNum, Integer pageSize) {
+        int current = PageUtils.normalizePageNum(pageNum);
+        int size = PageUtils.normalizePageSize(pageSize, 20, 100);
+        Page<DistRegionPromotionApplication> applicationPage = applicationMapper.selectPage(
+            new Page<>(current, size),
+            new LambdaQueryWrapper<DistRegionPromotionApplication>()
+                .eq(StringUtils.hasText(status), DistRegionPromotionApplication::getStatus, status)
+                .eq(StringUtils.hasText(targetLevel), DistRegionPromotionApplication::getTargetLevel, targetLevel)
+                .orderByDesc(DistRegionPromotionApplication::getId));
+        return applicationPage.convert(this::toStoreAgentUpgradeVO);
     }
 
     /**

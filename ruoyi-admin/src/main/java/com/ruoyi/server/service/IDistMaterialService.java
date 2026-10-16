@@ -10,6 +10,7 @@ import com.ruoyi.server.entity.dto.DistMaterialPageDTO;
 import com.ruoyi.server.entity.dto.DistMaterialPublishDTO;
 import com.ruoyi.server.entity.vo.DistMaterialFormOptionsVO;
 import com.ruoyi.server.entity.vo.DistMaterialManageVO;
+import com.ruoyi.server.entity.vo.DistMaterialExportVO;
 
 import java.util.List;
 
@@ -28,6 +29,9 @@ public interface IDistMaterialService extends IService<DistMaterial> {
 
     /** @param pageDTO 管理端筛选条件 @return 用于导出等非分页场景的素材集合 */
     List<DistMaterial> listByQuery(DistMaterialPageDTO pageDTO);
+
+    /** @param pageDTO 管理端筛选条件 @return 带有可读列和状态文案的素材导出行 */
+    List<DistMaterialExportVO> listExportData(DistMaterialPageDTO pageDTO);
 
     /** @param material 待创建素材 */
     void addMaterial(DistMaterial material);

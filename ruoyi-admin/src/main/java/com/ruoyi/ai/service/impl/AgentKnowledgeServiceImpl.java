@@ -57,7 +57,7 @@ public class AgentKnowledgeServiceImpl implements IAgentKnowledgeService {
 
     private static final String RESOURCE_NAME = "customer-service-business-knowledge.md";
     private static final String ACTIVE_KEY = "agent:knowledge:active";
-    private static final double RAG_CANDIDATE_THRESHOLD = 0.45D;
+    private static final double RAG_CANDIDATE_THRESHOLD = 0.40D;
     private static final Set<String> GENERIC_QUERY_BIGRAMS = Set.of(
         "如何", "怎么", "是否", "可以", "能否", "有没有", "需要", "请问", "帮我", "一下",
         "什么", "哪些", "当前", "规则", "查询", "告诉", "说明", "平台", "用户", "客户", "方式", "问题", "情况"
@@ -189,14 +189,6 @@ public class AgentKnowledgeServiceImpl implements IAgentKnowledgeService {
             throw new ServiceException("客服知识索引暂不可用");
         }
         KnowledgeIndexStatus runtimeStatus = activeRequest ? readRuntimeStatus() : null;
-        if (activeRequest && (runtimeStatus == null || !runtimeStatus.active() || !runtimeStatus.manifestValid()
-            || !Objects.equals(version, runtimeStatus.activeVersion()))) {
-            log.warn("客服知识检索故障 requestContext={} queryHash={} reason=index_state_unavailable requestedVersion={} activeVersion={} versionId={} manifestValid={} elapsedMs={}",
-                retrievalRequestContext(), queryHash, version, runtimeStatus == null ? null : runtimeStatus.activeVersion(),
-                runtimeStatus == null ? null : runtimeStatus.versionId(),
-                runtimeStatus != null && runtimeStatus.manifestValid(), elapsedMillis(startedAt));
-            throw new ServiceException("客服知识索引暂不可用");
-        }
         List<KnowledgeFragment> exactMatches = searchExactQuestionMatch(question, version);
         if (!exactMatches.isEmpty()) {
             log.info("客服知识检索决策 requestContext={} queryHash={} version={} versionId={} manifestValid={} indexedChunkCount={} method=faq_exact decision=hit candidates={} elapsedMs={}",
@@ -205,6 +197,27 @@ public class AgentKnowledgeServiceImpl implements IAgentKnowledgeService {
                 runtimeStatus == null ? null : runtimeStatus.documentCount(),
                 summarizeCandidates(exactMatches), elapsedMillis(startedAt));
             return exactMatches;
+        }
+        if (activeRequest) {
+            List<KnowledgeFragment> bundledFaqMatches = searchBundledFaqMatch(question);
+            if (!bundledFaqMatches.isEmpty()) {
+                KnowledgeFragment match = bundledFaqMatches.get(0);
+                log.info("客服知识检索决策 requestContext={} queryHash={} version={} versionId={} manifestValid={} indexedChunkCount={} method=faq_bundled decision=hit bundledVersion={} candidates={} elapsedMs={}",
+                    retrievalRequestContext(), queryHash, version, runtimeStatus == null ? null : runtimeStatus.versionId(),
+                    runtimeStatus != null && runtimeStatus.manifestValid(),
+                    runtimeStatus == null ? null : runtimeStatus.documentCount(), match.documentVersion(),
+                    summarizeCandidates(bundledFaqMatches), elapsedMillis(startedAt));
+                return bundledFaqMatches;
+            }
+        }
+        // 精确 FAQ 可以直接使用已发布正文或内置 FAQ 命中；只有需要向量召回时才要求索引清单有效。
+        if (activeRequest && (runtimeStatus == null || !runtimeStatus.active() || !runtimeStatus.manifestValid()
+            || !Objects.equals(version, runtimeStatus.activeVersion()))) {
+            log.warn("客服知识检索故障 requestContext={} queryHash={} reason=index_state_unavailable requestedVersion={} activeVersion={} versionId={} manifestValid={} elapsedMs={}",
+                retrievalRequestContext(), queryHash, version, runtimeStatus == null ? null : runtimeStatus.activeVersion(),
+                runtimeStatus == null ? null : runtimeStatus.versionId(),
+                runtimeStatus != null && runtimeStatus.manifestValid(), elapsedMillis(startedAt));
+            throw new ServiceException("客服知识索引暂不可用");
         }
         AgentProperties.Rag rag = properties.getRag();
         double candidateThreshold = Math.min(rag.getSimilarityThreshold(), RAG_CANDIDATE_THRESHOLD);
@@ -284,6 +297,26 @@ public class AgentKnowledgeServiceImpl implements IAgentKnowledgeService {
             String normalizedChunk = normalizeKnowledgeText(chunk.title() + chunk.content());
             if (containsLongQuestionPhrase(normalizedQuestion, normalizedChunk)) {
                 return List.of(new KnowledgeFragment(chunk.id(), chunk.title(), chunk.content(), 1D, version, RESOURCE_NAME));
+            }
+        }
+        return List.of();
+    }
+
+    /** 已发布版缺少新加入的常见问题时，仅从随应用发布的 FAQ 标题中做精确兜底。 */
+    private List<KnowledgeFragment> searchBundledFaqMatch(String question) {
+        String content = properties.getKnowledgeContent();
+        if (!StringUtils.hasText(content)) return List.of();
+        String bundledVersion = sha256(content);
+        AgentProperties.Rag rag = properties.getRag();
+        List<KnowledgeChunk> chunks = AgentKnowledgeDocumentSplitter.split(content, RESOURCE_NAME, bundledVersion,
+            rag.getChunkSize(), rag.getChunkOverlap());
+        for (KnowledgeChunk chunk : chunks) {
+            Matcher faqMatcher = FAQ_QUESTION_HEADING.matcher(chunk.content());
+            while (faqMatcher.find()) {
+                if (matchesFaqQuestion(question, faqMatcher.group(1))) {
+                    return List.of(new KnowledgeFragment(chunk.id(), chunk.title(), chunk.content(), 1D,
+                        bundledVersion, "classpath:" + RESOURCE_NAME));
+                }
             }
         }
         return List.of();

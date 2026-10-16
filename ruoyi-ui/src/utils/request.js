@@ -6,6 +6,7 @@ import errorCode from '@/utils/errorCode'
 import { tansParams, blobValidate } from "@/utils/ruoyi"
 import cache from '@/plugins/cache'
 import { saveAs } from 'file-saver'
+import { buildExportFileName } from '@/utils/exportFileName'
 
 let downloadLoadingInstance
 // 是否显示重新登录
@@ -129,7 +130,8 @@ error => {
 )
 
 // 通用下载方法
-export function download(url, params, filename, config) {
+export function download(url, params, logicalName, config) {
+  const filename = buildExportFileName(logicalName, params)
   downloadLoadingInstance = Loading.service({ text: "正在下载数据，请稍候", spinner: "el-icon-loading", background: "rgba(0, 0, 0, 0.7)", })
   return service.post(url, params, {
     transformRequest: [(params) => { return tansParams(params) }],
