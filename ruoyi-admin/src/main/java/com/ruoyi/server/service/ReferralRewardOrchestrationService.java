@@ -17,10 +17,14 @@ import com.ruoyi.server.entity.domain.DistStore;
 import com.ruoyi.server.entity.domain.DistUser;
 import com.ruoyi.server.entity.domain.DistUserRole;
 import com.ruoyi.server.entity.domain.DistBusinessAttributionSnapshot;
+import com.ruoyi.server.entity.domain.DistContractSignRecord;
 import com.ruoyi.server.entity.dto.FixedNewCarCommissionRuleDTO;
 import com.ruoyi.server.entity.dto.DeliveryRuleConfigDTO;
 import com.ruoyi.server.entity.vo.OwnerReferralRewardRuleVO;
 import com.ruoyi.server.enums.CarOrderStatus;
+import com.ruoyi.server.enums.ContractBizType;
+import com.ruoyi.server.enums.ContractStatus;
+import com.ruoyi.server.enums.ContractType;
 import com.ruoyi.server.enums.DistUserRoleType;
 import com.ruoyi.server.enums.UserRoleDistributorStatus;
 import com.ruoyi.server.mapper.DistOrderMapper;
@@ -36,6 +40,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 
@@ -101,6 +106,8 @@ public class ReferralRewardOrchestrationService {
                 advanceDistributorAuthorizationContract(event);
                 createStoreContractReward(event);
             }
+            case "DISTRIBUTOR_AUTHORIZATION_PREPARE_REQUESTED" ->
+                prepareDistributorAuthorizationForQualificationOrder(event);
             default -> {
                 // 其他事件不会改变归属/奖励事实。
             }
@@ -465,7 +472,9 @@ public class ReferralRewardOrchestrationService {
         if (ownerUserId == null) {
             throw new ServiceException("购车订单缺少车主，不能登记分销授权资格");
         }
-        DistUserRole role = userRoleService.getById(ownerUserId);
+        DistUserRole role = userRoleService.getOne(new LambdaQueryWrapper<DistUserRole>()
+            .eq(DistUserRole::getUserId, ownerUserId)
+            .last("FOR UPDATE"), false);
         boolean insert = role == null;
         if (insert) {
             role = new DistUserRole();
@@ -474,18 +483,54 @@ public class ReferralRewardOrchestrationService {
         }
         if (role.getDistributorStatus() != UserRoleDistributorStatus.EFFECTIVE
             || !Boolean.TRUE.equals(role.getIsDistributor())) {
+            CarOrder currentQualificationOrder = role.getDistributorSourceOrderId() == null
+                ? null : orderMapper.selectById(role.getDistributorSourceOrderId());
+            boolean keepCurrentQualificationOrder = currentQualificationOrder != null
+                && currentQualificationOrder.getDepositPaidTime() != null
+                && currentQualificationOrder.getCancelledTime() == null
+                && !CarOrderStatus.CANCELED.equals(currentQualificationOrder.getOrderStatus())
+                && !CarOrderStatus.SKIPPED.equals(currentQualificationOrder.getOrderStatus());
             role.setIsDistributor(false);
             role.setDistributorStatus(UserRoleDistributorStatus.PENDING);
-            role.setDistributorApplyTime(order.getDepositPaidTime());
+            role.setDistributorApplyTime(keepCurrentQualificationOrder
+                ? (role.getDistributorApplyTime() != null
+                    ? role.getDistributorApplyTime() : currentQualificationOrder.getDepositPaidTime())
+                : order.getDepositPaidTime());
             role.setDistributorEffectiveAt(null);
             role.setActivatedAt(null);
             role.setDistributorExpireAt(null);
-            role.setDistributorSourceOrderId(order.getId());
-            role.setDistributorContractRecordId(null);
+            if (!keepCurrentQualificationOrder) {
+                role.setDistributorSourceOrderId(order.getId());
+                role.setDistributorContractRecordId(null);
+            }
             role.setUpdateBy("deposit-await-authorization-contract");
             if (insert ? !userRoleService.save(role) : !userRoleService.updateById(role)) {
                 throw new ServiceException("登记车主分销授权资格失败");
             }
+        }
+    }
+
+    /** 资格订单切换后，若新资格订单的购车合同已签，异步补建唯一授权合同。 */
+    private void prepareDistributorAuthorizationForQualificationOrder(BusinessOutbox event) {
+        JsonNode payload = read(event);
+        Long orderId = payload.path("orderId").asLong(0L);
+        Long ownerUserId = payload.path("ownerUserId").asLong(0L);
+        if (orderId <= 0L || ownerUserId <= 0L) return;
+
+        DistUserRole role = userRoleService.getById(ownerUserId);
+        if (role == null || !Objects.equals(role.getDistributorSourceOrderId(), orderId)) return;
+        CarOrder order = orderMapper.selectById(orderId);
+        if (!isActiveOrder(order) || order.getDepositPaidTime() == null) return;
+
+        boolean purchaseContractSigned = contractSignRecordService.count(
+            new LambdaQueryWrapper<DistContractSignRecord>()
+                .eq(DistContractSignRecord::getUserId, ownerUserId)
+                .eq(DistContractSignRecord::getContractType, ContractType.CAR_PURCHASE)
+                .eq(DistContractSignRecord::getBizType, ContractBizType.CAR_ORDER)
+                .eq(DistContractSignRecord::getBizId, orderId)
+                .eq(DistContractSignRecord::getContractStatus, ContractStatus.SIGNED)) > 0;
+        if (purchaseContractSigned) {
+            contractSignRecordService.prepareDistributorAuthorizationContract(ownerUserId, orderId);
         }
     }
 
@@ -503,7 +548,13 @@ public class ReferralRewardOrchestrationService {
         }
         Long ownerUserId = order.getCustomerUserId() == null ? order.getUserId() : order.getCustomerUserId();
         if ("car_purchase".equals(contractType)) {
-            contractSignRecordService.prepareDistributorAuthorizationContract(ownerUserId, orderId);
+            DistUserRole role = userRoleService.getById(ownerUserId);
+            Long qualificationOrderId = role == null ? null : role.getDistributorSourceOrderId();
+            // 每个车主只为当前资格订单生成授权合同，其他购车订单签约事件不再各自下发一份。
+            if (qualificationOrderId == null || !qualificationOrderId.equals(orderId)) {
+                return;
+            }
+            contractSignRecordService.prepareDistributorAuthorizationContract(ownerUserId, qualificationOrderId);
             return;
         }
         activateDistributorAfterAuthorization(ownerUserId, order, payload.path("contractRecordId").asLong());
@@ -582,6 +633,12 @@ public class ReferralRewardOrchestrationService {
         role.setUpdateBy("deposit-refund-compensation");
         if (!userRoleService.updateById(role)) {
             throw new ServiceException("分销资格退款补偿失败");
+        }
+        if (replacement != null) {
+            outboxService.append("car_order", replacement.getId(),
+                "DISTRIBUTOR_AUTHORIZATION_PREPARE_REQUESTED",
+                "DISTRIBUTOR_AUTHORIZATION_PREPARE:" + ownerUserId + ":" + replacement.getId(),
+                Map.of("ownerUserId", ownerUserId, "orderId", replacement.getId()));
         }
     }
 

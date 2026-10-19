@@ -56,6 +56,35 @@ public interface DistReferralRecordMapper extends BaseMapper<DistReferralRecord>
                                             @Param("windowStart") LocalDateTime windowStart,
                                             @Param("windowEnd") LocalDateTime windowEnd);
 
+    /** 统计结清资格周期内已被月供抵扣申请预占或使用的推荐订单数。 */
+    @Select("""
+        SELECT COUNT(DISTINCT o.id)
+        FROM dist_referral_record r
+        INNER JOIN car_order o ON o.id = r.order_id
+        INNER JOIN dist_loan_referral_benefit b
+          ON b.referral_record_id = r.id
+         AND b.beneficiary_user_id = r.referrer_id
+         AND b.reward_mode = 'LOAN_OFFSET'
+         AND b.benefit_status IN ('review_pending', 'finance_pending', 'fulfilled',
+                                  'merged_settlement', 'settlement_fulfilled', 'debt')
+        WHERE r.referrer_id = #{referrerId}
+          AND r.referral_type = 'car'
+          AND o.order_type = 'new_car'
+          AND o.contract_signed_time IS NOT NULL
+          AND o.final_payment_paid_time IS NOT NULL
+          AND o.delivered_time IS NOT NULL
+          AND o.delivered_time >= #{windowStart}
+          AND o.delivered_time <= #{windowEnd}
+          AND o.order_status NOT IN ('canceled', 'skipped')
+          AND o.cancelled_time IS NULL
+          AND COALESCE(o.commission_eligible, 1) = 1
+          AND (r.status IS NULL OR r.status NOT IN ('cancelled', 'refunded'))
+          AND (r.settle_status IS NULL OR r.settle_status <> 'reversed')
+        """)
+    long countLoanSettlementOccupiedOffsetOrders(@Param("referrerId") Long referrerId,
+                                                 @Param("windowStart") LocalDateTime windowStart,
+                                                 @Param("windowEnd") LocalDateTime windowEnd);
+
     /**
      * 统计当前用户推荐的有效新车订单数。
      *

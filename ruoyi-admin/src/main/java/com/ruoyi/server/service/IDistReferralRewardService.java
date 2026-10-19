@@ -27,6 +27,11 @@ public interface IDistReferralRewardService extends IService<DistReferralReward>
      */
     AppReferralIncomeVO getIncomeInfo(Long distUserId);
 
+    /** 查询车主V2贷款结清里程碑额度；月供抵扣已占用的推荐权益不再计入可用数量。 */
+    LoanSettlementMilestoneProgress getLoanSettlementMilestoneProgress(Long distUserId);
+
+    record LoanSettlementMilestoneProgress(int availableCount, int occupiedMonthlyOffsetCount) { }
+
     /**
      * 分页查询当前用户的推荐业务记录。
      *

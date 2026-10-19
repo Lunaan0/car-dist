@@ -19,6 +19,12 @@ public class AppReferralIncomeVO {
     @Schema(description = "当前用户是否可生成和使用车主推广码")
     private Boolean canPromote;
 
+    @Schema(description = "推广资格阶段：deposit_required/contract_required/active/unavailable")
+    private String promotionActivationState;
+
+    @Schema(description = "当前推广资格对应的购车订单 ID")
+    private Long qualificationOrderId;
+
     @Schema(description = "下一笔推荐订单预计奖励模式：CASH/LOAN_OFFSET")
     private String rewardMode;
 
@@ -171,7 +177,7 @@ public class AppReferralIncomeVO {
     @AllArgsConstructor
     @Schema(description = "推广里程碑原始进度")
     public static class MilestoneProgressVO {
-        @Schema(description = "有效车辆推荐数量（不要求交付，已取消/退款不计）", example = "5")
+        @Schema(description = "当前里程碑进度数量；V2贷款结清口径会扣除已被月供抵扣占用的订单", example = "5")
         private Integer currentCount;
         @Schema(description = "目标数量", example = "10")
         private Integer targetCount;
@@ -286,7 +292,10 @@ public class AppReferralIncomeVO {
         private Integer claimableBenefits;
         private Integer reviewPendingBenefits;
         private Integer financePendingBenefits;
+        @Schema(description = "已扣除月供抵扣占用权益后的可用贷款结清推荐订单数量")
         private Integer validMilestoneCount;
+        @Schema(description = "已申请、已办理月供抵扣或并入结清、当前占用结清累计额度的推荐订单数")
+        private Integer occupiedMonthlyOffsetCount;
         private Long settlementCaseId;
         private String settlementStatus;
         private Boolean settlementLifetimeUsed;

@@ -33,25 +33,55 @@
       <el-tabs v-model="referralFinanceTab">
         <el-tab-pane :label="`月供代还（${referralPaymentWorks.length}）`" name="payment">
           <el-table v-loading="referralWorkLoading" :data="referralPaymentWorks" size="small" border>
-            <el-table-column prop="id" label="工单ID" width="80" />
-            <el-table-column prop="beneficiaryUserId" label="受益车主ID" width="105" />
-            <el-table-column prop="loanOrderId" label="贷款订单ID" width="105" />
-            <el-table-column prop="sourceReferralOrderId" label="来源推荐订单" width="120" />
-            <el-table-column prop="repaymentRecordId" label="目标期次记录" width="115" />
-            <el-table-column label="公司代还金额" width="130" align="right"><template slot-scope="scope">{{ money(scope.row.amountCents) }}</template></el-table-column>
-            <el-table-column label="状态" min-width="140"><template slot-scope="scope"><el-tag size="mini" :type="benefitStatusMeta(scope.row.benefitStatus).type">{{ benefitStatusMeta(scope.row.benefitStatus).label }}</el-tag></template></el-table-column>
+            <el-table-column label="申请人" min-width="145" show-overflow-tooltip>
+              <template slot-scope="scope">
+                <div class="referral-work-main">{{ scope.row.beneficiaryName || '车主' }}</div>
+                <div class="referral-work-sub">{{ maskPhone(scope.row.beneficiaryPhone) }}</div>
+              </template>
+            </el-table-column>
+            <el-table-column label="抵扣贷款" min-width="205" show-overflow-tooltip>
+              <template slot-scope="scope">
+                <div class="referral-work-main">{{ vehicleName(scope.row.loanModelName, scope.row.loanVariantName) }}</div>
+                <div class="referral-work-sub">{{ scope.row.financeInstitutionName || '贷款订单' }} · {{ scope.row.loanOrderNo || '-' }}</div>
+              </template>
+            </el-table-column>
+            <el-table-column label="推荐订单" min-width="235" show-overflow-tooltip>
+              <template slot-scope="scope">
+                <div class="referral-work-main">{{ scope.row.referralCustomerName || '推荐客户' }} · {{ scope.row.referralVehicleName || '购车订单' }}</div>
+                <div class="referral-work-sub">推荐单号 {{ scope.row.referralOrderNo || '-' }}</div>
+              </template>
+            </el-table-column>
+            <el-table-column label="抵扣期次" min-width="155">
+              <template slot-scope="scope">
+                <div class="referral-work-main">{{ scope.row.repaymentPeriodNo ? `第 ${scope.row.repaymentPeriodNo} 期` : '期次待确认' }}</div>
+                <div class="referral-work-sub">{{ formatWorkDate(scope.row.repaymentDueDate) }}</div>
+              </template>
+            </el-table-column>
+            <el-table-column label="代还金额" width="125" align="right"><template slot-scope="scope"><span class="referral-work-amount">{{ money(scope.row.amountCents) }}</span></template></el-table-column>
+            <el-table-column label="申请时间" min-width="150"><template slot-scope="scope">{{ formatWorkDateTime(scope.row.submittedTime || scope.row.createTime) }}</template></el-table-column>
+            <el-table-column label="办理状态" min-width="135"><template slot-scope="scope"><el-tag size="mini" :type="benefitStatusMeta(scope.row.benefitStatus).type">{{ benefitStatusMeta(scope.row.benefitStatus).label }}</el-tag></template></el-table-column>
             <el-table-column label="操作" width="220" fixed="right" align="center"><template slot-scope="scope"><template v-if="scope.row.benefitStatus === 'review_pending'"><el-button v-hasPermi="['dist:finance:audit']" type="text" size="mini" @click="reviewReferralWork(scope.row, true)">通过</el-button><el-button v-hasPermi="['dist:finance:audit']" type="text" size="mini" class="danger-text" @click="reviewReferralWork(scope.row, false)">驳回</el-button></template><el-button v-if="scope.row.benefitStatus === 'finance_pending'" v-hasPermi="['dist:finance:edit']" type="text" size="mini" @click="openReferralPayment(scope.row)">登记付款</el-button><el-button v-if="scope.row.benefitStatus === 'fulfilled'" v-hasPermi="['dist:finance:query']" type="text" size="mini" icon="el-icon-view" @click="viewPaymentProof('benefit', scope.row)">查看凭证</el-button></template></el-table-column>
           </el-table>
         </el-tab-pane>
         <el-tab-pane :label="`贷款结清（${loanSettlementCases.length}）`" name="settlement">
           <el-table v-loading="referralWorkLoading" :data="loanSettlementCases" size="small" border>
-            <el-table-column prop="id" label="工单ID" width="80" />
-            <el-table-column prop="beneficiaryUserId" label="受益车主ID" width="105" />
-            <el-table-column prop="loanOrderId" label="贷款订单ID" width="105" />
-            <el-table-column label="有效订单" width="95" align="center"><template slot-scope="scope">{{ scope.row.validReferralCount }}/{{ scope.row.targetReferralCount }}</template></el-table-column>
-            <el-table-column label="银行报价" width="125" align="right"><template slot-scope="scope">{{ scope.row.bankQuoteCents == null ? '-' : money(scope.row.bankQuoteCents) }}</template></el-table-column>
-            <el-table-column prop="quoteExpiryDate" label="报价有效期" width="110" />
-            <el-table-column label="状态" min-width="135"><template slot-scope="scope"><el-tag size="mini" :type="settlementStatusMeta(scope.row.settlementStatus).type">{{ settlementStatusMeta(scope.row.settlementStatus).label }}</el-tag></template></el-table-column>
+            <el-table-column label="申请人" min-width="145" show-overflow-tooltip>
+              <template slot-scope="scope">
+                <div class="referral-work-main">{{ scope.row.beneficiaryName || '车主' }}</div>
+                <div class="referral-work-sub">{{ maskPhone(scope.row.beneficiaryPhone) }}</div>
+              </template>
+            </el-table-column>
+            <el-table-column label="结清贷款" min-width="225" show-overflow-tooltip>
+              <template slot-scope="scope">
+                <div class="referral-work-main">{{ vehicleName(scope.row.loanModelName, scope.row.loanVariantName) }}</div>
+                <div class="referral-work-sub">{{ scope.row.financeInstitutionName || '贷款订单' }} · {{ scope.row.loanOrderNo || '-' }}</div>
+              </template>
+            </el-table-column>
+            <el-table-column label="有效推荐" width="125" align="center"><template slot-scope="scope"><span class="referral-work-progress">{{ scope.row.validReferralCount || 0 }} / {{ scope.row.targetReferralCount || 10 }}</span><div class="referral-work-sub">笔有效订单</div></template></el-table-column>
+            <el-table-column label="申请时间" min-width="155"><template slot-scope="scope">{{ formatWorkDateTime(scope.row.submittedTime || scope.row.createTime) }}</template></el-table-column>
+            <el-table-column label="结清金额" width="135" align="right"><template slot-scope="scope">{{ scope.row.actualPayoffCents != null ? money(scope.row.actualPayoffCents) : (scope.row.bankQuoteCents == null ? '-' : money(scope.row.bankQuoteCents)) }}</template></el-table-column>
+            <el-table-column prop="quoteExpiryDate" label="报价有效期" width="120"><template slot-scope="scope">{{ formatWorkDate(scope.row.quoteExpiryDate) }}</template></el-table-column>
+            <el-table-column label="办理状态" min-width="135"><template slot-scope="scope"><el-tag size="mini" :type="settlementStatusMeta(scope.row.settlementStatus).type">{{ settlementStatusMeta(scope.row.settlementStatus).label }}</el-tag></template></el-table-column>
             <el-table-column label="操作" width="245" fixed="right" align="center"><template slot-scope="scope"><template v-if="scope.row.settlementStatus === 'review_pending'"><el-button v-hasPermi="['dist:finance:audit']" type="text" size="mini" @click="reviewSettlementWork(scope.row, true)">通过</el-button><el-button v-hasPermi="['dist:finance:audit']" type="text" size="mini" class="danger-text" @click="reviewSettlementWork(scope.row, false)">驳回</el-button></template><el-button v-if="scope.row.settlementStatus === 'pending_quote'" v-hasPermi="['dist:finance:edit']" type="text" size="mini" @click="openSettlementQuote(scope.row)">录入报价</el-button><el-button v-if="scope.row.settlementStatus === 'quoted'" v-hasPermi="['dist:finance:audit']" type="text" size="mini" @click="openSettlementPayment(scope.row)">确认结清付款</el-button><el-button v-if="scope.row.settlementStatus === 'payment_confirmed'" v-hasPermi="['dist:finance:query']" type="text" size="mini" icon="el-icon-view" @click="viewPaymentProof('settlement', scope.row)">查看凭证</el-button></template></el-table-column>
           </el-table>
         </el-tab-pane>
@@ -234,7 +264,7 @@
     <el-dialog title="登记公司代还月供" :visible.sync="referralPaymentOpen" width="560px" append-to-body>
       <el-form :model="referralPaymentForm" label-width="126px" size="small">
         <el-form-item label="代还金额"><strong>{{ money(referralPaymentForm.amountCents) }}</strong></el-form-item>
-        <el-form-item label="银行付款凭证">
+        <el-form-item label="银行付款凭证" required>
           <el-upload action="#" :show-file-list="false" :http-request="option => uploadReferralProof(option, 'payment')"><el-button icon="el-icon-upload2">上传私有凭证</el-button></el-upload>
           <div v-if="referralPaymentForm.paymentProofObjectKey" class="proof-key">凭证已上传</div>
         </el-form-item>
@@ -247,12 +277,12 @@
     <el-dialog :title="settlementDialogMode === 'quote' ? '录入银行结清报价' : '确认贷款结清付款'" :visible.sync="settlementOpen" width="560px" append-to-body>
       <el-form :model="settlementForm" label-width="126px" size="small">
         <template v-if="settlementDialogMode === 'quote'">
-          <el-form-item label="银行结清报价"><el-input-number v-model="settlementForm.bankQuoteYuan" :min="0.01" :precision="2" controls-position="right" style="width:100%" /></el-form-item>
-          <el-form-item label="报价有效期"><el-date-picker v-model="settlementForm.quoteExpiryDate" type="date" value-format="yyyy-MM-dd" style="width:100%" /></el-form-item>
+          <el-form-item label="银行结清报价" required><el-input-number v-model="settlementForm.bankQuoteYuan" :min="0.01" :precision="2" controls-position="right" style="width:100%" /></el-form-item>
+          <el-form-item label="报价有效期" required><el-date-picker v-model="settlementForm.quoteExpiryDate" type="date" value-format="yyyy-MM-dd" style="width:100%" /></el-form-item>
         </template>
         <template v-else>
-          <el-form-item label="实际结清金额"><el-input-number v-model="settlementForm.actualPayoffYuan" :min="0.01" :precision="2" controls-position="right" style="width:100%" /></el-form-item>
-          <el-form-item label="银行结清凭证"><el-upload action="#" :show-file-list="false" :http-request="option => uploadReferralProof(option, 'settlement')"><el-button icon="el-icon-upload2">上传私有凭证</el-button></el-upload><div v-if="settlementForm.paymentProofObjectKey" class="proof-key">凭证已上传</div></el-form-item>
+          <el-form-item label="实际结清金额" required><el-input-number v-model="settlementForm.actualPayoffYuan" :min="0.01" :precision="2" controls-position="right" style="width:100%" /></el-form-item>
+          <el-form-item label="银行结清凭证" required><el-upload action="#" :show-file-list="false" :http-request="option => uploadReferralProof(option, 'settlement')"><el-button icon="el-icon-upload2">上传私有凭证</el-button></el-upload><div v-if="settlementForm.paymentProofObjectKey" class="proof-key">凭证已上传</div></el-form-item>
           <el-form-item label="付款时间"><el-date-picker v-model="settlementForm.paidTime" type="datetime" value-format="yyyy-MM-dd'T'HH:mm:ss" style="width:100%" /></el-form-item>
         </template>
       </el-form>
@@ -687,6 +717,31 @@ export default {
       }
     },
     paymentTypeText(value) { return ({ loan: '贷款', LOAN: '贷款', full: '全款', FULL: '全款', free_car: '免费车', FREE_CAR: '免费车' })[value] || value || '-' },
+    vehicleName(modelName, variantName) {
+      return [modelName, variantName].filter(item => item && String(item).trim()).join(' · ') || '贷款车辆'
+    },
+    maskPhone(value) {
+      const phone = String(value || '').trim()
+      if (!phone) return '手机号未留存'
+      if (phone.length < 7) return phone
+      return `${phone.slice(0, 3)}****${phone.slice(-4)}`
+    },
+    formatWorkDate(value) {
+      if (!value) return '-'
+      if (Array.isArray(value)) {
+        const [year, month, day] = value
+        return `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`
+      }
+      return String(value).replace('T', ' ').slice(0, 10)
+    },
+    formatWorkDateTime(value) {
+      if (!value) return '-'
+      if (Array.isArray(value)) {
+        const [year, month, day, hour = 0, minute = 0] = value
+        return `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')} ${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}`
+      }
+      return String(value).replace('T', ' ').slice(0, 16)
+    },
     canEditPlan(detail) { return !!detail && detail.paymentType === 'loan' && ['draft', 'material_review', 'rejected', 'approval_in_progress'].includes(detail.status) },
     approvalPlanMissingFields,
     guideToCompleteApprovalPlan(targetStatus) {
@@ -998,7 +1053,11 @@ export default {
 .referral-finance-head strong { display: block; color: #303133; font-size: 15px; }
 .referral-finance-head span { display: block; margin-top: 5px; color: #909399; font-size: 12px; font-weight: normal; }
 .referral-finance-actions { display: flex; align-items: center; gap: 12px; flex-shrink: 0; }
-.danger-text { color: #f56c6c !important; }
+.referral-work-main { color: #303133; font-size: 13px; font-weight: 600; line-height: 20px; }
+.referral-work-sub { margin-top: 4px; color: #6b7280; font-size: 12px; line-height: 18px; }
+.referral-work-amount { color: #303133; font-size: 14px; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.referral-work-progress { color: #303133; font-size: 14px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.danger-text { color: #c45656 !important; }
 .proof-key { margin-top: 6px; color: #67c23a; font-size: 12px; }
 .contact-alert { margin-bottom: 18px; }
 .filter-form { margin-bottom: 16px; padding: 16px 16px 4px; background: #f8fafc; }

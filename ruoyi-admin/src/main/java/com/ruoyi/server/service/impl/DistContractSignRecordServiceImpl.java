@@ -64,6 +64,7 @@ import com.ruoyi.server.service.IDistRegionQualificationService;
 import com.ruoyi.server.service.AgentActivationService;
 import com.ruoyi.server.service.MarketingManagerOnboardingService;
 import com.ruoyi.server.service.OwnerReferralProgramService;
+import com.ruoyi.server.service.DistributorEligibilityService;
 import com.ruoyi.server.service.VehicleReservationService;
 import com.ruoyi.server.service.ContractConfigurationValidationService;
 import com.ruoyi.server.service.PurchaseFeeFinalizationService;
@@ -157,6 +158,7 @@ public class DistContractSignRecordServiceImpl extends ServiceImpl<DistContractS
     private final AgentActivationService agentActivationService;
     private final MarketingManagerOnboardingService marketingManagerOnboardingService;
     private final OwnerReferralProgramService ownerReferralProgramService;
+    private final DistributorEligibilityService distributorEligibilityService;
     private final IDistRegionPromotionApplicationService regionPromotionService;
     private final QizongTemplateMappingService qizongTemplateMappingService;
     private final ContractConfigurationValidationService contractConfigurationValidationService;
@@ -181,18 +183,28 @@ public class DistContractSignRecordServiceImpl extends ServiceImpl<DistContractS
         DistUser user = requireCurrentUser(distUserId);
         List<DistContractSignRecord> records = listUserRecords(user.getId());
         records.sort(buildRecordComparator());
+        Long qualificationOrderId = distributorEligibilityService.getPromotionEligibility(user)
+            .qualificationOrderId();
 
         int pendingCount = 0;
         int signedCount = 0;
         List<AppContractSignCenterVO.ContractCardVO> contractList = new ArrayList<>();
         for (DistContractSignRecord record : records) {
+            // 旧流程按每笔订单生成授权合同；资格只需一份时，未发起签署的其他待签副本不再冒充必签项。
+            if (isUnlaunchedPendingAuthorization(record)
+                && (qualificationOrderId == null || !qualificationOrderId.equals(record.getBizId()))) {
+                continue;
+            }
             if (record.getContractStatus() == ContractStatus.PENDING_SIGN) {
                 pendingCount++;
             }
             if (record.getContractStatus() == ContractStatus.SIGNED) {
                 signedCount++;
             }
-            contractList.add(toCardVo(record));
+            AppContractSignCenterVO.ContractCardVO card = toCardVo(record);
+            card.setQualificationContract(isDistributorAuthorization(record)
+                && qualificationOrderId != null && qualificationOrderId.equals(record.getBizId()));
+            contractList.add(card);
         }
 
         return AppContractSignCenterVO.builder()
@@ -200,6 +212,21 @@ public class DistContractSignRecordServiceImpl extends ServiceImpl<DistContractS
                 .signedCount(signedCount)
                 .contractList(contractList)
                 .build();
+    }
+
+    private boolean isDistributorAuthorization(DistContractSignRecord record) {
+        return record != null
+            && record.getContractType() == ContractType.DISTRIBUTOR_AUTHORIZATION
+            && record.getBizType() == ContractBizType.CAR_ORDER;
+    }
+
+    private boolean isUnlaunchedPendingAuthorization(DistContractSignRecord record) {
+        if (!isDistributorAuthorization(record) || record.getContractStatus() != ContractStatus.PENDING_SIGN
+            || isNotBlank(record.getProviderFlowId()) || isNotBlank(record.getProviderRequestId())) {
+            return false;
+        }
+        String providerStatus = defaultString(record.getProviderStatus()).trim();
+        return providerStatus.isEmpty() || "not_started".equalsIgnoreCase(providerStatus);
     }
 
     /**
@@ -306,20 +333,41 @@ public class DistContractSignRecordServiceImpl extends ServiceImpl<DistContractS
     @Transactional(rollbackFor = Exception.class)
     public AppContractDetailVO prepareDistributorAuthorizationContract(Long distUserId, Long orderId) {
         DistUser owner = requireCurrentUser(distUserId);
-        CarOrder order = carOrderService.getById(orderId);
-        if (order == null) {
+        // 同一车主不同订单的签署事件在事务内串行化，避免同时创建多份资格授权合同。
+        distUserService.getOne(new LambdaQueryWrapper<DistUser>()
+            .eq(DistUser::getId, owner.getId())
+            .last("FOR UPDATE"), false);
+        distUserRoleService.getOne(new LambdaQueryWrapper<DistUserRole>()
+            .eq(DistUserRole::getUserId, owner.getId())
+            .last("FOR UPDATE"), false);
+
+        CarOrder requestedOrder = carOrderService.getById(orderId);
+        if (requestedOrder == null) {
             throw new ServiceException("购车订单不存在");
         }
-        if (!Objects.equals(resolveOrderOwnerUserId(order), owner.getId())) {
+        if (!Objects.equals(resolveOrderOwnerUserId(requestedOrder), owner.getId())) {
             throw new ServiceException("只能由该订单的购车人本人签署分销授权合同");
         }
-        if (!isPurchaseContractSigned(orderId, owner.getId())) {
-            throw new ServiceException("请先完成关联购车合同签署，再签署分销授权合同");
+
+        DistributorEligibilityService.PromotionEligibility eligibility =
+            distributorEligibilityService.getPromotionEligibility(owner);
+        DistUserRole role = distUserRoleService.getById(owner.getId());
+        Long qualificationOrderId = eligibility.qualificationOrderId() != null
+            ? eligibility.qualificationOrderId()
+            : role != null ? role.getDistributorSourceOrderId() : null;
+        if (qualificationOrderId == null) {
+            qualificationOrderId = orderId;
         }
+        CarOrder qualificationOrder = carOrderService.getById(qualificationOrderId);
+        if (qualificationOrder == null
+            || !Objects.equals(resolveOrderOwnerUserId(qualificationOrder), owner.getId())) {
+            throw new ServiceException("当前推广资格订单不存在或不属于本人");
+        }
+
         DistContractSignRecord existing = getOne(new LambdaQueryWrapper<DistContractSignRecord>()
                 .eq(DistContractSignRecord::getContractType, ContractType.DISTRIBUTOR_AUTHORIZATION)
                 .eq(DistContractSignRecord::getBizType, ContractBizType.CAR_ORDER)
-                .eq(DistContractSignRecord::getBizId, orderId)
+                .eq(DistContractSignRecord::getBizId, qualificationOrderId)
                 .eq(DistContractSignRecord::getUserId, owner.getId())
                 .ne(DistContractSignRecord::getContractStatus, ContractStatus.CANCELLED)
                 .last("LIMIT 1"), false);
@@ -330,10 +378,13 @@ public class DistContractSignRecordServiceImpl extends ServiceImpl<DistContractS
             }
             return toDetailVo(existing);
         }
+        if (!isPurchaseContractSigned(qualificationOrderId, owner.getId())) {
+            throw new ServiceException("请先完成推广资格订单的购车合同签署，再签署分销授权合同");
+        }
 
         DistContractSignRecord record = baseContract(owner, ContractType.DISTRIBUTOR_AUTHORIZATION,
-            ContractBizType.CAR_ORDER, orderId, DISTRIBUTOR_AUTHORIZATION_CONTRACT_TITLE);
-        record.setContentSnapshot(buildDistributorAuthorizationSnapshot(order, owner));
+            ContractBizType.CAR_ORDER, qualificationOrderId, DISTRIBUTOR_AUTHORIZATION_CONTRACT_TITLE);
+        record.setContentSnapshot(buildDistributorAuthorizationSnapshot(qualificationOrder, owner));
         if (!save(record)) {
             throw new ServiceException("生成分销授权合同失败");
         }
@@ -810,6 +861,14 @@ public class DistContractSignRecordServiceImpl extends ServiceImpl<DistContractS
                     .remoteStage(remoteStage(record)).message("合同已签署，归档状态以后台处理结果为准").actionEnabled(false)
                     .providerFlowId(record.getProviderFlowId())
                     .contractStatus(record.getContractStatus().getCode()).build();
+        }
+        if (isUnlaunchedPendingAuthorization(record)) {
+            DistUser signer = distUserService.getById(distUserId);
+            Long qualificationOrderId = distributorEligibilityService.getPromotionEligibility(signer)
+                .qualificationOrderId();
+            if (qualificationOrderId == null || !qualificationOrderId.equals(record.getBizId())) {
+                throw new ServiceException("这份授权合同对应其他订单；请签署标记为推广资格的合同即可");
+            }
         }
         if (PROVIDER_STATUS_MANUAL_RECONCILIATION.equals(record.getProviderStatus())) {
             return blockedLaunch(record, "企宗电子签流程创建结果待人工核对，已禁止重复发起");

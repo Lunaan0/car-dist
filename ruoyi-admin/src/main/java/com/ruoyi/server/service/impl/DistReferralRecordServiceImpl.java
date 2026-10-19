@@ -61,6 +61,15 @@ public class DistReferralRecordServiceImpl extends ServiceImpl<DistReferralRecor
         return Math.max(0L, baseMapper.countLoanSettlementQualifiedOrders(referrerId, windowStart, windowEnd));
     }
 
+    /** 统计与结清资格相同口径下已被月供抵扣申请占用的订单数。 */
+    public long countLoanSettlementOccupiedOffsetOrders(Long referrerId, LocalDateTime windowStart,
+                                                          LocalDateTime windowEnd) {
+        if (referrerId == null || windowStart == null || windowEnd == null || windowEnd.isBefore(windowStart)) {
+            return 0L;
+        }
+        return Math.max(0L, baseMapper.countLoanSettlementOccupiedOffsetOrders(referrerId, windowStart, windowEnd));
+    }
+
     /**
      * 统计推荐人的指定业务阶段记录数。
      *

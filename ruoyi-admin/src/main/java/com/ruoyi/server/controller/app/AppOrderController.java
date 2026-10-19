@@ -138,7 +138,7 @@ public class AppOrderController {
         return AjaxResult.success(orderDeliveryService.previewForOwner(getRequiredDistUserId(), orderId, materialId));
     }
 
-    @Operation(summary = "查询当前月供抵扣明细", description = "兼容入口：返回当前 App 用户还款日最近的一笔有效贷款及其还款汇总、进度和最近记录。")
+    @Operation(summary = "查询当前月供抵扣明细", description = "兼容入口：返回当前 App 用户还款日最近的一笔有效贷款及其还款汇总、全部期次进度和完整还款记录。")
     @GetMapping("/repayment-detail/current")
     public AjaxResult getCurrentRepaymentDetail() {
         Long distUserId = getRequiredDistUserId();
@@ -153,7 +153,7 @@ public class AppOrderController {
         return AjaxResult.success(overview);
     }
 
-    @Operation(summary = "查询订单还款详情", description = "返回当前 App 用户指定购车订单的还款汇总、还款进度和最近记录。")
+    @Operation(summary = "查询订单还款详情", description = "返回当前 App 用户指定购车订单的还款汇总、全部期次进度和完整还款记录。")
     @GetMapping("/{orderId}/repayment-detail")
     public AjaxResult getRepaymentDetail(@PathVariable Long orderId) {
         Long distUserId = getRequiredDistUserId();

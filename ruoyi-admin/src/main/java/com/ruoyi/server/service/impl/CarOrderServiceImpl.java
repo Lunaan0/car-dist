@@ -62,7 +62,6 @@ public class CarOrderServiceImpl extends ServiceImpl<DistOrderMapper, CarOrder> 
     private static final String STATUS_PAID = "paid";
     private static final String STATUS_UNPAID = "unpaid";
     private static final String STATUS_OVERDUE = "overdue";
-    private static final int RECENT_RECORD_LIMIT = 12;
     private static final String FINANCE_CONTACT_NAME_KEY = "car.finance.contact-name";
     private static final String FINANCE_CONTACT_PHONE_KEY = "car.finance.contact-phone";
 
@@ -211,7 +210,7 @@ public class CarOrderServiceImpl extends ServiceImpl<DistOrderMapper, CarOrder> 
                 .eq(CarOrder::getCustomerUserId, distUserId)
                 .or()
                 .eq(CarOrder::getUserId, distUserId))
-            .eq(CarOrder::getOrderType, "new_car")
+            .in(CarOrder::getOrderType, "new_car", "used_car")
             .eq(CarOrder::getPaymentType, PaymentType.LOAN)
             .ne(CarOrder::getOrderStatus, CarOrderStatus.CANCELED)
             .orderByDesc(CarOrder::getId));
@@ -278,7 +277,7 @@ public class CarOrderServiceImpl extends ServiceImpl<DistOrderMapper, CarOrder> 
             .repaymentGuide(buildRepaymentGuide(financeCase, info))
             .discountSummary(buildDiscountSummary(totalDiscountCents, discountedPeriods))
             .progressList(buildProgressList(totalPeriods, records))
-            .recentRecords(buildRecentRecords(records))
+            .recentRecords(buildAllRepaymentRecords(records))
             .build();
     }
 
@@ -368,10 +367,9 @@ public class CarOrderServiceImpl extends ServiceImpl<DistOrderMapper, CarOrder> 
             .collect(Collectors.toList());
     }
 
-    private List<AppOrderRepaymentDetailVO.RecentRecordVO> buildRecentRecords(List<CarOrderRepaymentRecord> records) {
+    /** 明细页按期次完整展示贷款台账，不能像汇总卡片一样只返回最近若干笔。 */
+    private List<AppOrderRepaymentDetailVO.RecentRecordVO> buildAllRepaymentRecords(List<CarOrderRepaymentRecord> records) {
         return records.stream()
-            .skip(Math.max(0, records.size() - RECENT_RECORD_LIMIT))
-            .limit(RECENT_RECORD_LIMIT)
             .map(record -> {
                 long dueAmountCents = safeLong(record.getDueAmountCents());
                 long discountCents = safeLong(record.getDiscountCents());

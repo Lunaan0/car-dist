@@ -98,8 +98,10 @@ public class DistributorEligibilityService {
         List<DistContractSignRecord> signedContracts = findSignedAuthorizationContracts(user.getId(), paidOrderIds);
         Long signedOrderId = signedAuthorizationOrderId(role, signedContracts, paidOrderIds);
         if (signedOrderId == null) {
-            // 有定金但尚未完成授权签署时，仍返回资格订单号，供签约中心定位这一订单的合同。
-            return new PromotionEligibility(false, "contract_required", routeOrderId);
+            // 优先定位已经生成的待签合同，避免页面把用户带到另一个订单并继续生成重复合同。
+            Long pendingOrderId = findPendingAuthorizationOrderId(user.getId(), paidOrderIds, routeOrderId);
+            return new PromotionEligibility(false, "contract_required",
+                pendingOrderId == null ? routeOrderId : pendingOrderId);
         }
 
         if (!hasEligibleDistributorRole(role)) {
@@ -186,6 +188,28 @@ public class DistributorEligibilityService {
             return role.getDistributorSourceOrderId();
         }
         return contracts.stream()
+            .map(DistContractSignRecord::getBizId)
+            .filter(paidOrderIds::contains)
+            .findFirst()
+            .orElse(null);
+    }
+
+    private Long findPendingAuthorizationOrderId(Long userId, Set<Long> paidOrderIds, Long preferredOrderId) {
+        if (contractSignRecordMapper == null || paidOrderIds.isEmpty()) return null;
+        List<DistContractSignRecord> pendingContracts = contractSignRecordMapper.selectList(
+            new LambdaQueryWrapper<DistContractSignRecord>()
+                .eq(DistContractSignRecord::getUserId, userId)
+                .eq(DistContractSignRecord::getContractType, ContractType.DISTRIBUTOR_AUTHORIZATION)
+                .eq(DistContractSignRecord::getContractStatus, ContractStatus.PENDING_SIGN)
+                .eq(DistContractSignRecord::getBizType, ContractBizType.CAR_ORDER)
+                .in(DistContractSignRecord::getBizId, paidOrderIds)
+                .orderByDesc(DistContractSignRecord::getId));
+        if (pendingContracts == null || pendingContracts.isEmpty()) return null;
+        if (preferredOrderId != null && pendingContracts.stream()
+            .anyMatch(record -> preferredOrderId.equals(record.getBizId()))) {
+            return preferredOrderId;
+        }
+        return pendingContracts.stream()
             .map(DistContractSignRecord::getBizId)
             .filter(paidOrderIds::contains)
             .findFirst()

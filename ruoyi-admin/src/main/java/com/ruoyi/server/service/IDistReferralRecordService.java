@@ -20,6 +20,7 @@ public interface IDistReferralRecordService extends IService<DistReferralRecord>
     int countStoreQualifiedOrders(Long promoterUserId, Long storeId);
     int countValidVehicleReferrals(Long referrerId);
     long countLoanSettlementQualifiedOrders(Long referrerId, LocalDateTime windowStart, LocalDateTime windowEnd);
+    long countLoanSettlementOccupiedOffsetOrders(Long referrerId, LocalDateTime windowStart, LocalDateTime windowEnd);
     int countByBusinessStage(Long referrerId, String stage);
     void applyBusinessStageFilter(LambdaQueryWrapper<DistReferralRecord> query, String stage);
     String resolveBusinessStatus(DistReferralRecord record);

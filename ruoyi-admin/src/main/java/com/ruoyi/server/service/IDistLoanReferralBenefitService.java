@@ -44,6 +44,10 @@ import com.ruoyi.server.entity.dto.ReferralBenefitReviewDTO;
 
 import com.ruoyi.server.entity.vo.AppReferralLoanOptionVO;
 
+import com.ruoyi.server.entity.vo.DistLoanSettlementWorkVO;
+
+import com.ruoyi.server.entity.vo.DistReferralPaymentWorkVO;
+
 import com.ruoyi.server.enums.CarOrderStatus;
 
 import com.ruoyi.server.enums.PaymentType;
@@ -126,8 +130,8 @@ public interface IDistLoanReferralBenefitService extends IService<DistLoanReferr
     void submitMonthlyOffset(Long userId, Long referralRecordId, Long loanOrderId);
     void reviewMonthlyApplication(Long benefitId, ReferralBenefitReviewDTO dto);
     void confirmCompanyPayment(LoanBenefitPaymentConfirmDTO dto);
-    List<DistLoanReferralBenefit> listPaymentWorkOrders(String status);
-    List<DistLoanSettlementCase> listSettlementCases(String status);
+    List<DistReferralPaymentWorkVO> listPaymentWorkOrders(String status);
+    List<DistLoanSettlementWorkVO> listSettlementCases(String status);
     String getBenefitPaymentProofUrl(Long benefitId);
     String getSettlementPaymentProofUrl(Long settlementCaseId);
     DistLoanReferralBenefitServiceImpl.BenefitOverview getBenefitOverview(Long beneficiaryUserId);

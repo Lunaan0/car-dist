@@ -137,6 +137,12 @@ public class AppMineVO {
         private Integer storeReferredCnt;
         @Schema(description = "里程碑目标数量", example = "10")
         private Integer milestoneTarget;
+        @Schema(description = "当前奖励方案可计入的里程碑数量；贷款抵扣占用的权益不会重复计入", example = "2")
+        private Integer milestoneProgressCount;
+        @Schema(description = "已被月供抵扣申请或付款占用的推荐权益数量", example = "1")
+        private Integer occupiedMonthlyOffsetCount;
+        @Schema(description = "里程碑类型：clear_loan 表示申请贷款结清", example = "clear_loan")
+        private String milestoneType;
         @Schema(description = "累计收益，单位分", example = "120000")
         private Long totalIncomeCents;
         @Schema(description = "可提现收益，单位分", example = "80000")

@@ -12,11 +12,11 @@ import com.ruoyi.server.entity.dto.LoanBenefitPaymentConfirmDTO;
 import com.ruoyi.server.entity.dto.LoanSettlementPaymentDTO;
 import com.ruoyi.server.entity.dto.LoanSettlementQuoteDTO;
 import com.ruoyi.server.entity.dto.ReferralBenefitReviewDTO;
-import com.ruoyi.server.entity.domain.DistLoanReferralBenefit;
-import com.ruoyi.server.entity.domain.DistLoanSettlementCase;
 import com.ruoyi.server.entity.vo.FinanceCaseVO;
 import com.ruoyi.server.entity.vo.FinanceCaseOverviewVO;
 import com.ruoyi.server.entity.vo.FinanceLoanOrderOptionVO;
+import com.ruoyi.server.entity.vo.DistLoanSettlementWorkVO;
+import com.ruoyi.server.entity.vo.DistReferralPaymentWorkVO;
 import com.ruoyi.server.service.ICarFinanceService;
 import com.ruoyi.server.service.FinanceContactConfigService;
 import com.ruoyi.server.service.IDistLoanReferralBenefitService;
@@ -133,7 +133,7 @@ public class DistFinanceCaseController {
 
     @PreAuthorize("@ss.hasPermi('dist:finance:list')")
     @GetMapping("/referral-payment-work/list")
-    public Result<List<DistLoanReferralBenefit>> referralPaymentWorkList(String status) {
+    public Result<List<DistReferralPaymentWorkVO>> referralPaymentWorkList(String status) {
         return Result.success(loanReferralBenefitService.listPaymentWorkOrders(status));
     }
 
@@ -162,7 +162,7 @@ public class DistFinanceCaseController {
 
     @PreAuthorize("@ss.hasPermi('dist:finance:list')")
     @GetMapping("/loan-settlement/list")
-    public Result<List<DistLoanSettlementCase>> loanSettlementList(String status) {
+    public Result<List<DistLoanSettlementWorkVO>> loanSettlementList(String status) {
         return Result.success(loanReferralBenefitService.listSettlementCases(status));
     }
 

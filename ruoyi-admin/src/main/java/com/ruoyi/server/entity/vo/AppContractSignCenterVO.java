@@ -61,6 +61,9 @@ public class AppContractSignCenterVO {
         @Schema(description = "业务ID", example = "8")
         private Long bizId;
 
+        @Schema(description = "是否为当前推广资格对应的授权合同")
+        private Boolean qualificationContract;
+
         @Schema(description = "甲方名称")
         private String partyAName;
 

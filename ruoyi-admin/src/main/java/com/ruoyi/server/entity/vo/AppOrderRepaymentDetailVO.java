@@ -75,7 +75,8 @@ public class AppOrderRepaymentDetailVO {
     @ArraySchema(schema = @Schema(description = "Period progress item", implementation = ProgressItemVO.class))
     private List<ProgressItemVO> progressList;
 
-    @ArraySchema(schema = @Schema(description = "Recent repayment record", implementation = RecentRecordVO.class))
+    /** 兼容既有接口字段名；页面现在展示该贷款的全部期次记录，不再只保留最近十二期。 */
+    @ArraySchema(schema = @Schema(description = "全部还款期次记录", implementation = RecentRecordVO.class))
     private List<RecentRecordVO> recentRecords;
 
     @Data
@@ -112,7 +113,7 @@ public class AppOrderRepaymentDetailVO {
     @Builder
     @NoArgsConstructor
     @AllArgsConstructor
-    @Schema(description = "Recent repayment record")
+    @Schema(description = "还款期次记录")
     public static class RecentRecordVO {
         @Schema(description = "Repayment record ID, used by finance reconciliation; the App does not initiate repayment", example = "1001")
         private Long id;

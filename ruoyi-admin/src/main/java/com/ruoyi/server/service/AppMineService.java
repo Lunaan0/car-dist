@@ -99,13 +99,16 @@ public class AppMineService {
         );
         ReferralIncomeProjectionService.Projection incomeProjection =
             referralIncomeProjectionService.calculate(distUserId);
+        IDistReferralRewardService.LoanSettlementMilestoneProgress loanSettlementMilestoneProgress =
+            distReferralRewardService.getLoanSettlementMilestoneProgress(distUserId);
 
         return AppMineVO.builder()
             .userCard(buildUserCard(user))
             .orderTracking(buildOrderTracking(trackingContext))
             .alerts(buildAlerts(reminderContext))
             .referralProgress(buildReferralProgress(referralReward, referralRecords,
-                ownerReferralRewardRule, incomeProjection, managerRewardCents))
+                ownerReferralRewardRule, incomeProjection, managerRewardCents, userRole,
+                loanSettlementMilestoneProgress))
             .marketingManagerCard(buildMarketingManagerCard(user, userRole, managerRewardCents))
             .storeContractCard(buildStoreContractCard(userRole))
             .build();
@@ -434,7 +437,9 @@ public class AppMineService {
                                                                List<DistReferralRecord> referralRecords,
                                                                OwnerReferralRewardRuleVO ownerReferralRewardRule,
                                                                ReferralIncomeProjectionService.Projection incomeProjection,
-                                                               long managerRewardCents) {
+                                                               long managerRewardCents,
+                                                               DistUserRole userRole,
+                                                               IDistReferralRewardService.LoanSettlementMilestoneProgress loanSettlementMilestoneProgress) {
         long orderPayCents = effectiveCents(
             ownerReferralRewardRule != null ? ownerReferralRewardRule.getReferralOrderRewardCents() : null,
             DEFAULT_ORDER_PAY_CENTS
@@ -466,11 +471,15 @@ public class AppMineService {
             countSignedStores(referralRecords),
             0
         );
-        int milestoneTarget = firstNonNull(
+        int milestoneTarget = loanSettlementMilestoneProgress != null
+            && userRole != null && userRole.getReferralMilestoneTarget() != null
+            ? userRole.getReferralMilestoneTarget()
+            : firstNonNull(
             reward != null ? reward.getMilestoneTarget() : null,
             DEFAULT_MILESTONE_TARGET
         );
-        // 里程碑进度统一按“已交付车辆数 / 目标台数”来算，和收益中心口径保持一致。
+        int milestoneProgressCount = loanSettlementMilestoneProgress == null
+            ? carReferralCnt : Math.max(0, loanSettlementMilestoneProgress.availableCount());
         long totalIncomeCents = incomeProjection.totalIncomeCents();
         long availableIncomeCents = incomeProjection.availableIncomeCents();
 
@@ -479,6 +488,10 @@ public class AppMineService {
             .carDeliveredCnt(carDeliveredCnt)
             .storeReferredCnt(storeReferredCnt)
             .milestoneTarget(milestoneTarget)
+            .milestoneProgressCount(milestoneProgressCount)
+            .occupiedMonthlyOffsetCount(loanSettlementMilestoneProgress == null
+                ? 0 : loanSettlementMilestoneProgress.occupiedMonthlyOffsetCount())
+            .milestoneType(loanSettlementMilestoneProgress == null ? null : "clear_loan")
             .totalIncomeCents(totalIncomeCents)
             .availableIncomeCents(availableIncomeCents)
             .singleTotalCents(singleTotalCents)

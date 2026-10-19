@@ -28,6 +28,8 @@ import com.ruoyi.server.entity.dto.LoanSettlementPaymentDTO;
 import com.ruoyi.server.entity.dto.LoanSettlementQuoteDTO;
 import com.ruoyi.server.entity.dto.ReferralBenefitReviewDTO;
 import com.ruoyi.server.entity.vo.AppReferralLoanOptionVO;
+import com.ruoyi.server.entity.vo.DistLoanSettlementWorkVO;
+import com.ruoyi.server.entity.vo.DistReferralPaymentWorkVO;
 import com.ruoyi.server.enums.CarOrderStatus;
 import com.ruoyi.server.enums.PaymentType;
 import com.ruoyi.server.enums.DistUserRoleType;
@@ -54,6 +56,7 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -175,8 +178,8 @@ public class DistLoanReferralBenefitServiceImpl
     }
 
     /**
-     * 被推荐订单履约完成后开放申请资格。十单进度只看有效交付事实，
-     * 不依赖用户是否已经选择车辆或金融部是否已经付款。
+     * 被推荐订单完成合同、尾款和交付后进入结清候选池；单期月供抵扣申请会占用这笔推荐额度，
+     * 金融审核驳回并恢复为 claimable 后，额度才重新可用于累计结清。
      */
     @Transactional(rollbackFor = Exception.class)
     public String onReferralDelivered(Long beneficiaryUserId, Long sourceReferralOrderId) {
@@ -240,7 +243,6 @@ public class DistLoanReferralBenefitServiceImpl
     @Transactional(rollbackFor = Exception.class)
     public void submitMonthlyOffset(Long userId, Long referralRecordId, Long loanOrderId) {
         lockOwnerRole(userId);
-        OwnerReferralV2RuleService.RuleSnapshot rule = ruleService.snapshotFor(userRoleService.getById(userId));
         DistLoanReferralBenefit benefit = getOne(new LambdaQueryWrapper<DistLoanReferralBenefit>()
             .eq(DistLoanReferralBenefit::getReferralRecordId, referralRecordId)
             .eq(DistLoanReferralBenefit::getBeneficiaryUserId, userId)
@@ -255,7 +257,7 @@ public class DistLoanReferralBenefitServiceImpl
             throw new ServiceException("推荐订单尚未完成交付");
         }
         CarOrder loan = requireOwnerActiveLoan(userId, loanOrderId);
-        assertSettlementVehicleWithinLimit(loan.getId(), rule.carPriceLimitCents());
+        // 车型价格上限仅适用于整车贷款结清；月供抵扣按有效贷款和未占用期次校验。
         CarOrderRepaymentRecord repayment = findEarliestUnoccupiedRepayment(loan.getId(), benefit.getId());
         if (repayment == null) throw new ServiceException("所选贷款当前没有可抵扣期次");
         long amount = value(repayment.getDueAmountCents());
@@ -346,7 +348,7 @@ public class DistLoanReferralBenefitServiceImpl
         if (updated != 1) throw new ServiceException("月供代还工单已被其他人员处理");
     }
 
-    public List<DistLoanReferralBenefit> listPaymentWorkOrders(String status) {
+    public List<DistReferralPaymentWorkVO> listPaymentWorkOrders(String status) {
         LambdaQueryWrapper<DistLoanReferralBenefit> query = new LambdaQueryWrapper<DistLoanReferralBenefit>()
             .eq(DistLoanReferralBenefit::getRewardMode, MODE_LOAN_OFFSET)
             .in(DistLoanReferralBenefit::getBenefitStatus,
@@ -358,15 +360,50 @@ public class DistLoanReferralBenefitServiceImpl
             query.eq(DistLoanReferralBenefit::getBenefitStatus, status);
         }
         List<DistLoanReferralBenefit> result = list(query);
-        // 列表只返回“存在凭证”这一业务事实；对象键必须通过受控预览接口换取短时地址。
-        result.forEach(item -> {
-            item.setPaymentProofObjectKey(null);
-            item.setIdempotencyKey(null);
-        });
-        return result;
+        Map<Long, DistUser> beneficiaryCache = new HashMap<>();
+        Map<Long, DistReferralRecord> referralCache = new HashMap<>();
+        Map<Long, CarOrderRepaymentRecord> repaymentCache = new HashMap<>();
+        Map<Long, LoanOrderDisplay> orderDisplayCache = new HashMap<>();
+        List<DistReferralPaymentWorkVO> workOrders = new ArrayList<>(result.size());
+        for (DistLoanReferralBenefit item : result) {
+            DistUser beneficiary = item.getBeneficiaryUserId() == null ? null
+                : beneficiaryCache.computeIfAbsent(item.getBeneficiaryUserId(), userMapper::selectById);
+            DistReferralRecord referral = item.getReferralRecordId() == null ? null
+                : referralCache.computeIfAbsent(item.getReferralRecordId(), referralRecordService::getById);
+            CarOrderRepaymentRecord repayment = item.getRepaymentRecordId() == null ? null
+                : repaymentCache.computeIfAbsent(item.getRepaymentRecordId(), repaymentMapper::selectById);
+            LoanOrderDisplay loanDisplay = item.getLoanOrderId() == null ? LoanOrderDisplay.empty()
+                : orderDisplayCache.computeIfAbsent(item.getLoanOrderId(), this::loadLoanOrderDisplay);
+            LoanOrderDisplay referralOrderDisplay = item.getSourceReferralOrderId() == null ? LoanOrderDisplay.empty()
+                : orderDisplayCache.computeIfAbsent(item.getSourceReferralOrderId(), this::loadLoanOrderDisplay);
+
+            // 老记录有时缺 referral_record_id；此时仍可从推荐订单取回业务单号，避免列表退回显示数据库主键。
+            workOrders.add(DistReferralPaymentWorkVO.builder()
+                .id(item.getId())
+                .loanOrderId(item.getLoanOrderId())
+                .beneficiaryName(beneficiary == null ? null : beneficiary.getRealName())
+                .beneficiaryPhone(beneficiary == null ? null : beneficiary.getPhone())
+                .loanOrderNo(loanDisplay.orderNo())
+                .loanModelName(loanDisplay.modelName())
+                .loanVariantName(loanDisplay.variantName())
+                .financeInstitutionName(loanDisplay.institutionName())
+                .referralCustomerName(referral == null ? null : referral.getRefereeName())
+                .referralVehicleName(referral == null || referral.getCarModelName() == null
+                    ? referralOrderDisplay.modelName() : referral.getCarModelName())
+                .referralOrderNo(referral == null || referral.getOrderNo() == null
+                    ? referralOrderDisplay.orderNo() : referral.getOrderNo())
+                .repaymentPeriodNo(repayment == null ? null : repayment.getPeriodNo())
+                .repaymentDueDate(repayment == null ? null : repayment.getDueDate())
+                .amountCents(item.getAmountCents())
+                .benefitStatus(item.getBenefitStatus())
+                .submittedTime(item.getSubmittedTime())
+                .createTime(item.getCreateTime())
+                .build());
+        }
+        return workOrders;
     }
 
-    public List<DistLoanSettlementCase> listSettlementCases(String status) {
+    public List<DistLoanSettlementWorkVO> listSettlementCases(String status) {
         LambdaQueryWrapper<DistLoanSettlementCase> query = new LambdaQueryWrapper<>();
         if ("active".equals(status)) {
             query.in(DistLoanSettlementCase::getSettlementStatus, "review_pending", "pending_quote", "quoted");
@@ -375,8 +412,53 @@ public class DistLoanReferralBenefitServiceImpl
         }
         List<DistLoanSettlementCase> result = settlementCaseMapper.selectList(
             query.orderByDesc(DistLoanSettlementCase::getId));
-        result.forEach(item -> item.setPaymentProofObjectKey(null));
-        return result;
+        Map<Long, DistUser> beneficiaryCache = new HashMap<>();
+        Map<Long, LoanOrderDisplay> orderDisplayCache = new HashMap<>();
+        List<DistLoanSettlementWorkVO> workOrders = new ArrayList<>(result.size());
+        for (DistLoanSettlementCase item : result) {
+            DistUser beneficiary = item.getBeneficiaryUserId() == null ? null
+                : beneficiaryCache.computeIfAbsent(item.getBeneficiaryUserId(), userMapper::selectById);
+            LoanOrderDisplay loanDisplay = item.getLoanOrderId() == null ? LoanOrderDisplay.empty()
+                : orderDisplayCache.computeIfAbsent(item.getLoanOrderId(), this::loadLoanOrderDisplay);
+            workOrders.add(DistLoanSettlementWorkVO.builder()
+                .id(item.getId())
+                .loanOrderId(item.getLoanOrderId())
+                .beneficiaryName(beneficiary == null ? null : beneficiary.getRealName())
+                .beneficiaryPhone(beneficiary == null ? null : beneficiary.getPhone())
+                .loanOrderNo(loanDisplay.orderNo())
+                .loanModelName(loanDisplay.modelName())
+                .loanVariantName(loanDisplay.variantName())
+                .financeInstitutionName(loanDisplay.institutionName())
+                .validReferralCount(item.getValidReferralCount())
+                .targetReferralCount(item.getTargetReferralCount())
+                .bankQuoteCents(item.getBankQuoteCents())
+                .actualPayoffCents(item.getActualPayoffCents())
+                .quoteExpiryDate(item.getQuoteExpiryDate())
+                .settlementStatus(item.getSettlementStatus())
+                .submittedTime(item.getSubmittedTime())
+                .createTime(item.getCreateTime())
+                .build());
+        }
+        return workOrders;
+    }
+
+    /**
+     * 将内部订单关联的原始车型和贷款机构名称聚合成列表所需的事实字段。
+     * 不在接口层拼金额、手机掩码或状态文案，这些均由管理端按页面格式化。
+     */
+    private LoanOrderDisplay loadLoanOrderDisplay(Long orderId) {
+        CarOrder order = orderMapper.selectById(orderId);
+        CarOrderInfo info = orderInfoMapper.selectById(orderId);
+        CarVariant variant = info == null || info.getVariantId() == null
+            ? null : carVariantMapper.selectById(info.getVariantId());
+        CarModel model = variant == null || variant.getModelId() == null
+            ? null : carModelMapper.selectById(variant.getModelId());
+        CarFinanceCase financeCase = latestFinanceCase(orderId);
+        return new LoanOrderDisplay(
+            order == null ? null : order.getOrderNo(),
+            model == null ? null : model.getName(),
+            variant == null ? null : variant.getName(),
+            financeCase == null ? null : financeCase.getInstitutionName());
     }
 
     public String getBenefitPaymentProofUrl(Long benefitId) {
@@ -399,6 +481,7 @@ public class DistLoanReferralBenefitServiceImpl
 
     public BenefitOverview getBenefitOverview(Long beneficiaryUserId) {
         DistLoanSettlementCase settlement = findSettlementCase(beneficiaryUserId);
+        MilestoneQuota milestoneQuota = milestoneQuota(beneficiaryUserId);
         // 汇总页展示的奖励模式必须与冻结规则一致：有效贷款存在时始终禁止现金提现。
         CarOrder loan = findActiveLoan(beneficiaryUserId);
         CarOrderInfo info = loan == null ? null : orderInfoMapper.selectById(loan.getId());
@@ -424,7 +507,8 @@ public class DistLoanReferralBenefitServiceImpl
             claimable,
             reviewPending,
             financePending,
-            Math.toIntExact(validMilestoneCount(beneficiaryUserId)),
+            Math.toIntExact(milestoneQuota.availableCount()),
+            milestoneQuota.occupiedMonthlyOffsetCount(),
             settlement == null ? null : settlement.getId(),
             settlement == null ? null : settlement.getSettlementStatus(),
             isSettlementLifetimeUsed(beneficiaryUserId));
@@ -657,8 +741,8 @@ public class DistLoanReferralBenefitServiceImpl
     }
 
     private void countMilestone(DistLoanReferralBenefit benefit) {
-        // 不同推荐订单可能同时完成交付。必须先锁同一分销商的资格行再“标记+计数”，
-        // 否则第9、10单两个事务都可能看不到对方尚未提交的计数，最终漏建结清工单。
+        // 不同推荐订单可能同时完成交付。先锁同一分销商的资格行并 CAS 标记，
+        // 避免回调重试重复处理同一笔交付；可用额度由 milestoneQuota 查询并扣除已占用月供权益。
         DistUserRole role = userRoleService.getOne(new LambdaQueryWrapper<DistUserRole>()
             .eq(DistUserRole::getUserId, benefit.getBeneficiaryUserId())
             .last("FOR UPDATE"), false);
@@ -873,10 +957,34 @@ public class DistLoanReferralBenefitServiceImpl
 
     private long validMilestoneCount(Long userId) {
         DistUserRole role = userRoleService.getById(userId);
-        OwnerReferralV2RuleService.RuleSnapshot rule = ruleService.snapshotFor(role);
         if (role == null || role.getDistributorEffectiveAt() == null) return 0L;
-        return referralRecordService.countLoanSettlementQualifiedOrders(userId,
-            role.getDistributorEffectiveAt(), role.getDistributorEffectiveAt().plusMonths(rule.windowMonths()));
+        OwnerReferralV2RuleService.RuleSnapshot rule = ruleService.snapshotFor(role);
+        return milestoneQuota(userId, role, rule.windowMonths()).availableCount();
+    }
+
+    /**
+     * 结清资格与单期月供抵扣共用推荐订单额度。审核中、办理中、已代还或并入结清的权益均占用额度；
+     * 被驳回后恢复为 claimable，才重新计入可用数量。
+     */
+    private MilestoneQuota milestoneQuota(Long userId) {
+        DistUserRole role = userRoleService.getById(userId);
+        if (role == null || role.getDistributorEffectiveAt() == null) {
+            return new MilestoneQuota(0L, 0);
+        }
+        OwnerReferralV2RuleService.RuleSnapshot rule = ruleService.snapshotFor(role);
+        return milestoneQuota(userId, role, rule.windowMonths());
+    }
+
+    private MilestoneQuota milestoneQuota(Long userId, DistUserRole role, int windowMonths) {
+        if (role == null || role.getDistributorEffectiveAt() == null || windowMonths <= 0) {
+            return new MilestoneQuota(0L, 0);
+        }
+        LocalDateTime windowStart = role.getDistributorEffectiveAt();
+        LocalDateTime windowEnd = windowStart.plusMonths(windowMonths);
+        long qualified = referralRecordService.countLoanSettlementQualifiedOrders(userId, windowStart, windowEnd);
+        long occupied = referralRecordService.countLoanSettlementOccupiedOffsetOrders(userId, windowStart, windowEnd);
+        int occupiedCount = Math.toIntExact(Math.min(qualified, occupied));
+        return new MilestoneQuota(Math.max(0L, qualified - occupiedCount), occupiedCount);
     }
 
     /** 审核、报价及付款均重新核验，避免审批期间退款或配置修改绕过资格。 */
@@ -890,8 +998,7 @@ public class DistLoanReferralBenefitServiceImpl
         long limit = settlement.getCarPriceLimitCents() != null && settlement.getCarPriceLimitCents() > 0
             ? settlement.getCarPriceLimitCents() : current.carPriceLimitCents();
         if (role == null || role.getDistributorEffectiveAt() == null
-            || referralRecordService.countLoanSettlementQualifiedOrders(settlement.getBeneficiaryUserId(),
-                role.getDistributorEffectiveAt(), role.getDistributorEffectiveAt().plusMonths(months)) < target) {
+            || milestoneQuota(settlement.getBeneficiaryUserId(), role, months).availableCount() < target) {
             throw new ServiceException("有效推荐成交订单已不足贷款结清要求，请重新核验");
         }
         requireOwnerActiveLoan(settlement.getBeneficiaryUserId(), settlement.getLoanOrderId());
@@ -1248,10 +1355,20 @@ public class DistLoanReferralBenefitServiceImpl
 
     private record LoanCandidate(CarOrder order, LocalDate nearestDue) { }
 
+    private record LoanOrderDisplay(String orderNo, String modelName, String variantName,
+                                    String institutionName) {
+        private static LoanOrderDisplay empty() {
+            return new LoanOrderDisplay(null, null, null, null);
+        }
+    }
+
+    private record MilestoneQuota(long availableCount, int occupiedMonthlyOffsetCount) { }
+
     public record BenefitOverview(String nextRewardMode, Long activeLoanOrderId,
                                   String activeLoanInstitution, Long remainingPrincipalCents,
                                   Integer pendingDeliveryBenefits, Integer claimableBenefits,
                                   Integer reviewPendingBenefits, Integer financePendingBenefits,
-                                  Integer validMilestoneCount, Long settlementCaseId,
+                                  Integer validMilestoneCount, Integer occupiedMonthlyOffsetCount,
+                                  Long settlementCaseId,
                                   String settlementStatus, Boolean settlementLifetimeUsed) { }
 }
